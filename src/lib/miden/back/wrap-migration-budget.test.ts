@@ -104,4 +104,43 @@ describe('wrap migration budget', () => {
     expect(await spendWrapMigrationAttempt('hotKeys')).toBe(true);
     expect(mockStore.get(STORAGE_KEY)).toEqual({ version: '1.19.2', vaultKey: 0, hotKeys: 1 });
   });
+
+  it('lets only one of two concurrent spends take the last attempt', async () => {
+    for (let attempt = 0; attempt < WRAP_MIGRATION_ATTEMPT_LIMIT - 1; attempt++) {
+      expect(await spendWrapMigrationAttempt('vaultKey')).toBe(true);
+    }
+
+    const results = await Promise.all([spendWrapMigrationAttempt('vaultKey'), spendWrapMigrationAttempt('vaultKey')]);
+
+    expect(results).toEqual([true, false]);
+    expect(mockStore.get(STORAGE_KEY)).toMatchObject({ vaultKey: WRAP_MIGRATION_ATTEMPT_LIMIT });
+  });
+
+  it('answers a read that starts during a spend with the count after that spend', async () => {
+    for (let attempt = 0; attempt < WRAP_MIGRATION_ATTEMPT_LIMIT - 1; attempt++) {
+      expect(await spendWrapMigrationAttempt('vaultKey')).toBe(true);
+    }
+
+    const results = await Promise.all([spendWrapMigrationAttempt('vaultKey'), hasWrapMigrationBudget('vaultKey')]);
+
+    expect(results).toEqual([true, false]);
+  });
+
+  it('keeps both updates of a spend and a refund of different kinds that run together', async () => {
+    expect(await spendWrapMigrationAttempt('vaultKey')).toBe(true);
+    expect(await spendWrapMigrationAttempt('vaultKey')).toBe(true);
+
+    await Promise.all([spendWrapMigrationAttempt('hotKeys'), refundWrapMigrationAttempt('vaultKey')]);
+
+    expect(mockStore.get(STORAGE_KEY)).toMatchObject({ vaultKey: 1, hotKeys: 1 });
+  });
+
+  it('keeps answering after a storage failure in an earlier update', async () => {
+    mockSavePlain.mockRejectedValueOnce(new Error('write failed'));
+
+    const results = await Promise.all([spendWrapMigrationAttempt('hotKeys'), spendWrapMigrationAttempt('hotKeys')]);
+
+    expect(results).toEqual([false, true]);
+    expect(mockStore.get(STORAGE_KEY)).toMatchObject({ hotKeys: 1 });
+  });
 });
