@@ -3090,8 +3090,60 @@ describe('the failed claim of a note', () => {
     mockFailedClaims = new Map([[note.id, { ...failure(note.id), claimId: 'tx-a' }]]);
     rerender();
 
-    expect(result.current.items[0]).toMatchObject({ status: 'failed', txId: 'tx-a' });
+    // Only the session attempt carries its row's completion time: the row-derived item has none.
+    expect(result.current.items[0]).toMatchObject({ status: 'failed', txId: 'tx-a', claimedAt: 321 });
     expect(result.current.items[0]?.claimFailure?.claimId).toBe('tx-a');
+  });
+
+  // The queue refused the user's claim before it wrote a row, then auto-consume claimed the note and that claim failed:
+  // the card shows the newer claim's row, reason and next attempt, not the refusal.
+  it.each([
+    ['accept', (claims: ReturnType<typeof useActivityClaims>) => claims.accept(note)],
+    ['acceptMany', (claims: ReturnType<typeof useActivityClaims>) => claims.acceptMany([note])]
+  ])('shows a newer failed claim over a refusal of %s that wrote no row', async (_label, claim) => {
+    mockQueue.mockRejectedValue(new Error('queue write failed'));
+    mockQueueMany.mockRejectedValue(new Error('queue write failed'));
+    const error = jest.spyOn(console, 'error').mockImplementation(() => {});
+    const { result, rerender } = renderHook(() => useActivityClaims());
+    await act(async () => {
+      await claim(result.current);
+    });
+    expect(result.current.items[0]).toMatchObject({ status: 'failed' });
+    expect(result.current.items[0]?.txId).toBeUndefined();
+    expect(result.current.items[0]?.failure?.diagnostics).toMatchObject({
+      noteClaimFailureOrigin: _label === 'accept' ? 'queue_single' : 'queue_batch'
+    });
+
+    mockClaim.retriableNoteIds = new Set([note.id]);
+    mockClaim.retriableTxIds = new Map([[note.id, 'tx-b']]);
+    const later = Math.floor(Date.now() / 1000) + 60;
+    mockFailedClaims = new Map([[note.id, { ...failure(note.id), claimId: 'tx-b', failedAt: later }]]);
+    rerender();
+
+    expect(result.current.items[0]).toMatchObject({ status: 'failed', txId: 'tx-b' });
+    expect(result.current.items[0]?.claimFailure).toMatchObject({ claimId: 'tx-b', nextAttemptAt: 2_800 });
+    error.mockRestore();
+  });
+
+  // A refusal later than the note's last failed claim is the latest failure: it keeps its own reason and Retry.
+  it('keeps a refusal that wrote no row while it is later than the failed claim of its note', async () => {
+    mockQueue.mockRejectedValue(new Error('queue write failed'));
+    const error = jest.spyOn(console, 'error').mockImplementation(() => {});
+    const { result, rerender } = renderHook(() => useActivityClaims());
+    await act(async () => {
+      await result.current.accept(note);
+    });
+    mockClaim.retriableNoteIds = new Set([note.id]);
+    mockClaim.retriableTxIds = new Map([[note.id, 'tx-b']]);
+    mockFailedClaims = new Map([[note.id, { ...failure(note.id), claimId: 'tx-b' }]]);
+    rerender();
+
+    expect(result.current.items[0]).toMatchObject({ status: 'failed' });
+    expect(result.current.items[0]?.txId).toBeUndefined();
+    expect(result.current.items[0]?.failure?.diagnostics).toMatchObject({ noteClaimFailureOrigin: 'queue_single' });
+    // The time that orders the refusal stays in the session's slot: the card's item does not carry it.
+    expect(result.current.items[0]).not.toHaveProperty('failedAt');
+    error.mockRestore();
   });
 
   it('is not attached to an item that is not failed', () => {

@@ -54,7 +54,8 @@ type FeeSnapshot = {
   baseFee: number | null;
   balancesLoading: boolean;
 };
-type ClaimAttempt = PendingActivityItem & { feeRefusedAt?: FeeSnapshot };
+// `failedAt` (seconds) dates a refusal that wrote no row, the one failure with no row to order it by.
+type ClaimAttempt = PendingActivityItem & { feeRefusedAt?: FeeSnapshot; failedAt?: number };
 type RetryFailure = { message: string; metHold?: true } & NonNullable<PendingActivityItem['failure']>;
 type Attempts = ReadonlyMap<string, ClaimAttempt>;
 type ClaimOrigin = { noteId: string; origin: string };
@@ -473,6 +474,7 @@ export function useActivityClaims(sharedRead?: ScopedClaimableNotesRead) {
       result.set(note.id, { note, status, txId, ...rowFields(status, txId) });
     }
     for (const [id, attempt] of attempts) {
+      const { failedAt: attemptFailedAt, ...attemptItem } = attempt;
       const current = result.get(id);
       if (
         attempt.feeRefusedAt !== undefined &&
@@ -487,17 +489,25 @@ export function useActivityClaims(sharedRead?: ScopedClaimableNotesRead) {
       if (attempt.status === 'failed' && (!current || (current.status !== 'pending' && current.status !== 'failed')))
         continue;
       // A newer claim of the note failed since this attempt (an unattended retry): its row is the item's own, and the
-      // note's latest failure names it, so the card shows that claim's reason and next attempt, not this attempt's.
+      // note's latest failure names it, so the card shows that claim's reason and next attempt, not this attempt's. An
+      // attempt with a row is older when the latest failure names another row; a refusal that wrote no row is older
+      // when that failure came after it.
+      const latestFailure = failedNoteClaims.get(id);
       if (
         attempt.status === 'failed' &&
-        attempt.txId !== undefined &&
         current?.status === 'failed' &&
         current.txId !== undefined &&
-        current.txId !== attempt.txId &&
-        failedNoteClaims.get(id)?.claimId === current.txId
+        latestFailure?.claimId === current.txId &&
+        (attempt.txId !== undefined
+          ? current.txId !== attempt.txId
+          : attemptFailedAt !== undefined && latestFailure.failedAt > attemptFailedAt)
       )
         continue;
-      result.set(id, { ...attempt, note: current?.note ?? attempt.note, ...rowFields(attempt.status, attempt.txId) });
+      result.set(id, {
+        ...attemptItem,
+        note: current?.note ?? attempt.note,
+        ...rowFields(attempt.status, attempt.txId)
+      });
     }
     const built = [...result.values()].map(item => {
       if (originByTx?.key !== key || !item.txId || (item.status !== 'claiming' && item.status !== 'failed'))
@@ -600,6 +610,7 @@ export function useActivityClaims(sharedRead?: ScopedClaimableNotesRead) {
         new Map(previous).set(note.id, {
           note,
           status: 'failed',
+          failedAt: nowSeconds(),
           failure: noteClaimFailure('queue_single', classifyUiFailure(error))
         })
       );
@@ -705,6 +716,7 @@ export function useActivityClaims(sharedRead?: ScopedClaimableNotesRead) {
             next.set(note.id, {
               note,
               status: 'failed',
+              failedAt: nowSeconds(),
               failure: noteClaimFailure('queue_batch', classifyUiFailure(error))
             });
           }
