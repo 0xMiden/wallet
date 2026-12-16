@@ -4532,10 +4532,11 @@ export class Vault {
     accountPublicKey: string,
     originInput: string,
     chain: RelayChainConfig,
-    request: RelaySignRequest
+    request: RelaySignRequest,
+    expected?: { expectedEpoch?: number; expectedAddress?: Address }
   ): Promise<RelaySignResult> {
     return withError('Failed to sign Shield EVM operation', async () => {
-      const { address, privateKey } = await this.resolveActiveShieldSiteKey(accountPublicKey, originInput);
+      const { address, privateKey } = await this.resolveActiveShieldSiteKey(accountPublicKey, originInput, expected);
       return this.executeSignedShieldEvmOp(address, privateKey, chain, request);
     });
   }

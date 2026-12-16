@@ -3800,6 +3800,122 @@ describe('Shield EIP-1193 + EIP-5792 Provider', () => {
     expect(refusedReverted.updatedStatuses).toContain('reverted');
     expect(refusedReverted.settledSnapshots).toEqual([]);
   });
+
+  it('passes expectedEpoch and expectedAddress to signEvmOp for authorization and batch requests', async () => {
+    let enforceExpected = false;
+    let currentEpoch = 0;
+    const hex32a: `0x${string}` = `0x${'11'.repeat(32)}`;
+    const hex32b: `0x${string}` = `0x${'22'.repeat(32)}`;
+    const hexSig65: `0x${string}` = `0x${'cd'.repeat(65)}`;
+    const signEvmOpSpy = jest.fn(
+      async (
+        _pk: string,
+        _origin: string,
+        chainId: number,
+        req: unknown,
+        expected?: { expectedEpoch?: number; expectedAddress?: Address }
+      ) => {
+        if (enforceExpected && expected?.expectedEpoch !== currentEpoch) {
+          throw new PublicError('Shield burner epoch mismatch');
+        }
+        if (typeof req !== 'object' || req === null || !('op' in req)) {
+          throw new Error('Unexpected relay sign request');
+        }
+        if (req.op === 'authorization') {
+          const nonce = 'nonce' in req && typeof req.nonce === 'number' ? req.nonce : 0;
+          return {
+            op: 'authorization' as const,
+            authorization: {
+              address: CHAIN_CFG.calibur.address,
+              chainId,
+              nonce,
+              r: hex32a,
+              s: hex32b,
+              yParity: 0 as const
+            }
+          };
+        }
+        const batchNonceRaw = 'batchNonce' in req && typeof req.batchNonce === 'string' ? req.batchNonce : '0';
+        const saltRaw =
+          'salt' in req && typeof req.salt === 'string' && req.salt.startsWith('0x')
+            ? (`0x${req.salt.slice(2)}` as const)
+            : SALT;
+        const deadlineRaw = 'deadline' in req && typeof req.deadline === 'number' ? req.deadline : 0;
+        const callsRaw =
+          'calls' in req && Array.isArray(req.calls)
+            ? req.calls.map(c => ({
+                to: typeof c.to === 'string' && c.to.startsWith('0x') ? (`0x${c.to.slice(2)}` as const) : TARGET,
+                value: BigInt(typeof c.value === 'string' ? c.value : '0'),
+                data:
+                  typeof c.data === 'string' && c.data.startsWith('0x')
+                    ? (`0x${c.data.slice(2)}` as const)
+                    : ('0x' as const)
+              }))
+            : [];
+        const digest = batchDigest(
+          CHAIN_CFG.calibur,
+          {
+            chainId,
+            evmAddress: BURNER_ADDR,
+            executor: EXECUTOR,
+            batchNonce: BigInt(batchNonceRaw),
+            salt: saltRaw,
+            deadline: BigInt(deadlineRaw)
+          },
+          callsRaw
+        );
+        return { op: 'batch' as const, digest, signature: hexSig65 };
+      }
+    );
+
+    const h = harness({
+      fetchRelayAccount: async q => ({
+        chainId: q.chainId,
+        address: BURNER_ADDR,
+        mode: 'deduct',
+        executor: EXECUTOR,
+        feeRecipient: FEE_RECIPIENT,
+        needsAuthorization: true,
+        authorizationNonce: 0,
+        salt: SALT,
+        sequence: 2n,
+        feeTokens: [USDC],
+        allowedTargets: null,
+        balances: [],
+        relayerFunded: true
+      }),
+      signEvmOp: signEvmOpSpy
+    });
+    await h.provider.request({ method: 'eth_requestAccounts' });
+    await h.provider.request({ method: 'eth_sendTransaction', params: [{ to: TARGET, data: '0x1234' }] });
+    expect(signEvmOpSpy).toHaveBeenCalledTimes(2);
+    expect(signEvmOpSpy).toHaveBeenNthCalledWith(
+      1,
+      'miden-acct-1',
+      'https://app.uniswap.org',
+      8453,
+      expect.objectContaining({ op: 'authorization' }),
+      { expectedEpoch: 0, expectedAddress: BURNER_ADDR }
+    );
+    expect(signEvmOpSpy).toHaveBeenNthCalledWith(
+      2,
+      'miden-acct-1',
+      'https://app.uniswap.org',
+      8453,
+      expect.objectContaining({ op: 'batch' }),
+      { expectedEpoch: 0, expectedAddress: BURNER_ADDR }
+    );
+
+    // Concurrent rotation before authReq aborts inside signEvmOp before batch signing runs.
+    signEvmOpSpy.mockClear();
+    enforceExpected = true;
+    currentEpoch = 1;
+    await expect(
+      h.provider.request({ method: 'eth_sendTransaction', params: [{ to: TARGET, data: '0x1234' }] })
+    ).rejects.toThrow('Shield burner epoch mismatch');
+    expect(signEvmOpSpy).toHaveBeenCalledTimes(1);
+    expect(signEvmOpSpy.mock.calls[0]?.[4]).toEqual({ expectedEpoch: 0, expectedAddress: BURNER_ADDR });
+  });
 });
 
 function summarizeBurnerApprovals(burner: IShieldBurner) {

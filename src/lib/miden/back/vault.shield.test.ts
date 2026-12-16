@@ -751,4 +751,61 @@ describe('Vault Burner Shield & Gated Transit Ring', () => {
     });
     expect(okTyped.address).toBe(epoch1.address);
   });
+
+  it('rejects signShieldEvmOp when expectedEpoch or expectedAddress mismatches before or after rotation', async () => {
+    const vault = await createSeededVault();
+    const epoch0 = await vault.getOrCreateShieldBurner(TEST_ACC_PUB, 'https://app.uniswap.org', 8453);
+    const now = Math.floor(Date.now() / 1000);
+    const salt = `0x${'00'.repeat(12)}${CALIBUR.slice(2)}` as Hex;
+    const authOp = { op: 'authorization' as const, chainId: 8453, nonce: 0 };
+    const batchOp = {
+      op: 'batch' as const,
+      chainId: 8453,
+      calls: [
+        {
+          to: USDC_BASE,
+          value: '0',
+          data: encodeFunctionData({ abi: erc20Abi, functionName: 'approve', args: [ROUTER, 500n] })
+        }
+      ],
+      batchNonce: batchNonceOf(0n, STANDARD_NONCE_KEY).toString(),
+      salt,
+      deadline: now + 600
+    };
+
+    const signWithExpected = (
+      request: typeof authOp | typeof batchOp,
+      expected: { expectedEpoch?: number; expectedAddress?: Address }
+    ) => vault.signShieldEvmOp(TEST_ACC_PUB, 'https://app.uniswap.org', BASE_RELAY, request, expected);
+
+    const okAuth = await signWithExpected(authOp, { expectedEpoch: epoch0.epoch, expectedAddress: epoch0.address });
+    expect(okAuth.op).toBe('authorization');
+    const okBatch = await signWithExpected(batchOp, { expectedEpoch: epoch0.epoch, expectedAddress: epoch0.address });
+    expect(okBatch.op).toBe('batch');
+
+    await expect(signWithExpected(authOp, { expectedEpoch: 99 })).rejects.toThrow(PublicError);
+    await expect(
+      signWithExpected(batchOp, { expectedAddress: '0x000000000000000000000000000000000000dead' })
+    ).rejects.toThrow(PublicError);
+
+    const epoch1 = await vault.rotateShieldBurner(TEST_ACC_PUB, 'https://app.uniswap.org', 8453);
+
+    await expect(
+      signWithExpected(authOp, { expectedEpoch: epoch0.epoch, expectedAddress: epoch0.address })
+    ).rejects.toThrow(PublicError);
+    await expect(
+      signWithExpected(batchOp, { expectedEpoch: epoch0.epoch, expectedAddress: epoch0.address })
+    ).rejects.toThrow(PublicError);
+
+    const okRotatedAuth = await signWithExpected(authOp, {
+      expectedEpoch: epoch1.epoch,
+      expectedAddress: epoch1.address
+    });
+    expect(okRotatedAuth.op).toBe('authorization');
+    const okRotatedBatch = await signWithExpected(batchOp, {
+      expectedEpoch: epoch1.epoch,
+      expectedAddress: epoch1.address
+    });
+    expect(okRotatedBatch.op).toBe('batch');
+  });
 });

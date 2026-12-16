@@ -193,7 +193,13 @@ export interface ShieldProviderDeps {
     mode?: ShieldBurnerMode
   ) => Promise<IShieldBurner>;
   updateBurner: (accountPublicKey: string, origin: string, patch: ShieldBurnerPatch) => Promise<IShieldBurner>;
-  signEvmOp: (accountPublicKey: string, origin: string, chainId: number, request: unknown) => Promise<RelaySignResult>;
+  signEvmOp: (
+    accountPublicKey: string,
+    origin: string,
+    chainId: number,
+    request: unknown,
+    expected?: { expectedEpoch?: number; expectedAddress?: Address }
+  ) => Promise<RelaySignResult>;
   signPersonalMessage: (
     accountPublicKey: string,
     origin: string,
@@ -1410,7 +1416,10 @@ export function createShieldEip1193Provider(deps: ShieldProviderDeps): ShieldEip
         nonce: account.authorizationNonce
       };
       const authSig = await runAsyncWithSignRuleMapping(() =>
-        deps.signEvmOp(deps.accountPublicKey, deps.origin, opChainId, authReq)
+        deps.signEvmOp(deps.accountPublicKey, deps.origin, opChainId, authReq, {
+          expectedEpoch: burnerSnapshot.epoch,
+          expectedAddress: burnerSnapshot.address
+        })
       );
       if (authSig.op !== 'authorization') {
         throw new ShieldProviderRpcError(-32603, 'Unexpected authorization sign result');
@@ -1420,7 +1429,10 @@ export function createShieldEip1193Provider(deps: ShieldProviderDeps): ShieldEip
 
     const expectedDigest = batchDigest(chain.calibur, envelope, batchCalls);
     const signedBatch = await runAsyncWithSignRuleMapping(() =>
-      deps.signEvmOp(deps.accountPublicKey, deps.origin, opChainId, signReq)
+      deps.signEvmOp(deps.accountPublicKey, deps.origin, opChainId, signReq, {
+        expectedEpoch: burnerSnapshot.epoch,
+        expectedAddress: burnerSnapshot.address
+      })
     );
     if (signedBatch.op !== 'batch' || !sameHex(signedBatch.digest, expectedDigest)) {
       throw new ShieldProviderRpcError(-32603, 'Signed digest mismatch');
