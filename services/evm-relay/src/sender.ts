@@ -99,6 +99,7 @@ export type SubmitOutcome = { status: 'job'; job: RelayJob } | { status: 'busy';
 /** The relay access of a route. One client per chain. */
 export interface SenderClient {
   get(id: Hex): Promise<RelayJob | null>;
+  refresh?(id: Hex): Promise<RelayJob | null>;
   submit(job: SubmitJob): Promise<SubmitOutcome>;
 }
 
@@ -313,6 +314,8 @@ interface Stored {
 export class RelaySender {
   /** The tail of the exclusive queue. Each task runs after the one before it settles. */
   private queue: Promise<unknown> = Promise.resolve();
+  static readonly REFRESH_THROTTLE_MS = 1_500;
+  private readonly lastRefreshAt = new Map<string, number>();
 
   constructor(private readonly deps: SenderDeps) {
     for (const statement of SCHEMA) deps.sql.run(statement);
@@ -323,6 +326,69 @@ export class RelaySender {
     const [row] = this.deps.sql.run('SELECT id, state, tx_hash FROM inflight WHERE id = ?', id);
     if (row === undefined) return null;
     return { id: hexOf(row.id), state: stateOf(row.state), txHash: hexOf(row.tx_hash) };
+  }
+
+  /**
+   * Poll receipts on-demand for a single pending relay, throttled per job.
+   * Never re-broadcasts and never resets the 30s alarm.
+   */
+  async refresh(id: Hex): Promise<RelayJob | null> {
+    const [row] = this.deps.sql.run(
+      'SELECT id, state, tx_hash, sent_hashes, cancel_hashes FROM inflight WHERE id = ?',
+      id
+    );
+    if (row === undefined) return null;
+    const stored: RelayJob = { id: hexOf(row.id), state: stateOf(row.state), txHash: hexOf(row.tx_hash) };
+    if (stored.state !== 'pending') {
+      this.lastRefreshAt.delete(id);
+      return stored;
+    }
+    const chainId = this.boundChain();
+    if (chainId === null) return stored;
+
+    const now = this.deps.now();
+    const last = this.lastRefreshAt.get(id);
+    if (last !== undefined && now - last < RelaySender.REFRESH_THROTTLE_MS) return stored;
+    if (this.lastRefreshAt.size >= 256) {
+      for (const [key, ts] of this.lastRefreshAt) {
+        if (now - ts >= RelaySender.REFRESH_THROTTLE_MS) this.lastRefreshAt.delete(key);
+      }
+    }
+    this.lastRefreshAt.set(id, now);
+
+    const sentHashes = hashesOf(row.sent_hashes);
+    const cancelHashes = hashesOf(row.cancel_hashes);
+    let statuses: (ReceiptStatus | null)[];
+    try {
+      statuses = await this.deps.receipts(chainId, sentHashes);
+    } catch {
+      return stored;
+    }
+    if (statuses.length !== sentHashes.length) return stored;
+
+    let matched: { hash: Hex; status: ReceiptStatus } | null = null;
+    for (let i = 0; i < sentHashes.length; i += 1) {
+      const status = statuses[i];
+      const hash = sentHashes[i];
+      if (status !== null && status !== undefined && hash !== undefined) {
+        matched = { hash, status };
+        break;
+      }
+    }
+    if (matched === null) return stored;
+
+    const finalState = cancelHashes.includes(matched.hash) ? 'expired' : finalStateOf(matched.status);
+    return this.exclusive(async () => {
+      const current = this.get(id);
+      if (current === null) return null;
+      if (current.state !== 'pending') {
+        this.lastRefreshAt.delete(id);
+        return current;
+      }
+      this.finish(id, matched.hash, finalState);
+      this.lastRefreshAt.delete(id);
+      return this.get(id);
+    });
   }
 
   /**
@@ -718,6 +784,10 @@ export function durableSenders(env: Env): SenderDirectory {
     const namespace = env.RELAY_SENDER;
     if (namespace === undefined) throw notConfigured();
     const stub = namespace.get(namespace.idFromName(String(chainId)));
-    return { get: id => stub.get(id), submit: job => stub.submit(job) };
+    return {
+      get: id => stub.get(id),
+      refresh: id => stub.refresh(id),
+      submit: job => stub.submit(job)
+    };
   };
 }

@@ -195,6 +195,13 @@ it('accepts local http item urls only in a document an E2E build serves itself',
   expect(parse(withItem({ url: 'http://user@127.0.0.1:4173/' }), true)).toBeNull();
 });
 
+it('accepts optional private/public zone on items and rejects invalid zone values', () => {
+  expect(parse(withItem({ zone: 'public' }))?.items[0]?.zone).toBe('public');
+  expect(parse(withItem({ zone: 'private' }))?.items[0]?.zone).toBe('private');
+  expect(parse(withItem({ zone: undefined }))?.items[0]?.zone).toBeUndefined();
+  expect(parse(withItem({ zone: 'sandbox' }))).toBeNull();
+});
+
 describe('localizedText', () => {
   const text = { en: 'Featured', en_GB: 'Featured (GB)', de: 'Empfohlen', zh_TW: '精選', pt: 'Destaque' };
 

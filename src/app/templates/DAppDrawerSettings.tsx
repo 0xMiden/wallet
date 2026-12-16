@@ -72,6 +72,12 @@ const DAppDrawerSettings: FC = () => {
               data-testid="dapp-see-connected"
             />
           )}
+          <ListRow
+            title={t('burnerShieldSettings')}
+            onClick={() => navigate('/settings/burner-shields')}
+            chevron
+            data-testid="dapp-burner-shields"
+          />
         </ListGroup>
       </SubPageSection>
     </SubPageLayout>

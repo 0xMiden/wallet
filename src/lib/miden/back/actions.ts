@@ -53,6 +53,7 @@ import type {
   IConsumeClaimPacketLink,
   QueuedClaimPacketCreateResult
 } from 'lib/miden/claim-links/types';
+import type { IShieldBurner } from 'lib/miden/db/types';
 import type { PerpsBurnerMetadata } from 'lib/miden/perps-key/derive';
 import type { HyperliquidNetwork, HyperliquidUserActionPayload } from 'lib/miden/perps-key/hyperliquid-digest';
 import type { PerpsBurnerEvmWithdrawTarget } from 'lib/miden/perps-key/sign-rules';
@@ -131,6 +132,9 @@ import {
   RelaySignRequest,
   RelaySignResult,
   SerializedSpend,
+  ShieldBurnerPatch,
+  ShieldSignedMessageResult,
+  ShieldTransitRingStatus,
   SignEvmOperation,
   WalletAccount,
   WalletMessageType,
@@ -643,12 +647,29 @@ export function registerAlertsLockListener(fn: () => void): () => void {
   return () => alertsLockListeners.delete(fn);
 }
 
+const shieldResetListeners = new Set<() => void>();
+
+export function registerShieldResetListener(fn: () => void): () => void {
+  shieldResetListeners.add(fn);
+  return () => shieldResetListeners.delete(fn);
+}
+
 function onAlertsLock(): void {
   for (const listener of alertsLockListeners) {
     try {
       listener();
     } catch (error) {
       console.warn('[lock] Alerts lock listener failed:', error);
+    }
+  }
+}
+
+function onShieldReset(): void {
+  for (const listener of shieldResetListeners) {
+    try {
+      listener();
+    } catch (error) {
+      console.warn('[shield] Reset listener failed:', error);
     }
   }
 }
@@ -687,6 +708,7 @@ export async function lockForResetInTurn() {
     // Synchronous fire-and-forget Perps & Alerts teardown; never await inside WASM lock.
     onPerpsLock();
     onAlertsLock();
+    onShieldReset();
     clearEphemeralClaimSecrets();
     locked();
     // Only the vault being locked gives up its insert-key sink; one an unlock in
@@ -817,6 +839,7 @@ export async function platformUnlock(
 export function updateCurrentAccount(accPublicKey: string) {
   return withUnlocked(async ({ vault }) => {
     const currentAccount = await vault.setCurrentAccount(accPublicKey);
+    onShieldReset();
     currentAccountUpdated(currentAccount);
   });
 }
@@ -1618,6 +1641,100 @@ export function predictionsSignBurnerEvmOp(
   request: RelaySignRequest
 ): Promise<RelaySignResult> {
   return hyperCoreSignBurnerEvmOp('predictions', accountPublicKey, burnerIndex, request);
+}
+
+export function shieldGetOrCreateBurner(
+  accountPublicKey: string,
+  origin: string,
+  chainId: number,
+  mode?: IShieldBurner['mode']
+): Promise<IShieldBurner> {
+  return withPerpsVault(vault => vault.getOrCreateShieldBurner(accountPublicKey, origin, chainId, mode));
+}
+
+export function shieldRotateBurner(accountPublicKey: string, origin: string, chainId: number): Promise<IShieldBurner> {
+  return withPerpsVault(vault => vault.rotateShieldBurner(accountPublicKey, origin, chainId));
+}
+
+export function shieldRetireBurner(accountPublicKey: string, origin: string): Promise<IShieldBurner> {
+  return withPerpsVault(vault => vault.retireShieldBurner(accountPublicKey, origin));
+}
+
+export function shieldListBurners(accountPublicKey: string, includeRetired?: boolean): Promise<IShieldBurner[]> {
+  return withPerpsVault(vault => vault.listShieldBurners(accountPublicKey, includeRetired));
+}
+
+export function shieldUpdateBurner(
+  accountPublicKey: string,
+  origin: string,
+  patch: ShieldBurnerPatch
+): Promise<IShieldBurner> {
+  return withPerpsVault(vault => vault.updateShieldBurner(accountPublicKey, origin, patch));
+}
+
+export function shieldPreviewAddresses(
+  accountPublicKey: string,
+  startSiteIndex: number,
+  siteCount: number,
+  epochsPerSite: number,
+  startEpoch?: number
+): Promise<Array<{ siteIndex: number; epoch: number; address: Address }>> {
+  return withPerpsVault(vault =>
+    vault.previewShieldAddresses(accountPublicKey, startSiteIndex, siteCount, epochsPerSite, startEpoch)
+  );
+}
+
+export async function shieldSignEvmOp(
+  accountPublicKey: string,
+  origin: string,
+  chainId: number,
+  request: RelaySignRequest
+): Promise<RelaySignResult> {
+  await initBridgeConfig();
+  const chain = getRelayChain(chainId);
+  if (!chain) throw new PublicError('The relay does not serve this chain');
+  return withPerpsVault(vault => vault.signShieldEvmOp(accountPublicKey, origin, chain, request));
+}
+
+export async function shieldSignSlotEvmOp(
+  accountPublicKey: string,
+  siteIndex: number,
+  epoch: number,
+  chainId: number,
+  request: RelaySignRequest
+): Promise<RelaySignResult> {
+  await initBridgeConfig();
+  const chain = getRelayChain(chainId);
+  if (!chain) throw new PublicError('The relay does not serve this chain');
+  return withPerpsVault(vault => vault.signShieldSlotEvmOp(accountPublicKey, siteIndex, epoch, chain, request));
+}
+
+export function shieldSignPersonalMessage(
+  accountPublicKey: string,
+  origin: string,
+  message: string
+): Promise<ShieldSignedMessageResult> {
+  return withPerpsVault(vault => vault.signShieldPersonalMessage(accountPublicKey, origin, message));
+}
+
+export function shieldSignTypedData(
+  accountPublicKey: string,
+  origin: string,
+  chainId: number,
+  typedData: unknown
+): Promise<ShieldSignedMessageResult> {
+  return withPerpsVault(vault => vault.signShieldTypedData(accountPublicKey, origin, chainId, typedData));
+}
+
+export function shieldGetTransitRingStatus(accountPublicKey: string): Promise<ShieldTransitRingStatus> {
+  return withUnlocked(({ vault }) => vault.getShieldTransitRingStatus(accountPublicKey, isInviteOnlyNetwork()));
+}
+
+export function shieldEnsureTransitRing(accountPublicKey: string): Promise<ShieldTransitRingStatus> {
+  return withUnlocked(async ({ vault }) => {
+    await ensureSdkWasmReady();
+    return vault.ensureShieldTransitRing(accountPublicKey, isInviteOnlyNetwork());
+  });
 }
 
 export function persistNewHotKey(newHotPubKey: string, newHotCiphertext: string) {

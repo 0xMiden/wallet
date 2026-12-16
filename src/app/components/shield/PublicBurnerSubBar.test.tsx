@@ -1,0 +1,79 @@
+import React from 'react';
+
+import { render, screen } from '@testing-library/react';
+
+import { useShieldBurnerBalances, useShieldTabState } from 'lib/miden/front/use-shield';
+
+import { PublicBurnerSubBar } from './PublicBurnerSubBar';
+
+jest.mock('react-i18next', () => ({
+  useTranslation: () => ({ t: (key: string) => key })
+}));
+
+jest.mock('lib/miden/front/use-shield', () => ({
+  useShieldTabState: jest.fn(),
+  useShieldBurnerBalances: jest.fn()
+}));
+
+const SESSION: any = { id: 's-1', url: 'https://app.uniswap.org/swap', origin: 'https://app.uniswap.org' };
+
+describe('PublicBurnerSubBar', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    (useShieldBurnerBalances as jest.Mock).mockReturnValue({
+      loading: false,
+      usdcFormatted: '20.00',
+      nativeFormatted: '0',
+      refresh: jest.fn()
+    });
+  });
+
+  it('renders null in Private Zone', () => {
+    (useShieldTabState as jest.Mock).mockReturnValue({
+      isReady: true,
+      accountPublicKey: 'pk-1',
+      state: { origin: 'https://app.uniswap.org', zone: 'private', burner: null },
+      actions: { listBurners: jest.fn().mockResolvedValue([]) }
+    });
+    const { container } = render(<PublicBurnerSubBar session={SESSION} />);
+    expect(container.firstChild).toBeNull();
+  });
+
+  it('renders cool indigo Public Burner sub-bar and expandable mobile controls tray when origin is in Public Zone', () => {
+    const onDrawerOpenChange = jest.fn();
+    (useShieldTabState as jest.Mock).mockReturnValue({
+      isReady: true,
+      accountPublicKey: 'pk-1',
+      state: {
+        origin: 'https://app.uniswap.org',
+        zone: 'public',
+        burner: {
+          origin: 'https://app.uniswap.org',
+          address: '0x1111111111111111111111111111111111111111',
+          chainId: 8453,
+          mode: 'sticky'
+        }
+      },
+      actions: {
+        listBurners: jest.fn().mockResolvedValue([]),
+        switchChain: jest.fn().mockResolvedValue({}),
+        setMode: jest.fn().mockResolvedValue({}),
+        disconnectTab: jest.fn().mockResolvedValue({})
+      }
+    });
+
+    const { fireEvent } = require('@testing-library/react');
+    render(<PublicBurnerSubBar session={SESSION} onDrawerOpenChange={onDrawerOpenChange} />);
+    expect(screen.getByTestId('public-burner-subbar')).toBeInTheDocument();
+    expect(screen.getByTestId('mobile-shield-fund-btn')).toBeInTheDocument();
+    expect(screen.getByTestId('mobile-shield-sweep-btn')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('mobile-shield-toggle-controls'));
+    expect(screen.getByTestId('mobile-shield-controls-tray')).toBeInTheDocument();
+    expect(screen.getByTestId('mobile-shield-chain-select')).toBeInTheDocument();
+    expect(screen.getByTestId('mobile-shield-mode-oneshot')).toBeInTheDocument();
+    expect(screen.getByTestId('mobile-shield-rotate-btn')).toBeInTheDocument();
+    expect(screen.getByTestId('mobile-shield-disconnect-btn')).toBeInTheDocument();
+    expect(onDrawerOpenChange).toHaveBeenCalledWith(true);
+  });
+});

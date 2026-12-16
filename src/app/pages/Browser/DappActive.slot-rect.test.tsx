@@ -64,6 +64,15 @@ jest.mock('lib/platform', () => ({ isMobile: () => true }));
 jest.mock('./CapsuleBar', () => ({ CapsuleBar: () => null }));
 jest.mock('./DappActionsSheet', () => ({ DappActionsSheet: () => null }));
 jest.mock('./ProgressBar', () => ({ ProgressBar: () => null }));
+jest.mock('app/components/shield/PublicBurnerSubBar', () => ({ PublicBurnerSubBar: () => null }));
+jest.mock('lib/miden/front/use-shield', () => ({
+  useShieldTabState: () => ({
+    isReady: true,
+    accountPublicKey: null,
+    state: { tabId: null, origin: null, zone: 'private', chainId: 8453, burner: null, pendingConfirm: null },
+    actions: { connectTab: jest.fn(), disconnectTab: jest.fn() }
+  })
+}));
 jest.mock('./NativeWebViewSlot', () => {
   const ReactActual = jest.requireActual<typeof React>('react');
   return {

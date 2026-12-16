@@ -141,7 +141,8 @@ jest.mock('app/env', () => ({
 }));
 
 jest.mock('lib/woozie', () => ({
-  Provider: ({ children }: { children?: React.ReactNode }) => <>{children}</>
+  Provider: ({ children }: { children?: React.ReactNode }) => <>{children}</>,
+  useLocation: () => ({ pathname: '/' })
 }));
 
 jest.mock('lib/miden/front', () => ({

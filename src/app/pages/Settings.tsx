@@ -2,6 +2,7 @@ import React, { FC, useCallback, useSyncExternalStore, useEffect, useMemo, useSt
 
 import { useTranslation } from 'react-i18next';
 
+import { RetiredShieldsSection } from 'app/components/shield/RetiredShieldsSection';
 import { useBackWithFallback } from 'app/hooks/useBackWithFallback';
 import { usePlatformUnlock } from 'app/hooks/usePlatformUnlock';
 import { useTapUnlock } from 'app/hooks/useTapUnlock';
@@ -424,6 +425,11 @@ const HIDDEN_TABS: Tab[] = [
     slug: 'dapps',
     titleI18nKey: 'authorizedDApps',
     Component: DAppSettings
+  },
+  {
+    slug: 'burner-shields',
+    titleI18nKey: 'burnerShieldSettings',
+    Component: RetiredShieldsSection
   }
 ];
 

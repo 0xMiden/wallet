@@ -194,7 +194,7 @@ describe('POST /v1/quote', () => {
     ['no evmAddress', without('evmAddress'), 400, 'invalid_request'],
     ['an unknown field', quoteBody({ deadline: 1 }), 400, 'invalid_request'],
     ['no call', quoteBody({ calls: [] }), 400, 'invalid_request'],
-    ['8 calls', quoteBody({ calls: wire(Array.from({ length: 8 }, () => BRIDGE_CALL)) }), 400, 'invalid_request'],
+    ['16 calls', quoteBody({ calls: wire(Array.from({ length: 16 }, () => BRIDGE_CALL)) }), 400, 'invalid_request'],
     ['a call with a bad value', quoteBody({ calls: [{ ...wire(CALLS)[0], value: '-1' }] }), 400, 'invalid_request'],
     ['a string authorization', quoteBody({ authorization: 'yes' }), 400, 'invalid_request'],
     ['a bad feeToken', quoteBody({ feeToken: '0x12' }), 400, 'invalid_request'],
@@ -208,9 +208,9 @@ describe('POST /v1/quote', () => {
     expect(harness.readLimit.keys).toEqual(['read:203.0.113.7']);
   });
 
-  it('accepts 7 calls', async () => {
-    const seven = quoteBody({ calls: wire(Array.from({ length: 7 }, () => BRIDGE_CALL)) });
-    expect((await postQuote(harnessFor(), seven)).status).toBe(200);
+  it('accepts 15 calls', async () => {
+    const fifteen = quoteBody({ calls: wire(Array.from({ length: 15 }, () => BRIDGE_CALL)) });
+    expect((await postQuote(harnessFor(), fifteen)).status).toBe(200);
   });
 
   it('applies the target rule to the calls of the request, not to the fee call', async () => {
@@ -420,7 +420,7 @@ describe('POST /v1/estimate', () => {
   it.each<[string, unknown, number, string]>([
     ['an empty body', {}, 400, 'invalid_request'],
     ['an unknown field', quoteBody({ sequence: '7' }), 400, 'invalid_request'],
-    ['8 calls', quoteBody({ calls: wire(Array.from({ length: 8 }, () => BRIDGE_CALL)) }), 400, 'invalid_request'],
+    ['16 calls', quoteBody({ calls: wire(Array.from({ length: 16 }, () => BRIDGE_CALL)) }), 400, 'invalid_request'],
     ['a string authorization', quoteBody({ authorization: 'yes' }), 400, 'invalid_request'],
     ['the relayer as evmAddress', quoteBody({ evmAddress: TEST_EXECUTOR }), 400, 'invalid_request'],
     ['an unknown chain', quoteBody({ chainId: 10 }), 400, 'unsupported_chain'],

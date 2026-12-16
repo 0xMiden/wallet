@@ -69,15 +69,17 @@ export interface FeeInput {
   tokenDecimals: number;
   /** True when the fee token is the native coin: then the fee is the cost in wei. */
   native: boolean;
+  /** Optional OP-Stack / rollup L1 data fee in wei added on top of `gas * gasPrice`. */
+  l1FeeWei?: bigint;
 }
 
 /**
  * The exact fee, before rounding:
- *   gas × gasPrice × nativeUnits × 10^tokenScale × 10^tokenDecimals
+ *   (gas × gasPrice + l1FeeWei) × nativeUnits × 10^tokenScale × 10^tokenDecimals
  *   ÷ (10^18 × 10^nativeScale × tokenUnits)
  */
 export function exactFee(input: FeeInput): Fraction {
-  const cost = input.gas * input.gasPrice;
+  const cost = input.gas * input.gasPrice + (input.l1FeeWei ?? 0n);
   if (input.native) return { numerator: cost, denominator: 1n };
   const { nativePrice, tokenPrice } = input;
   return {

@@ -1,13 +1,24 @@
 // Read the chain RPC for the routes and the Sender, and send signed relay transactions. The account read sends at most
 // two JSON-RPC batches; the relay read, the quote read, the receipt read and the fee read one batch each; the
 // broadcast one call. It is not a general RPC proxy.
-import { decodeFunctionResult, encodeFunctionData, erc20Abi, hexToBigInt, isHex, keccak256, numberToHex } from 'viem';
+import {
+  decodeFunctionResult,
+  encodeFunctionData,
+  erc20Abi,
+  hexToBigInt,
+  isHex,
+  keccak256,
+  numberToHex,
+  parseAbi,
+  serializeTransaction
+} from 'viem';
 
 import type { ChainConfig, Hex } from './config';
 import { notConfigured } from './errors';
 import { MAX_TOKEN_DECIMALS, NATIVE_DECIMALS } from './fee';
 import { isRecord } from './http';
 import { rpcUrlOf } from './secrets';
+import { parseTraceSimulation, type SimulationResult } from './simulate-trace';
 import type { Env } from './types';
 import {
   CALIBUR_ABI,
@@ -16,6 +27,12 @@ import {
   isCaliburDelegation,
   isNativeToken
 } from '../../../src/lib/evm-relay/batch';
+
+export type { SimulationResult } from './simulate-trace';
+
+export const OP_STACK_GAS_PRICE_ORACLE: Hex = '0x420000000000000000000000000000000000000f';
+export const OP_STACK_CHAIN_IDS: ReadonlySet<number> = new Set([10, 8453, 84532]);
+export const OP_STACK_GAS_PRICE_ORACLE_ABI = parseAbi(['function getL1Fee(bytes data) view returns (uint256)']);
 
 /** The time budget of one account read, for both batches together. */
 export const RPC_TIMEOUT_MS = 8_000;
@@ -60,6 +77,8 @@ export interface RelayCall {
   data: Hex;
   /** The simulation includes it when it is not null. */
   authorization: RelayAuthorization | null;
+  /** Calibur nonce key used by the batch (defaults to `RELAY_NONCE_KEY`). */
+  nonceKey?: bigint;
 }
 
 /** The chain state that the relay route needs, read in one JSON-RPC batch. */
@@ -76,8 +95,10 @@ export interface RelayState {
   priorityFee: bigint;
   /** The gas estimate of the call, or null when the call reverts. */
   gasEstimate: bigint | null;
-  /** `getSeq(RELAY_NONCE_KEY)` of the address: the sequence that the next relay batch must use. */
+  /** `getSeq(nonceKey)` of the address: the sequence that the next relay batch must use. */
   sequence: bigint;
+  /** OP-Stack L1 data fee in wei on OP-Stack rollups. */
+  l1Fee?: bigint;
 }
 
 /**
@@ -89,6 +110,8 @@ export interface QuoteCall {
   relayer: Hex;
   /** The calldata of the self-call `execute(BatchedCall)`, with the fee call at its end. */
   data: Hex;
+  /** Signed-path calldata for OP-Stack `getL1Fee` so quotes include signed wrapper + signature bytes. */
+  l1FeeData?: Hex;
   /**
    * The account that runs the self-call of the batch. Absent: `evmAddress`. POST /v1/estimate sets the relayer, which
    * holds the fee tokens and the native coin. The other reads of the batch (the code, the sequence) stay on
@@ -96,6 +119,8 @@ export interface QuoteCall {
    */
   simulateAs?: Hex;
   feeToken: Hex;
+  /** Calibur nonce key used by the batch (defaults to `RELAY_NONCE_KEY`). */
+  nonceKey?: bigint;
   calibration: {
     address: Hex;
     /** `execute(BatchedCall)` of an empty batch, as the calibration account itself. */
@@ -122,6 +147,13 @@ export interface QuoteState {
   /** The native balance of the relayer: the quote route refuses a batch that the relayer cannot pay the gas of. */
   relayerBalance: bigint;
   feeTokenDecimals: number;
+  /** OP-Stack L1 data fee in wei on OP-Stack rollups. */
+  l1Fee?: bigint;
+}
+
+export interface SimulateCall {
+  evmAddress: Hex;
+  data: Hex;
 }
 
 /** The fees that the node suggests now. */
@@ -148,10 +180,18 @@ export interface ChainReader {
    * Read the address and the balance of each token. The zero address is the native coin. With `relayer`, the same
    * batch also reads the funds of the relayer (`AccountState.relayer`).
    */
-  readAccount(chain: ChainConfig, address: Hex, tokens: readonly Hex[], relayer?: Hex): Promise<AccountState>;
+  readAccount(
+    chain: ChainConfig,
+    address: Hex,
+    tokens: readonly Hex[],
+    relayer?: Hex,
+    nonceKey?: bigint
+  ): Promise<AccountState>;
   readRelay(chain: ChainConfig, call: RelayCall): Promise<RelayState>;
   /** Read the quote state, including the decimals of its fee token. */
   readQuote(chain: ChainConfig, call: QuoteCall): Promise<QuoteState>;
+  /** Simulate a batch via `debug_traceCall` (falling back to `eth_call` + `eth_estimateGas`). */
+  simulateBatch?(chain: ChainConfig, call: SimulateCall): Promise<SimulationResult>;
 }
 
 /** The RPC failed, timed out or sent an answer that does not decode. */
@@ -269,12 +309,38 @@ function ethCall(to: Hex, data: Hex, override: Record<string, unknown> | null): 
   return { method: 'eth_call', params };
 }
 
-/** `getSeq(RELAY_NONCE_KEY)` on the address, with the state override when it is not null. */
-function getSeqCall(address: Hex, override: Record<string, unknown> | null): RpcCall {
+/** `getSeq(nonceKey)` on the address, with the state override when it is not null. */
+function getSeqCall(
+  address: Hex,
+  override: Record<string, unknown> | null,
+  nonceKey: bigint = RELAY_NONCE_KEY
+): RpcCall {
+  return ethCall(address, encodeFunctionData({ abi: CALIBUR_ABI, functionName: 'getSeq', args: [nonceKey] }), override);
+}
+
+function opStackL1FeeCall(chainId: number, to: Hex, data: Hex): RpcCall | null {
+  if (!OP_STACK_CHAIN_IDS.has(chainId)) return null;
+  const unsignedTx = serializeTransaction({
+    type: 'eip1559',
+    chainId,
+    to,
+    data,
+    value: 0n,
+    nonce: 0,
+    gas: 0n,
+    maxFeePerGas: 0n,
+    maxPriorityFeePerGas: 0n
+  });
   return ethCall(
-    address,
-    encodeFunctionData({ abi: CALIBUR_ABI, functionName: 'getSeq', args: [RELAY_NONCE_KEY] }),
-    override
+    OP_STACK_GAS_PRICE_ORACLE,
+    encodeFunctionData({ abi: OP_STACK_GAS_PRICE_ORACLE_ABI, functionName: 'getL1Fee', args: [unsignedTx] }),
+    null
+  );
+}
+
+function decodeL1Fee(result: Hex): bigint {
+  return decoded(() =>
+    decodeFunctionResult({ abi: OP_STACK_GAS_PRICE_ORACLE_ABI, functionName: 'getL1Fee', data: result })
   );
 }
 
@@ -377,7 +443,8 @@ export function createRpcReader(env: Env, options: ReaderOptions = {}): ChainRea
     chain: ChainConfig,
     address: Hex,
     tokens: readonly Hex[],
-    relayer?: Hex
+    relayer?: Hex,
+    nonceKey?: bigint
   ): Promise<AccountState> {
     const url = rpcUrlOf(env, chain.chainId);
     if (url === null) throw notConfigured();
@@ -429,7 +496,7 @@ export function createRpcReader(env: Env, options: ReaderOptions = {}): ChainRea
       fetcher,
       url,
       [
-        getSeqCall(address, override),
+        getSeqCall(address, override, nonceKey),
         ethCall(address, encodeFunctionData({ abi: CALIBUR_ABI, functionName: 'eip712Domain' }), override)
       ],
       signal
@@ -456,6 +523,7 @@ export function createRpcReader(env: Env, options: ReaderOptions = {}): ChainRea
     // The read cannot use the verified Calibur code of the account read, because that code is not in memory in every
     // isolate, and the read has no second request to fetch it.
     const delegation = { [evmAddress]: { code: caliburDelegationCode(chain.calibur) } };
+    const l1FeeCall = opStackL1FeeCall(chain.chainId, evmAddress, call.data);
     const outcomes = await sendBatch(
       fetcher,
       url,
@@ -467,11 +535,12 @@ export function createRpcReader(env: Env, options: ReaderOptions = {}): ChainRea
         FEE_HISTORY,
         PRIORITY_FEE,
         { method: 'eth_estimateGas', params: [estimateOf(call)] },
-        getSeqCall(evmAddress, delegation)
+        getSeqCall(evmAddress, delegation, call.nonceKey),
+        ...(l1FeeCall === null ? [] : [l1FeeCall])
       ],
       AbortSignal.timeout(RPC_TIMEOUT_MS)
     );
-    return {
+    const state: RelayState = {
       delegated: isCaliburDelegation(hexOf(outcomes[0]), chain.calibur),
       authorizationNonce: decodeNonce(hexOf(outcomes[1])),
       relayerNonce: decodeNonce(hexOf(outcomes[2])),
@@ -481,6 +550,10 @@ export function createRpcReader(env: Env, options: ReaderOptions = {}): ChainRea
       gasEstimate: gasEstimateOf(outcomes[6]),
       sequence: decodeSequence(hexOf(outcomes[7]))
     };
+    if (l1FeeCall !== null) {
+      state.l1Fee = decodeL1Fee(hexOf(outcomes[8]));
+    }
+    return state;
   }
 
   async function readQuote(chain: ChainConfig, call: QuoteCall): Promise<QuoteState> {
@@ -490,6 +563,7 @@ export function createRpcReader(env: Env, options: ReaderOptions = {}): ChainRea
     const batchAccount = call.simulateAs ?? evmAddress;
     const delegationCode = caliburDelegationCode(chain.calibur);
     const known = knownDecimals(chain, call.feeToken);
+    const l1FeeCall = opStackL1FeeCall(chain.chainId, evmAddress, call.l1FeeData ?? call.data);
     // One batch. Each simulation puts the EIP-7702 delegation to the pinned Calibur on its account with a state
     // override, as the getSeq read of readRelay does: for an address that delegates already, it changes nothing. The
     // signed calibration batch with an authorization has no override: its authorization puts the delegation there, as
@@ -523,15 +597,17 @@ export function createRpcReader(env: Env, options: ReaderOptions = {}): ChainRea
             })
           ]
         },
-        getSeqCall(evmAddress, { [evmAddress]: { code: delegationCode } }),
+        getSeqCall(evmAddress, { [evmAddress]: { code: delegationCode } }, call.nonceKey),
         { method: 'eth_getBalance', params: [relayer, 'latest'] },
-        ...(known === null ? [decimalsCall(call.feeToken)] : [])
+        ...(known === null ? [decimalsCall(call.feeToken)] : []),
+        ...(l1FeeCall === null ? [] : [l1FeeCall])
       ],
       AbortSignal.timeout(RPC_TIMEOUT_MS)
     );
     const field = <T>(index: number, name: string, decode: (outcome: RpcOutcome | undefined) => T): T =>
       quoteField(outcomes, index, name, decode);
-    return {
+    const l1Index = 9 + (known === null ? 1 : 0);
+    const state: QuoteState = {
       delegated: field(0, 'eth_getCode', outcome => isCaliburDelegation(hexOf(outcome), chain.calibur)),
       baseFee: field(1, 'eth_feeHistory', nextBaseFee),
       priorityFee: field(2, 'eth_maxPriorityFeePerGas', outcome => decoded(() => hexToBigInt(hexOf(outcome)))),
@@ -545,9 +621,109 @@ export function createRpcReader(env: Env, options: ReaderOptions = {}): ChainRea
       relayerBalance: field(8, 'relayer balance', outcome => decoded(() => hexToBigInt(hexOf(outcome)))),
       feeTokenDecimals: field(9, 'decimals', outcome => decimalsFrom(chain, call.feeToken, known, outcome))
     };
+    if (l1FeeCall !== null) {
+      state.l1Fee = field(l1Index, 'l1 fee', outcome => decodeL1Fee(hexOf(outcome)));
+    }
+    return state;
   }
 
-  return { readAccount, readRelay, readQuote };
+  async function simulateBatchFallback(
+    url: string,
+    tx: Record<string, unknown>,
+    override: Record<string, unknown>,
+    signal: AbortSignal
+  ): Promise<SimulationResult> {
+    const outcomes = await sendBatch(
+      fetcher,
+      url,
+      [
+        { method: 'eth_call', params: [tx, 'latest', override] },
+        { method: 'eth_estimateGas', params: [tx, 'latest', override] }
+      ],
+      signal
+    );
+    const callOutcome = outcomes[0];
+    if (callOutcome === undefined) throw unavailable();
+    if ('error' in callOutcome) {
+      if (isRevert(callOutcome.error)) {
+        return {
+          ok: false,
+          gasEstimate: null,
+          limitedSimulation: true,
+          assetChanges: [],
+          approvalChanges: [],
+          revertReason: callOutcome.error.message || 'execution reverted'
+        };
+      }
+      throw unavailable();
+    }
+    const gasEstimate = gasEstimateOf(outcomes[1]);
+    if (gasEstimate === null) {
+      return {
+        ok: false,
+        gasEstimate: null,
+        limitedSimulation: true,
+        assetChanges: [],
+        approvalChanges: [],
+        revertReason: 'execution reverted'
+      };
+    }
+    return {
+      ok: true,
+      gasEstimate,
+      limitedSimulation: true,
+      assetChanges: [],
+      approvalChanges: []
+    };
+  }
+
+  async function simulateBatch(chain: ChainConfig, call: SimulateCall): Promise<SimulationResult> {
+    const url = rpcUrlOf(env, chain.chainId);
+    if (url === null) throw notConfigured();
+    const signal = AbortSignal.timeout(RPC_TIMEOUT_MS);
+    const override = { [call.evmAddress]: { code: caliburDelegationCode(chain.calibur) } };
+    const tx = { from: call.evmAddress, to: call.evmAddress, data: call.data, value: '0x0' };
+    try {
+      const [outcome] = await sendBatch(
+        fetcher,
+        url,
+        [
+          {
+            method: 'debug_traceCall',
+            params: [tx, 'latest', { tracer: 'callTracer', tracerConfig: { withLog: true }, stateOverrides: override }]
+          }
+        ],
+        signal
+      );
+      if (outcome === undefined) throw unavailable();
+      if ('result' in outcome) {
+        const parsed = parseTraceSimulation(call.evmAddress, outcome.result);
+        if (parsed === null) throw unavailable();
+        return parsed;
+      }
+      if (isRevert(outcome.error)) {
+        return {
+          ok: false,
+          gasEstimate: null,
+          limitedSimulation: false,
+          assetChanges: [],
+          approvalChanges: [],
+          revertReason: outcome.error.message || 'execution reverted'
+        };
+      }
+      if (isUnsupportedTraceError(outcome.error)) {
+        return simulateBatchFallback(url, tx, override, signal);
+      }
+      throw unavailable();
+    } catch (error) {
+      if (error instanceof RpcUnavailableError && /RPC HTTP (400|405|501)/.test(error.message)) {
+        return simulateBatchFallback(url, tx, override, signal);
+      }
+      throw error;
+    }
+  }
+
+  return { readAccount, readRelay, readQuote, simulateBatch };
 }
 
 /**
@@ -616,6 +792,12 @@ function nextBaseFee(outcome: RpcOutcome | undefined): bigint {
   const next: unknown = fees[fees.length - 1];
   if (!isHex(next)) throw unavailable();
   return decoded(() => hexToBigInt(next));
+}
+
+/** True when a JSON-RPC error indicates `debug_traceCall` or `stateOverrides` is not supported by this node. */
+function isUnsupportedTraceError({ code, message }: { code: number; message: string }): boolean {
+  if (code === -32601 || code === -32602) return true;
+  return /method not found|not supported|unsupported|tracer|disabled|not available|stateOverrides/i.test(message);
 }
 
 /** True when a JSON-RPC error of `eth_estimateGas` says that the call reverts, not that the node failed. */

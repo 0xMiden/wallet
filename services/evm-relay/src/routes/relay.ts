@@ -6,9 +6,11 @@
 import { recoverAuthorizationAddress } from 'viem/utils';
 
 import {
+  RELAY_NONCE_KEY,
   batchDigest,
   encodeExecution,
-  isRelayNonce,
+  isSupportedBatchNonce,
+  nonceKeyOf,
   readFeeCall,
   recoverBatchSigner,
   type BatchCall,
@@ -42,9 +44,74 @@ const DEADLINE_MAX_S = 24 * 60 * 60 + 5 * 60;
 /** secp256k1n / 2. A node skips an authorization with a larger `s`, and then the simulation checks nothing. */
 const HALF_CURVE_ORDER = 0x7fffffffffffffffffffffffffffffff5d576e7357a4501ddfe92f46681b20a0n;
 /** The most calls that one batch can have. */
-const MAX_CALLS = 8;
+export const MAX_CALLS = 16;
 /** The low 64 bits of a Calibur nonce are the sequence of its key. */
 const SEQUENCE_MASK = (1n << 64n) - 1n;
+
+const SIM_FAILURE_WINDOW_MS = 60_000;
+const SIM_COOLDOWN_RETRY_AFTER_S = 60;
+const SIM_FAILURE_COOLDOWN_MS = SIM_COOLDOWN_RETRY_AFTER_S * 1000;
+const SIM_FAILURE_MAP_MAX = 256;
+
+interface SimFailureEntry {
+  count: number;
+  updatedAt: number;
+  cooldownUntil: number;
+}
+
+const simFailures = new Map<string, SimFailureEntry>();
+
+/** Reset per-burner consecutive simulation failure state (used in tests). */
+export function resetRelaySimulationFailures(): void {
+  simFailures.clear();
+}
+
+function simFailureKey(chainId: number, evmAddress: Hex): string {
+  return `${chainId}:${evmAddress}`;
+}
+
+function checkSimFailureCooldown(key: string, now: number): void {
+  const entry = simFailures.get(key);
+  if (entry === undefined) return;
+  if (now < entry.cooldownUntil) {
+    const retryAfter = Math.max(1, Math.ceil((entry.cooldownUntil - now) / 1000));
+    throw new ApiError(
+      429,
+      'rate_limited',
+      'Repeated batch simulation failure. Try again later.',
+      { retryAfter },
+      { 'Retry-After': String(retryAfter) }
+    );
+  }
+  if (now - entry.updatedAt >= SIM_FAILURE_WINDOW_MS) {
+    simFailures.delete(key);
+  }
+}
+
+function recordSimFailure(key: string, now: number): never {
+  const prev = simFailures.get(key);
+  if (prev !== undefined && now - prev.updatedAt < SIM_FAILURE_WINDOW_MS && prev.count >= 1) {
+    simFailures.set(key, {
+      count: prev.count + 1,
+      updatedAt: now,
+      cooldownUntil: now + SIM_FAILURE_COOLDOWN_MS
+    });
+    throw new ApiError(
+      429,
+      'rate_limited',
+      'Repeated batch simulation failure. Try again later.',
+      { retryAfter: SIM_COOLDOWN_RETRY_AFTER_S },
+      { 'Retry-After': String(SIM_COOLDOWN_RETRY_AFTER_S) }
+    );
+  }
+  if (simFailures.size >= SIM_FAILURE_MAP_MAX) {
+    for (const [k, v] of simFailures) {
+      if (now >= v.cooldownUntil && now - v.updatedAt >= SIM_FAILURE_WINDOW_MS) simFailures.delete(k);
+    }
+  }
+  simFailures.set(key, { count: 1, updatedAt: now, cooldownUntil: 0 });
+  throw new ApiError(409, 'simulation_failed', 'The batch fails in simulation.');
+}
 
 interface RelayRequest {
   chainId: number;
@@ -58,7 +125,7 @@ interface RelayRequest {
   deadline: number;
   signature: Hex;
   authorization: RelayAuthorization | null;
-  quote: { gas: bigint; validUntil: number; signature: Hex } | null;
+  quote: { gas: bigint; validUntil: number; signature: Hex; l1Fee?: bigint } | null;
 }
 
 const badSignature = (message: string): ApiError => new ApiError(400, 'bad_signature', message);
@@ -102,7 +169,7 @@ export function parseCall(value: unknown, path: string): BatchCall {
 }
 
 /** The `calls` list: 1 to MAX_CALLS calls, in the order of the request. */
-function parseCalls(value: unknown): BatchCall[] {
+export function parseCalls(value: unknown): BatchCall[] {
   if (!Array.isArray(value) || value.length === 0 || value.length > MAX_CALLS) {
     fail('calls', `must be an array of 1 to ${MAX_CALLS} calls`);
   }
@@ -114,13 +181,15 @@ function parseRequest(body: Record<string, unknown>): RelayRequest {
   const fields = shape(body, 'body', required, ['authorization', 'quote']);
   let quote: RelayRequest['quote'] = null;
   if (fields.quote !== undefined) {
-    const proof = shape(fields.quote, 'quote', ['gas', 'validUntil', 'signature']);
+    const proof = shape(fields.quote, 'quote', ['gas', 'validUntil', 'signature'], ['l1Fee']);
     const gas = amount(proof.gas, 'quote.gas');
     if (gas <= 0n || gas >= 1n << 64n) fail('quote.gas', 'must be a positive uint64');
+    const l1Fee = proof.l1Fee !== undefined ? amount(proof.l1Fee, 'quote.l1Fee') : undefined;
     quote = {
       gas,
       validUntil: safeInteger(proof.validUntil, 'quote.validUntil', 1),
-      signature: hexBytes(proof.signature, 'quote.signature', 65)
+      signature: hexBytes(proof.signature, 'quote.signature', 65),
+      ...(l1Fee !== undefined ? { l1Fee } : {})
     };
   }
   return {
@@ -138,7 +207,8 @@ function parseRequest(body: Record<string, unknown>): RelayRequest {
 
 function checkEnvelope(request: RelayRequest, relayer: Hex): void {
   if (request.evmAddress === relayer) throw invalidRequest('evmAddress must not be the relayer.');
-  if (!isRelayNonce(request.batchNonce)) throw invalidRequest('batchNonce does not have the relay nonce key.');
+  if (!isSupportedBatchNonce(request.batchNonce))
+    throw invalidRequest('batchNonce does not have a supported nonce key.');
 }
 
 /** The deadline window judges a new relay only: the Sender answers a stored relay whatever its deadline. */
@@ -186,8 +256,13 @@ function feeCheckedCalls(
   }
 }
 
+interface QuoteAllowance {
+  maxGas: bigint;
+  l1Fee: bigint;
+}
+
 /** Check that the Worker quoted this fee for this account and batch nonce. */
-async function checkQuote(relayer: Hex, request: RelayRequest, fee: RelayFee | null): Promise<bigint | null> {
+async function checkQuote(relayer: Hex, request: RelayRequest, fee: RelayFee | null): Promise<QuoteAllowance | null> {
   const { quote, chainId, evmAddress, batchNonce } = request;
   if (fee === null) {
     if (quote !== null) throw new ApiError(400, 'fee_not_needed', 'The relayer now sponsors the gas.');
@@ -196,14 +271,22 @@ async function checkQuote(relayer: Hex, request: RelayRequest, fee: RelayFee | n
   if (quote === null || quote.validUntil <= Math.floor(Date.now() / 1000)) {
     throw invalidQuote('A valid relay fee quote is required. Review the fee again.');
   }
-  const { gas, validUntil, signature } = quote;
+  const { gas, validUntil, signature, l1Fee } = quote;
   const matches = await verifyFeeQuote(
     relayer,
-    { chainId, evmAddress, batchNonce, ...fee, gas, validUntil },
+    {
+      chainId,
+      evmAddress,
+      batchNonce,
+      ...fee,
+      gas,
+      validUntil,
+      ...(l1Fee !== undefined && l1Fee > 0n ? { l1Fee } : {})
+    },
     signature
   );
   if (!matches) throw invalidQuote('The quote does not match the signed batch fee. Review the fee again.');
-  return maxGasForQuote(gas);
+  return { maxGas: maxGasForQuote(gas), l1Fee: l1Fee ?? 0n };
 }
 
 /** When the chain has `allowedTargets`, every call must go to one of them. POST /v1/quote uses it too. */
@@ -318,19 +401,33 @@ export async function relay(context: RequestContext): Promise<Response> {
   if (known !== null) return answer(known);
   checkDeadline(request);
 
-  const quotedGasLimit = await checkQuote(relayer, request, fee);
+  const quoted = await checkQuote(relayer, request, fee);
+  const failureKey = simFailureKey(chain.chainId, evmAddress);
+  checkSimFailureCooldown(failureKey, Date.now());
   const data = encodeExecution(envelope, calls, signature);
-  const relayCall: RelayCall = { evmAddress, relayer, data, authorization: request.authorization };
+  const nonceKey = nonceKeyOf(request.batchNonce);
+  const relayCall: RelayCall = {
+    evmAddress,
+    relayer,
+    data,
+    authorization: request.authorization,
+    ...(nonceKey !== RELAY_NONCE_KEY ? { nonceKey } : {})
+  };
   const state = await readChain(context, chain, relayCall);
   const authorization = authorizationToSend(state, request.authorization);
   checkSequence(state, request.batchNonce);
-  if (state.gasEstimate === null) throw new ApiError(409, 'simulation_failed', 'The batch fails in simulation.');
-  if (quotedGasLimit !== null && state.gasEstimate > quotedGasLimit) {
+  if (state.gasEstimate === null) recordSimFailure(failureKey, Date.now());
+  simFailures.delete(failureKey);
+  if (quoted !== null && state.gasEstimate > quoted.maxGas) {
     throw invalidQuote('The batch needs more gas than the quote covers. Review the fee again.');
+  }
+  const l1Fee = state.l1Fee ?? 0n;
+  if (quoted !== null && l1Fee > maxGasForQuote(quoted.l1Fee)) {
+    throw invalidQuote('The batch L1 fee exceeds what the quote covers. Review the fee again.');
   }
   const gas = state.gasEstimate + state.gasEstimate / 5n;
   const maxFeePerGas = maxFeeOf(state);
-  if (state.relayerBalance < gas * maxFeePerGas) {
+  if (state.relayerBalance < gas * maxFeePerGas + l1Fee) {
     // A fixed text and the chain id only.
     console.error(`evm-relay: the relayer account cannot pay the gas on chain ${chain.chainId}.`);
     throw new ApiError(503, 'relayer_unfunded', 'The relayer cannot pay the gas now. Try again later.');

@@ -11,7 +11,7 @@ import { initBridgeConfig } from 'lib/remote-config/runtime';
 import { ResponseTooLargeError, readCappedText, withRequestTimeout, type JsonResponse } from 'lib/remote-json';
 
 import { getRelayBaseUrl } from './base-url';
-import type { BatchCall } from './batch';
+import { RELAY_NONCE_KEY, STANDARD_NONCE_KEY, type BatchCall } from './batch';
 import { RelayUnavailableError, type RelayUnavailableReason } from './errors';
 import {
   lowerAddress,
@@ -21,7 +21,8 @@ import {
   parseRelayEstimate,
   parseRelayJob,
   parseRelayQuote,
-  parseRelayService
+  parseRelayService,
+  parseRelaySimulation
 } from './parse';
 import type {
   RelayAccount,
@@ -30,6 +31,7 @@ import type {
   RelayJob,
   RelayQuote,
   RelayService,
+  RelaySimulationResult,
   RelaySubmission
 } from './types';
 
@@ -165,6 +167,14 @@ export interface RelayAccountQuery {
   chainId: number;
   address: Address;
   tokens?: readonly Address[];
+  /** Optional Calibur nonce key (`0n` for Burner Shield). Defaults to `RELAY_NONCE_KEY`. */
+  nonceKey?: bigint;
+}
+
+function validateNonceKey(nonceKey: bigint): void {
+  if (nonceKey !== STANDARD_NONCE_KEY && nonceKey !== RELAY_NONCE_KEY) {
+    throw new TypeError('relay: nonceKey must be 0n or RELAY_NONCE_KEY');
+  }
 }
 
 /** The distinct tokens of a query in lower case, in their first order. Throws a `TypeError` for a bad token. */
@@ -193,6 +203,10 @@ export async function fetchRelayAccount(
   const tokens = queryTokens(query.tokens ?? []);
   const params = new URLSearchParams({ chainId: String(query.chainId), address: lower });
   if (tokens.length > 0) params.set('tokens', tokens.join(','));
+  if (query.nonceKey !== undefined) {
+    validateNonceKey(query.nonceKey);
+    params.set('nonceKey', query.nonceKey.toString());
+  }
   return answer(await send(`/v1/account?${params.toString()}`, 'GET', undefined, options), body =>
     parseRelayAccount(body, tokens)
   );
@@ -215,7 +229,7 @@ export interface RelaySubmissionBody {
   deadline: number;
   signature: Hex;
   authorization?: RelayAuthorization;
-  quote?: { gas: string; validUntil: number; signature: Hex };
+  quote?: { gas: string; validUntil: number; l1Fee?: string; signature: Hex };
 }
 
 /** A call as the relay contract sends it: the value as a decimal string. */
@@ -241,8 +255,13 @@ export function relaySubmissionBody(request: RelaySubmission): RelaySubmissionBo
   };
   if (request.authorization !== undefined) body.authorization = { ...request.authorization };
   if (request.quote !== undefined) {
-    const { gas, validUntil, signature } = request.quote;
-    body.quote = { gas: gas.toString(), validUntil, signature };
+    const { gas, validUntil, l1Fee, signature } = request.quote;
+    body.quote = {
+      gas: gas.toString(),
+      validUntil,
+      ...(l1Fee !== undefined && l1Fee > 0n ? { l1Fee: l1Fee.toString() } : {}),
+      signature
+    };
   }
   return body;
 }
@@ -258,10 +277,11 @@ export async function submitRelay(request: RelaySubmission, options: RelayClient
 }
 
 /**
- * The most calls of one quote: the batch limit of the relay (8) less the fee call, which the relay adds itself when it
- * simulates the batch.
+ * The most calls of one quote: the batch limit of the relay (16) less the fee call, which the relay adds itself when
+ * it simulates the batch.
  */
-export const MAX_RELAY_QUOTE_CALLS = 7;
+export const MAX_RELAY_QUOTE_CALLS = 15;
+export const MAX_RELAY_SIMULATE_CALLS = 16;
 
 const EVEN_HEX = /^0x(?:[0-9a-fA-F]{2})*$/;
 const UINT256_LIMIT = 1n << 256n;
@@ -270,11 +290,13 @@ const UINT256_LIMIT = 1n << 256n;
 export interface RelayQuoteQuery {
   chainId: number;
   evmAddress: Address;
-  /** 1 to 7 calls, without the fee call. */
+  /** 1 to 15 calls, without the fee call. */
   calls: readonly BatchCall[];
   feeToken: Address;
   /** Whether the batch carries the EIP-7702 authorization. Without it, the relay reads the chain. */
   authorization?: boolean;
+  /** Optional Calibur nonce key (`0n` for Burner Shield). Defaults to `RELAY_NONCE_KEY`. */
+  nonceKey?: bigint;
 }
 
 /** The JSON body of `POST /v1/quote`. */
@@ -284,6 +306,13 @@ export interface RelayQuoteBody {
   calls: RelayCallBody[];
   feeToken: Address;
   authorization?: boolean;
+  nonceKey?: string;
+}
+
+export interface RelaySimulateQuery {
+  chainId: number;
+  evmAddress: Address;
+  calls: readonly BatchCall[];
 }
 
 /**
@@ -309,7 +338,7 @@ export function relayQuoteBody(query: RelayQuoteQuery): RelayQuoteBody {
   const feeToken = lowerAddress(query.feeToken);
   if (feeToken === null) throw new TypeError('relay: the fee token is not valid');
   if (query.calls.length === 0 || query.calls.length > MAX_RELAY_QUOTE_CALLS) {
-    throw new TypeError('relay: a quote takes 1 to 7 calls');
+    throw new TypeError(`relay: a quote takes 1 to ${MAX_RELAY_QUOTE_CALLS} calls`);
   }
   const body: RelayQuoteBody = {
     chainId: query.chainId,
@@ -318,7 +347,30 @@ export function relayQuoteBody(query: RelayQuoteQuery): RelayQuoteBody {
     feeToken
   };
   if (query.authorization !== undefined) body.authorization = query.authorization;
+  if (query.nonceKey !== undefined) {
+    validateNonceKey(query.nonceKey);
+    body.nonceKey = query.nonceKey.toString();
+  }
   return body;
+}
+
+/** `POST /v1/simulate`: simulate a Calibur batch via `debug_traceCall` (with `eth_call` fallback). */
+export async function simulateRelayBatch(
+  query: RelaySimulateQuery,
+  options: RelayClientOptions = {}
+): Promise<RelaySimulationResult> {
+  assertChainId(query.chainId);
+  const evmAddress = lowerAddress(query.evmAddress);
+  if (evmAddress === null) throw new TypeError('relay: the address is not valid');
+  if (query.calls.length === 0 || query.calls.length > MAX_RELAY_SIMULATE_CALLS) {
+    throw new TypeError(`relay: simulate takes 1 to ${MAX_RELAY_SIMULATE_CALLS} calls`);
+  }
+  const body = JSON.stringify({
+    chainId: query.chainId,
+    evmAddress,
+    calls: query.calls.map(call => quoteCallBody(call, evmAddress))
+  });
+  return answer(await send('/v1/simulate', 'POST', body, options), parseRelaySimulation);
 }
 
 /**

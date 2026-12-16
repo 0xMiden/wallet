@@ -1,0 +1,1083 @@
+import { decodeFunctionResult, encodeFunctionData, erc20Abi, hexToString, toHex, type Address, type Hex } from 'viem';
+import browser, { Runtime } from 'webextension-polyfill';
+
+import { evmRpcChain } from 'lib/evm/rpc-chain';
+import type { BatchCall } from 'lib/evm-relay/batch';
+import { extensionBadgeArbiter } from 'lib/extension/badge-arbiter';
+import * as Actions from 'lib/miden/back/actions';
+import { store } from 'lib/miden/back/store';
+import type { IShieldBurner, ShieldBurnerMode } from 'lib/miden/db/types';
+import { normalizeShieldOrigin } from 'lib/miden/shield-key/derive';
+import { isMobile } from 'lib/platform';
+import { WalletStatus, type RelaySignRequest } from 'lib/shared/types';
+import {
+  isShieldPagePayload,
+  type SerializedApprovalIntent,
+  type SerializedSimulationResult,
+  type ShieldPagePayload,
+  type ShieldPendingConfirmView,
+  type ShieldPushEventEnvelope,
+  type ShieldTabStateSnapshot
+} from 'lib/shield/bridge-types';
+import { SHIELD_CHAIN_METADATA, SHIELD_DEFAULT_CHAIN_ID, isShieldSupportedChain } from 'lib/shield/constants';
+import {
+  SHIELD_READ_ONLY_RPC_METHODS,
+  ShieldProviderRpcError,
+  createShieldEip1193Provider,
+  defaultReadRpc,
+  type ShieldConfirmContext,
+  type ShieldConfirmDecision,
+  type ShieldEip1193Provider
+} from 'lib/shield/provider';
+
+export { isShieldPagePayload };
+
+const FAST_PATH_METHODS = new Set<string>([
+  ...SHIELD_READ_ONLY_RPC_METHODS,
+  'eth_requestAccounts',
+  'eth_accounts',
+  'eth_chainId',
+  'net_version',
+  'wallet_getCapabilities',
+  'wallet_getPermissions',
+  'wallet_requestPermissions',
+  'wallet_revokePermissions',
+  'wallet_switchEthereumChain',
+  'wallet_addEthereumChain',
+  'wallet_getCallsStatus',
+  'wallet_showCallsStatus'
+]);
+
+interface TabMetaState {
+  tabId: number;
+  origin: string;
+  title?: string;
+  favicon?: string;
+  zone: 'private' | 'public';
+  chainId: number;
+  burner: IShieldBurner | null;
+}
+
+interface PendingConfirmEntry {
+  view: ShieldPendingConfirmView;
+  resolve: (decision: ShieldConfirmDecision) => void;
+  timer: ReturnType<typeof setTimeout>;
+}
+
+export interface ShieldRouterDeps {
+  isUnlocked: () => boolean;
+  getActiveAccountPublicKey: () => string | null;
+  getOrCreateBurner: typeof Actions.shieldGetOrCreateBurner;
+  rotateBurner: typeof Actions.shieldRotateBurner;
+  updateBurner: typeof Actions.shieldUpdateBurner;
+  listBurners: typeof Actions.shieldListBurners;
+  signEvmOp: typeof Actions.shieldSignEvmOp;
+  signSlotEvmOp: typeof Actions.shieldSignSlotEvmOp;
+  previewAddresses: typeof Actions.shieldPreviewAddresses;
+  signPersonalMessage: typeof Actions.shieldSignPersonalMessage;
+  signTypedData: typeof Actions.shieldSignTypedData;
+  readRpc: (chainId: number, method: string, params: unknown) => Promise<unknown>;
+  broadcastState: (state: ShieldTabStateSnapshot) => void;
+  sendTabMessage: (tabId: number, envelope: ShieldPushEventEnvelope) => Promise<void>;
+  openFallbackConfirmWindow: (confirmId: string) => Promise<void>;
+  hasActiveSidePanel: () => boolean;
+}
+
+const CONFIRM_TIMEOUT_MS = 5 * 60_000;
+const SESSION_CONNECTED_KEY = 'shield_connected_origins_v1';
+const TOKEN_META_TIMEOUT_MS = 1_500;
+
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T | null> {
+  return Promise.race([promise, new Promise<null>(resolve => setTimeout(() => resolve(null), ms))]).catch(() => null);
+}
+
+async function resolveApprovalTokenMeta(
+  chainId: number,
+  token: Address,
+  standard: 'erc20' | 'permit2' | 'nft-all',
+  readRpc: (chainId: number, method: string, params: unknown) => Promise<unknown>
+): Promise<{ tokenSymbol?: string; tokenDecimals?: number }> {
+  if (standard === 'nft-all') return {};
+  const meta = SHIELD_CHAIN_METADATA[chainId];
+  const lowerToken = token.toLowerCase();
+  if (meta) {
+    if (lowerToken === meta.usdc.toLowerCase()) return { tokenSymbol: 'USDC', tokenDecimals: 6 };
+    if (lowerToken === meta.wrappedNative.toLowerCase()) {
+      return { tokenSymbol: meta.wrappedSymbol, tokenDecimals: 18 };
+    }
+  }
+  const decCall = encodeFunctionData({ abi: erc20Abi, functionName: 'decimals' });
+  const symCall = encodeFunctionData({ abi: erc20Abi, functionName: 'symbol' });
+  const [decRes, symRes] = await Promise.allSettled([
+    withTimeout(readRpc(chainId, 'eth_call', [{ to: token, data: decCall }, 'latest']), TOKEN_META_TIMEOUT_MS),
+    withTimeout(readRpc(chainId, 'eth_call', [{ to: token, data: symCall }, 'latest']), TOKEN_META_TIMEOUT_MS)
+  ]);
+  let tokenDecimals: number | undefined;
+  let tokenSymbol: string | undefined;
+  if (decRes.status === 'fulfilled') {
+    const rawDec = decRes.value;
+    if (typeof rawDec === 'string' && rawDec.startsWith('0x') && rawDec.length > 2) {
+      try {
+        const dec = Number(decodeFunctionResult({ abi: erc20Abi, functionName: 'decimals', data: rawDec as Hex }));
+        if (Number.isSafeInteger(dec) && dec >= 0 && dec <= 36) tokenDecimals = dec;
+      } catch {
+        // Ignore malformed decimals response so symbol can still resolve.
+      }
+    }
+  }
+  if (symRes.status === 'fulfilled') {
+    const rawSym = symRes.value;
+    if (typeof rawSym === 'string' && rawSym.startsWith('0x') && rawSym.length > 2) {
+      let sym = '';
+      try {
+        sym = String(decodeFunctionResult({ abi: erc20Abi, functionName: 'symbol', data: rawSym as Hex })).trim();
+      } catch {
+        if (rawSym.length === 66) {
+          try {
+            sym = hexToString(rawSym as Hex, { size: 32 })
+              .split('\0')
+              .join('')
+              .trim();
+          } catch {
+            sym = '';
+          }
+        }
+      }
+      if (sym) tokenSymbol = sym.slice(0, 24);
+    }
+  }
+  return {
+    ...(tokenSymbol ? { tokenSymbol } : {}),
+    ...(tokenDecimals !== undefined ? { tokenDecimals } : {})
+  };
+}
+
+function serializeSimulation(
+  sim: ShieldConfirmContext['simulation'],
+  assetMetaMap?: Map<string, { tokenSymbol?: string; tokenDecimals?: number }>
+): SerializedSimulationResult | undefined {
+  if (!sim) return undefined;
+  return {
+    ok: sim.ok,
+    gasEstimate: sim.gasEstimate === null ? null : sim.gasEstimate.toString(),
+    limitedSimulation: sim.limitedSimulation,
+    assetChanges: sim.assetChanges.map(c => {
+      const meta = assetMetaMap?.get(c.token.toLowerCase());
+      return {
+        ...c,
+        amount: c.amount.toString(),
+        ...(meta?.tokenSymbol ? { tokenSymbol: meta.tokenSymbol } : {}),
+        ...(meta?.tokenDecimals !== undefined ? { tokenDecimals: meta.tokenDecimals } : {})
+      };
+    }),
+    approvalChanges: sim.approvalChanges.map(a => ({ ...a, amount: a.amount.toString() })),
+    ...(sim.revertReason !== undefined ? { revertReason: sim.revertReason } : {})
+  };
+}
+
+function serializeApprovals(
+  intents: ShieldConfirmContext['detectedApprovals'],
+  metaMap?: Map<string, { tokenSymbol?: string; tokenDecimals?: number }>
+): SerializedApprovalIntent[] | undefined {
+  return intents?.map(i => {
+    const meta = metaMap?.get(`${i.token.toLowerCase()}:${i.standard}`);
+    return {
+      ...i,
+      amount: i.amount.toString(),
+      ...(meta?.tokenSymbol ? { tokenSymbol: meta.tokenSymbol } : {}),
+      ...(meta?.tokenDecimals !== undefined ? { tokenDecimals: meta.tokenDecimals } : {})
+    };
+  });
+}
+
+function estimateDisplayFeeUsd(ctx: ShieldConfirmContext): string | undefined {
+  if (ctx.kind !== 'tx') return undefined;
+  const gas = ctx.simulation?.gasEstimate;
+  if (!gas || gas <= 0n) return '~$0.02';
+  // Conservative L2 estimate at ~0.05 gwei & $3k ETH -> ~0.15 micro-USD per 1k gas; clamped to $0.50 cap.
+  const cents = Math.min(50, Math.max(1, Number((gas * 15n) / 100_000_000n) || 1));
+  return `$${(cents / 100).toFixed(2)}`;
+}
+
+function createDefaultReadRpc() {
+  return defaultReadRpc(chainId => {
+    const chain = evmRpcChain(chainId);
+    const url = chain?.rpcUrls.default.http[0];
+    if (!url) throw new ShieldProviderRpcError(4902, `No RPC URL configured for chain ${chainId}`);
+    return url;
+  });
+}
+
+function defaultSendTabMessage(tabId: number, envelope: ShieldPushEventEnvelope): Promise<void> {
+  const send = browser?.tabs?.sendMessage;
+  if (typeof send !== 'function') return Promise.resolve();
+  return Promise.resolve(send(tabId, envelope, { frameId: 0 }))
+    .then(() => undefined)
+    .catch(() => undefined);
+}
+
+async function defaultOpenConfirmWindow(confirmId: string): Promise<void> {
+  const create = browser?.windows?.create;
+  if (typeof create !== 'function') return;
+  const url = browser.runtime.getURL(`confirm.html#?shieldConfirm=${encodeURIComponent(confirmId)}`);
+  await create({
+    url,
+    type: 'popup',
+    width: 390,
+    height: 620,
+    focused: true
+  }).catch(() => undefined);
+}
+
+export class ShieldBackRouter {
+  private activeTabId: number | null = null;
+  private sidePanelOpen = false;
+  private broadcastFn: ((state: ShieldTabStateSnapshot) => void) | null = null;
+  private webViewSenderFn: ((origin: string, envelope: ShieldPushEventEnvelope) => Promise<void>) | null = null;
+  private readonly mobileSessions = new Map<string, Omit<TabMetaState, 'tabId'>>();
+  private activeMobileSessionId: string | null = null;
+  private readonly tabsById = new Map<number, TabMetaState>();
+  private readonly providers = new Map<string, ShieldEip1193Provider>();
+  private readonly pendingConfirms = new Map<string, PendingConfirmEntry>();
+  private readonly connectedOrigins = new Set<string>();
+  private sessionHydrated = false;
+
+  constructor(private readonly depsOverride?: Partial<ShieldRouterDeps>) {}
+
+  setBroadcast(fn: (state: ShieldTabStateSnapshot) => void): void {
+    this.broadcastFn = fn;
+  }
+
+  setWebViewEventSender(fn: ((origin: string, envelope: ShieldPushEventEnvelope) => Promise<void>) | null): void {
+    this.webViewSenderFn = fn;
+  }
+
+  setActiveMobileSession(sessionId: string | null): void {
+    this.activeMobileSessionId = sessionId;
+    this.emitSnapshot(this.buildSnapshot());
+  }
+
+  private resolveMobileKey(sessionId?: string): string {
+    return sessionId && sessionId.length > 0 ? sessionId : '__default__';
+  }
+
+  private async loadConnectedOrigins(): Promise<void> {
+    if (this.sessionHydrated) return;
+    this.sessionHydrated = true;
+    try {
+      const sess = (
+        browser as unknown as { storage?: { session?: { get(k: string): Promise<Record<string, unknown>> } } }
+      )?.storage?.session;
+      if (!sess || typeof sess.get !== 'function') return;
+      const stored = await sess.get(SESSION_CONNECTED_KEY);
+      const list = stored?.[SESSION_CONNECTED_KEY];
+      if (Array.isArray(list)) {
+        for (const item of list) {
+          if (typeof item === 'string') this.connectedOrigins.add(item);
+        }
+      }
+    } catch {
+      // Optional in mobile/test runtimes.
+    }
+  }
+
+  private persistConnectedOrigins(): void {
+    try {
+      const sess = (
+        browser as unknown as {
+          storage?: { session?: { set(items: Record<string, unknown>): Promise<void> } };
+        }
+      )?.storage?.session;
+      if (!sess || typeof sess.set !== 'function') return;
+      void sess.set({ [SESSION_CONNECTED_KEY]: Array.from(this.connectedOrigins) }).catch(() => undefined);
+    } catch {
+      // Optional in mobile/test runtimes.
+    }
+  }
+
+  private markOriginConnected(accountPublicKey: string, origin: string): void {
+    this.connectedOrigins.add(`${accountPublicKey}::${origin}`);
+    this.persistConnectedOrigins();
+  }
+
+  private unmarkOriginConnected(accountPublicKey: string | null, origin: string): void {
+    if (accountPublicKey) {
+      this.connectedOrigins.delete(`${accountPublicKey}::${origin}`);
+    } else {
+      for (const k of Array.from(this.connectedOrigins)) {
+        if (k.endsWith(`::${origin}`)) this.connectedOrigins.delete(k);
+      }
+    }
+    this.persistConnectedOrigins();
+  }
+
+  private deps(): ShieldRouterDeps {
+    return {
+      isUnlocked: () => store.getState().status === WalletStatus.Ready,
+      getActiveAccountPublicKey: () => store.getState().currentAccount?.publicKey ?? null,
+      getOrCreateBurner: Actions.shieldGetOrCreateBurner,
+      rotateBurner: Actions.shieldRotateBurner,
+      updateBurner: Actions.shieldUpdateBurner,
+      listBurners: Actions.shieldListBurners,
+      signEvmOp: Actions.shieldSignEvmOp,
+      signSlotEvmOp: Actions.shieldSignSlotEvmOp,
+      previewAddresses: Actions.shieldPreviewAddresses,
+      signPersonalMessage: Actions.shieldSignPersonalMessage,
+      signTypedData: Actions.shieldSignTypedData,
+      readRpc: createDefaultReadRpc(),
+      broadcastState: state => this.broadcastFn?.(state),
+      sendTabMessage: defaultSendTabMessage,
+      openFallbackConfirmWindow: defaultOpenConfirmWindow,
+      hasActiveSidePanel: () => this.sidePanelOpen,
+      ...this.depsOverride
+    };
+  }
+
+  setSidePanelOpen(open: boolean): void {
+    this.sidePanelOpen = open;
+  }
+
+  onTabActivated(tabId: number): void {
+    if (!Number.isSafeInteger(tabId) || tabId < 0) return;
+    this.activeTabId = tabId;
+    const state = this.tabsById.get(tabId);
+    extensionBadgeArbiter.setTabZone(tabId, state?.zone ?? 'private', true);
+    this.emitSnapshot(this.buildSnapshot());
+  }
+
+  onTabRemoved(tabId: number): void {
+    const removed = this.tabsById.get(tabId);
+    this.tabsById.delete(tabId);
+    extensionBadgeArbiter.removeTab(tabId);
+    if (removed?.zone === 'public' && removed.burner?.mode === 'oneshot') {
+      const stillOpenElsewhere = Array.from(this.tabsById.values()).some(t => t.origin === removed.origin);
+      if (!stillOpenElsewhere) {
+        const d = this.deps();
+        const pk = d.isUnlocked() ? d.getActiveAccountPublicKey() : null;
+        if (pk) {
+          this.unmarkOriginConnected(pk, removed.origin);
+          this.providers.delete(`${pk}::${removed.origin}`);
+          void d.rotateBurner(pk, removed.origin, removed.burner.chainId).catch(() => undefined);
+        }
+      }
+    }
+    if (this.activeTabId === tabId) {
+      this.activeTabId = null;
+      this.emitSnapshot(this.buildSnapshot());
+    }
+  }
+
+  onMobileSessionClosed(sessionId: string): void {
+    const mKey = this.resolveMobileKey(sessionId);
+    const removed = this.mobileSessions.get(mKey);
+    if (!removed && this.activeMobileSessionId !== mKey) return;
+    this.mobileSessions.delete(mKey);
+    if (removed?.zone === 'public' && removed.burner?.mode === 'oneshot') {
+      const stillOpenElsewhere =
+        Array.from(this.mobileSessions.values()).some(s => s.origin === removed.origin) ||
+        Array.from(this.tabsById.values()).some(t => t.origin === removed.origin);
+      if (!stillOpenElsewhere) {
+        const d = this.deps();
+        const pk = d.isUnlocked() ? d.getActiveAccountPublicKey() : null;
+        if (pk) {
+          this.unmarkOriginConnected(pk, removed.origin);
+          this.providers.delete(`${pk}::${removed.origin}`);
+          void d.rotateBurner(pk, removed.origin, removed.burner.chainId).catch(() => undefined);
+        }
+      }
+    }
+    if (this.activeMobileSessionId === mKey) {
+      this.activeMobileSessionId = null;
+      this.emitSnapshot(this.buildSnapshot());
+    }
+  }
+
+  getActiveTabState(): ShieldTabStateSnapshot {
+    return this.buildSnapshot();
+  }
+
+  getPendingConfirm(confirmId: string): ShieldPendingConfirmView | null {
+    return this.pendingConfirms.get(confirmId)?.view ?? null;
+  }
+
+  resolveConfirm(
+    confirmId: string,
+    approved: boolean,
+    clampedCalls?: Array<{ to: Address; value: string; data: Hex }>
+  ): boolean {
+    const pending = this.pendingConfirms.get(confirmId);
+    if (!pending) return false;
+    clearTimeout(pending.timer);
+    this.pendingConfirms.delete(confirmId);
+    const parsedClamped: BatchCall[] | undefined = clampedCalls?.map(c => ({
+      to: c.to,
+      value: BigInt(c.value),
+      data: c.data
+    }));
+    pending.resolve({ approved, ...(parsedClamped ? { clampedCalls: parsedClamped } : {}) });
+    this.emitSnapshot(this.buildSnapshot());
+    return true;
+  }
+
+  private emitSnapshot(snap: ShieldTabStateSnapshot): void {
+    try {
+      this.deps().broadcastState(snap);
+    } catch {
+      // Non-fatal
+    }
+  }
+
+  private buildSnapshot(): ShieldTabStateSnapshot {
+    const tab = this.activeTabId !== null ? (this.tabsById.get(this.activeTabId) ?? null) : null;
+    const activeMobile =
+      this.activeMobileSessionId !== null ? (this.mobileSessions.get(this.activeMobileSessionId) ?? null) : null;
+    const effective = tab ?? (this.activeTabId === null && activeMobile ? { tabId: null, ...activeMobile } : null);
+    let firstConfirm: ShieldPendingConfirmView | null = null;
+    for (const entry of this.pendingConfirms.values()) {
+      if (!effective || entry.view.origin === effective.origin) {
+        firstConfirm = entry.view;
+        break;
+      }
+    }
+    const d = this.deps();
+    const pk = d.isUnlocked() ? d.getActiveAccountPublicKey() : null;
+    const connectedOrigins = pk
+      ? Array.from(this.connectedOrigins)
+          .filter(k => k.startsWith(`${pk}::`))
+          .map(k => k.slice(pk.length + 2))
+      : [];
+    return {
+      tabId: effective?.tabId ?? this.activeTabId,
+      origin: effective?.origin ?? null,
+      title: effective?.title,
+      favicon: effective?.favicon,
+      zone: effective?.zone ?? 'private',
+      chainId: effective?.chainId ?? SHIELD_DEFAULT_CHAIN_ID,
+      burner: effective?.burner ?? null,
+      pendingConfirm: firstConfirm,
+      connectedOrigins
+    };
+  }
+
+  private providerFor(accountPublicKey: string, origin: string): ShieldEip1193Provider {
+    const key = `${accountPublicKey}::${origin}`;
+    const existing = this.providers.get(key);
+    if (existing) return existing;
+    const d = this.deps();
+    const provider = createShieldEip1193Provider({
+      origin,
+      accountPublicKey,
+      getOrCreateBurner: d.getOrCreateBurner,
+      updateBurner: d.updateBurner,
+      signEvmOp: (pk, orig, cid, req) => d.signEvmOp(pk, orig, cid, req as RelaySignRequest),
+      signPersonalMessage: d.signPersonalMessage,
+      signTypedData: d.signTypedData,
+      readRpc: d.readRpc,
+      confirmAction: ctx => this.requestUserConfirmation(ctx),
+      quoteJitUsdcToWeth: async ({ chainId, burnerAddress, shortfallWei }) => {
+        const chainMeta = SHIELD_CHAIN_METADATA[chainId];
+        if (!chainMeta) {
+          throw new ShieldProviderRpcError(4902, `Unsupported Shield chain ${chainId}`);
+        }
+        try {
+          const rawWeth = await d.readRpc(chainId, 'eth_call', [
+            {
+              to: chainMeta.wrappedNative,
+              data: encodeFunctionData({ abi: erc20Abi, functionName: 'balanceOf', args: [burnerAddress] })
+            },
+            'latest'
+          ]);
+          const wethBalance =
+            typeof rawWeth === 'string' && rawWeth.startsWith('0x') && rawWeth.length > 2 ? BigInt(rawWeth) : 0n;
+          if (wethBalance >= shortfallWei) {
+            return [];
+          }
+        } catch {
+          // Fall through to explicit insufficient ETH error below.
+        }
+        throw new ShieldProviderRpcError(
+          4902,
+          `Insufficient ${chainMeta.nativeSymbol} or ${chainMeta.wrappedSymbol} for value call. Send ${chainMeta.nativeSymbol} or ${chainMeta.wrappedSymbol} to this burner first.`
+        );
+      },
+      onJobSettled: async settledBurner => {
+        if (settledBurner.mode !== 'oneshot') return;
+        try {
+          const rotated = await d.rotateBurner(accountPublicKey, origin, settledBurner.chainId);
+          this.onBurnerRotated(accountPublicKey, origin, rotated);
+        } catch (err) {
+          console.warn('[ShieldBackRouter] One-shot post-settlement rotation failed:', err);
+        }
+      }
+    });
+    this.providers.set(key, provider);
+    return provider;
+  }
+
+  private async hydrateProviderIfConnected(
+    accountPublicKey: string,
+    origin: string,
+    provider: ShieldEip1193Provider
+  ): Promise<IShieldBurner | null> {
+    await this.loadConnectedOrigins();
+    if (!this.connectedOrigins.has(`${accountPublicKey}::${origin}`) || provider.getConnectedBurner()) {
+      return provider.getConnectedBurner();
+    }
+    const list = await this.deps()
+      .listBurners(accountPublicKey, false)
+      .catch(() => []);
+    const active = list.find(b => b.origin === origin && !b.retiredAt) ?? null;
+    if (active) {
+      provider.hydrateConnectedBurner(active);
+    }
+    return active;
+  }
+
+  private async requestUserConfirmation(ctx: ShieldConfirmContext): Promise<ShieldConfirmDecision> {
+    const id = `sh_cfm_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+    const d = this.deps();
+    let metaMap: Map<string, { tokenSymbol?: string; tokenDecimals?: number }> | undefined;
+    let assetMetaMap: Map<string, { tokenSymbol?: string; tokenDecimals?: number }> | undefined;
+    const erc20AssetTokens = Array.from(
+      new Set(
+        (ctx.simulation?.assetChanges ?? [])
+          .filter(c => c.tokenType === 'erc20')
+          .map(c => c.token.toLowerCase() as Address)
+      )
+    );
+    if ((ctx.detectedApprovals && ctx.detectedApprovals.length > 0) || erc20AssetTokens.length > 0) {
+      metaMap = new Map();
+      assetMetaMap = new Map();
+      await Promise.all([
+        ...(ctx.detectedApprovals ?? []).map(async a => {
+          const m = await resolveApprovalTokenMeta(ctx.chainId, a.token, a.standard, d.readRpc);
+          metaMap!.set(`${a.token.toLowerCase()}:${a.standard}`, m);
+          if (a.standard === 'erc20') {
+            assetMetaMap!.set(a.token.toLowerCase(), m);
+          }
+        }),
+        ...erc20AssetTokens.map(async token => {
+          if (assetMetaMap!.has(token)) return;
+          const m = await resolveApprovalTokenMeta(ctx.chainId, token, 'erc20', d.readRpc);
+          assetMetaMap!.set(token, m);
+        })
+      ]);
+    }
+    const view: ShieldPendingConfirmView = {
+      id,
+      kind: ctx.kind,
+      origin: ctx.origin,
+      chainId: ctx.chainId,
+      burnerAddress: ctx.burner.address,
+      mode: ctx.burner.mode,
+      dirtyApprovals: ctx.burner.dirtyApprovals,
+      calls: ctx.calls?.map(c => ({ to: c.to, value: c.value.toString(), data: c.data })),
+      simulation: serializeSimulation(ctx.simulation, assetMetaMap),
+      detectedApprovals: serializeApprovals(ctx.detectedApprovals, metaMap),
+      message: ctx.message,
+      typedData: ctx.typedData,
+      feeEstimateUsd: ctx.feeEstimateUsd ?? estimateDisplayFeeUsd(ctx),
+      createdAt: Date.now()
+    };
+    return new Promise<ShieldConfirmDecision>(resolve => {
+      const timer = setTimeout(() => {
+        if (this.pendingConfirms.delete(id)) {
+          this.emitSnapshot(this.buildSnapshot());
+          resolve({ approved: false });
+        }
+      }, CONFIRM_TIMEOUT_MS);
+      this.pendingConfirms.set(id, { view, resolve, timer });
+      this.emitSnapshot(this.buildSnapshot());
+      if (!this.deps().hasActiveSidePanel() && !isMobile()) {
+        void this.deps().openFallbackConfirmWindow(id);
+      }
+    });
+  }
+
+  private updateTabsForOrigin(
+    origin: string,
+    updater: (tab: TabMetaState) => void,
+    pushEnvelope?: ShieldPushEventEnvelope
+  ): void {
+    const d = this.deps();
+    for (const tab of this.tabsById.values()) {
+      if (tab.origin !== origin) continue;
+      updater(tab);
+      extensionBadgeArbiter.setTabZone(tab.tabId, tab.zone, tab.tabId === this.activeTabId);
+      if (pushEnvelope) void d.sendTabMessage(tab.tabId, pushEnvelope);
+    }
+    for (const [mKey, mState] of this.mobileSessions.entries()) {
+      if (mState.origin !== origin) continue;
+      const tmp: TabMetaState = { tabId: -1, ...mState };
+      updater(tmp);
+      this.mobileSessions.set(mKey, {
+        origin: tmp.origin,
+        title: tmp.title,
+        favicon: tmp.favicon,
+        zone: tmp.zone,
+        chainId: tmp.chainId,
+        burner: tmp.burner
+      });
+    }
+    if (pushEnvelope && this.webViewSenderFn) {
+      void this.webViewSenderFn(origin, pushEnvelope).catch(() => undefined);
+    }
+    this.emitSnapshot(this.buildSnapshot());
+  }
+
+  async connectTabFromPanel(
+    accountPublicKey: string,
+    rawOrigin: string,
+    chainId = SHIELD_DEFAULT_CHAIN_ID,
+    mode: ShieldBurnerMode = 'sticky'
+  ): Promise<ShieldTabStateSnapshot> {
+    const origin = normalizeShieldOrigin(rawOrigin);
+    if (!isShieldSupportedChain(chainId)) {
+      throw new ShieldProviderRpcError(4902, `Unsupported Shield chain ${chainId}`);
+    }
+    const provider = this.providerFor(accountPublicKey, origin);
+    const createdBurner = await this.deps().getOrCreateBurner(accountPublicKey, origin, chainId, mode);
+    provider.hydrateConnectedBurner(createdBurner);
+    await provider.request({ method: 'eth_requestAccounts' });
+    if (provider.getChainId() !== chainId) {
+      await provider.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: toHex(chainId) }] });
+    }
+    const burner = provider.getConnectedBurner() ?? createdBurner;
+    this.markOriginConnected(accountPublicKey, origin);
+    if (isMobile() || this.activeTabId === null) {
+      const mKey = this.activeMobileSessionId ?? '__default__';
+      this.activeMobileSessionId = mKey;
+      this.mobileSessions.set(mKey, {
+        origin,
+        zone: 'public',
+        chainId,
+        burner
+      });
+    }
+    this.updateTabsForOrigin(
+      origin,
+      tab => {
+        tab.zone = 'public';
+        tab.chainId = chainId;
+        tab.burner = burner;
+      },
+      { __shieldEvent: true, event: 'accountsChanged', args: [[burner.address]] }
+    );
+    return this.buildSnapshot();
+  }
+
+  async disconnectTabFromPanel(rawOrigin: string): Promise<ShieldTabStateSnapshot> {
+    const origin = normalizeShieldOrigin(rawOrigin);
+    let wasOneShotBurner: IShieldBurner | null = null;
+    for (const provider of this.providers.values()) {
+      if (provider.origin === origin) {
+        wasOneShotBurner = provider.getConnectedBurner();
+        await provider.request({ method: 'wallet_revokePermissions' }).catch(() => undefined);
+      }
+    }
+    const d = this.deps();
+    const pk = d.isUnlocked() ? d.getActiveAccountPublicKey() : null;
+    this.unmarkOriginConnected(pk, origin);
+    this.updateTabsForOrigin(
+      origin,
+      tab => {
+        if (!wasOneShotBurner && tab.burner) wasOneShotBurner = tab.burner;
+        tab.zone = 'private';
+        tab.burner = null;
+      },
+      { __shieldEvent: true, event: 'accountsChanged', args: [[]] }
+    );
+    if (wasOneShotBurner?.mode === 'oneshot' && pk) {
+      this.providers.delete(`${pk}::${origin}`);
+      await d.rotateBurner(pk, origin, wasOneShotBurner.chainId).catch(() => undefined);
+    }
+    return this.buildSnapshot();
+  }
+
+  async switchChainFromPanel(
+    accountPublicKey: string,
+    rawOrigin: string,
+    chainId: number
+  ): Promise<ShieldTabStateSnapshot> {
+    const origin = normalizeShieldOrigin(rawOrigin);
+    const provider = this.providerFor(accountPublicKey, origin);
+    await provider.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: toHex(chainId) }] });
+    const burner = provider.getConnectedBurner();
+    this.updateTabsForOrigin(
+      origin,
+      tab => {
+        tab.chainId = chainId;
+        if (burner) tab.burner = burner;
+      },
+      { __shieldEvent: true, event: 'chainChanged', args: [toHex(chainId)] }
+    );
+    return this.buildSnapshot();
+  }
+
+  async setModeFromPanel(
+    accountPublicKey: string,
+    rawOrigin: string,
+    mode: ShieldBurnerMode
+  ): Promise<ShieldTabStateSnapshot> {
+    const origin = normalizeShieldOrigin(rawOrigin);
+    const updated = await this.deps().updateBurner(accountPublicKey, origin, { mode });
+    const existingProvider = this.providers.get(`${accountPublicKey}::${origin}`);
+    if (existingProvider?.getConnectedBurner()) {
+      existingProvider.hydrateConnectedBurner(updated);
+    }
+    this.updateTabsForOrigin(origin, tab => {
+      tab.burner = updated;
+    });
+    return this.buildSnapshot();
+  }
+
+  onBurnerRotated(accountPublicKey: string, rawOrigin: string, burner: IShieldBurner): void {
+    const origin = normalizeShieldOrigin(rawOrigin);
+    this.providers.delete(`${accountPublicKey}::${origin}`);
+    const provider = this.providerFor(accountPublicKey, origin);
+    provider.hydrateConnectedBurner(burner);
+    this.markOriginConnected(accountPublicKey, origin);
+    this.updateTabsForOrigin(
+      origin,
+      tab => {
+        tab.zone = 'public';
+        tab.burner = burner;
+        tab.chainId = burner.chainId;
+      },
+      { __shieldEvent: true, event: 'accountsChanged', args: [[burner.address]] }
+    );
+  }
+
+  onBurnerUpdated(accountPublicKey: string, rawOrigin: string, burner: IShieldBurner): void {
+    const origin = normalizeShieldOrigin(rawOrigin);
+    const existingProvider = this.providers.get(`${accountPublicKey}::${origin}`);
+    if (existingProvider?.getConnectedBurner()) {
+      existingProvider.hydrateConnectedBurner(burner);
+    }
+    this.updateTabsForOrigin(origin, tab => {
+      if (tab.burner?.accountPublicKey === accountPublicKey || tab.zone === 'public') {
+        tab.burner = burner;
+      }
+    });
+    this.emitSnapshot(this.buildSnapshot());
+  }
+
+  onBurnerRetired(accountPublicKey: string, rawOrigin: string): void {
+    const origin = normalizeShieldOrigin(rawOrigin);
+    this.providers.delete(`${accountPublicKey}::${origin}`);
+    this.unmarkOriginConnected(accountPublicKey, origin);
+    this.updateTabsForOrigin(
+      origin,
+      tab => {
+        tab.zone = 'private';
+        tab.burner = null;
+      },
+      { __shieldEvent: true, event: 'accountsChanged', args: [[]] }
+    );
+  }
+
+  async submitInternalBatch(
+    accountPublicKey: string,
+    rawOrigin: string,
+    chainId: number,
+    calls: Array<{ to: Address; value: string; data: Hex }>,
+    target?: { siteIndex: number; epoch: number }
+  ): Promise<{ jobId: Hex; txHash: Hex }> {
+    const origin = target && rawOrigin.startsWith('recovered://') ? rawOrigin : normalizeShieldOrigin(rawOrigin);
+    if (!isShieldSupportedChain(chainId)) {
+      throw new ShieldProviderRpcError(4902, `Unsupported Shield chain ${chainId}`);
+    }
+    const normalizedCalls = calls.map(c => ({
+      to: c.to.toLowerCase() as Address,
+      value: BigInt(c.value || '0'),
+      data: c.data
+    }));
+    const d = this.deps();
+    if (target) {
+      const previews = await d.previewAddresses(accountPublicKey, target.siteIndex, 1, 1, target.epoch);
+      const derivedSlot = previews.find(p => p.siteIndex === target.siteIndex && p.epoch === target.epoch);
+      if (!derivedSlot) {
+        throw new ShieldProviderRpcError(-32603, 'Could not derive target Shield burner slot address');
+      }
+      const slotAddress = derivedSlot.address;
+      const allBurners = await d.listBurners(accountPublicKey, true).catch(() => []);
+      const matched = allBurners.find(b => b.siteIndex === target.siteIndex && b.epoch === target.epoch) ?? null;
+      const targetBurner: IShieldBurner = matched
+        ? { ...matched, chainId }
+        : {
+            origin,
+            accountPublicKey,
+            siteIndex: target.siteIndex,
+            epoch: target.epoch,
+            retry: 0,
+            address: slotAddress,
+            mode: 'sticky',
+            chainId,
+            dirtyApprovals: false,
+            activeApprovals: [],
+            createdAt: 0,
+            lastActiveAt: 0
+          };
+      const slotProvider = createShieldEip1193Provider({
+        origin: matched?.origin ?? origin,
+        accountPublicKey,
+        getOrCreateBurner: async () => targetBurner,
+        updateBurner: async (_pk, _orig, patch) => ({ ...targetBurner, ...patch }),
+        signEvmOp: (pk, _orig, cid, req) =>
+          d.signSlotEvmOp(pk, target.siteIndex, target.epoch, cid, req as RelaySignRequest),
+        signPersonalMessage: d.signPersonalMessage,
+        signTypedData: d.signTypedData,
+        readRpc: d.readRpc,
+        confirmAction: async () => ({ approved: true })
+      });
+      slotProvider.hydrateConnectedBurner(targetBurner);
+      return slotProvider.submitInternalBatch(normalizedCalls);
+    }
+
+    const list = await d.listBurners(accountPublicKey, false);
+    const burner = list.find(b => b.origin === origin && !b.retiredAt) ?? null;
+    if (!burner) {
+      throw new ShieldProviderRpcError(4100, 'No active Shield burner found for this origin');
+    }
+    const provider = this.providerFor(accountPublicKey, origin);
+    provider.hydrateConnectedBurner(burner);
+    if (provider.getChainId() !== chainId) {
+      await provider.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: toHex(chainId) }] });
+    }
+    return provider.submitInternalBatch(normalizedCalls);
+  }
+
+  async handlePageRequest(
+    rawOrigin: string,
+    payload: ShieldPagePayload,
+    port?: Runtime.Port,
+    _sessionId?: string
+  ): Promise<unknown> {
+    const origin = normalizeShieldOrigin(rawOrigin);
+    const tabId = port?.sender?.tab?.id ?? null;
+    const mKey = this.resolveMobileKey(_sessionId);
+    const isTopFrame = port?.sender?.frameId === undefined || port.sender.frameId === 0;
+    const d = this.deps();
+    await this.loadConnectedOrigins();
+
+    if (payload.kind === 'tab-active') {
+      if (!isTopFrame) return { __shield: true, ignored: 'subframe' };
+      const pk = d.isUnlocked() ? d.getActiveAccountPublicKey() : null;
+      const persistedConnected = Boolean(pk && this.connectedOrigins.has(`${pk}::${origin}`));
+      if (tabId !== null && Number.isSafeInteger(tabId) && tabId >= 0) {
+        this.activeTabId = tabId;
+        const prev = this.tabsById.get(tabId);
+        let burner = prev?.origin === origin && prev.burner?.accountPublicKey === pk ? prev.burner : null;
+        if (!burner && pk) {
+          const list = await d.listBurners(pk, false).catch(() => []);
+          burner = list.find(b => b.origin === origin && !b.retiredAt) ?? null;
+        }
+        const isPublic = (prev?.origin === origin && prev.zone === 'public') || (persistedConnected && Boolean(burner));
+        if (isPublic && burner && pk) {
+          this.providerFor(pk, origin).hydrateConnectedBurner(burner);
+        }
+        const next: TabMetaState = {
+          tabId,
+          origin,
+          title: payload.title,
+          favicon: payload.favicon,
+          zone: isPublic ? 'public' : 'private',
+          chainId: burner?.chainId ?? prev?.chainId ?? SHIELD_DEFAULT_CHAIN_ID,
+          burner
+        };
+        this.tabsById.set(tabId, next);
+        extensionBadgeArbiter.setTabZone(tabId, next.zone, true);
+        this.emitSnapshot(this.buildSnapshot());
+      } else {
+        if (mKey !== '__default__') {
+          this.mobileSessions.delete('__default__');
+        }
+        this.activeMobileSessionId = mKey;
+        const prev = this.mobileSessions.get(mKey);
+        let burner = prev?.origin === origin && prev.burner?.accountPublicKey === pk ? prev.burner : null;
+        if (!burner && pk) {
+          const list = await d.listBurners(pk, false).catch(() => []);
+          burner = list.find(b => b.origin === origin && !b.retiredAt) ?? null;
+        }
+        const isPublic = (prev?.origin === origin && prev.zone === 'public') || (persistedConnected && Boolean(burner));
+        if (isPublic && burner && pk) {
+          this.providerFor(pk, origin).hydrateConnectedBurner(burner);
+        }
+        this.mobileSessions.set(mKey, {
+          origin,
+          title: payload.title,
+          favicon: payload.favicon,
+          zone: isPublic ? 'public' : 'private',
+          chainId: burner?.chainId ?? prev?.chainId ?? SHIELD_DEFAULT_CHAIN_ID,
+          burner
+        });
+        this.emitSnapshot(this.buildSnapshot());
+      }
+      return { __shield: true, ok: true };
+    }
+
+    if (!isTopFrame) {
+      return { error: { code: 4100, message: 'Burner Shield is only available in top-level frames' } };
+    }
+
+    // RPC request (fast-path bypasses dAppQueue completely!)
+    const { method, params } = payload;
+    try {
+      if (SHIELD_READ_ONLY_RPC_METHODS.has(method)) {
+        const activeChainId =
+          (tabId !== null ? this.tabsById.get(tabId)?.chainId : this.mobileSessions.get(mKey)?.chainId) ??
+          SHIELD_DEFAULT_CHAIN_ID;
+        const result = await d.readRpc(activeChainId, method, params ?? []);
+        return { result };
+      }
+
+      if (!d.isUnlocked()) {
+        throw new ShieldProviderRpcError(4100, 'Wallet is locked. Unlock Bread to use Burner Shield.');
+      }
+      const accountPublicKey = d.getActiveAccountPublicKey();
+      if (!accountPublicKey) {
+        throw new ShieldProviderRpcError(4100, 'No active Bread account selected.');
+      }
+
+      const provider = this.providerFor(accountPublicKey, origin);
+      const burnerBefore =
+        (await this.hydrateProviderIfConnected(accountPublicKey, origin, provider)) ?? provider.getConnectedBurner();
+      const result = await provider.request({ method, params });
+
+      if (method === 'eth_requestAccounts' || method === 'wallet_requestPermissions') {
+        const burner = provider.getConnectedBurner();
+        this.markOriginConnected(accountPublicKey, origin);
+        if (tabId !== null && Number.isSafeInteger(tabId) && tabId >= 0) {
+          const existing = this.tabsById.get(tabId);
+          this.tabsById.set(tabId, {
+            tabId,
+            origin,
+            title: existing?.title,
+            favicon: existing?.favicon,
+            zone: 'public',
+            chainId: provider.getChainId(),
+            burner
+          });
+          extensionBadgeArbiter.setTabZone(tabId, 'public', tabId === this.activeTabId || this.activeTabId === null);
+        } else {
+          const existing = this.mobileSessions.get(mKey);
+          if (!this.activeMobileSessionId) this.activeMobileSessionId = mKey;
+          this.mobileSessions.set(mKey, {
+            origin,
+            title: existing?.title,
+            favicon: existing?.favicon,
+            zone: 'public',
+            chainId: provider.getChainId(),
+            burner
+          });
+        }
+        this.updateTabsForOrigin(
+          origin,
+          tab => {
+            tab.zone = 'public';
+            tab.chainId = provider.getChainId();
+            tab.burner = burner;
+          },
+          { __shieldEvent: true, event: 'accountsChanged', args: [burner ? [burner.address] : []] }
+        );
+      } else if (method === 'wallet_switchEthereumChain' || method === 'wallet_addEthereumChain') {
+        const nextChain = provider.getChainId();
+        const burner = provider.getConnectedBurner();
+        if (tabId === null && !this.mobileSessions.has(mKey)) {
+          this.mobileSessions.set(mKey, {
+            origin,
+            zone: burner ? 'public' : 'private',
+            chainId: nextChain,
+            burner
+          });
+        }
+        this.updateTabsForOrigin(
+          origin,
+          tab => {
+            tab.chainId = nextChain;
+            if (burner) tab.burner = burner;
+          },
+          { __shieldEvent: true, event: 'chainChanged', args: [toHex(nextChain)] }
+        );
+      } else if (method === 'wallet_revokePermissions') {
+        this.unmarkOriginConnected(accountPublicKey, origin);
+        const burner =
+          burnerBefore ?? (tabId !== null ? this.tabsById.get(tabId)?.burner : this.mobileSessions.get(mKey)?.burner);
+        if (tabId === null && !this.mobileSessions.has(mKey)) {
+          this.mobileSessions.set(mKey, {
+            origin,
+            zone: 'private',
+            chainId: provider.getChainId(),
+            burner: null
+          });
+        }
+        this.updateTabsForOrigin(
+          origin,
+          tab => {
+            tab.zone = 'private';
+            tab.burner = null;
+          },
+          { __shieldEvent: true, event: 'accountsChanged', args: [[]] }
+        );
+        if (burner?.mode === 'oneshot') {
+          this.providers.delete(`${accountPublicKey}::${origin}`);
+          await d.rotateBurner(accountPublicKey, origin, burner.chainId).catch(() => undefined);
+        }
+      } else if (!FAST_PATH_METHODS.has(method)) {
+        // After interactive tx/sign update burner cache in active snapshot.
+        const burner = provider.getConnectedBurner();
+        if (burner) {
+          this.updateTabsForOrigin(origin, tab => {
+            tab.burner = burner;
+          });
+        }
+      }
+
+      return { result };
+    } catch (err) {
+      if (err instanceof ShieldProviderRpcError) {
+        return { error: { code: err.code, message: err.message, data: err.data } };
+      }
+      const message = err instanceof Error ? err.message : 'Burner Shield request failed';
+      return { error: { code: 4900, message } };
+    }
+  }
+
+  resetSession(): void {
+    for (const tabId of this.tabsById.keys()) {
+      extensionBadgeArbiter.removeTab(tabId);
+    }
+    this.activeTabId = null;
+    this.mobileSessions.clear();
+    this.activeMobileSessionId = null;
+    this.tabsById.clear();
+    this.providers.clear();
+    for (const p of this.pendingConfirms.values()) {
+      clearTimeout(p.timer);
+      p.resolve({ approved: false });
+    }
+    this.pendingConfirms.clear();
+    this.emitSnapshot(this.buildSnapshot());
+  }
+
+  resetForTests(): void {
+    this.activeTabId = null;
+    this.sidePanelOpen = false;
+    this.mobileSessions.clear();
+    this.activeMobileSessionId = null;
+    this.webViewSenderFn = null;
+    this.tabsById.clear();
+    this.providers.clear();
+    this.connectedOrigins.clear();
+    this.sessionHydrated = false;
+    for (const p of this.pendingConfirms.values()) clearTimeout(p.timer);
+    this.pendingConfirms.clear();
+  }
+}
+
+export const shieldBackRouter = new ShieldBackRouter();
+try {
+  Actions.registerShieldResetListener?.(() => shieldBackRouter.resetSession());
+} catch {
+  // Optional in isolated test environments mocking ./actions.
+}
