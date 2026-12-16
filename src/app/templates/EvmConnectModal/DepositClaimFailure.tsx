@@ -10,8 +10,6 @@ import { Notice } from 'components/ui/Notice';
 import { getCurrentLocale } from 'lib/i18n/core';
 import { formatHoldDeadline } from 'lib/i18n/hold-deadline';
 import {
-  adoptableNotesOf,
-  getTransactionById,
   initiateConsumeTransaction,
   requestSWTransactionProcessing,
   startBackgroundTransactionProcessing
@@ -21,11 +19,11 @@ import { compareAccountIds } from 'lib/miden/activity/utils';
 import type { ITransaction } from 'lib/miden/db/types';
 import { useMidenContext } from 'lib/miden/front';
 import { autoConsumedNoteIds } from 'lib/miden/front/auto-managed-notes';
+import { useClaimableNotes } from 'lib/miden/front/claimable-notes';
 import { zustandProvider } from 'lib/miden/front/guardian-sync';
 import { ClaimFeeRefusedError } from 'lib/miden/transaction/claim-fee';
 import type { FailedNoteClaim } from 'lib/miden/transaction/failed-claims';
 import { retryRefusalText } from 'lib/miden/transaction/retry-refusal';
-import type { ConsumableNote } from 'lib/miden/types';
 import { isExtension } from 'lib/platform';
 import { isAutoConsumeEnabled, isDelegateProofEnabled } from 'lib/settings/helpers';
 import { useWalletStore } from 'lib/store';
@@ -44,43 +42,25 @@ interface RetryRefusal {
 }
 
 /**
- * The deposit's note as the claim queue takes it, with the pairing facts that its failed claim recorded (sender,
- * faucet, amount). The USDCx mint pairing (`takeUsdcxBridgeInInfo`) reads these facts from the new claim when it
- * completes, so a claim queued by note id alone, which records no facts, could never mark the deposit received.
- */
-function carriesMoreAssetsOf(claim: ITransaction, noteId: string): Pick<ConsumableNote, 'carriesMoreAssets'> {
-  const carriesMoreAssets = claim.consumedNotes?.find(note => note.id === noteId)?.carriesMoreAssets;
-  return carriesMoreAssets === undefined ? {} : { carriesMoreAssets };
-}
-
-async function depositNoteOf(failure: FailedNoteClaim): Promise<ConsumableNote> {
-  const claim = await getTransactionById(failure.claimId);
-  const facts = adoptableNotesOf(claim)?.find(note => note.id === failure.noteId);
-  if (facts === undefined || facts.amount === undefined || !facts.senderAddress || !facts.faucetId) {
-    throw new Error(`The claim ${failure.claimId} keeps no facts for the note ${failure.noteId}`);
-  }
-  return {
-    id: facts.id,
-    faucetId: facts.faucetId,
-    senderAddress: facts.senderAddress,
-    amount: facts.amount.toString(),
-    // What the failed claim knew of the note's other assets: the queue's fee check reads it, and absence reads unknown.
-    ...carriesMoreAssetsOf(claim, facts.id),
-    isBeingClaimed: false,
-    type: claim.noteType ?? 'unknown'
-  };
-}
-
-/**
  * Retry of a deposit's failed claim. It reads the claim state again first, so a claim that the queue already started
  * is not raced, and then queues a new claim of the deposit's note alone, as the Activity card's Retry does
  * (`initiateConsumeTransaction` with a manual retry). The queue checks every other claim of the note in the same write
  * (`queueConsumeRows`), so a claim that auto-consume queued in the meantime answers the Retry. It never replays the
  * failed row: that row can be a batch whose other notes were claimed since.
+ *
+ * The note is the one the account's claim list holds, read live: it carries the ownership that the queue requires of
+ * a claim (`isOwnClaimableNote`) and the facts that the USDCx pairing reads, which the failed row does not keep. A
+ * note the list holds only from its persisted cache can be spent or recalled already, so it is not claimed, as on the
+ * Activity card.
  */
 function useDepositClaimRetry(deposit: ITransaction) {
   const { t } = useTranslation();
   const { signTransaction } = useMidenContext();
+  const { data: claimableNotes } = useClaimableNotes(deposit.accountId);
+  const liveNoteOf = useCallback(
+    (noteId: string) => claimableNotes?.find(note => note.id === noteId && note.fromCache !== true),
+    [claimableNotes]
+  );
   const [isRetrying, setIsRetrying] = useState(false);
   const [refusal, setRefusal] = useState<RetryRefusal | null>(null);
 
@@ -93,14 +73,18 @@ function useDepositClaimRetry(deposit: ITransaction) {
       // No failure now: the live read removes the block.
       if (fresh === undefined) return;
       claimId = fresh.claimId;
+      const note = liveNoteOf(fresh.noteId);
+      if (note === undefined) {
+        setRefusal({
+          claimId: fresh.claimId,
+          title: t('depositClaimRetryFailed'),
+          message: t('noteUnavailable'),
+          errorId: 'raw_pending_activity_retry_failed'
+        });
+        return;
+      }
       // A manual retry: it does not wait for the backoff of the unattended claims.
-      await initiateConsumeTransaction(
-        deposit.accountId,
-        await depositNoteOf(fresh),
-        isDelegateProofEnabled(),
-        true,
-        'claim'
-      );
+      await initiateConsumeTransaction(deposit.accountId, note, isDelegateProofEnabled(), true, 'claim');
     } catch (error) {
       const shownClaimId = claimId ?? '';
       if (error instanceof ClaimFeeRefusedError) {
@@ -125,9 +109,9 @@ function useDepositClaimRetry(deposit: ITransaction) {
     } catch (error) {
       console.warn('[deposit] could not start the claim processing', error);
     }
-  }, [deposit, signTransaction, t]);
+  }, [deposit, liveNoteOf, signTransaction, t]);
 
-  return { isRetrying, refusal, retry };
+  return { isRetrying, refusal, retry, liveNoteOf };
 }
 
 /** The next-attempt line: the time of the next unattended claim, or "soon" once that time has passed. */
@@ -181,7 +165,9 @@ export interface DepositClaimFailureProps {
  */
 export const DepositClaimFailure: React.FC<DepositClaimFailureProps> = ({ deposit, failure, symbol, className }) => {
   const { t } = useTranslation();
-  const { isRetrying, refusal, retry } = useDepositClaimRetry(deposit);
+  const { isRetrying, refusal, retry, liveNoteOf } = useDepositClaimRetry(deposit);
+  // Retry waits until the claim list holds the note from a live read.
+  const canRetry = liveNoteOf(failure.noteId) !== undefined;
   const shownRefusal = refusal !== null && (refusal.claimId === '' || refusal.claimId === failure.claimId);
   const nextAttemptAt = useUnattendedClaim(deposit, failure) ? failure.nextAttemptAt : undefined;
 
@@ -225,7 +211,7 @@ export const DepositClaimFailure: React.FC<DepositClaimFailureProps> = ({ deposi
         variant={ButtonVariant.Secondary}
         title={t('retry')}
         isLoading={isRetrying}
-        disabled={isRetrying}
+        disabled={isRetrying || !canRetry}
         onClick={() => {
           retry();
         }}

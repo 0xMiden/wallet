@@ -23,17 +23,11 @@ jest.mock('@capacitor/clipboard', () => ({
 
 const mockRequeue = jest.fn();
 const mockInitiateConsume = jest.fn();
-const mockGetTransactionById = jest.fn();
 const mockRequestSW = jest.fn();
 const mockStartBackground = jest.fn();
 jest.mock('lib/miden/activity', () => ({
   requeueFailedTransaction: (...args: unknown[]) => mockRequeue(...args),
   initiateConsumeTransaction: (...args: unknown[]) => mockInitiateConsume(...args),
-  getTransactionById: (...args: unknown[]) => mockGetTransactionById(...args),
-  adoptableNotesOf: (...args: unknown[]) =>
-    jest
-      .requireActual<typeof import('lib/miden/activity/bridge-in')>('lib/miden/activity/bridge-in')
-      .adoptableNotesOf(...(args as Parameters<typeof import('lib/miden/activity/bridge-in').adoptableNotesOf>)),
   requestSWTransactionProcessing: () => mockRequestSW(),
   startBackgroundTransactionProcessing: (...args: unknown[]) => mockStartBackground(...args)
 }));
@@ -50,6 +44,20 @@ jest.mock('lib/platform', () => ({
   isExtension: () => mockIsExtension
 }));
 let mockAutoConsume = true;
+// The account's claim list, as `useClaimableNotes` gives it: the deposit's note read live, with its ownership.
+const liveNote = {
+  id: 'note-1',
+  faucetId: 'usdcx-faucet',
+  senderAddress: 'usdcx-faucet',
+  amount: '1000000',
+  isBeingClaimed: false,
+  standardPayment: true,
+  type: 'public'
+};
+let mockClaimableNotes: Array<Record<string, unknown>> | undefined = [liveNote];
+jest.mock('lib/miden/front/claimable-notes', () => ({
+  useClaimableNotes: () => ({ data: mockClaimableNotes })
+}));
 let mockRotationPending = false;
 jest.mock('lib/store', () => ({
   useWalletStore: (select: (state: unknown) => unknown) =>
@@ -99,26 +107,10 @@ beforeEach(() => {
   mockAutoConsume = true;
   mockRotationPending = false;
   mockFloorFee = 10;
+  mockClaimableNotes = [liveNote];
   mockClipboardWrite.mockResolvedValue(undefined);
   mockRequeue.mockResolvedValue(undefined);
   mockInitiateConsume.mockResolvedValue('new-claim');
-  mockGetTransactionById.mockImplementation(async (id: string) => failedBatch(id));
-});
-
-// A failed auto-consume batch of the deposit's note and another note, each with its pairing facts.
-const failedBatch = (id: string): ITransaction => ({
-  id,
-  type: 'consume',
-  accountId: 'account',
-  status: ITransactionStatus.Failed,
-  displayIcon: 'RECEIVE',
-  initiatedAt: 2,
-  noteId: 'note-1',
-  noteIds: ['note-1', 'note-2'],
-  consumedNotes: [
-    { id: 'note-1', senderAddress: 'usdcx-faucet', faucetId: 'usdcx-faucet', amount: 1_000_000n },
-    { id: 'note-2', senderAddress: 'someone', faucetId: 'usdcx-faucet', amount: 5n }
-  ]
 });
 
 describe('DepositClaimFailure', () => {
@@ -188,7 +180,6 @@ describe('DepositClaimFailure', () => {
 
     await waitFor(() => expect(mockRequestSW).toHaveBeenCalledTimes(1));
     expect(mockGetDepositClaimFailure).toHaveBeenCalledWith(deposit);
-    expect(mockGetTransactionById).toHaveBeenCalledWith('claim-2');
     expect(mockInitiateConsume).toHaveBeenCalledWith(
       'account',
       expect.objectContaining({ id: 'note-1' }),
@@ -200,8 +191,9 @@ describe('DepositClaimFailure', () => {
   });
 
   // The failed row can be a batch whose other note was claimed since: Retry queues a claim of the deposit's note alone,
-  // with its pairing facts, through the queue's dedup, and never replays the batch row.
-  it('queues a claim of the deposit note alone, with its facts, instead of replaying the failed batch', async () => {
+  // through the queue's dedup, and never replays the batch row. The note is the claim list's own, so it carries the
+  // ownership the queue checks for a claim (`isOwnClaimableNote`) and the facts the USDCx pairing reads.
+  it('queues a claim of the claim list note alone instead of replaying the failed batch', async () => {
     mockGetDepositClaimFailure.mockResolvedValue(failureWith({ claimId: 'batch' }));
     render(<DepositClaimFailure deposit={deposit} failure={failureWith()} symbol="USDCx" />);
 
@@ -212,15 +204,35 @@ describe('DepositClaimFailure', () => {
     expect(mockInitiateConsume).toHaveBeenCalledTimes(1);
     const [accountId, note, , manualRetry, entryPoint] = mockInitiateConsume.mock.calls[0];
     expect(accountId).toBe('account');
-    expect(note).toMatchObject({
-      id: 'note-1',
-      faucetId: 'usdcx-faucet',
-      senderAddress: 'usdcx-faucet',
-      amount: '1000000',
-      isBeingClaimed: false
-    });
+    expect(note).toBe(liveNote);
+    expect(note).toMatchObject({ standardPayment: true });
     expect(manualRetry).toBe(true);
     expect(entryPoint).toBe('claim');
+  });
+
+  // A persisted cached note can be spent or recalled already: Retry waits for the live list, as the Activity card does.
+  it.each([
+    ['holds the note only from its cache', () => [{ ...liveNote, fromCache: true }]],
+    ['does not hold the note', () => []],
+    ['has not loaded', () => undefined]
+  ])('offers no Retry while the claim list %s', (_name, notes) => {
+    mockClaimableNotes = notes();
+    render(<DepositClaimFailure deposit={deposit} failure={failureWith()} symbol="USDCx" />);
+
+    expect(screen.getByTestId('deposit-claim-retry')).toBeDisabled();
+    fireEvent.click(screen.getByTestId('deposit-claim-retry'));
+    expect(mockInitiateConsume).not.toHaveBeenCalled();
+  });
+
+  it('refuses a Retry whose fresh failure names a note the claim list does not hold live', async () => {
+    mockGetDepositClaimFailure.mockResolvedValue(failureWith({ noteId: 'note-2' }));
+    render(<DepositClaimFailure deposit={deposit} failure={failureWith()} symbol="USDCx" />);
+
+    fireEvent.click(screen.getByTestId('deposit-claim-retry'));
+
+    expect(await screen.findByTestId('deposit-claim-retry-error')).toHaveTextContent('noteUnavailable');
+    expect(mockInitiateConsume).not.toHaveBeenCalled();
+    expect(mockRequestSW).not.toHaveBeenCalled();
   });
 
   it('starts the in-process queue off the extension', async () => {
