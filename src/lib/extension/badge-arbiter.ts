@@ -50,7 +50,7 @@ export class BadgeArbiter {
     if (tabId === null || !Number.isSafeInteger(tabId) || tabId < 0) return;
     this.tabZones.set(tabId, zone);
     if (makeActive) this.activeTabId = tabId;
-    this.render(tabId);
+    this.render();
   }
 
   setActiveTab(tabId: number | null): void {
@@ -78,7 +78,7 @@ export class BadgeArbiter {
     this.tabZones.clear();
   }
 
-  private render(explicitTabId?: number): void {
+  private render(): void {
     const { primary, supportsTextColor } = resolveBadgeApis();
     if (!primary?.setBadgeText) return;
 
@@ -100,15 +100,6 @@ export class BadgeArbiter {
         void primary.setBadgeText({ text: '' });
         void primary.setBadgeBackgroundColor?.({ color: ALERT_UNREAD_COLOR });
         if (supportsTextColor) void primary.setBadgeTextColor?.({ color: BADGE_TEXT_COLOR });
-      }
-
-      if (explicitTabId !== undefined) {
-        const tabIsPublic = this.tabZones.get(explicitTabId) === 'public';
-        void primary.setBadgeText({ tabId: explicitTabId, text: tabIsPublic ? SHIELD_PUBLIC_BADGE_TEXT : '' });
-        void primary.setBadgeBackgroundColor?.({
-          tabId: explicitTabId,
-          color: tabIsPublic ? SHIELD_PUBLIC_ZONE_COLOR : ALERT_UNREAD_COLOR
-        });
       }
     } catch {
       // Ignore unsupported badge calls in tests/older runtimes

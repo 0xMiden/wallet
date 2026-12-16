@@ -43,7 +43,8 @@ describe('BadgeArbiter', () => {
     const arbiter = new BadgeArbiter();
     arbiter.setTabZone(10, 'public', true);
     arbiter.setTabZone(11, 'private', true);
-    expect(mockSetText).toHaveBeenLastCalledWith({ tabId: 11, text: '' });
+    expect(mockSetText).toHaveBeenLastCalledWith({ text: '' });
+    expect(mockSetText.mock.calls.every(([arg]) => !('tabId' in arg))).toBe(true);
     expect(arbiter.getActiveZone()).toBe('private');
 
     arbiter.setActiveTab(10);
@@ -51,6 +52,44 @@ describe('BadgeArbiter', () => {
     expect(arbiter.getActiveZone()).toBe('public');
 
     arbiter.removeTab(10);
+    expect(mockSetText).toHaveBeenLastCalledWith({ text: '' });
     expect(arbiter.getActiveZone()).toBe('private');
+  });
+
+  it('prevents per-tab overrides from shadowing global alerts or leaving stale dots after zone change', () => {
+    const perTabText = new Map<number, string>();
+    let globalText = '';
+    const perTabBg = new Map<number, string>();
+    let globalBg = '';
+
+    (globalThis as any).chrome = {
+      action: {
+        setBadgeText: jest.fn((details: { text: string; tabId?: number }) => {
+          if (details.tabId !== undefined) perTabText.set(details.tabId, details.text);
+          else globalText = details.text;
+        }),
+        setBadgeBackgroundColor: jest.fn((details: { color: string; tabId?: number }) => {
+          if (details.tabId !== undefined) perTabBg.set(details.tabId, details.color);
+          else globalBg = details.color;
+        }),
+        setBadgeTextColor: mockSetTextColor
+      }
+    };
+
+    const effectiveText = (tabId: number) => (perTabText.has(tabId) ? perTabText.get(tabId)! : globalText);
+    const effectiveBg = (tabId: number) => (perTabBg.has(tabId) ? perTabBg.get(tabId)! : globalBg);
+
+    const arbiter = new BadgeArbiter();
+    arbiter.setTabZone(10, 'public', true);
+    expect(effectiveText(10)).toBe('●');
+
+    arbiter.updateAlerts(3, true);
+    expect(effectiveText(10)).toBe('3');
+    expect(effectiveBg(10)).toBe('#DC2626');
+    expect(effectiveText(99)).toBe('3');
+
+    arbiter.setTabZone(10, 'private', false);
+    arbiter.updateAlerts(0, false);
+    expect(effectiveText(10)).toBe('');
   });
 });
