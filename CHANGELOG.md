@@ -2,6 +2,7 @@
 
 ## 1.19.6 (TBD)
 
+- [CHANGE][ci] Make the mainnet nightly Epoch bridge loop and Epoch recovery opt-in via the run_epoch workflow input (disabled by default).
 - [FIX][ci] Break mainnet Swap amount probing on pair-wide solver liquidity/pause refusals before price expiry, and skip Markets mainnet specs when published config disables Perps or Predictions.
 - [FIX][ci] Select Public order type during mainnet nightly Swap review, fail closed before arming when Swap submit stays disabled, and recognize audited interrupted Swap checkpoint 49221248529.
 
