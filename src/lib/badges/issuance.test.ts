@@ -607,15 +607,116 @@ describe('fully settled swap evidence', () => {
     expect(h.awards()).toEqual([]);
   });
 
-  it('awards miniapp-explorer only for committed Mainnet shield funding rows', async () => {
-    const uncommitted = harness([base({ type: 'bridged-send', extraInputs: { shieldFunding: true } })]);
+  it('awards miniapp-explorer only for committed Mainnet shield funding rows with confirmed bridge delivery', async () => {
+    const deliveredNearIntents = base({
+      type: 'bridged-send',
+      extraInputs: { provider: 'near-intents', shieldFunding: true, oneClick: { phase: 'delivered' } }
+    });
+    const uncommitted = harness([deliveredNearIntents]);
     jest.mocked(uncommitted.source.isCommitted).mockResolvedValue(false);
     await uncommitted.issuer.refresh();
     expect(uncommitted.awards()).toEqual([]);
 
-    const committed = harness([base({ type: 'bridged-send', extraInputs: { shieldFunding: true } })]);
+    const committed = harness([deliveredNearIntents]);
     await committed.issuer.refresh();
     expect(committed.awards()).toEqual(['miniapp-explorer']);
+
+    expect(
+      badgeCandidates(
+        [
+          base({
+            id: 'delivered-usdcx',
+            type: 'bridged-send',
+            extraInputs: { provider: 'usdcx', shieldFunding: true, usdcxBurn: { phase: 'confirmed' } }
+          }),
+          base({
+            id: 'delivered-epoch',
+            type: 'bridged-send',
+            extraInputs: { provider: 'epoch', shieldFunding: true, epochStatus: 'confirmed' }
+          }),
+          base({
+            id: 'delivered-agglayer',
+            type: 'bridged-send',
+            extraInputs: { provider: 'agglayer', shieldFunding: true, claimStatus: 'claimed' }
+          })
+        ],
+        ['account-a'],
+        ['miniapp-explorer']
+      )
+    ).toHaveLength(3);
+
+    const rejectedCases: ITransaction[] = [
+      base({ id: 'no-provider', type: 'bridged-send', extraInputs: { shieldFunding: true } }),
+      base({
+        id: 'near-refunded',
+        type: 'bridged-send',
+        extraInputs: { provider: 'near-intents', shieldFunding: true, oneClick: { phase: 'refunded' } }
+      }),
+      base({
+        id: 'near-pending',
+        type: 'bridged-send',
+        extraInputs: { provider: 'near-intents', shieldFunding: true, oneClick: { phase: 'pending-deposit' } }
+      }),
+      base({
+        id: 'near-expired',
+        type: 'bridged-send',
+        extraInputs: { provider: 'near-intents', shieldFunding: true, oneClick: { phase: 'expired' } }
+      }),
+      base({
+        id: 'usdcx-pending',
+        type: 'bridged-send',
+        extraInputs: { provider: 'usdcx', shieldFunding: true, usdcxBurn: { phase: 'pending' } }
+      }),
+      base({
+        id: 'usdcx-discarded',
+        type: 'bridged-send',
+        extraInputs: { provider: 'usdcx', shieldFunding: true, usdcxBurn: { phase: 'discarded' } }
+      }),
+      base({
+        id: 'usdcx-withdrawal-failed',
+        type: 'bridged-send',
+        extraInputs: {
+          provider: 'usdcx',
+          shieldFunding: true,
+          usdcxBurn: { phase: 'confirmed', withdrawal: { status: 'failed' } }
+        }
+      }),
+      base({
+        id: 'usdcx-withdrawal-expired',
+        type: 'bridged-send',
+        extraInputs: {
+          provider: 'usdcx',
+          shieldFunding: true,
+          usdcxBurn: { phase: 'confirmed', withdrawal: { status: 'expired' } }
+        }
+      }),
+      base({
+        id: 'epoch-pending',
+        type: 'bridged-send',
+        extraInputs: { provider: 'epoch', shieldFunding: true, epochStatus: 'pending' }
+      }),
+      base({
+        id: 'epoch-failed',
+        type: 'bridged-send',
+        extraInputs: { provider: 'epoch', shieldFunding: true, epochStatus: 'failed' }
+      }),
+      base({
+        id: 'epoch-claim-failed',
+        type: 'bridged-send',
+        extraInputs: { provider: 'epoch', shieldFunding: true, epochStatus: 'confirmed', claimStatus: 'failed' }
+      }),
+      base({
+        id: 'agglayer-ready',
+        type: 'bridged-send',
+        extraInputs: { provider: 'agglayer', shieldFunding: true, claimStatus: 'ready' }
+      }),
+      base({
+        id: 'agglayer-failed',
+        type: 'bridged-send',
+        extraInputs: { provider: 'agglayer', shieldFunding: true, claimStatus: 'failed' }
+      })
+    ];
+    expect(badgeCandidates(rejectedCases, ['account-a'], ['miniapp-explorer'])).toEqual([]);
   });
 
   it('matches hex and bech32 equivalent faucet IDs for first-swap and first-deposit evidence while preserving safeguards', () => {

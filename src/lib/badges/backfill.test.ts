@@ -157,11 +157,62 @@ it('does not award reclaimed swaps or unavailable tasks', () => {
   );
   expect(
     badgesFromHistory(
-      [row({ type: 'bridged-send', extraInputs: { shieldFunding: true } })],
+      [
+        row({
+          type: 'bridged-send',
+          extraInputs: { provider: 'near-intents', shieldFunding: true, oneClick: { phase: 'delivered' } }
+        })
+      ],
       ['account-a'],
       ['miniapp-explorer']
     )
   ).toEqual(['miniapp-explorer']);
+  expect(
+    badgesFromHistory(
+      [
+        row({
+          id: 'usdcx-ok',
+          type: 'bridged-send',
+          extraInputs: { provider: 'usdcx', shieldFunding: true, usdcxBurn: { phase: 'confirmed' } }
+        })
+      ],
+      ['account-a'],
+      ['miniapp-explorer']
+    )
+  ).toEqual(['miniapp-explorer']);
+  expect(
+    badgesFromHistory(
+      [
+        row({ id: 'missing-provider', type: 'bridged-send', extraInputs: { shieldFunding: true } }),
+        row({
+          id: 'near-refunded',
+          type: 'bridged-send',
+          extraInputs: { provider: 'near-intents', shieldFunding: true, oneClick: { phase: 'refunded' } }
+        }),
+        row({
+          id: 'usdcx-failed',
+          type: 'bridged-send',
+          extraInputs: {
+            provider: 'usdcx',
+            shieldFunding: true,
+            usdcxBurn: { phase: 'confirmed', withdrawal: { status: 'failed' } }
+          }
+        }),
+        row({
+          id: 'epoch-failed',
+          type: 'bridged-send',
+          extraInputs: { provider: 'epoch', shieldFunding: true, epochStatus: 'failed' }
+        }),
+        row({
+          id: 'agglayer-pending',
+          type: 'bridged-send',
+          extraInputs: { provider: 'agglayer', shieldFunding: true, claimStatus: 'pending' }
+        })
+      ],
+      ['account-a'],
+      ['miniapp-explorer']
+    )
+  ).toEqual([]);
 });
 
 function source(earned: BadgeId[] = []): BadgeBackfillSource {

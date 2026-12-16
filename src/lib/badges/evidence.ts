@@ -103,6 +103,30 @@ function consumedBalance(row: ITransaction, faucetId: string): BalanceRequiremen
   return { accountId: row.accountId, faucetId, minimumNonce: String(BigInt(nonce) + 1n) };
 }
 
+/** Return whether a `bridged-send` Shield funding row has confirmed downstream bridge delivery. */
+export function hasDeliveredShieldFunding(row: ITransaction): boolean {
+  if (row.type !== 'bridged-send' || !positive(row.amount)) return false;
+  const extra = row.extraInputs;
+  if (extra?.shieldFunding !== true) return false;
+  if (extra.claimStatus === 'failed' || extra.epochStatus === 'failed') return false;
+  switch (extra.provider) {
+    case 'near-intents':
+      return extra.oneClick?.phase === 'delivered';
+    case 'usdcx':
+      return (
+        extra.usdcxBurn?.phase === 'confirmed' &&
+        extra.usdcxBurn.withdrawal?.status !== 'failed' &&
+        extra.usdcxBurn.withdrawal?.status !== 'expired'
+      );
+    case 'epoch':
+      return extra.epochStatus === 'confirmed';
+    case 'agglayer':
+      return extra.claimStatus === 'claimed';
+    default:
+      return false;
+  }
+}
+
 /**
  * Candidate selection is deliberately weaker than issuance: every named chain transaction must
  * still be confirmed by the synced SDK record. Missing provenance never means Mainnet.
@@ -171,12 +195,7 @@ export function badgeCandidates(
       const balance = claim ? consumedBalance(claim, faucetId) : undefined;
       if (balance) result.push({ badge: 'first-deposit', transactionIds: [transactionId], balances: [balance] });
     }
-    if (
-      badges.includes('miniapp-explorer') &&
-      row.type === 'bridged-send' &&
-      row.extraInputs?.shieldFunding === true &&
-      positive(row.amount)
-    ) {
+    if (badges.includes('miniapp-explorer') && hasDeliveredShieldFunding(row)) {
       result.push({ badge: 'miniapp-explorer', transactionIds: [transactionId] });
     }
     if (!badges.includes('first-swap') || row.type !== 'swap' || !positive(row.amount) || !row.faucetId) continue;
