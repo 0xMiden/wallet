@@ -284,15 +284,25 @@ export async function buildDefaultReturnToMidenCalls(params: {
       }
     ];
   } else if (source?.route === 'cctp-executor') {
-    const [{ buildDepositForBurnWithHookAndFeesArgs, quoteExecutorBurnForBudget }, { TOKEN_MESSENGER_WITH_FEES_ABI }] =
-      await Promise.all([import('lib/usdcx/executor'), import('lib/usdcx/protocol')]);
+    const [
+      {
+        buildDepositForBurnWithHookAndFeesArgs,
+        buildExecutorBurnIntent,
+        quoteExecutorBurn,
+        quoteExecutorBurnForBudget
+      },
+      { TOKEN_MESSENGER_WITH_FEES_ABI }
+    ] = await Promise.all([import('lib/usdcx/executor'), import('lib/usdcx/protocol')]);
     const remoteRecipient = usdcxRemoteRecipientFor(params.destinationMidenAddress);
-    const plan = await quoteExecutorBurnForBudget(
-      params.totalUsdcAmount,
-      source,
-      remoteRecipient,
-      params.burnerAddress
-    );
+    let plan: Awaited<ReturnType<typeof quoteExecutorBurnForBudget>>;
+    if (params.dry) {
+      // Dry probes use one minimal Circle quote so small-balance deduct sweeps never fail on budget <= feeTotalAmount.
+      const dryIntent = buildExecutorBurnIntent('0.000001', source, remoteRecipient, params.burnerAddress);
+      const dryQuote = await quoteExecutorBurn(source, dryIntent);
+      plan = { intent: dryIntent, quote: dryQuote };
+    } else {
+      plan = await quoteExecutorBurnForBudget(params.totalUsdcAmount, source, remoteRecipient, params.burnerAddress);
+    }
     const approveAmount = plan.intent.value + plan.quote.feeTotalAmount;
     const burnArgs = buildDepositForBurnWithHookAndFeesArgs(source, plan.intent, plan.quote, params.burnerAddress);
     return [
@@ -561,12 +571,20 @@ export async function executeBurnAndSweep(params: ExecuteBurnAndSweepParams): Pr
       }
       sweptUsdcAmount = totalUsdcToSweep - feeReserve;
     }
-    const bridgeCalls = await buildReturnToMidenCalls({
-      chainId: params.inventory.chainId,
-      burnerAddress: params.burner.address,
-      totalUsdcAmount: sweptUsdcAmount,
-      destinationMidenAddress: params.destinationMidenAddress
-    });
+    let bridgeCalls: BatchCall[];
+    try {
+      bridgeCalls = await buildReturnToMidenCalls({
+        chainId: params.inventory.chainId,
+        burnerAddress: params.burner.address,
+        totalUsdcAmount: sweptUsdcAmount,
+        destinationMidenAddress: params.destinationMidenAddress
+      });
+    } catch (err) {
+      if (err instanceof Error && err.name === 'UsdcxForwardQuoteUnavailableError') {
+        throw new Error('Burner USDC balance is too low to cover the relay and bridge sweep fees', { cause: err });
+      }
+      throw err;
+    }
     batchCalls.push(...bridgeCalls);
     if (batchCalls.length > 0) {
       const submitted = await params.deps.submitSweepBatch(batchCalls);

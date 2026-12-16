@@ -63,6 +63,9 @@ jest.mock('lib/usdcx/deposit-target', () => ({
   usdcxRemoteRecipientFor: (...args: unknown[]) => mockUsdcxRemoteRecipientFor(...args)
 }));
 
+const mockQuoteExecutorBurn = jest.fn((...args: unknown[]) =>
+  (jest.requireActual<typeof import('lib/usdcx/executor')>('lib/usdcx/executor').quoteExecutorBurn as any)(...args)
+);
 const mockQuoteExecutorBurnForBudget = jest.fn((...args: unknown[]) =>
   (jest.requireActual<typeof import('lib/usdcx/executor')>('lib/usdcx/executor').quoteExecutorBurnForBudget as any)(
     ...args
@@ -76,8 +79,17 @@ const mockBuildExecutorArgs = jest.fn((...args: unknown[]) =>
 );
 jest.mock('lib/usdcx/executor', () => ({
   ...jest.requireActual('lib/usdcx/executor'),
+  quoteExecutorBurn: (...args: unknown[]) => mockQuoteExecutorBurn(...args),
   quoteExecutorBurnForBudget: (...args: unknown[]) => mockQuoteExecutorBurnForBudget(...args),
   buildDepositForBurnWithHookAndFeesArgs: (...args: unknown[]) => mockBuildExecutorArgs(...args)
+}));
+
+const mockFetchCctpBurnQuote = jest.fn((...args: unknown[]) =>
+  (jest.requireActual<typeof import('lib/usdcx/cctp')>('lib/usdcx/cctp').fetchCctpBurnQuote as any)(...args)
+);
+jest.mock('lib/usdcx/cctp', () => ({
+  ...jest.requireActual('lib/usdcx/cctp'),
+  fetchCctpBurnQuote: (...args: unknown[]) => mockFetchCctpBurnQuote(...args)
 }));
 
 const mockGetRelayBaseUrl = jest.fn(() =>
@@ -476,6 +488,18 @@ describe('Burner Shield Sweep & Safety Gate', () => {
           ...args
         )
       );
+      mockQuoteExecutorBurnForBudget.mockImplementation((...args: unknown[]) =>
+        (
+          jest.requireActual<typeof import('lib/usdcx/executor')>('lib/usdcx/executor')
+            .quoteExecutorBurnForBudget as any
+        )(...args)
+      );
+      mockBuildExecutorArgs.mockImplementation((...args: unknown[]) =>
+        (
+          jest.requireActual<typeof import('lib/usdcx/executor')>('lib/usdcx/executor')
+            .buildDepositForBurnWithHookAndFeesArgs as any
+        )(...args)
+      );
     }
   });
 
@@ -669,6 +693,18 @@ describe('Burner Shield Sweep & Safety Gate', () => {
         (jest.requireActual<typeof import('lib/usdcx/constant')>('lib/usdcx/constant').getUsdcxSourceChain as any)(
           ...args
         )
+      );
+      mockQuoteExecutorBurnForBudget.mockImplementation((...args: unknown[]) =>
+        (
+          jest.requireActual<typeof import('lib/usdcx/executor')>('lib/usdcx/executor')
+            .quoteExecutorBurnForBudget as any
+        )(...args)
+      );
+      mockBuildExecutorArgs.mockImplementation((...args: unknown[]) =>
+        (
+          jest.requireActual<typeof import('lib/usdcx/executor')>('lib/usdcx/executor')
+            .buildDepositForBurnWithHookAndFeesArgs as any
+        )(...args)
       );
     }
   });
@@ -986,30 +1022,34 @@ describe('Burner Shield Sweep & Safety Gate', () => {
         false
       );
 
-      // 5. dry=true cctp-executor uses quoteExecutorBurnForBudget so relay quote simulation sees non-zero signedQuote/hookData.
+      // 5. dry=true cctp-executor uses one minimal quoteExecutorBurn so relay quote simulation sees non-zero signedQuote/hookData without budget loop.
       mockGetBridgeConfigSnapshot.mockReturnValue({ config: {} } as any);
+      mockQuoteExecutorBurn.mockClear();
       mockQuoteExecutorBurnForBudget.mockClear();
       mockBuildExecutorArgs.mockClear();
       mockGetUsdcxSourceChain.mockReturnValueOnce({
         route: 'cctp-executor',
         chain: base,
+        domain: 6,
         usdc: SHIELD_CHAIN_METADATA[8453]!.usdc,
-        tokenMessengerWithFees: '0x6666666666666666666666666666666666666666'
-      } as any);
-      mockUsdcxRemoteRecipientFor.mockReturnValueOnce(`0x${'12'.repeat(32)}` as Hex);
-      mockQuoteExecutorBurnForBudget.mockResolvedValueOnce({
-        intent: {
-          value: 9_000_000n,
-          destinationCaller: `0x${'00'.repeat(12)}3333333333333333333333333333333333333333` as Hex,
-          hookData: '0xabcd' as Hex
-        },
-        quote: {
-          feeTotalAmount: 500_000n,
-          signedQuote: '0xbeef' as Hex
+        tokenMessengerWithFees: '0x6666666666666666666666666666666666666666',
+        irisApi: 'https://iris-api.circle.com',
+        target: {
+          domain: 26,
+          midenDomain: 4,
+          executor: '0x3333333333333333333333333333333333333333' as Address,
+          handler: '0x4444444444444444444444444444444444444445' as Address,
+          xReserve: '0x7777777777777777777777777777777777777778' as Address,
+          usdc: '0x8888888888888888888888888888888888888889' as Address
         }
       } as any);
+      mockUsdcxRemoteRecipientFor.mockReturnValueOnce(`0x${'12'.repeat(32)}` as Hex);
+      mockQuoteExecutorBurn.mockResolvedValueOnce({
+        feeTotalAmount: 500_000n,
+        signedQuote: '0xbeef' as Hex
+      } as any);
       mockBuildExecutorArgs.mockReturnValueOnce([
-        9_000_000n,
+        1n,
         26,
         `0x${'12'.repeat(32)}`,
         SHIELD_CHAIN_METADATA[8453]!.usdc,
@@ -1025,7 +1065,8 @@ describe('Burner Shield Sweep & Safety Gate', () => {
         dry: true
       });
       expect(dryExecutorCalls).toHaveLength(2);
-      expect(mockQuoteExecutorBurnForBudget).toHaveBeenCalledTimes(1);
+      expect(mockQuoteExecutorBurn).toHaveBeenCalledTimes(1);
+      expect(mockQuoteExecutorBurnForBudget).not.toHaveBeenCalled();
     } finally {
       mockGetBridgeConfigSnapshot.mockImplementation(() =>
         jest
@@ -1419,13 +1460,27 @@ describe('Burner Shield Sweep & Safety Gate', () => {
       mockGetUsdcxSourceChain.mockReturnValue({
         route: 'cctp-executor',
         chain: base,
+        domain: 6,
         usdc: SHIELD_CHAIN_METADATA[8453]!.usdc,
-        tokenMessengerWithFees: '0x6666666666666666666666666666666666666666'
+        tokenMessengerWithFees: '0x6666666666666666666666666666666666666666',
+        irisApi: 'https://iris-api.circle.com',
+        target: {
+          domain: 26,
+          midenDomain: 4,
+          executor: '0x3333333333333333333333333333333333333333' as Address,
+          handler: '0x4444444444444444444444444444444444444445' as Address,
+          xReserve: '0x7777777777777777777777777777777777777778' as Address,
+          usdc: '0x8888888888888888888888888888888888888889' as Address
+        }
       } as any);
       mockUsdcxRemoteRecipientFor.mockReturnValue(`0x${'12'.repeat(32)}` as Hex);
-      mockQuoteExecutorBurnForBudget.mockResolvedValue({
+      mockQuoteExecutorBurn.mockResolvedValueOnce({
+        feeTotalAmount: 100_000n,
+        signedQuote: `0x${'ef'.repeat(160)}` as Hex
+      } as any);
+      mockQuoteExecutorBurnForBudget.mockResolvedValueOnce({
         intent: {
-          value: 9_000_000n,
+          value: 9_790_000n,
           destinationCaller: `0x${'00'.repeat(12)}3333333333333333333333333333333333333333` as Hex,
           hookData: '0xabcd' as Hex
         },
@@ -1517,6 +1572,18 @@ describe('Burner Shield Sweep & Safety Gate', () => {
         (jest.requireActual<typeof import('lib/usdcx/constant')>('lib/usdcx/constant').getUsdcxSourceChain as any)(
           ...args
         )
+      );
+      mockQuoteExecutorBurnForBudget.mockImplementation((...args: unknown[]) =>
+        (
+          jest.requireActual<typeof import('lib/usdcx/executor')>('lib/usdcx/executor')
+            .quoteExecutorBurnForBudget as any
+        )(...args)
+      );
+      mockBuildExecutorArgs.mockImplementation((...args: unknown[]) =>
+        (
+          jest.requireActual<typeof import('lib/usdcx/executor')>('lib/usdcx/executor')
+            .buildDepositForBurnWithHookAndFeesArgs as any
+        )(...args)
       );
     }
   });
@@ -1668,5 +1735,175 @@ describe('Burner Shield Sweep & Safety Gate', () => {
       { tokenAddress: token8, symbol: 'WBTC', balance: 100_000_000n, decimals: 8 },
       { tokenAddress: tokenUnknown, symbol: 'UNK', balance: 42n }
     ]);
+  });
+
+  it('probes cctp-executor deduct fee with minimal quoteExecutorBurn on small balances and rejects post-deduct shortfall cleanly', async () => {
+    const baseRelayChain: RelayChainConfig = {
+      key: 'base',
+      chainId: 8453,
+      executor: '0x4444444444444444444444444444444444444444',
+      calibur: {
+        address: '0x000000009b1d0af20d8c6d0a44e162d11f9b8f00',
+        runtimeHash: `0x${'22'.repeat(32)}`,
+        domainName: 'Calibur',
+        domainVersion: '1.0.0'
+      },
+      maxFeeMicroUsd: 500_000,
+      feeRecipient: '0x5555555555555555555555555555555555555555'
+    };
+    const validAccount = {
+      chainId: 8453,
+      address: BURNER,
+      mode: 'deduct' as const,
+      executor: baseRelayChain.executor,
+      feeRecipient: baseRelayChain.feeRecipient!,
+      needsAuthorization: false,
+      authorizationNonce: 0,
+      salt: `0x${'00'.repeat(32)}` as Hex,
+      sequence: 1n,
+      feeTokens: [SHIELD_CHAIN_METADATA[8453]!.usdc],
+      allowedTargets: null,
+      balances: [],
+      relayerFunded: null
+    };
+    const relayQuote = {
+      chainId: 8453,
+      token: SHIELD_CHAIN_METADATA[8453]!.usdc,
+      recipient: baseRelayChain.feeRecipient!,
+      fee: 50_000n,
+      gas: 100_000n,
+      sequence: 1n,
+      validUntil: Math.floor(Date.now() / 1000) + 120,
+      signature: `0x${'11'.repeat(65)}` as Hex
+    };
+    const executorSource = {
+      route: 'cctp-executor' as const,
+      chain: base,
+      domain: 6,
+      usdc: SHIELD_CHAIN_METADATA[8453]!.usdc,
+      tokenMessengerWithFees: '0x6666666666666666666666666666666666666666' as Address,
+      irisApi: 'https://iris-api.circle.com',
+      target: {
+        domain: 26,
+        midenDomain: 4,
+        executor: '0x3333333333333333333333333333333333333333' as Address,
+        handler: '0x4444444444444444444444444444444444444445' as Address,
+        xReserve: '0x7777777777777777777777777777777777777778' as Address,
+        usdc: '0x8888888888888888888888888888888888888889' as Address
+      }
+    };
+
+    mockGetRelayBaseUrl.mockReturnValue('https://relay.example');
+    mockGetRelayChain.mockReturnValue(baseRelayChain);
+    mockGetBridgeConfigSnapshot.mockReturnValue({ config: {} } as any);
+    mockResolveOneClickUsdcPair.mockReturnValue(null);
+    mockGetUsdcxSourceChain.mockReturnValue(executorSource as any);
+    mockUsdcxRemoteRecipientFor.mockReturnValue(`0x${'12'.repeat(32)}` as Hex);
+    mockFetchCctpBurnQuote.mockResolvedValue({
+      feeTotalAmount: 150_000n,
+      signedQuote: `0x${'cd'.repeat(160)}` as Hex
+    });
+    mockQuoteExecutorBurn.mockClear();
+    mockQuoteExecutorBurnForBudget.mockClear();
+
+    const makeDefaultSweepParams = (usdcBalance: bigint) => ({
+      accountPublicKey: 'miden-primary',
+      origin: 'https://app.uniswap.org',
+      burner: makeBurner(),
+      destinationMidenAddress: 'miden1dest',
+      action: 'retire' as const,
+      inventory: {
+        chainId: 8453,
+        burnerAddress: BURNER,
+        nativeWei: 0n,
+        usdcBalance,
+        liquidErc20s: [],
+        nfts: [],
+        lpPositions: []
+      },
+      deps: {
+        submitSweepBatch: async () => ({
+          jobId: `0x${'aa'.repeat(32)}` as Hex,
+          txHash: `0x${'bb'.repeat(32)}` as Hex
+        }),
+        waitForSweepJob: async () => ({ status: 'succeeded' as const }),
+        retireBurner: async () => makeBurner(),
+        rotateBurner: async () => makeBurner()
+      }
+    });
+
+    try {
+      // 1. Small balance <= SHIELD_MAX_FEE_MICRO_USD (400_000n -> sampleUsdc = 1n < 150_000n Circle fee) succeeds cleanly.
+      mockFetchRelayAccount.mockResolvedValueOnce(validAccount);
+      mockFetchRelayQuote.mockResolvedValueOnce(relayQuote);
+      const smallOutcome = await executeBurnAndSweep(makeDefaultSweepParams(400_000n));
+      expect(smallOutcome).toMatchObject({ status: 'completed', sweptUsdcAmount: 345_000n });
+      expect(mockQuoteExecutorBurn).toHaveBeenCalledTimes(1);
+      expect(mockQuoteExecutorBurn).toHaveBeenCalledWith(executorSource, expect.objectContaining({ value: 1n }));
+
+      // 2. Balance just above SHIELD_MAX_FEE_MICRO_USD (600_000n -> sampleUsdc = 100_000n <= 150_000n Circle fee) succeeds cleanly.
+      mockQuoteExecutorBurn.mockClear();
+      mockFetchRelayAccount.mockResolvedValueOnce(validAccount);
+      mockFetchRelayQuote.mockResolvedValueOnce(relayQuote);
+      const midOutcome = await executeBurnAndSweep(makeDefaultSweepParams(600_000n));
+      expect(midOutcome).toMatchObject({ status: 'completed', sweptUsdcAmount: 545_000n });
+      expect(mockQuoteExecutorBurn).toHaveBeenCalledTimes(1);
+
+      // 3. Post-deduct shortfall (180_000n - 55_000n = 125_000n <= 150_000n Circle fee) surfaces explicit balance error with cause.
+      mockFetchRelayAccount.mockResolvedValueOnce(validAccount);
+      mockFetchRelayQuote.mockResolvedValueOnce(relayQuote);
+      let capturedError: unknown;
+      try {
+        await executeBurnAndSweep(makeDefaultSweepParams(180_000n));
+      } catch (e) {
+        capturedError = e;
+      }
+      expect(capturedError).toBeInstanceOf(Error);
+      expect((capturedError as Error).message).toMatch(/Burner USDC balance is too low/);
+      expect((capturedError as Error & { cause?: unknown }).cause).toBeInstanceOf(
+        jest.requireActual<typeof import('lib/usdcx/executor')>('lib/usdcx/executor').UsdcxForwardQuoteUnavailableError
+      );
+    } finally {
+      mockGetRelayBaseUrl.mockImplementation(() =>
+        jest.requireActual<typeof import('lib/evm-relay/base-url')>('lib/evm-relay/base-url').getRelayBaseUrl()
+      );
+      mockGetRelayChain.mockImplementation((...args: unknown[]) =>
+        (
+          jest.requireActual<typeof import('lib/remote-config/values')>('lib/remote-config/values').getRelayChain as any
+        )(...args)
+      );
+      mockFetchRelayAccount.mockImplementation((...args: unknown[]) =>
+        (jest.requireActual<typeof import('lib/evm-relay/client')>('lib/evm-relay/client').fetchRelayAccount as any)(
+          ...args
+        )
+      );
+      mockFetchRelayQuote.mockImplementation((...args: unknown[]) =>
+        (jest.requireActual<typeof import('lib/evm-relay/client')>('lib/evm-relay/client').fetchRelayQuote as any)(
+          ...args
+        )
+      );
+      mockGetBridgeConfigSnapshot.mockImplementation(() =>
+        jest
+          .requireActual<typeof import('lib/remote-config/runtime')>('lib/remote-config/runtime')
+          .getBridgeConfigSnapshot()
+      );
+      mockResolveOneClickUsdcPair.mockImplementation((...args: unknown[]) =>
+        (jest.requireActual<typeof import('./constants')>('./constants').resolveOneClickUsdcPair as any)(...args)
+      );
+      mockGetUsdcxSourceChain.mockImplementation((...args: unknown[]) =>
+        (jest.requireActual<typeof import('lib/usdcx/constant')>('lib/usdcx/constant').getUsdcxSourceChain as any)(
+          ...args
+        )
+      );
+      mockUsdcxRemoteRecipientFor.mockImplementation((...args: unknown[]) =>
+        (
+          jest.requireActual<typeof import('lib/usdcx/deposit-target')>('lib/usdcx/deposit-target')
+            .usdcxRemoteRecipientFor as any
+        )(...args)
+      );
+      mockFetchCctpBurnQuote.mockImplementation((...args: unknown[]) =>
+        (jest.requireActual<typeof import('lib/usdcx/cctp')>('lib/usdcx/cctp').fetchCctpBurnQuote as any)(...args)
+      );
+    }
   });
 });
