@@ -28,7 +28,6 @@ import {
 } from 'app/layouts/page-active';
 import { announceFooterMounted } from 'app/pages/Browser/peek-footer';
 import { BottomNav, BottomNavItem, SegmentedActionBar } from 'components/ui';
-import { UnreadDot } from 'components/ui/UnreadDot';
 import { usePreset, useTabBarMotion } from 'lib/animation';
 import { useHasUnreadBadges } from 'lib/badges/useWalletBadges';
 import { isSwapEnabled } from 'lib/feature-flags';
@@ -45,15 +44,15 @@ import { HistoryAction, navigate, useLocation } from 'lib/woozie';
  * The top action bar is mounted when the route is in the "home"
  * tab group (/, /send, /receive, /earn, /swap) so it stays visible across
  * Overview <-> Send <-> Receive <-> Earn <-> Swap transitions. Other tabs
- * (Perps, Predictions, Explore, Me) hide it, while Activity opens from the
- * topbar button as a pushed screen.
+ * (Activity, Explore, Me) hide it, while Markets (Spot, Perps, Predictions)
+ * opens from the topbar button as a pushed screen.
  *
  * Me is the personal tab destination. It embeds the settings groups, whose rows
  * keep the FullScreenPage drill-in used by every settings page (see PageRouter).
  */
 const TAB_ROUTES: Record<string, string> = {
   home: '/',
-  markets: '/markets',
+  activity: '/history',
   explore: '/browser',
   me: '/me'
 };
@@ -101,7 +100,7 @@ const TabPane: FC<TabPaneProps> = ({ id, active, children }) => {
 
 function activeTabFromPath(pathname: string): string {
   const segment = pathname.split('/')[1] ?? '';
-  if (segment === 'markets' || segment === 'perps' || segment === 'predictions') return 'markets';
+  if (segment === 'history') return 'activity';
   if (segment === 'browser') return 'explore';
   if (pathname === '/me') return 'me';
   return 'home';
@@ -263,13 +262,13 @@ const TabLayout: FC<PropsWithChildren> = ({ children }) => {
     {
       id: 'home',
       label: t('home'),
-      icon: <Icon name={IconName.Home} className="w-6 h-6" fill="currentColor" />,
-      unread: hasUnreadActivity && activeTab !== 'home' ? { label: t('activityUnread') } : undefined
+      icon: <Icon name={IconName.Home} className="w-6 h-6" fill="currentColor" />
     },
     {
-      id: 'markets',
-      label: t('markets'),
-      icon: <Icon name={IconName.Markets} className="w-6 h-6" />
+      id: 'activity',
+      label: t('activity'),
+      icon: <Icon name={IconName.Activity} className="w-6 h-6" />,
+      unread: hasUnreadActivity ? { label: t('activityUnread') } : undefined
     },
     {
       id: 'explore',
@@ -353,14 +352,6 @@ const TabLayout: FC<PropsWithChildren> = ({ children }) => {
   // Home tap from /send, /receive, etc. returns to Overview; a tap on the
   // route we're already on stays a silent no-op.
   const handleTabChange = (id: string) => {
-    if (id === 'markets' && activeTab === 'markets') {
-      hapticSelection();
-      if (pathname !== '/markets') {
-        navigate('/markets', HistoryAction.Push, 'bottom_nav');
-      }
-      window.dispatchEvent(new CustomEvent('markets-tab-reset'));
-      return;
-    }
     const to = TAB_ROUTES[id];
     if (to && to !== pathname) {
       hapticSelection();
@@ -379,10 +370,10 @@ const TabLayout: FC<PropsWithChildren> = ({ children }) => {
     }
   };
 
-  const handleActivityOpen = () => {
+  const handleMarketsOpen = () => {
     hapticSelection();
-    actionDiscovery.select('activity');
-    navigate('/history', HistoryAction.Push, 'home_actions');
+    actionDiscovery.select('markets');
+    navigate('/markets', HistoryAction.Push, 'home_actions');
   };
 
   // Platform-specific sizing:
@@ -421,9 +412,9 @@ const TabLayout: FC<PropsWithChildren> = ({ children }) => {
           />
           <motion.button
             type="button"
-            data-testid="topbar-activity-button"
-            aria-label={hasUnreadActivity ? `${t('activity')}, ${t('activityUnread')}` : t('activity')}
-            onClick={handleActivityOpen}
+            data-testid="topbar-markets-button"
+            aria-label={t('markets')}
+            onClick={handleMarketsOpen}
             {...tabBarMotionTokens.press}
             className={classNames(
               'relative flex size-11 shrink-0 items-center justify-center rounded-full',
@@ -432,14 +423,7 @@ const TabLayout: FC<PropsWithChildren> = ({ children }) => {
               'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary/30'
             )}
           >
-            <Icon name={IconName.Activity} size="md" />
-            <UnreadDot
-              unread={hasUnreadActivity}
-              placement="badge"
-              label={t('activityUnread')}
-              data-testid="topbar-activity-unread"
-              className={classNames('top-0.5 right-0.5', isMobile() ? 'ring-action-bar' : 'ring-app-bg')}
-            />
+            <Icon name={IconName.Markets} size="md" />
           </motion.button>
         </div>
       </div>

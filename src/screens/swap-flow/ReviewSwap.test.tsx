@@ -177,12 +177,12 @@ const quoteAtRate = (fillPrice: string, eta: Partial<SwapEta> = {}): SwapQuote =
   fetchedAt: 0
 });
 
-jest.mock('components/Toggle', () => ({
-  Toggle: ({ value, onChangeValue, ...props }: any) =>
+jest.mock('components/ui/Toggle', () => ({
+  Toggle: ({ checked, onCheckedChange, ...props }: any) =>
     React.createElement('button', {
       ...props,
-      'data-value': String(value),
-      onClick: () => onChangeValue?.(!value)
+      'data-value': String(checked),
+      onClick: () => onCheckedChange?.(!checked)
     })
 }));
 
@@ -590,7 +590,6 @@ describe('ReviewSwap', () => {
       const toggle = screen.getByTestId('swap-auto-consume');
 
       expect(toggle).toHaveAttribute('data-value', 'true');
-      expect(toggle).toHaveClass('!h-8', '!w-16');
       expect(screen.getByText('swapAutoConsume')).toBeInTheDocument();
     });
 

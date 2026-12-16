@@ -347,7 +347,7 @@ export const PredictionsRoot: FC = () => {
           </div>
         )}
 
-        <div className="mt-auto grid grid-cols-2 gap-2">
+        <div className="mt-auto grid grid-cols-2 gap-2.5">
           <button
             type="button"
             disabled={outcome.settled}
@@ -358,7 +358,7 @@ export const PredictionsRoot: FC = () => {
                 : openGatedRoute(`/predictions/trade/${outcome.outcomeId}?side=0&action=buy`)
             }
             className={cn(
-              'flex min-h-11 items-center justify-between rounded-xl px-3 py-2 text-body-sm font-semibold transition-opacity hover:opacity-90 disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-predictions',
+              'flex min-h-11 items-center justify-between rounded-full px-4 py-2 text-body-sm font-semibold transition-opacity hover:opacity-90 disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-predictions',
               closeOnly ? 'border border-hairline bg-page text-ink' : 'bg-predictions-yes-bg text-predictions-yes-on'
             )}
           >
@@ -376,7 +376,7 @@ export const PredictionsRoot: FC = () => {
                 : openGatedRoute(`/predictions/trade/${outcome.outcomeId}?side=1&action=buy`)
             }
             className={cn(
-              'flex min-h-11 items-center justify-between rounded-xl px-3 py-2 text-body-sm font-semibold transition-opacity hover:opacity-90 disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-predictions',
+              'flex min-h-11 items-center justify-between rounded-full px-4 py-2 text-body-sm font-semibold transition-opacity hover:opacity-90 disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-predictions',
               closeOnly ? 'border border-hairline bg-page text-ink' : 'bg-predictions-no-bg text-predictions-no-on'
             )}
           >

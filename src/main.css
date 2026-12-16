@@ -912,8 +912,10 @@ body[data-home-band]::before {
     --tx-packet: var(--action-packet);
     --tx-faucet: #ba839f;
     /* A mark with no category of its own (the Activity groups' "Other"): the same neutral a
-     * cancelled row's mark already wears. */
+     * cancelled or expired row's mark wears too. */
     --tx-other: #737373;
+    /* The slate of every bridge row and Guardian op: moves no money on Miden. */
+    --tx-bridge: #777487;
     --rule-default: rgba(63, 63, 63, 0.08);
     --rule-strong: rgba(63, 63, 63, 0.16);
     --color-border-button: #cbcbcb;
@@ -1869,16 +1871,32 @@ body[data-home-band]::before {
   background: linear-gradient(to bottom, rgba(255, 255, 255, 0.08), transparent);
 }
 .lens-sheen-spot {
-  background: radial-gradient(85% 120% at 50% 0%, color-mix(in srgb, var(--accent-primary) 13%, transparent), transparent 72%);
+  background: radial-gradient(
+    85% 120% at 50% 0%,
+    color-mix(in srgb, var(--accent-primary) 13%, transparent),
+    transparent 72%
+  );
 }
 .dark .lens-sheen-spot {
-  background: radial-gradient(85% 120% at 50% 0%, color-mix(in srgb, var(--accent-primary) 20%, transparent), transparent 72%);
+  background: radial-gradient(
+    85% 120% at 50% 0%,
+    color-mix(in srgb, var(--accent-primary) 20%, transparent),
+    transparent 72%
+  );
 }
 .lens-sheen-perps {
-  background: radial-gradient(85% 120% at 50% 0%, color-mix(in srgb, var(--accent-perps) 13%, transparent), transparent 72%);
+  background: radial-gradient(
+    85% 120% at 50% 0%,
+    color-mix(in srgb, var(--accent-perps) 13%, transparent),
+    transparent 72%
+  );
 }
 .dark .lens-sheen-perps {
-  background: radial-gradient(85% 120% at 50% 0%, color-mix(in srgb, var(--accent-perps) 20%, transparent), transparent 72%);
+  background: radial-gradient(
+    85% 120% at 50% 0%,
+    color-mix(in srgb, var(--accent-perps) 20%, transparent),
+    transparent 72%
+  );
 }
 .lens-sheen-predictions {
   background: radial-gradient(

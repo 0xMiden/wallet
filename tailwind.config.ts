@@ -224,6 +224,7 @@ export default {
         'tx-predictions': 'var(--tx-predictions)',
         'tx-faucet': 'var(--tx-faucet)',
         'tx-other': 'var(--tx-other)',
+        'tx-bridge': 'var(--tx-bridge)',
         'rule-default': 'var(--rule-default)',
         'rule-strong': 'var(--rule-strong)',
         // Design system, direction B. See skills/miden-wallet-frontend/references/design-system.md.

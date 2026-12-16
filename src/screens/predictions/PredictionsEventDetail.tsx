@@ -387,7 +387,7 @@ export const PredictionsEventDetail: FC<PredictionsEventDetailProps> = ({ eventI
         />
       )
     ) : (
-      <div className="grid w-full grid-cols-2 gap-2">
+      <div className="grid w-full grid-cols-2 gap-2.5">
         <button
           type="button"
           data-testid="predictions-detail-buy-yes"

@@ -450,6 +450,7 @@
   "transactionStageDeliveringDescription": "Securely sending the transfer to the recipient.",
   "status": "Status",
   "youReceived": "You received",
+  "youSent": "You sent",
   "privateKey": "Private Key",
   "mnemonic": "Mnemonic",
   "password": "Password",

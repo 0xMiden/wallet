@@ -139,7 +139,7 @@ const settlementTime = (completedAt: number | undefined): string | undefined => 
   return timeFormatter.format(new Date(completedAt * 1000));
 };
 
-const SwapNoteRow = memo(function SwapNoteRow({
+export const SwapNoteRow = memo(function SwapNoteRow({
   number,
   kind,
   transaction,

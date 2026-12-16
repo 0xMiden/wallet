@@ -738,9 +738,8 @@ export const TRANSACTION_COLORS = {
   // Mirrors --tx-faucet in main.css - keep both in sync; the test below is what enforces it.
   faucet: '#BA839F',
   // The slate every bridge row wears — and, since it moves no money on Miden, a
-  // Guardian op too. `TransactionIcon` paints the glyph with it and `HistoryView`
-  // hard-codes the same value as `bg-[#777487]`; keep the three in sync.
-  bridge: '#777487'
+  // Guardian op too: the `--tx-bridge` token, which `HistoryView` paints as `bg-tx-bridge`.
+  bridge: 'var(--tx-bridge)'
 } as const;
 
 /**

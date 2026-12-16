@@ -219,6 +219,18 @@ const FooterAction: FC<{ action: SuccessAction; accent: FlowAccent }> = ({ actio
   />
 );
 
+export interface SuccessSummary {
+  visual: ReactNode;
+  eyebrow: string;
+  amount: ReactNode;
+  caption?: ReactNode;
+}
+
+// The Activity detail's receive hero type scale (HistoryDetails), so a receipt and its Activity page match.
+const SUMMARY_EYEBROW_CLASS = 'mt-2 text-center font-heading text-[20px] font-extrabold leading-tight text-muted';
+const SUMMARY_HEADLINE_CLASS =
+  'max-w-full truncate text-center font-heading text-[32px] font-black leading-tight text-ink';
+
 export interface TransactionSuccessLayoutProps {
   /** Optional `data-testid` on the outer layout container. */
   testId?: string;
@@ -228,6 +240,11 @@ export interface TransactionSuccessLayoutProps {
   title: string;
   /** Custom hero artwork; defaults to the green check circle. */
   hero?: ReactNode;
+  /**
+   * The Activity detail's hero in place of the check and title: the token with its direction mark, a grey
+   * line ("You received"), the amount and its USD line, then the same rule the detail page draws.
+   */
+  summary?: SuccessSummary;
   /**
    * The flow this receipt closes, so its CTA matches the pages that led here
    * (design-system.md, "Action colours"). Derive it with `accentForTransactionType`.
@@ -254,6 +271,7 @@ export const TransactionSuccessLayout: FC<TransactionSuccessLayoutProps> = ({
   headerTitle,
   title,
   hero,
+  summary,
   accent = 'brand',
   children,
   footerDescription,
@@ -311,7 +329,19 @@ export const TransactionSuccessLayout: FC<TransactionSuccessLayoutProps> = ({
         <section className="tx-stage-rise flex w-full flex-col items-center pt-6">
           {/* The moment's heading and the focus target on the view change, so the outcome is
               announced. `tabIndex={-1}` makes it focusable without joining the tab order. */}
-          <Hero visual={hero ?? <SuccessHero />} name={title} nameRef={titleRef} nameProps={{ tabIndex: -1 }} />
+          {summary ? (
+            <div className="flex w-full flex-col items-center" data-testid="success-summary">
+              {summary.visual}
+              <h2 ref={titleRef} tabIndex={-1} className="flex max-w-full flex-col items-center outline-none">
+                <span className={SUMMARY_EYEBROW_CLASS}>{summary.eyebrow}</span>
+                <span className={SUMMARY_HEADLINE_CLASS}>{summary.amount}</span>
+              </h2>
+              {summary.caption && <div className="-mt-0.5">{summary.caption}</div>}
+              <div className="mt-5 h-1 w-full shrink-0 rounded-full bg-fill" />
+            </div>
+          ) : (
+            <Hero visual={hero ?? <SuccessHero />} name={title} nameRef={titleRef} nameProps={{ tabIndex: -1 }} />
+          )}
 
           {children}
         </section>

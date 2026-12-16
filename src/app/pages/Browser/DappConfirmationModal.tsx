@@ -14,6 +14,7 @@ import { OriginatorChip } from 'components/tx-stage/OriginatorChip';
 import { storyFromMessages } from 'components/tx-stage/tx-story';
 import { TxStory } from 'components/tx-stage/TxStory';
 import { Button, ButtonVariant } from 'components/ui/Button';
+import { CheckboxConsent } from 'components/ui/Checkbox';
 import { ErrorLine } from 'components/ui/ErrorLine';
 import { useSprings } from 'lib/animation';
 import { confirmSensitiveAction } from 'lib/biometric';
@@ -397,18 +398,17 @@ export const DappConfirmationModal: FC<DappConfirmationModalProps> = ({ request,
                             <p className="mt-1 text-xs text-grey-500">{t('accessWillBeGranted')}</p>
                             <p className="text-xs font-semibold text-grey-900">{allowedPrivateDataList}</p>
                             <p className="mt-2 text-xs text-grey-500">{t('confirmPrivateDataPermissionDescription')}</p>
-                            <label
-                              className="mt-3 flex items-start gap-2 text-xs text-grey-900"
-                              htmlFor="dapp-standing-private-data"
+                            <CheckboxConsent
+                              className="mt-3"
+                              checked={standingAccessAcknowledged}
+                              onCheckedChange={checked => {
+                                void hapticMedium();
+                                setStandingAccessAcknowledged(checked);
+                              }}
+                              data-testid="dapp-standing-private-data"
                             >
-                              <input
-                                id="dapp-standing-private-data"
-                                type="checkbox"
-                                checked={standingAccessAcknowledged}
-                                onChange={event => setStandingAccessAcknowledged(event.target.checked)}
-                              />
-                              <span className="min-w-0">{t('confirmRisk')}</span>
-                            </label>
+                              {t('confirmRisk')}
+                            </CheckboxConsent>
                           </>
                         ) : (
                           <p className="mt-1 text-xs text-grey-500">{t('confirmationRequired')}</p>
@@ -440,7 +440,7 @@ export const DappConfirmationModal: FC<DappConfirmationModalProps> = ({ request,
               {/* Actions */}
               <div
                 className={[
-                  'flex shrink-0 gap-3 border-t border-border-light px-6 pt-5',
+                  'flex shrink-0 gap-2.5 border-t border-border-light px-6 pt-5',
                   'pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:pb-5'
                 ].join(' ')}
               >
@@ -469,24 +469,26 @@ export const DappConfirmationModal: FC<DappConfirmationModalProps> = ({ request,
                   </>
                 ) : (
                   <>
-                    <button
+                    <Button
                       type="button"
-                      data-testid="dapp-confirmation-deny"
+                      variant={ButtonVariant.Secondary}
+                      className="min-w-0 flex-1"
                       onClick={handleDeny}
-                      className="flex-1 rounded-full border-2 border-primary-500 bg-surface-solid px-6 py-3 text-sm font-semibold text-primary-500 hover:bg-primary-50 dark:hover:bg-primary-500/10"
+                      data-testid="dapp-confirmation-deny"
                     >
                       {t('deny')}
-                    </button>
-                    <button
+                    </Button>
+                    <Button
                       ref={approveButtonRef}
-                      data-testid="dapp-confirmation-approve"
                       type="button"
-                      onClick={handleApprove}
+                      variant={ButtonVariant.Primary}
+                      className="tx-stage-cta min-w-0 flex-1"
                       disabled={!canApprove}
-                      className="tx-stage-cta flex-1 rounded-full bg-primary-500 px-6 py-3 text-sm font-semibold text-pure-white hover:bg-primary-600 disabled:cursor-not-allowed disabled:bg-primary-200"
+                      onClick={handleApprove}
+                      data-testid="dapp-confirmation-approve"
                     >
                       {isTransaction ? t('confirm') : previousAttemptError === undefined ? t('approve') : t('retry')}
-                    </button>
+                    </Button>
                   </>
                 )}
               </div>

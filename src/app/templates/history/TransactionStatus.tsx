@@ -26,7 +26,7 @@ export const ExternalLinkValue: FC<{
       {displayValue}
       {href && (
         <a href={href} target="_blank" rel="noreferrer" className="shrink-0">
-          <Icon name={IconName.ArrowRightUp} size="xs" fill="#9E9E9E" />
+          <Icon name={IconName.ArrowRightUp} size="xs" fill="currentColor" className="text-tx-other" />
         </a>
       )}
     </div>

@@ -83,7 +83,7 @@ export const ARROW_INK = {
   // Explicit, not merely the fallback: the bridge/guardian slate and the earn action colour all
   // hold white at 4.5:1 or better, but a spelling this table has not seen must not read as "safe"
   // by accident.
-  '#777487': '#ffffff',
+  'var(--tx-bridge)': '#ffffff',
   'var(--tx-earn)': '#ffffff',
   'var(--action-earn)': '#ffffff',
   'var(--accent-earn)': '#ffffff'

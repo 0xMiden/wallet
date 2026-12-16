@@ -10,7 +10,6 @@ import { ReactComponent as ChevronRightIcon } from 'app/icons/v2/chevron-right-l
 import { ReviewLayout } from 'components/review';
 import { SwapOrderTypeTag } from 'components/SwapOrderTypeTag';
 import { SwapTokenInfoButton } from 'components/SwapTokenInfoSheet';
-import { Toggle } from 'components/Toggle';
 import { TokenLogo } from 'components/TokenLogo';
 import { TokenUsdValue } from 'components/TokenUsdValue';
 import { AnimatedNumber } from 'components/ui/AnimatedNumber';
@@ -20,6 +19,7 @@ import { Notice } from 'components/ui/Notice';
 import { SegmentedControl } from 'components/ui/SegmentedControl';
 import { SwipeToConfirm } from 'components/ui/SwipeToConfirm';
 import { TextField } from 'components/ui/TextField';
+import { Toggle } from 'components/ui/Toggle';
 import { TokenAmount } from 'components/ui/TokenAmount';
 import { usePreset } from 'lib/animation';
 import { formatAmountDisplay } from 'lib/i18n/amount-display';
@@ -589,11 +589,10 @@ export const ReviewSwap: React.FC<ReviewSwapProps> = ({
               <Toggle
                 data-testid="swap-auto-consume"
                 accent="swap"
-                value={autoConsume}
-                onChangeValue={onAutoConsumeChange}
+                checked={autoConsume}
+                onCheckedChange={onAutoConsumeChange}
                 disabled={submitting}
                 aria-label={t('swapAutoConsume')}
-                className="!h-8 !w-16 !px-1.5 [&>div]:!h-5 [&>div]:!w-5"
               />
             </DetailRow>
           </div>

@@ -996,7 +996,7 @@ export function recordGuardianProposalTraffic(
 
 // ── Settings ────────────────────────────────────────────────────────────────
 
-/** `GeneralSettingsSelectors.AutoConsumeToggle`, which `ToggleSwitch` puts on its input as `data-testid`. */
+/** `GeneralSettingsSelectors.AutoConsumeToggle`, which `SettingToggle` puts on its Radix switch as `data-testid`. */
 const AUTO_CONSUME_TOGGLE = 'General Settings/AutoConsumeToggle';
 /** `AUTO_CONSUME_STORAGE_KEY` in src/lib/settings/constants.ts. */
 const AUTO_CONSUME_KEY = 'auto_consume_setting';
