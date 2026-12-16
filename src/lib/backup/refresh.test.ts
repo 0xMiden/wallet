@@ -701,6 +701,7 @@ describe('badge sync scheduling and compatibility', () => {
     jest.mocked(syncBadges).mockClear();
     await runBackupRefresh('badges-changed');
     onBackupLock();
+    expect(jest.getTimerCount()).toBe(0);
     await jest.advanceTimersByTimeAsync(BADGE_SYNC_JITTER_MAX_MS);
     expect(syncBadges).not.toHaveBeenCalled();
 
@@ -776,5 +777,20 @@ describe('badge sync scheduling and compatibility', () => {
 
     await jest.advanceTimersByTimeAsync(BADGE_SYNC_JITTER_MAX_MS);
     expect(syncBadges).not.toHaveBeenCalled();
+  });
+
+  it('replaces a stale-epoch badge sync timer when badges-changed runs after onBackupStorageCleared', async () => {
+    jest.useFakeTimers();
+    await runBackupRefresh('badges-changed');
+    onBackupStorageCleared();
+    setActiveVault(new FakeVault(PHRASE_A));
+    setActiveStorage(new MemoryStorage());
+
+    await runBackupRefresh('badges-changed');
+    expect(jest.getTimerCount()).toBe(1);
+    await jest.advanceTimersByTimeAsync(BADGE_SYNC_JITTER_MAX_MS);
+    expect(jest.getTimerCount()).toBe(0);
+    expect(syncBadges).toHaveBeenCalledTimes(1);
+    expect(syncBadges).toHaveBeenCalledWith(expect.any(Object), true);
   });
 });

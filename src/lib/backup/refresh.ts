@@ -63,7 +63,7 @@ export type HistoryRefreshReason = Extract<BackupRefreshReason, 'activity-open' 
 export const BADGE_SYNC_JITTER_MIN_MS = 15_000;
 export const BADGE_SYNC_JITTER_MAX_MS = 45_000;
 
-let badgeSyncTimer: ReturnType<typeof setTimeout> | null = null;
+let badgeSyncTimer: { timer: ReturnType<typeof setTimeout>; generation: number; storageEpoch: number } | null = null;
 let badgeSyncGeneration = 0;
 
 export interface BadgeSyncToken {
@@ -90,22 +90,31 @@ function randomBadgeSyncDelayMs(): number {
 function dropBadgeSyncTimer(): void {
   badgeSyncGeneration += 1;
   if (badgeSyncTimer !== null) {
-    clearTimeout(badgeSyncTimer);
+    clearTimeout(badgeSyncTimer.timer);
     badgeSyncTimer = null;
   }
 }
 
 function scheduleBadgesSync(token?: BadgeSyncToken): BackupRefreshOutcome {
   if (token !== undefined && !isBadgeSyncTokenCurrent(token)) return 'unchanged';
-  if (badgeSyncTimer !== null) return 'unchanged';
-  const generation = badgeSyncGeneration;
-  const epoch = backupStorageEpoch();
-  const delay = randomBadgeSyncDelayMs();
-  badgeSyncTimer = setTimeout(() => {
+  if (badgeSyncTimer !== null) {
+    if (isBadgeSyncTokenCurrent(badgeSyncTimer)) return 'unchanged';
+    clearTimeout(badgeSyncTimer.timer);
     badgeSyncTimer = null;
-    if (generation !== badgeSyncGeneration || epoch !== backupStorageEpoch()) return;
-    void withSession('badges flush', session => syncBadges(session, true));
-  }, delay);
+  }
+  const generation = badgeSyncGeneration;
+  const storageEpoch = backupStorageEpoch();
+  const delay = randomBadgeSyncDelayMs();
+  const handle = {
+    generation,
+    storageEpoch,
+    timer: setTimeout(() => {
+      if (badgeSyncTimer === handle) badgeSyncTimer = null;
+      if (generation !== badgeSyncGeneration || storageEpoch !== backupStorageEpoch()) return;
+      void withSession('badges flush', session => syncBadges(session, true));
+    }, delay)
+  };
+  badgeSyncTimer = handle;
   return 'unchanged';
 }
 
