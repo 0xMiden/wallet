@@ -1,8 +1,7 @@
-import { hkdf } from '@noble/hashes/hkdf';
-import { sha256 } from '@noble/hashes/sha2';
-import { bytesToHex, hexToBytes, utf8ToBytes } from '@noble/hashes/utils';
+import { utf8ToBytes } from '@noble/hashes/utils';
 import type { Address, Hex } from 'viem';
-import { privateKeyToAccount } from 'viem/accounts';
+
+import { deriveHkdfSecp256k1Key } from 'lib/miden/hkdf-secp256k1';
 
 // Frozen once shipped: changing salt or info shifts every derived Burner Shield address on wallet recovery.
 export const SHIELD_BURNER_HKDF_SALT = 'Bread shield burner v1';
@@ -10,8 +9,6 @@ export const MAX_SHIELD_SITE_INDEX = 10_000;
 export const MAX_SHIELD_EPOCH = 10_000;
 export const MAX_SHIELD_RETRY_ATTEMPTS = 255;
 
-const ROOT_KEY_HEX = /^0x[0-9a-fA-F]{64}$/;
-const SECP256K1_ORDER = 0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141n;
 const SALT_BYTES = utf8ToBytes(SHIELD_BURNER_HKDF_SALT);
 
 export interface DerivedShieldBurnerKey {
@@ -21,12 +18,6 @@ export interface DerivedShieldBurnerKey {
   privateKey: Hex;
   address: Address;
   burnerId: string;
-}
-
-function isValidSecp256k1Scalar(bytes: Uint8Array): boolean {
-  if (bytes.length !== 32) return false;
-  const scalar = BigInt(`0x${bytesToHex(bytes)}`);
-  return scalar > 0n && scalar < SECP256K1_ORDER;
 }
 
 /** Deterministic local identifier for a derived site+epoch burner without leaking raw origin. */
@@ -65,35 +56,22 @@ export function deriveShieldBurnerKey(
   if (!Number.isSafeInteger(epoch) || epoch < 0 || epoch > MAX_SHIELD_EPOCH) {
     throw new RangeError(`Shield epoch out of bounds: ${String(epoch)}`);
   }
-  if (!ROOT_KEY_HEX.test(accountEvmSecretKeyHex)) {
-    throw new Error('Invalid Shield root EVM private key');
-  }
 
-  const rootBytes = hexToBytes(accountEvmSecretKeyHex.slice(2));
-  const expand = expandOverride ?? ((info: Uint8Array) => hkdf(sha256, rootBytes, SALT_BYTES, info, 32));
-
-  try {
-    for (let retry = 0; retry <= MAX_SHIELD_RETRY_ATTEMPTS; retry += 1) {
-      const info = utf8ToBytes(`v1\0site:${siteIndex}:epoch:${epoch}:retry:${retry}`);
-      const okm = expand(info);
-      try {
-        if (!isValidSecp256k1Scalar(okm)) continue;
-        const privateKey: Hex = `0x${bytesToHex(okm)}`;
-        const account = privateKeyToAccount(privateKey);
-        return {
-          siteIndex,
-          epoch,
-          retry,
-          privateKey,
-          address: account.address,
-          burnerId: shieldBurnerId(account.address, siteIndex, epoch)
-        };
-      } finally {
-        okm.fill(0);
-      }
-    }
-    throw new Error(`Unable to derive valid secp256k1 Shield key within ${MAX_SHIELD_RETRY_ATTEMPTS} retries`);
-  } finally {
-    rootBytes.fill(0);
-  }
+  const { retry, privateKey, address } = deriveHkdfSecp256k1Key({
+    rootEvmPrivateKey: accountEvmSecretKeyHex,
+    saltBytes: SALT_BYTES,
+    formatInfo: retryAttempt => `v1\0site:${siteIndex}:epoch:${epoch}:retry:${retryAttempt}`,
+    maxRetryAttempts: MAX_SHIELD_RETRY_ATTEMPTS,
+    invalidRootMessage: 'Invalid Shield root EVM private key',
+    retryExhaustedMessage: `Unable to derive valid secp256k1 Shield key within ${MAX_SHIELD_RETRY_ATTEMPTS} retries`,
+    expandOverride
+  });
+  return {
+    siteIndex,
+    epoch,
+    retry,
+    privateKey,
+    address,
+    burnerId: shieldBurnerId(address, siteIndex, epoch)
+  };
 }
