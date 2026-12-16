@@ -509,6 +509,7 @@ export interface ShieldEip1193Provider {
   request<T = unknown>(args: { method: string; params?: unknown }): Promise<T>;
   on(event: string, listener: (...args: unknown[]) => void): void;
   removeListener(event: string, listener: (...args: unknown[]) => void): void;
+  waitForJob(jobId: Hex): Promise<IShieldRelayJob | undefined>;
   waitForJobForTests(jobId: Hex): Promise<IShieldRelayJob | undefined>;
 }
 
@@ -1413,6 +1414,11 @@ export function createShieldEip1193Provider(deps: ShieldProviderDeps): ShieldEip
     }
   }
 
+  function waitForJob(jobId: Hex): Promise<IShieldRelayJob | undefined> {
+    const normalized = jobId.toLowerCase() as Hex;
+    return activePollers.get(normalized) ?? relayStore.getJob(normalized);
+  }
+
   return {
     isBreadShield: true,
     origin: deps.origin,
@@ -1443,8 +1449,7 @@ export function createShieldEip1193Provider(deps: ShieldProviderDeps): ShieldEip
     removeListener(event, listener) {
       listeners.get(event)?.delete(listener);
     },
-    waitForJobForTests(jobId) {
-      return activePollers.get(jobId.toLowerCase()) ?? relayStore.getJob(jobId.toLowerCase() as Hex);
-    }
+    waitForJob,
+    waitForJobForTests: waitForJob
   };
 }

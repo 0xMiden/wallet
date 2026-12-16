@@ -269,6 +269,7 @@ describe('Shield EIP-1193 + EIP-5792 Provider', () => {
     expect(job.status).toBe('pending');
     const settled = await provider.waitForJobForTests(job.jobId);
     expect(settled?.status).toBe('succeeded');
+    expect(await provider.waitForJob(job.jobId)).toEqual(settled);
     expect(settled?.finalTxHash).toBe(`0x${'bb'.repeat(32)}`);
     expect(settled?.sentHashes).toEqual([`0x${'aa'.repeat(32)}`, `0x${'bb'.repeat(32)}`]);
     expect(sleeps).toEqual([1_500, 2_000]);

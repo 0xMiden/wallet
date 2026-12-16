@@ -1,9 +1,15 @@
-import { encodeFunctionData, erc20Abi, isAddress, type Address, type Hex } from 'viem';
+import { encodeFunctionData, erc20Abi, isAddress, parseAbi, type Address, type Hex } from 'viem';
 
 import { getRelayBaseUrl } from 'lib/evm-relay/base-url';
 import { STANDARD_NONCE_KEY, type BatchCall } from 'lib/evm-relay/batch';
 import { fetchRelayAccount, fetchRelayQuote } from 'lib/evm-relay/client';
-import type { IShieldBurner } from 'lib/miden/db/types';
+import {
+  SHIELD_MAX_FEE_MICRO_USD,
+  assertRelayAccountMatches,
+  assertRelayQuoteMatches,
+  assertRelayTakesFeeToken
+} from 'lib/evm-relay/guards';
+import type { IShieldBurner, IShieldRelayJob } from 'lib/miden/db/types';
 import { requestOneClickQuote } from 'lib/one-click/client';
 import { getNearIntentsConfig } from 'lib/one-click/config';
 import { getBridgeConfigSnapshot } from 'lib/remote-config/runtime';
@@ -14,6 +20,8 @@ import { USDCX_DEPOSIT_HOOK_DATA, USDCX_DEPOSIT_MAX_FEE, XRESERVE_ABI } from 'li
 
 import { resolveOneClickUsdcPair, resolveShieldUsdcAddress, shieldChainById } from './constants';
 import { readMulticallNativeAndTokens } from './multicall';
+
+const WETH_DEPOSIT_ABI = parseAbi(['function deposit() payable']);
 
 /** Canonical Uniswap v3 NonfungiblePositionManager contracts checked inside Multicall3 for LP NFTs. */
 export const SHIELD_UNISWAP_V3_POSITION_MANAGERS: Readonly<Record<number, Address>> = {
@@ -77,22 +85,36 @@ export async function scanBurnerInventory(params: {
   const chainMeta = shieldChainById(params.chainId);
   if (!chainMeta) throw new Error(`Unsupported Shield chain ${params.chainId}`);
 
-  const usdcAddress = resolveShieldUsdcAddress(params.chainId) ?? chainMeta.usdc;
+  const usdcAddress = (resolveShieldUsdcAddress(params.chainId) ?? chainMeta.usdc).toLowerCase() as Address;
+  const seenAddresses = new Set<string>();
   const tokenSpecs: Array<{
     address: Address;
     symbol: string;
     isUsdc?: boolean;
     isWrapped?: boolean;
     decimals?: number;
-  }> = [
-    { address: usdcAddress, symbol: 'USDC', isUsdc: true },
-    { address: chainMeta.wrappedNative, symbol: chainMeta.wrappedSymbol, isWrapped: true },
-    ...(params.extraTokenAddresses ?? []).map(t => ({
-      address: t.address.toLowerCase() as Address,
+  }> = [];
+  const addTokenSpec = (spec: {
+    address: Address;
+    symbol: string;
+    isUsdc?: boolean;
+    isWrapped?: boolean;
+    decimals?: number;
+  }): void => {
+    const lower = spec.address.toLowerCase() as Address;
+    if (seenAddresses.has(lower)) return;
+    seenAddresses.add(lower);
+    tokenSpecs.push({ ...spec, address: lower });
+  };
+  addTokenSpec({ address: usdcAddress, symbol: 'USDC', isUsdc: true });
+  addTokenSpec({ address: chainMeta.wrappedNative, symbol: chainMeta.wrappedSymbol, isWrapped: true });
+  for (const t of params.extraTokenAddresses ?? []) {
+    addTokenSpec({
+      address: t.address,
       symbol: t.symbol,
       decimals: 18
-    }))
-  ];
+    });
+  }
 
   const npmAddr = !params.detectIlliquidAssets ? SHIELD_UNISWAP_V3_POSITION_MANAGERS[params.chainId] : undefined;
   const queryAddresses = npmAddr ? [...tokenSpecs.map(s => s.address), npmAddr] : tokenSpecs.map(s => s.address);
@@ -157,6 +179,7 @@ export async function buildDefaultReturnToMidenCalls(params: {
   burnerAddress: Address;
   totalUsdcAmount: bigint;
   destinationMidenAddress: string;
+  dry?: boolean;
 }): Promise<BatchCall[]> {
   if (params.totalUsdcAmount <= 0n) return [];
   const chainMeta = shieldChainById(params.chainId);
@@ -166,21 +189,27 @@ export async function buildDefaultReturnToMidenCalls(params: {
   const nearCfg = getNearIntentsConfig(snapshot);
   const pair = resolveOneClickUsdcPair(nearCfg, params.chainId);
   if (nearCfg && pair) {
-    const deadline = new Date(Date.now() + 10 * 60_000).toISOString();
-    const quoteRes = await requestOneClickQuote(
-      nearCfg,
-      {
-        originAsset: pair.evmUsdcAsset,
-        destinationAsset: pair.midenAsset,
-        amount: params.totalUsdcAmount.toString(),
-        refundTo: params.burnerAddress,
-        recipient: params.destinationMidenAddress,
-        deadline,
-        slippageTolerance: 100
-      },
-      false
-    );
-    const depositAddress = quoteRes.quote?.depositAddress;
+    let depositAddress: string | undefined;
+    if (params.dry) {
+      // Dry probes construct representative transfer calldata without issuing a live 1Click quote.
+      depositAddress = params.burnerAddress;
+    } else {
+      const deadline = new Date(Date.now() + 10 * 60_000).toISOString();
+      const quoteRes = await requestOneClickQuote(
+        nearCfg,
+        {
+          originAsset: pair.evmUsdcAsset,
+          destinationAsset: pair.midenAsset,
+          amount: params.totalUsdcAmount.toString(),
+          refundTo: params.burnerAddress,
+          recipient: params.destinationMidenAddress,
+          deadline,
+          slippageTolerance: 100
+        },
+        false
+      );
+      depositAddress = quoteRes.quote?.depositAddress;
+    }
     if (!depositAddress || !isAddress(depositAddress) || /^0x0{40}$/i.test(depositAddress)) {
       throw new Error('1Click return quote did not return a valid deposit address');
     }
@@ -241,14 +270,29 @@ export async function buildDefaultReturnToMidenCalls(params: {
     const [{ buildDepositForBurnWithHookAndFeesArgs, quoteExecutorBurnForBudget }, { TOKEN_MESSENGER_WITH_FEES_ABI }] =
       await Promise.all([import('lib/usdcx/executor'), import('lib/usdcx/protocol')]);
     const remoteRecipient = usdcxRemoteRecipientFor(params.destinationMidenAddress);
-    const plan = await quoteExecutorBurnForBudget(
-      params.totalUsdcAmount,
-      source,
-      remoteRecipient,
-      params.burnerAddress
-    );
-    const approveAmount = plan.intent.value + plan.quote.feeTotalAmount;
-    const burnArgs = buildDepositForBurnWithHookAndFeesArgs(source, plan.intent, plan.quote, params.burnerAddress);
+    let approveAmount: bigint;
+    let burnArgs: readonly [bigint, number, Hex, Address, Hex, Hex, { signedQuote: Hex; refundAddress: Address }];
+    if (params.dry) {
+      approveAmount = params.totalUsdcAmount;
+      burnArgs = [
+        params.totalUsdcAmount,
+        source.target?.domain ?? 0,
+        remoteRecipient,
+        source.usdc,
+        remoteRecipient,
+        `0x${'00'.repeat(96)}` as Hex,
+        { signedQuote: `0x${'00'.repeat(160)}` as Hex, refundAddress: params.burnerAddress }
+      ];
+    } else {
+      const plan = await quoteExecutorBurnForBudget(
+        params.totalUsdcAmount,
+        source,
+        remoteRecipient,
+        params.burnerAddress
+      );
+      approveAmount = plan.intent.value + plan.quote.feeTotalAmount;
+      burnArgs = buildDepositForBurnWithHookAndFeesArgs(source, plan.intent, plan.quote, params.burnerAddress);
+    }
     return [
       {
         to: source.usdc,
@@ -314,12 +358,13 @@ export interface ExecuteBurnAndSweepParams {
       burnerAddress: Address;
       tokenIn: Address;
       amountIn: bigint;
-    }) => Promise<{ calls: BatchCall[]; estimatedUsdcOut: bigint }>;
+    }) => Promise<{ calls: BatchCall[]; estimatedUsdcOut: bigint; minUsdcOut?: bigint }>;
     buildReturnToMidenCalls: (params: {
       chainId: number;
       burnerAddress: Address;
       totalUsdcAmount: bigint;
       destinationMidenAddress: string;
+      dry?: boolean;
     }) => Promise<BatchCall[]>;
     estimateDeductFeeUsdc?: (params: {
       chainId: number;
@@ -329,6 +374,15 @@ export interface ExecuteBurnAndSweepParams {
       buildSampleBridgeCalls: (sampleUsdcAmount: bigint) => Promise<BatchCall[]>;
     }) => Promise<bigint>;
     submitSweepBatch: (calls: BatchCall[]) => Promise<{ jobId: Hex; txHash: Hex }>;
+    waitForSweepJob?: (jobId: Hex) => Promise<
+      | {
+          status: IShieldRelayJob['status'];
+          txHash?: Hex;
+          finalTxHash?: Hex;
+          sentHashes?: Hex[];
+        }
+      | undefined
+    >;
     retireBurner: (accountPublicKey: string, origin: string) => Promise<IShieldBurner>;
     rotateBurner: (accountPublicKey: string, origin: string, chainId: number) => Promise<IShieldBurner>;
   };
@@ -347,14 +401,19 @@ export async function estimateShieldSweepDeductFeeUsdc(params: {
 }): Promise<bigint> {
   const chainMeta = shieldChainById(params.chainId);
   if (!chainMeta || params.availableUsdc <= 0n) return 0n;
-  if (!getRelayBaseUrl() || !getRelayChain(params.chainId)) return 0n;
+  const relayChain = getRelayChain(params.chainId);
+  if (!getRelayBaseUrl() || !relayChain) return 0n;
 
   const account = await fetchRelayAccount({
     chainId: params.chainId,
     address: params.burnerAddress,
     nonceKey: STANDARD_NONCE_KEY
   });
+  assertRelayAccountMatches(account, relayChain, params.burnerAddress);
   if (account.mode !== 'deduct') return 0n;
+
+  const usdcAddress = resolveShieldUsdcAddress(params.chainId) ?? chainMeta.usdc;
+  assertRelayTakesFeeToken(account, usdcAddress);
 
   const sampleUsdc =
     params.availableUsdc > 1_000_000n
@@ -363,18 +422,22 @@ export async function estimateShieldSweepDeductFeeUsdc(params: {
         ? params.availableUsdc / 2n
         : 1n;
   const sampleBridgeCalls = await params.buildSampleBridgeCalls(sampleUsdc);
-  const usdcAddress = resolveShieldUsdcAddress(params.chainId) ?? chainMeta.usdc;
-  const feeToken =
-    (account.feeTokens.some(t => t.toLowerCase() === usdcAddress.toLowerCase()) ? usdcAddress : undefined) ??
-    account.feeTokens[0] ??
-    usdcAddress;
   const quote = await fetchRelayQuote({
     chainId: params.chainId,
     evmAddress: params.burnerAddress,
     calls: [...params.swapCalls, ...sampleBridgeCalls],
-    feeToken,
+    feeToken: usdcAddress,
     nonceKey: STANDARD_NONCE_KEY
   });
+  const nowSec = Math.floor(Date.now() / 1000);
+  assertRelayQuoteMatches(
+    quote,
+    relayChain,
+    usdcAddress,
+    { decimals: 6, priceMicroUsd: 1_000_000n },
+    nowSec,
+    SHIELD_MAX_FEE_MICRO_USD
+  );
   return quote.fee + (quote.fee + 9n) / 10n;
 }
 
@@ -383,6 +446,13 @@ export type BurnAndSweepOutcome =
       status: 'blocked_illiquid_assets';
       nfts: ShieldNftHolding[];
       lpPositions: ShieldLpHolding[];
+    }
+  | {
+      status: 'pending_settlement';
+      sweptUsdcAmount: bigint;
+      sweepTxHash?: Hex;
+      sweepJobId?: Hex;
+      resultingBurner: IShieldBurner;
     }
   | {
       status: 'completed';
@@ -404,8 +474,37 @@ export async function executeBurnAndSweep(params: ExecuteBurnAndSweepParams): Pr
     };
   }
 
+  const chainMeta = shieldChainById(params.inventory.chainId);
+  if (!chainMeta) throw new Error(`Unsupported Shield chain ${params.inventory.chainId}`);
+
   const batchCalls: BatchCall[] = [];
   let totalUsdcToSweep = params.inventory.usdcBalance;
+
+  if (params.inventory.nativeWei > 0n) {
+    if (!params.deps.quoteSwapToUsdc) {
+      if (!params.explicitlyAcknowledgeArchiveWithIlliquidAssets) {
+        throw new Error(`Swap ${chainMeta.nativeSymbol} to USDC before sweeping, or confirm the archive override.`);
+      }
+    } else {
+      const wrapData = encodeFunctionData({
+        abi: WETH_DEPOSIT_ABI,
+        functionName: 'deposit'
+      }).toLowerCase() as Hex;
+      const nativeSwap = await params.deps.quoteSwapToUsdc({
+        chainId: params.inventory.chainId,
+        burnerAddress: params.burner.address,
+        tokenIn: chainMeta.wrappedNative,
+        amountIn: params.inventory.nativeWei
+      });
+      batchCalls.push({
+        to: chainMeta.wrappedNative,
+        value: params.inventory.nativeWei,
+        data: wrapData
+      });
+      batchCalls.push(...nativeSwap.calls);
+      totalUsdcToSweep += nativeSwap.minUsdcOut ?? (nativeSwap.estimatedUsdcOut * 99n) / 100n;
+    }
+  }
 
   for (const token of params.inventory.liquidErc20s) {
     if (token.balance <= 0n) continue;
@@ -420,7 +519,7 @@ export async function executeBurnAndSweep(params: ExecuteBurnAndSweepParams): Pr
       amountIn: token.balance
     });
     batchCalls.push(...swap.calls);
-    totalUsdcToSweep += swap.estimatedUsdcOut;
+    totalUsdcToSweep += swap.minUsdcOut ?? (swap.estimatedUsdcOut * 99n) / 100n;
   }
 
   let sweepJobId: Hex | undefined;
@@ -438,7 +537,8 @@ export async function executeBurnAndSweep(params: ExecuteBurnAndSweepParams): Pr
             chainId: params.inventory.chainId,
             burnerAddress: params.burner.address,
             totalUsdcAmount: sampleUsdcAmount,
-            destinationMidenAddress: params.destinationMidenAddress
+            destinationMidenAddress: params.destinationMidenAddress,
+            dry: true
           })
       });
       if (feeReserve > 0n) {
@@ -459,6 +559,20 @@ export async function executeBurnAndSweep(params: ExecuteBurnAndSweepParams): Pr
       const submitted = await params.deps.submitSweepBatch(batchCalls);
       sweepJobId = submitted.jobId;
       sweepTxHash = submitted.txHash;
+      const settled = params.deps.waitForSweepJob ? await params.deps.waitForSweepJob(sweepJobId) : undefined;
+      sweepTxHash = settled?.finalTxHash ?? settled?.txHash ?? settled?.sentHashes?.at(-1) ?? sweepTxHash;
+      if (!settled || settled.status === 'pending') {
+        return {
+          status: 'pending_settlement',
+          sweptUsdcAmount,
+          sweepJobId,
+          sweepTxHash,
+          resultingBurner: params.burner
+        };
+      }
+      if (settled.status === 'reverted' || settled.status === 'expired') {
+        throw new Error(`Shield sweep batch ${settled.status} (job ${sweepJobId})`);
+      }
     }
   }
 
