@@ -262,11 +262,7 @@ export async function fundShieldBurner(params: FundShieldBurnerParams): Promise<
   if (params.deps.transferToTransit && !params.deps.getTransitBalance) {
     throw new Error('getTransitBalance handler is required when transferToTransit is supplied');
   }
-  if (
-    railConfig.rail === 'one-click' &&
-    (!params.preferTransitRing || !params.deps.getTransitBalance) &&
-    !params.deps.accountAddress
-  ) {
+  if (railConfig.rail === 'one-click' && !params.deps.accountAddress) {
     throw new Error('1Click funding requires accountAddress when not using Transit Ring');
   }
 

@@ -840,4 +840,60 @@ describe('Burner Shield uncapped funding & guards', () => {
     expect(resB).toMatchObject({ txId: 'tx-b', usedTransitRing: true });
     expect(timeline).toEqual(['A:balance:1', 'A:transfer-start', 'A:transfer-end', 'A:burn', 'B:balance', 'B:burn']);
   });
+
+  it('rejects omitted 1Click accountAddress before mutating a dirty burner even when preferTransitRing and getTransitBalance are provided', async () => {
+    const dirty = burner({
+      chainId: 137,
+      dirtyApprovals: true,
+      activeApprovals: [
+        {
+          chainId: 137,
+          tokenAddress: SHIELD_CHAIN_METADATA[137]!.usdc,
+          spender: SPENDER,
+          amount: '100',
+          isUnlimited: false,
+          standard: 'erc20',
+          updatedAt: 1_800_000_000_000
+        }
+      ]
+    });
+    const rotateSpy = jest.fn(async () => burner({ chainId: 137, epoch: 1 }));
+    const revokeSpy = jest.fn(async () => undefined);
+    const approvalsUpdatedSpy = jest.fn(async () => undefined);
+    const statusSpy = jest.fn(async () => ({ enabled: false, reason: 'mainnet_invite_only' as const, accounts: [] }));
+
+    for (const dirtyAction of ['rotate', 'revoke-and-fund'] as const) {
+      await expect(
+        fundShieldBurner({
+          accountPublicKey: 'miden-primary',
+          origin: 'https://app.aave.com',
+          chainId: 137,
+          amountUsd: '10',
+          availableMidenBaseUnits: 50_000_000n,
+          faucetId: 'usdcx-faucet',
+          burner: dirty,
+          dirtyAction,
+          rail: 'one-click',
+          preferTransitRing: true,
+          nearIntentsConfig: {} as any,
+          midenAsset: { assetId: 'miden-usdc', blockchain: 'miden', symbol: 'USDCx', decimals: 6 } as any,
+          evmUsdcAsset: { assetId: 'polygon-usdc', blockchain: 'polygon', symbol: 'USDC', decimals: 6 } as any,
+          deps: {
+            rotateBurner: rotateSpy,
+            revokeDirtyApprovals: revokeSpy,
+            onApprovalsUpdated: approvalsUpdatedSpy,
+            getTransitRingStatus: statusSpy,
+            ensureTransitRing: async () => ({ enabled: false, reason: 'mainnet_invite_only', accounts: [] }),
+            getTransitBalance: async () => 0n,
+            requestOneClickQuote: async () => ({ quote: { depositAddress: '0xdep', amountOutFormatted: '10' } }) as any,
+            initiateOneClickDeposit: async () => 'tx-1c'
+          }
+        })
+      ).rejects.toThrow(/accountAddress/);
+    }
+    expect(rotateSpy).not.toHaveBeenCalled();
+    expect(revokeSpy).not.toHaveBeenCalled();
+    expect(approvalsUpdatedSpy).not.toHaveBeenCalled();
+    expect(statusSpy).not.toHaveBeenCalled();
+  });
 });
