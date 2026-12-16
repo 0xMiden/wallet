@@ -87,20 +87,23 @@ function randomBadgeSyncDelayMs(): number {
   return BADGE_SYNC_JITTER_MIN_MS + Math.floor(fraction * range);
 }
 
-function dropBadgeSyncTimer(): void {
-  badgeSyncGeneration += 1;
+function cancelBadgeSyncTimer(): void {
   if (badgeSyncTimer !== null) {
     clearTimeout(badgeSyncTimer.timer);
     badgeSyncTimer = null;
   }
 }
 
+function dropBadgeSyncTimer(): void {
+  badgeSyncGeneration += 1;
+  cancelBadgeSyncTimer();
+}
+
 function scheduleBadgesSync(token?: BadgeSyncToken): BackupRefreshOutcome {
   if (token !== undefined && !isBadgeSyncTokenCurrent(token)) return 'unchanged';
   if (badgeSyncTimer !== null) {
     if (isBadgeSyncTokenCurrent(badgeSyncTimer)) return 'unchanged';
-    clearTimeout(badgeSyncTimer.timer);
-    badgeSyncTimer = null;
+    cancelBadgeSyncTimer();
   }
   const generation = badgeSyncGeneration;
   const storageEpoch = backupStorageEpoch();
@@ -287,7 +290,7 @@ async function runBackupRetry(generation: number): Promise<void> {
  * changed is read. Then the local changes of every feature are uploaded.
  */
 async function refreshEveryFeature(session: BackupSession): Promise<boolean> {
-  dropBadgeSyncTimer();
+  cancelBadgeSyncTimer();
   const state = session.state;
   const index = await withSessionToken(session, token => getStorageIndex(token, state.profileEtag));
   const changedFeature = (feature: 'accounts' | 'contacts' | 'history' | 'badges') =>
@@ -314,7 +317,7 @@ async function refreshEveryFeature(session: BackupSession): Promise<boolean> {
 
 /** My Badges opens: read and merge remote badge progress immediately, uploading any new local state. */
 export function refreshBadges(): Promise<BackupRefreshOutcome> {
-  dropBadgeSyncTimer();
+  cancelBadgeSyncTimer();
   return withSession('badges refresh', session => syncBadges(session, true));
 }
 

@@ -1,4 +1,4 @@
-import { hasUnreadBadges } from 'lib/badges/progress';
+import { hasUnreadBadges, mergeBadgeAwards } from 'lib/badges/progress';
 import {
   BADGE_SEEN_STORAGE_KEY,
   BADGE_STORAGE_KEY,
@@ -8,9 +8,10 @@ import {
 } from 'lib/badges/types';
 import { b64ToU8 } from 'lib/shared/helpers';
 
+import { installBackupSignalHandler } from '../adopt-signal';
 import { DEFAULT_BLOB_CAP, decryptEntry, encryptEntry, plaintextDigest } from '../crypto';
 import { hashedKeyOf } from '../entries';
-import { onBackupLock } from '../refresh';
+import { BADGE_SYNC_JITTER_MAX_MS, captureBadgeSyncToken, onBackupLock, runBackupRefresh } from '../refresh';
 import { BackupSessionClosedError, type BackupSession, getBackupSession } from '../session';
 import { onBackupStorageCleared, readBackupState } from '../state';
 import {
@@ -47,7 +48,17 @@ jest.mock('lib/platform/storage-adapter', () => {
   const harness = jest.requireActual<typeof import('../testing/backup-harness')>('../testing/backup-harness');
   return { getStorageProvider: () => harness.getActiveStorage() };
 });
-jest.mock('lib/remote-config/runtime', () => ({ initBridgeConfig: jest.fn(async () => undefined) }));
+jest.mock('lib/miden/back/safe-storage', () => ({ isStored: jest.fn(async () => true) }));
+jest.mock('lib/remote-config/runtime', () => ({
+  initBridgeConfig: jest.fn(async () => undefined),
+  getBridgeConfigSnapshot: jest.fn(() => ({
+    network: 'mainnet',
+    status: 'ready',
+    config: null,
+    derived: null,
+    lastFetch: null
+  }))
+}));
 jest.mock('lib/remote-config/values', () => ({ getBackupBaseUrl: jest.fn(() => 'https://wallet-api.test') }));
 
 const TX_A = 'a'.repeat(64);
@@ -576,5 +587,90 @@ describe('syncBadges', () => {
       witnesses: { 'first-swap': { transactionIds: [TX_B], verifiedAt: 200 } },
       credentials: { remoteCred: true }
     });
+  });
+
+  it('omits uncommitted Vault witnesses whose badge is absent from BADGE_STORAGE_KEY until the award commits', async () => {
+    await session.vault.mergeBadgeSyncPrivateRecord({
+      witnesses: { 'first-send': { transactionIds: [TX_A], verifiedAt: 100 } }
+    });
+
+    const markEmpty = server.requests.length;
+    await expect(syncBadges(session, true)).resolves.toBe(false);
+    await expect(syncBadges(session, false)).resolves.toBe(false);
+    expect(server.requestsSince(markEmpty).filter(r => r.method === 'PUT')).toHaveLength(0);
+
+    // Another earned badge still syncs without leaking the uncommitted 'first-send' witness.
+    await getActiveStorage().set({ [BADGE_STORAGE_KEY]: ['first-deposit'] });
+    await expect(syncBadges(session, true)).resolves.toBe(true);
+    expect(await readStoredEnvelope(session)).toMatchObject({
+      earned: ['first-deposit'],
+      witnesses: {}
+    });
+
+    // Once 'first-send' commits locally, the witness uploads cleanly alongside it.
+    await getActiveStorage().set({ [BADGE_STORAGE_KEY]: ['first-deposit', 'first-send'] });
+    await expect(syncBadges(session, true)).resolves.toBe(true);
+    expect(await readStoredEnvelope(session)).toMatchObject({
+      earned: ['first-deposit', 'first-send'],
+      witnesses: { 'first-send': { transactionIds: [TX_A], verifiedAt: 100 } }
+    });
+  });
+
+  it('still uploads local witness when badges-open commits remote.earned before mergeBadgeAwards enters its turn', async () => {
+    jest.useFakeTimers();
+    const witness = { 'first-send': { transactionIds: [TX_A], verifiedAt: 100 } };
+    const peerSession = session;
+    await uploadRemoteEnvelope(peerSession, {
+      v: 1,
+      earned: ['first-send'],
+      seen: ['first-send'],
+      witnesses: {},
+      credentials: {}
+    });
+
+    let releaseFirstSignal: () => void = () => {};
+    let firstSignalEntered = false;
+    const firstSignalPaused = new Promise<void>(resolve => {
+      releaseFirstSignal = resolve;
+    });
+    const waitFirstSignal = new Promise<void>(resolve => {
+      installBackupSignalHandler(async (reason, badgeWitnesses) => {
+        const token = captureBadgeSyncToken();
+        if (badgeWitnesses) {
+          await vault.mergeBadgeSyncPrivateRecord({ witnesses: badgeWitnesses });
+        }
+        const outcome = await runBackupRefresh(reason, token);
+        if (!firstSignalEntered) {
+          firstSignalEntered = true;
+          resolve();
+          await firstSignalPaused;
+        }
+        return outcome;
+      });
+    });
+
+    try {
+      const mergePromise = mergeBadgeAwards(['first-send'], () => true, witness);
+      await waitFirstSignal;
+
+      // Concurrent badges-open clears the pre-commit timer, omits the un-earned local witness,
+      // and writes remote.earned ('first-send') into BADGE_STORAGE_KEY before mergeBadgeAwards's turn.
+      await expect(runBackupRefresh('badges-open')).resolves.toBe('updated');
+      expect(getActiveStorage().read(BADGE_STORAGE_KEY)).toEqual(['first-send']);
+      expect((await readStoredEnvelope(session))?.witnesses).toEqual({});
+
+      releaseFirstSignal();
+      await expect(mergePromise).resolves.toBe(true);
+      expect(jest.getTimerCount()).toBe(1);
+
+      await jest.advanceTimersByTimeAsync(BADGE_SYNC_JITTER_MAX_MS);
+      expect(await readStoredEnvelope(session)).toMatchObject({
+        earned: ['first-send'],
+        witnesses: witness
+      });
+    } finally {
+      installBackupSignalHandler(null);
+      jest.useRealTimers();
+    }
   });
 });

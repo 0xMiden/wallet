@@ -793,4 +793,39 @@ describe('badge sync scheduling and compatibility', () => {
     expect(syncBadges).toHaveBeenCalledTimes(1);
     expect(syncBadges).toHaveBeenCalledWith(expect.any(Object), true);
   });
+
+  it('keeps pre-captured BadgeSyncToken valid across concurrent badges-open and unlock refreshes while lock invalidates it', async () => {
+    jest.useFakeTimers();
+
+    const beforeBadgesOpen = captureBadgeSyncToken();
+    await runBackupRefresh('badges-open');
+    expect(syncBadges).toHaveBeenCalledTimes(1);
+    jest.mocked(syncBadges).mockClear();
+
+    await expect(runBackupRefresh('badges-changed', beforeBadgesOpen)).resolves.toBe('unchanged');
+    expect(jest.getTimerCount()).toBe(1);
+    await jest.advanceTimersByTimeAsync(BADGE_SYNC_JITTER_MAX_MS);
+    expect(syncBadges).toHaveBeenCalledTimes(1);
+    expect(syncBadges).toHaveBeenCalledWith(expect.any(Object), true);
+
+    jest.mocked(syncBadges).mockClear();
+    const beforeUnlock = captureBadgeSyncToken();
+    await runBackupRefresh('unlock');
+    expect(syncBadges).toHaveBeenCalledTimes(1);
+    jest.mocked(syncBadges).mockClear();
+
+    await expect(runBackupRefresh('badges-changed', beforeUnlock)).resolves.toBe('unchanged');
+    expect(jest.getTimerCount()).toBe(1);
+    await jest.advanceTimersByTimeAsync(BADGE_SYNC_JITTER_MAX_MS);
+    expect(syncBadges).toHaveBeenCalledTimes(1);
+    expect(syncBadges).toHaveBeenCalledWith(expect.any(Object), true);
+
+    jest.mocked(syncBadges).mockClear();
+    const beforeLock = captureBadgeSyncToken();
+    onBackupLock();
+    await expect(runBackupRefresh('badges-changed', beforeLock)).resolves.toBe('unchanged');
+    expect(jest.getTimerCount()).toBe(0);
+    await jest.advanceTimersByTimeAsync(BADGE_SYNC_JITTER_MAX_MS);
+    expect(syncBadges).not.toHaveBeenCalled();
+  });
 });

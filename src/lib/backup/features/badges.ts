@@ -227,11 +227,21 @@ async function applyAndMergeLocal(
 
     if (privateResult.changed) localChanged = true;
 
+    // Filter Vault witnesses to badges actually committed to BADGE_STORAGE_KEY so speculative
+    // pre-commit witnesses cannot upload or merge ahead of the local award write.
+    const localWitnesses: BadgeSyncEnvelope['witnesses'] = {};
+    for (const id of localEarned) {
+      const witness = privateResult.record.witnesses[id];
+      if (witness !== undefined) {
+        localWitnesses[id] = witness;
+      }
+    }
+
     const localEnvelope: BadgeSyncEnvelope = {
       v: 1,
       earned: localEarned,
       seen: localSeen,
-      witnesses: privateResult.record.witnesses,
+      witnesses: localWitnesses,
       credentials: privateResult.record.credentials
     };
 

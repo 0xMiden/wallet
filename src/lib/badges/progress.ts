@@ -56,7 +56,7 @@ export async function mergeBadgeAwards(
     }
     return true;
   });
-  if (!hasWitness && committed && awardChanged) {
+  if (committed && (awardChanged || hasWitness)) {
     signalBadgesChanged();
   }
   return committed;

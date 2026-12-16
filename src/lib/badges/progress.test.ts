@@ -168,15 +168,27 @@ it('does not write when the wallet leaves while the presence read is in flight',
 it('signals badge changes with witnesses on new or already-earned witness updates and on view changes', async () => {
   const witness = { 'first-send': { transactionIds: ['a'.repeat(64)], verifiedAt: 100 } };
   await mergeBadgeAwards(['first-send'], () => true, witness);
-  expect(mockSignalBadgesChanged).toHaveBeenCalledWith(witness);
+  expect(mockSignalBadgesChanged.mock.calls).toEqual([[witness], []]);
 
   mockSignalBadgesChanged.mockClear();
   await mergeBadgeAwards(['first-send'], () => true, witness);
-  expect(mockSignalBadgesChanged).toHaveBeenCalledWith(witness);
+  expect(mockSignalBadgesChanged.mock.calls).toEqual([[witness], []]);
+
+  // Even if a concurrent remote sync writes BADGE_STORAGE_KEY while pre-commit witness persistence awaits,
+  // mergeBadgeAwards still emits the post-commit signal so the newly saved Vault witness is not stranded.
+  mockValues.delete(BADGE_STORAGE_KEY);
+  mockValues.delete(BADGE_SEEN_STORAGE_KEY);
+  mockSignalBadgesChanged.mockClear();
+  mockSignalBadgesChanged.mockImplementationOnce(async () => {
+    mockValues.set(BADGE_STORAGE_KEY, ['first-send']);
+    return 'unchanged';
+  });
+  await expect(mergeBadgeAwards(['first-send'], () => true, witness)).resolves.toBe(true);
+  expect(mockSignalBadgesChanged.mock.calls).toEqual([[witness], []]);
 
   mockSignalBadgesChanged.mockClear();
   await markBadgesViewed(['first-send']);
-  expect(mockSignalBadgesChanged).toHaveBeenCalledWith();
+  expect(mockSignalBadgesChanged.mock.calls).toEqual([[]]);
 });
 
 it('persists witnesses before writing BADGE_STORAGE_KEY and aborts without committing on lock or failure', async () => {
@@ -196,6 +208,7 @@ it('persists witnesses before writing BADGE_STORAGE_KEY and aborts without commi
   }
 
   let current = true;
+  mockSignalBadgesChanged.mockClear();
   mockSignalBadgesChanged.mockImplementationOnce(async () => {
     current = false;
     return 'unchanged';
@@ -203,6 +216,15 @@ it('persists witnesses before writing BADGE_STORAGE_KEY and aborts without commi
   await expect(mergeBadgeAwards(['first-send'], () => current, witness)).resolves.toBe(false);
   expect(mockTurnOrder).toEqual([]);
   expect(mockWrites).not.toHaveBeenCalled();
+  expect(mockSignalBadgesChanged.mock.calls).toEqual([[witness]]);
+
+  mockValues.set(BADGE_STORAGE_KEY, ['first-send']);
+  mockIsStored.mockResolvedValueOnce(false);
+  mockSignalBadgesChanged.mockClear();
+  await expect(mergeBadgeAwards(['first-send'], () => true, witness)).resolves.toBe(false);
+  expect(mockSignalBadgesChanged.mock.calls).toEqual([[witness]]);
+  mockValues.delete(BADGE_STORAGE_KEY);
+  mockTurnOrder.length = 0;
 
   mockSignalBadgesChanged.mockImplementationOnce(async () => {
     mockTurnOrder.push('signal');
@@ -222,6 +244,8 @@ it('persists witnesses before writing BADGE_STORAGE_KEY and aborts without commi
   mockWrites.mockImplementationOnce((key: string) => {
     if (key === BADGE_SEEN_STORAGE_KEY) active = false;
   });
+  mockSignalBadgesChanged.mockClear();
   await expect(mergeBadgeAwards(['first-deposit'], () => active)).resolves.toBe(false);
   expect(mockValues.get(BADGE_STORAGE_KEY)).toEqual(['first-send']);
+  expect(mockSignalBadgesChanged).not.toHaveBeenCalled();
 });
