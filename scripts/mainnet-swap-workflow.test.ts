@@ -71,7 +71,8 @@ function enabled(
   },
   recovered = 'true',
   swapAuthorized = 'true',
-  swapForwardSkipped = ''
+  swapForwardSkipped = '',
+  nearAuthorized = 'true'
 ): boolean {
   const forwardSdk = freshSwapStep('Upload swap SDK forward authority');
   const skippedGate = swapForwardSkipped === 'true' ? object(forwardSdk.with)['alternative-gates'] : '';
@@ -79,6 +80,7 @@ function enabled(
     .replace(/^\$\{\{\s*|\s*\}\}$/g, '')
     .replaceAll('steps.recovery-barrier.outputs.recovery_cleared', JSON.stringify(recovered))
     .replaceAll('steps.wallet-observe-swap-prepare.outputs.authorized', JSON.stringify(swapAuthorized))
+    .replaceAll('steps.wallet-observe-near-prepare.outputs.authorized', JSON.stringify(nearAuthorized))
     .replaceAll(`steps.${forwardSdk.id}.outputs.skipped`, JSON.stringify(swapForwardSkipped))
     .replaceAll(`steps.${forwardSdk.id}.outputs.alternative-gate`, JSON.stringify(skippedGate))
     .replaceAll('steps.wallet-wait-swap-forward.outputs.skipped', JSON.stringify(swapForwardSkipped))
@@ -213,6 +215,21 @@ describe('funded nightly swap workflow', () => {
     expect(enabled(step('Prepare mainnet NEAR loop'), inputs, 'true', '')).toBe(true);
     expect(enabled(step('Prepare mainnet Epoch loop'), inputs, 'true', '')).toBe(false);
     expect(enabled(step('Prepare mainnet Epoch loop'), { ...inputs, run_epoch: true }, 'true', '')).toBe(true);
+  });
+  it('keeps downstream NEAR funding skipped when Prepare mainnet NEAR loop is not authorized', () => {
+    const inputs = { swaps_only: false, bridges_only: false, loops_only: false };
+    expect(enabled(step('Prepare mainnet NEAR loop'), inputs, 'true', 'true', '', '')).toBe(true);
+    const downstream = steps.slice(
+      index('Upload native NEAR read-only preflight'),
+      index('Verify no new provider principal remains unresolved')
+    );
+    expect(downstream).toHaveLength(9);
+    for (const entry of downstream) {
+      expect({
+        name: entry.name,
+        enabled: enabled(entry, inputs, 'true', 'true', '', '')
+      }).toEqual({ name: entry.name, enabled: false });
+    }
   });
   it('starts the actual AggLayer preflight bundle without opening a wallet', () => {
     const result = runAgglayerPreflight({ E2E_NETWORK: 'testnet' });
@@ -1189,6 +1206,7 @@ it.each([false, true])('gates unrelated funded steps when private recording is %
       'legacy-barrier': { outputs: legacyCleared },
       'epoch-evm1': { outputs: { 'envelope-kind': 'approval' } },
       'epoch-evm2': { outputs: { 'envelope-kind': 'approval' } },
+      'wallet-observe-near-prepare': { outputs: { authorized: 'true' } },
       'wallet-wait-near-forward': { outputs: { skipped: 'false' } }
     },
     needs: { 'mainnet-nightly': { outputs: { started: 'true', ...recovered, ...legacyCleared } } }
@@ -1275,6 +1293,7 @@ it('runs only Predictions and skips unrelated funded steps in recover_prediction
     'legacy-barrier': { outputs: legacyCleared },
     'epoch-evm1': { outputs: { 'envelope-kind': 'approval' } },
     'epoch-evm2': { outputs: { 'envelope-kind': 'approval' } },
+    'wallet-observe-near-prepare': { outputs: { authorized: 'true' } },
     'wallet-wait-near-forward': { outputs: { skipped: 'false' } }
   };
   const context = {
