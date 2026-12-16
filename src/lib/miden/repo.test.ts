@@ -1295,7 +1295,11 @@ describe('portfolio observation migration', () => {
     const upgraded = createSchemaFor(name);
     try {
       await upgraded.open();
-      expect(upgraded.verno).toBe(5.1);
+      expect(upgraded.verno).toBe(5.2);
+      const shieldBurnerSchema = upgraded.table(Table.ShieldBurners).schema;
+      expect(shieldBurnerSchema.primKey.keyPath).toEqual(['accountPublicKey', 'origin']);
+      const shieldJobSchema = upgraded.table(Table.ShieldRelayJobs).schema;
+      expect(shieldJobSchema.primKey.keyPath).toBe('jobId');
       const rewardsSchema = upgraded.table(Table.RewardsReceipts).schema;
       expect(rewardsSchema.primKey.keyPath).toBe('id');
       expect(rewardsSchema.indexes.map(index => index.name)).toEqual(
@@ -1355,9 +1359,58 @@ describe('spending limits schema', () => {
   it('keeps spending limits keyed by account alone after the observation migration', () => {
     const schema = spendingLimits.schema;
 
-    expect(db.verno).toBe(5.1);
+    expect(db.verno).toBe(5.2);
     expect(schema.primKey.keyPath).toBe('accountId');
     expect(schema.indexes.map(index => index.name)).toEqual(expect.arrayContaining(['revision']));
+  });
+
+  it('keeps local-only Shield tables out of exports, scopes burners by [accountPublicKey+origin], and clears them on import', async () => {
+    await db.table(Table.ShieldBurners).put({
+      origin: 'https://app.uniswap.org',
+      accountPublicKey: 'acc-1',
+      siteIndex: 0,
+      epoch: 0,
+      retry: 0,
+      address: '0x1111111111111111111111111111111111111111',
+      mode: 'sticky',
+      chainId: 8453,
+      dirtyApprovals: false,
+      activeApprovals: [],
+      createdAt: 1,
+      lastActiveAt: 1
+    });
+    await db.table(Table.ShieldBurners).put({
+      origin: 'https://app.uniswap.org',
+      accountPublicKey: 'acc-2',
+      siteIndex: 0,
+      epoch: 0,
+      retry: 0,
+      address: '0x2222222222222222222222222222222222222222',
+      mode: 'oneshot',
+      chainId: 42161,
+      dirtyApprovals: false,
+      activeApprovals: [],
+      createdAt: 2,
+      lastActiveAt: 2
+    });
+    await expect(db.table(Table.ShieldBurners).count()).resolves.toBe(2);
+    await db.table(Table.ShieldRelayJobs).put({
+      jobId: `0x${'ab'.repeat(32)}`,
+      chainId: 8453,
+      burnerAddress: '0x1111111111111111111111111111111111111111',
+      origin: 'https://app.uniswap.org',
+      sentHashes: [`0x${'cd'.repeat(32)}`],
+      deadline: 9999999999,
+      status: 'pending',
+      updatedAt: 1
+    });
+    const dump = JSON.parse(await exportDb());
+    expect(dump[Table.ShieldBurners]).toBeUndefined();
+    expect(dump[Table.ShieldRelayJobs]).toBeUndefined();
+
+    await importDb(JSON.stringify({ [Table.Transactions]: [] }));
+    await expect(db.table(Table.ShieldBurners).count()).resolves.toBe(0);
+    await expect(db.table(Table.ShieldRelayJobs).count()).resolves.toBe(0);
   });
 
   it('keeps one spending-limit record per account', async () => {
@@ -1533,7 +1586,7 @@ describe('schema migration (1.7 -> 2, 1.9 -> 2)', () => {
     const upgraded = createSchemaFor(name);
 
     await expect(upgraded.open()).resolves.toBeDefined();
-    expect(upgraded.verno).toBe(5.1);
+    expect(upgraded.verno).toBe(5.2);
     expect(upgraded.table(Table.SpendingLimits).schema.primKey.keyPath).toBe('accountId');
     expect(upgraded.table(Table.Transactions).schema.indexes.map(index => index.name)).toContain('type');
     await expect(upgraded.table(Table.SpendingLimits).count()).resolves.toBe(0);
@@ -1584,7 +1637,7 @@ describe('schema migration (1.7 -> 2, 1.9 -> 2)', () => {
 
     const upgraded = createSchemaFor(name);
     await upgraded.open();
-    expect(upgraded.verno).toBe(5.1);
+    expect(upgraded.verno).toBe(5.2);
     await expect(upgraded.table(Table.SpendingLimits).get('account-a')).resolves.toMatchObject({
       revision: 'rev-1',
       limit: '100'
@@ -1631,7 +1684,7 @@ describe('writing a transaction row', () => {
     const upgraded = createSchemaFor(name);
     try {
       await upgraded.open();
-      expect(upgraded.verno).toBe(5.1);
+      expect(upgraded.verno).toBe(5.2);
       const upgradedLegacy = await upgraded.table(Table.Transactions).get(legacy.id);
       expect(upgradedLegacy).toMatchObject(legacy);
       expect(upgradedLegacy).not.toHaveProperty('badgeEvidenceRevision');

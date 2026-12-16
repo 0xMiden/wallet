@@ -32,7 +32,7 @@ it('does not flag legacy awards until there is an initialized seen baseline, and
   expect(hasUnreadBadges(['first-send'], undefined)).toBe(false);
   expect(hasUnreadBadges(['first-send'], [])).toBe(true);
   expect(hasUnreadBadges(['first-send'], ['first-send'])).toBe(false);
-  expect(hasUnreadBadges(['first-receive', 'recovery-checked', 'miniapp-explorer'], [])).toBe(false);
+  expect(hasUnreadBadges(['first-receive', 'recovery-checked'], [])).toBe(false);
 });
 
 it('migrates existing awards as seen before writing a newly issued award', async () => {

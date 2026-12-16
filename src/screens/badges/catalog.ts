@@ -65,7 +65,7 @@ export const BADGE_CATALOG: readonly BadgeDefinition[] = [
   },
   {
     id: 'miniapp-explorer',
-    available: false,
+    available: true,
     titleI18nKey: 'badgeMiniappExplorer',
     descriptionI18nKey: 'badgeMiniappExplorerDescription',
     icon: IconName.ProfileApps,

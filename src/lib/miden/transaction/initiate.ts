@@ -1231,7 +1231,8 @@ export const initiateNearIntentsSendTransaction = async (
   oneClick: IOneClickTrackingData,
   spendingLimitAuthorization?: SpendingLimitAuthorization,
   delegateTransaction?: boolean,
-  marketDeposit?: IMarketDepositExtraInputs
+  marketDeposit?: IMarketDepositExtraInputs,
+  shieldFunding?: true
 ): Promise<string> => {
   const tracking = assertOneClickMidenSend(oneClick, send);
   const chainId = tracking.destinationAsset.blockchain;
@@ -1256,7 +1257,8 @@ export const initiateNearIntentsSendTransaction = async (
     outputAmount: tracking.quote.quote.amountOutFormatted,
     outputSymbol: tracking.destinationAsset.symbol,
     oneClick: tracking,
-    ...(marketDeposit ? { marketDeposit } : {})
+    ...(marketDeposit ? { marketDeposit } : {}),
+    ...(shieldFunding ? { shieldFunding } : {})
   };
   await queueOutgoingTransaction(
     { ...dbTransaction, badgeNetwork: badgeNetwork() },
@@ -1298,7 +1300,8 @@ export const initiateBridgedSendTransaction = async (
   epochAllocatorUrl?: string,
   operation?: BridgeOperationInput,
   epochReviewedOutput?: EpochReviewedOutput,
-  marketDeposit?: IMarketDepositExtraInputs
+  marketDeposit?: IMarketDepositExtraInputs,
+  shieldFunding?: true
 ): Promise<string> => {
   const walletScope = operation ? captureBridgeWalletScope() : undefined;
   if (!requestBytes?.length) throw new Error(BRIDGED_SEND_MISSING_REQUEST_ERROR);
@@ -1331,6 +1334,9 @@ export const initiateBridgedSendTransaction = async (
   }
   if (marketDeposit) {
     dbTransaction.extraInputs.marketDeposit = marketDeposit;
+  }
+  if (shieldFunding) {
+    dbTransaction.extraInputs.shieldFunding = true;
   }
   dbTransaction.approvedOutputNoteIds = [ownNoteId];
   (dbTransaction as ITransaction).badgeNetwork = provenBadgeNetwork();
