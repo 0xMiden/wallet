@@ -17,9 +17,12 @@ import {
   takeUsdcxBridgeInInfo,
   _resetLiveRegistryReadsForTest,
   applyBridgeInInfoForNotes,
-  setAgglayerSenderForE2E
+  BRIDGE_DELIVERY_TIMED_OUT,
+  isUsdcxMintCandidate,
+  setAgglayerSenderForE2E,
+  usdcxMintRank
 } from './bridge-in';
-import { IBridgeInInfo, ITransaction } from '../db/types';
+import { IBridgeInInfo, IBridgedReceiveExtraInputs, ITransaction, ITransactionStatus } from '../db/types';
 
 const mockStore: Record<string, unknown> = {};
 
@@ -1102,6 +1105,57 @@ describe('takeUsdcxBridgeInInfo', () => {
     mockTransactions.push(row);
 
     await expect(takeUsdcxBridgeInInfo({ ...mint, amount: 5_000_000n })).resolves.toBeUndefined();
+  });
+});
+
+// The one filter and order that both the mint pairing and the deposit's claim failure read.
+describe('isUsdcxMintCandidate and usdcxMintRank', () => {
+  const NOW_SEC = 2_000_000_000;
+  const CUTOFF_SEC = NOW_SEC - 7 * 24 * 3600;
+  const deposit = (
+    inputs: Partial<IBridgedReceiveExtraInputs> = {},
+    row: Partial<ITransaction> = {}
+  ): ITransaction => ({
+    id: 'deposit',
+    type: 'bridged-receive',
+    accountId: 'miden-account',
+    amount: 5_000_000n,
+    status: ITransactionStatus.Completed,
+    displayIcon: 'RECEIVE',
+    initiatedAt: NOW_SEC - 60,
+    ...row,
+    extraInputs: {
+      provider: 'usdcx',
+      phase: 'delivering',
+      sourceAddress: '0xsource',
+      sourceAmount: '5',
+      sourceSymbol: 'USDC',
+      evmTxHash: `0x${'5'.repeat(64)}`,
+      ...inputs
+    }
+  });
+  const STALE = NOW_SEC - 9 * 24 * 3600;
+  const takes = (tx: ITransaction, amount = 5_000_000n) =>
+    isUsdcxMintCandidate(tx, 'miden-account', amount, CUTOFF_SEC);
+
+  it('accepts an attested ready deposit past its window and an attested timeout', () => {
+    expect(takes(deposit({ phase: 'ready', readyAt: STALE }, { initiatedAt: STALE }))).toBe(true);
+    expect(
+      takes(deposit({ phase: 'failed', readyAt: STALE, error: BRIDGE_DELIVERY_TIMED_OUT }, { initiatedAt: STALE }))
+    ).toBe(true);
+    expect(takes(deposit())).toBe(true);
+  });
+
+  it('rejects a received deposit, a restored one, another amount and another account', () => {
+    expect(takes(deposit({ phase: 'received' }))).toBe(false);
+    expect(takes(deposit({}, { restoredFromBackup: true }))).toBe(false);
+    expect(takes(deposit(), 5_000_001n)).toBe(false);
+    expect(isUsdcxMintCandidate(deposit(), 'another-account', 5_000_000n, CUTOFF_SEC)).toBe(false);
+  });
+
+  it('orders an attested deposit before one in delivery, and an attested timeout last', () => {
+    expect(usdcxMintRank(deposit({ phase: 'ready' }))).toBeLessThan(usdcxMintRank(deposit({ phase: 'delivering' })));
+    expect(usdcxMintRank(deposit({ phase: 'delivering' }))).toBeLessThan(usdcxMintRank(deposit({ phase: 'failed' })));
   });
 });
 

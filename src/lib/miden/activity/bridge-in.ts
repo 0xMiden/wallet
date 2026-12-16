@@ -519,6 +519,35 @@ export function isAttestedTimeout(inputs: IBridgedReceiveExtraInputs): boolean {
 }
 
 /**
+ * Whether a USDCx deposit can take a mint of `amount`, for `cutoffSec` the earliest start an open week can have. The
+ * one filter of the mint pairing (`takeUsdcxBridgeInInfo`) and of a deposit's claim failure (`bridge-in-claim.ts`).
+ */
+export function isUsdcxMintCandidate(tx: ITransaction, accountId: string, amount: bigint, cutoffSec: number): boolean {
+  if (tx.type !== 'bridged-receive' || !compareAccountIds(tx.accountId, accountId)) return false;
+  // A restored tracker must not adopt a genuine incoming note, as for an AggLayer delivery.
+  if (tx.restoredFromBackup) return false;
+  const inputs: IBridgedReceiveExtraInputs | undefined = tx.extraInputs;
+  if (inputs?.provider !== 'usdcx' || inputs.evmTxHash === undefined || tx.amount !== amount) return false;
+  // A deposit with a recorded attestation takes its mint at any age. The reconciler keeps such a `ready` row open
+  // past its window while its minted note remains assigned to it, so a retry that succeeds later must still find
+  // the row.
+  if (isAttestedTimeout(inputs) || isAttestedReady(inputs)) return true;
+  return inputs.phase !== 'received' && inputs.phase !== 'failed' && withinDeliveryWindow(tx, inputs, cutoffSec);
+}
+
+/** The order in which `takeUsdcxBridgeInInfo` assigns a mint: attested, delivering, then timed out. */
+export function usdcxMintRank(tx: ITransaction): number {
+  switch (tx.extraInputs?.phase) {
+    case 'ready':
+      return 0;
+    case 'failed':
+      return 2;
+    default:
+      return 1;
+  }
+}
+
+/**
  * Match a note the USDCx faucet minted to the oldest compatible xReserve tracking row.
  * The faucet is the chain's native asset and also sends ordinary faucet requests, so the
  * sender alone proves nothing. The row must be a broadcast deposit (it has its EVM hash)
@@ -541,28 +570,13 @@ export async function takeUsdcxBridgeInInfo(args: {
   const matches = await Repo.transactions
     .where('type')
     .equals('bridged-receive')
-    .filter(tx => {
-      if (tx.type !== 'bridged-receive' || !compareAccountIds(tx.accountId, args.accountId)) return false;
-      // A restored tracker must not adopt a genuine incoming note, as for an AggLayer delivery.
-      if (tx.restoredFromBackup) return false;
-      const inputs: IBridgedReceiveExtraInputs | undefined = tx.extraInputs;
-      if (inputs?.provider !== 'usdcx' || inputs.evmTxHash === undefined || tx.amount !== args.amount) return false;
-      // A deposit with a recorded attestation takes its mint at any age. The reconciler keeps such a `ready` row open
-      // past its window while its minted note remains assigned to it, so a retry that succeeds later must still find
-      // the row.
-      if (isAttestedTimeout(inputs) || isAttestedReady(inputs)) return true;
-      return inputs.phase !== 'received' && inputs.phase !== 'failed' && withinDeliveryWindow(tx, inputs, cutoffSec);
-    })
+    .filter(tx => isUsdcxMintCandidate(tx, args.accountId, args.amount, cutoffSec))
     .toArray();
   // The mint follows Circle's attestation of the deposit, so a row whose deposit is attested (`ready`) is the
   // one this note belongs to; a row still `delivering` is a fallback for a mint the watcher has not caught up
   // with. Among equals the oldest wins. Age alone paired a note with an older deposit that was never executed
   // and left the attested one at "Pending".
-  const rank = (tx: ITransaction): number => {
-    if (tx.extraInputs?.phase === 'ready') return 0;
-    return tx.extraInputs?.phase === 'failed' ? 2 : 1;
-  };
-  matches.sort((a, b) => rank(a) - rank(b) || a.initiatedAt - b.initiatedAt);
+  matches.sort((a, b) => usdcxMintRank(a) - usdcxMintRank(b) || a.initiatedAt - b.initiatedAt);
   const match = matches[0];
   if (!match) return undefined;
 

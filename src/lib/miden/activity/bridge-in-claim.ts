@@ -6,8 +6,13 @@ import { failedNoteClaimFrom, type FailedNoteClaim } from 'lib/miden/transaction
 import { nowSeconds } from 'lib/miden/transaction/verdict-rules';
 import { getNativeAssetId } from 'lib/miden-chain/native-asset';
 
-import { adoptableNotesOf, BRIDGE_RECEIVE_MAX_AGE_MS, isAttestedTimeout } from './bridge-in';
-import { isAttestedReady, withinDeliveryWindow } from './bridge-receive-window';
+import {
+  adoptableNotesOf,
+  BRIDGE_RECEIVE_MAX_AGE_MS,
+  isAttestedTimeout,
+  isUsdcxMintCandidate,
+  usdcxMintRank
+} from './bridge-in';
 import { compareAccountIds } from './utils';
 import { type IBridgedReceiveExtraInputs, type ITransaction, ITransactionStatus } from '../db/types';
 
@@ -30,33 +35,6 @@ export function canShowDepositClaimFailure(deposit: ITransaction): boolean {
   if (deposit.type !== 'bridged-receive' || deposit.restoredFromBackup || deposit.amount === undefined) return false;
   if (inputs?.provider !== 'usdcx' || inputs.evmTxHash === undefined) return false;
   return inputs.phase === 'ready' || isAttestedTimeout(inputs);
-}
-
-/**
- * Whether a deposit can take a USDCx mint of `amount`. This is the filter of `takeUsdcxBridgeInInfo`: change the two
- * together. An attested `ready` row counts at any age (`isAttestedReady`), because the reconciler keeps it open while
- * its note is assigned to the deposit, including during a retry.
- */
-function takesMint(tx: ITransaction, accountId: string, amount: bigint, cutoffSec: number): boolean {
-  if (tx.type !== 'bridged-receive' || tx.restoredFromBackup || !compareAccountIds(tx.accountId, accountId)) {
-    return false;
-  }
-  const inputs: IBridgedReceiveExtraInputs | undefined = tx.extraInputs;
-  if (inputs?.provider !== 'usdcx' || inputs.evmTxHash === undefined || tx.amount !== amount) return false;
-  if (isAttestedTimeout(inputs) || isAttestedReady(inputs)) return true;
-  return inputs.phase !== 'received' && inputs.phase !== 'failed' && withinDeliveryWindow(tx, inputs, cutoffSec);
-}
-
-/** The order of `takeUsdcxBridgeInInfo`: an attested deposit first, then one in delivery, then an attested timeout. */
-function mintRank(tx: ITransaction): number {
-  switch (tx.extraInputs?.phase) {
-    case 'ready':
-      return 0;
-    case 'failed':
-      return 2;
-    default:
-      return 1;
-  }
 }
 
 /**
@@ -158,9 +136,11 @@ export function depositMintClaimFrom({
   const cutoffSec = Math.floor((Date.now() - BRIDGE_RECEIVE_MAX_AGE_MS) / 1000);
   const open = new Map<string, ITransaction>();
   for (const row of [deposit, ...deposits]) {
-    if (takesMint(row, deposit.accountId, amount, cutoffSec)) open.set(row.id, row);
+    if (isUsdcxMintCandidate(row, deposit.accountId, amount, cutoffSec)) open.set(row.id, row);
   }
-  const ranked = [...open.values()].sort((a, b) => mintRank(a) - mintRank(b) || a.initiatedAt - b.initiatedAt);
+  const ranked = [...open.values()].sort(
+    (a, b) => usdcxMintRank(a) - usdcxMintRank(b) || a.initiatedAt - b.initiatedAt
+  );
   const taken = new Set<string>();
   for (const { noteId, firstClaimAt } of assigned) {
     const owner = ranked.find(row => !taken.has(row.id) && row.initiatedAt <= firstClaimAt);
