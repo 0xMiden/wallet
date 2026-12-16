@@ -43,16 +43,17 @@ export function canShowDepositClaimFailure(deposit: ITransaction): boolean {
  * facts, so its notes do not count.
  */
 function mintCandidates(
-  deposit: ITransaction,
+  accountId: string,
+  amount: bigint,
   candidateClaims: readonly ITransaction[],
   nativeAssetId: string
 ): Map<string, number> {
   const firstClaimAt = new Map<string, number>();
   for (const row of candidateClaims) {
     if (row.type !== 'consume' || row.status === ITransactionStatus.Completed || row.restoredFromBackup) continue;
-    if (!compareAccountIds(row.accountId, deposit.accountId)) continue;
+    if (!compareAccountIds(row.accountId, accountId)) continue;
     for (const note of adoptableNotesOf(row) ?? []) {
-      if (note.amount === undefined || note.amount !== deposit.amount) continue;
+      if (note.amount === undefined || note.amount !== amount) continue;
       if (!note.senderAddress || !note.faucetId) continue;
       if (!sameWalletAccountId(note.senderAddress, nativeAssetId) || !sameWalletAccountId(note.faucetId, nativeAssetId))
         continue;
@@ -93,11 +94,112 @@ export interface DepositMintClaim {
   failure?: FailedNoteClaim;
 }
 
+export interface UsdcxMintAssignmentRows {
+  accountId: string;
+  amount: bigint;
+  deposits: readonly ITransaction[];
+  candidateClaims: readonly ITransaction[];
+  claimRows: readonly ITransaction[];
+  nativeAssetId: string;
+  /** Ignore this completed consume's coverage while adopting its note(s). */
+  ignoreConsumeId?: string;
+}
+
+/**
+ * Every candidate mint note's deposit, by the steps of `depositMintClaimFrom`. Adoption reads it with
+ * `ignoreConsumeId`, the consume it adopts, whose completion must not hide its own notes.
+ */
+export function assignUsdcxMintNotes({
+  accountId,
+  amount,
+  deposits,
+  candidateClaims,
+  claimRows,
+  nativeAssetId,
+  ignoreConsumeId
+}: UsdcxMintAssignmentRows): Map<string, ITransaction> {
+  const candidates = mintCandidates(accountId, amount, candidateClaims, nativeAssetId);
+  const alreadyNamed = new Set(
+    deposits.flatMap(row => {
+      const inputs: IBridgedReceiveExtraInputs | undefined = row.extraInputs;
+      return inputs?.midenNoteId === undefined ? [] : [inputs.midenNoteId];
+    })
+  );
+  const assigned = [...candidates]
+    .filter(([noteId]) => !alreadyNamed.has(noteId))
+    .filter(
+      ([noteId]) =>
+        !claimRows.some(
+          row =>
+            row.type === 'consume' &&
+            row.status === ITransactionStatus.Completed &&
+            row.id !== ignoreConsumeId &&
+            !row.restoredFromBackup &&
+            compareAccountIds(row.accountId, accountId) &&
+            claimNoteIdsOf(row).includes(noteId)
+        )
+    )
+    .map(([noteId, firstClaimAt]) => ({ noteId, firstClaimAt }))
+    .sort((a, b) => a.firstClaimAt - b.firstClaimAt || a.noteId.localeCompare(b.noteId));
+
+  const cutoffSec = Math.floor((Date.now() - BRIDGE_RECEIVE_MAX_AGE_MS) / 1000);
+  const open = new Map<string, ITransaction>();
+  for (const row of deposits) {
+    if (isUsdcxMintCandidate(row, accountId, amount, cutoffSec)) open.set(row.id, row);
+  }
+  const ranked = [...open.values()].sort(
+    (a, b) => usdcxMintRank(a) - usdcxMintRank(b) || a.initiatedAt - b.initiatedAt
+  );
+  const taken = new Set<string>();
+  const byNote = new Map<string, ITransaction>();
+  for (const { noteId, firstClaimAt } of assigned) {
+    const owner = ranked.find(row => !taken.has(row.id) && row.initiatedAt <= firstClaimAt);
+    if (owner === undefined) continue;
+    taken.add(owner.id);
+    byNote.set(noteId, owner);
+  }
+  return byNote;
+}
+
+/** Read the shared note assignment for adoption, ignoring the completed consume being adopted. */
+export async function readUsdcxMintAssignment(
+  accountId: string,
+  amount: bigint,
+  consumeId: string
+): Promise<Map<string, ITransaction>> {
+  const nativeAssetId = await getNativeAssetId();
+  const candidateClaims = await readTransactionIndexChunks(
+    Repo.transactions,
+    statusTypeIndexSpecs(CANDIDATE_CLAIM_STATUSES.map(status => [status, 'consume'] as const)),
+    row => !row.restoredFromBackup && compareAccountIds(row.accountId, accountId)
+  );
+  const noteIds = [...mintCandidates(accountId, amount, candidateClaims, nativeAssetId).keys()];
+  if (noteIds.length === 0) return new Map();
+  const [deposits, byScalar, byBatch] = await Promise.all([
+    readTransactionIndexChunks(Repo.transactions, typeIndexSpecs(['bridged-receive']), row =>
+      compareAccountIds(row.accountId, accountId)
+    ),
+    Repo.transactions.where('noteId').anyOf(noteIds).toArray(),
+    Repo.transactions.where('noteIds').anyOf(noteIds).toArray()
+  ]);
+  const claimRows = [...new Map([...byScalar, ...byBatch].map(row => [row.id, row])).values()];
+  return assignUsdcxMintNotes({
+    accountId,
+    amount,
+    deposits,
+    candidateClaims,
+    claimRows,
+    nativeAssetId,
+    ignoreConsumeId: consumeId
+  });
+}
+
 /**
  * The deposit's mint note, from the rows alone. The steps:
  *
  * 1. The candidate notes are the notes that a non-Completed claim names with the deposit's facts (`mintCandidates`);
- *    a note that a Completed claim covers is no longer a candidate, since that claim paired its deposit.
+ *    a note that a Completed claim covers, or that a deposit names as its mint (`midenNoteId`), is no longer a
+ *    candidate, since that claim paired its deposit.
  * 2. The candidates go to the deposits that can take them, in the order of `takeUsdcxBridgeInInfo`, whether their
  *    claim failed or runs again. Each deposit gets one note, and each note one deposit, so a retry never moves another
  *    note onto this deposit. The note whose first claim is the oldest goes first. A note cannot go to a deposit made
@@ -114,44 +216,18 @@ export function depositMintClaimFrom({
 }: DepositClaimRows): DepositMintClaim | undefined {
   if (!canShowDepositClaimFailure(deposit) || deposit.amount === undefined) return undefined;
   const amount = deposit.amount;
-  const candidates = mintCandidates(deposit, candidateClaims, nativeAssetId);
-  if (candidates.size === 0) return undefined;
-
-  const assigned = [...candidates]
-    .filter(
-      ([noteId]) =>
-        !claimRows.some(
-          row =>
-            row.type === 'consume' &&
-            row.status === ITransactionStatus.Completed &&
-            !row.restoredFromBackup &&
-            compareAccountIds(row.accountId, deposit.accountId) &&
-            claimNoteIdsOf(row).includes(noteId)
-        )
-    )
-    .map(([noteId, firstClaimAt]) => ({ noteId, firstClaimAt }))
-    .sort((a, b) => a.firstClaimAt - b.firstClaimAt || a.noteId.localeCompare(b.noteId));
-  if (assigned.length === 0) return undefined;
-
-  const cutoffSec = Math.floor((Date.now() - BRIDGE_RECEIVE_MAX_AGE_MS) / 1000);
-  const open = new Map<string, ITransaction>();
-  for (const row of [deposit, ...deposits]) {
-    if (isUsdcxMintCandidate(row, deposit.accountId, amount, cutoffSec)) open.set(row.id, row);
-  }
-  const ranked = [...open.values()].sort(
-    (a, b) => usdcxMintRank(a) - usdcxMintRank(b) || a.initiatedAt - b.initiatedAt
-  );
-  const taken = new Set<string>();
-  for (const { noteId, firstClaimAt } of assigned) {
-    const owner = ranked.find(row => !taken.has(row.id) && row.initiatedAt <= firstClaimAt);
-    if (owner === undefined) continue;
-    if (owner.id === deposit.id) {
-      const failure = failedNoteClaimFrom(noteId, claimRows, deposit.accountId, nowSec);
-      return { noteId, ...(failure === undefined ? {} : { failure }) };
-    }
-    taken.add(owner.id);
-  }
-  return undefined;
+  const assignments = assignUsdcxMintNotes({
+    accountId: deposit.accountId,
+    amount,
+    deposits: [deposit, ...deposits],
+    candidateClaims,
+    claimRows,
+    nativeAssetId
+  });
+  const assignedNote = [...assignments].find(([, owner]) => owner.id === deposit.id)?.[0];
+  if (assignedNote === undefined) return undefined;
+  const failure = failedNoteClaimFrom(assignedNote, claimRows, deposit.accountId, nowSec);
+  return { noteId: assignedNote, ...(failure === undefined ? {} : { failure }) };
 }
 
 /**
@@ -165,13 +241,14 @@ async function readDepositMintClaim(
   nativeAssetId: string,
   nowSec: number = nowSeconds()
 ): Promise<DepositMintClaim | undefined> {
-  if (!canShowDepositClaimFailure(deposit)) return undefined;
+  if (!canShowDepositClaimFailure(deposit) || deposit.amount === undefined) return undefined;
+  const amount = deposit.amount;
   const candidateClaims = await readTransactionIndexChunks(
     Repo.transactions,
     statusTypeIndexSpecs(CANDIDATE_CLAIM_STATUSES.map(status => [status, 'consume'] as const)),
     row => !row.restoredFromBackup && compareAccountIds(row.accountId, deposit.accountId)
   );
-  const noteIds = [...mintCandidates(deposit, candidateClaims, nativeAssetId).keys()];
+  const noteIds = [...mintCandidates(deposit.accountId, amount, candidateClaims, nativeAssetId).keys()];
   if (noteIds.length === 0) return undefined;
   const [deposits, byScalar, byBatch] = await Promise.all([
     readTransactionIndexChunks(Repo.transactions, typeIndexSpecs(['bridged-receive']), row =>

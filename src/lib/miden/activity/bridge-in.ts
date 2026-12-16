@@ -559,12 +559,16 @@ export function usdcxMintRank(tx: ITransaction): number {
  * while the claim of its note fails. A row that
  * timed out after Circle attested it still takes a late mint, at any age, but only after
  * every open row: its deposit was proven, so its mint can still come.
+ * A consume's adoption passes its note and consume ids, so the note takes the deposit that the failure display
+ * assigns it, never the deposit of another note whose claim still fails.
  */
 export async function takeUsdcxBridgeInInfo(args: {
   accountId: string;
   senderAccountId: string;
   faucetId: string;
   amount: bigint;
+  noteId?: string;
+  consumeId?: string;
 }): Promise<IBridgeInInfo | undefined> {
   const cutoffSec = Math.floor((Date.now() - BRIDGE_RECEIVE_MAX_AGE_MS) / 1000);
   const matches = await Repo.transactions
@@ -577,13 +581,31 @@ export async function takeUsdcxBridgeInInfo(args: {
   // with. Among equals the oldest wins. Age alone paired a note with an older deposit that was never executed
   // and left the attested one at "Pending".
   matches.sort((a, b) => usdcxMintRank(a) - usdcxMintRank(b) || a.initiatedAt - b.initiatedAt);
-  const match = matches[0];
-  if (!match) return undefined;
-
+  if (matches.length === 0) return undefined;
   const usdcxFaucetId = await getNativeAssetId();
   if (!sameWalletAccountId(args.senderAccountId, usdcxFaucetId) || !sameWalletAccountId(args.faucetId, usdcxFaucetId)) {
     return undefined;
   }
+  let match = matches[0];
+  // The failure display assigns each note whose claim failed or runs again to one deposit (`assignUsdcxMintNotes`).
+  // A completed note takes its own deposit; a note with no assignment takes the first deposit no other note is
+  // assigned to, so a mint never lands in the deposit of a note whose claim still fails. With every deposit assigned,
+  // it takes the first, as before.
+  if (args.noteId !== undefined && args.consumeId !== undefined) {
+    const { readUsdcxMintAssignment } = await import('./bridge-in-claim');
+    const assignment = await readUsdcxMintAssignment(args.accountId, args.amount, args.consumeId);
+    const assignedToNote = assignment.get(args.noteId);
+    if (assignedToNote && matches.some(row => row.id === assignedToNote.id)) {
+      match = assignedToNote;
+    } else {
+      const assignedToOther = new Set(
+        [...assignment].filter(([noteId]) => noteId !== args.noteId).map(([, row]) => row.id)
+      );
+      match = matches.find(row => !assignedToOther.has(row.id)) ?? matches[0];
+    }
+  }
+  if (!match) return undefined;
+
   const inputs: IBridgedReceiveExtraInputs = match.extraInputs;
   return {
     provider: 'usdcx',
@@ -622,13 +644,24 @@ function claimedSeveral(noteIds: readonly string[] | undefined, notes: readonly 
   return notes === undefined || notes.length > 1 || (noteIds?.length ?? notes.length) > 1;
 }
 
-async function takeDeliveryInfo(accountId: string, note: AdoptableNote): Promise<IBridgeInInfo | undefined> {
+async function takeDeliveryInfo(
+  accountId: string,
+  consumeId: string,
+  note: AdoptableNote
+): Promise<IBridgeInInfo | undefined> {
   const { senderAddress, faucetId, amount } = note;
   // A note missing a pairing fact can only be a registry delivery, which the registry pass pairs by id.
   if (!senderAddress || !faucetId || amount === undefined) return undefined;
   return (
     (await takeAgglayerBridgeInInfo({ accountId, senderAccountId: senderAddress, amount })) ??
-    (await takeUsdcxBridgeInInfo({ accountId, senderAccountId: senderAddress, faucetId, amount }))
+    (await takeUsdcxBridgeInInfo({
+      accountId,
+      senderAccountId: senderAddress,
+      faucetId,
+      amount,
+      noteId: note.id,
+      consumeId
+    }))
   );
 }
 
@@ -707,7 +740,7 @@ export async function adoptBridgeDeliveries(consumeId: string, notes: readonly A
       );
       if (registry || !single) return;
       // A note the USDCx faucet minted for an xReserve deposit is otherwise an ordinary faucet receive.
-      const info = await takeDeliveryInfo(consume.accountId, single);
+      const info = await takeDeliveryInfo(consume.accountId, consumeId, single);
       if (info) await applyBridgeInToConsumeRow(consumeId, { ...info, midenNoteId: single.id });
       return;
     }
@@ -720,7 +753,7 @@ export async function adoptBridgeDeliveries(consumeId: string, notes: readonly A
     // A batch's per-faucet total is no single delivery's amount, and native USDCx mints are auto-claimed together.
     for (const note of open) {
       if (tried.has(noteIdKey(note.id))) continue;
-      const info = await takeDeliveryInfo(consume.accountId, note);
+      const info = await takeDeliveryInfo(consume.accountId, consumeId, note);
       if (!info?.bridgeReceiveTxId || note.amount === undefined) continue;
       const { updateBridgedReceivePhase } = await import('../transaction/complete');
       await updateBridgedReceivePhase(
