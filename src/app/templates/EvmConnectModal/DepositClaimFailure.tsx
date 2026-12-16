@@ -8,8 +8,10 @@ import { Notice } from 'components/ui/Notice';
 import { getCurrentLocale } from 'lib/i18n/core';
 import { formatHoldDeadline } from 'lib/i18n/hold-deadline';
 import {
+  adoptableNotesOf,
+  getTransactionById,
+  initiateConsumeTransaction,
   requestSWTransactionProcessing,
-  requeueFailedTransaction,
   startBackgroundTransactionProcessing
 } from 'lib/miden/activity';
 import { getDepositClaimFailure } from 'lib/miden/activity/bridge-in-claim';
@@ -19,8 +21,9 @@ import { zustandProvider } from 'lib/miden/front/guardian-sync';
 import { ClaimFeeRefusedError } from 'lib/miden/transaction/claim-fee';
 import type { FailedNoteClaim } from 'lib/miden/transaction/failed-claims';
 import { retryRefusalText } from 'lib/miden/transaction/retry-refusal';
+import type { ConsumableNote } from 'lib/miden/types';
 import { isExtension } from 'lib/platform';
-import { isAutoConsumeEnabled } from 'lib/settings/helpers';
+import { isAutoConsumeEnabled, isDelegateProofEnabled } from 'lib/settings/helpers';
 import { snapshotPendingRetry, type UiEvidenceInput } from 'lib/telemetry/ui-producer-diagnostics';
 import type { UserErrorId } from 'lib/telemetry/user-visible-error';
 import { formatErrorReport } from 'lib/ui/error-report';
@@ -36,10 +39,39 @@ interface RetryRefusal {
 }
 
 /**
- * Retry of a deposit's failed claim, through the wallet's one retry path for a Failed row (`requeueFailedTransaction`),
- * as the Activity card's Retry. It reads the claim state again first: the screen can trail a claim that the queue
- * already started, and a requeue beside it would race two claims for one note. The fresh state names the claim to
- * retry, which can be newer than the claim on screen.
+ * The deposit's note as the claim queue takes it, with the pairing facts that its failed claim recorded (sender,
+ * faucet, amount). The USDCx mint pairing (`takeUsdcxBridgeInInfo`) reads these facts from the new claim when it
+ * completes, so a claim queued by note id alone, which records no facts, could never mark the deposit received.
+ */
+function carriesMoreAssetsOf(claim: ITransaction, noteId: string): Pick<ConsumableNote, 'carriesMoreAssets'> {
+  const carriesMoreAssets = claim.consumedNotes?.find(note => note.id === noteId)?.carriesMoreAssets;
+  return carriesMoreAssets === undefined ? {} : { carriesMoreAssets };
+}
+
+async function depositNoteOf(failure: FailedNoteClaim): Promise<ConsumableNote> {
+  const claim = await getTransactionById(failure.claimId);
+  const facts = adoptableNotesOf(claim)?.find(note => note.id === failure.noteId);
+  if (facts === undefined || facts.amount === undefined || !facts.senderAddress || !facts.faucetId) {
+    throw new Error(`The claim ${failure.claimId} keeps no facts for the note ${failure.noteId}`);
+  }
+  return {
+    id: facts.id,
+    faucetId: facts.faucetId,
+    senderAddress: facts.senderAddress,
+    amount: facts.amount.toString(),
+    // What the failed claim knew of the note's other assets: the queue's fee check reads it, and absence reads unknown.
+    ...carriesMoreAssetsOf(claim, facts.id),
+    isBeingClaimed: false,
+    type: claim.noteType ?? 'unknown'
+  };
+}
+
+/**
+ * Retry of a deposit's failed claim. It reads the claim state again first, so a claim that the queue already started
+ * is not raced, and then queues a new claim of the deposit's note alone, as the Activity card's Retry does
+ * (`initiateConsumeTransaction` with a manual retry). The queue checks every other claim of the note in the same write
+ * (`queueConsumeRows`), so a claim that auto-consume queued in the meantime answers the Retry. It never replays the
+ * failed row: that row can be a batch whose other notes were claimed since.
  */
 function useDepositClaimRetry(deposit: ITransaction) {
   const { t } = useTranslation();
@@ -57,7 +89,13 @@ function useDepositClaimRetry(deposit: ITransaction) {
       if (fresh === undefined) return;
       claimId = fresh.claimId;
       // A manual retry: it does not wait for the backoff of the unattended claims.
-      await requeueFailedTransaction(fresh.claimId);
+      await initiateConsumeTransaction(
+        deposit.accountId,
+        await depositNoteOf(fresh),
+        isDelegateProofEnabled(),
+        true,
+        'claim'
+      );
     } catch (error) {
       const shownClaimId = claimId ?? '';
       if (error instanceof ClaimFeeRefusedError) {

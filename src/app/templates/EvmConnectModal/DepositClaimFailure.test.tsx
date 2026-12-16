@@ -22,10 +22,18 @@ jest.mock('@capacitor/clipboard', () => ({
 }));
 
 const mockRequeue = jest.fn();
+const mockInitiateConsume = jest.fn();
+const mockGetTransactionById = jest.fn();
 const mockRequestSW = jest.fn();
 const mockStartBackground = jest.fn();
 jest.mock('lib/miden/activity', () => ({
   requeueFailedTransaction: (...args: unknown[]) => mockRequeue(...args),
+  initiateConsumeTransaction: (...args: unknown[]) => mockInitiateConsume(...args),
+  getTransactionById: (...args: unknown[]) => mockGetTransactionById(...args),
+  adoptableNotesOf: (...args: unknown[]) =>
+    jest
+      .requireActual<typeof import('lib/miden/activity/bridge-in')>('lib/miden/activity/bridge-in')
+      .adoptableNotesOf(...(args as Parameters<typeof import('lib/miden/activity/bridge-in').adoptableNotesOf>)),
   requestSWTransactionProcessing: () => mockRequestSW(),
   startBackgroundTransactionProcessing: (...args: unknown[]) => mockStartBackground(...args)
 }));
@@ -42,7 +50,10 @@ jest.mock('lib/platform', () => ({
   isExtension: () => mockIsExtension
 }));
 let mockAutoConsume = true;
-jest.mock('lib/settings/helpers', () => ({ isAutoConsumeEnabled: () => mockAutoConsume }));
+jest.mock('lib/settings/helpers', () => ({
+  isAutoConsumeEnabled: () => mockAutoConsume,
+  isDelegateProofEnabled: () => false
+}));
 jest.mock('lib/miden/transaction/claim-fee', () => ({
   ClaimFeeRefusedError: class ClaimFeeRefusedError extends Error {}
 }));
@@ -80,6 +91,24 @@ beforeEach(() => {
   mockAutoConsume = true;
   mockClipboardWrite.mockResolvedValue(undefined);
   mockRequeue.mockResolvedValue(undefined);
+  mockInitiateConsume.mockResolvedValue('new-claim');
+  mockGetTransactionById.mockImplementation(async (id: string) => failedBatch(id));
+});
+
+// A failed auto-consume batch of the deposit's note and another note, each with its pairing facts.
+const failedBatch = (id: string): ITransaction => ({
+  id,
+  type: 'consume',
+  accountId: 'account',
+  status: ITransactionStatus.Failed,
+  displayIcon: 'RECEIVE',
+  initiatedAt: 2,
+  noteId: 'note-1',
+  noteIds: ['note-1', 'note-2'],
+  consumedNotes: [
+    { id: 'note-1', senderAddress: 'usdcx-faucet', faucetId: 'usdcx-faucet', amount: 1_000_000n },
+    { id: 'note-2', senderAddress: 'someone', faucetId: 'usdcx-faucet', amount: 5n }
+  ]
 });
 
 describe('DepositClaimFailure', () => {
@@ -126,7 +155,7 @@ describe('DepositClaimFailure', () => {
     expect(report).toContain('Full error: kernel: stack underflow');
   });
 
-  it('requeues the claim that a fresh read names and starts the queue', async () => {
+  it('claims the note of the claim that a fresh read names and starts the queue', async () => {
     mockGetDepositClaimFailure.mockResolvedValue(failureWith({ claimId: 'claim-2' }));
     render(<DepositClaimFailure deposit={deposit} failure={failureWith()} symbol="USDCx" />);
 
@@ -134,8 +163,39 @@ describe('DepositClaimFailure', () => {
 
     await waitFor(() => expect(mockRequestSW).toHaveBeenCalledTimes(1));
     expect(mockGetDepositClaimFailure).toHaveBeenCalledWith(deposit);
-    expect(mockRequeue).toHaveBeenCalledWith('claim-2');
+    expect(mockGetTransactionById).toHaveBeenCalledWith('claim-2');
+    expect(mockInitiateConsume).toHaveBeenCalledWith(
+      'account',
+      expect.objectContaining({ id: 'note-1' }),
+      false,
+      true,
+      'claim'
+    );
     expect(mockStartBackground).not.toHaveBeenCalled();
+  });
+
+  // The failed row can be a batch whose other note was claimed since: Retry queues a claim of the deposit's note alone,
+  // with its pairing facts, through the queue's dedup, and never replays the batch row.
+  it('queues a claim of the deposit note alone, with its facts, instead of replaying the failed batch', async () => {
+    mockGetDepositClaimFailure.mockResolvedValue(failureWith({ claimId: 'batch' }));
+    render(<DepositClaimFailure deposit={deposit} failure={failureWith()} symbol="USDCx" />);
+
+    fireEvent.click(screen.getByTestId('deposit-claim-retry'));
+
+    await waitFor(() => expect(mockRequestSW).toHaveBeenCalledTimes(1));
+    expect(mockRequeue).not.toHaveBeenCalled();
+    expect(mockInitiateConsume).toHaveBeenCalledTimes(1);
+    const [accountId, note, , manualRetry, entryPoint] = mockInitiateConsume.mock.calls[0];
+    expect(accountId).toBe('account');
+    expect(note).toMatchObject({
+      id: 'note-1',
+      faucetId: 'usdcx-faucet',
+      senderAddress: 'usdcx-faucet',
+      amount: '1000000',
+      isBeingClaimed: false
+    });
+    expect(manualRetry).toBe(true);
+    expect(entryPoint).toBe('claim');
   });
 
   it('starts the in-process queue off the extension', async () => {
@@ -157,13 +217,13 @@ describe('DepositClaimFailure', () => {
 
     await waitFor(() => expect(mockGetDepositClaimFailure).toHaveBeenCalled());
     await waitFor(() => expect(screen.getByTestId('deposit-claim-retry')).not.toBeDisabled());
-    expect(mockRequeue).not.toHaveBeenCalled();
+    expect(mockInitiateConsume).not.toHaveBeenCalled();
     expect(mockRequestSW).not.toHaveBeenCalled();
   });
 
   it('shows the fee refusal when the claim cannot pay its fee', async () => {
     mockGetDepositClaimFailure.mockResolvedValue(failureWith());
-    mockRequeue.mockRejectedValue(new ClaimFeeRefusedError());
+    mockInitiateConsume.mockRejectedValue(new ClaimFeeRefusedError());
     render(<DepositClaimFailure deposit={deposit} failure={failureWith()} symbol="USDCx" />);
 
     fireEvent.click(screen.getByTestId('deposit-claim-retry'));
@@ -175,7 +235,7 @@ describe('DepositClaimFailure', () => {
   it('shows the refusal of the retry with its reason', async () => {
     const error = jest.spyOn(console, 'error').mockImplementation(() => undefined);
     mockGetDepositClaimFailure.mockResolvedValue(failureWith());
-    mockRequeue.mockRejectedValue(new Error('Transaction is being checked'));
+    mockInitiateConsume.mockRejectedValue(new Error('Transaction is being checked'));
     render(<DepositClaimFailure deposit={deposit} failure={failureWith()} symbol="USDCx" />);
 
     fireEvent.click(screen.getByTestId('deposit-claim-retry'));
