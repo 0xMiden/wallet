@@ -29,7 +29,7 @@ const tileVariants = cva('flex shrink-0 items-center justify-center overflow-hid
 });
 
 // The image fills the whole tile, edge to edge, clipped to its rounded corners.
-const imageVariants = 'h-full w-full object-cover';
+const imageVariants = 'relative h-full w-full object-cover';
 
 const letterVariants = cva('font-heading font-extrabold text-pure-white', {
   variants: {
@@ -79,9 +79,27 @@ export const AppIcon: FC<AppIconProps> = ({ url, name, icon, size = 'row', surfa
       data-slot="app-icon"
       data-letter={showLetter ? 'true' : undefined}
       aria-hidden="true"
-      className={cn(tileVariants({ size }), !showLetter && (surface === 'fill' ? 'bg-page' : 'bg-fill'), className)}
+      className={cn(
+        tileVariants({ size }),
+        'relative',
+        !showLetter && (surface === 'fill' ? 'bg-page' : 'bg-fill'),
+        className
+      )}
       style={showLetter ? { backgroundColor: appTint(url) } : undefined}
     >
+      {!showLetter && icon && (
+        // Behind the image, its own centre magnified to fill the tile: an icon drawn on a transparent
+        // ground (a shield, a badge) sits on its own main colour instead of the grey tile. An opaque
+        // icon covers it completely.
+        <span
+          className="absolute inset-0"
+          style={{
+            backgroundImage: `url(${JSON.stringify(icon)})`,
+            backgroundSize: '10000%',
+            backgroundPosition: 'center'
+          }}
+        />
+      )}
       {showLetter ? (
         <span className={letterVariants({ size })}>{appInitial(name, url)}</span>
       ) : (
