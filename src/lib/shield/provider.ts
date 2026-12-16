@@ -647,6 +647,7 @@ export function createShieldEip1193Provider(deps: ShieldProviderDeps): ShieldEip
   const activePollers = new Map<string, Promise<IShieldRelayJob | undefined>>();
   const jobQueueTails = new Map<string, Promise<void>>();
   const settledJobs = new Set<string>();
+  const inFlightSubmitJobs = new Set<string>();
   const jobRollbacks = new Map<string, JobApprovalRollback>();
   const jobBurners = new Map<string, IShieldBurner>();
   const latestApprovalTokens = new Map<string, number>();
@@ -898,6 +899,10 @@ export function createShieldEip1193Provider(deps: ShieldProviderDeps): ShieldEip
       if (!settledJobs.has(key)) {
         deps.onJobUpdated?.(job);
       }
+      return;
+    }
+
+    if (inFlightSubmitJobs.has(key)) {
       return;
     }
 
@@ -1433,18 +1438,17 @@ export function createShieldEip1193Provider(deps: ShieldProviderDeps): ShieldEip
       ...(reviewedFee !== undefined ? { quote: reviewedFee.quote } : {})
     };
 
-    async function deletePendingJobIfUnsettled(jobId: Hex): Promise<void> {
-      await withJobLock(jobId, async () => {
-        const existing = await getOwnedJob(jobId);
-        if (!existing || existing.status === 'pending') {
-          await relayStore.deleteJob?.(jobId, deps.origin);
-        }
-      });
-    }
-
-    async function finalizeSubmittedJob(record: IShieldRelayJob, persistJob: boolean): Promise<void> {
+    async function reconcileSubmittedJob(
+      record: IShieldRelayJob,
+      mode: 'persist' | 'preserve' | 'delete_if_pending'
+    ): Promise<void> {
+      const key = record.jobId.toLowerCase();
       await withJobLock(record.jobId, async () => {
         const existing = await getOwnedJob(record.jobId);
+        if (mode === 'delete_if_pending' && (!existing || existing.status === 'pending')) {
+          await relayStore.deleteJob?.(record.jobId, deps.origin);
+          return;
+        }
         const existingTerminal = existing && existing.status !== 'pending' ? existing : undefined;
         const mergedHashes = new Set<Hex>([
           ...(existing?.sentHashes ?? []).map(h => h.toLowerCase() as Hex),
@@ -1461,7 +1465,7 @@ export function createShieldEip1193Provider(deps: ShieldProviderDeps): ShieldEip
               sentHashes: [...mergedHashes]
             };
 
-        if (persistJob) {
+        if (mode === 'persist') {
           await relayStore.putJob(effectiveRecord);
         }
 
@@ -1516,6 +1520,7 @@ export function createShieldEip1193Provider(deps: ShieldProviderDeps): ShieldEip
           }
         });
 
+        inFlightSubmitJobs.delete(key);
         if (effectiveRecord.status === 'pending') {
           if (pendingRollback) {
             jobRollbacks.set(record.jobId, pendingRollback);
@@ -1539,48 +1544,53 @@ export function createShieldEip1193Provider(deps: ShieldProviderDeps): ShieldEip
       status: 'pending',
       updatedAt: now()
     };
-    await relayStore.putJob(pendingRecord);
-
-    let relayJob: RelayJob;
+    inFlightSubmitJobs.add(pendingRecord.jobId);
     try {
-      relayJob = await doSubmit(submission);
-      assertRelayJobMatches(relayJob, expectedDigest);
-    } catch (err) {
-      if (err instanceof RelayRefusedError || err instanceof RelayApiError) {
-        await deletePendingJobIfUnsettled(pendingRecord.jobId);
-        throw new ShieldProviderRpcError(4900, err.message);
-      }
-      if (err instanceof RelayUnavailableError) {
-        let reconciledJob: RelayJob | undefined;
-        try {
-          const fetched = await doFetchJob({ id: pendingRecord.jobId, chainId: opChainId });
-          assertRelayJobMatches(fetched, expectedDigest);
-          reconciledJob = fetched;
-        } catch {
-          // Reconciliation failed or remained ambiguous; preserve pending tracking, approvals, and poller.
-        }
-        if (!reconciledJob) {
-          await finalizeSubmittedJob(pendingRecord, false);
+      await relayStore.putJob(pendingRecord);
+
+      let relayJob: RelayJob;
+      try {
+        relayJob = await doSubmit(submission);
+        assertRelayJobMatches(relayJob, expectedDigest);
+      } catch (err) {
+        if (err instanceof RelayRefusedError || err instanceof RelayApiError) {
+          await reconcileSubmittedJob(pendingRecord, 'delete_if_pending');
           throw new ShieldProviderRpcError(4900, err.message);
         }
-        relayJob = reconciledJob;
-      } else {
-        await deletePendingJobIfUnsettled(pendingRecord.jobId);
-        throw err;
+        if (err instanceof RelayUnavailableError) {
+          let reconciledJob: RelayJob | undefined;
+          try {
+            const fetched = await doFetchJob({ id: pendingRecord.jobId, chainId: opChainId });
+            assertRelayJobMatches(fetched, expectedDigest);
+            reconciledJob = fetched;
+          } catch {
+            // Reconciliation failed or remained ambiguous; preserve pending tracking, approvals, and poller.
+          }
+          if (!reconciledJob) {
+            await reconcileSubmittedJob(pendingRecord, 'preserve');
+            throw new ShieldProviderRpcError(4900, err.message);
+          }
+          relayJob = reconciledJob;
+        } else {
+          await reconcileSubmittedJob(pendingRecord, 'delete_if_pending');
+          throw err;
+        }
       }
-    }
 
-    const initialTxHash = relayJob.txHash ? (relayJob.txHash.toLowerCase() as Hex) : undefined;
-    const record: IShieldRelayJob = {
-      ...pendingRecord,
-      jobId: relayJob.id.toLowerCase() as Hex,
-      sentHashes: initialTxHash ? [initialTxHash] : [],
-      ...(relayJob.state !== 'pending' && initialTxHash ? { finalTxHash: initialTxHash } : {}),
-      status: relayJob.state,
-      updatedAt: now()
-    };
-    await finalizeSubmittedJob(record, true);
-    return record;
+      const initialTxHash = relayJob.txHash ? (relayJob.txHash.toLowerCase() as Hex) : undefined;
+      const record: IShieldRelayJob = {
+        ...pendingRecord,
+        jobId: relayJob.id.toLowerCase() as Hex,
+        sentHashes: initialTxHash ? [initialTxHash] : [],
+        ...(relayJob.state !== 'pending' && initialTxHash ? { finalTxHash: initialTxHash } : {}),
+        status: relayJob.state,
+        updatedAt: now()
+      };
+      await reconcileSubmittedJob(record, 'persist');
+      return record;
+    } finally {
+      inFlightSubmitJobs.delete(pendingRecord.jobId);
+    }
   }
 
   function request<T = unknown>(args: { method: string; params?: unknown }): Promise<T> {

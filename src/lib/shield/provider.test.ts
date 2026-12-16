@@ -3665,6 +3665,141 @@ describe('Shield EIP-1193 + EIP-5792 Provider', () => {
     ).rejects.toBeInstanceOf(RelayMismatchError);
     expect(hMismatch.store.jobs.size).toBe(0);
   });
+
+  it('defers terminal settlement callbacks and commits approvals when polling races in-flight doSubmit', async () => {
+    const erc20Approve10 = encodeFunctionData({ abi: erc20Abi, functionName: 'approve', args: [SPENDER, 10_000_000n] });
+    const txHash = `0x${'e4'.repeat(32)}` as Hex;
+
+    async function runConcurrentSubmitRace(opts: {
+      batchId: Hex;
+      polledState: 'succeeded' | 'reverted';
+      submitAction: NonNullable<ShieldProviderDeps['submitRelay']>;
+    }) {
+      let release!: () => void;
+      const gate = new Promise<void>(resolve => {
+        release = resolve;
+      });
+      let signalEntered!: () => void;
+      const entered = new Promise<void>(resolve => {
+        signalEntered = resolve;
+      });
+      const updatedStatuses: string[] = [];
+      const settledSnapshots: Array<{ dirtyApprovals: boolean; approvals: number; status: string }> = [];
+      const h = harness({
+        onJobUpdated: job => {
+          updatedStatuses.push(job.status);
+        },
+        onJobSettled: (burner, job) => {
+          settledSnapshots.push({ ...summarizeBurnerApprovals(burner), status: job.status });
+        },
+        submitRelay: async sub => {
+          signalEntered();
+          await gate;
+          return opts.submitAction(sub);
+        },
+        fetchRelayJob: async q => ({ id: q.id, state: opts.polledState, txHash })
+      });
+      await h.provider.request({ method: 'eth_requestAccounts' });
+      const sendPromise = h.provider.request({
+        method: 'wallet_sendCalls',
+        params: [{ id: opts.batchId, calls: [{ to: USDC, data: erc20Approve10 }] }]
+      });
+      await entered;
+      const statusWhileInFlight = (await h.provider.request({
+        method: 'wallet_getCallsStatus',
+        params: [opts.batchId]
+      })) as { status: number };
+      const settledWhileInFlight = [...settledSnapshots];
+      const updatedWhileInFlight = [...updatedStatuses];
+      release();
+      return {
+        h,
+        sendPromise,
+        statusWhileInFlight,
+        settledWhileInFlight,
+        updatedWhileInFlight,
+        updatedStatuses,
+        settledSnapshots
+      };
+    }
+
+    // 1. Concurrent succeeded during in-flight pending submit defers onJobSettled until finalApprovals commit.
+    const pendingSucc = await runConcurrentSubmitRace({
+      batchId: `0x${'d1'.repeat(32)}` as Hex,
+      polledState: 'succeeded',
+      submitAction: async sub => {
+        const id = batchDigest(
+          CHAIN_CFG.calibur,
+          {
+            chainId: sub.chainId,
+            evmAddress: sub.evmAddress,
+            executor: EXECUTOR,
+            batchNonce: sub.batchNonce,
+            salt: sub.salt,
+            deadline: sub.deadline
+          },
+          sub.calls
+        );
+        return { id, state: 'pending', txHash: `0x${'e5'.repeat(32)}` };
+      }
+    });
+    expect(pendingSucc.statusWhileInFlight.status).toBe(200);
+    expect(pendingSucc.settledWhileInFlight).toEqual([]);
+    expect(pendingSucc.updatedWhileInFlight).not.toContain('succeeded');
+    await pendingSucc.sendPromise;
+    await pendingSucc.h.provider.waitForJobForTests([...pendingSucc.h.store.jobs.values()][0]!.jobId);
+    expect(pendingSucc.updatedStatuses).toContain('succeeded');
+    expect(pendingSucc.settledSnapshots).toEqual([{ dirtyApprovals: true, approvals: 1, status: 'succeeded' }]);
+
+    // 2a. Concurrent succeeded followed by RelayRefusedError preserves job, commits approvals, and settles once.
+    const refusedSucc = await runConcurrentSubmitRace({
+      batchId: `0x${'d2'.repeat(32)}` as Hex,
+      polledState: 'succeeded',
+      submitAction: async () => {
+        throw new RelayRefusedError('target-not-allowed');
+      }
+    });
+    expect(refusedSucc.statusWhileInFlight.status).toBe(200);
+    expect(refusedSucc.settledWhileInFlight).toEqual([]);
+    await expect(refusedSucc.sendPromise).rejects.toMatchObject({ code: 4900 });
+    expect([...refusedSucc.h.store.jobs.values()][0]?.status).toBe('succeeded');
+    expect(summarizeBurnerApprovals(refusedSucc.h.getBurner())).toEqual({ dirtyApprovals: true, approvals: 1 });
+    expect(refusedSucc.updatedStatuses).toContain('succeeded');
+    expect(refusedSucc.settledSnapshots).toEqual([{ dirtyApprovals: true, approvals: 1, status: 'succeeded' }]);
+
+    // 2b. Concurrent succeeded followed by unexpected error preserves job, commits approvals, and settles once.
+    const unexpectedSucc = await runConcurrentSubmitRace({
+      batchId: `0x${'d3'.repeat(32)}` as Hex,
+      polledState: 'succeeded',
+      submitAction: async () => {
+        throw new Error('transport dropped');
+      }
+    });
+    expect(unexpectedSucc.statusWhileInFlight.status).toBe(200);
+    expect(unexpectedSucc.settledWhileInFlight).toEqual([]);
+    await expect(unexpectedSucc.sendPromise).rejects.toThrow('transport dropped');
+    expect([...unexpectedSucc.h.store.jobs.values()][0]?.status).toBe('succeeded');
+    expect(summarizeBurnerApprovals(unexpectedSucc.h.getBurner())).toEqual({ dirtyApprovals: true, approvals: 1 });
+    expect(unexpectedSucc.updatedStatuses).toContain('succeeded');
+    expect(unexpectedSucc.settledSnapshots).toEqual([{ dirtyApprovals: true, approvals: 1, status: 'succeeded' }]);
+
+    // 3. Concurrent reverted followed by RelayRefusedError preserves reverted, omits approvals, and omits onJobSettled.
+    const refusedReverted = await runConcurrentSubmitRace({
+      batchId: `0x${'d4'.repeat(32)}` as Hex,
+      polledState: 'reverted',
+      submitAction: async () => {
+        throw new RelayRefusedError('target-not-allowed');
+      }
+    });
+    expect(refusedReverted.statusWhileInFlight.status).toBe(500);
+    expect(refusedReverted.settledWhileInFlight).toEqual([]);
+    expect(refusedReverted.updatedWhileInFlight).not.toContain('reverted');
+    await expect(refusedReverted.sendPromise).rejects.toMatchObject({ code: 4900 });
+    expect([...refusedReverted.h.store.jobs.values()][0]?.status).toBe('reverted');
+    expect(summarizeBurnerApprovals(refusedReverted.h.getBurner())).toEqual({ dirtyApprovals: false, approvals: 0 });
+    expect(refusedReverted.updatedStatuses).toContain('reverted');
+    expect(refusedReverted.settledSnapshots).toEqual([]);
+  });
 });
 
 function summarizeBurnerApprovals(burner: IShieldBurner) {
