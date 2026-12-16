@@ -2,6 +2,7 @@
 
 ## 1.19.6 (TBD)
 
+- [FIX][ci] Break mainnet Swap amount probing on pair-wide solver liquidity/pause refusals before price expiry, and skip Markets mainnet specs when published config disables Perps or Predictions.
 - [FIX][ci] Select Public order type during mainnet nightly Swap review, fail closed before arming when Swap submit stays disabled, and recognize audited interrupted Swap checkpoint 49221248529.
 
 - [CHANGE][ci] Reduce E2E runner spend by gating PR iOS simulator runs to native/iOS changes, reusing recent exact-SHA green runs in Release E2E, sharing `ios-e2e-app-v3` simulator build caches across iOS workflows, and moving public-testnet Chrome suites onto `ubuntu-latest`.

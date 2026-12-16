@@ -40,6 +40,15 @@ export function swapQuoteRefusal(error: unknown) {
   return { errorCode: error.code, endpoint: error.endpoint };
 }
 
+/** Returns true when a solver refusal on a smaller offer rules out all larger amounts on that pair. */
+export function stopsPairAmountSearch(refusal: ReturnType<typeof swapQuoteRefusal>): boolean {
+  return (
+    refusal?.errorCode === 'quote_liquidity_insufficient' ||
+    refusal?.errorCode === 'quote_settlement_paused' ||
+    refusal?.errorCode === 'quote_unavailable'
+  );
+}
+
 export function recordTerminalRouteRefusal(
   observe: ObserveNightly,
   attempted: number,

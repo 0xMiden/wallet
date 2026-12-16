@@ -9,7 +9,9 @@ import {
   resumeSwapAutoAcceptInPage,
   runPreparedSwap,
   cachedSolverRegistry,
-  prepareMainnetSwapReview
+  prepareMainnetSwapReview,
+  stopsPairAmountSearch,
+  swapQuoteRefusal
 } from '../playwright/e2e/helpers/mainnet-swap-ui';
 
 it('selects both tokens on the Command composer without using a second compact selector', async () => {
@@ -550,5 +552,50 @@ describe('prepareMainnetSwapReview order type and readiness gate', () => {
       }, unspent)
     ).rejects.toThrow('The wallet refused the live swap review');
     expect(unspent).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('stopsPairAmountSearch', () => {
+  const refusalFor = (body: object) => {
+    try {
+      validateSwapEta({ ...eta(), ...body }, 'a', 'b', 1_010_000n, 1_009_444n);
+    } catch (error) {
+      return swapQuoteRefusal(error);
+    }
+    throw new Error('Expected quote refusal');
+  };
+
+  it('stops probing larger amounts on illiquid, paused, or unavailable pairs', () => {
+    const illiquid = refusalFor({
+      fillStatus: 'none',
+      reason: 'liquidity',
+      fillableOfferedAmount: '0',
+      fillableRequestedAmount: '0'
+    });
+    const paused = refusalFor({ settlementsRunning: false });
+    const unavailable = refusalFor({
+      priceBand: null,
+      fillStatus: 'none',
+      reason: 'no_market',
+      fillableOfferedAmount: '0',
+      fillableRequestedAmount: '0'
+    });
+    expect(stopsPairAmountSearch(illiquid)).toBe(true);
+    expect(stopsPairAmountSearch(paused)).toBe(true);
+    expect(stopsPairAmountSearch(unavailable)).toBe(true);
+  });
+
+  it('keeps searching when a pair is only off-market or has no refusal', () => {
+    const offMarket = refusalFor({
+      priceBand: 'off_market',
+      fillStatus: 'none',
+      reason: 'price',
+      fillableOfferedAmount: '0',
+      fillableRequestedAmount: '0'
+    });
+    expect(stopsPairAmountSearch(offMarket)).toBe(false);
+    expect(stopsPairAmountSearch({ errorCode: 'quote_price_stale', endpoint: 'inicio_pair_price' })).toBe(false);
+    expect(stopsPairAmountSearch({ errorCode: 'quote_price_clock_skew', endpoint: 'inicio_pair_price' })).toBe(false);
+    expect(stopsPairAmountSearch(undefined)).toBe(false);
   });
 });
