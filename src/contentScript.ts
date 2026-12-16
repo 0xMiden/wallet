@@ -4,6 +4,7 @@ import { MidenPageMessageType, MidenPageMessage } from 'lib/adapter/types';
 import { IntercomClient } from 'lib/intercom/client';
 import { serializeErrorForPage } from 'lib/intercom/helpers';
 import { MidenMessageType, MidenResponse } from 'lib/miden/types';
+import { isShieldPagePayload, isShieldPageRpcPayload } from 'lib/shield/bridge-types';
 
 enum BeaconMessageTarget {
   Page = 'toPage',
@@ -72,6 +73,20 @@ window.addEventListener(
 
 function midenRequest(evt: MessageEvent) {
   const { payload, reqId } = evt.data;
+
+  const isRawShield =
+    typeof payload === 'object' && payload !== null && '__shield' in payload && payload.__shield === true;
+  if ((isShieldPagePayload(payload) || isRawShield) && !isShieldPageRpcPayload(payload)) {
+    send(
+      {
+        type: MidenPageMessageType.ErrorResponse,
+        payload: serializeErrorForPage(new Error('Unsupported Shield page payload')),
+        reqId
+      },
+      evt.origin
+    );
+    return;
+  }
 
   getIntercom()
     .request({

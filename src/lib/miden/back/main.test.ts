@@ -13,6 +13,7 @@ const _g = globalThis as any;
 _g.__mainTest = {
   onRequest: jest.fn(),
   onNotFound: jest.fn(),
+  onDisconnect: jest.fn(),
   broadcast: jest.fn(),
   storeWatch: jest.fn(),
   doSync: jest.fn(),
@@ -34,6 +35,7 @@ jest.mock('lib/miden/back/defaults', () => ({
   intercom: {
     onRequest: (cb: any) => (globalThis as any).__mainTest.onRequest(cb),
     onNotFound: (cb: any) => (globalThis as any).__mainTest.onNotFound(cb),
+    onDisconnect: (port: any, cb: any) => (globalThis as any).__mainTest.onDisconnect(port, cb),
     broadcast: (msg: any) => (globalThis as any).__mainTest.broadcast(msg),
     isConnected: () => true
   }
@@ -1733,6 +1735,45 @@ describe('processRequest', () => {
     });
     const activeStateRes = await dispatch({ type: WalletMessageType.ShieldGetActiveTabStateRequest });
     expect(activeStateRes.type).toBe(WalletMessageType.ShieldGetActiveTabStateResponse);
+
+    (_g.__mainTest.onDisconnect as jest.Mock).mockClear();
+    const setPanelSpy = jest.spyOn(shieldBackRouter, 'setSidePanelOpen');
+    let panelDisconnectCb: (() => void) | undefined;
+    (_g.__mainTest.onDisconnect as jest.Mock).mockImplementationOnce((_port: any, cb: () => void) => {
+      panelDisconnectCb = cb;
+    });
+    const sidePanelPort = {
+      name: 'sidepanel',
+      sender: { id: 'ext-1', url: 'chrome-extension://ext-1/sidepanel.html' },
+      onDisconnect: { addListener: jest.fn() }
+    };
+    await dispatch({ type: WalletMessageType.ShieldSetSidePanelOpenRequest, open: true }, sidePanelPort);
+    await dispatch({ type: WalletMessageType.ShieldSetSidePanelOpenRequest, open: true }, sidePanelPort);
+    expect(_g.__mainTest.onDisconnect).toHaveBeenCalledTimes(1);
+    expect(_g.__mainTest.onDisconnect).toHaveBeenCalledWith(sidePanelPort, expect.any(Function));
+    expect((shieldBackRouter as any).deps().hasActiveSidePanel()).toBe(true);
+    panelDisconnectCb?.();
+    expect(setPanelSpy).toHaveBeenLastCalledWith(false, sidePanelPort);
+    shieldBackRouter.setSidePanelOpen(false);
+    expect((shieldBackRouter as any).deps().hasActiveSidePanel()).toBe(false);
+    setPanelSpy.mockRestore();
+
+    const handlePageSpy = jest
+      .spyOn(shieldBackRouter, 'handlePageRequest')
+      .mockRejectedValueOnce(new Error('unexpected router crash'));
+    const wrappedErrRes = await dispatch(
+      {
+        type: MidenMessageType.PageRequest,
+        origin: 'https://app.uniswap.org',
+        payload: { __shield: true, kind: 'rpc', method: 'eth_chainId' }
+      },
+      { sender: { id: 'ext-1', url: 'https://app.uniswap.org/swap' } }
+    );
+    expect(wrappedErrRes).toEqual({
+      type: MidenMessageType.PageResponse,
+      payload: { error: { code: 4900, message: 'unexpected router crash' } }
+    });
+    handlePageSpy.mockRestore();
 
     const order: string[] = [];
     let releaseHydrate!: () => void;

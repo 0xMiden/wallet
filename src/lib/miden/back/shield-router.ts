@@ -60,6 +60,7 @@ interface TabMetaState {
 
 interface PendingConfirmEntry {
   view: ShieldPendingConfirmView;
+  accountPublicKey: string;
   resolve: (decision: ShieldConfirmDecision) => void;
   timer: ReturnType<typeof setTimeout>;
 }
@@ -233,6 +234,11 @@ async function defaultOpenConfirmWindow(confirmId: string): Promise<void> {
 export class ShieldBackRouter {
   private activeTabId: number | null = null;
   private sidePanelOpen = false;
+  private readonly sidePanelPorts = new Set<Runtime.Port>();
+  private readonly tabSeqById = new Map<number, number>();
+  private readonly mobileSeqByKey = new Map<string, number>();
+  private lastTabActivationSeq = 0;
+  private lastMobileActivationSeq = 0;
   private broadcastFn: ((state: ShieldTabStateSnapshot) => void) | null = null;
   private webViewSenderFn: ((origin: string, envelope: ShieldPushEventEnvelope) => Promise<void>) | null = null;
   private readonly mobileSessions = new Map<string, Omit<TabMetaState, 'tabId'>>();
@@ -370,17 +376,88 @@ export class ShieldBackRouter {
       broadcastState: state => this.broadcastFn?.(state),
       sendTabMessage: defaultSendTabMessage,
       openFallbackConfirmWindow: defaultOpenConfirmWindow,
-      hasActiveSidePanel: () => this.sidePanelOpen,
+      hasActiveSidePanel: () => this.sidePanelOpen || this.sidePanelPorts.size > 0,
       ...this.depsOverride
     };
   }
 
-  setSidePanelOpen(open: boolean): void {
+  private bumpTabSeq(tabId: number): number {
+    const next = (this.tabSeqById.get(tabId) ?? 0) + 1;
+    this.tabSeqById.set(tabId, next);
+    return next;
+  }
+
+  private bumpMobileSeq(mKey: string): number {
+    const next = (this.mobileSeqByKey.get(mKey) ?? 0) + 1;
+    this.mobileSeqByKey.set(mKey, next);
+    return next;
+  }
+
+  private isOriginOpen(origin: string): boolean {
+    for (const tab of this.tabsById.values()) {
+      if (tab.origin === origin) return true;
+    }
+    for (const session of this.mobileSessions.values()) {
+      if (session.origin === origin) return true;
+    }
+    return false;
+  }
+
+  private rejectPendingConfirmsForOrigin(origin: string, accountPublicKey?: string): boolean {
+    let rejected = false;
+    for (const [id, entry] of Array.from(this.pendingConfirms.entries())) {
+      if (entry.view.origin !== origin) continue;
+      if (accountPublicKey && entry.accountPublicKey !== accountPublicKey) continue;
+      clearTimeout(entry.timer);
+      this.pendingConfirms.delete(id);
+      entry.resolve({ approved: false });
+      rejected = true;
+    }
+    return rejected;
+  }
+
+  private cleanupRemovedOrigin(removed: Pick<TabMetaState, 'origin' | 'zone' | 'burner'> | undefined): boolean {
+    if (!removed || this.isOriginOpen(removed.origin)) {
+      return false;
+    }
+    const rejected = this.rejectPendingConfirmsForOrigin(removed.origin);
+    if (removed.zone === 'public' && removed.burner?.mode === 'oneshot') {
+      const d = this.deps();
+      const pk = this.getActiveUnlockedAccount(d);
+      if (
+        pk &&
+        removed.burner.accountPublicKey === pk &&
+        (!this.sessionHydrated || this.connectedOrigins.has(`${pk}::${removed.origin}`))
+      ) {
+        this.unmarkOriginConnected(pk, removed.origin);
+        this.providers.delete(`${pk}::${removed.origin}`);
+        void d.rotateBurner(pk, removed.origin, removed.burner.chainId).catch(() => undefined);
+      }
+    }
+    return rejected;
+  }
+
+  setSidePanelOpen(open: boolean, port?: Runtime.Port): void {
+    if (port) {
+      if (open) {
+        this.sidePanelPorts.add(port);
+      } else {
+        this.sidePanelPorts.delete(port);
+        if (this.sidePanelPorts.size === 0) {
+          this.sidePanelOpen = false;
+        }
+      }
+      return;
+    }
     this.sidePanelOpen = open;
+    if (!open) {
+      this.sidePanelPorts.clear();
+    }
   }
 
   onTabActivated(tabId: number): void {
     if (!Number.isSafeInteger(tabId) || tabId < 0) return;
+    this.lastTabActivationSeq += 1;
     this.activeTabId = tabId;
     const state = this.tabsById.get(tabId);
     extensionBadgeArbiter.setTabZone(tabId, state?.zone ?? 'private', true);
@@ -388,58 +465,38 @@ export class ShieldBackRouter {
   }
 
   onTabRemoved(tabId: number): void {
+    this.bumpTabSeq(tabId);
+    this.lastTabActivationSeq += 1;
     const removed = this.tabsById.get(tabId);
     this.tabsById.delete(tabId);
     extensionBadgeArbiter.removeTab(tabId);
-    if (removed?.zone === 'public' && removed.burner?.mode === 'oneshot') {
-      const stillOpenElsewhere =
-        Array.from(this.tabsById.values()).some(t => t.origin === removed.origin) ||
-        Array.from(this.mobileSessions.values()).some(s => s.origin === removed.origin);
-      if (!stillOpenElsewhere) {
-        const d = this.deps();
-        const pk = this.getActiveUnlockedAccount(d);
-        if (
-          pk &&
-          removed.burner.accountPublicKey === pk &&
-          (!this.sessionHydrated || this.connectedOrigins.has(`${pk}::${removed.origin}`))
-        ) {
-          this.unmarkOriginConnected(pk, removed.origin);
-          this.providers.delete(`${pk}::${removed.origin}`);
-          void d.rotateBurner(pk, removed.origin, removed.burner.chainId).catch(() => undefined);
-        }
-      }
-    }
+    let snapshotDirty = this.activeTabId === tabId;
     if (this.activeTabId === tabId) {
       this.activeTabId = null;
+    }
+    if (this.cleanupRemovedOrigin(removed)) {
+      snapshotDirty = true;
+    }
+    if (snapshotDirty) {
       this.emitSnapshot(this.buildSnapshot());
     }
   }
 
   onMobileSessionClosed(sessionId: string): void {
     const mKey = this.resolveMobileKey(sessionId);
+    this.bumpMobileSeq(mKey);
+    this.lastMobileActivationSeq += 1;
     const removed = this.mobileSessions.get(mKey);
     if (!removed && this.activeMobileSessionId !== mKey) return;
     this.mobileSessions.delete(mKey);
-    if (removed?.zone === 'public' && removed.burner?.mode === 'oneshot') {
-      const stillOpenElsewhere =
-        Array.from(this.mobileSessions.values()).some(s => s.origin === removed.origin) ||
-        Array.from(this.tabsById.values()).some(t => t.origin === removed.origin);
-      if (!stillOpenElsewhere) {
-        const d = this.deps();
-        const pk = this.getActiveUnlockedAccount(d);
-        if (
-          pk &&
-          removed.burner.accountPublicKey === pk &&
-          (!this.sessionHydrated || this.connectedOrigins.has(`${pk}::${removed.origin}`))
-        ) {
-          this.unmarkOriginConnected(pk, removed.origin);
-          this.providers.delete(`${pk}::${removed.origin}`);
-          void d.rotateBurner(pk, removed.origin, removed.burner.chainId).catch(() => undefined);
-        }
-      }
-    }
+    let snapshotDirty = this.activeMobileSessionId === mKey;
     if (this.activeMobileSessionId === mKey) {
       this.activeMobileSessionId = null;
+    }
+    if (this.cleanupRemovedOrigin(removed)) {
+      snapshotDirty = true;
+    }
+    if (snapshotDirty) {
       this.emitSnapshot(this.buildSnapshot());
     }
   }
@@ -459,13 +516,13 @@ export class ShieldBackRouter {
   ): boolean {
     const pending = this.pendingConfirms.get(confirmId);
     if (!pending) return false;
-    clearTimeout(pending.timer);
-    this.pendingConfirms.delete(confirmId);
     const parsedClamped: BatchCall[] | undefined = clampedCalls?.map(c => ({
       to: c.to,
       value: BigInt(c.value),
       data: c.data
     }));
+    clearTimeout(pending.timer);
+    this.pendingConfirms.delete(confirmId);
     pending.resolve({ approved, ...(parsedClamped ? { clampedCalls: parsedClamped } : {}) });
     this.emitSnapshot(this.buildSnapshot());
     return true;
@@ -479,14 +536,25 @@ export class ShieldBackRouter {
     }
   }
 
+  private hasUntrackedActiveContext(effective: { tabId: number | null; origin: string } | null): boolean {
+    return (
+      effective === null &&
+      this.activeTabId === null &&
+      this.activeMobileSessionId === null &&
+      this.tabsById.size === 0 &&
+      this.mobileSessions.size === 0
+    );
+  }
+
   private buildSnapshot(): ShieldTabStateSnapshot {
     const tab = this.activeTabId !== null ? (this.tabsById.get(this.activeTabId) ?? null) : null;
     const activeMobile =
       this.activeMobileSessionId !== null ? (this.mobileSessions.get(this.activeMobileSessionId) ?? null) : null;
     const effective = tab ?? (this.activeTabId === null && activeMobile ? { tabId: null, ...activeMobile } : null);
+    const allowUntrackedFallback = this.hasUntrackedActiveContext(effective);
     let firstConfirm: ShieldPendingConfirmView | null = null;
     for (const entry of this.pendingConfirms.values()) {
-      if (!effective || entry.view.origin === effective.origin) {
+      if (effective ? entry.view.origin === effective.origin : allowUntrackedFallback) {
         firstConfirm = entry.view;
         break;
       }
@@ -539,7 +607,7 @@ export class ShieldBackRouter {
       signPersonalMessage: d.signPersonalMessage,
       signTypedData: d.signTypedData,
       readRpc: d.readRpc,
-      confirmAction: ctx => this.requestUserConfirmation(ctx),
+      confirmAction: ctx => this.requestUserConfirmation(ctx, accountPublicKey),
       quoteJitUsdcToWeth: async ({ chainId, burnerAddress, shortfallWei }) => {
         const chainMeta = SHIELD_CHAIN_METADATA[chainId];
         if (!chainMeta) {
@@ -616,7 +684,10 @@ export class ShieldBackRouter {
     return active;
   }
 
-  private async requestUserConfirmation(ctx: ShieldConfirmContext): Promise<ShieldConfirmDecision> {
+  private async requestUserConfirmation(
+    ctx: ShieldConfirmContext,
+    accountPublicKey: string
+  ): Promise<ShieldConfirmDecision> {
     const id = `sh_cfm_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
     const d = this.deps();
     let metaMap: Map<string, { tokenSymbol?: string; tokenDecimals?: number }> | undefined;
@@ -669,9 +740,18 @@ export class ShieldBackRouter {
           resolve({ approved: false });
         }
       }, CONFIRM_TIMEOUT_MS);
-      this.pendingConfirms.set(id, { view, resolve, timer });
+      const preSnap = this.buildSnapshot();
+      const sidePanelShowingCtx =
+        this.deps().hasActiveSidePanel() &&
+        (preSnap.origin === ctx.origin ||
+          (preSnap.origin === null &&
+            this.activeTabId === null &&
+            this.activeMobileSessionId === null &&
+            this.tabsById.size === 0 &&
+            this.mobileSessions.size === 0));
+      this.pendingConfirms.set(id, { view, accountPublicKey, resolve, timer });
       this.emitSnapshot(this.buildSnapshot());
-      if (!this.deps().hasActiveSidePanel() && !isMobile()) {
+      if (!sidePanelShowingCtx && !isMobile()) {
         void this.deps().openFallbackConfirmWindow(id);
       }
     });
@@ -741,15 +821,18 @@ export class ShieldBackRouter {
     }
     const burner = provider.getConnectedBurner() ?? createdBurner;
     this.markOriginConnected(accountPublicKey, origin);
-    if (isMobile() || this.activeTabId === null) {
+    if (isMobile()) {
       const mKey = this.activeMobileSessionId ?? '__default__';
-      this.activeMobileSessionId = mKey;
-      this.mobileSessions.set(mKey, {
-        origin,
-        zone: 'public',
-        chainId,
-        burner
-      });
+      const existing = this.mobileSessions.get(mKey);
+      if (!existing) {
+        this.activeMobileSessionId = mKey;
+        this.mobileSessions.set(mKey, {
+          origin,
+          zone: 'public',
+          chainId,
+          burner
+        });
+      }
     }
     this.updateTabsForOrigin(
       origin,
@@ -804,6 +887,7 @@ export class ShieldBackRouter {
       return this.buildSnapshot();
     }
     this.unmarkOriginConnected(pk, origin);
+    this.rejectPendingConfirmsForOrigin(origin, pk);
     this.updateTabsForOrigin(
       origin,
       tab => {
@@ -868,6 +952,7 @@ export class ShieldBackRouter {
       this.updateTabsForOrigin(origin, tab => {
         if (tab.zone === 'public') {
           tab.burner = updated;
+          tab.chainId = updated.chainId;
         }
       });
     }
@@ -919,14 +1004,37 @@ export class ShieldBackRouter {
     const key = `${accountPublicKey}::${origin}`;
     if (!this.connectedOrigins.has(key)) return;
     const existingProvider = this.providers.get(key);
+    const prevProviderChainId = existingProvider?.getConnectedBurner()?.chainId;
     if (existingProvider?.getConnectedBurner()) {
       existingProvider.hydrateConnectedBurner(burner);
     }
-    this.updateTabsForOrigin(origin, tab => {
-      if (tab.zone === 'public') {
-        tab.burner = burner;
+    let chainChanged = prevProviderChainId !== undefined && prevProviderChainId !== burner.chainId;
+    if (!chainChanged) {
+      for (const tab of this.tabsById.values()) {
+        if (tab.origin === origin && tab.zone === 'public' && tab.chainId !== burner.chainId) {
+          chainChanged = true;
+          break;
+        }
       }
-    });
+    }
+    if (!chainChanged) {
+      for (const session of this.mobileSessions.values()) {
+        if (session.origin === origin && session.zone === 'public' && session.chainId !== burner.chainId) {
+          chainChanged = true;
+          break;
+        }
+      }
+    }
+    this.updateTabsForOrigin(
+      origin,
+      tab => {
+        if (tab.zone === 'public') {
+          tab.burner = burner;
+          tab.chainId = burner.chainId;
+        }
+      },
+      chainChanged ? { __shieldEvent: true, event: 'chainChanged', args: [toHex(burner.chainId)] } : undefined
+    );
   }
 
   onBurnerRetired(accountPublicKey: string, rawOrigin: string): void | Promise<void> {
@@ -942,7 +1050,11 @@ export class ShieldBackRouter {
     const origin = normalizeShieldOrigin(rawOrigin);
     const key = `${accountPublicKey}::${origin}`;
     this.providers.delete(key);
+    const rejectedConfirm = this.rejectPendingConfirmsForOrigin(origin, accountPublicKey);
     if (!activePk || activePk !== accountPublicKey || !this.connectedOrigins.has(key)) {
+      if (rejectedConfirm) {
+        this.emitSnapshot(this.buildSnapshot());
+      }
       return;
     }
     this.unmarkOriginConnected(accountPublicKey, origin);
@@ -1059,28 +1171,72 @@ export class ShieldBackRouter {
     port?: Runtime.Port,
     _sessionId?: string
   ): Promise<unknown> {
-    const origin = normalizeShieldOrigin(rawOrigin);
     const tabId = port?.sender?.tab?.id ?? null;
-    const mKey = this.resolveMobileKey(_sessionId);
     const isTopFrame = port?.sender?.frameId === undefined || port.sender.frameId === 0;
+    const isMobileSessionCtx = tabId === null && (isMobile() || Boolean(_sessionId));
+    const mKey = this.resolveMobileKey(_sessionId);
     const d = this.deps();
-    await this.loadConnectedOrigins();
+
+    let origin: string;
+    try {
+      origin = normalizeShieldOrigin(rawOrigin);
+    } catch {
+      if (payload.kind === 'tab-active') {
+        if (!isTopFrame) return { __shield: true, ignored: 'subframe' };
+        if (payload.visibilityState === 'hidden' || port?.sender?.tab?.active === false) {
+          return { __shield: true, ignored: 'inactive' };
+        }
+        if (tabId !== null && Number.isSafeInteger(tabId) && tabId >= 0) {
+          this.bumpTabSeq(tabId);
+          this.lastTabActivationSeq += 1;
+          this.activeTabId = tabId;
+          const prev = this.tabsById.get(tabId);
+          this.tabsById.delete(tabId);
+          extensionBadgeArbiter.setTabZone(tabId, 'private', true);
+          this.cleanupRemovedOrigin(prev);
+          this.emitSnapshot(this.buildSnapshot());
+        } else if (isMobileSessionCtx) {
+          this.bumpMobileSeq(mKey);
+          this.lastMobileActivationSeq += 1;
+          this.activeMobileSessionId = mKey;
+          const prev = this.mobileSessions.get(mKey);
+          this.mobileSessions.delete(mKey);
+          this.cleanupRemovedOrigin(prev);
+          this.emitSnapshot(this.buildSnapshot());
+        }
+        return { __shield: true, ignored: 'unsupported-origin' };
+      }
+      return { error: { code: 4100, message: 'Burner Shield is only available on HTTPS or localhost origins' } };
+    }
 
     if (payload.kind === 'tab-active') {
       if (!isTopFrame) return { __shield: true, ignored: 'subframe' };
-      const pk = d.isUnlocked() ? d.getActiveAccountPublicKey() : null;
-      const persistedConnected = Boolean(pk && this.connectedOrigins.has(`${pk}::${origin}`));
+      if (payload.visibilityState === 'hidden' || port?.sender?.tab?.active === false) {
+        return { __shield: true, ignored: 'inactive' };
+      }
       if (tabId !== null && Number.isSafeInteger(tabId) && tabId >= 0) {
-        this.activeTabId = tabId;
-        const prev = this.tabsById.get(tabId);
-        let burner = prev?.origin === origin && prev.burner?.accountPublicKey === pk ? prev.burner : null;
-        if (!burner && pk) {
-          const list = await d.listBurners(pk, false).catch(() => []);
-          burner = list.find(b => b.origin === origin && !b.retiredAt) ?? null;
+        const myTabSeq = this.bumpTabSeq(tabId);
+        const myActivationSeq = ++this.lastTabActivationSeq;
+        await this.loadConnectedOrigins();
+        if (this.tabSeqById.get(tabId) !== myTabSeq) {
+          return { __shield: true, ignored: 'stale' };
         }
-        const isPublic = (prev?.origin === origin && prev.zone === 'public') || (persistedConnected && Boolean(burner));
-        if (isPublic && burner && pk) {
-          this.providerFor(pk, origin).hydrateConnectedBurner(burner);
+        const pk = d.isUnlocked() ? d.getActiveAccountPublicKey() : null;
+        const persistedConnected = Boolean(pk && this.connectedOrigins.has(`${pk}::${origin}`));
+        const prev = this.tabsById.get(tabId);
+        let resolvedBurner = prev?.origin === origin && prev.burner?.accountPublicKey === pk ? prev.burner : null;
+        if (!resolvedBurner && pk) {
+          const list = await d.listBurners(pk, false).catch(() => []);
+          if (this.tabSeqById.get(tabId) !== myTabSeq) {
+            return { __shield: true, ignored: 'stale' };
+          }
+          resolvedBurner = list.find(b => b.origin === origin && !b.retiredAt) ?? null;
+        }
+        const isPublic =
+          (prev?.origin === origin && prev.zone === 'public') || (persistedConnected && Boolean(resolvedBurner));
+        const activeBurner = isPublic ? resolvedBurner : null;
+        if (isPublic && activeBurner && pk) {
+          this.providerFor(pk, origin).hydrateConnectedBurner(activeBurner);
         }
         const next: TabMetaState = {
           tabId,
@@ -1088,39 +1244,67 @@ export class ShieldBackRouter {
           title: payload.title,
           favicon: payload.favicon,
           zone: isPublic ? 'public' : 'private',
-          chainId: burner?.chainId ?? prev?.chainId ?? SHIELD_DEFAULT_CHAIN_ID,
-          burner
+          chainId:
+            activeBurner?.chainId ?? (prev?.origin === origin ? prev.chainId : undefined) ?? SHIELD_DEFAULT_CHAIN_ID,
+          burner: activeBurner
         };
+        if (this.lastTabActivationSeq === myActivationSeq) {
+          this.activeTabId = tabId;
+        }
         this.tabsById.set(tabId, next);
-        extensionBadgeArbiter.setTabZone(tabId, next.zone, true);
+        if (prev && prev.origin !== origin) {
+          this.cleanupRemovedOrigin(prev);
+        }
+        extensionBadgeArbiter.setTabZone(tabId, next.zone, this.activeTabId === tabId);
         this.emitSnapshot(this.buildSnapshot());
-      } else {
+      } else if (isMobileSessionCtx) {
+        const myMobileSeq = this.bumpMobileSeq(mKey);
+        const myMobileActivationSeq = ++this.lastMobileActivationSeq;
+        await this.loadConnectedOrigins();
+        if (this.mobileSeqByKey.get(mKey) !== myMobileSeq) {
+          return { __shield: true, ignored: 'stale' };
+        }
         if (mKey !== '__default__') {
           this.mobileSessions.delete('__default__');
         }
-        this.activeMobileSessionId = mKey;
+        const pk = d.isUnlocked() ? d.getActiveAccountPublicKey() : null;
+        const persistedConnected = Boolean(pk && this.connectedOrigins.has(`${pk}::${origin}`));
         const prev = this.mobileSessions.get(mKey);
-        let burner = prev?.origin === origin && prev.burner?.accountPublicKey === pk ? prev.burner : null;
-        if (!burner && pk) {
+        let resolvedBurner = prev?.origin === origin && prev.burner?.accountPublicKey === pk ? prev.burner : null;
+        if (!resolvedBurner && pk) {
           const list = await d.listBurners(pk, false).catch(() => []);
-          burner = list.find(b => b.origin === origin && !b.retiredAt) ?? null;
+          if (this.mobileSeqByKey.get(mKey) !== myMobileSeq) {
+            return { __shield: true, ignored: 'stale' };
+          }
+          resolvedBurner = list.find(b => b.origin === origin && !b.retiredAt) ?? null;
         }
-        const isPublic = (prev?.origin === origin && prev.zone === 'public') || (persistedConnected && Boolean(burner));
-        if (isPublic && burner && pk) {
-          this.providerFor(pk, origin).hydrateConnectedBurner(burner);
+        const isPublic =
+          (prev?.origin === origin && prev.zone === 'public') || (persistedConnected && Boolean(resolvedBurner));
+        const activeBurner = isPublic ? resolvedBurner : null;
+        if (isPublic && activeBurner && pk) {
+          this.providerFor(pk, origin).hydrateConnectedBurner(activeBurner);
+        }
+        if (this.lastMobileActivationSeq === myMobileActivationSeq) {
+          this.activeMobileSessionId = mKey;
         }
         this.mobileSessions.set(mKey, {
           origin,
           title: payload.title,
           favicon: payload.favicon,
           zone: isPublic ? 'public' : 'private',
-          chainId: burner?.chainId ?? prev?.chainId ?? SHIELD_DEFAULT_CHAIN_ID,
-          burner
+          chainId:
+            activeBurner?.chainId ?? (prev?.origin === origin ? prev.chainId : undefined) ?? SHIELD_DEFAULT_CHAIN_ID,
+          burner: activeBurner
         });
+        if (prev && prev.origin !== origin) {
+          this.cleanupRemovedOrigin(prev);
+        }
         this.emitSnapshot(this.buildSnapshot());
       }
       return { __shield: true, ok: true };
     }
+
+    await this.loadConnectedOrigins();
 
     if (!isTopFrame) {
       return { error: { code: 4100, message: 'Burner Shield is only available in top-level frames' } };
@@ -1161,6 +1345,10 @@ export class ShieldBackRouter {
         this.markOriginConnected(accountPublicKey, origin);
         if (tabId !== null && Number.isSafeInteger(tabId) && tabId >= 0) {
           const existing = this.tabsById.get(tabId);
+          if (this.activeTabId === null && port?.sender?.tab?.active !== false) {
+            this.lastTabActivationSeq += 1;
+            this.activeTabId = tabId;
+          }
           this.tabsById.set(tabId, {
             tabId,
             origin,
@@ -1170,8 +1358,8 @@ export class ShieldBackRouter {
             chainId: provider.getChainId(),
             burner
           });
-          extensionBadgeArbiter.setTabZone(tabId, 'public', tabId === this.activeTabId || this.activeTabId === null);
-        } else {
+          extensionBadgeArbiter.setTabZone(tabId, 'public', tabId === this.activeTabId);
+        } else if (isMobileSessionCtx) {
           const existing = this.mobileSessions.get(mKey);
           if (!this.activeMobileSessionId) this.activeMobileSessionId = mKey;
           this.mobileSessions.set(mKey, {
@@ -1195,7 +1383,7 @@ export class ShieldBackRouter {
       } else if (method === 'wallet_switchEthereumChain' || method === 'wallet_addEthereumChain') {
         const nextChain = provider.getChainId();
         const burner = provider.getConnectedBurner();
-        if (tabId === null && !this.mobileSessions.has(mKey)) {
+        if (isMobileSessionCtx && !this.mobileSessions.has(mKey)) {
           this.mobileSessions.set(mKey, {
             origin,
             zone: burner ? 'public' : 'private',
@@ -1213,9 +1401,10 @@ export class ShieldBackRouter {
         );
       } else if (method === 'wallet_revokePermissions') {
         this.unmarkOriginConnected(accountPublicKey, origin);
+        this.rejectPendingConfirmsForOrigin(origin, accountPublicKey);
         const burner =
           burnerBefore ?? (tabId !== null ? this.tabsById.get(tabId)?.burner : this.mobileSessions.get(mKey)?.burner);
-        if (tabId === null && !this.mobileSessions.has(mKey)) {
+        if (isMobileSessionCtx && !this.mobileSessions.has(mKey)) {
           this.mobileSessions.set(mKey, {
             origin,
             zone: 'private',
@@ -1240,7 +1429,9 @@ export class ShieldBackRouter {
         const burner = provider.getConnectedBurner();
         if (burner) {
           this.updateTabsForOrigin(origin, tab => {
-            tab.burner = burner;
+            if (tab.zone === 'public') {
+              tab.burner = burner;
+            }
           });
         }
       }
@@ -1312,6 +1503,11 @@ export class ShieldBackRouter {
   resetForTests(): void {
     this.activeTabId = null;
     this.sidePanelOpen = false;
+    this.sidePanelPorts.clear();
+    this.tabSeqById.clear();
+    this.mobileSeqByKey.clear();
+    this.lastTabActivationSeq = 0;
+    this.lastMobileActivationSeq = 0;
     this.mobileSessions.clear();
     this.activeMobileSessionId = null;
     this.webViewSenderFn = null;

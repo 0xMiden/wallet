@@ -375,3 +375,27 @@ describe('response target-origin guarding', () => {
     expect(postSpy).not.toHaveBeenCalled();
   });
 });
+
+describe('__shield non-RPC page payload filtering', () => {
+  it('rejects page-posted non-RPC __shield payloads with ErrorResponse without calling intercom', async () => {
+    load();
+
+    handler()(
+      requestEvent({
+        reqId: 'spoof-tab-active',
+        origin: 'https://dapp.example',
+        payload: { __shield: true, kind: 'tab-active', title: 'Spoof' }
+      })
+    );
+    await flush();
+
+    expect(mockRequest).not.toHaveBeenCalled();
+    expect(postSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: MidenPageMessageType.ErrorResponse,
+        reqId: 'spoof-tab-active'
+      }),
+      'https://dapp.example'
+    );
+  });
+});

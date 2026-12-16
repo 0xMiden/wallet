@@ -104,6 +104,7 @@ let startupHydrated = false;
 let sidebarHomeInvalidation: ((revokePublishers?: boolean) => void) | undefined;
 let sidebarReadCacheClear: (() => void) | undefined;
 let locksPending = 0;
+const wiredSidePanelDisconnectPorts = new WeakSet<Runtime.Port>();
 
 function parseStoredVaultProof(value: unknown): ReturnType<typeof sidebarVaultProof> {
   if (!value || typeof value !== 'object') return null;
@@ -1510,11 +1511,18 @@ async function processRequest(req: WalletRequest, _port: Runtime.Port): Promise<
         type: WalletMessageType.ShieldGetActiveTabStateResponse,
         state: shieldBackRouter.getActiveTabState()
       };
-    case WalletMessageType.ShieldSetSidePanelOpenRequest:
-      shieldBackRouter.setSidePanelOpen(req.open);
+    case WalletMessageType.ShieldSetSidePanelOpenRequest: {
+      if (_port && typeof intercom.onDisconnect === 'function' && !wiredSidePanelDisconnectPorts.has(_port)) {
+        wiredSidePanelDisconnectPorts.add(_port);
+        intercom.onDisconnect(_port, () => {
+          shieldBackRouter.setSidePanelOpen(false, _port);
+        });
+      }
+      shieldBackRouter.setSidePanelOpen(req.open, _port);
       return {
         type: WalletMessageType.ShieldSetSidePanelOpenResponse
       };
+    }
     case WalletMessageType.ShieldResolveConfirmRequest:
       return {
         type: WalletMessageType.ShieldResolveConfirmResponse,
@@ -1737,11 +1745,19 @@ async function processRequest(req: WalletRequest, _port: Runtime.Port): Promise<
             payload: { error: { code: 4100, message: 'Invalid sender origin' } }
           };
         }
-        const resPayload = await shieldBackRouter.handlePageRequest(senderOrigin, req.payload, _port);
-        return {
-          type: MidenMessageType.PageResponse,
-          payload: resPayload ?? null
-        };
+        try {
+          const resPayload = await shieldBackRouter.handlePageRequest(senderOrigin, req.payload, _port);
+          return {
+            type: MidenMessageType.PageResponse,
+            payload: resPayload ?? null
+          };
+        } catch (err) {
+          const message = err instanceof Error ? err.message : 'Burner Shield request failed';
+          return {
+            type: MidenMessageType.PageResponse,
+            payload: { error: { code: 4900, message } }
+          };
+        }
       }
       if (dAppEnabled) {
         if (req.payload === 'PING') {

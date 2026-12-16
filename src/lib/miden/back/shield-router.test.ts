@@ -7,9 +7,18 @@ import browser from 'webextension-polyfill';
 import { batchDigest } from 'lib/evm-relay/batch';
 import { extensionBadgeArbiter } from 'lib/extension/badge-arbiter';
 import type { IShieldBurner } from 'lib/miden/db/types';
+import * as platform from 'lib/platform';
 import type { ShieldTabStateSnapshot } from 'lib/shield/bridge-types';
 
 import { ShieldBackRouter } from './shield-router';
+
+jest.mock('lib/platform', () => {
+  const actual = jest.requireActual('lib/platform');
+  return {
+    ...actual,
+    isMobile: jest.fn(() => false)
+  };
+});
 
 jest.mock('lib/evm-relay/base-url', () => ({
   getRelayBaseUrl: () => 'https://relay.invalid'
@@ -641,9 +650,15 @@ describe('ShieldBackRouter', () => {
 
     // onBurnerUpdated syncs cached tab burner + assetChange decimals resolved on confirmation.
     const cleanBurner = makeBurner({ dirtyApprovals: false, activeApprovals: [] });
+    await router.handlePageRequest(
+      'https://app.uniswap.org',
+      { __shield: true, kind: 'tab-active', title: 'Uni' },
+      makePort(89, 0)
+    );
     await router.connectTabFromPanel('pk-1', 'https://app.uniswap.org', 8453, 'sticky');
     router.onBurnerUpdated('pk-1', 'https://app.uniswap.org', cleanBurner);
     expect(router.getActiveTabState().burner?.dirtyApprovals).toBe(false);
+    router.onTabRemoved(89);
 
     const origFetch = globalThis.fetch;
     const mkRes = (data: unknown) => {
@@ -721,9 +736,15 @@ describe('ShieldBackRouter', () => {
       isUnlocked: () => true,
       getActiveAccountPublicKey: () => 'pk-1',
       getOrCreateBurner: async () => stored,
+      listBurners: async () => [stored],
       updateBurner
     });
 
+    await router.handlePageRequest(
+      'https://app.uniswap.org',
+      { __shield: true, kind: 'tab-active', title: 'Uni' },
+      makePort(80, 0)
+    );
     const snap = await router.connectTabFromPanel('pk-1', 'https://app.uniswap.org', 42161, 'oneshot');
     expect(updateBurner).toHaveBeenCalledWith('pk-1', 'https://app.uniswap.org', {
       mode: 'oneshot',
@@ -1501,6 +1522,452 @@ describe('ShieldBackRouter', () => {
       expect(abortRouter.getActiveTabState().connectedOrigins).toEqual([]);
     } finally {
       delete (browser.storage as any).session;
+    }
+  });
+
+  it('C-shield-tabs-confirms-and-invariants (1-3): filters inactive tab-active, guards async listBurners races, and downgrades unsupported origins', async () => {
+    let resolveDelayedBurners!: (v: IShieldBurner[]) => void;
+    const delayedBurner = makeBurner({ origin: 'https://delayed.example', mode: 'oneshot' });
+    const listBurners = jest.fn<Promise<IShieldBurner[]>, [string, boolean?]>(async () => []);
+    const router = new ShieldBackRouter({
+      isUnlocked: () => true,
+      getActiveAccountPublicKey: () => 'pk-1',
+      getOrCreateBurner: async () => makeBurner({ origin: 'https://app.uniswap.org' }),
+      updateBurner: async (_pk, _orig, patch) => makeBurner({ origin: 'https://app.uniswap.org', ...patch }),
+      listBurners
+    });
+
+    await router.handlePageRequest(
+      'https://app.uniswap.org',
+      { __shield: true, kind: 'tab-active', title: 'Active Tab' },
+      { sender: { tab: { id: 10, active: true }, frameId: 0 } } as any
+    );
+    expect(router.getActiveTabState().tabId).toBe(10);
+
+    // (1) Inactive tab-active must not steal activeTabId.
+    await router.handlePageRequest(
+      'https://background.example',
+      { __shield: true, kind: 'tab-active', title: 'Background Tab' },
+      { sender: { tab: { id: 11, active: false }, frameId: 0 } } as any
+    );
+    expect(router.getActiveTabState().tabId).toBe(10);
+    expect(router.getActiveTabState().origin).toBe('https://app.uniswap.org');
+
+    // (2) Closing tab while listBurners is pending must not resurrect it in tabsById.
+    listBurners.mockImplementationOnce(
+      () =>
+        new Promise<IShieldBurner[]>(r => {
+          resolveDelayedBurners = r;
+        })
+    );
+    const closedTabReq = router.handlePageRequest(
+      'https://delayed.example',
+      { __shield: true, kind: 'tab-active', title: 'Delayed' },
+      { sender: { tab: { id: 20, active: true }, frameId: 0 } } as any
+    );
+    await Promise.resolve();
+    router.onTabRemoved(20);
+    resolveDelayedBurners([delayedBurner]);
+    await closedTabReq;
+    router.onTabActivated(20);
+    expect(router.getActiveTabState().origin).toBeNull();
+
+    // (3) Navigating a Public Zone tab to unsupported http://example.com downgrades stale Public Zone state without TypeError.
+    await router.handlePageRequest(
+      'https://app.uniswap.org',
+      { __shield: true, kind: 'tab-active', title: 'Uni' },
+      makePort(30, 0)
+    );
+    await router.connectTabFromPanel('pk-1', 'https://app.uniswap.org', 8453, 'sticky');
+    expect(router.getActiveTabState().zone).toBe('public');
+
+    await expect(
+      router.handlePageRequest(
+        'http://example.com',
+        { __shield: true, kind: 'tab-active', title: 'Insecure' },
+        makePort(30, 0)
+      )
+    ).resolves.toMatchObject({ __shield: true });
+    expect(router.getActiveTabState().zone).toBe('private');
+    expect(router.getActiveTabState().burner).toBeNull();
+  });
+
+  it('C-shield-tabs-confirms-and-invariants (4-6): scopes confirms & side panel origin, validates resolveConfirm before delete, enforces chainChanged and private burner invariants', async () => {
+    const tabMessages: any[] = [];
+    const openFallbackConfirmWindow = jest.fn(async () => undefined);
+    const burnerA = makeBurner({ origin: 'https://origin-a.example', chainId: 8453 });
+    const burnerB = makeBurner({ origin: 'https://origin-b.example', chainId: 8453 });
+    const router = new ShieldBackRouter({
+      isUnlocked: () => true,
+      getActiveAccountPublicKey: () => 'pk-1',
+      getOrCreateBurner: async (_pk, origin) => (origin.includes('origin-b') ? burnerB : burnerA),
+      updateBurner: async (_pk, origin, patch) => ({ ...(origin.includes('origin-b') ? burnerB : burnerA), ...patch }),
+      listBurners: async () => [burnerA, burnerB],
+      signPersonalMessage: async () => ({
+        address: BURNER_ADDR,
+        signature: `0x${'11'.repeat(65)}` as Hex,
+        erc1271Signature: `0x${'ee'.repeat(65)}` as Hex
+      }),
+      openFallbackConfirmWindow,
+      sendTabMessage: async (tabId, env) => {
+        tabMessages.push({ tabId, env });
+      }
+    });
+
+    await router.handlePageRequest(
+      'https://origin-a.example',
+      { __shield: true, kind: 'tab-active', title: 'Origin A' },
+      makePort(40, 0)
+    );
+    await router.connectTabFromPanel('pk-1', 'https://origin-a.example', 8453, 'sticky');
+
+    // Side panel is open on Origin A.
+    router.setSidePanelOpen(true);
+
+    // Connect Origin B and trigger a confirmation from Origin B while active tab & side panel are on Origin A.
+    await router.handlePageRequest(
+      'https://origin-b.example',
+      { __shield: true, kind: 'tab-active', title: 'Origin B' },
+      makePort(41, 0)
+    );
+    await router.connectTabFromPanel('pk-1', 'https://origin-b.example', 8453, 'sticky');
+    await router.handlePageRequest(
+      'https://origin-a.example',
+      { __shield: true, kind: 'tab-active', title: 'Origin A' },
+      makePort(40, 0)
+    );
+    const signBPromise = router.handlePageRequest(
+      'https://origin-b.example',
+      { __shield: true, kind: 'rpc', method: 'personal_sign', params: ['0x1234', BURNER_ADDR] },
+      makePort(41, 0)
+    );
+    try {
+      await new Promise(r => setTimeout(r, 20));
+      expect(openFallbackConfirmWindow).toHaveBeenCalledTimes(1);
+
+      // (4) Switching to an untracked tab must NOT expose origin B's pendingConfirm.
+      router.onTabActivated(999);
+      expect(router.getActiveTabState().pendingConfirm).toBeNull();
+
+      // (5) resolveConfirm with invalid clampedCalls throws BEFORE deleting pendingConfirm so valid retry succeeds.
+      await router.handlePageRequest(
+        'https://origin-b.example',
+        { __shield: true, kind: 'tab-active', title: 'Origin B' },
+        makePort(41, 0)
+      );
+      const confirmB = await waitForPendingConfirm(router);
+      expect(confirmB).not.toBeNull();
+      expect(() =>
+        router.resolveConfirm(confirmB!.id, true, [
+          { to: '0x2222222222222222222222222222222222222222', value: 'not-a-bigint', data: '0x' }
+        ])
+      ).toThrow();
+      expect(router.resolveConfirm(confirmB!.id, false)).toBe(true);
+      await expect(signBPromise).resolves.toMatchObject({ error: { code: 4001 } });
+
+      // (6) onBurnerUpdated with changed chainId emits chainChanged; private zone tab keeps burner null even when activeBurner exists.
+      tabMessages.length = 0;
+      await Promise.resolve(router.onBurnerUpdated('pk-1', 'https://origin-b.example', { ...burnerB, chainId: 42161 }));
+      expect(router.getActiveTabState().chainId).toBe(42161);
+      expect(tabMessages).toContainEqual({
+        tabId: 41,
+        env: { __shieldEvent: true, event: 'chainChanged', args: ['0xa4b1'] }
+      });
+    } finally {
+      router.resetForTests();
+      await signBPromise.catch(() => undefined);
+    }
+
+    const privRouter = new ShieldBackRouter({
+      isUnlocked: () => true,
+      getActiveAccountPublicKey: () => 'pk-1',
+      listBurners: async () => [makeBurner({ origin: 'https://private.example' })]
+    });
+    await privRouter.handlePageRequest(
+      'https://private.example',
+      { __shield: true, kind: 'tab-active', title: 'Priv' },
+      makePort(42, 0)
+    );
+    expect(privRouter.getActiveTabState().zone).toBe('private');
+    expect(privRouter.getActiveTabState().burner).toBeNull();
+  });
+
+  it('C-shield-tabs-confirms-and-invariants (hidden/navigation/cold-adopt/port-disconnect/confirm-cleanup/no-default-leak)', async () => {
+    const mobileMock = platform.isMobile as jest.Mock;
+    const rotateBurner = jest.fn(async (_pk: string, orig: string) =>
+      makeBurner({ origin: orig, epoch: 1, mode: 'oneshot' })
+    );
+    const openFallbackConfirmWindow = jest.fn(async () => undefined);
+    const oneShotA = makeBurner({ origin: 'https://nav-a.example', mode: 'oneshot', chainId: 8453 });
+    const stickyB = makeBurner({ origin: 'https://nav-b.example', mode: 'sticky', chainId: 8453 });
+    const router = new ShieldBackRouter({
+      isUnlocked: () => true,
+      getActiveAccountPublicKey: () => 'pk-1',
+      getOrCreateBurner: async (_pk, orig) => (orig.includes('nav-a') ? oneShotA : stickyB),
+      updateBurner: async (_pk, orig, patch) => ({ ...(orig.includes('nav-a') ? oneShotA : stickyB), ...patch }),
+      rotateBurner,
+      listBurners: async () => [oneShotA, stickyB],
+      signPersonalMessage: async () => ({
+        address: BURNER_ADDR,
+        signature: `0x${'11'.repeat(65)}` as Hex,
+        erc1271Signature: `0x${'ee'.repeat(65)}` as Hex
+      }),
+      openFallbackConfirmWindow
+    });
+
+    try {
+      // Hidden visibilityState tab-active is ignored.
+      await router.handlePageRequest(
+        'https://nav-a.example',
+        { __shield: true, kind: 'tab-active', title: 'Nav A' },
+        makePort(200, 0)
+      );
+      await router.handlePageRequest(
+        'https://hidden.example',
+        { __shield: true, kind: 'tab-active', title: 'Hidden', visibilityState: 'hidden' },
+        makePort(201, 0)
+      );
+      expect(router.getActiveTabState().tabId).toBe(200);
+      expect(router.getActiveTabState().origin).toBe('https://nav-a.example');
+
+      // In-place navigation away from active One-Shot origin rejects pending confirms and rotates outgoing origin.
+      const portA = makePort(200, 0);
+      await router.connectTabFromPanel('pk-1', 'https://nav-a.example', 8453, 'oneshot');
+      router.setSidePanelOpen(true, portA);
+      const navSignPromise = router.handlePageRequest(
+        'https://nav-a.example',
+        { __shield: true, kind: 'rpc', method: 'personal_sign', params: ['0x1234', BURNER_ADDR] },
+        portA
+      );
+      await waitForPendingConfirm(router);
+      expect(openFallbackConfirmWindow).not.toHaveBeenCalled();
+
+      await router.handlePageRequest(
+        'https://nav-b.example',
+        { __shield: true, kind: 'tab-active', title: 'Nav B' },
+        makePort(200, 0)
+      );
+      await expect(navSignPromise).resolves.toMatchObject({ error: { code: 4001 } });
+      expect(rotateBurner).toHaveBeenCalledWith('pk-1', 'https://nav-a.example', 8453);
+
+      // Disconnecting side panel port re-enables fallback confirm window.
+      router.setSidePanelOpen(false, portA);
+      await router.connectTabFromPanel('pk-1', 'https://nav-b.example', 8453, 'sticky');
+      const signB1 = router.handlePageRequest(
+        'https://nav-b.example',
+        { __shield: true, kind: 'rpc', method: 'personal_sign', params: ['0xaaaa', BURNER_ADDR] },
+        makePort(200, 0)
+      );
+      await new Promise(r => setTimeout(r, 20));
+      expect(openFallbackConfirmWindow).toHaveBeenCalledTimes(1);
+      router.onTabRemoved(200);
+      await expect(signB1).resolves.toMatchObject({ error: { code: 4001 } });
+
+      // connectTabFromPanel on extension (!isMobile) must not leak __default__ into mobileSessions.
+      await router.connectTabFromPanel('pk-1', 'https://nav-b.example', 8453, 'sticky');
+      expect(router.getActiveTabState().origin).toBeNull();
+
+      // Cold eth_requestAccounts adopts activeTabId when activeTabId === null, and disconnect/retire/revoke/mobile-close reject pendingConfirms.
+      await router.handlePageRequest(
+        'https://nav-b.example',
+        { __shield: true, kind: 'rpc', method: 'eth_requestAccounts' },
+        makePort(210, 0)
+      );
+      expect(router.getActiveTabState().tabId).toBe(210);
+      expect(router.getActiveTabState().zone).toBe('public');
+
+      const signDisconnect = router.handlePageRequest(
+        'https://nav-b.example',
+        { __shield: true, kind: 'rpc', method: 'personal_sign', params: ['0xbbbb', BURNER_ADDR] },
+        makePort(210, 0)
+      );
+      await new Promise(r => setTimeout(r, 20));
+      await router.disconnectTabFromPanel('https://nav-b.example');
+      await expect(signDisconnect).resolves.toMatchObject({ error: { code: 4001 } });
+
+      await router.connectTabFromPanel('pk-1', 'https://nav-b.example', 8453, 'sticky');
+      const signRetire = router.handlePageRequest(
+        'https://nav-b.example',
+        { __shield: true, kind: 'rpc', method: 'personal_sign', params: ['0xcccc', BURNER_ADDR] },
+        makePort(210, 0)
+      );
+      await new Promise(r => setTimeout(r, 20));
+      await Promise.resolve(router.onBurnerRetired('pk-1', 'https://nav-b.example'));
+      await expect(signRetire).resolves.toMatchObject({ error: { code: 4001 } });
+
+      await router.connectTabFromPanel('pk-1', 'https://nav-b.example', 8453, 'sticky');
+      const signRevoke = router.handlePageRequest(
+        'https://nav-b.example',
+        { __shield: true, kind: 'rpc', method: 'personal_sign', params: ['0xdddd', BURNER_ADDR] },
+        makePort(210, 0)
+      );
+      await new Promise(r => setTimeout(r, 20));
+      await router.handlePageRequest(
+        'https://nav-b.example',
+        { __shield: true, kind: 'rpc', method: 'wallet_revokePermissions' },
+        makePort(210, 0)
+      );
+      await expect(signRevoke).resolves.toMatchObject({ error: { code: 4001 } });
+      router.onTabRemoved(210);
+
+      // Mobile: same-origin connect preserves title/favicon, cross-origin connect does not overwrite activeMobileSessionId, and close rejects confirms.
+      mobileMock.mockReturnValue(true);
+      await router.handlePageRequest(
+        'https://nav-a.example',
+        { __shield: true, kind: 'tab-active', title: 'Mobile A Title', favicon: 'https://nav-a.example/fav.ico' },
+        undefined,
+        'mob-a'
+      );
+      await router.connectTabFromPanel('pk-1', 'https://nav-b.example', 8453, 'sticky');
+      expect(router.getActiveTabState()).toMatchObject({
+        origin: 'https://nav-a.example',
+        title: 'Mobile A Title',
+        favicon: 'https://nav-a.example/fav.ico'
+      });
+      const connectedSnap = await router.connectTabFromPanel('pk-1', 'https://nav-a.example', 8453, 'sticky');
+      expect(connectedSnap).toMatchObject({
+        origin: 'https://nav-a.example',
+        title: 'Mobile A Title',
+        favicon: 'https://nav-a.example/fav.ico',
+        zone: 'public'
+      });
+      const signMob = router.handlePageRequest(
+        'https://nav-a.example',
+        { __shield: true, kind: 'rpc', method: 'personal_sign', params: ['0xeeee', BURNER_ADDR] },
+        undefined,
+        'mob-a'
+      );
+      await new Promise(r => setTimeout(r, 20));
+      router.onMobileSessionClosed('mob-a');
+      await expect(signMob).resolves.toMatchObject({ error: { code: 4001 } });
+
+      // In-flight mobile listBurners cannot resurrect a closed mobile session.
+      mobileMock.mockReturnValue(false);
+      let resolveRaceAssigned = false;
+      let resolveRaceFn: (v: IShieldBurner[]) => void = () => undefined;
+      const raceRotate = jest.fn(async (_pk: string, orig: string) => makeBurner({ origin: orig }));
+      const raceBurner = makeBurner({ origin: 'https://race.example', chainId: 42161 });
+      const raceList = jest.fn(async (): Promise<IShieldBurner[]> => []);
+      const raceRouter = new ShieldBackRouter({
+        isUnlocked: () => true,
+        getActiveAccountPublicKey: () => 'pk-1',
+        getOrCreateBurner: async () => raceBurner,
+        updateBurner: async (_pk, _orig, patch) => ({ ...raceBurner, ...patch, chainId: 1 }),
+        rotateBurner: raceRotate,
+        listBurners: raceList
+      });
+      await raceRouter.ensureSessionHydrated();
+
+      // onTabActivated mid-listBurners prevents slow tab-active from stealing activeTabId.
+      raceList.mockImplementationOnce(
+        () =>
+          new Promise<IShieldBurner[]>(r => {
+            resolveRaceFn = r;
+            resolveRaceAssigned = true;
+          })
+      );
+      const slowTabReq = raceRouter.handlePageRequest(
+        'https://slow.example',
+        { __shield: true, kind: 'tab-active', title: 'Slow' },
+        { sender: { tab: { id: 301, active: true }, frameId: 0 } } as any
+      );
+      for (let i = 0; i < 10 && !resolveRaceAssigned; i += 1) {
+        await Promise.resolve();
+      }
+      raceRouter.onTabActivated(10);
+      resolveRaceFn([]);
+      resolveRaceAssigned = false;
+      await slowTabReq;
+      expect(raceRouter.getActiveTabState().tabId).toBe(10);
+
+      // onMobileSessionClosed mid-listBurners prevents slow mobile tab-active from resurrecting closed session.
+      raceRouter.resetForTests();
+      await raceRouter.ensureSessionHydrated();
+      await raceRouter.handlePageRequest(
+        'https://race.example',
+        { __shield: true, kind: 'tab-active', title: 'Mob Race Initial' },
+        undefined,
+        'mob-race'
+      );
+      raceList.mockImplementationOnce(
+        () =>
+          new Promise<IShieldBurner[]>(r => {
+            resolveRaceFn = r;
+            resolveRaceAssigned = true;
+          })
+      );
+      const slowMobReq = raceRouter.handlePageRequest(
+        'https://race.example',
+        { __shield: true, kind: 'tab-active', title: 'Mob Race' },
+        undefined,
+        'mob-race'
+      );
+      for (let i = 0; i < 10 && !resolveRaceAssigned; i += 1) {
+        await Promise.resolve();
+      }
+      raceRouter.onMobileSessionClosed('mob-race');
+      resolveRaceFn([raceBurner]);
+      resolveRaceAssigned = false;
+      await slowMobReq;
+      expect(raceRouter.getActiveTabState().origin).toBeNull();
+
+      // Extension RPC without tabId and without mobile context must not leak __default__ into mobileSessions.
+      raceRouter.resetForTests();
+      await raceRouter.ensureSessionHydrated();
+      await raceRouter.handlePageRequest('https://race.example', {
+        __shield: true,
+        kind: 'rpc',
+        method: 'eth_requestAccounts'
+      });
+      await raceRouter.handlePageRequest('https://race.example', {
+        __shield: true,
+        kind: 'rpc',
+        method: 'wallet_switchEthereumChain',
+        params: [{ chainId: '0xa4b1' }]
+      });
+      await raceRouter.handlePageRequest('https://race.example', {
+        __shield: true,
+        kind: 'rpc',
+        method: 'wallet_revokePermissions'
+      });
+      expect(raceRouter.getActiveTabState().origin).toBeNull();
+
+      // resetForTests clears sidePanelPorts and setBroadcast receives null pendingConfirm on disconnected applyBurnerRetired.
+      const portSpyPanel = makePort(999, 0);
+      raceRouter.setSidePanelOpen(true, portSpyPanel);
+      raceRouter.resetForTests();
+      expect((raceRouter as any).deps().hasActiveSidePanel()).toBe(false);
+
+      // setModeFromPanel syncs returned burner.chainId onto connected tabs.
+      await raceRouter.handlePageRequest(
+        'https://race.example',
+        { __shield: true, kind: 'tab-active', title: 'Race Tab' },
+        makePort(302, 0)
+      );
+      await raceRouter.connectTabFromPanel('pk-1', 'https://race.example', 42161, 'sticky');
+      const modeSnap = await raceRouter.setModeFromPanel('pk-1', 'https://race.example', 'oneshot');
+      expect(modeSnap.chainId).toBe(1);
+      raceRouter.resetForTests();
+
+      // applyBurnerRetired broadcasts cleaned snapshot when rejecting a pendingConfirm even without connectedOrigins entry.
+      const broadcasts: any[] = [];
+      raceRouter.setBroadcast(s => broadcasts.push(s));
+      const retiredEarlySign = raceRouter.handlePageRequest(
+        'https://race.example',
+        { __shield: true, kind: 'rpc', method: 'personal_sign', params: ['0xabcd', BURNER_ADDR] },
+        makePort(303, 0)
+      );
+      await raceRouter.connectTabFromPanel('pk-1', 'https://race.example', 8453, 'sticky');
+      await new Promise(r => setTimeout(r, 20));
+      (raceRouter as any).connectedOrigins.delete('pk-1::https://race.example');
+      broadcasts.length = 0;
+      await Promise.resolve(raceRouter.onBurnerRetired('pk-1', 'https://race.example'));
+      await expect(retiredEarlySign).resolves.toMatchObject({ error: { code: 4001 } });
+      expect(broadcasts.at(-1)?.pendingConfirm).toBeNull();
+      raceRouter.resetForTests();
+    } finally {
+      mobileMock.mockReturnValue(false);
+      router.resetForTests();
     }
   });
 });

@@ -27,6 +27,9 @@ export const intercom = {
   onNotFound: (...args: Parameters<import('lib/intercom/server').IntercomServer['onNotFound']>) => {
     return getIntercom()!.onNotFound(...args);
   },
+  onDisconnect: (...args: Parameters<import('lib/intercom/server').IntercomServer['onDisconnect']>) => {
+    return getIntercom()!.onDisconnect(...args);
+  },
   broadcast: (...args: Parameters<import('lib/intercom/server').IntercomServer['broadcast']>) => {
     return getIntercom()!.broadcast(...args);
   },
