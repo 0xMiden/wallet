@@ -1445,10 +1445,11 @@ describe('Burner Shield EIP-6963 announcer', () => {
     announced[0]!.provider.on('accountsChanged', (accounts: unknown) => accountEvents.push(accounts));
     announced[0]!.provider.on('chainChanged', (chainId: unknown) => chainEvents.push(chainId));
 
-    win.__breadShieldDispatchEvent('accountsChanged', [['0x1111111111111111111111111111111111111111']]);
-    win.__breadShieldDispatchEvent('chainChanged', ['0x2105']);
-    win.__breadShieldDispatchEvent('accountsChanged', 'not-an-array');
-    win.__breadShieldDispatchEvent(123, [['0x2222222222222222222222222222222222222222']]);
+    expect(typeof win.__breadShieldDispatchEvent).toBe('function');
+    win.__breadShieldDispatchEvent?.('accountsChanged', [['0x1111111111111111111111111111111111111111']]);
+    win.__breadShieldDispatchEvent?.('chainChanged', ['0x2105']);
+    win.__breadShieldDispatchEvent?.('accountsChanged', 'not-an-array');
+    win.__breadShieldDispatchEvent?.(123, [['0x2222222222222222222222222222222222222222']]);
 
     expect(accountEvents).toEqual([['0x1111111111111111111111111111111111111111'], undefined]);
     expect(chainEvents).toEqual(['0x2105']);
