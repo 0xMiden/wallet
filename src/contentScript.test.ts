@@ -398,4 +398,49 @@ describe('__shield non-RPC page payload filtering', () => {
       'https://dapp.example'
     );
   });
+
+  it('posts ErrorResponse for __shield RPC non-PageResponse while keeping non-shield quiet and suppressing null origin', async () => {
+    mockRequest.mockResolvedValue(undefined);
+    load();
+
+    handler()(
+      requestEvent({
+        reqId: 'shield-undef',
+        origin: 'https://dapp.example',
+        payload: { __shield: true, kind: 'rpc', method: 'eth_chainId' }
+      })
+    );
+    await flush();
+
+    expect(postSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: MidenPageMessageType.ErrorResponse,
+        reqId: 'shield-undef'
+      }),
+      'https://dapp.example'
+    );
+
+    postSpy.mockClear();
+    handler()(
+      requestEvent({
+        reqId: 'miden-undef',
+        origin: 'https://dapp.example',
+        payload: 'GET_CURRENT_STATE_NON_SHIELD'
+      })
+    );
+    await flush();
+    expect(postSpy).not.toHaveBeenCalled();
+
+    postSpy.mockClear();
+    mockRequest.mockResolvedValue({ type: MidenMessageType.PageResponse, payload: { result: '0x2105' } });
+    handler()(
+      requestEvent({
+        reqId: 'opaque-null',
+        origin: 'null',
+        payload: { __shield: true, kind: 'rpc', method: 'eth_chainId' }
+      })
+    );
+    await flush();
+    expect(postSpy).not.toHaveBeenCalled();
+  });
 });

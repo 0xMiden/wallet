@@ -76,7 +76,8 @@ function midenRequest(evt: MessageEvent) {
 
   const isRawShield =
     typeof payload === 'object' && payload !== null && '__shield' in payload && payload.__shield === true;
-  if ((isShieldPagePayload(payload) || isRawShield) && !isShieldPageRpcPayload(payload)) {
+  const isShieldRequest = isShieldPagePayload(payload) || isRawShield;
+  if (isShieldRequest && !isShieldPageRpcPayload(payload)) {
     send(
       {
         type: MidenPageMessageType.ErrorResponse,
@@ -104,6 +105,15 @@ function midenRequest(evt: MessageEvent) {
           },
           evt.origin
         );
+      } else if (isShieldRequest) {
+        send(
+          {
+            type: MidenPageMessageType.ErrorResponse,
+            payload: serializeErrorForPage(new Error('Unexpected Shield background response')),
+            reqId
+          },
+          evt.origin
+        );
       }
     })
     .catch(err => {
@@ -119,7 +129,7 @@ function midenRequest(evt: MessageEvent) {
 }
 
 function send(msg: MidenPageMessage | BeaconPageMessage, targetOrigin: string) {
-  if (!targetOrigin || targetOrigin === '*') return;
+  if (!targetOrigin || targetOrigin === '*' || targetOrigin === 'null') return;
   window.postMessage(msg, targetOrigin);
 }
 

@@ -63,4 +63,46 @@ describe('shieldWindowProvider (EIP-6963)', () => {
     expect(changed).toEqual([['0x2222222222222222222222222222222222222222']]);
     postSpy.mockRestore();
   });
+
+  it('cleans up pending entry when window.postMessage throws DataCloneError', async () => {
+    let capturedReqId: unknown;
+    const deleteSpy = jest.spyOn(Map.prototype, 'delete');
+    const postSpy = jest.spyOn(window, 'postMessage').mockImplementation((msg: any) => {
+      capturedReqId = msg?.reqId;
+      if (msg?.payload?.method === 'eth_sendTransaction') {
+        throw new DOMException('Failed to clone params', 'DataCloneError');
+      }
+      queueMicrotask(() => {
+        window.dispatchEvent(
+          new MessageEvent('message', {
+            source: window,
+            data: { type: MidenPageMessageType.Response, reqId: msg.reqId, payload: { result: '0x2105' } }
+          })
+        );
+      });
+    });
+
+    try {
+      const provider = createShieldWindowProvider(() => 'https://dapp.example');
+      await expect(provider.request({ method: 'eth_sendTransaction', params: [() => undefined] })).rejects.toThrow(
+        'Failed to clone params'
+      );
+
+      expect(typeof capturedReqId).toBe('string');
+      expect(deleteSpy).toHaveBeenCalledWith(capturedReqId);
+
+      deleteSpy.mockClear();
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          source: window,
+          data: { type: MidenPageMessageType.Response, reqId: capturedReqId, payload: { result: 'late' } }
+        })
+      );
+      expect(deleteSpy).not.toHaveBeenCalledWith(capturedReqId);
+      await expect(provider.request({ method: 'eth_chainId' })).resolves.toBe('0x2105');
+    } finally {
+      deleteSpy.mockRestore();
+      postSpy.mockRestore();
+    }
+  });
 });

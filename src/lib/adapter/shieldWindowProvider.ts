@@ -117,14 +117,19 @@ export function createShieldWindowProvider(targetOriginResolver?: () => string):
           : '*');
       return new Promise((resolve, reject) => {
         pending.set(reqId, { resolve, reject });
-        window.postMessage(
-          {
-            type: MidenPageMessageType.Request,
-            payload: { __shield: true, kind: 'rpc', method: args.method, params: args.params },
-            reqId
-          },
-          targetOrigin
-        );
+        try {
+          window.postMessage(
+            {
+              type: MidenPageMessageType.Request,
+              payload: { __shield: true, kind: 'rpc', method: args.method, params: args.params },
+              reqId
+            },
+            targetOrigin
+          );
+        } catch (err) {
+          pending.delete(reqId);
+          reject(err);
+        }
       });
     },
     on(event, listener) {

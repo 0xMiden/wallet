@@ -1438,5 +1438,18 @@ describe('Burner Shield EIP-6963 announcer', () => {
     expect(sent.payload).toEqual({ __shield: true, kind: 'rpc', method: 'eth_chainId', params: undefined });
     respond(win, sent.reqId, { type: 'MIDEN_PAGE_RESPONSE', payload: { result: '0x2105' } });
     await expect(reqPromise).resolves.toBe('0x2105');
+
+    const accountEvents: unknown[] = [];
+    const chainEvents: unknown[] = [];
+    announced[0]!.provider.on('accountsChanged', (accounts: unknown) => accountEvents.push(accounts));
+    announced[0]!.provider.on('chainChanged', (chainId: unknown) => chainEvents.push(chainId));
+
+    win.__breadShieldDispatchEvent('accountsChanged', [['0x1111111111111111111111111111111111111111']]);
+    win.__breadShieldDispatchEvent('chainChanged', ['0x2105']);
+    win.__breadShieldDispatchEvent('accountsChanged', 'not-an-array');
+    win.__breadShieldDispatchEvent(123, [['0x2222222222222222222222222222222222222222']]);
+
+    expect(accountEvents).toEqual([['0x1111111111111111111111111111111111111111'], undefined]);
+    expect(chainEvents).toEqual(['0x2105']);
   });
 });
