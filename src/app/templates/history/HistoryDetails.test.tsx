@@ -5356,7 +5356,7 @@ describe('HistoryDetails', () => {
       });
       await renderAndLoad({ transactionId: 'bridge-out' });
 
-      const symbols = screen.getAllByText('NEAR').filter(el => el.classList.contains('text-text-muted'));
+      const symbols = screen.getAllByText('NEAR').filter(el => el.classList.contains('text-muted'));
       expect(symbols).toHaveLength(2);
       expect(symbols[0]?.parentElement).toBe(symbols[1]?.parentElement);
       expect(symbols[0]?.parentElement).toHaveTextContent('1.2NEAR1.2NEAR');
@@ -5432,7 +5432,7 @@ describe('HistoryDetails', () => {
       expect(arrow).toHaveAttribute('fill', 'currentColor');
       // `currentColor` alone resolves to black with no ancestor setting a text colour; the
       // auto-flipping token the hero's own symbols already use is what makes it muted ink.
-      expect(arrow).toHaveClass('text-text-muted');
+      expect(arrow).toHaveClass('text-muted');
     });
 
     it('names both sides of an Epoch bridge-in hero by the testnet label', async () => {
@@ -5440,7 +5440,7 @@ describe('HistoryDetails', () => {
       setMockRow({ ...bridgedReceiveTx, faucetId: MIDEN_USDC_FAUCET });
       await renderAndLoad({ transactionId: 'bridge-in' });
 
-      const names = screen.getAllByText('Test Epoch USDC').filter(el => el.classList.contains('text-text-muted'));
+      const names = screen.getAllByText('Test Epoch USDC').filter(el => el.classList.contains('text-muted'));
       expect(names).toHaveLength(2);
       expect(names[0]?.parentElement).toBe(names[1]?.parentElement);
     });

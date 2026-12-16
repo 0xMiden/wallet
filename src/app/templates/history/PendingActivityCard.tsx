@@ -279,7 +279,7 @@ export const PendingActivityCard = ({
               with nothing in flight. It turns only in answer to a tap. */}
             <motion.span
               aria-hidden
-              className="flex h-6 w-6 shrink-0 items-center justify-center text-text-secondary-token"
+              className="flex h-6 w-6 shrink-0 items-center justify-center text-muted"
               initial={false}
               animate={{ rotate: expanded ? 180 : 0 }}
               transition={transition}
@@ -306,7 +306,7 @@ export const PendingActivityCard = ({
                 <dl className="border-t border-hairline divide-y divide-hairline text-sm">
                   {rows.map(row => (
                     <div key={row.key} className="flex items-center justify-between gap-3 px-3 py-3">
-                      <dt className="font-heading text-text-secondary-token">{row.label}</dt>
+                      <dt className="font-heading text-muted">{row.label}</dt>
                       <dd className="min-w-0 truncate text-right font-heading font-bold text-text-primary-token">
                         {row.value}
                       </dd>

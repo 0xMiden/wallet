@@ -2,7 +2,6 @@ import React, { FC, useCallback, useEffect, useLayoutEffect, useMemo, useRef, us
 
 import { useTranslation } from 'react-i18next';
 
-import { useBackWithFallback } from 'app/hooks/useBackWithFallback';
 import { IconName } from 'app/icons/v2';
 import { usePageActive } from 'app/layouts/page-active';
 import { ActivityGroupedHistory } from 'app/templates/history/ActivityGroupedHistory';
@@ -18,7 +17,6 @@ import { SegmentedControl, SegmentedControlItem } from 'components/ui/SegmentedC
 import { useAccount } from 'lib/miden/front';
 import { useMidenContext } from 'lib/miden/front/client';
 import { getEffectiveNetworkName, getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
-import { useEdgeSwipePageBack } from 'lib/mobile/useEdgeSwipeBack';
 import { setActivityView, useActivityView } from 'lib/settings/activity-view';
 import type { ActivityView } from 'lib/settings/constants';
 import { beginFlow, FlowHandle } from 'lib/telemetry';
@@ -48,19 +46,9 @@ function filterFromSearch(
 const AllHistory: FC<AllHistoryProps> = ({ programId }) => {
   const { t } = useTranslation();
   const command = useFlowPresentation() === 'command';
-  const handleBack = useBackWithFallback('/');
   const [searchOpen, setSearchOpen] = useState(false);
   const account = useAccount();
   const [search, setSearch] = useState('');
-  useEdgeSwipePageBack(handleBack, {
-    enabled: !searchOpen && !command,
-    beforeEdgeSwipe: () => {
-      if (command || !searchOpen) return false;
-      setSearch('');
-      setSearchOpen(false);
-      return true;
-    }
-  });
   const { search: locationSearch } = useLocation();
 
   /**
@@ -242,7 +230,6 @@ const AllHistory: FC<AllHistoryProps> = ({ programId }) => {
       ) : (
         <TabRootHeader
           title={t('activity')}
-          onBack={handleBack}
           focusTitleOnMount
           search={{
             open: searchOpen,

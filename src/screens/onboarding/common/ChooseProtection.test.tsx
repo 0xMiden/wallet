@@ -53,10 +53,10 @@ describe('ChooseProtectionScreen', () => {
 
   it('renders the illustration in the body and both choices pinned in the step footer', () => {
     const { container } = renderComponent();
-    const svg = container.querySelector('svg');
-    expect(svg).toHaveClass('max-w-[278px]');
-    expect(svg).toHaveAttribute('aria-hidden', 'true');
-    expect(screen.getByRole('heading', { level: 1 })).toHaveClass('text-title-tab');
+    const img = container.querySelector('img');
+    expect(img).toHaveClass('max-w-[330px]');
+    expect(img).toHaveAttribute('aria-hidden', 'true');
+    expect(screen.getByRole('heading', { level: 1 })).toHaveClass('text-hero-value', 'font-extrabold');
     const buttons = screen.getAllByRole('button');
     buttons.forEach(b => expect(b.closest('[data-slot="footer"]')).not.toBeNull());
   });

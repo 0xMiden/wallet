@@ -33,7 +33,7 @@ export function amountTextSize(value?: string): string {
  * The entry's caption and its figure type at the value's length step. A review that restates the
  * amount it took over (the earn deposit's) sets them from here, so it cannot drift from this step.
  */
-export const amountCaptionClassName = 'font-heading text-2xl font-bold text-gray leading-none';
+export const amountCaptionClassName = 'font-heading text-2xl font-bold text-muted leading-none';
 export function amountFigureClassName(value?: string): string {
   return classNames('font-heading font-extrabold leading-none', amountTextSize(value));
 }
@@ -212,7 +212,11 @@ export const AmountInput: React.FC<AmountInputProps> = ({
     centered ? 'text-center' : 'text-left'
   );
   const stateClasses =
-    invalid || error ? 'text-red-500 placeholder-red-500' : value ? 'text-ink' : 'text-grey-300 placeholder-grey-300';
+    invalid || error
+      ? 'text-negative-ink placeholder-red-500'
+      : value
+        ? 'text-ink'
+        : 'text-grey-300 placeholder-grey-300';
   const input = (layoutClassName: string) => {
     const controlLayout = unfocusedDisplayValue === undefined ? layoutClassName : 'w-full min-w-0 [grid-area:1/1]';
     const control = preservePrecision ? (
@@ -388,8 +392,8 @@ export const AmountInput: React.FC<AmountInputProps> = ({
 
       {error ? (
         <div className="flex items-center gap-2 pt-2">
-          <Icon name={IconName.InformationFill} size="xs" fill="currentColor" className="shrink-0 text-red-500" />
-          <span className="text-red-500 text-sm">{error}</span>
+          <Icon name={IconName.InformationFill} size="xs" fill="currentColor" className="shrink-0 text-negative-ink" />
+          <span className="text-negative-ink text-sm">{error}</span>
         </div>
       ) : helper ? (
         <div className={classNames('flex flex-col pt-2', centered && 'items-center text-center')}>{helper}</div>

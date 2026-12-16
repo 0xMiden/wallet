@@ -34,11 +34,11 @@ export const AppBanner: FC<AppBannerProps> = ({ item, onOpen }) => {
       aria-label={item.name}
       data-testid="dapp-grid-card"
       data-dapp-url={item.url}
-      className="flex w-full flex-col face-heading text-left outline-none focus-visible:ring-2 focus-visible:ring-accent-primary focus-visible:ring-offset-2 focus-visible:ring-offset-page rounded-[20px]"
+      className="flex w-full flex-col face-heading text-left outline-none focus-visible:ring-2 focus-visible:ring-accent-primary focus-visible:ring-offset-2 focus-visible:ring-offset-page rounded-2xl"
     >
       <span
         aria-hidden="true"
-        className="relative block h-37.5 w-full overflow-hidden rounded-[20px]"
+        className="relative block h-37.5 w-full overflow-hidden rounded-2xl"
         style={{ backgroundColor: item.brandColor ?? appTint(item.url) }}
       >
         {item.icon && !markBroken && (

@@ -108,11 +108,19 @@ jest.mock('lib/mobile/useMobileBackHandler', () => ({
 
 jest.mock('framer-motion', () => {
   const ReactActual = jest.requireActual('react');
-  const passthrough = ReactActual.forwardRef(
-    ({ children, ...rest }: { children?: React.ReactNode }, ref: React.Ref<HTMLDivElement>) =>
-      ReactActual.createElement('div', { ref, ...rest }, children)
-  );
-  return { motion: new Proxy({}, { get: () => passthrough }), useReducedMotion: () => false };
+  // Each `motion.<tag>` renders its own tag (the shared Button is a `motion.button`), minus framer-only props.
+  const cache: Record<string, unknown> = {};
+  const forTag = (tag: string) =>
+    (cache[tag] ??= ReactActual.forwardRef(
+      (
+        { children, whileTap: _whileTap, transition: _transition, ...rest }: Record<string, unknown>,
+        ref: React.Ref<HTMLElement>
+      ) => ReactActual.createElement(tag, { ref, ...rest }, children)
+    ));
+  return {
+    motion: new Proxy({}, { get: (_target, tag) => forTag(String(tag)) }),
+    useReducedMotion: () => false
+  };
 });
 
 jest.mock('app/icons/v2', () => ({

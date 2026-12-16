@@ -494,8 +494,8 @@ describe('ChartValueTooltip', () => {
     const { container } = render(<ChartValueTooltip value="$12.50" label="Mar 4" />);
 
     const card = container.firstElementChild as HTMLElement;
-    expect(card).toHaveClass('rounded-xl', 'bg-ink', 'px-2', 'py-1', 'text-pure-white', 'shadow');
+    expect(card).toHaveClass('rounded-xl', 'bg-ink', 'px-2', 'py-1', 'text-page', 'shadow');
     expect(screen.getByText('$12.50')).toHaveClass('text-badge');
-    expect(screen.getByText('Mar 4')).toHaveClass('text-caption', 'text-pure-white/70');
+    expect(screen.getByText('Mar 4')).toHaveClass('text-caption', 'text-page/70');
   });
 });

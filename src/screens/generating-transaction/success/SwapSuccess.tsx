@@ -4,13 +4,15 @@ import { format } from 'date-fns';
 import { useTranslation } from 'react-i18next';
 
 import { ReactComponent as InfoIcon } from 'app/icons/information.svg';
+import { AmountProgress } from 'app/templates/history/AmountProgress';
+import { DetailSection } from 'app/templates/history/DetailSection';
+import { SwapNoteRow } from 'app/templates/history/SwapDetail';
 import { Button, ButtonVariant } from 'components/Button';
 import { accentForTransactionType } from 'components/flow/accent';
 import { FlowLayout } from 'components/flow/FlowLayout';
 import { useFlowPresentation } from 'components/flow/FlowPresentation';
-import { SwapOrderTypeTag, swapOrderTypeOf } from 'components/SwapOrderTypeTag';
-import { TokenValue } from 'components/TokenValue';
 import { DetailRow } from 'components/ui/DetailCard';
+import { StatusBadge } from 'components/ui/StatusBadge';
 import { TokenAmount } from 'components/ui/TokenAmount';
 import { getDateFnsLocale } from 'lib/i18n';
 import { useHideNavbarWhileOpen } from 'lib/mobile/useHideNavbarWhileOpen';
@@ -37,14 +39,16 @@ export const SwapSuccess: FC<TransactionSuccessProps> = ({ transaction, txHash, 
   }, []);
 
   const {
-    nativeFaucetId,
     offered,
     offeredLabel,
     offeredAmount,
     offeredText,
     offeredReturnText,
+    nativeFaucetId,
     requestedFaucetId,
-    requestedText
+    requestedText,
+    requestedTotalText,
+    requestedLabel
   } = useSwapSides(transaction);
 
   const placedAt =
@@ -56,7 +60,6 @@ export const SwapSuccess: FC<TransactionSuccessProps> = ({ transaction, txHash, 
     <div className="face-heading flex min-h-0 flex-1 flex-col overflow-hidden bg-app-bg text-ink">
       <FlowLayout
         title={t('success')}
-        hideHeader
         onClose={onDoneClick}
         commandFooter={command}
         footer={
@@ -79,19 +82,27 @@ export const SwapSuccess: FC<TransactionSuccessProps> = ({ transaction, txHash, 
           </div>
         }
       >
-        <section className="flex w-full flex-col items-center pt-10 text-center">
+        <section className="flex w-full flex-col items-center pt-6 text-center">
           {/* Drawn where the Generating page drew it, so the pair holds still as the receipt takes over. */}
-          <SwapPairHero offerFaucetId={transaction?.faucetId} requestFaucetId={requestedFaucetId} badge="success" />
+          {/* In a 72px band, the height of the send and receive receipts' single token, so the pair sits on the same
+              line and the heading below starts where theirs does. */}
+          <div className="flex h-18 items-center">
+            <SwapPairHero offerFaucetId={transaction?.faucetId} requestFaucetId={requestedFaucetId} badge="success" />
+          </div>
           <div className="tx-stage-rise flex w-full flex-col items-center">
-            <h2 ref={titleRef} tabIndex={-1} className="mt-4 text-hero-name text-muted outline-none">
+            <h2
+              ref={titleRef}
+              tabIndex={-1}
+              className="mt-2 text-center font-heading text-[20px] font-extrabold leading-tight text-muted outline-none"
+            >
               {t('swapOrderCreatedHeadline')}
             </h2>
             {offeredAmount !== undefined && offered.decimals !== undefined ? (
-              <p className="mt-1 text-hero-value text-ink">
+              <p className="text-hero-value leading-tight text-ink">
                 <TokenAmount amount={offeredAmount} decimals={offered.decimals} symbol={offeredLabel} rounding="up" />
               </p>
             ) : (
-              <p className="mt-1 text-hero-value text-ink">{offeredLabel}</p>
+              <p className="text-hero-value leading-tight text-ink">{offeredLabel}</p>
             )}
             {requestedText && (
               <p className="mt-1 text-body-sm font-bold text-muted">{t('swapForAbout', { amount: requestedText })}</p>
@@ -99,51 +110,83 @@ export const SwapSuccess: FC<TransactionSuccessProps> = ({ transaction, txHash, 
           </div>
         </section>
 
+        {/* The order's fill bar, as its Activity page draws it: nothing has filled yet when this receipt shows. */}
+        {requestedTotalText !== undefined && (
+          <AmountProgress
+            className="mt-5 w-full"
+            percentage={0}
+            aboveZero={false}
+            label={t('swapAmountProgress', {
+              filled: '0',
+              total: requestedTotalText,
+              symbol: requestedLabel ? ` ${requestedLabel}` : ''
+            })}
+            percentageText={t('swapProgressPercent', { percentage: '0' })}
+            labelId="swap-success-progress-label"
+            fillClassName="bg-tx-swap"
+            fillTestId="swap-success-progress-fill"
+            labelTestId="swap-success-amount-filled"
+          />
+        )}
+
+        {/* The order's Swap activity, as its Activity page lists it: one open fill while the DEX matches it. */}
+        <section className="mt-6 w-full" aria-labelledby="swap-success-activity-label">
+          <div
+            id="swap-success-activity-label"
+            className="inline-flex rounded-full bg-fill px-2.5 py-1 font-heading text-sm font-bold leading-4 text-muted"
+          >
+            {t('swapActivityTitle')}
+          </div>
+          <div className="mt-2 border-y border-rule-default">
+            <SwapNoteRow kind="pending" />
+          </div>
+        </section>
+
         <div className="mt-5 h-1 w-full rounded-full bg-fill" aria-hidden="true" />
 
-        {/* Extra-bold labels and black values, so the receipt reads as a list of facts. */}
-        <div className="tx-stage-list mt-1 flex w-full flex-col divide-y divide-hairline [&_[data-slot=label]]:font-extrabold [&_.text-value]:font-black">
-          <DetailRow label={t('status')} className="px-0 py-3.5" data-testid="swap-success-status">
-            <span className="inline-flex items-center gap-1.5 text-pending-ink">
-              <span className="size-2 rounded-full bg-status-pending" aria-hidden="true" />
-              {t('swapStatusFilling')}
-            </span>
-          </DetailRow>
-          {transaction && (
-            <DetailRow label={t('swapOrderType')} className="px-0 py-3.5" data-testid="swap-success-order-type">
-              <SwapOrderTypeTag orderType={swapOrderTypeOf(transaction)} size="sm" />
+        <div className="w-full">
+          <DetailSection title={t('transferDetails')}>
+            <DetailRow label={t('status')} data-testid="swap-success-status">
+              {/* A pill like the send and receive receipts' Status, in the order's own state. */}
+              <StatusBadge status="open" size="md" live />
             </DetailRow>
-          )}
-          {placedAt && (
-            <DetailRow label={t('date')} className="px-0 py-3.5">
-              {placedAt}
-            </DetailRow>
-          )}
-          {offeredText && (
-            <DetailRow label={t('swapPaying')} className="px-0 py-3.5">
-              <TokenValue faucetId={transaction?.faucetId}>{offeredText}</TokenValue>
-            </DetailRow>
-          )}
-          {requestedText && (
-            <DetailRow label={t('swapReceivingEstimate')} className="px-0 py-3.5">
-              <TokenValue faucetId={requestedFaucetId}>{requestedText}</TokenValue>
-            </DetailRow>
-          )}
-          {feeText && (
-            <DetailRow label={t('networkFee')} className="px-0 py-3.5">
-              <TokenValue faucetId={transaction?.feeFaucetId ?? nativeFaucetId ?? undefined}>{feeText}</TokenValue>
-            </DetailRow>
-          )}
-          {txHash && (
-            <DetailRow
-              label={t('sourceTx', { defaultValue: 'Transaction ID' })}
-              className="px-0 py-3.5"
-              onClick={onViewExplorer}
-              data-testid="swap-success-transaction-id"
-            >
-              <span className="tabular-nums">{truncateHash(txHash, 6, 4)}</span>
-            </DetailRow>
-          )}
+            {placedAt && <DetailRow label={t('date')}>{placedAt}</DetailRow>}
+            {/* Every token amount carries its token's logo. */}
+            {offeredText && (
+              <DetailRow label={t('swapPaying')} token={{ faucetId: transaction?.faucetId }}>
+                {offeredText}
+              </DetailRow>
+            )}
+            {requestedText && (
+              <DetailRow label={t('swapReceivingEstimate')} token={{ faucetId: requestedFaucetId }}>
+                {requestedText}
+              </DetailRow>
+            )}
+            {feeText && (
+              <DetailRow
+                label={t('networkFee')}
+                token={{ faucetId: transaction?.feeFaucetId ?? nativeFaucetId ?? undefined }}
+              >
+                {feeText}
+              </DetailRow>
+            )}
+            {txHash && (
+              <DetailRow
+                label={t('sourceTx', { defaultValue: 'Transaction ID' })}
+                data-testid="swap-success-transaction-id"
+              >
+                {/* Still opens the explorer, without the row's chevron. */}
+                <button
+                  type="button"
+                  onClick={onViewExplorer}
+                  aria-label={t('viewOnMidenscan')}
+                  className="bg-transparent p-0 tabular-nums"
+                >
+                  {truncateHash(txHash, 6, 4)}
+                </button>
+              </DetailRow>
+            )}
+          </DetailSection>
         </div>
 
         {offeredReturnText && (

@@ -136,10 +136,10 @@ describe('ConfirmationScreen', () => {
       expect(screen.getByTestId('onboarding-confirmation')).toBeInTheDocument();
     });
 
-    it('renders the hero illustration, decorative and capped at 280px', () => {
+    it('renders the hero illustration, decorative and capped at 220px', () => {
       const { container } = renderComponent();
       const img = container.querySelector('img');
-      expect(img).toHaveClass('max-w-[280px]');
+      expect(img).toHaveClass('max-w-[220px]');
       expect(img).toHaveAttribute('aria-hidden', 'true');
     });
 

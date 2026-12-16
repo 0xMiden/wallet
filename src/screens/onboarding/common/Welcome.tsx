@@ -3,7 +3,7 @@ import React, { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { useTapUnlock } from 'app/hooks/useTapUnlock';
-import { ReactComponent as BreadLogo } from 'app/icons/brand/new-bread.svg';
+import welcomeCrowd from 'app/icons/onboarding/welcome-crowd.webp';
 import { Button, ButtonVariant } from 'components/Button';
 import { SubPageLayout } from 'components/ui/SubPageLayout';
 import { TextAction } from 'components/ui/TextAction';
@@ -98,22 +98,24 @@ export const WelcomeScreen = ({
 
   return (
     <SubPageLayout data-testid="onboarding-welcome" footerLayout="stack" footer={footer}>
-      <div className="my-auto flex flex-col items-center py-8 text-center">
+      {/* Top-anchored as the design places it: the art from 96px under the status bar, title and text under it. */}
+      <div className="flex flex-col items-center pt-[96px] text-center">
         <div
           data-testid="onboarding-bread-logo"
           data-invite-onboarding={inviteOnly ? 'true' : undefined}
           onClick={handleLogoTap}
           className="cursor-default select-none [-webkit-touch-callout:none]"
         >
-          <BreadLogo className="h-auto w-[140px]" />
+          {/* The illustration keeps the logo's job: seven taps unlock the invite-only Welcome or Developer Settings. */}
+          <img src={welcomeCrowd} alt="" className="pointer-events-none h-auto w-[290px] max-w-full" />
         </div>
-        <h1 className="mt-6 font-heading text-[min(56px,15vw)] leading-[1.07] font-extrabold tracking-[-0.5px] [overflow-wrap:anywhere] text-ink">
+        <h1 className="mt-1 font-heading text-[min(54px,14.5vw)] leading-[1.055] font-extrabold tracking-[-0.5px] [overflow-wrap:anywhere] text-ink">
           <span className="block">{t('welcome')}</span>
           <span className="block">
             {t('toLowercase')} {t('midenWallet')}
           </span>
         </h1>
-        <p className="mt-3 max-w-80 font-heading text-base leading-6 font-semibold text-muted">
+        <p className="mt-3 max-w-[350px] font-heading text-base leading-[23px] font-semibold text-muted">
           {t('breadWalletDescription')}
         </p>
       </div>

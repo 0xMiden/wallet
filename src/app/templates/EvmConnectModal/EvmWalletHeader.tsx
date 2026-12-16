@@ -34,7 +34,7 @@ export const EvmWalletHeader: React.FC<EvmWalletHeaderProps> = ({ address, onSwi
         />
       )}
 
-      <span className="font-heading text-xl font-bold text-gray opacity-50">{`${address.slice(0, 15)}…`}</span>
+      <span className="font-heading text-xl font-bold text-muted opacity-50">{`${address.slice(0, 15)}…`}</span>
 
       <button
         type="button"
@@ -43,7 +43,7 @@ export const EvmWalletHeader: React.FC<EvmWalletHeaderProps> = ({ address, onSwi
           onSwitch();
         }}
         aria-label={t('switchWallet')}
-        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-gray-100 text-text-tertiary-token"
+        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-gray-100 text-muted"
       >
         <Icon name={IconName.Switch} className="h-3.5 w-3.5" fill="currentColor" />
       </button>

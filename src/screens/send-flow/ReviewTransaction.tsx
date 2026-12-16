@@ -149,7 +149,7 @@ import { nearIntentsErrorCode, useNearIntentsSendQuote } from './useNearIntentsS
 const ReviewErrorMessage: React.FC<{ message?: string; errorId?: UserErrorId }> = ({ message, errorId }) => {
   useUserVisibleError(message ? errorId : null, 'review');
   return (
-    <p data-testid="review-error" className="text-center text-sm text-red-500">
+    <p data-testid="review-error" className="text-center text-sm text-negative-ink">
       {message}
     </p>
   );

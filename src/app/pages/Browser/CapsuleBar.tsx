@@ -143,7 +143,7 @@ export const CapsuleBar = forwardRef<HTMLElement, CapsuleBarProps>(function Caps
             stack two identical strings. */}
         <div className="flex min-w-0 flex-1 flex-col">
           <span className="truncate text-base font-semibold text-ink">{displayTitle}</span>
-          {showHostnameRow && <span className="truncate text-xs text-text-muted">{hostname}</span>}
+          {showHostnameRow && <span className="truncate text-xs text-muted">{hostname}</span>}
         </div>
 
         {/* Minimize button: parks the dApp as a bubble. */}

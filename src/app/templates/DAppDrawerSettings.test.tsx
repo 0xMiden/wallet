@@ -25,24 +25,29 @@ jest.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key })
 }));
 
-// `ToggleSwitch` reaches into analytics / haptics / brand colors. Render a plain
-// controlled checkbox exposing checked/onChange/name/testID so every prop and
-// branch of DAppDrawerSettings is assertable.
-jest.mock('app/atoms/ToggleSwitch', () => ({
-  __esModule: true,
-  default: ({
+// The Radix `Toggle` reaches into haptics. Render a plain controlled checkbox
+// exposing checked/onCheckedChange/id/data-testid so every prop and branch of
+// DAppDrawerSettings is assertable.
+jest.mock('components/ui/Toggle', () => ({
+  Toggle: ({
     checked,
-    onChange,
-    name,
+    onCheckedChange,
     id,
-    testID
+    'data-testid': testID
   }: {
     checked: boolean;
-    onChange: (evt: React.ChangeEvent<HTMLInputElement>) => void;
-    name: string;
+    onCheckedChange: (checked: boolean) => void;
     id?: string;
-    testID: string;
-  }) => <input type="checkbox" id={id} data-testid={testID} name={name} checked={checked} onChange={onChange} />
+    'data-testid'?: string;
+  }) => (
+    <input
+      type="checkbox"
+      id={id}
+      data-testid={testID}
+      checked={checked}
+      onChange={evt => onCheckedChange(evt.target.checked)}
+    />
+  )
 }));
 
 jest.mock('app/icons/v2', () => ({
@@ -118,7 +123,7 @@ describe('DAppDrawerSettings', () => {
     const toggle = screen.getByTestId(GeneralSettingsSelectors.DAppToggle) as HTMLInputElement;
     expect(toggle).toBeInTheDocument();
     expect(toggle).toBeChecked();
-    expect(toggle).toHaveAttribute('name', 'dAppEnabled');
+    expect(toggle).toHaveAttribute('id', 'dAppEnabled');
   });
 
   it('renders through SubPageLayout: the switch as a ListRow in a plain group, described above it', () => {

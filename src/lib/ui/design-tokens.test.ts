@@ -566,7 +566,7 @@ const BADGE_FILL_ALIASES = [
   'var(--accent-earn)',
   'var(--tx-faucet)',
   '#ba839f',
-  '#777487',
+  'var(--tx-bridge)',
   'var(--action-perps)',
   'var(--tx-perps)',
   'var(--accent-perps)',
@@ -626,11 +626,17 @@ describe('testnet accent reaches the dApp load retry button', () => {
     expect(retry).not.toMatch(/orange/);
   });
 
-  it('gives the dApp confirmation deny button the primary ramp too', () => {
+  it('gives the dApp confirmation deny button the shared Secondary button, never the fixed orange ramp', () => {
     const modal = fs.readFileSync(path.join(__dirname, '../../app/pages/Browser/DappConfirmationModal.tsx'), 'utf8');
-    const deny = modal.match(/data-testid="dapp-confirmation-deny"[^>]*className="([^"]+)"/s)?.[1];
-    expect(deny).toContain('border-primary-500');
-    expect(deny).not.toMatch(/orange/);
+    // Each deny is a `<Button ... data-testid="dapp-confirmation-deny">`: take the props from the tag's opening.
+    const denies = [...modal.matchAll(/<Button\b((?:(?!<Button\b)[^>])*?)data-testid="dapp-confirmation-deny"/gs)].map(
+      m => m[1]
+    );
+    expect(denies.length).toBeGreaterThan(0);
+    for (const deny of denies) {
+      expect(deny).toContain('variant={ButtonVariant.Secondary}');
+      expect(deny).not.toMatch(/orange/);
+    }
   });
 });
 

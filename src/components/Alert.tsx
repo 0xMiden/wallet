@@ -54,7 +54,7 @@ export const Alert: React.FC<AlertProps> = ({
   const Title = title || 'Alert Title';
 
   return (
-    <div className={classNames(propsPerVariant[variant].backgroundColor, 'rounded-lg relative', className)}>
+    <div className={classNames(propsPerVariant[variant].backgroundColor, 'rounded-2xl relative', className)}>
       <div className="flex flex-row items-center gap-2 p-4">
         {/* style.color drives currentColor-based icons; fill covers icons without path-level fills */}
         <Icon name={iconName} fill={iconColor} style={{ color: iconColor }} size="sm" />

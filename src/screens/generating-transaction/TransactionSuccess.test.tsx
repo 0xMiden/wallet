@@ -55,6 +55,8 @@ let mockNativeAssetId: string | null = null;
 
 jest.mock('lib/miden-chain/native-asset', () => ({
   getNativeAssetIdSync: () => mockNativeAssetId,
+  // The receipts' token logos resolve through the swap registry, which asks for the SDK-synced id too.
+  getSdkSyncedNativeAssetIdSync: () => mockNativeAssetId,
   getNativeAssetMetadataSync: () => (mockNativeAssetId === null ? null : mockMidenMeta)
 }));
 
@@ -330,7 +332,7 @@ describe('TransactionSuccess', () => {
       />
     );
 
-    expect(container.querySelector('rect')?.style.fill).toBe('#777487');
+    expect(container.querySelector('rect')?.style.fill).toBe('var(--tx-bridge)');
 
     act(() => root.unmount());
   });
@@ -512,7 +514,7 @@ describe('TransactionSuccess', () => {
     expect(container.textContent).toContain('Via Epoch');
     // And the arrow is the bridge slate this row's glyph carries in Activity and on its detail
     // page — not the badge's default, which is the plain Send blue.
-    expect(container.querySelector('rect')?.style.fill).toBe('#777487');
+    expect(container.querySelector('rect')?.style.fill).toBe('var(--tx-bridge)');
     act(() => root.unmount());
   });
 
@@ -574,7 +576,7 @@ describe('TransactionSuccess', () => {
         expect(container.textContent).not.toContain('nearIntentsDestinationTransaction');
         expect(container.textContent).not.toContain('Fast');
         expect(ctaTitles(container)).toEqual(['viewInActivities', 'done']);
-        expect(container.querySelector('rect')?.style.fill).toBe('#777487');
+        expect(container.querySelector('rect')?.style.fill).toBe('var(--tx-bridge)');
         act(() => root.unmount());
       }
     );

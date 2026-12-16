@@ -74,7 +74,7 @@ export const ForceUpdateGate: FC<PropsWithChildren> = ({ children }) => {
             requiredVersion: requirement.requiredVersion
           })}
         </p>
-        {isFailure && <p className="text-xs font-medium text-status-negative">{t('updateNotificationActionFailed')}</p>}
+        {isFailure && <p className="text-xs font-medium text-negative-ink">{t('updateNotificationActionFailed')}</p>}
         {resolvedAction && (
           <Button
             variant={ButtonVariant.Primary}

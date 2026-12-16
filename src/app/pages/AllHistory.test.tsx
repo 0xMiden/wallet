@@ -1,6 +1,6 @@
 import React from 'react';
 
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 import { PageActiveContext } from 'app/layouts/page-active';
 import { FlowPresentationProvider } from 'components/flow/FlowPresentation';
@@ -1074,69 +1074,46 @@ describe('AllHistory — opened at a filter', () => {
     expect(screen.getByRole('radio', { name: 'pending' })).toBeChecked();
   });
 
-  it('wires header Back navigation, focuses title on mount, and keeps ViewMenu mounted while searching', () => {
+  it('is a tab root: focuses title on mount, has no Back button, and keeps ViewMenu mounted while searching', () => {
+    mockBackHandler.fn = undefined;
     render(<AllHistory />);
     expect(screen.getByRole('heading', { name: 'activity' })).toHaveAttribute('tabindex', '-1');
-    expect(mockEdgeSwipePageBack).toHaveBeenLastCalledWith(
-      expect.any(Function),
-      expect.objectContaining({ enabled: true })
-    );
-    fireEvent.click(screen.getByTestId('page-back'));
-    expect(navigate).toHaveBeenCalledWith('/', 'replacestate');
+    // Activity is reached as a bottom tab, so it draws no Back and owns no page-back gesture.
+    expect(screen.queryByTestId('page-back')).not.toBeInTheDocument();
+    expect(mockEdgeSwipePageBack).not.toHaveBeenCalled();
+    expect(mockBackHandler.fn).toBeUndefined();
 
     expect(screen.getByTestId('activity-view-button')).toBeInTheDocument();
-    expect(mockBackHandler.fn?.()).toBe(false);
 
     fireEvent.click(screen.getByRole('button', { name: 'activitySearch' }));
-    expect(mockEdgeSwipePageBack).toHaveBeenLastCalledWith(
-      expect.any(Function),
-      expect.objectContaining({ enabled: false })
-    );
     expect(screen.getByTestId('activity-view-button')).toBeInTheDocument();
     const input = screen.getByPlaceholderText('searchByNameOrSymbol');
     fireEvent.change(input, { target: { value: 'USDC' } });
     expect(getHistory()).toHaveAttribute('data-search-query', 'USDC');
 
-    let handled: boolean | void = undefined;
-    act(() => {
-      handled = mockBackHandler.fn?.();
-    });
-    expect(handled).toBe(true);
-    expect(mockEdgeSwipePageBack).toHaveBeenLastCalledWith(
-      expect.any(Function),
-      expect.objectContaining({ enabled: true })
-    );
+    // The search toggle closes the field and clears the query.
+    fireEvent.click(screen.getByRole('button', { name: 'activitySearch' }));
     expect(screen.queryByPlaceholderText('searchByNameOrSymbol')).not.toBeInTheDocument();
     expect(getHistory()).toHaveAttribute('data-search-query', '');
 
     fireEvent.click(screen.getByRole('button', { name: 'activitySearch' }));
-    expect(mockEdgeSwipePageBack).toHaveBeenLastCalledWith(
-      expect.any(Function),
-      expect.objectContaining({ enabled: false })
-    );
     const reopened = screen.getByPlaceholderText('searchByNameOrSymbol');
     fireEvent.change(reopened, { target: { value: 'MIDEN' } });
     fireEvent.keyDown(reopened, { key: 'Escape' });
-    expect(mockEdgeSwipePageBack).toHaveBeenLastCalledWith(
-      expect.any(Function),
-      expect.objectContaining({ enabled: true })
-    );
     expect(screen.queryByPlaceholderText('searchByNameOrSymbol')).not.toBeInTheDocument();
     expect(getHistory()).toHaveAttribute('data-search-query', '');
     expect(screen.getByTestId('activity-view-button')).toBeInTheDocument();
+    expect(navigate).not.toHaveBeenCalledWith('/', 'replacestate');
   });
 
-  it('omits duplicate TabRootHeader and disables edge swipe inside Command presentation', () => {
+  it('omits duplicate TabRootHeader and registers no edge swipe inside Command presentation', () => {
     render(
       <FlowPresentationProvider value="command">
         <AllHistory />
       </FlowPresentationProvider>
     );
     expect(screen.queryByRole('heading', { name: 'activity' })).not.toBeInTheDocument();
-    expect(mockEdgeSwipePageBack).toHaveBeenLastCalledWith(
-      expect.any(Function),
-      expect.objectContaining({ enabled: false })
-    );
+    expect(mockEdgeSwipePageBack).not.toHaveBeenCalled();
     expect(screen.getByRole('radio', { name: 'all' })).toBeChecked();
     expect(screen.getByTestId('activity-view-button')).toBeInTheDocument();
 
@@ -1148,116 +1125,31 @@ describe('AllHistory — opened at a filter', () => {
     expect(screen.queryByPlaceholderText('searchByNameOrSymbol')).not.toBeInTheDocument();
   });
 
-  it('attributes JS and native edge-swipe back with edge_swipe while preserving search, lock, and Command guards', () => {
+  it('does not navigate back on an edge swipe, cold or pushed, since Activity is a tab root', () => {
     const swipePage = (target: HTMLElement) => {
       fireEvent.touchStart(target, { touches: [{ identifier: 1, clientX: 5, clientY: 100 }] });
       fireEvent.touchMove(target, { touches: [{ identifier: 1, clientX: 100, clientY: 100 }] });
       fireEvent.touchEnd(target, { changedTouches: [{ identifier: 1, clientX: 100, clientY: 100 }] });
     };
 
-    const { unmount: unmountCold } = render(
-      <div data-page-layer>
-        <AllHistory />
-      </div>
-    );
-    swipePage(screen.getByTestId('activity-page'));
-    expect(navigate).toHaveBeenCalledWith('/', 'replacestate', 'edge_swipe');
-    expect(goBack).not.toHaveBeenCalled();
-    unmountCold();
-
-    jest.clearAllMocks();
-    _resetEdgeSwipeOwnershipForTest();
-    mockHistoryPosition.value = 2;
-    const { unmount: unmountPushedSwipe } = render(
-      <div data-page-layer>
-        <AllHistory />
-      </div>
-    );
-    swipePage(screen.getByTestId('activity-page'));
-    expect(goBack).toHaveBeenCalledWith('edge_swipe');
-    expect(navigate).not.toHaveBeenCalled();
-    unmountPushedSwipe();
-
-    jest.clearAllMocks();
-    _resetEdgeSwipeOwnershipForTest();
+    for (const position of [0, 2]) {
+      jest.clearAllMocks();
+      _resetEdgeSwipeOwnershipForTest();
+      mockBackHandler.fn = undefined;
+      mockHistoryPosition.value = position;
+      const { unmount } = render(
+        <div data-page-layer>
+          <AllHistory />
+        </div>
+      );
+      swipePage(screen.getByTestId('activity-page'));
+      expect(navigate).not.toHaveBeenCalled();
+      expect(goBack).not.toHaveBeenCalled();
+      expect(mockEdgeSwipePageBack).not.toHaveBeenCalled();
+      expect(mockBackHandler.fn).toBeUndefined();
+      unmount();
+    }
     mockHistoryPosition.value = 0;
-    const { unmount: unmountNativeCold } = render(<AllHistory />);
-    expect(mockBackHandler.fn?.()).toBe(false);
-    expect(mockBackHandler.fn?.('edge_swipe')).toBe(true);
-    expect(navigate).toHaveBeenCalledWith('/', 'replacestate', 'edge_swipe');
-    unmountNativeCold();
-
-    jest.clearAllMocks();
-    _resetEdgeSwipeOwnershipForTest();
-    mockHistoryPosition.value = 1;
-    const { unmount: unmountNativePushed } = render(
-      <div data-page-layer>
-        <AllHistory />
-      </div>
-    );
-    const page = screen.getByTestId('activity-page');
-    fireEvent.touchStart(page, { touches: [{ identifier: 1, clientX: 5, clientY: 100 }] });
-    fireEvent.touchMove(page, { touches: [{ identifier: 1, clientX: 30, clientY: 100 }] });
-    expect(mockBackHandler.fn?.('edge_swipe')).toBe(true);
-    expect(goBack).not.toHaveBeenCalled();
-    expect(navigate).not.toHaveBeenCalled();
-    fireEvent.touchCancel(page, { changedTouches: [{ identifier: 1, clientX: 30, clientY: 100 }] });
-    _resetEdgeSwipeOwnershipForTest();
-    expect(mockBackHandler.fn?.('edge_swipe')).toBe(true);
-    expect(goBack).toHaveBeenCalledWith('edge_swipe');
-
-    jest.clearAllMocks();
-    mockWalletLocked.value = true;
-    expect(mockBackHandler.fn?.('edge_swipe')).toBe(false);
-    expect(goBack).not.toHaveBeenCalled();
-    expect(navigate).not.toHaveBeenCalled();
-
-    mockWalletLocked.value = false;
-    fireEvent.click(screen.getByRole('button', { name: 'activitySearch' }));
-    let handled: boolean | void = undefined;
-    act(() => {
-      handled = mockBackHandler.fn?.('edge_swipe');
-    });
-    expect(handled).toBe(true);
-    expect(goBack).not.toHaveBeenCalled();
-    expect(navigate).not.toHaveBeenCalled();
-    expect(screen.queryByPlaceholderText('searchByNameOrSymbol')).not.toBeInTheDocument();
-    unmountNativePushed();
-
-    jest.clearAllMocks();
-    const { unmount: unmountCommand } = render(
-      <FlowPresentationProvider value="command">
-        <AllHistory />
-      </FlowPresentationProvider>
-    );
-    expect(mockBackHandler.fn?.('edge_swipe')).toBe(false);
-    fireEvent.click(screen.getByRole('button', { name: 'activitySearch' }));
-    expect(mockBackHandler.fn?.('edge_swipe')).toBe(false);
-    expect(mockBackHandler.fn?.()).toBe(false);
-    expect(screen.getByPlaceholderText('searchByNameOrSymbol')).toBeInTheDocument();
-    expect(goBack).not.toHaveBeenCalled();
-    expect(navigate).not.toHaveBeenCalled();
-    unmountCommand();
-
-    // Covered page (PageActiveContext false) and locked wallet must not clear open search.
-    const { unmount: unmountCovered } = render(
-      <PageActiveContext.Provider value={false}>
-        <AllHistory />
-      </PageActiveContext.Provider>
-    );
-    fireEvent.click(screen.getByRole('button', { name: 'activitySearch' }));
-    expect(mockBackHandler.fn?.('edge_swipe')).toBe(false);
-    expect(mockBackHandler.fn?.()).toBe(false);
-    expect(screen.getByPlaceholderText('searchByNameOrSymbol')).toBeInTheDocument();
-    unmountCovered();
-
-    const { unmount: unmountLockedSearch } = render(<AllHistory />);
-    fireEvent.click(screen.getByRole('button', { name: 'activitySearch' }));
-    mockWalletLocked.value = true;
-    expect(mockBackHandler.fn?.('edge_swipe')).toBe(false);
-    expect(mockBackHandler.fn?.()).toBe(false);
-    expect(screen.getByPlaceholderText('searchByNameOrSymbol')).toBeInTheDocument();
-    unmountLockedSearch();
   });
 });
 

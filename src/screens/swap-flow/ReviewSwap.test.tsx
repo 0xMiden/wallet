@@ -177,12 +177,12 @@ const quoteAtRate = (fillPrice: string, eta: Partial<SwapEta> = {}): SwapQuote =
   fetchedAt: 0
 });
 
-jest.mock('components/Toggle', () => ({
-  Toggle: ({ value, onChangeValue, ...props }: any) =>
+jest.mock('components/ui/Toggle', () => ({
+  Toggle: ({ checked, onCheckedChange, ...props }: any) =>
     React.createElement('button', {
       ...props,
-      'data-value': String(value),
-      onClick: () => onChangeValue?.(!value)
+      'data-value': String(checked),
+      onClick: () => onCheckedChange?.(!checked)
     })
 }));
 
@@ -590,7 +590,6 @@ describe('ReviewSwap', () => {
       const toggle = screen.getByTestId('swap-auto-consume');
 
       expect(toggle).toHaveAttribute('data-value', 'true');
-      expect(toggle).toHaveClass('!h-8', '!w-16');
       expect(screen.getByText('swapAutoConsume')).toBeInTheDocument();
     });
 
@@ -654,14 +653,14 @@ describe('ReviewSwap', () => {
 
     it('does not render an error paragraph when submitError is an empty string (falsy)', () => {
       const { container } = renderComponent({ submitError: '' });
-      expect(container.querySelector('.text-status-negative')).toBeNull();
+      expect(container.querySelector('.text-negative-ink')).toBeNull();
     });
 
     it('renders the error paragraph when submitError is set', () => {
       renderComponent({ submitError: 'boom' });
       const err = screen.getByText('boom');
       expect(err).toBeInTheDocument();
-      expect(err).toHaveClass('text-status-negative');
+      expect(err).toHaveClass('text-negative-ink');
     });
   });
 

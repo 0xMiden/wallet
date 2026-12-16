@@ -522,8 +522,8 @@ describe('ActivityGroupList', () => {
     };
     expect(colorOf('swap')).toContain('var(--tx-swap)');
     expect(colorOf('faucet')).toContain('var(--tx-faucet)');
-    // The slate `HistoryView` already paints a guardian row with (jsdom prints it as rgb).
-    expect(colorOf('guardian')).toContain('rgb(119, 116, 135)');
+    // The slate `HistoryView` already paints a guardian row with (the --tx-bridge token).
+    expect(colorOf('guardian')).toContain('var(--tx-bridge)');
     expect(colorOf('other')).toContain('var(--tx-other)');
   });
 

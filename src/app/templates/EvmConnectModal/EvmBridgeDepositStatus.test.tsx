@@ -252,7 +252,7 @@ describe('EvmBridgeDepositStatus', () => {
     expect(screen.getByTestId('summary-badge').textContent).toBe('12.5 USDC → Miden');
     // A bridge row is the slate wherever it is drawn, so its arrow is too - not the badge's
     // default, which is the Send flow's blue.
-    expect(screen.getByTestId('summary-badge')).toHaveAttribute('data-arrow-fill', '#777487');
+    expect(screen.getByTestId('summary-badge')).toHaveAttribute('data-arrow-fill', 'var(--tx-bridge)');
 
     fireEvent.click(screen.getByRole('button', { name: 'hide' }));
     expect(onDone).toHaveBeenCalledTimes(1);
@@ -403,7 +403,7 @@ describe('EvmBridgeDepositStatus', () => {
 
     expect(screen.getByTestId('success-layout')).toHaveTextContent('bridgeDepositSubmitted');
     // The same slate as the processing body: one bridge, one colour, either side of submission.
-    expect(screen.getByTestId('summary-badge')).toHaveAttribute('data-arrow-fill', '#777487');
+    expect(screen.getByTestId('summary-badge')).toHaveAttribute('data-arrow-fill', 'var(--tx-bridge)');
     expect(screen.getByTestId('success-footer')).toHaveTextContent('bridgeDepositDeliveryDescription');
   });
 
