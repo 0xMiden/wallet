@@ -5,7 +5,12 @@ import { WalletMessageType, WalletStatus } from 'lib/shared/types';
 import type { ShieldTabStateSnapshot } from 'lib/shield/bridge-types';
 import { getIntercom, useWalletStore } from 'lib/store';
 
-import { formatShieldNativeBalance, formatShieldUsdcBalance, useShieldTabState } from './use-shield';
+import {
+  formatShieldNativeBalance,
+  formatShieldUsdcBalance,
+  useShieldBurnerBalances,
+  useShieldTabState
+} from './use-shield';
 
 const mockScanInventory = jest.fn();
 jest.mock('lib/shield/sweep', () => ({
@@ -175,5 +180,226 @@ describe('useShieldTabState', () => {
     expect(formatShieldNativeBalance(0n)).toBe('0');
     expect(formatShieldNativeBalance(10_000n)).toBe('<0.0001');
     expect(formatShieldNativeBalance(150_000_000_000_000_000n)).toBe('0.15');
+    expect(formatShieldUsdcBalance(999_000n)).toBe('0.99');
+    expect(formatShieldUsdcBalance(1_000n)).toBe('<0.01');
+    expect(formatShieldNativeBalance(1_999_990_000_000_000_000n)).toBe('1.9999');
+  });
+
+  it('guards useShieldTabState async resolutions against newer push updates, lock, account switch, and unmount', async () => {
+    const pushedPublicSnap: ShieldTabStateSnapshot = {
+      tabId: 10,
+      origin: 'https://app.uniswap.org',
+      zone: 'public',
+      chainId: 42161,
+      burner: {
+        origin: 'https://app.uniswap.org',
+        accountPublicKey: 'pk-1',
+        siteIndex: 0,
+        epoch: 0,
+        retry: 0,
+        address: BURNER_ADDR,
+        mode: 'sticky',
+        chainId: 42161,
+        dirtyApprovals: false,
+        activeApprovals: [],
+        createdAt: 1,
+        lastActiveAt: 1
+      },
+      pendingConfirm: null
+    };
+    const stalePrivateSnap: ShieldTabStateSnapshot = {
+      tabId: 10,
+      origin: 'https://stale.example',
+      zone: 'private',
+      chainId: 10,
+      burner: null,
+      pendingConfirm: null
+    };
+
+    const { result, rerender, unmount } = renderHook(() => useShieldTabState());
+    await waitFor(() => expect(result.current.state.origin).toBe('https://app.uniswap.org'));
+
+    const freshRefreshSnap: ShieldTabStateSnapshot = {
+      ...pushedPublicSnap,
+      origin: 'https://refreshed.example'
+    };
+    storeActions.shieldGetActiveTabState.mockResolvedValueOnce(freshRefreshSnap);
+    await act(async () => {
+      await result.current.actions.refreshState();
+    });
+    expect(result.current.state.origin).toBe('https://refreshed.example');
+
+    let resolveRefresh!: (snap: ShieldTabStateSnapshot) => void;
+    storeActions.shieldGetActiveTabState.mockImplementationOnce(
+      () =>
+        new Promise<ShieldTabStateSnapshot>(r => {
+          resolveRefresh = r;
+        })
+    );
+    let pendingRefresh!: Promise<void>;
+    act(() => {
+      pendingRefresh = result.current.actions.refreshState();
+    });
+    act(() => {
+      for (const h of subscribeHandlers) {
+        h({ type: WalletMessageType.ShieldTabStateUpdated, state: pushedPublicSnap });
+      }
+    });
+    expect(result.current.state.origin).toBe('https://app.uniswap.org');
+    expect(result.current.state.chainId).toBe(42161);
+
+    resolveRefresh(stalePrivateSnap);
+    await act(async () => {
+      await pendingRefresh;
+    });
+    expect(result.current.state.origin).toBe('https://app.uniswap.org');
+    expect(result.current.state.chainId).toBe(42161);
+
+    // Late resolution across lock must not restore stale unlocked snapshot.
+    let resolveConnect!: (snap: ShieldTabStateSnapshot) => void;
+    storeActions.shieldConnectTab.mockImplementationOnce(
+      () =>
+        new Promise<ShieldTabStateSnapshot>(r => {
+          resolveConnect = r;
+        })
+    );
+    let pendingConnect!: Promise<ShieldTabStateSnapshot>;
+    act(() => {
+      pendingConnect = result.current.actions.connectTab('https://app.uniswap.org', 8453, 'sticky');
+    });
+    storeActions.status = WalletStatus.Locked;
+    rerender();
+    expect(result.current.state.origin).toBeNull();
+
+    resolveConnect(pushedPublicSnap);
+    await act(async () => {
+      await pendingConnect;
+    });
+    expect(result.current.state.origin).toBeNull();
+
+    // Late resolution across account switch and disconnect/switchChain/setMode guards.
+    storeActions.status = WalletStatus.Ready;
+    storeActions.currentAccount = { publicKey: 'pk-1' };
+    storeActions.shieldGetActiveTabState.mockResolvedValueOnce(pushedPublicSnap);
+    rerender();
+    await waitFor(() => expect(result.current.state.origin).toBe('https://app.uniswap.org'));
+
+    let resolveDisconnect!: (snap: ShieldTabStateSnapshot) => void;
+    storeActions.shieldDisconnectTab.mockImplementationOnce(
+      () =>
+        new Promise<ShieldTabStateSnapshot>(r => {
+          resolveDisconnect = r;
+        })
+    );
+    let pendingDisconnect!: Promise<ShieldTabStateSnapshot>;
+    act(() => {
+      pendingDisconnect = result.current.actions.disconnectTab('https://app.uniswap.org');
+    });
+    storeActions.currentAccount = { publicKey: 'pk-2' };
+    storeActions.shieldGetActiveTabState.mockImplementationOnce(() => new Promise(() => undefined));
+    rerender();
+    expect(result.current.state.origin).toBeNull();
+
+    resolveDisconnect(pushedPublicSnap);
+    await act(async () => {
+      await pendingDisconnect;
+    });
+    expect(result.current.state.origin).toBeNull();
+
+    let resolveSwitch!: (snap: ShieldTabStateSnapshot) => void;
+    let resolveMode!: (snap: ShieldTabStateSnapshot) => void;
+    storeActions.shieldSwitchChain.mockImplementationOnce(
+      () =>
+        new Promise<ShieldTabStateSnapshot>(r => {
+          resolveSwitch = r;
+        })
+    );
+    storeActions.shieldSetMode.mockImplementationOnce(
+      () =>
+        new Promise<ShieldTabStateSnapshot>(r => {
+          resolveMode = r;
+        })
+    );
+    let pSwitch!: Promise<ShieldTabStateSnapshot>;
+    let pMode!: Promise<ShieldTabStateSnapshot>;
+    act(() => {
+      pSwitch = result.current.actions.switchChain('https://app.uniswap.org', 42161);
+      pMode = result.current.actions.setMode('https://app.uniswap.org', 'oneshot');
+    });
+    act(() => {
+      for (const h of subscribeHandlers) {
+        h({ type: WalletMessageType.ShieldTabStateUpdated, state: stalePrivateSnap });
+      }
+    });
+    resolveSwitch(pushedPublicSnap);
+    resolveMode(pushedPublicSnap);
+    await act(async () => {
+      await Promise.all([pSwitch, pMode]);
+    });
+    expect(result.current.state.origin).toBe('https://stale.example');
+
+    let resolveInitialFetch!: (snap: ShieldTabStateSnapshot) => void;
+    storeActions.shieldGetActiveTabState.mockImplementationOnce(
+      () =>
+        new Promise<ShieldTabStateSnapshot>(r => {
+          resolveInitialFetch = r;
+        })
+    );
+    const { result: unmountResult, unmount: unmountSecond } = renderHook(() => useShieldTabState());
+    unmountSecond();
+    resolveInitialFetch(pushedPublicSnap);
+    await Promise.resolve();
+    expect(unmountResult.current.state.origin).toBeNull();
+
+    storeActions.currentAccount = { publicKey: 'pk-1' };
+    unmount();
+  });
+
+  it('clears stale useShieldBurnerBalances immediately when address or chainId changes', async () => {
+    const BURNER_B: Address = '0x2222222222222222222222222222222222222222';
+    mockScanInventory.mockResolvedValueOnce({
+      usdcBalance: 25_000_000n,
+      nativeWei: 1_000_000_000_000_000_000n
+    });
+
+    const { result, rerender } = renderHook(
+      ({ address, chainId }: { address?: Address; chainId?: number }) => useShieldBurnerBalances(address, chainId),
+      { initialProps: { address: BURNER_ADDR, chainId: 8453 } }
+    );
+    await waitFor(() => expect(result.current.usdcBaseUnits).toBe(25_000_000n));
+    expect(result.current.usdcFormatted).toBe('25.00');
+
+    mockScanInventory.mockImplementationOnce(() => new Promise(() => undefined));
+    rerender({ address: BURNER_B, chainId: 8453 });
+    expect(result.current.loading).toBe(true);
+    expect(result.current.usdcBaseUnits).toBe(0n);
+    expect(result.current.usdcFormatted).toBe('0.00');
+    expect(result.current.nativeWei).toBe(0n);
+
+    mockScanInventory.mockResolvedValueOnce({
+      usdcBalance: 12_000_000n,
+      nativeWei: 500_000_000_000_000_000n
+    });
+    rerender({ address: BURNER_B, chainId: 42161 });
+    await waitFor(() => expect(result.current.usdcBaseUnits).toBe(12_000_000n));
+
+    mockScanInventory.mockImplementationOnce(() => new Promise(() => undefined));
+    rerender({ address: BURNER_B, chainId: 10 });
+    expect(result.current.loading).toBe(true);
+    expect(result.current.usdcBaseUnits).toBe(0n);
+
+    // Passing undefined clears target key so re-selecting a burner starts cleanly from zero.
+    mockScanInventory.mockResolvedValueOnce({
+      usdcBalance: 9_000_000n,
+      nativeWei: 250_000_000_000_000_000n
+    });
+    rerender({ address: BURNER_B, chainId: 1 });
+    await waitFor(() => expect(result.current.usdcBaseUnits).toBe(9_000_000n));
+    rerender({ address: undefined, chainId: 1 });
+    expect(result.current.usdcBaseUnits).toBe(0n);
+    mockScanInventory.mockImplementationOnce(() => new Promise(() => undefined));
+    rerender({ address: BURNER_B, chainId: 1 });
+    expect(result.current.loading).toBe(true);
+    expect(result.current.usdcBaseUnits).toBe(0n);
   });
 });

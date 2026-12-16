@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { formatUnits, type Address, type Hex } from 'viem';
 
 import { evmRpcChain } from 'lib/evm/rpc-chain';
+import { formatAmountDisplay } from 'lib/i18n/amount-display';
 import type { IShieldBurner, ShieldBurnerMode } from 'lib/miden/db/types';
 import type { ShieldBurnerPatch, ShieldTransitRingStatus } from 'lib/shared/types';
 import { WalletMessageType, WalletStatus } from 'lib/shared/types';
@@ -46,18 +47,27 @@ export function createShieldEthCall(chainId: number): (to: Address, data: Hex) =
 }
 
 export function formatShieldUsdcBalance(baseUnits: bigint): string {
-  const num = Number(formatUnits(baseUnits, 6));
-  if (!Number.isFinite(num) || num <= 0) return '0.00';
-  return num.toFixed(2);
+  if (baseUnits <= 0n) return '0.00';
+  return formatAmountDisplay(baseUnits, {
+    decimals: 6,
+    formatting: 'fixed',
+    rounding: 'down',
+    minimumFractionDigits: 2,
+    trimTrailingZeros: false,
+    grouping: false
+  });
 }
 
 export function formatShieldNativeBalance(wei: bigint): string {
   if (wei <= 0n) return '0';
-  const raw = formatUnits(wei, 18);
-  const num = Number(raw);
-  if (!Number.isFinite(num) || num <= 0) return '0';
-  if (num < 0.0001) return '<0.0001';
-  return num.toFixed(4).replace(/\.?0+$/, '');
+  return formatAmountDisplay(wei, {
+    decimals: 18,
+    formatting: 'fixed',
+    rounding: 'down',
+    minimumFractionDigits: 4,
+    trimTrailingZeros: true,
+    grouping: false
+  });
 }
 
 const DEFAULT_SNAPSHOT: ShieldTabStateSnapshot = {
@@ -108,32 +118,65 @@ export function useShieldTabState(options?: { isSidePanel?: boolean }) {
   const isReady = status === WalletStatus.Ready && Boolean(currentAccountPublicKey);
 
   const [state, setState] = useState<ShieldTabStateSnapshot>(DEFAULT_SNAPSHOT);
+  const mountedRef = useRef(true);
+  const contextEpochRef = useRef(0);
+  const requestSeqRef = useRef(0);
+  const appliedSeqRef = useRef(0);
+  const activeContextKey = isReady ? currentAccountPublicKey : null;
+  const contextKeyRef = useRef<string | null>(activeContextKey);
+
+  if (contextKeyRef.current !== activeContextKey) {
+    contextKeyRef.current = activeContextKey;
+    contextEpochRef.current += 1;
+    requestSeqRef.current += 1;
+    appliedSeqRef.current = requestSeqRef.current;
+  }
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const applySnapshotIfCurrent = useCallback((snap: ShieldTabStateSnapshot, ctxEpoch: number, reqSeq: number) => {
+    if (mountedRef.current && contextEpochRef.current === ctxEpoch && reqSeq > appliedSeqRef.current) {
+      appliedSeqRef.current = reqSeq;
+      setState(snap);
+    }
+  }, []);
 
   const refreshState = useCallback(async () => {
     if (!isReady) return;
+    const ctxEpoch = contextEpochRef.current;
+    const reqSeq = ++requestSeqRef.current;
     try {
       const fn = useWalletStore.getState()?.shieldGetActiveTabState;
       if (typeof fn !== 'function') return;
       const snap = await fn();
-      setState(snap);
+      applySnapshotIfCurrent(snap, ctxEpoch, reqSeq);
     } catch {
       // Non-fatal in popup/offline contexts
     }
-  }, [isReady]);
+  }, [isReady, applySnapshotIfCurrent]);
 
   useEffect(() => {
     if (!isReady) {
+      contextEpochRef.current += 1;
+      appliedSeqRef.current = ++requestSeqRef.current;
       setState(DEFAULT_SNAPSHOT);
       return;
     }
 
-    let cancelled = false;
+    const ctxEpoch = ++contextEpochRef.current;
+    const initReqSeq = ++requestSeqRef.current;
+    appliedSeqRef.current = initReqSeq - 1;
     setState(DEFAULT_SNAPSHOT);
     const getActive = useWalletStore.getState()?.shieldGetActiveTabState;
     if (typeof getActive === 'function') {
       void getActive()
         .then(snap => {
-          if (!cancelled) setState(snap);
+          applySnapshotIfCurrent(snap, ctxEpoch, initReqSeq);
         })
         .catch(() => undefined);
     }
@@ -142,7 +185,13 @@ export function useShieldTabState(options?: { isSidePanel?: boolean }) {
     const unsub =
       typeof intercom?.subscribe === 'function'
         ? intercom.subscribe((msg: { type?: WalletMessageType; state?: ShieldTabStateSnapshot }) => {
-            if (msg.type === WalletMessageType.ShieldTabStateUpdated && msg.state && !cancelled) {
+            if (
+              msg.type === WalletMessageType.ShieldTabStateUpdated &&
+              msg.state &&
+              mountedRef.current &&
+              contextEpochRef.current === ctxEpoch
+            ) {
+              appliedSeqRef.current = ++requestSeqRef.current;
               setState(msg.state);
             }
           })
@@ -164,7 +213,7 @@ export function useShieldTabState(options?: { isSidePanel?: boolean }) {
     }
 
     return () => {
-      cancelled = true;
+      contextEpochRef.current += 1;
       unsub();
       if (isSidePanel) {
         if (typeof window !== 'undefined') window.removeEventListener('pagehide', onPageHide);
@@ -174,7 +223,7 @@ export function useShieldTabState(options?: { isSidePanel?: boolean }) {
         }
       }
     };
-  }, [isReady, currentAccountPublicKey, isSidePanel]);
+  }, [isReady, currentAccountPublicKey, isSidePanel, applySnapshotIfCurrent]);
 
   const requireAccount = useCallback(() => {
     if (!currentAccountPublicKey) {
@@ -185,35 +234,46 @@ export function useShieldTabState(options?: { isSidePanel?: boolean }) {
 
   const connectTab = useCallback(
     async (origin: string, chainId?: number, mode?: ShieldBurnerMode) => {
+      const ctxEpoch = contextEpochRef.current;
+      const reqSeq = ++requestSeqRef.current;
       const snap = await useWalletStore.getState().shieldConnectTab(requireAccount(), origin, chainId, mode);
-      setState(snap);
+      applySnapshotIfCurrent(snap, ctxEpoch, reqSeq);
       return snap;
     },
-    [requireAccount]
+    [requireAccount, applySnapshotIfCurrent]
   );
 
-  const disconnectTab = useCallback(async (origin: string) => {
-    const snap = await useWalletStore.getState().shieldDisconnectTab(origin);
-    setState(snap);
-    return snap;
-  }, []);
+  const disconnectTab = useCallback(
+    async (origin: string) => {
+      const ctxEpoch = contextEpochRef.current;
+      const reqSeq = ++requestSeqRef.current;
+      const snap = await useWalletStore.getState().shieldDisconnectTab(origin);
+      applySnapshotIfCurrent(snap, ctxEpoch, reqSeq);
+      return snap;
+    },
+    [applySnapshotIfCurrent]
+  );
 
   const switchChain = useCallback(
     async (origin: string, chainId: number) => {
+      const ctxEpoch = contextEpochRef.current;
+      const reqSeq = ++requestSeqRef.current;
       const snap = await useWalletStore.getState().shieldSwitchChain(requireAccount(), origin, chainId);
-      setState(snap);
+      applySnapshotIfCurrent(snap, ctxEpoch, reqSeq);
       return snap;
     },
-    [requireAccount]
+    [requireAccount, applySnapshotIfCurrent]
   );
 
   const setMode = useCallback(
     async (origin: string, mode: ShieldBurnerMode) => {
+      const ctxEpoch = contextEpochRef.current;
+      const reqSeq = ++requestSeqRef.current;
       const snap = await useWalletStore.getState().shieldSetMode(requireAccount(), origin, mode);
-      setState(snap);
+      applySnapshotIfCurrent(snap, ctxEpoch, reqSeq);
       return snap;
     },
-    [requireAccount]
+    [requireAccount, applySnapshotIfCurrent]
   );
 
   const rotateBurner = useCallback(
@@ -337,6 +397,7 @@ export function useShieldTabState(options?: { isSidePanel?: boolean }) {
 export function useShieldBurnerBalances(address?: Address | null, chainId?: number) {
   const [balance, setBalance] = useState<ShieldBurnerBalanceSnapshot>(EMPTY_BALANCE);
   const [tick, setTick] = useState(0);
+  const prevTargetKeyRef = useRef<string | null>(null);
 
   const refresh = useCallback(() => {
     setTick(t => t + 1);
@@ -344,12 +405,19 @@ export function useShieldBurnerBalances(address?: Address | null, chainId?: numb
 
   useEffect(() => {
     if (!address || !chainId) {
+      prevTargetKeyRef.current = null;
       setBalance(EMPTY_BALANCE);
       return;
     }
 
+    const targetKey = `${address.toLowerCase()}:${chainId}`;
+    const targetChanged = prevTargetKeyRef.current !== targetKey;
+    prevTargetKeyRef.current = targetKey;
+
     let cancelled = false;
-    setBalance(prev => ({ ...prev, loading: true, error: false }));
+    setBalance(prev =>
+      targetChanged ? { ...EMPTY_BALANCE, loading: true } : { ...prev, loading: true, error: false }
+    );
 
     void scanBurnerInventory({
       chainId,
