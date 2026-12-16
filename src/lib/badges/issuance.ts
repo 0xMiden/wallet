@@ -28,7 +28,7 @@ export interface BadgeIssuanceSource {
     awards: readonly BadgeId[],
     isCurrent: () => boolean,
     witnesses?: Partial<Record<BadgeId, BadgeWitness>>
-  ): Promise<void>;
+  ): Promise<boolean | void>;
   reportError(error: unknown): void;
 }
 

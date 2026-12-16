@@ -1,6 +1,6 @@
 import { createIntercomClient } from 'lib/intercom/client';
 import { type BridgeConfigSnapshot, getBridgeConfigSnapshot } from 'lib/remote-config/runtime';
-import { WalletMessageType } from 'lib/shared/types';
+import { type BackupRefreshOutcome, WalletMessageType } from 'lib/shared/types';
 
 import {
   installBackupSignalHandler,
@@ -138,5 +138,35 @@ describe('backup signals', () => {
       reason: 'badges-changed',
       badgeWitnesses: witness
     });
+  });
+
+  it('resolves signalBadgesChanged with the handler or intercom outcome and returns null on failure', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const witness = { 'first-send': { transactionIds: ['a'.repeat(64)], verifiedAt: 100 } };
+      jest.mocked(isWalletApiEnabled).mockReturnValueOnce(false);
+      await expect(signalBadgesChanged()).resolves.toBeNull();
+
+      installBackupSignalHandler(() => undefined);
+      await expect(signalBadgesChanged(witness)).resolves.toBeNull();
+
+      installBackupSignalHandler(async (): Promise<BackupRefreshOutcome> => 'failed');
+      await expect(signalBadgesChanged(witness)).resolves.toBe('failed');
+
+      installBackupSignalHandler(() => Promise.reject(new Error('async handler fail')));
+      await expect(signalBadgesChanged(witness)).resolves.toBeNull();
+
+      installBackupSignalHandler(null);
+      mockRequest.mockResolvedValueOnce({ type: WalletMessageType.BackupRefreshResponse, outcome: 'locked' });
+      await expect(signalBadgesChanged(witness)).resolves.toBe('locked');
+
+      mockRequest.mockResolvedValueOnce({ type: 'UNEXPECTED_RESPONSE' });
+      await expect(signalBadgesChanged(witness)).resolves.toBeNull();
+
+      mockRequest.mockRejectedValueOnce(new Error('port closed'));
+      await expect(signalBadgesChanged(witness)).resolves.toBeNull();
+    } finally {
+      warn.mockRestore();
+    }
   });
 });

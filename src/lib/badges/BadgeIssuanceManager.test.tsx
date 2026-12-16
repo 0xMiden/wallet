@@ -3,6 +3,7 @@ import React from 'react';
 import { act, render, screen, waitFor } from '@testing-library/react';
 
 import MyBadges from 'app/pages/MyBadges';
+import { signalBadgesChanged } from 'lib/backup/adopt-signal';
 import { midenClientProxy } from 'lib/miden/back/miden-client-proxy';
 import { tagBalanceSnapshot } from 'lib/miden/balance-snapshot';
 import { ITransactionStatus, type ITransaction } from 'lib/miden/db/types';
@@ -81,7 +82,7 @@ jest.mock('lib/miden/front/client', () => ({
 jest.mock('lib/miden/front', () => ({ useNetwork: () => ({ id: 'mainnet' }) }));
 jest.mock('lib/backup/adopt-signal', () => ({
   ...(jest.requireActual('lib/backup/adopt-signal') as object),
-  signalBadgesChanged: jest.fn()
+  signalBadgesChanged: jest.fn(async () => 'unchanged')
 }));
 jest.mock('lib/miden/back/safe-storage', () => ({
   isStored: (key: string) => mockIsStored(key)
@@ -188,6 +189,7 @@ beforeEach(async () => {
   mockOverride = null;
   mockApprovedPair = true;
   jest.clearAllMocks();
+  jest.mocked(signalBadgesChanged).mockReset().mockResolvedValue('unchanged');
   mockIsStored.mockReset();
   mockIsStored.mockResolvedValue(true);
   __resetSyncFuseStateForTests();
@@ -776,4 +778,26 @@ it.each([
   await waitFor(() => expect(screen.getByTestId('wallet-count')).toHaveTextContent(earned ? '1' : '0'));
   expect(mockWrite).toHaveBeenCalledTimes(earned ? 1 : 0);
   view.unmount();
+});
+
+it('does not commit BADGE_STORAGE_KEY or lock completedScanSignature when witness persistence fails during backfill', async () => {
+  mockSeen = [];
+  await Repo.transactions.add(row({ status: ITransactionStatus.Completed, transactionId: hash }));
+  const signalMock = jest.mocked(signalBadgesChanged);
+  signalMock.mockResolvedValueOnce('failed');
+
+  const firstVisit = render(<MyBadges />);
+  await waitFor(() => expect(signalMock).toHaveBeenCalledTimes(1));
+  await act(async () => {
+    await new Promise(resolve => setTimeout(resolve, 25));
+  });
+  expect(mockWrite).not.toHaveBeenCalled();
+  expect(mockStored).toEqual([]);
+  firstVisit.unmount();
+
+  signalMock.mockResolvedValueOnce('unchanged');
+  const secondVisit = render(<MyBadges />);
+  await waitFor(() => expect(screen.getByTestId('badge-medallion-first-send')).toHaveAttribute('data-earned', 'true'));
+  expect(mockStored).toEqual(['first-send']);
+  secondVisit.unmount();
 });

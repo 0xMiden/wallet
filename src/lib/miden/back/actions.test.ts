@@ -308,11 +308,22 @@ jest.mock('lib/backup/refresh', () => ({
 
 const mockInstallBackupSignalHandler = jest.fn<
   void,
-  [((reason: BackupSignalReason, badgeWitnesses?: Partial<Record<BadgeId, BadgeWitness>>) => void) | null]
+  [
+    | ((
+        reason: BackupSignalReason,
+        badgeWitnesses?: Partial<Record<BadgeId, BadgeWitness>>
+      ) => Promise<BackupRefreshOutcome> | BackupRefreshOutcome | void)
+    | null
+  ]
 >();
 jest.mock('lib/backup/adopt-signal', () => ({
   installBackupSignalHandler: (
-    next: ((reason: BackupSignalReason, badgeWitnesses?: Partial<Record<BadgeId, BadgeWitness>>) => void) | null
+    next:
+      | ((
+          reason: BackupSignalReason,
+          badgeWitnesses?: Partial<Record<BadgeId, BadgeWitness>>
+        ) => Promise<BackupRefreshOutcome> | BackupRefreshOutcome | void)
+      | null
   ) => mockInstallBackupSignalHandler(next)
 }));
 
@@ -577,11 +588,14 @@ describe('actions', () => {
       expect(mockInstallBackupSignalHandler).toHaveBeenCalledTimes(1);
       const handler = mockInstallBackupSignalHandler.mock.calls[0]![0];
       expect(handler).not.toBeNull();
-      handler?.('guardian-adopt');
-      handler?.('transaction-completed');
+      mockRunBackupRefresh
+        .mockResolvedValueOnce('unchanged')
+        .mockResolvedValueOnce('updated')
+        .mockResolvedValueOnce('unchanged');
+      await expect(handler?.('guardian-adopt')).resolves.toBe('unchanged');
+      await expect(handler?.('transaction-completed')).resolves.toBe('updated');
       const witnesses = { 'first-send': { transactionIds: ['a'.repeat(64)], verifiedAt: 100 } };
-      handler?.('badges-changed', witnesses);
-      await new Promise(resolve => setTimeout(resolve, 0));
+      await expect(handler?.('badges-changed', witnesses)).resolves.toBe('unchanged');
       expect(mockVault.mergeBadgeSyncPrivateRecord).toHaveBeenCalledWith({
         witnesses: { 'first-send': { transactionIds: ['a'.repeat(64)], verifiedAt: 100 } }
       });
@@ -2191,6 +2205,18 @@ describe('actions', () => {
       });
       await expect(refreshBackup('badges-changed', witnesses)).resolves.toBe('locked');
       expect(mockRunBackupRefresh).not.toHaveBeenCalled();
+
+      // Vault write error during mergeBadgeSyncPrivateRecord: returns 'failed' without calling runBackupRefresh.
+      mockStoreState.status = WalletStatus.Ready;
+      Object.assign(mockStoreState, { vault: mockVault });
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+      mockVault.mergeBadgeSyncPrivateRecord.mockRejectedValueOnce(new Error('vault write failed'));
+      try {
+        await expect(refreshBackup('badges-changed', witnesses)).resolves.toBe('failed');
+        expect(mockRunBackupRefresh).not.toHaveBeenCalled();
+      } finally {
+        warn.mockRestore();
+      }
     });
 
     it('deleteBackup deletes the backup profile and returns its outcome', async () => {

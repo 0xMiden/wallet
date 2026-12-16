@@ -24,7 +24,13 @@
 import { hasAnyBadgeWitness, type BadgeId, type BadgeWitness } from 'lib/badges/types';
 import type { IIntercomClient } from 'lib/intercom/client';
 import { getBridgeConfigSnapshot } from 'lib/remote-config/runtime';
-import { type BackupRefreshReason, type BackupRefreshRequest, WalletMessageType } from 'lib/shared/types';
+import {
+  type BackupRefreshOutcome,
+  type BackupRefreshReason,
+  type BackupRefreshRequest,
+  type BackupRefreshResponse,
+  WalletMessageType
+} from 'lib/shared/types';
 
 import { isWalletApiEnabled } from './api-client';
 
@@ -34,7 +40,10 @@ export type BackupSignalReason = Extract<
   'guardian-adopt' | 'transaction-completed' | 'badges-changed'
 >;
 
-type SignalHandler = (reason: BackupSignalReason, badgeWitnesses?: Partial<Record<BadgeId, BadgeWitness>>) => void;
+type SignalHandler = (
+  reason: BackupSignalReason,
+  badgeWitnesses?: Partial<Record<BadgeId, BadgeWitness>>
+) => Promise<BackupRefreshOutcome | undefined> | BackupRefreshOutcome | undefined;
 
 let handler: SignalHandler | null = null;
 
@@ -53,26 +62,36 @@ function signal(
   reason: BackupSignalReason,
   label: string,
   badgeWitnesses?: Partial<Record<BadgeId, BadgeWitness>>
-): void {
+): Promise<BackupRefreshOutcome | null> {
   try {
     const hasWitnesses = hasAnyBadgeWitness(badgeWitnesses);
-    if (!mayBeEnabled() && !hasWitnesses) return;
+    if (!mayBeEnabled() && !hasWitnesses) return Promise.resolve(null);
     if (handler !== null) {
-      if (hasWitnesses) {
-        handler(reason, badgeWitnesses);
-      } else {
-        handler(reason);
-      }
-      return;
+      const result = hasWitnesses ? handler(reason, badgeWitnesses) : handler(reason);
+      return Promise.resolve(result).then(
+        (outcome: BackupRefreshOutcome | undefined) => outcome ?? null,
+        error => {
+          console.warn(`[backup] the ${label} signal failed`, error);
+          return null;
+        }
+      );
     }
     const request: BackupRefreshRequest = hasWitnesses
       ? { type: WalletMessageType.BackupRefreshRequest, reason, badgeWitnesses }
       : { type: WalletMessageType.BackupRefreshRequest, reason };
-    getForwarder()
+    return getForwarder()
       .then(client => client.request(request))
-      .catch(error => console.warn(`[backup] the ${label} signal was not delivered`, error));
+      .then(
+        (response: BackupRefreshResponse | null | undefined) =>
+          response?.type === WalletMessageType.BackupRefreshResponse ? response.outcome : null,
+        error => {
+          console.warn(`[backup] the ${label} signal was not delivered`, error);
+          return null;
+        }
+      );
   } catch (error) {
     console.warn(`[backup] the ${label} signal failed`, error);
+    return Promise.resolve(null);
   }
 }
 
@@ -110,6 +129,8 @@ export function signalTransactionCompleted(): void {
  * device. Saves witnesses into Vault even when wallet-api is off, and schedules a
  * jittered upload when wallet-api is enabled. Never throws or waits.
  */
-export function signalBadgesChanged(witnesses?: Partial<Record<BadgeId, BadgeWitness>>): void {
-  signal('badges-changed', 'badge change', witnesses);
+export function signalBadgesChanged(
+  witnesses?: Partial<Record<BadgeId, BadgeWitness>>
+): Promise<BackupRefreshOutcome | null> {
+  return signal('badges-changed', 'badge change', witnesses);
 }

@@ -29,30 +29,37 @@ export async function mergeBadgeAwards(
   additions: readonly BadgeId[],
   current: () => boolean,
   witnesses?: Partial<Record<BadgeId, BadgeWitness>>
-): Promise<void> {
+): Promise<boolean> {
+  const hasWitness = hasAnyBadgeWitness(witnesses);
+  if (hasWitness) {
+    if (!current()) return false;
+    // Persist Vault witnesses before acquiring BADGE_STORAGE_KEY because refreshBackup takes that turn too.
+    const outcome = await signalBadgesChanged(witnesses);
+    if (outcome === null || outcome === 'locked' || outcome === 'failed' || !current()) {
+      return false;
+    }
+  }
   let awardChanged = false;
-  let notifyWitnesses = false;
-  await inStorageTurn(BADGE_STORAGE_KEY, async () => {
+  const committed = await inStorageTurn(BADGE_STORAGE_KEY, async () => {
     const stored = readEarnedBadges(await fetchFromStorage(BADGE_STORAGE_KEY));
-    if (!current()) return;
+    if (!current()) return false;
     const merged = readEarnedBadges([...stored, ...additions]);
-    const hasWitness = hasAnyBadgeWitness(witnesses);
-    if (merged.length === stored.length && !hasWitness) return;
+    if (merged.length === stored.length && !hasWitness) return true;
     const seen = merged.length !== stored.length ? await fetchFromStorage(BADGE_SEEN_STORAGE_KEY) : undefined;
-    if (!(await walletStillStored()) || !current()) return;
+    if (!(await walletStillStored()) || !current()) return false;
     if (merged.length !== stored.length) {
       // Seed only the pre-existing awards: this first new award, and later ones, remain unread.
       if (!Array.isArray(seen)) await putToStorage(BADGE_SEEN_STORAGE_KEY, stored);
-      if (current()) {
-        await putToStorage(BADGE_STORAGE_KEY, merged);
-        awardChanged = true;
-      }
+      if (!current()) return false;
+      await putToStorage(BADGE_STORAGE_KEY, merged);
+      awardChanged = true;
     }
-    if (hasWitness && current()) notifyWitnesses = true;
+    return true;
   });
-  if (awardChanged || notifyWitnesses) {
-    signalBadgesChanged(notifyWitnesses ? witnesses : undefined);
+  if (!hasWitness && committed && awardChanged) {
+    signalBadgesChanged();
   }
+  return committed;
 }
 
 /** Acknowledge the rendered snapshot only; an award arriving while this queues must still be viewed. */

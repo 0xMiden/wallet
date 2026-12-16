@@ -85,6 +85,7 @@ export function useBadgeBackfill(networkId: string): void {
       __resetBadgeBackfillScanForTests();
     });
     let signatureToCommit: string | undefined;
+    let settled = true;
     const isCurrent = () =>
       active && getEffectiveNetworkName() === 'mainnet' && !hasCustomEndpointOverride(getActiveOverride());
     void backfillWalletBadges({
@@ -98,10 +99,12 @@ export function useBadgeBackfill(networkId: string): void {
       accounts: accountKey ? accountKey.split('\n') : [],
       isCurrent: () =>
         active && getEffectiveNetworkName() === 'mainnet' && !hasCustomEndpointOverride(getActiveOverride()),
-      mergeAwards: mergeBadgeAwards
+      mergeAwards: async (additions, current, witnesses) => {
+        settled = await mergeBadgeAwards(additions, current, witnesses);
+      }
     })
       .then(() => {
-        if (signatureToCommit !== undefined && isCurrent()) completedScanSignature = signatureToCommit;
+        if (settled && signatureToCommit !== undefined && isCurrent()) completedScanSignature = signatureToCommit;
       })
       .catch(error => console.warn('[badges] history backfill failed', error));
     return () => {
