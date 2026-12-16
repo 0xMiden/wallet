@@ -486,6 +486,17 @@ export function useActivityClaims(sharedRead?: ScopedClaimableNotesRead) {
       // Claimed receipts and queued claims outlive the note on purpose.
       if (attempt.status === 'failed' && (!current || (current.status !== 'pending' && current.status !== 'failed')))
         continue;
+      // A newer claim of the note failed since this attempt (an unattended retry): its row is the item's own, and the
+      // note's latest failure names it, so the card shows that claim's reason and next attempt, not this attempt's.
+      if (
+        attempt.status === 'failed' &&
+        attempt.txId !== undefined &&
+        current?.status === 'failed' &&
+        current.txId !== undefined &&
+        current.txId !== attempt.txId &&
+        failedNoteClaims.get(id)?.claimId === current.txId
+      )
+        continue;
       result.set(id, { ...attempt, note: current?.note ?? attempt.note, ...rowFields(attempt.status, attempt.txId) });
     }
     const built = [...result.values()].map(item => {

@@ -3057,6 +3057,43 @@ describe('the failed claim of a note', () => {
     expect(result.current.items[0]?.claimFailure).toBeUndefined();
   });
 
+  // The user's claim A failed, then auto-consume claimed the note again and B failed: the card shows B, the latest
+  // failure, not the session's attempt A, which would hide B's reason and its next attempt.
+  it('shows the newer failed claim of the note, not an older failed attempt of the session', async () => {
+    mockQueue.mockResolvedValue('tx-a');
+    const { result, rerender } = renderHook(() => useActivityClaims());
+    await act(async () => {
+      await result.current.accept(note);
+    });
+    settle([{ id: 'tx-a', status: 3, completedAt: 321 }]);
+    expect(result.current.items[0]).toMatchObject({ status: 'failed', txId: 'tx-a' });
+
+    mockClaim.retriableNoteIds = new Set([note.id]);
+    mockClaim.retriableTxIds = new Map([[note.id, 'tx-b']]);
+    mockFailedClaims = new Map([[note.id, { ...failure(note.id), claimId: 'tx-b' }]]);
+    rerender();
+
+    expect(result.current.items[0]).toMatchObject({ status: 'failed', txId: 'tx-b' });
+    expect(result.current.items[0]?.claimFailure?.claimId).toBe('tx-b');
+  });
+
+  // While the session's attempt is the latest failure, it keeps its row and its reason.
+  it('keeps the failed attempt of the session while it is the latest failure', async () => {
+    mockQueue.mockResolvedValue('tx-a');
+    const { result, rerender } = renderHook(() => useActivityClaims());
+    await act(async () => {
+      await result.current.accept(note);
+    });
+    settle([{ id: 'tx-a', status: 3, completedAt: 321 }]);
+    mockClaim.retriableNoteIds = new Set([note.id]);
+    mockClaim.retriableTxIds = new Map([[note.id, 'tx-a']]);
+    mockFailedClaims = new Map([[note.id, { ...failure(note.id), claimId: 'tx-a' }]]);
+    rerender();
+
+    expect(result.current.items[0]).toMatchObject({ status: 'failed', txId: 'tx-a' });
+    expect(result.current.items[0]?.claimFailure?.claimId).toBe('tx-a');
+  });
+
   it('is not attached to an item that is not failed', () => {
     mockFailedClaims = new Map([[note.id, failure(note.id)]]);
     const { result } = renderHook(() => useActivityClaims());
