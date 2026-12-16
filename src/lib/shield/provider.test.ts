@@ -3416,4 +3416,212 @@ describe('Shield EIP-1193 + EIP-5792 Provider', () => {
     await hSponsor.provider.request({ method: 'eth_sendTransaction', params: [{ to: TARGET, data: '0x1234' }] });
     expect(sponsorConfirmCount).toBe(1);
   });
+
+  it('preserves terminal reverted status and keeps approvals clean when wallet_getCallsStatus settles before doSubmit returns', async () => {
+    const erc20Approve10 = encodeFunctionData({ abi: erc20Abi, functionName: 'approve', args: [SPENDER, 10_000_000n] });
+    const callerBatchId = `0x${'c1'.repeat(32)}` as Hex;
+    const revertedTxHash = `0x${'d1'.repeat(32)}` as Hex;
+    const pendingSubmitHash = `0x${'e1'.repeat(32)}` as Hex;
+    let releaseSubmit!: () => void;
+    const submitGate = new Promise<void>(resolve => {
+      releaseSubmit = resolve;
+    });
+    let releaseEntered!: () => void;
+    const submitEntered = new Promise<void>(resolve => {
+      releaseEntered = resolve;
+    });
+
+    const hRaceRevert = harness({
+      submitRelay: async sub => {
+        releaseEntered();
+        await submitGate;
+        const id = batchDigest(
+          CHAIN_CFG.calibur,
+          {
+            chainId: sub.chainId,
+            evmAddress: sub.evmAddress,
+            executor: EXECUTOR,
+            batchNonce: sub.batchNonce,
+            salt: sub.salt,
+            deadline: sub.deadline
+          },
+          sub.calls
+        );
+        return { id, state: 'pending', txHash: pendingSubmitHash };
+      },
+      fetchRelayJob: async q => ({ id: q.id, state: 'reverted', txHash: revertedTxHash })
+    });
+    await hRaceRevert.provider.request({ method: 'eth_requestAccounts' });
+    const sendPromise = hRaceRevert.provider.request<{ id: Hex }>({
+      method: 'wallet_sendCalls',
+      params: [{ id: callerBatchId, calls: [{ to: USDC, data: erc20Approve10 }] }]
+    });
+    await submitEntered;
+
+    const statusRes = await hRaceRevert.provider.request<{ status: number }>({
+      method: 'wallet_getCallsStatus',
+      params: [callerBatchId]
+    });
+    expect(statusRes.status).toBe(500);
+    releaseSubmit();
+    await sendPromise;
+
+    const stored = [...hRaceRevert.store.jobs.values()][0]!;
+    expect(stored.status).toBe('reverted');
+    expect(stored.finalTxHash).toBe(revertedTxHash);
+    expect(stored.sentHashes).toContain(revertedTxHash);
+    expect(stored.sentHashes).toContain(pendingSubmitHash);
+    expect(summarizeBurnerApprovals(hRaceRevert.getBurner())).toEqual({ dirtyApprovals: false, approvals: 0 });
+  });
+
+  it('preserves terminal reverted status on ambiguous RelayUnavailableError and merges approvals without regressing concurrent succeeded', async () => {
+    const erc20Approve10 = encodeFunctionData({ abi: erc20Abi, functionName: 'approve', args: [SPENDER, 10_000_000n] });
+    const batchRevert = `0x${'c2'.repeat(32)}` as Hex;
+    const revertedTx = `0x${'d2'.repeat(32)}` as Hex;
+    let releaseUnavail!: () => void;
+    const unavailGate = new Promise<void>(resolve => {
+      releaseUnavail = resolve;
+    });
+    let signalUnavailEntered!: () => void;
+    const unavailEntered = new Promise<void>(resolve => {
+      signalUnavailEntered = resolve;
+    });
+    let fetchAttempt = 0;
+
+    const hUnavailRace = harness({
+      submitRelay: async () => {
+        signalUnavailEntered();
+        await unavailGate;
+        throw new RelayUnavailableError('timeout', 'request timed out');
+      },
+      fetchRelayJob: async q => {
+        fetchAttempt += 1;
+        if (fetchAttempt === 1) {
+          return { id: q.id, state: 'reverted', txHash: revertedTx };
+        }
+        throw new RelayApiError('not_found', 404, 'missing');
+      }
+    });
+    await hUnavailRace.provider.request({ method: 'eth_requestAccounts' });
+    const unavailPromise = hUnavailRace.provider.request({
+      method: 'wallet_sendCalls',
+      params: [{ id: batchRevert, calls: [{ to: USDC, data: erc20Approve10 }] }]
+    });
+    await unavailEntered;
+    await hUnavailRace.provider.request({ method: 'wallet_getCallsStatus', params: [batchRevert] });
+    releaseUnavail();
+    await expect(unavailPromise).rejects.toMatchObject({ code: 4900 });
+    expect([...hUnavailRace.store.jobs.values()][0]?.status).toBe('reverted');
+    expect(summarizeBurnerApprovals(hUnavailRace.getBurner())).toEqual({ dirtyApprovals: false, approvals: 0 });
+
+    // Concurrent succeeded before pending submit completes: preserves succeeded + merges approval cleanly.
+    const batchSucc = `0x${'c3'.repeat(32)}` as Hex;
+    const succTx = `0x${'d3'.repeat(32)}` as Hex;
+    let releaseSucc!: () => void;
+    const succGate = new Promise<void>(resolve => {
+      releaseSucc = resolve;
+    });
+    let signalSuccEntered!: () => void;
+    const succEntered = new Promise<void>(resolve => {
+      signalSuccEntered = resolve;
+    });
+    let succFetchCount = 0;
+    const hSuccRace = harness({
+      submitRelay: async sub => {
+        signalSuccEntered();
+        await succGate;
+        const id = batchDigest(
+          CHAIN_CFG.calibur,
+          {
+            chainId: sub.chainId,
+            evmAddress: sub.evmAddress,
+            executor: EXECUTOR,
+            batchNonce: sub.batchNonce,
+            salt: sub.salt,
+            deadline: sub.deadline
+          },
+          sub.calls
+        );
+        return { id, state: 'pending', txHash: `0x${'e3'.repeat(32)}` };
+      },
+      fetchRelayJob: async q => {
+        succFetchCount += 1;
+        return { id: q.id, state: 'succeeded', txHash: succTx };
+      }
+    });
+    await hSuccRace.provider.request({ method: 'eth_requestAccounts' });
+    const succPromise = hSuccRace.provider.request({
+      method: 'wallet_sendCalls',
+      params: [{ id: batchSucc, calls: [{ to: USDC, data: erc20Approve10 }] }]
+    });
+    await succEntered;
+    await hSuccRace.provider.request({ method: 'wallet_getCallsStatus', params: [batchSucc] });
+    releaseSucc();
+    await succPromise;
+    const succJob = [...hSuccRace.store.jobs.values()][0]!;
+    await hSuccRace.provider.waitForJobForTests(succJob.jobId);
+    expect(succFetchCount).toBe(1);
+    expect(succJob.status).toBe('succeeded');
+    expect(succJob.finalTxHash).toBe(succTx);
+    expect(hSuccRace.getBurner().activeApprovals).toHaveLength(1);
+
+    // Concurrent succeeded must not be deleted by late RelayRefusedError cleanup.
+    const batchRefused = `0x${'c4'.repeat(32)}` as Hex;
+    let releaseRefused!: () => void;
+    const refusedGate = new Promise<void>(resolve => {
+      releaseRefused = resolve;
+    });
+    let signalRefusedEntered!: () => void;
+    const refusedEntered = new Promise<void>(resolve => {
+      signalRefusedEntered = resolve;
+    });
+    const hRefusedRace = harness({
+      submitRelay: async () => {
+        signalRefusedEntered();
+        await refusedGate;
+        throw new RelayRefusedError('target-not-allowed');
+      },
+      fetchRelayJob: async q => ({ id: q.id, state: 'succeeded', txHash: succTx })
+    });
+    await hRefusedRace.provider.request({ method: 'eth_requestAccounts' });
+    const refusedPromise = hRefusedRace.provider.request({
+      method: 'wallet_sendCalls',
+      params: [{ id: batchRefused, calls: [{ to: TARGET, data: '0x1234' }] }]
+    });
+    await refusedEntered;
+    await hRefusedRace.provider.request({ method: 'wallet_getCallsStatus', params: [batchRefused] });
+    releaseRefused();
+    await expect(refusedPromise).rejects.toMatchObject({ code: 4900 });
+    expect([...hRefusedRace.store.jobs.values()][0]?.status).toBe('succeeded');
+  });
+
+  it('cleans up pre-persisted pending job on unexpected doSubmit error and RelayMismatchError', async () => {
+    const hUnexpected = harness({
+      submitRelay: async () => {
+        throw new Error('unexpected serializer failure');
+      }
+    });
+    await hUnexpected.provider.request({ method: 'eth_requestAccounts' });
+    await expect(
+      hUnexpected.provider.request({ method: 'eth_sendTransaction', params: [{ to: TARGET, data: '0x1234' }] })
+    ).rejects.toThrow('unexpected serializer failure');
+    expect(hUnexpected.store.jobs.size).toBe(0);
+
+    const hMismatch = harness({
+      submitRelay: async () => ({
+        id: `0x${'99'.repeat(32)}` as Hex,
+        state: 'pending',
+        txHash: `0x${'aa'.repeat(32)}` as Hex
+      })
+    });
+    await hMismatch.provider.request({ method: 'eth_requestAccounts' });
+    await expect(
+      hMismatch.provider.request({ method: 'eth_sendTransaction', params: [{ to: TARGET, data: '0x1234' }] })
+    ).rejects.toBeInstanceOf(RelayMismatchError);
+    expect(hMismatch.store.jobs.size).toBe(0);
+  });
 });
+
+function summarizeBurnerApprovals(burner: IShieldBurner) {
+  return { dirtyApprovals: burner.dirtyApprovals, approvals: burner.activeApprovals.length };
+}

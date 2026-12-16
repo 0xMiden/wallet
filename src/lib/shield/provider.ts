@@ -1433,13 +1433,39 @@ export function createShieldEip1193Provider(deps: ShieldProviderDeps): ShieldEip
       ...(reviewedFee !== undefined ? { quote: reviewedFee.quote } : {})
     };
 
+    async function deletePendingJobIfUnsettled(jobId: Hex): Promise<void> {
+      await withJobLock(jobId, async () => {
+        const existing = await getOwnedJob(jobId);
+        if (!existing || existing.status === 'pending') {
+          await relayStore.deleteJob?.(jobId, deps.origin);
+        }
+      });
+    }
+
     async function finalizeSubmittedJob(record: IShieldRelayJob, persistJob: boolean): Promise<void> {
       await withJobLock(record.jobId, async () => {
+        const existing = await getOwnedJob(record.jobId);
+        const existingTerminal = existing && existing.status !== 'pending' ? existing : undefined;
+        const mergedHashes = new Set<Hex>([
+          ...(existing?.sentHashes ?? []).map(h => h.toLowerCase() as Hex),
+          ...record.sentHashes.map(h => h.toLowerCase() as Hex)
+        ]);
+        const effectiveRecord: IShieldRelayJob = existingTerminal
+          ? {
+              ...existingTerminal,
+              sentHashes: [...mergedHashes],
+              ...(existingTerminal.finalTxHash ? {} : record.finalTxHash ? { finalTxHash: record.finalTxHash } : {})
+            }
+          : {
+              ...record,
+              sentHashes: [...mergedHashes]
+            };
+
         if (persistJob) {
-          await relayStore.putJob(record);
+          await relayStore.putJob(effectiveRecord);
         }
 
-        const isTerminalFailure = record.status === 'reverted' || record.status === 'expired';
+        const isTerminalFailure = effectiveRecord.status === 'reverted' || effectiveRecord.status === 'expired';
         let liveBurnerForJob: IShieldBurner = matchesConnectedBurner(burnerSnapshot)
           ? connectedBurner!
           : burnerSnapshot;
@@ -1475,7 +1501,7 @@ export function createShieldEip1193Provider(deps: ShieldProviderDeps): ShieldEip
               return;
             }
             liveBurnerForJob = updated;
-            if (record.status === 'pending' && merged.rollback.entries.size > 0) {
+            if (effectiveRecord.status === 'pending' && merged.rollback.entries.size > 0) {
               pendingRollback = {
                 burnerEpoch: burnerSnapshot.epoch,
                 burnerAddress: burnerSnapshot.address,
@@ -1490,14 +1516,14 @@ export function createShieldEip1193Provider(deps: ShieldProviderDeps): ShieldEip
           }
         });
 
-        if (record.status === 'pending') {
+        if (effectiveRecord.status === 'pending') {
           if (pendingRollback) {
             jobRollbacks.set(record.jobId, pendingRollback);
           }
           jobBurners.set(record.jobId, liveBurnerForJob);
-          startBackgroundPoller(record, liveBurnerForJob);
+          startBackgroundPoller(effectiveRecord, liveBurnerForJob);
         } else {
-          await handleJobTransition(record, liveBurnerForJob);
+          await handleJobTransition(effectiveRecord, liveBurnerForJob);
         }
       });
     }
@@ -1518,9 +1544,10 @@ export function createShieldEip1193Provider(deps: ShieldProviderDeps): ShieldEip
     let relayJob: RelayJob;
     try {
       relayJob = await doSubmit(submission);
+      assertRelayJobMatches(relayJob, expectedDigest);
     } catch (err) {
       if (err instanceof RelayRefusedError || err instanceof RelayApiError) {
-        await relayStore.deleteJob?.(pendingRecord.jobId, deps.origin);
+        await deletePendingJobIfUnsettled(pendingRecord.jobId);
         throw new ShieldProviderRpcError(4900, err.message);
       }
       if (err instanceof RelayUnavailableError) {
@@ -1538,10 +1565,10 @@ export function createShieldEip1193Provider(deps: ShieldProviderDeps): ShieldEip
         }
         relayJob = reconciledJob;
       } else {
+        await deletePendingJobIfUnsettled(pendingRecord.jobId);
         throw err;
       }
     }
-    assertRelayJobMatches(relayJob, expectedDigest);
 
     const initialTxHash = relayJob.txHash ? (relayJob.txHash.toLowerCase() as Hex) : undefined;
     const record: IShieldRelayJob = {
