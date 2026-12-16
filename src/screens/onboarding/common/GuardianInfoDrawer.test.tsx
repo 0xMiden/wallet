@@ -123,10 +123,12 @@ describe('GuardianInfoDrawer', () => {
     expect(screen.getByTestId('drawer-title')).toHaveTextContent('whatIsAGuardian');
   });
 
-  it('renders the hero illustration svg', () => {
+  it('renders the hero illustration, decorative', () => {
     const { container } = renderDrawer();
-    const svg = container.querySelector('svg');
-    expect(svg).toBeInTheDocument();
+    const img = container.querySelector('img');
+    expect(img).toBeInTheDocument();
+    expect(img).toHaveClass('h-44');
+    expect(img).toHaveAttribute('aria-hidden', 'true');
   });
 
   it('renders the intro description via the Trans component with its i18n key', () => {

@@ -89,11 +89,12 @@ describe('SwapSuccess', () => {
     expect(screen.getByText(/swapOrderReservedNote:1\.23 IMIDEN/)).toBeInTheDocument();
   });
 
-  it('reads as an order still filling: the headline, a Filling status and an estimated receipt', () => {
+  it('reads as an order still filling: the headline, an open-order status pill and an estimated receipt', () => {
     render(<SwapSuccess transaction={swapTx(TEST_TOKEN_IMIDEN.faucetId)} onDoneClick={jest.fn()} />);
 
     expect(screen.getByText('swapOrderCreatedHeadline')).toBeInTheDocument();
-    expect(screen.getByTestId('swap-success-status')).toHaveTextContent('swapStatusFilling');
+    // The Activity-detail Status pill in the order's open state, as the order's Activity page shows it.
+    expect(screen.getByTestId('swap-success-status')).toHaveTextContent('orderStatusActive');
     expect(screen.getByText('swapReceivingEstimate')).toBeInTheDocument();
   });
 

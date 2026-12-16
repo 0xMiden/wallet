@@ -21,8 +21,8 @@ jest.mock('react-i18next', () => ({
 jest.mock('app/icons/v2', () => ({
   __esModule: true,
   IconName: { ArrowRightUp: 'arrow-right-up', Checkmark: 'checkmark', Close: 'close' },
-  Icon: ({ name, size, fill }: { name: string; size?: string; fill?: string }) => (
-    <span data-testid="v2-icon" data-name={name} data-size={size} data-fill={fill} />
+  Icon: ({ name, size, fill, className }: { name: string; size?: string; fill?: string; className?: string }) => (
+    <span data-testid="v2-icon" data-name={name} data-size={size} data-fill={fill} className={className} />
   )
 }));
 
@@ -90,12 +90,13 @@ describe('ExternalLinkValue', () => {
     expect(anchor).toHaveAttribute('rel', 'noreferrer');
     expect(anchor).toHaveClass('shrink-0');
 
-    // Icon forwarded with the ArrowRightUp name + xs size + gray fill.
+    // Icon forwarded with the ArrowRightUp name + xs size, filled with the tx-other grey token.
     const icon = screen.getByTestId('v2-icon');
     expect(anchor).toContainElement(icon);
     expect(icon).toHaveAttribute('data-name', 'arrow-right-up');
     expect(icon).toHaveAttribute('data-size', 'xs');
-    expect(icon).toHaveAttribute('data-fill', '#9E9E9E');
+    expect(icon).toHaveAttribute('data-fill', 'currentColor');
+    expect(icon).toHaveClass('text-tx-other');
   });
 
   it('renders a plain-string display value', () => {

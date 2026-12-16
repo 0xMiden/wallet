@@ -63,7 +63,7 @@ describe('Alert', () => {
     const alert = container.firstChild;
 
     expect(alert).toHaveClass('bg-red-100');
-    expect(alert).toHaveClass('text-red-700');
+    expect(alert).toHaveClass('text-negative-ink');
   });
 
   it('has alert role', () => {

@@ -653,14 +653,14 @@ describe('ReviewSwap', () => {
 
     it('does not render an error paragraph when submitError is an empty string (falsy)', () => {
       const { container } = renderComponent({ submitError: '' });
-      expect(container.querySelector('.text-status-negative')).toBeNull();
+      expect(container.querySelector('.text-negative-ink')).toBeNull();
     });
 
     it('renders the error paragraph when submitError is set', () => {
       renderComponent({ submitError: 'boom' });
       const err = screen.getByText('boom');
       expect(err).toBeInTheDocument();
-      expect(err).toHaveClass('text-status-negative');
+      expect(err).toHaveClass('text-negative-ink');
     });
   });
 

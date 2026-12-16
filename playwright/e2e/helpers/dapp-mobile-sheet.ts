@@ -70,9 +70,9 @@ const press = (id: string): string =>
   `${FIND} if (!d) return 'no-sheet'; var b = d.querySelector('[data-testid="${id}"]'); ` +
   `if (!b) return 'no-button'; if (b.disabled) return 'disabled'; b.click(); return 'clicked';`;
 const TICK =
-  // The connect view's consent is a checkbox button; the sheet's older body keeps its input.
+  // Both consents are checkbox buttons (`role="checkbox"`, `aria-checked`) found by test id.
   `${FIND} if (!d) return 'no-sheet'; ` +
-  `var box = d.querySelector('[data-testid="${SHEET_IDS.connectConsent}"]') || d.querySelector('#${SHEET_IDS.standingAccess}'); ` +
+  `var box = d.querySelector('[data-testid="${SHEET_IDS.connectConsent}"]') || d.querySelector('[data-testid="${SHEET_IDS.standingAccess}"]'); ` +
   `if (!box) return 'no-box'; ` +
   `var on = function () { return box.checked === true || box.getAttribute('aria-checked') === 'true'; }; ` +
   `if (!on()) box.click(); return on() ? 'ticked' : 'unticked';`;

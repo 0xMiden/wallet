@@ -976,11 +976,11 @@ describe('app/PageRouter — ready tab & full-screen routes', () => {
     renderAt(`/arcade/${page}`, { ...ready, locked: true });
     expect(screen.queryByTestId(`arcade-${page}`)).toBeNull();
   });
-  it('/history/:programId passes the program id into AllHistory inside FullScreenPage', () => {
+  it('/history/:programId passes the program id into AllHistory inside TabLayout', () => {
     renderAt('/history/prog-1', ready);
     const el = screen.getByTestId('all-history');
-    expect(screen.getByTestId('full-screen-page')).toContainElement(el);
-    expect(screen.getByTestId('full-screen-page')).toHaveAttribute('data-entrance', 'slide');
+    expect(screen.getByTestId('tab-layout')).toContainElement(el);
+    expect(screen.queryByTestId('full-screen-page')).not.toBeInTheDocument();
     expect(el).toHaveAttribute('data-program-id', 'prog-1');
   });
 
@@ -995,8 +995,14 @@ describe('app/PageRouter — ready tab & full-screen routes', () => {
     expect(container.querySelectorAll('[data-page-layer]')).toHaveLength(1);
     expect(container.querySelector('[data-page-layer]')).toBe(tabs);
 
-    // A slide page stacks over the tabs layer, which stays mounted beneath it.
+    // Activity is a tab now, so it swaps into the same layer too.
     mockLocation.pathname = '/history';
+    rerender(<PageRouter />);
+    expect(container.querySelectorAll('[data-page-layer]')).toHaveLength(1);
+    expect(container.querySelector('[data-page-layer]')).toBe(tabs);
+
+    // A slide page (Markets, pushed from the topbar) stacks over the tabs layer, which stays mounted beneath it.
+    mockLocation.pathname = '/markets';
     rerender(<PageRouter />);
     expect(container.querySelectorAll('[data-page-layer]')).toHaveLength(2);
     expect(tabs?.isConnected).toBe(true);
@@ -1101,14 +1107,15 @@ describe('app/PageRouter — ready tab & full-screen routes', () => {
     expect(screen.getByTestId('tab-layout')).toContainElement(screen.getByTestId('receive'));
   });
 
-  it('sends the retired /pending-notes to Activity in a sliding FullScreenPage with its Pending filter chosen', () => {
+  it('sends the retired /pending-notes to the Activity tab with its Pending filter chosen', () => {
     renderAt('/pending-notes', ready);
     expect(screen.getByTestId('redirect')).toHaveAttribute('data-to', '/history?filter=pending&view=list');
     cleanup();
 
-    // Where that redirect lands: the Activity page pushed over the tab stack.
+    // Where that redirect lands: the Activity tab inside TabLayout.
     renderAt('/history', ready);
-    expect(screen.getByTestId('full-screen-page')).toContainElement(screen.getByTestId('all-history'));
+    expect(screen.getByTestId('tab-layout')).toContainElement(screen.getByTestId('all-history'));
+    expect(screen.queryByTestId('full-screen-page')).not.toBeInTheDocument();
   });
 
   it('/history-details/:transactionId passes the id into HistoryDetails', () => {
@@ -1493,13 +1500,15 @@ describe('app/PageRouter — Perps routes and compliance guards', () => {
     expect(screen.getByTestId('perps-position')).toHaveAttribute('data-coin', 'BTC');
   });
 
-  it('renders /perps inside TabLayout and subroutes in FullScreenPage when trade is enabled', () => {
+  it('renders /perps and its subroutes in sliding FullScreenPages when trade is enabled', () => {
     mockPerpsAvailability.canOpenPerps = true;
     mockPerpsAvailability.tradeAvailable = true;
     mockPerpsAvailability.recoveryAvailable = true;
 
     const { unmount } = renderAt('/perps', ready);
-    expect(screen.getByTestId('tab-layout')).toContainElement(screen.getByTestId('markets-root'));
+    expect(screen.getByTestId('full-screen-page')).toContainElement(screen.getByTestId('markets-root'));
+    expect(screen.getByTestId('full-screen-page')).toHaveAttribute('data-entrance', 'slide');
+    expect(screen.queryByTestId('tab-layout')).not.toBeInTheDocument();
     expect(screen.getByTestId('markets-root')).toHaveAttribute('data-initial-lens', 'perps');
     unmount();
 
@@ -1629,15 +1638,16 @@ describe('app/PageRouter — Predictions routes and compliance guards', () => {
     expect(screen.queryByTestId('predictions-root')).not.toBeInTheDocument();
   });
 
-  it('renders /predictions inside TabLayout and subroutes in FullScreenPage when enabled', () => {
+  it('renders /predictions and its subroutes in sliding FullScreenPages when enabled', () => {
     mockPredictionsAvailability.canOpenPredictions = true;
     mockPredictionsAvailability.tradeAvailable = true;
     mockPredictionsAvailability.recoveryAvailable = true;
 
     const { unmount } = renderAt('/predictions', ready);
-    expect(screen.getByTestId('tab-layout')).toContainElement(screen.getByTestId('markets-root'));
+    expect(screen.getByTestId('full-screen-page')).toContainElement(screen.getByTestId('markets-root'));
+    expect(screen.getByTestId('full-screen-page')).toHaveAttribute('data-entrance', 'slide');
     expect(screen.getByTestId('markets-root')).toHaveAttribute('data-initial-lens', 'predictions');
-    expect(screen.queryByTestId('full-screen-page')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('tab-layout')).not.toBeInTheDocument();
     unmount();
 
     renderAt('/predictions/event/101', ready);
@@ -1810,9 +1820,11 @@ describe('app/PageRouter - unified /markets routes', () => {
     ['/markets/predictions', 'predictions'],
     ['/perps', 'perps'],
     ['/predictions', 'predictions']
-  ] as const)('renders %s inside TabLayout and Command mode with initialLens=%s', (path, lens) => {
+  ] as const)('renders %s in a sliding FullScreenPage and Command mode with initialLens=%s', (path, lens) => {
     const { unmount } = renderAt(path, ready);
-    expect(screen.getByTestId('tab-layout')).toContainElement(screen.getByTestId('markets-root'));
+    expect(screen.getByTestId('full-screen-page')).toContainElement(screen.getByTestId('markets-root'));
+    expect(screen.getByTestId('full-screen-page')).toHaveAttribute('data-entrance', 'slide');
+    expect(screen.queryByTestId('tab-layout')).not.toBeInTheDocument();
     expect(screen.getByTestId('markets-root')).toHaveAttribute('data-initial-lens', lens);
     expect(screen.getByTestId('markets-root')).toHaveAttribute('data-route-path', path);
     unmount();

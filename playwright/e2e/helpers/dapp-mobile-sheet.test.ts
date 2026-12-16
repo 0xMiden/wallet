@@ -47,17 +47,27 @@ jest.mock('@miden-sdk/miden-wallet-adapter-base', () => ({
   AllowedPrivateData: { None: 0, Assets: 1, Notes: 2, Storage: 4, All: 65535 }
 }));
 jest.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
-jest.mock('lib/animation', () => ({ useSprings: () => ({ overlay: {}, modal: {}, reduceMotion: false }) }));
+jest.mock('lib/animation', () => ({
+  useSprings: () => ({ overlay: {}, modal: {}, reduceMotion: false }),
+  usePreset: () => ({}),
+  resolveTransition: () => ({}),
+  springs: { snappy: {} },
+  tabBarMotion: { highlight: {} }
+}));
 jest.mock('lib/mobile/haptics', () => ({ hapticLight: jest.fn(), hapticMedium: jest.fn() }));
 jest.mock('lib/mobile/useMobileBackHandler', () => ({ useMobileBackHandler: jest.fn() }));
 jest.mock('lib/biometric', () => ({ confirmSensitiveAction: jest.fn() }));
 jest.mock('lib/miden/back/protector-probe', () => ({ probeHardwareProtector: jest.fn() }));
 jest.mock('framer-motion', () => {
   const { createElement, forwardRef } = jest.requireActual<typeof import('react')>('react');
-  const passthrough = forwardRef<HTMLDivElement, { children?: React.ReactNode }>(({ children, ...rest }, ref) =>
-    createElement('div', { ref, ...rest }, children)
-  );
-  return { motion: new Proxy({}, { get: () => passthrough }) };
+  // Each `motion.<tag>` renders its own tag (the shared Button is a `motion.button`), minus framer-only props.
+  const cache: Record<string, unknown> = {};
+  const forTag = (tag: string) =>
+    (cache[tag] ??= forwardRef<HTMLElement, Record<string, unknown>>(
+      ({ children, whileTap: _whileTap, transition: _transition, ...rest }, ref) =>
+        createElement(tag, { ref, ...rest }, children as React.ReactNode)
+    ));
+  return { motion: new Proxy({}, { get: (_target, tag) => forTag(String(tag)) }), useReducedMotion: () => false };
 });
 jest.mock('app/icons/v2', () => ({ Icon: () => null, IconName: {} }));
 jest.mock('components/SpendingLimitChallenge', () => ({ SpendingLimitChallenge: () => null }));
@@ -511,7 +521,7 @@ describe('the driver over the sheet DappConfirmationModal renders', () => {
     expect(onResolve).toHaveBeenCalledWith({ confirmed: false }, 'req-1');
   }, 10_000);
 
-  it('ticks the standing private-data box by its id and approves an Auto connect', async () => {
+  it('ticks the standing private-data box by its test id and approves an Auto connect', async () => {
     const onResolve = jest.fn();
     render(
       React.createElement(DappConfirmationModal, {

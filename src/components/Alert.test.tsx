@@ -105,6 +105,6 @@ describe('Alert', () => {
   it('has rounded corners', () => {
     const { container } = render(<Alert variant={AlertVariant.Info} />);
 
-    expect(container.firstChild).toHaveClass('rounded-lg');
+    expect(container.firstChild).toHaveClass('rounded-2xl');
   });
 });
