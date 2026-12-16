@@ -4382,6 +4382,18 @@ export class Vault {
         if (!existing) {
           throw new PublicError('No Shield burner found for this origin');
         }
+        if (existing.retiredAt !== undefined) {
+          throw new PublicError('Shield burner is retired for this origin');
+        }
+        if (patch.expectedEpoch !== undefined && existing.epoch !== patch.expectedEpoch) {
+          throw new PublicError('Shield burner epoch mismatch');
+        }
+        if (
+          patch.expectedAddress !== undefined &&
+          existing.address.toLowerCase() !== patch.expectedAddress.toLowerCase()
+        ) {
+          throw new PublicError('Shield burner address mismatch');
+        }
         const updated: StoredShieldSiteState = {
           ...existing,
           ...(patch.mode !== undefined ? { mode: patch.mode } : {}),

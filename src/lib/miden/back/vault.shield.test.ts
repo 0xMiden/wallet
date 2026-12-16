@@ -484,4 +484,39 @@ describe('Vault Burner Shield & Gated Transit Ring', () => {
     await retirePromise;
     await expect(signPromise).rejects.toThrow(/No active Shield burner/);
   });
+
+  it('rejects updateShieldBurner when expectedEpoch/expectedAddress mismatches or burner is retired', async () => {
+    const vault = await createSeededVault();
+    const epoch0 = await vault.getOrCreateShieldBurner(TEST_ACC_PUB, 'https://app.uniswap.org', 8453);
+    const epoch1 = await vault.rotateShieldBurner(TEST_ACC_PUB, 'https://app.uniswap.org', 8453);
+
+    await expect(
+      vault.updateShieldBurner(TEST_ACC_PUB, 'https://app.uniswap.org', {
+        dirtyApprovals: true,
+        expectedEpoch: epoch0.epoch
+      })
+    ).rejects.toThrow(PublicError);
+
+    await expect(
+      vault.updateShieldBurner(TEST_ACC_PUB, 'https://app.uniswap.org', {
+        dirtyApprovals: true,
+        expectedAddress: epoch0.address
+      })
+    ).rejects.toThrow(PublicError);
+
+    expect(
+      (
+        await vault.updateShieldBurner(TEST_ACC_PUB, 'https://app.uniswap.org', {
+          dirtyApprovals: true,
+          expectedEpoch: epoch1.epoch,
+          expectedAddress: epoch1.address
+        })
+      ).dirtyApprovals
+    ).toBe(true);
+
+    await vault.retireShieldBurner(TEST_ACC_PUB, 'https://app.uniswap.org');
+    await expect(
+      vault.updateShieldBurner(TEST_ACC_PUB, 'https://app.uniswap.org', { dirtyApprovals: true })
+    ).rejects.toThrow(PublicError);
+  });
 });

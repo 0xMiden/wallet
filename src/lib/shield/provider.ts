@@ -398,36 +398,64 @@ export async function buildJitEthUnwrapCalls(params: {
   };
 }
 
+interface ApprovalRollbackSnapshot {
+  addedKeys: Set<string>;
+  priorRecords: Map<string, ShieldApprovalRecord>;
+}
+
+function approvalRecordKey(
+  chainId: number,
+  standard: ShieldApprovalRecord['standard'] | undefined,
+  token: string,
+  spender: string
+): string {
+  return `${chainId}:${standard ?? 'erc20'}:${token.toLowerCase()}:${spender.toLowerCase()}`;
+}
+
 function mergeApprovalRecords(
   existing: readonly ShieldApprovalRecord[],
   intents: readonly DetectedCallApproval[],
   chainId: number,
   nowMs: number
-): { dirtyApprovals: boolean; activeApprovals: ShieldApprovalRecord[]; addedKeys: string[] } {
+): { dirtyApprovals: boolean; activeApprovals: ShieldApprovalRecord[]; rollback: ApprovalRollbackSnapshot } {
   const map = new Map<string, ShieldApprovalRecord>();
-  const addedKeys: string[] = [];
+  const addedKeys = new Set<string>();
+  const priorRecords = new Map<string, ShieldApprovalRecord>();
   for (const rec of existing) {
-    map.set(`${rec.chainId}:${rec.tokenAddress}:${rec.spender}`, rec);
+    map.set(approvalRecordKey(rec.chainId, rec.standard, rec.tokenAddress, rec.spender), rec);
   }
   for (const intent of intents) {
-    const key = `${chainId}:${intent.token}:${intent.spender}`;
+    const tokenAddress = intent.token.toLowerCase() as Address;
+    const spender = intent.spender.toLowerCase() as Address;
+    const standard = intent.standard ?? 'erc20';
+    const key = approvalRecordKey(chainId, standard, tokenAddress, spender);
+    const current = map.get(key);
+    if (current && !addedKeys.has(key) && !priorRecords.has(key)) {
+      priorRecords.set(key, current);
+    }
     if (intent.amount === 0n) {
       map.delete(key);
     } else {
-      if (!map.has(key)) addedKeys.push(key);
+      if (!current && !priorRecords.has(key)) {
+        addedKeys.add(key);
+      }
       map.set(key, {
         chainId,
-        tokenAddress: intent.token,
-        spender: intent.spender,
+        tokenAddress,
+        spender,
         amount: intent.amount.toString(),
         isUnlimited: intent.isUnlimited,
-        standard: intent.standard,
+        standard,
         updatedAt: nowMs
       });
     }
   }
   const activeApprovals = [...map.values()];
-  return { dirtyApprovals: activeApprovals.length > 0, activeApprovals, addedKeys };
+  return {
+    dirtyApprovals: activeApprovals.length > 0,
+    activeApprovals,
+    rollback: { addedKeys, priorRecords }
+  };
 }
 
 function eip5792StatusCode(status: IShieldRelayJob['status']): number {
@@ -497,10 +525,17 @@ export function createShieldEip1193Provider(deps: ShieldProviderDeps): ShieldEip
   const pollSchedule =
     deps.pollScheduleMs && deps.pollScheduleMs.length > 0 ? deps.pollScheduleMs : SHIELD_POLL_SCHEDULE_MS;
 
+  interface JobApprovalRollback extends ApprovalRollbackSnapshot {
+    burnerEpoch: number;
+    burnerAddress: Address;
+  }
+
   let currentChainId = deps.initialChainId ?? SHIELD_DEFAULT_CHAIN_ID;
   let connectedBurner: IShieldBurner | null = null;
   const listeners = new Map<string, Set<(...args: unknown[]) => void>>();
   const activePollers = new Map<string, Promise<IShieldRelayJob | undefined>>();
+  const jobRollbacks = new Map<string, JobApprovalRollback>();
+  const jobBurners = new Map<string, IShieldBurner>();
   const opQueue = createAsyncQueue();
   const stateQueue = createAsyncQueue();
 
@@ -540,12 +575,16 @@ export function createShieldEip1193Provider(deps: ShieldProviderDeps): ShieldEip
     return connectedBurner;
   }
 
+  function matchesConnectedBurner(burner: Pick<IShieldBurner, 'address' | 'epoch'>): boolean {
+    return (
+      connectedBurner !== null &&
+      sameHex(connectedBurner.address, burner.address) &&
+      connectedBurner.epoch === burner.epoch
+    );
+  }
+
   function assertActiveContext(burnerSnapshot: IShieldBurner, opChainId: number): void {
-    if (
-      connectedBurner === null ||
-      !sameHex(connectedBurner.address, burnerSnapshot.address) ||
-      connectedBurner.epoch !== burnerSnapshot.epoch
-    ) {
+    if (!matchesConnectedBurner(burnerSnapshot)) {
       throw new ShieldProviderRpcError(4100, 'Burner Shield session disconnected or rotated during confirmation');
     }
     if (currentChainId !== opChainId) {
@@ -557,11 +596,85 @@ export function createShieldEip1193Provider(deps: ShieldProviderDeps): ShieldEip
     return pollSchedule[Math.min(step, pollSchedule.length - 1)] ?? 5_000;
   }
 
-  function startBackgroundPoller(
-    initialJob: IShieldRelayJob,
-    burnerSnapshot: IShieldBurner,
-    addedApprovalKeys: readonly string[]
-  ): void {
+  async function rollbackJobApprovals(job: IShieldRelayJob, burnerHint?: IShieldBurner): Promise<void> {
+    const key = job.jobId.toLowerCase();
+    const rollback = jobRollbacks.get(key);
+    jobRollbacks.delete(key);
+    if (!rollback || (rollback.addedKeys.size === 0 && rollback.priorRecords.size === 0)) {
+      return;
+    }
+
+    const expected = { epoch: rollback.burnerEpoch, address: rollback.burnerAddress };
+    if (connectedBurner !== null && !matchesConnectedBurner(expected)) {
+      return;
+    }
+
+    const liveBurner = matchesConnectedBurner(expected) ? connectedBurner! : burnerHint;
+    if (!liveBurner || !sameHex(liveBurner.address, expected.address) || liveBurner.epoch !== expected.epoch) {
+      return;
+    }
+
+    const map = new Map<string, ShieldApprovalRecord>();
+    for (const rec of liveBurner.activeApprovals) {
+      map.set(approvalRecordKey(rec.chainId, rec.standard, rec.tokenAddress, rec.spender), rec);
+    }
+    for (const addedKey of rollback.addedKeys) {
+      map.delete(addedKey);
+    }
+    for (const [priorKey, priorRec] of rollback.priorRecords) {
+      map.set(priorKey, priorRec);
+    }
+    const activeApprovals = [...map.values()];
+
+    try {
+      const updated = await deps.updateBurner(deps.accountPublicKey, deps.origin, {
+        dirtyApprovals: activeApprovals.length > 0,
+        activeApprovals,
+        expectedEpoch: expected.epoch,
+        expectedAddress: expected.address
+      });
+      if (matchesConnectedBurner(expected)) {
+        connectedBurner = updated;
+      }
+    } catch {
+      // Ignore stale-epoch or retired-burner rejections during async rollback.
+    }
+  }
+
+  async function handleJobTransition(job: IShieldRelayJob, burnerHint?: IShieldBurner): Promise<void> {
+    if (job.status === 'pending') {
+      deps.onJobUpdated?.(job);
+      return;
+    }
+
+    const key = job.jobId.toLowerCase();
+    const rememberedBurner = jobBurners.get(key);
+    jobBurners.delete(key);
+    const effectiveHint = burnerHint ?? rememberedBurner;
+
+    if (job.status === 'reverted' || job.status === 'expired') {
+      await rollbackJobApprovals(job, effectiveHint);
+    } else {
+      jobRollbacks.delete(key);
+    }
+
+    deps.onJobUpdated?.(job);
+
+    if (job.status === 'succeeded') {
+      const settledBurner = effectiveHint
+        ? matchesConnectedBurner(effectiveHint)
+          ? connectedBurner!
+          : effectiveHint
+        : connectedBurner !== null && sameHex(connectedBurner.address, job.burnerAddress)
+          ? connectedBurner
+          : undefined;
+      if (settledBurner) {
+        await deps.onJobSettled?.(settledBurner, job);
+      }
+    }
+  }
+
+  function startBackgroundPoller(initialJob: IShieldRelayJob, burnerSnapshot: IShieldBurner): void {
     if (initialJob.status !== 'pending' || activePollers.has(initialJob.jobId)) return;
     const poller = (async () => {
       let current = initialJob;
@@ -570,50 +683,46 @@ export function createShieldEip1193Provider(deps: ShieldProviderDeps): ShieldEip
       while (current.status === 'pending' && step < maxChecks) {
         await sleep(nextPollInterval(step));
         step += 1;
+        const latestBeforePoll = await relayStore.getJob(current.jobId);
+        if (latestBeforePoll && latestBeforePoll.status !== 'pending') {
+          current = latestBeforePoll;
+          break;
+        }
         try {
           const remote = await doFetchJob({ id: current.jobId, chainId: current.chainId });
           assertRelayJobMatches(remote, current.jobId);
-          const hashes = new Set(current.sentHashes.map(h => h.toLowerCase() as Hex));
-          if (remote.txHash) {
-            hashes.add(remote.txHash.toLowerCase() as Hex);
+          const latestAfterPoll = await relayStore.getJob(current.jobId);
+          if (latestAfterPoll && latestAfterPoll.status !== 'pending') {
+            current = latestAfterPoll;
+            break;
           }
-          current = {
-            ...current,
-            sentHashes: [...hashes],
-            finalTxHash:
-              remote.state === 'pending' || !remote.txHash ? undefined : (remote.txHash.toLowerCase() as Hex),
-            status: remote.state,
-            updatedAt: now()
-          };
-          await relayStore.putJob(current);
-          deps.onJobUpdated?.(current);
-          if (current.status === 'succeeded') {
-            await deps.onJobSettled?.(burnerSnapshot, current);
-          } else if ((current.status === 'reverted' || current.status === 'expired') && addedApprovalKeys.length > 0) {
-            const addedSet = new Set(addedApprovalKeys);
-            const activeApprovals = (connectedBurner?.activeApprovals ?? burnerSnapshot.activeApprovals).filter(
-              rec => !addedSet.has(`${rec.chainId}:${rec.tokenAddress}:${rec.spender}`)
-            );
-            connectedBurner = await deps.updateBurner(deps.accountPublicKey, deps.origin, {
-              dirtyApprovals: activeApprovals.length > 0,
-              activeApprovals
-            });
+          const hashes = new Set(current.sentHashes.map(h => h.toLowerCase() as Hex));
+          const remoteTxHash = remote.txHash ? (remote.txHash.toLowerCase() as Hex) : undefined;
+          const hasNewHash = remoteTxHash !== undefined && !hashes.has(remoteTxHash);
+          if (remote.state !== current.status || hasNewHash) {
+            if (remoteTxHash) {
+              hashes.add(remoteTxHash);
+            }
+            current = {
+              ...current,
+              sentHashes: [...hashes],
+              finalTxHash: remote.state === 'pending' || !remoteTxHash ? undefined : remoteTxHash,
+              status: remote.state,
+              updatedAt: now()
+            };
+            await relayStore.putJob(current);
+            await handleJobTransition(current, burnerSnapshot);
           }
         } catch (err) {
           if (err instanceof RelayApiError && err.code === 'not_found' && now() / 1000 > current.deadline + 120) {
+            const latestOn404 = await relayStore.getJob(current.jobId);
+            if (latestOn404 && latestOn404.status !== 'pending') {
+              current = latestOn404;
+              break;
+            }
             current = { ...current, status: 'expired', updatedAt: now() };
             await relayStore.putJob(current);
-            deps.onJobUpdated?.(current);
-            if (addedApprovalKeys.length > 0) {
-              const addedSet = new Set(addedApprovalKeys);
-              const activeApprovals = (connectedBurner?.activeApprovals ?? burnerSnapshot.activeApprovals).filter(
-                rec => !addedSet.has(`${rec.chainId}:${rec.tokenAddress}:${rec.spender}`)
-              );
-              connectedBurner = await deps.updateBurner(deps.accountPublicKey, deps.origin, {
-                dirtyApprovals: activeApprovals.length > 0,
-                activeApprovals
-              });
-            }
+            await handleJobTransition(current, burnerSnapshot);
             break;
           }
           // Transient poll failures continue along backoff schedule.
@@ -766,6 +875,7 @@ export function createShieldEip1193Provider(deps: ShieldProviderDeps): ShieldEip
     let confirmedCalls = workingCalls;
     let preReviewed: Awaited<ReturnType<typeof prepareAccountAndFee>> | undefined;
     let simulation: RelaySimulationResult | undefined;
+    let preConfirmApprovals: DetectedCallApproval[] = [];
 
     if (!options?.skipConfirm) {
       // Simulating before asking user to confirm produces the asset/approval diff shown in ShieldConfirmSheet.
@@ -791,6 +901,7 @@ export function createShieldEip1193Provider(deps: ShieldProviderDeps): ShieldEip
       }
 
       const detectedApprovals = extractApprovalIntents(workingCalls);
+      preConfirmApprovals = detectedApprovals;
       const decision = await deps.confirmAction({
         kind: 'tx',
         origin: deps.origin,
@@ -812,18 +923,33 @@ export function createShieldEip1193Provider(deps: ShieldProviderDeps): ShieldEip
       }
     }
 
-    const finalApprovals = [
-      ...(simulation?.approvalChanges ?? []).map((c, idx) => ({
+    const excludePreConfirmSimKeys =
+      confirmedCalls !== workingCalls
+        ? new Set(
+            preConfirmApprovals.map(intent =>
+              approvalRecordKey(opChainId, intent.standard, intent.token, intent.spender)
+            )
+          )
+        : undefined;
+    const simApprovals: DetectedCallApproval[] = (simulation?.approvalChanges ?? [])
+      .map((c, idx) => ({
         callIndex: idx,
         standard: c.standard,
-        token: c.token,
-        spender: c.spender,
+        token: c.token.toLowerCase() as Address,
+        spender: c.spender.toLowerCase() as Address,
         amount: c.amount,
         isUnlimited: c.unlimited
-      })),
+      }))
+      .filter(
+        c =>
+          !excludePreConfirmSimKeys ||
+          !excludePreConfirmSimKeys.has(approvalRecordKey(opChainId, c.standard, c.token, c.spender))
+      );
+    const finalApprovals: DetectedCallApproval[] = [
+      ...simApprovals,
       ...extractApprovalIntents(confirmedCalls).map((intent, idx) => ({
         ...intent,
-        callIndex: (simulation?.approvalChanges?.length ?? 0) + idx
+        callIndex: simApprovals.length + idx
       }))
     ];
 
@@ -950,13 +1076,14 @@ export function createShieldEip1193Provider(deps: ShieldProviderDeps): ShieldEip
     }
     assertRelayJobMatches(relayJob, expectedDigest);
 
+    const initialTxHash = relayJob.txHash ? (relayJob.txHash.toLowerCase() as Hex) : undefined;
     const record: IShieldRelayJob = {
       jobId: relayJob.id.toLowerCase() as Hex,
       chainId: opChainId,
       burnerAddress: burnerSnapshot.address,
       origin: deps.origin,
-      sentHashes: [relayJob.txHash.toLowerCase() as Hex],
-      ...(relayJob.state !== 'pending' ? { finalTxHash: relayJob.txHash.toLowerCase() as Hex } : {}),
+      sentHashes: initialTxHash ? [initialTxHash] : [],
+      ...(relayJob.state !== 'pending' && initialTxHash ? { finalTxHash: initialTxHash } : {}),
       ...(batchId !== undefined ? { batchId } : {}),
       deadline,
       status: relayJob.state,
@@ -964,23 +1091,63 @@ export function createShieldEip1193Provider(deps: ShieldProviderDeps): ShieldEip
     };
     await relayStore.putJob(record);
 
-    let addedApprovalKeys: string[] = [];
-    if (finalApprovals.length > 0) {
-      const merged = mergeApprovalRecords(burnerSnapshot.activeApprovals, finalApprovals, opChainId, now());
-      addedApprovalKeys = merged.addedKeys;
-      connectedBurner = await deps.updateBurner(deps.accountPublicKey, deps.origin, {
-        dirtyApprovals: merged.dirtyApprovals,
-        activeApprovals: merged.activeApprovals,
-        lastActiveAt: now()
-      });
-    } else {
-      connectedBurner = await deps.updateBurner(deps.accountPublicKey, deps.origin, { lastActiveAt: now() });
+    const isTerminalFailure = record.status === 'reverted' || record.status === 'expired';
+    let liveBurnerForJob: IShieldBurner = matchesConnectedBurner(burnerSnapshot) ? connectedBurner! : burnerSnapshot;
+    let pendingRollback: JobApprovalRollback | undefined;
+
+    if (connectedBurner === null || matchesConnectedBurner(burnerSnapshot)) {
+      if (!isTerminalFailure && finalApprovals.length > 0) {
+        const merged = mergeApprovalRecords(liveBurnerForJob.activeApprovals, finalApprovals, opChainId, now());
+        try {
+          const updated = await deps.updateBurner(deps.accountPublicKey, deps.origin, {
+            dirtyApprovals: merged.dirtyApprovals,
+            activeApprovals: merged.activeApprovals,
+            lastActiveAt: now(),
+            expectedEpoch: burnerSnapshot.epoch,
+            expectedAddress: burnerSnapshot.address
+          });
+          liveBurnerForJob = updated;
+          if (matchesConnectedBurner(burnerSnapshot)) {
+            connectedBurner = updated;
+          }
+          if (
+            record.status === 'pending' &&
+            (merged.rollback.addedKeys.size > 0 || merged.rollback.priorRecords.size > 0)
+          ) {
+            pendingRollback = {
+              burnerEpoch: burnerSnapshot.epoch,
+              burnerAddress: burnerSnapshot.address,
+              ...merged.rollback
+            };
+          }
+        } catch {
+          // Ignore stale-epoch or retired-burner rejections if rotated/retired during submission.
+        }
+      } else {
+        try {
+          const updated = await deps.updateBurner(deps.accountPublicKey, deps.origin, {
+            lastActiveAt: now(),
+            expectedEpoch: burnerSnapshot.epoch,
+            expectedAddress: burnerSnapshot.address
+          });
+          liveBurnerForJob = updated;
+          if (matchesConnectedBurner(burnerSnapshot)) {
+            connectedBurner = updated;
+          }
+        } catch {
+          // Ignore stale-epoch or retired-burner rejections if rotated/retired during submission.
+        }
+      }
     }
 
-    if (record.status === 'succeeded') {
-      await deps.onJobSettled?.(connectedBurner, record);
+    if (record.status === 'pending') {
+      if (pendingRollback) {
+        jobRollbacks.set(record.jobId, pendingRollback);
+      }
+      jobBurners.set(record.jobId, liveBurnerForJob);
+      startBackgroundPoller(record, liveBurnerForJob);
     } else {
-      startBackgroundPoller(record, connectedBurner, addedApprovalKeys);
+      await handleJobTransition(record, liveBurnerForJob);
     }
     return record;
   }
@@ -1038,7 +1205,15 @@ export function createShieldEip1193Provider(deps: ShieldProviderDeps): ShieldEip
             if (nextChainId !== currentChainId) {
               currentChainId = nextChainId;
               if (connectedBurner) {
-                connectedBurner = await deps.updateBurner(deps.accountPublicKey, deps.origin, { chainId: nextChainId });
+                const switchingBurner = connectedBurner;
+                const updated = await deps.updateBurner(deps.accountPublicKey, deps.origin, {
+                  chainId: nextChainId,
+                  expectedEpoch: switchingBurner.epoch,
+                  expectedAddress: switchingBurner.address
+                });
+                if (matchesConnectedBurner(switchingBurner)) {
+                  connectedBurner = updated;
+                }
               }
               emit('chainChanged', toHex(nextChainId));
             }
@@ -1098,17 +1273,27 @@ export function createShieldEip1193Provider(deps: ShieldProviderDeps): ShieldEip
               try {
                 const fresh = await doFetchJob({ id: stored.jobId, chainId: stored.chainId });
                 assertRelayJobMatches(fresh, stored.jobId);
-                if (fresh.state !== stored.status || fresh.txHash.toLowerCase() !== stored.sentHashes[0]) {
-                  const hashes = new Set(stored.sentHashes.map(h => h.toLowerCase() as Hex));
-                  hashes.add(fresh.txHash.toLowerCase() as Hex);
-                  stored = {
-                    ...stored,
-                    sentHashes: [...hashes],
-                    finalTxHash: fresh.state === 'pending' ? undefined : (fresh.txHash.toLowerCase() as Hex),
-                    status: fresh.state,
-                    updatedAt: now()
-                  };
-                  await relayStore.putJob(stored);
+                const latest = (await relayStore.getJob(stored.jobId)) ?? stored;
+                if (latest.status !== 'pending') {
+                  stored = latest;
+                } else {
+                  const hashes = new Set(latest.sentHashes.map(h => h.toLowerCase() as Hex));
+                  const freshTxHash = fresh.txHash ? (fresh.txHash.toLowerCase() as Hex) : undefined;
+                  const hasNewHash = freshTxHash !== undefined && !hashes.has(freshTxHash);
+                  if (fresh.state !== latest.status || hasNewHash) {
+                    if (freshTxHash) {
+                      hashes.add(freshTxHash);
+                    }
+                    stored = {
+                      ...latest,
+                      sentHashes: [...hashes],
+                      finalTxHash: fresh.state === 'pending' || !freshTxHash ? undefined : freshTxHash,
+                      status: fresh.state,
+                      updatedAt: now()
+                    };
+                    await relayStore.putJob(stored);
+                    await handleJobTransition(stored);
+                  }
                 }
               } catch {
                 // Keep persisted status if relay status poll momentarily fails.
@@ -1195,13 +1380,23 @@ export function createShieldEip1193Provider(deps: ShieldProviderDeps): ShieldEip
             if (!decision.approved) throw new ShieldProviderRpcError(4001, 'User rejected typed data signature');
             assertActiveContext(burnerSnapshot, opChainId);
             const res = await deps.signTypedData(deps.accountPublicKey, deps.origin, opChainId, parsedTypedData);
-            if (detectedApprovals.length > 0) {
-              const merged = mergeApprovalRecords(burnerSnapshot.activeApprovals, detectedApprovals, opChainId, now());
-              connectedBurner = await deps.updateBurner(deps.accountPublicKey, deps.origin, {
-                dirtyApprovals: merged.dirtyApprovals,
-                activeApprovals: merged.activeApprovals,
-                lastActiveAt: now()
-              });
+            if (detectedApprovals.length > 0 && (connectedBurner === null || matchesConnectedBurner(burnerSnapshot))) {
+              const liveBurner = matchesConnectedBurner(burnerSnapshot) ? connectedBurner! : burnerSnapshot;
+              const merged = mergeApprovalRecords(liveBurner.activeApprovals, detectedApprovals, opChainId, now());
+              try {
+                const updated = await deps.updateBurner(deps.accountPublicKey, deps.origin, {
+                  dirtyApprovals: merged.dirtyApprovals,
+                  activeApprovals: merged.activeApprovals,
+                  lastActiveAt: now(),
+                  expectedEpoch: burnerSnapshot.epoch,
+                  expectedAddress: burnerSnapshot.address
+                });
+                if (matchesConnectedBurner(burnerSnapshot)) {
+                  connectedBurner = updated;
+                }
+              } catch {
+                // Ignore stale-epoch or retired-burner rejections if rotated/retired during signing.
+              }
             }
             return res.signature as T;
           });

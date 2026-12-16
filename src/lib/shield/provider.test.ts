@@ -1157,4 +1157,288 @@ describe('Shield EIP-1193 + EIP-5792 Provider', () => {
       })
     ).rejects.toBeInstanceOf(RelayMismatchError);
   });
+
+  it('tracks ERC-20 vs Permit2 separately, rolls back revoked/updated approvals and immediate reverts, syncs wallet_getCallsStatus, and isolates revoked/rotated burners', async () => {
+    const erc20Approve10 = encodeFunctionData({ abi: erc20Abi, functionName: 'approve', args: [SPENDER, 10_000_000n] });
+    const erc20Revoke = encodeFunctionData({ abi: erc20Abi, functionName: 'approve', args: [SPENDER, 0n] });
+    const permit2Abi = parseAbi([
+      'function approve(address token, address spender, uint160 amount, uint48 expiration)'
+    ]);
+    const permit2Approve = encodeFunctionData({
+      abi: permit2Abi,
+      functionName: 'approve',
+      args: [USDC, SPENDER, 5_000_000n, 1_900_000_000]
+    });
+
+    // Reverting revoke(0n) restores previous ERC-20 approval and dirtyApprovals = true; ERC-20 + Permit2 coexist without colliding.
+    let jobPollState: 'pending' | 'reverted' | 'succeeded' = 'pending';
+    const initialApproval = {
+      chainId: 8453,
+      tokenAddress: USDC.toLowerCase() as Address,
+      spender: SPENDER.toLowerCase() as Address,
+      amount: '10000000',
+      isUnlimited: false,
+      standard: 'erc20' as const,
+      updatedAt: NOW_MS
+    };
+    let seeded = makeBurner({ dirtyApprovals: true, activeApprovals: [initialApproval] });
+    const hRevoke = harness({
+      getOrCreateBurner: async () => seeded,
+      updateBurner: async (_pk, _orig, patch) => {
+        seeded = { ...seeded, ...patch };
+        return seeded;
+      },
+      fetchRelayJob: async q => ({
+        id: q.id,
+        state: jobPollState,
+        txHash: `0x${'dd'.repeat(32)}` as Hex
+      })
+    });
+    await hRevoke.provider.request({ method: 'eth_requestAccounts' });
+    await hRevoke.provider.request({
+      method: 'wallet_sendCalls',
+      params: [
+        {
+          calls: [
+            { to: USDC, data: erc20Revoke },
+            { to: SHIELD_CANONICAL_PERMIT2, data: permit2Approve }
+          ]
+        }
+      ]
+    });
+    expect(seeded.activeApprovals.some(a => a.standard === 'permit2')).toBe(true);
+    expect(hRevoke.provider.getConnectedBurner()?.activeApprovals.some(a => a.standard === 'permit2')).toBe(true);
+    jobPollState = 'reverted';
+    const job0 = [...hRevoke.store.jobs.values()][0]!;
+    await hRevoke.provider.waitForJobForTests(job0.jobId);
+    expect(seeded.dirtyApprovals).toBe(true);
+    expect(seeded.activeApprovals).toEqual([expect.objectContaining({ standard: 'erc20', amount: '10000000' })]);
+
+    // Reverting an allowance update restores the prior allowance amount instead of deleting it.
+    let updateBurnerState = makeBurner({ dirtyApprovals: true, activeApprovals: [initialApproval] });
+    let updatePollState: 'pending' | 'reverted' = 'pending';
+    const erc20Approve20 = encodeFunctionData({ abi: erc20Abi, functionName: 'approve', args: [SPENDER, 20_000_000n] });
+    const hUpdate = harness({
+      getOrCreateBurner: async () => updateBurnerState,
+      updateBurner: async (_pk, _orig, patch) => {
+        updateBurnerState = { ...updateBurnerState, ...patch };
+        return updateBurnerState;
+      },
+      fetchRelayJob: async q => ({
+        id: q.id,
+        state: updatePollState,
+        txHash: `0x${'dd'.repeat(32)}` as Hex
+      })
+    });
+    await hUpdate.provider.request({ method: 'eth_requestAccounts' });
+    await hUpdate.provider.request({
+      method: 'eth_sendTransaction',
+      params: [{ to: USDC, data: erc20Approve20 }]
+    });
+    expect(updateBurnerState.activeApprovals[0]?.amount).toBe('20000000');
+    updatePollState = 'reverted';
+    const updateJob = [...hUpdate.store.jobs.values()][0]!;
+    await hUpdate.provider.waitForJobForTests(updateJob.jobId);
+    expect(updateBurnerState.dirtyApprovals).toBe(true);
+    expect(updateBurnerState.activeApprovals).toEqual([
+      expect.objectContaining({ standard: 'erc20', amount: '10000000' })
+    ]);
+
+    // Post-clamp drop/revoke overrides pre-clamp simulation approval diffs while retaining indirect simulation approvals.
+    const hDropClamp = harness({
+      simulateBatch: async () => ({
+        ok: true,
+        gasEstimate: 50_000n,
+        limitedSimulation: false,
+        assetChanges: [],
+        approvalChanges: [
+          {
+            token: USDC.toUpperCase() as Address,
+            spender: SPENDER.toUpperCase() as Address,
+            amount: 10_000_000n,
+            unlimited: false,
+            standard: 'erc20'
+          },
+          {
+            token: WETH.toUpperCase() as Address,
+            spender: SPENDER.toUpperCase() as Address,
+            amount: 7_000n,
+            unlimited: false,
+            standard: 'erc20'
+          }
+        ]
+      }),
+      confirmAction: async () => ({
+        approved: true,
+        clampedCalls: [{ to: TARGET, value: 0n, data: '0xdeadbeef' }]
+      })
+    });
+    await hDropClamp.provider.request({ method: 'eth_requestAccounts' });
+    await hDropClamp.provider.request({
+      method: 'wallet_sendCalls',
+      params: [
+        {
+          calls: [
+            { to: USDC, data: erc20Approve10 },
+            { to: TARGET, data: '0xdeadbeef' }
+          ]
+        }
+      ]
+    });
+    expect(hDropClamp.getBurner().activeApprovals).toEqual([
+      expect.objectContaining({ tokenAddress: WETH.toLowerCase(), amount: '7000' })
+    ]);
+
+    // Immediate reverted submitRelay does not keep new approvals stuck dirty.
+    const immReverted = harness({
+      submitRelay: async sub => ({
+        id: batchDigest(
+          CHAIN_CFG.calibur,
+          {
+            chainId: sub.chainId,
+            evmAddress: sub.evmAddress,
+            executor: EXECUTOR,
+            batchNonce: sub.batchNonce,
+            salt: sub.salt,
+            deadline: sub.deadline
+          },
+          sub.calls
+        ),
+        state: 'reverted',
+        txHash: `0x${'ee'.repeat(32)}`
+      })
+    });
+    await immReverted.provider.request({ method: 'eth_requestAccounts' });
+    await immReverted.provider.request({
+      method: 'eth_sendTransaction',
+      params: [{ to: USDC, data: erc20Approve10 }]
+    });
+    expect(immReverted.getBurner().dirtyApprovals).toBe(false);
+    expect(immReverted.getBurner().activeApprovals).toEqual([]);
+
+    // wallet_getCallsStatus fires onJobUpdated / onJobSettled and rolls back without crashing when txHash is empty/undefined.
+    const onUpdated = jest.fn();
+    const onSettled = jest.fn();
+    const hydrated = harness({
+      onJobUpdated: onUpdated,
+      onJobSettled: onSettled,
+      fetchRelayJob: async q => ({ id: q.id, state: 'reverted', txHash: undefined as unknown as Hex })
+    });
+    const pendingBurner = makeBurner({ dirtyApprovals: true, activeApprovals: [initialApproval] });
+    hydrated.provider.hydrateConnectedBurner(pendingBurner);
+    const hydratedJobId = `0x${'44'.repeat(32)}` as Hex;
+    const hydratedBatchId = `0x${'55'.repeat(32)}` as Hex;
+    await hydrated.store.putJob({
+      jobId: hydratedJobId,
+      batchId: hydratedBatchId,
+      chainId: 8453,
+      burnerAddress: BURNER_ADDR,
+      origin: 'https://app.uniswap.org',
+      sentHashes: [`0x${'12'.repeat(32)}`],
+      deadline: Math.floor(NOW_MS / 1000) + 600,
+      status: 'pending',
+      updatedAt: NOW_MS
+    });
+    const callsStatus = await hydrated.provider.request<{ status: number }>({
+      method: 'wallet_getCallsStatus',
+      params: [hydratedBatchId]
+    });
+    expect(callsStatus.status).toBe(500);
+    expect(onUpdated).toHaveBeenCalledWith(expect.objectContaining({ status: 'reverted' }));
+
+    // wallet_getCallsStatus checks Set membership across sentHashes and fires onJobUpdated + onJobSettled on succeeded.
+    const onSucceededUpdated = jest.fn();
+    const onSucceededSettled = jest.fn();
+    const hashA = `0x${'12'.repeat(32)}` as Hex;
+    const hashB = `0x${'34'.repeat(32)}` as Hex;
+    let callsPollState: 'pending' | 'succeeded' = 'pending';
+    let callsPollHash: Hex | undefined = hashB;
+    const hStatusSet = harness({
+      onJobUpdated: onSucceededUpdated,
+      onJobSettled: onSucceededSettled,
+      fetchRelayJob: async q => ({ id: q.id, state: callsPollState, txHash: callsPollHash as Hex })
+    });
+    hStatusSet.provider.hydrateConnectedBurner(makeBurner());
+    const setJobId = `0x${'66'.repeat(32)}` as Hex;
+    const setBatchId = `0x${'77'.repeat(32)}` as Hex;
+    await hStatusSet.store.putJob({
+      jobId: setJobId,
+      batchId: setBatchId,
+      chainId: 8453,
+      burnerAddress: BURNER_ADDR,
+      origin: 'https://app.uniswap.org',
+      sentHashes: [hashA, hashB],
+      deadline: Math.floor(NOW_MS / 1000) + 600,
+      status: 'pending',
+      updatedAt: NOW_MS
+    });
+    await hStatusSet.provider.request({ method: 'wallet_getCallsStatus', params: [setBatchId] });
+    expect(onSucceededUpdated).not.toHaveBeenCalled();
+
+    callsPollState = 'succeeded';
+    callsPollHash = undefined;
+    const settledStatus = await hStatusSet.provider.request<{ status: number }>({
+      method: 'wallet_getCallsStatus',
+      params: [setBatchId]
+    });
+    expect(settledStatus.status).toBe(200);
+    expect(onSucceededUpdated).toHaveBeenCalledWith(expect.objectContaining({ status: 'succeeded' }));
+    expect(onSucceededSettled).toHaveBeenCalledWith(
+      expect.objectContaining({ address: BURNER_ADDR }),
+      expect.objectContaining({ status: 'succeeded' })
+    );
+
+    // Reverted background poller after wallet_revokePermissions must NOT resurrect connectedBurner.
+    const revokeH = harness({
+      fetchRelayJob: async q => ({ id: q.id, state: 'reverted', txHash: `0x${'cc'.repeat(32)}` as Hex })
+    });
+    await revokeH.provider.request({ method: 'eth_requestAccounts' });
+    await revokeH.provider.request({
+      method: 'eth_sendTransaction',
+      params: [{ to: USDC, data: erc20Approve10 }]
+    });
+    await revokeH.provider.request({ method: 'wallet_revokePermissions' });
+    const revJob = [...revokeH.store.jobs.values()][0]!;
+    await revokeH.provider.waitForJobForTests(revJob.jobId);
+    expect(await revokeH.provider.request({ method: 'eth_accounts' })).toEqual([]);
+    expect(revokeH.getBurner().dirtyApprovals).toBe(false);
+    expect(revokeH.getBurner().activeApprovals).toEqual([]);
+
+    // wallet_revokePermissions during async eth_signTypedData_v4 signing must NOT resurrect connectedBurner.
+    let resolveSignTyped!: (val: { signature: Hex; erc1271Signature: Hex; address: Address }) => void;
+    const hRevokeTyped = harness({
+      signTypedData: () =>
+        new Promise(resolve => {
+          resolveSignTyped = resolve;
+        })
+    });
+    await hRevokeTyped.provider.request({ method: 'eth_requestAccounts' });
+    const permit2TypedData = {
+      domain: { name: 'Permit2', chainId: 8453, verifyingContract: SHIELD_CANONICAL_PERMIT2 },
+      primaryType: 'PermitSingle',
+      types: { PermitSingle: [{ name: 'details', type: 'PermitDetails' }] },
+      message: {
+        spender: SPENDER,
+        details: {
+          token: USDC,
+          amount: '1000000',
+          expiration: '1900000000',
+          nonce: '0'
+        }
+      }
+    };
+    const typedPromise = hRevokeTyped.provider.request<Hex>({
+      method: 'eth_signTypedData_v4',
+      params: [BURNER_ADDR, JSON.stringify(permit2TypedData)]
+    });
+    await new Promise(resolve => setTimeout(resolve, 0));
+    await hRevokeTyped.provider.request({ method: 'wallet_revokePermissions' });
+    resolveSignTyped({
+      signature: `0x${'ff'.repeat(65)}`,
+      erc1271Signature: `0x${'ff'.repeat(65)}`,
+      address: BURNER_ADDR
+    });
+    await typedPromise;
+    expect(await hRevokeTyped.provider.request({ method: 'eth_accounts' })).toEqual([]);
+  });
 });
