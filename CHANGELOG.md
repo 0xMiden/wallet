@@ -2,7 +2,7 @@
 
 ## 1.19.6 (TBD)
 
-- [CHANGE][ui] Design polish: Allo app-wide; new onboarding illustrations and design-matched onboarding steps; Activity in the tab bar with Markets in the top bar; Activity-style success receipts for send, receive, swap and bridge; one grey, one red, shared empty states, 16px radii, one toggle and dark-mode fixes.
+- [CHANGE][ui] Design polish: Allo app-wide; new onboarding illustrations and design-matched onboarding steps; Activity in the tab bar with Markets in the top bar; Activity-style success receipts for send, receive, swap and bridge; one grey, one red, shared empty states, 16px radii, one toggle and dark-mode fixes; a badge-earned celebration sheet, status seals on My badges with tap-to-earn and tap-to-spin, a tap-to-reveal recipient address on send review, and the Activity send detail in the receipt layout.
 - [CHANGE][ci] Reduce E2E runner spend by gating PR iOS simulator runs to native/iOS changes, reusing recent exact-SHA green runs in Release E2E, sharing `ios-e2e-app-v3` simulator build caches across iOS workflows, and moving public-testnet Chrome suites onto `ubuntu-latest`.
 
 ## 1.19.5 (2026-12-15)

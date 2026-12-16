@@ -11,6 +11,7 @@ import { Button, ButtonVariant } from 'components/Button';
 import { accentForTransactionType } from 'components/flow/accent';
 import { FlowLayout } from 'components/flow/FlowLayout';
 import { useFlowPresentation } from 'components/flow/FlowPresentation';
+import { SwapOrderTypeTag, swapOrderTypeOf } from 'components/SwapOrderTypeTag';
 import { DetailRow } from 'components/ui/DetailCard';
 import { StatusBadge } from 'components/ui/StatusBadge';
 import { TokenAmount } from 'components/ui/TokenAmount';
@@ -151,6 +152,11 @@ export const SwapSuccess: FC<TransactionSuccessProps> = ({ transaction, txHash, 
               <StatusBadge status="open" size="md" live />
             </DetailRow>
             {placedAt && <DetailRow label={t('date')}>{placedAt}</DetailRow>}
+            {transaction && (
+              <DetailRow label={t('swapOrderType')} data-testid="swap-success-order-type">
+                <SwapOrderTypeTag orderType={swapOrderTypeOf(transaction)} />
+              </DetailRow>
+            )}
             {/* Every token amount carries its token's logo. */}
             {offeredText && (
               <DetailRow label={t('swapPaying')} token={{ faucetId: transaction?.faucetId }}>

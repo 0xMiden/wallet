@@ -41,6 +41,7 @@ import { setOperationTransport } from 'lib/telemetry/report-operation';
 import { DialogsProvider } from 'lib/ui/dialog';
 import { AppKitProvider } from 'lib/walletconnect/appkit';
 import * as Woozie from 'lib/woozie';
+import { BadgeEarnedSheet } from 'screens/badges/BadgeEarnedSheet';
 import { PendingDepositArrivalWatcher } from 'screens/deposit-flow/PendingDepositArrivalWatcher';
 import { RedPacketClaimPrompt } from 'screens/red-packets/RedPacketClaimPrompt';
 import '../i18n';
@@ -139,6 +140,7 @@ const App: FC<AppProps> = ({ env }) => {
                                   <OpenLinkPrompt />
                                   <BreadConnectPrompt />
                                   <RedPacketClaimPrompt />
+                                  <BadgeEarnedSheet />
                                   <PageRouter />
                                 </UpdateNotificationProvider>
                               </DappBrowserProvider>
@@ -150,6 +152,7 @@ const App: FC<AppProps> = ({ env }) => {
                                 <GuardianRecoveryProvider />
                                 <PendingDepositArrivalWatcher />
                                 <RedPacketClaimPrompt />
+                                <BadgeEarnedSheet />
                                 <PageRouter />
                               </UpdateNotificationProvider>
                             )}

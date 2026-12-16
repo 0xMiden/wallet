@@ -74,7 +74,14 @@ jest.mock('lib/shared/format', () => ({
   formatAmount: (amount: bigint) => String(amount)
 }));
 
-const mockState = { assetsMetadata: {} as Record<string, { symbol?: string; decimals?: number }> | undefined };
+const mockState = {
+  assetsMetadata: {} as Record<string, { symbol?: string; decimals?: number }> | undefined,
+  tokenPrices: {}
+};
+
+/** The colour of the receipt's direction mark, the badge on the token logo. */
+const directionMarkColor = (container: HTMLElement): string | undefined =>
+  container.querySelector<HTMLElement>('[style*="background-color"]')?.style.backgroundColor;
 
 const mockOpenExternalUrl = jest.fn();
 jest.mock('lib/mobile/external-browser', () => ({
@@ -95,8 +102,11 @@ jest.mock('app/icons/v2', () => ({
 }));
 
 jest.mock('components/TokenLogo', () => ({
-  TokenLogo: ({ faucetId }: { faucetId: string | undefined }) => (
-    <span data-testid="receipt-token-logo" data-faucet-id={faucetId ?? ''} />
+  // An absent faucet reads 'none', so a test can still tell it from an empty-string id.
+  TokenLogo: ({ faucetId, badge }: { faucetId: string | undefined; badge?: React.ReactNode }) => (
+    <span data-testid="receipt-token-logo" data-faucet-id={faucetId ?? 'none'}>
+      {badge}
+    </span>
   )
 }));
 
@@ -246,16 +256,12 @@ describe('TransactionSuccess', () => {
       />
     );
 
-    expect(container.textContent).toContain('to');
-    expect(container.textContent).toContain('Total Paid');
+    // The Activity layout: "You sent" over the amount, then the transfer's rows.
+    expect(container.textContent).toContain('youSent');
     expect(container.textContent).toContain('0.02 TST');
-    expect(container.textContent).toContain('Transaction ID');
-
-    // The source-tx row is clickable → wired to onViewExplorer.
-    const explorerButton = container.querySelector('button[aria-label="viewOnMidenscan"]') as HTMLButtonElement;
-    expect(explorerButton).not.toBeNull();
-    act(() => explorerButton.click());
-    expect(onViewExplorer).toHaveBeenCalledTimes(1);
+    expect(container.textContent).toContain('to');
+    expect(container.textContent).toContain('txIdLabel');
+    expect(container.textContent).toContain('0xabcdef1234567890');
 
     act(() => root.unmount());
   });
@@ -276,19 +282,14 @@ describe('TransactionSuccess', () => {
       />
     );
 
+    // The Activity layout: "You received", the sender as From, and the transaction id.
+    expect(container.textContent).toContain('youReceived');
     expect(container.textContent).toContain('from');
     expect(container.textContent).not.toContain('Total Paid');
-    expect(container.textContent).toContain('Total Accepted');
-    expect(container.textContent).toContain('Transfer IDs');
-    // Both accepted transfer ids render, truncated, in the Transfer IDs row.
-    expect(container.textContent).toContain('0xnote…aaaa');
-    expect(container.textContent).toContain('0xnote…bbbb');
-    // The summary pill's right side reads "Accepted" instead of an address.
-    expect(container.textContent).toContain('Accepted');
-    expect(container.textContent).toContain('Transaction ID');
-    // And its arrow is the received green — the colour this claim's icon carries in Activity
+    expect(container.textContent).toContain('txIdLabel');
+    // And its direction mark is the received green — the colour this claim's icon carries in Activity
     // and on its detail page — not the Send blue and not the Receive action's own token.
-    expect(container.querySelector('rect')?.style.fill).toBe('var(--tx-received)');
+    expect(directionMarkColor(container)).toBe('var(--tx-received)');
 
     act(() => root.unmount());
   });
@@ -311,7 +312,7 @@ describe('TransactionSuccess', () => {
       />
     );
 
-    expect(container.querySelector('rect')?.style.fill).toBe('#BA839F');
+    expect(directionMarkColor(container)).toBe('rgb(186, 131, 159)');
 
     act(() => root.unmount());
   });
@@ -332,7 +333,7 @@ describe('TransactionSuccess', () => {
       />
     );
 
-    expect(container.querySelector('rect')?.style.fill).toBe('var(--tx-bridge)');
+    expect(directionMarkColor(container)).toBe('var(--tx-bridge)');
 
     act(() => root.unmount());
   });
@@ -430,7 +431,7 @@ describe('TransactionSuccess', () => {
     }
   });
 
-  it('labels a USDCx receipt as submitted until the faucet confirms consumption', async () => {
+  it('labels a USDCx receipt as pending until the faucet confirms consumption', async () => {
     const transaction = baseTransaction({
       type: 'bridged-send',
       status: 2,
@@ -446,7 +447,7 @@ describe('TransactionSuccess', () => {
       <TransactionSuccess transaction={transaction} onDoneClick={() => {}} />
     );
     try {
-      expect(container.textContent).toContain('usdcxBurnSubmitted');
+      expect(container.textContent).toContain('usdcxBurnPending');
       expect(container.textContent).toContain('usdcxCircleWithdrawalNotice');
       expect(container.textContent).not.toContain('Payment Sent!');
       transaction.extraInputs.usdcxBurn.phase = 'confirmed';
@@ -454,7 +455,7 @@ describe('TransactionSuccess', () => {
         root.render(<TransactionSuccess transaction={transaction} onDoneClick={() => {}} />);
       });
       expect(container.textContent).toContain('usdcxBurnConfirmed');
-      expect(container.textContent).not.toContain('usdcxBurnSubmitted');
+      expect(container.textContent).not.toContain('usdcxBurnPending');
       transaction.extraInputs.usdcxBurn.destinationBalanceConfirmed = { balance: '1000000', blockNumber: '101' };
       await act(async () => {
         root.render(<TransactionSuccess transaction={transaction} onDoneClick={() => {}} />);
@@ -508,13 +509,10 @@ describe('TransactionSuccess', () => {
     );
     // Destination address comes from the bridged inputs.
     expect(container.textContent).toContain('to');
-    // Bridge sends carry a Route row: speed value + provider sub-line.
-    expect(container.textContent).toContain('Route');
+    // Bridge sends carry a Route row: speed and provider.
+    expect(container.textContent).toContain('route');
     expect(container.textContent).toContain('Fast');
     expect(container.textContent).toContain('Via Epoch');
-    // And the arrow is the bridge slate this row's glyph carries in Activity and on its detail
-    // page — not the badge's default, which is the plain Send blue.
-    expect(container.querySelector('rect')?.style.fill).toBe('var(--tx-bridge)');
     act(() => root.unmount());
   });
 
@@ -659,7 +657,7 @@ describe('TransactionSuccess', () => {
         onDoneClick={() => {}}
       />
     );
-    expect(container.textContent).toContain('Route');
+    expect(container.textContent).toContain('route');
     expect(container.textContent).toContain('Fast');
     expect(container.textContent).toContain('Via 1Click');
     expect(container.textContent).toContain('So1anaRecipient11111111111111111111111111111');

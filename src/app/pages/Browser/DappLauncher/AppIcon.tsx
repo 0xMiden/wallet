@@ -28,15 +28,8 @@ const tileVariants = cva('flex shrink-0 items-center justify-center overflow-hid
   defaultVariants: { size: 'row' }
 });
 
-const imageVariants = cva('object-contain', {
-  variants: {
-    size: {
-      row: 'h-7 w-7',
-      hero: 'h-12 w-12'
-    } satisfies Record<AppIconSize, string>
-  },
-  defaultVariants: { size: 'row' }
-});
+// The image fills the whole tile, edge to edge, clipped to its rounded corners.
+const imageVariants = 'h-full w-full object-cover';
 
 const letterVariants = cva('font-heading font-extrabold text-pure-white', {
   variants: {
@@ -92,7 +85,7 @@ export const AppIcon: FC<AppIconProps> = ({ url, name, icon, size = 'row', surfa
       {showLetter ? (
         <span className={letterVariants({ size })}>{appInitial(name, url)}</span>
       ) : (
-        <img src={icon} alt="" className={imageVariants({ size })} onError={() => setBroken(true)} draggable={false} />
+        <img src={icon} alt="" className={imageVariants} onError={() => setBroken(true)} draggable={false} />
       )}
     </span>
   );

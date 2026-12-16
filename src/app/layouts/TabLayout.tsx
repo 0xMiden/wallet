@@ -278,7 +278,7 @@ const TabLayout: FC<PropsWithChildren> = ({ children }) => {
     {
       id: 'me',
       label: t('profile'),
-      icon: <Icon name={IconName.User} className="w-6 h-6" fill="currentColor" />,
+      icon: <Icon name={IconName.UserFill} className="w-6 h-6" fill="currentColor" />,
       unread: hasUnreadBadges ? { label: t('activityUnread') } : undefined
     }
   ];

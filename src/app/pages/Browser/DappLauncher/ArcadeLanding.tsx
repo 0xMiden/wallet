@@ -7,7 +7,6 @@ import { Button } from 'components/ui/Button';
 import { CardButton } from 'components/ui/Card';
 import { DetailCard, DetailRow } from 'components/ui/DetailCard';
 import { EmptyState } from 'components/ui/EmptyState';
-import { IconCircle } from 'components/ui/FactRow';
 import { Notice } from 'components/ui/Notice';
 import { PromptCarousel } from 'components/ui/PromptCarousel';
 import { SectionHeader } from 'components/ui/SectionHeader';
@@ -133,9 +132,7 @@ export const ArcadeLanding: React.FC<{ catalog: ExploreView; pending: boolean; o
             onClick={() => navigate(action.path)}
             className="flex h-13 min-w-0 flex-1 items-center justify-center gap-2 rounded-full"
           >
-            <IconCircle className="bg-accent-tint text-accent-tint-ink">
-              <Icon name={action.icon} size="sm" />
-            </IconCircle>
+            <Icon name={action.icon} size="sm" className="shrink-0 text-accent-tint-ink" />
             <span className="truncate text-row-title font-extrabold text-ink">{action.label}</span>
           </CardButton>
         ))}

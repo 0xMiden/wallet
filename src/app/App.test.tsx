@@ -247,6 +247,9 @@ jest.mock('app/templates/OpenLinkPrompt', () => ({
 jest.mock('app/templates/BreadConnectPrompt', () => ({
   BreadConnectPrompt: () => <div data-testid="bread-connect-prompt" />
 }));
+jest.mock('screens/badges/BadgeEarnedSheet', () => ({
+  BadgeEarnedSheet: () => null
+}));
 jest.mock('screens/red-packets/RedPacketClaimPrompt', () => ({
   RedPacketClaimPrompt: () => <div data-testid="red-packet-claim-prompt" />
 }));

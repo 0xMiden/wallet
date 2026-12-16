@@ -2847,9 +2847,9 @@ describe('HistoryDetails', () => {
       setMockRow({ ...baseSendTx, faucetId: MIDEN_USDC_FAUCET });
       await renderAndLoad();
 
-      // Amount + token now share the summary badge's left side.
+      // A completed send leads with the token hero: "You sent" over the amount; the recipient is the To row.
+      expect(screen.getByText('youSent')).toBeInTheDocument();
       expect(screen.getByText('1000 MID')).toBeInTheDocument();
-      expect(screen.getByText('acct-B')).toBeInTheDocument();
       // Fiat: |1000| * price(2) => 2000.00, interpolated into the fiat key.
       expect(screen.getByText('historyDetailsFiatApprox_$2,000.00')).toBeInTheDocument();
 

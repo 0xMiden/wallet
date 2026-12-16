@@ -45,6 +45,11 @@ class AppViewController: CAPBridgeViewController, UIGestureRecognizerDelegate {
         // the finger. Cancelling it here took the touch away as soon as this recognised the swipe.
         backGesture.cancelsTouchesInView = false
         webView?.addGestureRecognizer(backGesture)
+
+        // The page itself never rubber-bands: a downward drag on a bottom sheet was handed on to the
+        // web view's own scroll view, which pulled the whole page down with the sheet. CSS
+        // overscroll-behavior on the document does not stop it. Inner scroll areas keep their bounce.
+        webView?.scrollView.bounces = false
     }
 
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {

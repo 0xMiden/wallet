@@ -28,6 +28,8 @@ export interface InfoHintProps {
   label: string;
   /** Layout only (margins); the look is the component's own. */
   className?: string;
+  /** Tapped in place of the (i) circle, e.g. a truncated address whose bubble shows it whole. */
+  trigger?: React.ReactNode;
   'data-testid'?: string;
 }
 
@@ -89,7 +91,13 @@ const ARROW_CORNER_CLEARANCE = 16;
  * belongs to instead of as loose text. The bubble follows its trigger while the page scrolls and
  * flips to the other side when it would run off the screen.
  */
-export const InfoHint: React.FC<InfoHintProps> = ({ children, label, className, 'data-testid': dataTestId }) => {
+export const InfoHint: React.FC<InfoHintProps> = ({
+  children,
+  label,
+  className,
+  trigger,
+  'data-testid': dataTestId
+}) => {
   const [open, setOpen] = useState(false);
   const arrowRef = useRef<SVGSVGElement>(null);
   const transition = useMotion(springs.tabSwitch);
@@ -116,13 +124,29 @@ export const InfoHint: React.FC<InfoHintProps> = ({ children, label, className, 
 
   return (
     <>
-      <InfoHintTrigger
-        ref={refs.setReference}
-        label={label}
-        data-testid={dataTestId}
-        className={className}
-        {...getReferenceProps({ onClick: () => hapticLight() })}
-      />
+      {trigger ? (
+        <button
+          type="button"
+          ref={refs.setReference}
+          aria-label={label}
+          data-testid={dataTestId}
+          className={cn(
+            'min-w-0 rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-accent-primary',
+            className
+          )}
+          {...getReferenceProps({ onClick: () => hapticLight() })}
+        >
+          {trigger}
+        </button>
+      ) : (
+        <InfoHintTrigger
+          ref={refs.setReference}
+          label={label}
+          data-testid={dataTestId}
+          className={className}
+          {...getReferenceProps({ onClick: () => hapticLight() })}
+        />
+      )}
 
       <Portal>
         <AnimatePresence>

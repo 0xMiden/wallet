@@ -18,7 +18,9 @@ const AD_HOC = [
 /** Files whose text is sized to something other than a text role. */
 const ALLOWED: Record<string, string> = {
   // Initials scale with the avatar (10px on 24px up to 30px on 88px), not with a text role.
-  'components/ui/Avatar.tsx': 'initials'
+  'components/ui/Avatar.tsx': 'initials',
+  // The onboarding title's tracking and description's leading are matched to the onboarding design.
+  'screens/onboarding/common/OnboardingStepLayout.tsx': 'design-matched tracking and leading'
 };
 
 const SRC = path.join(__dirname, '../..');

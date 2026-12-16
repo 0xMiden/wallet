@@ -14,7 +14,7 @@ const medallionVariants = cva(
     variants: {
       size: {
         preview: 'h-14 w-14',
-        card: 'h-24 w-24'
+        card: 'h-32 w-32'
       },
       earned: {
         true: '',
@@ -29,10 +29,17 @@ export interface BadgeMedallionProps {
   badge: BadgeDefinition;
   earned?: boolean;
   size?: 'preview' | 'card';
+  /** False for a badge the wallet cannot award yet: a clock seal and a dashed outline in place of the lock. */
+  available?: boolean;
 }
 
 /** Bread's themed medallion, with explicit ownership status rather than color alone. */
-export const BadgeMedallion: React.FC<BadgeMedallionProps> = ({ badge, earned = false, size = 'card' }) => {
+export const BadgeMedallion: React.FC<BadgeMedallionProps> = ({
+  badge,
+  earned = false,
+  size = 'card',
+  available = true
+}) => {
   const { t } = useTranslation();
   const title = t(badge.titleI18nKey);
 
@@ -50,22 +57,42 @@ export const BadgeMedallion: React.FC<BadgeMedallionProps> = ({ badge, earned = 
           alt=""
           aria-hidden="true"
           draggable={false}
-          className="absolute inset-0 h-full w-full rounded-full object-cover"
+          className={cn(
+            'absolute inset-0 h-full w-full rounded-full object-cover',
+            // A locked badge keeps its colour, faded; one not available yet is greyed out.
+            !earned && (available ? 'opacity-45' : 'opacity-55 grayscale')
+          )}
         />
       ) : (
         <Icon name={badge.icon} aria-hidden="true" className={size === 'preview' ? 'h-7 w-7' : 'h-8 w-8'} fill="none" />
       )}
-      {!earned && (
+      {!earned && !available && (
         <span
           aria-hidden="true"
-          className={cn(
-            'absolute -bottom-1 -right-1 flex items-center justify-center rounded-full bg-page text-muted',
-            size === 'preview' ? 'h-5 w-5' : 'h-6 w-6'
-          )}
-        >
-          <Icon name={IconName.Lock} fill="currentColor" className={size === 'preview' ? 'h-3 w-3' : 'h-3.5 w-3.5'} />
-        </span>
+          className="pointer-events-none absolute -inset-1.5 rounded-full border-2 border-dashed border-hairline"
+        />
       )}
+      {/* The seal on the circle's edge names the status: a check, a lock, or a clock for not yet available. */}
+      <span
+        aria-hidden="true"
+        data-testid="badge-seal"
+        data-status={earned ? 'earned' : available ? 'locked' : 'coming-soon'}
+        className={cn(
+          'absolute flex items-center justify-center rounded-full ring-[3px] ring-page',
+          size === 'preview' ? '-bottom-1 -right-1 h-5 w-5' : 'bottom-1 right-1 h-8 w-8',
+          earned
+            ? 'bg-status-positive text-pure-white'
+            : available
+              ? 'bg-ink text-page'
+              : 'border border-hairline bg-page text-muted'
+        )}
+      >
+        <Icon
+          name={earned ? IconName.Checkmark : available ? IconName.Lock : IconName.Time}
+          fill="currentColor"
+          className={size === 'preview' ? 'h-3 w-3' : 'h-4 w-4'}
+        />
+      </span>
     </span>
   );
 };

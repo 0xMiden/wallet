@@ -1144,6 +1144,17 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
     !entry.isCancelled &&
     historyAmount !== undefined &&
     entry.token !== undefined;
+  // A plain completed send takes the same token hero as a receive, as its success receipt does: "You sent".
+  const sendHero =
+    entry !== null &&
+    entry.txType === 'send' &&
+    !isBridge &&
+    entry.status === ITransactionStatus.Completed &&
+    !entry.isUnconfirmed &&
+    !entry.isCancelled &&
+    historyAmount !== undefined &&
+    entry.token !== undefined;
+  const tokenHero = receiveHero || sendHero;
   // The estimate prices a bridge-in's out side, the row's exact stored amount where SwapDetail or a claim's badge
   // shows it (both round it for display), and historyAmount otherwise. An expired NEAR Intents deposit has no out
   // side, so it gets no estimate.
@@ -1288,7 +1299,7 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
             <div
               className={cn(
                 'flex flex-col items-center justify-center pb-5',
-                receiveHero || isGuardianSwitch ? 'pt-2' : 'pt-6'
+                tokenHero || isGuardianSwitch ? 'pt-2' : 'pt-6'
               )}
             >
               {isGuardianSwitch ? (
@@ -1320,7 +1331,7 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
                 <GuardianChangeSummary kind="single" endpoint={rotationGuardianEndpoint} />
               ) : (
                 <>
-                  {receiveHero ? (
+                  {tokenHero ? (
                     <>
                       <TokenLogo
                         faucetId={entry.faucetId}
@@ -1333,15 +1344,16 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
                           </span>
                         }
                       />
-                      <p className={HERO_EYEBROW_CLASS}>{t('youReceived')}</p>
+                      <p className={HERO_EYEBROW_CLASS}>{t(sendHero ? 'youSent' : 'youReceived')}</p>
                       <p className={HERO_HEADLINE_CLASS}>
-                        {transactionSummaryBadgeContent?.lhs ?? `${historyAmount} ${entry.token}`}
+                        {(sendHero ? historySummaryBadgeContent?.lhs : transactionSummaryBadgeContent?.lhs) ??
+                          `${historyAmount} ${entry.token}`}
                       </p>
                     </>
                   ) : (
                     <TransactionIcon entry={entry} size="lg" />
                   )}
-                  {receiveHero ? null : isBridge ? (
+                  {tokenHero ? null : isBridge ? (
                     <BridgeHeroAmounts entry={entry} now={now} />
                   ) : historySummaryBadgeContent ? (
                     <TransactionSummaryBadge {...historySummaryBadgeContent} className="mt-2" />
@@ -1360,8 +1372,8 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
                     <p
                       className={cn(
                         // Under the receive amount it reads as that amount's own caption, tucked up to it.
-                        receiveHero ? HERO_CAPTION_CLASS : 'text-sm font-medium text-muted',
-                        !receiveHero && historySummaryBadgeContent && !isBridge && 'mt-2'
+                        tokenHero ? HERO_CAPTION_CLASS : 'text-sm font-medium text-muted',
+                        !tokenHero && historySummaryBadgeContent && !isBridge && 'mt-2'
                       )}
                     >
                       {approximateUsdAmount}
@@ -1369,7 +1381,7 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
                   )}
                 </>
               )}
-              {!receiveHero && !isGuardianSwitch && <div className="mt-2">{statusPill}</div>}
+              {!tokenHero && !isGuardianSwitch && <div className="mt-2">{statusPill}</div>}
             </div>
 
             {/* The deposited part of an incomplete NEAR Intents deposit, the bar of the swap receipt. The hero's own
@@ -1395,7 +1407,7 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
               <SectionDivider color={sectionDividerColor} />
               <div>
                 <DetailSection title={t(guardianOp ? 'details' : 'transferDetails')}>
-                  {(receiveHero || isGuardianSwitch) && <DetailRow label={t('status')}>{statusPill}</DetailRow>}
+                  {(tokenHero || isGuardianSwitch) && <DetailRow label={t('status')}>{statusPill}</DetailRow>}
                   <DetailRow label={t('date')}>{formatDate(entry.timestamp)}</DetailRow>
 
                   {/* A NEAR Intents row stores the refund address in this field, not the sender: the wallet does

@@ -20,6 +20,7 @@ import useNativeFeeFaucetId from 'app/hooks/useNativeFeeFaucetId';
 import { formatNetworkFeeEstimate, useNetworkFeeEstimateDetails } from 'app/hooks/useNetworkFeeEstimate';
 import { Icon, IconName } from 'app/icons/v2';
 import { usePageActive } from 'app/layouts/page-active';
+import { shortAddr } from 'app/templates/history/HistoryView';
 import { formatMoneyAmount } from 'app/templates/history/transactionUtils';
 import { Button, ButtonVariant } from 'components/Button';
 import { FeatureUnavailableNotice, isFeatureBlocked } from 'components/FeatureUnavailable';
@@ -31,6 +32,7 @@ import { TokenLogo } from 'components/TokenLogo';
 import { TokenUsdValue } from 'components/TokenUsdValue';
 import { DetailCard, DetailDisclosure, DetailRow } from 'components/ui/DetailCard';
 import { Hero } from 'components/ui/Hero';
+import { InfoHint } from 'components/ui/InfoHint';
 import { Notice } from 'components/ui/Notice';
 import { Pill } from 'components/ui/Pill';
 import { Skeleton } from 'components/ui/Skeleton';
@@ -430,6 +432,15 @@ export const ReviewTransaction: React.FC = () => {
   const isBridge = !!to && detectAddressChain(to) !== 'miden';
   const isNearIntents = isBridge && route === 'near-intents';
   const isNewRecipient = useIsNewRecipient(publicKey, to);
+  const recipientAddressHint = to ? (
+    <InfoHint
+      label={t('moreInfoAbout', { label: t('to') })}
+      trigger={<span className="block text-right font-semibold text-ink">{shortAddr(to)}</span>}
+      data-testid="review-recipient-address"
+    >
+      <span className="block break-all">{to}</span>
+    </InfoHint>
+  ) : null;
   const bridgeNetworkObj = getBridgeNetwork(network);
   const sendNetwork = isSendNetworkId(network) ? getSendNetwork(network) : undefined;
   const nearIntentsConfig = useNearIntentsConfig();
@@ -1904,10 +1915,9 @@ export const ReviewTransaction: React.FC = () => {
           />
 
           <DetailCard face="heading" className="mt-6" listClassName="tx-stage-list">
-            {/* The full address, never truncated: this is the last look before funds move. Right-aligned
-              like the other rows, small enough to sit on one line; the short label drops the label column's
-              minimum width to leave it room, and it wraps rather than overflow. A first-time recipient
-              carries a tag beside the label. */}
+            {/* The address is shortened to one line; a tap pops the full address in a bubble, so the last
+              look before funds move can still check every character. A first-time recipient carries a tag
+              beside the label. */}
             <DetailRow
               label={t('to')}
               className="[&>span:first-child]:min-w-0"
@@ -1927,10 +1937,10 @@ export const ReviewTransaction: React.FC = () => {
                   <span data-testid="review-recipient-name" className="block font-semibold text-ink">
                     {verifiedName}
                   </span>
-                  <span className="min-w-0 text-[11px] break-all">{to}</span>
+                  {recipientAddressHint}
                 </div>
               ) : (
-                <span className="min-w-0 text-[11px] break-all">{to}</span>
+                recipientAddressHint
               )}
             </DetailRow>
             {/* A plain value with the network's mark, like every other row: a chip here read as a button. */}
