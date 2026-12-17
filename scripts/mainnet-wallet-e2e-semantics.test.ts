@@ -586,13 +586,20 @@ it('reports failed bridge coverage when epoch-prepare fails before Epoch legs ex
 });
 
 it('never reports skipped bridge coverage when near-prepare is skipped without running NEAR legs', async () => {
-  await observe('epoch-forward', 'passed', [
-    operation('epoch-forward', 'bridge', 'usable_receipt', [stage('usable_receipt')], 'Epoch')
-  ]);
-  await observe('epoch-reverse', 'passed', [
-    operation('epoch-reverse', 'bridge', 'bridge_completion_asserted', [stage('usable_receipt')], 'Epoch')
-  ]);
+  await main({ ...env, REPORT_LOOPS_ONLY: 'true' }, ['initialize']);
+  await replayAnnotations('epoch-forward', 'skipped', []);
+  await replayAnnotations('epoch-reverse', 'skipped', []);
   await replayAnnotations('near-prepare', 'skipped', []);
+  const report = await assembled({ REPORT_INVOCATION_SWAP_FORWARD: 'skipped' });
+  expect(report.coverage.bridge.status).not.toBe('skipped');
+  expect(report.coverage.bridge).toEqual({ selection: 'selected', status: 'unknown', reason: 'report_incomplete' });
+});
+
+it('never reports skipped bridge coverage when epoch-prepare is skipped without running Epoch legs', async () => {
+  await main({ ...env, REPORT_LOOPS_ONLY: 'true' }, ['initialize']);
+  await replayAnnotations('epoch-prepare', 'skipped', []);
+  await replayAnnotations('near-forward', 'skipped', []);
+  await replayAnnotations('near-reverse', 'skipped', []);
   const report = await assembled({ REPORT_INVOCATION_SWAP_FORWARD: 'skipped' });
   expect(report.coverage.bridge.status).not.toBe('skipped');
   expect(report.coverage.bridge).toEqual({ selection: 'selected', status: 'unknown', reason: 'report_incomplete' });
