@@ -563,6 +563,41 @@ it('uses actual Epoch forward and return observations even with an unchanged pre
   expect(JSON.stringify(report)).not.toContain('private_checkpoint_sentinel');
 });
 
+it('reports failed bridge coverage when near-prepare fails before NEAR legs execute', async () => {
+  await observe('epoch-forward', 'passed', [
+    operation('epoch-forward', 'bridge', 'usable_receipt', [stage('usable_receipt')], 'Epoch')
+  ]);
+  await observe('epoch-reverse', 'passed', [
+    operation('epoch-reverse', 'bridge', 'bridge_completion_asserted', [stage('usable_receipt')], 'Epoch')
+  ]);
+  await observe('near-prepare', 'failed', [
+    operation('near-forward', 'setup', 'prepared', [stage('preparation', 'failed', 'provider')], 'NEAR')
+  ]);
+  const report = await assembled({ REPORT_INVOCATION_SWAP_FORWARD: 'skipped' });
+  expect(report.coverage.bridge).toEqual({ selection: 'selected', status: 'failed', reason: null });
+});
+
+it('reports failed bridge coverage when epoch-prepare fails before Epoch legs execute', async () => {
+  await observe('epoch-prepare', 'failed', [
+    operation('epoch-forward', 'setup', 'prepared', [stage('preparation', 'failed', 'provider')], 'Epoch')
+  ]);
+  const report = await assembled({ REPORT_INVOCATION_SWAP_FORWARD: 'skipped' });
+  expect(report.coverage.bridge).toEqual({ selection: 'selected', status: 'failed', reason: null });
+});
+
+it('never reports skipped bridge coverage when near-prepare is skipped without running NEAR legs', async () => {
+  await observe('epoch-forward', 'passed', [
+    operation('epoch-forward', 'bridge', 'usable_receipt', [stage('usable_receipt')], 'Epoch')
+  ]);
+  await observe('epoch-reverse', 'passed', [
+    operation('epoch-reverse', 'bridge', 'bridge_completion_asserted', [stage('usable_receipt')], 'Epoch')
+  ]);
+  await replayAnnotations('near-prepare', 'skipped', []);
+  const report = await assembled({ REPORT_INVOCATION_SWAP_FORWARD: 'skipped' });
+  expect(report.coverage.bridge.status).not.toBe('skipped');
+  expect(report.coverage.bridge).toEqual({ selection: 'selected', status: 'unknown', reason: 'report_incomplete' });
+});
+
 it('preserves partial claim and refunded input on final failure despite a completed recovery checkpoint', async () => {
   writeFileSync(
     join(directory, 'roundtrip.json'),
