@@ -68,8 +68,35 @@ export interface RelayFeeQuoteProof {
   sequence: bigint;
   /** Time of quote expiry in Unix seconds. */
   validUntil: number;
+  /** Optional OP-Stack / rollup L1 data fee in wei (omitted when 0). */
+  l1Fee?: bigint;
   /** The relayer's signature of the quote terms. */
   signature: Hex;
+}
+
+export interface RelaySimulatedAssetChange {
+  token: Address;
+  amount: bigint;
+  direction: 'in' | 'out';
+  tokenType: 'native' | 'erc20' | 'erc721' | 'erc1155';
+  tokenId?: string;
+}
+
+export interface RelaySimulatedApprovalChange {
+  token: Address;
+  spender: Address;
+  amount: bigint;
+  unlimited: boolean;
+  standard: 'erc20' | 'permit2' | 'nft-all';
+}
+
+export interface RelaySimulationResult {
+  ok: boolean;
+  gasEstimate: bigint | null;
+  limitedSimulation: boolean;
+  assetChanges: RelaySimulatedAssetChange[];
+  approvalChanges: RelaySimulatedApprovalChange[];
+  revertReason?: string;
 }
 
 /** The checked fee terms from `POST /v1/quote`. */
