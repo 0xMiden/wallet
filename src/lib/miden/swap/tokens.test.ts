@@ -686,6 +686,16 @@ describe('verified list price mapping', () => {
     expect(priceSymbolFor(TEST_TOKEN_IETH.faucetId, 'IETH')).toBe('IETH');
     expect(priceSymbolFor('mtst1listed', 'BTC')).toBe('IBTC');
   });
+
+  it('forwards the frozen valuation network to bridgePriceAllowlist in strictPriceSymbolFor', () => {
+    jest.mocked(peekTokenPriceAssets).mockReturnValue(new Map());
+    jest
+      .mocked(bridgePriceAllowlist)
+      .mockClear()
+      .mockReturnValue([{ faucetId: MIDEN_USDC_FAUCET, priceSymbol: 'USDC' }]);
+    expect(strictPriceSymbolFor(MIDEN_USDC_FAUCET, 'USDC', 'mainnet')).toBe('USDC');
+    expect(bridgePriceAllowlist).toHaveBeenCalledWith('mainnet');
+  });
 });
 
 describe('quoteMayArrive', () => {

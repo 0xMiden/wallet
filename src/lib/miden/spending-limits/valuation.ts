@@ -1,11 +1,13 @@
+import { ensureBridgePriceAllowlist } from 'lib/miden/swap/bridge-price-allowlist';
 import { canonicalFaucetId, strictPriceSymbolFor } from 'lib/miden/swap/tokens';
 import { ensureSdkWasmReady } from 'lib/miden-chain/constants';
 import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
 import { getNativeAssetId, getNativeAssetMetadata, getSdkSyncedNativeAssetIdSync } from 'lib/miden-chain/native-asset';
+import { isE2eFixtureSymbol } from 'lib/prices/constant';
 import { hasNoUsdMarket } from 'lib/prices/feed';
+import { fixedQuote } from 'lib/prices/fixed';
 import { getPriceMicro, prefetchUsdPrices } from 'lib/prices/usd';
-import { initBridgeConfig } from 'lib/remote-config/runtime';
-import { loadTokenPriceAssets } from 'lib/token-list/runtime';
+import { ensureTokenPriceAssets, peekTokenBaskets } from 'lib/token-list/runtime';
 
 import { IConsumedAssetTotal } from '../db/types';
 import { fetchTokenMetadata } from '../metadata';
@@ -32,6 +34,8 @@ export interface ValuationContext {
   nativeId: string | undefined;
   nativeIdentityCause: unknown;
   nativeMetadata: Awaited<ReturnType<typeof getNativeAssetMetadata>> | undefined;
+  allowlistReady?: boolean;
+  allowlistCause?: unknown;
 }
 
 /** What every valuation reads once before identifying its assets. `label` names the refusal. */
@@ -43,9 +47,22 @@ export const loadValuationContext = async (label: string): Promise<ValuationCont
   } catch (cause) {
     throw new SpendingLimitPriceUnavailableError(label, { cause });
   }
-  // From storage, never the network, and never rejects: a handler can run before this realm hydrated it.
-  await initBridgeConfig();
-  await loadTokenPriceAssets(network);
+  const [bridgeResult, tokenResult] = await Promise.allSettled([
+    ensureBridgePriceAllowlist(network),
+    ensureTokenPriceAssets(network)
+  ]);
+  const bridgeReady =
+    bridgeResult.status === 'fulfilled' &&
+    (bridgeResult.value.status === 'ready' || bridgeResult.value.status === 'none');
+  const tokenReady =
+    tokenResult.status === 'fulfilled' && (tokenResult.value.status === 'ready' || tokenResult.value.status === 'none');
+  const allowlistReady = bridgeReady && tokenReady;
+  const allowlistCause =
+    bridgeResult.status === 'rejected'
+      ? bridgeResult.reason
+      : tokenResult.status === 'rejected'
+        ? tokenResult.reason
+        : undefined;
   let nativeId: string | undefined;
   let nativeIdentityCause: unknown;
   let nativeMetadata;
@@ -64,7 +81,7 @@ export const loadValuationContext = async (label: string): Promise<ValuationCont
       throw new SpendingLimitPriceUnavailableError(label, { cause });
     }
   }
-  return { network, nativeId, nativeIdentityCause, nativeMetadata };
+  return { network, nativeId, nativeIdentityCause, nativeMetadata, allowlistReady, allowlistCause };
 };
 
 /** A faucet identified by id; `priceSymbol` is undefined for an asset nobody prices. */
@@ -146,10 +163,21 @@ export const identifyValuedAsset = async (spendFaucetId: string, context: Valuat
  * woken service worker with cached metadata would otherwise miss the allowlist match and count a
  * priced spend as nothing, so a load that fails refuses the spend instead. Once it is loaded, a
  * spend id or allowlist entry it cannot parse refuses the spend too, since a raw-text fallback
- * would miss the allowlist and count a priced spend as nothing. The bridged faucets' entries come
- * from the bridge config, so this realm's stored copy is hydrated first; on a fresh install that
- * has never fetched one, they are unpriced like any unknown token.
+ * would miss the allowlist and count a priced spend as nothing. The allowlist sources wait on
+ * initial network loads when needed and report their readiness state so an uncached or failed
+ * allowlist refuses unpriced assets rather than counting covered spends as zero, and verified basket
+ * tokens are refused rather than treated as unmarketed zero-value assets.
  */
+const isBasketFaucet = (faucetId: string, network: string): boolean => {
+  const baskets = peekTokenBaskets(network);
+  if (!baskets || baskets.size === 0) return false;
+  const target = canonicalFaucetId(faucetId);
+  for (const listedId of baskets.keys()) {
+    if (canonicalFaucetId(listedId) === target) return true;
+  }
+  return false;
+};
+
 export const resolveSpendsUsd = async (spends: readonly IConsumedAssetTotal[], now?: number): Promise<bigint> => {
   const [first] = spends;
   if (first === undefined) return 0n;
@@ -157,7 +185,22 @@ export const resolveSpendsUsd = async (spends: readonly IConsumedAssetTotal[], n
   const priced: (ValuedAsset & { label: string; amount: bigint; priceSymbol: string })[] = [];
   for (const spend of spends) {
     const asset = await identifyValuedAsset(spend.faucetId, context);
-    if (asset.priceSymbol === undefined) continue;
+    if (asset.priceSymbol === undefined) {
+      if (context.allowlistReady !== true) {
+        throw new SpendingLimitPriceUnavailableError(
+          asset.symbol,
+          context.allowlistCause !== undefined ? { cause: context.allowlistCause } : undefined
+        );
+      }
+      continue;
+    }
+    let basket = false;
+    try {
+      basket = isBasketFaucet(asset.faucetId, context.network);
+    } catch (cause) {
+      throw new SpendingLimitPriceUnavailableError(asset.symbol, { cause });
+    }
+    if (basket) throw new SpendingLimitPriceUnavailableError(asset.symbol);
     priced.push({ ...asset, priceSymbol: asset.priceSymbol, label: spend.faucetId, amount: spend.amount });
   }
   await prefetchUsdPrices([...new Set(priced.map(entry => entry.priceSymbol))], now);
@@ -174,10 +217,12 @@ export const resolveSpendsUsd = async (spends: readonly IConsumedAssetTotal[], n
         throw new SpendingLimitPriceUnavailableError(entry.label, { cause });
       }
     }
-    const priceMicro = hasNoUsdMarket(entry.priceSymbol) ? undefined : await getPriceMicro(entry.priceSymbol, now);
+    const allowsUnlistedZero = fixedQuote(entry.priceSymbol) === undefined && !isE2eFixtureSymbol(entry.priceSymbol);
+    const noUsdMarket = allowsUnlistedZero && hasNoUsdMarket(entry.priceSymbol);
+    const priceMicro = noUsdMarket ? undefined : await getPriceMicro(entry.priceSymbol, now);
     if (priceMicro === undefined) {
       // A verified symbol that neither market lists has no price, like a faucet the wallet does not price.
-      if (hasNoUsdMarket(entry.priceSymbol)) continue;
+      if (noUsdMarket) continue;
       throw new SpendingLimitPriceUnavailableError(entry.symbol);
     }
     total += usdMicroFromAmount(entry.amount, entry.decimals, priceMicro);

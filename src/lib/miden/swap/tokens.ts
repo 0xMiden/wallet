@@ -204,7 +204,7 @@ function pricedFaucets(network: string = getEffectiveNetworkName()): { faucetId:
       faucetId,
       priceSymbol
     })),
-    ...bridgePriceAllowlist()
+    ...bridgePriceAllowlist(network)
   ];
 }
 

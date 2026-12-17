@@ -1,5 +1,6 @@
 import {
   _resetTokenListForTest,
+  ensureTokenPriceAssets,
   loadTokenLogos,
   loadTokenPriceAssets,
   loadVerifiedFaucetIds,
@@ -208,4 +209,51 @@ it('loads the baskets and decimals with the price assets', async () => {
     ])
   );
   expect(peekTokenBaskets('localnet')).toBeNull();
+});
+
+describe('ensureTokenPriceAssets', () => {
+  it('returns none on localnet without reading storage or fetching', async () => {
+    await expect(ensureTokenPriceAssets('localnet')).resolves.toEqual({ status: 'none', priceAssets: null });
+    expect(storage.get).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('waits for an uncached devnet list fetch and shares an in-flight attempt', async () => {
+    let release!: (value: unknown) => void;
+    fetchMock.mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          release = resolve;
+        })
+    );
+    await loadVerifiedFaucetIds('devnet');
+    const ensured = ensureTokenPriceAssets('devnet');
+    await flush();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    const body = doc(['coin'], 'devnet');
+    release(response({ ...body, tokens: body.tokens.map(token => ({ ...token, binanceAsset: 'ETH' })) }));
+    await expect(ensured).resolves.toEqual({ status: 'ready', priceAssets: new Map([['coin', 'ETH']]) });
+  });
+
+  it('returns unavailable when no cached or bundled list exists and the fetch fails, then recovers on retry', async () => {
+    fetchMock.mockRejectedValueOnce(new Error('offline'));
+    await expect(ensureTokenPriceAssets('mainnet')).resolves.toEqual({ status: 'unavailable', priceAssets: null });
+
+    const body = doc(['coin'], 'mainnet');
+    fetchMock.mockResolvedValueOnce(
+      response({ ...body, tokens: body.tokens.map(token => ({ ...token, binanceAsset: 'BTC' })) })
+    );
+    await expect(ensureTokenPriceAssets('mainnet')).resolves.toEqual({
+      status: 'ready',
+      priceAssets: new Map([['coin', 'BTC']])
+    });
+  });
+
+  it('uses the bundled testnet list offline without blocking on network', async () => {
+    fetchMock.mockRejectedValue(new Error('offline'));
+    const result = await ensureTokenPriceAssets('testnet');
+    expect(result.status).toBe('ready');
+    expect(result.priceAssets?.get('mtst1arcf9xpxfrc7wygpv744ytgr6cw2df6h')).toBe('IETH');
+  });
 });

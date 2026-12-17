@@ -36,6 +36,7 @@ import type { BridgeConfig } from './schema';
 import {
   bridgeConfigCacheKey,
   fetchAndStoreBridgeConfig,
+  hasPublishedBridgeConfig,
   readStoredBridgeConfig,
   type StoredBridgeConfig
 } from './source';
@@ -198,9 +199,9 @@ function publish(state: NetworkState): void {
   arm();
 }
 
-/** The current network's snapshot: the same object until something changes, as useSyncExternalStore needs. */
-export function getBridgeConfigSnapshot(): BridgeConfigSnapshot {
-  return stateFor(getEffectiveNetworkName()).snapshot;
+/** The network's snapshot: the same object until something changes, as useSyncExternalStore needs. */
+export function getBridgeConfigSnapshot(network: string = getEffectiveNetworkName()): BridgeConfigSnapshot {
+  return stateFor(network).snapshot;
 }
 
 export function subscribeBridgeConfig(listener: () => void): () => void {
@@ -558,6 +559,30 @@ export async function ensureBridgeConfig(): Promise<BridgeConfigSnapshot> {
     ensureScheduler();
     return state.snapshot;
   }
+}
+
+/**
+ * Hydrate `network`'s stored bridge config and await a refresh when `isReady` reports missing or incomplete data.
+ * Skips the network check on networks without a published config unless a document is already stored.
+ */
+export async function ensureBridgeConfigForNetwork(
+  network: string = getEffectiveNetworkName(),
+  isReady: (snapshot: BridgeConfigSnapshot) => boolean = snapshot => snapshot.config !== null
+): Promise<BridgeConfigSnapshot> {
+  let state: NetworkState;
+  for (;;) {
+    state = stateFor(network);
+    await hydrate(state);
+    if (states.get(network) === state) break;
+  }
+  if (!hasPublishedBridgeConfig(network) && !state.stored) {
+    return state.snapshot;
+  }
+  if (!isReady(state.snapshot) && getEffectiveNetworkName() === network) {
+    await startRefresh(state);
+  }
+  ensureScheduler();
+  return state.snapshot;
 }
 
 /** Keep a valid decision for the page lifetime. A failed startup may recover once when connectivity returns. */

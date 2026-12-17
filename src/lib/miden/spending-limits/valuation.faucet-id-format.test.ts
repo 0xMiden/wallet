@@ -13,7 +13,11 @@ import { SpendingLimitPriceUnavailableError } from './types';
 import { resolveSpendsUsd } from './valuation';
 
 jest.mock('lib/token-list/runtime', () => ({
-  loadTokenPriceAssets: jest.fn(async () => null),
+  ensureTokenPriceAssets: jest.fn(async () => ({
+    status: 'ready',
+    priceAssets: new Map([['mtst1ar3nfx83zanxz5ftttzdakrwcuw5fcz0', 'ETH']])
+  })),
+  peekTokenBaskets: jest.fn(() => null),
   peekTokenPriceAssets: () => new Map([['mtst1ar3nfx83zanxz5ftttzdakrwcuw5fcz0', 'ETH']])
 }));
 jest.mock('lib/miden-chain/native-asset', () => ({

@@ -43,6 +43,7 @@ const loaded = new Map<string, Promise<LoadedList>>();
 const settled = new Map<string, LoadedList>();
 // Each app launch or popup realm checks each network once.
 const attempted = new Set<string>();
+const refreshing = new Map<string, Promise<void>>();
 const listeners = new Set<(network: string) => void>();
 
 /** Test-only: swap the storage, fetch and clock, and clear the loaded lists, refresh attempts and listeners. */
@@ -59,6 +60,7 @@ export function _resetTokenListForTest(
   loaded.clear();
   settled.clear();
   attempted.clear();
+  refreshing.clear();
   listeners.clear();
 }
 
@@ -124,10 +126,20 @@ async function refresh(network: string): Promise<void> {
   listeners.forEach(listener => listener(network));
 }
 
+function runRefresh(network: string): Promise<void> {
+  const inFlight = refreshing.get(network);
+  if (inFlight) return inFlight;
+  attempted.add(network);
+  const pending = refresh(network).finally(() => {
+    if (refreshing.get(network) === pending) refreshing.delete(network);
+  });
+  refreshing.set(network, pending);
+  return pending;
+}
+
 function startRefresh(network: string): void {
   if (attempted.has(network)) return;
-  attempted.add(network);
-  refresh(network).catch(() => undefined);
+  void runRefresh(network).catch(() => undefined);
 }
 
 function readListOnce(network: string): Promise<LoadedList> {
@@ -184,10 +196,30 @@ export function peekTokenLogos(network: string): Map<string, string> | null | un
   return settled.get(network)?.logos;
 }
 
+export type TokenPriceAssetsReadiness = 'ready' | 'none' | 'unavailable';
+
+export interface TokenPriceAssetsResult {
+  status: TokenPriceAssetsReadiness;
+  priceAssets: Map<string, string> | null;
+}
+
 /** The price asset for each faucet in the verified list. Symbols keep their full prefix. */
 export async function loadTokenPriceAssets(network: string): Promise<Map<string, string> | null> {
   if (network === MIDEN_NETWORK_NAME.LOCALNET) return null;
   return (await load(network)).priceAssets;
+}
+
+/**
+ * Load verified price assets for `network`, waiting on a network fetch when no cached or bundled list exists yet, so
+ * callers can tell a localnet opt-out (`none`) apart from missing list data (`unavailable`).
+ */
+export async function ensureTokenPriceAssets(network: string): Promise<TokenPriceAssetsResult> {
+  if (network === MIDEN_NETWORK_NAME.LOCALNET) return { status: 'none', priceAssets: null };
+  let priceAssets = (await load(network)).priceAssets;
+  if (priceAssets !== null) return { status: 'ready', priceAssets };
+  await runRefresh(network);
+  priceAssets = (await load(network)).priceAssets;
+  return priceAssets !== null ? { status: 'ready', priceAssets } : { status: 'unavailable', priceAssets: null };
 }
 
 /** The faucet id the verified list gives each symbol on `network` (`TokenList.faucetsBySymbol`), as the list spells it. */
