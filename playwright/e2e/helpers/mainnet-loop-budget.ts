@@ -53,7 +53,6 @@ export function remainingMainnetLoopBudget(
     process.env.MAINNET_LOOP_RECOVERY_CLEARED === 'true';
   const provedNoFit = recoveredCurrentRun && process.env.MAINNET_SWAP_NO_FIT_RUN_ID === runId;
   const provedForwardUnspent = recoveredCurrentRun && process.env.MAINNET_SWAP_FORWARD_UNSPENT_RUN_ID === runId;
-  const epochDisabled = process.env.MAINNET_EPOCH_ENABLED === 'false';
   let account: string | undefined;
   let spent = 0n;
   for (const entry of completed) {
@@ -90,19 +89,6 @@ export function remainingMainnetLoopBudget(
           !['complete', 'unspent', 'cancelled'].includes(state.phase))
       )
         throw new Error('Unexpected fresh or unresolved evidence for a skipped swap');
-      seen.add(entry.provider);
-      continue;
-    }
-    if (entry.provider === 'epoch' && epochDisabled) {
-      if (
-        state !== undefined &&
-        (!record(state) ||
-          typeof state.sourceRunId !== 'string' ||
-          state.sourceRunId === runId ||
-          typeof state.phase !== 'string' ||
-          !['complete', 'unspent', 'cancelled'].includes(state.phase))
-      )
-        throw new Error('Unexpected fresh or unresolved evidence for a skipped Epoch loop');
       seen.add(entry.provider);
       continue;
     }
