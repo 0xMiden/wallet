@@ -972,3 +972,47 @@ describe('user-visible pending-history errors', () => {
     }
   });
 });
+
+describe('peer swap payback hold in Pending Activity (#2665)', () => {
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  it('lists the held peer swap payback with disabled Accept and excludes it from Accept All', () => {
+    jest.useFakeTimers();
+    jest.setSystemTime(1_800_000_000_000);
+    const peerPaybackHoldUntil = Math.floor(Date.now() / 1000) + 300;
+    const [heldPeer, claimable] = mockItems;
+    if (!heldPeer || !claimable) throw new Error('Missing note fixtures');
+
+    mockState.items = [{ ...heldPeer, peerPaybackHoldUntil }, claimable];
+
+    render(<ActivityPendingHistory search="" filter="pending" />);
+
+    const card = screen.getByTestId('timeline').querySelector('[data-pending-note-id="first"]');
+    if (!(card instanceof HTMLElement)) throw new Error('Missing held peer payback card');
+    expect(within(card).getByTestId('pending-activity-peer-payback-hold')).toBeInTheDocument();
+    expect(within(card).getByRole('button', { name: 'activityAcceptTransfer' })).toBeDisabled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'acceptAll' }));
+    expect(mockAcceptMany.mock.calls[0]?.[0].map((note: { id: string }) => note.id)).toEqual(['second']);
+  });
+
+  it('hides Accept All while every waiting transfer is on a peer swap payback hold', () => {
+    jest.useFakeTimers();
+    jest.setSystemTime(1_800_000_000_000);
+    const peerPaybackHoldUntil = Math.floor(Date.now() / 1000) + 300;
+    const [heldPeer] = mockItems;
+    if (!heldPeer) throw new Error('Missing note fixture');
+
+    mockState.items = [{ ...heldPeer, peerPaybackHoldUntil }];
+
+    render(<ActivityPendingHistory search="" filter="pending" />);
+
+    const card = screen.getByTestId('timeline').querySelector('[data-pending-note-id="first"]');
+    if (!(card instanceof HTMLElement)) throw new Error('Missing held peer payback card');
+    expect(within(card).getByTestId('pending-activity-peer-payback-hold')).toBeInTheDocument();
+    expect(within(card).getByRole('button', { name: 'activityAcceptTransfer' })).toBeDisabled();
+    expect(screen.queryByRole('button', { name: 'acceptAll' })).toBeNull();
+  });
+});

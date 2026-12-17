@@ -821,4 +821,49 @@ describe('Guardian wait on a pending card (#1666)', () => {
     expect(onRetryHeld).toHaveBeenCalledWith(item);
     expect(onAccept).not.toHaveBeenCalled();
   });
+
+  describe('peer swap payback hold (#2665)', () => {
+    afterEach(() => {
+      jest.useRealTimers();
+    });
+
+    it('shows the received amount, wait explanation, claimable deadline, countdown, and disables Accept while held', () => {
+      jest.useFakeTimers();
+      jest.setSystemTime(1_800_000_000_000);
+      const nowSec = Math.floor(Date.now() / 1000);
+      const peerPaybackHoldUntil = nowSec + 300;
+      const onAccept = jest.fn();
+
+      const { rerender } = render(
+        <PendingActivityCard
+          item={{ note, status: 'pending', peerPaybackHoldUntil }}
+          onAccept={onAccept}
+          onReject={jest.fn()}
+        />
+      );
+
+      expect(screen.getByRole('button', { expanded: false })).toBeInTheDocument();
+      expect(screen.getByTestId('pending-activity-row')).toHaveTextContent('+1 TOK');
+
+      const holdNotice = screen.getByTestId('pending-activity-peer-payback-hold');
+      expect(holdNotice).toHaveTextContent('peerSwapPaybackHoldNotice');
+      expect(holdNotice).toHaveTextContent('peerSwapPaybackHoldDescription');
+      expect(holdNotice).toHaveTextContent('05:00');
+      expect(reportUserVisibleError).not.toHaveBeenCalled();
+
+      const accept = screen.getByTestId('pending-activity-accept');
+      expect(accept).toBeDisabled();
+      fireEvent.click(accept);
+      expect(onAccept).not.toHaveBeenCalled();
+
+      fireEvent.click(screen.getByRole('button', { expanded: false }));
+      const hint = screen.getByTestId('pending-activity-hint');
+      expect(hint).toHaveTextContent('peerSwapPaybackHoldHint');
+      expect(hint).toHaveAttribute('data-tone', 'neutral');
+
+      rerender(<PendingActivityCard item={{ note, status: 'pending' }} onAccept={onAccept} onReject={jest.fn()} />);
+      expect(screen.queryByTestId('pending-activity-peer-payback-hold')).toBeNull();
+      expect(screen.getByTestId('pending-activity-accept')).toBeEnabled();
+    });
+  });
 });

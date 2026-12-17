@@ -3,14 +3,23 @@ import { useMemo } from 'react';
 import useNativeFeeFaucetId from 'app/hooks/useNativeFeeFaucetId';
 import { useClaimFloorBaseFee } from 'app/hooks/useVerificationBaseFee';
 import { isWorthClaiming, noteUnknownClaimFloor, totalClaimableAmount } from 'lib/miden/fees/spendable';
+import { isHeldBackPeerSwapPayback, soonestPeerSwapPaybackHoldMs } from 'lib/miden/swap/classification';
 import { isAutoConsumeEnabled } from 'lib/settings/helpers';
+import { useDeadlineExpiredTick } from 'lib/ui/deadline-ticker';
 
 import { useClaimableNotes } from './claimable-notes';
 import type { ConsumableNote } from '../types';
 
 type AutoConsumeNoteShape = Pick<
   ConsumableNote,
-  'faucetId' | 'swapOrder' | 'isBeingClaimed' | 'amount' | 'fromCache' | 'standardPayment' | 'peerSwapPayback'
+  | 'faucetId'
+  | 'swapOrder'
+  | 'isBeingClaimed'
+  | 'amount'
+  | 'fromCache'
+  | 'standardPayment'
+  | 'peerSwapPayback'
+  | 'receivedAt'
 >;
 
 function isNativeNonSwapNote(note: AutoConsumeNoteShape, nativeFaucetId: string | null): boolean {
@@ -100,7 +109,8 @@ export function excludeAutoManagedNotes<T extends AutoConsumeNoteShape>(
   notes: readonly T[] | undefined,
   nativeFaucetId: string | null,
   autoConsumeEnabled: boolean,
-  verificationBaseFee: number | null
+  verificationBaseFee: number | null,
+  nowSeconds: number = Math.floor(Date.now() / 1000)
 ): T[] | undefined {
   if (!notes) return undefined;
   const judged = notes.every(note => note.fromCache) ? notes : notes.filter(note => !note.fromCache);
@@ -108,7 +118,10 @@ export function excludeAutoManagedNotes<T extends AutoConsumeNoteShape>(
     autoConsumeEnabled ? nativeBatchWorthClaiming(judged, nativeFaucetId, verificationBaseFee) : []
   );
   return notes.filter(
-    note => !autoConsumed.has(note) && !(note.isBeingClaimed && isNativeNonSwapNote(note, nativeFaucetId))
+    note =>
+      !isHeldBackPeerSwapPayback(note, nowSeconds) &&
+      !autoConsumed.has(note) &&
+      !(note.isBeingClaimed && isNativeNonSwapNote(note, nativeFaucetId))
   );
 }
 
@@ -126,11 +139,20 @@ export function useManuallyClaimableNotes(publicAddress: string, enabled: boolea
   const nativeFaucetId = useNativeFeeFaucetId();
   const claimFloorBaseFee = useClaimFloorBaseFee();
   const autoConsumeEnabled = isAutoConsumeEnabled();
+  const holdNowSec = Math.floor(Date.now() / 1000);
+  const peerHoldTick = useDeadlineExpiredTick(soonestPeerSwapPaybackHoldMs(allNotes, holdNowSec));
+
+  const announcedNotes = useMemo(() => {
+    const nowSec = Math.floor(Date.now() / 1000);
+    return allNotes?.filter(note => !isHeldBackPeerSwapPayback(note, nowSec));
+    // Re-evaluate when the soonest peer payback hold expires even if no sync arrived.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [allNotes, peerHoldTick]);
 
   const data = useMemo(
-    () => excludeAutoManagedNotes(allNotes, nativeFaucetId, autoConsumeEnabled, claimFloorBaseFee),
-    [allNotes, nativeFaucetId, autoConsumeEnabled, claimFloorBaseFee]
+    () => excludeAutoManagedNotes(announcedNotes, nativeFaucetId, autoConsumeEnabled, claimFloorBaseFee),
+    [announcedNotes, nativeFaucetId, autoConsumeEnabled, claimFloorBaseFee]
   );
 
-  return { data, allNotes, isFallback };
+  return { data, allNotes: announcedNotes, isFallback };
 }

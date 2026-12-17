@@ -10,6 +10,7 @@ import type { ISubmitEvidence, ITransaction } from 'lib/miden/db/types';
 import { claimFeeShortfalls } from 'lib/miden/fees/spendable';
 import type { TokenBalanceData } from 'lib/miden/front/balance';
 import type { ClaimableNoteWithMetadata } from 'lib/miden/front/claimable-notes';
+import { PEER_SWAP_PAYBACK_HOLD_SECONDS } from 'lib/miden/swap/classification';
 import { ClaimFeeRefusedError } from 'lib/miden/transaction/claim-fee';
 import { GuardianHoldRetryError } from 'lib/miden/transaction/retry-refusal';
 import { GUARDIAN_PENDING_HOLD_SEC } from 'lib/miden/transaction/verdict-rules';
@@ -2992,5 +2993,60 @@ describe('Guardian wait on Activity claims (#1666)', () => {
     expect(mockRequeue).not.toHaveBeenCalled();
     expect(container.textContent).toContain('guardianBusyStep');
     expect(screen.getByText('guardianBusyStep')).toBeVisible();
+  });
+});
+
+describe('peer swap payback hold (#2665)', () => {
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  it('surfaces a held peer swap payback with peerPaybackHoldUntil, blocks claims while held, and unlocks at expiry', async () => {
+    jest.useFakeTimers();
+    jest.setSystemTime(1_800_000_000_000);
+    const currentSec = Math.floor(Date.now() / 1000);
+    const receivedAt = currentSec - (PEER_SWAP_PAYBACK_HOLD_SECONDS - 15);
+    const heldNote: ClaimableNoteWithMetadata = {
+      ...note,
+      id: 'peer-payback-note',
+      peerSwapPayback: true,
+      receivedAt
+    };
+    mockClaim.safeClaimableNotes = [heldNote];
+
+    const { result } = renderHook(() => useActivityClaims());
+
+    expect(result.current.items[0]).toMatchObject({
+      status: 'pending',
+      peerPaybackHoldUntil: receivedAt + PEER_SWAP_PAYBACK_HOLD_SECONDS
+    });
+
+    await act(async () => {
+      await result.current.accept(heldNote);
+      await result.current.acceptMany([heldNote]);
+    });
+    expect(mockQueue).not.toHaveBeenCalled();
+    expect(mockQueueMany).not.toHaveBeenCalled();
+
+    act(() => {
+      jest.advanceTimersByTime(14_000);
+    });
+    expect(result.current.items[0]?.peerPaybackHoldUntil).toBe(receivedAt + PEER_SWAP_PAYBACK_HOLD_SECONDS);
+
+    act(() => {
+      jest.advanceTimersByTime(1_000);
+    });
+    expect(result.current.items[0]?.peerPaybackHoldUntil).toBeUndefined();
+
+    await act(async () => {
+      await result.current.accept(heldNote);
+    });
+    expect(mockQueue).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not attach a peer hold when receivedAt is unknown', () => {
+    mockClaim.safeClaimableNotes = [{ ...note, id: 'peer-undated', peerSwapPayback: true }];
+    const { result } = renderHook(() => useActivityClaims());
+    expect(result.current.items[0]?.peerPaybackHoldUntil).toBeUndefined();
   });
 });

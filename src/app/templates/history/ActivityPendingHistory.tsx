@@ -71,7 +71,8 @@ export const ActivityPendingHistory = ({
       item =>
         (item.status === 'pending' || item.status === 'failed') &&
         item.note.fromCache !== true &&
-        item.holdUntil === undefined
+        item.holdUntil === undefined &&
+        item.peerPaybackHoldUntil === undefined
     )
     .map(item => item.note);
   const claimingCount = listItems.filter(item => item.status === 'claiming').length;

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useReducer, useState } from 'react';
 
 // Check the clock each second while a deadline is ahead. A clock change does not reset a running timer.
 const MAX_TIMER_MS = 1_000;
@@ -114,4 +114,18 @@ export function useDeadlineNow(deadlineMs: number | null): number {
   }
   useEffect(() => subscribeDeadlineSample(deadlineMs, setNow), [deadlineMs]);
   return now;
+}
+
+/**
+ * Increments a revision counter when `deadlineMs` passes, without re-rendering the caller on every intermediate tick.
+ */
+export function useDeadlineExpiredTick(deadlineMs: number | null): number {
+  const [tick, bumpTick] = useReducer((renders: number) => renders + 1, 0);
+  useEffect(() => {
+    if (deadlineMs === null) return undefined;
+    return subscribeDeadlineSample(deadlineMs, nowMs => {
+      if (nowMs >= deadlineMs) bumpTick();
+    });
+  }, [deadlineMs]);
+  return tick;
 }

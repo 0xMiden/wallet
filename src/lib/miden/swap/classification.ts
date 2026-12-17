@@ -125,6 +125,31 @@ export const isHeldBackPeerSwapPayback = (
   note.receivedAt !== undefined &&
   nowSeconds - note.receivedAt < PEER_SWAP_PAYBACK_HOLD_SECONDS;
 
+/** Unix second when a peer swap payback's hold expires, or `undefined` when it is not currently held. */
+export const peerSwapPaybackHoldUntil = (
+  note: { peerSwapPayback?: boolean; receivedAt?: number },
+  nowSeconds: number = Math.floor(Date.now() / 1000)
+): number | undefined =>
+  note.receivedAt !== undefined && isHeldBackPeerSwapPayback(note, nowSeconds)
+    ? note.receivedAt + PEER_SWAP_PAYBACK_HOLD_SECONDS
+    : undefined;
+
+/** Soonest peer swap payback hold deadline across `notes` in epoch milliseconds, or `null` when none are held. */
+export const soonestPeerSwapPaybackHoldMs = (
+  notes: readonly { peerSwapPayback?: boolean; receivedAt?: number }[] | undefined,
+  nowSeconds: number = Math.floor(Date.now() / 1000)
+): number | null => {
+  if (!notes) return null;
+  let soonestSec: number | null = null;
+  for (const note of notes) {
+    const until = peerSwapPaybackHoldUntil(note, nowSeconds);
+    if (until !== undefined && (soonestSec === null || until < soonestSec)) {
+      soonestSec = until;
+    }
+  }
+  return soonestSec === null ? null : soonestSec * 1000;
+};
+
 /**
  * Classify notes belonging to this wallet's orders using one synced lineage snapshot.
  * Reuse preloadedOrders to avoid another transactions-table scan in the same tick.

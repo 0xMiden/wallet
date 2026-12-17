@@ -3722,5 +3722,8 @@
   "marketDepositStartNew": "Start a new deposit",
   "marketDepositDestinationLabel": "Destination",
   "marketDepositDepositedLabel": "Deposited",
-  "marketDepositEstimatedCreditLabel": "Credited to Hyperliquid"
+  "marketDepositEstimatedCreditLabel": "Credited to Hyperliquid",
+  "peerSwapPaybackHoldNotice": "Claimable in this profile after $time$",
+  "peerSwapPaybackHoldDescription": "This swap payout is waiting so the device or profile that placed the order can claim it first.",
+  "peerSwapPaybackHoldHint": "This swap payout is waiting so the device or profile that placed the order can claim it first. Claimable in this profile after $time$."
 }

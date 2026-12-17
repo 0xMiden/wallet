@@ -750,6 +750,33 @@ describe('useClaimableNotes (extension mode)', () => {
     expect(result.current.data?.map(note => note.id)).toEqual(['manual-swap-tip', 'ordinary-same-token-and-amount']);
   });
 
+  it('keeps held peer swap paybacks listed with metadata so Pending Activity can show the wait status (#2665)', () => {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const metadata = { name: 'Token', symbol: 'TOK', decimals: 6 };
+    _g.__cnTest.walletState.extensionClaimableNotes = [
+      {
+        id: 'held-peer-payback',
+        faucetId: 'f1',
+        amountBaseUnits: '250',
+        senderAddress: 's1',
+        noteType: 'public',
+        standardPayment: true,
+        peerSwapPayback: true,
+        receivedAt: nowSec - 30,
+        metadata
+      }
+    ];
+
+    const { result } = renderHook(() => useClaimableNotes('pk-1'));
+    expect(result.current.data).toEqual([
+      expect.objectContaining({
+        id: 'held-peer-payback',
+        peerSwapPayback: true,
+        receivedAt: nowSec - 30
+      })
+    ]);
+  });
+
   it('mutate triggers a SyncRequest via intercom', async () => {
     const { result } = renderHook(() => useClaimableNotes('pk-1'));
     await result.current.mutate();
@@ -1644,7 +1671,7 @@ describe('useClaimableNotes (local mode — mobile/desktop)', () => {
     await waitFor(() => expect(ids(_g.__cnTest.kv[CACHE_KEY])).toEqual(['payment']));
   });
 
-  it('holds back the payback of a swap that another device placed, and lists it when the hold is over', async () => {
+  it('keeps a held peer swap payback listed with peerSwapPayback and receivedAt so Pending Activity can show its wait (#2665)', async () => {
     const nowSec = Math.floor(Date.now() / 1000);
     _g.__cnTest.getBlockTimestamps = jest.fn(
       async () =>
@@ -1663,7 +1690,7 @@ describe('useClaimableNotes (local mode — mobile/desktop)', () => {
       makeMockNote({ id: 'payment' }),
       peerPayback('fresh-payback', 10),
       peerPayback('old-payback', 11),
-      // No receive time is known, so the note is shown: a failed block-time read never hides a note.
+      // No receive time is known, so the note is shown without a wait: a failed block-time read never holds a note.
       peerPayback('undated-payback')
     ];
     const { result, rerender } = renderHook(() => useClaimableNotes('pk-1'));
@@ -1671,7 +1698,11 @@ describe('useClaimableNotes (local mode — mobile/desktop)', () => {
     rerender();
 
     const ids = (result.current.data ?? []).map(note => note.id).sort();
-    expect(ids).toEqual(['old-payback', 'payment', 'undated-payback']);
+    expect(ids).toEqual(['fresh-payback', 'old-payback', 'payment', 'undated-payback']);
+    expect(result.current.data?.find(note => note.id === 'fresh-payback')).toMatchObject({
+      peerSwapPayback: true,
+      receivedAt: nowSec - 30
+    });
     expect(result.current.data?.find(note => note.id === 'old-payback')).toMatchObject({ peerSwapPayback: true });
     expect(result.current.data?.find(note => note.id === 'payment')?.peerSwapPayback).toBeUndefined();
   });

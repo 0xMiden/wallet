@@ -25,6 +25,7 @@ import type { ClaimableNoteWithMetadata, ScopedClaimableNotesRead } from 'lib/mi
 import { zustandProvider } from 'lib/miden/front/guardian-sync';
 import * as Repo from 'lib/miden/repo';
 import { sameWalletAccountId } from 'lib/miden/sdk/helpers';
+import { peerSwapPaybackHoldUntil, soonestPeerSwapPaybackHoldMs } from 'lib/miden/swap/classification';
 import { ClaimFeeRefusedError } from 'lib/miden/transaction/claim-fee';
 import { isGuardianHoldRetryError, retryRefusalText } from 'lib/miden/transaction/retry-refusal';
 import { shownSubmissionFeedback, type SubmissionFeedback } from 'lib/miden/transaction/submission-feedback';
@@ -33,6 +34,7 @@ import { getEffectiveNetworkName, getEffectiveRpcUrl } from 'lib/miden-chain/eff
 import { isExtension } from 'lib/platform';
 import { safeOwnDiagnosticData } from 'lib/telemetry/closed-root-diagnostics';
 import { classifyUiFailure, snapshotPendingRetry } from 'lib/telemetry/ui-producer-diagnostics';
+import { useDeadlineExpiredTick } from 'lib/ui/deadline-ticker';
 
 function noteClaimFailure(
   origin: 'queue_single' | 'queue_batch' | 'transaction_row',
@@ -398,6 +400,14 @@ export function useActivityClaims(sharedRead?: ScopedClaimableNotesRead) {
     };
   }, [watchedTxIds, key, accountId]);
 
+  const peerHoldTick = useDeadlineExpiredTick(soonestPeerSwapPaybackHoldMs(claim.safeClaimableNotes, nowSeconds()));
+  const peerHoldNowSec = useMemo(
+    () => nowSeconds(),
+    // Re-sample the clock when notes change or the soonest peer swap payback hold expires.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [claim.safeClaimableNotes, peerHoldTick]
+  );
+
   const items = useMemo(() => {
     // A refusal belongs to the held claim whose Retry met it: once the row settles or runs again it no longer applies.
     const rowFields = (
@@ -455,7 +465,14 @@ export function useActivityClaims(sharedRead?: ScopedClaimableNotesRead) {
           break;
       }
       const txId = note.claimingTxId ?? (status === 'failed' ? claim.retriableTxIds.get(note.id) : undefined);
-      result.set(note.id, { note, status, txId, ...rowFields(status, txId) });
+      const peerPaybackHoldUntil = status === 'pending' ? peerSwapPaybackHoldUntil(note, peerHoldNowSec) : undefined;
+      result.set(note.id, {
+        note,
+        status,
+        txId,
+        ...(peerPaybackHoldUntil === undefined ? {} : { peerPaybackHoldUntil }),
+        ...rowFields(status, txId)
+      });
     }
     for (const [id, attempt] of attempts) {
       const current = result.get(id);
@@ -513,7 +530,8 @@ export function useActivityClaims(sharedRead?: ScopedClaimableNotesRead) {
     balances,
     nativeFaucetId,
     feeGateBaseFee,
-    feeSnapshot
+    feeSnapshot,
+    peerHoldNowSec
   ]);
 
   // Which of `transactions` are certain to fail on the fee when queued after `ahead`.
@@ -540,6 +558,8 @@ export function useActivityClaims(sharedRead?: ScopedClaimableNotesRead) {
       (item.status !== 'pending' && item.status !== 'failed') ||
       item.note.fromCache ||
       item.holdUntil !== undefined ||
+      item.peerPaybackHoldUntil !== undefined ||
+      peerSwapPaybackHoldUntil(note, nowSeconds()) !== undefined ||
       busy.has(note.id)
     )
       return;
@@ -594,6 +614,8 @@ export function useActivityClaims(sharedRead?: ScopedClaimableNotesRead) {
         (item.status === 'pending' || item.status === 'failed') &&
         !item.note.fromCache &&
         item.holdUntil === undefined &&
+        item.peerPaybackHoldUntil === undefined &&
+        peerSwapPaybackHoldUntil(note, nowSeconds()) === undefined &&
         !busy.has(note.id)
       );
     });

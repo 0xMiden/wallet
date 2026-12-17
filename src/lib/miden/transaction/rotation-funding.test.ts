@@ -1,5 +1,3 @@
-import { type ITransaction, ITransactionStatus, ReplaceHotKeyTransaction } from '../db/types';
-import { ConsumableNote, SwapOrderNoteMetadata } from '../types';
 import { TRANSACTION_VAULT_SHORTFALL_ERROR } from './constants';
 import {
   findAdoptableShortfallRow,
@@ -7,6 +5,9 @@ import {
   isLiveRotationRow,
   selectRotationFundingNotes
 } from './rotation-funding';
+import { type ITransaction, ITransactionStatus, ReplaceHotKeyTransaction } from '../db/types';
+import { PEER_SWAP_PAYBACK_HOLD_SECONDS } from '../swap/classification';
+import { ConsumableNote, SwapOrderNoteMetadata } from '../types';
 
 let mockTransactionRows: ITransaction[] = [];
 jest.mock('lib/miden/repo', () => ({
@@ -133,6 +134,19 @@ describe('selectRotationFundingNotes', () => {
     );
 
     expect(selection.tooSmall).toBe(false);
+  });
+
+  it('excludes held peer swap paybacks during their hold, then includes them once expired', () => {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const held = note('held-peer', { peerSwapPayback: true, receivedAt: nowSec - 30 });
+    const expired = note('expired-peer', {
+      peerSwapPayback: true,
+      receivedAt: nowSec - PEER_SWAP_PAYBACK_HOLD_SECONDS
+    });
+
+    const selection = selectRotationFundingNotes(live([held, expired]), NATIVE, 10000);
+
+    expect(selection.native.map(n => n.id)).toEqual(['expired-peer']);
   });
 });
 

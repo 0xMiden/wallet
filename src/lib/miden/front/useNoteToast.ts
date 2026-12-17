@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 
 import { getPersistedSeenNoteIds, persistSeenNoteIds } from 'lib/miden/back/note-checker-storage';
+import { isHeldBackPeerSwapPayback } from 'lib/miden/swap/classification';
 import { isExtension } from 'lib/platform';
 import { useWalletStore } from 'lib/store';
 
@@ -48,7 +49,10 @@ export function useNoteToastMonitor(publicAddress: string, enabled: boolean = tr
     // would raise a notification for every note received while the app was closed.
     if (!enabled || !allNotes || !manualNotes || isFallback) return;
 
-    const currentNoteIds = allNotes.map(note => note.id);
+    const nowSec = Math.floor(Date.now() / 1000);
+    const announceable = allNotes.filter(note => !isHeldBackPeerSwapPayback(note, nowSec));
+    const claimableManual = manualNotes.filter(note => !isHeldBackPeerSwapPayback(note, nowSec));
+    const currentNoteIds = announceable.map(note => note.id);
 
     // On first fetch, seed the seen notes without showing toast
     // This prevents toasting for existing notes when the app loads
@@ -70,7 +74,7 @@ export function useNoteToastMonitor(publicAddress: string, enabled: boolean = tr
     // Record new notes as seen, and show the toast if any of them must be claimed by hand
     checkForNewNotes(
       currentNoteIds,
-      manualNotes.map(note => note.id)
+      claimableManual.map(note => note.id)
     );
   }, [allNotes, manualNotes, enabled, checkForNewNotes, isFallback]);
 

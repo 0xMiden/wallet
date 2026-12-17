@@ -2,6 +2,7 @@
 
 ## 1.19.6 (TBD)
 
+- [FIX][all] Show held peer swap paybacks in Pending Activity with their received amount, wait explanation, claimable time, and countdown instead of hiding them during the 10-minute cross-device hold (#2665).
 - [FEAT][all] Add Burner Shield Calibur EIP-7702 relay client, simulation trace parser, and $0.50 fee-cap gas quoting (#2658).
 - [CHANGE][all] Hide Seasonal Rewards UI surfaces and notifications behind the Rewards UI feature flag while keeping Badges enabled (#2678).
 - [FIX][ci] Reconcile the mainnet nightly native round trip failure in run 49896058787 after a concurrent external USDCX top-up settled cleanly into Guardian's vault.

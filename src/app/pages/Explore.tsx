@@ -41,6 +41,7 @@ import { zustandProvider } from 'lib/miden/front/guardian-sync';
 import { hasKnownScale } from 'lib/miden/metadata/scale';
 import { formatMidenName } from 'lib/miden/name/encoding';
 import { useOwnedMidenName } from 'lib/miden/name/registrations';
+import { soonestPeerSwapPaybackHoldMs } from 'lib/miden/swap/classification';
 import { marketLookupPending, priceSymbolFor, quoteMayArrive, tokenQuote } from 'lib/miden/swap/tokens';
 import { ClaimFeeRefusedError } from 'lib/miden/transaction/claim-fee';
 import { chunkAutoConsumeBatch } from 'lib/miden/transaction/constants';
@@ -64,6 +65,7 @@ import { useHideDustTokens } from 'lib/settings/dust';
 import { isAutoConsumeEnabled, isDelegateProofEnabled } from 'lib/settings/helpers';
 import { WalletAccount } from 'lib/shared/types';
 import { isWalletReadyNow, useWalletStore } from 'lib/store';
+import { useDeadlineExpiredTick } from 'lib/ui/deadline-ticker';
 import type { PendingNoteValue } from 'lib/wallet-prompts';
 import { navigate } from 'lib/woozie';
 import { PendingDepositHomeRow } from 'screens/deposit-flow/PendingDepositHomeRow';
@@ -157,9 +159,11 @@ const Explore: FC<{ balanceAction?: React.ReactNode }> = ({ balanceAction }) => 
   // page, the SW and NativeNoteAutoConsumeManager will NOT claim for them. Feeding it
   // the raw list surfaced a card, with a USD total, for native notes that were already
   // being auto-consumed (#811).
+  const peerHoldTick = useDeadlineExpiredTick(soonestPeerSwapPaybackHoldMs(claimableNotes));
   const manuallyClaimableNotes = useMemo(
     () => excludeAutoManagedNotes(claimableNotes, feeFaucetId, shouldAutoConsume, claimFloorBaseFee),
-    [claimableNotes, feeFaucetId, shouldAutoConsume, claimFloorBaseFee]
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [claimableNotes, feeFaucetId, shouldAutoConsume, claimFloorBaseFee, peerHoldTick]
   );
 
   const autoConsumeMidenNotes = useCallback(async () => {

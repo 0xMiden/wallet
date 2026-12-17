@@ -17748,5 +17748,27 @@
   "marketDepositEstimatedCreditLabel": {
     "message": "Crédité sur Hyperliquid",
     "englishSource": "Credited to Hyperliquid"
+  },
+  "peerSwapPaybackHoldNotice": {
+    "message": "Claimable in this profile after $time$",
+    "englishSource": "(untranslated)",
+    "placeholders": {
+      "time": {
+        "content": "$1"
+      }
+    }
+  },
+  "peerSwapPaybackHoldDescription": {
+    "message": "This swap payout is waiting so the device or profile that placed the order can claim it first.",
+    "englishSource": "(untranslated)"
+  },
+  "peerSwapPaybackHoldHint": {
+    "message": "This swap payout is waiting so the device or profile that placed the order can claim it first. Claimable in this profile after $time$.",
+    "englishSource": "(untranslated)",
+    "placeholders": {
+      "time": {
+        "content": "$1"
+      }
+    }
   }
 }

@@ -166,7 +166,7 @@ export interface PaybackSample {
   note: SyncNoteView | undefined;
   /** The Pending list was on screen and rendered, so `listed` is a real read. */
   listLive: boolean;
-  /** The Pending list shows a card for the payback. */
+  /** The Pending list offers an enabled Accept action for the payback. */
   listed: boolean;
   /** The seen-note record holds the payback. */
   seen: boolean;
@@ -183,8 +183,8 @@ export interface PaybackVerdict {
 
 /**
  * Judge one sample against the multi-device rules. A payback must carry the peer
- * flag and a receive time; inside the hold it must not be listed or recorded as
- * seen; and this device must never make a claim row for it.
+ * flag and a receive time; inside the hold it must not be offered to accept or
+ * recorded as seen; and this device must never make a claim row for it.
  */
 export function judgePaybackSample(sample: PaybackSample): PaybackVerdict {
   const violations: string[] = [];
@@ -856,9 +856,8 @@ export class PeerPaybackWatch {
     const paybacks = notes.filter(note => sameFaucetId(note.faucetId, this.requestFaucetId));
     for (const note of paybacks) {
       if (!this.observed.has(note.id)) this.observed.set(note.id, note);
-      const listed =
-        listLive &&
-        (await activity.locator(`[data-testid="pending-activity-row"][data-entry-key="${note.id}"]`).count()) > 0;
+      const accept = pendingCard(this.wallet, note.id).getByTestId('pending-activity-accept');
+      const listed = listLive && (await accept.count()) > 0 && (await accept.isEnabled());
       if (listed && this.firstListedAt[note.id] === undefined) this.firstListedAt[note.id] = nowSeconds;
       const verdict = judgePaybackSample({
         note,
