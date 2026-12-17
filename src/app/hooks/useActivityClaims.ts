@@ -491,7 +491,7 @@ export function useActivityClaims(sharedRead?: ScopedClaimableNotesRead) {
       // A newer claim of the note failed since this attempt (an unattended retry): its row is the item's own, and the
       // note's latest failure names it, so the card shows that claim's reason and next attempt, not this attempt's. An
       // attempt with a row is older when the latest failure names another row; a refusal that wrote no row is older
-      // when that failure came after it.
+      // when that failure came after it or in the same second (both times are whole seconds).
       const latestFailure = failedNoteClaims.get(id);
       if (
         attempt.status === 'failed' &&
@@ -500,7 +500,7 @@ export function useActivityClaims(sharedRead?: ScopedClaimableNotesRead) {
         latestFailure?.claimId === current.txId &&
         (attempt.txId !== undefined
           ? current.txId !== attempt.txId
-          : attemptFailedAt !== undefined && latestFailure.failedAt > attemptFailedAt)
+          : attemptFailedAt !== undefined && latestFailure.failedAt >= attemptFailedAt)
       )
         continue;
       result.set(id, {

@@ -3125,6 +3125,35 @@ describe('the failed claim of a note', () => {
     error.mockRestore();
   });
 
+  // Both times are whole seconds, so a claim that fails in the refusal's own second is as new as the refusal: the card
+  // shows that claim's row, which carries a reason and a next attempt the refusal does not.
+  it.each([
+    ['accept', (claims: ReturnType<typeof useActivityClaims>) => claims.accept(note)],
+    ['acceptMany', (claims: ReturnType<typeof useActivityClaims>) => claims.acceptMany([note])]
+  ])('shows a failed claim of the same second over a refusal of %s that wrote no row', async (_label, claim) => {
+    const instant = 1_700_000_000_500;
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(instant);
+    mockQueue.mockRejectedValue(new Error('queue write failed'));
+    mockQueueMany.mockRejectedValue(new Error('queue write failed'));
+    const error = jest.spyOn(console, 'error').mockImplementation(() => {});
+    const { result, rerender } = renderHook(() => useActivityClaims());
+    await act(async () => {
+      await claim(result.current);
+    });
+    expect(result.current.items[0]?.txId).toBeUndefined();
+
+    mockClaim.retriableNoteIds = new Set([note.id]);
+    mockClaim.retriableTxIds = new Map([[note.id, 'tx-b']]);
+    const sameSecond = Math.floor(instant / 1000);
+    mockFailedClaims = new Map([[note.id, { ...failure(note.id), claimId: 'tx-b', failedAt: sameSecond }]]);
+    rerender();
+
+    expect(result.current.items[0]).toMatchObject({ status: 'failed', txId: 'tx-b' });
+    expect(result.current.items[0]?.claimFailure).toMatchObject({ claimId: 'tx-b', nextAttemptAt: 2_800 });
+    error.mockRestore();
+    clock.mockRestore();
+  });
+
   // A refusal later than the note's last failed claim is the latest failure: it keeps its own reason and Retry.
   it('keeps a refusal that wrote no row while it is later than the failed claim of its note', async () => {
     mockQueue.mockRejectedValue(new Error('queue write failed'));
