@@ -11,6 +11,7 @@ import { NetworkChip } from 'components/NetworkChip';
 import { IconButton } from 'components/ui/IconButton';
 import { UnreadDot } from 'components/ui/UnreadDot';
 import { springs } from 'lib/animation';
+import { isRewardsUiEnabled } from 'lib/feature-flags';
 import type { AccountScope } from 'lib/miden-chain/account-scope';
 import {
   getActiveOverride,
@@ -51,6 +52,7 @@ export function CommandHeader({ scope }: { scope: AccountScope }): React.ReactEl
   const rewardsState = useRewardsStore(state => state.state);
   const rewardsQuests = useRewardsStore(state => state.quests);
   const showRewardsPill =
+    isRewardsUiEnabled() &&
     rewardsHydrated &&
     identityCurrent &&
     scope.network === MIDEN_NETWORK_NAME.MAINNET &&
