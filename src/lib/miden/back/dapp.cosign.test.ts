@@ -12,7 +12,7 @@ import {
   type MidenDAppGuardianAuthRequest,
   type MidenDAppMultisigProposalApprovalRequest
 } from 'lib/adapter/types';
-import { canonicalizeGuardianPayloadJson, MAX_TX_SUMMARY_B64_CHARS } from 'lib/miden/guardian-auth/digest';
+import { formatGuardianRequestPayloadPreview, MAX_TX_SUMMARY_B64_CHARS } from 'lib/miden/guardian-auth/digest';
 import { WasmClientPoisonedError } from 'lib/miden/sdk/wasm-client-poison';
 import { MidenMessageType } from 'lib/miden/types';
 import { bytesToHex, u8ToB64 } from 'lib/shared/helpers';
@@ -315,9 +315,11 @@ function seedSession(origin = ORIGIN, overrides: Record<string, unknown> = {}) {
 
 function makeLookupOp(): GuardianAuthOperation {
   return {
+    version: 1,
     kind: 'lookup',
     guardianEndpoint: 'https://guardian.testnet.miden.io',
-    keyCommitmentHex: SIGNER_COMMIT_HEX,
+    signerCommitment: SIGNER_COMMIT_HEX,
+    keyCommitment: SIGNER_COMMIT_HEX,
     timestampMs: 1_700_000_000_000
   };
 }
@@ -341,6 +343,7 @@ function makeProposalReq(
 ): MidenDAppMultisigProposalApprovalRequest {
   return {
     type: MidenDAppMessageType.MultisigProposalApprovalRequest,
+    version: 1,
     sourceAccountId: ACCOUNT,
     sourcePublicKey: SIGNER_COMMIT_B64,
     txSummary: u8ToB64(new Uint8Array([1, 2, 3, 4])),
@@ -471,22 +474,27 @@ afterEach(() => {
 });
 
 describe('requestGuardianAuth', () => {
-  it('approves all 4 GuardianAuthOperation kinds and legacyAccountTimestampOnly on mobile/desktop', async () => {
+  it('approves all 4 GuardianAuthOperation kinds (with and without requestPayload / guardianEndpoint) on mobile/desktop', async () => {
     const nowSec = Math.floor(Date.now() / 1000);
+    const payloadB64 = u8ToB64(new Uint8Array(Buffer.from('{"a":"ok","z":1}', 'utf8')));
     const ops: GuardianAuthOperation[] = [
       {
+        version: 1,
         kind: 'sessionGrant',
         guardianEndpoint: 'https://guardian.testnet.miden.io',
         signerCommitment: SIGNER_COMMIT_HEX,
-        sessionPublicKey: SESSION_PUB_HEX,
-        issuedAt: nowSec - 60,
-        expiresAt: nowSec + 600,
-        guardianCommitment: `0x${'33'.repeat(32)}`,
-        network: 'testnet'
+        grant: {
+          signerCommitment: SIGNER_COMMIT_HEX,
+          sessionPublicKey: SESSION_PUB_HEX,
+          origin: ORIGIN,
+          issuedAt: nowSec - 60,
+          expiresAt: nowSec + 600,
+          guardianCommitment: `0x${'33'.repeat(32)}`,
+          network: 'testnet'
+        }
       },
       {
         kind: 'sessionRevokeAll',
-        guardianEndpoint: 'https://guardian.testnet.miden.io',
         signerCommitment: SIGNER_COMMIT_HEX,
         timestampMs: 1_700_000_000_123
       },
@@ -494,16 +502,16 @@ describe('requestGuardianAuth', () => {
       {
         kind: 'accountRequest',
         guardianEndpoint: 'https://guardian.testnet.miden.io',
+        signerCommitment: SIGNER_COMMIT_HEX,
         accountId: MULTISIG_ADDR,
-        timestampMs: 1_700_000_000_456,
-        payload: { z: 1, a: 'ok' }
+        timestamp: 1_700_000_000_456,
+        requestPayload: payloadB64
       },
       {
         kind: 'accountRequest',
-        guardianEndpoint: 'https://guardian.testnet.miden.io',
+        signerCommitment: SIGNER_COMMIT_HEX,
         accountId: MULTISIG_ADDR,
-        timestampMs: 1_700_000_000_789,
-        legacyAccountTimestampOnly: true
+        timestamp: 1_700_000_000_789
       }
     ];
 
@@ -518,15 +526,19 @@ describe('requestGuardianAuth', () => {
       const prompt = mockRequestConfirmation.mock.calls[0]![0] as Record<string, unknown>;
       expect(prompt.type).toBe('guardianAuth');
       const rows = prompt.transactionMessages as string[];
-      expect(rows.some(line => line.includes(op.guardianEndpoint))).toBe(true);
+      const endpoint = op.guardianEndpoint;
+      expect(rows.some(line => line.startsWith('Guardian,'))).toBe(Boolean(endpoint));
+      expect(endpoint === undefined || rows.some(line => line.includes(endpoint))).toBe(true);
       expect(mockSignGuardianAuth).toHaveBeenCalledWith(ACCOUNT, SIGNER_COMMIT_B64, ORIGIN, op);
     }
 
-    // accountRequest with payload formats canonical Payload row; legacy omits Payload & adds Format row
+    // accountRequest with requestPayload formats decoded Payload row; bodyless omits Payload & adds Format row
     mockRequestConfirmation.mockClear();
     await dapp.requestGuardianAuth(ORIGIN, makeGuardianAuthReq(ops[3]!));
-    const expectedJson = canonicalizeGuardianPayloadJson({ z: 1, a: 'ok' }).canonicalJson;
-    expect(mockRequestConfirmation.mock.calls[0]![0].transactionMessages).toContain(`Payload, ${expectedJson}`);
+    const expectedPreview = formatGuardianRequestPayloadPreview(payloadB64);
+    expect(mockRequestConfirmation.mock.calls[0]![0].transactionMessages).toContain(
+      `Payload, ${expectedPreview.payloadText}`
+    );
 
     mockRequestConfirmation.mockClear();
     await dapp.requestGuardianAuth(ORIGIN, makeGuardianAuthReq(ops[4]!));
@@ -536,7 +548,7 @@ describe('requestGuardianAuth', () => {
   });
 
   it('supports extension unlocked & locked popup flows (with & without publicKey) and non-extension unlock wait', async () => {
-    // 1. Extension unlocked popup carrying canonicalPayloadJson + digestHex, Falcon omits publicKey
+    // 1. Extension unlocked popup carrying requestPayloadPreview + digestHex, Falcon omits publicKey
     testState.isExtension = true;
     mockSignGuardianAuth.mockResolvedValueOnce({
       signature: DEFAULT_SIGNED.signature,
@@ -546,9 +558,10 @@ describe('requestGuardianAuth', () => {
     const payloadOp: GuardianAuthOperation = {
       kind: 'accountRequest',
       guardianEndpoint: 'https://guardian.testnet.miden.io',
+      signerCommitment: SIGNER_COMMIT_HEX,
       accountId: MULTISIG_ADDR,
-      timestampMs: 1_700_000_000_456,
-      payload: { b: 2, a: 1 }
+      timestamp: 1_700_000_000_456,
+      requestPayload: u8ToB64(new Uint8Array(Buffer.from('{"a":1,"b":2}', 'utf8')))
     };
     const ext = await runExtensionPopup(() => dapp.requestGuardianAuth(ORIGIN, makeGuardianAuthReq(payloadOp)));
     const payloadRes = (await ext.getPayload()) as { payload: Record<string, unknown> };
@@ -557,7 +570,7 @@ describe('requestGuardianAuth', () => {
       origin: ORIGIN,
       sourcePublicKey: SIGNER_COMMIT_B64,
       accountId: ACCOUNT,
-      canonicalPayloadJson: '{"a":1,"b":2}',
+      requestPayloadPreview: { payloadText: '{"a":1,"b":2}', byteLength: 13 },
       digestHex: DIGEST_HEX
     });
     // Ignores unrelated message before deciding
@@ -666,13 +679,12 @@ describe('requestGuardianAuth', () => {
       )
     ).rejects.toThrow(MidenDAppErrorType.NotGranted);
 
-    // sessionRevokeAll & lookup signer commitment mismatches against connected account key
+    // signerCommitment mismatches across sessionRevokeAll, lookup, and accountRequest
     await expect(
       dapp.requestGuardianAuth(
         ORIGIN,
         makeGuardianAuthReq({
           kind: 'sessionRevokeAll',
-          guardianEndpoint: 'https://guardian.testnet.miden.io',
           signerCommitment: `0x${'22'.repeat(32)}`,
           timestampMs: 1_700_000_000_000
         })
@@ -683,12 +695,51 @@ describe('requestGuardianAuth', () => {
         ORIGIN,
         makeGuardianAuthReq({
           kind: 'lookup',
-          guardianEndpoint: 'https://guardian.testnet.miden.io',
-          keyCommitmentHex: `0x${'22'.repeat(32)}`,
+          signerCommitment: `0x${'22'.repeat(32)}`,
+          keyCommitment: `0x${'22'.repeat(32)}`,
           timestampMs: 1_700_000_000_000
         })
       )
     ).rejects.toThrow(MidenDAppErrorType.NotGranted);
+    await expect(
+      dapp.requestGuardianAuth(
+        ORIGIN,
+        makeGuardianAuthReq({
+          kind: 'accountRequest',
+          signerCommitment: `0x${'22'.repeat(32)}`,
+          accountId: MULTISIG_ADDR,
+          timestamp: 1_700_000_000_000
+        })
+      )
+    ).rejects.toThrow(MidenDAppErrorType.NotGranted);
+
+    // Client digest mismatch reported by computeGuardianAuthDigest rejects as InvalidParams
+    mockComputeGuardianAuthDigest.mockImplementationOnce(() => {
+      throw new Error('Guardian auth digest does not match the reconstructed request');
+    });
+    await expect(dapp.requestGuardianAuth(ORIGIN, makeGuardianAuthReq())).rejects.toThrow(
+      MidenDAppErrorType.InvalidParams
+    );
+
+    // Session grant origin mismatch rejects before confirmation
+    await expect(
+      dapp.requestGuardianAuth(
+        ORIGIN,
+        makeGuardianAuthReq({
+          kind: 'sessionGrant',
+          signerCommitment: SIGNER_COMMIT_HEX,
+          grant: {
+            signerCommitment: SIGNER_COMMIT_HEX,
+            sessionPublicKey: SESSION_PUB_HEX,
+            origin: 'https://evil.example',
+            issuedAt: 1_700_000_000,
+            expiresAt: 1_700_003_600,
+            guardianCommitment: `0x${'33'.repeat(32)}`,
+            network: 'testnet'
+          }
+        })
+      )
+    ).rejects.toThrow(MidenDAppErrorType.InvalidParams);
 
     // Declined confirmation
     mockRequestConfirmation.mockResolvedValueOnce({ confirmed: false });
@@ -716,7 +767,8 @@ describe('requestGuardianAuth', () => {
           {
             kind: 'lookup',
             guardianEndpoint: 'https://guardian.testnet.miden.io',
-            keyCommitmentHex: HOT_COMMIT_HEX,
+            signerCommitment: HOT_COMMIT_HEX,
+            keyCommitment: HOT_COMMIT_HEX,
             timestampMs: 1_700_000_000_000
           },
           { sourcePublicKey: HOT_COMMIT_B64 }
@@ -758,8 +810,9 @@ describe('requestGuardianAuth', () => {
         makeGuardianAuthReq({
           kind: 'accountRequest',
           guardianEndpoint: 'https://guardian.testnet.miden.io',
+          signerCommitment: SIGNER_COMMIT_HEX,
           accountId: 'mtst1wallet2',
-          timestampMs: 1_700_000_000_000
+          timestamp: 1_700_000_000_000
         })
       )
     ).rejects.toThrow(MidenDAppErrorType.NotGranted);
@@ -772,8 +825,13 @@ describe('requestGuardianAuth', () => {
 });
 
 describe('requestMultisigProposalApproval', () => {
-  it('approves with and without multisigAccountId and noteFlow, and renders expected preview rows', async () => {
-    const req = makeProposalReq();
+  it('approves with and without optional commitment/endpoint/signerCommitment and noteFlow, and renders preview rows', async () => {
+    const commitHex = `0x${'cd'.repeat(32)}`;
+    const req = makeProposalReq({
+      commitment: commitHex,
+      guardianEndpoint: 'https://guardian.testnet.miden.io/',
+      signerCommitment: SIGNER_COMMIT_HEX
+    });
     const res = await dapp.requestMultisigProposalApproval(ORIGIN, req);
     expect(res).toEqual({
       type: MidenDAppMessageType.MultisigProposalApprovalResponse,
@@ -788,6 +846,7 @@ describe('requestMultisigProposalApproval', () => {
           outputs: [{ id: 'note-out-1', kind: 'P2ID', visibility: 'public', assets: [] }]
         },
         transactionMessages: expect.arrayContaining([
+          'Guardian, https://guardian.testnet.miden.io',
           expect.stringContaining('Multisig account, mtst1azc'),
           expect.stringContaining('Proposal commitment, 0xcdcd'),
           'Sending, -1 MIDEN',
@@ -796,9 +855,13 @@ describe('requestMultisigProposalApproval', () => {
         ])
       })
     );
-    expect(mockSignMultisigProposal).toHaveBeenCalledWith(ACCOUNT, SIGNER_COMMIT_B64, req.txSummary, MULTISIG_ADDR);
+    expect(mockSignMultisigProposal).toHaveBeenCalledWith(ACCOUNT, SIGNER_COMMIT_B64, req.txSummary, {
+      expectedMultisigAccountId: MULTISIG_ADDR,
+      expectedCommitment: commitHex,
+      expectedSignerCommitment: SIGNER_COMMIT_HEX
+    });
 
-    // Without optional multisigAccountId and when noteFlowFromTransaction throws non-trap error -> still approves without noteFlow
+    // Without optional fields and when noteFlowFromTransaction throws non-trap error -> still approves without noteFlow
     mockRequestConfirmation.mockClear();
     mockSignMultisigProposal.mockResolvedValueOnce({
       signature: DEFAULT_SIGNED.signature,
@@ -819,23 +882,28 @@ describe('requestMultisigProposalApproval', () => {
     expect('publicKey' in falconRes).toBe(false);
     const secondPrompt = mockRequestConfirmation.mock.calls[0]![0] as Record<string, unknown>;
     expect(secondPrompt.noteFlow).toBeNull();
-    expect(mockSignMultisigProposal).toHaveBeenLastCalledWith(
-      ACCOUNT,
-      SIGNER_COMMIT_B64,
-      reqWithoutOpt.txSummary,
-      undefined
-    );
+    expect(mockSignMultisigProposal).toHaveBeenLastCalledWith(ACCOUNT, SIGNER_COMMIT_B64, reqWithoutOpt.txSummary, {
+      expectedMultisigAccountId: undefined,
+      expectedCommitment: undefined,
+      expectedSignerCommitment: undefined
+    });
   });
 
-  it('approves via extension popup and handles decline, invalid params, mismatch, self-account, unknown fee, and poison kills', async () => {
+  it('approves via extension popup and handles decline, invalid params, commitment/signer mismatch, unknown fee, and kills', async () => {
     // Extension popup happy path + ignore unrelated intercom message
     testState.isExtension = true;
-    const ext = await runExtensionPopup(() => dapp.requestMultisigProposalApproval(ORIGIN, makeProposalReq()));
+    const ext = await runExtensionPopup(() =>
+      dapp.requestMultisigProposalApproval(
+        ORIGIN,
+        makeProposalReq({ guardianEndpoint: 'https://guardian.testnet.miden.io/' })
+      )
+    );
     const payloadRes = (await ext.getPayload()) as { payload: Record<string, unknown> };
     expect(payloadRes.payload).toMatchObject({
       type: 'multisigProposalApproval',
       origin: ORIGIN,
       multisigAccountId: MULTISIG_ADDR,
+      guardianEndpoint: 'https://guardian.testnet.miden.io',
       sourcePublicKey: SIGNER_COMMIT_B64
     });
     expect(await ext.decide(MidenMessageType.DAppGetPayloadRequest, { confirmed: true })).toBeUndefined();
@@ -848,9 +916,27 @@ describe('requestMultisigProposalApproval', () => {
 
     // Validation & parameter failures
     testState.isExtension = false;
+    await expect(dapp.requestMultisigProposalApproval(ORIGIN, makeProposalReq({ version: 2 as 1 }))).rejects.toThrow(
+      MidenDAppErrorType.InvalidParams
+    );
     await expect(dapp.requestMultisigProposalApproval(ORIGIN, makeProposalReq({ txSummary: '' }))).rejects.toThrow(
       MidenDAppErrorType.InvalidParams
     );
+    await expect(
+      dapp.requestMultisigProposalApproval(ORIGIN, makeProposalReq({ commitment: '0x1234' }))
+    ).rejects.toThrow(MidenDAppErrorType.InvalidParams);
+    await expect(
+      dapp.requestMultisigProposalApproval(ORIGIN, makeProposalReq({ guardianEndpoint: 'http://insecure.example' }))
+    ).rejects.toThrow(MidenDAppErrorType.InvalidParams);
+    await expect(
+      dapp.requestMultisigProposalApproval(ORIGIN, makeProposalReq({ signerCommitment: 'bad' }))
+    ).rejects.toThrow(MidenDAppErrorType.InvalidParams);
+    await expect(
+      dapp.requestMultisigProposalApproval(ORIGIN, makeProposalReq({ commitment: `0x${'ff'.repeat(32)}` }))
+    ).rejects.toThrow(MidenDAppErrorType.InvalidParams);
+    await expect(
+      dapp.requestMultisigProposalApproval(ORIGIN, makeProposalReq({ signerCommitment: `0x${'22'.repeat(32)}` }))
+    ).rejects.toThrow(MidenDAppErrorType.NotGranted);
     await expect(
       dapp.requestMultisigProposalApproval(ORIGIN, makeProposalReq({ txSummary: 'not-valid-base64!!!' }))
     ).rejects.toThrow(MidenDAppErrorType.InvalidParams);

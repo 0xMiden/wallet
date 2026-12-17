@@ -998,10 +998,12 @@ describe('cosign & multisig proposal approval', () => {
     });
 
     const operation = {
-      kind: 'lookup',
-      guardianEndpoint: 'https://guardian.testnet.miden.io',
-      keyCommitmentHex: '0x' + '11'.repeat(32),
-      timestampMs: 1_700_000_000_000
+      version: 1,
+      kind: 'accountRequest',
+      signerCommitment: '0x' + '11'.repeat(32),
+      accountId: 'mtst1ms',
+      timestamp: 1_700_000_000_000,
+      requestPayload: new Uint8Array([1, 2, 3])
     };
     const sigBytes = new Uint8Array([1, 2, 3, 4]);
     const pubBytes = new Uint8Array([5, 6]);
@@ -1014,7 +1016,14 @@ describe('cosign & multisig proposal approval', () => {
       version: 1,
       sourceAccountId: '0xabc',
       sourcePublicKey: '0506',
-      operation
+      operation: {
+        version: 1,
+        kind: 'accountRequest',
+        signerCommitment: '0x' + '11'.repeat(32),
+        accountId: 'mtst1ms',
+        timestamp: 1_700_000_000_000,
+        requestPayload: u8ToB64Local(new Uint8Array([1, 2, 3]))
+      }
     });
     respond(win, authMsg.reqId, {
       type: 'MIDEN_PAGE_RESPONSE',
@@ -1033,18 +1042,25 @@ describe('cosign & multisig proposal approval', () => {
     expect(Array.from(authRes.signedCommitment)).toEqual([7, 8]);
 
     const summary = new Uint8Array([9, 10, 11]);
-    const propPromise = win.midenWallet.requestMultisigProposalApproval(summary, {
+    const propPromise = win.midenWallet.requestMultisigProposalApproval({
+      version: 1,
+      txSummary: summary,
+      commitment: '0x' + '22'.repeat(32),
       multisigAccountId: 'mtst1ms',
-      guardianEndpoint: 'https://g'
+      guardianEndpoint: 'https://g',
+      signerCommitment: '0x' + '33'.repeat(32)
     });
     const propMsg = lastMessage(win);
     expect(propMsg.payload).toEqual({
       type: 'MULTISIG_PROPOSAL_APPROVAL_REQUEST',
+      version: 1,
       sourceAccountId: '0xabc',
       sourcePublicKey: '0506',
       txSummary: u8ToB64Local(summary),
+      commitment: '0x' + '22'.repeat(32),
       multisigAccountId: 'mtst1ms',
-      guardianEndpoint: 'https://g'
+      guardianEndpoint: 'https://g',
+      signerCommitment: '0x' + '33'.repeat(32)
     });
     respond(win, propMsg.reqId, {
       type: 'MIDEN_PAGE_RESPONSE',
@@ -1062,18 +1078,19 @@ describe('cosign & multisig proposal approval', () => {
     expect(Array.from(propRes.signedCommitment)).toEqual([7, 8]);
   });
 
-  it('rejects when disconnected or when the wallet refuses the request', async () => {
+  it('rejects when disconnected, invalid input, or when the wallet refuses the request', async () => {
     const win = makeWindow();
     inject(win);
     await expect(
       win.midenWallet.requestGuardianAuth({
         kind: 'lookup',
         guardianEndpoint: 'https://g',
-        keyCommitmentHex: '0x' + '11'.repeat(32),
+        signerCommitment: '0x' + '11'.repeat(32),
+        keyCommitment: '0x' + '11'.repeat(32),
         timestampMs: 1
       })
     ).rejects.toThrow();
-    await expect(win.midenWallet.requestMultisigProposalApproval(new Uint8Array([1]))).rejects.toThrow();
+    await expect(win.midenWallet.requestMultisigProposalApproval({ txSummary: new Uint8Array([1]) })).rejects.toThrow();
 
     await callAndResolve(win, () => win.midenWallet.connect('ALL', 'testnet', []), {
       network: 'testnet',
@@ -1082,10 +1099,24 @@ describe('cosign & multisig proposal approval', () => {
       allowedPrivateData: [],
       publicKey: u8ToB64Local(new Uint8Array([1]))
     });
+    await expect(
+      win.midenWallet.requestGuardianAuth({
+        version: 2,
+        kind: 'lookup',
+        signerCommitment: '0x' + '11'.repeat(32),
+        keyCommitment: '0x' + '11'.repeat(32),
+        timestampMs: 1
+      })
+    ).rejects.toThrow('Unsupported Guardian auth request version');
+    await expect(win.midenWallet.requestMultisigProposalApproval({ version: 2, txSummary: 'AQID' })).rejects.toThrow(
+      'Unsupported proposal approval request version'
+    );
+
     const p = win.midenWallet.requestGuardianAuth({
       kind: 'lookup',
       guardianEndpoint: 'https://g',
-      keyCommitmentHex: '0x' + '11'.repeat(32),
+      signerCommitment: '0x' + '11'.repeat(32),
+      keyCommitment: '0x' + '11'.repeat(32),
       timestampMs: 1
     });
     respond(win, lastMessage(win).reqId, {

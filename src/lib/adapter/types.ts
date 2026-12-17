@@ -223,46 +223,92 @@ export interface MidenDAppLoginSignResponse extends MidenDAppMessageBase {
   signature: string;
 }
 
-export type GuardianAuthAccountRequestOperation = 'default' | 'ExecuteDeltaProposal' | 'CheckDeltaProposal';
+export interface GuardianAuthSessionGrantFields {
+  signerCommitment: string;
+  sessionPublicKey: string;
+  /** Caller origin when supplied; validated against the browser-verified origin. */
+  origin?: string;
+  /** Unix epoch seconds matching Guardian's v1 session grant digest format. */
+  issuedAt: number;
+  /** Unix epoch seconds matching Guardian's v1 session grant digest format. */
+  expiresAt: number;
+  guardianCommitment: string;
+  network: string;
+}
 
-export type GuardianAuthOperation =
-  | {
-      kind: 'sessionGrant';
-      guardianEndpoint: string;
-      guardianCommitment: string;
-      signerCommitment: string;
-      sessionPublicKey: string;
-      /** Unix epoch seconds matching Guardian's v1 session grant digest format. */
-      issuedAt: number;
-      /** Unix epoch seconds matching Guardian's v1 session grant digest format. */
-      expiresAt: number;
-      network: string;
-    }
-  | {
-      kind: 'sessionRevokeAll';
-      guardianEndpoint: string;
-      signerCommitment: string;
-      /** Unix epoch milliseconds. */
-      timestampMs: number;
-    }
-  | {
-      kind: 'lookup';
-      guardianEndpoint: string;
-      keyCommitmentHex: string;
-      /** Unix epoch milliseconds. */
-      timestampMs: number;
-    }
-  | {
-      kind: 'accountRequest';
-      guardianEndpoint: string;
-      accountId: string;
-      /** Unix epoch milliseconds. */
-      timestampMs: number;
-      operation?: GuardianAuthAccountRequestOperation;
-      payload?: unknown;
-      /** Selects the legacy 4-felt `[prefix, suffix, timestamp, 0]` digest when no payload/operation is present. */
-      legacyAccountTimestampOnly?: boolean;
-    };
+interface GuardianAuthOperationBase {
+  version?: 1;
+  guardianEndpoint?: string;
+  signerCommitment: string;
+  /** Optional 32-byte 0x-hex client-computed RPO256 digest checked against WASM recomputation. */
+  digest?: string;
+}
+
+export type GuardianAuthOperation = GuardianAuthOperationBase &
+  (
+    | {
+        kind: 'accountRequest';
+        accountId: string;
+        /** Unix epoch milliseconds matching Guardian's AuthDigest timestamp. */
+        timestamp: number;
+        /** Base64 of canonical request bytes; absent for a request without a body. */
+        requestPayload?: string;
+      }
+    | {
+        kind: 'lookup';
+        keyCommitment: string;
+        /** Unix epoch milliseconds. */
+        timestampMs: number;
+      }
+    | {
+        kind: 'sessionGrant';
+        grant: GuardianAuthSessionGrantFields;
+      }
+    | {
+        kind: 'sessionRevokeAll';
+        /** Unix epoch milliseconds. */
+        timestampMs: number;
+      }
+  );
+
+export type GuardianAuthOperationInput = GuardianAuthOperationBase &
+  (
+    | {
+        kind: 'accountRequest';
+        accountId: string;
+        /** Unix epoch milliseconds matching Guardian's AuthDigest timestamp. */
+        timestamp: number;
+        /** Canonical request bytes (Uint8Array or Base64 string); absent for a request without a body. */
+        requestPayload?: Uint8Array | string;
+      }
+    | {
+        kind: 'lookup';
+        keyCommitment: string;
+        /** Unix epoch milliseconds. */
+        timestampMs: number;
+      }
+    | {
+        kind: 'sessionGrant';
+        grant: GuardianAuthSessionGrantFields;
+      }
+    | {
+        kind: 'sessionRevokeAll';
+        /** Unix epoch milliseconds. */
+        timestampMs: number;
+      }
+  );
+
+export interface MultisigProposalApprovalRequestInput {
+  version?: 1;
+  /** Serialized Miden `TransactionSummary` (raw bytes or Base64 string). */
+  txSummary: Uint8Array | string;
+  /** Optional 32-byte 0x-hex commitment cross-checked against `TransactionSummary.toCommitment()`. */
+  commitment?: string;
+  multisigAccountId?: string;
+  guardianEndpoint?: string;
+  /** Optional 32-byte 0x-hex commitment cross-checked against the connected account key. */
+  signerCommitment?: string;
+}
 
 export interface MidenDAppGuardianAuthRequest extends MidenDAppMessageBase {
   type: MidenDAppMessageType.GuardianAuthRequest;
@@ -285,12 +331,15 @@ export interface MidenDAppGuardianAuthResponse extends MidenDAppMessageBase {
 
 export interface MidenDAppMultisigProposalApprovalRequest extends MidenDAppMessageBase {
   type: MidenDAppMessageType.MultisigProposalApprovalRequest;
+  version: 1;
   sourceAccountId: string;
   sourcePublicKey: string;
   /** Base64 of the serialized Miden `TransactionSummary`. */
   txSummary: string;
+  commitment?: string;
   multisigAccountId?: string;
   guardianEndpoint?: string;
+  signerCommitment?: string;
 }
 
 export interface MidenDAppMultisigProposalApprovalResponse extends MidenDAppMessageBase {

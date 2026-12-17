@@ -622,13 +622,16 @@ describe('MidenWindowObject', () => {
 
   describe('cosign & multisig proposal approval', () => {
     const operation = {
+      version: 1 as const,
       kind: 'lookup' as const,
       guardianEndpoint: 'https://guardian.testnet.miden.io',
-      keyCommitmentHex: '0x' + '11'.repeat(32),
-      timestampMs: 1_700_000_000_000
+      signerCommitment: '0x' + '11'.repeat(32),
+      keyCommitment: '0x' + '11'.repeat(32),
+      timestampMs: 1_700_000_000_000,
+      digest: '0x' + 'aa'.repeat(32)
     };
 
-    it('requestGuardianAuth forwards hex publicKey, operation and decodes Uint8Array response with/without publicKey', async () => {
+    it('requestGuardianAuth encodes Uint8Array requestPayload, forwards hex publicKey, and decodes Uint8Array response', async () => {
       const obj = makeConnected();
       obj.publicKey = new Uint8Array(32).fill(1);
       mockClient.requestGuardianAuth
@@ -653,7 +656,23 @@ describe('MidenWindowObject', () => {
         signedCommitment: new Uint8Array([6, 7])
       });
 
-      const r2 = await obj.requestGuardianAuth(operation);
+      const accountReqOp = {
+        version: 1 as const,
+        kind: 'accountRequest' as const,
+        signerCommitment: '0x' + '11'.repeat(32),
+        accountId: 'mtst1ms',
+        timestamp: 1_700_000_000_000,
+        requestPayload: new Uint8Array([1, 2, 3])
+      };
+      const r2 = await obj.requestGuardianAuth(accountReqOp);
+      expect(mockClient.requestGuardianAuth).toHaveBeenLastCalledWith(ADDRESS, '01'.repeat(32), {
+        version: 1,
+        kind: 'accountRequest',
+        signerCommitment: '0x' + '11'.repeat(32),
+        accountId: 'mtst1ms',
+        timestamp: 1_700_000_000_000,
+        requestPayload: Buffer.from([1, 2, 3]).toString('base64')
+      });
       expect(r2).toEqual({
         signature: new Uint8Array([8, 9]),
         scheme: 'falcon',
@@ -662,7 +681,7 @@ describe('MidenWindowObject', () => {
       expect('publicKey' in r2).toBe(false);
     });
 
-    it('requestMultisigProposalApproval encodes txSummary and forwards optional options', async () => {
+    it('requestMultisigProposalApproval accepts structured request (Uint8Array or Base64 txSummary) and forwards optional fields', async () => {
       const obj = makeConnected();
       obj.publicKey = new Uint8Array(32).fill(2);
       mockClient.requestMultisigProposalApproval.mockResolvedValueOnce({
@@ -671,15 +690,24 @@ describe('MidenWindowObject', () => {
         signedCommitment: Buffer.from([14, 15]).toString('base64')
       });
 
-      const res = await obj.requestMultisigProposalApproval(new Uint8Array([1, 2, 3]), {
+      const res = await obj.requestMultisigProposalApproval({
+        version: 1,
+        txSummary: new Uint8Array([1, 2, 3]),
+        commitment: '0x' + '22'.repeat(32),
         multisigAccountId: 'mtst1ms',
-        guardianEndpoint: 'https://g'
+        guardianEndpoint: 'https://g',
+        signerCommitment: '0x' + '33'.repeat(32)
       });
       expect(mockClient.requestMultisigProposalApproval).toHaveBeenCalledWith(
         ADDRESS,
         '02'.repeat(32),
         Buffer.from([1, 2, 3]).toString('base64'),
-        { multisigAccountId: 'mtst1ms', guardianEndpoint: 'https://g' }
+        {
+          commitment: '0x' + '22'.repeat(32),
+          multisigAccountId: 'mtst1ms',
+          guardianEndpoint: 'https://g',
+          signerCommitment: '0x' + '33'.repeat(32)
+        }
       );
       expect(res).toEqual({
         signature: new Uint8Array([12, 13]),
@@ -688,16 +716,27 @@ describe('MidenWindowObject', () => {
       });
     });
 
-    it('throws WalletError when disconnected or publicKey is missing', async () => {
+    it('throws WalletError when disconnected, publicKey missing, or version/payload invalid', async () => {
       const obj = new MidenWindowObject();
       await expect(obj.requestGuardianAuth(operation)).rejects.toThrow('Wallet is not connected');
-      await expect(obj.requestMultisigProposalApproval(new Uint8Array([1]))).rejects.toThrow('Wallet is not connected');
+      await expect(obj.requestMultisigProposalApproval({ txSummary: new Uint8Array([1]) })).rejects.toThrow(
+        'Wallet is not connected'
+      );
 
       const noKey = makeConnected();
       noKey.publicKey = undefined;
       await expect(noKey.requestGuardianAuth(operation)).rejects.toThrow('Wallet is not connected');
-      await expect(noKey.requestMultisigProposalApproval(new Uint8Array([1]))).rejects.toThrow(
+      await expect(noKey.requestMultisigProposalApproval({ txSummary: new Uint8Array([1]) })).rejects.toThrow(
         'Wallet is not connected'
+      );
+
+      const connected = makeConnected();
+      connected.publicKey = new Uint8Array(32).fill(1);
+      await expect(connected.requestGuardianAuth({ ...operation, version: 2 as 1 })).rejects.toThrow(
+        'Unsupported Guardian auth request version'
+      );
+      await expect(connected.requestMultisigProposalApproval({ version: 2 as 1, txSummary: 'AQID' })).rejects.toThrow(
+        'Unsupported proposal approval request version'
       );
     });
   });

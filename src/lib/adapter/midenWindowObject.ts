@@ -36,8 +36,10 @@ import {
 import {
   DAppConsumableNote,
   GuardianAuthOperation,
+  GuardianAuthOperationInput,
   MidenDAppCurrentPermission,
-  MidenDAppPermission
+  MidenDAppPermission,
+  MultisigProposalApprovalRequestInput
 } from 'lib/adapter/types';
 import { TransactionOutput } from 'lib/miden/db/types';
 import { b64ToU8, bytesToHex, u8ToB64 } from 'lib/shared/helpers';
@@ -127,7 +129,7 @@ export class MidenWindowObject extends EventEmitter<MidenWalletEvents> implement
     return { guardianInfo: res };
   }
 
-  async requestGuardianAuth(operation: GuardianAuthOperation): Promise<{
+  async requestGuardianAuth(operation: GuardianAuthOperationInput): Promise<{
     signature: Uint8Array;
     scheme: AuthScheme;
     publicKey?: Uint8Array;
@@ -136,7 +138,39 @@ export class MidenWindowObject extends EventEmitter<MidenWalletEvents> implement
     if (!this.address || !this.publicKey) {
       throw new WalletError('Wallet is not connected');
     }
-    const res = await requestGuardianAuth(this.address, bytesToHex(this.publicKey), operation);
+    if (!operation || typeof operation !== 'object' || Array.isArray(operation)) {
+      throw new WalletError('Guardian auth operation is invalid');
+    }
+    if (operation.version !== undefined && operation.version !== 1) {
+      throw new WalletError('Unsupported Guardian auth request version');
+    }
+    let wireOperation: GuardianAuthOperation;
+    if (operation.kind === 'accountRequest') {
+      let requestPayloadB64: string | undefined;
+      if (operation.requestPayload !== undefined) {
+        if (typeof operation.requestPayload === 'string') {
+          requestPayloadB64 = operation.requestPayload;
+        } else if (operation.requestPayload instanceof Uint8Array || ArrayBuffer.isView(operation.requestPayload)) {
+          const view = operation.requestPayload;
+          requestPayloadB64 = u8ToB64(new Uint8Array(view.buffer, view.byteOffset, view.byteLength));
+        } else {
+          throw new WalletError('requestPayload must be a Uint8Array or Base64 string');
+        }
+      }
+      wireOperation = {
+        ...(operation.version !== undefined ? { version: operation.version } : {}),
+        ...(operation.guardianEndpoint !== undefined ? { guardianEndpoint: operation.guardianEndpoint } : {}),
+        signerCommitment: operation.signerCommitment,
+        ...(operation.digest !== undefined ? { digest: operation.digest } : {}),
+        kind: 'accountRequest',
+        accountId: operation.accountId,
+        timestamp: operation.timestamp,
+        ...(requestPayloadB64 !== undefined ? { requestPayload: requestPayloadB64 } : {})
+      };
+    } else {
+      wireOperation = operation;
+    }
+    const res = await requestGuardianAuth(this.address, bytesToHex(this.publicKey), wireOperation);
     return {
       signature: b64ToU8(res.signature),
       scheme: res.scheme,
@@ -145,10 +179,7 @@ export class MidenWindowObject extends EventEmitter<MidenWalletEvents> implement
     };
   }
 
-  async requestMultisigProposalApproval(
-    txSummary: Uint8Array,
-    options?: { multisigAccountId?: string; guardianEndpoint?: string }
-  ): Promise<{
+  async requestMultisigProposalApproval(request: MultisigProposalApprovalRequestInput): Promise<{
     signature: Uint8Array;
     scheme: AuthScheme;
     publicKey?: Uint8Array;
@@ -157,12 +188,27 @@ export class MidenWindowObject extends EventEmitter<MidenWalletEvents> implement
     if (!this.address || !this.publicKey) {
       throw new WalletError('Wallet is not connected');
     }
-    const res = await requestMultisigProposalApproval(
-      this.address,
-      bytesToHex(this.publicKey),
-      u8ToB64(txSummary),
-      options
-    );
+    if (!request || typeof request !== 'object' || Array.isArray(request)) {
+      throw new WalletError('Proposal approval request is invalid');
+    }
+    if (request.version !== undefined && request.version !== 1) {
+      throw new WalletError('Unsupported proposal approval request version');
+    }
+    let txSummaryB64: string;
+    if (typeof request.txSummary === 'string') {
+      txSummaryB64 = request.txSummary;
+    } else if (request.txSummary instanceof Uint8Array || ArrayBuffer.isView(request.txSummary)) {
+      const view = request.txSummary;
+      txSummaryB64 = u8ToB64(new Uint8Array(view.buffer, view.byteOffset, view.byteLength));
+    } else {
+      throw new WalletError('txSummary must be a Uint8Array or Base64 string');
+    }
+    const res = await requestMultisigProposalApproval(this.address, bytesToHex(this.publicKey), txSummaryB64, {
+      ...(request.commitment !== undefined ? { commitment: request.commitment } : {}),
+      ...(request.multisigAccountId !== undefined ? { multisigAccountId: request.multisigAccountId } : {}),
+      ...(request.guardianEndpoint !== undefined ? { guardianEndpoint: request.guardianEndpoint } : {}),
+      ...(request.signerCommitment !== undefined ? { signerCommitment: request.signerCommitment } : {})
+    });
     return {
       signature: b64ToU8(res.signature),
       scheme: res.scheme,

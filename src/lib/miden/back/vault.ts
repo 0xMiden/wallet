@@ -69,6 +69,7 @@ import {
   computeGuardianAuthDigest,
   MAX_TX_SUMMARY_B64_CHARS,
   normalizeCallerOrigin,
+  normalizeCommitmentHex,
   validateAndNormalizeGuardianAuthOperation
 } from 'lib/miden/guardian-auth/digest';
 import { deriveLoginKeyScalar } from 'lib/miden/login-key/derive';
@@ -3125,6 +3126,7 @@ export class Vault {
     origin: string,
     operation: GuardianAuthOperation
   ): Promise<CosignSignatureResult> {
+    await getWasmOrThrow();
     const accounts = await this.fetchAccounts();
     const account = accounts.find(acc => sameWalletAccountId(acc.publicKey, accountId));
     if (!account) throw new PublicError('Account not found');
@@ -3140,14 +3142,11 @@ export class Vault {
 
     const signer = await this.resolveCosignSigner(account, publicKey, accounts);
     const checkInvariant = (activeCommitment: string) => {
-      if (normalizedOp.kind === 'sessionGrant' || normalizedOp.kind === 'sessionRevokeAll') {
-        if (!sameCommitment(normalizedOp.signerCommitment, activeCommitment)) {
-          throw new PublicError('Guardian signer commitment does not match the connected account key');
-        }
-      } else if (normalizedOp.kind === 'lookup') {
-        if (!sameCommitment(normalizedOp.keyCommitmentHex, activeCommitment)) {
-          throw new PublicError('Guardian lookup key commitment does not match the connected account key');
-        }
+      if (!sameCommitment(normalizedOp.signerCommitment, activeCommitment)) {
+        throw new PublicError('Guardian signer commitment does not match the connected account key');
+      }
+      if (normalizedOp.kind === 'lookup' && !sameCommitment(normalizedOp.keyCommitment, activeCommitment)) {
+        throw new PublicError('Guardian lookup key commitment does not match the connected account key');
       }
     };
     if (signer.kind === 'guardian') {
@@ -3156,7 +3155,6 @@ export class Vault {
       checkInvariant(signer.requestedHex);
     }
 
-    await getWasmOrThrow();
     const { wordHex, wordBytesB64 } = await withWasmClientLock(
       async () => computeGuardianAuthDigest(normalizedOp, normalizedOrigin),
       { label: 'guardian-auth-digest' }
@@ -3166,22 +3164,54 @@ export class Vault {
 
   /**
    * Deserialize an external multisig `TransactionSummary` inside WASM, verify it does not target any wallet
-   * account (and matches `expectedMultisigAccountId` when provided), and sign its unwrapped commitment word.
+   * account (and matches `expectedMultisigAccountId`, `expectedCommitment`, and `expectedSignerCommitment` when
+   * provided), and sign its unwrapped commitment word.
    */
   async signMultisigProposal(
     accountId: string,
     publicKey: string,
     txSummaryB64: string,
-    expectedMultisigAccountId?: string
+    optionsOrAccountId?:
+      | string
+      | {
+          expectedMultisigAccountId?: string;
+          expectedCommitment?: string;
+          expectedSignerCommitment?: string;
+        }
   ): Promise<CosignSignatureResult> {
     if (typeof txSummaryB64 !== 'string' || !txSummaryB64 || txSummaryB64.length > MAX_TX_SUMMARY_B64_CHARS) {
       throw new PublicError('Transaction summary payload is invalid');
     }
+    const opts =
+      typeof optionsOrAccountId === 'string'
+        ? { expectedMultisigAccountId: optionsOrAccountId }
+        : (optionsOrAccountId ?? {});
+    const expectedCommitment =
+      opts.expectedCommitment !== undefined
+        ? normalizeCommitmentHex(opts.expectedCommitment, 'expectedCommitment')
+        : undefined;
+    const expectedSignerCommitment =
+      opts.expectedSignerCommitment !== undefined
+        ? normalizeCommitmentHex(opts.expectedSignerCommitment, 'expectedSignerCommitment')
+        : undefined;
+
+    await getWasmOrThrow();
     const accounts = await this.fetchAccounts();
     const account = accounts.find(acc => sameWalletAccountId(acc.publicKey, accountId));
     if (!account) throw new PublicError('Account not found');
 
     const signer = await this.resolveCosignSigner(account, publicKey, accounts);
+    const checkSignerCommitment =
+      expectedSignerCommitment !== undefined
+        ? (activeCommitment: string) => {
+            if (!sameCommitment(expectedSignerCommitment, activeCommitment)) {
+              throw new PublicError('Signer commitment does not match the connected account key');
+            }
+          }
+        : undefined;
+    if (checkSignerCommitment) {
+      checkSignerCommitment(signer.kind === 'guardian' ? signer.activeCommitment : signer.requestedHex);
+    }
     let txSummaryBytes: Uint8Array;
     try {
       txSummaryBytes = b64ToU8(txSummaryB64);
@@ -3192,7 +3222,6 @@ export class Vault {
       throw new PublicError('Transaction summary payload is invalid');
     }
 
-    await getWasmOrThrow();
     const { summaryAccountId, wordHex, wordBytesB64 } = await withWasmClientLock(
       async () => {
         try {
@@ -3217,11 +3246,14 @@ export class Vault {
     if (accounts.some(acc => sameWalletAccountId(acc.publicKey, summaryAccountId))) {
       throw new PublicError('Cannot approve a multisig proposal targeting a wallet account');
     }
-    if (expectedMultisigAccountId && !sameWalletAccountId(summaryAccountId, expectedMultisigAccountId)) {
+    if (opts.expectedMultisigAccountId && !sameWalletAccountId(summaryAccountId, opts.expectedMultisigAccountId)) {
       throw new PublicError('Multisig proposal account does not match the specified multisigAccountId');
     }
+    if (expectedCommitment !== undefined && wordHex.toLowerCase() !== expectedCommitment) {
+      throw new PublicError('Multisig proposal commitment does not match TransactionSummary commitment');
+    }
 
-    return this.signUnwrappedWordWithResolvedSigner(signer, wordHex, wordBytesB64);
+    return this.signUnwrappedWordWithResolvedSigner(signer, wordHex, wordBytesB64, checkSignerCommitment);
   }
 
   /**

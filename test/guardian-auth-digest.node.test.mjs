@@ -8,50 +8,71 @@ const sdkUrl = import.meta.resolve('@miden-sdk/miden-sdk');
 const dataModule = source => `data:text/javascript;base64,${Buffer.from(source).toString('base64')}`;
 
 let digestMod;
+let helpersMod;
 
 before(async () => {
   const lazySdk = dataModule(`export * from ${JSON.stringify(sdkUrl)};`);
   const stubHelpers = dataModule(`export function u8ToB64(u8) { return Buffer.from(u8).toString('base64'); }`);
-  const stubAccountHelpers = dataModule(
-    `import { Address } from ${JSON.stringify(sdkUrl)}; export function accountIdStringToSdk(s) { return Address.fromBech32(s).accountId(); }`
+  const stubConstants = dataModule(
+    `import { NetworkId } from ${JSON.stringify(sdkUrl)}; export function getNetworkId() { return NetworkId.testnet(); }`
   );
-  const stubNormalize = dataModule(`export function normalizeMidenAddress(a) { return a; }`);
+  const stubFungibleSlot = dataModule(`export function selectFungibleAssetSlot() { return null; }`);
+  const normalizeSource = await readFile(
+    new URL('../src/lib/miden/sdk/normalize-miden-address.ts', import.meta.url),
+    'utf8'
+  );
+  const compiledNormalize = ts.transpileModule(normalizeSource, {
+    compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 }
+  });
+  const normalizeModUrl = dataModule(compiledNormalize.outputText);
+
+  const transpileWithMap = (sourceText, specMap) =>
+    ts.transpileModule(sourceText, {
+      compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
+      transformers: {
+        before: [
+          context => root =>
+            ts.visitNode(root, function visit(node) {
+              if (ts.isImportDeclaration(node)) {
+                const target = specMap[node.moduleSpecifier.text];
+                if (target) {
+                  return context.factory.updateImportDeclaration(
+                    node,
+                    node.modifiers,
+                    node.importClause,
+                    context.factory.createStringLiteral(target),
+                    node.attributes
+                  );
+                }
+              }
+              return ts.visitEachChild(node, visit, context);
+            })
+        ]
+      }
+    }).outputText;
+
+  const helpersSource = await readFile(new URL('../src/lib/miden/sdk/helpers.ts', import.meta.url), 'utf8');
+  const helpersUrl = dataModule(
+    transpileWithMap(helpersSource, {
+      '@miden-sdk/miden-sdk/lazy': lazySdk,
+      'lib/miden-chain/constants': stubConstants,
+      './fungible-asset-slot': stubFungibleSlot,
+      './normalize-miden-address': normalizeModUrl
+    })
+  );
+  helpersMod = await import(helpersUrl);
 
   const source = await readFile(new URL('../src/lib/miden/guardian-auth/digest.ts', import.meta.url), 'utf8');
-  const compiled = ts.transpileModule(source, {
-    compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
-    transformers: {
-      before: [
-        context => root =>
-          ts.visitNode(root, function visit(node) {
-            if (ts.isImportDeclaration(node)) {
-              const spec = node.moduleSpecifier.text;
-              const target =
-                spec === '@miden-sdk/miden-sdk/lazy'
-                  ? lazySdk
-                  : spec === 'lib/shared/helpers'
-                    ? stubHelpers
-                    : spec === 'lib/miden/sdk/helpers'
-                      ? stubAccountHelpers
-                      : spec === 'lib/miden/sdk/normalize-miden-address'
-                        ? stubNormalize
-                        : null;
-              if (target) {
-                return context.factory.updateImportDeclaration(
-                  node,
-                  node.modifiers,
-                  node.importClause,
-                  context.factory.createStringLiteral(target),
-                  node.attributes
-                );
-              }
-            }
-            return ts.visitEachChild(node, visit, context);
-          })
-      ]
-    }
-  });
-  digestMod = await import(dataModule(compiled.outputText));
+  digestMod = await import(
+    dataModule(
+      transpileWithMap(source, {
+        '@miden-sdk/miden-sdk/lazy': lazySdk,
+        'lib/shared/helpers': stubHelpers,
+        'lib/miden/sdk/helpers': helpersUrl,
+        'lib/miden/sdk/normalize-miden-address': normalizeModUrl
+      })
+    )
+  );
 });
 
 const SIGNER_COMMIT = '0x' + '11'.repeat(32);
@@ -73,10 +94,13 @@ const VECTORS = {
 test('matches pinned lookupAuthDigest vector', () => {
   const actual = digestMod.computeGuardianAuthDigest(
     {
+      version: 1,
       kind: 'lookup',
       guardianEndpoint: 'https://guardian-testnet.openzeppelin.com/',
-      keyCommitmentHex: SIGNER_COMMIT,
-      timestampMs: 1797500123456
+      signerCommitment: SIGNER_COMMIT,
+      keyCommitment: SIGNER_COMMIT,
+      timestampMs: 1797500123456,
+      digest: VECTORS.lookup
     },
     'https://multisig.miden.xyz'
   );
@@ -86,14 +110,19 @@ test('matches pinned lookupAuthDigest vector', () => {
 test('matches pinned sessionGrantDigest vector (binding caller origin and Unix seconds)', () => {
   const actual = digestMod.computeGuardianAuthDigest(
     {
+      version: 1,
       kind: 'sessionGrant',
-      guardianEndpoint: 'https://guardian-testnet.openzeppelin.com',
-      guardianCommitment: GUARDIAN_COMMIT,
       signerCommitment: SIGNER_COMMIT,
-      sessionPublicKey: SESSION_PUB,
-      issuedAt: 1797500000,
-      expiresAt: 1797528800,
-      network: 'testnet'
+      grant: {
+        guardianCommitment: GUARDIAN_COMMIT,
+        signerCommitment: SIGNER_COMMIT,
+        sessionPublicKey: SESSION_PUB,
+        origin: 'https://multisig.miden.xyz',
+        issuedAt: 1797500000,
+        expiresAt: 1797528800,
+        network: 'testnet'
+      },
+      digest: VECTORS.sessionGrant
     },
     'https://multisig.miden.xyz/dashboard'
   );
@@ -106,25 +135,29 @@ test('matches pinned sessionRevokeAllDigest vector', () => {
       kind: 'sessionRevokeAll',
       guardianEndpoint: 'https://guardian.openzeppelin.com',
       signerCommitment: SIGNER_COMMIT,
-      timestampMs: 1797500999888
+      timestampMs: 1797500999888,
+      digest: VECTORS.sessionRevokeAll
     },
     'https://multisig.miden.xyz'
   );
   assert.equal(actual.wordHex, VECTORS.sessionRevokeAll);
 });
 
-test('matches pinned AuthDigest.fromRequest and fromAccountIdWithTimestamp vectors', () => {
+test('matches pinned AuthDigest.fromRequest and fromAccountIdWithTimestamp vectors and empty payload', async () => {
   const tsMs = 1797500555666;
-  const samplePayload = { z: [1, { b: true, a: 'hello' }], a: 42 };
+  const canonicalJson = '{"a":42,"z":[1,{"a":"hello","b":true}]}';
 
   assert.equal(
     digestMod.computeGuardianAuthDigest(
       {
+        version: 1,
         kind: 'accountRequest',
         guardianEndpoint: 'https://guardian-testnet.openzeppelin.com',
+        signerCommitment: SIGNER_COMMIT,
         accountId: ACCOUNT_HEX,
-        timestampMs: tsMs,
-        payload: samplePayload
+        timestamp: tsMs,
+        requestPayload: Buffer.from(canonicalJson, 'utf8').toString('base64'),
+        digest: VECTORS.accountDefault
       },
       'https://multisig.miden.xyz'
     ).wordHex,
@@ -135,11 +168,11 @@ test('matches pinned AuthDigest.fromRequest and fromAccountIdWithTimestamp vecto
     digestMod.computeGuardianAuthDigest(
       {
         kind: 'accountRequest',
-        guardianEndpoint: 'https://guardian-testnet.openzeppelin.com',
+        signerCommitment: SIGNER_COMMIT,
         accountId: ACCOUNT_HEX,
-        timestampMs: tsMs,
-        operation: 'ExecuteDeltaProposal',
-        payload: samplePayload
+        timestamp: tsMs,
+        requestPayload: Buffer.from(`guardian.ExecuteDeltaProposal\0${canonicalJson}`, 'utf8').toString('base64'),
+        digest: VECTORS.accountExec
       },
       'https://multisig.miden.xyz'
     ).wordHex,
@@ -150,11 +183,11 @@ test('matches pinned AuthDigest.fromRequest and fromAccountIdWithTimestamp vecto
     digestMod.computeGuardianAuthDigest(
       {
         kind: 'accountRequest',
-        guardianEndpoint: 'https://guardian-testnet.openzeppelin.com',
+        signerCommitment: SIGNER_COMMIT,
         accountId: ACCOUNT_HEX,
-        timestampMs: tsMs,
-        operation: 'CheckDeltaProposal',
-        payload: samplePayload
+        timestamp: tsMs,
+        requestPayload: Buffer.from(`guardian.CheckDeltaProposal\0${canonicalJson}`, 'utf8').toString('base64'),
+        digest: VECTORS.accountCheck
       },
       'https://multisig.miden.xyz'
     ).wordHex,
@@ -165,13 +198,122 @@ test('matches pinned AuthDigest.fromRequest and fromAccountIdWithTimestamp vecto
     digestMod.computeGuardianAuthDigest(
       {
         kind: 'accountRequest',
-        guardianEndpoint: 'https://guardian-testnet.openzeppelin.com',
+        signerCommitment: SIGNER_COMMIT,
         accountId: ACCOUNT_HEX,
-        timestampMs: tsMs,
-        legacyAccountTimestampOnly: true
+        timestamp: tsMs,
+        digest: VECTORS.accountLegacy
       },
       'https://multisig.miden.xyz'
     ).wordHex,
     VECTORS.accountLegacy
   );
+
+  // Empty requestPayload (Uint8Array(0) -> '') hashes 7 felts [prefix, suffix, ts, 0, 0, 0, 0], distinct from 4-felt bodyless.
+  const sdk = await import(sdkUrl);
+  const parsedAccountId = sdk.AccountId.fromHex(ACCOUNT_HEX);
+  const expectedEmpty = sdk.Rpo256.hashElements(
+    new sdk.FeltArray([
+      parsedAccountId.prefix(),
+      parsedAccountId.suffix(),
+      new sdk.Felt(digestMod.feltFromU64Reduced(BigInt(tsMs))),
+      new sdk.Felt(0n),
+      new sdk.Felt(0n),
+      new sdk.Felt(0n),
+      new sdk.Felt(0n)
+    ])
+  ).toHex();
+  assert.notEqual(expectedEmpty, VECTORS.accountLegacy);
+  assert.equal(
+    digestMod.computeGuardianAuthDigest(
+      {
+        kind: 'accountRequest',
+        signerCommitment: SIGNER_COMMIT,
+        accountId: ACCOUNT_HEX,
+        timestamp: tsMs,
+        requestPayload: '',
+        digest: expectedEmpty
+      },
+      'https://multisig.miden.xyz'
+    ).wordHex,
+    expectedEmpty
+  );
+
+  // Fail closed on client digest mismatch or spoofed grant origin.
+  assert.throws(
+    () =>
+      digestMod.computeGuardianAuthDigest(
+        {
+          kind: 'accountRequest',
+          signerCommitment: SIGNER_COMMIT,
+          accountId: ACCOUNT_HEX,
+          timestamp: tsMs,
+          digest: '0x' + 'ff'.repeat(32)
+        },
+        'https://multisig.miden.xyz'
+      ),
+    /does not match/
+  );
+  assert.throws(
+    () =>
+      digestMod.computeGuardianAuthDigest(
+        {
+          kind: 'sessionGrant',
+          signerCommitment: SIGNER_COMMIT,
+          grant: {
+            guardianCommitment: GUARDIAN_COMMIT,
+            signerCommitment: SIGNER_COMMIT,
+            sessionPublicKey: SESSION_PUB,
+            origin: 'https://multisig.miden.xyz/ignored-path',
+            issuedAt: 1797500000,
+            expiresAt: 1797528800,
+            network: 'testnet'
+          }
+        },
+        'https://multisig.miden.xyz'
+      ),
+    /canonical origin/
+  );
+  assert.throws(
+    () =>
+      digestMod.computeGuardianAuthDigest(
+        {
+          kind: 'sessionGrant',
+          signerCommitment: SIGNER_COMMIT,
+          grant: {
+            guardianCommitment: GUARDIAN_COMMIT,
+            signerCommitment: SIGNER_COMMIT,
+            sessionPublicKey: SESSION_PUB,
+            origin: 'https://evil.example',
+            issuedAt: 1797500000,
+            expiresAt: 1797528800,
+            network: 'testnet'
+          }
+        },
+        'https://multisig.miden.xyz'
+      ),
+    /origin does not match/
+  );
+});
+
+test('matches real SDK sameWalletAccountId and accountRequest digest across hex and Bech32', async () => {
+  const sdk = await import(sdkUrl);
+  const parsedAccountId = sdk.AccountId.fromHex(ACCOUNT_HEX);
+  const bech32 = sdk.Address.fromAccountId(parsedAccountId, 'BasicWallet').toBech32(sdk.NetworkId.testnet());
+  const composite = `${bech32}_qruqqypuyph`;
+
+  assert.equal(helpersMod.sameWalletAccountId(composite, ACCOUNT_HEX), true);
+  assert.equal(helpersMod.sameWalletAccountId(bech32.toUpperCase(), ACCOUNT_HEX.toUpperCase()), true);
+
+  const payloadB64 = Buffer.from('{"a":42,"z":[1,{"a":"hello","b":true}]}', 'utf8').toString('base64');
+  const fromBech32 = digestMod.computeGuardianAuthDigest(
+    {
+      kind: 'accountRequest',
+      signerCommitment: SIGNER_COMMIT,
+      accountId: composite,
+      timestamp: 1797500555666,
+      requestPayload: payloadB64
+    },
+    'https://multisig.miden.xyz'
+  );
+  assert.equal(fromBech32.wordHex, VECTORS.accountDefault);
 });

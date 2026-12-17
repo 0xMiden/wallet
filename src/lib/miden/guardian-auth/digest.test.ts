@@ -1,10 +1,14 @@
 /* eslint-disable import/first */
 import {
-  canonicalizeGuardianPayloadJson,
   computeGuardianAuthDigest,
+  decodeStrictBase64,
   FELT_ORDER,
   feltFromU64Reduced,
+  formatGuardianRequestPayloadPreview,
   formatGuardianUtcSeconds,
+  MAX_ACCOUNT_REQUEST_PAYLOAD_BYTES,
+  MAX_GUARDIAN_TIMESTAMP_MS,
+  MAX_SESSION_GRANT_ORIGIN_BYTES,
   MAX_SESSION_GRANT_WINDOW_SECONDS,
   normalizeCallerOrigin,
   normalizeCommitmentHex,
@@ -61,7 +65,6 @@ jest.mock('@miden-sdk/miden-sdk/lazy', () => {
       hashElements: (feltArray: { elements: Array<{ asInt: () => bigint }> }) => {
         const nums = feltArray.elements.map(e => e.asInt());
         mockHashElements(nums);
-        // Deterministic stand-in reduction for unit tests (full Rpo256 parity runs in test/guardian-auth-digest.node.test.mjs).
         let acc = BigInt(nums.length);
         for (const n of nums) {
           acc = (acc * 1315423911n + n + 1n) % 0xffffffff00000001n;
@@ -123,6 +126,7 @@ describe('guardian-auth/digest helpers', () => {
     expect(() => normalizeGuardianEndpoint('https://guardian.example#frag')).toThrow('fragment');
     expect(() => normalizeGuardianEndpoint('http://guardian.example')).toThrow('HTTPS');
     expect(() => normalizeGuardianEndpoint('ftp://guardian.example')).toThrow('HTTPS');
+    expect(() => normalizeGuardianEndpoint('https://')).toThrow('valid URL');
   });
 
   it('normalizes hex commitments, session public keys, UTC formatting, and caller origins', () => {
@@ -137,68 +141,178 @@ describe('guardian-auth/digest helpers', () => {
     expect(() => normalizeCallerOrigin('   ')).toThrow('Origin is required');
     expect(() => normalizeCallerOrigin('data:text/html,hello')).toThrow('Opaque');
     expect(() => normalizeCallerOrigin('')).toThrow('Origin is required');
-    expect(() => normalizeGuardianEndpoint('https://')).toThrow('valid URL');
   });
 
-  it('canonicalizes JSON payloads and rejects invalid, oversized, or deeply nested objects', () => {
-    expect(canonicalizeGuardianPayloadJson(undefined)).toEqual({
-      normalizedPayload: null,
-      canonicalJson: 'null'
+  it('decodes strict Base64 payloads and safely formats payload previews', () => {
+    expect(decodeStrictBase64('', 'requestPayload', MAX_ACCOUNT_REQUEST_PAYLOAD_BYTES)).toEqual({
+      bytes: new Uint8Array(0),
+      canonicalB64: ''
     });
-    expect(canonicalizeGuardianPayloadJson({ b: 1, a: [2, { d: true, c: 'x', n: null }], bad: Number.NaN })).toEqual({
-      normalizedPayload: { b: 1, a: [2, { d: true, c: 'x', n: null }], bad: null },
-      canonicalJson: '{"a":[2,{"c":"x","d":true,"n":null}],"b":1,"bad":null}'
+    const b64 = Buffer.from('{"a":1}', 'utf8').toString('base64');
+    expect(decodeStrictBase64(b64, 'requestPayload', MAX_ACCOUNT_REQUEST_PAYLOAD_BYTES).canonicalB64).toBe(b64);
+
+    expect(() => decodeStrictBase64(123, 'requestPayload', MAX_ACCOUNT_REQUEST_PAYLOAD_BYTES)).toThrow('Base64 string');
+    expect(() => decodeStrictBase64('not-valid!', 'requestPayload', MAX_ACCOUNT_REQUEST_PAYLOAD_BYTES)).toThrow(
+      'invalid Base64'
+    );
+    // Non-canonical trailing padding bit in last base64 char
+    expect(() => decodeStrictBase64('AQ=='.replace('Q', 'R'), 'requestPayload', 16)).toThrow('non-canonical');
+    const oversized = Buffer.alloc(MAX_ACCOUNT_REQUEST_PAYLOAD_BYTES + 1, 0x61).toString('base64');
+    expect(() => decodeStrictBase64(oversized, 'requestPayload', MAX_ACCOUNT_REQUEST_PAYLOAD_BYTES)).toThrow(
+      'exceeds maximum size'
+    );
+    const overB64Limit = Buffer.alloc(MAX_ACCOUNT_REQUEST_PAYLOAD_BYTES + 3, 0x61).toString('base64');
+    expect(() => decodeStrictBase64(overB64Limit, 'requestPayload', MAX_ACCOUNT_REQUEST_PAYLOAD_BYTES)).toThrow(
+      'invalid Base64'
+    );
+
+    expect(formatGuardianRequestPayloadPreview('')).toEqual({ payloadText: '(empty)', byteLength: 0 });
+    expect(
+      formatGuardianRequestPayloadPreview(Buffer.from('guardian.ExecuteDeltaProposal\0{"x":1}').toString('base64'))
+    ).toEqual({
+      action: 'guardian.ExecuteDeltaProposal',
+      payloadText: '{"x":1}',
+      byteLength: 37
     });
-
-    expect(() => canonicalizeGuardianPayloadJson(1n)).toThrow('not JSON-serializable');
-    expect(() => canonicalizeGuardianPayloadJson(() => {})).toThrow('not JSON-serializable');
-    expect(() => canonicalizeGuardianPayloadJson({ s: 'a'.repeat(70_000) })).toThrow('maximum size');
-    expect(() => canonicalizeGuardianPayloadJson({ s: '\u00e9'.repeat(35_000) })).toThrow('maximum size');
-
-    let deep: Record<string, unknown> = {};
-    for (let i = 0; i < 66; i += 1) {
-      deep = { nested: deep };
-    }
-    expect(() => canonicalizeGuardianPayloadJson(deep)).toThrow('maximum nesting depth');
+    expect(formatGuardianRequestPayloadPreview(Buffer.from('guardian.Ping\0').toString('base64'))).toEqual({
+      action: 'guardian.Ping',
+      payloadText: '(empty)',
+      byteLength: 14
+    });
+    // Non-UTF-8 and bidi-control bytes render safely as hex instead of raw control characters
+    expect(formatGuardianRequestPayloadPreview(Buffer.from([0xff, 0x00, 0xab]).toString('base64')).payloadText).toBe(
+      '0xff00ab (3 bytes)'
+    );
+    expect(
+      formatGuardianRequestPayloadPreview(Buffer.from('bad\u202espoof', 'utf8').toString('base64')).payloadText
+    ).toMatch(/^0x626164/);
   });
 
-  it('validates all GuardianAuthOperation variants strictly', () => {
+  it('validates all GuardianAuthOperation variants strictly (matching OpenZeppelin/guardian#649)', () => {
     const validSession = validateAndNormalizeGuardianAuthOperation({
+      version: 1,
       kind: 'sessionGrant',
-      guardianEndpoint: 'https://guardian.example/',
-      guardianCommitment: GUARDIAN,
       signerCommitment: SIGNER,
-      sessionPublicKey: SESSION_KEY,
-      issuedAt: 1000,
-      expiresAt: 2000,
-      network: ' testnet '
+      grant: {
+        guardianCommitment: GUARDIAN,
+        signerCommitment: SIGNER,
+        sessionPublicKey: SESSION_KEY,
+        origin: 'https://multisig.miden.xyz',
+        issuedAt: 1000,
+        expiresAt: 2000,
+        network: 'testnet'
+      }
     });
     expect(validSession).toEqual({
+      version: 1,
       kind: 'sessionGrant',
-      guardianEndpoint: 'https://guardian.example',
-      guardianCommitment: GUARDIAN,
       signerCommitment: SIGNER,
-      sessionPublicKey: SESSION_KEY,
-      issuedAt: 1000,
-      expiresAt: 2000,
-      network: 'testnet'
+      grant: {
+        guardianCommitment: GUARDIAN,
+        signerCommitment: SIGNER,
+        sessionPublicKey: SESSION_KEY,
+        origin: 'https://multisig.miden.xyz',
+        issuedAt: 1000,
+        expiresAt: 2000,
+        network: 'testnet'
+      }
     });
+
+    for (const nonCanonicalOrigin of [
+      'https://multisig.miden.xyz/extra',
+      'https://multisig.miden.xyz/',
+      'https://multisig.miden.xyz:443',
+      'https://Multisig.Miden.xyz',
+      ' https://multisig.miden.xyz ',
+      `https://${'a'.repeat(250)}.example`
+    ]) {
+      expect(() =>
+        validateAndNormalizeGuardianAuthOperation({
+          version: 1,
+          kind: 'sessionGrant',
+          signerCommitment: SIGNER,
+          grant: {
+            guardianCommitment: GUARDIAN,
+            signerCommitment: SIGNER,
+            sessionPublicKey: SESSION_KEY,
+            origin: nonCanonicalOrigin,
+            issuedAt: 1000,
+            expiresAt: 2000,
+            network: 'testnet'
+          }
+        })
+      ).toThrow(/origin/i);
+    }
+
+    expect(() =>
+      validateAndNormalizeGuardianAuthOperation({
+        version: 1,
+        kind: 'sessionGrant',
+        signerCommitment: SIGNER,
+        grant: {
+          guardianCommitment: GUARDIAN,
+          signerCommitment: SIGNER,
+          sessionPublicKey: SESSION_KEY,
+          origin: 'https://multisig.miden.xyz',
+          issuedAt: 1000,
+          expiresAt: 2000,
+          network: ' testnet '
+        }
+      })
+    ).toThrow('network is invalid');
+
+    for (const largePayloadLen of [65_537, 100_000]) {
+      const largeB64 = Buffer.alloc(largePayloadLen, 0x61).toString('base64');
+      expect(
+        validateAndNormalizeGuardianAuthOperation({
+          kind: 'accountRequest',
+          signerCommitment: SIGNER,
+          accountId: 'mtst1abc',
+          timestamp: 1_700_000_000_000,
+          requestPayload: largeB64
+        }).kind
+      ).toBe('accountRequest');
+    }
+
+    expect(() =>
+      validateAndNormalizeGuardianAuthOperation({
+        kind: 'accountRequest',
+        signerCommitment: SIGNER,
+        accountId: 'mtst1abc',
+        timestamp: MAX_GUARDIAN_TIMESTAMP_MS + 1
+      })
+    ).toThrow('out of range');
+    expect(() =>
+      validateAndNormalizeGuardianAuthOperation({
+        kind: 'lookup',
+        signerCommitment: SIGNER,
+        keyCommitment: SIGNER,
+        timestampMs: Number.MAX_SAFE_INTEGER
+      })
+    ).toThrow('out of range');
+    expect(() =>
+      validateAndNormalizeGuardianAuthOperation({
+        kind: 'sessionRevokeAll',
+        signerCommitment: SIGNER,
+        timestampMs: MAX_GUARDIAN_TIMESTAMP_MS + 1
+      })
+    ).toThrow('out of range');
+    expect(MAX_SESSION_GRANT_ORIGIN_BYTES).toBe(256);
 
     expect(
       validateAndNormalizeGuardianAuthOperation({
         kind: 'accountRequest',
-        guardianEndpoint: 'https://guardian.example',
+        guardianEndpoint: 'https://guardian.example/',
+        signerCommitment: SIGNER,
         accountId: 'mtst1abc',
-        timestampMs: 5,
-        operation: 'default',
-        legacyAccountTimestampOnly: false
+        timestamp: 5
       })
     ).toEqual({
       kind: 'accountRequest',
       guardianEndpoint: 'https://guardian.example',
+      signerCommitment: SIGNER,
       accountId: 'mtst1abc',
-      timestampMs: 5,
-      operation: 'default'
+      timestamp: 5
     });
 
     expect(() => validateAndNormalizeGuardianAuthOperation(null)).toThrow('invalid');
@@ -206,166 +320,166 @@ describe('guardian-auth/digest helpers', () => {
     expect(() => validateAndNormalizeGuardianAuthOperation(Object.create({}))).toThrow('invalid');
     expect(() =>
       validateAndNormalizeGuardianAuthOperation({
+        version: 2,
+        kind: 'lookup',
+        signerCommitment: SIGNER,
+        keyCommitment: SIGNER,
+        timestampMs: 1
+      })
+    ).toThrow('version');
+    expect(() =>
+      validateAndNormalizeGuardianAuthOperation({
         kind: 'unknown',
-        guardianEndpoint: 'https://guardian.example'
+        signerCommitment: SIGNER
       })
     ).toThrow('Unsupported');
 
     expect(() =>
       validateAndNormalizeGuardianAuthOperation({
         kind: 'sessionGrant',
-        guardianEndpoint: 'https://guardian.example',
-        guardianCommitment: GUARDIAN,
         signerCommitment: SIGNER,
-        sessionPublicKey: SESSION_KEY,
-        issuedAt: 2000,
-        expiresAt: 1000,
-        network: 'testnet'
+        grant: {
+          guardianCommitment: GUARDIAN,
+          signerCommitment: `0x${'99'.repeat(32)}`,
+          sessionPublicKey: SESSION_KEY,
+          issuedAt: 1000,
+          expiresAt: 2000,
+          network: 'testnet'
+        }
+      })
+    ).toThrow('does not match');
+
+    expect(() =>
+      validateAndNormalizeGuardianAuthOperation({
+        kind: 'sessionGrant',
+        signerCommitment: SIGNER,
+        grant: {
+          guardianCommitment: GUARDIAN,
+          signerCommitment: SIGNER,
+          sessionPublicKey: SESSION_KEY,
+          origin: '',
+          issuedAt: 1000,
+          expiresAt: 2000,
+          network: 'testnet'
+        }
+      })
+    ).toThrow('origin');
+
+    expect(() =>
+      validateAndNormalizeGuardianAuthOperation({
+        kind: 'sessionGrant',
+        signerCommitment: SIGNER,
+        grant: {
+          guardianCommitment: GUARDIAN,
+          signerCommitment: SIGNER,
+          sessionPublicKey: SESSION_KEY,
+          issuedAt: 2000,
+          expiresAt: 1000,
+          network: 'testnet'
+        }
       })
     ).toThrow('validity window');
 
     expect(() =>
       validateAndNormalizeGuardianAuthOperation({
         kind: 'sessionGrant',
-        guardianEndpoint: 'https://guardian.example',
-        guardianCommitment: GUARDIAN,
         signerCommitment: SIGNER,
-        sessionPublicKey: SESSION_KEY,
-        issuedAt: 1000,
-        expiresAt: 1000 + MAX_SESSION_GRANT_WINDOW_SECONDS + 1,
-        network: 'testnet'
+        grant: {
+          guardianCommitment: GUARDIAN,
+          signerCommitment: SIGNER,
+          sessionPublicKey: SESSION_KEY,
+          issuedAt: 1000,
+          expiresAt: 1000 + MAX_SESSION_GRANT_WINDOW_SECONDS + 1,
+          network: 'testnet'
+        }
       })
     ).toThrow('validity window');
 
     expect(() =>
       validateAndNormalizeGuardianAuthOperation({
         kind: 'sessionGrant',
-        guardianEndpoint: 'https://guardian.example',
-        guardianCommitment: GUARDIAN,
         signerCommitment: SIGNER,
-        sessionPublicKey: SESSION_KEY,
-        issuedAt: -1,
-        expiresAt: 1000,
-        network: 'testnet'
-      })
-    ).toThrow('safe integer');
-
-    expect(() =>
-      validateAndNormalizeGuardianAuthOperation({
-        kind: 'sessionGrant',
-        guardianEndpoint: 'https://guardian.example',
-        guardianCommitment: GUARDIAN,
-        signerCommitment: SIGNER,
-        sessionPublicKey: SESSION_KEY,
-        issuedAt: 100,
-        expiresAt: 200,
-        network: 123
-      })
-    ).toThrow('must be a string');
-
-    expect(() =>
-      validateAndNormalizeGuardianAuthOperation({
-        kind: 'sessionGrant',
-        guardianEndpoint: 'https://guardian.example',
-        guardianCommitment: GUARDIAN,
-        signerCommitment: SIGNER,
-        sessionPublicKey: SESSION_KEY,
-        issuedAt: 100,
-        expiresAt: 200,
-        network: 'bad network!'
+        grant: {
+          guardianCommitment: GUARDIAN,
+          signerCommitment: SIGNER,
+          sessionPublicKey: SESSION_KEY,
+          issuedAt: 100,
+          expiresAt: 200,
+          network: 'bad network!'
+        }
       })
     ).toThrow('network');
 
     expect(() =>
       validateAndNormalizeGuardianAuthOperation({
-        kind: 'accountRequest',
-        guardianEndpoint: 'https://guardian.example',
-        accountId: 42,
+        kind: 'lookup',
+        signerCommitment: SIGNER,
+        keyCommitment: `0x${'22'.repeat(32)}`,
         timestampMs: 1
       })
-    ).toThrow('must be a string');
+    ).toThrow('does not match');
 
-    expect(() =>
-      validateAndNormalizeGuardianAuthOperation({
-        kind: 'accountRequest',
-        guardianEndpoint: 'https://guardian.example',
-        accountId: 'mtst1abc',
-        timestampMs: 1,
-        operation: 'badOp'
-      })
-    ).toThrow('Unsupported Guardian account request operation');
-
-    expect(() =>
-      validateAndNormalizeGuardianAuthOperation({
-        kind: 'accountRequest',
-        guardianEndpoint: 'https://guardian.example',
-        accountId: 'mtst1abc',
-        timestampMs: 1,
-        legacyAccountTimestampOnly: 'yes'
-      })
-    ).toThrow('boolean');
-
-    expect(() =>
-      validateAndNormalizeGuardianAuthOperation({
-        kind: 'accountRequest',
-        guardianEndpoint: 'https://guardian.example',
-        accountId: 'mtst1abc',
-        timestampMs: 1,
-        legacyAccountTimestampOnly: true,
-        payload: { x: 1 }
-      })
-    ).toThrow('legacyAccountTimestampOnly');
-
-    expect(() =>
-      validateAndNormalizeGuardianAuthOperation({
-        kind: 'accountRequest',
-        guardianEndpoint: 'https://guardian.example',
-        accountId: 'mtst1abc',
-        timestampMs: 1,
-        legacyAccountTimestampOnly: true,
-        operation: 'ExecuteDeltaProposal'
-      })
-    ).toThrow('legacyAccountTimestampOnly');
-
-    expect(() =>
-      validateAndNormalizeGuardianAuthOperation({
-        kind: 'accountRequest',
-        guardianEndpoint: 'https://guardian.example',
-        accountId: '   ',
-        timestampMs: 1
-      })
-    ).toThrow('accountId');
     expect(() =>
       validateAndNormalizeGuardianAuthOperation({
         kind: 'lookup',
-        guardianEndpoint: 'https://guardian.example',
-        keyCommitmentHex: SIGNER,
+        signerCommitment: SIGNER,
+        keyCommitment: SIGNER,
         timestampMs: 1.5
       })
     ).toThrow('safe integer');
+
+    expect(() =>
+      validateAndNormalizeGuardianAuthOperation({
+        kind: 'accountRequest',
+        signerCommitment: SIGNER,
+        accountId: 'mtst1\x01bad',
+        timestamp: 1
+      })
+    ).toThrow('accountId is invalid');
   });
 
-  it('computes digests for sessionGrant, sessionRevokeAll, lookup, and all accountRequest forms', () => {
+  it('computes digests for all kinds, enforces digest & grant origin checks, and frees WASM handles', () => {
     const grantRes = computeGuardianAuthDigest(
       {
         kind: 'sessionGrant',
         guardianEndpoint: 'https://guardian.example',
-        guardianCommitment: GUARDIAN,
         signerCommitment: SIGNER,
-        sessionPublicKey: SESSION_KEY,
-        issuedAt: 1797500000,
-        expiresAt: 1797528800,
-        network: 'testnet'
+        grant: {
+          guardianCommitment: GUARDIAN,
+          signerCommitment: SIGNER,
+          sessionPublicKey: SESSION_KEY,
+          issuedAt: 1797500000,
+          expiresAt: 1797528800,
+          network: 'testnet'
+        }
       },
       'https://multisig.miden.xyz/create'
     );
     expect(grantRes.wordHex).toMatch(/^0x[0-9a-f]{64}$/);
     expect(Buffer.from(grantRes.wordBytesB64, 'base64')).toHaveLength(32);
 
+    expect(() =>
+      computeGuardianAuthDigest(
+        {
+          kind: 'sessionGrant',
+          signerCommitment: SIGNER,
+          grant: {
+            guardianCommitment: GUARDIAN,
+            signerCommitment: SIGNER,
+            sessionPublicKey: SESSION_KEY,
+            origin: 'https://other.example',
+            issuedAt: 1797500000,
+            expiresAt: 1797528800,
+            network: 'testnet'
+          }
+        },
+        'https://multisig.miden.xyz'
+      )
+    ).toThrow('origin does not match');
+
     const revokeRes = computeGuardianAuthDigest(
       {
         kind: 'sessionRevokeAll',
-        guardianEndpoint: 'https://guardian.example',
         signerCommitment: SIGNER,
         timestampMs: 1797500999888
       },
@@ -376,84 +490,76 @@ describe('guardian-auth/digest helpers', () => {
     const lookupRes = computeGuardianAuthDigest(
       {
         kind: 'lookup',
-        guardianEndpoint: 'https://guardian.example',
-        keyCommitmentHex: SIGNER,
-        timestampMs: 1797500123456
+        signerCommitment: SIGNER,
+        keyCommitment: SIGNER,
+        timestampMs: 1797500123456,
+        digest: undefined
       },
       'https://multisig.miden.xyz'
     );
     expect(lookupRes.wordHex).toMatch(/^0x[0-9a-f]{64}$/);
 
     const acctHex = `0x${'1'.repeat(30)}`;
-    const reqDefault = computeGuardianAuthDigest(
+    const reqWithPayload = computeGuardianAuthDigest(
       {
         kind: 'accountRequest',
-        guardianEndpoint: 'https://guardian.example',
+        signerCommitment: SIGNER,
         accountId: acctHex,
-        timestampMs: 1797500555666,
-        payload: { a: 1 }
+        timestamp: 1797500555666,
+        requestPayload: Buffer.from('{"a":1}').toString('base64')
       },
       'https://multisig.miden.xyz'
     );
-    const reqExec = computeGuardianAuthDigest(
+    const reqEmptyPayload = computeGuardianAuthDigest(
       {
         kind: 'accountRequest',
-        guardianEndpoint: 'https://guardian.example',
-        accountId: `0X${'1'.repeat(30)}_suffix`,
-        timestampMs: 1797500555666,
-        operation: 'ExecuteDeltaProposal',
-        payload: { a: 1 }
-      },
-      'https://multisig.miden.xyz'
-    );
-    const reqCheck = computeGuardianAuthDigest(
-      {
-        kind: 'accountRequest',
-        guardianEndpoint: 'https://guardian.example',
+        signerCommitment: SIGNER,
         accountId: 'mtst1regular',
-        timestampMs: 1797500555666,
-        operation: 'CheckDeltaProposal',
-        payload: { a: 1 }
+        timestamp: 1797500555666,
+        requestPayload: ''
       },
       'https://multisig.miden.xyz'
     );
-    const reqLegacy = computeGuardianAuthDigest(
+    const reqNoPayload = computeGuardianAuthDigest(
       {
         kind: 'accountRequest',
-        guardianEndpoint: 'https://guardian.example',
+        signerCommitment: SIGNER,
         accountId: 'mtst1fallback',
-        timestampMs: 1797500555666,
-        legacyAccountTimestampOnly: true
+        timestamp: 1797500555666
       },
       'https://multisig.miden.xyz'
     );
 
-    expect(new Set([reqDefault.wordHex, reqExec.wordHex, reqCheck.wordHex, reqLegacy.wordHex]).size).toBe(4);
+    expect(new Set([reqWithPayload.wordHex, reqEmptyPayload.wordHex, reqNoPayload.wordHex]).size).toBe(3);
+
+    // Matching client digest passes; mismatching digest fails closed
+    const matched = computeGuardianAuthDigest(
+      {
+        kind: 'lookup',
+        signerCommitment: SIGNER,
+        keyCommitment: SIGNER,
+        timestampMs: 1797500123456,
+        digest: lookupRes.wordHex.toUpperCase().replace('0X', '0x')
+      },
+      'https://multisig.miden.xyz'
+    );
+    expect(matched.wordHex).toBe(lookupRes.wordHex);
+
+    expect(() =>
+      computeGuardianAuthDigest(
+        {
+          kind: 'lookup',
+          signerCommitment: SIGNER,
+          keyCommitment: SIGNER,
+          timestampMs: 1797500123456,
+          digest: `0x${'ff'.repeat(32)}`
+        },
+        'https://multisig.miden.xyz'
+      )
+    ).toThrow('does not match the reconstructed request');
+
     expect(mockFreeTracker).toHaveBeenCalledWith('accountId');
     expect(mockFreeTracker).toHaveBeenCalledWith('word');
     expect(mockFreeTracker).toHaveBeenCalledWith('feltArray');
-  });
-
-  it('rejects control characters in endpoints/accountIds and unsupported accountRequest operations', () => {
-    expect(() => normalizeGuardianEndpoint('https://guardian.example/\x01path')).toThrow(
-      'Guardian endpoint is invalid'
-    );
-    expect(() =>
-      validateAndNormalizeGuardianAuthOperation({
-        kind: 'accountRequest',
-        guardianEndpoint: 'https://guardian.example',
-        accountId: 'mtst1\x01bad',
-        timestampMs: 1
-      })
-    ).toThrow('accountId is invalid');
-    expect(() =>
-      validateAndNormalizeGuardianAuthOperation({
-        kind: 'accountRequest',
-        guardianEndpoint: 'https://guardian.example',
-        accountId: 'mtst1abc',
-        timestampMs: 1,
-        operation: 'UnsupportedOp' as never
-      })
-    ).toThrow('Unsupported Guardian account request operation');
   });
 });

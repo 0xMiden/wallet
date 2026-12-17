@@ -82,11 +82,13 @@ import { FEE_RESERVE_MULTIPLE } from 'lib/miden/fees/spendable';
 import { guardianProviderFromEndpoint, resolveGuardianEndpoint } from 'lib/miden/guardian/account';
 import { dappGuardianSyncStatus } from 'lib/miden/guardian/sync-guard';
 import {
-  canonicalizeGuardianPayloadJson,
   computeGuardianAuthDigest,
+  formatGuardianRequestPayloadPreview,
   formatGuardianUtcSeconds,
   MAX_TX_SUMMARY_B64_CHARS,
   normalizeCallerOrigin,
+  normalizeCommitmentHex,
+  normalizeGuardianEndpoint,
   SESSION_GRANT_SCOPE,
   validateAndNormalizeGuardianAuthOperation
 } from 'lib/miden/guardian-auth/digest';
@@ -109,6 +111,7 @@ import {
   toSerializedSpendingLimitAssessment,
   type SpendingLimitAuthorization
 } from 'lib/miden/spending-limits/types';
+import type { GuardianRequestPayloadPreview } from 'lib/miden/types';
 import {
   DappMetadata,
   MidenDAppAssetsConfirmationRequest,
@@ -1237,45 +1240,46 @@ async function runAuthorizedCosignFlow<TPrepared, TResponse>({
 function formatGuardianAuthPreview(
   operation: GuardianAuthOperation,
   origin: string,
-  canonicalPayloadJson?: string
+  requestPayloadPreview?: GuardianRequestPayloadPreview
 ): string[] {
+  const endpointRows = operation.guardianEndpoint ? [`Guardian, ${operation.guardianEndpoint}`] : [];
   switch (operation.kind) {
     case 'sessionGrant':
       return [
-        `Guardian, ${operation.guardianEndpoint}`,
-        `Website, ${origin || '(none: outside a browser)'}`,
-        `Signer, ${operation.signerCommitment}`,
-        `Session key, ${operation.sessionPublicKey}`,
-        `Valid from, ${formatGuardianUtcSeconds(operation.issuedAt)}`,
-        `Expires, ${formatGuardianUtcSeconds(operation.expiresAt)}`,
+        ...endpointRows,
+        `Website, ${origin}`,
+        `Signer, ${operation.grant.signerCommitment}`,
+        `Session key, ${operation.grant.sessionPublicKey}`,
+        `Valid from, ${formatGuardianUtcSeconds(operation.grant.issuedAt)}`,
+        `Expires, ${formatGuardianUtcSeconds(operation.grant.expiresAt)}`,
         `Scope, ${SESSION_GRANT_SCOPE}`,
-        `Guardian key, ${operation.guardianCommitment}`,
-        `Network, ${operation.network}`
+        `Guardian key, ${operation.grant.guardianCommitment}`,
+        `Network, ${operation.grant.network}`
       ];
     case 'sessionRevokeAll':
       return [
         'Action, Revoke all Guardian sessions',
-        `Guardian, ${operation.guardianEndpoint}`,
+        ...endpointRows,
         `Signer, ${operation.signerCommitment}`,
         `Timestamp, ${new Date(operation.timestampMs).toISOString()}`
       ];
     case 'lookup':
       return [
         'Action, Guardian account lookup',
-        `Guardian, ${operation.guardianEndpoint}`,
-        `Key commitment, ${operation.keyCommitmentHex}`,
+        ...endpointRows,
+        `Key commitment, ${operation.keyCommitment}`,
         `Timestamp, ${new Date(operation.timestampMs).toISOString()}`
       ];
     case 'accountRequest': {
       const rows = [
-        `Action, ${operation.operation ?? 'Guardian account request'}`,
-        `Guardian, ${operation.guardianEndpoint}`,
+        `Action, ${requestPayloadPreview?.action ?? 'Guardian account request'}`,
+        ...endpointRows,
         `Target account, ${truncateAddress(operation.accountId, false)}`,
-        `Timestamp, ${new Date(operation.timestampMs).toISOString()}`
+        `Timestamp, ${new Date(operation.timestamp).toISOString()}`
       ];
-      if (canonicalPayloadJson !== undefined) {
-        rows.push(`Payload, ${canonicalPayloadJson}`);
-      } else if (operation.legacyAccountTimestampOnly) {
+      if (requestPayloadPreview !== undefined) {
+        rows.push(`Payload, ${requestPayloadPreview.payloadText}`);
+      } else {
         rows.push('Format, Account timestamp');
       }
       return rows;
@@ -1286,9 +1290,11 @@ function formatGuardianAuthPreview(
 async function formatMultisigProposalPreview(
   multisigAccountId: string,
   proposalCommitmentHex: string,
-  view: TxAssetView
+  view: TxAssetView,
+  guardianEndpoint?: string
 ): Promise<string[]> {
   return [
+    ...(guardianEndpoint ? [`Guardian, ${guardianEndpoint}`] : []),
     `Multisig account, ${truncateAddress(multisigAccountId, false)}`,
     `Proposal commitment, ${proposalCommitmentHex}`,
     'Signing, a multisig proposal that moves these assets',
@@ -1310,6 +1316,11 @@ export async function requestGuardianAuth(
   try {
     normalizedOp = validateAndNormalizeGuardianAuthOperation(req.operation);
     normalizedOrigin = normalizeCallerOrigin(origin);
+    if (normalizedOp.kind === 'sessionGrant' && normalizedOp.grant.origin !== undefined) {
+      if (normalizedOp.grant.origin !== normalizedOrigin) {
+        throw new Error('Session grant origin does not match caller origin');
+      }
+    }
   } catch (error) {
     rethrowTrapOrKill(error);
     throw new Error(`${MidenDAppErrorType.InvalidParams}: ${error instanceof Error ? error.message : String(error)}`);
@@ -1343,28 +1354,33 @@ export async function requestGuardianAuth(
         if (!suppliedHex) {
           throw new Error(MidenDAppErrorType.NotGranted);
         }
-        if (normalizedOp.kind === 'sessionGrant' || normalizedOp.kind === 'sessionRevokeAll') {
-          if (!sameCommitment(normalizedOp.signerCommitment, suppliedHex)) {
-            throw new Error(
-              `${MidenDAppErrorType.NotGranted}: Guardian signer commitment does not match the connected account key`
-            );
-          }
-        } else if (normalizedOp.kind === 'lookup') {
-          if (!sameCommitment(normalizedOp.keyCommitmentHex, suppliedHex)) {
-            throw new Error(
-              `${MidenDAppErrorType.NotGranted}: Guardian lookup key commitment does not match the connected account key`
-            );
-          }
+        if (!sameCommitment(normalizedOp.signerCommitment, suppliedHex)) {
+          throw new Error(
+            `${MidenDAppErrorType.NotGranted}: Guardian signer commitment does not match the connected account key`
+          );
         }
-        const { wordHex } = await withWasmClientLock(
-          async () => computeGuardianAuthDigest(normalizedOp, normalizedOrigin),
-          { label: 'dapp-guardian-auth-digest' }
-        );
-        const canonicalPayloadJson =
-          normalizedOp.kind === 'accountRequest' && !normalizedOp.legacyAccountTimestampOnly
-            ? canonicalizeGuardianPayloadJson(normalizedOp.payload).canonicalJson
+        if (normalizedOp.kind === 'lookup' && !sameCommitment(normalizedOp.keyCommitment, suppliedHex)) {
+          throw new Error(
+            `${MidenDAppErrorType.NotGranted}: Guardian lookup key commitment does not match the connected account key`
+          );
+        }
+        let wordHex: string;
+        try {
+          ({ wordHex } = await withWasmClientLock(
+            async () => computeGuardianAuthDigest(normalizedOp, normalizedOrigin),
+            { label: 'dapp-guardian-auth-digest' }
+          ));
+        } catch (digestError) {
+          rethrowTrapOrKill(digestError);
+          throw new Error(
+            `${MidenDAppErrorType.InvalidParams}: ${digestError instanceof Error ? digestError.message : String(digestError)}`
+          );
+        }
+        const requestPayloadPreview =
+          normalizedOp.kind === 'accountRequest' && normalizedOp.requestPayload !== undefined
+            ? formatGuardianRequestPayloadPreview(normalizedOp.requestPayload)
             : undefined;
-        return { digestHex: wordHex, canonicalPayloadJson };
+        return { digestHex: wordHex, requestPayloadPreview };
       });
 
     runAuthorizedCosignFlow({
@@ -1375,9 +1391,9 @@ export async function requestGuardianAuth(
       sessionId,
       kind: 'guardianAuth',
       prepare,
-      formatMessages: async ({ canonicalPayloadJson }) =>
-        formatGuardianAuthPreview(normalizedOp, normalizedOrigin, canonicalPayloadJson),
-      buildPayload: ({ canonicalPayloadJson, digestHex }, networkRpc) => ({
+      formatMessages: async ({ requestPayloadPreview }) =>
+        formatGuardianAuthPreview(normalizedOp, normalizedOrigin, requestPayloadPreview),
+      buildPayload: ({ requestPayloadPreview, digestHex }, networkRpc) => ({
         type: 'guardianAuth',
         origin,
         networkRpc,
@@ -1386,7 +1402,7 @@ export async function requestGuardianAuth(
         sourcePublicKey: req.sourcePublicKey,
         accountId: dApp.accountId,
         operation: normalizedOp,
-        ...(canonicalPayloadJson !== undefined ? { canonicalPayloadJson } : {}),
+        ...(requestPayloadPreview !== undefined ? { requestPayloadPreview } : {}),
         digestHex
       }),
       sign: async (): Promise<MidenDAppGuardianAuthResponse> => {
@@ -1415,6 +1431,7 @@ export async function requestMultisigProposalApproval(
   if (
     !req?.sourcePublicKey ||
     !req?.sourceAccountId ||
+    req.version !== 1 ||
     typeof req.txSummary !== 'string' ||
     !req.txSummary ||
     req.txSummary.length > MAX_TX_SUMMARY_B64_CHARS
@@ -1430,6 +1447,24 @@ export async function requestMultisigProposalApproval(
   if (txSummaryBytes.length === 0) {
     throw new Error(`${MidenDAppErrorType.InvalidParams}: empty transaction summary`);
   }
+
+  let normalizedCommitment: string | undefined;
+  let normalizedGuardianEndpoint: string | undefined;
+  let normalizedSignerCommitment: string | undefined;
+  try {
+    if (req.commitment !== undefined) {
+      normalizedCommitment = normalizeCommitmentHex(req.commitment, 'commitment');
+    }
+    if (req.guardianEndpoint !== undefined) {
+      normalizedGuardianEndpoint = normalizeGuardianEndpoint(req.guardianEndpoint);
+    }
+    if (req.signerCommitment !== undefined) {
+      normalizedSignerCommitment = normalizeCommitmentHex(req.signerCommitment, 'signerCommitment');
+    }
+  } catch (error) {
+    throw new Error(`${MidenDAppErrorType.InvalidParams}: ${error instanceof Error ? error.message : String(error)}`);
+  }
+
   if (req.multisigAccountId !== undefined) {
     if (typeof req.multisigAccountId !== 'string' || !req.multisigAccountId.trim()) {
       throw new Error(`${MidenDAppErrorType.InvalidParams}: invalid multisigAccountId`);
@@ -1469,6 +1504,15 @@ export async function requestMultisigProposalApproval(
             if (!authorized) {
               throw new Error(MidenDAppErrorType.NotGranted);
             }
+            const suppliedHex = commitmentToHex(req.sourcePublicKey);
+            if (!suppliedHex) {
+              throw new Error(MidenDAppErrorType.NotGranted);
+            }
+            if (normalizedSignerCommitment !== undefined && !sameCommitment(normalizedSignerCommitment, suppliedHex)) {
+              throw new Error(
+                `${MidenDAppErrorType.NotGranted}: signer commitment does not match the connected account key`
+              );
+            }
             return readWasmHandle(
               (() => {
                 try {
@@ -1491,6 +1535,14 @@ export async function requestMultisigProposalApproval(
                 if (req.multisigAccountId && !sameWalletAccountId(multisigAccountId, req.multisigAccountId)) {
                   throw new Error(
                     `${MidenDAppErrorType.NotGranted}: multisig proposal account does not match multisigAccountId`
+                  );
+                }
+                if (
+                  normalizedCommitment !== undefined &&
+                  proposalCommitmentHex.toLowerCase() !== normalizedCommitment
+                ) {
+                  throw new Error(
+                    `${MidenDAppErrorType.InvalidParams}: multisig proposal commitment does not match TransactionSummary commitment`
                   );
                 }
                 if (
@@ -1524,7 +1576,7 @@ export async function requestMultisigProposalApproval(
       kind: 'multisigProposalApproval',
       prepare,
       formatMessages: async ({ multisigAccountId, proposalCommitmentHex, view }) =>
-        formatMultisigProposalPreview(multisigAccountId, proposalCommitmentHex, view),
+        formatMultisigProposalPreview(multisigAccountId, proposalCommitmentHex, view, normalizedGuardianEndpoint),
       noteFlowOf: ({ noteFlow }) => noteFlow ?? null,
       buildPayload: ({ multisigAccountId, proposalCommitmentHex, view, noteFlow }, networkRpc) => ({
         type: 'multisigProposalApproval',
@@ -1536,11 +1588,16 @@ export async function requestMultisigProposalApproval(
         accountId: dApp.accountId,
         multisigAccountId,
         proposalCommitmentHex,
+        ...(normalizedGuardianEndpoint !== undefined ? { guardianEndpoint: normalizedGuardianEndpoint } : {}),
         signingEffects: toSimulatedEffectsWire(view, noteFlow)
       }),
       sign: async (): Promise<MidenDAppMultisigProposalApprovalResponse> => {
         const res = await withUnlocked(({ vault }) =>
-          vault.signMultisigProposal(dApp.accountId, req.sourcePublicKey, req.txSummary, req.multisigAccountId)
+          vault.signMultisigProposal(dApp.accountId, req.sourcePublicKey, req.txSummary, {
+            expectedMultisigAccountId: req.multisigAccountId,
+            expectedCommitment: normalizedCommitment,
+            expectedSignerCommitment: normalizedSignerCommitment
+          })
         );
         return {
           type: MidenDAppMessageType.MultisigProposalApprovalResponse,

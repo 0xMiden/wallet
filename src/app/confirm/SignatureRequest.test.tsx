@@ -199,7 +199,7 @@ describe('SignatureRequest', () => {
       badInputsView.unmount();
 
       // Unknown sign kind fallback
-      render(
+      const unknownView = render(
         <SignatureRequest
           payload={{
             type: 'sign',
@@ -210,9 +210,99 @@ describe('SignatureRequest', () => {
         />
       );
       expect(screen.getByTestId('confirm-request-origin')).toHaveAttribute('title', 'https://dapp.example');
+      unknownView.unmount();
     } finally {
       clickSpy.mockRestore();
       errSpy.mockRestore();
     }
+  });
+
+  it('renders guardianAuth variants with and without optional guardianEndpoint and requestPayloadPreview', () => {
+    const signer = `0x${'11'.repeat(32)}`;
+    const digestHex = `0x${'ab'.repeat(32)}`;
+
+    const v1 = render(
+      <SignatureRequest
+        payload={{
+          type: 'guardianAuth',
+          ...basePayload,
+          accountId: 'mtst1acct',
+          digestHex,
+          operation: {
+            kind: 'sessionGrant',
+            signerCommitment: signer,
+            grant: {
+              signerCommitment: signer,
+              sessionPublicKey: `0x02${'22'.repeat(32)}`,
+              issuedAt: 1_700_000_000,
+              expiresAt: 1_700_003_600,
+              guardianCommitment: `0x${'33'.repeat(32)}`,
+              network: 'testnet'
+            }
+          }
+        }}
+      />
+    );
+    expect(screen.getByTestId('confirm-guardian-auth-headline')).toHaveTextContent(
+      'guardianAuthSessionGrantDescriptionNoEndpoint'
+    );
+    expect(screen.queryByTestId('confirm-guardian-auth-endpoint')).not.toBeInTheDocument();
+    v1.unmount();
+
+    const v2 = render(
+      <SignatureRequest
+        payload={{
+          type: 'guardianAuth',
+          ...basePayload,
+          accountId: 'mtst1acct',
+          digestHex,
+          operation: {
+            kind: 'accountRequest',
+            guardianEndpoint: 'https://guardian.example',
+            signerCommitment: signer,
+            accountId: 'mtst1ms',
+            timestamp: 1_700_000_000_000,
+            requestPayload: btoa('{"a":1}')
+          },
+          requestPayloadPreview: {
+            action: 'guardian.ExecuteDeltaProposal',
+            payloadText: '{"a":1}',
+            byteLength: 37
+          }
+        }}
+      />
+    );
+    expect(screen.getByTestId('confirm-guardian-auth-endpoint')).toHaveTextContent('https://guardian.example');
+    expect(screen.getByText('guardian.ExecuteDeltaProposal')).toBeInTheDocument();
+    expect(screen.getByTestId('confirm-guardian-auth-payload')).toHaveTextContent('{"a":1}');
+    v2.unmount();
+
+    render(
+      <SignatureRequest
+        payload={{
+          type: 'multisigProposalApproval',
+          ...basePayload,
+          accountId: 'mtst1acct',
+          multisigAccountId: 'mtst1ms',
+          proposalCommitmentHex: `0x${'cd'.repeat(32)}`,
+          guardianEndpoint: 'https://guardian.example',
+          signingEffects: {
+            view: {
+              account: 'mtst1ms',
+              outgoing: [],
+              incoming: [],
+              outgoingNfts: [],
+              incomingNfts: [],
+              unlistedAssets: 0,
+              inputNotesConsumed: 0,
+              outputNotesCreated: 1,
+              storageChanged: false
+            }
+          }
+        }}
+      />
+    );
+    expect(screen.getByTestId('confirm-multisig-endpoint')).toHaveTextContent('https://guardian.example');
+    expect(screen.getByTestId('confirm-multisig-account')).toHaveTextContent('mtst1ms');
   });
 });

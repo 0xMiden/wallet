@@ -325,10 +325,13 @@ describe('request-based functions', () => {
 
   it('requestGuardianAuth posts versioned request and strips omitted publicKey when absent', async () => {
     const operation = {
+      version: 1 as const,
       kind: 'lookup' as const,
       guardianEndpoint: 'https://guardian.testnet.miden.io',
-      keyCommitmentHex: '0x' + '11'.repeat(32),
-      timestampMs: 1_700_000_000_000
+      signerCommitment: '0x' + '11'.repeat(32),
+      keyCommitment: '0x' + '11'.repeat(32),
+      timestampMs: 1_700_000_000_000,
+      digest: '0x' + 'aa'.repeat(32)
     };
     const p1 = requestGuardianAuth('acc-1', 'pk-1', operation);
     expect(postSpy).toHaveBeenCalledWith(
@@ -371,21 +374,26 @@ describe('request-based functions', () => {
     expect('publicKey' in r2).toBe(false);
   });
 
-  it('requestMultisigProposalApproval forwards optional options and omits optional response publicKey when absent', async () => {
+  it('requestMultisigProposalApproval forwards optional fields and omits optional response publicKey when absent', async () => {
     const p1 = requestMultisigProposalApproval('acc-1', 'pk-1', 'AQID', {
+      commitment: '0x' + '22'.repeat(32),
       multisigAccountId: 'mtst1ms',
-      guardianEndpoint: 'https://g'
+      guardianEndpoint: 'https://g',
+      signerCommitment: '0x' + '33'.repeat(32)
     });
     expect(postSpy).toHaveBeenCalledWith(
       {
         type: MidenPageMessageType.Request,
         payload: {
           type: MidenDAppMessageType.MultisigProposalApprovalRequest,
+          version: 1,
           sourceAccountId: 'acc-1',
           sourcePublicKey: 'pk-1',
           txSummary: 'AQID',
+          commitment: '0x' + '22'.repeat(32),
           multisigAccountId: 'mtst1ms',
-          guardianEndpoint: 'https://g'
+          guardianEndpoint: 'https://g',
+          signerCommitment: '0x' + '33'.repeat(32)
         },
         reqId: 'id'
       },
@@ -411,6 +419,7 @@ describe('request-based functions', () => {
         type: MidenPageMessageType.Request,
         payload: {
           type: MidenDAppMessageType.MultisigProposalApprovalRequest,
+          version: 1,
           sourceAccountId: 'acc-1',
           sourcePublicKey: 'pk-1',
           txSummary: 'AQID'

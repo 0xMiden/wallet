@@ -1454,7 +1454,7 @@ describe('guardianAuth and multisigProposalApproval payloads', () => {
     ...extra
   });
 
-  const multisigPayload = () => ({
+  const multisigPayload = (extra: Record<string, unknown> = {}) => ({
     type: 'multisigProposalApproval',
     ...baseFields(),
     sourcePublicKey: 'pk-1',
@@ -1474,7 +1474,8 @@ describe('guardianAuth and multisigProposalApproval payloads', () => {
         storageChanged: false
       }
     },
-    preview: null
+    preview: null,
+    ...extra
   });
 
   it('renders sessionGrant, sessionRevokeAll, lookup, and accountRequest with AdvancedDetails digest toggle', async () => {
@@ -1483,11 +1484,14 @@ describe('guardianAuth and multisigProposalApproval payloads', () => {
         kind: 'sessionGrant',
         guardianEndpoint: 'https://guardian.testnet.miden.io',
         signerCommitment: `0x${'11'.repeat(32)}`,
-        sessionPublicKey: `0x02${'22'.repeat(32)}`,
-        issuedAt: 1_700_000_000,
-        expiresAt: 1_700_003_600,
-        guardianCommitment: `0x${'33'.repeat(32)}`,
-        network: 'testnet'
+        grant: {
+          signerCommitment: `0x${'11'.repeat(32)}`,
+          sessionPublicKey: `0x02${'22'.repeat(32)}`,
+          issuedAt: 1_700_000_000,
+          expiresAt: 1_700_003_600,
+          guardianCommitment: `0x${'33'.repeat(32)}`,
+          network: 'testnet'
+        }
       })
     );
     const view1 = render(<ConfirmPage />);
@@ -1498,20 +1502,21 @@ describe('guardianAuth and multisigProposalApproval payloads', () => {
     setPayload(
       guardianAuthPayload({
         kind: 'sessionRevokeAll',
-        guardianEndpoint: 'https://guardian.testnet.miden.io',
         signerCommitment: `0x${'11'.repeat(32)}`,
         timestampMs: 1_700_000_000_000
       })
     );
     const view2 = render(<ConfirmPage />);
     expect(screen.getByTestId('confirm-guardian-auth-headline')).toHaveTextContent('guardianAuthRevokeAllTitle');
+    expect(screen.queryByTestId('confirm-guardian-auth-endpoint')).not.toBeInTheDocument();
     view2.unmount();
 
     setPayload(
       guardianAuthPayload({
         kind: 'lookup',
         guardianEndpoint: 'https://guardian.testnet.miden.io',
-        keyCommitmentHex: `0x${'11'.repeat(32)}`,
+        signerCommitment: `0x${'11'.repeat(32)}`,
+        keyCommitment: `0x${'11'.repeat(32)}`,
         timestampMs: 1_700_000_000_000
       })
     );
@@ -1524,11 +1529,12 @@ describe('guardianAuth and multisigProposalApproval payloads', () => {
         {
           kind: 'accountRequest',
           guardianEndpoint: 'https://guardian.testnet.miden.io',
+          signerCommitment: `0x${'11'.repeat(32)}`,
           accountId: 'mtst1ms',
-          timestampMs: 1_700_000_000_000,
-          payload: { action: 'ping' }
+          timestamp: 1_700_000_000_000,
+          requestPayload: btoa('{"action":"ping"}')
         },
-        { canonicalPayloadJson: '{"action":"ping"}' }
+        { requestPayloadPreview: { payloadText: '{"action":"ping"}', byteLength: 17 } }
       )
     );
     const view4 = render(<ConfirmPage />);
@@ -1542,10 +1548,9 @@ describe('guardianAuth and multisigProposalApproval payloads', () => {
     setPayload(
       guardianAuthPayload({
         kind: 'accountRequest',
-        guardianEndpoint: 'https://guardian.testnet.miden.io',
+        signerCommitment: `0x${'11'.repeat(32)}`,
         accountId: 'mtst1ms',
-        timestampMs: 1_700_000_000_000,
-        legacyAccountTimestampOnly: true
+        timestamp: 1_700_000_000_000
       })
     );
     render(<ConfirmPage />);
@@ -1558,7 +1563,8 @@ describe('guardianAuth and multisigProposalApproval payloads', () => {
       guardianAuthPayload({
         kind: 'lookup',
         guardianEndpoint: 'https://guardian.testnet.miden.io',
-        keyCommitmentHex: `0x${'11'.repeat(32)}`,
+        signerCommitment: `0x${'11'.repeat(32)}`,
+        keyCommitment: `0x${'11'.repeat(32)}`,
         timestampMs: 1_700_000_000_000
       })
     );
@@ -1577,12 +1583,13 @@ describe('guardianAuth and multisigProposalApproval payloads', () => {
     await waitFor(() => expect(ctx.confirmDAppSign).toHaveBeenCalledWith('req-1', false));
   });
 
-  it('renders multisigProposalApproval details and approves or declines via confirmDAppSign', async () => {
+  it('renders multisigProposalApproval details (with optional endpoint) and approves or declines via confirmDAppSign', async () => {
     ctx.confirmDAppSign.mockResolvedValue(undefined);
-    setPayload(multisigPayload());
+    setPayload(multisigPayload({ guardianEndpoint: 'https://guardian.testnet.miden.io' }));
 
     const view = render(<ConfirmPage />);
     expect(screen.getByTestId('confirm-multisig-proposal-headline')).toHaveTextContent('multisigProposalTitle');
+    expect(screen.getByTestId('confirm-multisig-endpoint')).toHaveTextContent('https://guardian.testnet.miden.io');
     expect(screen.getByTestId('confirm-multisig-account')).toHaveTextContent('mtst1ms');
     expect(screen.getByTestId('confirm-multisig-commitment')).toHaveTextContent(COMMIT_HEX);
     expect(screen.getByTestId('tx-asset-view')).toBeInTheDocument();
@@ -1592,7 +1599,9 @@ describe('guardianAuth and multisigProposalApproval payloads', () => {
     await waitFor(() => expect(ctx.confirmDAppSign).toHaveBeenCalledWith('req-1', true));
     view.unmount();
 
+    setPayload(multisigPayload());
     render(<ConfirmPage />);
+    expect(screen.queryByTestId('confirm-multisig-endpoint')).not.toBeInTheDocument();
     await act(async () => {
       fireEvent.click(screen.getByTestId(ConfirmPageSelectors.MultisigProposal_RejectButton));
     });

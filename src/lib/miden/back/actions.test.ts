@@ -3242,14 +3242,17 @@ describe('actions', () => {
         sourceAccountId: 'acc',
         sourcePublicKey: 'pk',
         operation: {
+          version: 1,
           kind: 'lookup',
           guardianEndpoint: 'https://guardian.testnet.miden.io',
-          keyCommitmentHex: `0x${'11'.repeat(32)}`,
+          signerCommitment: `0x${'11'.repeat(32)}`,
+          keyCommitment: `0x${'11'.repeat(32)}`,
           timestampMs: 1_700_000_000_000
         }
       };
       const propReq = {
         type: MidenDAppMessageType.MultisigProposalApprovalRequest,
+        version: 1,
         sourceAccountId: 'acc',
         sourcePublicKey: 'pk',
         txSummary: 'AQID',

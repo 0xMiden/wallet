@@ -545,12 +545,31 @@
         if (!this.address || !this.publicKey) {
           throw new Error('Wallet is not connected');
         }
+        if (!operation || typeof operation !== 'object' || Array.isArray(operation)) {
+          throw new Error('Guardian auth operation is invalid');
+        }
+        if (operation.version !== undefined && operation.version !== 1) {
+          throw new Error('Unsupported Guardian auth request version');
+        }
+        let wireOperation = operation;
+        if (operation.kind === 'accountRequest' && operation.requestPayload !== undefined) {
+          let requestPayloadB64;
+          if (typeof operation.requestPayload === 'string') {
+            requestPayloadB64 = operation.requestPayload;
+          } else if (operation.requestPayload instanceof Uint8Array || ArrayBuffer.isView(operation.requestPayload)) {
+            const view = operation.requestPayload;
+            requestPayloadB64 = uint8ArrayToBase64(new Uint8Array(view.buffer, view.byteOffset, view.byteLength));
+          } else {
+            throw new Error('requestPayload must be a Uint8Array or Base64 string');
+          }
+          wireOperation = Object.assign({}, operation, { requestPayload: requestPayloadB64 });
+        }
         const res = await request({
           type: 'GUARDIAN_AUTH_REQUEST',
           version: 1,
           sourceAccountId: this.address,
           sourcePublicKey: uint8ArrayToHex(this.publicKey),
-          operation,
+          operation: wireOperation,
         });
         return {
           signature: base64ToUint8Array(res.signature),
@@ -560,18 +579,44 @@
         };
       }
 
-      async requestMultisigProposalApproval(txSummary, options) {
+      async requestMultisigProposalApproval(proposalRequest) {
         if (!this.address || !this.publicKey) {
           throw new Error('Wallet is not connected');
         }
-        const txSummaryB64 = typeof txSummary === 'string' ? txSummary : uint8ArrayToBase64(txSummary);
+        if (!proposalRequest || typeof proposalRequest !== 'object' || Array.isArray(proposalRequest)) {
+          throw new Error('Proposal approval request is invalid');
+        }
+        if (proposalRequest.version !== undefined && proposalRequest.version !== 1) {
+          throw new Error('Unsupported proposal approval request version');
+        }
+        let txSummaryB64;
+        if (typeof proposalRequest.txSummary === 'string') {
+          txSummaryB64 = proposalRequest.txSummary;
+        } else if (
+          proposalRequest.txSummary instanceof Uint8Array ||
+          ArrayBuffer.isView(proposalRequest.txSummary)
+        ) {
+          const view = proposalRequest.txSummary;
+          txSummaryB64 = uint8ArrayToBase64(new Uint8Array(view.buffer, view.byteOffset, view.byteLength));
+        } else {
+          throw new Error('txSummary must be a Uint8Array or Base64 string');
+        }
         const res = await request({
           type: 'MULTISIG_PROPOSAL_APPROVAL_REQUEST',
+          version: 1,
           sourceAccountId: this.address,
           sourcePublicKey: uint8ArrayToHex(this.publicKey),
           txSummary: txSummaryB64,
-          ...(options?.multisigAccountId !== undefined ? { multisigAccountId: options.multisigAccountId } : {}),
-          ...(options?.guardianEndpoint !== undefined ? { guardianEndpoint: options.guardianEndpoint } : {}),
+          ...(proposalRequest.commitment !== undefined ? { commitment: proposalRequest.commitment } : {}),
+          ...(proposalRequest.multisigAccountId !== undefined
+            ? { multisigAccountId: proposalRequest.multisigAccountId }
+            : {}),
+          ...(proposalRequest.guardianEndpoint !== undefined
+            ? { guardianEndpoint: proposalRequest.guardianEndpoint }
+            : {}),
+          ...(proposalRequest.signerCommitment !== undefined
+            ? { signerCommitment: proposalRequest.signerCommitment }
+            : {}),
         });
         return {
           signature: base64ToUint8Array(res.signature),

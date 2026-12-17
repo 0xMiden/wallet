@@ -3732,9 +3732,13 @@
   "guardianAuthLookupTitle": "Look up Guardian account",
   "guardianAuthAccountRequestTitle": "Authorize Guardian request",
   "guardianAuthSessionGrantDescription": "This creates a temporary session key on $guardian$ that can act for every account cosigned by this signer until it expires.",
+  "guardianAuthSessionGrantDescriptionNoEndpoint": "This creates a temporary session key that can act for every account cosigned by this signer until it expires.",
   "guardianAuthRevokeAllDescription": "This revokes every active Guardian session associated with your signing key on $guardian$.",
+  "guardianAuthRevokeAllDescriptionNoEndpoint": "This revokes every active Guardian session associated with your signing key.",
   "guardianAuthLookupDescription": "This authenticates a lookup query for your key commitment on $guardian$.",
+  "guardianAuthLookupDescriptionNoEndpoint": "This authenticates a lookup query for your key commitment.",
   "guardianAuthAccountRequestDescription": "This authenticates a request for multisig account $account$ on $guardian$.",
+  "guardianAuthAccountRequestDescriptionNoEndpoint": "This authenticates a request for multisig account $account$.",
   "signerCommitmentLabel": "Signer commitment",
   "sessionKeyLabel": "Session key",
   "validFromLabel": "Valid from",
@@ -3754,6 +3758,5 @@
   "multisigProposalTitle": "Cosign multisig proposal",
   "multisigProposalDescription": "You are cosigning a transaction proposal for multisig account $account$.",
   "multisigAccountLabel": "Multisig account",
-  "proposalCommitmentLabel": "Proposal commitment",
-  "confirmSignMultisigSummary": "Multisig proposal"
+  "proposalCommitmentLabel": "Proposal commitment"
 }

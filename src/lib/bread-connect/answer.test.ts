@@ -525,12 +525,15 @@ describe('a request link', () => {
     const session = await connected();
     const guardianReq = {
       type: 'GUARDIAN_AUTH_REQUEST',
+      version: 1,
       sourceAccountId: 'acc',
       sourcePublicKey: 'pk',
       operation: {
+        version: 1,
         kind: 'lookup',
         guardianEndpoint: 'https://guardian.testnet.miden.io',
-        keyCommitmentHex: '0x01',
+        signerCommitment: '0x01',
+        keyCommitment: '0x01',
         timestampMs: 1_700_000_000_000
       }
     };
@@ -556,10 +559,13 @@ describe('a request link', () => {
 
     const multisigReq = {
       type: 'MULTISIG_PROPOSAL_APPROVAL_REQUEST',
+      version: 1,
       sourceAccountId: 'acc',
       sourcePublicKey: 'pk',
       txSummary: 'AQID',
-      multisigAccountId: 'mtst1ms'
+      commitment: '0x' + '22'.repeat(32),
+      multisigAccountId: 'mtst1ms',
+      signerCommitment: '0x' + '33'.repeat(32)
     };
     mockProcessDApp.mockResolvedValueOnce({
       type: 'MULTISIG_PROPOSAL_APPROVAL_RESPONSE',

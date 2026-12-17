@@ -260,15 +260,23 @@ export async function requestMultisigProposalApproval(
   sourceAccountId: string,
   sourcePublicKey: string,
   txSummary: string,
-  options?: { multisigAccountId?: string; guardianEndpoint?: string }
+  options?: {
+    commitment?: string;
+    multisigAccountId?: string;
+    guardianEndpoint?: string;
+    signerCommitment?: string;
+  }
 ): Promise<{ signature: string; scheme: AuthScheme; publicKey?: string; signedCommitment: string }> {
   const res = await request({
     type: MidenDAppMessageType.MultisigProposalApprovalRequest,
+    version: 1,
     sourceAccountId,
     sourcePublicKey,
     txSummary,
+    ...(options?.commitment !== undefined ? { commitment: options.commitment } : {}),
     ...(options?.multisigAccountId !== undefined ? { multisigAccountId: options.multisigAccountId } : {}),
-    ...(options?.guardianEndpoint !== undefined ? { guardianEndpoint: options.guardianEndpoint } : {})
+    ...(options?.guardianEndpoint !== undefined ? { guardianEndpoint: options.guardianEndpoint } : {}),
+    ...(options?.signerCommitment !== undefined ? { signerCommitment: options.signerCommitment } : {})
   });
   assertResponse(res.type === MidenDAppMessageType.MultisigProposalApprovalResponse);
   return {

@@ -446,33 +446,39 @@ describe('Vault cosign methods (signGuardianAuth & signMultisigProposal)', () =>
       const nowSec = Math.floor(Date.now() / 1000);
       const ops = [
         {
+          version: 1 as const,
           kind: 'sessionGrant' as const,
           guardianEndpoint: GUARDIAN_ENDPOINT,
           signerCommitment: guardianEcdsaKeys.commitmentHex,
-          sessionPublicKey: SESSION_PUB_HEX,
-          issuedAt: nowSec - 60,
-          expiresAt: nowSec + 600,
-          guardianCommitment: GUARDIAN_COMMIT_HEX,
-          network: 'testnet'
+          grant: {
+            signerCommitment: guardianEcdsaKeys.commitmentHex,
+            sessionPublicKey: SESSION_PUB_HEX,
+            origin: ORIGIN,
+            issuedAt: nowSec - 60,
+            expiresAt: nowSec + 600,
+            guardianCommitment: GUARDIAN_COMMIT_HEX,
+            network: 'testnet'
+          }
         },
         {
           kind: 'sessionRevokeAll' as const,
-          guardianEndpoint: GUARDIAN_ENDPOINT,
           signerCommitment: guardianEcdsaKeys.commitmentHex,
           timestampMs: Date.now()
         },
         {
           kind: 'lookup' as const,
           guardianEndpoint: GUARDIAN_ENDPOINT,
-          keyCommitmentHex: guardianEcdsaKeys.commitmentHex,
+          signerCommitment: guardianEcdsaKeys.commitmentHex,
+          keyCommitment: guardianEcdsaKeys.commitmentHex,
           timestampMs: Date.now()
         },
         {
           kind: 'accountRequest' as const,
           guardianEndpoint: GUARDIAN_ENDPOINT,
+          signerCommitment: guardianEcdsaKeys.commitmentHex,
           accountId: VALID_MULTISIG_ID,
-          timestampMs: Date.now(),
-          payload: { b: 2, a: 1 }
+          timestamp: Date.now(),
+          requestPayload: u8ToB64(Buffer.from('{"a":1,"b":2}', 'utf8'))
         }
       ];
 
@@ -484,7 +490,6 @@ describe('Vault cosign methods (signGuardianAuth & signMultisigProposal)', () =>
         expect(res.publicKey).toBe(u8ToB64(hexToBytes(guardianEcdsaKeys.pubHex)));
         expect(b64ToU8(res.signature)).toHaveLength(65);
         expect(b64ToU8(res.signedCommitment)).toHaveLength(32);
-        // Digest + hot-key sign both acquired WASM locks; digest handles are all freed (only pre-existing jsFallback/commitment helper handles remain).
         expect(mockWithWasmClientLock).toHaveBeenCalledTimes(2);
         expect(mockLiveHandles.size - handlesBefore).toBeLessThanOrEqual(5);
       }
@@ -499,7 +504,8 @@ describe('Vault cosign methods (signGuardianAuth & signMultisigProposal)', () =>
         {
           kind: 'lookup',
           guardianEndpoint: GUARDIAN_ENDPOINT,
-          keyCommitmentHex: guardianFalconKeys.commitmentHex,
+          signerCommitment: guardianFalconKeys.commitmentHex,
+          keyCommitment: guardianFalconKeys.commitmentHex,
           timestampMs: 1_700_000_000_000
         }
       );
@@ -524,7 +530,8 @@ describe('Vault cosign methods (signGuardianAuth & signMultisigProposal)', () =>
       const falconRes = await vault.signGuardianAuth(OTHER_WALLET_ADDR, singleFalconKeys.commitmentB64, ORIGIN, {
         kind: 'lookup',
         guardianEndpoint: GUARDIAN_ENDPOINT,
-        keyCommitmentHex: singleFalconKeys.commitmentHex,
+        signerCommitment: singleFalconKeys.commitmentHex,
+        keyCommitment: singleFalconKeys.commitmentHex,
         timestampMs: 1_700_000_000_000
       });
       expect(falconRes.scheme).toBe('falcon');
@@ -548,9 +555,9 @@ describe('Vault cosign methods (signGuardianAuth & signMultisigProposal)', () =>
         vault.signGuardianAuth(VALID_GUARDIAN_ADDR, guardianEcdsaKeys.commitmentB64, ORIGIN, {
           kind: 'accountRequest',
           guardianEndpoint: GUARDIAN_ENDPOINT,
+          signerCommitment: guardianEcdsaKeys.commitmentHex,
           accountId: VALID_GUARDIAN_ADDR,
-          timestampMs: Date.now(),
-          payload: {}
+          timestamp: Date.now()
         })
       ).rejects.toThrow(/wallet account/i);
 
@@ -558,19 +565,21 @@ describe('Vault cosign methods (signGuardianAuth & signMultisigProposal)', () =>
         vault.signGuardianAuth(VALID_GUARDIAN_ADDR, guardianEcdsaKeys.commitmentB64, ORIGIN, {
           kind: 'accountRequest',
           guardianEndpoint: GUARDIAN_ENDPOINT,
+          signerCommitment: guardianEcdsaKeys.commitmentHex,
           accountId: OTHER_WALLET_ADDR,
-          timestampMs: Date.now(),
-          payload: {}
+          timestamp: Date.now(),
+          requestPayload: ''
         })
       ).rejects.toThrow(/wallet account/i);
     });
 
-    it('rejects key-commitment mismatches, unknown account, missing hot key, rotated hot key, and Guardian key isolation', async () => {
+    it('rejects key-commitment & digest mismatches, unknown account, missing hot key, and Guardian key isolation', async () => {
       await expect(
         vault.signGuardianAuth('mtst1missing0000000000000000000000000', guardianEcdsaKeys.commitmentB64, ORIGIN, {
           kind: 'lookup',
           guardianEndpoint: GUARDIAN_ENDPOINT,
-          keyCommitmentHex: guardianEcdsaKeys.commitmentHex,
+          signerCommitment: guardianEcdsaKeys.commitmentHex,
+          keyCommitment: guardianEcdsaKeys.commitmentHex,
           timestampMs: Date.now()
         })
       ).rejects.toThrow('Account not found');
@@ -586,10 +595,30 @@ describe('Vault cosign methods (signGuardianAuth & signMultisigProposal)', () =>
 
       await expect(
         vault.signGuardianAuth(VALID_GUARDIAN_ADDR, guardianEcdsaKeys.commitmentB64, ORIGIN, {
+          kind: 'accountRequest',
+          signerCommitment: `0x${'aa'.repeat(32)}`,
+          accountId: VALID_MULTISIG_ID,
+          timestamp: Date.now()
+        })
+      ).rejects.toThrow(/does not match/);
+
+      await expect(
+        vault.signGuardianAuth(VALID_GUARDIAN_ADDR, guardianEcdsaKeys.commitmentB64, ORIGIN, {
           kind: 'lookup',
           guardianEndpoint: GUARDIAN_ENDPOINT,
-          keyCommitmentHex: `0x${'aa'.repeat(32)}`,
+          signerCommitment: `0x${'aa'.repeat(32)}`,
+          keyCommitment: `0x${'aa'.repeat(32)}`,
           timestampMs: Date.now()
+        })
+      ).rejects.toThrow(/does not match/);
+
+      await expect(
+        vault.signGuardianAuth(VALID_GUARDIAN_ADDR, guardianEcdsaKeys.commitmentB64, ORIGIN, {
+          kind: 'lookup',
+          signerCommitment: guardianEcdsaKeys.commitmentHex,
+          keyCommitment: guardianEcdsaKeys.commitmentHex,
+          timestampMs: Date.now(),
+          digest: `0x${'ff'.repeat(32)}`
         })
       ).rejects.toThrow(/does not match/);
 
@@ -597,9 +626,9 @@ describe('Vault cosign methods (signGuardianAuth & signMultisigProposal)', () =>
         vault.signGuardianAuth(VALID_GUARDIAN_ADDR, singleEcdsaKeys.commitmentB64, ORIGIN, {
           kind: 'accountRequest',
           guardianEndpoint: GUARDIAN_ENDPOINT,
+          signerCommitment: singleEcdsaKeys.commitmentHex,
           accountId: VALID_MULTISIG_ID,
-          timestampMs: Date.now(),
-          payload: {}
+          timestamp: Date.now()
         })
       ).rejects.toThrow(/Reconnect the site/i);
 
@@ -608,9 +637,9 @@ describe('Vault cosign methods (signGuardianAuth & signMultisigProposal)', () =>
         vault.signGuardianAuth(VALID_SINGLE_ADDR, guardianColdKeys.commitmentB64, ORIGIN, {
           kind: 'accountRequest',
           guardianEndpoint: GUARDIAN_ENDPOINT,
+          signerCommitment: guardianColdKeys.commitmentHex,
           accountId: VALID_MULTISIG_ID,
-          timestampMs: Date.now(),
-          payload: {}
+          timestamp: Date.now()
         })
       ).rejects.toThrow(/Guardian account/i);
 
@@ -618,9 +647,9 @@ describe('Vault cosign methods (signGuardianAuth & signMultisigProposal)', () =>
         vault.signGuardianAuth(VALID_SINGLE_ADDR, 'not-a-commitment', ORIGIN, {
           kind: 'accountRequest',
           guardianEndpoint: GUARDIAN_ENDPOINT,
+          signerCommitment: singleEcdsaKeys.commitmentHex,
           accountId: VALID_MULTISIG_ID,
-          timestampMs: Date.now(),
-          payload: {}
+          timestamp: Date.now()
         })
       ).rejects.toThrow('Invalid signing key commitment');
 
@@ -647,9 +676,9 @@ describe('Vault cosign methods (signGuardianAuth & signMultisigProposal)', () =>
         vault.signGuardianAuth(VALID_GUARDIAN_ADDR, guardianEcdsaKeys.commitmentB64, ORIGIN, {
           kind: 'accountRequest',
           guardianEndpoint: GUARDIAN_ENDPOINT,
+          signerCommitment: guardianEcdsaKeys.commitmentHex,
           accountId: VALID_MULTISIG_ID,
-          timestampMs: Date.now(),
-          payload: {}
+          timestamp: Date.now()
         })
       ).rejects.toThrow(/no active everyday key/i);
     });
@@ -665,9 +694,9 @@ describe('Vault cosign methods (signGuardianAuth & signMultisigProposal)', () =>
         vault.signGuardianAuth(VALID_SINGLE_ADDR, singleEcdsaKeys.commitmentB64, ORIGIN, {
           kind: 'accountRequest',
           guardianEndpoint: GUARDIAN_ENDPOINT,
+          signerCommitment: singleEcdsaKeys.commitmentHex,
           accountId: VALID_MULTISIG_ID,
-          timestampMs: Date.now(),
-          payload: {}
+          timestamp: Date.now()
         })
       ).rejects.toThrow('Signing key does not match the connected commitment');
 
@@ -681,30 +710,33 @@ describe('Vault cosign methods (signGuardianAuth & signMultisigProposal)', () =>
         vault.signGuardianAuth(VALID_SINGLE_ADDR, singleEcdsaKeys.commitmentB64, ORIGIN, {
           kind: 'accountRequest',
           guardianEndpoint: GUARDIAN_ENDPOINT,
+          signerCommitment: singleEcdsaKeys.commitmentHex,
           accountId: VALID_MULTISIG_ID,
-          timestampMs: Date.now(),
-          payload: {}
+          timestamp: Date.now()
         })
       ).rejects.toThrow('Signing key produced an unexpected signature scheme tag');
     });
   });
 
   describe('signMultisigProposal', () => {
-    it('signs valid multisig TransactionSummary and enforces expectedMultisigAccountId when provided', async () => {
+    it('signs valid multisig TransactionSummary and enforces expectedAccountId/commitment/signerCommitment', async () => {
       mockSummaryDeserialize.mockImplementation(() => makeFakeSummary(VALID_MULTISIG_ID));
       const txSummaryB64 = u8ToB64(new Uint8Array([1, 2, 3, 4]));
+      const expectedWordHex = Word.deserialize(
+        Uint8Array.from(sha256(new TextEncoder().encode(VALID_MULTISIG_ID)))
+      ).toHex();
+      mockLiveHandles.clear();
 
-      const res = await vault.signMultisigProposal(
-        VALID_GUARDIAN_ADDR,
-        guardianEcdsaKeys.commitmentB64,
-        txSummaryB64,
-        VALID_MULTISIG_ID
-      );
+      const res = await vault.signMultisigProposal(VALID_GUARDIAN_ADDR, guardianEcdsaKeys.commitmentB64, txSummaryB64, {
+        expectedMultisigAccountId: VALID_MULTISIG_ID,
+        expectedCommitment: expectedWordHex,
+        expectedSignerCommitment: guardianEcdsaKeys.commitmentHex
+      });
       expect(res.scheme).toBe('ecdsa');
       expect(res.publicKey).toBe(u8ToB64(hexToBytes(guardianEcdsaKeys.pubHex)));
       expect(b64ToU8(res.signedCommitment)).toHaveLength(32);
 
-      // Matching single-key Falcon path without expectedMultisigAccountId frees 100% of handles.
+      // Matching single-key Falcon path without options frees 100% of handles.
       mockLiveHandles.clear();
       const singleRes = await vault.signMultisigProposal(
         OTHER_WALLET_ADDR,
@@ -716,7 +748,7 @@ describe('Vault cosign methods (signGuardianAuth & signMultisigProposal)', () =>
       expect(mockLiveHandles.size).toBe(0);
     });
 
-    it('rejects self-account proposals, multisigAccountId mismatch, malformed payloads, and rethrows WASM traps', async () => {
+    it('rejects self-account proposals, id/commitment/signerCommitment mismatches, malformed payloads, and WASM traps', async () => {
       const txSummaryB64 = u8ToB64(new Uint8Array([1, 2, 3]));
 
       mockSummaryDeserialize.mockImplementationOnce(() => makeFakeSummary(VALID_GUARDIAN_ADDR));
@@ -738,6 +770,19 @@ describe('Vault cosign methods (signGuardianAuth & signMultisigProposal)', () =>
           'mtst1ap00000000000000000000000000000000'
         )
       ).rejects.toThrow(/does not match/);
+
+      mockSummaryDeserialize.mockImplementationOnce(() => makeFakeSummary(VALID_MULTISIG_ID));
+      await expect(
+        vault.signMultisigProposal(VALID_GUARDIAN_ADDR, guardianEcdsaKeys.commitmentB64, txSummaryB64, {
+          expectedCommitment: `0x${'ff'.repeat(32)}`
+        })
+      ).rejects.toThrow(/commitment does not match/i);
+
+      await expect(
+        vault.signMultisigProposal(VALID_GUARDIAN_ADDR, guardianEcdsaKeys.commitmentB64, txSummaryB64, {
+          expectedSignerCommitment: `0x${'ee'.repeat(32)}`
+        })
+      ).rejects.toThrow(/Signer commitment does not match/);
 
       await expect(
         vault.signMultisigProposal(VALID_GUARDIAN_ADDR, guardianEcdsaKeys.commitmentB64, '')

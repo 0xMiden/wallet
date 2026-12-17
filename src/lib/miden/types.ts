@@ -190,12 +190,18 @@ export interface MidenDAppConsumableNotesPayload extends MidenDAppPayloadBase {
 }
 
 // A request that never prompts while unlocked met a locked wallet: the popup only unlocks (#1414).
+export interface GuardianRequestPayloadPreview {
+  action?: string;
+  payloadText: string;
+  byteLength: number;
+}
+
 export interface MidenDAppGuardianAuthPayload extends MidenDAppPayloadBase {
   type: 'guardianAuth';
   sourcePublicKey: string;
   accountId: string;
   operation: GuardianAuthOperation;
-  canonicalPayloadJson?: string;
+  requestPayloadPreview?: GuardianRequestPayloadPreview;
   digestHex: string;
 }
 
@@ -205,6 +211,7 @@ export interface MidenDAppMultisigProposalApprovalPayload extends MidenDAppPaylo
   accountId: string;
   multisigAccountId: string;
   proposalCommitmentHex: string;
+  guardianEndpoint?: string;
   signingEffects: SimulatedEffectsWire;
 }
 

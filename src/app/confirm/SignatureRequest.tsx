@@ -402,22 +402,32 @@ const GuardianAuthBody: FC<{ payload: Extract<SignaturePayload, { type: 'guardia
   switch (operation.kind) {
     case 'sessionGrant':
       title = t('guardianAuthSessionGrantTitle');
-      description = t('guardianAuthSessionGrantDescription', { guardian: operation.guardianEndpoint });
+      description = operation.guardianEndpoint
+        ? t('guardianAuthSessionGrantDescription', { guardian: operation.guardianEndpoint })
+        : t('guardianAuthSessionGrantDescriptionNoEndpoint');
       break;
     case 'sessionRevokeAll':
       title = t('guardianAuthRevokeAllTitle');
-      description = t('guardianAuthRevokeAllDescription', { guardian: operation.guardianEndpoint });
+      description = operation.guardianEndpoint
+        ? t('guardianAuthRevokeAllDescription', { guardian: operation.guardianEndpoint })
+        : t('guardianAuthRevokeAllDescriptionNoEndpoint');
       break;
     case 'lookup':
       title = t('guardianAuthLookupTitle');
-      description = t('guardianAuthLookupDescription', { guardian: operation.guardianEndpoint });
+      description = operation.guardianEndpoint
+        ? t('guardianAuthLookupDescription', { guardian: operation.guardianEndpoint })
+        : t('guardianAuthLookupDescriptionNoEndpoint');
       break;
     case 'accountRequest':
       title = t('guardianAuthAccountRequestTitle');
-      description = t('guardianAuthAccountRequestDescription', {
-        account: truncateAddress(operation.accountId),
-        guardian: operation.guardianEndpoint
-      });
+      description = operation.guardianEndpoint
+        ? t('guardianAuthAccountRequestDescription', {
+            account: truncateAddress(operation.accountId),
+            guardian: operation.guardianEndpoint
+          })
+        : t('guardianAuthAccountRequestDescriptionNoEndpoint', {
+            account: truncateAddress(operation.accountId)
+          });
       break;
   }
 
@@ -432,26 +442,28 @@ const GuardianAuthBody: FC<{ payload: Extract<SignaturePayload, { type: 'guardia
         {description}
       </Headline>
       <RequestCard origin={payload.origin}>
-        <DetailRow label={t('guardianEndpointLabel')} stacked data-testid="confirm-guardian-auth-endpoint">
-          <span className="min-w-0 break-all">{operation.guardianEndpoint}</span>
-        </DetailRow>
+        {operation.guardianEndpoint && (
+          <DetailRow label={t('guardianEndpointLabel')} stacked data-testid="confirm-guardian-auth-endpoint">
+            <span className="min-w-0 break-all">{operation.guardianEndpoint}</span>
+          </DetailRow>
+        )}
         {operation.kind === 'sessionGrant' && (
           <>
             <DetailRow label={t('signerCommitmentLabel')} stacked>
-              <span className="min-w-0 break-all">{operation.signerCommitment}</span>
+              <span className="min-w-0 break-all">{operation.grant.signerCommitment}</span>
             </DetailRow>
             <DetailRow label={t('sessionKeyLabel')} stacked>
-              <span className="min-w-0 break-all">{operation.sessionPublicKey}</span>
+              <span className="min-w-0 break-all">{operation.grant.sessionPublicKey}</span>
             </DetailRow>
-            <DetailRow label={t('validFromLabel')}>{formatGuardianUtcSeconds(operation.issuedAt)}</DetailRow>
-            <DetailRow label={t('expiresLabel')}>{formatGuardianUtcSeconds(operation.expiresAt)}</DetailRow>
+            <DetailRow label={t('validFromLabel')}>{formatGuardianUtcSeconds(operation.grant.issuedAt)}</DetailRow>
+            <DetailRow label={t('expiresLabel')}>{formatGuardianUtcSeconds(operation.grant.expiresAt)}</DetailRow>
             <DetailRow label={t('scopeLabel')} stacked>
               <span className="min-w-0">{SESSION_GRANT_SCOPE}</span>
             </DetailRow>
             <DetailRow label={t('guardianKeyLabel')} stacked>
-              <span className="min-w-0 break-all">{operation.guardianCommitment}</span>
+              <span className="min-w-0 break-all">{operation.grant.guardianCommitment}</span>
             </DetailRow>
-            <DetailRow label={t('network')}>{operation.network}</DetailRow>
+            <DetailRow label={t('network')}>{operation.grant.network}</DetailRow>
           </>
         )}
         {operation.kind === 'sessionRevokeAll' && (
@@ -467,25 +479,26 @@ const GuardianAuthBody: FC<{ payload: Extract<SignaturePayload, { type: 'guardia
           <>
             <DetailRow label={t('actionLabel')}>{t('guardianAuthLookupAction')}</DetailRow>
             <DetailRow label={t('signerCommitmentLabel')} stacked>
-              <span className="min-w-0 break-all">{operation.keyCommitmentHex}</span>
+              <span className="min-w-0 break-all">{operation.keyCommitment}</span>
             </DetailRow>
             <DetailRow label={t('timestampLabel')}>{new Date(operation.timestampMs).toISOString()}</DetailRow>
           </>
         )}
         {operation.kind === 'accountRequest' && (
           <>
-            <DetailRow label={t('actionLabel')}>{operation.operation ?? t('guardianAuthDefaultAction')}</DetailRow>
+            <DetailRow label={t('actionLabel')}>
+              {payload.requestPayloadPreview?.action ?? t('guardianAuthDefaultAction')}
+            </DetailRow>
             <DetailRow label={t('targetAccountLabel')} stacked data-testid="confirm-guardian-auth-target">
               <span className="min-w-0 break-all">{operation.accountId}</span>
               <CopyButton text={operation.accountId} />
             </DetailRow>
-            <DetailRow label={t('timestampLabel')}>{new Date(operation.timestampMs).toISOString()}</DetailRow>
-            {payload.canonicalPayloadJson !== undefined && (
+            <DetailRow label={t('timestampLabel')}>{new Date(operation.timestamp).toISOString()}</DetailRow>
+            {payload.requestPayloadPreview !== undefined ? (
               <DetailRow label={t('payloadLabel')} stacked data-testid="confirm-guardian-auth-payload">
-                <span className="min-w-0 break-all">{payload.canonicalPayloadJson}</span>
+                <span className="min-w-0 break-all">{payload.requestPayloadPreview.payloadText}</span>
               </DetailRow>
-            )}
-            {payload.canonicalPayloadJson === undefined && operation.legacyAccountTimestampOnly && (
+            ) : (
               <DetailRow label={t('formatLabel')}>{t('guardianAuthLegacyFormat')}</DetailRow>
             )}
           </>
@@ -521,6 +534,11 @@ const MultisigProposalBody: FC<{ payload: Extract<SignaturePayload, { type: 'mul
         {t('multisigProposalDescription', { account: truncateAddress(payload.multisigAccountId) })}
       </Headline>
       <DetailCard face="heading">
+        {payload.guardianEndpoint && (
+          <DetailRow label={t('guardianEndpointLabel')} stacked data-testid="confirm-multisig-endpoint">
+            <span className="min-w-0 break-all">{payload.guardianEndpoint}</span>
+          </DetailRow>
+        )}
         <DetailRow label={t('multisigAccountLabel')} stacked data-testid="confirm-multisig-account">
           <span className="min-w-0 break-all">{payload.multisigAccountId}</span>
           <CopyButton text={payload.multisigAccountId} />
