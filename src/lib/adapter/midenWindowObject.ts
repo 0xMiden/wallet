@@ -211,9 +211,7 @@ export class MidenWindowObject extends EventEmitter<MidenWalletEvents> implement
    * `createAccount` has been on the published `MidenWallet` interface since
    * adapter 0.13.2, but no Miden wallet provider implements it, and there is
    * no `CREATE_ACCOUNT_REQUEST` in `MidenDAppMessageType`. The extension and
-   * the mobile injection script reject it with this message; the Tauri
-   * provider lacks the method, so a dApp there still gets
-   * `TypeError: wallet.createAccount is not a function`.
+   * the mobile and desktop injection scripts reject it with this message.
    *
    * Rejecting with a named error is not a fix — it is a clearer failure. The
    * fix is either to add the wire round-trip across all three providers, or to

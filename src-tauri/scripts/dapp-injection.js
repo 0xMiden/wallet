@@ -514,6 +514,14 @@
         return { assets: res.assets };
       }
 
+      async requestGuardianInfo() {
+        const res = await request({
+          type: 'GUARDIAN_INFO_REQUEST',
+          sourcePublicKey: this.address,
+        });
+        return { guardianInfo: res.guardianInfo };
+      }
+
       async requestPrivateNotes(notefilterType, noteIds) {
         const res = await request({
           type: 'PRIVATE_NOTES_REQUEST',
@@ -547,6 +555,13 @@
           txId,
         });
         return res.transactionOutput;
+      }
+
+      // Mirrors the extension's refusal; there is no wire message.
+      async createAccount() {
+        throw new Error(
+          'createAccount is not supported by the Miden wallet. No provider implements it and there is no wire message for it.'
+        );
       }
 
       // Legacy methods for backwards compatibility
