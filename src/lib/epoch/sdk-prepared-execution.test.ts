@@ -1,6 +1,8 @@
 import {
+  APIError,
   ActionType,
   EpochIntentSDK,
+  GaslessUnavailableError,
   MIDEN_VIRTUAL_CHAIN_ID,
   STATELESS_7702_IMPLEMENTATION,
   mockEip7702DelegatedCode,
@@ -9,6 +11,7 @@ import {
   type ExecuteActionParams,
   type PreparedExecution
 } from '@epoch-protocol/epoch-intents-sdk';
+import { fetchRelayResult } from '@epoch-protocol/epoch-intents-sdk/dist/gasless/relay-transport';
 import { createWalletClient, custom } from 'viem';
 import { toAccount } from 'viem/accounts';
 import { sepolia } from 'viem/chains';
@@ -19,6 +22,7 @@ const mockCreatePublicClient = jest.fn();
 const mockSignDepositDelegation = jest.fn();
 const mockEncodeRedeemExecutionData = jest.fn();
 const mockSign7702AuthorizationIfNeeded = jest.fn();
+const originalFetch = globalThis.fetch;
 
 jest.mock('viem', () => ({
   ...jest.requireActual<typeof import('viem')>('viem'),
@@ -76,6 +80,9 @@ interface AllocatorOptions {
   readonly resourceLocks?: readonly boolean[];
   readonly suggestedNonces?: readonly string[];
   readonly allowRelayExecute?: boolean;
+  readonly allowRelayEnableDelegation?: boolean;
+  readonly relayPostMode?: 'stall' | 'async-pending';
+  readonly relayStatusFault?: 'pending' | 'unstructured-503' | 'network-error' | 'stall';
 }
 
 function hash(value: number): `0x${string}` {
@@ -89,7 +96,8 @@ function jsonResponse(body: object, status = 200) {
     statusText: status === 200 ? 'OK' : 'ERROR',
     headers: new Headers({ 'content-type': 'application/json' }),
     json: async () => body,
-    text: async () => JSON.stringify(body)
+    text: async () => JSON.stringify(body),
+    clone: () => jsonResponse(body, status)
   };
 }
 
@@ -152,9 +160,38 @@ function installAllocator(events: string[], options: AllocatorOptions = {}) {
       if (!nonce) throw new Error('Unexpected extra suggested-nonce request');
       return jsonResponse({ success: true, nonce });
     }
+    if (path === '/relay-enable-delegation' && init?.method === 'POST' && options.allowRelayEnableDelegation) {
+      if (options.relayPostMode === 'stall') return new Promise<Response>(() => {});
+      if (options.relayPostMode === 'async-pending') {
+        const parsed = JSON.parse(String(init.body)) as { idempotencyKey?: string };
+        return jsonResponse({ intentNonce: parsed.idempotencyKey ?? 'delegation-1' }, 202);
+      }
+      return jsonResponse({ ok: true, success: true, txHash: hash(3) });
+    }
     if (path === '/relay-execute' && init?.method === 'POST' && options.allowRelayExecute) {
       relayExecuteCount += 1;
+      if (options.relayPostMode === 'stall') return new Promise<Response>(() => {});
+      if (options.relayPostMode === 'async-pending') {
+        const parsed = JSON.parse(String(init.body)) as { idempotencyKey?: string };
+        return jsonResponse({ intentNonce: parsed.idempotencyKey ?? 'relay-999' }, 202);
+      }
       return jsonResponse({ success: true, txHash: hash(3), nonce: 'relay-999' });
+    }
+    if (path.startsWith('/relay-status/') && (!init?.method || init.method === 'GET')) {
+      const nonce = decodeURIComponent(path.slice('/relay-status/'.length));
+      if (options.relayStatusFault === 'pending') {
+        return jsonResponse({ intentNonce: nonce, status: 'pending' }, 202);
+      }
+      if (options.relayStatusFault === 'unstructured-503') {
+        return jsonResponse({ detail: 'relay busy' }, 503);
+      }
+      if (options.relayStatusFault === 'network-error') {
+        throw new Error('network down');
+      }
+      if (options.relayStatusFault === 'stall') {
+        return new Promise<Response>(() => {});
+      }
+      return jsonResponse({ success: true, ok: true, txHash: hash(3) }, 200);
     }
     if (path === '/compact' && init?.method === 'POST') {
       const body = String(init.body);
@@ -300,6 +337,19 @@ async function settleAsyncWork(): Promise<void> {
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockSignDepositDelegation.mockReset();
+  mockEncodeRedeemExecutionData.mockReset();
+  mockSign7702AuthorizationIfNeeded.mockReset();
+});
+
+afterEach(() => {
+  jest.clearAllTimers();
+  jest.useRealTimers();
+  Object.defineProperty(globalThis, 'fetch', {
+    value: originalFetch,
+    writable: true,
+    configurable: true
+  });
 });
 
 test('rejects allocator lookalike origins', async () => {
@@ -537,4 +587,254 @@ test('does not serialize prepared descriptors when the callback is absent', asyn
 
   const compactSerializations = stringify.mock.calls.filter(([value]) => isCompactRequest(value));
   expect(compactSerializations).toHaveLength(5);
+});
+
+function installGaslessSigningMocks(events: string[]) {
+  mockSignDepositDelegation.mockImplementation(async () => {
+    events.push('sign:delegation');
+    return { delegate: OWNER, delegator: OWNER, authority: hash(0), caveats: [], salt: '0x00' };
+  });
+  mockEncodeRedeemExecutionData.mockImplementation(() => {
+    events.push('encode:redeem');
+    return '0x1234';
+  });
+  mockSign7702AuthorizationIfNeeded.mockImplementation(async () => {
+    events.push('sign:authorization');
+    return undefined;
+  });
+}
+
+test('times out initial async relay POST after 90_000 ms with APIError 504', async () => {
+  jest.useFakeTimers();
+  const events: string[] = [];
+  installAllocator(events, { allowRelayExecute: true, relayPostMode: 'stall' });
+  const delegate = STATELESS_7702_IMPLEMENTATION[sepolia.id];
+  if (!delegate) throw new Error('Missing test-chain 7702 implementation');
+  installPublicClient(events, mockEip7702DelegatedCode(delegate));
+  installGaslessSigningMocks(events);
+  const wallet = gaslessWallet(events);
+  const sdk = new EpochIntentSDK({ apiBaseUrl: API_BASE, walletClient: wallet.client });
+
+  let settled = false;
+  const outcome = sdk.helpers.executeActions(actionParams({ gasless: true })).catch((error: unknown) => {
+    settled = true;
+    return error;
+  });
+
+  await jest.advanceTimersByTimeAsync(89_999);
+  expect(settled).toBe(false);
+
+  await jest.advanceTimersByTimeAsync(1);
+  expect(settled).toBe(true);
+  const error = await outcome;
+  expect(error).toBeInstanceOf(APIError);
+  expect((error as APIError).status).toBe(504);
+});
+
+test('times out persistent 202 /relay-status polling after 120_000 ms with APIError 504', async () => {
+  jest.useFakeTimers();
+  const events: string[] = [];
+  installAllocator(events, {
+    allowRelayExecute: true,
+    relayPostMode: 'async-pending',
+    relayStatusFault: 'pending'
+  });
+  const delegate = STATELESS_7702_IMPLEMENTATION[sepolia.id];
+  if (!delegate) throw new Error('Missing test-chain 7702 implementation');
+  installPublicClient(events, mockEip7702DelegatedCode(delegate));
+  installGaslessSigningMocks(events);
+  const wallet = gaslessWallet(events);
+  const sdk = new EpochIntentSDK({ apiBaseUrl: API_BASE, walletClient: wallet.client });
+
+  let settled = false;
+  const outcome = sdk.helpers.executeActions(actionParams({ gasless: true })).catch((error: unknown) => {
+    settled = true;
+    return error;
+  });
+
+  await jest.advanceTimersByTimeAsync(119_999);
+  expect(settled).toBe(false);
+
+  await jest.advanceTimersByTimeAsync(1);
+  expect(settled).toBe(true);
+  const error = await outcome;
+  expect(error).toBeInstanceOf(APIError);
+  expect((error as APIError).status).toBe(504);
+});
+
+test('settles after 5 consecutive unstructured 503 poll responses with caller-specific errors', async () => {
+  jest.useFakeTimers();
+  const execEvents: string[] = [];
+  installAllocator(execEvents, {
+    allowRelayExecute: true,
+    relayPostMode: 'async-pending',
+    relayStatusFault: 'unstructured-503'
+  });
+  const delegate = STATELESS_7702_IMPLEMENTATION[sepolia.id];
+  if (!delegate) throw new Error('Missing test-chain 7702 implementation');
+  installPublicClient(execEvents, mockEip7702DelegatedCode(delegate));
+  installGaslessSigningMocks(execEvents);
+  const execWallet = gaslessWallet(execEvents);
+  const execSdk = new EpochIntentSDK({ apiBaseUrl: API_BASE, walletClient: execWallet.client });
+
+  let execSettled = false;
+  const execOutcome = execSdk.helpers.executeActions(actionParams({ gasless: true })).catch((error: unknown) => {
+    execSettled = true;
+    return error;
+  });
+
+  await jest.advanceTimersByTimeAsync(12_000);
+  expect(execSettled).toBe(true);
+  expect(await execOutcome).toBeInstanceOf(GaslessUnavailableError);
+  expect(execEvents.filter(event => event.startsWith('fetch:/relay-status/'))).toHaveLength(5);
+
+  const convEvents: string[] = [];
+  installAllocator(convEvents, {
+    allowRelayEnableDelegation: true,
+    relayPostMode: 'async-pending',
+    relayStatusFault: 'unstructured-503'
+  });
+  installPublicClient(convEvents, '0x');
+  mockSign7702AuthorizationIfNeeded.mockResolvedValue({
+    chainId: sepolia.id,
+    address: delegate,
+    nonce: 0,
+    yParity: 0,
+    r: hash(1),
+    s: hash(2)
+  });
+  const convWallet = gaslessWallet(convEvents);
+  const convSdk = new EpochIntentSDK({ apiBaseUrl: API_BASE, walletClient: convWallet.client });
+
+  let convSettled = false;
+  const convOutcome = convSdk.convertToSmartAccount({ chainId: sepolia.id }).catch((error: unknown) => {
+    convSettled = true;
+    return error;
+  });
+
+  await jest.advanceTimersByTimeAsync(12_000);
+  expect(convSettled).toBe(true);
+  const convError = await convOutcome;
+  expect(convError).toBeInstanceOf(APIError);
+  expect((convError as APIError).status).toBe(503);
+  expect(convEvents.filter(event => event.startsWith('fetch:/relay-status/'))).toHaveLength(5);
+});
+
+test('stops polling after 5 consecutive status fetch rejections or 15_000 ms poll timeouts', async () => {
+  jest.useFakeTimers();
+  const errEvents: string[] = [];
+  installAllocator(errEvents, {
+    allowRelayExecute: true,
+    relayPostMode: 'async-pending',
+    relayStatusFault: 'network-error'
+  });
+  const delegate = STATELESS_7702_IMPLEMENTATION[sepolia.id];
+  if (!delegate) throw new Error('Missing test-chain 7702 implementation');
+  installPublicClient(errEvents, mockEip7702DelegatedCode(delegate));
+  installGaslessSigningMocks(errEvents);
+  const errSdk = new EpochIntentSDK({ apiBaseUrl: API_BASE, walletClient: gaslessWallet(errEvents).client });
+
+  let errSettled = false;
+  const errOutcome = errSdk.helpers.executeActions(actionParams({ gasless: true })).catch((error: unknown) => {
+    errSettled = true;
+    return error;
+  });
+
+  await jest.advanceTimersByTimeAsync(12_000);
+  expect(errSettled).toBe(true);
+  const errResult = await errOutcome;
+  expect(errResult).toBeInstanceOf(APIError);
+  expect((errResult as APIError).status).toBe(504);
+  expect(errEvents.filter(event => event.startsWith('fetch:/relay-status/'))).toHaveLength(5);
+
+  const stallEvents: string[] = [];
+  installAllocator(stallEvents, {
+    allowRelayExecute: true,
+    relayPostMode: 'async-pending',
+    relayStatusFault: 'stall'
+  });
+  installPublicClient(stallEvents, mockEip7702DelegatedCode(delegate));
+  installGaslessSigningMocks(stallEvents);
+  const stallSdk = new EpochIntentSDK({ apiBaseUrl: API_BASE, walletClient: gaslessWallet(stallEvents).client });
+
+  let stallSettled = false;
+  const stallOutcome = stallSdk.helpers.executeActions(actionParams({ gasless: true })).catch((error: unknown) => {
+    stallSettled = true;
+    return error;
+  });
+
+  await jest.advanceTimersByTimeAsync(90_000);
+  expect(stallSettled).toBe(true);
+  const stallResult = await stallOutcome;
+  expect(stallResult).toBeInstanceOf(APIError);
+  expect((stallResult as APIError).status).toBe(504);
+  expect(stallEvents.filter(event => event.startsWith('fetch:/relay-status/'))).toHaveLength(5);
+});
+
+test('aborts fetchRelayResult immediately on caller signal without AbortSignal.timeout or AbortSignal.any', async () => {
+  jest.useFakeTimers();
+  const events: string[] = [];
+  installAllocator(events, {
+    allowRelayExecute: true,
+    relayPostMode: 'async-pending',
+    relayStatusFault: 'stall'
+  });
+
+  const abortSignalCtor = AbortSignal as unknown as Record<string, unknown>;
+  const origTimeout = abortSignalCtor.timeout;
+  const origAny = abortSignalCtor.any;
+  abortSignalCtor.timeout = undefined;
+  abortSignalCtor.any = undefined;
+  try {
+    const controller = new AbortController();
+    const abortReason = new DOMException('Caller cancelled relay', 'AbortError');
+    let settled = false;
+    const outcome = fetchRelayResult(
+      { apiBaseUrl: API_BASE },
+      '/relay-execute',
+      { userAddress: OWNER, chainId: sepolia.id, idempotencyKey: 'exec-abort-1' },
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ idempotencyKey: 'exec-abort-1' }),
+        signal: controller.signal
+      }
+    ).catch((error: unknown) => {
+      settled = true;
+      return error;
+    });
+
+    await jest.advanceTimersByTimeAsync(2_000);
+    expect(settled).toBe(false);
+    expect(events.filter(event => event.startsWith('fetch:/relay-status/'))).toHaveLength(1);
+
+    controller.abort(abortReason);
+    await jest.advanceTimersByTimeAsync(0);
+    expect(settled).toBe(true);
+    expect(await outcome).toBe(abortReason);
+
+    installAllocator(events, { allowRelayExecute: true, relayPostMode: 'stall' });
+    let timeoutSettled = false;
+    const timeoutOutcome = fetchRelayResult(
+      { apiBaseUrl: API_BASE },
+      '/relay-execute',
+      { userAddress: OWNER, chainId: sepolia.id, idempotencyKey: 'exec-stall-fallback' },
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ idempotencyKey: 'exec-stall-fallback' })
+      }
+    ).catch((error: unknown) => {
+      timeoutSettled = true;
+      return error;
+    });
+    await jest.advanceTimersByTimeAsync(90_000);
+    expect(timeoutSettled).toBe(true);
+    const timeoutError = await timeoutOutcome;
+    expect(timeoutError).toBeInstanceOf(APIError);
+    expect((timeoutError as APIError).status).toBe(504);
+  } finally {
+    abortSignalCtor.timeout = origTimeout;
+    abortSignalCtor.any = origAny;
+  }
 });

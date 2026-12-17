@@ -1,3 +1,235 @@
+diff --git a/node_modules/@epoch-protocol/epoch-intents-sdk/dist/constants.js b/node_modules/@epoch-protocol/epoch-intents-sdk/dist/constants.js
+index 6199ce1..6b7ee41 100644
+--- a/node_modules/@epoch-protocol/epoch-intents-sdk/dist/constants.js
++++ b/node_modules/@epoch-protocol/epoch-intents-sdk/dist/constants.js
+@@ -32,8 +32,8 @@ export const EPOCH_SOLVER_ADDRESSES = {
+     external: "0xb1AfC1092c40d32f72AD065c93f6d27843458b95",
+     protocolInteraction: "0xf1afC1092c40d32F72Ad065C93f6D27843458B95",
+ };
+-export { COMPACT_ABI } from "./abis/compact";
+-export { ERC20_ABI } from "./abis/erc20";
++export { COMPACT_ABI } from "./abis/compact.js";
++export { ERC20_ABI } from "./abis/erc20.js";
+ export const MIDEN_VIRTUAL_CHAIN_ID = 999999999;
+ /** Output-address sentinel: an EVM→Miden intent has no EVM output token. */
+ export const EVM_ZERO_ADDRESS = "0x0000000000000000000000000000000000000000";
+diff --git a/node_modules/@epoch-protocol/epoch-intents-sdk/dist/gasless/relay-transport.js b/node_modules/@epoch-protocol/epoch-intents-sdk/dist/gasless/relay-transport.js
+index 4cdba49..f8549a8 100644
+--- a/node_modules/@epoch-protocol/epoch-intents-sdk/dist/gasless/relay-transport.js
++++ b/node_modules/@epoch-protocol/epoch-intents-sdk/dist/gasless/relay-transport.js
+@@ -1,10 +1,135 @@
+ import { apiFetch } from "../http";
+ import { APIError } from "../types";
+-export async function fetchRelayResult(config, path, relay, init) {
+-    const response = await apiFetch(config, `${path}?async=true`, init);
+-    if (response.status !== 202)
+-        return response;
+-    const { intentNonce } = (await response.json());
++const RELAY_INITIAL_TIMEOUT_MS = 90_000;
++const RELAY_STATUS_TIMEOUT_MS = 15_000;
++const RELAY_POLL_INTERVAL_MS = 2_000;
++const RELAY_POLL_TIMEOUT_MS = 120_000;
++const MAX_CONSECUTIVE_TRANSIENT_FAILURES = 5;
++function abortReasonOf(signal) {
++    return signal?.reason !== undefined ? signal.reason : new Error("Relay request aborted");
++}
++function createLinkedTimeout(timeoutMs, callerSignal) {
++    const controller = new AbortController();
++    let timedOut = false;
++    const onCallerAbort = () => controller.abort(abortReasonOf(callerSignal));
++    if (callerSignal) {
++        if (callerSignal.aborted) {
++            onCallerAbort();
++        }
++        else {
++            callerSignal.addEventListener("abort", onCallerAbort, { once: true });
++        }
++    }
++    const timer = setTimeout(() => {
++        timedOut = true;
++        controller.abort(new APIError(`Timed out after ${timeoutMs} ms`, 504));
++    }, timeoutMs);
++    return {
++        signal: controller.signal,
++        didTimeout: () => timedOut,
++        cleanup: () => {
++            clearTimeout(timer);
++            if (callerSignal) {
++                callerSignal.removeEventListener("abort", onCallerAbort);
++            }
++        },
++    };
++}
++function raceWithSignal(promise, signal) {
++    if (!signal) {
++        return promise;
++    }
++    if (signal.aborted) {
++        promise.catch(() => { });
++        return Promise.reject(abortReasonOf(signal));
++    }
++    return new Promise((resolve, reject) => {
++        let done = false;
++        const onAbort = () => {
++            if (done) {
++                return;
++            }
++            done = true;
++            reject(abortReasonOf(signal));
++        };
++        signal.addEventListener("abort", onAbort, { once: true });
++        promise.then((value) => {
++            if (done) {
++                return;
++            }
++            done = true;
++            signal.removeEventListener("abort", onAbort);
++            resolve(value);
++        }, (err) => {
++            if (done) {
++                return;
++            }
++            done = true;
++            signal.removeEventListener("abort", onAbort);
++            reject(err);
++        });
++    });
++}
++function sleepWithAbort(ms, callerSignal) {
++    if (callerSignal?.aborted) {
++        return Promise.reject(abortReasonOf(callerSignal));
++    }
++    if (ms <= 0) {
++        return Promise.resolve();
++    }
++    return new Promise((resolve, reject) => {
++        let timer = null;
++        const onAbort = () => {
++            if (timer !== null) {
++                clearTimeout(timer);
++                timer = null;
++            }
++            reject(abortReasonOf(callerSignal));
++        };
++        if (callerSignal) {
++            callerSignal.addEventListener("abort", onAbort, { once: true });
++        }
++        timer = setTimeout(() => {
++            timer = null;
++            if (callerSignal) {
++                callerSignal.removeEventListener("abort", onAbort);
++            }
++            resolve();
++        }, ms);
++    });
++}
++export async function fetchRelayResult(config, path, relay, init = {}) {
++    const callerSignal = init?.signal;
++    if (callerSignal?.aborted) {
++        throw abortReasonOf(callerSignal);
++    }
++    const initial = createLinkedTimeout(RELAY_INITIAL_TIMEOUT_MS, callerSignal);
++    let body;
++    try {
++        const response = await raceWithSignal(apiFetch(config, `${path}?async=true`, { ...init, signal: initial.signal }), initial.signal);
++        if (response.status !== 202) {
++            return response;
++        }
++        body = await raceWithSignal(response.json(), initial.signal).catch((err) => {
++            if (callerSignal?.aborted || initial.didTimeout()) {
++                throw err;
++            }
++            return null;
++        });
++    }
++    catch (err) {
++        if (callerSignal?.aborted) {
++            throw abortReasonOf(callerSignal);
++        }
++        if (initial.didTimeout()) {
++            throw new APIError(`Timed out waiting for relay response from ${path}`, 504);
++        }
++        throw err;
++    }
++    finally {
++        initial.cleanup();
++    }
++    const intentNonce = body?.intentNonce;
+     if (intentNonce !== relay.idempotencyKey) {
+         throw new APIError("Relay returned an unexpected intent nonce", 502);
+     }
+@@ -13,18 +138,62 @@ export async function fetchRelayResult(config, path, relay, init) {
+         chainId: String(relay.chainId),
+     });
+     const statusPath = `/relay-status/${encodeURIComponent(intentNonce)}?${query}`;
++    const deadline = Date.now() + RELAY_POLL_TIMEOUT_MS;
++    let consecutiveTransientFailures = 0;
+     for (;;) {
+-        await new Promise((resolve) => setTimeout(resolve, 2_000));
+-        const status = await apiFetch(config, statusPath).catch(() => undefined);
+-        if (!status || status.status === 202)
++        if (callerSignal?.aborted) {
++            throw abortReasonOf(callerSignal);
++        }
++        const remainingBeforeSleep = deadline - Date.now();
++        if (remainingBeforeSleep <= 0) {
++            throw new APIError(`Timed out waiting for relay job result (${path})`, 504);
++        }
++        await sleepWithAbort(Math.min(RELAY_POLL_INTERVAL_MS, remainingBeforeSleep), callerSignal);
++        const remainingForPoll = deadline - Date.now();
++        if (remainingForPoll <= 0) {
++            throw new APIError(`Timed out waiting for relay job result (${path})`, 504);
++        }
++        const pollTimeoutMs = Math.min(RELAY_STATUS_TIMEOUT_MS, remainingForPoll);
++        const poll = createLinkedTimeout(pollTimeoutMs, callerSignal);
++        let status;
++        let failure = null;
++        try {
++            status = await raceWithSignal(apiFetch(config, statusPath, { signal: poll.signal }), poll.signal);
++            if (status.status >= 500) {
++                failure = await raceWithSignal(status.clone().json(), poll.signal).catch((err) => {
++                    if (callerSignal?.aborted || poll.didTimeout()) {
++                        throw err;
++                    }
++                    return null;
++                });
++            }
++        }
++        catch (err) {
++            if (callerSignal?.aborted) {
++                throw abortReasonOf(callerSignal);
++            }
++            consecutiveTransientFailures += 1;
++            if (consecutiveTransientFailures >= MAX_CONSECUTIVE_TRANSIENT_FAILURES) {
++                throw new APIError(`Timed out waiting for relay job result after ${consecutiveTransientFailures} transient failures (${path})`, 504);
++            }
+             continue;
++        }
++        finally {
++            poll.cleanup();
++        }
++        if (status.status === 202) {
++            consecutiveTransientFailures = 0;
++            continue;
++        }
+         if (status.status >= 500) {
+-            const failure = (await status
+-                .clone()
+-                .json()
+-                .catch(() => null));
+-            if (failure?.status !== "failed")
+-                continue;
++            if (failure?.status === "failed") {
++                return status;
++            }
++            consecutiveTransientFailures += 1;
++            if (consecutiveTransientFailures >= MAX_CONSECUTIVE_TRANSIENT_FAILURES) {
++                return status;
++            }
++            continue;
+         }
+         return status;
+     }
 diff --git a/node_modules/@epoch-protocol/epoch-intents-sdk/dist/helpers/withdraw.js b/node_modules/@epoch-protocol/epoch-intents-sdk/dist/helpers/withdraw.js
 index a2d0d60..4dccc7a 100644
 --- a/node_modules/@epoch-protocol/epoch-intents-sdk/dist/helpers/withdraw.js
@@ -24,7 +256,7 @@ index a2ba139..f57a693 100644
      setupGaslessWallet(params: {
          chainId: number;
 diff --git a/node_modules/@epoch-protocol/epoch-intents-sdk/dist/sdk/epoch-intent-sdk.js b/node_modules/@epoch-protocol/epoch-intents-sdk/dist/sdk/epoch-intent-sdk.js
-index bce657e..ee17d2a 100644
+index f243575..a72dcb9 100644
 --- a/node_modules/@epoch-protocol/epoch-intents-sdk/dist/sdk/epoch-intent-sdk.js
 +++ b/node_modules/@epoch-protocol/epoch-intents-sdk/dist/sdk/epoch-intent-sdk.js
 @@ -96,9 +96,9 @@ export class EpochIntentSDK {
@@ -91,10 +323,10 @@ index c0401df..a340500 100644
          if (!response.ok) {
              const errorData = (await response
 diff --git a/node_modules/@epoch-protocol/epoch-intents-sdk/dist/types.d.ts b/node_modules/@epoch-protocol/epoch-intents-sdk/dist/types.d.ts
-index 2970b05..94237ba 100644
+index a197124..553cdda 100644
 --- a/node_modules/@epoch-protocol/epoch-intents-sdk/dist/types.d.ts
 +++ b/node_modules/@epoch-protocol/epoch-intents-sdk/dist/types.d.ts
-@@ -347,7 +347,20 @@ export interface MultiIntentBatch {
+@@ -352,7 +352,20 @@ export interface MultiIntentBatch {
      calls: BatchCall[];
      allocationRequests: CompactRequest[];
  }
@@ -115,7 +347,7 @@ index 2970b05..94237ba 100644
      /** Force gasless relay. Default: shouldUseGaslessRelay(walletClient) (local signer). */
      gasless?: boolean;
      /** User-paid atomic-batch override; default derives from resolveWalletBatchStrategy. */
-@@ -422,6 +435,8 @@ export interface WithdrawActionParams {
+@@ -427,6 +440,8 @@ export interface WithdrawActionParams {
  }
  /** Execution options — shared by every {@link ActionType}. */
  export interface ExecuteActionOptions {
@@ -124,17 +356,3 @@ index 2970b05..94237ba 100644
      /**
       * Relayer pays the gas. Requires a LOCAL signer that is already 7702-delegated
       * (see `setupSmartAccount`); injected wallets must use `false`.
-diff --git a/node_modules/@epoch-protocol/epoch-intents-sdk/dist/constants.js b/node_modules/@epoch-protocol/epoch-intents-sdk/dist/constants.js
---- a/node_modules/@epoch-protocol/epoch-intents-sdk/dist/constants.js
-+++ b/node_modules/@epoch-protocol/epoch-intents-sdk/dist/constants.js
-@@ -32,8 +32,8 @@
-     external: "0xb1AfC1092c40d32f72AD065c93f6d27843458b95",
-     protocolInteraction: "0xf1afC1092c40d32F72Ad065C93f6D27843458B95",
- };
--export { COMPACT_ABI } from "./abis/compact";
--export { ERC20_ABI } from "./abis/erc20";
-+export { COMPACT_ABI } from "./abis/compact.js";
-+export { ERC20_ABI } from "./abis/erc20.js";
- export const MIDEN_VIRTUAL_CHAIN_ID = 999999999;
- /** Output-address sentinel: an EVM→Miden intent has no EVM output token. */
- export const EVM_ZERO_ADDRESS = "0x0000000000000000000000000000000000000000";
