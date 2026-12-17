@@ -56,7 +56,10 @@ jest.mock('react-i18next', () => ({
 }));
 jest.mock('lib/mobile/haptics', () => ({ hapticLight: jest.fn(), hapticSelection: jest.fn() }));
 let mockSwapEnabled = true;
-jest.mock('lib/feature-flags', () => ({ isSwapEnabled: () => mockSwapEnabled }));
+jest.mock('lib/feature-flags', () => ({
+  ...jest.requireActual<typeof import('lib/feature-flags')>('lib/feature-flags'),
+  isSwapEnabled: () => mockSwapEnabled
+}));
 
 const mockNavigate = jest.fn();
 jest.mock('lib/woozie', () => ({

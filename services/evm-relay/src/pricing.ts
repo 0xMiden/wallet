@@ -11,6 +11,8 @@ export interface FeeCost {
   gasPrice: bigint;
   /** The decimals of the fee token, from the chain read. */
   tokenDecimals: number;
+  /** Optional OP-Stack / rollup L1 data fee in wei added on top of `gas * gasPrice`. */
+  l1FeeWei?: bigint;
 }
 
 /** True when the chain takes a fee in the token: the native coin, or a token of its `feeTokens`. */

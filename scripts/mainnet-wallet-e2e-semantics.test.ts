@@ -121,12 +121,7 @@ async function assembled(workflow: NodeJS.ProcessEnv = {}, fixtureName?: string)
     writeFileSync(join(evidenceDirectory, fixtureName + '.json'), bytes);
   }
   return JSON.parse(bytes) as {
-    availability: string;
-    coverage: {
-      swap: { status: string };
-      bridge: { selection: string; status: string; reason: string | null };
-      freshSwapsStarted: { value: number | null };
-    };
+    coverage: { swap: { status: string }; bridge: { status: string }; freshSwapsStarted: { value: number | null } };
     invocations: Invocation[];
   };
 }
@@ -568,6 +563,48 @@ it('uses actual Epoch forward and return observations even with an unchanged pre
   expect(JSON.stringify(report)).not.toContain('private_checkpoint_sentinel');
 });
 
+it('reports failed bridge coverage when near-prepare fails before NEAR legs execute', async () => {
+  await observe('epoch-forward', 'passed', [
+    operation('epoch-forward', 'bridge', 'usable_receipt', [stage('usable_receipt')], 'Epoch')
+  ]);
+  await observe('epoch-reverse', 'passed', [
+    operation('epoch-reverse', 'bridge', 'bridge_completion_asserted', [stage('usable_receipt')], 'Epoch')
+  ]);
+  await observe('near-prepare', 'failed', [
+    operation('near-forward', 'setup', 'prepared', [stage('preparation', 'failed', 'provider')], 'NEAR')
+  ]);
+  const report = await assembled({ REPORT_INVOCATION_SWAP_FORWARD: 'skipped' });
+  expect(report.coverage.bridge).toEqual({ selection: 'selected', status: 'failed', reason: null });
+});
+
+it('reports failed bridge coverage when epoch-prepare fails before Epoch legs execute', async () => {
+  await observe('epoch-prepare', 'failed', [
+    operation('epoch-forward', 'setup', 'prepared', [stage('preparation', 'failed', 'provider')], 'Epoch')
+  ]);
+  const report = await assembled({ REPORT_INVOCATION_SWAP_FORWARD: 'skipped' });
+  expect(report.coverage.bridge).toEqual({ selection: 'selected', status: 'failed', reason: null });
+});
+
+it('never reports skipped bridge coverage when near-prepare is skipped without running NEAR legs', async () => {
+  await main({ ...env, REPORT_LOOPS_ONLY: 'true' }, ['initialize']);
+  await replayAnnotations('epoch-forward', 'skipped', []);
+  await replayAnnotations('epoch-reverse', 'skipped', []);
+  await replayAnnotations('near-prepare', 'skipped', []);
+  const report = await assembled({ REPORT_INVOCATION_SWAP_FORWARD: 'skipped' });
+  expect(report.coverage.bridge.status).not.toBe('skipped');
+  expect(report.coverage.bridge).toEqual({ selection: 'selected', status: 'unknown', reason: 'report_incomplete' });
+});
+
+it('never reports skipped bridge coverage when epoch-prepare is skipped without running Epoch legs', async () => {
+  await main({ ...env, REPORT_LOOPS_ONLY: 'true' }, ['initialize']);
+  await replayAnnotations('epoch-prepare', 'skipped', []);
+  await replayAnnotations('near-forward', 'skipped', []);
+  await replayAnnotations('near-reverse', 'skipped', []);
+  const report = await assembled({ REPORT_INVOCATION_SWAP_FORWARD: 'skipped' });
+  expect(report.coverage.bridge.status).not.toBe('skipped');
+  expect(report.coverage.bridge).toEqual({ selection: 'selected', status: 'unknown', reason: 'report_incomplete' });
+});
+
 it('preserves partial claim and refunded input on final failure despite a completed recovery checkpoint', async () => {
   writeFileSync(
     join(directory, 'roundtrip.json'),
@@ -789,59 +826,4 @@ it('counts zero fresh swaps when wallet session setup fails after Playwright sta
   const report = await assembled();
   expect(report.invocations[0]?.tests[0]?.status).toBe('failed');
   expect(report.coverage.freshSwapsStarted.value).toBe(0);
-});
-
-it('excludes Epoch legs from bridge coverage only when REPORT_EPOCH_ENABLED=false', async () => {
-  const observeRequiredBridges = async () => {
-    await observe('near-forward', 'passed', [
-      operation('near-forward', 'bridge', 'usable_receipt', [stage('usable_receipt')], 'NEAR')
-    ]);
-    await observe('near-reverse', 'passed', [
-      operation('near-reverse', 'bridge', 'bridge_completion_asserted', [stage('usable_receipt')], 'NEAR')
-    ]);
-    await observe('usdcx-round-trip', 'passed', [
-      operation('usdcx-ethereum', 'bridge', 'bridge_completion_asserted', [stage('usable_receipt')], 'Circle USDCx')
-    ]);
-  };
-
-  await observeRequiredBridges();
-  const withoutFlag = await assembled();
-  expect(withoutFlag.coverage.bridge).toEqual({
-    selection: 'selected',
-    status: 'unknown',
-    reason: 'report_incomplete'
-  });
-
-  await main({ ...env, REPORT_EPOCH_ENABLED: 'false' }, ['initialize']);
-  await observeRequiredBridges();
-  const disabledReport = await assembled();
-  expect(disabledReport.availability).toBe('available');
-  expect(disabledReport.coverage.bridge).toEqual({
-    selection: 'selected',
-    status: 'passed',
-    reason: null
-  });
-});
-
-it('treats skipped near-prepare with disabled Epoch as passed when USDCx passes and skipped in loops-only mode', async () => {
-  await main({ ...env, REPORT_EPOCH_ENABLED: 'false' }, ['initialize']);
-  await replayAnnotations('near-prepare', 'skipped', []);
-  await observe('usdcx-round-trip', 'passed', [
-    operation('usdcx-ethereum', 'bridge', 'bridge_completion_asserted', [stage('usable_receipt')], 'Circle USDCx')
-  ]);
-  const fullReport = await assembled();
-  expect(fullReport.availability).toBe('available');
-  expect(fullReport.coverage.bridge).toEqual({
-    selection: 'selected',
-    status: 'passed',
-    reason: null
-  });
-
-  await main({ ...env, REPORT_EPOCH_ENABLED: 'false', REPORT_LOOPS_ONLY: 'true' }, ['initialize']);
-  const loopsReport = await assembled();
-  expect(loopsReport.coverage.bridge).toEqual({
-    selection: 'selected',
-    status: 'skipped',
-    reason: null
-  });
 });
