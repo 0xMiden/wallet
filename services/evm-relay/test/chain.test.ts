@@ -2,7 +2,17 @@
  * @jest-environment node
  */
 import { describe, expect, it, jest } from '@jest/globals';
-import { encodeFunctionData, encodeFunctionResult, erc20Abi, hexToBigInt, isHex, numberToHex, type Hex } from 'viem';
+import {
+  decodeFunctionData,
+  encodeFunctionData,
+  encodeFunctionResult,
+  erc20Abi,
+  hexToBigInt,
+  isHex,
+  numberToHex,
+  serializeTransaction,
+  type Hex
+} from 'viem';
 
 import { CALIBUR_ADDRESS, IMPLEMENTATION_CODE, NATIVE, TEST_RPC_URL, USDC, oneChainConfig } from './harness';
 import { CALIBUR_ABI, RELAY_NONCE_KEY } from '../../../src/lib/evm-relay/batch';
@@ -15,6 +25,8 @@ import {
 } from '../src/balance-override';
 import {
   ChainIntegrityError,
+  OP_STACK_GAS_PRICE_ORACLE,
+  OP_STACK_GAS_PRICE_ORACLE_ABI,
   RpcUnavailableError,
   broadcastTransaction,
   createRpcReader,
@@ -81,6 +93,8 @@ class FakeNode {
   callError: RpcError | null = null;
   /** The raw `getSeq` result, in place of the encoded sequence 9, when it is not null. */
   sequenceResult: Hex | null = null;
+  l1Fee: bigint = 0n;
+  l1FeeWithAuth: bigint | null = null;
   sendError: RpcError | null = null;
   /** The error of the estimate of the quote batch (from `selfEstimateAccount` to itself), when it is not null. */
   selfEstimateError: RpcError | null = null;
@@ -192,6 +206,18 @@ class FakeNode {
 
   private callResult(transaction: unknown): Hex {
     if (!isRecord(transaction) || typeof transaction.data !== 'string') throw new Error('Bad eth_call');
+    if (transaction.to === OP_STACK_GAS_PRICE_ORACLE) {
+      let fee = this.l1Fee;
+      if (this.l1FeeWithAuth !== null && isHex(transaction.data)) {
+        const decodedCall = decodeFunctionData({ abi: OP_STACK_GAS_PRICE_ORACLE_ABI, data: transaction.data });
+        if (decodedCall.args[0].startsWith('0x04')) fee = this.l1FeeWithAuth;
+      }
+      return encodeFunctionResult({
+        abi: OP_STACK_GAS_PRICE_ORACLE_ABI,
+        functionName: 'getL1Fee',
+        result: fee
+      });
+    }
     if (transaction.to === USDC) {
       return encodeFunctionResult({ abi: erc20Abi, functionName: 'balanceOf', result: 2_500_000n });
     }
@@ -427,6 +453,32 @@ describe('readRelay', () => {
 
   it('reads the address, the relayer, the fees, the estimate and the sequence in one batch', async () => {
     const { node, reader } = setup();
+    const expectedL1Call = {
+      method: 'eth_call',
+      params: [
+        {
+          to: OP_STACK_GAS_PRICE_ORACLE,
+          data: encodeFunctionData({
+            abi: OP_STACK_GAS_PRICE_ORACLE_ABI,
+            functionName: 'getL1Fee',
+            args: [
+              serializeTransaction({
+                type: 'eip1559',
+                chainId: 8453,
+                to: ADDRESS,
+                data: '0xabcd',
+                value: 0n,
+                nonce: 0,
+                gas: 0n,
+                maxFeePerGas: 0n,
+                maxPriorityFeePerGas: 0n
+              })
+            ]
+          })
+        },
+        'latest'
+      ]
+    };
     await expect(reader.readRelay(chainOf(), call)).resolves.toEqual({
       delegated: true,
       authorizationNonce: 5,
@@ -435,7 +487,8 @@ describe('readRelay', () => {
       baseFee: 2_000_000_000n,
       priorityFee: 100_000_000n,
       gasEstimate: 200_000n,
-      sequence: 9n
+      sequence: 9n,
+      l1Fee: 0n
     });
     expect(node.batches).toHaveLength(1);
     expect(node.batches[0]).toEqual([
@@ -446,7 +499,8 @@ describe('readRelay', () => {
       { method: 'eth_feeHistory', params: ['0x1', 'latest', []] },
       { method: 'eth_maxPriorityFeePerGas', params: [] },
       { method: 'eth_estimateGas', params: [{ from: RELAYER, to: ADDRESS, data: '0xabcd', value: '0x0' }] },
-      getSeq
+      getSeq,
+      expectedL1Call
     ]);
   });
 
@@ -479,8 +533,11 @@ describe('readRelay', () => {
   it('simulates with the authorization list when the request has an authorization', async () => {
     const node = new FakeNode();
     node.accountCode = '0x';
+    node.l1Fee = 100n;
+    node.l1FeeWithAuth = 250n;
     const state = await setup(node).reader.readRelay(chainOf(), { ...call, authorization });
     expect(state.delegated).toBe(false);
+    expect(state.l1Fee).toBe(250n);
     expect(node.batches[0]?.[6]?.params).toEqual([
       {
         from: RELAYER,
@@ -499,6 +556,33 @@ describe('readRelay', () => {
         ]
       }
     ]);
+    expect(node.batches[0]?.[8]).toEqual({
+      method: 'eth_call',
+      params: [
+        {
+          to: OP_STACK_GAS_PRICE_ORACLE,
+          data: encodeFunctionData({
+            abi: OP_STACK_GAS_PRICE_ORACLE_ABI,
+            functionName: 'getL1Fee',
+            args: [
+              serializeTransaction({
+                type: 'eip7702',
+                chainId: 8453,
+                to: ADDRESS,
+                data: '0xabcd',
+                value: 0n,
+                nonce: 0,
+                gas: 0n,
+                maxFeePerGas: 0n,
+                maxPriorityFeePerGas: 0n,
+                authorizationList: [authorization]
+              })
+            ]
+          })
+        },
+        'latest'
+      ]
+    });
   });
 
   it.each([
@@ -563,10 +647,50 @@ describe('createRpcReader quote read', () => {
       sequence: 9n,
       calibration: { self: 200_000n, signed: 200_000n, signedWithAuthorization: 200_000n },
       relayerBalance: 100n,
-      feeTokenDecimals: 6
+      feeTokenDecimals: 6,
+      l1Fee: 0n
     });
     expect(node.batches).toHaveLength(1);
     const override = (account: Hex) => ({ [account]: { code: DELEGATION } });
+    const expectedQuoteL1Call = (withAuth: boolean) => ({
+      method: 'eth_call',
+      params: [
+        {
+          to: OP_STACK_GAS_PRICE_ORACLE,
+          data: encodeFunctionData({
+            abi: OP_STACK_GAS_PRICE_ORACLE_ABI,
+            functionName: 'getL1Fee',
+            args: [
+              withAuth
+                ? serializeTransaction({
+                    type: 'eip7702',
+                    chainId: 8453,
+                    to: ADDRESS,
+                    data: DATA,
+                    value: 0n,
+                    nonce: 0,
+                    gas: 0n,
+                    maxFeePerGas: 0n,
+                    maxPriorityFeePerGas: 0n,
+                    authorizationList: [authorization]
+                  })
+                : serializeTransaction({
+                    type: 'eip1559',
+                    chainId: 8453,
+                    to: ADDRESS,
+                    data: DATA,
+                    value: 0n,
+                    nonce: 0,
+                    gas: 0n,
+                    maxFeePerGas: 0n,
+                    maxPriorityFeePerGas: 0n
+                  })
+            ]
+          })
+        },
+        'latest'
+      ]
+    });
     expect(node.batches[0]).toEqual([
       { method: 'eth_getCode', params: [ADDRESS, 'latest'] },
       { method: 'eth_feeHistory', params: ['0x1', 'latest', []] },
@@ -624,17 +748,49 @@ describe('createRpcReader quote read', () => {
         ]
       },
       { method: 'eth_getBalance', params: [RELAYER, 'latest'] },
-      { method: 'eth_call', params: [{ to: USDC, data: DECIMALS_DATA }, 'latest'] }
+      { method: 'eth_call', params: [{ to: USDC, data: DECIMALS_DATA }, 'latest'] },
+      expectedQuoteL1Call(false),
+      expectedQuoteL1Call(true)
     ]);
   });
 
   it('reads an address that does not delegate, and asks no decimals for the native coin', async () => {
     const node = new FakeNode();
     node.accountCode = '0x';
+    node.l1Fee = 100n;
+    node.l1FeeWithAuth = 250n;
     const state = await setup(node).reader.readQuote(chainOf(), { ...quoteCall, feeToken: NATIVE });
     expect(state.delegated).toBe(false);
     expect(state.feeTokenDecimals).toBe(18);
-    expect(node.batches[0]).toHaveLength(9);
+    expect(state.l1Fee).toBe(250n);
+    expect(node.batches[0]).toHaveLength(11);
+  });
+
+  it('sends only the requested OP-Stack L1 fee transaction type when authorization is explicit, and selects by delegation otherwise', async () => {
+    const delegatedNoAuth = new FakeNode();
+    delegatedNoAuth.l1Fee = 100n;
+    delegatedNoAuth.l1FeeWithAuth = 250n;
+    const autoDelegated = await setup(delegatedNoAuth).reader.readQuote(chainOf(), {
+      ...quoteCall,
+      authorization: null
+    });
+    expect(autoDelegated.l1Fee).toBe(100n);
+    expect(delegatedNoAuth.batches[0]).toHaveLength(12);
+
+    const explicitAuth = new FakeNode();
+    explicitAuth.l1Fee = 100n;
+    explicitAuth.l1FeeWithAuth = 250n;
+    const withAuth = await setup(explicitAuth).reader.readQuote(chainOf(), { ...quoteCall, authorization: true });
+    expect(withAuth.l1Fee).toBe(250n);
+    expect(explicitAuth.batches[0]).toHaveLength(11);
+
+    const explicitNoAuth = new FakeNode();
+    explicitNoAuth.accountCode = '0x';
+    explicitNoAuth.l1Fee = 100n;
+    explicitNoAuth.l1FeeWithAuth = 250n;
+    const withoutAuth = await setup(explicitNoAuth).reader.readQuote(chainOf(), { ...quoteCall, authorization: false });
+    expect(withoutAuth.l1Fee).toBe(100n);
+    expect(explicitNoAuth.batches[0]).toHaveLength(11);
   });
 
   it('caches the fee token decimals after the first quote', async () => {
@@ -642,7 +798,7 @@ describe('createRpcReader quote read', () => {
     await reader.readQuote(chainOf(), quoteCall);
     expect(decimals.get(`8453:${USDC}`)).toBe(6);
     expect((await reader.readQuote(chainOf(), quoteCall)).feeTokenDecimals).toBe(6);
-    expect(node.batches[1]).toHaveLength(9);
+    expect(node.batches[1]).toHaveLength(11);
   });
 
   it.each([37, { code: -32000, message: 'execution reverted' }])(
@@ -693,7 +849,7 @@ describe('createRpcReader quote read', () => {
     expect(state.delegated).toBe(true);
     expect(node.batches).toHaveLength(1);
     const [batch] = node.batches;
-    expect(batch).toHaveLength(9);
+    expect(batch).toHaveLength(11);
     expect(batch?.[0]).toEqual({ method: 'eth_getCode', params: [ADDRESS, 'latest'] });
     expect(batch?.[3]).toEqual({
       method: 'eth_estimateGas',

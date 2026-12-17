@@ -14,6 +14,7 @@ import {
   type PlatformNotificationPayload
 } from 'lib/alerts/dispatcher';
 import { buildAlertScopeKey, resolveOsSnoozeTarget, useAlertsStore } from 'lib/alerts/store';
+import { isRewardsUiEnabled } from 'lib/feature-flags';
 import { getMessage } from 'lib/i18n/core';
 import { hapticSuccess } from 'lib/mobile/haptics';
 import { isAndroid, isIOS, isMobile } from 'lib/platform';
@@ -282,18 +283,20 @@ async function createNotificationChannel(): Promise<void> {
       vibration: true,
       sound: 'default'
     });
-    await LocalNotifications.createChannel({
-      id: REWARDS_CHANNEL_ID,
-      name: resolveNotificationCopy('rewardsNotificationChannelName', 'Seasonal Rewards'),
-      description: resolveNotificationCopy(
-        'rewardsNotificationChannelDescription',
-        'Privacy-preserving seasonal tier, streak, and recap alerts'
-      ),
-      importance: IMPORTANCE_HIGH,
-      visibility: 0, // VISIBILITY_PRIVATE: redact details on lockscreen
-      vibration: true,
-      sound: 'default'
-    });
+    if (isRewardsUiEnabled()) {
+      await LocalNotifications.createChannel({
+        id: REWARDS_CHANNEL_ID,
+        name: resolveNotificationCopy('rewardsNotificationChannelName', 'Seasonal Rewards'),
+        description: resolveNotificationCopy(
+          'rewardsNotificationChannelDescription',
+          'Privacy-preserving seasonal tier, streak, and recap alerts'
+        ),
+        importance: IMPORTANCE_HIGH,
+        visibility: 0, // VISIBILITY_PRIVATE: redact details on lockscreen
+        vibration: true,
+        sound: 'default'
+      });
+    }
   } /* c8 ignore next 2 -- Capacitor plugin error, mobile-only */ catch (error) {
     console.error('[NativeNotifications] Error creating channel:', error);
   }
@@ -559,7 +562,11 @@ const REWARDS_NOTIFICATION_ROUTES = new Set([
 ]);
 
 function sanitizeRewardsNotificationRoute(route: unknown): string {
-  return typeof route === 'string' && REWARDS_NOTIFICATION_ROUTES.has(route) ? route : '/rewards';
+  const safe = typeof route === 'string' && REWARDS_NOTIFICATION_ROUTES.has(route) ? route : '/rewards';
+  if (!isRewardsUiEnabled()) {
+    return safe === '/rewards/badges' ? '/me/badges' : '/me';
+  }
+  return safe;
 }
 
 /**
@@ -571,7 +578,7 @@ export async function showRewardsAlertNotification(
   body: string,
   route = '/rewards'
 ): Promise<boolean> {
-  if (!isMobile()) return false;
+  if (!isMobile() || !isRewardsUiEnabled()) return false;
   const safeRoute = sanitizeRewardsNotificationRoute(route);
   const clampedOffset = Math.min(999, Math.max(0, Math.trunc(idOffset)));
   const id = REWARDS_NOTIFICATION_ID_BASE + clampedOffset;

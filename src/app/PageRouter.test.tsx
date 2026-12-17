@@ -55,6 +55,7 @@ var mockExtension = { value: false };
 let mockAccount: { publicKey: string } | null = { publicKey: 'account-a' };
 const mockMiden = { ready: false, locked: false, hydrated: false };
 const mockSwapEnabled = { value: true };
+const mockRewardsUiEnabled = { value: false };
 const mockPerpsAvailability = {
   snapshot: { status: 'ready', network: 'mainnet', config: null, derived: null, lastFetch: null },
   canOpenPerps: false,
@@ -336,7 +337,8 @@ jest.mock('screens/swap-flow/SwapManager', () => ({ SwapFlow: () => <div data-te
 
 // Swap is disabled on iOS; toggle the flag to assert `/swap` renders vs redirects.
 jest.mock('lib/feature-flags', () => ({
-  isSwapEnabled: () => mockSwapEnabled.value
+  isSwapEnabled: () => mockSwapEnabled.value,
+  isRewardsUiEnabled: () => mockRewardsUiEnabled.value
 }));
 jest.mock('lib/perps/use-perps-availability', () => ({
   usePerpsAvailability: () => mockPerpsAvailability
@@ -552,9 +554,7 @@ describe('Command routing', () => {
     ['/earn/vaults/v1/deposit', 'earn-deposit-amount'],
     ['/earn/positions/p1/withdraw/review', 'earn-withdraw-review'],
     ['/bridge/deposit', 'command-bridge'],
-    ['/history', 'all-history'],
-    ['/rewards', 'rewards-page'],
-    ['/rewards/quests', 'rewards-page']
+    ['/history', 'all-history']
   ])('renders only the active %s controller in the Command workbench', (path, id) => {
     mockExtension.value = true;
     renderAt(path, { ...ready, fullPage: true });
@@ -563,6 +563,31 @@ describe('Command routing', () => {
     expect(screen.queryByTestId('tab-layout')).not.toBeInTheDocument();
     expect(screen.queryByTestId('full-screen-page')).not.toBeInTheDocument();
   });
+
+  it.each([
+    ['/rewards', '/me'],
+    ['/rewards/quests', '/me'],
+    ['/rewards/badges', '/me/badges']
+  ])('redirects fullscreen Command %s to %s while Rewards UI is disabled', (path, target) => {
+    mockExtension.value = true;
+    renderAt(path, { ...ready, fullPage: true });
+    expect(screen.getByTestId('redirect')).toHaveAttribute('data-to', target);
+    expect(screen.queryByTestId('rewards-page')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('command-workbench')).not.toBeInTheDocument();
+  });
+
+  it.each(['/rewards', '/rewards/quests'])(
+    'renders only the active %s controller in the Command workbench when Rewards UI is enabled',
+    path => {
+      mockExtension.value = true;
+      mockRewardsUiEnabled.value = true;
+      renderAt(path, { ...ready, fullPage: true });
+      expect(screen.getByTestId('rewards-page')).toBeInTheDocument();
+      expect(screen.getByTestId('command-workbench')).toBeInTheDocument();
+      expect(screen.queryByTestId('tab-layout')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('full-screen-page')).not.toBeInTheDocument();
+    }
+  );
 
   it('opens a pending-deposit link on the Deposit flow, not on the Command bridge', () => {
     mockExtension.value = true;
@@ -694,6 +719,7 @@ beforeEach(() => {
   resolveRootViewMock.mockImplementation(realResolveRootView);
   window.scrollTo = scrollToMock as unknown as typeof window.scrollTo;
   mockSwapEnabled.value = true;
+  mockRewardsUiEnabled.value = false;
   mockExtension.value = false;
   mockTelemetryChoice.made = false;
   act(() => backgroundLockPending.set(false));
@@ -1026,13 +1052,25 @@ describe('app/PageRouter — ready tab & full-screen routes', () => {
     expect(screen.getByTestId('full-screen-page')).toHaveAttribute('data-entrance', 'slide');
   });
 
-  it('/rewards pushes Seasonal Rewards overview in a slide FullScreenPage', () => {
+  it.each([
+    ['/rewards', '/me'],
+    ['/rewards/quests', '/me'],
+    ['/rewards/badges', '/me/badges']
+  ])('%s redirects to %s while Rewards UI is disabled', (path, target) => {
+    renderAt(path, ready);
+    expect(screen.getByTestId('redirect')).toHaveAttribute('data-to', target);
+    expect(screen.queryByTestId('rewards-page')).not.toBeInTheDocument();
+  });
+
+  it('/rewards pushes Seasonal Rewards overview in a slide FullScreenPage when Rewards UI is enabled', () => {
+    mockRewardsUiEnabled.value = true;
     renderAt('/rewards', ready);
     expect(screen.getByTestId('full-screen-page')).toContainElement(screen.getByTestId('rewards-page'));
     expect(screen.getByTestId('rewards-page')).toHaveAttribute('data-tab', 'overview');
   });
 
-  it('/rewards/:tab forwards the active tab to Seasonal Rewards', () => {
+  it('/rewards/:tab forwards the active tab to Seasonal Rewards when Rewards UI is enabled', () => {
+    mockRewardsUiEnabled.value = true;
     renderAt('/rewards/quests', ready);
     expect(screen.getByTestId('rewards-page')).toHaveAttribute('data-tab', 'quests');
   });
