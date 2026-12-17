@@ -395,7 +395,7 @@ describe('fetchRelayQuote', () => {
     ['an address that is not valid', { evmAddress: '0x12' }],
     ['a fee token that is not valid', { feeToken: '0x12' }],
     ['no call', { calls: [] }],
-    ['8 calls', { calls: Array.from({ length: MAX_RELAY_QUOTE_CALLS + 1 }, () => QUOTE_CALL) }],
+    ['16 calls', { calls: Array.from({ length: MAX_RELAY_QUOTE_CALLS + 1 }, () => QUOTE_CALL) }],
     ['the zero target', { calls: [{ to: NATIVE, value: 0n, data: '0x' }] }],
     ['the relay address as the target', { calls: [{ to: RELAY_ADDRESS, value: 0n, data: '0x' }] }],
     ['a target that is not an address', { calls: [{ to: '0x12', value: 0n, data: '0x' }] }],
@@ -487,7 +487,7 @@ describe('fetchRelayEstimate', () => {
     ['an address that is not valid', { evmAddress: '0x12' }],
     ['a fee token that is not valid', { feeToken: '0x12' }],
     ['no call', { calls: [] }],
-    ['8 calls', { calls: Array.from({ length: MAX_RELAY_QUOTE_CALLS + 1 }, () => ESTIMATE_CALL) }],
+    ['16 calls', { calls: Array.from({ length: MAX_RELAY_QUOTE_CALLS + 1 }, () => ESTIMATE_CALL) }],
     ['the relay address as the target', { calls: [{ to: RELAY_ADDRESS, value: 0n, data: '0x' }] }],
     ['calldata of half a byte', { calls: [{ to: TARGET, value: 0n, data: '0x123' }] }]
   ])('refuses %s before any request', async (_name, change) => {

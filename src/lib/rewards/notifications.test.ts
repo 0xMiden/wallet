@@ -10,6 +10,11 @@ import {
 import { FINAL_WEEK_WINDOW_MS, SEASON_1_START_MS, SEASON_DURATION_MS } from './seasons';
 import type { RewardsPersistedState } from './types';
 
+let mockRewardsUiEnabled = false;
+jest.mock('lib/feature-flags', () => ({
+  ...jest.requireActual<typeof import('lib/feature-flags')>('lib/feature-flags'),
+  isRewardsUiEnabled: () => mockRewardsUiEnabled
+}));
 jest.mock('lib/i18n/core', () => ({
   getMessage: jest.fn((key: string) => key)
 }));
@@ -57,6 +62,7 @@ function makeState(overrides: Partial<RewardsPersistedState> = {}): RewardsPersi
 
 describe('rewards/notifications', () => {
   beforeEach(() => {
+    mockRewardsUiEnabled = false;
     jest.mocked(getMessage).mockImplementation(k => k);
     jest.mocked(showRewardsAlertNotification).mockReset();
     jest.mocked(showRewardsAlertNotification).mockResolvedValue(true as any);
@@ -110,7 +116,41 @@ describe('rewards/notifications', () => {
     expect(out).not.toMatch(/\d|\$/);
   });
 
+  it('suppresses mobile and extension dispatch when Rewards UI is disabled', async () => {
+    const cands = evaluatePendingRewardsNotifications({
+      state: makeState(),
+      notifiedKeys: {},
+      prefs: { notificationsEnabled: true },
+      nowMs: SEASON_1_START_MS + 1_000
+    });
+    expect(cands.length).toBeGreaterThan(0);
+
+    expect(await dispatchRewardsNotifications(cands, SEASON_1_START_MS + 1_000)).toEqual({});
+    expect(showRewardsAlertNotification).not.toHaveBeenCalled();
+
+    jest.mocked(isMobile).mockReturnValue(false);
+    jest.mocked(isExtension).mockReturnValue(true);
+    const chromeCreate = jest.fn();
+    const prevChrome = (globalThis as any).chrome;
+    (globalThis as any).chrome = {
+      runtime: { getURL: (p: string) => `chrome-extension://id/${p}` },
+      notifications: { create: chromeCreate }
+    };
+    const webNotifCtor = jest.fn();
+    (webNotifCtor as any).permission = 'granted';
+    (globalThis as any).Notification = webNotifCtor;
+    try {
+      expect(await dispatchRewardsNotifications(cands, SEASON_1_START_MS + 1_000)).toEqual({});
+      expect(chromeCreate).not.toHaveBeenCalled();
+      expect(webNotifCtor).not.toHaveBeenCalled();
+    } finally {
+      (globalThis as any).chrome = prevChrome;
+      delete (globalThis as any).Notification;
+    }
+  });
+
   it('dispatches via mobile local notifications and never prompts for new extension permissions', async () => {
+    mockRewardsUiEnabled = true;
     const cands = evaluatePendingRewardsNotifications({
       state: makeState(),
       notifiedKeys: {},
@@ -180,6 +220,7 @@ describe('rewards/notifications', () => {
   });
 
   it('omits candidate keys when mobile scheduling fails and records them on retry success', async () => {
+    mockRewardsUiEnabled = true;
     const state = makeState();
     const cands = evaluatePendingRewardsNotifications({
       state,

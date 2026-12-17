@@ -1,5 +1,5 @@
 import type { TestInfo } from '@playwright/test';
-import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
 import { privateKeyToAccount, privateKeyToAddress } from 'viem/accounts';
 import { expect } from '@playwright/test';
@@ -41,7 +41,6 @@ import {
 import { createMainnetOneClickOriginFetcher } from './mainnet-one-click-origin';
 import { fetchMainnetOneClickUsdPrices, mainnetOneClickPriceId } from './mainnet-one-click-prices';
 import {
-  MainnetNearPairUnavailableError,
   preparedMainnetNearNonce,
   prepareMainnetNearRoundTrip,
   selectMainnetNearNativeAsset,
@@ -131,21 +130,6 @@ const STAGE_FILE = 'test-results/mainnet-near-forward-stage.json';
 /** The forward requote window ended below the prepared minimum and the authority closed unspent before any send. */
 export class MainnetNearForwardUnspent extends Error {
   override name = 'MainnetNearForwardUnspent';
-}
-
-export function isOneClickPairUnavailableBody(body: string): boolean {
-  try {
-    const parsed: unknown = JSON.parse(body);
-    return (
-      typeof parsed === 'object' &&
-      parsed !== null &&
-      !Array.isArray(parsed) &&
-      typeof Reflect.get(parsed, 'message') === 'string' &&
-      /quoting for this pair is not available/i.test(String(Reflect.get(parsed, 'message')))
-    );
-  } catch {
-    return false;
-  }
 }
 
 export function recordNearStageCause(error: unknown): void {
@@ -377,10 +361,7 @@ export async function runMainnetNearStage(
   const evmAccount = privateKeyToAddress(`0x${key}`);
   await restoreMainnetLoopGuardian(wallet, keyPair);
   const account = await wallet.getAccountAddress();
-  if (
-    (swap?.sourceRunId === runId && swap.account !== account) ||
-    (epoch?.sourceRunId === runId && epoch.account !== account)
-  )
+  if ((swap?.sourceRunId === runId && swap.account !== account) || epoch?.account !== account)
     throw new Error('Native NEAR and both predecessor costs must belong to the same existing Guardian');
   const setup = await loadMainnetOneClickSetup(fetch, fetch, wallet.extensionId);
   if (!setup) throw new Error('Requested native NEAR coverage requires the owned live nightly catalog/config overlay');
@@ -426,87 +407,41 @@ export async function runMainnetNearStage(
     });
   }
   const fetcher = createMainnetOneClickOriginFetcher(setup.config.serviceUrl, wallet.extensionId);
-  let pairUnavailable = false;
-  const inspectingFetcher: typeof fetch = async (input, init) => {
-    const response = await fetcher(input, init);
-    if (response.status === 400) {
-      try {
-        if (isOneClickPairUnavailableBody(await response.clone().text())) {
-          pairUnavailable = true;
-        }
-      } catch {
-        // Ignore body clone failures; the caller still handles OneClickHttpError(400).
-      }
-    }
-    return response;
-  };
-  let state: MainnetNearCheckpoint;
-  try {
-    state = await prepareMainnetNearRoundTrip(
-      {
-        account,
-        accountHex: canonicalMainnetLoopFaucet(account),
-        evmAccount,
-        sourceRunId: runId,
-        pricedAt: prices.fetchedAt,
-        native: {
-          faucetId: faucet,
-          hex: nativeHex,
-          symbol: 'USDCX',
-          decimals: 6,
-          balance: balance.toString(),
-          usdMicros: nativePrice.toString()
-        },
-        baseFee: BigInt(baseFee),
-        lossBudgetUsdMicros: allowance,
-        config: setup.config,
-        nativeAsset,
-        candidates
+  const state = await prepareMainnetNearRoundTrip(
+    {
+      account,
+      accountHex: canonicalMainnetLoopFaucet(account),
+      evmAccount,
+      sourceRunId: runId,
+      pricedAt: prices.fetchedAt,
+      native: {
+        faucetId: faucet,
+        hex: nativeHex,
+        symbol: 'USDCX',
+        decimals: 6,
+        balance: balance.toString(),
+        usdMicros: nativePrice.toString()
       },
-      async request => {
-        pairUnavailable = false;
-        try {
-          return await requestOneClickQuote(
-            setup.config,
-            request,
-            !usesMainnetNearSignedEconomics(setup.config),
-            inspectingFetcher
-          );
-        } catch (error) {
-          if (error instanceof OneClickHttpError && error.status === 400) {
-            if (pairUnavailable) {
-              throw new MainnetNearPairUnavailableError('1Click reported quoting unavailable for this Miden pair');
-            }
-            return undefined;
-          }
-          throw error;
-        }
+      baseFee: BigInt(baseFee),
+      lossBudgetUsdMicros: allowance,
+      config: setup.config,
+      nativeAsset,
+      candidates
+    },
+    async request => {
+      try {
+        return await requestOneClickQuote(
+          setup.config,
+          request,
+          !usesMainnetNearSignedEconomics(setup.config),
+          fetcher
+        );
+      } catch (error) {
+        if (error instanceof OneClickHttpError && error.status === 400) return undefined;
+        throw error;
       }
-    );
-  } catch (error) {
-    if (error instanceof MainnetNearPairUnavailableError) {
-      if (info) {
-        const refused = observeNightly(info, {
-          key: 'near-forward',
-          kind: 'setup',
-          surface: 'wallet_ui_and_helper',
-          provider: 'NEAR',
-          sourceRunId: runId,
-          sourceNetwork: 'Miden'
-        });
-        refused(undefined, {
-          key: 'quote_availability',
-          origin: 'wallet_assertion',
-          status: 'failed',
-          errorCode: 'quote_unavailable',
-          ...preparationTiming()
-        });
-      }
-      info?.skip(true, 'NEAR leg skipped: 1Click reported quoting unavailable for every eligible Miden pair');
-      return;
     }
-    throw error;
-  }
+  );
   const nonceClient = createPublicClient({
     chain: mainnetChain(state.evm.chainId),
     transport: http(mainnetRpc(state.evm.chainId))
@@ -515,7 +450,6 @@ export async function runMainnetNearStage(
     nonceClient.getTransactionCount({ address: getAddress(state.evm.account), blockTag })
   );
   saveMainnetNearCheckpoint(MAINNET_NEAR_STATE_PATH, state);
-  if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, 'authorized=true\n');
   if (info) {
     const prepared = observeNightly(info, {
       key: 'near-forward',
