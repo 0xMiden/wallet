@@ -177,7 +177,7 @@
     "@dicebear/avatars": "4.2.5",
     "@dicebear/avatars-bottts-sprites": "4.2.5",
     "@dicebear/avatars-jdenticon-sprites": "4.2.5",
-    "@epoch-protocol/epoch-intents-sdk": "2.0.1",
+    "@epoch-protocol/epoch-intents-sdk": "2.3.0",
     "@floating-ui/react": "^0.27.16",
     "@hookform/resolvers": "^3.9.0",
     "@miden-sdk/bread-connect": "link:./packages/bread-connect",
