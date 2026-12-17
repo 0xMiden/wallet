@@ -15,7 +15,8 @@ import {
 } from '@miden-sdk/miden-sdk/lazy';
 import { SendTransaction, SignKind } from '@miden-sdk/miden-wallet-adapter-base';
 import { secp256k1 } from '@noble/curves/secp256k1';
-import { hexToBytes } from '@noble/hashes/utils';
+import { sha256 } from '@noble/hashes/sha2';
+import { hexToBytes, utf8ToBytes } from '@noble/hashes/utils';
 import { v4 as uuid } from 'uuid';
 import { parseSignature, parseTransaction, toHex } from 'viem';
 import type { Address, Hex } from 'viem';
@@ -42,6 +43,7 @@ import { type AuthPurpose, authPromptReason } from 'lib/auth/auth-purpose';
 import type { BackupMergeRecords } from 'lib/backup/state';
 import { deriveSyncSecretKey, isValidSyncSecretKey, signSyncMessage, syncPublicKeyHex } from 'lib/backup/sync-key';
 import type { HardwareDecryptPrompt } from 'lib/biometric';
+import { RELAY_RESUME_GRACE_SECONDS } from 'lib/evm-relay/submit';
 import { getMessage } from 'lib/i18n';
 import { isLikelyNetworkError } from 'lib/miden/activity/connectivity-classify';
 import { getAccountsWriteQueue } from 'lib/miden/back/accounts-write-queue';
@@ -61,7 +63,7 @@ import type { ClaimPacketSecretBundle } from 'lib/miden/claim-links/types';
 import { signableArbitraryElements } from 'lib/miden/dapp-sign-inputs';
 import { DAPP_SIGN_RULE } from 'lib/miden/dapp-sign-rule';
 import { readTransactionIndexChunks, statusIndexSpecs } from 'lib/miden/db/index-query';
-import { isCurrentRotationRequest, ITransaction, ITransactionStatus } from 'lib/miden/db/types';
+import { isCurrentRotationRequest, ITransaction, ITransactionStatus, type IShieldBurner } from 'lib/miden/db/types';
 import { inStorageTurn } from 'lib/miden/front/storage';
 import { encodePrivateKeyPair, parsePrivateKeyPair } from 'lib/miden/guardian/private-key-pair';
 import { deriveLoginKeyScalar } from 'lib/miden/login-key/derive';
@@ -93,12 +95,24 @@ import { validatePredictionsL1Action, validatePredictionsUserAction } from 'lib/
 import { deriveRelayKeyScalar } from 'lib/miden/relay-key/derive';
 import * as Repo from 'lib/miden/repo';
 import { clearStorage, SETUP_WIPE_KEPT_KEYS } from 'lib/miden/reset';
+import {
+  deriveShieldBurnerKey,
+  MAX_SHIELD_EPOCH,
+  MAX_SHIELD_SITE_INDEX,
+  normalizeShieldOrigin
+} from 'lib/miden/shield-key/derive';
+import {
+  planShieldEvmSignature,
+  ShieldSignRuleError,
+  validateShieldPersonalMessage,
+  validateShieldTypedData
+} from 'lib/miden/shield-key/sign-rules';
 import { signBytesInputs } from 'lib/miden/sign-bytes/domain';
 import { getEffectiveDefaultGuardianEndpoint } from 'lib/miden-chain/effective-endpoints';
 import { isDesktop, isMobile } from 'lib/platform';
 import { parsePlatformAuthCredential } from 'lib/platform-auth/protocol';
 import { VAULT_KEY_PASSWORD_STORAGE_KEY, type PlatformAuthCredential } from 'lib/platform-auth/types';
-import type { PerpsCctpFundingConfig, RelayConfig } from 'lib/remote-config/schema';
+import type { PerpsCctpFundingConfig, RelayChainConfig, RelayConfig } from 'lib/remote-config/schema';
 import * as secureHotKey from 'lib/secure-hot-key';
 import { commitmentFromPublicKeyHex, commitmentToHex, sameCommitment } from 'lib/secure-hot-key/commitment';
 import { b64ToU8, bytesToHex, u8ToB64 } from 'lib/shared/helpers';
@@ -111,6 +125,12 @@ import {
   ImportedAccountBackup,
   KeyDerivation,
   PerpsEnsureAgentResult,
+  RelaySignRequest,
+  RelaySignResult,
+  ShieldBurnerPatch,
+  ShieldSignedMessageResult,
+  ShieldTransitAccountRecord,
+  ShieldTransitRingStatus,
   SignEvmOperation,
   WalletAccount,
   WalletBackupMaterial,
@@ -305,7 +325,9 @@ enum StorageEntity {
   PredictionsNonceHwm = 'predictionsnoncehwm',
   AlertsSecretKey = 'alertssecretkey',
   AlertsE2eeSecretKey = 'alertse2eesecretkey',
-  ClaimPacketSecret = 'claimpacketsecret'
+  ClaimPacketSecret = 'claimpacketsecret',
+  ShieldSites = 'shieldsites',
+  ShieldTransitRing = 'shieldtransitring'
 }
 
 const checkStrgKey = createStorageKey(StorageEntity.Check);
@@ -345,6 +367,56 @@ const predictionsBurnersStrgKey = createDynamicStorageKey(StorageEntity.Predicti
 const predictionsAgentSecretKeyStrgKey = createDynamicStorageKey(StorageEntity.PredictionsAgentSecretKey);
 const predictionsNonceHwmStrgKey = createDynamicStorageKey(StorageEntity.PredictionsNonceHwm);
 const claimPacketSecretStrgKey = createDynamicStorageKey(StorageEntity.ClaimPacketSecret);
+const shieldSitesStrgKey = createDynamicStorageKey(StorageEntity.ShieldSites);
+const shieldTransitRingStrgKey = createDynamicStorageKey(StorageEntity.ShieldTransitRing);
+
+const SHIELD_TRANSIT_RING_SIZE = 4;
+const SHIELD_TRANSIT_RING_HD_OFFSET = 10_000;
+const SHIELD_TRANSIT_RING_TYPE_STRIDE = 1_000_000;
+const SHIELD_TRANSIT_NON_HD_OFFSET = 0x4000_0000;
+
+function shieldTransitRingHdOffset(account: WalletAccount, normKey: string): number {
+  if (Number.isSafeInteger(account.hdIndex) && account.hdIndex >= 0) {
+    return (
+      SHIELD_TRANSIT_RING_HD_OFFSET +
+      walletTypeIndex(account.type) * SHIELD_TRANSIT_RING_TYPE_STRIDE +
+      account.hdIndex * SHIELD_TRANSIT_RING_SIZE
+    );
+  }
+  const digest = sha256(utf8ToBytes(normKey));
+  const slot = (((digest[0]! << 24) | (digest[1]! << 16) | (digest[2]! << 8) | digest[3]!) >>> 0) & 0x07ff_ffff;
+  return SHIELD_TRANSIT_NON_HD_OFFSET + slot * SHIELD_TRANSIT_RING_SIZE;
+}
+
+interface ShieldRetiredEpochRecord {
+  epoch: number;
+  address: Address;
+  chainId: number;
+  mode: IShieldBurner['mode'];
+  createdAt: number;
+  retiredAt: number;
+}
+
+interface StoredShieldSiteState {
+  origin: string;
+  siteIndex: number;
+  epoch: number;
+  retry: number;
+  address: Address;
+  mode: IShieldBurner['mode'];
+  chainId: number;
+  dirtyApprovals: boolean;
+  activeApprovals: IShieldBurner['activeApprovals'];
+  createdAt: number;
+  lastActiveAt: number;
+  retiredAt?: number;
+  retiredEpochs: ShieldRetiredEpochRecord[];
+}
+
+interface ShieldVaultState {
+  nextSiteIndex: number;
+  sites: Record<string, StoredShieldSiteState>;
+}
 
 interface StoredHyperCoreAgentKey {
   privateKey: Hex;
@@ -615,11 +687,19 @@ export class Vault {
         const isActiveTransfer = (row: { restoredFromBackup?: boolean; status: string }) =>
           !row.restoredFromBackup &&
           (row.status === 'pending' || row.status === 'submitted' || row.status === 'settling');
-        const [activePerps, activePredictions] = await Promise.all([
+        const nowSec = Math.floor(Date.now() / 1000);
+        const [activePerps, activePredictions, activeShieldRelay] = await Promise.all([
           Repo.perpsTransfers.filter(isActiveTransfer).first(),
-          Repo.predictionsTransfers.filter(isActiveTransfer).first()
+          Repo.predictionsTransfers.filter(isActiveTransfer).first(),
+          Repo.shieldRelayJobs
+            ?.filter(
+              row =>
+                row.status === 'pending' &&
+                !(typeof row.deadline === 'number' && nowSec > row.deadline + RELAY_RESUME_GRACE_SECONDS)
+            )
+            .first()
         ]);
-        if (activePerps || activePredictions) throw new PublicError(getMessage('seedRemovalBusy'));
+        if (activePerps || activePredictions || activeShieldRelay) throw new PublicError(getMessage('seedRemovalBusy'));
         // The backup sync key is derived from the phrase. Store it before the phrase
         // leaves this device, so the backup continues to work after the removal.
         await this.withSyncSecretKey(() => undefined);
@@ -4071,6 +4151,575 @@ export class Vault {
     }
   ) {
     return this.signScopedBurnerEvmOp(this.predictionsDomainScope, accountPublicKey, burnerIndex, request, opts);
+  }
+
+  private readonly shieldSitesQueues = new Map<string, Promise<unknown>>();
+  private readonly shieldTransitQueues = new Map<string, Promise<unknown>>();
+
+  private toPublicShieldBurner(accountPublicKey: string, site: StoredShieldSiteState): IShieldBurner {
+    return {
+      origin: site.origin,
+      accountPublicKey,
+      siteIndex: site.siteIndex,
+      epoch: site.epoch,
+      retry: site.retry,
+      address: site.address,
+      mode: site.mode,
+      chainId: site.chainId,
+      dirtyApprovals: site.dirtyApprovals,
+      activeApprovals: site.activeApprovals,
+      createdAt: site.createdAt,
+      lastActiveAt: site.lastActiveAt,
+      ...(site.retiredAt !== undefined ? { retiredAt: site.retiredAt } : {})
+    };
+  }
+
+  private async mirrorShieldBurnerToRepo(burner: IShieldBurner): Promise<void> {
+    try {
+      await Repo.shieldBurners?.put(burner);
+    } catch {
+      // Optional Dexie mirror; unit tests that mock Repo without shieldBurners skip cleanly.
+    }
+  }
+
+  private async readShieldVaultState(accountPublicKey: string): Promise<ShieldVaultState> {
+    const key = shieldSitesStrgKey(normPerpsAccountKey(accountPublicKey));
+    if (await isStored(key)) {
+      const stored = await fetchAndDecryptOne<ShieldVaultState>(key, this.vaultKey);
+      if (stored && typeof stored.nextSiteIndex === 'number' && stored.sites && typeof stored.sites === 'object') {
+        return stored;
+      }
+    }
+    return { nextSiteIndex: 0, sites: {} };
+  }
+
+  private async mutateShieldSiteState(
+    accountPublicKey: string,
+    originInput: string,
+    errMessage: string,
+    mutate: (ctx: {
+      origin: string;
+      state: ShieldVaultState;
+      existing: StoredShieldSiteState | undefined;
+    }) => Promise<{ site: StoredShieldSiteState; nextState?: ShieldVaultState; persist?: boolean }>
+  ): Promise<IShieldBurner> {
+    const origin = normalizeShieldOrigin(originInput);
+    const normKey = normPerpsAccountKey(accountPublicKey);
+    return this.enqueuePerpsScope(this.shieldSitesQueues, normKey, () =>
+      withError(errMessage, async () => {
+        const state = await this.readShieldVaultState(accountPublicKey);
+        const result = await mutate({ origin, state, existing: state.sites[origin] });
+        if (result.persist !== false) {
+          const nextState = result.nextState ?? {
+            ...state,
+            sites: { ...state.sites, [origin]: result.site }
+          };
+          await encryptAndSaveMany([[shieldSitesStrgKey(normKey), nextState]], this.vaultKey);
+        }
+        const pub = this.toPublicShieldBurner(accountPublicKey, result.site);
+        if (result.persist !== false) {
+          await this.mirrorShieldBurnerToRepo(pub);
+        }
+        return pub;
+      })
+    );
+  }
+
+  async getOrCreateShieldBurner(
+    accountPublicKey: string,
+    originInput: string,
+    chainId: number,
+    mode: IShieldBurner['mode'] = 'sticky'
+  ): Promise<IShieldBurner> {
+    return this.mutateShieldSiteState(
+      accountPublicKey,
+      originInput,
+      'Failed to prepare Shield burner',
+      async ({ origin, state, existing }) => {
+        const now = Date.now();
+        if (existing && existing.retiredAt === undefined) {
+          return { site: { ...existing, lastActiveAt: now } };
+        }
+
+        const evmRootKey = await this.fetchEvmPrivateKeyForPerps(accountPublicKey);
+        const siteIndex = existing ? existing.siteIndex : state.nextSiteIndex;
+        const epoch = existing ? existing.epoch + 1 : 0;
+        if (!existing && siteIndex > MAX_SHIELD_SITE_INDEX) {
+          throw new PublicError('Maximum Shield site capacity reached');
+        }
+        if (epoch > MAX_SHIELD_EPOCH) {
+          throw new PublicError('Maximum Shield epoch capacity reached for this site');
+        }
+        const derived = deriveShieldBurnerKey(evmRootKey, siteIndex, epoch);
+        const created: StoredShieldSiteState = {
+          origin,
+          siteIndex,
+          epoch,
+          retry: derived.retry,
+          address: derived.address,
+          mode,
+          chainId,
+          dirtyApprovals: false,
+          activeApprovals: [],
+          createdAt: now,
+          lastActiveAt: now,
+          retiredEpochs: existing?.retiredEpochs ?? []
+        };
+        return {
+          site: created,
+          nextState: {
+            nextSiteIndex: existing ? state.nextSiteIndex : siteIndex + 1,
+            sites: { ...state.sites, [origin]: created }
+          }
+        };
+      }
+    );
+  }
+
+  async rotateShieldBurner(accountPublicKey: string, originInput: string, chainId: number): Promise<IShieldBurner> {
+    return this.mutateShieldSiteState(
+      accountPublicKey,
+      originInput,
+      'Failed to rotate Shield burner',
+      async ({ origin, existing }) => {
+        if (!existing) {
+          throw new PublicError('No Shield burner found for this origin');
+        }
+        const now = Date.now();
+        const nextEpoch = existing.epoch + 1;
+        if (nextEpoch > MAX_SHIELD_EPOCH) {
+          throw new PublicError('Maximum Shield epoch capacity reached for this site');
+        }
+        const evmRootKey = await this.fetchEvmPrivateKeyForPerps(accountPublicKey);
+        const derived = deriveShieldBurnerKey(evmRootKey, existing.siteIndex, nextEpoch);
+        const retiredEpochs =
+          existing.retiredAt === undefined
+            ? [
+                ...existing.retiredEpochs,
+                {
+                  epoch: existing.epoch,
+                  address: existing.address,
+                  chainId: existing.chainId,
+                  mode: existing.mode,
+                  createdAt: existing.createdAt,
+                  retiredAt: now
+                }
+              ]
+            : existing.retiredEpochs;
+        const rotated: StoredShieldSiteState = {
+          origin,
+          siteIndex: existing.siteIndex,
+          epoch: nextEpoch,
+          retry: derived.retry,
+          address: derived.address,
+          mode: existing.mode,
+          chainId: chainId || existing.chainId,
+          dirtyApprovals: false,
+          activeApprovals: [],
+          createdAt: now,
+          lastActiveAt: now,
+          retiredEpochs
+        };
+        return { site: rotated };
+      }
+    );
+  }
+
+  async retireShieldBurner(accountPublicKey: string, originInput: string): Promise<IShieldBurner> {
+    return this.mutateShieldSiteState(
+      accountPublicKey,
+      originInput,
+      'Failed to retire Shield burner',
+      async ({ existing }) => {
+        if (!existing) {
+          throw new PublicError('No Shield burner found for this origin');
+        }
+        if (existing.retiredAt !== undefined) {
+          return { site: existing, persist: false };
+        }
+        const now = Date.now();
+        const retired: StoredShieldSiteState = {
+          ...existing,
+          dirtyApprovals: false,
+          activeApprovals: [],
+          retiredAt: now,
+          lastActiveAt: now,
+          retiredEpochs: [
+            ...existing.retiredEpochs,
+            {
+              epoch: existing.epoch,
+              address: existing.address,
+              chainId: existing.chainId,
+              mode: existing.mode,
+              createdAt: existing.createdAt,
+              retiredAt: now
+            }
+          ]
+        };
+        return { site: retired };
+      }
+    );
+  }
+
+  async listShieldBurners(accountPublicKey: string, includeRetired = false): Promise<IShieldBurner[]> {
+    const normKey = normPerpsAccountKey(accountPublicKey);
+    return this.enqueuePerpsScope(this.shieldSitesQueues, normKey, () =>
+      withError('Failed to list Shield burners', async () => {
+        const state = await this.readShieldVaultState(accountPublicKey);
+        const out: IShieldBurner[] = [];
+        for (const site of Object.values(state.sites)) {
+          if (site.retiredAt === undefined) {
+            out.push(this.toPublicShieldBurner(accountPublicKey, site));
+          }
+          if (includeRetired) {
+            for (const past of site.retiredEpochs) {
+              out.push({
+                origin: site.origin,
+                accountPublicKey,
+                siteIndex: site.siteIndex,
+                epoch: past.epoch,
+                retry: 0,
+                address: past.address,
+                mode: past.mode,
+                chainId: past.chainId,
+                dirtyApprovals: false,
+                activeApprovals: [],
+                createdAt: past.createdAt,
+                lastActiveAt: past.retiredAt,
+                retiredAt: past.retiredAt
+              });
+            }
+          }
+        }
+        return out.sort((a, b) => b.lastActiveAt - a.lastActiveAt);
+      })
+    );
+  }
+
+  async updateShieldBurner(
+    accountPublicKey: string,
+    originInput: string,
+    patch: ShieldBurnerPatch
+  ): Promise<IShieldBurner> {
+    return this.mutateShieldSiteState(
+      accountPublicKey,
+      originInput,
+      'Failed to update Shield burner',
+      async ({ existing }) => {
+        if (!existing) {
+          throw new PublicError('No Shield burner found for this origin');
+        }
+        if (existing.retiredAt !== undefined) {
+          throw new PublicError('Shield burner is retired for this origin');
+        }
+        if (patch.expectedEpoch !== undefined && existing.epoch !== patch.expectedEpoch) {
+          throw new PublicError('Shield burner epoch mismatch');
+        }
+        if (
+          patch.expectedAddress !== undefined &&
+          existing.address.toLowerCase() !== patch.expectedAddress.toLowerCase()
+        ) {
+          throw new PublicError('Shield burner address mismatch');
+        }
+        const updated: StoredShieldSiteState = {
+          ...existing,
+          ...(patch.mode !== undefined ? { mode: patch.mode } : {}),
+          ...(patch.chainId !== undefined ? { chainId: patch.chainId } : {}),
+          ...(patch.dirtyApprovals !== undefined ? { dirtyApprovals: patch.dirtyApprovals } : {}),
+          ...(patch.activeApprovals !== undefined ? { activeApprovals: patch.activeApprovals } : {}),
+          lastActiveAt: patch.lastActiveAt ?? Date.now()
+        };
+        return { site: updated };
+      }
+    );
+  }
+
+  async previewShieldAddresses(
+    accountPublicKey: string,
+    startSiteIndex: number,
+    siteCount: number,
+    epochsPerSite: number,
+    startEpoch = 0
+  ): Promise<Array<{ siteIndex: number; epoch: number; address: Address }>> {
+    return withError('Failed to preview Shield recovery addresses', async () => {
+      if (
+        !Number.isSafeInteger(startSiteIndex) ||
+        startSiteIndex < 0 ||
+        !Number.isSafeInteger(siteCount) ||
+        siteCount < 1 ||
+        siteCount > 25 ||
+        !Number.isSafeInteger(epochsPerSite) ||
+        epochsPerSite < 1 ||
+        epochsPerSite > 10 ||
+        !Number.isSafeInteger(startEpoch) ||
+        startEpoch < 0 ||
+        startEpoch > MAX_SHIELD_EPOCH
+      ) {
+        throw new PublicError('Invalid Shield recovery preview range');
+      }
+      const evmRootKey = await this.fetchEvmPrivateKeyForPerps(accountPublicKey);
+      const out: Array<{ siteIndex: number; epoch: number; address: Address }> = [];
+      const endSite = Math.min(startSiteIndex + siteCount - 1, MAX_SHIELD_SITE_INDEX);
+      const endEpoch = Math.min(startEpoch + epochsPerSite, MAX_SHIELD_EPOCH + 1);
+      for (let siteIndex = startSiteIndex; siteIndex <= endSite; siteIndex += 1) {
+        for (let epoch = startEpoch; epoch < endEpoch; epoch += 1) {
+          const derived = deriveShieldBurnerKey(evmRootKey, siteIndex, epoch);
+          out.push({ siteIndex, epoch, address: derived.address });
+        }
+      }
+      return out;
+    });
+  }
+
+  private async resolveActiveShieldSiteKey(
+    accountPublicKey: string,
+    originInput: string,
+    expected?: { expectedEpoch?: number; expectedAddress?: Address }
+  ): Promise<{ origin: string; site: StoredShieldSiteState; privateKey: Hex; address: Address }> {
+    const origin = normalizeShieldOrigin(originInput);
+    const normKey = normPerpsAccountKey(accountPublicKey);
+    return this.enqueuePerpsScope(this.shieldSitesQueues, normKey, async () => {
+      const state = await this.readShieldVaultState(accountPublicKey);
+      const site = state.sites[origin];
+      if (!site || site.retiredAt !== undefined) {
+        throw new PublicError('No active Shield burner for this origin');
+      }
+      if (expected?.expectedEpoch !== undefined && site.epoch !== expected.expectedEpoch) {
+        throw new PublicError('Shield burner epoch mismatch');
+      }
+      if (
+        expected?.expectedAddress !== undefined &&
+        site.address.toLowerCase() !== expected.expectedAddress.toLowerCase()
+      ) {
+        throw new PublicError('Shield burner address mismatch');
+      }
+      const evmRootKey = await this.fetchEvmPrivateKeyForPerps(accountPublicKey);
+      const derived = deriveShieldBurnerKey(evmRootKey, site.siteIndex, site.epoch);
+      return { origin, site, privateKey: derived.privateKey, address: derived.address };
+    });
+  }
+
+  private async executeSignedShieldEvmOp(
+    address: Address,
+    privateKey: Hex,
+    chain: RelayChainConfig,
+    request: RelaySignRequest
+  ): Promise<RelaySignResult> {
+    let plan;
+    try {
+      plan = planShieldEvmSignature(request, {
+        burnerAddress: address,
+        chain,
+        nowSeconds: Math.floor(Date.now() / 1000)
+      });
+    } catch (err) {
+      if (err instanceof ShieldSignRuleError) throw new PublicError(err.message);
+      throw err;
+    }
+    const signature = await privateKeyToAccount(privateKey).sign({ hash: plan.digest });
+    if (plan.op === 'authorization') {
+      const parsed = parseSignature(signature);
+      const yParity: 0 | 1 = parsed.yParity === 1 || parsed.v === 28n ? 1 : 0;
+      return {
+        op: 'authorization',
+        authorization: { ...plan.authorization, r: parsed.r, s: parsed.s, yParity }
+      };
+    }
+    return { op: 'batch', digest: plan.digest, signature };
+  }
+
+  async signShieldEvmOp(
+    accountPublicKey: string,
+    originInput: string,
+    chain: RelayChainConfig,
+    request: RelaySignRequest,
+    expected?: { expectedEpoch?: number; expectedAddress?: Address }
+  ): Promise<RelaySignResult> {
+    return withError('Failed to sign Shield EVM operation', async () => {
+      const { address, privateKey } = await this.resolveActiveShieldSiteKey(accountPublicKey, originInput, expected);
+      return this.executeSignedShieldEvmOp(address, privateKey, chain, request);
+    });
+  }
+
+  /** Signs an internal sweep/revoke Calibur op for a specific deterministic (siteIndex, epoch), including retired/recovered slots. */
+  async signShieldSlotEvmOp(
+    accountPublicKey: string,
+    siteIndex: number,
+    epoch: number,
+    chain: RelayChainConfig,
+    request: RelaySignRequest
+  ): Promise<RelaySignResult> {
+    return withError('Failed to sign Shield slot EVM operation', async () => {
+      const evmRootKey = await this.fetchEvmPrivateKeyForPerps(accountPublicKey);
+      const derived = deriveShieldBurnerKey(evmRootKey, siteIndex, epoch);
+      return this.executeSignedShieldEvmOp(derived.address, derived.privateKey, chain, request);
+    });
+  }
+
+  async signShieldPersonalMessage(
+    accountPublicKey: string,
+    originInput: string,
+    message: string,
+    expected?: { expectedEpoch?: number; expectedAddress?: Address }
+  ): Promise<ShieldSignedMessageResult> {
+    return withError('Failed to sign Shield personal message', async () => {
+      const origin = normalizeShieldOrigin(originInput);
+      try {
+        validateShieldPersonalMessage(message, origin);
+      } catch (err) {
+        if (err instanceof ShieldSignRuleError) throw new PublicError(err.message);
+        throw err;
+      }
+      const { address, privateKey } = await this.resolveActiveShieldSiteKey(accountPublicKey, origin, expected);
+      const unprefixed = message.startsWith('0x') ? message.slice(2) : undefined;
+      const raw =
+        unprefixed !== undefined && (unprefixed.length === 0 || isValidHex(unprefixed))
+          ? hexToBytes(unprefixed)
+          : undefined;
+      // Calibur ERC-1271 verifies raw 65-byte ECDSA root-key signatures directly for EIP-191 personal_sign digests.
+      const signature = await privateKeyToAccount(privateKey).signMessage({
+        message: raw ? { raw } : message
+      });
+      return { signature, erc1271Signature: signature, address };
+    });
+  }
+
+  async signShieldTypedData(
+    accountPublicKey: string,
+    originInput: string,
+    chainId: number,
+    typedData: unknown,
+    expected?: { expectedEpoch?: number; expectedAddress?: Address }
+  ): Promise<ShieldSignedMessageResult> {
+    return withError('Failed to sign Shield typed data', async () => {
+      const { address, privateKey } = await this.resolveActiveShieldSiteKey(accountPublicKey, originInput, expected);
+      let validated;
+      try {
+        validated = validateShieldTypedData(typedData, address, chainId);
+      } catch (err) {
+        if (err instanceof ShieldSignRuleError) throw new PublicError(err.message);
+        throw err;
+      }
+      const signature = await privateKeyToAccount(privateKey).signTypedData(
+        validated as unknown as Parameters<PrivateKeyAccount['signTypedData']>[0]
+      );
+      return { signature, erc1271Signature: signature, address };
+    });
+  }
+
+  async getShieldTransitRingStatus(accountPublicKey: string, inviteOnly: boolean): Promise<ShieldTransitRingStatus> {
+    const normKey = normPerpsAccountKey(accountPublicKey);
+    return this.enqueuePerpsScope(this.shieldTransitQueues, normKey, () =>
+      withError('Failed to read Shield Transit Ring status', async () => {
+        const accountsList = await this.fetchAccounts();
+        const account = accountsList.find(acc => normPerpsAccountKey(acc.publicKey) === normKey);
+        if (!account) {
+          throw new PublicError('Account not found');
+        }
+        const key = shieldTransitRingStrgKey(normKey);
+        const stored = (await isStored(key))
+          ? await fetchAndDecryptOne<ShieldTransitAccountRecord[]>(key, this.vaultKey)
+          : [];
+        const accounts = Array.isArray(stored) ? stored : [];
+        if (inviteOnly) {
+          return { enabled: false, reason: 'mainnet_invite_only', accounts };
+        }
+        if ((await this.fetchSeedPhraseStatus()) !== 'stored') {
+          return { enabled: false, reason: 'seed_removed', accounts };
+        }
+        return { enabled: true, accounts };
+      })
+    );
+  }
+
+  async ensureShieldTransitRing(accountPublicKey: string, inviteOnly: boolean): Promise<ShieldTransitRingStatus> {
+    const normKey = normPerpsAccountKey(accountPublicKey);
+    return this.enqueuePerpsScope(this.shieldTransitQueues, normKey, () =>
+      withError('Failed to prepare Shield Transit Ring', async () => {
+        const accountsList = await this.fetchAccounts();
+        const account = accountsList.find(acc => normPerpsAccountKey(acc.publicKey) === normKey);
+        if (!account) {
+          throw new PublicError('Account not found');
+        }
+        const baseHdOffset = shieldTransitRingHdOffset(account, normKey);
+        const isHdAccount = Number.isSafeInteger(account.hdIndex) && account.hdIndex >= 0;
+        const key = shieldTransitRingStrgKey(normKey);
+        const stored = (await isStored(key))
+          ? await fetchAndDecryptOne<ShieldTransitAccountRecord[]>(key, this.vaultKey)
+          : [];
+        const existing = Array.isArray(stored) ? stored : [];
+        if (inviteOnly) {
+          return { enabled: false, reason: 'mainnet_invite_only', accounts: existing };
+        }
+        if ((await this.fetchSeedPhraseStatus()) !== 'stored') {
+          return { enabled: false, reason: 'seed_removed', accounts: existing };
+        }
+        if (existing.length === SHIELD_TRANSIT_RING_SIZE) {
+          return { enabled: true, accounts: existing };
+        }
+        const mnemonic = await fetchAndDecryptOne<string>(mnemonicStrgKey, this.vaultKey);
+        const records = await withWasmClientLock(
+          async hold => {
+            this.assertRealmSinkIsMine();
+            const client = await getMidenClient();
+            assertWasmHoldCurrent(hold, 'in ensureShieldTransitRing after client build');
+            const progress: ShieldTransitAccountRecord[] = [...existing];
+            const recordedIndices = new Set(existing.map(r => r.transitIndex));
+            let saved = false;
+            try {
+              for (let transitIndex = 0; transitIndex < SHIELD_TRANSIT_RING_SIZE; transitIndex += 1) {
+                assertWasmHoldCurrent(hold, 'in ensureShieldTransitRing before importPublicMidenWalletFromSeed');
+                if (recordedIndices.has(transitIndex)) continue;
+                const hdIndex = baseHdOffset + transitIndex;
+                const walletSeed = deriveClientSeed(mnemonic, {
+                  keyDerivation: NEW_ACCOUNT_KEY_DERIVATION,
+                  walletType: isHdAccount ? account.type : WalletType.OnChain,
+                  authScheme: NEW_ACCOUNT_AUTH_SCHEME,
+                  hdIndex
+                });
+                try {
+                  let accountId: string;
+                  let imported = false;
+                  try {
+                    accountId = await client.importPublicMidenWalletFromSeed(walletSeed, NEW_ACCOUNT_AUTH_SCHEME);
+                    imported = true;
+                  } catch (e) {
+                    if (isWasmClientPoisonedError(e) || client.isDisposed || !isAccountNotFoundOnChainError(e)) {
+                      throw e;
+                    }
+                    assertWasmHoldCurrent(hold, 'in ensureShieldTransitRing before createMidenWallet');
+                    accountId = await client.createMidenWallet(WalletType.OnChain, walletSeed, NEW_ACCOUNT_AUTH_SCHEME);
+                    assertWasmHoldCurrent(hold, 'in ensureShieldTransitRing after createMidenWallet');
+                  }
+                  if (imported) {
+                    assertWasmHoldCurrent(hold, 'in ensureShieldTransitRing after importPublicMidenWalletFromSeed');
+                  }
+                  progress.push({ transitIndex, hdIndex, accountId, createdAt: Date.now() });
+                } finally {
+                  walletSeed.fill(0);
+                }
+              }
+              assertWasmHoldCurrent(hold, 'in ensureShieldTransitRing before saving');
+              const sorted = [...progress].sort((a, b) => a.transitIndex - b.transitIndex);
+              await encryptAndSaveMany([[key, sorted]], this.vaultKey);
+              saved = true;
+              return sorted;
+            } finally {
+              if (!saved && progress.length > existing.length && getCurrentWasmLockHold() === hold) {
+                const sorted = [...progress].sort((a, b) => a.transitIndex - b.transitIndex);
+                try {
+                  await encryptAndSaveMany([[key, sorted]], this.vaultKey);
+                } catch {
+                  // Preserve the primary failure when best-effort partial persistence fails.
+                }
+              }
+            }
+          },
+          { label: 'vault-ensure-shield-transit-ring' }
+        );
+        return { enabled: true, accounts: records };
+      })
+    );
   }
 
   /**
