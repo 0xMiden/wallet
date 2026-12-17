@@ -1,6 +1,7 @@
 /** @jest-environment node */
 import type { OneClickAsset, OneClickQuoteRequest, OneClickQuoteResponse } from '../src/lib/one-click/types';
 import {
+  MainnetNearPairUnavailableError,
   preparedMainnetNearNonce,
   prepareMainnetNearRoundTrip,
   selectMainnetNearNativeAsset,
@@ -292,5 +293,65 @@ describe('EVM nonce read at prepare', () => {
         })
       )
     ).rejects.toBe(failed);
+  });
+});
+
+describe('1Click pair availability during preparation', () => {
+  it('throws MainnetNearPairUnavailableError and stops probing once every eligible pair reports unavailable', async () => {
+    const f = planningFixture();
+    f.facts.candidates.push({
+      holding: {
+        ...f.holding,
+        asset: {
+          ...f.holding.asset,
+          blockchain: 'eth',
+          chainId: 1,
+          contractAddress: '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48',
+          assetId: 'nep141:eth-0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48.omft.near'
+        }
+      },
+      tokenUsdMicros: 1000000n,
+      gasUsdMicros: 2000000000n
+    });
+    const unavailableQuote = jest.fn(async () => {
+      throw new MainnetNearPairUnavailableError('1Click reported quoting unavailable for this Miden pair');
+    });
+    await expect(prepareMainnetNearRoundTrip(f.facts, unavailableQuote)).rejects.toBeInstanceOf(
+      MainnetNearPairUnavailableError
+    );
+    expect(unavailableQuote).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps failing closed when zero candidates are funded or another candidate fails for budget/quote reasons', async () => {
+    const unfunded = planningFixture();
+    unfunded.holding.nativeBalanceWei = 0n;
+    await expect(prepareMainnetNearRoundTrip(unfunded.facts, unfunded.quote)).rejects.toThrow(
+      'No existing funded native NEAR route fits the remaining shared allowance'
+    );
+
+    const mixed = planningFixture();
+    mixed.facts.candidates.push({
+      holding: {
+        ...mixed.holding,
+        asset: {
+          ...mixed.holding.asset,
+          blockchain: 'eth',
+          chainId: 1,
+          contractAddress: '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48',
+          assetId: 'nep141:eth-0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48.omft.near'
+        }
+      },
+      tokenUsdMicros: 1000000n,
+      gasUsdMicros: 2000000000n
+    });
+    const quote = jest.fn(async (request: OneClickQuoteRequest) => {
+      if (request.destinationAsset.blockchain === 'arb') {
+        throw new MainnetNearPairUnavailableError('1Click reported quoting unavailable for this Miden pair');
+      }
+      return undefined;
+    });
+    await expect(prepareMainnetNearRoundTrip(mixed.facts, quote)).rejects.toThrow(
+      'No existing funded native NEAR route fits the remaining shared allowance'
+    );
   });
 });

@@ -3,23 +3,30 @@
 // Sign the quote so the relay can honor the price when it receives the batch.
 // POST /v1/estimate: the same fee, for display only, when the funds are not at the deposit address yet. It simulates
 // the batch as the relayer and signs nothing.
-import { batchNonceOf, buildFeeCall, type BatchCall } from '../../../../src/lib/evm-relay/batch';
-import { ChainIntegrityError, maxFeeOf, RpcUnavailableError, type QuoteCall, type QuoteState } from '../chain';
+import { RELAY_NONCE_KEY, batchNonceOf, buildFeeCall, type BatchCall } from '../../../../src/lib/evm-relay/batch';
+import {
+  ChainIntegrityError,
+  OP_STACK_CHAIN_IDS,
+  maxFeeOf,
+  RpcUnavailableError,
+  type QuoteCall,
+  type QuoteState
+} from '../chain';
 import { routeConfig, type ChainConfig } from '../config';
 import { ApiError, invalidRequest, notConfigured } from '../errors';
 import { QUOTE_VALID_SECONDS, quotedFee } from '../fee';
 import { signFeeQuote } from '../fee-quote-proof';
 import { json, readJson } from '../http';
-import { address, fail, safeInteger, shape, type Hex } from '../parse';
+import { address, fail, optionalNonceKey, safeInteger, shape, type Hex } from '../parse';
 import { feeIn, isFeeToken } from '../pricing';
-import { calibrationFor, encodeSelfExecution, quoteGasOf } from '../quote-gas';
+import { calibrationFor, encodeDummySignedExecution, encodeSelfExecution, quoteGasOf } from '../quote-gas';
 import { limitReadAddress } from '../rate-limit';
 import { relayerAddress } from '../secrets';
 import type { EstimateResponse, QuoteResponse, RequestContext } from '../types';
 import { checkTargets, parseCall, parsed } from './relay';
 
-/** The most calls of a quote request: the relay route takes 8, and the fee call is the 8th. */
-const MAX_QUOTE_CALLS = 7;
+/** The most calls of a quote request: the relay route takes 16, and the fee call is the 16th. */
+const MAX_QUOTE_CALLS = 15;
 /**
  * The fee amount of the simulated fee call. A real fee is at least 1, so a batch that can pay the real fee can pay
  * this one. quote-gas.ts adds the calldata of the real amount (VARIABLE_CALLDATA_BYTES).
@@ -34,10 +41,11 @@ interface QuoteRequest {
   feeToken: Hex;
   /** True or false when the request says; null: the chain decides (true when the address does not delegate). */
   authorization: boolean | null;
+  nonceKey: bigint;
 }
 
 function parseRequest(body: Record<string, unknown>): QuoteRequest {
-  const fields = shape(body, 'body', ['chainId', 'evmAddress', 'calls', 'feeToken'], ['authorization']);
+  const fields = shape(body, 'body', ['chainId', 'evmAddress', 'calls', 'feeToken'], ['authorization', 'nonceKey']);
   const { calls, authorization } = fields;
   if (!Array.isArray(calls) || calls.length === 0 || calls.length > MAX_QUOTE_CALLS) {
     fail('calls', `must be an array of 1 to ${MAX_QUOTE_CALLS} calls, without the fee call`);
@@ -48,7 +56,8 @@ function parseRequest(body: Record<string, unknown>): QuoteRequest {
     evmAddress: address(fields.evmAddress, 'evmAddress'),
     calls: calls.map((call: unknown, index) => parseCall(call, `calls.${index}`)),
     feeToken: address(fields.feeToken, 'feeToken', true),
-    authorization: authorization ?? null
+    authorization: authorization ?? null,
+    nonceKey: optionalNonceKey(fields.nonceKey, 'nonceKey')
   };
 }
 
@@ -85,6 +94,8 @@ interface BatchFee {
   fee: bigint;
   /** The Calibur relay sequence of the deposit address. */
   sequence: bigint;
+  /** OP-Stack L1 data fee in wei (0n when none applies). */
+  l1Fee: bigint;
 }
 
 /** The refusal of a relayer that cannot pay the gas, with its log line: a fixed text and the chain id only. */
@@ -122,15 +133,27 @@ async function batchFee(context: RequestContext, simulateAs: SimulationAccount):
   const calls = [...request.calls, buildFeeCall({ token: request.feeToken, recipient, amount: SIMULATED_FEE })];
   const data = encodeSelfExecution(calls);
   const calibration = await calibrationFor(chain, relayer);
-  const call: QuoteCall = { evmAddress: request.evmAddress, relayer, data, feeToken: request.feeToken, calibration };
+  const call: QuoteCall = {
+    evmAddress: request.evmAddress,
+    relayer,
+    data,
+    ...(OP_STACK_CHAIN_IDS.has(chain.chainId)
+      ? { l1FeeData: encodeDummySignedExecution(chain, relayer, request.evmAddress, calls, request.nonceKey) }
+      : {}),
+    feeToken: request.feeToken,
+    authorization: request.authorization,
+    calibration,
+    ...(request.nonceKey !== RELAY_NONCE_KEY ? { nonceKey: request.nonceKey } : {})
+  };
   if (simulateAs === 'relayer') call.simulateAs = relayer;
   const state = await readChain(context, chain, call);
   const maxFeePerGas = maxFeeOf(state);
+  const l1Fee = state.l1Fee ?? 0n;
   if (state.batchEstimate === null) {
     // The estimate route runs the batch as the relayer, so a relayer with no funds reverts a batch that moves value:
     // the revert then says nothing about the calls. The signed calibration batch is empty, so its gas is a lower
     // bound of the gas of any batch. A relayer that cannot pay it is refused as unfunded, with the same code.
-    if (state.relayerBalance < state.calibration.signed * maxFeePerGas) throw relayerUnfunded(chain);
+    if (state.relayerBalance < state.calibration.signed * maxFeePerGas + l1Fee) throw relayerUnfunded(chain);
     throw new ApiError(409, 'simulation_failed', 'The batch fails in simulation.');
   }
   const gas = quoteGasOf({
@@ -142,27 +165,29 @@ async function batchFee(context: RequestContext, simulateAs: SimulationAccount):
   });
   // The relay route refuses a batch whose gas the relayer cannot pay. Refuse here with the same code, so the wallet
   // knows it before the user sends funds to the deposit address. The relay route keeps its own exact check.
-  if (state.relayerBalance < gas * maxFeePerGas) throw relayerUnfunded(chain);
+  if (state.relayerBalance < gas * maxFeePerGas + l1Fee) throw relayerUnfunded(chain);
   const exact = await feeIn(context.prices, chain, request.feeToken, {
     gas,
     gasPrice: state.baseFee + state.priorityFee,
-    tokenDecimals: state.feeTokenDecimals
+    tokenDecimals: state.feeTokenDecimals,
+    ...(l1Fee > 0n ? { l1FeeWei: l1Fee } : {})
   });
-  return { chain, request, recipient, gas, fee: quotedFee(exact), sequence: state.sequence };
+  return { chain, request, recipient, gas, fee: quotedFee(exact), sequence: state.sequence, l1Fee };
 }
 
 export async function quote(context: RequestContext): Promise<Response> {
-  const { chain, request, recipient, gas, fee, sequence } = await batchFee(context, 'address');
+  const { chain, request, recipient, gas, fee, sequence, l1Fee } = await batchFee(context, 'address');
   const validUntil = Math.floor(Date.now() / 1000) + QUOTE_VALID_SECONDS;
   const signature = await signFeeQuote(context.env, {
     chainId: chain.chainId,
     evmAddress: request.evmAddress,
-    batchNonce: batchNonceOf(sequence),
+    batchNonce: batchNonceOf(sequence, request.nonceKey),
     token: request.feeToken,
     recipient,
     amount: fee,
     gas,
-    validUntil
+    validUntil,
+    ...(l1Fee > 0n ? { l1Fee } : {})
   });
   const answer: QuoteResponse = {
     chainId: chain.chainId,
@@ -172,6 +197,7 @@ export async function quote(context: RequestContext): Promise<Response> {
     gas: gas.toString(),
     sequence: sequence.toString(),
     validUntil,
+    ...(l1Fee > 0n ? { l1Fee: l1Fee.toString() } : {}),
     signature
   };
   return json(answer);

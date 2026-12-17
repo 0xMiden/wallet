@@ -422,6 +422,16 @@ const INTERRUPTED_SWAP_AUDITS = {
     auditWorkflow: 452484227,
     auditBranch: 'audit/swap-custody-extended2-49134684242',
     auditHead: 'c71b06c5ca1d71079504034be7a36174541ff1d4'
+  },
+  49221248529: {
+    digest: '5087dc38eb67895b10c8787f8d60c50b69cc05a414484dacd752f8cfaef2bfa7',
+    event: 'schedule',
+    head: 'be8834beb6cc838ba79c14427718640cc9cf64b5',
+    job: 151423150442,
+    audit: 49859655112,
+    auditWorkflow: 456849119,
+    auditBranch: 'audit/swap-custody-v2-49221248529',
+    auditHead: 'a7929da403151de6d24224cd7725c5ee14d14f65'
   }
 };
 
@@ -506,6 +516,17 @@ const RECONCILED_LEGACY_FAILURES = [
     artifact: 'mainnet-agglayer-46847058321',
     artifactId: 15591820224,
     digest: 'sha256:c4d5cea75fb3555f48cf90c2e6947ed903cb1648988a8362c2c7873fac966d80'
+  },
+  {
+    // First leg settled Plain's 1 base unit plus a concurrent 110 USDCX external top-up into Guardian's vault
+    // (pendingNoteTotal == 0) before the gain assertion stopped the reverse leg.
+    runId: 49896058787,
+    event: 'workflow_dispatch',
+    source: '6a02857c3a9d46758fb2c1e6130940563ade0cfa',
+    step: 'Run native mainnet round trip',
+    artifact: 'wallet-e2e-v1-49896058787-1-mainnet',
+    artifactId: 17044583018,
+    digest: 'sha256:5834c4764b2c4551f93c71041d1cbc8f8112fd37eb4a9434e614b7e20cc4703a'
   }
 ];
 

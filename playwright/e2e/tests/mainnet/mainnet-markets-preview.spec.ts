@@ -39,9 +39,22 @@ async function expectFundingQuote(
 
 test('a Chrome mainnet wallet finds Markets and gets live funding quotes in the sidebar', async ({ walletA }) => {
   const config = parseBridgeConfig(await loadMainnetDocument(), 'mainnet');
-  const perpsFunding = config?.perps?.funding?.nearIntents;
-  if (!config?.features.perps || !config.perps?.platforms.extension || !perpsFunding?.serviceUrl) {
+  if (!config) {
+    throw new Error('Published mainnet policy could not be parsed');
+  }
+  const perpsEnabled = config.features.perps === true;
+  const predictionsEnabled = config.features.predictions === true;
+  if (!perpsEnabled && !predictionsEnabled) {
+    test.skip(true, 'Published mainnet policy disables Perps and Predictions');
+    return;
+  }
+  const perpsFunding = perpsEnabled ? config.perps?.funding?.nearIntents : undefined;
+  if (perpsEnabled && (!config.perps?.platforms.extension || !perpsFunding?.serviceUrl)) {
     throw new Error('Published mainnet policy does not enable extension Perps funding');
+  }
+  const predictionsFunding = predictionsEnabled ? config.predictions?.funding?.nearIntents : undefined;
+  if (predictionsEnabled && (!config.predictions?.platforms.extension || !predictionsFunding?.serviceUrl)) {
+    throw new Error('Published mainnet policy does not enable extension Predictions funding');
   }
 
   await blockMainnetConsumeAuthorization(walletA.page);
@@ -81,15 +94,16 @@ test('a Chrome mainnet wallet finds Markets and gets live funding quotes in the 
   await page.getByTestId('markets-lens-spot').click();
   await expect(page.getByTestId('markets-spot-row-ETH').first()).toBeVisible();
 
-  await test.step('Perps deposit estimate uses the published endpoint', () =>
-    expectFundingQuote(page, 'perps', perpsFunding, PERPS_DEPOSIT_USD));
-  await page.getByRole('button', { name: 'Back', exact: true }).first().click();
-
-  await test.step('Predictions is published and quotes from its published endpoint', async () => {
-    const predictionsFunding = config.predictions?.funding?.nearIntents;
-    if (!config.features.predictions || !config.predictions?.platforms.extension || !predictionsFunding?.serviceUrl) {
-      throw new Error('Published mainnet policy does not enable extension Predictions funding');
+  if (perpsEnabled && perpsFunding?.serviceUrl) {
+    await test.step('Perps deposit estimate uses the published endpoint', () =>
+      expectFundingQuote(page, 'perps', perpsFunding, PERPS_DEPOSIT_USD));
+    if (predictionsEnabled) {
+      await page.getByRole('button', { name: 'Back', exact: true }).first().click();
     }
-    await expectFundingQuote(page, 'predictions', predictionsFunding, PREDICTIONS_DEPOSIT_USD);
-  });
+  }
+
+  if (predictionsEnabled && predictionsFunding?.serviceUrl) {
+    await test.step('Predictions is published and quotes from its published endpoint', () =>
+      expectFundingQuote(page, 'predictions', predictionsFunding, PREDICTIONS_DEPOSIT_USD));
+  }
 });

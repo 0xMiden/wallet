@@ -45,6 +45,10 @@ export class RelaySenderObject extends DurableObject<Env> {
     return this.sender.get(id);
   }
 
+  refresh(id: Hex): Promise<RelayJob | null> {
+    return this.sender.refresh(id);
+  }
+
   submit(job: SubmitJob): Promise<SubmitOutcome> {
     return this.sender.submit(job);
   }

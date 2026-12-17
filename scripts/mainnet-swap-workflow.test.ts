@@ -65,12 +65,14 @@ function enabled(
     swaps_only: boolean;
     bridges_only: boolean;
     loops_only: boolean;
+    run_epoch?: boolean;
     record_private_markets?: boolean;
     recover_predictions?: boolean;
   },
   recovered = 'true',
   swapAuthorized = 'true',
-  swapForwardSkipped = ''
+  swapForwardSkipped = '',
+  nearAuthorized = 'true'
 ): boolean {
   const forwardSdk = freshSwapStep('Upload swap SDK forward authority');
   const skippedGate = swapForwardSkipped === 'true' ? object(forwardSdk.with)['alternative-gates'] : '';
@@ -78,6 +80,7 @@ function enabled(
     .replace(/^\$\{\{\s*|\s*\}\}$/g, '')
     .replaceAll('steps.recovery-barrier.outputs.recovery_cleared', JSON.stringify(recovered))
     .replaceAll('steps.wallet-observe-swap-prepare.outputs.authorized', JSON.stringify(swapAuthorized))
+    .replaceAll('steps.wallet-observe-near-prepare.outputs.authorized', JSON.stringify(nearAuthorized))
     .replaceAll(`steps.${forwardSdk.id}.outputs.skipped`, JSON.stringify(swapForwardSkipped))
     .replaceAll(`steps.${forwardSdk.id}.outputs.alternative-gate`, JSON.stringify(skippedGate))
     .replaceAll('steps.wallet-wait-swap-forward.outputs.skipped', JSON.stringify(swapForwardSkipped))
@@ -87,50 +90,146 @@ function enabled(
 }
 
 describe('funded nightly swap workflow', () => {
-  it('exposes independent bridge selection while default nightly still selects both groups', () => {
+  it('exposes independent bridge selection while making Epoch opt-in via run_epoch', () => {
     const inputs = object(object(object(document.on).workflow_dispatch).inputs);
     expect(inputs).toHaveProperty('bridges_only');
+    expect(inputs).toHaveProperty('run_epoch');
     expect(object(inputs.bridges_only)).toMatchObject({ type: 'boolean', default: false });
     expect(object(inputs.swaps_only)).toMatchObject({ type: 'boolean', default: false });
+    expect(object(inputs.run_epoch)).toMatchObject({ type: 'boolean', default: false });
     expect(object(object(jobs['mainnet-nightly']).env).MAINNET_LOOP_BRIDGES_ONLY).toBe(
       `\${{ inputs.bridges_only && 'true' || 'false' }}`
     );
+    expect(object(object(jobs['mainnet-nightly']).env).MAINNET_EPOCH_ENABLED).toBe(
+      `\${{ inputs.run_epoch && 'true' || 'false' }}`
+    );
   });
   it.each([
-    { mode: 'nightly', swaps_only: false, bridges_only: false, loops_only: false, swaps: true, bridges: true },
-    { mode: 'swaps', swaps_only: true, bridges_only: false, loops_only: false, swaps: true, bridges: false },
-    { mode: 'bridges', swaps_only: false, bridges_only: true, loops_only: false, swaps: false, bridges: true },
-    { mode: 'bridge loops', swaps_only: false, bridges_only: true, loops_only: true, swaps: false, bridges: true },
+    {
+      mode: 'nightly',
+      swaps_only: false,
+      bridges_only: false,
+      loops_only: false,
+      swaps: true,
+      bridges: true,
+      epoch: false
+    },
+    {
+      mode: 'nightly with Epoch',
+      swaps_only: false,
+      bridges_only: false,
+      loops_only: false,
+      run_epoch: true,
+      swaps: true,
+      bridges: true,
+      epoch: true
+    },
+    {
+      mode: 'swaps',
+      swaps_only: true,
+      bridges_only: false,
+      loops_only: false,
+      swaps: true,
+      bridges: false,
+      epoch: false
+    },
+    {
+      mode: 'swaps with run_epoch',
+      swaps_only: true,
+      bridges_only: false,
+      loops_only: false,
+      run_epoch: true,
+      swaps: true,
+      bridges: false,
+      epoch: false
+    },
+    {
+      mode: 'bridges',
+      swaps_only: false,
+      bridges_only: true,
+      loops_only: false,
+      swaps: false,
+      bridges: true,
+      epoch: false
+    },
+    {
+      mode: 'bridges with Epoch',
+      swaps_only: false,
+      bridges_only: true,
+      loops_only: false,
+      run_epoch: true,
+      swaps: false,
+      bridges: true,
+      epoch: true
+    },
+    {
+      mode: 'bridge loops',
+      swaps_only: false,
+      bridges_only: true,
+      loops_only: true,
+      swaps: false,
+      bridges: true,
+      epoch: false
+    },
     {
       mode: 'private Markets recording',
       swaps_only: false,
       bridges_only: false,
       loops_only: false,
+      run_epoch: true,
       record_private_markets: true,
       swaps: false,
-      bridges: false
+      bridges: false,
+      epoch: false
     },
     {
       mode: 'Predictions recovery',
       swaps_only: false,
       bridges_only: false,
       loops_only: false,
+      run_epoch: true,
       recover_predictions: true,
       swaps: false,
-      bridges: false
+      bridges: false,
+      epoch: false
     }
   ])('selects only the requested fresh groups for $mode', inputs => {
     for (const name of freshSwapSteps)
       expect({ name, enabled: enabled(freshSwapStep(name), inputs) }).toEqual({ name, enabled: inputs.swaps });
-    for (const name of ['Prepare mainnet Epoch loop', 'Prepare mainnet NEAR loop'])
-      expect({ name, enabled: enabled(step(name), inputs) }).toEqual({ name, enabled: inputs.bridges });
+    expect({ name: 'Prepare mainnet NEAR loop', enabled: enabled(step('Prepare mainnet NEAR loop'), inputs) }).toEqual({
+      name: 'Prepare mainnet NEAR loop',
+      enabled: inputs.bridges
+    });
+    expect({
+      name: 'Prepare mainnet Epoch loop',
+      enabled: enabled(step('Prepare mainnet Epoch loop'), inputs)
+    }).toEqual({
+      name: 'Prepare mainnet Epoch loop',
+      enabled: inputs.epoch
+    });
   });
   it('keeps market-unavailable preparation from uploading old authority or launching a fresh swap', () => {
     const inputs = { swaps_only: false, bridges_only: false, loops_only: false };
     expect(enabled(freshSwapStep(freshSwapSteps[0]), inputs, 'true', '')).toBe(true);
     for (const name of freshSwapSteps.slice(1)) expect(enabled(freshSwapStep(name), inputs, 'true', '')).toBe(false);
-    for (const name of ['Prepare mainnet Epoch loop', 'Prepare mainnet NEAR loop'])
-      expect(enabled(step(name), inputs, 'true', '')).toBe(true);
+    expect(enabled(step('Prepare mainnet NEAR loop'), inputs, 'true', '')).toBe(true);
+    expect(enabled(step('Prepare mainnet Epoch loop'), inputs, 'true', '')).toBe(false);
+    expect(enabled(step('Prepare mainnet Epoch loop'), { ...inputs, run_epoch: true }, 'true', '')).toBe(true);
+  });
+  it('keeps downstream NEAR funding skipped when Prepare mainnet NEAR loop is not authorized', () => {
+    const inputs = { swaps_only: false, bridges_only: false, loops_only: false };
+    expect(enabled(step('Prepare mainnet NEAR loop'), inputs, 'true', 'true', '', '')).toBe(true);
+    const downstream = steps.slice(
+      index('Upload native NEAR read-only preflight'),
+      index('Verify no new provider principal remains unresolved')
+    );
+    expect(downstream).toHaveLength(9);
+    for (const entry of downstream) {
+      expect({
+        name: entry.name,
+        enabled: enabled(entry, inputs, 'true', 'true', '', '')
+      }).toEqual({ name: entry.name, enabled: false });
+    }
   });
   it('starts the actual AggLayer preflight bundle without opening a wallet', () => {
     const result = runAgglayerPreflight({ E2E_NETWORK: 'testnet' });
@@ -247,7 +346,11 @@ globalThis.fetch = async url => {
       });
     }
     expect(enabled(wait, inputs, 'true', 'true', 'true')).toBe(true);
-    expect(enabled(step('Prepare mainnet Epoch loop'), inputs, 'true', 'true', 'true')).toBe(true);
+    expect(enabled(step('Prepare mainnet NEAR loop'), inputs, 'true', 'true', 'true')).toBe(true);
+    expect(enabled(step('Prepare mainnet Epoch loop'), inputs, 'true', 'true', 'true')).toBe(false);
+    expect(enabled(step('Prepare mainnet Epoch loop'), { ...inputs, run_epoch: true }, 'true', 'true', 'true')).toBe(
+      true
+    );
 
     const directory = mkdtempSync(resolve(tmpdir(), 'nightly-swap-unspent-'));
     try {
@@ -319,11 +422,10 @@ globalThis.fetch = async url => {
     const inputs = { swaps_only: false, bridges_only: true, loops_only: false };
     for (const name of freshSwapSteps) expect(enabled(freshSwapStep(name), inputs, 'false')).toBe(false);
     for (const name of ['Prepare mainnet Epoch loop', 'Prepare mainnet NEAR loop'])
-      expect(enabled(step(name), inputs, 'false')).toBe(false);
+      expect(enabled(step(name), { ...inputs, run_epoch: true }, 'false')).toBe(false);
   });
   it.each([
     'Recover prior mainnet swap',
-    'Recover prior mainnet Epoch',
     'Recover prior mainnet NEAR',
     'Clear all-provider recovery barrier',
     'Retain mainnet swap checkpoint',
@@ -331,6 +433,12 @@ globalThis.fetch = async url => {
     'Retain mainnet NEAR checkpoint'
   ])('keeps original recovery or final financial evidence eligible in bridge-only mode: %s', name => {
     expect(enabled(step(name), { swaps_only: false, bridges_only: true, loops_only: false })).toBe(true);
+  });
+  it('gates prior Epoch recovery unless run_epoch is selected', () => {
+    const recover = step('Recover prior mainnet Epoch');
+    const base = { swaps_only: false, bridges_only: true, loops_only: false };
+    expect(enabled(recover, base)).toBe(false);
+    expect(enabled(recover, { ...base, run_epoch: true })).toBe(true);
   });
   it('rejects conflicting swap-only and bridge-only selection before wallet restoration', () => {
     expect(() =>
@@ -349,12 +457,31 @@ globalThis.fetch = async url => {
       })
     ).toThrow();
   });
+  it('rejects conflicting swap-only and run_epoch selection before wallet restoration', () => {
+    expect(() =>
+      execFileSync('bash', ['-c', String(step('Require an original, unambiguous run').run)], {
+        env: {
+          ...process.env,
+          GITHUB_RUN_ATTEMPT: '1',
+          SWAPS_ONLY: 'true',
+          BRIDGES_ONLY: 'false',
+          LOOPS_ONLY: 'false',
+          RUN_EPOCH: 'true',
+          MAINNET_SWAP_RECOVERY_RETURN_APPROVED: 'false',
+          MAINNET_SWAP_RETURN_REPLACEMENT_APPROVED: 'false',
+          MAINNET_LOOP_LOSS_BUDGET_USD_MICROS: '1953919'
+        },
+        stdio: 'pipe'
+      })
+    ).toThrow();
+  });
   it.each([
-    { swaps: 'false', bridges: 'false', loops: 'false' },
-    { swaps: 'true', bridges: 'false', loops: 'false' },
-    { swaps: 'false', bridges: 'true', loops: 'false' },
-    { swaps: 'false', bridges: 'true', loops: 'true' }
-  ])('accepts a bounded, unambiguous group selection %#', ({ swaps, bridges, loops }) => {
+    { swaps: 'false', bridges: 'false', loops: 'false', runEpoch: 'false' },
+    { swaps: 'false', bridges: 'false', loops: 'false', runEpoch: 'true' },
+    { swaps: 'true', bridges: 'false', loops: 'false', runEpoch: 'false' },
+    { swaps: 'false', bridges: 'true', loops: 'false', runEpoch: 'false' },
+    { swaps: 'false', bridges: 'true', loops: 'true', runEpoch: 'false' }
+  ])('accepts a bounded, unambiguous group selection %#', ({ swaps, bridges, loops, runEpoch }) => {
     expect(() =>
       execFileSync('bash', ['-c', String(step('Require an original, unambiguous run').run)], {
         env: {
@@ -363,6 +490,7 @@ globalThis.fetch = async url => {
           SWAPS_ONLY: swaps,
           BRIDGES_ONLY: bridges,
           LOOPS_ONLY: loops,
+          RUN_EPOCH: runEpoch,
           MAINNET_SWAP_RECOVERY_RETURN_APPROVED: 'false',
           MAINNET_SWAP_RETURN_REPLACEMENT_APPROVED: 'false',
           MAINNET_LOOP_LOSS_BUDGET_USD_MICROS: '1953919'
@@ -382,6 +510,7 @@ globalThis.fetch = async url => {
           SWAPS_ONLY: 'false',
           BRIDGES_ONLY: 'false',
           LOOPS_ONLY: 'false',
+          RUN_EPOCH: 'false',
           MAINNET_SWAP_RECOVERY_RETURN_APPROVED: 'false',
           MAINNET_SWAP_RETURN_REPLACEMENT_APPROVED: 'false',
           MAINNET_NEAR_REPLACEMENT_APPROVED: 'false',
@@ -396,6 +525,7 @@ globalThis.fetch = async url => {
     { SWAPS_ONLY: 'true' },
     { BRIDGES_ONLY: 'true' },
     { LOOPS_ONLY: 'true' },
+    { RUN_EPOCH: 'true' },
     { MAINNET_SWAP_RECOVERY_RETURN_APPROVED: 'true' },
     { MAINNET_SWAP_RETURN_REPLACEMENT_APPROVED: 'true' },
     { MAINNET_NEAR_REPLACEMENT_APPROVED: 'true' }
@@ -410,6 +540,7 @@ globalThis.fetch = async url => {
           SWAPS_ONLY: 'false',
           BRIDGES_ONLY: 'false',
           LOOPS_ONLY: 'false',
+          RUN_EPOCH: 'false',
           MAINNET_SWAP_RECOVERY_RETURN_APPROVED: 'false',
           MAINNET_SWAP_RETURN_REPLACEMENT_APPROVED: 'false',
           MAINNET_NEAR_REPLACEMENT_APPROVED: 'false',
@@ -605,6 +736,87 @@ globalThis.fetch = async url => {
     expect(object(jobs['mainnet-agglayer']).if).toContain("recovery_cleared == 'true'");
     expect(object(jobs['mainnet-agglayer']).if).toContain('!inputs.loops_only');
   });
+  it.each([
+    { epochEnabled: 'false', hasEpochFile: false, succeeds: true },
+    { epochEnabled: 'true', hasEpochFile: false, succeeds: false },
+    { epochEnabled: 'true', hasEpochFile: true, succeeds: true }
+  ])(
+    'checks Epoch recovery report only when MAINNET_EPOCH_ENABLED is true (enabled=$epochEnabled, present=$hasEpochFile)',
+    ({ epochEnabled, hasEpochFile, succeeds }) => {
+      const directory = mkdtempSync(resolve(tmpdir(), 'nightly-recovery-barrier-'));
+      try {
+        mkdirSync(resolve(directory, 'test-results'), { recursive: true });
+        writeFileSync(
+          resolve(directory, 'test-results/mainnet-near-recovery.json'),
+          JSON.stringify({ recoveryOnly: false })
+        );
+        if (hasEpochFile) {
+          writeFileSync(
+            resolve(directory, 'test-results/mainnet-epoch-recovery.json'),
+            JSON.stringify({ recoveryOnly: false })
+          );
+        }
+        const output = resolve(directory, 'outputs');
+        const workflowEnv = resolve(directory, 'workflow-env');
+        writeFileSync(output, '');
+        writeFileSync(workflowEnv, '');
+        const result = spawnSync('bash', ['-e', '-c', String(step('Clear all-provider recovery barrier').run)], {
+          cwd: directory,
+          encoding: 'utf8',
+          env: {
+            ...process.env,
+            MAINNET_EPOCH_ENABLED: epochEnabled,
+            MAINNET_NEAR_REPLACEMENT_APPROVED: 'false',
+            SWAP_RECOVERY_ONLY: 'false',
+            GITHUB_OUTPUT: output,
+            GITHUB_ENV: workflowEnv
+          }
+        });
+        expect(result.status).toBe(succeeds ? 0 : 1);
+        expect(readFileSync(output, 'utf8')).toBe(succeeds ? 'recovery_only=false\nrecovery_cleared=true\n' : '');
+        expect(readFileSync(workflowEnv, 'utf8')).toBe(succeeds ? 'MAINNET_LOOP_RECOVERY_CLEARED=true\n' : '');
+      } finally {
+        rmSync(directory, { recursive: true, force: true });
+      }
+    }
+  );
+  it.each([
+    { epochEnabled: 'false', unresolvedProvider: 'epoch', succeeds: true },
+    { epochEnabled: 'false', unresolvedProvider: 'swap', succeeds: false },
+    { epochEnabled: 'false', unresolvedProvider: '1click', succeeds: false },
+    { epochEnabled: 'true', unresolvedProvider: 'epoch', succeeds: false }
+  ])(
+    'checks unresolved Epoch principal in legacy barrier only when enabled (enabled=$epochEnabled, provider=$unresolvedProvider)',
+    ({ epochEnabled, unresolvedProvider, succeeds }) => {
+      const directory = mkdtempSync(resolve(tmpdir(), 'nightly-legacy-barrier-'));
+      try {
+        mkdirSync(resolve(directory, `test-results/mainnet-${unresolvedProvider}-state`), { recursive: true });
+        writeFileSync(
+          resolve(directory, `test-results/mainnet-${unresolvedProvider}-state/roundtrip.json`),
+          JSON.stringify({ phase: 'forward-submitted' })
+        );
+        const output = resolve(directory, 'outputs');
+        writeFileSync(output, '');
+        const result = spawnSync(
+          'bash',
+          ['-e', '-c', String(step('Verify no new provider principal remains unresolved').run)],
+          {
+            cwd: directory,
+            encoding: 'utf8',
+            env: {
+              ...process.env,
+              MAINNET_EPOCH_ENABLED: epochEnabled,
+              GITHUB_OUTPUT: output
+            }
+          }
+        );
+        expect(result.status).toBe(succeeds ? 0 : 1);
+        expect(readFileSync(output, 'utf8')).toBe(succeeds ? 'legacy_cleared=true\n' : '');
+      } finally {
+        rmSync(directory, { recursive: true, force: true });
+      }
+    }
+  );
   it('serializes same-run swap, Epoch, then NEAR before legacy activity changes their portfolio', () => {
     const order = [
       'Run mainnet swap reverse',
@@ -981,13 +1193,20 @@ it.each([false, true])('gates unrelated funded steps when private recording is %
   const legacyCleared = { legacy_cleared: 'true' };
   const context = {
     cancelled: () => false,
-    inputs: { record_private_markets: recording, swaps_only: false, loops_only: false, bridges_only: false },
+    inputs: {
+      record_private_markets: recording,
+      swaps_only: false,
+      loops_only: false,
+      bridges_only: false,
+      run_epoch: true
+    },
     steps: {
       'native-roundtrip': { outcome: 'success' },
       'recovery-barrier': { outputs: recovered },
       'legacy-barrier': { outputs: legacyCleared },
       'epoch-evm1': { outputs: { 'envelope-kind': 'approval' } },
       'epoch-evm2': { outputs: { 'envelope-kind': 'approval' } },
+      'wallet-observe-near-prepare': { outputs: { authorized: 'true' } },
       'wallet-wait-near-forward': { outputs: { skipped: 'false' } }
     },
     needs: { 'mainnet-nightly': { outputs: { started: 'true', ...recovered, ...legacyCleared } } }
@@ -1074,6 +1293,7 @@ it('runs only Predictions and skips unrelated funded steps in recover_prediction
     'legacy-barrier': { outputs: legacyCleared },
     'epoch-evm1': { outputs: { 'envelope-kind': 'approval' } },
     'epoch-evm2': { outputs: { 'envelope-kind': 'approval' } },
+    'wallet-observe-near-prepare': { outputs: { authorized: 'true' } },
     'wallet-wait-near-forward': { outputs: { skipped: 'false' } }
   };
   const context = {
@@ -1083,7 +1303,8 @@ it('runs only Predictions and skips unrelated funded steps in recover_prediction
       recover_predictions: true,
       swaps_only: false,
       loops_only: false,
-      bridges_only: false
+      bridges_only: false,
+      run_epoch: true
     },
     steps: simulatedSteps,
     needs: { 'mainnet-nightly': { outputs: { started: 'true', ...recovered, ...legacyCleared } } }

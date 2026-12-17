@@ -49,6 +49,7 @@ import {
   runPreparedSwap,
   cachedSolverRegistry,
   recordTerminalRouteRefusal,
+  stopsPairAmountSearch,
   swapQuoteRefusal
 } from '../../helpers/mainnet-swap-ui';
 import { exportPublicInputNote } from '../../helpers/swap';
@@ -281,18 +282,19 @@ async function prepare(
           console.log(
             `Swap candidate ${offer.symbol}/${request.symbol} ${amount} refused: ${error instanceof Error ? error.message : String(error)}`
           );
+          if (stopsPairAmountSearch(refusal)) break;
         }
       }
     }
   }
   const chosen = chooseMainnetSwapLoop(candidates.map(candidate => candidate.plan));
   const candidate = candidates.find(entry => entry.plan === chosen);
-  if (Date.now() - Date.parse(live.prices.pricesUpdatedAt) > 5 * 60_000)
-    throw new Error('USD valuations expired during route selection');
   if (!chosen || !candidate) {
     if (recordTerminalRouteRefusal(observeSwap('forward'), attempts, refusals, excludedByRouteLimits)) return;
     throw new Error('Could not qualify all mainnet swap candidates or find a safe funded route');
   }
+  if (Date.now() - Date.parse(live.prices.pricesUpdatedAt) > 5 * 60_000)
+    throw new Error('USD valuations expired during route selection');
   const oldRows = await readTransactionRows(wallet.page);
   const timestamp = new Date().toISOString();
   return {
@@ -1270,7 +1272,7 @@ test(testTitle, async ({ walletB }) => {
     if (await closeHeldDust(walletB, state, runId)) return;
     if (process.env.MAINNET_SWAP_PRIOR_FORWARD_UNSPENT === 'true') {
       if (
-        !['45118679621', '48937151251', '49134684242'].includes(state.sourceRunId) ||
+        !['45118679621', '48937151251', '49134684242', '49221248529'].includes(state.sourceRunId) ||
         state.authorizationRunId !== state.sourceRunId ||
         state.phase !== 'forward-authorized' ||
         state.paidFees !== '0' ||

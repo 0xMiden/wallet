@@ -7,7 +7,15 @@ import { privateKeyToAccount } from 'viem/accounts';
 import { planRelaySignature } from 'lib/miden/relay-key/sign-rules';
 import type { RelaySignRequest, RelaySignResult } from 'lib/shared/types';
 
-import { batchDigest, batchNonceOf, buildFeeCall, recoverBatchSigner, type BatchCall } from './batch';
+import {
+  RELAY_NONCE_KEY,
+  STANDARD_NONCE_KEY,
+  batchDigest,
+  batchNonceOf,
+  buildFeeCall,
+  recoverBatchSigner,
+  type BatchCall
+} from './batch';
 import type { RelayAccountQuery, RelayJobQuery } from './client';
 import {
   RelayApiError,
@@ -351,10 +359,10 @@ describe('submit', () => {
     expect(h.accountQueries).toHaveLength(0);
   });
 
-  it('takes 8 calls in sponsor mode', async () => {
+  it('takes 8 calls in sponsor mode under relay-key limit', async () => {
     const h = harness();
-    await h.submitter.submit(Array.from({ length: MAX_RELAY_BATCH_CALLS }, () => CALL));
-    expect(submitted(h).calls).toHaveLength(MAX_RELAY_BATCH_CALLS);
+    await h.submitter.submit(Array.from({ length: 8 }, () => CALL));
+    expect(submitted(h).calls).toHaveLength(8);
   });
 
   it.each(['succeeds', 'fails'])(
@@ -418,7 +426,7 @@ describe('deduct mode', () => {
     expect(submitted(h).calls[1]).toEqual({ to: FEE_RECIPIENT, value: 100n, data: '0x' });
   });
 
-  it('refuses 8 calls, since the fee call needs a place', async () => {
+  it('refuses MAX_RELAY_BATCH_CALLS calls in deduct mode, since the fee call needs a place', async () => {
     const h = harness();
     h.accounts = [deductAccount()];
     const calls = Array.from({ length: MAX_RELAY_BATCH_CALLS }, () => CALL);
@@ -559,6 +567,64 @@ describe('deduct mode', () => {
     expect(h.submissions).toHaveLength(2);
     expect(h.submissions.map(submission => submission.quote)).toEqual([QUOTE_PROOF, QUOTE_PROOF]);
     expect(h.submissions[1]?.calls).toEqual(h.submissions[0]?.calls);
+  });
+
+  it('defaults to the $0.50 cap for STANDARD_NONCE_KEY, preserves $0.05 for RELAY_NONCE_KEY, and honors maxFeeMicroUsd', async () => {
+    // Burner Shield signs with STANDARD_NONCE_KEY (0n), which relay-key sign-rules rejects, so stub the signer directly.
+    let shieldSignCalls = 0;
+    const shieldSign = async (request: RelaySignRequest): Promise<RelaySignResult> => {
+      shieldSignCalls += 1;
+      if (request.op !== 'batch') throw new Error('unexpected sign op');
+      const digest = batchDigest(
+        CHAIN.calibur,
+        {
+          chainId: request.chainId,
+          evmAddress: RELAY,
+          executor: EXECUTOR,
+          batchNonce: BigInt(request.batchNonce),
+          salt: request.salt,
+          deadline: BigInt(request.deadline)
+        },
+        request.calls.map(c => ({ to: c.to as Address, value: BigInt(c.value), data: c.data }))
+      );
+      return { op: 'batch', digest, signature: await relayKey.sign({ hash: digest }) };
+    };
+
+    const shieldOk = harness({ nonceKey: STANDARD_NONCE_KEY, sign: shieldSign });
+    shieldOk.accounts = [deductAccount()];
+    await shieldOk.submitter.submit([CALL], { fee: { ...USDC_FEE, amount: 500_000n } });
+    expect(submitted(shieldOk).calls[1]).toEqual(
+      buildFeeCall({ token: USDC, recipient: FEE_RECIPIENT, amount: 500_000n })
+    );
+    expect(shieldSignCalls).toBe(1);
+
+    const shieldTooHigh = harness({ nonceKey: STANDARD_NONCE_KEY, sign: shieldSign });
+    shieldTooHigh.accounts = [deductAccount()];
+    expect(
+      await failure(shieldTooHigh.submitter.submit([CALL], { fee: { ...USDC_FEE, amount: 500_001n } }))
+    ).toMatchObject({ name: 'RelayRefusedError', reason: 'fee-not-accepted' });
+    expect(shieldSignCalls).toBe(1);
+
+    const bridgeTooHigh = harness({ nonceKey: RELAY_NONCE_KEY });
+    bridgeTooHigh.accounts = [deductAccount()];
+    expect(
+      await failure(bridgeTooHigh.submitter.submit([CALL], { fee: { ...USDC_FEE, amount: 50_001n } }))
+    ).toMatchObject({ name: 'RelayRefusedError', reason: 'fee-not-accepted' });
+    expect(bridgeTooHigh.signRequests).toHaveLength(0);
+
+    const raisedBridge = harness({ maxFeeMicroUsd: 200_000n });
+    raisedBridge.accounts = [deductAccount()];
+    await raisedBridge.submitter.submit([CALL], { fee: { ...USDC_FEE, amount: 200_000n } });
+    expect(submitted(raisedBridge).calls[1]).toEqual(
+      buildFeeCall({ token: USDC, recipient: FEE_RECIPIENT, amount: 200_000n })
+    );
+
+    const loweredShield = harness({ nonceKey: STANDARD_NONCE_KEY, maxFeeMicroUsd: 20_000n, sign: shieldSign });
+    loweredShield.accounts = [deductAccount()];
+    expect(
+      await failure(loweredShield.submitter.submit([CALL], { fee: { ...USDC_FEE, amount: 20_001n } }))
+    ).toMatchObject({ name: 'RelayRefusedError', reason: 'fee-not-accepted' });
+    expect(shieldSignCalls).toBe(1);
   });
 });
 

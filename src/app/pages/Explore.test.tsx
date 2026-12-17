@@ -73,6 +73,11 @@ jest.mock('lib/remote-config/runtime', () =>
 afterEach(() => {
   mockBridgeSnapshot = undefined;
 });
+let mockRewardsUiEnabled = false;
+jest.mock('lib/feature-flags', () => ({
+  ...jest.requireActual<typeof import('lib/feature-flags')>('lib/feature-flags'),
+  isRewardsUiEnabled: () => mockRewardsUiEnabled
+}));
 jest.mock('lib/prices/unquoted-default', () => ({ hasUnquotedDefaultPrice: jest.fn(() => false) }));
 const mockedHasUnquotedDefaultPrice = jest.mocked(hasUnquotedDefaultPrice);
 
@@ -1212,6 +1217,7 @@ describe('Explore', () => {
     });
 
     it('places Red Packets and Rewards right below Deposit/Withdraw with uniform column spacing', async () => {
+      mockRewardsUiEnabled = true;
       const prevRewards = useRewardsStore.getState();
       mockNetworkId = MIDEN_NETWORK_NAME.MAINNET;
       useRewardsStore.setState({ isHydrated: true });
@@ -1233,6 +1239,7 @@ describe('Explore', () => {
           Node.DOCUMENT_POSITION_FOLLOWING
         );
       } finally {
+        mockRewardsUiEnabled = false;
         mockNetworkId = undefined;
         useRewardsStore.setState({
           isHydrated: prevRewards.isHydrated,

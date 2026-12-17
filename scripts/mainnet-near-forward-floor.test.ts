@@ -1,6 +1,10 @@
 /** @jest-environment node */
 import { writeFileSync } from 'node:fs';
-import { runMainnetNearForward, runMainnetNearStage } from '../playwright/e2e/helpers/mainnet-near-runtime';
+import {
+  isOneClickPairUnavailableBody,
+  runMainnetNearForward,
+  runMainnetNearStage
+} from '../playwright/e2e/helpers/mainnet-near-runtime';
 import type { MainnetNearCheckpoint } from '../playwright/e2e/helpers/mainnet-near-checkpoint';
 import { nativeNearNoFeeFixture } from './helpers/mainnet-near-fixture';
 
@@ -199,5 +203,16 @@ describe('native NEAR forward quote floor', () => {
     await expect(forward(state)).rejects.toThrow('binding differs');
     expect(mockRequest).toHaveBeenCalledTimes(1);
     expect(mockSaved).toHaveLength(0);
+  });
+});
+
+describe('1Click pair-unavailable HTTP 400 body classifier', () => {
+  it.each([
+    ['{"message":"Quoting for this pair is not available"}', true],
+    ['{"message":"Failed to get quote"}', false],
+    ['{}', false],
+    ['not json', false]
+  ])('classifies %s as pair unavailable: %s', (body, expected) => {
+    expect(isOneClickPairUnavailableBody(body)).toBe(expected);
   });
 });

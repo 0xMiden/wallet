@@ -19,6 +19,7 @@ import {
   UsdAmount
 } from 'components/ui';
 import { SubPageLayout } from 'components/ui/SubPageLayout';
+import { isRewardsUiEnabled } from 'lib/feature-flags';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
 import { isMobile } from 'lib/platform';
 import { PREDICTIONS_MIN_ORDER_NOTIONAL_USD } from 'lib/predictions/config';
@@ -826,11 +827,15 @@ export const PredictionsOrderEntry: FC<PredictionsOrderEntryProps> = ({ outcomeI
         <div className="flex items-center justify-between">
           <span className="text-muted">{action === 'buy' ? t('predictionsEstCost') : t('predictionsEstProceeds')}</span>
           <div className="flex items-center gap-2">
-            {feeSummary.maxTenths > 0 && feeSummary.discountActive && action === 'buy' && !closeOnly && (
-              <Pill size="sm" tone="positive" data-testid="predictions-fee-tier-pill">
-                {`${formatRewardsTierLabel(feeTierId, t)} · -${Math.round(feeSummary.discountBps / 100)}%`}
-              </Pill>
-            )}
+            {isRewardsUiEnabled() &&
+              feeSummary.maxTenths > 0 &&
+              feeSummary.discountActive &&
+              action === 'buy' &&
+              !closeOnly && (
+                <Pill size="sm" tone="positive" data-testid="predictions-fee-tier-pill">
+                  {`${formatRewardsTierLabel(feeTierId, t)} · -${Math.round(feeSummary.discountBps / 100)}%`}
+                </Pill>
+              )}
             <UsdAmount
               amount={payoutSummary.costUsd}
               rounding={action === 'buy' ? 'up' : 'down'}

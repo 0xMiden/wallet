@@ -134,8 +134,35 @@ export interface QuoteResponse {
   sequence: string;
   /** Unix seconds: the time of the quote plus QUOTE_VALID_SECONDS. */
   validUntil: number;
+  /** Optional OP-Stack / rollup L1 data fee in wei (omitted when 0). */
+  l1Fee?: string;
   /** The relayer's signature of the quote terms. */
   signature: Hex;
+}
+
+export interface SimulatedAssetChange {
+  token: Hex;
+  amount: string;
+  direction: 'in' | 'out';
+  tokenType: 'native' | 'erc20' | 'erc721' | 'erc1155';
+  tokenId?: string;
+}
+
+export interface SimulatedApprovalChange {
+  token: Hex;
+  spender: Hex;
+  amount: string;
+  unlimited: boolean;
+  standard: 'erc20' | 'permit2' | 'nft-all';
+}
+
+export interface SimulateResponse {
+  ok: boolean;
+  gasEstimate: string | null;
+  limitedSimulation: boolean;
+  assetChanges: SimulatedAssetChange[];
+  approvalChanges: SimulatedApprovalChange[];
+  revertReason?: string;
 }
 
 /**
