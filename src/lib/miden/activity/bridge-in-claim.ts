@@ -123,10 +123,11 @@ export function assignUsdcxMintNotes({
   ignoreConsumeId
 }: UsdcxMintAssignmentRows): Map<string, ITransaction> {
   const candidates = mintCandidates(accountId, amount, candidateClaims, nativeAssetId, ignoreConsumeId);
+  // A restored receipt is not evidence of a delivery, as everywhere else in the assignment.
   const alreadyNamed = new Set(
     deposits.flatMap(row => {
       const inputs: IBridgedReceiveExtraInputs | undefined = row.extraInputs;
-      return inputs?.midenNoteId === undefined ? [] : [inputs.midenNoteId];
+      return row.restoredFromBackup || inputs?.midenNoteId === undefined ? [] : [inputs.midenNoteId];
     })
   );
   const assigned = [...candidates]

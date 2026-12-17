@@ -181,6 +181,17 @@ describe('readDepositClaimFailure', () => {
     expect(await read(deposit)).toBeUndefined();
   });
 
+  // A restored receipt is not evidence that a note was delivered: a note only such a receipt names stays the live
+  // deposit's.
+  it('keeps the failed claim of a note that only a restored receipt names', async () => {
+    const start = now() - 3600;
+    const deposit = await addDeposit('deposit', 'ready', start);
+    await addDeposit('restored', 'received', start - 600, { midenNoteId: 'note-1' }, { restoredFromBackup: true });
+    await addClaim('claim', { initiatedAt: start + 60 });
+
+    expect(await read(deposit)).toMatchObject({ noteId: 'note-1', claimId: 'claim' });
+  });
+
   it('shows nothing when the user cancelled the last claim', async () => {
     const start = now() - 3600;
     const deposit = await addDeposit('deposit', 'ready', start);
