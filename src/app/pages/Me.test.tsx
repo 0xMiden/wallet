@@ -25,6 +25,12 @@ let mockPublicKey = '0x1234567890123456789012345678901234567890';
 let mockNetworkId = 'testnet';
 let mockMeCustomOverride = false;
 let mockMeRewardsEnabled: boolean | null = null;
+let mockRewardsUiEnabled = false;
+
+jest.mock('lib/feature-flags', () => ({
+  ...jest.requireActual<typeof import('lib/feature-flags')>('lib/feature-flags'),
+  isRewardsUiEnabled: () => mockRewardsUiEnabled
+}));
 
 jest.mock('lib/miden-chain/effective-endpoints', () => {
   const actual = jest.requireActual('lib/miden-chain/effective-endpoints');
@@ -85,6 +91,7 @@ afterEach(() => {
   mockMeCustomOverride = false;
   mockMeRewardsEnabled = null;
   mockPublicKey = '0x1234567890123456789012345678901234567890';
+  mockRewardsUiEnabled = false;
   useRewardsStore.setState({ isHydrated: false, state: null, quests: [] });
   jest.clearAllMocks();
 });
@@ -97,51 +104,69 @@ it('shows a standard Profile tab header and keeps the account identity without a
   expect(screen.queryByRole('button', { name: 'close' })).not.toBeInTheDocument();
 });
 
-it('hides Seasonal Rewards while unhydrated or ineligible, puts it before My badges when eligible', () => {
+it('hides Seasonal Rewards on Profile by default while keeping My badges visible', () => {
   mockNetworkId = 'mainnet';
-  const { rerender } = render(<Me />);
-  expect(screen.queryByTestId('me-rewards-preview')).toBeNull();
-
+  mockMeRewardsEnabled = true;
   useRewardsStore.setState({
     isHydrated: true,
-    state: { totalPoints: 750, tierId: 'bronze' } as any,
-    quests: []
+    state: { totalPoints: 2500, tierId: 'silver' } as never,
+    quests: [{ completed: true, claimed: false } as never]
   });
-  rerender(<Me />);
-  const rewards = screen.getByTestId('me-rewards-preview');
-  const badges = screen.getByTestId('my-badges-preview');
-  const settings = screen.getByTestId('original-settings');
-  expect(rewards).toHaveTextContent('rewardsTitle');
-  expect(screen.getByTestId('me-rewards-points')).toHaveTextContent('rewardsReceiptPtsCount(pts=750)');
-  expect(screen.getByRole('progressbar', { name: 'rewardsTitle' })).toHaveAttribute('aria-valuenow', '250');
-  expect(screen.getByRole('progressbar', { name: 'rewardsTitle' })).toHaveAttribute('aria-valuemax', '2000');
-
-  fireEvent.click(rewards);
-  expect(navigate).toHaveBeenCalledWith('/rewards');
-  expect(rewards.compareDocumentPosition(badges) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  expect(badges.compareDocumentPosition(settings) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-
-  mockNetworkId = 'testnet';
-  rerender(<Me />);
+  render(<Me />);
   expect(screen.queryByTestId('me-rewards-preview')).toBeNull();
+  expect(screen.getByTestId('my-badges-preview')).toBeInTheDocument();
+});
 
-  mockNetworkId = 'mainnet';
-  rerender(<Me />);
-  expect(screen.getByTestId('me-rewards-preview')).toBeInTheDocument();
+it('hides Seasonal Rewards while unhydrated or ineligible, puts it before My badges when eligible', () => {
+  mockRewardsUiEnabled = true;
+  try {
+    mockNetworkId = 'mainnet';
+    const { rerender } = render(<Me />);
+    expect(screen.queryByTestId('me-rewards-preview')).toBeNull();
 
-  mockMeCustomOverride = true;
-  rerender(<Me />);
-  expect(screen.queryByTestId('me-rewards-preview')).toBeNull();
-  mockMeCustomOverride = false;
-  rerender(<Me />);
-  expect(screen.getByTestId('me-rewards-preview')).toBeInTheDocument();
+    useRewardsStore.setState({
+      isHydrated: true,
+      state: { totalPoints: 750, tierId: 'bronze' } as any,
+      quests: []
+    });
+    rerender(<Me />);
+    const rewards = screen.getByTestId('me-rewards-preview');
+    const badges = screen.getByTestId('my-badges-preview');
+    const settings = screen.getByTestId('original-settings');
+    expect(rewards).toHaveTextContent('rewardsTitle');
+    expect(screen.getByTestId('me-rewards-points')).toHaveTextContent('rewardsReceiptPtsCount(pts=750)');
+    expect(screen.getByRole('progressbar', { name: 'rewardsTitle' })).toHaveAttribute('aria-valuenow', '250');
+    expect(screen.getByRole('progressbar', { name: 'rewardsTitle' })).toHaveAttribute('aria-valuemax', '2000');
 
-  mockMeRewardsEnabled = false;
-  rerender(<Me />);
-  expect(screen.queryByTestId('me-rewards-preview')).toBeNull();
-  mockMeRewardsEnabled = null;
-  rerender(<Me />);
-  expect(screen.getByTestId('me-rewards-preview')).toBeInTheDocument();
+    fireEvent.click(rewards);
+    expect(navigate).toHaveBeenCalledWith('/rewards');
+    expect(rewards.compareDocumentPosition(badges) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(badges.compareDocumentPosition(settings) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    mockNetworkId = 'testnet';
+    rerender(<Me />);
+    expect(screen.queryByTestId('me-rewards-preview')).toBeNull();
+
+    mockNetworkId = 'mainnet';
+    rerender(<Me />);
+    expect(screen.getByTestId('me-rewards-preview')).toBeInTheDocument();
+
+    mockMeCustomOverride = true;
+    rerender(<Me />);
+    expect(screen.queryByTestId('me-rewards-preview')).toBeNull();
+    mockMeCustomOverride = false;
+    rerender(<Me />);
+    expect(screen.getByTestId('me-rewards-preview')).toBeInTheDocument();
+
+    mockMeRewardsEnabled = false;
+    rerender(<Me />);
+    expect(screen.queryByTestId('me-rewards-preview')).toBeNull();
+    mockMeRewardsEnabled = null;
+    rerender(<Me />);
+    expect(screen.getByTestId('me-rewards-preview')).toBeInTheDocument();
+  } finally {
+    mockRewardsUiEnabled = false;
+  }
 });
 
 it('puts My badges before the original embedded settings menu', () => {

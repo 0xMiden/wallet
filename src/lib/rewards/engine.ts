@@ -1,4 +1,5 @@
 import { readEarnedBadges, BADGE_STORAGE_KEY } from 'lib/badges/types';
+import { isRewardsUiEnabled } from 'lib/feature-flags';
 import { midenClientProxy } from 'lib/miden/back/miden-client-proxy';
 import { isStored } from 'lib/miden/back/safe-storage';
 import { fetchFromStorage, inStorageTurn, putToStorage } from 'lib/miden/front/storage';
@@ -1385,7 +1386,7 @@ export function createRewardsEngine(customDeps: Partial<RewardsEngineDeps> = {})
       const rawPrefs = await deps.fetchStorage(REWARDS_PREFS_STORAGE_KEY).catch(() => undefined);
       if (!isCurrent()) return;
       const notifCandidates =
-        rawPrefs === undefined
+        !isRewardsUiEnabled() || rawPrefs === undefined
           ? []
           : evaluatePendingRewardsNotifications({
               state: computed.state,

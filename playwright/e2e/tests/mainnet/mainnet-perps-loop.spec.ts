@@ -217,22 +217,23 @@ test('loops a Hyperliquid perps deposit, trade, withdrawal, and Miden USDCx clai
     activityUiVerified: false
   };
 
-  try {
-    const published = parseBridgeConfig(await loadMainnetDocument(), 'mainnet');
-    const perps = published?.perps;
-    const funding = perps?.funding?.nearIntents;
-    const serviceUrl = funding?.serviceUrl;
-    if (
-      published?.features.perps !== true ||
-      perps?.isTestnet !== false ||
-      !perps.platforms.extension ||
-      !funding ||
-      !serviceUrl
-    ) {
-      throw new Error('The published mainnet configuration does not enable the Perps NEAR funding path');
-    }
-    const quoteUrl = `${serviceUrl.replace(/\/+$/, '')}/v0/quote`;
+  const published = parseBridgeConfig(await loadMainnetDocument(), 'mainnet');
+  if (!published) {
+    throw new Error('The published mainnet configuration could not be parsed');
+  }
+  if (published.features.perps !== true) {
+    test.skip(true, 'Published mainnet configuration disables Perps');
+    return;
+  }
+  const perps = published.perps;
+  const funding = perps?.funding?.nearIntents;
+  const serviceUrl = funding?.serviceUrl;
+  if (perps?.isTestnet !== false || !perps.platforms.extension || !funding || !serviceUrl) {
+    throw new Error('The published mainnet configuration does not enable the Perps NEAR funding path');
+  }
+  const quoteUrl = `${serviceUrl.replace(/\/+$/, '')}/v0/quote`;
 
+  try {
     const restoredAfter = Date.now();
     await openMainnetMarketsSidebar(walletA);
     const recording = await createPrivateMarketsRecording(page, walletA.extensionId, 'perps');

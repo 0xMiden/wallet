@@ -13,6 +13,7 @@ import { Hero } from 'components/ui/Hero';
 import { ProgressMeter } from 'components/ui/ProgressMeter';
 import { UnreadDot } from 'components/ui/UnreadDot';
 import { useHasUnreadBadges, useWalletBadges } from 'lib/badges/useWalletBadges';
+import { isRewardsUiEnabled } from 'lib/feature-flags';
 import { useAccount, useNetwork } from 'lib/miden/front';
 import { MIDEN_NETWORK_NAME } from 'lib/miden-chain/constants';
 import { getActiveOverride, hasCustomEndpointOverride } from 'lib/miden-chain/effective-endpoints';
@@ -41,6 +42,7 @@ const Me: React.FC = () => {
   const bridgeSnapshot = useSyncExternalStore(subscribeBridgeConfig, getBridgeConfigSnapshot);
   const rewardsConfig = selectRewardsConfig(bridgeSnapshot);
   const rewardsEligible =
+    isRewardsUiEnabled() &&
     network.id === MIDEN_NETWORK_NAME.MAINNET &&
     !hasCustomEndpointOverride(getActiveOverride()) &&
     rewardsConfig?.enabled !== false;

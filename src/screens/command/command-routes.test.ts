@@ -1,5 +1,15 @@
 import { resolveCommandRoute } from './command-routes';
 
+let mockRewardsUiEnabled = false;
+jest.mock('lib/feature-flags', () => ({
+  ...jest.requireActual<typeof import('lib/feature-flags')>('lib/feature-flags'),
+  isRewardsUiEnabled: () => mockRewardsUiEnabled
+}));
+
+beforeEach(() => {
+  mockRewardsUiEnabled = false;
+});
+
 it.each([
   ['/', { kind: 'dashboard' }],
   ['/send', { kind: 'flow', action: 'send' }],
@@ -56,7 +66,19 @@ it.each([
   '/history-details/',
   '/receive/near-intents/row-1',
   '/reset-wallet',
-  '/explore'
+  '/explore',
+  '/rewards',
+  '/rewards/quests',
+  '/rewards/badges'
 ])('leaves %s in the legacy router', path => {
   expect(resolveCommandRoute(path)).toBeNull();
+});
+
+it.each(['/rewards', '/rewards/quests'])('resolves %s to rewards when Rewards UI is enabled', path => {
+  mockRewardsUiEnabled = true;
+  try {
+    expect(resolveCommandRoute(path)).toEqual({ kind: 'rewards' });
+  } finally {
+    mockRewardsUiEnabled = false;
+  }
 });

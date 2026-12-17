@@ -23,6 +23,7 @@ import {
   Toggle
 } from 'components/ui';
 import { SubPageLayout } from 'components/ui/SubPageLayout';
+import { isRewardsUiEnabled } from 'lib/feature-flags';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
 import { useKeyboardOpen } from 'lib/mobile/keyboard-inset';
 import type { HyperliquidOrderGrouping, HyperliquidWireOrderType } from 'lib/perps/canonicalize';
@@ -774,7 +775,8 @@ export const PerpsOrderEntry: FC<PerpsOrderEntryProps> = ({ coin }) => {
         </div>
       )}
 
-      {feeSummary.maxTenths > 0 &&
+      {isRewardsUiEnabled() &&
+        feeSummary.maxTenths > 0 &&
         feeSummary.discountActive &&
         Boolean(perpsConfig?.builderAddress) &&
         !reduceOnly &&
