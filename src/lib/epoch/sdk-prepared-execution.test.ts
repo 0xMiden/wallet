@@ -81,8 +81,9 @@ interface AllocatorOptions {
   readonly suggestedNonces?: readonly string[];
   readonly allowRelayExecute?: boolean;
   readonly allowRelayEnableDelegation?: boolean;
-  readonly relayPostMode?: 'stall' | 'async-pending';
+  readonly relayPostMode?: 'stall' | 'async-pending' | 'mismatch-nonce';
   readonly relayStatusFault?: 'pending' | 'unstructured-503' | 'network-error' | 'stall';
+  readonly relayStatusSequence?: readonly { readonly status: number; readonly body: object }[];
 }
 
 function hash(value: number): `0x${string}` {
@@ -125,6 +126,8 @@ function actionParams(options: ExecuteActionOptions): ExecuteActionParams {
 
 function installAllocator(events: string[], options: AllocatorOptions = {}) {
   const compactBodies: string[] = [];
+  const statusQueries: Array<{ pathname: string; userAddress: string | null; chainId: string | null }> = [];
+  const statusQueue = options.relayStatusSequence ? [...options.relayStatusSequence] : null;
   const suggestedNonces = [...(options.suggestedNonces ?? ['101', '102', '11', '103', '22'])];
   const resourceLocks = [...(options.resourceLocks ?? [true, true, true])];
   let quoteCount = 0;
@@ -162,6 +165,9 @@ function installAllocator(events: string[], options: AllocatorOptions = {}) {
     }
     if (path === '/relay-enable-delegation' && init?.method === 'POST' && options.allowRelayEnableDelegation) {
       if (options.relayPostMode === 'stall') return new Promise<Response>(() => {});
+      if (options.relayPostMode === 'mismatch-nonce') {
+        return jsonResponse({ intentNonce: 'unexpected-nonce' }, 202);
+      }
       if (options.relayPostMode === 'async-pending') {
         const parsed = JSON.parse(String(init.body)) as { idempotencyKey?: string };
         return jsonResponse({ intentNonce: parsed.idempotencyKey ?? 'delegation-1' }, 202);
@@ -171,6 +177,9 @@ function installAllocator(events: string[], options: AllocatorOptions = {}) {
     if (path === '/relay-execute' && init?.method === 'POST' && options.allowRelayExecute) {
       relayExecuteCount += 1;
       if (options.relayPostMode === 'stall') return new Promise<Response>(() => {});
+      if (options.relayPostMode === 'mismatch-nonce') {
+        return jsonResponse({ intentNonce: 'unexpected-nonce' }, 202);
+      }
       if (options.relayPostMode === 'async-pending') {
         const parsed = JSON.parse(String(init.body)) as { idempotencyKey?: string };
         return jsonResponse({ intentNonce: parsed.idempotencyKey ?? 'relay-999' }, 202);
@@ -179,6 +188,16 @@ function installAllocator(events: string[], options: AllocatorOptions = {}) {
     }
     if (path.startsWith('/relay-status/') && (!init?.method || init.method === 'GET')) {
       const nonce = decodeURIComponent(path.slice('/relay-status/'.length));
+      statusQueries.push({
+        pathname: path,
+        userAddress: requestUrl.searchParams.get('userAddress'),
+        chainId: requestUrl.searchParams.get('chainId')
+      });
+      if (statusQueue) {
+        const next = statusQueue.shift();
+        if (!next) throw new Error(`Unexpected extra relay-status poll for ${nonce}`);
+        return jsonResponse(next.body, next.status);
+      }
       if (options.relayStatusFault === 'pending') {
         return jsonResponse({ intentNonce: nonce, status: 'pending' }, 202);
       }
@@ -213,6 +232,7 @@ function installAllocator(events: string[], options: AllocatorOptions = {}) {
   });
   return {
     compactBodies,
+    statusQueries,
     counts: () => ({ quoteCount, suggestedNonceRequestCount, relayExecuteCount })
   };
 }
@@ -837,4 +857,102 @@ test('aborts fetchRelayResult immediately on caller signal without AbortSignal.t
     abortSignalCtor.timeout = origTimeout;
     abortSignalCtor.any = origAny;
   }
+});
+
+test('polls GET /relay-status from 202 to 200 for gasless executeActions and convertToSmartAccount', async () => {
+  jest.useFakeTimers();
+  const execEvents: string[] = [];
+  const execAllocator = installAllocator(execEvents, {
+    allowRelayExecute: true,
+    relayPostMode: 'async-pending',
+    relayStatusSequence: [
+      { status: 202, body: { status: 'pending' } },
+      { status: 200, body: { success: true, txHash: hash(3), nonce: 'relay-999' } }
+    ]
+  });
+  const delegate = STATELESS_7702_IMPLEMENTATION[sepolia.id];
+  if (!delegate) throw new Error('Missing test-chain 7702 implementation');
+  installPublicClient(execEvents, mockEip7702DelegatedCode(delegate));
+  installGaslessSigningMocks(execEvents);
+  const execSdk = new EpochIntentSDK({ apiBaseUrl: API_BASE, walletClient: gaslessWallet(execEvents).client });
+
+  const execPromise = execSdk.helpers.executeActions(actionParams({ gasless: true }));
+  await jest.advanceTimersByTimeAsync(4_000);
+  const execResult = await execPromise;
+  expect(execResult.allocations).toHaveLength(2);
+  expect(execAllocator.statusQueries).toHaveLength(2);
+  expect(execAllocator.statusQueries[0]?.pathname).toMatch(/^\/relay-status\/.+/);
+  expect(execAllocator.statusQueries.every(q => q.userAddress === OWNER && q.chainId === String(sepolia.id))).toBe(
+    true
+  );
+
+  const convEvents: string[] = [];
+  const convAllocator = installAllocator(convEvents, {
+    allowRelayEnableDelegation: true,
+    relayPostMode: 'async-pending',
+    relayStatusSequence: [
+      { status: 202, body: { status: 'pending' } },
+      { status: 200, body: { ok: true, success: true, txHash: hash(4) } }
+    ]
+  });
+  installPublicClient(convEvents, '0x');
+  mockSign7702AuthorizationIfNeeded.mockResolvedValue({
+    chainId: sepolia.id,
+    address: delegate,
+    nonce: 0,
+    yParity: 0,
+    r: hash(1),
+    s: hash(2)
+  });
+  const convSdk = new EpochIntentSDK({ apiBaseUrl: API_BASE, walletClient: gaslessWallet(convEvents).client });
+
+  const convPromise = convSdk.convertToSmartAccount({ chainId: sepolia.id });
+  await jest.advanceTimersByTimeAsync(4_000);
+  const convResult = await convPromise;
+  expect(convResult).toMatchObject({ ok: true, txHash: hash(4) });
+  expect(convAllocator.statusQueries).toHaveLength(2);
+  expect(convAllocator.statusQueries[0]?.pathname).toMatch(/^\/relay-status\/.+/);
+  expect(convAllocator.statusQueries.every(q => q.userAddress === OWNER && q.chainId === String(sepolia.id))).toBe(
+    true
+  );
+});
+
+test('rejects with APIError 502 on mismatched async 202 intentNonce and settles immediately on 500 failed status', async () => {
+  jest.useFakeTimers();
+  const mismatchEvents: string[] = [];
+  const mismatchAllocator = installAllocator(mismatchEvents, {
+    allowRelayExecute: true,
+    relayPostMode: 'mismatch-nonce'
+  });
+  const delegate = STATELESS_7702_IMPLEMENTATION[sepolia.id];
+  if (!delegate) throw new Error('Missing test-chain 7702 implementation');
+  installPublicClient(mismatchEvents, mockEip7702DelegatedCode(delegate));
+  installGaslessSigningMocks(mismatchEvents);
+  const mismatchSdk = new EpochIntentSDK({
+    apiBaseUrl: API_BASE,
+    walletClient: gaslessWallet(mismatchEvents).client
+  });
+
+  await expect(mismatchSdk.helpers.executeActions(actionParams({ gasless: true }))).rejects.toMatchObject({
+    status: 502
+  });
+  expect(mismatchAllocator.statusQueries).toHaveLength(0);
+
+  const failedEvents: string[] = [];
+  const failedAllocator = installAllocator(failedEvents, {
+    allowRelayExecute: true,
+    relayPostMode: 'async-pending',
+    relayStatusSequence: [{ status: 500, body: { status: 'failed', error: 'simulation reverted' } }]
+  });
+  installPublicClient(failedEvents, mockEip7702DelegatedCode(delegate));
+  installGaslessSigningMocks(failedEvents);
+  const failedSdk = new EpochIntentSDK({ apiBaseUrl: API_BASE, walletClient: gaslessWallet(failedEvents).client });
+
+  const failedPromise = failedSdk.helpers.executeActions(actionParams({ gasless: true })).catch((err: unknown) => err);
+  await jest.advanceTimersByTimeAsync(2_000);
+  const failedError = await failedPromise;
+  expect(failedError).toBeInstanceOf(APIError);
+  expect((failedError as APIError).status).toBe(500);
+  expect((failedError as APIError).message).toContain('simulation reverted');
+  expect(failedAllocator.statusQueries).toHaveLength(1);
 });
