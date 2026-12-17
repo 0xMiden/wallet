@@ -1064,28 +1064,99 @@ describe('swap order note settlement', () => {
     expect(modify).not.toHaveBeenCalled();
   });
 
-  it('does not settle an order whose per-swap auto-consume setting is off', async () => {
-    toArray.mockResolvedValue([
+  describe('an order with Auto accept off (#2635)', () => {
+    const manualOrder = (extraInputs: Record<string, unknown> = {}) =>
       tx({
+        outputNoteIds: ['zero-fill-tip'],
         extraInputs: {
           requestedFaucetId: 'requested',
           requestedAmount: 50n,
           orderId: 77n,
           expiresAt: 220,
-          autoConsume: false
+          autoConsume: false,
+          ...extraInputs
         }
-      })
-    ]);
+      });
+    const manualNote = (...args: Parameters<typeof consumable>) => {
+      const base = consumable(...args);
+      return { ...base, swapOrder: { ...base.swapOrder, autoConsume: false } };
+    };
 
-    await reconcileSwapOrderNotes(
-      'account-1',
-      [consumable('tip', 'tip'), consumable('payback', 'payback')],
-      false,
-      220
-    );
+    it('returns the unfilled remainder at expiry and leaves the payback for the user', async () => {
+      toArray.mockResolvedValue([manualOrder()]);
+      const tip = manualNote('tip', 'tip');
 
-    expect(initiateConsumeNotesTransaction).not.toHaveBeenCalled();
-    expect(modify).not.toHaveBeenCalled();
+      await reconcileSwapOrderNotes('account-1', [tip, manualNote('payback', 'payback')], false, 220);
+
+      expect((initiateConsumeNotesTransaction as jest.Mock).mock.calls).toEqual([
+        ['account-1', [tip], false, ...RECLAIM]
+      ]);
+    });
+
+    it('leaves every note alone before the expiry', async () => {
+      toArray.mockResolvedValue([manualOrder()]);
+
+      await reconcileSwapOrderNotes(
+        'account-1',
+        [manualNote('tip', 'tip'), manualNote('payback', 'payback')],
+        false,
+        219
+      );
+
+      expect(initiateConsumeNotesTransaction).not.toHaveBeenCalled();
+      expect(modify).not.toHaveBeenCalled();
+    });
+
+    it('claims no payback and stamps no expiry intent on an order that filled', async () => {
+      toArray.mockResolvedValue([manualOrder()]);
+
+      await reconcileSwapOrderNotes('account-1', [manualNote('payback', 'payback', 'filled')], false, 220);
+
+      expect(initiateConsumeNotesTransaction).not.toHaveBeenCalled();
+      expect(modify).not.toHaveBeenCalled();
+    });
+
+    it('reclaims the order note of a zero-fill order at expiry', async () => {
+      toArray.mockResolvedValue([manualOrder()]);
+      jest.mocked(midenClientProxy.getConsumableNotes).mockResolvedValue([]);
+      jest.mocked(midenClientProxy.getPswapLineages).mockResolvedValue([
+        {
+          orderId: '77',
+          currentTipNoteId: 'zero-fill-tip',
+          currentDepth: 0,
+          state: 0,
+          remainingOffered: '50',
+          remainingRequested: '50'
+        }
+      ]);
+
+      const result = await settleSwapOrders('account-1', true);
+
+      expect(initiatePswapReclaimTransaction).toHaveBeenCalledWith(
+        'account-1',
+        expect.objectContaining({ id: 'zero-fill-tip', faucetId: 'offer' }),
+        new Uint8Array([1, 4, 7, 6]),
+        'swap-1',
+        true,
+        undefined
+      );
+      expect(result.queuedTransactionIds).toEqual(['consume-zero-fill']);
+    });
+
+    it('drops the expiry intent when a solver filled the order before the return landed', async () => {
+      const stamped = manualOrder({ expiryTriggeredAt: 220 });
+      toArray.mockResolvedValue([stamped]);
+      modify.mockImplementationOnce(async writer => {
+        if (typeof writer === 'function') writer(stamped);
+        return 1;
+      });
+
+      await reconcileSwapOrderNotes('account-1', [manualNote('payback', 'payback', 'filled')], false, 230);
+
+      expect(stamped.extraInputs).not.toHaveProperty('expiryTriggeredAt');
+      expect(stamped.extraInputs).toMatchObject({ orderId: 77n, expiresAt: 220, autoConsume: false });
+      expect(initiateConsumeNotesTransaction).not.toHaveBeenCalled();
+    });
   });
 
   it('settles every accumulated payback, but not the tip, after a full fill', async () => {

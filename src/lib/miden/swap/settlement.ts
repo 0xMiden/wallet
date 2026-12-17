@@ -5,6 +5,7 @@ import {
   isSwapTransaction,
   localSwapOrders,
   orderIdString,
+  returnsUnfilledAtExpiry,
   settlesUnattended,
   type SwapOrder
 } from './classification';
@@ -196,7 +197,7 @@ export async function classifySwapSettlementSnapshot(
   for (const order of orders) {
     const recovered = isRecoveredReturnOrder(order);
     const recoveredRef = recovered ? recoveredSwapOrderRef(order) : undefined;
-    if (!settlesUnattended(order)) continue;
+    if (!returnsUnfilledAtExpiry(order)) continue;
     const expiresAt = order.extraInputs.expiresAt;
     if (!swapOrderExpired(expiresAt, nowSeconds)) continue;
     const orderId = orderIdString(order.extraInputs.orderId);
@@ -330,9 +331,26 @@ async function stampExpiryIntent(order: SwapOrder, nowSeconds: number): Promise<
 }
 
 /**
+ * Drop the expiry intent of an order with Auto accept off that a solver filled before its return landed. Its paybacks
+ * wait for the user, so no settlement stamp would ever end the Returning funds status.
+ */
+async function clearExpiryIntent(order: SwapOrder): Promise<void> {
+  await Repo.transactions.where({ id: order.id }).modify(tx => {
+    // `false`, not a bare return - dexie re-puts the deep clone for any other value.
+    if (!isSwapTransaction(tx) || tx.extraInputs?.expiryTriggeredAt == null) return false;
+    const { expiryTriggeredAt: _expiryTriggeredAt, ...extraInputs } = tx.extraInputs;
+    tx.extraInputs = extraInputs;
+    return undefined;
+  });
+}
+
+/**
  * Queue terminal swap settlement batches. Active, unexpired orders are left
  * untouched. Consume deduplication/backoff remains owned by the existing
  * initiateConsumeNotesTransaction path.
+ *
+ * Auto accept off withholds only the paybacks, which the user accepts by hand. The
+ * unfilled tip of an expired order comes back either way (#2635).
  *
  * Pass `preloadedOrders` when the caller already ran `localSwapOrders` this
  * tick — it is an unindexed full scan of the transactions table and must not
@@ -362,9 +380,18 @@ export async function reconcileSwapOrderNotes(
   const managedNoteIds = new Set(notes.filter(n => n.swapOrder).map(n => n.id));
 
   for (const order of orders) {
-    if (!settlesUnattended(order)) continue;
+    if (!returnsUnfilledAtExpiry(order)) continue;
     const orderId = orderIdString(order.extraInputs.orderId);
-    const orderNotes = notes.filter(note => note.swapOrder?.orderId === orderId);
+    const claimsPaybacks = settlesUnattended(order);
+    const allOrderNotes = notes.filter(note => note.swapOrder?.orderId === orderId);
+    const orderNotes = claimsPaybacks ? allOrderNotes : allOrderNotes.filter(note => note.swapOrder?.role === 'tip');
+    if (
+      !claimsPaybacks &&
+      order.extraInputs.expiryTriggeredAt != null &&
+      allOrderNotes.some(note => note.swapOrder?.lineageState === 'filled')
+    ) {
+      await clearExpiryIntent(order);
+    }
     if (orderNotes.length === 0) {
       const prepared = zeroFillReclaims.get(orderId);
       const zeroFillExpiresAt = order.extraInputs.expiresAt;

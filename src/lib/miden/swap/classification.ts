@@ -11,7 +11,7 @@ import { holdsNotes } from '../transaction/verdict-rules';
 import type { SwapOrderNoteMetadata } from '../types';
 import { normalizedFaucetId } from './faucet-ids';
 import { lineageFilledAmount, paybacksCoverFill } from './payback-fill';
-import { isRecoveredReturnOrder } from './recovered-order';
+import { isRecoveredReturnOrder, isRecoveredSwapOrder } from './recovered-order';
 
 export const SWAP_ORDER_EXPIRY_SECONDS = 120;
 
@@ -61,11 +61,18 @@ function isPaybackShaped(
 const isSwapOrder = (tx: SwapTransaction): tx is SwapOrder => tx.extraInputs?.orderId != null;
 
 /**
- * Whether settlement claims this order's notes unattended. A recovered order this wallet's Cancel stamped is let
- * through: recovery, not the user, wrote its Auto accept off.
+ * Whether settlement claims this order's paybacks unattended, which is all that Auto accept decides. A recovered order
+ * this wallet's Cancel stamped is let through: recovery, not the user, wrote its Auto accept off.
  */
 export const settlesUnattended = (order: SwapOrder): boolean =>
   order.extraInputs.autoConsume !== false || isRecoveredReturnOrder(order);
+
+/**
+ * Whether settlement takes back the unfilled offer of this order once it expires. Auto accept has no part in it: the
+ * user set the expiry, and that is the permission (#2635). A recovered order needs this wallet's Cancel first.
+ */
+export const returnsUnfilledAtExpiry = (order: SwapOrder): boolean =>
+  !isRecoveredSwapOrder(order) || isRecoveredReturnOrder(order);
 
 export async function localSwapOrders(accountId: string): Promise<SwapOrder[]> {
   const matches = (tx: ITransaction): boolean =>

@@ -1897,8 +1897,13 @@ describe('swap settlement state', () => {
     );
   });
 
-  it('leaves a manual-claim order Confirmed — nothing settles it on a schedule', () => {
-    expect(swapSettlementOf(swap({ orderId: 42n, expiresAt: 1_700_000_120, autoConsume: false }))).toBeUndefined();
+  it('leaves a manual-claim order Confirmed until the wallet returns its unfilled offer (#2635)', () => {
+    const manual = { orderId: 42n, expiresAt: 1_700_000_120, autoConsume: false };
+    expect(swapSettlementOf(swap(manual))).toBeUndefined();
+    expect(swapSettlementOf(swap({ ...manual, expiryTriggeredAt: 1_700_000_120 }))).toBe('reclaiming');
+    expect(swapSettlementOf(swap({ ...manual, expiryTriggeredAt: 1_700_000_120, reclaimedAt: 1_700_000_130 }))).toBe(
+      'reclaimed'
+    );
   });
 
   it('leaves a legacy order without an expiry Confirmed rather than pending forever', () => {

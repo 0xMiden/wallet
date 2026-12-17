@@ -6709,13 +6709,10 @@ describe('HistoryDetails swap order actions', () => {
     expect(screen.getByTestId('swap-cancel-order-error')).toHaveTextContent('settles manually');
   });
 
-  it('offers no cancel on an order the wallet was told not to settle', async () => {
-    // `reconcileSwapOrderNotes` skips a manual-consume order outright, so the
-    // stamp the cancel writes would never be acted on - the claim route is that
-    // order's only real exit, and it is what the card offers instead.
+  it('offers the cancel beside the claim route on an order with Auto accept off (#2635)', async () => {
     await openOrder({ autoConsume: false });
 
-    expect(screen.queryByTestId('swap-cancel-order-button')).not.toBeInTheDocument();
+    expect(screen.getByTestId('swap-cancel-order-button')).toBeInTheDocument();
     expect(screen.getByText('swapOpenPendingNotes')).toBeInTheDocument();
   });
 
