@@ -137,18 +137,19 @@ In `deduct` mode the Worker calculates the fee from the expected gas cost in the
 ```
 expected gas price = next-block base fee + priority fee
 expected cost      = estimated gas × expected gas price
-quoted fee         = expected cost × price(native in USD) ÷ price(token in USD) × 1.15
+quoted fee         = expected cost × price(native in USD) ÷ price(token in USD)
 ```
 
+- The fee has no margin. The estimated gas is the smallest gas limit at which the batch passes, so it is never below the gas that the batch uses. A batch with storage refunds or nested calls uses clearly less (a Circle burn on Arbitrum: 745,869 gas used for an estimate of 919,461).
 - Round the quote up to a whole fee token base unit. The minimum is 1 base unit. A native-coin fee uses the cost in wei.
 - The Worker reads ERC-20 decimals from `decimals()` and keeps them in isolate memory. A token that fails to answer or reports more than 36 gives `503 service_unavailable`.
 - The Worker signs each quote for its chain, deposit address, Calibur batch nonce, fee token, recipient, amount, expected gas units and expiry. The quote is valid for 120 seconds. The relayer covers gas price increases after quoting.
 - On submission the Worker checks the signature and simulates the signed batch. The simulation can use up to `floor(quote gas × 115 / 95)` gas. The allowance covers differences between the two gas estimates.
 - For broadcast the Worker sets `maxFeePerGas` to twice the next-block base fee plus the priority fee. The gas limit is the signed batch estimate plus 20%.
 
-For 250,000 gas at an expected price of 0.021 gwei, the expected cost is 0.00000525 ETH. At 3,456.78 USD per ETH and 1 USD per USDC, the quote is 0.020871 USDC after the 15% buffer and rounding.
+For 250,000 gas at an expected price of 0.021 gwei, the expected cost is 0.00000525 ETH. At 3,456.78 USD per ETH and 1 USD per USDC, the quote is 0.018149 USDC after rounding up.
 
-The quote signature binds the chain, the address, the batch nonce, the fee token, the recipient, the fee amount, the gas and `validUntil` (`src/fee-quote-proof.ts`). It does not bind the calls. Thus a wallet can ask for the quote with a provisional amount, and then relay a batch whose bridge amount is the amount at the address less the quoted fee. The deposit flow of the wallet does this, so that nothing stays at the deposit address. The relay limits the cost of other calls with its gas check: an estimate above `floor(quote gas × (100 + QUOTE_MARGIN_PERCENT) / (100 − GAS_ESTIMATE_TOLERANCE_PERCENT))` gives `invalid_fee_quote` (`maxGasForQuote` in `src/fee.ts`; the values are 15 and 5, thus `quote gas × 115 / 95`). A change that binds the calls into the quote breaks this wallet flow, and `test/quote-calls.test.ts` then fails.
+The quote signature binds the chain, the address, the batch nonce, the fee token, the recipient, the fee amount, the gas and `validUntil` (`src/fee-quote-proof.ts`). It does not bind the calls. Thus a wallet can ask for the quote with a provisional amount, and then relay a batch whose bridge amount is the amount at the address less the quoted fee. The deposit flow of the wallet does this, so that nothing stays at the deposit address. The relay limits the cost of other calls with its gas check: an estimate above `floor(quote gas × (100 + QUOTE_GAS_ALLOWANCE_PERCENT) / (100 − GAS_ESTIMATE_TOLERANCE_PERCENT))` gives `invalid_fee_quote` (`maxGasForQuote` in `src/fee.ts`; the values are 15 and 5, thus `quote gas × 115 / 95`). A change that binds the calls into the quote breaks this wallet flow, and `test/quote-calls.test.ts` then fails.
 
 ## Prices
 
@@ -213,7 +214,7 @@ quote gas = batch estimate
 | `HASH_GAS_PER_CALL` | 3 000 | The EIP-712 hash of each call in the signed path, which the empty calibration batch does not have |
 | `HASH_GAS_PER_BYTE` | 2 | The hash of the call data and one more copy of the batch into memory in the signed path |
 | `VARIABLE_CALLDATA_BYTES` | 105 | Calldata bytes that the quote does not know: the fee amount (32), the sequence (8), the signature (65) |
-| `QUOTE_MARGIN_PERCENT` / `GAS_ESTIMATE_TOLERANCE_PERCENT` | 15 % / 5 % | The quote margin can cover price changes. The gas allowance also accounts for differences in the two estimates. |
+| `QUOTE_GAS_ALLOWANCE_PERCENT` / `GAS_ESTIMATE_TOLERANCE_PERCENT` | 15 % / 5 % | The gas check of the relay route only: how far the signed estimate can be above the gas of the quote. The fee has no margin. |
 
 Why not one constant for the signed path: on Base Sepolia the signed path of an empty batch measures about 37 500 gas, on Ethereum Sepolia about 125 700 (its newer gas schedule prices the first write of the nonce slot higher), and with an authorization about 62 600 and 364 400. Why an empty calibration batch: a batch with much calldata pays the EIP-7623 floor price, and a calibration batch at the floor would measure the floor; the floor term of the formula covers a user batch at the floor. A calibration batch with as many empty calls as the user batch was tried: on Ethereum Sepolia its per-call cost was not the same in the two paths, and it measured less than the real difference, so the per-call part stays a constant.
 

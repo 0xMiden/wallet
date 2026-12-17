@@ -209,7 +209,7 @@ sees only the reports of its own chain and address while it is open, in this rea
 ### The fee rule (`deduct` mode)
 
 The service is not trusted for anything that decides where funds go or what they cost. In `deduct` mode the relay
-uses the batch simulation, the expected gas price and a 15% buffer to quote the fee in the fee token. There is no fixed fee table. In `sponsor` mode there is no fee, no quote and no fee call.
+uses the batch simulation and the expected gas price to quote the fee in the fee token, with no margin. There is no fixed fee table. In `sponsor` mode there is no fee, no quote and no fee call.
 
 - The wallet pays a fee to one recipient only, for every chain: the `relay.feeRecipient` of the remote config, else
   its `relay.executor` (`configuredFeeRecipient`). The executor is the relayer, which pays the gas. In `deduct` mode
