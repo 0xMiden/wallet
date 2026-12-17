@@ -2,6 +2,7 @@
 
 ## 1.19.6 (TBD)
 
+- [FEAT][all] Add Burner Shield key derivation, IndexedDB v5.2 stores, shared bridge/tab types, and explore/badge schema support (#2658).
 - [FEAT][all] Add Burner Shield Calibur EIP-7702 relay client, simulation trace parser, and $0.50 fee-cap gas quoting (#2658).
 - [CHANGE][all] Hide Seasonal Rewards UI surfaces and notifications behind the Rewards UI feature flag while keeping Badges enabled (#2678).
 - [FIX][ci] Reconcile the mainnet nightly native round trip failure in run 49896058787 after a concurrent external USDCX top-up settled cleanly into Guardian's vault.

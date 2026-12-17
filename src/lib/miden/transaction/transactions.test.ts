@@ -864,6 +864,53 @@ describe('transactions utilities', () => {
       );
     });
 
+    it('sets extraInputs.shieldFunding: true only when shieldFunding: true is passed', async () => {
+      await initiateBridgedSendTransaction(
+        'account-a',
+        10n,
+        'faucet-a',
+        '0xrecipient',
+        1,
+        'agglayer',
+        '0xbuilt',
+        new Uint8Array([1]),
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        AGGLAYER_RECOVERY
+      );
+      const withoutShield = mockQueueOutgoingTransaction.mock.calls.at(-1)?.[0];
+      if (!(withoutShield instanceof BridgedSendTransaction)) throw new Error('Missing bridged-send row');
+      expect(withoutShield.extraInputs).not.toHaveProperty('shieldFunding');
+
+      await initiateBridgedSendTransaction(
+        'account-a',
+        10n,
+        'faucet-a',
+        '0xrecipient',
+        1,
+        'agglayer',
+        '0xbuilt',
+        new Uint8Array([1]),
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        AGGLAYER_RECOVERY,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        true
+      );
+      const withShield = mockQueueOutgoingTransaction.mock.calls.at(-1)?.[0];
+      if (!(withShield instanceof BridgedSendTransaction)) throw new Error('Missing bridged-send row');
+      expect(withShield.extraInputs.shieldFunding).toBe(true);
+    });
+
     it('records the one note its request was built with on the Earn deposit row it queues', async () => {
       await initiateEarnDepositTransaction(
         'account-a',

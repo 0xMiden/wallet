@@ -204,6 +204,8 @@ export async function clearStorage(clearDb: boolean = true, keep: readonly strin
     await Repo.perpsTransfers.clear();
     await Repo.predictionsTransfers.clear();
     await Repo.claimPackets.clear();
+    await Repo.shieldBurners?.clear();
+    await Repo.shieldRelayJobs?.clear();
   }
   await resetNativeAssetCache();
   // Rediscover now rather than on first use: the wallet being created or imported reads its
@@ -296,6 +298,8 @@ export async function resetStorageDestructive({
     await Repo.perpsTransfers.clear().catch(() => {});
     await Repo.predictionsTransfers.clear().catch(() => {});
     await Repo.claimPackets.clear().catch(() => {});
+    await Repo.shieldBurners?.clear().catch(() => {});
+    await Repo.shieldRelayJobs?.clear().catch(() => {});
     await Repo.portfolioObservations.clear().catch(() => {});
     await Repo.positionEvents.clear().catch(() => {});
     await Repo.rewardsReceipts?.clear().catch(() => {});
@@ -368,6 +372,8 @@ export async function clearClientStorage(): Promise<void> {
   await Repo.perpsTransfers.clear();
   await Repo.predictionsTransfers.clear();
   await Repo.claimPackets.clear();
+  await Repo.shieldBurners?.clear();
+  await Repo.shieldRelayJobs?.clear();
 }
 
 /**
@@ -381,4 +387,6 @@ export async function clearClientStorageAfterRestore(): Promise<void> {
   clearEphemeralClaimSecrets();
   await runClientStorageCleanup(isDesktop(), true);
   await Repo.claimPackets.clear();
+  await Repo.shieldBurners?.clear();
+  await Repo.shieldRelayJobs?.clear();
 }
