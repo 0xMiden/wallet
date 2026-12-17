@@ -2,6 +2,7 @@
 
 ## 1.19.6 (TBD)
 
+- [FIX][all] Preserve the cached token list across wallet recovery and resets, and allow re-fetching in an open session if the cache is removed (#2664).
 - [FEAT][all] Add Burner Shield Calibur EIP-7702 relay client, simulation trace parser, and $0.50 fee-cap gas quoting (#2658).
 - [CHANGE][all] Hide Seasonal Rewards UI surfaces and notifications behind the Rewards UI feature flag while keeping Badges enabled (#2678).
 - [FIX][ci] Reconcile the mainnet nightly native round trip failure in run 49896058787 after a concurrent external USDCX top-up settled cleanly into Guardian's vault.

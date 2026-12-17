@@ -7067,4 +7067,21 @@ describe('Vault non-destructive pre-commit validation (#2360)', () => {
     expect(order).toEqual(['prepare', 'admitted', 'beforeCommit', 'clearStorage', 'adopt']);
     expect(await vault.fetchAccounts()).toHaveLength(1);
   });
+
+  it('Vault.spawnFromHotKey preserves token_list_cache_v2:mainnet across Guardian recovery storage clear', async () => {
+    await seedExistingWallet();
+    const cachedTokenList = {
+      fetchedAt: 1_800_000_000_000,
+      body: { tokens: [{ network: 'mainnet', faucetId: 'm1a' }] }
+    };
+    memoryStore['token_list_cache_v2:mainnet'] = cachedTokenList;
+    memoryStore['bridge_config_v1:mainnet'] = { fetchedAt: 1_800_000_000_000, body: {} };
+    memoryStore['bridge_config_derived_v2:mainnet'] = { network: 'mainnet', version: 1 };
+
+    await Vault.spawnFromHotKey(NEW_PW, PAIR, ENDPOINT);
+
+    expect(memoryStore['token_list_cache_v2:mainnet']).toEqual(cachedTokenList);
+    expect(memoryStore['bridge_config_v1:mainnet']).toBeDefined();
+    expect(memoryStore['bridge_config_derived_v2:mainnet']).toBeDefined();
+  });
 });
