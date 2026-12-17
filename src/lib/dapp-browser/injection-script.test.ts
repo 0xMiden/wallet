@@ -982,6 +982,121 @@ describe('login key', () => {
   });
 });
 
+describe('cosign & multisig proposal approval', () => {
+  it('exposes requestGuardianAuth and requestMultisigProposalApproval and converts Uint8Array fields', async () => {
+    const win = makeWindow();
+    inject(win);
+    expect(typeof win.midenWallet.requestGuardianAuth).toBe('function');
+    expect(typeof win.midenWallet.requestMultisigProposalApproval).toBe('function');
+
+    await callAndResolve(win, () => win.midenWallet.connect('ALL', 'testnet', []), {
+      network: 'testnet',
+      accountId: '0xabc',
+      privateDataPermission: 'ALL',
+      allowedPrivateData: [],
+      publicKey: u8ToB64Local(new Uint8Array([0x05, 0x06]))
+    });
+
+    const operation = {
+      kind: 'lookup',
+      guardianEndpoint: 'https://guardian.testnet.miden.io',
+      keyCommitmentHex: '0x' + '11'.repeat(32),
+      timestampMs: 1_700_000_000_000
+    };
+    const sigBytes = new Uint8Array([1, 2, 3, 4]);
+    const pubBytes = new Uint8Array([5, 6]);
+    const commitBytes = new Uint8Array([7, 8]);
+
+    const authPromise = win.midenWallet.requestGuardianAuth(operation);
+    const authMsg = lastMessage(win);
+    expect(authMsg.payload).toEqual({
+      type: 'GUARDIAN_AUTH_REQUEST',
+      version: 1,
+      sourceAccountId: '0xabc',
+      sourcePublicKey: '0506',
+      operation
+    });
+    respond(win, authMsg.reqId, {
+      type: 'MIDEN_PAGE_RESPONSE',
+      payload: {
+        type: 'GUARDIAN_AUTH_RESPONSE',
+        signature: u8ToB64Local(sigBytes),
+        scheme: 'ecdsa',
+        publicKey: u8ToB64Local(pubBytes),
+        signedCommitment: u8ToB64Local(commitBytes)
+      }
+    });
+    const authRes = await authPromise;
+    expect(Array.from(authRes.signature)).toEqual([1, 2, 3, 4]);
+    expect(authRes.scheme).toBe('ecdsa');
+    expect(Array.from(authRes.publicKey)).toEqual([5, 6]);
+    expect(Array.from(authRes.signedCommitment)).toEqual([7, 8]);
+
+    const summary = new Uint8Array([9, 10, 11]);
+    const propPromise = win.midenWallet.requestMultisigProposalApproval(summary, {
+      multisigAccountId: 'mtst1ms',
+      guardianEndpoint: 'https://g'
+    });
+    const propMsg = lastMessage(win);
+    expect(propMsg.payload).toEqual({
+      type: 'MULTISIG_PROPOSAL_APPROVAL_REQUEST',
+      sourceAccountId: '0xabc',
+      sourcePublicKey: '0506',
+      txSummary: u8ToB64Local(summary),
+      multisigAccountId: 'mtst1ms',
+      guardianEndpoint: 'https://g'
+    });
+    respond(win, propMsg.reqId, {
+      type: 'MIDEN_PAGE_RESPONSE',
+      payload: {
+        type: 'MULTISIG_PROPOSAL_APPROVAL_RESPONSE',
+        signature: u8ToB64Local(sigBytes),
+        scheme: 'falcon',
+        signedCommitment: u8ToB64Local(commitBytes)
+      }
+    });
+    const propRes = await propPromise;
+    expect(Array.from(propRes.signature)).toEqual([1, 2, 3, 4]);
+    expect(propRes.scheme).toBe('falcon');
+    expect('publicKey' in propRes).toBe(false);
+    expect(Array.from(propRes.signedCommitment)).toEqual([7, 8]);
+  });
+
+  it('rejects when disconnected or when the wallet refuses the request', async () => {
+    const win = makeWindow();
+    inject(win);
+    await expect(
+      win.midenWallet.requestGuardianAuth({
+        kind: 'lookup',
+        guardianEndpoint: 'https://g',
+        keyCommitmentHex: '0x' + '11'.repeat(32),
+        timestampMs: 1
+      })
+    ).rejects.toThrow();
+    await expect(win.midenWallet.requestMultisigProposalApproval(new Uint8Array([1]))).rejects.toThrow();
+
+    await callAndResolve(win, () => win.midenWallet.connect('ALL', 'testnet', []), {
+      network: 'testnet',
+      accountId: '0xabc',
+      privateDataPermission: 'ALL',
+      allowedPrivateData: [],
+      publicKey: u8ToB64Local(new Uint8Array([1]))
+    });
+    const p = win.midenWallet.requestGuardianAuth({
+      kind: 'lookup',
+      guardianEndpoint: 'https://g',
+      keyCommitmentHex: '0x' + '11'.repeat(32),
+      timestampMs: 1
+    });
+    respond(win, lastMessage(win).reqId, {
+      type: 'MIDEN_PAGE_ERROR_RESPONSE',
+      payload: null,
+      error: 'NOT_GRANTED'
+    });
+    await expect(p).rejects.toMatchObject({ name: 'NotGrantedMidenWalletError', message: 'NOT_GRANTED' });
+  });
+});
+
 describe('account switch (#174)', () => {
   // The host names the network by id in the connect answer and by RPC URL in the poll answer
   // (lib/miden/back/dapp.ts), so these tests connect the way the product does.

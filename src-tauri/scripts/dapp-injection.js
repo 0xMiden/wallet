@@ -541,6 +541,46 @@
         return { noteId: res.noteId };
       }
 
+      async requestGuardianAuth(operation) {
+        if (!this.address || !this.publicKey) {
+          throw new Error('Wallet is not connected');
+        }
+        const res = await request({
+          type: 'GUARDIAN_AUTH_REQUEST',
+          version: 1,
+          sourceAccountId: this.address,
+          sourcePublicKey: uint8ArrayToHex(this.publicKey),
+          operation,
+        });
+        return {
+          signature: base64ToUint8Array(res.signature),
+          scheme: res.scheme,
+          ...(res.publicKey !== undefined ? { publicKey: base64ToUint8Array(res.publicKey) } : {}),
+          signedCommitment: base64ToUint8Array(res.signedCommitment),
+        };
+      }
+
+      async requestMultisigProposalApproval(txSummary, options) {
+        if (!this.address || !this.publicKey) {
+          throw new Error('Wallet is not connected');
+        }
+        const txSummaryB64 = typeof txSummary === 'string' ? txSummary : uint8ArrayToBase64(txSummary);
+        const res = await request({
+          type: 'MULTISIG_PROPOSAL_APPROVAL_REQUEST',
+          sourceAccountId: this.address,
+          sourcePublicKey: uint8ArrayToHex(this.publicKey),
+          txSummary: txSummaryB64,
+          ...(options?.multisigAccountId !== undefined ? { multisigAccountId: options.multisigAccountId } : {}),
+          ...(options?.guardianEndpoint !== undefined ? { guardianEndpoint: options.guardianEndpoint } : {}),
+        });
+        return {
+          signature: base64ToUint8Array(res.signature),
+          scheme: res.scheme,
+          ...(res.publicKey !== undefined ? { publicKey: base64ToUint8Array(res.publicKey) } : {}),
+          signedCommitment: base64ToUint8Array(res.signedCommitment),
+        };
+      }
+
       async waitForTransaction(txId) {
         const res = await request({
           type: 'WAIT_FOR_TRANSACTION_REQUEST',

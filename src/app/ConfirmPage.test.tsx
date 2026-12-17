@@ -1436,6 +1436,171 @@ describe('loginSign payload', () => {
 });
 
 // ---------------------------------------------------------------------------
+// guardianAuth / multisigProposalApproval payloads
+// ---------------------------------------------------------------------------
+
+describe('guardianAuth and multisigProposalApproval payloads', () => {
+  const DIGEST_HEX = `0x${'ab'.repeat(32)}`;
+  const COMMIT_HEX = `0x${'cd'.repeat(32)}`;
+
+  const guardianAuthPayload = (operation: Record<string, unknown>, extra: Record<string, unknown> = {}) => ({
+    type: 'guardianAuth',
+    ...baseFields(),
+    sourcePublicKey: 'pk-1',
+    accountId: ACCOUNT.publicKey,
+    operation,
+    digestHex: DIGEST_HEX,
+    preview: null,
+    ...extra
+  });
+
+  const multisigPayload = () => ({
+    type: 'multisigProposalApproval',
+    ...baseFields(),
+    sourcePublicKey: 'pk-1',
+    accountId: ACCOUNT.publicKey,
+    multisigAccountId: 'mtst1ms',
+    proposalCommitmentHex: COMMIT_HEX,
+    signingEffects: {
+      view: {
+        account: 'mtst1ms',
+        outgoing: [],
+        incoming: [],
+        outgoingNfts: [],
+        incomingNfts: [],
+        unlistedAssets: 0,
+        inputNotesConsumed: 0,
+        outputNotesCreated: 1,
+        storageChanged: false
+      }
+    },
+    preview: null
+  });
+
+  it('renders sessionGrant, sessionRevokeAll, lookup, and accountRequest with AdvancedDetails digest toggle', async () => {
+    setPayload(
+      guardianAuthPayload({
+        kind: 'sessionGrant',
+        guardianEndpoint: 'https://guardian.testnet.miden.io',
+        signerCommitment: `0x${'11'.repeat(32)}`,
+        sessionPublicKey: `0x02${'22'.repeat(32)}`,
+        issuedAt: 1_700_000_000,
+        expiresAt: 1_700_003_600,
+        guardianCommitment: `0x${'33'.repeat(32)}`,
+        network: 'testnet'
+      })
+    );
+    const view1 = render(<ConfirmPage />);
+    expect(screen.getByTestId('confirm-guardian-auth-headline')).toHaveTextContent('guardianAuthSessionGrantTitle');
+    expect(screen.getByTestId('confirm-guardian-auth-endpoint')).toHaveTextContent('https://guardian.testnet.miden.io');
+    view1.unmount();
+
+    setPayload(
+      guardianAuthPayload({
+        kind: 'sessionRevokeAll',
+        guardianEndpoint: 'https://guardian.testnet.miden.io',
+        signerCommitment: `0x${'11'.repeat(32)}`,
+        timestampMs: 1_700_000_000_000
+      })
+    );
+    const view2 = render(<ConfirmPage />);
+    expect(screen.getByTestId('confirm-guardian-auth-headline')).toHaveTextContent('guardianAuthRevokeAllTitle');
+    view2.unmount();
+
+    setPayload(
+      guardianAuthPayload({
+        kind: 'lookup',
+        guardianEndpoint: 'https://guardian.testnet.miden.io',
+        keyCommitmentHex: `0x${'11'.repeat(32)}`,
+        timestampMs: 1_700_000_000_000
+      })
+    );
+    const view3 = render(<ConfirmPage />);
+    expect(screen.getByTestId('confirm-guardian-auth-headline')).toHaveTextContent('guardianAuthLookupTitle');
+    view3.unmount();
+
+    setPayload(
+      guardianAuthPayload(
+        {
+          kind: 'accountRequest',
+          guardianEndpoint: 'https://guardian.testnet.miden.io',
+          accountId: 'mtst1ms',
+          timestampMs: 1_700_000_000_000,
+          payload: { action: 'ping' }
+        },
+        { canonicalPayloadJson: '{"action":"ping"}' }
+      )
+    );
+    const view4 = render(<ConfirmPage />);
+    expect(screen.getByTestId('confirm-guardian-auth-headline')).toHaveTextContent('guardianAuthAccountRequestTitle');
+    expect(screen.getByTestId('confirm-guardian-auth-target')).toHaveTextContent('mtst1ms');
+    expect(screen.getByTestId('confirm-guardian-auth-payload')).toHaveTextContent('{"action":"ping"}');
+    fireEvent.click(screen.getByTestId('advanced-details-toggle'));
+    expect(screen.getByTestId('confirm-guardian-auth-digest')).toHaveTextContent(DIGEST_HEX);
+    view4.unmount();
+
+    setPayload(
+      guardianAuthPayload({
+        kind: 'accountRequest',
+        guardianEndpoint: 'https://guardian.testnet.miden.io',
+        accountId: 'mtst1ms',
+        timestampMs: 1_700_000_000_000,
+        legacyAccountTimestampOnly: true
+      })
+    );
+    render(<ConfirmPage />);
+    expect(screen.getByText('guardianAuthLegacyFormat')).toBeInTheDocument();
+  });
+
+  it('approves and declines guardianAuth via confirmDAppSign', async () => {
+    ctx.confirmDAppSign.mockResolvedValue(undefined);
+    setPayload(
+      guardianAuthPayload({
+        kind: 'lookup',
+        guardianEndpoint: 'https://guardian.testnet.miden.io',
+        keyCommitmentHex: `0x${'11'.repeat(32)}`,
+        timestampMs: 1_700_000_000_000
+      })
+    );
+
+    const view = render(<ConfirmPage />);
+    await act(async () => {
+      fireEvent.click(screen.getByTestId(ConfirmPageSelectors.GuardianAuth_AcceptButton));
+    });
+    await waitFor(() => expect(ctx.confirmDAppSign).toHaveBeenCalledWith('req-1', true));
+    view.unmount();
+
+    render(<ConfirmPage />);
+    await act(async () => {
+      fireEvent.click(screen.getByTestId(ConfirmPageSelectors.GuardianAuth_RejectButton));
+    });
+    await waitFor(() => expect(ctx.confirmDAppSign).toHaveBeenCalledWith('req-1', false));
+  });
+
+  it('renders multisigProposalApproval details and approves or declines via confirmDAppSign', async () => {
+    ctx.confirmDAppSign.mockResolvedValue(undefined);
+    setPayload(multisigPayload());
+
+    const view = render(<ConfirmPage />);
+    expect(screen.getByTestId('confirm-multisig-proposal-headline')).toHaveTextContent('multisigProposalTitle');
+    expect(screen.getByTestId('confirm-multisig-account')).toHaveTextContent('mtst1ms');
+    expect(screen.getByTestId('confirm-multisig-commitment')).toHaveTextContent(COMMIT_HEX);
+    expect(screen.getByTestId('tx-asset-view')).toBeInTheDocument();
+    await act(async () => {
+      fireEvent.click(screen.getByTestId(ConfirmPageSelectors.MultisigProposal_AcceptButton));
+    });
+    await waitFor(() => expect(ctx.confirmDAppSign).toHaveBeenCalledWith('req-1', true));
+    view.unmount();
+
+    render(<ConfirmPage />);
+    await act(async () => {
+      fireEvent.click(screen.getByTestId(ConfirmPageSelectors.MultisigProposal_RejectButton));
+    });
+    await waitFor(() => expect(ctx.confirmDAppSign).toHaveBeenCalledWith('req-1', false));
+  });
+});
+
+// ---------------------------------------------------------------------------
 // assets / importPrivateNote / consumableNotes (noPreview default + onConfirm)
 // ---------------------------------------------------------------------------
 

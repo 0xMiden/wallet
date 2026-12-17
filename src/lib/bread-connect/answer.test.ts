@@ -521,6 +521,65 @@ describe('a request link', () => {
     expect(requestAnswer(signed!, session)).toEqual({ response: { type: 'LOGIN_SIGN_RESPONSE', signature: 'BAUG' } });
   });
 
+  it('forwards guardianAuth and multisigProposalApproval requests to the wallet', async () => {
+    const session = await connected();
+    const guardianReq = {
+      type: 'GUARDIAN_AUTH_REQUEST',
+      sourceAccountId: 'acc',
+      sourcePublicKey: 'pk',
+      operation: {
+        kind: 'lookup',
+        guardianEndpoint: 'https://guardian.testnet.miden.io',
+        keyCommitmentHex: '0x01',
+        timestampMs: 1_700_000_000_000
+      }
+    };
+    mockProcessDApp.mockResolvedValueOnce({
+      type: 'GUARDIAN_AUTH_RESPONSE',
+      signature: 'c2ln',
+      scheme: 'ecdsa',
+      publicKey: 'cGs=',
+      signedCommitment: 'Y29t'
+    });
+
+    const authAns = await answerRequestLink(sendRequest(session, guardianReq, NOW).link, { now: NOW });
+    expect(mockProcessDApp).toHaveBeenLastCalledWith(ORIGIN, guardianReq, undefined, NOW + REQUEST_MAX_AGE_MS);
+    expect(requestAnswer(authAns!, session)).toEqual({
+      response: {
+        type: 'GUARDIAN_AUTH_RESPONSE',
+        signature: 'c2ln',
+        scheme: 'ecdsa',
+        publicKey: 'cGs=',
+        signedCommitment: 'Y29t'
+      }
+    });
+
+    const multisigReq = {
+      type: 'MULTISIG_PROPOSAL_APPROVAL_REQUEST',
+      sourceAccountId: 'acc',
+      sourcePublicKey: 'pk',
+      txSummary: 'AQID',
+      multisigAccountId: 'mtst1ms'
+    };
+    mockProcessDApp.mockResolvedValueOnce({
+      type: 'MULTISIG_PROPOSAL_APPROVAL_RESPONSE',
+      signature: 'c2ln',
+      scheme: 'falcon',
+      signedCommitment: 'Y29t'
+    });
+
+    const proposalAns = await answerRequestLink(sendRequest(session, multisigReq, NOW).link, { now: NOW });
+    expect(mockProcessDApp).toHaveBeenLastCalledWith(ORIGIN, multisigReq, undefined, NOW + REQUEST_MAX_AGE_MS);
+    expect(requestAnswer(proposalAns!, session)).toEqual({
+      response: {
+        type: 'MULTISIG_PROPOSAL_APPROVAL_RESPONSE',
+        signature: 'c2ln',
+        scheme: 'falcon',
+        signedCommitment: 'Y29t'
+      }
+    });
+  });
+
   it.each([
     'PERMISSION_REQUEST',
     'DISCONNECT_REQUEST',

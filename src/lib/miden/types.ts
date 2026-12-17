@@ -1,7 +1,7 @@
 import { AllowedPrivateData, PrivateDataPermission, SignKind } from '@miden-sdk/miden-wallet-adapter-base';
 
 import type { SimulatedEffectsWire } from 'app/confirm/simulated-wire';
-import { MidenDAppMetadata } from 'lib/adapter/types';
+import { GuardianAuthOperation, MidenDAppMetadata } from 'lib/adapter/types';
 import type { SerializedSpendingLimitAssessment } from 'lib/miden/spending-limits/types';
 import { ReadyWalletState, WalletMessageBase, WalletNetwork, WalletState } from 'lib/shared/types';
 
@@ -190,6 +190,24 @@ export interface MidenDAppConsumableNotesPayload extends MidenDAppPayloadBase {
 }
 
 // A request that never prompts while unlocked met a locked wallet: the popup only unlocks (#1414).
+export interface MidenDAppGuardianAuthPayload extends MidenDAppPayloadBase {
+  type: 'guardianAuth';
+  sourcePublicKey: string;
+  accountId: string;
+  operation: GuardianAuthOperation;
+  canonicalPayloadJson?: string;
+  digestHex: string;
+}
+
+export interface MidenDAppMultisigProposalApprovalPayload extends MidenDAppPayloadBase {
+  type: 'multisigProposalApproval';
+  sourcePublicKey: string;
+  accountId: string;
+  multisigAccountId: string;
+  proposalCommitmentHex: string;
+  signingEffects: SimulatedEffectsWire;
+}
+
 export interface MidenDAppUnlockPayload extends MidenDAppPayloadBase {
   type: 'unlock';
 }
@@ -201,6 +219,8 @@ export type MidenDAppPayload =
   | MidenDAppPrivateNotesPayload
   | MidenDAppSignPayload
   | MidenDAppLoginSignPayload
+  | MidenDAppGuardianAuthPayload
+  | MidenDAppMultisigProposalApprovalPayload
   | MidenDAppAssetsPayload
   | MidenDAppImportPrivateNotePayload
   | MidenDAppConsumableNotesPayload

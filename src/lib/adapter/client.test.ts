@@ -29,8 +29,10 @@ import {
   requestConsumableNotes,
   requestConsume,
   requestDisconnect,
+  requestGuardianAuth,
   requestGuardianInfo,
   requestLoginKey,
+  requestMultisigProposalApproval,
   requestPermission,
   requestPrivateNotes,
   requestSend,
@@ -319,6 +321,113 @@ describe('request-based functions', () => {
     );
     deliverPageResponse({ type: MidenDAppMessageType.GuardianInfoResponse, guardianInfo });
     await expect(p).resolves.toBe(guardianInfo);
+  });
+
+  it('requestGuardianAuth posts versioned request and strips omitted publicKey when absent', async () => {
+    const operation = {
+      kind: 'lookup' as const,
+      guardianEndpoint: 'https://guardian.testnet.miden.io',
+      keyCommitmentHex: '0x' + '11'.repeat(32),
+      timestampMs: 1_700_000_000_000
+    };
+    const p1 = requestGuardianAuth('acc-1', 'pk-1', operation);
+    expect(postSpy).toHaveBeenCalledWith(
+      {
+        type: MidenPageMessageType.Request,
+        payload: {
+          type: MidenDAppMessageType.GuardianAuthRequest,
+          version: 1,
+          sourceAccountId: 'acc-1',
+          sourcePublicKey: 'pk-1',
+          operation
+        },
+        reqId: 'id'
+      },
+      ORIGIN
+    );
+    deliverPageResponse({
+      type: MidenDAppMessageType.GuardianAuthResponse,
+      signature: 'c2ln',
+      scheme: 'ecdsa',
+      publicKey: 'cGs=',
+      signedCommitment: 'Y29t'
+    });
+    await expect(p1).resolves.toEqual({
+      signature: 'c2ln',
+      scheme: 'ecdsa',
+      publicKey: 'cGs=',
+      signedCommitment: 'Y29t'
+    });
+
+    const p2 = requestGuardianAuth('acc-1', 'pk-1', operation);
+    deliverPageResponse({
+      type: MidenDAppMessageType.GuardianAuthResponse,
+      signature: 'c2ln',
+      scheme: 'falcon',
+      signedCommitment: 'Y29t'
+    });
+    const r2 = await p2;
+    expect(r2).toEqual({ signature: 'c2ln', scheme: 'falcon', signedCommitment: 'Y29t' });
+    expect('publicKey' in r2).toBe(false);
+  });
+
+  it('requestMultisigProposalApproval forwards optional options and omits optional response publicKey when absent', async () => {
+    const p1 = requestMultisigProposalApproval('acc-1', 'pk-1', 'AQID', {
+      multisigAccountId: 'mtst1ms',
+      guardianEndpoint: 'https://g'
+    });
+    expect(postSpy).toHaveBeenCalledWith(
+      {
+        type: MidenPageMessageType.Request,
+        payload: {
+          type: MidenDAppMessageType.MultisigProposalApprovalRequest,
+          sourceAccountId: 'acc-1',
+          sourcePublicKey: 'pk-1',
+          txSummary: 'AQID',
+          multisigAccountId: 'mtst1ms',
+          guardianEndpoint: 'https://g'
+        },
+        reqId: 'id'
+      },
+      ORIGIN
+    );
+    deliverPageResponse({
+      type: MidenDAppMessageType.MultisigProposalApprovalResponse,
+      signature: 'c2ln',
+      scheme: 'ecdsa',
+      publicKey: 'cGs=',
+      signedCommitment: 'Y29t'
+    });
+    await expect(p1).resolves.toEqual({
+      signature: 'c2ln',
+      scheme: 'ecdsa',
+      publicKey: 'cGs=',
+      signedCommitment: 'Y29t'
+    });
+
+    const p2 = requestMultisigProposalApproval('acc-1', 'pk-1', 'AQID');
+    expect(postSpy).toHaveBeenLastCalledWith(
+      {
+        type: MidenPageMessageType.Request,
+        payload: {
+          type: MidenDAppMessageType.MultisigProposalApprovalRequest,
+          sourceAccountId: 'acc-1',
+          sourcePublicKey: 'pk-1',
+          txSummary: 'AQID'
+        },
+        reqId: 'id'
+      },
+      ORIGIN
+    );
+    deliverPageResponse({
+      type: MidenDAppMessageType.MultisigProposalApprovalResponse,
+      signature: 'c2ln',
+      scheme: 'falcon',
+      signedCommitment: 'Y29t'
+    });
+    const r2 = await p2;
+    expect(r2).toEqual({ signature: 'c2ln', scheme: 'falcon', signedCommitment: 'Y29t' });
+    expect('publicKey' in r2).toBe(false);
   });
 
   it('importPrivateNote returns the note id', async () => {

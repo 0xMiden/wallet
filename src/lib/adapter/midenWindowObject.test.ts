@@ -48,6 +48,8 @@ jest.mock('lib/adapter/client', () => ({
   signBytes: jest.fn(),
   requestLoginKey: jest.fn(),
   signLoginBytes: jest.fn(),
+  requestGuardianAuth: jest.fn(),
+  requestMultisigProposalApproval: jest.fn(),
   importPrivateNote: jest.fn(),
   requestAssets: jest.fn(),
   requestConsumableNotes: jest.fn(),
@@ -615,6 +617,88 @@ describe('MidenWindowObject', () => {
       expect(mockClient.onPermissionChange).not.toHaveBeenCalled();
       expect(obj.address).toBeUndefined();
       expect(obj.permission).toBeUndefined();
+    });
+  });
+
+  describe('cosign & multisig proposal approval', () => {
+    const operation = {
+      kind: 'lookup' as const,
+      guardianEndpoint: 'https://guardian.testnet.miden.io',
+      keyCommitmentHex: '0x' + '11'.repeat(32),
+      timestampMs: 1_700_000_000_000
+    };
+
+    it('requestGuardianAuth forwards hex publicKey, operation and decodes Uint8Array response with/without publicKey', async () => {
+      const obj = makeConnected();
+      obj.publicKey = new Uint8Array(32).fill(1);
+      mockClient.requestGuardianAuth
+        .mockResolvedValueOnce({
+          signature: Buffer.from([1, 2, 3]).toString('base64'),
+          scheme: 'ecdsa',
+          publicKey: Buffer.from([4, 5]).toString('base64'),
+          signedCommitment: Buffer.from([6, 7]).toString('base64')
+        })
+        .mockResolvedValueOnce({
+          signature: Buffer.from([8, 9]).toString('base64'),
+          scheme: 'falcon',
+          signedCommitment: Buffer.from([10, 11]).toString('base64')
+        });
+
+      const r1 = await obj.requestGuardianAuth(operation);
+      expect(mockClient.requestGuardianAuth).toHaveBeenCalledWith(ADDRESS, '01'.repeat(32), operation);
+      expect(r1).toEqual({
+        signature: new Uint8Array([1, 2, 3]),
+        scheme: 'ecdsa',
+        publicKey: new Uint8Array([4, 5]),
+        signedCommitment: new Uint8Array([6, 7])
+      });
+
+      const r2 = await obj.requestGuardianAuth(operation);
+      expect(r2).toEqual({
+        signature: new Uint8Array([8, 9]),
+        scheme: 'falcon',
+        signedCommitment: new Uint8Array([10, 11])
+      });
+      expect('publicKey' in r2).toBe(false);
+    });
+
+    it('requestMultisigProposalApproval encodes txSummary and forwards optional options', async () => {
+      const obj = makeConnected();
+      obj.publicKey = new Uint8Array(32).fill(2);
+      mockClient.requestMultisigProposalApproval.mockResolvedValueOnce({
+        signature: Buffer.from([12, 13]).toString('base64'),
+        scheme: 'falcon',
+        signedCommitment: Buffer.from([14, 15]).toString('base64')
+      });
+
+      const res = await obj.requestMultisigProposalApproval(new Uint8Array([1, 2, 3]), {
+        multisigAccountId: 'mtst1ms',
+        guardianEndpoint: 'https://g'
+      });
+      expect(mockClient.requestMultisigProposalApproval).toHaveBeenCalledWith(
+        ADDRESS,
+        '02'.repeat(32),
+        Buffer.from([1, 2, 3]).toString('base64'),
+        { multisigAccountId: 'mtst1ms', guardianEndpoint: 'https://g' }
+      );
+      expect(res).toEqual({
+        signature: new Uint8Array([12, 13]),
+        scheme: 'falcon',
+        signedCommitment: new Uint8Array([14, 15])
+      });
+    });
+
+    it('throws WalletError when disconnected or publicKey is missing', async () => {
+      const obj = new MidenWindowObject();
+      await expect(obj.requestGuardianAuth(operation)).rejects.toThrow('Wallet is not connected');
+      await expect(obj.requestMultisigProposalApproval(new Uint8Array([1]))).rejects.toThrow('Wallet is not connected');
+
+      const noKey = makeConnected();
+      noKey.publicKey = undefined;
+      await expect(noKey.requestGuardianAuth(operation)).rejects.toThrow('Wallet is not connected');
+      await expect(noKey.requestMultisigProposalApproval(new Uint8Array([1]))).rejects.toThrow(
+        'Wallet is not connected'
+      );
     });
   });
 });

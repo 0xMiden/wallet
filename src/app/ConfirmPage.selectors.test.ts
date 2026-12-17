@@ -11,7 +11,7 @@ import { ConfirmPageSelectors } from './ConfirmPage.selectors';
 // the enum emits.
 
 describe('ConfirmPageSelectors', () => {
-  // Verbatim expected mapping, one entry per source member (all 29).
+  // Verbatim expected mapping, one entry per source member (all 33).
   const EXPECTED: Record<string, string> = {
     ConnectAction_CancelButton: 'ConfirmPage/ConnectAction/CancelButton',
     ConnectAction_RetryButton: 'ConfirmPage/ConnectAction/RetryButton',
@@ -41,7 +41,11 @@ describe('ConfirmPageSelectors', () => {
     RequestImportPrivateNote_RejectButton: 'ConfirmPage/RequestImportPrivateNote/RejectButton',
     RequestImportPrivateNote_AcceptButton: 'ConfirmPage/RequestImportPrivateNote/AcceptButton',
     RequestConsumableNotes_RejectButton: 'ConfirmPage/RequestConsumableNotes/RejectButton',
-    RequestConsumableNotes_AcceptButton: 'ConfirmPage/RequestConsumableNotes/AcceptButton'
+    RequestConsumableNotes_AcceptButton: 'ConfirmPage/RequestConsumableNotes/AcceptButton',
+    GuardianAuth_AcceptButton: 'ConfirmPage/GuardianAuth/AcceptButton',
+    GuardianAuth_RejectButton: 'ConfirmPage/GuardianAuth/RejectButton',
+    MultisigProposal_AcceptButton: 'ConfirmPage/MultisigProposal/AcceptButton',
+    MultisigProposal_RejectButton: 'ConfirmPage/MultisigProposal/RejectButton'
   };
 
   it('maps every member to its exact stable selector string', () => {
@@ -86,6 +90,10 @@ describe('ConfirmPageSelectors', () => {
     expect(ConfirmPageSelectors.RequestConsumableNotes_AcceptButton).toBe(
       'ConfirmPage/RequestConsumableNotes/AcceptButton'
     );
+    expect(ConfirmPageSelectors.GuardianAuth_AcceptButton).toBe('ConfirmPage/GuardianAuth/AcceptButton');
+    expect(ConfirmPageSelectors.GuardianAuth_RejectButton).toBe('ConfirmPage/GuardianAuth/RejectButton');
+    expect(ConfirmPageSelectors.MultisigProposal_AcceptButton).toBe('ConfirmPage/MultisigProposal/AcceptButton');
+    expect(ConfirmPageSelectors.MultisigProposal_RejectButton).toBe('ConfirmPage/MultisigProposal/RejectButton');
   });
 
   it('exposes exactly the expected members in declaration order', () => {
@@ -97,8 +105,8 @@ describe('ConfirmPageSelectors', () => {
     expect({ ...(ConfirmPageSelectors as Record<string, string>) }).toEqual(EXPECTED);
   });
 
-  it('declares exactly 29 members', () => {
-    expect(Object.keys(ConfirmPageSelectors)).toHaveLength(29);
+  it('declares exactly 33 members', () => {
+    expect(Object.keys(ConfirmPageSelectors)).toHaveLength(33);
   });
 
   it('is a string enum without a numeric reverse mapping', () => {

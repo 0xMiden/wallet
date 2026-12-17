@@ -463,6 +463,46 @@ export const INJECTION_SCRIPT = `
       return { guardianInfo: res.guardianInfo };
     }
 
+    async requestGuardianAuth(operation) {
+      if (!this.address || !this.publicKey) {
+        throw new Error('Wallet is not connected');
+      }
+      const res = await request({
+        type: 'GUARDIAN_AUTH_REQUEST',
+        version: 1,
+        sourceAccountId: this.address,
+        sourcePublicKey: bytesToHex(this.publicKey),
+        operation
+      });
+      return {
+        signature: b64ToU8(res.signature),
+        scheme: res.scheme,
+        ...(res.publicKey !== undefined ? { publicKey: b64ToU8(res.publicKey) } : {}),
+        signedCommitment: b64ToU8(res.signedCommitment)
+      };
+    }
+
+    async requestMultisigProposalApproval(txSummary, options) {
+      if (!this.address || !this.publicKey) {
+        throw new Error('Wallet is not connected');
+      }
+      const txSummaryB64 = typeof txSummary === 'string' ? txSummary : u8ToB64(txSummary);
+      const res = await request({
+        type: 'MULTISIG_PROPOSAL_APPROVAL_REQUEST',
+        sourceAccountId: this.address,
+        sourcePublicKey: bytesToHex(this.publicKey),
+        txSummary: txSummaryB64,
+        ...(options?.multisigAccountId !== undefined ? { multisigAccountId: options.multisigAccountId } : {}),
+        ...(options?.guardianEndpoint !== undefined ? { guardianEndpoint: options.guardianEndpoint } : {})
+      });
+      return {
+        signature: b64ToU8(res.signature),
+        scheme: res.scheme,
+        ...(res.publicKey !== undefined ? { publicKey: b64ToU8(res.publicKey) } : {}),
+        signedCommitment: b64ToU8(res.signedCommitment)
+      };
+    }
+
     // Mirrors the extension's refusal; there is no wire message.
     async createAccount() {
       throw new Error(

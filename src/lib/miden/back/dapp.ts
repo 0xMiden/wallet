@@ -7,8 +7,8 @@ import {
   SigningInputs,
   SigningInputsType,
   TransactionRequest,
-  type NoteQuery,
-  type TransactionSummary
+  TransactionSummary,
+  type NoteQuery
 } from '@miden-sdk/miden-sdk/lazy';
 import {
   AllowedPrivateData,
@@ -30,6 +30,8 @@ import {
   MidenDAppDisconnectResponse,
   MidenDAppErrorType,
   MidenDAppGetCurrentPermissionResponse,
+  MidenDAppGuardianAuthRequest,
+  MidenDAppGuardianAuthResponse,
   MidenDAppGuardianInfoRequest,
   MidenDAppGuardianInfoResponse,
   MidenDAppLoginKeyRequest,
@@ -37,6 +39,9 @@ import {
   MidenDAppLoginSignRequest,
   MidenDAppLoginSignResponse,
   MidenDAppMessageType,
+  MidenDAppMultisigProposalApprovalRequest,
+  MidenDAppMultisigProposalApprovalResponse,
+  GuardianAuthOperation,
   MidenDAppPermissionRequest,
   MidenDAppPermissionResponse,
   MidenDAppSendTransactionRequest,
@@ -76,6 +81,15 @@ import { DAPP_SIGN_RULE } from 'lib/miden/dapp-sign-rule';
 import { FEE_RESERVE_MULTIPLE } from 'lib/miden/fees/spendable';
 import { guardianProviderFromEndpoint, resolveGuardianEndpoint } from 'lib/miden/guardian/account';
 import { dappGuardianSyncStatus } from 'lib/miden/guardian/sync-guard';
+import {
+  canonicalizeGuardianPayloadJson,
+  computeGuardianAuthDigest,
+  formatGuardianUtcSeconds,
+  MAX_TX_SUMMARY_B64_CHARS,
+  normalizeCallerOrigin,
+  SESSION_GRANT_SCOPE,
+  validateAndNormalizeGuardianAuthOperation
+} from 'lib/miden/guardian-auth/digest';
 import { loginKeyDomain } from 'lib/miden/login-key/derive';
 import { MIDEN_METADATA } from 'lib/miden/metadata';
 import { hasKnownScale } from 'lib/miden/metadata/scale';
@@ -121,7 +135,7 @@ import {
 import { MIDEN_NETWORK_NAME } from 'lib/miden-chain/networks-config';
 import { isDesktop, isExtension } from 'lib/platform';
 import { getStorageProvider } from 'lib/platform/storage-adapter';
-import { commitmentFromPublicKeyHex, commitmentToHex } from 'lib/secure-hot-key/commitment';
+import { commitmentFromPublicKeyHex, commitmentToHex, sameCommitment } from 'lib/secure-hot-key/commitment';
 import { DEFAULT_DELEGATE_PROOF } from 'lib/settings/constants';
 import { b64ToU8, bytesToHex, u8ToB64 } from 'lib/shared/helpers';
 import { GuardianInfo, WalletStatus } from 'lib/shared/types';
@@ -168,6 +182,7 @@ import { describeNft, toNft, type NftAsset } from '../sdk/nft-asset';
 import { normalizedCommitment, noteDetailsCommitment, type NoteDetailsParts } from '../sdk/note-details-commitment';
 import { resolvePublicKeyCommitments } from '../sdk/resolve-public-key-commitments';
 import { causeChain, isPipelineKillLink, pipelineKillIn, rethrowTrapOrKill } from '../sdk/sdk-error-code';
+import { readWasmHandle } from '../sdk/wasm-handle';
 import {
   initiateSendTransaction,
   requestCustomTransaction,
@@ -693,7 +708,8 @@ async function confirmOnNonExtension(
   networkRpc: string,
   detailMessages: string[],
   sessionId: string | undefined,
-  deadline: number | undefined
+  deadline: number | undefined,
+  noteFlow?: NoteFlow | null
 ): Promise<boolean> {
   const result = await requestConfirmationWithWatchdog(deadline, {
     id: nanoid(),
@@ -707,6 +723,7 @@ async function confirmOnNonExtension(
     existingPermission: true,
     transactionMessages: detailMessages,
     sourcePublicKey: dApp.accountId,
+    ...(noteFlow !== undefined ? { noteFlow } : {}),
     ...(typeof kind === 'string' ? { type: kind } : kind)
   });
   return result.confirmed;
@@ -1089,6 +1106,455 @@ const generatePromisifyLoginSign = async (
     }
   });
 };
+
+async function requireCosignSession(
+  origin: string,
+  sourceAccountId: string,
+  sourcePublicKey: string
+): Promise<MidenDAppSession> {
+  const dApp = await getDApp(origin, sourceAccountId);
+  if (!dApp) {
+    throw new Error(MidenDAppErrorType.NotGranted);
+  }
+  await assertRequestAccountIsCurrent(dApp.accountId);
+  if (!isAuthorizedSigningKey(dApp, sourcePublicKey)) {
+    throw new Error(`${MidenDAppErrorType.NotGranted}: signing key is not the connected account's key`);
+  }
+  return dApp;
+}
+
+async function assertCosignStillAuthorized(
+  origin: string,
+  sourceAccountId: string,
+  dAppAccountId: string,
+  sourcePublicKey: string
+): Promise<void> {
+  await assertDappSendStillAuthorized(origin, sourceAccountId, dAppAccountId);
+  const authorized = await withUnlocked(async ({ vault }) => {
+    const ownHotCommitment = await ownHotCommitmentOf(vault, dAppAccountId);
+    return withWasmClientLock(
+      hold => publicKeyBelongsToAccount(dAppAccountId, sourcePublicKey, hold, ownHotCommitment),
+      { label: 'dapp-cosign-confirm-auth' }
+    );
+  });
+  if (!authorized) {
+    throw new Error(MidenDAppErrorType.NotGranted);
+  }
+}
+
+async function runAuthorizedCosignFlow<TPrepared, TResponse>({
+  origin,
+  dApp,
+  sourceAccountId,
+  sourcePublicKey,
+  sessionId,
+  kind,
+  prepare,
+  formatMessages,
+  noteFlowOf,
+  buildPayload,
+  sign,
+  resolve,
+  reject
+}: {
+  origin: string;
+  dApp: MidenDAppSession;
+  sourceAccountId: string;
+  sourcePublicKey: string;
+  sessionId?: string;
+  kind: 'guardianAuth' | 'multisigProposalApproval';
+  prepare: () => Promise<TPrepared>;
+  formatMessages: (prepared: TPrepared) => Promise<string[]>;
+  noteFlowOf?: (prepared: TPrepared) => NoteFlow | null | undefined;
+  buildPayload: (prepared: TPrepared, networkRpc: string) => MidenDAppPayload;
+  sign: (prepared: TPrepared) => Promise<TResponse>;
+  resolve: (value: TResponse) => void;
+  reject: (reason: unknown) => void;
+}): Promise<void> {
+  const networkRpc = await getNetworkRPC(dApp.network);
+  if (!isExtension()) {
+    try {
+      const waits: UnlockWaits = {};
+      if (isStoreLocked() && !(await waitForUnlockOnNonExtension(origin, waits))) {
+        reject(lockedRefusal());
+        return;
+      }
+      const preparedData = await prepare();
+      const detailMessages = await formatMessages(preparedData);
+      const confirmed = await confirmOnNonExtension(
+        kind,
+        origin,
+        dApp,
+        networkRpc,
+        detailMessages,
+        sessionId,
+        waits.deadline,
+        noteFlowOf?.(preparedData)
+      );
+      if (!confirmed) {
+        reject(new Error(MidenDAppErrorType.NotGranted));
+        return;
+      }
+      await assertCosignStillAuthorized(origin, sourceAccountId, dApp.accountId, sourcePublicKey);
+      resolve(await sign(preparedData));
+    } catch (e) {
+      reject(dappRequestFailure(e));
+    }
+    return;
+  }
+
+  const prepared = await prepareOrReject(prepare, error => reject(dappRequestFailure(error)));
+  if (prepared === undefined) return;
+  const sheet = sheetFor(prepared, origin, sourceAccountId, dApp.accountId, prepare);
+  const id = nanoid();
+  let preparedValue: TPrepared | undefined = prepared.locked ? undefined : prepared.value;
+  await requestConfirmFor(origin, sheet, error => reject(dappRequestFailure(error)), {
+    id,
+    payload: async () => {
+      preparedValue = await sheet.data();
+      return buildPayload(preparedValue, networkRpc);
+    },
+    handleIntercomRequest: async (confirmReq, decline) => {
+      if (confirmReq?.type !== MidenMessageType.DAppSignConfirmationRequest || confirmReq.id !== id) {
+        return undefined;
+      }
+      if (confirmReq.confirmed) {
+        try {
+          await assertCosignStillAuthorized(origin, sourceAccountId, dApp.accountId, sourcePublicKey);
+          const activePrepared = preparedValue ?? (await sheet.data());
+          resolve(await sign(activePrepared));
+        } catch (e) {
+          reject(dappRequestFailure(e));
+        }
+      } else {
+        decline();
+      }
+      return { type: MidenMessageType.DAppSignConfirmationResponse };
+    }
+  });
+}
+
+function formatGuardianAuthPreview(
+  operation: GuardianAuthOperation,
+  origin: string,
+  canonicalPayloadJson?: string
+): string[] {
+  switch (operation.kind) {
+    case 'sessionGrant':
+      return [
+        `Guardian, ${operation.guardianEndpoint}`,
+        `Website, ${origin || '(none: outside a browser)'}`,
+        `Signer, ${operation.signerCommitment}`,
+        `Session key, ${operation.sessionPublicKey}`,
+        `Valid from, ${formatGuardianUtcSeconds(operation.issuedAt)}`,
+        `Expires, ${formatGuardianUtcSeconds(operation.expiresAt)}`,
+        `Scope, ${SESSION_GRANT_SCOPE}`,
+        `Guardian key, ${operation.guardianCommitment}`,
+        `Network, ${operation.network}`
+      ];
+    case 'sessionRevokeAll':
+      return [
+        'Action, Revoke all Guardian sessions',
+        `Guardian, ${operation.guardianEndpoint}`,
+        `Signer, ${operation.signerCommitment}`,
+        `Timestamp, ${new Date(operation.timestampMs).toISOString()}`
+      ];
+    case 'lookup':
+      return [
+        'Action, Guardian account lookup',
+        `Guardian, ${operation.guardianEndpoint}`,
+        `Key commitment, ${operation.keyCommitmentHex}`,
+        `Timestamp, ${new Date(operation.timestampMs).toISOString()}`
+      ];
+    case 'accountRequest': {
+      const rows = [
+        `Action, ${operation.operation ?? 'Guardian account request'}`,
+        `Guardian, ${operation.guardianEndpoint}`,
+        `Target account, ${truncateAddress(operation.accountId, false)}`,
+        `Timestamp, ${new Date(operation.timestampMs).toISOString()}`
+      ];
+      if (canonicalPayloadJson !== undefined) {
+        rows.push(`Payload, ${canonicalPayloadJson}`);
+      } else if (operation.legacyAccountTimestampOnly) {
+        rows.push('Format, Account timestamp');
+      }
+      return rows;
+    }
+  }
+}
+
+async function formatMultisigProposalPreview(
+  multisigAccountId: string,
+  proposalCommitmentHex: string,
+  view: TxAssetView
+): Promise<string[]> {
+  return [
+    `Multisig account, ${truncateAddress(multisigAccountId, false)}`,
+    `Proposal commitment, ${proposalCommitmentHex}`,
+    'Signing, a multisig proposal that moves these assets',
+    ...(await formatAssetViewRows(view))
+  ];
+}
+
+export async function requestGuardianAuth(
+  origin: string,
+  req: MidenDAppGuardianAuthRequest,
+  sessionId?: string
+): Promise<MidenDAppGuardianAuthResponse> {
+  if (!req?.sourcePublicKey || !req?.sourceAccountId || req.version !== 1) {
+    throw new Error(MidenDAppErrorType.InvalidParams);
+  }
+  await ensureSdkWasmReady();
+  let normalizedOp: GuardianAuthOperation;
+  let normalizedOrigin: string;
+  try {
+    normalizedOp = validateAndNormalizeGuardianAuthOperation(req.operation);
+    normalizedOrigin = normalizeCallerOrigin(origin);
+  } catch (error) {
+    rethrowTrapOrKill(error);
+    throw new Error(`${MidenDAppErrorType.InvalidParams}: ${error instanceof Error ? error.message : String(error)}`);
+  }
+
+  const dApp = await requireCosignSession(origin, req.sourceAccountId, req.sourcePublicKey);
+
+  return new Promise((resolve, reject) => {
+    const prepare = async () =>
+      withUnlocked(async ({ vault }) => {
+        const [ownHotCommitment, accounts] = await Promise.all([
+          ownHotCommitmentOf(vault, dApp.accountId),
+          vault.fetchAccounts()
+        ]);
+        const authorized = await withWasmClientLock(
+          hold => publicKeyBelongsToAccount(dApp.accountId, req.sourcePublicKey, hold, ownHotCommitment),
+          { label: 'dapp-guardian-auth-key' }
+        );
+        if (!authorized) {
+          throw new Error(MidenDAppErrorType.NotGranted);
+        }
+        if (
+          normalizedOp.kind === 'accountRequest' &&
+          accounts.some(acc => sameWalletAccountId(acc.publicKey, normalizedOp.accountId))
+        ) {
+          throw new Error(
+            `${MidenDAppErrorType.NotGranted}: cannot sign a Guardian account request targeting a wallet account`
+          );
+        }
+        const suppliedHex = commitmentToHex(req.sourcePublicKey);
+        if (!suppliedHex) {
+          throw new Error(MidenDAppErrorType.NotGranted);
+        }
+        if (normalizedOp.kind === 'sessionGrant' || normalizedOp.kind === 'sessionRevokeAll') {
+          if (!sameCommitment(normalizedOp.signerCommitment, suppliedHex)) {
+            throw new Error(
+              `${MidenDAppErrorType.NotGranted}: Guardian signer commitment does not match the connected account key`
+            );
+          }
+        } else if (normalizedOp.kind === 'lookup') {
+          if (!sameCommitment(normalizedOp.keyCommitmentHex, suppliedHex)) {
+            throw new Error(
+              `${MidenDAppErrorType.NotGranted}: Guardian lookup key commitment does not match the connected account key`
+            );
+          }
+        }
+        const { wordHex } = await withWasmClientLock(
+          async () => computeGuardianAuthDigest(normalizedOp, normalizedOrigin),
+          { label: 'dapp-guardian-auth-digest' }
+        );
+        const canonicalPayloadJson =
+          normalizedOp.kind === 'accountRequest' && !normalizedOp.legacyAccountTimestampOnly
+            ? canonicalizeGuardianPayloadJson(normalizedOp.payload).canonicalJson
+            : undefined;
+        return { digestHex: wordHex, canonicalPayloadJson };
+      });
+
+    runAuthorizedCosignFlow({
+      origin,
+      dApp,
+      sourceAccountId: req.sourceAccountId,
+      sourcePublicKey: req.sourcePublicKey,
+      sessionId,
+      kind: 'guardianAuth',
+      prepare,
+      formatMessages: async ({ canonicalPayloadJson }) =>
+        formatGuardianAuthPreview(normalizedOp, normalizedOrigin, canonicalPayloadJson),
+      buildPayload: ({ canonicalPayloadJson, digestHex }, networkRpc) => ({
+        type: 'guardianAuth',
+        origin,
+        networkRpc,
+        appMeta: dApp.appMeta,
+        preview: null,
+        sourcePublicKey: req.sourcePublicKey,
+        accountId: dApp.accountId,
+        operation: normalizedOp,
+        ...(canonicalPayloadJson !== undefined ? { canonicalPayloadJson } : {}),
+        digestHex
+      }),
+      sign: async (): Promise<MidenDAppGuardianAuthResponse> => {
+        const res = await withUnlocked(({ vault }) =>
+          vault.signGuardianAuth(dApp.accountId, req.sourcePublicKey, normalizedOrigin, normalizedOp)
+        );
+        return {
+          type: MidenDAppMessageType.GuardianAuthResponse,
+          signature: res.signature,
+          scheme: res.scheme,
+          ...(res.publicKey !== undefined ? { publicKey: res.publicKey } : {}),
+          signedCommitment: res.signedCommitment
+        };
+      },
+      resolve,
+      reject
+    }).catch(error => reject(dappRequestFailure(error)));
+  });
+}
+
+export async function requestMultisigProposalApproval(
+  origin: string,
+  req: MidenDAppMultisigProposalApprovalRequest,
+  sessionId?: string
+): Promise<MidenDAppMultisigProposalApprovalResponse> {
+  if (
+    !req?.sourcePublicKey ||
+    !req?.sourceAccountId ||
+    typeof req.txSummary !== 'string' ||
+    !req.txSummary ||
+    req.txSummary.length > MAX_TX_SUMMARY_B64_CHARS
+  ) {
+    throw new Error(MidenDAppErrorType.InvalidParams);
+  }
+  let txSummaryBytes: Uint8Array;
+  try {
+    txSummaryBytes = b64ToU8(req.txSummary);
+  } catch {
+    throw new Error(`${MidenDAppErrorType.InvalidParams}: invalid transaction summary encoding`);
+  }
+  if (txSummaryBytes.length === 0) {
+    throw new Error(`${MidenDAppErrorType.InvalidParams}: empty transaction summary`);
+  }
+  if (req.multisigAccountId !== undefined) {
+    if (typeof req.multisigAccountId !== 'string' || !req.multisigAccountId.trim()) {
+      throw new Error(`${MidenDAppErrorType.InvalidParams}: invalid multisigAccountId`);
+    }
+    await ensureSdkWasmReady();
+    try {
+      accountRefToSdk(req.multisigAccountId.trim());
+    } catch (error) {
+      rethrowTrapOrKill(error);
+      throw new Error(`${MidenDAppErrorType.InvalidParams}: invalid multisigAccountId`);
+    }
+  }
+
+  const dApp = await requireCosignSession(origin, req.sourceAccountId, req.sourcePublicKey);
+
+  return new Promise((resolve, reject) => {
+    const prepare = async () =>
+      withUnlocked(async ({ vault }) => {
+        await ensureSdkWasmReady();
+        const [ownHotCommitment, accounts] = await Promise.all([
+          ownHotCommitmentOf(vault, dApp.accountId),
+          vault.fetchAccounts()
+        ]);
+        const chainFee = await refreshVerificationBaseFee().catch((error: unknown) => {
+          console.warn('Failed to read the chain fee for a multisig proposal approval', error);
+          return null;
+        });
+        const feeScope = cacheScope();
+        return withWasmClientLock(
+          async hold => {
+            const authorized = await publicKeyBelongsToAccount(
+              dApp.accountId,
+              req.sourcePublicKey,
+              hold,
+              ownHotCommitment
+            );
+            if (!authorized) {
+              throw new Error(MidenDAppErrorType.NotGranted);
+            }
+            return readWasmHandle(
+              (() => {
+                try {
+                  return TransactionSummary.deserialize(txSummaryBytes);
+                } catch (decodeError) {
+                  rethrowTrapOrKill(decodeError);
+                  throw new Error(`${MidenDAppErrorType.InvalidParams}: could not deserialize transaction summary`);
+                }
+              })(),
+              summary => {
+                const multisigAccountId = readWasmHandle(summary.accountDelta(), delta =>
+                  readWasmHandle(delta.id(), id => id.toString())
+                );
+                const proposalCommitmentHex = readWasmHandle(summary.toCommitment(), commitment => commitment.toHex());
+                if (accounts.some(acc => sameWalletAccountId(acc.publicKey, multisigAccountId))) {
+                  throw new Error(
+                    `${MidenDAppErrorType.NotGranted}: cannot approve a multisig proposal targeting a wallet account`
+                  );
+                }
+                if (req.multisigAccountId && !sameWalletAccountId(multisigAccountId, req.multisigAccountId)) {
+                  throw new Error(
+                    `${MidenDAppErrorType.NotGranted}: multisig proposal account does not match multisigAccountId`
+                  );
+                }
+                if (
+                  cacheScope() !== feeScope ||
+                  ((chainFee === null || getVerificationBaseFeeSync() === null) && !isVerificationBaseFeeKnownAbsent())
+                ) {
+                  throw new Error(`${MidenDAppErrorType.NotGranted}: ${getMessage('chainFeeUnknown')}`);
+                }
+                const view = measuredSigningHoldings(summary);
+                let noteFlow: NoteFlow | undefined;
+                try {
+                  noteFlow = noteFlowFromTransaction(summary);
+                } catch (noteError) {
+                  rethrowTrapOrKill(noteError);
+                  console.error('[DApp] Multisig proposal note details unavailable:', noteError);
+                }
+                return { multisigAccountId, proposalCommitmentHex, view, noteFlow };
+              }
+            );
+          },
+          { label: 'dapp-multisig-proposal-prepare' }
+        );
+      });
+
+    runAuthorizedCosignFlow({
+      origin,
+      dApp,
+      sourceAccountId: req.sourceAccountId,
+      sourcePublicKey: req.sourcePublicKey,
+      sessionId,
+      kind: 'multisigProposalApproval',
+      prepare,
+      formatMessages: async ({ multisigAccountId, proposalCommitmentHex, view }) =>
+        formatMultisigProposalPreview(multisigAccountId, proposalCommitmentHex, view),
+      noteFlowOf: ({ noteFlow }) => noteFlow ?? null,
+      buildPayload: ({ multisigAccountId, proposalCommitmentHex, view, noteFlow }, networkRpc) => ({
+        type: 'multisigProposalApproval',
+        origin,
+        networkRpc,
+        appMeta: dApp.appMeta,
+        preview: null,
+        sourcePublicKey: req.sourcePublicKey,
+        accountId: dApp.accountId,
+        multisigAccountId,
+        proposalCommitmentHex,
+        signingEffects: toSimulatedEffectsWire(view, noteFlow)
+      }),
+      sign: async (): Promise<MidenDAppMultisigProposalApprovalResponse> => {
+        const res = await withUnlocked(({ vault }) =>
+          vault.signMultisigProposal(dApp.accountId, req.sourcePublicKey, req.txSummary, req.multisigAccountId)
+        );
+        return {
+          type: MidenDAppMessageType.MultisigProposalApprovalResponse,
+          signature: res.signature,
+          scheme: res.scheme,
+          ...(res.publicKey !== undefined ? { publicKey: res.publicKey } : {}),
+          signedCommitment: res.signedCommitment
+        };
+      },
+      resolve,
+      reject
+    }).catch(error => reject(dappRequestFailure(error)));
+  });
+}
 
 // The session a login key request acts for, and the domain whose key it uses. The domain is read from `origin`, the
 // page's real origin, never from the request, so a page reaches only its own site's key.

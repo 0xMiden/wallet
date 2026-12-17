@@ -9,12 +9,14 @@ import { CopyButton } from 'components/ui/CopyButton';
 import { DetailCard, DetailRow } from 'components/ui/DetailCard';
 import { IconCircle } from 'components/ui/FactRow';
 import { Notice } from 'components/ui/Notice';
+import { formatGuardianUtcSeconds, SESSION_GRANT_SCOPE } from 'lib/miden/guardian-auth/digest';
 import { MidenDAppPayload } from 'lib/miden/types';
 import { b64ToU8 } from 'lib/shared/helpers';
 import { useUserVisibleError } from 'lib/telemetry/use-user-visible-error';
 import { UserErrorId } from 'lib/telemetry/user-visible-error';
 import { truncateAddress } from 'utils/string';
 
+import { AdvancedDetails } from './AdvancedDetails';
 import { TxAssetView } from './decode';
 import { NoteFlow } from './note-flow';
 import { RequestTiles } from './RequestTiles';
@@ -36,7 +38,10 @@ import {
  * transaction summary takes the transaction windows' header: the amount, then the summary pill.
  */
 
-type SignaturePayload = Extract<MidenDAppPayload, { type: 'sign' | 'loginSign' }>;
+type SignaturePayload = Extract<
+  MidenDAppPayload,
+  { type: 'sign' | 'loginSign' | 'guardianAuth' | 'multisigProposalApproval' }
+>;
 
 /** Which site asked, on which network, and any rows of the request's own. */
 const RequestCard: FC<{ origin: string; children?: React.ReactNode }> = ({ origin, children }) => (
@@ -151,7 +156,7 @@ const SummarySignature: FC<{
   origin: string;
   view: TxAssetView;
   noteFlow?: NoteFlow;
-  bytes: Uint8Array;
+  bytes?: Uint8Array;
 }> = ({ origin, view, noteFlow, bytes }) => {
   const { t } = useTranslation();
   const outgoing = useResolvedAssets(view.outgoing);
@@ -227,21 +232,23 @@ const SummarySignature: FC<{
         </p>
       )}
 
-      <Button
-        type="button"
-        variant={ButtonVariant.Ghost}
-        size="sm"
-        className="h-11 w-full"
-        iconLeft={IconName.Download}
-        title={t('downloadFullSummary')}
-        onClick={() => downloadBytes('transaction_summary.bin', bytes)}
-      />
+      {bytes !== undefined && (
+        <Button
+          type="button"
+          variant={ButtonVariant.Ghost}
+          size="sm"
+          className="h-11 w-full"
+          iconLeft={IconName.Download}
+          title={t('downloadFullSummary')}
+          onClick={() => downloadBytes('transaction_summary.bin', bytes)}
+        />
+      )}
     </div>
   );
 };
 
 /** A summary the background measured: its holdings, or the unmeasured caution if the measure does not read. */
-const MeasuredSummarySignature: FC<{ origin: string; effects: SimulatedEffectsWire; bytes: Uint8Array }> = ({
+const MeasuredSummarySignature: FC<{ origin: string; effects: SimulatedEffectsWire; bytes?: Uint8Array }> = ({
   origin,
   effects,
   bytes
@@ -386,6 +393,148 @@ const LoginBody: FC<{ payload: Extract<SignaturePayload, { type: 'loginSign' }> 
   );
 };
 
+const GuardianAuthBody: FC<{ payload: Extract<SignaturePayload, { type: 'guardianAuth' }> }> = ({ payload }) => {
+  const { t } = useTranslation();
+  const { operation } = payload;
+
+  let title: string;
+  let description: string;
+  switch (operation.kind) {
+    case 'sessionGrant':
+      title = t('guardianAuthSessionGrantTitle');
+      description = t('guardianAuthSessionGrantDescription', { guardian: operation.guardianEndpoint });
+      break;
+    case 'sessionRevokeAll':
+      title = t('guardianAuthRevokeAllTitle');
+      description = t('guardianAuthRevokeAllDescription', { guardian: operation.guardianEndpoint });
+      break;
+    case 'lookup':
+      title = t('guardianAuthLookupTitle');
+      description = t('guardianAuthLookupDescription', { guardian: operation.guardianEndpoint });
+      break;
+    case 'accountRequest':
+      title = t('guardianAuthAccountRequestTitle');
+      description = t('guardianAuthAccountRequestDescription', {
+        account: truncateAddress(operation.accountId),
+        guardian: operation.guardianEndpoint
+      });
+      break;
+  }
+
+  return (
+    <>
+      <Headline
+        icon={<Icon name={IconName.SignInKey} size="xs" fill="currentColor" />}
+        tone="bg-accent-tint-ink text-page [&>svg]:h-5 [&>svg]:w-5"
+        title={title}
+        data-testid="confirm-guardian-auth-headline"
+      >
+        {description}
+      </Headline>
+      <RequestCard origin={payload.origin}>
+        <DetailRow label={t('guardianEndpointLabel')} stacked data-testid="confirm-guardian-auth-endpoint">
+          <span className="min-w-0 break-all">{operation.guardianEndpoint}</span>
+        </DetailRow>
+        {operation.kind === 'sessionGrant' && (
+          <>
+            <DetailRow label={t('signerCommitmentLabel')} stacked>
+              <span className="min-w-0 break-all">{operation.signerCommitment}</span>
+            </DetailRow>
+            <DetailRow label={t('sessionKeyLabel')} stacked>
+              <span className="min-w-0 break-all">{operation.sessionPublicKey}</span>
+            </DetailRow>
+            <DetailRow label={t('validFromLabel')}>{formatGuardianUtcSeconds(operation.issuedAt)}</DetailRow>
+            <DetailRow label={t('expiresLabel')}>{formatGuardianUtcSeconds(operation.expiresAt)}</DetailRow>
+            <DetailRow label={t('scopeLabel')} stacked>
+              <span className="min-w-0">{SESSION_GRANT_SCOPE}</span>
+            </DetailRow>
+            <DetailRow label={t('guardianKeyLabel')} stacked>
+              <span className="min-w-0 break-all">{operation.guardianCommitment}</span>
+            </DetailRow>
+            <DetailRow label={t('network')}>{operation.network}</DetailRow>
+          </>
+        )}
+        {operation.kind === 'sessionRevokeAll' && (
+          <>
+            <DetailRow label={t('actionLabel')}>{t('guardianAuthRevokeAllAction')}</DetailRow>
+            <DetailRow label={t('signerCommitmentLabel')} stacked>
+              <span className="min-w-0 break-all">{operation.signerCommitment}</span>
+            </DetailRow>
+            <DetailRow label={t('timestampLabel')}>{new Date(operation.timestampMs).toISOString()}</DetailRow>
+          </>
+        )}
+        {operation.kind === 'lookup' && (
+          <>
+            <DetailRow label={t('actionLabel')}>{t('guardianAuthLookupAction')}</DetailRow>
+            <DetailRow label={t('signerCommitmentLabel')} stacked>
+              <span className="min-w-0 break-all">{operation.keyCommitmentHex}</span>
+            </DetailRow>
+            <DetailRow label={t('timestampLabel')}>{new Date(operation.timestampMs).toISOString()}</DetailRow>
+          </>
+        )}
+        {operation.kind === 'accountRequest' && (
+          <>
+            <DetailRow label={t('actionLabel')}>{operation.operation ?? t('guardianAuthDefaultAction')}</DetailRow>
+            <DetailRow label={t('targetAccountLabel')} stacked data-testid="confirm-guardian-auth-target">
+              <span className="min-w-0 break-all">{operation.accountId}</span>
+              <CopyButton text={operation.accountId} />
+            </DetailRow>
+            <DetailRow label={t('timestampLabel')}>{new Date(operation.timestampMs).toISOString()}</DetailRow>
+            {payload.canonicalPayloadJson !== undefined && (
+              <DetailRow label={t('payloadLabel')} stacked data-testid="confirm-guardian-auth-payload">
+                <span className="min-w-0 break-all">{payload.canonicalPayloadJson}</span>
+              </DetailRow>
+            )}
+            {payload.canonicalPayloadJson === undefined && operation.legacyAccountTimestampOnly && (
+              <DetailRow label={t('formatLabel')}>{t('guardianAuthLegacyFormat')}</DetailRow>
+            )}
+          </>
+        )}
+      </RequestCard>
+      <AdvancedDetails label={t('advancedDetails')}>
+        <DetailCard face="heading">
+          <DetailRow label={t('account')} stacked>
+            <span className="min-w-0 break-all">{payload.accountId}</span>
+          </DetailRow>
+          <DetailRow label={t('digestLabel')} stacked data-testid="confirm-guardian-auth-digest">
+            <span className="min-w-0 break-all">{payload.digestHex}</span>
+            <CopyButton text={payload.digestHex} />
+          </DetailRow>
+        </DetailCard>
+      </AdvancedDetails>
+    </>
+  );
+};
+
+const MultisigProposalBody: FC<{ payload: Extract<SignaturePayload, { type: 'multisigProposalApproval' }> }> = ({
+  payload
+}) => {
+  const { t } = useTranslation();
+  return (
+    <>
+      <Headline
+        icon={<Icon name={IconName.Code} size="xs" fill="currentColor" />}
+        tone="bg-pending-tint-ink text-page"
+        title={t('multisigProposalTitle')}
+        data-testid="confirm-multisig-proposal-headline"
+      >
+        {t('multisigProposalDescription', { account: truncateAddress(payload.multisigAccountId) })}
+      </Headline>
+      <DetailCard face="heading">
+        <DetailRow label={t('multisigAccountLabel')} stacked data-testid="confirm-multisig-account">
+          <span className="min-w-0 break-all">{payload.multisigAccountId}</span>
+          <CopyButton text={payload.multisigAccountId} />
+        </DetailRow>
+        <DetailRow label={t('proposalCommitmentLabel')} stacked data-testid="confirm-multisig-commitment">
+          <span className="min-w-0 break-all">{payload.proposalCommitmentHex}</span>
+          <CopyButton text={payload.proposalCommitmentHex} />
+        </DetailRow>
+      </DetailCard>
+      <MeasuredSummarySignature origin={payload.origin} effects={payload.signingEffects} />
+    </>
+  );
+};
+
 export const SignatureRequest: FC<{
   payload: SignaturePayload;
   /** The payload could not be prepared: shown in place of what is signed. */
@@ -416,6 +565,10 @@ export const SignatureRequest: FC<{
           </>
         ) : payload.type === 'loginSign' ? (
           <LoginBody payload={payload} />
+        ) : payload.type === 'guardianAuth' ? (
+          <GuardianAuthBody payload={payload} />
+        ) : payload.type === 'multisigProposalApproval' ? (
+          <MultisigProposalBody payload={payload} />
         ) : (
           <SignBody payload={payload} />
         )}

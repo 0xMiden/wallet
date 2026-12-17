@@ -21,8 +21,10 @@ import {
   requestConsumableNotes,
   requestConsume,
   requestDisconnect,
+  requestGuardianAuth,
   requestGuardianInfo,
   requestLoginKey,
+  requestMultisigProposalApproval,
   requestPermission,
   requestPrivateNotes,
   requestSend,
@@ -31,10 +33,15 @@ import {
   signLoginBytes,
   waitForTransaction
 } from 'lib/adapter/client';
-import { DAppConsumableNote, MidenDAppCurrentPermission, MidenDAppPermission } from 'lib/adapter/types';
+import {
+  DAppConsumableNote,
+  GuardianAuthOperation,
+  MidenDAppCurrentPermission,
+  MidenDAppPermission
+} from 'lib/adapter/types';
 import { TransactionOutput } from 'lib/miden/db/types';
 import { b64ToU8, bytesToHex, u8ToB64 } from 'lib/shared/helpers';
-import { GuardianInfo } from 'lib/shared/types';
+import { AuthScheme, GuardianInfo } from 'lib/shared/types';
 
 export class MidenWindowObject extends EventEmitter<MidenWalletEvents> implements MidenWallet {
   address?: string | undefined;
@@ -118,6 +125,50 @@ export class MidenWindowObject extends EventEmitter<MidenWalletEvents> implement
   async requestGuardianInfo(): Promise<{ guardianInfo: GuardianInfo }> {
     const res = await requestGuardianInfo(this.address!);
     return { guardianInfo: res };
+  }
+
+  async requestGuardianAuth(operation: GuardianAuthOperation): Promise<{
+    signature: Uint8Array;
+    scheme: AuthScheme;
+    publicKey?: Uint8Array;
+    signedCommitment: Uint8Array;
+  }> {
+    if (!this.address || !this.publicKey) {
+      throw new WalletError('Wallet is not connected');
+    }
+    const res = await requestGuardianAuth(this.address, bytesToHex(this.publicKey), operation);
+    return {
+      signature: b64ToU8(res.signature),
+      scheme: res.scheme,
+      ...(res.publicKey !== undefined ? { publicKey: b64ToU8(res.publicKey) } : {}),
+      signedCommitment: b64ToU8(res.signedCommitment)
+    };
+  }
+
+  async requestMultisigProposalApproval(
+    txSummary: Uint8Array,
+    options?: { multisigAccountId?: string; guardianEndpoint?: string }
+  ): Promise<{
+    signature: Uint8Array;
+    scheme: AuthScheme;
+    publicKey?: Uint8Array;
+    signedCommitment: Uint8Array;
+  }> {
+    if (!this.address || !this.publicKey) {
+      throw new WalletError('Wallet is not connected');
+    }
+    const res = await requestMultisigProposalApproval(
+      this.address,
+      bytesToHex(this.publicKey),
+      u8ToB64(txSummary),
+      options
+    );
+    return {
+      signature: b64ToU8(res.signature),
+      scheme: res.scheme,
+      ...(res.publicKey !== undefined ? { publicKey: b64ToU8(res.publicKey) } : {}),
+      signedCommitment: b64ToU8(res.signedCommitment)
+    };
   }
 
   async requestConsumableNotes(): Promise<{ consumableNotes: DAppConsumableNote[] }> {
