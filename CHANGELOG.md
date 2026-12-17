@@ -6,8 +6,6 @@
 - [FEAT][all] Add Burner Shield Calibur EIP-7702 relay client, simulation trace parser, and $0.50 fee-cap gas quoting (#2658).
 - [CHANGE][all] Hide Seasonal Rewards UI surfaces and notifications behind the Rewards UI feature flag while keeping Badges enabled (#2678).
 - [FIX][ci] Reconcile the mainnet nightly native round trip failure in run 49896058787 after a concurrent external USDCX top-up settled cleanly into Guardian's vault.
-- [FIX][ci] Skip mainnet nightly NEAR loop preparation cleanly when 1Click reports quoting unavailable for all eligible Miden pairs.
-- [CHANGE][ci] Make the mainnet nightly Epoch bridge loop and Epoch recovery opt-in via the run_epoch workflow input (disabled by default).
 - [FIX][ci] Break mainnet Swap amount probing on pair-wide solver liquidity/pause refusals before price expiry, and skip Markets mainnet specs when published config disables Perps or Predictions.
 - [FIX][ci] Select Public order type during mainnet nightly Swap review, fail closed before arming when Swap submit stays disabled, and recognize audited interrupted Swap checkpoint 49221248529.
 

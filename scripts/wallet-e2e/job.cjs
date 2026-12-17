@@ -91,7 +91,6 @@ function initialize(root, identity, env) {
     swapsOnly: env.REPORT_SWAPS_ONLY === 'true',
     bridgesOnly: env.REPORT_BRIDGES_ONLY === 'true',
     loopsOnly: env.REPORT_LOOPS_ONLY === 'true',
-    epochDisabled: env.REPORT_EPOCH_ENABLED === 'false',
     marketsOnly: env.REPORT_MARKETS_ONLY === 'true',
     approvalsOnly: env.REPORT_EXPLICIT_RECOVERY_ONLY === 'true'
   });
@@ -197,9 +196,6 @@ function coverageFor(selection, expected, dispositions, blocked) {
   if (states.every(state => state === 'skipped')) {
     return { selection: 'selected', status: 'skipped', reason: null };
   }
-  if (states.every(state => state === 'passed' || state === 'skipped')) {
-    return { selection: 'selected', status: 'passed', reason: null };
-  }
   if (states.every(state => state === undefined) && blocked) {
     return { selection: 'selected', status: 'not_started', reason: blocked };
   }
@@ -297,6 +293,19 @@ function hasMissingInvocationEvidence(expected, invocations, env) {
   });
 }
 
+function expectedGroupLegs(dispositions, prepareId, legs, { allowSkip = false } = {}) {
+  const prepare = dispositions.get(prepareId);
+  if (
+    prepare &&
+    prepare !== 'passed' &&
+    (allowSkip || prepare !== 'skipped') &&
+    legs.every(id => !dispositions.has(id))
+  ) {
+    return [prepareId];
+  }
+  return legs;
+}
+
 function assemble(root, identity, env) {
   const destination = join(root, REPORT_FILENAME);
   rmSync(destination, { force: true });
@@ -322,20 +331,11 @@ function assemble(root, identity, env) {
   const timeoutMs = jobLimits[identity.event === 'schedule' ? 'scheduled' : 'manual'] * 60_000;
   const observations = workflowObservations(env);
   const agglayer = identity.jobKey === 'agglayer';
-  const nearLegs = ['near-forward', 'near-reverse'];
-  const nearPrepare = dispositions.get('near-prepare');
-  const nearExpected =
-    nearPrepare && nearPrepare !== 'passed' && nearLegs.every(id => !dispositions.has(id))
-      ? ['near-prepare']
-      : nearLegs;
-  const bridges = agglayer
-    ? ['agglayer-round-trip']
-    : job.epochDisabled
-      ? [...nearExpected]
-      : ['epoch-forward', 'epoch-reverse', ...nearExpected];
+  const epochExpected = expectedGroupLegs(dispositions, 'epoch-prepare', ['epoch-forward', 'epoch-reverse']);
+  const nearExpected = expectedGroupLegs(dispositions, 'near-prepare', ['near-forward', 'near-reverse']);
+  const bridges = agglayer ? ['agglayer-round-trip'] : [...epochExpected, ...nearExpected];
   if (!agglayer && !job.loopsOnly) bridges.push('usdcx-round-trip');
   const swapLegs = ['swap-forward', 'swap-reverse'];
-  const swapPrepare = dispositions.get('swap-prepare');
   const freshSwapsStarted = freshSwapCount(
     invocations.find(invocation => invocation.id === 'swap-forward'),
     env.REPORT_INVOCATION_SWAP_FORWARD
@@ -347,9 +347,7 @@ function assemble(root, identity, env) {
     freshSwapsStarted.value !== 1;
   const swapExpected = verifiedForwardSkip
     ? ['swap-forward']
-    : swapPrepare && swapPrepare !== 'passed' && swapLegs.every(id => !dispositions.has(id))
-      ? ['swap-prepare']
-      : swapLegs;
+    : expectedGroupLegs(dispositions, 'swap-prepare', swapLegs, { allowSkip: true });
   const coverage = {
     swap: agglayer
       ? { selection: 'not_selected', status: 'not_started', reason: 'outside_job' }
