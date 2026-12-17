@@ -16,11 +16,13 @@ import { privateKeyToAccount } from 'viem/accounts';
 
 import {
   CALIBUR_ABI,
+  CALIBUR_ERC1271_MAGIC_VALUE,
   batchDigest,
   batchTypedData,
   buildSignedBatch,
   caliburDelegationCode,
   encodeExecution,
+  encodeIsValidSignature,
   isCaliburDelegation,
   recoverBatchSigner,
   type BatchCall
@@ -145,5 +147,18 @@ describe('Calibur delegation', () => {
     ).toBe(true);
     expect(isCaliburDelegation('0x', SEPOLIA_CALIBUR_PIN)).toBe(false);
     expect(isCaliburDelegation(`0xef0100${'44'.repeat(20)}`, SEPOLIA_CALIBUR_PIN)).toBe(false);
+  });
+
+  it('encodes raw 65-byte ECDSA root-key signatures directly for ERC-1271 isValidSignature', async () => {
+    const account = privateKeyToAccount(`0x${'ab'.repeat(32)}`);
+    const digest = batchDigest(SEPOLIA_CALIBUR_PIN, { ...PROTOTYPE_BUY_ENVELOPE, evmAddress: account.address }, []);
+    const rawSig = await account.sign({ hash: digest });
+    expect(rawSig).toMatch(/^0x[0-9a-fA-F]{130}$/);
+    const calldata = encodeIsValidSignature(digest, rawSig);
+    const decoded = decodeFunctionData({ abi: CALIBUR_ABI, data: calldata });
+    expect(decoded.functionName).toBe('isValidSignature');
+    expect(decoded.args).toEqual([digest, rawSig]);
+    expect(CALIBUR_ERC1271_MAGIC_VALUE).toBe('0x1626ba7e');
+    expect(() => encodeIsValidSignature(digest, '0x1234')).toThrow(TypeError);
   });
 });

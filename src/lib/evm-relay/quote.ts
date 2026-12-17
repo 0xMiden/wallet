@@ -9,11 +9,12 @@ import type { Address } from 'viem';
 import type { RelayChainConfig } from 'lib/remote-config/schema';
 import { getRelayChain } from 'lib/remote-config/values';
 
-import type { BatchCall } from './batch';
+import { STANDARD_NONCE_KEY, type BatchCall } from './batch';
 import { fetchRelayEstimate, fetchRelayQuote, type RelayQuoteQuery } from './client';
 import { RelayRefusedError, RelayUnavailableError } from './errors';
 import { relayFeeTokenPriceMicroUsd } from './fee-price';
 import {
+  SHIELD_MAX_FEE_MICRO_USD,
   assertRelayEstimateMatches,
   assertRelayQuoteMatches,
   type RelayFeeTokenValue,
@@ -39,6 +40,10 @@ export interface RelayCheckedQuote extends RelayQuote {
 export interface QuoteRelayFeeOptions {
   /** Whether the batch carries the EIP-7702 authorization. Without it, the relay reads the chain. */
   authorization?: boolean;
+  /** Optional Calibur nonce key (`0n` for Burner Shield). Defaults to `RELAY_NONCE_KEY`. */
+  nonceKey?: bigint;
+  /** Optional USD fee cap in micro-dollars. Defaults to `$0.50` for `STANDARD_NONCE_KEY`, else `chain.maxFeeMicroUsd`. */
+  maxFeeMicroUsd?: bigint;
   /** Tests replace the service call, the price read and the clock (ms). */
   fetchQuote?: (query: RelayQuoteQuery) => Promise<RelayQuote>;
   priceMicroUsd?: (chainId: number, token: Address) => Promise<bigint | undefined>;
@@ -68,9 +73,9 @@ export async function quoteRelayFee(
 ): Promise<RelayCheckedQuote> {
   const fetchQuote = options.fetchQuote ?? (request => fetchRelayQuote(request));
   const now = options.now ?? (() => Date.now());
-  const { chain, query, tokenValue } = await feeRequest(from, chainId, calls, feeToken, options);
+  const { chain, query, tokenValue, maxFeeMicroUsd } = await feeRequest(from, chainId, calls, feeToken, options);
   const quote = await fetchQuote(query);
-  assertRelayQuoteMatches(quote, chain, feeToken.address, tokenValue, Math.floor(now() / 1000));
+  assertRelayQuoteMatches(quote, chain, feeToken.address, tokenValue, Math.floor(now() / 1000), maxFeeMicroUsd);
   return { ...quote, tokenValue };
 }
 
@@ -82,6 +87,10 @@ export interface RelayCheckedEstimate extends RelayFeeEstimate {
 export interface EstimateRelayFeeOptions {
   /** Whether the batch will carry the EIP-7702 authorization. Without it, the relay reads the chain. */
   authorization?: boolean;
+  /** Optional Calibur nonce key (`0n` for Burner Shield). Defaults to `RELAY_NONCE_KEY`. */
+  nonceKey?: bigint;
+  /** Optional USD fee cap in micro-dollars. Defaults to `$0.50` for `STANDARD_NONCE_KEY`, else `chain.maxFeeMicroUsd`. */
+  maxFeeMicroUsd?: bigint;
   /** Tests replace the service call and the price read. */
   fetchEstimate?: (query: RelayQuoteQuery) => Promise<RelayFeeEstimate>;
   priceMicroUsd?: (chainId: number, token: Address) => Promise<bigint | undefined>;
@@ -112,9 +121,9 @@ export async function estimateRelayFee(
   options: EstimateRelayFeeOptions = {}
 ): Promise<RelayCheckedEstimate> {
   const fetchEstimate = options.fetchEstimate ?? (request => fetchRelayEstimate(request));
-  const { chain, query, tokenValue } = await feeRequest(from, chainId, calls, feeToken, options);
+  const { chain, query, tokenValue, maxFeeMicroUsd } = await feeRequest(from, chainId, calls, feeToken, options);
   const estimate = await fetchEstimate(query);
-  assertRelayEstimateMatches(estimate, chain, feeToken.address, tokenValue);
+  assertRelayEstimateMatches(estimate, chain, feeToken.address, tokenValue, maxFeeMicroUsd);
   return { ...estimate, tokenValue };
 }
 
@@ -127,21 +136,34 @@ async function feeRequest(
   chainId: number,
   calls: readonly BatchCall[],
   feeToken: RelayFeeAsset,
-  options: Pick<QuoteRelayFeeOptions, 'authorization' | 'priceMicroUsd'>
-): Promise<{ chain: RelayChainConfig; query: RelayQuoteQuery; tokenValue: RelayFeeTokenValue }> {
+  options: Pick<QuoteRelayFeeOptions, 'authorization' | 'nonceKey' | 'maxFeeMicroUsd' | 'priceMicroUsd'>
+): Promise<{
+  chain: RelayChainConfig;
+  query: RelayQuoteQuery;
+  tokenValue: RelayFeeTokenValue;
+  maxFeeMicroUsd: bigint | undefined;
+}> {
   const chain = getRelayChain(chainId);
   if (chain === null) throw new RelayUnavailableError('not_configured', `relay: chain ${chainId} is not served`);
   const evmAddress = typeof from === 'string' ? from : from.address;
   const query: RelayQuoteQuery = { chainId, evmAddress, calls, feeToken: feeToken.address };
   if (options.authorization !== undefined) query.authorization = options.authorization;
+  if (options.nonceKey !== undefined) query.nonceKey = options.nonceKey;
   const priceOf = options.priceMicroUsd ?? relayFeeTokenPriceMicroUsd;
   const priceMicroUsd = await priceOf(chainId, feeToken.address);
   if (priceMicroUsd === undefined) throw new RelayRefusedError('fee-price-unavailable');
-  return { chain, query, tokenValue: { decimals: feeToken.decimals, priceMicroUsd } };
+  const maxFeeMicroUsd =
+    options.maxFeeMicroUsd ?? (options.nonceKey === STANDARD_NONCE_KEY ? SHIELD_MAX_FEE_MICRO_USD : undefined);
+  return { chain, query, tokenValue: { decimals: feeToken.decimals, priceMicroUsd }, maxFeeMicroUsd };
 }
 
 /** The reviewed fee of a checked quote: give it to `submit` as `options.fee`, or return it from a `feeFor`. */
 export function relayQuoteFee(quote: RelayCheckedQuote): RelayReviewedFee {
-  const { token, fee, tokenValue, gas, sequence, validUntil, signature } = quote;
-  return { token, amount: fee, tokenValue, quote: { gas, sequence, validUntil, signature } };
+  const { token, fee, tokenValue, gas, sequence, validUntil, l1Fee, signature } = quote;
+  return {
+    token,
+    amount: fee,
+    tokenValue,
+    quote: { gas, sequence, validUntil, ...(l1Fee !== undefined && l1Fee > 0n ? { l1Fee } : {}), signature }
+  };
 }

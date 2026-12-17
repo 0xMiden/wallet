@@ -25,6 +25,9 @@ import {
   type Harness
 } from './harness';
 import {
+  CALIBUR_ABI,
+  RELAY_NONCE_KEY,
+  STANDARD_NONCE_KEY,
   batchNonceOf,
   batchTypedData,
   buildFeeCall,
@@ -134,7 +137,16 @@ describe('POST /v1/quote', () => {
     const calibration = decodeFunctionData({ abi: SELF_EXECUTE_ABI, data: read?.call.calibration.selfData ?? '0x' });
     expect(calibration.args[0].calls).toHaveLength(0);
     expect(read?.chainId).toBe(8453);
-    expect(read?.call).toMatchObject({ evmAddress: EVM, relayer: TEST_EXECUTOR, data, feeToken: USDC });
+    expect(read?.call).toMatchObject({
+      evmAddress: EVM,
+      relayer: TEST_EXECUTOR,
+      data,
+      feeToken: USDC,
+      authorization: null
+    });
+    const l1Decoded = decodeFunctionData({ abi: CALIBUR_ABI, data: read?.call.l1FeeData ?? '0x' });
+    if (l1Decoded.functionName !== 'execute') throw new Error('Expected signed execute l1FeeData');
+    expect(l1Decoded.args[0].nonce).toBe(batchNonceOf(0n, RELAY_NONCE_KEY));
     const decoded = decodeFunctionData({ abi: SELF_EXECUTE_ABI, data: read?.call.data ?? '0x' });
     const last = decoded.args[0].calls[2];
     expect(last?.to.toLowerCase()).toBe(USDC);
@@ -164,6 +176,17 @@ describe('POST /v1/quote', () => {
     harness.reader.quote = quoteState({ delegated });
     const body = await bodyOf(await postQuote(harness, quoteBody(extra)));
     expect(body.gas).toBe(expected(harness, CALLS, USDC, authorization).gas.toString());
+    expect(harness.reader.quoteCalls[0]?.call.authorization).toBe(extra.authorization ?? null);
+  });
+
+  it('forwards nonceKey into QuoteCall and l1FeeData', async () => {
+    const harness = harnessFor();
+    expect((await postQuote(harness, quoteBody({ nonceKey: STANDARD_NONCE_KEY.toString() }))).status).toBe(200);
+    const call = harness.reader.quoteCalls[0]?.call;
+    expect(call?.nonceKey).toBe(STANDARD_NONCE_KEY);
+    const l1Decoded = decodeFunctionData({ abi: CALIBUR_ABI, data: call?.l1FeeData ?? '0x' });
+    if (l1Decoded.functionName !== 'execute') throw new Error('Expected signed execute l1FeeData');
+    expect(l1Decoded.args[0].nonce).toBe(batchNonceOf(0n, STANDARD_NONCE_KEY));
   });
 
   it('answers 400 fee_not_needed in sponsor mode and reads nothing', async () => {
@@ -194,7 +217,7 @@ describe('POST /v1/quote', () => {
     ['no evmAddress', without('evmAddress'), 400, 'invalid_request'],
     ['an unknown field', quoteBody({ deadline: 1 }), 400, 'invalid_request'],
     ['no call', quoteBody({ calls: [] }), 400, 'invalid_request'],
-    ['8 calls', quoteBody({ calls: wire(Array.from({ length: 8 }, () => BRIDGE_CALL)) }), 400, 'invalid_request'],
+    ['16 calls', quoteBody({ calls: wire(Array.from({ length: 16 }, () => BRIDGE_CALL)) }), 400, 'invalid_request'],
     ['a call with a bad value', quoteBody({ calls: [{ ...wire(CALLS)[0], value: '-1' }] }), 400, 'invalid_request'],
     ['a string authorization', quoteBody({ authorization: 'yes' }), 400, 'invalid_request'],
     ['a bad feeToken', quoteBody({ feeToken: '0x12' }), 400, 'invalid_request'],
@@ -208,9 +231,9 @@ describe('POST /v1/quote', () => {
     expect(harness.readLimit.keys).toEqual(['read:203.0.113.7']);
   });
 
-  it('accepts 7 calls', async () => {
-    const seven = quoteBody({ calls: wire(Array.from({ length: 7 }, () => BRIDGE_CALL)) });
-    expect((await postQuote(harnessFor(), seven)).status).toBe(200);
+  it('accepts 15 calls', async () => {
+    const fifteen = quoteBody({ calls: wire(Array.from({ length: 15 }, () => BRIDGE_CALL)) });
+    expect((await postQuote(harnessFor(), fifteen)).status).toBe(200);
   });
 
   it('applies the target rule to the calls of the request, not to the fee call', async () => {
@@ -420,7 +443,7 @@ describe('POST /v1/estimate', () => {
   it.each<[string, unknown, number, string]>([
     ['an empty body', {}, 400, 'invalid_request'],
     ['an unknown field', quoteBody({ sequence: '7' }), 400, 'invalid_request'],
-    ['8 calls', quoteBody({ calls: wire(Array.from({ length: 8 }, () => BRIDGE_CALL)) }), 400, 'invalid_request'],
+    ['16 calls', quoteBody({ calls: wire(Array.from({ length: 16 }, () => BRIDGE_CALL)) }), 400, 'invalid_request'],
     ['a string authorization', quoteBody({ authorization: 'yes' }), 400, 'invalid_request'],
     ['the relayer as evmAddress', quoteBody({ evmAddress: TEST_EXECUTOR }), 400, 'invalid_request'],
     ['an unknown chain', quoteBody({ chainId: 10 }), 400, 'unsupported_chain'],
