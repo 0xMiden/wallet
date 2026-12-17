@@ -46,6 +46,10 @@ export function signedMainnetNearFees(response: OneClickQuoteResponse, inputPric
     tokenValueUsdMicro(BigInt(withdrawFee ?? '0'), 6, outputPrice, true);
 }
 
+export class MainnetNearPairUnavailableError extends Error {
+  override name = 'MainnetNearPairUnavailableError';
+}
+
 // Recovery can prove a stopped forward sent nothing only against a nonce that had nothing pending when prepared.
 export async function preparedMainnetNearNonce(count: (blockTag: 'latest' | 'pending') => Promise<number>) {
   const latest = await count('latest');
@@ -120,6 +124,8 @@ export async function prepareMainnetNearRoundTrip(
     plan: ReturnType<typeof planOneClickRoundTrip>;
     chainPriority: number;
   }[] = [];
+  let eligibleCandidates = 0;
+  let pairUnavailableCandidates = 0;
   for (const candidate of facts.candidates.slice(0, MAINNET_ONE_CLICK_MAX_CANDIDATES)) {
     const { holding, tokenUsdMicros, gasUsdMicros } = candidate;
     const asset = holding.asset;
@@ -136,6 +142,7 @@ export async function prepareMainnetNearRoundTrip(
       holding.nativeBalanceWei < holding.gasReserveWei * 2n
     )
       continue;
+    eligibleCandidates += 1;
     const nativeFees = tokenValueUsdMicro(feeBudget, 6, nativePrice, true);
     const gasFees = tokenValueUsdMicro(holding.gasReserveWei, 18, gasUsdMicros, true);
     let found: {
@@ -173,6 +180,10 @@ export async function prepareMainnetNearRoundTrip(
         }
       });
     } catch (error) {
+      if (error instanceof MainnetNearPairUnavailableError) {
+        pairUnavailableCandidates += 1;
+        continue;
+      }
       if (error instanceof Error && error.message.startsWith('No viable 1Click quote found')) continue;
       throw error;
     }
@@ -215,7 +226,12 @@ export async function prepareMainnetNearRoundTrip(
     candidates.push({ state, plan: found.quote.plan, chainPriority: asset.chainId === 42161 ? 0 : 1 });
   }
   const selected = chooseCheapestOneClickRoute(candidates);
-  if (!selected) throw new Error('No existing funded native NEAR route fits the remaining shared allowance');
+  if (!selected) {
+    if (eligibleCandidates > 0 && pairUnavailableCandidates === eligibleCandidates) {
+      throw new MainnetNearPairUnavailableError('1Click reported quoting unavailable for every eligible Miden pair');
+    }
+    throw new Error('No existing funded native NEAR route fits the remaining shared allowance');
+  }
   return selected.state;
 }
 

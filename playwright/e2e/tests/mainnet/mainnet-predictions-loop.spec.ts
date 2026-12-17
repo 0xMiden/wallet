@@ -245,20 +245,23 @@ test('loops a Hyperliquid predictions deposit, trade, withdrawal, and Miden USDC
     activityUiVerified: false
   };
 
-  try {
-    const published = parseBridgeConfig(await loadMainnetDocument(), 'mainnet');
-    const predictions = published?.predictions;
-    const funding = predictions?.funding?.nearIntents;
-    if (
-      published?.features.predictions !== true ||
-      predictions?.isTestnet !== false ||
-      predictions.platforms.extension !== true ||
-      !funding
-    ) {
-      throw new Error('Published Wallet mainnet configuration must enable Predictions and its extension funding route');
-    }
-    const quoteUrl = `${funding.serviceUrl}/v0/quote`;
+  const published = parseBridgeConfig(await loadMainnetDocument(), 'mainnet');
+  if (!published) {
+    throw new Error('Published Wallet mainnet configuration could not be parsed');
+  }
+  const recoveryOnly = process.env.MAINNET_PREDICTIONS_RECOVERY_ONLY === 'true';
+  if (!recoveryOnly && published.features.predictions !== true) {
+    test.skip(true, 'Published Wallet mainnet configuration disables Predictions');
+    return;
+  }
+  const predictions = published.predictions;
+  const funding = predictions?.funding?.nearIntents;
+  if (predictions?.isTestnet !== false || predictions.platforms.extension !== true || !funding) {
+    throw new Error('Published Wallet mainnet configuration must enable Predictions and its extension funding route');
+  }
+  const quoteUrl = `${funding.serviceUrl}/v0/quote`;
 
+  try {
     const restoredAfter = Date.now();
     await openMainnetMarketsSidebar(walletA);
     const recording = await createPrivateMarketsRecording(page, walletA.extensionId, 'predictions');
