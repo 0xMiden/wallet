@@ -49,6 +49,7 @@ import { getAccountsWriteQueue } from 'lib/miden/back/accounts-write-queue';
 import { HOT_KEY_CHANGED, HOT_KEY_NOT_STORED, PublicError } from 'lib/miden/back/defaults';
 import { undoFailedSetup } from 'lib/miden/back/failed-setup';
 import { getStoredPlatformVaultKey } from 'lib/miden/back/platform-unlock-store';
+import { CosignNotGrantedError } from 'lib/miden/back/public-error';
 import {
   encryptAndSaveMany,
   fetchAndDecryptOne,
@@ -2975,7 +2976,7 @@ export class Vault {
     const hotPublicKey = account.hotPublicKey;
     if (!hotPublicKey) {
       // A recovered account before its everyday key is activated (`requiresHotKeyRotation`), or one with no key.
-      throw new PublicError(
+      throw new CosignNotGrantedError(
         'This Guardian account has no active everyday key to sign with. Activate the everyday key in the wallet, then try again.'
       );
     }
@@ -2986,7 +2987,7 @@ export class Vault {
     const scheme = walletSignerScheme(hotPublicKey);
     const commitment = await commitmentFromPublicKeyHex(hotPublicKey, scheme);
     if (requested === undefined || !sameCommitment(commitment, requested)) {
-      throw new PublicError(
+      throw new CosignNotGrantedError(
         "This Guardian account's everyday key changed after this site connected. Reconnect the site, then try again."
       );
     }
@@ -3081,11 +3082,11 @@ export class Vault {
             return readWasmHandle(wasmSecretKey.publicKey(), wasmPublicKey => {
               const rawPublicKeyHex = Buffer.from(wasmPublicKey.serialize().slice(1)).toString('hex').toLowerCase();
               if (signer.guardianKeyHexes.has(rawPublicKeyHex)) {
-                throw new PublicError('Signing key belongs to a Guardian account');
+                throw new CosignNotGrantedError('Signing key belongs to a Guardian account');
               }
               const derivedCommitment = readWasmHandle(wasmPublicKey.toCommitment(), commitment => commitment.toHex());
               if (!sameCommitment(derivedCommitment, signer.requestedHex)) {
-                throw new PublicError('Signing key does not match the connected commitment');
+                throw new CosignNotGrantedError('Signing key does not match the connected commitment');
               }
               checkActiveCommitment?.(derivedCommitment);
               return readWasmHandle(Word.fromHex(wordHex), wordHandle =>
@@ -3133,24 +3134,26 @@ export class Vault {
     const { signer, wordHex, wordBytesB64 } = await withWasmClientLock(
       async () => {
         const account = accounts.find(acc => sameWalletAccountId(acc.publicKey, accountId));
-        if (!account) throw new PublicError('Account not found');
+        if (!account) throw new CosignNotGrantedError('Account not found');
         if (
           normalizedOp.kind === 'accountRequest' &&
           accounts.some(acc => sameWalletAccountId(acc.publicKey, normalizedOp.accountId))
         ) {
-          throw new PublicError('Cannot sign a Guardian account request targeting a wallet account');
+          throw new CosignNotGrantedError('Cannot sign a Guardian account request targeting a wallet account');
         }
 
         const resolvedSigner = await this.resolveCosignSigner(account, publicKey, accounts);
         checkInvariant = (activeCommitment: string) => {
           if (!sameCommitment(normalizedOp.signerCommitment, activeCommitment)) {
-            throw new PublicError('Guardian signer commitment does not match the connected account key');
+            throw new CosignNotGrantedError('Guardian signer commitment does not match the connected account key');
           }
           if (normalizedOp.kind === 'lookup' && !sameCommitment(normalizedOp.keyCommitment, activeCommitment)) {
-            throw new PublicError('Guardian lookup key commitment does not match the connected account key');
+            throw new CosignNotGrantedError('Guardian lookup key commitment does not match the connected account key');
           }
         };
-        checkInvariant(resolvedSigner.kind === 'guardian' ? resolvedSigner.activeCommitment : resolvedSigner.requestedHex);
+        checkInvariant(
+          resolvedSigner.kind === 'guardian' ? resolvedSigner.activeCommitment : resolvedSigner.requestedHex
+        );
 
         const digest = computeGuardianAuthDigest(normalizedOp, normalizedOrigin);
         return { signer: resolvedSigner, wordHex: digest.wordHex, wordBytesB64: digest.wordBytesB64 };
@@ -3204,14 +3207,14 @@ export class Vault {
     const { signer, wordHex, wordBytesB64 } = await withWasmClientLock(
       async () => {
         const account = accounts.find(acc => sameWalletAccountId(acc.publicKey, accountId));
-        if (!account) throw new PublicError('Account not found');
+        if (!account) throw new CosignNotGrantedError('Account not found');
 
         const resolvedSigner = await this.resolveCosignSigner(account, publicKey, accounts);
         checkSignerCommitment =
           expectedSignerCommitment !== undefined
             ? (activeCommitment: string) => {
                 if (!sameCommitment(expectedSignerCommitment, activeCommitment)) {
-                  throw new PublicError('Signer commitment does not match the connected account key');
+                  throw new CosignNotGrantedError('Signer commitment does not match the connected account key');
                 }
               }
             : undefined;
@@ -3221,7 +3224,11 @@ export class Vault {
           );
         }
 
-        const { summaryAccountId, wordHex: summaryWordHex, wordBytesB64: summaryWordBytesB64 } = (() => {
+        const {
+          summaryAccountId,
+          wordHex: summaryWordHex,
+          wordBytesB64: summaryWordBytesB64
+        } = (() => {
           try {
             return readWasmHandle(TransactionSummary.deserialize(txSummaryBytes), summary => {
               const accountIdStr = readWasmHandle(summary.accountDelta(), delta =>
@@ -3240,10 +3247,10 @@ export class Vault {
         })();
 
         if (accounts.some(acc => sameWalletAccountId(acc.publicKey, summaryAccountId))) {
-          throw new PublicError('Cannot approve a multisig proposal targeting a wallet account');
+          throw new CosignNotGrantedError('Cannot approve a multisig proposal targeting a wallet account');
         }
         if (opts.expectedMultisigAccountId && !sameWalletAccountId(summaryAccountId, opts.expectedMultisigAccountId)) {
-          throw new PublicError('Multisig proposal account does not match the specified multisigAccountId');
+          throw new CosignNotGrantedError('Multisig proposal account does not match the specified multisigAccountId');
         }
         if (expectedCommitment !== undefined && summaryWordHex.toLowerCase() !== expectedCommitment) {
           throw new PublicError('Multisig proposal commitment does not match TransactionSummary commitment');

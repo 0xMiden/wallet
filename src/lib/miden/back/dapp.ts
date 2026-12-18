@@ -141,7 +141,7 @@ import { getStorageProvider } from 'lib/platform/storage-adapter';
 import { commitmentFromPublicKeyHex, commitmentToHex, sameCommitment } from 'lib/secure-hot-key/commitment';
 import { DEFAULT_DELEGATE_PROOF } from 'lib/settings/constants';
 import { b64ToU8, bytesToHex, u8ToB64 } from 'lib/shared/helpers';
-import { GuardianInfo, WalletStatus } from 'lib/shared/types';
+import { GuardianInfo, type WalletAccount, WalletStatus } from 'lib/shared/types';
 import {
   backgroundAgeOf,
   type ConfirmationHandlerState,
@@ -172,7 +172,7 @@ import {
 } from './dapp-locked';
 import { fieldWordFromBase64 } from './login-word';
 import { midenClientProxy } from './miden-client-proxy';
-import { CustomSimulationTimeoutError, PublicError } from './public-error';
+import { CosignNotGrantedError, CustomSimulationTimeoutError, PublicError } from './public-error';
 import { simulateCustomTransaction, type SimulateCustomTxResult } from './simulate-custom-tx';
 import { store, withUnlocked } from './store';
 import { startTransactionProcessing } from './transaction-processor';
@@ -244,14 +244,30 @@ async function dappLog(message: string): Promise<void> {
 }
 
 /**
- * The commitment of THIS DEVICE's hot key for `accountId`, or undefined when the wallet record has no hot
- * key or the record cannot be read. The signer set can hold one hot key per device, with this device's
- * after the earlier ones, so the key handed to a dApp must be chosen by commitment and never by slot:
- * `Vault.signDataWithHotKey` only signs with the key this device holds. Runs outside the WASM lock.
+ * Fetch wallet accounts outside the WASM lock for `requestPermission` and `requestSign`. Tolerates partial
+ * `vault` test mocks that omit `fetchAccounts` and non-trap read errors while rethrowing traps/kills.
  */
-async function ownHotCommitmentOf(vault: Vault, accountId: string): Promise<string | undefined> {
+async function fetchAccountsOptional(vault: Vault): Promise<WalletAccount[] | undefined> {
+  if (typeof vault.fetchAccounts !== 'function') return undefined;
   try {
-    const accounts = await vault.fetchAccounts();
+    return await vault.fetchAccounts();
+  } catch (error) {
+    rethrowTrapOrKill(error);
+    console.warn('[dapp] Could not read wallet accounts for hot-key lookup; falling back to signer order', error);
+    return undefined;
+  }
+}
+
+/**
+ * Derive THIS DEVICE's hot-key commitment for `accountId` inside `withWasmClientLock` after `getAccount` has
+ * initialized WASM. On non-trap key-decode errors on legacy single/generic sign paths, falls back to signer order.
+ */
+async function resolveOwnHotCommitmentInLock(
+  accounts: WalletAccount[] | undefined,
+  accountId: string
+): Promise<string | undefined> {
+  if (!accounts) return undefined;
+  try {
     const account = accounts.find(acc => sameWalletAccountId(acc.publicKey, accountId));
     if (!account?.hotPublicKey) return undefined;
     return await commitmentFromPublicKeyHex(account.hotPublicKey);
@@ -263,18 +279,28 @@ async function ownHotCommitmentOf(vault: Vault, accountId: string): Promise<stri
   }
 }
 
+function accountHasPublicKeyCommitment(
+  account: Awaited<ReturnType<typeof midenClientProxy.getAccount>>,
+  suppliedHex: string,
+  ownHotCommitment: string | undefined
+): boolean {
+  if (!account) return false;
+  const publicKeyCommitments = resolvePublicKeyCommitments(account, ownHotCommitment);
+  return readWasmHandle({ free: () => publicKeyCommitments.forEach(w => w.free?.()) }, () =>
+    publicKeyCommitments.some(
+      commitment => commitmentToHex(Buffer.from(commitment.serialize()).toString('hex')) === suppliedHex
+    )
+  );
+}
+
 /**
  * The connected account's auth public-key commitment, b64-encoded: this device's hot key when
- * `ownHotCommitment` names it, else the first signer.
- *
- * `hold` is the caller's lock hold, REQUIRED rather than optional: both connect
- * paths run this inside `withWasmClientLock`, and an optional guard is one a
- * future caller disables by forgetting it.
+ * present in `accounts`, else the first signer.
  */
 async function getAccountPublicKeyB64(
   accountId: string,
   hold: WasmLockHold,
-  ownHotCommitment: string | undefined
+  accounts: WalletAccount[] | undefined
 ): Promise<string> {
   const account = await midenClientProxy.getAccount(accountId);
   // The account read parks (offscreen round trip, or inline store/gRPC work). A
@@ -286,11 +312,14 @@ async function getAccountPublicKeyB64(
   if (!account) {
     throw new Error('Account not found');
   }
+  const ownHotCommitment = await resolveOwnHotCommitmentInLock(accounts, accountId);
   const publicKeyCommitments = resolvePublicKeyCommitments(account, ownHotCommitment);
-  if (publicKeyCommitments.length === 0) {
-    throw new Error('Account has no public key commitments');
-  }
-  return u8ToB64(publicKeyCommitments[0]!.serialize());
+  return readWasmHandle({ free: () => publicKeyCommitments.forEach(w => w.free?.()) }, () => {
+    if (publicKeyCommitments.length === 0) {
+      throw new Error('Account has no public key commitments');
+    }
+    return u8ToB64(publicKeyCommitments[0]!.serialize());
+  });
 }
 
 /**
@@ -309,25 +338,16 @@ async function getAccountPublicKeyB64(
 async function publicKeyBelongsToAccount(
   accountId: string,
   suppliedPublicKey: string,
-  // The caller's lock hold, REQUIRED rather than optional for the same reason as
-  // getAccountPublicKeyB64's: an optional guard is one a future caller disables
-  // by forgetting it.
   hold: WasmLockHold,
-  ownHotCommitment: string | undefined
+  accounts: WalletAccount[] | undefined
 ): Promise<boolean> {
   const supplied = commitmentToHex(suppliedPublicKey);
   if (supplied === undefined) return false;
   const account = await midenClientProxy.getAccount(accountId);
-  // Between the parking account read and the commitment reads: an eviction
-  // during the read hands the mutex to a successor, and `serialize()` below is a
-  // WASM call on the borrowed Account. This runs pre-signature, so aborting is
-  // safe - and the poison throw is routed as a retryable failure by the caller,
-  // never as an authorization verdict.
   assertWasmHoldCurrent(hold, 'after the sign-authorization account read');
   if (!account) return false;
-  return resolvePublicKeyCommitments(account, ownHotCommitment).some(
-    commitment => commitmentToHex(Buffer.from(commitment.serialize()).toString('hex')) === supplied
-  );
+  const ownHotCommitment = await resolveOwnHotCommitmentInLock(accounts, accountId);
+  return accountHasPublicKeyCommitment(account, supplied, ownHotCommitment);
 }
 
 // Lazy-loaded browser polyfill (only in extension context)
@@ -580,10 +600,10 @@ export async function generatePromisifyRequestPermission(
             let publicKey: string;
             try {
               publicKey = await withUnlocked(async ({ vault }) => {
-                const ownHotCommitment = await ownHotCommitmentOf(vault, accountPublicKey);
+                const accounts = await fetchAccountsOptional(vault);
                 // Wrap WASM client operations in a lock to prevent concurrent access
                 return await withWasmClientLock(async hold => {
-                  return await getAccountPublicKeyB64(accountPublicKey, hold, ownHotCommitment);
+                  return await getAccountPublicKeyB64(accountPublicKey, hold, accounts);
                 });
               });
             } catch (e) {
@@ -637,9 +657,9 @@ async function readApprovedKeyBefore(
   try {
     return await Promise.race([
       withUnlocked(async ({ vault }) => {
-        const ownHotCommitment = await ownHotCommitmentOf(vault, accountPublicKey);
+        const accounts = await fetchAccountsOptional(vault);
         return await withWasmClientLock(async hold => {
-          return await getAccountPublicKeyB64(accountPublicKey, hold, ownHotCommitment);
+          return await getAccountPublicKeyB64(accountPublicKey, hold, accounts);
         });
       }),
       new Promise<typeof KEY_READ_PAST_DEADLINE>(resolve => {
@@ -970,9 +990,9 @@ const generatePromisifySign = async (
           // would refuse legitimate requests that arrive while locked, which is
           // worse than approving and then declining.
           const authorized = await withUnlocked(async ({ vault }) => {
-            const ownHotCommitment = await ownHotCommitmentOf(vault, dApp.accountId);
+            const accounts = await fetchAccountsOptional(vault);
             return withWasmClientLock(hold =>
-              publicKeyBelongsToAccount(dApp.accountId, req.sourcePublicKey, hold, ownHotCommitment)
+              publicKeyBelongsToAccount(dApp.accountId, req.sourcePublicKey, hold, accounts)
             );
           }).catch((err: unknown) => pipelineKillIn(err) ?? false);
           if (authorized !== true) {
@@ -1110,6 +1130,12 @@ const generatePromisifyLoginSign = async (
   });
 };
 
+function accountBaseWithoutWasm(id: string): string {
+  const trimmed = id.trim().toLowerCase();
+  const idx = trimmed.indexOf('_');
+  return idx >= 0 ? trimmed.slice(0, idx) : trimmed;
+}
+
 async function requireCosignSession(
   origin: string,
   sourceAccountId: string,
@@ -1119,11 +1145,62 @@ async function requireCosignSession(
   if (!dApp) {
     throw new Error(MidenDAppErrorType.NotGranted);
   }
-  await assertRequestAccountIsCurrent(dApp.accountId);
   if (!isAuthorizedSigningKey(dApp, sourcePublicKey)) {
     throw new Error(`${MidenDAppErrorType.NotGranted}: signing key is not the connected account's key`);
   }
+  const current = await Vault.getCurrentAccountPublicKey();
+  if (!current) {
+    throw new Error(MidenDAppErrorType.NotGranted);
+  }
+  const currentBase = accountBaseWithoutWasm(current);
+  const dAppBase = accountBaseWithoutWasm(dApp.accountId);
+  // Avoid initializing WASM on unconnected or mismatched same-encoding callers; cross-encoding comparisons
+  // (`0x` vs bech32) run inside `withWasmClientLock` once unlocked.
+  if (currentBase !== dAppBase && currentBase.startsWith('0x') === dAppBase.startsWith('0x')) {
+    throw new Error(MidenDAppErrorType.NotGranted);
+  }
   return dApp;
+}
+
+async function assertCosignSignerAuthorized(
+  accountId: string,
+  sourcePublicKey: string,
+  hold: WasmLockHold,
+  accounts: WalletAccount[]
+): Promise<string> {
+  const suppliedHex = commitmentToHex(sourcePublicKey);
+  if (!suppliedHex) {
+    throw new Error(MidenDAppErrorType.NotGranted);
+  }
+  const walletAccount = accounts.find(acc => sameWalletAccountId(acc.publicKey, accountId));
+  if (!walletAccount) {
+    throw new Error(MidenDAppErrorType.NotGranted);
+  }
+  let ownHotCommitment: string | undefined;
+  if (walletAccount.type === WalletType.Guardian) {
+    if (!walletAccount.hotPublicKey) {
+      throw new Error(
+        `${MidenDAppErrorType.NotGranted}: This Guardian account has no active everyday key to sign with. Activate the everyday key in the wallet, then try again.`
+      );
+    }
+    try {
+      ownHotCommitment = await commitmentFromPublicKeyHex(walletAccount.hotPublicKey);
+    } catch (error) {
+      rethrowTrapOrKill(error);
+      throw new Error(MidenDAppErrorType.NotGranted);
+    }
+    if (!sameCommitment(ownHotCommitment, suppliedHex)) {
+      throw new Error(
+        `${MidenDAppErrorType.NotGranted}: This Guardian account's everyday key changed after this site connected. Reconnect the site, then try again.`
+      );
+    }
+  }
+  const sdkAccount = await midenClientProxy.getAccount(accountId);
+  assertWasmHoldCurrent(hold, 'after the cosign authorization account read');
+  if (!accountHasPublicKeyCommitment(sdkAccount, suppliedHex, ownHotCommitment)) {
+    throw new Error(MidenDAppErrorType.NotGranted);
+  }
+  return suppliedHex;
 }
 
 async function assertCosignStillAuthorized(
@@ -1132,17 +1209,29 @@ async function assertCosignStillAuthorized(
   dAppAccountId: string,
   sourcePublicKey: string
 ): Promise<void> {
-  await assertDappSendStillAuthorized(origin, sourceAccountId, dAppAccountId);
-  const authorized = await withUnlocked(async ({ vault }) => {
-    const ownHotCommitment = await ownHotCommitmentOf(vault, dAppAccountId);
+  const liveSession = await getDApp(origin, sourceAccountId);
+  const storeCurrentAccount = store.getState().currentAccount?.publicKey;
+  const persistedCurrentAccount = await Vault.getCurrentAccountPublicKey();
+  if (!liveSession || !storeCurrentAccount || !persistedCurrentAccount) {
+    throw new Error(MidenDAppErrorType.NotGranted);
+  }
+  await ensureSdkWasmReady();
+  await withUnlocked(async ({ vault }) => {
+    const accounts = await vault.fetchAccounts();
     return withWasmClientLock(
-      hold => publicKeyBelongsToAccount(dAppAccountId, sourcePublicKey, hold, ownHotCommitment),
+      async hold => {
+        if (
+          !sameWalletAccountId(liveSession.accountId, dAppAccountId) ||
+          !sameWalletAccountId(storeCurrentAccount, dAppAccountId) ||
+          !sameWalletAccountId(persistedCurrentAccount, dAppAccountId)
+        ) {
+          throw new Error(MidenDAppErrorType.NotGranted);
+        }
+        await assertCosignSignerAuthorized(dAppAccountId, sourcePublicKey, hold, accounts);
+      },
       { label: 'dapp-cosign-confirm-auth' }
     );
   });
-  if (!authorized) {
-    throw new Error(MidenDAppErrorType.NotGranted);
-  }
 }
 
 async function runAuthorizedCosignFlow<TPrepared, TResponse>({
@@ -1297,8 +1386,7 @@ async function formatMultisigProposalPreview(
     ...(guardianEndpoint ? [`Guardian, ${guardianEndpoint}`] : []),
     `Multisig account, ${truncateAddress(multisigAccountId, false)}`,
     `Proposal commitment, ${proposalCommitmentHex}`,
-    'Signing, a multisig proposal that moves these assets',
-    ...(await formatAssetViewRows(view))
+    ...(await signingSummaryLines('multisig proposal', view))
   ];
 }
 
@@ -1307,10 +1395,11 @@ export async function requestGuardianAuth(
   req: MidenDAppGuardianAuthRequest,
   sessionId?: string
 ): Promise<MidenDAppGuardianAuthResponse> {
-  if (!req?.sourcePublicKey || !req?.sourceAccountId || req.version !== 1) {
+  if (!req?.sourcePublicKey || !req?.sourceAccountId || req.version !== 1 || !req.operation) {
     throw new Error(MidenDAppErrorType.InvalidParams);
   }
-  await ensureSdkWasmReady();
+  const dApp = await requireCosignSession(origin, req.sourceAccountId, req.sourcePublicKey);
+
   let normalizedOp: GuardianAuthOperation;
   let normalizedOrigin: string;
   try {
@@ -1326,44 +1415,41 @@ export async function requestGuardianAuth(
     throw new Error(`${MidenDAppErrorType.InvalidParams}: ${error instanceof Error ? error.message : String(error)}`);
   }
 
-  const dApp = await requireCosignSession(origin, req.sourceAccountId, req.sourcePublicKey);
-
   return new Promise((resolve, reject) => {
     const prepare = async () =>
       withUnlocked(async ({ vault }) => {
-        const [ownHotCommitment, accounts] = await Promise.all([
-          ownHotCommitmentOf(vault, dApp.accountId),
-          vault.fetchAccounts()
+        await ensureSdkWasmReady();
+        const [accounts, currentAccount] = await Promise.all([
+          vault.fetchAccounts(),
+          Vault.getCurrentAccountPublicKey()
         ]);
-        const authorized = await withWasmClientLock(
-          hold => publicKeyBelongsToAccount(dApp.accountId, req.sourcePublicKey, hold, ownHotCommitment),
+        await withWasmClientLock(
+          async hold => {
+            if (!currentAccount || !sameWalletAccountId(currentAccount, dApp.accountId)) {
+              throw new Error(MidenDAppErrorType.NotGranted);
+            }
+            const suppliedHex = await assertCosignSignerAuthorized(dApp.accountId, req.sourcePublicKey, hold, accounts);
+            if (
+              normalizedOp.kind === 'accountRequest' &&
+              accounts.some(acc => sameWalletAccountId(acc.publicKey, normalizedOp.accountId))
+            ) {
+              throw new Error(
+                `${MidenDAppErrorType.NotGranted}: cannot sign a Guardian account request targeting a wallet account`
+              );
+            }
+            if (!sameCommitment(normalizedOp.signerCommitment, suppliedHex)) {
+              throw new Error(
+                `${MidenDAppErrorType.NotGranted}: Guardian signer commitment does not match the connected account key`
+              );
+            }
+            if (normalizedOp.kind === 'lookup' && !sameCommitment(normalizedOp.keyCommitment, suppliedHex)) {
+              throw new Error(
+                `${MidenDAppErrorType.NotGranted}: Guardian lookup key commitment does not match the connected account key`
+              );
+            }
+          },
           { label: 'dapp-guardian-auth-key' }
         );
-        if (!authorized) {
-          throw new Error(MidenDAppErrorType.NotGranted);
-        }
-        if (
-          normalizedOp.kind === 'accountRequest' &&
-          accounts.some(acc => sameWalletAccountId(acc.publicKey, normalizedOp.accountId))
-        ) {
-          throw new Error(
-            `${MidenDAppErrorType.NotGranted}: cannot sign a Guardian account request targeting a wallet account`
-          );
-        }
-        const suppliedHex = commitmentToHex(req.sourcePublicKey);
-        if (!suppliedHex) {
-          throw new Error(MidenDAppErrorType.NotGranted);
-        }
-        if (!sameCommitment(normalizedOp.signerCommitment, suppliedHex)) {
-          throw new Error(
-            `${MidenDAppErrorType.NotGranted}: Guardian signer commitment does not match the connected account key`
-          );
-        }
-        if (normalizedOp.kind === 'lookup' && !sameCommitment(normalizedOp.keyCommitment, suppliedHex)) {
-          throw new Error(
-            `${MidenDAppErrorType.NotGranted}: Guardian lookup key commitment does not match the connected account key`
-          );
-        }
         let wordHex: string;
         try {
           ({ wordHex } = await withWasmClientLock(
@@ -1438,6 +1524,8 @@ export async function requestMultisigProposalApproval(
   ) {
     throw new Error(MidenDAppErrorType.InvalidParams);
   }
+  const dApp = await requireCosignSession(origin, req.sourceAccountId, req.sourcePublicKey);
+
   let txSummaryBytes: Uint8Array;
   try {
     txSummaryBytes = b64ToU8(req.txSummary);
@@ -1469,24 +1557,25 @@ export async function requestMultisigProposalApproval(
     if (typeof req.multisigAccountId !== 'string' || !req.multisigAccountId.trim()) {
       throw new Error(`${MidenDAppErrorType.InvalidParams}: invalid multisigAccountId`);
     }
+    const trimmedMultisigId = req.multisigAccountId.trim();
     await ensureSdkWasmReady();
     try {
-      accountRefToSdk(req.multisigAccountId.trim());
+      await withWasmClientLock(async () => readWasmHandle(accountRefToSdk(trimmedMultisigId), () => undefined), {
+        label: 'dapp-multisig-account-id'
+      });
     } catch (error) {
       rethrowTrapOrKill(error);
       throw new Error(`${MidenDAppErrorType.InvalidParams}: invalid multisigAccountId`);
     }
   }
 
-  const dApp = await requireCosignSession(origin, req.sourceAccountId, req.sourcePublicKey);
-
   return new Promise((resolve, reject) => {
     const prepare = async () =>
       withUnlocked(async ({ vault }) => {
         await ensureSdkWasmReady();
-        const [ownHotCommitment, accounts] = await Promise.all([
-          ownHotCommitmentOf(vault, dApp.accountId),
-          vault.fetchAccounts()
+        const [accounts, currentAccount] = await Promise.all([
+          vault.fetchAccounts(),
+          Vault.getCurrentAccountPublicKey()
         ]);
         const chainFee = await refreshVerificationBaseFee().catch((error: unknown) => {
           console.warn('Failed to read the chain fee for a multisig proposal approval', error);
@@ -1495,19 +1584,10 @@ export async function requestMultisigProposalApproval(
         const feeScope = cacheScope();
         return withWasmClientLock(
           async hold => {
-            const authorized = await publicKeyBelongsToAccount(
-              dApp.accountId,
-              req.sourcePublicKey,
-              hold,
-              ownHotCommitment
-            );
-            if (!authorized) {
+            if (!currentAccount || !sameWalletAccountId(currentAccount, dApp.accountId)) {
               throw new Error(MidenDAppErrorType.NotGranted);
             }
-            const suppliedHex = commitmentToHex(req.sourcePublicKey);
-            if (!suppliedHex) {
-              throw new Error(MidenDAppErrorType.NotGranted);
-            }
+            const suppliedHex = await assertCosignSignerAuthorized(dApp.accountId, req.sourcePublicKey, hold, accounts);
             if (normalizedSignerCommitment !== undefined && !sameCommitment(normalizedSignerCommitment, suppliedHex)) {
               throw new Error(
                 `${MidenDAppErrorType.NotGranted}: signer commitment does not match the connected account key`
@@ -1559,7 +1639,12 @@ export async function requestMultisigProposalApproval(
                   rethrowTrapOrKill(noteError);
                   console.error('[DApp] Multisig proposal note details unavailable:', noteError);
                 }
-                return { multisigAccountId, proposalCommitmentHex, view, noteFlow };
+                return {
+                  multisigAccountId: view.account ?? multisigAccountId,
+                  proposalCommitmentHex,
+                  view,
+                  noteFlow
+                };
               }
             );
           },
@@ -2496,6 +2581,9 @@ const dappRequestFailure = (error: unknown): unknown => {
   if (kill !== undefined) return kill;
   if (error instanceof ClaimFeeRefusedError) return error;
   if (error instanceof CustomSimulationTimeoutError) return error;
+  if (error instanceof CosignNotGrantedError) {
+    return new Error(`${MidenDAppErrorType.NotGranted}: ${error.message}`);
+  }
   // A lock that lands after approval is not a malformed request (#1414).
   if (isWalletLockedError(error)) return lockedRefusal();
   if (error instanceof Error && hasDAppErrorCode(error.message)) return error;
@@ -4438,6 +4526,9 @@ async function formatAssetViewRows(view: TxAssetView): Promise<string[]> {
     rows.push('Assets, no fungible asset moves');
   }
   rows.push(`Notes, ${view.inputNotesConsumed} consumed / ${view.outputNotesCreated} created`);
+  if (view.storageChanged) {
+    rows.push('Changes this account\u2019s stored data');
+  }
   // A cost the user pays, and `outgoing` deliberately excludes it on both decode paths - so
   // if it is not printed here it is not on this sheet at all. Off-extension has no other
   // surface: these rows ARE the approval prompt.
@@ -4497,6 +4588,22 @@ function formatGuardianSignPreview(req: MidenDAppSignRequest, messageElements: b
  * The summary is ground truth for the signature: it is the very value being
  * signed, not a dApp-declared description of it.
  */
+function signingHeadline(subject: 'multisig proposal' | 'transaction', view: TxAssetView): string {
+  const movesAssets =
+    view.outgoing.length > 0 ||
+    view.incoming.length > 0 ||
+    view.outgoingNfts.length > 0 ||
+    view.incomingNfts.length > 0 ||
+    view.unlistedAssets > 0;
+  return !movesAssets && view.storageChanged
+    ? `Signing, a ${subject} that changes account storage`
+    : `Signing, a ${subject} that moves these assets`;
+}
+
+async function signingSummaryLines(subject: 'multisig proposal' | 'transaction', view: TxAssetView): Promise<string[]> {
+  return [signingHeadline(subject, view), ...(await formatAssetViewRows(view))];
+}
+
 async function formatSignPreview(req: MidenDAppSignRequest, holdings?: TxAssetView): Promise<string[]> {
   const rows = [`Kind, ${req.kind}`, `Account, ${truncateAddress(req.sourcePublicKey)}`];
   if (!holdings) {
@@ -4504,8 +4611,7 @@ async function formatSignPreview(req: MidenDAppSignRequest, holdings?: TxAssetVi
     return rows;
   }
 
-  rows.push('Signing, a transaction that moves these assets');
-  rows.push(...(await formatAssetViewRows(holdings)));
+  rows.push(...(await signingSummaryLines('transaction', holdings)));
   if ((holdings.heldNotesSpent ?? 0) > 0) {
     rows.push(`Includes notes you have not claimed yet, ${holdings.heldNotesSpent}`);
   }

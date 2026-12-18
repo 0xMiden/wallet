@@ -157,7 +157,8 @@ const SummarySignature: FC<{
   view: TxAssetView;
   noteFlow?: NoteFlow;
   bytes?: Uint8Array;
-}> = ({ origin, view, noteFlow, bytes }) => {
+  hideAccountRow?: boolean;
+}> = ({ origin, view, noteFlow, bytes, hideAccountRow }) => {
   const { t } = useTranslation();
   const outgoing = useResolvedAssets(view.outgoing);
   const incoming = useResolvedAssets(view.incoming);
@@ -195,7 +196,7 @@ const SummarySignature: FC<{
       )}
 
       <RequestCard origin={origin}>
-        {view.account && <DetailRow label={t('account')}>{truncateAddress(view.account)}</DetailRow>}
+        {!hideAccountRow && view.account && <DetailRow label={t('account')}>{truncateAddress(view.account)}</DetailRow>}
         <HeldNotesRow heldNotesSpent={view.heldNotesSpent} />
         <DetailRow label={t('inputNotesConsumed')}>{view.inputNotesConsumed}</DetailRow>
         <DetailRow label={t('outputNotesCreated')}>
@@ -248,11 +249,12 @@ const SummarySignature: FC<{
 };
 
 /** A summary the background measured: its holdings, or the unmeasured caution if the measure does not read. */
-const MeasuredSummarySignature: FC<{ origin: string; effects: SimulatedEffectsWire; bytes?: Uint8Array }> = ({
-  origin,
-  effects,
-  bytes
-}) => {
+const MeasuredSummarySignature: FC<{
+  origin: string;
+  effects: SimulatedEffectsWire;
+  bytes?: Uint8Array;
+  hideAccountRow?: boolean;
+}> = ({ origin, effects, bytes, hideAccountRow }) => {
   const { t } = useTranslation();
   const measured = useMemo(() => {
     try {
@@ -264,7 +266,15 @@ const MeasuredSummarySignature: FC<{ origin: string; effects: SimulatedEffectsWi
   }, [effects]);
 
   if (!measured) return <OpaqueSignature origin={origin} value={t('noPreview')} showNotATransaction={false} />;
-  return <SummarySignature origin={origin} view={measured.view} noteFlow={measured.noteFlow} bytes={bytes} />;
+  return (
+    <SummarySignature
+      origin={origin}
+      view={measured.view}
+      noteFlow={measured.noteFlow}
+      bytes={bytes}
+      hideAccountRow={hideAccountRow}
+    />
+  );
 };
 
 const SigningInputsSignature: FC<{ origin: string; bytes: Uint8Array }> = ({ origin, bytes }) => {
@@ -548,7 +558,7 @@ const MultisigProposalBody: FC<{ payload: Extract<SignaturePayload, { type: 'mul
           <CopyButton text={payload.proposalCommitmentHex} />
         </DetailRow>
       </DetailCard>
-      <MeasuredSummarySignature origin={payload.origin} effects={payload.signingEffects} />
+      <MeasuredSummarySignature origin={payload.origin} effects={payload.signingEffects} hideAccountRow />
     </>
   );
 };

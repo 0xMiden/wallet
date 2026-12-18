@@ -47,12 +47,14 @@ const mockGetCurrentAccountPublicKey = jest.fn(async () => testState.currentAcco
 const mockFetchAccounts = jest.fn(async () => testState.accounts);
 const mockSignGuardianAuth = jest.fn();
 const mockSignMultisigProposal = jest.fn();
+const mockSignData = jest.fn(async () => ({ signature: 'sig', signedCommitment: SIGNER_COMMIT_B64 }));
 const mockWithUnlocked = jest.fn(async (fn: (ctx: unknown) => unknown) =>
   fn({
     vault: {
       fetchAccounts: mockFetchAccounts,
       signGuardianAuth: mockSignGuardianAuth,
-      signMultisigProposal: mockSignMultisigProposal
+      signMultisigProposal: mockSignMultisigProposal,
+      signData: mockSignData
     }
   })
 );
@@ -402,7 +404,7 @@ beforeEach(() => {
   testState.isDesktop = false;
   testState.walletStatus = WalletStatus.Ready;
   testState.currentAccount = ACCOUNT;
-  testState.accounts = [{ publicKey: ACCOUNT, type: WalletType.Guardian }];
+  testState.accounts = [{ publicKey: ACCOUNT, type: WalletType.Guardian, hotPublicKey: HOT_PUB_HEX }];
   testState.commitments = [SIGNER_COMMIT_BYTES];
   testState.intercomListeners.length = 0;
   testState.storeListeners.clear();
@@ -413,7 +415,8 @@ beforeEach(() => {
       vault: {
         fetchAccounts: mockFetchAccounts,
         signGuardianAuth: mockSignGuardianAuth,
-        signMultisigProposal: mockSignMultisigProposal
+        signMultisigProposal: mockSignMultisigProposal,
+        signData: mockSignData
       }
     })
   );
@@ -421,12 +424,13 @@ beforeEach(() => {
   mockFetchAccounts.mockImplementation(async () => testState.accounts);
   mockSignGuardianAuth.mockResolvedValue(DEFAULT_SIGNED);
   mockSignMultisigProposal.mockResolvedValue(DEFAULT_SIGNED);
+  mockSignData.mockResolvedValue({ signature: 'sig', signedCommitment: SIGNER_COMMIT_B64 });
   mockRequestConfirmation.mockResolvedValue({ confirmed: true });
   mockRefreshVerificationBaseFee.mockResolvedValue(2);
   mockIsFeeKnownAbsent.mockReturnValue(false);
   mockSyncFee = 2;
   mockCacheScope.mockReturnValue('rpc|testnet');
-  mockCommitmentFromPublicKeyHex.mockResolvedValue(HOT_COMMIT_HEX);
+  mockCommitmentFromPublicKeyHex.mockResolvedValue(SIGNER_COMMIT_HEX);
 
   mockComputeGuardianAuthDigest.mockImplementation(async () => ({
     wordBytes: new Uint8Array(32).fill(0xab),
@@ -759,6 +763,7 @@ describe('requestGuardianAuth', () => {
     // Hot key commitment in slot 1 succeeds via ownHotCommitmentOf even when slot 0 is a different signer
     testState.accounts = [{ publicKey: ACCOUNT, type: WalletType.Guardian, hotPublicKey: HOT_PUB_HEX }];
     testState.commitments = [new Uint8Array(32).fill(9), HOT_COMMIT_BYTES];
+    mockCommitmentFromPublicKeyHex.mockResolvedValue(HOT_COMMIT_HEX);
     seedSession(ORIGIN, { publicKey: HOT_COMMIT_B64 });
     await expect(
       dapp.requestGuardianAuth(
@@ -776,6 +781,8 @@ describe('requestGuardianAuth', () => {
       )
     ).resolves.toMatchObject({ type: MidenDAppMessageType.GuardianAuthResponse });
 
+    mockCommitmentFromPublicKeyHex.mockResolvedValue(SIGNER_COMMIT_HEX);
+
     // Pre-confirm commitment missing
     mockRequestConfirmation.mockClear();
     seedSession(ORIGIN, { publicKey: SIGNER_COMMIT_B64 });
@@ -788,6 +795,7 @@ describe('requestGuardianAuth', () => {
 
     // Post-confirm key rotation removes commitment while modal was open
     mockSignGuardianAuth.mockClear();
+    testState.accounts = [{ publicKey: ACCOUNT, type: WalletType.Guardian, hotPublicKey: HOT_PUB_HEX }];
     testState.commitments = [SIGNER_COMMIT_BYTES];
     mockRequestConfirmation.mockImplementationOnce(async () => {
       testState.commitments = [new Uint8Array(32).fill(8)];
@@ -801,7 +809,7 @@ describe('requestGuardianAuth', () => {
     // Self-account / second wallet account target refusal
     testState.commitments = [SIGNER_COMMIT_BYTES];
     testState.accounts = [
-      { publicKey: ACCOUNT, type: WalletType.Guardian },
+      { publicKey: ACCOUNT, type: WalletType.Guardian, hotPublicKey: HOT_PUB_HEX },
       { publicKey: 'mtst1wallet2', type: WalletType.OnChain }
     ];
     await expect(
@@ -1019,5 +1027,350 @@ describe('requestMultisigProposalApproval', () => {
     await expect(dapp.requestMultisigProposalApproval(ORIGIN, makeProposalReq())).rejects.toThrow(
       WasmClientPoisonedError
     );
+  });
+
+  it('rejects unconnected cosign requests with NotGranted before ensureSdkWasmReady, atob, or accountRefToSdk', async () => {
+    delete testState.storage[STORAGE_KEY];
+    const { ensureSdkWasmReady } = jest.requireMock('lib/miden-chain/constants') as {
+      ensureSdkWasmReady: jest.Mock;
+    };
+    const atobSpy = jest.spyOn(globalThis, 'atob');
+    try {
+      await expect(
+        dapp.requestGuardianAuth('https://unconnected.example', {
+          ...makeGuardianAuthReq(),
+          operation: undefined as never
+        })
+      ).rejects.toThrow(MidenDAppErrorType.InvalidParams);
+
+      seedSession(ORIGIN);
+      testState.currentAccount = 'other-account';
+      ensureSdkWasmReady.mockClear();
+      mockWithUnlocked.mockClear();
+      mockGetCurrentAccountPublicKey.mockClear();
+      await expect(dapp.requestGuardianAuth(ORIGIN, makeGuardianAuthReq())).rejects.toThrow(
+        MidenDAppErrorType.NotGranted
+      );
+      expect(ensureSdkWasmReady).not.toHaveBeenCalled();
+      expect(mockWithUnlocked).not.toHaveBeenCalled();
+      expect(mockGetCurrentAccountPublicKey).toHaveBeenCalledTimes(1);
+
+      // Cross-encoding mismatch ('0x...' vs 'acc-1') defers to locked prepare rather than pre-WASM check.
+      testState.currentAccount = `0x${'11'.repeat(15)}`;
+      ensureSdkWasmReady.mockClear();
+      mockWithUnlocked.mockClear();
+      mockGetCurrentAccountPublicKey.mockClear();
+      await expect(dapp.requestGuardianAuth(ORIGIN, makeGuardianAuthReq())).rejects.toThrow(
+        MidenDAppErrorType.NotGranted
+      );
+      expect(ensureSdkWasmReady).toHaveBeenCalledTimes(1);
+      expect(mockWithUnlocked).toHaveBeenCalledTimes(1);
+      expect(mockGetCurrentAccountPublicKey).toHaveBeenCalledTimes(2);
+      testState.currentAccount = ACCOUNT;
+
+      delete testState.storage[STORAGE_KEY];
+      ensureSdkWasmReady.mockClear();
+      mockAccountRefToSdk.mockClear();
+      await expect(
+        dapp.requestGuardianAuth(
+          ORIGIN,
+          makeGuardianAuthReq({
+            kind: 'accountRequest',
+            guardianEndpoint: 'https://guardian.testnet.miden.io',
+            signerCommitment: SIGNER_COMMIT_HEX,
+            accountId: MULTISIG_ADDR,
+            timestamp: 1_700_000_000_000,
+            requestPayload: '!!!invalid-base64!!!'
+          })
+        )
+      ).rejects.toThrow(MidenDAppErrorType.NotGranted);
+      expect(ensureSdkWasmReady).not.toHaveBeenCalled();
+      expect(atobSpy).not.toHaveBeenCalled();
+
+      await expect(
+        dapp.requestMultisigProposalApproval(
+          ORIGIN,
+          makeProposalReq({ txSummary: '!!!invalid-base64!!!', multisigAccountId: 'bad-id' })
+        )
+      ).rejects.toThrow(MidenDAppErrorType.NotGranted);
+      expect(ensureSdkWasmReady).not.toHaveBeenCalled();
+      expect(mockAccountRefToSdk).not.toHaveBeenCalled();
+      expect(atobSpy).not.toHaveBeenCalled();
+    } finally {
+      atobSpy.mockRestore();
+    }
+  });
+
+  it('rejects invalid multisigAccountId for a connected session when locked without opening unlock UI, and runs accountRefToSdk in WASM lock with trap-safe free', async () => {
+    testState.walletStatus = WalletStatus.Locked;
+    try {
+      mockAccountRefToSdk.mockImplementationOnce(() => {
+        expect(currentWasmHold).not.toBeNull();
+        throw new Error('invalid account ref');
+      });
+      await expect(
+        dapp.requestMultisigProposalApproval(ORIGIN, makeProposalReq({ multisigAccountId: 'invalid-account-id' }))
+      ).rejects.toThrow(MidenDAppErrorType.InvalidParams);
+      expect(mockWithUnlocked).not.toHaveBeenCalled();
+      expect(mockRequestConfirmation).not.toHaveBeenCalled();
+    } finally {
+      testState.walletStatus = WalletStatus.Ready;
+    }
+
+    const freeSpy = jest.fn();
+    mockAccountRefToSdk.mockImplementationOnce(() => {
+      expect(currentWasmHold).not.toBeNull();
+      return { free: freeSpy };
+    });
+    await expect(dapp.requestMultisigProposalApproval(ORIGIN, makeProposalReq())).resolves.toMatchObject({
+      type: MidenDAppMessageType.MultisigProposalApprovalResponse
+    });
+    expect(freeSpy).toHaveBeenCalledTimes(1);
+
+    const trapFreeSpy = jest.fn();
+    mockAccountRefToSdk.mockImplementationOnce(() => {
+      throw new WebAssembly.RuntimeError('unreachable');
+    });
+    await expect(dapp.requestMultisigProposalApproval(ORIGIN, makeProposalReq())).rejects.toThrow(
+      WebAssembly.RuntimeError
+    );
+    expect(trapFreeSpy).not.toHaveBeenCalled();
+  });
+
+  it('refuses missing or rotated Guardian hotPublicKey pre-prompt with NotGranted and maps CosignNotGrantedError to NotGranted', async () => {
+    // Guardian without hotPublicKey must be rejected pre-prompt even if slot 0 matches signer commitment
+    mockRequestConfirmation.mockClear();
+    testState.accounts = [{ publicKey: ACCOUNT, type: WalletType.Guardian }];
+    testState.commitments = [SIGNER_COMMIT_BYTES];
+    await expect(dapp.requestGuardianAuth(ORIGIN, makeGuardianAuthReq())).rejects.toThrow(/no active everyday key/i);
+    await expect(dapp.requestGuardianAuth(ORIGIN, makeGuardianAuthReq())).rejects.toThrow(
+      MidenDAppErrorType.NotGranted
+    );
+    expect(mockRequestConfirmation).not.toHaveBeenCalled();
+
+    // Rotated Guardian hot key -> NotGranted pre-prompt even if old signer commitment is still on-chain
+    testState.accounts = [{ publicKey: ACCOUNT, type: WalletType.Guardian, hotPublicKey: HOT_PUB_HEX }];
+    mockCommitmentFromPublicKeyHex.mockResolvedValue(HOT_COMMIT_HEX);
+    await expect(dapp.requestMultisigProposalApproval(ORIGIN, makeProposalReq())).rejects.toThrow(
+      MidenDAppErrorType.NotGranted
+    );
+    expect(mockRequestConfirmation).not.toHaveBeenCalled();
+    mockCommitmentFromPublicKeyHex.mockResolvedValue(SIGNER_COMMIT_HEX);
+
+    // Current account changing mid-prompt fails post-approval check, with Vault.getCurrentAccountPublicKey called outside lock
+    mockSignGuardianAuth.mockClear();
+    let switchedAccount = ACCOUNT;
+    mockGetCurrentAccountPublicKey.mockImplementation(async () => {
+      expect(currentWasmHold).toBeNull();
+      return switchedAccount;
+    });
+    mockRequestConfirmation.mockImplementationOnce(async () => {
+      switchedAccount = 'acc-2';
+      return { confirmed: true };
+    });
+    await expect(dapp.requestGuardianAuth(ORIGIN, makeGuardianAuthReq())).rejects.toThrow(
+      MidenDAppErrorType.NotGranted
+    );
+    expect(mockSignGuardianAuth).not.toHaveBeenCalled();
+
+    // CosignNotGrantedError from Vault maps through dappRequestFailure to NotGranted
+    mockGetCurrentAccountPublicKey.mockImplementation(async () => testState.currentAccount);
+    const publicErrMod = jest.requireActual('lib/miden/back/public-error') as {
+      CosignNotGrantedError?: new (message: string) => Error;
+    };
+    expect(publicErrMod.CosignNotGrantedError).toBeDefined();
+    mockSignGuardianAuth.mockRejectedValueOnce(new publicErrMod.CosignNotGrantedError!('signer rotated'));
+    await expect(dapp.requestGuardianAuth(ORIGIN, makeGuardianAuthReq())).rejects.toThrow(
+      `${MidenDAppErrorType.NotGranted}: signer rotated`
+    );
+  });
+
+  it('uses canonical Bech32 view.account and surfaces storageChanged rows in mobile/desktop and extension', async () => {
+    const hexId = `0x${'12'.repeat(15)}`;
+    const bech32Multisig = 'mtst1ap32p23354g7sqqpq7g4369p555qqqqz7g5';
+    (sdk.TransactionSummary as { deserialize: jest.Mock }).deserialize.mockImplementationOnce(() => ({
+      accountDelta: () => ({ id: () => ({ toString: () => hexId, free: jest.fn() }), free: jest.fn() }),
+      toCommitment: () => ({
+        toHex: () => `0x${'cd'.repeat(32)}`,
+        serialize: () => new Uint8Array(32).fill(0xcd),
+        free: jest.fn()
+      }),
+      free: jest.fn()
+    }));
+    mockSummaryToView.mockReturnValueOnce({
+      account: bech32Multisig,
+      outgoing: [],
+      incoming: [],
+      outgoingNfts: [],
+      incomingNfts: [],
+      unlistedAssets: 0,
+      inputNotesConsumed: 0,
+      outputNotesCreated: 0,
+      storageChanged: true
+    });
+
+    await dapp.requestMultisigProposalApproval(ORIGIN, makeProposalReq({ multisigAccountId: undefined }));
+    expect(mockRequestConfirmation).toHaveBeenCalledWith(
+      expect.objectContaining({
+        transactionMessages: [
+          `Multisig account, ${bech32Multisig}`,
+          `Proposal commitment, 0x${'cd'.repeat(32)}`,
+          'Signing, a multisig proposal that changes account storage',
+          'Assets, no fungible asset moves',
+          'Notes, 0 consumed / 0 created',
+          'Changes this account\u2019s stored data'
+        ]
+      })
+    );
+
+    // Extension path with omitted req.multisigAccountId and hex delta.id().toString()
+    testState.isExtension = true;
+    (sdk.TransactionSummary as { deserialize: jest.Mock }).deserialize.mockImplementationOnce(() => ({
+      accountDelta: () => ({ id: () => ({ toString: () => hexId, free: jest.fn() }), free: jest.fn() }),
+      toCommitment: () => ({
+        toHex: () => `0x${'cd'.repeat(32)}`,
+        serialize: () => new Uint8Array(32).fill(0xcd),
+        free: jest.fn()
+      }),
+      free: jest.fn()
+    }));
+    mockSummaryToView.mockReturnValueOnce({
+      account: bech32Multisig,
+      outgoing: [],
+      incoming: [],
+      outgoingNfts: [],
+      incomingNfts: [],
+      unlistedAssets: 0,
+      inputNotesConsumed: 0,
+      outputNotesCreated: 1,
+      storageChanged: true
+    });
+    const extPopup = await runExtensionPopup(() =>
+      dapp.requestMultisigProposalApproval(ORIGIN, makeProposalReq({ multisigAccountId: undefined }))
+    );
+    const payloadRes = (await extPopup.getPayload()) as { payload?: { multisigAccountId?: string } };
+    expect(payloadRes.payload?.multisigAccountId).toBe(bech32Multisig);
+    await extPopup.decide(MidenMessageType.DAppSignConfirmationRequest, { confirmed: true });
+    await extPopup.promise;
+    expect(extPopup.getSettled()).toMatchObject({
+      ok: true,
+      value: { type: MidenDAppMessageType.MultisigProposalApprovalResponse }
+    });
+    testState.isExtension = false;
+  });
+
+  it('frees Word[] commitment handles in requestPermission and requestSign while keeping vault.fetchAccounts outside the lock', async () => {
+    testState.isExtension = true;
+    delete testState.storage[STORAGE_KEY];
+    const permWords = [
+      { serialize: () => SIGNER_COMMIT_BYTES, toHex: () => SIGNER_COMMIT_HEX, free: jest.fn() },
+      { serialize: () => HOT_COMMIT_BYTES, toHex: () => HOT_COMMIT_HEX, free: jest.fn() }
+    ];
+    mockFetchAccounts.mockClear();
+    mockFetchAccounts.mockImplementationOnce(async () => {
+      expect(currentWasmHold).toBeNull();
+      return testState.accounts;
+    });
+    mockCommitmentFromPublicKeyHex.mockImplementationOnce(async () => {
+      expect(currentWasmHold).not.toBeNull();
+      return SIGNER_COMMIT_HEX;
+    });
+    mockMidenClient.getAccount.mockResolvedValueOnce({
+      getPublicKeyCommitments: () => permWords
+    });
+    const permPopup = await runExtensionPopup(() =>
+      dapp.requestPermission(ORIGIN, {
+        type: MidenDAppMessageType.PermissionRequest,
+        appMeta: { name: 'Cosign DApp' },
+        privateDataPermission: 'UPON_REQUEST' as never,
+        allowedPrivateData: 0 as never,
+        force: false,
+        network: 'testnet' as never
+      })
+    );
+    await permPopup.getPayload();
+    await permPopup.decide(MidenMessageType.DAppPermConfirmationRequest, {
+      confirmed: true,
+      accountPublicKey: ACCOUNT,
+      privateDataPermission: 'UPON_REQUEST'
+    });
+    await permPopup.promise;
+    expect(permPopup.getSettled()).toMatchObject({ ok: true, value: { accountId: ACCOUNT } });
+    expect(mockFetchAccounts).toHaveBeenCalledTimes(1);
+    expect(permWords[0]!.free).toHaveBeenCalledTimes(1);
+    expect(permWords[1]!.free).toHaveBeenCalledTimes(1);
+
+    // Non-extension readApprovedKeyBefore keeps vault.fetchAccounts outside lock and frees Word[] handles
+    testState.isExtension = false;
+    delete testState.storage[STORAGE_KEY];
+    const mobileWords = [
+      { serialize: () => SIGNER_COMMIT_BYTES, toHex: () => SIGNER_COMMIT_HEX, free: jest.fn() },
+      { serialize: () => HOT_COMMIT_BYTES, toHex: () => HOT_COMMIT_HEX, free: jest.fn() }
+    ];
+    mockFetchAccounts.mockClear();
+    mockFetchAccounts.mockImplementationOnce(async () => {
+      expect(currentWasmHold).toBeNull();
+      return testState.accounts;
+    });
+    mockCommitmentFromPublicKeyHex.mockImplementationOnce(async () => {
+      expect(currentWasmHold).not.toBeNull();
+      return SIGNER_COMMIT_HEX;
+    });
+    mockMidenClient.getAccount.mockResolvedValueOnce({
+      getPublicKeyCommitments: () => mobileWords
+    });
+    mockRequestConfirmation.mockResolvedValueOnce({
+      confirmed: true,
+      accountPublicKey: ACCOUNT,
+      privateDataPermission: 'UPON_REQUEST'
+    });
+    await expect(
+      dapp.requestPermission(ORIGIN, {
+        type: MidenDAppMessageType.PermissionRequest,
+        appMeta: { name: 'Cosign DApp' },
+        privateDataPermission: 'UPON_REQUEST' as never,
+        allowedPrivateData: 0 as never,
+        force: false,
+        network: 'testnet' as never
+      })
+    ).resolves.toMatchObject({ accountId: ACCOUNT });
+    expect(mockFetchAccounts).toHaveBeenCalledTimes(1);
+    expect(mobileWords[0]!.free).toHaveBeenCalledTimes(1);
+    expect(mobileWords[1]!.free).toHaveBeenCalledTimes(1);
+    testState.isExtension = true;
+
+    seedSession(ORIGIN);
+    testState.accounts = [{ publicKey: ACCOUNT, type: WalletType.OnChain, hotPublicKey: HOT_PUB_HEX }];
+    const signWords = [
+      { serialize: () => new Uint8Array(32).fill(5), toHex: () => `0x${'05'.repeat(32)}`, free: jest.fn() },
+      { serialize: () => SIGNER_COMMIT_BYTES, toHex: () => SIGNER_COMMIT_HEX, free: jest.fn() }
+    ];
+    mockFetchAccounts.mockImplementationOnce(async () => {
+      expect(currentWasmHold).toBeNull();
+      return testState.accounts;
+    });
+    mockCommitmentFromPublicKeyHex.mockImplementationOnce(async () => {
+      expect(currentWasmHold).not.toBeNull();
+      return SIGNER_COMMIT_HEX;
+    });
+    mockMidenClient.getAccount.mockResolvedValueOnce({
+      getPublicKeyCommitments: () => signWords
+    });
+    const signPopup = await runExtensionPopup(() =>
+      dapp.requestSign(ORIGIN, {
+        type: MidenDAppMessageType.SignRequest,
+        sourceAccountId: ACCOUNT,
+        sourcePublicKey: SIGNER_COMMIT_B64,
+        kind: 'word',
+        payload: u8ToB64(new Uint8Array(32).fill(1))
+      })
+    );
+    await signPopup.getPayload();
+    await signPopup.decide(MidenMessageType.DAppSignConfirmationRequest, { confirmed: true });
+    await signPopup.promise;
+    expect(signPopup.getSettled()).toMatchObject({ ok: true, value: { signature: 'sig' } });
+    expect(signWords[0]!.free).toHaveBeenCalledTimes(1);
+    expect(signWords[1]!.free).toHaveBeenCalledTimes(1);
+    testState.isExtension = false;
   });
 });

@@ -51,13 +51,17 @@ before(async () => {
       }
     }).outputText;
 
+  const wasmHandleSource = await readFile(new URL('../src/lib/miden/sdk/wasm-handle.ts', import.meta.url), 'utf8');
+  const wasmHandleUrl = dataModule(transpileWithMap(wasmHandleSource, {}));
+
   const helpersSource = await readFile(new URL('../src/lib/miden/sdk/helpers.ts', import.meta.url), 'utf8');
   const helpersUrl = dataModule(
     transpileWithMap(helpersSource, {
       '@miden-sdk/miden-sdk/lazy': lazySdk,
       'lib/miden-chain/constants': stubConstants,
       './fungible-asset-slot': stubFungibleSlot,
-      './normalize-miden-address': normalizeModUrl
+      './normalize-miden-address': normalizeModUrl,
+      './wasm-handle': wasmHandleUrl
     })
   );
   helpersMod = await import(helpersUrl);

@@ -305,4 +305,33 @@ describe('SignatureRequest', () => {
     expect(screen.getByTestId('confirm-multisig-endpoint')).toHaveTextContent('https://guardian.example');
     expect(screen.getByTestId('confirm-multisig-account')).toHaveTextContent('mtst1ms');
   });
+
+  it('omits duplicate account row inside nested SummarySignature for MultisigProposalBody', () => {
+    render(
+      <SignatureRequest
+        payload={{
+          type: 'multisigProposalApproval',
+          ...basePayload,
+          accountId: 'mtst1guardian',
+          multisigAccountId: 'mtst1multisigaccountid123456789',
+          proposalCommitmentHex: `0x${'ef'.repeat(32)}`,
+          signingEffects: {
+            view: {
+              account: 'mtst1multisigaccountid123456789',
+              outgoing: [],
+              incoming: [],
+              outgoingNfts: [],
+              incomingNfts: [],
+              unlistedAssets: 0,
+              inputNotesConsumed: 0,
+              outputNotesCreated: 1,
+              storageChanged: false
+            }
+          }
+        }}
+      />
+    );
+    expect(screen.getByTestId('confirm-multisig-account')).toHaveTextContent('mtst1multisigaccountid123456789');
+    expect(screen.queryByText('account')).not.toBeInTheDocument();
+  });
 });

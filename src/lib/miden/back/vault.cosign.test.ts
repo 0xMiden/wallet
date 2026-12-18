@@ -875,5 +875,130 @@ describe('Vault cosign methods (signGuardianAuth & signMultisigProposal)', () =>
         )
       ).rejects.toThrow('Account not found');
     });
+
+    it('throws CosignNotGrantedError on authorization/wallet-state refusals and keeps PublicError on malformed inputs', async () => {
+      const txSummaryB64 = u8ToB64(new Uint8Array([1, 2, 3, 4]));
+      mockSummaryDeserialize.mockImplementation(() => makeFakeSummary(VALID_MULTISIG_ID));
+
+      // Account missing -> CosignNotGrantedError
+      await expect(
+        vault.signMultisigProposal(
+          'mtst1missing0000000000000000000000000',
+          guardianEcdsaKeys.commitmentB64,
+          txSummaryB64
+        )
+      ).rejects.toMatchObject({ name: 'CosignNotGrantedError' });
+
+      // Connected signer commitment mismatch -> CosignNotGrantedError
+      await expect(
+        vault.signMultisigProposal(VALID_GUARDIAN_ADDR, guardianEcdsaKeys.commitmentB64, txSummaryB64, {
+          expectedSignerCommitment: `0x${'ee'.repeat(32)}`
+        })
+      ).rejects.toMatchObject({ name: 'CosignNotGrantedError' });
+
+      // Self wallet target -> CosignNotGrantedError
+      mockSummaryDeserialize.mockImplementationOnce(() => makeFakeSummary(VALID_GUARDIAN_ADDR));
+      await expect(
+        vault.signMultisigProposal(VALID_GUARDIAN_ADDR, guardianEcdsaKeys.commitmentB64, txSummaryB64)
+      ).rejects.toMatchObject({ name: 'CosignNotGrantedError' });
+
+      // multisigAccountId mismatch -> CosignNotGrantedError
+      mockSummaryDeserialize.mockImplementationOnce(() => makeFakeSummary(VALID_MULTISIG_ID));
+      await expect(
+        vault.signMultisigProposal(VALID_GUARDIAN_ADDR, guardianEcdsaKeys.commitmentB64, txSummaryB64, {
+          expectedMultisigAccountId: 'mtst1ap00000000000000000000000000000000'
+        })
+      ).rejects.toMatchObject({ name: 'CosignNotGrantedError' });
+
+      // Guardian signer commitment mismatch / cold key on single-key / missing account / self-target / wrong key -> CosignNotGrantedError
+      await expect(
+        vault.signGuardianAuth(VALID_SINGLE_ADDR, guardianColdKeys.commitmentB64, ORIGIN, {
+          kind: 'accountRequest',
+          guardianEndpoint: GUARDIAN_ENDPOINT,
+          signerCommitment: guardianColdKeys.commitmentHex,
+          accountId: VALID_MULTISIG_ID,
+          timestamp: Date.now()
+        })
+      ).rejects.toMatchObject({ name: 'CosignNotGrantedError' });
+      await expect(
+        vault.signGuardianAuth(VALID_GUARDIAN_ADDR, singleEcdsaKeys.commitmentB64, ORIGIN, {
+          kind: 'accountRequest',
+          guardianEndpoint: GUARDIAN_ENDPOINT,
+          signerCommitment: singleEcdsaKeys.commitmentHex,
+          accountId: VALID_MULTISIG_ID,
+          timestamp: Date.now()
+        })
+      ).rejects.toMatchObject({ name: 'CosignNotGrantedError' });
+      await expect(
+        vault.signGuardianAuth('mtst1missing0000000000000000000000000', guardianEcdsaKeys.commitmentB64, ORIGIN, {
+          kind: 'lookup',
+          signerCommitment: guardianEcdsaKeys.commitmentHex,
+          keyCommitment: guardianEcdsaKeys.commitmentHex,
+          timestampMs: Date.now()
+        })
+      ).rejects.toMatchObject({ name: 'CosignNotGrantedError' });
+      await expect(
+        vault.signGuardianAuth(VALID_GUARDIAN_ADDR, guardianEcdsaKeys.commitmentB64, ORIGIN, {
+          kind: 'accountRequest',
+          guardianEndpoint: GUARDIAN_ENDPOINT,
+          signerCommitment: guardianEcdsaKeys.commitmentHex,
+          accountId: VALID_SINGLE_ADDR,
+          timestamp: Date.now()
+        })
+      ).rejects.toMatchObject({ name: 'CosignNotGrantedError' });
+      await expect(
+        vault.signGuardianAuth(VALID_GUARDIAN_ADDR, guardianEcdsaKeys.commitmentB64, ORIGIN, {
+          kind: 'lookup',
+          signerCommitment: `0x${'22'.repeat(32)}`,
+          keyCommitment: `0x${'22'.repeat(32)}`,
+          timestampMs: Date.now()
+        })
+      ).rejects.toMatchObject({ name: 'CosignNotGrantedError' });
+
+      // Single-key scalar mismatch -> CosignNotGrantedError
+      const otherScalarKeys = createEcdsaKeyPair(0x78);
+      const singleCommitHex = singleEcdsaKeys.commitmentHex.slice(2).toLowerCase();
+      await encryptAndSaveMany(
+        [[KEYS.accAuthSecretKey(singleCommitHex), otherScalarKeys.serializedSecretHex]],
+        vaultKey
+      );
+      await expect(
+        vault.signGuardianAuth(VALID_SINGLE_ADDR, singleEcdsaKeys.commitmentB64, ORIGIN, {
+          kind: 'accountRequest',
+          guardianEndpoint: GUARDIAN_ENDPOINT,
+          signerCommitment: singleEcdsaKeys.commitmentHex,
+          accountId: VALID_MULTISIG_ID,
+          timestamp: Date.now()
+        })
+      ).rejects.toMatchObject({ name: 'CosignNotGrantedError' });
+      await encryptAndSaveMany(
+        [[KEYS.accAuthSecretKey(singleCommitHex), singleEcdsaKeys.serializedSecretHex]],
+        vaultKey
+      );
+
+      // Missing hotPublicKey on Guardian account -> CosignNotGrantedError
+      const accountsSnapshot = await vault.fetchAccounts();
+      await encryptAndSaveMany([[KEYS.accounts, [{ ...accountsSnapshot[0]!, hotPublicKey: undefined }]]], vaultKey);
+      await expect(
+        vault.signGuardianAuth(VALID_GUARDIAN_ADDR, guardianEcdsaKeys.commitmentB64, ORIGIN, {
+          kind: 'lookup',
+          signerCommitment: guardianEcdsaKeys.commitmentHex,
+          keyCommitment: guardianEcdsaKeys.commitmentHex,
+          timestampMs: Date.now()
+        })
+      ).rejects.toMatchObject({ name: 'CosignNotGrantedError' });
+      await encryptAndSaveMany([[KEYS.accounts, accountsSnapshot]], vaultKey);
+
+      // Malformed payload / expectedCommitment mismatch remain plain PublicError (name === 'Error')
+      await expect(
+        vault.signMultisigProposal(VALID_GUARDIAN_ADDR, guardianEcdsaKeys.commitmentB64, '!!!')
+      ).rejects.toMatchObject({ name: 'Error' });
+      mockSummaryDeserialize.mockImplementationOnce(() => makeFakeSummary(VALID_MULTISIG_ID));
+      await expect(
+        vault.signMultisigProposal(VALID_GUARDIAN_ADDR, guardianEcdsaKeys.commitmentB64, txSummaryB64, {
+          expectedCommitment: `0x${'ff'.repeat(32)}`
+        })
+      ).rejects.toMatchObject({ name: 'Error' });
+    });
   });
 });
