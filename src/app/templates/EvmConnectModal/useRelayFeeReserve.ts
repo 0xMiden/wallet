@@ -149,6 +149,12 @@ export interface RelayFeeReserveInput {
   amountTyped: boolean;
   /** Advancing this counter clears prior route estimates (e.g. when starting a new deposit). */
   resetKey?: number;
+  /** Currently selected relay route (`estimateRoute`), used to hold blocked state while rebuilding calls. */
+  selectedRoute?: RelayRoute;
+  /** Extra per-route scope suffixes included in `routeKey` (e.g. executor and Miden account for `usdcx`). */
+  routeScopes?: Partial<Record<RelayRoute, string>>;
+  /** Called when a blocked or unpriced route schedules a retry after backoff. */
+  onRetry?: (route: RelayRoute) => void;
   /** The estimate calls of each route that has an estimate (`relayEstimateCallsOf`). */
   estimateCalls: RelayEstimateCalls;
   /**
@@ -189,7 +195,19 @@ interface WantedEstimate {
  *   reserve (null). The same applies to a route of `pendingRoutes`, whose calls are not known yet.
  */
 export function useRelayFeeReserve(input: RelayFeeReserveInput): RelayFeeReserve {
-  const { gasMode, chainId, decimals, active, amountTyped, resetKey = 0, estimateCalls, pendingRoutes = [] } = input;
+  const {
+    gasMode,
+    chainId,
+    decimals,
+    active,
+    amountTyped,
+    resetKey = 0,
+    selectedRoute,
+    routeScopes,
+    onRetry,
+    estimateCalls,
+    pendingRoutes = []
+  } = input;
   const address = gasMode === 'deduct' ? lowerAddress(input.token) : null;
   const source = lowerAddress(input.source);
   const limitKey = address === null ? null : `${chainId}:${address}:${decimals}`;
@@ -204,6 +222,8 @@ export function useRelayFeeReserve(input: RelayFeeReserveInput): RelayFeeReserve
   const mountedRef = useRef(true);
   const canRetryRef = useRef(active && amountTyped);
   canRetryRef.current = active && amountTyped;
+  const onRetryRef = useRef(onRetry);
+  onRetryRef.current = onRetry;
   const [estimateTick, setEstimateTick] = useState(0);
 
   useEffect(() => {
@@ -233,6 +253,13 @@ export function useRelayFeeReserve(input: RelayFeeReserveInput): RelayFeeReserve
     };
   }, [address, attempt, chainId, decimals, limitKey]);
 
+  const routeKeyOf = (route: RelayRoute): string => {
+    const extraScope = routeScopes?.[route];
+    return extraScope !== undefined && extraScope !== ''
+      ? `${resetKey}:${source}:${limitKey}:${route}:${extraScope}`
+      : `${resetKey}:${source}:${limitKey}:${route}`;
+  };
+
   const wanted: WantedEstimate[] = [];
   if (limitKey !== null && source !== null) {
     for (const route of ROUTES) {
@@ -240,7 +267,7 @@ export function useRelayFeeReserve(input: RelayFeeReserveInput): RelayFeeReserve
       if (calls !== undefined) {
         wanted.push({
           route,
-          routeKey: `${resetKey}:${source}:${limitKey}:${route}`,
+          routeKey: routeKeyOf(route),
           calls,
           callsSig: callsSignature(calls)
         });
@@ -269,7 +296,7 @@ export function useRelayFeeReserve(input: RelayFeeReserveInput): RelayFeeReserve
       return undefined;
     }
     const feeToken: RelayFeeAsset = { address, decimals };
-    for (const { routeKey, calls, callsSig } of wantedRef.current) {
+    for (const { route, routeKey, calls, callsSig } of wantedRef.current) {
       if (inFlightRef.current.has(routeKey)) continue;
       const settled = settledRef.current.get(routeKey);
       if (settled !== undefined && (settled.kind !== 'failed' || settled.callsSig === callsSig)) continue;
@@ -277,17 +304,33 @@ export function useRelayFeeReserve(input: RelayFeeReserveInput): RelayFeeReserve
       readRelayFeeEstimate(source, chainId, calls, feeToken).then(result => {
         inFlightRef.current.delete(routeKey);
         if (!mountedRef.current) return;
-        if (result.kind === 'fee' || result.kind === 'failed') {
-          setEstimates(current => ({ ...current, [routeKey]: result }));
+        const clearRetryTimer = () => {
           const existingTimer = retryTimersRef.current.get(routeKey);
           if (existingTimer !== undefined) {
             clearTimeout(existingTimer);
             retryTimersRef.current.delete(routeKey);
           }
+        };
+        if (result.kind === 'fee') {
+          setEstimates(current => ({ ...current, [routeKey]: result }));
+          clearRetryTimer();
           settledRef.current.set(routeKey, { kind: result.kind, callsSig });
           return;
         }
-        const stillWanted = canRetryRef.current && wantedRef.current.some(entry => entry.routeKey === routeKey);
+        const currentWanted = wantedRef.current.find(entry => entry.routeKey === routeKey);
+        if (canRetryRef.current && currentWanted !== undefined && currentWanted.callsSig !== callsSig) {
+          clearRetryTimer();
+          settledRef.current.delete(routeKey);
+          setEstimateTick(tick => tick + 1);
+          return;
+        }
+        if (result.kind === 'failed') {
+          setEstimates(current => ({ ...current, [routeKey]: result }));
+          clearRetryTimer();
+          settledRef.current.set(routeKey, { kind: result.kind, callsSig });
+          return;
+        }
+        const stillWanted = canRetryRef.current && currentWanted !== undefined;
         if (!stillWanted) {
           settledRef.current.delete(routeKey);
           return;
@@ -299,7 +342,9 @@ export function useRelayFeeReserve(input: RelayFeeReserveInput): RelayFeeReserve
           const timer = setTimeout(() => {
             retryTimersRef.current.delete(routeKey);
             settledRef.current.delete(routeKey);
-            if (mountedRef.current) setEstimateTick(tick => tick + 1);
+            if (!mountedRef.current) return;
+            onRetryRef.current?.(route);
+            setEstimateTick(tick => tick + 1);
           }, delayMs);
           retryTimersRef.current.set(routeKey, timer);
         }
@@ -339,8 +384,14 @@ export function useRelayFeeReserve(input: RelayFeeReserveInput): RelayFeeReserve
     // Keep the resolved estimate for this reset epoch, source, chain, token, and decimals across route switches.
     if (entry !== undefined) return estimates[entry.routeKey] ?? { kind: 'pending' };
     if (amountTyped && limitKey !== null && source !== null) {
-      const cached = estimates[`${resetKey}:${source}:${limitKey}:${route}`];
+      const cached = estimates[routeKeyOf(route)];
       if (cached?.kind === 'fee') return cached;
+      if (
+        (route === selectedRoute || pendingRoutes.includes(route)) &&
+        (cached?.kind === 'blocked' || cached?.kind === 'no-price')
+      ) {
+        return cached;
+      }
     }
     return pendingRoutes.includes(route) ? { kind: 'pending' } : { kind: 'none' };
   };

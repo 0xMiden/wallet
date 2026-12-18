@@ -7,7 +7,7 @@ import { usdcxRemoteRecipientFor } from 'lib/usdcx/deposit-target';
 import { buildDepositForBurnWithHookAndFeesArgs, buildExecutorBurnIntent } from 'lib/usdcx/executor';
 
 import { executorDepositCalls } from './relay-fee-estimate';
-import { useCircleRelayEstimateCalls } from './useCircleRelayEstimateCalls';
+import { CIRCLE_ESTIMATE_QUOTE_RETRY_MS, useCircleRelayEstimateCalls } from './useCircleRelayEstimateCalls';
 
 const mockQuoteExecutorBurn = jest.fn();
 jest.mock('lib/usdcx/executor', () => ({
@@ -115,6 +115,7 @@ describe('useCircleRelayEstimateCalls', () => {
     let resolveFresh: (quote: CctpBurnQuote) => void = () => undefined;
     mockQuoteExecutorBurn.mockReturnValueOnce(new Promise(resolve => (resolveFresh = resolve)));
     const second = renderHook(() => useCircleRelayEstimateCalls(SOURCE, EXECUTOR, 'mtst1remount', true));
+    expect(second.result.current).toEqual({ calls: undefined, pending: true });
 
     await waitFor(() => expect(mockQuoteExecutorBurn).toHaveBeenCalledTimes(2));
     expect(second.result.current).toEqual({ calls: undefined, pending: true });
@@ -156,5 +157,81 @@ describe('useCircleRelayEstimateCalls', () => {
     const burnCall = result.current.calls?.[1];
     const decoded = decodeFunctionData({ abi: TOKEN_MESSENGER_WITH_FEES_ABI, data: burnCall?.data ?? '0x' });
     expect(decoded.args?.[6]).toEqual({ signedQuote: QUOTE_2.signedQuote, refundAddress: EXECUTOR });
+  });
+
+  it('clears calls synchronously when toggled off and on again without leaking cached calls', async () => {
+    const QUOTE_1: CctpBurnQuote = { signedQuote: '0x090a', feeTotalAmount: 10n };
+    const QUOTE_2: CctpBurnQuote = { signedQuote: '0x0b0c', feeTotalAmount: 20n };
+    let resolveSecond: (quote: CctpBurnQuote) => void = () => undefined;
+    mockQuoteExecutorBurn
+      .mockResolvedValueOnce(QUOTE_1)
+      .mockReturnValueOnce(new Promise(resolve => (resolveSecond = resolve)));
+
+    const { result, rerender } = renderHook(
+      ({ enabled }) => useCircleRelayEstimateCalls(SOURCE, EXECUTOR, 'mtst1toggle', enabled),
+      { initialProps: { enabled: true } }
+    );
+    await waitFor(() => expect(result.current.pending).toBe(false));
+    expect(result.current.calls).toHaveLength(2);
+
+    rerender({ enabled: false });
+    expect(result.current).toEqual({ calls: undefined, pending: false });
+
+    rerender({ enabled: true });
+    expect(result.current).toEqual({ calls: undefined, pending: true });
+    await waitFor(() => expect(mockQuoteExecutorBurn).toHaveBeenCalledTimes(2));
+
+    await act(async () => resolveSecond(QUOTE_2));
+    await waitFor(() => expect(result.current.pending).toBe(false));
+    const decoded = decodeFunctionData({
+      abi: TOKEN_MESSENGER_WITH_FEES_ABI,
+      data: result.current.calls?.[1]?.data ?? '0x'
+    });
+    expect(decoded.args?.[6]).toEqual({ signedQuote: QUOTE_2.signedQuote, refundAddress: EXECUTOR });
+  });
+
+  it('refreshes calls when refreshKey increments and retries failed refreshes after CIRCLE_ESTIMATE_QUOTE_RETRY_MS', async () => {
+    jest.useFakeTimers();
+    const QUOTE_1: CctpBurnQuote = { signedQuote: '0x0d0e', feeTotalAmount: 15n };
+    const QUOTE_2: CctpBurnQuote = { signedQuote: '0x0f10', feeTotalAmount: 35n };
+    mockQuoteExecutorBurn
+      .mockResolvedValueOnce(QUOTE_1)
+      .mockRejectedValueOnce(new Error('temporary Circle failure'))
+      .mockResolvedValueOnce(QUOTE_2);
+
+    const { result, rerender } = renderHook(
+      ({ refreshKey, retryOnError }) =>
+        useCircleRelayEstimateCalls(SOURCE, EXECUTOR, 'mtst1refresh', true, 0, refreshKey, retryOnError),
+      { initialProps: { refreshKey: 0, retryOnError: false } }
+    );
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(result.current.pending).toBe(false);
+    expect(result.current.calls).toHaveLength(2);
+
+    rerender({ refreshKey: 1, retryOnError: true });
+    expect(result.current).toEqual({ calls: undefined, pending: true });
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(mockQuoteExecutorBurn).toHaveBeenCalledTimes(2);
+    expect(result.current).toEqual({ calls: undefined, pending: true });
+
+    await act(async () => {
+      jest.advanceTimersByTime(CIRCLE_ESTIMATE_QUOTE_RETRY_MS);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(mockQuoteExecutorBurn).toHaveBeenCalledTimes(3);
+    expect(result.current.pending).toBe(false);
+    const decoded = decodeFunctionData({
+      abi: TOKEN_MESSENGER_WITH_FEES_ABI,
+      data: result.current.calls?.[1]?.data ?? '0x'
+    });
+    expect(decoded.args?.[6]).toEqual({ signedQuote: QUOTE_2.signedQuote, refundAddress: EXECUTOR });
+    jest.useRealTimers();
   });
 });

@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 
 import type { TFunction } from 'i18next';
 
@@ -186,6 +186,27 @@ export function useRelayFees({
       lastStep: relayStep
     });
   }
+  const relayExecutor = bridgeConfig.config?.relay?.executor?.toLowerCase() ?? '';
+  const usdcxExtraScope = `${relayExecutor}:${midenAccount.publicKey}`;
+  const usdcxScopeKey =
+    relaySource?.address !== undefined && sourceTokenAddress !== undefined && relayExecutor !== ''
+      ? `${estimateResetKey}:${relaySource.address.toLowerCase()}:${sourceChainId}:${sourceTokenAddress.toLowerCase()}:${feeTokenDecimals}:${relayExecutor}:${midenAccount.publicKey}`
+      : null;
+  const usdcxScopeKeyRef = useRef(usdcxScopeKey);
+  usdcxScopeKeyRef.current = usdcxScopeKey;
+
+  const [settledUsdcxScopes, setSettledUsdcxScopes] = useState<ReadonlySet<string>>(() => new Set());
+  const [blockedUsdcxScopes, setBlockedUsdcxScopes] = useState<ReadonlySet<string>>(() => new Set());
+  const [circleRetryByScope, setCircleRetryByScope] = useState<Readonly<Record<string, number>>>({});
+  if (resetTyping) {
+    if (settledUsdcxScopes.size > 0) setSettledUsdcxScopes(new Set());
+    if (blockedUsdcxScopes.size > 0) setBlockedUsdcxScopes(new Set());
+    if (Object.keys(circleRetryByScope).length > 0) setCircleRetryByScope({});
+  }
+  const usdcxSettled = usdcxScopeKey !== null && settledUsdcxScopes.has(usdcxScopeKey);
+  const circleRefreshKey = usdcxScopeKey === null ? 0 : (circleRetryByScope[usdcxScopeKey] ?? 0);
+  const circleRetryOnError = circleRefreshKey > 0 || (usdcxScopeKey !== null && blockedUsdcxScopes.has(usdcxScopeKey));
+
   const estimateActive = pageActive && relayStepAsksEstimate(relayStep);
   // The Epoch estimate calls need the lock settings of the allocator: one read, only in `deduct` mode for Epoch.
   const epochLock = useEpochLockConfig(
@@ -199,8 +220,10 @@ export function useRelayFees({
     usdcxSource,
     bridgeConfig.config?.relay?.executor,
     midenAccount.publicKey,
-    estimateActive && amountTyped && gasMode === 'deduct' && estimateRoute === 'usdcx',
-    estimateResetKey
+    estimateActive && amountTyped && gasMode === 'deduct' && estimateRoute === 'usdcx' && !usdcxSettled,
+    estimateResetKey,
+    circleRefreshKey,
+    circleRetryOnError
   );
   const relayEstimateCalls = useMemo(
     () =>
@@ -236,6 +259,13 @@ export function useRelayFees({
     !selectedPendingRoutes.includes(estimateRoute)
       ? [...selectedPendingRoutes, estimateRoute]
       : selectedPendingRoutes;
+  const handleEstimateRetry = useCallback((retriedRoute: RelayRoute) => {
+    if (retriedRoute !== 'usdcx') return;
+    const activeScope = usdcxScopeKeyRef.current;
+    if (activeScope === null) return;
+    setCircleRetryByScope(current => ({ ...current, [activeScope]: (current[activeScope] ?? 0) + 1 }));
+  }, []);
+  const routeScopes = useMemo(() => ({ usdcx: usdcxExtraScope }), [usdcxExtraScope]);
   const feeReserve = useRelayFeeReserve({
     gasMode,
     chainId: sourceChainId,
@@ -245,10 +275,41 @@ export function useRelayFees({
     active: estimateActive,
     amountTyped,
     resetKey: estimateResetKey,
+    selectedRoute: estimateRoute,
+    routeScopes,
+    onRetry: handleEstimateRetry,
     estimateCalls: relayEstimateCalls,
     // Only the selected route waits for an estimate.
     pendingRoutes
   });
+  if (usdcxScopeKey !== null && !resetTyping) {
+    if (feeReserve.circleEstimate !== undefined) {
+      if (!settledUsdcxScopes.has(usdcxScopeKey)) {
+        setSettledUsdcxScopes(current => {
+          const next = new Set(current);
+          next.add(usdcxScopeKey);
+          return next;
+        });
+      }
+      if (blockedUsdcxScopes.has(usdcxScopeKey)) {
+        setBlockedUsdcxScopes(current => {
+          const next = new Set(current);
+          next.delete(usdcxScopeKey);
+          return next;
+        });
+      }
+    } else if (
+      estimateRoute === 'usdcx' &&
+      feeReserve.status === 'unavailable' &&
+      !blockedUsdcxScopes.has(usdcxScopeKey)
+    ) {
+      setBlockedUsdcxScopes(current => {
+        const next = new Set(current);
+        next.add(usdcxScopeKey);
+        return next;
+      });
+    }
+  }
   const arrivalFees = pricedFeesOf(pendingDeposit, arrivalPricing);
   const arrivalCircleBurn = arrivalFees?.circleBurn;
   const relayReserves = useMemo(

@@ -640,4 +640,128 @@ describe('useRelayFeeReserve', () => {
       expect(result.current.status).toBe('ready');
     }
   );
+
+  it.each<[string, () => Error]>([
+    ['failed', () => new RelayApiError('simulation_failed', 409, 'reverted')],
+    ['blocked', () => new RelayApiError('relayer_unfunded', 503, 'Relayer unfunded')],
+    ['no-price', () => new RelayRefusedError('fee-price-unavailable')]
+  ])(
+    'immediately re-estimates newer calls when an in-flight estimate settles as %s after calls changed',
+    async (_kind, makeError) => {
+      mockEstimate.mockReset();
+      let rejectFirst: (error: Error) => void = () => undefined;
+      mockEstimate
+        .mockReturnValueOnce(
+          new Promise((_resolve, reject) => {
+            rejectFirst = reject;
+          })
+        )
+        .mockResolvedValueOnce({ fee: 9_000n });
+
+      const CALLS_2: RelayEstimateCalls = { usdcx: [{ ...CALL, data: '0x02' }] };
+      const { result, rerender } = renderHook(props => useRelayFeeReserve(props), {
+        initialProps: input({ estimateCalls: { usdcx: [CALL] } })
+      });
+      await waitFor(() => expect(mockEstimate).toHaveBeenCalledTimes(1));
+
+      rerender(input({ estimateCalls: CALLS_2 }));
+      await flush();
+      expect(mockEstimate).toHaveBeenCalledTimes(1);
+
+      await act(async () => rejectFirst(makeError()));
+      await waitFor(() => expect(mockEstimate).toHaveBeenCalledTimes(2));
+      await waitFor(() => expect(result.current.perRelay.usdcx).toBe(18_000n));
+      expect(mockEstimate).toHaveBeenLastCalledWith(RELAY_ADDRESS, 8453, CALLS_2.usdcx, { address: USDC, decimals: 6 });
+    }
+  );
+
+  it('calls onRetry when timer fires, holds selectedRoute/pendingRoutes blocked state across rebuilds, and scopes by routeScopes', async () => {
+    jest.useFakeTimers();
+    mockEstimate.mockReset();
+    const onRetry = jest.fn();
+    mockEstimate
+      .mockRejectedValueOnce(new RelayApiError('relayer_unfunded', 503, 'Relayer unfunded'))
+      .mockRejectedValueOnce(new RelayApiError('relayer_unfunded', 503, 'Relayer unfunded'))
+      .mockResolvedValueOnce({ fee: 12_000n })
+      .mockResolvedValueOnce({ fee: 7_000n });
+
+    const { result, rerender } = renderHook(props => useRelayFeeReserve(props), {
+      initialProps: input({
+        selectedRoute: 'usdcx',
+        routeScopes: { usdcx: 'exec-a:mtst1' },
+        onRetry,
+        estimateCalls: { usdcx: [CALL] }
+      })
+    });
+    await flush();
+    await flush();
+    expect(result.current).toMatchObject({ status: 'unavailable', blocked: 'relayer-unfunded' });
+
+    // Even when selected route temporarily lacks calls or pendingRoutes, selectedRoute retains blocked state without un-gating Review.
+    rerender(
+      input({
+        selectedRoute: 'usdcx',
+        pendingRoutes: ['usdcx'],
+        routeScopes: { usdcx: 'exec-a:mtst1' },
+        onRetry,
+        estimateCalls: {}
+      })
+    );
+    expect(result.current).toMatchObject({ status: 'unavailable', blocked: 'relayer-unfunded' });
+
+    rerender(
+      input({
+        selectedRoute: 'usdcx',
+        routeScopes: { usdcx: 'exec-a:mtst1' },
+        onRetry,
+        estimateCalls: {},
+        pendingRoutes: []
+      })
+    );
+    expect(result.current).toMatchObject({ status: 'unavailable', blocked: 'relayer-unfunded' });
+
+    // Switching selectedRoute away clears block banner for the newly active route.
+    rerender(
+      input({
+        selectedRoute: 'epoch',
+        routeScopes: { usdcx: 'exec-a:mtst1' },
+        onRetry,
+        estimateCalls: {}
+      })
+    );
+    expect(result.current.status).toBe('ready');
+
+    // Return to usdcx (which remains blocked) and let retry timer fire: invokes onRetry('usdcx') and re-estimates.
+    rerender(
+      input({
+        selectedRoute: 'usdcx',
+        routeScopes: { usdcx: 'exec-a:mtst1' },
+        onRetry,
+        estimateCalls: { usdcx: [CALL] }
+      })
+    );
+    await flush();
+    await flush();
+    await act(async () => {
+      jest.advanceTimersByTime(RELAY_FEE_ESTIMATE_REFRESH_MS);
+    });
+    await flush();
+    await flush();
+    expect(onRetry).toHaveBeenCalledWith('usdcx');
+    expect(result.current).toMatchObject({ status: 'ready', circleEstimate: 12_000n });
+
+    // Changing routeScopes.usdcx triggers a new estimate for the updated scope.
+    rerender(
+      input({
+        selectedRoute: 'usdcx',
+        routeScopes: { usdcx: 'exec-b:mtst1' },
+        onRetry,
+        estimateCalls: { usdcx: [CALL] }
+      })
+    );
+    await flush();
+    await flush();
+    expect(mockEstimate).toHaveBeenCalledTimes(4);
+    expect(result.current.circleEstimate).toBe(7_000n);
+  });
 });
