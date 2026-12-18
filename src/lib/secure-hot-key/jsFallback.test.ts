@@ -119,7 +119,12 @@ describe('secure-hot-key jsFallback', () => {
     expect(word.free).toHaveBeenCalledTimes(1);
     expect(signature.free).toHaveBeenCalledTimes(1);
 
-    const skTrap = { sign: jest.fn(() => { throw new WebAssembly.RuntimeError('trap'); }), free: jest.fn() };
+    const skTrap = {
+      sign: jest.fn(() => {
+        throw new WebAssembly.RuntimeError('trap');
+      }),
+      free: jest.fn()
+    };
     const wordTrap = { tag: 'word', free: jest.fn() };
     mockDeserialize.mockReturnValueOnce(skTrap);
     mockWordFromHex.mockReturnValueOnce(wordTrap);
@@ -127,7 +132,12 @@ describe('secure-hot-key jsFallback', () => {
     expect(skTrap.free).not.toHaveBeenCalled();
     expect(wordTrap.free).not.toHaveBeenCalled();
 
-    const skErr = { sign: jest.fn(() => { throw new Error('ordinary'); }), free: jest.fn() };
+    const skErr = {
+      sign: jest.fn(() => {
+        throw new Error('ordinary');
+      }),
+      free: jest.fn()
+    };
     const wordErr = { tag: 'word', free: jest.fn() };
     mockDeserialize.mockReturnValueOnce(skErr);
     mockWordFromHex.mockReturnValueOnce(wordErr);

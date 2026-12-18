@@ -146,10 +146,7 @@ function implFor(ciphertext: string) {
   return ciphertext.includes(':') ? nativePlugin : jsFallback;
 }
 
-export async function generateHotKey(
-  scheme: AuthScheme = 'ecdsa',
-  wrapWasm?: <T>(op: () => Promise<T>) => Promise<T>
-) {
+export async function generateHotKey(scheme: AuthScheme = 'ecdsa', wrapWasm?: <T>(op: () => Promise<T>) => Promise<T>) {
   const runJs = () => (wrapWasm ? wrapWasm(() => jsFallback.generateHotKey()) : jsFallback.generateHotKey());
   if (!isMobile()) {
     return wrapWasm ? wrapWasm(() => jsFallback.generateHotKey(scheme)) : jsFallback.generateHotKey(scheme);
@@ -182,7 +179,9 @@ export async function signHotDigest(
 ): Promise<string> {
   if (!ciphertext.includes(':')) {
     return withHardwareFailureReport(() =>
-      wrapJs ? wrapJs(() => jsFallback.signHotDigest(ciphertext, wordHex)) : jsFallback.signHotDigest(ciphertext, wordHex)
+      wrapJs
+        ? wrapJs(() => jsFallback.signHotDigest(ciphertext, wordHex))
+        : jsFallback.signHotDigest(ciphertext, wordHex)
     );
   }
   return withHardwareFailureReport(() => nativePlugin.signHotDigest(ciphertext, wordHex));
