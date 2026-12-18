@@ -17,6 +17,7 @@ import { chainIdentity, nativeSymbol } from '../chain-info';
 import {
   CRITICAL_RELAYS_LEFT,
   LOW_RELAYS_LEFT,
+  MAX_BRIDGE_USD,
   MAX_PRICE_DEVIATION_BPS,
   MIN_SWAP_USD,
   SWAP_QUOTE_SECONDS,
@@ -32,6 +33,7 @@ import {
   type SwapAvailability,
   type TokenBalance
 } from '../contract';
+import { nearNative } from '../near';
 import { gasStatusOf, readChainFunds, type ChainFunds, type TokenFactsCache } from '../overview-read';
 import { hasUniswap } from '../uniswap';
 import { alertsViewOf } from './alerts';
@@ -69,6 +71,15 @@ function priceUsdOf(chain: ChainConfig, prices: PriceTexts): string | null {
     default:
       return prices?.get(chain.nativePrice) ?? null;
   }
+}
+
+/**
+ * True when the native coin of the chain can take part in a gas bridge, from the config only: near.ts pins its 1Click
+ * asset, and the Worker has a price symbol of it that is not USD. The page tells the source (BRIDGE_SOURCE_CHAIN_ID)
+ * from a destination.
+ */
+function gasBridgeOf(chain: ChainConfig): boolean {
+  return nearNative(chain.chainId) !== null && chain.nativePrice !== null && chain.nativePrice !== USD_SYMBOL;
 }
 
 /** Why the chain has no rebalance, from the config only. */
@@ -131,7 +142,8 @@ async function chainDetailsOf(
     tokens: tokensOf(funds, swap),
     gas: gasStatusOf(stats, funds),
     stats,
-    swap
+    swap,
+    gasBridge: gasBridgeOf(chain)
   };
 }
 
@@ -200,6 +212,7 @@ export function createOverview(cache: TokenFactsCache): AdminHandler {
       generatedAt: context.now(),
       limits: {
         minSwapUsd: Number(MIN_SWAP_USD),
+        maxBridgeUsd: Number(MAX_BRIDGE_USD),
         slippageBps: Number(SWAP_SLIPPAGE_BPS),
         maxPriceDeviationBps: Number(MAX_PRICE_DEVIATION_BPS),
         lowRelaysLeft: LOW_RELAYS_LEFT,

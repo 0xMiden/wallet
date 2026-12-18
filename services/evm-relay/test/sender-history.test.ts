@@ -782,3 +782,116 @@ describe('readMinedReceipts', () => {
     );
   });
 });
+
+describe('RelaySender gas bridge', () => {
+  const DEPOSIT: Hex = `0x${'d0'.repeat(20)}`;
+  const VALUE = 50_000_000_000_000_000n;
+  const BRIDGE_NOTE: JobNote = {
+    kind: 'bridge',
+    operator: 'operator@miden.team',
+    detail: { toChainId: 137, amountIn: VALUE.toString(), minAmountOut: '1000000000000000000', depositAddress: DEPOSIT }
+  };
+  const bridgeJob = (overrides: Partial<SubmitJob> = {}): Partial<SubmitJob> => ({
+    id: idOf('b1'),
+    evmAddress: DEPOSIT,
+    data: '0x',
+    gas: 25_200n,
+    value: VALUE,
+    note: BRIDGE_NOTE,
+    ...overrides
+  });
+
+  it('signs the value of a bridge and reads the row back as `bridge` from pending and from history', async () => {
+    const world = new World();
+    const hash = await world.submit(bridgeJob());
+    const signed = parseTransaction(world.sentAt(0));
+    expect(signed.value).toBe(VALUE);
+    expect(signed.to?.toLowerCase()).toBe(DEPOSIT);
+    expect(signed.data ?? '0x').toBe('0x');
+    expect(world.page(10).pending).toEqual([
+      expect.objectContaining({
+        kind: 'bridge',
+        evmAddress: DEPOSIT,
+        operator: BRIDGE_NOTE.operator,
+        detail: BRIDGE_NOTE.detail
+      })
+    ]);
+    // The storage keeps a bridge as `swap`: the deployed tables accept no other kind.
+    expect(world.db.run('SELECT kind FROM job_notes')).toEqual([{ kind: 'swap' }]);
+
+    world.status.set(hash, 'success');
+    await world.fire();
+    expect(world.page(10).rows).toEqual([
+      expect.objectContaining({ kind: 'bridge', state: 'succeeded', detail: BRIDGE_NOTE.detail })
+    ]);
+    expect(world.db.run('SELECT kind FROM history')).toEqual([{ kind: 'swap' }]);
+    expect(world.db.run('SELECT kind, state, count FROM outcome_counts')).toEqual([
+      { kind: 'swap', state: 'succeeded', count: 1 }
+    ]);
+    expect(world.sender.stats()).toMatchObject({
+      relays: { succeeded: 0, reverted: 0, expired: 0 },
+      rebalances: { succeeded: 1, reverted: 0, expired: 0 }
+    });
+  });
+
+  it('keeps a relay and a swap as they were next to a bridge', async () => {
+    const world = new World();
+    await world.submit({ id: idOf('01'), evmAddress: addressOf(1) });
+    await world.submit({ id: idOf('a1'), evmAddress: ROUTER, note: SWAP_NOTE });
+    await world.submit(bridgeJob());
+    expect(world.page(10).pending.map(row => [row.kind, row.detail])).toEqual([
+      ['bridge', BRIDGE_NOTE.detail],
+      ['swap', SWAP_NOTE.detail],
+      ['relay', null]
+    ]);
+    for (const raw of world.sent.slice(0, 2)) expect(parseTransaction(raw).value ?? 0n).toBe(0n);
+  });
+
+  it('keeps the value in a fee replacement', async () => {
+    const world = new World();
+    await world.submit(bridgeJob());
+    world.now = START + REPLACE_AFTER_MS;
+    await world.fire();
+    const replaced = parseTransaction(world.sentAt(1));
+    expect(world.sentAt(1)).not.toBe(world.sentAt(0));
+    expect(replaced.value).toBe(VALUE);
+    expect(replaced.nonce).toBe(5);
+    expect(replaced.maxFeePerGas).toBe(2_415_000_000n);
+    expect(world.page(10).pending.map(row => row.attempts)).toEqual([2]);
+  });
+
+  it('refuses a value on a relay and on a rebalance, before it signs or stores anything', async () => {
+    const world = new World();
+    await expect(world.sender.submit(job({ value: 1n }))).rejects.toThrow('Only a gas bridge job can carry value.');
+    await expect(
+      world.sender.submit(job({ id: idOf('a1'), evmAddress: ROUTER, note: SWAP_NOTE, value: 1n }))
+    ).rejects.toThrow('Only a gas bridge job can carry value.');
+    await expect(world.sender.submit(job({ value: -1n }))).rejects.toBeInstanceOf(RangeError);
+    expect(world.sent).toEqual([]);
+    expect(world.db.run('SELECT id FROM inflight')).toEqual([]);
+    // A value of 0 is a relay as before.
+    await expect(world.submit({ value: 0n })).resolves.toMatch(/^0x/);
+  });
+
+  it('does not sign a row again whose bytes carry a value when its note is not a bridge', async () => {
+    const world = new World();
+    await world.submit(bridgeJob());
+    world.db.run(
+      'UPDATE job_notes SET detail = ? WHERE id = ?',
+      JSON.stringify({ token: TOKEN, amountIn: '1', minAmountOut: null }),
+      idOf('b1')
+    );
+    world.now = START + REPLACE_AFTER_MS;
+    await world.fire();
+    // The decode refuses the bytes, so the tick sends the stored bytes again.
+    expect(world.sentAt(1)).toBe(world.sentAt(0));
+    expect(world.page(10).pending.map(row => row.attempts)).toEqual([1]);
+  });
+
+  it('refuses a stored bridge detail on a row of another stored kind', async () => {
+    const world = new World();
+    await world.submit(bridgeJob());
+    world.db.run("UPDATE job_notes SET kind = 'approve' WHERE id = ?", idOf('b1'));
+    expect(() => world.page(10)).toThrow('The stored relay has a bad value.');
+  });
+});

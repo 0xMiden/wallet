@@ -50,8 +50,10 @@ import {
   type TokenFetcher
 } from './google';
 import type { SigningKeys } from './jwt';
+import { defaultNearFetch, type NearFetch } from './near';
 import { setAlerts, setAlertsSender, testAlert } from './routes/alerts';
 import { audit } from './routes/audit';
+import { bridge, bridgeQuote, bridgeStatus } from './routes/bridge';
 import { pauseChain, setTargets } from './routes/control';
 import { setGasMode } from './routes/gas-mode';
 import { overview } from './routes/overview';
@@ -68,6 +70,9 @@ export interface AdminHandlers {
   swapQuote: AdminHandler;
   swap: AdminHandler;
   swapStatus: AdminHandler;
+  bridgeQuote: AdminHandler;
+  bridge: AdminHandler;
+  bridgeStatus: AdminHandler;
   pauseChain: AdminHandler;
   setTargets: AdminHandler;
   setGasMode: AdminHandler;
@@ -84,6 +89,9 @@ const ROUTE_HANDLERS: AdminHandlers = {
   swapQuote,
   swap,
   swapStatus,
+  bridgeQuote,
+  bridge,
+  bridgeStatus,
   pauseChain,
   setTargets,
   setGasMode,
@@ -113,6 +121,8 @@ export interface AdminDeps {
   random?: RandomSource;
   /** The time budget of the code exchange, in milliseconds. The default is TOKEN_TIMEOUT_MS. */
   tokenTimeoutMs?: number;
+  /** The fetch of the NEAR Intents 1Click requests of the gas bridge. The default is the global fetch. */
+  nearFetch?: NearFetch;
 }
 
 /** The headers of every dashboard response. */
@@ -179,6 +189,12 @@ function apiRoute(pathname: string, handlers: AdminHandlers): AdminRoute {
       return { kind: 'api', method: 'POST', handler: handlers.swap };
     case '/admin/api/swap/status':
       return { kind: 'api', method: 'GET', handler: handlers.swapStatus };
+    case '/admin/api/bridge/quote':
+      return { kind: 'api', method: 'POST', handler: handlers.bridgeQuote };
+    case '/admin/api/bridge':
+      return { kind: 'api', method: 'POST', handler: handlers.bridge };
+    case '/admin/api/bridge/status':
+      return { kind: 'api', method: 'GET', handler: handlers.bridgeStatus };
     case '/admin/api/chains/pause':
       return { kind: 'api', method: 'POST', handler: handlers.pauseChain };
     case '/admin/api/chains/targets':
@@ -309,6 +325,7 @@ async function api(signedIn: SignedIn, handler: AdminHandler): Promise<Response>
     alerts,
     google,
     googleFetch: deps.tokenFetch ?? defaultTokenFetcher,
+    nearFetch: deps.nearFetch ?? defaultNearFetch,
     now
   };
   return withHeaders(await handler(context), { 'Cache-Control': API_CACHE });

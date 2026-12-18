@@ -2,6 +2,7 @@
 // its handler with this context, so it needs no Access token. The gate has its own tests.
 import { FakePrices, TEST_EXECUTOR, TEST_RELAYER_KEY, TEST_RPC_URL, TestSenders, relayConfigOf } from './harness';
 import type { AdminAuthProvider, AdminContext } from '../src/admin/contract';
+import type { NearFetch } from '../src/admin/near';
 import type { GmailFetch } from '../src/alerts/gmail';
 import type { RpcCall, RpcOutcome } from '../src/chain';
 import { parseConfig, type AdminGoogleAuth } from '../src/config';
@@ -81,6 +82,8 @@ export interface AdminFixtureOptions {
   google?: AdminGoogleAuth;
   /** The fetch of the Google endpoints of the alerts. The default fails the call. */
   googleFetch?: GmailFetch;
+  /** The fetch of the NEAR Intents 1Click requests of the gas bridge. The default fails the call. */
+  nearFetch?: NearFetch;
   /** The Senders and the settings instance, so that two requests share one store. The default is a new one. */
   senders?: TestSenders;
   /** The signed-in operator. The default is OPERATOR_EMAIL. */
@@ -140,6 +143,11 @@ export function adminFixture(options: AdminFixtureOptions = {}): AdminFixture {
       options.googleFetch ??
       (async () => {
         throw new Error('The fixture has no Google endpoint.');
+      }),
+    nearFetch:
+      options.nearFetch ??
+      (async () => {
+        throw new Error('The fixture has no NEAR Intents endpoint.');
       }),
     now: () => ADMIN_NOW
   };

@@ -280,6 +280,7 @@ describe('GET /admin/api/overview', () => {
       generatedAt: ADMIN_NOW,
       limits: {
         minSwapUsd: 5,
+        maxBridgeUsd: 100,
         slippageBps: 50,
         maxPriceDeviationBps: 300,
         lowRelaysLeft: 100,
@@ -308,6 +309,8 @@ describe('GET /admin/api/overview', () => {
           gas: { level: 'critical', relaysLeft: null, costPerRelayWei: null, costSource: null },
           stats: stats(),
           swap: { available: false, reason: 'native_is_stable' },
+          // NEAR Intents does not list Arc, and its native coin is USDC.
+          gasBridge: false,
           control: defaultView(5042),
           rpc: DEPLOY_RPC
         },
@@ -326,6 +329,7 @@ describe('GET /admin/api/overview', () => {
           gas: { level: 'low', relaysLeft: 50, costPerRelayWei: '1000000000000000', costSource: 'history' },
           stats: stats({ recentRelayCostWei: '1000000000000000' }),
           swap: { available: false, reason: 'no_uniswap' },
+          gasBridge: true,
           control: defaultView(8453),
           rpc: DEPLOY_RPC
         },
@@ -343,6 +347,7 @@ describe('GET /admin/api/overview', () => {
           gas: { level: 'ok', relaysLeft: 3636, costPerRelayWei: '275000000000000', costSource: 'estimate' },
           stats: stats(),
           swap: { available: false, reason: 'no_uniswap' },
+          gasBridge: true,
           control: defaultView(42161),
           rpc: DEPLOY_RPC
         }

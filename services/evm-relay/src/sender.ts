@@ -89,9 +89,35 @@ export interface RelayJob {
 
 /**
  * What a stored transaction is. `relay`: a signed batch of a relay address. `approve` and `swap`: the two transactions
- * of a rebalance, which an operator starts from the dashboard (src/admin).
+ * of a rebalance, which an operator starts from the dashboard (src/admin). `bridge`: the native transfer of a gas
+ * bridge, which an operator also starts from the dashboard. The storage keeps a `bridge` as `swap` (see StoredKind).
  */
-export type JobKind = 'relay' | 'approve' | 'swap';
+export type JobKind = 'relay' | 'approve' | 'swap' | 'bridge';
+
+/**
+ * The kind that the storage keeps. The tables `history`, `job_notes` and `outcome_counts` of deployed Durable Objects
+ * have `CHECK (kind IN ('relay', 'approve', 'swap'))`, and SQLite cannot change a CHECK of a table that exists. So the
+ * Sender stores a `bridge` as `swap`, with the JSON of its BridgeDetail as `detail`, and a read gives the kind `bridge`
+ * to a row whose detail has `toChainId` (`rowKindAndDetailOf`). The lifetime `outcome_counts` thus count a bridge under
+ * `swap`, and `SenderStats.rebalances` includes it.
+ */
+type StoredKind = Exclude<JobKind, 'bridge'>;
+
+/**
+ * The terms of a gas bridge transaction (`bridge`): the transfer of the relayer's native coin to the deposit address
+ * that NEAR Intents gave, for a delivery of the native coin of another chain to the relayer (src/admin/routes/bridge.ts).
+ * Decimal strings in wei.
+ */
+export interface BridgeDetail {
+  /** The chain that receives its native coin at the relayer. */
+  toChainId: number;
+  /** The amount that the relayer sends, in wei of the native coin of the Sender's chain. */
+  amountIn: string;
+  /** The lowest output of the deposit quote, in wei of the native coin of `toChainId`. */
+  minAmountOut: string;
+  /** The deposit address of NEAR Intents: the `to` of the transaction. */
+  depositAddress: Hex;
+}
 
 /** The stable token and the amounts of a rebalance transaction. Decimal strings in base units. */
 export interface RebalanceDetail {
@@ -103,12 +129,18 @@ export interface RebalanceDetail {
 }
 
 /** The note of an operator job. A relay has no note. */
-export interface JobNote {
-  kind: 'approve' | 'swap';
-  /** The email of the operator, from the Access token. */
-  operator: string;
-  detail: RebalanceDetail;
-}
+export type JobNote =
+  | {
+      kind: 'approve' | 'swap';
+      /** The email of the operator, from the Access token. */
+      operator: string;
+      detail: RebalanceDetail;
+    }
+  | {
+      kind: 'bridge';
+      operator: string;
+      detail: BridgeDetail;
+    };
 
 /** The fee terms of a relay in `deduct` mode, for the dashboard. Decimal strings. */
 export interface RelayCharge {
@@ -157,7 +189,8 @@ export interface HistoryRow {
   /** The cost of the mined transaction to the relayer, in wei, a decimal string. Null as for `gasUsed`. */
   feeWei: string | null;
   operator: string | null;
-  detail: RebalanceDetail | null;
+  /** A RebalanceDetail for an `approve` or a `swap`, a BridgeDetail for a `bridge` (it has `toChainId`), else null. */
+  detail: RebalanceDetail | BridgeDetail | null;
   /** The fee terms of a relay in `deduct` mode. Null for any other row. */
   charge: RelayCharge | null;
 }
@@ -189,7 +222,10 @@ export interface OutcomeCounts {
 export interface SenderStats {
   pending: number;
   relays: OutcomeCounts;
-  /** The `approve` and `swap` transactions together. */
+  /**
+   * The `approve` and `swap` transactions together. The storage keeps a `bridge` as `swap` (see StoredKind), so the
+   * gas bridges are in these counts too.
+   */
   rebalances: OutcomeCounts;
   /** The relays that became final in the last 24 hours. */
   relaysLast24h: number;
@@ -218,6 +254,11 @@ export interface SubmitJob {
   evmAddress: Hex;
   /** The calldata of `execute` on the address. It encodes every call of the batch. */
   data: Hex;
+  /**
+   * The native value of the transaction, in wei. Absent is 0. Only a gas bridge (a note of kind `bridge`) can have a
+   * value above 0: the Sender refuses a value on any other job, so a relay never carries value.
+   */
+  value?: bigint;
   gas: bigint;
   maxFeePerGas: bigint;
   maxPriorityFeePerGas: bigint;
@@ -327,7 +368,8 @@ const SCHEMA = [
   // `history`: one row for each transaction that became final, for the dashboard. It has no signed bytes. `seq` is the
   // page cursor, because several rows can become final in one millisecond. AUTOINCREMENT never gives a `seq` again,
   // and the cleanup deletes only the oldest rows, so the `seq` values have no gaps. `id` is not unique: the cleanup of
-  // `inflight` can let the same id come again after 24 hours. `detail` is the JSON of a RebalanceDetail.
+  // `inflight` can let the same id come again after 24 hours. `detail` is the JSON of a RebalanceDetail, or of a
+  // BridgeDetail for a gas bridge, which this table and the two below keep as `swap` (see StoredKind).
   `CREATE TABLE IF NOT EXISTS history (
     seq INTEGER PRIMARY KEY AUTOINCREMENT,
     id TEXT NOT NULL,
@@ -428,6 +470,8 @@ interface PendingRow {
   hashes: Hex[];
   /** The hashes of `hashes` that are cancel transactions. The row is cancelling when this is not empty. */
   cancelHashes: Hex[];
+  /** True when the note of the row is a gas bridge: only such a row can carry value. */
+  bridge: boolean;
 }
 
 /**
@@ -469,7 +513,8 @@ function finalOf(value: unknown): FinalState {
   }
 }
 
-function kindOf(value: unknown): JobKind {
+/** A stored kind. A stored row never has the kind `bridge` (see StoredKind). */
+function kindOf(value: unknown): StoredKind {
   switch (value) {
     case 'relay':
     case 'approve':
@@ -526,14 +571,62 @@ function hashesOf(value: unknown): Hex[] {
   return parsed.map(hexOf);
 }
 
-function detailOf(value: unknown): RebalanceDetail {
+/** A stored detail as JSON, or null for a stored null. */
+function detailRecordOf(value: unknown): Record<string, unknown> | null {
+  if (value === null) return null;
   const parsed: unknown = typeof value === 'string' ? JSON.parse(value) : null;
   if (!isRecord(parsed)) throw corrupt();
+  return parsed;
+}
+
+/** True when a stored detail is the detail of a gas bridge: only a BridgeDetail has `toChainId`. */
+function isBridgeRecord(record: Record<string, unknown> | null): boolean {
+  return record !== null && record.toChainId !== undefined;
+}
+
+function rebalanceDetailOf(record: Record<string, unknown>): RebalanceDetail {
   return {
-    token: hexOf(parsed.token),
-    amountIn: decimalOf(parsed.amountIn),
-    minAmountOut: nullableOf(parsed.minAmountOut, decimalOf)
+    token: hexOf(record.token),
+    amountIn: decimalOf(record.amountIn),
+    minAmountOut: nullableOf(record.minAmountOut, decimalOf)
   };
+}
+
+function bridgeDetailOf(record: Record<string, unknown>): BridgeDetail {
+  return {
+    toChainId: integerOf(record.toChainId),
+    amountIn: decimalOf(record.amountIn),
+    minAmountOut: decimalOf(record.minAmountOut),
+    depositAddress: hexOf(record.depositAddress)
+  };
+}
+
+/**
+ * The kind and the detail of a stored row, from its stored kind and its stored detail. This is the one read of the
+ * StoredKind rule: a `swap` row whose detail has `toChainId` is a `bridge` with a BridgeDetail. A BridgeDetail on a row
+ * of another stored kind is corrupt.
+ */
+function rowKindAndDetailOf(
+  storedKind: unknown,
+  storedDetail: unknown
+): { kind: JobKind; detail: RebalanceDetail | BridgeDetail | null } {
+  const kind = kindOf(storedKind);
+  const record = detailRecordOf(storedDetail);
+  if (record === null) return { kind, detail: null };
+  if (!isBridgeRecord(record)) return { kind, detail: rebalanceDetailOf(record) };
+  if (kind !== 'swap') throw corrupt();
+  return { kind: 'bridge', detail: bridgeDetailOf(record) };
+}
+
+/** The kind that the storage keeps for a note (see StoredKind). */
+function storedKindOf(note: JobNote): StoredKind {
+  switch (note.kind) {
+    case 'approve':
+    case 'swap':
+      return note.kind;
+    case 'bridge':
+      return 'swap';
+  }
 }
 
 /** A stored `paused` value. No value is `false`. */
@@ -575,8 +668,29 @@ function targetsText(targets: readonly TargetEntry[]): string {
 }
 
 /** The stored text of a note's detail. Only the known fields go in. */
-function detailText({ token, amountIn, minAmountOut }: RebalanceDetail): string {
-  return JSON.stringify({ token, amountIn, minAmountOut });
+function detailText(note: JobNote): string {
+  switch (note.kind) {
+    case 'approve':
+    case 'swap': {
+      const { token, amountIn, minAmountOut } = note.detail;
+      return JSON.stringify({ token, amountIn, minAmountOut });
+    }
+    case 'bridge': {
+      const { toChainId, amountIn, minAmountOut, depositAddress } = note.detail;
+      return JSON.stringify({ toChainId, amountIn, minAmountOut, depositAddress });
+    }
+  }
+}
+
+/**
+ * The value of a job, in wei. Only a gas bridge (a note of kind `bridge`) carries value: a relay and a rebalance never
+ * do, so a value on any other job is refused before the Sender takes a nonce.
+ */
+function jobValueOf(job: SubmitJob): bigint {
+  const value = job.value ?? 0n;
+  if (value < 0n) throw new RangeError('The value of a job is below 0.');
+  if (value > 0n && job.note?.kind !== 'bridge') throw new Error('Only a gas bridge job can carry value.');
+  return value;
 }
 
 /** The charge of a history read (CHARGE_COLUMNS), or null when the row has none. */
@@ -596,9 +710,10 @@ function chargeOf(row: Record<string, unknown>): RelayCharge | null {
  * both), with its charge.
  */
 function historyRowOf(row: Record<string, unknown>): HistoryRow {
+  const { kind, detail } = rowKindAndDetailOf(row.kind, row.detail);
   return {
     id: hexOf(row.id),
-    kind: kindOf(row.kind),
+    kind,
     state: stateOf(row.state),
     evmAddress: hexOf(row.evm_address),
     txHash: hexOf(row.tx_hash),
@@ -609,7 +724,7 @@ function historyRowOf(row: Record<string, unknown>): HistoryRow {
     gasUsed: nullableOf(row.gas_used, decimalOf),
     feeWei: nullableOf(row.fee_wei, decimalOf),
     operator: nullableOf(row.operator, textOf),
-    detail: nullableOf(row.detail, detailOf),
+    detail,
     charge: chargeOf(row)
   };
 }
@@ -639,42 +754,51 @@ function pendingRowOf(row: Record<string, unknown>): PendingRow {
     nonceUsed: integerOf(row.nonce_used) !== 0,
     signedAt: integerOf(row.signed_at),
     hashes: hashesOf(row.sent_hashes),
-    cancelHashes: hashesOf(row.cancel_hashes)
+    cancelHashes: hashesOf(row.cancel_hashes),
+    bridge: isBridgeRecord(detailRecordOf(row.note_detail))
   };
 }
 
 type AuthorizationList = NonNullable<TransactionSerializableEIP7702['authorizationList']>;
 
+/** The fields of a transaction that a fee replacement signs again. `value` is 0 for every row but a gas bridge. */
+interface Call {
+  to: Hex;
+  data: Hex;
+  value: bigint;
+  gas: bigint;
+  authorizationList: AuthorizationList | null;
+}
+
 function transactionOf(
   chainId: number,
-  {
-    to,
-    data,
-    gas,
-    authorizationList
-  }: { to: Hex; data: Hex; gas: bigint; authorizationList: AuthorizationList | null },
+  { to, data, value, gas, authorizationList }: Call,
   nonce: number,
   fees: Fees
 ): RelayTransaction {
-  const fields = { chainId, nonce, to, data, value: 0n, gas, ...fees };
+  const fields = { chainId, nonce, to, data, value, gas, ...fees };
   if (authorizationList === null) return { ...fields, type: 'eip1559' };
   return { ...fields, type: 'eip7702', authorizationList };
 }
 
 /**
  * The call of a pending row, decoded from its signed bytes. Only the fields that a fee replacement signs again are
- * copied, never the parsed object: its `r`, `s`, `v` and `yParity` would serialize as the old signature.
+ * copied, never the parsed object: its `r`, `s`, `v` and `yParity` would serialize as the old signature. The value
+ * comes from the bytes, so a replacement keeps it. Bytes with a value on a row whose note is not a gas bridge are
+ * corrupt: a relay never carries value.
  */
-function callOf(row: PendingRow): { to: Hex; data: Hex; gas: bigint; authorizationList: AuthorizationList | null } {
+function callOf(row: PendingRow): Call {
   const parsed = parseTransaction(row.raw);
   if (parsed.type !== 'eip1559' && parsed.type !== 'eip7702') throw corrupt();
-  const { to, data, gas, chainId, nonce, value } = parsed;
-  if (to === undefined || to === null || data === undefined || gas === undefined || chainId === undefined)
-    throw corrupt();
-  if (nonce !== row.nonce || (value !== undefined && value !== 0n)) throw corrupt();
-  if (parsed.type === 'eip1559') return { to, data, gas, authorizationList: null };
+  const { to, gas, chainId, nonce } = parsed;
+  // A transaction with no calldata (the transfer of a gas bridge) decodes with no `data`.
+  const data = parsed.data ?? '0x';
+  const value = parsed.value ?? 0n;
+  if (to === undefined || to === null || gas === undefined || chainId === undefined) throw corrupt();
+  if (nonce !== row.nonce || (value !== 0n && !row.bridge)) throw corrupt();
+  if (parsed.type === 'eip1559') return { to, data, value, gas, authorizationList: null };
   if (parsed.authorizationList === undefined || parsed.authorizationList.length === 0) throw corrupt();
-  return { to, data, gas, authorizationList: parsed.authorizationList };
+  return { to, data, value, gas, authorizationList: parsed.authorizationList };
 }
 
 function larger(a: bigint, b: bigint): bigint {
@@ -853,6 +977,8 @@ export class RelaySender {
    * section, and its failure does not fail the submit: the row keeps the signed bytes for a later attempt.
    */
   async submit(job: SubmitJob): Promise<SubmitOutcome> {
+    // Refuse a value on a job that is not a gas bridge before the job enters the queue.
+    jobValueOf(job);
     const { outcome, raw } = await this.exclusive(async () => {
       const stored = await this.store(job);
       // A new row armed the alarm before it committed. The known and busy paths heal a pending row without an alarm.
@@ -898,7 +1024,8 @@ export class RelaySender {
     this.cleanup();
     const known = this.get(job.id);
     if (known !== null) return { outcome: { status: 'job', job: known }, raw: null };
-    // A paused chain takes no new relay. An operator job (it has a note) still runs, so a rebalance is not blocked.
+    // A paused chain takes no new relay. An operator job (it has a note) still runs, so a rebalance or a gas bridge is
+    // not blocked.
     if (job.note === undefined && pausedOf(this.meta(PAUSED_KEY))) throw new ChainPausedError();
     const [open] = this.deps.sql.run(
       "SELECT id FROM inflight WHERE evm_address = ? AND state = 'pending'",
@@ -910,9 +1037,10 @@ export class RelaySender {
 
     const nonce = Math.max(job.chainNonce, this.nextNonce());
     const fees: Fees = { maxFeePerGas: job.maxFeePerGas, maxPriorityFeePerGas: job.maxPriorityFeePerGas };
-    const call = {
+    const call: Call = {
       to: job.evmAddress,
       data: job.data,
+      value: jobValueOf(job),
       gas: job.gas,
       authorizationList: job.authorization === null ? null : [job.authorization]
     };
@@ -946,9 +1074,9 @@ export class RelaySender {
         this.deps.sql.run(
           'INSERT INTO job_notes (id, kind, operator, detail) VALUES (?, ?, ?, ?)',
           job.id,
-          job.note.kind,
+          storedKindOf(job.note),
           job.note.operator,
-          detailText(job.note.detail)
+          detailText(job.note)
         );
       if (job.charge !== undefined)
         this.deps.sql.run(
@@ -1252,9 +1380,14 @@ export class RelaySender {
     }
   }
 
-  /** Every pending row, lowest nonce first. */
+  /** Every pending row, lowest nonce first, with the detail of its note (null for a relay). */
   private pendingRows(): PendingRow[] {
-    return this.deps.sql.run("SELECT * FROM inflight WHERE state = 'pending' ORDER BY nonce").map(pendingRowOf);
+    return this.deps.sql
+      .run(
+        `SELECT i.*, n.detail AS note_detail FROM inflight i LEFT JOIN job_notes n ON n.id = i.id
+          WHERE i.state = 'pending' ORDER BY i.nonce`
+      )
+      .map(pendingRowOf);
   }
 
   private hasPending(): boolean {

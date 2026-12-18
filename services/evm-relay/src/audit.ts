@@ -123,6 +123,7 @@ function actionOf(value: unknown): AuditAction {
     case 'rpc_set':
     case 'rpc_removed':
     case 'rebalance_started':
+    case 'gas_bridge_started':
     case 'alert_sender_connected':
     case 'alert_sender_disconnected':
       return value;

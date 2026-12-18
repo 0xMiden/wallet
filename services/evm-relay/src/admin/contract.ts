@@ -9,6 +9,7 @@ import type { SettingsClient } from '../gas-mode';
 import type { PriceSource } from '../prices';
 import type { HistoryPage, RelayJob, SenderDirectory, SenderStats } from '../sender';
 import type { Env } from '../types';
+import type { NearFetch } from './near';
 
 // ---------------------------------------------------------------------------------------------------------------
 // Limits. The Worker applies them; the page only shows them.
@@ -27,6 +28,20 @@ export const MAX_PRICE_DEVIATION_BPS = 300n;
 export const REBALANCE_DEADLINE_SECONDS = 600;
 /** The page shows a quote for this many seconds before it reads a new one. */
 export const SWAP_QUOTE_SECONDS = 30;
+/** A gas bridge moves at most this much of the native coin of the source chain, in whole USD at the Worker's price. */
+export const MAX_BRIDGE_USD = 100n;
+/** The slippage tolerance that a gas bridge gives to NEAR Intents, in basis points. */
+export const BRIDGE_SLIPPAGE_BPS = 100;
+/**
+ * The deposit quote of a gas bridge can give this much less than the `minAmountOut` that the operator saw, in basis
+ * points. The price of a pair of two different coins moves between the two quotes (10 basis points in 20 seconds was
+ * measured for ETH to POL). The price check against the Worker's own prices still applies to the deposit quote.
+ */
+export const BRIDGE_QUOTE_DRIFT_BPS = 50n;
+/** The funding deadline that a gas bridge asks NEAR Intents for: this many seconds after the quote. */
+export const BRIDGE_DEADLINE_SECONDS = 1800;
+/** The one source chain of a gas bridge: the relayer sends ETH on Ethereum and disperses gas to the other chains. */
+export const BRIDGE_SOURCE_CHAIN_ID = 1;
 /** The gas balance of a chain is `low` under this many relays left, and `critical` under CRITICAL_RELAYS_LEFT. */
 export const LOW_RELAYS_LEFT = 100;
 export const CRITICAL_RELAYS_LEFT = 25;
@@ -95,6 +110,8 @@ export interface AdminContext {
   google: AdminGoogleAuth | null;
   /** The fetch of the Google endpoints of the alerts (token refresh, Gmail send, revocation). */
   googleFetch: GmailFetch;
+  /** The fetch of the NEAR Intents 1Click requests of the gas bridge (near.ts). */
+  nearFetch: NearFetch;
   /** Milliseconds. */
   now(): number;
 }
@@ -220,6 +237,11 @@ export interface ChainOverviewOk extends ChainIdentity {
   gas: GasStatus;
   stats: SenderStats;
   swap: SwapAvailability;
+  /**
+   * True when the native coin of the chain can be the source or the destination of a gas bridge: NEAR Intents lists
+   * it (src/admin/near.ts) and the Worker has a price symbol of it.
+   */
+  gasBridge: boolean;
   control: ChainControlView;
 }
 
@@ -246,6 +268,8 @@ export interface OverviewResponse {
   generatedAt: number;
   limits: {
     minSwapUsd: number;
+    /** MAX_BRIDGE_USD: the most that one gas bridge moves, in whole USD. */
+    maxBridgeUsd: number;
     slippageBps: number;
     maxPriceDeviationBps: number;
     lowRelaysLeft: number;
@@ -482,6 +506,7 @@ export type AuditAction =
   | 'rpc_set'
   | 'rpc_removed'
   | 'rebalance_started'
+  | 'gas_bridge_started'
   | 'alert_sender_connected'
   | 'alert_sender_disconnected';
 
@@ -597,4 +622,88 @@ export interface SwapResponse {
 export interface SwapStatusResponse {
   chainId: number;
   job: RelayJob;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// The gas bridge. An operator moves the native coin of the relayer from one served chain to the native coin of the
+// relayer on another served chain through NEAR Intents (1Click), so the relayer can pay gas there. The relayer is
+// always the recipient and the refund address: no request names an address.
+// ---------------------------------------------------------------------------------------------------------------
+
+// POST /admin/api/bridge/quote   { fromChainId, toChainId, amountIn }
+
+export interface BridgeQuoteRequest {
+  /** The chain that pays: the relayer sends its native coin there. */
+  fromChainId: number;
+  /** The chain that receives its native coin at the relayer. Not `fromChainId`. */
+  toChainId: number;
+  /** In wei of the native coin of `fromChainId`. */
+  amountIn: string;
+}
+
+export interface BridgeQuoteResponse {
+  fromChainId: number;
+  toChainId: number;
+  fromSymbol: string;
+  toSymbol: string;
+  amountIn: string;
+  /** The quoted output, in wei of the native coin of `toChainId`. */
+  amountOut: string;
+  /** The lowest output that NEAR Intents delivers for this quote, in wei. The bridge request sends it back. */
+  minAmountOut: string;
+  /** The output that the Worker's own prices give for `amountIn`, in wei of the native coin of `toChainId`. */
+  referenceOut: string;
+  /** `amountOut` against `referenceOut`, in basis points. Negative: the bridge pays less than the reference. */
+  deviationBps: number;
+  /** The time that NEAR Intents expects for the delivery, in seconds. */
+  timeEstimateSeconds: number;
+  /** The gas of the transfer on `fromChainId` and its cost at the current fee, in wei. Null with no estimate. */
+  gas: { units: string; feeWei: string } | null;
+  /** Unix seconds. The page reads a new quote after it. */
+  validUntil: number;
+}
+
+// POST /admin/api/bridge   { fromChainId, toChainId, amountIn, minAmountOut }
+
+export interface BridgeRequest {
+  fromChainId: number;
+  toChainId: number;
+  amountIn: string;
+  /**
+   * The `minAmountOut` of the quote that the operator saw. The Worker refuses a deposit quote that is under it by
+   * more than BRIDGE_QUOTE_DRIFT_BPS.
+   */
+  minAmountOut: string;
+}
+
+export interface BridgeResponse {
+  fromChainId: number;
+  toChainId: number;
+  /** The address on `fromChainId` that NEAR Intents gave for this bridge. The relayer's transfer goes there. */
+  depositAddress: Hex;
+  /** The lowest output of the deposit quote, in wei of the native coin of `toChainId`. */
+  minAmountOut: string;
+  /** The transfer of the relayer on `fromChainId`. `GET /admin/api/swap/status` reads its state. */
+  job: RelayJob;
+  /** False only when the route could not write the `gas_bridge_started` entry of the change log. Else true. */
+  logged: boolean;
+}
+
+// GET /admin/api/bridge/status?depositAddress=<address>
+
+/**
+ * The state of a bridge at NEAR Intents. `waiting`: no deposit seen yet. `processing`: the deposit is seen and the
+ * delivery runs. `delivered`: the relayer has the native coin on the destination chain. `refunded`: the deposit went
+ * back to the relayer on the source chain. `failed`: NEAR Intents reports a failure. `unknown`: no answer that the
+ * Worker can read.
+ */
+export type BridgeState = 'waiting' | 'processing' | 'delivered' | 'refunded' | 'failed' | 'unknown';
+
+export interface BridgeStatusResponse {
+  depositAddress: Hex;
+  state: BridgeState;
+  /** The delivered amount, in wei of the native coin of the destination chain. Null until NEAR Intents reports it. */
+  amountOut: string | null;
+  /** The hash of the delivery on the destination chain. Null until NEAR Intents reports one. */
+  destinationTxHash: Hex | null;
 }

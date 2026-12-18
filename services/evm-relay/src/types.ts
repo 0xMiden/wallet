@@ -39,7 +39,14 @@ export type ErrorCode =
   | 'insufficient_balance'
   | 'price_check_failed'
   | 'quote_changed'
-  | 'email_failed';
+  | 'email_failed'
+  // The codes of the gas bridge (src/admin/routes/bridge.ts).
+  | 'bridge_unavailable'
+  | 'amount_too_high'
+  | 'bridge_in_progress'
+  | 'no_liquidity'
+  | 'near_unavailable'
+  | 'quote_invalid';
 
 /**
  * The Worker bindings. Wrangler can deploy a Worker without a binding or a variable,
