@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals
 import { decodeFunctionData, keccak256, parseTransaction, type Hex } from 'viem';
 import { privateKeyToAccount, type PrivateKeyAccount } from 'viem/accounts';
 
-import { CALIBUR_ADDRESS, TEST_EXECUTOR, transactionSigner } from './harness';
+import { CALIBUR_ADDRESS, TEST_EXECUTOR, fakeReceipt, transactionSigner } from './harness';
 import { memoryDatabase, type MemoryDatabase } from './sqlite';
 import {
   CALIBUR_ABI,
@@ -118,7 +118,7 @@ class World {
       receipts: async (_chainId, hashes) => {
         this.receiptReads.push([...hashes]);
         if (this.receiptError !== null) throw this.receiptError;
-        return hashes.map(hash => this.status.get(hash) ?? null);
+        return hashes.map(hash => fakeReceipt(this.status.get(hash)));
       },
       fees: async () => {
         this.feeReads += 1;

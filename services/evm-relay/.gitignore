@@ -1,3 +1,7 @@
 .wrangler/
 .dev.vars
+.dev.vars.*
 node_modules/
+# The build of the dashboard page (`yarn admin:build`). The folder itself stays, because wrangler.jsonc names it.
+admin-dist/*
+!admin-dist/.gitkeep

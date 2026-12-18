@@ -5,10 +5,17 @@ import { before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import {
+  ACCESS_SETTINGS,
+  ADMIN_SETTINGS,
+  DASHBOARD_BUILD_FILES,
+  GOOGLE_SETTINGS,
   MAX_VARIABLE_BYTES,
   REQUIRED_SETTINGS,
+  checkDashboardBuild,
   checkGasMode,
   configChainIds,
+  dashboardLog,
+  dashboardStatus,
   loadWorkerChecks,
   readWranglerConfig,
   renderRelease,
@@ -22,6 +29,10 @@ const KEY = `0x${'11'.repeat(32)}`;
 const KEY_ADDRESS = '0x19e7e376e7c213b7e7e7e46cc70a5dd086daff2a';
 const RPC_URL = 'https://rpc.example/v2/secret-api-key';
 const SECRET_FRAGMENT = 'secret-api-key';
+// Dummy values of the google provider. The two secrets must never be in a message or in the release copy.
+const GOOGLE_CLIENT_ID = '123456789012-abcdefghijklmnop.apps.googleusercontent.com';
+const GOOGLE_CLIENT_SECRET = 'GOCSPX-dummy-client-secret';
+const SESSION_SECRET = 'cd'.repeat(32);
 
 const CALIBUR = {
   address: `0x${'aa'.repeat(20)}`,
@@ -60,6 +71,8 @@ const refuses = (values, message) => {
       assert.match(error.message, message);
       assert.ok(!error.message.includes(SECRET_FRAGMENT), error.message);
       assert.ok(!error.message.includes(KEY.slice(2, 20)), error.message);
+      assert.ok(!error.message.includes(GOOGLE_CLIENT_SECRET), error.message);
+      assert.ok(!error.message.includes(SESSION_SECRET.slice(0, 16)), error.message);
       return true;
     }
   );
@@ -343,6 +356,443 @@ test('refuses a config whose rate limits, Sender binding or migration are missin
   ]) {
     assert.throws(() => renderRelease(config, vars), /RELAY_SENDER/);
   }
+});
+
+const AUD = 'ab'.repeat(32);
+const HOSTNAME_REFUSED = new RegExp(
+  'EVM_RELAY_ADMIN_HOSTNAME must be a bare lower-case hostname of a zone of the account, or the host of EVM_RELAY_URL$'
+);
+/** The four dashboard settings, all valid. */
+const adminSettings = (overrides = {}) => ({
+  EVM_RELAY_ACCESS_TEAM_DOMAIN: 'https://miden.cloudflareaccess.com',
+  EVM_RELAY_ACCESS_AUD: AUD,
+  EVM_RELAY_ADMIN_EMAIL_DOMAIN: 'miden.team',
+  EVM_RELAY_ADMIN_HOSTNAME: 'relay-admin.miden.example',
+  ...overrides
+});
+
+test('keeps the dashboard off and the release as before when no dashboard setting is set', () => {
+  const release = validateRelease(env(), worker);
+  assert.equal(release.admin, null);
+  assert.deepEqual(Object.keys(release.vars).sort(), [
+    'ALLOWED_ORIGINS',
+    'DEPLOYMENT_REVISION',
+    'GAS_MODE',
+    'RELAY_CONFIG'
+  ]);
+  const empty = validateRelease(env(Object.fromEntries(ADMIN_SETTINGS.map(key => [key, '']))), worker);
+  assert.equal(empty.admin, null);
+  assert.equal(dashboardStatus(empty.admin), 'Operator dashboard: off');
+});
+
+test('passes the four dashboard settings and adds the three Worker variables', () => {
+  const release = validateRelease(env(adminSettings()), worker);
+  assert.deepEqual(release.admin, { provider: 'access', hostname: 'relay-admin.miden.example', mode: 'custom-domain' });
+  assert.equal(dashboardStatus(release.admin), 'Operator dashboard: on at https://relay-admin.miden.example/admin/');
+  // The access provider logs one line, and adds no secret.
+  assert.deepEqual(dashboardLog(release.admin), ['Operator dashboard: on at https://relay-admin.miden.example/admin/']);
+  assert.deepEqual(release.secrets, { RELAYER_PRIVATE_KEY: KEY, RPC_URL_8453: RPC_URL });
+  assert.equal(release.vars.ACCESS_TEAM_DOMAIN, 'https://miden.cloudflareaccess.com');
+  assert.equal(release.vars.ACCESS_AUD, AUD);
+  assert.equal(release.vars.ADMIN_EMAIL_DOMAIN, 'miden.team');
+  assert.equal(release.vars.GAS_MODE, 'sponsor');
+  // The hostname is a route, not a Worker variable.
+  assert.ok(!Object.values(release.vars).includes('relay-admin.miden.example'));
+});
+
+test('refuses a partial set of dashboard settings and names the missing ones', () => {
+  for (const key of ACCESS_SETTINGS) {
+    refuses(adminSettings({ [key]: '' }), new RegExp(`all set or all empty\\. Missing: ${key}$`));
+  }
+  refuses(
+    { EVM_RELAY_ACCESS_TEAM_DOMAIN: 'https://miden.cloudflareaccess.com' },
+    /Missing: EVM_RELAY_ACCESS_AUD, EVM_RELAY_ADMIN_EMAIL_DOMAIN, EVM_RELAY_ADMIN_HOSTNAME$/
+  );
+  // Only settings of both providers: the message names the missing ones and the settings of each provider.
+  refuses(
+    { EVM_RELAY_ADMIN_HOSTNAME: 'relay-admin.miden.example' },
+    new RegExp(
+      '^The dashboard settings must be all set or all empty\\. Missing: EVM_RELAY_ADMIN_EMAIL_DOMAIN, the settings ' +
+        'of one provider: EVM_RELAY_ACCESS_TEAM_DOMAIN and EVM_RELAY_ACCESS_AUD \\(Cloudflare Access\\), or ' +
+        'EVM_RELAY_GOOGLE_CLIENT_ID, EVM_RELAY_GOOGLE_CLIENT_SECRET and EVM_RELAY_ADMIN_SESSION_SECRET ' +
+        '\\(Google sign-in\\)$'
+    )
+  );
+  refuses(
+    { EVM_RELAY_ADMIN_HOSTNAME: 'relay-admin.miden.example', EVM_RELAY_ADMIN_EMAIL_DOMAIN: 'miden.team' },
+    /Missing: the settings of one provider: EVM_RELAY_ACCESS_TEAM_DOMAIN and EVM_RELAY_ACCESS_AUD/
+  );
+});
+
+test('refuses a bad dashboard value and names the setting', () => {
+  for (const bad of [
+    'http://127.0.0.1:8790',
+    'http://localhost:8790',
+    'https://miden.cloudflareaccess.com/',
+    'https://miden.cloudflareaccess.com/cdn-cgi/access/certs',
+    'https://Miden.cloudflareaccess.com',
+    'https://miden.cloudflareaccess.com:8443',
+    'https://cloudflareaccess.com',
+    'https://a.b.cloudflareaccess.com',
+    'https://miden.cloudflareaccess.com.evil.example',
+    'miden.cloudflareaccess.com'
+  ]) {
+    refuses(adminSettings({ EVM_RELAY_ACCESS_TEAM_DOMAIN: bad }), /EVM_RELAY_ACCESS_TEAM_DOMAIN must be https:\/\//);
+  }
+  for (const bad of ['local-dev', 'AB'.repeat(32), 'ab'.repeat(31), `${AUD}0`]) {
+    refuses(adminSettings({ EVM_RELAY_ACCESS_AUD: bad }), /EVM_RELAY_ACCESS_AUD must be the Application Audience tag/);
+  }
+  for (const bad of ['@miden.team', 'Miden.team', 'miden', 'a@miden.team', 'miden.team.', '*.miden.team']) {
+    refuses(adminSettings({ EVM_RELAY_ADMIN_EMAIL_DOMAIN: bad }), /EVM_RELAY_ADMIN_EMAIL_DOMAIN must be a lower-case/);
+  }
+  for (const bad of [
+    'https://relay-admin.miden.example',
+    'relay-admin.miden.example/admin',
+    'relay-admin.miden.example:443',
+    '*.miden.example',
+    'Relay-Admin.miden.example',
+    'localhost',
+    'miden-evm-relay.team.workers.dev',
+    'x.cloudflareaccess.com'
+  ]) {
+    refuses(adminSettings({ EVM_RELAY_ADMIN_HOSTNAME: bad }), HOSTNAME_REFUSED);
+  }
+});
+
+const WORKER_HOST = 'miden-evm-relay.team.workers.dev';
+/** The dashboard on the wallet URL: the hostname is the host of EVM_RELAY_URL, here the Worker's workers.dev host. */
+const walletUrlSettings = (overrides = {}) => ({
+  EVM_RELAY_URL: `https://${WORKER_HOST}`,
+  ...adminSettings({ EVM_RELAY_ADMIN_HOSTNAME: WORKER_HOST }),
+  ...overrides
+});
+
+test('passes the host of EVM_RELAY_URL as the dashboard hostname: the wallet-url mode', () => {
+  const release = validateRelease(env(walletUrlSettings()), worker);
+  assert.deepEqual(release.admin, { provider: 'access', hostname: WORKER_HOST, mode: 'wallet-url' });
+  assert.equal(release.vars.ACCESS_TEAM_DOMAIN, 'https://miden.cloudflareaccess.com');
+  assert.equal(release.vars.ACCESS_AUD, AUD);
+  assert.equal(release.vars.ADMIN_EMAIL_DOMAIN, 'miden.team');
+  assert.equal(
+    dashboardStatus(release.admin),
+    `Operator dashboard: on, at the wallet URL https://${WORKER_HOST}/admin/ ` +
+      '(a path-scoped Access application must protect /admin)'
+  );
+  // A wallet URL on a custom hostname takes the same mode.
+  const custom = validateRelease(env(adminSettings({ EVM_RELAY_ADMIN_HOSTNAME: 'evm-relay.example' })), worker);
+  assert.deepEqual(custom.admin, { provider: 'access', hostname: 'evm-relay.example', mode: 'wallet-url' });
+});
+
+test('refuses a workers.dev dashboard hostname that is not the host of EVM_RELAY_URL', () => {
+  for (const bad of ['other-worker.team.workers.dev', 'miden-evm-relay.other.workers.dev', 'team.workers.dev']) {
+    refuses(walletUrlSettings({ EVM_RELAY_ADMIN_HOSTNAME: bad }), HOSTNAME_REFUSED);
+  }
+  // The dashboard hostname must still be a bare lower-case hostname, also in the wallet-url mode.
+  refuses(walletUrlSettings({ EVM_RELAY_ADMIN_HOSTNAME: `https://${WORKER_HOST}` }), HOSTNAME_REFUSED);
+  refuses(walletUrlSettings({ EVM_RELAY_ADMIN_HOSTNAME: WORKER_HOST.toUpperCase() }), HOSTNAME_REFUSED);
+});
+
+test('the wallet-url mode keeps every other dashboard rule', () => {
+  refuses(walletUrlSettings({ EVM_RELAY_ACCESS_AUD: '' }), /all set or all empty\. Missing: EVM_RELAY_ACCESS_AUD$/);
+  refuses(
+    walletUrlSettings({ EVM_RELAY_ACCESS_TEAM_DOMAIN: 'http://127.0.0.1:8790' }),
+    /EVM_RELAY_ACCESS_TEAM_DOMAIN must be https:\/\//
+  );
+});
+
+test('the Worker accepts the local emulator team domain, and the release check does not', () => {
+  assert.equal(worker.teamDomainKind('http://127.0.0.1:8790'), 'local');
+  assert.equal(worker.teamDomainKind('http://localhost:8790'), 'local');
+  assert.equal(worker.teamDomainKind('https://miden.cloudflareaccess.com'), 'cloudflare');
+  assert.equal(worker.teamDomainKind('http://127.0.0.1'), null);
+  assert.equal(worker.teamDomainKind('http://10.0.0.1:8790'), null);
+});
+
+test('renders no assets and no route while the dashboard is off', () => {
+  const committed = readWranglerConfig(join(SERVICE, 'wrangler.jsonc'));
+  const rendered = renderRelease(committed, validateRelease(env(), worker).vars);
+  assert.equal(rendered.assets, undefined);
+  assert.equal(rendered.routes, undefined);
+  assert.equal(rendered.workers_dev, true);
+  // The committed object keeps its assets.
+  assert.equal(committed.assets.binding, 'ASSETS');
+});
+
+test('renders the custom domain, an absolute assets directory and the workers.dev URL with the dashboard on', () => {
+  const committed = readWranglerConfig(join(SERVICE, 'wrangler.jsonc'));
+  const release = validateRelease(env(adminSettings()), worker);
+  const rendered = renderRelease(committed, release.vars, { admin: release.admin });
+  assert.deepEqual(rendered.routes, [{ pattern: 'relay-admin.miden.example', custom_domain: true }]);
+  assert.equal(rendered.workers_dev, true);
+  assert.deepEqual(rendered.assets, {
+    directory: join(SERVICE, 'admin-dist'),
+    binding: 'ASSETS',
+    run_worker_first: true
+  });
+  assert.equal(rendered.main, join(SERVICE, 'src/worker.ts'));
+  assert.equal(rendered.vars.ACCESS_AUD, AUD);
+  // The committed assets must make the Worker run first for every request: the gate is in the Worker.
+  assert.equal(committed.assets.run_worker_first, true);
+  assert.equal(committed.assets.not_found_handling, undefined);
+});
+
+test('renders the assets and the Access variables but no route with the dashboard on the wallet URL', () => {
+  const committed = readWranglerConfig(join(SERVICE, 'wrangler.jsonc'));
+  const release = validateRelease(env(walletUrlSettings()), worker);
+  const rendered = renderRelease(committed, release.vars, { admin: release.admin });
+  assert.equal(rendered.routes, undefined);
+  assert.equal(rendered.route, undefined);
+  assert.equal(rendered.workers_dev, true);
+  assert.deepEqual(rendered.assets, {
+    directory: join(SERVICE, 'admin-dist'),
+    binding: 'ASSETS',
+    run_worker_first: true
+  });
+  assert.equal(rendered.vars.ACCESS_TEAM_DOMAIN, 'https://miden.cloudflareaccess.com');
+  assert.equal(rendered.vars.ACCESS_AUD, AUD);
+  assert.equal(rendered.vars.ADMIN_EMAIL_DOMAIN, 'miden.team');
+  assert.ok(!JSON.stringify(rendered).includes(KEY.slice(2)));
+  assert.ok(!JSON.stringify(rendered).includes(SECRET_FRAGMENT));
+});
+
+test('refuses a dashboard release without the build of the page', () => {
+  const directory = join(SERVICE, 'admin-dist');
+  const all = new Set(DASHBOARD_BUILD_FILES.map(file => join(directory, file)));
+  assert.doesNotThrow(() => checkDashboardBuild(directory, path => all.has(path)));
+  // A new checkout: Git keeps only the empty folder.
+  assert.throws(
+    () => checkDashboardBuild(directory, () => false),
+    /^Error: The dashboard build has no admin\/index\.html, admin\/signin\.html, admin\/signin\.js, admin\/style\.css in .*admin-dist\. Run "yarn admin:build" in services\/evm-relay\.$/
+  );
+  // One missing file is named alone.
+  const noSignIn = path => all.has(path) && !path.endsWith('signin.js');
+  assert.throws(() => checkDashboardBuild(directory, noSignIn), /has no admin\/signin\.js in /);
+  // The committed config names the folder that the build writes to, and Git keeps that folder.
+  const committed = readWranglerConfig(join(SERVICE, 'wrangler.jsonc'));
+  assert.equal(committed.assets.directory, './admin-dist');
+  assert.ok(readdirSync(SERVICE).includes('admin-dist'));
+  const ignore = readFileSync(join(SERVICE, '.gitignore'), 'utf8').split('\n');
+  assert.ok(ignore.includes('admin-dist/*'));
+  assert.ok(ignore.includes('!admin-dist/.gitkeep'));
+});
+
+test('refuses an unknown dashboard mode', () => {
+  const committed = readWranglerConfig(join(SERVICE, 'wrangler.jsonc'));
+  assert.throws(
+    () => renderRelease(committed, {}, { admin: { hostname: WORKER_HOST, mode: 'other' } }),
+    /Unknown dashboard mode: other$/
+  );
+  assert.throws(() => dashboardStatus({ hostname: WORKER_HOST, mode: 'other' }), /Unknown dashboard mode: other$/);
+  assert.throws(
+    () => dashboardStatus({ provider: 'other', hostname: WORKER_HOST, mode: 'wallet-url' }),
+    /Unknown dashboard provider: other$/
+  );
+});
+
+test('refuses a config whose assets can be served around the Worker, or that already has a route', () => {
+  const committed = readWranglerConfig(join(SERVICE, 'wrangler.jsonc'));
+  for (const assets of [
+    undefined,
+    { ...committed.assets, run_worker_first: false },
+    { ...committed.assets, run_worker_first: ['/admin/api/*'] },
+    { directory: committed.assets.directory, binding: 'ASSETS' },
+    { ...committed.assets, binding: 'FILES' },
+    { ...committed.assets, directory: '' }
+  ]) {
+    assert.throws(() => renderRelease({ ...committed, assets }, {}), /run_worker_first: true/);
+  }
+  assert.throws(
+    () => renderRelease({ ...committed, routes: [{ pattern: 'x.example', custom_domain: true }] }, {}),
+    /must have no route/
+  );
+  assert.throws(() => renderRelease({ ...committed, route: 'x.example/*' }, {}), /must have no route/);
+});
+
+/** The five settings of the google provider, all valid. */
+const googleSettings = (overrides = {}) => ({
+  EVM_RELAY_GOOGLE_CLIENT_ID: GOOGLE_CLIENT_ID,
+  EVM_RELAY_GOOGLE_CLIENT_SECRET: GOOGLE_CLIENT_SECRET,
+  EVM_RELAY_ADMIN_SESSION_SECRET: SESSION_SECRET,
+  EVM_RELAY_ADMIN_EMAIL_DOMAIN: 'miden.team',
+  EVM_RELAY_ADMIN_HOSTNAME: 'relay-admin.miden.example',
+  ...overrides
+});
+/** The google provider on the wallet URL: the hostname is the host of EVM_RELAY_URL. */
+const googleWalletUrlSettings = (overrides = {}) => ({
+  EVM_RELAY_URL: `https://${WORKER_HOST}`,
+  ...googleSettings({ EVM_RELAY_ADMIN_HOSTNAME: WORKER_HOST }),
+  ...overrides
+});
+/** True when the text holds no secret of the google provider and no relayer or RPC secret. */
+const DASHBOARD_ASSETS = { directory: join(SERVICE, 'admin-dist'), binding: 'ASSETS', run_worker_first: true };
+const holdsNoSecret = text =>
+  !text.includes(GOOGLE_CLIENT_SECRET) &&
+  !text.includes(SESSION_SECRET) &&
+  !text.includes(KEY.slice(2)) &&
+  !text.includes(SECRET_FRAGMENT);
+
+test('the dashboard settings are the settings of both providers', () => {
+  assert.deepEqual(GOOGLE_SETTINGS, [
+    'EVM_RELAY_GOOGLE_CLIENT_ID',
+    'EVM_RELAY_GOOGLE_CLIENT_SECRET',
+    'EVM_RELAY_ADMIN_SESSION_SECRET',
+    'EVM_RELAY_ADMIN_EMAIL_DOMAIN',
+    'EVM_RELAY_ADMIN_HOSTNAME'
+  ]);
+  assert.deepEqual([...ADMIN_SETTINGS].sort(), [...new Set([...ACCESS_SETTINGS, ...GOOGLE_SETTINGS])].sort());
+  assert.equal(ADMIN_SETTINGS.length, 7);
+});
+
+test('google at a custom domain: three variables, two secrets in the secrets file only, the route and the log', () => {
+  const release = validateRelease(env(googleSettings()), worker);
+  assert.deepEqual(release.admin, { provider: 'google', hostname: 'relay-admin.miden.example', mode: 'custom-domain' });
+  assert.deepEqual(release.vars, {
+    ALLOWED_ORIGINS: env().EVM_RELAY_ALLOWED_ORIGINS,
+    DEPLOYMENT_REVISION: 'a'.repeat(40),
+    GAS_MODE: 'sponsor',
+    RELAY_CONFIG: env().EVM_RELAY_CONFIG,
+    GOOGLE_CLIENT_ID,
+    ADMIN_EMAIL_DOMAIN: 'miden.team',
+    ADMIN_ORIGIN: 'https://relay-admin.miden.example'
+  });
+  assert.deepEqual(release.secrets, {
+    RELAYER_PRIVATE_KEY: KEY,
+    RPC_URL_8453: RPC_URL,
+    GOOGLE_CLIENT_SECRET,
+    ADMIN_SESSION_SECRET: SESSION_SECRET
+  });
+  const committed = readWranglerConfig(join(SERVICE, 'wrangler.jsonc'));
+  const rendered = renderRelease(committed, release.vars, { admin: release.admin });
+  assert.deepEqual(rendered.vars, release.vars);
+  assert.deepEqual(rendered.routes, [{ pattern: 'relay-admin.miden.example', custom_domain: true }]);
+  assert.equal(rendered.workers_dev, true);
+  assert.deepEqual(rendered.assets, DASHBOARD_ASSETS);
+  // The release copy holds no secret and no GOOGLE_OIDC_BASE.
+  const copy = JSON.stringify(rendered);
+  assert.ok(holdsNoSecret(copy));
+  assert.ok(!copy.includes('GOOGLE_OIDC_BASE'));
+  assert.ok(!copy.includes('GOOGLE_CLIENT_SECRET'));
+  assert.ok(!copy.includes('ADMIN_SESSION_SECRET'));
+  assert.ok(!Object.keys(release.secrets).includes('GOOGLE_OIDC_BASE'));
+  // The Worker reads the deployed variables and secrets as the google provider with Google's own endpoints.
+  const auth = worker.parseAdminAuth({ ...rendered.vars, ...release.secrets });
+  assert.equal(auth.provider, 'google');
+  assert.equal(auth.redirectUri, 'https://relay-admin.miden.example/admin/auth/callback');
+  assert.equal(auth.oidc.authorize, 'https://accounts.google.com/o/oauth2/v2/auth');
+  assert.equal(auth.loopback, false);
+  const log = dashboardLog(release.admin);
+  assert.deepEqual(log, [
+    'Operator dashboard: on, Google sign-in, at https://relay-admin.miden.example/admin/',
+    'Authorized redirect URI of the Google OAuth client: https://relay-admin.miden.example/admin/auth/callback'
+  ]);
+  assert.equal(dashboardStatus(release.admin), log[0]);
+  assert.ok(holdsNoSecret(log.join('\n')));
+});
+
+test('google at the wallet URL: no route, the assets, the wallet origin as ADMIN_ORIGIN and the log', () => {
+  const release = validateRelease(env(googleWalletUrlSettings()), worker);
+  assert.deepEqual(release.admin, { provider: 'google', hostname: WORKER_HOST, mode: 'wallet-url' });
+  assert.equal(release.vars.GOOGLE_CLIENT_ID, GOOGLE_CLIENT_ID);
+  assert.equal(release.vars.ADMIN_EMAIL_DOMAIN, 'miden.team');
+  assert.equal(release.vars.ADMIN_ORIGIN, `https://${WORKER_HOST}`);
+  assert.equal(release.vars.ACCESS_TEAM_DOMAIN, undefined);
+  assert.equal(release.vars.ACCESS_AUD, undefined);
+  assert.equal(release.secrets.GOOGLE_CLIENT_SECRET, GOOGLE_CLIENT_SECRET);
+  assert.equal(release.secrets.ADMIN_SESSION_SECRET, SESSION_SECRET);
+  const committed = readWranglerConfig(join(SERVICE, 'wrangler.jsonc'));
+  const rendered = renderRelease(committed, release.vars, { admin: release.admin });
+  assert.equal(rendered.routes, undefined);
+  assert.equal(rendered.route, undefined);
+  assert.equal(rendered.workers_dev, true);
+  assert.deepEqual(rendered.assets, DASHBOARD_ASSETS);
+  assert.ok(holdsNoSecret(JSON.stringify(rendered)));
+  assert.ok(!JSON.stringify(rendered).includes('GOOGLE_OIDC_BASE'));
+  assert.deepEqual(dashboardLog(release.admin), [
+    `Operator dashboard: on, Google sign-in, at the wallet URL https://${WORKER_HOST}/admin/`,
+    `Authorized redirect URI of the Google OAuth client: https://${WORKER_HOST}/admin/auth/callback`
+  ]);
+});
+
+test('google: refuses a partial set and names the missing settings', () => {
+  for (const key of GOOGLE_SETTINGS) {
+    refuses(googleSettings({ [key]: '' }), new RegExp(`all set or all empty\\. Missing: ${key}$`));
+  }
+  refuses(
+    { EVM_RELAY_GOOGLE_CLIENT_ID: GOOGLE_CLIENT_ID },
+    new RegExp(
+      'all set or all empty\\. Missing: EVM_RELAY_GOOGLE_CLIENT_SECRET, EVM_RELAY_ADMIN_SESSION_SECRET, ' +
+        'EVM_RELAY_ADMIN_EMAIL_DOMAIN, EVM_RELAY_ADMIN_HOSTNAME$'
+    )
+  );
+  refuses(
+    { EVM_RELAY_ADMIN_SESSION_SECRET: SESSION_SECRET },
+    new RegExp(
+      'Missing: EVM_RELAY_GOOGLE_CLIENT_ID, EVM_RELAY_GOOGLE_CLIENT_SECRET, EVM_RELAY_ADMIN_EMAIL_DOMAIN, ' +
+        'EVM_RELAY_ADMIN_HOSTNAME$'
+    )
+  );
+});
+
+test('refuses the settings of both providers and names them', () => {
+  const both = new RegExp(
+    '^Set the dashboard settings of one provider only: EVM_RELAY_ACCESS_TEAM_DOMAIN and EVM_RELAY_ACCESS_AUD ' +
+      '\\(Cloudflare Access\\), or EVM_RELAY_GOOGLE_CLIENT_ID, EVM_RELAY_GOOGLE_CLIENT_SECRET and ' +
+      'EVM_RELAY_ADMIN_SESSION_SECRET \\(Google sign-in\\)$'
+  );
+  refuses(googleSettings({ EVM_RELAY_ACCESS_AUD: AUD }), both);
+  refuses(googleSettings({ EVM_RELAY_ACCESS_TEAM_DOMAIN: 'https://miden.cloudflareaccess.com' }), both);
+  refuses(adminSettings({ EVM_RELAY_ADMIN_SESSION_SECRET: SESSION_SECRET }), both);
+  refuses(adminSettings({ EVM_RELAY_GOOGLE_CLIENT_ID: GOOGLE_CLIENT_ID }), both);
+  refuses({ ...adminSettings(), ...googleSettings() }, both);
+});
+
+test('google: refuses a bad client id, client secret, session secret, email domain or hostname', () => {
+  for (const bad of [
+    '123456789012',
+    'ABC.apps.googleusercontent.com',
+    '.apps.googleusercontent.com',
+    'x.apps.googleusercontent.com.evil.example',
+    `https://${GOOGLE_CLIENT_ID}`
+  ]) {
+    refuses(
+      googleSettings({ EVM_RELAY_GOOGLE_CLIENT_ID: bad }),
+      /^EVM_RELAY_GOOGLE_CLIENT_ID must be the client id of a Google OAuth client: <id>\.apps\.googleusercontent\.com$/
+    );
+  }
+  for (const bad of ['cd'.repeat(31), `${SESSION_SECRET}00`, 'zz'.repeat(32), `0x${'cd'.repeat(31)}`]) {
+    refuses(
+      googleSettings({ EVM_RELAY_ADMIN_SESSION_SECRET: bad }),
+      /^EVM_RELAY_ADMIN_SESSION_SECRET must be 64 hex characters: make it with openssl rand -hex 32$/
+    );
+  }
+  // The Worker's own parse checks the client secret, and its message names the variable only.
+  for (const bad of ['with space', 'x'.repeat(257)]) {
+    refuses(
+      googleSettings({ EVM_RELAY_GOOGLE_CLIENT_SECRET: bad }),
+      /^The Worker refuses the dashboard config: GOOGLE_CLIENT_SECRET must be printable ASCII/
+    );
+  }
+  refuses(googleSettings({ EVM_RELAY_ADMIN_EMAIL_DOMAIN: '@miden.team' }), /EVM_RELAY_ADMIN_EMAIL_DOMAIN must be/);
+  for (const bad of ['https://relay-admin.miden.example', 'relay-admin.miden.example:443', 'other.team.workers.dev']) {
+    refuses(googleSettings({ EVM_RELAY_ADMIN_HOSTNAME: bad }), HOSTNAME_REFUSED);
+  }
+});
+
+test('refuses GOOGLE_OIDC_BASE: the local stand-in of Google never reaches a deploy', () => {
+  for (const key of ['GOOGLE_OIDC_BASE', 'EVM_RELAY_GOOGLE_OIDC_BASE']) {
+    refuses(
+      googleSettings({ [key]: 'http://127.0.0.1:8791' }),
+      /^GOOGLE_OIDC_BASE is for local development only: a deploy must not set it$/
+    );
+    refuses({ [key]: 'http://127.0.0.1:8791' }, /^GOOGLE_OIDC_BASE is for local development only/);
+  }
+});
+
+test('keeps the dashboard off when every setting of both providers is empty', () => {
+  const release = validateRelease(env(Object.fromEntries(ADMIN_SETTINGS.map(key => [key, '']))), worker);
+  assert.equal(release.admin, null);
+  assert.deepEqual(dashboardLog(release.admin), ['Operator dashboard: off']);
+  assert.deepEqual(release.secrets, { RELAYER_PRIVATE_KEY: KEY, RPC_URL_8453: RPC_URL });
 });
 
 test('the pull-request workflow runs for every directory outside the service that the Worker compiles', () => {

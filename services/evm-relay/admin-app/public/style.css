@@ -1,0 +1,224 @@
+/*
+ * The sign-in page of the operator dashboard. The gate serves this file with no session, so it is hand-written: no
+ * build step, no font file and no import. It copies the look of a shadcn/ui login card and the theme tokens of
+ * src/index.css (neutral base colour). Keep the token values the same as there.
+ *
+ * Theme: the class `dark` or `light` on <html> (signin.js sets it from the stored mode) wins. With no class (the
+ * `system` mode, or JavaScript off) the page follows `prefers-color-scheme`.
+ */
+
+:root {
+  color-scheme: light;
+  --radius: 0.625rem;
+  --page: oklch(0.97 0 0);
+  --card: oklch(1 0 0);
+  --foreground: oklch(0.145 0 0);
+  --muted-foreground: oklch(0.556 0 0);
+  --primary: oklch(0.205 0 0);
+  --primary-hover: oklch(0.205 0 0 / 90%);
+  --primary-foreground: oklch(0.985 0 0);
+  --border: oklch(0.922 0 0);
+  --ring: oklch(0.708 0 0);
+  --destructive: oklch(0.577 0.245 27.325);
+  --shadow: 0 1px 2px 0 oklch(0 0 0 / 5%);
+}
+
+:root.dark {
+  color-scheme: dark;
+  --page: oklch(0.145 0 0);
+  --card: oklch(0.205 0 0);
+  --foreground: oklch(0.985 0 0);
+  --muted-foreground: oklch(0.708 0 0);
+  --primary: oklch(0.922 0 0);
+  --primary-hover: oklch(0.922 0 0 / 90%);
+  --primary-foreground: oklch(0.205 0 0);
+  --border: oklch(1 0 0 / 10%);
+  --ring: oklch(0.556 0 0);
+  --destructive: oklch(0.704 0.191 22.216);
+  --shadow: 0 1px 2px 0 oklch(0 0 0 / 30%);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not(.light) {
+    color-scheme: dark;
+    --page: oklch(0.145 0 0);
+    --card: oklch(0.205 0 0);
+    --foreground: oklch(0.985 0 0);
+    --muted-foreground: oklch(0.708 0 0);
+    --primary: oklch(0.922 0 0);
+    --primary-hover: oklch(0.922 0 0 / 90%);
+    --primary-foreground: oklch(0.205 0 0);
+    --border: oklch(1 0 0 / 10%);
+    --ring: oklch(0.556 0 0);
+    --destructive: oklch(0.704 0.191 22.216);
+    --shadow: 0 1px 2px 0 oklch(0 0 0 / 30%);
+  }
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--page);
+  color: var(--foreground);
+  font-family:
+    ui-sans-serif,
+    system-ui,
+    -apple-system,
+    'Segoe UI',
+    Roboto,
+    'Helvetica Neue',
+    Arial,
+    sans-serif;
+  font-size: 1rem;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+.signin-page {
+  display: grid;
+  min-height: 100vh;
+  min-height: 100dvh;
+  place-items: center;
+  padding: 1.5rem;
+}
+
+/* The card: Card of src/components/ui/card.tsx (rounded-xl, border, shadow-sm, py-6, gap-6). */
+.signin-card {
+  display: flex;
+  width: 100%;
+  max-width: 24rem;
+  flex-direction: column;
+  gap: 1.5rem;
+  border: 1px solid var(--border);
+  border-radius: calc(var(--radius) + 4px);
+  background: var(--card);
+  box-shadow: var(--shadow);
+  padding: 1.5rem;
+}
+
+.signin-header {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.375rem;
+  text-align: center;
+}
+
+.signin-mark {
+  display: inline-flex;
+  width: 2.25rem;
+  height: 2.25rem;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 0.5rem;
+  border-radius: calc(var(--radius) - 2px);
+  background: var(--primary);
+  color: var(--primary-foreground);
+}
+
+.signin-title {
+  margin: 0;
+  font-size: 1.25rem;
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: -0.01em;
+}
+
+.signin-description {
+  margin: 0;
+  color: var(--muted-foreground);
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+}
+
+.signin-content {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+/* The error sentence: Alert variant="destructive" of src/components/ui/alert.tsx. Empty: not shown. */
+.signin-alert {
+  position: relative;
+  margin: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--card);
+  color: var(--destructive);
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  padding: 0.75rem 1rem 0.75rem 2.75rem;
+}
+
+.signin-alert::before {
+  position: absolute;
+  top: 0.875rem;
+  left: 1rem;
+  width: 1rem;
+  height: 1rem;
+  background-color: currentColor;
+  content: '';
+  /* The CircleAlert icon of lucide. A data: image is allowed by img-src. */
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='10'/%3E%3Cline x1='12' x2='12' y1='8' y2='12'/%3E%3Cline x1='12' x2='12.01' y1='16' y2='16'/%3E%3C/svg%3E")
+    center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='10'/%3E%3Cline x1='12' x2='12' y1='8' y2='12'/%3E%3Cline x1='12' x2='12.01' y1='16' y2='16'/%3E%3C/svg%3E")
+    center / contain no-repeat;
+}
+
+.signin-alert:empty {
+  display: none;
+}
+
+/* Button size="lg" of src/components/ui/button.tsx, full width. */
+.signin-button {
+  display: inline-flex;
+  height: 2.5rem;
+  align-items: center;
+  justify-content: center;
+  border-radius: calc(var(--radius) - 2px);
+  background: var(--primary);
+  color: var(--primary-foreground);
+  font-size: 0.875rem;
+  font-weight: 500;
+  outline: none;
+  padding: 0 1.5rem;
+  text-decoration: none;
+  transition:
+    background-color 150ms,
+    box-shadow 150ms;
+}
+
+.signin-button:hover {
+  background: var(--primary-hover);
+}
+
+.signin-button:focus-visible {
+  box-shadow:
+    0 0 0 1px var(--ring),
+    0 0 0 4px color-mix(in oklab, var(--ring) 50%, transparent);
+}
+
+.signin-note {
+  margin: 0;
+  color: var(--muted-foreground);
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+  text-align: center;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .signin-button {
+    transition: none;
+  }
+}

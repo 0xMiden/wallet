@@ -24,16 +24,25 @@ import {
   type RelayCall,
   type RelayState
 } from '../chain';
-import { routeConfig, type ChainConfig, type GasMode } from '../config';
-import { ApiError, invalidRequest, notConfigured } from '../errors';
+import type { ChainConfig, GasMode } from '../config';
+import { liveChain, servedChain } from '../control';
+import { ApiError, invalidRequest, notConfigured, unsupportedChain } from '../errors';
 import { maxGasForQuote } from '../fee';
 import { verifyFeeQuote } from '../fee-quote-proof';
+import { configInEffect } from '../gas-mode';
 import { json, readJson } from '../http';
 import { ParseError, address, amount, fail, hexBytes, hexData, safeInteger, shape, type Hex } from '../parse';
 import { isFeeToken } from '../pricing';
 import { limitRelayAddress } from '../rate-limit';
 import { relayerAddress } from '../secrets';
-import type { RelayJob } from '../sender';
+import {
+  ChainPausedError,
+  type RelayCharge,
+  type RelayJob,
+  type SenderClient,
+  type SubmitJob,
+  type SubmitOutcome
+} from '../sender';
 import type { RequestContext } from '../types';
 
 /** A deadline must be more than 60 seconds after now, so the batch can still land. */
@@ -289,6 +298,39 @@ function checkSequence(state: RelayState, batchNonce: bigint): void {
   }
 }
 
+/**
+ * The charge of a `deduct` batch for the dashboard: the checked fee, the gas of the signed quote, and the route's own
+ * estimate (before the 20 % margin) at the fees that the route read. Null in `sponsor` mode, which has no fee.
+ */
+function chargeOf(
+  fee: RelayFee | null,
+  quote: RelayRequest['quote'],
+  state: RelayState,
+  gasEstimate: bigint
+): RelayCharge | null {
+  if (fee === null || quote === null) return null;
+  return {
+    token: fee.token,
+    amount: fee.amount.toString(),
+    quotedGas: quote.gas.toString(),
+    estimatedGas: gasEstimate.toString(),
+    estimatedCostWei: (gasEstimate * (state.baseFee + state.priorityFee)).toString()
+  };
+}
+
+/**
+ * Hand the job to the Sender. The Sender refuses a new relay on a paused chain itself, because the control of this
+ * isolate can be up to CONTROL_CACHE_MS old: the route then answers as for a chain that is not served.
+ */
+async function submitRelay(sender: SenderClient, job: SubmitJob): Promise<SubmitOutcome> {
+  try {
+    return await sender.submit(job);
+  } catch (error) {
+    if (error instanceof ChainPausedError) throw unsupportedChain();
+    throw error;
+  }
+}
+
 /** The body of both relay routes. */
 export function answer(job: RelayJob): Response {
   return json({ id: job.id, state: job.state, txHash: job.txHash });
@@ -297,12 +339,14 @@ export function answer(job: RelayJob): Response {
 export async function relay(context: RequestContext): Promise<Response> {
   const body = await readJson(context.request);
   const request = parsed(() => parseRequest(body));
-  const config = routeConfig(context.env);
+  // The gas mode in effect, read once: the fee rule and the fee recipient follow it. A batch signed for the other mode
+  // is refused by the fee rule (`feeCheckedCalls`, `checkQuote`), so the wallet reads the account and quotes again.
+  const config = await configInEffect(context);
   const relayer = relayerAddress(context.env);
   if (relayer === null) throw notConfigured();
 
-  const chain = config.chains.get(request.chainId);
-  if (chain === undefined) throw new ApiError(400, 'unsupported_chain', 'The chain is not supported.');
+  // A paused chain answers as a chain that is not served. An operator's target list applies to `checkTargets`.
+  const chain = await liveChain(context, servedChain(config, request.chainId));
   checkEnvelope(request, relayer);
   const { checked, fee } = feeCheckedCalls(config.gasMode, chain, request.calls);
   checkAllowedCalls(chain, checked);
@@ -346,7 +390,8 @@ export async function relay(context: RequestContext): Promise<Response> {
     throw new ApiError(503, 'relayer_unfunded', 'The relayer cannot pay the gas now. Try again later.');
   }
 
-  const outcome = await sender.submit({
+  const charge = chargeOf(fee, request.quote, state, state.gasEstimate);
+  const outcome = await submitRelay(sender, {
     id,
     chainId: chain.chainId,
     evmAddress,
@@ -356,7 +401,8 @@ export async function relay(context: RequestContext): Promise<Response> {
     maxPriorityFeePerGas: state.priorityFee,
     authorization,
     deadline: request.deadline,
-    chainNonce: state.relayerNonce
+    chainNonce: state.relayerNonce,
+    ...(charge === null ? {} : { charge })
   });
   switch (outcome.status) {
     case 'job':

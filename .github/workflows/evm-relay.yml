@@ -1,10 +1,11 @@
 name: EVM relay service
 
 # Pull-request checks of the deposit-address relay Worker (services/evm-relay).
-# The Jest suites under services/evm-relay/test run in the Unit tests job of
-# pr.yml with the rest of the repository. This workflow checks the parts that
-# job does not: the Worker's own type-check, the deploy probe, the release
-# check of the deploy workflow and a dry-run bundle against the committed
+# The Jest suites under services/evm-relay/test and services/evm-relay/admin-app
+# run in the Unit tests job of pr.yml with the rest of the repository. This
+# workflow checks the parts that job does not: the Worker's own type-check, the
+# deploy probe, the release check of the deploy workflow, the type-check and
+# the build of the dashboard page, and a dry-run bundle against the committed
 # wrangler.jsonc. It deploys nothing. The Worker also compiles
 # src/lib/evm-relay/batch, so a change there runs these checks too.
 
@@ -42,6 +43,12 @@ jobs:
           npx tsc --noEmit -p services/evm-relay/tsconfig.test.json
       - name: Test the deploy probe and the release check
         run: node --test services/evm-relay/check-deployment.test.mjs services/evm-relay/prepare-deployment.test.mjs
+      # The dashboard page (admin-app/). Its Jest suites run in the Unit tests
+      # job with the suites of the Worker. The build goes to admin-dist/, the
+      # assets directory of wrangler.jsonc, so the dry run below uploads it.
+      - name: Type-check and build the dashboard page
+        working-directory: services/evm-relay
+        run: yarn -s admin:typecheck && yarn -s admin:build
       - name: Validate Worker bundle and bindings
         env:
           WRANGLER_SEND_METRICS: 'false'

@@ -134,6 +134,17 @@ export interface FeeQuote {
 /** The status of a mined transaction. */
 export type ReceiptStatus = 'success' | 'reverted';
 
+/**
+ * The receipt of a mined transaction: its status and its cost to the sender. A cost field is null when the receipt
+ * does not have the values that it needs or a value does not decode. The status does not depend on them.
+ */
+export interface MinedReceipt {
+  status: ReceiptStatus;
+  gasUsed: bigint | null;
+  /** `gasUsed × effectiveGasPrice`, plus `l1Fee` when the receipt has one (OP Stack chains), in wei. */
+  feeWei: bigint | null;
+}
+
 /** `nonce_used`: the node refuses the bytes because a mined transaction already holds their nonce. */
 export type BroadcastOutcome = 'accepted' | 'nonce_used';
 
@@ -179,7 +190,7 @@ export interface CachedCode {
   expiresAt: number;
 }
 
-interface RpcCall {
+export interface RpcCall {
   method: string;
   params: unknown[];
 }
@@ -644,6 +655,20 @@ function senderBatch(env: Env, chainId: number, calls: RpcCall[], fetcher: Fetch
 }
 
 /**
+ * Send the calls to the chain as one JSON-RPC batch, with the time budget RPC_TIMEOUT_MS. Return the outcome of each
+ * call, in call order. The operator dashboard routes (src/admin) read the chain through this function. Throws
+ * RpcUnavailableError on a failed request; the error never holds the URL.
+ */
+export function chainBatch(
+  env: Env,
+  chainId: number,
+  calls: RpcCall[],
+  fetcher: Fetcher = defaultFetcher
+): Promise<RpcOutcome[]> {
+  return senderBatch(env, chainId, calls, fetcher);
+}
+
+/**
  * Send signed transaction bytes to the chain. The node answers "already known" when it has the transaction, which is
  * a success. It answers "nonce too low" when a mined transaction holds the nonce: `nonce_used`. Throws
  * RpcUnavailableError on any other failure. The error never holds the bytes or the URL.
@@ -665,13 +690,9 @@ export async function broadcastTransaction(
   throw unavailable();
 }
 
-/** The status of a receipt, or null when the chain has none yet. */
-function receiptStatusOf(outcome: RpcOutcome): ReceiptStatus | null {
-  if (!('result' in outcome)) throw unavailable();
-  const { result } = outcome;
-  if (result === null) return null;
-  if (!isRecord(result)) throw unavailable();
-  switch (result.status) {
+/** The status of a receipt. A receipt without a known status is an RPC failure. */
+function receiptStatusOf(receipt: Record<string, unknown>): ReceiptStatus {
+  switch (receipt.status) {
     case '0x1':
       return 'success';
     case '0x0':
@@ -681,16 +702,54 @@ function receiptStatusOf(outcome: RpcOutcome): ReceiptStatus | null {
   }
 }
 
-/** The receipt status of each hash, in hash order, in one JSON-RPC batch. Null while the chain has no receipt. */
+/** A JSON-RPC quantity of at most 256 bits, or null when the value is not one. */
+function quantityOf(value: unknown): bigint | null {
+  if (typeof value !== 'string' || !/^0x[0-9a-fA-F]{1,64}$/.test(value)) return null;
+  return BigInt(value);
+}
+
+/**
+ * The cost of a mined transaction to the sender. `l1Fee` is the L1 data fee of an OP Stack chain, which the gas price
+ * does not include. A receipt without `l1Fee` has no such fee. A value that does not decode gives null, so that the
+ * history never shows a cost that is too low.
+ */
+function receiptCostOf(receipt: Record<string, unknown>): { gasUsed: bigint | null; feeWei: bigint | null } {
+  const gasUsed = quantityOf(receipt.gasUsed);
+  const gasPrice = quantityOf(receipt.effectiveGasPrice);
+  const l1Fee = receipt.l1Fee === undefined || receipt.l1Fee === null ? 0n : quantityOf(receipt.l1Fee);
+  if (gasUsed === null || gasPrice === null || l1Fee === null) return { gasUsed, feeWei: null };
+  return { gasUsed, feeWei: gasUsed * gasPrice + l1Fee };
+}
+
+/** The receipt, or null when the chain has none yet. Only the status can make the read fail. */
+function minedReceiptOf(outcome: RpcOutcome): MinedReceipt | null {
+  if (!('result' in outcome)) throw unavailable();
+  const { result } = outcome;
+  if (result === null) return null;
+  if (!isRecord(result)) throw unavailable();
+  return { status: receiptStatusOf(result), ...receiptCostOf(result) };
+}
+
+/** The receipt of each hash, in hash order, in one JSON-RPC batch. Null while the chain has no receipt. */
+export async function readMinedReceipts(
+  env: Env,
+  chainId: number,
+  hashes: readonly Hex[],
+  fetcher: Fetcher = defaultFetcher
+): Promise<(MinedReceipt | null)[]> {
+  if (hashes.length === 0) return [];
+  const calls = hashes.map(hash => ({ method: 'eth_getTransactionReceipt', params: [hash] }));
+  return (await senderBatch(env, chainId, calls, fetcher)).map(minedReceiptOf);
+}
+
+/** The receipt status of each hash: `readMinedReceipts` without the cost. */
 export async function readReceipts(
   env: Env,
   chainId: number,
   hashes: readonly Hex[],
   fetcher: Fetcher = defaultFetcher
 ): Promise<(ReceiptStatus | null)[]> {
-  if (hashes.length === 0) return [];
-  const calls = hashes.map(hash => ({ method: 'eth_getTransactionReceipt', params: [hash] }));
-  return (await senderBatch(env, chainId, calls, fetcher)).map(receiptStatusOf);
+  return (await readMinedReceipts(env, chainId, hashes, fetcher)).map(receipt => receipt?.status ?? null);
 }
 
 /** The base fee of the next block and the priority fee, in one JSON-RPC batch. */

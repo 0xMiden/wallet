@@ -3,9 +3,11 @@ import { keccak256, recoverTransactionAddress } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
 
 import { memoryDatabase, type MemoryDatabase } from './sqlite';
+import { AlertStore, type AlertStoreClient } from '../src/alerts/store';
 import type {
   AccountState,
   ChainReader,
+  MinedReceipt,
   QuoteCall,
   QuoteState,
   ReceiptStatus,
@@ -13,7 +15,9 @@ import type {
   RelayState
 } from '../src/chain';
 import type { ChainConfig, Hex } from '../src/config';
+import { ControlCache } from '../src/control';
 import { parseDecimal, type Decimal } from '../src/fee';
+import { SettingsStore, type SettingsClient } from '../src/gas-mode';
 import { isRecord } from '../src/http';
 import { handleRequest } from '../src/index';
 import { PriceUnavailableError, type PriceSource } from '../src/prices';
@@ -210,21 +214,121 @@ export interface Broadcast {
   storedRows: number;
 }
 
+/** The cost of a mined transaction on a fake chain. */
+export interface FakeCost {
+  gasUsed: bigint;
+  feeWei: bigint;
+}
+
+/** The receipt of a fake chain: null without a status, and null cost fields without a cost. */
+export function fakeReceipt(status: ReceiptStatus | undefined, cost?: FakeCost): MinedReceipt | null {
+  if (status === undefined) return null;
+  return { status, gasUsed: cost?.gasUsed ?? null, feeWei: cost?.feeWei ?? null };
+}
+
 /** Real Senders over node:sqlite: one per chain, with the test relayer key, a recording broadcast and a fake chain. */
 export class TestSenders {
   readonly broadcasts: Broadcast[] = [];
   broadcastError: Error | null = null;
   /** The receipt status of each mined hash, on every chain. */
   readonly receipts = new Map<Hex, ReceiptStatus>();
+  /** The cost of a mined hash. A mined hash without one has a receipt without cost fields. */
+  readonly costs = new Map<Hex, FakeCost>();
   /** The armed alarm of each chain's Sender. */
   readonly alarms = new Map<number, number>();
   readonly databases = new Map<number, MemoryDatabase>();
   private readonly senders = new Map<number, RelaySender>();
   private readonly account = privateKeyToAccount(`0x${'11'.repeat(32)}`);
 
+  /** The chain ids of every control read, in call order. */
+  readonly controlReads: number[] = [];
+  /** Thrown by every control read when it is not null, as a Sender that does not answer. */
+  controlError: Error | null = null;
+
+  /** The storage of the settings instance, and its store, with the clock of the Senders. */
+  readonly settingsDatabase: MemoryDatabase = memoryDatabase();
+  readonly settingsStore = new SettingsStore(this.settingsDatabase, () => 1_700_000_000_000);
+  /** The number of settings reads (the gas mode and the RPC endpoints together) of `settings`. */
+  settingsReads = 0;
+  /** Thrown by every settings read when it is not null, as a settings instance that does not answer. */
+  settingsError: Error | null = null;
+  /** Thrown by every gas mode write and endpoint write when it is not null. */
+  settingsWriteError: Error | null = null;
+  /** Thrown by every change log append and change log read when it is not null. */
+  auditError: Error | null = null;
+
+  /** The clock of the alert storage, in milliseconds. A test moves it. */
+  readonly alertsClock = { now: 1_700_000_000_000 };
+  /** The alert storage of the settings instance: the same node:sqlite database as the settings. */
+  readonly alertsStore = new AlertStore(this.settingsDatabase, () => this.alertsClock.now);
+  /** The name of every call of `alerts`, in order. */
+  readonly alertsCalls: string[] = [];
+  /** Thrown by every call of `alerts` when it is not null, as a settings instance that does not answer. */
+  alertsError: Error | null = null;
+
+  /** The alert storage of the tests, with the failure above. Each call goes through a structured clone, as an RPC. */
+  readonly alerts: AlertStoreClient = {
+    read: async (email, touch) => this.alertCall('read', () => this.alertsStore.read(email, touch)),
+    recordOperator: async email => this.alertCall('recordOperator', () => this.alertsStore.recordOperator(email)),
+    setEnabled: async (email, enabled) =>
+      this.alertCall('setEnabled', () => this.alertsStore.setEnabled(email, enabled)),
+    connectSender: async write => this.alertCall('connectSender', () => this.alertsStore.connectSender(write)),
+    disconnectSender: async removal =>
+      this.alertCall('disconnectSender', () => this.alertsStore.disconnectSender(removal)),
+    testStart: async email => this.alertCall('testStart', () => this.alertsStore.testStart(email)),
+    runRead: async () => this.alertCall('runRead', () => this.alertsStore.runRead()),
+    runClaim: async request => this.alertCall('runClaim', () => this.alertsStore.runClaim(request)),
+    runFinish: async (lease, state) => this.alertCall('runFinish', () => this.alertsStore.runFinish(lease, state)),
+    runStore: async (expected, next) => this.alertCall('runStore', () => this.alertsStore.runStore(expected, next))
+  };
+
+  private alertCall<T>(name: string, call: () => T): T {
+    this.alertsCalls.push(name);
+    if (this.alertsError !== null) throw this.alertsError;
+    return structuredClone(call());
+  }
+
+  /** The settings instance of the tests: the store over node:sqlite, with the read and the write failures above. */
+  readonly settings: SettingsClient = {
+    read: async () => {
+      this.settingsReads += 1;
+      if (this.settingsError !== null) throw this.settingsError;
+      return this.settingsStore.record();
+    },
+    setGasMode: async (mode, operator, deploy) => {
+      if (this.settingsWriteError !== null) throw this.settingsWriteError;
+      this.settingsStore.setGasMode(mode, operator, deploy);
+      return this.settingsStore.record();
+    },
+    setRpc: async write => {
+      if (this.settingsWriteError !== null) throw this.settingsWriteError;
+      return this.settingsStore.setRpc(write);
+    },
+    appendAudit: async entry => {
+      if (this.auditError !== null) throw this.auditError;
+      this.settingsStore.appendAudit(entry);
+    },
+    auditPage: async query => {
+      if (this.auditError !== null) throw this.auditError;
+      return this.settingsStore.auditPage(query);
+    }
+  };
+
   readonly directory: SenderDirectory = chainId => {
     const sender = this.senderOf(chainId);
-    return { get: async id => sender.get(id), submit: job => sender.submit(job) };
+    return {
+      get: async id => sender.get(id),
+      submit: job => sender.submit(job),
+      history: async query => sender.history(query),
+      stats: async () => sender.stats(),
+      control: async () => {
+        this.controlReads.push(chainId);
+        if (this.controlError !== null) throw this.controlError;
+        return sender.control();
+      },
+      setPaused: (paused, operator) => sender.pausedWrite(paused, operator),
+      setTargets: (targets, operator) => sender.targetsWrite(targets, operator)
+    };
   };
 
   /** Every stored relay of the chain. */
@@ -244,7 +348,8 @@ export class TestSenders {
         if (this.broadcastError !== null) throw this.broadcastError;
         return 'accepted';
       },
-      receipts: async (_target, hashes) => hashes.map(hash => this.receipts.get(hash) ?? null),
+      receipts: async (_target, hashes) =>
+        hashes.map(hash => fakeReceipt(this.receipts.get(hash), this.costs.get(hash))),
       fees: async () => ({ baseFee: 1_000_000_000n, priorityFee: 100_000_000n }),
       alarmAt: async () => this.alarms.get(chainId) ?? null,
       schedule: async atMs => {
@@ -338,6 +443,10 @@ export interface Harness {
   reader: FakeReader;
   senders: TestSenders;
   prices: FakePrices;
+  /** The control cache of the harness, so no test sees the controls of another test. */
+  controls: ControlCache;
+  /** The clock of `controls`, in milliseconds. A test moves it to expire a cached control. */
+  clock: { now: number };
 }
 
 export function createHarness(options: EnvOptions = {}): Harness {
@@ -357,13 +466,16 @@ export function createHarness(options: EnvOptions = {}): Harness {
   if (gasMode !== null) env.GAS_MODE = gasMode;
   const relayConfig = options.relayConfig === undefined ? relayConfigOf() : options.relayConfig;
   if (relayConfig !== null) env.RELAY_CONFIG = relayConfig;
+  const clock = { now: 1_700_000_000_000 };
   return {
     env,
     readLimit,
     relayLimit,
     reader: new FakeReader(),
     senders: new TestSenders(),
-    prices: new FakePrices()
+    prices: new FakePrices(),
+    controls: new ControlCache(() => clock.now),
+    clock
   };
 }
 
@@ -377,7 +489,17 @@ export function send(harness: Harness, path: string, options: RequestOptions = {
   const init: RequestInit = { method: options.method ?? 'GET', headers: { ...options.headers } };
   if (options.body !== undefined) init.body = options.body;
   const request = new Request(`${BASE_URL}${path}`, init);
-  return handleRequest(request, harness.env, harness.reader, harness.senders.directory, harness.prices);
+  return handleRequest(
+    request,
+    harness.env,
+    harness.reader,
+    harness.senders.directory,
+    harness.prices,
+    {},
+    harness.controls,
+    harness.senders.settings,
+    harness.senders.alerts
+  );
 }
 
 /** Read the response body as a JSON object. Fail the test when it is another value. */

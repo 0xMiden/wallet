@@ -416,13 +416,381 @@ export function parseRelayConfig(
 
 /** Parse every variable of the Worker. Throw ConfigError on the first bad value. */
 export function parseConfig(env: Env): RelayConfig {
-  const gasMode = parseGasMode(env.GAS_MODE);
+  return parseConfigFor(env, parseGasMode(env.GAS_MODE));
+}
+
+/**
+ * Parse every variable of the Worker but GAS_MODE, with the rules of `gasMode`. The gas mode that an operator sets
+ * from the dashboard (gas-mode.ts) uses it, so the rules of a mode are in `parseRelayConfig` only.
+ */
+export function parseConfigFor(env: Env, gasMode: GasMode): RelayConfig {
   const allowedOrigins = parseOrigins(env.ALLOWED_ORIGINS);
   const relayer = relayerAddress(env);
   return { gasMode, allowedOrigins, ...parseRelayConfig(env.RELAY_CONFIG, gasMode, servedChainIds(env), relayer) };
 }
 
-/** The config of a route. A variable that does not parse gives `503 service_unavailable`. */
+/** The Access settings of the operator dashboard (`/admin`). */
+export interface AdminAccessConfig {
+  /** The Access team domain: the `iss` of each token, and the origin of the signing keys. No trailing slash. */
+  teamDomain: string;
+  /** The Application Audience (AUD) tag. Each token must name it in `aud`. */
+  audience: string;
+  /** The email domain of the operators, lower case, without `@`. */
+  emailDomain: string;
+}
+
+/**
+ * The kind of a team domain. `cloudflare`: `https://<label>.cloudflareaccess.com`. `local`: the local Access emulator
+ * (dev/access-emulator.mjs) at `http://127.0.0.1:<port>` or `http://localhost:<port>`. The release check accepts only
+ * `cloudflare`.
+ */
+export type TeamDomainKind = 'cloudflare' | 'local';
+
+/** One DNS label in lower case. */
+const TEAM_LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+const CLOUDFLARE_ACCESS_SUFFIX = '.cloudflareaccess.com';
+/** An AUD tag. Cloudflare gives 64 hex characters; the local emulator gives `local-dev`. */
+const ACCESS_AUD = /^[A-Za-z0-9_-]{1,128}$/;
+/** A lower-case DNS name with at least two labels, for example `miden.team`. */
+const EMAIL_DOMAIN = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$/;
+
+/**
+ * The kind of a team domain, or null when it is not valid. The value must be an exact origin: no path, no trailing
+ * slash, no credentials, no default port and lower case. A team domain that is not exact would never equal the `iss`
+ * of a token.
+ */
+export function teamDomainKind(value: string): TeamDomainKind | null {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return null;
+  }
+  if (url.origin !== value) return null;
+  switch (url.protocol) {
+    case 'https:': {
+      if (url.port !== '' || !url.hostname.endsWith(CLOUDFLARE_ACCESS_SUFFIX)) return null;
+      const label = url.hostname.slice(0, -CLOUDFLARE_ACCESS_SUFFIX.length);
+      return TEAM_LABEL.test(label) ? 'cloudflare' : null;
+    }
+    case 'http:':
+      switch (url.hostname) {
+        case '127.0.0.1':
+        case 'localhost':
+          return url.port === '' ? null : 'local';
+        default:
+          return null;
+      }
+    default:
+      return null;
+  }
+}
+
+/** True for a lower-case domain with at least two labels and no `@`, for example `miden.team`. */
+export function isEmailDomain(value: string): boolean {
+  return EMAIL_DOMAIN.test(value);
+}
+
+/** True for a variable that holds a value. An empty string counts as not set. */
+function isSet(value: string | undefined): value is string {
+  return value !== undefined && value !== '';
+}
+
+/**
+ * The Access settings of the dashboard. Null when none of the three variables is set: the dashboard is off. Throws
+ * ConfigError when only some of them are set, or when a value is not valid. The message names the variable, and the
+ * values are not secret.
+ */
+export function parseAdminAccess(env: Env): AdminAccessConfig | null {
+  const { ACCESS_TEAM_DOMAIN: teamDomain, ACCESS_AUD: audience, ADMIN_EMAIL_DOMAIN: emailDomain } = env;
+  if (!isSet(teamDomain) && !isSet(audience) && !isSet(emailDomain)) return null;
+  if (!isSet(teamDomain) || !isSet(audience) || !isSet(emailDomain)) {
+    throw new ConfigError('ACCESS_TEAM_DOMAIN, ACCESS_AUD and ADMIN_EMAIL_DOMAIN must be all set or all empty.');
+  }
+  if (teamDomainKind(teamDomain) === null) {
+    throw new ConfigError('ACCESS_TEAM_DOMAIN must be https://<team>.cloudflareaccess.com with no path.');
+  }
+  if (!ACCESS_AUD.test(audience)) throw new ConfigError('ACCESS_AUD must be the AUD tag of the Access application.');
+  if (!isEmailDomain(emailDomain)) {
+    throw new ConfigError('ADMIN_EMAIL_DOMAIN must be a lower-case domain such as miden.team, without @.');
+  }
+  return { teamDomain, audience, emailDomain };
+}
+
+/** The `access` provider of the dashboard: the Cloudflare Access token of each request. */
+export interface AdminAccessAuth extends AdminAccessConfig {
+  provider: 'access';
+}
+
+/** The OpenID Connect endpoints of the `google` provider. */
+export interface GoogleOidcEndpoints {
+  /** The authorization endpoint: the browser goes there to sign in. */
+  authorize: string;
+  /** The token endpoint: the Worker sends the code there. */
+  token: string;
+  /** The signing keys (a JWKS) of the ID token. */
+  certs: string;
+  /** The values of `iss` that an ID token can have. */
+  issuers: readonly string[];
+}
+
+/** The endpoints of Google. */
+export const GOOGLE_OIDC: GoogleOidcEndpoints = {
+  authorize: 'https://accounts.google.com/o/oauth2/v2/auth',
+  token: 'https://oauth2.googleapis.com/token',
+  certs: 'https://www.googleapis.com/oauth2/v3/certs',
+  issuers: ['https://accounts.google.com', 'accounts.google.com']
+};
+
+/** The path of the redirect URI under ADMIN_ORIGIN. */
+export const GOOGLE_CALLBACK_PATH = '/admin/auth/callback';
+
+/**
+ * The `google` provider of the dashboard: the operators sign in with a Google account of one Google Workspace domain.
+ * The Worker does the OAuth 2.0 authorization code flow (with PKCE, `state` and `nonce`), then sets its own signed
+ * session cookie (src/admin/session.ts).
+ */
+export interface AdminGoogleAuth {
+  provider: 'google';
+  /** GOOGLE_CLIENT_ID: `<id>.apps.googleusercontent.com`. */
+  clientId: string;
+  /** GOOGLE_CLIENT_SECRET. A secret: never log it. */
+  clientSecret: string;
+  /** The 32 bytes of ADMIN_SESSION_SECRET: the HMAC key of the cookies. A secret: never log it. */
+  sessionSecret: Uint8Array;
+  /** ADMIN_EMAIL_DOMAIN: the Workspace domain, lower case, without `@`. */
+  emailDomain: string;
+  /** ADMIN_ORIGIN: the one origin of the dashboard. An `/admin` request on another origin answers `404`. */
+  origin: string;
+  /** `<origin>/admin/auth/callback`. The Worker never builds it from the request. */
+  redirectUri: string;
+  /**
+   * True when `origin` is a loopback `http:` origin (local development). Then the cookies have no `__Host-` prefix and
+   * no `Secure` attribute, so a browser on `http://127.0.0.1` keeps them.
+   */
+  loopback: boolean;
+  /** The endpoints of Google, or of the local stand-in of GOOGLE_OIDC_BASE (dev/google-emulator.mjs). */
+  oidc: GoogleOidcEndpoints;
+}
+
+/** The provider of the dashboard sign-in. */
+export type AdminAuthConfig = AdminAccessAuth | AdminGoogleAuth;
+
+/**
+ * The kind of an ADMIN_ORIGIN. `https`: a deployed origin. `local`: `http://127.0.0.1:<port>` or
+ * `http://localhost:<port>`, for local development only.
+ */
+export type AdminOriginKind = 'https' | 'local';
+
+/** `<id>.apps.googleusercontent.com`, the form of a Google OAuth client id. */
+const GOOGLE_CLIENT_ID = /^[a-z0-9][a-z0-9-]{0,127}\.apps\.googleusercontent\.com$/;
+/** Printable ASCII with no space, as a Google client secret (`GOCSPX-...`). */
+const CLIENT_SECRET = /^[\x21-\x7e]{1,256}$/;
+/** 32 bytes of hex. */
+const SESSION_SECRET = /^[0-9a-fA-F]{64}$/;
+
+/** The URL of an exact origin (no path, no trailing slash, no credentials, lower case), else null. */
+function exactOrigin(value: string): URL | null {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return null;
+  }
+  return url.origin === value ? url : null;
+}
+
+/** True for `http://127.0.0.1:<port>` or `http://localhost:<port>`. */
+function isLoopbackHttp(url: URL): boolean {
+  if (url.protocol !== 'http:' || url.port === '') return false;
+  switch (url.hostname) {
+    case '127.0.0.1':
+    case 'localhost':
+      return true;
+    default:
+      return false;
+  }
+}
+
+/**
+ * The kind of an ADMIN_ORIGIN, or null when it is not valid. The value must be an exact origin: `https://<host>`, or a
+ * loopback `http:` origin with a port for local development.
+ */
+export function adminOriginKind(value: string): AdminOriginKind | null {
+  const url = exactOrigin(value);
+  if (url === null) return null;
+  switch (url.protocol) {
+    case 'https:':
+      return 'https';
+    case 'http:':
+      return isLoopbackHttp(url) ? 'local' : null;
+    default:
+      return null;
+  }
+}
+
+/** True for a Google OAuth client id, `<id>.apps.googleusercontent.com`. */
+export function isGoogleClientId(value: string): boolean {
+  return GOOGLE_CLIENT_ID.test(value);
+}
+
+/** True for a session secret: 64 hex characters (32 bytes). */
+export function isSessionSecret(value: string): boolean {
+  return SESSION_SECRET.test(value);
+}
+
+function hexToBytes(hex: string): Uint8Array {
+  const bytes = new Uint8Array(hex.length / 2);
+  for (let index = 0; index < bytes.length; index += 1) {
+    bytes[index] = parseInt(hex.slice(index * 2, index * 2 + 2), 16);
+  }
+  return bytes;
+}
+
+/** The endpoints of a GOOGLE_OIDC_BASE, or of Google when it is not set. */
+function oidcEndpointsOf(base: string | undefined, originKind: AdminOriginKind): GoogleOidcEndpoints {
+  if (!isSet(base)) return GOOGLE_OIDC;
+  const url = exactOrigin(base);
+  if (url === null || !isLoopbackHttp(url)) {
+    throw new ConfigError('GOOGLE_OIDC_BASE must be http://127.0.0.1:<port> or http://localhost:<port> with no path.');
+  }
+  if (originKind !== 'local') {
+    throw new ConfigError('GOOGLE_OIDC_BASE is allowed only when ADMIN_ORIGIN is a loopback http origin.');
+  }
+  return { authorize: `${base}/authorize`, token: `${base}/token`, certs: `${base}/certs`, issuers: [base] };
+}
+
+/** The Google endpoints of the low-gas alerts (src/alerts/): the token refresh, the Gmail send and the revocation. */
+export interface GoogleApiEndpoints {
+  token: string;
+  gmailSend: string;
+  revoke: string;
+}
+
+/** The endpoints of Google for the alerts. */
+export const GOOGLE_API: GoogleApiEndpoints = {
+  token: 'https://oauth2.googleapis.com/token',
+  gmailSend: 'https://gmail.googleapis.com/gmail/v1/users/me/messages/send',
+  revoke: 'https://oauth2.googleapis.com/revoke'
+};
+
+/**
+ * The endpoints of the alerts for the sign-in settings. With the endpoints of Google, the endpoints of Google. With a
+ * GOOGLE_OIDC_BASE, the same paths on that local stand-in. A token goes to the local stand-in only when the dashboard
+ * origin is a loopback origin AND the stand-in is a loopback `http:` origin: `oidcEndpointsOf` refuses each other set,
+ * and this function checks both facts again. Each other value throws ConfigError, so no token goes to another host.
+ */
+export function googleApiEndpoints(auth: AdminGoogleAuth): GoogleApiEndpoints {
+  if (auth.oidc.token === GOOGLE_OIDC.token) return GOOGLE_API;
+  let url: URL;
+  try {
+    url = new URL(auth.oidc.token);
+  } catch {
+    throw new ConfigError('GOOGLE_OIDC_BASE must be http://127.0.0.1:<port> or http://localhost:<port> with no path.');
+  }
+  if (!auth.loopback || !isLoopbackHttp(url) || url.pathname !== '/token' || url.search !== '') {
+    throw new ConfigError('GOOGLE_OIDC_BASE is allowed only when ADMIN_ORIGIN is a loopback http origin.');
+  }
+  const base = url.origin;
+  return {
+    token: `${base}/token`,
+    gmailSend: `${base}/gmail/v1/users/me/messages/send`,
+    revoke: `${base}/revoke`
+  };
+}
+
+const ACCESS_NAMES = ['ACCESS_TEAM_DOMAIN', 'ACCESS_AUD'] as const;
+const GOOGLE_NAMES = [
+  'GOOGLE_CLIENT_ID',
+  'GOOGLE_CLIENT_SECRET',
+  'ADMIN_SESSION_SECRET',
+  'ADMIN_ORIGIN',
+  'GOOGLE_OIDC_BASE'
+] as const;
+
+function parseGoogleAuth(env: Env): AdminGoogleAuth {
+  const {
+    GOOGLE_CLIENT_ID: clientId,
+    GOOGLE_CLIENT_SECRET: clientSecret,
+    ADMIN_SESSION_SECRET: sessionSecret,
+    ADMIN_ORIGIN: origin,
+    ADMIN_EMAIL_DOMAIN: emailDomain
+  } = env;
+  if (!isSet(clientId) || !isSet(clientSecret) || !isSet(sessionSecret) || !isSet(origin) || !isSet(emailDomain)) {
+    throw new ConfigError(
+      'GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, ADMIN_SESSION_SECRET, ADMIN_ORIGIN and ADMIN_EMAIL_DOMAIN must be all ' +
+        'set for the google dashboard provider.'
+    );
+  }
+  if (!isGoogleClientId(clientId)) {
+    throw new ConfigError('GOOGLE_CLIENT_ID must be <id>.apps.googleusercontent.com.');
+  }
+  if (!CLIENT_SECRET.test(clientSecret)) {
+    throw new ConfigError('GOOGLE_CLIENT_SECRET must be printable ASCII with no space, at most 256 characters.');
+  }
+  if (!isSessionSecret(sessionSecret)) {
+    throw new ConfigError('ADMIN_SESSION_SECRET must be 64 hex characters (32 random bytes).');
+  }
+  if (!isEmailDomain(emailDomain)) {
+    throw new ConfigError('ADMIN_EMAIL_DOMAIN must be a lower-case domain such as miden.team, without @.');
+  }
+  const originKind = adminOriginKind(origin);
+  if (originKind === null) {
+    throw new ConfigError(
+      'ADMIN_ORIGIN must be https://<host> with no path, or http://127.0.0.1:<port> for local development.'
+    );
+  }
+  return {
+    provider: 'google',
+    clientId,
+    clientSecret,
+    sessionSecret: hexToBytes(sessionSecret),
+    emailDomain,
+    origin,
+    redirectUri: `${origin}${GOOGLE_CALLBACK_PATH}`,
+    loopback: originKind === 'local',
+    oidc: oidcEndpointsOf(env.GOOGLE_OIDC_BASE, originKind)
+  };
+}
+
+/**
+ * The sign-in provider of the dashboard. Null when none of the provider variables is set: the dashboard is off. The
+ * `access` provider has ACCESS_TEAM_DOMAIN and ACCESS_AUD; the `google` provider has GOOGLE_CLIENT_ID,
+ * GOOGLE_CLIENT_SECRET, ADMIN_SESSION_SECRET, ADMIN_ORIGIN and the optional GOOGLE_OIDC_BASE. ADMIN_EMAIL_DOMAIN belongs
+ * to both. Throws ConfigError for a partial set, a value that is not valid, or variables of both providers. The message
+ * names the variable, never a value.
+ */
+export function parseAdminAuth(env: Env): AdminAuthConfig | null {
+  const access = ACCESS_NAMES.some(name => isSet(env[name]));
+  const google = GOOGLE_NAMES.some(name => isSet(env[name]));
+  switch (true) {
+    case access && google:
+      throw new ConfigError(
+        'Set the variables of one dashboard provider only: ACCESS_TEAM_DOMAIN and ACCESS_AUD, or the GOOGLE_ ' +
+          'variables with ADMIN_SESSION_SECRET and ADMIN_ORIGIN.'
+      );
+    case access: {
+      const parsed = parseAdminAccess(env);
+      // Not null: an ACCESS_ variable is set.
+      if (parsed === null) throw new ConfigError('ACCESS_TEAM_DOMAIN and ACCESS_AUD must be set.');
+      return { provider: 'access', ...parsed };
+    }
+    case google:
+      return parseGoogleAuth(env);
+    case isSet(env.ADMIN_EMAIL_DOMAIN):
+      throw new ConfigError(
+        'ADMIN_EMAIL_DOMAIN is set without a dashboard provider: set ACCESS_TEAM_DOMAIN and ACCESS_AUD, or the ' +
+          'GOOGLE_ variables.'
+      );
+    default:
+      return null;
+  }
+}
+
+/**
+ * The config of a route, in the gas mode of GAS_MODE. A variable that does not parse gives
+ * `503 service_unavailable`. A public route that depends on the gas mode uses `configInEffect` (gas-mode.ts).
+ */
 export function routeConfig(env: Env): RelayConfig {
   try {
     return parseConfig(env);
