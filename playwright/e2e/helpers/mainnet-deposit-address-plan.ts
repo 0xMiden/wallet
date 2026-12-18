@@ -259,7 +259,7 @@ export interface GasCapAnalysis {
 }
 
 /**
- * The fee-limit arithmetic of a native-coin fee: `gas × gasPrice × 1.15`, valued at `nativeUsdMicros` for one whole
+ * The fee-limit arithmetic of a native-coin fee: `gas × gasPrice`, valued at `nativeUsdMicros` for one whole
  * coin (18 decimals), against `capMicros`. `refusalGasPriceWei` is the gas price above which the wallet refuses the
  * batch (`fee-not-accepted`).
  */
