@@ -1829,6 +1829,48 @@
     "message": "전체 오류 숨기기",
     "englishSource": "Hide full error"
   },
+  "copyErrorDetails": {
+    "message": "오류 세부 정보 복사",
+    "englishSource": "Copy error details"
+  },
+  "copyErrorDetailsFailed": {
+    "message": "복사하지 못했습니다",
+    "englishSource": "Could not copy"
+  },
+  "claimFailedNextAttempt": {
+    "message": "지갑이 $time$ 이후에 다시 시도합니다. 지금 바로 재시도할 수도 있습니다.",
+    "englishSource": "The wallet tries again after $time$. You can also retry now.",
+    "placeholders": {
+      "time": {
+        "content": "$1"
+      }
+    }
+  },
+  "claimFailedNextAttemptSoon": {
+    "message": "지갑이 곧 다시 시도합니다. 지금 바로 재시도할 수도 있습니다.",
+    "englishSource": "The wallet will try again soon. You can also retry now."
+  },
+  "depositClaimFailedTitle": {
+    "message": "브리지 완료, 아직 잔액에 없음",
+    "englishSource": "Bridged, not in your balance yet"
+  },
+  "depositClaimFailedDescription": {
+    "message": "브리지가 완료되어 $symbol$ 자산이 Miden에 있습니다. 지갑에서 잔액에 추가하지 못했습니다. 자금은 안전합니다.",
+    "englishSource": "The bridge completed and your $symbol$ is on Miden. The wallet could not add it to your balance. Your funds are safe.",
+    "placeholders": {
+      "symbol": {
+        "content": "$1"
+      }
+    }
+  },
+  "depositClaimFailedStatus": {
+    "message": "잔액에 추가되지 않음",
+    "englishSource": "Not added to balance"
+  },
+  "depositClaimRetryFailed": {
+    "message": "재시도를 시작하지 못했습니다. 다시 시도해 주세요.",
+    "englishSource": "Could not start the retry. Try again."
+  },
   "noteDeliveryPendingTitle": {
     "message": "전달 미확인",
     "englishSource": "Delivery unconfirmed"

@@ -1829,6 +1829,48 @@
     "message": "隐藏完整错误信息",
     "englishSource": "Hide full error"
   },
+  "copyErrorDetails": {
+    "message": "复制错误详情",
+    "englishSource": "Copy error details"
+  },
+  "copyErrorDetailsFailed": {
+    "message": "无法复制",
+    "englishSource": "Could not copy"
+  },
+  "claimFailedNextAttempt": {
+    "message": "钱包将在 $time$ 之后重试。您也可以立即重试。",
+    "englishSource": "The wallet tries again after $time$. You can also retry now.",
+    "placeholders": {
+      "time": {
+        "content": "$1"
+      }
+    }
+  },
+  "claimFailedNextAttemptSoon": {
+    "message": "钱包很快会重试。您也可以立即重试。",
+    "englishSource": "The wallet will try again soon. You can also retry now."
+  },
+  "depositClaimFailedTitle": {
+    "message": "已桥接，尚未计入您的余额",
+    "englishSource": "Bridged, not in your balance yet"
+  },
+  "depositClaimFailedDescription": {
+    "message": "桥接已完成，您的 $symbol$ 已到达 Miden。钱包未能将其添加到您的余额。您的资金是安全的。",
+    "englishSource": "The bridge completed and your $symbol$ is on Miden. The wallet could not add it to your balance. Your funds are safe.",
+    "placeholders": {
+      "symbol": {
+        "content": "$1"
+      }
+    }
+  },
+  "depositClaimFailedStatus": {
+    "message": "未添加到余额",
+    "englishSource": "Not added to balance"
+  },
+  "depositClaimRetryFailed": {
+    "message": "无法开始重试。请重试。",
+    "englishSource": "Could not start the retry. Try again."
+  },
   "noteDeliveryPendingTitle": {
     "message": "交付未确认",
     "englishSource": "Delivery unconfirmed"

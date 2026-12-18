@@ -1829,6 +1829,48 @@
     "message": "Приховати повний текст повідомлення про помилку",
     "englishSource": "Hide full error"
   },
+  "copyErrorDetails": {
+    "message": "Копіювати деталі помилки",
+    "englishSource": "Copy error details"
+  },
+  "copyErrorDetailsFailed": {
+    "message": "Не вдалося скопіювати",
+    "englishSource": "Could not copy"
+  },
+  "claimFailedNextAttempt": {
+    "message": "Гаманець спробує ще раз після $time$. Ви також можете спробувати ще раз зараз.",
+    "englishSource": "The wallet tries again after $time$. You can also retry now.",
+    "placeholders": {
+      "time": {
+        "content": "$1"
+      }
+    }
+  },
+  "claimFailedNextAttemptSoon": {
+    "message": "Гаманець незабаром спробує ще раз. Ви також можете спробувати ще раз зараз.",
+    "englishSource": "The wallet will try again soon. You can also retry now."
+  },
+  "depositClaimFailedTitle": {
+    "message": "Переказано через міст, але ще не на балансі",
+    "englishSource": "Bridged, not in your balance yet"
+  },
+  "depositClaimFailedDescription": {
+    "message": "Переказ через міст завершено, і ваші $symbol$ вже на Miden. Гаманець не зміг додати їх на ваш баланс. Ваші кошти в безпеці.",
+    "englishSource": "The bridge completed and your $symbol$ is on Miden. The wallet could not add it to your balance. Your funds are safe.",
+    "placeholders": {
+      "symbol": {
+        "content": "$1"
+      }
+    }
+  },
+  "depositClaimFailedStatus": {
+    "message": "Не додано на баланс",
+    "englishSource": "Not added to balance"
+  },
+  "depositClaimRetryFailed": {
+    "message": "Не вдалося запустити повторну спробу. Спробуйте ще раз.",
+    "englishSource": "Could not start the retry. Try again."
+  },
   "noteDeliveryPendingTitle": {
     "message": "Доставка не підтверджена",
     "englishSource": "Delivery unconfirmed"
