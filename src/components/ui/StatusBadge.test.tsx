@@ -54,6 +54,7 @@ describe('StatusBadge', () => {
     ['orderReclaimed', 'orderStatusReclaimed', 'neutral'],
     ['reclaiming', 'swapReclaiming', 'pending'],
     ['paybackStuck', 'swapPaybackStuck', 'negative'],
+    ['depositClaimFailed', 'depositClaimFailedStatus', 'pending'],
     ['loading', 'loading', 'neutral'],
     ['unavailable', 'trackingUnavailable', 'neutral'],
     ['guardianSwitchSubmitted', 'guardianSwitchSubmittedChip', 'pending'],
@@ -74,7 +75,7 @@ describe('StatusBadge', () => {
   });
 
   it('covers every status in the table above', () => {
-    expect(STATUSES).toHaveLength(45);
+    expect(STATUSES).toHaveLength(46);
   });
 
   it.each(STATUSES)('labels %s with a key that exists in the English catalog', status => {

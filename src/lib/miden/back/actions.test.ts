@@ -364,6 +364,8 @@ jest.mock('./dapp', () => ({
   requestImportPrivateNote: jest.fn(),
   requestConsumableNotes: jest.fn(),
   requestGuardianInfo: jest.fn(),
+  requestGuardianAuth: jest.fn(),
+  requestMultisigProposalApproval: jest.fn(),
   requestLoginKey: jest.fn(),
   requestLoginSign: jest.fn(),
   waitForTransaction: jest.fn()
@@ -3229,6 +3231,76 @@ describe('actions', () => {
       }
       expect(requestLoginKey).toHaveBeenCalledTimes(1);
       expect(requestLoginSign).toHaveBeenCalledTimes(1);
+    });
+
+    it('routes GuardianAuthRequest and MultisigProposalApprovalRequest sequentially with sessionId and DAppEnabled gate', async () => {
+      const { requestDisconnect, requestSign, requestGuardianAuth, requestMultisigProposalApproval } =
+        jest.requireMock('./dapp');
+      const authReq = {
+        type: MidenDAppMessageType.GuardianAuthRequest,
+        version: 1,
+        sourceAccountId: 'acc',
+        sourcePublicKey: 'pk',
+        operation: {
+          version: 1,
+          kind: 'lookup',
+          guardianEndpoint: 'https://guardian.testnet.miden.io',
+          signerCommitment: `0x${'11'.repeat(32)}`,
+          keyCommitment: `0x${'11'.repeat(32)}`,
+          timestampMs: 1_700_000_000_000
+        }
+      };
+      const propReq = {
+        type: MidenDAppMessageType.MultisigProposalApprovalRequest,
+        version: 1,
+        sourceAccountId: 'acc',
+        sourcePublicKey: 'pk',
+        txSummary: 'AQID',
+        multisigAccountId: 'mtst1ms'
+      };
+      requestGuardianAuth
+        .mockReset()
+        .mockResolvedValue({ type: MidenDAppMessageType.GuardianAuthResponse, signature: 'sig1' });
+      requestMultisigProposalApproval
+        .mockReset()
+        .mockResolvedValue({ type: MidenDAppMessageType.MultisigProposalApprovalResponse, signature: 'sig2' });
+
+      let releaseQueue = () => {};
+      requestDisconnect.mockReset();
+      requestSign.mockReset().mockImplementationOnce(
+        () =>
+          new Promise<void>(resolve => {
+            releaseQueue = resolve;
+          })
+      );
+
+      const held = processDApp('https://example.com', { type: MidenDAppMessageType.SignRequest } as any);
+      await new Promise(r => setTimeout(r, 0));
+      const pAuth = processDApp('https://example.com', authReq as any, 'sess-1');
+      const pProp = processDApp('https://example.com', propReq as any, 'sess-2');
+      try {
+        await new Promise(r => setTimeout(r, 0));
+        expect(requestGuardianAuth).not.toHaveBeenCalled();
+        expect(requestMultisigProposalApproval).not.toHaveBeenCalled();
+      } finally {
+        releaseQueue();
+      }
+      await expect(pAuth).resolves.toEqual({ type: MidenDAppMessageType.GuardianAuthResponse, signature: 'sig1' });
+      await expect(pProp).resolves.toEqual({
+        type: MidenDAppMessageType.MultisigProposalApprovalResponse,
+        signature: 'sig2'
+      });
+      await held;
+      expect(requestGuardianAuth).toHaveBeenCalledWith('https://example.com', authReq, 'sess-1');
+      expect(requestMultisigProposalApproval).toHaveBeenCalledWith('https://example.com', propReq, 'sess-2');
+
+      const browser = jest.requireMock('webextension-polyfill');
+      for (const req of [authReq, propReq]) {
+        browser.storage.local.get.mockResolvedValueOnce({ DAppEnabled: false });
+        await expect(processDApp('https://example.com', req as any)).rejects.toThrow('NOT_GRANTED');
+      }
+      expect(requestGuardianAuth).toHaveBeenCalledTimes(1);
+      expect(requestMultisigProposalApproval).toHaveBeenCalledTimes(1);
     });
 
     it("leaves a login signature's word out of the debug dump", async () => {

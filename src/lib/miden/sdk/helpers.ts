@@ -21,14 +21,16 @@ import { getNetworkId } from 'lib/miden-chain/constants';
 
 import { selectFungibleAssetSlot } from './fungible-asset-slot';
 import { normalizeMidenAddress } from './normalize-miden-address';
+import { isWasmTrap, readWasmHandle } from './wasm-handle';
 
 export function getBech32AddressFromAccountId(accountId: AccountId): string {
-  const accountAddress = Address.fromAccountId(accountId, 'BasicWallet');
-  return accountAddress.toBech32(getNetworkId());
+  return readWasmHandle(Address.fromAccountId(accountId, 'BasicWallet'), accountAddress =>
+    accountAddress.toBech32(getNetworkId())
+  );
 }
 
 export function accountIdStringToSdk(accountIdStr: string): AccountId {
-  return Address.fromBech32(accountIdStr).accountId();
+  return readWasmHandle(Address.fromBech32(accountIdStr), accountAddress => accountAddress.accountId());
 }
 
 /**
@@ -94,14 +96,15 @@ function canonicalBaseId(address: string): string {
     return cached;
   }
   try {
-    const canonical = accountRefToSdk(address).toString();
+    const canonical = readWasmHandle(accountRefToSdk(address), id => id.toString());
     if (canonicalAccountIdCache.size >= MAX_CANONICAL_ACCOUNT_ID_CACHE) {
       const oldest = canonicalAccountIdCache.keys().next().value;
       if (oldest !== undefined) canonicalAccountIdCache.delete(oldest);
     }
     canonicalAccountIdCache.set(address, canonical);
     return canonical;
-  } catch {
+  } catch (error) {
+    if (isWasmTrap(error)) throw error;
     return address;
   }
 }
