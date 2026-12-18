@@ -1927,7 +1927,7 @@
         "facts": [
           "x.nf.payout"
         ],
-        "text": "If you see \"Payout stuck\", read the reason, then you can use \"Retry payout\"."
+        "text": "With \"Auto accept\" on, \"Payout stuck\" shows the reason and offers \"Retry payout\"."
       }
     ],
     "q": "It says Payout stuck",

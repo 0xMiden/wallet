@@ -349,6 +349,22 @@ describe('owner decisions', () => {
     expect(wcd152?.class).toBe('dropped_condition');
     expect(wcd152?.sentences[0]?.text).not.toContain('Before the waiting time ends');
   });
+
+  it('scopes Payout stuck and Retry payout guidance to Auto accept on', () => {
+    const payout = text('x.nf.payout');
+    const cardAnswer = answer('swap_not_filled');
+
+    expect(payout).toMatch(/Auto accept[" ]+on/i);
+    expect(payout).toContain('"Payout stuck"');
+    expect(payout).toContain('"Retry payout"');
+    expect(payout).not.toMatch(/^If you see "Payout stuck"/);
+    expect(cardAnswer).toContain(payout);
+    expect(cardAnswer.length).toBeLessThanOrEqual(600);
+
+    const wcf074 = writerChecksFrozen.find(row => row.id === 'wcf-074');
+    expect(wcf074?.sentences[0]?.facts).toEqual(['x.nf.payout']);
+    expect(wcf074?.sentences[0]?.text).toBe(payout);
+  });
 });
 
 it('answers unknown questions with the fixed text', () => {
