@@ -1831,6 +1831,48 @@
     "message": "Скрыть полный текст ошибки",
     "englishSource": "Hide full error"
   },
+  "copyErrorDetails": {
+    "message": "Скопировать детали ошибки",
+    "englishSource": "Copy error details"
+  },
+  "copyErrorDetailsFailed": {
+    "message": "Не удалось скопировать",
+    "englishSource": "Could not copy"
+  },
+  "claimFailedNextAttempt": {
+    "message": "Кошелек повторит попытку после $time$. Вы также можете повторить попытку сейчас.",
+    "englishSource": "The wallet tries again after $time$. You can also retry now.",
+    "placeholders": {
+      "time": {
+        "content": "$1"
+      }
+    }
+  },
+  "claimFailedNextAttemptSoon": {
+    "message": "Кошелек скоро повторит попытку. Вы также можете повторить попытку сейчас.",
+    "englishSource": "The wallet will try again soon. You can also retry now."
+  },
+  "depositClaimFailedTitle": {
+    "message": "Переведено через мост, но еще не на балансе",
+    "englishSource": "Bridged, not in your balance yet"
+  },
+  "depositClaimFailedDescription": {
+    "message": "Перевод через мост завершен, и ваши $symbol$ уже в Miden. Кошелек не смог добавить их на ваш баланс. Ваши средства в безопасности.",
+    "englishSource": "The bridge completed and your $symbol$ is on Miden. The wallet could not add it to your balance. Your funds are safe.",
+    "placeholders": {
+      "symbol": {
+        "content": "$1"
+      }
+    }
+  },
+  "depositClaimFailedStatus": {
+    "message": "Не добавлено на баланс",
+    "englishSource": "Not added to balance"
+  },
+  "depositClaimRetryFailed": {
+    "message": "Не удалось запустить повторную попытку. Попробуйте ещё раз.",
+    "englishSource": "Could not start the retry. Try again."
+  },
   "noteDeliveryPendingTitle": {
     "message": "Доставка не подтверждена",
     "englishSource": "Delivery unconfirmed"

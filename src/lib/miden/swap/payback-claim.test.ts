@@ -7,7 +7,10 @@ import {
   getPaybackClaimState,
   getPaybackClaimStates,
   paybackClaimStateFrom,
-  type NoteCoverage
+  samePaybackClaimStuck,
+  stuckPaybackClaim,
+  type NoteCoverage,
+  type PaybackClaimStuck
 } from './payback-claim';
 
 jest.mock('lib/miden/repo', () => ({ transactions: { where: jest.fn() } }));
@@ -53,7 +56,35 @@ describe('paybackClaimStateFrom', () => {
       [claim('old', { initiatedAt: 105 }), claim('latest', { initiatedAt: 120, rawError: 'Failed to fetch' })],
       open
     );
-    expect(state).toEqual({ stuck: true, failedClaimId: 'latest', reason: 'network' });
+    expect(state).toMatchObject({ stuck: true, failedClaimId: 'latest', reason: 'network' });
+  });
+
+  it("carries the failed claim's error, raw error, failure time and notes", () => {
+    expect(
+      paybackClaimStateFrom(
+        swap(),
+        [claim('failed', { rawError: 'note script failed 0xdeadbeef', completedAt: 150, noteIds: ['n-1', 'n-2'] })],
+        open
+      )
+    ).toEqual({
+      stuck: true,
+      failedClaimId: 'failed',
+      reason: 'other',
+      error: 'Transaction failed',
+      rawError: 'note script failed 0xdeadbeef',
+      failedAt: 150,
+      noteIds: ['n-1', 'n-2']
+    });
+  });
+
+  it('dates a claim with no completion time by its start, and reads a scalar note id', () => {
+    expect(
+      paybackClaimStateFrom(
+        swap(),
+        [claim('failed', { error: undefined, noteIds: undefined, noteId: 'scalar-note' })],
+        open
+      )
+    ).toEqual({ stuck: true, failedClaimId: 'failed', reason: 'other', failedAt: 110, noteIds: ['scalar-note'] });
   });
 
   it('keeps an older failed chunk stuck beside a newer completed chunk (F-002)', () => {
@@ -65,13 +96,13 @@ describe('paybackClaimStateFrom', () => {
       ],
       open
     );
-    expect(state).toEqual({ stuck: true, failedClaimId: 'failed-chunk', reason: 'other' });
+    expect(state).toMatchObject({ stuck: true, failedClaimId: 'failed-chunk', reason: 'other' });
   });
 
   it.each([{ settledAt: 130 }, { reclaimedAt: 130 }])(
     'keeps an unclaimed failed chunk stuck whatever stamp the order carries (%o)',
     stamp => {
-      expect(paybackClaimStateFrom(swap(stamp), [claim('failed')], open)).toEqual({
+      expect(paybackClaimStateFrom(swap(stamp), [claim('failed')], open)).toMatchObject({
         stuck: true,
         failedClaimId: 'failed',
         reason: 'other'
@@ -94,7 +125,7 @@ describe('paybackClaimStateFrom', () => {
     expect(paybackClaimStateFrom(swap(), [claim('mixed', { noteIds: ['mixed-a', 'mixed-b'] })], coverage)).toEqual({
       stuck: false
     });
-    expect(paybackClaimStateFrom(swap(), [claim('open-both', { noteIds: ['open-a', 'open-b'] })], open)).toEqual({
+    expect(paybackClaimStateFrom(swap(), [claim('open-both', { noteIds: ['open-a', 'open-b'] })], open)).toMatchObject({
       stuck: true,
       failedClaimId: 'open-both',
       reason: 'other'
@@ -108,8 +139,8 @@ describe('paybackClaimStateFrom', () => {
         ],
         coverage
       )
-    ).toEqual({ stuck: true, failedClaimId: 'older-open', reason: 'other' });
-    expect(paybackClaimStateFrom(swap(), [claim('empty', { noteIds: [] })], open)).toEqual({
+    ).toMatchObject({ stuck: true, failedClaimId: 'older-open', reason: 'other' });
+    expect(paybackClaimStateFrom(swap(), [claim('empty', { noteIds: [] })], open)).toMatchObject({
       stuck: true,
       failedClaimId: 'empty',
       reason: 'other'
@@ -119,7 +150,7 @@ describe('paybackClaimStateFrom', () => {
   it('offers no Retry for a payout claim whose signing was refused, which Retry would refuse (#2147)', () => {
     const refused = claim('refused', { initiatedAt: 120, proposalEffectRefused: true });
     expect(paybackClaimStateFrom(swap(), [refused], open)).toEqual({ stuck: false });
-    expect(paybackClaimStateFrom(swap(), [claim('older', { initiatedAt: 105 }), refused], open)).toEqual({
+    expect(paybackClaimStateFrom(swap(), [claim('older', { initiatedAt: 105 }), refused], open)).toMatchObject({
       stuck: true,
       failedClaimId: 'older',
       reason: 'other'
@@ -196,7 +227,7 @@ describe('getPaybackClaimStates', () => {
     );
     const states = await getPaybackClaimStates([swap({}, 'swap-a'), swap({}, 'swap-b'), swap({}, 'swap-c')]);
 
-    expect(states.get('swap-a')).toEqual({ stuck: true, failedClaimId: 'a-failed', reason: 'other' });
+    expect(states.get('swap-a')).toMatchObject({ stuck: true, failedClaimId: 'a-failed', reason: 'other' });
     expect(states.get('swap-b')).toEqual({ stuck: false });
     expect(states.get('swap-c')).toEqual({ stuck: false });
     expect(anyOfCalls.filter(([index]) => index === 'extraInputs.swapOrderTxId')).toEqual([
@@ -218,7 +249,11 @@ describe('getPaybackClaimStates', () => {
     expect(await getPaybackClaimState(swap())).toEqual({ stuck: false });
 
     rows.splice(1, 1);
-    expect(await getPaybackClaimState(swap())).toEqual({ stuck: true, failedClaimId: 'failed', reason: 'other' });
+    expect(await getPaybackClaimState(swap())).toMatchObject({
+      stuck: true,
+      failedClaimId: 'failed',
+      reason: 'other'
+    });
   });
 
   it('counts a failed consume the reconciler still judges as holding the note (F-005)', async () => {
@@ -231,6 +266,65 @@ describe('getPaybackClaimStates', () => {
       0
     );
     expect(anyOfCalls).toEqual([]);
+  });
+});
+
+describe('stuckPaybackClaim', () => {
+  it('gives the failed claim with its error while stuck, else nothing', () => {
+    expect(stuckPaybackClaim(undefined)).toBeUndefined();
+    expect(stuckPaybackClaim({ stuck: false })).toBeUndefined();
+    expect(
+      stuckPaybackClaim({
+        stuck: true,
+        failedClaimId: 'c',
+        reason: 'fee',
+        error: 'Not enough fee',
+        rawError: 'fee asset insufficient',
+        failedAt: 150,
+        noteIds: ['n-1']
+      })
+    ).toEqual({
+      failedClaimId: 'c',
+      reason: 'fee',
+      error: 'Not enough fee',
+      rawError: 'fee asset insufficient',
+      failedAt: 150,
+      noteIds: ['n-1']
+    });
+  });
+});
+
+describe('samePaybackClaimStuck', () => {
+  const base: PaybackClaimStuck = {
+    failedClaimId: 'c',
+    reason: 'other',
+    error: 'Transaction failed',
+    rawError: 'raw',
+    failedAt: 150,
+    noteIds: ['n-1', 'n-2']
+  };
+
+  it('is true for the same state and for two absent states', () => {
+    expect(samePaybackClaimStuck(undefined, undefined)).toBe(true);
+    expect(samePaybackClaimStuck(base, { ...base, noteIds: ['n-1', 'n-2'] })).toBe(true);
+  });
+
+  it('is false when one state is absent', () => {
+    expect(samePaybackClaimStuck(base, undefined)).toBe(false);
+    expect(samePaybackClaimStuck(undefined, base)).toBe(false);
+  });
+
+  it.each<[string, Partial<PaybackClaimStuck>]>([
+    ['claim', { failedClaimId: 'd' }],
+    ['reason', { reason: 'fee' }],
+    ['error', { error: 'Another error' }],
+    ['raw error', { rawError: 'another raw' }],
+    ['failure time', { failedAt: 151 }],
+    ['note list', { noteIds: ['n-1'] }],
+    ['note order', { noteIds: ['n-2', 'n-1'] }],
+    ['missing notes', { noteIds: undefined }]
+  ])('is false when the %s changes', (_label, change) => {
+    expect(samePaybackClaimStuck(base, { ...base, ...change })).toBe(false);
   });
 });
 

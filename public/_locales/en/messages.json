@@ -1829,6 +1829,48 @@
     "message": "Hide full error",
     "englishSource": "Hide full error"
   },
+  "copyErrorDetails": {
+    "message": "Copy error details",
+    "englishSource": "Copy error details"
+  },
+  "copyErrorDetailsFailed": {
+    "message": "Could not copy",
+    "englishSource": "Could not copy"
+  },
+  "claimFailedNextAttempt": {
+    "message": "The wallet tries again after $time$. You can also retry now.",
+    "englishSource": "The wallet tries again after $time$. You can also retry now.",
+    "placeholders": {
+      "time": {
+        "content": "$1"
+      }
+    }
+  },
+  "claimFailedNextAttemptSoon": {
+    "message": "The wallet will try again soon. You can also retry now.",
+    "englishSource": "The wallet will try again soon. You can also retry now."
+  },
+  "depositClaimFailedTitle": {
+    "message": "Bridged, not in your balance yet",
+    "englishSource": "Bridged, not in your balance yet"
+  },
+  "depositClaimFailedDescription": {
+    "message": "The bridge completed and your $symbol$ is on Miden. The wallet could not add it to your balance. Your funds are safe.",
+    "englishSource": "The bridge completed and your $symbol$ is on Miden. The wallet could not add it to your balance. Your funds are safe.",
+    "placeholders": {
+      "symbol": {
+        "content": "$1"
+      }
+    }
+  },
+  "depositClaimFailedStatus": {
+    "message": "Not added to balance",
+    "englishSource": "Not added to balance"
+  },
+  "depositClaimRetryFailed": {
+    "message": "Could not start the retry. Try again.",
+    "englishSource": "Could not start the retry. Try again."
+  },
   "noteDeliveryPendingTitle": {
     "message": "Delivery unconfirmed",
     "englishSource": "Delivery unconfirmed"

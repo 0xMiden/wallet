@@ -751,6 +751,20 @@ describe('bridgeBadgeStatusOf for a USDCx deposit', () => {
     expect(bridgeBadgeStatusOf(deposit({ bridgeInPhase: 'failed' }))).toBe('failed');
   });
 
+  it('reads Not added to balance while the claim of the minted note failed, also after a timeout', () => {
+    const depositClaimFailed = {
+      noteId: 'note-1',
+      claimId: 'claim-1',
+      failedAt: 1_700_000_000,
+      failureCount: 1,
+      nextAttemptAt: 1_700_000_900
+    };
+    expect(bridgeBadgeStatusOf(deposit({ bridgeInPhase: 'ready', depositClaimFailed }))).toBe('depositClaimFailed');
+    expect(
+      bridgeBadgeStatusOf(deposit({ bridgeInPhase: 'failed', status: ITransactionStatus.Failed, depositClaimFailed }))
+    ).toBe('depositClaimFailed');
+  });
+
   it('keeps Confirmed for a received deposit of another route', () => {
     expect(
       bridgeBadgeStatusOf(

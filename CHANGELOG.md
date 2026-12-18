@@ -2,6 +2,7 @@
 
 ## 1.19.6 (TBD)
 
+- [FIX][all] Show a failed automatic claim: a bridge-in whose note could not be claimed says that the bridge completed and the funds are not in the balance yet, the claim's error shows on the deposit, the Activity card and the swap page with a "Copy error details" action and the time of the next attempt, a note with a failed claim returns to Home's transfers card, and the first automatic retry waits 15 minutes.
 - [FEAT][all] Add dApp API support for Guardian auth signing (`requestGuardianAuth`) and raw multisig proposal approval (`requestMultisigProposalApproval`) for Guardian cosigner and single-key accounts (#2679).
 
 - [FEAT][all] Add Burner Shield Calibur EIP-7702 relay client, simulation trace parser, and $0.50 fee-cap gas quoting (#2658).

@@ -1830,6 +1830,48 @@
     "message": "Ukryj pełny komunikat o błędzie",
     "englishSource": "Hide full error"
   },
+  "copyErrorDetails": {
+    "message": "Kopiuj szczegóły błędu",
+    "englishSource": "Copy error details"
+  },
+  "copyErrorDetailsFailed": {
+    "message": "Nie udało się skopiować",
+    "englishSource": "Could not copy"
+  },
+  "claimFailedNextAttempt": {
+    "message": "Portfel spróbuje ponownie po $time$. Możesz też spróbować ponownie teraz.",
+    "englishSource": "The wallet tries again after $time$. You can also retry now.",
+    "placeholders": {
+      "time": {
+        "content": "$1"
+      }
+    }
+  },
+  "claimFailedNextAttemptSoon": {
+    "message": "Portfel wkrótce spróbuje ponownie. Możesz też spróbować ponownie teraz.",
+    "englishSource": "The wallet will try again soon. You can also retry now."
+  },
+  "depositClaimFailedTitle": {
+    "message": "Przeniesiono przez most, jeszcze nie na Twoim saldzie",
+    "englishSource": "Bridged, not in your balance yet"
+  },
+  "depositClaimFailedDescription": {
+    "message": "Transfer przez most zakończył się i Twoje $symbol$ jest w Miden. Portfel nie mógł dodać go do Twojego salda. Twoje środki są bezpieczne.",
+    "englishSource": "The bridge completed and your $symbol$ is on Miden. The wallet could not add it to your balance. Your funds are safe.",
+    "placeholders": {
+      "symbol": {
+        "content": "$1"
+      }
+    }
+  },
+  "depositClaimFailedStatus": {
+    "message": "Nie dodano do salda",
+    "englishSource": "Not added to balance"
+  },
+  "depositClaimRetryFailed": {
+    "message": "Nie udało się uruchomić ponownej próby. Spróbuj ponownie.",
+    "englishSource": "Could not start the retry. Try again."
+  },
   "noteDeliveryPendingTitle": {
     "message": "Dostawa niepotwierdzona",
     "englishSource": "Delivery unconfirmed"
