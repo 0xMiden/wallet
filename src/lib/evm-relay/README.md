@@ -209,7 +209,7 @@ sees only the reports of its own chain and address while it is open, in this rea
 ### The fee rule (`deduct` mode)
 
 The service is not trusted for anything that decides where funds go or what they cost. In `deduct` mode the relay
-uses the batch simulation, the expected gas price and a 15% buffer to quote the fee in the fee token. There is no fixed fee table. In `sponsor` mode there is no fee, no quote and no fee call.
+uses the batch simulation and the expected gas price to quote the fee in the fee token, with no margin. There is no fixed fee table. In `sponsor` mode there is no fee, no quote and no fee call.
 
 - The wallet pays a fee to one recipient only, for every chain: the `relay.feeRecipient` of the remote config, else
   its `relay.executor` (`configuredFeeRecipient`). The executor is the relayer, which pays the gas. In `deduct` mode
@@ -251,9 +251,10 @@ screen, use the estimate:
   of `quoteRelayFee` (the wallet's own price first, `fee-price-unavailable` without one), sends `POST /v1/estimate`
   and checks the answer with `assertRelayEstimateMatches`: the checks of a quote without the expiry. It returns
   `{ ...estimate, tokenValue }`.
-- Build the calls with a tiny amount of the token. The relay simulates them as the relayer, which must hold that
-  amount of the token on the chain (true after the first fee in that token). Else the relay answers
-  `simulation_failed`, and the review shows the fee limit of the chain.
+- Build the calls with a tiny amount of the token. The relay simulates them as the relayer with a simulated
+  ERC-20 balance override (`balance-override.ts`) when a storage slot is detected, falling back to the relayer's real
+  balance only when a token has no balance storage slot. Else the relay answers `simulation_failed`, and the review
+  shows the fee limit of the chain.
 - Two failures of the estimate block a new deposit on the amount step, before the flow shows a deposit address
   (`relayBlockCauseOfError` in `useRelayFeeReserve.ts`): `relayer_unfunded` (the relayer cannot pay the gas on the
   chain) and a `RelayMismatchError` (the answer does not agree with the wallet config, for example another fee

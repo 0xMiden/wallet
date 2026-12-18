@@ -352,7 +352,7 @@ describe('POST /v1/estimate', () => {
 
   it('estimates a batch that the deposit address cannot pay, as the relayer, and answers no quote terms', async () => {
     const harness = harnessFor();
-    // The deposit address holds no funds yet: its own simulation reverts. The relayer holds the fee tokens.
+    // The deposit address holds no funds yet: its own simulation reverts. The relayer simulates the batch via overrides.
     harness.reader.batchEstimates.set(EVM, null);
     harness.reader.batchEstimates.set(TEST_EXECUTOR, 150_000n);
     await expectError(await postQuote(harness, quoteBody()), 409, 'simulation_failed');
@@ -626,7 +626,7 @@ describe('a quote and the relay of the same batch', () => {
   );
 
   it.each(scenarios)(
-    'accepts the quoted fee for $name up to the last estimate that the margins cover, and refuses one more',
+    'accepts the quoted fee for $name up to the last estimate within the gas allowance, and refuses one more',
     async scenario => {
       // The signed estimate can be up to the quote gas times 115 / 95.
       const limit = (quoteGas: bigint): bigint => (quoteGas * 115n) / 95n;

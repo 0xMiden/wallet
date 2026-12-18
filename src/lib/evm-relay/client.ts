@@ -387,8 +387,9 @@ export async function fetchRelayQuote(query: RelayQuoteQuery, options: RelayClie
 /**
  * `POST /v1/estimate`: the fee of a batch of the calls paid in the fee token, before the funds are at the deposit
  * address. The query and its checks are the ones of `fetchRelayQuote`. The relay simulates the calls as the relayer
- * and signs nothing, so the answer has no sequence, no expiry and no signature, and the relay never takes it in place
- * of a quote. The relayer must hold the amount of the calls in the token, else the relay answers `simulation_failed`.
+ * (overriding the fee token's balance slot when detected) and signs nothing, so the answer has no sequence, no expiry
+ * and no signature, and the relay never takes it in place of a quote. For tokens with no detectable balance storage
+ * slot, the relayer's real balance must still cover the sample amount, else the relay answers `simulation_failed`.
  * The caller checks the answer with `assertRelayEstimateMatches` (or uses `estimateRelayFee`, which does). In
  * `sponsor` mode the relay answers `400 fee_not_needed`.
  */

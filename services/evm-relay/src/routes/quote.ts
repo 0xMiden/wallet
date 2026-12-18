@@ -1,5 +1,5 @@
 // POST /v1/quote: the fee that a `deduct` batch must pay, before the wallet signs it. The route simulates the calls
-// with a fee call at their end (quote-gas.ts), prices the gas in the fee token (pricing.ts) and adds QUOTE_MARGIN.
+// with a fee call at their end (quote-gas.ts) and prices the gas in the fee token (pricing.ts), with no margin.
 // Sign the quote so the relay can honor the price when it receives the batch.
 // POST /v1/estimate: the same fee, for display only, when the funds are not at the deposit address yet. It simulates
 // the batch as the relayer and signs nothing.
@@ -81,7 +81,8 @@ async function readChain(context: RequestContext, chain: ChainConfig, call: Quot
 
 /**
  * The account that runs the batch simulation. `address`: the deposit address itself (a quote). `relayer`: the
- * relayer, which holds the fee tokens and the native coin (an estimate). The deposit address can then be empty.
+ * relayer, with the native coin and a simulated ERC-20 balance override when `findBalanceSlot` locates the token's
+ * storage slot (an estimate). The deposit address can then be empty.
  */
 type SimulationAccount = 'address' | 'relayer';
 
