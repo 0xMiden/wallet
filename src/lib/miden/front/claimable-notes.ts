@@ -316,14 +316,17 @@ function attachMetadataToNotes(
  * `coverageShort` is listed for a manual claim, and settlement may still claim it on its own read of notes and lineages.
  */
 const isListedClaimableNote = (note: {
-  swapOrder?: { autoConsume?: boolean; coverageShort?: true };
+  swapOrder?: { role?: 'tip' | 'payback'; autoConsume?: boolean; coverageShort?: true };
   peerSwapPayback?: boolean;
   receivedAt?: number;
 }): boolean => {
   // A payback of a swap that another device of the account placed: that device claims it, so this one holds it back
   // for a time and does not ask the user to accept it (multi-device).
   if (isHeldBackPeerSwapPayback(note)) return false;
-  return !note.swapOrder || note.swapOrder.autoConsume === false || note.swapOrder.coverageShort === true;
+  return (
+    !note.swapOrder ||
+    (note.swapOrder.role !== 'tip' && (note.swapOrder.autoConsume === false || note.swapOrder.coverageShort === true))
+  );
 };
 
 // -------------------- Side-effect helpers --------------------
@@ -579,10 +582,9 @@ async function readCachedClaimableNotes(cacheKey: string): Promise<ClaimableNote
     // The same bound the writer applies, so a stored list can never publish more than the cache keeps.
     // The same ownership filter as the extension's stored list, so the first view lists no foreign order.
     const notes = markFromCache(
-      sortClaimableNotes(stored.filter(isCachedClaimableNote).filter(isOwnClaimableNote)).slice(
-        0,
-        MAX_CACHED_CLAIMABLE_NOTES
-      )
+      sortClaimableNotes(
+        stored.filter(isCachedClaimableNote).filter(isOwnClaimableNote).filter(isListedClaimableNote)
+      ).slice(0, MAX_CACHED_CLAIMABLE_NOTES)
     );
     claimableNotesMemCache.set(cacheKey, notes);
     return notes;
