@@ -17750,40 +17750,40 @@
     "englishSource": "Credited to Hyperliquid"
   },
   "dappGuardianAuthRequest": {
-    "message": "This app wants your account to authenticate a Guardian request",
-    "englishSource": "(untranslated)"
+    "message": "Ta aplikacja wymaga, aby Twoje konto uwierzytelniło żądanie Guardian",
+    "englishSource": "This app wants your account to authenticate a Guardian request"
   },
   "dappMultisigProposalApprovalRequest": {
-    "message": "This app wants your account to cosign a multisig proposal",
-    "englishSource": "(untranslated)"
+    "message": "Ta aplikacja wymaga, aby Twoje konto współpodpisało propozycję multisig",
+    "englishSource": "This app wants your account to cosign a multisig proposal"
   },
   "confirmGuardianAuth": {
-    "message": "Confirm Guardian request",
-    "englishSource": "(untranslated)"
+    "message": "Potwierdź żądanie Guardiana",
+    "englishSource": "Confirm Guardian request"
   },
   "confirmMultisigProposal": {
-    "message": "Approve multisig proposal",
-    "englishSource": "(untranslated)"
+    "message": "Zatwierdź propozycję multisig",
+    "englishSource": "Approve multisig proposal"
   },
   "guardianAuthSessionGrantTitle": {
-    "message": "Delegate Guardian session",
-    "englishSource": "(untranslated)"
+    "message": "Sesja delegowania Guardiana",
+    "englishSource": "Delegate Guardian session"
   },
   "guardianAuthRevokeAllTitle": {
-    "message": "Revoke all Guardian sessions",
-    "englishSource": "(untranslated)"
+    "message": "Unieważnij wszystkie sesje Guardian",
+    "englishSource": "Revoke all Guardian sessions"
   },
   "guardianAuthLookupTitle": {
-    "message": "Look up Guardian account",
-    "englishSource": "(untranslated)"
+    "message": "Sprawdź konto typu Guardian",
+    "englishSource": "Look up Guardian account"
   },
   "guardianAuthAccountRequestTitle": {
-    "message": "Authorize Guardian request",
-    "englishSource": "(untranslated)"
+    "message": "Autoryzuj żądanie Guardian",
+    "englishSource": "Authorize Guardian request"
   },
   "guardianAuthSessionGrantDescription": {
-    "message": "This creates a temporary session key on $guardian$ that can act for every account cosigned by this signer until it expires.",
-    "englishSource": "(untranslated)",
+    "message": "Powoduje to utworzenie tymczasowego klucza sesji na $guardian$, który może działać dla każdego konta współpodpisywanych przez tego podpisującego, aż do wygaśnięcia jego ważności.",
+    "englishSource": "This creates a temporary session key on $guardian$ that can act for every account cosigned by this signer until it expires.",
     "placeholders": {
       "guardian": {
         "content": "$1"
@@ -17791,12 +17791,12 @@
     }
   },
   "guardianAuthSessionGrantDescriptionNoEndpoint": {
-    "message": "This creates a temporary session key that can act for every account cosigned by this signer until it expires.",
-    "englishSource": "(untranslated)"
+    "message": "Powoduje to utworzenie tymczasowego klucza sesji, który może działać dla każdego konta współpodpisanego przez tego podpisującego, aż do wygaśnięcia jego ważności.",
+    "englishSource": "This creates a temporary session key that can act for every account cosigned by this signer until it expires."
   },
   "guardianAuthRevokeAllDescription": {
-    "message": "This revokes every active Guardian session associated with your signing key on $guardian$.",
-    "englishSource": "(untranslated)",
+    "message": "Spowoduje to unieważnienie wszystkich aktywnych sesji Guardian powiązanych z Twoim kluczem podpisującym na $guardian$.",
+    "englishSource": "This revokes every active Guardian session associated with your signing key on $guardian$.",
     "placeholders": {
       "guardian": {
         "content": "$1"
@@ -17804,12 +17804,12 @@
     }
   },
   "guardianAuthRevokeAllDescriptionNoEndpoint": {
-    "message": "This revokes every active Guardian session associated with your signing key.",
-    "englishSource": "(untranslated)"
+    "message": "Spowoduje to unieważnienie wszystkich aktywnych sesji Guardian powiązanych z Twoim kluczem podpisującym.",
+    "englishSource": "This revokes every active Guardian session associated with your signing key."
   },
   "guardianAuthLookupDescription": {
-    "message": "This authenticates a lookup query for your key commitment on $guardian$.",
-    "englishSource": "(untranslated)",
+    "message": "Powyższe sformułowania służą do uwierzytelnienia zapytania o Twoje zobowiązanie klucza na $guardian$.",
+    "englishSource": "This authenticates a lookup query for your key commitment on $guardian$.",
     "placeholders": {
       "guardian": {
         "content": "$1"
@@ -17817,12 +17817,12 @@
     }
   },
   "guardianAuthLookupDescriptionNoEndpoint": {
-    "message": "This authenticates a lookup query for your key commitment.",
-    "englishSource": "(untranslated)"
+    "message": "Potwierdza to poprawność zapytania sprawdzającego Twoje zobowiązanie dotyczące klucza.",
+    "englishSource": "This authenticates a lookup query for your key commitment."
   },
   "guardianAuthAccountRequestDescription": {
-    "message": "This authenticates a request for multisig account $account$ on $guardian$.",
-    "englishSource": "(untranslated)",
+    "message": "Niniejszy dokument uwierzytelnia żądanie dotyczące konta wielopodpisowego $account$ na $guardian$.",
+    "englishSource": "This authenticates a request for multisig account $account$ on $guardian$.",
     "placeholders": {
       "account": {
         "content": "$1"
@@ -17833,8 +17833,8 @@
     }
   },
   "guardianAuthAccountRequestDescriptionNoEndpoint": {
-    "message": "This authenticates a request for multisig account $account$.",
-    "englishSource": "(untranslated)",
+    "message": "Niniejszy dokument uwierzytelnia żądanie dotyczące konta z wielokrotnym podpisem $account$.",
+    "englishSource": "This authenticates a request for multisig account $account$.",
     "placeholders": {
       "account": {
         "content": "$1"
@@ -17842,76 +17842,76 @@
     }
   },
   "signerCommitmentLabel": {
-    "message": "Signer commitment",
-    "englishSource": "(untranslated)"
+    "message": "Zobowiązanie podpisującego",
+    "englishSource": "Signer commitment"
   },
   "sessionKeyLabel": {
-    "message": "Session key",
-    "englishSource": "(untranslated)"
+    "message": "Klucz sesji",
+    "englishSource": "Session key"
   },
   "validFromLabel": {
-    "message": "Valid from",
-    "englishSource": "(untranslated)"
+    "message": "Obowiązuje od",
+    "englishSource": "Valid from"
   },
   "expiresLabel": {
-    "message": "Expires",
-    "englishSource": "(untranslated)"
+    "message": "Wygasanie",
+    "englishSource": "Expires"
   },
   "scopeLabel": {
-    "message": "Scope",
-    "englishSource": "(untranslated)"
+    "message": "Zakres",
+    "englishSource": "Scope"
   },
   "guardianKeyLabel": {
-    "message": "Guardian key",
-    "englishSource": "(untranslated)"
+    "message": "Klucz Guardian",
+    "englishSource": "Guardian key"
   },
   "actionLabel": {
-    "message": "Action",
-    "englishSource": "(untranslated)"
+    "message": "Działanie",
+    "englishSource": "Action"
   },
   "targetAccountLabel": {
-    "message": "Target account",
-    "englishSource": "(untranslated)"
+    "message": "Konto docelowe",
+    "englishSource": "Target account"
   },
   "timestampLabel": {
-    "message": "Timestamp",
-    "englishSource": "(untranslated)"
+    "message": "Sygnatura czasowa",
+    "englishSource": "Timestamp"
   },
   "payloadLabel": {
-    "message": "Payload",
-    "englishSource": "(untranslated)"
+    "message": "Ładunek",
+    "englishSource": "Payload"
   },
   "digestLabel": {
-    "message": "Digest",
-    "englishSource": "(untranslated)"
+    "message": "Podsumowanie",
+    "englishSource": "Digest"
   },
   "formatLabel": {
     "message": "Format",
-    "englishSource": "(untranslated)"
+    "englishSource": "Format"
   },
   "guardianAuthLegacyFormat": {
-    "message": "Account timestamp",
-    "englishSource": "(untranslated)"
+    "message": "Sygnatura czasowa konta",
+    "englishSource": "Account timestamp"
   },
   "guardianAuthRevokeAllAction": {
-    "message": "Revoke all sessions",
-    "englishSource": "(untranslated)"
+    "message": "Unieważnij wszystkie sesje",
+    "englishSource": "Revoke all sessions"
   },
   "guardianAuthLookupAction": {
-    "message": "Account lookup",
-    "englishSource": "(untranslated)"
+    "message": "Wyszukiwanie konta",
+    "englishSource": "Account lookup"
   },
   "guardianAuthDefaultAction": {
-    "message": "Account request",
-    "englishSource": "(untranslated)"
+    "message": "Żądanie dotyczące konta",
+    "englishSource": "Account request"
   },
   "multisigProposalTitle": {
-    "message": "Cosign multisig proposal",
-    "englishSource": "(untranslated)"
+    "message": "Współpodpisanie propozycji multisig",
+    "englishSource": "Cosign multisig proposal"
   },
   "multisigProposalDescription": {
-    "message": "You are cosigning a transaction proposal for multisig account $account$.",
-    "englishSource": "(untranslated)",
+    "message": "Współpodpisujesz propozycję transakcji dla konta wielopodpisowego $account$.",
+    "englishSource": "You are cosigning a transaction proposal for multisig account $account$.",
     "placeholders": {
       "account": {
         "content": "$1"
@@ -17919,11 +17919,11 @@
     }
   },
   "multisigAccountLabel": {
-    "message": "Multisig account",
-    "englishSource": "(untranslated)"
+    "message": "Konto z wielokrotnym podpisem",
+    "englishSource": "Multisig account"
   },
   "proposalCommitmentLabel": {
-    "message": "Proposal commitment",
-    "englishSource": "(untranslated)"
+    "message": "Zobowiązanie dotyczące propozycji",
+    "englishSource": "Proposal commitment"
   }
 }

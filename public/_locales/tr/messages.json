@@ -17747,40 +17747,40 @@
     "englishSource": "Credited to Hyperliquid"
   },
   "dappGuardianAuthRequest": {
-    "message": "This app wants your account to authenticate a Guardian request",
-    "englishSource": "(untranslated)"
+    "message": "Bu uygulama, hesabınızın bir Guardian talebini doğrulamasını istiyor",
+    "englishSource": "This app wants your account to authenticate a Guardian request"
   },
   "dappMultisigProposalApprovalRequest": {
-    "message": "This app wants your account to cosign a multisig proposal",
-    "englishSource": "(untranslated)"
+    "message": "Bu uygulama, hesabınızın bir çoklu imza (multisig) teklifini onaylamasını istemektedir",
+    "englishSource": "This app wants your account to cosign a multisig proposal"
   },
   "confirmGuardianAuth": {
-    "message": "Confirm Guardian request",
-    "englishSource": "(untranslated)"
+    "message": "Guardian talebini onayla",
+    "englishSource": "Confirm Guardian request"
   },
   "confirmMultisigProposal": {
-    "message": "Approve multisig proposal",
-    "englishSource": "(untranslated)"
+    "message": "Çoklu imza önerisini onaylayın",
+    "englishSource": "Approve multisig proposal"
   },
   "guardianAuthSessionGrantTitle": {
-    "message": "Delegate Guardian session",
-    "englishSource": "(untranslated)"
+    "message": "Guardian oturumunu delege etme",
+    "englishSource": "Delegate Guardian session"
   },
   "guardianAuthRevokeAllTitle": {
-    "message": "Revoke all Guardian sessions",
-    "englishSource": "(untranslated)"
+    "message": "Tüm Guardian oturumlarını iptal edin",
+    "englishSource": "Revoke all Guardian sessions"
   },
   "guardianAuthLookupTitle": {
-    "message": "Look up Guardian account",
-    "englishSource": "(untranslated)"
+    "message": "Guardian hesabını araştırın",
+    "englishSource": "Look up Guardian account"
   },
   "guardianAuthAccountRequestTitle": {
-    "message": "Authorize Guardian request",
-    "englishSource": "(untranslated)"
+    "message": "Guardian talebini onaylayın",
+    "englishSource": "Authorize Guardian request"
   },
   "guardianAuthSessionGrantDescription": {
-    "message": "This creates a temporary session key on $guardian$ that can act for every account cosigned by this signer until it expires.",
-    "englishSource": "(untranslated)",
+    "message": "Bu, $guardian$ üzerinde, süresi dolana kadar bu imzalayan tarafından ortak imzalanmış her hesap için geçerli olabilecek geçici bir oturum anahtarı oluşturur.",
+    "englishSource": "This creates a temporary session key on $guardian$ that can act for every account cosigned by this signer until it expires.",
     "placeholders": {
       "guardian": {
         "content": "$1"
@@ -17788,12 +17788,12 @@
     }
   },
   "guardianAuthSessionGrantDescriptionNoEndpoint": {
-    "message": "This creates a temporary session key that can act for every account cosigned by this signer until it expires.",
-    "englishSource": "(untranslated)"
+    "message": "Bu, geçerlilik süresi dolana kadar bu imzalayan tarafından ortak imzalanmış her hesap için kullanılabilecek geçici bir oturum anahtarı oluşturur.",
+    "englishSource": "This creates a temporary session key that can act for every account cosigned by this signer until it expires."
   },
   "guardianAuthRevokeAllDescription": {
-    "message": "This revokes every active Guardian session associated with your signing key on $guardian$.",
-    "englishSource": "(untranslated)",
+    "message": "Bu işlem, $guardian$ adresindeki imza anahtarınızla ilişkili tüm aktif Guardian oturumlarını iptal eder.",
+    "englishSource": "This revokes every active Guardian session associated with your signing key on $guardian$.",
     "placeholders": {
       "guardian": {
         "content": "$1"
@@ -17801,12 +17801,12 @@
     }
   },
   "guardianAuthRevokeAllDescriptionNoEndpoint": {
-    "message": "This revokes every active Guardian session associated with your signing key.",
-    "englishSource": "(untranslated)"
+    "message": "Bu işlem, imza anahtarınızla ilişkili tüm aktif Guardian oturumlarını iptal eder.",
+    "englishSource": "This revokes every active Guardian session associated with your signing key."
   },
   "guardianAuthLookupDescription": {
-    "message": "This authenticates a lookup query for your key commitment on $guardian$.",
-    "englishSource": "(untranslated)",
+    "message": "Bu, $guardian$ üzerindeki anahtar taahhüdünüz için yapılan bir arama sorgusunu doğrular.",
+    "englishSource": "This authenticates a lookup query for your key commitment on $guardian$.",
     "placeholders": {
       "guardian": {
         "content": "$1"
@@ -17814,12 +17814,12 @@
     }
   },
   "guardianAuthLookupDescriptionNoEndpoint": {
-    "message": "This authenticates a lookup query for your key commitment.",
-    "englishSource": "(untranslated)"
+    "message": "Bu, anahtar taahhüdünüzle ilgili bir arama sorgusunun doğrulanmasını sağlar.",
+    "englishSource": "This authenticates a lookup query for your key commitment."
   },
   "guardianAuthAccountRequestDescription": {
-    "message": "This authenticates a request for multisig account $account$ on $guardian$.",
-    "englishSource": "(untranslated)",
+    "message": "Bu, $guardian$ üzerindeki $account$ çoklu imza hesabı için bir talebin doğrulanmasını sağlar.",
+    "englishSource": "This authenticates a request for multisig account $account$ on $guardian$.",
     "placeholders": {
       "account": {
         "content": "$1"
@@ -17830,8 +17830,8 @@
     }
   },
   "guardianAuthAccountRequestDescriptionNoEndpoint": {
-    "message": "This authenticates a request for multisig account $account$.",
-    "englishSource": "(untranslated)",
+    "message": "Bu, $account$ çoklu imza hesabı için yapılan bir talebin doğrulanmasını sağlar.",
+    "englishSource": "This authenticates a request for multisig account $account$.",
     "placeholders": {
       "account": {
         "content": "$1"
@@ -17839,76 +17839,76 @@
     }
   },
   "signerCommitmentLabel": {
-    "message": "Signer commitment",
-    "englishSource": "(untranslated)"
+    "message": "İmzalayanın taahhüdü",
+    "englishSource": "Signer commitment"
   },
   "sessionKeyLabel": {
-    "message": "Session key",
-    "englishSource": "(untranslated)"
+    "message": "Oturum anahtarı",
+    "englishSource": "Session key"
   },
   "validFromLabel": {
-    "message": "Valid from",
-    "englishSource": "(untranslated)"
+    "message": "Geçerlilik tarihi",
+    "englishSource": "Valid from"
   },
   "expiresLabel": {
-    "message": "Expires",
-    "englishSource": "(untranslated)"
+    "message": "Süresi doldu",
+    "englishSource": "Expires"
   },
   "scopeLabel": {
-    "message": "Scope",
-    "englishSource": "(untranslated)"
+    "message": "Kapsam",
+    "englishSource": "Scope"
   },
   "guardianKeyLabel": {
-    "message": "Guardian key",
-    "englishSource": "(untranslated)"
+    "message": "Guardian anahtarı",
+    "englishSource": "Guardian key"
   },
   "actionLabel": {
-    "message": "Action",
-    "englishSource": "(untranslated)"
+    "message": "Eylem",
+    "englishSource": "Action"
   },
   "targetAccountLabel": {
-    "message": "Target account",
-    "englishSource": "(untranslated)"
+    "message": "Hedef hesap",
+    "englishSource": "Target account"
   },
   "timestampLabel": {
-    "message": "Timestamp",
-    "englishSource": "(untranslated)"
+    "message": "Zaman damgası",
+    "englishSource": "Timestamp"
   },
   "payloadLabel": {
-    "message": "Payload",
-    "englishSource": "(untranslated)"
+    "message": "Yük",
+    "englishSource": "Payload"
   },
   "digestLabel": {
-    "message": "Digest",
-    "englishSource": "(untranslated)"
+    "message": "Özet",
+    "englishSource": "Digest"
   },
   "formatLabel": {
-    "message": "Format",
-    "englishSource": "(untranslated)"
+    "message": "Biçim",
+    "englishSource": "Format"
   },
   "guardianAuthLegacyFormat": {
-    "message": "Account timestamp",
-    "englishSource": "(untranslated)"
+    "message": "Hesap zaman damgası",
+    "englishSource": "Account timestamp"
   },
   "guardianAuthRevokeAllAction": {
-    "message": "Revoke all sessions",
-    "englishSource": "(untranslated)"
+    "message": "Tüm oturumları iptal et",
+    "englishSource": "Revoke all sessions"
   },
   "guardianAuthLookupAction": {
-    "message": "Account lookup",
-    "englishSource": "(untranslated)"
+    "message": "Hesap arama",
+    "englishSource": "Account lookup"
   },
   "guardianAuthDefaultAction": {
-    "message": "Account request",
-    "englishSource": "(untranslated)"
+    "message": "Hesap talebi",
+    "englishSource": "Account request"
   },
   "multisigProposalTitle": {
-    "message": "Cosign multisig proposal",
-    "englishSource": "(untranslated)"
+    "message": "Çoklu imza (multisig) önerisini ortak imzalamak",
+    "englishSource": "Cosign multisig proposal"
   },
   "multisigProposalDescription": {
-    "message": "You are cosigning a transaction proposal for multisig account $account$.",
-    "englishSource": "(untranslated)",
+    "message": "$account$ çoklu imza hesabı için bir işlem teklifini ortak imzalıyorsunuz.",
+    "englishSource": "You are cosigning a transaction proposal for multisig account $account$.",
     "placeholders": {
       "account": {
         "content": "$1"
@@ -17916,11 +17916,11 @@
     }
   },
   "multisigAccountLabel": {
-    "message": "Multisig account",
-    "englishSource": "(untranslated)"
+    "message": "Çoklu imza hesabı",
+    "englishSource": "Multisig account"
   },
   "proposalCommitmentLabel": {
-    "message": "Proposal commitment",
-    "englishSource": "(untranslated)"
+    "message": "Teklif taahhüdü",
+    "englishSource": "Proposal commitment"
   }
 }

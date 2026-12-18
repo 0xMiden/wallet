@@ -17745,40 +17745,40 @@
     "englishSource": "Credited to Hyperliquid"
   },
   "dappGuardianAuthRequest": {
-    "message": "This app wants your account to authenticate a Guardian request",
-    "englishSource": "(untranslated)"
+    "message": "该应用要求您的账户对Guardian请求进行身份验证",
+    "englishSource": "This app wants your account to authenticate a Guardian request"
   },
   "dappMultisigProposalApprovalRequest": {
-    "message": "This app wants your account to cosign a multisig proposal",
-    "englishSource": "(untranslated)"
+    "message": "该应用希望您的账户对多签提案进行联署",
+    "englishSource": "This app wants your account to cosign a multisig proposal"
   },
   "confirmGuardianAuth": {
-    "message": "Confirm Guardian request",
-    "englishSource": "(untranslated)"
+    "message": "确认Guardian请求",
+    "englishSource": "Confirm Guardian request"
   },
   "confirmMultisigProposal": {
-    "message": "Approve multisig proposal",
-    "englishSource": "(untranslated)"
+    "message": "批准多签提案",
+    "englishSource": "Approve multisig proposal"
   },
   "guardianAuthSessionGrantTitle": {
-    "message": "Delegate Guardian session",
-    "englishSource": "(untranslated)"
+    "message": "委托Guardian会话",
+    "englishSource": "Delegate Guardian session"
   },
   "guardianAuthRevokeAllTitle": {
-    "message": "Revoke all Guardian sessions",
-    "englishSource": "(untranslated)"
+    "message": "撤销所有Guardian会话",
+    "englishSource": "Revoke all Guardian sessions"
   },
   "guardianAuthLookupTitle": {
-    "message": "Look up Guardian account",
-    "englishSource": "(untranslated)"
+    "message": "查询Guardian账户",
+    "englishSource": "Look up Guardian account"
   },
   "guardianAuthAccountRequestTitle": {
-    "message": "Authorize Guardian request",
-    "englishSource": "(untranslated)"
+    "message": "授权Guardian请求",
+    "englishSource": "Authorize Guardian request"
   },
   "guardianAuthSessionGrantDescription": {
-    "message": "This creates a temporary session key on $guardian$ that can act for every account cosigned by this signer until it expires.",
-    "englishSource": "(untranslated)",
+    "message": "这将在$guardian$上生成一个临时会话密钥，该密钥可在有效期内代表该签名人共同签署的每个账户进行操作。",
+    "englishSource": "This creates a temporary session key on $guardian$ that can act for every account cosigned by this signer until it expires.",
     "placeholders": {
       "guardian": {
         "content": "$1"
@@ -17786,12 +17786,12 @@
     }
   },
   "guardianAuthSessionGrantDescriptionNoEndpoint": {
-    "message": "This creates a temporary session key that can act for every account cosigned by this signer until it expires.",
-    "englishSource": "(untranslated)"
+    "message": "这将生成一个临时会话密钥，该密钥在过期前可适用于该签名人共同签署的每个账户。",
+    "englishSource": "This creates a temporary session key that can act for every account cosigned by this signer until it expires."
   },
   "guardianAuthRevokeAllDescription": {
-    "message": "This revokes every active Guardian session associated with your signing key on $guardian$.",
-    "englishSource": "(untranslated)",
+    "message": "此操作将撤销与您在$guardian$上的签名密钥相关的所有活跃Guardian会话。",
+    "englishSource": "This revokes every active Guardian session associated with your signing key on $guardian$.",
     "placeholders": {
       "guardian": {
         "content": "$1"
@@ -17799,12 +17799,12 @@
     }
   },
   "guardianAuthRevokeAllDescriptionNoEndpoint": {
-    "message": "This revokes every active Guardian session associated with your signing key.",
-    "englishSource": "(untranslated)"
+    "message": "这将撤销与您的签名密钥关联的所有活跃的Guardian会话。",
+    "englishSource": "This revokes every active Guardian session associated with your signing key."
   },
   "guardianAuthLookupDescription": {
-    "message": "This authenticates a lookup query for your key commitment on $guardian$.",
-    "englishSource": "(untranslated)",
+    "message": "这将验证您在$guardian$上对密钥承诺的查询请求。",
+    "englishSource": "This authenticates a lookup query for your key commitment on $guardian$.",
     "placeholders": {
       "guardian": {
         "content": "$1"
@@ -17812,12 +17812,12 @@
     }
   },
   "guardianAuthLookupDescriptionNoEndpoint": {
-    "message": "This authenticates a lookup query for your key commitment.",
-    "englishSource": "(untranslated)"
+    "message": "这将验证您密钥承诺的查询请求。",
+    "englishSource": "This authenticates a lookup query for your key commitment."
   },
   "guardianAuthAccountRequestDescription": {
-    "message": "This authenticates a request for multisig account $account$ on $guardian$.",
-    "englishSource": "(untranslated)",
+    "message": "这用于验证针对 $guardian$ 上的多签账户 $account$ 的请求。",
+    "englishSource": "This authenticates a request for multisig account $account$ on $guardian$.",
     "placeholders": {
       "account": {
         "content": "$1"
@@ -17828,8 +17828,8 @@
     }
   },
   "guardianAuthAccountRequestDescriptionNoEndpoint": {
-    "message": "This authenticates a request for multisig account $account$.",
-    "englishSource": "(untranslated)",
+    "message": "这验证了针对多签账户 $account$ 的请求。",
+    "englishSource": "This authenticates a request for multisig account $account$.",
     "placeholders": {
       "account": {
         "content": "$1"
@@ -17837,76 +17837,76 @@
     }
   },
   "signerCommitmentLabel": {
-    "message": "Signer commitment",
-    "englishSource": "(untranslated)"
+    "message": "签署方承诺",
+    "englishSource": "Signer commitment"
   },
   "sessionKeyLabel": {
-    "message": "Session key",
-    "englishSource": "(untranslated)"
+    "message": "会话密钥",
+    "englishSource": "Session key"
   },
   "validFromLabel": {
-    "message": "Valid from",
-    "englishSource": "(untranslated)"
+    "message": "生效日期：",
+    "englishSource": "Valid from"
   },
   "expiresLabel": {
-    "message": "Expires",
-    "englishSource": "(untranslated)"
+    "message": "过期",
+    "englishSource": "Expires"
   },
   "scopeLabel": {
-    "message": "Scope",
-    "englishSource": "(untranslated)"
+    "message": "适用范围",
+    "englishSource": "Scope"
   },
   "guardianKeyLabel": {
-    "message": "Guardian key",
-    "englishSource": "(untranslated)"
+    "message": "Guardian密钥",
+    "englishSource": "Guardian key"
   },
   "actionLabel": {
-    "message": "Action",
-    "englishSource": "(untranslated)"
+    "message": "操作",
+    "englishSource": "Action"
   },
   "targetAccountLabel": {
-    "message": "Target account",
-    "englishSource": "(untranslated)"
+    "message": "目标账户",
+    "englishSource": "Target account"
   },
   "timestampLabel": {
-    "message": "Timestamp",
-    "englishSource": "(untranslated)"
+    "message": "时间戳",
+    "englishSource": "Timestamp"
   },
   "payloadLabel": {
-    "message": "Payload",
-    "englishSource": "(untranslated)"
+    "message": "有效载荷",
+    "englishSource": "Payload"
   },
   "digestLabel": {
-    "message": "Digest",
-    "englishSource": "(untranslated)"
+    "message": "摘要",
+    "englishSource": "Digest"
   },
   "formatLabel": {
-    "message": "Format",
-    "englishSource": "(untranslated)"
+    "message": "格式",
+    "englishSource": "Format"
   },
   "guardianAuthLegacyFormat": {
-    "message": "Account timestamp",
-    "englishSource": "(untranslated)"
+    "message": "账户时间戳",
+    "englishSource": "Account timestamp"
   },
   "guardianAuthRevokeAllAction": {
-    "message": "Revoke all sessions",
-    "englishSource": "(untranslated)"
+    "message": "撤销所有会话",
+    "englishSource": "Revoke all sessions"
   },
   "guardianAuthLookupAction": {
-    "message": "Account lookup",
-    "englishSource": "(untranslated)"
+    "message": "账户查询",
+    "englishSource": "Account lookup"
   },
   "guardianAuthDefaultAction": {
-    "message": "Account request",
-    "englishSource": "(untranslated)"
+    "message": "账户请求",
+    "englishSource": "Account request"
   },
   "multisigProposalTitle": {
-    "message": "Cosign multisig proposal",
-    "englishSource": "(untranslated)"
+    "message": "多签名联合签署提案",
+    "englishSource": "Cosign multisig proposal"
   },
   "multisigProposalDescription": {
-    "message": "You are cosigning a transaction proposal for multisig account $account$.",
-    "englishSource": "(untranslated)",
+    "message": "您正在为多签账户 $account$ 的交易提案进行联署。",
+    "englishSource": "You are cosigning a transaction proposal for multisig account $account$.",
     "placeholders": {
       "account": {
         "content": "$1"
@@ -17914,11 +17914,11 @@
     }
   },
   "multisigAccountLabel": {
-    "message": "Multisig account",
-    "englishSource": "(untranslated)"
+    "message": "多签名账户",
+    "englishSource": "Multisig account"
   },
   "proposalCommitmentLabel": {
-    "message": "Proposal commitment",
-    "englishSource": "(untranslated)"
+    "message": "提案承诺",
+    "englishSource": "Proposal commitment"
   }
 }
