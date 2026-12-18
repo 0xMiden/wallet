@@ -169,7 +169,10 @@ function feeOfUnits(units: bigint, decimals: number): DepositFee {
 function relayFeeOf(route: RelayRoute, input: RelayAmountsInput): DepositFee | undefined {
   const reserve = input.relayReserve[route];
   if (reserve === null) {
-    return { kind: 'rate', text: input.relayReserveUnavailable ? NO_FEE_YET : input.loadingText };
+    return {
+      kind: 'rate',
+      text: input.relayReserveUnavailable || input.typedUnits === null ? NO_FEE_YET : input.loadingText
+    };
   }
   return reserve === 0n ? undefined : feeOfUnits(reserve, input.sourceDecimals);
 }

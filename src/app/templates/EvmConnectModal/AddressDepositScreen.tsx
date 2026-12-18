@@ -649,7 +649,7 @@ export const AddressDepositScreen: React.FC<EvmBridgeDepositScreenProps> = props
   useEffect(() => {
     if (relaySource === undefined || relayStep !== 'address' || pendingDeposit === null || !pendingServed) return;
     if (relayStartError !== null || startedIds.current.has(pendingDeposit.id)) return;
-    if (relayArrival.state !== 'arrived') return;
+    if (relayArrival.state !== 'arrived' || bridgeConfig.status === 'loading' || bridgeConfig.config === null) return;
     const termsChanged = () => {
       quoteRequestedFor.current = null;
       setStartPhase('idle');
@@ -798,6 +798,8 @@ export const AddressDepositScreen: React.FC<EvmBridgeDepositScreenProps> = props
     arrivalBurn,
     arrivalCircleBurn,
     arrivalPricing,
+    bridgeConfig.config,
+    bridgeConfig.status,
     canConfirmRoute,
     capHold,
     debouncedAmount,
