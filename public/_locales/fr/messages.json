@@ -17748,5 +17748,183 @@
   "marketDepositEstimatedCreditLabel": {
     "message": "Crédité sur Hyperliquid",
     "englishSource": "Credited to Hyperliquid"
+  },
+  "dappGuardianAuthRequest": {
+    "message": "Cette application souhaite que votre compte authentifie une demande Guardian",
+    "englishSource": "This app wants your account to authenticate a Guardian request"
+  },
+  "dappMultisigProposalApprovalRequest": {
+    "message": "Cette application souhaite que votre compte cosigne une proposition multisig",
+    "englishSource": "This app wants your account to cosign a multisig proposal"
+  },
+  "confirmGuardianAuth": {
+    "message": "Confirmer la demande de Guardian",
+    "englishSource": "Confirm Guardian request"
+  },
+  "confirmMultisigProposal": {
+    "message": "Approuver la proposition multisig",
+    "englishSource": "Approve multisig proposal"
+  },
+  "guardianAuthSessionGrantTitle": {
+    "message": "Delegate Guardian session",
+    "englishSource": "(untranslated)",
+    "rejectedSource": "Delegate Guardian session"
+  },
+  "guardianAuthRevokeAllTitle": {
+    "message": "Révoquer toutes les sessions Guardian",
+    "englishSource": "Revoke all Guardian sessions"
+  },
+  "guardianAuthLookupTitle": {
+    "message": "Consultez la rubrique « Compte Guardian »",
+    "englishSource": "Look up Guardian account"
+  },
+  "guardianAuthAccountRequestTitle": {
+    "message": "Autoriser une demande Guardian",
+    "englishSource": "Authorize Guardian request"
+  },
+  "guardianAuthSessionGrantDescription": {
+    "message": "Cela crée une clé de session temporaire sur $guardian$ qui peut agir pour chaque compte cosigné par ce signataire jusqu’à son expiration.",
+    "englishSource": "This creates a temporary session key on $guardian$ that can act for every account cosigned by this signer until it expires.",
+    "placeholders": {
+      "guardian": {
+        "content": "$1"
+      }
+    }
+  },
+  "guardianAuthSessionGrantDescriptionNoEndpoint": {
+    "message": "Cela crée une clé de session temporaire qui peut être utilisée pour tous les comptes cosignés par ce signataire jusqu’à son expiration.",
+    "englishSource": "This creates a temporary session key that can act for every account cosigned by this signer until it expires."
+  },
+  "guardianAuthRevokeAllDescription": {
+    "message": "Cette opération révoque toutes les sessions Guardian actives associées à votre clé de signature sur $guardian$.",
+    "englishSource": "This revokes every active Guardian session associated with your signing key on $guardian$.",
+    "placeholders": {
+      "guardian": {
+        "content": "$1"
+      }
+    }
+  },
+  "guardianAuthRevokeAllDescriptionNoEndpoint": {
+    "message": "Cela révoque toutes les sessions Guardian actives associées à votre clé de signature.",
+    "englishSource": "This revokes every active Guardian session associated with your signing key."
+  },
+  "guardianAuthLookupDescription": {
+    "message": "Ceci authentifie une requête de recherche concernant votre engagement de clé sur $guardian$.",
+    "englishSource": "This authenticates a lookup query for your key commitment on $guardian$.",
+    "placeholders": {
+      "guardian": {
+        "content": "$1"
+      }
+    }
+  },
+  "guardianAuthLookupDescriptionNoEndpoint": {
+    "message": "Ceci authentifie une requête de recherche concernant votre engagement de clé.",
+    "englishSource": "This authenticates a lookup query for your key commitment."
+  },
+  "guardianAuthAccountRequestDescription": {
+    "message": "Ceci authentifie une requête concernant le compte multisig $account$ sur $guardian$.",
+    "englishSource": "This authenticates a request for multisig account $account$ on $guardian$.",
+    "placeholders": {
+      "account": {
+        "content": "$1"
+      },
+      "guardian": {
+        "content": "$2"
+      }
+    }
+  },
+  "guardianAuthAccountRequestDescriptionNoEndpoint": {
+    "message": "Ceci authentifie une requête concernant le compte multisig $account$.",
+    "englishSource": "This authenticates a request for multisig account $account$.",
+    "placeholders": {
+      "account": {
+        "content": "$1"
+      }
+    }
+  },
+  "signerCommitmentLabel": {
+    "message": "Engagement du signataire",
+    "englishSource": "Signer commitment"
+  },
+  "sessionKeyLabel": {
+    "message": "Clé de session",
+    "englishSource": "Session key"
+  },
+  "validFromLabel": {
+    "message": "Valable à partir du",
+    "englishSource": "Valid from"
+  },
+  "expiresLabel": {
+    "message": "Expire",
+    "englishSource": "Expires"
+  },
+  "scopeLabel": {
+    "message": "Champ d’application",
+    "englishSource": "Scope"
+  },
+  "guardianKeyLabel": {
+    "message": "Clé Guardian",
+    "englishSource": "Guardian key"
+  },
+  "actionLabel": {
+    "message": "Action",
+    "englishSource": "Action"
+  },
+  "targetAccountLabel": {
+    "message": "Compte cible",
+    "englishSource": "Target account"
+  },
+  "timestampLabel": {
+    "message": "Horodatage",
+    "englishSource": "Timestamp"
+  },
+  "payloadLabel": {
+    "message": "Chargement utile",
+    "englishSource": "Payload"
+  },
+  "digestLabel": {
+    "message": "Résumé",
+    "englishSource": "Digest"
+  },
+  "formatLabel": {
+    "message": "Format",
+    "englishSource": "Format"
+  },
+  "guardianAuthLegacyFormat": {
+    "message": "Horodatage du compte",
+    "englishSource": "Account timestamp"
+  },
+  "guardianAuthRevokeAllAction": {
+    "message": "Révoquer toutes les sessions",
+    "englishSource": "Revoke all sessions"
+  },
+  "guardianAuthLookupAction": {
+    "message": "Recherche de compte",
+    "englishSource": "Account lookup"
+  },
+  "guardianAuthDefaultAction": {
+    "message": "Demande relative au compte",
+    "englishSource": "Account request"
+  },
+  "multisigProposalTitle": {
+    "message": "Proposition de cosignature multisig",
+    "englishSource": "Cosign multisig proposal"
+  },
+  "multisigProposalDescription": {
+    "message": "Vous cosignez une proposition de transaction pour le compte multisig $account$.",
+    "englishSource": "You are cosigning a transaction proposal for multisig account $account$.",
+    "placeholders": {
+      "account": {
+        "content": "$1"
+      }
+    }
+  },
+  "multisigAccountLabel": {
+    "message": "Compte multisig",
+    "englishSource": "Multisig account"
+  },
+  "proposalCommitmentLabel": {
+    "message": "Engagement relatif à la proposition",
+    "englishSource": "Proposal commitment"
   }
 }

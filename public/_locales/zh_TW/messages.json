@@ -17743,5 +17743,182 @@
   "marketDepositEstimatedCreditLabel": {
     "message": "已計入 Hyperliquid",
     "englishSource": "Credited to Hyperliquid"
+  },
+  "dappGuardianAuthRequest": {
+    "message": "此應用程式要求您的帳戶對一項Guardian請求進行驗證",
+    "englishSource": "This app wants your account to authenticate a Guardian request"
+  },
+  "dappMultisigProposalApprovalRequest": {
+    "message": "此應用程式希望您的帳戶對多簽名提案進行共同簽署",
+    "englishSource": "This app wants your account to cosign a multisig proposal"
+  },
+  "confirmGuardianAuth": {
+    "message": "確認Guardian請求",
+    "englishSource": "Confirm Guardian request"
+  },
+  "confirmMultisigProposal": {
+    "message": "批准多簽提案",
+    "englishSource": "Approve multisig proposal"
+  },
+  "guardianAuthSessionGrantTitle": {
+    "message": "Guardian 會話授權",
+    "englishSource": "Delegate Guardian session"
+  },
+  "guardianAuthRevokeAllTitle": {
+    "message": "撤銷所有Guardian會話",
+    "englishSource": "Revoke all Guardian sessions"
+  },
+  "guardianAuthLookupTitle": {
+    "message": "查閱Guardian帳戶",
+    "englishSource": "Look up Guardian account"
+  },
+  "guardianAuthAccountRequestTitle": {
+    "message": "授權Guardian請求",
+    "englishSource": "Authorize Guardian request"
+  },
+  "guardianAuthSessionGrantDescription": {
+    "message": "這會在 $guardian$ 上建立一個臨時會話金鑰，該金鑰在過期前可代表此簽署者共同簽署的所有帳戶進行操作。",
+    "englishSource": "This creates a temporary session key on $guardian$ that can act for every account cosigned by this signer until it expires.",
+    "placeholders": {
+      "guardian": {
+        "content": "$1"
+      }
+    }
+  },
+  "guardianAuthSessionGrantDescriptionNoEndpoint": {
+    "message": "這會產生一個臨時會話金鑰，在過期前可適用於所有由該簽署人共同簽署的帳戶。",
+    "englishSource": "This creates a temporary session key that can act for every account cosigned by this signer until it expires."
+  },
+  "guardianAuthRevokeAllDescription": {
+    "message": "此操作將撤銷所有與您在 $guardian$ 上的簽名金鑰相關聯的活躍 Guardian 會話。",
+    "englishSource": "This revokes every active Guardian session associated with your signing key on $guardian$.",
+    "placeholders": {
+      "guardian": {
+        "content": "$1"
+      }
+    }
+  },
+  "guardianAuthRevokeAllDescriptionNoEndpoint": {
+    "message": "此操作將撤銷所有與您的簽署金鑰相關聯的活躍Guardian會話。",
+    "englishSource": "This revokes every active Guardian session associated with your signing key."
+  },
+  "guardianAuthLookupDescription": {
+    "message": "此操作用於驗證您針對 $guardian$ 的金鑰承諾所發起的查詢。",
+    "englishSource": "This authenticates a lookup query for your key commitment on $guardian$.",
+    "placeholders": {
+      "guardian": {
+        "content": "$1"
+      }
+    }
+  },
+  "guardianAuthLookupDescriptionNoEndpoint": {
+    "message": "此操作用於驗證您對密鑰承諾的查詢。",
+    "englishSource": "This authenticates a lookup query for your key commitment."
+  },
+  "guardianAuthAccountRequestDescription": {
+    "message": "此操作用於驗證針對 $guardian$ 上的多簽帳戶 $account$ 所發出的請求。",
+    "englishSource": "This authenticates a request for multisig account $account$ on $guardian$.",
+    "placeholders": {
+      "account": {
+        "content": "$1"
+      },
+      "guardian": {
+        "content": "$2"
+      }
+    }
+  },
+  "guardianAuthAccountRequestDescriptionNoEndpoint": {
+    "message": "此操作用於驗證針對多簽帳戶 $account$ 的請求。",
+    "englishSource": "This authenticates a request for multisig account $account$.",
+    "placeholders": {
+      "account": {
+        "content": "$1"
+      }
+    }
+  },
+  "signerCommitmentLabel": {
+    "message": "簽署者承諾",
+    "englishSource": "Signer commitment"
+  },
+  "sessionKeyLabel": {
+    "message": "會話金鑰",
+    "englishSource": "Session key"
+  },
+  "validFromLabel": {
+    "message": "生效日期：",
+    "englishSource": "Valid from"
+  },
+  "expiresLabel": {
+    "message": "到期",
+    "englishSource": "Expires"
+  },
+  "scopeLabel": {
+    "message": "適用範圍",
+    "englishSource": "Scope"
+  },
+  "guardianKeyLabel": {
+    "message": "Guardian金鑰",
+    "englishSource": "Guardian key"
+  },
+  "actionLabel": {
+    "message": "操作",
+    "englishSource": "Action"
+  },
+  "targetAccountLabel": {
+    "message": "目標帳戶",
+    "englishSource": "Target account"
+  },
+  "timestampLabel": {
+    "message": "時間戳記",
+    "englishSource": "Timestamp"
+  },
+  "payloadLabel": {
+    "message": "有效載荷",
+    "englishSource": "Payload"
+  },
+  "digestLabel": {
+    "message": "摘要",
+    "englishSource": "Digest"
+  },
+  "formatLabel": {
+    "message": "格式",
+    "englishSource": "Format"
+  },
+  "guardianAuthLegacyFormat": {
+    "message": "帳戶時間戳記",
+    "englishSource": "Account timestamp"
+  },
+  "guardianAuthRevokeAllAction": {
+    "message": "撤銷所有會話",
+    "englishSource": "Revoke all sessions"
+  },
+  "guardianAuthLookupAction": {
+    "message": "帳戶查詢",
+    "englishSource": "Account lookup"
+  },
+  "guardianAuthDefaultAction": {
+    "message": "帳戶請求",
+    "englishSource": "Account request"
+  },
+  "multisigProposalTitle": {
+    "message": "多簽名共同簽署提案",
+    "englishSource": "Cosign multisig proposal"
+  },
+  "multisigProposalDescription": {
+    "message": "您正在為多簽帳戶 $account$ 的交易提案進行共同簽署。",
+    "englishSource": "You are cosigning a transaction proposal for multisig account $account$.",
+    "placeholders": {
+      "account": {
+        "content": "$1"
+      }
+    }
+  },
+  "multisigAccountLabel": {
+    "message": "多簽帳戶",
+    "englishSource": "Multisig account"
+  },
+  "proposalCommitmentLabel": {
+    "message": "提案承諾",
+    "englishSource": "Proposal commitment"
   }
 }

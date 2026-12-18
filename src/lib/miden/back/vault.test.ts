@@ -259,8 +259,15 @@ const mockDeleteHotKey = jest.fn(async (_ciphertext: string) => {});
 jest.mock('lib/secure-hot-key', () => ({
   revealHotKey: (...a: unknown[]) => mockRevealHotKey(...(a as [string])),
   deleteHotKey: (...a: unknown[]) => mockDeleteHotKey(...(a as [string])),
-  generateHotKey: jest.fn(),
-  signHotDigest: jest.fn()
+  generateHotKey: jest.fn(async (_scheme?: string, wrapWasm?: <T>(op: () => Promise<T>) => Promise<T>) =>
+    wrapWasm
+      ? wrapWasm(async () => ({ ciphertext: '', publicKeyHex: '', commitmentHex: '' }))
+      : { ciphertext: '', publicKeyHex: '', commitmentHex: '' }
+  ),
+  signHotDigest: jest.fn(
+    async (ciphertext: string, _wordHex: string, wrapJs?: (op: () => Promise<string>) => Promise<string>) =>
+      wrapJs && !ciphertext.includes(':') ? wrapJs(async () => '') : ''
+  )
 }));
 
 // provideRecoverySeed, spawnFromMidenClient and importHotKeyPair check signer membership
@@ -2273,8 +2280,16 @@ it('stages a fresh ECDSA hot key and the deterministic ECDSA recovery key for th
     return recoveryKey(key('01' + ecdsaColdPublicKey, ecdsaColdCommitment));
   });
   AuthSecretKey.rpoFalconWithRNG.mockImplementation(() => recoveryKey(key('02' + 'd4'.repeat(897), '99'.repeat(32))));
-  native.generateHotKey.mockImplementationOnce(async scheme => (scheme === 'ecdsa' ? ecdsaHot : falconHot));
-  native.signHotDigest.mockResolvedValueOnce('aabb');
+  native.generateHotKey.mockImplementationOnce(async (_scheme, wrapWasm) => {
+    expect(currentWasmHold).toBeNull();
+    if (wrapWasm) await wrapWasm(async () => undefined);
+    return ecdsaHot;
+  });
+  native.signHotDigest.mockImplementationOnce(async (ciphertext, _wordHex, wrapJs) => {
+    expect(currentWasmHold).toBeNull();
+    if (wrapJs && !ciphertext.includes(':')) return wrapJs(async () => 'aabb');
+    return 'aabb';
+  });
   PublicKey.deserialize.mockImplementationOnce((bytes: Uint8Array) => {
     const hex = Buffer.from(bytes).toString('hex');
     if (hex === '01' + ecdsaHot.publicKeyHex) return key(hex, ecdsaHot.commitmentHex);
@@ -2283,6 +2298,7 @@ it('stages a fresh ECDSA hot key and the deterministic ECDSA recovery key for th
   });
   Signature.deserialize.mockImplementationOnce(() => ({ free: jest.fn() }));
   await Repo.transactions.add(transaction);
+  (globalThis as any).__vaultTestLockLabels = [];
   try {
     await expect(vault.prepareRecoveryTransaction(transaction.id)).resolves.toEqual({ ready: true });
     expect(await Repo.transactions.get(transaction.id)).toMatchObject({
@@ -2304,6 +2320,10 @@ it('stages a fresh ECDSA hot key and the deterministic ECDSA recovery key for th
     expect(await isStored(keys.accColdSecretKey(ecdsaColdPublicKey))).toBe(false);
     await expect(restarted.prepareRecoveryTransaction(transaction.id)).resolves.toEqual({ ready: true });
     expect(native.generateHotKey).toHaveBeenCalledTimes(1);
+    expect((globalThis as any).__vaultTestLockLabels).toEqual(
+      expect.arrayContaining(['generate-signature-switch-everyday-key', 'verify-signature-switch-everyday-key'])
+    );
+    expect((globalThis as any).__vaultTestLockLabels).not.toContain('verify-signature-switch-everyday-key-sign');
   } finally {
     AuthSecretKey.ecdsaWithRNG.mockImplementation(originalEcdsa);
     AuthSecretKey.rpoFalconWithRNG.mockImplementation(originalFalcon);
@@ -2335,8 +2355,14 @@ it('releases the generated Falcon wrapper when staging cannot save its ciphertex
     PublicKey: { deserialize: jest.Mock };
     Signature: { deserialize: jest.Mock };
   }>('@miden-sdk/miden-sdk/lazy');
-  native.generateHotKey.mockResolvedValueOnce(hot);
-  native.signHotDigest.mockResolvedValueOnce('aabb');
+  native.generateHotKey.mockImplementationOnce(async (_scheme, wrapWasm) => {
+    if (wrapWasm) await wrapWasm(async () => undefined);
+    return hot;
+  });
+  native.signHotDigest.mockImplementationOnce(async (ciphertext, _wordHex, wrapJs) => {
+    if (wrapJs && !ciphertext.includes(':')) return wrapJs(async () => 'aabb');
+    return 'aabb';
+  });
   const publicKey = (commitmentHex: string) => ({
     serialize: () => Buffer.from('02' + 'b2'.repeat(897), 'hex'),
     toCommitment: () => ({ toHex: () => commitmentHex, free: jest.fn() }),
@@ -2353,6 +2379,7 @@ it('releases the generated Falcon wrapper when staging cannot save its ciphertex
   const persist = jest.spyOn(vault, 'persistNewHotKey').mockRejectedValueOnce(new Error('Temporary key write failure'));
   const log = jest.spyOn(console, 'warn').mockImplementation(() => {});
   await Repo.transactions.add(transaction);
+  (globalThis as any).__vaultTestLockLabels = [];
   try {
     await expect(vault.prepareRecoveryTransaction(transaction.id)).rejects.toThrow('Temporary key write failure');
     expect(persist).toHaveBeenCalledWith(hot.publicKeyHex, hot.ciphertext);
