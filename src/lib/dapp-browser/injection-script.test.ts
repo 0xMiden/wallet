@@ -1126,6 +1126,93 @@ describe('cosign & multisig proposal approval', () => {
     });
     await expect(p).rejects.toMatchObject({ name: 'NotGrantedMidenWalletError', message: 'NOT_GRANTED' });
   });
+
+  it('rejects invalid binary field types, encodes non-zero byteOffset views/strings identically, and decodes optional publicKey symmetrically', async () => {
+    const win = makeWindow();
+    inject(win);
+    await callAndResolve(win, () => win.midenWallet.connect('ALL', 'testnet', []), {
+      network: 'testnet',
+      accountId: '0xabc',
+      privateDataPermission: 'ALL',
+      allowedPrivateData: [],
+      publicKey: u8ToB64Local(new Uint8Array([1, 2]))
+    });
+
+    await expect(
+      win.midenWallet.requestGuardianAuth({
+        version: 1,
+        kind: 'accountRequest',
+        signerCommitment: '0x' + '11'.repeat(32),
+        accountId: 'mtst1ms',
+        timestamp: 1,
+        requestPayload: 123
+      })
+    ).rejects.toThrow('requestPayload must be a Uint8Array or Base64 string');
+
+    await expect(
+      win.midenWallet.requestMultisigProposalApproval({
+        version: 1,
+        txSummary: 123
+      })
+    ).rejects.toThrow('txSummary must be a Uint8Array or Base64 string');
+
+    const backing = new Uint8Array([9, 1, 2, 3, 9]);
+    const cases: [string, unknown, number[] | undefined, number[] | undefined][] = [
+      ['subarray', backing.subarray(1, 4), undefined, [9, 10]],
+      ['dataview', new DataView(backing.buffer, 1, 3), [3, 4], undefined],
+      ['string', 'AQID', undefined, undefined]
+    ];
+
+    for (const [label, value, expectedAuthPubkey, expectedPropPubkey] of cases) {
+      const authP = win.midenWallet.requestGuardianAuth({
+        version: 1,
+        kind: 'accountRequest',
+        signerCommitment: '0x' + '11'.repeat(32),
+        accountId: 'mtst1ms',
+        timestamp: 1,
+        requestPayload: value
+      });
+      const authMsg = lastMessage(win);
+      expect(authMsg.payload).toMatchObject({ operation: { requestPayload: 'AQID' } });
+      respond(win, authMsg.reqId, {
+        type: 'MIDEN_PAGE_RESPONSE',
+        payload: {
+          type: 'GUARDIAN_AUTH_RESPONSE',
+          signature: u8ToB64Local(new Uint8Array([1, 2])),
+          scheme: label === 'dataview' ? 'ecdsa' : 'falcon',
+          ...(expectedAuthPubkey ? { publicKey: u8ToB64Local(new Uint8Array(expectedAuthPubkey)) } : {}),
+          signedCommitment: u8ToB64Local(new Uint8Array([5, 6]))
+        }
+      });
+      const authRes = await authP;
+      expect('publicKey' in authRes).toBe(expectedAuthPubkey !== undefined);
+      expect(authRes.publicKey !== undefined ? Array.from(authRes.publicKey) : undefined).toEqual(expectedAuthPubkey);
+
+      const propP = win.midenWallet.requestMultisigProposalApproval({ txSummary: value });
+      const propMsg = lastMessage(win);
+      expect(propMsg.payload).toMatchObject({ txSummary: 'AQID' });
+      respond(win, propMsg.reqId, {
+        type: 'MIDEN_PAGE_RESPONSE',
+        payload: {
+          type: 'MULTISIG_PROPOSAL_APPROVAL_RESPONSE',
+          signature: u8ToB64Local(new Uint8Array([7, 8])),
+          scheme: label === 'subarray' ? 'ecdsa' : 'falcon',
+          ...(expectedPropPubkey ? { publicKey: u8ToB64Local(new Uint8Array(expectedPropPubkey)) } : {}),
+          signedCommitment: u8ToB64Local(new Uint8Array([11, 12]))
+        }
+      });
+      const propRes = await propP;
+      expect('publicKey' in propRes).toBe(expectedPropPubkey !== undefined);
+      expect(propRes.publicKey !== undefined ? Array.from(propRes.publicKey) : undefined).toEqual(expectedPropPubkey);
+    }
+  });
+
+  it('shares encodeCosignBinary and decodeCosignResponse across cosign methods', () => {
+    expect((INJECTION_SCRIPT.match(/\bfunction encodeCosignBinary\(/g) ?? []).length).toBe(1);
+    expect((INJECTION_SCRIPT.match(/\bencodeCosignBinary\(/g) ?? []).length).toBe(3);
+    expect((INJECTION_SCRIPT.match(/\bfunction decodeCosignResponse\(/g) ?? []).length).toBe(1);
+    expect((INJECTION_SCRIPT.match(/\bdecodeCosignResponse\(/g) ?? []).length).toBe(3);
+  });
 });
 
 describe('account switch (#174)', () => {

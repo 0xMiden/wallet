@@ -833,4 +833,74 @@ describe('guardian cosign methods', () => {
     expect(Array.from(res.signature)).toEqual(Array.from(signature));
     expect(Array.from(res.signedCommitment)).toEqual(Array.from(commitment));
   });
+
+  it('rejects invalid binary field types, encodes non-zero byteOffset views/strings identically, and decodes optional publicKey symmetrically', async () => {
+    const h = await connected();
+    await expect(
+      h.win.midenWallet.requestGuardianAuth({
+        version: 1,
+        kind: 'accountRequest',
+        signerCommitment: '0x' + '11'.repeat(32),
+        accountId: '0x' + '22'.repeat(15),
+        timestamp: 1,
+        requestPayload: 123
+      })
+    ).rejects.toThrow('requestPayload must be a Uint8Array or Base64 string');
+
+    await expect(
+      h.win.midenWallet.requestMultisigProposalApproval({
+        version: 1,
+        txSummary: 123
+      })
+    ).rejects.toThrow('txSummary must be a Uint8Array or Base64 string');
+
+    const backing = new Uint8Array([9, 1, 2, 3, 9]);
+    const cases: [string, unknown, number[] | undefined, number[] | undefined][] = [
+      ['subarray', backing.subarray(1, 4), undefined, [9, 10]],
+      ['dataview', new DataView(backing.buffer, 1, 3), [3, 4], undefined],
+      ['string', 'AQID', undefined, undefined]
+    ];
+
+    for (const [label, value, expectedAuthPubkey, expectedPropPubkey] of cases) {
+      const authP = h.win.midenWallet.requestGuardianAuth({
+        version: 1,
+        kind: 'accountRequest',
+        signerCommitment: '0x' + '11'.repeat(32),
+        accountId: '0x' + '22'.repeat(15),
+        timestamp: 1,
+        requestPayload: value
+      });
+      expect(h.last().payload).toMatchObject({ operation: { requestPayload: 'AQID' } });
+      h.answer(h.last().reqId, {
+        type: 'GUARDIAN_AUTH_RESPONSE',
+        signature: b64(new Uint8Array([1, 2])),
+        scheme: label === 'dataview' ? 'ecdsa' : 'falcon',
+        ...(expectedAuthPubkey ? { publicKey: b64(new Uint8Array(expectedAuthPubkey)) } : {}),
+        signedCommitment: b64(new Uint8Array([5, 6]))
+      });
+      const authRes = await authP;
+      expect('publicKey' in authRes).toBe(expectedAuthPubkey !== undefined);
+      expect(authRes.publicKey !== undefined ? Array.from(authRes.publicKey) : undefined).toEqual(expectedAuthPubkey);
+
+      const propP = h.win.midenWallet.requestMultisigProposalApproval({ txSummary: value });
+      expect(h.last().payload).toMatchObject({ txSummary: 'AQID' });
+      h.answer(h.last().reqId, {
+        type: 'MULTISIG_PROPOSAL_APPROVAL_RESPONSE',
+        signature: b64(new Uint8Array([7, 8])),
+        scheme: label === 'subarray' ? 'ecdsa' : 'falcon',
+        ...(expectedPropPubkey ? { publicKey: b64(new Uint8Array(expectedPropPubkey)) } : {}),
+        signedCommitment: b64(new Uint8Array([11, 12]))
+      });
+      const propRes = await propP;
+      expect('publicKey' in propRes).toBe(expectedPropPubkey !== undefined);
+      expect(propRes.publicKey !== undefined ? Array.from(propRes.publicKey) : undefined).toEqual(expectedPropPubkey);
+    }
+  });
+
+  it('shares encodeCosignBinary and decodeCosignResponse across cosign methods', () => {
+    expect((SOURCE.match(/\bfunction encodeCosignBinary\(/g) ?? []).length).toBe(1);
+    expect((SOURCE.match(/\bencodeCosignBinary\(/g) ?? []).length).toBe(3);
+    expect((SOURCE.match(/\bfunction decodeCosignResponse\(/g) ?? []).length).toBe(1);
+    expect((SOURCE.match(/\bdecodeCosignResponse\(/g) ?? []).length).toBe(3);
+  });
 });

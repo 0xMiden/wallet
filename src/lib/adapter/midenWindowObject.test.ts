@@ -5,6 +5,8 @@ import {
   WalletAdapterNetwork,
   WalletError
 } from '@miden-sdk/miden-wallet-adapter-base';
+import fs from 'fs';
+import path from 'path';
 
 import * as client from 'lib/adapter/client';
 import {
@@ -738,6 +740,133 @@ describe('MidenWindowObject', () => {
       await expect(connected.requestMultisigProposalApproval({ version: 2 as 1, txSummary: 'AQID' })).rejects.toThrow(
         'Unsupported proposal approval request version'
       );
+    });
+
+    it('rejects invalid binary field types, encodes non-zero byteOffset views/strings identically, and decodes optional publicKey symmetrically', async () => {
+      const connected = makeConnected();
+      connected.publicKey = new Uint8Array(32).fill(1);
+      const backing = new Uint8Array([9, 1, 2, 3, 9]);
+      const subarray = backing.subarray(1, 4);
+      const dataView = new DataView(backing.buffer, 1, 3);
+
+      await expect(
+        connected.requestGuardianAuth({
+          version: 1,
+          kind: 'accountRequest',
+          signerCommitment: '0x' + '11'.repeat(32),
+          accountId: 'mtst1ms',
+          timestamp: 1_700_000_000_000,
+          requestPayload: 123 as unknown as string
+        })
+      ).rejects.toThrow(new WalletError('requestPayload must be a Uint8Array or Base64 string'));
+
+      await expect(
+        connected.requestMultisigProposalApproval({
+          version: 1,
+          txSummary: 123 as unknown as string
+        })
+      ).rejects.toThrow(new WalletError('txSummary must be a Uint8Array or Base64 string'));
+
+      mockClient.requestGuardianAuth
+        .mockResolvedValueOnce({
+          signature: Buffer.from([1, 2]).toString('base64'),
+          scheme: 'ecdsa',
+          signedCommitment: Buffer.from([3, 4]).toString('base64')
+        })
+        .mockResolvedValueOnce({
+          signature: Buffer.from([5, 6]).toString('base64'),
+          scheme: 'ecdsa',
+          publicKey: Buffer.from([7, 8]).toString('base64'),
+          signedCommitment: Buffer.from([9, 10]).toString('base64')
+        })
+        .mockResolvedValueOnce({
+          signature: Buffer.from([11, 12]).toString('base64'),
+          scheme: 'falcon',
+          signedCommitment: Buffer.from([13, 14]).toString('base64')
+        });
+
+      const subAuth = await connected.requestGuardianAuth({
+        version: 1,
+        kind: 'accountRequest',
+        signerCommitment: '0x' + '11'.repeat(32),
+        accountId: 'mtst1ms',
+        timestamp: 1,
+        requestPayload: subarray
+      });
+      expect(mockClient.requestGuardianAuth).toHaveBeenLastCalledWith(
+        ADDRESS,
+        '01'.repeat(32),
+        expect.objectContaining({ requestPayload: 'AQID' })
+      );
+      expect('publicKey' in subAuth).toBe(false);
+
+      const dvAuth = await connected.requestGuardianAuth({
+        version: 1,
+        kind: 'accountRequest',
+        signerCommitment: '0x' + '11'.repeat(32),
+        accountId: 'mtst1ms',
+        timestamp: 2,
+        requestPayload: dataView as unknown as Uint8Array
+      });
+      expect(mockClient.requestGuardianAuth).toHaveBeenLastCalledWith(
+        ADDRESS,
+        '01'.repeat(32),
+        expect.objectContaining({ requestPayload: 'AQID' })
+      );
+      expect(dvAuth.publicKey).toEqual(new Uint8Array([7, 8]));
+
+      await connected.requestGuardianAuth({
+        version: 1,
+        kind: 'accountRequest',
+        signerCommitment: '0x' + '11'.repeat(32),
+        accountId: 'mtst1ms',
+        timestamp: 3,
+        requestPayload: 'AQID'
+      });
+      expect(mockClient.requestGuardianAuth).toHaveBeenLastCalledWith(
+        ADDRESS,
+        '01'.repeat(32),
+        expect.objectContaining({ requestPayload: 'AQID' })
+      );
+
+      mockClient.requestMultisigProposalApproval
+        .mockResolvedValueOnce({
+          signature: Buffer.from([21, 22]).toString('base64'),
+          scheme: 'ecdsa',
+          publicKey: Buffer.from([23, 24]).toString('base64'),
+          signedCommitment: Buffer.from([25, 26]).toString('base64')
+        })
+        .mockResolvedValueOnce({
+          signature: Buffer.from([27, 28]).toString('base64'),
+          scheme: 'falcon',
+          signedCommitment: Buffer.from([29, 30]).toString('base64')
+        })
+        .mockResolvedValueOnce({
+          signature: Buffer.from([31, 32]).toString('base64'),
+          scheme: 'falcon',
+          signedCommitment: Buffer.from([33, 34]).toString('base64')
+        });
+
+      const subProp = await connected.requestMultisigProposalApproval({ txSummary: subarray });
+      expect(mockClient.requestMultisigProposalApproval).toHaveBeenLastCalledWith(ADDRESS, '01'.repeat(32), 'AQID', {});
+      expect(subProp.publicKey).toEqual(new Uint8Array([23, 24]));
+
+      const dvProp = await connected.requestMultisigProposalApproval({
+        txSummary: dataView as unknown as Uint8Array
+      });
+      expect(mockClient.requestMultisigProposalApproval).toHaveBeenLastCalledWith(ADDRESS, '01'.repeat(32), 'AQID', {});
+      expect('publicKey' in dvProp).toBe(false);
+
+      await connected.requestMultisigProposalApproval({ txSummary: 'AQID' });
+      expect(mockClient.requestMultisigProposalApproval).toHaveBeenLastCalledWith(ADDRESS, '01'.repeat(32), 'AQID', {});
+    });
+
+    it('shares encodeCosignBinary and decodeCosignResponse across cosign methods', () => {
+      const source = fs.readFileSync(path.join(__dirname, 'midenWindowObject.ts'), 'utf8');
+      expect((source.match(/\bfunction encodeCosignBinary\(/g) ?? []).length).toBe(1);
+      expect((source.match(/\bencodeCosignBinary\(/g) ?? []).length).toBe(3);
+      expect((source.match(/\bfunction decodeCosignResponse\(/g) ?? []).length).toBe(1);
+      expect((source.match(/\bdecodeCosignResponse\(/g) ?? []).length).toBe(3);
     });
   });
 });

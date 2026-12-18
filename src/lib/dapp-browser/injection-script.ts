@@ -206,6 +206,25 @@ export const INJECTION_SCRIPT = `
     return Array.from(bytes).map(b => b.toString(16).padStart(2, '0')).join('');
   }
 
+  function encodeCosignBinary(value, fieldName) {
+    if (typeof value === 'string') {
+      return value;
+    }
+    if (value instanceof Uint8Array || ArrayBuffer.isView(value)) {
+      return u8ToB64(new Uint8Array(value.buffer, value.byteOffset, value.byteLength));
+    }
+    throw new Error(fieldName + ' must be a Uint8Array or Base64 string');
+  }
+
+  function decodeCosignResponse(res) {
+    return {
+      signature: b64ToU8(res.signature),
+      scheme: res.scheme,
+      ...(res.publicKey !== undefined ? { publicKey: b64ToU8(res.publicKey) } : {}),
+      signedCommitment: b64ToU8(res.signedCommitment)
+    };
+  }
+
   // Follows the wallet's current account after connect (#174), the way the extension's window
   // object does: a 10 s poll of this origin's grant. The next poll starts only once the last one
   // settles, so a slow answer never stacks polls; only disconnect() stops it.
@@ -475,15 +494,7 @@ export const INJECTION_SCRIPT = `
       }
       let wireOperation = operation;
       if (operation.kind === 'accountRequest' && operation.requestPayload !== undefined) {
-        let requestPayloadB64;
-        if (typeof operation.requestPayload === 'string') {
-          requestPayloadB64 = operation.requestPayload;
-        } else if (operation.requestPayload instanceof Uint8Array || ArrayBuffer.isView(operation.requestPayload)) {
-          const view = operation.requestPayload;
-          requestPayloadB64 = u8ToB64(new Uint8Array(view.buffer, view.byteOffset, view.byteLength));
-        } else {
-          throw new Error('requestPayload must be a Uint8Array or Base64 string');
-        }
+        const requestPayloadB64 = encodeCosignBinary(operation.requestPayload, 'requestPayload');
         wireOperation = Object.assign({}, operation, { requestPayload: requestPayloadB64 });
       }
       const res = await request({
@@ -493,12 +504,7 @@ export const INJECTION_SCRIPT = `
         sourcePublicKey: bytesToHex(this.publicKey),
         operation: wireOperation
       });
-      return {
-        signature: b64ToU8(res.signature),
-        scheme: res.scheme,
-        ...(res.publicKey !== undefined ? { publicKey: b64ToU8(res.publicKey) } : {}),
-        signedCommitment: b64ToU8(res.signedCommitment)
-      };
+      return decodeCosignResponse(res);
     }
 
     async requestMultisigProposalApproval(proposalRequest) {
@@ -511,18 +517,7 @@ export const INJECTION_SCRIPT = `
       if (proposalRequest.version !== undefined && proposalRequest.version !== 1) {
         throw new Error('Unsupported proposal approval request version');
       }
-      let txSummaryB64;
-      if (typeof proposalRequest.txSummary === 'string') {
-        txSummaryB64 = proposalRequest.txSummary;
-      } else if (
-        proposalRequest.txSummary instanceof Uint8Array ||
-        ArrayBuffer.isView(proposalRequest.txSummary)
-      ) {
-        const view = proposalRequest.txSummary;
-        txSummaryB64 = u8ToB64(new Uint8Array(view.buffer, view.byteOffset, view.byteLength));
-      } else {
-        throw new Error('txSummary must be a Uint8Array or Base64 string');
-      }
+      const txSummaryB64 = encodeCosignBinary(proposalRequest.txSummary, 'txSummary');
       const res = await request({
         type: 'MULTISIG_PROPOSAL_APPROVAL_REQUEST',
         version: 1,
@@ -540,12 +535,7 @@ export const INJECTION_SCRIPT = `
           ? { signerCommitment: proposalRequest.signerCommitment }
           : {})
       });
-      return {
-        signature: b64ToU8(res.signature),
-        scheme: res.scheme,
-        ...(res.publicKey !== undefined ? { publicKey: b64ToU8(res.publicKey) } : {}),
-        signedCommitment: b64ToU8(res.signedCommitment)
-      };
+      return decodeCosignResponse(res);
     }
 
     // Mirrors the extension's refusal; there is no wire message.

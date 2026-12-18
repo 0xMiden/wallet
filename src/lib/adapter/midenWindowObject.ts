@@ -45,6 +45,35 @@ import { TransactionOutput } from 'lib/miden/db/types';
 import { b64ToU8, bytesToHex, u8ToB64 } from 'lib/shared/helpers';
 import { AuthScheme, GuardianInfo } from 'lib/shared/types';
 
+function encodeCosignBinary(value: unknown, fieldName: string): string {
+  if (typeof value === 'string') {
+    return value;
+  }
+  if (value instanceof Uint8Array || ArrayBuffer.isView(value)) {
+    return u8ToB64(new Uint8Array(value.buffer, value.byteOffset, value.byteLength));
+  }
+  throw new WalletError(`${fieldName} must be a Uint8Array or Base64 string`);
+}
+
+function decodeCosignResponse(res: {
+  signature: string;
+  scheme: AuthScheme;
+  publicKey?: string;
+  signedCommitment: string;
+}): {
+  signature: Uint8Array;
+  scheme: AuthScheme;
+  publicKey?: Uint8Array;
+  signedCommitment: Uint8Array;
+} {
+  return {
+    signature: b64ToU8(res.signature),
+    scheme: res.scheme,
+    ...(res.publicKey !== undefined ? { publicKey: b64ToU8(res.publicKey) } : {}),
+    signedCommitment: b64ToU8(res.signedCommitment)
+  };
+}
+
 export class MidenWindowObject extends EventEmitter<MidenWalletEvents> implements MidenWallet {
   address?: string | undefined;
   publicKey?: Uint8Array | undefined;
@@ -146,17 +175,10 @@ export class MidenWindowObject extends EventEmitter<MidenWalletEvents> implement
     }
     let wireOperation: GuardianAuthOperation;
     if (operation.kind === 'accountRequest') {
-      let requestPayloadB64: string | undefined;
-      if (operation.requestPayload !== undefined) {
-        if (typeof operation.requestPayload === 'string') {
-          requestPayloadB64 = operation.requestPayload;
-        } else if (operation.requestPayload instanceof Uint8Array || ArrayBuffer.isView(operation.requestPayload)) {
-          const view = operation.requestPayload;
-          requestPayloadB64 = u8ToB64(new Uint8Array(view.buffer, view.byteOffset, view.byteLength));
-        } else {
-          throw new WalletError('requestPayload must be a Uint8Array or Base64 string');
-        }
-      }
+      const requestPayloadB64 =
+        operation.requestPayload !== undefined
+          ? encodeCosignBinary(operation.requestPayload, 'requestPayload')
+          : undefined;
       wireOperation = {
         ...(operation.version !== undefined ? { version: operation.version } : {}),
         ...(operation.guardianEndpoint !== undefined ? { guardianEndpoint: operation.guardianEndpoint } : {}),
@@ -171,12 +193,7 @@ export class MidenWindowObject extends EventEmitter<MidenWalletEvents> implement
       wireOperation = operation;
     }
     const res = await requestGuardianAuth(this.address, bytesToHex(this.publicKey), wireOperation);
-    return {
-      signature: b64ToU8(res.signature),
-      scheme: res.scheme,
-      ...(res.publicKey !== undefined ? { publicKey: b64ToU8(res.publicKey) } : {}),
-      signedCommitment: b64ToU8(res.signedCommitment)
-    };
+    return decodeCosignResponse(res);
   }
 
   async requestMultisigProposalApproval(request: MultisigProposalApprovalRequestInput): Promise<{
@@ -194,27 +211,14 @@ export class MidenWindowObject extends EventEmitter<MidenWalletEvents> implement
     if (request.version !== undefined && request.version !== 1) {
       throw new WalletError('Unsupported proposal approval request version');
     }
-    let txSummaryB64: string;
-    if (typeof request.txSummary === 'string') {
-      txSummaryB64 = request.txSummary;
-    } else if (request.txSummary instanceof Uint8Array || ArrayBuffer.isView(request.txSummary)) {
-      const view = request.txSummary;
-      txSummaryB64 = u8ToB64(new Uint8Array(view.buffer, view.byteOffset, view.byteLength));
-    } else {
-      throw new WalletError('txSummary must be a Uint8Array or Base64 string');
-    }
+    const txSummaryB64 = encodeCosignBinary(request.txSummary, 'txSummary');
     const res = await requestMultisigProposalApproval(this.address, bytesToHex(this.publicKey), txSummaryB64, {
       ...(request.commitment !== undefined ? { commitment: request.commitment } : {}),
       ...(request.multisigAccountId !== undefined ? { multisigAccountId: request.multisigAccountId } : {}),
       ...(request.guardianEndpoint !== undefined ? { guardianEndpoint: request.guardianEndpoint } : {}),
       ...(request.signerCommitment !== undefined ? { signerCommitment: request.signerCommitment } : {})
     });
-    return {
-      signature: b64ToU8(res.signature),
-      scheme: res.scheme,
-      ...(res.publicKey !== undefined ? { publicKey: b64ToU8(res.publicKey) } : {}),
-      signedCommitment: b64ToU8(res.signedCommitment)
-    };
+    return decodeCosignResponse(res);
   }
 
   async requestConsumableNotes(): Promise<{ consumableNotes: DAppConsumableNote[] }> {
