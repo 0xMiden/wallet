@@ -65,7 +65,21 @@ jest.mock('wagmi', () => ({
   useWriteContract: () => ({ mutateAsync: jest.fn() })
 }));
 
-const SNAPSHOT = {
+interface MockSnapshot {
+  status: 'loading' | 'ready';
+  config: {
+    network: string;
+    'bridge-providers': { epoch: { allocatorUrl: string } };
+    supportedEvmChains: {
+      source: {
+        chainId: number;
+        bridges: { agglayer: { depositEnabled: boolean }; epoch: { depositEnabled: boolean } };
+      };
+    };
+  } | null;
+  lastFetch: null;
+}
+const SNAPSHOT: MockSnapshot = {
   status: 'ready',
   config: {
     network: 'testnet',
@@ -76,31 +90,44 @@ const SNAPSHOT = {
   },
   lastFetch: null
 };
+let mockSnapshot: MockSnapshot = SNAPSHOT;
+let mockFastAvailability: { state: 'loading' | 'available' | 'unavailable' } = { state: 'available' };
 jest.mock('lib/remote-config/use-feature-availability', () => ({
-  useBridgeConfigSnapshot: () => SNAPSHOT,
-  useFeatureAvailability: () => ({ state: 'available' })
+  useBridgeConfigSnapshot: () => {
+    mockUseVersion();
+    return mockSnapshot;
+  },
+  useFeatureAvailability: () => {
+    mockUseVersion();
+    return mockFastAvailability;
+  }
 }));
 jest.mock('lib/remote-config/values', () => {
   const chainId = 11155111;
   const usdc = '0x00000000000000000000000000000000000000c0';
+  const hasConfig = (snapshot: unknown): boolean =>
+    snapshot === undefined || (snapshot as { config?: unknown }).config !== null;
   return {
     selectNativeEthFaucet: () => undefined,
     selectNativeEthToken: () => undefined,
-    selectAgglayerRecoveryConfig: () => ({
-      chainId,
-      contractAddress: '0x00000000000000000000000000000000000000b2',
-      midenBridgeId: '0x3b66e20b5088f25133b69216484652',
-      indexerUrl: 'https://indexer.test',
-      rollupId: 77,
-      evmNetworkId: 0
-    }),
-    selectAgglayerChain: (_snapshot: unknown, wanted?: number) =>
-      wanted === undefined || wanted === chainId
+    selectAgglayerRecoveryConfig: (snapshot: unknown) =>
+      hasConfig(snapshot)
+        ? {
+            chainId,
+            contractAddress: '0x00000000000000000000000000000000000000b2',
+            midenBridgeId: '0x3b66e20b5088f25133b69216484652',
+            indexerUrl: 'https://indexer.test',
+            rollupId: 77,
+            evmNetworkId: 0
+          }
+        : undefined,
+    selectAgglayerChain: (snapshot: unknown, wanted?: number) =>
+      hasConfig(snapshot) && (wanted === undefined || wanted === chainId)
         ? { chainId, bridges: { agglayer: { contractAddress: '0x00000000000000000000000000000000000000b2' } } }
         : null,
     selectEvmUsdc: () => ({ address: usdc, symbol: 'USDC', decimals: 18, chainId }),
-    selectEpochDepositTokens: (_snapshot: unknown, wanted: number) =>
-      wanted === chainId
+    selectEpochDepositTokens: (snapshot: unknown, wanted: number) =>
+      hasConfig(snapshot) && wanted === chainId
         ? [
             {
               key: 'USDC',
@@ -623,6 +650,8 @@ beforeEach(() => {
   mockArrivalError = undefined;
   mockServedChains = [CHAIN_ID];
   mockExtension = false;
+  mockSnapshot = SNAPSHOT;
+  mockFastAvailability = { state: 'available' };
   mockCapVerdict = { state: 'clear', capUsd: 1000, heldUsd: 0, depositUsd: 1 };
   Object.assign(mockEpochState, { status: 'idle', flow: null, quote: null, error: null });
   quoteWith(EPOCH_FEE);
@@ -1510,6 +1539,74 @@ describe('EvmBridgeDepositScreen from a relay source: deduct gas mode', () => {
       expect(mockQuoteRelayFee).toHaveBeenCalledTimes(1);
     });
 
+    it('prices a restored deduct Epoch deposit when fastAvailability starts loading before arriving', async () => {
+      await reviewEpoch();
+      const depositId = mockPending[0]?.id;
+      cleanup();
+
+      let answer: (lock: Awaited<ReturnType<typeof readCompactLockConfig>>) => void = () => undefined;
+      jest.mocked(readCompactLockConfig).mockReturnValueOnce(
+        new Promise(resolve => {
+          answer = resolve;
+        })
+      );
+      mockFastAvailability = { state: 'loading' };
+      await renderRelay(depositId);
+      await arrive();
+
+      expect(mockQuoteRelayFee).not.toHaveBeenCalled();
+      expect(screen.queryByTestId('deposit-address-failed')).not.toBeInTheDocument();
+
+      await act(async () => {
+        mockFastAvailability = { state: 'available' };
+        answer({
+          chainId: CHAIN_ID,
+          compact: KNOWN_COMPACT,
+          allocator: '0x0000000000000000000000000000000000000003',
+          resetPeriod: 2,
+          scope: 0
+        });
+        mockBump();
+      });
+      await settle();
+      expect(mockQuoteRelayFee).toHaveBeenCalledTimes(1);
+    });
+
+    it('waits until bridgeConfig has a non-null config before pricing restored deduct Epoch and Agglayer deposits', async () => {
+      await reviewEpoch();
+      const epochDepositId = mockPending[0]?.id;
+      cleanup();
+
+      mockSnapshot = { status: 'ready', config: null, lastFetch: null };
+      await renderRelay(epochDepositId);
+      await arrive();
+      expect(mockQuoteRelayFee).not.toHaveBeenCalled();
+
+      await act(async () => {
+        mockSnapshot = SNAPSHOT;
+        mockBump();
+      });
+      await settle();
+      expect(mockQuoteRelayFee).toHaveBeenCalledTimes(1);
+
+      cleanup();
+      mockPending = [storedDeductEthDeposit()];
+      mockQuoteRelayFee.mockClear();
+      mockQuoteRelayFee.mockResolvedValue(checkedQuote(DEPOSIT_FEE));
+      mockSnapshot = { status: 'loading', config: null, lastFetch: null };
+      await renderRelay('stored-1');
+      await setRelayBalance(ETH_DEPOSIT);
+      await settle();
+      expect(mockQuoteRelayFee).not.toHaveBeenCalled();
+
+      await act(async () => {
+        mockSnapshot = SNAPSHOT;
+        mockBump();
+      });
+      await settle();
+      expect(mockQuoteRelayFee).toHaveBeenCalledTimes(1);
+    });
+
     it('asks ONE quote for the approval and the deposit as one batch, and deposits the typed amount less that fee', async () => {
       await reviewEpoch();
       await arrive();
@@ -1836,6 +1933,35 @@ describe('EvmBridgeDepositScreen from a relay source: deduct gas mode', () => {
 
     expect(screen.getByTestId('deposit-quote-failed')).toHaveTextContent('depositFlowRelayFeeUnavailable');
     expect(screen.getByTestId('deposit-amount-review')).toBeDisabled();
+  });
+
+  it('waits until bridgeConfig loads before starting a restored sponsor Epoch deposit', async () => {
+    mockRelayMode = 'sponsor';
+    await renderRelay();
+    await pickUsdc();
+    await typeAmount('1.505');
+    await toAddress();
+    const depositId = mockPending[0]?.id;
+    cleanup();
+
+    mockSnapshot = { status: 'loading', config: null, lastFetch: null };
+    mockFastAvailability = { state: 'loading' };
+    await renderRelay(depositId);
+    await setRelayBalance(USDC_DEPOSIT);
+    await settle();
+
+    expect(screen.queryByTestId('deposit-address-failed')).not.toBeInTheDocument();
+    expect(initiateBridgedReceiveTransaction).not.toHaveBeenCalled();
+
+    await act(async () => {
+      mockSnapshot = SNAPSHOT;
+      mockFastAvailability = { state: 'available' };
+      mockBump();
+    });
+    await settle();
+
+    expect(screen.queryByTestId('deposit-address-failed')).not.toBeInTheDocument();
+    expect(initiateBridgedReceiveTransaction).toHaveBeenCalledTimes(1);
   });
 });
 

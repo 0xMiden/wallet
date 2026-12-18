@@ -593,4 +593,51 @@ describe('useRelayFeeReserve', () => {
     await flush();
     expect(result.current.perRelay.epoch).toBe(30_000n);
   });
+
+  it.each<[string, () => Error, number]>([
+    ['blocked', () => new RelayApiError('relayer_unfunded', 503, 'Relayer unfunded'), RELAY_FEE_ESTIMATE_REFRESH_MS],
+    ['no-price', () => new RelayRefusedError('fee-price-unavailable'), RELAY_FEE_RESERVE_RETRY_MS]
+  ])(
+    'discards superseded %s completions after route switch without arming a timer or blocking re-estimation',
+    async (_kind, makeError, delayMs) => {
+      jest.useFakeTimers();
+      mockEstimate.mockReset();
+      let rejectAgglayer: (error: Error) => void = () => undefined;
+      mockEstimate
+        .mockReturnValueOnce(
+          new Promise((_resolve, reject) => {
+            rejectAgglayer = reject;
+          })
+        )
+        .mockResolvedValueOnce({ fee: 15_000n })
+        .mockResolvedValueOnce({ fee: 9_000n });
+
+      const { result, rerender } = renderHook(props => useRelayFeeReserve(props), {
+        initialProps: input({ estimateCalls: AGGLAYER_CALLS })
+      });
+      await flush();
+      expect(mockEstimate).toHaveBeenCalledTimes(1);
+
+      rerender(input({ estimateCalls: { epoch: [CALL] } }));
+      await flush();
+      await flush();
+      expect(result.current.perRelay.epoch).toBe(30_000n);
+
+      await act(async () => rejectAgglayer(makeError()));
+      await flush();
+
+      expect(jest.getTimerCount()).toBe(0);
+      await act(async () => {
+        jest.advanceTimersByTime(delayMs - 1_000);
+      });
+      await flush();
+
+      rerender(input({ estimateCalls: AGGLAYER_CALLS }));
+      await flush();
+      await flush();
+      expect(mockEstimate).toHaveBeenCalledTimes(3);
+      expect(result.current.perRelay.agglayer).toBe(18_000n);
+      expect(result.current.status).toBe('ready');
+    }
+  );
 });

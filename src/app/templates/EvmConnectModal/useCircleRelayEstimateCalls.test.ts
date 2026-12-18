@@ -124,6 +124,20 @@ describe('useCircleRelayEstimateCalls', () => {
     expect(second.result.current.calls).toHaveLength(2);
   });
 
+  it('withholds stale cached calls when revalidation rejects on remount', async () => {
+    mockQuoteExecutorBurn.mockResolvedValueOnce(QUOTE);
+    const first = renderHook(() => useCircleRelayEstimateCalls(SOURCE, EXECUTOR, 'mtst1failedreval', true));
+    await waitFor(() => expect(first.result.current.pending).toBe(false));
+    expect(first.result.current.calls).toHaveLength(2);
+    first.unmount();
+
+    mockQuoteExecutorBurn.mockRejectedValueOnce(new Error('executor down'));
+    const second = renderHook(() => useCircleRelayEstimateCalls(SOURCE, EXECUTOR, 'mtst1failedreval', true));
+    await waitFor(() => expect(mockQuoteExecutorBurn).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(second.result.current.pending).toBe(false));
+    expect(second.result.current).toEqual({ calls: undefined, pending: false });
+  });
+
   it('requests a fresh quote immediately when resetKey advances', async () => {
     const QUOTE_1: CctpBurnQuote = { signedQuote: '0x0506', feeTotalAmount: 30n };
     const QUOTE_2: CctpBurnQuote = { signedQuote: '0x0708', feeTotalAmount: 50n };

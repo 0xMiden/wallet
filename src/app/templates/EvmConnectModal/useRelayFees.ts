@@ -192,9 +192,8 @@ export function useRelayFees({
     allocatorUrl,
     sourceChainId,
     gasMode === 'deduct' &&
-      availableRelayRoutes.includes('epoch') &&
       relayRoute === 'epoch' &&
-      ((estimateActive && amountTyped) || relayStep === 'address')
+      ((estimateActive && amountTyped && availableRelayRoutes.includes('epoch')) || relayStep === 'address')
   );
   const circleEstimate = useCircleRelayEstimateCalls(
     usdcxSource,

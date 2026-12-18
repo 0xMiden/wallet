@@ -19,7 +19,7 @@ export function useCircleRelayEstimateCalls(
   resetKey = 0
 ): { calls: readonly BatchCall[] | undefined; pending: boolean } {
   const target = enabled && source?.route === 'cctp-executor' && executor !== undefined ? { source, executor } : null;
-  const { data, isLoading, isValidating } = useSWR(
+  const { data, error, isLoading, isValidating } = useSWR(
     target === null ? null : ['circle-relay-estimate', target.source, target.executor, midenAccountId, resetKey],
     target === null
       ? null
@@ -43,5 +43,8 @@ export function useCircleRelayEstimateCalls(
       shouldRetryOnError: false
     }
   );
-  return { calls: isValidating ? undefined : data, pending: target !== null && (isLoading || isValidating) };
+  return {
+    calls: error !== undefined || isValidating ? undefined : data,
+    pending: target !== null && (isLoading || isValidating)
+  };
 }

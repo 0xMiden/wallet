@@ -277,8 +277,8 @@ export function useRelayFeeReserve(input: RelayFeeReserveInput): RelayFeeReserve
       readRelayFeeEstimate(source, chainId, calls, feeToken).then(result => {
         inFlightRef.current.delete(routeKey);
         if (!mountedRef.current) return;
-        setEstimates(current => ({ ...current, [routeKey]: result }));
         if (result.kind === 'fee' || result.kind === 'failed') {
+          setEstimates(current => ({ ...current, [routeKey]: result }));
           const existingTimer = retryTimersRef.current.get(routeKey);
           if (existingTimer !== undefined) {
             clearTimeout(existingTimer);
@@ -287,10 +287,12 @@ export function useRelayFeeReserve(input: RelayFeeReserveInput): RelayFeeReserve
           settledRef.current.set(routeKey, { kind: result.kind, callsSig });
           return;
         }
-        if (!canRetryRef.current) {
+        const stillWanted = canRetryRef.current && wantedRef.current.some(entry => entry.routeKey === routeKey);
+        if (!stillWanted) {
           settledRef.current.delete(routeKey);
           return;
         }
+        setEstimates(current => ({ ...current, [routeKey]: result }));
         settledRef.current.set(routeKey, { kind: result.kind, callsSig });
         if (!retryTimersRef.current.has(routeKey)) {
           const delayMs = result.kind === 'blocked' ? RELAY_FEE_ESTIMATE_REFRESH_MS : RELAY_FEE_RESERVE_RETRY_MS;
