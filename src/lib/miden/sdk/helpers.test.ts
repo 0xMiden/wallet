@@ -156,6 +156,68 @@ describe('miden sdk helpers', () => {
     expect(res).toBe('accountId-mtst1qabc');
   });
 
+  it('disposes WASM Address and AccountId handles and skips free on WebAssembly traps', () => {
+    const addrFree = jest.fn();
+    jest
+      .mocked(Address.fromAccountId)
+      .mockImplementationOnce(() => ({ toBech32: () => 'mtst1bech', free: addrFree }) as never);
+    expect(getBech32AddressFromAccountId('id' as never)).toBe('mtst1bech');
+    expect(addrFree).toHaveBeenCalledTimes(1);
+
+    const addrTrapFree = jest.fn();
+    jest.mocked(Address.fromAccountId).mockImplementationOnce(
+      () =>
+        ({
+          toBech32: () => {
+            throw new WebAssembly.RuntimeError('unreachable');
+          },
+          free: addrTrapFree
+        }) as never
+    );
+    expect(() => getBech32AddressFromAccountId('id' as never)).toThrow(WebAssembly.RuntimeError);
+    expect(addrTrapFree).not.toHaveBeenCalled();
+
+    const bechFree = jest.fn();
+    jest
+      .mocked(Address.fromBech32)
+      .mockImplementationOnce(() => ({ accountId: () => 'sdk-id', free: bechFree }) as never);
+    expect(accountIdStringToSdk('mtst1qfree')).toBe('sdk-id');
+    expect(bechFree).toHaveBeenCalledTimes(1);
+
+    const bechTrapFree = jest.fn();
+    jest.mocked(Address.fromBech32).mockImplementationOnce(
+      () =>
+        ({
+          accountId: () => {
+            throw new WebAssembly.RuntimeError('unreachable');
+          },
+          free: bechTrapFree
+        }) as never
+    );
+    expect(() => accountIdStringToSdk('mtst1qtrap')).toThrow(WebAssembly.RuntimeError);
+    expect(bechTrapFree).not.toHaveBeenCalled();
+
+    const accFree = jest.fn();
+    jest
+      .mocked(AccountId.fromHex)
+      .mockImplementationOnce(() => ({ toString: () => '0xcanon', free: accFree }) as never);
+    expect(canonicalWalletAccountId(`0x${'ab'.repeat(15)}`)).toBe('0xcanon');
+    expect(accFree).toHaveBeenCalledTimes(1);
+
+    const accTrapFree = jest.fn();
+    jest.mocked(AccountId.fromHex).mockImplementationOnce(
+      () =>
+        ({
+          toString: () => {
+            throw new WebAssembly.RuntimeError('unreachable');
+          },
+          free: accTrapFree
+        }) as never
+    );
+    expect(() => canonicalWalletAccountId(`0x${'cd'.repeat(15)}`)).toThrow(WebAssembly.RuntimeError);
+    expect(accTrapFree).not.toHaveBeenCalled();
+  });
+
   describe('sameWalletAccountId', () => {
     it('matches a bare bech32 address against a composite `<address>_<suffix>` publicKey', () => {
       // dApp/adapter passes the bare address; WalletAccount.publicKey is composite.

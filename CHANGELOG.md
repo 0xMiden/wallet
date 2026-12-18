@@ -3,11 +3,14 @@
 ## 1.19.6 (TBD)
 
 - [FIX][all] A deposit to a deposit address now asks for the relay fee estimate one time, for the selected route only, and only after an amount is typed; the relay's estimate no longer fails when the relayer holds too little of the fee token, and the relay fee no longer has a 15% margin on the estimated gas cost.
+- [FEAT][all] Add dApp API support for Guardian auth signing (`requestGuardianAuth`) and raw multisig proposal approval (`requestMultisigProposalApproval`) for Guardian cosigner and single-key accounts (#2679).
+
 - [FEAT][all] Add Burner Shield Calibur EIP-7702 relay client, simulation trace parser, and $0.50 fee-cap gas quoting (#2658).
 - [CHANGE][all] Hide Seasonal Rewards UI surfaces and notifications behind the Rewards UI feature flag while keeping Badges enabled (#2678).
 - [FIX][ci] Reconcile the mainnet nightly native round trip failure in run 49896058787 after a concurrent external USDCX top-up settled cleanly into Guardian's vault.
 - [FIX][ci] Break mainnet Swap amount probing on pair-wide solver liquidity/pause refusals before price expiry, and skip Markets mainnet specs when published config disables Perps or Predictions.
 - [FIX][ci] Select Public order type during mainnet nightly Swap review, fail closed before arming when Swap submit stays disabled, and recognize audited interrupted Swap checkpoint 49221248529.
+- [CHORE][all] Update the Epoch Intents SDK to 2.3.0, which submits gasless relay calls as jobs and polls for their result.
 
 - [CHANGE][ci] Reduce E2E runner spend by gating PR iOS simulator runs to native/iOS changes, reusing recent exact-SHA green runs in Release E2E, sharing `ios-e2e-app-v3` simulator build caches across iOS workflows, and moving public-testnet Chrome suites onto `ubuntu-latest`.
 

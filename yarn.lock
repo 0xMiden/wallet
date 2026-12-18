@@ -1517,14 +1517,14 @@
     ethers "^6.0.0"
     viem "2.42.0"
 
-"@epoch-protocol/epoch-intents-sdk@2.0.1":
-  version "2.0.1"
-  resolved "https://registry.yarnpkg.com/@epoch-protocol/epoch-intents-sdk/-/epoch-intents-sdk-2.0.1.tgz#f9b7b432253e883bb833973387566d42ba65b77a"
-  integrity sha512-KOeuhBKthiLgz4W2Kvb56xVGZCarRNHPgDwV+ONX3UOePe0K1pq9r8j7q64z2jigiOxZgzLKI2b2NlqKvrpISg==
+"@epoch-protocol/epoch-intents-sdk@2.3.0":
+  version "2.3.0"
+  resolved "https://registry.yarnpkg.com/@epoch-protocol/epoch-intents-sdk/-/epoch-intents-sdk-2.3.0.tgz#e61e6d2575a87d352c364444ea3b892b23136e70"
+  integrity sha512-d4/Il0VfEj72x8SY1/AvgrYDdVin9eASr9p02G+eyo+Jv1rC/C52f7YtY8ekjaAcirOzz9RRl4b8TaMulhVjwQ==
   dependencies:
     "@epoch-protocol/epoch-commons-sdk" "^2.1.0"
     "@metamask/smart-accounts-kit" "^1.6.0"
-    "@miden-sdk/miden-sdk" "0.17.4"
+    "@miden-sdk/miden-sdk" "0.19.0"
     viem "^2.56.3"
 
 "@esbuild/aix-ppc64@0.25.12":
@@ -2609,7 +2609,7 @@
   version "0.0.0"
   uid ""
 
-"@miden-sdk/miden-sdk@0.17.4", "@miden-sdk/miden-sdk@0.17.8", "@miden-sdk/miden-sdk@0.19.1":
+"@miden-sdk/miden-sdk@0.17.8", "@miden-sdk/miden-sdk@0.19.0", "@miden-sdk/miden-sdk@0.19.1":
   version "0.19.1"
   resolved "https://registry.yarnpkg.com/@miden-sdk/miden-sdk/-/miden-sdk-0.19.1.tgz#4adef821e2b08e4365d94aa28bf9fd4c38a1b819"
   integrity sha512-w+zuHJvxDTvyuQwcpuFpepGjoCpemVkvPOmdbGQDIX7VZI305t0NB8qctuCkq2byERgj7LRZUIJMLbxo13uAfw==
