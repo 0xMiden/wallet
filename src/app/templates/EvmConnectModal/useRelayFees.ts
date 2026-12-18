@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 
 import type { TFunction } from 'i18next';
 
@@ -152,19 +152,50 @@ export function useRelayFees({
   // typed amount, so the hook asks for it one time for each chain, token and route, and only after the user typed an
   // amount. A route that is not selected keeps the fee limit until the user selects it.
   const estimateRoute = availableRelayRoutes.includes(relayRoute) ? relayRoute : undefined;
+  const typedScope = `${sourceChainId}:${sourceTokenAddress ?? ''}`;
+  const positiveAmount = Number(amount) > 0;
   // True from the first amount above zero. It stays true when the user clears the field, so the estimate that was
-  // read stays on screen while the user types another amount.
-  const [amountTyped, setAmountTyped] = useState(false);
-  useEffect(() => {
-    if (Number(amount) > 0) setAmountTyped(true);
-  }, [amount]);
-  // The Epoch estimate calls need the lock settings of the allocator: one read, only in `deduct` mode.
+  // read stays on screen while the user types another amount, and resets synchronously when returning from
+  // `'processing'` to `'amount'` (`handleDepositAgain`) or when the chain/token changes with an empty amount.
+  const [typingState, setTypingState] = useState<{
+    typed: boolean;
+    resetKey: number;
+    scope: string;
+    lastStep: RelayStep;
+  }>({
+    typed: positiveAmount,
+    resetKey: 0,
+    scope: typedScope,
+    lastStep: relayStep
+  });
+  const directDepositAgain = typingState.lastStep === 'processing' && relayStep === 'amount';
+  const scopeChangedEmpty = typingState.scope !== typedScope && !positiveAmount;
+  const resetTyping = directDepositAgain || (scopeChangedEmpty && typingState.typed);
+  const amountTyped = resetTyping ? positiveAmount : typingState.typed || positiveAmount;
+  const estimateResetKey = directDepositAgain || resetTyping ? typingState.resetKey + 1 : typingState.resetKey;
+  if (
+    amountTyped !== typingState.typed ||
+    estimateResetKey !== typingState.resetKey ||
+    typedScope !== typingState.scope ||
+    relayStep !== typingState.lastStep
+  ) {
+    setTypingState({
+      typed: amountTyped,
+      resetKey: estimateResetKey,
+      scope: typedScope,
+      lastStep: relayStep
+    });
+  }
+  const estimateActive = pageActive && relayStepAsksEstimate(relayStep);
+  // The Epoch estimate calls need the lock settings of the allocator: one read, only in `deduct` mode for Epoch.
   const epochLock = useEpochLockConfig(
     allocatorUrl,
     sourceChainId,
-    gasMode === 'deduct' && availableRelayRoutes.includes('epoch')
+    gasMode === 'deduct' &&
+      availableRelayRoutes.includes('epoch') &&
+      relayRoute === 'epoch' &&
+      ((estimateActive && amountTyped) || relayStep === 'address')
   );
-  const estimateActive = pageActive && relayStepAsksEstimate(relayStep);
   const circleEstimate = useCircleRelayEstimateCalls(
     usdcxSource,
     bridgeConfig.config?.relay?.executor,
@@ -194,6 +225,17 @@ export function useRelayFees({
       usdcxSource
     ]
   );
+  const selectedPendingRoutes = pendingEstimateRoutesOf(circleEstimate.pending, epochLock.pendingRoutes).filter(
+    candidate => candidate === estimateRoute
+  );
+  const pendingRoutes =
+    estimateActive &&
+    !amountTyped &&
+    gasMode === 'deduct' &&
+    estimateRoute !== undefined &&
+    !selectedPendingRoutes.includes(estimateRoute)
+      ? [...selectedPendingRoutes, estimateRoute]
+      : selectedPendingRoutes;
   const feeReserve = useRelayFeeReserve({
     gasMode,
     chainId: sourceChainId,
@@ -202,11 +244,10 @@ export function useRelayFees({
     source: relaySource?.address,
     active: estimateActive,
     amountTyped,
+    resetKey: estimateResetKey,
     estimateCalls: relayEstimateCalls,
     // Only the selected route waits for an estimate.
-    pendingRoutes: pendingEstimateRoutesOf(circleEstimate.pending, epochLock.pendingRoutes).filter(
-      candidate => candidate === estimateRoute
-    )
+    pendingRoutes
   });
   const arrivalFees = pricedFeesOf(pendingDeposit, arrivalPricing);
   const arrivalCircleBurn = arrivalFees?.circleBurn;

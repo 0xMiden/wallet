@@ -147,6 +147,8 @@ export interface RelayFeeReserveInput {
    * screen is a request for nothing.
    */
   amountTyped: boolean;
+  /** Advancing this counter clears prior route estimates (e.g. when starting a new deposit). */
+  resetKey?: number;
   /** The estimate calls of each route that has an estimate (`relayEstimateCallsOf`). */
   estimateCalls: RelayEstimateCalls;
   /**
@@ -182,7 +184,7 @@ interface WantedEstimate {
  *   reserve (null). The same applies to a route of `pendingRoutes`, whose calls are not known yet.
  */
 export function useRelayFeeReserve(input: RelayFeeReserveInput): RelayFeeReserve {
-  const { gasMode, chainId, decimals, active, amountTyped, estimateCalls, pendingRoutes = [] } = input;
+  const { gasMode, chainId, decimals, active, amountTyped, resetKey = 0, estimateCalls, pendingRoutes = [] } = input;
   const address = gasMode === 'deduct' ? lowerAddress(input.token) : null;
   const source = lowerAddress(input.source);
   const limitKey = address === null ? null : `${chainId}:${address}:${decimals}`;
@@ -212,10 +214,10 @@ export function useRelayFeeReserve(input: RelayFeeReserveInput): RelayFeeReserve
   }, [address, attempt, chainId, decimals, limitKey]);
 
   const wanted: WantedEstimate[] = [];
-  if (limitKey !== null) {
+  if (limitKey !== null && source !== null) {
     for (const route of ROUTES) {
       const calls = estimateCalls[route];
-      if (calls !== undefined) wanted.push({ route, routeKey: `${limitKey}:${route}`, calls });
+      if (calls !== undefined) wanted.push({ route, routeKey: `${resetKey}:${source}:${limitKey}:${route}`, calls });
     }
   }
   // The effect runs again when the wanted routes change, not when the calls of a wanted route change.
@@ -227,8 +229,8 @@ export function useRelayFeeReserve(input: RelayFeeReserveInput): RelayFeeReserve
     if (!active || !amountTyped || wantedKey === '' || address === null || source === null) return;
     const feeToken: RelayFeeAsset = { address, decimals };
     for (const { routeKey, calls } of wantedRef.current) {
-      if (!asked.current.has(`${source}:${routeKey}`)) {
-        asked.current.add(`${source}:${routeKey}`);
+      if (!asked.current.has(routeKey)) {
+        asked.current.add(routeKey);
         readRelayFeeEstimate(source, chainId, calls, feeToken).then(result => {
           setEstimates(current => ({ ...current, [routeKey]: result }));
         });
@@ -262,8 +264,12 @@ export function useRelayFeeReserve(input: RelayFeeReserveInput): RelayFeeReserve
   const limit = read !== null && read.key === limitKey ? read.limit : LOADING;
   const stateOf = (route: RelayRoute): RelayEstimateState => {
     const entry = wanted.find(candidate => candidate.route === route);
-    // The last estimate of the route for this chain, token and decimals, whatever calls it was for.
+    // Keep the resolved estimate for this reset epoch, source, chain, token, and decimals across route switches.
     if (entry !== undefined) return estimates[entry.routeKey] ?? { kind: 'pending' };
+    if (amountTyped && limitKey !== null && source !== null) {
+      const cached = estimates[`${resetKey}:${source}:${limitKey}:${route}`];
+      if (cached !== undefined) return cached;
+    }
     return pendingRoutes.includes(route) ? { kind: 'pending' } : { kind: 'none' };
   };
   const circle = stateOf('usdcx');

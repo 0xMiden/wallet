@@ -467,4 +467,52 @@ describe('useRelayFeeReserve', () => {
       perRelay: { agglayer: 50_000n, epoch: 50_000n, usdcx: 50_000n }
     });
   });
+
+  it('keeps an already-fetched route estimate when switching routes on the same source and token', async () => {
+    mockEstimate.mockResolvedValueOnce({ fee: 10_000n }).mockResolvedValueOnce({ fee: 15_000n });
+    const { result, rerender } = renderHook(props => useRelayFeeReserve(props), {
+      initialProps: input({ estimateCalls: AGGLAYER_CALLS })
+    });
+    await waitFor(() => expect(result.current.perRelay.agglayer).toBe(20_000n));
+
+    rerender(input({ estimateCalls: { epoch: [CALL] } }));
+    await waitFor(() => expect(result.current.perRelay.epoch).toBe(30_000n));
+    expect(result.current.perRelay.agglayer).toBe(20_000n);
+  });
+
+  it('isolates route estimates by source and resets cleanly when resetKey advances', async () => {
+    let settleFirst: (value: { fee: bigint }) => void = () => undefined;
+    const OTHER_SOURCE = '0x00000000000000000000000000000000000000e9';
+    mockEstimate
+      .mockResolvedValueOnce({ fee: 10_000n })
+      .mockResolvedValueOnce({ fee: 12_000n })
+      .mockReturnValueOnce(new Promise(resolve => (settleFirst = resolve)))
+      .mockResolvedValueOnce({ fee: 14_000n });
+
+    const { result, rerender } = renderHook(props => useRelayFeeReserve(props), {
+      initialProps: input({ estimateCalls: AGGLAYER_CALLS, resetKey: 0 })
+    });
+    await waitFor(() => expect(result.current.perRelay.agglayer).toBe(20_000n));
+
+    rerender(input({ source: OTHER_SOURCE, estimateCalls: AGGLAYER_CALLS, resetKey: 0 }));
+    await waitFor(() => expect(result.current.perRelay.agglayer).toBe(24_000n));
+
+    rerender(
+      input({ source: RELAY_ADDRESS, amountTyped: false, estimateCalls: {}, pendingRoutes: ['agglayer'], resetKey: 1 })
+    );
+    await waitFor(() => expect(result.current.perRelay.agglayer).toBeNull());
+
+    rerender(input({ source: OTHER_SOURCE, estimateCalls: AGGLAYER_CALLS, resetKey: 1 }));
+    await waitFor(() => expect(mockEstimate).toHaveBeenCalledTimes(3));
+    expect(result.current.perRelay.agglayer).toBeNull();
+
+    rerender(
+      input({ source: RELAY_ADDRESS, amountTyped: false, estimateCalls: {}, pendingRoutes: ['agglayer'], resetKey: 2 })
+    );
+    await act(async () => settleFirst({ fee: 11_000n }));
+    await flush();
+
+    rerender(input({ source: OTHER_SOURCE, estimateCalls: AGGLAYER_CALLS, resetKey: 2 }));
+    await waitFor(() => expect(result.current.perRelay.agglayer).toBe(28_000n));
+  });
 });

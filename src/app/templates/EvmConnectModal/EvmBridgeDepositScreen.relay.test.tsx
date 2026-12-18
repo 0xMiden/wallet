@@ -26,6 +26,7 @@ import { WalletType } from 'screens/onboarding/types';
 
 import { legacyBridgeReceiveFixture } from './bridge-receive-test-fixture';
 import { EvmBridgeDepositScreen } from './EvmBridgeDepositScreen';
+import { NO_FEE_YET } from './near-deposit';
 import type { RelayFeeReserveInput } from './useRelayFeeReserve';
 
 const CHAIN_ID = 11155111;
@@ -1740,6 +1741,91 @@ describe('EvmBridgeDepositScreen from a relay source: deduct gas mode', () => {
         expect(mockPending).toEqual([]);
         expect(mockArrivalReads.every(read => read === null)).toBe(true);
       });
+    });
+  });
+
+  describe('empty-input gate, route reset, and address-back preservation', () => {
+    beforeEach(() => {
+      mockRealReserve = true;
+      mockRelayMode = 'deduct';
+      mockPriceMicroUsd = 1_000_000n;
+      mockEstimateRelayFee.mockResolvedValue({ fee: 100n });
+      mockQuoteRelayFee.mockResolvedValue(checkedQuote(4_000_000_000_000_000n));
+    });
+
+    it('shows NO_FEE_YET and skips readCompactLockConfig before typing, across empty token switches', async () => {
+      await renderRelay();
+      expect(screen.getByTestId('deposit-receipt-relay-fee')).toHaveTextContent(NO_FEE_YET);
+      expect(readCompactLockConfig).not.toHaveBeenCalled();
+
+      await pickUsdc();
+      expect(screen.getByTestId('deposit-receipt-relay-fee')).toHaveTextContent(NO_FEE_YET);
+      expect(readCompactLockConfig).not.toHaveBeenCalled();
+
+      await typeAmount('1.5');
+      await waitFor(() => expect(readCompactLockConfig).toHaveBeenCalledTimes(1));
+      await waitFor(() => expect(mockEstimateRelayFee).toHaveBeenCalledTimes(1));
+
+      await typeAmount('');
+      fireEvent.click(screen.getByTestId('deposit-token-selector'));
+      fireEvent.click(screen.getByTestId(`deposit-token-${CHAIN_ID}:ETH`));
+      await settle();
+
+      expect(screen.getByTestId('deposit-receipt-relay-fee')).toHaveTextContent(NO_FEE_YET);
+      expect(readCompactLockConfig).toHaveBeenCalledTimes(1);
+      expect(mockEstimateRelayFee).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps the estimate across leaveAddressStep without flapping useEpochLockConfig and resets on handleDepositAgain', async () => {
+      mockEstimateRelayFee.mockResolvedValueOnce({ fee: 2_000_000_000_000_000n }).mockResolvedValueOnce({
+        fee: 1_000_000_000_000_000n
+      });
+      await renderRelay();
+      await typeAmount('1.5');
+      await waitFor(() => expect(mockEstimateRelayFee).toHaveBeenCalledTimes(1));
+      await waitFor(() => expect(screen.getByTestId('deposit-receipt-relay-fee')).toHaveTextContent('0.004 ETH'));
+
+      await toAddress();
+      fireEvent.click(screen.getByTestId('page-back'));
+      await settle();
+      expect(screen.getByTestId('deposit-review-relay-fee')).toHaveTextContent('0.004 ETH');
+      expect(readCompactLockConfig).not.toHaveBeenCalled();
+      expect(mockEstimateRelayFee).toHaveBeenCalledTimes(1);
+
+      fireEvent.click(screen.getByTestId('deposit-review-confirm'));
+      await settle();
+      await setRelayBalance(ETH_DEPOSIT);
+      await setRow('received');
+
+      fireEvent.click(screen.getByText('depositFlowDepositAgain'));
+      await settle();
+      expect(screen.getByTestId('deposit-receipt-relay-fee')).toHaveTextContent(NO_FEE_YET);
+
+      await typeAmount('2');
+      await waitFor(() => expect(mockEstimateRelayFee).toHaveBeenCalledTimes(2));
+      await waitFor(() => expect(screen.getByTestId('deposit-receipt-relay-fee')).toHaveTextContent('0.002 ETH'));
+    });
+
+    it('preserves Epoch estimate and does not flap useEpochLockConfig across leaveAddressStep', async () => {
+      mockEstimateRelayFee.mockResolvedValue({ fee: 100_000_000_000_000n });
+      mockQuoteRelayFee.mockResolvedValue(checkedQuote(400n, USDC));
+      await renderRelay();
+      await pickUsdc();
+      expect(readCompactLockConfig).not.toHaveBeenCalled();
+
+      await typeAmount('1.505');
+      await waitFor(() => expect(readCompactLockConfig).toHaveBeenCalledTimes(1));
+      await waitFor(() => expect(screen.getByTestId('deposit-receipt-relay-fee')).toHaveTextContent('0.0002 USDC'));
+
+      await toAddress();
+      const beforeBack = jest.mocked(readCompactLockConfig).mock.calls.length;
+      fireEvent.click(screen.getByTestId('page-back'));
+      await settle();
+
+      expect(screen.getByTestId('deposit-review-relay-fee')).toHaveTextContent('0.0002 USDC');
+      // Only the remounted Review EpochWithdrawalGate reads lock settings once more; useEpochLockConfig itself did not flap.
+      expect(readCompactLockConfig).toHaveBeenCalledTimes(beforeBack + 1);
+      expect(mockEstimateRelayFee).toHaveBeenCalledTimes(1);
     });
   });
 
