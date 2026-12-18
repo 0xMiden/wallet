@@ -1156,14 +1156,24 @@ describe('requestMultisigProposalApproval', () => {
     });
     expect(freeSpy).toHaveBeenCalledTimes(1);
 
-    const trapFreeSpy = jest.fn();
     mockAccountRefToSdk.mockImplementationOnce(() => {
       throw new WebAssembly.RuntimeError('unreachable');
     });
     await expect(dapp.requestMultisigProposalApproval(ORIGIN, makeProposalReq())).rejects.toThrow(
       WebAssembly.RuntimeError
     );
-    expect(trapFreeSpy).not.toHaveBeenCalled();
+
+    const summaryTrapFreeSpy = jest.fn();
+    (sdk.TransactionSummary as { deserialize: jest.Mock }).deserialize.mockImplementationOnce(() => ({
+      accountDelta: () => {
+        throw new WebAssembly.RuntimeError('unreachable');
+      },
+      free: summaryTrapFreeSpy
+    }));
+    await expect(dapp.requestMultisigProposalApproval(ORIGIN, makeProposalReq())).rejects.toThrow(
+      /RuntimeError: unreachable/
+    );
+    expect(summaryTrapFreeSpy).not.toHaveBeenCalled();
   });
 
   it('refuses missing or rotated Guardian hotPublicKey pre-prompt with NotGranted and maps CosignNotGrantedError to NotGranted', async () => {
