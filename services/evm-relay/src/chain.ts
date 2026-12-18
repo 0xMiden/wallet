@@ -19,6 +19,7 @@ import {
   BALANCE_SLOTS,
   balanceOverride,
   findBalanceSlot,
+  isRpcRevertError,
   type BalanceSlots,
   type StorageOverride
 } from './balance-override';
@@ -862,15 +863,8 @@ function isUnsupportedTraceError({ code, message }: { code: number; message: str
 }
 
 /** True when a JSON-RPC error of `eth_estimateGas` says that the call reverts, not that the node failed. */
-function isRevert({ code, message }: { code: number; message: string }): boolean {
-  switch (code) {
-    // 3: a revert with data (Geth, Besu). -32015: a VM execution error (Nethermind).
-    case 3:
-    case -32015:
-      return true;
-    default:
-      return /revert|gas required exceeds/i.test(message);
-  }
+function isRevert(error: { code: number; message: string }): boolean {
+  return isRpcRevertError(error);
 }
 
 /** The gas estimate, or null when the call reverts. Any other error is an RPC failure. */

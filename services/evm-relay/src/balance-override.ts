@@ -75,28 +75,43 @@ export function balanceOverride(token: Hex, account: Hex, slot: bigint): Storage
   return { [token]: { stateDiff: { [balanceSlotKey(account, slot)]: SIMULATED_WORD } } };
 }
 
+/** True when a JSON-RPC error indicates a deterministic execution revert rather than a node or rate-limit failure. */
+export function isRpcRevertError({ code, message }: { code: number; message: string }): boolean {
+  switch (code) {
+    // 3: a revert with data (Geth, Besu). -32015: a VM execution error (Nethermind).
+    case 3:
+    case -32015:
+      return true;
+    default:
+      return /revert|gas required exceeds/i.test(message);
+  }
+}
+
 /** `balanceOf(account)` on the token, with the simulated balance written at one candidate slot only. */
-function probeCall(token: Hex, account: Hex, slot: bigint): RpcCall {
+function probeCall(token: Hex, account: Hex, slot: bigint, simulatedBalance = SIMULATED_BALANCE): RpcCall {
+  const value = simulatedBalance === SIMULATED_BALANCE ? SIMULATED_WORD : numberToHex(simulatedBalance, { size: 32 });
   return {
     method: 'eth_call',
     params: [
       { to: token, data: encodeFunctionData({ abi: erc20Abi, functionName: 'balanceOf', args: [account] }) },
       'latest',
-      balanceOverride(token, account, slot)
+      { [token]: { stateDiff: { [balanceSlotKey(account, slot)]: value } } }
     ]
   };
 }
 
 /**
- * A hex answer decides: it matches when it decodes to the simulated balance. A JSON-RPC error or an answer that is not
- * hex does not decide, because a node limit can cause it as well as the token.
+ * A hex answer or deterministic EVM revert decides: a match reads `expectedBalance`. Other JSON-RPC errors (such
+ * as rate limits) do not decide.
  */
-function candidateResult(outcome: RpcOutcome | undefined): CandidateResult {
-  if (outcome === undefined || !('result' in outcome) || !isHex(outcome.result)) return 'unknown';
+function candidateResult(outcome: RpcOutcome | undefined, expectedBalance = SIMULATED_BALANCE): CandidateResult {
+  if (outcome === undefined) return 'unknown';
+  if ('error' in outcome) return isRpcRevertError(outcome.error) ? 'no_match' : 'unknown';
+  if (!isHex(outcome.result)) return 'unknown';
   const data = outcome.result;
   try {
     const balance = decodeFunctionResult({ abi: erc20Abi, functionName: 'balanceOf', data });
-    return balance === SIMULATED_BALANCE ? 'match' : 'no_match';
+    return balance === expectedBalance ? 'match' : 'no_match';
   } catch {
     return 'no_match';
   }
@@ -111,11 +126,86 @@ function remember(cache: BalanceSlots, key: string, slot: bigint | null): void {
   cache.set(key, slot);
 }
 
+const IN_FLIGHT_PROBES = new WeakMap<BalanceSlots, Map<string, Promise<bigint | null>>>();
+
+function inFlightMapOf(cache: BalanceSlots): Map<string, Promise<bigint | null>> {
+  let map = IN_FLIGHT_PROBES.get(cache);
+  if (map === undefined) {
+    map = new Map();
+    IN_FLIGHT_PROBES.set(cache, map);
+  }
+  return map;
+}
+
+async function runProbeBatch(
+  send: BatchSender,
+  chainId: number,
+  token: Hex,
+  account: Hex,
+  slots: readonly bigint[],
+  simulatedBalance: bigint
+): Promise<{ status: 'ok'; matches: bigint[]; hasUnknown: boolean } | { status: 'failed' }> {
+  let outcomes: RpcOutcome[];
+  try {
+    outcomes = await send(slots.map(slot => probeCall(token, account, slot, simulatedBalance)));
+  } catch {
+    // A fixed text only: the error of a failed request can hold the RPC URL.
+    console.warn(`evm-relay: the fee token balance probe failed for ${token} on chain ${chainId} (batch error).`);
+    return { status: 'failed' };
+  }
+  const results = slots.map((_slot, index) => candidateResult(outcomes[index], simulatedBalance));
+  return {
+    status: 'ok',
+    matches: slots.filter((_slot, index) => results[index] === 'match'),
+    hasUnknown: results.includes('unknown')
+  };
+}
+
+async function probeBalanceSlot(
+  send: BatchSender,
+  chainId: number,
+  token: Hex,
+  account: Hex,
+  cache: BalanceSlots,
+  key: string
+): Promise<bigint | null> {
+  const first = await runProbeBatch(send, chainId, token, account, BALANCE_SLOT_CANDIDATES, SIMULATED_BALANCE);
+  if (first.status === 'failed') return null;
+
+  let matches = first.matches;
+  let hasUnknown = first.hasUnknown;
+  if (matches.length > 1) {
+    // Disambiguate when the relayer's un-overridden balance already equals `SIMULATED_BALANCE`.
+    const second = await runProbeBatch(send, chainId, token, account, matches, SIMULATED_BALANCE + 1n);
+    if (second.status === 'failed') return null;
+    matches = second.matches;
+    hasUnknown = second.hasUnknown;
+  }
+
+  if (matches.length === 1) {
+    const slot = matches[0];
+    if (slot !== undefined) {
+      remember(cache, key, slot);
+      return slot;
+    }
+  }
+  if (hasUnknown) {
+    console.warn(`evm-relay: the fee token balance probe failed for ${token} on chain ${chainId} (undecided result).`);
+    return null;
+  }
+  console.warn(
+    `evm-relay: no balance slot of the fee token ${token} on chain ${chainId}; estimates use the real balance.`
+  );
+  remember(cache, key, null);
+  return null;
+}
+
 /**
  * Find the base slot of the balance mapping of an ERC-20 with one JSON-RPC batch: one `balanceOf(account)` per
  * candidate, each with the simulated balance written at that candidate only. Never write more than one candidate in
  * one call: other mappings are keyed by the address too (the blacklist of USDT), and a write there can make the token
- * revert. The first candidate that reads back the simulated balance is the slot.
+ * revert. Requires a unique candidate match (re-probing ambiguous matches once with `SIMULATED_BALANCE + 1n`) and
+ * coalesces concurrent cold probes per cache and token key.
  *
  * The cache keeps a found slot and also "no candidate matched" when each candidate gave a deciding answer. It keeps
  * nothing when the batch fails or a candidate gives no deciding answer, so the next estimate tries again. A failure
@@ -132,27 +222,12 @@ export async function findBalanceSlot(
   const cached = cache.get(key);
   // A cached null is "no candidate matched": it also ends the search.
   if (cached !== undefined) return cached;
-  let outcomes: RpcOutcome[];
-  try {
-    outcomes = await send(BALANCE_SLOT_CANDIDATES.map(slot => probeCall(token, account, slot)));
-  } catch {
-    // A fixed text only: the error of a failed request can hold the RPC URL.
-    console.warn(`evm-relay: the fee token balance probe failed on chain ${chainId}.`);
-    return null;
-  }
-  const results = BALANCE_SLOT_CANDIDATES.map((_slot, index) => candidateResult(outcomes[index]));
-  const found = BALANCE_SLOT_CANDIDATES.find((_slot, index) => results[index] === 'match');
-  if (found !== undefined) {
-    remember(cache, key, found);
-    return found;
-  }
-  if (results.includes('unknown')) {
-    console.warn(`evm-relay: the fee token balance probe failed on chain ${chainId}.`);
-    return null;
-  }
-  console.warn(
-    `evm-relay: no balance slot of the fee token ${token} on chain ${chainId}; estimates use the real balance.`
-  );
-  remember(cache, key, null);
-  return null;
+  const inFlight = inFlightMapOf(cache);
+  const existing = inFlight.get(key);
+  if (existing !== undefined) return existing;
+  const pending = probeBalanceSlot(send, chainId, token, account, cache, key).finally(() => {
+    inFlight.delete(key);
+  });
+  inFlight.set(key, pending);
+  return pending;
 }
