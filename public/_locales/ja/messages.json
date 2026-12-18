@@ -17743,5 +17743,182 @@
   "marketDepositEstimatedCreditLabel": {
     "message": "Hyperliquid反映額",
     "englishSource": "Credited to Hyperliquid"
+  },
+  "dappGuardianAuthRequest": {
+    "message": "このアプリは、Guardianのリクエストを認証するために、あなたのアカウントを要求しています",
+    "englishSource": "This app wants your account to authenticate a Guardian request"
+  },
+  "dappMultisigProposalApprovalRequest": {
+    "message": "このアプリは、あなたのアカウントにマルチシグ提案への共同署名を求めます",
+    "englishSource": "This app wants your account to cosign a multisig proposal"
+  },
+  "confirmGuardianAuth": {
+    "message": "Guardianリクエストの確認",
+    "englishSource": "Confirm Guardian request"
+  },
+  "confirmMultisigProposal": {
+    "message": "マルチシグ提案を承認する",
+    "englishSource": "Approve multisig proposal"
+  },
+  "guardianAuthSessionGrantTitle": {
+    "message": "Guardianセッションの委任",
+    "englishSource": "Delegate Guardian session"
+  },
+  "guardianAuthRevokeAllTitle": {
+    "message": "すべてのGuardianセッションを取り消す",
+    "englishSource": "Revoke all Guardian sessions"
+  },
+  "guardianAuthLookupTitle": {
+    "message": "Guardianアカウントを検索",
+    "englishSource": "Look up Guardian account"
+  },
+  "guardianAuthAccountRequestTitle": {
+    "message": "Guardianリクエストの承認",
+    "englishSource": "Authorize Guardian request"
+  },
+  "guardianAuthSessionGrantDescription": {
+    "message": "これにより、$guardian$上に一時的なセッションキーが生成され、有効期限が切れるまで、この署名者が共同署名しているすべてのアカウントに対して機能します。",
+    "englishSource": "This creates a temporary session key on $guardian$ that can act for every account cosigned by this signer until it expires.",
+    "placeholders": {
+      "guardian": {
+        "content": "$1"
+      }
+    }
+  },
+  "guardianAuthSessionGrantDescriptionNoEndpoint": {
+    "message": "これにより、有効期限が切れるまで、この署名者が共同署名しているすべてのアカウントに対して機能する一時的なセッションキーが生成されます。",
+    "englishSource": "This creates a temporary session key that can act for every account cosigned by this signer until it expires."
+  },
+  "guardianAuthRevokeAllDescription": {
+    "message": "これにより、$guardian$上の署名鍵に関連付けられているすべてのアクティブなGuardianセッションが解除されます。",
+    "englishSource": "This revokes every active Guardian session associated with your signing key on $guardian$.",
+    "placeholders": {
+      "guardian": {
+        "content": "$1"
+      }
+    }
+  },
+  "guardianAuthRevokeAllDescriptionNoEndpoint": {
+    "message": "これにより、署名キーに関連付けられているすべてのアクティブなGuardianセッションが解除されます。",
+    "englishSource": "This revokes every active Guardian session associated with your signing key."
+  },
+  "guardianAuthLookupDescription": {
+    "message": "これは、$guardian$ におけるあなたのキーコミットメントに対する検索クエリを認証するものです。",
+    "englishSource": "This authenticates a lookup query for your key commitment on $guardian$.",
+    "placeholders": {
+      "guardian": {
+        "content": "$1"
+      }
+    }
+  },
+  "guardianAuthLookupDescriptionNoEndpoint": {
+    "message": "これにより、キーコミットメントに関する検索クエリの認証が行われます。",
+    "englishSource": "This authenticates a lookup query for your key commitment."
+  },
+  "guardianAuthAccountRequestDescription": {
+    "message": "これは、$guardian$上のマルチシグアカウント$account$に対するリクエストを認証するものです。",
+    "englishSource": "This authenticates a request for multisig account $account$ on $guardian$.",
+    "placeholders": {
+      "account": {
+        "content": "$1"
+      },
+      "guardian": {
+        "content": "$2"
+      }
+    }
+  },
+  "guardianAuthAccountRequestDescriptionNoEndpoint": {
+    "message": "これは、マルチシグアカウント $account$ に対するリクエストを認証するものです。",
+    "englishSource": "This authenticates a request for multisig account $account$.",
+    "placeholders": {
+      "account": {
+        "content": "$1"
+      }
+    }
+  },
+  "signerCommitmentLabel": {
+    "message": "署名者の確約",
+    "englishSource": "Signer commitment"
+  },
+  "sessionKeyLabel": {
+    "message": "セッションキー",
+    "englishSource": "Session key"
+  },
+  "validFromLabel": {
+    "message": "有効期間：",
+    "englishSource": "Valid from"
+  },
+  "expiresLabel": {
+    "message": "有効期限",
+    "englishSource": "Expires"
+  },
+  "scopeLabel": {
+    "message": "適用範囲",
+    "englishSource": "Scope"
+  },
+  "guardianKeyLabel": {
+    "message": "Guardianキー",
+    "englishSource": "Guardian key"
+  },
+  "actionLabel": {
+    "message": "アクション",
+    "englishSource": "Action"
+  },
+  "targetAccountLabel": {
+    "message": "対象口座",
+    "englishSource": "Target account"
+  },
+  "timestampLabel": {
+    "message": "タイムスタンプ",
+    "englishSource": "Timestamp"
+  },
+  "payloadLabel": {
+    "message": "ペイロード",
+    "englishSource": "Payload"
+  },
+  "digestLabel": {
+    "message": "ダイジェスト",
+    "englishSource": "Digest"
+  },
+  "formatLabel": {
+    "message": "フォーマット",
+    "englishSource": "Format"
+  },
+  "guardianAuthLegacyFormat": {
+    "message": "アカウントのタイムスタンプ",
+    "englishSource": "Account timestamp"
+  },
+  "guardianAuthRevokeAllAction": {
+    "message": "すべてのセッションを取り消す",
+    "englishSource": "Revoke all sessions"
+  },
+  "guardianAuthLookupAction": {
+    "message": "口座検索",
+    "englishSource": "Account lookup"
+  },
+  "guardianAuthDefaultAction": {
+    "message": "アカウントリクエスト",
+    "englishSource": "Account request"
+  },
+  "multisigProposalTitle": {
+    "message": "マルチシグの共同署名に関する提案",
+    "englishSource": "Cosign multisig proposal"
+  },
+  "multisigProposalDescription": {
+    "message": "あなたは、マルチシグアカウント $account$ に対する取引提案に共同署名しています。",
+    "englishSource": "You are cosigning a transaction proposal for multisig account $account$.",
+    "placeholders": {
+      "account": {
+        "content": "$1"
+      }
+    }
+  },
+  "multisigAccountLabel": {
+    "message": "マルチシグ口座",
+    "englishSource": "Multisig account"
+  },
+  "proposalCommitmentLabel": {
+    "message": "提案へのコミットメント",
+    "englishSource": "Proposal commitment"
   }
 }
