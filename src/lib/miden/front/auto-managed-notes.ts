@@ -8,10 +8,12 @@ import { isAutoConsumeEnabled } from 'lib/settings/helpers';
 import { useDeadlineExpiredTick } from 'lib/ui/deadline-ticker';
 
 import { useClaimableNotes } from './claimable-notes';
+import { useFailedNoteClaims } from './useFailedNoteClaims';
 import type { ConsumableNote } from '../types';
 
 type AutoConsumeNoteShape = Pick<
   ConsumableNote,
+  | 'id'
   | 'faucetId'
   | 'swapOrder'
   | 'isBeingClaimed'
@@ -21,6 +23,8 @@ type AutoConsumeNoteShape = Pick<
   | 'peerSwapPayback'
   | 'receivedAt'
 >;
+
+const NO_NOTE_IDS: ReadonlySet<string> = new Set();
 
 function isNativeNonSwapNote(note: AutoConsumeNoteShape, nativeFaucetId: string | null): boolean {
   return nativeFaucetId !== null && note.faucetId === nativeFaucetId && !note.swapOrder;
@@ -104,31 +108,62 @@ export function selectAutoConsumeBatch<T extends AutoConsumeNoteShape>(
  * the live read hands the same notes to an auto-consumer. A list with any live entry is
  * judged exactly as the auto-consumers judge it, cached entries left out of the batch
  * total. `undefined` stays `undefined` so callers keep their "not loaded yet" branch.
+ *
+ * A note of the batch whose last claim failed (`failedNoteIds`, from `useFailedClaimNoteIds`) stays in the list: the
+ * user must see a claim that the wallet could not make. The auto-consumers still take it after its backoff, because
+ * `selectAutoConsumeBatch` does not read the failures. A note that a live claim covers stays out.
  */
 export function excludeAutoManagedNotes<T extends AutoConsumeNoteShape>(
   notes: readonly T[] | undefined,
   nativeFaucetId: string | null,
   autoConsumeEnabled: boolean,
   verificationBaseFee: number | null,
+  failedNoteIds: ReadonlySet<string> = NO_NOTE_IDS,
   nowSeconds: number = Math.floor(Date.now() / 1000)
 ): T[] | undefined {
   if (!notes) return undefined;
-  const judged = notes.every(note => note.fromCache) ? notes : notes.filter(note => !note.fromCache);
-  const autoConsumed = new Set(
-    autoConsumeEnabled ? nativeBatchWorthClaiming(judged, nativeFaucetId, verificationBaseFee) : []
-  );
+  const autoConsumed = autoConsumedNoteIds(notes, nativeFaucetId, autoConsumeEnabled, verificationBaseFee);
   return notes.filter(
     note =>
       !isHeldBackPeerSwapPayback(note, nowSeconds) &&
-      !autoConsumed.has(note) &&
+      (!autoConsumed.has(note.id) || failedNoteIds.has(note.id)) &&
       !(note.isBeingClaimed && isNativeNonSwapNote(note, nativeFaucetId))
   );
 }
 
 /**
+ * The ids of the notes that the native auto-consumers claim without the user, judged as `excludeAutoManagedNotes`
+ * judges them (a cache-first list as though a live read confirmed it). Empty while auto-consume is off.
+ */
+export function autoConsumedNoteIds(
+  notes: readonly AutoConsumeNoteShape[],
+  nativeFaucetId: string | null,
+  autoConsumeEnabled: boolean,
+  verificationBaseFee: number | null
+): ReadonlySet<string> {
+  if (!autoConsumeEnabled) return NO_NOTE_IDS;
+  const judged = notes.every(note => note.fromCache) ? notes : notes.filter(note => !note.fromCache);
+  return new Set(nativeBatchWorthClaiming(judged, nativeFaucetId, verificationBaseFee).map(note => note.id));
+}
+
+/**
+ * The ids of the listed notes whose last claim failed (`useFailedNoteClaims`), for `excludeAutoManagedNotes`. The set
+ * keeps its identity while the failures stay the same.
+ */
+export function useFailedClaimNoteIds(
+  accountId: string | undefined,
+  notes: readonly Pick<ConsumableNote, 'id'>[] | undefined
+): ReadonlySet<string> {
+  const noteIds = useMemo(() => (notes ?? []).map(note => note.id), [notes]);
+  const failed = useFailedNoteClaims(accountId, noteIds);
+  return useMemo(() => (failed.size === 0 ? NO_NOTE_IDS : new Set(failed.keys())), [failed]);
+}
+
+/**
  * `useClaimableNotes` minus the notes the wallet auto-consumes. This is the list for
  * attention surfaces: the home "You have transfers to accept" card, the received-note
- * notification, the unclaimed red dots. The Activity tab's Pending list deliberately keeps
+ * notification, the unclaimed red dots. An auto-consumed note whose last claim failed is
+ * kept, so these surfaces show it. The Activity tab's Pending list deliberately keeps
  * reading the full list: an auto-consume that keeps failing (a spent note resurrected
  * by recovery, #742) must stay visible and retriable. The notification also reads
  * `allNotes`, to record every listed note as seen, and `isFallback`, so it never takes
@@ -149,9 +184,11 @@ export function useManuallyClaimableNotes(publicAddress: string, enabled: boolea
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [allNotes, peerHoldTick]);
 
+  const failedNoteIds = useFailedClaimNoteIds(enabled ? publicAddress : undefined, allNotes);
+
   const data = useMemo(
-    () => excludeAutoManagedNotes(announcedNotes, nativeFaucetId, autoConsumeEnabled, claimFloorBaseFee),
-    [announcedNotes, nativeFaucetId, autoConsumeEnabled, claimFloorBaseFee]
+    () => excludeAutoManagedNotes(announcedNotes, nativeFaucetId, autoConsumeEnabled, claimFloorBaseFee, failedNoteIds),
+    [announcedNotes, nativeFaucetId, autoConsumeEnabled, claimFloorBaseFee, failedNoteIds]
   );
 
   return { data, allNotes: announcedNotes, isFallback };

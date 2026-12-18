@@ -1829,6 +1829,48 @@
     "message": "Hatanın tamamını gizle",
     "englishSource": "Hide full error"
   },
+  "copyErrorDetails": {
+    "message": "Hata ayrıntılarını kopyala",
+    "englishSource": "Copy error details"
+  },
+  "copyErrorDetailsFailed": {
+    "message": "Kopyalanamadı",
+    "englishSource": "Could not copy"
+  },
+  "claimFailedNextAttempt": {
+    "message": "Cüzdan $time$ sonrasında tekrar dener. Şimdi de tekrar deneyebilirsiniz.",
+    "englishSource": "The wallet tries again after $time$. You can also retry now.",
+    "placeholders": {
+      "time": {
+        "content": "$1"
+      }
+    }
+  },
+  "claimFailedNextAttemptSoon": {
+    "message": "Cüzdan yakında tekrar deneyecek. Şimdi de tekrar deneyebilirsiniz.",
+    "englishSource": "The wallet will try again soon. You can also retry now."
+  },
+  "depositClaimFailedTitle": {
+    "message": "Köprülendi, henüz bakiyenizde değil",
+    "englishSource": "Bridged, not in your balance yet"
+  },
+  "depositClaimFailedDescription": {
+    "message": "Köprü işlemi tamamlandı ve $symbol$ varlığınız Miden'de. Cüzdan bunu bakiyenize ekleyemedi. Fonlarınız güvende.",
+    "englishSource": "The bridge completed and your $symbol$ is on Miden. The wallet could not add it to your balance. Your funds are safe.",
+    "placeholders": {
+      "symbol": {
+        "content": "$1"
+      }
+    }
+  },
+  "depositClaimFailedStatus": {
+    "message": "Bakiyeye eklenmedi",
+    "englishSource": "Not added to balance"
+  },
+  "depositClaimRetryFailed": {
+    "message": "Yeniden deneme başlatılamadı. Tekrar deneyin.",
+    "englishSource": "Could not start the retry. Try again."
+  },
   "noteDeliveryPendingTitle": {
     "message": "Teslimat onaylanmadı",
     "englishSource": "Delivery unconfirmed"
@@ -17746,9 +17788,186 @@
     "message": "Hyperliquid’e aktarılan",
     "englishSource": "Credited to Hyperliquid"
   },
+  "dappGuardianAuthRequest": {
+    "message": "Bu uygulama, hesabınızın bir Guardian talebini doğrulamasını istiyor",
+    "englishSource": "This app wants your account to authenticate a Guardian request"
+  },
+  "dappMultisigProposalApprovalRequest": {
+    "message": "Bu uygulama, hesabınızın bir çoklu imza (multisig) teklifini onaylamasını istemektedir",
+    "englishSource": "This app wants your account to cosign a multisig proposal"
+  },
+  "confirmGuardianAuth": {
+    "message": "Guardian talebini onayla",
+    "englishSource": "Confirm Guardian request"
+  },
+  "confirmMultisigProposal": {
+    "message": "Çoklu imza önerisini onaylayın",
+    "englishSource": "Approve multisig proposal"
+  },
+  "guardianAuthSessionGrantTitle": {
+    "message": "Guardian oturumunu delege etme",
+    "englishSource": "Delegate Guardian session"
+  },
+  "guardianAuthRevokeAllTitle": {
+    "message": "Tüm Guardian oturumlarını iptal edin",
+    "englishSource": "Revoke all Guardian sessions"
+  },
+  "guardianAuthLookupTitle": {
+    "message": "Guardian hesabını araştırın",
+    "englishSource": "Look up Guardian account"
+  },
+  "guardianAuthAccountRequestTitle": {
+    "message": "Guardian talebini onaylayın",
+    "englishSource": "Authorize Guardian request"
+  },
+  "guardianAuthSessionGrantDescription": {
+    "message": "Bu, $guardian$ üzerinde, süresi dolana kadar bu imzalayan tarafından ortak imzalanmış her hesap için geçerli olabilecek geçici bir oturum anahtarı oluşturur.",
+    "englishSource": "This creates a temporary session key on $guardian$ that can act for every account cosigned by this signer until it expires.",
+    "placeholders": {
+      "guardian": {
+        "content": "$1"
+      }
+    }
+  },
+  "guardianAuthSessionGrantDescriptionNoEndpoint": {
+    "message": "Bu, geçerlilik süresi dolana kadar bu imzalayan tarafından ortak imzalanmış her hesap için kullanılabilecek geçici bir oturum anahtarı oluşturur.",
+    "englishSource": "This creates a temporary session key that can act for every account cosigned by this signer until it expires."
+  },
+  "guardianAuthRevokeAllDescription": {
+    "message": "Bu işlem, $guardian$ adresindeki imza anahtarınızla ilişkili tüm aktif Guardian oturumlarını iptal eder.",
+    "englishSource": "This revokes every active Guardian session associated with your signing key on $guardian$.",
+    "placeholders": {
+      "guardian": {
+        "content": "$1"
+      }
+    }
+  },
+  "guardianAuthRevokeAllDescriptionNoEndpoint": {
+    "message": "Bu işlem, imza anahtarınızla ilişkili tüm aktif Guardian oturumlarını iptal eder.",
+    "englishSource": "This revokes every active Guardian session associated with your signing key."
+  },
+  "guardianAuthLookupDescription": {
+    "message": "Bu, $guardian$ üzerindeki anahtar taahhüdünüz için yapılan bir arama sorgusunu doğrular.",
+    "englishSource": "This authenticates a lookup query for your key commitment on $guardian$.",
+    "placeholders": {
+      "guardian": {
+        "content": "$1"
+      }
+    }
+  },
+  "guardianAuthLookupDescriptionNoEndpoint": {
+    "message": "Bu, anahtar taahhüdünüzle ilgili bir arama sorgusunun doğrulanmasını sağlar.",
+    "englishSource": "This authenticates a lookup query for your key commitment."
+  },
+  "guardianAuthAccountRequestDescription": {
+    "message": "Bu, $guardian$ üzerindeki $account$ çoklu imza hesabı için bir talebin doğrulanmasını sağlar.",
+    "englishSource": "This authenticates a request for multisig account $account$ on $guardian$.",
+    "placeholders": {
+      "account": {
+        "content": "$1"
+      },
+      "guardian": {
+        "content": "$2"
+      }
+    }
+  },
+  "guardianAuthAccountRequestDescriptionNoEndpoint": {
+    "message": "Bu, $account$ çoklu imza hesabı için yapılan bir talebin doğrulanmasını sağlar.",
+    "englishSource": "This authenticates a request for multisig account $account$.",
+    "placeholders": {
+      "account": {
+        "content": "$1"
+      }
+    }
+  },
+  "signerCommitmentLabel": {
+    "message": "İmzalayanın taahhüdü",
+    "englishSource": "Signer commitment"
+  },
+  "sessionKeyLabel": {
+    "message": "Oturum anahtarı",
+    "englishSource": "Session key"
+  },
+  "validFromLabel": {
+    "message": "Geçerlilik tarihi",
+    "englishSource": "Valid from"
+  },
+  "expiresLabel": {
+    "message": "Süresi doldu",
+    "englishSource": "Expires"
+  },
+  "scopeLabel": {
+    "message": "Kapsam",
+    "englishSource": "Scope"
+  },
+  "guardianKeyLabel": {
+    "message": "Guardian anahtarı",
+    "englishSource": "Guardian key"
+  },
+  "actionLabel": {
+    "message": "Eylem",
+    "englishSource": "Action"
+  },
+  "targetAccountLabel": {
+    "message": "Hedef hesap",
+    "englishSource": "Target account"
+  },
+  "timestampLabel": {
+    "message": "Zaman damgası",
+    "englishSource": "Timestamp"
+  },
+  "payloadLabel": {
+    "message": "Yük",
+    "englishSource": "Payload"
+  },
+  "digestLabel": {
+    "message": "Özet",
+    "englishSource": "Digest"
+  },
+  "formatLabel": {
+    "message": "Biçim",
+    "englishSource": "Format"
+  },
+  "guardianAuthLegacyFormat": {
+    "message": "Hesap zaman damgası",
+    "englishSource": "Account timestamp"
+  },
+  "guardianAuthRevokeAllAction": {
+    "message": "Tüm oturumları iptal et",
+    "englishSource": "Revoke all sessions"
+  },
+  "guardianAuthLookupAction": {
+    "message": "Hesap arama",
+    "englishSource": "Account lookup"
+  },
+  "guardianAuthDefaultAction": {
+    "message": "Hesap talebi",
+    "englishSource": "Account request"
+  },
+  "multisigProposalTitle": {
+    "message": "Çoklu imza (multisig) önerisini ortak imzalamak",
+    "englishSource": "Cosign multisig proposal"
+  },
+  "multisigProposalDescription": {
+    "message": "$account$ çoklu imza hesabı için bir işlem teklifini ortak imzalıyorsunuz.",
+    "englishSource": "You are cosigning a transaction proposal for multisig account $account$.",
+    "placeholders": {
+      "account": {
+        "content": "$1"
+      }
+    }
+  },
+  "multisigAccountLabel": {
+    "message": "Çoklu imza hesabı",
+    "englishSource": "Multisig account"
+  },
+  "proposalCommitmentLabel": {
+    "message": "Teklif taahhüdü",
+    "englishSource": "Proposal commitment"
+  },
   "peerSwapPaybackHoldNotice": {
-    "message": "Claimable in this profile after $time$",
-    "englishSource": "(untranslated)",
+    "message": "$time$ sonrasında bu profilde talep edilebilir",
+    "englishSource": "Claimable in this profile after $time$",
     "placeholders": {
       "time": {
         "content": "$1"
@@ -17756,12 +17975,12 @@
     }
   },
   "peerSwapPaybackHoldDescription": {
-    "message": "This swap payout is waiting so the device or profile that placed the order can claim it first.",
-    "englishSource": "(untranslated)"
+    "message": "Bu takas ödemesi, emri veren cihaz veya profilin ödemeyi ilk olarak talep edebilmesi için bekliyor.",
+    "englishSource": "This swap payout is waiting so the device or profile that placed the order can claim it first."
   },
   "peerSwapPaybackHoldHint": {
-    "message": "This swap payout is waiting so the device or profile that placed the order can claim it first. Claimable in this profile after $time$.",
-    "englishSource": "(untranslated)",
+    "message": "Bu takas ödemesi, emri veren cihaz veya profilin ödemeyi ilk olarak talep edebilmesi için bekliyor. $time$ sonrasında bu profilde talep edilebilir.",
+    "englishSource": "This swap payout is waiting so the device or profile that placed the order can claim it first. Claimable in this profile after $time$.",
     "placeholders": {
       "time": {
         "content": "$1"

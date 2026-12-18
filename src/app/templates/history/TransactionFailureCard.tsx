@@ -27,7 +27,16 @@ export const TransactionFailureCard: FC<{
   isCancelled?: boolean;
   isUnconfirmed?: boolean;
   hintKey?: NotConfirmedHintKey | SubmissionMessageKey;
-}> = ({ errorMessage, rawErrorMessage, isCancelled, isUnconfirmed, hintKey = 'transactionNotConfirmedHint' }) => {
+  /** The text of "Copy error details" (`formatErrorReport`): the error with the ids that support needs. */
+  report?: string;
+}> = ({
+  errorMessage,
+  rawErrorMessage,
+  isCancelled,
+  isUnconfirmed,
+  hintKey = 'transactionNotConfirmedHint',
+  report
+}) => {
   const { t } = useTranslation();
 
   return (
@@ -50,7 +59,11 @@ export const TransactionFailureCard: FC<{
             {errorMessage}
           </p>
         )}
-        <ErrorDetails details={isUnconfirmed ? (rawErrorMessage ?? errorMessage) : rawErrorMessage} className="mt-1" />
+        <ErrorDetails
+          details={isUnconfirmed ? (rawErrorMessage ?? errorMessage) : rawErrorMessage}
+          report={report}
+          className="mt-1"
+        />
       </div>
     </DetailSection>
   );

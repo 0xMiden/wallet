@@ -1318,6 +1318,8 @@ export interface ITransaction {
   recoverySeedRequestedAt?: number;
   status: ITransactionStatus;
   initiatedAt: number;
+  /** Time this row was first queued, in seconds; retries preserve this while re-stamping `initiatedAt`. */
+  firstInitiatedAt?: number;
   /**
    * Monotonic enqueue sequence, in milliseconds, used ONLY to break `initiatedAt`
    * ties when the processing loop picks the next queued row.

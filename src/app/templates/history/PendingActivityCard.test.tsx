@@ -4,9 +4,11 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 
 import { TEST_BRIDGE_CONFIG_SNAPSHOT, TEST_MIDEN_USDC_FAUCET } from 'lib/epoch/testing/bridge-config';
 import type { ClaimableNoteWithMetadata } from 'lib/miden/front/claimable-notes';
+import type { FailedNoteClaim } from 'lib/miden/transaction/failed-claims';
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import { markActivityRead, resetActivityReadState } from 'lib/settings/activity-read';
 import { reportUserVisibleError } from 'lib/telemetry/user-visible-error';
+import { formatErrorReport } from 'lib/ui/error-report';
 
 import { PendingActivityCard, type PendingActivityItem, type PendingActivityStatus } from './PendingActivityCard';
 
@@ -49,6 +51,11 @@ jest.mock('framer-motion', () => {
 
 jest.mock('lib/mobile/haptics', () => ({ hapticLight: jest.fn() }));
 jest.mock('lib/woozie', () => ({ navigate: (path: string) => mockNavigate(path) }));
+// The real report text, with a spy that records what the card hands it.
+jest.mock('lib/ui/error-report', () => {
+  const actual = jest.requireActual<typeof import('lib/ui/error-report')>('lib/ui/error-report');
+  return { ...actual, formatErrorReport: jest.fn(actual.formatErrorReport) };
+});
 jest.mock('app/icons/v2', () => ({
   Icon: ({ name }: { name: string }) => <svg data-testid={`icon-${name}`} />,
   IconName: { Receive: 'receive', ChevronDown: 'chevron-down' }
@@ -500,6 +507,123 @@ describe('PendingActivityCard', () => {
       const bar = screen.getByRole('button', { name: 'activityRejectTransfer' }).parentElement;
       expect(bar).toHaveClass('border-t', 'border-hairline');
       expect(bar?.className).not.toMatch(/\bp[xb]-/);
+    });
+  });
+
+  describe('a failed claim that a row recorded', () => {
+    const nowSec = () => Math.floor(Date.now() / 1000);
+    const claimFailure = (over: Partial<FailedNoteClaim> = {}): FailedNoteClaim => ({
+      noteId: note.id,
+      claimId: 'tx-failed',
+      error: 'Note is not consumable',
+      rawError: 'raw: note is not consumable',
+      failedAt: nowSec() - 60,
+      failureCount: 1,
+      nextAttemptAt: nowSec() + 15 * 60,
+      ...over
+    });
+    const openFailed = (over: Partial<PendingActivityItem>) => {
+      renderCard('failed', { txId: 'tx-failed', ...over });
+      fireEvent.click(screen.getByRole('button', { expanded: false }));
+      return screen.getByTestId('pending-activity-hint');
+    };
+
+    it("shows the row's reason in place of the generic hint", () => {
+      const notice = openFailed({ claimFailure: claimFailure() });
+
+      expect(notice.querySelector('[data-slot="title"]')).toHaveTextContent('Note is not consumable');
+      expect(notice).not.toHaveTextContent('noteClaimFailedRetry');
+      expect(notice).toHaveAttribute('data-tone', 'negative');
+    });
+
+    it('keeps the generic hint when the row keeps no reason', () => {
+      const notice = openFailed({ claimFailure: claimFailure({ error: undefined }) });
+
+      expect(notice.querySelector('[data-slot="title"]')).toHaveTextContent('noteClaimFailedRetry');
+    });
+
+    it('offers the full error and a copy of the error report', () => {
+      const failure = claimFailure();
+      openFailed({ claimFailure: failure });
+
+      const details = screen.getByTestId('pending-activity-error-details');
+      expect(details).toHaveTextContent('showFullError');
+      expect(details).toHaveTextContent('copyErrorDetails');
+      expect(jest.mocked(formatErrorReport)).toHaveBeenLastCalledWith({
+        context: 'Claim',
+        error: failure.error,
+        rawError: failure.rawError,
+        rowId: 'tx-failed',
+        noteIds: [note.id],
+        failedAt: failure.failedAt,
+        nextAttemptAt: undefined
+      });
+    });
+
+    it('gives the time of the next automatic attempt when an unattended consumer will make it', () => {
+      const failure = claimFailure();
+      const notice = openFailed({ claimFailure: failure, unattendedRetry: true });
+
+      expect(notice.querySelector('[data-slot="body"]')).toHaveTextContent('claimFailedNextAttempt');
+      expect(notice).not.toHaveTextContent('claimFailedNextAttemptSoon');
+      expect(jest.mocked(formatErrorReport)).toHaveBeenLastCalledWith(
+        expect.objectContaining({ nextAttemptAt: failure.nextAttemptAt })
+      );
+    });
+
+    it('says the next attempt comes soon when its time is past', () => {
+      const notice = openFailed({
+        claimFailure: claimFailure({ nextAttemptAt: nowSec() - 1 }),
+        unattendedRetry: true
+      });
+
+      expect(notice).toHaveTextContent('claimFailedNextAttemptSoon');
+    });
+
+    it('promises no automatic attempt for a note that only the user claims', () => {
+      const notice = openFailed({ claimFailure: claimFailure(), unattendedRetry: false });
+
+      expect(notice).not.toHaveTextContent('claimFailedNextAttempt');
+      expect(notice.querySelector('[data-slot="body"]')).toBeNull();
+    });
+
+    it('keeps the recall deadline under the next attempt', () => {
+      const notice = openFailed({
+        note: { ...note, recallableAtMs: Date.now() + 60_000 },
+        claimFailure: claimFailure(),
+        unattendedRetry: true
+      });
+
+      const body = notice.querySelector('[data-slot="body"]');
+      expect(body?.children).toHaveLength(2);
+      expect(body?.children[0]).toHaveTextContent('claimFailedNextAttempt');
+      expect(body?.children[1]).toHaveTextContent(/^noteReturnsToSenderBy/);
+    });
+
+    it('keeps the Guardian hold hint, and promises no attempt during the hold', () => {
+      const notice = openFailed({
+        claimFailure: claimFailure(),
+        unattendedRetry: true,
+        holdUntil: nowSec() + 600
+      });
+
+      expect(notice.querySelector('[data-slot="title"]')).toHaveTextContent('guardianHoldRetryRefused');
+      expect(notice).not.toHaveTextContent('claimFailedNextAttempt');
+      expect(screen.getByTestId('pending-activity-error-details')).toBeInTheDocument();
+    });
+
+    it('ignores a failure on an item that is not failed', () => {
+      renderCard('pending', { claimFailure: claimFailure(), unattendedRetry: true });
+      fireEvent.click(screen.getByRole('button', { expanded: false }));
+
+      expect(screen.getByTestId('pending-activity-hint')).toHaveTextContent('activityNotYetAccepted');
+      expect(screen.queryByTestId('pending-activity-error-details')).toBeNull();
+    });
+
+    it('keeps Retry as the action', () => {
+      openFailed({ claimFailure: claimFailure(), unattendedRetry: true });
+
+      expect(screen.getByRole('button', { name: 'retry' })).toBeEnabled();
     });
   });
 
