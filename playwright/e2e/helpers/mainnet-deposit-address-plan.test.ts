@@ -234,11 +234,11 @@ describe('the relay fee limit', () => {
       nativeUsdMicros: 1_610_000_000n,
       capMicros: 500_000n
     });
-    expect(now.feeWei).toBe(448_500_000_000_000n);
-    expect(now.feeUsdMicros).toBe(722_085n);
+    expect(now.feeWei).toBe(390_000_000_000_000n);
+    expect(now.feeUsdMicros).toBe(627_900n);
     expect(now.refused).toBe(true);
-    // The limit accepts this gas up to about 0.90 gwei.
-    expect(now.refusalGasPriceWei).toBe(900_171_032n);
+    // The limit accepts this gas up to about 1.04 gwei.
+    expect(now.refusalGasPriceWei).toBe(1_035_196_687n);
     const atLimit = nativeFeeCapAnalysis({
       gas: 300_000n,
       gasPriceWei: now.refusalGasPriceWei,

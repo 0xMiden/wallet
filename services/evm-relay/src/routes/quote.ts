@@ -81,7 +81,8 @@ async function readChain(context: RequestContext, chain: ChainConfig, call: Quot
 
 /**
  * The account that runs the batch simulation. `address`: the deposit address itself (a quote). `relayer`: the
- * relayer, which holds the fee tokens and the native coin (an estimate). The deposit address can then be empty.
+ * relayer, with the native coin and a simulated ERC-20 balance override when `findBalanceSlot` locates the token's
+ * storage slot (an estimate). The deposit address can then be empty.
  */
 type SimulationAccount = 'address' | 'relayer';
 

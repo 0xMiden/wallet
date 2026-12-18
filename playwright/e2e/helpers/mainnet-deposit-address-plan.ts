@@ -216,8 +216,6 @@ export function planDepositAddressLegs(
   return { legs, skipped };
 }
 
-/** The buffer of the relay fee rule: the quoted fee is the expected gas cost × 1.15. */
-export const RELAY_FEE_BUFFER_PER_MILLE = 1150n;
 /** A leg spends only when the estimated fee is at most 80 % of the limit: the quote at arrival can be higher. */
 export const RELAY_FEE_SPEND_MARGIN_PER_MILLE = 800n;
 
@@ -275,11 +273,9 @@ export function nativeFeeCapAnalysis(args: {
   if (gas <= 0n || gasPriceWei < 0n || nativeUsdMicros <= 0n || capMicros <= 0n) {
     throw new Error('Invalid relay fee-limit input');
   }
-  const cost = gas * gasPriceWei * RELAY_FEE_BUFFER_PER_MILLE;
-  const feeWei = cost / 1000n + (cost % 1000n > 0n ? 1n : 0n);
+  const feeWei = gas * gasPriceWei;
   const feeUsdMicros = tokenValueUsdMicro(feeWei, ETH_DECIMALS, nativeUsdMicros, true);
-  const refusalGasPriceWei =
-    (capMicros * 10n ** BigInt(ETH_DECIMALS) * 1000n) / (gas * RELAY_FEE_BUFFER_PER_MILLE * nativeUsdMicros);
+  const refusalGasPriceWei = (capMicros * 10n ** BigInt(ETH_DECIMALS)) / (gas * nativeUsdMicros);
   return { feeWei, feeUsdMicros, refusalGasPriceWei, refused: feeUsdMicros > capMicros };
 }
 
