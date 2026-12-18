@@ -1,11 +1,16 @@
 import React from 'react';
 
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 import { ErrorDetails } from './ErrorDetails';
 
 jest.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key })
+}));
+
+const mockClipboardWrite = jest.fn();
+jest.mock('@capacitor/clipboard', () => ({
+  Clipboard: { write: (...args: unknown[]) => mockClipboardWrite(...args) }
 }));
 
 describe('ErrorDetails', () => {
@@ -47,5 +52,67 @@ describe('ErrorDetails', () => {
   it.each([[undefined], ['']])('renders nothing for details %p', details => {
     const { container } = render(<ErrorDetails details={details} />);
     expect(container).toBeEmptyDOMElement();
+  });
+
+  it.each([
+    [undefined, undefined],
+    ['', ''],
+    [undefined, '']
+  ])('renders nothing with details %p and report %p', (details, report) => {
+    const { container } = render(<ErrorDetails details={details} report={report} />);
+    expect(container).toBeEmptyDOMElement();
+  });
+});
+
+describe('ErrorDetails copy action', () => {
+  beforeEach(() => {
+    mockClipboardWrite.mockReset().mockResolvedValue(undefined);
+  });
+
+  it('copies the report when one is given', async () => {
+    const report = 'Miden Wallet error report\nError: x';
+    render(<ErrorDetails details="Error: request timeout" report={report} />);
+
+    fireEvent.click(screen.getByTestId('error-details-copy'));
+
+    await waitFor(() => expect(mockClipboardWrite).toHaveBeenCalledTimes(1));
+    expect(mockClipboardWrite).toHaveBeenCalledWith({ string: report });
+  });
+
+  it('copies the details when no report is given', async () => {
+    render(<ErrorDetails details="Error: request timeout" />);
+
+    fireEvent.click(screen.getByTestId('error-details-copy'));
+
+    await waitFor(() => expect(mockClipboardWrite).toHaveBeenCalledWith({ string: 'Error: request timeout' }));
+  });
+
+  it('renders the copy action alone for a report with no details', () => {
+    render(<ErrorDetails report="Miden Wallet error report" />);
+
+    expect(screen.getByTestId('error-details-copy')).toHaveTextContent('copyErrorDetails');
+    expect(screen.queryByRole('button', { name: 'showFullError' })).not.toBeInTheDocument();
+  });
+
+  it('says copied after a successful copy', async () => {
+    render(<ErrorDetails details="Error: request timeout" />);
+
+    fireEvent.click(screen.getByTestId('error-details-copy'));
+
+    await waitFor(() => expect(screen.getByTestId('error-details-copy')).toHaveTextContent('copied'));
+  });
+
+  it('says the copy failed after a failed copy', async () => {
+    mockClipboardWrite.mockRejectedValueOnce(new Error('denied'));
+    const consoleError = jest.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      render(<ErrorDetails details="Error: request timeout" />);
+
+      fireEvent.click(screen.getByTestId('error-details-copy'));
+
+      await waitFor(() => expect(screen.getByTestId('error-details-copy')).toHaveTextContent('copyErrorDetailsFailed'));
+    } finally {
+      consoleError.mockRestore();
+    }
   });
 });

@@ -314,4 +314,121 @@ describe('FakeEpochAllocator allocation recovery transport', () => {
       { ...body, sponsorSignature: '0x01' }
     ]);
   });
+
+  it('preserves synchronous 200 relay responses by default for execute and enable-delegation', async () => {
+    await expect(
+      allocatorRequest(allocator, '/relay-enable-delegation', { idempotencyKey: 'del-sync-1' })
+    ).resolves.toEqual({ status: 200, body: { ok: true } });
+
+    await expect(
+      allocatorRequest(allocator, '/relay-execute', { idempotencyKey: 'exec-sync-1' })
+    ).resolves.toMatchObject({ status: 200, body: { success: true, ok: true } });
+  });
+
+  it('serves 202 and GET /relay-status polling for async execute and enable-delegation jobs', async () => {
+    allocator.setAsyncRelayMode({ pendingPolls: 1 });
+
+    const execPost = await allocatorRequest(allocator, '/relay-execute', { idempotencyKey: 'exec-async-1' });
+    expect(execPost).toEqual({ status: 202, body: { intentNonce: 'exec-async-1' } });
+
+    await expect(
+      allocatorRequest(allocator, '/relay-status/exec-async-1?userAddress=0x1&chainId=11155111')
+    ).resolves.toEqual({
+      status: 202,
+      body: { intentNonce: 'exec-async-1', status: 'pending' }
+    });
+    await expect(
+      allocatorRequest(allocator, '/relay-status/exec-async-1?userAddress=0x1&chainId=11155111')
+    ).resolves.toMatchObject({
+      status: 200,
+      body: { success: true, ok: true, txHash: expect.stringMatching(/^0x(?:11){32}$/) }
+    });
+
+    const delPost = await allocatorRequest(allocator, '/relay-enable-delegation', { idempotencyKey: 'del-async-1' });
+    expect(delPost).toEqual({ status: 202, body: { intentNonce: 'del-async-1' } });
+
+    await expect(allocatorRequest(allocator, '/relay-status/del-async-1')).resolves.toEqual({
+      status: 202,
+      body: { intentNonce: 'del-async-1', status: 'pending' }
+    });
+    await expect(allocatorRequest(allocator, '/relay-status/del-async-1')).resolves.toMatchObject({
+      status: 200,
+      body: { ok: true, txHash: expect.stringMatching(/^0x(?:11){32}$/) }
+    });
+
+    await expect(allocatorRequest(allocator, '/relay-status/missing-nonce')).resolves.toMatchObject({
+      status: 404,
+      body: { success: false }
+    });
+  });
+
+  it('supports programmed 500 failed and 503 terminal async relay status responses', async () => {
+    allocator.setAsyncRelayMode({
+      terminal: { status: 500, body: { status: 'failed', error: 'simulation reverted' } }
+    });
+    await expect(allocatorRequest(allocator, '/relay-execute', { idempotencyKey: 'exec-fail-500' })).resolves.toEqual({
+      status: 202,
+      body: { intentNonce: 'exec-fail-500' }
+    });
+    await expect(allocatorRequest(allocator, '/relay-status/exec-fail-500')).resolves.toEqual({
+      status: 500,
+      body: { status: 'failed', error: 'simulation reverted' }
+    });
+
+    allocator.setAsyncRelayMode({
+      terminal: { status: 503, body: { detail: 'upstream busy' } }
+    });
+    await expect(allocatorRequest(allocator, '/relay-execute', { idempotencyKey: 'exec-fail-503' })).resolves.toEqual({
+      status: 202,
+      body: { intentNonce: 'exec-fail-503' }
+    });
+    await expect(allocatorRequest(allocator, '/relay-status/exec-fail-503')).resolves.toEqual({
+      status: 503,
+      body: { detail: 'upstream busy' }
+    });
+  });
+
+  it('holds async GET /relay-status at 202 until parkRelayResponse gate is released, then resets in stop()', async () => {
+    allocator.setAsyncRelayMode({ pendingPolls: 0 });
+    const gate = allocator.parkRelayResponse();
+    try {
+      await expect(allocatorRequest(allocator, '/relay-execute', { idempotencyKey: 'exec-park-1' })).resolves.toEqual({
+        status: 202,
+        body: { intentNonce: 'exec-park-1' }
+      });
+      await gate.accepted;
+      await expect(allocatorRequest(allocator, '/relay-status/exec-park-1')).resolves.toEqual({
+        status: 202,
+        body: { intentNonce: 'exec-park-1', status: 'pending' }
+      });
+
+      gate.release();
+      await expect(allocatorRequest(allocator, '/relay-status/exec-park-1')).resolves.toMatchObject({
+        status: 200,
+        body: { success: true, ok: true }
+      });
+    } finally {
+      gate.release();
+    }
+
+    allocator.setAsyncRelayMode(null);
+    await expect(
+      allocatorRequest(allocator, '/relay-execute', { idempotencyKey: 'exec-sync-2' })
+    ).resolves.toMatchObject({
+      status: 200,
+      body: { success: true, ok: true }
+    });
+
+    allocator.setAsyncRelayMode({ pendingPolls: 0 });
+    allocator.parkRelayResponse();
+    await allocator.stop();
+    await allocator.start();
+    await expect(allocatorRequest(allocator, '/relay-status/exec-park-1')).resolves.toMatchObject({ status: 404 });
+    await expect(
+      allocatorRequest(allocator, '/relay-execute', { idempotencyKey: 'exec-after-stop' })
+    ).resolves.toMatchObject({
+      status: 200,
+      body: { success: true, ok: true }
+    });
+  });
 });

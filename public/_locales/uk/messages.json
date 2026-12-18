@@ -1829,6 +1829,48 @@
     "message": "Приховати повний текст повідомлення про помилку",
     "englishSource": "Hide full error"
   },
+  "copyErrorDetails": {
+    "message": "Копіювати деталі помилки",
+    "englishSource": "Copy error details"
+  },
+  "copyErrorDetailsFailed": {
+    "message": "Не вдалося скопіювати",
+    "englishSource": "Could not copy"
+  },
+  "claimFailedNextAttempt": {
+    "message": "Гаманець спробує ще раз після $time$. Ви також можете спробувати ще раз зараз.",
+    "englishSource": "The wallet tries again after $time$. You can also retry now.",
+    "placeholders": {
+      "time": {
+        "content": "$1"
+      }
+    }
+  },
+  "claimFailedNextAttemptSoon": {
+    "message": "Гаманець незабаром спробує ще раз. Ви також можете спробувати ще раз зараз.",
+    "englishSource": "The wallet will try again soon. You can also retry now."
+  },
+  "depositClaimFailedTitle": {
+    "message": "Переказано через міст, але ще не на балансі",
+    "englishSource": "Bridged, not in your balance yet"
+  },
+  "depositClaimFailedDescription": {
+    "message": "Переказ через міст завершено, і ваші $symbol$ вже на Miden. Гаманець не зміг додати їх на ваш баланс. Ваші кошти в безпеці.",
+    "englishSource": "The bridge completed and your $symbol$ is on Miden. The wallet could not add it to your balance. Your funds are safe.",
+    "placeholders": {
+      "symbol": {
+        "content": "$1"
+      }
+    }
+  },
+  "depositClaimFailedStatus": {
+    "message": "Не додано на баланс",
+    "englishSource": "Not added to balance"
+  },
+  "depositClaimRetryFailed": {
+    "message": "Не вдалося запустити повторну спробу. Спробуйте ще раз.",
+    "englishSource": "Could not start the retry. Try again."
+  },
   "noteDeliveryPendingTitle": {
     "message": "Доставка не підтверджена",
     "englishSource": "Delivery unconfirmed"
@@ -17745,5 +17787,182 @@
   "marketDepositEstimatedCreditLabel": {
     "message": "Зараховано на Hyperliquid",
     "englishSource": "Credited to Hyperliquid"
+  },
+  "dappGuardianAuthRequest": {
+    "message": "Цей додаток вимагає, щоб ваш обліковий запис підтвердив запит Guardian",
+    "englishSource": "This app wants your account to authenticate a Guardian request"
+  },
+  "dappMultisigProposalApprovalRequest": {
+    "message": "Цей додаток вимагає, щоб ваш обліковий запис співпідписав пропозицію з багатопідписом",
+    "englishSource": "This app wants your account to cosign a multisig proposal"
+  },
+  "confirmGuardianAuth": {
+    "message": "Підтвердити запит Guardian",
+    "englishSource": "Confirm Guardian request"
+  },
+  "confirmMultisigProposal": {
+    "message": "Схвалити пропозицію щодо мультипідпису",
+    "englishSource": "Approve multisig proposal"
+  },
+  "guardianAuthSessionGrantTitle": {
+    "message": "Делегувати сесію Guardian",
+    "englishSource": "Delegate Guardian session"
+  },
+  "guardianAuthRevokeAllTitle": {
+    "message": "Скасувати всі сесії Guardian",
+    "englishSource": "Revoke all Guardian sessions"
+  },
+  "guardianAuthLookupTitle": {
+    "message": "Переглянути рахунок Guardian",
+    "englishSource": "Look up Guardian account"
+  },
+  "guardianAuthAccountRequestTitle": {
+    "message": "Авторизувати запит Guardian",
+    "englishSource": "Authorize Guardian request"
+  },
+  "guardianAuthSessionGrantDescription": {
+    "message": "Це створює тимчасовий сесійний ключ на $guardian$, який може діяти для кожного рахунку, на якому є співпідпис цього підписанта, до закінчення терміну його дії.",
+    "englishSource": "This creates a temporary session key on $guardian$ that can act for every account cosigned by this signer until it expires.",
+    "placeholders": {
+      "guardian": {
+        "content": "$1"
+      }
+    }
+  },
+  "guardianAuthSessionGrantDescriptionNoEndpoint": {
+    "message": "Це створює тимчасовий сесійний ключ, який може діяти для кожного рахунку, на якому є співпідпис цього підписанта, до закінчення терміну його дії.",
+    "englishSource": "This creates a temporary session key that can act for every account cosigned by this signer until it expires."
+  },
+  "guardianAuthRevokeAllDescription": {
+    "message": "Це скасовує всі активні сесії Guardian, пов’язані з вашим ключем підпису на $guardian$.",
+    "englishSource": "This revokes every active Guardian session associated with your signing key on $guardian$.",
+    "placeholders": {
+      "guardian": {
+        "content": "$1"
+      }
+    }
+  },
+  "guardianAuthRevokeAllDescriptionNoEndpoint": {
+    "message": "Це скасовує всі активні сесії Guardian, пов’язані з вашим ключем підпису.",
+    "englishSource": "This revokes every active Guardian session associated with your signing key."
+  },
+  "guardianAuthLookupDescription": {
+    "message": "Це підтверджує запит на пошук вашого зобов’язання щодо ключа на $guardian$.",
+    "englishSource": "This authenticates a lookup query for your key commitment on $guardian$.",
+    "placeholders": {
+      "guardian": {
+        "content": "$1"
+      }
+    }
+  },
+  "guardianAuthLookupDescriptionNoEndpoint": {
+    "message": "Це підтверджує автентичність запиту на перевірку вашого ключового зобов’язання.",
+    "englishSource": "This authenticates a lookup query for your key commitment."
+  },
+  "guardianAuthAccountRequestDescription": {
+    "message": "Це підтверджує запит на рахунок з багатопідписом $account$ на $guardian$.",
+    "englishSource": "This authenticates a request for multisig account $account$ on $guardian$.",
+    "placeholders": {
+      "account": {
+        "content": "$1"
+      },
+      "guardian": {
+        "content": "$2"
+      }
+    }
+  },
+  "guardianAuthAccountRequestDescriptionNoEndpoint": {
+    "message": "Це підтверджує запит на рахунок з багатопідписом $account$.",
+    "englishSource": "This authenticates a request for multisig account $account$.",
+    "placeholders": {
+      "account": {
+        "content": "$1"
+      }
+    }
+  },
+  "signerCommitmentLabel": {
+    "message": "Зобов’язання підписувача",
+    "englishSource": "Signer commitment"
+  },
+  "sessionKeyLabel": {
+    "message": "Сесійний ключ",
+    "englishSource": "Session key"
+  },
+  "validFromLabel": {
+    "message": "Дійсно з",
+    "englishSource": "Valid from"
+  },
+  "expiresLabel": {
+    "message": "Термін дії",
+    "englishSource": "Expires"
+  },
+  "scopeLabel": {
+    "message": "Сфера застосування",
+    "englishSource": "Scope"
+  },
+  "guardianKeyLabel": {
+    "message": "Ключ Guardian",
+    "englishSource": "Guardian key"
+  },
+  "actionLabel": {
+    "message": "Дія",
+    "englishSource": "Action"
+  },
+  "targetAccountLabel": {
+    "message": "Цільовий рахунок",
+    "englishSource": "Target account"
+  },
+  "timestampLabel": {
+    "message": "Часовий штамп",
+    "englishSource": "Timestamp"
+  },
+  "payloadLabel": {
+    "message": "Корисне навантаження",
+    "englishSource": "Payload"
+  },
+  "digestLabel": {
+    "message": "Короткий виклад",
+    "englishSource": "Digest"
+  },
+  "formatLabel": {
+    "message": "Формат",
+    "englishSource": "Format"
+  },
+  "guardianAuthLegacyFormat": {
+    "message": "Часовий штамп рахунку",
+    "englishSource": "Account timestamp"
+  },
+  "guardianAuthRevokeAllAction": {
+    "message": "Скасувати всі сесії",
+    "englishSource": "Revoke all sessions"
+  },
+  "guardianAuthLookupAction": {
+    "message": "Пошук рахунку",
+    "englishSource": "Account lookup"
+  },
+  "guardianAuthDefaultAction": {
+    "message": "Запит щодо рахунку",
+    "englishSource": "Account request"
+  },
+  "multisigProposalTitle": {
+    "message": "Пропозиція щодо співпідпису з багатопідписом",
+    "englishSource": "Cosign multisig proposal"
+  },
+  "multisigProposalDescription": {
+    "message": "Ви співпідписуєте пропозицію транзакції для мультисигнатурного рахунку $account$.",
+    "englishSource": "You are cosigning a transaction proposal for multisig account $account$.",
+    "placeholders": {
+      "account": {
+        "content": "$1"
+      }
+    }
+  },
+  "multisigAccountLabel": {
+    "message": "Рахунок з багатопідписом",
+    "englishSource": "Multisig account"
+  },
+  "proposalCommitmentLabel": {
+    "message": "Зобов’язання щодо пропозиції",
+    "englishSource": "Proposal commitment"
   }
 }

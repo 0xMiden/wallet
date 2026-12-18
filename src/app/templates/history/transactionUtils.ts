@@ -458,9 +458,11 @@ export const hasOwnBridgeBadge = (entry: IHistoryEntry): boolean =>
  * deposit stays Pending until its minted note is received. A faucet-confirmed burn must never be labeled as a
  * confirmed destination payout: it reads Confirmed once Circle confirms the withdrawal and Payout delayed after
  * 2 hours without confirmation. An Epoch deposit that is in The Compact without an allocation reads Deposit locked
- * until a retry or a withdrawal recovers it.
+ * until a retry or a withdrawal recovers it. A deposit whose note is on Miden and whose claim of it failed reads Not
+ * added to balance, also after the reconciler timed it out.
  */
 export function bridgeBadgeStatusOf(entry: IHistoryEntry, now = Date.now()): Status {
+  if (entry.txType === 'bridged-receive' && entry.depositClaimFailed !== undefined) return 'depositClaimFailed';
   if (
     entry.txType === 'bridged-receive' &&
     (entry.bridgeInProvider === 'agglayer' || entry.bridgeInProvider === 'usdcx') &&

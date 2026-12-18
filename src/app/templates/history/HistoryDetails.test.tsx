@@ -32,6 +32,7 @@ import {
   USER_CANCELLED_TRANSACTION_REASON,
   isUserCancelledTransaction
 } from 'lib/miden/transaction/constants';
+import type { FailedNoteClaim } from 'lib/miden/transaction/failed-claims';
 import { GuardianHoldRetryError } from 'lib/miden/transaction/retry-refusal';
 import { GUARDIAN_PENDING_HOLD_SEC } from 'lib/miden/transaction/verdict-rules';
 import { initMobileBackHandler, registerMobileBackHandler } from 'lib/mobile/back-handler';
@@ -275,6 +276,20 @@ jest.mock('./usePaybackClaimState', () => ({
   usePaybackClaimState: (row: { type?: string } | undefined) => (row?.type === 'swap' ? mockPaybackState : null)
 }));
 
+// The failed claim of a deposit note: none unless a case sets one. The block retries through the queue; here only its
+// placement and inputs matter.
+let mockDepositClaimFailure: FailedNoteClaim | null = null;
+jest.mock('../EvmConnectModal/useDepositClaimFailure', () => ({
+  useDepositClaimFailure: (row: { type?: string } | undefined) =>
+    row?.type === 'bridged-receive' ? mockDepositClaimFailure : null
+}));
+jest.mock('../EvmConnectModal/DepositClaimFailure', () => ({
+  DepositClaimFailure: ({ failure, symbol }: { failure: FailedNoteClaim; symbol: string }) => (
+    <div data-testid="deposit-claim-failure" data-claim-id={failure.claimId}>
+      {symbol}
+    </div>
+  )
+}));
 jest.mock('./useSwapSettlementNotes', () => ({
   useSwapSettlementNotes: (swapTxId: string | undefined) => (swapTxId ? mockSettlementNotes : null)
 }));
@@ -576,6 +591,7 @@ beforeEach(() => {
   mockRowLoaded = true;
   mockRowReadFailed = false;
   mockPaybackState = null;
+  mockDepositClaimFailure = null;
   setMockSettlementNotes(settlementNotes([]));
   trackingStore().useSwapOrderTrackingStore.setState({ entries: {} });
   trackingStore().clearSwapOrderSchedulesForTests();
@@ -5663,6 +5679,58 @@ describe('HistoryDetails', () => {
 
       expect(screen.getByTestId('history-status-pill')).toHaveTextContent('pending');
       expect(rowByLabel('noteId')?.textContent).toContain('pending');
+    });
+
+    describe('a USDCx deposit whose note claim failed', () => {
+      const claimFailure: FailedNoteClaim = {
+        noteId: 'mint-note',
+        claimId: 'claim-1',
+        error: 'Proof failed',
+        failedAt: 1_700_000_100,
+        failureCount: 1,
+        nextAttemptAt: 1_700_001_000
+      };
+      const usdcxInputs = {
+        provider: 'usdcx',
+        sourceAmount: '10',
+        sourceSymbol: 'USDC',
+        evmTxHash: `0x${'c'.repeat(64)}`
+      };
+
+      it('shows no block and no extra step while no claim failed', async () => {
+        setMockRow({ ...bridgedReceiveTx, extraInputs: { ...usdcxInputs, phase: 'ready' } });
+        await renderAndLoad({ transactionId: 'bridge-in' });
+
+        expect(screen.queryByTestId('deposit-claim-failure')).not.toBeInTheDocument();
+        expect(screen.queryByText('depositClaimFailedStatus')).not.toBeInTheDocument();
+      });
+
+      it('reads Not added to balance and shows the claim block on an attested deposit', async () => {
+        mockDepositClaimFailure = claimFailure;
+        setMockRow({ ...bridgedReceiveTx, extraInputs: { ...usdcxInputs, phase: 'ready' } });
+        await renderAndLoad({ transactionId: 'bridge-in' });
+
+        expect(screen.getByTestId('history-status-pill')).toHaveTextContent('depositClaimFailedStatus');
+        expect(screen.getByTestId('deposit-claim-failure')).toHaveAttribute('data-claim-id', 'claim-1');
+        // The step list draws the failed claim as one more step.
+        expect(within(screen.getByTestId('usdcx-deposit-steps')).getByText('depositClaimFailedStatus')).toBeTruthy();
+      });
+
+      it('shows the claim block, not "Bridge delivery timed out", on a deposit timed out after attestation', async () => {
+        mockDepositClaimFailure = claimFailure;
+        setMockRow({
+          ...bridgedReceiveTx,
+          status: STATUS_FAILED,
+          error: 'Bridge delivery timed out.',
+          extraInputs: { ...usdcxInputs, phase: 'failed', readyAt: 1_700_000_000, error: 'Bridge delivery timed out.' }
+        });
+        await renderAndLoad({ transactionId: 'bridge-in' });
+
+        expect(screen.getByTestId('history-status-pill')).toHaveTextContent('depositClaimFailedStatus');
+        expect(screen.getByTestId('deposit-claim-failure')).toBeInTheDocument();
+        expect(screen.queryByTestId('history-failure-reason')).not.toBeInTheDocument();
+        expect(screen.queryByText('Bridge delivery timed out.')).not.toBeInTheDocument();
+      });
     });
 
     it('completes a USDCx deposit once its minted note is received', async () => {
