@@ -1,4 +1,10 @@
 /* eslint-env node, es2021 */
+import {
+  SESSION_GRANT_SCOPE,
+  lookupAuthDigest,
+  sessionGrantDigest,
+  sessionRevokeAllDigest
+} from '@openzeppelin/miden-multisig-client';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { before, test } from 'node:test';
@@ -321,4 +327,37 @@ test('matches real SDK sameWalletAccountId and accountRequest digest across hex 
     'https://multisig.miden.xyz'
   );
   assert.equal(fromBech32.wordHex, VECTORS.accountDefault);
+});
+
+test('matches live @openzeppelin/miden-multisig-client scope and digest helpers', () => {
+  assert.equal(digestMod.SESSION_GRANT_SCOPE, SESSION_GRANT_SCOPE);
+
+  const lookupWord = lookupAuthDigest(1797500123456, SIGNER_COMMIT);
+  try {
+    assert.equal(lookupWord.toHex(), VECTORS.lookup);
+  } finally {
+    lookupWord.free?.();
+  }
+
+  const grantWord = sessionGrantDigest({
+    signerCommitment: SIGNER_COMMIT,
+    sessionPublicKey: SESSION_PUB,
+    origin: 'https://multisig.miden.xyz',
+    issuedAt: 1797500000,
+    expiresAt: 1797528800,
+    guardianCommitment: GUARDIAN_COMMIT,
+    network: 'testnet'
+  });
+  try {
+    assert.equal(grantWord.toHex(), VECTORS.sessionGrant);
+  } finally {
+    grantWord.free?.();
+  }
+
+  const revokeWord = sessionRevokeAllDigest(SIGNER_COMMIT, 1797500999888);
+  try {
+    assert.equal(revokeWord.toHex(), VECTORS.sessionRevokeAll);
+  } finally {
+    revokeWord.free?.();
+  }
 });
