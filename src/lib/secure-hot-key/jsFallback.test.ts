@@ -25,13 +25,16 @@ describe('secure-hot-key jsFallback', () => {
       (array as Uint8Array).fill(0x7a);
       return array;
     });
+    const commitment = { toHex: () => '0xcommitment', free: jest.fn() };
     const publicKey = {
       serialize: jest.fn(() => new Uint8Array([0x01, 0x02, ...new Array(32).fill(0xab)])),
-      toCommitment: jest.fn(() => ({ toHex: () => '0xcommitment' }))
+      toCommitment: jest.fn(() => commitment),
+      free: jest.fn()
     };
     const sk = {
       serialize: jest.fn(() => new Uint8Array([0x01, ...new Array(32).fill(0xcd)])),
-      publicKey: jest.fn(() => publicKey)
+      publicKey: jest.fn(() => publicKey),
+      free: jest.fn()
     };
     mockEcdsaWithRNG.mockReturnValue(sk);
 
@@ -46,6 +49,9 @@ describe('secure-hot-key jsFallback', () => {
       });
       expect(sk.publicKey).toHaveBeenCalledTimes(1);
       expect(publicKey.toCommitment).toHaveBeenCalledTimes(1);
+      expect(sk.free).toHaveBeenCalledTimes(1);
+      expect(publicKey.free).toHaveBeenCalledTimes(1);
+      expect(commitment.free).toHaveBeenCalledTimes(1);
     } finally {
       randomSpy.mockRestore();
     }
@@ -90,13 +96,15 @@ describe('secure-hot-key jsFallback', () => {
     expect(restored.ciphertext).toBe(`02${rawSecret}`);
   });
 
-  it('signs a word using a serialized AuthSecretKey ciphertext', async () => {
-    const word = { tag: 'word' };
+  it('signs a word using a serialized AuthSecretKey ciphertext and frees WASM handles on success/ordinary errors, skipping free on traps', async () => {
+    const word = { tag: 'word', free: jest.fn() };
     const signature = {
-      serialize: jest.fn(() => new Uint8Array([0x01, 0x11, 0x22, 0x33]))
+      serialize: jest.fn(() => new Uint8Array([0x01, 0x11, 0x22, 0x33])),
+      free: jest.fn()
     };
     const sk = {
-      sign: jest.fn(() => signature)
+      sign: jest.fn(() => signature),
+      free: jest.fn()
     };
     mockDeserialize.mockReturnValue(sk);
     mockWordFromHex.mockReturnValue(word);
@@ -107,6 +115,25 @@ describe('secure-hot-key jsFallback', () => {
     expect(mockWordFromHex).toHaveBeenCalledWith('0xword');
     expect(sk.sign).toHaveBeenCalledWith(word);
     expect(signatureHex).toBe('0x112233');
+    expect(sk.free).toHaveBeenCalledTimes(1);
+    expect(word.free).toHaveBeenCalledTimes(1);
+    expect(signature.free).toHaveBeenCalledTimes(1);
+
+    const skTrap = { sign: jest.fn(() => { throw new WebAssembly.RuntimeError('trap'); }), free: jest.fn() };
+    const wordTrap = { tag: 'word', free: jest.fn() };
+    mockDeserialize.mockReturnValueOnce(skTrap);
+    mockWordFromHex.mockReturnValueOnce(wordTrap);
+    await expect(jsFallback.signHotDigest('0a0b0c', '0xword')).rejects.toThrow(WebAssembly.RuntimeError);
+    expect(skTrap.free).not.toHaveBeenCalled();
+    expect(wordTrap.free).not.toHaveBeenCalled();
+
+    const skErr = { sign: jest.fn(() => { throw new Error('ordinary'); }), free: jest.fn() };
+    const wordErr = { tag: 'word', free: jest.fn() };
+    mockDeserialize.mockReturnValueOnce(skErr);
+    mockWordFromHex.mockReturnValueOnce(wordErr);
+    await expect(jsFallback.signHotDigest('0a0b0c', '0xword')).rejects.toThrow('ordinary');
+    expect(skErr.free).toHaveBeenCalledTimes(1);
+    expect(wordErr.free).toHaveBeenCalledTimes(1);
   });
 
   it('deleteHotKey is a no-op for the JS fallback', async () => {
@@ -114,13 +141,16 @@ describe('secure-hot-key jsFallback', () => {
   });
 
   it('reveals the raw secret key bytes without the serialized scheme prefix', async () => {
-    mockDeserialize.mockReturnValue({
-      serialize: jest.fn(() => new Uint8Array([0x01, ...new Array(32).fill(0xef)]))
-    });
+    const sk = {
+      serialize: jest.fn(() => new Uint8Array([0x01, ...new Array(32).fill(0xef)])),
+      free: jest.fn()
+    };
+    mockDeserialize.mockReturnValue(sk);
 
     const secret = await jsFallback.revealHotKey('010203');
 
     expect(mockDeserialize).toHaveBeenCalledWith(new Uint8Array([0x01, 0x02, 0x03]));
     expect(secret).toBe('ef'.repeat(32));
+    expect(sk.free).toHaveBeenCalledTimes(1);
   });
 });

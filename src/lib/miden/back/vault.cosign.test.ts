@@ -195,7 +195,12 @@ jest.mock('@miden-sdk/miden-sdk/lazy', () => {
 });
 
 let currentWasmHold: object | null = null;
-const mockWithWasmClientLock = jest.fn(async <T>(fn: (hold: object) => Promise<T>) => {
+const lockLabels: Array<string | undefined> = [];
+const mockWithWasmClientLock = jest.fn(async <T>(fn: (hold: object) => Promise<T>, options?: { label?: string }) => {
+  if (currentWasmHold !== null) {
+    throw new Error(`Nested withWasmClientLock(${options?.label ?? ''}) is non-reentrant`);
+  }
+  lockLabels.push(options?.label);
   const hold = {};
   currentWasmHold = hold;
   try {
@@ -219,7 +224,8 @@ jest.mock('../sdk/miden-client', () => ({
   isRealmKeystoreInstalled: () => true,
   getCurrentWasmLockHold: () => currentWasmHold,
   assertWasmHoldCurrent: jest.fn(),
-  withWasmClientLock: <T>(fn: (hold: object) => Promise<T>) => mockWithWasmClientLock(fn),
+  withWasmClientLock: <T>(fn: (hold: object) => Promise<T>, options?: { label?: string }) =>
+    mockWithWasmClientLock(fn, options),
   resetMidenClient: async () => {},
   runWhenClientIdle: () => {},
   retireWasmClientForUnheldTrap: jest.fn()
@@ -273,6 +279,13 @@ jest.mock('lib/miden/reset', () => {
     clearStorage: jest.fn(async () => {})
   };
 });
+
+const mockSignWithHotKey = jest.fn();
+jest.mock('lib/secure-hot-key/hotKeyPlugin', () => ({
+  HotKey: {
+    signWithHotKey: (...args: unknown[]) => mockSignWithHotKey(...args)
+  }
+}));
 
 jest.mock('lib/platform', () => ({
   isExtension: jest.fn(() => true),
@@ -484,6 +497,7 @@ describe('Vault cosign methods (signGuardianAuth & signMultisigProposal)', () =>
 
       for (const op of ops) {
         mockWithWasmClientLock.mockClear();
+        lockLabels.length = 0;
         const handlesBefore = mockLiveHandles.size;
         const res = await vault.signGuardianAuth(VALID_GUARDIAN_ADDR, guardianEcdsaKeys.commitmentB64, ORIGIN, op);
         expect(res.scheme).toBe('ecdsa');
@@ -491,11 +505,43 @@ describe('Vault cosign methods (signGuardianAuth & signMultisigProposal)', () =>
         expect(b64ToU8(res.signature)).toHaveLength(65);
         expect(b64ToU8(res.signedCommitment)).toHaveLength(32);
         expect(mockWithWasmClientLock).toHaveBeenCalledTimes(2);
-        expect(mockLiveHandles.size - handlesBefore).toBeLessThanOrEqual(5);
+        expect(lockLabels).toEqual(['guardian-auth-digest', 'cosign-hot-word-sign']);
+        expect(mockLiveHandles.size - handlesBefore).toBe(0);
       }
+
+      // Mobile native ':' hot key executes HotKey.signWithHotKey outside withWasmClientLock (only digest lock runs).
+      const platform = jest.requireMock('lib/platform');
+      (platform.isMobile as jest.Mock).mockReturnValue(true);
+      (platform.isIOS as jest.Mock).mockReturnValue(true);
+      const nativeSigHex = `0x${'ab'.repeat(64)}`;
+      mockSignWithHotKey.mockImplementationOnce(async () => {
+        expect(currentWasmHold).toBeNull();
+        return { signatureHex: nativeSigHex };
+      });
+      await encryptAndSaveMany([[KEYS.accAuthSecretKey(guardianEcdsaKeys.pubHex), 'se:native-wrapped']], vaultKey);
+      mockWithWasmClientLock.mockClear();
+      lockLabels.length = 0;
+      const nativeRes = await vault.signGuardianAuth(
+        VALID_GUARDIAN_ADDR,
+        guardianEcdsaKeys.commitmentB64,
+        ORIGIN,
+        ops[0]!
+      );
+      expect(nativeRes.signature).toBe(u8ToB64(hexToBytes('ab'.repeat(64))));
+      expect(mockSignWithHotKey).toHaveBeenCalledTimes(1);
+      expect(mockWithWasmClientLock).toHaveBeenCalledTimes(1);
+      expect(lockLabels).toEqual(['guardian-auth-digest']);
+      (platform.isMobile as jest.Mock).mockReturnValue(false);
+      (platform.isIOS as jest.Mock).mockReturnValue(false);
+      await encryptAndSaveMany(
+        [[KEYS.accAuthSecretKey(guardianEcdsaKeys.pubHex), guardianEcdsaKeys.serializedSecretHex]],
+        vaultKey
+      );
     });
 
     it('signs unwrapped word for Guardian Falcon (omits publicKey, acquires WASM lock for hot commitment & sign)', async () => {
+      mockWithWasmClientLock.mockClear();
+      lockLabels.length = 0;
       const handlesBefore = mockLiveHandles.size;
       const res = await vault.signGuardianAuth(
         'mtst1aq22222222222222222222222222222222',
@@ -513,7 +559,9 @@ describe('Vault cosign methods (signGuardianAuth & signMultisigProposal)', () =>
       expect(res.scheme).toBe('falcon');
       expect(res.publicKey).toBeUndefined();
       expect(b64ToU8(res.signature)).toHaveLength(666);
-      expect(mockLiveHandles.size - handlesBefore).toBeLessThanOrEqual(5);
+      expect(mockWithWasmClientLock).toHaveBeenCalledTimes(2);
+      expect(lockLabels).toEqual(['guardian-auth-digest', 'cosign-hot-word-sign']);
+      expect(mockLiveHandles.size - handlesBefore).toBe(0);
     });
 
     it('signs unwrapped word for Single-key ECDSA & Falcon and preserves DAPP_SIGN_RULE on signData', async () => {
@@ -726,6 +774,10 @@ describe('Vault cosign methods (signGuardianAuth & signMultisigProposal)', () =>
         Uint8Array.from(sha256(new TextEncoder().encode(VALID_MULTISIG_ID)))
       ).toHex();
       mockLiveHandles.clear();
+      mockWithWasmClientLock.mockClear();
+      lockLabels.length = 0;
+      mockSummaryDeserialize.mockClear();
+      const fetchSpy = jest.spyOn(vault, 'fetchAccounts');
 
       const res = await vault.signMultisigProposal(VALID_GUARDIAN_ADDR, guardianEcdsaKeys.commitmentB64, txSummaryB64, {
         expectedMultisigAccountId: VALID_MULTISIG_ID,
@@ -735,6 +787,10 @@ describe('Vault cosign methods (signGuardianAuth & signMultisigProposal)', () =>
       expect(res.scheme).toBe('ecdsa');
       expect(res.publicKey).toBe(u8ToB64(hexToBytes(guardianEcdsaKeys.pubHex)));
       expect(b64ToU8(res.signedCommitment)).toHaveLength(32);
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+      expect(mockSummaryDeserialize).toHaveBeenCalledTimes(1);
+      expect(lockLabels).toEqual(['multisig-proposal-summary', 'cosign-hot-word-sign']);
+      fetchSpy.mockRestore();
 
       // Matching single-key Falcon path without options frees 100% of handles.
       mockLiveHandles.clear();
@@ -763,12 +819,9 @@ describe('Vault cosign methods (signGuardianAuth & signMultisigProposal)', () =>
 
       mockSummaryDeserialize.mockImplementationOnce(() => makeFakeSummary(VALID_MULTISIG_ID));
       await expect(
-        vault.signMultisigProposal(
-          VALID_GUARDIAN_ADDR,
-          guardianEcdsaKeys.commitmentB64,
-          txSummaryB64,
-          'mtst1ap00000000000000000000000000000000'
-        )
+        vault.signMultisigProposal(VALID_GUARDIAN_ADDR, guardianEcdsaKeys.commitmentB64, txSummaryB64, {
+          expectedMultisigAccountId: 'mtst1ap00000000000000000000000000000000'
+        })
       ).rejects.toThrow(/does not match/);
 
       mockSummaryDeserialize.mockImplementationOnce(() => makeFakeSummary(VALID_MULTISIG_ID));
