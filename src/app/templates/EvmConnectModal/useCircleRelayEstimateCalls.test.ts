@@ -103,4 +103,44 @@ describe('useCircleRelayEstimateCalls', () => {
     expect(decodedBurn.args?.[0]).toBe(intent.value);
     expect(decodedBurn.args?.[6]).toEqual({ signedQuote: QUOTE.signedQuote, refundAddress: EXECUTOR });
   });
+
+  it('withholds stale cached calls with pending true while revalidating on remount', async () => {
+    mockQuoteExecutorBurn.mockResolvedValueOnce(QUOTE);
+    const first = renderHook(() => useCircleRelayEstimateCalls(SOURCE, EXECUTOR, 'mtst1remount', true));
+    await waitFor(() => expect(first.result.current.pending).toBe(false));
+    expect(first.result.current.calls).toHaveLength(2);
+    first.unmount();
+
+    const FRESH_QUOTE: CctpBurnQuote = { signedQuote: '0x0304', feeTotalAmount: 40n };
+    let resolveFresh: (quote: CctpBurnQuote) => void = () => undefined;
+    mockQuoteExecutorBurn.mockReturnValueOnce(new Promise(resolve => (resolveFresh = resolve)));
+    const second = renderHook(() => useCircleRelayEstimateCalls(SOURCE, EXECUTOR, 'mtst1remount', true));
+
+    await waitFor(() => expect(mockQuoteExecutorBurn).toHaveBeenCalledTimes(2));
+    expect(second.result.current).toEqual({ calls: undefined, pending: true });
+
+    await act(async () => resolveFresh(FRESH_QUOTE));
+    await waitFor(() => expect(second.result.current.pending).toBe(false));
+    expect(second.result.current.calls).toHaveLength(2);
+  });
+
+  it('requests a fresh quote immediately when resetKey advances', async () => {
+    const QUOTE_1: CctpBurnQuote = { signedQuote: '0x0506', feeTotalAmount: 30n };
+    const QUOTE_2: CctpBurnQuote = { signedQuote: '0x0708', feeTotalAmount: 50n };
+    mockQuoteExecutorBurn.mockResolvedValueOnce(QUOTE_1).mockResolvedValueOnce(QUOTE_2);
+
+    const { result, rerender } = renderHook(
+      ({ resetKey }) => useCircleRelayEstimateCalls(SOURCE, EXECUTOR, 'mtst1reset', true, resetKey),
+      { initialProps: { resetKey: 0 } }
+    );
+    await waitFor(() => expect(result.current.pending).toBe(false));
+    expect(mockQuoteExecutorBurn).toHaveBeenCalledTimes(1);
+
+    rerender({ resetKey: 1 });
+    await waitFor(() => expect(mockQuoteExecutorBurn).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(result.current.pending).toBe(false));
+    const burnCall = result.current.calls?.[1];
+    const decoded = decodeFunctionData({ abi: TOKEN_MESSENGER_WITH_FEES_ABI, data: burnCall?.data ?? '0x' });
+    expect(decoded.args?.[6]).toEqual({ signedQuote: QUOTE_2.signedQuote, refundAddress: EXECUTOR });
+  });
 });

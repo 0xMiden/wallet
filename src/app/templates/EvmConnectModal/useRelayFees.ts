@@ -200,7 +200,8 @@ export function useRelayFees({
     usdcxSource,
     bridgeConfig.config?.relay?.executor,
     midenAccount.publicKey,
-    estimateActive && amountTyped && gasMode === 'deduct' && estimateRoute === 'usdcx'
+    estimateActive && amountTyped && gasMode === 'deduct' && estimateRoute === 'usdcx',
+    estimateResetKey
   );
   const relayEstimateCalls = useMemo(
     () =>

@@ -15,11 +15,12 @@ export function useCircleRelayEstimateCalls(
   source: UsdcxSourceChain | undefined,
   executor: EvmAddress | undefined,
   midenAccountId: string,
-  enabled: boolean
+  enabled: boolean,
+  resetKey = 0
 ): { calls: readonly BatchCall[] | undefined; pending: boolean } {
   const target = enabled && source?.route === 'cctp-executor' && executor !== undefined ? { source, executor } : null;
-  const { data, isLoading } = useSWR(
-    target === null ? null : ['circle-relay-estimate', target.source, target.executor, midenAccountId],
+  const { data, isLoading, isValidating } = useSWR(
+    target === null ? null : ['circle-relay-estimate', target.source, target.executor, midenAccountId, resetKey],
     target === null
       ? null
       : async () => {
@@ -33,8 +34,14 @@ export function useCircleRelayEstimateCalls(
             value: intent.value + quote.feeTotalAmount
           });
         },
-    // One quote: the relay estimate that uses these calls is asked one time (`useRelayFeeReserve`).
-    { revalidateOnFocus: false, revalidateOnReconnect: false, shouldRetryOnError: false }
+    // Revalidate on every mount or resetKey change so expired signed quotes are never reused from SWR's cache.
+    {
+      revalidateOnFocus: false,
+      revalidateOnReconnect: false,
+      revalidateOnMount: true,
+      dedupingInterval: 0,
+      shouldRetryOnError: false
+    }
   );
-  return { calls: data, pending: target !== null && isLoading };
+  return { calls: isValidating ? undefined : data, pending: target !== null && (isLoading || isValidating) };
 }

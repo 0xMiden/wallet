@@ -515,4 +515,82 @@ describe('useRelayFeeReserve', () => {
     rerender(input({ source: OTHER_SOURCE, estimateCalls: AGGLAYER_CALLS, resetKey: 2 }));
     await waitFor(() => expect(result.current.perRelay.agglayer).toBe(28_000n));
   });
+
+  it('retries a relayer-unfunded blocked estimate after RELAY_FEE_ESTIMATE_REFRESH_MS', async () => {
+    jest.useFakeTimers();
+    mockEstimate.mockRejectedValueOnce(new RelayApiError('relayer_unfunded', 503, 'Relayer unfunded'));
+    const { result } = renderHook(() => useRelayFeeReserve(input({ estimateCalls: AGGLAYER_CALLS })));
+    await flush();
+    await flush();
+    expect(result.current).toMatchObject({ status: 'unavailable', blocked: 'relayer-unfunded' });
+
+    mockEstimate.mockResolvedValueOnce({ fee: 12_000n });
+    await act(async () => {
+      jest.advanceTimersByTime(RELAY_FEE_ESTIMATE_REFRESH_MS);
+    });
+    await flush();
+    await flush();
+    expect(result.current.status).toBe('ready');
+    expect(result.current.perRelay.agglayer).toBe(24_000n);
+  });
+
+  it('retries a fee-price-unavailable estimate after RELAY_FEE_RESERVE_RETRY_MS', async () => {
+    jest.useFakeTimers();
+    mockEstimate.mockRejectedValueOnce(new RelayRefusedError('fee-price-unavailable'));
+    const { result } = renderHook(() => useRelayFeeReserve(input({ estimateCalls: AGGLAYER_CALLS })));
+    await flush();
+    await flush();
+    expect(result.current.status).toBe('unavailable');
+
+    mockEstimate.mockResolvedValueOnce({ fee: 12_000n });
+    await act(async () => {
+      jest.advanceTimersByTime(RELAY_FEE_RESERVE_RETRY_MS);
+    });
+    await flush();
+    await flush();
+    expect(result.current.status).toBe('ready');
+    expect(result.current.perRelay.agglayer).toBe(24_000n);
+  });
+
+  it('does not let an unselected blocked route keep the newly selected route unavailable', async () => {
+    mockEstimate
+      .mockRejectedValueOnce(new RelayApiError('relayer_unfunded', 503, 'Relayer unfunded'))
+      .mockResolvedValueOnce({ fee: 10_000n });
+    const { result, rerender } = renderHook(props => useRelayFeeReserve(props), {
+      initialProps: input({ estimateCalls: AGGLAYER_CALLS })
+    });
+    await waitFor(() => expect(result.current).toMatchObject({ status: 'unavailable', blocked: 'relayer-unfunded' }));
+
+    rerender(input({ estimateCalls: { epoch: [CALL] } }));
+    await waitFor(() => expect(result.current.perRelay.epoch).toBe(20_000n));
+    expect(result.current.status).toBe('ready');
+  });
+
+  it('re-estimates when calls change after failed, while isolating out-of-order source switches', async () => {
+    let settleOldSource: (value: { fee: bigint }) => void = () => undefined;
+    const OTHER_SOURCE = '0x00000000000000000000000000000000000000e9';
+    mockEstimate
+      .mockRejectedValueOnce(new RelayApiError('simulation_failed', 409, 'no'))
+      .mockResolvedValueOnce({ fee: 10_000n })
+      .mockReturnValueOnce(new Promise(resolve => (settleOldSource = resolve)))
+      .mockResolvedValueOnce({ fee: 15_000n });
+
+    const { result, rerender } = renderHook(props => useRelayFeeReserve(props), {
+      initialProps: input({ estimateCalls: AGGLAYER_CALLS })
+    });
+    await waitFor(() => expect(result.current.perRelay.agglayer).toBe(50_000n));
+
+    const UPDATED_CALL: BatchCall = { ...CALL, data: '0x02' };
+    rerender(input({ estimateCalls: { agglayer: [UPDATED_CALL] } }));
+    await waitFor(() => expect(result.current.perRelay.agglayer).toBe(20_000n));
+
+    rerender(input({ source: OTHER_SOURCE, estimateCalls: { epoch: [CALL] } }));
+    await waitFor(() => expect(mockEstimate).toHaveBeenCalledTimes(3));
+    rerender(input({ source: RELAY_ADDRESS, estimateCalls: { epoch: [CALL] } }));
+    await waitFor(() => expect(result.current.perRelay.epoch).toBe(30_000n));
+
+    await act(async () => settleOldSource({ fee: 1_000n }));
+    await flush();
+    expect(result.current.perRelay.epoch).toBe(30_000n);
+  });
 });
