@@ -1286,6 +1286,69 @@ describe('swap order note settlement', () => {
         modify.mockImplementation(async () => 1);
       }
     });
+
+    it('skips repairSettlementStamp on terminal or untriggered manual orders and reads swapOrderTxId once on open reclaim', async () => {
+      const swapOrderTxIdQueries = () =>
+        jest
+          .mocked(Repo.transactions.where)
+          .mock.calls.filter(call => (call[0] as unknown) === 'extraInputs.swapOrderTxId').length;
+
+      // Already reclaimed (with expiryTriggeredAt set, not filled).
+      toArray.mockResolvedValue([manualOrder({ expiryTriggeredAt: 220, reclaimedAt: 250 })]);
+      await reconcileSwapOrderNotes('account-1', [], false, 260);
+      expect(swapOrderTxIdQueries()).toBe(0);
+
+      // Untriggered (no expiryTriggeredAt, no reclaimedAt, not filled).
+      jest.mocked(Repo.transactions.where).mockClear();
+      toArray.mockResolvedValue([manualOrder()]);
+      await reconcileSwapOrderNotes('account-1', [], false, 260);
+      expect(swapOrderTxIdQueries()).toBe(0);
+
+      // Filled via filledOrderIds (expiryTriggeredAt cleared or absent).
+      jest.mocked(Repo.transactions.where).mockClear();
+      toArray.mockResolvedValue([manualOrder()]);
+      await reconcileSwapOrderNotes('account-1', [], false, 260, undefined, undefined, undefined, new Set(['77']));
+      expect(swapOrderTxIdQueries()).toBe(0);
+
+      // Filled via a manual payback note in allOrderNotes (expiryTriggeredAt absent).
+      jest.mocked(Repo.transactions.where).mockClear();
+      toArray.mockResolvedValue([manualOrder()]);
+      await reconcileSwapOrderNotes('account-1', [manualNote('payback', 'payback', 'filled')], false, 260);
+      expect(swapOrderTxIdQueries()).toBe(0);
+
+      // Filled manual order with expiryTriggeredAt still set and an open reclaim consume queries swapOrderTxId once.
+      jest.mocked(Repo.transactions.where).mockClear();
+      const withOpenReclaim = manualOrder({ expiryTriggeredAt: 220 });
+      const openReclaim = {
+        id: 'reclaim-open',
+        type: 'consume',
+        status: ITransactionStatus.Unconfirmed,
+        extraInputs: { swapOrderTxId: 'swap-1', swapSettleKind: 'reclaim' }
+      };
+      toArray.mockResolvedValue([withOpenReclaim, openReclaim]);
+      await reconcileSwapOrderNotes('account-1', [], false, 260, undefined, undefined, undefined, new Set(['77']));
+      expect(swapOrderTxIdQueries()).toBe(1);
+      expect(withOpenReclaim.extraInputs).toHaveProperty('expiryTriggeredAt', 220);
+
+      // Triggered manual order missing reclaimedAt still repairs reclaimedAt from completed reclaim consume.
+      jest.mocked(Repo.transactions.where).mockClear();
+      const needsHeal = manualOrder({ expiryTriggeredAt: 220 });
+      const completedReclaim = {
+        id: 'reclaim-done',
+        type: 'consume',
+        status: ITransactionStatus.Completed,
+        completedAt: 260,
+        extraInputs: { swapOrderTxId: 'swap-1', swapSettleKind: 'reclaim' }
+      };
+      toArray.mockResolvedValue([needsHeal, completedReclaim]);
+      modify.mockImplementationOnce(async writer => {
+        if (typeof writer === 'function') writer(needsHeal);
+        return 1;
+      });
+      await reconcileSwapOrderNotes('account-1', [], false, 270);
+      expect(swapOrderTxIdQueries()).toBe(1);
+      expect(needsHeal.extraInputs).toHaveProperty('reclaimedAt', 260);
+    });
   });
 
   it('settles every accumulated payback, but not the tip, after a full fill', async () => {

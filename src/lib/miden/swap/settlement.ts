@@ -391,12 +391,9 @@ export async function reconcileSwapOrderNotes(
     const claimsPaybacks = settlesUnattended(order);
     const allOrderNotes = notes.filter(note => note.swapOrder?.orderId === orderId);
     const orderNotes = claimsPaybacks ? allOrderNotes : allOrderNotes.filter(note => note.swapOrder?.role === 'tip');
-    if (
-      !claimsPaybacks &&
-      order.extraInputs.expiryTriggeredAt != null &&
-      orderNotes.length === 0 &&
-      (filledOrderIds.has(orderId) || allOrderNotes.some(note => note.swapOrder?.lineageState === 'filled'))
-    ) {
+    const orderFilled =
+      filledOrderIds.has(orderId) || allOrderNotes.some(note => note.swapOrder?.lineageState === 'filled');
+    if (!claimsPaybacks && order.extraInputs.expiryTriggeredAt != null && orderNotes.length === 0 && orderFilled) {
       const linked = await Repo.transactions.where('extraInputs.swapOrderTxId').equals(order.id).toArray();
       if (!linked.some(tx => isOpenSettlementClaim(tx, { swapOrderTxId: order.id, swapSettleKind: 'reclaim' }))) {
         await clearExpiryIntent(order);
@@ -447,7 +444,14 @@ export async function reconcileSwapOrderNotes(
       // the consume completed, a split settlement's chunks left it to this repair,
       // a reclaimedAt landed first, or nothing was tagged (nothing to repair; the
       // indexed lookup no-ops until the state changes).
-      if (order.extraInputs.settledAt == null) {
+      // Manual (`!claimsPaybacks`) orders never stamp `settledAt`, so skip
+      // `repairSettlementStamp` once reclaimed or filled or before an expiry
+      // reclaim has been triggered.
+      const mayNeedStampRepair =
+        order.extraInputs.settledAt == null &&
+        (claimsPaybacks ||
+          (order.extraInputs.reclaimedAt == null && order.extraInputs.expiryTriggeredAt != null && !orderFilled));
+      if (mayNeedStampRepair) {
         await repairSettlementStamp(order);
       }
       continue;
