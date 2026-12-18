@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 
 import { useClaimNotes } from 'app/hooks/useClaimNotes';
 import useNativeFeeFaucetId from 'app/hooks/useNativeFeeFaucetId';
-import useVerificationBaseFee from 'app/hooks/useVerificationBaseFee';
+import useVerificationBaseFee, { useClaimFloorBaseFee } from 'app/hooks/useVerificationBaseFee';
 import type { PendingActivityItem, PendingActivityStatus } from 'app/templates/history/PendingActivityCard';
 import { subscribeToLiveQuery } from 'lib/dexie-live-query';
 import {
@@ -19,10 +19,12 @@ import { agglayerDeliverySenders } from 'lib/miden/activity/bridge-in';
 import { ITransaction, ITransactionStatus } from 'lib/miden/db/types';
 import { claimFeeShortfalls } from 'lib/miden/fees/spendable';
 import { useAllBalances, useAllTokensBaseMetadata, useMidenContext } from 'lib/miden/front';
+import { autoConsumedNoteIds } from 'lib/miden/front/auto-managed-notes';
 import { groupNotesForClaim } from 'lib/miden/front/claim-groups';
 import { reportNoteClaim } from 'lib/miden/front/claim-telemetry';
 import type { ClaimableNoteWithMetadata, ScopedClaimableNotesRead } from 'lib/miden/front/claimable-notes';
 import { zustandProvider } from 'lib/miden/front/guardian-sync';
+import { useFailedNoteClaims } from 'lib/miden/front/useFailedNoteClaims';
 import * as Repo from 'lib/miden/repo';
 import { sameWalletAccountId } from 'lib/miden/sdk/helpers';
 import { ClaimFeeRefusedError } from 'lib/miden/transaction/claim-fee';
@@ -31,6 +33,7 @@ import { shownSubmissionFeedback, type SubmissionFeedback } from 'lib/miden/tran
 import { keptCandidateHoldUntil, nowSeconds } from 'lib/miden/transaction/verdict-rules';
 import { getEffectiveNetworkName, getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
 import { isExtension } from 'lib/platform';
+import { isAutoConsumeEnabled } from 'lib/settings/helpers';
 import { safeOwnDiagnosticData } from 'lib/telemetry/closed-root-diagnostics';
 import { classifyUiFailure, snapshotPendingRetry } from 'lib/telemetry/ui-producer-diagnostics';
 
@@ -51,7 +54,8 @@ type FeeSnapshot = {
   baseFee: number | null;
   balancesLoading: boolean;
 };
-type ClaimAttempt = PendingActivityItem & { feeRefusedAt?: FeeSnapshot };
+// `failedAt` (seconds) dates a refusal that wrote no row, the one failure with no row to order it by.
+type ClaimAttempt = PendingActivityItem & { feeRefusedAt?: FeeSnapshot; failedAt?: number };
 type RetryFailure = { message: string; metHold?: true } & NonNullable<PendingActivityItem['failure']>;
 type Attempts = ReadonlyMap<string, ClaimAttempt>;
 type ClaimOrigin = { noteId: string; origin: string };
@@ -154,6 +158,18 @@ export function useActivityClaims(sharedRead?: ScopedClaimableNotesRead) {
   const feeGateBaseFee = balancesLoading ? null : verificationBaseFee;
   const accountId = claim.account.publicKey;
   const key = `${accountId}|${getEffectiveRpcUrl()}|${getEffectiveNetworkName()}`;
+  // The last failed claim of each listed note, read live from the queue's rows: its card shows the row's own reason.
+  const listedNoteIds = useMemo(() => claim.safeClaimableNotes.map(note => note.id), [claim.safeClaimableNotes]);
+  const failedNoteClaims = useFailedNoteClaims(accountId, listedNoteIds);
+  // The notes that the native auto-consumers claim again without the user, judged as the Home surfaces judge them.
+  // Only for these notes does a card give the time of the next automatic attempt. A rotation-pending account's native
+  // notes are the rotation gate's to claim (#805), so no card promises an attempt for them.
+  const claimFloorBaseFee = useClaimFloorBaseFee();
+  const autoConsumeEnabled = isAutoConsumeEnabled() && claim.account.requiresHotKeyRotation !== true;
+  const unattendedNoteIds = useMemo(
+    () => autoConsumedNoteIds(claim.safeClaimableNotes, nativeFaucetId, autoConsumeEnabled, claimFloorBaseFee),
+    [claim.safeClaimableNotes, nativeFaucetId, autoConsumeEnabled, claimFloorBaseFee]
+  );
   const attempts = useSyncExternalStore(subscribe, () => slots.get(key)?.attempts ?? noAttempts);
   const setAttempts = (update: (previous: Attempts) => Attempts) => updateAttempts(key, update);
   // Notes whose claim is being queued right now. Once queued, the attempt's
@@ -458,6 +474,7 @@ export function useActivityClaims(sharedRead?: ScopedClaimableNotesRead) {
       result.set(note.id, { note, status, txId, ...rowFields(status, txId) });
     }
     for (const [id, attempt] of attempts) {
+      const { failedAt: attemptFailedAt, ...attemptItem } = attempt;
       const current = result.get(id);
       if (
         attempt.feeRefusedAt !== undefined &&
@@ -471,7 +488,26 @@ export function useActivityClaims(sharedRead?: ScopedClaimableNotesRead) {
       // Claimed receipts and queued claims outlive the note on purpose.
       if (attempt.status === 'failed' && (!current || (current.status !== 'pending' && current.status !== 'failed')))
         continue;
-      result.set(id, { ...attempt, note: current?.note ?? attempt.note, ...rowFields(attempt.status, attempt.txId) });
+      // A newer claim of the note failed since this attempt (an unattended retry): its row is the item's own, and the
+      // note's latest failure names it, so the card shows that claim's reason and next attempt, not this attempt's. An
+      // attempt with a row is older when the latest failure names another row; a refusal that wrote no row is older
+      // when that failure came after it or in the same second (both times are whole seconds).
+      const latestFailure = failedNoteClaims.get(id);
+      if (
+        attempt.status === 'failed' &&
+        current?.status === 'failed' &&
+        current.txId !== undefined &&
+        latestFailure?.claimId === current.txId &&
+        (attempt.txId !== undefined
+          ? current.txId !== attempt.txId
+          : attemptFailedAt !== undefined && latestFailure.failedAt >= attemptFailedAt)
+      )
+        continue;
+      result.set(id, {
+        ...attemptItem,
+        note: current?.note ?? attempt.note,
+        ...rowFields(attempt.status, attempt.txId)
+      });
     }
     const built = [...result.values()].map(item => {
       if (originByTx?.key !== key || !item.txId || (item.status !== 'claiming' && item.status !== 'failed'))
@@ -493,7 +529,14 @@ export function useActivityClaims(sharedRead?: ScopedClaimableNotesRead) {
     const refusedById = new Map(gated.map((item, index) => [item.note.id, refused[index] === true]));
     return built.map(item => {
       const cannotPayFee = item.cannotPayFee === true || refusedById.get(item.note.id);
-      return cannotPayFee === undefined ? item : { ...item, cannotPayFee };
+      const withFee = cannotPayFee === undefined ? item : { ...item, cannotPayFee };
+      // Only the failure that this card's own row recorded has a reason to show. A claim that the queue refused before
+      // it wrote a row has no `txId`, and an Unconfirmed row that reads as failed is not the Failed row: an older row's
+      // reason would not be the reason of this failure.
+      const noteFailure = withFee.status === 'failed' ? failedNoteClaims.get(item.note.id) : undefined;
+      const claimFailure = noteFailure?.claimId === withFee.txId ? noteFailure : undefined;
+      if (claimFailure === undefined) return withFee;
+      return { ...withFee, claimFailure, unattendedRetry: unattendedNoteIds.has(item.note.id) };
     });
   }, [
     claim.safeClaimableNotes,
@@ -513,7 +556,9 @@ export function useActivityClaims(sharedRead?: ScopedClaimableNotesRead) {
     balances,
     nativeFaucetId,
     feeGateBaseFee,
-    feeSnapshot
+    feeSnapshot,
+    failedNoteClaims,
+    unattendedNoteIds
   ]);
 
   // Which of `transactions` are certain to fail on the fee when queued after `ahead`.
@@ -565,6 +610,7 @@ export function useActivityClaims(sharedRead?: ScopedClaimableNotesRead) {
         new Map(previous).set(note.id, {
           note,
           status: 'failed',
+          failedAt: nowSeconds(),
           failure: noteClaimFailure('queue_single', classifyUiFailure(error))
         })
       );
@@ -670,6 +716,7 @@ export function useActivityClaims(sharedRead?: ScopedClaimableNotesRead) {
             next.set(note.id, {
               note,
               status: 'failed',
+              failedAt: nowSeconds(),
               failure: noteClaimFailure('queue_batch', classifyUiFailure(error))
             });
           }

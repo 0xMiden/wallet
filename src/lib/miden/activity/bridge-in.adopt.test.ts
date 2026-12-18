@@ -9,6 +9,7 @@ import {
   resolveBridgeInNoteId,
   suppressedLinkedConsumeIds
 } from './bridge-in';
+import { getDepositClaimFailure } from './bridge-in-claim';
 import {
   IBridgedReceiveExtraInputs,
   IBridgedReceivePhase,
@@ -305,6 +306,130 @@ describe('adoptBridgeDeliveries', () => {
 
     where.mockRestore();
     warn.mockRestore();
+  });
+});
+
+// The completion pairing reads the assignment the failure display reads: a mint goes to the deposit its note is assigned
+// to, so a note whose claim still fails keeps its own deposit and that deposit keeps the failure and its Retry.
+describe('adoptBridgeDeliveries with a mint whose claim fails', () => {
+  const now = Math.floor(Date.now() / 1000);
+  const addFailedClaim = async (id: string, noteId: string, initiatedAt: number) => {
+    await Repo.transactions.add({
+      id,
+      type: 'consume',
+      accountId: ACCOUNT,
+      status: ITransactionStatus.Failed,
+      noteId,
+      noteIds: [noteId],
+      secondaryAccountId: USDCX_FAUCET,
+      faucetId: USDCX_FAUCET,
+      amount: DEPOSIT,
+      displayIcon: 'RECEIVE',
+      displayMessage: 'Failed',
+      error: 'Note is not consumable',
+      initiatedAt,
+      completedAt: initiatedAt + 1
+    });
+  };
+
+  it.each([
+    ['after a failed claim of its own', true],
+    ['on its first claim', false]
+  ])('leaves the older deposit to a note that still fails when the newer note lands %s', async (_label, bFailed) => {
+    await addDeposit('deposit-1', 'ready', now - 1_000);
+    await addFailedClaim('claim-a', 'note-a', now - 900);
+    await addDeposit('deposit-2', 'ready', now - 800);
+    if (bFailed) await addFailedClaim('claim-b', 'note-b', now - 700);
+    await addConsume({ noteId: 'note-b', noteIds: ['note-b'], initiatedAt: now - 100 });
+
+    await adoptBridgeDeliveries('consume', [mint('note-b')]);
+
+    expect(await phaseOf('deposit-2')).toMatchObject({ phase: 'received', midenNoteId: 'note-b' });
+    expect(await phaseOf('deposit-1')).toMatchObject({ phase: 'ready' });
+    const deposit1 = await Repo.transactions.get('deposit-1');
+    expect(deposit1 && (await getDepositClaimFailure(deposit1))).toMatchObject({
+      noteId: 'note-a',
+      claimId: 'claim-a'
+    });
+  });
+
+  // The completing note's own claim does not hide it: it lands in the deposit the display showed its failure on.
+  it('lands a note whose claim failed first in the deposit it was assigned, not the next free one', async () => {
+    await addDeposit('deposit-1', 'ready', now - 1_000);
+    await addFailedClaim('claim-b', 'note-b', now - 900);
+    await addDeposit('deposit-2', 'ready', now - 800);
+    await addFailedClaim('claim-a', 'note-a', now - 700);
+    await addConsume({ noteId: 'note-b', noteIds: ['note-b'], initiatedAt: now - 100 });
+
+    await adoptBridgeDeliveries('consume', [mint('note-b')]);
+
+    expect(await phaseOf('deposit-1')).toMatchObject({ phase: 'received', midenNoteId: 'note-b' });
+    expect(await phaseOf('deposit-2')).toMatchObject({ phase: 'ready' });
+    const deposit2 = await Repo.transactions.get('deposit-2');
+    expect(deposit2 && (await getDepositClaimFailure(deposit2))).toMatchObject({
+      noteId: 'note-a',
+      claimId: 'claim-a'
+    });
+  });
+
+  // The completing consume is the note's only claim row when the note was claimed on its first attempt or retried in
+  // place: its own facts still count, so the note after it does not take its deposit.
+  it('keeps its deposit for a note claimed on its first attempt while a later claim is still queued', async () => {
+    await addDeposit('deposit-1', 'ready', now - 1_000);
+    await addDeposit('deposit-2', 'ready', now - 900);
+    await addConsume({
+      noteId: 'note-a',
+      noteIds: ['note-a'],
+      consumedNotes: [{ ...mint('note-a'), amount: DEPOSIT }],
+      initiatedAt: now - 800
+    });
+    await addFailedClaim('claim-b', 'note-b', now - 700);
+    await Repo.transactions.update('claim-b', { status: ITransactionStatus.Queued, error: undefined });
+
+    await adoptBridgeDeliveries('consume', [mint('note-a')]);
+
+    expect(await phaseOf('deposit-1')).toMatchObject({ phase: 'received', midenNoteId: 'note-a' });
+    expect(await phaseOf('deposit-2')).toMatchObject({ phase: 'ready' });
+  });
+
+  it('keeps its deposit for a note retried in place while a later claim still fails', async () => {
+    await addDeposit('deposit-1', 'ready', now - 1_000);
+    await addDeposit('deposit-2', 'ready', now - 900);
+    await addFailedClaim('claim-b', 'note-b', now - 700);
+    await addConsume({
+      noteId: 'note-a',
+      noteIds: ['note-a'],
+      consumedNotes: [{ ...mint('note-a'), amount: DEPOSIT }],
+      initiatedAt: now - 100,
+      firstInitiatedAt: now - 800
+    });
+
+    await adoptBridgeDeliveries('consume', [mint('note-a')]);
+
+    expect(await phaseOf('deposit-1')).toMatchObject({ phase: 'received', midenNoteId: 'note-a' });
+    expect(await phaseOf('deposit-2')).toMatchObject({ phase: 'ready' });
+    const deposit2 = await Repo.transactions.get('deposit-2');
+    expect(deposit2 && (await getDepositClaimFailure(deposit2))).toMatchObject({
+      noteId: 'note-b',
+      claimId: 'claim-b'
+    });
+  });
+
+  // A batch adopts its notes one at a time; a note already adopted no longer reserves a deposit for the next one.
+  it('lands each note of a batch in its own deposit, and a replay changes nothing', async () => {
+    await addDeposit('deposit-1', 'ready', now - 1_000);
+    await addDeposit('deposit-2', 'ready', now - 990);
+    await addDeposit('deposit-3', 'ready', now - 980);
+    await addFailedClaim('claim-a', 'note-a', now - 900);
+    await addFailedClaim('claim-b', 'note-b', now - 890);
+    await addConsume({ noteId: 'note-a', noteIds: ['note-a', 'note-b'], initiatedAt: now - 100 });
+
+    await adoptBridgeDeliveries('consume', [mint('note-a'), mint('note-b')]);
+    await adoptBridgeDeliveries('consume', [mint('note-a'), mint('note-b')]);
+
+    expect(await phaseOf('deposit-1')).toMatchObject({ phase: 'received', midenNoteId: 'note-a' });
+    expect(await phaseOf('deposit-2')).toMatchObject({ phase: 'received', midenNoteId: 'note-b' });
+    expect(await phaseOf('deposit-3')).toMatchObject({ phase: 'ready' });
   });
 });
 

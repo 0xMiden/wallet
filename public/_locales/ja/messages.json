@@ -1829,6 +1829,48 @@
     "message": "エラー全文を非表示にする",
     "englishSource": "Hide full error"
   },
+  "copyErrorDetails": {
+    "message": "エラーの詳細をコピー",
+    "englishSource": "Copy error details"
+  },
+  "copyErrorDetailsFailed": {
+    "message": "コピーできませんでした",
+    "englishSource": "Could not copy"
+  },
+  "claimFailedNextAttempt": {
+    "message": "ウォレットは $time$ 以降に再試行します。今すぐ再試行することもできます。",
+    "englishSource": "The wallet tries again after $time$. You can also retry now.",
+    "placeholders": {
+      "time": {
+        "content": "$1"
+      }
+    }
+  },
+  "claimFailedNextAttemptSoon": {
+    "message": "ウォレットはまもなく再試行します。今すぐ再試行することもできます。",
+    "englishSource": "The wallet will try again soon. You can also retry now."
+  },
+  "depositClaimFailedTitle": {
+    "message": "ブリッジ完了、まだ残高に反映されていません",
+    "englishSource": "Bridged, not in your balance yet"
+  },
+  "depositClaimFailedDescription": {
+    "message": "ブリッジが完了し、$symbol$ はMiden上にあります。ウォレットが残高に追加できませんでした。資金は安全です。",
+    "englishSource": "The bridge completed and your $symbol$ is on Miden. The wallet could not add it to your balance. Your funds are safe.",
+    "placeholders": {
+      "symbol": {
+        "content": "$1"
+      }
+    }
+  },
+  "depositClaimFailedStatus": {
+    "message": "残高に未追加",
+    "englishSource": "Not added to balance"
+  },
+  "depositClaimRetryFailed": {
+    "message": "再試行を開始できませんでした。もう一度お試しください。",
+    "englishSource": "Could not start the retry. Try again."
+  },
   "noteDeliveryPendingTitle": {
     "message": "配信未確認",
     "englishSource": "Delivery unconfirmed"

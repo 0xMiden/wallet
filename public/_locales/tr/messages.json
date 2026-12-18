@@ -1829,6 +1829,48 @@
     "message": "Hatanın tamamını gizle",
     "englishSource": "Hide full error"
   },
+  "copyErrorDetails": {
+    "message": "Hata ayrıntılarını kopyala",
+    "englishSource": "Copy error details"
+  },
+  "copyErrorDetailsFailed": {
+    "message": "Kopyalanamadı",
+    "englishSource": "Could not copy"
+  },
+  "claimFailedNextAttempt": {
+    "message": "Cüzdan $time$ sonrasında tekrar dener. Şimdi de tekrar deneyebilirsiniz.",
+    "englishSource": "The wallet tries again after $time$. You can also retry now.",
+    "placeholders": {
+      "time": {
+        "content": "$1"
+      }
+    }
+  },
+  "claimFailedNextAttemptSoon": {
+    "message": "Cüzdan yakında tekrar deneyecek. Şimdi de tekrar deneyebilirsiniz.",
+    "englishSource": "The wallet will try again soon. You can also retry now."
+  },
+  "depositClaimFailedTitle": {
+    "message": "Köprülendi, henüz bakiyenizde değil",
+    "englishSource": "Bridged, not in your balance yet"
+  },
+  "depositClaimFailedDescription": {
+    "message": "Köprü işlemi tamamlandı ve $symbol$ varlığınız Miden'de. Cüzdan bunu bakiyenize ekleyemedi. Fonlarınız güvende.",
+    "englishSource": "The bridge completed and your $symbol$ is on Miden. The wallet could not add it to your balance. Your funds are safe.",
+    "placeholders": {
+      "symbol": {
+        "content": "$1"
+      }
+    }
+  },
+  "depositClaimFailedStatus": {
+    "message": "Bakiyeye eklenmedi",
+    "englishSource": "Not added to balance"
+  },
+  "depositClaimRetryFailed": {
+    "message": "Yeniden deneme başlatılamadı. Tekrar deneyin.",
+    "englishSource": "Could not start the retry. Try again."
+  },
   "noteDeliveryPendingTitle": {
     "message": "Teslimat onaylanmadı",
     "englishSource": "Delivery unconfirmed"
