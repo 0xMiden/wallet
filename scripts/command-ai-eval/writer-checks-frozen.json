@@ -1951,7 +1951,7 @@
         "facts": [
           "x.nf.off"
         ],
-        "text": "With \"Auto accept\" off, Bread will not take it back for you; for help, use support.miden.xyz."
+        "text": "With \"Auto accept\" off, the unfilled part still comes back, and you accept the filled part yourself."
       }
     ],
     "q": "auto accept is off and my swap didn't fill",
