@@ -34,6 +34,7 @@ function okChain(chainId: number, name: string, options: OkOptions = {}): ChainO
     rpc: null,
     status: 'ok',
     unavailable: false,
+    gasBridge: false,
     native: {
       symbol: 'ETH',
       decimals: 18,

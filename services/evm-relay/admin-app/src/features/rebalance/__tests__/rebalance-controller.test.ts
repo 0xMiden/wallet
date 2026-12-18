@@ -32,6 +32,7 @@ function chain(chainId: number, name: string): ChainOk {
     rpc: null,
     status: 'ok',
     unavailable: false,
+    gasBridge: false,
     native: { symbol: 'ETH', decimals: 18, balance: '2141000000000000', priceUsd: '3412.55' },
     tokens: [{ token: USDC, symbol: 'USDC', decimals: 6, balance: '412180044', stable: true, swappable: true }],
     gas: { level: 'critical', relaysLeft: 20, costPerRelayWei: '100000000000000', costSource: 'history' },
@@ -63,7 +64,8 @@ const OVERVIEW: Overview = {
     maxPriceDeviationBps: 300,
     lowRelaysLeft: 100,
     criticalRelaysLeft: 25,
-    quoteSeconds: 30
+    quoteSeconds: 30,
+    maxBridgeUsd: 100
   },
   chains: [chain(8453, 'Base'), chain(42161, 'Arbitrum One')]
 };

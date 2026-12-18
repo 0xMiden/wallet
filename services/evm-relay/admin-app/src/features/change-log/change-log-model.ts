@@ -17,11 +17,21 @@ export const PAGE_SIZE = 25;
 
 export const CHANGE_LOG_DESCRIPTION = 'Who changed what. The Worker keeps the newest 1000 changes.';
 export const CHANGE_LOG_EMPTY_TITLE = 'No change yet';
-export const CHANGE_LOG_EMPTY_TEXT = 'Each pause, target, gas mode, endpoint and rebalance change shows here.';
+export const CHANGE_LOG_EMPTY_TEXT =
+  'Each pause, target, gas mode, endpoint, rebalance and gas bridge change shows here.';
 export const CHANGE_LOG_OLD_TEXT = 'This Worker does not keep a change log yet. Deploy a new version.';
 
 /** The kind of a change, for its icon. `other`: an action of a newer Worker. */
-export type ChangeKind = 'pause' | 'resume' | 'targets' | 'gas-mode' | 'rpc' | 'rebalance' | 'sender' | 'other';
+export type ChangeKind =
+  | 'pause'
+  | 'resume'
+  | 'targets'
+  | 'gas-mode'
+  | 'rpc'
+  | 'rebalance'
+  | 'bridge'
+  | 'sender'
+  | 'other';
 
 export function changeKind(action: string): ChangeKind {
   switch (action) {
@@ -40,6 +50,8 @@ export function changeKind(action: string): ChangeKind {
       return 'rpc';
     case 'rebalance_started':
       return 'rebalance';
+    case 'gas_bridge_started':
+      return 'bridge';
     case 'alert_sender_connected':
     case 'alert_sender_disconnected':
       return 'sender';
@@ -76,6 +88,9 @@ export function changeSentence(entry: AuditEntry): string {
       return `Removed the RPC endpoint of ${chain}`;
     case 'rebalance_started':
       return `Started a rebalance on ${chain}`;
+    case 'gas_bridge_started':
+      // The Worker logs the source chain (Ethereum); the value of the entry names the destination.
+      return `Started a gas bridge from ${chain}`;
     case 'alert_sender_connected':
       return 'Connected the alert sender';
     case 'alert_sender_disconnected':

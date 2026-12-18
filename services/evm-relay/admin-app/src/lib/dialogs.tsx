@@ -1,5 +1,5 @@
 // The dialogs that one feature opens for another: a chain card (chains), an attention line (attention) or a row of the
-// configuration (configuration) opens the rebalance sheet (rebalance), the targets sheet or the pause dialog
+// configuration (configuration) opens the rebalance sheet (rebalance), the gas bridge sheet (bridge), the targets sheet or the pause dialog
 // (controls), the gas mode dialog or the RPC endpoint sheet (configuration). One dialog is open at a time. The dialogs are mounted once in
 // App.tsx, so they open from every tab.
 //
@@ -15,6 +15,8 @@ import type { GasMode } from './api';
 
 export type DialogRequest =
   | { kind: 'rebalance'; chainId: number; token: string | null }
+  /** `toChainId`: the chain that receives gas. The sheet picks the chain that pays. */
+  | { kind: 'bridge'; toChainId: number }
   | { kind: 'targets'; chainId: number }
   | { kind: 'pause'; chainId: number }
   /** `mode: null`: remove the value set on the dashboard, so the deploy config applies again. */
@@ -30,6 +32,8 @@ export type DialogRequestOf<K extends DialogKind> = Extract<DialogRequest, { kin
 export interface DialogsApi {
   /** Open the rebalance sheet of a chain. `token`: the stable token to sell first (the attention shortcut gives it). */
   openRebalance: (chainId: number, options?: { token?: string | null; opener?: HTMLElement | null }) => void;
+  /** Open the gas bridge sheet: move native coin from another served chain to the relayer on `toChainId`. */
+  openBridge: (toChainId: number, options?: { opener?: HTMLElement | null }) => void;
   openTargets: (chainId: number, options?: { opener?: HTMLElement | null }) => void;
   openPause: (chainId: number, options?: { opener?: HTMLElement | null }) => void;
   /** Open the confirm of a gas mode change. `mode: null` resets the gas mode to the deploy config. */
@@ -69,6 +73,7 @@ export function DialogsProvider({ children }: { children: ReactNode }) {
       opener,
       openRebalance: (chainId, options = {}) =>
         open({ kind: 'rebalance', chainId, token: options.token ?? null }, options.opener),
+      openBridge: (toChainId, options = {}) => open({ kind: 'bridge', toChainId }, options.opener),
       openTargets: (chainId, options = {}) => open({ kind: 'targets', chainId }, options.opener),
       openPause: (chainId, options = {}) => open({ kind: 'pause', chainId }, options.opener),
       openGasMode: (mode, options = {}) => open({ kind: 'gas-mode', mode }, options.opener),

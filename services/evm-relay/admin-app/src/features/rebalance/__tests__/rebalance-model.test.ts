@@ -47,7 +47,8 @@ const LIMITS: Limits = {
   maxPriceDeviationBps: 300,
   lowRelaysLeft: 100,
   criticalRelaysLeft: 25,
-  quoteSeconds: 30
+  quoteSeconds: 30,
+  maxBridgeUsd: 100
 };
 
 function stable(token: string, symbol: string, balance: string, swappable = true): TokenBalance {
@@ -65,6 +66,7 @@ function chain(tokens: TokenBalance[] = [stable(USDC, 'USDC', '412180044')]): Ch
     rpc: null,
     status: 'ok',
     unavailable: false,
+    gasBridge: false,
     native: { symbol: 'ETH', decimals: 18, balance: '2141000000000000', priceUsd: '3412.55' },
     tokens,
     gas: { level: 'critical', relaysLeft: 20, costPerRelayWei: '100000000000000', costSource: 'history' },

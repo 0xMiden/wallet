@@ -115,6 +115,7 @@ export function overviewBody(options: OverviewBodyOptions = {}) {
       ...(options.charges === false ? {} : { charges })
     },
     swap: { available: true },
+    gasBridge: true,
     ...(baseControl === undefined ? {} : { control: baseControl }),
     ...(options.rpc === undefined ? {} : { rpc: options.rpc[1] })
   };
@@ -131,7 +132,8 @@ export function overviewBody(options: OverviewBodyOptions = {}) {
       maxPriceDeviationBps: 300,
       lowRelaysLeft: 100,
       criticalRelaysLeft: 25,
-      quoteSeconds: 30
+      quoteSeconds: 30,
+      maxBridgeUsd: 100
     },
     ...(options.auth === undefined ? {} : { auth: options.auth }),
     ...(options.alerts === undefined ? {} : { alerts: options.alerts }),

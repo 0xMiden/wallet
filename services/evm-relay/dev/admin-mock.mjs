@@ -52,6 +52,26 @@
 //   session_on_swap     every POST /swap answers 401 unauthorized
 //   revert              the swap transaction reverts
 //   slow                transactions take 25 s to be mined, not 6 s
+// The gas bridge (ETH on Ethereum to the native coin of another chain, through NEAR Intents). Ethereum, Polygon, Base
+// and Arbitrum One have `gasBridge: true`; the limit is 100 USD a bridge and NEAR Intents refuses less than 1 USD. The
+// routes refuse a source chain that is not Ethereum with 400 unsupported_chain. The transfer is mined after 6 s (25 s
+// with `slow`); the delivery then reads `waiting` for 6 s, `processing` for 8 s, then `delivered`. The fixture has one
+// finished bridge (Ethereum to Polygon) as the newest row of Ethereum.
+//   bridge_old          no `gasBridge` and no `maxBridgeUsd` fields, and the bridge routes answer 404, as from a Worker
+//                       older than the gas bridge
+//   bridge_off          every chain has `gasBridge: false` (NEAR Intents takes no coin)
+//   bridge_no_source    Ethereum has `gasBridge: false`, so no bridge can start
+//   bridge_error=<code> every bridge quote fails with <code> (the HTTP status of the Worker; any other code is 400);
+//                       `network` closes the connection with no answer, `shape` answers 200 with a body that the page
+//                       cannot read
+//   bridge_post_error=<code>  every POST /admin/api/bridge fails with <code>; `network` closes the connection
+//   bridge_quote_changed      the first POST /admin/api/bridge answers 409 quote_changed
+//   bridge_revert       the transfer to the deposit address reverts
+//   bridge_unknown      the first two status reads after the transfer answer `unknown`
+//   bridge_refund       the delivery ends `refunded` (the ETH goes back to the relayer)
+//   bridge_fail         the delivery ends `failed`
+//   bridge_status_fail  every bridge status read answers 503 service_unavailable
+//   session_on_swap also applies to POST /admin/api/bridge.
 // The writes of the controls (pause, targets) and of the gas mode:
 //   control_fail        every pause and targets write answers 503 service_unavailable
 //   control_refuse      every pause and targets write answers 400 invalid_request
@@ -155,8 +175,19 @@ const LIMITS = {
   maxPriceDeviationBps: 300,
   lowRelaysLeft: 100,
   criticalRelaysLeft: 25,
-  quoteSeconds: 30
+  quoteSeconds: 30,
+  maxBridgeUsd: 100
 };
+/** The chain that pays every gas bridge (BRIDGE_SOURCE_CHAIN_ID of src/admin/contract.ts). */
+const BRIDGE_SOURCE_CHAIN_ID = 1;
+/** The slippage of the minimum of a bridge quote (BRIDGE_SLIPPAGE_BPS of src/admin/contract.ts). */
+const BRIDGE_SLIPPAGE_BPS = 100n;
+/** The fee of NEAR Intents in the mock, in hundredths of a basis point (0.6 %). */
+const BRIDGE_FEE = 6_000n;
+/** The gas of the native transfer to the deposit address. */
+const BRIDGE_TRANSFER_GAS = 21_000n;
+/** The smallest bridge that NEAR Intents takes in the mock, in USD. */
+const MIN_BRIDGE_USD = 1;
 /** The fee token of a relay that pays in the native coin. */
 const NATIVE = '0x0000000000000000000000000000000000000000';
 
@@ -212,7 +243,9 @@ function freshChains() {
       fees: ['0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48', '0xdac17f958d2ee523a2206206994597c13d831ec7'],
       swap: null,
       router: '0x68b3465833fb72a70ecdf485e0e4c7bd8665fc45',
-      history: { count: 38, succeeded: 1204, reverted: 3, expired: 1, last24h: 86, spent: '0.77124' }
+      history: { count: 38, succeeded: 1204, reverted: 3, expired: 1, last24h: 86, spent: '0.77124' },
+      // The source of every gas bridge.
+      gasBridge: true
     },
     {
       chainId: 10,
@@ -231,7 +264,8 @@ function freshChains() {
       fees: [NATIVE],
       swap: null,
       router: '0x68b3465833fb72a70ecdf485e0e4c7bd8665fc45',
-      history: { count: 30, succeeded: 2381, reverted: 9, expired: 2, last24h: 154, spent: '27.611' }
+      history: { count: 30, succeeded: 2381, reverted: 9, expired: 2, last24h: 154, spent: '27.611' },
+      gasBridge: true
     },
     {
       chainId: 4663,
@@ -270,7 +304,8 @@ function freshChains() {
       swap: null,
       router: '0x2626664c2603336e57b271c5c0b26f421741e481',
       history: { count: 62, succeeded: 8412, reverted: 21, expired: 6, last24h: 412, spent: '0.98113' },
-      pending: 2
+      pending: 2,
+      gasBridge: true
     },
     {
       chainId: 42161,
@@ -283,7 +318,8 @@ function freshChains() {
       fees: ['0xaf88d065e77c8cc2239327c5edb3a432268e5831'],
       swap: null,
       router: '0x68b3465833fb72a70ecdf485e0e4c7bd8665fc45',
-      history: { count: 0, succeeded: 0, reverted: 0, expired: 0, last24h: 0, spent: '0' }
+      history: { count: 0, succeeded: 0, reverted: 0, expired: 0, last24h: 0, spent: '0' },
+      gasBridge: true
     }
   ];
 }
@@ -509,6 +545,12 @@ let histories;
 let allowances;
 /** @type {Map<string, any>} the operator jobs, by id */
 let jobs;
+/**
+ * The gas bridges of the mock, by deposit address. `minedAt` is the time the transfer was mined (null before). The
+ * delivery moves from `waiting` to `processing` to its end state on the clock from `minedAt`.
+ * @type {Map<string, any>}
+ */
+let bridges;
 /** @type {Map<number, any>} the run-time controls of each chain */
 let controls;
 const consumed = new Set();
@@ -995,6 +1037,7 @@ function reset(context = switchesOf(null)) {
   // USDT on Ethereum keeps a small old allowance, so its rebalance needs a reset first.
   allowances.set('1:0xdac17f958d2ee523a2206206994597c13d831ec7', 1_000_000n);
   jobs = new Map();
+  bridges = new Map();
   consumed.clear();
   overviewReads = 0;
   gasMode = freshGasMode(context, now);
@@ -1003,6 +1046,39 @@ function reset(context = switchesOf(null)) {
   shapeFixture(context);
   // After the histories, so the seeded change log does not change the other fixture data.
   freshAudit(now);
+  // Last, with no random value, so the other fixture data stays the same.
+  seedBridgeRow(now);
+}
+
+/** A finished gas bridge from Ethereum to Polygon, 3 minutes ago: the newest row of Ethereum. */
+function seedBridgeRow(now) {
+  const history = histories.get(BRIDGE_SOURCE_CHAIN_ID);
+  const ethereum = chainById(BRIDGE_SOURCE_CHAIN_ID);
+  if (!history || !ethereum) return;
+  const depositAddress = '0x4b1d9c0e5a7f2386d1e0b4c9a8f7e6d5c4b3a291';
+  const finishedAt = now - 3 * 60_000;
+  history.rows.unshift({
+    seq: 100_001,
+    id: `0x${'b1'.repeat(32)}`,
+    kind: 'bridge',
+    state: 'succeeded',
+    evmAddress: depositAddress,
+    txHash: `0x${'e7'.repeat(32)}`,
+    nonce: 5100,
+    attempts: 1,
+    createdAt: finishedAt - 14_000,
+    finishedAt,
+    gasUsed: BRIDGE_TRANSFER_GAS.toString(),
+    feeWei: (BRIDGE_TRANSFER_GAS * ethereum.gasPriceWei).toString(),
+    operator: 'operator-a@miden.team',
+    detail: {
+      toChainId: 137,
+      amountIn: units('0.02', 18).toString(),
+      minAmountOut: units('306.21', 18).toString(),
+      depositAddress
+    },
+    charge: null
+  });
 }
 reset();
 
@@ -1054,16 +1130,23 @@ function settleJobs() {
     if (job.state !== 'pending' || now < job.doneAt) continue;
     job.state = job.finalState;
     const chain = chainById(job.chainId);
-    const stable = chain.tokens.find(item => item.token === job.token);
     const history = histories.get(job.chainId);
-    const gasUsed = job.kind === 'swap' ? 153_880n : 46_120n;
+    let gasUsed = 46_120n;
+    if (job.kind === 'swap') gasUsed = 153_880n;
+    if (job.kind === 'bridge') gasUsed = BRIDGE_TRANSFER_GAS;
     const fee = gasUsed * chain.gasPriceWei;
     chain.native.balance -= fee;
-    if (job.state === 'succeeded') {
+    if (job.state === 'succeeded' && job.kind === 'bridge') {
+      // The deposit left the relayer; NEAR Intents delivers on the clock of bridgeStatus.
+      chain.native.balance -= job.amountIn;
+      const bridge = bridges.get(job.depositAddress);
+      if (bridge) bridge.minedAt = now;
+    } else if (job.state === 'succeeded') {
+      const stable = chain.tokens.find(item => item.token === job.token);
       const key = `${job.chainId}:${job.token}`;
       if (job.step === 'reset') allowances.set(key, 0n);
       if (job.step === 'approve') allowances.set(key, job.amountIn);
-      if (job.step === 'swap') {
+      if (job.step === 'swap' && stable) {
         stable.balance -= job.amountIn;
         chain.native.balance += job.amountOut;
         allowances.set(key, 0n);
@@ -1195,7 +1278,7 @@ function overview(context) {
     relayer: RELAYER,
     revision: REVISION,
     generatedAt: Date.now(),
-    limits: LIMITS,
+    limits: context.on('bridge_old') ? withoutBridgeLimit(LIMITS) : LIMITS,
     ...(context.on('alerts_old') ? {} : { alerts: alertsView() }),
     chains: served.map(chain => {
       const identity = {
@@ -1253,10 +1336,24 @@ function overview(context) {
             ? { relays: 0, estimatedCostWei: '0', usedCostWei: '0', taken: [] }
             : chargeTotals(chain, history)
         },
-        swap: chain.swap === null ? { available: true } : { available: false, reason: chain.swap }
+        swap: chain.swap === null ? { available: true } : { available: false, reason: chain.swap },
+        ...(context.on('bridge_old') ? {} : { gasBridge: gasBridgeOf(chain, context) })
       };
     })
   };
+}
+
+/** The limits of a Worker older than the gas bridge: no `maxBridgeUsd`. */
+function withoutBridgeLimit(limits) {
+  const { maxBridgeUsd, ...rest } = limits;
+  return rest;
+}
+
+/** `gasBridge` of an overview chain: false for every chain with `bridge_off`, and for Ethereum with `bridge_no_source`. */
+function gasBridgeOf(chain, context) {
+  if (context.on('bridge_off')) return false;
+  if (context.on('bridge_no_source') && chain.chainId === BRIDGE_SOURCE_CHAIN_ID) return false;
+  return chain.gasBridge === true;
 }
 
 /** A row on the wire: no `seq`, and no charge with the `sponsor` switch (no batch paid a fee). */
@@ -1437,6 +1534,222 @@ function swapStatus(url) {
   const job = jobs.get(String(url.searchParams.get('id')));
   if (!job || job.chainId !== chainId) throw apiError(404, 'not_found', 'No job with this id.');
   return { chainId, job: publicJob(job) };
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// The gas bridge (POST /admin/api/bridge/quote, POST /admin/api/bridge, GET /admin/api/bridge/status).
+// ---------------------------------------------------------------------------------------------------------------
+
+/** The HTTP status of each error code of `bridge_error=<code>`; any other code is 400. */
+const BRIDGE_ERROR_STATUS = {
+  insufficient_balance: 409,
+  no_liquidity: 409,
+  bridge_unavailable: 502,
+  price_unavailable: 503,
+  price_check_failed: 409,
+  quote_changed: 409,
+  bridge_in_progress: 409,
+  busy: 409,
+  simulation_failed: 409,
+  relayer_unfunded: 503,
+  rpc_unavailable: 502,
+  rate_limited: 429,
+  internal_error: 500
+};
+
+function bridgeError(code, kind) {
+  const status = BRIDGE_ERROR_STATUS[code] ?? 400;
+  const extra = code === 'rate_limited' ? { retryAfter: 30 } : {};
+  return apiError(status, code, `The mock fails every bridge ${kind} (bridge_error=${code}).`, extra);
+}
+
+/** The USD price of the native coin of a chain, in micro-dollars. */
+function priceMicros(chain) {
+  return BigInt(Math.round(livePrice(chain) * 1_000_000));
+}
+
+/** The two chains and the amount of a bridge request, with the checks of the Worker. */
+function readBridgeBody(body, context) {
+  if (context.on('bridge_old')) throw apiError(404, 'not_found', 'No such route.');
+  if (body === null || typeof body !== 'object') throw apiError(400, 'invalid_request', 'The body must be an object.');
+  if (body.fromChainId !== BRIDGE_SOURCE_CHAIN_ID) {
+    throw apiError(400, 'unsupported_chain', 'A gas bridge starts from Ethereum (chain 1) only.');
+  }
+  const from = chainById(body.fromChainId);
+  const to = chainById(body.toChainId);
+  const served = chain => chain && !chain.unavailable && gasBridgeOf(chain, context);
+  if (!served(from) || !served(to) || to.chainId === from.chainId) {
+    throw apiError(400, 'unsupported_chain', 'NEAR Intents does not serve this route now.');
+  }
+  if (typeof body.amountIn !== 'string' || !/^\d+$/.test(body.amountIn) || BigInt(body.amountIn) === 0n) {
+    throw apiError(400, 'invalid_request', 'amountIn must be a decimal string above 0.');
+  }
+  const amountIn = BigInt(body.amountIn);
+  const usdMicros = (amountIn * priceMicros(from)) / 10n ** BigInt(from.native.decimals);
+  if (usdMicros > BigInt(LIMITS.maxBridgeUsd) * 1_000_000n) {
+    throw apiError(400, 'amount_too_high', `The amount is above ${LIMITS.maxBridgeUsd} USD.`);
+  }
+  if (usdMicros < BigInt(MIN_BRIDGE_USD) * 1_000_000n) {
+    throw apiError(400, 'amount_too_low', 'NEAR Intents does not take this amount.');
+  }
+  const gasFee = BRIDGE_TRANSFER_GAS * from.gasPriceWei;
+  if (amountIn + gasFee > from.native.balance) {
+    throw apiError(409, 'insufficient_balance', 'The relayer holds less than the amount and the gas.');
+  }
+  return { from, to, amountIn, usdMicros, gasFee };
+}
+
+/** The output of a bridge: the USD value at the destination price, less the fee of NEAR Intents. */
+function bridgeOutputs(from, to, usdMicros) {
+  const referenceOut = (usdMicros * 10n ** BigInt(to.native.decimals)) / priceMicros(to);
+  const amountOut = (referenceOut * (1_000_000n - BRIDGE_FEE)) / 1_000_000n;
+  const minAmountOut = (amountOut * (10_000n - BRIDGE_SLIPPAGE_BPS)) / 10_000n;
+  const deviationBps = Number(((amountOut - referenceOut) * 10_000n) / referenceOut);
+  return { referenceOut, amountOut, minAmountOut, deviationBps };
+}
+
+function bridgeQuote(body, context) {
+  const { from, to, amountIn, usdMicros, gasFee } = readBridgeBody(body, context);
+  const code = context.value('bridge_error');
+  if (code !== null && code !== '') throw bridgeError(code, 'quote');
+  const out = bridgeOutputs(from, to, usdMicros);
+  return {
+    fromChainId: from.chainId,
+    toChainId: to.chainId,
+    fromSymbol: from.native.symbol,
+    toSymbol: to.native.symbol,
+    amountIn: amountIn.toString(),
+    amountOut: out.amountOut.toString(),
+    minAmountOut: out.minAmountOut.toString(),
+    referenceOut: out.referenceOut.toString(),
+    deviationBps: out.deviationBps,
+    timeEstimateSeconds: 20,
+    gas: { units: BRIDGE_TRANSFER_GAS.toString(), feeWei: gasFee.toString() },
+    validUntil: Math.floor(Date.now() / 1000) + LIMITS.quoteSeconds
+  };
+}
+
+function bridge(body, context) {
+  const { from, to, amountIn, usdMicros } = readBridgeBody(body, context);
+  if (typeof body.minAmountOut !== 'string' || !/^\d+$/.test(body.minAmountOut)) {
+    throw apiError(400, 'invalid_request', 'minAmountOut must be a decimal string.');
+  }
+  const code = context.value('bridge_post_error');
+  if (code !== null && code !== '') throw bridgeError(code, 'request');
+  const open = [...jobs.values()].find(job => job.chainId === from.chainId && job.state === 'pending');
+  if (open)
+    throw apiError(409, 'busy', 'An operator transaction of the relayer on Ethereum is pending.', { id: open.id });
+  const out = bridgeOutputs(from, to, usdMicros);
+  const minAmountOut = BigInt(body.minAmountOut);
+  // The new quote must still deliver the minimum of the quote that the operator confirmed.
+  if ((context.on('bridge_quote_changed') && !consumed.has('bridge_quote_changed')) || out.amountOut < minAmountOut) {
+    consumed.add('bridge_quote_changed');
+    throw apiError(409, 'quote_changed', 'NEAR Intents now gives less than minAmountOut.');
+  }
+  const depositAddress = hex(20);
+  const detail = {
+    toChainId: to.chainId,
+    amountIn: amountIn.toString(),
+    minAmountOut: minAmountOut.toString(),
+    depositAddress
+  };
+  const job = {
+    id: hex(32),
+    state: 'pending',
+    txHash: hex(32),
+    chainId: from.chainId,
+    kind: 'bridge',
+    depositAddress,
+    amountIn,
+    doneAt: Date.now() + jobSeconds(context) * 1000,
+    finalState: context.on('bridge_revert') ? 'reverted' : 'succeeded'
+  };
+  jobs.set(job.id, job);
+  bridges.set(depositAddress, {
+    toChainId: to.chainId,
+    fromChainId: from.chainId,
+    amountIn,
+    amountOut: out.amountOut,
+    minedAt: null,
+    statusReads: 0,
+    credited: false
+  });
+  histories.get(from.chainId).pending.unshift({
+    seq: 0,
+    id: job.id,
+    kind: 'bridge',
+    state: 'pending',
+    evmAddress: depositAddress,
+    txHash: job.txHash,
+    nonce: 5200 + jobs.size,
+    attempts: 1,
+    createdAt: Date.now(),
+    finishedAt: null,
+    gasUsed: null,
+    feeWei: null,
+    operator: OPERATOR,
+    detail,
+    charge: null
+  });
+  logChange({
+    chainId: from.chainId,
+    chainName: from.name,
+    action: 'gas_bridge_started',
+    after: `${Number(amountIn) / 10 ** from.native.decimals} ${from.native.symbol} on ${from.name} to ${to.native.symbol} on ${to.name}`,
+    details: [
+      `Minimum output ${Number(minAmountOut) / 10 ** to.native.decimals} ${to.native.symbol}`,
+      `Deposit address ${depositAddress}`
+    ]
+  });
+  return {
+    fromChainId: from.chainId,
+    toChainId: to.chainId,
+    depositAddress,
+    minAmountOut: minAmountOut.toString(),
+    job: publicJob(job),
+    logged: loggedOf(context)
+  };
+}
+
+/** The end state of a delivery: `refunded` with `bridge_refund`, `failed` with `bridge_fail`, else `delivered`. */
+function bridgeEnd(context) {
+  if (context.on('bridge_refund')) return 'refunded';
+  if (context.on('bridge_fail')) return 'failed';
+  return 'delivered';
+}
+
+/**
+ * GET /admin/api/bridge/status. Before the transfer is mined and for 6 s after it: `waiting`; then `processing` for
+ * 8 s; then the end state. `bridge_unknown` answers `unknown` to the first two reads after the transfer is mined.
+ */
+function bridgeStatus(url, context) {
+  if (context.on('bridge_old')) throw apiError(404, 'not_found', 'No such route.');
+  if (context.on('bridge_status_fail')) throw apiError(503, 'service_unavailable', 'NEAR Intents did not answer.');
+  const depositAddress = String(url.searchParams.get('depositAddress')).toLowerCase();
+  const entry = bridges.get(depositAddress);
+  if (!entry) throw apiError(404, 'not_found', 'No bridge with this deposit address.');
+  const answer = { depositAddress, state: 'waiting', amountOut: null, destinationTxHash: null };
+  if (entry.minedAt === null) return answer;
+  entry.statusReads += 1;
+  if (context.on('bridge_unknown') && entry.statusReads <= 2) return { ...answer, state: 'unknown' };
+  const since = Date.now() - entry.minedAt;
+  if (since < 6000) return answer;
+  if (since < 14_000) return { ...answer, state: 'processing' };
+  const state = bridgeEnd(context);
+  if (!entry.credited) {
+    entry.credited = true;
+    entry.txHash = hex(32);
+    if (state === 'delivered') chainById(entry.toChainId).native.balance += entry.amountOut;
+    if (state === 'refunded') chainById(entry.fromChainId).native.balance += entry.amountIn;
+  }
+  switch (state) {
+    case 'delivered':
+      return { ...answer, state, amountOut: entry.amountOut.toString(), destinationTxHash: entry.txHash };
+    case 'refunded':
+      return { ...answer, state, destinationTxHash: entry.txHash };
+    default:
+      return { ...answer, state };
+  }
 }
 
 /** The checks that both control routes share: the switches, the body shape, and a served chain with a control. */
@@ -1738,6 +2051,29 @@ async function api(request, response, url) {
     case 'GET /admin/api/swap/status':
       if (context.on('status_fail')) throw apiError(503, 'service_unavailable', 'The Sender did not answer.');
       return sendJson(response, 200, swapStatus(url));
+    case 'POST /admin/api/bridge/quote': {
+      const body = await readBody(request);
+      switch (context.value('bridge_error')) {
+        case 'network':
+          response.socket?.destroy();
+          return undefined;
+        case 'shape':
+          return sendJson(response, 200, { fromChainId: 'x' });
+        default:
+          return sendJson(response, 200, bridgeQuote(body, context));
+      }
+    }
+    case 'POST /admin/api/bridge': {
+      const body = await readBody(request);
+      if (context.on('session_on_swap')) throw apiError(401, 'unauthorized', 'The session is not valid.');
+      if (context.value('bridge_post_error') === 'network') {
+        response.socket?.destroy();
+        return undefined;
+      }
+      return sendJson(response, 200, bridge(body, context));
+    }
+    case 'GET /admin/api/bridge/status':
+      return sendJson(response, 200, bridgeStatus(url, context));
     case 'POST /admin/api/chains/pause':
       return pauseRoute(request, response, context);
     case 'POST /admin/api/chains/targets':
@@ -1809,6 +2145,8 @@ server.listen(PORT, HOST, () => {
   console.log('  ?mock=gasmode_old|gasmode_set|gasmode_down|deduct_unavailable');
   console.log('  ?mock=gasmode_fail|gasmode_refuse|gasmode_slow');
   console.log('  ?mock=tx_fail|tx_slow|quote_error=<code>|status_fail|session_on_swap|quote_changed|busy|revert|slow');
+  console.log('  ?mock=bridge_old|bridge_off|bridge_no_source|bridge_error=<code>|bridge_post_error=<code>');
+  console.log('  ?mock=bridge_quote_changed|bridge_revert|bridge_unknown|bridge_refund|bridge_fail|bridge_status_fail');
   console.log('  ?mock=control_fail|control_refuse|control_slow|control_timeout|control_lost|session_on_write');
   console.log('  ?mock=control_null|control_absent|control_old|unauthorized|price_check_failed');
   console.log('  ?mock=rpc_old|rpc_fail|rpc_busy|rpc_slow|rpc_refuse|not_logged');

@@ -43,6 +43,7 @@ function okChain(
     rpc: null,
     status: 'ok',
     unavailable: false,
+    gasBridge: false,
     native: { symbol: 'ETH', decimals: 18, balance: '1000', priceUsd: '3000' },
     tokens: options.tokens ?? [],
     gas: {

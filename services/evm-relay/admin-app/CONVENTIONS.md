@@ -23,7 +23,7 @@ admin-app/
     components/         Shared building blocks (section 4). Ask before you add one; do not fork one.
     lib/                Data and state: api, errors, format, overview store, dialogs, theme, the tab in the URL hash
                         (page-hash, page-location), gas mode words (gas-mode), shared rules (control-model,
-                        rebalance-token). No JSX in api/format.
+                        rebalance-token, bridge-sources). No JSX in api/format.
     lib/__tests__/      Jest tests of lib/.
     lib/__fixtures__/   JSON answers of the Worker for tests.
     dev/                The primitives page. Never imported by src/main.tsx.
@@ -42,14 +42,16 @@ Feature folders and their owners:
 | `features/alerts/`        | `AlertsBell`, `AlertsCard`, `useSenderReturn`                  | the bell in the header (`AppShell actions`); the card on the Configuration tab after the gas mode; the hook once in `App` |
 | `features/change-log/`    | `ChangeLogCard`                                                | Configuration tab, last                                                                                                   |
 | `features/rebalance/`     | `RebalanceSheet` (+ flow bar)                                  | once, as a dialog; the flow bar on every tab                                                                              |
+| `features/bridge/`        | `BridgeSheet` (+ flow bar), `useBridgeFlowTarget`              | once, as a dialog, right after `RebalanceSheet`; the flow bar on every tab (above the rebalance bar when both show)       |
 | `features/controls/`      | `PauseDialog`, `TargetsSheet`                                  | once, as dialogs                                                                                                          |
 
 Rules:
 
 - A feature exports its parts only from `features/<name>/index.ts`. Do not import a file inside another feature.
   To open the dialog of another feature, use `useDialogs()` (section 6). A rule that two features need goes in
-  `lib/` (for example `rebalanceToken` in `lib/rebalance-token.ts`, `pauseActionView` in `lib/control-model.ts`).
-  App.tsx passes values from one feature to another as props (the flow target of the rebalance to `ChainsSection`).
+  `lib/` (for example `rebalanceToken` in `lib/rebalance-token.ts`, `pauseActionView` in `lib/control-model.ts`,
+  `bridgeSource` in `lib/bridge-sources.ts`). App.tsx passes values from one feature to another as props (the flow
+  targets of the rebalance and of the gas bridge to `ChainsSection`).
 - A feature keeps its own model files (pure functions) in its folder, for example `features/controls/targets-model.ts`,
   with tests in `features/<name>/__tests__/`.
 - Do not edit `App.tsx` to add a section. Ask the foundation owner. The dialogs are mounted once, outside the tab
@@ -76,9 +78,9 @@ What each panel does while another tab is selected:
 | Transactions  | Mounted and hidden: it keeps its rows, its pages and its chain. It sends no request; it reads when shown. |
 | Configuration | Unmounted. Only its change log card sends requests, and only while the tab is open.                       |
 
-On every tab: the header, the page notices (session ended, stale data, the gas mode outage) and the rebalance flow
-bar. The attention list is on Overview only; while another tab is selected, the Overview tab shows the count of its
-lines (`AttentionTabCount`, the tone of the worst line).
+On every tab: the header, the page notices (session ended, stale data, the gas mode outage) and the flow bars of the
+rebalance and of the gas bridge. The attention list is on Overview only; while another tab is selected, the Overview
+tab shows the count of its lines (`AttentionTabCount`, the tone of the worst line).
 
 ## 2. Import paths
 
@@ -197,10 +199,11 @@ set. Add `motion-reduce:animate-none` to a CSS animation such as `animate-spin`.
 
 `src/lib/api.ts`: one function per route, and a reader per answer. Types: `Overview`, `Chain` (`ChainOk` |
 `ChainUnavailable`, tell them apart with `chain.status`), `ChainControl`, `TargetsView`, `HistoryRow`,
-`TransactionsPage`, `Quote`, `SwapResult`, `SwapStatus`, `ControlResponse`, `GasModeView`, `GasModeWrite`, `RpcView`,
-`RpcResponse`, `AuditEntry`, `AuditPage`, `AlertsView`, `AlertsSender` and the request types. Requests:
-`fetchOverview`, `fetchTransactions(chainId, { limit, before, signal? })`, `fetchQuote`, `postSwap`,
-`fetchSwapStatus`, `postPause`, `postTargets`, `postGasMode({ mode })`, `postRpc({ chainId, url })`,
+`TransactionsPage`, `Quote`, `SwapResult`, `SwapStatus`, `BridgeQuote`, `BridgeResult`, `BridgeStatus`,
+`ControlResponse`, `GasModeView`, `GasModeWrite`, `RpcView`, `RpcResponse`, `AuditEntry`, `AuditPage`, `AlertsView`,
+`AlertsSender` and the request types. Requests: `fetchOverview`, `fetchTransactions(chainId, { limit, before, signal? })`,
+`fetchQuote`, `postSwap`, `fetchSwapStatus`, `fetchBridgeQuote`, `postBridge`, `fetchBridgeStatus(depositAddress)`,
+`postPause`, `postTargets`, `postGasMode({ mode })`, `postRpc({ chainId, url })`,
 `fetchAudit({ limit, cursor, signal? })`, `postAlerts({ enabled })`, `postDisconnectSender()`, `postTestEmail()`,
 `postLogout`. `SENDER_LOGIN_PATH` is a link, not a request. Each request throws an `ApiError` (`lib/errors.ts`).
 Never parse an answer in a feature: add a reader to api.ts with a test.
@@ -209,7 +212,12 @@ The RPC endpoint: `Chain.rpc` is an `RpcView` (`host`, `source`, `hasDeploy`, `c
 than the setting. The URL of an endpoint is a secret: the Worker sends only its host, and the page must never put a
 typed URL in a toast, an error text, a log, the hash, storage or a kept draft (`rpc-sheet.tsx` has the rules).
 
-The change log: a write that the change log records (pause, targets, gas mode, RPC endpoint, a rebalance transaction)
+The gas bridge: the source is always ETH on Ethereum (`BRIDGE_SOURCE_CHAIN_ID`, chain 1); the relayer is always the
+recipient. `ChainOk.gasBridge` (false from an older Worker) and `limits.maxBridgeUsd` (null from an older Worker) gate
+it. A `bridge` row of the transaction list carries its detail in `HistoryRow.bridge`, never in `detail`.
+
+The change log: a write that the change log records (pause, targets, gas mode, RPC endpoint, a rebalance transaction,
+a gas bridge)
 answers `logged`. Call `writeDone(text, answer.logged)` (`lib/write-toast.ts`) after it succeeds: it shows the success
 toast, the warning when `logged` is exactly false, and tells the change log card to read again
 (`announceWrite`/`subscribeWrites` of `lib/write-log.ts`). The change log also records a connect and a disconnect of
@@ -252,7 +260,8 @@ unless the overview has a later change. Each of them but `applyAlerts` reads the
 
 `src/lib/dialogs.tsx`:
 
-- `useDialogs()` → `{ openRebalance(chainId, { token?, opener? }), openTargets(chainId, { opener? }),
+- `useDialogs()` → `{ openRebalance(chainId, { token?, opener? }), openBridge(toChainId, { opener? }),
+openTargets(chainId, { opener? }),
 openPause(chainId, { opener? }), openGasMode(mode, { opener? }), openRpc(chainId, { opener? }), close(), current }`.
   `openRpc(null)` opens the sheet to add a chain. `mode` is `sponsor`,
   `deduct`, or null (reset to the deploy config). `opener` defaults to the focused element. Pass
@@ -323,6 +332,9 @@ Mock switches: add `?mock=<switch>` to the page URL, before the hash. Join switc
 - Transactions: `tx_fail`, `tx_slow`.
 - Rebalance: `quote_changed`, `busy`, `price_check_failed`, `quote_error=<code>` (also `network` and `shape`),
   `status_fail`, `session_on_swap`, `revert`, `slow`.
+- Gas bridge: `bridge_old` (no fields, routes 404), `bridge_off`, `bridge_no_source`, `bridge_error=<code>` (also
+  `network` and `shape`), `bridge_post_error=<code>` (also `network`), `bridge_quote_changed`, `bridge_revert`,
+  `bridge_unknown`, `bridge_refund`, `bridge_fail`, `bridge_status_fail`.
 - Writes: `control_fail`, `control_refuse`, `control_slow`, `control_timeout` (no answer), `control_lost` (applied, no
   answer), `session_on_write`, `control_null`, `control_absent`, `control_old`.
 - RPC endpoints: `rpc_old` (no `rpc` field, route 404), `rpc_fail`, `rpc_busy`, `rpc_slow`, `rpc_refuse`; a host with

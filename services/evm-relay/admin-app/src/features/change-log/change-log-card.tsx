@@ -6,6 +6,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 
 import { AnimatePresence, motion } from 'framer-motion';
 import {
+  ArrowDownToLineIcon,
   ArrowRightLeftIcon,
   ChevronRightIcon,
   CircleAlertIcon,
@@ -59,6 +60,7 @@ const KIND: Record<ChangeKind, { icon: LucideIcon; className: string }> = {
   'gas-mode': { icon: FuelIcon, className: 'bg-warning/10 text-warning' },
   rpc: { icon: ServerIcon, className: 'bg-info/10 text-info' },
   rebalance: { icon: ArrowRightLeftIcon, className: 'bg-success/10 text-success' },
+  bridge: { icon: ArrowDownToLineIcon, className: 'bg-success/10 text-success' },
   sender: { icon: MailIcon, className: 'bg-info/10 text-info' },
   other: { icon: CircleDotIcon, className: 'bg-muted text-muted-foreground' }
 };

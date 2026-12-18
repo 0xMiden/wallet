@@ -64,6 +64,7 @@ function row(over: Partial<HistoryRow> = {}): HistoryRow {
     operator: null,
     charge: null,
     detail: null,
+    bridge: null,
     ...over
   };
 }
@@ -377,6 +378,40 @@ describe('the view of a row', () => {
     const unknown = { ...swap, detail: { token: `0x${'99'.repeat(20)}`, amountIn: '150000000', minAmountOut: null } };
     expect(detailText(unknown, chain)).toBe('150000000 units of 0x9999…9999');
     expect(detailText(swap, null)).toBeNull();
+  });
+
+  test('a gas bridge: what it sent, where, the minimum and the deposit address; never a swap', () => {
+    const deposit = `0x${'de'.repeat(20)}`;
+    const bridge = row({
+      kind: 'bridge',
+      operator: 'ops@miden.team',
+      bridge: {
+        toChainId: 8453,
+        amountIn: '50000000000000000',
+        minAmountOut: '49000000000000000',
+        depositAddress: deposit
+      }
+    });
+    const view = rowView(bridge, chain, false, NOW, chains());
+    expect(view).toMatchObject({
+      kindText: 'Bridge',
+      detailText: null,
+      operator: 'ops@miden.team',
+      bridge: { text: '0.05 ETH to Base', minimum: 'At least 0.049 ETH', depositAddress: deposit }
+    });
+    // A destination that the page does not know: its chain id, and no minimum (its decimals are not known).
+    const away = row({
+      kind: 'bridge',
+      bridge: { toChainId: 999, amountIn: '50000000000000000', minAmountOut: '1', depositAddress: deposit }
+    });
+    expect(rowView(away, chain, false, NOW, chains()).bridge).toEqual({
+      text: '0.05 ETH to chain 999',
+      minimum: null,
+      depositAddress: deposit
+    });
+    // A bridge row with no detail, and every other kind, show no bridge line.
+    expect(rowView(row({ kind: 'bridge' }), chain, false, NOW).bridge).toBeNull();
+    expect(rowView(row(), chain, false, NOW, chains()).bridge).toBeNull();
   });
 });
 

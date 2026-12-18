@@ -33,7 +33,12 @@ export const STATE_TEXT: Record<JobState, string> = {
   expired: 'Expired'
 };
 
-export const KIND_TEXT: Record<JobKind, string> = { relay: 'Relay', approve: 'Approve', swap: 'Swap' };
+export const KIND_TEXT: Record<JobKind, string> = {
+  relay: 'Relay',
+  approve: 'Approve',
+  swap: 'Swap',
+  bridge: 'Bridge'
+};
 
 /** The note under a list that shows the fee terms. */
 export const CHARGE_NOTE =
@@ -270,8 +275,10 @@ export interface RowView {
   kindText: string;
   /** What a rebalance step sold: `150.00 USDC for at least 0.0412 ETH`. Null for a relay. */
   detailText: string | null;
-  /** The operator who started a rebalance step. Null for a relay. */
+  /** The operator who started a rebalance step or a gas bridge. Null for a relay. */
   operator: string | null;
+  /** What a gas bridge sent and where. Null for every other kind. */
+  bridge: BridgeView | null;
   /** The address that the transaction went to. */
   to: string;
   hash: string;
@@ -322,6 +329,41 @@ export function detailText(row: Pick<HistoryRow, 'kind' | 'detail'>, chain: Chai
   const native = chain.native;
   const received = formatAmount(minOut, native.decimals, { significant: 4, maxFraction: 6 });
   return `${sold} for at least ${received} ${native.symbol}`;
+}
+
+export interface BridgeView {
+  /** `0.05 ETH to Polygon`: the amount that the relayer sent, and the chain that gets the gas. */
+  text: string;
+  /** `At least 780.4 POL`, or null when the destination chain is not known now. */
+  minimum: string | null;
+  /** The deposit address of NEAR Intents that got the transfer. */
+  depositAddress: string;
+}
+
+/**
+ * What a gas bridge sent and where. Null for every other kind. The amount is in the native coin of the chain of the
+ * list; the minimum is in the native coin of the destination chain, read from `chains`.
+ */
+export function bridgeView(
+  row: Pick<HistoryRow, 'kind' | 'bridge'>,
+  chain: Chain | null,
+  chains: readonly Chain[]
+): BridgeView | null {
+  if (row.kind !== 'bridge' || row.bridge === null) return null;
+  const detail = row.bridge;
+  const to = chains.find(item => item.chainId === detail.toChainId);
+  const toName = to?.name ?? `chain ${detail.toChainId}`;
+  const amountIn = toBigInt(detail.amountIn);
+  const sent =
+    chain !== null && chain.status === 'ok' && amountIn !== null
+      ? `${formatAmount(amountIn, chain.native.decimals, { significant: 6, maxFraction: 8 })} ${chain.native.symbol}`
+      : `${detail.amountIn} wei`;
+  const minOut = toBigInt(detail.minAmountOut);
+  const minimum =
+    to !== undefined && to.status === 'ok' && minOut !== null
+      ? `At least ${formatAmount(minOut, to.native.decimals, { significant: 5, maxFraction: 8 })} ${to.native.symbol}`
+      : null;
+  return { text: `${sent} to ${toName}`, minimum, depositAddress: detail.depositAddress };
 }
 
 /** The tooltip of the time of a row. */
@@ -418,8 +460,17 @@ export function showsCharges(mode: string, chain: Chain | null, rows: readonly P
   return charged || rows.some(row => row.charge !== null);
 }
 
-/** The view of one row. `charges`: the list shows the fee terms (showsCharges). */
-export function rowView(row: HistoryRow, chain: Chain | null, charges: boolean, now: number): RowView {
+/**
+ * The view of one row. `charges`: the list shows the fee terms (showsCharges). `chains`: every chain of the overview,
+ * for the destination of a gas bridge.
+ */
+export function rowView(
+  row: HistoryRow,
+  chain: Chain | null,
+  charges: boolean,
+  now: number,
+  chains: readonly Chain[] = []
+): RowView {
   const at = row.finishedAt ?? row.createdAt;
   const ok = chain !== null && chain.status === 'ok' ? chain : null;
   const usedWei = toBigInt(row.feeWei);
@@ -443,6 +494,7 @@ export function rowView(row: HistoryRow, chain: Chain | null, charges: boolean, 
     kindText: KIND_TEXT[row.kind],
     detailText: detailText(row, chain),
     operator: row.operator,
+    bridge: bridgeView(row, chain, chains),
     to: row.evmAddress,
     hash: row.txHash,
     explorerAddressUrl: chain?.explorerAddressUrl ?? null,
@@ -502,8 +554,14 @@ function phaseOf(list: ChainList | undefined, count: number): ListPhase {
   return count === 0 ? 'empty' : 'rows';
 }
 
-/** The view of the list of one chain. */
-export function listView(list: ChainList | undefined, chain: Chain | null, mode: string, now: number): ListView {
+/** The view of the list of one chain. `chains`: every chain of the overview, for the destination of a gas bridge. */
+export function listView(
+  list: ChainList | undefined,
+  chain: Chain | null,
+  mode: string,
+  now: number,
+  chains: readonly Chain[] = []
+): ListView {
   const all = list === undefined ? [] : [...list.pending, ...list.rows];
   const phase = phaseOf(list, all.length);
   const charges = showsCharges(mode, chain, all);
@@ -514,7 +572,7 @@ export function listView(list: ChainList | undefined, chain: Chain | null, mode:
   }
   return {
     phase,
-    rows: all.map(row => rowView(row, chain, charges, now)),
+    rows: all.map(row => rowView(row, chain, charges, now, chains)),
     charges,
     note: charges && all.length > 0 ? CHARGE_NOTE : null,
     showingText: all.length > 0 ? showingText(all.length) : null,

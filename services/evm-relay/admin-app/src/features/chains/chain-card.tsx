@@ -1,11 +1,13 @@
 // One card for each served chain. In two seconds an operator must see: is the chain healthy (the badge), how many
 // relays the gas pays for (the number and the meter), and what to do (the actions in the footer). Every value comes
-// from chain-model.ts. The card has the actions of the money and of the deposits (Rebalance, Pause or Resume); the
+// from chain-model.ts. The card has the actions of the money and of the deposits (Rebalance, Bridge gas, Pause or
+// Resume); the
 // targets are edited on the Configuration tab, and the "Configure" link goes to the row of the chain there.
 import { useId } from 'react';
 import type { MouseEvent, ReactNode } from 'react';
 
 import {
+  ArrowDownToLineIcon,
   ChevronRightIcon,
   CircleAlertIcon,
   PauseIcon,
@@ -35,6 +37,7 @@ import { useNow, useOverviewActions, useOverviewState } from '@/lib/overview-sto
 import { cn } from '@/lib/utils';
 
 import {
+  bridgeAction,
   chainStatus,
   charges,
   configureLink,
@@ -315,10 +318,20 @@ function ActionButton({ view, icon: IconOf, primary = false, busy = false, actio
 }
 
 type Flow = { token: string | null } | null;
+type BridgeFlow = { toChainId: number } | null;
 
-function Actions({ chain, limits, flow }: { chain: Chain; limits: Limits; flow: Flow }) {
+interface ActionsProps {
+  chain: Chain;
+  chains: readonly Chain[];
+  limits: Limits;
+  flow: Flow;
+  bridgeFlow: BridgeFlow;
+}
+
+function Actions({ chain, chains, limits, flow, bridgeFlow }: ActionsProps) {
   const dialogs = useDialogs();
   const rebalance = rebalanceAction(chain, limits, flow);
+  const bridge = bridgeAction(chain, chains, bridgeFlow);
   const pause = pauseAction(chain);
   return (
     <div className="@container/actions flex w-full gap-2">
@@ -330,6 +343,15 @@ function Actions({ chain, limits, flow }: { chain: Chain; limits: Limits; flow: 
         action="rebalance"
         onPress={event => dialogs.openRebalance(chain.chainId, { token: rebalance.token, opener: event.currentTarget })}
       />
+      {bridge === null ? null : (
+        <ActionButton
+          view={bridge}
+          icon={ArrowDownToLineIcon}
+          busy={bridge.running}
+          action="bridge"
+          onPress={event => dialogs.openBridge(chain.chainId, { opener: event.currentTarget })}
+        />
+      )}
       {pause === null ? null : (
         <ActionButton
           view={pause}
@@ -345,13 +367,17 @@ function Actions({ chain, limits, flow }: { chain: Chain; limits: Limits; flow: 
 export interface ChainCardProps {
   chain: Chain;
   limits: Limits;
+  /** Every chain of the overview: the Bridge gas action reads the source chain (Ethereum) among them. */
+  chains: readonly Chain[];
   /** The rebalance that runs on this chain now, or null. */
   flow: Flow;
+  /** The gas bridge that runs now, to any chain, or null. */
+  bridgeFlow: BridgeFlow;
   /** Mark the card for a moment: a link named this chain (`#overview/<chain id>`). */
   marked?: boolean;
 }
 
-export function ChainCard({ chain, limits, flow, marked = false }: ChainCardProps) {
+export function ChainCard({ chain, chains, limits, flow, bridgeFlow, marked = false }: ChainCardProps) {
   const titleId = useId();
   const now = useNow(15_000);
   const status = chainStatus(chain);
@@ -385,7 +411,7 @@ export function ChainCard({ chain, limits, flow, marked = false }: ChainCardProp
       </CardContent>
       <CardFooter className="flex-col items-stretch gap-3 border-t pt-4 [.border-t]:pt-4">
         <ControlsLine view={control} chain={chain} />
-        <Actions chain={chain} limits={limits} flow={flow} />
+        <Actions chain={chain} chains={chains} limits={limits} flow={flow} bridgeFlow={bridgeFlow} />
       </CardFooter>
     </Card>
   );

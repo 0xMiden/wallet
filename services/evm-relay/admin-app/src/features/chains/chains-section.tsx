@@ -6,8 +6,8 @@
 // spread its numbers apart and read as a different kind of block.
 //
 // The actions open the dialogs of other features through useDialogs(). The focus goes back to the button after the
-// dialog closes. A feature does not import another feature, so App.tsx gives the running rebalance (`flow`) and the
-// chain that a link names (`markedChainId`).
+// dialog closes. A feature does not import another feature, so App.tsx gives the running rebalance (`flow`), the
+// running gas bridge (`bridgeFlow`) and the chain that a link names (`markedChainId`).
 import { ServerOffIcon } from 'lucide-react';
 
 import { PageSection } from '@/components/page-section';
@@ -75,11 +75,13 @@ function ChainCardSkeleton() {
 export interface ChainsSectionProps {
   /** The rebalance that runs now (useRebalanceFlowTarget of features/rebalance), or null. */
   flow: { chainId: number; token: string | null } | null;
+  /** The gas bridge that runs now (useBridgeFlowTarget of features/bridge), or null. */
+  bridgeFlow: { toChainId: number } | null;
   /** The chain that a link names, to mark for a moment, or null. */
   markedChainId: number | null;
 }
 
-function ChainsBody({ flow, markedChainId }: ChainsSectionProps) {
+function ChainsBody({ flow, bridgeFlow, markedChainId }: ChainsSectionProps) {
   const overview = useOverview();
   if (overview === null) {
     return (
@@ -111,8 +113,10 @@ function ChainsBody({ flow, markedChainId }: ChainsSectionProps) {
           <ChainCard
             key={chain.chainId}
             chain={chain}
+            chains={overview.chains}
             limits={overview.limits}
             flow={flow !== null && flow.chainId === chain.chainId ? flow : null}
+            bridgeFlow={bridgeFlow}
             marked={markedChainId === chain.chainId}
           />
         ))}

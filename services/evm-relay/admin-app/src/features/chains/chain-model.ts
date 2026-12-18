@@ -1,5 +1,6 @@
 // The view model of a chain card: every value that a card shows, as text, made by pure functions. No DOM access.
 import type { Chain, ChainOk, FundsLevel, Limits, Overview, SwapUnavailableReason } from '../../lib/api';
+import { bridgeSource, bridgeSourceProblem, isBridgeDestination } from '../../lib/bridge-sources';
 import { chargeTotals } from '../../lib/charges';
 import type { Valued } from '../../lib/charges';
 import {
@@ -333,6 +334,47 @@ export function rebalanceAction(
     suggested: chain.gas.level !== 'ok',
     running: false
   };
+}
+
+export interface BridgeActionView extends ActionView {
+  /** True while a gas bridge to this chain runs: the button shows that flow. */
+  running: boolean;
+}
+
+/**
+ * The Bridge gas action of a card: send ETH of the relayer on Ethereum through NEAR Intents to the gas of this chain.
+ * Null for a chain that cannot receive a bridge (Ethereum itself, a chain that the Worker could not read, or a chain
+ * whose coin NEAR Intents does not take): the card shows no button.
+ * @param chains every chain of the overview: the source is the Ethereum chain among them.
+ * @param flow the destination of the gas bridge that runs now, or null.
+ */
+export function bridgeAction(
+  chain: Chain,
+  chains: readonly Chain[],
+  flow: { toChainId: number } | null = null
+): BridgeActionView | null {
+  if (!isBridgeDestination(chain)) return null;
+  const label = `Bridge gas from Ethereum to ${chain.name}`;
+  if (flow !== null && flow.toChainId === chain.chainId) {
+    return {
+      enabled: true,
+      reason: null,
+      text: 'In progress',
+      label: `Show the gas bridge to ${chain.name}`,
+      running: true
+    };
+  }
+  const off = (reason: string): BridgeActionView => ({
+    enabled: false,
+    reason,
+    text: 'Bridge gas',
+    label,
+    running: false
+  });
+  if (flow !== null) return off('A gas bridge to another chain runs now. Wait for it to end.');
+  const problem = bridgeSourceProblem(bridgeSource(chains));
+  if (problem !== null) return off(problem);
+  return { enabled: true, reason: null, text: 'Bridge gas', label, running: false };
 }
 
 /** The Pause or Resume action (pauseActionView of lib/control-model.ts, which the configuration also uses). */

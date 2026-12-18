@@ -41,6 +41,7 @@ describe('changeSentence', () => {
     [{ action: 'rpc_set', chainName: 'Base' }, 'Set the RPC endpoint of Base'],
     [{ action: 'rpc_removed', chainName: 'Linea' }, 'Removed the RPC endpoint of Linea'],
     [{ action: 'rebalance_started', chainName: 'Base' }, 'Started a rebalance on Base'],
+    [{ action: 'gas_bridge_started', chainId: 1, chainName: 'Ethereum' }, 'Started a gas bridge from Ethereum'],
     [{ action: 'rpc_set', chainName: null, chainId: 59144 }, 'Set the RPC endpoint of chain 59144'],
     [{ action: 'alert_sender_connected', chainId: null, chainName: null }, 'Connected the alert sender'],
     [{ action: 'alert_sender_disconnected', chainId: null, chainName: null }, 'Disconnected the alert sender']
@@ -61,6 +62,7 @@ describe('changeSentence', () => {
     expect(changeKind('gas_mode_set')).toBe('gas-mode');
     expect(changeKind('rpc_removed')).toBe('rpc');
     expect(changeKind('rebalance_started')).toBe('rebalance');
+    expect(changeKind('gas_bridge_started')).toBe('bridge');
     expect(changeKind('alert_sender_connected')).toBe('sender');
     expect(changeKind('alert_sender_disconnected')).toBe('sender');
   });

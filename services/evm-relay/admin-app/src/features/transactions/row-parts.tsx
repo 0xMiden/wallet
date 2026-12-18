@@ -3,6 +3,7 @@ import type { MouseEvent } from 'react';
 
 import { ChevronRightIcon, CircleCheckIcon, CircleXIcon, ClockIcon, TimerOffIcon, type LucideIcon } from 'lucide-react';
 
+import { AddressText } from '@/components/address-text';
 import { TimeTooltip } from '@/components/relative-time';
 import { StatusBadge } from '@/components/status-badge';
 import { Button } from '@/components/ui/button';
@@ -137,9 +138,13 @@ export function ChargeButton({
   );
 }
 
-/** The kind of a row: `Relay`, or a rebalance step with what it sold and the operator who started it. */
+/**
+ * The kind of a row: `Relay`, a rebalance step with what it sold, or a gas bridge with what it sent, where, the least
+ * that NEAR Intents delivers, and the deposit address. Then the operator who started it.
+ */
 export function KindText({ row, wrap = false }: { row: RowView; wrap?: boolean }) {
   const sub = cn('text-muted-foreground text-xs', wrap ? 'break-words' : 'truncate');
+  const { bridge } = row;
   return (
     <span className="flex min-w-0 flex-col leading-tight">
       <span>
@@ -149,6 +154,21 @@ export function KindText({ row, wrap = false }: { row: RowView; wrap?: boolean }
         ) : null}
       </span>
       {row.detailText === null ? null : <span className={sub}>{row.detailText}</span>}
+      {bridge === null ? null : (
+        <>
+          <span className={sub}>{bridge.text}</span>
+          {bridge.minimum === null ? null : <span className={sub}>{bridge.minimum}</span>}
+          <span className={cn(sub, 'inline-flex items-center gap-1')}>
+            Deposit
+            <AddressText
+              value={bridge.depositAddress}
+              explorerBase={row.explorerAddressUrl}
+              copy
+              copyLabel="Copy the deposit address"
+            />
+          </span>
+        </>
+      )}
       {row.operator === null ? null : <span className={sub}>{row.operator}</span>}
     </span>
   );

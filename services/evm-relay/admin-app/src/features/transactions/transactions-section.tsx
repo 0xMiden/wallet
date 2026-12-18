@@ -123,7 +123,7 @@ export function TransactionsSection({ active = true, linkChainId = null }: Trans
 
   const chains = overview?.chains ?? [];
   const chain = chains.find(item => item.chainId === chainId) ?? null;
-  const view = listView(list, chain, overview?.mode ?? '', now);
+  const view = listView(list, chain, overview?.mode ?? '', now, chains);
   const options = chainOptions(chains);
   const slowRefresh = useDelayedFlag(view.refreshing && view.phase === 'rows', BUSY_DELAY_MS);
 
@@ -156,7 +156,10 @@ export function TransactionsSection({ active = true, linkChainId = null }: Trans
   const showFooter = view.phase === 'rows';
 
   return (
-    <PageSection title="Transactions" description="The relays and the rebalance transactions of each chain.">
+    <PageSection
+      title="Transactions"
+      description="The relays, the rebalance transactions and the gas bridges of each chain."
+    >
       <Card className="gap-0 overflow-hidden py-0">
         <Tabs
           value={value}

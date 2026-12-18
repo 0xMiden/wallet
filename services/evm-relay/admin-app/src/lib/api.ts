@@ -18,9 +18,15 @@ const ID_RE = HASH_RE;
 export const MAX_TARGETS = 32;
 /** The most characters of the label of a target. MAX_TARGET_LABEL of src/admin/contract.ts. */
 export const MAX_TARGET_LABEL = 40;
+/**
+ * The chain that pays every gas bridge: the relayer sends ETH on Ethereum and NEAR Intents delivers the native coin of
+ * another chain. BRIDGE_SOURCE_CHAIN_ID of src/admin/contract.ts.
+ */
+export const BRIDGE_SOURCE_CHAIN_ID = 1;
 
 const JOB_STATES = ['pending', 'succeeded', 'reverted', 'expired'] as const;
-const JOB_KINDS = ['relay', 'approve', 'swap'] as const;
+const JOB_KINDS = ['relay', 'approve', 'swap', 'bridge'] as const;
+const BRIDGE_STATES = ['waiting', 'processing', 'delivered', 'refunded', 'failed', 'unknown'] as const;
 const STEPS = ['reset', 'approve', 'swap'] as const;
 const LEVELS = ['ok', 'low', 'critical'] as const;
 const REASONS = ['native_is_stable', 'no_uniswap', 'no_stable_token'] as const;
@@ -46,6 +52,12 @@ export type AuthProvider = (typeof PROVIDERS)[number];
 export type CostSource = (typeof COST_SOURCES)[number];
 /** `sponsor`: the relayer pays the gas. `deduct`: each batch pays a fee to the relayer. One mode for every chain. */
 export type GasMode = (typeof GAS_MODES)[number];
+/**
+ * The state of a gas bridge at NEAR Intents. `waiting`: no deposit seen yet. `processing`: the delivery runs.
+ * `delivered`: the relayer has the native coin on the destination chain. `refunded`: the deposit went back to the
+ * relayer. `failed`: NEAR Intents reports a failure. `unknown`: the Worker could not read the state now.
+ */
+export type BridgeState = (typeof BRIDGE_STATES)[number];
 
 /** Who changed the gas mode last on the dashboard, and when (milliseconds). GasModeChange of the contract. */
 export interface GasModeChange {
@@ -125,7 +137,8 @@ export const AUDIT_ACTIONS = [
   'gas_mode_reset',
   'rpc_set',
   'rpc_removed',
-  'rebalance_started'
+  'rebalance_started',
+  'gas_bridge_started'
 ] as const;
 
 export type KnownAuditAction = (typeof AUDIT_ACTIONS)[number];
@@ -326,12 +339,19 @@ export interface ChainOk extends ChainBase {
   gas: GasStatus;
   stats: ChainStats;
   swap: SwapAvailability;
+  /**
+   * True when the native coin of the chain can be the source or the destination of a gas bridge (NEAR Intents lists
+   * it and the Worker has its price). False also when the Worker sent no such field (a Worker older than the bridge).
+   */
+  gasBridge: boolean;
 }
 
 export type Chain = ChainOk | ChainUnavailable;
 
 export interface Limits {
   minSwapUsd: number;
+  /** The most that one gas bridge moves, in whole USD. Null: the Worker sent no such field (no gas bridge). */
+  maxBridgeUsd: number | null;
   slippageBps: number;
   maxPriceDeviationBps: number;
   lowRelaysLeft: number;
@@ -358,10 +378,23 @@ export interface Overview {
   chains: Chain[];
 }
 
+/** The terms of a rebalance step (`approve` or `swap`). */
 export interface HistoryRowDetail {
   token: string;
   amountIn: string;
   minAmountOut: string | null;
+}
+
+/** The terms of a gas bridge transfer (`bridge`, BridgeDetail of the contract). Amounts in wei. */
+export interface BridgeRowDetail {
+  /** The chain that receives its native coin at the relayer. */
+  toChainId: number;
+  /** The amount that the relayer sent, in wei of the native coin of the chain of the row. */
+  amountIn: string;
+  /** The lowest output of the deposit quote, in wei of the native coin of `toChainId`. */
+  minAmountOut: string;
+  /** The deposit address of NEAR Intents: the `to` of the transaction. */
+  depositAddress: string;
 }
 
 export interface HistoryRow {
@@ -378,7 +411,10 @@ export interface HistoryRow {
   feeWei: string | null;
   operator: string | null;
   charge: Charge | null;
+  /** The terms of a rebalance step. Null for any other row. */
   detail: HistoryRowDetail | null;
+  /** The terms of a gas bridge transfer (the `detail` of a `bridge` row on the wire). Null for any other row. */
+  bridge: BridgeRowDetail | null;
 }
 
 export interface TransactionsPage {
@@ -447,6 +483,68 @@ export interface TargetsRequest {
   chainId: number;
   /** Null removes the list of the operators, so the deploy config applies again. */
   targets: TargetEntry[] | null;
+}
+
+/** POST /admin/api/bridge/quote. The relayer is always the recipient: no request names an address. */
+export interface BridgeQuoteRequest {
+  /** The chain that pays: the relayer sends its native coin there. */
+  fromChainId: number;
+  /** The chain that receives its native coin at the relayer. Not `fromChainId`. */
+  toChainId: number;
+  /** In wei of the native coin of `fromChainId`. */
+  amountIn: string;
+}
+
+/** The quote of a gas bridge (BridgeQuoteResponse of the contract). */
+export interface BridgeQuote {
+  fromChainId: number;
+  toChainId: number;
+  fromSymbol: string;
+  toSymbol: string;
+  amountIn: string;
+  /** The quoted output, in wei of the native coin of `toChainId`. */
+  amountOut: string;
+  /** The lowest output that NEAR Intents delivers for this quote, in wei. The bridge request sends it back. */
+  minAmountOut: string;
+  /** The output that the Worker's own prices give for `amountIn`, in wei of the native coin of `toChainId`. */
+  referenceOut: string;
+  /** `amountOut` against `referenceOut`, in basis points. Negative: the bridge pays less than the reference. */
+  deviationBps: number;
+  /** The time that NEAR Intents expects for the delivery, in seconds. */
+  timeEstimateSeconds: number;
+  /** The gas of the transfer on `fromChainId` and its cost at the current fee, in wei. Null with no estimate. */
+  gas: { units: string; feeWei: string } | null;
+  /** Unix seconds. The page reads a new quote after it. */
+  validUntil: number;
+}
+
+/** POST /admin/api/bridge. `minAmountOut`: the minimum of the quote that the operator saw. */
+export interface BridgeRequest extends BridgeQuoteRequest {
+  minAmountOut: string;
+}
+
+/** The answer of POST /admin/api/bridge (BridgeResponse of the contract). */
+export interface BridgeResult {
+  fromChainId: number;
+  toChainId: number;
+  /** The address on `fromChainId` that NEAR Intents gave for this bridge. The transfer of the relayer goes there. */
+  depositAddress: string;
+  /** The lowest output of the deposit quote, in wei of the native coin of `toChainId`. */
+  minAmountOut: string;
+  /** The transfer of the relayer on `fromChainId`. fetchSwapStatus reads its state. */
+  job: Job;
+  /** `logged` of the answer. Null: no such field. */
+  logged: boolean | null;
+}
+
+/** The answer of GET /admin/api/bridge/status (BridgeStatusResponse of the contract). */
+export interface BridgeStatus {
+  depositAddress: string;
+  state: BridgeState;
+  /** The delivered amount, in wei of the native coin of the destination chain. Null until NEAR Intents reports it. */
+  amountOut: string | null;
+  /** The hash of the delivery on the destination chain. Null until NEAR Intents reports one. */
+  destinationTxHash: string | null;
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -812,8 +910,24 @@ function readChain(value: unknown, path: string): Chain {
     swap: {
       available: swap.available === true,
       reason: swap.available === true ? null : oneOf(swap.reason, REASONS, `${path}.swap.reason`)
-    }
+    },
+    gasBridge: readGasBridge(chain, `${path}.gasBridge`)
   };
+}
+
+/** `gasBridge` of an overview chain. No field: a Worker older than the gas bridge (false). */
+function readGasBridge(chain: Record<string, unknown>, path: string): boolean {
+  if (!('gasBridge' in chain) || chain.gasBridge === undefined) return false;
+  check(typeof chain.gasBridge === 'boolean', path);
+  return chain.gasBridge === true;
+}
+
+/** `limits.maxBridgeUsd` of the overview. No field: a Worker older than the gas bridge (null). */
+function readMaxBridgeUsd(limits: Record<string, unknown>): number | null {
+  if (!('maxBridgeUsd' in limits) || limits.maxBridgeUsd === undefined) return null;
+  const value = integer(limits.maxBridgeUsd, 'limits.maxBridgeUsd');
+  check(value > 0, 'limits.maxBridgeUsd');
+  return value;
 }
 
 /**
@@ -896,6 +1010,7 @@ export function readOverview(value: unknown): Overview {
     generatedAt: integer(body.generatedAt, 'overview.generatedAt'),
     limits: {
       minSwapUsd: integer(limits.minSwapUsd, 'limits.minSwapUsd'),
+      maxBridgeUsd: readMaxBridgeUsd(limits),
       slippageBps: integer(limits.slippageBps, 'limits.slippageBps'),
       maxPriceDeviationBps: integer(limits.maxPriceDeviationBps, 'limits.maxPriceDeviationBps'),
       lowRelaysLeft: integer(limits.lowRelaysLeft, 'limits.lowRelaysLeft'),
@@ -906,12 +1021,35 @@ export function readOverview(value: unknown): Overview {
   };
 }
 
+/** The detail of a rebalance step (RebalanceDetail of the contract). */
+function readRebalanceDetail(detail: Record<string, unknown>, path: string): HistoryRowDetail {
+  return {
+    token: hex(detail.token, ADDRESS_RE, `${path}.token`),
+    amountIn: amount(detail.amountIn, `${path}.amountIn`),
+    minAmountOut: amountOrNull(detail.minAmountOut, `${path}.minAmountOut`)
+  };
+}
+
+/** The detail of a gas bridge transfer (BridgeDetail of the contract). */
+function readBridgeDetail(detail: Record<string, unknown>, path: string): BridgeRowDetail {
+  return {
+    toChainId: integer(detail.toChainId, `${path}.toChainId`),
+    amountIn: amount(detail.amountIn, `${path}.amountIn`),
+    minAmountOut: amount(detail.minAmountOut, `${path}.minAmountOut`),
+    depositAddress: hex(detail.depositAddress, ADDRESS_RE, `${path}.depositAddress`)
+  };
+}
+
 function readRow(value: unknown, path: string): HistoryRow {
   const row = object(value, path);
-  const detail = row.detail === null ? null : object(row.detail, `${path}.detail`);
+  const kind = oneOf(row.kind, JOB_KINDS, `${path}.kind`);
+  const detail = row.detail === null || row.detail === undefined ? null : object(row.detail, `${path}.detail`);
+  // The wire has one `detail` field: a BridgeDetail for a `bridge` row, else a RebalanceDetail.
+  const bridge = kind === 'bridge' && detail !== null ? readBridgeDetail(detail, `${path}.detail`) : null;
+  const rebalance = kind !== 'bridge' && detail !== null ? readRebalanceDetail(detail, `${path}.detail`) : null;
   return {
     id: hex(row.id, ID_RE, `${path}.id`),
-    kind: oneOf(row.kind, JOB_KINDS, `${path}.kind`),
+    kind,
     state: oneOf(row.state, JOB_STATES, `${path}.state`),
     evmAddress: hex(row.evmAddress, ADDRESS_RE, `${path}.evmAddress`),
     txHash: hex(row.txHash, HASH_RE, `${path}.txHash`),
@@ -923,14 +1061,8 @@ function readRow(value: unknown, path: string): HistoryRow {
     feeWei: amountOrNull(row.feeWei, `${path}.feeWei`),
     operator: row.operator === null ? null : text(row.operator, `${path}.operator`),
     charge: readCharge(row.charge, `${path}.charge`),
-    detail:
-      detail === null
-        ? null
-        : {
-            token: hex(detail.token, ADDRESS_RE, `${path}.detail.token`),
-            amountIn: amount(detail.amountIn, `${path}.detail.amountIn`),
-            minAmountOut: amountOrNull(detail.minAmountOut, `${path}.detail.minAmountOut`)
-          }
+    detail: rebalance,
+    bridge
   };
 }
 
@@ -983,6 +1115,65 @@ export function readSwap(value: unknown): SwapResult {
 export function readSwapStatus(value: unknown): SwapStatus {
   const body = object(value, 'status');
   return { chainId: integer(body.chainId, 'status.chainId'), job: readJob(body.job, 'status.job') };
+}
+
+/** The answer of POST /admin/api/bridge/quote. The two chains must differ, and the minimum is not above the output. */
+export function readBridgeQuote(value: unknown): BridgeQuote {
+  const body = object(value, 'bridgeQuote');
+  const gas = body.gas === null ? null : object(body.gas, 'bridgeQuote.gas');
+  const fromChainId = integer(body.fromChainId, 'bridgeQuote.fromChainId');
+  const toChainId = integer(body.toChainId, 'bridgeQuote.toChainId');
+  check(fromChainId !== toChainId, 'bridgeQuote.toChainId');
+  const amountOut = amount(body.amountOut, 'bridgeQuote.amountOut');
+  const minAmountOut = amount(body.minAmountOut, 'bridgeQuote.minAmountOut');
+  check(BigInt(minAmountOut) <= BigInt(amountOut), 'bridgeQuote.minAmountOut');
+  const timeEstimateSeconds = integer(body.timeEstimateSeconds, 'bridgeQuote.timeEstimateSeconds');
+  check(timeEstimateSeconds >= 0, 'bridgeQuote.timeEstimateSeconds');
+  return {
+    fromChainId,
+    toChainId,
+    fromSymbol: text(body.fromSymbol, 'bridgeQuote.fromSymbol'),
+    toSymbol: text(body.toSymbol, 'bridgeQuote.toSymbol'),
+    amountIn: amount(body.amountIn, 'bridgeQuote.amountIn'),
+    amountOut,
+    minAmountOut,
+    referenceOut: amount(body.referenceOut, 'bridgeQuote.referenceOut'),
+    deviationBps: integer(body.deviationBps, 'bridgeQuote.deviationBps'),
+    timeEstimateSeconds,
+    gas:
+      gas === null
+        ? null
+        : {
+            units: amount(gas.units, 'bridgeQuote.gas.units'),
+            feeWei: amount(gas.feeWei, 'bridgeQuote.gas.feeWei')
+          },
+    validUntil: integer(body.validUntil, 'bridgeQuote.validUntil')
+  };
+}
+
+/** The answer of POST /admin/api/bridge. */
+export function readBridgeResult(value: unknown): BridgeResult {
+  const body = object(value, 'bridge');
+  return {
+    fromChainId: integer(body.fromChainId, 'bridge.fromChainId'),
+    toChainId: integer(body.toChainId, 'bridge.toChainId'),
+    depositAddress: hex(body.depositAddress, ADDRESS_RE, 'bridge.depositAddress'),
+    minAmountOut: amount(body.minAmountOut, 'bridge.minAmountOut'),
+    job: readJob(body.job, 'bridge.job'),
+    logged: readLogged(body)
+  };
+}
+
+/** The answer of GET /admin/api/bridge/status. */
+export function readBridgeStatus(value: unknown): BridgeStatus {
+  const body = object(value, 'bridgeStatus');
+  return {
+    depositAddress: hex(body.depositAddress, ADDRESS_RE, 'bridgeStatus.depositAddress'),
+    state: oneOf(body.state, BRIDGE_STATES, 'bridgeStatus.state'),
+    amountOut: amountOrNull(body.amountOut, 'bridgeStatus.amountOut'),
+    destinationTxHash:
+      body.destinationTxHash === null ? null : hex(body.destinationTxHash, HASH_RE, 'bridgeStatus.destinationTxHash')
+  };
 }
 
 /** The answer of both control routes (ChainControlResponse). */
@@ -1096,6 +1287,23 @@ export function postSwap(request: SwapRequest): Promise<SwapResult> {
 export function fetchSwapStatus(chainId: number, id: string): Promise<SwapStatus> {
   const query = new URLSearchParams({ chainId: String(chainId), id });
   return call(`/swap/status?${query}`, readSwapStatus);
+}
+
+export function fetchBridgeQuote(request: BridgeQuoteRequest, signal?: AbortSignal): Promise<BridgeQuote> {
+  return call('/bridge/quote', readBridgeQuote, signal ? { body: request, signal } : { body: request });
+}
+
+/**
+ * Start a gas bridge: the Worker gets a deposit address from NEAR Intents and sends the transfer of the relayer to it.
+ * Follow the transfer with fetchSwapStatus(fromChainId, job.id), then the delivery with fetchBridgeStatus.
+ */
+export function postBridge(request: BridgeRequest): Promise<BridgeResult> {
+  return call('/bridge', readBridgeResult, { body: request });
+}
+
+export function fetchBridgeStatus(depositAddress: string, signal?: AbortSignal): Promise<BridgeStatus> {
+  const query = new URLSearchParams({ depositAddress });
+  return call(`/bridge/status?${query}`, readBridgeStatus, signal ? { signal } : {});
 }
 
 /** Pause or resume a chain. */

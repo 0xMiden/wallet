@@ -8,6 +8,7 @@ import { targetsEditView } from '../../../lib/control-model';
 import { MINUS } from '../../../lib/format';
 import { rebalanceToken } from '../../../lib/rebalance-token';
 import {
+  bridgeAction,
   chainStatus,
   charges,
   configureLink,
@@ -41,7 +42,8 @@ const LIMITS: Limits = {
   maxPriceDeviationBps: 300,
   lowRelaysLeft: 100,
   criticalRelaysLeft: 25,
-  quoteSeconds: 30
+  quoteSeconds: 30,
+  maxBridgeUsd: 100
 };
 
 const entry = (address: string) => ({ address, label: null });
@@ -69,6 +71,7 @@ function okChain(overrides: Partial<ChainOk> = {}): ChainOk {
     rpc: null,
     status: 'ok',
     unavailable: false,
+    gasBridge: false,
     native: { symbol: 'ETH', decimals: 18, balance: '318460000000000000', priceUsd: '3412.55' },
     tokens: [usdc('412180044')],
     gas: { level: 'ok', relaysLeft: 1204, costPerRelayWei: '117900000000000', costSource: 'history' },
@@ -424,6 +427,60 @@ describe('rebalanceAction', () => {
     expect(off(okChain({ tokens: [usdc('3204118', { swappable: false })] }))).toBe('Each stablecoin is under 5 USD');
     expect(off(okChain({ tokens: [] }))).toBe('No stablecoin to sell');
     expect(off(okChain({ gas: gas('critical'), tokens: [] }))).toBe('No stablecoin to sell');
+  });
+});
+
+describe('bridgeAction', () => {
+  const ethereum = okChain({ chainId: 1, name: 'Ethereum', gasBridge: true });
+  const base = okChain({ gasBridge: true });
+  const polygon = okChain({ chainId: 137, name: 'Polygon', gasBridge: true });
+
+  test('a bridge chain that is not Ethereum gets the action; Ethereum and other chains get none', () => {
+    const chains = [ethereum, base, polygon];
+    expect(bridgeAction(base, chains)).toEqual({
+      enabled: true,
+      reason: null,
+      text: 'Bridge gas',
+      label: 'Bridge gas from Ethereum to Base',
+      running: false
+    });
+    expect(bridgeAction(ethereum, chains)).toBeNull();
+    expect(bridgeAction(okChain(), chains)).toBeNull();
+    expect(bridgeAction(unavailableChain(), chains)).toBeNull();
+  });
+
+  test('the action says why when Ethereum cannot pay', () => {
+    const reason = (chains: Parameters<typeof bridgeAction>[1]) => bridgeAction(base, chains)?.reason;
+    expect(reason([base])).toBe('Add Ethereum on the Configuration tab to bridge gas.');
+    expect(reason([unavailableChain({ chainId: 1, name: 'Ethereum' }), base])).toBe(
+      'The Worker could not read Ethereum now, so it cannot send ETH from there.'
+    );
+    expect(reason([okChain({ chainId: 1, name: 'Ethereum' }), base])).toBe(
+      'NEAR Intents does not take ETH on Ethereum now.'
+    );
+    const empty = okChain({
+      chainId: 1,
+      name: 'Ethereum',
+      gasBridge: true,
+      native: { ...ethereum.native, balance: '0' }
+    });
+    expect(reason([empty, base])).toBe('The relayer holds no ETH on Ethereum. Top it up there first.');
+    expect(bridgeAction(base, [empty, base])?.enabled).toBe(false);
+  });
+
+  test('a running bridge: "In progress" on its chain, disabled on the other chains', () => {
+    const chains = [ethereum, base, polygon];
+    expect(bridgeAction(base, chains, { toChainId: 8453 })).toMatchObject({
+      enabled: true,
+      text: 'In progress',
+      label: 'Show the gas bridge to Base',
+      running: true
+    });
+    expect(bridgeAction(polygon, chains, { toChainId: 8453 })).toMatchObject({
+      enabled: false,
+      reason: 'A gas bridge to another chain runs now. Wait for it to end.',
+      running: false
+    });
   });
 });
 
