@@ -363,6 +363,8 @@ const ConfirmDAppForm: FC = () => {
           return confirmDAppPrivateNotes(id, confirmed);
         case 'sign':
         case 'loginSign':
+        case 'guardianAuth':
+        case 'multisigProposalApproval':
           return confirmDAppSign(id, confirmed);
         case 'assets':
           return confirmDAppAssets(id, confirmed);
@@ -571,6 +573,24 @@ const ConfirmDAppForm: FC = () => {
           // SignatureRequest draws the signature window's whole body.
           want: null
         };
+      case 'guardianAuth':
+        return {
+          title: t('confirmGuardianAuth'),
+          declineActionTitle: t('cancel'),
+          declineActionTestID: ConfirmPageSelectors.GuardianAuth_RejectButton,
+          confirmActionTitle: error ? t('tryAgain') : t('confirm'),
+          confirmActionTestID: ConfirmPageSelectors.GuardianAuth_AcceptButton,
+          want: null
+        };
+      case 'multisigProposalApproval':
+        return {
+          title: t('confirmMultisigProposal'),
+          declineActionTitle: t('cancel'),
+          declineActionTestID: ConfirmPageSelectors.MultisigProposal_RejectButton,
+          confirmActionTitle: error ? t('tryAgain') : t('confirm'),
+          confirmActionTestID: ConfirmPageSelectors.MultisigProposal_AcceptButton,
+          want: null
+        };
       case 'assets':
         return {
           title: t('requestAssets'),
@@ -665,7 +685,10 @@ const ConfirmDAppForm: FC = () => {
               }
             }
           />
-        ) : payload.type === 'sign' || payload.type === 'loginSign' ? (
+        ) : payload.type === 'sign' ||
+          payload.type === 'loginSign' ||
+          payload.type === 'guardianAuth' ||
+          payload.type === 'multisigProposalApproval' ? (
           <SignatureRequest payload={payload} payloadError={payloadError} error={transactionError} />
         ) : (payload.type === 'transaction' || payload.type === 'consume') && !payloadError ? (
           <TransactionBody

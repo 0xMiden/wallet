@@ -950,6 +950,21 @@ describe('requeueFailedTransaction - imported rows', () => {
 });
 
 describe('requeueFailedTransaction', () => {
+  // The queue's order moves to the retry, but the time the row was first queued stays: a claim's first queue time is
+  // when its note was first claimed, which the USDCx deposit pairing orders notes by.
+  it('keeps the first queue time of a row across every retry', async () => {
+    const row = failedRow({ type: 'consume' });
+    wireRow(row);
+
+    await requeueFailedTransaction('tx-1');
+    expect(row.firstInitiatedAt).toBe(1000);
+    expect(row.initiatedAt).toBeGreaterThan(1000);
+
+    Object.assign(row, { status: ITransactionStatus.Failed, initiatedAt: 5000 });
+    await requeueFailedTransaction('tx-1');
+    expect(row.firstInitiatedAt).toBe(1000);
+  });
+
   it('resets the row to Queued and clears every failure/backoff field', async () => {
     // `execute` rather than the default `send`: this asserts the field clearing on
     // a row that DID execute, and only the rebuilt-request types (send/swap) are

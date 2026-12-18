@@ -206,6 +206,25 @@ export const INJECTION_SCRIPT = `
     return Array.from(bytes).map(b => b.toString(16).padStart(2, '0')).join('');
   }
 
+  function encodeCosignBinary(value, fieldName) {
+    if (typeof value === 'string') {
+      return value;
+    }
+    if (value instanceof Uint8Array || ArrayBuffer.isView(value)) {
+      return u8ToB64(new Uint8Array(value.buffer, value.byteOffset, value.byteLength));
+    }
+    throw new Error(fieldName + ' must be a Uint8Array or Base64 string');
+  }
+
+  function decodeCosignResponse(res) {
+    return {
+      signature: b64ToU8(res.signature),
+      scheme: res.scheme,
+      ...(res.publicKey !== undefined ? { publicKey: b64ToU8(res.publicKey) } : {}),
+      signedCommitment: b64ToU8(res.signedCommitment)
+    };
+  }
+
   // Follows the wallet's current account after connect (#174), the way the extension's window
   // object does: a 10 s poll of this origin's grant. The next poll starts only once the last one
   // settles, so a slow answer never stacks polls; only disconnect() stops it.
@@ -461,6 +480,62 @@ export const INJECTION_SCRIPT = `
         sourcePublicKey: this.address
       });
       return { guardianInfo: res.guardianInfo };
+    }
+
+    async requestGuardianAuth(operation) {
+      if (!this.address || !this.publicKey) {
+        throw new Error('Wallet is not connected');
+      }
+      if (!operation || typeof operation !== 'object' || Array.isArray(operation)) {
+        throw new Error('Guardian auth operation is invalid');
+      }
+      if (operation.version !== undefined && operation.version !== 1) {
+        throw new Error('Unsupported Guardian auth request version');
+      }
+      let wireOperation = operation;
+      if (operation.kind === 'accountRequest' && operation.requestPayload !== undefined) {
+        const requestPayloadB64 = encodeCosignBinary(operation.requestPayload, 'requestPayload');
+        wireOperation = Object.assign({}, operation, { requestPayload: requestPayloadB64 });
+      }
+      const res = await request({
+        type: 'GUARDIAN_AUTH_REQUEST',
+        version: 1,
+        sourceAccountId: this.address,
+        sourcePublicKey: bytesToHex(this.publicKey),
+        operation: wireOperation
+      });
+      return decodeCosignResponse(res);
+    }
+
+    async requestMultisigProposalApproval(proposalRequest) {
+      if (!this.address || !this.publicKey) {
+        throw new Error('Wallet is not connected');
+      }
+      if (!proposalRequest || typeof proposalRequest !== 'object' || Array.isArray(proposalRequest)) {
+        throw new Error('Proposal approval request is invalid');
+      }
+      if (proposalRequest.version !== undefined && proposalRequest.version !== 1) {
+        throw new Error('Unsupported proposal approval request version');
+      }
+      const txSummaryB64 = encodeCosignBinary(proposalRequest.txSummary, 'txSummary');
+      const res = await request({
+        type: 'MULTISIG_PROPOSAL_APPROVAL_REQUEST',
+        version: 1,
+        sourceAccountId: this.address,
+        sourcePublicKey: bytesToHex(this.publicKey),
+        txSummary: txSummaryB64,
+        ...(proposalRequest.commitment !== undefined ? { commitment: proposalRequest.commitment } : {}),
+        ...(proposalRequest.multisigAccountId !== undefined
+          ? { multisigAccountId: proposalRequest.multisigAccountId }
+          : {}),
+        ...(proposalRequest.guardianEndpoint !== undefined
+          ? { guardianEndpoint: proposalRequest.guardianEndpoint }
+          : {}),
+        ...(proposalRequest.signerCommitment !== undefined
+          ? { signerCommitment: proposalRequest.signerCommitment }
+          : {})
+      });
+      return decodeCosignResponse(res);
     }
 
     // Mirrors the extension's refusal; there is no wire message.
