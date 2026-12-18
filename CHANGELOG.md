@@ -2,6 +2,7 @@
 
 ## 1.19.6 (TBD)
 
+- [CHORE][all] Update the Miden Web SDK, React SDK, wallet adapters, and Vite plugin to 0.19.2.
 - [FIX][all] A swap with Auto accept off now returns its unfilled funds when its timeout ends, and its receipt offers Cancel swap; Auto accept decides only who accepts the received tokens (#2635).
 - [FIX][all] A deposit to a deposit address now asks for the relay fee estimate one time, for the selected route only, and only after an amount is typed; the relay's estimate no longer fails when the relayer holds too little of the fee token, and the relay fee no longer has a 15% margin on the estimated gas cost.
 - [FIX][all] Show a failed automatic claim: a bridge-in whose note could not be claimed says that the bridge completed and the funds are not in the balance yet, the claim's error shows on the deposit, the Activity card and the swap page with a "Copy error details" action and the time of the next attempt, a note with a failed claim returns to Home's transfers card, and the first automatic retry waits 15 minutes.
