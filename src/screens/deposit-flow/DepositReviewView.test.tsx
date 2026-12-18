@@ -55,9 +55,8 @@ describe('DepositReviewView', () => {
     expect(screen.getByTestId('deposit-review-hero')).toHaveTextContent('depositFlowYouReceive');
     expect(screen.getByTestId('deposit-review-received')).toHaveTextContent('70.04 USDCx');
     expect(screen.getByTestId('deposit-review-hero')).toHaveTextContent('depositFlowUsdEstimate {"value":"$70.04"}');
-    expect(screen.getByTestId('deposit-review-send')).toHaveTextContent(
-      'depositFlowYouSendFrom {"amount":"70.25 USDC","network":"Ethereum"}'
-    );
+    expect(screen.getByTestId('deposit-review-send')).toHaveTextContent('70.25 USDC');
+    expect(screen.getByTestId('deposit-review-from')).toHaveTextContent('Ethereum');
   });
 
   it('lists the fee, the gas, the route and the time', () => {

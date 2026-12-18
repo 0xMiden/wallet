@@ -13,7 +13,7 @@ import { installSheetKeyframes, sheetMotionVars } from 'lib/animation';
 import { useOverlayScreenKey } from 'lib/e2e/useOverlayScreenKey';
 import { useCloseOnBack } from 'lib/mobile/useCloseOnBack';
 import { useHideNavbarWhileOpen } from 'lib/mobile/useHideNavbarWhileOpen';
-import { isExtension } from 'lib/platform';
+import { isExtension, isIOS } from 'lib/platform';
 
 import { HOST_MODAL_LAYER, useImperativeModalFocus } from './host-modal';
 import { cn } from './util';
@@ -141,6 +141,10 @@ function SheetDrawer({
         direction="bottom"
         dismissible={dismissible}
         noBodyStyles={noBodyStyles}
+        // vaul pins the page behind a sheet only when the user agent says Safari, which the iOS
+        // app's WebView never does, so a swipe down on the sheet scrolled the page beneath with it.
+        // Its touch lock stops that and still lets scroll areas inside the sheet scroll.
+        disablePreventScroll={!isIOS()}
       >
         {children}
       </Root>

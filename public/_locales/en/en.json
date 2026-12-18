@@ -1979,6 +1979,8 @@
   "breadPresentationHint": "Tap Bread to return",
   "breadPresentationError": "This app did not finish loading. Try again or return to Bread.",
   "bridgeInTitle": "Bridge in",
+  "bridgeInBannerTitle": "Bring your crypto to Miden",
+  "bridgeInBannerBody": "From Ethereum, Bitcoin and more.",
   "bridgeDepositTokensUnavailable": "The bridge's token list could not be loaded, so some tokens may be missing. Try again later.",
   "bridgeDepositTokenNotListed": "The bridge does not list this token on this network.",
   "bridgeConnectWalletTitle": "Connect your wallet",

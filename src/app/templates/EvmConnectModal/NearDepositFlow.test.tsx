@@ -37,6 +37,8 @@ jest.mock('lib/miden-chain/effective-endpoints', () => ({
   getEffectiveNetworkName: () => 'mainnet',
   getEffectiveRpcUrl: () => 'https://rpc.test'
 }));
+// The amount's USD estimate reads the price feed's symbol for the Miden token; these tests price nothing.
+jest.mock('lib/miden/swap/tokens', () => ({ priceSymbolFor: () => undefined }));
 jest.mock('lib/mobile/haptics', () => ({ hapticLight: jest.fn(), hapticMedium: jest.fn() }));
 let mockBackHandler: (() => boolean | void) | undefined;
 jest.mock('lib/mobile/useMobileBackHandler', () => ({

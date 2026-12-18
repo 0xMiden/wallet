@@ -38,40 +38,29 @@ export const N3 =
   'mt-3 w-full border-0 bg-transparent p-0 text-[64px] leading-[72px] font-extrabold tracking-[-0.01em] tabular-nums text-ink outline-none placeholder:text-muted placeholder:opacity-50';
 /** `.phone.ext .n3`: 48/56, 6px above. */
 export const N3_EXT = 'mt-1.5 text-[48px] leading-[56px]';
-/** `.est3`: 14/20 semibold, `muted`, 14px under it (10px in the extension). */
-export const EST3 = 'mb-3.5 min-h-5 text-[14px] leading-5 font-semibold tabular-nums text-muted';
+/** `.est3`: 14/20 semibold, `muted`, 8px under it (10px in the extension). */
+export const EST3 = 'mb-2 min-h-5 text-[14px] leading-5 font-semibold tabular-nums text-muted';
 export const EST3_EXT = 'mb-2.5';
-/** `.tk4`: the 44px token-and-network button on `page` with a 1.5px `fill-pressed` edge. */
+/** `.tk4`: the 36px token-and-network button on `page` with a 1.5px `fill-pressed` edge. */
 export const TK4 =
-  'inline-flex h-11 shrink-0 self-start rounded-[22px] border-[1.5px] border-fill-pressed bg-page text-[17px] font-bold text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-primary';
+  'inline-flex h-9 shrink-0 self-start rounded-[18px] border-[1.5px] border-fill-pressed bg-page text-[15px] font-bold text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-primary';
 /** `.tk4 .sg` (first segment). */
-export const TK4_SEG = 'flex items-center gap-2 pr-3 pl-[7px]';
+export const TK4_SEG = 'flex items-center gap-1.5 pr-2.5 pl-[5px]';
 /** `.tk4 .sg + .sg`. */
-export const TK4_SEG_NEXT = 'flex items-center gap-2 border-l-[1.5px] border-fill-pressed pr-3 pl-2.5';
+export const TK4_SEG_NEXT = 'flex items-center gap-2 border-l-[1.5px] border-fill-pressed pr-2.5 pl-2';
 /** `.tk4 svg`: 14px. */
 export const ICON_14 = '!size-3.5 shrink-0';
-/** `.tk4 .logo.sm`: 28px. */
-export const LOGO_28 = '!h-7 !w-7';
-/** `.rc3`: the receipt card. 24px above it (14px in the extension). */
-export const RC3 = 'mt-6 rounded-2xl border border-hairline bg-page px-4 py-1';
-export const RC3_EXT = 'mt-3.5';
-/** `.rc3 > div`. */
-export const RC3_ROW = 'flex min-h-12 items-center justify-between gap-3 py-3';
-/** `.phone.ext .rc3 > div`. */
-export const RC3_ROW_EXT = 'min-h-[42px] py-2';
-/** `.rc3 > div + div`. */
-export const RULE_TOP = 'border-t border-hairline';
+/** `.tk4 .logo.sm`: 24px. */
+export const LOGO_24 = '!h-6 !w-6';
 /** `.rc3 span`. */
 export const ROW_LABEL = 'text-muted';
-/** `.rc3 b`. */
-export const RC3_VALUE = 'inline-flex items-center gap-2.5 text-right font-bold tabular-nums text-ink';
 /** `.chg`: the Change pill on the Route row. */
 export const CHG =
   'inline-flex h-8 items-center gap-1 rounded-2xl bg-fill pr-2.5 pl-3 text-[14px] font-bold text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-primary';
 /** `.chg svg`: 12px. */
 export const ICON_12 = '!size-3 shrink-0';
 /** `.rc3 > .tot`: the ruled total. */
-export const TOT = 'flex items-start justify-between gap-3 border-t-2 border-ink pt-4 pb-3.5';
+export const TOT = 'flex items-start justify-between gap-3 pt-4 pb-3.5';
 /** `.phone.ext .rc3 > .tot`. */
 export const TOT_EXT = 'pt-3 pb-2.5';
 /** `.rc3 .tot > span`. */
@@ -113,22 +102,11 @@ export const HERO_A_LABEL = 'mt-2 text-[15px] font-bold text-muted';
 export const HERO_A_AMOUNT = 'text-hero-value tabular-nums text-ink [overflow-wrap:anywhere]';
 /** The USD line under a hero amount, as on Swap review and the receipts. */
 export const HERO_A_USD = 'text-body-sm font-bold text-muted';
-/** `.sendpill`. */
-export const SENDPILL =
-  'self-center rounded-full bg-fill px-3.5 py-2 text-center text-[14px] leading-5 font-semibold text-muted';
-/** `.sendpill b`. */
-export const SENDPILL_STRONG = 'font-extrabold text-ink';
 
 // Detail card
 
-/** `.dcard` (and `.phone .dcard.f`): `page`, a hairline edge. */
-export const DCARD = 'rounded-2xl border border-hairline bg-page text-left';
-/** `.dcard div`. */
-export const DCARD_ROW = 'flex justify-between gap-3 px-4 py-3';
-/** `.phone.ext .dcard.f div`. */
+/** `.phone.ext .dcard.f div`: the popup's tighter rows. */
 export const DCARD_ROW_EXT = 'py-[9px]';
-/** `.dcard b`. */
-export const DCARD_VALUE = 'text-right text-[17px] font-bold tabular-nums text-ink';
 
 // Address
 

@@ -1092,12 +1092,14 @@ export const AddressDepositScreen: React.FC<EvmBridgeDepositScreenProps> = props
             sent={{
               value: { amount: neededUnits ?? 0n, decimals: pendingDeposit.token.decimals },
               symbol: pendingDeposit.token.symbol,
-              rounding: 'exact'
+              rounding: 'exact',
+              logoFaucetId: outputFaucetId
             }}
             received={{
               value: pendingDeposit.outputAmount === undefined ? undefined : { amount: pendingDeposit.outputAmount },
               symbol: pendingArrivingName,
-              rounding: 'down'
+              rounding: 'down',
+              logoFaucetId: outputFaucetId
             }}
             networkName={relayNetwork.name}
             routeName={routeNameOf(pendingRoute)}

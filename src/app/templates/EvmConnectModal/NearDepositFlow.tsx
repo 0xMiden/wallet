@@ -8,6 +8,7 @@ import { usePageActive } from 'app/layouts/page-active';
 import { NetworkModeBanner, NetworkNamedByShell } from 'components/NetworkModeBanner';
 import { PageHeader } from 'components/PageHeader';
 import { useAccount } from 'lib/miden/front';
+import { priceSymbolFor } from 'lib/miden/swap/tokens';
 import { getEffectiveNetworkName, getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
 import { hapticLight, hapticMedium } from 'lib/mobile/haptics';
 import { useMobileBackHandler } from 'lib/mobile/useMobileBackHandler';
@@ -20,7 +21,9 @@ import type {
   OneClickQuoteResponse
 } from 'lib/one-click/types';
 import { isExtension, isMobile } from 'lib/platform';
+import { quotedPrice } from 'lib/prices/binance';
 import type { WalletAccount } from 'lib/shared/types';
+import { useWalletStore } from 'lib/store';
 import { useUserVisibleError } from 'lib/telemetry/use-user-visible-error';
 import { navigate } from 'lib/woozie';
 import { DepositAmountView } from 'screens/deposit-flow/DepositAmountView';
@@ -166,6 +169,7 @@ export const NearDepositFlow: React.FC<NearDepositFlowProps> = ({
     active: pageActive && !submitting
   });
   const { quote, request, amountUnits } = quoteState;
+  const tokenPrices = useWalletStore(state => state.tokenPrices);
   const requestRef = useRef<OneClickQuoteRequest | undefined>(request);
   requestRef.current = request;
 
@@ -398,7 +402,17 @@ export const NearDepositFlow: React.FC<NearDepositFlowProps> = ({
   const bridgeFee = nearFeeOf(displayedQuote, token.asset.decimals, waiting, t('loading'));
   const received = displayedQuote === undefined ? undefined : nearQuoteReceived(displayedQuote, output.decimals);
   const receivedUsd = quoteUsdOf(displayedQuote?.quote.amountOutUsd);
-  const amountUsd = quoteUsdOf(quote?.quote.amountInUsd);
+  // The quote's value of the amount, else the price feed's for the Miden token it arrives as (wBTC at BTC), so the
+  // estimate under the amount shows while a quote loads or when none can be had.
+  const feedPrice =
+    output.faucetId === undefined
+      ? undefined
+      : quotedPrice(tokenPrices, priceSymbolFor(output.faucetId, output.symbol))?.price;
+  const amountUsd =
+    quoteUsdOf(quote?.quote.amountInUsd) ??
+    (amountUnits === undefined || amountUnits === 0n || feedPrice === undefined
+      ? undefined
+      : (Number(amountUnits) / 10 ** token.asset.decimals) * feedPrice);
   const feeShare = displayedQuote === undefined ? undefined : nearQuoteFee(displayedQuote, token.asset.decimals)?.share;
 
   const routes = rankRouteOptions(
