@@ -126,17 +126,6 @@ function remember(cache: BalanceSlots, key: string, slot: bigint | null): void {
   cache.set(key, slot);
 }
 
-const IN_FLIGHT_PROBES = new WeakMap<BalanceSlots, Map<string, Promise<bigint | null>>>();
-
-function inFlightMapOf(cache: BalanceSlots): Map<string, Promise<bigint | null>> {
-  let map = IN_FLIGHT_PROBES.get(cache);
-  if (map === undefined) {
-    map = new Map();
-    IN_FLIGHT_PROBES.set(cache, map);
-  }
-  return map;
-}
-
 async function runProbeBatch(
   send: BatchSender,
   chainId: number,
@@ -174,15 +163,18 @@ async function probeBalanceSlot(
 
   let matches = first.matches;
   let hasUnknown = first.hasUnknown;
-  if (matches.length > 1) {
-    // Disambiguate when the relayer's un-overridden balance already equals `SIMULATED_BALANCE`.
+  if (matches.length > 1 || (matches.length === 1 && first.hasUnknown)) {
+    // Verify when multiple candidates matched (e.g. un-overridden balance equals `SIMULATED_BALANCE`) or when a
+    // single candidate matched in a batch that also had undecided candidate errors.
     const second = await runProbeBatch(send, chainId, token, account, matches, SIMULATED_BALANCE + 1n);
     if (second.status === 'failed') return null;
     matches = second.matches;
-    hasUnknown = second.hasUnknown;
+    // A unique candidate that matches both `SIMULATED_BALANCE` and `SIMULATED_BALANCE + 1n` proves slot ownership even
+    // if an unrelated slot failed transiently in the first batch; otherwise preserve undecided errors from batch 1.
+    hasUnknown = second.hasUnknown || (matches.length !== 1 && first.hasUnknown);
   }
 
-  if (matches.length === 1) {
+  if (matches.length === 1 && !hasUnknown) {
     const slot = matches[0];
     if (slot !== undefined) {
       remember(cache, key, slot);
@@ -204,12 +196,13 @@ async function probeBalanceSlot(
  * Find the base slot of the balance mapping of an ERC-20 with one JSON-RPC batch: one `balanceOf(account)` per
  * candidate, each with the simulated balance written at that candidate only. Never write more than one candidate in
  * one call: other mappings are keyed by the address too (the blacklist of USDT), and a write there can make the token
- * revert. Requires a unique candidate match (re-probing ambiguous matches once with `SIMULATED_BALANCE + 1n`) and
- * coalesces concurrent cold probes per cache and token key.
+ * revert. Requires a unique candidate match, re-probing ambiguous matches or single matches accompanied by undecided
+ * candidate outcomes once with `SIMULATED_BALANCE + 1n`.
  *
- * The cache keeps a found slot and also "no candidate matched" when each candidate gave a deciding answer. It keeps
- * nothing when the batch fails or a candidate gives no deciding answer, so the next estimate tries again. A failure
- * never throws: the estimate then runs with no override.
+ * The cache keeps resolved lookups only (a found slot, or "no candidate matched" when every candidate gave a deciding
+ * answer) and never shares in-flight `fetch` promises across Worker requests. It keeps nothing when a batch fails or
+ * candidate outcomes remain undecided, so the next estimate tries again. A failure never throws: the estimate then
+ * runs with no override.
  */
 export async function findBalanceSlot(
   send: BatchSender,
@@ -222,12 +215,5 @@ export async function findBalanceSlot(
   const cached = cache.get(key);
   // A cached null is "no candidate matched": it also ends the search.
   if (cached !== undefined) return cached;
-  const inFlight = inFlightMapOf(cache);
-  const existing = inFlight.get(key);
-  if (existing !== undefined) return existing;
-  const pending = probeBalanceSlot(send, chainId, token, account, cache, key).finally(() => {
-    inFlight.delete(key);
-  });
-  inFlight.set(key, pending);
-  return pending;
+  return probeBalanceSlot(send, chainId, token, account, cache, key);
 }

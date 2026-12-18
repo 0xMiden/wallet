@@ -113,6 +113,8 @@ class FakeNode {
   probeError: RpcError | null = null;
   /** Error of one probe candidate base slot (`balanceSlotKey(RELAYER, slot)`), when not null. */
   probeSlotError: { slot: bigint; error: RpcError } | null = null;
+  /** Per-slot probe candidate errors, checked when non-empty. */
+  probeSlotErrors = new Map<bigint, RpcError>();
   /** Real un-overridden ERC-20 `balanceOf(RELAYER)` returned when a probe writes a non-balance slot. */
   unoverriddenBalance = 2_500_000n;
   /** The failure of a whole batch that holds a balance slot probe call, when it is not null. */
@@ -167,6 +169,11 @@ class FakeNode {
           const slotErr = this.probeSlotError;
           if (slotErr !== null && stateDiffOf(call)[balanceSlotKey(RELAYER, slotErr.slot)] !== undefined) {
             return { jsonrpc: '2.0', id, error: slotErr.error };
+          }
+          for (const [slot, err] of this.probeSlotErrors) {
+            if (stateDiffOf(call)[balanceSlotKey(RELAYER, slot)] !== undefined) {
+              return { jsonrpc: '2.0', id, error: err };
+            }
           }
           return this.probeError === null
             ? { jsonrpc: '2.0', id, result: this.probeResult(call) }
@@ -1114,7 +1121,66 @@ describe('createRpcReader quote read', () => {
       );
     });
 
-    it('coalesces concurrent cold balance slot probes into one batch', async () => {
+    it('re-probes a single passive match when unknown errors occurred and refuses to cache slot 0n', async () => {
+      const node = new FakeNode();
+      node.balanceSlot = 9n;
+      node.unoverriddenBalance = SIMULATED_BALANCE;
+      for (const candidate of BALANCE_SLOT_CANDIDATES) {
+        if (candidate === 9n) node.probeSlotErrors.set(candidate, { code: -32005, message: 'request limit exceeded' });
+        else if (candidate !== 0n) node.probeSlotErrors.set(candidate, { code: 3, message: 'execution reverted' });
+      }
+      const { reader, balanceSlots } = setup(node);
+      const warnings = await withWarnings(async () => {
+        const state = await reader.readQuote(chainOf(), estimateCall);
+        expect(state.batchEstimate).toBe(200_000n);
+      });
+
+      expect(balanceSlots.size).toBe(0);
+      expect(warnings).toEqual([
+        [`evm-relay: the fee token balance probe failed for ${USDC} on chain 8453 (undecided result).`]
+      ]);
+      expect(node.batches.filter(batch => batch.some(isProbeCall))).toHaveLength(2);
+
+      node.probeSlotErrors.clear();
+      await reader.readQuote(chainOf(), estimateCall);
+      expect(balanceSlots.get(`8453:${USDC}`)).toBe(9n);
+    });
+
+    it('re-probes and caches a true single match verified by SIMULATED_BALANCE + 1n despite unrelated unknown error', async () => {
+      const node = new FakeNode();
+      node.balanceSlot = 9n;
+      node.probeSlotErrors.set(3n, { code: -32005, message: 'request limit exceeded' });
+      const { reader, balanceSlots } = setup(node);
+      await reader.readQuote(chainOf(), estimateCall);
+
+      expect(balanceSlots.get(`8453:${USDC}`)).toBe(9n);
+      const probeBatches = node.batches.filter(batch => batch.some(isProbeCall));
+      expect(probeBatches).toHaveLength(2);
+      expect(probeBatches[1]).toHaveLength(1);
+    });
+
+    it('preserves first.hasUnknown across disambiguation so partial-batch errors never poison the cache with null', async () => {
+      const node = new FakeNode();
+      node.balanceSlot = 9n;
+      node.unoverriddenBalance = SIMULATED_BALANCE;
+      node.probeSlotErrors.set(9n, { code: -32005, message: 'request limit exceeded' });
+      const { reader, balanceSlots } = setup(node);
+      const warnings = await withWarnings(async () => {
+        await reader.readQuote(chainOf(), estimateCall);
+      });
+
+      expect(balanceSlots.size).toBe(0);
+      expect(warnings).toEqual([
+        [`evm-relay: the fee token balance probe failed for ${USDC} on chain 8453 (undecided result).`]
+      ]);
+      expect(node.batches.filter(batch => batch.some(isProbeCall))).toHaveLength(2);
+
+      node.probeSlotErrors.clear();
+      await reader.readQuote(chainOf(), estimateCall);
+      expect(balanceSlots.get(`8453:${USDC}`)).toBe(9n);
+    });
+
+    it('keeps concurrent cold balance slot probes isolated per call and reuses cached slot afterward', async () => {
       const node = new FakeNode();
       node.balanceSlot = 9n;
       const { reader, balanceSlots } = setup(node);
@@ -1126,8 +1192,11 @@ describe('createRpcReader quote read', () => {
       expect(first.batchEstimate).toBe(200_000n);
       expect(second.batchEstimate).toBe(200_000n);
       expect(balanceSlots.get(`8453:${USDC}`)).toBe(9n);
-      const probeBatches = node.batches.filter(batch => batch.some(isProbeCall));
-      expect(probeBatches).toHaveLength(1);
+      const coldProbeBatches = node.batches.filter(batch => batch.some(isProbeCall));
+      expect(coldProbeBatches).toHaveLength(2);
+
+      await reader.readQuote(chainOf(), estimateCall);
+      expect(node.batches.filter(batch => batch.some(isProbeCall))).toHaveLength(2);
     });
 
     it('caches null when unrelated candidate slots revert and no slot matches', async () => {
