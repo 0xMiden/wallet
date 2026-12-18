@@ -2996,7 +2996,8 @@ describe('doSync - expired swap order settlement', () => {
           ]
         ]),
         zeroFillReclaims: new Map(),
-        refusedRecoveredOrders: []
+        refusedRecoveredOrders: [],
+        filledOrderIds: new Set()
       });
       try {
         mockClient.getConsumableNoteDtos.mockResolvedValueOnce([
@@ -3010,6 +3011,58 @@ describe('doSync - expired swap order settlement', () => {
       }
     } finally {
       Reflect.set(notificationHost, 'notifications', previousNotifications);
+      mockGetMidenClient.mockImplementation(async () => mockClient);
+      await Repo.transactions.clear();
+    }
+  });
+
+  it('clears expiryTriggeredAt via doSync from filled lineage only when no tip or open reclaim remains', async () => {
+    mockGetMidenClient.mockImplementation(async () => ({
+      ...mockClient,
+      client: { pswap: { lineages: async () => [{ ...partFilledLineage, state: () => 1 }] } }
+    }));
+    const filledManualOrder: ITransaction = {
+      ...partFilledOrderRow,
+      extraInputs: { ...partFilledOrderRow.extraInputs, autoConsume: false, expiryTriggeredAt: 220 }
+    };
+    try {
+      // Tip note still consumable: keep expiryTriggeredAt.
+      await Repo.transactions.put(filledManualOrder);
+      mockClient.getConsumableNoteDtos.mockResolvedValueOnce([
+        fakeNote({ id: 'remainder-tip', faucetId: 'offer', standardPayment: false })
+      ]);
+      await doSync();
+      expect((await Repo.transactions.get('swap-1'))?.extraInputs?.expiryTriggeredAt).toBe(220);
+
+      // Open reclaim consume exists: keep expiryTriggeredAt.
+      await Repo.transactions.put({
+        id: 'reclaim-open',
+        accountId: 'pk-1',
+        type: 'consume',
+        status: ITransactionStatus.Unconfirmed,
+        initiatedAt: 5,
+        displayIcon: 'RECEIVE',
+        noteId: 'remainder-tip',
+        noteIds: ['remainder-tip'],
+        extraInputs: { swapOrderTxId: 'swap-1', swapSettleKind: 'reclaim' }
+      });
+      mockClient.getConsumableNoteDtos.mockResolvedValueOnce([]);
+      await doSync();
+      expect((await Repo.transactions.get('swap-1'))?.extraInputs?.expiryTriggeredAt).toBe(220);
+
+      // Neither tip nor open reclaim remains: clear expiryTriggeredAt from filled lineage.
+      await Repo.transactions.delete('reclaim-open');
+      mockClient.getConsumableNoteDtos.mockResolvedValueOnce([]);
+      await doSync();
+      expect((await Repo.transactions.get('swap-1'))?.extraInputs).not.toHaveProperty('expiryTriggeredAt');
+
+      // When Lock 2 sees no client, the early return still threads an empty filledOrderIds set.
+      mockSettlementSeen.reconcile.length = 0;
+      await Repo.transactions.put(filledManualOrder);
+      mockGetMidenClient.mockResolvedValueOnce(mockClient).mockResolvedValueOnce(null as any);
+      await doSync();
+      expect(mockSettlementSeen.reconcile.at(-1)?.[7]).toEqual(new Set());
+    } finally {
       mockGetMidenClient.mockImplementation(async () => mockClient);
       await Repo.transactions.clear();
     }

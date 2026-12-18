@@ -1216,6 +1216,76 @@ describe('swap order note settlement', () => {
       expect(stamped.extraInputs).toMatchObject({ orderId: 77n, expiresAt: 220, autoConsume: false });
       expect(initiateConsumeNotesTransaction).not.toHaveBeenCalled();
     });
+
+    it('clears expiryTriggeredAt from authoritative filled lineage when no tip or open reclaim remains', async () => {
+      const stamped = manualOrder({ expiryTriggeredAt: 220 });
+      toArray.mockResolvedValue([stamped]);
+      jest.mocked(midenClientProxy.getConsumableNotes).mockResolvedValue([]);
+      jest.mocked(midenClientProxy.getPswapLineages).mockResolvedValue([
+        filledLineage(),
+        {
+          orderId: '88',
+          currentTipNoteId: 'active-tip',
+          currentDepth: 0,
+          state: 0,
+          remainingOffered: '50',
+          remainingRequested: '50'
+        }
+      ]);
+      modify.mockImplementationOnce(async writer => {
+        if (typeof writer === 'function') writer(stamped);
+        return 1;
+      });
+
+      await settleSwapOrders('account-1', false);
+
+      expect(stamped.extraInputs).not.toHaveProperty('expiryTriggeredAt');
+      expect(initiateConsumeNotesTransaction).not.toHaveBeenCalled();
+
+      const lockedSnapshot = await withWasmClientLock(hold =>
+        classifySwapSettlementSnapshot([], 'account-1', [stamped] as never, hold, 230, false)
+      );
+      expect(lockedSnapshot.filledOrderIds).toEqual(new Set(['77']));
+    });
+
+    it('keeps expiryTriggeredAt while a tip note or open reclaim consume remains', async () => {
+      const withTip = manualOrder({ expiryTriggeredAt: 220 });
+      toArray.mockResolvedValue([withTip]);
+      jest.mocked(midenClientProxy.getConsumableNotes).mockResolvedValue([note('tip-2')]);
+      jest.mocked(midenClientProxy.getPswapLineages).mockResolvedValue([filledLineage({ currentTipNoteId: 'tip-2' })]);
+      modify.mockImplementation(async writer => {
+        const where: unknown = jest.mocked(Repo.transactions.where).mock.calls.at(-1)?.[0];
+        if (typeof where === 'object' && where !== null && 'id' in where && where.id === 'swap-1') {
+          if (typeof writer === 'function') writer(withTip);
+        }
+        return 1;
+      });
+      try {
+        await settleSwapOrders('account-1', false);
+
+        expect(withTip.extraInputs).toHaveProperty('expiryTriggeredAt', 220);
+        expect(Repo.transactions.where).not.toHaveBeenCalledWith({ id: 'swap-1' });
+
+        modify.mockClear();
+        const withOpenReclaim = manualOrder({ expiryTriggeredAt: 220 });
+        const openReclaim = {
+          id: 'reclaim-open',
+          type: 'consume',
+          status: ITransactionStatus.Unconfirmed,
+          extraInputs: { swapOrderTxId: 'swap-1', swapSettleKind: 'reclaim' }
+        };
+        toArray.mockResolvedValue([withOpenReclaim, openReclaim]);
+        jest.mocked(midenClientProxy.getConsumableNotes).mockResolvedValue([]);
+        jest.mocked(midenClientProxy.getPswapLineages).mockResolvedValue([filledLineage()]);
+
+        await settleSwapOrders('account-1', false);
+
+        expect(withOpenReclaim.extraInputs).toHaveProperty('expiryTriggeredAt', 220);
+        expect(modify).not.toHaveBeenCalled();
+      } finally {
+        modify.mockImplementation(async () => 1);
+      }
+    });
   });
 
   it('settles every accumulated payback, but not the tip, after a full fill', async () => {

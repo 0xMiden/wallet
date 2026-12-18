@@ -121,6 +121,7 @@ export interface SwapSettlementSnapshot {
   zeroFillReclaims: Map<string, PreparedPswapReclaim>;
   /** Recovered orders whose cancel this pass's build refused, for `checkRefusedRecoveredOrders` once the hold ends. */
   refusedRecoveredOrders: RecoveredSwapOrderRef[];
+  filledOrderIds: ReadonlySet<string>;
 }
 
 /**
@@ -168,6 +169,10 @@ export async function classifySwapSettlementSnapshot(
 ): Promise<SwapSettlementSnapshot> {
   // Both callers read the notes in the hold that reads the lineages, so the two agree on every fill.
   const snapshot = await classifySwapOrderSnapshot(notes, accountId, orders, hold);
+  const filledOrderIds = new Set<string>();
+  for (const [orderId, lineage] of snapshot.lineages) {
+    if (lineage.state === 1) filledOrderIds.add(orderId);
+  }
   // A shortfall marks each unheld payback and leaves it in the classifier map. Drop those marks before every return,
   // so a locked lap and a settling lap both queue none of them. One line per order the first time, forgotten when
   // a later snapshot keeps that order's paybacks.
@@ -191,7 +196,7 @@ export async function classifySwapSettlementSnapshot(
   const refusedRecoveredOrders: RecoveredSwapOrderRef[] = [];
   // A fused build leaves the orders to a later pass; the notes are classified all the same.
   if (!prepareReclaims || isRotationPendingAccount(accountId) || isSyncFused(ZERO_FILL_BUILD_FUSE_KEY)) {
-    return { classified: snapshot.notes, zeroFillReclaims, refusedRecoveredOrders };
+    return { classified: snapshot.notes, zeroFillReclaims, refusedRecoveredOrders, filledOrderIds };
   }
 
   for (const order of orders) {
@@ -274,7 +279,7 @@ export async function classifySwapSettlementSnapshot(
     assertWasmHoldCurrent(hold, 'before booking the zero-fill PSWAP cancel-request build');
     noteSyncSuccess(ZERO_FILL_BUILD_FUSE_KEY);
   }
-  return { classified: snapshot.notes, zeroFillReclaims, refusedRecoveredOrders };
+  return { classified: snapshot.notes, zeroFillReclaims, refusedRecoveredOrders, filledOrderIds };
 }
 
 /**
@@ -370,7 +375,8 @@ export async function reconcileSwapOrderNotes(
   nowSeconds: number = Math.floor(Date.now() / 1000),
   preloadedOrders?: SwapOrder[],
   zeroFillReclaims: Map<string, PreparedPswapReclaim> = new Map(),
-  canSign?: () => boolean
+  canSign?: () => boolean,
+  filledOrderIds: ReadonlySet<string> = new Set()
 ): Promise<SwapSettlementResult> {
   if (isRotationPendingAccount(accountId)) {
     return { queuedTransactionIds: [], managedNoteIds: new Set() };
@@ -388,9 +394,13 @@ export async function reconcileSwapOrderNotes(
     if (
       !claimsPaybacks &&
       order.extraInputs.expiryTriggeredAt != null &&
-      allOrderNotes.some(note => note.swapOrder?.lineageState === 'filled')
+      orderNotes.length === 0 &&
+      (filledOrderIds.has(orderId) || allOrderNotes.some(note => note.swapOrder?.lineageState === 'filled'))
     ) {
-      await clearExpiryIntent(order);
+      const linked = await Repo.transactions.where('extraInputs.swapOrderTxId').equals(order.id).toArray();
+      if (!linked.some(tx => isOpenSettlementClaim(tx, { swapOrderTxId: order.id, swapSettleKind: 'reclaim' }))) {
+        await clearExpiryIntent(order);
+      }
     }
     if (orderNotes.length === 0) {
       const prepared = zeroFillReclaims.get(orderId);
@@ -654,13 +664,8 @@ export async function settleSwapOrders(
     if (getCurrentWasmLockHold() !== hold) {
       throw new WasmClientPoisonedError('watchdog', new Error('swap settlement abandoned after the note read'));
     }
-    const { classified, zeroFillReclaims, refusedRecoveredOrders } = await classifySwapSettlementSnapshot(
-      rawNotes,
-      accountId,
-      orders,
-      hold,
-      nowSeconds
-    );
+    const { classified, zeroFillReclaims, refusedRecoveredOrders, filledOrderIds } =
+      await classifySwapSettlementSnapshot(rawNotes, accountId, orders, hold, nowSeconds);
     const managedNotes = rawNotes.flatMap<ConsumableNote>(note => {
       const id = note.noteId;
       const swapOrder = id ? classified.get(id) : undefined;
@@ -680,7 +685,7 @@ export async function settleSwapOrders(
         }
       ];
     });
-    return { managedNotes, zeroFillReclaims, refusedRecoveredOrders };
+    return { managedNotes, zeroFillReclaims, refusedRecoveredOrders, filledOrderIds };
   }, WASM_SETTLEMENT_LOCK_OPTIONS).catch((e: unknown) => {
     // Only the note and lineage reads share the poll's key; the zero-fill build's failures are on its own.
     if (!noteZeroFillBuildHoldFailure(settlementHold, e)) noteProbeFailure('claimable-notes', e);
@@ -700,7 +705,8 @@ export async function settleSwapOrders(
     nowSeconds,
     orders,
     settlementSnapshot.zeroFillReclaims,
-    canSign
+    canSign,
+    settlementSnapshot.filledOrderIds
   );
   // The hold is released: its node reads are bounded, and no WASM call waits behind them.
   await checkRefusedRecoveredOrders(settlementSnapshot.refusedRecoveredOrders);
