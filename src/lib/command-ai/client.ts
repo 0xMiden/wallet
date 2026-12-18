@@ -74,12 +74,43 @@ export function resolveCommandAiEndpoint(override?: string): string | null {
   return null;
 }
 
-async function refusesAnswers(response: Response): Promise<boolean> {
-  if (response.status !== 400) return false;
+async function readBadRequestMessage(response: Response): Promise<string | null> {
+  if (response.status !== 400) return null;
   const body: unknown = await response.json().catch(() => null);
-  return (
-    typeof body === 'object' && body !== null && 'message' in body && body.message === 'Unexpected field: answers.'
-  );
+  return typeof body === 'object' && body !== null && 'message' in body && typeof body.message === 'string'
+    ? body.message
+    : null;
+}
+
+async function parseCompileResponse(response: Response): Promise<AiCompilerOutput> {
+  if (response.status === 429) {
+    throw new CommandAiClientError('rate_limited', 'AI command service rate limited');
+  }
+  if (!response.ok) {
+    throw new CommandAiClientError('unavailable', `AI command service returned ${response.status}`);
+  }
+
+  const rawText = await response.text();
+  if (rawText.length > MAX_RESPONSE_BYTES) {
+    throw new CommandAiClientError('invalid_response', 'AI command response exceeded size limit');
+  }
+
+  let parsedJson: unknown;
+  try {
+    parsedJson = JSON.parse(rawText);
+  } catch {
+    throw new CommandAiClientError('invalid_response', 'AI command response was not valid JSON');
+  }
+
+  const compilerPayload =
+    typeof parsedJson === 'object' && parsedJson !== null && 'output' in parsedJson
+      ? (parsedJson as { output: unknown }).output
+      : parsedJson;
+  const output = parseAiCompilerOutput(compilerPayload);
+  if (!output) {
+    throw new CommandAiClientError('invalid_response', 'AI command response failed schema validation');
+  }
+  return output;
 }
 
 export async function compileCommandPrompt(req: CompileCommandRequest): Promise<AiCompilerOutput> {
@@ -94,53 +125,40 @@ export async function compileCommandPrompt(req: CompileCommandRequest): Promise<
   req.signal?.addEventListener('abort', onExternalAbort, { once: true });
 
   try {
-    const context =
-      req.helpContext !== undefined ? { helpContext: req.helpContext } : req.snapshot ? { snapshot: req.snapshot } : {};
-    const send = (answers: boolean) =>
+    const send = (options: { answers: boolean; includeHelp: boolean; includeSnapshot: boolean }) =>
       fetch(`${endpoint}/v1/compile`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'omit',
         body: JSON.stringify({
           redactedText: req.redactedText,
-          ...context,
-          ...(answers ? { answers: COMMAND_AI_ANSWERS } : {})
+          ...(options.includeHelp && req.helpContext !== undefined ? { helpContext: req.helpContext } : {}),
+          ...(options.includeSnapshot && req.snapshot ? { snapshot: req.snapshot } : {}),
+          ...(options.answers ? { answers: COMMAND_AI_ANSWERS } : {})
         }),
         signal: controller.signal
       });
-    // A first message may get an answer the app renders itself. A Worker deployed before that refuses the flag, so the
-    // message is asked again without it until the Worker is updated.
-    let response = await send(req.helpContext !== undefined);
-    if (req.helpContext !== undefined && (await refusesAnswers(response))) response = await send(false);
-
-    if (response.status === 429) {
-      throw new CommandAiClientError('rate_limited', 'AI command service rate limited');
+    const wantsHelp = req.helpContext !== undefined;
+    const wantsCombined = wantsHelp && req.snapshot !== undefined;
+    // A first message or follow-up may get an answer the app renders itself. Older Workers may refuse the answers
+    // flag or a combined helpContext + snapshot payload, so fall back gracefully until the Worker is updated.
+    let response = await send({ answers: wantsHelp, includeHelp: wantsHelp, includeSnapshot: true });
+    let badRequest = await readBadRequestMessage(response);
+    if (wantsHelp && badRequest === 'Unexpected field: answers.') {
+      response = await send({ answers: false, includeHelp: wantsHelp, includeSnapshot: true });
+      badRequest = await readBadRequestMessage(response);
     }
-    if (!response.ok) {
-      throw new CommandAiClientError('unavailable', `AI command service returned ${response.status}`);
-    }
-
-    const rawText = await response.text();
-    if (rawText.length > MAX_RESPONSE_BYTES) {
-      throw new CommandAiClientError('invalid_response', 'AI command response exceeded size limit');
-    }
-
-    let parsedJson: unknown;
-    try {
-      parsedJson = JSON.parse(rawText);
-    } catch {
-      throw new CommandAiClientError('invalid_response', 'AI command response was not valid JSON');
+    if (wantsCombined && badRequest === 'Invalid help context.') {
+      let helpResponse = await send({ answers: true, includeHelp: true, includeSnapshot: false });
+      if ((await readBadRequestMessage(helpResponse)) === 'Unexpected field: answers.') {
+        helpResponse = await send({ answers: false, includeHelp: true, includeSnapshot: false });
+      }
+      const helpOutput = await parseCompileResponse(helpResponse);
+      if (helpOutput.op === 'explain') return helpOutput;
+      response = await send({ answers: false, includeHelp: false, includeSnapshot: true });
     }
 
-    const compilerPayload =
-      typeof parsedJson === 'object' && parsedJson !== null && 'output' in parsedJson
-        ? (parsedJson as { output: unknown }).output
-        : parsedJson;
-    const output = parseAiCompilerOutput(compilerPayload);
-    if (!output) {
-      throw new CommandAiClientError('invalid_response', 'AI command response failed schema validation');
-    }
-    return output;
+    return await parseCompileResponse(response);
   } catch (error) {
     if (error instanceof CommandAiClientError) throw error;
     if (controller.signal.aborted) {
