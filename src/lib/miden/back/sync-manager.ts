@@ -751,7 +751,9 @@ async function runSync(force: boolean): Promise<void> {
       }
 
       const managedAutoConsumeIds = new Set([
-        ...parsedNotes.filter(n => n.swapOrder && n.swapOrder.autoConsume !== false).map(n => n.id),
+        ...parsedNotes
+          .filter(n => n.swapOrder && (n.swapOrder.role === 'tip' || n.swapOrder.autoConsume !== false))
+          .map(n => n.id),
         ...nativeAutoConsumeNotes.map(n => n.id),
         ...heldNativeNoteIds
       ]);

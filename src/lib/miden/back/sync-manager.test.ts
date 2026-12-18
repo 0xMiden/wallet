@@ -291,7 +291,11 @@ jest.mock('../swap/recovered-order-tracking', () => ({
 
 // The real settlement, recording what the lap hands it: the lap must pass the classification's own clock and
 // prepared reclaims on to the reconcile, or the zero-fill reclaim never reaches the queue.
-const mockSettlementSeen: { classify: Array<{ args: unknown[]; result: any }>; reconcile: unknown[][] } = {
+const mockSettlementSeen: {
+  classify: Array<{ args: unknown[]; result: any }>;
+  reconcile: unknown[][];
+  classifyOverride?: (...args: unknown[]) => Promise<any>;
+} = {
   classify: [],
   reconcile: []
 };
@@ -300,7 +304,9 @@ jest.mock('../swap/settlement', () => {
   return {
     ...actual,
     classifySwapSettlementSnapshot: async (...args: unknown[]) => {
-      const result = await actual.classifySwapSettlementSnapshot(...args);
+      const result = mockSettlementSeen.classifyOverride
+        ? await mockSettlementSeen.classifyOverride(...args)
+        : await actual.classifySwapSettlementSnapshot(...args);
       mockSettlementSeen.classify.push({ args, result });
       return result;
     },
@@ -2946,6 +2952,64 @@ describe('doSync - expired swap order settlement', () => {
       feeContext.mockReset();
       feeContext.mockImplementation(jest.requireActual('../transaction/claim-fee').readClaimFeeContext);
       undoRealQueue();
+      mockGetMidenClient.mockImplementation(async () => mockClient);
+      await Repo.transactions.clear();
+    }
+  });
+
+  it('excludes swap tip notes from incoming-transfer notifications even when autoConsume is false', async () => {
+    await Repo.transactions.put({
+      ...partFilledOrderRow,
+      extraInputs: { ...partFilledOrderRow.extraInputs, expiresAt: 2_000_000_000, autoConsume: false }
+    });
+    mockGetMidenClient.mockImplementation(async () => ({
+      ...mockClient,
+      client: { pswap: { lineages: async () => [partFilledLineage] } }
+    }));
+    mockClient.getConsumableNoteDtos.mockResolvedValue([
+      fakeNote({ id: 'remainder-tip', faucetId: 'offer', standardPayment: false })
+    ]);
+    mockHasClients.mockReturnValue(false);
+    mockMergeAndPersistSeenNoteIds.mockResolvedValueOnce(['remainder-tip']);
+    const notify = jest.fn();
+    const notificationHost = Reflect.get(globalThis, 'chrome');
+    const previousNotifications = Reflect.get(notificationHost, 'notifications');
+    Reflect.set(notificationHost, 'notifications', { create: notify });
+    try {
+      await doSync();
+      expect(notify).not.toHaveBeenCalled();
+
+      // Even if a tip arrives classified with autoConsume: false (e.g. an uncancelled recovered tip),
+      // managedAutoConsumeIds still excludes role: 'tip' from incoming-transfer notifications.
+      mockSettlementSeen.classifyOverride = async () => ({
+        classified: new Map([
+          [
+            'tip-false',
+            {
+              orderId: '77',
+              depth: 0,
+              role: 'tip',
+              lineageState: 'active',
+              expiresAt: 2_000_000_000,
+              autoConsume: false
+            }
+          ]
+        ]),
+        zeroFillReclaims: new Map(),
+        refusedRecoveredOrders: []
+      });
+      try {
+        mockClient.getConsumableNoteDtos.mockResolvedValueOnce([
+          fakeNote({ id: 'tip-false', faucetId: 'offer', standardPayment: false })
+        ]);
+        mockMergeAndPersistSeenNoteIds.mockResolvedValueOnce(['tip-false']);
+        await doSync();
+        expect(notify).not.toHaveBeenCalled();
+      } finally {
+        delete mockSettlementSeen.classifyOverride;
+      }
+    } finally {
+      Reflect.set(notificationHost, 'notifications', previousNotifications);
       mockGetMidenClient.mockImplementation(async () => mockClient);
       await Repo.transactions.clear();
     }

@@ -745,7 +745,9 @@ const queueConsumeRows = async (
   // caller read: a stale or older list can still name another trader's PSWAP order,
   // and consuming it fills that order from this account's balance (#2118).
   if (midenNameClaim === undefined && requiresOwnClaimableNotes(entryPoint)) {
-    const foreign = notes.filter(note => !isOwnClaimableNote(note)).map(note => note.id);
+    const foreign = notes
+      .filter(note => !isOwnClaimableNote(note) || note.swapOrder?.role === 'tip')
+      .map(note => note.id);
     if (foreign.length > 0) throw new ForeignNoteClaimRefusedError(foreign);
   }
 

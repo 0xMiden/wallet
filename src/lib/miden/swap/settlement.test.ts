@@ -284,6 +284,65 @@ describe('swap order note settlement', () => {
     expect(result.has('forged-unreadable-script')).toBe(false);
   });
 
+  it('stamps tip notes autoConsume true for non-recovered Auto accept off orders and false until a recovered order is cancelled', async () => {
+    jest.mocked(midenClientProxy.getPswapLineages).mockResolvedValue([
+      {
+        orderId: '77',
+        currentTipNoteId: 'tip-2',
+        currentDepth: 2,
+        state: 0,
+        remainingOffered: '25',
+        remainingRequested: '45'
+      }
+    ]);
+    const notes = [note('tip-2'), note('payback-1', [5n, 77n, 1n, 0n])];
+    const manualOrder = tx({
+      extraInputs: {
+        requestedFaucetId: 'requested',
+        requestedAmount: 50n,
+        orderId: 77n,
+        expiresAt: 220,
+        autoConsume: false
+      }
+    });
+    const manualResult = await withWasmClientLock(hold =>
+      classifySwapOrderNotes(notes as any, 'account-1', [manualOrder] as never, hold)
+    );
+    expect(manualResult.get('tip-2')).toEqual(expect.objectContaining({ role: 'tip', autoConsume: true }));
+    expect(manualResult.get('payback-1')).toEqual(expect.objectContaining({ role: 'payback', autoConsume: false }));
+
+    const uncancelledRecovered = tx({
+      id: 'recovered-swap',
+      restoredFromBackup: true,
+      recovered: true,
+      outputNoteIds: ['order-note'],
+      recovery: {
+        outputNotes: [
+          { id: 'order-note', swap: { orderId: '77', requestedAsset: { faucetId: 'requested', amount: '50' } } }
+        ]
+      },
+      extraInputs: {
+        requestedFaucetId: 'requested',
+        requestedAmount: 50n,
+        orderId: '77',
+        autoConsume: false
+      }
+    });
+    const uncancelledResult = await withWasmClientLock(hold =>
+      classifySwapOrderNotes(notes as any, 'account-1', [uncancelledRecovered] as never, hold)
+    );
+    expect(uncancelledResult.get('tip-2')).toEqual(expect.objectContaining({ role: 'tip', autoConsume: false }));
+
+    const cancelledRecovered = {
+      ...uncancelledRecovered,
+      extraInputs: { ...uncancelledRecovered.extraInputs, expiryTriggeredAt: 220 }
+    };
+    const cancelledResult = await withWasmClientLock(hold =>
+      classifySwapOrderNotes(notes as any, 'account-1', [cancelledRecovered] as never, hold)
+    );
+    expect(cancelledResult.get('tip-2')).toEqual(expect.objectContaining({ role: 'tip', autoConsume: true }));
+  });
+
   // An order 77 filled in rounds 1 and 2: each fill paid one payback of the requested asset. 5 of the 50 asked were
   // filled, which one default payback of 5 covers.
   const filledLineage = (overrides: Record<string, unknown> = {}) => ({

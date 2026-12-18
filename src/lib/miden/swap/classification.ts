@@ -274,7 +274,7 @@ export async function classifySwapOrderSnapshot(
         lineageState: state,
         expiresAt,
         expiryTriggeredAt: order.extraInputs.expiryTriggeredAt,
-        autoConsume: order.extraInputs.autoConsume ?? true
+        autoConsume: role === 'tip' ? returnsUnfilledAtExpiry(order) : (order.extraInputs.autoConsume ?? true)
       });
     }
   }
