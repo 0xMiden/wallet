@@ -1,8 +1,9 @@
 /**
  * The calls of a relay deposit, as plain data: the calls that the bridge sends, and the calls that the review gives
  * to the relay estimate (`estimateRelayFee`). The estimate needs no funds at the deposit address: the relay simulates
- * the calls as the relayer, which holds only a little of each token. So the estimate calls carry a tiny amount
- * (`RELAY_ESTIMATE_UNITS`). The fee does not change with the amount in a way that matters.
+ * the calls as the relayer using a simulated ERC-20 balance override when the token's balance slot is found, and falls
+ * back to the relayer's real balance otherwise. So the estimate calls carry a tiny amount (`RELAY_ESTIMATE_UNITS`). The
+ * fee does not change with the amount in a way that matters.
  *
  * These routes get an estimate:
  * - Agglayer: `approve(bridge, 1)` and `bridgeAsset` of 1 base unit for an ERC-20, `bridgeAsset` with a value of 1

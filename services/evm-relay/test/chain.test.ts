@@ -1,19 +1,28 @@
 /**
  * @jest-environment node
  */
-import { describe, expect, it } from '@jest/globals';
+import { describe, expect, it, jest } from '@jest/globals';
 import {
   decodeFunctionData,
   encodeFunctionData,
   encodeFunctionResult,
   erc20Abi,
+  hexToBigInt,
   isHex,
+  numberToHex,
   serializeTransaction,
   type Hex
 } from 'viem';
 
 import { CALIBUR_ADDRESS, IMPLEMENTATION_CODE, NATIVE, TEST_RPC_URL, USDC, oneChainConfig } from './harness';
 import { CALIBUR_ABI, RELAY_NONCE_KEY } from '../../../src/lib/evm-relay/batch';
+import {
+  BALANCE_SLOT_CANDIDATES,
+  MAX_BALANCE_SLOT_ENTRIES,
+  SIMULATED_BALANCE,
+  balanceSlotKey,
+  type BalanceSlots
+} from '../src/balance-override';
 import {
   ChainIntegrityError,
   OP_STACK_GAS_PRICE_ORACLE,
@@ -93,6 +102,23 @@ class FakeNode {
   selfEstimateAccount: Hex = ADDRESS;
   /** The `decimals()` answer of a token: a number, an error, or null (a result that is not hex). */
   decimals: number | RpcError | null = 6;
+  /**
+   * The base slot of the USDC balance mapping. A `balanceOf` of the relayer with a `stateDiff` at that slot answers the
+   * written value. Null: no write changes the balance.
+   */
+  balanceSlot: bigint | null = null;
+  /** The bits of the balance word that `balanceOf` reads (USDG reads the low 64). Null: the whole word. */
+  balanceBits: bigint | null = null;
+  /** The error of each balance slot probe call, when it is not null. */
+  probeError: RpcError | null = null;
+  /** Error of one probe candidate base slot (`balanceSlotKey(RELAYER, slot)`), when not null. */
+  probeSlotError: { slot: bigint; error: RpcError } | null = null;
+  /** Per-slot probe candidate errors, checked when non-empty. */
+  probeSlotErrors = new Map<bigint, RpcError>();
+  /** Real un-overridden ERC-20 `balanceOf(RELAYER)` returned when a probe writes a non-balance slot. */
+  unoverriddenBalance = 2_500_000n;
+  /** The failure of a whole batch that holds a balance slot probe call, when it is not null. */
+  probeFailWith: Failure | null = null;
   /** The `eth_getTransactionReceipt` result of each hash. A missing hash answers null. */
   readonly receipts = new Map<string, unknown>();
 
@@ -102,7 +128,8 @@ class FakeNode {
     if (!Array.isArray(parsed)) throw new Error('The request is not a batch');
     const calls = parsed.map(toRequest);
     this.batches.push(calls);
-    switch (this.failWith) {
+    const failWith = this.probeFailWith !== null && calls.some(isProbeCall) ? this.probeFailWith : this.failWith;
+    switch (failWith) {
       case 'reject':
         throw new Error(`connect failed: ${url}`);
       case 'status':
@@ -110,7 +137,7 @@ class FakeNode {
       default:
         return Response.json(
           calls.map((call, id) =>
-            this.failWith === 'item' ? { jsonrpc: '2.0', id, error: { code: -32000 } } : this.answer(call, id)
+            failWith === 'item' ? { jsonrpc: '2.0', id, error: { code: -32000 } } : this.answer(call, id)
           )
         );
     }
@@ -137,6 +164,20 @@ class FakeNode {
                 result: encodeFunctionResult({ abi: erc20Abi, functionName: 'decimals', result: this.decimals })
               }
             : { jsonrpc: '2.0', id, error: this.decimals };
+        }
+        if (isProbeCall(call)) {
+          const slotErr = this.probeSlotError;
+          if (slotErr !== null && stateDiffOf(call)[balanceSlotKey(RELAYER, slotErr.slot)] !== undefined) {
+            return { jsonrpc: '2.0', id, error: slotErr.error };
+          }
+          for (const [slot, err] of this.probeSlotErrors) {
+            if (stateDiffOf(call)[balanceSlotKey(RELAYER, slot)] !== undefined) {
+              return { jsonrpc: '2.0', id, error: err };
+            }
+          }
+          return this.probeError === null
+            ? { jsonrpc: '2.0', id, result: this.probeResult(call) }
+            : { jsonrpc: '2.0', id, error: this.probeError };
         }
         return this.callError === null
           ? { jsonrpc: '2.0', id, result: this.resultOf(call) }
@@ -166,6 +207,18 @@ class FakeNode {
       default:
         return this.callResult(first);
     }
+  }
+
+  /** The written value when the probe writes the relayer's balance slot, else the real balance. */
+  private probeResult(call: RpcRequest): Hex {
+    const written =
+      this.balanceSlot === null ? undefined : stateDiffOf(call)[balanceSlotKey(RELAYER, this.balanceSlot)];
+    if (!isHex(written)) {
+      return encodeFunctionResult({ abi: erc20Abi, functionName: 'balanceOf', result: this.unoverriddenBalance });
+    }
+    if (this.balanceBits === null) return written;
+    const balance = hexToBigInt(written) & ((1n << this.balanceBits) - 1n);
+    return encodeFunctionResult({ abi: erc20Abi, functionName: 'balanceOf', result: balance });
   }
 
   private callResult(transaction: unknown): Hex {
@@ -205,6 +258,20 @@ function isDecimalsCall({ params }: RpcRequest): boolean {
 
 const DECIMALS_DATA = encodeFunctionData({ abi: erc20Abi, functionName: 'decimals' });
 
+/** The `stateDiff` of USDC in the state override of a call, or an empty object. */
+function stateDiffOf({ params }: RpcRequest): Record<string, unknown> {
+  const override = params[2];
+  if (!isRecord(override)) return {};
+  const entry = override[USDC];
+  if (!isRecord(entry) || !isRecord(entry.stateDiff)) return {};
+  return entry.stateDiff;
+}
+
+/** True for an `eth_call` with a `stateDiff` on USDC: a balance slot probe call. */
+function isProbeCall(call: RpcRequest): boolean {
+  return call.method === 'eth_call' && Object.keys(stateDiffOf(call)).length > 0;
+}
+
 function toRequest(value: unknown): RpcRequest {
   if (!isRecord(value) || typeof value.method !== 'string' || !Array.isArray(value.params)) {
     throw new Error('Bad JSON-RPC call');
@@ -212,8 +279,14 @@ function toRequest(value: unknown): RpcRequest {
   return { method: value.method, params: value.params };
 }
 
-function setup(node = new FakeNode(), cache = new Map<string, CachedCode>(), decimals = new Map<string, number>()) {
-  return { node, cache, decimals, reader: createRpcReader(ENV, { fetcher: node.fetcher, cache, decimals }) };
+function setup(
+  node = new FakeNode(),
+  cache = new Map<string, CachedCode>(),
+  decimals = new Map<string, number>(),
+  balanceSlots: BalanceSlots = new Map()
+) {
+  const reader = createRpcReader(ENV, { fetcher: node.fetcher, cache, decimals, balanceSlots });
+  return { node, cache, decimals, balanceSlots, reader };
 }
 
 describe('createRpcReader', () => {
@@ -783,11 +856,17 @@ describe('createRpcReader quote read', () => {
     const node = new FakeNode();
     // The batch reverts as the address (no funds there yet), and not as the relayer.
     node.selfEstimateError = { code: 3, message: 'execution reverted' };
-    const state = await setup(node).reader.readQuote(chainOf(), { ...quoteCall, simulateAs: RELAYER });
+    // The native fee token: no balance slot probe, so the read is one batch.
+    const state = await setup(node).reader.readQuote(chainOf(), {
+      ...quoteCall,
+      feeToken: NATIVE,
+      simulateAs: RELAYER
+    });
     expect(state.batchEstimate).toBe(200_000n);
     expect(state.delegated).toBe(true);
+    expect(node.batches).toHaveLength(1);
     const [batch] = node.batches;
-    expect(batch).toHaveLength(12);
+    expect(batch).toHaveLength(11);
     expect(batch?.[0]).toEqual({ method: 'eth_getCode', params: [ADDRESS, 'latest'] });
     expect(batch?.[3]).toEqual({
       method: 'eth_estimateGas',
@@ -810,8 +889,333 @@ describe('createRpcReader quote read', () => {
     const node = new FakeNode();
     node.selfEstimateAccount = RELAYER;
     node.selfEstimateError = { code: 3, message: 'execution reverted' };
-    const state = await setup(node).reader.readQuote(chainOf(), { ...quoteCall, simulateAs: RELAYER });
+    const state = await setup(node).reader.readQuote(chainOf(), {
+      ...quoteCall,
+      feeToken: NATIVE,
+      simulateAs: RELAYER
+    });
     expect(state.batchEstimate).toBeNull();
+  });
+
+  describe('the simulated fee token balance of an estimate', () => {
+    const ERC7201_BALANCES = 0x52c63247e1f47db19d5ce0460030c497f067ca4cebf71ba98eeadabe20bace00n;
+    const SIMULATED_WORD = numberToHex(SIMULATED_BALANCE, { size: 32 });
+    const estimateCall = { ...quoteCall, simulateAs: RELAYER };
+    const BALANCE_OF_RELAYER = encodeFunctionData({ abi: erc20Abi, functionName: 'balanceOf', args: [RELAYER] });
+
+    /** The batch self-call estimate of a quote batch, with the state override that it must carry. */
+    const batchEstimateWith = (override: Record<string, unknown>) => ({
+      method: 'eth_estimateGas',
+      params: [{ from: RELAYER, to: RELAYER, data: DATA, value: '0x0' }, 'latest', override]
+    });
+
+    /** Run with console.warn captured. Return the warn lines. */
+    async function withWarnings(run: () => Promise<void>): Promise<unknown[][]> {
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+      try {
+        await run();
+        return warn.mock.calls;
+      } finally {
+        warn.mockRestore();
+      }
+    }
+
+    it('probes each candidate in its own call and puts the found slot into the batch estimate', async () => {
+      const node = new FakeNode();
+      node.balanceSlot = 9n;
+      const { reader, balanceSlots } = setup(node);
+      const state = await reader.readQuote(chainOf(), estimateCall);
+      expect(state.batchEstimate).toBe(200_000n);
+      expect(node.batches).toHaveLength(2);
+      const [probe, read] = node.batches;
+      expect(probe).toEqual(
+        BALANCE_SLOT_CANDIDATES.map(slot => ({
+          method: 'eth_call',
+          params: [
+            { to: USDC, data: BALANCE_OF_RELAYER },
+            'latest',
+            { [USDC]: { stateDiff: { [balanceSlotKey(RELAYER, slot)]: SIMULATED_WORD } } }
+          ]
+        }))
+      );
+      expect(read?.[3]).toEqual(
+        batchEstimateWith({
+          [USDC]: { stateDiff: { [balanceSlotKey(RELAYER, 9n)]: SIMULATED_WORD } },
+          [RELAYER]: { code: DELEGATION }
+        })
+      );
+      // The other simulations of the batch get no balance.
+      expect(read?.slice(4).some(isProbeCall)).toBe(false);
+      expect(balanceSlots.get(`8453:${USDC}`)).toBe(9n);
+    });
+
+    it('finds the ERC-7201 balances of an OpenZeppelin v5 upgradeable ERC20', async () => {
+      const node = new FakeNode();
+      node.balanceSlot = ERC7201_BALANCES;
+      const { reader } = setup(node);
+      await reader.readQuote(chainOf(), estimateCall);
+      expect(node.batches[1]?.[3]).toEqual(
+        batchEstimateWith({
+          [USDC]: { stateDiff: { [balanceSlotKey(RELAYER, ERC7201_BALANCES)]: SIMULATED_WORD } },
+          [RELAYER]: { code: DELEGATION }
+        })
+      );
+    });
+
+    it('finds the balance of a token whose balanceOf reads only the low 64 bits (USDG)', async () => {
+      expect(SIMULATED_BALANCE < 1n << 64n).toBe(true);
+      const node = new FakeNode();
+      node.balanceSlot = 1n;
+      node.balanceBits = 64n;
+      const { reader, balanceSlots } = setup(node);
+      await reader.readQuote(chainOf(), estimateCall);
+      expect(balanceSlots.get(`8453:${USDC}`)).toBe(1n);
+      expect(node.batches[1]?.[3]).toEqual(
+        batchEstimateWith({
+          [USDC]: { stateDiff: { [balanceSlotKey(RELAYER, 1n)]: SIMULATED_WORD } },
+          [RELAYER]: { code: DELEGATION }
+        })
+      );
+    });
+
+    it('sends no probe for the second estimate in the same chain and token', async () => {
+      const node = new FakeNode();
+      node.balanceSlot = 9n;
+      const { reader } = setup(node);
+      await reader.readQuote(chainOf(), estimateCall);
+      await reader.readQuote(chainOf(), estimateCall);
+      expect(node.batches).toHaveLength(3);
+      expect(node.batches[2]?.some(isProbeCall)).toBe(false);
+      expect(node.batches[2]?.[3]).toEqual(node.batches[1]?.[3]);
+    });
+
+    it('sends no probe and no balance for a quote', async () => {
+      const node = new FakeNode();
+      node.balanceSlot = 9n;
+      const { reader, balanceSlots } = setup(node);
+      await reader.readQuote(chainOf(), quoteCall);
+      expect(node.batches).toHaveLength(1);
+      expect(node.batches[0]?.[3]).toEqual({
+        method: 'eth_estimateGas',
+        params: [
+          { from: ADDRESS, to: ADDRESS, data: DATA, value: '0x0' },
+          'latest',
+          { [ADDRESS]: { code: DELEGATION } }
+        ]
+      });
+      expect(balanceSlots.size).toBe(0);
+    });
+
+    it('sends no probe for the native coin', async () => {
+      const node = new FakeNode();
+      const { reader, balanceSlots } = setup(node);
+      await reader.readQuote(chainOf(), { ...estimateCall, feeToken: NATIVE });
+      expect(node.batches).toHaveLength(1);
+      expect(node.batches[0]?.[3]).toEqual(batchEstimateWith({ [RELAYER]: { code: DELEGATION } }));
+      expect(balanceSlots.size).toBe(0);
+    });
+
+    it('estimates with no balance when no candidate matches, and keeps that result', async () => {
+      const node = new FakeNode();
+      const { reader, balanceSlots } = setup(node);
+      const warnings = await withWarnings(async () => {
+        const state = await reader.readQuote(chainOf(), estimateCall);
+        expect(state.batchEstimate).toBe(200_000n);
+        await reader.readQuote(chainOf(), estimateCall);
+      });
+      expect(node.batches).toHaveLength(3);
+      expect(node.batches[1]?.[3]).toEqual(batchEstimateWith({ [RELAYER]: { code: DELEGATION } }));
+      expect(node.batches[2]?.some(isProbeCall)).toBe(false);
+      expect(balanceSlots.has(`8453:${USDC}`)).toBe(true);
+      expect(balanceSlots.get(`8453:${USDC}`)).toBeNull();
+      expect(warnings).toEqual([
+        [`evm-relay: no balance slot of the fee token ${USDC} on chain 8453; estimates use the real balance.`]
+      ]);
+    });
+
+    it.each<[string, string, (node: FakeNode) => void]>([
+      [
+        'a rejected request',
+        'batch error',
+        node => {
+          node.probeFailWith = 'reject';
+        }
+      ],
+      [
+        'an HTTP error',
+        'batch error',
+        node => {
+          node.probeFailWith = 'status';
+        }
+      ],
+      [
+        'an error item',
+        'undecided result',
+        node => {
+          node.probeFailWith = 'item';
+        }
+      ],
+      [
+        'a rate limit of each call',
+        'undecided result',
+        node => {
+          node.probeError = { code: -32005, message: 'request limit exceeded' };
+        }
+      ]
+    ])(
+      'estimates with no balance after %s of the probe, and probes again next time',
+      async (_name, failureMode, arrange) => {
+        const node = new FakeNode();
+        node.balanceSlot = 9n;
+        arrange(node);
+        const { reader, balanceSlots } = setup(node);
+        const warnings = await withWarnings(async () => {
+          const state = await reader.readQuote(chainOf(), estimateCall);
+          expect(state.batchEstimate).toBe(200_000n);
+        });
+        expect(node.batches).toHaveLength(2);
+        expect(node.batches[1]?.[3]).toEqual(batchEstimateWith({ [RELAYER]: { code: DELEGATION } }));
+        expect(balanceSlots.size).toBe(0);
+        // The log line names only the token, chain, and failure mode: it never holds the RPC URL.
+        expect(warnings).toEqual([
+          [`evm-relay: the fee token balance probe failed for ${USDC} on chain 8453 (${failureMode}).`]
+        ]);
+        expect(String(warnings)).not.toContain(TEST_RPC_URL);
+
+        node.probeFailWith = null;
+        node.probeError = null;
+        await reader.readQuote(chainOf(), estimateCall);
+        expect(node.batches).toHaveLength(4);
+        expect(node.batches[2]?.every(isProbeCall)).toBe(true);
+        expect(balanceSlots.get(`8453:${USDC}`)).toBe(9n);
+      }
+    );
+
+    it('keeps the slot cache bounded and removes the oldest entry first', async () => {
+      const node = new FakeNode();
+      node.balanceSlot = 9n;
+      const balanceSlots: BalanceSlots = new Map();
+      for (let index = 0; index < MAX_BALANCE_SLOT_ENTRIES; index += 1) balanceSlots.set(`1:${index}`, null);
+      const { reader } = setup(node, new Map(), new Map(), balanceSlots);
+      await reader.readQuote(chainOf(), estimateCall);
+      expect(balanceSlots.size).toBe(MAX_BALANCE_SLOT_ENTRIES);
+      expect(balanceSlots.has('1:0')).toBe(false);
+      expect(balanceSlots.get(`8453:${USDC}`)).toBe(9n);
+    });
+
+    it('disambiguates the true slot with SIMULATED_BALANCE + 1n when the real balance equals SIMULATED_BALANCE', async () => {
+      const node = new FakeNode();
+      node.balanceSlot = 9n;
+      node.unoverriddenBalance = SIMULATED_BALANCE;
+      const { reader, balanceSlots } = setup(node);
+      const state = await reader.readQuote(chainOf(), estimateCall);
+
+      expect(state.batchEstimate).toBe(200_000n);
+      expect(balanceSlots.get(`8453:${USDC}`)).toBe(9n);
+      expect(node.batches).toHaveLength(3);
+      expect(node.batches[2]?.[3]).toEqual(
+        batchEstimateWith({
+          [USDC]: { stateDiff: { [balanceSlotKey(RELAYER, 9n)]: SIMULATED_WORD } },
+          [RELAYER]: { code: DELEGATION }
+        })
+      );
+    });
+
+    it('re-probes a single passive match when unknown errors occurred and refuses to cache slot 0n', async () => {
+      const node = new FakeNode();
+      node.balanceSlot = 9n;
+      node.unoverriddenBalance = SIMULATED_BALANCE;
+      for (const candidate of BALANCE_SLOT_CANDIDATES) {
+        if (candidate === 9n) node.probeSlotErrors.set(candidate, { code: -32005, message: 'request limit exceeded' });
+        else if (candidate !== 0n) node.probeSlotErrors.set(candidate, { code: 3, message: 'execution reverted' });
+      }
+      const { reader, balanceSlots } = setup(node);
+      const warnings = await withWarnings(async () => {
+        const state = await reader.readQuote(chainOf(), estimateCall);
+        expect(state.batchEstimate).toBe(200_000n);
+      });
+
+      expect(balanceSlots.size).toBe(0);
+      expect(warnings).toEqual([
+        [`evm-relay: the fee token balance probe failed for ${USDC} on chain 8453 (undecided result).`]
+      ]);
+      expect(node.batches.filter(batch => batch.some(isProbeCall))).toHaveLength(2);
+
+      node.probeSlotErrors.clear();
+      await reader.readQuote(chainOf(), estimateCall);
+      expect(balanceSlots.get(`8453:${USDC}`)).toBe(9n);
+    });
+
+    it('re-probes and caches a true single match verified by SIMULATED_BALANCE + 1n despite unrelated unknown error', async () => {
+      const node = new FakeNode();
+      node.balanceSlot = 9n;
+      node.probeSlotErrors.set(3n, { code: -32005, message: 'request limit exceeded' });
+      const { reader, balanceSlots } = setup(node);
+      await reader.readQuote(chainOf(), estimateCall);
+
+      expect(balanceSlots.get(`8453:${USDC}`)).toBe(9n);
+      const probeBatches = node.batches.filter(batch => batch.some(isProbeCall));
+      expect(probeBatches).toHaveLength(2);
+      expect(probeBatches[1]).toHaveLength(1);
+    });
+
+    it('preserves first.hasUnknown across disambiguation so partial-batch errors never poison the cache with null', async () => {
+      const node = new FakeNode();
+      node.balanceSlot = 9n;
+      node.unoverriddenBalance = SIMULATED_BALANCE;
+      node.probeSlotErrors.set(9n, { code: -32005, message: 'request limit exceeded' });
+      const { reader, balanceSlots } = setup(node);
+      const warnings = await withWarnings(async () => {
+        await reader.readQuote(chainOf(), estimateCall);
+      });
+
+      expect(balanceSlots.size).toBe(0);
+      expect(warnings).toEqual([
+        [`evm-relay: the fee token balance probe failed for ${USDC} on chain 8453 (undecided result).`]
+      ]);
+      expect(node.batches.filter(batch => batch.some(isProbeCall))).toHaveLength(2);
+
+      node.probeSlotErrors.clear();
+      await reader.readQuote(chainOf(), estimateCall);
+      expect(balanceSlots.get(`8453:${USDC}`)).toBe(9n);
+    });
+
+    it('keeps concurrent cold balance slot probes isolated per call and reuses cached slot afterward', async () => {
+      const node = new FakeNode();
+      node.balanceSlot = 9n;
+      const { reader, balanceSlots } = setup(node);
+      const [first, second] = await Promise.all([
+        reader.readQuote(chainOf(), estimateCall),
+        reader.readQuote(chainOf(), estimateCall)
+      ]);
+
+      expect(first.batchEstimate).toBe(200_000n);
+      expect(second.batchEstimate).toBe(200_000n);
+      expect(balanceSlots.get(`8453:${USDC}`)).toBe(9n);
+      const coldProbeBatches = node.batches.filter(batch => batch.some(isProbeCall));
+      expect(coldProbeBatches).toHaveLength(2);
+
+      await reader.readQuote(chainOf(), estimateCall);
+      expect(node.batches.filter(batch => batch.some(isProbeCall))).toHaveLength(2);
+    });
+
+    it('caches null when unrelated candidate slots revert and no slot matches', async () => {
+      const node = new FakeNode();
+      node.probeSlotError = { slot: 3n, error: { code: 3, message: 'execution reverted' } };
+      const { reader, balanceSlots } = setup(node);
+      const warnings = await withWarnings(async () => {
+        await reader.readQuote(chainOf(), estimateCall);
+        await reader.readQuote(chainOf(), estimateCall);
+      });
+
+      expect(balanceSlots.has(`8453:${USDC}`)).toBe(true);
+      expect(balanceSlots.get(`8453:${USDC}`)).toBeNull();
+      const probeBatches = node.batches.filter(batch => batch.some(isProbeCall));
+      expect(probeBatches).toHaveLength(1);
+      expect(warnings).toEqual([
+        [`evm-relay: no balance slot of the fee token ${USDC} on chain 8453; estimates use the real balance.`]
+      ]);
+    });
   });
 
   it('maps a revert of the calibration batch to ChainIntegrityError', async () => {
