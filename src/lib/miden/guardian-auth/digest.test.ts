@@ -20,11 +20,19 @@ import {
 const mockAccountIdFromHex = jest.fn();
 const mockAddressFromBech32 = jest.fn();
 const mockAccountIdStringToSdk = jest.fn();
+const mockAccountRefToSdk = jest.fn();
 const mockHashElements = jest.fn();
 const mockFreeTracker = jest.fn();
+const mockU8ToB64Spy = jest.fn((bytes: Uint8Array) => jest.requireActual('lib/shared/helpers').u8ToB64(bytes));
+
+jest.mock('lib/shared/helpers', () => ({
+  ...jest.requireActual('lib/shared/helpers'),
+  u8ToB64: (bytes: Uint8Array) => mockU8ToB64Spy(bytes)
+}));
 
 jest.mock('lib/miden/sdk/helpers', () => ({
-  accountIdStringToSdk: (...args: unknown[]) => mockAccountIdStringToSdk(...args)
+  accountIdStringToSdk: (...args: unknown[]) => mockAccountIdStringToSdk(...args),
+  accountRefToSdk: (...args: unknown[]) => mockAccountRefToSdk(...args)
 }));
 
 jest.mock('lib/miden/sdk/normalize-miden-address', () => ({
@@ -107,6 +115,11 @@ beforeEach(() => {
     addr === 'mtst1fallback' ? { accountId: () => undefined } : { accountId: () => makeAccountId(300n, 400n) }
   );
   mockAccountIdStringToSdk.mockImplementation(() => makeAccountId(500n, 600n));
+  mockAccountRefToSdk.mockImplementation((id: string) => {
+    if (id.startsWith('0x') || id.startsWith('0X')) return makeAccountId(100n, 200n);
+    if (id === 'mtst1fallback') return makeAccountId(500n, 600n);
+    return makeAccountId(300n, 400n);
+  });
 });
 
 describe('guardian-auth/digest helpers', () => {
@@ -157,6 +170,10 @@ describe('guardian-auth/digest helpers', () => {
     );
     // Non-canonical trailing padding bit in last base64 char
     expect(() => decodeStrictBase64('AQ=='.replace('Q', 'R'), 'requestPayload', 16)).toThrow('non-canonical');
+    mockU8ToB64Spy.mockClear();
+    expect(() => decodeStrictBase64('AR==', 'requestPayload', 16)).toThrow('non-canonical');
+    expect(() => decodeStrictBase64('AQJ=', 'requestPayload', 16)).toThrow('non-canonical');
+    expect(mockU8ToB64Spy).not.toHaveBeenCalled();
     const oversized = Buffer.alloc(MAX_ACCOUNT_REQUEST_PAYLOAD_BYTES + 1, 0x61).toString('base64');
     expect(() => decodeStrictBase64(oversized, 'requestPayload', MAX_ACCOUNT_REQUEST_PAYLOAD_BYTES)).toThrow(
       'exceeds maximum size'
@@ -561,5 +578,101 @@ describe('guardian-auth/digest helpers', () => {
     expect(mockFreeTracker).toHaveBeenCalledWith('accountId');
     expect(mockFreeTracker).toHaveBeenCalledWith('word');
     expect(mockFreeTracker).toHaveBeenCalledWith('feltArray');
+  });
+
+  it('skips handle free on WebAssembly traps and avoids redundant atob passes across validate, digest, and preview', () => {
+    const trapAccFree = jest.fn();
+    mockAccountRefToSdk.mockImplementationOnce(() => ({
+      prefix: () => {
+        throw new WebAssembly.RuntimeError('unreachable');
+      },
+      suffix: () => ({ asInt: () => 2n, free: () => mockFreeTracker('felt') }),
+      free: trapAccFree
+    }));
+    expect(() =>
+      computeGuardianAuthDigest(
+        {
+          kind: 'accountRequest',
+          signerCommitment: SIGNER,
+          accountId: 'mtst1trap',
+          timestamp: 1_700_000_000_000
+        },
+        'https://multisig.miden.xyz'
+      )
+    ).toThrow(WebAssembly.RuntimeError);
+    expect(trapAccFree).not.toHaveBeenCalled();
+
+    const feltFreeBefore = mockFreeTracker.mock.calls.filter(c => c[0] === 'feltArray').length;
+    mockHashElements.mockImplementationOnce(() => {
+      throw new WebAssembly.RuntimeError('unreachable');
+    });
+    expect(() =>
+      computeGuardianAuthDigest(
+        {
+          kind: 'lookup',
+          signerCommitment: SIGNER,
+          keyCommitment: SIGNER,
+          timestampMs: 1_700_000_000_000
+        },
+        'https://multisig.miden.xyz'
+      )
+    ).toThrow(WebAssembly.RuntimeError);
+    const feltFreeAfter = mockFreeTracker.mock.calls.filter(c => c[0] === 'feltArray').length;
+    expect(feltFreeAfter).toBe(feltFreeBefore);
+
+    const payloadBytes = Uint8Array.from(Buffer.from('{"a":1}', 'utf8'));
+    const payloadB64 = Buffer.from(payloadBytes).toString('base64');
+    const atobSpy = jest.spyOn(globalThis, 'atob');
+    try {
+      const normNonEmpty = validateAndNormalizeGuardianAuthOperation({
+        version: 1,
+        kind: 'accountRequest',
+        signerCommitment: SIGNER,
+        accountId: 'mtst1regular',
+        timestamp: 1_700_000_000_000,
+        requestPayload: payloadB64
+      });
+      const normEmpty = validateAndNormalizeGuardianAuthOperation({
+        version: 1,
+        kind: 'accountRequest',
+        signerCommitment: SIGNER,
+        accountId: 'mtst1regular',
+        timestamp: 1_700_000_000_000,
+        requestPayload: ''
+      });
+      expect(atobSpy).toHaveBeenCalledTimes(0);
+
+      const digestNonEmpty = computeGuardianAuthDigest(normNonEmpty, 'https://multisig.miden.xyz') as {
+        requestPayloadBytes?: Uint8Array;
+      };
+      expect(atobSpy).toHaveBeenCalledTimes(1);
+      expect(digestNonEmpty.requestPayloadBytes).toEqual(payloadBytes);
+
+      const preview = formatGuardianRequestPayloadPreview(digestNonEmpty.requestPayloadBytes as unknown as string);
+      expect(preview).toEqual({ payloadText: '{"a":1}', byteLength: payloadBytes.length });
+      expect(atobSpy).toHaveBeenCalledTimes(1);
+
+      const digestEmpty = computeGuardianAuthDigest(normEmpty, 'https://multisig.miden.xyz') as {
+        requestPayloadBytes?: Uint8Array;
+      };
+      expect(digestEmpty.requestPayloadBytes).toEqual(new Uint8Array(0));
+      expect(formatGuardianRequestPayloadPreview(digestEmpty.requestPayloadBytes as unknown as string)).toEqual({
+        payloadText: '(empty)',
+        byteLength: 0
+      });
+
+      const digestOmitted = computeGuardianAuthDigest(
+        {
+          kind: 'accountRequest',
+          signerCommitment: SIGNER,
+          accountId: 'mtst1regular',
+          timestamp: 1_700_000_000_000
+        },
+        'https://multisig.miden.xyz'
+      ) as { requestPayloadBytes?: Uint8Array };
+      expect(digestOmitted.requestPayloadBytes).toBeUndefined();
+    } finally {
+      atobSpy.mockRestore();
+    }
   });
 });

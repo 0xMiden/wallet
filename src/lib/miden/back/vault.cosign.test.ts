@@ -231,8 +231,8 @@ jest.mock('../sdk/miden-client', () => ({
   retireWasmClientForUnheldTrap: jest.fn()
 }));
 
-jest.mock('../sdk/helpers', () => ({
-  accountIdStringToSdk: (id: string) => {
+jest.mock('../sdk/helpers', () => {
+  const accountIdFromRef = (id: string) => {
     const clean = id.split('_')[0] ?? id;
     const handle = {
       toString: () => clean,
@@ -256,10 +256,14 @@ jest.mock('../sdk/helpers', () => ({
     };
     mockLiveHandles.add(handle);
     return handle;
-  },
-  getBech32AddressFromAccountId: (id: unknown) => String(id),
-  sameWalletAccountId: (a: string, b: string) => (a.split('_')[0] ?? a) === (b.split('_')[0] ?? b)
-}));
+  };
+  return {
+    accountIdStringToSdk: accountIdFromRef,
+    accountRefToSdk: accountIdFromRef,
+    getBech32AddressFromAccountId: (id: unknown) => String(id),
+    sameWalletAccountId: (a: string, b: string) => (a.split('_')[0] ?? a) === (b.split('_')[0] ?? b)
+  };
+});
 
 jest.mock('lib/miden/sdk/normalize-miden-address', () => ({
   normalizeMidenAddress: (addr: string) => addr.trim()

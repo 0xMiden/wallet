@@ -1,8 +1,9 @@
-import { AccountId, Address, Felt, FeltArray, Rpo256, Word } from '@miden-sdk/miden-sdk/lazy';
+import { Felt, FeltArray, Rpo256, Word } from '@miden-sdk/miden-sdk/lazy';
 
 import type { GuardianAuthOperation } from 'lib/adapter/types';
-import { accountIdStringToSdk } from 'lib/miden/sdk/helpers';
+import { accountRefToSdk } from 'lib/miden/sdk/helpers';
 import { normalizeMidenAddress } from 'lib/miden/sdk/normalize-miden-address';
+import { readWasmHandle } from 'lib/miden/sdk/wasm-handle';
 import type { GuardianRequestPayloadPreview } from 'lib/miden/types';
 import { u8ToB64 } from 'lib/shared/helpers';
 
@@ -28,8 +29,14 @@ const MAX_PAYLOAD_HEX_BYTES = 256;
 const encoder = new TextEncoder();
 const strictUtf8Decoder = new TextDecoder('utf-8', { fatal: true });
 
-function release(handle: { free?: () => void } | null | undefined): void {
-  handle?.free?.();
+function base64CharValue(ch: string): number {
+  const code = ch.charCodeAt(0);
+  if (code >= 65 && code <= 90) return code - 65;
+  if (code >= 97 && code <= 122) return code - 71;
+  if (code >= 48 && code <= 57) return code + 4;
+  if (code === 43) return 62;
+  if (code === 47) return 63;
+  return -1;
 }
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
@@ -125,12 +132,8 @@ function normalizeAccountIdString(raw: unknown): string {
   return trimmed;
 }
 
-/** Decode and validate a canonical Base64 byte payload within `maxBytes`. */
-export function decodeStrictBase64(
-  raw: unknown,
-  label: string,
-  maxBytes: number
-): { bytes: Uint8Array; canonicalB64: string } {
+/** Validate a canonical Base64 byte payload within `maxBytes` in O(1) trailing-bit check without decoding. */
+export function validateStrictBase64(raw: unknown, label: string, maxBytes: number): string {
   if (typeof raw !== 'string') {
     throw new Error(`${label} must be a Base64 string`);
   }
@@ -139,24 +142,48 @@ export function decodeStrictBase64(
     throw new Error(`${label} has invalid Base64 encoding`);
   }
   if (raw.length === 0) {
+    return '';
+  }
+  let padding = 0;
+  if (raw.endsWith('==')) padding = 2;
+  else if (raw.endsWith('=')) padding = 1;
+  const decodedLength = (raw.length / 4) * 3 - padding;
+  if (decodedLength > maxBytes) {
+    throw new Error(`${label} exceeds maximum size`);
+  }
+  if (padding === 2) {
+    const val = base64CharValue(raw[raw.length - 3]!);
+    if ((val & 0x0f) !== 0) {
+      throw new Error(`${label} has non-canonical Base64 encoding`);
+    }
+  } else if (padding === 1) {
+    const val = base64CharValue(raw[raw.length - 2]!);
+    if ((val & 0x03) !== 0) {
+      throw new Error(`${label} has non-canonical Base64 encoding`);
+    }
+  }
+  return raw;
+}
+
+/** Decode and validate a canonical Base64 byte payload within `maxBytes`. */
+export function decodeStrictBase64(
+  raw: unknown,
+  label: string,
+  maxBytes: number
+): { bytes: Uint8Array; canonicalB64: string } {
+  const canonicalB64 = validateStrictBase64(raw, label, maxBytes);
+  if (canonicalB64.length === 0) {
     return { bytes: new Uint8Array(0), canonicalB64: '' };
   }
   let binary: string;
   try {
-    binary = atob(raw);
+    binary = atob(canonicalB64);
   } catch {
     throw new Error(`${label} has invalid Base64 encoding`);
-  }
-  if (binary.length > maxBytes) {
-    throw new Error(`${label} exceeds maximum size`);
   }
   const bytes = new Uint8Array(binary.length);
   for (let i = 0; i < binary.length; i += 1) {
     bytes[i] = binary.charCodeAt(i);
-  }
-  const canonicalB64 = u8ToB64(bytes);
-  if (canonicalB64 !== raw) {
-    throw new Error(`${label} has non-canonical Base64 encoding`);
   }
   return { bytes, canonicalB64 };
 }
@@ -176,8 +203,13 @@ function hasUnsafeTextControl(text: string): boolean {
  * Format canonical `requestPayload` bytes safely for confirmation prompts (printable UTF-8 text or
  * `0x`-hex summary for binary payloads, avoiding control/bidirectional spoofing characters).
  */
-export function formatGuardianRequestPayloadPreview(requestPayloadB64: string): GuardianRequestPayloadPreview {
-  const { bytes } = decodeStrictBase64(requestPayloadB64, 'requestPayload', MAX_ACCOUNT_REQUEST_PAYLOAD_BYTES);
+export function formatGuardianRequestPayloadPreview(
+  requestPayload: string | Uint8Array
+): GuardianRequestPayloadPreview {
+  const bytes =
+    requestPayload instanceof Uint8Array
+      ? requestPayload
+      : decodeStrictBase64(requestPayload, 'requestPayload', MAX_ACCOUNT_REQUEST_PAYLOAD_BYTES).bytes;
   if (bytes.length === 0) {
     return { payloadText: '(empty)', byteLength: 0 };
   }
@@ -341,8 +373,7 @@ export function validateAndNormalizeGuardianAuthOperation(operation: unknown): G
       const timestamp = normalizeTimestampMs(operation.timestamp, 'timestamp');
       const requestPayload =
         operation.requestPayload !== undefined
-          ? decodeStrictBase64(operation.requestPayload, 'requestPayload', MAX_ACCOUNT_REQUEST_PAYLOAD_BYTES)
-              .canonicalB64
+          ? validateStrictBase64(operation.requestPayload, 'requestPayload', MAX_ACCOUNT_REQUEST_PAYLOAD_BYTES)
           : undefined;
       return {
         kind: 'accountRequest',
@@ -373,29 +404,17 @@ function hexToBytes(hex: string): Uint8Array {
 
 function wordValuesFromWord(word: Word): bigint[] {
   const felts = word.toFelts();
-  try {
-    return felts.map(f => f.asInt());
-  } finally {
-    felts.forEach(release);
-  }
+  return readWasmHandle({ free: () => felts.forEach(f => f.free?.()) }, () => felts.map(f => f.asInt()));
 }
 
 function hashFeltValuesToWord(values: readonly bigint[]): Word {
-  const feltArray = new FeltArray(values.map(value => new Felt(value)));
-  try {
-    return Rpo256.hashElements(feltArray);
-  } finally {
-    release(feltArray);
-  }
+  return readWasmHandle(new FeltArray(values.map(value => new Felt(value))), feltArray =>
+    Rpo256.hashElements(feltArray)
+  );
 }
 
 function hashFeltValuesToBigInts(values: readonly bigint[]): bigint[] {
-  const word = hashFeltValuesToWord(values);
-  try {
-    return wordValuesFromWord(word);
-  } finally {
-    release(word);
-  }
+  return readWasmHandle(hashFeltValuesToWord(values), word => wordValuesFromWord(word));
 }
 
 function packU64LEValues(bytes: Uint8Array): bigint[] {
@@ -424,36 +443,18 @@ function feltsFromBytesValues(bytes: Uint8Array): bigint[] {
 }
 
 function wordHexValues(hex: string): bigint[] {
-  const word = Word.fromHex(hex);
-  try {
-    return wordValuesFromWord(word);
-  } finally {
-    release(word);
-  }
+  return readWasmHandle(Word.fromHex(hex), word => wordValuesFromWord(word));
 }
 
 function hashBytesToValues(bytes: Uint8Array): bigint[] {
   return hashFeltValuesToBigInts(feltsFromBytesValues(bytes));
 }
 
-function parseAccountId(accountRef: string): AccountId {
-  const normalized = normalizeMidenAddress(accountRef);
-  const base = normalized.includes('_') ? normalized.slice(0, normalized.indexOf('_')) : normalized;
-  if (base.startsWith('0x') || base.startsWith('0X')) {
-    return AccountId.fromHex(`0x${base.slice(2)}`);
-  }
-  const addr = Address.fromBech32(base);
-  try {
-    return addr.accountId() ?? accountIdStringToSdk(base);
-  } finally {
-    release(addr);
-  }
-}
-
 export interface ComputedGuardianAuthDigest {
   wordHex: string;
   wordBytesB64: string;
   normalizedOperation: GuardianAuthOperation;
+  requestPayloadBytes?: Uint8Array;
 }
 
 /**
@@ -469,6 +470,7 @@ export function computeGuardianAuthDigest(
   const normalizedOrigin = normalizeCallerOrigin(origin);
 
   let elements: bigint[];
+  let requestPayloadBytes: Uint8Array | undefined;
   switch (normalized.kind) {
     case 'sessionGrant':
       if (encoder.encode(normalizedOrigin).length > MAX_SESSION_GRANT_ORIGIN_BYTES) {
@@ -508,37 +510,34 @@ export function computeGuardianAuthDigest(
       break;
 
     case 'accountRequest': {
-      const sdkAccountId = parseAccountId(normalized.accountId);
-      let prefixFelt: Felt | undefined;
-      let suffixFelt: Felt | undefined;
-      try {
-        prefixFelt = sdkAccountId.prefix();
-        suffixFelt = sdkAccountId.suffix();
-        const prefixVal = prefixFelt.asInt();
-        const suffixVal = suffixFelt.asInt();
-        const timestampFelt = feltFromU64Reduced(BigInt(normalized.timestamp));
-        if (normalized.requestPayload === undefined) {
-          elements = [prefixVal, suffixVal, timestampFelt, 0n];
-        } else {
-          const { bytes } = decodeStrictBase64(
-            normalized.requestPayload,
-            'requestPayload',
-            MAX_ACCOUNT_REQUEST_PAYLOAD_BYTES
-          );
-          const payloadWord = bytes.length === 0 ? [0n, 0n, 0n, 0n] : hashFeltValuesToBigInts(packU64LEValues(bytes));
-          elements = [prefixVal, suffixVal, timestampFelt, ...payloadWord];
-        }
-      } finally {
-        release(prefixFelt);
-        release(suffixFelt);
-        release(sdkAccountId);
+      const accountElements = readWasmHandle(
+        accountRefToSdk(normalizeMidenAddress(normalized.accountId)),
+        sdkAccountId =>
+          readWasmHandle(sdkAccountId.prefix(), prefixFelt =>
+            readWasmHandle(sdkAccountId.suffix(), suffixFelt => [
+              prefixFelt.asInt(),
+              suffixFelt.asInt(),
+              feltFromU64Reduced(BigInt(normalized.timestamp))
+            ])
+          )
+      );
+      if (normalized.requestPayload === undefined) {
+        elements = [...accountElements, 0n];
+      } else {
+        const { bytes } = decodeStrictBase64(
+          normalized.requestPayload,
+          'requestPayload',
+          MAX_ACCOUNT_REQUEST_PAYLOAD_BYTES
+        );
+        requestPayloadBytes = bytes;
+        const payloadWord = bytes.length === 0 ? [0n, 0n, 0n, 0n] : hashFeltValuesToBigInts(packU64LEValues(bytes));
+        elements = [...accountElements, ...payloadWord];
       }
       break;
     }
   }
 
-  const word = hashFeltValuesToWord(elements);
-  try {
+  return readWasmHandle(hashFeltValuesToWord(elements), word => {
     const wordHex = word.toHex();
     if (normalized.digest !== undefined && wordHex.toLowerCase() !== normalized.digest) {
       throw new Error('Guardian auth digest does not match the reconstructed request');
@@ -546,9 +545,8 @@ export function computeGuardianAuthDigest(
     return {
       wordHex,
       wordBytesB64: u8ToB64(word.serialize()),
-      normalizedOperation: normalized
+      normalizedOperation: normalized,
+      ...(requestPayloadBytes !== undefined ? { requestPayloadBytes } : {})
     };
-  } finally {
-    release(word);
-  }
+  });
 }

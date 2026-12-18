@@ -73,7 +73,8 @@ before(async () => {
         '@miden-sdk/miden-sdk/lazy': lazySdk,
         'lib/shared/helpers': stubHelpers,
         'lib/miden/sdk/helpers': helpersUrl,
-        'lib/miden/sdk/normalize-miden-address': normalizeModUrl
+        'lib/miden/sdk/normalize-miden-address': normalizeModUrl,
+        'lib/miden/sdk/wasm-handle': wasmHandleUrl
       })
     )
   );

@@ -1423,7 +1423,7 @@ export async function requestGuardianAuth(
           vault.fetchAccounts(),
           Vault.getCurrentAccountPublicKey()
         ]);
-        await withWasmClientLock(
+        const { wordHex, requestPayloadBytes } = await withWasmClientLock(
           async hold => {
             if (!currentAccount || !sameWalletAccountId(currentAccount, dApp.accountId)) {
               throw new Error(MidenDAppErrorType.NotGranted);
@@ -1447,24 +1447,22 @@ export async function requestGuardianAuth(
                 `${MidenDAppErrorType.NotGranted}: Guardian lookup key commitment does not match the connected account key`
               );
             }
+            try {
+              return computeGuardianAuthDigest(normalizedOp, normalizedOrigin);
+            } catch (digestError) {
+              rethrowTrapOrKill(digestError);
+              throw new Error(
+                `${MidenDAppErrorType.InvalidParams}: ${digestError instanceof Error ? digestError.message : String(digestError)}`
+              );
+            }
           },
-          { label: 'dapp-guardian-auth-key' }
+          { label: 'dapp-guardian-auth-prepare' }
         );
-        let wordHex: string;
-        try {
-          ({ wordHex } = await withWasmClientLock(
-            async () => computeGuardianAuthDigest(normalizedOp, normalizedOrigin),
-            { label: 'dapp-guardian-auth-digest' }
-          ));
-        } catch (digestError) {
-          rethrowTrapOrKill(digestError);
-          throw new Error(
-            `${MidenDAppErrorType.InvalidParams}: ${digestError instanceof Error ? digestError.message : String(digestError)}`
-          );
-        }
         const requestPayloadPreview =
           normalizedOp.kind === 'accountRequest' && normalizedOp.requestPayload !== undefined
-            ? formatGuardianRequestPayloadPreview(normalizedOp.requestPayload)
+            ? formatGuardianRequestPayloadPreview(
+                requestPayloadBytes !== undefined ? requestPayloadBytes : normalizedOp.requestPayload
+              )
             : undefined;
         return { digestHex: wordHex, requestPayloadPreview };
       });

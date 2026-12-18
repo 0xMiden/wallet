@@ -34,7 +34,8 @@ const testState = {
   commitments: [new Uint8Array(32).fill(7)],
   isExtension: false,
   isDesktop: false,
-  walletStatus: WalletStatus.Ready
+  walletStatus: WalletStatus.Ready,
+  lockLabels: [] as Array<string | undefined>
 };
 _g.__dappCosignTest = testState;
 
@@ -147,7 +148,8 @@ const mockMidenClient = {
 
 jest.mock('../sdk/miden-client', () => ({
   getMidenClient: async () => mockMidenClient,
-  withWasmClientLock: async <T>(fn: (hold: object) => Promise<T>) => {
+  withWasmClientLock: async <T>(fn: (hold: object) => Promise<T>, options?: { label?: string }) => {
+    cosignState().lockLabels.push(options?.label);
     const hold = { mock: 'cosign-hold' };
     currentWasmHold = hold;
     try {
@@ -408,6 +410,7 @@ beforeEach(() => {
   testState.commitments = [SIGNER_COMMIT_BYTES];
   testState.intercomListeners.length = 0;
   testState.storeListeners.clear();
+  testState.lockLabels.length = 0;
   for (const k of Object.keys(testState.storage)) delete testState.storage[k];
 
   mockWithUnlocked.mockImplementation(async (fn: (ctx: unknown) => unknown) =>
@@ -537,12 +540,38 @@ describe('requestGuardianAuth', () => {
     }
 
     // accountRequest with requestPayload formats decoded Payload row; bodyless omits Payload & adds Format row
+    // and uses single dapp-guardian-auth-prepare lock without repeating atob
+    const acctOp = ops[3] as Extract<GuardianAuthOperation, { kind: 'accountRequest' }>;
     mockRequestConfirmation.mockClear();
-    await dapp.requestGuardianAuth(ORIGIN, makeGuardianAuthReq(ops[3]!));
-    const expectedPreview = formatGuardianRequestPayloadPreview(payloadB64);
-    expect(mockRequestConfirmation.mock.calls[0]![0].transactionMessages).toContain(
-      `Payload, ${expectedPreview.payloadText}`
-    );
+    testState.lockLabels.length = 0;
+    const atobSpy = jest.spyOn(globalThis, 'atob');
+    try {
+      mockComputeGuardianAuthDigest.mockResolvedValueOnce({
+        wordBytes: new Uint8Array(32).fill(0xab),
+        wordHex: DIGEST_HEX,
+        requestPayloadBytes: Uint8Array.from(Buffer.from(payloadB64, 'base64'))
+      });
+      await dapp.requestGuardianAuth(ORIGIN, makeGuardianAuthReq(acctOp));
+      const expectedPreview = formatGuardianRequestPayloadPreview(payloadB64);
+      expect(mockRequestConfirmation.mock.calls[0]![0].transactionMessages).toContain(
+        `Payload, ${expectedPreview.payloadText}`
+      );
+      expect(testState.lockLabels).toEqual(['dapp-guardian-auth-prepare', 'dapp-cosign-confirm-auth']);
+      // Only expectedPreview decoded payloadB64; dapp.requestGuardianAuth reused requestPayloadBytes with 0 extra atob.
+      expect(atobSpy.mock.calls.filter(([arg]) => arg === payloadB64)).toHaveLength(1);
+
+      // Empty string requestPayload vs undefined requestPayload
+      mockRequestConfirmation.mockClear();
+      mockComputeGuardianAuthDigest.mockResolvedValueOnce({
+        wordBytes: new Uint8Array(32).fill(0xab),
+        wordHex: DIGEST_HEX,
+        requestPayloadBytes: new Uint8Array(0)
+      });
+      await dapp.requestGuardianAuth(ORIGIN, makeGuardianAuthReq({ ...acctOp, requestPayload: '' }));
+      expect(mockRequestConfirmation.mock.calls[0]![0].transactionMessages).toContain('Payload, (empty)');
+    } finally {
+      atobSpy.mockRestore();
+    }
 
     mockRequestConfirmation.mockClear();
     await dapp.requestGuardianAuth(ORIGIN, makeGuardianAuthReq(ops[4]!));
