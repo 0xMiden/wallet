@@ -404,9 +404,13 @@ export const NearDepositFlow: React.FC<NearDepositFlowProps> = ({
   const receivedUsd = quoteUsdOf(displayedQuote?.quote.amountOutUsd);
   // Only reuse the destination token's price feed when the origin token shares its verified price asset
   // (e.g. BTC -> wBTC, USDC -> USDCx), and reject nominal or stale quotes.
+  const canonicalPriceAsset = (symbol: string) => {
+    const upper = symbol.toUpperCase();
+    return upper === 'USDCX' ? 'USDC' : upper;
+  };
   const outputPriceSymbol = output.faucetId === undefined ? undefined : priceSymbolFor(output.faucetId, output.symbol);
   const feedQuote =
-    outputPriceSymbol !== undefined && token.symbol.toUpperCase() === outputPriceSymbol.toUpperCase()
+    outputPriceSymbol !== undefined && canonicalPriceAsset(token.symbol) === canonicalPriceAsset(outputPriceSymbol)
       ? tokenQuote(tokenPrices, output.faucetId, output.symbol)
       : undefined;
   const feedPrice = feedQuote && usdQuoteStatus(feedQuote) === 'ready' ? feedQuote.price : undefined;

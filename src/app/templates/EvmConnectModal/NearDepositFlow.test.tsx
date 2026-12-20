@@ -346,6 +346,9 @@ beforeEach(() => {
   mockCap = { state: 'none' };
   mockExpired = false;
   mockMobile = false;
+  mockPriceSymbols = {};
+  mockTokenQuotes = {};
+  useWalletStore.setState({ tokenPrices: {} });
   mockPublicKey = 'miden-account';
   mockPageActive = true;
   mockBackHandler = undefined;
@@ -937,8 +940,21 @@ describe('NearDepositFlow hand-over', () => {
     expect(amountProps?.amountUsd).toBeUndefined();
 
     solView.unmount();
-    mockPriceSymbols = {};
-    mockTokenQuotes = {};
-    useWalletStore.setState({ tokenPrices: {} });
+  });
+
+  it('keeps the ready USD fallback for USDC -> USDCx when priceSymbolFor returns USDCX', () => {
+    const readyUsdc: TokenPriceInfo = {
+      price: 1,
+      change24h: 0,
+      percentageChange24h: 0,
+      kind: 'fixed'
+    };
+    mockPriceSymbols = { usdcx: 'USDCX' };
+    mockTokenQuotes = { usdcx: readyUsdc };
+    useWalletStore.setState({ tokenPrices: { USDCX: readyUsdc } });
+    mockQuote = { loading: true, request: request(RELAY), amountUnits: 5_000_000n };
+
+    render(<NearDepositFlow {...props({ pairs: PAIRS, initialPairId: '1:CIRCLE_USDC' })} />);
+    expect(amountProps?.amountUsd).toBe(5);
   });
 });
