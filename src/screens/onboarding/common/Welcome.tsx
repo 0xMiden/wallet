@@ -107,7 +107,13 @@ export const WelcomeScreen = ({
           className="cursor-default select-none [-webkit-touch-callout:none]"
         >
           {/* The illustration keeps the logo's job: seven taps unlock the invite-only Welcome or Developer Settings. */}
-          <img src={welcomeCrowd} alt="" className="pointer-events-none h-auto w-[290px] max-w-full" />
+          <img
+            src={welcomeCrowd}
+            alt=""
+            width={783}
+            height={840}
+            className="pointer-events-none h-auto w-[290px] max-w-full"
+          />
         </div>
         <h1 className="mt-1 font-heading text-[min(54px,14.5vw)] leading-[1.055] font-extrabold tracking-[-0.5px] [overflow-wrap:anywhere] text-ink">
           <span className="block">{t('welcome')}</span>

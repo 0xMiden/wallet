@@ -140,6 +140,8 @@ describe('ConfirmationScreen', () => {
       const { container } = renderComponent();
       const img = container.querySelector('img');
       expect(img).toHaveClass('max-w-[220px]');
+      expect(img).toHaveAttribute('width', '621');
+      expect(img).toHaveAttribute('height', '840');
       expect(img).toHaveAttribute('aria-hidden', 'true');
     });
 

@@ -172,7 +172,16 @@ export const ConfirmationScreen: React.FC<ConfirmationScreenProps> = ({
         <Hero
           nameAs="h1"
           nameSize="xl"
-          visual={<img src={walletReadyGirl} alt="" aria-hidden="true" className="h-auto w-full max-w-[220px]" />}
+          visual={
+            <img
+              src={walletReadyGirl}
+              alt=""
+              aria-hidden="true"
+              width={621}
+              height={840}
+              className="h-auto w-full max-w-[220px]"
+            />
+          }
           name={heroTitle}
           subtitle={
             heroSubtitle === undefined ? undefined : (

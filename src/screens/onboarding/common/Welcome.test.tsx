@@ -149,6 +149,8 @@ describe('WelcomeScreen', () => {
     // The illustration sits inside the logo-tap target, which keeps the seven-tap unlock.
     const art = screen.getByTestId('onboarding-bread-logo').querySelector('img');
     expect(art).toHaveClass('w-[290px]', 'pointer-events-none');
+    expect(art).toHaveAttribute('width', '783');
+    expect(art).toHaveAttribute('height', '840');
     expect(art).toHaveAttribute('alt', '');
     expect(screen.getByRole('heading', { level: 1 })).toHaveClass('font-heading', 'text-ink');
     // 54px on a normal screen, smaller on the narrowest, and a long translated word wraps rather than clips.

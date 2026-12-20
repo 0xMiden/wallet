@@ -55,6 +55,8 @@ describe('ChooseProtectionScreen', () => {
     const { container } = renderComponent();
     const img = container.querySelector('img');
     expect(img).toHaveClass('max-w-[330px]');
+    expect(img).toHaveAttribute('width', '840');
+    expect(img).toHaveAttribute('height', '668');
     expect(img).toHaveAttribute('aria-hidden', 'true');
     expect(screen.getByRole('heading', { level: 1 })).toHaveClass('text-hero-value', 'font-extrabold');
     const buttons = screen.getAllByRole('button');

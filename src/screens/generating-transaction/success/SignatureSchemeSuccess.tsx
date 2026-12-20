@@ -14,7 +14,15 @@ export function SignatureSchemeSuccess({ transaction, onDoneClick }: Transaction
     <TransactionSuccessLayout
       headerTitle=""
       title={t('signatureSchemeSwitched')}
-      hero={<img src={ecdsa ? ecdsaArt : falconArt} alt="" className="h-40 w-auto object-contain" />}
+      hero={
+        <img
+          src={ecdsa ? ecdsaArt : falconArt}
+          alt=""
+          width={ecdsa ? 900 : 609}
+          height={ecdsa ? 892 : 640}
+          className="h-40 w-auto object-contain"
+        />
+      }
       primaryAction={{ label: t('backToHomepage'), onClick: onDoneClick }}
       onClose={onDoneClick}
     >

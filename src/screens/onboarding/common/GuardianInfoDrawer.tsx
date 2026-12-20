@@ -32,7 +32,14 @@ export const GuardianInfoDrawer: React.FC<GuardianInfoDrawerProps> = ({ open, on
         {/* Every line of the sheet is Nunito: the body styles that read `--font-sans` resolve to the
             heading face here, the explainer's bold phrase included. */}
         <div className="no-scrollbar flex min-h-0 flex-col gap-5 overflow-y-auto px-4 pb-4 face-heading">
-          <img src={guardianShieldRobot} alt="" aria-hidden="true" className="mx-auto h-44 w-auto shrink-0" />
+          <img
+            src={guardianShieldRobot}
+            alt=""
+            aria-hidden="true"
+            width={590}
+            height={583}
+            className="mx-auto h-44 w-auto shrink-0"
+          />
 
           <p className="text-body font-semibold text-ink">
             <Trans

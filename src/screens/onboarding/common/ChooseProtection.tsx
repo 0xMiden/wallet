@@ -37,7 +37,14 @@ export const ChooseProtectionScreen: React.FC<ChooseProtectionScreenProps> = ({
       }
     >
       <div className="my-auto flex justify-center py-6">
-        <img src={protectSafe} alt="" aria-hidden="true" className="h-auto w-full max-w-[330px]" />
+        <img
+          src={protectSafe}
+          alt=""
+          aria-hidden="true"
+          width={840}
+          height={668}
+          className="h-auto w-full max-w-[330px]"
+        />
       </div>
     </OnboardingStepLayout>
   );

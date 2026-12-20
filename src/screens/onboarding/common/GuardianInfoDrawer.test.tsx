@@ -128,6 +128,8 @@ describe('GuardianInfoDrawer', () => {
     const img = container.querySelector('img');
     expect(img).toBeInTheDocument();
     expect(img).toHaveClass('h-44');
+    expect(img).toHaveAttribute('width', '590');
+    expect(img).toHaveAttribute('height', '583');
     expect(img).toHaveAttribute('aria-hidden', 'true');
   });
 
