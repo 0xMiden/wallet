@@ -46,10 +46,9 @@ jest.mock('lib/miden/front/storage', () => ({
     return [mockSeen, jest.fn()];
   }
 }));
-const mockMarkBadgesViewed = jest.fn(() => Promise.resolve());
+const mockMarkBadgesViewed = jest.fn<Promise<void>, [readonly string[], (() => boolean)?]>(() => Promise.resolve());
 jest.mock('lib/badges/progress', () => ({
-  markBadgesViewed: (ids: readonly string[], isCurrent?: () => boolean) =>
-    (mockMarkBadgesViewed as (a: readonly string[], b?: () => boolean) => Promise<void>)(ids, isCurrent)
+  markBadgesViewed: (ids: readonly string[], isCurrent?: () => boolean) => mockMarkBadgesViewed(ids, isCurrent)
 }));
 jest.mock('lib/ui/drawer', () => ({
   Drawer: ({ open, children }: { open: boolean; children: React.ReactNode }) =>
