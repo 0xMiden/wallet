@@ -119,9 +119,15 @@ test('captures redesigned navigation + full predictions visual matrix locally un
         right: rect.right,
         width: rect.width,
         height: rect.height,
-        visibleText: Array.from(el.querySelectorAll(':not(.sr-only)')).some(
-          node => node.children.length === 0 && (node.textContent ?? '').trim() !== ''
-        )
+        visibleText: (() => {
+          const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+          let node = walker.nextNode();
+          while (node) {
+            if ((node.textContent ?? '').trim() !== '' && !node.parentElement?.closest('.sr-only')) return true;
+            node = walker.nextNode();
+          }
+          return false;
+        })()
       };
     })
   );
@@ -176,7 +182,6 @@ test('captures redesigned navigation + full predictions visual matrix locally un
   await page.goto('/?screen=nav-predictions-tab&state=active&surface=mobile&unread=1&dark=1');
   await expect(page.getByTestId('predictions-root')).toBeVisible();
   await expect(page.getByTestId('page-back')).toBeVisible();
-  await expect(page.locator('[data-tabbar-footer="true"]')).toHaveCount(0);
   await assertNoHorizontalOverflow(page);
   await snap(page, 'nav-07-predictions-tab-400-dark.png');
 

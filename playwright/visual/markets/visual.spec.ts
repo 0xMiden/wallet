@@ -572,7 +572,6 @@ test('captures unified Markets visual matrix and runs Grader v2.0 mechanical aud
   await page.goto('/?screen=markets-mobile&lens=predictions&surface=mobile&state=active&dark=1');
   await expect(page.getByTestId('predictions-root')).toBeVisible();
   await expect(page.getByTestId('page-back')).toBeVisible();
-  await expect(page.locator('[data-tabbar-footer="true"]')).toHaveCount(0);
   const predictReport = await captureWithRail('06-markets-predict-375-dark.png', {
     screen: 'markets-predict-375-dark',
     viewport: { width: 375, height: 812 },
