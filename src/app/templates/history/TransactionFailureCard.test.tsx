@@ -59,14 +59,14 @@ describe('TransactionFailureCard', () => {
     render(<TransactionFailureCard errorMessage="Transaction was cancelled by user" isCancelled />);
 
     expect(screen.getByText('cancelled')).toBeInTheDocument();
-    expect(screen.getByText('Transaction was cancelled by user')).toHaveClass('text-gray-500');
+    expect(screen.getByText('Transaction was cancelled by user')).toHaveClass('text-muted');
   });
 
   it('titles the card "error" and reads the message in negative ink otherwise', () => {
     render(<TransactionFailureCard errorMessage="Prover timed out" />);
 
     expect(screen.getByText('error')).toBeInTheDocument();
-    expect(screen.getByText('Prover timed out')).toHaveClass('text-status-negative');
+    expect(screen.getByText('Prover timed out')).toHaveClass('text-negative-ink');
   });
 
   it('titles the card "notConfirmed" with the hint as its body and the reason behind the disclosure', () => {

@@ -1,6 +1,6 @@
 {
   "name": "miden-wallet",
-  "version": "1.19.5",
+  "version": "1.19.6",
   "private": true,
   "engines": {
     "node": ">=22.0.0"

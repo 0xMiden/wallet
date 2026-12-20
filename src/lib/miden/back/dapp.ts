@@ -184,8 +184,15 @@ import type { DetailsCommitmentMatches } from '../sdk/miden-client-interface';
 import { describeNft, toNft, type NftAsset } from '../sdk/nft-asset';
 import { normalizedCommitment, noteDetailsCommitment, type NoteDetailsParts } from '../sdk/note-details-commitment';
 import { resolvePublicKeyCommitments } from '../sdk/resolve-public-key-commitments';
-import { causeChain, isPipelineKillLink, pipelineKillIn, rethrowTrapOrKill } from '../sdk/sdk-error-code';
+import {
+  causeChain,
+  isPipelineKillLink,
+  pipelineKillIn,
+  rethrowTrapOrKill,
+  someInCauseChain
+} from '../sdk/sdk-error-code';
 import { readWasmHandle } from '../sdk/wasm-handle';
+import { assertWalletStorageAvailable, WalletStorageUnavailableError } from '../storage-health';
 import {
   initiateSendTransaction,
   requestCustomTransaction,
@@ -947,6 +954,7 @@ const generatePromisifySign = async (
       }
       // The entry gate ran before the sheet opened; the session or the current account may have changed since (#1419).
       await assertDappSendStillAuthorized(origin, req.sourceAccountId, dApp.accountId);
+      await assertWalletStorageAvailable();
       const { signature, signedCommitment } = await withUnlocked(async ({ vault }) =>
         vault.signData(req.sourcePublicKey, req.payload, req.kind, req.sourceAccountId)
       );
@@ -1008,6 +1016,7 @@ const generatePromisifySign = async (
           try {
             // See the mobile/desktop arm: same post-approval re-check.
             await assertDappSendStillAuthorized(origin, req.sourceAccountId, dApp.accountId);
+            await assertWalletStorageAvailable();
             const { signature, signedCommitment } = await withUnlocked(async ({ vault }) =>
               vault.signData(req.sourcePublicKey, req.payload, req.kind, req.sourceAccountId)
             );
@@ -1074,6 +1083,7 @@ const generatePromisifyLoginSign = async (
   const sign = async (): Promise<MidenDAppLoginSignResponse> => {
     // The entry gate ran before the prompt; the session or the current account may have changed since (#1419).
     await assertDappSendStillAuthorized(origin, req.sourceAccountId, dApp.accountId);
+    await assertWalletStorageAvailable();
     const signature = await withUnlocked(({ vault }) => vault.signWithLoginKey(dApp.accountId, domain, req.payload));
     return { type: MidenDAppMessageType.LoginSignResponse, signature };
   };
@@ -1490,6 +1500,7 @@ export async function requestGuardianAuth(
         digestHex
       }),
       sign: async (): Promise<MidenDAppGuardianAuthResponse> => {
+        await assertWalletStorageAvailable();
         const res = await withUnlocked(({ vault }) =>
           vault.signGuardianAuth(dApp.accountId, req.sourcePublicKey, normalizedOrigin, normalizedOp)
         );
@@ -1675,6 +1686,7 @@ export async function requestMultisigProposalApproval(
         signingEffects: toSimulatedEffectsWire(view, noteFlow)
       }),
       sign: async (): Promise<MidenDAppMultisigProposalApprovalResponse> => {
+        await assertWalletStorageAvailable();
         const res = await withUnlocked(({ vault }) =>
           vault.signMultisigProposal(dApp.accountId, req.sourcePublicKey, req.txSummary, {
             expectedMultisigAccountId: req.multisigAccountId,
@@ -2218,7 +2230,11 @@ async function importDAppPrivateNote(note: string): Promise<string> {
     // as a match today purely because its message contains 'aborted', which is a
     // coincidence of transport-text heuristics rather than a contract - so it is named
     // here too, and the clause stays load-bearing the moment that token list is re-tuned.
-    if (isLikelyNetworkError(e) || pipelineKillIn(e) !== undefined) {
+    if (
+      isLikelyNetworkError(e) ||
+      pipelineKillIn(e) !== undefined ||
+      someInCauseChain(e, link => link instanceof WalletStorageUnavailableError)
+    ) {
       await queueNoteImport(note).catch(queueError =>
         console.error('[importDAppPrivateNote] failed to queue the note for background retry', queueError)
       );
@@ -2579,6 +2595,7 @@ const dappRequestFailure = (error: unknown): unknown => {
   if (kill !== undefined) return kill;
   if (error instanceof ClaimFeeRefusedError) return error;
   if (error instanceof CustomSimulationTimeoutError) return error;
+  if (someInCauseChain(error, link => link instanceof WalletStorageUnavailableError)) return error;
   if (error instanceof CosignNotGrantedError) {
     return new Error(`${MidenDAppErrorType.NotGranted}: ${error.message}`);
   }

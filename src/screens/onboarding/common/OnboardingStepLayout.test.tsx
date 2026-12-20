@@ -21,7 +21,7 @@ describe('OnboardingStepLayout', () => {
       </OnboardingStepLayout>
     );
     const title = screen.getByRole('heading', { level: 1, name: 'Choose your Guardian' });
-    expect(title).toHaveClass('text-title-tab', 'text-ink');
+    expect(title).toHaveClass('text-hero-value', 'font-extrabold', 'tracking-[-0.5px]', 'text-ink');
     expect(screen.getByText('Select an option below')).toHaveClass('text-explainer', 'text-muted');
     expect(screen.getByRole('button', { name: 'Learn more' })).toBeInTheDocument();
     expect(screen.queryByTestId('page-back')).toBeNull();
@@ -63,5 +63,5 @@ it('sets the description in Nunito semibold at the explainer size, muted', () =>
   render(<OnboardingStepLayout title="Set up your account" description="Check each point once." />);
 
   const description = screen.getByText('Check each point once.');
-  expect(description).toHaveClass('text-explainer', 'font-semibold', 'text-muted', 'face-heading');
+  expect(description).toHaveClass('text-explainer', 'leading-[21px]', 'font-semibold', 'text-muted', 'face-heading');
 });

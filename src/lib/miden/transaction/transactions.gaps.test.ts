@@ -74,6 +74,8 @@ const stagePendingPacketSlot = (txId: string, link: IConsumeClaimPacketLink) =>
     slots: [{ ...link, index: link.slotIndex, nullifier: link.nullifierHex ?? '', status: 'pending', txId }]
   });
 
+jest.mock('../back/storage-recovery', () => ({ retainWalletTransfer: jest.fn(async () => {}) }));
+
 jest.mock('lib/miden/repo', () => ({
   db: {
     transaction: (_mode: string, _table: unknown, cb: () => Promise<unknown>) => cb()

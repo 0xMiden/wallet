@@ -1525,6 +1525,10 @@
     "message": "Скоро",
     "englishSource": "Coming soon"
   },
+  "badgesStatSoon": {
+    "message": "Скоро",
+    "englishSource": "Soon"
+  },
   "badgesEarnedFraction": {
     "message": "$earned$/$total$",
     "englishSource": "$earned$/$total$",
@@ -1561,6 +1565,14 @@
         "content": "$1"
       }
     }
+  },
+  "newBadge": {
+    "message": "Новый значок",
+    "englishSource": "New badge"
+  },
+  "viewMyBadges": {
+    "message": "Посмотреть мои значки",
+    "englishSource": "View my badges"
   },
   "badgeLockedLabel": {
     "message": "$badge$, заблокирован",
@@ -2280,6 +2292,36 @@
   "youReceived": {
     "message": "Вы получили",
     "englishSource": "You received"
+  },
+  "youSent": {
+    "message": "Вы отправили",
+    "englishSource": "You sent"
+  },
+  "youBridged": {
+    "message": "Вы перевели через мост",
+    "englishSource": "You bridged"
+  },
+  "bridgedToNetwork": {
+    "message": "в $network$",
+    "englishSource": "to $network$",
+    "placeholders": {
+      "network": {
+        "content": "$1"
+      }
+    }
+  },
+  "bridgeTrackedInActivity": {
+    "message": "Ваши средства покинули Miden. Деятельность отслеживает их до прибытия в $network$.",
+    "englishSource": "Your funds have left Miden. Activity tracks them until they arrive on $network$.",
+    "placeholders": {
+      "network": {
+        "content": "$1"
+      }
+    }
+  },
+  "bridgeTrackedInActivityNoNetwork": {
+    "message": "Ваши средства покинули Miden. Деятельность отслеживает их до прибытия.",
+    "englishSource": "Your funds have left Miden. Activity tracks them until they arrive."
   },
   "privateKey": {
     "message": "Личный ключ",
@@ -3531,8 +3573,8 @@
     "englishSource": "to"
   },
   "breadWalletDescription": {
-    "message": "Bread Wallet — это простой и безопасный способ конфиденциально управлять своими цифровыми деньгами.",
-    "englishSource": "Bread Wallet is a simple and secure way to manage your digital money privately."
+    "message": "Bread Wallet от Miden — это простой и безопасный способ конфиденциально управлять своими цифровыми деньгами.",
+    "englishSource": "Bread Wallet by Miden is a simple and secure way to manage your digital money privately."
   },
   "recoverYourAccount": {
     "message": "Восстановите доступ к своей учетной записи",
@@ -9122,6 +9164,14 @@
   "bridgeInTitle": {
     "message": "Мост в",
     "englishSource": "Bridge in"
+  },
+  "bridgeInBannerTitle": {
+    "message": "Переведите свою криптовалюту в Miden",
+    "englishSource": "Bring your crypto to Miden"
+  },
+  "bridgeInBannerBody": {
+    "message": "Из Ethereum, Bitcoin и других сетей.",
+    "englishSource": "From Ethereum, Bitcoin and more."
   },
   "bridgeDepositTokensUnavailable": {
     "message": "Не удалось загрузить список токенов моста, поэтому некоторые токены могут отсутствовать. Попробуйте позже.",
@@ -17988,6 +18038,52 @@
     "placeholders": {
       "time": {
         "content": "$1"
+      }
+    }
+  },
+  "storageRecoveryTitle": {
+    "message": "Хранилище кошелька недоступно",
+    "englishSource": "Wallet storage unavailable"
+  },
+  "storageRecoveryDescription": {
+    "message": "Bread не удалось прочитать данные вашего кошелька на этом устройстве. Балансы и действия кошелька приостановлены до подтверждения восстановления.",
+    "englishSource": "Bread could not read your wallet data on this device. Balances and wallet actions are paused until recovery is verified."
+  },
+  "storageRecoveryRebuild": {
+    "message": "Восстановить из резервных данных",
+    "englishSource": "Rebuild from recovery data"
+  },
+  "storageRecoveryWorking": {
+    "message": "Проверка сохраненных данных кошелька…",
+    "englishSource": "Checking retained wallet data…"
+  },
+  "storageRecoveryVerified": {
+    "message": "Хранилище кошелька восстановлено",
+    "englishSource": "Wallet storage recovered"
+  },
+  "storageRecoveryFailed": {
+    "message": "Не удалось проверить хранилище кошелька. При необходимости освободите место на диске и повторите попытку. Действия кошелька остаются приостановленными.",
+    "englishSource": "Could not verify wallet storage. Free up disk space if needed, then try again. Wallet actions remain paused."
+  },
+  "storageRecoveryUnlockOptions": {
+    "message": "Вернуться к параметрам разблокировки",
+    "englishSource": "Return to unlock options"
+  },
+  "storageRecoveryProgress": {
+    "message": "Проверено $verifiedAccounts$ из $expectedAccounts$ аккаунтов и $verifiedNotes$ из $expectedNotes$ нот.",
+    "englishSource": "Verified $verifiedAccounts$ of $expectedAccounts$ accounts and $verifiedNotes$ of $expectedNotes$ notes.",
+    "placeholders": {
+      "verifiedaccounts": {
+        "content": "$1"
+      },
+      "expectedaccounts": {
+        "content": "$2"
+      },
+      "verifiednotes": {
+        "content": "$3"
+      },
+      "expectednotes": {
+        "content": "$4"
       }
     }
   }

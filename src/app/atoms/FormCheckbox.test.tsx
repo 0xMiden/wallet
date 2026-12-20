@@ -48,7 +48,7 @@ describe('FormCheckbox', () => {
     // No errorCaption -> errored is false and no error caption div.
     const checkbox = getCheckbox();
     expect(checkbox).toHaveAttribute('data-errored', 'false');
-    expect(container.querySelector('.text-red-500')).toBeNull();
+    expect(container.querySelector('.text-negative-ink')).toBeNull();
   });
 
   it('renders the label with its wrapper and text styling', () => {
@@ -87,18 +87,18 @@ describe('FormCheckbox', () => {
 
     const caption = screen.getByText('This field is required');
     expect(caption).toBeInTheDocument();
-    expect(caption).toHaveClass('text-xs', 'text-red-500');
+    expect(caption).toHaveClass('text-xs', 'text-negative-ink');
 
     // Boolean(errorCaption) -> true forwarded as `errored`.
     expect(getCheckbox()).toHaveAttribute('data-errored', 'true');
-    expect(container.querySelector('.text-red-500')).toBe(caption);
+    expect(container.querySelector('.text-negative-ink')).toBe(caption);
   });
 
   it('treats an empty-string errorCaption as no error (falsy branch)', () => {
     const { container } = render(<FormCheckbox errorCaption="" />);
 
     // Empty string is falsy: no caption div, errored is false.
-    expect(container.querySelector('.text-red-500')).toBeNull();
+    expect(container.querySelector('.text-negative-ink')).toBeNull();
     expect(getCheckbox()).toHaveAttribute('data-errored', 'false');
   });
 

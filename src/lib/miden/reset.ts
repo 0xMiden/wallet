@@ -25,6 +25,7 @@ import { BRIDGE_CONFIG_FLOOR_KEY, bridgeConfigCacheKey } from 'lib/remote-config
 import { REWARDS_ALL_KV_KEYS } from 'lib/rewards/types';
 import { AUTO_CONSUME_STORAGE_KEY } from 'lib/settings/constants';
 import { storageCleared } from 'lib/storage-cleared';
+import { tokenListCacheKey } from 'lib/token-list/cache-key';
 import { isRecord } from 'lib/update/guards';
 
 const BRIDGE_CONFIG_DOCUMENT_KEYS: readonly string[] = Object.values(MIDEN_NETWORK_NAME).flatMap(network => [
@@ -32,22 +33,26 @@ const BRIDGE_CONFIG_DOCUMENT_KEYS: readonly string[] = Object.values(MIDEN_NETWO
   bridgeConfigDerivedKey(network)
 ]);
 
+const TOKEN_LIST_CACHE_KEYS: readonly string[] = Object.values(MIDEN_NETWORK_NAME).map(tokenListCacheKey);
+
 // Configuration, not wallet data, so a reset keeps it. The dev-settings endpoint override
 // selects the network a wallet is created for and is set BEFORE creation; losing it mints the
 // account on one network while the client resolves another. Developer Settings' reset takes it
 // with the wipe through `keepEndpointOverride: false` rather than clearing it afterwards. The
 // bridge config and Explore catalog floors are the highest document versions each network has
 // accepted; losing one would let a reset wallet accept an older, superseded document. Each
-// network's accepted bridge config document and its derivation are network configuration too,
-// kept by every wipe but Developer Settings' reset: the service worker has no scheduler, so a wipe
-// that took them would leave its synchronous readers with no document after every create or import.
+// network's accepted bridge config document, its derivation, and its cached verified token list
+// are network configuration too, kept across wallet setup/recovery and resets so existing
+// sessions do not lose public network data (Developer Settings' reset still drops bridge config
+// documents and derivations with the endpoint override so they re-derive against the default node).
 export const PRESERVED_STORAGE_KEYS: readonly string[] = [
   ENDPOINT_OVERRIDE_STORAGE_KEY,
   BRIDGE_CONFIG_FLOOR_KEY,
   EXPLORE_CONFIG_FLOOR_KEY,
   PLATFORM_CREDENTIALS_STORAGE_KEY,
   PLATFORM_RESET_STORAGE_KEY,
-  ...BRIDGE_CONFIG_DOCUMENT_KEYS
+  ...BRIDGE_CONFIG_DOCUMENT_KEYS,
+  ...TOKEN_LIST_CACHE_KEYS
 ];
 
 // The accounts of a mainnet setup not yet published, never its code or secrets: its presence at init means the

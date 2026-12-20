@@ -1391,6 +1391,7 @@ export interface ITransaction {
    * `Failed`; this flag is what keeps them there.
    */
   restoredFromBackup?: boolean;
+  retainedRecoverySpend?: boolean;
   /** Bridge details from a peer for a claim this device already recorded. */
   backupBridgeReceipt?: { bridgeIn: IBridgeInInfo; displayMessage?: string };
   /**

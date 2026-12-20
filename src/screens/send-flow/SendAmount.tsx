@@ -194,7 +194,7 @@ export const SendAmount: React.FC<SendAmountProps> = ({
                 <Icon name={IconName.ChevronDown} size="xs" className="text-accent-send" fill="currentColor" />
               </span>
               {token && (
-                <span className="text-sm text-text-muted" data-testid="send-amount-available">
+                <span className="text-sm text-muted" data-testid="send-amount-available">
                   {/* Keyed by token: a different token lands its balance, not a count from the last one. */}
                   {scaleIsKnown ? (
                     <TokenAmount
@@ -226,7 +226,7 @@ export const SendAmount: React.FC<SendAmountProps> = ({
 
         {!embedded && (
           <div className="flex items-center gap-3 px-4 py-3">
-            <span className="text-sm text-text-muted">{t('to')}</span>
+            <span className="text-sm text-muted">{t('to')}</span>
             <span
               data-testid="send-amount-recipient"
               className="min-w-0 flex-1 truncate font-heading text-base font-bold text-ink"

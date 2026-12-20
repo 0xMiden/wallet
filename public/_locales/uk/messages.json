@@ -1523,6 +1523,10 @@
     "message": "Скоро",
     "englishSource": "Coming soon"
   },
+  "badgesStatSoon": {
+    "message": "Скоро",
+    "englishSource": "Soon"
+  },
   "badgesEarnedFraction": {
     "message": "$earned$/$total$",
     "englishSource": "$earned$/$total$",
@@ -1559,6 +1563,14 @@
         "content": "$1"
       }
     }
+  },
+  "newBadge": {
+    "message": "Новий значок",
+    "englishSource": "New badge"
+  },
+  "viewMyBadges": {
+    "message": "Переглянути мої значки",
+    "englishSource": "View my badges"
   },
   "badgeLockedLabel": {
     "message": "$badge$, заблоковано",
@@ -2278,6 +2290,36 @@
   "youReceived": {
     "message": "Ви отримали",
     "englishSource": "You received"
+  },
+  "youSent": {
+    "message": "Ви надіслали",
+    "englishSource": "You sent"
+  },
+  "youBridged": {
+    "message": "Ви перевели через міст",
+    "englishSource": "You bridged"
+  },
+  "bridgedToNetwork": {
+    "message": "до $network$",
+    "englishSource": "to $network$",
+    "placeholders": {
+      "network": {
+        "content": "$1"
+      }
+    }
+  },
+  "bridgeTrackedInActivity": {
+    "message": "Ваші кошти залишили Miden. Діяльність відстежує їх, доки вони не надійдуть до $network$.",
+    "englishSource": "Your funds have left Miden. Activity tracks them until they arrive on $network$.",
+    "placeholders": {
+      "network": {
+        "content": "$1"
+      }
+    }
+  },
+  "bridgeTrackedInActivityNoNetwork": {
+    "message": "Ваші кошти залишили Miden. Діяльність відстежує їх, доки вони не надійдуть.",
+    "englishSource": "Your funds have left Miden. Activity tracks them until they arrive."
   },
   "privateKey": {
     "message": "Приватний ключ",
@@ -3529,8 +3571,8 @@
     "englishSource": "to"
   },
   "breadWalletDescription": {
-    "message": "Bread Wallet — це простий і безпечний спосіб конфіденційно керувати своїми цифровими грошима.",
-    "englishSource": "Bread Wallet is a simple and secure way to manage your digital money privately."
+    "message": "Bread Wallet від Miden — це простий і безпечний спосіб конфіденційно керувати своїми цифровими грошима.",
+    "englishSource": "Bread Wallet by Miden is a simple and secure way to manage your digital money privately."
   },
   "recoverYourAccount": {
     "message": "Відновити доступ до облікового запису",
@@ -9118,6 +9160,14 @@
   "bridgeInTitle": {
     "message": "Міст у",
     "englishSource": "Bridge in"
+  },
+  "bridgeInBannerTitle": {
+    "message": "Перенесіть свою криптовалюту до Miden",
+    "englishSource": "Bring your crypto to Miden"
+  },
+  "bridgeInBannerBody": {
+    "message": "З Ethereum, Bitcoin та інших мереж.",
+    "englishSource": "From Ethereum, Bitcoin and more."
   },
   "bridgeDepositTokensUnavailable": {
     "message": "Не вдалося завантажити список токенів мосту, тому деякі токени можуть бути відсутні. Спробуйте ще раз пізніше.",
@@ -17984,6 +18034,52 @@
     "placeholders": {
       "time": {
         "content": "$1"
+      }
+    }
+  },
+  "storageRecoveryTitle": {
+    "message": "Сховище гаманця недоступне",
+    "englishSource": "Wallet storage unavailable"
+  },
+  "storageRecoveryDescription": {
+    "message": "Bread не вдалося прочитати дані вашого гаманця на цьому пристрої. Баланси та дії гаманця призупинено до підтвердження відновлення.",
+    "englishSource": "Bread could not read your wallet data on this device. Balances and wallet actions are paused until recovery is verified."
+  },
+  "storageRecoveryRebuild": {
+    "message": "Відновити з даних відновлення",
+    "englishSource": "Rebuild from recovery data"
+  },
+  "storageRecoveryWorking": {
+    "message": "Перевірка збережених даних гаманця…",
+    "englishSource": "Checking retained wallet data…"
+  },
+  "storageRecoveryVerified": {
+    "message": "Сховище гаманця відновлено",
+    "englishSource": "Wallet storage recovered"
+  },
+  "storageRecoveryFailed": {
+    "message": "Не вдалося перевірити сховище гаманця. За потреби звільніть місце на диску та спробуйте ще раз. Дії гаманця залишаються призупиненими.",
+    "englishSource": "Could not verify wallet storage. Free up disk space if needed, then try again. Wallet actions remain paused."
+  },
+  "storageRecoveryUnlockOptions": {
+    "message": "Повернутися до параметрів розблокування",
+    "englishSource": "Return to unlock options"
+  },
+  "storageRecoveryProgress": {
+    "message": "Перевірено $verifiedAccounts$ із $expectedAccounts$ акаунтів і $verifiedNotes$ із $expectedNotes$ нот.",
+    "englishSource": "Verified $verifiedAccounts$ of $expectedAccounts$ accounts and $verifiedNotes$ of $expectedNotes$ notes.",
+    "placeholders": {
+      "verifiedaccounts": {
+        "content": "$1"
+      },
+      "expectedaccounts": {
+        "content": "$2"
+      },
+      "verifiednotes": {
+        "content": "$3"
+      },
+      "expectednotes": {
+        "content": "$4"
       }
     }
   }

@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { useBackWithFallback } from 'app/hooks/useBackWithFallback';
 import { Icon, IconName } from 'app/icons/v2';
 import { Button, ButtonVariant, Card, ErrorLine, Notice, Pill, UsdAmount } from 'components/ui';
+import { EmptyState } from 'components/ui/EmptyState';
 import { SubPageLayout } from 'components/ui/SubPageLayout';
 import { usePredictionsStore } from 'lib/predictions/store';
 import { decodeOutcome, outcomeCoin } from 'lib/predictions/venues/hyperliquid-hip4/encoding';
@@ -155,9 +156,7 @@ export const PredictionsPositionDetail: FC<PredictionsPositionDetailProps> = ({ 
         commandTitle={t('predictionsPositionDetailTitle')}
         onBack={handleBack}
       >
-        <Card surface="fill" className="p-6 text-center text-body-sm text-muted">
-          {t('predictionsOutcomeNotFound')}
-        </Card>
+        <EmptyState size="compact" icon={IconName.Predictions} title={t('predictionsOutcomeNotFound')} />
       </SubPageLayout>
     );
   }

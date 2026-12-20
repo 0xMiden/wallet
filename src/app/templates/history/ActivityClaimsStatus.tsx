@@ -41,7 +41,7 @@ export const RestoreDeclinedTransfers = ({ count, onRestore }: { count: number; 
   if (count === 0) return null;
 
   return (
-    <div className="flex items-center justify-between gap-2 px-4 pt-3 text-xs text-text-secondary-token">
+    <div className="flex items-center justify-between gap-2 px-4 pt-3 text-xs text-muted">
       <span>{t('activityHiddenTransfers', { count })}</span>
       <Button
         variant={ButtonVariant.Secondary}

@@ -27,8 +27,9 @@
 
 import React from 'react';
 
-import { act, cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 
+import { WalletSurfaceGate } from 'app/pages/WalletStorageRecovery';
 import { backgroundLockPending } from 'lib/lock-up/background-lock';
 import { useMarketsWatchlistStore } from 'lib/markets/watchlist-store';
 import { setMidenNameDeployment } from 'lib/miden/name/deployment';
@@ -53,7 +54,15 @@ const mockLocation: { pathname: string; search: string; trigger: string | null }
 const mockEnv = { popup: false, fullPage: false, sidePanel: false, confirmWindow: false };
 var mockExtension = { value: false };
 let mockAccount: { publicKey: string } | null = { publicKey: 'account-a' };
-const mockMiden = { ready: false, locked: false, hydrated: false };
+const mockRebuildWalletStorage = jest.fn();
+let mockMiden = {
+  ready: false,
+  locked: false,
+  hydrated: false,
+  storageUnavailable: false,
+  storageFailure: undefined as string | undefined,
+  rebuildWalletStorage: mockRebuildWalletStorage
+};
 const mockSwapEnabled = { value: true };
 const mockRewardsUiEnabled = { value: false };
 const mockPerpsAvailability = {
@@ -153,6 +162,17 @@ jest.mock('lib/miden-chain/effective-endpoints', () => ({
   subscribeEffectiveEndpoints: () => () => {},
   getActiveOverride: () => null,
   hasCustomEndpointOverride: () => false
+}));
+
+jest.mock('app/templates/SeedBackupGate', () => ({
+  SeedBackupGate: ({ children }: React.PropsWithChildren) => <>{children}</>
+}));
+
+jest.mock('react-i18next', () => ({
+  ...jest.requireActual('react-i18next'),
+  useTranslation: () => ({
+    t: (key: string, values?: Record<string, number>) => (values ? `${key} ${Object.values(values).join(' ')}` : key)
+  })
 }));
 
 // App-lifecycle telemetry (`open` / `return`) is a leaf concern here and has its
@@ -504,13 +524,14 @@ type Ctx = {
   ready?: boolean;
   locked?: boolean;
   hydrated?: boolean;
+  storageUnavailable?: boolean;
   popup?: boolean;
   fullPage?: boolean;
   sidePanel?: boolean;
   confirmWindow?: boolean;
 };
 
-function renderAt(pathname: string, ctx: Ctx = {}, trigger: string | null = null) {
+function renderAt(pathname: string, ctx: Ctx = {}, trigger: string | null = null, page = <PageRouter />) {
   const qIdx = pathname.indexOf('?');
   mockLocation.pathname = qIdx >= 0 ? pathname.slice(0, qIdx) : pathname;
   mockLocation.search = qIdx >= 0 ? pathname.slice(qIdx) : '';
@@ -522,7 +543,9 @@ function renderAt(pathname: string, ctx: Ctx = {}, trigger: string | null = null
   mockMiden.ready = ctx.ready ?? false;
   mockMiden.locked = ctx.locked ?? false;
   mockMiden.hydrated = ctx.hydrated ?? false;
-  return render(<PageRouter />);
+  mockMiden.storageUnavailable = ctx.storageUnavailable ?? false;
+  mockMiden.storageFailure = ctx.storageUnavailable ? 'original-failure' : undefined;
+  return render(page);
 }
 
 describe('Command routing', () => {
@@ -723,6 +746,128 @@ beforeEach(() => {
   mockExtension.value = false;
   mockTelemetryChoice.made = false;
   act(() => backgroundLockPending.set(false));
+});
+
+describe('wallet storage recovery', () => {
+  const RoutedWallet = () => (
+    <WalletSurfaceGate>
+      <PageRouter />
+    </WalletSurfaceGate>
+  );
+
+  it('replaces an open wallet until the user rebuilds and storage is verified', async () => {
+    const { rerender } = renderAt('/', ready, null, <RoutedWallet />);
+    expect(screen.getByTestId('explore')).toBeInTheDocument();
+
+    mockMiden.storageUnavailable = true;
+    rerender(<RoutedWallet />);
+
+    expect(screen.getByRole('heading', { name: 'storageRecoveryTitle' })).toHaveFocus();
+    expect(screen.queryByTestId('explore')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('mainnet-countdown-banner')).not.toBeInTheDocument();
+    expect(mockRebuildWalletStorage).not.toHaveBeenCalled();
+
+    let finish = () => {};
+    mockRebuildWalletStorage.mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          finish = () => resolve({ verifiedAccounts: 1, expectedAccounts: 1, verifiedNotes: 2, expectedNotes: 2 });
+        })
+    );
+
+    const rebuild = screen.getByRole('button', { name: 'storageRecoveryRebuild' });
+    fireEvent.click(rebuild);
+    expect(rebuild).toBeDisabled();
+    expect(screen.getByRole('status')).toHaveTextContent('storageRecoveryWorking');
+    expect(mockRebuildWalletStorage).toHaveBeenCalledTimes(1);
+
+    await act(async () => finish());
+    expect(screen.getByRole('status')).toHaveTextContent('storageRecoveryProgress 1 1 2 2');
+
+    mockMiden.storageUnavailable = false;
+    rerender(<RoutedWallet />);
+    expect(screen.getByRole('heading', { name: 'storageRecoveryVerified' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'continue' }));
+    expect(screen.getByTestId('explore')).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'storageRecoveryTitle' })).not.toBeInTheDocument();
+  });
+
+  it('returns to the wallet after a verified recovery is interrupted by lock and healthy unlock', async () => {
+    mockRebuildWalletStorage.mockResolvedValueOnce({
+      verifiedAccounts: 1,
+      expectedAccounts: 1,
+      verifiedNotes: 1,
+      expectedNotes: 1
+    });
+    const { rerender } = renderAt('/', { ...ready, storageUnavailable: true }, null, <RoutedWallet />);
+    fireEvent.click(screen.getByRole('button', { name: 'storageRecoveryRebuild' }));
+    await screen.findByRole('heading', { name: 'storageRecoveryVerified' });
+
+    mockMiden = { ...mockMiden, storageUnavailable: false, storageFailure: undefined, locked: true };
+    rerender(<RoutedWallet />);
+    expect(screen.getByTestId('unlock')).toBeInTheDocument();
+
+    mockMiden = { ...mockMiden, locked: false };
+    rerender(<RoutedWallet />);
+    expect(screen.getByTestId('explore')).toBeInTheDocument();
+    expect(mockRebuildWalletStorage).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the verified recovery screen when a pending lock does not complete', async () => {
+    mockRebuildWalletStorage.mockResolvedValueOnce({
+      verifiedAccounts: 1,
+      expectedAccounts: 1,
+      verifiedNotes: 1,
+      expectedNotes: 1
+    });
+    const { rerender } = renderAt('/', { ...ready, storageUnavailable: true }, null, <RoutedWallet />);
+    fireEvent.click(screen.getByRole('button', { name: 'storageRecoveryRebuild' }));
+    await screen.findByRole('heading', { name: 'storageRecoveryVerified' });
+
+    mockMiden.storageUnavailable = false;
+    mockMiden.storageFailure = undefined;
+    rerender(<RoutedWallet />);
+    act(() => backgroundLockPending.set(true));
+    act(() => backgroundLockPending.set(false));
+
+    expect(screen.getByRole('heading', { name: 'storageRecoveryVerified' })).toBeInTheDocument();
+    expect(mockRebuildWalletStorage).toHaveBeenCalledTimes(1);
+  });
+
+  it('offers a new rebuild when a different storage failure follows a verified recovery', async () => {
+    mockRebuildWalletStorage.mockResolvedValueOnce({
+      verifiedAccounts: 1,
+      expectedAccounts: 1,
+      verifiedNotes: 1,
+      expectedNotes: 1
+    });
+    const { rerender } = renderAt('/', { ...ready, storageUnavailable: true }, null, <RoutedWallet />);
+    fireEvent.click(screen.getByRole('button', { name: 'storageRecoveryRebuild' }));
+    await screen.findByRole('heading', { name: 'storageRecoveryVerified' });
+
+    mockMiden.storageFailure = 'second-failure';
+    rerender(<RoutedWallet />);
+    expect(screen.getByRole('button', { name: 'storageRecoveryRebuild' })).toBeEnabled();
+    expect(mockRebuildWalletStorage).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps a direct financial route paused when rebuilding fails', async () => {
+    mockRebuildWalletStorage.mockRejectedValueOnce(new Error('verification failed'));
+    renderAt('/send/review', { ...ready, storageUnavailable: true }, null, <RoutedWallet />);
+
+    const rebuild = screen.getByRole('button', { name: 'storageRecoveryRebuild' });
+    fireEvent.click(rebuild);
+
+    expect(await screen.findByText('storageRecoveryFailed')).toBeInTheDocument();
+    expect(screen.queryByTestId('review-transaction')).not.toBeInTheDocument();
+    expect(rebuild).toBeEnabled();
+  });
+
+  it('keeps a locked wallet on the unlock screen', () => {
+    renderAt('/', { ...ready, locked: true, storageUnavailable: true }, null, <RoutedWallet />);
+    expect(screen.getByTestId('unlock')).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'storageRecoveryTitle' })).not.toBeInTheDocument();
+  });
 });
 
 describe('app/PageRouter — no network banner', () => {
@@ -1002,11 +1147,11 @@ describe('app/PageRouter — ready tab & full-screen routes', () => {
     renderAt(`/arcade/${page}`, { ...ready, locked: true });
     expect(screen.queryByTestId(`arcade-${page}`)).toBeNull();
   });
-  it('/history/:programId passes the program id into AllHistory inside FullScreenPage', () => {
+  it('/history/:programId passes the program id into AllHistory inside TabLayout', () => {
     renderAt('/history/prog-1', ready);
     const el = screen.getByTestId('all-history');
-    expect(screen.getByTestId('full-screen-page')).toContainElement(el);
-    expect(screen.getByTestId('full-screen-page')).toHaveAttribute('data-entrance', 'slide');
+    expect(screen.getByTestId('tab-layout')).toContainElement(el);
+    expect(screen.queryByTestId('full-screen-page')).not.toBeInTheDocument();
     expect(el).toHaveAttribute('data-program-id', 'prog-1');
   });
 
@@ -1021,8 +1166,14 @@ describe('app/PageRouter — ready tab & full-screen routes', () => {
     expect(container.querySelectorAll('[data-page-layer]')).toHaveLength(1);
     expect(container.querySelector('[data-page-layer]')).toBe(tabs);
 
-    // A slide page stacks over the tabs layer, which stays mounted beneath it.
+    // Activity is a tab now, so it swaps into the same layer too.
     mockLocation.pathname = '/history';
+    rerender(<PageRouter />);
+    expect(container.querySelectorAll('[data-page-layer]')).toHaveLength(1);
+    expect(container.querySelector('[data-page-layer]')).toBe(tabs);
+
+    // A slide page (Markets, pushed from the topbar) stacks over the tabs layer, which stays mounted beneath it.
+    mockLocation.pathname = '/markets';
     rerender(<PageRouter />);
     expect(container.querySelectorAll('[data-page-layer]')).toHaveLength(2);
     expect(tabs?.isConnected).toBe(true);
@@ -1139,14 +1290,15 @@ describe('app/PageRouter — ready tab & full-screen routes', () => {
     expect(screen.getByTestId('tab-layout')).toContainElement(screen.getByTestId('receive'));
   });
 
-  it('sends the retired /pending-notes to Activity in a sliding FullScreenPage with its Pending filter chosen', () => {
+  it('sends the retired /pending-notes to the Activity tab with its Pending filter chosen', () => {
     renderAt('/pending-notes', ready);
     expect(screen.getByTestId('redirect')).toHaveAttribute('data-to', '/history?filter=pending&view=list');
     cleanup();
 
-    // Where that redirect lands: the Activity page pushed over the tab stack.
+    // Where that redirect lands: the Activity tab inside TabLayout.
     renderAt('/history', ready);
-    expect(screen.getByTestId('full-screen-page')).toContainElement(screen.getByTestId('all-history'));
+    expect(screen.getByTestId('tab-layout')).toContainElement(screen.getByTestId('all-history'));
+    expect(screen.queryByTestId('full-screen-page')).not.toBeInTheDocument();
   });
 
   it('/history-details/:transactionId passes the id into HistoryDetails', () => {
@@ -1531,13 +1683,15 @@ describe('app/PageRouter — Perps routes and compliance guards', () => {
     expect(screen.getByTestId('perps-position')).toHaveAttribute('data-coin', 'BTC');
   });
 
-  it('renders /perps inside TabLayout and subroutes in FullScreenPage when trade is enabled', () => {
+  it('renders /perps and its subroutes in sliding FullScreenPages when trade is enabled', () => {
     mockPerpsAvailability.canOpenPerps = true;
     mockPerpsAvailability.tradeAvailable = true;
     mockPerpsAvailability.recoveryAvailable = true;
 
     const { unmount } = renderAt('/perps', ready);
-    expect(screen.getByTestId('tab-layout')).toContainElement(screen.getByTestId('markets-root'));
+    expect(screen.getByTestId('full-screen-page')).toContainElement(screen.getByTestId('markets-root'));
+    expect(screen.getByTestId('full-screen-page')).toHaveAttribute('data-entrance', 'slide');
+    expect(screen.queryByTestId('tab-layout')).not.toBeInTheDocument();
     expect(screen.getByTestId('markets-root')).toHaveAttribute('data-initial-lens', 'perps');
     unmount();
 
@@ -1667,15 +1821,16 @@ describe('app/PageRouter — Predictions routes and compliance guards', () => {
     expect(screen.queryByTestId('predictions-root')).not.toBeInTheDocument();
   });
 
-  it('renders /predictions inside TabLayout and subroutes in FullScreenPage when enabled', () => {
+  it('renders /predictions and its subroutes in sliding FullScreenPages when enabled', () => {
     mockPredictionsAvailability.canOpenPredictions = true;
     mockPredictionsAvailability.tradeAvailable = true;
     mockPredictionsAvailability.recoveryAvailable = true;
 
     const { unmount } = renderAt('/predictions', ready);
-    expect(screen.getByTestId('tab-layout')).toContainElement(screen.getByTestId('markets-root'));
+    expect(screen.getByTestId('full-screen-page')).toContainElement(screen.getByTestId('markets-root'));
+    expect(screen.getByTestId('full-screen-page')).toHaveAttribute('data-entrance', 'slide');
     expect(screen.getByTestId('markets-root')).toHaveAttribute('data-initial-lens', 'predictions');
-    expect(screen.queryByTestId('full-screen-page')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('tab-layout')).not.toBeInTheDocument();
     unmount();
 
     renderAt('/predictions/event/101', ready);
@@ -1848,9 +2003,11 @@ describe('app/PageRouter - unified /markets routes', () => {
     ['/markets/predictions', 'predictions'],
     ['/perps', 'perps'],
     ['/predictions', 'predictions']
-  ] as const)('renders %s inside TabLayout and Command mode with initialLens=%s', (path, lens) => {
+  ] as const)('renders %s in a sliding FullScreenPage and Command mode with initialLens=%s', (path, lens) => {
     const { unmount } = renderAt(path, ready);
-    expect(screen.getByTestId('tab-layout')).toContainElement(screen.getByTestId('markets-root'));
+    expect(screen.getByTestId('full-screen-page')).toContainElement(screen.getByTestId('markets-root'));
+    expect(screen.getByTestId('full-screen-page')).toHaveAttribute('data-entrance', 'slide');
+    expect(screen.queryByTestId('tab-layout')).not.toBeInTheDocument();
     expect(screen.getByTestId('markets-root')).toHaveAttribute('data-initial-lens', lens);
     expect(screen.getByTestId('markets-root')).toHaveAttribute('data-route-path', path);
     unmount();

@@ -1523,6 +1523,10 @@
     "message": "곧 제공될 예정",
     "englishSource": "Coming soon"
   },
+  "badgesStatSoon": {
+    "message": "곧",
+    "englishSource": "Soon"
+  },
   "badgesEarnedFraction": {
     "message": "$earned$/$total$",
     "englishSource": "$earned$/$total$",
@@ -1559,6 +1563,14 @@
         "content": "$1"
       }
     }
+  },
+  "newBadge": {
+    "message": "새 배지",
+    "englishSource": "New badge"
+  },
+  "viewMyBadges": {
+    "message": "내 배지 보기",
+    "englishSource": "View my badges"
   },
   "badgeLockedLabel": {
     "message": "$badge$, 잠김",
@@ -2278,6 +2290,36 @@
   "youReceived": {
     "message": "귀하께서는",
     "englishSource": "You received"
+  },
+  "youSent": {
+    "message": "보냈습니다",
+    "englishSource": "You sent"
+  },
+  "youBridged": {
+    "message": "브리지했습니다",
+    "englishSource": "You bridged"
+  },
+  "bridgedToNetwork": {
+    "message": "$network$로",
+    "englishSource": "to $network$",
+    "placeholders": {
+      "network": {
+        "content": "$1"
+      }
+    }
+  },
+  "bridgeTrackedInActivity": {
+    "message": "자금이 Miden을 떠났습니다. $network$에 도착할 때까지 활동에서 추적됩니다.",
+    "englishSource": "Your funds have left Miden. Activity tracks them until they arrive on $network$.",
+    "placeholders": {
+      "network": {
+        "content": "$1"
+      }
+    }
+  },
+  "bridgeTrackedInActivityNoNetwork": {
+    "message": "자금이 Miden을 떠났습니다. 도착할 때까지 활동에서 추적됩니다.",
+    "englishSource": "Your funds have left Miden. Activity tracks them until they arrive."
   },
   "privateKey": {
     "message": "개인 키",
@@ -3529,8 +3571,8 @@
     "englishSource": "to"
   },
   "breadWalletDescription": {
-    "message": "Bread Wallet은 디지털 자금을 사생활을 보호하면서 간편하고 안전하게 관리할 수 있는 방법입니다.",
-    "englishSource": "Bread Wallet is a simple and secure way to manage your digital money privately."
+    "message": "Miden의 Bread Wallet은 디지털 자금을 사생활을 보호하면서 간편하고 안전하게 관리할 수 있는 방법입니다.",
+    "englishSource": "Bread Wallet by Miden is a simple and secure way to manage your digital money privately."
   },
   "recoverYourAccount": {
     "message": "계정 복구하기",
@@ -9116,6 +9158,14 @@
   "bridgeInTitle": {
     "message": "브리지 인",
     "englishSource": "Bridge in"
+  },
+  "bridgeInBannerTitle": {
+    "message": "암호화폐를 Miden으로 가져오기",
+    "englishSource": "Bring your crypto to Miden"
+  },
+  "bridgeInBannerBody": {
+    "message": "Ethereum, Bitcoin 등 다양한 네트워크에서.",
+    "englishSource": "From Ethereum, Bitcoin and more."
   },
   "bridgeDepositTokensUnavailable": {
     "message": "브리지의 토큰 목록을 불러올 수 없어 일부 토큰이 누락되었을 수 있습니다. 나중에 다시 시도해 주세요.",
@@ -17982,6 +18032,52 @@
     "placeholders": {
       "time": {
         "content": "$1"
+      }
+    }
+  },
+  "storageRecoveryTitle": {
+    "message": "지갑 저장소를 사용할 수 없음",
+    "englishSource": "Wallet storage unavailable"
+  },
+  "storageRecoveryDescription": {
+    "message": "Bread 에서 이 기기의 지갑 데이터를 읽을 수 없습니다. 복구가 확인될 때까지 잔액 및 지갑 작업이 일시 중지됩니다.",
+    "englishSource": "Bread could not read your wallet data on this device. Balances and wallet actions are paused until recovery is verified."
+  },
+  "storageRecoveryRebuild": {
+    "message": "복구 데이터에서 다시 빌드",
+    "englishSource": "Rebuild from recovery data"
+  },
+  "storageRecoveryWorking": {
+    "message": "보존된 지갑 데이터를 확인하는 중…",
+    "englishSource": "Checking retained wallet data…"
+  },
+  "storageRecoveryVerified": {
+    "message": "지갑 저장소 복구됨",
+    "englishSource": "Wallet storage recovered"
+  },
+  "storageRecoveryFailed": {
+    "message": "지갑 저장소를 확인할 수 없습니다. 필요한 경우 디스크 공간을 확보한 후 다시 시도하세요. 지갑 작업은 계속 일시 중지됩니다.",
+    "englishSource": "Could not verify wallet storage. Free up disk space if needed, then try again. Wallet actions remain paused."
+  },
+  "storageRecoveryUnlockOptions": {
+    "message": "잠금 해제 옵션으로 돌아가기",
+    "englishSource": "Return to unlock options"
+  },
+  "storageRecoveryProgress": {
+    "message": "계정 $expectedAccounts$개 중 $verifiedAccounts$개 및 노트 $expectedNotes$개 중 $verifiedNotes$개 확인됨.",
+    "englishSource": "Verified $verifiedAccounts$ of $expectedAccounts$ accounts and $verifiedNotes$ of $expectedNotes$ notes.",
+    "placeholders": {
+      "verifiedaccounts": {
+        "content": "$1"
+      },
+      "expectedaccounts": {
+        "content": "$2"
+      },
+      "verifiednotes": {
+        "content": "$3"
+      },
+      "expectednotes": {
+        "content": "$4"
       }
     }
   }

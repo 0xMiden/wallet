@@ -1523,6 +1523,10 @@
     "message": "Próximamente",
     "englishSource": "Coming soon"
   },
+  "badgesStatSoon": {
+    "message": "Pronto",
+    "englishSource": "Soon"
+  },
   "badgesEarnedFraction": {
     "message": "$earned$/$total$",
     "englishSource": "$earned$/$total$",
@@ -1559,6 +1563,14 @@
         "content": "$1"
       }
     }
+  },
+  "newBadge": {
+    "message": "Nueva insignia",
+    "englishSource": "New badge"
+  },
+  "viewMyBadges": {
+    "message": "Ver mis insignias",
+    "englishSource": "View my badges"
   },
   "badgeLockedLabel": {
     "message": "$badge$, bloqueada",
@@ -2278,6 +2290,36 @@
   "youReceived": {
     "message": "Has recibido",
     "englishSource": "You received"
+  },
+  "youSent": {
+    "message": "Has enviado",
+    "englishSource": "You sent"
+  },
+  "youBridged": {
+    "message": "Has transferido por puente",
+    "englishSource": "You bridged"
+  },
+  "bridgedToNetwork": {
+    "message": "a $network$",
+    "englishSource": "to $network$",
+    "placeholders": {
+      "network": {
+        "content": "$1"
+      }
+    }
+  },
+  "bridgeTrackedInActivity": {
+    "message": "Tus fondos han salido de Miden. Actividad los sigue hasta que lleguen a $network$.",
+    "englishSource": "Your funds have left Miden. Activity tracks them until they arrive on $network$.",
+    "placeholders": {
+      "network": {
+        "content": "$1"
+      }
+    }
+  },
+  "bridgeTrackedInActivityNoNetwork": {
+    "message": "Tus fondos han salido de Miden. Actividad los sigue hasta que lleguen.",
+    "englishSource": "Your funds have left Miden. Activity tracks them until they arrive."
   },
   "privateKey": {
     "message": "Clave privada",
@@ -3529,8 +3571,8 @@
     "englishSource": "to"
   },
   "breadWalletDescription": {
-    "message": "Bread Wallet es una forma sencilla y segura de gestionar tu dinero digital de forma privada.",
-    "englishSource": "Bread Wallet is a simple and secure way to manage your digital money privately."
+    "message": "Bread Wallet de Miden es una forma sencilla y segura de gestionar tu dinero digital de forma privada.",
+    "englishSource": "Bread Wallet by Miden is a simple and secure way to manage your digital money privately."
   },
   "recoverYourAccount": {
     "message": "Recuperar tu cuenta",
@@ -9122,6 +9164,14 @@
   "bridgeInTitle": {
     "message": "Puente en",
     "englishSource": "Bridge in"
+  },
+  "bridgeInBannerTitle": {
+    "message": "Trae tus criptos a Miden",
+    "englishSource": "Bring your crypto to Miden"
+  },
+  "bridgeInBannerBody": {
+    "message": "Desde Ethereum, Bitcoin y más.",
+    "englishSource": "From Ethereum, Bitcoin and more."
   },
   "bridgeDepositTokensUnavailable": {
     "message": "No se ha podido cargar la lista de tokens del puente, por lo que es posible que falten algunos tokens. Inténtalo de nuevo más tarde.",
@@ -17990,6 +18040,52 @@
     "placeholders": {
       "time": {
         "content": "$1"
+      }
+    }
+  },
+  "storageRecoveryTitle": {
+    "message": "Almacenamiento de la wallet no disponible",
+    "englishSource": "Wallet storage unavailable"
+  },
+  "storageRecoveryDescription": {
+    "message": "Bread no pudo leer los datos de tu wallet en este dispositivo. Los saldos y las acciones de la wallet están en pausa hasta que se verifique la recuperación.",
+    "englishSource": "Bread could not read your wallet data on this device. Balances and wallet actions are paused until recovery is verified."
+  },
+  "storageRecoveryRebuild": {
+    "message": "Reconstruir desde los datos de recuperación",
+    "englishSource": "Rebuild from recovery data"
+  },
+  "storageRecoveryWorking": {
+    "message": "Comprobando los datos conservados de la wallet…",
+    "englishSource": "Checking retained wallet data…"
+  },
+  "storageRecoveryVerified": {
+    "message": "Almacenamiento de la wallet recuperado",
+    "englishSource": "Wallet storage recovered"
+  },
+  "storageRecoveryFailed": {
+    "message": "No se pudo verificar el almacenamiento de la wallet. Libera espacio en disco si es necesario e inténtalo de nuevo. Las acciones de la wallet siguen en pausa.",
+    "englishSource": "Could not verify wallet storage. Free up disk space if needed, then try again. Wallet actions remain paused."
+  },
+  "storageRecoveryUnlockOptions": {
+    "message": "Volver a las opciones de desbloqueo",
+    "englishSource": "Return to unlock options"
+  },
+  "storageRecoveryProgress": {
+    "message": "Verificadas $verifiedAccounts$ de $expectedAccounts$ cuentas y $verifiedNotes$ de $expectedNotes$ notas.",
+    "englishSource": "Verified $verifiedAccounts$ of $expectedAccounts$ accounts and $verifiedNotes$ of $expectedNotes$ notes.",
+    "placeholders": {
+      "verifiedaccounts": {
+        "content": "$1"
+      },
+      "expectedaccounts": {
+        "content": "$2"
+      },
+      "verifiednotes": {
+        "content": "$3"
+      },
+      "expectednotes": {
+        "content": "$4"
       }
     }
   }

@@ -59,6 +59,12 @@ import {
   savePlain,
   STORAGE_ITEM_NOT_FOUND
 } from 'lib/miden/back/safe-storage';
+import { refundWrapMigrationAttempt, spendWrapMigrationAttempt } from 'lib/miden/back/wrap-migration-budget';
+import {
+  reportWrapMigrated,
+  reportWrapMigrationFailed,
+  type WrapMigrationStage
+} from 'lib/miden/back/wrap-migration-report';
 import type { ClaimPacketSecretBundle } from 'lib/miden/claim-links/types';
 import { signableArbitraryElements } from 'lib/miden/dapp-sign-inputs';
 import { DAPP_SIGN_RULE } from 'lib/miden/dapp-sign-rule';
@@ -130,6 +136,7 @@ import { WalletType } from 'screens/onboarding/types';
 
 import { fieldWordFromBase64 } from './login-word';
 import { midenClientProxy } from './miden-client-proxy';
+import { StorageJournal } from './storage-journal';
 import {
   MNEMONIC_PATTERN,
   importedAccountBackupFailure,
@@ -539,8 +546,10 @@ export class Vault {
   // `syncRealmInsertKeySink`). An adopted vault asserts the slot is its own first
   // inside every hold in which it inserts (#878).
   readonly insertKeySink: ReturnType<typeof insertKeyCallbackWrapper>;
+  readonly storageJournal: StorageJournal;
 
   constructor(private vaultKey: CryptoKey) {
+    this.storageJournal = new StorageJournal(vaultKey);
     this.insertKeySink = insertKeyCallbackWrapper(vaultKey);
     installRealmKeystore({ insertKey: this.insertKeySink });
   }
@@ -995,11 +1004,25 @@ export class Vault {
       ? (await import('lib/desktop/secure-storage')).decryptWithHardwareKey
       : (await import('lib/biometric')).decryptWithHardwareKey;
 
-    const vaultKeyBase64 = await decryptWithHardwareKey(
-      encryptedVaultKey,
-      rewrapped => replaceHardwareWrapper(encryptedVaultKey, rewrapped),
-      { reason: authPromptReason(purpose), revealHotKey }
-    );
+    // The platform replaces an older wrapper only while this app version has a migration attempt left.
+    const rewrap = await spendWrapMigrationAttempt('vaultKey');
+    let vaultKeyBase64: string;
+    try {
+      vaultKeyBase64 = await decryptWithHardwareKey(
+        encryptedVaultKey,
+        rewrapped => replaceHardwareWrapper(encryptedVaultKey, rewrapped),
+        {
+          reason: authPromptReason(purpose),
+          revealHotKey,
+          rewrap,
+          onRewrapFailed: () => reportWrapMigrationFailed('vault_key', 'native_rewrap')
+        }
+      );
+    } catch (error) {
+      // The decrypt did not complete (a cancelled prompt, for example), so no migration was tried.
+      if (rewrap) await refundWrapMigrationAttempt('vaultKey');
+      throw error;
+    }
     const vaultKeyBytes = new Uint8Array(Buffer.from(vaultKeyBase64, 'base64'));
     return Passworder.importVaultKey(vaultKeyBytes);
   }
@@ -3537,6 +3560,53 @@ export class Vault {
   }
 
   /**
+   * Move the hot key of each account to the current wrap format of the native plugin (see `rewrapHotKey` in
+   * `lib/secure-hot-key`), and store each blob that changed. Only mobile has a native wrapper. Unlock runs it on the
+   * accounts write queue, so no account write can release a key between the read and the write of its blob. A key
+   * that fails is logged and skipped: its old blob still signs, and the next unlock tries it again. When no blob
+   * changes, it writes nothing, so a second run is a no-op.
+   *
+   * Each pass reserves one attempt from the migration budget of this app version (see `wrap-migration-budget`)
+   * before calling native code. If no key fails, it gives the attempt back, so the native cleanup of older wrapper
+   * keys continues at later unlocks. With no attempt left, or when the budget cannot record one, the pass does not run.
+   */
+  async rewrapHotKeys(): Promise<void> {
+    if (!isMobile()) return;
+    // The accounts are read before the reservation: a read that rejects ends the pass without spending an attempt.
+    const hotPublicKeys = new Set<string>();
+    for (const account of await this.fetchAccounts()) {
+      if (account.hotPublicKey) hotPublicKeys.add(account.hotPublicKey);
+    }
+    if (!(await spendWrapMigrationAttempt('hotKeys'))) return;
+    let migrated = false;
+    // The first failure of the pass: one pass sends at most one failure report.
+    let failure: { stage: WrapMigrationStage; cause: Error | undefined } | undefined;
+    for (const hotPublicKey of hotPublicKeys) {
+      let stage: WrapMigrationStage = 'blob_read';
+      try {
+        const storageKey = accAuthSecretKeyStrgKey(hotPublicKey);
+        if (!(await isStored(storageKey))) continue;
+        const ciphertext = await fetchAndDecryptOne<string>(storageKey, this.vaultKey);
+        stage = 'native_rewrap';
+        const rewrapped = await secureHotKey.rewrapHotKey(ciphertext);
+        if (rewrapped === ciphertext) continue;
+        stage = 'store_write';
+        await encryptAndSaveMany([[storageKey, rewrapped]], this.vaultKey);
+        migrated = true;
+      } catch (error) {
+        failure ??= { stage, cause: error instanceof Error ? error : undefined };
+        console.warn('[Vault.rewrapHotKeys] skipped a hot key:', error);
+      }
+    }
+    if (migrated) reportWrapMigrated('hot_key');
+    if (failure) {
+      reportWrapMigrationFailed('hot_key', failure.stage, failure.cause);
+    } else {
+      await refundWrapMigrationAttempt('hotKeys');
+    }
+  }
+
+  /**
    * The compressed public key of the backup sync key, as lowercase hex, or null
    * when this wallet has no sync key (no stored phrase and no stored sync key).
    */
@@ -4935,8 +5005,10 @@ async function replaceHardwareWrapper(previous: string, replacement: string): Pr
   try {
     if ((await getPlain<string>(VAULT_KEY_HARDWARE_STORAGE_KEY)) !== previous) return;
     await savePlain(VAULT_KEY_HARDWARE_STORAGE_KEY, replacement);
+    reportWrapMigrated('vault_key');
   } catch (error) {
     console.warn('[Vault] could not replace the hardware wrapper, will retry at the next unlock', error);
+    reportWrapMigrationFailed('vault_key', 'store_write', error instanceof Error ? error : undefined);
   }
 }
 

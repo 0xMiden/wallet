@@ -21,7 +21,7 @@ export interface HomeAlertsBellProps {
 
 /**
  * Persistent home bell button opening the Alerts Hub (`/alerts`) with live unread/urgent state.
- * Matches `topbar-activity-button` (`TabLayout`) and `command-activity-button` (`CommandHeader`).
+ * Matches `topbar-markets-button` (`TabLayout`) and `command-activity-button` (`CommandHeader`).
  */
 export const HomeAlertsBell: FC<HomeAlertsBellProps> = ({ variant = 'topbar', className }) => {
   const { t } = useTranslation();

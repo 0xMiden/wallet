@@ -96,7 +96,7 @@ jest.mock('screens/send-flow/bridge-networks', () => ({
       : { id: 'sepolia', name: 'Sepolia', chainId: 11155111 }
 }));
 jest.mock('screens/send-flow/ScanQrDrawer', () => ({ ScanQrDrawer: () => null }));
-jest.mock('lib/platform', () => ({ isMobile: jest.fn(() => false), isExtension: () => false }));
+jest.mock('lib/platform', () => ({ isMobile: jest.fn(() => false), isExtension: () => false, isIOS: () => false }));
 jest.mock('lib/qr', () => ({ isScanAvailable: jest.fn(() => false), scanQRCode: jest.fn() }));
 jest.mock('@capacitor/clipboard', () => ({ Clipboard: { read: jest.fn() } }));
 const actualUtilsMiden = jest.requireActual<typeof import('utils/miden')>('utils/miden');

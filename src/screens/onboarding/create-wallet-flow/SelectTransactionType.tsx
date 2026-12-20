@@ -129,7 +129,7 @@ export const SelectTransactionTypeScreen: React.FC<SelectTransactionTypeScreenPr
               <ul className="flex flex-1 flex-col mt-6 px-5 divide-y divide-border-light">
                 {option.features.map((feature, index) => (
                   <li key={index} className="flex flex-col py-2 justify-center">
-                    <p className={classNames('text-center text-sm', { 'text-text-muted': !!feature.subtitle })}>
+                    <p className={classNames('text-center text-sm', { 'text-muted': !!feature.subtitle })}>
                       {feature.title}
                     </p>
                     {feature.subtitle && <p className="text-sm text-center">{feature.subtitle}</p>}

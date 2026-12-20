@@ -2,7 +2,9 @@ import React, { FC, useState } from 'react';
 
 import { useTranslation } from 'react-i18next';
 
+import { IconName } from 'app/icons/v2';
 import { Button, ButtonVariant, ErrorLine, Pill } from 'components/ui';
+import { EmptyState } from 'components/ui/EmptyState';
 import type { PerpsMarket, PerpsOpenOrder } from 'lib/perps/types';
 import { Drawer, DrawerContent, DrawerHeader, DrawerTitle } from 'lib/ui/drawer';
 
@@ -46,7 +48,7 @@ export const OpenOrdersDrawer: FC<OpenOrdersDrawerProps> = ({ open, onOpenChange
           <ErrorLine errorId="perpsCancelOrderFailed">{errorMessage}</ErrorLine>
 
           {orders.length === 0 ? (
-            <div className="rounded-2xl bg-fill p-4 text-center text-body-sm text-muted">{t('perpsNoOpenOrders')}</div>
+            <EmptyState size="compact" icon={IconName.List} title={t('perpsNoOpenOrders')} />
           ) : (
             orders.map(order => (
               <div

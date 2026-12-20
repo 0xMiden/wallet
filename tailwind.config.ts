@@ -224,6 +224,7 @@ export default {
         'tx-predictions': 'var(--tx-predictions)',
         'tx-faucet': 'var(--tx-faucet)',
         'tx-other': 'var(--tx-other)',
+        'tx-bridge': 'var(--tx-bridge)',
         'rule-default': 'var(--rule-default)',
         'rule-strong': 'var(--rule-strong)',
         // Design system, direction B. See skills/miden-wallet-frontend/references/design-system.md.
@@ -294,13 +295,12 @@ export default {
       return baseColors;
     })(),
 
-    // Every family resolves to Inter, whose `@font-face` rules live in
-    // src/main.css. Nunito is reached through `--font-heading` there, not here.
     fontFamily: {
-      sans: ['Inter'],
-      serif: ['Inter'],
-      mono: ['Inter'],
-      inter: ['Inter']
+      // The whole app is set in Allo; Nunito covers the scripts Allo lacks, Inter last.
+      sans: ['Allo', 'Nunito', 'Inter'],
+      serif: ['Allo', 'Nunito', 'Inter'],
+      mono: ['Allo', 'Nunito', 'Inter'],
+      inter: ['Allo', 'Nunito', 'Inter']
     },
 
     extend: {
@@ -337,9 +337,8 @@ export default {
       },
       // Custom border radius
       borderRadius: {
+        // Only the tilted Explore art uses it; cards are 16px (`rounded-2xl`) and controls full pills.
         '4xl': '2rem',
-        5: '5px',
-        10: '10px',
         // Design system semantic radii (Foundations · Radius)
         'sm-token': 'var(--radius-sm)',
         'md-token': 'var(--radius-md-token)',

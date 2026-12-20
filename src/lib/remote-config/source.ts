@@ -1,3 +1,4 @@
+import { MIDEN_NETWORK_NAME } from 'lib/miden-chain/networks-config';
 import type { StorageProvider } from 'lib/platform/storage-adapter';
 import { versionedDocumentSource } from 'lib/versioned-document';
 
@@ -23,6 +24,11 @@ function e2eBaseUrl(): string | null {
   if (process.env.MIDEN_E2E_TEST !== 'true') return null;
   const base = process.env.MIDEN_REMOTE_CONFIG_URL;
   return base ? base.replace(/\/+$/, '') : null;
+}
+
+/** Whether `network` expects a published bridge config (`localnet` has one only under an explicit E2E URL). */
+export function hasPublishedBridgeConfig(network: string): boolean {
+  return network !== MIDEN_NETWORK_NAME.LOCALNET || e2eBaseUrl() !== null;
 }
 
 /**

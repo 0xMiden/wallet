@@ -12,6 +12,19 @@
 
 const mockIsExist = jest.fn();
 const mockGetCurrentAccountPublicKey = jest.fn();
+let mockWalletStorageFailure: string | undefined;
+let mockStorageStalled = false;
+let mockCheckStorageImpl: (() => Promise<boolean>) | undefined;
+jest.mock('../storage-health', () => ({
+  ...jest.requireActual('../storage-health'),
+  getWalletStorageFailure: async () => mockWalletStorageFailure,
+  isStorageStalled: () => mockStorageStalled,
+  isStorageStalledNow: async () => mockStorageStalled,
+  checkStorage: () => (mockCheckStorageImpl ? mockCheckStorageImpl() : Promise.resolve(mockStorageStalled)),
+  markWalletStorageUnavailable: async () => {
+    mockWalletStorageFailure = 'missing-account';
+  }
+}));
 jest.mock('../transaction/claim-fee', () => ({
   ...jest.requireActual('../transaction/claim-fee'),
   readClaimFeeContext: jest.fn(jest.requireActual('../transaction/claim-fee').readClaimFeeContext)
@@ -384,6 +397,7 @@ const queuedClaimNoteIds = async (): Promise<string[]> =>
     .sort();
 
 beforeEach(() => {
+  mockWalletStorageFailure = undefined;
   mockInitiateConsumeBatch.mockClear();
   mockBaseFee = 0;
   mockFloorFee = undefined;
@@ -394,7 +408,9 @@ beforeEach(() => {
   mockClient.syncState.mockResolvedValue(undefined);
   mockClient.getConsumableNoteDtos.mockResolvedValue([]);
   mockClient.getAccount.mockResolvedValue(null);
-  mockGetBalanceVaultSnapshot.mockReset().mockResolvedValue(null);
+  mockGetBalanceVaultSnapshot
+    .mockReset()
+    .mockImplementation(async () => (mockStoreAccounts.length ? { vaultAssets: [], accountNonce: '0' } : null));
   mockFetchTokenMetadata.mockResolvedValue({
     decimals: 6,
     symbol: 'TOK',
@@ -448,6 +464,16 @@ describe('computeSyncBackoffMs (gap 14 — exponential backoff + jitter)', () =>
 });
 
 describe('doSync', () => {
+  it('does not publish zero balances when the vault account is missing from IndexedDB', async () => {
+    mockStoreAccounts = [{ publicKey: 'pk-1' }];
+    mockGetBalanceVaultSnapshot.mockResolvedValueOnce(null);
+
+    await doSync();
+
+    expect(mockStorageSet).not.toHaveBeenCalledWith(expect.objectContaining({ miden_sync_data: expect.any(Object) }));
+    expect(mockWalletStorageFailure).toBe('missing-account');
+  });
+
   it('is a no-op when the vault is not set up', async () => {
     mockIsExist.mockResolvedValueOnce(false);
     await doSync();
@@ -1418,43 +1444,41 @@ describe('doSync — syncState timeout + circuit breaker', () => {
     await jest.isolateModulesAsync(async () => {
       const warnSpy = jest.spyOn(console, 'warn').mockImplementation();
       const probe = jest.fn(async () => true);
-      jest.doMock('lib/miden/storage-health', () => ({
-        ...jest.requireActual('lib/miden/storage-health'),
-        checkStorage: probe
-      }));
+      mockCheckStorageImpl = probe;
       const { WasmClientPoisonedError } = jest.requireActual('../sdk/wasm-client-poison');
       mockClient.syncState.mockReset();
       mockClient.syncState.mockRejectedValue(new WasmClientPoisonedError('watchdog'));
 
       const { doSync: isolated } = await import('./sync-manager');
-      for (let i = 0; i < 4; i++) await isolated();
+      try {
+        for (let i = 0; i < 4; i++) await isolated();
+      } finally {
+        mockCheckStorageImpl = undefined;
+      }
 
       expect(probe).toHaveBeenCalledTimes(4);
       expect(mockMarkConnectivityIssue).not.toHaveBeenCalled();
       expect(warnSpy).not.toHaveBeenCalledWith(expect.stringContaining('circuit breaker open'));
-      jest.dontMock('lib/miden/storage-health');
       warnSpy.mockRestore();
     });
   });
 
   it('while storage is stalled a lap neither reads the vault, syncs nor runs the reaper', async () => {
     await jest.isolateModulesAsync(async () => {
-      jest.doMock('lib/miden/storage-health', () => ({
-        ...jest.requireActual('lib/miden/storage-health'),
-        isStorageStalled: () => true,
-        isStorageStalledNow: async () => true,
-        checkStorage: async () => true
-      }));
+      mockStorageStalled = true;
       mockClient.syncState.mockReset();
 
       const { doSync: isolated } = await import('./sync-manager');
-      await isolated();
+      try {
+        await isolated();
+      } finally {
+        mockStorageStalled = false;
+      }
 
       expect(mockIsExist).not.toHaveBeenCalled();
       expect(mockClient.syncState).not.toHaveBeenCalled();
       expect(mockTrimResultBytes).not.toHaveBeenCalled();
       expect(mockBroadcast).toHaveBeenCalledTimes(1);
-      jest.dontMock('lib/miden/storage-health');
     });
   });
 

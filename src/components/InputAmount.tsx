@@ -53,7 +53,7 @@ export const InputAmount: React.FC<InputAmountProps> = ({
     return 'text-5xl';
   }, [value, label]);
 
-  const textColor = useMemo(() => (error ? 'text-red-500' : 'text-ink'), [error]);
+  const textColor = useMemo(() => (error ? 'text-negative-ink' : 'text-ink'), [error]);
 
   const currencyLabel = label || 'USDCX';
 

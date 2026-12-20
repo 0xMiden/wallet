@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 
-import { Trans, useTranslation } from 'react-i18next';
+import { useTranslation } from 'react-i18next';
 
 import { HomeGroupPaneBody } from 'app/layouts/HomeGroupPane';
 import { TokenLogo } from 'components/TokenLogo';
@@ -113,6 +113,7 @@ export const DepositReviewView: React.FC<DepositReviewViewProps> = ({
   const usdText = useUsdEstimateText(receivedUsd);
   const highFee = feeShare !== undefined && feeShare > HIGH_FEE_SHARE;
 
+  const sendText = `${depositAmountText(amount, 'exact')} ${sourceToken.symbol}`;
   return (
     <HomeGroupPaneBody
       top="header"
@@ -152,16 +153,6 @@ export const DepositReviewView: React.FC<DepositReviewViewProps> = ({
           />
           {usdText && <span className={s.HERO_A_USD}>{usdText}</span>}
         </div>
-        <p className={s.SENDPILL} data-testid="deposit-review-send">
-          <Trans
-            i18nKey="depositFlowYouSendFrom"
-            values={{
-              amount: `${depositAmountText(amount, 'exact')} ${sourceToken.symbol}`,
-              network: network.name
-            }}
-            components={{ b: <b className={s.SENDPILL_STRONG} /> }}
-          />
-        </p>
         {highFee && (
           <DepositNotice
             kind="big"
@@ -172,11 +163,29 @@ export const DepositReviewView: React.FC<DepositReviewViewProps> = ({
           </DepositNotice>
         )}
         <DepositFactCard data-testid="deposit-review-facts">
-          <DepositFactRow label={t('depositFlowBridgeFee')} data-testid="deposit-review-fee">
+          <DepositFactRow
+            label={t('depositFlowYouSend')}
+            token={{ faucetId: sourceToken.logoFaucetId }}
+            data-testid="deposit-review-send"
+          >
+            {sendText}
+          </DepositFactRow>
+          <DepositFactRow label={t('from')} data-testid="deposit-review-from">
+            {network.name}
+          </DepositFactRow>
+          <DepositFactRow
+            label={t('depositFlowBridgeFee')}
+            token={bridgeFee.kind === 'amount' ? { faucetId: sourceToken.logoFaucetId } : undefined}
+            data-testid="deposit-review-fee"
+          >
             <DepositFeeValue fee={bridgeFee} symbol={sourceToken.symbol} />
           </DepositFactRow>
           {relayFeeEstimate !== undefined && (
-            <DepositFactRow label={t('depositFlowRelayFeeEstimate')} data-testid="deposit-review-relay-fee-estimate">
+            <DepositFactRow
+              label={t('depositFlowRelayFeeEstimate')}
+              token={relayFeeEstimate.kind === 'amount' ? { faucetId: sourceToken.logoFaucetId } : undefined}
+              data-testid="deposit-review-relay-fee-estimate"
+            >
               <DepositFeeValue fee={relayFeeEstimate} symbol={sourceToken.symbol} />
             </DepositFactRow>
           )}
@@ -185,7 +194,11 @@ export const DepositReviewView: React.FC<DepositReviewViewProps> = ({
               {networkGas ?? t('depositFlowPaidByBread')}
             </DepositFactRow>
           ) : (
-            <DepositFactRow label={relayFeeLabel ?? t('depositFlowRelayFee')} data-testid="deposit-review-relay-fee">
+            <DepositFactRow
+              label={relayFeeLabel ?? t('depositFlowRelayFee')}
+              token={relayFee.kind === 'amount' ? { faucetId: sourceToken.logoFaucetId } : undefined}
+              data-testid="deposit-review-relay-fee"
+            >
               <DepositFeeValue fee={relayFee} symbol={sourceToken.symbol} />
             </DepositFactRow>
           )}

@@ -151,10 +151,10 @@ function buildRowProps(
     const d = bridgeIn ? bridgeInRowDisplay(bridgeConfig, entry, now) : bridgeRowDisplay(bridgeConfig, entry);
     const closed = d.status === 'failed' || d.status === 'expired';
     // An expired deposit got no funds, so nothing failed: the grey of a cancelled row, not the red of a failure.
-    const closedBg = d.status === 'expired' ? 'bg-gray-400' : 'bg-status-negative';
+    const closedBg = d.status === 'expired' ? 'bg-tx-other' : 'bg-status-negative';
     return {
       icon: closed ? <Icon name={IconName.Close} size="sm" fill="currentColor" /> : <SwapIcon className="w-5 h-5" />,
-      iconBg: closed ? closedBg : 'bg-[#777487]',
+      iconBg: closed ? closedBg : 'bg-tx-bridge',
       title:
         entry.bridgeProvider === 'usdcx'
           ? t('usdcxBurnTitle')
@@ -225,14 +225,14 @@ function buildRowProps(
     iconBg = 'bg-status-pending';
   } else if (isCancelled) {
     iconNode = <FailedCrossIcon className="w-3.5 h-3.5" />;
-    iconBg = 'bg-gray-400';
+    iconBg = 'bg-tx-other';
   } else if (faucet) {
     iconNode = <Icon name={IconName.Faucet} size="sm" className="[&_path]:fill-pure-white" fill="currentColor" />;
     iconBg = 'bg-tx-faucet';
     amountDirection = 'positive';
   } else if (isFailed) {
     iconNode = <FailedCrossIcon className="w-3.5 h-3.5" />;
-    iconBg = 'bg-[#CC5D5D]';
+    iconBg = 'bg-status-negative';
   } else if (entry.txType === 'switch-guardian') {
     // A full avatar (ring, cream disc and the Guardian robot), drawn as an image so the row's
     // 16px glyph sizing does not shrink it.
@@ -240,7 +240,7 @@ function buildRowProps(
     iconBg = 'bg-page';
   } else if (isGuardianOp(entry.txType)) {
     iconNode = <Icon name={IconName.Key} size="sm" fill="currentColor" className="text-pure-white" />;
-    iconBg = 'bg-[#777487]';
+    iconBg = 'bg-tx-bridge';
   } else if (entry.txType === 'register-name') {
     // Same glyph and colour as `TransactionIcon`: the row pays for a name.
     iconNode = <Icon name={IconName.User} size="sm" className="[&_path]:fill-pure-white" />;
@@ -272,7 +272,7 @@ function buildRowProps(
     ) : (
       <Icon name={IconName.Earn} size="sm" className="[&_path]:fill-pure-white [&_path]:stroke-pure-white" />
     );
-    iconBg = earnFailed ? 'bg-[#CC5D5D]' : 'bg-tx-earn';
+    iconBg = earnFailed ? 'bg-status-negative' : 'bg-tx-earn';
     amountDirection = 'negative';
   } else {
     iconNode = <Icon name={IconName.More} size="sm" fill="currentColor" className="text-ink" />;

@@ -3,6 +3,7 @@ import React from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { Icon, IconName } from 'app/icons/v2';
+import { DetailCard, DetailRow } from 'components/ui/DetailCard';
 import { TokenAmount } from 'components/ui/TokenAmount';
 import { type AmountDisplayOptions, formatAmountDisplay, formatUsdDisplay } from 'lib/i18n/amount-display';
 import { hapticLight } from 'lib/mobile/haptics';
@@ -92,33 +93,51 @@ export const DepositFeeValue: React.FC<{ fee: DepositFee; symbol: string; minusS
 
 export interface DepositFactRowProps {
   label: string;
+  /** The amount's token: its logo is drawn before the value, as on every receipt amount row. */
+  token?: { faucetId: string | undefined };
   children: React.ReactNode;
   'data-testid'?: string;
 }
 
 const FactCardLayout = React.createContext<DepositLayout>('mobile');
 
-/** One row of a `.dcard`. */
-export const DepositFactRow: React.FC<DepositFactRowProps> = ({ label, children, 'data-testid': dataTestId }) => {
+/** One label/value row of the deposit facts, drawn as the shared `DetailRow`. */
+export const DepositFactRow: React.FC<DepositFactRowProps> = ({
+  label,
+  token,
+  children,
+  'data-testid': dataTestId
+}) => {
   const layout = React.useContext(FactCardLayout);
   return (
-    <div data-testid={dataTestId} className={cn(s.DCARD_ROW, layout === 'extension' && s.DCARD_ROW_EXT)}>
-      <span className={s.ROW_LABEL}>{label}</span>
-      <b className={s.DCARD_VALUE}>{children}</b>
-    </div>
+    <DetailRow
+      label={label}
+      token={token}
+      data-testid={dataTestId}
+      className={cn(layout === 'extension' && s.DCARD_ROW_EXT)}
+    >
+      <span className="tabular-nums">{children}</span>
+    </DetailRow>
   );
 };
 
-/** `.dcard`: rows of label and value with hairlines between them. */
+/**
+ * The deposit facts: rows edge to edge on the page under the 4px rule, with hairlines between them, as on an
+ * Activity receipt.
+ */
 export const DepositFactCard: React.FC<{
   children: React.ReactNode;
   layout?: DepositLayout;
+  /** `false` when the rows already sit right under a rule of the screen's own. */
+  rule?: boolean;
   className?: string;
   'data-testid'?: string;
-}> = ({ children, layout = 'mobile', className, 'data-testid': dataTestId }) => (
+}> = ({ children, layout = 'mobile', rule = true, className, 'data-testid': dataTestId }) => (
   <FactCardLayout.Provider value={layout}>
-    <div data-testid={dataTestId} className={cn(s.DCARD, 'divide-y divide-hairline', className)}>
-      {children}
+    <div data-testid={dataTestId} className={cn('text-left', className)}>
+      <DetailCard face="heading" rule={rule}>
+        {children}
+      </DetailCard>
     </div>
   </FactCardLayout.Provider>
 );
