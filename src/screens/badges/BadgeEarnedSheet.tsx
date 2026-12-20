@@ -179,30 +179,29 @@ export const BadgeEarnedSheet: FC = () => {
   const epochRef = useRef(0);
   const navPendingRef = useRef(false);
   const navTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const clearNavTimer = useCallback(() => {
+    navPendingRef.current = false;
+    if (navTimerRef.current !== null) {
+      clearTimeout(navTimerRef.current);
+      navTimerRef.current = null;
+    }
+  }, []);
 
   useEffect(() => {
     mountedRef.current = true;
     const stopReset = onStorageCleared(() => {
       epochRef.current += 1;
-      navPendingRef.current = false;
-      if (navTimerRef.current !== null) {
-        clearTimeout(navTimerRef.current);
-        navTimerRef.current = null;
-      }
+      clearNavTimer();
       setOpen(false);
       setShowing(null);
     });
     return () => {
       mountedRef.current = false;
       epochRef.current += 1;
-      navPendingRef.current = false;
-      if (navTimerRef.current !== null) {
-        clearTimeout(navTimerRef.current);
-        navTimerRef.current = null;
-      }
+      clearNavTimer();
       stopReset();
     };
-  }, []);
+  }, [clearNavTimer]);
 
   const walletOpen =
     resolveRootView({ locked, ready, hydrated, finishingOnboarding }) === 'app' &&
@@ -223,14 +222,14 @@ export const BadgeEarnedSheet: FC = () => {
 
   useEffect(() => {
     if (!walletOpen) {
-      navPendingRef.current = false;
+      clearNavTimer();
       if (open) setOpen(false);
       return;
     }
     if (open || !next || navPendingRef.current) return;
     setShowing(next);
     setOpen(true);
-  }, [open, walletOpen, next]);
+  }, [open, walletOpen, next, clearNavTimer]);
 
   useHideForegroundDappWhileOpen(open);
 
@@ -238,6 +237,7 @@ export const BadgeEarnedSheet: FC = () => {
     (then?: () => void) => {
       if (!showing) return;
       closedThisSession.add(showing.id);
+      clearNavTimer();
       if (then) navPendingRef.current = true;
       setOpen(false);
       const epoch = epochRef.current;
@@ -245,10 +245,6 @@ export const BadgeEarnedSheet: FC = () => {
       void markBadgesViewed([showing.id], isCurrent).catch(error =>
         console.warn('[badges] could not mark badge viewed', error)
       );
-      if (navTimerRef.current !== null) {
-        clearTimeout(navTimerRef.current);
-        navTimerRef.current = null;
-      }
       // The page opens once the sheet is on its way down, so the two never move against each other.
       if (then) {
         navTimerRef.current = setTimeout(() => {
@@ -257,7 +253,7 @@ export const BadgeEarnedSheet: FC = () => {
         }, 120);
       }
     },
-    [showing]
+    [showing, clearNavTimer]
   );
 
   const rise = (delay: number) =>

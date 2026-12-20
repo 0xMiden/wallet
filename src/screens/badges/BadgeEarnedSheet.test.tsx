@@ -50,9 +50,20 @@ const mockMarkBadgesViewed = jest.fn<Promise<void>, [readonly string[], (() => b
 jest.mock('lib/badges/progress', () => ({
   markBadgesViewed: (ids: readonly string[], isCurrent?: () => boolean) => mockMarkBadgesViewed(ids, isCurrent)
 }));
+let mockOnOpenChange: ((open: boolean) => void) | undefined;
 jest.mock('lib/ui/drawer', () => ({
-  Drawer: ({ open, children }: { open: boolean; children: React.ReactNode }) =>
-    open ? <div data-testid="drawer-open">{children}</div> : null,
+  Drawer: ({
+    open,
+    onOpenChange,
+    children
+  }: {
+    open: boolean;
+    onOpenChange?: (open: boolean) => void;
+    children: React.ReactNode;
+  }) => {
+    mockOnOpenChange = onOpenChange;
+    return open ? <div data-testid="drawer-open">{children}</div> : null;
+  },
   DrawerContent: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
   DrawerTitle: ({ children }: { children: React.ReactNode }) => <h2>{children}</h2>,
   DrawerDescription: ({ children }: { children: React.ReactNode }) => <p>{children}</p>
@@ -66,6 +77,7 @@ describe('BadgeEarnedSheet', () => {
     mockEarned = ['first-send'];
     mockSeen = [];
     mockPendingStorage = false;
+    mockOnOpenChange = undefined;
     jest.clearAllMocks();
     storageCleared();
   });
@@ -126,24 +138,61 @@ describe('BadgeEarnedSheet', () => {
     expect(firstIsCurrent()).toBe(true);
 
     act(() => {
+      mockEarned = [];
+      mockSeen = null;
       storageCleared();
+      view.rerender(<BadgeEarnedSheet />);
     });
     expect(firstIsCurrent()).toBe(false);
+    expect(screen.queryByTestId('drawer-open')).toBeNull();
     act(() => {
       jest.advanceTimersByTime(200);
     });
     expect(mockNavigate).not.toHaveBeenCalled();
 
     mockEarned = ['first-swap'];
+    mockSeen = [];
     view.rerender(<BadgeEarnedSheet />);
     expect(screen.getByTestId('drawer-open')).toBeInTheDocument();
+    expect(screen.getByText('badgeFirstSwap')).toBeInTheDocument();
     fireEvent.click(screen.getByTestId('badge-earned-view'));
+    expect(mockMarkBadgesViewed.mock.calls[1]![0]).toEqual(['first-swap']);
     const secondIsCurrent = mockMarkBadgesViewed.mock.calls[1]![1] as () => boolean;
     expect(secondIsCurrent()).toBe(true);
     act(() => {
       jest.advanceTimersByTime(120);
     });
     expect(mockNavigate).toHaveBeenCalledWith('/me/badges');
+  });
+
+  it('cancels deferred /me/badges navigation when walletOpen flips false before 120ms', () => {
+    const view = render(<BadgeEarnedSheet />);
+    fireEvent.click(screen.getByTestId('badge-earned-view'));
+    expect(mockNavigate).not.toHaveBeenCalled();
+
+    mockLocked = true;
+    view.rerender(<BadgeEarnedSheet />);
+    act(() => {
+      jest.advanceTimersByTime(200);
+    });
+    expect(mockNavigate).not.toHaveBeenCalled();
+  });
+
+  it('clears navPendingRef when close runs without a callback during the 120ms delay', () => {
+    const view = render(<BadgeEarnedSheet />);
+    fireEvent.click(screen.getByTestId('badge-earned-view'));
+    act(() => {
+      mockOnOpenChange?.(false);
+    });
+    act(() => {
+      jest.advanceTimersByTime(200);
+    });
+    expect(mockNavigate).not.toHaveBeenCalled();
+
+    mockEarned = ['first-send', 'first-swap'];
+    view.rerender(<BadgeEarnedSheet />);
+    expect(screen.getByTestId('drawer-open')).toBeInTheDocument();
+    expect(screen.getByText('badgeFirstSwap')).toBeInTheDocument();
   });
 
   it('does not reopen for a second unseen badge during the 120ms delay before /me/badges navigation', () => {
