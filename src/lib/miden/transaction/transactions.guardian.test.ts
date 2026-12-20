@@ -18973,7 +18973,102 @@ describe('generateTransaction - Guardian routing', () => {
       expect(freeNotes).toHaveBeenCalledTimes(1);
       expect(freeExecuted).toHaveBeenCalledTimes(1);
       expect(txStore.find(r => r.id === row.id)).toMatchObject({
-        status: ITransactionStatus.Failed
+        status: ITransactionStatus.Failed,
+        error: expect.stringContaining('No valid input notes remain to consume')
+      });
+    });
+
+    it('keeps stage proving and persists the error when a re-executing inline Guardian reclaim drops every input note', async () => {
+      const freeNotes = jest.fn();
+      const freeExecuted = jest.fn();
+      const firstExecuted = {
+        id: () => ({ toHex: () => 'exec-first-tx' }),
+        inputNotes: () => ({ isEmpty: () => false, notes: () => [] })
+      };
+      const firstResult = {
+        executedTransaction: () => firstExecuted,
+        serialize: () => new Uint8Array([1])
+      };
+      const emptyExecuted = {
+        id: () => ({ toHex: () => 'exec-empty-reexec-tx' }),
+        inputNotes: () => ({ isEmpty: () => true, notes: () => [], free: freeNotes }),
+        free: freeExecuted
+      };
+      const emptyResult = {
+        executedTransaction: () => emptyExecuted,
+        serialize: () => new Uint8Array([1])
+      };
+      const api = makeTransactionsApi(firstResult as never);
+      const staleProof = {
+        proved: true,
+        nullifiers: () => [],
+        refBlockNumber: () => 1_000,
+        refBlockCommitment: () => ({ toHex: () => `0x${'cd'.repeat(32)}` }),
+        expirationBlockNumber: () => 1_020
+      };
+      api.executeRequest
+        .mockResolvedValueOnce({
+          id: { toHex: () => 'exec-first-tx' },
+          result: firstResult,
+          prove: async () => {
+            await api.prove(firstResult);
+            return {
+              proof: staleProof,
+              result: firstResult,
+              submit: async () => api.submitProven(staleProof, firstResult)
+            };
+          }
+        } as never)
+        .mockResolvedValueOnce({
+          id: { toHex: () => 'exec-empty-reexec-tx' },
+          result: emptyResult,
+          prove: api.prove
+        } as never);
+      const row = consumeRow('guardian-empty-reclaim-reexec-inline');
+      txStore.push({ ...row, status: ITransactionStatus.Queued, initiatedAt: Math.floor(Date.now() / 1000) });
+      const service = {
+        ...consumeProposal(),
+        signAndCreateTransactionRequest: jest.fn(async () => ({
+          serialize: () => new Uint8Array([1]),
+          authArg: () => undefined,
+          ignoresInvalidInputNotes: () => true,
+          expectedOutputOwnNotes: () => []
+        })),
+        abandonCandidate: jest.fn(async () => {}),
+        sync: jest.fn(async () => {})
+      };
+      mockGetOrCreateMultisigService.mockResolvedValue(service);
+      mockGetMidenClient.mockResolvedValue({
+        getAccount: jest.fn(async () => undefined),
+        syncState: jest.fn(async () => {}),
+        waitForTransactionCommit: jest.fn(async () => {}),
+        client: Object.assign(makeClientApi(firstResult as never), {
+          transactions: api,
+          sync: jest.fn(async () => ({ blockNum: () => 1_020 }))
+        })
+      });
+      mockReadChainTip.mockResolvedValue(1_020);
+      try {
+        await generateTransaction(
+          { delegateTransaction: false, ...row } as never,
+          jest.fn(async () => new Uint8Array([2])),
+          false,
+          makeGuardianProvider(true)
+        );
+      } finally {
+        mockReadChainTip.mockResolvedValue(0);
+      }
+
+      expect(api.executeRequest).toHaveBeenCalledTimes(2);
+      expect(api.prove).toHaveBeenCalledTimes(1);
+      expect(api.submitProven).not.toHaveBeenCalled();
+      expect(service.abandonCandidate).toHaveBeenCalledTimes(1);
+      expect(freeNotes).toHaveBeenCalledTimes(1);
+      expect(freeExecuted).toHaveBeenCalledTimes(1);
+      expect(txStore.find(r => r.id === row.id)).toMatchObject({
+        status: ITransactionStatus.Failed,
+        stage: 'proving',
+        error: expect.stringContaining('No valid input notes remain to consume')
       });
     });
 
