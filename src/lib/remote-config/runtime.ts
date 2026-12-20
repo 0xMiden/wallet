@@ -71,7 +71,7 @@ interface NetworkState {
   network: string;
   hydration: Promise<void> | null;
   hydrated: boolean;
-  refreshing: Promise<void> | null;
+  refreshing: Promise<boolean> | null;
   stored: StoredBridgeConfig | null;
   derived: DerivedBridgeConfig | null;
   // Newest raw document version whose name section this realm applied.
@@ -86,6 +86,7 @@ interface NetworkState {
   // Consecutive failed on-demand readiness checks and when the last one settled (separate from cold startup fetches).
   onDemandFailures: number;
   onDemandFailedAt: number;
+  lastFailedRefresh: Promise<boolean> | null;
   // The unavailable reason last logged per feature, so each change is logged once.
   logged: Partial<Record<BridgeFeature, string>>;
   subscriptions: StorageChangeSubscription[];
@@ -147,6 +148,7 @@ function stateFor(network: string): NetworkState {
     failures: 0,
     onDemandFailures: 0,
     onDemandFailedAt: 0,
+    lastFailedRefresh: null,
     logged: {},
     subscriptions: [],
     snapshot: {
@@ -383,7 +385,7 @@ function keepValuesRead(
   };
 }
 
-async function refresh(state: NetworkState): Promise<void> {
+async function refresh(state: NetworkState): Promise<boolean> {
   // The RPC of the network this refresh is for: a switch while the fetch is out must not point its reads elsewhere.
   const midenRpcUrl = getEffectiveRpcUrl();
   let fetched: StoredBridgeConfig | null = null;
@@ -412,7 +414,7 @@ async function refresh(state: NetworkState): Promise<void> {
   // Across a switch the captured RPC need not be this network's, so the derivation is dropped, not trusted. The
   // fetched document stays stored, and this network's next check derives it: from its own fetch, or read from storage
   // when that fetch fails.
-  if (getEffectiveNetworkName() !== state.network) return;
+  if (getEffectiveNetworkName() !== state.network) return false;
   // A newer document adopted from another realm while this ran stays; the run still counts as a check.
   const superseded = state.stored !== null && target !== null && state.stored.config.version > target.config.version;
   // storedDerived is the target's own version, so only the outer call can cross a version.
@@ -438,15 +440,19 @@ async function refresh(state: NetworkState): Promise<void> {
       console.warn(`[remote-config] could not store the derived snapshot for ${state.network}:`, error)
     );
   }
+  return true;
 }
 
-function startRefresh(state: NetworkState): Promise<void> {
+function startRefresh(state: NetworkState): Promise<boolean> {
   if (!state.refreshing) {
     clearTimer();
-    state.refreshing = refresh(state).finally(() => {
-      state.refreshing = null;
-      arm();
+    const pending: Promise<boolean> = refresh(state).finally(() => {
+      if (state.refreshing === pending) {
+        state.refreshing = null;
+        arm();
+      }
     });
+    state.refreshing = pending;
   }
   return state.refreshing;
 }
@@ -602,21 +608,21 @@ export async function ensureBridgeConfigForNetwork(
   }
   if (getEffectiveNetworkName() === network) {
     if (!isReady(state.snapshot)) {
-      if (state.refreshing) {
-        await state.refreshing;
-      } else if (
-        state.onDemandFailures > 0 &&
-        !isCheckDue(state.onDemandFailedAt, backoffDelay(state.onDemandFailures))
-      ) {
-        return state.snapshot;
-      } else {
-        await startRefresh(state);
+      let pending = state.refreshing;
+      if (!pending) {
+        if (state.onDemandFailures > 0 && !isCheckDue(state.onDemandFailedAt, backoffDelay(state.onDemandFailures))) {
+          return state.snapshot;
+        }
+        pending = startRefresh(state);
       }
-      if (getEffectiveNetworkName() === network) {
+      const completed = await pending;
+      if (completed && getEffectiveNetworkName() === network && states.get(network) === state) {
         if (isReady(state.snapshot)) {
           state.onDemandFailures = 0;
           state.onDemandFailedAt = 0;
-        } else {
+          state.lastFailedRefresh = null;
+        } else if (state.lastFailedRefresh !== pending) {
+          state.lastFailedRefresh = pending;
           state.onDemandFailures += 1;
           state.onDemandFailedAt = Date.now();
         }
@@ -624,6 +630,7 @@ export async function ensureBridgeConfigForNetwork(
     } else {
       state.onDemandFailures = 0;
       state.onDemandFailedAt = 0;
+      state.lastFailedRefresh = null;
       // Preserve initBridgeConfig's on-use staleness refresh for documentless realms (the service worker).
       if (isDue(state, state.failures > 0 ? backoffDelay(state.failures) : HEALTHY_POLL_MS)) {
         void startRefresh(state);

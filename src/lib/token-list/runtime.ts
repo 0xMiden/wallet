@@ -48,6 +48,7 @@ const attempted = new Set<string>();
 const refreshing = new Map<string, Promise<void>>();
 // On-demand readiness backoff, kept separate from cold startup background fetches so one immediate retry remains.
 const onDemandBackoff = new Map<string, { failures: number; failedAt: number }>();
+const countedFailedRefreshes = new WeakSet<Promise<void>>();
 const listeners = new Set<(network: string) => void>();
 
 /** Test-only: swap the storage, fetch and clock, and clear the loaded lists, refresh attempts and listeners. */
@@ -239,24 +240,26 @@ export async function ensureTokenPriceAssets(network: string): Promise<TokenPric
     onDemandBackoff.delete(network);
     return 'ready';
   }
-  const inFlight = refreshing.get(network);
-  if (inFlight) {
-    await inFlight;
-  } else {
+  let pending = refreshing.get(network);
+  if (!pending) {
     const backoff = onDemandBackoff.get(network);
     if (backoff && !isCheckDue(backoff.failedAt, backoffDelay(backoff.failures), deps.now())) {
       return 'unavailable';
     }
-    await runRefresh(network);
+    pending = runRefresh(network);
   }
+  await pending;
   await dropNullLoaded(network);
   priceAssets = (await load(network)).priceAssets;
   if (priceAssets !== null) {
     onDemandBackoff.delete(network);
     return 'ready';
   }
-  const previous = onDemandBackoff.get(network)?.failures ?? 0;
-  onDemandBackoff.set(network, { failures: previous + 1, failedAt: deps.now() });
+  if (!countedFailedRefreshes.has(pending)) {
+    countedFailedRefreshes.add(pending);
+    const previous = onDemandBackoff.get(network)?.failures ?? 0;
+    onDemandBackoff.set(network, { failures: previous + 1, failedAt: deps.now() });
+  }
   return 'unavailable';
 }
 

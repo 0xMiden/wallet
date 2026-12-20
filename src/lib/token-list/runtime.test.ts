@@ -312,4 +312,35 @@ describe('ensureTokenPriceAssets', () => {
     await expect(ensureTokenPriceAssets('mainnet')).resolves.toBe('ready');
     expect(peekTokenPriceAssets('mainnet')).toEqual(new Map([['coin', 'ETH']]));
   });
+
+  it('charges one backoff failure across concurrent waiters sharing a failing refresh', async () => {
+    let now = 1_000;
+    _resetTokenListForTest({ storage, fetch: fetchMock, now: () => now });
+    let rejectFetch!: (error: Error) => void;
+    fetchMock.mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          rejectFetch = reject;
+        })
+    );
+
+    const calls = Promise.all([
+      ensureTokenPriceAssets('mainnet'),
+      ensureTokenPriceAssets('mainnet'),
+      ensureTokenPriceAssets('mainnet')
+    ]);
+    await flush();
+    rejectFetch(new Error('offline'));
+    await expect(calls).resolves.toEqual(['unavailable', 'unavailable', 'unavailable']);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    // 60s (1 failure) must be enough to retry, not 120s/240s.
+    now += 60_000;
+    const body = doc(['coin'], 'mainnet');
+    fetchMock.mockResolvedValueOnce(
+      response({ ...body, tokens: body.tokens.map(token => ({ ...token, binanceAsset: 'BTC' })) })
+    );
+    await expect(ensureTokenPriceAssets('mainnet')).resolves.toBe('ready');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
 });

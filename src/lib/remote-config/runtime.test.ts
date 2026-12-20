@@ -2650,4 +2650,72 @@ describe('ensureBridgeConfigForNetwork', () => {
     await flush();
     expect(mockFetch).not.toHaveBeenCalled();
   });
+
+  it('charges one backoff failure across concurrent waiters sharing a failing refresh', async () => {
+    mockNetwork = 'testnet';
+    seed(5, { network: 'testnet' });
+    const bad = derivedFor(config(5, 'testnet'), NOW);
+    bad.chains[11155111]!.agglayer.tokens = { state: 'error', message: 'down' };
+    mockStorage.set(DERIVED, bad);
+    const fetchGate = gate();
+    mockFetch.mockImplementationOnce(async network => {
+      await fetchGate.opened;
+      return storeEntry(network, 5);
+    });
+    mockDerive.mockResolvedValue(bad);
+    const isComplete = (s: BridgeConfigSnapshot) =>
+      s.derived?.chains[11155111]?.agglayer.tokens.state === 'ok' ||
+      s.derived?.chains[11155111]?.agglayer.tokens.state === 'absent';
+
+    const calls = Promise.all([
+      ensureBridgeConfigForNetwork('testnet', isComplete),
+      ensureBridgeConfigForNetwork('testnet', isComplete),
+      ensureBridgeConfigForNetwork('testnet', isComplete)
+    ]);
+    await flush();
+    fetchGate.release();
+    await calls;
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+
+    // 60s (1 failure) must be enough to retry, not 120s/240s.
+    mockFetch.mockResolvedValueOnce(storeEntry('testnet', 5));
+    jest.advanceTimersByTime(60_000);
+    await ensureBridgeConfigForNetwork('testnet', isComplete);
+    expect(mockFetch).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not record on-demand failure backoff for a refresh aborted by A -> B -> A switching', async () => {
+    const savedVisibility = Object.getOwnPropertyDescriptor(document, 'visibilityState');
+    Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
+    try {
+      mockNetwork = 'testnet';
+      seed(5, { network: 'testnet' });
+      const bad = derivedFor(config(5, 'testnet'), NOW);
+      bad.chains[11155111]!.agglayer.tokens = { state: 'error', message: 'down' };
+      mockStorage.set(DERIVED, bad);
+      const fetchGate = gate();
+      mockFetch.mockImplementationOnce(async network => {
+        await fetchGate.opened;
+        return storeEntry(network, 5);
+      });
+      mockDerive.mockResolvedValue(bad);
+      const isComplete = (s: BridgeConfigSnapshot) =>
+        s.derived?.chains[11155111]?.agglayer.tokens.state === 'ok' ||
+        s.derived?.chains[11155111]?.agglayer.tokens.state === 'absent';
+
+      const first = ensureBridgeConfigForNetwork('testnet', isComplete);
+      await flush();
+      mockNetwork = 'mainnet';
+      fetchGate.release();
+      await flush();
+      mockNetwork = 'testnet';
+      await first;
+
+      mockFetch.mockResolvedValueOnce(storeEntry('testnet', 5));
+      await ensureBridgeConfigForNetwork('testnet', isComplete);
+      expect(mockFetch).toHaveBeenCalledTimes(2);
+    } finally {
+      if (savedVisibility) Object.defineProperty(document, 'visibilityState', savedVisibility);
+    }
+  });
 });
