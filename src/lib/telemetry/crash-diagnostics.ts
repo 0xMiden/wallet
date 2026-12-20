@@ -36,6 +36,11 @@ import {
   snapshotProposalCreateDiagnostics,
   type ProposalCreateDiagnostics
 } from './proposal-create-diagnostics';
+import {
+  annotatePurchaseBuild,
+  snapshotPurchaseBuild,
+  type PurchaseBuildDiagnostics
+} from './purchase-build-diagnostics';
 import { snapshotTerminalReport, type TerminalReportDiagnostics } from './terminal-report-diagnostics';
 import {
   annotateTransactionExecution,
@@ -203,6 +208,7 @@ export type CrashDiagnostics = Partial<
   ProposalCreateDiagnostics &
     GuardianProvingDiagnostics &
     OffscreenDeadlineDiagnostics &
+    PurchaseBuildDiagnostics &
     TerminalReportDiagnostics & { proofWaitAvailability: ProofWaitAvailability }
 > &
   Partial<TransactionExecutionDiagnostics> &
@@ -513,6 +519,14 @@ function annotateCrashAtBoundary(
       const completionGuard = COMPLETION_GUARDS.find(guard => guard === suppliedCompletionGuard);
       if (completionGuard !== undefined) safe.completionGuard = completionGuard;
     }
+    const effectiveProposalStep = safe.proposalStep ?? previous.proposalStep;
+    const effectiveCompletionStep = safe.completionStep ?? previous.completionStep;
+    if (
+      !preserveInner &&
+      ((effectiveProposalStep !== undefined && effectiveProposalStep !== 'purchase_build') ||
+        effectiveCompletionStep !== undefined)
+    )
+      annotatePurchaseBuild(error, undefined);
     const bridgeBalanceCheck = BRIDGE_BALANCE_CHECKS.find(value => value === suppliedBalanceCheck);
     if (bridgeBalanceCheck !== undefined) safe.bridgeBalanceCheck = bridgeBalanceCheck;
     const bridgeOrphanCheck = BRIDGE_ORPHAN_CHECKS.find(value => value === suppliedOrphanCheck);
@@ -580,7 +594,12 @@ async function annotatingRejection<T>(
         preserveInner = previousInvocation !== undefined && previousInvocation > invocation;
         if (!preserveInner) {
           proposalInvocationByError.set(error, invocation);
-          refreshProposal = onReject !== undefined || snapshotProposalCreateDiagnostics(error) !== undefined;
+          refreshProposal =
+            onReject !== undefined ||
+            snapshotProposalCreateDiagnostics(error) !== undefined ||
+            (previousInvocation !== undefined &&
+              previousInvocation < invocation &&
+              snapshotPurchaseBuild(error) !== undefined);
         }
       }
     } catch {}
@@ -756,6 +775,7 @@ export function snapshotCrashDiagnostics(error: unknown): CrashDiagnostics {
     'proofWaitAvailability',
     'proposalCreateApi',
     'proposalCreateFamily',
+    'purchaseBuildReason',
     'guardianProvingSubstep',
     'offscreenDeadlineMethod',
     'offscreenDeadlineStage',
@@ -771,6 +791,11 @@ export function snapshotCrashDiagnostics(error: unknown): CrashDiagnostics {
   ] as const)
     delete snapshot[key];
   if (snapshot.proposalStep === 'proposal_create') Object.assign(snapshot, snapshotProposalCreateDiagnostics(error));
+  if (
+    snapshot.completionStep === undefined &&
+    (snapshot.proposalStep === undefined || snapshot.proposalStep === 'purchase_build')
+  )
+    Object.assign(snapshot, snapshotPurchaseBuild(error));
   Object.assign(snapshot, snapshotGuardianProving(error));
   Object.assign(snapshot, snapshotOffscreenDeadlineForCrash(error));
   Object.assign(snapshot, snapshotTerminalReport(error));

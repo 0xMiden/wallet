@@ -45,6 +45,7 @@ import {
   DIAGNOSTIC_STEPS
 } from './diagnostic-log-contract';
 import { PROOF_WAIT_AVAILABILITIES } from './proof-wait-availability-diagnostics';
+import { PURCHASE_BUILD_REASONS } from './purchase-build-diagnostics';
 import {
   RELAY_CONNECTIVITY,
   RELAY_FAILURE_BUCKETS,
@@ -131,6 +132,7 @@ const FIELDS: ReadonlyArray<readonly [string, readonly string[]]> = [
   ['reconnected to the background', ['true', 'false']],
   ['the preparation step that failed', PROPOSAL_STEPS],
   ['the service-load phase that failed', PROPOSAL_SERVICE_LOAD_PHASES],
+  ['the GameCoin purchase build failure reason', PURCHASE_BUILD_REASONS],
   ['which check refused it', PROPOSAL_GUARDS],
   ['which security change failed', SECURITY_CHANGE_ACTIONS],
   ['two fixed events', DIAGNOSTIC_LOG_EVENTS],
