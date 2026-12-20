@@ -4734,6 +4734,53 @@ describe('offscreen/main — OFFSCREEN_CALL dispatch (issue #260)', () => {
     expect(sendResponse.mock.calls[0][0].ok).toBe(false);
   });
 
+  it('guardianPipeline: stops before proving and submitting when ignoresInvalidInputNotes drops every input note', async () => {
+    await loadModule();
+    const freeNotes = jest.fn();
+    const freeExecuted = jest.fn();
+    G.__off.deserializeTxRequest.mockReturnValueOnce({
+      __trFromBytes: [9, 8, 7],
+      authArg: () => undefined,
+      ignoresInvalidInputNotes: () => true,
+      expectedOutputOwnNotes: () => []
+    });
+    const realExecute = G.__off.guardianExecuteRequest;
+    G.__off.guardianExecuteRequest = jest.fn(async (...args: unknown[]) => {
+      const executed = await realExecute(...args);
+      return {
+        ...executed,
+        result: {
+          ...executed.result,
+          executedTransaction: () => ({
+            inputNotes: () => ({ isEmpty: () => true, free: freeNotes }),
+            free: freeExecuted
+          })
+        }
+      };
+    });
+
+    const sendResponse = jest.fn();
+    capturedListener!(
+      callReq({
+        op_id: 'op-g-empty-ignored-notes',
+        method: 'guardianPipeline',
+        argsB64: [encodeArg('mtst1qguardian'), encodeArg(new Uint8Array([9, 8, 7])), encodeArg(false)]
+      }),
+      {},
+      sendResponse
+    );
+    await flush();
+
+    expect(mockProveTransport.prove).not.toHaveBeenCalled();
+    expect(G.__off.guardianSubmitProven).not.toHaveBeenCalled();
+    expect(G.__off.guardianSubmitted).not.toBe(true);
+    expect(G.__off.guardianApplied).not.toBe(true);
+    expect(freeNotes).toHaveBeenCalledTimes(1);
+    expect(freeExecuted).toHaveBeenCalledTimes(1);
+    expect(sendResponse.mock.calls[0][0]).toMatchObject({ ok: false, errorBeforeSubmit: true });
+    expect(sendResponse.mock.calls[0][0].error).toMatch(/No valid input notes remain to consume/);
+  });
+
   it('guardianPipeline: stops before SUBMIT when the hold is evicted during the worker prove (#777, #945)', async () => {
     // The prove is the longest await in the pipeline, and with the worker the
     // watchdog can fire while it runs, so the check after it is the last thing
