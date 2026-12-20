@@ -2,6 +2,7 @@
 
 ## 1.19.6 (TBD)
 
+- [FIX][extension] Show the Options page heading again: it asked for a translation key no locale has, so it rendered empty, and the key-coverage check now reads `getMessage` calls too.
 - [FIX][mobile][desktop] Protect the device-wrapped vault key (iOS, macOS) and hot key (iOS, Android) with symmetric keys only: a Keychain item on iOS and macOS and a Keystore AES-256-GCM key on Android replace the Secure Enclave P-256 and Keystore RSA-2048 wraps. A wallet moves to the new format at unlock, with no action from the user.
 - [FIX][all] Wait for uncached token-list and bridge-config pricing readiness and require explicit approval when pricing data is unavailable or a spend uses a basket token during spending-limit checks (#2668).
 - [FIX][all] Preserve the cached token list across wallet recovery and resets, and allow re-fetching in an open session if the cache is removed (#2664).
