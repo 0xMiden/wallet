@@ -552,6 +552,95 @@ describe('splitLandedOutputNotes', () => {
     expect(retire).not.toHaveBeenCalled();
   });
 
+  it('frees OutputNotes and BlockHeader wrappers on normal return and non-trap error, never on a WASM trap', () => {
+    const freeNotes = jest.fn();
+    const freeHeader = jest.fn();
+    const fee = outputNote(TX_FEE_NOTE_TAG, [asset(163840n, 'native')]);
+    const clean = {
+      outputNotes: () => ({ notes: () => [user, fee], free: freeNotes }),
+      blockHeader: () => ({ verificationBaseFee: () => CHARGING, free: freeHeader })
+    };
+    splitExecutedOutputNotes(clean);
+    expect(freeNotes).toHaveBeenCalledTimes(1);
+    expect(freeHeader).toHaveBeenCalledTimes(1);
+
+    splitLandedOutputNotes(landed(clean), 'split-free-clean');
+    expect(freeNotes).toHaveBeenCalledTimes(2);
+    expect(freeHeader).toHaveBeenCalledTimes(2);
+
+    const nonTrap = new TypeError('broken wrapper');
+    const freeNotesErr = jest.fn();
+    const freeHeaderErr = jest.fn();
+    expect(() =>
+      splitExecutedOutputNotes({
+        outputNotes: () => ({
+          notes: () => {
+            throw nonTrap;
+          },
+          free: freeNotesErr
+        })
+      })
+    ).toThrow(nonTrap);
+    expect(freeNotesErr).toHaveBeenCalledTimes(1);
+    splitExecutedOutputNotes({
+      outputNotes: () => ({ notes: () => [user, fee], free: freeNotesErr }),
+      blockHeader: () => ({
+        verificationBaseFee: () => {
+          throw nonTrap;
+        },
+        free: freeHeaderErr
+      })
+    });
+    expect(freeHeaderErr).toHaveBeenCalledTimes(1);
+
+    const freeNotesTrap = jest.fn();
+    const freeHeaderTrap = jest.fn();
+    expect(
+      thrownBy(() =>
+        splitExecutedOutputNotes({
+          outputNotes: () => ({
+            notes: () => {
+              throw trap;
+            },
+            free: freeNotesTrap
+          })
+        })
+      )
+    ).toBe(trap);
+    expect(freeNotesTrap).not.toHaveBeenCalled();
+
+    expect(
+      thrownBy(() =>
+        splitExecutedOutputNotes({
+          outputNotes: () => ({ notes: () => [user, fee], free: freeNotesTrap }),
+          blockHeader: () => ({
+            verificationBaseFee: () => {
+              throw trap;
+            },
+            free: freeHeaderTrap
+          })
+        })
+      )
+    ).toBe(trap);
+    expect(freeHeaderTrap).not.toHaveBeenCalled();
+
+    const freeLandedHeaderTrap = jest.fn();
+    splitLandedOutputNotes(
+      landed({
+        outputNotes: () => ({ notes: () => [user, fee], free: freeNotesTrap }),
+        blockHeader: () => ({
+          verificationBaseFee: () => {
+            throw trap;
+          },
+          free: freeLandedHeaderTrap
+        })
+      }),
+      'split-header-inner-trap'
+    );
+    expect(freeLandedHeaderTrap).not.toHaveBeenCalled();
+    expect(retire).toHaveBeenCalledWith(trap, 'split-header-inner-trap');
+  });
+
   it('lets a trap from the output-note read itself through', () => {
     const unreadable = {
       outputNotes: () => {
