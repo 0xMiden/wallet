@@ -5973,6 +5973,28 @@ describe('buildPswapConsumeRequest purchase-build diagnostics', () => {
     await flush();
     fireReady();
     expect(snapshotPurchaseBuild(await hostile)).toEqual({ purchaseBuildReason: 'offscreen_call_failed' });
+
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => {
+      const response = { ok: false, op_id: env.op_id, error: 'getter' };
+      Object.defineProperty(response, 'errorPurchaseBuildReason', { get: () => 'sale_note_spent' });
+      return response;
+    });
+    const getterResp = midenClientProxy.buildPswapConsumeRequest('mtst1buyer', inputs).catch(err => err);
+    await flush();
+    fireReady();
+    expect(snapshotPurchaseBuild(await getterResp)).toEqual({ purchaseBuildReason: 'offscreen_call_failed' });
+
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) =>
+      Object.assign(Object.create({ errorPurchaseBuildReason: 'sale_note_spent' }), {
+        ok: false,
+        op_id: env.op_id,
+        error: 'inherited'
+      })
+    );
+    const inheritedResp = midenClientProxy.buildPswapConsumeRequest('mtst1buyer', inputs).catch(err => err);
+    await flush();
+    fireReady();
+    expect(snapshotPurchaseBuild(await inheritedResp)).toEqual({ purchaseBuildReason: 'offscreen_call_failed' });
   });
 });
 

@@ -2801,6 +2801,8 @@ describe('offscreen/main — OFFSCREEN_CALL dispatch (issue #260)', () => {
       cancelResponse
     );
     await flush();
+    expect(cancelResponse).toHaveBeenCalledTimes(1);
+    expect(cancelResponse.mock.calls[0]?.[0]).toMatchObject({ ok: false, op_id: 'cancel-fail-op' });
     expect(cancelResponse.mock.calls[0]?.[0]?.errorPurchaseBuildReason).toBeUndefined();
   });
 
