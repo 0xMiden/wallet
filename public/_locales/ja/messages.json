@@ -17962,5 +17962,27 @@
   "proposalCommitmentLabel": {
     "message": "提案へのコミットメント",
     "englishSource": "Proposal commitment"
+  },
+  "peerSwapPaybackHoldNotice": {
+    "message": "$time$ 以降にこのプロフィールで受取可能",
+    "englishSource": "Claimable in this profile after $time$",
+    "placeholders": {
+      "time": {
+        "content": "$1"
+      }
+    }
+  },
+  "peerSwapPaybackHoldDescription": {
+    "message": "このスワップの払い出しは、注文を出したデバイスまたはプロフィールが先に受け取れるよう待機しています。",
+    "englishSource": "This swap payout is waiting so the device or profile that placed the order can claim it first."
+  },
+  "peerSwapPaybackHoldHint": {
+    "message": "このスワップの払い出しは、注文を出したデバイスまたはプロフィールが先に受け取れるよう待機しています。$time$ 以降にこのプロフィールで受取可能です。",
+    "englishSource": "This swap payout is waiting so the device or profile that placed the order can claim it first. Claimable in this profile after $time$.",
+    "placeholders": {
+      "time": {
+        "content": "$1"
+      }
+    }
   }
 }

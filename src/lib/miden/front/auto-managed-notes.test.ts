@@ -1,4 +1,4 @@
-import { renderHook } from '@testing-library/react';
+import { act, renderHook } from '@testing-library/react';
 
 import type { FailedNoteClaim } from 'lib/miden/transaction/failed-claims';
 
@@ -7,13 +7,23 @@ import {
   excludeAutoManagedNotes,
   selectAutoConsumeBatch,
   useFailedClaimNoteIds,
-  useManuallyClaimableNotes
+  useManuallyClaimableNotes,
+  usePeerSwapPaybackNowSec
 } from './auto-managed-notes';
+import { PEER_SWAP_PAYBACK_HOLD_SECONDS } from '../swap/classification';
 import type { ConsumableNote, SwapOrderNoteMetadata } from '../types';
 
 type NoteFixture = Pick<
   ConsumableNote,
-  'id' | 'faucetId' | 'amount' | 'isBeingClaimed' | 'swapOrder' | 'fromCache' | 'standardPayment' | 'peerSwapPayback'
+  | 'id'
+  | 'faucetId'
+  | 'amount'
+  | 'isBeingClaimed'
+  | 'swapOrder'
+  | 'fromCache'
+  | 'standardPayment'
+  | 'peerSwapPayback'
+  | 'receivedAt'
 >;
 
 let mockFaucetId: string | null = 'faucet-native';
@@ -356,4 +366,115 @@ it('fee identity: leaves legacy display notes manual while hiding actual native 
   mockBaseFee = 7;
   const { result } = renderHook(() => useManuallyClaimableNotes('account'));
   expect(result.current.data).toEqual([other, nativeManualSwap]);
+});
+
+describe('peer swap payback hold gating on attention surfaces (#2665)', () => {
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  it('excludes held peer swap paybacks from manual notes while keeping expired and undated ones', () => {
+    const nowSec = 1_800_000_000;
+    const heldPeer = note('held-peer', 'faucet-other', '1000', {
+      peerSwapPayback: true,
+      receivedAt: nowSec - 30
+    });
+    const expiredPeer = note('expired-peer', 'faucet-other', '1000', {
+      peerSwapPayback: true,
+      receivedAt: nowSec - PEER_SWAP_PAYBACK_HOLD_SECONDS
+    });
+    const undatedPeer = note('undated-peer', 'faucet-other', '1000', { peerSwapPayback: true });
+
+    expect(
+      excludeAutoManagedNotes([heldPeer, expiredPeer, undatedPeer], 'faucet-native', true, FEE, NONE, nowSec)
+    ).toEqual([expiredPeer, undatedPeer]);
+  });
+
+  it('withholds held peer paybacks from both data and allNotes until the hold expires automatically', () => {
+    jest.useFakeTimers();
+    jest.setSystemTime(1_800_000_000_000);
+    const nowSec = Math.floor(Date.now() / 1000);
+    const heldPeer = note('held-peer', 'faucet-native', '1000000', {
+      peerSwapPayback: true,
+      receivedAt: nowSec - (PEER_SWAP_PAYBACK_HOLD_SECONDS - 10)
+    });
+    mockFloorFee = FEE;
+    mockClaimableNotes = [heldPeer];
+
+    const { result } = renderHook(() => useManuallyClaimableNotes('pk-1'));
+    expect(result.current.data).toEqual([]);
+    expect(result.current.allNotes).toEqual([]);
+
+    act(() => {
+      jest.advanceTimersByTime(10_000);
+    });
+
+    expect(result.current.data).toEqual([heldPeer]);
+    expect(result.current.allNotes).toEqual([heldPeer]);
+  });
+
+  it('still unlocks when an unrelated re-render occurs after expiry before the 1s timer wakes', () => {
+    jest.useFakeTimers();
+    jest.setSystemTime(1_800_000_000_000);
+    const nowSec = Math.floor(Date.now() / 1000);
+    const heldPeer = note('held-peer', 'faucet-native', '1000000', {
+      peerSwapPayback: true,
+      receivedAt: nowSec - (PEER_SWAP_PAYBACK_HOLD_SECONDS - 10)
+    });
+    mockFloorFee = FEE;
+    mockClaimableNotes = [heldPeer];
+
+    const { result, rerender } = renderHook(() => useManuallyClaimableNotes('pk-1'));
+    expect(result.current.data).toEqual([]);
+
+    // Clock jumps past expiry without firing the 1s timer yet, then an unrelated re-render happens.
+    jest.setSystemTime(1_800_000_000_000 + 10_500);
+    rerender();
+
+    act(() => {
+      jest.advanceTimersByTime(1_000);
+    });
+
+    expect(result.current.data).toEqual([heldPeer]);
+    expect(result.current.allNotes).toEqual([heldPeer]);
+  });
+
+  it('usePeerSwapPaybackNowSec keeps its sampled second across unrelated renders until expiry or notes change', () => {
+    jest.useFakeTimers();
+    const startMs = 1_800_000_000_000;
+    jest.setSystemTime(startMs);
+    const startSec = Math.floor(startMs / 1000);
+    const heldPeer = note('held-peer', 'faucet-native', '1000000', {
+      peerSwapPayback: true,
+      receivedAt: startSec - (PEER_SWAP_PAYBACK_HOLD_SECONDS - 10)
+    });
+    const firstNotes = [heldPeer];
+
+    const { result, rerender } = renderHook(({ notes }) => usePeerSwapPaybackNowSec(notes), {
+      initialProps: { notes: firstNotes }
+    });
+    expect(result.current).toBe(startSec);
+
+    jest.setSystemTime(startMs + 10_500);
+    rerender({ notes: firstNotes });
+    expect(result.current).toBe(startSec);
+
+    act(() => {
+      jest.advanceTimersByTime(1_000);
+    });
+    expect(result.current).toBe(startSec + 11);
+
+    const nextNotes = [heldPeer];
+    jest.setSystemTime(startMs + 20_000);
+    rerender({ notes: nextNotes });
+    expect(result.current).toBe(startSec + 11);
+
+    // A new held peer swap payback refreshes the sampled second immediately.
+    const freshHeld = note('fresh-held', 'faucet-native', '1000000', {
+      peerSwapPayback: true,
+      receivedAt: startSec + 20
+    });
+    rerender({ notes: [freshHeld] });
+    expect(result.current).toBe(startSec + 20);
+  });
 });

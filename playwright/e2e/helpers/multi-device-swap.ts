@@ -6,9 +6,11 @@
  * gives the product rules these helpers read:
  *
  * - Swap paybacks: only the device that placed the order claims its paybacks
- *   unattended. The other device flags the payback `peerSwapPayback`, keeps it out
- *   of the claim list for `PEER_SWAP_PAYBACK_HOLD_SECONDS` after its block, and does
- *   not record it in the seen-note record of the service worker while it is held.
+ *   unattended. The other device flags the payback `peerSwapPayback`, keeps it listed
+ *   in Pending Activity with Accept and Decline disabled and a wait countdown for
+ *   `PEER_SWAP_PAYBACK_HOLD_SECONDS` after its block, excludes it from Home, unread
+ *   indicators, and rotation funding, and does not record it in the seen-note record
+ *   of the service worker while it is held.
  * - Swap receipt on the other devices: that device has no lineage for the order, so
  *   its receipt takes the fill only from the claim rows that the backup restored
  *   (`swapPaybackAmounts`).
@@ -166,7 +168,7 @@ export interface PaybackSample {
   note: SyncNoteView | undefined;
   /** The Pending list was on screen and rendered, so `listed` is a real read. */
   listLive: boolean;
-  /** The Pending list shows a card for the payback. */
+  /** The Pending list offers an enabled Accept action for the payback. */
   listed: boolean;
   /** The seen-note record holds the payback. */
   seen: boolean;
@@ -183,8 +185,8 @@ export interface PaybackVerdict {
 
 /**
  * Judge one sample against the multi-device rules. A payback must carry the peer
- * flag and a receive time; inside the hold it must not be listed or recorded as
- * seen; and this device must never make a claim row for it.
+ * flag and a receive time; inside the hold it must not be offered to accept or
+ * recorded as seen; and this device must never make a claim row for it.
  */
 export function judgePaybackSample(sample: PaybackSample): PaybackVerdict {
   const violations: string[] = [];
@@ -858,7 +860,22 @@ export class PeerPaybackWatch {
       if (!this.observed.has(note.id)) this.observed.set(note.id, note);
       const listed =
         listLive &&
-        (await activity.locator(`[data-testid="pending-activity-row"][data-entry-key="${note.id}"]`).count()) > 0;
+        (await page.evaluate((id: string) => {
+          const activity = document.querySelector('[data-testid="activity-page"]');
+          if (!activity) return false;
+          const rows = activity.querySelectorAll('[data-testid="pending-activity-row"][data-entry-key]');
+          let article: Element | null = null;
+          for (const row of rows) {
+            if (row.getAttribute('data-entry-key') === id) {
+              article = row.closest('article');
+              break;
+            }
+          }
+          const button = article?.querySelector('[data-testid="pending-activity-accept"]');
+          return (
+            button instanceof HTMLButtonElement && !button.disabled && button.getAttribute('aria-disabled') !== 'true'
+          );
+        }, note.id));
       if (listed && this.firstListedAt[note.id] === undefined) this.firstListedAt[note.id] = nowSeconds;
       const verdict = judgePaybackSample({
         note,

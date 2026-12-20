@@ -3,6 +3,8 @@ import React from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 
 import { TEST_BRIDGE_CONFIG_SNAPSHOT, TEST_MIDEN_USDC_FAUCET } from 'lib/epoch/testing/bridge-config';
+import { getCurrentLocale } from 'lib/i18n/core';
+import { formatHoldDeadline } from 'lib/i18n/hold-deadline';
 import type { ClaimableNoteWithMetadata } from 'lib/miden/front/claimable-notes';
 import type { FailedNoteClaim } from 'lib/miden/transaction/failed-claims';
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
@@ -10,12 +12,20 @@ import { markActivityRead, resetActivityReadState } from 'lib/settings/activity-
 import { reportUserVisibleError } from 'lib/telemetry/user-visible-error';
 import { formatErrorReport } from 'lib/ui/error-report';
 
-import { PendingActivityCard, type PendingActivityItem, type PendingActivityStatus } from './PendingActivityCard';
+import {
+  isActivityClaimWaiting,
+  PendingActivityCard,
+  type PendingActivityItem,
+  type PendingActivityStatus
+} from './PendingActivityCard';
 
 const mockNavigate = jest.fn();
 
 jest.mock('lib/telemetry/user-visible-error', () => ({ reportUserVisibleError: jest.fn() }));
-jest.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
+const mockT = jest.fn((key: string, ..._args: unknown[]) => key);
+jest.mock('react-i18next', () => ({
+  useTranslation: () => ({ t: (...args: [string, ...unknown[]]) => mockT(...args) })
+}));
 // The presets, with the transition of each tagged so the card's CHOICE of transition is readable.
 // `reducedMotionTransition` keeps its real shape: it is what the card falls back to, and the tests
 // below tell the two apart by name, not by duration.
@@ -944,5 +954,96 @@ describe('Guardian wait on a pending card (#1666)', () => {
     fireEvent.click(retry);
     expect(onRetryHeld).toHaveBeenCalledWith(item);
     expect(onAccept).not.toHaveBeenCalled();
+  });
+
+  describe('peer swap payback hold (#2665)', () => {
+    beforeEach(() => {
+      localStorage.clear();
+      resetActivityReadState();
+    });
+
+    afterEach(() => {
+      jest.useRealTimers();
+    });
+
+    it('shows the received amount, wait explanation, claimable deadline, countdown, and disables Accept while held', () => {
+      jest.useFakeTimers();
+      jest.setSystemTime(1_800_000_000_000);
+      const nowSec = Math.floor(Date.now() / 1000);
+      const peerPaybackHoldUntil = nowSec + 300;
+      const expectedTime = formatHoldDeadline(peerPaybackHoldUntil, { locale: getCurrentLocale() });
+      const onAccept = jest.fn();
+      mockT.mockClear();
+
+      const { rerender } = render(
+        <PendingActivityCard
+          item={{ note, status: 'pending', peerPaybackHoldUntil }}
+          onAccept={onAccept}
+          onReject={jest.fn()}
+        />
+      );
+
+      expect(screen.getByRole('button', { expanded: false })).toBeInTheDocument();
+      expect(screen.getByTestId('pending-activity-row')).toHaveTextContent('+1 TOK');
+
+      const holdNotice = screen.getByTestId('pending-activity-peer-payback-hold');
+      expect(holdNotice).toHaveTextContent('peerSwapPaybackHoldNotice');
+      expect(holdNotice).toHaveTextContent('peerSwapPaybackHoldDescription');
+      expect(holdNotice).toHaveTextContent('05:00');
+      expect(mockT).toHaveBeenCalledWith('peerSwapPaybackHoldNotice', { time: expectedTime });
+      expect(reportUserVisibleError).not.toHaveBeenCalled();
+
+      const accept = screen.getByTestId('pending-activity-accept');
+      expect(accept).toBeDisabled();
+      expect(accept).toHaveAttribute('aria-describedby', holdNotice.id);
+      fireEvent.click(accept);
+      expect(onAccept).not.toHaveBeenCalled();
+
+      fireEvent.click(screen.getByRole('button', { expanded: false }));
+      const hint = screen.getByTestId('pending-activity-hint');
+      expect(hint).toHaveTextContent('peerSwapPaybackHoldHint');
+      expect(mockT).toHaveBeenCalledWith('peerSwapPaybackHoldHint', { time: expectedTime });
+      expect(hint).toHaveAttribute('data-tone', 'neutral');
+
+      rerender(<PendingActivityCard item={{ note, status: 'pending' }} onAccept={onAccept} onReject={jest.fn()} />);
+      expect(screen.queryByTestId('pending-activity-peer-payback-hold')).toBeNull();
+      expect(screen.getByTestId('pending-activity-accept')).toBeEnabled();
+    });
+
+    it('renders neutral tone when a failed item carries peerPaybackHoldUntil', () => {
+      jest.useFakeTimers();
+      jest.setSystemTime(1_800_000_000_000);
+      const peerPaybackHoldUntil = Math.floor(Date.now() / 1000) + 300;
+
+      render(
+        <PendingActivityCard
+          item={{ note, status: 'failed', peerPaybackHoldUntil }}
+          onAccept={jest.fn()}
+          onReject={jest.fn()}
+          initiallyExpanded
+        />
+      );
+
+      expect(screen.getByTestId('pending-activity-hint')).toHaveAttribute('data-tone', 'neutral');
+    });
+
+    it('suppresses waiting, Decline, and unread dot while held, then restores them once expired', () => {
+      jest.useFakeTimers();
+      jest.setSystemTime(1_800_000_000_000);
+      const peerPaybackHoldUntil = Math.floor(Date.now() / 1000) + 300;
+      const heldItem: PendingActivityItem = { note, status: 'pending', peerPaybackHoldUntil };
+
+      expect(isActivityClaimWaiting(heldItem, true)).toBe(false);
+
+      const { rerender } = render(<PendingActivityCard item={heldItem} onAccept={jest.fn()} onReject={jest.fn()} />);
+      expect(screen.getByRole('button', { name: 'activityRejectTransfer' })).toBeDisabled();
+      expect(screen.queryByTestId('pending-activity-unread')).toBeNull();
+
+      const releasedItem: PendingActivityItem = { note, status: 'pending' };
+      expect(isActivityClaimWaiting(releasedItem, true)).toBe(true);
+      rerender(<PendingActivityCard item={releasedItem} onAccept={jest.fn()} onReject={jest.fn()} />);
+      expect(screen.getByRole('button', { name: 'activityRejectTransfer' })).toBeEnabled();
+      expect(screen.getByTestId('pending-activity-unread')).toBeInTheDocument();
+    });
   });
 });
