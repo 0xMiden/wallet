@@ -6,6 +6,8 @@
  * exhausting the process apart from a platform limit and from a device out of memory. Import-free, so every realm
  * that starts the SDK can load it.
  */
+declare const browser: { runtime?: { id?: unknown } } | undefined;
+
 export const SHARED_MEMORY_PROBES = ['grew', 'refused', 'unavailable'] as const;
 export const EXTENSION_VIEW_COUNTS = ['1', '2-3', '4+', 'unavailable'] as const;
 export const EXTENSION_VIEW_NAMES = [
@@ -108,11 +110,7 @@ function isExtensionContext(): boolean {
     return protocol === 'chrome-extension:' || protocol === 'moz-extension:' || protocol === 'safari-web-extension:';
   }
   if (typeof chrome !== 'undefined' && Boolean(chrome.runtime?.id)) return true;
-  if (!('browser' in globalThis) || typeof globalThis.browser !== 'object' || globalThis.browser === null) {
-    return false;
-  }
-  const runtime: unknown = 'runtime' in globalThis.browser ? globalThis.browser.runtime : undefined;
-  return typeof runtime === 'object' && runtime !== null && 'id' in runtime && Boolean(runtime.id);
+  return typeof browser !== 'undefined' && Boolean(browser.runtime?.id);
 }
 
 function inspectExtensionViews(
