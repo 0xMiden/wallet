@@ -206,15 +206,27 @@ export async function loadTokenPriceAssets(network: string): Promise<Map<string,
   return (await load(network)).priceAssets;
 }
 
+async function dropNullLoaded(network: string): Promise<void> {
+  const existing = loaded.get(network);
+  if (!existing) return;
+  try {
+    if ((await existing).priceAssets === null && loaded.get(network) === existing) loaded.delete(network);
+  } catch {
+    if (loaded.get(network) === existing) loaded.delete(network);
+  }
+}
+
 /**
  * Load verified price assets for `network`, waiting on a network fetch when no cached or bundled list exists yet, so
  * callers can tell a localnet opt-out (`none`) apart from missing list data (`unavailable`).
  */
 export async function ensureTokenPriceAssets(network: string): Promise<TokenPriceAssetsReadiness> {
   if (network === MIDEN_NETWORK_NAME.LOCALNET) return 'none';
+  await dropNullLoaded(network);
   let priceAssets = (await load(network)).priceAssets;
   if (priceAssets !== null) return 'ready';
   await runRefresh(network);
+  await dropNullLoaded(network);
   priceAssets = (await load(network)).priceAssets;
   return priceAssets !== null ? 'ready' : 'unavailable';
 }

@@ -259,4 +259,17 @@ describe('ensureTokenPriceAssets', () => {
     await expect(ensureTokenPriceAssets('testnet')).resolves.toBe('ready');
     expect(peekTokenPriceAssets('testnet')?.get('mtst1arcf9xpxfrc7wygpv744ytgr6cw2df6h')).toBe('IETH');
   });
+
+  it('re-reads storage when a previous offline load cached null so another realm write is observed', async () => {
+    fetchMock.mockRejectedValue(new Error('offline'));
+    await expect(ensureTokenPriceAssets('mainnet')).resolves.toBe('unavailable');
+
+    const body = doc(['coin'], 'mainnet');
+    storage.data['token_list_cache_v2:mainnet'] = {
+      fetchedAt: 1_000,
+      body: { ...body, tokens: body.tokens.map(token => ({ ...token, binanceAsset: 'ETH' })) }
+    };
+    await expect(ensureTokenPriceAssets('mainnet')).resolves.toBe('ready');
+    expect(peekTokenPriceAssets('mainnet')).toEqual(new Map([['coin', 'ETH']]));
+  });
 });
