@@ -141,10 +141,9 @@ function SheetDrawer({
         direction="bottom"
         dismissible={dismissible}
         noBodyStyles={noBodyStyles}
-        // vaul pins the page behind a sheet only when the user agent says Safari, which the iOS
-        // app's WebView never does, so a swipe down on the sheet scrolled the page beneath with it.
-        // Its touch lock stops that and still lets scroll areas inside the sheet scroll.
-        disablePreventScroll={!isIOS()}
+        // vaul disables usePreventScroll when disablePreventScroll is falsy (isDisabled: ... || !disablePreventScroll),
+        // so passing true on iOS enables its touch lock and stops sheet drags from scrolling the page beneath.
+        disablePreventScroll={isIOS()}
       >
         {children}
       </Root>

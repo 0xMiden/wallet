@@ -13,11 +13,27 @@ jest.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key })
 }));
 
+const mockIsIOS = jest.fn(() => false);
+const capturedDisablePreventScroll: Array<boolean | undefined> = [];
 jest.mock('lib/platform', () => ({
   ...jest.requireActual('lib/platform'),
   isExtension: jest.fn(() => false),
-  isMobile: jest.fn(() => true)
+  isMobile: jest.fn(() => true),
+  isIOS: () => mockIsIOS()
 }));
+jest.mock('vaul', () => {
+  const actual = jest.requireActual('vaul');
+  return {
+    ...actual,
+    Drawer: {
+      ...actual.Drawer,
+      Root: (props: Record<string, unknown>) => {
+        capturedDisablePreventScroll.push(props.disablePreventScroll as boolean | undefined);
+        return actual.Drawer.Root(props);
+      }
+    }
+  };
+});
 
 // The real useMobileBackHandler over a recorded registry: every registration with its options and
 // its own unregister spy, so a test sees which handler is live.
@@ -704,5 +720,29 @@ describe('Drawer mobile back', () => {
 
     render(sheet({ open: true, dismissible: false }));
     expect(liveBackHandlers()).toHaveLength(0);
+  });
+});
+
+describe('Drawer iOS scroll lock prop', () => {
+  it('passes disablePreventScroll matching isIOS so vaul enables usePreventScroll on iOS', () => {
+    capturedDisablePreventScroll.length = 0;
+    mockIsIOS.mockReturnValue(true);
+    const view = render(
+      <Drawer open onOpenChange={() => {}}>
+        <DrawerContent>
+          <DrawerTitle>iOS</DrawerTitle>
+        </DrawerContent>
+      </Drawer>
+    );
+    mockIsIOS.mockReturnValue(false);
+    view.rerender(
+      <Drawer open onOpenChange={() => {}}>
+        <DrawerContent>
+          <DrawerTitle>Non-iOS</DrawerTitle>
+        </DrawerContent>
+      </Drawer>
+    );
+    mockIsIOS.mockReturnValue(false);
+    expect(capturedDisablePreventScroll).toEqual([true, false]);
   });
 });
