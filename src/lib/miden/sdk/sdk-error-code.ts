@@ -627,3 +627,16 @@ export function isAccountNotFoundOnChainError(err: unknown): boolean {
         /not found at block \d+/i.test(part))
   );
 }
+
+/** SDK Display text for a request referencing an input note that has already been consumed. */
+export const REQUEST_NOTE_CONSUMED_TEXT = /note with details commitment \S+ has already been consumed/;
+
+/**
+ * True when the SDK reports an input note's details commitment was already consumed on chain.
+ * Shared with telemetry's `request_note_consumed` cause so `settleClaimMadeElsewhere` runs the
+ * same local-store and Guardian canonical-history check as `ConsumeNoteNotAuthenticatedError`.
+ */
+export function isRequestNoteConsumedError(err: unknown): boolean {
+  if (isPoisonedPipeline(err)) return false;
+  return errorMessageParts(err).some(part => REQUEST_NOTE_CONSUMED_TEXT.test(part));
+}

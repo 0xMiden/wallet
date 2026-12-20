@@ -314,6 +314,7 @@ import {
   isKilledPipeline,
   isLockEvictedError,
   isPoisonedPipeline,
+  isRequestNoteConsumedError,
   isRunningPipelineKill,
   isStaleInitialCommitmentError,
   isSubmitCrossingUnrecorded,
@@ -4688,11 +4689,12 @@ const assertPriorCandidateSettled = async (transaction: ITransaction, service: M
  * Two failures arrive here:
  *
  * - `ClaimStartedElsewhereError`: the gate saw the pending claim of another device. The row is removed.
- * - The multisig client's `ConsumeNoteNotAuthenticatedError`: it cannot authenticate a note that is consumed. The
- *   local store does not say who consumed it (a sender can take a note back), so the row is removed only when the
- *   Guardian's canonical history names every such note as an input of this account, which shows that the account
- *   holds the assets. The Guardian makes a delta canonical some seconds after its transaction lands, so a claim with
- *   no such evidence waits in the queue until `claimedElsewhereCheckUntil` and then fails with its own error.
+ * - The multisig client's `ConsumeNoteNotAuthenticatedError` or the SDK's `request_note_consumed` error: the note is
+ *   already consumed. The local store does not say who consumed it (a sender can take a note back), so the row is
+ *   removed only when the Guardian's canonical history names every such note as an input of this account, which shows
+ *   that the account holds the assets. The Guardian makes a delta canonical some seconds after its transaction lands,
+ *   so a claim with no such evidence waits in the queue until `claimedElsewhereCheckUntil` and then fails with its
+ *   own error.
  *
  * Every read here can fail, and a failed read settles nothing.
  */
@@ -4709,7 +4711,9 @@ const settleClaimMadeElsewhere = async (
     if (removed) console.warn(`[Guardian] removed claim ${transaction.id}: another device started it`);
     return removed;
   }
-  if (classifyProposalCreateRejection(error) !== 'consume_note_authentication') return false;
+  if (classifyProposalCreateRejection(error) !== 'consume_note_authentication' && !isRequestNoteConsumedError(error)) {
+    return false;
+  }
   let evidence: 'none' | 'claimed' | 'not-named-yet' = 'none';
   try {
     const consumed = await notesConsumedOutsideClient(claimNoteIdsOf(transaction));

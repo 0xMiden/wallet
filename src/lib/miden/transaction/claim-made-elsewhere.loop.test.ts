@@ -117,6 +117,12 @@ const notAuthenticated = () =>
     code: 'consume_notes_note_not_authenticated'
   });
 
+/** The SDK's preview refusal when a note's details commitment was already consumed on chain. */
+const requestNoteConsumed = () =>
+  new Error(
+    'failed to execute transaction: invalid transaction request: note with details commitment 0xdeadbeef has already been consumed'
+  );
+
 const run = async (row: ITransaction) => {
   await Repo.transactions.put(row);
   await generateTransaction(row, signCallback, false, provider);
@@ -215,4 +221,65 @@ it('fails another proposal failure as before', async () => {
 
   expect(row?.status).toBe(ITransactionStatus.Failed);
   expect(mockGetInputNoteDetails).not.toHaveBeenCalled();
+});
+
+describe('request_note_consumed during proposal creation', () => {
+  const swapClaim = (overrides: Partial<ITransaction> = {}) =>
+    claim({ consumeEntryPoint: 'swap_settlement', ...overrides });
+
+  it('removes a swap_settlement claim whose consumed note the Guardian history names', async () => {
+    mockCreateConsumeNotesProposal.mockRejectedValue(requestNoteConsumed());
+
+    expect(await run(swapClaim())).toBeUndefined();
+    expect(mockGetInputNoteDetails).toHaveBeenCalledWith({ ids: ['0xNOTE'] }, expect.any(Function));
+    expect(mockNotesClaimedByAccount).toHaveBeenCalledTimes(1);
+  });
+
+  it('removes a swap_settlement claim when request_note_consumed is wrapped in cause', async () => {
+    mockCreateConsumeNotesProposal.mockRejectedValue(new Error('proposal failed', { cause: requestNoteConsumed() }));
+
+    expect(await run(swapClaim())).toBeUndefined();
+    expect(mockNotesClaimedByAccount).toHaveBeenCalledTimes(1);
+  });
+
+  it('waits until the deadline and then fails when Guardian history does not name the consumed note', async () => {
+    mockCreateConsumeNotesProposal.mockRejectedValue(requestNoteConsumed());
+    mockNotesClaimedByAccount.mockResolvedValue(new Set(['another-note']));
+
+    const waiting = await run(swapClaim());
+
+    expect(waiting).toMatchObject({
+      status: ITransactionStatus.Queued,
+      lastDeferral: 'guardian_backpressure',
+      guardianBusy: true
+    });
+    expect(waiting?.claimedElsewhereCheckUntil).toBeGreaterThanOrEqual(NOW + CLAIMED_ELSEWHERE_CHECK_SEC);
+
+    const failed = await run(swapClaim({ id: 'claim-expired', claimedElsewhereCheckUntil: NOW + 5 }));
+
+    expect(failed?.status).toBe(ITransactionStatus.Failed);
+    expect(`${failed?.error} ${failed?.rawError}`).toContain('has already been consumed');
+  });
+
+  it.each([InputNoteState.Committed, InputNoteState.ConsumedAuthenticatedLocal])(
+    'fails without consulting Guardian history when local note state is %s',
+    async state => {
+      mockCreateConsumeNotesProposal.mockRejectedValue(requestNoteConsumed());
+      mockGetInputNoteDetails.mockResolvedValue([{ noteId: '0xNOTE', state }]);
+
+      const row = await run(swapClaim());
+
+      expect(row?.status).toBe(ITransactionStatus.Failed);
+      expect(mockNotesClaimedByAccount).not.toHaveBeenCalled();
+    }
+  );
+
+  it('never removes a non-removable dApp claim on request_note_consumed', async () => {
+    mockCreateConsumeNotesProposal.mockRejectedValue(requestNoteConsumed());
+
+    const row = await run(claim({ consumeEntryPoint: 'dapp' }));
+
+    expect(row?.status).toBe(ITransactionStatus.Failed);
+    expect(mockGetInputNoteDetails).not.toHaveBeenCalled();
+  });
 });

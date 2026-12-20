@@ -2,6 +2,7 @@
 
 ## 1.19.7 (TBD)
 
+- [FIX][all] Check Guardian history when a removable claim (including swap settlement) fails proposal creation because its note was already consumed, removing the row only when another device of the account claimed it.
 - [FIX][desktop] Give the desktop dApp provider `requestGuardianInfo` and the `createAccount` refusal the extension and mobile providers have, so a dApp calling either no longer fails with `TypeError: ... is not a function`.
 - [FIX][e2e] Record mainnet node and prover requests in the E2E network timeline; the capture recognised only testnet and devnet hosts.
 - [FEAT][all] Add Burner Shield key derivation, IndexedDB v5.3 stores, shared bridge/tab types, and explore/badge schema support (#2658).

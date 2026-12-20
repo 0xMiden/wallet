@@ -4,7 +4,8 @@ import {
   causeChain,
   errorMessageParts,
   isClientTerminatedError,
-  isIndefiniteSubmitOutcomeError
+  isIndefiniteSubmitOutcomeError,
+  REQUEST_NOTE_CONSUMED_TEXT
 } from 'lib/miden/sdk/sdk-error-code';
 import { isWasmClientPoisonedError } from 'lib/miden/sdk/wasm-client-poison';
 import {
@@ -572,7 +573,7 @@ function protocolIdentity(message: string): string | undefined {
 // The pinned SDK's own Display text (miden-client 0.17.3, miden-tx 0.17.1) under web-sdk 0.17.3's "failed to execute
 // transaction" chain, matching only its fixed words. A generic wrapper's name must start a chain link.
 const EXECUTION_CAUSE_TEXT: ReadonlyArray<readonly [Exclude<ExecutionCause, 'other'>, RegExp]> = [
-  ['request_note_consumed', /note with details commitment \S+ has already been consumed/g],
+  ['request_note_consumed', new RegExp(REQUEST_NOTE_CONSUMED_TEXT.source, 'g')],
   ['request_note_processing', /note with details commitment \S+ is being consumed by pending transaction/g],
   ['request_note_unauthenticated', /note \S+ cannot be used as an authenticated input/g],
   ['request_duplicate_note', /duplicate input note: note \S+ was added more than once/g],

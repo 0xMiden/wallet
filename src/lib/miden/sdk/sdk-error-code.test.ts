@@ -18,6 +18,7 @@ import {
   isPipelineKillLink,
   isPoisonedPipeline,
   isRealmIntactAbort,
+  isRequestNoteConsumedError,
   isRunningPipelineKill,
   isStaleInitialCommitmentError,
   isTransactionDiscardedError,
@@ -27,6 +28,7 @@ import {
   markLockEvictedError,
   pipelineKillIn,
   readWasmHandle,
+  REQUEST_NOTE_CONSUMED_TEXT,
   rethrowTrapOrKill,
   someInCauseChain
 } from './sdk-error-code';
@@ -1003,5 +1005,33 @@ describe('pre-submit kill, lock-eviction, and inside-submit-leaf WeakSet tags (#
     expect(isKilledPipeline(direct)).toBe(isRunningPipelineKill(direct) || isClientTerminatedKill(direct));
     expect(isKilledPipeline(wrapped)).toBe(isRunningPipelineKill(wrapped) || isClientTerminatedKill(wrapped));
     expect(isKilledPipeline(wrappedAfterSubmit)).toBe(false);
+  });
+});
+
+describe('isRequestNoteConsumedError', () => {
+  const message =
+    'failed to execute transaction: invalid transaction request: note with details commitment 0xdeadbeef has already been consumed';
+
+  it('uses a stateless non-global pattern', () => {
+    expect(REQUEST_NOTE_CONSUMED_TEXT.global).toBe(false);
+  });
+
+  it('matches the SDK message directly and in a cause chain', () => {
+    expect(isRequestNoteConsumedError(new Error(message))).toBe(true);
+    expect(isRequestNoteConsumedError(new Error('wrapper', { cause: new Error(message) }))).toBe(true);
+  });
+
+  it('ignores poisoned pipelines, unrelated errors and throwing accessors', () => {
+    expect(isRequestNoteConsumedError(underWrappedEviction(message))).toBe(false);
+    expect(isRequestNoteConsumedError(new Error('failed to build transaction request: boom'))).toBe(false);
+    expect(isRequestNoteConsumedError(new Error('note 0xdead has already been consumed'))).toBe(false);
+    expect(isRequestNoteConsumedError(null)).toBe(false);
+    const throwing = {};
+    Object.defineProperty(throwing, 'message', {
+      get() {
+        throw new Error(message);
+      }
+    });
+    expect(isRequestNoteConsumedError(throwing)).toBe(false);
   });
 });
