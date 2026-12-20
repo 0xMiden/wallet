@@ -17,6 +17,7 @@ import {
 } from './crash';
 import { annotateCrash } from './crash-diagnostics';
 import { observeProposalCreateRejection } from './proposal-create-diagnostics';
+import { annotatePurchaseBuild } from './purchase-build-diagnostics';
 import { REDACTED } from './redact';
 import { __resetRelayDiagnosticsForTest } from './relay-diagnostics';
 import { annotateTransactionExecution } from './transaction-execution-diagnostics';
@@ -1424,3 +1425,47 @@ it.each(['root', 'cause', 'mismatch'])(
     }
   }
 );
+
+it('emits only the fixed purchaseBuildReason and redacts note IDs, hex, and amounts at the wire boundary', async () => {
+  initCrashReporting();
+  const noteId = '0x' + 'ab'.repeat(32);
+  const sellerHex = '0x' + 'cd'.repeat(16);
+  const amount = '987654321012345';
+  const error = new Error(
+    `Offscreen call 'buildPswapConsumeRequest' failed: GameCoin sale note ${noteId} from ${sellerHex} (${ADDRESS}) refused payment ${amount}`
+  );
+  annotatePurchaseBuild(error, { purchaseBuildReason: 'payment_refused' });
+  annotateCrash(error, { proposalStep: 'purchase_build' });
+  reportTransactionFailure({
+    type: 'consume',
+    stage: 'creating-proposal',
+    entryPoint: 'arcade_gc_purchase',
+    error
+  });
+  await flushMicrotasks();
+  expect(captured).toHaveLength(1);
+  const reportable = captured[0] as Error;
+  const event: Record<string, unknown> = {
+    exception: {
+      values: [{ type: reportable.name, value: reportable.message }]
+    },
+    extra: {
+      walletDiagnostics: {
+        purchaseBuildReason: `forged-${noteId}`,
+        raw: amount
+      }
+    }
+  };
+  scrubEvent(event, { originalException: reportable });
+  expect(event.extra).toEqual({
+    walletDiagnostics: expect.objectContaining({
+      proposalStep: 'purchase_build',
+      purchaseBuildReason: 'payment_refused'
+    })
+  });
+  const wire = JSON.stringify(event);
+  expect(wire).toContain('"purchaseBuildReason":"payment_refused"');
+  for (const sensitive of [noteId, sellerHex, ADDRESS, amount, 'forged-']) {
+    expect(wire).not.toContain(sensitive);
+  }
+});
