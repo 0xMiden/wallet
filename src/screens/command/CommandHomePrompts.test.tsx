@@ -4,9 +4,7 @@ import { render, screen } from '@testing-library/react';
 
 import { CommandHomePrompts } from './CommandHomePrompts';
 
-let mockRawNotes: Array<{ id: string; peerSwapPayback?: boolean; receivedAt?: number }> = [
-  { id: 'unfiltered-note' }
-];
+let mockRawNotes: Array<{ id: string; peerSwapPayback?: boolean; receivedAt?: number }> = [{ id: 'unfiltered-note' }];
 const mockManualNotes = [{ id: 'manual-note' }];
 const mockBalances = [{ tokenId: 'known-token' }];
 const mockPrices = { knownToken: { price: 5 } };
@@ -103,10 +101,7 @@ it('hands the existing notice controller current account, balances, prices and d
 
 it('excludes held peer swap paybacks from fundingNotes until peerHoldNowSec passes the hold deadline', () => {
   mockNowSec = 1_800_000_000;
-  mockRawNotes = [
-    { id: 'peer-held', peerSwapPayback: true, receivedAt: mockNowSec - 590 },
-    { id: 'faucet-mint' }
-  ];
+  mockRawNotes = [{ id: 'peer-held', peerSwapPayback: true, receivedAt: mockNowSec - 590 }, { id: 'faucet-mint' }];
   const view = render(<CommandHomePrompts />);
   expect(screen.getByTestId('home-prompts-inputs')).toHaveAttribute('data-funding-ids', 'faucet-mint');
 

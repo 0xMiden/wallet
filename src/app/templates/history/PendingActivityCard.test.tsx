@@ -1035,9 +1035,7 @@ describe('Guardian wait on a pending card (#1666)', () => {
 
       expect(isActivityClaimWaiting(heldItem, true)).toBe(false);
 
-      const { rerender } = render(
-        <PendingActivityCard item={heldItem} onAccept={jest.fn()} onReject={jest.fn()} />
-      );
+      const { rerender } = render(<PendingActivityCard item={heldItem} onAccept={jest.fn()} onReject={jest.fn()} />);
       expect(screen.getByRole('button', { name: 'activityRejectTransfer' })).toBeDisabled();
       expect(screen.queryByTestId('pending-activity-unread')).toBeNull();
 
