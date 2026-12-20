@@ -280,6 +280,18 @@ describe('getSignerDetailsFromAccount', () => {
     );
   });
 
+  it.each([
+    new WebAssembly.RuntimeError('unreachable'),
+    new WasmClientPoisonedError('watchdog'),
+    new Error('Client terminated')
+  ])('rethrows a trap or pipeline kill from the signer read: %s', async error => {
+    mockGetSignerCommitments.mockImplementation(() => {
+      throw error;
+    });
+
+    await expect(getSignerDetailsFromAccount({} as never)).rejects.toBe(error);
+  });
+
   it('treats an empty-word entry (0x / all-zeros) as no signer', async () => {
     withSigners(['0x']);
 

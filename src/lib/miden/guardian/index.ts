@@ -84,6 +84,7 @@ import {
   isPipelineKillLink,
   isWasmTrap,
   readWasmHandle,
+  rethrowTrapOrKill,
   someInCauseChain
 } from '../sdk/sdk-error-code';
 import { syncAndRecordFeeFaucet } from '../sdk/sync-and-record-fee-faucet';
@@ -95,13 +96,13 @@ export { isGuardianAuthRejection } from './auth-facts';
 
 /**
  * The commitment of the multisig's copy of the account, or null when it cannot
- * be read. A trap is not a failed read: it goes to the lock, which retires the client.
+ * be read. A trap or pipeline kill is not a failed read: it escapes to the lock.
  */
 function localAccountCommitment(multisig: Multisig): string | null {
   try {
     return multisig.account.to_commitment().toHex();
   } catch (error) {
-    if (error instanceof WebAssembly.RuntimeError) throw error;
+    rethrowTrapOrKill(error);
     return null;
   }
 }

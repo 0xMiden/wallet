@@ -1335,8 +1335,8 @@ async function attemptMissingRegistrationSelfHeal(
       // Both reads below walk the account's storage, which is a borrow of the
       // client the handle came from - so after this parking await they are calls
       // on a client an eviction may already have given to a successor. Both also
-      // swallow their own failure, so the double borrow would land as "no
-      // commitment" and "no hot signer" rather than as an error.
+      // degrade ordinary read failures to empty results, so keep the hold check
+      // ahead of them (traps and pipeline kills still rethrow).
       assertWasmHoldCurrent(hold, 'guardian missing-registration snapshot, after the account read');
       return {
         guardian: getGuardianCommitmentFromAccount(sdkAccount),

@@ -204,7 +204,8 @@ export async function getSignerDetailsFromAccount(account: Account, getCold = fa
   let commitments: string[];
   try {
     commitments = AccountInspector.getSignerPublicKeyCommitments(account);
-  } catch {
+  } catch (error) {
+    rethrowTrapOrKill(error);
     throw noSigner;
   }
 
