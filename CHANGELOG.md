@@ -23,6 +23,7 @@
 - [CHORE][all] Update the Epoch Intents SDK to 2.3.0, which submits gasless relay calls as jobs and polls for their result.
 
 - [CHANGE][ci] Reduce E2E runner spend by gating PR iOS simulator runs to native/iOS changes, reusing recent exact-SHA green runs in Release E2E, sharing `ios-e2e-app-v3` simulator build caches across iOS workflows, and moving public-testnet Chrome suites onto `ubuntu-latest`.
+- [FIX][all] Avoid reloading unchanged Guardian account storage during proposal and signature checks (#2557).
 
 ## 1.19.5 (2026-12-15)
 
