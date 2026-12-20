@@ -2192,8 +2192,9 @@ describe('ReviewTransaction — rendering', () => {
     expect(hero.getByText('5 MDN')).toBeInTheDocument();
     expect(screen.getByTestId('token-logo')).toHaveAttribute('data-faucet-id', VALID_TOKEN.tokenId);
     expect(hero.queryByText('approxFiatValue')).not.toBeInTheDocument();
-    // Recipient row value.
-    expect(screen.getByTestId('review-row-to')).toHaveTextContent('0xrecipient');
+    // Recipient row value shows the full address directly with no truncation or masking button label.
+    const recipientRow = screen.getByTestId('review-row-to');
+    expect(recipientRow).toHaveTextContent('0xrecipient');
 
     // Seeding effect ran -> recallDate seeded -> capitalized relative
     // label + reclaim note both present.
@@ -2210,6 +2211,17 @@ describe('ReviewTransaction — rendering', () => {
     expect(screen.getByTestId('row-open')).toBeInTheDocument();
     // Relative blocks-until-recall — no block height involved (#308).
     expect(dateTimeToRecallBlocksMock).toHaveBeenCalledWith(expect.any(Date));
+  });
+
+  it('shows the full recipient address directly for addresses longer than 12 characters', async () => {
+    const longRecipient = 'mtst1qp0abcdefghijklmnopqrstuvwxyz0123456789';
+    setValidRoute();
+    mockSearch = `amount=5&to=${longRecipient}&tokenId=${VALID_TOKEN.tokenId}`;
+    render(<ReviewTransaction />);
+    await flush();
+    const addr = screen.getByTestId('review-recipient-address');
+    expect(addr).toHaveTextContent(longRecipient);
+    expect(addr.closest('button')).toBeNull();
   });
 
   it('renders with an undefined token when balances have not loaded (hero symbol empty)', async () => {

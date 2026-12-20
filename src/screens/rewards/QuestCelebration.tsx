@@ -40,7 +40,7 @@ export interface TierUpCelebration {
   effectiveFeeTierUpgraded: boolean;
 }
 
-interface BurstParticleSpec {
+export interface BurstParticleSpec {
   dx: number;
   dy: number;
   size: number;
@@ -51,7 +51,7 @@ interface BurstParticleSpec {
   colorSlot: 0 | 1 | 2 | 3;
 }
 
-const QUEST_BURST_PARTICLES: readonly BurstParticleSpec[] = [
+export const QUEST_BURST_PARTICLES: readonly BurstParticleSpec[] = [
   { dx: -16, dy: -56, size: 10, kind: 'star', rot: 45, delayMs: 0, durMs: 660, colorSlot: 0 },
   { dx: 12, dy: -62, size: 9, kind: 'star', rot: -32, delayMs: 15, durMs: 690, colorSlot: 2 },
   { dx: -48, dy: -46, size: 10, kind: 'star', rot: 60, delayMs: 20, durMs: 720, colorSlot: 1 },

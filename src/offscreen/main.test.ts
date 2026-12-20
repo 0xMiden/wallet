@@ -323,6 +323,7 @@ jest.mock('lib/miden/sdk/miden-client-interface', () => {
         return g.__off.getMidenClient(opts);
       }
     },
+    useSdkRecoveryStore: (...args: unknown[]) => g.__off.useSdkRecoveryStore(...args),
     remoteProver: (...a: any[]) => g.__off.remoteProver(...a),
     // Pass-through: the wrapper's own timeout behaviour is covered in
     // miden-client-interface.test.ts. What matters here is only that the pipeline
@@ -420,6 +421,7 @@ function resetControl() {
     // OFFSCREEN_CALL dispatch: the offscreen-owned client's getAccount returns
     // an Account-like object exposing serialize() (the SDK's real serializer).
     clientGetAccount: jest.fn(async (_id: string) => ({ serialize: () => new Uint8Array([10, 20, 30]) })),
+    clientGetGuardianDriftCommitment: jest.fn<Promise<string | null>, unknown[]>(async () => null),
     clientGetBalanceVaultSnapshot: jest.fn(async () => null),
     // Slice-3 read methods on the offscreen-owned client.
     clientSyncState: jest.fn(async () => ({ __syncSummary: true })),
@@ -464,6 +466,9 @@ function resetControl() {
     ]),
     clientBuildPswapCancelRequest: jest.fn(
       async (_accountId: string, _noteId: string) => new Uint8Array([20, 14, 7, 6])
+    ),
+    clientBuildPswapConsumeRequest: jest.fn(
+      async (_accountId: string, _inputs: unknown) => new Uint8Array([21, 15, 8, 7])
     ),
     clientBuildClaimPacketConsumeRequest: jest.fn(
       async (_accountId: string, _slots: unknown, secretBytes?: Uint8Array) =>
@@ -637,8 +642,10 @@ function resetControl() {
         getDetailsCommitmentMatches: (...a: any[]) => (globalThis as any).__off.clientGetDetailsCommitmentMatches(...a),
         getTransactionCommitState: (...a: any[]) => (globalThis as any).__off.clientGetTransactionCommitState(...a),
         getConsumableNoteDtos: (...a: any[]) => (globalThis as any).__off.clientGetConsumableNoteDtos(...a),
+        getGuardianDriftCommitment: (...args: unknown[]) => G.__off.clientGetGuardianDriftCommitment(...args),
         getBalanceVaultSnapshot: (...args: unknown[]) => G.__off.clientGetBalanceVaultSnapshot(...args),
         buildPswapCancelRequest: (...a: any[]) => (globalThis as any).__off.clientBuildPswapCancelRequest(...a),
+        buildPswapConsumeRequest: (...a: any[]) => (globalThis as any).__off.clientBuildPswapConsumeRequest(...a),
         buildClaimPacketConsumeRequest: (...a: any[]) =>
           (globalThis as any).__off.clientBuildClaimPacketConsumeRequest(...a),
         buildClaimPacketCreateRequest: (...a: any[]) =>
@@ -1339,6 +1346,13 @@ describe('offscreen/main — OFFSCREEN_CALL dispatch (issue #260)', () => {
       'in offscreen getConsumableNotes, after the reader build'
     ],
     [
+      'getGuardianDriftCommitment',
+      'clientGetGuardianDriftCommitment',
+      ['mtst1qqaccount'],
+      'after the account header read',
+      'in offscreen getGuardianDriftCommitment, after the account header read'
+    ],
+    [
       'getBalanceVaultSnapshot',
       'clientGetBalanceVaultSnapshot',
       ['mtst1qqaccount'],
@@ -1482,7 +1496,8 @@ describe('offscreen/main — OFFSCREEN_CALL dispatch (issue #260)', () => {
       'summary',
       'account',
       'note',
-      expect.anything()
+      expect.anything(),
+      'op-abc'
     );
     expect(sendResponse.mock.calls[0][0]).toMatchObject({ ok: true, resultB64: null });
   });
@@ -1670,14 +1685,21 @@ describe('offscreen/main — OFFSCREEN_CALL dispatch (issue #260)', () => {
     capturedListener!(callReq({ op_id: 'sync-op', method: 'syncState', argsB64: [] }), {}, jest.fn());
     await flush();
     capturedListener!(
+      callReq({ op_id: 'drift-op', method: 'getGuardianDriftCommitment', argsB64: [encodeArg('mtst1qqaccount')] }),
+      {},
+      jest.fn()
+    );
+    await flush();
+    capturedListener!(
       callReq({ op_id: 'export-op', method: 'exportNote', argsB64: [encodeArg('n'), encodeArg('Details')] }),
       {},
       jest.fn()
     );
     await flush();
 
-    const [syncOptions, exportOptions] = miden.lockOptionsSeen.slice(before);
+    const [syncOptions, driftOptions, exportOptions] = miden.lockOptionsSeen.slice(before);
     expect(syncOptions).toEqual({ watchdogMs: 120_000, label: 'offscreen-sync' });
+    expect(driftOptions).toEqual({ watchdogMs: 120_000, label: 'offscreen-guardian-drift-read' });
     // A write is legitimately long — it signs and proves, and carries its own
     // deadline — so it stays on the default ceiling.
     expect(exportOptions).toBeUndefined();
@@ -2631,6 +2653,26 @@ describe('offscreen/main — OFFSCREEN_CALL dispatch (issue #260)', () => {
     ]);
   });
 
+  it.each(['ab'.repeat(32), null])('encodes only the Guardian drift commitment: %p', async commitment => {
+    await loadModule();
+    G.__off.clientGetGuardianDriftCommitment.mockResolvedValueOnce(commitment);
+    const sendResponse = jest.fn();
+    expect(
+      capturedListener!(
+        callReq({ method: 'getGuardianDriftCommitment', argsB64: [encodeArg('mtst1qqaccount')] }),
+        {},
+        sendResponse
+      )
+    ).toBe(true);
+    await flush();
+
+    expect(G.__off.clientGetGuardianDriftCommitment).toHaveBeenCalledWith('mtst1qqaccount', expect.any(Function));
+    expect(G.__off.clientGetAccount).not.toHaveBeenCalled();
+    const response = sendResponse.mock.calls[0][0];
+    expect(response.ok).toBe(true);
+    expect(JSON.parse(Buffer.from(response.resultB64, 'base64').toString('utf8'))).toBe(commitment);
+  });
+
   it('encodes an absent balance vault snapshot as JSON null', async () => {
     await loadModule();
     const sendResponse = jest.fn();
@@ -2722,6 +2764,48 @@ describe('offscreen/main — OFFSCREEN_CALL dispatch (issue #260)', () => {
     expect(sendResponse.mock.calls[0][0].ok).toBe(true);
   });
 
+  it('forwards closed errorPurchaseBuildReason for buildPswapConsumeRequest failures only', async () => {
+    await loadModule();
+    const { annotatePurchaseBuild } = await import('lib/telemetry/purchase-build-diagnostics');
+    const failure = new Error('GameCoin sale note 0xdeadbeef is unavailable');
+    annotatePurchaseBuild(failure, { purchaseBuildReason: 'sale_note_absent' });
+    G.__off.clientBuildPswapConsumeRequest.mockRejectedValueOnce(failure);
+    const sendResponse = jest.fn();
+    capturedListener!(
+      callReq({
+        op_id: 'purchase-fail-op',
+        method: 'buildPswapConsumeRequest',
+        argsB64: [encodeArg('mtst1buyer'), encodeArg('0xdeadbeef'), encodeArg('1000'), encodeArg('mtst1seller')]
+      }),
+      {},
+      sendResponse
+    );
+    await flush();
+    expect(sendResponse.mock.calls[0]?.[0]).toMatchObject({
+      ok: false,
+      op_id: 'purchase-fail-op',
+      errorPurchaseBuildReason: 'sale_note_absent'
+    });
+
+    const otherFailure = new Error('cancel failed');
+    annotatePurchaseBuild(otherFailure, { purchaseBuildReason: 'sale_note_absent' });
+    G.__off.clientBuildPswapCancelRequest.mockRejectedValueOnce(otherFailure);
+    const cancelResponse = jest.fn();
+    capturedListener!(
+      callReq({
+        op_id: 'cancel-fail-op',
+        method: 'buildPswapCancelRequest',
+        argsB64: [encodeArg('mtst1buyer'), encodeArg('0xdeadbeef'), encodeArg(false)]
+      }),
+      {},
+      cancelResponse
+    );
+    await flush();
+    expect(cancelResponse).toHaveBeenCalledTimes(1);
+    expect(cancelResponse.mock.calls[0]?.[0]).toMatchObject({ ok: false, op_id: 'cancel-fail-op' });
+    expect(cancelResponse.mock.calls[0]?.[0]?.errorPurchaseBuildReason).toBeUndefined();
+  });
+
   it('dispatches buildClaimPacketCreateRequest → encodes wire payload with requestBytesB64', async () => {
     await loadModule();
     const sendResponse = jest.fn();
@@ -2790,7 +2874,8 @@ describe('offscreen/main — OFFSCREEN_CALL dispatch (issue #260)', () => {
         'acc',
         [],
         expect.any(Uint8Array),
-        expect.any(Function)
+        expect.any(Function),
+        'op-abc'
       );
       expect(seenSecretRef).toEqual(new Uint8Array(32).fill(0));
       expect(sendResponse.mock.calls[0][0].ok).toBe(true);
@@ -3136,6 +3221,7 @@ describe('offscreen/main — OFFSCREEN_CALL dispatch (issue #260)', () => {
     expect(Array.from(G.__off.clientImportNoteBytes.mock.calls[0][0])).toEqual([0xab, 0xcd, 0xef]);
     expect(liveHold).toEqual(expect.anything());
     expect(G.__off.clientImportNoteBytes.mock.calls[0][1]).toBe(liveHold);
+    expect(G.__off.clientImportNoteBytes.mock.calls[0][2]).toEqual({ opId: 'op-abc' });
     const resp = sendResponse.mock.calls[0][0];
     expect(resp.ok).toBe(true);
     expect(Buffer.from(resp.resultB64, 'base64').toString('utf8')).toBe('0ximportedid');
@@ -3165,6 +3251,7 @@ describe('offscreen/main — OFFSCREEN_CALL dispatch (issue #260)', () => {
     ]);
     expect(liveHold).toEqual(expect.anything());
     expect(G.__off.clientImportRecoveryNoteBytes.mock.calls[0][1]).toBe(liveHold);
+    expect(G.__off.clientImportRecoveryNoteBytes.mock.calls[0][2]).toBe('op-abc');
     const response = sendResponse.mock.calls[0][0];
     expect(JSON.parse(Buffer.from(response.resultB64, 'base64').toString('utf8'))).toEqual({
       imported: 1,
@@ -3186,7 +3273,14 @@ describe('offscreen/main — OFFSCREEN_CALL dispatch (issue #260)', () => {
     expect(ret).toBe(true);
     await flush();
 
-    expect(G.__off.clientRecoverPublicNotesRange).toHaveBeenCalledWith('mtst1guardian', 1000, 200_999, 200);
+    expect(G.__off.clientRecoverPublicNotesRange).toHaveBeenCalledWith(
+      'mtst1guardian',
+      1000,
+      200_999,
+      200,
+      expect.anything(),
+      'op-abc'
+    );
     const response = sendResponse.mock.calls[0][0];
     expect(JSON.parse(Buffer.from(response.resultB64, 'base64').toString('utf8'))).toEqual({
       imported: 2,
@@ -3209,7 +3303,14 @@ describe('offscreen/main — OFFSCREEN_CALL dispatch (issue #260)', () => {
     );
     await flush();
 
-    expect(G.__off.clientRecoverPublicNotesRange).toHaveBeenCalledWith('mtst1guardian', 1000, 200_999, 0);
+    expect(G.__off.clientRecoverPublicNotesRange).toHaveBeenCalledWith(
+      'mtst1guardian',
+      1000,
+      200_999,
+      0,
+      expect.anything(),
+      'op-abc'
+    );
   });
 
   it('dispatches the private-note transport drain with a null result', async () => {
@@ -3661,7 +3762,7 @@ describe('offscreen/main — OFFSCREEN_CALL dispatch (issue #260)', () => {
     const posted: any[] = [];
     G.chrome.runtime.sendMessage = jest.fn(async (m: any) => {
       posted.push(m);
-      return undefined;
+      return m?.type === OFFSCREEN_SUBMIT_GATE ? { ok: true } : undefined;
     });
     // The offscreen client drives its onStage hook exactly as the SDK's staged
     // execute → prove → submit pipeline does.
@@ -3682,14 +3783,17 @@ describe('offscreen/main — OFFSCREEN_CALL dispatch (issue #260)', () => {
       extraInputs: { recallBlocks: 100 }
     };
     capturedListener!(
-      callReq({ op_id: 'op-stage', method: 'sendTransaction', argsB64: [encodeArg(dto)] }),
+      callReq({ op_id: 'op-stage', method: 'sendTransaction', argsB64: [encodeArg(dto)], submitGated: true }),
       {},
       sendResponse
     );
     await flush();
 
     const stageEvents = posted.filter(m => m?.type === 'OFFSCREEN_STAGE_EVENT');
-    expect(stageEvents.map(m => m.stage)).toEqual(['executing', 'proving', 'submitting']);
+    expect(stageEvents.map(m => m.stage)).toEqual(['executing', 'proving']);
+    expect(posted).toContainEqual(
+      expect.objectContaining({ type: OFFSCREEN_SUBMIT_GATE, target: 'sw', op_id: 'op-stage' })
+    );
     // Every stamp is SW-targeted (the doc's own `target === 'offscreen'` listener
     // can never pick it up) and carries THIS op's ambient id.
     expect(stageEvents.every(m => m.target === 'sw' && m.op_id === 'op-stage')).toBe(true);
@@ -3698,8 +3802,6 @@ describe('offscreen/main — OFFSCREEN_CALL dispatch (issue #260)', () => {
     expect(Array.from(Buffer.from(sendResponse.mock.calls[0][0].resultB64, 'base64'))).toEqual([11, 22, 33]);
   });
 
-  // #1081: each write's 'submitting' stamp carries the evidence its leaf read, so the service worker can record what
-  // the attempt was.
   it.each<[string, string[]]>([
     ['consumeNoteId', [encodeArg({ accountId: 'mtst1qacc', noteId: '0xn1', noteIds: ['0xn1'] })]],
     [
@@ -3735,10 +3837,9 @@ describe('offscreen/main — OFFSCREEN_CALL dispatch (issue #260)', () => {
     ['newTransaction', [encodeArg('mtst1qacc'), encodeArg(new Uint8Array([1])), encodeArg(true)]]
   ])('%s posts its submitting stamp with the evidence the leaf read (#1081)', async (method, argsB64) => {
     await loadModule();
-    const posted: any[] = [];
-    G.chrome.runtime.sendMessage = jest.fn(async (m: any) => {
-      posted.push(m);
-      return undefined;
+    const posted: unknown[] = [];
+    G.chrome.runtime.sendMessage = jest.fn(async (message: unknown) => {
+      posted.push(message);
     });
     const leaf = jest.fn(async (...args: unknown[]) => {
       const onStage = args.find(arg => typeof arg === 'function');
@@ -3756,7 +3857,7 @@ describe('offscreen/main — OFFSCREEN_CALL dispatch (issue #260)', () => {
     capturedListener!(callReq({ op_id: 'op-evidence', method, argsB64 }), {}, sendResponse);
     await flush();
 
-    expect(sendResponse.mock.calls[0][0].ok).toBe(true);
+    expect(sendResponse.mock.calls[0][0]).toMatchObject({ ok: true });
     expect(posted).toContainEqual(
       expect.objectContaining({
         type: 'OFFSCREEN_STAGE_EVENT',
@@ -3765,6 +3866,55 @@ describe('offscreen/main — OFFSCREEN_CALL dispatch (issue #260)', () => {
         evidence: { refBlock: 9 }
       })
     );
+  });
+
+  it.each([false, true])('holds a gated send behind its journal gate when evicted is %s', async evicted => {
+    await loadModule();
+    const lock = await import('lib/miden/sdk/miden-client');
+    let reply!: (answer: { ok: true }) => void;
+    const parked = new Promise<{ ok: true }>(resolve => {
+      reply = resolve;
+    });
+    const gate = jest.fn(() => parked);
+    G.chrome.runtime.sendMessage = jest.fn(async (message: { type: string }) =>
+      message.type === OFFSCREEN_SUBMIT_GATE ? gate() : undefined
+    );
+    const submit = jest.fn();
+    G.__off.clientSendTransaction = jest.fn(async (_tx: unknown, onStage: (s: string) => Promise<void> | void) => {
+      await onStage('submitting');
+      submit();
+      return { serialize: () => Uint8Array.of(1) };
+    });
+    const sendResponse = jest.fn();
+    capturedListener!(
+      callReq({
+        submitGated: true,
+        method: 'sendTransaction',
+        argsB64: [
+          encodeArg({
+            accountId: 'a',
+            secondaryAccountId: 'b',
+            faucetId: 'f',
+            noteType: 'public',
+            amount: '1',
+            extraInputs: {}
+          })
+        ]
+      }),
+      {},
+      sendResponse
+    );
+    await flush();
+
+    expect(submit).not.toHaveBeenCalled();
+    expect(gate).toHaveBeenCalledTimes(1);
+    if (evicted) Reflect.get(lock, '__evictHolder')();
+    reply({ ok: true });
+    await waitForReply(sendResponse);
+    await flush();
+
+    expect(submit).toHaveBeenCalledTimes(evicted ? 0 : 1);
+    expect(sendResponse.mock.calls[0][0]).toMatchObject({ ok: !evicted });
   });
 
   // A single-key write whose service worker gates its submit asks that gate for its 'submitting' stamp and waits for the
@@ -3886,7 +4036,7 @@ describe('offscreen/main — OFFSCREEN_CALL dispatch (issue #260)', () => {
     // Model both failure modes on the SAME channel the OP_STARTED signal uses: a
     // rejected promise (no SW receiver) and a synchronous throw (torn-down port).
     let call = 0;
-    G.chrome.runtime.sendMessage = jest.fn((_m: any) => {
+    G.chrome.runtime.sendMessage = jest.fn(() => {
       call += 1;
       if (call % 2 === 0) throw new Error('port closed');
       return Promise.reject(new Error('no receiver'));
@@ -4582,6 +4732,53 @@ describe('offscreen/main — OFFSCREEN_CALL dispatch (issue #260)', () => {
     expect(G.__off.guardianSubmitted).toBe(false);
     expect(G.__off.guardianApplied).toBe(false);
     expect(sendResponse.mock.calls[0][0].ok).toBe(false);
+  });
+
+  it('guardianPipeline: stops before proving and submitting when ignoresInvalidInputNotes drops every input note', async () => {
+    await loadModule();
+    const freeNotes = jest.fn();
+    const freeExecuted = jest.fn();
+    G.__off.deserializeTxRequest.mockReturnValueOnce({
+      __trFromBytes: [9, 8, 7],
+      authArg: () => undefined,
+      ignoresInvalidInputNotes: () => true,
+      expectedOutputOwnNotes: () => []
+    });
+    const realExecute = G.__off.guardianExecuteRequest;
+    G.__off.guardianExecuteRequest = jest.fn(async (...args: unknown[]) => {
+      const executed = await realExecute(...args);
+      return {
+        ...executed,
+        result: {
+          ...executed.result,
+          executedTransaction: () => ({
+            inputNotes: () => ({ isEmpty: () => true, free: freeNotes }),
+            free: freeExecuted
+          })
+        }
+      };
+    });
+
+    const sendResponse = jest.fn();
+    capturedListener!(
+      callReq({
+        op_id: 'op-g-empty-ignored-notes',
+        method: 'guardianPipeline',
+        argsB64: [encodeArg('mtst1qguardian'), encodeArg(new Uint8Array([9, 8, 7])), encodeArg(false)]
+      }),
+      {},
+      sendResponse
+    );
+    await flush();
+
+    expect(mockProveTransport.prove).not.toHaveBeenCalled();
+    expect(G.__off.guardianSubmitProven).not.toHaveBeenCalled();
+    expect(G.__off.guardianSubmitted).not.toBe(true);
+    expect(G.__off.guardianApplied).not.toBe(true);
+    expect(freeNotes).toHaveBeenCalledTimes(1);
+    expect(freeExecuted).toHaveBeenCalledTimes(1);
+    expect(sendResponse.mock.calls[0][0]).toMatchObject({ ok: false, errorBeforeSubmit: true });
+    expect(sendResponse.mock.calls[0][0].error).toMatch(/No valid input notes remain to consume/);
   });
 
   it('guardianPipeline: stops before SUBMIT when the hold is evicted during the worker prove (#777, #945)', async () => {
@@ -6713,12 +6910,13 @@ describe('offscreen/main — OFFSCREEN_CALL dispatch (issue #260)', () => {
     const miden: any = await import('lib/miden/sdk/miden-client');
     const posted: any[] = [];
     G.chrome.runtime.sendMessage = jest.fn(async (m: any) => {
-      if (m?.type === 'OFFSCREEN_STAGE_EVENT') posted.push(`${m.stage}|${m.op_id}`);
+      if (m?.type === 'OFFSCREEN_STAGE_EVENT') posted.push(`stage:${m.stage}|${m.op_id}`);
+      if (m?.type === 'OFFSCREEN_SUBMIT_GATE') posted.push(`gate:${m.op_id}`);
       return undefined;
     });
 
     // The first send parks mid-flight, holding its onStage hook.
-    let capturedOnStage: ((s: string) => void) | undefined;
+    let capturedOnStage: ((s: string) => Promise<void> | void) | undefined;
     let releaseFirst!: () => void;
     const firstParked = new Promise<void>(resolve => {
       releaseFirst = resolve;
@@ -6759,19 +6957,19 @@ describe('offscreen/main — OFFSCREEN_CALL dispatch (issue #260)', () => {
       callReq({
         op_id: 'op-successor',
         method: 'sendTransaction',
-        argsB64: [encodeArg({ accountId: 'a', amount: '1', extraInputs: {} })]
+        argsB64: [encodeArg({ accountId: 'a', amount: '1', extraInputs: {} })],
+        submitGated: true
       }),
       {},
       secondResponse
     );
     await flush();
 
-    capturedOnStage!('submitting');
+    // Un-gated op-displaced posts a fire-and-forget stage event under its own op_id (not the successor's).
+    await expect(Promise.resolve(capturedOnStage!('submitting'))).resolves.toBeUndefined();
     await flush();
 
-    // Its own row — which is genuinely may-have-submitted — and not the
-    // successor's, which has broadcast nothing.
-    expect(posted).toEqual(['submitting|op-displaced']);
+    expect(posted).toEqual(['stage:submitting|op-displaced']);
 
     releaseFirst();
     finishSuccessor({ serialize: () => new Uint8Array([2]) });
@@ -6819,10 +7017,15 @@ describe('offscreen/main - the network comes from the service worker (#1482)', (
     await flush();
     return reply.mock.calls[0]?.[0];
   };
-  const reload = async (endpoints?: unknown) => {
+  const reload = async (endpoints?: unknown, recoveryUsesCedarStore?: boolean) => {
     const ack = jest.fn();
     const ret = capturedListener!(
-      { target: 'offscreen', type: 'OFFSCREEN_RELOAD_ENDPOINTS', ...(endpoints ? { endpoints } : {}) },
+      {
+        target: 'offscreen',
+        type: 'OFFSCREEN_RELOAD_ENDPOINTS',
+        ...(endpoints ? { endpoints } : {}),
+        ...(recoveryUsesCedarStore === undefined ? {} : { recoveryUsesCedarStore })
+      },
       {},
       ack
     );
@@ -6838,6 +7041,18 @@ describe('offscreen/main - the network comes from the service worker (#1482)', (
     expect(G.__off.createEndpoints).toEqual([MAINNET_BUILD]);
     expect(realm().getEffectiveNetworkName()).toBe('mainnet');
     expect(G.__off.storageCalls).toBe(0);
+  });
+
+  it('adopts the verified recovery store before its next same-endpoint client build', async () => {
+    await loadModule();
+    G.__off.useSdkRecoveryStore = jest.fn();
+    expect((await call(mainnet())).ok).toBe(true);
+    expect(G.__off.createOptions).toHaveLength(1);
+
+    expect(await reload(mainnet(), false)).toEqual({ ok: true });
+    expect(G.__off.useSdkRecoveryStore).toHaveBeenCalledWith(MAINNET_BUILD.rpcUrl, false);
+    expect((await call(mainnet())).ok).toBe(true);
+    expect(G.__off.createOptions).toHaveLength(2);
   });
 
   it('refuses a call that carries no network state, and builds no client', async () => {

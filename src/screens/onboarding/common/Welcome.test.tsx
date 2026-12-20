@@ -144,12 +144,20 @@ describe('WelcomeScreen', () => {
     expect(screen.getByTestId('onboarding-welcome')).toBeInTheDocument();
   });
 
-  it('renders the bread logo and the hero on the shared layout, the actions pinned in its footer', () => {
-    const { container } = renderComponent();
-    expect(container.querySelector('svg')).toHaveClass('w-[140px]');
+  it('renders the welcome illustration and the hero on the shared layout, the actions pinned in its footer', () => {
+    renderComponent();
+    // The illustration sits inside the logo-tap target, which keeps the seven-tap unlock.
+    const art = screen.getByTestId('onboarding-bread-logo').querySelector('img');
+    expect(art).toHaveClass('w-[290px]', 'pointer-events-none');
+    expect(art).toHaveAttribute('width', '783');
+    expect(art).toHaveAttribute('height', '840');
+    expect(art).toHaveAttribute('alt', '');
     expect(screen.getByRole('heading', { level: 1 })).toHaveClass('font-heading', 'text-ink');
-    // 56px on a normal screen, smaller on the narrowest, and a long translated word wraps rather than clips.
-    expect(screen.getByRole('heading', { level: 1 })).toHaveClass('text-[min(56px,15vw)]', '[overflow-wrap:anywhere]');
+    // 54px on a normal screen, smaller on the narrowest, and a long translated word wraps rather than clips.
+    expect(screen.getByRole('heading', { level: 1 })).toHaveClass(
+      'text-[min(54px,14.5vw)]',
+      '[overflow-wrap:anywhere]'
+    );
     expect(screen.getByText('breadWalletDescription')).toHaveClass('text-muted');
     // The actions use one column in the footer.
     const footer = screen.getByTestId('btn-getStarted').closest('[data-slot="footer"]');

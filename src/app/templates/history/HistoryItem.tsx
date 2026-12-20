@@ -119,7 +119,7 @@ const HistoryContent: FC<HistoryItemProps> = ({ fullHistory, entry, lastEntry })
         <span className="text-ink font-medium truncate text-sm leading-none">{title}</span>
 
         {entry.secondaryAddress && (
-          <span className="flex min-w-0 gap-0.5 text-xs text-text-muted">
+          <span className="flex min-w-0 gap-0.5 text-xs text-muted">
             <p className="shrink-0 font-medium">{`${isReceive ? t('from') : t('to')}: `}</p>
             <span className="min-w-0 truncate">
               <AddressShortView address={entry.secondaryAddress} trim={isMobile() || compact} />
@@ -147,7 +147,7 @@ const HistoryContent: FC<HistoryItemProps> = ({ fullHistory, entry, lastEntry })
             )}
           />
           {entry.token && (
-            <span className="max-w-full truncate font-heading text-sm text-ink opacity-64 font-medium leading-tight">
+            <span className="max-w-full truncate font-heading text-sm text-muted font-medium leading-tight">
               {entry.token}
             </span>
           )}
@@ -167,7 +167,7 @@ const HistoryContent: FC<HistoryItemProps> = ({ fullHistory, entry, lastEntry })
           onClick={handleCancelClick}
           data-testid={ExploreSelectors.CancelTransaction}
         >
-          <span className="text-xs text-red-500">{t('cancel')}</span>
+          <span className="text-xs text-negative-ink">{t('cancel')}</span>
         </Button>
       )}
     </div>
@@ -218,7 +218,7 @@ const BridgeRowContent: FC<Pick<HistoryItemProps, 'entry' | 'fullHistory' | 'las
             ? t('usdcxBurnTitle')
             : t('bridgeRowTitle', { from: inLabel, to: outLabel })}
         </span>
-        <span className="text-xs text-grey-500 truncate mt-1">
+        <span className="text-xs text-muted truncate mt-1">
           {t('bridgeRowVia', { provider: providerLabel, network })}
         </span>
       </div>
@@ -268,7 +268,7 @@ const EarnWithdrawRowContent: FC<Pick<HistoryItemProps, 'entry' | 'fullHistory' 
 
       <div className="flex flex-col grow min-w-0">
         <span className="text-ink font-medium truncate text-sm leading-none">{t('earnWithdrawRowTitle')}</span>
-        <span className="text-xs text-text-muted truncate mt-1">{t('earnWithdrawRowVia')}</span>
+        <span className="text-xs text-muted truncate mt-1">{t('earnWithdrawRowVia')}</span>
       </div>
 
       <div className="flex shrink-0 max-w-1/2 flex-col items-end gap-1">

@@ -11,7 +11,14 @@ import { zeroAddress, zeroHash, type Address, type Hash, type Hex } from 'viem';
 import type { RelayChainConfig } from 'lib/remote-config/schema';
 import type { RelaySignedAuthorization, RelaySignRequest, RelaySignResult } from 'lib/shared/types';
 
-import { batchDigest, batchNonceOf, buildFeeCall, type BatchCall, type BatchEnvelope } from './batch';
+import {
+  STANDARD_NONCE_KEY,
+  batchDigest,
+  batchNonceOf,
+  buildFeeCall,
+  type BatchCall,
+  type BatchEnvelope
+} from './batch';
 import {
   fetchRelayAccount,
   fetchRelayJob,
@@ -34,6 +41,7 @@ import {
   relaySubmitFailure
 } from './errors';
 import {
+  SHIELD_MAX_FEE_MICRO_USD,
   assertFeeWithinCap,
   assertRelayAccountMatches,
   assertRelayJobMatches,
@@ -50,11 +58,13 @@ import type { RelayAccount, RelayJob, RelayJobRef, RelayResult, RelaySubmission 
 export type { RelayJobRef, RelayResult } from './types';
 
 /** The most calls in one batch, the fee call included. The relay contract has the same limit. */
-export const MAX_RELAY_BATCH_CALLS = 8;
+export const MAX_RELAY_BATCH_CALLS = 16;
 /** The time from the signature to the batch deadline. The relay takes 60 seconds to 24 hours. */
 export const RELAY_DEADLINE_SECONDS = 30 * 60;
 /** The time between two reads of an open job. */
 export const RELAY_POLL_MS = 5_000;
+/** Exponential poll schedule (1.5s -> 2s -> 3s -> 5s) used by Burner Shield interactive jobs. */
+export const SHIELD_POLL_SCHEDULE_MS: readonly number[] = [1_500, 2_000, 3_000, 5_000];
 /** The longest wait for a job to become final. */
 export const RELAY_WAIT_MS = 10 * 60_000;
 /** The most times one submit signs again after `stale_request` or a `simulation_failed` with a new sequence. */
@@ -112,6 +122,12 @@ export interface RelaySubmitterOptions {
   address: Address;
   /** Signs through the backend: `request => signRelay(accountPublicKey, request)`. */
   sign: (request: RelaySignRequest) => Promise<RelaySignResult>;
+  /** Optional Calibur nonce key (`0n` for Burner Shield). Defaults to `RELAY_NONCE_KEY`. */
+  nonceKey?: bigint;
+  /** Optional USD fee cap in micro-dollars. Defaults to `$0.50` for `STANDARD_NONCE_KEY`, else `chain.maxFeeMicroUsd`. */
+  maxFeeMicroUsd?: bigint;
+  /** Optional progressive poll intervals (ms) before capping at the final interval. */
+  pollScheduleMs?: readonly number[];
   /** Tests replace the service calls, the clock (ms) and the wait. */
   fetchAccount?: (query: RelayAccountQuery) => Promise<RelayAccount>;
   postRelay?: (submission: RelaySubmission) => Promise<RelayJob>;
@@ -185,6 +201,16 @@ export function createRelaySubmitter(options: RelaySubmitterOptions): RelaySubmi
   const fetchJob = options.fetchJob ?? (query => fetchRelayJob(query));
   const now = options.now ?? (() => Date.now());
   const sleep = options.sleep ?? sleepFor;
+  const nonceKey = options.nonceKey;
+  const maxFeeMicroUsd =
+    options.maxFeeMicroUsd ?? (options.nonceKey === STANDARD_NONCE_KEY ? SHIELD_MAX_FEE_MICRO_USD : undefined);
+  const pollScheduleMs =
+    options.pollScheduleMs && options.pollScheduleMs.length > 0 ? options.pollScheduleMs : [RELAY_POLL_MS];
+  const accountQuery: RelayAccountQuery = {
+    chainId,
+    address,
+    ...(nonceKey !== undefined ? { nonceKey } : {})
+  };
 
   /** One call as the vault takes it: a target that is not the zero address and not the relay address itself. */
   function checkedCall(call: BatchCall): BatchCall {
@@ -221,7 +247,7 @@ export function createRelaySubmitter(options: RelaySubmitterOptions): RelaySubmi
         if (fee === undefined) throw new RelayRefusedError('no-reviewed-fee');
         const recipient = deductFeeRecipient(account, chain);
         assertRelayTakesFeeToken(account, fee.token);
-        assertFeeWithinCap(chain, fee.amount, fee.tokenValue);
+        assertFeeWithinCap(chain, fee.amount, fee.tokenValue, maxFeeMicroUsd);
         return [...calls, buildFeeCall({ token: fee.token, recipient, amount: fee.amount })];
       }
     }
@@ -262,7 +288,9 @@ export function createRelaySubmitter(options: RelaySubmitterOptions): RelaySubmi
   async function followJob(ref: RelayJobRef, first: RelayJob): Promise<RelayResult> {
     const started = now();
     let current = first;
-    let delay = RELAY_POLL_MS;
+    let step = 0;
+    const nextPollMs = () => scheduleMs(pollScheduleMs, step);
+    let delay = nextPollMs();
     for (;;) {
       switch (current.state) {
         case 'succeeded':
@@ -278,17 +306,22 @@ export function createRelaySubmitter(options: RelaySubmitterOptions): RelaySubmi
       if (left <= 0) throw new RelayStillPendingError(ref, current.txHash);
       // A retryAfter of the service never stretches the wait past its limit.
       await sleep(Math.min(delay, left));
+      step += 1;
       try {
         current = await readJob(ref);
-        delay = RELAY_POLL_MS;
+        delay = nextPollMs();
       } catch (error) {
         // The job is stored, so a failed read never ends as a refusal: a passing failure does not end the wait, and
         // any other (not_found included) leaves the outcome unknown. A refusal code here would say that no batch can
         // execute, which is not known.
         if (relayErrorAction(error) !== 'wait') throw new RelayUnknownOutcomeError(ref, error);
-        delay = Math.max(RELAY_POLL_MS, retryAfterMs(error));
+        delay = Math.max(nextPollMs(), retryAfterMs(error));
       }
     }
+  }
+
+  function scheduleMs(intervals: readonly number[], index: number): number {
+    return intervals[Math.min(index, intervals.length - 1)] ?? RELAY_POLL_MS;
   }
 
   /**
@@ -384,7 +417,7 @@ export function createRelaySubmitter(options: RelaySubmitterOptions): RelaySubmi
       chainId,
       evmAddress: address,
       executor: chain.executor,
-      batchNonce: batchNonceOf(account.sequence),
+      batchNonce: batchNonceOf(account.sequence, nonceKey),
       salt: account.salt,
       deadline: BigInt(deadline)
     };
@@ -420,7 +453,7 @@ export function createRelaySubmitter(options: RelaySubmitterOptions): RelaySubmi
   /** A fresh account read for the `simulation_failed` check, or null when the read fails. */
   async function readAccountOrNull(): Promise<RelayAccount | null> {
     try {
-      return await fetchAccount({ chainId, address });
+      return await fetchAccount(accountQuery);
     } catch {
       return null;
     }
@@ -430,7 +463,7 @@ export function createRelaySubmitter(options: RelaySubmitterOptions): RelaySubmi
   async function readAccount(series: RelayRetrySeries, onWait?: () => void): Promise<RelayAccount> {
     for (;;) {
       try {
-        return await fetchAccount({ chainId, address });
+        return await fetchAccount(accountQuery);
       } catch (error) {
         const delay = series.next(error);
         if (delay === null) throw error;

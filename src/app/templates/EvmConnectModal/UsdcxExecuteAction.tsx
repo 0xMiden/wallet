@@ -125,14 +125,14 @@ export const UsdcxExecuteAction: React.FC<UsdcxExecuteActionProps> = ({
 
   if (cctp.executeTxHash) {
     return (
-      <p className={clsx('text-center text-sm text-gray', className)} data-testid="usdcx-execute-submitted">
+      <p className={clsx('text-center text-sm text-muted', className)} data-testid="usdcx-execute-submitted">
         {t('usdcxExecuteSubmitted', { network })}
       </p>
     );
   }
   if (cctp.executeRelayJob) {
     return (
-      <p className={clsx('text-center text-sm text-gray', className)} role="status">
+      <p className={clsx('text-center text-sm text-muted', className)} role="status">
         {t('usdcxExecuting')}
       </p>
     );
@@ -143,7 +143,7 @@ export const UsdcxExecuteAction: React.FC<UsdcxExecuteActionProps> = ({
     const forwarding = cctp.forwarded === true || cctp.sourceMessage !== undefined;
     return (
       <p
-        className={clsx('text-center text-sm text-gray', className)}
+        className={clsx('text-center text-sm text-muted', className)}
         data-testid={forwarding ? 'usdcx-execute-forwarding' : 'usdcx-execute-waiting'}
       >
         {t(forwarding ? 'usdcxForwardingPending' : 'usdcxCctpAwaitingAttestation', { network })}
@@ -152,7 +152,7 @@ export const UsdcxExecuteAction: React.FC<UsdcxExecuteActionProps> = ({
   }
   return (
     <div className={clsx('flex flex-col gap-3', className)} data-testid="usdcx-execute-ready">
-      <p className="text-center text-sm text-gray">{t('usdcxExecuteNeeded', { network })}</p>
+      <p className="text-center text-sm text-muted">{t('usdcxExecuteNeeded', { network })}</p>
       <Button
         accent="receive"
         title={busy ? t('usdcxExecuting') : t('usdcxExecuteOnNetwork', { network })}

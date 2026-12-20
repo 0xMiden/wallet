@@ -48,6 +48,8 @@ import { queueOutgoingTransaction } from '../spending-limits/queue';
 import { SpendingLimitAuthorization } from '../spending-limits/types';
 import { NoteTypeEnum } from '../types';
 // Import after mocks are set up
+jest.mock('../back/storage-recovery', () => ({ retainWalletTransfer: jest.fn(async () => {}) }));
+
 jest.mock('lib/miden/swap/balance', () => ({
   assertSwapVaultBalance: jest.fn(async () => {}),
   readSwapFeeContext: jest.fn(async () => ({})),
@@ -864,6 +866,53 @@ describe('transactions utilities', () => {
       );
     });
 
+    it('sets extraInputs.shieldFunding: true only when shieldFunding: true is passed', async () => {
+      await initiateBridgedSendTransaction(
+        'account-a',
+        10n,
+        'faucet-a',
+        '0xrecipient',
+        1,
+        'agglayer',
+        '0xbuilt',
+        new Uint8Array([1]),
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        AGGLAYER_RECOVERY
+      );
+      const withoutShield = mockQueueOutgoingTransaction.mock.calls.at(-1)?.[0];
+      if (!(withoutShield instanceof BridgedSendTransaction)) throw new Error('Missing bridged-send row');
+      expect(withoutShield.extraInputs).not.toHaveProperty('shieldFunding');
+
+      await initiateBridgedSendTransaction(
+        'account-a',
+        10n,
+        'faucet-a',
+        '0xrecipient',
+        1,
+        'agglayer',
+        '0xbuilt',
+        new Uint8Array([1]),
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        AGGLAYER_RECOVERY,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        true
+      );
+      const withShield = mockQueueOutgoingTransaction.mock.calls.at(-1)?.[0];
+      if (!(withShield instanceof BridgedSendTransaction)) throw new Error('Missing bridged-send row');
+      expect(withShield.extraInputs.shieldFunding).toBe(true);
+    });
+
     it('records the one note its request was built with on the Earn deposit row it queues', async () => {
       await initiateEarnDepositTransaction(
         'account-a',
@@ -1265,7 +1314,7 @@ describe('transactions utilities', () => {
 
     it('grows the backoff with each failure: a gap that clears one failure still blocks after several', async () => {
       // The backoff doubles with lifetime failures. Five failures require
-      // RETRY_COOLDOWN_SEC · 2^4 = 80 min of idle. The most recent failure is
+      // RETRY_COOLDOWN_SEC · 2^4 = 4 h of idle. The most recent failure is
       // RETRY_COOLDOWN_SEC + 100s ago - enough to clear the base cooldown a
       // single failure would impose, but far short of the grown backoff - so the
       // new attempt is suppressed. This is exactly what a sliding window missed.

@@ -2,6 +2,7 @@ import React, { FC, useCallback, useEffect, useLayoutEffect, useMemo, useRef, us
 
 import { useTranslation } from 'react-i18next';
 
+import { useBackWithFallback } from 'app/hooks/useBackWithFallback';
 import { IconName } from 'app/icons/v2';
 import { usePageActive, useTabActive } from 'app/layouts/page-active';
 import { useFlowPresentation, useCommandWorkbenchHeaderSlots } from 'components/flow/FlowPresentation';
@@ -19,6 +20,7 @@ import type { MarketLensId } from 'lib/markets/types';
 import { useHydrateMarketsWatchlist } from 'lib/markets/use-hydrate-watchlist';
 import { useMarketsWatchlistStore } from 'lib/markets/watchlist-store';
 import { useCloseOnBack } from 'lib/mobile/useCloseOnBack';
+import { useEdgeSwipePageBack } from 'lib/mobile/useEdgeSwipeBack';
 import { selectDisplayQuotes } from 'lib/prices/display-cache';
 import { cn } from 'lib/ui/util';
 import { PerpsRoot } from 'screens/perps/PerpsRoot';
@@ -28,8 +30,6 @@ import { type MarketLensPaneDescriptor, MarketLensPanes } from './MarketLensPane
 import { MarketsPulseView } from './MarketsPulseView';
 import { hasForegroundDialog, MarketsSearchOverlay } from './MarketsSearchOverlay';
 import { MarketsSpotView } from './MarketsSpotView';
-
-export const MARKETS_TAB_RESET_EVENT = 'markets-tab-reset';
 
 export interface MarketsRootProps {
   initialLens?: MarketLensId;
@@ -62,7 +62,7 @@ export const MarketsRoot: FC<MarketsRootProps> = ({ initialLens, routePath }) =>
 
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
-  const [scrollResetCount, setScrollResetCount] = useState(0);
+  const [scrollResetCount] = useState(0);
   const searchActive = searchOpen || searchQuery.trim().length > 0;
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -121,6 +121,9 @@ export const MarketsRoot: FC<MarketsRootProps> = ({ initialLens, routePath }) =>
   );
 
   useCloseOnBack(searchActive, () => updateSearch(false, ''));
+  // Markets is pushed from the Home top bar, so it carries a back button and the edge swipe.
+  const handleBack = useBackWithFallback('/');
+  useEdgeSwipePageBack(handleBack, { enabled: !searchActive && !isCommand });
 
   // Sync explicit route lenses on mount/revisit and publish active route lens override for PageRouter PerpsRuntimeProvider
   const routeLensOverrideCleared = routeLensOverride === null;
@@ -161,21 +164,6 @@ export const MarketsRoot: FC<MarketsRootProps> = ({ initialLens, routePath }) =>
       }
     };
   }, [routePath, setRouteLensOverride]);
-
-  // Tab reset listener (re-tapping active Markets BottomNav tab resets search, scroll, and the default lens)
-  useEffect(() => {
-    const onReset = () => {
-      const defaultLens = availableIds.includes('pulse') ? 'pulse' : 'spot';
-      setSearchOpen(false);
-      setSearchQuery('');
-      setLocalLens(defaultLens);
-      setStoredLens(defaultLens);
-      publishRouteLens(defaultLens, false);
-      setScrollResetCount(count => count + 1);
-    };
-    window.addEventListener(MARKETS_TAB_RESET_EVENT, onReset);
-    return () => window.removeEventListener(MARKETS_TAB_RESET_EVENT, onReset);
-  }, [availableIds, publishRouteLens, setStoredLens]);
 
   useMarketsPublicFeeds({
     activeLens,
@@ -404,6 +392,8 @@ export const MarketsRoot: FC<MarketsRootProps> = ({ initialLens, routePath }) =>
         <div className="shrink-0 bg-app-bg">
           <TabHeader
             title={t('markets')}
+            onBack={handleBack}
+            focusTitleOnMount
             actions={
               <TabHeaderAction
                 icon={IconName.Search}

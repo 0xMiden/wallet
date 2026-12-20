@@ -49,7 +49,7 @@ function navButton(page: Page, name: string) {
 }
 
 async function openPredictionsTab(page: Page): Promise<void> {
-  await navButton(page, 'Markets').click();
+  await page.getByTestId('topbar-markets-button').click();
   const predictionsLens = page.getByTestId('markets-lens-predictions');
   await expect(predictionsLens).toBeVisible({ timeout: 30_000 });
   if ((await predictionsLens.getAttribute('aria-checked')) !== 'true') {
@@ -61,9 +61,50 @@ async function clickHeaderBack(page: Page): Promise<void> {
   await page.getByRole('button', { name: 'Back', exact: true }).click();
 }
 
+async function isOnActiveHome(page: Page): Promise<boolean> {
+  return page.evaluate(() => {
+    const homePane = document.querySelector('[data-tab-pane="home"]');
+    const homeAsset = homePane?.querySelector('[data-testid="asset-list"]');
+    return (
+      Boolean(homeAsset) &&
+      homePane !== null &&
+      !homePane.closest('[inert], [aria-hidden="true"]') &&
+      window.getComputedStyle(homePane).visibility !== 'hidden' &&
+      (window.location.hash === '' || window.location.hash === '#/' || window.location.hash === '#')
+    );
+  });
+}
+
 async function goHome(page: Page): Promise<void> {
-  await navButton(page, 'Home').click();
-  await expect(page.locator('[data-tab-pane="home"]').getByTestId('asset-list')).toBeVisible({ timeout: 15_000 });
+  for (let i = 0; i < 4; i++) {
+    if (await isOnActiveHome(page)) return;
+    const canClickHome = await page.evaluate(() => {
+      if (document.body.hasAttribute('data-hide-navbar')) return false;
+      const footer = document.querySelector('[data-tabbar-footer="true"]');
+      if (!footer || footer.closest('[inert], [aria-hidden="true"]')) return false;
+      const btn = Array.from(footer.querySelectorAll('button')).find(el =>
+        /^Home(?:,|$)/.test(el.getAttribute('aria-label') ?? el.textContent ?? '')
+      );
+      if (!btn || btn.closest('[inert], [aria-hidden="true"]')) return false;
+      const style = window.getComputedStyle(btn);
+      return style.visibility !== 'hidden' && style.pointerEvents !== 'none';
+    });
+    if (canClickHome) {
+      try {
+        await navButton(page, 'Home').click({ timeout: 2_000 });
+        await expect.poll(() => isOnActiveHome(page), { timeout: 15_000 }).toBe(true);
+        return;
+      } catch {
+        continue;
+      }
+    }
+    const backBtn = page.getByRole('button', { name: 'Back', exact: true });
+    if (await backBtn.isVisible().catch(() => false)) {
+      await backBtn.click();
+    }
+    await page.waitForTimeout(300);
+  }
+  await expect.poll(() => isOnActiveHome(page), { timeout: 15_000 }).toBe(true);
 }
 
 async function revealPredictionsPositionRow(page: Page, row: Locator): Promise<void> {
@@ -245,20 +286,23 @@ test('loops a Hyperliquid predictions deposit, trade, withdrawal, and Miden USDC
     activityUiVerified: false
   };
 
-  try {
-    const published = parseBridgeConfig(await loadMainnetDocument(), 'mainnet');
-    const predictions = published?.predictions;
-    const funding = predictions?.funding?.nearIntents;
-    if (
-      published?.features.predictions !== true ||
-      predictions?.isTestnet !== false ||
-      predictions.platforms.extension !== true ||
-      !funding
-    ) {
-      throw new Error('Published Wallet mainnet configuration must enable Predictions and its extension funding route');
-    }
-    const quoteUrl = `${funding.serviceUrl}/v0/quote`;
+  const published = parseBridgeConfig(await loadMainnetDocument(), 'mainnet');
+  if (!published) {
+    throw new Error('Published Wallet mainnet configuration could not be parsed');
+  }
+  const recoveryOnly = process.env.MAINNET_PREDICTIONS_RECOVERY_ONLY === 'true';
+  if (!recoveryOnly && published.features.predictions !== true) {
+    test.skip(true, 'Published Wallet mainnet configuration disables Predictions');
+    return;
+  }
+  const predictions = published.predictions;
+  const funding = predictions?.funding?.nearIntents;
+  if (predictions?.isTestnet !== false || predictions.platforms.extension !== true || !funding) {
+    throw new Error('Published Wallet mainnet configuration must enable Predictions and its extension funding route');
+  }
+  const quoteUrl = `${funding.serviceUrl}/v0/quote`;
 
+  try {
     const restoredAfter = Date.now();
     await openMainnetMarketsSidebar(walletA);
     const recording = await createPrivateMarketsRecording(page, walletA.extensionId, 'predictions');
@@ -735,7 +779,7 @@ test('loops a Hyperliquid predictions deposit, trade, withdrawal, and Miden USDC
           .toMatch(new RegExp(`${groupedWhole}[.,]${fracPart}\\s*USDCX?`, 'i'));
         summary.homeUiVerified = true;
 
-        await page.getByTestId('topbar-activity-button').click();
+        await page.locator('[data-tabbar-footer="true"]').getByRole('button', { name: 'Activity' }).click();
         const activityPane = page.getByTestId('activity-page');
         await expect(activityPane).toBeVisible({ timeout: 15_000 });
         if (

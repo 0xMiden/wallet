@@ -24,12 +24,14 @@ import * as Actions from 'lib/miden/back/actions';
 import { APPROVAL_CONFIRMATION_TYPES } from 'lib/miden/back/approval-confirmation';
 import { intercom, PublicError } from 'lib/miden/back/defaults';
 import {
+  getOpRecoveryVault,
   handleOffscreenSignRequest,
   handleOffscreenStageEvent,
   handleOffscreenSubmitGate,
   markOpStarted,
   midenClientProxy,
-  reloadOffscreenEndpointOverrides
+  reloadOffscreenEndpointOverrides,
+  setRecoveryVaultReader
 } from 'lib/miden/back/miden-client-proxy';
 import {
   OFFSCREEN_CONNECTIVITY_EVENT,
@@ -50,11 +52,19 @@ import { store, toFront } from 'lib/miden/back/store';
 import { doSync, resetSyncBackoffForEndpointChange } from 'lib/miden/back/sync-manager';
 import { startTransactionProcessing, swSignCallback } from 'lib/miden/back/transaction-processor';
 import { clearSyncFuseForEndpointChange } from 'lib/miden/front/sync-fuse';
-import { pipelineKillIn } from 'lib/miden/sdk/sdk-error-code';
+import { pipelineKillIn, someInCauseChain } from 'lib/miden/sdk/sdk-error-code';
+import { OFFSCREEN_RETAIN_RECOVERY_NOTES, OFFSCREEN_STORAGE_FAILURE } from 'lib/miden/sdk/storage-recovery-bridge';
 import { parseSubmitEvidence } from 'lib/miden/sdk/submit-evidence';
 import { handleTestAuthorizationStorage } from 'lib/miden/sdk/test-authorization-storage';
 import { WasmClientPoisonedError } from 'lib/miden/sdk/wasm-client-poison';
-import { beginStartupProbe } from 'lib/miden/storage-health';
+import {
+  assertWalletStorageAvailable,
+  beginStartupProbe,
+  getWalletStorageFailure,
+  markWalletStorageUnavailable,
+  onWalletStorageChanged,
+  WalletStorageUnavailableError
+} from 'lib/miden/storage-health';
 import { retireGuardianWritesForEndpointChange } from 'lib/miden/sync-backoff';
 import {
   getEffectiveNetworkName,
@@ -402,6 +412,7 @@ export async function start() {
   intercom.onRequest(dispatchWhenHydrated);
   intercom.onNotFound(confirmationRequestNotFound);
   registerOffscreenSignHandler();
+  onWalletStorageChanged(() => intercom.broadcast({ type: WalletMessageType.StateUpdated }));
   try {
     await ensurePlatformUnlockStartup();
   } catch (error) {
@@ -482,11 +493,30 @@ export async function start() {
   sidebarHomeInvalidation = undefined;
   sidebarReadCacheClear = undefined;
   if (typeof chrome !== 'undefined' && typeof chrome.runtime?.onConnect?.addListener === 'function') {
+    let storageUnavailableForSidebar = false;
+    let notifyInvalidate: (revokePublishers?: boolean) => void = () => undefined;
+    const syncSidebarStorageHealth = () => {
+      void getWalletStorageFailure()
+        .then(failure => {
+          const unavailable = Boolean(failure);
+          if (unavailable === storageUnavailableForSidebar) return;
+          storageUnavailableForSidebar = unavailable;
+          if (unavailable) notifyInvalidate(true);
+        })
+        .catch(() => {
+          if (storageUnavailableForSidebar) return;
+          storageUnavailableForSidebar = true;
+          notifyInvalidate(true);
+        });
+    };
+    syncSidebarStorageHealth();
+    onWalletStorageChanged(syncSidebarStorageHealth);
     const getSidebarScope = () => {
       const state = store.getState();
       const config = getBridgeConfigSnapshot();
       if (
         locksPending ||
+        storageUnavailableForSidebar ||
         state.status !== WalletStatus.Ready ||
         !state.vault ||
         !state.currentAccount ||
@@ -505,7 +535,6 @@ export async function start() {
       };
     };
 
-    let notifyInvalidate: (revokePublishers?: boolean) => void = () => undefined;
     const sidebarStorage = createSidebarCanReadStorage(
       () => {
         const accountId = store.getState().currentAccount?.publicKey;
@@ -684,6 +713,8 @@ function appendOffscreenProveMarker(ts: number, line: string): void {
     .catch(() => {});
 }
 
+setRecoveryVaultReader(() => store.getState().vault);
+
 function registerOffscreenSignHandler(): void {
   if (offscreenSignHandlerRegistered) return;
   if (typeof chrome === 'undefined' || !chrome.runtime?.onMessage?.addListener) return;
@@ -709,6 +740,7 @@ function registerOffscreenSignHandler(): void {
           line?: string;
           id?: unknown;
           scope?: unknown;
+          notes?: unknown;
         }
       | undefined;
     if (m?.target !== SW_TARGET) return false;
@@ -727,6 +759,34 @@ function registerOffscreenSignHandler(): void {
     // whose default is to allow is one that stops working the moment something
     // upstream changes shape.
     if (!isOffscreenDocumentSender(sender, chrome.runtime.id, chrome.runtime.getURL(OFFSCREEN_URL))) return false;
+    if (m.type === OFFSCREEN_STORAGE_FAILURE) {
+      void markWalletStorageUnavailable().then(() => sendResponse(true));
+      return true;
+    }
+    if (m.type === OFFSCREEN_RETAIN_RECOVERY_NOTES) {
+      const { notes, scope, op_id } = m;
+      if (
+        typeof op_id !== 'string' ||
+        typeof scope !== 'string' ||
+        !Array.isArray(notes) ||
+        notes.length > 32 ||
+        notes.some(note => typeof note !== 'string' || note.length > 1024 * 1024)
+      )
+        return false;
+      const expectedVault = getOpRecoveryVault(op_id);
+      if (!expectedVault) {
+        sendResponse(false);
+        return true;
+      }
+      void startupHydration
+        .then(() => import('./storage-recovery'))
+        .then(({ retainWalletNotes }) => retainWalletNotes(notes, scope, expectedVault))
+        .then(
+          () => sendResponse(true),
+          () => sendResponse(false)
+        );
+      return true;
+    }
     if (m.type === OFFSCREEN_TEST_AUTHORIZATION_STORAGE) {
       if (process.env.MIDEN_E2E_TEST !== 'true' || sender.url !== chrome.runtime.getURL(OFFSCREEN_URL)) return false;
       void handleTestAuthorizationStorage(msg).then(sendResponse, () => sendResponse({ ok: false }));
@@ -833,6 +893,7 @@ function registerOffscreenSignHandler(): void {
       }
       const evidence = parseSubmitEvidence(m.evidence);
       startupHydration
+        .then(assertWalletStorageAvailable)
         .then(() =>
           handleOffscreenSubmitGate({
             target: SW_TARGET,
@@ -916,6 +977,7 @@ async function processRequest(req: WalletRequest, _port: Runtime.Port): Promise<
     req?.type === WalletMessageType.NewWalletFromHotKeyRequest ||
     req?.type === WalletMessageType.ImportFromClientRequest ||
     req?.type === WalletMessageType.PlatformUnlockRequest ||
+    req?.type === WalletMessageType.RebuildWalletStorageRequest ||
     req?.type === WalletMessageType.PlatformResetRequest ||
     ((req?.type === WalletMessageType.PerpsSignUserActionRequest ||
       req?.type === WalletMessageType.PredictionsSignUserActionRequest) &&
@@ -928,6 +990,12 @@ async function processRequest(req: WalletRequest, _port: Runtime.Port): Promise<
     }
   }
   switch (req?.type) {
+    case WalletMessageType.RebuildWalletStorageRequest: {
+      const { rebuildWalletStorage } = await import('./storage-recovery');
+      const result = await rebuildWalletStorage();
+      void doSync(true).catch(error => console.warn('[SyncManager] Post-recovery sync failed:', error));
+      return { type: WalletMessageType.RebuildWalletStorageResponse, result };
+    }
     case WalletMessageType.PlatformResetRequest: {
       const { performAuthorizedExtensionReset } = await import('lib/miden/platform-reset');
       let resetStarted = false;
@@ -1063,7 +1131,11 @@ async function processRequest(req: WalletRequest, _port: Runtime.Port): Promise<
         // and dropped the bytes from the one mechanism built to preserve them, which
         // for a private note can be the only copy of the funds it carries. Matches
         // the queue's own classifier (`notes.ts`, `transient`).
-        if (isLikelyNetworkError(e) || pipelineKillIn(e) !== undefined) {
+        if (
+          isLikelyNetworkError(e) ||
+          pipelineKillIn(e) !== undefined ||
+          someInCauseChain(e, link => link instanceof WalletStorageUnavailableError)
+        ) {
           // Logged rather than swallowed: the throw below reports the IMPORT
           // failure, which says nothing about whether the background retry was
           // actually armed. Losing both silently is what made this look like a

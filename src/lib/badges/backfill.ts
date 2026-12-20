@@ -1,7 +1,7 @@
 import { compareAccountIds } from 'lib/miden/activity/utils';
 import { ITransactionStatus, type ITransaction } from 'lib/miden/db/types';
 
-import { BADGE_EVIDENCE_TYPES, ISSUABLE_BADGES } from './evidence';
+import { BADGE_EVIDENCE_TYPES, hasDeliveredShieldFunding, ISSUABLE_BADGES } from './evidence';
 import {
   BADGE_BRIDGE_PROVIDERS,
   hasAnyBadgeWitness,
@@ -122,6 +122,12 @@ function evaluateRowForBadge(
             }
           : { transactionIds: swap.txIds, verifiedAt: now };
       return { qualified: true, witness };
+    }
+    case 'miniapp-explorer': {
+      if (!hasDeliveredShieldFunding(row)) return { qualified: false };
+      if (!buildWitness) return { qualified: true, witness: null };
+      const txId = normalizeBadgeTxId(row.transactionId);
+      return { qualified: true, witness: txId ? { transactionIds: [txId], verifiedAt: now } : null };
     }
     default:
       return { qualified: false };

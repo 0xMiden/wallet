@@ -131,6 +131,8 @@ const mockLoad = jest.fn(async (..._args: unknown[]) => ({
   syncState: async () => {}
 }));
 
+jest.mock('../back/storage-recovery', () => ({ retainWalletTransfer: jest.fn(async () => {}) }));
+
 jest.mock('@miden-sdk/miden-sdk/lazy', () => ({
   ...jest.requireActual('@miden-sdk/miden-sdk/lazy'),
   TransactionProver: { newLocalProver: () => ({}) },
@@ -230,7 +232,10 @@ jest.mock('../back/offscreen-prover', () => ({
   ...jest.requireActual('../back/offscreen-prover'),
   isOffscreenAvailable: () => true
 }));
-jest.mock('../guardian/tip-execution', () => ({ prepareGuardianTipExecution: async () => {} }));
+jest.mock('../guardian/tip-execution', () => ({
+  ...jest.requireActual('../guardian/tip-execution'),
+  prepareGuardianTipExecution: async () => {}
+}));
 jest.mock('../back/background-notification', () => ({
   notifyBackgroundTransactionFailed: async () => {},
   notifyBackgroundTransactionNotConfirmed: async () => {}

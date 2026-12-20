@@ -32,6 +32,7 @@ import {
   USER_CANCELLED_TRANSACTION_REASON,
   isUserCancelledTransaction
 } from 'lib/miden/transaction/constants';
+import type { FailedNoteClaim } from 'lib/miden/transaction/failed-claims';
 import { GuardianHoldRetryError } from 'lib/miden/transaction/retry-refusal';
 import { GUARDIAN_PENDING_HOLD_SEC } from 'lib/miden/transaction/verdict-rules';
 import { initMobileBackHandler, registerMobileBackHandler } from 'lib/mobile/back-handler';
@@ -74,11 +75,14 @@ let mockAllAccounts: Array<{ publicKey: string; name: string; guardianEndpoint?:
   { publicKey: 'acct-B', name: 'Other' }
 ];
 interface MetadataStore {
-  tokenPrices: Record<string, { price: number }>;
+  tokenPrices: Record<string, { price: number; kind?: 'market' | 'fixed' | 'nominal'; observedAt?: number }>;
   assetsMetadata: Record<string, AssetMetadata>;
 }
 
-const mockWalletStore = create<MetadataStore>(() => ({ tokenPrices: { USDC: { price: 2 } }, assetsMetadata: {} }));
+const mockWalletStore = create<MetadataStore>(() => ({
+  tokenPrices: { USDC: { price: 2, kind: 'fixed' } },
+  assetsMetadata: {}
+}));
 let mockConfiguredNativeFaucet: string | null = 'configured-native';
 let mockChainNativeFaucet: string | null = 'chain-native';
 let mockNativeChainMetadata: { symbol: string; decimals: number } | null = { symbol: 'MIDEN', decimals: 6 };
@@ -275,6 +279,20 @@ jest.mock('./usePaybackClaimState', () => ({
   usePaybackClaimState: (row: { type?: string } | undefined) => (row?.type === 'swap' ? mockPaybackState : null)
 }));
 
+// The failed claim of a deposit note: none unless a case sets one. The block retries through the queue; here only its
+// placement and inputs matter.
+let mockDepositClaimFailure: FailedNoteClaim | null = null;
+jest.mock('../EvmConnectModal/useDepositClaimFailure', () => ({
+  useDepositClaimFailure: (row: { type?: string } | undefined) =>
+    row?.type === 'bridged-receive' ? mockDepositClaimFailure : null
+}));
+jest.mock('../EvmConnectModal/DepositClaimFailure', () => ({
+  DepositClaimFailure: ({ failure, symbol }: { failure: FailedNoteClaim; symbol: string }) => (
+    <div data-testid="deposit-claim-failure" data-claim-id={failure.claimId}>
+      {symbol}
+    </div>
+  )
+}));
 jest.mock('./useSwapSettlementNotes', () => ({
   useSwapSettlementNotes: (swapTxId: string | undefined) => (swapTxId ? mockSettlementNotes : null)
 }));
@@ -576,12 +594,13 @@ beforeEach(() => {
   mockRowLoaded = true;
   mockRowReadFailed = false;
   mockPaybackState = null;
+  mockDepositClaimFailure = null;
   setMockSettlementNotes(settlementNotes([]));
   trackingStore().useSwapOrderTrackingStore.setState({ entries: {} });
   trackingStore().clearSwapOrderSchedulesForTests();
   mockAccount = { publicKey: 'acct-A', name: 'Mine' };
   mockAllAccounts = [{ publicKey: 'acct-B', name: 'Other' }];
-  mockWalletStore.setState({ tokenPrices: { USDC: { price: 2 } }, assetsMetadata: {} });
+  mockWalletStore.setState({ tokenPrices: { USDC: { price: 2, kind: 'fixed' } }, assetsMetadata: {} });
   mockConfiguredNativeFaucet = 'configured-native';
   mockChainNativeFaucet = 'chain-native';
   mockNativeChainMetadata = { symbol: 'MIDEN', decimals: 6 };
@@ -1377,7 +1396,7 @@ describe('HistoryDetails', () => {
       expect(screen.getByTestId('near-intents-deposit-progress')).toHaveTextContent(
         'oneClickDepositProgress_0.4_1_USDC'
       );
-      expect(screen.getByTestId('near-intents-deposit-progress-fill')).toHaveClass('bg-[#777487]');
+      expect(screen.getByTestId('near-intents-deposit-progress-fill')).toHaveClass('bg-tx-bridge');
       // The bar sits after the hero's status pill and before the first detail section.
       const pill = screen.getByTestId('history-status-pill');
       const firstSection = sectionByTitle('transferDetails');
@@ -2001,7 +2020,7 @@ describe('HistoryDetails', () => {
 
     it('updates a send amount and symbol when unresolved metadata arrives without a row change', async () => {
       mockGetTokenMetadata.mockResolvedValue(DEFAULT_TOKEN_METADATA);
-      mockWalletStore.setState({ tokenPrices: { USDC: { price: 2 } } });
+      mockWalletStore.setState({ tokenPrices: { USDC: { price: 2, kind: 'fixed' } } });
       setMockRow({ ...baseSendTx, faucetId: MIDEN_USDC_FAUCET, amount: 250_000_000n });
       await renderAndLoad();
       expect(screen.queryByText(/historyDetailsFiatApprox/)).not.toBeInTheDocument();
@@ -2847,9 +2866,9 @@ describe('HistoryDetails', () => {
       setMockRow({ ...baseSendTx, faucetId: MIDEN_USDC_FAUCET });
       await renderAndLoad();
 
-      // Amount + token now share the summary badge's left side.
+      // A completed send leads with the token hero: "You sent" over the amount; the recipient is the To row.
+      expect(screen.getByText('youSent')).toBeInTheDocument();
       expect(screen.getByText('1000 MID')).toBeInTheDocument();
-      expect(screen.getByText('acct-B')).toBeInTheDocument();
       // Fiat: |1000| * price(2) => 2000.00, interpolated into the fiat key.
       expect(screen.getByText('historyDetailsFiatApprox_$2,000.00')).toBeInTheDocument();
 
@@ -2923,7 +2942,7 @@ describe('HistoryDetails', () => {
       // The document lists IETH, priced at ETH.
       mockBridgeSnapshot = TEST_BRIDGE_CONFIG_SNAPSHOT;
       mockGetTokenMetadata.mockResolvedValue({ symbol: 'IETH', decimals: 8 });
-      mockWalletStore.setState({ tokenPrices: { ETH: { price: 3000 } } });
+      mockWalletStore.setState({ tokenPrices: { ETH: { price: 3000, kind: 'fixed' } } });
       setMockRow({ ...baseSendTx, faucetId: TEST_TOKEN_IETH.faucetId, amount: 2n });
       await renderAndLoad();
 
@@ -3238,6 +3257,21 @@ describe('HistoryDetails', () => {
       ['unconfirmed', 4]
     ])('does not say "You received" on a %s receive', async (_label, status) => {
       setMockRow(receiveTx({ status }));
+      await renderAndLoad();
+
+      expect(screen.queryByText('youReceived')).not.toBeInTheDocument();
+    });
+
+    it('does not show the single-token "You received" hero on a multi-asset consume', async () => {
+      setMockRow(
+        receiveTx({
+          status: 2,
+          assetTotals: [
+            { faucetId: 'faucet-1', amount: 5_000_000n },
+            { faucetId: 'faucet-2', amount: 3_000_000n }
+          ]
+        })
+      );
       await renderAndLoad();
 
       expect(screen.queryByText('youReceived')).not.toBeInTheDocument();
@@ -5356,7 +5390,7 @@ describe('HistoryDetails', () => {
       });
       await renderAndLoad({ transactionId: 'bridge-out' });
 
-      const symbols = screen.getAllByText('NEAR').filter(el => el.classList.contains('text-text-muted'));
+      const symbols = screen.getAllByText('NEAR').filter(el => el.classList.contains('text-muted'));
       expect(symbols).toHaveLength(2);
       expect(symbols[0]?.parentElement).toBe(symbols[1]?.parentElement);
       expect(symbols[0]?.parentElement).toHaveTextContent('1.2NEAR1.2NEAR');
@@ -5387,7 +5421,7 @@ describe('HistoryDetails', () => {
       const { formatBigInt } = jest.requireActual<typeof import('lib/i18n/numbers')>('lib/i18n/numbers');
       jest.mocked(formatAmount).mockImplementation((amount, decimals) => formatBigInt(amount, decimals));
       mockGetTokenMetadata.mockResolvedValue({ symbol: 'USDC', decimals: 6 });
-      mockWalletStore.setState({ tokenPrices: { USDC: { price: 1 } } });
+      mockWalletStore.setState({ tokenPrices: { USDC: { price: 1, kind: 'fixed' } } });
       setMockRow({
         ...bridgedSendTx,
         faucetId: MIDEN_USDC_FAUCET,
@@ -5432,7 +5466,7 @@ describe('HistoryDetails', () => {
       expect(arrow).toHaveAttribute('fill', 'currentColor');
       // `currentColor` alone resolves to black with no ancestor setting a text colour; the
       // auto-flipping token the hero's own symbols already use is what makes it muted ink.
-      expect(arrow).toHaveClass('text-text-muted');
+      expect(arrow).toHaveClass('text-muted');
     });
 
     it('names both sides of an Epoch bridge-in hero by the testnet label', async () => {
@@ -5440,7 +5474,7 @@ describe('HistoryDetails', () => {
       setMockRow({ ...bridgedReceiveTx, faucetId: MIDEN_USDC_FAUCET });
       await renderAndLoad({ transactionId: 'bridge-in' });
 
-      const names = screen.getAllByText('Test Epoch USDC').filter(el => el.classList.contains('text-text-muted'));
+      const names = screen.getAllByText('Test Epoch USDC').filter(el => el.classList.contains('text-muted'));
       expect(names).toHaveLength(2);
       expect(names[0]?.parentElement).toBe(names[1]?.parentElement);
     });
@@ -5570,7 +5604,7 @@ describe('HistoryDetails', () => {
       const { formatBigInt } = jest.requireActual<typeof import('lib/i18n/numbers')>('lib/i18n/numbers');
       jest.mocked(formatAmount).mockImplementation((amount, decimals) => formatBigInt(amount, decimals));
       mockGetTokenMetadata.mockResolvedValue({ symbol: 'USDC', decimals: 6 });
-      mockWalletStore.setState({ tokenPrices: { USDC: { price: 1 } } });
+      mockWalletStore.setState({ tokenPrices: { USDC: { price: 1, kind: 'fixed' } } });
       setMockRow({
         ...bridgedReceiveTx,
         faucetId: MIDEN_USDC_FAUCET,
@@ -5588,7 +5622,7 @@ describe('HistoryDetails', () => {
       const { formatBigInt } = jest.requireActual<typeof import('lib/i18n/numbers')>('lib/i18n/numbers');
       jest.mocked(formatAmount).mockImplementation((amount, decimals) => formatBigInt(amount, decimals));
       mockGetTokenMetadata.mockResolvedValue({ symbol: 'USDC', decimals: 6 });
-      mockWalletStore.setState({ tokenPrices: { USDC: { price: 1 } } });
+      mockWalletStore.setState({ tokenPrices: { USDC: { price: 1, kind: 'fixed' } } });
       setMockRow({
         ...bridgedReceiveTx,
         faucetId: MIDEN_USDC_FAUCET,
@@ -5663,6 +5697,58 @@ describe('HistoryDetails', () => {
 
       expect(screen.getByTestId('history-status-pill')).toHaveTextContent('pending');
       expect(rowByLabel('noteId')?.textContent).toContain('pending');
+    });
+
+    describe('a USDCx deposit whose note claim failed', () => {
+      const claimFailure: FailedNoteClaim = {
+        noteId: 'mint-note',
+        claimId: 'claim-1',
+        error: 'Proof failed',
+        failedAt: 1_700_000_100,
+        failureCount: 1,
+        nextAttemptAt: 1_700_001_000
+      };
+      const usdcxInputs = {
+        provider: 'usdcx',
+        sourceAmount: '10',
+        sourceSymbol: 'USDC',
+        evmTxHash: `0x${'c'.repeat(64)}`
+      };
+
+      it('shows no block and no extra step while no claim failed', async () => {
+        setMockRow({ ...bridgedReceiveTx, extraInputs: { ...usdcxInputs, phase: 'ready' } });
+        await renderAndLoad({ transactionId: 'bridge-in' });
+
+        expect(screen.queryByTestId('deposit-claim-failure')).not.toBeInTheDocument();
+        expect(screen.queryByText('depositClaimFailedStatus')).not.toBeInTheDocument();
+      });
+
+      it('reads Not added to balance and shows the claim block on an attested deposit', async () => {
+        mockDepositClaimFailure = claimFailure;
+        setMockRow({ ...bridgedReceiveTx, extraInputs: { ...usdcxInputs, phase: 'ready' } });
+        await renderAndLoad({ transactionId: 'bridge-in' });
+
+        expect(screen.getByTestId('history-status-pill')).toHaveTextContent('depositClaimFailedStatus');
+        expect(screen.getByTestId('deposit-claim-failure')).toHaveAttribute('data-claim-id', 'claim-1');
+        // The step list draws the failed claim as one more step.
+        expect(within(screen.getByTestId('usdcx-deposit-steps')).getByText('depositClaimFailedStatus')).toBeTruthy();
+      });
+
+      it('shows the claim block, not "Bridge delivery timed out", on a deposit timed out after attestation', async () => {
+        mockDepositClaimFailure = claimFailure;
+        setMockRow({
+          ...bridgedReceiveTx,
+          status: STATUS_FAILED,
+          error: 'Bridge delivery timed out.',
+          extraInputs: { ...usdcxInputs, phase: 'failed', readyAt: 1_700_000_000, error: 'Bridge delivery timed out.' }
+        });
+        await renderAndLoad({ transactionId: 'bridge-in' });
+
+        expect(screen.getByTestId('history-status-pill')).toHaveTextContent('depositClaimFailedStatus');
+        expect(screen.getByTestId('deposit-claim-failure')).toBeInTheDocument();
+        expect(screen.queryByTestId('history-failure-reason')).not.toBeInTheDocument();
+        expect(screen.queryByText('Bridge delivery timed out.')).not.toBeInTheDocument();
+      });
     });
 
     it('completes a USDCx deposit once its minted note is received', async () => {
@@ -6021,13 +6107,66 @@ describe('HistoryDetails earn-withdraw', () => {
     expect(screen.getByText('10.5')).toBeInTheDocument();
     expect(screen.queryByText(/historyDetailsFiatApprox/)).not.toBeInTheDocument();
 
-    act(() => mockWalletStore.setState({ tokenPrices: { USDC: { price: 2 } } }));
+    act(() => mockWalletStore.setState({ tokenPrices: { USDC: { price: 2, kind: 'fixed' } } }));
     setMockRow(nativeWithdrawTx({ phase: 'delivering', sourceAmount: '9e9999999' }));
     rerender(<HistoryDetails transactionId="tx-1" />);
     await flush();
 
     expect(screen.getByText('9e9999999')).toBeInTheDocument();
     expect(screen.queryByText(/historyDetailsFiatApprox/)).not.toBeInTheDocument();
+  });
+
+  it('omits the approximate fiat value for nominal or stale quotes', async () => {
+    mockWalletStore.setState({
+      tokenPrices: { USDC: { price: 2, kind: 'nominal', observedAt: Date.now() } }
+    });
+    setMockRow(nativeWithdrawTx({ phase: 'delivering', sourceAmount: '10.50' }));
+    const { rerender } = await renderAndLoad();
+    expect(screen.queryByText(/historyDetailsFiatApprox/)).not.toBeInTheDocument();
+
+    act(() =>
+      mockWalletStore.setState({
+        tokenPrices: { USDC: { price: 2, kind: 'market', observedAt: Date.now() - 10 * 60_000 - 1 } }
+      })
+    );
+    rerender(<HistoryDetails transactionId="tx-1" />);
+    await flush();
+    expect(screen.queryByText(/historyDetailsFiatApprox/)).not.toBeInTheDocument();
+  });
+
+  it('keeps the cross-chain hero for a completed legacy send row with oneClickTracking', async () => {
+    setMockRow({
+      ...baseSendTx,
+      status: 2,
+      extraInputs: {
+        oneClick: {
+          direction: 'miden-to-evm',
+          phase: 'delivered',
+          depositAddress: '0xdep',
+          createdAt: Date.now() - 60_000,
+          updatedAt: Date.now(),
+          request: {
+            recipient: '0x1111111111111111111111111111111111111111',
+            originAsset: 'nep141:miden',
+            destinationAsset: 'nep141:eth-usdc',
+            amount: '1000000'
+          },
+          originAsset: {
+            assetId: 'nep141:miden',
+            blockchain: 'miden',
+            symbol: 'MID',
+            decimals: 6,
+            faucetId: 'faucet-1'
+          },
+          destinationAsset: { assetId: 'nep141:eth-usdc', blockchain: 'eth', symbol: 'USDC', decimals: 6 },
+          quote: {
+            quote: { amountIn: '1000000', amountOut: '990000', minAmountOut: '980000' }
+          }
+        }
+      }
+    });
+    await renderAndLoad();
+    expect(screen.queryByText('youSent')).not.toBeInTheDocument();
   });
 
   it('prices no estimate for the redeemed side while the config names no Earn collateral', async () => {
@@ -6709,13 +6848,10 @@ describe('HistoryDetails swap order actions', () => {
     expect(screen.getByTestId('swap-cancel-order-error')).toHaveTextContent('settles manually');
   });
 
-  it('offers no cancel on an order the wallet was told not to settle', async () => {
-    // `reconcileSwapOrderNotes` skips a manual-consume order outright, so the
-    // stamp the cancel writes would never be acted on - the claim route is that
-    // order's only real exit, and it is what the card offers instead.
+  it('offers the cancel beside the claim route on an order with Auto accept off (#2635)', async () => {
     await openOrder({ autoConsume: false });
 
-    expect(screen.queryByTestId('swap-cancel-order-button')).not.toBeInTheDocument();
+    expect(screen.getByTestId('swap-cancel-order-button')).toBeInTheDocument();
     expect(screen.getByText('swapOpenPendingNotes')).toBeInTheDocument();
   });
 

@@ -82,6 +82,7 @@ const SHARED_BASE_AND_LAYOUT_SELECTORS = [
   'html[data-ios-wallet-canvas] [data-tabbar-footer="true"]',
   '[data-tabbar-footer="true"]',
   'body[data-hide-navbar] [data-tabbar-footer="true"]',
+  'body[data-hide-navbar] [data-tabbar-footer="true"] nav',
   '[data-navbar-cushion="true"]',
   'body[data-hide-navbar] [data-navbar-cushion="true"]',
   '[data-tab-layout="floating"]',
@@ -218,6 +219,7 @@ describe('sidebar cached-home critical CSS', () => {
     const bytes = statSync(cssPath).size;
     expect(bytes).toBeGreaterThan(2000);
     expect(bytes).toBeLessThan(70_000);
+    expect(readFileSync(cssPath, 'utf8')).not.toMatch(/font-family:\s*Inter\b/);
   });
 
   it('parses cleanly, layers rules below unlayered main.css, and defines theme and layout tokens', () => {

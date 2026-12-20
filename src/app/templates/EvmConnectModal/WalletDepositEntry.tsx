@@ -5,15 +5,13 @@ import { useTranslation } from 'react-i18next';
 
 import type { ReportDeposit } from 'app/hooks/useFundTelemetry';
 import { Icon, IconName } from 'app/icons/v2';
+import bridgeInArt from 'app/illustrations/bridge-in.webp';
 import { FeatureUnavailableNotice, isFeatureBlocked } from 'components/FeatureUnavailable';
 import { FlowLayout } from 'components/flow/FlowLayout';
+import { useRegisterCommandFlowBack } from 'components/flow/FlowPresentation';
 import { NetworkModeBanner } from 'components/NetworkModeBanner';
-import { Avatar } from 'components/ui/Avatar';
 import { Button, ButtonVariant } from 'components/ui/Button';
-import { Card } from 'components/ui/Card';
-import { IconCircle } from 'components/ui/FactRow';
 import { Notice } from 'components/ui/Notice';
-import { SectionHeader } from 'components/ui/SectionHeader';
 import { getTestNetworkNameKey } from 'lib/miden-chain/effective-endpoints';
 import { hapticMedium } from 'lib/mobile/haptics';
 import { useMobileBackHandler } from 'lib/mobile/useMobileBackHandler';
@@ -40,30 +38,6 @@ export interface WalletDepositEntryProps {
   /** Supplied by the hosting page, which owns the `fund` flow, to report the outcome of a deposit attempt. */
   reportDeposit?: ReportDeposit;
 }
-
-interface ConnectStepProps {
-  number: number;
-  title: string;
-  body: string;
-  /** The step the user is on: its number fills in the receive accent and its title takes the accent ink. */
-  current?: boolean;
-  /** The last step draws no rail below its number. */
-  last?: boolean;
-}
-
-/** One numbered step of the bridge-in walkthrough, joined to the next by a rail under its number. */
-const ConnectStep: React.FC<ConnectStepProps> = ({ number, title, body, current = false, last = false }) => (
-  <li className="relative flex gap-3 pb-4 last:pb-0">
-    {!last && <span aria-hidden="true" className="absolute bottom-0 left-4 top-8 w-0.5 -translate-x-1/2 bg-fill" />}
-    <IconCircle className={current ? 'bg-accent-receive-tint text-accent-receive-ink' : 'text-muted'}>
-      <span className="text-caption-heading font-black">{number}</span>
-    </IconCircle>
-    <span className="min-w-0 pt-1">
-      <span className={`block text-row-title ${current ? 'text-accent-receive-ink' : 'text-ink'}`}>{title}</span>
-      <span className="mt-0.5 block text-caption-heading text-muted">{body}</span>
-    </span>
-  </li>
-);
 
 /** Mobile back of the NEAR Intents view: it returns to the wallet entry. */
 const NearViewBackHandler: React.FC<{ onBack: () => void }> = ({ onBack }) => {
@@ -127,13 +101,16 @@ export const WalletDepositEntry: React.FC<WalletDepositEntryProps> = ({
   const { disconnect } = useDisconnect();
   const { address, connected, status, nativeReown, useNativeReownWallet } = useEvmWalletConnection();
   // The test-wallet warning belongs to the test networks; on mainnet the funds are real and it is not shown.
-  const testNetworkKey = getTestNetworkNameKey();
-  const testNetwork = testNetworkKey !== null;
+  const testNetwork = getTestNetworkNameKey() !== null;
   const otherChainHintId = useId();
   const [view, setView] = useState<WalletDepositView>('wallet');
   const walletAddress = connected && address ? address : null;
   // Only the walkthrough draws the notice. The deposit form holds for the route cards it greys out.
   const bridgeIn = useBridgeInAvailability({ hold: walletAddress === null && view === 'wallet' });
+  // The walkthrough's header draws only the X, but the Command workbench's own back still leaves the Deposit page.
+  // Only the walkthrough registers it: the NEAR Intents view and the deposit form register their own back.
+  const walkthroughShown = walletAddress === null && !(view === 'near' && nearConfig !== null);
+  useRegisterCommandFlowBack(walkthroughShown ? onClose : undefined);
 
   const openNearView = useCallback(() => setView('near'), []);
   const closeNearView = useCallback(() => setView('wallet'), []);
@@ -210,7 +187,6 @@ export const WalletDepositEntry: React.FC<WalletDepositEntryProps> = ({
       <NetworkModeBanner />
       <FlowLayout
         title={t('bridgeInTitle')}
-        onBack={onClose}
         onClose={onExit}
         footer={
           <div className="flex w-full flex-col gap-2.5">
@@ -243,55 +219,12 @@ export const WalletDepositEntry: React.FC<WalletDepositEntryProps> = ({
         }
       >
         <div className="flex flex-col gap-5">
-          <div>
-            <SectionHeader size="2xl">{t('bridgeConnectWalletTitle')}</SectionHeader>
-            <p className="text-explainer-heading font-bold text-muted">{t('bridgeConnectWalletBody')}</p>
+          {/* The banner and one line on what bridging does; the two ways in are the footer's buttons. */}
+          <div className="text-center" data-testid="bridge-connect-intro">
+            <img src={bridgeInArt} alt="" className="block aspect-[1200/685] w-full rounded-2xl object-cover" />
+            <h2 className="mt-2.5 text-title-tab text-ink">{t('bridgeInBannerTitle')}</h2>
+            <p className="mt-1 text-explainer-heading font-bold text-muted">{t('bridgeInBannerBody')}</p>
           </div>
-
-          {/* One row, read left to right: the wallet the tokens leave, then the account they arrive in. */}
-          <Card
-            surface="outline"
-            padding="row"
-            className="-my-2.5 flex items-center gap-3 py-4"
-            data-testid="bridge-connect-route"
-          >
-            <span className="flex min-w-0 flex-1 items-center gap-2">
-              <IconCircle size="lg" className="text-muted">
-                <Icon name={IconName.Wallet} />
-              </IconCircle>
-              <span className="min-w-0">
-                <span className="block text-row-title text-ink">{t('bridgeConnectSource')}</span>
-                <span className="block text-caption text-muted">{t('bridgeConnectSourceHint')}</span>
-              </span>
-            </span>
-            <Icon
-              name={IconName.ArrowRight}
-              size="xs"
-              fill="currentColor"
-              aria-hidden="true"
-              className="shrink-0 text-muted"
-            />
-            <span className="flex min-w-0 flex-1 items-center justify-end gap-2 text-right">
-              <span className="min-w-0">
-                <span className="block truncate text-row-title text-ink">{midenAccount.name}</span>
-                <span className="block text-caption text-muted">
-                  {testNetworkKey ? t('qrNetworkCaption', { network: t(testNetworkKey) }) : t('miden')}
-                </span>
-              </span>
-              <Avatar
-                size={40}
-                color="var(--accent-primary)"
-                icon={<Icon name={IconName.MidenLogoWhite} size="sm" />}
-              />
-            </span>
-          </Card>
-
-          {/* The connect step and the two after it, joined by a rail; this step is filled in the receive accent. */}
-          <ol className="flex flex-col">
-            <ConnectStep number={1} current title={t('bridgeConnectWalletTitle')} body={t('bridgeConnectStepBody')} />
-            <ConnectStep number={2} title={t('bridgeConnectChooseTitle')} body={t('bridgeConnectChooseBody')} />
-            <ConnectStep number={3} last title={t('bridgeConnectApproveTitle')} body={t('bridgeConnectApproveBody')} />
-          </ol>
 
           {testNetwork && (
             <Notice

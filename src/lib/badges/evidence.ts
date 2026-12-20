@@ -1,6 +1,7 @@
 import { compareAccountIds } from 'lib/miden/activity/utils';
 import type { BalanceRequirement } from 'lib/miden/balance-snapshot';
 import { ITransactionStatus, type IConsumedNote, type ITransaction, type ITransactionType } from 'lib/miden/db/types';
+import { isUsdcxPayoutConfirmed } from 'lib/usdcx/destination-status';
 
 import {
   BADGE_BRIDGE_PROVIDERS,
@@ -36,7 +37,7 @@ export const BADGE_EVIDENCE_TYPES: Readonly<Record<BadgeId, readonly ITransactio
   'first-send': ['send'],
   'first-swap': ['swap', 'consume'],
   'recovery-checked': [],
-  'miniapp-explorer': []
+  'miniapp-explorer': ['bridged-send']
 };
 export const ISSUABLE_BADGES: readonly BadgeId[] = BADGE_IDS.filter(badge => BADGE_EVIDENCE_TYPES[badge].length > 0);
 export const evidenceTypes = (badges: readonly BadgeId[]): ITransactionType[] => [
@@ -121,6 +122,26 @@ function consumedBalance(row: ITransaction, faucetId: string): BalanceRequiremen
   return { accountId: row.accountId, faucetId, minimumNonce: String(BigInt(nonce) + 1n) };
 }
 
+/** Return whether a `bridged-send` Shield funding row has confirmed downstream bridge delivery. */
+export function hasDeliveredShieldFunding(row: ITransaction): boolean {
+  if (row.type !== 'bridged-send' || !positive(row.amount)) return false;
+  const extra = row.extraInputs;
+  if (extra?.shieldFunding !== true) return false;
+  if (extra.claimStatus === 'failed' || extra.epochStatus === 'failed') return false;
+  switch (extra.provider) {
+    case 'near-intents':
+      return extra.oneClick?.phase === 'delivered';
+    case 'usdcx':
+      return isUsdcxPayoutConfirmed(extra.usdcxBurn) && extra.usdcxBurn?.withdrawal?.status !== 'expired';
+    case 'epoch':
+      return extra.epochStatus === 'confirmed';
+    case 'agglayer':
+      return extra.claimStatus === 'claimed';
+    default:
+      return false;
+  }
+}
+
 /**
  * Candidate selection is deliberately weaker than issuance: every named chain transaction must
  * still be confirmed by the synced SDK record. Missing provenance never means Mainnet.
@@ -195,6 +216,9 @@ export function badgeCandidates(
         });
       }
     }
+    if (badges.includes('miniapp-explorer') && hasDeliveredShieldFunding(row)) {
+      result.push({ badge: 'miniapp-explorer', transactionIds: [transactionId] });
+    }
     if (!badges.includes('first-swap') || row.type !== 'swap' || !positive(row.amount) || !row.faucetId) continue;
     const requested: unknown = row.extraInputs?.requestedAmount;
     const faucet: unknown = row.extraInputs?.requestedFaucetId;
@@ -237,6 +261,6 @@ export function badgeCandidates(
       });
   }
   // First Receive needs reliable native-payment provenance (a late bridge tag is not its absence).
-  // Recovery and miniapps need reviewed account-recovery / app-completion signals. Fail closed.
+  // Recovery Checked needs a reviewed account-recovery signal; first-receive and recovery-checked fail closed.
   return result;
 }

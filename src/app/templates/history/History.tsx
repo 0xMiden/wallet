@@ -32,7 +32,7 @@ import { hasKnownScale } from 'lib/miden/metadata/scale';
 import { getTokenMetadata } from 'lib/miden/metadata/utils';
 import { formatMidenName } from 'lib/miden/name/encoding';
 import * as Repo from 'lib/miden/repo';
-import { getPaybackClaimStates, stuckPaybackClaim } from 'lib/miden/swap/payback-claim';
+import { getPaybackClaimStates, samePaybackClaimStuck, stuckPaybackClaim } from 'lib/miden/swap/payback-claim';
 import {
   compareCompletedHistory,
   comparePageHistory,
@@ -978,8 +978,7 @@ const replaceSwapSettlementFields = (entry: IHistoryEntry, fresh: LoadedSwapSett
   if (
     entry.swapSettlement === settlement &&
     entry.swapFillProgress === progress &&
-    entry.paybackClaimStuck?.failedClaimId === stuck?.failedClaimId &&
-    entry.paybackClaimStuck?.reason === stuck?.reason
+    samePaybackClaimStuck(entry.paybackClaimStuck, stuck)
   ) {
     return entry;
   }

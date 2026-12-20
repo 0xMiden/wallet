@@ -743,6 +743,8 @@ export interface IBridgedSendExtraInputs {
   outputSymbol?: string;
   /** epoch: receiving-chain (destination EVM) settlement tx hash, once the intent fills. */
   fillTxHash?: string;
+  /** Burner Shield: Miden-side funding provenance without storing visited dApp origins (#1416). */
+  shieldFunding?: true;
   /** epoch: chain id the fill tx landed on (drives the destination explorer link). */
   fillChainId?: number;
   /** epoch: settlement status derived from polling `getIntentStatus`. */
@@ -1318,6 +1320,8 @@ export interface ITransaction {
   recoverySeedRequestedAt?: number;
   status: ITransactionStatus;
   initiatedAt: number;
+  /** Time this row was first queued, in seconds; retries preserve this while re-stamping `initiatedAt`. */
+  firstInitiatedAt?: number;
   /**
    * Monotonic enqueue sequence, in milliseconds, used ONLY to break `initiatedAt`
    * ties when the processing loop picks the next queued row.
@@ -1389,6 +1393,7 @@ export interface ITransaction {
    * `Failed`; this flag is what keeps them there.
    */
   restoredFromBackup?: boolean;
+  retainedRecoverySpend?: boolean;
   /** Bridge details from a peer for a claim this device already recorded. */
   backupBridgeReceipt?: { bridgeIn: IBridgeInInfo; displayMessage?: string };
   /**
@@ -2743,6 +2748,49 @@ export interface IPredictionsTransfer {
   createdAt: number;
   updatedAt: number;
   restoredFromBackup?: boolean;
+}
+
+export type ShieldBurnerMode = 'sticky' | 'oneshot';
+
+export interface ShieldApprovalRecord {
+  chainId: number;
+  tokenAddress: `0x${string}`;
+  spender: `0x${string}`;
+  amount: string;
+  isUnlimited: boolean;
+  standard?: 'erc20' | 'permit2' | 'nft-all';
+  updatedAt: number;
+}
+
+export interface IShieldBurner {
+  origin: string;
+  accountPublicKey: string;
+  siteIndex: number;
+  epoch: number;
+  retry: number;
+  address: `0x${string}`;
+  mode: ShieldBurnerMode;
+  chainId: number;
+  dirtyApprovals: boolean;
+  activeApprovals: ShieldApprovalRecord[];
+  createdAt: number;
+  lastActiveAt: number;
+  retiredAt?: number;
+}
+
+export type ShieldRelayJobState = 'pending' | 'succeeded' | 'reverted' | 'expired';
+
+export interface IShieldRelayJob {
+  jobId: `0x${string}`;
+  chainId: number;
+  burnerAddress: `0x${string}`;
+  origin: string;
+  sentHashes: `0x${string}`[];
+  finalTxHash?: `0x${string}`;
+  batchId?: `0x${string}`;
+  deadline: number;
+  status: ShieldRelayJobState;
+  updatedAt: number;
 }
 
 export function formatTransactionStatus(status: ITransactionStatus): string {

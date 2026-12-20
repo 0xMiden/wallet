@@ -1523,6 +1523,10 @@
     "message": "即将推出",
     "englishSource": "Coming soon"
   },
+  "badgesStatSoon": {
+    "message": "即将",
+    "englishSource": "Soon"
+  },
   "badgesEarnedFraction": {
     "message": "$earned$/$total$",
     "englishSource": "$earned$/$total$",
@@ -1559,6 +1563,14 @@
         "content": "$1"
       }
     }
+  },
+  "newBadge": {
+    "message": "新徽章",
+    "englishSource": "New badge"
+  },
+  "viewMyBadges": {
+    "message": "查看我的徽章",
+    "englishSource": "View my badges"
   },
   "badgeLockedLabel": {
     "message": "$badge$，未解锁",
@@ -1828,6 +1840,48 @@
   "hideFullError": {
     "message": "隐藏完整错误信息",
     "englishSource": "Hide full error"
+  },
+  "copyErrorDetails": {
+    "message": "复制错误详情",
+    "englishSource": "Copy error details"
+  },
+  "copyErrorDetailsFailed": {
+    "message": "无法复制",
+    "englishSource": "Could not copy"
+  },
+  "claimFailedNextAttempt": {
+    "message": "钱包将在 $time$ 之后重试。您也可以立即重试。",
+    "englishSource": "The wallet tries again after $time$. You can also retry now.",
+    "placeholders": {
+      "time": {
+        "content": "$1"
+      }
+    }
+  },
+  "claimFailedNextAttemptSoon": {
+    "message": "钱包很快会重试。您也可以立即重试。",
+    "englishSource": "The wallet will try again soon. You can also retry now."
+  },
+  "depositClaimFailedTitle": {
+    "message": "已桥接，尚未计入您的余额",
+    "englishSource": "Bridged, not in your balance yet"
+  },
+  "depositClaimFailedDescription": {
+    "message": "桥接已完成，您的 $symbol$ 已到达 Miden。钱包未能将其添加到您的余额。您的资金是安全的。",
+    "englishSource": "The bridge completed and your $symbol$ is on Miden. The wallet could not add it to your balance. Your funds are safe.",
+    "placeholders": {
+      "symbol": {
+        "content": "$1"
+      }
+    }
+  },
+  "depositClaimFailedStatus": {
+    "message": "未添加到余额",
+    "englishSource": "Not added to balance"
+  },
+  "depositClaimRetryFailed": {
+    "message": "无法开始重试。请重试。",
+    "englishSource": "Could not start the retry. Try again."
   },
   "noteDeliveryPendingTitle": {
     "message": "交付未确认",
@@ -2236,6 +2290,36 @@
   "youReceived": {
     "message": "您收到",
     "englishSource": "You received"
+  },
+  "youSent": {
+    "message": "您已发送",
+    "englishSource": "You sent"
+  },
+  "youBridged": {
+    "message": "您已跨链",
+    "englishSource": "You bridged"
+  },
+  "bridgedToNetwork": {
+    "message": "至 $network$",
+    "englishSource": "to $network$",
+    "placeholders": {
+      "network": {
+        "content": "$1"
+      }
+    }
+  },
+  "bridgeTrackedInActivity": {
+    "message": "您的资金已离开 Miden。活动会一直跟踪，直至抵达 $network$。",
+    "englishSource": "Your funds have left Miden. Activity tracks them until they arrive on $network$.",
+    "placeholders": {
+      "network": {
+        "content": "$1"
+      }
+    }
+  },
+  "bridgeTrackedInActivityNoNetwork": {
+    "message": "您的资金已离开 Miden。活动会一直跟踪，直至抵达。",
+    "englishSource": "Your funds have left Miden. Activity tracks them until they arrive."
   },
   "privateKey": {
     "message": "私钥",
@@ -3487,8 +3571,8 @@
     "englishSource": "to"
   },
   "breadWalletDescription": {
-    "message": "Bread Wallet 是一种简单且安全的方式，可让您私下管理您的数字货币。",
-    "englishSource": "Bread Wallet is a simple and secure way to manage your digital money privately."
+    "message": "Miden 推出的 Bread Wallet 是一种简单且安全的方式，可让您私下管理您的数字货币。",
+    "englishSource": "Bread Wallet by Miden is a simple and secure way to manage your digital money privately."
   },
   "recoverYourAccount": {
     "message": "找回您的账户",
@@ -9074,6 +9158,14 @@
   "bridgeInTitle": {
     "message": "桥接",
     "englishSource": "Bridge in"
+  },
+  "bridgeInBannerTitle": {
+    "message": "将您的加密资产转入 Miden",
+    "englishSource": "Bring your crypto to Miden"
+  },
+  "bridgeInBannerBody": {
+    "message": "支持 Ethereum、Bitcoin 等。",
+    "englishSource": "From Ethereum, Bitcoin and more."
   },
   "bridgeDepositTokensUnavailable": {
     "message": "无法加载桥接器的代币列表，因此可能存在部分代币缺失。请稍后重试。",
@@ -17743,5 +17835,250 @@
   "marketDepositEstimatedCreditLabel": {
     "message": "已计入 Hyperliquid",
     "englishSource": "Credited to Hyperliquid"
+  },
+  "dappGuardianAuthRequest": {
+    "message": "该应用要求您的账户对Guardian请求进行身份验证",
+    "englishSource": "This app wants your account to authenticate a Guardian request"
+  },
+  "dappMultisigProposalApprovalRequest": {
+    "message": "该应用希望您的账户对多签提案进行联署",
+    "englishSource": "This app wants your account to cosign a multisig proposal"
+  },
+  "confirmGuardianAuth": {
+    "message": "确认Guardian请求",
+    "englishSource": "Confirm Guardian request"
+  },
+  "confirmMultisigProposal": {
+    "message": "批准多签提案",
+    "englishSource": "Approve multisig proposal"
+  },
+  "guardianAuthSessionGrantTitle": {
+    "message": "委托Guardian会话",
+    "englishSource": "Delegate Guardian session"
+  },
+  "guardianAuthRevokeAllTitle": {
+    "message": "撤销所有Guardian会话",
+    "englishSource": "Revoke all Guardian sessions"
+  },
+  "guardianAuthLookupTitle": {
+    "message": "查询Guardian账户",
+    "englishSource": "Look up Guardian account"
+  },
+  "guardianAuthAccountRequestTitle": {
+    "message": "授权Guardian请求",
+    "englishSource": "Authorize Guardian request"
+  },
+  "guardianAuthSessionGrantDescription": {
+    "message": "这将在$guardian$上生成一个临时会话密钥，该密钥可在有效期内代表该签名人共同签署的每个账户进行操作。",
+    "englishSource": "This creates a temporary session key on $guardian$ that can act for every account cosigned by this signer until it expires.",
+    "placeholders": {
+      "guardian": {
+        "content": "$1"
+      }
+    }
+  },
+  "guardianAuthSessionGrantDescriptionNoEndpoint": {
+    "message": "这将生成一个临时会话密钥，该密钥在过期前可适用于该签名人共同签署的每个账户。",
+    "englishSource": "This creates a temporary session key that can act for every account cosigned by this signer until it expires."
+  },
+  "guardianAuthRevokeAllDescription": {
+    "message": "此操作将撤销与您在$guardian$上的签名密钥相关的所有活跃Guardian会话。",
+    "englishSource": "This revokes every active Guardian session associated with your signing key on $guardian$.",
+    "placeholders": {
+      "guardian": {
+        "content": "$1"
+      }
+    }
+  },
+  "guardianAuthRevokeAllDescriptionNoEndpoint": {
+    "message": "这将撤销与您的签名密钥关联的所有活跃的Guardian会话。",
+    "englishSource": "This revokes every active Guardian session associated with your signing key."
+  },
+  "guardianAuthLookupDescription": {
+    "message": "这将验证您在$guardian$上对密钥承诺的查询请求。",
+    "englishSource": "This authenticates a lookup query for your key commitment on $guardian$.",
+    "placeholders": {
+      "guardian": {
+        "content": "$1"
+      }
+    }
+  },
+  "guardianAuthLookupDescriptionNoEndpoint": {
+    "message": "这将验证您密钥承诺的查询请求。",
+    "englishSource": "This authenticates a lookup query for your key commitment."
+  },
+  "guardianAuthAccountRequestDescription": {
+    "message": "这用于验证针对 $guardian$ 上的多签账户 $account$ 的请求。",
+    "englishSource": "This authenticates a request for multisig account $account$ on $guardian$.",
+    "placeholders": {
+      "account": {
+        "content": "$1"
+      },
+      "guardian": {
+        "content": "$2"
+      }
+    }
+  },
+  "guardianAuthAccountRequestDescriptionNoEndpoint": {
+    "message": "这验证了针对多签账户 $account$ 的请求。",
+    "englishSource": "This authenticates a request for multisig account $account$.",
+    "placeholders": {
+      "account": {
+        "content": "$1"
+      }
+    }
+  },
+  "signerCommitmentLabel": {
+    "message": "签署方承诺",
+    "englishSource": "Signer commitment"
+  },
+  "sessionKeyLabel": {
+    "message": "会话密钥",
+    "englishSource": "Session key"
+  },
+  "validFromLabel": {
+    "message": "生效日期：",
+    "englishSource": "Valid from"
+  },
+  "expiresLabel": {
+    "message": "过期",
+    "englishSource": "Expires"
+  },
+  "scopeLabel": {
+    "message": "适用范围",
+    "englishSource": "Scope"
+  },
+  "guardianKeyLabel": {
+    "message": "Guardian密钥",
+    "englishSource": "Guardian key"
+  },
+  "actionLabel": {
+    "message": "操作",
+    "englishSource": "Action"
+  },
+  "targetAccountLabel": {
+    "message": "目标账户",
+    "englishSource": "Target account"
+  },
+  "timestampLabel": {
+    "message": "时间戳",
+    "englishSource": "Timestamp"
+  },
+  "payloadLabel": {
+    "message": "有效载荷",
+    "englishSource": "Payload"
+  },
+  "digestLabel": {
+    "message": "摘要",
+    "englishSource": "Digest"
+  },
+  "formatLabel": {
+    "message": "格式",
+    "englishSource": "Format"
+  },
+  "guardianAuthLegacyFormat": {
+    "message": "账户时间戳",
+    "englishSource": "Account timestamp"
+  },
+  "guardianAuthRevokeAllAction": {
+    "message": "撤销所有会话",
+    "englishSource": "Revoke all sessions"
+  },
+  "guardianAuthLookupAction": {
+    "message": "账户查询",
+    "englishSource": "Account lookup"
+  },
+  "guardianAuthDefaultAction": {
+    "message": "账户请求",
+    "englishSource": "Account request"
+  },
+  "multisigProposalTitle": {
+    "message": "多签名联合签署提案",
+    "englishSource": "Cosign multisig proposal"
+  },
+  "multisigProposalDescription": {
+    "message": "您正在为多签账户 $account$ 的交易提案进行联署。",
+    "englishSource": "You are cosigning a transaction proposal for multisig account $account$.",
+    "placeholders": {
+      "account": {
+        "content": "$1"
+      }
+    }
+  },
+  "multisigAccountLabel": {
+    "message": "多签名账户",
+    "englishSource": "Multisig account"
+  },
+  "proposalCommitmentLabel": {
+    "message": "提案承诺",
+    "englishSource": "Proposal commitment"
+  },
+  "peerSwapPaybackHoldNotice": {
+    "message": "$time$ 之后可在此个人资料中领取",
+    "englishSource": "Claimable in this profile after $time$",
+    "placeholders": {
+      "time": {
+        "content": "$1"
+      }
+    }
+  },
+  "peerSwapPaybackHoldDescription": {
+    "message": "此掉期付款正在等待，以便下单的设备或个人资料可以优先领取。",
+    "englishSource": "This swap payout is waiting so the device or profile that placed the order can claim it first."
+  },
+  "peerSwapPaybackHoldHint": {
+    "message": "此掉期付款正在等待，以便下单的设备或个人资料可以优先领取。$time$ 之后可在此个人资料中领取。",
+    "englishSource": "This swap payout is waiting so the device or profile that placed the order can claim it first. Claimable in this profile after $time$.",
+    "placeholders": {
+      "time": {
+        "content": "$1"
+      }
+    }
+  },
+  "storageRecoveryTitle": {
+    "message": "钱包存储不可用",
+    "englishSource": "Wallet storage unavailable"
+  },
+  "storageRecoveryDescription": {
+    "message": "Bread 无法读取此设备上的钱包数据。在恢复得到验证之前，余额和钱包操作已暂停。",
+    "englishSource": "Bread could not read your wallet data on this device. Balances and wallet actions are paused until recovery is verified."
+  },
+  "storageRecoveryRebuild": {
+    "message": "从恢复数据重建",
+    "englishSource": "Rebuild from recovery data"
+  },
+  "storageRecoveryWorking": {
+    "message": "正在检查保留的钱包数据…",
+    "englishSource": "Checking retained wallet data…"
+  },
+  "storageRecoveryVerified": {
+    "message": "钱包存储已恢复",
+    "englishSource": "Wallet storage recovered"
+  },
+  "storageRecoveryFailed": {
+    "message": "无法验证钱包存储。如有需要，请释放磁盘空间后重试。钱包操作仍处于暂停状态。",
+    "englishSource": "Could not verify wallet storage. Free up disk space if needed, then try again. Wallet actions remain paused."
+  },
+  "storageRecoveryUnlockOptions": {
+    "message": "返回解锁选项",
+    "englishSource": "Return to unlock options"
+  },
+  "storageRecoveryProgress": {
+    "message": "已验证 $verifiedAccounts$ / $expectedAccounts$ 个账户和 $verifiedNotes$ / $expectedNotes$ 条票据。",
+    "englishSource": "Verified $verifiedAccounts$ of $expectedAccounts$ accounts and $verifiedNotes$ of $expectedNotes$ notes.",
+    "placeholders": {
+      "verifiedaccounts": {
+        "content": "$1"
+      },
+      "expectedaccounts": {
+        "content": "$2"
+      },
+      "verifiednotes": {
+        "content": "$3"
+      },
+      "expectednotes": {
+        "content": "$4"
+      }
+    }
   }
 }

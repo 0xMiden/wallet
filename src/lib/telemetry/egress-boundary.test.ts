@@ -634,7 +634,9 @@ const EVERY_OPERATION: Record<TelemetryOperation, TelemetryOperation> = {
   prove: 'prove',
   service_prover: 'service_prover',
   service_node: 'service_node',
-  service_network: 'service_network'
+  service_network: 'service_network',
+  rewrap_vault_key: 'rewrap_vault_key',
+  rewrap_hot_key: 'rewrap_hot_key'
 };
 
 /**
@@ -1708,11 +1710,16 @@ describe('crash-report egress', () => {
           return [];
         }
       });
-    expect(values).toEqual([
-      expect.stringMatching(
-        /^Transaction failed: tx_bridge; stage unknown; realm unknown; proving preference unknown; platform [a-z]+; point bridge_receive_settlement; rpc; via epoch; failed at epoch_solve; evm error user_rejected\. authentication preparation unavailable; layout unavailable; commitment match unavailable; account code unavailable\. SDK \d+\.\d+\.\d+(?:-rc\.\d+)?; Guardian client \d+\.\d+\.\d+(?:-rc\.\d+)?$/
-      )
-    ]);
+    const versionLabel = (dependency: string) => (dependency.startsWith('file:') ? 'unavailable' : dependency);
+    const sdk = versionLabel(packageJson.dependencies['@miden-sdk/miden-sdk']);
+    const guardian = versionLabel(packageJson.dependencies['@openzeppelin/miden-multisig-client']);
+    const suffix = ` SDK ${sdk}; Guardian client ${guardian}`;
+    expect(values).toHaveLength(1);
+    const message = values[0]!;
+    expect(message.endsWith(suffix)).toBe(true);
+    expect(message.slice(0, -suffix.length)).toMatch(
+      /^Transaction failed: tx_bridge; stage unknown; realm unknown; proving preference unknown; platform [a-z]+; point bridge_receive_settlement; rpc; via epoch; failed at epoch_solve; evm error user_rejected\. authentication preparation unavailable; layout unavailable; commitment match unavailable; account code unavailable\.$/
+    );
     for (const text of [
       host,
       'eip155',
@@ -2260,21 +2267,39 @@ describe('crash-report egress', () => {
       return wireText();
     }
 
-    it("names a startup trap's shared-memory probe and window count, and nothing that identifies it", async () => {
+    it("names a startup trap's memory probes and view context, and nothing that identifies it", async () => {
       replace(globalThis, 'crossOriginIsolated', true);
       replace(
         WebAssembly,
         'Memory',
-        jest.fn(() => ({
+        jest.fn((descriptor: WebAssembly.MemoryDescriptor) => ({
           grow: () => {
-            throw new RangeError('WebAssembly.Memory.grow(): Maximum memory size exceeded');
+            if (descriptor.shared && descriptor.maximum === 65536) {
+              throw new RangeError('WebAssembly.Memory.grow(): Maximum memory size exceeded');
+            }
+            return 1;
           }
         }))
       );
-      replace(chrome.extension, 'getViews', () => Array.from({ length: 5 }, () => globalThis));
+      const previousPath = `${globalThis.location.pathname}${globalThis.location.search}${globalThis.location.hash}`;
+      globalThis.history.replaceState(null, '', '/sidepanel.html');
+      restores.push(() => {
+        globalThis.history.replaceState(null, '', previousPath);
+      });
+      replace(chrome.extension, 'getViews', () => [
+        { location: { pathname: '/sidepanel.html' } },
+        { location: { pathname: '/popup.html' } },
+        { location: { pathname: '/fullpage.html' } },
+        { location: { pathname: '/options.html' } },
+        { location: { pathname: '/offscreen.html' } }
+      ]);
       const text = await captureStartupFailure(startupTrap());
       expect(text).toContain('"sharedMemoryProbe":"refused"');
+      expect(text).toContain('"nonSharedMemoryProbe":"grew"');
+      expect(text).toContain('"sharedSmallMemoryProbe":"grew"');
       expect(text).toContain('"extensionViews":"4+"');
+      expect(text).toContain('"currentExtensionView":"sidepanel"');
+      expect(text).toContain('"offscreenViewOpen":"yes"');
       expect(text).toContain('"stage":"wasm_ready"');
       expect(text).toContain('"type":"onunhandledrejection","handled":false');
       expect(text).toContain('__wbindgen_malloc');
@@ -2289,10 +2314,47 @@ describe('crash-report egress', () => {
         'Memory',
         jest.fn(() => ({ grow: () => 1 }))
       );
-      replace(chrome.extension, 'getViews', () => [globalThis]);
+      const previousPath = `${globalThis.location.pathname}${globalThis.location.search}${globalThis.location.hash}`;
+      globalThis.history.replaceState(null, '', '/popup.html');
+      restores.push(() => {
+        globalThis.history.replaceState(null, '', previousPath);
+      });
+      replace(chrome.extension, 'getViews', () => [{ location: { pathname: '/popup.html' } }]);
       const text = await captureStartupFailure(startupTrap());
       expect(text).toContain('"sharedMemoryProbe":"grew"');
+      expect(text).toContain('"nonSharedMemoryProbe":"grew"');
+      expect(text).toContain('"sharedSmallMemoryProbe":"grew"');
       expect(text).toContain('"extensionViews":"1"');
+      expect(text).toContain('"currentExtensionView":"popup"');
+      expect(text).toContain('"offscreenViewOpen":"no"');
+      expectNothingIdentifying(text);
+    });
+
+    it('drops hostile values for memory probes and view context before egress', async () => {
+      consentOn();
+      initCrashReporting();
+      const failure = new Error('unreachable');
+      failure.stack = ['Error: unreachable', CONFIRM_FRAME].join('\n');
+      annotateCrash(failure, {
+        operation: 'sdk_initialize',
+        stage: 'client_create',
+        sharedMemoryProbe: NOTE_ID,
+        nonSharedMemoryProbe: `chrome-extension://id/${CONFIRMATION_ID}`,
+        sharedSmallMemoryProbe: 'REFUSED',
+        extensionViews: '5',
+        currentExtensionView: `/popup.html?id=${CONFIRMATION_ID}`,
+        offscreenViewOpen: 'true'
+      });
+      captureCrash(failure, 'onunhandledrejection');
+      await flushEgress();
+      expect(captured).toHaveLength(1);
+      const text = wireText();
+      expect(text).not.toContain('sharedMemoryProbe');
+      expect(text).not.toContain('nonSharedMemoryProbe');
+      expect(text).not.toContain('sharedSmallMemoryProbe');
+      expect(text).not.toContain('extensionViews');
+      expect(text).not.toContain('currentExtensionView');
+      expect(text).not.toContain('offscreenViewOpen');
       expectNothingIdentifying(text);
     });
 
@@ -2304,7 +2366,11 @@ describe('crash-report egress', () => {
       const text = await captureStartupFailure(failure);
       expect(text).toContain('"stage":"wasm_ready"');
       expect(text).not.toContain('sharedMemoryProbe');
+      expect(text).not.toContain('nonSharedMemoryProbe');
+      expect(text).not.toContain('sharedSmallMemoryProbe');
       expect(text).not.toContain('extensionViews');
+      expect(text).not.toContain('currentExtensionView');
+      expect(text).not.toContain('offscreenViewOpen');
       expectNothingIdentifying(text);
     });
 

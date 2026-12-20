@@ -11,9 +11,10 @@ import {
 import { nanoid } from 'nanoid';
 
 import { b64ToU8 } from 'lib/shared/helpers';
-import { GuardianInfo } from 'lib/shared/types';
+import { AuthScheme, GuardianInfo } from 'lib/shared/types';
 
 import {
+  GuardianAuthOperation,
   MidenDAppCurrentPermission,
   MidenDAppErrorType,
   MidenDAppMessageType,
@@ -232,6 +233,58 @@ export async function requestGuardianInfo(sourcePublicKey: string): Promise<Guar
   });
   assertResponse(res.type === MidenDAppMessageType.GuardianInfoResponse);
   return res.guardianInfo;
+}
+
+export async function requestGuardianAuth(
+  sourceAccountId: string,
+  sourcePublicKey: string,
+  operation: GuardianAuthOperation
+): Promise<{ signature: string; scheme: AuthScheme; publicKey?: string; signedCommitment: string }> {
+  const res = await request({
+    type: MidenDAppMessageType.GuardianAuthRequest,
+    version: 1,
+    sourceAccountId,
+    sourcePublicKey,
+    operation
+  });
+  assertResponse(res.type === MidenDAppMessageType.GuardianAuthResponse);
+  return {
+    signature: res.signature,
+    scheme: res.scheme,
+    ...(res.publicKey !== undefined ? { publicKey: res.publicKey } : {}),
+    signedCommitment: res.signedCommitment
+  };
+}
+
+export async function requestMultisigProposalApproval(
+  sourceAccountId: string,
+  sourcePublicKey: string,
+  txSummary: string,
+  options?: {
+    commitment?: string;
+    multisigAccountId?: string;
+    guardianEndpoint?: string;
+    signerCommitment?: string;
+  }
+): Promise<{ signature: string; scheme: AuthScheme; publicKey?: string; signedCommitment: string }> {
+  const res = await request({
+    type: MidenDAppMessageType.MultisigProposalApprovalRequest,
+    version: 1,
+    sourceAccountId,
+    sourcePublicKey,
+    txSummary,
+    ...(options?.commitment !== undefined ? { commitment: options.commitment } : {}),
+    ...(options?.multisigAccountId !== undefined ? { multisigAccountId: options.multisigAccountId } : {}),
+    ...(options?.guardianEndpoint !== undefined ? { guardianEndpoint: options.guardianEndpoint } : {}),
+    ...(options?.signerCommitment !== undefined ? { signerCommitment: options.signerCommitment } : {})
+  });
+  assertResponse(res.type === MidenDAppMessageType.MultisigProposalApprovalResponse);
+  return {
+    signature: res.signature,
+    scheme: res.scheme,
+    ...(res.publicKey !== undefined ? { publicKey: res.publicKey } : {}),
+    signedCommitment: res.signedCommitment
+  };
 }
 
 export async function importPrivateNote(sourcePublicKey: string, note: string) {

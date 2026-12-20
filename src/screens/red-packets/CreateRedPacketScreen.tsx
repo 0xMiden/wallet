@@ -381,7 +381,7 @@ const CreateRedPacketForm: FC<{ accountId: string; networkId: string }> = ({ acc
                   setSelectedFaucetId(e.target.value);
                   setAmountInput('');
                 }}
-                className="min-h-11 rounded-xl border border-hairline bg-page px-3 py-2 text-body-sm text-ink outline-none focus-visible:ring-2 focus-visible:ring-accent-packet"
+                className="min-h-11 rounded-full border border-hairline bg-page px-3 py-2 text-body-sm text-ink outline-none focus-visible:ring-2 focus-visible:ring-accent-packet"
               >
                 {!activeToken && <option value="">{t('selectAToken')}</option>}
                 {balances.map(asset => {
@@ -431,7 +431,7 @@ const CreateRedPacketForm: FC<{ accountId: string; networkId: string }> = ({ acc
                 value={memo}
                 onChange={e => setMemo(e.target.value)}
                 data-testid="red-packet-memo-input"
-                className="min-h-11 rounded-xl border border-hairline bg-page px-3 py-2 text-body-sm text-ink outline-none focus-visible:ring-2 focus-visible:ring-accent-packet"
+                className="min-h-11 rounded-full border border-hairline bg-page px-3 py-2 text-body-sm text-ink outline-none focus-visible:ring-2 focus-visible:ring-accent-packet"
               />
             </label>
           </Card>
@@ -445,7 +445,7 @@ const CreateRedPacketForm: FC<{ accountId: string; networkId: string }> = ({ acc
                 value={slotCountInput}
                 onChange={e => setSlotCountInput(e.target.value)}
                 data-testid="red-packet-slots-input"
-                className="min-h-11 rounded-xl border border-hairline bg-page px-3 py-2 text-body-sm text-ink outline-none focus-visible:ring-2 focus-visible:ring-accent-packet"
+                className="min-h-11 rounded-full border border-hairline bg-page px-3 py-2 text-body-sm text-ink outline-none focus-visible:ring-2 focus-visible:ring-accent-packet"
               />
             </label>
 

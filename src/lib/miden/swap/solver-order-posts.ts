@@ -21,8 +21,9 @@ import { type ISwapSolverPost, type ITransaction, ITransactionStatus, type SwapT
  * - `live`, `settling`: the solver accepted the order. The wallet posts the same bytes again as a status check every
  *   `SOLVER_POST_STATUS_CHECK_SECONDS`.
  * - `done`: the solver filled the order, or the note is spent on chain. The wallet stops.
- * - `rejected`: the solver refused the bytes for good (400, 413, 415, 422). The wallet stops. For a private order it
- *   also cancels the order, so the settlement tick takes the offered funds back. A public order stays open on chain.
+ * - `rejected`: the solver refused the bytes for good (400, 413, 415, 422). The wallet stops. For a private order with
+ *   Auto accept on it also cancels the order, so the settlement tick takes the offered funds back. Every other order
+ *   stays open until it expires or the user cancels it.
  *
  * The tick holds NO WASM lock: each post is plain HTTP. One post is in flight per row in each realm, one tick
  * starts at most `SOLVER_POSTS_PER_TICK` posts, and at most `SOLVER_POSTS_IN_FLIGHT_MAX` posts are in flight in a
@@ -143,6 +144,14 @@ async function writeSolverPost(txId: string, next: ISwapSolverPost): Promise<boo
   return applied;
 }
 
+/**
+ * Whether a refusal cancels the order before its expiry. Only a private order: nobody can fill it without the post. A
+ * public order stays on chain, where the solver and other fillers can still read it. With Auto accept off, only the
+ * user's own expiry or Cancel returns the funds (`swapSolverRefusalReturnsFunds` is the receipt's copy of this rule).
+ */
+const refusalCancels = (order: SwapTransaction): boolean =>
+  isPrivateSwapOrder(order) && order.extraInputs.autoConsume !== false;
+
 /** Cancels a rejected order once per realm, so the settlement tick takes its funds back. Never throws. */
 async function cancelRejectedOrder(txId: string): Promise<void> {
   if (cancelTried.has(txId)) return;
@@ -150,8 +159,7 @@ async function cancelRejectedOrder(txId: string): Promise<void> {
   try {
     await cancelSwapOrder(txId);
   } catch (error) {
-    // `cancelSwapOrder` refuses a manual-settle order and a row restored from a backup. The order stays open on
-    // chain and the user can cancel it by hand.
+    // The order stays open on chain, and its expiry still returns the funds.
     console.warn('[solver-orders] could not cancel the order that the solver refused', txId, error);
   }
 }
@@ -192,9 +200,7 @@ async function postOne(txId: string, nowSeconds: number, readSeconds: () => numb
     const written = await writeSolverPost(txId, next);
     if (answer.kind !== 'rejected') return;
     logRefusal(txId, answer);
-    // Only a private order is cancelled: nobody can fill it without the post. A public order stays on chain, where
-    // the solver and other fillers can still read it, as before the wallet posted orders.
-    if (written && isPrivateSwapOrder(order)) await cancelRejectedOrder(txId);
+    if (written && refusalCancels(order)) await cancelRejectedOrder(txId);
   } catch (error) {
     console.warn('[solver-orders] order post failed', txId, error);
   } finally {
@@ -221,7 +227,7 @@ export async function postSolverOrders(
   const uncancelled = rows.flatMap(row => {
     const order = ownOpenOrderWithBytes(row, nowSeconds);
     return order !== undefined &&
-      isPrivateSwapOrder(order) &&
+      refusalCancels(order) &&
       order.extraInputs.solverPost?.state === 'rejected' &&
       !cancelTried.has(order.id)
       ? [order.id]

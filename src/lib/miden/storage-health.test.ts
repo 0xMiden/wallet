@@ -145,12 +145,15 @@ describe('stall flag', () => {
     mockPutToStorage.mockRejectedValueOnce(new Error('quota'));
     await jest.advanceTimersByTimeAsync(STORAGE_RECHECK_INTERVAL_MS);
     await expect(isStorageStalledNow()).resolves.toBe(false);
+    await jest.advanceTimersByTimeAsync(0);
     expect(mockPutToStorage).toHaveBeenCalledTimes(2);
 
     await expect(isStorageStalledNow()).resolves.toBe(false);
+    await jest.advanceTimersByTimeAsync(0);
     expect(mockPutToStorage).toHaveBeenCalledTimes(3);
     expect(mockPutToStorage).toHaveBeenLastCalledWith(STORAGE_STALL_KEY, false);
     await expect(isStorageStalledNow()).resolves.toBe(false);
+    await jest.advanceTimersByTimeAsync(0);
     expect(mockPutToStorage).toHaveBeenCalledTimes(3);
   });
 

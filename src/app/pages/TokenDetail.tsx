@@ -445,7 +445,10 @@ const TokenDetail: FC<TokenDetailProps> = ({ tokenId }) => {
   // token's cards are drawn on this page.
   const isThisToken = (item: PendingActivityItem) => normalizedFaucetId(item.note.faucetId) === canonicalTokenId;
   const drawnTokenPendingItems = listItems.filter(isThisToken);
-  const toClaim = pendingTotal(representedItems.filter(isThisToken), ['pending', 'failed']);
+  const toClaim = pendingTotal(
+    representedItems.filter(item => isThisToken(item) && item.peerPaybackHoldUntil === undefined),
+    ['pending', 'failed']
+  );
   const claiming = pendingTotal(representedItems.filter(isThisToken), ['claiming']);
   const hasClaimingNote = representedItems.some(item => isThisToken(item) && item.status === 'claiming');
   // The amount stays the last confirmed one. Before any amount has landed (the skeleton) a failed first

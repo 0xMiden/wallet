@@ -222,7 +222,10 @@ describe('transactions upgrades', () => {
     expect(byId['restored-spent']).toMatchObject({ relayAttempts: 4, nextRelayAt: now + 1800 });
     expect(byId['undelivered-unspent']).toMatchObject({ relayAttempts: 2, nextRelayAt: now + 1800 });
     for (const row of Object.values(byId)) expect(row).not.toHaveProperty('badgeEvidenceRevision');
-    expect(repo!.db.verno).toBe(5.1);
+    expect(repo!.db.verno).toBe(5.3);
+    expect(repo!.db.table('recovery').schema.primKey.keyPath).toBe('id');
+    expect(repo!.db.table('shieldBurners').schema.primKey.keyPath).toEqual(['accountPublicKey', 'origin']);
+    expect(repo!.db.table('shieldRelayJobs').schema.primKey.keyPath).toBe('jobId');
 
     repo!.db.close();
     await Dexie.delete(DB_NAME);
@@ -269,7 +272,7 @@ describe('transactions upgrades', () => {
     });
 
     await repo!.db.open();
-    expect(repo!.db.verno).toBe(5.1);
+    expect(repo!.db.verno).toBe(5.3);
     expect(written).toEqual([]);
     expect((await repo!.transactions.get('send-v33'))?.resultBytes).toBeDefined();
     expect(await repo!.spendingLimits.get('acc')).toMatchObject({ limit: '50' });
@@ -397,7 +400,7 @@ describe('transactions upgrades', () => {
     });
 
     await repo!.db.open();
-    expect(repo!.db.verno).toBe(5.1);
+    expect(repo!.db.verno).toBe(5.3);
     expect(written).toEqual([]);
     expect((await repo!.transactions.get('v39-row'))?.resultBytes).toEqual(new Uint8Array(1024));
     expect(await repo!.predictionsTransfers.get('pred-v39')).toMatchObject({ status: 'completed' });
@@ -455,7 +458,7 @@ describe('transactions upgrades', () => {
     });
     try {
       await repo!.db.open();
-      expect(repo!.db.verno).toBe(5.1);
+      expect(repo!.db.verno).toBe(5.3);
       expect(writtenDuringOpen).toEqual([]);
 
       await expect(repo!.hasSentToRecipient('mtst1sender', refundedDest)).resolves.toBe(false);
@@ -465,6 +468,59 @@ describe('transactions upgrades', () => {
         complete: true,
         version: 2
       });
+    } finally {
+      legacy.close();
+      repo!.db.close();
+      await Dexie.delete(DB_NAME);
+    }
+  });
+
+  it('upgrades a populated 5.2 database to 5.3 keeping recovery data and creating Burner Shield tables', async () => {
+    await Dexie.delete(DB_NAME);
+    const legacy = new Dexie(DB_NAME);
+    legacy.version(5.2).stores({
+      recovery: 'id'
+    });
+    await legacy.open();
+    await legacy.table('recovery').put({ id: 'wallet', generation: 'gen-v52' });
+    legacy.close();
+
+    let repo: typeof import('./repo');
+    jest.isolateModules(() => {
+      repo = require('./repo');
+    });
+    try {
+      await repo!.db.open();
+      expect(repo!.db.verno).toBe(5.3);
+      await expect(repo!.db.table('recovery').get('wallet')).resolves.toEqual({
+        id: 'wallet',
+        generation: 'gen-v52'
+      });
+      const shieldBurnerSchema = repo!.db.table(repo!.Table.ShieldBurners).schema;
+      expect(shieldBurnerSchema.primKey.keyPath).toEqual(['accountPublicKey', 'origin']);
+      expect(shieldBurnerSchema.indexes.map(index => index.name)).toEqual(
+        expect.arrayContaining([
+          'origin',
+          'accountPublicKey',
+          '[accountPublicKey+siteIndex]',
+          'address',
+          'retiredAt',
+          'lastActiveAt'
+        ])
+      );
+      const shieldJobSchema = repo!.db.table(repo!.Table.ShieldRelayJobs).schema;
+      expect(shieldJobSchema.primKey.keyPath).toBe('jobId');
+      expect(shieldJobSchema.indexes.map(index => index.name)).toEqual(
+        expect.arrayContaining([
+          'chainId',
+          'burnerAddress',
+          'sentHashes',
+          'finalTxHash',
+          'batchId',
+          'status',
+          'updatedAt'
+        ])
+      );
     } finally {
       legacy.close();
       repo!.db.close();

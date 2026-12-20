@@ -54,6 +54,8 @@ export type Status =
   | 'reclaiming'
   // A swap whose payout claim keeps failing
   | 'paybackStuck'
+  // A deposit whose note is on Miden and whose claim of that note failed
+  | 'depositClaimFailed'
   | 'loading'
   | 'unavailable'
   // A guardian switch whose commit was submitted but never confirmed
@@ -125,6 +127,8 @@ export const STATUS_BADGE: Record<Status, { labelKey: string; tone: StatusTone }
   orderReclaimed: { labelKey: 'orderStatusReclaimed', tone: 'neutral' },
   reclaiming: { labelKey: 'swapReclaiming', tone: 'pending' },
   paybackStuck: { labelKey: 'swapPaybackStuck', tone: 'negative' },
+  // Pending, not negative: the funds are safe on Miden and the wallet claims them again.
+  depositClaimFailed: { labelKey: 'depositClaimFailedStatus', tone: 'pending' },
   loading: { labelKey: 'loading', tone: 'neutral' },
   unavailable: { labelKey: 'trackingUnavailable', tone: 'neutral' },
   guardianSwitchSubmitted: { labelKey: 'guardianSwitchSubmittedChip', tone: 'pending' },

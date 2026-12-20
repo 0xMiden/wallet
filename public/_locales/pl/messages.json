@@ -1524,6 +1524,10 @@
     "message": "Wkrótce",
     "englishSource": "Coming soon"
   },
+  "badgesStatSoon": {
+    "message": "Wkrótce",
+    "englishSource": "Soon"
+  },
   "badgesEarnedFraction": {
     "message": "$earned$/$total$",
     "englishSource": "$earned$/$total$",
@@ -1560,6 +1564,14 @@
         "content": "$1"
       }
     }
+  },
+  "newBadge": {
+    "message": "Nowa odznaka",
+    "englishSource": "New badge"
+  },
+  "viewMyBadges": {
+    "message": "Zobacz moje odznaki",
+    "englishSource": "View my badges"
   },
   "badgeLockedLabel": {
     "message": "$badge$, zablokowana",
@@ -1829,6 +1841,48 @@
   "hideFullError": {
     "message": "Ukryj pełny komunikat o błędzie",
     "englishSource": "Hide full error"
+  },
+  "copyErrorDetails": {
+    "message": "Kopiuj szczegóły błędu",
+    "englishSource": "Copy error details"
+  },
+  "copyErrorDetailsFailed": {
+    "message": "Nie udało się skopiować",
+    "englishSource": "Could not copy"
+  },
+  "claimFailedNextAttempt": {
+    "message": "Portfel spróbuje ponownie po $time$. Możesz też spróbować ponownie teraz.",
+    "englishSource": "The wallet tries again after $time$. You can also retry now.",
+    "placeholders": {
+      "time": {
+        "content": "$1"
+      }
+    }
+  },
+  "claimFailedNextAttemptSoon": {
+    "message": "Portfel wkrótce spróbuje ponownie. Możesz też spróbować ponownie teraz.",
+    "englishSource": "The wallet will try again soon. You can also retry now."
+  },
+  "depositClaimFailedTitle": {
+    "message": "Przeniesiono przez most, jeszcze nie na Twoim saldzie",
+    "englishSource": "Bridged, not in your balance yet"
+  },
+  "depositClaimFailedDescription": {
+    "message": "Transfer przez most zakończył się i Twoje $symbol$ jest w Miden. Portfel nie mógł dodać go do Twojego salda. Twoje środki są bezpieczne.",
+    "englishSource": "The bridge completed and your $symbol$ is on Miden. The wallet could not add it to your balance. Your funds are safe.",
+    "placeholders": {
+      "symbol": {
+        "content": "$1"
+      }
+    }
+  },
+  "depositClaimFailedStatus": {
+    "message": "Nie dodano do salda",
+    "englishSource": "Not added to balance"
+  },
+  "depositClaimRetryFailed": {
+    "message": "Nie udało się uruchomić ponownej próby. Spróbuj ponownie.",
+    "englishSource": "Could not start the retry. Try again."
   },
   "noteDeliveryPendingTitle": {
     "message": "Dostawa niepotwierdzona",
@@ -2237,6 +2291,36 @@
   "youReceived": {
     "message": "Otrzymałeś",
     "englishSource": "You received"
+  },
+  "youSent": {
+    "message": "Wysłałeś",
+    "englishSource": "You sent"
+  },
+  "youBridged": {
+    "message": "Przeniosłeś przez most",
+    "englishSource": "You bridged"
+  },
+  "bridgedToNetwork": {
+    "message": "do $network$",
+    "englishSource": "to $network$",
+    "placeholders": {
+      "network": {
+        "content": "$1"
+      }
+    }
+  },
+  "bridgeTrackedInActivity": {
+    "message": "Twoje środki opuściły Miden. Działalność śledzi je, dopóki nie dotrą do $network$.",
+    "englishSource": "Your funds have left Miden. Activity tracks them until they arrive on $network$.",
+    "placeholders": {
+      "network": {
+        "content": "$1"
+      }
+    }
+  },
+  "bridgeTrackedInActivityNoNetwork": {
+    "message": "Twoje środki opuściły Miden. Działalność śledzi je, dopóki nie dotrą.",
+    "englishSource": "Your funds have left Miden. Activity tracks them until they arrive."
   },
   "privateKey": {
     "message": "Klucz prywatny",
@@ -3488,8 +3572,8 @@
     "englishSource": "to"
   },
   "breadWalletDescription": {
-    "message": "Bread Wallet to prosty i bezpieczny sposób na prywatne zarządzanie swoimi cyfrowymi środkami.",
-    "englishSource": "Bread Wallet is a simple and secure way to manage your digital money privately."
+    "message": "Bread Wallet od Miden to prosty i bezpieczny sposób na prywatne zarządzanie swoimi cyfrowymi środkami.",
+    "englishSource": "Bread Wallet by Miden is a simple and secure way to manage your digital money privately."
   },
   "recoverYourAccount": {
     "message": "Odzyskaj dostęp do swojego konta",
@@ -9077,6 +9161,14 @@
   "bridgeInTitle": {
     "message": "Bridge in",
     "englishSource": "Bridge in"
+  },
+  "bridgeInBannerTitle": {
+    "message": "Przenieś swoje krypto do Miden",
+    "englishSource": "Bring your crypto to Miden"
+  },
+  "bridgeInBannerBody": {
+    "message": "Z Ethereum, Bitcoin i innych sieci.",
+    "englishSource": "From Ethereum, Bitcoin and more."
   },
   "bridgeDepositTokensUnavailable": {
     "message": "Nie udało się załadować listy tokenów mostu, więc niektóre tokeny mogą brakować. Spróbuj ponownie później.",
@@ -17748,5 +17840,250 @@
   "marketDepositEstimatedCreditLabel": {
     "message": "Zaksięgowano na Hyperliquid",
     "englishSource": "Credited to Hyperliquid"
+  },
+  "dappGuardianAuthRequest": {
+    "message": "Ta aplikacja wymaga, aby Twoje konto uwierzytelniło żądanie Guardian",
+    "englishSource": "This app wants your account to authenticate a Guardian request"
+  },
+  "dappMultisigProposalApprovalRequest": {
+    "message": "Ta aplikacja wymaga, aby Twoje konto współpodpisało propozycję multisig",
+    "englishSource": "This app wants your account to cosign a multisig proposal"
+  },
+  "confirmGuardianAuth": {
+    "message": "Potwierdź żądanie Guardiana",
+    "englishSource": "Confirm Guardian request"
+  },
+  "confirmMultisigProposal": {
+    "message": "Zatwierdź propozycję multisig",
+    "englishSource": "Approve multisig proposal"
+  },
+  "guardianAuthSessionGrantTitle": {
+    "message": "Sesja delegowania Guardiana",
+    "englishSource": "Delegate Guardian session"
+  },
+  "guardianAuthRevokeAllTitle": {
+    "message": "Unieważnij wszystkie sesje Guardian",
+    "englishSource": "Revoke all Guardian sessions"
+  },
+  "guardianAuthLookupTitle": {
+    "message": "Sprawdź konto typu Guardian",
+    "englishSource": "Look up Guardian account"
+  },
+  "guardianAuthAccountRequestTitle": {
+    "message": "Autoryzuj żądanie Guardian",
+    "englishSource": "Authorize Guardian request"
+  },
+  "guardianAuthSessionGrantDescription": {
+    "message": "Powoduje to utworzenie tymczasowego klucza sesji na $guardian$, który może działać dla każdego konta współpodpisywanych przez tego podpisującego, aż do wygaśnięcia jego ważności.",
+    "englishSource": "This creates a temporary session key on $guardian$ that can act for every account cosigned by this signer until it expires.",
+    "placeholders": {
+      "guardian": {
+        "content": "$1"
+      }
+    }
+  },
+  "guardianAuthSessionGrantDescriptionNoEndpoint": {
+    "message": "Powoduje to utworzenie tymczasowego klucza sesji, który może działać dla każdego konta współpodpisanego przez tego podpisującego, aż do wygaśnięcia jego ważności.",
+    "englishSource": "This creates a temporary session key that can act for every account cosigned by this signer until it expires."
+  },
+  "guardianAuthRevokeAllDescription": {
+    "message": "Spowoduje to unieważnienie wszystkich aktywnych sesji Guardian powiązanych z Twoim kluczem podpisującym na $guardian$.",
+    "englishSource": "This revokes every active Guardian session associated with your signing key on $guardian$.",
+    "placeholders": {
+      "guardian": {
+        "content": "$1"
+      }
+    }
+  },
+  "guardianAuthRevokeAllDescriptionNoEndpoint": {
+    "message": "Spowoduje to unieważnienie wszystkich aktywnych sesji Guardian powiązanych z Twoim kluczem podpisującym.",
+    "englishSource": "This revokes every active Guardian session associated with your signing key."
+  },
+  "guardianAuthLookupDescription": {
+    "message": "Powyższe sformułowania służą do uwierzytelnienia zapytania o Twoje zobowiązanie klucza na $guardian$.",
+    "englishSource": "This authenticates a lookup query for your key commitment on $guardian$.",
+    "placeholders": {
+      "guardian": {
+        "content": "$1"
+      }
+    }
+  },
+  "guardianAuthLookupDescriptionNoEndpoint": {
+    "message": "Potwierdza to poprawność zapytania sprawdzającego Twoje zobowiązanie dotyczące klucza.",
+    "englishSource": "This authenticates a lookup query for your key commitment."
+  },
+  "guardianAuthAccountRequestDescription": {
+    "message": "Niniejszy dokument uwierzytelnia żądanie dotyczące konta wielopodpisowego $account$ na $guardian$.",
+    "englishSource": "This authenticates a request for multisig account $account$ on $guardian$.",
+    "placeholders": {
+      "account": {
+        "content": "$1"
+      },
+      "guardian": {
+        "content": "$2"
+      }
+    }
+  },
+  "guardianAuthAccountRequestDescriptionNoEndpoint": {
+    "message": "Niniejszy dokument uwierzytelnia żądanie dotyczące konta z wielokrotnym podpisem $account$.",
+    "englishSource": "This authenticates a request for multisig account $account$.",
+    "placeholders": {
+      "account": {
+        "content": "$1"
+      }
+    }
+  },
+  "signerCommitmentLabel": {
+    "message": "Zobowiązanie podpisującego",
+    "englishSource": "Signer commitment"
+  },
+  "sessionKeyLabel": {
+    "message": "Klucz sesji",
+    "englishSource": "Session key"
+  },
+  "validFromLabel": {
+    "message": "Obowiązuje od",
+    "englishSource": "Valid from"
+  },
+  "expiresLabel": {
+    "message": "Wygasanie",
+    "englishSource": "Expires"
+  },
+  "scopeLabel": {
+    "message": "Zakres",
+    "englishSource": "Scope"
+  },
+  "guardianKeyLabel": {
+    "message": "Klucz Guardian",
+    "englishSource": "Guardian key"
+  },
+  "actionLabel": {
+    "message": "Działanie",
+    "englishSource": "Action"
+  },
+  "targetAccountLabel": {
+    "message": "Konto docelowe",
+    "englishSource": "Target account"
+  },
+  "timestampLabel": {
+    "message": "Sygnatura czasowa",
+    "englishSource": "Timestamp"
+  },
+  "payloadLabel": {
+    "message": "Ładunek",
+    "englishSource": "Payload"
+  },
+  "digestLabel": {
+    "message": "Podsumowanie",
+    "englishSource": "Digest"
+  },
+  "formatLabel": {
+    "message": "Format",
+    "englishSource": "Format"
+  },
+  "guardianAuthLegacyFormat": {
+    "message": "Sygnatura czasowa konta",
+    "englishSource": "Account timestamp"
+  },
+  "guardianAuthRevokeAllAction": {
+    "message": "Unieważnij wszystkie sesje",
+    "englishSource": "Revoke all sessions"
+  },
+  "guardianAuthLookupAction": {
+    "message": "Wyszukiwanie konta",
+    "englishSource": "Account lookup"
+  },
+  "guardianAuthDefaultAction": {
+    "message": "Żądanie dotyczące konta",
+    "englishSource": "Account request"
+  },
+  "multisigProposalTitle": {
+    "message": "Współpodpisanie propozycji multisig",
+    "englishSource": "Cosign multisig proposal"
+  },
+  "multisigProposalDescription": {
+    "message": "Współpodpisujesz propozycję transakcji dla konta wielopodpisowego $account$.",
+    "englishSource": "You are cosigning a transaction proposal for multisig account $account$.",
+    "placeholders": {
+      "account": {
+        "content": "$1"
+      }
+    }
+  },
+  "multisigAccountLabel": {
+    "message": "Konto z wielokrotnym podpisem",
+    "englishSource": "Multisig account"
+  },
+  "proposalCommitmentLabel": {
+    "message": "Zobowiązanie dotyczące propozycji",
+    "englishSource": "Proposal commitment"
+  },
+  "peerSwapPaybackHoldNotice": {
+    "message": "Do odbioru w tym profilu po $time$",
+    "englishSource": "Claimable in this profile after $time$",
+    "placeholders": {
+      "time": {
+        "content": "$1"
+      }
+    }
+  },
+  "peerSwapPaybackHoldDescription": {
+    "message": "Ta wypłata ze swapa oczekuje, aby urządzenie lub profil, który złożył zlecenie, mógł odebrać ją jako pierwszy.",
+    "englishSource": "This swap payout is waiting so the device or profile that placed the order can claim it first."
+  },
+  "peerSwapPaybackHoldHint": {
+    "message": "Ta wypłata ze swapa oczekuje, aby urządzenie lub profil, który złożył zlecenie, mógł odebrać ją jako pierwszy. Do odbioru w tym profilu po $time$.",
+    "englishSource": "This swap payout is waiting so the device or profile that placed the order can claim it first. Claimable in this profile after $time$.",
+    "placeholders": {
+      "time": {
+        "content": "$1"
+      }
+    }
+  },
+  "storageRecoveryTitle": {
+    "message": "Pamięć portfela niedostępna",
+    "englishSource": "Wallet storage unavailable"
+  },
+  "storageRecoveryDescription": {
+    "message": "Bread nie może odczytać danych portfela na tym urządzeniu. Salda i działania portfela są wstrzymane do czasu zweryfikowania odzyskiwania.",
+    "englishSource": "Bread could not read your wallet data on this device. Balances and wallet actions are paused until recovery is verified."
+  },
+  "storageRecoveryRebuild": {
+    "message": "Odbuduj z danych odzyskiwania",
+    "englishSource": "Rebuild from recovery data"
+  },
+  "storageRecoveryWorking": {
+    "message": "Sprawdzanie zachowanych danych portfela…",
+    "englishSource": "Checking retained wallet data…"
+  },
+  "storageRecoveryVerified": {
+    "message": "Pamięć portfela odzyskana",
+    "englishSource": "Wallet storage recovered"
+  },
+  "storageRecoveryFailed": {
+    "message": "Nie udało się zweryfikować pamięci portfela. W razie potrzeby zwolnij miejsce na dysku i spróbuj ponownie. Działania portfela pozostają wstrzymane.",
+    "englishSource": "Could not verify wallet storage. Free up disk space if needed, then try again. Wallet actions remain paused."
+  },
+  "storageRecoveryUnlockOptions": {
+    "message": "Wróć do opcji odblokowania",
+    "englishSource": "Return to unlock options"
+  },
+  "storageRecoveryProgress": {
+    "message": "Zweryfikowano $verifiedAccounts$ z $expectedAccounts$ kont oraz $verifiedNotes$ z $expectedNotes$ notatek.",
+    "englishSource": "Verified $verifiedAccounts$ of $expectedAccounts$ accounts and $verifiedNotes$ of $expectedNotes$ notes.",
+    "placeholders": {
+      "verifiedaccounts": {
+        "content": "$1"
+      },
+      "expectedaccounts": {
+        "content": "$2"
+      },
+      "verifiednotes": {
+        "content": "$3"
+      },
+      "expectednotes": {
+        "content": "$4"
+      }
+    }
   }
 }
