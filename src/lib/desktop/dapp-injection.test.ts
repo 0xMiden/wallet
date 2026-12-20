@@ -772,13 +772,16 @@ describe('Guardian info and createAccount, as on the other providers', () => {
     await expect(request).resolves.toEqual({ guardianInfo });
   });
 
-  it('rejects a refused Guardian info request with the extension error class', async () => {
+  it('rejects a refused Guardian info request with the extension error class and message', async () => {
     const h = await connected();
     const request = h.win.midenWallet.requestGuardianInfo();
     h.win.__midenWalletResponse(
       JSON.stringify({ type: 'MIDEN_PAGE_ERROR_RESPONSE', error: 'NOT_GRANTED', reqId: h.last().reqId })
     );
-    await expect(request).rejects.toMatchObject({ name: new NotGrantedMidenWalletError().name });
+    await expect(request).rejects.toMatchObject({
+      name: new NotGrantedMidenWalletError().name,
+      message: 'NOT_GRANTED'
+    });
   });
 
   it('refuses createAccount with the other providers’ message, without a bridge request', async () => {
