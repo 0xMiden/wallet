@@ -121,7 +121,7 @@ export const ActivityPendingHistory = ({
   return (
     <>
       <ClaimsLoadingBar loading={isFetching} label={t('activityFetchingHistoryAndNotes')} />
-      <div role="status" aria-live="polite" className="shrink-0 px-4 text-xs text-text-secondary-token">
+      <div role="status" aria-live="polite" className="shrink-0 px-4 text-xs text-muted">
         {isFetching && <p className="pt-2 pb-1">{t('activityFetchingHistoryAndNotes')}</p>}
       </div>
 
@@ -130,7 +130,7 @@ export const ActivityPendingHistory = ({
         className="flex-1 min-h-0 overflow-y-auto pb-[calc(1rem+var(--wallet-control-safe-bottom,0px))]"
       >
         {hidden.failed && (
-          <p role="alert" className="px-4 py-2 text-xs text-status-negative">
+          <p role="alert" className="px-4 py-2 text-xs text-negative-ink">
             {t('activityHiddenNotesError')}
           </p>
         )}

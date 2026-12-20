@@ -142,14 +142,14 @@ describe('MobileBackBridge', () => {
     expect(navigateMock).toHaveBeenCalledWith('/settings/recover-funds', HistoryAction.Replace);
   });
 
-  it('on /history with history: pops back instead of jumping directly to home', () => {
+  it('on /history tab root with history: replaces to home even with history', () => {
     const { handler } = renderAt('/history', 4);
 
     const result = handler();
 
     expect(result).toBe(true);
-    expect(goBackMock).toHaveBeenCalledTimes(1);
-    expect(navigateMock).not.toHaveBeenCalled();
+    expect(navigateMock).toHaveBeenCalledWith('/', HistoryAction.Replace);
+    expect(goBackMock).not.toHaveBeenCalled();
   });
 
   it('on a cold-opened /history with no history: replaces to home and consumes', () => {
@@ -160,12 +160,12 @@ describe('MobileBackBridge', () => {
     expect(goBackMock).not.toHaveBeenCalled();
   });
 
-  it.each(['/markets', '/perps', '/predictions'])('on root tab %s: replaces to home even with history', tabPath => {
+  it.each(['/markets', '/perps', '/predictions'])('on pushed %s with history: pops back', tabPath => {
     const { handler } = renderAt(tabPath, 3);
 
     expect(handler()).toBe(true);
-    expect(navigateMock).toHaveBeenCalledWith('/', HistoryAction.Replace);
-    expect(goBackMock).not.toHaveBeenCalled();
+    expect(goBackMock).toHaveBeenCalledTimes(1);
+    expect(navigateMock).not.toHaveBeenCalled();
   });
 
   it('on a cold-opened /markets subpage (/markets/spot): replaces to /markets', () => {
@@ -293,11 +293,11 @@ describe('MobileBackBridge', () => {
     expect(navigateMock).toHaveBeenCalledWith('/', HistoryAction.Replace);
   });
 
-  it('takes the Perps tab root home regardless of its tab history', () => {
+  it('pops a pushed /perps route back to the caller', () => {
     const { handler } = renderAt('/perps', 2);
     expect(handler()).toBe(true);
-    expect(navigateMock).toHaveBeenCalledWith('/', HistoryAction.Replace);
-    expect(goBackMock).not.toHaveBeenCalled();
+    expect(goBackMock).toHaveBeenCalledTimes(1);
+    expect(navigateMock).not.toHaveBeenCalled();
   });
 
   it('pops pushed Perps child routes instead of treating /perps/* as a tab root', () => {

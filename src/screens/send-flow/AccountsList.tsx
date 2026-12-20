@@ -154,7 +154,7 @@ export const AccountsListDrawer: React.FC<AccountsListDrawerProps> = ({
               />
               <div className="no-scrollbar flex min-h-0 flex-col gap-5 overflow-y-auto pt-5">
                 {mine.length === 0 && contacts.length === 0 ? (
-                  <p className="py-4 text-center text-body-sm text-muted">{t('noContactsFound')}</p>
+                  <EmptyState size="compact" icon={IconName.ContactsBook} title={t('noContactsFound')} />
                 ) : (
                   <>
                     {mine.length > 0 && (

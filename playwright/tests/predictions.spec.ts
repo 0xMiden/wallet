@@ -264,20 +264,20 @@ test('predictions full lifecycle: BottomNav tab, topbar Activity slide-in, brows
   await expect(dockNav).toHaveClass(/max-w-\[38rem\]/);
   await snap(page, '01-home-discovery-desktop.png');
 
-  // Sidepanel keeps 4 BottomNav tabs (Home, Markets, Explore, Profile), puts Activity in the topbar,
+  // Sidepanel keeps 4 BottomNav tabs (Home, Activity, Explore, Profile), puts Markets in the topbar,
   // and keeps Explore free of Predictions promos.
   const sidepanel = await extensionContext.newPage();
   await sidepanel.setViewportSize({ width: 390, height: 844 });
   await sidepanel.goto(`chrome-extension://${extensionId}/sidepanel.html#/`, { waitUntil: 'domcontentloaded' });
-  await expect(sidepanel.getByTestId('topbar-activity-button')).toBeVisible({ timeout: 20_000 });
+  await expect(sidepanel.getByTestId('topbar-markets-button')).toBeVisible({ timeout: 20_000 });
   expect(await sidepanel.locator('[data-tabbar-footer="true"] nav button').count()).toBe(4);
   await assertNoHorizontalOverflow(sidepanel);
 
-  // Open Activity from Home topbar button (slides in over TabLayout), then navigate back to Home
-  await sidepanel.getByTestId('topbar-activity-button').click();
+  // Open Activity from BottomNav tab, then return to Home
+  await sidepanel.locator('[data-tabbar-footer="true"]').getByRole('button', { name: 'Activity' }).click();
   const activityLayer = await waitForMobileLayer(sidepanel, '/history');
   await expect(activityLayer.getByTestId('activity-page')).toBeVisible({ timeout: 15_000 });
-  await activityLayer.getByTestId('page-back').click();
+  await sidepanel.locator('[data-tabbar-footer="true"]').getByRole('button', { name: 'Home' }).click();
   await waitForMobileLayer(sidepanel, '/');
 
   // Explore stays clean with zero Predictions card
@@ -285,14 +285,19 @@ test('predictions full lifecycle: BottomNav tab, topbar Activity slide-in, brows
   await expect(sidepanel.getByTestId('predictions-explore-card')).toHaveCount(0);
   await snap(sidepanel, '02-explore-clean-mobile.png');
 
-  // Tapping Markets in BottomNav opens /markets and switching to Predict lens reveals PredictionsRoot (no back button, navbar visible)
-  await sidepanel.locator('[data-tabbar-footer="true"]').getByRole('button', { name: 'Markets' }).click();
+  // Return Home and tap Markets in topbar to open /markets, then switch to Predict lens
+  await sidepanel.locator('[data-tabbar-footer="true"]').getByRole('button', { name: 'Home' }).click();
+  await waitForMobileLayer(sidepanel, '/');
+  await sidepanel.getByTestId('topbar-markets-button').click();
   const mobileRoot = await waitForMobileLayer(sidepanel, '/markets');
   await expect(mobileRoot.getByTestId('markets-lens-predictions')).toBeVisible({ timeout: 15_000 });
   await mobileRoot.getByTestId('markets-lens-predictions').click();
   await expect(mobileRoot.getByTestId('predictions-root')).toBeVisible({ timeout: 15_000 });
-  await expect(mobileRoot.getByTestId('page-back')).toHaveCount(0);
-  expect(await sidepanel.locator('[data-tabbar-footer="true"] nav button').count()).toBe(4);
+  await expect(mobileRoot.getByTestId('page-back')).toHaveCount(1);
+  const activeFooters = await sidepanel
+    .locator('[data-tabbar-footer="true"]')
+    .evaluateAll(els => els.filter(el => !el.closest('[inert], [aria-hidden="true"]')).length);
+  expect(activeFooters).toBe(0);
 
   // 2. Desktop Command workbench markets root + multi-outcome template verification
   await page.setViewportSize({ width: 1280, height: 800 });

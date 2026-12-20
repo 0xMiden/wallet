@@ -7,6 +7,7 @@ import { Icon, IconName } from 'app/icons/v2';
 import { usePageActive } from 'app/layouts/page-active';
 import { useFlowPresentation } from 'components/flow/FlowPresentation';
 import { Button, ButtonVariant, Card, MetricCard, Notice, Pill, PositionHealthBar } from 'components/ui';
+import { EmptyState } from 'components/ui/EmptyState';
 import { SubPageLayout } from 'components/ui/SubPageLayout';
 import { parseAlertDeepLink } from 'lib/alerts/deep-link';
 import { buildAlertScopeKey, useAlertsStore } from 'lib/alerts/store';
@@ -328,9 +329,7 @@ export const PerpsPositionDetail: FC<PerpsPositionDetailProps> = ({ coin }) => {
         title={t('perpsPositionTitle', { coin })}
         onBack={handleBack}
       >
-        <div className="rounded-2xl bg-fill p-6 text-center text-body-sm text-muted">
-          {t('perpsPositionNotFound', { coin })}
-        </div>
+        <EmptyState size="compact" icon={IconName.Perps} title={t('perpsPositionNotFound', { coin })} />
         {positionDrawers}
       </SubPageLayout>
     );

@@ -220,7 +220,7 @@ const DenominatedAmountInput: React.FC<TokenAmountInputProps> = ({
         <span
           className={
             prominentEstimate
-              ? 'font-heading text-base font-bold text-gray break-all'
+              ? 'font-heading text-base font-bold text-muted break-all'
               : 'text-caption text-muted break-all'
           }
           aria-live="polite"

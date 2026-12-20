@@ -42,7 +42,7 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(
         >
           {prefix && (
             <div className="absolute inset-y-0 left-0 flex items-center">
-              <span className="w-8 text-right text-text-muted text-base">{prefix}</span>
+              <span className="w-8 text-right text-muted text-base">{prefix}</span>
             </div>
           )}
           <input

@@ -83,7 +83,7 @@ export const ARROW_INK = {
   // Explicit, not merely the fallback: the bridge/guardian slate and the earn action colour all
   // hold white at 4.5:1 or better, but a spelling this table has not seen must not read as "safe"
   // by accident.
-  '#777487': '#ffffff',
+  'var(--tx-bridge)': '#ffffff',
   'var(--tx-earn)': '#ffffff',
   'var(--action-earn)': '#ffffff',
   'var(--accent-earn)': '#ffffff'
@@ -168,7 +168,7 @@ export const TransactionSummaryBadge: FC<TransactionSummaryBadgeProps> = ({
     // reads as "this whole list → Consumed".
     <div
       className={classNames(
-        'flex w-full items-center justify-center gap-2 rounded-3xl bg-fill px-4 py-4 text-base',
+        'flex w-full items-center justify-center gap-2 rounded-2xl bg-fill px-4 py-4 text-base',
         className
       )}
     >
@@ -217,10 +217,10 @@ const SwapAmountText: FC<{ amount?: bigint; decimals?: number; symbol: string; r
         symbol={symbol}
         rounding={rounding}
         className="text-ink"
-        symbolClassName="text-gray"
+        symbolClassName="text-muted"
       />
     ) : (
-      <span className="text-gray">{symbol}</span>
+      <span className="text-muted">{symbol}</span>
     )}
   </span>
 );

@@ -806,7 +806,7 @@ describe('EvmBridgeDepositScreen from a relay source: amount, review and address
     fireEvent.click(screen.getByTestId('deposit-address-partial-action'));
     await settle();
     expect(mockPending).toEqual([]);
-    expect(screen.getByTestId('deposit-review-send')).toHaveTextContent('"amount":"0.5 ETH"');
+    expect(screen.getByTestId('deposit-review-send')).toHaveTextContent('0.5 ETH');
     expect(initiateBridgedReceiveTransaction).not.toHaveBeenCalled();
   });
 

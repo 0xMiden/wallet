@@ -149,7 +149,7 @@ import { nearIntentsErrorCode, useNearIntentsSendQuote } from './useNearIntentsS
 const ReviewErrorMessage: React.FC<{ message?: string; errorId?: UserErrorId }> = ({ message, errorId }) => {
   useUserVisibleError(message ? errorId : null, 'review');
   return (
-    <p data-testid="review-error" className="text-center text-sm text-red-500">
+    <p data-testid="review-error" className="text-center text-sm text-negative-ink">
       {message}
     </p>
   );
@@ -430,6 +430,11 @@ export const ReviewTransaction: React.FC = () => {
   const isBridge = !!to && detectAddressChain(to) !== 'miden';
   const isNearIntents = isBridge && route === 'near-intents';
   const isNewRecipient = useIsNewRecipient(publicKey, to);
+  const recipientAddress = to ? (
+    <span className="block break-all text-right font-semibold text-ink" data-testid="review-recipient-address">
+      {to}
+    </span>
+  ) : null;
   const bridgeNetworkObj = getBridgeNetwork(network);
   const sendNetwork = isSendNetworkId(network) ? getSendNetwork(network) : undefined;
   const nearIntentsConfig = useNearIntentsConfig();
@@ -1904,10 +1909,8 @@ export const ReviewTransaction: React.FC = () => {
           />
 
           <DetailCard face="heading" className="mt-6" listClassName="tx-stage-list">
-            {/* The full address, never truncated: this is the last look before funds move. Right-aligned
-              like the other rows, small enough to sit on one line; the short label drops the label column's
-              minimum width to leave it room, and it wraps rather than overflow. A first-time recipient
-              carries a tag beside the label. */}
+            {/* The full address is shown inline so the last look before funds move can verify every
+              character. A first-time recipient carries a tag beside the label. */}
             <DetailRow
               label={t('to')}
               className="[&>span:first-child]:min-w-0"
@@ -1927,10 +1930,10 @@ export const ReviewTransaction: React.FC = () => {
                   <span data-testid="review-recipient-name" className="block font-semibold text-ink">
                     {verifiedName}
                   </span>
-                  <span className="min-w-0 text-[11px] break-all">{to}</span>
+                  {recipientAddress}
                 </div>
               ) : (
-                <span className="min-w-0 text-[11px] break-all">{to}</span>
+                recipientAddress
               )}
             </DetailRow>
             {/* A plain value with the network's mark, like every other row: a chip here read as a button. */}

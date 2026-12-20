@@ -1523,6 +1523,10 @@
     "message": "近日公開予定",
     "englishSource": "Coming soon"
   },
+  "badgesStatSoon": {
+    "message": "近日",
+    "englishSource": "Soon"
+  },
   "badgesEarnedFraction": {
     "message": "$earned$/$total$",
     "englishSource": "$earned$/$total$",
@@ -1559,6 +1563,14 @@
         "content": "$1"
       }
     }
+  },
+  "newBadge": {
+    "message": "新しいバッジ",
+    "englishSource": "New badge"
+  },
+  "viewMyBadges": {
+    "message": "マイバッジを見る",
+    "englishSource": "View my badges"
   },
   "badgeLockedLabel": {
     "message": "$badge$、未獲得",
@@ -2278,6 +2290,36 @@
   "youReceived": {
     "message": "あなたは受け取りました",
     "englishSource": "You received"
+  },
+  "youSent": {
+    "message": "送信しました",
+    "englishSource": "You sent"
+  },
+  "youBridged": {
+    "message": "ブリッジしました",
+    "englishSource": "You bridged"
+  },
+  "bridgedToNetwork": {
+    "message": "$network$ へ",
+    "englishSource": "to $network$",
+    "placeholders": {
+      "network": {
+        "content": "$1"
+      }
+    }
+  },
+  "bridgeTrackedInActivity": {
+    "message": "資金は Miden を離れました。$network$ に到着するまでアクティビティで追跡されます。",
+    "englishSource": "Your funds have left Miden. Activity tracks them until they arrive on $network$.",
+    "placeholders": {
+      "network": {
+        "content": "$1"
+      }
+    }
+  },
+  "bridgeTrackedInActivityNoNetwork": {
+    "message": "資金は Miden を離れました。到着するまでアクティビティで追跡されます。",
+    "englishSource": "Your funds have left Miden. Activity tracks them until they arrive."
   },
   "privateKey": {
     "message": "秘密鍵",
@@ -3529,8 +3571,8 @@
     "englishSource": "to"
   },
   "breadWalletDescription": {
-    "message": "「Bread Wallet」は、デジタルマネーをプライバシーを守りながら簡単かつ安全に管理できる方法です。",
-    "englishSource": "Bread Wallet is a simple and secure way to manage your digital money privately."
+    "message": "Miden の「Bread Wallet」は、デジタルマネーをプライバシーを守りながら簡単かつ安全に管理できる方法です。",
+    "englishSource": "Bread Wallet by Miden is a simple and secure way to manage your digital money privately."
   },
   "recoverYourAccount": {
     "message": "アカウントを復旧する",
@@ -9116,6 +9158,14 @@
   "bridgeInTitle": {
     "message": "ブリッジイン",
     "englishSource": "Bridge in"
+  },
+  "bridgeInBannerTitle": {
+    "message": "暗号資産を Miden に持ち込む",
+    "englishSource": "Bring your crypto to Miden"
+  },
+  "bridgeInBannerBody": {
+    "message": "Ethereum、Bitcoin などから。",
+    "englishSource": "From Ethereum, Bitcoin and more."
   },
   "bridgeDepositTokensUnavailable": {
     "message": "ブリッジのトークンリストを読み込めなかったため、一部のトークンが表示されていない可能性があります。後ほど再度お試しください。",

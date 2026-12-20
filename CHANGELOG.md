@@ -2,6 +2,8 @@
 
 ## 1.19.6 (TBD)
 
+- [CHANGE][ui] Design polish: Allo app-wide; new onboarding illustrations and design-matched onboarding steps; Activity in the tab bar with Markets in the top bar; Activity-style success receipts for send, receive, swap and bridge; one grey, one red, shared empty states, 16px radii, one toggle and dark-mode fixes; a badge-earned celebration sheet, status seals on My badges with tap-to-earn and tap-to-spin, the full recipient address shown inline on send review, and the Activity send detail in the receipt layout.
+- [CHANGE][ui] Bridge-in polish: a banner Bridge in page, line-row deposit details with token logos, "You send" as Review's first row, a smaller token picker, a price-feed USD estimate before the quote, and sheets that no longer drag the page behind them on iOS.
 - [FIX][extension] Show the Options page heading again: it asked for a translation key no locale has, so it rendered empty, and the key-coverage check now reads `getMessage` calls too.
 - [FIX][mobile][desktop] Protect the device-wrapped vault key (iOS, macOS) and hot key (iOS, Android) with symmetric keys only: a Keychain item on iOS and macOS and a Keystore AES-256-GCM key on Android replace the Secure Enclave P-256 and Keystore RSA-2048 wraps. A wallet moves to the new format at unlock, with no action from the user.
 - [FIX][all] Wait for uncached token-list and bridge-config pricing readiness and require explicit approval when pricing data is unavailable or a spend uses a basket token during spending-limit checks (#2668).

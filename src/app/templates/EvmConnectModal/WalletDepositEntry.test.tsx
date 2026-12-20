@@ -229,26 +229,19 @@ describe('WalletDepositEntry: the connect walkthrough', () => {
     expect(screen.getByTestId('network-mode-banner')).toBeInTheDocument();
   });
 
-  it('keeps the active bridge step number legible on the receive tint', () => {
+  it('opens on the bridge banner with its title and line', () => {
     renderEntry();
 
-    const currentStep = screen.getByText('1').parentElement;
-    const nextStep = screen.getByText('2').parentElement;
-    expect(currentStep).toHaveClass('bg-accent-receive-tint', 'text-accent-receive-ink');
-    expect(nextStep).not.toHaveClass('bg-accent-receive-tint', 'text-accent-receive-ink');
+    const intro = screen.getByTestId('bridge-connect-intro');
+    expect(intro.querySelector('img')).toHaveAttribute('alt', '');
+    expect(intro).toHaveTextContent('bridgeInBannerTitle');
+    expect(intro).toHaveTextContent('bridgeInBannerBody');
   });
 
-  it('names the receiving account on the route row', () => {
+  it('draws no back in its header and goes Home with the close', () => {
     renderEntry();
 
-    expect(screen.getByTestId('bridge-connect-route')).toHaveTextContent('Account 1');
-  });
-
-  it('leaves with back and goes Home with the close', () => {
-    renderEntry();
-
-    fireEvent.click(screen.getByTestId('flow-back'));
-    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId('flow-back')).not.toBeInTheDocument();
     fireEvent.click(screen.getByTestId('flow-close'));
     expect(onExit).toHaveBeenCalledTimes(1);
   });
@@ -273,8 +266,7 @@ describe('WalletDepositEntry: the connect walkthrough', () => {
     mockEffectiveNetwork = 'mainnet';
     renderEntry();
 
-    // The title heads the page and names step 1.
-    expect(screen.getAllByText('bridgeConnectWalletTitle')).toHaveLength(2);
+    expect(screen.getByText('bridgeInBannerTitle')).toBeInTheDocument();
     expect(screen.queryByTestId('evm-connect-test-wallet-warning')).not.toBeInTheDocument();
   });
 
