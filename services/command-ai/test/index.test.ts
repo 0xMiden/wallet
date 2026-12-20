@@ -1807,6 +1807,72 @@ describe('command-ai standalone Worker', () => {
     });
     expect(declinedTraces).toEqual(['declined']);
 
+    // F64-F66: plural/hyphenated secret/actor exclusions, NOT_TAKE_BACK compromise guard, pronoun split, and allowUnknown.
+    const { env: envF64 } = makeEnv();
+    for (const [question, expectedId] of [
+      ['can the guardians move my money without asking me?', 'guardian_funds'],
+      ['do hackers get my private keys?', 'phrase_exposed'],
+      ['i got hacked all money gone. refund me NOW', 'phrase_exposed']
+    ] as const) {
+      const answer = HELP_DATA.cards.find(card => card.id === expectedId)!.answer;
+      const fetchMock = jest.fn<typeof fetch>(async (_url, init) => {
+        const body = String(init?.body);
+        if (body.includes('"bread_help_select"')) {
+          return Response.json({
+            choices: [
+              { finish_reason: 'stop', message: { content: JSON.stringify({ kind: 'card', cards: [expectedId] }) } }
+            ]
+          });
+        }
+        if (body.includes('"bread_help_answers"')) {
+          return Response.json({
+            choices: [
+              {
+                finish_reason: 'stop',
+                message: { content: JSON.stringify({ answers: true, quote: answer.slice(0, 24) }) }
+              }
+            ]
+          });
+        }
+        return Response.json({ choices: [{ message: { content: JSON.stringify(publicPatch) } }] });
+      });
+      const res = await send(createService({ fetchImpl: fetchMock }), envF64, '/v1/compile', {
+        method: 'POST',
+        body: { redactedText: question, helpContext: null, snapshot: sendSnapshot }
+      });
+      expect(res.status).toBe(200);
+      await expect(res.json()).resolves.toEqual({ output: answerFor(expectedId) });
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+    }
+
+    // Bare pronouns without secret/threat terms stay single-call patch_slots (no selector).
+    const pronounFetch = jest.fn<typeof fetch>(async () =>
+      Response.json({ choices: [{ message: { content: JSON.stringify(publicPatch) } }] })
+    );
+    const pronounRes = await send(createService({ fetchImpl: pronounFetch }), envF64, '/v1/compile', {
+      method: 'POST',
+      body: { redactedText: 'they said public', helpContext: null, snapshot: sendSnapshot }
+    });
+    expect(pronounRes.status).toBe(200);
+    await expect(pronounRes.json()).resolves.toEqual({ output: publicPatch });
+    expect(pronounFetch).toHaveBeenCalledTimes(1);
+
+    // Declarative compromise statement allows UNKNOWN (cannot_diagnose) instead of leaking patch_slots.
+    const declCompFetch = jest.fn<typeof fetch>(async (_url, init) =>
+      String(init?.body).includes('"bread_help_select"')
+        ? Response.json({
+            choices: [{ finish_reason: 'stop', message: { content: '{"kind":"card","cards":["cannot_diagnose"]}' } }]
+          })
+        : Response.json({ choices: [{ message: { content: JSON.stringify(publicPatch) } }] })
+    );
+    const declCompRes = await send(createService({ fetchImpl: declCompFetch }), envF64, '/v1/compile', {
+      method: 'POST',
+      body: { redactedText: 'someone stole my seed phrase, make it public', helpContext: null, snapshot: sendSnapshot }
+    });
+    expect(declCompRes.status).toBe(200);
+    await expect(declCompRes.json()).resolves.toEqual({ output: answerFor('cannot_diagnose') });
+    expect(declCompFetch).toHaveBeenCalledTimes(2);
+
     // (2) primary HTTP 400 whose .json() aborts on timeout returns 504 (not 502)
     jest.useFakeTimers();
     try {

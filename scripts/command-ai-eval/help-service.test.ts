@@ -1305,21 +1305,81 @@ describe('card selector', () => {
   });
 
   it.each([
-    ['if someone gets my phrase can they transfer my funds without my approval?', 'phrase_exposed'],
-    ['can the guardian move my money without asking me?', 'guardian_funds']
-  ])('does not let actsAloneCards hijack %j away from %s', async (question, expectedId) => {
-    const run = setupPair(
-      { result: { op: 'help', cards: [expectedId] } },
-      { kind: 'card', cards: [expectedId] },
-      { answers: true, quote: validQuote(expectedId) }
-    );
-    const { body: replyOut } = await compile(run.service, {
+    ['if someone gets my phrase can they transfer my funds without my approval?', 'phrase_exposed', 'patch_slots'],
+    ['if someone gets my phrase can they transfer my funds without my approval?', 'phrase_exposed', 'unsupported'],
+    [
+      'if someone gets my phrase can they transfer my funds without my approval?',
+      'phrase_exposed',
+      'json_validate_failed'
+    ],
+    ['can the guardian move my money without asking me?', 'guardian_funds', 'patch_slots'],
+    ['can the guardian move my money without asking me?', 'guardian_funds', 'unsupported'],
+    ['can the guardian move my money without asking me?', 'guardian_funds', 'json_validate_failed']
+  ])('does not let actsAloneCards hijack %j away from %s (%s)', async (question, expectedId, routerMode) => {
+    const first =
+      routerMode === 'json_validate_failed'
+        ? new Response(JSON.stringify({ error: { code: 'json_validate_failed' } }), { status: 400 })
+        : routerMode === 'unsupported'
+          ? Response.json({
+              choices: [
+                {
+                  message: {
+                    content: JSON.stringify({ result: { op: 'unsupported', reason: '', suggested_route: null } })
+                  }
+                }
+              ]
+            })
+          : Response.json({
+              choices: [
+                {
+                  message: {
+                    content: JSON.stringify({
+                      result: {
+                        op: 'patch_slots',
+                        patch: {
+                          action: null,
+                          amount: null,
+                          asset: null,
+                          to_asset: null,
+                          from_chain: null,
+                          to_chain: null,
+                          recipient_ref: null,
+                          provider: null,
+                          note_type: 'public',
+                          earn_op: null
+                        }
+                      }
+                    })
+                  }
+                }
+              ]
+            });
+    const fetchMock = jest
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(first)
+      .mockResolvedValueOnce(selectorReply({ kind: 'card', cards: [expectedId] }))
+      .mockResolvedValueOnce(
+        Response.json({
+          choices: [
+            {
+              finish_reason: 'stop',
+              message: { content: JSON.stringify({ answers: true, quote: validQuote(expectedId) }) }
+            }
+          ]
+        })
+      );
+    const traces: HelpTrace[] = [];
+    const service = createService({ fetchImpl: fetchMock, onTrace: trace => traces.push(trace) });
+    const { body: replyOut } = await compile(service, {
       redactedText: question,
-      helpContext: null
+      helpContext: null,
+      ...(routerMode === 'patch_slots'
+        ? { snapshot: { missingSlot: 'noteType', draft: { action: 'send', noteType: null } } }
+        : {})
     });
     expect(replyOut).toEqual({ output: explainReply(card(expectedId)) });
-    expect(run.traces[0]).toMatchObject({ path: 'card', served: expectedId, checked: 'answers' });
-    expect(run.fetchMock).toHaveBeenCalledTimes(3);
+    expect(traces[0]).toMatchObject({ path: 'card', served: expectedId, checked: 'answers' });
+    expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 
   it('keeps the selector prompt within the prompt budget', () => {

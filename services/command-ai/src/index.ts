@@ -24,6 +24,7 @@ import {
   isCapabilityOrHelpMixed,
   isLedgerProblem,
   isQuestionOrProblem,
+  isSecretOrThreat,
   isUnsupportedCommand,
   takeBackCards,
   UNKNOWN,
@@ -936,6 +937,7 @@ async function handleCompile(
     const allowUnknown =
       isQuestionOrProblem(redactedText) ||
       isCapabilityOrHelpMixed(redactedText) ||
+      isSecretOrThreat(redactedText) ||
       isLedgerProblem(routed.op, redactedText);
     const suppressUnknown = Boolean(snapshot) && !allowUnknown;
     const rejectUnknown = (trace: HelpTrace): Response => {
