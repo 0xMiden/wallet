@@ -81,10 +81,8 @@ import { USER_ERROR_IDS, USER_ERROR_SURFACES } from './user-visible-error';
 import {
   EXTENSION_VIEW_COUNTS,
   EXTENSION_VIEW_NAMES,
-  NON_SHARED_MEMORY_PROBES,
   OFFSCREEN_VIEW_STATES,
-  SHARED_MEMORY_PROBES,
-  SHARED_SMALL_MEMORY_PROBES
+  SHARED_MEMORY_PROBES
 } from './wasm-startup';
 
 const crashReportPolicy = (): string => {
@@ -120,8 +118,8 @@ const FIELDS: ReadonlyArray<readonly [string, readonly string[]]> = [
   ['which message it was', USER_ERROR_IDS],
   ['which kind of display showed it', USER_ERROR_SURFACES],
   ['shared memory could still grow', SHARED_MEMORY_PROBES],
-  ['non-shared memory could still grow', NON_SHARED_MEMORY_PROBES],
-  ['smaller shared memory could still grow', SHARED_SMALL_MEMORY_PROBES],
+  ['non-shared memory could still grow', SHARED_MEMORY_PROBES],
+  ['smaller shared memory could still grow', SHARED_MEMORY_PROBES],
   ["the App's own pages", EXTENSION_VIEW_COUNTS],
   ['which extension page was open', EXTENSION_VIEW_NAMES],
   ['hidden offscreen page was open', OFFSCREEN_VIEW_STATES],

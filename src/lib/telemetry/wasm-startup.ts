@@ -7,8 +7,6 @@
  * that starts the SDK can load it.
  */
 export const SHARED_MEMORY_PROBES = ['grew', 'refused', 'unavailable'] as const;
-export const NON_SHARED_MEMORY_PROBES = ['grew', 'refused', 'unavailable'] as const;
-export const SHARED_SMALL_MEMORY_PROBES = ['grew', 'refused', 'unavailable'] as const;
 export const EXTENSION_VIEW_COUNTS = ['1', '2-3', '4+', 'unavailable'] as const;
 export const EXTENSION_VIEW_NAMES = [
   'popup',
@@ -28,8 +26,8 @@ type OffscreenViewState = (typeof OFFSCREEN_VIEW_STATES)[number];
 
 export type WasmStartupEvidence = {
   sharedMemoryProbe?: MemoryProbe;
-  nonSharedMemoryProbe?: (typeof NON_SHARED_MEMORY_PROBES)[number];
-  sharedSmallMemoryProbe?: (typeof SHARED_SMALL_MEMORY_PROBES)[number];
+  nonSharedMemoryProbe?: MemoryProbe;
+  sharedSmallMemoryProbe?: MemoryProbe;
   extensionViews?: (typeof EXTENSION_VIEW_COUNTS)[number];
   currentExtensionView?: ExtensionViewName;
   offscreenViewOpen?: OffscreenViewState;

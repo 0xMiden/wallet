@@ -58,10 +58,8 @@ import {
 import {
   EXTENSION_VIEW_COUNTS,
   EXTENSION_VIEW_NAMES,
-  NON_SHARED_MEMORY_PROBES,
   OFFSCREEN_VIEW_STATES,
   SHARED_MEMORY_PROBES,
-  SHARED_SMALL_MEMORY_PROBES,
   type WasmStartupEvidence
 } from './wasm-startup';
 
@@ -416,9 +414,9 @@ function annotateCrashAtBoundary(
       safe.clientRole = suppliedClientRole;
     const sharedMemoryProbe = SHARED_MEMORY_PROBES.find(value => value === suppliedProbe);
     if (sharedMemoryProbe !== undefined) safe.sharedMemoryProbe = sharedMemoryProbe;
-    const nonSharedMemoryProbe = NON_SHARED_MEMORY_PROBES.find(value => value === suppliedNonSharedProbe);
+    const nonSharedMemoryProbe = SHARED_MEMORY_PROBES.find(value => value === suppliedNonSharedProbe);
     if (nonSharedMemoryProbe !== undefined) safe.nonSharedMemoryProbe = nonSharedMemoryProbe;
-    const sharedSmallMemoryProbe = SHARED_SMALL_MEMORY_PROBES.find(value => value === suppliedSmallSharedProbe);
+    const sharedSmallMemoryProbe = SHARED_MEMORY_PROBES.find(value => value === suppliedSmallSharedProbe);
     if (sharedSmallMemoryProbe !== undefined) safe.sharedSmallMemoryProbe = sharedSmallMemoryProbe;
     const extensionViews = EXTENSION_VIEW_COUNTS.find(value => value === suppliedViews);
     if (extensionViews !== undefined) safe.extensionViews = extensionViews;
