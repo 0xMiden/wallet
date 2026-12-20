@@ -18017,16 +18017,16 @@
     "message": "已驗證 $verifiedAccounts$ / $expectedAccounts$ 個帳戶及 $verifiedNotes$ / $expectedNotes$ 筆票據。",
     "englishSource": "Verified $verifiedAccounts$ of $expectedAccounts$ accounts and $verifiedNotes$ of $expectedNotes$ notes.",
     "placeholders": {
-      "verifiedAccounts": {
+      "verifiedaccounts": {
         "content": "$1"
       },
-      "expectedAccounts": {
+      "expectedaccounts": {
         "content": "$2"
       },
-      "verifiedNotes": {
+      "verifiednotes": {
         "content": "$3"
       },
-      "expectedNotes": {
+      "expectednotes": {
         "content": "$4"
       }
     }

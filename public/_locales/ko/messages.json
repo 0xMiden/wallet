@@ -18017,16 +18017,16 @@
     "message": "계정 $expectedAccounts$개 중 $verifiedAccounts$개 및 노트 $expectedNotes$개 중 $verifiedNotes$개 확인됨.",
     "englishSource": "Verified $verifiedAccounts$ of $expectedAccounts$ accounts and $verifiedNotes$ of $expectedNotes$ notes.",
     "placeholders": {
-      "verifiedAccounts": {
+      "verifiedaccounts": {
         "content": "$1"
       },
-      "expectedAccounts": {
+      "expectedaccounts": {
         "content": "$2"
       },
-      "verifiedNotes": {
+      "verifiednotes": {
         "content": "$3"
       },
-      "expectedNotes": {
+      "expectednotes": {
         "content": "$4"
       }
     }

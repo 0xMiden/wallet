@@ -18022,16 +18022,16 @@
     "message": "Zweryfikowano $verifiedAccounts$ z $expectedAccounts$ kont oraz $verifiedNotes$ z $expectedNotes$ notatek.",
     "englishSource": "Verified $verifiedAccounts$ of $expectedAccounts$ accounts and $verifiedNotes$ of $expectedNotes$ notes.",
     "placeholders": {
-      "verifiedAccounts": {
+      "verifiedaccounts": {
         "content": "$1"
       },
-      "expectedAccounts": {
+      "expectedaccounts": {
         "content": "$2"
       },
-      "verifiedNotes": {
+      "verifiednotes": {
         "content": "$3"
       },
-      "expectedNotes": {
+      "expectednotes": {
         "content": "$4"
       }
     }

@@ -18017,16 +18017,16 @@
     "message": "$expectedAccounts$ 件中 $verifiedAccounts$ 件のアカウントと $expectedNotes$ 件中 $verifiedNotes$ 件のノートを確認しました。",
     "englishSource": "Verified $verifiedAccounts$ of $expectedAccounts$ accounts and $verifiedNotes$ of $expectedNotes$ notes.",
     "placeholders": {
-      "verifiedAccounts": {
+      "verifiedaccounts": {
         "content": "$1"
       },
-      "expectedAccounts": {
+      "expectedaccounts": {
         "content": "$2"
       },
-      "verifiedNotes": {
+      "verifiednotes": {
         "content": "$3"
       },
-      "expectedNotes": {
+      "expectednotes": {
         "content": "$4"
       }
     }
