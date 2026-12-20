@@ -1,6 +1,6 @@
 /** @jest-environment jsdom */
 import { MAX_LOGO_DATA_URL_LENGTH, MAX_TOTAL_LOGO_DATA_URL_CHARS } from './sidebar-home-logos';
-import { captureSidebarVisual, renderSidebarVisual } from './sidebar-home-visual';
+import { captureSidebarVisual, renderSidebarVisual, type SidebarVisual } from './sidebar-home-visual';
 
 const origin = 'chrome-extension://wallet/';
 const verifiedPngUrl = 'https://raw.githubusercontent.com/0xMiden/token-list/main/logos/mtst1aaa/logo.png';
@@ -56,31 +56,53 @@ it('captures and renders validated PNG data URLs above MAX_TEXT on img[src] only
 });
 
 it('enforces single-logo and total PNG data URL budgets during capture and render', () => {
-  const bigValid = `data:image/png;base64,${'A'.repeat(80_000)}`;
-  const oversized = `data:image/png;base64,${'A'.repeat(MAX_LOGO_DATA_URL_LENGTH)}`;
-  const countThatFits = Math.floor(MAX_TOTAL_LOGO_DATA_URL_CHARS / bigValid.length);
+  const makeBigValid = (ch: string) => `data:image/png;base64,${ch.repeat(80_000)}`;
+  const distinctValid = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'].map(makeBigValid);
+  const oversized = `data:image/png;base64,${'Z'.repeat(MAX_LOGO_DATA_URL_LENGTH)}`;
+  const countThatFits = Math.floor(MAX_TOTAL_LOGO_DATA_URL_CHARS / distinctValid[0]!.length);
+  const expected = distinctValid.slice(0, countThatFits);
 
   const root = document.createElement('div');
-  root.innerHTML =
-    `<img src="${oversized}">` + Array.from({ length: countThatFits + 2 }, () => `<img src="${bigValid}">`).join('');
+  root.innerHTML = `<img src="${oversized}">` + distinctValid.map(src => `<img src="${src}">`).join('');
 
-  const visual = captureSidebarVisual(root, origin);
-  const rendered = renderSidebarVisual(visual!, origin) as Element;
-  const withSrc = Array.from(rendered.querySelectorAll('img[src]'));
-  expect(withSrc).toHaveLength(countThatFits);
+  const visual = captureSidebarVisual(root, origin) as Exclude<SidebarVisual, string>;
+  const capturedSrcs = visual.children.flatMap(child =>
+    typeof child !== 'string' && child.attributes.src ? [child.attributes.src] : []
+  );
+  expect(capturedSrcs).toEqual(expected);
 
-  // Also enforce the budget in renderSidebarVisual when fed a crafted visual directly.
+  const rendered = renderSidebarVisual(visual, origin) as Element;
+  const renderedSrcs = Array.from(rendered.querySelectorAll('img[src]')).map(img => img.getAttribute('src'));
+  expect(renderedSrcs).toEqual(expected);
+
+  // Also enforce both single-logo and total budgets in renderSidebarVisual when fed a crafted visual directly.
   const crafted = {
     tag: 'div',
     attributes: {},
-    children: Array.from({ length: countThatFits + 2 }, () => ({
-      tag: 'img',
-      attributes: { src: bigValid },
-      children: []
-    }))
+    children: [
+      { tag: 'img', attributes: { src: oversized }, children: [] },
+      ...distinctValid.map(src => ({ tag: 'img', attributes: { src }, children: [] }))
+    ]
   };
   const craftedRendered = renderSidebarVisual(crafted, origin) as Element;
-  expect(craftedRendered.querySelectorAll('img[src]')).toHaveLength(countThatFits);
+  expect(Array.from(craftedRendered.querySelectorAll('img[src]')).map(img => img.getAttribute('src'))).toEqual(
+    expected
+  );
+});
+
+it('charges identical repeated PNG data URLs once against the total budget during capture and render', () => {
+  const bigValid = `data:image/png;base64,${'Q'.repeat(80_000)}`;
+  const count = Math.floor(MAX_TOTAL_LOGO_DATA_URL_CHARS / bigValid.length) + 2;
+  const root = document.createElement('div');
+  root.innerHTML = Array.from({ length: count }, () => `<img src="${bigValid}">`).join('');
+
+  const visual = captureSidebarVisual(root, origin) as Exclude<SidebarVisual, string>;
+  expect(
+    visual.children.flatMap(child => (typeof child !== 'string' && child.attributes.src ? [child.attributes.src] : []))
+  ).toHaveLength(count);
+
+  const rendered = renderSidebarVisual(visual, origin) as Element;
+  expect(rendered.querySelectorAll('img[src]')).toHaveLength(count);
 });
 
 it('rejects data URLs on non-img elements during renderSidebarVisual', () => {

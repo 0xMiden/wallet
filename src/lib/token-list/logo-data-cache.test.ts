@@ -63,6 +63,7 @@ describe('logo-data-cache', () => {
 
   beforeEach(() => {
     jest.useFakeTimers();
+    window.history.replaceState(null, '', '/sidepanel.html');
     mockIsExtension.mockReturnValue(true);
     fetchMock = jest.fn();
     global.fetch = fetchMock as unknown as typeof fetch;
@@ -76,6 +77,7 @@ describe('logo-data-cache', () => {
 
   afterEach(() => {
     jest.useRealTimers();
+    window.history.replaceState(null, '', '/');
     global.fetch = originalFetch;
     adoptEndpointState(prevEndpointState);
     useWalletStore.setState({
@@ -89,12 +91,18 @@ describe('logo-data-cache', () => {
     const uri = logoUri('mtst1abc');
     const listener = jest.fn();
     const unsub = onTokenLogoCached(listener);
-    fetchMock.mockResolvedValueOnce(pngResponse(makePngBytes(40_000), 'image/png; charset=binary'));
+    const bytes = makePngBytes(40_000);
+    fetchMock.mockResolvedValueOnce(pngResponse(bytes, 'image/png; charset=binary'));
 
     const result = await warmTokenLogoDataUrl(MIDEN_NETWORK_NAME.TESTNET, 'MTST1ABC', uri);
 
-    expect(fetchMock).toHaveBeenCalledWith(uri, { mode: 'cors', credentials: 'omit' });
-    expect(result).toMatch(/^data:image\/png;base64,iVBORw0KGgo/);
+    expect(fetchMock).toHaveBeenCalledWith(uri, {
+      mode: 'cors',
+      credentials: 'omit',
+      redirect: 'error',
+      signal: expect.any(AbortSignal)
+    });
+    expect(result).toBe(`data:image/png;base64,${Buffer.from(bytes).toString('base64')}`);
     expect(resolveCachedLogoDataUrl(uri)).toBe(result);
     expect(peekWarmTokenLogo(MIDEN_NETWORK_NAME.TESTNET, 'mtst1abc', undefined, false)).toBe(result);
     expect(peekWarmTokenLogo(MIDEN_NETWORK_NAME.TESTNET, 'mtst1abc', uri, true)).toBe(result);
@@ -252,14 +260,39 @@ describe('logo-data-cache', () => {
 
     // Wrong network does not hydrate.
     expect(peekWarmTokenLogo(MIDEN_NETWORK_NAME.MAINNET, 'mtst1warm', undefined, false)).toBeUndefined();
-    // Not Ready does not hydrate.
+    expect(window.sidebarWarmLogos).toBeDefined();
+
+    // Not Ready does not hydrate (re-seed after transition to test readWarmWindowLogos directly).
     useWalletStore.setState({ status: WalletStatus.Locked });
+    window.sidebarWarmLogos = {
+      accountId: 'acct-1',
+      networkName: MIDEN_NETWORK_NAME.TESTNET,
+      logos: { mtst1warm: { uri, dataUrl } }
+    };
     expect(peekWarmTokenLogo(MIDEN_NETWORK_NAME.TESTNET, 'mtst1warm', undefined, false)).toBeUndefined();
+    expect(window.sidebarWarmLogos).toBeDefined();
+
+    // Ready without currentAccount fails closed.
+    useWalletStore.setState({ status: WalletStatus.Ready, currentAccount: null });
+    window.sidebarWarmLogos = {
+      accountId: 'acct-1',
+      networkName: MIDEN_NETWORK_NAME.TESTNET,
+      logos: { mtst1warm: { uri, dataUrl } }
+    };
+    expect(peekWarmTokenLogo(MIDEN_NETWORK_NAME.TESTNET, 'mtst1warm', undefined, false)).toBeUndefined();
+    expect(window.sidebarWarmLogos).toBeDefined();
+
     // Wrong account does not hydrate.
     useWalletStore.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'acct-2' } as never });
+    window.sidebarWarmLogos = {
+      accountId: 'acct-1',
+      networkName: MIDEN_NETWORK_NAME.TESTNET,
+      logos: { mtst1warm: { uri, dataUrl } }
+    };
     expect(peekWarmTokenLogo(MIDEN_NETWORK_NAME.TESTNET, 'mtst1warm', undefined, false)).toBeUndefined();
+    expect(window.sidebarWarmLogos).toBeDefined();
 
-    // Restore matching scope: valid entry hydrates, invalid entries skipped.
+    // Restore matching scope: valid entry hydrates, invalid or mismatched entries skipped.
     useWalletStore.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'acct-1' } as never });
     window.sidebarWarmLogos = {
       accountId: 'acct-1',
@@ -267,12 +300,14 @@ describe('logo-data-cache', () => {
       logos: {
         mtst1warm: { uri, dataUrl },
         mtst1svg: { uri: svgUri, dataUrl: 'data:image/svg+xml;base64,PHN2Zz4=' },
-        mtst1bad: { uri: 'https://evil.example/logo.png', dataUrl }
+        mtst1bad: { uri: 'https://evil.example/logo.png', dataUrl },
+        mtst1spoof: { uri, dataUrl }
       }
     };
     expect(peekWarmTokenLogo(MIDEN_NETWORK_NAME.TESTNET, 'mtst1warm', undefined, false)).toBe(dataUrl);
     expect(peekWarmTokenLogo(MIDEN_NETWORK_NAME.TESTNET, 'mtst1svg', undefined, false)).toBeUndefined();
     expect(peekWarmTokenLogo(MIDEN_NETWORK_NAME.TESTNET, 'mtst1bad', undefined, false)).toBeUndefined();
+    expect(peekWarmTokenLogo(MIDEN_NETWORK_NAME.TESTNET, 'mtst1spoof', undefined, false)).toBeUndefined();
 
     // Evicting removes it from both RAM cache and window.sidebarWarmLogos.
     evictCachedLogoDataUrl(dataUrl);
@@ -334,5 +369,200 @@ describe('logo-data-cache', () => {
     seed('acct-other');
     storageCleared();
     expect(window.sidebarWarmLogos).toBeUndefined();
+  });
+
+  it('starts a fresh fetch after clearWarmSidebarLogos, detects empty-cache network switches, and notifies joiners', async () => {
+    const uri = logoUri('mtst1inflight');
+    const listener = jest.fn();
+    onTokenLogoCached(listener);
+
+    let resolveFirst!: (res: Response) => void;
+    let firstSignal: AbortSignal | undefined;
+    let resolveSecond!: (res: Response) => void;
+    fetchMock
+      .mockImplementationOnce((_u: string, init?: RequestInit) => {
+        firstSignal = init?.signal as AbortSignal | undefined;
+        return new Promise<Response>(r => (resolveFirst = r));
+      })
+      .mockImplementationOnce(() => new Promise<Response>(r => (resolveSecond = r)));
+
+    const first = warmTokenLogoDataUrl(MIDEN_NETWORK_NAME.TESTNET, 'mtst1inflight', uri);
+    clearWarmSidebarLogos();
+    expect(firstSignal?.aborted).toBe(true);
+
+    const second = warmTokenLogoDataUrl(MIDEN_NETWORK_NAME.TESTNET, 'mtst1inflight', uri);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    resolveFirst(pngResponse(makePngBytes(20)));
+    await expect(first).resolves.toBeUndefined();
+    expect(listener).not.toHaveBeenCalled();
+
+    const secondBytes = makePngBytes(28);
+    resolveSecond(pngResponse(secondBytes));
+    const secondUrl = `data:image/png;base64,${Buffer.from(secondBytes).toString('base64')}`;
+    await expect(second).resolves.toBe(secondUrl);
+    expect(resolveCachedLogoDataUrl(uri)).toBe(secondUrl);
+    expect(listener).toHaveBeenCalledTimes(1);
+
+    // Network switch while cache is empty and a fetch is pending discards the old-network fetch.
+    resetTokenLogoDataCache();
+    onTokenLogoCached(listener);
+    listener.mockClear();
+    fetchMock.mockReset();
+    let resolveNet!: (res: Response) => void;
+    fetchMock.mockReturnValueOnce(new Promise<Response>(r => (resolveNet = r)));
+    const netPending = warmTokenLogoDataUrl(MIDEN_NETWORK_NAME.TESTNET, 'mtst1inflight', uri);
+    adoptEndpointState({
+      override: buildNetworkChoiceOverride(MIDEN_NETWORK_NAME.MAINNET),
+      feeFaucetId: prevEndpointState.feeFaucetId
+    });
+    resolveNet(pngResponse(makePngBytes(24)));
+    await expect(netPending).resolves.toBeUndefined();
+    expect(resolveCachedLogoDataUrl(uri)).toBeUndefined();
+    expect(listener).not.toHaveBeenCalled();
+
+    // Same-epoch in-flight joiner and cached-hit for a second network notify once when mapping changes.
+    adoptEndpointState({ override: null, feeFaucetId: prevEndpointState.feeFaucetId });
+    resetTokenLogoDataCache();
+    onTokenLogoCached(listener);
+    listener.mockClear();
+    fetchMock.mockReset();
+    let resolveShared!: (res: Response) => void;
+    fetchMock.mockReturnValueOnce(new Promise<Response>(r => (resolveShared = r)));
+    const p1 = warmTokenLogoDataUrl(MIDEN_NETWORK_NAME.TESTNET, 'mtst1inflight', uri);
+    const p2 = warmTokenLogoDataUrl(MIDEN_NETWORK_NAME.MAINNET, 'mtst1inflight', uri);
+    resolveShared(pngResponse(makePngBytes(24)));
+    await Promise.all([p1, p2]);
+    expect(listener).toHaveBeenCalledTimes(2);
+    // Repeating an identical cached mapping does not notify again.
+    await warmTokenLogoDataUrl(MIDEN_NETWORK_NAME.MAINNET, 'mtst1inflight', uri);
+    expect(listener).toHaveBeenCalledTimes(2);
+  });
+
+  it('notifies listeners once on eviction (RAM and warm-window) and sets cooldown for warm-only entries', () => {
+    const uri = logoUri('mtst1evict');
+    const dataUrl = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUg==';
+    const listener = jest.fn();
+    onTokenLogoCached(listener);
+
+    window.sidebarWarmLogos = {
+      accountId: 'acct-1',
+      networkName: MIDEN_NETWORK_NAME.TESTNET,
+      logos: { mtst1evict: { uri, dataUrl } }
+    };
+    evictCachedLogoDataUrl(dataUrl);
+    expect(listener).toHaveBeenCalledTimes(1);
+    expect(window.sidebarWarmLogos).toBeUndefined();
+
+    // Duplicate eviction is a no-op and does not notify again.
+    evictCachedLogoDataUrl(dataUrl);
+    expect(listener).toHaveBeenCalledTimes(1);
+
+    // Warm-only eviction also enters the 30s cooldown.
+    void warmTokenLogoDataUrl(MIDEN_NETWORK_NAME.TESTNET, 'mtst1evict', uri);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('clears hydrated logos on null->other account transition even after window.sidebarWarmLogos is deleted', () => {
+    const uri = logoUri('mtst1hyd');
+    const dataUrl = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUg==';
+    window.sidebarWarmLogos = {
+      accountId: 'acct-1',
+      networkName: MIDEN_NETWORK_NAME.TESTNET,
+      logos: { mtst1hyd: { uri, dataUrl } }
+    };
+    expect(peekWarmTokenLogo(MIDEN_NETWORK_NAME.TESTNET, 'mtst1hyd', undefined, false)).toBe(dataUrl);
+    delete window.sidebarWarmLogos;
+    useWalletStore.setState({ currentAccount: null });
+    useWalletStore.setState({ currentAccount: { publicKey: 'acct-2' } as never });
+    expect(resolveCachedLogoDataUrl(uri)).toBeUndefined();
+  });
+
+  it('skips non-sidepanel pages, rejects mismatched faucet/URI, cancels oversized streams, times out, and bounds warnings', async () => {
+    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      // Non-sidepanel pathname is a no-op.
+      window.history.replaceState(null, '', '/fullpage.html');
+      await expect(
+        warmTokenLogoDataUrl(MIDEN_NETWORK_NAME.TESTNET, 'mtst1page', logoUri('mtst1page'))
+      ).resolves.toBeUndefined();
+      expect(fetchMock).not.toHaveBeenCalled();
+
+      window.history.replaceState(null, '', '/sidepanel.html');
+      // Mismatched faucetId vs URI segment is rejected.
+      await expect(
+        warmTokenLogoDataUrl(MIDEN_NETWORK_NAME.TESTNET, 'mtst1spoof', logoUri('mtst1real'))
+      ).resolves.toBeUndefined();
+      expect(fetchMock).not.toHaveBeenCalled();
+
+      // Early body.cancel() on bad status / content-type / oversized content-length.
+      for (const [id, headers, ok] of [
+        ['mtst1s1', { 'content-type': 'image/png' }, false],
+        ['mtst1s2', { 'content-type': 'image/svg+xml' }, true],
+        ['mtst1s3', { 'content-type': 'image/png', 'content-length': String(MAX_LOGO_PNG_BYTES + 1) }, true]
+      ] as const) {
+        const cancel = jest.fn().mockResolvedValue(undefined);
+        fetchMock.mockResolvedValueOnce({
+          ok,
+          status: ok ? 200 : 500,
+          headers: new Headers(headers),
+          body: { cancel }
+        } as unknown as Response);
+        await expect(warmTokenLogoDataUrl(MIDEN_NETWORK_NAME.TESTNET, id, logoUri(id))).resolves.toBeUndefined();
+        expect(cancel).toHaveBeenCalledTimes(1);
+      }
+
+      // Oversized chunked stream cancels immediately without buffering past cap.
+      const streamCancel = jest.fn().mockResolvedValue(undefined);
+      const read = jest
+        .fn()
+        .mockResolvedValueOnce({ done: false, value: makePngBytes(40_000) })
+        .mockResolvedValueOnce({ done: false, value: new Uint8Array(30_000) });
+      fetchMock.mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: new Headers({ 'content-type': 'image/png' }),
+        body: { getReader: () => ({ read, cancel: streamCancel }), cancel: streamCancel }
+      } as unknown as Response);
+      await expect(
+        warmTokenLogoDataUrl(MIDEN_NETWORK_NAME.TESTNET, 'mtst1stream', logoUri('mtst1stream'))
+      ).resolves.toBeUndefined();
+      expect(streamCancel).toHaveBeenCalled();
+
+      // Hung fetch times out after 10s and releases inFlight.
+      fetchMock.mockImplementationOnce(
+        (_u: string, init?: RequestInit) =>
+          new Promise<Response>((_res, rej) => {
+            init?.signal?.addEventListener('abort', () => rej(new DOMException('timeout', 'TimeoutError')));
+          })
+      );
+      const hungPromise = warmTokenLogoDataUrl(MIDEN_NETWORK_NAME.TESTNET, 'mtst1hung', logoUri('mtst1hung'));
+      jest.advanceTimersByTime(10_000);
+      await expect(hungPromise).resolves.toBeUndefined();
+      jest.advanceTimersByTime(30_000);
+      fetchMock.mockResolvedValueOnce(pngResponse(makePngBytes(24)));
+      await expect(
+        warmTokenLogoDataUrl(MIDEN_NETWORK_NAME.TESTNET, 'mtst1hung', logoUri('mtst1hung'))
+      ).resolves.toMatch(/^data:image\/png;base64,/);
+
+      // Repeated failures cap console.warn output.
+      warnSpy.mockClear();
+      for (let i = 0; i < 30; i += 1) {
+        fetchMock.mockRejectedValueOnce(new Error('boom'));
+        await warmTokenLogoDataUrl(MIDEN_NETWORK_NAME.TESTNET, `w${i}`, logoUri(`w${i}`));
+      }
+      expect(warnSpy.mock.calls.length).toBeLessThanOrEqual(20);
+      expect(warnSpy.mock.calls.length).toBeGreaterThan(0);
+
+      // resetTokenLogoDataCache clears listeners.
+      const listener = jest.fn();
+      onTokenLogoCached(listener);
+      resetTokenLogoDataCache();
+      fetchMock.mockResolvedValueOnce(pngResponse(makePngBytes(24)));
+      await warmTokenLogoDataUrl(MIDEN_NETWORK_NAME.TESTNET, 'mtst1afterreset', logoUri('mtst1afterreset'));
+      expect(listener).not.toHaveBeenCalled();
+    } finally {
+      warnSpy.mockRestore();
+    }
   });
 });

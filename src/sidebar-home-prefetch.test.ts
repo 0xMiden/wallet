@@ -130,11 +130,20 @@ it.each(['worker invalidation', 'port disconnect'])(
       onDisconnect: { addListener: (listener: typeof receiveDisconnect) => (receiveDisconnect = listener) },
       onMessage: { addListener: (listener: typeof receiveMessage) => (receiveMessage = listener) }
     } as unknown as chrome.runtime.Port;
+    window.sidebarWarmStrips = {
+      accountId: 'account-one',
+      strips: { perps: { totalExposureUsd: 1, positionCount: 0, totalUnrealizedPnl: 0 } }
+    };
+    window.sidebarWarmLogos = {
+      accountId: 'account-one',
+      logos: warmLogos
+    };
     window.sidebarHomeRequest = Promise.resolve({
       port,
       model: {
         ...model,
-        strips: { perps: { totalExposureUsd: 4.65, positionCount: 0, totalUnrealizedPnl: 0 } }
+        strips: { perps: { totalExposureUsd: 4.65, positionCount: 0, totalUnrealizedPnl: 0 } },
+        logos: warmLogos
       }
     });
 

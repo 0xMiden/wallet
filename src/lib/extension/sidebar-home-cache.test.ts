@@ -460,6 +460,7 @@ it('preserves valid cached logos and drops malformed, unverified, or over-budget
     ...model,
     logos: {
       mtst1aaa: { uri: uri('mtst1aaa'), dataUrl: validDataUrl },
+      mtst1spoof: { uri: uri('mtst1aaa'), dataUrl: validDataUrl },
       'bad/key': { uri: uri('bad'), dataUrl: validDataUrl },
       mtst1evil: { uri: 'https://evil.example/logo.png', dataUrl: validDataUrl },
       mtst1svg: { uri: uri('mtst1svg'), dataUrl: 'data:image/svg+xml;base64,PHN2Zz4=' },

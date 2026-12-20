@@ -34,6 +34,7 @@ export function captureSidebarVisual(
 ): SidebarVisual | null {
   let elements = 0;
   let totalDataUrlChars = 0;
+  const seenDataUrls = new Set<string>();
   let exceeded = false;
   function capture(source: Node, depth: number): SidebarVisual | null {
     if (depth > MAX_DEPTH || ++elements > MAX_ELEMENTS) {
@@ -55,14 +56,16 @@ export function captureSidebarVisual(
         if (isLocalImage(value, origin)) {
           attributes[name] = value;
         } else {
-          const candidate = isPngDataUrl(value) ? value : resolveImageSrc?.(value);
-          if (
-            candidate &&
-            isPngDataUrl(candidate) &&
-            totalDataUrlChars + candidate.length <= MAX_TOTAL_LOGO_DATA_URL_CHARS
-          ) {
-            attributes[name] = candidate;
-            totalDataUrlChars += candidate.length;
+          const alreadyValid = isPngDataUrl(value);
+          const candidate = alreadyValid ? value : resolveImageSrc?.(value);
+          if (candidate && (alreadyValid || isPngDataUrl(candidate))) {
+            if (seenDataUrls.has(candidate)) {
+              attributes[name] = candidate;
+            } else if (totalDataUrlChars + candidate.length <= MAX_TOTAL_LOGO_DATA_URL_CHARS) {
+              attributes[name] = candidate;
+              seenDataUrls.add(candidate);
+              totalDataUrlChars += candidate.length;
+            }
           }
         }
       }
@@ -87,6 +90,7 @@ export function captureSidebarVisual(
 export function renderSidebarVisual(visual: SidebarVisual, origin: string): Node | null {
   let elements = 0;
   let totalDataUrlChars = 0;
+  const seenDataUrls = new Set<string>();
   function render(source: SidebarVisual, depth: number): Node | null {
     if (depth > MAX_DEPTH || ++elements > MAX_ELEMENTS) return null;
     if (typeof source === 'string') return document.createTextNode(source.slice(0, MAX_TEXT));
@@ -100,9 +104,14 @@ export function renderSidebarVisual(visual: SidebarVisual, origin: string): Node
       if (name === 'src' && source.tag === 'img') {
         if (value.length <= MAX_TEXT && isLocalImage(value, origin)) {
           node.setAttribute(name, value);
-        } else if (isPngDataUrl(value) && totalDataUrlChars + value.length <= MAX_TOTAL_LOGO_DATA_URL_CHARS) {
-          node.setAttribute(name, value);
-          totalDataUrlChars += value.length;
+        } else if (isPngDataUrl(value)) {
+          if (seenDataUrls.has(value)) {
+            node.setAttribute(name, value);
+          } else if (totalDataUrlChars + value.length <= MAX_TOTAL_LOGO_DATA_URL_CHARS) {
+            node.setAttribute(name, value);
+            seenDataUrls.add(value);
+            totalDataUrlChars += value.length;
+          }
         }
         continue;
       }

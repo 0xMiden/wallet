@@ -687,7 +687,7 @@ function SidebarHomePublisher({
       childList: true,
       subtree: true,
       characterData: true,
-      attributeFilter: ['data-sidebar-home-view', 'aria-hidden', 'inert']
+      attributeFilter: ['data-sidebar-home-view', 'aria-hidden', 'inert', 'src']
     });
     observer.observe(root, { attributeFilter: ['hidden'] });
 
