@@ -6,12 +6,15 @@ import { storageCleared } from 'lib/storage-cleared';
 
 import {
   _resetTokenListForTest,
+  ensureTokenPriceAssets,
   loadTokenLogos,
   loadTokenPriceAssets,
   loadVerifiedFaucetIds,
   onTokenListUpdated,
+  peekDeclaredBasketFaucetIds,
   peekTokenBaskets,
   peekTokenDecimals,
+  peekTokenPriceAllowlistSnapshot,
   peekTokenPriceAssets,
   peekVerifiedFaucetIds,
   preloadTokenList
@@ -241,18 +244,33 @@ it('loads the baskets and decimals with the price assets', async () => {
   );
   fetchMock.mockResolvedValue(response({ ...body, tokens }));
   expect(peekTokenBaskets('devnet')).toBeUndefined();
+  expect(peekDeclaredBasketFaucetIds('devnet')).toBeUndefined();
   await loadTokenPriceAssets('devnet');
   expect(peekTokenBaskets('devnet')).toBeNull();
+  expect(peekDeclaredBasketFaucetIds('devnet')).toBeNull();
   await flush();
   await loadTokenPriceAssets('devnet');
   expect(peekTokenBaskets('devnet')).toEqual(new Map([['basket', ['coin']]]));
+  expect(peekDeclaredBasketFaucetIds('devnet')).toEqual(new Set(['basket']));
   expect(peekTokenDecimals('devnet')).toEqual(
     new Map([
       ['coin', 8],
       ['basket', 8]
     ])
   );
+  expect(peekTokenPriceAllowlistSnapshot('devnet')).toEqual({
+    priceAssets: new Map([
+      ['coin', 'T'],
+      ['basket', 'B']
+    ]),
+    declaredBasketIds: new Set(['basket'])
+  });
+  expect(peekTokenPriceAllowlistSnapshot('localnet')).toEqual({
+    priceAssets: null,
+    declaredBasketIds: null
+  });
   expect(peekTokenBaskets('localnet')).toBeNull();
+  expect(peekDeclaredBasketFaucetIds('localnet')).toBeNull();
 });
 
 it('re-fetches mainnet when the persisted cache is deleted in the same session', async () => {
@@ -1399,5 +1417,219 @@ describe('cross-realm and same-realm cache invalidation', () => {
     await loadTokenPriceAssets('mainnet');
     await flush();
     expect(flakyStorage.get).toHaveBeenCalledTimes(4);
+  });
+});
+
+it('preserves a non-null settled list when a subsequent reload hits a storage read error', async () => {
+  const body = doc(['coin'], 'mainnet');
+  storage.data['token_list_cache_v2:mainnet'] = {
+    fetchedAt: 1_000,
+    body: { ...body, tokens: body.tokens.map(token => ({ ...token, binanceAsset: 'ETH' })) }
+  };
+  fetchMock.mockResolvedValueOnce(
+    response({ ...body, tokens: body.tokens.map(token => ({ ...token, binanceAsset: 'ETH' })) })
+  );
+  await loadTokenPriceAssets('mainnet');
+  expect(peekTokenPriceAssets('mainnet')).toEqual(new Map([['coin', 'ETH']]));
+  await flush();
+
+  storage.get.mockRejectedValueOnce(new Error('storage failure'));
+  await loadTokenPriceAssets('mainnet');
+  expect(peekTokenPriceAssets('mainnet')).toEqual(new Map([['coin', 'ETH']]));
+});
+
+it('preserves a previously settled testnet cached list instead of overwriting with bundled snapshot on storage read failure', async () => {
+  const body = doc(['cached-coin'], 'testnet');
+  storage.data['token_list_cache_v2:testnet'] = {
+    fetchedAt: 1_000,
+    body: { ...body, tokens: body.tokens.map(token => ({ ...token, binanceAsset: 'SOL' })) }
+  };
+  fetchMock.mockRejectedValueOnce(new Error('offline'));
+  await loadTokenPriceAssets('testnet');
+  expect(peekTokenPriceAssets('testnet')).toEqual(new Map([['cached-coin', 'SOL']]));
+  await flush();
+
+  storage.get.mockRejectedValueOnce(new Error('storage failure'));
+  await loadTokenPriceAssets('testnet');
+  expect(peekTokenPriceAssets('testnet')).toEqual(new Map([['cached-coin', 'SOL']]));
+});
+
+describe('ensureTokenPriceAssets', () => {
+  const prevChrome = (globalThis as { chrome?: unknown }).chrome;
+
+  afterEach(async () => {
+    if (prevChrome === undefined) {
+      delete (globalThis as { chrome?: unknown }).chrome;
+    } else {
+      (globalThis as { chrome?: unknown }).chrome = prevChrome;
+    }
+    await browser.storage.local.remove(['token_list_cache_v2:mainnet', 'token_list_cache_v1:mainnet']);
+  });
+
+  it('returns none on localnet without reading storage or fetching', async () => {
+    await expect(ensureTokenPriceAssets('localnet')).resolves.toBe('none');
+    expect(storage.get).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('waits for an uncached devnet list fetch and shares an in-flight attempt', async () => {
+    let release!: (value: unknown) => void;
+    fetchMock.mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          release = resolve;
+        })
+    );
+    await loadVerifiedFaucetIds('devnet');
+    const ensured = ensureTokenPriceAssets('devnet');
+    await flush();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    const body = doc(['coin'], 'devnet');
+    release(response({ ...body, tokens: body.tokens.map(token => ({ ...token, binanceAsset: 'ETH' })) }));
+    await expect(ensured).resolves.toBe('ready');
+    expect(peekTokenPriceAssets('devnet')).toEqual(new Map([['coin', 'ETH']]));
+  });
+
+  it('returns unavailable when no cached or bundled list exists and the fetch fails, backs off, then recovers on retry', async () => {
+    let now = 1_000;
+    _resetTokenListForTest({ storage, fetch: fetchMock, now: () => now });
+    fetchMock.mockRejectedValueOnce(new Error('offline'));
+    await expect(ensureTokenPriceAssets('mainnet')).resolves.toBe('unavailable');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    // Inside the 60s backoff window, repeated calls must not re-fetch.
+    await expect(ensureTokenPriceAssets('mainnet')).resolves.toBe('unavailable');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    // After the backoff window elapses, retry runs and recovers.
+    now += 60_000;
+    const body = doc(['coin'], 'mainnet');
+    fetchMock.mockResolvedValueOnce(
+      response({ ...body, tokens: body.tokens.map(token => ({ ...token, binanceAsset: 'BTC' })) })
+    );
+    await expect(ensureTokenPriceAssets('mainnet')).resolves.toBe('ready');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(peekTokenPriceAssets('mainnet')).toEqual(new Map([['coin', 'BTC']]));
+  });
+
+  it('uses the bundled testnet list offline without blocking on network', async () => {
+    fetchMock.mockRejectedValue(new Error('offline'));
+    await expect(ensureTokenPriceAssets('testnet')).resolves.toBe('ready');
+    expect(peekTokenPriceAssets('testnet')?.get('mtst1arcf9xpxfrc7wygpv744ytgr6cw2df6h')).toBe('IETH');
+  });
+
+  it('re-reads storage when a previous offline load cached null so another realm write is observed', async () => {
+    fetchMock.mockRejectedValue(new Error('offline'));
+    await expect(ensureTokenPriceAssets('mainnet')).resolves.toBe('unavailable');
+
+    const body = doc(['coin'], 'mainnet');
+    storage.data['token_list_cache_v2:mainnet'] = {
+      fetchedAt: 1_000,
+      body: { ...body, tokens: body.tokens.map(token => ({ ...token, binanceAsset: 'ETH' })) }
+    };
+    await expect(ensureTokenPriceAssets('mainnet')).resolves.toBe('ready');
+    expect(peekTokenPriceAssets('mainnet')).toEqual(new Map([['coin', 'ETH']]));
+  });
+
+  it('charges one backoff failure across concurrent waiters sharing a failing refresh', async () => {
+    let now = 1_000;
+    _resetTokenListForTest({ storage, fetch: fetchMock, now: () => now });
+    let rejectFetch!: (error: Error) => void;
+    fetchMock.mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          rejectFetch = reject;
+        })
+    );
+
+    const calls = Promise.all([
+      ensureTokenPriceAssets('mainnet'),
+      ensureTokenPriceAssets('mainnet'),
+      ensureTokenPriceAssets('mainnet')
+    ]);
+    await flush();
+    rejectFetch(new Error('offline'));
+    await expect(calls).resolves.toEqual(['unavailable', 'unavailable', 'unavailable']);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    // 60s (1 failure) must be enough to retry, not 120s/240s.
+    now += 60_000;
+    const body = doc(['coin'], 'mainnet');
+    fetchMock.mockResolvedValueOnce(
+      response({ ...body, tokens: body.tokens.map(token => ({ ...token, binanceAsset: 'BTC' })) })
+    );
+    await expect(ensureTokenPriceAssets('mainnet')).resolves.toBe('ready');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('clears on-demand backoff on valid cross-realm v2 update and resets settled/backoff on removal', async () => {
+    (globalThis as { chrome?: unknown }).chrome = { runtime: { id: 'test-runtime-id' } };
+    jest.mocked(isExtension).mockReturnValue(true);
+    jest.mocked(hasExtensionRuntime).mockReturnValue(true);
+    let now = NOW;
+    _resetTokenListForTest({ storage: browser.storage.local, fetch: fetchMock, now: () => now });
+    fetchMock.mockRejectedValue(new Error('offline'));
+
+    await expect(ensureTokenPriceAssets('mainnet')).resolves.toBe('unavailable');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    // Valid cross-realm v2 write clears backoff and makes ensureTokenPriceAssets immediately return ready.
+    const nextBody = doc(['new'], 'mainnet');
+    await browser.storage.local.set({
+      'token_list_cache_v2:mainnet': {
+        fetchedAt: now + 1_000,
+        body: { ...nextBody, tokens: nextBody.tokens.map(token => ({ ...token, binanceAsset: 'BTC' })) }
+      }
+    });
+    await flush();
+    await expect(ensureTokenPriceAssets('mainnet')).resolves.toBe('ready');
+    expect(peekTokenPriceAssets('mainnet')).toEqual(new Map([['new', 'BTC']]));
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    // Persisted cache removal clears settled and resets backoff so ensureTokenPriceAssets re-fetches immediately.
+    await browser.storage.local.remove('token_list_cache_v2:mainnet');
+    await flush();
+    expect(peekTokenPriceAssets('mainnet')).toBeUndefined();
+    await expect(ensureTokenPriceAssets('mainnet')).resolves.toBe('unavailable');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('re-reads storage instead of refetching when an in-flight refresh completes during an empty initial load', async () => {
+    const body = doc(['coin'], 'mainnet');
+    const valid = { ...body, tokens: body.tokens.map(token => ({ ...token, binanceAsset: 'ETH' })) };
+    let releaseFetch!: (value: unknown) => void;
+    fetchMock.mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          releaseFetch = resolve;
+        })
+    );
+
+    // 1) Initial load reads empty storage, settles null, and leaves refresh #1 in flight.
+    await expect(loadVerifiedFaucetIds('mainnet')).resolves.toBeNull();
+    await flush();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    // 2) ensureTokenPriceAssets drops the null cache and holds read #2 open.
+    let releaseRead!: (value: Record<string, unknown>) => void;
+    storage.get.mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          releaseRead = resolve;
+        })
+    );
+    const ensured = ensureTokenPriceAssets('mainnet');
+    await flush();
+
+    // 3) Refresh #1 succeeds, stores the valid list, deletes loaded, and clears refreshing.
+    releaseFetch(response(valid));
+    await flush();
+
+    // 4) Stale empty read #2 finishes: F22 re-reads storage instead of firing fetch #2.
+    releaseRead({});
+    await expect(ensured).resolves.toBe('ready');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(peekTokenPriceAssets('mainnet')).toEqual(new Map([['coin', 'ETH']]));
   });
 });

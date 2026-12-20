@@ -5,6 +5,7 @@ import { MIDEN_NETWORK_NAME } from 'lib/miden-chain/networks-config';
 import { hasExtensionRuntime, isExtension } from 'lib/platform';
 import { getStorageProvider, type StorageProvider } from 'lib/platform/storage-adapter';
 import { fetchBoundedJson, readTimestampedEntry } from 'lib/remote-json';
+import { backoffDelay, isCheckDue } from 'lib/versioned-document';
 
 import { tokenListCacheKey } from './cache-key';
 import { parseTokenList } from './parse';
@@ -31,6 +32,7 @@ interface LoadedList {
   priceAssets: Map<string, string> | null;
   faucetsBySymbol: Map<string, string> | null;
   baskets: Map<string, string[]> | null;
+  declaredBasketIds: Set<string> | null;
   decimals: Map<string, number> | null;
   symbols: Map<string, string> | null;
 }
@@ -62,6 +64,10 @@ const settled = new Map<string, LoadedList>();
 // Each app launch or popup realm checks each network once, unless a persisted cache is removed.
 const attempted = new Set<string>();
 const refreshing = new Map<string, Promise<void>>();
+// On-demand readiness backoff, kept separate from cold startup background fetches so one immediate retry remains.
+const onDemandBackoff = new Map<string, { failures: number; failedAt: number }>();
+const onDemandRuns = new WeakSet<Promise<void>>();
+const completedRefreshes = new Map<string, number>();
 const storedEntries = new Map<string, unknown>();
 const lastWritten = new Map<string, unknown>();
 const generations = new Map<string, number>();
@@ -98,6 +104,7 @@ function markCacheRemoved(network: string): void {
   storedEntries.delete(network);
   attempted.delete(network);
   refreshing.delete(network);
+  onDemandBackoff.delete(network);
   needsReread.delete(network);
   rereadFailures.delete(network);
   invalidateLoaded(network);
@@ -130,10 +137,12 @@ function handleStorageChange(network: string, newValue: unknown): void {
   if (cached && fromCache) {
     storedEntries.set(network, newValue);
     settled.set(network, fromCache);
+    onDemandBackoff.delete(network);
   } else {
     const hadPersisted = storedEntries.delete(network);
     const hadRefreshing = refreshing.delete(network);
     if (hadPersisted || hadRefreshing) attempted.delete(network);
+    onDemandBackoff.delete(network);
     settled.delete(network);
   }
   notifyListeners(network);
@@ -156,6 +165,7 @@ function ensureRereadRegistered(): void {
         const startedGeneration = generationOf(network);
         const result = await readListOnce(network);
         if (result.stale || generationOf(network) !== startedGeneration) return;
+        if (!result.removed && result.list.priceAssets !== null) onDemandBackoff.delete(network);
         if (result.changed) {
           if (!result.removed) settled.set(network, result.list);
           notifyListeners(network);
@@ -239,6 +249,8 @@ export function _resetTokenListForTest(
   settled.clear();
   attempted.clear();
   refreshing.clear();
+  onDemandBackoff.clear();
+  completedRefreshes.clear();
   storedEntries.clear();
   lastWritten.clear();
   generations.clear();
@@ -270,6 +282,7 @@ function fallbackList(network: string, legacyValue: unknown): LoadedList {
     priceAssets: bundled?.priceAssets ?? null,
     faucetsBySymbol: bundled?.faucetsBySymbol ?? null,
     baskets: bundled?.baskets ?? null,
+    declaredBasketIds: bundled?.declaredBasketIds ?? null,
     decimals: bundled?.decimals ?? null,
     symbols: bundled?.symbols ?? null
   };
@@ -419,31 +432,49 @@ async function fetchAndStore(network: string, startedWriteGeneration: number): P
   return committedWriteGeneration;
 }
 
-async function refresh(network: string, startedWriteGeneration: number, clearRefreshing: () => void): Promise<void> {
+async function refresh(
+  network: string,
+  startedWriteGeneration: number,
+  clearRefreshing: () => void,
+  isOnDemand: () => boolean
+): Promise<void> {
   let committedWriteGeneration: number | null;
   try {
     committedWriteGeneration = await fetchAndStore(network, startedWriteGeneration);
   } catch (error) {
     if (writeGenerationOf(network) !== startedWriteGeneration) return;
     console.warn(`[token-list] refresh failed for ${network}:`, error);
+    // Record on-demand backoff synchronously before runRefresh's finally clears refreshing.
+    if (isOnDemand()) {
+      const previous = onDemandBackoff.get(network)?.failures ?? 0;
+      onDemandBackoff.set(network, { failures: previous + 1, failedAt: deps.now() });
+    }
     return;
   }
   if (committedWriteGeneration === null || writeGenerationOf(network) !== committedWriteGeneration) return;
+  completedRefreshes.set(network, (completedRefreshes.get(network) ?? 0) + 1);
+  onDemandBackoff.delete(network);
   clearRefreshing();
   notifyListeners(network);
 }
 
-function startRefresh(network: string): void {
-  if (attempted.has(network) || refreshing.has(network)) return;
+function runRefresh(network: string): Promise<void> {
+  const inFlight = refreshing.get(network);
+  if (inFlight) return inFlight;
   attempted.add(network);
   const startedWriteGeneration = writeGenerationOf(network);
   let run!: Promise<void>;
   const clearRefreshing = () => {
     if (refreshing.get(network) === run) refreshing.delete(network);
   };
-  run = refresh(network, startedWriteGeneration, clearRefreshing).finally(clearRefreshing);
+  run = refresh(network, startedWriteGeneration, clearRefreshing, () => onDemandRuns.has(run)).finally(clearRefreshing);
   refreshing.set(network, run);
-  run.catch(() => undefined);
+  return run;
+}
+
+function startRefresh(network: string): void {
+  if (attempted.has(network) || refreshing.has(network)) return;
+  void runRefresh(network).catch(() => undefined);
 }
 
 function readListOnce(network: string): Promise<ReadResult> {
@@ -538,16 +569,82 @@ export function peekTokenLogos(network: string): Map<string, string> | null | un
   return settled.get(network)?.logos;
 }
 
+export type TokenPriceAssetsReadiness = 'ready' | 'none' | 'unavailable';
+
 /** The price asset for each faucet in the verified list. Symbols keep their full prefix. */
 export async function loadTokenPriceAssets(network: string): Promise<Map<string, string> | null> {
   if (network === MIDEN_NETWORK_NAME.LOCALNET) return null;
   return (await load(network)).priceAssets;
 }
 
+async function dropNullLoaded(network: string): Promise<void> {
+  const existing = loaded.get(network);
+  if (!existing) return;
+  try {
+    if ((await existing).list.priceAssets === null && loaded.get(network) === existing) invalidateLoaded(network);
+  } catch {
+    if (loaded.get(network) === existing) invalidateLoaded(network);
+  }
+}
+
+/**
+ * Load verified price assets for `network`, waiting on a network fetch when no cached or bundled list exists yet, so
+ * callers can tell a localnet opt-out (`none`) apart from missing list data (`unavailable`).
+ */
+export async function ensureTokenPriceAssets(network: string): Promise<TokenPriceAssetsReadiness> {
+  if (network === MIDEN_NETWORK_NAME.LOCALNET) return 'none';
+  const beforeRefresh = completedRefreshes.get(network) ?? 0;
+  await dropNullLoaded(network);
+  let priceAssets = (await load(network)).priceAssets;
+  if (priceAssets !== null) {
+    onDemandBackoff.delete(network);
+    return 'ready';
+  }
+  if (!refreshing.get(network) && (completedRefreshes.get(network) ?? 0) !== beforeRefresh) {
+    await dropNullLoaded(network);
+    priceAssets = (await load(network)).priceAssets;
+    if (priceAssets !== null) {
+      onDemandBackoff.delete(network);
+      return 'ready';
+    }
+  }
+  let pending = refreshing.get(network);
+  if (!pending) {
+    const backoff = onDemandBackoff.get(network);
+    if (backoff && !isCheckDue(backoff.failedAt, backoffDelay(backoff.failures), deps.now())) {
+      return 'unavailable';
+    }
+    pending = runRefresh(network);
+    onDemandRuns.add(pending);
+  } else {
+    onDemandRuns.add(pending);
+  }
+  await pending;
+  await dropNullLoaded(network);
+  priceAssets = (await load(network)).priceAssets;
+  if (priceAssets !== null) {
+    onDemandBackoff.delete(network);
+    return 'ready';
+  }
+  return 'unavailable';
+}
+
 /** The faucet id the verified list gives each symbol on `network` (`TokenList.faucetsBySymbol`), as the list spells it. */
 export async function loadTokenFaucetsBySymbol(network: string): Promise<Map<string, string> | null> {
   if (network === MIDEN_NETWORK_NAME.LOCALNET) return null;
   return (await load(network)).faucetsBySymbol;
+}
+
+export interface TokenPriceAllowlistSnapshot {
+  priceAssets: Map<string, string> | null | undefined;
+  declaredBasketIds: Set<string> | null | undefined;
+}
+
+/** Price assets and declared basket ids from a single settled list entry for `network`. */
+export function peekTokenPriceAllowlistSnapshot(network: string): TokenPriceAllowlistSnapshot {
+  if (network === MIDEN_NETWORK_NAME.LOCALNET) return { priceAssets: null, declaredBasketIds: null };
+  const entry = settled.get(network);
+  return { priceAssets: entry?.priceAssets, declaredBasketIds: entry?.declaredBasketIds };
 }
 
 /** The last loaded price assets, or undefined before the first load completes. */
@@ -563,6 +660,15 @@ export function peekTokenPriceAssets(network: string): Map<string, string> | nul
 export function peekTokenBaskets(network: string): Map<string, string[]> | null | undefined {
   if (network === MIDEN_NETWORK_NAME.LOCALNET) return null;
   return settled.get(network)?.baskets;
+}
+
+/**
+ * Every faucet id declaring a non-nullish `basket` field in the last loaded list (`TokenList.declaredBasketIds`),
+ * including entries omitted from `baskets`, or undefined before the first load completes.
+ */
+export function peekDeclaredBasketFaucetIds(network: string): Set<string> | null | undefined {
+  if (network === MIDEN_NETWORK_NAME.LOCALNET) return null;
+  return settled.get(network)?.declaredBasketIds;
 }
 
 /** Each listed token's decimals (`TokenList.decimals`), by faucet id as the list spells it, or undefined before. */
