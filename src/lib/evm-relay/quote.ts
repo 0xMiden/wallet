@@ -98,10 +98,11 @@ export interface EstimateRelayFeeOptions {
 
 /**
  * The checked fee estimate of a batch of `calls` (without the fee call) from the relay address `from` on `chainId`,
- * paid in `feeToken`, before the funds are at the address. The relay simulates the calls as the relayer, so build the
- * calls with a tiny amount: the relayer must hold that amount of the token on the chain, else the relay answers
- * `simulation_failed`. The result is for display, and for the amount that the flow holds back for the fee. It is
- * never given to `submit`: it has no signature, and the relay takes only a quote (`quoteRelayFee`) with the batch.
+ * paid in `feeToken`, before the funds are at the address. The relay simulates the calls as the relayer (overriding the
+ * ERC-20 balance slot via `stateDiff` when detected), so build the calls with a tiny amount: if a token lacks a
+ * detectable slot and the relayer holds too little, the relay answers `simulation_failed`. The result is for display,
+ * and for the amount that the flow holds back for the fee. It is never given to `submit`: it has no signature, and the
+ * relay takes only a quote (`quoteRelayFee`) with the batch.
  *
  * As `quoteRelayFee`, it reads the wallet's own USD price of the fee token first, and checks the USD value of the fee
  * against the fee limit of the chain. It throws:

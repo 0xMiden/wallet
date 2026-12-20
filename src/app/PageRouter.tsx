@@ -286,9 +286,9 @@ const ROUTE_MAP = Woozie.Router.createMap<RouteContext>([
       ctx.command ? (
         <AllHistory programId={programId} />
       ) : (
-        <FullScreenPage entrance="slide">
+        <TabLayout>
           <AllHistory programId={programId} />
-        </FullScreenPage>
+        </TabLayout>
       )
     )
   ],
@@ -677,9 +677,9 @@ const ROUTE_MAP = Woozie.Router.createMap<RouteContext>([
       ctx.command ? (
         <MarketsRoot initialLens={MARKETS_DEFAULT_LENS['/markets/spot']} routePath="/markets/spot" />
       ) : (
-        <TabLayout>
+        <FullScreenPage entrance="slide">
           <MarketsRoot initialLens={MARKETS_DEFAULT_LENS['/markets/spot']} routePath="/markets/spot" />
-        </TabLayout>
+        </FullScreenPage>
       )
     )
   ],
@@ -691,9 +691,9 @@ const ROUTE_MAP = Woozie.Router.createMap<RouteContext>([
       return ctx.command ? (
         <MarketsRoot initialLens={MARKETS_DEFAULT_LENS['/markets/perps']} routePath="/markets/perps" />
       ) : (
-        <TabLayout>
+        <FullScreenPage entrance="slide">
           <MarketsRoot initialLens={MARKETS_DEFAULT_LENS['/markets/perps']} routePath="/markets/perps" />
-        </TabLayout>
+        </FullScreenPage>
       );
     })
   ],
@@ -705,9 +705,9 @@ const ROUTE_MAP = Woozie.Router.createMap<RouteContext>([
       return ctx.command ? (
         <MarketsRoot initialLens={MARKETS_DEFAULT_LENS['/markets/predictions']} routePath="/markets/predictions" />
       ) : (
-        <TabLayout>
+        <FullScreenPage entrance="slide">
           <MarketsRoot initialLens={MARKETS_DEFAULT_LENS['/markets/predictions']} routePath="/markets/predictions" />
-        </TabLayout>
+        </FullScreenPage>
       );
     })
   ],
@@ -718,9 +718,9 @@ const ROUTE_MAP = Woozie.Router.createMap<RouteContext>([
       ctx.command ? (
         <MarketsRoot routePath="/markets" />
       ) : (
-        <TabLayout>
+        <FullScreenPage entrance="slide">
           <MarketsRoot routePath="/markets" />
-        </TabLayout>
+        </FullScreenPage>
       )
     )
   ],
@@ -841,9 +841,9 @@ const ROUTE_MAP = Woozie.Router.createMap<RouteContext>([
       return ctx.command ? (
         <MarketsRoot initialLens={MARKETS_DEFAULT_LENS['/perps']} routePath="/perps" />
       ) : (
-        <TabLayout>
+        <FullScreenPage entrance="slide">
           <MarketsRoot initialLens={MARKETS_DEFAULT_LENS['/perps']} routePath="/perps" />
-        </TabLayout>
+        </FullScreenPage>
       );
     })
   ],
@@ -893,9 +893,9 @@ const ROUTE_MAP = Woozie.Router.createMap<RouteContext>([
       ctx.command ? (
         <MarketsRoot initialLens={MARKETS_DEFAULT_LENS['/predictions']} routePath="/predictions" />
       ) : (
-        <TabLayout>
+        <FullScreenPage entrance="slide">
           <MarketsRoot initialLens={MARKETS_DEFAULT_LENS['/predictions']} routePath="/predictions" />
-        </TabLayout>
+        </FullScreenPage>
       )
     )
   ],

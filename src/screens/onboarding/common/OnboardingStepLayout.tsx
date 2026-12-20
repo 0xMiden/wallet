@@ -3,6 +3,9 @@ import React from 'react';
 import { SubPageLayout, SubPageLayoutProps } from 'components/ui/SubPageLayout';
 import { cn } from 'lib/ui/util';
 
+/** Every onboarding step's title: Nunito ExtraBold 32/36, as the onboarding design sets it. */
+export const ONBOARDING_TITLE_CLASS = 'text-hero-value font-extrabold tracking-[-0.5px] text-ink';
+
 export interface OnboardingStepLayoutProps {
   /** Above the title: a tag such as the network's chip. */
   eyebrow?: React.ReactNode;
@@ -60,9 +63,11 @@ export const OnboardingStepLayout: React.FC<OnboardingStepLayoutProps> = ({
     {(eyebrow || title || description || aside) && (
       <div data-slot="step-heading" className={cn('flex shrink-0 flex-col items-start gap-2 pt-4', headingClassName)}>
         {eyebrow && <div className="self-stretch pb-1">{eyebrow}</div>}
-        {title && <h1 className="text-title-tab text-ink">{title}</h1>}
+        {title && <h1 className={ONBOARDING_TITLE_CLASS}>{title}</h1>}
         {/* The explainer's size and leading, in Nunito semibold like the rest of the step's text. */}
-        {description && <div className="text-explainer font-semibold text-muted face-heading">{description}</div>}
+        {description && (
+          <div className="text-explainer leading-[21px] font-semibold text-muted face-heading">{description}</div>
+        )}
         {aside}
       </div>
     )}

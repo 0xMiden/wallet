@@ -263,3 +263,63 @@ it('appends ArcadeQuestStrip after arcade-game-list strictly when an active Arca
     useRewardsStore.setState({ isHydrated: false, quests: [] });
   }
 });
+
+it('loads remote game icons via img with anonymous CORS and no-referrer instead of CSS backgroundImage', () => {
+  const remoteCatalog: ExploreView = {
+    ...catalog,
+    items: [
+      {
+        ...catalog.items[0]!,
+        icon: 'https://raw.githubusercontent.com/0xMiden/wallet-explore/main/icons/game.png'
+      }
+    ]
+  };
+  const { container } = render(<ArcadeLanding catalog={remoteCatalog} pending={false} onOpen={jest.fn()} />);
+  expect(container.querySelector('[style*="background-image"]')).toBeNull();
+  const imgs = Array.from(container.querySelectorAll('img')).filter(img =>
+    img.getAttribute('src')?.startsWith('https://')
+  );
+  expect(imgs.length).toBeGreaterThanOrEqual(4);
+  for (const img of imgs) {
+    expect(img).toHaveAttribute('crossorigin', 'anonymous');
+    expect(img).toHaveAttribute('referrerpolicy', 'no-referrer');
+  }
+
+  fireEvent.error(imgs[0]!);
+  const remainingImgs = screen.getByTestId('arcade-open-game').querySelectorAll('img');
+  expect(remainingImgs).toHaveLength(2);
+  fireEvent.error(remainingImgs[1]!);
+  expect(screen.getByTestId('arcade-open-game').querySelectorAll('img')).toHaveLength(0);
+  expect(within(screen.getByTestId('arcade-open-game')).getAllByText('A').length).toBeGreaterThanOrEqual(2);
+
+  const recoveredCatalog: ExploreView = {
+    ...catalog,
+    items: [
+      {
+        ...catalog.items[0]!,
+        icon: 'https://raw.githubusercontent.com/0xMiden/wallet-explore/main/icons/game-v2.png'
+      }
+    ]
+  };
+  const { rerender, container: heroContainer } = render(
+    <ArcadeLanding catalog={remoteCatalog} pending={false} onOpen={jest.fn()} />
+  );
+  const heroImgs = Array.from(heroContainer.querySelectorAll('img')).filter(img =>
+    img.getAttribute('src')?.startsWith('https://')
+  );
+  fireEvent.error(heroImgs[1]!);
+  expect(heroImgs[1]).not.toBeInTheDocument();
+  rerender(<ArcadeLanding catalog={recoveredCatalog} pending={false} onOpen={jest.fn()} />);
+  const v2Imgs = Array.from(heroContainer.querySelectorAll('img')).filter(img =>
+    img.getAttribute('src')?.includes('game-v2.png')
+  );
+  expect(v2Imgs).toHaveLength(6);
+  const recoveredHeroImgs = Array.from(within(heroContainer).getByTestId('arcade-open-game').querySelectorAll('img'));
+  expect(recoveredHeroImgs).toHaveLength(4);
+  for (const img of recoveredHeroImgs) {
+    expect(img).toHaveAttribute(
+      'src',
+      'https://raw.githubusercontent.com/0xMiden/wallet-explore/main/icons/game-v2.png'
+    );
+  }
+});

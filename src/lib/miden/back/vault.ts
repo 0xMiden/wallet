@@ -10,6 +10,7 @@ import {
   Poseidon2,
   Signature,
   SigningInputs,
+  TransactionSummary,
   Word,
   PublicKey
 } from '@miden-sdk/miden-sdk/lazy';
@@ -23,7 +24,7 @@ import { mnemonicToAccount, privateKeyToAccount } from 'viem/accounts';
 import type { PrivateKeyAccount } from 'viem/accounts';
 
 import { generateMnemonic, validateMnemonic } from '@miden/hd-key';
-import { MidenDAppErrorType } from 'lib/adapter/types';
+import { type GuardianAuthOperation, MidenDAppErrorType } from 'lib/adapter/types';
 import {
   alertsPublicKeyHex,
   deriveAlertsSecretKey,
@@ -48,6 +49,7 @@ import { getAccountsWriteQueue } from 'lib/miden/back/accounts-write-queue';
 import { HOT_KEY_CHANGED, HOT_KEY_NOT_STORED, PublicError } from 'lib/miden/back/defaults';
 import { undoFailedSetup } from 'lib/miden/back/failed-setup';
 import { getStoredPlatformVaultKey } from 'lib/miden/back/platform-unlock-store';
+import { CosignNotGrantedError } from 'lib/miden/back/public-error';
 import {
   encryptAndSaveMany,
   fetchAndDecryptOne,
@@ -57,6 +59,12 @@ import {
   savePlain,
   STORAGE_ITEM_NOT_FOUND
 } from 'lib/miden/back/safe-storage';
+import { refundWrapMigrationAttempt, spendWrapMigrationAttempt } from 'lib/miden/back/wrap-migration-budget';
+import {
+  reportWrapMigrated,
+  reportWrapMigrationFailed,
+  type WrapMigrationStage
+} from 'lib/miden/back/wrap-migration-report';
 import type { ClaimPacketSecretBundle } from 'lib/miden/claim-links/types';
 import { signableArbitraryElements } from 'lib/miden/dapp-sign-inputs';
 import { DAPP_SIGN_RULE } from 'lib/miden/dapp-sign-rule';
@@ -64,6 +72,13 @@ import { readTransactionIndexChunks, statusIndexSpecs } from 'lib/miden/db/index
 import { isCurrentRotationRequest, ITransaction, ITransactionStatus } from 'lib/miden/db/types';
 import { inStorageTurn } from 'lib/miden/front/storage';
 import { encodePrivateKeyPair, parsePrivateKeyPair } from 'lib/miden/guardian/private-key-pair';
+import {
+  computeGuardianAuthDigest,
+  MAX_TX_SUMMARY_B64_CHARS,
+  normalizeCallerOrigin,
+  normalizeCommitmentHex,
+  validateAndNormalizeGuardianAuthOperation
+} from 'lib/miden/guardian-auth/digest';
 import { deriveLoginKeyScalar } from 'lib/miden/login-key/derive';
 import * as Passworder from 'lib/miden/passworder';
 import { derivePerpsBurnerKey, MAX_PERPS_BURNER_INDEX, type PerpsBurnerMetadata } from 'lib/miden/perps-key/derive';
@@ -121,6 +136,7 @@ import { WalletType } from 'screens/onboarding/types';
 
 import { fieldWordFromBase64 } from './login-word';
 import { midenClientProxy } from './miden-client-proxy';
+import { StorageJournal } from './storage-journal';
 import {
   MNEMONIC_PATTERN,
   importedAccountBackupFailure,
@@ -169,6 +185,13 @@ import { isAccountNotFoundOnChainError, isWasmTrap, readWasmHandle, rethrowTrapO
 import { isWasmClientPoisonedError } from '../sdk/wasm-client-poison';
 import { isFailedSignatureSwitchBeforeSubmit } from '../transaction/verdict-rules';
 export type { PerpsBurnerMetadata, PredictionsBurnerMetadata };
+
+export interface CosignSignatureResult {
+  signature: string;
+  scheme: AuthScheme;
+  publicKey?: string;
+  signedCommitment: string;
+}
 
 export interface VaultSpawnOptions {
   onBeforeCommit?: () => Promise<void>;
@@ -523,8 +546,10 @@ export class Vault {
   // `syncRealmInsertKeySink`). An adopted vault asserts the slot is its own first
   // inside every hold in which it inserts (#878).
   readonly insertKeySink: ReturnType<typeof insertKeyCallbackWrapper>;
+  readonly storageJournal: StorageJournal;
 
   constructor(private vaultKey: CryptoKey) {
+    this.storageJournal = new StorageJournal(vaultKey);
     this.insertKeySink = insertKeyCallbackWrapper(vaultKey);
     installRealmKeystore({ insertKey: this.insertKeySink });
   }
@@ -830,14 +855,17 @@ export class Vault {
       action.initialCommitment,
       false
     );
-    const hot = await withWasmClientLock(async () => secureHotKey.generateHotKey(targetScheme), {
-      label: 'generate-signature-switch-everyday-key'
+    const hot = await secureHotKey.generateHotKey(targetScheme, async op => {
+      await getWasmOrThrow();
+      return withWasmClientLock(op, { label: 'generate-signature-switch-everyday-key' });
     });
     try {
+      const rawSignature = await secureHotKey.signHotDigest(hot.ciphertext, action.initialCommitment, async op => {
+        await getWasmOrThrow();
+        return withWasmClientLock(op, { label: 'verify-signature-switch-everyday-key-sign' });
+      });
       await withWasmClientLock(
-        async hold => {
-          const rawSignature = await secureHotKey.signHotDigest(hot.ciphertext, action.initialCommitment);
-          assertWasmHoldCurrent(hold, 'signature switch: verify the new everyday key');
+        async () => {
           const publicKey = Buffer.from(hot.publicKeyHex, 'hex');
           const raw = Buffer.from(rawSignature.replace(/^0x/, ''), 'hex');
           const verified = readWasmHandle(PublicKey.deserialize(new Uint8Array([tag, ...publicKey])), key =>
@@ -976,11 +1004,25 @@ export class Vault {
       ? (await import('lib/desktop/secure-storage')).decryptWithHardwareKey
       : (await import('lib/biometric')).decryptWithHardwareKey;
 
-    const vaultKeyBase64 = await decryptWithHardwareKey(
-      encryptedVaultKey,
-      rewrapped => replaceHardwareWrapper(encryptedVaultKey, rewrapped),
-      { reason: authPromptReason(purpose), revealHotKey }
-    );
+    // The platform replaces an older wrapper only while this app version has a migration attempt left.
+    const rewrap = await spendWrapMigrationAttempt('vaultKey');
+    let vaultKeyBase64: string;
+    try {
+      vaultKeyBase64 = await decryptWithHardwareKey(
+        encryptedVaultKey,
+        rewrapped => replaceHardwareWrapper(encryptedVaultKey, rewrapped),
+        {
+          reason: authPromptReason(purpose),
+          revealHotKey,
+          rewrap,
+          onRewrapFailed: () => reportWrapMigrationFailed('vault_key', 'native_rewrap')
+        }
+      );
+    } catch (error) {
+      // The decrypt did not complete (a cancelled prompt, for example), so no migration was tried.
+      if (rewrap) await refundWrapMigrationAttempt('vaultKey');
+      throw error;
+    }
     const vaultKeyBytes = new Uint8Array(Buffer.from(vaultKeyBase64, 'base64'));
     return Passworder.importVaultKey(vaultKeyBytes);
   }
@@ -2941,48 +2983,308 @@ export class Vault {
     }
   }
 
-  private async signDataWithHotKey(
+  private async signHotKeyDigest(publicKey: string, wordHex: string, lockLabel: string): Promise<string> {
+    const hotCiphertext = await fetchAndDecryptOne<string>(accAuthSecretKeyStrgKey(publicKey), this.vaultKey);
+    return secureHotKey.signHotDigest(hotCiphertext, wordHex, async sign => {
+      await getWasmOrThrow();
+      return withWasmClientLock(sign, { label: lockLabel });
+    });
+  }
+
+  /** Called while holding `withWasmClientLock` after `getWasmOrThrow()`. */
+  private async assertHotSigningCommitment(
     account: WalletAccount,
-    publicKey: string,
-    data: string,
-    signKind: SignKind
-  ): Promise<SignedBytes> {
-    if (!account.hotPublicKey) {
+    requestedPublicKey: string
+  ): Promise<{ hotPublicKey: string; scheme: AuthScheme; commitment: string }> {
+    const hotPublicKey = account.hotPublicKey;
+    if (!hotPublicKey) {
       // A recovered account before its everyday key is activated (`requiresHotKeyRotation`), or one with no key.
-      throw new PublicError(
+      throw new CosignNotGrantedError(
         'This Guardian account has no active everyday key to sign with. Activate the everyday key in the wallet, then try again.'
       );
     }
     // After a hot-key rotation the session still holds the old commitment; a signature by the new key would not
     // verify against it. The extension refuses this after approval, before signing; mobile and desktop only here.
     // Read in every encoding the sign gate accepts (the connect base64 too), or a request it let through fails here.
-    const requested = commitmentToHex(publicKey);
-    const scheme = walletSignerScheme(account.hotPublicKey);
-    const commitment =
-      scheme === 'falcon'
-        ? await commitmentFromPublicKeyHex(account.hotPublicKey, scheme)
-        : await commitmentFromPublicKeyHex(account.hotPublicKey);
+    const requested = commitmentToHex(requestedPublicKey);
+    const scheme = walletSignerScheme(hotPublicKey);
+    const commitment = await commitmentFromPublicKeyHex(hotPublicKey, scheme);
     if (requested === undefined || !sameCommitment(commitment, requested)) {
-      throw new PublicError(
+      throw new CosignNotGrantedError(
         "This Guardian account's everyday key changed after this site connected. Reconnect the site, then try again."
       );
     }
-    // Same word the single-key path signs, so the hot key returns that signature and signed word. The native hot-key
-    // plugins sign only 32-byte words.
-    const word = signBytesInputs(b64ToU8(data), signKind);
-    let wordHex: string;
-    let signedCommitment: string;
-    try {
-      wordHex = word.toHex();
-      signedCommitment = u8ToB64(word.serialize());
-    } finally {
-      word.free();
-    }
-    const sigHex = await this.signWord(account.hotPublicKey, wordHex);
+    return { hotPublicKey, scheme, commitment };
+  }
+
+  private async signDataWithHotKey(
+    account: WalletAccount,
+    publicKey: string,
+    data: string,
+    signKind: SignKind
+  ): Promise<SignedBytes> {
+    await getWasmOrThrow();
+    const { hotPublicKey, scheme, wordHex, signedCommitment } = await withWasmClientLock(
+      async () => {
+        const resolved = await this.assertHotSigningCommitment(account, publicKey);
+        const encoded = readWasmHandle(signBytesInputs(b64ToU8(data), signKind), word => ({
+          wordHex: word.toHex(),
+          signedCommitment: u8ToB64(word.serialize())
+        }));
+        return { ...resolved, ...encoded };
+      },
+      { label: 'sign-data-hot-resolve' }
+    );
+    const sigHex = await this.signHotKeyDigest(hotPublicKey, wordHex, 'sign-data-hot-word');
     const rawSignature = Buffer.from(sigHex.replace(/^0x/, ''), 'hex');
     const tag = scheme === 'falcon' ? FALCON_SIGNATURE_SCHEME_TAG : ECDSA_SIGNATURE_SCHEME_TAG;
     const fullSignature = new Uint8Array([tag, ...rawSignature]);
     return { signature: u8ToB64(fullSignature), signedCommitment };
+  }
+
+  private collectGuardianKeyHexes(accounts: WalletAccount[]): Set<string> {
+    const keys = new Set<string>();
+    for (const acc of accounts) {
+      if (acc.type !== WalletType.Guardian) continue;
+      if (acc.hotPublicKey) keys.add(acc.hotPublicKey.replace(/^0x/i, '').toLowerCase());
+      if (acc.coldPublicKey) keys.add(acc.coldPublicKey.replace(/^0x/i, '').toLowerCase());
+    }
+    return keys;
+  }
+
+  /** Called while holding `withWasmClientLock` when `account.type === WalletType.Guardian`. */
+  private async resolveCosignSigner(
+    account: WalletAccount,
+    requestedPublicKey: string,
+    accounts: WalletAccount[]
+  ): Promise<
+    | { kind: 'guardian'; hotPublicKey: string; scheme: AuthScheme; activeCommitment: string }
+    | { kind: 'single'; requestedHex: string; guardianKeyHexes: Set<string> }
+  > {
+    if (account.type === WalletType.Guardian) {
+      const { hotPublicKey, scheme, commitment } = await this.assertHotSigningCommitment(account, requestedPublicKey);
+      return { kind: 'guardian', hotPublicKey, scheme, activeCommitment: commitment };
+    }
+    const requestedHex = commitmentToHex(requestedPublicKey);
+    if (requestedHex === undefined) {
+      throw new PublicError('Invalid signing key commitment');
+    }
+    return { kind: 'single', requestedHex, guardianKeyHexes: this.collectGuardianKeyHexes(accounts) };
+  }
+
+  private async signUnwrappedWordWithResolvedSigner(
+    signer:
+      | { kind: 'guardian'; hotPublicKey: string; scheme: AuthScheme; activeCommitment: string }
+      | { kind: 'single'; requestedHex: string; guardianKeyHexes: Set<string> },
+    wordHex: string,
+    signedCommitment: string,
+    checkActiveCommitment?: (activeCommitment: string) => void
+  ): Promise<CosignSignatureResult> {
+    if (signer.kind === 'guardian') {
+      checkActiveCommitment?.(signer.activeCommitment);
+      const sigHex = await this.signHotKeyDigest(signer.hotPublicKey, wordHex, 'cosign-hot-word-sign');
+      const rawSignature = Buffer.from(sigHex.replace(/^0x/i, ''), 'hex');
+      const rawPublicKeyB64 =
+        signer.scheme === 'ecdsa' ? u8ToB64(Buffer.from(signer.hotPublicKey.replace(/^0x/i, ''), 'hex')) : undefined;
+      return {
+        signature: u8ToB64(rawSignature),
+        scheme: signer.scheme,
+        ...(rawPublicKeyB64 !== undefined ? { publicKey: rawPublicKeyB64 } : {}),
+        signedCommitment
+      };
+    }
+
+    const secretKey = await fetchAndDecryptOne<string>(accAuthSecretKeyStrgKey(signer.requestedHex), this.vaultKey);
+    const secretKeyBytes = new Uint8Array(Buffer.from(secretKey, 'hex'));
+    try {
+      await getWasmOrThrow();
+      return await withWasmClientLock(
+        async () =>
+          readWasmHandle(AuthSecretKey.deserialize(secretKeyBytes), wasmSecretKey => {
+            const scheme = detectAuthScheme(wasmSecretKey);
+            return readWasmHandle(wasmSecretKey.publicKey(), wasmPublicKey => {
+              const rawPublicKeyHex = Buffer.from(wasmPublicKey.serialize().slice(1)).toString('hex').toLowerCase();
+              if (signer.guardianKeyHexes.has(rawPublicKeyHex)) {
+                throw new CosignNotGrantedError('Signing key belongs to a Guardian account');
+              }
+              const derivedCommitment = readWasmHandle(wasmPublicKey.toCommitment(), commitment => commitment.toHex());
+              if (!sameCommitment(derivedCommitment, signer.requestedHex)) {
+                throw new CosignNotGrantedError('Signing key does not match the connected commitment');
+              }
+              checkActiveCommitment?.(derivedCommitment);
+              return readWasmHandle(Word.fromHex(wordHex), wordHandle =>
+                readWasmHandle(wasmSecretKey.sign(wordHandle), sigHandle => {
+                  const serializedSig = sigHandle.serialize();
+                  const expectedTag = scheme === 'falcon' ? FALCON_SIGNATURE_SCHEME_TAG : ECDSA_SIGNATURE_SCHEME_TAG;
+                  if (serializedSig.length < 2 || serializedSig[0] !== expectedTag) {
+                    throw new PublicError('Signing key produced an unexpected signature scheme tag');
+                  }
+                  const rawSignature = serializedSig.slice(1);
+                  const rawPublicKeyB64 = scheme === 'ecdsa' ? u8ToB64(wasmPublicKey.serialize().slice(1)) : undefined;
+                  return {
+                    signature: u8ToB64(rawSignature),
+                    scheme,
+                    ...(rawPublicKeyB64 !== undefined ? { publicKey: rawPublicKeyB64 } : {}),
+                    signedCommitment
+                  };
+                })
+              );
+            });
+          }),
+        { label: 'cosign-word-sign' }
+      );
+    } finally {
+      secretKeyBytes.fill(0);
+    }
+  }
+
+  /**
+   * Recompute a structured Guardian authentication digest in WASM (binding caller `origin` on `sessionGrant` and
+   * enforcing key ownership and anti-self-account guards) and sign the unwrapped `Word` digest.
+   */
+  async signGuardianAuth(
+    accountId: string,
+    publicKey: string,
+    origin: string,
+    operation: GuardianAuthOperation
+  ): Promise<CosignSignatureResult> {
+    const normalizedOp = validateAndNormalizeGuardianAuthOperation(operation);
+    const normalizedOrigin = normalizeCallerOrigin(origin);
+    const accounts = await this.fetchAccounts();
+
+    await getWasmOrThrow();
+    let checkInvariant!: (activeCommitment: string) => void;
+    const { signer, wordHex, wordBytesB64 } = await withWasmClientLock(
+      async () => {
+        const account = accounts.find(acc => sameWalletAccountId(acc.publicKey, accountId));
+        if (!account) throw new CosignNotGrantedError('Account not found');
+        if (
+          normalizedOp.kind === 'accountRequest' &&
+          accounts.some(acc => sameWalletAccountId(acc.publicKey, normalizedOp.accountId))
+        ) {
+          throw new CosignNotGrantedError('Cannot sign a Guardian account request targeting a wallet account');
+        }
+
+        const resolvedSigner = await this.resolveCosignSigner(account, publicKey, accounts);
+        checkInvariant = (activeCommitment: string) => {
+          if (!sameCommitment(normalizedOp.signerCommitment, activeCommitment)) {
+            throw new CosignNotGrantedError('Guardian signer commitment does not match the connected account key');
+          }
+          if (normalizedOp.kind === 'lookup' && !sameCommitment(normalizedOp.keyCommitment, activeCommitment)) {
+            throw new CosignNotGrantedError('Guardian lookup key commitment does not match the connected account key');
+          }
+        };
+        checkInvariant(
+          resolvedSigner.kind === 'guardian' ? resolvedSigner.activeCommitment : resolvedSigner.requestedHex
+        );
+
+        const digest = computeGuardianAuthDigest(normalizedOp, normalizedOrigin);
+        return { signer: resolvedSigner, wordHex: digest.wordHex, wordBytesB64: digest.wordBytesB64 };
+      },
+      { label: 'guardian-auth-digest' }
+    );
+    return this.signUnwrappedWordWithResolvedSigner(signer, wordHex, wordBytesB64, checkInvariant);
+  }
+
+  /**
+   * Deserialize an external multisig `TransactionSummary` inside WASM, verify it does not target any wallet
+   * account (and matches `expectedMultisigAccountId`, `expectedCommitment`, and `expectedSignerCommitment` when
+   * provided), and sign its unwrapped commitment word.
+   */
+  async signMultisigProposal(
+    accountId: string,
+    publicKey: string,
+    txSummaryB64: string,
+    options?: {
+      expectedMultisigAccountId?: string;
+      expectedCommitment?: string;
+      expectedSignerCommitment?: string;
+    }
+  ): Promise<CosignSignatureResult> {
+    if (typeof txSummaryB64 !== 'string' || !txSummaryB64 || txSummaryB64.length > MAX_TX_SUMMARY_B64_CHARS) {
+      throw new PublicError('Transaction summary payload is invalid');
+    }
+    const opts = options ?? {};
+    const expectedCommitment =
+      opts.expectedCommitment !== undefined
+        ? normalizeCommitmentHex(opts.expectedCommitment, 'expectedCommitment')
+        : undefined;
+    const expectedSignerCommitment =
+      opts.expectedSignerCommitment !== undefined
+        ? normalizeCommitmentHex(opts.expectedSignerCommitment, 'expectedSignerCommitment')
+        : undefined;
+
+    let txSummaryBytes: Uint8Array;
+    try {
+      txSummaryBytes = b64ToU8(txSummaryB64);
+    } catch {
+      throw new PublicError('Transaction summary payload is invalid');
+    }
+    if (txSummaryBytes.length === 0) {
+      throw new PublicError('Transaction summary payload is invalid');
+    }
+
+    const accounts = await this.fetchAccounts();
+    await getWasmOrThrow();
+    let checkSignerCommitment: ((activeCommitment: string) => void) | undefined;
+    const { signer, wordHex, wordBytesB64 } = await withWasmClientLock(
+      async () => {
+        const account = accounts.find(acc => sameWalletAccountId(acc.publicKey, accountId));
+        if (!account) throw new CosignNotGrantedError('Account not found');
+
+        const resolvedSigner = await this.resolveCosignSigner(account, publicKey, accounts);
+        checkSignerCommitment =
+          expectedSignerCommitment !== undefined
+            ? (activeCommitment: string) => {
+                if (!sameCommitment(expectedSignerCommitment, activeCommitment)) {
+                  throw new CosignNotGrantedError('Signer commitment does not match the connected account key');
+                }
+              }
+            : undefined;
+        if (checkSignerCommitment) {
+          checkSignerCommitment(
+            resolvedSigner.kind === 'guardian' ? resolvedSigner.activeCommitment : resolvedSigner.requestedHex
+          );
+        }
+
+        const {
+          summaryAccountId,
+          wordHex: summaryWordHex,
+          wordBytesB64: summaryWordBytesB64
+        } = (() => {
+          try {
+            return readWasmHandle(TransactionSummary.deserialize(txSummaryBytes), summary => {
+              const accountIdStr = readWasmHandle(summary.accountDelta(), delta =>
+                readWasmHandle(delta.id(), id => id.toString())
+              );
+              return readWasmHandle(summary.toCommitment(), commitment => ({
+                summaryAccountId: accountIdStr,
+                wordHex: commitment.toHex(),
+                wordBytesB64: u8ToB64(commitment.serialize())
+              }));
+            });
+          } catch (error) {
+            rethrowTrapOrKill(error);
+            throw new PublicError('Transaction summary payload is invalid');
+          }
+        })();
+
+        if (accounts.some(acc => sameWalletAccountId(acc.publicKey, summaryAccountId))) {
+          throw new CosignNotGrantedError('Cannot approve a multisig proposal targeting a wallet account');
+        }
+        if (opts.expectedMultisigAccountId && !sameWalletAccountId(summaryAccountId, opts.expectedMultisigAccountId)) {
+          throw new CosignNotGrantedError('Multisig proposal account does not match the specified multisigAccountId');
+        }
+        if (expectedCommitment !== undefined && summaryWordHex.toLowerCase() !== expectedCommitment) {
+          throw new PublicError('Multisig proposal commitment does not match TransactionSummary commitment');
+        }
+
+        return { signer: resolvedSigner, wordHex: summaryWordHex, wordBytesB64: summaryWordBytesB64 };
+      },
+      { label: 'multisig-proposal-summary' }
+    );
+
+    return this.signUnwrappedWordWithResolvedSigner(signer, wordHex, wordBytesB64, checkSignerCommitment);
   }
 
   /**
@@ -3255,6 +3557,53 @@ export class Vault {
       return relayEvmAddress && !account.relayEvmAddress ? { ...account, relayEvmAddress } : account;
     });
     await encryptAndSaveMany([[accountsStrgKey, accounts]], this.vaultKey);
+  }
+
+  /**
+   * Move the hot key of each account to the current wrap format of the native plugin (see `rewrapHotKey` in
+   * `lib/secure-hot-key`), and store each blob that changed. Only mobile has a native wrapper. Unlock runs it on the
+   * accounts write queue, so no account write can release a key between the read and the write of its blob. A key
+   * that fails is logged and skipped: its old blob still signs, and the next unlock tries it again. When no blob
+   * changes, it writes nothing, so a second run is a no-op.
+   *
+   * Each pass reserves one attempt from the migration budget of this app version (see `wrap-migration-budget`)
+   * before calling native code. If no key fails, it gives the attempt back, so the native cleanup of older wrapper
+   * keys continues at later unlocks. With no attempt left, or when the budget cannot record one, the pass does not run.
+   */
+  async rewrapHotKeys(): Promise<void> {
+    if (!isMobile()) return;
+    // The accounts are read before the reservation: a read that rejects ends the pass without spending an attempt.
+    const hotPublicKeys = new Set<string>();
+    for (const account of await this.fetchAccounts()) {
+      if (account.hotPublicKey) hotPublicKeys.add(account.hotPublicKey);
+    }
+    if (!(await spendWrapMigrationAttempt('hotKeys'))) return;
+    let migrated = false;
+    // The first failure of the pass: one pass sends at most one failure report.
+    let failure: { stage: WrapMigrationStage; cause: Error | undefined } | undefined;
+    for (const hotPublicKey of hotPublicKeys) {
+      let stage: WrapMigrationStage = 'blob_read';
+      try {
+        const storageKey = accAuthSecretKeyStrgKey(hotPublicKey);
+        if (!(await isStored(storageKey))) continue;
+        const ciphertext = await fetchAndDecryptOne<string>(storageKey, this.vaultKey);
+        stage = 'native_rewrap';
+        const rewrapped = await secureHotKey.rewrapHotKey(ciphertext);
+        if (rewrapped === ciphertext) continue;
+        stage = 'store_write';
+        await encryptAndSaveMany([[storageKey, rewrapped]], this.vaultKey);
+        migrated = true;
+      } catch (error) {
+        failure ??= { stage, cause: error instanceof Error ? error : undefined };
+        console.warn('[Vault.rewrapHotKeys] skipped a hot key:', error);
+      }
+    }
+    if (migrated) reportWrapMigrated('hot_key');
+    if (failure) {
+      reportWrapMigrationFailed('hot_key', failure.stage, failure.cause);
+    } else {
+      await refundWrapMigrationAttempt('hotKeys');
+    }
   }
 
   /**
@@ -4656,8 +5005,10 @@ async function replaceHardwareWrapper(previous: string, replacement: string): Pr
   try {
     if ((await getPlain<string>(VAULT_KEY_HARDWARE_STORAGE_KEY)) !== previous) return;
     await savePlain(VAULT_KEY_HARDWARE_STORAGE_KEY, replacement);
+    reportWrapMigrated('vault_key');
   } catch (error) {
     console.warn('[Vault] could not replace the hardware wrapper, will retry at the next unlock', error);
+    reportWrapMigrationFailed('vault_key', 'store_write', error instanceof Error ? error : undefined);
   }
 }
 

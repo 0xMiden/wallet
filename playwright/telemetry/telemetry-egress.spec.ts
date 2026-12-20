@@ -661,8 +661,8 @@ function assertTaskStepProps(eventName: string, props: Record<string, unknown>):
 
 function assertFeatureDiscoveryProps(visitProps: Record<string, unknown>): void {
   const featuresByEntry = {
-    bottom_nav: ['overview', 'markets', 'explore', 'me'],
-    home_actions: ['overview', 'send', 'receive', 'earn', 'swap', 'activity'],
+    bottom_nav: ['overview', 'activity', 'explore', 'me'],
+    home_actions: ['overview', 'send', 'receive', 'earn', 'swap', 'markets'],
     receive_tile: ['funding']
   };
   expect(Object.keys(visitProps).sort()).toEqual(['discoveryAction', 'entryPoint', 'feature', 'network', 'surface']);

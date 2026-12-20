@@ -84,7 +84,7 @@ test('a Chrome mainnet wallet finds Markets and gets live funding quotes in the 
     authorizationAbsent: true,
     autoConsumeDisabled: true
   });
-  const markets = page.locator('[data-tabbar-footer="true"]').getByRole('button', { name: 'Markets', exact: true });
+  const markets = page.getByTestId('topbar-markets-button');
   await expect(
     markets,
     'The Chrome nightly quote preview needs Markets under the published configuration and its test geography exception'

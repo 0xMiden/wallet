@@ -415,6 +415,8 @@ describe('prepareMainnetSwapReview order type and readiness gate', () => {
     let orderType: 'private' | 'public' = 'private';
     let drawerOpen = false;
     let autoConsumeOn = true;
+    let expiry: '2m' | '1h' | '1d' | '7d' = '2m';
+    let expiryExpanded = false;
     let submitEnabled = false;
     const etaBody = eta();
 
@@ -435,9 +437,18 @@ describe('prepareMainnetSwapReview order type and readiness gate', () => {
         }
         if (selector === '[data-testid="swap-auto-consume"]') {
           return {
-            classList: {
-              contains: (cls: string) => (autoConsumeOn ? cls === 'justify-end' : cls === 'justify-start')
+            getAttribute: (name: string) => {
+              if (name === 'aria-checked') return autoConsumeOn ? 'true' : 'false';
+              if (name === 'data-state') return autoConsumeOn ? 'checked' : 'unchecked';
+              return null;
             }
+          };
+        }
+        const presetMatch = selector.match(/^\[data-testid="swap-expiry-preset-(2m|1h|1d|7d)"\]$/);
+        if (presetMatch) {
+          if (!expiryExpanded) return null;
+          return {
+            getAttribute: (attr: string) => (attr === 'aria-checked' ? String(expiry === presetMatch[1]) : null)
           };
         }
         if (selector === '[data-testid="swap-submit"]') {
@@ -453,6 +464,7 @@ describe('prepareMainnetSwapReview order type and readiness gate', () => {
     const locator = (path: string): any => ({
       or: () => locator(path),
       first: () => locator(path),
+      locator: (sub: string) => locator(`${path}/${sub}`),
       getByTestId: (id: string) => locator(`${path}/${id}`),
       isVisible: async () => path === 'command-swap-composer' || path === 'swap-order-type-row',
       isEnabled: async () => path === 'swap-submit' && submitEnabled,
@@ -466,10 +478,12 @@ describe('prepareMainnetSwapReview order type and readiness gate', () => {
       },
       inputValue: async () => '1.01',
       textContent: async () => '1.009444',
-      evaluate: async (fn: (node: { classList: { contains: (cls: string) => boolean } }) => boolean) =>
+      evaluate: async (fn: (node: { getAttribute: (name: string) => string | null }) => boolean) =>
         fn({
-          classList: {
-            contains: (cls: string) => (autoConsumeOn ? cls === 'justify-end' : cls === 'justify-start')
+          getAttribute: (name: string) => {
+            if (name === 'aria-checked') return autoConsumeOn ? 'true' : 'false';
+            if (name === 'data-state') return autoConsumeOn ? 'checked' : 'unchecked';
+            return null;
           }
         }),
       click: async () => {
@@ -481,6 +495,12 @@ describe('prepareMainnetSwapReview order type and readiness gate', () => {
         }
         if (path === 'transfer-type-drawer/transfer-type-done') drawerOpen = false;
         if (path === 'swap-auto-consume') autoConsumeOn = false;
+        if (path === 'swap-expiry-row/button[aria-expanded]') expiryExpanded = !expiryExpanded;
+        const presetMatch = path.match(/^swap-expiry-preset-(2m|1h|1d|7d)$/);
+        if (presetMatch) {
+          if (!expiryExpanded) throw new Error('swap-expiry-row must be expanded before clicking preset');
+          expiry = presetMatch[1] as '2m' | '1h' | '1d' | '7d';
+        }
       },
       fill: async () => {}
     });
@@ -504,11 +524,20 @@ describe('prepareMainnetSwapReview order type and readiness gate', () => {
       }
     };
 
-    return { wallet, clicked, getOrderType: () => orderType, getAutoConsume: () => autoConsumeOn };
+    return {
+      wallet,
+      clicked,
+      getOrderType: () => orderType,
+      getAutoConsume: () => autoConsumeOn,
+      getExpiry: () => expiry,
+      isExpiryExpanded: () => expiryExpanded
+    };
   }
 
-  it('switches Private default to Public, turns off auto-consume, and enables swap-submit before arming', async () => {
-    const { wallet, clicked, getOrderType, getAutoConsume } = createReviewFixture({ allowPublicEnable: true });
+  it('switches Private default to Public, turns off auto-consume, selects 7d expiry, and enables swap-submit before arming', async () => {
+    const { wallet, clicked, getOrderType, getAutoConsume, getExpiry } = createReviewFixture({
+      allowPublicEnable: true
+    });
     const prepared = await Reflect.apply(prepareMainnetSwapReview, undefined, [
       wallet,
       'https://solver.example',
@@ -519,6 +548,7 @@ describe('prepareMainnetSwapReview order type and readiness gate', () => {
     ]);
     expect(getOrderType()).toBe('public');
     expect(getAutoConsume()).toBe(false);
+    expect(getExpiry()).toBe('7d');
     expect(prepared.minimumReceive).toBe('1009444');
     expect(clicked).toEqual([
       'command-swap-composer/send-token-selector',
@@ -529,10 +559,30 @@ describe('prepareMainnetSwapReview order type and readiness gate', () => {
       'swap-order-type-row',
       'transfer-type-drawer/transfer-type-public',
       'transfer-type-drawer/transfer-type-done',
-      'swap-auto-consume'
+      'swap-auto-consume',
+      'swap-expiry-row/button[aria-expanded]',
+      'swap-expiry-preset-7d'
     ]);
     await prepared.submit();
     expect(clicked.at(-1)).toBe('swap-submit');
+  });
+
+  it('leaves swap expiry untouched when 2m is passed explicitly', async () => {
+    const { wallet, clicked, getExpiry, isExpiryExpanded } = createReviewFixture({ allowPublicEnable: true });
+    await Reflect.apply(prepareMainnetSwapReview, undefined, [
+      wallet,
+      'https://solver.example',
+      assetA,
+      assetB,
+      1_010_000n,
+      1_009_000n,
+      () => {},
+      '2m'
+    ]);
+    expect(getExpiry()).toBe('2m');
+    expect(isExpiryExpanded()).toBe(false);
+    expect(clicked).not.toContain('swap-expiry-row/button[aria-expanded]');
+    expect(clicked).not.toContain('swap-expiry-preset-2m');
   });
 
   it('throws during preparation so runPreparedSwap marks the attempt unspent when swap-submit stays disabled', async () => {

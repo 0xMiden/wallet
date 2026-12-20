@@ -2,11 +2,11 @@ import React from 'react';
 
 import { fireEvent, render, screen } from '@testing-library/react';
 
-import { hapticSelection } from 'lib/mobile/haptics';
+import { hapticMedium } from 'lib/mobile/haptics';
 
 import { Toggle } from './Toggle';
 
-jest.mock('lib/mobile/haptics', () => ({ hapticSelection: jest.fn() }));
+jest.mock('lib/mobile/haptics', () => ({ hapticMedium: jest.fn() }));
 
 describe('Toggle', () => {
   beforeEach(() => {
@@ -23,7 +23,7 @@ describe('Toggle', () => {
     expect(sw).toHaveAttribute('aria-checked', 'false');
 
     fireEvent.click(sw);
-    expect(hapticSelection).toHaveBeenCalledTimes(1);
+    expect(hapticMedium).toHaveBeenCalledTimes(1);
     expect(onCheckedChange).toHaveBeenCalledWith(true);
 
     rerender(<Toggle checked={true} onCheckedChange={onCheckedChange} accent="perps" aria-label="Reduce-only" />);
@@ -39,6 +39,6 @@ describe('Toggle', () => {
     expect(sw).toBeDisabled();
     fireEvent.click(sw);
     expect(onCheckedChange).not.toHaveBeenCalled();
-    expect(hapticSelection).not.toHaveBeenCalled();
+    expect(hapticMedium).not.toHaveBeenCalled();
   });
 });

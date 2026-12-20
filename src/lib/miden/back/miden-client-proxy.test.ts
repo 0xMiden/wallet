@@ -183,6 +183,7 @@ function resetControl() {
     signingInputsDeserialize: jest.fn(() => ({ variantType: 1, free: jest.fn() })),
     prepareCustomRequestBytes: jest.fn(async (_client: unknown, _account: string, bytes: Uint8Array) => bytes),
     inlineGetAccount: jest.fn(async () => ({ __inlineAccount: true })),
+    inlineGetGuardianDriftCommitment: jest.fn(async () => null),
     inlineGetBalanceVaultSnapshot: jest.fn(async () => null),
     // The inline (flag-off) client also exposes the slice-3/4/5 methods so the
     // flag-off pass-through of each is assertable against a spy.
@@ -283,6 +284,7 @@ function resetControl() {
       getDetailsCommitmentMatches: (...a: any[]) => G.__px.inlineGetDetailsCommitmentMatches(...a),
       getTransactionCommitState: (...a: any[]) => G.__px.inlineGetTransactionCommitState(...a),
       getConsumableNoteDtos: (...a: any[]) => G.__px.inlineGetConsumableNoteDtos(...a),
+      getGuardianDriftCommitment: (...args: unknown[]) => G.__px.inlineGetGuardianDriftCommitment(...args),
       getBalanceVaultSnapshot: (...args: unknown[]) => G.__px.inlineGetBalanceVaultSnapshot(...args),
       buildPswapCancelRequest: (...a: any[]) => G.__px.inlineBuildPswapCancelRequest(...a),
       buildClaimPacketConsumeRequest: (...a: any[]) => G.__px.inlineBuildClaimPacketConsumeRequest(...a),
@@ -500,7 +502,7 @@ describe('MidenClientProxy — flag routing', () => {
     expect(G.__px.inlineDrainPrivateNoteTransport).toHaveBeenCalledTimes(1);
     expect(G.__px.inlineImportRecoveryNoteBytes).toHaveBeenCalledWith(noteBytes, G.__px.inlineHold);
     expect(G.__px.inlineResolveRecoveryScanRange).toHaveBeenCalledWith(1_700_000_000);
-    expect(G.__px.inlineRecoverPublicNotesRange).toHaveBeenCalledWith('mtst1guardian', 100, 200, 0);
+    expect(G.__px.inlineRecoverPublicNotesRange).toHaveBeenCalledWith('mtst1guardian', 100, 200, 0, G.__px.inlineHold);
     expect(imported).toEqual({ imported: 2, failures: 0 });
     expect(scanRange).toEqual({ startBlock: 7, latestBlock: 99 });
     expect(publicCount).toEqual({ imported: 3, failures: 0 });
@@ -1344,6 +1346,100 @@ describe('MidenClientProxy — slice-4 consumable notes (DTO round-trip)', () =>
   });
 });
 
+describe('MidenClientProxy Guardian drift reads', () => {
+  it('checks the inline hold before touching the client', async () => {
+    const { midenClientProxy } = await loadProxy(false);
+    const assertLive = jest.fn(() => {
+      throw new Error('hold replaced');
+    });
+
+    await expect(midenClientProxy.getGuardianDriftCommitment('acc-1', assertLive)).rejects.toThrow('hold replaced');
+    expect(assertLive).toHaveBeenCalledWith('after building the Guardian drift client');
+    expect(G.__px.inlineGetGuardianDriftCommitment).not.toHaveBeenCalled();
+  });
+
+  it('forwards inline reads after checking hold ownership', async () => {
+    const commitment = 'ab'.repeat(32);
+    G.__px.inlineGetGuardianDriftCommitment.mockResolvedValueOnce(commitment);
+    const { midenClientProxy } = await loadProxy(false);
+    const assertLive = jest.fn();
+
+    await expect(midenClientProxy.getGuardianDriftCommitment('acc-1', assertLive)).resolves.toBe(commitment);
+    expect(assertLive).toHaveBeenCalledWith('after building the Guardian drift client');
+    expect(G.__px.inlineGetGuardianDriftCommitment).toHaveBeenCalledWith('acc-1', assertLive);
+    expect(fakeChrome.runtime.sendMessage).not.toHaveBeenCalled();
+  });
+
+  it.each(['ab'.repeat(32), null])('decodes a reduced result without deserializing an account: %p', async value => {
+    const { midenClientProxy } = await loadProxy(true);
+    fakeChrome.runtime.sendMessage.mockImplementation(async (env: { op_id: string }) => ({
+      ok: true,
+      op_id: env.op_id,
+      resultB64: Buffer.from(JSON.stringify(value)).toString('base64'),
+      durationMs: 1
+    }));
+    const assertLive = jest.fn();
+    const result = midenClientProxy.getGuardianDriftCommitment('acc-1', assertLive);
+    await flush();
+    fireReady();
+
+    expect(await result).toEqual(value);
+    expect(assertLive).toHaveBeenCalledWith('after the offscreen Guardian drift read');
+    expect(G.__px.accountDeserialize).not.toHaveBeenCalled();
+    expect(fakeChrome.runtime.sendMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ method: 'getGuardianDriftCommitment', deadline_ms: 15_000, argsB64: ['s:"acc-1"'] })
+    );
+  });
+
+  it('rejects when cacheScope changes while the offscreen Guardian drift read is in flight', async () => {
+    let scope = 'mainnet';
+    jest.doMock('lib/miden-chain/native-asset', () => ({
+      ...jest.requireActual('lib/miden-chain/native-asset'),
+      cacheScope: jest.fn(() => scope)
+    }));
+    const { midenClientProxy } = await loadProxy(true);
+    jest.dontMock('lib/miden-chain/native-asset');
+    fakeChrome.runtime.sendMessage.mockImplementation(async (env: { op_id: string }) => {
+      scope = 'testnet';
+      return {
+        ok: true,
+        op_id: env.op_id,
+        resultB64: Buffer.from(JSON.stringify('ab'.repeat(32))).toString('base64'),
+        durationMs: 1
+      };
+    });
+
+    const result = midenClientProxy.getGuardianDriftCommitment('acc-1', jest.fn());
+    await flush();
+    fireReady();
+
+    await expect(result).rejects.toThrow('Guardian drift account read endpoint changed');
+  });
+
+  it.each([
+    null,
+    Buffer.from('not-json').toString('base64'),
+    Buffer.from(JSON.stringify('0x' + 'ab'.repeat(32))).toString('base64'),
+    Buffer.from(JSON.stringify('ab'.repeat(31))).toString('base64'),
+    Buffer.from(JSON.stringify('zz'.repeat(32))).toString('base64'),
+    Buffer.from(JSON.stringify(123)).toString('base64')
+  ])('rejects missing or malformed offscreen Guardian drift results: %p', async resultB64 => {
+    const { midenClientProxy } = await loadProxy(true);
+    fakeChrome.runtime.sendMessage.mockImplementation(async (env: { op_id: string }) => ({
+      ok: true,
+      op_id: env.op_id,
+      resultB64,
+      durationMs: 1
+    }));
+
+    const result = midenClientProxy.getGuardianDriftCommitment('acc-1', jest.fn());
+    await flush();
+    fireReady();
+
+    await expect(result).rejects.toThrow();
+  });
+});
+
 describe('MidenClientProxy balance vault snapshots', () => {
   it('checks inline hold ownership after building the client', async () => {
     const { midenClientProxy } = await loadProxy(false);
@@ -2031,6 +2127,23 @@ describe('MidenClientProxy — slice-7a reach-through reads', () => {
     expect(env.argsB64[0].startsWith('b:')).toBe(true);
     expect(Array.from(Buffer.from(env.argsB64[0].slice(2), 'base64'))).toEqual([0xab, 0xcd]);
     expect(id).toBe('0xoffscreenid');
+  });
+
+  it('preserves a typed recovery journal failure from offscreen note import', async () => {
+    const { midenClientProxy } = await loadProxy(true);
+    const { WalletStorageUnavailableError } = await import('../storage-health');
+    fakeChrome.runtime.sendMessage.mockImplementation(async (env: { op_id: string }) => ({
+      ok: false,
+      op_id: env.op_id,
+      error: 'Wallet storage unavailable',
+      errorName: 'WalletStorageUnavailableError'
+    }));
+
+    const result = midenClientProxy.importNoteBytes(new Uint8Array([1]), callerHold).catch((error: unknown) => error);
+    await flush();
+    fireReady();
+
+    expect(await result).toBeInstanceOf(WalletStorageUnavailableError);
   });
 
   it('flag ON → a null importNoteBytes result throws (an import must yield an id)', async () => {
@@ -5395,6 +5508,65 @@ describe('MidenClientProxy — reloadOffscreenEndpointOverrides', () => {
     const { reloadOffscreenEndpointOverrides } = await loadProxy(true);
     fakeChrome.runtime.sendMessage.mockImplementation(async () => ({ ok: false, error: 'storage exploded' }));
     await expect(reloadOffscreenEndpointOverrides()).resolves.toBe(false);
+  });
+
+  it('passes the exact SDK store selected by recovery even when it is the default', async () => {
+    docExists = true;
+    const { reloadOffscreenEndpointOverrides } = await loadProxy(true);
+    const { getEffectiveRpcUrl } = await import('lib/miden-chain/effective-endpoints');
+    fakeChrome.runtime.sendMessage.mockResolvedValue({ ok: true });
+
+    await expect(
+      reloadOffscreenEndpointOverrides({ rpcUrl: getEffectiveRpcUrl(), usesCedarStore: false })
+    ).resolves.toBe(true);
+
+    expect(fakeChrome.runtime.sendMessage).toHaveBeenCalledWith({
+      target: 'offscreen',
+      type: 'OFFSCREEN_RELOAD_ENDPOINTS',
+      endpoints: { override: null, feeFaucetId: undefined },
+      recoveryUsesCedarStore: false
+    });
+  });
+
+  it('requires a still-open offscreen document to acknowledge recovery', async () => {
+    docExists = true;
+    const { reloadOffscreenEndpointOverrides } = await loadProxy(true);
+    const { getEffectiveRpcUrl } = await import('lib/miden-chain/effective-endpoints');
+    const recoveryStore = { rpcUrl: getEffectiveRpcUrl(), usesCedarStore: false };
+    fakeChrome.runtime.sendMessage.mockResolvedValueOnce({ ok: false });
+
+    await expect(reloadOffscreenEndpointOverrides(recoveryStore)).rejects.toThrow(
+      'Offscreen SDK did not adopt the wallet recovery store'
+    );
+
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(async () => {
+      docExists = false;
+      throw new Error('document closed');
+    });
+    await expect(reloadOffscreenEndpointOverrides(recoveryStore)).resolves.toBe(false);
+  });
+
+  it('refuses a recovery selection when another RPC becomes effective while waiting', async () => {
+    docExists = true;
+    const { reloadOffscreenEndpointOverrides } = await loadProxy(true, { overridesLoaded: false });
+    const endpoints = await import('lib/miden-chain/effective-endpoints');
+    const { getStorageProvider } = await import('lib/platform/storage-adapter');
+    const { MIDEN_NETWORK_NAME } = await import('lib/miden-chain/networks-config');
+    const stored = {
+      ...endpoints.buildDefaultOverrideFor(MIDEN_NETWORK_NAME.DEVNET),
+      rpcUrl: 'https://replacement.invalid'
+    };
+    await getStorageProvider().set({ [endpoints.ENDPOINT_OVERRIDE_STORAGE_KEY]: stored });
+    const recoveryStore = { rpcUrl: endpoints.getEffectiveRpcUrl(), usesCedarStore: false };
+    const reload = reloadOffscreenEndpointOverrides(recoveryStore);
+
+    await flush();
+
+    await Promise.all([
+      endpoints.loadEndpointOverrides(),
+      expect(reload).rejects.toThrow('Wallet storage unavailable')
+    ]);
+    expect(fakeChrome.runtime.sendMessage).not.toHaveBeenCalled();
   });
 
   it('resolves false instead of throwing when the doc is reaped between the check and the send', async () => {

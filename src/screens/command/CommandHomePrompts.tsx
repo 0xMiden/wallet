@@ -4,7 +4,11 @@ import useNativeFeeFaucetId from 'app/hooks/useNativeFeeFaucetId';
 import { useClaimFloorBaseFee } from 'app/hooks/useVerificationBaseFee';
 import HomePrompts from 'app/templates/HomePrompts';
 import { useAccount, useAllBalances, useAllTokensBaseMetadata } from 'lib/miden/front';
-import { excludeAutoManagedNotes } from 'lib/miden/front/auto-managed-notes';
+import {
+  excludeAutoManagedNotes,
+  useFailedClaimNoteIds,
+  usePeerSwapPaybackNowSec
+} from 'lib/miden/front/auto-managed-notes';
 import {
   isCurrentClaimableNotesRead,
   useClaimableNotes,
@@ -25,9 +29,19 @@ export function CommandHomePrompts({ sharedRead }: { sharedRead?: ScopedClaimabl
   const claimFloorBaseFee = useClaimFloorBaseFee();
   const shouldAutoConsume = isAutoConsumeEnabled();
   const tokenPrices = useWalletStore(state => state.tokenPrices);
+  const peerHoldNowSec = usePeerSwapPaybackNowSec(claimableNotes);
+  const failedClaimNoteIds = useFailedClaimNoteIds(account.publicKey, claimableNotes);
   const manuallyClaimableNotes = useMemo(
-    () => excludeAutoManagedNotes(claimableNotes, feeFaucetId, shouldAutoConsume, claimFloorBaseFee),
-    [claimableNotes, feeFaucetId, shouldAutoConsume, claimFloorBaseFee]
+    () =>
+      excludeAutoManagedNotes(
+        claimableNotes,
+        feeFaucetId,
+        shouldAutoConsume,
+        claimFloorBaseFee,
+        failedClaimNoteIds,
+        peerHoldNowSec
+      ),
+    [claimableNotes, feeFaucetId, shouldAutoConsume, claimFloorBaseFee, failedClaimNoteIds, peerHoldNowSec]
   );
 
   return (

@@ -30,6 +30,7 @@ jest.mock('app/hooks/useBackWithFallback', () => ({
 
 jest.mock('lib/platform', () => ({
   isExtension: jest.fn(() => true),
+  hasExtensionRuntime: jest.fn(() => true),
   isMobile: jest.fn(() => false)
 }));
 

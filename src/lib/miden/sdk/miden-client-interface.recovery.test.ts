@@ -17,9 +17,6 @@ import type { WasmLockHold } from './miden-client';
 
 type RecoveryClientInterface = import('./miden-client-interface').MidenClientInterface;
 
-/** Never the mutex owner, so a catch handed it can never retire anything. */
-const NO_HOLD = {} as unknown as WasmLockHold;
-
 const NOTE_TAG = { tag: 'note-tag' };
 
 interface FakeRpc {
@@ -30,6 +27,8 @@ interface FakeRpc {
 
 let fakeRpc: FakeRpc;
 let noteImport: jest.Mock;
+let retainIncomingNotes: jest.Mock;
+let createdNoteFiles: Array<{ free: jest.Mock; serialize: jest.Mock }>;
 let historyOutputs: ReturnType<typeof historyOutput>[];
 let historyOwner: string;
 const historyFree = jest.fn();
@@ -142,8 +141,17 @@ async function loadClient(): Promise<RecoveryClientInterface> {
       unauthenticated: jest.fn(note => ({ note, authenticated: false }))
     },
     NoteFile: {
-      fromInputNote: jest.fn(inputNote => ({ file: inputNote })),
-      deserialize: jest.fn(() => ({ kind: 'notefile' })),
+      fromInputNote: jest.fn(inputNote => {
+        const file = {
+          file: inputNote,
+          noteType: () => 'NoteWithProof',
+          serialize: jest.fn(() => Uint8Array.of(9)),
+          free: jest.fn()
+        };
+        createdNoteFiles.push(file);
+        return file;
+      }),
+      deserialize: jest.fn(() => ({ kind: 'notefile', noteType: () => 'NoteId', free: jest.fn() })),
       fromExpectedNote: jest.fn()
     },
     NoteDetails: jest.fn()
@@ -161,6 +169,10 @@ async function loadClient(): Promise<RecoveryClientInterface> {
   jest.doMock('./helpers', () => ({
     ...jest.requireActual('./helpers'),
     walletAccountIdToSdk: (id: string) => id
+  }));
+  jest.doMock('./storage-recovery-bridge', () => ({
+    ...jest.requireActual('./storage-recovery-bridge'),
+    retainIncomingNotes
   }));
   jest.doMock('lib/miden/activity/connectivity-state', () => ({
     markConnectivityIssue: jest.fn(),
@@ -192,11 +204,18 @@ async function lockedClient() {
   return { client, lock, wasm: jest.requireMock('@miden-sdk/miden-sdk/lazy'), singletonFree, singletonMarkPoisoned };
 }
 
+async function withHold<T>(fn: (hold: WasmLockHold) => Promise<T>): Promise<T> {
+  const { withWasmClientLock } = await import('./miden-client');
+  return withWasmClientLock(fn);
+}
+
 describe('Guardian pending-note recovery (SDK surface)', () => {
   beforeEach(() => {
     jest.spyOn(console, 'log').mockImplementation(() => {});
     jest.spyOn(console, 'warn').mockImplementation(() => {});
     noteImport = jest.fn(async () => 'imported');
+    retainIncomingNotes = jest.fn(async () => undefined);
+    createdNoteFiles = [];
     requestedIdBatches = [];
     historyOutputs = [];
     historyOwner = 'acct';
@@ -224,9 +243,12 @@ describe('Guardian pending-note recovery (SDK surface)', () => {
       ];
       const client = await loadClient();
       for (const output of historyOutputs) {
-        await client.importGuardianHistoryP2ideNotes('summary', 'acct', output.id().toString(), NO_HOLD);
+        await withHold(hold => client.importGuardianHistoryP2ideNotes('summary', 'acct', output.id().toString(), hold));
       }
       expect(noteImport).toHaveBeenCalledTimes(2);
+      expect(retainIncomingNotes).toHaveBeenCalledTimes(2);
+      expect(createdNoteFiles).toHaveLength(2);
+      for (const file of createdNoteFiles) expect(file.free).toHaveBeenCalledTimes(1);
       expect(historyFree).toHaveBeenCalledTimes(historyOutputs.length);
     });
 
@@ -234,7 +256,7 @@ describe('Guardian pending-note recovery (SDK surface)', () => {
       historyOutputs = [historyOutput(historyNote('sent'), false)];
       fakeRpc.getNotesById.mockResolvedValue([{ noteId: 'sent', asInputNote: () => ({ note: () => historyNote() }) }]);
       const client = await loadClient();
-      await client.importGuardianHistoryP2ideNotes('summary', 'acct', 'sent', NO_HOLD);
+      await withHold(hold => client.importGuardianHistoryP2ideNotes('summary', 'acct', 'sent', hold));
       expect(noteImport).toHaveBeenCalledTimes(1);
       expect(requestedIdBatches[0]).toEqual(['sent']);
     });
@@ -245,16 +267,16 @@ describe('Guardian pending-note recovery (SDK surface)', () => {
         { noteId: 'sent', asInputNote: () => ({ note: () => historyNote('sent', 'p2id') }) }
       ]);
       const client = await loadClient();
-      await client.importGuardianHistoryP2ideNotes('summary', 'acct', 'sent', NO_HOLD);
+      await withHold(hold => client.importGuardianHistoryP2ideNotes('summary', 'acct', 'sent', hold));
       expect(noteImport).not.toHaveBeenCalled();
     });
 
     it('fails when the public body is missing so recovery can retry', async () => {
       historyOutputs = [historyOutput(historyNote(), false)];
       const client = await loadClient();
-      await expect(client.importGuardianHistoryP2ideNotes('summary', 'acct', 'sent', NO_HOLD)).rejects.toThrow(
-        'missing'
-      );
+      await expect(
+        withHold(hold => client.importGuardianHistoryP2ideNotes('summary', 'acct', 'sent', hold))
+      ).rejects.toThrow('missing');
       expect(noteImport).not.toHaveBeenCalled();
     });
 
@@ -262,9 +284,9 @@ describe('Guardian pending-note recovery (SDK surface)', () => {
       historyOwner = 'other';
       historyOutputs = [historyOutput()];
       const client = await loadClient();
-      await expect(client.importGuardianHistoryP2ideNotes('summary', 'acct', 'sent', NO_HOLD)).rejects.toThrow(
-        'account'
-      );
+      await expect(
+        withHold(hold => client.importGuardianHistoryP2ideNotes('summary', 'acct', 'sent', hold))
+      ).rejects.toThrow('account');
       expect(noteImport).not.toHaveBeenCalled();
     });
 
@@ -272,9 +294,10 @@ describe('Guardian pending-note recovery (SDK surface)', () => {
       historyOutputs = [historyOutput()];
       noteImport.mockRejectedValue(new Error('storage failure'));
       const client = await loadClient();
-      await expect(client.importGuardianHistoryP2ideNotes('summary', 'acct', 'sent', NO_HOLD)).rejects.toThrow(
-        'Could not import'
-      );
+      await expect(
+        withHold(hold => client.importGuardianHistoryP2ideNotes('summary', 'acct', 'sent', hold))
+      ).rejects.toThrow('Could not import');
+      expect(createdNoteFiles[0]!.free).toHaveBeenCalledTimes(1);
     });
   });
 
@@ -284,12 +307,32 @@ describe('Guardian pending-note recovery (SDK surface)', () => {
       fakeRpc.getNotesById.mockResolvedValue([fetchedNote('a'), fetchedNote('b')]);
       const client = await loadClient();
 
-      await expect(client.recoverPublicNotesRange('acct', 0, 200_000)).resolves.toEqual({
+      await expect(withHold(hold => client.recoverPublicNotesRange('acct', 0, 200_000, 0, hold))).resolves.toEqual({
         imported: 2,
         failures: 0,
         saturated: false
       });
       expect(noteImport).toHaveBeenCalledTimes(2);
+    });
+
+    it('retires the WASM client when noteFile.free() traps during recoverPublicNotesRange', async () => {
+      const trap = new WebAssembly.RuntimeError('unreachable');
+      fakeRpc.syncNotes.mockResolvedValue({ notes: () => [committedNote('a'), committedNote('b')] });
+      fakeRpc.getNotesById.mockResolvedValue([fetchedNote('a'), fetchedNote('b')]);
+      const { client, lock, singletonMarkPoisoned } = await lockedClient();
+      await lock.getMidenClient();
+      noteImport.mockImplementationOnce(async () => {
+        createdNoteFiles[0]!.free.mockImplementationOnce(() => {
+          throw trap;
+        });
+        return 'note-a';
+      });
+
+      await expect(
+        lock.withWasmClientLock(hold => client.recoverPublicNotesRange('acct', 0, 200_000, 0, hold))
+      ).rejects.toBe(trap);
+      expect(singletonMarkPoisoned).toHaveBeenCalledTimes(1);
+      expect(noteImport).toHaveBeenCalledTimes(1);
     });
 
     it('does not count a body-less tag match as a failure', async () => {
@@ -300,7 +343,7 @@ describe('Guardian pending-note recovery (SDK surface)', () => {
       fakeRpc.getNotesById.mockResolvedValue([fetchedNote('a', { withBody: false })]);
       const client = await loadClient();
 
-      await expect(client.recoverPublicNotesRange('acct', 0, 200_000)).resolves.toEqual({
+      await expect(withHold(hold => client.recoverPublicNotesRange('acct', 0, 200_000, 0, hold))).resolves.toEqual({
         imported: 0,
         failures: 0,
         saturated: false
@@ -315,7 +358,7 @@ describe('Guardian pending-note recovery (SDK surface)', () => {
       fakeRpc.getNotesById.mockResolvedValue([fetchedNote('a', { withBody: false, noteType: NOTE_TYPE_PUBLIC })]);
       const client = await loadClient();
 
-      await expect(client.recoverPublicNotesRange('acct', 0, 200_000)).resolves.toEqual({
+      await expect(withHold(hold => client.recoverPublicNotesRange('acct', 0, 200_000, 0, hold))).resolves.toEqual({
         imported: 0,
         failures: 1,
         saturated: false
@@ -330,7 +373,7 @@ describe('Guardian pending-note recovery (SDK surface)', () => {
       fakeRpc.getNotesById.mockResolvedValue([fetchedNote('a'), fetchedNote('a')]);
       const client = await loadClient();
 
-      await expect(client.recoverPublicNotesRange('acct', 0, 200_000)).resolves.toEqual({
+      await expect(withHold(hold => client.recoverPublicNotesRange('acct', 0, 200_000, 0, hold))).resolves.toEqual({
         imported: 1,
         failures: 1,
         saturated: false
@@ -342,7 +385,7 @@ describe('Guardian pending-note recovery (SDK surface)', () => {
       fakeRpc.getNotesById.mockResolvedValue([fetchedNote('substituted')]);
       const client = await loadClient();
 
-      await expect(client.recoverPublicNotesRange('acct', 0, 200_000)).resolves.toEqual({
+      await expect(withHold(hold => client.recoverPublicNotesRange('acct', 0, 200_000, 0, hold))).resolves.toEqual({
         imported: 0,
         failures: 1,
         saturated: false
@@ -359,7 +402,7 @@ describe('Guardian pending-note recovery (SDK surface)', () => {
       fakeRpc.getNotesById.mockResolvedValue([fetchedNote('a')]);
       const client = await loadClient();
 
-      await expect(client.recoverPublicNotesRange('acct', 0, 200_000)).resolves.toEqual({
+      await expect(withHold(hold => client.recoverPublicNotesRange('acct', 0, 200_000, 0, hold))).resolves.toEqual({
         imported: 1,
         failures: 2,
         saturated: false
@@ -372,7 +415,7 @@ describe('Guardian pending-note recovery (SDK surface)', () => {
       noteImport.mockRejectedValueOnce(new Error('store write failed'));
       const client = await loadClient();
 
-      await expect(client.recoverPublicNotesRange('acct', 0, 200_000)).resolves.toEqual({
+      await expect(withHold(hold => client.recoverPublicNotesRange('acct', 0, 200_000, 0, hold))).resolves.toEqual({
         imported: 1,
         failures: 1,
         saturated: false
@@ -386,7 +429,7 @@ describe('Guardian pending-note recovery (SDK surface)', () => {
       noteImport.mockRejectedValueOnce(trap);
       const client = await loadClient();
 
-      await expect(client.recoverPublicNotesRange('acct', 0, 200_000)).rejects.toBe(trap);
+      await expect(withHold(hold => client.recoverPublicNotesRange('acct', 0, 200_000, 0, hold))).rejects.toBe(trap);
       expect(noteImport).toHaveBeenCalledTimes(1);
     });
 
@@ -397,7 +440,9 @@ describe('Guardian pending-note recovery (SDK surface)', () => {
       noteImport.mockRejectedValueOnce(terminated);
       const client = await loadClient();
 
-      await expect(client.recoverPublicNotesRange('acct', 0, 200_000)).rejects.toBe(terminated);
+      await expect(withHold(hold => client.recoverPublicNotesRange('acct', 0, 200_000, 0, hold))).rejects.toBe(
+        terminated
+      );
       expect(noteImport).toHaveBeenCalledTimes(1);
     });
 
@@ -408,7 +453,7 @@ describe('Guardian pending-note recovery (SDK surface)', () => {
       fakeRpc.syncNotes.mockResolvedValue({ notes: () => many });
       const client = await loadClient();
 
-      await expect(client.recoverPublicNotesRange('acct', 0, 200_000)).resolves.toEqual({
+      await expect(withHold(hold => client.recoverPublicNotesRange('acct', 0, 200_000, 0, hold))).resolves.toEqual({
         imported: 0,
         failures: 0,
         saturated: true
@@ -427,14 +472,14 @@ describe('Guardian pending-note recovery (SDK surface)', () => {
       fakeRpc.getNotesById.mockImplementation(async (ids: unknown[]) => ids.map(id => fetchedNote(String(id))));
       const client = await loadClient();
 
-      const first = await client.recoverPublicNotesRange('acct', 0, 999);
+      const first = await withHold(hold => client.recoverPublicNotesRange('acct', 0, 999, 0, hold));
       expect(first).toEqual({ imported: 200, failures: 0, saturated: false, nextNoteOffset: 200 });
 
-      const second = await client.recoverPublicNotesRange('acct', 0, 999, first.nextNoteOffset);
+      const second = await withHold(hold => client.recoverPublicNotesRange('acct', 0, 999, first.nextNoteOffset, hold));
       expect(second).toEqual({ imported: 200, failures: 0, saturated: false, nextNoteOffset: 400 });
 
       // The last page finishes the range: no cursor back.
-      const third = await client.recoverPublicNotesRange('acct', 0, 999, second.nextNoteOffset);
+      const third = await withHold(hold => client.recoverPublicNotesRange('acct', 0, 999, second.nextNoteOffset, hold));
       expect(third).toEqual({ imported: 50, failures: 0, saturated: false, nextNoteOffset: undefined });
       expect(noteImport).toHaveBeenCalledTimes(450);
     });
@@ -445,7 +490,7 @@ describe('Guardian pending-note recovery (SDK surface)', () => {
       fakeRpc.getNotesById.mockImplementation(async (ids: unknown[]) => ids.map(id => fetchedNote(String(id))));
       const client = await loadClient();
 
-      await client.recoverPublicNotesRange('acct', 0, 999, 200);
+      await withHold(hold => client.recoverPublicNotesRange('acct', 0, 999, 200, hold));
 
       expect(requestedIdBatches).toEqual([Array.from({ length: 50 }, (_, i) => `n${200 + i}`)]);
     });
@@ -455,7 +500,7 @@ describe('Guardian pending-note recovery (SDK surface)', () => {
       fakeRpc.syncNotes.mockResolvedValue({ notes: () => many });
       const client = await loadClient();
 
-      const result = await client.recoverPublicNotesRange('acct', 0, 200_000);
+      const result = await withHold(hold => client.recoverPublicNotesRange('acct', 0, 200_000, 0, hold));
       expect(result).toEqual({ imported: 0, failures: 0, saturated: true });
     });
 
@@ -472,7 +517,7 @@ describe('Guardian pending-note recovery (SDK surface)', () => {
       fakeRpc.syncNotes.mockRejectedValue(new Error(message));
       const client = await loadClient();
 
-      await expect(client.recoverPublicNotesRange('acct', 0, 200_000)).resolves.toEqual({
+      await expect(withHold(hold => client.recoverPublicNotesRange('acct', 0, 200_000, 0, hold))).resolves.toEqual({
         imported: 0,
         failures: 0,
         saturated: true
@@ -483,7 +528,9 @@ describe('Guardian pending-note recovery (SDK surface)', () => {
       fakeRpc.syncNotes.mockRejectedValue(new Error('BlockPagination: requested block range is too large'));
       const client = await loadClient();
 
-      await expect(client.recoverPublicNotesRange('acct', 0, 999)).rejects.toThrow('BlockPagination');
+      await expect(withHold(hold => client.recoverPublicNotesRange('acct', 0, 999, 0, hold))).rejects.toThrow(
+        'BlockPagination'
+      );
     });
 
     // Each message below ALSO looks like a span complaint ("block" plus "too
@@ -498,14 +545,18 @@ describe('Guardian pending-note recovery (SDK surface)', () => {
       fakeRpc.syncNotes.mockRejectedValue(error);
       const client = await loadClient();
 
-      await expect(client.recoverPublicNotesRange('acct', 0, 200_000)).rejects.toThrow(error.message);
+      await expect(withHold(hold => client.recoverPublicNotesRange('acct', 0, 200_000, 0, hold))).rejects.toThrow(
+        error.message
+      );
     });
 
     it('does not split for an unrelated node error', async () => {
       fakeRpc.syncNotes.mockRejectedValue(new Error('internal server error'));
       const client = await loadClient();
 
-      await expect(client.recoverPublicNotesRange('acct', 0, 200_000)).rejects.toThrow('internal server error');
+      await expect(withHold(hold => client.recoverPublicNotesRange('acct', 0, 200_000, 0, hold))).rejects.toThrow(
+        'internal server error'
+      );
     });
   });
 
@@ -517,7 +568,7 @@ describe('Guardian pending-note recovery (SDK surface)', () => {
       const client = await loadClient();
 
       await expect(
-        client.importRecoveryNoteBytes([new Uint8Array([1]), new Uint8Array([2])], NO_HOLD)
+        withHold(hold => client.importRecoveryNoteBytes([new Uint8Array([1]), new Uint8Array([2])], hold))
       ).resolves.toEqual({
         imported: 2,
         failures: 0
@@ -538,7 +589,7 @@ describe('Guardian pending-note recovery (SDK surface)', () => {
       const client = await loadClient();
 
       await expect(
-        client.importRecoveryNoteBytes([new Uint8Array([1]), new Uint8Array([1])], NO_HOLD)
+        withHold(hold => client.importRecoveryNoteBytes([new Uint8Array([1]), new Uint8Array([1])], hold))
       ).resolves.toEqual({
         imported: 1,
         failures: 0
@@ -551,7 +602,7 @@ describe('Guardian pending-note recovery (SDK surface)', () => {
       fakeRpc.getNotesById.mockResolvedValue([]);
       const client = await loadClient();
 
-      await expect(client.importRecoveryNoteBytes([new Uint8Array([1])], NO_HOLD)).resolves.toEqual({
+      await expect(withHold(hold => client.importRecoveryNoteBytes([new Uint8Array([1])], hold))).resolves.toEqual({
         imported: 1,
         failures: 0
       });
@@ -563,7 +614,7 @@ describe('Guardian pending-note recovery (SDK surface)', () => {
       fakeRpc.getNotesById.mockRejectedValue(new Error('node unreachable'));
       const client = await loadClient();
 
-      await expect(client.importRecoveryNoteBytes([new Uint8Array([1])], NO_HOLD)).resolves.toEqual({
+      await expect(withHold(hold => client.importRecoveryNoteBytes([new Uint8Array([1])], hold))).resolves.toEqual({
         imported: 1,
         failures: 0
       });
@@ -577,7 +628,7 @@ describe('Guardian pending-note recovery (SDK surface)', () => {
       });
 
       await expect(
-        client.importRecoveryNoteBytes([new Uint8Array([1]), new Uint8Array([2])], NO_HOLD)
+        withHold(hold => client.importRecoveryNoteBytes([new Uint8Array([1]), new Uint8Array([2])], hold))
       ).resolves.toEqual({
         imported: 1,
         failures: 1
@@ -590,17 +641,34 @@ describe('Guardian pending-note recovery (SDK surface)', () => {
       noteImport.mockRejectedValueOnce(terminated);
       const client = await loadClient();
 
-      await expect(client.importRecoveryNoteBytes([new Uint8Array([1]), new Uint8Array([2])], NO_HOLD)).rejects.toBe(
-        terminated
-      );
+      await expect(
+        withHold(hold => client.importRecoveryNoteBytes([new Uint8Array([1]), new Uint8Array([2])], hold))
+      ).rejects.toBe(terminated);
       expect(noteImport).toHaveBeenCalledTimes(1);
     });
 
     it('makes no proof call at all for an empty batch', async () => {
       const client = await loadClient();
 
-      await expect(client.importRecoveryNoteBytes([], NO_HOLD)).resolves.toEqual({ imported: 0, failures: 0 });
+      await expect(withHold(hold => client.importRecoveryNoteBytes([], hold))).resolves.toEqual({
+        imported: 0,
+        failures: 0
+      });
       expect(fakeRpc.getNotesById).not.toHaveBeenCalled();
+    });
+
+    it('journals before importing and aborts on recovery journal failure while freeing NoteFile', async () => {
+      const client = await loadClient();
+      const { WalletStorageUnavailableError } = await import('../storage-health');
+      const journalError = new WalletStorageUnavailableError();
+      retainIncomingNotes.mockRejectedValueOnce(journalError);
+
+      await expect(
+        withHold(hold => client.importRecoveryNoteBytes([new Uint8Array([1]), new Uint8Array([2])], hold))
+      ).rejects.toBe(journalError);
+      expect(noteImport).not.toHaveBeenCalled();
+      expect(createdNoteFiles).toHaveLength(1);
+      expect(createdNoteFiles[0]!.free).toHaveBeenCalledTimes(1);
     });
   });
 

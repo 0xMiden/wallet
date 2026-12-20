@@ -141,6 +141,8 @@ function SheetDrawer({
         direction="bottom"
         dismissible={dismissible}
         noBodyStyles={noBodyStyles}
+        // Leave Vaul's disablePreventScroll default (true) intact; iOS sheet-drag rubber-banding is fixed by
+        // webView?.scrollView.bounces = false in ios/App/App/AppViewController.swift:52.
       >
         {children}
       </Root>

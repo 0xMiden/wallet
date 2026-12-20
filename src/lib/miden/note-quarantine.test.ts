@@ -4,8 +4,10 @@
 import {
   abandonQuarantineAttempt,
   beginQuarantineAttempt,
+  getQuarantinedNoteCommitments,
   getQuarantinedNoteIds,
   importedNoteIds,
+  quarantineNoteDetailsCommitments,
   quarantineNoteIds,
   releaseNoteIds
 } from 'lib/miden/note-quarantine';
@@ -339,5 +341,15 @@ describe('getQuarantinedNoteIds', () => {
     mockFetchFromStorage.mockRejectedValueOnce(new Error('storage down'));
     const set = await getQuarantinedNoteIds();
     expect(set).toEqual(new Set());
+  });
+});
+
+describe('quarantineNoteDetailsCommitments', () => {
+  it('stores lowercased commitments and clears entries whose noteId is released', async () => {
+    await quarantineNoteDetailsCommitments([{ commitment: '0xAbCd', noteId: '0xNote1' }, { commitment: '0xEf01' }]);
+    expect(await getQuarantinedNoteCommitments()).toEqual(new Set(['0xabcd', '0xef01']));
+
+    await releaseNoteIds(['0xnote1']);
+    expect(await getQuarantinedNoteCommitments()).toEqual(new Set(['0xef01']));
   });
 });

@@ -49,7 +49,7 @@ function navButton(page: Page, name: string) {
 }
 
 async function openPerpsTab(page: Page): Promise<void> {
-  const marketsBtn = navButton(page, 'Markets');
+  const marketsBtn = page.getByTestId('topbar-markets-button');
   await expect(marketsBtn).toBeVisible({ timeout: 30_000 });
   await marketsBtn.click();
   const perpsLens = page.getByTestId('markets-lens-perps');
@@ -73,9 +73,50 @@ async function closeMarketsSearchIfOpen(page: Page): Promise<void> {
   }
 }
 
+async function isOnActiveHome(page: Page): Promise<boolean> {
+  return page.evaluate(() => {
+    const homePane = document.querySelector('[data-tab-pane="home"]');
+    const homeAsset = homePane?.querySelector('[data-testid="asset-list"]');
+    return (
+      Boolean(homeAsset) &&
+      homePane !== null &&
+      !homePane.closest('[inert], [aria-hidden="true"]') &&
+      window.getComputedStyle(homePane).visibility !== 'hidden' &&
+      (window.location.hash === '' || window.location.hash === '#/' || window.location.hash === '#')
+    );
+  });
+}
+
 async function goHome(page: Page): Promise<void> {
-  await navButton(page, 'Home').click();
-  await expect(page.locator('[data-tab-pane="home"]').getByTestId('asset-list')).toBeVisible({ timeout: 15_000 });
+  for (let i = 0; i < 4; i++) {
+    if (await isOnActiveHome(page)) return;
+    const canClickHome = await page.evaluate(() => {
+      if (document.body.hasAttribute('data-hide-navbar')) return false;
+      const footer = document.querySelector('[data-tabbar-footer="true"]');
+      if (!footer || footer.closest('[inert], [aria-hidden="true"]')) return false;
+      const btn = Array.from(footer.querySelectorAll('button')).find(el =>
+        /^Home(?:,|$)/.test(el.getAttribute('aria-label') ?? el.textContent ?? '')
+      );
+      if (!btn || btn.closest('[inert], [aria-hidden="true"]')) return false;
+      const style = window.getComputedStyle(btn);
+      return style.visibility !== 'hidden' && style.pointerEvents !== 'none';
+    });
+    if (canClickHome) {
+      try {
+        await navButton(page, 'Home').click({ timeout: 2_000 });
+        await expect.poll(() => isOnActiveHome(page), { timeout: 15_000 }).toBe(true);
+        return;
+      } catch {
+        continue;
+      }
+    }
+    const backBtn = page.getByTestId('page-back');
+    if (await backBtn.isVisible().catch(() => false)) {
+      await backBtn.click();
+    }
+    await page.waitForTimeout(300);
+  }
+  await expect.poll(() => isOnActiveHome(page), { timeout: 15_000 }).toBe(true);
 }
 
 async function sweepSpotToPerp(page: Page, perpsRoot: Locator): Promise<void> {
@@ -726,7 +767,7 @@ test('loops a Hyperliquid perps deposit, trade, withdrawal, and Miden USDCx clai
           .toMatch(new RegExp(`${groupedWhole}[.,]${fracPart}\\s*USDCX?`, 'i'));
         summary.homeUiVerified = true;
 
-        await page.getByTestId('topbar-activity-button').click();
+        await page.locator('[data-tabbar-footer="true"]').getByRole('button', { name: 'Activity' }).click();
         const activityPane = page.getByTestId('activity-page');
         await expect(activityPane).toBeVisible({ timeout: 15_000 });
         if (

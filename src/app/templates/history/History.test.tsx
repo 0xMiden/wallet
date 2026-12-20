@@ -1037,7 +1037,13 @@ describe('History', () => {
       );
       expect(
         mockHistoryViewProps.entries.find((entry: any) => entry.key === 'completed-SWAP-B').paybackClaimStuck
-      ).toEqual({ failedClaimId: 'FAILED-B', reason: 'other' });
+      ).toEqual({
+        failedClaimId: 'FAILED-B',
+        reason: 'other',
+        error: 'Transaction failed',
+        failedAt: 2400,
+        noteIds: ['failed-b-note']
+      });
     } finally {
       where.mockRestore();
       jest.mocked(resolveSwapHistoryProgress).mockImplementation(async () => new Map());

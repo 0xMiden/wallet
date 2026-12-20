@@ -1,13 +1,14 @@
 import type { Page } from '@playwright/test';
 
-import type { GuardianAwareWalletPage } from '../fixtures/two-wallets';
 import type { SavedSwapHolding, SwapOrderEvidence } from './mainnet-swap-checkpoint';
 import type { SwapLegBound } from './mainnet-swap-plan';
-import { nightlyDuration, type ObserveNightly } from '../reporting/nightly-observation';
 import { DEFAULT_SWAP_SLIPPAGE_BPS } from '../../../src/lib/miden/swap/slippage-bounds';
 import { parseSwapPairs, type SwapPairs } from '../../../src/lib/remote-config/swap-pairs';
 import { readTimestampedEntry } from '../../../src/lib/remote-json';
 import { parseTokenList } from '../../../src/lib/token-list/parse';
+import type { ExpiryPresetId } from '../../../src/screens/swap-flow/expiry';
+import type { GuardianAwareWalletPage } from '../fixtures/two-wallets';
+import { nightlyDuration, type ObserveNightly } from '../reporting/nightly-observation';
 
 const record = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null;
 const integer = (value: unknown): value is string => typeof value === 'string' && /^\d{1,40}$/.test(value);
@@ -400,7 +401,8 @@ export async function prepareMainnetSwapReview(
   requested: SavedSwapHolding,
   amount: bigint,
   minimum: bigint,
-  observe: ObserveNightly = () => {}
+  observe: ObserveNightly = () => {},
+  expiry: ExpiryPresetId = '7d'
 ): Promise<{ minimumReceive: string; submit: () => Promise<void> }> {
   const page = wallet.page;
   await page.goto(`chrome-extension://${wallet.extensionId}/fullpage.html#/swap`);
@@ -506,11 +508,27 @@ export async function prepareMainnetSwapReview(
       return tag?.textContent?.trim().toLowerCase() === 'public';
     });
   }
-  if (await autoConsume.evaluate(node => node.classList.contains('justify-end'))) await autoConsume.click();
+  if (
+    await autoConsume.evaluate(
+      node => node.getAttribute('aria-checked') === 'true' || node.getAttribute('data-state') === 'checked'
+    )
+  ) {
+    await autoConsume.click();
+  }
   await page.waitForFunction(() => {
     const toggle = document.querySelector('[data-testid="swap-auto-consume"]');
-    return toggle?.classList.contains('justify-start') && !toggle.classList.contains('justify-end');
+    return toggle?.getAttribute('aria-checked') === 'false' || toggle?.getAttribute('data-state') === 'unchecked';
   });
+  if (expiry !== '2m') {
+    await page.getByTestId('swap-expiry-row').locator('button[aria-expanded]').click();
+    await page.getByTestId(`swap-expiry-preset-${expiry}`).click();
+    await page.waitForFunction(
+      presetId =>
+        document.querySelector(`[data-testid="swap-expiry-preset-${presetId}"]`)?.getAttribute('aria-checked') ===
+        'true',
+      expiry
+    );
+  }
   await page
     .waitForFunction(
       () => {
