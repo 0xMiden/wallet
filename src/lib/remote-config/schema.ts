@@ -235,6 +235,8 @@ export interface BridgeConfig {
     alertsPush?: boolean;
     /** Private claimable Bread Links / Red Packets toggle. */
     redPackets?: boolean;
+    /** Browser Burner Shield enable switch; disabled (false) by default when omitted. */
+    burnerShield?: boolean;
   };
   /**
    * Places where a feature must not start. Only the "yes" answers are kept. Absent means no place
@@ -1436,7 +1438,8 @@ function readConfig(
           'perps',
           'predictions',
           'alertsPush',
-          'redPackets'
+          'redPackets',
+          'burnerShield'
         ]
           .filter(name => features[name] !== undefined)
           .map(name => [name, featureSwitch(features, name)])
