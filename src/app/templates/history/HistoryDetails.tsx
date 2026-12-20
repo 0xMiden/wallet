@@ -65,6 +65,8 @@ import { hapticLight } from 'lib/mobile/haptics';
 import { useEdgeSwipePageBack } from 'lib/mobile/useEdgeSwipeBack';
 import { isNearIntentsDepositShownExpired, nearIntentsDepositHasKnownPayment } from 'lib/one-click/expiry';
 import type { TokenPrices } from 'lib/prices';
+import { quoteExpiryMs, usdQuoteStatus } from 'lib/prices/amount';
+import { useQuoteClock } from 'lib/prices/use-quote-clock';
 import { midenTokenLabel } from 'lib/remote-config/token-labels';
 import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availability';
 import { selectMidenUsdc } from 'lib/remote-config/values';
@@ -503,7 +505,7 @@ function formatFiatDisplayAmount(
 
   // Nor for an amount outside the display window, which the money helper passes through as written: expanding it
   // here writes out every digit.
-  if (!isDisplayable(displayAmount) || !quote) {
+  if (!isDisplayable(displayAmount) || !quote || usdQuoteStatus(quote) !== 'ready') {
     return undefined;
   }
 
@@ -1179,6 +1181,9 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
     earnWithdraw !== null && transaction !== undefined && earnWithdrawShowsSource(earnWithdraw, transaction.amount)
       ? earnCollateral?.faucetId
       : entry?.faucetId;
+  const pricedQuote =
+    entry?.token && !spansMultipleAssets ? tokenQuote(tokenPrices, pricedFaucetId, entry.token) : undefined;
+  useQuoteClock(quoteExpiryMs(pricedQuote));
   const approximateUsdAmount =
     pricedAmount !== undefined && entry?.token && !spansMultipleAssets
       ? formatFiatDisplayAmount(t, pricedAmount, pricedFaucetId, entry.token, tokenPrices)

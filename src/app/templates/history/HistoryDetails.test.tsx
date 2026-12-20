@@ -75,11 +75,14 @@ let mockAllAccounts: Array<{ publicKey: string; name: string; guardianEndpoint?:
   { publicKey: 'acct-B', name: 'Other' }
 ];
 interface MetadataStore {
-  tokenPrices: Record<string, { price: number }>;
+  tokenPrices: Record<string, { price: number; kind?: 'market' | 'fixed' | 'nominal'; observedAt?: number }>;
   assetsMetadata: Record<string, AssetMetadata>;
 }
 
-const mockWalletStore = create<MetadataStore>(() => ({ tokenPrices: { USDC: { price: 2 } }, assetsMetadata: {} }));
+const mockWalletStore = create<MetadataStore>(() => ({
+  tokenPrices: { USDC: { price: 2, kind: 'fixed' } },
+  assetsMetadata: {}
+}));
 let mockConfiguredNativeFaucet: string | null = 'configured-native';
 let mockChainNativeFaucet: string | null = 'chain-native';
 let mockNativeChainMetadata: { symbol: string; decimals: number } | null = { symbol: 'MIDEN', decimals: 6 };
@@ -597,7 +600,7 @@ beforeEach(() => {
   trackingStore().clearSwapOrderSchedulesForTests();
   mockAccount = { publicKey: 'acct-A', name: 'Mine' };
   mockAllAccounts = [{ publicKey: 'acct-B', name: 'Other' }];
-  mockWalletStore.setState({ tokenPrices: { USDC: { price: 2 } }, assetsMetadata: {} });
+  mockWalletStore.setState({ tokenPrices: { USDC: { price: 2, kind: 'fixed' } }, assetsMetadata: {} });
   mockConfiguredNativeFaucet = 'configured-native';
   mockChainNativeFaucet = 'chain-native';
   mockNativeChainMetadata = { symbol: 'MIDEN', decimals: 6 };
@@ -2017,7 +2020,7 @@ describe('HistoryDetails', () => {
 
     it('updates a send amount and symbol when unresolved metadata arrives without a row change', async () => {
       mockGetTokenMetadata.mockResolvedValue(DEFAULT_TOKEN_METADATA);
-      mockWalletStore.setState({ tokenPrices: { USDC: { price: 2 } } });
+      mockWalletStore.setState({ tokenPrices: { USDC: { price: 2, kind: 'fixed' } } });
       setMockRow({ ...baseSendTx, faucetId: MIDEN_USDC_FAUCET, amount: 250_000_000n });
       await renderAndLoad();
       expect(screen.queryByText(/historyDetailsFiatApprox/)).not.toBeInTheDocument();
@@ -2939,7 +2942,7 @@ describe('HistoryDetails', () => {
       // The document lists IETH, priced at ETH.
       mockBridgeSnapshot = TEST_BRIDGE_CONFIG_SNAPSHOT;
       mockGetTokenMetadata.mockResolvedValue({ symbol: 'IETH', decimals: 8 });
-      mockWalletStore.setState({ tokenPrices: { ETH: { price: 3000 } } });
+      mockWalletStore.setState({ tokenPrices: { ETH: { price: 3000, kind: 'fixed' } } });
       setMockRow({ ...baseSendTx, faucetId: TEST_TOKEN_IETH.faucetId, amount: 2n });
       await renderAndLoad();
 
@@ -5403,7 +5406,7 @@ describe('HistoryDetails', () => {
       const { formatBigInt } = jest.requireActual<typeof import('lib/i18n/numbers')>('lib/i18n/numbers');
       jest.mocked(formatAmount).mockImplementation((amount, decimals) => formatBigInt(amount, decimals));
       mockGetTokenMetadata.mockResolvedValue({ symbol: 'USDC', decimals: 6 });
-      mockWalletStore.setState({ tokenPrices: { USDC: { price: 1 } } });
+      mockWalletStore.setState({ tokenPrices: { USDC: { price: 1, kind: 'fixed' } } });
       setMockRow({
         ...bridgedSendTx,
         faucetId: MIDEN_USDC_FAUCET,
@@ -5586,7 +5589,7 @@ describe('HistoryDetails', () => {
       const { formatBigInt } = jest.requireActual<typeof import('lib/i18n/numbers')>('lib/i18n/numbers');
       jest.mocked(formatAmount).mockImplementation((amount, decimals) => formatBigInt(amount, decimals));
       mockGetTokenMetadata.mockResolvedValue({ symbol: 'USDC', decimals: 6 });
-      mockWalletStore.setState({ tokenPrices: { USDC: { price: 1 } } });
+      mockWalletStore.setState({ tokenPrices: { USDC: { price: 1, kind: 'fixed' } } });
       setMockRow({
         ...bridgedReceiveTx,
         faucetId: MIDEN_USDC_FAUCET,
@@ -5604,7 +5607,7 @@ describe('HistoryDetails', () => {
       const { formatBigInt } = jest.requireActual<typeof import('lib/i18n/numbers')>('lib/i18n/numbers');
       jest.mocked(formatAmount).mockImplementation((amount, decimals) => formatBigInt(amount, decimals));
       mockGetTokenMetadata.mockResolvedValue({ symbol: 'USDC', decimals: 6 });
-      mockWalletStore.setState({ tokenPrices: { USDC: { price: 1 } } });
+      mockWalletStore.setState({ tokenPrices: { USDC: { price: 1, kind: 'fixed' } } });
       setMockRow({
         ...bridgedReceiveTx,
         faucetId: MIDEN_USDC_FAUCET,
@@ -6089,12 +6092,30 @@ describe('HistoryDetails earn-withdraw', () => {
     expect(screen.getByText('10.5')).toBeInTheDocument();
     expect(screen.queryByText(/historyDetailsFiatApprox/)).not.toBeInTheDocument();
 
-    act(() => mockWalletStore.setState({ tokenPrices: { USDC: { price: 2 } } }));
+    act(() => mockWalletStore.setState({ tokenPrices: { USDC: { price: 2, kind: 'fixed' } } }));
     setMockRow(nativeWithdrawTx({ phase: 'delivering', sourceAmount: '9e9999999' }));
     rerender(<HistoryDetails transactionId="tx-1" />);
     await flush();
 
     expect(screen.getByText('9e9999999')).toBeInTheDocument();
+    expect(screen.queryByText(/historyDetailsFiatApprox/)).not.toBeInTheDocument();
+  });
+
+  it('omits the approximate fiat value for nominal or stale quotes', async () => {
+    mockWalletStore.setState({
+      tokenPrices: { USDC: { price: 2, kind: 'nominal', observedAt: Date.now() } }
+    });
+    setMockRow(nativeWithdrawTx({ phase: 'delivering', sourceAmount: '10.50' }));
+    const { rerender } = await renderAndLoad();
+    expect(screen.queryByText(/historyDetailsFiatApprox/)).not.toBeInTheDocument();
+
+    act(() =>
+      mockWalletStore.setState({
+        tokenPrices: { USDC: { price: 2, kind: 'market', observedAt: Date.now() - 10 * 60_000 - 1 } }
+      })
+    );
+    rerender(<HistoryDetails transactionId="tx-1" />);
+    await flush();
     expect(screen.queryByText(/historyDetailsFiatApprox/)).not.toBeInTheDocument();
   });
 

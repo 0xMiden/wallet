@@ -1135,7 +1135,9 @@ describe('EvmBridgeDepositScreen deposit reporting', () => {
     } else {
       mockNativeQuotePrice = true;
       mockPriceSymbols.set(token.midenFaucetId!, 'ETH');
-      mockTokenPrices = { ETH: { price: 2, change24h: 0, percentageChange24h: 0, kind: 'market' } };
+      mockTokenPrices = {
+        ETH: { price: 2, change24h: 0, percentageChange24h: 0, kind: 'market', observedAt: Date.now() }
+      };
     }
     answerBalance(balance);
     const quote = jest.fn(async (params: { minTokenOut: string }, _sender: string) => {
@@ -1195,6 +1197,24 @@ describe('EvmBridgeDepositScreen deposit reporting', () => {
       payout: '1.505',
       fee
     });
+  });
+
+  it('omits Fast USD fee for nominal or stale quotes and clears it on expiry', async () => {
+    const now = Date.now();
+    const { view } = await openSharedReceiveRoute(sharedNativeEpoch, FUNDED);
+    expect(screen.getByTestId('receive-fast-fee')).not.toBeEmptyDOMElement();
+
+    mockTokenPrices = {
+      ETH: { price: 2, change24h: 0, percentageChange24h: 0, kind: 'nominal', observedAt: now }
+    };
+    view.rerender(depositScreen());
+    expect(screen.getByTestId('receive-fast-fee')).toBeEmptyDOMElement();
+
+    mockTokenPrices = {
+      ETH: { price: 2, change24h: 0, percentageChange24h: 0, kind: 'market', observedAt: now - 10 * 60_000 - 1 }
+    };
+    view.rerender(depositScreen());
+    expect(screen.getByTestId('receive-fast-fee')).toBeEmptyDOMElement();
   });
 
   it('keeps manually selected Fast on definitive Fast unavailability', async () => {

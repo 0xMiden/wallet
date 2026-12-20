@@ -957,4 +957,32 @@ describe('NearDepositFlow hand-over', () => {
     render(<NearDepositFlow {...props({ pairs: PAIRS, initialPairId: '1:CIRCLE_USDC' })} />);
     expect(amountProps?.amountUsd).toBe(5);
   });
+
+  it('clears a ready market quote fallback when USD_QUOTE_MAX_AGE_MS elapses without rerendering', () => {
+    jest.useFakeTimers();
+    try {
+      const now = Date.now();
+      const ready: TokenPriceInfo = {
+        price: 150,
+        change24h: 0,
+        percentageChange24h: 0,
+        observedAt: now,
+        kind: 'market'
+      };
+      mockPriceSymbols = { wsol: 'SOL' };
+      mockTokenQuotes = { wsol: ready };
+      useWalletStore.setState({ tokenPrices: { SOL: ready } });
+      mockQuote = { loading: true, request: request(RELAY), amountUnits: 2_000_000_000n };
+
+      render(<NearDepositFlow {...props({ pairs: PAIRS, initialPairId: SOL_ID })} />);
+      expect(amountProps?.amountUsd).toBe(300);
+
+      act(() => {
+        jest.advanceTimersByTime(USD_QUOTE_MAX_AGE_MS + 1);
+      });
+      expect(amountProps?.amountUsd).toBeUndefined();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
 });

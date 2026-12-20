@@ -21,7 +21,8 @@ import type {
   OneClickQuoteResponse
 } from 'lib/one-click/types';
 import { isExtension, isMobile } from 'lib/platform';
-import { usdQuoteStatus } from 'lib/prices/amount';
+import { quoteExpiryMs, usdQuoteStatus } from 'lib/prices/amount';
+import { useQuoteClock } from 'lib/prices/use-quote-clock';
 import type { WalletAccount } from 'lib/shared/types';
 import { useWalletStore } from 'lib/store';
 import { useUserVisibleError } from 'lib/telemetry/use-user-visible-error';
@@ -377,6 +378,22 @@ export const NearDepositFlow: React.FC<NearDepositFlowProps> = ({
     }
   }, []);
 
+  // Only reuse the destination token's price feed when the origin token shares its verified price asset
+  // (e.g. BTC -> wBTC, USDC -> USDCx), and reject nominal or stale quotes.
+  const canonicalPriceAsset = (symbol: string) => {
+    const upper = symbol.toUpperCase();
+    return upper === 'USDCX' ? 'USDC' : upper;
+  };
+  const outputPriceSymbol =
+    route?.output.faucetId === undefined ? undefined : priceSymbolFor(route.output.faucetId, route.output.symbol);
+  const feedQuote =
+    route !== undefined &&
+    outputPriceSymbol !== undefined &&
+    canonicalPriceAsset(route.token.symbol) === canonicalPriceAsset(outputPriceSymbol)
+      ? tokenQuote(tokenPrices, route.output.faucetId, route.output.symbol)
+      : undefined;
+  useQuoteClock(quoteExpiryMs(feedQuote));
+
   if (pair === undefined || route === undefined) return null;
 
   const { chain, token, output } = route;
@@ -402,17 +419,6 @@ export const NearDepositFlow: React.FC<NearDepositFlowProps> = ({
   const bridgeFee = nearFeeOf(displayedQuote, token.asset.decimals, waiting, t('loading'));
   const received = displayedQuote === undefined ? undefined : nearQuoteReceived(displayedQuote, output.decimals);
   const receivedUsd = quoteUsdOf(displayedQuote?.quote.amountOutUsd);
-  // Only reuse the destination token's price feed when the origin token shares its verified price asset
-  // (e.g. BTC -> wBTC, USDC -> USDCx), and reject nominal or stale quotes.
-  const canonicalPriceAsset = (symbol: string) => {
-    const upper = symbol.toUpperCase();
-    return upper === 'USDCX' ? 'USDC' : upper;
-  };
-  const outputPriceSymbol = output.faucetId === undefined ? undefined : priceSymbolFor(output.faucetId, output.symbol);
-  const feedQuote =
-    outputPriceSymbol !== undefined && canonicalPriceAsset(token.symbol) === canonicalPriceAsset(outputPriceSymbol)
-      ? tokenQuote(tokenPrices, output.faucetId, output.symbol)
-      : undefined;
   const feedPrice = feedQuote && usdQuoteStatus(feedQuote) === 'ready' ? feedQuote.price : undefined;
   const computedFallbackUsd =
     amountUnits === undefined || amountUnits === 0n || feedPrice === undefined
