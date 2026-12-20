@@ -724,7 +724,7 @@ describe('Drawer mobile back', () => {
 });
 
 describe('Drawer iOS scroll lock prop', () => {
-  it('passes disablePreventScroll matching isIOS so vaul enables usePreventScroll on iOS', () => {
+  it('leaves disablePreventScroll unset so vaul keeps its default true on every platform', () => {
     capturedDisablePreventScroll.length = 0;
     mockIsIOS.mockReturnValue(true);
     const view = render(
@@ -743,6 +743,6 @@ describe('Drawer iOS scroll lock prop', () => {
       </Drawer>
     );
     mockIsIOS.mockReturnValue(false);
-    expect(capturedDisablePreventScroll).toEqual([true, false]);
+    expect(capturedDisablePreventScroll).toEqual([undefined, undefined]);
   });
 });

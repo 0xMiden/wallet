@@ -13,7 +13,7 @@ import { installSheetKeyframes, sheetMotionVars } from 'lib/animation';
 import { useOverlayScreenKey } from 'lib/e2e/useOverlayScreenKey';
 import { useCloseOnBack } from 'lib/mobile/useCloseOnBack';
 import { useHideNavbarWhileOpen } from 'lib/mobile/useHideNavbarWhileOpen';
-import { isExtension, isIOS } from 'lib/platform';
+import { isExtension } from 'lib/platform';
 
 import { HOST_MODAL_LAYER, useImperativeModalFocus } from './host-modal';
 import { cn } from './util';
@@ -141,9 +141,8 @@ function SheetDrawer({
         direction="bottom"
         dismissible={dismissible}
         noBodyStyles={noBodyStyles}
-        // vaul disables usePreventScroll when disablePreventScroll is falsy (isDisabled: ... || !disablePreventScroll),
-        // so passing true on iOS enables its touch lock and stops sheet drags from scrolling the page beneath.
-        disablePreventScroll={isIOS()}
+        // Leave Vaul's disablePreventScroll default (true) intact; iOS sheet-drag rubber-banding is fixed by
+        // webView?.scrollView.bounces = false in ios/App/App/AppViewController.swift:52.
       >
         {children}
       </Root>
