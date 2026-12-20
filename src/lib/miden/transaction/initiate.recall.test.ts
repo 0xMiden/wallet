@@ -270,6 +270,16 @@ describe('initiateNearIntentsSendTransaction', () => {
     });
   });
 
+  it('sets extraInputs.shieldFunding: true only when shieldFunding: true is passed', async () => {
+    await initiateNearIntentsSendTransaction(nearIntentsSend, oneClickMetadata);
+    const withoutShield = mockAdd.mock.calls.at(0)?.[0];
+    expect(withoutShield?.extraInputs).not.toHaveProperty('shieldFunding');
+
+    await initiateNearIntentsSendTransaction(nearIntentsSend, oneClickMetadata, undefined, undefined, undefined, true);
+    const withShield = mockAdd.mock.calls.at(1)?.[0];
+    expect(withShield?.extraInputs).toMatchObject({ shieldFunding: true });
+  });
+
   it.each([
     ['the sender account', { accountId: 'another-account' }],
     ['the selected sender address', { accountAddress: 'another-account' }],

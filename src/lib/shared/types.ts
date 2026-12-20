@@ -7,6 +7,7 @@ import type {
   IConsumeClaimPacketLink,
   QueuedClaimPacketCreateResult
 } from 'lib/miden/claim-links/types';
+import type { IShieldBurner, ShieldBurnerMode } from 'lib/miden/db/types';
 import type { PerpsBurnerMetadata } from 'lib/miden/perps-key/derive';
 import type { HyperliquidUserActionPayload, HyperliquidWireSignature } from 'lib/miden/perps-key/hyperliquid-digest';
 import type { PredictionsBurnerMetadata } from 'lib/miden/predictions-key/derive';
@@ -18,6 +19,7 @@ import type {
 import { MidenMessageType, MidenRequest, MidenResponse } from 'lib/miden/types';
 import { MIDEN_NETWORK_NAME } from 'lib/miden-chain/constants';
 import type { PlatformAuthCredential, PlatformUnlockCommand, PlatformUnlockResult } from 'lib/platform-auth/types';
+import type { ShieldPendingConfirmView, ShieldTabStateSnapshot } from 'lib/shield/bridge-types';
 import { TelemetryEvent } from 'lib/telemetry/types';
 import type { BurnFeeFailure } from 'lib/usdcx/burn-fee-failure';
 import { WalletType } from 'screens/onboarding/types';
@@ -148,6 +150,47 @@ export enum WalletMessageType {
   PredictionsSignUserActionResponse = 'PREDICTIONS_SIGN_USER_ACTION_RESPONSE',
   PredictionsSignBurnerEvmOpRequest = 'PREDICTIONS_SIGN_BURNER_EVM_OP_REQUEST',
   PredictionsSignBurnerEvmOpResponse = 'PREDICTIONS_SIGN_BURNER_EVM_OP_RESPONSE',
+  ShieldGetOrCreateBurnerRequest = 'SHIELD_GET_OR_CREATE_BURNER_REQUEST',
+  ShieldGetOrCreateBurnerResponse = 'SHIELD_GET_OR_CREATE_BURNER_RESPONSE',
+  ShieldRotateBurnerRequest = 'SHIELD_ROTATE_BURNER_REQUEST',
+  ShieldRotateBurnerResponse = 'SHIELD_ROTATE_BURNER_RESPONSE',
+  ShieldRetireBurnerRequest = 'SHIELD_RETIRE_BURNER_REQUEST',
+  ShieldRetireBurnerResponse = 'SHIELD_RETIRE_BURNER_RESPONSE',
+  ShieldListBurnersRequest = 'SHIELD_LIST_BURNERS_REQUEST',
+  ShieldListBurnersResponse = 'SHIELD_LIST_BURNERS_RESPONSE',
+  ShieldUpdateBurnerRequest = 'SHIELD_UPDATE_BURNER_REQUEST',
+  ShieldUpdateBurnerResponse = 'SHIELD_UPDATE_BURNER_RESPONSE',
+  ShieldDerivePreviewRequest = 'SHIELD_DERIVE_PREVIEW_REQUEST',
+  ShieldDerivePreviewResponse = 'SHIELD_DERIVE_PREVIEW_RESPONSE',
+  ShieldSignEvmOpRequest = 'SHIELD_SIGN_EVM_OP_REQUEST',
+  ShieldSignEvmOpResponse = 'SHIELD_SIGN_EVM_OP_RESPONSE',
+  ShieldSignPersonalMessageRequest = 'SHIELD_SIGN_PERSONAL_MESSAGE_REQUEST',
+  ShieldSignPersonalMessageResponse = 'SHIELD_SIGN_PERSONAL_MESSAGE_RESPONSE',
+  ShieldSignTypedDataRequest = 'SHIELD_SIGN_TYPED_DATA_REQUEST',
+  ShieldSignTypedDataResponse = 'SHIELD_SIGN_TYPED_DATA_RESPONSE',
+  ShieldGetTransitRingStatusRequest = 'SHIELD_GET_TRANSIT_RING_STATUS_REQUEST',
+  ShieldGetTransitRingStatusResponse = 'SHIELD_GET_TRANSIT_RING_STATUS_RESPONSE',
+  ShieldEnsureTransitRingRequest = 'SHIELD_ENSURE_TRANSIT_RING_REQUEST',
+  ShieldEnsureTransitRingResponse = 'SHIELD_ENSURE_TRANSIT_RING_RESPONSE',
+  ShieldTabStateUpdated = 'SHIELD_TAB_STATE_UPDATED',
+  ShieldGetActiveTabStateRequest = 'SHIELD_GET_ACTIVE_TAB_STATE_REQUEST',
+  ShieldGetActiveTabStateResponse = 'SHIELD_GET_ACTIVE_TAB_STATE_RESPONSE',
+  ShieldSetSidePanelOpenRequest = 'SHIELD_SET_SIDE_PANEL_OPEN_REQUEST',
+  ShieldSetSidePanelOpenResponse = 'SHIELD_SET_SIDE_PANEL_OPEN_RESPONSE',
+  ShieldResolveConfirmRequest = 'SHIELD_RESOLVE_CONFIRM_REQUEST',
+  ShieldResolveConfirmResponse = 'SHIELD_RESOLVE_CONFIRM_RESPONSE',
+  ShieldGetPendingConfirmRequest = 'SHIELD_GET_PENDING_CONFIRM_REQUEST',
+  ShieldGetPendingConfirmResponse = 'SHIELD_GET_PENDING_CONFIRM_RESPONSE',
+  ShieldConnectTabRequest = 'SHIELD_CONNECT_TAB_REQUEST',
+  ShieldConnectTabResponse = 'SHIELD_CONNECT_TAB_RESPONSE',
+  ShieldDisconnectTabRequest = 'SHIELD_DISCONNECT_TAB_REQUEST',
+  ShieldDisconnectTabResponse = 'SHIELD_DISCONNECT_TAB_RESPONSE',
+  ShieldSwitchChainRequest = 'SHIELD_SWITCH_CHAIN_REQUEST',
+  ShieldSwitchChainResponse = 'SHIELD_SWITCH_CHAIN_RESPONSE',
+  ShieldSetModeRequest = 'SHIELD_SET_MODE_REQUEST',
+  ShieldSetModeResponse = 'SHIELD_SET_MODE_RESPONSE',
+  ShieldSubmitInternalBatchRequest = 'SHIELD_SUBMIT_INTERNAL_BATCH_REQUEST',
+  ShieldSubmitInternalBatchResponse = 'SHIELD_SUBMIT_INTERNAL_BATCH_RESPONSE',
   GetClaimPacketSecretRequest = 'GET_CLAIM_PACKET_SECRET_REQUEST',
   GetClaimPacketSecretResponse = 'GET_CLAIM_PACKET_SECRET_RESPONSE',
   StageEphemeralClaimSecretRequest = 'STAGE_EPHEMERAL_CLAIM_SECRET_REQUEST',
@@ -262,7 +305,7 @@ export enum WalletMessageType {
   DecryptAlertEnvelopeResponse = 'DECRYPT_ALERT_ENVELOPE_RESPONSE'
 }
 
-export type WalletNotification = StateUpdated | SyncCompleted | NoteClaimStarted;
+export type WalletNotification = StateUpdated | SyncCompleted | NoteClaimStarted | ShieldTabStateUpdated;
 
 export interface WalletMessageBase {
   type: WalletMessageType | MidenMessageType;
@@ -1489,6 +1532,272 @@ export interface PredictionsSignBurnerEvmOpResponse extends WalletMessageBase {
   result: RelaySignResult;
 }
 
+export interface ShieldTransitAccountRecord {
+  transitIndex: number;
+  hdIndex: number;
+  accountId: string;
+  createdAt: number;
+}
+
+export interface ShieldTransitRingStatus {
+  enabled: boolean;
+  reason?: 'seed_removed' | 'mainnet_invite_only';
+  accounts: ShieldTransitAccountRecord[];
+}
+
+export interface ShieldBurnerPatch {
+  mode?: ShieldBurnerMode;
+  chainId?: number;
+  dirtyApprovals?: boolean;
+  activeApprovals?: IShieldBurner['activeApprovals'];
+  lastActiveAt?: number;
+}
+
+export interface ShieldSignedMessageResult {
+  signature: `0x${string}`;
+  erc1271Signature: `0x${string}`;
+  address: `0x${string}`;
+}
+
+export interface ShieldGetOrCreateBurnerRequest extends WalletMessageBase {
+  type: WalletMessageType.ShieldGetOrCreateBurnerRequest;
+  accountPublicKey: string;
+  origin: string;
+  chainId: number;
+  mode?: ShieldBurnerMode;
+}
+
+export interface ShieldGetOrCreateBurnerResponse extends WalletMessageBase {
+  type: WalletMessageType.ShieldGetOrCreateBurnerResponse;
+  burner: IShieldBurner;
+}
+
+export interface ShieldRotateBurnerRequest extends WalletMessageBase {
+  type: WalletMessageType.ShieldRotateBurnerRequest;
+  accountPublicKey: string;
+  origin: string;
+  chainId: number;
+}
+
+export interface ShieldRotateBurnerResponse extends WalletMessageBase {
+  type: WalletMessageType.ShieldRotateBurnerResponse;
+  burner: IShieldBurner;
+}
+
+export interface ShieldRetireBurnerRequest extends WalletMessageBase {
+  type: WalletMessageType.ShieldRetireBurnerRequest;
+  accountPublicKey: string;
+  origin: string;
+}
+
+export interface ShieldRetireBurnerResponse extends WalletMessageBase {
+  type: WalletMessageType.ShieldRetireBurnerResponse;
+  burner: IShieldBurner;
+}
+
+export interface ShieldListBurnersRequest extends WalletMessageBase {
+  type: WalletMessageType.ShieldListBurnersRequest;
+  accountPublicKey: string;
+  includeRetired?: boolean;
+}
+
+export interface ShieldListBurnersResponse extends WalletMessageBase {
+  type: WalletMessageType.ShieldListBurnersResponse;
+  burners: IShieldBurner[];
+}
+
+export interface ShieldUpdateBurnerRequest extends WalletMessageBase {
+  type: WalletMessageType.ShieldUpdateBurnerRequest;
+  accountPublicKey: string;
+  origin: string;
+  patch: ShieldBurnerPatch;
+}
+
+export interface ShieldUpdateBurnerResponse extends WalletMessageBase {
+  type: WalletMessageType.ShieldUpdateBurnerResponse;
+  burner: IShieldBurner;
+}
+
+export interface ShieldDerivePreviewRequest extends WalletMessageBase {
+  type: WalletMessageType.ShieldDerivePreviewRequest;
+  accountPublicKey: string;
+  startSiteIndex: number;
+  siteCount: number;
+  epochsPerSite: number;
+  startEpoch?: number;
+}
+
+export interface ShieldDerivePreviewResponse extends WalletMessageBase {
+  type: WalletMessageType.ShieldDerivePreviewResponse;
+  addresses: Array<{ siteIndex: number; epoch: number; address: `0x${string}` }>;
+}
+
+export interface ShieldSignEvmOpRequest extends WalletMessageBase {
+  type: WalletMessageType.ShieldSignEvmOpRequest;
+  accountPublicKey: string;
+  origin: string;
+  chainId: number;
+  request: RelaySignRequest;
+}
+
+export interface ShieldSignEvmOpResponse extends WalletMessageBase {
+  type: WalletMessageType.ShieldSignEvmOpResponse;
+  result: RelaySignResult;
+}
+
+export interface ShieldSignPersonalMessageRequest extends WalletMessageBase {
+  type: WalletMessageType.ShieldSignPersonalMessageRequest;
+  accountPublicKey: string;
+  origin: string;
+  message: string;
+}
+
+export interface ShieldSignPersonalMessageResponse extends WalletMessageBase {
+  type: WalletMessageType.ShieldSignPersonalMessageResponse;
+  result: ShieldSignedMessageResult;
+}
+
+export interface ShieldSignTypedDataRequest extends WalletMessageBase {
+  type: WalletMessageType.ShieldSignTypedDataRequest;
+  accountPublicKey: string;
+  origin: string;
+  chainId: number;
+  typedData: unknown;
+}
+
+export interface ShieldSignTypedDataResponse extends WalletMessageBase {
+  type: WalletMessageType.ShieldSignTypedDataResponse;
+  result: ShieldSignedMessageResult;
+}
+
+export interface ShieldGetTransitRingStatusRequest extends WalletMessageBase {
+  type: WalletMessageType.ShieldGetTransitRingStatusRequest;
+  accountPublicKey: string;
+}
+
+export interface ShieldGetTransitRingStatusResponse extends WalletMessageBase {
+  type: WalletMessageType.ShieldGetTransitRingStatusResponse;
+  status: ShieldTransitRingStatus;
+}
+
+export interface ShieldEnsureTransitRingRequest extends WalletMessageBase {
+  type: WalletMessageType.ShieldEnsureTransitRingRequest;
+  accountPublicKey: string;
+}
+
+export interface ShieldEnsureTransitRingResponse extends WalletMessageBase {
+  type: WalletMessageType.ShieldEnsureTransitRingResponse;
+  status: ShieldTransitRingStatus;
+}
+
+export interface ShieldTabStateUpdated extends WalletMessageBase {
+  type: WalletMessageType.ShieldTabStateUpdated;
+  state: ShieldTabStateSnapshot;
+}
+
+export interface ShieldGetActiveTabStateRequest extends WalletMessageBase {
+  type: WalletMessageType.ShieldGetActiveTabStateRequest;
+  accountPublicKey?: string;
+}
+
+export interface ShieldGetActiveTabStateResponse extends WalletMessageBase {
+  type: WalletMessageType.ShieldGetActiveTabStateResponse;
+  state: ShieldTabStateSnapshot;
+}
+
+export interface ShieldSetSidePanelOpenRequest extends WalletMessageBase {
+  type: WalletMessageType.ShieldSetSidePanelOpenRequest;
+  open: boolean;
+}
+
+export interface ShieldSetSidePanelOpenResponse extends WalletMessageBase {
+  type: WalletMessageType.ShieldSetSidePanelOpenResponse;
+}
+
+export interface ShieldResolveConfirmRequest extends WalletMessageBase {
+  type: WalletMessageType.ShieldResolveConfirmRequest;
+  confirmId: string;
+  approved: boolean;
+  clampedCalls?: Array<{ to: `0x${string}`; value: string; data: `0x${string}` }>;
+}
+
+export interface ShieldResolveConfirmResponse extends WalletMessageBase {
+  type: WalletMessageType.ShieldResolveConfirmResponse;
+  resolved: boolean;
+}
+
+export interface ShieldGetPendingConfirmRequest extends WalletMessageBase {
+  type: WalletMessageType.ShieldGetPendingConfirmRequest;
+  confirmId: string;
+}
+
+export interface ShieldGetPendingConfirmResponse extends WalletMessageBase {
+  type: WalletMessageType.ShieldGetPendingConfirmResponse;
+  confirm: ShieldPendingConfirmView | null;
+}
+
+export interface ShieldConnectTabRequest extends WalletMessageBase {
+  type: WalletMessageType.ShieldConnectTabRequest;
+  accountPublicKey: string;
+  origin: string;
+  chainId?: number;
+  mode?: ShieldBurnerMode;
+}
+
+export interface ShieldConnectTabResponse extends WalletMessageBase {
+  type: WalletMessageType.ShieldConnectTabResponse;
+  state: ShieldTabStateSnapshot;
+}
+
+export interface ShieldDisconnectTabRequest extends WalletMessageBase {
+  type: WalletMessageType.ShieldDisconnectTabRequest;
+  origin: string;
+}
+
+export interface ShieldDisconnectTabResponse extends WalletMessageBase {
+  type: WalletMessageType.ShieldDisconnectTabResponse;
+  state: ShieldTabStateSnapshot;
+}
+
+export interface ShieldSwitchChainRequest extends WalletMessageBase {
+  type: WalletMessageType.ShieldSwitchChainRequest;
+  accountPublicKey: string;
+  origin: string;
+  chainId: number;
+}
+
+export interface ShieldSwitchChainResponse extends WalletMessageBase {
+  type: WalletMessageType.ShieldSwitchChainResponse;
+  state: ShieldTabStateSnapshot;
+}
+
+export interface ShieldSetModeRequest extends WalletMessageBase {
+  type: WalletMessageType.ShieldSetModeRequest;
+  accountPublicKey: string;
+  origin: string;
+  mode: ShieldBurnerMode;
+}
+
+export interface ShieldSetModeResponse extends WalletMessageBase {
+  type: WalletMessageType.ShieldSetModeResponse;
+  state: ShieldTabStateSnapshot;
+}
+
+export interface ShieldSubmitInternalBatchRequest extends WalletMessageBase {
+  type: WalletMessageType.ShieldSubmitInternalBatchRequest;
+  accountPublicKey: string;
+  origin: string;
+  chainId: number;
+  calls: Array<{ to: `0x${string}`; value: string; data: `0x${string}` }>;
+  target?: { siteIndex: number; epoch: number };
+}
+
+export interface ShieldSubmitInternalBatchResponse extends WalletMessageBase {
+  type: WalletMessageType.ShieldSubmitInternalBatchResponse;
+  jobId: `0x${string}`;
+  txHash: `0x${string}`;
+}
+
 export interface StageEphemeralClaimSecretRequest extends WalletMessageBase {
   type: WalletMessageType.StageEphemeralClaimSecretRequest;
   txId: string;
@@ -2032,6 +2341,26 @@ export type WalletRequest =
   | PredictionsSignL1ActionRequest
   | PredictionsSignUserActionRequest
   | PredictionsSignBurnerEvmOpRequest
+  | ShieldGetOrCreateBurnerRequest
+  | ShieldRotateBurnerRequest
+  | ShieldRetireBurnerRequest
+  | ShieldListBurnersRequest
+  | ShieldUpdateBurnerRequest
+  | ShieldDerivePreviewRequest
+  | ShieldSignEvmOpRequest
+  | ShieldSignPersonalMessageRequest
+  | ShieldSignTypedDataRequest
+  | ShieldGetTransitRingStatusRequest
+  | ShieldEnsureTransitRingRequest
+  | ShieldGetActiveTabStateRequest
+  | ShieldSetSidePanelOpenRequest
+  | ShieldResolveConfirmRequest
+  | ShieldGetPendingConfirmRequest
+  | ShieldConnectTabRequest
+  | ShieldDisconnectTabRequest
+  | ShieldSwitchChainRequest
+  | ShieldSetModeRequest
+  | ShieldSubmitInternalBatchRequest
   | GetClaimPacketSecretRequest
   | StageEphemeralClaimSecretRequest
   | DeleteEphemeralClaimSecretRequest
@@ -2146,6 +2475,26 @@ export type WalletResponse =
   | PredictionsSignL1ActionResponse
   | PredictionsSignUserActionResponse
   | PredictionsSignBurnerEvmOpResponse
+  | ShieldGetOrCreateBurnerResponse
+  | ShieldRotateBurnerResponse
+  | ShieldRetireBurnerResponse
+  | ShieldListBurnersResponse
+  | ShieldUpdateBurnerResponse
+  | ShieldDerivePreviewResponse
+  | ShieldSignEvmOpResponse
+  | ShieldSignPersonalMessageResponse
+  | ShieldSignTypedDataResponse
+  | ShieldGetTransitRingStatusResponse
+  | ShieldEnsureTransitRingResponse
+  | ShieldGetActiveTabStateResponse
+  | ShieldSetSidePanelOpenResponse
+  | ShieldResolveConfirmResponse
+  | ShieldGetPendingConfirmResponse
+  | ShieldConnectTabResponse
+  | ShieldDisconnectTabResponse
+  | ShieldSwitchChainResponse
+  | ShieldSetModeResponse
+  | ShieldSubmitInternalBatchResponse
   | GetClaimPacketSecretResponse
   | StageEphemeralClaimSecretResponse
   | DeleteEphemeralClaimSecretResponse
