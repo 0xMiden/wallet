@@ -2940,7 +2940,7 @@ export class MidenClientInterface {
           const request = TransactionRequest.deserialize(requestBytes);
           execution = observeTransactionExecutionRequest(request, 'ordinary_new_transaction');
           const executed = await this.client.transactions.executeRequest(accountId, request);
-          assertIgnoredInputNotesConsumed(request, () => executed.result.executedTransaction(), { ownsExecuted: true });
+          assertIgnoredInputNotesConsumed(request, () => executed.result.executedTransaction());
           recordProveTiming('newTransaction staged: executeRequest returned; proving');
           if (attempt.provesInWorker()) return await this.submitWorkerProof(executed, attempt, onStage);
           // A dApp transaction or an Agglayer bridge the node accepted must not end Failed, which
@@ -3150,7 +3150,7 @@ export class MidenClientInterface {
         recordProveTiming(
           `proveLocallyViaOffscreen executeTransaction returned in ${(performance.now() - tExec).toFixed(0)}ms`
         );
-        assertIgnoredInputNotesConsumed(request, () => r.executedTransaction(), { ownsExecuted: true });
+        assertIgnoredInputNotesConsumed(request, () => r.executedTransaction());
         return r;
       });
       recordProveTiming('proveLocallyViaOffscreen exited SDK-lock execute block; serializing');

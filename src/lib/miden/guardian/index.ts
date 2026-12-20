@@ -895,7 +895,7 @@ export class MultisigService {
     try {
       summary = await executeForSummaryAtTip(client, this.accountId, request);
       assertWasmHoldCurrent(hold, `${label}: after the summary execution`);
-      assertIgnoredInputNotesConsumed(request, () => summary!);
+      assertIgnoredInputNotesConsumed(request, () => summary!, { ownsExecuted: false });
       const commitmentHex = readWasmHandle(summary.toCommitment(), commitment =>
         normalizeProposalHexWord(commitment.toHex())
       );

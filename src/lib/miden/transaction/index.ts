@@ -3508,7 +3508,7 @@ const runGuardianPipeline = async (
       const executed = await midenClient.client.transactions.executeRequest(accountId, tr);
       if (tr.ignoresInvalidInputNotes?.() === true) {
         assertStillHoldingLock(hold, 'before checking ignored input notes');
-        assertIgnoredInputNotesConsumed(tr, () => executed.result.executedTransaction(), { ownsExecuted: true });
+        assertIgnoredInputNotesConsumed(tr, () => executed.result.executedTransaction());
       }
       return { executed, canarySubmitDeadline };
     };

@@ -1223,7 +1223,7 @@ const DISPATCH: Record<string, DispatchFn> = {
           // points that are still provably PRE-SUBMIT, so the throw cannot cost a write
           // that already reached the network.
           assertWasmHoldCurrent(hold, 'in the guardian pipeline before proving');
-          assertIgnoredInputNotesConsumed(tr, () => executedTx.result.executedTransaction(), { ownsExecuted: true });
+          assertIgnoredInputNotesConsumed(tr, () => executedTx.result.executedTransaction());
           // A re-execution stays on 'proving', as the inline pipeline does.
           if (!reexecuting) postStageEvent(context, 'proving');
           const txResult = executedTx.result;
