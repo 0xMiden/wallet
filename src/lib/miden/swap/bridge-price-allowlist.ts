@@ -1,3 +1,4 @@
+import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
 import {
   type BridgeConfigSnapshot,
   ensureBridgeConfigForNetwork,
@@ -57,6 +58,6 @@ export function bridgePriceAllowlist(network?: string): PricedFaucet[] {
 
 /** Hydrate `network`'s bridge config and await any needed fetch or derivation before reporting allowlist readiness. */
 export async function ensureBridgePriceAllowlist(network?: string): Promise<BridgePriceAllowlistStatus> {
-  const snapshot = await ensureBridgeConfigForNetwork(network, isBridgeAllowlistComplete);
+  const snapshot = await ensureBridgeConfigForNetwork(network ?? getEffectiveNetworkName(), isBridgeAllowlistComplete);
   return statusFromSnapshot(snapshot);
 }

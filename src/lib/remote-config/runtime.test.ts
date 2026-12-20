@@ -2521,7 +2521,7 @@ describe('ensureBridgeConfigForNetwork', () => {
 
   it('waits for refresh and derivation when isReady is false and avoids remote fetch on unconfigured localnet', async () => {
     mockNetwork = 'localnet';
-    const localSnapshot = await ensureBridgeConfigForNetwork('localnet');
+    const localSnapshot = await ensureBridgeConfigForNetwork('localnet', s => s.config !== null);
     expect(localSnapshot).toMatchObject({ network: 'localnet', hydrated: true, config: null });
     expect(mockFetch).not.toHaveBeenCalled();
 
@@ -2571,5 +2571,43 @@ describe('ensureBridgeConfigForNetwork', () => {
     jest.advanceTimersByTime(60_000);
     await ensureBridgeConfigForNetwork('testnet', isComplete);
     expect(mockFetch).toHaveBeenCalledTimes(2);
+  });
+
+  it('starts a non-blocking background refresh for a stale ready snapshot on the active network even when hidden', async () => {
+    const savedVisibility = Object.getOwnPropertyDescriptor(document, 'visibilityState');
+    Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
+    try {
+      mockNetwork = 'testnet';
+      seed(5, { network: 'testnet' });
+      const fetchGate = gate();
+      mockFetch.mockImplementationOnce(async network => {
+        await fetchGate.opened;
+        return storeEntry(network, 6);
+      });
+      jest.advanceTimersByTime(HEALTHY_POLL_MS + 1);
+
+      const snapshot = await ensureBridgeConfigForNetwork('testnet', s => s.config !== null);
+      expect(snapshot.config?.version).toBe(5);
+      await flush();
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+      expect(mockFetch).toHaveBeenCalledWith('testnet');
+
+      fetchGate.release();
+      await flush();
+      expect(getBridgeConfigSnapshot('testnet').config?.version).toBe(6);
+    } finally {
+      if (savedVisibility) Object.defineProperty(document, 'visibilityState', savedVisibility);
+    }
+  });
+
+  it('does not start a refresh or scheduler when called for an inactive network', async () => {
+    mockNetwork = 'testnet';
+    seed(4, { network: 'mainnet' });
+    jest.advanceTimersByTime(HEALTHY_POLL_MS + 1);
+
+    const snapshot = await ensureBridgeConfigForNetwork('mainnet', s => s.config !== null);
+    await flush();
+    expect(snapshot.network).toBe('mainnet');
+    expect(mockFetch).not.toHaveBeenCalled();
   });
 });

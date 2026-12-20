@@ -533,11 +533,18 @@ function ensureScheduler(): void {
   void check('foreground');
 }
 
-async function hydrateCurrent(): Promise<NetworkState> {
+async function hydrateNetwork(network: string): Promise<NetworkState> {
   for (;;) {
-    const state = stateFor(getEffectiveNetworkName());
+    const state = stateFor(network);
     await hydrate(state);
     // The network can change, and a test reset can forget the entry, while the read is out.
+    if (states.get(network) === state) return state;
+  }
+}
+
+async function hydrateCurrent(): Promise<NetworkState> {
+  for (;;) {
+    const state = await hydrateNetwork(getEffectiveNetworkName());
     if (state.network === getEffectiveNetworkName() && states.get(state.network) === state) return state;
   }
 }
@@ -572,43 +579,44 @@ export async function ensureBridgeConfig(): Promise<BridgeConfigSnapshot> {
  * Skips the network check on networks without a published config unless a document is already stored.
  */
 export async function ensureBridgeConfigForNetwork(
-  network: string = getEffectiveNetworkName(),
-  isReady: (snapshot: BridgeConfigSnapshot) => boolean = snapshot => snapshot.config !== null
+  network: string,
+  isReady: (snapshot: BridgeConfigSnapshot) => boolean
 ): Promise<BridgeConfigSnapshot> {
-  let state: NetworkState;
-  for (;;) {
-    state = stateFor(network);
-    await hydrate(state);
-    if (states.get(network) === state) break;
-  }
+  const state = await hydrateNetwork(network);
   if (!hasPublishedBridgeConfig(network) && !state.stored) {
     return state.snapshot;
   }
-  if (!isReady(state.snapshot) && getEffectiveNetworkName() === network) {
-    if (state.refreshing) {
-      await state.refreshing;
-    } else if (
-      state.onDemandFailures > 0 &&
-      !isCheckDue(state.onDemandFailedAt, backoffDelay(state.onDemandFailures))
-    ) {
-      return state.snapshot;
-    } else {
-      await startRefresh(state);
-    }
-    if (getEffectiveNetworkName() === network) {
-      if (isReady(state.snapshot)) {
-        state.onDemandFailures = 0;
-        state.onDemandFailedAt = 0;
+  if (getEffectiveNetworkName() === network) {
+    if (!isReady(state.snapshot)) {
+      if (state.refreshing) {
+        await state.refreshing;
+      } else if (
+        state.onDemandFailures > 0 &&
+        !isCheckDue(state.onDemandFailedAt, backoffDelay(state.onDemandFailures))
+      ) {
+        return state.snapshot;
       } else {
-        state.onDemandFailures += 1;
-        state.onDemandFailedAt = Date.now();
+        await startRefresh(state);
+      }
+      if (getEffectiveNetworkName() === network) {
+        if (isReady(state.snapshot)) {
+          state.onDemandFailures = 0;
+          state.onDemandFailedAt = 0;
+        } else {
+          state.onDemandFailures += 1;
+          state.onDemandFailedAt = Date.now();
+        }
+      }
+    } else {
+      state.onDemandFailures = 0;
+      state.onDemandFailedAt = 0;
+      // Preserve initBridgeConfig's on-use staleness refresh for documentless realms (the service worker).
+      if (isDue(state, state.failures > 0 ? backoffDelay(state.failures) : HEALTHY_POLL_MS)) {
+        void startRefresh(state);
       }
     }
-  } else if (isReady(state.snapshot)) {
-    state.onDemandFailures = 0;
-    state.onDemandFailedAt = 0;
+    ensureScheduler();
   }
-  ensureScheduler();
   return state.snapshot;
 }
 
