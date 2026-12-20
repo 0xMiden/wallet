@@ -26,15 +26,6 @@ type DriftStoreCache = {
 // Full Account handles stay in the owning realm.
 const driftSnapshots = new WeakMap<AccountStore, DriftStoreCache>();
 
-function freeOnError(handle: { free?: () => void }, error: unknown): void {
-  if (isWasmTrap(error)) return;
-  try {
-    handle.free?.();
-  } catch {
-    // Preserve the original failure when unwinding after an invalid or poisoned read.
-  }
-}
-
 function freeHeaders(headers: { free?: () => void }[], unwinding: boolean): void {
   let firstError: unknown;
   let hasError = false;
@@ -130,7 +121,7 @@ export async function readGuardianDriftCommitment(
   try {
     check('after the full Guardian drift account read');
   } catch (error) {
-    if (account) freeOnError(account, error);
+    if (account && !isWasmTrap(error)) freeHeaders([account], true);
     throw error;
   }
   if (!account) return null;
@@ -175,7 +166,7 @@ export async function readGuardianSyncAccount<T extends AccountIdentity>(
   try {
     check('after the full Guardian sync account read');
   } catch (error) {
-    if (account && account !== cachedAccount) freeOnError(account, error);
+    if (account && account !== cachedAccount && !isWasmTrap(error)) freeHeaders([account], true);
     throw error;
   }
   return account;

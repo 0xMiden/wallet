@@ -461,6 +461,46 @@ it('propagates a trap from getGuardianCommitmentFromAccount without freeing or c
   expect(accounts.get).toHaveBeenCalledTimes(2);
 });
 
+it('propagates a trap from account.free while unwinding a non-trap check error', async () => {
+  const freeTrap = new WebAssembly.RuntimeError('free trapped');
+  const driftAccount = header(stateA);
+  driftAccount.value.free.mockImplementation(() => {
+    throw freeTrap;
+  });
+  const driftAccounts = {
+    list: jest.fn(),
+    get: jest.fn(async () => {
+      jest.mocked(cacheScope).mockReturnValue('testnet');
+      return driftAccount.value;
+    }) as jest.Mock
+  };
+  await expect(readGuardianDriftCommitment(driftAccounts, id, assertLive)).rejects.toBe(freeTrap);
+  expect(driftAccount.value.free).toHaveBeenCalledTimes(1);
+
+  jest.mocked(cacheScope).mockReturnValue('mainnet');
+  const cached = header(stateA);
+  const syncAccount = header(stateB);
+  syncAccount.value.free.mockImplementation(() => {
+    throw freeTrap;
+  });
+  const readFullAccount = jest.fn(async () => {
+    jest.mocked(cacheScope).mockReturnValue('testnet');
+    return syncAccount.value;
+  });
+  await expect(
+    readGuardianSyncAccount(
+      { list: jest.fn().mockResolvedValue([]) },
+      cached.value,
+      id,
+      () => cached.value,
+      readFullAccount,
+      assertLive
+    )
+  ).rejects.toBe(freeTrap);
+  expect(syncAccount.value.free).toHaveBeenCalledTimes(1);
+  expect(cached.value.free).not.toHaveBeenCalled();
+});
+
 it('propagates traps and kills from header.free on fallback and frees remaining headers on normal return', async () => {
   const accounts = { list: jest.fn(), get: jest.fn().mockResolvedValue(header(stateA).value) };
   jest.mocked(getGuardianCommitmentFromAccount).mockReturnValue(guardianA);
