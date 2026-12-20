@@ -178,7 +178,9 @@ export const BridgeSuccess: FC<BridgeSuccessProps> = ({
           <span>
             {isUsdcx
               ? t(payoutFailed ? 'usdcxPayoutFailed' : 'usdcxCircleWithdrawalNotice')
-              : t('bridgeTrackedInActivity', { network: networkName ?? '' })}
+              : networkName
+                ? t('bridgeTrackedInActivity', { network: networkName })
+                : t('bridgeTrackedInActivityNoNetwork')}
           </span>
         </p>
         {isUsdcx && bridgeStatus === 'payoutDelayed' && (

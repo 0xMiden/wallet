@@ -465,6 +465,7 @@
   "youBridged": "You bridged",
   "bridgedToNetwork": "to $network$",
   "bridgeTrackedInActivity": "Your funds have left Miden. Activity tracks them until they arrive on $network$.",
+  "bridgeTrackedInActivityNoNetwork": "Your funds have left Miden. Activity tracks them until they arrive.",
   "privateKey": "Private Key",
   "mnemonic": "Mnemonic",
   "password": "Password",
