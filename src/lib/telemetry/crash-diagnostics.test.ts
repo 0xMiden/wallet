@@ -21,6 +21,7 @@ import {
   withCompletionStep,
   withProposalStep
 } from './crash-diagnostics';
+import { annotateProofFreshnessUnknown, annotateStaleProof } from './proof-freshness-diagnostics';
 import { annotatePurchaseBuild, snapshotPurchaseBuild } from './purchase-build-diagnostics';
 import { USER_ERROR_SURFACES } from './user-visible-error';
 
@@ -1305,4 +1306,37 @@ it('replaces stale purchase_build step and reason when an Error is reused by a l
     completionStep: 'result_read',
     proposalStep: 'purchase_build'
   });
+});
+
+it('keeps proof-freshness diagnostics on the root error only and ignores forged annotateCrash fields', () => {
+  const unknownError = new Error('tip read failed');
+  const unknownDiag = {
+    proofFreshnessReason: 'timeout_after_error',
+    proofFreshnessPhase: 'after_gate',
+    proofFreshnessAttempts: '2',
+    proofFreshnessErrorClass: 'network'
+  } as const;
+  annotateProofFreshnessUnknown(unknownError, unknownDiag);
+  expect(snapshotCrashDiagnostics(unknownError)).toEqual(unknownDiag);
+  expect(snapshotCrashDiagnostics(new Error('wrapper', { cause: unknownError }))).not.toHaveProperty(
+    'proofFreshnessReason'
+  );
+
+  const staleError = new Error('proof stale');
+  const staleDiag = {
+    staleProofReason: 'budget_exceeded',
+    staleProofPhase: 'before_gate',
+    staleProofReexecutions: '1',
+    staleProofPace: 'over_48s'
+  } as const;
+  annotateStaleProof(staleError, staleDiag);
+  expect(snapshotCrashDiagnostics(staleError)).toEqual(staleDiag);
+  expect(snapshotCrashDiagnostics(new Error('wrapper', { cause: staleError }))).not.toHaveProperty('staleProofReason');
+
+  const forged = new Error('forged');
+  annotateCrash(forged, {
+    proofFreshnessReason: 'timeout_silent',
+    staleProofReason: 'max_reexecutions'
+  });
+  expect(snapshotCrashDiagnostics(forged)).toEqual({});
 });

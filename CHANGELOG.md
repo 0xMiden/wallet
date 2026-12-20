@@ -2,6 +2,7 @@
 
 ## 1.19.7 (TBD)
 
+- [FIX][all] Attach closed-enum diagnostics when a transaction stops before submit for an unreadable chain tip (`proof_freshness_unknown`) or a stale proof (`stale_proof`), including across the extension offscreen boundary, without sending raw error text, block numbers, exact durations, or identifiers.
 - [FIX][all] Attach closed-enum failure reasons when an Arcade GameCoin purchase request build fails (including across the extension offscreen boundary), without sending note IDs, addresses, amounts, or error text.
 - [FIX][all] Stop classifying unverified consume-note authentication failures as storage errors in telemetry.
 - [CHORE][extension] Record non-shared and smaller shared memory grow probes, the current extension view, and whether the offscreen view is open on WebAssembly startup traps, and recognize RuntimeError values reconstructed across the SDK worker boundary during client creation.

@@ -5734,7 +5734,13 @@ describe('offscreen/main — OFFSCREEN_CALL dispatch (issue #260)', () => {
       expect(sendResponse.mock.calls[0][0]).toMatchObject({
         ok: false,
         errorName: 'StaleProofError',
-        errorBeforeSubmit: true
+        errorBeforeSubmit: true,
+        errorStaleProof: {
+          staleProofReason: 'max_reexecutions',
+          staleProofPhase: 'before_gate',
+          staleProofReexecutions: '2',
+          staleProofPace: 'under_16s'
+        }
       });
       expect(events).toEqual(['executing', 'execute', 'proving', 'execute', 'execute']);
       expect(G.__off.guardianSubmitProven).not.toHaveBeenCalled();
@@ -5783,7 +5789,13 @@ describe('offscreen/main — OFFSCREEN_CALL dispatch (issue #260)', () => {
       expect(sendResponse.mock.calls[0][0]).toMatchObject({
         ok: false,
         errorName: 'ProofFreshnessUnknownError',
-        errorBeforeSubmit: true
+        errorBeforeSubmit: true,
+        errorProofFreshnessUnknown: {
+          proofFreshnessReason: 'rejected',
+          proofFreshnessPhase: 'before_gate',
+          proofFreshnessAttempts: '2',
+          proofFreshnessErrorClass: 'other'
+        }
       });
       expect(sendResponse.mock.calls[0][0].error).toContain('node down');
       expect(sendResponse.mock.calls[0][0].error).not.toContain('3000 ms');
@@ -6029,7 +6041,13 @@ describe('offscreen/main — OFFSCREEN_CALL dispatch (issue #260)', () => {
       expect(sendResponse.mock.calls[0][0]).toMatchObject({
         ok: false,
         errorName: 'StaleProofError',
-        errorBeforeSubmit: true
+        errorBeforeSubmit: true,
+        errorStaleProof: {
+          staleProofReason: 'retract_failed',
+          staleProofPhase: 'after_gate',
+          staleProofReexecutions: '0',
+          staleProofPace: 'under_16s'
+        }
       });
       expect(events).toEqual(['executing', 'execute', 'proving', 'gate', 'gate:retract-refused']);
       expect(G.__off.guardianExecuteRequest).toHaveBeenCalledTimes(1);

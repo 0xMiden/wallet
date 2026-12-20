@@ -112,7 +112,7 @@ import {
   withDelegatedProveTimeout
 } from 'lib/miden/sdk/miden-client-interface';
 import { reducePswapLineage } from 'lib/miden/sdk/pswap-lineage';
-import { readChainTip } from 'lib/miden/sdk/pswap-order-note';
+import { isPswapReadUnsettledError, readChainTip } from 'lib/miden/sdk/pswap-order-note';
 import {
   ApplyAfterSubmitError,
   extractLanded,
@@ -141,6 +141,7 @@ import {
 import { setNativeAssetPublisher } from 'lib/miden-chain/native-asset';
 import { withRpcTimeout } from 'lib/miden-chain/rpc-timeout';
 import { assertOneClickDeadline } from 'lib/one-click/deadline';
+import { snapshotProofFreshnessUnknown, snapshotStaleProof } from 'lib/telemetry/proof-freshness-diagnostics';
 import { snapshotPurchaseBuild } from 'lib/telemetry/purchase-build-diagnostics';
 import { reportProve, setOperationTransport } from 'lib/telemetry/report-operation';
 import {
@@ -1354,6 +1355,7 @@ const DISPATCH: Record<string, DispatchFn> = {
           executeAndProve,
           expirationBlockOf: proven => proven.evidence.expirationBlock,
           readTip: readChainTip,
+          isUnsettledTipRead: isPswapReadUnsettledError,
           assertLive: () => assertWasmHoldCurrent(hold, 'in the guardian pipeline after reading the chain tip'),
           budgetMs: OFFSCREEN_PROOF_BUDGET_MS,
           submitGate: {
@@ -1955,6 +1957,12 @@ async function handleCall(msg: OffscreenCallRequest, sendResponse: (r?: unknown)
       errorLanded,
       errorPurchaseBuildReason:
         msg?.method === 'buildPswapConsumeRequest' ? snapshotPurchaseBuild(err)?.purchaseBuildReason : undefined,
+      errorProofFreshnessUnknown:
+        msg?.method === 'guardianPipeline' && errorName === 'ProofFreshnessUnknownError'
+          ? snapshotProofFreshnessUnknown(err)
+          : undefined,
+      errorStaleProof:
+        msg?.method === 'guardianPipeline' && errorName === 'StaleProofError' ? snapshotStaleProof(err) : undefined,
       errorTransactionExecution: snapshotTransactionExecution(err),
       // The error CLASS, for the classifications that key off it rather than off
       // a code — today `WasmClientPoisonedError` from this realm's own lock

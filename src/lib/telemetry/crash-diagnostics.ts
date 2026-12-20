@@ -30,6 +30,12 @@ import {
   type GuardianProvingDiagnostics
 } from './guardian-proving-diagnostics';
 import { snapshotOffscreenDeadlineForCrash, type OffscreenDeadlineDiagnostics } from './offscreen-deadline-diagnostics';
+import {
+  snapshotProofFreshnessUnknown,
+  snapshotStaleProof,
+  type ProofFreshnessUnknownDiagnostics,
+  type StaleProofDiagnostics
+} from './proof-freshness-diagnostics';
 import { snapshotProofWaitAvailability, type ProofWaitAvailability } from './proof-wait-availability-diagnostics';
 import {
   clearProposalCreateDiagnostics,
@@ -208,6 +214,8 @@ export type CrashDiagnostics = Partial<
   ProposalCreateDiagnostics &
     GuardianProvingDiagnostics &
     OffscreenDeadlineDiagnostics &
+    ProofFreshnessUnknownDiagnostics &
+    StaleProofDiagnostics &
     PurchaseBuildDiagnostics &
     TerminalReportDiagnostics & { proofWaitAvailability: ProofWaitAvailability }
 > &
@@ -775,6 +783,14 @@ export function snapshotCrashDiagnostics(error: unknown): CrashDiagnostics {
     'proofWaitAvailability',
     'proposalCreateApi',
     'proposalCreateFamily',
+    'proofFreshnessReason',
+    'proofFreshnessPhase',
+    'proofFreshnessAttempts',
+    'proofFreshnessErrorClass',
+    'staleProofReason',
+    'staleProofPhase',
+    'staleProofReexecutions',
+    'staleProofPace',
     'purchaseBuildReason',
     'guardianProvingSubstep',
     'offscreenDeadlineMethod',
@@ -796,6 +812,7 @@ export function snapshotCrashDiagnostics(error: unknown): CrashDiagnostics {
     (snapshot.proposalStep === undefined || snapshot.proposalStep === 'purchase_build')
   )
     Object.assign(snapshot, snapshotPurchaseBuild(error));
+  Object.assign(snapshot, snapshotProofFreshnessUnknown(error), snapshotStaleProof(error));
   Object.assign(snapshot, snapshotGuardianProving(error));
   Object.assign(snapshot, snapshotOffscreenDeadlineForCrash(error));
   Object.assign(snapshot, snapshotTerminalReport(error));
