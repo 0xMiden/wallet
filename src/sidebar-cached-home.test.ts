@@ -82,6 +82,7 @@ const SHARED_BASE_AND_LAYOUT_SELECTORS = [
   'html[data-ios-wallet-canvas] [data-tabbar-footer="true"]',
   '[data-tabbar-footer="true"]',
   'body[data-hide-navbar] [data-tabbar-footer="true"]',
+  'body[data-hide-navbar] [data-tabbar-footer="true"] nav',
   '[data-navbar-cushion="true"]',
   'body[data-hide-navbar] [data-navbar-cushion="true"]',
   '[data-tab-layout="floating"]',
