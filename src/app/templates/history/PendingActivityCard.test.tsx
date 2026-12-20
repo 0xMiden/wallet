@@ -12,7 +12,12 @@ import { markActivityRead, resetActivityReadState } from 'lib/settings/activity-
 import { reportUserVisibleError } from 'lib/telemetry/user-visible-error';
 import { formatErrorReport } from 'lib/ui/error-report';
 
-import { PendingActivityCard, type PendingActivityItem, type PendingActivityStatus } from './PendingActivityCard';
+import {
+  isActivityClaimWaiting,
+  PendingActivityCard,
+  type PendingActivityItem,
+  type PendingActivityStatus
+} from './PendingActivityCard';
 
 const mockNavigate = jest.fn();
 
@@ -952,6 +957,11 @@ describe('Guardian wait on a pending card (#1666)', () => {
   });
 
   describe('peer swap payback hold (#2665)', () => {
+    beforeEach(() => {
+      localStorage.clear();
+      resetActivityReadState();
+    });
+
     afterEach(() => {
       jest.useRealTimers();
     });
@@ -1015,6 +1025,27 @@ describe('Guardian wait on a pending card (#1666)', () => {
       );
 
       expect(screen.getByTestId('pending-activity-hint')).toHaveAttribute('data-tone', 'neutral');
+    });
+
+    it('suppresses waiting, Decline, and unread dot while held, then restores them once expired', () => {
+      jest.useFakeTimers();
+      jest.setSystemTime(1_800_000_000_000);
+      const peerPaybackHoldUntil = Math.floor(Date.now() / 1000) + 300;
+      const heldItem: PendingActivityItem = { note, status: 'pending', peerPaybackHoldUntil };
+
+      expect(isActivityClaimWaiting(heldItem, true)).toBe(false);
+
+      const { rerender } = render(
+        <PendingActivityCard item={heldItem} onAccept={jest.fn()} onReject={jest.fn()} />
+      );
+      expect(screen.getByRole('button', { name: 'activityRejectTransfer' })).toBeDisabled();
+      expect(screen.queryByTestId('pending-activity-unread')).toBeNull();
+
+      const releasedItem: PendingActivityItem = { note, status: 'pending' };
+      expect(isActivityClaimWaiting(releasedItem, true)).toBe(true);
+      rerender(<PendingActivityCard item={releasedItem} onAccept={jest.fn()} onReject={jest.fn()} />);
+      expect(screen.getByRole('button', { name: 'activityRejectTransfer' })).toBeEnabled();
+      expect(screen.getByTestId('pending-activity-unread')).toBeInTheDocument();
     });
   });
 });

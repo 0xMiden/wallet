@@ -85,9 +85,9 @@ function claimActionState(item: PendingActivityItem) {
 }
 
 export function isActivityClaimWaiting(item: PendingActivityItem, hiddenLoaded: boolean): boolean {
+  if (item.peerPaybackHoldUntil !== undefined) return false;
   const { canAccept, feeBlocked, held } = claimActionState(item);
-  const canAcceptOrRetry =
-    item.holdUntil === undefined && item.peerPaybackHoldUntil === undefined && ((canAccept && !feeBlocked) || held);
+  const canAcceptOrRetry = item.holdUntil === undefined && ((canAccept && !feeBlocked) || held);
   // A failed transfer can still offer Decline during its Guardian hold once hidden notes load.
   return canAcceptOrRetry || (canAccept && hiddenLoaded);
 }
@@ -132,7 +132,8 @@ export const PendingActivityCard = ({
   // timestamp never falls under the high-water mark, so such a note simply stays unread until
   // that decision is taken.
   const unreadKey = pendingNoteUnreadKey(note.id);
-  const unread = !isActivityRead(readState, unreadKey, note.receivedAt ?? Number.NaN);
+  const unread =
+    item.peerPaybackHoldUntil === undefined && !isActivityRead(readState, unreadKey, note.receivedAt ?? Number.NaN);
   const detailsId = useId();
   const feeNoticeId = useId();
   const peerHoldNoticeId = useId();
@@ -487,7 +488,7 @@ export const PendingActivityCard = ({
                 size="sm"
                 className="h-12 w-2/5 whitespace-nowrap rounded-none border-0"
                 title={t('activityRejectTransfer')}
-                disabled={!canAccept}
+                disabled={!canAccept || heldPeerPayback}
                 onClick={() => onReject(note)}
               />
             )}
