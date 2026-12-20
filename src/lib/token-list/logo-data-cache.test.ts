@@ -773,6 +773,42 @@ describe('logo-data-cache', () => {
       await expect(warmTokenLogoDataUrl(MIDEN_NETWORK_NAME.TESTNET, 'tf0', logoUri('tf0'))).resolves.toMatch(
         /^data:image\/png;base64,/
       );
+
+      // Concurrent fetch resolving after evictCachedLogoDataUrl must not resurrect the evicted logo.
+      resetTokenLogoDataCache();
+      fetchMock.mockReset();
+      const listener = jest.fn();
+      onTokenLogoCached(listener);
+      const raceBytes = makePngBytes(24);
+      const raceUrl = `data:image/png;base64,${Buffer.from(raceBytes).toString('base64')}`;
+      const raceUri = logoUri('mtst1evictrace');
+      window.sidebarWarmLogos = {
+        accountId: 'acct-1',
+        networkName: MIDEN_NETWORK_NAME.TESTNET,
+        logos: { mtst1evictrace: { uri: raceUri, dataUrl: raceUrl } }
+      };
+      // Trigger FIFO eviction from RAM while window.sidebarWarmLogos still retains raceUrl.
+      expect(peekWarmTokenLogo(MIDEN_NETWORK_NAME.TESTNET, 'mtst1evictrace', undefined, false)).toBe(raceUrl);
+      const bigBytes = makePngBytes(60 * 1024);
+      for (let i = 0; i < 7; i += 1) {
+        fetchMock.mockResolvedValueOnce(pngResponse(bigBytes));
+        await warmTokenLogoDataUrl(MIDEN_NETWORK_NAME.TESTNET, `ev${i}`, logoUri(`ev${i}`));
+      }
+      expect(resolveCachedLogoDataUrl(raceUri)).toBeUndefined();
+      listener.mockClear();
+      let resolveRace!: (res: Response) => void;
+      fetchMock.mockReturnValueOnce(new Promise<Response>(r => (resolveRace = r)));
+      const inFlightLeader = warmTokenLogoDataUrl(MIDEN_NETWORK_NAME.TESTNET, 'mtst1evictrace', raceUri);
+      const inFlightJoiner = warmTokenLogoDataUrl(MIDEN_NETWORK_NAME.TESTNET, 'mtst1evictrace', raceUri);
+      evictCachedLogoDataUrl(raceUrl);
+      expect(listener).toHaveBeenCalledTimes(1);
+      // Even if online clears failedUntil before settlement, the evicted pre-eviction fetch must not resurrect it.
+      window.dispatchEvent(new Event('online'));
+      resolveRace(pngResponse(raceBytes));
+      await expect(inFlightLeader).resolves.toBeUndefined();
+      await expect(inFlightJoiner).resolves.toBeUndefined();
+      expect(resolveCachedLogoDataUrl(raceUri)).toBeUndefined();
+      expect(listener).toHaveBeenCalledTimes(1);
     } finally {
       warnSpy.mockRestore();
     }

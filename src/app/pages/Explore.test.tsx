@@ -52,11 +52,20 @@ jest.mock('lib/miden/swap/bridge-price-allowlist');
 const mockVerifiedPriceAssets = new Map<string, string>();
 let mockTokenBaskets: Map<string, string[]> | undefined;
 let mockTokenLogos: Map<string, string> | null | undefined;
+let mockLoadTokenLogos: (() => Promise<Map<string, string> | null>) | undefined;
+const mockTokenListListeners = new Set<(network: string) => void>();
 jest.mock('lib/token-list/runtime', () => ({
   ...jest.requireActual<typeof import('lib/token-list/runtime')>('lib/token-list/runtime'),
   peekTokenPriceAssets: () => mockVerifiedPriceAssets,
   peekTokenBaskets: () => mockTokenBaskets,
-  peekTokenLogos: () => mockTokenLogos
+  peekTokenLogos: () => mockTokenLogos,
+  loadTokenLogos: () => (mockLoadTokenLogos ? mockLoadTokenLogos() : Promise.resolve(null)),
+  onTokenListUpdated: (listener: (network: string) => void) => {
+    mockTokenListListeners.add(listener);
+    return () => {
+      mockTokenListListeners.delete(listener);
+    };
+  }
 }));
 beforeEach(() => {
   mockVerifiedPriceAssets.clear();
@@ -64,6 +73,8 @@ beforeEach(() => {
   mockVerifiedPriceAssets.set(TEST_TOKEN_IBTC.faucetId, 'BTC');
   mockTokenBaskets = undefined;
   mockTokenLogos = undefined;
+  mockLoadTokenLogos = undefined;
+  mockTokenListListeners.clear();
   mockNumberSymbols = { group: ',', decimal: '.' };
 });
 
@@ -658,7 +669,9 @@ describe('Explore', () => {
           await warmTokenLogoDataUrl(getEffectiveNetworkName(), 'mtst1cached', uri);
         });
         expect(postMessage).not.toHaveBeenCalled();
-        await advance(150);
+        await advance(50);
+        expect(postMessage).not.toHaveBeenCalled();
+        await advance(100);
         expect(postMessage).toHaveBeenCalledTimes(1);
         const payload = postMessage.mock.calls[0][0] as {
           visual: unknown;
@@ -707,7 +720,28 @@ describe('Explore', () => {
         expect(JSON.stringify(postMessage.mock.calls[0][0].visual)).toContain(warmDataUrl);
         expect(postMessage.mock.calls[0][0].logos?.mtst1warmpub).toEqual({ uri: warmUri, dataUrl: warmDataUrl });
 
+        // onTokenListUpdated for another network is ignored; active network prunes without DOM src change.
+        mockTokenLogos = new Map();
+        postMessage.mockClear();
+        act(() => {
+          for (const listener of mockTokenListListeners) listener('other-network');
+        });
+        await advance(150);
+        expect(postMessage).not.toHaveBeenCalled();
+        act(() => {
+          for (const listener of mockTokenListListeners) listener(getEffectiveNetworkName());
+        });
+        await advance(150);
+        expect(postMessage).toHaveBeenCalledTimes(1);
+        expect(postMessage.mock.calls[0][0].logos).toBeUndefined();
+        expect(JSON.stringify(postMessage.mock.calls[0][0].visual)).not.toContain(warmDataUrl);
+
         // Settled token list dropping the faucet omits it from both logos and visual (for URI and inline data URL).
+        window.sidebarWarmLogos = {
+          accountId: 'mtst1account',
+          networkName: getEffectiveNetworkName(),
+          logos: { mtst1warmpub: { uri: warmUri, dataUrl: warmDataUrl } }
+        };
         mockTokenLogos = new Map();
         postMessage.mockClear();
         act(() => {

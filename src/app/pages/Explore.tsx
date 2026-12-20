@@ -71,7 +71,7 @@ import { isAutoConsumeEnabled, isDelegateProofEnabled } from 'lib/settings/helpe
 import { WalletAccount } from 'lib/shared/types';
 import { isWalletReadyNow, useWalletStore } from 'lib/store';
 import { onTokenLogoCached, resolveCachedLogoDataUrl, snapshotSidebarLogos } from 'lib/token-list/logo-data-cache';
-import { peekTokenLogos } from 'lib/token-list/runtime';
+import { loadTokenLogos, onTokenListUpdated, peekTokenLogos } from 'lib/token-list/runtime';
 import type { PendingNoteValue } from 'lib/wallet-prompts';
 import { navigate } from 'lib/woozie';
 import { PendingDepositHomeRow } from 'screens/deposit-flow/PendingDepositHomeRow';
@@ -697,12 +697,31 @@ function SidebarHomePublisher({
     observer.observe(root, { attributeFilter: ['hidden'] });
 
     const unsubscribeLogos = typeof onTokenLogoCached === 'function' ? onTokenLogoCached(queuePublish) : undefined;
+    const unsubscribeTokenList =
+      typeof onTokenListUpdated === 'function'
+        ? onTokenListUpdated(updatedNetwork => {
+            if (updatedNetwork === getEffectiveNetworkName()) queuePublish();
+          })
+        : undefined;
+    const watchTokenList = () => {
+      const activeNetwork = getEffectiveNetworkName();
+      if (peekTokenLogos(activeNetwork) === undefined && typeof loadTokenLogos === 'function') {
+        void loadTokenLogos(activeNetwork).then(
+          () => {
+            if (!disposed && getEffectiveNetworkName() === activeNetwork) queuePublish();
+          },
+          () => undefined
+        );
+      }
+    };
+    watchTokenList();
 
     const unsubscribeEndpoints =
       typeof subscribeEffectiveEndpoints === 'function'
         ? subscribeEffectiveEndpoints(() => {
             if (disposed) return;
             resetBackoff();
+            watchTokenList();
             connect();
           })
         : undefined;
@@ -712,6 +731,7 @@ function SidebarHomePublisher({
     return () => {
       disposed = true;
       unsubscribeLogos?.();
+      unsubscribeTokenList?.();
       unsubscribeEndpoints?.();
       observer.disconnect();
       clearTimeout(reconnectTimer);

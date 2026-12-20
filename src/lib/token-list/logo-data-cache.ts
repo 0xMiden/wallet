@@ -60,6 +60,13 @@ function isWarmWindowScopeMatch(entry: NonNullable<Window['sidebarWarmLogos']>, 
   return true;
 }
 
+function abortInFlightUri(uri: string): void {
+  const controller = inFlightControllers.get(uri);
+  inFlight.delete(uri);
+  inFlightControllers.delete(uri);
+  controller?.abort();
+}
+
 function recordFailedUntil(uri: string): void {
   failedUntil.delete(uri);
   if (failedUntil.size >= MAX_CACHED_SIDEBAR_LOGOS) {
@@ -239,6 +246,7 @@ export function evictCachedLogoDataUrl(dataUrl: string): void {
   let removed = evictedUris.length > 0;
   const activeNetwork = typeof getEffectiveNetworkName === 'function' ? getEffectiveNetworkName() : '';
   for (const uri of evictedUris) {
+    abortInFlightUri(uri);
     deleteCachedUri(uri);
     recordFailedUntil(uri);
   }
@@ -259,6 +267,7 @@ export function evictCachedLogoDataUrl(dataUrl: string): void {
       if (!validEntry) {
         delete logos[faucetId];
       } else if (entry.dataUrl === dataUrl) {
+        abortInFlightUri(entry.uri);
         recordFailedUntil(entry.uri);
         delete logos[faucetId];
         removed = true;
@@ -340,12 +349,12 @@ export function warmTokenLogoDataUrl(networkName: string, faucetId: string, uri:
         if (bytes[i] !== PNG_MAGIC[i]) throw new Error('invalid png magic');
       }
       const dataUrl = `data:image/png;base64,${u8ToB64(bytes)}`;
-      if (startedEpoch !== cacheEpoch) return undefined;
+      if (startedEpoch !== cacheEpoch || inFlight.get(uri) !== task || isFailed(uri)) return undefined;
       const { stored, changed } = storeCachedLogo(networkName, faucetId, uri, dataUrl, true);
       shouldNotify = stored && changed;
       result = stored ? dataUrl : undefined;
     } catch (error) {
-      if (startedEpoch === cacheEpoch) {
+      if (startedEpoch === cacheEpoch && inFlight.get(uri) === task) {
         recordFailedUntil(uri);
         warnLogoFailure(uri, error);
       }
