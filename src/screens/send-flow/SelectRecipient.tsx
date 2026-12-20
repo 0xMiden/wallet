@@ -4,7 +4,7 @@ import clsx from 'clsx';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import { useTranslation } from 'react-i18next';
 
-import { ReactComponent as ScanFrameIcon } from 'app/icons/scan-frame.svg';
+import { ReactComponent as QrCodeIcon } from 'app/icons/qr-new.svg';
 import { ReactComponent as SendAddressBookIcon } from 'app/icons/send-address-book.svg';
 import { Icon, IconName } from 'app/icons/v2';
 import { Button, ButtonVariant } from 'components/Button';
@@ -36,6 +36,11 @@ function recentAvatarNetwork(chain: AddressChain): 'miden' | 'ethereum' | undefi
     case 'near':
       return undefined;
   }
+}
+
+/** Accessible label summarizing a recent recipient row without repeating avatar initials. */
+function recentRecipientAriaLabel(parts: Array<string | undefined>): string {
+  return parts.filter(Boolean).join(', ');
 }
 
 // One easing for everything that reacts to the address changing, so the field
@@ -123,6 +128,27 @@ export const SelectRecipient: React.FC<SelectRecipientProps> = ({
     error === 'invalidMidenAccountId' ? errorDiagnostics : undefined
   );
   const reduceMotion = useReducedMotion();
+  // An empty address shows a blinking caret at the start of its prompt, focused or not, so the page
+  // reads as ready to type. iOS draws no caret of its own over a placeholder, so this one stands in
+  // until the first character, when the field's own caret takes over.
+  const idleCaret = !embedded && address === '';
+  // A text caret's blink: on, then off, in steps, on the compositor. Held on under reduced motion.
+  // One animation for as long as the caret is shown, cancelled when it goes or motion is reduced.
+  const caretRef = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    const el = caretRef.current;
+    if (!idleCaret || !el || reduceMotion || typeof el.animate !== 'function') return undefined;
+    const blink = el.animate(
+      [
+        { opacity: 1, offset: 0 },
+        { opacity: 1, offset: 0.5 },
+        { opacity: 0, offset: 0.5 },
+        { opacity: 0, offset: 1 }
+      ],
+      { duration: 1060, iterations: Infinity }
+    );
+    return () => blink.cancel();
+  }, [idleCaret, reduceMotion]);
   const transition = reduceMotion ? { duration: 0 } : { duration: DURATION, ease: EASE };
   // Collapses/expands a block's height so the content under it slides instead of jumping.
   const reveal = {
@@ -156,6 +182,11 @@ export const SelectRecipient: React.FC<SelectRecipientProps> = ({
   // The scanner's own key, already localised everywhere, rather than a second English literal:
   // sentence case, as the design system asks of a label.
   const scanQrCodeLabel = t('scanQrTitle');
+  // The badge of a recent recipient: how many sends went to the address before.
+  const sendCountLabel = (count: number): string =>
+    count === 1 ? t('recentRecipientSendCountOne') : t('recentRecipientSendCountPlural', { sends: String(count) });
+  // Only a recipient with at least one non-failed send can be marked "Last sent".
+  const lastSentIndex = recentRecipients.findIndex(recipient => recipient.sendCount > 0);
   // The second line of a recent recipient with no saved name: the network of the address.
   const recentNetworkLabel = (recipient: RecentRecipient): string => {
     switch (recipient.chain) {
@@ -232,7 +263,7 @@ export const SelectRecipient: React.FC<SelectRecipientProps> = ({
         )}
         <div
           className={clsx(
-            'flex items-start',
+            'relative flex items-start',
             embedded && 'rounded-xl border border-hairline bg-page px-3 py-3 focus-within:border-accent-tint-ink'
           )}
         >
@@ -247,13 +278,18 @@ export const SelectRecipient: React.FC<SelectRecipientProps> = ({
               'transition-[height] duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none',
               // Below the tab title, never above it: 24px holds the placeholder to two lines on a
               // 375pt phone, and a pasted address wraps to three.
-              'wrap-break-word focus:placeholder:text-transparent',
+              // The Send page keeps its prompt while focused, the caret blinking before it.
+              'wrap-break-word',
+              embedded && 'focus:placeholder:text-transparent',
               embedded
                 ? 'text-body placeholder:text-muted'
                 : showRecipientIdentity
                   ? 'text-body-sm'
                   : 'text-hero-name font-bold placeholder:text-muted/70',
               'caret-accent-send',
+              // While empty, the drawn caret leads the prompt: the prompt steps right of it and the
+              // field's own caret hides under it.
+              !embedded && 'placeholder-shown:indent-2 placeholder-shown:caret-transparent',
               error ? 'text-negative-tint-ink' : showRecipientIdentity ? 'text-muted' : 'text-ink'
             )}
             value={address}
@@ -270,6 +306,13 @@ export const SelectRecipient: React.FC<SelectRecipientProps> = ({
               }
             }}
           />
+          {idleCaret && (
+            <span
+              ref={caretRef}
+              aria-hidden="true"
+              className="pointer-events-none absolute top-0.5 left-0 h-6 w-0.5 rounded-full bg-accent-send"
+            />
+          )}
           {address !== '' && (
             <ClearFieldButton
               onClear={() => clearFieldValue(textareaRef.current)}
@@ -293,7 +336,7 @@ export const SelectRecipient: React.FC<SelectRecipientProps> = ({
         )}
       </AnimatePresence>
 
-      <div className="pt-4">
+      <div className="pt-3">
         <NetworkField
           networks={networks}
           chain={isValidAddress ? chain : undefined}
@@ -302,6 +345,7 @@ export const SelectRecipient: React.FC<SelectRecipientProps> = ({
           requireSelection
           onSelect={onSelectNetwork}
           testIdPrefix="send"
+          appearance="pill"
         />
       </div>
 
@@ -322,6 +366,7 @@ export const SelectRecipient: React.FC<SelectRecipientProps> = ({
             {pillSet === 'add' ? (
               <Pill
                 ref={addContactAnchorRef}
+                tone="outline"
                 icon={<SendAddressBookIcon data-testid="send-address-book-icon" />}
                 onClick={() => onAddContact?.()}
                 data-testid="send-address-book"
@@ -331,12 +376,18 @@ export const SelectRecipient: React.FC<SelectRecipientProps> = ({
             ) : (
               <>
                 {onPaste && pillSet === 'empty' && (
-                  <Pill icon={<Icon name={IconName.FileCopy} size="xs" />} onClick={onPaste} data-testid="send-paste">
+                  <Pill
+                    tone="outline"
+                    icon={<Icon name={IconName.FileCopy} size="xs" />}
+                    onClick={onPaste}
+                    data-testid="send-paste"
+                  >
                     {t('paste')}
                   </Pill>
                 )}
                 <Pill
                   ref={addressBookAnchorRef}
+                  tone="outline"
                   icon={<SendAddressBookIcon data-testid="send-address-book-icon" />}
                   onClick={onAddressBook}
                   data-testid="send-address-book"
@@ -344,8 +395,15 @@ export const SelectRecipient: React.FC<SelectRecipientProps> = ({
                   {t('addressBook')}
                 </Pill>
                 {onScan && pillSet === 'empty' && (
-                  <Pill ref={scanAnchorRef} icon={<ScanFrameIcon data-testid="send-scan-icon" />} onClick={onScan}>
-                    {scanQrCodeLabel}
+                  <Pill
+                    ref={scanAnchorRef}
+                    tone="outline"
+                    icon={<QrCodeIcon aria-hidden="true" />}
+                    onClick={onScan}
+                    aria-label={scanQrCodeLabel}
+                    data-testid="send-scan"
+                  >
+                    {null}
                   </Pill>
                 )}
               </>
@@ -364,38 +422,70 @@ export const SelectRecipient: React.FC<SelectRecipientProps> = ({
           >
             <h2 className="text-title-section text-ink">{t('recent')}</h2>
             <ul className="mt-2 flex flex-col overflow-hidden rounded-2xl bg-fill">
-              {recentRecipients.map((recipient, index) => (
-                <li key={recipient.address}>
-                  <button
-                    type="button"
-                    data-testid="send-recent-recipient"
-                    onClick={() => {
-                      hapticLight();
-                      onSelectRecent?.(recipient);
-                    }}
-                    className={clsx(
-                      'flex w-full items-center gap-3 px-4 py-3.5 text-left transition-colors active:bg-fill-pressed',
-                      index > 0 && 'border-t border-hairline'
-                    )}
-                  >
-                    <ContactAvatar
-                      address={recipient.address}
-                      name={recipient.name}
-                      network={recentAvatarNetwork(recipient.chain)}
-                    />
-                    <span className="flex min-w-0 flex-col gap-0.5">
-                      <span className="truncate text-row-title text-ink">
-                        {recipient.name ?? truncateAddress(recipient.address)}
+              {recentRecipients.map((recipient, index) => {
+                const isLastSent = index === lastSentIndex;
+                const primaryLabel = recipient.name ?? truncateAddress(recipient.address);
+                const secondaryLabel = recipient.name
+                  ? truncateAddress(recipient.address)
+                  : recentNetworkLabel(recipient);
+                const sendCountText = recipient.sendCount > 0 ? sendCountLabel(recipient.sendCount) : undefined;
+                const accessibleLabel = recentRecipientAriaLabel([
+                  primaryLabel,
+                  isLastSent ? t('recentRecipientLastSent') : undefined,
+                  secondaryLabel,
+                  sendCountText
+                ]);
+
+                return (
+                  <li key={recipient.address}>
+                    <button
+                      type="button"
+                      data-testid="send-recent-recipient"
+                      aria-label={accessibleLabel}
+                      onClick={() => {
+                        hapticLight();
+                        onSelectRecent?.(recipient);
+                      }}
+                      className={clsx(
+                        'flex w-full items-center gap-3 px-4 py-3.5 text-left transition-colors active:bg-fill-pressed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-send focus-visible:ring-inset',
+                        index > 0 && 'border-t border-hairline'
+                      )}
+                    >
+                      <ContactAvatar
+                        address={recipient.address}
+                        name={recipient.name}
+                        network={recentAvatarNetwork(recipient.chain)}
+                      />
+                      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                        <span className="flex min-w-0 items-center gap-1.5">
+                          <span className="truncate text-row-title text-ink">{primaryLabel}</span>
+                          {/* Only the newest recipient with a counted send gets the "Last sent" tag. */}
+                          {isLastSent && (
+                            <Pill size="tag" tone="selected" className="shrink-0" data-testid="send-recent-last-sent">
+                              {t('recentRecipientLastSent')}
+                            </Pill>
+                          )}
+                        </span>
+                        {/* The address once: with no saved name the line above already shows it, so
+                            this line names the network instead. */}
+                        <span className="flex min-w-0 items-center justify-between gap-2">
+                          <span className="truncate text-caption text-muted">{secondaryLabel}</span>
+                          {sendCountText && (
+                            <Pill
+                              size="xs"
+                              tone="page"
+                              className="ml-auto shrink-0 border-hairline text-muted"
+                              data-testid="send-recent-send-count"
+                            >
+                              {sendCountText}
+                            </Pill>
+                          )}
+                        </span>
                       </span>
-                      {/* The address once: with no saved name the line above already shows it, so
-                          this line names the network instead. */}
-                      <span className="truncate text-caption text-muted">
-                        {recipient.name ? truncateAddress(recipient.address) : recentNetworkLabel(recipient)}
-                      </span>
-                    </span>
-                  </button>
-                </li>
-              ))}
+                    </button>
+                  </li>
+                );
+              })}
             </ul>
           </motion.section>
         )}

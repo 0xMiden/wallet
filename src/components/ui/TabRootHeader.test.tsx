@@ -42,7 +42,7 @@ it('is a 60px title band — 56px row plus the 4px rule — over the filter row'
   // Ahmad's rule, drawn by the header rather than by any page: 4px on `fill`, at the page
   // margin, with the shared 8px of air under it so nothing sits on the bar.
   const rule = header.nextElementSibling!;
-  expect(rule).toHaveClass('mx-4', 'mb-2', 'h-1', 'rounded-full', 'bg-fill');
+  expect(rule).toHaveClass('mx-4', 'mb-3', 'h-1', 'rounded-full', 'bg-fill');
   expect(rule).toHaveAttribute('aria-hidden', 'true');
 
   const row = screen.getByRole('radiogroup', { name: 'Activity filters' });
@@ -77,10 +77,12 @@ it('is the same band, class for class, with search closed and open', () => {
   );
 
   // Nothing about the band changes when the field takes the title's place: the row is a fixed
-  // 56px with no padding to grow by, and both sides of the swap are the same 36px box — so the
+  // 56px with no padding to grow by, and title and field share one 36px wrapper — so the
   // rule, the filter row and everything under them stay exactly where they were.
   expect(band(container)).toEqual(closed);
-  expect(screen.getByTestId('tab-header-search').className).toContain('h-9');
+  const slot = screen.getByTestId('tab-header-search').parentElement!;
+  expect(slot).toHaveClass('relative', 'h-9');
+  expect(screen.getByTestId('tab-header-title').parentElement).toBe(slot);
 });
 
 it('owns how the filter row looks: the page passes items and a selection, nothing else', () => {
@@ -90,9 +92,9 @@ it('owns how the filter row looks: the page passes items and a selection, nothin
   const rest = screen.getByRole('radio', { name: 'Sent' });
 
   expect(selected).toHaveAttribute('aria-checked', 'true');
-  // The selected tint and ink maintain text contrast; other pills remain outlined.
-  expect(selected.querySelector('[data-slot="motion-highlight"]')).toHaveClass('bg-accent-tint', 'shadow-raised');
-  expect(selected).toHaveClass('text-accent-tint-ink');
+  // The selected pill is the solid accent with its `on` label; other pills remain outlined.
+  expect(selected.querySelector('[data-slot="motion-highlight"]')).toHaveClass('bg-accent-primary', 'shadow-raised');
+  expect(selected).toHaveClass('text-accent-brand-on');
   expect(rest.querySelector('[data-slot="motion-highlight"]')).toBeNull();
   expect(rest).toHaveClass('border', 'border-hairline', 'bg-page', 'text-ink');
 });
@@ -118,5 +120,15 @@ it('renders the title row and the rule, and no filter row, on a tab root that do
   expect(header).toHaveClass('h-14');
   // Settings gets the same rule, and the same 8px under it, as Activity and Explore — that is
   // the point of the shared band; its body adds no top padding of its own.
-  expect(header.nextElementSibling).toHaveClass('mx-4', 'mb-2', 'h-1', 'bg-fill');
+  expect(header.nextElementSibling).toHaveClass('mx-4', 'mb-3', 'h-1', 'bg-fill');
+});
+
+it('forwards optional onBack, backTestId, and focusTitleOnMount to TabHeader', () => {
+  const onBack = jest.fn();
+  render(<TabRootHeader title="Activity" onBack={onBack} backTestId="custom-back" focusTitleOnMount />);
+
+  const backBtn = screen.getByTestId('custom-back');
+  fireEvent.click(backBtn);
+  expect(onBack).toHaveBeenCalledTimes(1);
+  expect(document.activeElement).toBe(screen.getByTestId('tab-header-title'));
 });

@@ -5,7 +5,9 @@ import {
   isHeldBackPeerSwapPayback,
   isPeerSwapPayback,
   localSwapOrders,
-  PEER_SWAP_PAYBACK_HOLD_SECONDS
+  PEER_SWAP_PAYBACK_HOLD_SECONDS,
+  peerSwapPaybackHoldUntil,
+  soonestPeerSwapPaybackHoldMs
 } from './classification';
 
 // `settlement.test.ts` mocks `Repo.transactions.filter` to return a fixed array,
@@ -134,5 +136,24 @@ describe('peer swap paybacks (multi-device)', () => {
     expect(isHeldBackPeerSwapPayback({ peerSwapPayback: true }, 1_000_000)).toBe(false);
     expect(isHeldBackPeerSwapPayback({ receivedAt: 1_000_000 }, 1_000_000)).toBe(false);
     expect(isHeldBackPeerSwapPayback({ peerSwapPayback: false, receivedAt: 1_000_000 }, 1_000_000)).toBe(false);
+  });
+
+  it('computes hold deadlines for active peer swap paybacks and the soonest expiry in ms', () => {
+    const now = 1_000_000;
+    const heldRecent = { peerSwapPayback: true, receivedAt: now - 30 };
+    const heldEarlier = { peerSwapPayback: true, receivedAt: now - (PEER_SWAP_PAYBACK_HOLD_SECONDS - 10) };
+    const expired = { peerSwapPayback: true, receivedAt: now - PEER_SWAP_PAYBACK_HOLD_SECONDS };
+    const normal = { receivedAt: now - 5 };
+
+    expect(peerSwapPaybackHoldUntil(heldRecent, now)).toBe(now - 30 + PEER_SWAP_PAYBACK_HOLD_SECONDS);
+    expect(peerSwapPaybackHoldUntil(expired, now)).toBeUndefined();
+    expect(peerSwapPaybackHoldUntil({ peerSwapPayback: true }, now)).toBeUndefined();
+    expect(peerSwapPaybackHoldUntil(normal, now)).toBeUndefined();
+
+    expect(soonestPeerSwapPaybackHoldMs([normal, expired, heldRecent, heldEarlier], now)).toBe(
+      (now - (PEER_SWAP_PAYBACK_HOLD_SECONDS - 10) + PEER_SWAP_PAYBACK_HOLD_SECONDS) * 1000
+    );
+    expect(soonestPeerSwapPaybackHoldMs([normal, expired], now)).toBeNull();
+    expect(soonestPeerSwapPaybackHoldMs(undefined, now)).toBeNull();
   });
 });

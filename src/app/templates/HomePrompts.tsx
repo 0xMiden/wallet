@@ -23,8 +23,10 @@ import { formatUsdDisplay } from 'lib/i18n/amount-display';
 import { initiateReplaceHotKeyTransaction, requestSWTransactionProcessing } from 'lib/miden/activity';
 import { hasNoFeeAsset } from 'lib/miden/fees/spendable';
 import type { TokenBalanceData } from 'lib/miden/front';
+import { usePeerSwapPaybackNowSec } from 'lib/miden/front/auto-managed-notes';
 import { zustandProvider } from 'lib/miden/front/guardian-sync';
 import { isGuardianDrifted } from 'lib/miden/guardian/sync-guard';
+import { isHeldBackPeerSwapPayback } from 'lib/miden/swap/classification';
 import { isFaucetConfigured } from 'lib/miden-chain/effective-endpoints';
 import {
   FaucetAmountOverCapError,
@@ -266,8 +268,6 @@ interface HomePromptsProps {
   // mint land and left arrival to the balance alone.
   fundingNotes: readonly PendingNoteValue[] | undefined;
   tokenPrices: TokenPrices;
-  /** Command-only display mask; calculation and prompt lifecycle still use the unmasked values. */
-  maskMonetaryValues?: boolean;
   requireReadableHiddenNotes?: boolean;
 }
 
@@ -278,7 +278,6 @@ export const HomePrompts: FC<HomePromptsProps> = ({
   claimableNotes,
   fundingNotes,
   tokenPrices,
-  maskMonetaryValues = false,
   requireReadableHiddenNotes = false
 }) => {
   const { t } = useTranslation();
@@ -405,6 +404,7 @@ export const HomePrompts: FC<HomePromptsProps> = ({
   const hasPendingNotes = pendingNoteIds.length > 0;
   const showPendingNotesPrompt = isLoaded && hiddenSettled && hasPendingNotes;
   const fundingNoteIds = useMemo(() => fundingNotes?.map(note => note.id) ?? [], [fundingNotes]);
+  const peerHoldNowSec = usePeerSwapPaybackNowSec(fundingNotes);
   // No figure when any note has no price: the funded line falls back to its generic copy and the
   // pending card shows its count alone. Nothing minted is no figure either, never $0.00.
   // Read the current verified price assets on each render.
@@ -839,7 +839,9 @@ export const HomePrompts: FC<HomePromptsProps> = ({
     const baseline = new Set(watchedRequest.baselineNoteIds);
     const newMintNotes =
       fundingNotes !== undefined && midenFaucetId !== null
-        ? fundingNotes.filter(note => note.faucetId === midenFaucetId && !baseline.has(note.id))
+        ? fundingNotes.filter(
+            note => note.faucetId === midenFaucetId && note.peerSwapPayback !== true && !baseline.has(note.id)
+          )
         : [];
     if (newMintNotes.length === 0 && !hasBalance) return;
     const { address, requestedAt } = watchedRequest;
@@ -976,7 +978,9 @@ export const HomePrompts: FC<HomePromptsProps> = ({
   const rearmedWhileMintClaimable =
     faucetStatus === WalletPromptStatus.Completed &&
     midenFaucetId !== null &&
-    (fundingNotes ?? []).some(note => note.faucetId === midenFaucetId);
+    (fundingNotes ?? []).some(
+      note => note.faucetId === midenFaucetId && !isHeldBackPeerSwapPayback(note, peerHoldNowSec)
+    );
 
   const fundingReady = fundingNotes !== undefined && markerRead.address === account.publicKey && markerRead.settled;
 
@@ -1112,10 +1116,9 @@ export const HomePrompts: FC<HomePromptsProps> = ({
                 ? {
                     icon: IconName.Checkmark,
                     label: t('faucetPromptFunded'),
-                    subLabel:
-                      formattedFundedMintUsdTotal && !maskMonetaryValues
-                        ? t('faucetPromptFundedSub', { amount: formattedFundedMintUsdTotal })
-                        : t('faucetPromptFundedSubGeneric'),
+                    subLabel: formattedFundedMintUsdTotal
+                      ? t('faucetPromptFundedSub', { amount: formattedFundedMintUsdTotal })
+                      : t('faucetPromptFundedSubGeneric'),
                     tone: 'positive' as const
                   }
                 : undefined
@@ -1132,10 +1135,7 @@ export const HomePrompts: FC<HomePromptsProps> = ({
             // The count carries the fact; the money is the `bodyValue`, so it is read rather
             // than scanned past in the middle of a sentence.
             body: t(WALLET_PROMPT_DEFINITIONS[type].bodyKey, { count: pendingNoteIds.length }),
-            bodyValue:
-              formattedPendingNotesUsdTotal && maskMonetaryValues
-                ? t('commandMaskedBalance')
-                : formattedPendingNotesUsdTotal
+            bodyValue: formattedPendingNotesUsdTotal
           };
         case WalletPromptType.HotKeyHardwareUnavailable:
           return {
@@ -1172,7 +1172,6 @@ export const HomePrompts: FC<HomePromptsProps> = ({
       faucetStatusIndicator,
       formattedFundedMintUsdTotal,
       formattedPendingNotesUsdTotal,
-      maskMonetaryValues,
       fundingReady,
       fundWallet,
       rearmedWhileMintClaimable,
@@ -1186,41 +1185,44 @@ export const HomePrompts: FC<HomePromptsProps> = ({
   );
 
   return (
-    <PromptCarousel>
-      {pendingWalletPrompts.map(([type, definition]) => {
-        const overrides = promptOverrides(type);
-        const route = definition.route;
-        const testId = WALLET_PROMPT_TEST_IDS[type];
-        return (
-          <PromptCard
-            key={type}
-            data-testid={testId}
-            actionTestId={testId ? `${testId}-action` : undefined}
-            title={t(definition.titleKey)}
-            body={overrides.body ?? t(definition.bodyKey)}
-            bodyValue={overrides.bodyValue}
-            variant={definition.variant}
-            icon={definition.icon}
-            hero={overrides.hero}
-            onClick={overrides.onClick ?? (route && !overrides.onAction ? () => navigate(route) : undefined)}
-            actionLabel={definition.actionKey ? t(definition.actionKey) : undefined}
-            onAction={overrides.onAction}
-            actionDisabled={overrides.actionDisabled ?? false}
-            status={overrides.status}
-            errorId={overrides.errorId ?? null}
-            errorDiagnostics={overrides.errorDiagnostics}
-            // Whether the card is dismissible decides alone; only then is the handler
-            // chosen. The faucet case always supplies its own: its status is per account.
-            onDismiss={
-              (overrides.dismissible ?? definition.dismissible)
-                ? (overrides.onDismiss ?? (type === WalletPromptType.Faucet ? undefined : () => dismissPrompt(type)))
-                : undefined
-            }
-          />
-        );
-      })}
-      {isGuardianDrifted(account) && <GuardianNeedsUrlBanner />}
-    </PromptCarousel>
+    <>
+      {sidePanel && isLoaded && !balancesLoading && <span hidden data-sidebar-home-prompts-ready />}
+      <PromptCarousel>
+        {pendingWalletPrompts.map(([type, definition]) => {
+          const overrides = promptOverrides(type);
+          const route = definition.route;
+          const testId = WALLET_PROMPT_TEST_IDS[type];
+          return (
+            <PromptCard
+              key={type}
+              data-testid={testId}
+              actionTestId={testId ? `${testId}-action` : undefined}
+              title={t(definition.titleKey)}
+              body={overrides.body ?? t(definition.bodyKey)}
+              bodyValue={overrides.bodyValue}
+              variant={definition.variant}
+              icon={definition.icon}
+              hero={overrides.hero}
+              onClick={overrides.onClick ?? (route && !overrides.onAction ? () => navigate(route) : undefined)}
+              actionLabel={definition.actionKey ? t(definition.actionKey) : undefined}
+              onAction={overrides.onAction}
+              actionDisabled={overrides.actionDisabled ?? false}
+              status={overrides.status}
+              errorId={overrides.errorId ?? null}
+              errorDiagnostics={overrides.errorDiagnostics}
+              // Whether the card is dismissible decides alone; only then is the handler
+              // chosen. The faucet case always supplies its own: its status is per account.
+              onDismiss={
+                (overrides.dismissible ?? definition.dismissible)
+                  ? (overrides.onDismiss ?? (type === WalletPromptType.Faucet ? undefined : () => dismissPrompt(type)))
+                  : undefined
+              }
+            />
+          );
+        })}
+        {isGuardianDrifted(account) && <GuardianNeedsUrlBanner />}
+      </PromptCarousel>
+    </>
   );
 };
 

@@ -13,6 +13,10 @@ import sys
 import zipfile
 
 
+class IosSdkRequirementError(ValueError):
+    pass
+
+
 def unique_object(pairs):
     value = {}
     for key, item in pairs:
@@ -48,9 +52,11 @@ def require_string(value, name):
     return value
 
 
-def inspect_artifact(platform, payload):
+def inspect_artifact(platform, payload, *, minimum_ios_sdk_major=None):
     if platform not in {"chrome", "ios", "android"}:
         raise ValueError("unsupported artifact platform")
+    if minimum_ios_sdk_major is not None and (platform != "ios" or minimum_ios_sdk_major < 1):
+        raise IosSdkRequirementError("A positive iOS SDK minimum is valid only for IPA inspection.")
     try:
         with zipfile.ZipFile(io.BytesIO(payload)) as package:
             names = package.namelist()
@@ -93,6 +99,14 @@ def inspect_artifact(platform, payload):
                     raise ValueError("an iOS device build is required")
                 if info.get("CFBundlePackageType") != "APPL":
                     raise ValueError("an iOS device application is required")
+                if minimum_ios_sdk_major is not None:
+                    sdk_name = info.get("DTSDKName")
+                    sdk = (re.fullmatch(r"iphoneos([1-9][0-9]{0,3})\.[0-9]+(?:\.[0-9]+)?", sdk_name)
+                           if isinstance(sdk_name, str) else None)
+                    if not sdk or int(sdk[1]) < minimum_ios_sdk_major:
+                        raise IosSdkRequirementError(
+                            f"The IPA must declare an iOS device SDK of {minimum_ios_sdk_major} or later."
+                        )
                 result = {
                     "platform": platform,
                     "identity": require_string(info.get("CFBundleIdentifier"), "bundle identity"),
@@ -117,6 +131,7 @@ def main():
     parser = argparse.ArgumentParser(description="Inspect packaged wallet metadata without extracting an archive")
     parser.add_argument("platform", choices=["chrome", "ios", "android"])
     parser.add_argument("artifact", nargs="?")
+    parser.add_argument("--minimum-ios-sdk-major", type=int)
     args = parser.parse_args()
     if args.artifact:
         descriptor = os.open(args.artifact, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
@@ -126,12 +141,16 @@ def main():
             payload = source.read()
     else:
         payload = sys.stdin.buffer.read()
-    print(json.dumps(inspect_artifact(args.platform, payload), separators=(",", ":")))
+    result = inspect_artifact(args.platform, payload, minimum_ios_sdk_major=args.minimum_ios_sdk_major)
+    print(json.dumps(result, separators=(",", ":")))
 
 
 if __name__ == "__main__":
     try:
         main()
+    except IosSdkRequirementError as error:
+        print(error, file=sys.stderr)
+        sys.exit(1)
     except (ValueError, OSError):
         print("Artifact inspection failed; check package metadata and embedded provenance.", file=sys.stderr)
         sys.exit(1)

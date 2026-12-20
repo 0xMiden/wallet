@@ -20,7 +20,9 @@ export function useHistoryBadge(): boolean {
       return false;
     }
 
-    const midenNotes = claimableNotes.filter(note => note!.faucetId === midenFaucetId);
+    const midenNotes = claimableNotes.filter(
+      note => note!.faucetId === midenFaucetId && note!.peerSwapPayback !== true
+    );
     return midenNotes.length > 0;
   }, [claimableNotes, midenFaucetId, shouldAutoConsume]);
 

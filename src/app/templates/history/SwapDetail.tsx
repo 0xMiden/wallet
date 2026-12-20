@@ -2,21 +2,26 @@ import React, { FC, memo } from 'react';
 
 import { useTranslation } from 'react-i18next';
 
+import useMidenFaucetId from 'app/hooks/useMidenFaucetId';
 import { Icon, IconName } from 'app/icons/v2';
 import { Button, ButtonVariant } from 'components/Button';
 import { useFlowPresentation } from 'components/flow/FlowPresentation';
+import { SwapOrderType, SwapOrderTypeTag } from 'components/SwapOrderTypeTag';
 import { SwapTokenInfoButton } from 'components/SwapTokenInfoSheet';
+import { TokenValue } from 'components/TokenValue';
 import { DetailRow } from 'components/ui/DetailCard';
+import { ErrorDetails } from 'components/ui/ErrorDetails';
 import { Notice } from 'components/ui/Notice';
 import { Status, StatusBadge } from 'components/ui/StatusBadge';
 import { TokenAmount } from 'components/ui/TokenAmount';
 import { formatAmountDisplay } from 'lib/i18n/amount-display';
 import { SwapOrderState, SwapSettlementTransaction } from 'lib/miden/activity';
-import { ITransactionStatus } from 'lib/miden/db/types';
+import { ISwapSolverPost, ITransactionStatus } from 'lib/miden/db/types';
 import type { PaybackClaimStuckReason } from 'lib/miden/swap/payback-claim';
 import { getExplorerAccountUrl, getExplorerTxUrl } from 'lib/miden-chain/constants';
 import type { UiEvidenceInput } from 'lib/telemetry/ui-producer-diagnostics';
 import type { UserErrorId } from 'lib/telemetry/user-visible-error';
+import { formatErrorReport } from 'lib/ui/error-report';
 
 import HashChip from '../HashChip';
 import { AmountProgress } from './AmountProgress';
@@ -24,6 +29,7 @@ import { DetailSection } from './DetailSection';
 import { IHistoryEntry } from './IHistoryEntry';
 import { swapFillProgress } from './swapFillProgress';
 import { deliveredRequestedToken, isPartialSwapFill } from './swapReceipt';
+import { swapSolverPostLabelKey } from './swapSolverPost';
 import { TransactionFailureCard } from './TransactionFailureCard';
 import TransactionIcon from './TransactionIcon';
 import { ExternalLinkValue, StatusPill } from './TransactionStatus';
@@ -88,6 +94,17 @@ interface SwapDetailProps {
   paybackRetryErrorId?: UserErrorId | null;
   paybackRetryErrorDiagnostics?: Extract<UiEvidenceInput, { kind: 'history_payback_retry' }>;
   onRetryPayback?: () => void;
+  /** The type of the order note. Absent: the receipt shows no order type (a caller that does not know it). */
+  orderType?: SwapOrderType;
+  /** The order's post to the solver (`extraInputs.solverPost`). Absent: the receipt shows no solver line. */
+  solverPost?: ISwapSolverPost;
+  /**
+   * True when the wallet cancels the order after the solver refuses it (`swapSolverRefusalReturnsFunds`). Default
+   * false: a refused order then reads as staying open.
+   */
+  solverRefusalReturnsFunds?: boolean;
+  /** The id of the swap's wallet row. The error reports name it. Absent: the reports name no row. */
+  rowId?: string;
 }
 
 interface SwapNoteRowProps {
@@ -284,9 +301,15 @@ export const SwapDetail: FC<SwapDetailProps> = ({
   paybackRetryError = null,
   paybackRetryErrorId = null,
   paybackRetryErrorDiagnostics,
-  onRetryPayback
+  onRetryPayback,
+  orderType,
+  solverPost,
+  solverRefusalReturnsFunds = false,
+  rowId
 }) => {
   const { t } = useTranslation();
+  const solverPostKey = swapSolverPostLabelKey(solverPost, Math.floor(Date.now() / 1000), solverRefusalReturnsFunds);
+  const nativeFaucetId = useMidenFaucetId();
   const command = useFlowPresentation() === 'command';
   // An unknown fill (no lineage and no settlement consume in the requested
   // token) is not a zero fill, and neither is an unknown requested total.
@@ -380,6 +403,10 @@ export const SwapDetail: FC<SwapDetailProps> = ({
               testId="history-status-pill"
             />
           </div>
+          {/* A private order shows its lock tag in the hero, as on the progress page. */}
+          {orderType === 'private' && (
+            <SwapOrderTypeTag orderType="private" size="sm" className="mt-2" data-testid="swap-order-private-tag" />
+          )}
         </section>
 
         <AmountProgress
@@ -458,21 +485,39 @@ export const SwapDetail: FC<SwapDetailProps> = ({
         {(entry.status === ITransactionStatus.Failed || entry.status === ITransactionStatus.Unconfirmed) &&
           entry.errorMessage && (
             <section className="mt-6">
-              <div className="mb-5 h-1 w-full rounded-full bg-tx-swap" />
+              <div className="h-1 w-full rounded-full bg-fill" />
               <TransactionFailureCard
                 errorMessage={entry.errorMessage}
                 rawErrorMessage={entry.rawErrorMessage}
                 isCancelled={entry.isCancelled}
                 isUnconfirmed={entry.isUnconfirmed}
                 hintKey={entry.notConfirmedHint}
+                report={formatErrorReport({
+                  context: 'swap',
+                  error: entry.errorMessage,
+                  rawError: entry.rawErrorMessage,
+                  rowId,
+                  transactionId: entry.externalTxId,
+                  failedAt: entry.timestamp
+                })}
               />
             </section>
           )}
 
         <section className="mt-6 pb-2">
-          <div className="mb-5 h-1 w-full rounded-full bg-tx-swap" />
+          <div className="h-1 w-full rounded-full bg-fill" />
           <DetailSection title={t('transferDetails')}>
             <DetailRow label={t('date')}>{formatDate(entry.timestamp)}</DetailRow>
+            {orderType !== undefined && (
+              <DetailRow label={t('swapOrderType')} data-testid="swap-detail-order-type">
+                <SwapOrderTypeTag orderType={orderType} />
+              </DetailRow>
+            )}
+            {solverPostKey !== undefined && (
+              <DetailRow label={t('swapSolverStatus')} data-testid="swap-detail-solver-post">
+                {t(solverPostKey)}
+              </DetailRow>
+            )}
             {entry.externalTxId && (
               <DetailRow label={t('txIdLabel')}>
                 <ExplorerTxValue txId={entry.externalTxId} />
@@ -481,7 +526,11 @@ export const SwapDetail: FC<SwapDetailProps> = ({
             {/* The generic detail card renders this for every other type; swap took a
                 specialised branch and so was the one history view that dropped it.
                 `entry.fee` is already resolved by the caller. */}
-            {entry.fee && <DetailRow label={t('networkFee')}>{entry.fee}</DetailRow>}
+            {entry.fee && (
+              <DetailRow label={t('networkFee')}>
+                <TokenValue faucetId={nativeFaucetId ?? undefined}>{entry.fee}</TokenValue>
+              </DetailRow>
+            )}
             <DetailRow label={t('from')}>{fromAccount}</DetailRow>
             {/*
               A swap touches two faucets, so neither can be labelled "Faucet ID" on
@@ -545,6 +594,28 @@ export const SwapDetail: FC<SwapDetailProps> = ({
             <Notice tone="warning" role="status" data-testid="swap-payback-stuck">
               {t(PAYBACK_STUCK_REASON_KEYS[paybackStuck.reason])}
             </Notice>
+          )}
+          {/* The failed claim's own error. The claim row is not in Activity, so this is the only place it shows. */}
+          {paybackStuck && (
+            <div data-testid="swap-payback-stuck-error">
+              {paybackStuck.error && (
+                <Notice variant="inline" tone="warning" data-testid="swap-payback-stuck-error-message">
+                  {paybackStuck.error}
+                </Notice>
+              )}
+              <ErrorDetails
+                details={paybackStuck.rawError}
+                report={formatErrorReport({
+                  context: 'Swap payout claim',
+                  error: paybackStuck.error,
+                  rawError: paybackStuck.rawError,
+                  rowId: paybackStuck.failedClaimId,
+                  noteIds: paybackStuck.noteIds,
+                  failedAt: paybackStuck.failedAt
+                })}
+                className="mt-1 px-1"
+              />
+            </div>
           )}
           {paybackRetryError && (
             <Notice

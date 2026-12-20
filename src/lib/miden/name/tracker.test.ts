@@ -8,15 +8,55 @@ import {
   RegisterNameTransaction
 } from 'lib/miden/db/types';
 import * as Repo from 'lib/miden/repo';
+import { _resetCanonicalWalletAccountIdsForTest } from 'lib/miden/sdk/helpers';
 
+import { setMidenNameDeployment } from './deployment';
 import type { RegistrationNoteState, RegistryDeliveryScan } from './reads';
+import { TESTNET_MIDEN_NAME_DEPLOYMENT } from './test-support/deployment';
 import { reconcileMidenNameRegistrations } from './tracker';
 
 let mockNetwork = 'testnet';
 let mockSupported = true;
+let mockWasmReady = false;
+const mockEnsureSdkWasmReady = jest.fn(async () => {
+  mockWasmReady = true;
+});
+const mockInitBridgeConfig = jest.fn(async () => undefined);
 jest.mock('lib/miden-chain/effective-endpoints', () => ({
+  getEffectiveRpcUrl: () => 'https://rpc-a.example',
   getEffectiveNetworkName: () => mockNetwork
 }));
+jest.mock('lib/miden-chain/constants', () => ({
+  ensureSdkWasmReady: () => mockEnsureSdkWasmReady()
+}));
+jest.mock('lib/remote-config/runtime', () => ({
+  initBridgeConfig: () => mockInitBridgeConfig()
+}));
+jest.mock('@miden-sdk/miden-sdk/lazy', () => {
+  const actual = jest.requireActual('@miden-sdk/miden-sdk/lazy');
+  const map: Record<string, string> = {
+    mtst1regqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq: '0x16fb70069eed60110c6207189c8237',
+    mtst1faucetqqqqqqqqqqqqqqqqqqqqqqqqqqqq: '0x4cbdcaffe75f0a317482224dae6436',
+    mtst1account: '0xaccc0000000000000000000000000001'
+  };
+  return {
+    ...actual,
+    AccountId: Object.assign(jest.fn(), actual.AccountId, {
+      fromHex: jest.fn((hex: string) => {
+        if (!mockWasmReady) throw new Error('WASM not initialized');
+        return { toString: () => hex.toLowerCase() };
+      })
+    }),
+    Address: Object.assign(jest.fn(), actual.Address, {
+      fromBech32: jest.fn((bech32: string) => {
+        if (!mockWasmReady) throw new Error('WASM not initialized');
+        const hex = map[bech32];
+        if (!hex) throw new Error(`Unknown bech32 address: ${bech32}`);
+        return { accountId: () => ({ toString: () => hex }) };
+      })
+    })
+  };
+});
 jest.mock('./config', () => ({
   isMidenNameSupported: () => mockSupported
 }));
@@ -160,6 +200,8 @@ jest.mock('lib/miden/transaction/initiate', () => ({
 }));
 
 const ACCOUNT = 'mtst1account';
+const REGISTRY_BECH32 = 'mtst1regqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq';
+const PAYMENT_BECH32 = 'mtst1faucetqqqqqqqqqqqqqqqqqqqqqqqqqqqq';
 const startProcessing = jest.fn();
 
 function registerRow(
@@ -172,8 +214,8 @@ function registerRow(
     accountId: ACCOUNT,
     label,
     network: 'testnet',
-    paymentFaucetId: 'mtst1miden',
-    registryAccountId: 'mtst1registry',
+    paymentFaucetId: PAYMENT_BECH32,
+    registryAccountId: REGISTRY_BECH32,
     priceBaseUnits: 20_000_000n,
     networkFeeBaseUnits: 210n,
     requestBytes: new Uint8Array([1]),
@@ -218,6 +260,14 @@ beforeEach(async () => {
   jest.clearAllMocks();
   mockNetwork = 'testnet';
   mockSupported = true;
+  mockWasmReady = false;
+  _resetCanonicalWalletAccountIdsForTest();
+  mockEnsureSdkWasmReady.mockReset();
+  mockEnsureSdkWasmReady.mockImplementation(async () => {
+    mockWasmReady = true;
+  });
+  mockInitBridgeConfig.mockReset();
+  mockInitBridgeConfig.mockResolvedValue(undefined);
   consumeSeq = 0;
   await Repo.transactions.clear();
   mockChainTip.mockResolvedValue(1100);
@@ -236,6 +286,10 @@ beforeEach(async () => {
       return id;
     }
   );
+});
+
+beforeEach(() => {
+  setMidenNameDeployment('testnet', TESTNET_MIDEN_NAME_DEPLOYMENT);
 });
 
 describe('transition 1b: register row Unconfirmed with no verdict pending', () => {
@@ -1196,5 +1250,293 @@ describe('C-2 regression guards', () => {
       phase: 'claiming',
       deliveryNoteId: '0xfresh-bob'
     });
+  });
+});
+
+describe('deployment rotation during a tracker pass', () => {
+  const replacement = {
+    enabled: true,
+    registryAccountIdHex: '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+    paymentFaucetIdHex: '0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+    registryCreationBlock: 1
+  };
+
+  function rotateDeployment(): void {
+    setMidenNameDeployment('testnet', replacement);
+  }
+
+  async function passAndRestoreDeployment(): Promise<void> {
+    try {
+      await pass();
+    } finally {
+      setMidenNameDeployment('testnet', TESTNET_MIDEN_NAME_DEPLOYMENT);
+    }
+  }
+
+  type RegistrationCollection = ReturnType<typeof Repo.transactions.where>;
+
+  function watchRegistrationQueries(wrap: (collection: RegistrationCollection, queryNumber: number) => void) {
+    const where = Repo.transactions.where.bind(Repo.transactions);
+    let queryCount = 0;
+    return jest.spyOn(Repo.transactions, 'where').mockImplementation(query => {
+      const clause = where(query);
+      if (typeof query !== 'string' || query !== 'type') return clause;
+      const queryNumber = ++queryCount;
+      const equals = Reflect.get(clause, 'equals');
+      Object.defineProperty(clause, 'equals', {
+        value: (value: string) => {
+          const collection: RegistrationCollection = Reflect.apply(equals, clause, [value]);
+          wrap(collection, queryNumber);
+          return collection;
+        }
+      });
+      return clause;
+    });
+  }
+
+  function watchClaimReads(claimId: string, rotateOnRead: number) {
+    const where = Repo.transactions.where.bind(Repo.transactions);
+    let reads = 0;
+    const spy = jest.spyOn(Repo.transactions, 'where').mockImplementation(query => {
+      const collection = where(query);
+      if (typeof query === 'object' && query.id === claimId) {
+        const first = collection.first.bind(collection);
+        Object.defineProperty(collection, 'first', {
+          value: () =>
+            first().then(row => {
+              reads += 1;
+              if (reads === rotateOnRead) rotateDeployment();
+              return row;
+            })
+        });
+      }
+      return collection;
+    });
+    return { spy, readCount: () => reads };
+  }
+
+  it('uses the captured deployment for the opening filter and sibling query', async () => {
+    const alice = registerRow('alice', 'submitted');
+    const carol = registerRow('carol', 'submitted');
+    const bob = registerRow('alice', 'owned');
+    for (const row of [carol, bob]) {
+      row.faucetId = replacement.paymentFaucetIdHex;
+      row.secondaryAccountId = replacement.registryAccountIdHex;
+    }
+    await add(alice, carol, bob);
+    mockFetchState.mockResolvedValue({ status: 'consumed', attemptCount: 1 });
+    mockFetchIssued.mockResolvedValue(true);
+    mockFetchDomainRecordAccount.mockResolvedValue(ACCOUNT);
+
+    const whereSpy = watchRegistrationQueries(collection => {
+      const filter = collection.filter.bind(collection);
+      collection.filter = (predicate: (row: ITransaction) => boolean) =>
+        filter(row => {
+          rotateDeployment();
+          try {
+            return predicate(row);
+          } finally {
+            setMidenNameDeployment('testnet', TESTNET_MIDEN_NAME_DEPLOYMENT);
+          }
+        });
+    });
+    try {
+      await passAndRestoreDeployment();
+    } finally {
+      whereSpy.mockRestore();
+    }
+
+    expect((await inputsOf(alice.id)).phase).toBe('issued');
+    expect((await inputsOf(carol.id)).phase).toBe('submitted');
+    expect((await inputsOf(bob.id)).phase).toBe('owned');
+  });
+
+  it.each<['discarded' | 'pending', number]>([
+    ['discarded', 1100],
+    ['pending', 1301]
+  ])('keeps a %s registration submitted when the deployment changes during the issued lookup', async (status, tip) => {
+    const row = registerRow('alice', 'submitted');
+    await add(row);
+    mockFetchState.mockResolvedValue({ status, attemptCount: 1 });
+    mockChainTip.mockResolvedValue(tip);
+    mockFetchIssued.mockImplementation(async () => {
+      rotateDeployment();
+      return false;
+    });
+
+    await passAndRestoreDeployment();
+
+    expect(mockFetchIssued).toHaveBeenCalledWith('alice');
+    expect((await inputsOf(row.id)).phase).toBe('submitted');
+  });
+
+  it('does not promote a failed registration when the deployment changes during the note state read', async () => {
+    const row = registerRow('alice', 'requested', ITransactionStatus.Failed);
+    row.mayHaveSubmitted = true;
+    await add(row);
+    mockFetchState.mockImplementation(async () => {
+      rotateDeployment();
+      return { status: 'consumed', attemptCount: 1 };
+    });
+
+    await passAndRestoreDeployment();
+
+    expect((await Repo.transactions.where({ id: row.id }).first())?.status).toBe(ITransactionStatus.Failed);
+    expect((await inputsOf(row.id)).phase).toBe('requested');
+  });
+
+  it('does not advance the delivery cursor when the deployment changes during the delivery scan', async () => {
+    const row = registerRow('alice', 'issued');
+    await add(row);
+    mockFindDelivery.mockImplementation(async () => {
+      rotateDeployment();
+      return { noteIds: [], scannedTo: 1200 };
+    });
+
+    await passAndRestoreDeployment();
+
+    const inputs = await inputsOf(row.id);
+    expect(inputs.deliveryScanFrom).toBeUndefined();
+    expect(inputs.phase).toBe('issued');
+  });
+
+  it('does not mark the registration claiming when the deployment changes while queuing a consume', async () => {
+    const row = registerRow('alice', 'issued');
+    await add(row);
+    mockFindDelivery.mockResolvedValue({ noteIds: ['0xdelivery'], scannedTo: 1200 });
+    const initiate = mockInitiateFromId.getMockImplementation();
+    if (!initiate) throw new Error('no default consume fixture');
+    mockInitiateFromId.mockImplementation((...args) => {
+      rotateDeployment();
+      return initiate(...args);
+    });
+
+    await passAndRestoreDeployment();
+
+    expect((await Repo.transactions.where({ id: 'consume-1' }).first())?.type).toBe('consume');
+    expect((await inputsOf(row.id)).phase).toBe('issued');
+    expect(startProcessing).not.toHaveBeenCalled();
+  });
+
+  it('keeps the registration claiming when the deployment changes after the claim read', async () => {
+    const row = registerRow('alice', 'claiming', ITransactionStatus.Completed, {
+      deliveryNoteId: '0xdelivery',
+      claimTxId: 'c1'
+    });
+    await add(row, consumeRow('c1', '0xdelivery', ITransactionStatus.Completed));
+    const { spy, readCount } = watchClaimReads('c1', 1);
+    try {
+      await passAndRestoreDeployment();
+    } finally {
+      spy.mockRestore();
+    }
+
+    expect(readCount()).toBe(1);
+    expect((await inputsOf(row.id)).phase).toBe('claiming');
+  });
+
+  it.each<[string, number]>([
+    ['the recovery read', 1],
+    ['the bind read', 2]
+  ])('does not recover a failed registration when the deployment changes after %s', async (_, rotateOnRead) => {
+    const row = registerRow('alice', 'failed', ITransactionStatus.Completed, {
+      failure: 'claim-failed',
+      lastError: 'interrupted',
+      deliveryNoteId: '0xdelivery',
+      claimTxId: 'c-done',
+      claimAttempts: 3
+    });
+    const link = { label: 'Alice.miden', registerTxId: row.id };
+    await add(
+      row,
+      consumeRow('c-done', '0xdelivery', ITransactionStatus.Completed, {
+        midenNameClaim: link,
+        midenNameClaims: { '0xdelivery': link }
+      })
+    );
+    const { spy, readCount } = watchClaimReads('c-done', rotateOnRead);
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      await passAndRestoreDeployment();
+      expect(readCount()).toBe(rotateOnRead);
+      expect(await inputsOf(row.id)).toMatchObject({ phase: 'failed', failure: 'claim-failed' });
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      spy.mockRestore();
+      warn.mockRestore();
+    }
+  });
+
+  it('does not mark the registration issued when the deployment changes during the owner lookup', async () => {
+    const row = registerRow('alice', 'submitted');
+    await add(row);
+    mockFetchState.mockResolvedValue({ status: 'consumed', attemptCount: 1 });
+    mockFetchIssued.mockResolvedValue(true);
+    mockFetchDomainRecordAccount.mockImplementation(async () => {
+      rotateDeployment();
+      return ACCOUNT;
+    });
+
+    await passAndRestoreDeployment();
+
+    expect((await inputsOf(row.id)).phase).toBe('submitted');
+  });
+
+  it('does not mark the registration issued when the deployment changes during the sibling query', async () => {
+    const row = registerRow('alice', 'submitted');
+    await add(row);
+    mockFetchState.mockResolvedValue({ status: 'consumed', attemptCount: 1 });
+    mockFetchIssued.mockResolvedValue(true);
+    mockFetchDomainRecordAccount.mockResolvedValue(ACCOUNT);
+
+    const whereSpy = watchRegistrationQueries((collection, queryNumber) => {
+      if (queryNumber !== 2) return;
+      const toArray = collection.toArray.bind(collection);
+      Object.defineProperty(collection, 'toArray', {
+        value: () => {
+          rotateDeployment();
+          return toArray();
+        }
+      });
+    });
+    try {
+      await passAndRestoreDeployment();
+    } finally {
+      whereSpy.mockRestore();
+    }
+
+    expect((await inputsOf(row.id)).phase).toBe('submitted');
+  });
+
+  it('hydrates bridge config and awaits WASM readiness on cold threads before reconciling bech32 rows', async () => {
+    setMidenNameDeployment('testnet', undefined);
+    mockInitBridgeConfig.mockImplementationOnce(async () => {
+      setMidenNameDeployment('testnet', TESTNET_MIDEN_NAME_DEPLOYMENT);
+    });
+    const row = registerRow('alice', 'submitted');
+    await add(row);
+    mockFetchState.mockResolvedValue({ status: 'consumed', attemptCount: 1 });
+    mockFetchIssued.mockResolvedValue(true);
+    mockFetchDomainRecordAccount.mockResolvedValue(ACCOUNT);
+
+    await passAndRestoreDeployment();
+
+    expect(mockInitBridgeConfig).toHaveBeenCalledTimes(1);
+    expect(mockEnsureSdkWasmReady).toHaveBeenCalledTimes(1);
+    expect((await inputsOf(row.id)).phase).toBe('issued');
+  });
+
+  it('skips rows when deployment scope changes while awaiting WASM readiness', async () => {
+    const row = registerRow('alice', 'submitted');
+    await add(row);
+    mockEnsureSdkWasmReady.mockImplementationOnce(async () => {
+      rotateDeployment();
+      mockWasmReady = true;
+    });
+
+    await passAndRestoreDeployment();
+
+    expect(mockFetchState).not.toHaveBeenCalled();
+    expect((await inputsOf(row.id)).phase).toBe('submitted');
   });
 });

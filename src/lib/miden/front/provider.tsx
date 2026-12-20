@@ -11,6 +11,7 @@ import { BridgeIntentWatcher } from 'lib/miden/activity/BridgeIntentWatcher';
 import { MidenContextProvider, useMidenContext } from 'lib/miden/front/client';
 import { MidenNameWatcher } from 'lib/miden/name/MidenNameWatcher';
 import { prunePortfolioObservations } from 'lib/miden/portfolio-observations';
+import { prepareRecipientHistory } from 'lib/miden/repo';
 import { MidenSharedStorageKey } from 'lib/miden/types';
 import { ensureSdkWasmReady } from 'lib/miden-chain/constants';
 import { loadEndpointOverrides } from 'lib/miden-chain/effective-endpoints';
@@ -20,6 +21,7 @@ import { isExtension } from 'lib/platform';
 import { PriceProvider } from 'lib/prices';
 import { PropsWithChildren } from 'lib/props-with-children';
 import { followEffectiveNetwork } from 'lib/remote-config/runtime';
+import { RewardsEngineManager } from 'lib/rewards/RewardsEngineManager';
 import { mirrorBackgroundSettings } from 'lib/settings/helpers';
 import { WalletStatus } from 'lib/shared/types';
 import { useWalletStore } from 'lib/store';
@@ -204,6 +206,11 @@ const ConditionalProviders: FC<PropsWithChildren> = ({ children }) => {
   const lastPrunedAccounts = useRef<string | null>(null);
 
   useEffect(() => {
+    if (!ready || status !== WalletStatus.Ready) return;
+    void prepareRecipientHistory().catch(err => console.warn('[recipient-history] preparation failed', err));
+  }, [ready, status]);
+
+  useEffect(() => {
     // Setup clears the startup mirror without necessarily remounting this page.
     if (ready && status === WalletStatus.Ready && isExtension()) mirrorBackgroundSettings();
   }, [ready, status]);
@@ -246,6 +253,7 @@ const ConditionalProviders: FC<PropsWithChildren> = ({ children }) => {
             <MidenNameWatcher />
             <BridgeIntentWatcher />
             <BadgeIssuanceManager />
+            <RewardsEngineManager />
             {/* Startup recovery for transactions orphaned by an app kill. No-op on
                 the extension, where the service worker's `setupTransactionProcessor`
                 already does this. */}

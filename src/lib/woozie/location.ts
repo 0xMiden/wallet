@@ -1,7 +1,7 @@
 import constate from 'constate';
 
 import { USE_LOCATION_HASH_AS_URL } from 'lib/woozie/config';
-import { HistoryAction, PatchedHistory, useHistory } from 'lib/woozie/history';
+import { HistoryAction, NavigationSource, PatchedHistory, useHistory } from 'lib/woozie/history';
 
 export interface LocationState {
   pathname: string;
@@ -10,6 +10,7 @@ export interface LocationState {
   state: any;
   // History based props
   trigger: HistoryAction | null;
+  navigationSource?: NavigationSource;
   historyLength: number;
   historyPosition: number;
   // Misc props
@@ -55,6 +56,7 @@ export function createLocationState(): LocationState {
   const {
     length: historyLength,
     lastAction: trigger = null,
+    navigationSource,
     position: historyPosition = 0,
     state
   } = window.history as PatchedHistory;
@@ -70,6 +72,7 @@ export function createLocationState(): LocationState {
   }
   return {
     trigger,
+    navigationSource,
     historyLength,
     historyPosition,
     state,

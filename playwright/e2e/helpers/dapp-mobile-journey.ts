@@ -528,7 +528,6 @@ export async function startMobileJourney(input: MobileJourneyInput): Promise<Mob
     await steps.step('create_wallets', async () => {
       primary = (await axis.create(walletA)).address;
       addressB = (await walletB.createNewWallet()).address;
-      await device.afterCreate();
     });
     let cliFaucetId = '';
     let tokenFaucetId = '';

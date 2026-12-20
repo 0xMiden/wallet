@@ -4,6 +4,7 @@ import type { UiEvidenceInput } from 'lib/telemetry/ui-producer-diagnostics';
 import type { UserErrorId } from 'lib/telemetry/user-visible-error';
 
 import type { TransactionStepDef } from './constants';
+import type { MarketDepositTransferLike } from './helper';
 
 export interface GeneratingTransactionPageProps {
   /** Id of the transaction this page tracks; comes from the `/:txId` route param. */
@@ -57,6 +58,10 @@ export interface GeneratingTransactionProps {
   /** Closed identity for the displayed retry error; null marks a non-error display. */
   retryErrorId?: UserErrorId | null;
   retryErrorDiagnostics?: Extract<UiEvidenceInput, { kind: 'transaction_retry' }>;
+  /** Paired Perps / Predictions transfer row when tracking a market deposit through Hyperliquid credit. */
+  marketDepositTransfer?: MarketDepositTransferLike;
+  /** True once the target burner snapshot on Hyperliquid has refreshed after deposit completion. */
+  marketDepositBalanceSynced?: boolean;
 }
 
 export type TransactionStepState = 'complete' | 'active' | 'pending' | 'failed';

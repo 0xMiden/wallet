@@ -15,6 +15,10 @@
         margin: 0;
         padding: 0;
         overflow-x: hidden;
+        /* The document itself never rubber-bands: a downward drag on a bottom sheet with nothing to
+           scroll was handed on to the web view, which pulled the whole page down with the sheet.
+           Inner scroll areas keep their own bounce. */
+        overscroll-behavior: none;
       }
 
       /* Text rendering improvements */

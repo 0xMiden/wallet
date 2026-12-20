@@ -5,16 +5,35 @@
  * is untrusted input: a shape that does not match is an error, never a partial value. The guards in `guards.ts`
  * decide whether the wallet may act on a parsed answer. This module keeps no state.
  */
-import type { Address, Hex } from 'viem';
+import { zeroAddress, type Address, type Hex } from 'viem';
 
 import { initBridgeConfig } from 'lib/remote-config/runtime';
 import { ResponseTooLargeError, readCappedText, withRequestTimeout, type JsonResponse } from 'lib/remote-json';
 
 import { getRelayBaseUrl } from './base-url';
-import type { BatchCall } from './batch';
+import { RELAY_NONCE_KEY, STANDARD_NONCE_KEY, type BatchCall } from './batch';
 import { RelayUnavailableError, type RelayUnavailableReason } from './errors';
-import { lowerAddress, lowerHash, parseRelayAccount, parseRelayError, parseRelayJob } from './parse';
-import type { RelayAccount, RelayAuthorization, RelayJob, RelaySubmission } from './types';
+import {
+  lowerAddress,
+  lowerHash,
+  parseRelayAccount,
+  parseRelayError,
+  parseRelayEstimate,
+  parseRelayJob,
+  parseRelayQuote,
+  parseRelayService,
+  parseRelaySimulation
+} from './parse';
+import type {
+  RelayAccount,
+  RelayAuthorization,
+  RelayFeeEstimate,
+  RelayJob,
+  RelayQuote,
+  RelayService,
+  RelaySimulationResult,
+  RelaySubmission
+} from './types';
 
 /** One request, its body read included, ends after this long. */
 export const RELAY_TIMEOUT_MS = 10_000;
@@ -38,6 +57,10 @@ export type RelayFetch = (url: string, init: RelayRequestInit) => Promise<RelayR
 export interface RelayClientOptions {
   /** Tests pass a stub. The default is the global `fetch`. */
   fetch?: RelayFetch;
+  /** Optional explicit relay base URL (e.g. Perps Close-Only bypass of `features.relayDeposit`). */
+  baseUrl?: string;
+  /** Optional caller abort signal (linked without `AbortSignal.any` for iOS < 17.4 compatibility). */
+  signal?: AbortSignal;
 }
 
 const defaultFetch: RelayFetch = (url, init) => fetch(url, init);
@@ -61,36 +84,58 @@ async function send(path: string, method: 'GET' | 'POST', body: string | undefin
   } catch (error) {
     console.warn('[evm-relay] the bridge config could not hydrate', error);
   }
-  const base = getRelayBaseUrl();
+  const base = options.baseUrl ? options.baseUrl.replace(/\/+$/, '') : getRelayBaseUrl();
   if (base === null) throw new RelayUnavailableError('not_configured', 'relay: the service is not configured');
   const fetchFn = options.fetch ?? defaultFetch;
   const headers: Record<string, string> = { Accept: 'application/json' };
   if (body !== undefined) headers['Content-Type'] = 'application/json';
-  return withRequestTimeout(RELAY_TIMEOUT_MS, async (signal): Promise<RawResponse> => {
+  return withRequestTimeout(RELAY_TIMEOUT_MS, async (timeoutSignal): Promise<RawResponse> => {
+    const callerSignal = options.signal;
+    if (callerSignal?.aborted) {
+      throw new RelayUnavailableError('timeout', `relay ${path}: the request failed (timeout)`, callerSignal.reason);
+    }
+    const requestController = new AbortController();
+    const onCallerAbort = () => requestController.abort(callerSignal?.reason);
+    const onTimeoutAbort = () => requestController.abort(timeoutSignal.reason);
+    callerSignal?.addEventListener('abort', onCallerAbort, { once: true });
+    if (timeoutSignal.aborted) {
+      requestController.abort(timeoutSignal.reason);
+    } else {
+      timeoutSignal.addEventListener('abort', onTimeoutAbort, { once: true });
+    }
+
     let text: string | null;
     let response: RelayResponse;
     try {
-      response = await fetchFn(`${base}${path}`, {
-        method,
-        headers,
-        body,
-        cache: 'no-store',
-        credentials: 'omit',
-        signal
-      });
-      if (Number(response.headers.get('content-length') ?? '0') > MAX_RELAY_RESPONSE_BYTES) {
-        throw new ResponseTooLargeError();
+      try {
+        response = await fetchFn(`${base}${path}`, {
+          method,
+          headers,
+          body,
+          cache: 'no-store',
+          credentials: 'omit',
+          signal: requestController.signal
+        });
+        if (Number(response.headers.get('content-length') ?? '0') > MAX_RELAY_RESPONSE_BYTES) {
+          throw new ResponseTooLargeError();
+        }
+        text = await readCappedText(response, MAX_RELAY_RESPONSE_BYTES);
+      } catch (error) {
+        const reason = readFailureReason(error, requestController.signal);
+        throw new RelayUnavailableError(reason, `relay ${path}: the request failed (${reason})`, error);
       }
-      text = await readCappedText(response, MAX_RELAY_RESPONSE_BYTES);
-    } catch (error) {
-      const reason = readFailureReason(error, signal);
-      throw new RelayUnavailableError(reason, `relay ${path}: the request failed (${reason})`, error);
-    }
-    try {
-      const parsed: unknown = text === null ? await response.json() : JSON.parse(text);
-      return { status: response.status, body: parsed, retryAfter: response.headers.get('Retry-After') };
-    } catch (error) {
-      throw new RelayUnavailableError('bad_response', `relay ${path}: the body is not JSON`, error);
+      try {
+        const parsed: unknown = text === null ? await response.json() : JSON.parse(text);
+        return { status: response.status, body: parsed, retryAfter: response.headers.get('Retry-After') };
+      } catch (error) {
+        if (requestController.signal.aborted) {
+          throw new RelayUnavailableError('timeout', `relay ${path}: the request failed (timeout)`, error);
+        }
+        throw new RelayUnavailableError('bad_response', `relay ${path}: the body is not JSON`, error);
+      }
+    } finally {
+      callerSignal?.removeEventListener('abort', onCallerAbort);
+      timeoutSignal.removeEventListener('abort', onTimeoutAbort);
     }
   });
 }
@@ -105,6 +150,15 @@ function assertChainId(chainId: number) {
   if (!Number.isSafeInteger(chainId) || chainId <= 0) throw new TypeError('relay: the chain id is not valid');
 }
 
+/**
+ * `GET /v1/chains`: the gas mode, the executor and the chains that the relay serves. It reads no address. An older
+ * service with no such route answers `404 not_found`, which is a `RelayApiError` like every other refusal: the caller
+ * treats it as a service that cannot be reached.
+ */
+export async function fetchRelayService(options: RelayClientOptions = {}): Promise<RelayService> {
+  return answer(await send('/v1/chains', 'GET', undefined, options), parseRelayService);
+}
+
 /** The most tokens that one `GET /v1/account` can ask balances for. */
 export const MAX_RELAY_BALANCE_TOKENS = 16;
 
@@ -113,6 +167,14 @@ export interface RelayAccountQuery {
   chainId: number;
   address: Address;
   tokens?: readonly Address[];
+  /** Optional Calibur nonce key (`0n` for Burner Shield). Defaults to `RELAY_NONCE_KEY`. */
+  nonceKey?: bigint;
+}
+
+function validateNonceKey(nonceKey: bigint): void {
+  if (nonceKey !== STANDARD_NONCE_KEY && nonceKey !== RELAY_NONCE_KEY) {
+    throw new TypeError('relay: nonceKey must be 0n or RELAY_NONCE_KEY');
+  }
 }
 
 /** The distinct tokens of a query in lower case, in their first order. Throws a `TypeError` for a bad token. */
@@ -141,6 +203,10 @@ export async function fetchRelayAccount(
   const tokens = queryTokens(query.tokens ?? []);
   const params = new URLSearchParams({ chainId: String(query.chainId), address: lower });
   if (tokens.length > 0) params.set('tokens', tokens.join(','));
+  if (query.nonceKey !== undefined) {
+    validateNonceKey(query.nonceKey);
+    params.set('nonceKey', query.nonceKey.toString());
+  }
   return answer(await send(`/v1/account?${params.toString()}`, 'GET', undefined, options), body =>
     parseRelayAccount(body, tokens)
   );
@@ -163,6 +229,7 @@ export interface RelaySubmissionBody {
   deadline: number;
   signature: Hex;
   authorization?: RelayAuthorization;
+  quote?: { gas: string; validUntil: number; l1Fee?: string; signature: Hex };
 }
 
 /** A call as the relay contract sends it: the value as a decimal string. */
@@ -187,6 +254,15 @@ export function relaySubmissionBody(request: RelaySubmission): RelaySubmissionBo
     signature: request.signature
   };
   if (request.authorization !== undefined) body.authorization = { ...request.authorization };
+  if (request.quote !== undefined) {
+    const { gas, validUntil, l1Fee, signature } = request.quote;
+    body.quote = {
+      gas: gas.toString(),
+      validUntil,
+      ...(l1Fee !== undefined && l1Fee > 0n ? { l1Fee: l1Fee.toString() } : {}),
+      signature
+    };
+  }
   return body;
 }
 
@@ -198,6 +274,131 @@ export async function submitRelay(request: RelaySubmission, options: RelayClient
   assertChainId(request.chainId);
   const body = JSON.stringify(relaySubmissionBody(request));
   return answer(await send('/v1/relay', 'POST', body, options), parseRelayJob);
+}
+
+/**
+ * The most calls of one quote: the batch limit of the relay (16) less the fee call, which the relay adds itself when
+ * it simulates the batch.
+ */
+export const MAX_RELAY_QUOTE_CALLS = 15;
+export const MAX_RELAY_SIMULATE_CALLS = 16;
+
+const EVEN_HEX = /^0x(?:[0-9a-fA-F]{2})*$/;
+const UINT256_LIMIT = 1n << 256n;
+
+/** What `POST /v1/quote` asks: the fee of a batch of `calls` paid in `feeToken` (the zero address is the native coin). */
+export interface RelayQuoteQuery {
+  chainId: number;
+  evmAddress: Address;
+  /** 1 to 15 calls, without the fee call. */
+  calls: readonly BatchCall[];
+  feeToken: Address;
+  /** Whether the batch carries the EIP-7702 authorization. Without it, the relay reads the chain. */
+  authorization?: boolean;
+  /** Optional Calibur nonce key (`0n` for Burner Shield). Defaults to `RELAY_NONCE_KEY`. */
+  nonceKey?: bigint;
+}
+
+/** The JSON body of `POST /v1/quote`. */
+export interface RelayQuoteBody {
+  chainId: number;
+  evmAddress: Address;
+  calls: RelayCallBody[];
+  feeToken: Address;
+  authorization?: boolean;
+  nonceKey?: string;
+}
+
+export interface RelaySimulateQuery {
+  chainId: number;
+  evmAddress: Address;
+  calls: readonly BatchCall[];
+}
+
+/**
+ * One call of a quote in lower case, as the vault takes it: a target that is not the zero address and not the relay
+ * address itself, a uint256 value and whole bytes of calldata. Throws a `TypeError` for another call.
+ */
+function quoteCallBody(call: BatchCall, evmAddress: Address): RelayCallBody {
+  const to = lowerAddress(call.to);
+  if (to === null || to === zeroAddress || to === evmAddress) throw new TypeError('relay: a call target is not valid');
+  if (call.value < 0n || call.value >= UINT256_LIMIT) throw new TypeError('relay: a call value is not valid');
+  if (!EVEN_HEX.test(call.data)) throw new TypeError('relay: the calldata is not hex bytes');
+  return { to, value: call.value.toString(), data: `0x${call.data.slice(2).toLowerCase()}` };
+}
+
+/**
+ * The body of `POST /v1/quote`: addresses and calldata in lower case, call values as decimal strings. Throws a
+ * `TypeError` for a bad chain id, address, fee token or call, and for no call or more than 7 calls.
+ */
+export function relayQuoteBody(query: RelayQuoteQuery): RelayQuoteBody {
+  assertChainId(query.chainId);
+  const evmAddress = lowerAddress(query.evmAddress);
+  if (evmAddress === null) throw new TypeError('relay: the address is not valid');
+  const feeToken = lowerAddress(query.feeToken);
+  if (feeToken === null) throw new TypeError('relay: the fee token is not valid');
+  if (query.calls.length === 0 || query.calls.length > MAX_RELAY_QUOTE_CALLS) {
+    throw new TypeError(`relay: a quote takes 1 to ${MAX_RELAY_QUOTE_CALLS} calls`);
+  }
+  const body: RelayQuoteBody = {
+    chainId: query.chainId,
+    evmAddress,
+    calls: query.calls.map(call => quoteCallBody(call, evmAddress)),
+    feeToken
+  };
+  if (query.authorization !== undefined) body.authorization = query.authorization;
+  if (query.nonceKey !== undefined) {
+    validateNonceKey(query.nonceKey);
+    body.nonceKey = query.nonceKey.toString();
+  }
+  return body;
+}
+
+/** `POST /v1/simulate`: simulate a Calibur batch via `debug_traceCall` (with `eth_call` fallback). */
+export async function simulateRelayBatch(
+  query: RelaySimulateQuery,
+  options: RelayClientOptions = {}
+): Promise<RelaySimulationResult> {
+  assertChainId(query.chainId);
+  const evmAddress = lowerAddress(query.evmAddress);
+  if (evmAddress === null) throw new TypeError('relay: the address is not valid');
+  if (query.calls.length === 0 || query.calls.length > MAX_RELAY_SIMULATE_CALLS) {
+    throw new TypeError(`relay: simulate takes 1 to ${MAX_RELAY_SIMULATE_CALLS} calls`);
+  }
+  const body = JSON.stringify({
+    chainId: query.chainId,
+    evmAddress,
+    calls: query.calls.map(call => quoteCallBody(call, evmAddress))
+  });
+  return answer(await send('/v1/simulate', 'POST', body, options), parseRelaySimulation);
+}
+
+/**
+ * `POST /v1/quote`: the fee that the relay asks now for a batch of the calls paid in the fee token. The relay
+ * simulates the calls, signs the quote and does not store it. The caller checks the answer with
+ * `assertRelayQuoteMatches` (or uses `quoteRelayFee`, which does). In `sponsor` mode the relay answers
+ * `400 fee_not_needed`.
+ */
+export async function fetchRelayQuote(query: RelayQuoteQuery, options: RelayClientOptions = {}): Promise<RelayQuote> {
+  const body = JSON.stringify(relayQuoteBody(query));
+  return answer(await send('/v1/quote', 'POST', body, options), parseRelayQuote);
+}
+
+/**
+ * `POST /v1/estimate`: the fee of a batch of the calls paid in the fee token, before the funds are at the deposit
+ * address. The query and its checks are the ones of `fetchRelayQuote`. The relay simulates the calls as the relayer
+ * (overriding the fee token's balance slot when detected) and signs nothing, so the answer has no sequence, no expiry
+ * and no signature, and the relay never takes it in place of a quote. For tokens with no detectable balance storage
+ * slot, the relayer's real balance must still cover the sample amount, else the relay answers `simulation_failed`.
+ * The caller checks the answer with `assertRelayEstimateMatches` (or uses `estimateRelayFee`, which does). In
+ * `sponsor` mode the relay answers `400 fee_not_needed`.
+ */
+export async function fetchRelayEstimate(
+  query: RelayQuoteQuery,
+  options: RelayClientOptions = {}
+): Promise<RelayFeeEstimate> {
+  const body = JSON.stringify(relayQuoteBody(query));
+  return answer(await send('/v1/estimate', 'POST', body, options), parseRelayEstimate);
 }
 
 /** What `GET /v1/relay/{id}` reads. `chainId` is optional. */

@@ -1,6 +1,7 @@
 import {
   ITransactionStatus,
   BridgedReceiveTransaction,
+  type IMarketDepositExtraInputs,
   type IOneClickPhase,
   type IOneClickTrackingData,
   type ITransaction
@@ -8,6 +9,7 @@ import {
 import * as Repo from 'lib/miden/repo';
 import { sameWalletAccountId } from 'lib/miden/sdk/helpers';
 import type { SpendingLimitAuthorization } from 'lib/miden/spending-limits/types';
+import { provenBadgeNetwork } from 'lib/miden-chain/effective-endpoints';
 
 import {
   OneClickHttpError,
@@ -63,6 +65,7 @@ interface OneClickTrackingInput {
 interface OneClickMidenDepositDetails extends OneClickTrackingInput {
   accountId: string;
   accountAddress: string;
+  marketDeposit?: IMarketDepositExtraInputs;
 }
 
 function oneClickOf(transaction: ITransaction): IOneClickTrackingData | undefined {
@@ -166,13 +169,14 @@ export async function persistNearIntentsDeposit(input: OneClickTrackingInput): P
   row.extraInputs.oneClick = tracking;
   row.extraInputs.phase = 'submitting';
   row.displayMessage = 'Receiving through NEAR Intents';
-  await Repo.transactions.add(row);
+  await Repo.transactions.add({ ...row, badgeNetwork: provenBadgeNetwork() });
   return row.id;
 }
 
 export async function initiateOneClickMidenDeposit(
   input: OneClickMidenDepositDetails,
-  authorization?: SpendingLimitAuthorization
+  authorization?: SpendingLimitAuthorization,
+  delegateTransaction?: boolean
 ): Promise<string> {
   if (input.originAsset.blockchain !== 'miden' || input.destinationAsset.blockchain === 'miden') {
     throw new Error('A 1Click Miden deposit requires a Miden-to-EVM quote.');
@@ -180,16 +184,18 @@ export async function initiateOneClickMidenDeposit(
   const tracking = trackingData(input, 'miden-to-evm');
   // A `bridged-send` row with `provider: 'near-intents'`; `initiateNearIntentsSendTransaction` checks the quote again.
   const { initiateNearIntentsSendTransaction } = await import('lib/miden/activity');
-  return initiateNearIntentsSendTransaction(
-    {
-      senderAccountId: input.accountId,
-      depositAddress: tracking.depositAddress ?? '',
-      faucetId: input.faucetId,
-      amount: BigInt(tracking.amount)
-    },
-    tracking,
-    authorization
-  );
+  const send = {
+    senderAccountId: input.accountId,
+    depositAddress: tracking.depositAddress ?? '',
+    faucetId: input.faucetId,
+    amount: BigInt(tracking.amount)
+  };
+  if (input.marketDeposit !== undefined) {
+    return initiateNearIntentsSendTransaction(send, tracking, authorization, delegateTransaction, input.marketDeposit);
+  }
+  return delegateTransaction !== undefined
+    ? initiateNearIntentsSendTransaction(send, tracking, authorization, delegateTransaction)
+    : initiateNearIntentsSendTransaction(send, tracking, authorization);
 }
 
 function rowPhaseForOneClick(phase: IOneClickPhase): 'received' | 'failed' | 'delivering' {

@@ -25,7 +25,13 @@ import { useWalletStore } from 'lib/store';
 import { USDCX_DECIMALS } from 'lib/usdcx/protocol';
 import { truncateAddress } from 'utils/string';
 
-import { nearIntentsOutputText, nearIntentsSendTracking, nearIntentsSentText } from './helper';
+import {
+  formatMarketDepositUsdcx,
+  marketDepositOf,
+  nearIntentsOutputText,
+  nearIntentsSendTracking,
+  nearIntentsSentText
+} from './helper';
 
 export interface TransactionSummaryBadgeProps {
   /** Rendered before the separator. */
@@ -65,6 +71,12 @@ export const ARROW_INK = {
   'var(--action-swap)': 'var(--accent-swap-on)',
   'var(--tx-swap)': 'var(--accent-swap-on)',
   'var(--accent-swap)': 'var(--accent-swap-on)',
+  'var(--action-perps)': 'var(--accent-perps-on)',
+  'var(--tx-perps)': 'var(--accent-perps-on)',
+  'var(--accent-perps)': 'var(--accent-perps-on)',
+  'var(--action-predictions)': 'var(--accent-predictions-on)',
+  'var(--tx-predictions)': 'var(--accent-predictions-on)',
+  'var(--accent-predictions)': 'var(--accent-predictions-on)',
   'var(--tx-faucet)': '#191919',
   '#BA839F': '#191919',
   '#ba839f': '#191919',
@@ -391,6 +403,19 @@ export const useTransactionSummaryBadgeContent = (
   const { t } = useTranslation();
 
   return useMemo(() => {
+    const marketDeposit = marketDepositOf(transaction);
+    if (marketDeposit) {
+      const venueLabel =
+        marketDeposit.venue === 'predictions'
+          ? t('predictions', { defaultValue: 'Predictions' })
+          : t('perps', { defaultValue: 'Perps' });
+      return {
+        lhs: formatMarketDepositUsdcx(marketDeposit.amountUsd),
+        rhs: <span className="min-w-0 truncate">{venueLabel}</span>,
+        fillForArrow: marketDeposit.venue === 'predictions' ? 'var(--accent-predictions)' : 'var(--accent-perps)'
+      };
+    }
+
     // A NEAR Intents send (a `bridged-send`, or a `send` an older build stored) pays a 1Click deposit address. As for
     // a GC purchase, both sides come from the row's own quote, never from `assetsMetadata`: the wallet can have no
     // metadata for the faucet yet, and the pill read "Unknown". The right side is what the recipient gets on the

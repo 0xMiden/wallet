@@ -584,6 +584,8 @@ const EVERY_FLOW: Record<TelemetryFlow, TelemetryFlow> = {
   send: 'send',
   swap: 'swap',
   earn: 'earn',
+  perps: 'perps',
+  predictions: 'predictions',
   dapp_connect: 'dapp_connect',
   dapp_tx: 'dapp_tx',
   guardian_rotate: 'guardian_rotate',
@@ -627,6 +629,8 @@ const EVERY_OPERATION: Record<TelemetryOperation, TelemetryOperation> = {
   tx_guardian: 'tx_guardian',
   tx_dapp: 'tx_dapp',
   tx_other: 'tx_other',
+  perps_order: 'perps_order',
+  predictions_order: 'predictions_order',
   prove: 'prove',
   service_prover: 'service_prover',
   service_node: 'service_node',
@@ -642,7 +646,6 @@ const EVERY_STEP: Record<TelemetryStep, TelemetryStep> = {
   select_amount: 'select_amount',
   select_route: 'select_route',
   review: 'review',
-  connect_wallet: 'connect_wallet',
   status: 'status',
   submitting: 'submitting',
   swap_amounts: 'swap_amounts',
@@ -780,8 +783,7 @@ async function driveEveryInstrumentedFlow(): Promise<void> {
   // `fund`: step progression, completed, errored on a poisoned rejection, retried, then abandoned.
   const fund = renderHook(() => useFundFlow());
   act(() => {
-    fund.result.current.enterStep('connect_wallet');
-    fund.result.current.transitionStep('continue', 'select_amount');
+    fund.result.current.enterStep('select_amount');
     fund.result.current.transitionStep('continue', 'select_route');
     fund.result.current.transitionStep('continue', 'review');
     fund.result.current.recordActionWithoutProgress();
@@ -1286,7 +1288,7 @@ describe('product-event egress', () => {
         flow: 'send',
         flowId: 'bad-send-step',
         runId: 'run-step-guard',
-        step: 'connect_wallet',
+        step: 'status',
         stepAction: 'continue',
         order: 1,
         visibleMs: 100,
@@ -3501,3 +3503,68 @@ it.each(['native_reown', 'wagmi'] as const)(
     expect(leaksIn(wireText())).toEqual([]);
   }
 );
+
+it.each(['xreserve', 'cctp_executor', 'unrecorded'] as const)(
+  'sends only the closed USDCx source route %s in walletDiagnostics on the actual Sentry envelope',
+  async sourceRoute => {
+    consentOn();
+    const privateText = 'private-source-address 0x1234567890 amount 98.76 https://private.example.invalid/attest';
+    const bridgeReceive = {
+      route: 'usdcx',
+      step: 'wallet_deposit',
+      sourceRoute,
+      cause: privateText
+    } as never;
+    reportTransactionFailure({
+      type: 'bridged-receive',
+      point: 'bridge_receive_settlement',
+      bridgeReceive,
+      error: privateText
+    });
+    await flushEgress();
+
+    const events = sentryEvents();
+    expect(events).toHaveLength(1);
+    const event = events[0];
+    if (event === undefined) throw new Error('Expected one Sentry event');
+    const walletDiagnostics = objectAt(objectAt(event, 'extra'), 'walletDiagnostics');
+    expect(walletDiagnostics.bridgeSourceRoute).toBe(sourceRoute);
+    const tags = objectAt(event, 'tags');
+    expect(tags).not.toHaveProperty('bridgeSourceRoute');
+    expect(tags).not.toHaveProperty('bridge_source_route');
+    expect(tags).not.toHaveProperty('sourceRoute');
+    const exception = objectAt(event, 'exception');
+    if (!Array.isArray(exception.values)) throw new Error('Expected exception values');
+    const firstException = exception.values[0];
+    if (typeof firstException !== 'object' || firstException === null || Array.isArray(firstException)) {
+      throw new Error('Expected one Sentry exception object');
+    }
+    const value = stringAt(firstException as Record<string, unknown>, 'value');
+    expect(value).toContain('via usdcx; failed at wallet_deposit; evm error other');
+    expect(value).not.toContain(sourceRoute);
+    for (const text of [privateText, 'private-source-address', '0x1234567890', '98.76', 'private.example.invalid']) {
+      expect(wireText()).not.toContain(text);
+    }
+    expect(leaksIn(wireText())).toEqual([]);
+  }
+);
+
+it('drops an unlisted USDCx source route before the Sentry envelope', async () => {
+  consentOn();
+  const privateRoute = 'https://private-route.example.invalid/source';
+  reportTransactionFailure({
+    type: 'bridged-receive',
+    point: 'bridge_receive_settlement',
+    bridgeReceive: { route: 'usdcx', step: 'wallet_deposit', sourceRoute: privateRoute } as never,
+    error: 'Wallet deposit request failed'
+  });
+  await flushEgress();
+
+  const events = sentryEvents();
+  expect(events).toHaveLength(1);
+  const event = events[0];
+  if (event === undefined) throw new Error('Expected one Sentry event');
+  expect(objectAt(objectAt(event, 'extra'), 'walletDiagnostics')).not.toHaveProperty('bridgeSourceRoute');
+  expect(wireText()).not.toContain(privateRoute);
+  expect(leaksIn(wireText())).toEqual([]);
+});

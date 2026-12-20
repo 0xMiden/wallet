@@ -28,32 +28,33 @@ import {
 } from 'app/layouts/page-active';
 import { announceFooterMounted } from 'app/pages/Browser/peek-footer';
 import { BottomNav, BottomNavItem, SegmentedActionBar } from 'components/ui';
-import { HeaderRule } from 'components/ui/HeaderRule';
-import { usePreset } from 'lib/animation';
+import { UnreadDot } from 'components/ui/UnreadDot';
+import { usePreset, useTabBarMotion } from 'lib/animation';
 import { useHasUnreadBadges } from 'lib/badges/useWalletBadges';
 import { isSwapEnabled } from 'lib/feature-flags';
 import { hapticSelection } from 'lib/mobile/haptics';
 import { isReturningFromWebview } from 'lib/mobile/webview-state';
 import { isDesktop, isIOS, isMobile } from 'lib/platform';
 import { PropsWithChildren } from 'lib/props-with-children';
-import { navigate, useLocation } from 'lib/woozie';
+import { HistoryAction, navigate, useLocation } from 'lib/woozie';
 
 /**
- * Layout for tab-based pages (Home, History, Me, Browser).
+ * Layout for tab-based pages (Home, Perps, Predictions, Explore, Profile).
  * Provides a persistent footer and animated content area.
  *
  * The top action bar is mounted when the route is in the "home"
  * tab group (/, /send, /receive, /earn, /swap) so it stays visible across
- * Overview ↔ Send ↔ Receive ↔ Earn ↔ Swap transitions. Other tabs (Explore,
- * Activity, Me) hide it.
+ * Overview <-> Send <-> Receive <-> Earn <-> Swap transitions. Other tabs
+ * (Perps, Predictions, Explore, Me) hide it, while Activity opens from the
+ * topbar button as a pushed screen.
  *
  * Me is the personal tab destination. It embeds the settings groups, whose rows
  * keep the FullScreenPage drill-in used by every settings page (see PageRouter).
  */
 const TAB_ROUTES: Record<string, string> = {
   home: '/',
+  markets: '/markets',
   explore: '/browser',
-  activity: '/history',
   me: '/me'
 };
 
@@ -100,8 +101,8 @@ const TabPane: FC<TabPaneProps> = ({ id, active, children }) => {
 
 function activeTabFromPath(pathname: string): string {
   const segment = pathname.split('/')[1] ?? '';
+  if (segment === 'markets' || segment === 'perps' || segment === 'predictions') return 'markets';
   if (segment === 'browser') return 'explore';
-  if (segment === 'history' || segment === 'activity-details') return 'activity';
   if (pathname === '/me') return 'me';
   return 'home';
 }
@@ -172,6 +173,13 @@ const FloatingNavBar = forwardRef<FloatingNavBarHandle, FloatingNavBarProps>(
           return;
         }
 
+        if (
+          scroll.current?.target !== target &&
+          target.scrollWidth > target.clientWidth &&
+          target.scrollHeight <= target.clientHeight + 2
+        ) {
+          return;
+        }
         const max = target.scrollHeight - target.clientHeight;
         if (max <= 0 && scroll.current?.target !== target) return;
         const top = Math.max(0, Math.min(max, target.scrollTop));
@@ -204,7 +212,8 @@ const FloatingNavBar = forwardRef<FloatingNavBarHandle, FloatingNavBarProps>(
       <div
         data-navbar-presentation={mobile ? presentation : undefined}
         className={classNames(
-          'pointer-events-none flex-1 min-w-0 flex justify-center px-4',
+          'pointer-events-none flex-1 min-w-0 flex justify-center',
+          'px-4',
           !isIOS() && 'pb-2',
           mobile && 'items-end'
         )}
@@ -243,26 +252,29 @@ const TabLayout: FC<PropsWithChildren> = ({ children }) => {
   // panes with no animation, like a native tab bar.
   const reduce = useReducedMotion();
   const fade = usePreset('fade');
+  const tabBarMotionTokens = useTabBarMotion();
   const revealedByLayer = usePageRevealedByLayer();
   const appear = !reduce && !isReturningFromWebview() && !revealedByLayer;
   const initial = appear ? (fade.initial ?? false) : false;
 
-  const tabs = [
+  const activeTab = activeTabFromPath(pathname);
+
+  const tabs: BottomNavItem[] = [
     {
       id: 'home',
       label: t('home'),
-      icon: <Icon name={IconName.Home} className="w-6 h-6" fill="currentColor" />
+      icon: <Icon name={IconName.Home} className="w-6 h-6" fill="currentColor" />,
+      unread: hasUnreadActivity && activeTab !== 'home' ? { label: t('activityUnread') } : undefined
+    },
+    {
+      id: 'markets',
+      label: t('markets'),
+      icon: <Icon name={IconName.Markets} className="w-6 h-6" />
     },
     {
       id: 'explore',
       label: t('explore'),
       icon: <Icon name={IconName.Explore} className="w-6 h-6" />
-    },
-    {
-      id: 'activity',
-      label: t('activity'),
-      icon: <Icon name={IconName.Activity} className="w-6 h-6" />,
-      unread: hasUnreadActivity ? { label: t('activityUnread') } : undefined
     },
     {
       id: 'me',
@@ -307,7 +319,6 @@ const TabLayout: FC<PropsWithChildren> = ({ children }) => {
       : [])
   ];
 
-  const activeTab = activeTabFromPath(pathname);
   const activeAction = activeActionFromPath(pathname);
   const showActionBar = HOME_GROUP_ROUTES.has(pathname);
   const onScreen = usePageOnScreen();
@@ -342,11 +353,19 @@ const TabLayout: FC<PropsWithChildren> = ({ children }) => {
   // Home tap from /send, /receive, etc. returns to Overview; a tap on the
   // route we're already on stays a silent no-op.
   const handleTabChange = (id: string) => {
+    if (id === 'markets' && activeTab === 'markets') {
+      hapticSelection();
+      if (pathname !== '/markets') {
+        navigate('/markets', HistoryAction.Push, 'bottom_nav');
+      }
+      window.dispatchEvent(new CustomEvent('markets-tab-reset'));
+      return;
+    }
     const to = TAB_ROUTES[id];
     if (to && to !== pathname) {
       hapticSelection();
       navDiscovery.select(id === 'home' ? 'overview' : id);
-      navigate(to);
+      navigate(to, HistoryAction.Push, 'bottom_nav');
     }
   };
 
@@ -356,8 +375,14 @@ const TabLayout: FC<PropsWithChildren> = ({ children }) => {
     const to = ACTION_ROUTES[id];
     if (to && to !== pathname) {
       actionDiscovery.select(id);
-      navigate(to);
+      navigate(to, HistoryAction.Push, 'home_actions');
     }
+  };
+
+  const handleActivityOpen = () => {
+    hapticSelection();
+    actionDiscovery.select('activity');
+    navigate('/history', HistoryAction.Push, 'home_actions');
   };
 
   // Platform-specific sizing:
@@ -387,8 +412,36 @@ const TabLayout: FC<PropsWithChildren> = ({ children }) => {
         className={classNames('shrink-0 relative z-10 pb-2', isMobile() && 'bg-action-bar')}
         data-home-actions="true"
       >
-        <SegmentedActionBar items={actionItems} activeId={activeAction} onChange={handleActionChange} />
-        <HeaderRule className="mx-4" />
+        <div className="flex h-14 items-center gap-1.5 px-4 max-[359px]:gap-1 max-[359px]:px-2 min-[390px]:gap-2">
+          <SegmentedActionBar
+            items={actionItems}
+            activeId={activeAction}
+            onChange={handleActionChange}
+            className="min-w-0 flex-1 px-0"
+          />
+          <motion.button
+            type="button"
+            data-testid="topbar-activity-button"
+            aria-label={hasUnreadActivity ? `${t('activity')}, ${t('activityUnread')}` : t('activity')}
+            onClick={handleActivityOpen}
+            {...tabBarMotionTokens.press}
+            className={classNames(
+              'relative flex size-11 shrink-0 items-center justify-center rounded-full',
+              'bg-fill text-ink ring-1 ring-inset ring-ink/[0.06] dark:ring-pure-white/[0.08]',
+              'transition-colors hover:bg-fill-pressed',
+              'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary/30'
+            )}
+          >
+            <Icon name={IconName.Activity} size="md" />
+            <UnreadDot
+              unread={hasUnreadActivity}
+              placement="badge"
+              label={t('activityUnread')}
+              data-testid="topbar-activity-unread"
+              className={classNames('top-0.5 right-0.5', isMobile() ? 'ring-action-bar' : 'ring-app-bg')}
+            />
+          </motion.button>
+        </div>
       </div>
       <div className="flex-1 min-h-0 flex flex-col">
         <HomePanes />

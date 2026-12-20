@@ -1,4 +1,4 @@
-import React, { FC, useCallback, useEffect, useMemo, useState } from 'react';
+import React, { FC, useCallback, useSyncExternalStore, useEffect, useMemo, useState } from 'react';
 
 import { useTranslation } from 'react-i18next';
 
@@ -38,12 +38,15 @@ import { SubPageHeaderProvider, SubPageLayout } from 'components/ui/SubPageLayou
 import { getCurrentLocale } from 'lib/i18n/core';
 import { isExcludedFromWalletFile } from 'lib/miden/backup-file';
 import { isMidenNameSupported } from 'lib/miden/name/config';
+import { subscribeMidenNameScope } from 'lib/miden/name/scope';
 import { isEndpointOverrideActive } from 'lib/miden-chain/effective-endpoints';
 import { openExternalUrl } from 'lib/mobile/external-browser';
+import { useEdgeSwipePageBack, useEdgeSwipePauseHost } from 'lib/mobile/useEdgeSwipeBack';
 import { useHideDappBubblesWhileOpen } from 'lib/mobile/useHideDappBubblesWhileOpen';
 import { isExtension } from 'lib/platform';
 import { useWalletStore } from 'lib/store';
 import { HistoryAction, navigate } from 'lib/woozie';
+import { AlertsSettingsSubPage } from 'screens/alerts/AlertsSettingsTab';
 import { EncryptedFileFlow } from 'screens/encrypted-file-flow/EncryptedFileManager';
 import { WalletType } from 'screens/onboarding/types';
 
@@ -162,8 +165,10 @@ type Tab = {
 
 type TabGroup = {
   titleI18nKey: string;
-  /** The group's coloured 16px glyph, shown in a `SectionHeader`'s 32px circle. */
+  /** The group's white 16px glyph, shown on its tinted 32px circle in a `SectionHeader`. */
   Icon: ImportedSVGComponent;
+  /** The circle's solid tint: the Activity icon family's colour for a white glyph. */
+  iconTint: string;
   tabs: Tab[];
 };
 
@@ -171,12 +176,19 @@ const TAB_GROUPS: TabGroup[] = [
   {
     titleI18nKey: 'preferences',
     Icon: GroupPreferencesIcon,
+    iconTint: 'bg-tx-sent',
     tabs: [
       {
         slug: 'general-settings',
         titleI18nKey: 'generalSettings',
         Component: GeneralSettings,
         testID: SettingsSelectors.GeneralButton
+      },
+      {
+        slug: 'notifications',
+        titleI18nKey: 'alertsSettingsTitle',
+        Component: AlertsSettingsSubPage,
+        testID: SettingsSelectors.NotificationsButton
       },
       {
         slug: 'address-book',
@@ -202,6 +214,7 @@ const TAB_GROUPS: TabGroup[] = [
   {
     titleI18nKey: 'security',
     Icon: GroupSecurityIcon,
+    iconTint: 'bg-tx-received',
     tabs: [
       {
         // One section for the phrase, like Keys: the reveal and the removal are
@@ -277,6 +290,7 @@ const TAB_GROUPS: TabGroup[] = [
   {
     titleI18nKey: 'developer',
     Icon: GroupDeveloperIcon,
+    iconTint: 'bg-tx-earn',
     tabs: [
       {
         slug: 'advanced-settings',
@@ -297,6 +311,7 @@ const TAB_GROUPS: TabGroup[] = [
   {
     titleI18nKey: 'about',
     Icon: GroupAboutIcon,
+    iconTint: 'bg-tx-swap',
     tabs: [
       {
         slug: PRIVACY_POLICY_URL,
@@ -430,6 +445,7 @@ const Settings: FC<SettingsProps> = ({ tabSlug }) => {
   const isGuardianAccount = currentAccountType === WalletType.Guardian;
   const hasActivatedHotKey = Boolean(currentAccountHotPublicKey);
   const walletNeedsFileBackup = useWalletStore(s => s.accounts.some(a => !isExcludedFromWalletFile(a)));
+  const midenNameSupported = useSyncExternalStore(subscribeMidenNameScope, isMidenNameSupported);
   const midenNameOffer = useMidenNameClaimOffer();
 
   // Whether the account HAS this page at all. A non-Guardian account has no
@@ -440,11 +456,11 @@ const Settings: FC<SettingsProps> = ({ tabSlug }) => {
       if (tab.standardOnly && isGuardianAccount) return false;
       if (tab.requiresFileBackup && !walletNeedsFileBackup) return false;
       if (tab.requiresActivatedHotKey && !hasActivatedHotKey) return false;
-      if (tab.requiresMidenName && !isMidenNameSupported()) return false;
+      if (tab.requiresMidenName && !midenNameSupported) return false;
       if (tab.requiresPlatformUnlock && !showPasskeySettings) return false;
       return true;
     },
-    [isGuardianAccount, walletNeedsFileBackup, hasActivatedHotKey, showPasskeySettings]
+    [isGuardianAccount, walletNeedsFileBackup, hasActivatedHotKey, showPasskeySettings, midenNameSupported]
   );
 
   // Whether the MENU offers it. The seed gate is only about the row: see allTabs.
@@ -521,6 +537,13 @@ const Settings: FC<SettingsProps> = ({ tabSlug }) => {
     [allTabs, tabSlug]
   );
   const handleSubPageBack = useBackWithFallback('/me');
+  const { paused: childEdgeSwipePaused, EdgeSwipePauseProvider } = useEdgeSwipePauseHost();
+  // iOS edge swipe goes back the same way the header chevron does, as on the other pushed pages.
+  // Registered in `pageFallback` so nested child sub-page handlers in `page` always run first.
+  useEdgeSwipePageBack(handleSubPageBack, {
+    enabled: Boolean(activeTab) && !childEdgeSwipePaused,
+    tier: 'pageFallback'
+  });
   const languageLabel = getCurrentLanguageLabel();
   const waitingForPlatform = tabSlug === 'passkey-unlock' && platformLoading;
   const invalidTab = Boolean(tabSlug) && !activeTab && !waitingForPlatform;
@@ -593,9 +616,11 @@ const Settings: FC<SettingsProps> = ({ tabSlug }) => {
       >
         {/* Every Settings sub-page is set wholly in Nunito: `contents` adds no box, so the page's
             layout is untouched, and the roles that read `--font-sans` resolve to the heading face. */}
-        <div className="contents face-heading">
-          <activeTab.Component />
-        </div>
+        <EdgeSwipePauseProvider>
+          <div className="contents face-heading">
+            <activeTab.Component />
+          </div>
+        </EdgeSwipePauseProvider>
       </SubPageHeaderProvider>
     );
   }
@@ -610,7 +635,7 @@ const Settings: FC<SettingsProps> = ({ tabSlug }) => {
           {/* h2: the only heading above these is the page title the header
                     renders as h1. `lg` + the group's own coloured glyph: these are
                     page-level section titles, not the plain 13px list-group label. */}
-          <SectionHeader size="lg" icon={<group.Icon />} className="px-0">
+          <SectionHeader size="lg" icon={<group.Icon />} iconClassName={group.iconTint} className="px-0">
             {t(group.titleI18nKey)}
           </SectionHeader>
           <ListGroup surface="plain">{group.tabs.map(renderRow)}</ListGroup>

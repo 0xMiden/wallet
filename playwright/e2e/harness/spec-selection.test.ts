@@ -41,6 +41,7 @@ const overridingConfigs = [
   'playwright.swap.config.ts',
   'playwright.usdcx.config.ts',
   'playwright.stored-override.config.ts',
+  'playwright.deposit-address.config.ts',
   'playwright.multi-device.config.ts'
 ];
 
@@ -58,6 +59,7 @@ describe('dedicated e2e configs override the base testIgnore', () => {
     expect(testIgnore).toMatch(/swap/);
     expect(testIgnore).toMatch(/usdcx/);
     expect(testIgnore).toMatch(/stored-override/);
+    expect(testIgnore).toMatch(/deposit-address/);
     expect(testIgnore).toMatch(/multi-device/);
   });
 });
@@ -340,6 +342,16 @@ describe('PR workflows skip the heavy swap and earn jobs', () => {
     const src = configSource('.github/workflows/pr-e2e-earn.yml');
     expect(jobIf('.github/workflows/pr-e2e-earn.yml', 'earn-e2e', src)).toBe("github.event_name != 'pull_request'");
     expect(src).not.toMatch(/select-earn-e2e/);
+  });
+
+  it('deposit-address-e2e runs only on a dispatch, and only after its gate finds the suite key', () => {
+    const file = '.github/workflows/e2e-deposit-address.yml';
+    const src = configSource(file);
+    expect(src).toMatch(/^on:\n {2}workflow_dispatch:\n/m);
+    expect(src).not.toMatch(/^ {2}(push|pull_request\w*|schedule):/m);
+    expect(jobIf(file, 'deposit-address-e2e', src)).toBe("needs.gate.outputs.ready == 'true'");
+    expect(src).toMatch(/^ {4}needs: gate$/m);
+    expect(src).toMatch(/^ {2}cancel-in-progress: false$/m);
   });
 
   // 0.17 expires a transaction 20 blocks after its reference block, so 500ms blocks left 10s
@@ -826,7 +838,7 @@ const requiredNameLiteralViolations = (file: string, text: string): Array<Litera
 const API_WRITER_ALLOWLIST = [
   {
     file: '.github/workflows/check-linked-web-sdk-pr.yml',
-    sha256: '0c799a091daf3cfbdfc36fa71051c9648dee174a0285cd5aa81e657e967cbc38'
+    sha256: '17bce38b43a88f494d10db2e47203dddf056d335b05b77d46bca9287c591d289'
   }
 ];
 
@@ -1470,6 +1482,56 @@ const READABLE_GRANTS = ['permissions:\n  checks: read', 'permissions:\n  status
 
 const LINKED = '.github/workflows/check-linked-web-sdk-pr.yml';
 const LINKED_POST = '              | gh api -X POST "repos/$GITHUB_REPOSITORY/check-runs" --input - >/dev/null\n';
+
+it('routes main PR edits through the trusted readiness evaluator', () => {
+  expect(YAML.parse(configSource(LINKED))).toMatchObject({
+    on: { pull_request_target: { branches: ['main'], types: expect.arrayContaining(['edited']) } },
+    concurrency: {
+      group: expect.stringContaining('github.event.pull_request.number || inputs.pr_number')
+    },
+    jobs: {
+      gate: {
+        if: expect.stringContaining("github.event_name == 'pull_request_target'"),
+        strategy: { matrix: { pr: expect.stringContaining('github.event.pull_request.number') } }
+      }
+    }
+  });
+});
+
+it('schedules linked PRs and unlinked heads missing readiness', () => {
+  const ready = (conclusion: string) => [{ name: 'linked-web-sdk-pr-ready', conclusion }];
+  const linked = { number: 2, body: 'Web SDK PR: #698', statusCheckRollup: ready('SUCCESS') };
+  const openPrs = [
+    { number: 1, body: 'Ordinary PR', statusCheckRollup: [] },
+    linked,
+    { number: 3, body: 'Link removed', statusCheckRollup: ready('PENDING') },
+    { number: 4, body: 'Ordinary PR', statusCheckRollup: ready('SUCCESS') }
+  ];
+  const gh = `gh() {
+    local prs='${JSON.stringify(openPrs)}'
+    while [[ $# -gt 0 ]]; do
+      case "$1" in
+        --search) prs='[${JSON.stringify(linked)}]' ;;
+        --jq) jq -c "$2" <<< "$prs"; return ;;
+      esac
+      shift
+    done
+    return 1
+  }`;
+
+  const dir = mkdtempSync(join(tmpdir(), 'web-sdk-readiness-'));
+  const output = join(dir, 'output');
+  try {
+    const script = runBlockAfter(LINKED, 'scheduled-fanout:');
+    const result = spawnSync('bash', ['-eo', 'pipefail', '-c', `${gh}\n${script}`], {
+      env: { ...process.env, GITHUB_REPOSITORY: 'fixture/wallet', GITHUB_OUTPUT: output }
+    });
+    expect(result.status).toBe(0);
+    expect(readFileSync(output, 'utf8')).toBe('prs=[1,2,3]\n');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 /**
  * A case text: the real LINKED text, read when its case runs, with `from`, which must occur in

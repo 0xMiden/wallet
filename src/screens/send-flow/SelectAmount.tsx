@@ -47,6 +47,10 @@ export interface SelectAmountProps {
   confirmTitle?: string;
   showNetworkPill?: boolean;
   showBalanceHelper?: boolean;
+  /** The USD value of the available balance, under the Available line. Defaults to true. */
+  showBalanceFiat?: boolean;
+  /** See `TokenAmountInput`: the amount's USD line in the helper's heading type, zero when empty. */
+  prominentEstimate?: boolean;
   /** Show spendable-balance shortcuts on amount-entry fields that support them. */
   showAmountShortcuts?: boolean;
   children?: React.ReactNode;
@@ -120,6 +124,8 @@ export const SelectAmount: React.FC<SelectAmountProps> = ({
   confirmTitle,
   showNetworkPill = true,
   showBalanceHelper = true,
+  showBalanceFiat = true,
+  prominentEstimate = false,
   showAmountShortcuts = false,
   children,
   onAmountChange,
@@ -288,7 +294,7 @@ export const SelectAmount: React.FC<SelectAmountProps> = ({
         </span>
         {/* Only show the fiat approximation when we actually have a price — swap
             DEX tokens carry no fiatPrice, so a "$0.00" line would be misleading. */}
-        {scaleIsKnown && price !== undefined && (
+        {showBalanceFiat && scaleIsKnown && price !== undefined && (
           <UsdAmount
             key={token.id}
             className="font-heading text-gray text-base font-bold"
@@ -312,6 +318,7 @@ export const SelectAmount: React.FC<SelectAmountProps> = ({
       label={label ?? (title ? undefined : t('selectAmount'))}
       value={amount}
       tokenIntentKey={shortcutSelection}
+      prominentEstimate={prominentEstimate}
       unfocusedDisplayValue={amountDisplayValue}
       decimalsLimit={amountDecimalsLimit ?? (token ? token.decimals : 6)}
       maxLength={amountMaxLength}

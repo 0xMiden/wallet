@@ -193,6 +193,17 @@ jobs:
         if: steps.inject-web-sdk.outputs.patched == 'true' || steps.inject-guardian.outputs.patched == 'true'
         uses: ./.github/actions/yarn-install
 
+      # The balances before the spec, for this job's cost row on the CI funds page. By public address: the step gets no
+      # secret. The Arc job runs alone, so it reads every chain and the relayer account.
+      - name: Record the CI funds at the start
+        continue-on-error: true
+        timeout-minutes: 10
+        uses: ./.github/actions/ci-funds-snapshot
+        with:
+          phase: start
+          sources: ${{ vars.USDCX_RELAYER_ACCOUNT_ID != '' && 'testnet-usdcx-live-evm,testnet-usdcx-relayer' || 'testnet-usdcx-live-evm' }}
+          chains: '5042002'
+
       # The two-simulator fixture sets up the CLI for every spec, this one included.
       - name: Install miden-client-cli
         uses: ./.github/actions/install-miden-client-cli
@@ -283,15 +294,10 @@ jobs:
         env:
           E2E_FIXTURE_PRELAUNCH_TESTNET: 'true'
 
-      - name: Build iOS app
-        # Self-heal the recurring GitHub macOS-runner SwiftPM cache corruption:
-        # on a failed build, wipe the SwiftPM cache + derived data and retry once.
-        run: |
-          yarn test:e2e:mobile:build || {
-            echo "::warning::iOS build failed; clearing SwiftPM cache (runner cache corruption) and retrying once"
-            rm -rf "$HOME/Library/Caches/org.swift.swiftpm" ios/App/build
-            yarn test:e2e:mobile:build
-          }
+      - name: Build or restore iOS app
+        uses: ./.github/actions/ios-e2e-app
+        with:
+          patched: ${{ steps.inject-web-sdk.outputs.patched == 'true' || steps.inject-guardian.outputs.patched == 'true' }}
 
       # Linked dependency heads are resolved per job, so those jobs build their own app.
       - name: Archive simulator app
@@ -337,6 +343,17 @@ jobs:
           if [ -f test-results/usdcx-payout-fees.md ]; then
             cat test-results/usdcx-payout-fees.md >> "$GITHUB_STEP_SUMMARY"
           fi
+
+      - name: Record the CI funds at the end
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 10
+        uses: ./.github/actions/ci-funds-snapshot
+        with:
+          phase: end
+          sources: ${{ vars.USDCX_RELAYER_ACCOUNT_ID != '' && 'testnet-usdcx-live-evm,testnet-usdcx-relayer' || 'testnet-usdcx-live-evm' }}
+          chains: '5042002'
+          job-status: ${{ job.status }}
 
   # After the Arc job, red or green, never in a cancelled run: every job spends from one key, and a forwarded burn
   # names that key as the executor's recovery address on Arc, so no source chain's deposit may run inside the Arc job's
@@ -404,6 +421,18 @@ jobs:
       - name: Install dependencies (linked PRs injected)
         if: steps.inject-web-sdk.outputs.patched == 'true' || steps.inject-guardian.outputs.patched == 'true'
         uses: ./.github/actions/yarn-install
+
+      # The balances before the spec, for this job's cost row on the CI funds page. By public address: the step gets no
+      # secret. Each executor job runs beside the others, so it reads only its own source chain of the deposit key.
+      - name: Record the CI funds at the start
+        continue-on-error: true
+        timeout-minutes: 10
+        uses: ./.github/actions/ci-funds-snapshot
+        with:
+          phase: start
+          sources: testnet-usdcx-live-evm
+          chains: ${{ matrix.source == 'base-sepolia' && '84532' || matrix.source == 'arbitrum-sepolia' && '421614' || matrix.source == 'sepolia' && '11155111' || '' }}
+          label: ${{ matrix.source }}
 
       # The two-simulator fixture sets up the CLI for every spec, this one included.
       - name: Install miden-client-cli
@@ -548,3 +577,15 @@ jobs:
           if [ -f test-results/usdcx-payout-fees.md ]; then
             cat test-results/usdcx-payout-fees.md >> "$GITHUB_STEP_SUMMARY"
           fi
+
+      - name: Record the CI funds at the end
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 10
+        uses: ./.github/actions/ci-funds-snapshot
+        with:
+          phase: end
+          sources: testnet-usdcx-live-evm
+          chains: ${{ matrix.source == 'base-sepolia' && '84532' || matrix.source == 'arbitrum-sepolia' && '421614' || matrix.source == 'sepolia' && '11155111' || '' }}
+          label: ${{ matrix.source }}
+          job-status: ${{ job.status }}

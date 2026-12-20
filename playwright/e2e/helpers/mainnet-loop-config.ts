@@ -155,11 +155,13 @@ export function qualifyMainnetLoopConfig(document: unknown, catalog: unknown, to
   if (!Object.keys(chains).length)
     throw new Error('No published stablecoin route with supported all-in fee accounting');
   const previous = record(document.nearIntents) ? document.nearIntents : {};
-  const publishedServiceUrl = previous.serviceUrl ?? MAINNET_NIGHTLY_ONE_CLICK_URL;
-  if (typeof publishedServiceUrl !== 'string') throw new Error('Invalid real 1Click service');
-  const url = new URL(publishedServiceUrl);
-  if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash)
+  const serviceUrl = previous.serviceUrl ?? MAINNET_NIGHTLY_ONE_CLICK_URL;
+  if (typeof serviceUrl !== 'string') throw new Error('Invalid real 1Click service');
+  const service = new URL(serviceUrl);
+  if (service.protocol !== 'https:' || service.username || service.password || service.search || service.hash) {
     throw new Error('Invalid real 1Click service');
+  }
+
   return {
     ...document,
     features: { ...document.features, nearIntents: true },

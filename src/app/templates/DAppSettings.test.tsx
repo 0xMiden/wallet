@@ -211,7 +211,7 @@ describe('DAppSettings', () => {
       'text-muted',
       'text-row-title'
     );
-    expect(within(sections[0]!).getByText('originLabel').closest('.rounded-2xl')).toHaveClass('bg-fill');
+    expect(within(sections[0]!).getByText('originLabel').closest('.divide-y')).not.toHaveClass('bg-fill');
     // Permissions are Pills; the explorer link is named for assistive tech.
     expect(within(sections[0]!).getByText('permissionLabel').closest('.rounded-full')).not.toBeNull();
     expect(within(sections[0]!).getByRole('link')).toHaveAccessibleName('viewOnMidenscan');

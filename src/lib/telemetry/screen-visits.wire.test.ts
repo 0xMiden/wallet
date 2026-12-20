@@ -70,6 +70,31 @@ describe('screen visit on the wire', () => {
     expect(sent).toEqual([]);
   });
 
+  it('sends the coarse edge-swipe source in the existing visit envelope only with consent', async () => {
+    const swipeVisit: ScreenVisitEvent = { ...visit, screen: 'overview', surface: 'app', source: 'edge_swipe' };
+    const appContext: TelemetryContext = { ...context, platform: 'ios' };
+    jest.mocked(isTelemetryEnabledAsync).mockResolvedValue(false);
+    await sendEvent(swipeVisit, appContext);
+    expect(sent).toEqual([]);
+
+    jest.mocked(isTelemetryEnabledAsync).mockResolvedValue(true);
+    await sendEvent(swipeVisit, appContext);
+    expect(sent.map(payload => buildEnvelope(payload))).toEqual([
+      expect.objectContaining({
+        eventName: 'overview_visit',
+        props: {
+          network: 'mainnet',
+          screen: 'overview',
+          navSource: 'edge_swipe',
+          surface: 'app',
+          order: 3,
+          durationMs: 4322,
+          complete: true
+        }
+      })
+    ]);
+  });
+
   it('never carries an address, amount, identifier or text, even when an untyped sender adds them', async () => {
     const hostile = {
       ...visit,
@@ -120,6 +145,18 @@ describe('screen visit on the wire', () => {
       address: SECRETS[0]
     } as unknown as Parameters<typeof sendEvent>[0];
     await sendEvent(discovery, context);
+    await sendEvent(
+      { ...discovery, feature: 'markets', entryPoint: 'bottom_nav' } as Parameters<typeof sendEvent>[0],
+      context
+    );
+    await sendEvent(
+      { ...discovery, feature: 'activity', entryPoint: 'home_actions' } as Parameters<typeof sendEvent>[0],
+      context
+    );
+    await sendEvent(
+      { ...discovery, feature: 'activity', entryPoint: 'bottom_nav' } as Parameters<typeof sendEvent>[0],
+      context
+    );
     await sendEvent({ ...discovery, feature: 'me' } as Parameters<typeof sendEvent>[0], context);
     for (const patch of [
       { discoveryAction: 'unique-secret' },
@@ -138,6 +175,26 @@ describe('screen visit on the wire', () => {
           network: 'mainnet',
           feature: 'funding',
           entryPoint: 'receive_tile',
+          discoveryAction: 'exposed',
+          surface: 'popup'
+        }
+      }),
+      expect.objectContaining({
+        eventName: 'feature_discovery',
+        props: {
+          network: 'mainnet',
+          feature: 'markets',
+          entryPoint: 'bottom_nav',
+          discoveryAction: 'exposed',
+          surface: 'popup'
+        }
+      }),
+      expect.objectContaining({
+        eventName: 'feature_discovery',
+        props: {
+          network: 'mainnet',
+          feature: 'activity',
+          entryPoint: 'home_actions',
           discoveryAction: 'exposed',
           surface: 'popup'
         }

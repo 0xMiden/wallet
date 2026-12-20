@@ -4,8 +4,11 @@ import { act, fireEvent, render, renderHook, screen, within } from '@testing-lib
 
 import type { PlatformUnlockState } from 'lib/platform-auth/types';
 import { getPlatformCredential } from 'lib/platform-auth/webauthn';
+import { WalletStatus } from 'lib/shared/types';
+import { useWalletStore } from 'lib/store';
 import { reportUserVisibleError } from 'lib/telemetry/user-visible-error';
 
+import { takeHomeReveal } from './home-reveal';
 import Unlock, { retireLockoutRecord, useRetireLockoutOnReady } from './Unlock';
 
 jest.mock('lib/telemetry/user-visible-error', () => ({ reportUserVisibleError: jest.fn() }));
@@ -283,6 +286,7 @@ beforeEach(() => {
   jest.useFakeTimers();
   jest.mocked(reportUserVisibleError).mockClear();
   jest.setSystemTime(BASE);
+  useWalletStore.setState({ status: WalletStatus.Locked });
 
   mockIsExtension = false;
   mockSidePanel = false;
@@ -328,7 +332,10 @@ describe('Unlock — extension password form', () => {
     const { container } = await renderUnlock();
 
     expect(screen.getByTestId('unlock-password')).toBeInTheDocument();
-    expect(screen.getByText('enterYourPassword')).toBeInTheDocument();
+    const welcomeHeading = screen.getByRole('heading', { name: 'unlockWelcomeBack' });
+    expect(welcomeHeading).toBeInTheDocument();
+    expect(welcomeHeading).not.toHaveClass('whitespace-nowrap');
+    expect(welcomeHeading).toHaveClass('max-w-full', 'text-balance', 'break-words');
     // Hardware unlock helpers must never be touched in the extension path.
     expect(mockBioHasKey).not.toHaveBeenCalled();
     expect(mockDesktopHasKey).not.toHaveBeenCalled();
@@ -728,12 +735,11 @@ describe('Unlock — extension password form', () => {
     const input = container.querySelector('#unlock-password') as HTMLInputElement;
     expect(input.getAttribute('type')).toBe('password');
 
-    const eyeButton = screen.getByTestId('input-icon').querySelector('button') as HTMLButtonElement;
-    fireEvent.click(eyeButton);
+    fireEvent.click(screen.getByRole('button', { name: 'showPassword' }));
     expect((container.querySelector('#unlock-password') as HTMLInputElement).getAttribute('type')).toBe('text');
     expect(screen.getByTestId('icon')).toHaveAttribute('data-name', 'EyeOff');
 
-    fireEvent.click(eyeButton);
+    fireEvent.click(screen.getByRole('button', { name: 'hidePassword' }));
     expect((container.querySelector('#unlock-password') as HTMLInputElement).getAttribute('type')).toBe('password');
     expect(screen.getByTestId('icon')).toHaveAttribute('data-name', 'Eye');
   });
@@ -1951,5 +1957,22 @@ describe('explicit extension passkey unlock', () => {
       finish?.({ credentialId: 'AQIDBA', prfSecret: 'A'.repeat(43) });
     });
     expect(mockPlatformUnlock).not.toHaveBeenCalled();
+  });
+});
+
+describe('Unlock home reveal arming', () => {
+  afterEach(() => {
+    takeHomeReveal();
+  });
+
+  it('arms the Home load-in reveal when Unlock mounts after an earlier reveal was taken', () => {
+    takeHomeReveal();
+    expect(takeHomeReveal()).toBe(false);
+
+    mockIsExtension = true;
+    render(<Unlock />);
+
+    expect(takeHomeReveal()).toBe(true);
+    expect(takeHomeReveal()).toBe(false);
   });
 });

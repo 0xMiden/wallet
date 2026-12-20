@@ -11,6 +11,7 @@ import { _resetE2eOverridesForTest, setEarnCollateralFaucetOverride } from './e2
 import { type BridgeConfigSnapshot, getBridgeConfigSnapshot } from './runtime';
 import {
   bridgeInSourceLabel,
+  epochArrivingTokenName,
   evmUsdcLabel,
   midenTokenLabel,
   TEST_EPOCH_USDC_LABEL,
@@ -88,6 +89,20 @@ describe('token labels', () => {
   it('labels the configured Miden faucet on testnet in either spelling of its id', () => {
     expect(midenTokenLabel(LOADED, TEST_MIDEN_USDC_FAUCET, 'USDC')).toBe('Test Epoch USDC');
     expect(midenTokenLabel(LOADED, mockUsdcFaucetBech32, 'USDC')).toBe('Test Epoch USDC');
+  });
+
+  it('names what an Epoch deposit arrives as from its Miden faucet, never from the EVM token', () => {
+    // Off testnet the faucet's own symbol is the name: USDC from an EVM chain arrives as USDCx.
+    jest.mocked(getTestNetworkNameKey).mockReturnValue(null);
+    expect(epochArrivingTokenName(LOADED, { midenFaucetId: TEST_MIDEN_USDC_FAUCET, midenSymbol: 'USDCx' })).toBe(
+      'USDCx'
+    );
+    // On testnet the faucet that the wallet names takes its label, and another faucet keeps its symbol.
+    jest.mocked(getTestNetworkNameKey).mockReturnValue('testnet');
+    expect(epochArrivingTokenName(LOADED, { midenFaucetId: TEST_MIDEN_USDC_FAUCET, midenSymbol: 'USDCx' })).toBe(
+      'Test Epoch USDC'
+    );
+    expect(epochArrivingTokenName(LOADED, { midenFaucetId: TEST_NATIVE_ETH_FAUCET, midenSymbol: 'ETH' })).toBe('ETH');
   });
 
   it("labels the bridge's EVM USDC on testnet whatever symbol its read gave", () => {

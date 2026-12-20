@@ -17,7 +17,14 @@
 
 import { Account, getWasmOrThrow, Note, TransactionResult, type NoteQuery } from '@miden-sdk/miden-sdk/lazy';
 import { Buffer } from 'buffer';
+import { z } from 'zod';
 
+import type { BuiltCreateRedPacketResult } from 'lib/miden/claim-links/lifecycle';
+import type {
+  BuildClaimPacketCreateInput,
+  BuiltClaimPacketCreateWireResult,
+  IConsumeClaimPacketLink
+} from 'lib/miden/claim-links/types';
 import { TRANSACTION_STAGES } from 'lib/miden/db/types';
 import { ProofFreshnessUnknownError, StaleProofError } from 'lib/miden/guardian/proof-freshness';
 import { CalendarRecallReviewRequiredError } from 'lib/miden/helpers';
@@ -57,7 +64,7 @@ import { checkStorage, isStorageStalledNow, StorageStalledError } from 'lib/mide
 import { readSwapFeeContext, type SwapFeeContext } from 'lib/miden/swap/fee-context';
 import { tagLockedSignReason } from 'lib/miden/transaction/sign-callback';
 import { getEndpointState, whenEndpointOverridesLoaded } from 'lib/miden-chain/effective-endpoints';
-import type { SerializedInputNoteDetail } from 'lib/shared/types';
+import type { BalanceVaultSnapshotDto, SerializedInputNoteDetail } from 'lib/shared/types';
 import { safeOwnDiagnosticData } from 'lib/telemetry/closed-root-diagnostics';
 import {
   annotateOffscreenDeadline,
@@ -114,6 +121,7 @@ import {
 } from '../guardian/history-errors';
 import { guardianSummarySchema } from '../sdk/guardian-history';
 import { buildSignCallbackError, type SignCallbackReason } from '../transaction/sign-callback';
+import type { NoteType } from '../types';
 
 /**
  * Feature flag: route proxied methods through the offscreen document.
@@ -155,6 +163,13 @@ export function runsWasmInThisRealm(): boolean {
  * this long is a wedge candidate; the deadline kill reclaims the realm.
  */
 const READ_DEADLINE_MS = 15_000;
+
+const balanceVaultSnapshotSchema = z
+  .object({
+    accountNonce: z.string().regex(/^\d+$/),
+    vaultAssets: z.array(z.object({ faucetId: z.string().min(1), amountBaseUnits: z.string().regex(/^\d+$/) }))
+  })
+  .nullable();
 
 /** A cancel-request build that may read its order note on the node: the read deadline plus its two 5 s node reads. */
 const NODE_NOTE_CANCEL_DEADLINE_MS = READ_DEADLINE_MS + 10_000;
@@ -1096,6 +1111,8 @@ type OffscreenSwapDto = {
   faucetId: string;
   amount: string;
   delegateTransaction?: boolean;
+  /** The order note's type as the row keeps it; absent means public. */
+  noteType?: NoteType;
   extraInputs: { requestedFaucetId: string; requestedAmount: string; balanceScope?: string };
   swapFeeContext: OffscreenSwapFeeContextDto;
 };
@@ -1282,6 +1299,17 @@ export const midenClientProxy = {
     // is a fast, non-wedging op — the expensive DB read ran offscreen.
     await getWasmOrThrow();
     return Account.deserialize(b64ToBytes(resultB64));
+  },
+
+  async getBalanceVaultSnapshot(accountId: string, assertLive?: AssertLive): Promise<BalanceVaultSnapshotDto | null> {
+    if (runsWasmInThisRealm()) {
+      const client = await getMidenClient();
+      assertLive?.('after the balance vault client build');
+      return client.getBalanceVaultSnapshot(accountId, assertLive);
+    }
+    const resultB64 = await this.call('getBalanceVaultSnapshot', [accountId], { deadlineMs: READ_DEADLINE_MS });
+    if (resultB64 == null) throw new Error('getBalanceVaultSnapshot: offscreen document returned no result');
+    return balanceVaultSnapshotSchema.parse(JSON.parse(new TextDecoder().decode(b64ToBytes(resultB64))));
   },
 
   /** A fee probe skips a busy offscreen mutex; inline reads remain under the caller's hold. */
@@ -1585,12 +1613,21 @@ export const midenClientProxy = {
     accountId: string,
     noteId: string,
     assertLive?: AssertLive,
-    { allowNodeNote = false }: PswapCancelRequestOptions = {}
+    { allowNodeNote = false, orderNoteBytes }: PswapCancelRequestOptions = {}
   ): Promise<Uint8Array> {
     if (!USE_OFFSCREEN_CLIENT || !isOffscreenAvailable()) {
-      return (await getMidenClient()).buildPswapCancelRequest(accountId, noteId, assertLive, { allowNodeNote });
+      return (await getMidenClient()).buildPswapCancelRequest(accountId, noteId, assertLive, {
+        allowNodeNote,
+        ...(orderNoteBytes === undefined ? {} : { orderNoteBytes })
+      });
     }
-    const resultB64 = await this.call('buildPswapCancelRequest', [accountId, noteId, allowNodeNote], {
+    // The order note crosses as base64, like the request bytes that come back. A call without it keeps three
+    // arguments, so the message is the same as before private orders.
+    const args =
+      orderNoteBytes === undefined
+        ? [accountId, noteId, allowNodeNote]
+        : [accountId, noteId, allowNodeNote, bytesToB64(orderNoteBytes)];
+    const resultB64 = await this.call('buildPswapCancelRequest', args, {
       deadlineMs: allowNodeNote ? NODE_NOTE_CANCEL_DEADLINE_MS : READ_DEADLINE_MS
     });
     if (resultB64 == null) {
@@ -1622,6 +1659,47 @@ export const midenClientProxy = {
       throw new Error('buildPswapConsumeRequest: offscreen document returned no request bytes');
     }
     return b64ToBytes(resultB64);
+  },
+
+  async buildClaimPacketConsumeRequest(
+    accountId: string,
+    slots: readonly IConsumeClaimPacketLink[],
+    secretWordBytes32?: Uint8Array,
+    assertLive?: AssertLive
+  ): Promise<Uint8Array> {
+    if (!USE_OFFSCREEN_CLIENT || !isOffscreenAvailable()) {
+      return (await getMidenClient()).buildClaimPacketConsumeRequest(accountId, slots, secretWordBytes32, assertLive);
+    }
+    const resultB64 = await this.call(
+      'buildClaimPacketConsumeRequest',
+      [accountId, JSON.stringify(slots), secretWordBytes32 ? bytesToB64(secretWordBytes32) : ''],
+      { deadlineMs: NODE_NOTE_CANCEL_DEADLINE_MS }
+    );
+    if (resultB64 == null) {
+      throw new Error('buildClaimPacketConsumeRequest: offscreen document returned no request bytes');
+    }
+    return b64ToBytes(resultB64);
+  },
+
+  async buildClaimPacketCreateRequest(
+    input: BuildClaimPacketCreateInput,
+    assertLive?: AssertLive
+  ): Promise<BuiltCreateRedPacketResult> {
+    if (!USE_OFFSCREEN_CLIENT || !isOffscreenAvailable()) {
+      return (await getMidenClient()).buildClaimPacketCreateRequest(input, assertLive);
+    }
+    const resultB64 = await this.call('buildClaimPacketCreateRequest', [JSON.stringify(input)], {
+      deadlineMs: NODE_NOTE_CANCEL_DEADLINE_MS
+    });
+    if (resultB64 == null) {
+      throw new Error('buildClaimPacketCreateRequest: offscreen document returned no payload');
+    }
+    const wire = JSON.parse(new TextDecoder().decode(b64ToBytes(resultB64))) as BuiltClaimPacketCreateWireResult;
+    const { requestBytesB64, ...rest } = wire;
+    return {
+      ...rest,
+      requestBytes: b64ToBytes(requestBytesB64)
+    };
   },
 
   /**
@@ -2040,6 +2118,8 @@ export const midenClientProxy = {
       faucetId: transaction.faucetId,
       amount: transaction.amount.toString(),
       delegateTransaction: transaction.delegateTransaction,
+      // The ORDER note's type; the leaf refuses a value that is not a note type before it builds anything.
+      ...(transaction.noteType === undefined ? {} : { noteType: transaction.noteType }),
       extraInputs: {
         requestedFaucetId: transaction.extraInputs.requestedFaucetId,
         requestedAmount: transaction.extraInputs.requestedAmount.toString(),

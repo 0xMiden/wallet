@@ -1,8 +1,10 @@
 import React, { FC, memo } from 'react';
 
 import { Icon, IconName } from 'app/icons/v2';
+import { useDetailCardSurface } from 'components/ui/detail-card-surface';
 import { Status, StatusBadge } from 'components/ui/StatusBadge';
 import { ITransactionStatus } from 'lib/miden/db/types';
+import { cn } from 'lib/ui/util';
 
 export const ExternalLinkValue: FC<{
   displayValue: React.ReactNode;
@@ -10,22 +12,26 @@ export const ExternalLinkValue: FC<{
   // custom dev-settings override with a blank explorer URL) — render the value
   // without a dead arrow link rather than linking nowhere.
   href?: string;
-}> = ({ displayValue, href }) => (
-  // `min-w-0`: a flex item defaults to its content's natural (max-content) width, which would
-  // stop `displayValue` (a HashChip/AddressChip — a Pill whose own `truncate` needs a bounded
-  // width to have anything to ellipsis against) from ever actually shrinking below that, no
-  // matter how narrow the row around it is. `max-w-full` caps the row itself at its parent's
-  // width, so a long value (e.g. a "You (account name)" chip) truncates against that cap instead
-  // of pushing the row wider than the space actually available for it.
-  <div className="flex min-w-0 max-w-full items-center gap-1 text-sm text-ink font-medium">
-    {displayValue}
-    {href && (
-      <a href={href} target="_blank" rel="noreferrer" className="shrink-0">
-        <Icon name={IconName.ArrowRightUp} size="xs" fill="#9E9E9E" />
-      </a>
-    )}
-  </div>
-);
+}> = ({ displayValue, href }) => {
+  // On a plain detail card the value takes the row's own type and colour (Nunito, bold, black).
+  const plain = useDetailCardSurface() === 'plain';
+  return (
+    // `min-w-0`: a flex item defaults to its content's natural (max-content) width, which would
+    // stop `displayValue` (a HashChip/AddressChip — a Pill whose own `truncate` needs a bounded
+    // width to have anything to ellipsis against) from ever actually shrinking below that, no
+    // matter how narrow the row around it is. `max-w-full` caps the row itself at its parent's
+    // width, so a long value (e.g. a "You (account name)" chip) truncates against that cap instead
+    // of pushing the row wider than the space actually available for it.
+    <div className={cn('flex min-w-0 max-w-full items-center gap-1', !plain && 'text-sm text-ink font-medium')}>
+      {displayValue}
+      {href && (
+        <a href={href} target="_blank" rel="noreferrer" className="shrink-0">
+          <Icon name={IconName.ArrowRightUp} size="xs" fill="#9E9E9E" />
+        </a>
+      )}
+    </div>
+  );
+};
 
 /**
  * The status a transaction row reports, driven by its actual `status`

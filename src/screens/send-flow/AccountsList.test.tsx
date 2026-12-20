@@ -92,14 +92,16 @@ jest.mock('components/ui/EmptyState', () => ({
     icon,
     title,
     description,
-    className
+    className,
+    surface
   }: {
     icon: string;
     title: string;
     description: string;
     className?: string;
+    surface?: string;
   }) => (
-    <div data-testid="empty-state" data-icon={icon} data-classname={className}>
+    <div data-testid="empty-state" data-icon={icon} data-classname={className} data-surface={surface}>
       <span data-testid="empty-title">{title}</span>
       <span data-testid="empty-description">{description}</span>
     </div>
@@ -193,7 +195,8 @@ describe('AccountsListDrawer', () => {
 
       const empty = await screen.findByTestId('empty-state');
       expect(empty).toHaveAttribute('data-icon', 'Users');
-      expect(empty).toHaveAttribute('data-classname', 'flex-1');
+      expect(empty).toHaveAttribute('data-surface', 'dashed');
+      expect(empty).toHaveAttribute('data-classname', 'face-heading');
       expect(screen.getByTestId('empty-title')).toHaveTextContent('noOtherAccounts');
       expect(screen.getByTestId('empty-description')).toHaveTextContent('noOtherAccountsDescription');
       expect(screen.getByTestId('send-contacts-list')).toContainElement(empty);

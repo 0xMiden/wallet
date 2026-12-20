@@ -1,6 +1,7 @@
 import Dexie, { type Table } from 'dexie';
 
 import { getAccountsWriteQueue } from 'lib/miden/back/accounts-write-queue';
+import { discardPendingClaimLinksForWalletReplacement } from 'lib/miden/claim-links/pending-claim';
 import { MIDEN_NETWORK_NAME } from 'lib/miden-chain/networks-config';
 import { hasExtensionRuntime } from 'lib/platform';
 import { getStorageProvider } from 'lib/platform/storage-adapter';
@@ -73,7 +74,7 @@ export async function authorizeExtensionReset(options: ExtensionResetOptions): P
   });
 }
 
-async function finishResetInTurn(expectedNonce?: string): Promise<void> {
+async function finishResetInTurn(expectedNonce?: string, beforePendingReset?: () => void): Promise<void> {
   const authorization = await authorizationTurn(async table => authorizationFrom(await table.get('reset')));
   if (authorization === null) {
     if (expectedNonce !== undefined) throw new Error('Reset authorization unavailable');
@@ -83,13 +84,13 @@ async function finishResetInTurn(expectedNonce?: string): Promise<void> {
     throw new Error('Reset authorization changed');
   const { nonce } = authorization;
   if (authorization.phase === 'pending') {
+    beforePendingReset?.();
     const provider = getStorageProvider();
     await provider.set({ [PLATFORM_RESET_STORAGE_KEY]: { nonce } });
     const { lockForResetInTurn } = await import('lib/miden/back/actions');
-    await lockForResetInTurn();
     const { resetStorageDestructive } = await import('lib/miden/reset');
     const { keepEndpointOverride, targetNetwork, accessCode } = authorization.options;
-    await resetStorageDestructive({ keepEndpointOverride });
+    await resetStorageDestructive({ keepEndpointOverride, cleanupTimeoutMs: 600, beforeWipe: lockForResetInTurn });
     if (targetNetwork) {
       const { applyEndpointOverride, buildNetworkChoiceOverride } = await import('lib/miden-chain/effective-endpoints');
       await applyEndpointOverride(buildNetworkChoiceOverride(targetNetwork));
@@ -111,9 +112,9 @@ async function finishResetInTurn(expectedNonce?: string): Promise<void> {
   if (object(marker) && marker.nonce === nonce) await provider.remove([PLATFORM_RESET_STORAGE_KEY]);
 }
 
-export async function performAuthorizedExtensionReset(nonce: string): Promise<void> {
+export async function performAuthorizedExtensionReset(nonce: string, beforePendingReset?: () => void): Promise<void> {
   if (typeof nonce !== 'string' || decodePlatformBytes(nonce).length !== 32) throw new Error('Invalid reset nonce');
-  return getAccountsWriteQueue().add(() => finishResetInTurn(nonce));
+  return getAccountsWriteQueue().add(() => finishResetInTurn(nonce, beforePendingReset));
 }
 export async function resumeExtensionReset(): Promise<void> {
   const authorization = await authorizationTurn(async table => authorizationFrom(await table.get('reset')));
@@ -130,8 +131,10 @@ export async function requestExtensionReset(options: ExtensionResetOptions): Pro
     throw new Error('Extension page required');
   }
   const nonce = await authorizeExtensionReset(options);
-  if (!hasExtensionRuntime()) return;
-  await getStorageProvider().set({ [PLATFORM_RESET_STORAGE_KEY]: { nonce } });
+  const runtimeAvailable = hasExtensionRuntime();
+  if (runtimeAvailable) await getStorageProvider().set({ [PLATFORM_RESET_STORAGE_KEY]: { nonce } });
+  discardPendingClaimLinksForWalletReplacement();
+  if (!runtimeAvailable) return;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const sent = (async () => {
     const { request } = await import('lib/miden/front/client');

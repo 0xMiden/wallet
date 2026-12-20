@@ -37,11 +37,13 @@ jest.mock('./i18n', () => ({}));
 jest.mock('app/a11y/AwaitI18N', () => ({ __esModule: true, default: () => null }));
 jest.mock('lib/miden-chain/effective-endpoints', () => ({ loadEndpointOverrides: async () => undefined }));
 jest.mock('lib/remote-config/runtime', () => ({
+  getBridgeConfigSnapshot: () => ({ geo: undefined }),
+  subscribeBridgeConfig: () => () => undefined,
   initFeatureEligibility: async () => ({
     state: 'ready',
     network: 'testnet',
     version: 1,
-    allowed: { wallet: true, earn: true, swap: true }
+    allowed: { wallet: true, earn: true, swap: true, perps: false, predictions: false }
   })
 }));
 

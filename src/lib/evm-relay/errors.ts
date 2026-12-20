@@ -8,6 +8,10 @@ export type RelayKnownErrorCode =
   | 'unsupported_chain'
   | 'target_not_allowed'
   | 'fee_too_low'
+  | 'invalid_fee_quote'
+  | 'fee_token_not_accepted'
+  | 'fee_not_needed'
+  | 'price_unavailable'
   | 'bad_signature'
   | 'stale_request'
   | 'simulation_failed'
@@ -29,6 +33,10 @@ export const RELAY_ERROR_CODES: readonly RelayKnownErrorCode[] = [
   'unsupported_chain',
   'target_not_allowed',
   'fee_too_low',
+  'invalid_fee_quote',
+  'fee_token_not_accepted',
+  'fee_not_needed',
+  'price_unavailable',
   'bad_signature',
   'stale_request',
   'simulation_failed',
@@ -95,12 +103,14 @@ export type RelayRefusalReason =
   | 'no-reviewed-fee'
   /** The relayer sponsors the gas, and the caller gave a reviewed fee: the review and the service disagree. */
   | 'unexpected-fee'
-  /** The relayer names no fee for the fee token. */
+  /** The relayer does not take a fee in the fee token (the token is not in the account's `feeTokens`). */
   | 'no-fee'
-  /** The relayer's current fee is above the reviewed fee. A new review is necessary. */
-  | 'fee-changed'
-  /** The fee is 0, the config has no `maxFee` entry for the token, or the fee is above that entry. */
+  /** The fee is 0, or its USD value is above the fee limit of the chain (the config `maxFee`). */
   | 'fee-not-accepted'
+  /** The wallet has no fresh USD price of the fee token, so it cannot check the fee against the fee limit. */
+  | 'fee-price-unavailable'
+  /** The quote expired or the relay sequence changed. Ask for a new quote. */
+  | 'quote-expired'
   /** A call goes to a target that the relayer does not allow. */
   | 'target-not-allowed'
   /** The batch has more calls than the relay takes. */
@@ -234,6 +244,9 @@ export function relaySubmitFailure(error: unknown): RelaySubmitFailure {
     case 'unsupported_chain':
     case 'target_not_allowed':
     case 'fee_too_low':
+    case 'invalid_fee_quote':
+    case 'fee_token_not_accepted':
+    case 'fee_not_needed':
     case 'bad_signature':
     case 'stale_request':
     case 'simulation_failed':
@@ -246,6 +259,8 @@ export function relaySubmitFailure(error: unknown): RelaySubmitFailure {
     case 'payload_too_large':
     case 'not_implemented':
       return 'refused';
+    // A 5xx of the fee price: the contract does not promise that the route answers it before the Sender.
+    case 'price_unavailable':
     case 'rpc_unavailable':
     case 'service_unavailable':
     case 'internal_error':
@@ -263,6 +278,25 @@ export function relaySubmitFailure(error: unknown): RelaySubmitFailure {
  */
 export type RelayErrorAction = 'review-again' | 'wait' | 'stop';
 
+/** The most links of a cause chain that `openRelayJobError` reads. */
+const MAX_CAUSE_LINKS = 16;
+
+/**
+ * The relay error that left a job open (`RelayUnknownOutcomeError`, `RelayStillPendingError`) in the cause chain of
+ * `error`, the error itself included, or undefined. viem wraps a provider error in its own RPC error types and keeps
+ * the provider error as a `cause`. The walk stops after 16 links and at a link that it already read.
+ */
+export function openRelayJobError(error: unknown): RelayUnknownOutcomeError | RelayStillPendingError | undefined {
+  const seen = new Set<unknown>();
+  let link: unknown = error;
+  while (link !== null && typeof link === 'object' && !seen.has(link) && seen.size < MAX_CAUSE_LINKS) {
+    if (link instanceof RelayUnknownOutcomeError || link instanceof RelayStillPendingError) return link;
+    seen.add(link);
+    link = Reflect.get(link, 'cause');
+  }
+  return undefined;
+}
+
 /** What the caller does after a failed relay call. See `RelayErrorAction`. */
 export function relayErrorAction(error: unknown): RelayErrorAction {
   if (
@@ -279,14 +313,30 @@ export function relayErrorAction(error: unknown): RelayErrorAction {
   ) {
     return 'review-again';
   }
+  if (error instanceof RelayRefusedError) {
+    switch (error.reason) {
+      // A quote that was no longer valid, or a fee token with no fresh price: nothing was signed, and a new quote can
+      // start a new review.
+      case 'quote-expired':
+      case 'fee-price-unavailable':
+        return 'review-again';
+      default:
+        return 'stop';
+    }
+  }
   if (!(error instanceof RelayApiError)) return 'stop';
   switch (error.code) {
+    // `fee_not_needed`: the relay sponsors the gas now, and a new review shows no fee.
     case 'stale_request':
     case 'simulation_failed':
+    case 'fee_too_low':
+    case 'invalid_fee_quote':
+    case 'fee_not_needed':
       return 'review-again';
     case 'rate_limited':
     case 'busy':
     case 'relayer_unfunded':
+    case 'price_unavailable':
     case 'rpc_unavailable':
     case 'service_unavailable':
     case 'internal_error':

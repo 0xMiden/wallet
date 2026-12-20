@@ -132,7 +132,12 @@ const TransactionIcon: FC<TransactionIconProps> = ({ entry, size = 'sm' }) => {
       const background = bridgeStatus === 'expired' ? 'bg-gray-400' : 'bg-status-negative';
       return (
         <div className={`${config.container} rounded-10 flex items-center justify-center ${background}`}>
-          <Icon name={IconName.Close} size={size === 'lg' ? 'lg' : 'sm'} fill="currentColor" />
+          <Icon
+            name={IconName.Close}
+            size={size === 'lg' ? 'lg' : 'sm'}
+            className="text-pure-white"
+            fill="currentColor"
+          />
         </div>
       );
     }

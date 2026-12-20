@@ -2,6 +2,7 @@ import React, { FC, useMemo } from 'react';
 
 import { useTranslation } from 'react-i18next';
 
+import useMidenFaucetId from 'app/hooks/useMidenFaucetId';
 import { ButtonVariant } from 'components/Button';
 import { IRegisterNameExtraInputs } from 'lib/miden/db/types';
 import { formatMidenName } from 'lib/miden/name/encoding';
@@ -30,6 +31,7 @@ export const MidenNameSuccess: FC<TransactionSuccessProps> = ({ transaction, txH
   const { t } = useTranslation();
   const badgeContent = useTransactionSummaryBadgeContent(transaction);
   const feeText = useReceiptFeeText(transaction);
+  const nativeFaucetId = useMidenFaucetId();
 
   const inputs: IRegisterNameExtraInputs | undefined = transaction?.extraInputs;
   const name = inputs?.label ? formatMidenName(inputs.label) : undefined;
@@ -42,13 +44,15 @@ export const MidenNameSuccess: FC<TransactionSuccessProps> = ({ transaction, txH
       amountLabel: t('totalPaid', { defaultValue: 'Total Paid' }),
       feeText,
       txHash,
-      onViewExplorer
+      onViewExplorer,
+      amountFaucetId: transaction?.faucetId,
+      feeFaucetId: transaction?.feeFaucetId ?? nativeFaucetId ?? undefined
     });
     if (name) {
       receiptRows.unshift({ label: t('midenNameReceiptName'), value: name });
     }
     return receiptRows;
-  }, [feeText, name, onViewExplorer, priceText, t, txHash]);
+  }, [feeText, name, nativeFaucetId, onViewExplorer, priceText, t, transaction, txHash]);
 
   return (
     <TransactionSuccessLayout

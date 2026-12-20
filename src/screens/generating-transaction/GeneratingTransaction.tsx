@@ -14,6 +14,7 @@ import { FlowLayout } from 'components/flow/FlowLayout';
 import { useFlowPresentation } from 'components/flow/FlowPresentation';
 import { GuardianHoldNotice } from 'components/GuardianHoldNotice';
 import { RecoverySeedPrompt } from 'components/RecoverySeedPrompt';
+import { SwapOrderTypeTag } from 'components/SwapOrderTypeTag';
 import { EmptyState } from 'components/ui/EmptyState';
 import { ErrorDetails } from 'components/ui/ErrorDetails';
 import { outlineSurfaceClassName } from 'components/ui/surfaces';
@@ -30,6 +31,7 @@ import { ITransactionStatus } from 'lib/miden/db/types';
 import { useMidenContext } from 'lib/miden/front';
 import { reconcileUnconfirmedInApp, zustandProvider } from 'lib/miden/front/guardian-sync';
 import { sameWalletAccountId } from 'lib/miden/sdk/helpers';
+import { isPrivateSwapOrder } from 'lib/miden/swap/order-note-type';
 import { ClaimFeeRefusedError } from 'lib/miden/transaction/claim-fee';
 import { retryRefusalText } from 'lib/miden/transaction/retry-refusal';
 import { readsAsNotConfirmed, shownSubmissionFeedback } from 'lib/miden/transaction/submission-feedback';
@@ -38,16 +40,20 @@ import { getExplorerTxUrl } from 'lib/miden-chain/constants';
 import { openExternalUrl } from 'lib/mobile/external-browser';
 import { isOneClickDeadlineError } from 'lib/one-click/deadline';
 import { isExtension } from 'lib/platform';
+import { WalletStatus } from 'lib/shared/types';
 import { useWalletStore } from 'lib/store';
 import { snapshotPendingRetry, type UiEvidenceInput } from 'lib/telemetry/ui-producer-diagnostics';
 import { useUserVisibleError } from 'lib/telemetry/use-user-visible-error';
 import { UserErrorId } from 'lib/telemetry/user-visible-error';
 import { navigate, Redirect } from 'lib/woozie';
 import { WalletType } from 'screens/onboarding/types';
+import { SwapPairBadge, SwapPairHero, useSwapSides } from 'screens/swap-flow/SwapPairHero';
 
 import { TransactionHeroIcon, TransactionStepRow } from './components';
 import {
   EXPLORER_TITLE,
+  MARKET_DEPOSIT_BRIDGING_STEP,
+  MARKET_DEPOSIT_CREDITING_STEP,
   NEAR_INTENTS_DEPOSIT_ADDRESS_STEP,
   NEAR_INTENTS_SEND_STEP,
   stepsForFlow,
@@ -56,6 +62,7 @@ import {
 } from './constants';
 import {
   getActiveStepIndex,
+  getMarketDepositStepStates,
   getProcessingTitleKey,
   getStageDescriptionKey,
   getStageTitleKey,
@@ -65,7 +72,9 @@ import {
   isDirectGuardianSwitch,
   isUnconfirmedGuardianSwitch,
   getNearIntentsSendStepState,
+  marketDepositOf,
   nearIntentsSendTracking,
+  resolveMarketDepositReturnPath,
   waitsToDeliverNote
 } from './helper';
 import { TransactionSuccess } from './TransactionSuccess';
@@ -76,9 +85,18 @@ import type {
   TransactionHeroState,
   TransactionStepState
 } from './types';
+import { useMarketDepositTracking } from './useMarketDepositTracking';
 import { useTransactionRow } from './useTransactionRow';
 
 export type { GeneratingTransactionPageProps, GeneratingTransactionProps } from './types';
+
+/** The swap pair's badge for each state of the page's hero. */
+const SWAP_BADGE: Record<TransactionHeroState, SwapPairBadge> = {
+  processing: 'pending',
+  success: 'success',
+  failed: 'failed',
+  unconfirmed: 'unconfirmed'
+};
 
 export const GeneratingTransactionPage: FC<GeneratingTransactionPageProps> = ({ txId, keepOpen = false }) => {
   const { t } = useTranslation();
@@ -97,17 +115,24 @@ export const GeneratingTransactionPage: FC<GeneratingTransactionPageProps> = ({ 
   // Queued → GeneratingTransaction → Completed | Failed and never disappears,
   // so status alone drives the whole screen — no queue-guessing, no shadow copy.
   const { row: active, loaded, readFailed } = useTransactionRow(txId);
+  const {
+    marketDeposit,
+    transfer: marketDepositTransfer,
+    transferLoaded: marketDepositTransferLoaded,
+    balanceSynced: rawMarketDepositBalanceSynced
+  } = useMarketDepositTracking(active);
   // What the row says about its hold is read at render, so this also turns the page when the hold ends.
   const guardianHoldUntil = useGuardianHoldUntil(active);
 
+  const closeTarget = marketDeposit ? resolveMarketDepositReturnPath(marketDeposit) : '/';
   const onClose = useCallback(() => {
     const { hash } = window.location;
     if (!hash.includes('generating-transaction')) {
       return;
     }
 
-    navigate('/');
-  }, []);
+    navigate(closeTarget);
+  }, [closeTarget]);
 
   // Driver — unchanged from the queue-observer era. On extension the service
   // worker owns the loop and this is a no-op; on mobile/desktop the page kicks
@@ -182,14 +207,13 @@ export const GeneratingTransactionPage: FC<GeneratingTransactionPageProps> = ({ 
 
   // An Unconfirmed row stops the spinner and shows the not-confirmed header and Retry; a landing later flips the live
   // row to the receipt (#1081). A NEAR Intents send is done here when its Miden transaction completes: its delivery
-  // on the destination chain continues in Activity.
-  const transactionComplete =
+  // on the destination chain continues in Activity, EXCEPT when tagged as a market deposit (which waits for
+  // Hyperliquid credit and balance sync).
+  const midenTerminalComplete =
     status === ITransactionStatus.Completed ||
     status === ITransactionStatus.Failed ||
     status === ITransactionStatus.Unconfirmed;
-  const hasErrors = status === ITransactionStatus.Failed || status === ITransactionStatus.Unconfirmed;
-  const activeStage = active?.stage;
-  const activeType = active?.type;
+  const midenHasErrors = status === ITransactionStatus.Failed || status === ITransactionStatus.Unconfirmed;
   // Select the step set from the *tracked tx's* account, not just the current
   // one: this screen can outlive an account switch (desktop `keepOpen`, or
   // re-opening an earlier tx), and the FIFO queue spans accounts. Match the
@@ -198,10 +222,35 @@ export const GeneratingTransactionPage: FC<GeneratingTransactionPageProps> = ({ 
   // account when the row hasn't loaded or its account isn't found.
   const accounts = useWalletStore(s => s.accounts);
   const currentAccountType = useWalletStore(s => s.currentAccount?.type);
+  const currentAccountPublicKey = useWalletStore(s => s.currentAccount?.publicKey);
+  const walletStatus = useWalletStore(s => s.status);
   const txAccountType = active
     ? (accounts.find(a => sameWalletAccountId(a.publicKey, active.accountId))?.type ?? currentAccountType)
     : currentAccountType;
   const isGuardian = txAccountType === WalletType.Guardian;
+  const marketDepositForOtherAccount = Boolean(
+    marketDeposit &&
+    active?.accountId &&
+    currentAccountPublicKey &&
+    !sameWalletAccountId(currentAccountPublicKey, active.accountId) &&
+    (walletStatus === undefined || walletStatus === WalletStatus.Ready)
+  );
+  const marketDepositBalanceSynced = rawMarketDepositBalanceSynced || marketDepositForOtherAccount;
+  const marketBridgeStatus = marketDepositTransfer?.status;
+  const marketBridgeFailed = marketBridgeStatus === 'failed' || marketBridgeStatus === 'refunded';
+  const transactionComplete = marketDeposit
+    ? midenHasErrors
+      ? true
+      : status === ITransactionStatus.Completed &&
+        (marketBridgeFailed ||
+          (marketDepositTransferLoaded &&
+            (marketDepositTransfer === undefined ||
+              ((marketBridgeStatus === 'completed' || marketBridgeStatus === 'restored') &&
+                marketDepositBalanceSynced))))
+    : midenTerminalComplete;
+  const hasErrors = marketDeposit ? midenHasErrors || marketBridgeFailed : midenHasErrors;
+  const activeStage = active?.stage;
+  const activeType = active?.type;
 
   // #483 — a failed tx can retry from the failure footer. Only FIFO-loop txs
   // reach this screen (send/consume/swap/…); isRequeueableTransaction already
@@ -369,6 +418,8 @@ export const GeneratingTransactionPage: FC<GeneratingTransactionPageProps> = ({ 
           retryError={shownRefusal?.text}
           retryErrorId={shownRefusal?.id ?? null}
           retryErrorDiagnostics={shownRefusal?.diagnostics}
+          marketDepositTransfer={marketDepositTransfer}
+          marketDepositBalanceSynced={marketDepositBalanceSynced}
         />
       </div>
     </div>
@@ -394,7 +445,9 @@ export const GeneratingTransaction: React.FC<GeneratingTransactionProps> = ({
   isRetrying = false,
   retryError,
   retryErrorId,
-  retryErrorDiagnostics
+  retryErrorDiagnostics,
+  marketDepositTransfer,
+  marketDepositBalanceSynced = false
 }) => {
   const [showSuccessReceipt, setShowSuccessReceipt] = useState(false);
   useUserVisibleError(
@@ -407,6 +460,7 @@ export const GeneratingTransaction: React.FC<GeneratingTransactionProps> = ({
   const command = useFlowPresentation() === 'command';
   const maxNetworkFee = useNetworkFeeEstimate();
   const transactionSummaryBadgeContent = useTransactionSummaryBadgeContent(activeTransaction);
+  const swapSides = useSwapSides(activeTransaction ?? completedTransaction);
   // The step set and per-step durations derive only from the account flow and
   // the persisted per-stage timestamps — never from live `stage` observation
   // (a Dexie liveQuery coalesces rapid stage writes, dropping a step's timing).
@@ -425,7 +479,40 @@ export const GeneratingTransaction: React.FC<GeneratingTransactionProps> = ({
   );
   // A NEAR Intents send shows two steps: the deposit address (asked for on the review page, before the row
   // existed, so always complete here) and the send to it, whose sub-steps are the Miden steps above.
-  const isNearIntentsSend = nearIntentsSendTracking(activeTransaction ?? completedTransaction) !== undefined;
+  const trackingRow = activeTransaction ?? completedTransaction;
+  const nearIntentsTracking = nearIntentsSendTracking(trackingRow);
+  const isNearIntentsSend = nearIntentsTracking !== undefined;
+  const marketDeposit = marketDepositOf(trackingRow);
+  const bridgeTerminalStatus =
+    marketDeposit !== undefined &&
+    trackingRow?.status === ITransactionStatus.Completed &&
+    (marketDepositTransfer?.status === 'failed' || marketDepositTransfer?.status === 'refunded')
+      ? marketDepositTransfer.status
+      : undefined;
+  const stepTransactionComplete =
+    marketDeposit !== undefined && trackingRow !== undefined
+      ? trackingRow.status === ITransactionStatus.Completed ||
+        trackingRow.status === ITransactionStatus.Failed ||
+        trackingRow.status === ITransactionStatus.Unconfirmed
+      : transactionComplete;
+  const stepHasErrors =
+    marketDeposit !== undefined && trackingRow !== undefined
+      ? trackingRow.status === ITransactionStatus.Failed || trackingRow.status === ITransactionStatus.Unconfirmed
+      : hasErrors;
+  const stepUnconfirmed =
+    stepTransactionComplete && stepHasErrors && trackingRow !== undefined && readsAsNotConfirmed(trackingRow);
+  const marketStepStates = useMemo(
+    () =>
+      marketDeposit
+        ? getMarketDepositStepStates(
+            trackingRow?.status,
+            marketDepositTransfer,
+            marketDepositBalanceSynced,
+            nearIntentsTracking?.phase
+          )
+        : { bridgingState: 'pending' as const, creditingState: 'pending' as const },
+    [marketDeposit, trackingRow?.status, marketDepositTransfer, marketDepositBalanceSynced, nearIntentsTracking?.phase]
+  );
   // A row whose outcome is unknown reads as not confirmed here too, by the rule Activity reads (#1250, #1081): no
   // failed title, and no classifier copy that claims the send did not land.
   const failedRow = activeTransaction ?? completedTransaction;
@@ -468,8 +555,15 @@ export const GeneratingTransaction: React.FC<GeneratingTransactionProps> = ({
     if (submission !== undefined) return undefined;
     return 'nearIntentsSendNotSentDescription';
   })();
-  const offerNewSend = isNearIntentsSend && transactionComplete && hasErrors && !unconfirmed && !canRetry;
+  const offerNewMarketDeposit =
+    marketDeposit !== undefined && transactionComplete && hasErrors && !unconfirmed && !canRetry;
+  const offerNewSend =
+    !offerNewMarketDeposit && isNearIntentsSend && transactionComplete && hasErrors && !unconfirmed && !canRetry;
   const onStartNewSend = useCallback(() => navigate('/send'), []);
+  const onStartNewMarketDeposit = useCallback(() => {
+    if (!marketDeposit) return;
+    navigate(marketDeposit.venue === 'predictions' ? '/predictions/deposit' : '/perps/deposit');
+  }, [marketDeposit]);
 
   const stepDurationLabels = useMemo(
     () =>
@@ -480,16 +574,45 @@ export const GeneratingTransaction: React.FC<GeneratingTransactionProps> = ({
   );
 
   const headerText = useCallback(() => {
+    if (transactionComplete && hasErrors && bridgeTerminalStatus !== undefined) {
+      return bridgeTerminalStatus === 'refunded'
+        ? t('nearIntentsSendRefundedTitle')
+        : t('marketDepositFailedTitle', { defaultValue: 'Deposit Failed' });
+    }
     if (transactionComplete && hasErrors) {
       return t(unconfirmed ? 'notConfirmed' : 'transactionFailed');
     }
     if (transactionComplete) {
       return t('transactionCompleted');
     }
+    if (marketDeposit && stepTransactionComplete && !stepHasErrors) {
+      return t(
+        marketStepStates.creditingState === 'active'
+          ? MARKET_DEPOSIT_CREDITING_STEP.labelKey
+          : MARKET_DEPOSIT_BRIDGING_STEP.labelKey
+      );
+    }
     return t(getStageTitleKey(activeStage, activeType));
-  }, [transactionComplete, hasErrors, unconfirmed, t, activeStage, activeType]);
+  }, [
+    bridgeTerminalStatus,
+    transactionComplete,
+    hasErrors,
+    unconfirmed,
+    t,
+    marketDeposit,
+    stepTransactionComplete,
+    stepHasErrors,
+    marketStepStates.creditingState,
+    activeStage,
+    activeType
+  ]);
 
   const descriptionText = useCallback(() => {
+    if (transactionComplete && hasErrors && bridgeTerminalStatus !== undefined) {
+      if (bridgeTerminalStatus === 'refunded') return t('nearIntentsSendRefundedDescription');
+      const bridgeError = marketDepositTransfer?.errorMessage?.trim();
+      return bridgeError && bridgeError.length > 0 ? bridgeError : t('transactionErrorDescription');
+    }
     if (nearIntentsFailureKey !== undefined) return t(nearIntentsFailureKey);
     if (transactionComplete && hasErrors) {
       if (submission !== undefined) return submission.rowCopy ?? t(submission.messageKey);
@@ -503,11 +626,27 @@ export const GeneratingTransaction: React.FC<GeneratingTransactionProps> = ({
       return rowError && rowError.trim().length > 0 ? rowError : t('transactionErrorDescription');
     }
     if (transactionComplete) {
+      if (marketDeposit) {
+        return t('marketDepositAvailableDescription', {
+          defaultValue: 'Your funds are now available on Hyperliquid.'
+        });
+      }
       return t(commitUnconfirmed ? 'transactionSubmittedUnconfirmedDescription' : 'transactionSuccessDescription');
+    }
+    if (marketDeposit && stepTransactionComplete && !stepHasErrors) {
+      return marketStepStates.creditingState === 'active'
+        ? t('transactionStageMarketDepositCreditingDescription', {
+            defaultValue: 'Crediting your Hyperliquid balance.'
+          })
+        : t('transactionStageMarketDepositBridgingDescription', {
+            defaultValue: 'Bridging your deposit to Hyperliquid.'
+          });
     }
     if (guardianBusy) return t('guardianBusyDescription');
     return t(getStageDescriptionKey(activeStage));
   }, [
+    bridgeTerminalStatus,
+    marketDepositTransfer?.errorMessage,
     nearIntentsFailureKey,
     transactionComplete,
     hasErrors,
@@ -518,6 +657,10 @@ export const GeneratingTransaction: React.FC<GeneratingTransactionProps> = ({
     commitUnconfirmed,
     activeTransaction,
     completedTransaction,
+    marketDeposit,
+    stepTransactionComplete,
+    stepHasErrors,
+    marketStepStates.creditingState,
     guardianBusy,
     submission
   ]);
@@ -537,12 +680,14 @@ export const GeneratingTransaction: React.FC<GeneratingTransactionProps> = ({
   const visibleTitle = transactionComplete ? headerText() : t(processingTitleKey);
   const processingTitle = t('transactionProcessingHeader', { defaultValue: 'Processing' });
   const footerDescription =
-    transactionComplete || guardianBusy ? descriptionText() : t('generatingTransactionDescription');
+    transactionComplete || guardianBusy || (marketDeposit !== undefined && stepTransactionComplete && !stepHasErrors)
+      ? descriptionText()
+      : t('generatingTransactionDescription');
   // On failure the row's stage freezes at the failing phase (setTransactionStage
   // never writes past a terminal status), so it pins the cross to the right step.
-  const activeStepIndex = hasErrors
+  const activeStepIndex = stepHasErrors
     ? Math.min(getActiveStepIndex(steps, activeStage, false), steps.length - 1)
-    : getActiveStepIndex(steps, activeStage, transactionComplete);
+    : getActiveStepIndex(steps, activeStage, stepTransactionComplete);
   // A successful tx still renders here for SUCCESS_RECEIPT_DELAY_MS before the
   // receipt takes over, so the hero has to show a settled success state — not
   // the spinner — while the title already reads "Transaction completed".
@@ -561,17 +706,27 @@ export const GeneratingTransaction: React.FC<GeneratingTransactionProps> = ({
         txHash={completedTxHash}
         onDoneClick={onDoneClick}
         onViewExplorer={onViewExplorer}
+        marketDepositTransfer={marketDepositTransfer}
       />
     );
   }
 
   // Processing wears the flow's accent: blue for a send, the swap/earn/receive colors for theirs.
-  const accent = accentForTransactionType(activeType ?? completedTransaction?.type);
+  const accent = marketDeposit
+    ? marketDeposit.venue
+    : accentForTransactionType(activeType ?? completedTransaction?.type);
+  // A swap keeps the review's frame: no header, the pair as the hero with its status on the token
+  // received, and its two sides in a line, so the receipt can take over around the same pair.
+  const isSwap = (activeType ?? completedTransaction?.type) === 'swap';
+  // A private order shows its lock tag under the title, so the user sees that the order is private while it is made.
+  const swapRow = activeTransaction ?? completedTransaction;
+  const privateSwapOrder = isSwap && swapRow !== undefined && isPrivateSwapOrder(swapRow);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-app-bg text-ink">
       <FlowLayout
         title={processingTitle}
+        hideHeader={isSwap}
         onClose={onDoneClick}
         commandFooter={command}
         footer={
@@ -614,10 +769,22 @@ export const GeneratingTransaction: React.FC<GeneratingTransactionProps> = ({
                 {t('nearIntentsSendStartNew')}
               </Button>
             )}
+            {offerNewMarketDeposit && (
+              <Button
+                type="button"
+                variant={ButtonVariant.Primary}
+                accent={accent}
+                onClick={onStartNewMarketDeposit}
+                className="w-full max-w-none"
+                data-testid="market-deposit-start-new"
+              >
+                {t('marketDepositStartNew', { defaultValue: 'Start a new deposit' })}
+              </Button>
+            )}
             <Button
               type="button"
               variant={
-                transactionComplete && hasErrors && (canRetry || offerNewSend)
+                transactionComplete && hasErrors && (canRetry || offerNewSend || offerNewMarketDeposit)
                   ? ButtonVariant.Secondary
                   : ButtonVariant.Primary
               }
@@ -668,17 +835,35 @@ export const GeneratingTransaction: React.FC<GeneratingTransactionProps> = ({
           </div>
         }
       >
-        <section className="flex w-full flex-col items-center pt-6">
-          <div className="tx-stage-hero">
-            <TransactionHeroIcon state={heroState} accent={accent} />
-          </div>
+        <section className={classNames('flex w-full flex-col items-center', isSwap ? 'pt-10' : 'pt-6')}>
+          {isSwap ? (
+            <>
+              <SwapPairHero
+                offerFaucetId={swapSides.offerFaucetId}
+                requestFaucetId={swapSides.requestedFaucetId}
+                badge={SWAP_BADGE[heroState]}
+                fromReview
+              />
+              {/* Settled, a swap keeps its title for the moment before the receipt replaces it. */}
+              <h2 className="mt-4 w-full px-1 text-center text-hero-name text-ink">
+                {transactionComplete && !hasErrors ? t(processingTitleKey) : visibleTitle}
+              </h2>
+              {privateSwapOrder && <SwapOrderTypeTag orderType="private" size="sm" className="mt-2" />}
+            </>
+          ) : (
+            <>
+              <div className="tx-stage-hero">
+                <TransactionHeroIcon state={heroState} accent={accent} />
+              </div>
 
-          <h2 className="mt-5 w-full px-1 text-center font-heading text-[1.75rem] font-bold leading-none text-ink">
-            {visibleTitle}
-          </h2>
+              <h2 className="mt-5 w-full px-1 text-center font-heading text-[1.75rem] font-bold leading-none text-ink">
+                {visibleTitle}
+              </h2>
 
-          {transactionSummaryBadgeContent && (
-            <TransactionSummaryBadge {...transactionSummaryBadgeContent} className="mt-4" />
+              {transactionSummaryBadgeContent && (
+                <TransactionSummaryBadge {...transactionSummaryBadgeContent} className="mt-4" />
+              )}
+            </>
           )}
 
           {/* Earn's steps sit on the outline surface, in Nunito throughout, like the rest of its flow. */}
@@ -698,7 +883,7 @@ export const GeneratingTransaction: React.FC<GeneratingTransactionProps> = ({
                 />
                 <TransactionStepRow
                   step={NEAR_INTENTS_SEND_STEP}
-                  state={getNearIntentsSendStepState(transactionComplete, hasErrors, unconfirmed)}
+                  state={getNearIntentsSendStepState(stepTransactionComplete, stepHasErrors, stepUnconfirmed)}
                   accent={accent}
                   isLast={false}
                 />
@@ -709,7 +894,13 @@ export const GeneratingTransaction: React.FC<GeneratingTransactionProps> = ({
               const waitingOnGuardian = guardianBusy && index === 0;
               const state = waitingOnGuardian
                 ? guardianWaitState
-                : getTransactionStepState(index, activeStepIndex, transactionComplete, hasErrors, unconfirmed);
+                : getTransactionStepState(
+                    index,
+                    activeStepIndex,
+                    stepTransactionComplete,
+                    stepHasErrors,
+                    stepUnconfirmed
+                  );
               return (
                 <TransactionStepRow
                   key={step.id}
@@ -717,12 +908,28 @@ export const GeneratingTransaction: React.FC<GeneratingTransactionProps> = ({
                   state={state}
                   label={waitingOnGuardian ? t('guardianBusyStep') : undefined}
                   accent={accent}
-                  isLast={index === steps.length - 1}
+                  isLast={index === steps.length - 1 && marketDeposit === undefined}
                   meta={state === 'complete' ? stepDurationLabels[index] : undefined}
                   nested={isNearIntentsSend}
                 />
               );
             })}
+            {marketDeposit && (
+              <>
+                <TransactionStepRow
+                  step={MARKET_DEPOSIT_BRIDGING_STEP}
+                  state={marketStepStates.bridgingState}
+                  accent={accent}
+                  isLast={false}
+                />
+                <TransactionStepRow
+                  step={MARKET_DEPOSIT_CREDITING_STEP}
+                  state={marketStepStates.creditingState}
+                  accent={accent}
+                  isLast={true}
+                />
+              </>
+            )}
           </div>
           {footerDescription && (
             <p className="w-full pt-4 text-center font-heading text-sm font-bold text-ink">{footerDescription}</p>
@@ -737,6 +944,9 @@ export const GeneratingTransaction: React.FC<GeneratingTransactionProps> = ({
           {/* The NEAR Intents copy takes the place of the row's own error, so that error stays one tap away. */}
           {nearIntentsFailureKey === 'nearIntentsSendNotSentDescription' && (
             <ErrorDetails details={failedRow?.error ?? failedRow?.rawError} className="mt-2 w-full items-center" />
+          )}
+          {bridgeTerminalStatus === 'refunded' && marketDepositTransfer?.errorMessage && (
+            <ErrorDetails details={marketDepositTransfer.errorMessage} className="mt-2 w-full items-center" />
           )}
           <div className="sr-only" aria-live="polite">
             <p>{headerText()}</p>

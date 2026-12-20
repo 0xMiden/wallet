@@ -136,8 +136,10 @@ export const AccountsListDrawer: React.FC<AccountsListDrawerProps> = ({
           {accounts.length === 0 && refreshing ? null : accounts.length === 0 ? (
             <EmptyState
               data-testid="send-contacts-empty"
-              className="flex-1"
+              // The address book's empty state: dashed outline at its own height, in the heading face.
+              className="face-heading"
               icon={IconName.Users}
+              surface="dashed"
               title={t('noOtherAccounts')}
               description={t('noOtherAccountsDescription')}
             />

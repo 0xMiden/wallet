@@ -15,6 +15,8 @@ import { WindowType } from 'app/env';
 // Disable animations for extension
 // Animations enabled for extension
 
-const container = document.getElementById('root');
-const root = createRoot(container!);
-root.render(<App env={{ windowType: WindowType.Popup, confirmWindow: true }} />);
+void import('lib/lock-up/run-checks').then(() => {
+  const container = document.getElementById('root');
+  const root = createRoot(container!);
+  root.render(<App env={{ windowType: WindowType.Popup, confirmWindow: true }} />);
+});

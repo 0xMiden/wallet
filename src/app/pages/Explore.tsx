@@ -1,6 +1,6 @@
-import React, { FC, RefObject, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import React, { FC, RefObject, useCallback, useEffect, useLayoutEffect, useId, useMemo, useRef, useState } from 'react';
 
-import { AnimatePresence, motion } from 'framer-motion';
+import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import { useTranslation } from 'react-i18next';
 
 import { useHiddenTokens } from 'app/hooks/useHiddenTokens';
@@ -8,7 +8,7 @@ import useMidenFaucetId from 'app/hooks/useMidenFaucetId';
 import useNativeFeeFaucetId from 'app/hooks/useNativeFeeFaucetId';
 import { useClaimFloorBaseFee } from 'app/hooks/useVerificationBaseFee';
 import { Icon, IconName } from 'app/icons/v2';
-import { ArcadeBanner } from 'app/templates/ArcadeBanner';
+import { takeHomeReveal } from 'app/pages/home-reveal';
 import Balance from 'app/templates/Balance';
 import { HomeMoveActions } from 'app/templates/HomeMoveActions';
 import HomePrompts from 'app/templates/HomePrompts';
@@ -18,7 +18,11 @@ import { ConnectivityIssueBanner } from 'components/ConnectivityIssueBanner';
 import { Loader } from 'components/Loader';
 import { AccountsDrawer, AssetListItemSkeleton, BalanceCard, ErrorLine, TextAction } from 'components/ui';
 import { TokenAmount } from 'components/ui/TokenAmount';
-import { springs, useMotion, usePreset } from 'lib/animation';
+import { playHomeReveal, springs, useMotion, usePreset } from 'lib/animation';
+import { SIDEBAR_HOME_PORT, SIDEBAR_HOME_REFRESH, sidebarVaultKey } from 'lib/extension/sidebar-home-cache';
+import type { SidebarHomeStrips } from 'lib/extension/sidebar-home-cache';
+import { resolveSidebarPerpsStrip, resolveSidebarPredictionsStrip } from 'lib/extension/sidebar-home-strips';
+import { captureSidebarVisual } from 'lib/extension/sidebar-home-visual';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
 import { getNumberSymbols } from 'lib/i18n/core';
 import {
@@ -30,7 +34,12 @@ import {
 import { readBalanceSnapshot } from 'lib/miden/balance-snapshot';
 import { useAccount, useAllBalances, useAllTokensBaseMetadata, useMidenContext } from 'lib/miden/front';
 import type { TokenBalanceData } from 'lib/miden/front';
-import { excludeAutoManagedNotes, selectAutoConsumeBatch } from 'lib/miden/front/auto-managed-notes';
+import {
+  excludeAutoManagedNotes,
+  selectAutoConsumeBatch,
+  useFailedClaimNoteIds,
+  usePeerSwapPaybackNowSec
+} from 'lib/miden/front/auto-managed-notes';
 import { useClaimableNotes } from 'lib/miden/front/claimable-notes';
 import { isDustBalance } from 'lib/miden/front/dust';
 import { zustandProvider } from 'lib/miden/front/guardian-sync';
@@ -40,12 +49,20 @@ import { useOwnedMidenName } from 'lib/miden/name/registrations';
 import { marketLookupPending, priceSymbolFor, quoteMayArrive, tokenQuote } from 'lib/miden/swap/tokens';
 import { ClaimFeeRefusedError } from 'lib/miden/transaction/claim-fee';
 import { chunkAutoConsumeBatch } from 'lib/miden/transaction/constants';
-import { getEffectiveNetworkName, getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
+import {
+  getEffectiveNetworkName,
+  getEffectiveRpcUrl,
+  subscribeEffectiveEndpoints
+} from 'lib/miden-chain/effective-endpoints';
 import { hapticLight } from 'lib/mobile/haptics';
 import { clearNoteReceivedNotification } from 'lib/mobile/native-notifications';
+import { usePerpsStore } from 'lib/perps/store';
 import { isExtension, isMobile } from 'lib/platform';
+import { usePredictionsStore } from 'lib/predictions/store';
 import type { TokenPrices } from 'lib/prices';
 import { selectDisplayQuotes, useCachedDisplayQuotes } from 'lib/prices/display-cache';
+import { resolvePredictionsAvailability } from 'lib/remote-config/availability';
+import { getBridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import { midenTokenLabel } from 'lib/remote-config/token-labels';
 import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availability';
 import { useHideDustTokens } from 'lib/settings/dust';
@@ -54,6 +71,12 @@ import { WalletAccount } from 'lib/shared/types';
 import { isWalletReadyNow, useWalletStore } from 'lib/store';
 import type { PendingNoteValue } from 'lib/wallet-prompts';
 import { navigate } from 'lib/woozie';
+import { PendingDepositHomeRow } from 'screens/deposit-flow/PendingDepositHomeRow';
+import { HomeWatchlistStrip } from 'screens/markets/HomeWatchlistStrip';
+import { PerpsHomeStrip } from 'screens/perps/PerpsHomeStrip';
+import { PredictionsHomeStrip } from 'screens/predictions/PredictionsHomeStrip';
+import { RedPacketsHomeStrip } from 'screens/red-packets/RedPacketsHomeStrip';
+import { RewardsHomeStrip } from 'screens/rewards/RewardsHomeStrip';
 import { isHexAddress } from 'utils/miden';
 import { truncateAddress } from 'utils/string';
 
@@ -62,6 +85,11 @@ const PULL_TO_REFRESH_THRESHOLD = 72;
 const PULL_TO_REFRESH_ARROW = '↓';
 const MAX_PULL_DISTANCE = 104;
 const REFRESH_INDICATOR_DISTANCE = 56;
+const SIDEBAR_CAPTURE_QUIET_MS = 100;
+const SIDEBAR_RECONNECT_BASE_MS = 250;
+const SIDEBAR_RECONNECT_MAX_MS = 5000;
+const SIDEBAR_RECONNECT_STABLE_MS = 1000;
+const SIDEBAR_RECONNECT_MAX_ATTEMPTS = 6;
 
 interface PullGesture {
   startX: number;
@@ -71,6 +99,15 @@ interface PullGesture {
 
 const Explore: FC<{ balanceAction?: React.ReactNode }> = ({ balanceAction }) => {
   const { t } = useTranslation();
+  // The load-in: Home's pieces rise into place, top to bottom, on the first mount after an unlock
+  // (see `home-reveal.ts`), played on the compositor (`lib/animation/home-reveal`).
+  const reduceMotion = useReducedMotion();
+  const [reveal] = useState(() => {
+    const armed = takeHomeReveal();
+    const cachedHome = typeof document !== 'undefined' && document.querySelector('[data-sidebar-cached-home]') !== null;
+    // Cached Home is already settled on screen; rising the pieces on handoff shifts layout.
+    return armed && !reduceMotion && !cachedHome;
+  });
   const isMobileApp = isMobile();
   const account = useAccount();
   const midenFaucetId = useMidenFaucetId();
@@ -98,7 +135,7 @@ const Explore: FC<{ balanceAction?: React.ReactNode }> = ({ balanceAction }) => 
 
   const address = account.publicKey;
 
-  const { isHidden, unhide, loaded: hiddenReady } = useHiddenTokens(address);
+  const { isHidden, unhide, loaded: hiddenReady, visibilityKey } = useHiddenTokens(address);
   const hideDust = useHideDustTokens();
 
   const [pullDistance, setPullDistance] = useState(0);
@@ -124,10 +161,20 @@ const Explore: FC<{ balanceAction?: React.ReactNode }> = ({ balanceAction }) => 
   // What the "You have transfers to accept" card may ask the user to act on: the notes this
   // page, the SW and NativeNoteAutoConsumeManager will NOT claim for them. Feeding it
   // the raw list surfaced a card, with a USD total, for native notes that were already
-  // being auto-consumed (#811).
+  // being auto-consumed (#811). A note whose last claim failed stays on the card.
+  const peerHoldNowSec = usePeerSwapPaybackNowSec(claimableNotes);
+  const failedClaimNoteIds = useFailedClaimNoteIds(account.publicKey, claimableNotes);
   const manuallyClaimableNotes = useMemo(
-    () => excludeAutoManagedNotes(claimableNotes, feeFaucetId, shouldAutoConsume, claimFloorBaseFee),
-    [claimableNotes, feeFaucetId, shouldAutoConsume, claimFloorBaseFee]
+    () =>
+      excludeAutoManagedNotes(
+        claimableNotes,
+        feeFaucetId,
+        shouldAutoConsume,
+        claimFloorBaseFee,
+        failedClaimNoteIds,
+        peerHoldNowSec
+      ),
+    [claimableNotes, feeFaucetId, shouldAutoConsume, claimFloorBaseFee, failedClaimNoteIds, peerHoldNowSec]
   );
 
   const autoConsumeMidenNotes = useCallback(async () => {
@@ -395,7 +442,9 @@ const Explore: FC<{ balanceAction?: React.ReactNode }> = ({ balanceAction }) => 
             account={account}
             balancesLoading={balancesLoading}
             hiddenReady={hiddenReady}
+            visibilityKey={visibilityKey}
             balanceAction={balanceAction}
+            reveal={reveal}
             claimableNotes={manuallyClaimableNotes}
             // A faucet baseline has to be a LIVE list: the hook serves the list
             // saved last session first, and a native note newer than that cache
@@ -424,9 +473,238 @@ interface HomeOverviewProps {
   account: WalletAccount;
   balancesLoading: boolean;
   hiddenReady: boolean;
+  visibilityKey: string | null;
   balanceAction?: React.ReactNode;
+  /** Play the load-in: each piece rises into place in turn. */
+  reveal: boolean;
   claimableNotes: readonly PendingNoteValue[] | undefined;
   fundingNotes: readonly PendingNoteValue[] | undefined;
+}
+
+function SidebarHomePublisher({
+  accountId,
+  balances,
+  visibilityKey
+}: {
+  accountId: string;
+  balances: TokenBalanceData[];
+  visibilityKey: string | null;
+}) {
+  const vaultKey = useMemo(() => sidebarVaultKey(balances.map(row => [row.tokenId, row.balanceBaseUnits])), [balances]);
+  useEffect(() => {
+    if (
+      vaultKey === null ||
+      visibilityKey === null ||
+      !isExtension() ||
+      window.location.pathname !== '/sidepanel.html' ||
+      !chrome.runtime?.id
+    ) {
+      return;
+    }
+    const root = document.getElementById('root');
+    const view = root?.querySelector('[data-sidebar-home-view]');
+    if (!root || !view) return;
+
+    let disposed = false;
+    let activePort: chrome.runtime.Port | null = null;
+    let published = false;
+    let frame = 0;
+    let captureTimer: number | undefined;
+    let reconnectTimer: number | undefined;
+    let stabilityTimer: number | undefined;
+    let reconnectDelayMs = SIDEBAR_RECONNECT_BASE_MS;
+    let reconnectAttempts = 0;
+
+    const resetBackoff = () => {
+      reconnectDelayMs = SIDEBAR_RECONNECT_BASE_MS;
+      reconnectAttempts = 0;
+      clearTimeout(stabilityTimer);
+      stabilityTimer = undefined;
+    };
+
+    const stopPending = () => {
+      cancelAnimationFrame(frame);
+      clearTimeout(captureTimer);
+      captureTimer = undefined;
+      clearTimeout(stabilityTimer);
+      stabilityTimer = undefined;
+    };
+
+    const disconnectPort = (port: chrome.runtime.Port) => {
+      try {
+        port.disconnect?.();
+      } catch {
+        // Ignore already-closed ports.
+      }
+    };
+
+    const scheduleReconnect = () => {
+      if (
+        disposed ||
+        reconnectTimer !== undefined ||
+        reconnectAttempts >= SIDEBAR_RECONNECT_MAX_ATTEMPTS ||
+        !chrome.runtime?.id
+      ) {
+        return;
+      }
+      reconnectAttempts += 1;
+      const delay = reconnectDelayMs;
+      reconnectDelayMs = Math.min(reconnectDelayMs * 2, SIDEBAR_RECONNECT_MAX_MS);
+      reconnectTimer = window.setTimeout(() => {
+        reconnectTimer = undefined;
+        connect();
+      }, delay);
+    };
+
+    const handleDisconnect = (port: chrome.runtime.Port, closePort: boolean) => {
+      if (activePort !== port) return;
+      activePort = null;
+      published = false;
+      stopPending();
+      if (closePort) disconnectPort(port);
+      if (!disposed) scheduleReconnect();
+    };
+
+    const publish = () => {
+      const port = activePort;
+      if (disposed || !port || !view.isConnected || !view.hasAttribute('data-sidebar-home-view')) return;
+      const layers = view.querySelectorAll('[data-page-layer]');
+      const layer = layers[0];
+      if (
+        layers.length !== 1 ||
+        layer?.getAttribute('data-page-layer') !== '/' ||
+        layer.getAttribute('aria-hidden') === 'true' ||
+        layer.hasAttribute('inert') ||
+        !layer.querySelector('[data-sidebar-home-prompts-ready]') ||
+        layer.querySelector('[data-sidebar-home-card-pending]')
+      ) {
+        return;
+      }
+      const visual = captureSidebarVisual(view, chrome.runtime.getURL(''));
+      if (visual) {
+        const networkName = getEffectiveNetworkName();
+        const perpsState = typeof usePerpsStore?.getState === 'function' ? usePerpsStore.getState() : undefined;
+        const predState =
+          typeof usePredictionsStore?.getState === 'function' ? usePredictionsStore.getState() : undefined;
+        const { summary: perpsStrip } = resolveSidebarPerpsStrip(perpsState, accountId, networkName, {
+          requireSnapshots: true
+        });
+        const { summary: predStrip } = resolveSidebarPredictionsStrip(
+          predState,
+          accountId,
+          networkName,
+          () =>
+            resolvePredictionsAvailability(getBridgeConfigSnapshot(), {
+              hasAnyExposure: true,
+              exposureChecking: Boolean(predState?.exposureChecking),
+              accountMismatch: false,
+              apiUrlMismatch: false
+            }).closeOnly,
+          { requireSnapshots: true }
+        );
+        const strips: SidebarHomeStrips | undefined =
+          perpsStrip || predStrip
+            ? {
+                ...(perpsStrip ? { perps: perpsStrip } : {}),
+                ...(predStrip ? { predictions: predStrip } : {})
+              }
+            : undefined;
+        try {
+          port.postMessage({ accountId, visual, vaultKey, visibilityKey, ...(strips ? { strips } : {}) });
+          published = true;
+        } catch {
+          handleDisconnect(port, true);
+        }
+      }
+    };
+
+    const schedulePublish = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(publish);
+    };
+
+    const connect = () => {
+      if (disposed || !chrome.runtime?.id) return;
+      clearTimeout(reconnectTimer);
+      reconnectTimer = undefined;
+      if (activePort) {
+        const prevPort = activePort;
+        activePort = null;
+        published = false;
+        stopPending();
+        disconnectPort(prevPort);
+      }
+      let port: chrome.runtime.Port;
+      try {
+        port = chrome.runtime.connect({ name: SIDEBAR_HOME_PORT });
+      } catch {
+        scheduleReconnect();
+        return;
+      }
+      activePort = port;
+      published = false;
+      clearTimeout(stabilityTimer);
+      stabilityTimer = window.setTimeout(() => {
+        stabilityTimer = undefined;
+        reconnectDelayMs = SIDEBAR_RECONNECT_BASE_MS;
+        reconnectAttempts = 0;
+      }, SIDEBAR_RECONNECT_STABLE_MS);
+      port.onMessage.addListener(message => {
+        if (disposed || activePort !== port) return;
+        if (message === SIDEBAR_HOME_REFRESH) {
+          resetBackoff();
+          schedulePublish();
+        }
+      });
+      port.onDisconnect.addListener(() => {
+        void chrome.runtime.lastError;
+        handleDisconnect(port, false);
+      });
+      schedulePublish();
+    };
+
+    const observer = new MutationObserver(() => {
+      if (disposed || !activePort) return;
+      if (!published) {
+        schedulePublish();
+        return;
+      }
+      clearTimeout(captureTimer);
+      captureTimer = window.setTimeout(schedulePublish, SIDEBAR_CAPTURE_QUIET_MS);
+    });
+    observer.observe(view, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+      attributeFilter: ['data-sidebar-home-view', 'aria-hidden', 'inert']
+    });
+    observer.observe(root, { attributeFilter: ['hidden'] });
+
+    const unsubscribeEndpoints =
+      typeof subscribeEffectiveEndpoints === 'function'
+        ? subscribeEffectiveEndpoints(() => {
+            if (disposed) return;
+            resetBackoff();
+            connect();
+          })
+        : undefined;
+
+    connect();
+
+    return () => {
+      disposed = true;
+      unsubscribeEndpoints?.();
+      observer.disconnect();
+      clearTimeout(reconnectTimer);
+      reconnectTimer = undefined;
+      stopPending();
+      const prevPort = activePort;
+      activePort = null;
+      if (prevPort) disconnectPort(prevPort);
+    };
+  }, [accountId, vaultKey, visibilityKey]);
+
+  return null;
 }
 
 const HomeOverview: FC<HomeOverviewProps> = ({
@@ -443,12 +721,23 @@ const HomeOverview: FC<HomeOverviewProps> = ({
   account,
   balancesLoading,
   hiddenReady,
+  visibilityKey,
   balanceAction,
+  reveal,
   claimableNotes,
   fundingNotes
 }) => {
   const [accountsOpen, setAccountsOpen] = useState(false);
   const { t } = useTranslation();
+  // The pieces of the load-in, in order: each element marked `data-home-reveal` in this column.
+  const firstPieceRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const column = firstPieceRef.current?.parentElement;
+    if (!reveal || !column) return undefined;
+    return playHomeReveal(Array.from(column.querySelectorAll<HTMLElement>(':scope > [data-home-reveal]')));
+    // Once, on the mount that took the reveal.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   // Undefined on a network with no Miden Name deployment.
   const ownedMidenName = useOwnedMidenName(address);
   // Handed to HiddenAssets so an unhide that empties the section can still land focus somewhere.
@@ -473,61 +762,78 @@ const HomeOverview: FC<HomeOverviewProps> = ({
     : livePricesReady;
   return (
     <>
-      <Balance>
-        {(balance, change) => (
-          <BalanceCard
-            accountNumber={truncateAddress(address, false, 8)}
-            accountId={address}
-            accountName={account.name}
-            accountAlias={ownedMidenName ? formatMidenName(ownedMidenName) : undefined}
-            // The dash when there is no total to show: the live feed has not loaded and a cached
-            // total is not ready (balances still loading, hidden tokens unread, or the rows are
-            // not this account's snapshot), or tokens are held and none can be valued (Balance
-            // hands null). Once any live price lands (stale-but-real via keepPreviousData
-            // counts), the total shows.
-            amount={
-              balance !== null && totalReady ? (
-                // Keyed by the account: a switch lands on the new account's total instead of
-                // counting from the old one's (AnimatedNumber counts only within one subject).
-                <TokenAmount
-                  key={address}
-                  amount={balance.toNumber()}
-                  animated
-                  grouping
-                  trimTrailingZeros={false}
-                  separators={{ group: numberSymbols.group, decimal: numberSymbols.decimal }}
-                />
-              ) : (
-                '—'
-              )
-            }
-            // Until the first balance read lands the store has no entry for this
-            // address and `useAllBalances` hands back a zero placeholder, so the
-            // card shows its skeleton, not a "0.00" that reads as lost funds (#844).
-            state={balancesLoading ? 'loading' : 'default'}
-            currency="USD"
-            // The total's 24h move from the same quotes the asset rows show theirs with.
-            delta={
-              change &&
-              totalReady &&
-              !awaitingQuote &&
-              Number.isFinite(change.absolute) &&
-              Number.isFinite(change.percentage)
-                ? {
-                    absolute: `${change.absolute < 0 ? '-' : '+'}${formatUsdDisplay(Math.abs(change.absolute), {
-                      separators: { group: numberSymbols.group, decimal: numberSymbols.decimal }
-                    })}`,
-                    percentage: `${change.percentage < 0 ? '-' : '+'}${Math.abs(change.percentage).toFixed(2)}%`
-                  }
-                : undefined
-            }
-            onMore={() => setAccountsOpen(true)}
-            balanceAction={balanceAction}
-          />
-        )}
-      </Balance>
+      <div ref={firstPieceRef} data-home-reveal="">
+        <Balance>
+          {(balance, change) => (
+            <>
+              {balance !== null && totalReady && !balancesLoading && (
+                <SidebarHomePublisher accountId={account.publicKey} balances={balances} visibilityKey={visibilityKey} />
+              )}
+              <BalanceCard
+                accountNumber={truncateAddress(address, false, 8)}
+                accountId={address}
+                accountName={account.name}
+                accountAlias={ownedMidenName ? formatMidenName(ownedMidenName) : undefined}
+                // The dash when there is no total to show: the live feed has not loaded and a cached
+                // total is not ready (balances still loading, hidden tokens unread, or the rows are
+                // not this account's snapshot), or tokens are held and none can be valued (Balance
+                // hands null). Once any live price lands (stale-but-real via keepPreviousData
+                // counts), the total shows.
+                amount={
+                  balance !== null && totalReady ? (
+                    // Keyed by the account: a switch lands on the new account's total instead of
+                    // counting from the old one's (AnimatedNumber counts only within one subject).
+                    <TokenAmount
+                      key={address}
+                      amount={balance.toNumber()}
+                      animated
+                      grouping
+                      trimTrailingZeros={false}
+                      separators={{ group: numberSymbols.group, decimal: numberSymbols.decimal }}
+                    />
+                  ) : (
+                    '—'
+                  )
+                }
+                // Until the first balance read lands the store has no entry for this
+                // address and `useAllBalances` hands back a zero placeholder, so the
+                // card shows its skeleton, not a "0.00" that reads as lost funds (#844).
+                state={balancesLoading ? 'loading' : 'default'}
+                currency="USD"
+                // The total's 24h move from the same quotes the asset rows show theirs with.
+                delta={
+                  change &&
+                  totalReady &&
+                  !awaitingQuote &&
+                  Number.isFinite(change.absolute) &&
+                  Number.isFinite(change.percentage)
+                    ? {
+                        absolute: `${change.absolute < 0 ? '-' : '+'}${formatUsdDisplay(Math.abs(change.absolute), {
+                          separators: { group: numberSymbols.group, decimal: numberSymbols.decimal }
+                        })}`,
+                        percentage: `${change.percentage < 0 ? '-' : '+'}${Math.abs(change.percentage).toFixed(2)}%`
+                      }
+                    : undefined
+                }
+                onMore={() => setAccountsOpen(true)}
+                balanceAction={balanceAction}
+              />
+            </>
+          )}
+        </Balance>
+      </div>
 
-      <HomeMoveActions />
+      {/* `empty:hidden`: a piece that renders nothing must not leave a gap in the column. */}
+      <div data-home-reveal="" className="empty:hidden">
+        <HomeMoveActions />
+      </div>
+      <RedPacketsHomeStrip reveal={reveal} />
+      <RewardsHomeStrip reveal={reveal} />
+
+      {/* A deposit the user left, under the Deposit and Withdraw tiles (mock-up `.pend`). */}
+      <PendingDepositHomeRow accountPublicKey={address} />
+      <PerpsHomeStrip reveal={reveal} />
+      <PredictionsHomeStrip reveal={reveal} />
 
       <AccountsDrawer open={accountsOpen} onOpenChange={setAccountsOpen} />
 
@@ -540,15 +846,14 @@ const HomeOverview: FC<HomeOverviewProps> = ({
         tokenPrices={tokenPrices}
       />
 
-      <ArcadeBanner />
-
-      <div className="-mb-1.5 flex items-center justify-between pt-2">
+      <div data-home-reveal="" className="-mb-1.5 flex items-center justify-between pt-2">
         <span id={assetsHeadingId} className="font-heading text-2xl font-extrabold text-text-primary-token">
           {t('assets')}
         </span>
       </div>
 
       <div
+        data-home-reveal=""
         className="flex flex-col divide-y divide-rule-default"
         data-testid="asset-list"
         role="group"
@@ -585,6 +890,7 @@ const HomeOverview: FC<HomeOverviewProps> = ({
           assetListRef={assetListRef}
         />
       )}
+      <HomeWatchlistStrip reveal={reveal} />
       <WalletPostQuantumBadge account={account} />
     </>
   );

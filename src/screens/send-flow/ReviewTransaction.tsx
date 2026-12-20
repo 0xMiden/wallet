@@ -57,6 +57,7 @@ import { isMidenNameSupported } from 'lib/miden/name/config';
 import { formatMidenName, looksLikeMidenName, normalizeMidenNameInput } from 'lib/miden/name/encoding';
 import { isMidenNameAbortedError } from 'lib/miden/name/errors';
 import { resolveMidenName } from 'lib/miden/name/resolver';
+import { getMidenNameScope, subscribeMidenNameScope } from 'lib/miden/name/scope';
 import { sameWalletAccountId } from 'lib/miden/sdk/helpers';
 import {
   isSpendingLimitPriceUnavailable,
@@ -64,11 +65,7 @@ import {
   spendingLimitAssessmentFromError
 } from 'lib/miden/spending-limits/types';
 import { NoteTypeEnum } from 'lib/miden/types';
-import {
-  getEffectiveNetworkName,
-  getEffectiveRpcUrl,
-  subscribeEffectiveEndpoints
-} from 'lib/miden-chain/effective-endpoints';
+import { getEffectiveNetworkName, getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
 import { useMobileBackHandler } from 'lib/mobile/useMobileBackHandler';
 import { isValidNearIntentsAddress, normalizeNearIntentsAddress } from 'lib/one-click/address';
 import { useNearIntentsConfig } from 'lib/one-click/config';
@@ -219,14 +216,12 @@ export function nearIntentsSendFailureId(
  * to `to`. A name that is dropped is logged.
  */
 function useVerifiedMidenName(nameParam: string, to: string): string | undefined {
-  const network = useSyncExternalStore(subscribeEffectiveEndpoints, getEffectiveNetworkName);
-  const rpcUrl = useSyncExternalStore(subscribeEffectiveEndpoints, getEffectiveRpcUrl);
+  const scope = useSyncExternalStore(subscribeMidenNameScope, getMidenNameScope);
   const [verified, setVerified] = useState<{
     nameParam: string;
     to: string;
     name: string;
-    network: string;
-    rpcUrl: string;
+    scope: string;
   }>();
 
   useEffect(() => {
@@ -243,7 +238,7 @@ function useVerifiedMidenName(nameParam: string, to: string): string | undefined
         const address = await resolveMidenName(label, { signal: controller.signal });
         if (controller.signal.aborted) return;
         if (address !== null && address === to) {
-          setVerified({ nameParam, to, name: formatMidenName(label), network, rpcUrl });
+          setVerified({ nameParam, to, name: formatMidenName(label), scope });
           return;
         }
         console.warn('Review: dropped the recipient name because it does not resolve to the recipient address');
@@ -254,12 +249,9 @@ function useVerifiedMidenName(nameParam: string, to: string): string | undefined
     };
     verify();
     return () => controller.abort();
-  }, [nameParam, to, network, rpcUrl]);
+  }, [nameParam, to, scope]);
 
-  return verified?.nameParam === nameParam &&
-    verified.to === to &&
-    verified.network === network &&
-    verified.rpcUrl === rpcUrl
+  return verified?.nameParam === nameParam && verified.to === to && verified.scope === scope
     ? verified.name
     : undefined;
 }
@@ -1911,7 +1903,7 @@ export const ReviewTransaction: React.FC = () => {
             }
           />
 
-          <DetailCard surface="outline" face="heading" className="tx-stage-list mt-6">
+          <DetailCard face="heading" className="mt-6" listClassName="tx-stage-list">
             {/* The full address, never truncated: this is the last look before funds move. Right-aligned
               like the other rows, small enough to sit on one line; the short label drops the label column's
               minimum width to leave it room, and it wraps rather than overflow. A first-time recipient
@@ -1957,6 +1949,13 @@ export const ReviewTransaction: React.FC = () => {
               // "Max" in the label already says the fee is an upper bound; the receipt shows what was paid.
               <DetailRow
                 label={t('networkFeeMax')}
+                token={
+                  networkFeeDetails?.faucetId
+                    ? { faucetId: networkFeeDetails.faucetId }
+                    : nativeFaucetId
+                      ? { faucetId: nativeFaucetId }
+                      : undefined
+                }
                 sub={
                   networkFeeDetails && (
                     <TokenUsdValue {...networkFeeDetails} faucetId={networkFeeDetails.faucetId ?? undefined} />
@@ -1974,6 +1973,7 @@ export const ReviewTransaction: React.FC = () => {
                   <>
                     <DetailRow
                       label={t('usdcxMinimumBurn')}
+                      token={{ faucetId: tokenId }}
                       sub={
                         token?.scaleIsKnown && (
                           <TokenUsdValue
@@ -1987,7 +1987,13 @@ export const ReviewTransaction: React.FC = () => {
                     >
                       <TokenAmount amount={burnMinimum} decimals={USDCX_DECIMALS} symbol="USDCx" formatting="exact" />
                     </DetailRow>
-                    <DetailRow label={t('networkFeeMax')} sub={t('usdcxSponsorshipFee', { symbol: nativeSymbol })}>
+                    <DetailRow
+                      label={t('networkFeeMax')}
+                      token={
+                        burnFeeReady && burnNetworkFeeBudget ? { faucetId: nativeFaucetId ?? undefined } : undefined
+                      }
+                      sub={t('usdcxSponsorshipFee', { symbol: nativeSymbol })}
+                    >
                       {burnFeeReady && burnNetworkFeeBudget ? (
                         <TokenAmount
                           amount={BigInt(burnNetworkFeeBudget.maxAmount)}
@@ -2015,6 +2021,8 @@ export const ReviewTransaction: React.FC = () => {
                   <>
                     <DetailRow
                       label={t('youReceive')}
+                      // NEAR Intents delivers another chain's token, which has no Miden faucet to draw.
+                      token={youReceiveLoading || isNearIntents ? undefined : { faucetId: tokenId }}
                       data-testid="review-row-you-receive"
                       sub={
                         !youReceiveLoading && route === 'agglayer' && token?.scaleIsKnown ? (

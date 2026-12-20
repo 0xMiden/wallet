@@ -172,10 +172,9 @@ export interface SwapReceiptView {
   /** Whether to route the user to the notes only they can claim. */
   offerClaimRoute: boolean;
   /**
-   * Whether "Cancel swap" can succeed: the order is still open, the wallet is
-   * the one that will reclaim it, and its expiry has not already lapsed. See
-   * `cancelSwapOrder` for why those three are exactly the conditions under which
-   * bringing the expiry forward reclaims anything.
+   * Whether "Cancel swap" can succeed: the order is still open and its expiry
+   * has not already lapsed. See `cancelSwapOrder` for why bringing the expiry
+   * forward reclaims the offer, whatever Auto accept says.
    */
   offerCancel: boolean;
   /**
@@ -287,8 +286,8 @@ export const deriveSwapReceipt = ({
   const orderState: SwapOrderState | null = fillReached && !recovered ? 'filled' : reportedState;
   const isPartialFill = isPartialSwapFill(requestedAmount, filledAmount, slippageBps);
 
-  // `reconcileSwapOrderNotes` declines an order in exactly two situations: the
-  // user chose manual consume, or it is still 'active' and not yet expired. Only
+  // `reconcileSwapOrderNotes` leaves paybacks alone in exactly two situations: the
+  // user chose manual consume, or the order is still 'active' and not yet expired. Only
   // the second becomes permanent without an `expiresAt` — an order persisted
   // before expiry stamping is never deemed expired, so it waits forever. A
   // terminal order needs no expiry; its paybacks are claimed on the next tick
@@ -301,11 +300,14 @@ export const deriveSwapReceipt = ({
   // Pending Notes claims per group. So only a reclaim with a known-zero fill
   // leaves nothing to collect.
   const nothingWasMatched = orderState === 'reclaimed' && filledAmount === 0n;
+  // For the same reason the wallet's own return of the tip says nothing about the
+  // paybacks of an order with Auto accept off: those still wait for the user.
+  const paybackClaimed = Boolean(settlement?.settled.length || settledTransactions.length);
+  const nothingLeftToClaim = autoConsume ? settlementFound : paybackClaimed;
 
-  // Only a lineage that still says 'active' has a tip left to take back, and only
-  // an auto-consuming order has anything that will act on the stamp - the manual
-  // one is skipped by `reconcileSwapOrderNotes` before expiry is even read, and
-  // already gets the claim route above. `null` is deliberately not offered: an
+  // Only a lineage that still says 'active' has a tip left to take back. Auto
+  // accept has no part in it: settlement returns the tip at expiry either way
+  // (#2635). `null` is deliberately not offered: an
   // unresolvable lineage cannot tell an open order from one that settled while
   // the wallet was away, and a Cancel on the latter reclaims nothing while
   // reading as though it undid something.
@@ -313,7 +315,7 @@ export const deriveSwapReceipt = ({
   // An order carrying NO expiry (persisted before the stamp existed) is the one
   // most in need of this, not the least: nothing will ever deem it expired, so it
   // waits forever, and the stamp this writes is the only thing that can end it.
-  const cancellableState = orderState === 'active' && (autoConsume || recovered);
+  const cancellableState = orderState === 'active';
   const expiryLapsed = swapOrderExpired(expiresAt, nowSeconds);
 
   return {
@@ -321,7 +323,7 @@ export const deriveSwapReceipt = ({
     filledAmount,
     isPartialFill,
     settlementFound,
-    offerClaimRoute: !walletWillClaim && !settlementFound && !nothingWasMatched,
+    offerClaimRoute: !walletWillClaim && !nothingLeftToClaim && !nothingWasMatched,
     offerCancel: cancellableState && !expiryLapsed,
     reclaimPending: cancellableState && expiryLapsed
   };

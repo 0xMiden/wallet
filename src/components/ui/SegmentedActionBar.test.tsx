@@ -87,7 +87,8 @@ describe('SegmentedActionBar — exports & structure', () => {
     renderBar();
 
     const tablist = screen.getByRole('tablist');
-    expect(tablist).toHaveClass('px-3', 'gap-1', 'py-1');
+    expect(tablist).toHaveClass('px-3', 'gap-1', 'max-[399px]:gap-0.5', 'py-1');
+    expect(tablist).not.toHaveClass('overflow-hidden');
     expect(tablist).not.toHaveClass('border-b');
     expect(tablist.className).not.toMatch(/(^|\s)bg-/);
     expect(tablist.className).not.toMatch(/(^|\s)(h-\d+|pt-[2-9]|py-[2-9])/);
@@ -131,17 +132,25 @@ describe('SegmentedActionBar — active vs inactive rendering', () => {
 
     // The floor, not a fixed width: the segment grows to fit a longer label and gives width back
     // when the bar runs out (#1069).
-    expect(getTab('Send')).toHaveClass('min-w-28', 'max-[359px]:min-w-24', 'flex-initial', 'px-2.5', 'h-12');
+    expect(getTab('Send')).toHaveClass(
+      'min-w-28',
+      'max-[389px]:min-w-22',
+      'max-[359px]:min-w-18',
+      'flex-initial',
+      'px-2.5',
+      'h-12'
+    );
     expect(getTab('Send')).not.toHaveClass('w-28');
     expect(getTab('Send')).not.toHaveClass('max-[359px]:w-24');
     expect(getTab('Send')).not.toHaveClass('flex-none');
-    expect(contentOf(getTab('Send'))).toHaveClass('gap-1.5', 'max-[359px]:gap-1', 'min-w-0');
+    expect(contentOf(getTab('Send'))).toHaveClass('gap-1.5', 'max-[389px]:gap-1', 'min-w-0');
 
     // Inactive: stretches to fill the row with no horizontal padding.
     expect(getTab('Receive')).toHaveClass('flex-1', 'px-0');
     expect(getTab('Receive')).not.toHaveClass('w-28');
-    // 44px keeps every inactive segment a touch target when the active one grows.
+    // 44px keeps every inactive segment a touch target at all widths, including below 360px.
     expect(getTab('Receive')).toHaveClass('min-w-11');
+    expect(getTab('Receive')).not.toHaveClass('max-[359px]:min-w-9');
     expect(getTab('Receive')).not.toHaveClass('min-w-28');
   });
 

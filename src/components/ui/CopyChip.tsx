@@ -2,10 +2,12 @@ import React from 'react';
 
 import { useTranslation } from 'react-i18next';
 
+import { hapticLight } from 'lib/mobile/haptics';
 import { useClipboardCopy } from 'lib/ui/useClipboardCopy';
 import { cn } from 'lib/ui/util';
 
 import { AnimatedCopyIcon } from './AnimatedCopyIcon';
+import { useDetailCardSurface } from './detail-card-surface';
 import { Pill, PillSize } from './Pill';
 
 export interface CopyChipProps {
@@ -51,6 +53,33 @@ export const CopyChip: React.FC<CopyChipProps> = ({
 }) => {
   const { t } = useTranslation();
   const { copied, copy } = useClipboardCopy(text);
+  const plain = useDetailCardSurface() === 'plain';
+  const label = typeof ariaLabel === 'function' ? ariaLabel(copied) : ariaLabel;
+
+  if (plain) {
+    // On a plain detail card the value is text like every other value in it, in the row's own type and
+    // colour; the whole value still copies on tap, with the same haptic and announcement as the chip.
+    return (
+      <>
+        <button
+          type="button"
+          onClick={() => {
+            hapticLight();
+            void copy();
+          }}
+          aria-label={label}
+          data-testid={dataTestId}
+          className={cn('relative min-w-0 truncate text-right', !compactHitArea && HIT_AREA)}
+        >
+          <span aria-live="polite" className="sr-only">
+            {copied ? t('copied') : ''}
+          </span>
+          {children}
+        </button>
+        <input readOnly value={text} tabIndex={-1} aria-hidden="true" className="sr-only" />
+      </>
+    );
+  }
 
   return (
     <>
@@ -61,7 +90,7 @@ export const CopyChip: React.FC<CopyChipProps> = ({
         icon={<AnimatedCopyIcon copied={copied} className="h-full w-full" />}
         onClick={() => void copy()}
         className={cn(!compactHitArea && HIT_AREA, className)}
-        aria-label={typeof ariaLabel === 'function' ? ariaLabel(copied) : ariaLabel}
+        aria-label={label}
         data-testid={dataTestId}
       >
         {/* `aria-live` so "Copied" is announced even though nothing moves focus, mirroring

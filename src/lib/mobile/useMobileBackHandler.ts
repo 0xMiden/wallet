@@ -3,7 +3,7 @@ import { useEffect } from 'react';
 import { usePageActive } from 'app/layouts/page-active';
 import { isMobile } from 'lib/platform';
 
-import { type BackHandlerOptions, registerMobileBackHandler } from './back-handler';
+import { type BackHandler, type BackHandlerOptions, registerMobileBackHandler } from './back-handler';
 
 /**
  * React hook to register a mobile back button handler.
@@ -30,12 +30,13 @@ import { type BackHandlerOptions, registerMobileBackHandler } from './back-handl
  * ```
  */
 export function useMobileBackHandler(
-  handler: () => boolean | void,
+  handler: BackHandler,
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   deps: any[],
   options?: BackHandlerOptions
 ): void {
   const overlay = options?.overlay === true;
+  const tier = options?.tier;
   // A retained page that is off screen (a hidden tab, a page a slide page covers, or a Home page not shown) registers
   // nothing, so the page on screen always gets the press; a page coming back on screen registers again, on top, as a
   // tab switch does for the Home page it shows.
@@ -45,8 +46,8 @@ export function useMobileBackHandler(
       return;
     }
 
-    const unregister = registerMobileBackHandler(handler, { overlay });
+    const unregister = registerMobileBackHandler(handler, tier !== undefined ? { overlay, tier } : { overlay });
     return unregister;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [...deps, onScreen]);
+  }, [...deps, onScreen, overlay, tier]);
 }

@@ -16,8 +16,6 @@ import { useCommandDrafts } from './command-drafts';
 import { CommandShell } from './CommandShell';
 import { useCommandWorkbenchSlots } from './CommandWorkbench';
 
-let mockHidden = false;
-let mockPrivacyRead: Promise<void> | undefined;
 let mockBackdropRead: Promise<unknown> | Error | undefined;
 let mockRecentEntries: IHistoryEntry[] = [];
 let mockHistoryInputs: { address: string; numItems?: number; pendingItems?: unknown[] } | undefined;
@@ -73,6 +71,40 @@ jest.mock('app/templates/history/HistoryItem', () => ({
 jest.mock('app/hooks/useGuardianSignatureSchemeStatus', () => ({
   useGuardianSignatureSchemeStatus: () => ({ status: undefined })
 }));
+let mockPerpsCanOpen: boolean | undefined;
+let mockPredictionsCanOpen: boolean | undefined;
+let mockPaletteBridgeSnapshot: unknown;
+let mockRewardsUiEnabled = false;
+jest.mock('lib/feature-flags', () => ({
+  ...jest.requireActual<typeof import('lib/feature-flags')>('lib/feature-flags'),
+  isRewardsUiEnabled: () => mockRewardsUiEnabled
+}));
+jest.mock('lib/perps/use-perps-availability', () => {
+  const actual = jest.requireActual('lib/perps/use-perps-availability');
+  return {
+    ...actual,
+    usePerpsAvailability: () =>
+      mockPerpsCanOpen === undefined ? actual.usePerpsAvailability() : { canOpenPerps: mockPerpsCanOpen }
+  };
+});
+jest.mock('lib/predictions/use-predictions-availability', () => {
+  const actual = jest.requireActual('lib/predictions/use-predictions-availability');
+  return {
+    ...actual,
+    usePredictionsAvailability: () =>
+      mockPredictionsCanOpen === undefined
+        ? actual.usePredictionsAvailability()
+        : { canOpenPredictions: mockPredictionsCanOpen }
+  };
+});
+jest.mock('lib/remote-config/use-feature-availability', () => {
+  const actual = jest.requireActual('lib/remote-config/use-feature-availability');
+  return {
+    ...actual,
+    useBridgeConfigSnapshot: (opts?: unknown) =>
+      mockPaletteBridgeSnapshot === undefined ? actual.useBridgeConfigSnapshot(opts) : mockPaletteBridgeSnapshot
+  };
+});
 jest.mock('lib/miden/front', () => ({
   ...jest.requireActual('lib/miden/front'),
   useAccount: () => ({ publicKey: 'account-a' })
@@ -84,12 +116,6 @@ jest.mock('lib/miden-chain/effective-endpoints', () => ({
   ...jest.requireActual('lib/miden-chain/effective-endpoints'),
   getEffectiveNetworkName: () => 'testnet',
   getEffectiveRpcUrl: () => 'https://rpc.test'
-}));
-jest.mock('./useCommandPrivacy', () => ({
-  useCommandPrivacy: () => {
-    if (mockPrivacyRead) throw mockPrivacyRead;
-    return [mockHidden, jest.fn()];
-  }
 }));
 jest.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 jest.mock('components/NetworkModeSheet', () => ({ NetworkModeSheet: () => null }));
@@ -111,6 +137,7 @@ jest.mock('./CommandPortfolio', () => ({
 jest.mock('lib/woozie', () => ({
   navigate: jest.fn(),
   goBack: jest.fn(),
+  useLocation: () => ({ pathname: '/send', search: '' }),
   createLocationState: () => ({ historyPosition: 1, href: '/send' }),
   listen: () => () => {},
   HistoryAction: { Replace: 'REPLACE' }
@@ -120,8 +147,7 @@ const scope = { accountId: 'account-a', network: 'testnet', rpcUrl: 'https://rpc
 
 beforeEach(() => {
   jest.clearAllMocks();
-  mockHidden = false;
-  mockPrivacyRead = undefined;
+  mockRewardsUiEnabled = false;
   mockBackdropRead = undefined;
   mockRecentEntries = [];
   mockHistoryInputs = undefined;
@@ -308,30 +334,6 @@ it('keeps dated history before same-time claim cards and leaves unknown-dated cl
   );
   const panel = screen.getByRole('heading', { name: 'commandRecentActions' }).closest('section');
   expect(panel?.textContent).toMatch(/newer.*tie.*older.*unknown/s);
-});
-
-it('does not put recent amounts or claim metadata in the DOM while Command privacy is on', () => {
-  mockHidden = true;
-  mockRecentEntries = [
-    {
-      key: 'private',
-      txId: 'private-row',
-      address: 'account-a',
-      timestamp: 100,
-      type: HistoryEntryType.CompletedTransaction,
-      txType: 'send',
-      message: 'private account',
-      amount: '1234.56'
-    }
-  ];
-  mockClaimItems = [{ note: { id: 'secret-note', receivedAt: 101 }, status: 'pending' }];
-  render(
-    <CommandShell scope={scope} route={{ kind: 'dashboard' }}>
-      {null}
-    </CommandShell>
-  );
-  expect(screen.queryByText(/1234.56|private account|secret-note/)).not.toBeInTheDocument();
-  expect(screen.getByRole('heading', { name: 'commandRecentActions' })).toBeInTheDocument();
 });
 
 it('places the active Send review footer in the workbench footer and clears it on route replacement', () => {
@@ -650,17 +652,21 @@ it('reopens the same persisted operation by ID after a cold Command shell mount'
   expect(navigate).not.toHaveBeenCalled();
 });
 
-it.each([false, true])('keeps the cold operation portal mounted while reading privacy (hidden: %s)', async hidden => {
+it('keeps the cold operation portal mounted while reading its receipt', async () => {
   let finishRead!: () => void;
-  mockPrivacyRead = new Promise<void>(resolve => {
+  let reading = true;
+  const receiptRead = new Promise<void>(resolve => {
     finishRead = resolve;
   });
-  mockHidden = hidden;
+  function Receipt() {
+    if (reading) throw receiptRead;
+    return <button>Retry original</button>;
+  }
 
   render(
     <Suspense fallback={<p>Waiting for the wallet</p>}>
       <CommandShell scope={scope} route={{ kind: 'operation', id: 'original' }}>
-        <button>Retry original</button>
+        <Receipt />
       </CommandShell>
     </Suspense>
   );
@@ -671,34 +677,12 @@ it.each([false, true])('keeps the cold operation portal mounted while reading pr
   expect(screen.queryByText('Retry original')).not.toBeInTheDocument();
 
   await act(async () => {
-    mockPrivacyRead = undefined;
+    reading = false;
     finishRead();
   });
 
   expect(screen.getByRole('dialog', { name: 'commandOperation' })).toBe(workbench);
-  expect(hidden ? within(workbench).getByText('commandMaskedBalance') : workbench).toBeVisible();
-  expect(screen.queryAllByText('Retry original')).toHaveLength(hidden ? 0 : 1);
-  expect(
-    screen.queryAllByRole<HTMLButtonElement>('button', { name: 'Retry original' }).map(button => button.disabled)
-  ).toEqual(hidden ? [] : [false]);
-});
-
-it('withholds an existing operation and all of its actions while Command privacy is on, then restores the original view', () => {
-  mockHidden = true;
-  const view = render(
-    <CommandShell scope={scope} route={{ kind: 'operation', id: 'original' }}>
-      <button aria-label="Secret 1,234.56 USD">Retry original</button>
-    </CommandShell>
-  );
-  expect(screen.queryByText('Retry original')).not.toBeInTheDocument();
-  expect(screen.queryByLabelText('Secret 1,234.56 USD')).not.toBeInTheDocument();
-  mockHidden = false;
-  view.rerender(
-    <CommandShell scope={scope} route={{ kind: 'operation', id: 'original' }}>
-      <button aria-label="Secret 1,234.56 USD">Retry original</button>
-    </CommandShell>
-  );
-  expect(screen.getByRole('button', { name: 'Secret 1,234.56 USD' })).toBeInTheDocument();
+  expect(within(workbench).getByRole('button', { name: 'Retry original' })).toBeEnabled();
 });
 
 it('minimizes only the active workbench when Escape has no higher dialog', () => {
@@ -804,4 +788,110 @@ it('opens an accessible palette, selects with arrows and Enter, Escape closes an
   fireEvent.keyDown(document, { key: 'Escape' });
   expect(screen.queryByRole('dialog', { name: 'commandSearch' })).not.toBeInTheDocument();
   await waitFor(() => expect(trigger).toHaveFocus());
+});
+
+it('tracks palette selection by action ID when Rewards, Perps, or Predictions availability changes live', () => {
+  let perpsOpen = true;
+  let predictionsOpen = true;
+  let rewardsEnabled = true;
+
+  const sync = () => {
+    mockPerpsCanOpen = perpsOpen;
+    mockPredictionsCanOpen = predictionsOpen;
+    mockPaletteBridgeSnapshot = {
+      status: 'ready',
+      network: 'mainnet',
+      config: { features: { earn: false, nearIntents: false }, rewards: { enabled: rewardsEnabled } }
+    };
+  };
+  sync();
+
+  mockRewardsUiEnabled = true;
+  try {
+    const renderPalette = () => (
+      <CommandShell scope={scope} route={{ kind: 'dashboard' }}>
+        {null}
+      </CommandShell>
+    );
+    const { rerender } = render(renderPalette());
+    fireEvent.click(screen.getByRole('button', { name: 'commandSearch' }));
+    const input = screen.getByRole('combobox', { name: 'commandSearch' });
+
+    // Select last item ("explore") via ArrowUp, then disable "rewards" ahead of it: "explore" stays selected and Enter activates /browser without throwing.
+    fireEvent.keyDown(input, { key: 'ArrowUp' });
+    expect(screen.getByRole('option', { name: 'explore' })).toHaveAttribute('aria-selected', 'true');
+    rewardsEnabled = false;
+    sync();
+    rerender(renderPalette());
+    expect(screen.getByRole('option', { name: 'explore' })).toHaveAttribute('aria-selected', 'true');
+    expect(input).toHaveAttribute('aria-activedescendant', 'command-palette-explore');
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(navigate).toHaveBeenCalledTimes(1);
+    expect(navigate).toHaveBeenCalledWith('/browser');
+
+    // Re-open with all flags enabled; select each dynamic feature and disable it live -> clears selection cleanly and Enter neither throws nor activates another option.
+    for (const [label, disable] of [
+      [
+        'rewardsTitle',
+        () => {
+          rewardsEnabled = false;
+        }
+      ],
+      [
+        'perps',
+        () => {
+          perpsOpen = false;
+        }
+      ],
+      [
+        'commandPredictions',
+        () => {
+          predictionsOpen = false;
+        }
+      ]
+    ] as const) {
+      jest.mocked(navigate).mockClear();
+      perpsOpen = true;
+      predictionsOpen = true;
+      rewardsEnabled = true;
+      sync();
+      rerender(renderPalette());
+      fireEvent.click(screen.getByRole('button', { name: 'commandSearch' }));
+      const paletteInput = screen.getByRole('combobox', { name: 'commandSearch' });
+      const options = screen.getAllByRole('option');
+      const targetIndex = options.findIndex(el => el.textContent === label);
+      expect(targetIndex).toBeGreaterThanOrEqual(0);
+      for (let i = 0; i <= targetIndex; i++) fireEvent.keyDown(paletteInput, { key: 'ArrowDown' });
+      expect(screen.getByRole('option', { name: label })).toHaveAttribute('aria-selected', 'true');
+
+      disable();
+      sync();
+      rerender(renderPalette());
+      expect(screen.queryByRole('option', { name: label })).toBeNull();
+      expect(paletteInput).not.toHaveAttribute('aria-activedescendant');
+      fireEvent.keyDown(paletteInput, { key: 'Enter' });
+      expect(navigate).not.toHaveBeenCalled();
+
+      // Re-enabling after disappearance must not revive stale selection.
+      perpsOpen = true;
+      predictionsOpen = true;
+      rewardsEnabled = true;
+      sync();
+      rerender(renderPalette());
+      expect(screen.getByRole('option', { name: label })).toHaveAttribute('aria-selected', 'false');
+      expect(paletteInput).not.toHaveAttribute('aria-activedescendant');
+      fireEvent.keyDown(paletteInput, { key: 'Enter' });
+      expect(navigate).not.toHaveBeenCalled();
+
+      fireEvent.change(paletteInput, { target: { value: 'explore' } });
+      fireEvent.keyDown(paletteInput, { key: 'Enter' });
+      expect(navigate).toHaveBeenCalledTimes(1);
+      expect(navigate).toHaveBeenCalledWith('/browser');
+    }
+  } finally {
+    mockRewardsUiEnabled = false;
+    mockPerpsCanOpen = undefined;
+    mockPredictionsCanOpen = undefined;
+    mockPaletteBridgeSnapshot = undefined;
+  }
 });
