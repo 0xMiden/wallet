@@ -1070,7 +1070,7 @@ const guardian = await adapter.requestGuardianInfo();
 // { isGuardianAccount, guardianEndpoint, guardianProvider, guardianSyncStatus }</code></pre></div>
         <ul class="list">
           <li><code>requestPrivateNotes(filter, noteIds?)</code> takes the SDK's <code>NoteFilterTypes</code>; pass <code>NoteFilterTypes.List</code> with ids to ask for specific notes.</li>
-          <li>Every Bread account is a Guardian account. <code>requestGuardianInfo</code> reports its Guardian operator and sync state.</li>
+          <li>New Bread accounts are Guardian accounts; <code>requestGuardianInfo</code> reports their Guardian operator and sync state. Non-Guardian (such as imported or older single-key) or missing accounts return <code>isGuardianAccount: false</code> with <code>null</code> for the other fields, and <code>guardianEndpoint</code> and <code>guardianProvider</code> can also be <code>null</code> on a Guardian account when no operator endpoint resolves.</li>
         </ul>
       </section>
 
