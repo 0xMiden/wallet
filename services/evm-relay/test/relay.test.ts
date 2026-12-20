@@ -283,8 +283,8 @@ describe('POST /v1/relay', () => {
     expect((await bodyOf(response)).id).toBe(id);
   });
 
-  it('relays 8 calls', async () => {
-    const { body } = await signed({ calls: Array.from({ length: 8 }, () => BRIDGE_CALL) });
+  it('relays 16 calls', async () => {
+    const { body } = await signed({ calls: Array.from({ length: 16 }, () => BRIDGE_CALL) });
     expect((await post(harnessFor(), body)).status).toBe(200);
   });
 
@@ -681,7 +681,7 @@ describe('POST /v1/relay refusals', () => {
     ['a 64-byte signature', body => ({ ...body, signature: `0x${'11'.repeat(64)}` })],
     ['calls that are an object', body => ({ ...body, calls: {} })],
     ['no call', body => ({ ...body, calls: [] })],
-    ['9 calls', body => ({ ...body, calls: wire(Array.from({ length: 9 }, () => BRIDGE_CALL)) })],
+    ['17 calls', body => ({ ...body, calls: wire(Array.from({ length: 17 }, () => BRIDGE_CALL)) })],
     ['a call that is not an object', body => ({ ...body, calls: ['0x'] })],
     ['a call without data', firstCall(call => without(call, 'data'))],
     ['a call without to', firstCall(call => without(call, 'to'))],
@@ -706,7 +706,7 @@ describe('POST /v1/relay refusals', () => {
       })
     ],
     ['the relayer as evmAddress', body => ({ ...body, evmAddress: TEST_EXECUTOR })],
-    ['a batchNonce of another key', body => ({ ...body, batchNonce: '7' })],
+    ['a batchNonce of another unsupported key', body => ({ ...body, batchNonce: ((1n << 64n) + 7n).toString() })],
     ['a batchNonce of the next key', body => ({ ...body, batchNonce: ((RELAY_NONCE_KEY + 1n) << 64n).toString() })]
   ];
 

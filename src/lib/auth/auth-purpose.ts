@@ -11,7 +11,11 @@ const REASON_KEYS = {
   'over-limit-transaction': 'authReasonOverLimitTransaction',
   'remove-device': 'authReasonRemoveDevice',
   'switch-guardian': 'authReasonSwitchGuardian',
-  'set-up': 'authReasonSetUp'
+  'set-up': 'authReasonSetUp',
+  'perps-withdraw': 'authReasonPerpsWithdraw',
+  'perps-spot-send': 'authReasonPerpsSpotSend',
+  'predictions-withdraw': 'authReasonPredictionsWithdraw',
+  'predictions-spot-send': 'authReasonPredictionsSpotSend'
 } as const;
 
 /** The action a device authentication prompt is for. Callers name one; they never send prompt text. */

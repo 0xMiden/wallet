@@ -5,8 +5,15 @@ import { act, render, renderHook, screen } from '@testing-library/react';
 import type { RelayJobRef } from 'lib/evm-relay/types';
 import type { ITransaction } from 'lib/miden/db/types';
 import type { AssetMetadata } from 'lib/miden/metadata/types';
+import type { FailedNoteClaim } from 'lib/miden/transaction/failed-claims';
 
-import { hasOpenRelayJob, RelayDepositProgress, relayDepositProgressOf, useOpenRelayJob } from './RelayDepositProgress';
+import {
+  canRelayAgain,
+  hasOpenRelayJob,
+  RelayDepositProgress,
+  relayDepositProgressOf,
+  useOpenRelayJob
+} from './RelayDepositProgress';
 
 jest.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key })
@@ -35,6 +42,19 @@ jest.mock('lib/dexie-live-query', () => ({
     mockError = observer.error;
     return mockUnsubscribe;
   }
+}));
+
+// The failed claim of the deposit note: none unless a case sets one; undefined is a read that has not landed.
+let mockClaimFailure: FailedNoteClaim | null | undefined = null;
+jest.mock('./useDepositClaimFailure', () => ({
+  useDepositClaimFailure: () => mockClaimFailure
+}));
+jest.mock('./DepositClaimFailure', () => ({
+  DepositClaimFailure: ({ failure, symbol }: { failure: FailedNoteClaim; symbol: string }) => (
+    <div data-testid="deposit-claim-failure" data-claim-id={failure.claimId}>
+      {symbol}
+    </div>
+  )
 }));
 
 /** A row as the read gives it: only `extraInputs` matters here. */
@@ -69,6 +89,34 @@ describe('hasOpenRelayJob', () => {
   });
 });
 
+describe('canRelayAgain', () => {
+  it('is true only for a failed row that recorded no deposit transaction', () => {
+    expect(canRelayAgain({ phase: 'failed' })).toBe(true);
+    expect(canRelayAgain({ phase: 'failed', evmTxHash: `0x${'cd'.repeat(32)}` })).toBe(false);
+    expect(canRelayAgain({ phase: 'submitting' })).toBe(false);
+    expect(canRelayAgain({ phase: 'received' })).toBe(false);
+    expect(canRelayAgain(undefined)).toBe(false);
+  });
+
+  it('is false for a failed row whose funds left the relay address without a deposit hash', () => {
+    // Epoch took the deposit into The Compact and refused the allocation: the row fails with the lock and no hash.
+    const epochLockedDeposit = {
+      sponsorAddress: `0x${'ab'.repeat(20)}`,
+      chainId: 42161,
+      lockId: '7',
+      tokenAddress: `0x${'00'.repeat(20)}`,
+      isNative: true,
+      amount: '1000',
+      taskTypeString: 'task',
+      intentData: {},
+      lockedAt: 1_700_000_000
+    };
+    expect(canRelayAgain({ phase: 'failed', epochLockedDeposit })).toBe(false);
+    // An allocated deposit has its intent nonce: the funds are with Epoch.
+    expect(canRelayAgain({ phase: 'failed', intentNonce: '12' })).toBe(false);
+  });
+});
+
 describe('useOpenRelayJob', () => {
   beforeEach(() => {
     mockNext = undefined;
@@ -99,6 +147,58 @@ describe('useOpenRelayJob', () => {
 });
 
 describe('RelayDepositProgress', () => {
+  afterEach(() => {
+    mockClaimFailure = null;
+  });
+
+  const renderProgress = () =>
+    render(
+      <RelayDepositProgress
+        txId="tx"
+        sent={{ value: { amount: 150n, decimals: 2 }, symbol: 'USDC', rounding: 'exact' }}
+        received={{ value: { amount: '1.5' }, symbol: 'USDCx', rounding: 'down' }}
+        networkName="Base"
+        routeName="USDCx"
+        slow={false}
+        onDone={jest.fn()}
+        onDepositAgain={jest.fn()}
+      />
+    );
+
+  it('shows the failed claim of the deposit note in place of the steps', () => {
+    mockClaimFailure = {
+      noteId: 'note-1',
+      claimId: 'claim-1',
+      failedAt: 1_700_000_000,
+      failureCount: 1,
+      nextAttemptAt: 1_700_000_900
+    };
+    renderProgress();
+    act(() => mockNext?.(rowWith({ phase: 'ready' })));
+
+    expect(screen.getByTestId('deposit-claim-failure')).toHaveAttribute('data-claim-id', 'claim-1');
+    expect(screen.getByTestId('deposit-claim-failure')).toHaveTextContent('USDCx');
+    expect(screen.getByTestId('deposit-badge')).toBeInTheDocument();
+    expect(screen.queryByTestId('deposit-processing-steps')).not.toBeInTheDocument();
+  });
+
+  it('keeps the steps unchanged while no claim failed', () => {
+    renderProgress();
+    act(() => mockNext?.(rowWith({ phase: 'ready' })));
+
+    expect(screen.queryByTestId('deposit-claim-failure')).not.toBeInTheDocument();
+    expect(screen.getByTestId('deposit-processing-step-2')).toHaveAttribute('data-state', 'now');
+  });
+
+  it('shows a timed-out deposit as attested, not failed, while its claim read has not landed', () => {
+    mockClaimFailure = undefined;
+    renderProgress();
+    act(() => mockNext?.(rowWith({ phase: 'failed', readyAt: 10, error: 'Bridge delivery timed out.' })));
+
+    expect(screen.queryByTestId('deposit-processing-failed')).not.toBeInTheDocument();
+    expect(screen.getByTestId('deposit-processing-step-2')).toHaveAttribute('data-state', 'now');
+  });
+
   it('shows the credited amount and exact difference on the settled deposit receipt', () => {
     render(
       <RelayDepositProgress

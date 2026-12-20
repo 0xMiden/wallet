@@ -53,7 +53,7 @@ export interface CdpStats {
 export class CdpSession {
   private consoleListeners: Array<(entry: CdpConsoleEntry) => void> = [];
   private pendingByMethod = new Map<string, Array<(params: unknown) => void>>();
-  private pending = new Map<number, (msg: CdpResponse) => void>();
+  private pending = new Map<number, { resolve: (msg: CdpResponse) => void; reject: (err: Error) => void }>();
   private nextId = 1;
   private closed = false;
   private consoleEnabled = false;
@@ -79,10 +79,10 @@ export class CdpSession {
         return;
       }
       if (typeof msg.id === 'number') {
-        const cb = this.pending.get(msg.id);
-        if (cb) {
+        const entry = this.pending.get(msg.id);
+        if (entry) {
           this.pending.delete(msg.id);
-          cb(msg);
+          entry.resolve(msg);
         }
       } else if (msg.method) {
         const cbs = this.pendingByMethod.get(msg.method);
@@ -90,7 +90,10 @@ export class CdpSession {
       }
     });
     ws.on('close', () => {
-      this.closed = true;
+      this.rejectAllPending(new Error('WebSocket closed'));
+    });
+    ws.on('error', err => {
+      this.rejectAllPending(err instanceof Error ? err : new Error(String(err)));
     });
   }
 
@@ -180,7 +183,7 @@ export class CdpSession {
     this.consoleListeners.push(cb);
     if (!this.consoleEnabled) {
       this.consoleEnabled = true;
-      void this.send('Runtime.enable', {});
+      void this.send('Runtime.enable', {}).catch(() => {});
       const list = this.pendingByMethod.get('Runtime.consoleAPICalled') ?? [];
       list.push(params => {
         const p = params as RuntimeConsoleAPICalled;
@@ -214,12 +217,26 @@ export class CdpSession {
 
   // ── Internals ────────────────────────────────────────────────────────────
 
+  private rejectAllPending(reason: Error): void {
+    this.closed = true;
+    for (const [id, entry] of this.pending) {
+      this.pending.delete(id);
+      entry.reject(reason);
+    }
+  }
+
   private send(method: string, params: Record<string, unknown>): Promise<CdpResponse> {
+    if (this.closed) {
+      return Promise.reject(new Error(`CDP ${method}: WebSocket is closed`));
+    }
     const id = this.nextId++;
     return new Promise<CdpResponse>((resolve, reject) => {
-      this.pending.set(id, msg => {
-        if (msg.error) reject(new Error(`CDP ${method}: ${msg.error.message}`));
-        else resolve(msg);
+      this.pending.set(id, {
+        resolve: msg => {
+          if (msg.error) reject(new Error(`CDP ${method}: ${msg.error.message}`));
+          else resolve(msg);
+        },
+        reject: err => reject(new Error(`CDP ${method}: ${err.message}`))
       });
       try {
         this.ws.send(JSON.stringify({ id, method, params }));

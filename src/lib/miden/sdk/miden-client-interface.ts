@@ -42,8 +42,16 @@ import { clearConnectivityIssue, markConnectivityIssue } from 'lib/miden/activit
 import { splitExecutedOutputNotes } from 'lib/miden/activity/fee-notes';
 import { PublicError } from 'lib/miden/back/defaults';
 import { isOffscreenAvailable, proveViaOffscreen } from 'lib/miden/back/offscreen-prover';
+import {
+  buildConsumeClaimRequestFromLink,
+  buildCreateRedPacketRequest,
+  type BuiltCreateRedPacketResult
+} from 'lib/miden/claim-links/lifecycle';
+import { importReconstructedPacketNote, reconstructPacketSlotForReclaim } from 'lib/miden/claim-links/transport';
+import type { BuildClaimPacketCreateInput, IConsumeClaimPacketLink } from 'lib/miden/claim-links/types';
 import { readGuardianDriftCommitment } from 'lib/miden/guardian/sync-account-read';
 import { assertSwapAccountBalance, getSwapFeeContextSync, type SwapFeeContext } from 'lib/miden/swap/balance';
+import { UnpostablePrivateOrderError, unpostablePrivateOrderError } from 'lib/miden/swap/order-note-type';
 import { computeSyncBackoffMs, monotonicNowMs } from 'lib/miden/sync-backoff';
 import { ensureSdkWasmReady, isOtherNetworkGuardian } from 'lib/miden-chain/constants';
 import {
@@ -62,6 +70,7 @@ import {
   isOneClickDeadlineError
 } from 'lib/one-click/deadline';
 import { isMobile } from 'lib/platform';
+import { u8ToB64 } from 'lib/shared/helpers';
 import type { AuthScheme, BalanceVaultSnapshotDto } from 'lib/shared/types';
 import { annotateCrash, type CrashDiagnostics } from 'lib/telemetry/crash-diagnostics';
 import { reportProve } from 'lib/telemetry/report-operation';
@@ -76,11 +85,12 @@ import {
 import { wasmStartupEvidence } from 'lib/telemetry/wasm-startup';
 import { WalletType } from 'screens/onboarding/types';
 
-import { applyAfterSubmit, requestOrderOf, type RequestOrder } from './apply-after-submit';
+import { applyAfterSubmit, orderNoteBytesOf, requestOrderOf, type RequestOrder } from './apply-after-submit';
 import { COMMIT_WAIT_POLL_INTERVAL_MS, NoteExportType } from './constants';
 import { type ConsumableNoteDto, isStandardPayment, reduceConsumableNoteRecords } from './consumable-notes';
 import { DELEGATED_PROVE_TIMEOUT_MS } from './delegated-prove-timeout';
 import { deriveGuardianColdKey, type DeriveGuardianColdSeed } from './derive-seed';
+import { assertE2eTransactionsAllowed } from './e2e-write-policy';
 import { buildGcSaleRequest } from './gc-sale-request';
 import { decodeGuardianSummary, guardianResultCommitment } from './guardian-history';
 import { NoGuardianAccountsFoundError } from './guardian-recovery-errors';
@@ -434,6 +444,27 @@ export interface PswapCancelRequestOptions {
    * on another device and reached this one through Guardian history recovery (#1487).
    */
   allowNodeNote?: boolean;
+  /**
+   * The order note as the swap row keeps it (`extraInputs.orderNoteBytes`), used when this client's output-note store
+   * has no record of the note. For a private order the node holds no body, so these bytes are the only other source.
+   */
+  orderNoteBytes?: Uint8Array;
+}
+
+/**
+ * The row's saved order note, or undefined when there are no bytes or they do not decode. The decode builds a
+ * standalone object and does not call the client. A trap or a kill leaves as itself; any other failure means the
+ * bytes cannot serve the cancel, so the caller goes on to its other sources.
+ */
+function decodeOwnOrderNote(orderNoteBytes: Uint8Array | undefined, noteId: string): Note | undefined {
+  if (orderNoteBytes === undefined) return undefined;
+  try {
+    return Note.deserialize(orderNoteBytes);
+  } catch (error) {
+    rethrowTrapOrKill(error);
+    console.warn('[buildPswapCancelRequest] the saved order note does not decode', noteId, error);
+    return undefined;
+  }
 }
 
 const noAssertLive: AssertLive = () => {};
@@ -450,6 +481,8 @@ interface StagedSubmit {
    * (`applyAfterSubmit`).
    */
   requestOrder?: RequestOrder;
+  /** A swap's order note in base64, read off its request before the execute, for the 'submitting' stamp's crossing. */
+  orderNoteB64?: string;
 }
 
 /** The SDK's `_withInnerWebClient` escape hatch, which its types do not declare. */
@@ -2305,10 +2338,14 @@ export class MidenClientInterface {
     accountId: string,
     noteId: string,
     assertLive: AssertLive = noAssertLive,
-    { allowNodeNote = false }: PswapCancelRequestOptions = {}
+    { allowNodeNote = false, orderNoteBytes }: PswapCancelRequestOptions = {}
   ): Promise<Uint8Array> {
     const [record] = await this.client.notes.listSent({ ids: [noteId] });
     assertLive('after the output-note listing');
+    // The row's own copy of the order note, used only when the store has no record and only when it is this note: a
+    // remainder after a partial fill is another note. Decoded only in that branch, so bytes that do not decode never
+    // break a cancel that the record or the node can serve.
+    const ownOrderNote = record ? undefined : decodeOwnOrderNote(orderNoteBytes, noteId);
     let note: Note;
     if (record) {
       if (record.isConsumed()) throw new Error(`PSWAP cancel output note ${noteId} is already consumed`);
@@ -2320,6 +2357,12 @@ export class MidenClientInterface {
         throw new Error(`PSWAP cancel output note ${noteId} was not created by account ${accountId}`);
       }
       note = new Note(record.assets(), record.metadata(), recipient);
+    } else if (ownOrderNote !== undefined && ownOrderNote.id().toString() === noteId) {
+      // No state of this note is known here, so the cancel execution fails if the note is spent on chain.
+      note = ownOrderNote;
+      if (note.metadata().sender().toString() !== walletAccountIdToSdk(accountId).toString()) {
+        throw new Error(`PSWAP cancel order note ${noteId} was not created by account ${accountId}`);
+      }
     } else if (allowNodeNote) {
       // Checked to be this creator's PSWAP note, on RPC clients of the read's own: this client is not called.
       const read = await readPswapOrderNote(noteId, accountId);
@@ -2351,6 +2394,103 @@ export class MidenClientInterface {
     assertLive: AssertLive = noAssertLive
   ): Promise<Uint8Array> {
     return buildGcSaleRequest(this.client, accountId, { noteId, fillAmount, creatorAccountId }, assertLive);
+  }
+
+  /**
+   * Build the fee-aware request to consume or reclaim one or more Red Packet notes in memory,
+   * importing any missing private note with its chain inclusion proof into this client first.
+   */
+  async buildClaimPacketConsumeRequest(
+    accountId: string,
+    slots: readonly IConsumeClaimPacketLink[],
+    secretWordBytes32?: Uint8Array,
+    assertLive: AssertLive = noAssertLive
+  ): Promise<Uint8Array> {
+    const rpcClient = this.network !== 'mock' ? new RpcClient(new Endpoint(getEffectiveRpcUrl())) : undefined;
+    try {
+      let importedAny = false;
+      for (const link of slots) {
+        const existing = await this.client.notes.get(link.noteId).catch(err => {
+          rethrowTrapOrKill(err);
+          return null;
+        });
+        assertLive('after claim packet note lookup');
+        if (existing) continue;
+        const reconstructed = await reconstructPacketSlotForReclaim({
+          slot: {
+            index: link.slotIndex,
+            serialHex: link.serialHex,
+            digestHex: link.digestHex,
+            tag: link.tag,
+            amount: link.amount,
+            feeDustAmount: link.feeDustAmount
+          },
+          senderAccountId: link.senderAccountId,
+          faucetId: link.faucetId,
+          feeDustFaucetId: link.feeDustFaucetId,
+          reclaimHeight: link.reclaimHeight,
+          assertLive
+        });
+        assertLive('after reconstructing claim packet note');
+        await importReconstructedPacketNote({
+          client: this.client,
+          reconstructed,
+          createdAtBlock: link.createdAtBlock,
+          rpcClient,
+          assertLive
+        });
+        assertLive('after importing reconstructed claim packet note');
+        importedAny = true;
+      }
+      if (importedAny && this.network === 'mock') {
+        await this.client.sync();
+        assertLive('after mock sync for claim packet consume');
+      }
+      return await buildConsumeClaimRequestFromLink({
+        client: this.client,
+        accountId,
+        slots,
+        secretWordBytes32,
+        assertLive
+      });
+    } finally {
+      try {
+        (rpcClient as { free?: () => void } | undefined)?.free?.();
+      } catch {
+        // Never let teardown mask an active WASM trap or pipeline failure.
+      }
+    }
+  }
+
+  /**
+   * Build the fee-aware create request + encrypted secret bundle against this realm's
+   * canonical synced `MidenClient` so UI Extension views never open a parallel client.
+   */
+  async buildClaimPacketCreateRequest(
+    input: BuildClaimPacketCreateInput,
+    assertLive: AssertLive = noAssertLive
+  ): Promise<BuiltCreateRedPacketResult> {
+    const createdAtBlock = await this.client.getSyncHeight();
+    assertLive('after reading sync height for claim packet create');
+    const reclaimHeight = input.blocksUntilExpiry > 0 ? createdAtBlock + input.blocksUntilExpiry : 0;
+    return buildCreateRedPacketRequest({
+      client: this.client,
+      senderAccountId: input.accountId,
+      faucetId: input.faucetId,
+      totalAmount: BigInt(input.totalAmount),
+      slotCount: input.slotCount,
+      distribution: input.distribution,
+      mode: input.mode,
+      network: input.network,
+      createdAtBlock,
+      reclaimHeight,
+      feeDustFaucetId: input.feeDustFaucetId,
+      feeDustPerSlot: input.feeDustPerSlot ? BigInt(input.feeDustPerSlot) : undefined,
+      memo: input.memo,
+      displaySymbol: input.displaySymbol,
+      displayDecimals: input.displayDecimals,
+      assertLive
+    });
   }
 
   async sendTransaction(dbTransaction: SendTransaction, onStage?: LeafStage): Promise<TransactionResult> {
@@ -2558,6 +2698,13 @@ export class MidenClientInterface {
   ): Promise<TransactionResult> {
     const { accountId, faucetId, amount, extraInputs } = transaction;
     const fee = feeContext ?? getSwapFeeContextSync(extraInputs.balanceScope);
+    let privateOrder: boolean;
+    try {
+      privateOrder = isPrivateNoteType(transaction.noteType);
+    } catch (error) {
+      // Before any request exists, so the attempt provably never crossed (#1081).
+      throw markErrorBeforeSubmit(error);
+    }
 
     const access = this.innerClientAccess();
 
@@ -2591,8 +2738,10 @@ export class MidenClientInterface {
             BigInt(amount),
             accountRefToSdk(extraInputs.requestedFaucetId),
             BigInt(extraInputs.requestedAmount),
-            NoteType.Public,
-            NoteType.Public
+            // The order note and its payback take the row's type. The solver delivers no payback body, and it needs
+            // none: the SDK rebuilds a private payback from the stored order note and the attachment on chain.
+            privateOrder ? NoteType.Private : NoteType.Public,
+            privateOrder ? NoteType.Private : NoteType.Public
           )
         );
         const request = buildPswapCreateRequest(
@@ -2604,7 +2753,21 @@ export class MidenClientInterface {
         );
         // This attempt's order, fixed by the serial its build drew, read before the execute so a landed failure that
         // reads nothing off the result still carries it. A trap leaves as itself, for the lock to retire.
-        const requestOrder = requestOrderOf(() => request.expectedOutputOwnNotes());
+        // One read of the request's own notes serves both readers; each reader still makes it inside its own catch.
+        let ownNotes: Note[] | undefined;
+        const readOwnNotes = (): Note[] => (ownNotes ??= request.expectedOutputOwnNotes());
+        const requestOrder = requestOrderOf(readOwnNotes, { includePrivate: privateOrder });
+        // The order note itself rides the crossing, which writes it onto the row before the submit: for a private
+        // order the solver can get the order only from these bytes.
+        const orderNoteBytes = orderNoteBytesOf(readOwnNotes);
+        // A private order with no bytes, or with more than the solver takes, can never be posted. The attempt has not
+        // crossed, so it stops here and no execute or submit follows.
+        const unpostable = unpostablePrivateOrderError(privateOrder, orderNoteBytes);
+        if (unpostable !== undefined) throw markErrorBeforeSubmit(unpostable);
+        const swapEvidence: StagedSubmit = {
+          requestOrder,
+          ...(orderNoteBytes === undefined ? {} : { orderNoteB64: u8ToB64(orderNoteBytes) })
+        };
         // Staged for every attempt (#1233): a worker leg proves in the prove worker (#945), every
         // other leg proves here, and both submit and apply themselves, so the apply after the submit
         // is reachable and a failure there classifies as landed. The prove is pre-submit, so a
@@ -2612,8 +2775,8 @@ export class MidenClientInterface {
         await onStage?.('executing');
         await awaitTestSendAuthorization(canonicalId, request, 'swap');
         const executed = await this.client.transactions.executeRequest(canonicalId, request);
-        if (attempt.provesInWorker()) return await this.submitWorkerProof(executed, attempt, onStage, { requestOrder });
-        return await this.proveInRealmAndSubmit(executed, prover, attempt, 'swap', onStage, { requestOrder });
+        if (attempt.provesInWorker()) return await this.submitWorkerProof(executed, attempt, onStage, swapEvidence);
+        return await this.proveInRealmAndSubmit(executed, prover, attempt, 'swap', onStage, swapEvidence);
       },
       transaction.delegateTransaction,
       this.liveness
@@ -2698,13 +2861,17 @@ export class MidenClientInterface {
     executed: TransactionExecution,
     attempt: ProveAttempt,
     onStage?: LeafStage,
-    { beforeSubmit, requestOrder }: StagedSubmit = {}
+    { beforeSubmit, requestOrder, orderNoteB64 }: StagedSubmit = {}
   ): Promise<TransactionResult> {
     const proof = await attempt.proveInWorker(executed.result);
     // Read under the hold that executed and proved it, before the stamp, so the evidence rides the stamp (#1081).
     if (onStage) {
       await onStage('submitting', {
-        evidence: { ...readSubmitEvidence(executed.result, proof, () => attempt.holdIsCurrent()), ...requestOrder }
+        evidence: {
+          ...readSubmitEvidence(executed.result, proof, () => attempt.holdIsCurrent()),
+          ...requestOrder,
+          ...(orderNoteB64 === undefined ? {} : { orderNoteB64 })
+        }
       });
     }
     // A gated write's stamp waits for the service worker to record the crossing, a real parking point, so ownership is
@@ -2740,7 +2907,7 @@ export class MidenClientInterface {
     attempt: ProveAttempt,
     write: 'send' | 'newTransaction' | 'consume' | 'swap',
     onStage?: LeafStage,
-    { beforeSubmit, requestOrder }: StagedSubmit = {}
+    { beforeSubmit, requestOrder, orderNoteB64 }: StagedSubmit = {}
   ): Promise<TransactionResult> {
     // An explicit prover on the delegated path, see `remoteProver`: `prove({})` selects the SDK's
     // default-prover fallback, which needs an initialized client and so never dispatched in the
@@ -2771,7 +2938,8 @@ export class MidenClientInterface {
       await onStage('submitting', {
         evidence: {
           ...readSubmitEvidence(executed.result, proven.proof, () => attempt.holdIsCurrent()),
-          ...requestOrder
+          ...requestOrder,
+          ...(orderNoteB64 === undefined ? {} : { orderNoteB64 })
         }
       });
     }
@@ -3205,6 +3373,7 @@ export async function proveWithFallback<T>(
   delegateTransaction: boolean | undefined,
   liveness: ClientLiveness
 ): Promise<T> {
+  assertE2eTransactionsAllowed();
   recordProveTiming(`withProverFallback entered delegateTransaction=${delegateTransaction}`);
   const shouldDelegate = delegateTransaction === true;
 
@@ -3292,6 +3461,8 @@ export async function proveWithFallback<T>(
     return result;
   } catch (err) {
     if (isOneClickDeadlineError(err)) throw markErrorBeforeSubmit(err);
+    // A private order that can never be posted is refused on every build, so it takes no local fallback.
+    if (err instanceof UnpostablePrivateOrderError) throw markErrorBeforeSubmit(err);
     // A failed crossing write stopped the attempt before its submit, and no prover failed (#1081).
     if (isSubmitCrossingUnrecorded(err)) throw submitReached ? err : markErrorBeforeSubmit(err);
     // `submitReached` / `isApplyAfterSubmitError`: the attempt got far enough that

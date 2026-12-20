@@ -2,6 +2,7 @@ import React from 'react';
 
 import { cva } from 'class-variance-authority';
 
+import type { FlowAccent } from 'components/flow/accent';
 import { hapticLight } from 'lib/mobile/haptics';
 import { cn } from 'lib/ui/util';
 
@@ -74,6 +75,7 @@ export type PillProps = PillBehaviourProps & {
   trailingIcon?: React.ReactNode;
   size?: PillSize;
   tone?: PillTone;
+  accent?: FlowAccent;
   /** Soft corners for network tags; other pills retain their capsule shape. */
   shape?: 'capsule' | 'rounded';
   /**
@@ -182,6 +184,7 @@ export const Pill = React.forwardRef<HTMLElement, PillProps>(function Pill(
     trailingIcon,
     size = 'md',
     tone = 'neutral',
+    accent,
     shape = 'capsule',
     onClick,
     haptic = 'light',
@@ -208,6 +211,9 @@ export const Pill = React.forwardRef<HTMLElement, PillProps>(function Pill(
   const iconOnly = !!icon && !hasLabel;
   const classes = cn(
     pillVariants({ size, tone, shape }),
+    tone === 'selected' &&
+      accent === 'predictions' &&
+      'border-transparent bg-accent-predictions-tint text-accent-predictions-ink',
     iconOnly && 'aspect-square justify-center px-0',
     onClick && !disabled && 'cursor-pointer',
     disabled && 'opacity-50',

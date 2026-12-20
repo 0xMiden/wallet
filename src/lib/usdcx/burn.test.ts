@@ -1,6 +1,7 @@
 import { Note } from '@miden-sdk/miden-sdk/lazy';
 
 import { initiateBridgedSendTransaction } from 'lib/miden/transaction/initiate';
+import { getNativeAssetId } from 'lib/miden-chain/native-asset';
 
 import { initiateUsdcxBurn, readUsdcxMinimumBurn } from './burn';
 import { validateUsdcxWithdrawal } from './withdrawal';
@@ -239,6 +240,62 @@ describe('initiateUsdcxBurn', () => {
 
     await expect(initiateUsdcxBurn(args)).rejects.toThrow(
       `the request creates ${notes.length} own output notes, not one`
+    );
+    expect(initiateBridgedSendTransaction).not.toHaveBeenCalled();
+  });
+
+  it('aborts pending RPC work immediately when signal aborts and never invokes initiateBridgedSendTransaction', async () => {
+    const preAborted = new AbortController();
+    preAborted.abort(new Error('already aborted'));
+    await expect(initiateUsdcxBurn({ ...args, signal: preAborted.signal })).rejects.toThrow('already aborted');
+    expect(getNativeAssetId).not.toHaveBeenCalled();
+
+    let resolveNative!: () => void;
+    jest.mocked(getNativeAssetId).mockImplementationOnce(
+      () =>
+        new Promise<string>(resolve => {
+          resolveNative = () => resolve('mtst1usdcxfaucet');
+        })
+    );
+    const nativeController = new AbortController();
+    const pendingNative = initiateUsdcxBurn({ ...args, signal: nativeController.signal });
+    await Promise.resolve();
+    nativeController.abort(new Error('native abort'));
+    await expect(pendingNative).rejects.toThrow('native abort');
+    expect(mockGetAccountProof).not.toHaveBeenCalled();
+    resolveNative();
+
+    let resolveProof!: (value: ReturnType<typeof proof>) => void;
+    mockGetAccountProof.mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          resolveProof = resolve;
+        })
+    );
+    const controller = new AbortController();
+    const pendingBurn = initiateUsdcxBurn({ ...args, signal: controller.signal });
+
+    for (let i = 0; i < 4; i += 1) {
+      await Promise.resolve();
+    }
+    controller.abort(new Error('lock timeout'));
+    await expect(pendingBurn).rejects.toThrow('lock timeout');
+
+    // Even if the underlying RPC promise settles afterwards, no bridged send transaction is queued.
+    resolveProof(proof(1_000_000n));
+    for (let i = 0; i < 6; i += 1) {
+      await Promise.resolve();
+    }
+    expect(initiateBridgedSendTransaction).not.toHaveBeenCalled();
+
+    // Synchronous abort occurring right before dispatch must prevent initiateBridgedSendTransaction.
+    const dispatchController = new AbortController();
+    mockOwnNotes.mockImplementationOnce(() => {
+      dispatchController.abort(new Error('pre-dispatch abort'));
+      return [{ id: () => ({ toString: () => 'burn-note-id' }) }];
+    });
+    await expect(initiateUsdcxBurn({ ...args, signal: dispatchController.signal })).rejects.toThrow(
+      'pre-dispatch abort'
     );
     expect(initiateBridgedSendTransaction).not.toHaveBeenCalled();
   });

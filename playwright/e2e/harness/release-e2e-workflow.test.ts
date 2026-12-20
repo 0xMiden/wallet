@@ -43,6 +43,21 @@ const dispatchInputs = (text: string): string[] => {
 
 const RELEASE = read('release-e2e.yml');
 
+it('qualifies red packets when packaged share registrations or their tests change', () => {
+  const block = onBlock(read('e2e-red-packets.yml'));
+  const paths = block.slice(block.indexOf('  pull_request:'), block.indexOf('  workflow_dispatch:'));
+  expect(paths).toEqual(
+    expect.arrayContaining([
+      "      - 'ios/App/App/Info.plist'",
+      "      - 'ios/App/App/App.entitlements'",
+      "      - 'ios/App/App.xcodeproj/project.pbxproj'",
+      "      - 'ios/App/App.xcodeproj/xcshareddata/xcschemes/App.xcscheme'",
+      "      - 'ios/App/AppTests/RedPacketExtensionTests.swift'",
+      "      - 'android/app/src/main/AndroidManifest.xml'"
+    ])
+  );
+});
+
 const EXPECTED_RELEASE_SUITES = [
   'bread-connect-sdks.yml',
   'e2e-android.yml',
@@ -51,7 +66,10 @@ const EXPECTED_RELEASE_SUITES = [
   'e2e-bridge-in.yml',
   'e2e-dapp.yml',
   'e2e-dapp-browser.yml',
+  'e2e-deposit-address.yml',
+  'e2e-live-push.yml',
   'e2e-multi-device.yml',
+  'e2e-red-packets.yml',
   'e2e-resilience.yml',
   'e2e-stress.yml',
   'e2e-telemetry.yml',
@@ -81,7 +99,7 @@ describe('Release E2E', () => {
     expect(RELEASE).toContain("REF: ${{ github.event.release.tag_name || inputs.ref || 'main' }}");
   });
 
-  it('dispatches and gates on all twenty release suites via release-e2e-gate.mjs', () => {
+  it('dispatches and gates on every release suite via release-e2e-gate.mjs', () => {
     expect(RELEASE_SUITES.map(suite => suite.file)).toEqual(EXPECTED_RELEASE_SUITES);
     expect(RELEASE).toContain('run: node scripts/ci/release-e2e-gate.mjs');
     expect(RELEASE).toContain('REQUEST: release-e2e ${{ github.run_id }}-${{ github.run_attempt }}');
@@ -273,7 +291,7 @@ describe('Release E2E gate on nightly-e2e and all active suites', () => {
   it('polls dispatched run IDs, checks their SHAs, and fails unless all active suites succeed', () => {
     expect(GATE_SCRIPT).toContain('?.workflow_run_id');
     expect(GATE_SCRIPT).toContain('String(entry.run.databaseId)');
-    expect(GATE_SCRIPT).toContain('entry.shaMismatch = headSha !== targetSha;');
+    expect(GATE_SCRIPT).toContain('entry.shaMismatch = testedSha !== targetSha;');
     expect(GATE_SCRIPT).toContain("entry.run.status !== 'completed'");
     expect(GATE_SCRIPT).toContain("entry.run.conclusion !== 'success'");
     expect(GATE_SCRIPT).toContain('if (!result.passed) {');
@@ -323,5 +341,13 @@ describe('E2E workflows', () => {
       .filter(file => onBlock(read(file)).some(line => /^ {2}push:/.test(line)));
     expect(pushed).toEqual([]);
     expect(onBlock(read('pr.yml')).some(line => /^ {2}push:/.test(line))).toBe(false);
+  });
+
+  it('exposes force_rerun on release-e2e workflow_dispatch and forwards FORCE_RERUN to the gate', () => {
+    const releaseE2e = read('release-e2e.yml');
+    expect(releaseE2e).toMatch(
+      /^ {6}force_rerun:\n {8}description: .*\n {8}required: false\n {8}default: false\n {8}type: boolean$/m
+    );
+    expect(releaseE2e).toMatch(/FORCE_RERUN: \$\{\{ inputs\.force_rerun \}\}/);
   });
 });

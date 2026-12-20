@@ -6,6 +6,11 @@ name: Pages (docs + E2E gallery)
 #   /      → the existing Jekyll docs (built from ./docs, same as legacy Pages)
 #   /e2e/  → a browsable gallery of the E2E screenshot filmstrips, aggregated
 #            from the latest main-branch run of every E2E workflow.
+#   /ci-funds/ → the balances of the CI funds addresses and the cost of each
+#            CI run (scripts/ci-funds). The ci-funds job derives the public
+#            addresses from the secrets each time; it alone sees them, and it
+#            runs only in the upstream repository on main. It has no Pages or
+#            id-token permission and uploads ci-funds-site for deployment.
 #
 # ONE-TIME ADMIN STEP TO ACTIVATE: Settings → Pages → Build and deployment →
 # Source → "GitHub Actions". Until that switch is flipped, Pages keeps serving
@@ -29,7 +34,17 @@ on:
       - 'Earn E2E (Chrome)'
       - 'Guardian Lifecycle E2E (Chrome)'
       - 'Guardian Bridge-Out E2E (Chrome)'
+      # The workflows that spend CI funds: each run adds its cost row to /ci-funds/.
+      - 'E2E Mainnet Nightly'
+      - 'E2E Mainnet Wallet Canary'
+      - 'E2E Upgrade'
+      - 'E2E USDCx Bridge-IN (live)'
+      - 'E2E USDCx'
+      - 'E2E Deposit Address'
     types: [completed]
+  # Refresh the CI funds balances when no spending run has finished for a while.
+  schedule:
+    - cron: '23 */6 * * *'
   # Rebuild docs (and the gallery) when docs or the gallery tooling changes.
   push:
     branches: [main]
@@ -38,6 +53,8 @@ on:
       - 'scripts/build-e2e-gallery.mjs'
       - '.github/workflows/pages.yml'
       - 'tools/bread-signal-explorer/static/**'
+      - 'tools/ci-funds/static/**'
+      - 'scripts/ci-funds/**'
   workflow_dispatch:
 
 permissions:
@@ -51,9 +68,79 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  ci-funds:
+    name: CI funds page
+    # Secrets are exposed only to the upstream main branch, including workflow_run invocations.
+    if: ${{ github.repository == '0xMiden/wallet' && github.ref == 'refs/heads/main' && (github.event_name != 'workflow_run' || (github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.event != 'pull_request' && github.event.workflow_run.event != 'pull_request_target')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # Reads run artifacts only; the deploy job publishes.
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: yarn
+
+      - name: Install dependencies
+        run: yarn install --frozen-lockfile
+
+      # The page served now: its run rows outlive the 90-day artifacts, and its run ids tell which runs are new.
+      - name: Read the published data
+        run: |
+          mkdir -p _ci_funds
+          node scripts/ci-funds/fetch-published.mjs \
+            --url https://0xmiden.github.io/wallet/ci-funds/data.json \
+            --out _ci_funds/previous.json
+
+      - name: Collect the spending runs' snapshots
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node scripts/ci-funds/collect-runs.mjs --previous _ci_funds/previous.json \
+            --dir _ci_funds/runs --processed-out _ci_funds/processed.json
+
+      # The only step that sees the secrets. It writes public addresses and balances, never a key.
+      - name: Read the balances of every CI funds source
+        timeout-minutes: 15
+        env:
+          USDCX_LIVE_EVM_PRIVATE_KEY: ${{ secrets.USDCX_LIVE_EVM_PRIVATE_KEY }}
+          USDCX_HARNESS_ARC_KEY: ${{ secrets.USDCX_HARNESS_ARC_KEY }}
+          E2E_TESTNET_RELAY_EVM_KEY: ${{ secrets.E2E_TESTNET_RELAY_EVM_KEY }}
+          USDCX_RELAYER_ACCOUNT_ID: ${{ vars.USDCX_RELAYER_ACCOUNT_ID }}
+          E2E_MAINNET_EVM_KEY: ${{ secrets.E2E_MAINNET_EVM_KEY }}
+          E2E_MAINNET_GUARDIAN_KEY_PAIR: ${{ secrets.E2E_MAINNET_GUARDIAN_KEY_PAIR }}
+          E2E_MAINNET_PLAIN_SEED: ${{ secrets.E2E_MAINNET_PLAIN_SEED }}
+          MAINNET_CANARY_ACCOUNT: ${{ vars.MAINNET_CANARY_ACCOUNT }}
+        run: node scripts/ci-funds/run.mjs --phase inventory --out _ci_funds/inventory.json
+
+      - name: Build the page
+        run: |
+          mkdir -p _ci_funds/site
+          cp tools/ci-funds/static/index.html tools/ci-funds/static/app.js tools/ci-funds/static/style.css _ci_funds/site/
+          node scripts/ci-funds/build-data.mjs --previous _ci_funds/previous.json --inventory _ci_funds/inventory.json \
+            --runs _ci_funds/runs --processed _ci_funds/processed.json --out _ci_funds/site/data.json
+
+      - name: Upload the page
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ci-funds-site
+          path: _ci_funds/site/
+          retention-days: 7
+
   build-and-deploy:
-    # For workflow_run triggers, only act on main-branch runs.
-    if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.head_branch == 'main' }}
+    needs: ci-funds
+    # For workflow_run triggers, only act on main-branch runs. Only main may deploy (the github-pages environment's
+    # branch policy). When ci-funds does not succeed, build-and-deploy keeps previously published /ci-funds/ data if available.
+    if: ${{ always() && !cancelled() && github.repository == '0xMiden/wallet' && github.ref == 'refs/heads/main' && (github.event_name != 'workflow_run' || (github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.event != 'pull_request' && github.event.workflow_run.event != 'pull_request_target')) }}
     runs-on: ubuntu-latest
     environment:
       name: github-pages
@@ -89,7 +176,7 @@ jobs:
         run: |
           set -u
           mkdir -p _e2e_stage
-          WORKFLOWS="e2e-blockchain.yml e2e-android.yml e2e-bridge.yml e2e-bridge-in.yml e2e-dapp-browser.yml e2e-resilience.yml pr-e2e-swap.yml pr-e2e-earn.yml pr-e2e-guardian-lifecycle.yml pr-e2e-bridge-guardian.yml"
+          WORKFLOWS="e2e-blockchain.yml e2e-android.yml e2e-bridge.yml e2e-bridge-in.yml e2e-dapp-browser.yml e2e-resilience.yml pr-e2e-swap.yml pr-e2e-earn.yml e2e-deposit-address.yml pr-e2e-guardian-lifecycle.yml pr-e2e-bridge-guardian.yml"
           for wf in $WORKFLOWS; do
             # Pick the latest run that RAN TO COMPLETION — success OR failure — but
             # not "cancelled" (a rapid series of main pushes makes concurrency cancel
@@ -104,8 +191,8 @@ jobs:
             # `if: always()`). Each job's artifact is self-contained: a job that
             # passed contributes a full filmstrip; a job that failed contributes
             # however far it got (which is the useful, current state anyway).
-            rid=$(gh run list --workflow "$wf" --branch main --limit 20 --json databaseId,conclusion \
-              --jq 'map(select(.conclusion=="success" or .conclusion=="failure"))[0].databaseId // empty' 2>/dev/null || true)
+            rid=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$wf/runs?branch=main&per_page=20" \
+              --jq '.workflow_runs | map(select(.status == "completed" and (.conclusion == "success" or .conclusion == "failure") and .head_branch == "main" and .head_repository.full_name == env.GITHUB_REPOSITORY and .event != "pull_request" and .event != "pull_request_target"))[0].id // empty' 2>/dev/null || true)
             if [ -z "$rid" ]; then echo "no completed main run for $wf"; continue; fi
             echo "::group::$wf (run $rid)"
             tmp="_e2e_stage/_tmp"
@@ -133,6 +220,27 @@ jobs:
           mkdir -p _site/signal
           cp -R tools/bread-signal-explorer/static/. _site/signal/
           printf 'window.SIGNAL_API=%s;\n' "$(node -e 'process.stdout.write(JSON.stringify(process.env.SIGNAL_API))')" > _site/signal/config.js
+
+      - name: Add the CI funds page at /ci-funds
+        if: needs.ci-funds.result == 'success'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: ci-funds-site
+          path: ./_site/ci-funds
+
+      - name: Keep the published CI funds data when ci-funds did not run
+        if: needs.ci-funds.result != 'success'
+        run: |
+          rm -rf _ci_funds_published
+          node scripts/ci-funds/fetch-published.mjs \
+            --url https://0xmiden.github.io/wallet/ci-funds/data.json \
+            --out _ci_funds_published/data.json
+          if [ -f _ci_funds_published/data.json ]; then
+            mkdir -p _site/ci-funds
+            cp tools/ci-funds/static/index.html tools/ci-funds/static/app.js tools/ci-funds/static/style.css _site/ci-funds/
+            mv _ci_funds_published/data.json _site/ci-funds/data.json
+          fi
+          rm -rf _ci_funds_published
 
       - name: Build E2E gallery into /e2e
         run: |

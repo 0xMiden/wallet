@@ -1377,7 +1377,7 @@ const Welcome: FC<{ inviteOnly: boolean; onUnlockInviteOnly: () => void }> = ({ 
   }, [step, canLeaveConfirmation, onAction]);
 
   return (
-    <AwaitFonts name="Nunito" weights={[500, 600, 700]}>
+    <AwaitFonts name="Allo" weights={[500, 600, 700]}>
       <div data-onboarding-root="true" className="h-full w-full bg-app-bg">
         <OnboardingFlow
           inviteOnly={inviteOnly}

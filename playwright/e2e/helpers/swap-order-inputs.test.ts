@@ -43,6 +43,8 @@ function wallet(payLoading = false) {
   let requestedSymbol = '';
   let selectingReceive = false;
   let reviewOpen = false;
+  let orderTypeOpen = false;
+  let publicOrder = false;
   let reads = 0;
   const amount = (side: number) => ({
     fill: async (value: string) => {
@@ -71,13 +73,22 @@ function wallet(payLoading = false) {
         return {
           click: async () => {
             if (!reviewOpen) throw new Error('Order signed without Command review');
+            if (orderTypeOpen || !publicOrder) throw new Error('Close the order type picker with Public selected');
             submitted.push({ pay, receive });
+          }
+        };
+      if (id === 'swap-order-type-row')
+        return {
+          click: async () => {
+            expect(reviewOpen).toBe(true);
+            orderTypeOpen = true;
           }
         };
       return this;
     },
     getByText(text: string, options: { exact: boolean }) {
-      const headline = `Swap ${pay} ${offeredSymbol} for about ${receive} ${requestedSymbol}`;
+      const verb = publicOrder ? 'Swap' : 'Swap Privately';
+      const headline = `${verb} ${pay} ${offeredSymbol} for about ${receive} ${requestedSymbol}`;
       return { count: async () => Number(options.exact && reviewOpen && text === headline) };
     },
     first() {
@@ -92,6 +103,17 @@ function wallet(payLoading = false) {
     evaluate: async () => (reads++ === 0 ? [] : ['123']),
     waitForURL: async () => {},
     getByTestId: (id: string) => {
+      if (id === 'transfer-type-drawer')
+        return {
+          getByTestId: (choice: string) => ({
+            click: async () => {
+              expect(orderTypeOpen).toBe(true);
+              expect(['transfer-type-public', 'transfer-type-done']).toContain(choice);
+              publicOrder ||= choice === 'transfer-type-public';
+              orderTypeOpen = choice !== 'transfer-type-done';
+            }
+          })
+        };
       if (id === 'send-amount-input') {
         return { first: () => amount(payLoading ? 1 : 0), nth: (side: number) => amount(side) };
       }

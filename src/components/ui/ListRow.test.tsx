@@ -272,3 +272,145 @@ it('keeps the brand fill on the check of a row with no accent', () => {
 
   expect(screen.getByTestId('row').querySelector('[data-slot="check"]')).toHaveClass('bg-accent-primary');
 });
+
+it('keeps titleInfo outside interactive label, button, Link, and anchor elements without leaking into checkbox AccName', () => {
+  const onChange = jest.fn();
+  const onRowClick = jest.fn();
+  const onInfoClick = jest.fn();
+  const { rerender } = render(
+    <ListRow
+      title="Hide dust"
+      subtitle="Hide tiny balances"
+      icon={<svg />}
+      htmlFor="hide-dust"
+      titleInfo={
+        <button type="button" aria-label="More info about Hide dust" onClick={onInfoClick}>
+          i
+        </button>
+      }
+      trailing={<input id="hide-dust" type="checkbox" onChange={onChange} />}
+      data-testid="row"
+    />
+  );
+
+  const row = screen.getByTestId('row');
+  const label = document.querySelector('label[for="hide-dust"]');
+  const infoBtn = screen.getByRole('button', { name: 'More info about Hide dust' });
+  expect(row.tagName).toBe('DIV');
+  expect(row).not.toHaveClass('cursor-pointer', 'active:bg-fill-pressed', 'focus-visible:ring-2');
+  expect(label).not.toBeNull();
+  expect(label).toHaveClass('after:absolute', 'after:inset-0', 'active:after:bg-fill-pressed');
+  expect(label).not.toContainElement(infoBtn);
+  expect(row.querySelector('[data-slot="icon"]')).toHaveClass('pointer-events-none');
+  expect(row.querySelector('[data-slot="title"]')).toHaveClass('relative', 'z-10');
+  expect(screen.getByText('Hide tiny balances')).toHaveClass('pointer-events-none');
+  expect(infoBtn.parentElement).toHaveClass('relative', 'z-10');
+  expect(screen.getByRole('checkbox', { name: 'Hide dust' })).toBeInTheDocument();
+
+  fireEvent.click(infoBtn);
+  expect(onInfoClick).toHaveBeenCalledTimes(1);
+  expect(onChange).not.toHaveBeenCalled();
+  expect(hapticLight).not.toHaveBeenCalled();
+
+  fireEvent.click(screen.getByText('Hide dust'));
+  expect(onChange).toHaveBeenCalledTimes(1);
+
+  rerender(
+    <ListRow
+      title="Action row"
+      variant="choice"
+      accent="receive"
+      checked
+      chevron
+      value="Value"
+      onClick={onRowClick}
+      titleInfo={
+        <button type="button" aria-label="More info about Action row" onClick={onInfoClick}>
+          i
+        </button>
+      }
+      data-testid="btn-row"
+    />
+  );
+  const btnRow = screen.getByTestId('btn-row');
+  const actionBtn = screen.getByRole('button', { name: 'Action row' });
+  const actionInfo = screen.getByRole('button', { name: 'More info about Action row' });
+  expect(btnRow.tagName).toBe('DIV');
+  expect(btnRow).toHaveClass('rounded-2xl');
+  for (const cls of [
+    'cursor-pointer',
+    'active:bg-fill-pressed',
+    'focus-visible:ring-2',
+    'focus-visible:ring-accent-receive'
+  ]) {
+    expect(btnRow).not.toHaveClass(cls);
+  }
+  expect(actionBtn).toHaveClass('after:rounded-2xl', 'focus-visible:after:ring-accent-receive');
+  expect(btnRow.querySelector('[data-slot="check"]')!.parentElement).toHaveClass('pointer-events-none');
+  expect(btnRow.querySelector('[data-slot="chevron"]')).toHaveClass('pointer-events-none');
+  expect(screen.getByText('Value')).toHaveClass('pointer-events-none');
+  expect(actionBtn).not.toContainElement(actionInfo);
+  fireEvent.click(actionInfo);
+  expect(onRowClick).not.toHaveBeenCalled();
+  expect(hapticLight).not.toHaveBeenCalled();
+  fireEvent.click(actionBtn);
+  expect(onRowClick).toHaveBeenCalledTimes(1);
+  expect(hapticLight).toHaveBeenCalledTimes(1);
+
+  jest.clearAllMocks();
+  rerender(
+    <ListRow
+      title="Link row"
+      to="/settings/test"
+      titleInfo={
+        <button type="button" aria-label="More info about Link row">
+          i
+        </button>
+      }
+      data-testid="link-row"
+    />
+  );
+  expect(screen.getByRole('link', { name: 'Link row' })).not.toContainElement(
+    screen.getByRole('button', { name: 'More info about Link row' })
+  );
+
+  rerender(
+    <ListRow
+      title="Anchor row"
+      href="https://example.com"
+      titleInfo={
+        <button type="button" aria-label="More info about Anchor row">
+          i
+        </button>
+      }
+      data-testid="anchor-row"
+    />
+  );
+  const anchorLink = screen.getByRole('link', { name: 'Anchor row' });
+  const anchorInfo = screen.getByRole('button', { name: 'More info about Anchor row' });
+  expect(anchorLink).not.toContainElement(anchorInfo);
+  fireEvent.click(anchorInfo);
+  expect(hapticLight).not.toHaveBeenCalled();
+  fireEvent.click(anchorLink);
+  expect(hapticLight).toHaveBeenCalledTimes(1);
+
+  rerender(
+    <ListRow
+      title="Disabled avatar row"
+      avatar={<span data-testid="row-avatar" />}
+      unread
+      disabled
+      onClick={onRowClick}
+      titleInfo={
+        <button type="button" aria-label="More info about Disabled avatar row">
+          i
+        </button>
+      }
+      data-testid="disabled-avatar-row"
+    />
+  );
+  const disabledRow = screen.getByTestId('disabled-avatar-row');
+  expect(disabledRow).toHaveClass('opacity-50');
+  expect(screen.getByTestId('list-row-unread')).toHaveClass('z-10');
+  expect(screen.getByTestId('row-avatar').parentElement).toHaveClass('pointer-events-none', 'relative', 'z-10');
+});

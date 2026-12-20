@@ -111,6 +111,12 @@ export interface AccountResponse {
   allowedTargets: Hex[] | null;
   /** One balance for each token of the `tokens` query, in query order. */
   balances: AccountBalance[];
+  /**
+   * `sponsor` mode: false when the relayer balance is below the sponsor reserve (`SPONSOR_RESERVE_GAS` at the relay's
+   * `maxFeePerGas`), so the wallet must not start a new deposit. Null in `deduct` mode: there the estimate and the
+   * quote answer `relayer_unfunded`.
+   */
+  relayerFunded: boolean | null;
 }
 
 /** The signed fee quote from `POST /v1/quote`. */
@@ -128,8 +134,35 @@ export interface QuoteResponse {
   sequence: string;
   /** Unix seconds: the time of the quote plus QUOTE_VALID_SECONDS. */
   validUntil: number;
+  /** Optional OP-Stack / rollup L1 data fee in wei (omitted when 0). */
+  l1Fee?: string;
   /** The relayer's signature of the quote terms. */
   signature: Hex;
+}
+
+export interface SimulatedAssetChange {
+  token: Hex;
+  amount: string;
+  direction: 'in' | 'out';
+  tokenType: 'native' | 'erc20' | 'erc721' | 'erc1155';
+  tokenId?: string;
+}
+
+export interface SimulatedApprovalChange {
+  token: Hex;
+  spender: Hex;
+  amount: string;
+  unlimited: boolean;
+  standard: 'erc20' | 'permit2' | 'nft-all';
+}
+
+export interface SimulateResponse {
+  ok: boolean;
+  gasEstimate: string | null;
+  limitedSimulation: boolean;
+  assetChanges: SimulatedAssetChange[];
+  approvalChanges: SimulatedApprovalChange[];
+  revertReason?: string;
 }
 
 /**

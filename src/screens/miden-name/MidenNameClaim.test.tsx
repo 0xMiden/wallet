@@ -30,6 +30,7 @@ jest.mock('app/hooks/useBackWithFallback', () => ({
 
 jest.mock('lib/platform', () => ({
   isExtension: jest.fn(() => true),
+  hasExtensionRuntime: jest.fn(() => true),
   isMobile: jest.fn(() => false)
 }));
 
@@ -295,6 +296,9 @@ describe('MidenNameClaim', () => {
     render(<MidenNameClaim />);
     await typeLabel('Alice');
     expect(screen.getByTestId('miden-name-price')).toHaveTextContent('midenNamePrice_5+');
+    const quoteList = screen.getByTestId('miden-name-price').closest('.divide-y');
+    expect(quoteList).toHaveClass('face-heading');
+    expect(quoteList).not.toHaveClass('[&_[data-slot=label]]:font-semibold');
     expect(screen.getByTestId('miden-name-price')).toHaveTextContent('20 USDCX');
     expect(screen.getByTestId('miden-name-network-fee')).toHaveTextContent('0.00021 USDCX');
     expect(screen.getByTestId('miden-name-tx-fee')).toHaveTextContent('0.003 USDCX');
@@ -617,6 +621,7 @@ describe('MidenNameClaim', () => {
     await typeLabel('alice');
 
     expect(screen.getByTestId('miden-name-claim-cta')).toBeDisabled();
+    expect(screen.getByTestId('miden-name-price').querySelector('[data-slot="value"]')?.firstElementChild).toBeNull();
     expect(screen.queryByTestId('miden-name-network-fee')).not.toBeInTheDocument();
     expect(screen.queryByTestId('miden-name-total')).not.toBeInTheDocument();
 
@@ -787,5 +792,29 @@ describe('MidenNameClaim', () => {
       await Promise.resolve();
     });
     expect(mockFetchMidenNameQuote).toHaveBeenCalledTimes(2);
+  });
+
+  it('omits TokenLogo on fee rows until native fee faucet ID resolves', async () => {
+    mockNativeFeeFaucetId = null;
+    mockBalanceRows = [FUNDED_PAYMENT];
+    const { rerender } = render(<MidenNameClaim />);
+    await typeLabel('Alice');
+
+    const txFeeRow = screen.getByTestId('miden-name-tx-fee');
+    expect(txFeeRow).toHaveTextContent('0.003 USDCX');
+    expect(txFeeRow.querySelector('[data-slot="value"]')?.firstElementChild).toBeNull();
+    expect(
+      screen.getByTestId('miden-name-price').querySelector('[data-slot="value"]')?.firstElementChild
+    ).not.toBeNull();
+
+    mockNativeFeeFaucetId = NATIVE_BECH32;
+    mockBalanceRows = [FUNDED_PAYMENT, FUNDED_NATIVE];
+    rerender(<MidenNameClaim />);
+    expect(
+      screen.getByTestId('miden-name-tx-fee').querySelector('[data-slot="value"]')?.firstElementChild
+    ).not.toBeNull();
+    expect(
+      screen.getByTestId('miden-name-network-fee').querySelector('[data-slot="value"]')?.firstElementChild
+    ).not.toBeNull();
   });
 });

@@ -15,6 +15,7 @@ import { Account, NoteScript, NoteType } from '@miden-sdk/miden-sdk/lazy';
 import { GuardianHttpClient, type Proposal } from '@openzeppelin/miden-multisig-client';
 
 import { signalGuardianStateAdopted } from 'lib/backup/adopt-signal';
+import type { MidenClientInterface } from 'lib/miden/sdk/miden-client-interface';
 import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
 import { setDocumentGuardians } from 'lib/miden-chain/guardian-registry';
 import { __resetBackgroundTimeForTest, initBackgroundTimeTracking } from 'lib/mobile/background-time';
@@ -128,11 +129,18 @@ const mockRawWebClient = {
 };
 const mockBuildPswapCancelRequest = jest.fn();
 const mockBuildPswapConsumeRequest = jest.fn(async (..._args: unknown[]) => new Uint8Array([6, 6, 1]));
+type BuildClaimPacketConsumeRequest = MidenClientInterface['buildClaimPacketConsumeRequest'];
+const mockBuildClaimPacketConsumeRequest = jest.fn<
+  ReturnType<BuildClaimPacketConsumeRequest>,
+  Parameters<BuildClaimPacketConsumeRequest>
+>(async () => new Uint8Array([6, 6, 2]));
 const mockMidenClient = {
   getAccount: (...args: unknown[]) => mockGetAccount(...args),
   syncState: () => mockSyncState(),
   buildPswapCancelRequest: (...args: unknown[]) => mockBuildPswapCancelRequest(...args),
   buildPswapConsumeRequest: (...args: unknown[]) => mockBuildPswapConsumeRequest(...args),
+  buildClaimPacketConsumeRequest: (...args: Parameters<BuildClaimPacketConsumeRequest>) =>
+    mockBuildClaimPacketConsumeRequest(...args),
   client: mockRawWebClient
 };
 // The slice-2 offscreen client proxy reads getAccount through the `lib/...` alias
@@ -1536,6 +1544,51 @@ describe('MultisigService', () => {
       }
 
       await expect(service.createPswapCancelProposal('zero-fill-tip', persistRequest)).rejects.toMatchObject({
+        name: 'WasmClientPoisonedError'
+      });
+      expect(createProposal).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('createClaimPacketConsumeProposal', () => {
+    it('passes hold-bound assertLive to buildClaimPacketConsumeRequest and aborts on evicted hold', async () => {
+      const createProposal = jest.fn(async () => ({ kind: 'custom', id: SUMMARY_COMMITMENT }));
+      const service = new MultisigService(makeMultisig({ createProposal }) as never, {} as never, 'https://x');
+      const builtBytes = new Uint8Array([5, 6, 7]);
+      const slots = [
+        {
+          packId: 'pack-1',
+          slotIndex: 0,
+          noteId: '0xn0',
+          faucetId: '0xf1',
+          amount: '100',
+          senderAccountId: 'acc-id',
+          serialHex: `0x${'11'.repeat(32)}`,
+          digestHex: `0x${'22'.repeat(32)}`,
+          tag: 1,
+          createdAtBlock: 10,
+          reclaimHeight: 50
+        }
+      ];
+      mockBuildClaimPacketConsumeRequest.mockImplementationOnce(async (_accountId, _slots, _secret, assertLive) => {
+        expect(typeof assertLive).toBe('function');
+        assertLive?.('during claim build');
+        return builtBytes;
+      });
+
+      const onBuilt = jest.fn();
+      const proposal = await service.createClaimPacketConsumeProposal(slots, undefined, onBuilt);
+      expect(onBuilt).toHaveBeenCalledWith(builtBytes);
+      expect(proposal).toEqual({ kind: 'custom', id: SUMMARY_COMMITMENT });
+
+      // When hold is evicted mid-build, assertLive rejects with WasmClientPoisonedError and proposes nothing.
+      mockBuildClaimPacketConsumeRequest.mockImplementationOnce(async (_accountId, _slots, _secret, assertLive) => {
+        currentWasmHold = null;
+        assertLive?.('after note lookup');
+        return builtBytes;
+      });
+      createProposal.mockClear();
+      await expect(service.createClaimPacketConsumeProposal(slots)).rejects.toMatchObject({
         name: 'WasmClientPoisonedError'
       });
       expect(createProposal).not.toHaveBeenCalled();

@@ -1274,6 +1274,26 @@
       }
     }
   },
+  "earnDepositYouReceive": {
+    "message": "您将收到",
+    "englishSource": "You receive"
+  },
+  "earnDepositRouteFee": {
+    "message": "路由费",
+    "englishSource": "Route fee"
+  },
+  "earnDepositRouteFeeIncluded": {
+    "message": "您收到的金额包含",
+    "englishSource": "Included in the amount you receive"
+  },
+  "earnDepositQuoteUnavailable": {
+    "message": "该金额暂无存款报价。请重试或刷新页面。",
+    "englishSource": "A deposit quote is unavailable for this amount. Try again or refresh."
+  },
+  "earnDepositRefresh": {
+    "message": "报价已变更。请核对新金额并再次确认。",
+    "englishSource": "The quote changed. Review the new amount and confirm again."
+  },
   "earnEstimatedTime": {
     "message": "预计时间",
     "englishSource": "Estimated time"
@@ -1643,6 +1663,30 @@
     "message": "卡片颜色",
     "englishSource": "Card Color"
   },
+  "cardDesign": {
+    "message": "卡片设计",
+    "englishSource": "Card Design"
+  },
+  "cardDesignBlank": {
+    "message": "纯色",
+    "englishSource": "Blank"
+  },
+  "cardDesignEtched": {
+    "message": "蚀刻",
+    "englishSource": "Etched"
+  },
+  "cardDesignBrushed": {
+    "message": "拉丝",
+    "englishSource": "Brushed"
+  },
+  "cardDesignFrosted": {
+    "message": "磨砂",
+    "englishSource": "Frosted"
+  },
+  "cardDesignLogo": {
+    "message": "标志",
+    "englishSource": "Logo"
+  },
   "lock": {
     "message": "锁",
     "englishSource": "Lock"
@@ -1784,6 +1828,48 @@
   "hideFullError": {
     "message": "隐藏完整错误信息",
     "englishSource": "Hide full error"
+  },
+  "copyErrorDetails": {
+    "message": "复制错误详情",
+    "englishSource": "Copy error details"
+  },
+  "copyErrorDetailsFailed": {
+    "message": "无法复制",
+    "englishSource": "Could not copy"
+  },
+  "claimFailedNextAttempt": {
+    "message": "钱包将在 $time$ 之后重试。您也可以立即重试。",
+    "englishSource": "The wallet tries again after $time$. You can also retry now.",
+    "placeholders": {
+      "time": {
+        "content": "$1"
+      }
+    }
+  },
+  "claimFailedNextAttemptSoon": {
+    "message": "钱包很快会重试。您也可以立即重试。",
+    "englishSource": "The wallet will try again soon. You can also retry now."
+  },
+  "depositClaimFailedTitle": {
+    "message": "已桥接，尚未计入您的余额",
+    "englishSource": "Bridged, not in your balance yet"
+  },
+  "depositClaimFailedDescription": {
+    "message": "桥接已完成，您的 $symbol$ 已到达 Miden。钱包未能将其添加到您的余额。您的资金是安全的。",
+    "englishSource": "The bridge completed and your $symbol$ is on Miden. The wallet could not add it to your balance. Your funds are safe.",
+    "placeholders": {
+      "symbol": {
+        "content": "$1"
+      }
+    }
+  },
+  "depositClaimFailedStatus": {
+    "message": "未添加到余额",
+    "englishSource": "Not added to balance"
+  },
+  "depositClaimRetryFailed": {
+    "message": "无法开始重试。请重试。",
+    "englishSource": "Could not start the retry. Try again."
   },
   "noteDeliveryPendingTitle": {
     "message": "交付未确认",
@@ -2619,6 +2705,10 @@
     "message": "资产",
     "englishSource": "Assets"
   },
+  "assetsAndTransfers": {
+    "message": "资产与转账",
+    "englishSource": "Assets & transfers"
+  },
   "tokens": {
     "message": "探索代币",
     "englishSource": "Explore tokens"
@@ -2993,6 +3083,50 @@
     "message": "自动接受",
     "englishSource": "Auto accept"
   },
+  "swapOrderType": {
+    "message": "订单类型",
+    "englishSource": "Order type"
+  },
+  "swapOrderTypePrivateHelp": {
+    "message": "只有您和解算器可以看到此订单。",
+    "englishSource": "Only you and the solver see this order."
+  },
+  "swapOrderTypePublicHelp": {
+    "message": "任何人都可以在链上看到此订单。",
+    "englishSource": "Anyone can see this order on chain."
+  },
+  "swapsPaused": {
+    "message": "兑换已暂停，请稍后重试。",
+    "englishSource": "Swaps are paused. Try again shortly."
+  },
+  "swapSolverStatus": {
+    "message": "解算器",
+    "englishSource": "Solver"
+  },
+  "swapSolverPostPending": {
+    "message": "正在发送给解算器",
+    "englishSource": "Sending to solver"
+  },
+  "swapSolverPostSlow": {
+    "message": "解算器尚未收到订单",
+    "englishSource": "Not yet with the solver"
+  },
+  "swapSolverPostLive": {
+    "message": "等待撮合",
+    "englishSource": "Waiting for a match"
+  },
+  "swapSolverPostSettling": {
+    "message": "正在成交",
+    "englishSource": "Filling"
+  },
+  "swapSolverPostRejected": {
+    "message": "解算器未接受此订单，正在退回资金。",
+    "englishSource": "Not accepted by the solver. Returning funds."
+  },
+  "swapSolverPostRejectedOpen": {
+    "message": "解算器未接受此订单。订单会保持开放，直至到期或由您取消。",
+    "englishSource": "Not accepted by the solver. The order stays open until it expires or you cancel it."
+  },
   "swapSameToken": {
     "message": "选择两个不同的代币进行交换。",
     "englishSource": "Pick two different tokens to swap."
@@ -3100,6 +3234,23 @@
   "recent": {
     "message": "近期",
     "englishSource": "Recent"
+  },
+  "recentRecipientLastSent": {
+    "message": "上次发送",
+    "englishSource": "Last sent"
+  },
+  "recentRecipientSendCountOne": {
+    "message": "之前 1 次发送",
+    "englishSource": "1 previous send"
+  },
+  "recentRecipientSendCountPlural": {
+    "message": "之前 $sends$ 次发送",
+    "englishSource": "$sends$ previous sends",
+    "placeholders": {
+      "sends": {
+        "content": "$1"
+      }
+    }
   },
   "contactWithTheSameAddressAlreadyExists": {
     "message": "已存在与该地址相同的联系人",
@@ -3460,6 +3611,18 @@
   "enterYourPassword": {
     "message": "输入密码",
     "englishSource": "Enter your password"
+  },
+  "unlockWelcomeBack": {
+    "message": "欢迎回来！",
+    "englishSource": "Welcome back!"
+  },
+  "showPassword": {
+    "message": "显示密码",
+    "englishSource": "Show password"
+  },
+  "hidePassword": {
+    "message": "隐藏密码",
+    "englishSource": "Hide password"
   },
   "incorrectPassword": {
     "message": "密码错误。请重试。",
@@ -4038,18 +4201,6 @@
       }
     }
   },
-  "commandHideBalances": {
-    "message": "隐藏余额",
-    "englishSource": "Hide balances"
-  },
-  "commandShowBalances": {
-    "message": "显示余额",
-    "englishSource": "Show balances"
-  },
-  "commandMaskedBalance": {
-    "message": "隐藏",
-    "englishSource": "Hidden"
-  },
   "commandBalanceUnavailable": {
     "message": "余额不可用",
     "englishSource": "Balance unavailable"
@@ -4333,6 +4484,10 @@
   "signatureSchemeSettingsDescription": {
     "message": "管理您的钱包密钥如何对 Miden 交易进行签名。",
     "englishSource": "Manage how your Wallet keys sign Miden transactions."
+  },
+  "signatureSchemeExplainer": {
+    "message": "签名方案是您的 Wallet 密钥用来签署交易的数学方法。它能证明交易来自您本人，且未被任何人篡改。",
+    "englishSource": "A signature scheme is the math your Wallet keys use to sign transactions. It proves a transaction came from you and that no one changed it."
   },
   "signatureSchemePickerDescription": {
     "message": "选择您的钱包密钥如何对 Miden 交易进行签名。",
@@ -5279,6 +5434,18 @@
   "swapReviewHeadline": {
     "message": "将 $offer$ 兑换为约 $request$",
     "englishSource": "Swap $offer$ for about $request$",
+    "placeholders": {
+      "offer": {
+        "content": "$1"
+      },
+      "request": {
+        "content": "$2"
+      }
+    }
+  },
+  "swapReviewHeadlinePrivate": {
+    "message": "将 $offer$ 私密兑换为约 $request$",
+    "englishSource": "Swap Privately $offer$ for about $request$",
     "placeholders": {
       "offer": {
         "content": "$1"
@@ -7743,6 +7910,14 @@
     "message": "全屏显示按钮",
     "englishSource": "Show fullscreen button"
   },
+  "depositWithoutConnectingWallet": {
+    "message": "无需连接钱包即可存款",
+    "englishSource": "Deposit without connecting a wallet"
+  },
+  "depositWithoutConnectingWalletDescription": {
+    "message": "请将资金发送至存款地址",
+    "englishSource": "Send funds to a deposit address instead"
+  },
   "devNominalUnquotedPrice": {
     "message": "未加引号的代币价值设为 1 美元（仅限测试网）",
     "englishSource": "Value unquoted tokens at $1 (test networks only)"
@@ -9001,6 +9176,14 @@
   "bridgeConnectTestWalletBody": {
     "message": "切勿连接存有真实资金的钱包。",
     "englishSource": "Never connect a wallet holding real funds."
+  },
+  "bridgeConnectOtherChainAction": {
+    "message": "从另一条链存入",
+    "englishSource": "Deposit from another chain"
+  },
+  "bridgeConnectOtherChainHint": {
+    "message": "通过 NEAR Intents 实现，无需连接钱包。",
+    "englishSource": "Through NEAR Intents, with no wallet to connect."
   },
   "bridgeChooseRoute": {
     "message": "选择路径",
@@ -11471,6 +11654,10 @@
       }
     }
   },
+  "depositFlowShowAddress": {
+    "message": "显示存款地址",
+    "englishSource": "Show deposit address"
+  },
   "depositFlowSlideToShowAddress": {
     "message": "滑动显示存款地址",
     "englishSource": "Slide to show deposit address"
@@ -11631,6 +11818,26 @@
       }
     }
   },
+  "depositFlowPendingReceived": {
+    "message": "已收到存款。点击完成。",
+    "englishSource": "Deposit received. Tap to finish."
+  },
+  "depositFlowPendingFrom": {
+    "message": "$amount$来自$network$",
+    "englishSource": "$amount$ from $network$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      },
+      "network": {
+        "content": "$2"
+      }
+    }
+  },
+  "depositFlowArrivalNotice": {
+    "message": "我们已收到您的存款。点击查看详情。",
+    "englishSource": "We see your deposit. Tap to follow it."
+  },
   "depositFlowAddressExpiresIn": {
     "message": "地址将在",
     "englishSource": "Address expires in"
@@ -11656,6 +11863,19 @@
   "depositFlowPartialRestBody": {
     "message": "其余内容请发送至此地址。",
     "englishSource": "Send the rest to this address."
+  },
+  "depositFlowNearExpiredBody": {
+    "message": "发起新的存款操作以获取新的存款地址。",
+    "englishSource": "Start a new deposit to get a new deposit address."
+  },
+  "depositFlowNearRefunded": {
+    "message": "NEAR Intents 无法完成此次存款，已将资金退还至 $address$。",
+    "englishSource": "NEAR Intents could not complete this deposit and refunded it to $address$.",
+    "placeholders": {
+      "address": {
+        "content": "$1"
+      }
+    }
   },
   "midenNameUnsupportedNetwork": {
     "message": "该网络不支持“中间名”。",
@@ -12090,9 +12310,25 @@
     "message": "中继未发送存款。您的资金仍留在您的存款地址中。请稍后重试。",
     "englishSource": "The relay did not send the deposit. Your funds are still at your deposit address. Try again later."
   },
+  "depositFlowRelayAgain": {
+    "message": "请重试",
+    "englishSource": "Try again"
+  },
   "depositFlowRelayFeeUnavailable": {
     "message": "该代币目前不支持中继费。请稍后再试。",
     "englishSource": "The relay fee is not available for this token now. Try again later."
+  },
+  "depositFlowFundsShort": {
+    "message": "您的充值地址余额不足以完成此次充值，因此未发送任何资金。可能是之前的充值已使用了这些资金。在再次充值前，请查看“交易记录”。",
+    "englishSource": "Your deposit address holds less than this deposit, so nothing was sent. An earlier deposit possibly used the funds. Look in Activity before you send more."
+  },
+  "depositFlowRelayerUnfunded": {
+    "message": "目前该网络不支持向该地址存入资金。请稍后再试。",
+    "englishSource": "Deposits to an address are not available on this network now. Try again later."
+  },
+  "depositFlowRelayMismatch": {
+    "message": "目前无法向该地址充值。该充值服务与本钱包的配置不匹配。",
+    "englishSource": "Deposits to an address are not available now. The deposit service does not match the configuration of this wallet."
   },
   "depositFlowRelayFeeAboveReserve": {
     "message": "中继费目前已超过您审核中的费用，因此未发送任何资金。您的资金仍存放在您的存款地址中。请稍后再试。",
@@ -12184,9 +12420,17 @@
     "message": "Circle xReserve",
     "englishSource": "Circle xReserve"
   },
+  "depositFlowNearRoute": {
+    "message": "NEAR 意图",
+    "englishSource": "NEAR Intents"
+  },
   "depositFlowNearArrives": {
     "message": "2 至 3 分钟",
     "englishSource": "2 to 3 minutes"
+  },
+  "depositFlowNearGasIncluded": {
+    "message": "包含在费用中",
+    "englishSource": "Included in fee"
   },
   "depositFlowUnavailableTitle": {
     "message": "不支持存款",
@@ -12268,5 +12512,5477 @@
   "depositFlowDepositAgain": {
     "message": "再次存入",
     "englishSource": "Deposit again"
+  },
+  "authReasonPerpsWithdraw": {
+    "message": "确认永续合约提现",
+    "englishSource": "Confirm Perpetuals withdrawal"
+  },
+  "authReasonPerpsSpotSend": {
+    "message": "确认永续合约现货划转",
+    "englishSource": "Confirm Perpetuals spot transfer"
+  },
+  "perps": {
+    "message": "永续",
+    "englishSource": "Perps"
+  },
+  "perpsPositionsCount": {
+    "message": "$count$ 持仓",
+    "englishSource": "$count$ open",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsOpenPerps": {
+    "message": "打开永续合约",
+    "englishSource": "Open Perpetuals"
+  },
+  "perpsOnboardingTitle": {
+    "message": "交易永续合约",
+    "englishSource": "Trade Perpetuals"
+  },
+  "perpsOnboardingSubtitle": {
+    "message": "依托 Hyperliquid L1，畅享 100+ 市场最高 $maxLeverage$ 倍杠杆。",
+    "englishSource": "Up to $maxLeverage$x leverage across 100+ markets powered by Hyperliquid L1.",
+    "placeholders": {
+      "maxleverage": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsOnboardingShieldedTitle": {
+    "message": "隐私资金入金与独立交易地址",
+    "englishSource": "Shielded funding & unlinkable trading address"
+  },
+  "perpsOnboardingShieldedBody": {
+    "message": "从 Miden 使用隐私 USDCx 入金至与 Miden 身份隔离的专用交易地址。",
+    "englishSource": "Fund from Miden with shielded USDCx into a dedicated trading address isolated from your Miden identity."
+  },
+  "perpsOnboardingActivationTitle": {
+    "message": "一次性 $1.00 USDC 激活费",
+    "englishSource": "One-time $1.00 USDC activation fee"
+  },
+  "perpsOnboardingActivationBody": {
+    "message": "每个交易地址首次接收保证金时，HyperCore 会一次性扣除 $1.00 USDC。",
+    "englishSource": "HyperCore deducts a one-time $1.00 USDC fee the first time each trading address receives margin."
+  },
+  "perpsOnboardingRiskTitle": {
+    "message": "高杠杆风险提示",
+    "englishSource": "High leverage risk"
+  },
+  "perpsOnboardingRiskBody": {
+    "message": "若市场走势不利于保证金，杠杆仓位可能迅速被强平。",
+    "englishSource": "Leveraged positions can be liquidated rapidly if the market moves against your margin."
+  },
+  "perpsOnboardingAcceptLabel": {
+    "message": "我已知晓交易风险及每个新交易地址 $1.00 的激活费用。",
+    "englishSource": "I understand the risks and the $1.00 activation fee per new trading address."
+  },
+  "perpsOnboardingContinue": {
+    "message": "开始交易",
+    "englishSource": "Start Trading"
+  },
+  "perpsCloseOnlyTitle": {
+    "message": "仅平仓安全模式",
+    "englishSource": "Close-Only Safe Mode"
+  },
+  "perpsCloseOnlyBody": {
+    "message": "当前区域暂停开仓与入金。您仍可撤单、平仓和提现。",
+    "englishSource": "New trades and deposits are paused in your region or by configuration. You can cancel open orders, close positions, and withdraw funds."
+  },
+  "perpsTotalEquity": {
+    "message": "账户总权益",
+    "englishSource": "Total Equity"
+  },
+  "perpsMarginUsed": {
+    "message": "已用保证金",
+    "englishSource": "Margin Used"
+  },
+  "perpsWithdrawable": {
+    "message": "可提现金额",
+    "englishSource": "Withdrawable"
+  },
+  "perpsSpotUsdc": {
+    "message": "现货 USDC",
+    "englishSource": "Spot USDC"
+  },
+  "perpsDeposit": {
+    "message": "充值",
+    "englishSource": "Deposit"
+  },
+  "perpsWithdraw": {
+    "message": "提现",
+    "englishSource": "Withdraw"
+  },
+  "perpsHistory": {
+    "message": "历史",
+    "englishSource": "History"
+  },
+  "perpsOpenPositions": {
+    "message": "当前持仓",
+    "englishSource": "Open Positions"
+  },
+  "perpsOpenOrders": {
+    "message": "当前挂单",
+    "englishSource": "Open Orders"
+  },
+  "perpsOpenOrdersCount": {
+    "message": "$count$ 个挂单",
+    "englishSource": "$count$ Open Orders",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsNoOpenOrders": {
+    "message": "暂无挂单",
+    "englishSource": "No open orders"
+  },
+  "perpsCancelOrder": {
+    "message": "撤单",
+    "englishSource": "Cancel"
+  },
+  "perpsCancelOrderFailed": {
+    "message": "撤单失败",
+    "englishSource": "Could not cancel order"
+  },
+  "perpsReduceOnlyTag": {
+    "message": "只减仓",
+    "englishSource": "Reduce-Only"
+  },
+  "perpsMarkets": {
+    "message": "市场",
+    "englishSource": "Markets"
+  },
+  "perpsMarketFilterAll": {
+    "message": "全部",
+    "englishSource": "All"
+  },
+  "perpsMarketFilterVolume": {
+    "message": "成交额",
+    "englishSource": "Volume"
+  },
+  "perpsMarketFilterFunding": {
+    "message": "资金费率",
+    "englishSource": "Funding"
+  },
+  "perpsSearchMarkets": {
+    "message": "搜索市场",
+    "englishSource": "Search markets"
+  },
+  "perpsNoMarketsMatch": {
+    "message": "无匹配市场。",
+    "englishSource": "No markets match your search."
+  },
+  "perpsStaleFeedBanner": {
+    "message": "实时价格已过期，已暂停开新仓。",
+    "englishSource": "Live price feed is delayed. New position opens are paused."
+  },
+  "perpsLong": {
+    "message": "做多",
+    "englishSource": "Long"
+  },
+  "perpsShort": {
+    "message": "做空",
+    "englishSource": "Short"
+  },
+  "perpsDistanceToLiq": {
+    "message": "距强平 $pct$%",
+    "englishSource": "$pct$% to liq",
+    "placeholders": {
+      "pct": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsNoLiqRisk": {
+    "message": "无强平风险",
+    "englishSource": "No liq risk"
+  },
+  "perpsHealthAriaLabel": {
+    "message": "仓位保证金健康度",
+    "englishSource": "Position liquidation health"
+  },
+  "perpsSettingsTitle": {
+    "message": "永续设置",
+    "englishSource": "Perps Settings"
+  },
+  "perpsSettingsButton": {
+    "message": "永续设置",
+    "englishSource": "Perps settings"
+  },
+  "perpsProModeLabel": {
+    "message": "专业模式",
+    "englishSource": "Pro Mode"
+  },
+  "perpsProModeDescription": {
+    "message": "显示 K 线图、L2 盘口深度、限价/止损单与 TIF 选项。",
+    "englishSource": "Show candlesticks, L2 order book, limit/stop orders, and TIF controls."
+  },
+  "perpsSlippageLabel": {
+    "message": "默认最大滑点",
+    "englishSource": "Default Max Slippage"
+  },
+  "perpsBuilderFeeLabel": {
+    "message": "钱包构建者费率",
+    "englishSource": "Wallet Builder Fee"
+  },
+  "perpsBuilderFeeValue": {
+    "message": "$bps$ bps",
+    "englishSource": "$bps$ bps",
+    "placeholders": {
+      "bps": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsRecoveryLinkTitle": {
+    "message": "地址恢复",
+    "englishSource": "Address Recovery"
+  },
+  "perpsRecoveryLinkSubtitle": {
+    "message": "扫描确定性派生交易地址的既有资产。",
+    "englishSource": "Scan deterministic trading addresses for existing funds."
+  },
+  "perpsTradingAddressTitle": {
+    "message": "交易地址",
+    "englishSource": "Trading Addresses"
+  },
+  "perpsSwitchAddressLabel": {
+    "message": "切换交易地址",
+    "englishSource": "Switch trading address"
+  },
+  "perpsDefaultAddressName": {
+    "message": "交易地址 #$num$",
+    "englishSource": "Trading Address #$num$",
+    "placeholders": {
+      "num": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsActivatedBadge": {
+    "message": "已激活",
+    "englishSource": "Activated"
+  },
+  "perpsUnactivatedBadge": {
+    "message": "新地址 · $1",
+    "englishSource": "New · $1 init fee"
+  },
+  "perpsRenameAddress": {
+    "message": "重命名",
+    "englishSource": "Rename"
+  },
+  "perpsSaveAlias": {
+    "message": "保存",
+    "englishSource": "Save"
+  },
+  "perpsAliasPlaceholder": {
+    "message": "地址别名",
+    "englishSource": "Address nickname"
+  },
+  "perpsCreateAddress": {
+    "message": "创建新地址",
+    "englishSource": "Create New Address"
+  },
+  "perpsCreateAddressCapReached": {
+    "message": "已有连续 5 个未充值地址，请先充值后再创建。",
+    "englishSource": "You already have 5 consecutive unfunded addresses. Fund one before creating more."
+  },
+  "perpsCreateWarningTitle": {
+    "message": "HyperCore $1.00 激活费用",
+    "englishSource": "HyperCore $1.00 Activation Fee"
+  },
+  "perpsCreateWarningBody": {
+    "message": "新地址可保持链上仓位去关联，但首次充值时 HyperCore 会扣除 $1.00 USDC。已激活地址无初始化费用。",
+    "englishSource": "A new trading address keeps positions unlinkable on-chain, but HyperCore charges a one-time 1.00 USDC fee on its first deposit. Already-activated addresses have no init fee."
+  },
+  "perpsCreateWarningConfirm": {
+    "message": "创建（首充扣 $1.00）",
+    "englishSource": "Create ($1.00 first deposit)"
+  },
+  "perpsCancel": {
+    "message": "取消",
+    "englishSource": "Cancel"
+  },
+  "perpsStatusLiquidated": {
+    "message": "已强平",
+    "englishSource": "Liquidated"
+  },
+  "perpsStatusRejected": {
+    "message": "已拒绝",
+    "englishSource": "Rejected"
+  },
+  "perpsStatusTriggered": {
+    "message": "已触发",
+    "englishSource": "Triggered"
+  },
+  "perpsFundingQuoteFailed": {
+    "message": "获取入金报价失败，请重试。",
+    "englishSource": "Could not fetch a funding quote. Try again."
+  },
+  "perpsFundingSubmitFailed": {
+    "message": "无法提交入金转账。",
+    "englishSource": "Funding transfer could not be submitted."
+  },
+  "perpsOrderSubmitFailed": {
+    "message": "下单失败，请检查保证金并重试。",
+    "englishSource": "Could not submit order. Check margin and try again."
+  },
+  "perpsOrderValidationError": {
+    "message": "请检查下单参数。",
+    "englishSource": "Check your order parameters before submitting."
+  },
+  "perpsPositionActionFailed": {
+    "message": "无法更新仓位。",
+    "englishSource": "Could not update position. Try again."
+  },
+  "perpsRecoveryFailed": {
+    "message": "地址扫描失败，请重试。",
+    "englishSource": "Address scan failed. Try again."
+  },
+  "perpsWithdrawFailed": {
+    "message": "提现失败，请重试。",
+    "englishSource": "Withdrawal failed. Try again."
+  },
+  "perpsErrorInvalidTakeProfit": {
+    "message": "止盈价必须大于 0。",
+    "englishSource": "Take Profit must be a positive price."
+  },
+  "perpsErrorTpAboveEntryRequired": {
+    "message": "做多止盈价需高于入场价。",
+    "englishSource": "Take Profit must be above entry price for a Long."
+  },
+  "perpsErrorTpBelowEntryRequired": {
+    "message": "做空止盈价需低于入场价。",
+    "englishSource": "Take Profit must be below entry price for a Short."
+  },
+  "perpsErrorInvalidStopLoss": {
+    "message": "止损价必须大于 0。",
+    "englishSource": "Stop Loss must be a positive price."
+  },
+  "perpsErrorSlBelowEntryRequired": {
+    "message": "做多止损价需低于入场价。",
+    "englishSource": "Stop Loss must be below entry price for a Long."
+  },
+  "perpsErrorSlAboveEntryRequired": {
+    "message": "做空止损价需高于入场价。",
+    "englishSource": "Stop Loss must be above entry price for a Short."
+  },
+  "perpsErrorSlPastLiquidation": {
+    "message": "警告：止损价超出预估强平价，可能无法在强平前触发。",
+    "englishSource": "Warning: Stop Loss is past your estimated liquidation price and may not trigger before liquidation."
+  },
+  "perpsMarketTitle": {
+    "message": "$coin$-USD",
+    "englishSource": "$coin$-USD",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsMarkPrice": {
+    "message": "标记价",
+    "englishSource": "Mark"
+  },
+  "perps24hChange": {
+    "message": "24h 涨跌",
+    "englishSource": "24h Change"
+  },
+  "perpsFundingRate": {
+    "message": "资金费率/时",
+    "englishSource": "Funding / hr"
+  },
+  "perpsOpenInterest": {
+    "message": "未平仓量",
+    "englishSource": "Open Interest"
+  },
+  "perpsChartTab": {
+    "message": "图表",
+    "englishSource": "Chart"
+  },
+  "perpsOrderBookTab": {
+    "message": "盘口深度",
+    "englishSource": "Order Book"
+  },
+  "perpsPriceColumn": {
+    "message": "价格",
+    "englishSource": "Price"
+  },
+  "perpsSizeColumn": {
+    "message": "数量",
+    "englishSource": "Size"
+  },
+  "perpsSpreadLabel": {
+    "message": "价差",
+    "englishSource": "Spread"
+  },
+  "perpsOrderBookEmpty": {
+    "message": "暂无盘口数据。",
+    "englishSource": "No order book depth available."
+  },
+  "perpsChartEmpty": {
+    "message": "暂无价格数据。",
+    "englishSource": "No price history available."
+  },
+  "perpsChartLoading": {
+    "message": "加载图表中…",
+    "englishSource": "Loading chart…"
+  },
+  "perpsEntryLineLabel": {
+    "message": "入场",
+    "englishSource": "Entry"
+  },
+  "perpsLiqLineLabel": {
+    "message": "强平",
+    "englishSource": "Liq"
+  },
+  "perpsOpenLongCta": {
+    "message": "做多 $coin$",
+    "englishSource": "Long $coin$",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsOpenShortCta": {
+    "message": "做空 $coin$",
+    "englishSource": "Short $coin$",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsIntervalLabel": {
+    "message": "图表周期",
+    "englishSource": "Chart interval"
+  },
+  "perpsInterval15m": {
+    "message": "15m",
+    "englishSource": "15m"
+  },
+  "perpsInterval1h": {
+    "message": "1h",
+    "englishSource": "1h"
+  },
+  "perpsInterval4h": {
+    "message": "4h",
+    "englishSource": "4h"
+  },
+  "perpsInterval1d": {
+    "message": "1d",
+    "englishSource": "1d"
+  },
+  "perpsTradeTitle": {
+    "message": "交易 $coin$",
+    "englishSource": "Trade $coin$",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsOrderTypeMarket": {
+    "message": "市价",
+    "englishSource": "Market"
+  },
+  "perpsOrderTypeLimit": {
+    "message": "限价",
+    "englishSource": "Limit"
+  },
+  "perpsOrderTypeStopMarket": {
+    "message": "止损市价",
+    "englishSource": "Stop Mkt"
+  },
+  "perpsOrderTypeStopLimit": {
+    "message": "止损限价",
+    "englishSource": "Stop Lmt"
+  },
+  "perpsMarginCross": {
+    "message": "全仓",
+    "englishSource": "Cross"
+  },
+  "perpsMarginIsolated": {
+    "message": "逐仓",
+    "englishSource": "Isolated"
+  },
+  "perpsOnlyIsolatedNotice": {
+    "message": "该市场仅支持逐仓保证金。",
+    "englishSource": "This market supports Isolated margin only."
+  },
+  "perpsLeverageLabel": {
+    "message": "杠杆倍数",
+    "englishSource": "Leverage"
+  },
+  "perpsLimitPriceLabel": {
+    "message": "委托价格",
+    "englishSource": "Limit price"
+  },
+  "perpsTriggerPriceLabel": {
+    "message": "触发价格",
+    "englishSource": "Trigger price"
+  },
+  "perpsSizeLabel": {
+    "message": "数量 ($coin$)",
+    "englishSource": "Size ($coin$)",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsSizePlaceholder": {
+    "message": "0.00",
+    "englishSource": "0.00"
+  },
+  "perpsTifLabel": {
+    "message": "有效方式 (TIF)",
+    "englishSource": "Time in force"
+  },
+  "perpsTifGtc": {
+    "message": "GTC",
+    "englishSource": "GTC"
+  },
+  "perpsTifIoc": {
+    "message": "IOC",
+    "englishSource": "IOC"
+  },
+  "perpsTifAlo": {
+    "message": "ALO",
+    "englishSource": "ALO"
+  },
+  "perpsReduceOnlyLabel": {
+    "message": "只减仓",
+    "englishSource": "Reduce-Only"
+  },
+  "perpsTpLabel": {
+    "message": "止盈（可选）",
+    "englishSource": "Take Profit (optional)"
+  },
+  "perpsSlLabel": {
+    "message": "止损（可选）",
+    "englishSource": "Stop Loss (optional)"
+  },
+  "perpsPricePlaceholder": {
+    "message": "0.00",
+    "englishSource": "0.00"
+  },
+  "perpsAvailableMargin": {
+    "message": "可用：$amount$",
+    "englishSource": "Available: $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsMinNotionalError": {
+    "message": "最小委托名义价值为 $min$ USDC。",
+    "englishSource": "Minimum order notional is $min$ USDC.",
+    "placeholders": {
+      "min": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsInsufficientMarginTitle": {
+    "message": "保证金不足",
+    "englishSource": "Not enough margin"
+  },
+  "perpsInsufficientMarginBody": {
+    "message": "该委托需 $required$ USDC 保证金。",
+    "englishSource": "This order requires $required$ USDC in margin.",
+    "placeholders": {
+      "required": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsQuickFundCta": {
+    "message": "从 Miden 充值",
+    "englishSource": "Fund from Miden"
+  },
+  "perpsUnactivatedFeeNotice": {
+    "message": "向此地址首次充值将扣除 $1.00 USDC HyperCore 激活费。",
+    "englishSource": "First deposit to this trading address deducts a $1.00 USDC HyperCore activation fee."
+  },
+  "perpsUnactivatedActivationShort": {
+    "message": "含 -$1.00 激活费",
+    "englishSource": "Includes -$1.00 activation fee"
+  },
+  "perpsOneWayPreviewLabel": {
+    "message": "成交后净持仓",
+    "englishSource": "Net position after fill"
+  },
+  "perpsOneWayEffectOpen": {
+    "message": "开立 $side$ $size$ $coin$",
+    "englishSource": "Opens $side$ $size$ $coin$",
+    "placeholders": {
+      "side": {
+        "content": "$1"
+      },
+      "size": {
+        "content": "$2"
+      },
+      "coin": {
+        "content": "$3"
+      }
+    }
+  },
+  "perpsOneWayEffectIncrease": {
+    "message": "$side$ 加仓至 $size$ $coin$",
+    "englishSource": "Increases $side$ to $size$ $coin$",
+    "placeholders": {
+      "side": {
+        "content": "$1"
+      },
+      "size": {
+        "content": "$2"
+      },
+      "coin": {
+        "content": "$3"
+      }
+    }
+  },
+  "perpsOneWayEffectReduce": {
+    "message": "减仓至 $size$ $coin$",
+    "englishSource": "Reduces position to $size$ $coin$",
+    "placeholders": {
+      "size": {
+        "content": "$1"
+      },
+      "coin": {
+        "content": "$2"
+      }
+    }
+  },
+  "perpsOneWayEffectClose": {
+    "message": "全部平仓",
+    "englishSource": "Closes position completely"
+  },
+  "perpsOneWayEffectFlip": {
+    "message": "反手至 $side$ $size$ $coin$",
+    "englishSource": "Flips to $side$ $size$ $coin$",
+    "placeholders": {
+      "side": {
+        "content": "$1"
+      },
+      "size": {
+        "content": "$2"
+      },
+      "coin": {
+        "content": "$3"
+      }
+    }
+  },
+  "perpsEstEntry": {
+    "message": "预估成交",
+    "englishSource": "Est. Entry"
+  },
+  "perpsEstLiqPrice": {
+    "message": "预估强平",
+    "englishSource": "Est. Liq"
+  },
+  "perpsReqMargin": {
+    "message": "所需保证金",
+    "englishSource": "Req. Margin"
+  },
+  "perpsEstFee": {
+    "message": "预估手续费",
+    "englishSource": "Est. Fee"
+  },
+  "perpsSwipeLong": {
+    "message": "滑动做多",
+    "englishSource": "Swipe to Long"
+  },
+  "perpsSwipeShort": {
+    "message": "滑动做空",
+    "englishSource": "Swipe to Short"
+  },
+  "perpsSwipeSubmitting": {
+    "message": "提交委托中…",
+    "englishSource": "Submitting order…"
+  },
+  "perpsStaleOpenBlocked": {
+    "message": "实时价格已过期，已暂停开仓，只减仓平仓仍可用。",
+    "englishSource": "Price feed is delayed. New opens are paused; Reduce-Only closes remain active."
+  },
+  "perpsOrderPlaced": {
+    "message": "委托已提交",
+    "englishSource": "Order submitted"
+  },
+  "perpsQuickFundTitle": {
+    "message": "充值交易地址",
+    "englishSource": "Fund Trading Address"
+  },
+  "perpsFundingRailNear": {
+    "message": "Miden USDCx -> HyperCore (NEAR 1Click)",
+    "englishSource": "Miden USDCx -> HyperCore (NEAR 1Click)"
+  },
+  "perpsFundingRailCctp": {
+    "message": "Miden USDCx -> Arbitrum (Circle CCTP)",
+    "englishSource": "Miden USDCx -> Arbitrum (Circle CCTP)"
+  },
+  "perpsFundingRailUnavailable": {
+    "message": "未配置充值通道。",
+    "englishSource": "No funding route is currently configured."
+  },
+  "perpsFundingAmountLabel": {
+    "message": "金额 (USDC)",
+    "englishSource": "Amount (USDC)"
+  },
+  "perpsFundingFeeRow": {
+    "message": "跨链桥费",
+    "englishSource": "Bridge fee"
+  },
+  "perpsFundingInitFeeRow": {
+    "message": "HyperCore 激活费",
+    "englishSource": "HyperCore activation fee"
+  },
+  "perpsFundingNetRow": {
+    "message": "预估可用保证金",
+    "englishSource": "Estimated trading margin"
+  },
+  "perpsFundingEtaRow": {
+    "message": "预计到账",
+    "englishSource": "Estimated arrival"
+  },
+  "perpsFundingEtaSeconds": {
+    "message": "~$seconds$秒",
+    "englishSource": "~$seconds$s",
+    "placeholders": {
+      "seconds": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsFundingConfirmCta": {
+    "message": "充值 $amount$ USDC",
+    "englishSource": "Deposit $amount$ USDC",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsFundingGoFullDeposit": {
+    "message": "打开完整充值页",
+    "englishSource": "Open full Deposit screen"
+  },
+  "perpsPositionTitle": {
+    "message": "$coin$ 仓位",
+    "englishSource": "$coin$ Position",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsPositionSizeLabel": {
+    "message": "持仓数量",
+    "englishSource": "Size"
+  },
+  "perpsEntryPriceLabel": {
+    "message": "入场均价",
+    "englishSource": "Entry price"
+  },
+  "perpsUnrealizedPnlLabel": {
+    "message": "未实现盈亏",
+    "englishSource": "Unrealized PnL"
+  },
+  "perpsMarginLabel": {
+    "message": "保证金",
+    "englishSource": "Margin"
+  },
+  "perpsFundingSinceOpen": {
+    "message": "累计资金费",
+    "englishSource": "Funding since open"
+  },
+  "perpsSharePnlCta": {
+    "message": "分享收益",
+    "englishSource": "Share PnL"
+  },
+  "perpsClosePositionCta": {
+    "message": "平仓",
+    "englishSource": "Close Position"
+  },
+  "perpsReversePositionCta": {
+    "message": "反手",
+    "englishSource": "Reverse"
+  },
+  "perpsEditTpSlCta": {
+    "message": "止盈/止损",
+    "englishSource": "TP / SL"
+  },
+  "perpsAddRemoveMarginCta": {
+    "message": "调整保证金",
+    "englishSource": "Margin"
+  },
+  "perpsPositionNotFound": {
+    "message": "无 $coin$ 活跃仓位。",
+    "englishSource": "No active position for $coin$.",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsCloseDrawerTitle": {
+    "message": "平仓 $coin$",
+    "englishSource": "Close $coin$",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsCloseConfirmCta": {
+    "message": "平仓 $pct$% ($size$ $coin$)",
+    "englishSource": "Close $pct$% ($size$ $coin$)",
+    "placeholders": {
+      "pct": {
+        "content": "$1"
+      },
+      "size": {
+        "content": "$2"
+      },
+      "coin": {
+        "content": "$3"
+      }
+    }
+  },
+  "perpsMarginDrawerTitle": {
+    "message": "调整保证金 ($coin$)",
+    "englishSource": "Adjust Margin ($coin$)",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsMarginAddTab": {
+    "message": "增加",
+    "englishSource": "Add"
+  },
+  "perpsMarginRemoveTab": {
+    "message": "减少",
+    "englishSource": "Remove"
+  },
+  "perpsMarginAmountLabel": {
+    "message": "保证金金额 (USDC)",
+    "englishSource": "Margin amount (USDC)"
+  },
+  "perpsMarginConfirmCta": {
+    "message": "更新保证金",
+    "englishSource": "Update Margin"
+  },
+  "perpsReverseDrawerTitle": {
+    "message": "反手 $coin$ 仓位",
+    "englishSource": "Reverse $coin$ Position",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsReverseDescription": {
+    "message": "通过一笔市价单平掉 $size$ $coin$ 并在反方向开立 $size$ $coin$。",
+    "englishSource": "Closes your $size$ $coin$ position and opens $size$ $coin$ in the opposite direction via one market order.",
+    "placeholders": {
+      "size": {
+        "content": "$3"
+      },
+      "coin": {
+        "content": "$4"
+      }
+    }
+  },
+  "perpsReverseBlockedCloseOnly": {
+    "message": "仅平仓模式下已禁用反手。",
+    "englishSource": "Reversing positions is disabled in Close-Only Safe Mode."
+  },
+  "perpsReverseConfirmCta": {
+    "message": "反手为 $side$",
+    "englishSource": "Reverse to $side$",
+    "placeholders": {
+      "side": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsTpSlDrawerTitle": {
+    "message": "编辑止盈/止损 ($coin$)",
+    "englishSource": "Edit TP / SL ($coin$)",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsTpSlConfirmCta": {
+    "message": "保存止盈/止损",
+    "englishSource": "Save TP / SL"
+  },
+  "perpsShareModalTitle": {
+    "message": "分享仓位盈亏",
+    "englishSource": "Share Position PnL"
+  },
+  "perpsShareShowDollarLabel": {
+    "message": "显示 $ 盈亏金额",
+    "englishSource": "Show $ PnL amount"
+  },
+  "perpsShareDownloadCta": {
+    "message": "下载 PNG",
+    "englishSource": "Download PNG"
+  },
+  "perpsShareCopyCta": {
+    "message": "复制图片",
+    "englishSource": "Copy Image"
+  },
+  "perpsShareCopied": {
+    "message": "已复制",
+    "englishSource": "Copied image"
+  },
+  "perpsShareRoiLabel": {
+    "message": "ROE",
+    "englishSource": "ROE"
+  },
+  "perpsDepositTitle": {
+    "message": "充值 USDC",
+    "englishSource": "Deposit USDC"
+  },
+  "perpsDepositSelectAddress": {
+    "message": "目标交易地址",
+    "englishSource": "Destination trading address"
+  },
+  "perpsDepositConfirmCta": {
+    "message": "提交充值",
+    "englishSource": "Submit Deposit"
+  },
+  "perpsDepositSubmitted": {
+    "message": "充值已提交",
+    "englishSource": "Deposit submitted"
+  },
+  "perpsWithdrawTitle": {
+    "message": "提现 USDC",
+    "englishSource": "Withdraw USDC"
+  },
+  "perpsWithdrawAmountLabel": {
+    "message": "提现金额 (USDC)",
+    "englishSource": "Withdraw amount (USDC)"
+  },
+  "perpsWithdrawMinError": {
+    "message": "最小提现金额为 $min$ USDC。",
+    "englishSource": "Minimum withdrawal is $min$ USDC.",
+    "placeholders": {
+      "min": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsWithdrawFeeNotice": {
+    "message": "HyperCore 对每笔提现固定收取 $1.00 USDC Arbitrum 桥接费。",
+    "englishSource": "HyperCore charges a flat $1.00 USDC Arbitrum bridge fee per withdrawal."
+  },
+  "perpsWithdrawNetRow": {
+    "message": "预估到账 (USDC)",
+    "englishSource": "Estimated arrival (USDC)"
+  },
+  "perpsWithdrawConfirmCta": {
+    "message": "提现 $amount$ USDC",
+    "englishSource": "Withdraw $amount$ USDC",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsWithdrawSubmitted": {
+    "message": "提现已提交",
+    "englishSource": "Withdrawal submitted"
+  },
+  "perpsTransferPerpSpotTitle": {
+    "message": "永续 <-> 现货划转",
+    "englishSource": "Transfer Perp <-> Spot"
+  },
+  "perpsTransferToSpotCta": {
+    "message": "划转至现货 ($amount$)",
+    "englishSource": "Move to Spot ($amount$)",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsTransferToPerpCta": {
+    "message": "现货 -> 永续 ($amount$)",
+    "englishSource": "Move Spot -> Perp ($amount$)",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsSpotAvailableLabel": {
+    "message": "现货 USDC：$amount$",
+    "englishSource": "Spot USDC: $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsHistoryTitle": {
+    "message": "永续记录",
+    "englishSource": "Perps History"
+  },
+  "perpsHistoryTabFills": {
+    "message": "成交",
+    "englishSource": "Fills"
+  },
+  "perpsHistoryTabFunding": {
+    "message": "资金费",
+    "englishSource": "Funding"
+  },
+  "perpsHistoryTabOrders": {
+    "message": "挂单",
+    "englishSource": "Orders"
+  },
+  "perpsHistoryTabTransfers": {
+    "message": "划转",
+    "englishSource": "Transfers"
+  },
+  "perpsHistoryEmpty": {
+    "message": "暂无记录。",
+    "englishSource": "No activity recorded yet."
+  },
+  "perpsHistoryFillFee": {
+    "message": "手续费：$fee$",
+    "englishSource": "Fee: $fee$",
+    "placeholders": {
+      "fee": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsHistoryClosedPnl": {
+    "message": "已实现：$pnl$",
+    "englishSource": "Realized: $pnl$",
+    "placeholders": {
+      "pnl": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsRecoveryTitle": {
+    "message": "交易地址恢复",
+    "englishSource": "Trading Address Recovery"
+  },
+  "perpsRecoveryDescription": {
+    "message": "按间隔上限 5 扫描确定性派生地址在 HyperCore 的余额与激活状态。",
+    "englishSource": "Scans deterministic addresses derived from your wallet key up to gap limit 5 for HyperCore balances or activation."
+  },
+  "perpsRecoveryRunScan": {
+    "message": "运行扫描",
+    "englishSource": "Run Gap-Limit Scan"
+  },
+  "perpsRecoveryScanNext": {
+    "message": "继续扫描 10 个",
+    "englishSource": "Scan next 10"
+  },
+  "perpsRecoveryScanning": {
+    "message": "正在扫描地址…",
+    "englishSource": "Scanning addresses…"
+  },
+  "perpsRecoveryFoundCount": {
+    "message": "发现 $count$ 个已激活地址",
+    "englishSource": "Discovered $count$ activated addresses",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsRecoveryNoneFound": {
+    "message": "扫描范围内未发现已激活地址。",
+    "englishSource": "No activated trading addresses found in scanned range."
+  },
+  "perpsRecoveryScannedRange": {
+    "message": "已扫描索引 0 – $highest$",
+    "englishSource": "Scanned indices 0 – $highest$",
+    "placeholders": {
+      "highest": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsAlertUrgentTitle": {
+    "message": "紧急仓位警报",
+    "englishSource": "Urgent position alert"
+  },
+  "perpsAlertCautionTitle": {
+    "message": "仓位健康度警告",
+    "englishSource": "Position health warning"
+  },
+  "perpsAlertMarginBody": {
+    "message": "请打开 Miden Wallet 查看保证金健康状况。",
+    "englishSource": "Open Miden Wallet to review margin health."
+  },
+  "perpsAlertFillTitle": {
+    "message": "订单已成交",
+    "englishSource": "Order executed"
+  },
+  "perpsAlertFillBody": {
+    "message": "请打开 Miden Wallet 查看最新活动记录。",
+    "englishSource": "Open Miden Wallet to view updated activity."
+  },
+  "perpsNotificationChannelName": {
+    "message": "Perps 警报",
+    "englishSource": "Perps Alerts"
+  },
+  "perpsNotificationChannelDescription": {
+    "message": "保护隐私的保证金与订单成交警报",
+    "englishSource": "Privacy-preserving margin and order execution alerts"
+  },
+  "perpsUnavailableNoEvmKey": {
+    "message": "由于此账户没有 EVM 密钥，无法使用 Perps。",
+    "englishSource": "Perps are unavailable for this account because it has no EVM key."
+  },
+  "perpsBurnerLoadFailed": {
+    "message": "无法加载 Perps 交易地址。请重试。",
+    "englishSource": "Unable to load Perps trading addresses. Please try again."
+  },
+  "authReasonPredictionsSpotSend": {
+    "message": "确认预测现货划转",
+    "englishSource": "Confirm Predictions spot transfer"
+  },
+  "authReasonPredictionsWithdraw": {
+    "message": "确认提取预测账户资金",
+    "englishSource": "Confirm Predictions withdrawal"
+  },
+  "commandPredictions": {
+    "message": "预测",
+    "englishSource": "Predict"
+  },
+  "predictions": {
+    "message": "预测市场",
+    "englishSource": "Predictions"
+  },
+  "predictionsActivatedBadge": {
+    "message": "已激活",
+    "englishSource": "Active"
+  },
+  "predictionsActivationFeeRow": {
+    "message": "账户激活费",
+    "englishSource": "Account activation fee"
+  },
+  "predictionsActiveAddressBadge": {
+    "message": "Active",
+    "englishSource": "Active"
+  },
+  "predictionsAlertFillBody": {
+    "message": "打开 Miden 钱包查看最新预测动态。",
+    "englishSource": "Open Miden Wallet to review your outcome activity."
+  },
+  "predictionsAlertFillTitle": {
+    "message": "预测订单已更新",
+    "englishSource": "Prediction order updated"
+  },
+  "predictionsAlertSettledBody": {
+    "message": "打开 Miden 钱包查看最终结算结果。",
+    "englishSource": "Open Miden Wallet to check your settled outcome."
+  },
+  "predictionsAlertSettledTitle": {
+    "message": "预测市场已结算",
+    "englishSource": "Prediction market settled"
+  },
+  "predictionsAllOutcomes": {
+    "message": "全部结果",
+    "englishSource": "All outcomes"
+  },
+  "predictionsAvgEntry": {
+    "message": "均价",
+    "englishSource": "Avg entry"
+  },
+  "predictionsAwaitingSweep": {
+    "message": "正在完成结算...",
+    "englishSource": "Finalizing settlement..."
+  },
+  "predictionsBackToMarkets": {
+    "message": "市场",
+    "englishSource": "Markets"
+  },
+  "predictionsBelowMinNotionalError": {
+    "message": "最低下单金额为 $min$。",
+    "englishSource": "Minimum order value is $min$.",
+    "placeholders": {
+      "min": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsBookEmpty": {
+    "message": "暂无订单簿深度",
+    "englishSource": "No order book liquidity yet"
+  },
+  "predictionsBookPrice": {
+    "message": "价格",
+    "englishSource": "Price"
+  },
+  "predictionsBookShares": {
+    "message": "份额",
+    "englishSource": "Shares"
+  },
+  "predictionsBookSpread": {
+    "message": "价差",
+    "englishSource": "Spread"
+  },
+  "predictionsBurnerLoadErrorBody": {
+    "message": "无法派生预测交易账户，请重新解锁钱包。",
+    "englishSource": "Could not derive isolated prediction trading accounts. Unlock again or use your recovery phrase."
+  },
+  "predictionsBurnerLoadErrorTitle": {
+    "message": "交易账户不可用",
+    "englishSource": "Trading account unavailable"
+  },
+  "predictionsBuy": {
+    "message": "买入",
+    "englishSource": "Buy"
+  },
+  "predictionsBuyMoreCta": {
+    "message": "加仓",
+    "englishSource": "Buy more"
+  },
+  "predictionsBuySide": {
+    "message": "买入 $side$",
+    "englishSource": "Buy $side$",
+    "placeholders": {
+      "side": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsCancelOrder": {
+    "message": "撤单",
+    "englishSource": "Cancel"
+  },
+  "predictionsCancelOrderFailed": {
+    "message": "撤单失败。",
+    "englishSource": "Could not cancel order."
+  },
+  "predictionsCashAvailableLabel": {
+    "message": "可用 USDC 余额",
+    "englishSource": "USDC balance ready to trade"
+  },
+  "predictionsCashAvailableWithAmount": {
+    "message": "可用 $amount$",
+    "englishSource": "Available $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsCategoriesAria": {
+    "message": "市场分类",
+    "englishSource": "Market categories"
+  },
+  "predictionsCategoryAll": {
+    "message": "全部",
+    "englishSource": "All"
+  },
+  "predictionsCategoryCrypto": {
+    "message": "加密",
+    "englishSource": "Crypto"
+  },
+  "predictionsCategoryMacro": {
+    "message": "宏观",
+    "englishSource": "Macro"
+  },
+  "predictionsCategoryOther": {
+    "message": "其他",
+    "englishSource": "Other"
+  },
+  "predictionsCategorySports": {
+    "message": "体育",
+    "englishSource": "Sports"
+  },
+  "predictionsCategoryWatchlist": {
+    "message": "自选",
+    "englishSource": "Watchlist"
+  },
+  "predictionsChartEmpty": {
+    "message": "暂无价格走势",
+    "englishSource": "No price history yet"
+  },
+  "predictionsChartInsufficientHistory": {
+    "message": "交易数据不足，暂无法绘制K线图",
+    "englishSource": "Not enough trading intervals to plot candlesticks yet"
+  },
+  "predictionsChartLoading": {
+    "message": "图表加载中...",
+    "englishSource": "Loading chart..."
+  },
+  "predictionsCloseOnlyBadge": {
+    "message": "仅平仓",
+    "englishSource": "Close-Only"
+  },
+  "predictionsCloseOnlyBannerBody": {
+    "message": "您所在地区已暂停新入金和买入。您可随时卖出持仓并提取 USDC。",
+    "englishSource": "New deposits and buys are disabled in your region. You can sell positions and withdraw USDC anytime."
+  },
+  "predictionsCloseOnlyBannerTitle": {
+    "message": "仅平仓安全模式",
+    "englishSource": "Close-Only Safe Mode"
+  },
+  "predictionsCloseOnlySellOnlyHint": {
+    "message": "当前仅允许卖出已有份额及提取 USDC。",
+    "englishSource": "Only selling existing outcome shares and withdrawing USDC are permitted."
+  },
+  "predictionsCostBasisLabel": {
+    "message": "Cost basis",
+    "englishSource": "Cost basis"
+  },
+  "predictionsCreateAddressButton": {
+    "message": "创建新交易地址",
+    "englishSource": "Create fresh trading address"
+  },
+  "predictionsCreateAddressConfirmBody": {
+    "message": "将从您的钱包派生一个新的隔离预测交易地址。",
+    "englishSource": "Creates a new isolated prediction trading address derived from your wallet. No on-chain fee until funded."
+  },
+  "predictionsCreateAddressConfirmCta": {
+    "message": "创建",
+    "englishSource": "Create"
+  },
+  "predictionsCreateAddressConfirmTitle": {
+    "message": "新建交易地址？",
+    "englishSource": "New trading address?"
+  },
+  "predictionsCurrentValue": {
+    "message": "当前价值",
+    "englishSource": "Current value"
+  },
+  "predictionsDefaultAddressName": {
+    "message": "地址 #$num$",
+    "englishSource": "Address #$num$",
+    "placeholders": {
+      "num": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsDefaultResolutionDescription": {
+    "message": "结果份额将依据 Hyperliquid HIP-4 官方结算规则以 USDC 结算。",
+    "englishSource": "Outcome shares settle in USDC based on official event resolution criteria on Hyperliquid HIP-4."
+  },
+  "predictionsDeposit": {
+    "message": "充值",
+    "englishSource": "Deposit"
+  },
+  "predictionsDepositAmountLabel": {
+    "message": "金额 (USDC)",
+    "englishSource": "Amount (USDC)"
+  },
+  "predictionsDepositSpotFirstHint": {
+    "message": "资金直接存入您的现货 USDC 余额，可立即用于交易。",
+    "englishSource": "Funds credit directly to your Spot USDC balance for immediate outcome share trading."
+  },
+  "predictionsDepositTitle": {
+    "message": "充入 USDC",
+    "englishSource": "Deposit USDC"
+  },
+  "predictionsDestinationAddress": {
+    "message": "目标交易地址",
+    "englishSource": "Trading address"
+  },
+  "predictionsEmptyBookBody": {
+    "message": "Switch to Limit or try another outcome while the order book replenishes.",
+    "englishSource": "Switch to Limit or try another outcome while the order book replenishes."
+  },
+  "predictionsEmptyBookTitle": {
+    "message": "No liquidity available",
+    "englishSource": "No liquidity available"
+  },
+  "predictionsEstCost": {
+    "message": "预计成本",
+    "englishSource": "Est. cost"
+  },
+  "predictionsEstFillPrice": {
+    "message": "预计成交均价",
+    "englishSource": "Est. fill price"
+  },
+  "predictionsEstProceeds": {
+    "message": "预计收回",
+    "englishSource": "Est. proceeds"
+  },
+  "predictionsEstUsdValue": {
+    "message": "≈ $amount$",
+    "englishSource": "≈ $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsEstimatedSpotCredit": {
+    "message": "预计到账现货 USDC",
+    "englishSource": "Spot USDC credit"
+  },
+  "predictionsEventDetailTitle": {
+    "message": "市场详情",
+    "englishSource": "Market"
+  },
+  "predictionsExploreBadge": {
+    "message": "HIP-4",
+    "englishSource": "HIP-4"
+  },
+  "predictionsExploreLiveBadge": {
+    "message": "实时",
+    "englishSource": "Live"
+  },
+  "predictionsExploreLiveMarketsSubtitle": {
+    "message": "$count$ 个实时预测市场可交易",
+    "englishSource": "$count$ live outcome markets ready to trade",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsExploreOpenCta": {
+    "message": "进入",
+    "englishSource": "Open"
+  },
+  "predictionsExploreSubtitle": {
+    "message": "事件合约与实时概率",
+    "englishSource": "Event contracts & live probabilities"
+  },
+  "predictionsExploreSubtitleShort": {
+    "message": "交易实时事件赔率",
+    "englishSource": "Trade live event odds"
+  },
+  "predictionsFeedStaleBody": {
+    "message": "实时行情暂断，正在自动重连。",
+    "englishSource": "Live price updates paused. Reconnecting automatically before allowing new trades."
+  },
+  "predictionsFeedStaleTitle": {
+    "message": "正在重连实时赔率",
+    "englishSource": "Reconnecting live odds"
+  },
+  "predictionsFinalSettlementPrice": {
+    "message": "最终结算价格",
+    "englishSource": "Final settlement price"
+  },
+  "predictionsFundingFeeRow": {
+    "message": "预估手续费",
+    "englishSource": "Estimated fee"
+  },
+  "predictionsFundingQuoteFailed": {
+    "message": "无法获取充值报价，请重试。",
+    "englishSource": "Could not fetch a funding quote. Try again."
+  },
+  "predictionsFundingRailCctp": {
+    "message": "Arbitrum USDC 跨链桥",
+    "englishSource": "Arbitrum USDC Bridge"
+  },
+  "predictionsFundingRailLabel": {
+    "message": "资金通道",
+    "englishSource": "Funding rail"
+  },
+  "predictionsFundingRailNear": {
+    "message": "极速现货 USDC (NEAR)",
+    "englishSource": "Instant Spot USDC (NEAR)"
+  },
+  "predictionsFundingSubmitFailed": {
+    "message": "资金划转提交失败。",
+    "englishSource": "Funding transfer could not be submitted."
+  },
+  "predictionsHighSlippageBody": {
+    "message": "预计成交价偏离中间价 $pct$%，建议使用限价单。",
+    "englishSource": "Estimated fill deviates by $pct$% from mid price. Consider a limit order.",
+    "placeholders": {
+      "pct": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsHighSlippageTitle": {
+    "message": "价格冲击提醒",
+    "englishSource": "Price impact notice"
+  },
+  "predictionsHistoryEmpty": {
+    "message": "暂无预测记录",
+    "englishSource": "No prediction activity yet"
+  },
+  "predictionsHistoryTabTrades": {
+    "message": "成交",
+    "englishSource": "Trades"
+  },
+  "predictionsHistoryTabTransfers": {
+    "message": "划转",
+    "englishSource": "Transfers"
+  },
+  "predictionsHistoryTitle": {
+    "message": "历史记录",
+    "englishSource": "History"
+  },
+  "predictionsHoldingBannerTitle": {
+    "message": "持有 $shares$ 份 $side$",
+    "englishSource": "You hold $shares$ $side$ shares",
+    "placeholders": {
+      "shares": {
+        "content": "$1"
+      },
+      "side": {
+        "content": "$2"
+      }
+    }
+  },
+  "predictionsImpliedValue": {
+    "message": "市场隐含估值",
+    "englishSource": "Implied value"
+  },
+  "predictionsInsufficientSharesError": {
+    "message": "超过可用份额。",
+    "englishSource": "Exceeds available shares."
+  },
+  "predictionsInsufficientSpotBody": {
+    "message": "下单需要 $needed$，当前现货 USDC 余额为 $available$。",
+    "englishSource": "Order requires $needed$, Spot USDC balance is $available$.",
+    "placeholders": {
+      "needed": {
+        "content": "$1"
+      },
+      "available": {
+        "content": "$2"
+      }
+    }
+  },
+  "predictionsInsufficientSpotTitle": {
+    "message": "现货 USDC 余额不足",
+    "englishSource": "Insufficient Spot USDC"
+  },
+  "predictionsInsufficientWalletUsdc": {
+    "message": "Exceeds available wallet USDC balance.",
+    "englishSource": "Exceeds available wallet USDC balance."
+  },
+  "predictionsInvalidLimitPrice": {
+    "message": "请输入 $min$ 至 $max$ 之间的限价。",
+    "englishSource": "Enter a limit price between $min$ and $max$.",
+    "placeholders": {
+      "min": {
+        "content": "$1"
+      },
+      "max": {
+        "content": "$2"
+      }
+    }
+  },
+  "predictionsLimitPriceCents": {
+    "message": "限价 (美分)",
+    "englishSource": "Limit price (cents)"
+  },
+  "predictionsLowDepthBody": {
+    "message": "当前盘口深度仅够成交 $filled$ 份。",
+    "englishSource": "Only $filled$ shares visible at top book levels. Remainder may wait or cancel.",
+    "placeholders": {
+      "filled": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsLowDepthTitle": {
+    "message": "盘口深度较薄",
+    "englishSource": "Thin order book depth"
+  },
+  "predictionsManagePosition": {
+    "message": "管理持仓",
+    "englishSource": "Manage position"
+  },
+  "predictionsMarkPrice": {
+    "message": "当前价格",
+    "englishSource": "Mark price"
+  },
+  "predictionsMarketsEmpty": {
+    "message": "暂无匹配市场",
+    "englishSource": "No matching markets"
+  },
+  "predictionsMarketsHeading": {
+    "message": "市场 ($count$)",
+    "englishSource": "Markets ($count$)",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsMarketsLoadErrorBody": {
+    "message": "暂时无法获取预测市场行情。",
+    "englishSource": "Could not reach market quotes right now."
+  },
+  "predictionsMarketsLoadErrorTitle": {
+    "message": "市场加载失败",
+    "englishSource": "Unable to load markets"
+  },
+  "predictionsMaxPayout": {
+    "message": "最高赔付",
+    "englishSource": "Max payout"
+  },
+  "predictionsMaxReservation": {
+    "message": "最大占用资金",
+    "englishSource": "Max reservation"
+  },
+  "predictionsMaxReservationHint": {
+    "message": "Includes $pct$% slippage buffer and any fee reserve; unused funds stay in Spot USDC.",
+    "englishSource": "Includes $pct$% slippage buffer and any fee reserve; unused funds stay in Spot USDC.",
+    "placeholders": {
+      "pct": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsMoreOutcomes": {
+    "message": "还有 $count$ 个选项",
+    "englishSource": "+$count$ more outcomes",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsMoreOutcomesOne": {
+    "message": "另有 1 个结果",
+    "englishSource": "+1 more outcome"
+  },
+  "predictionsNo": {
+    "message": "否",
+    "englishSource": "No"
+  },
+  "predictionsNoActivePosition": {
+    "message": "当前无持仓份额",
+    "englishSource": "No active shares"
+  },
+  "predictionsNoOpenOrders": {
+    "message": "暂无挂单",
+    "englishSource": "No open orders"
+  },
+  "predictionsNotificationChannelDescription": {
+    "message": "保护隐私的订单更新与结算通知",
+    "englishSource": "Privacy-preserving outcome settlement and order alerts"
+  },
+  "predictionsNotificationChannelName": {
+    "message": "预测市场通知",
+    "englishSource": "Prediction Alerts"
+  },
+  "predictionsOnboardingAcceptLabel": {
+    "message": "我已了解预测合约风险及结算规则",
+    "englishSource": "I understand prediction outcome risks and settlement rules"
+  },
+  "predictionsOnboardingContinue": {
+    "message": "同意并继续",
+    "englishSource": "Agree & continue"
+  },
+  "predictionsOnboardingIsolatedBody": {
+    "message": "交易通过独立派生的地址执行，保护您的 Miden 主账户隐私。",
+    "englishSource": "Trades route through a separate, wallet-derived trading address so your main Miden account remains unlinked."
+  },
+  "predictionsOnboardingIsolatedTitle": {
+    "message": "独立隐私交易账户",
+    "englishSource": "Private isolated trading account"
+  },
+  "predictionsOnboardingRequiredBody": {
+    "message": "首次买入前请先确认预测市场风险提示。",
+    "englishSource": "Review and accept the short predictions risk notice once before placing a buy order."
+  },
+  "predictionsOnboardingRequiredTitle": {
+    "message": "需要确认风险提示",
+    "englishSource": "Risk acceptance required"
+  },
+  "predictionsOnboardingRiskBody": {
+    "message": "事件份额在结算时支付 0.00 至 1.00 USDC，您可能损失全部购买金额。",
+    "englishSource": "Event shares pay 0.00 to 1.00 USDC at resolution and you can lose your entire purchase amount."
+  },
+  "predictionsOnboardingRiskTitle": {
+    "message": "结果风险提示",
+    "englishSource": "Outcome risk disclosure"
+  },
+  "predictionsOnboardingSettlementBody": {
+    "message": "市场交易以 0.01 至 0.99 USDC 的整数份额进行，并自动以现货 USDC 结算。",
+    "englishSource": "Markets trade in integer shares from 0.01 to 0.99 USDC and settle automatically in Spot USDC."
+  },
+  "predictionsOnboardingSettlementTitle": {
+    "message": "现货 USDC 直接结算",
+    "englishSource": "Spot USDC settlement"
+  },
+  "predictionsOnboardingSubtitle": {
+    "message": "充值或首次买入前确认一次即可。",
+    "englishSource": "Confirm once before depositing USDC or placing your first buy."
+  },
+  "predictionsOnboardingTitle": {
+    "message": "Enable predictions",
+    "englishSource": "Enable predictions"
+  },
+  "predictionsOpenBurnerCta": {
+    "message": "使用",
+    "englishSource": "Use"
+  },
+  "predictionsOpenOrdersChip": {
+    "message": "$count$ 挂单",
+    "englishSource": "$count$ open",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsOpenOrdersTitle": {
+    "message": "当前挂单",
+    "englishSource": "Open orders"
+  },
+  "predictionsOrderBookTab": {
+    "message": "盘口深度",
+    "englishSource": "Order book"
+  },
+  "predictionsOrderLimit": {
+    "message": "限价",
+    "englishSource": "Limit"
+  },
+  "predictionsOrderMarket": {
+    "message": "市价",
+    "englishSource": "Market"
+  },
+  "predictionsOrderSubmitFailed": {
+    "message": "下单失败，请检查余额后重试。",
+    "englishSource": "Could not submit order. Check balance and try again."
+  },
+  "predictionsOrderTitle": {
+    "message": "下单",
+    "englishSource": "Place order"
+  },
+  "predictionsOrderValidationError": {
+    "message": "提交前请检查订单参数。",
+    "englishSource": "Check your order details before submitting."
+  },
+  "predictionsOutcomeFallbackTitle": {
+    "message": "合约 #$id$",
+    "englishSource": "Outcome #$id$",
+    "placeholders": {
+      "id": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsOutcomeNotFound": {
+    "message": "未找到该预测合约",
+    "englishSource": "Outcome contract not found"
+  },
+  "predictionsOutcomeResolved": {
+    "message": "已结算",
+    "englishSource": "Resolved"
+  },
+  "predictionsOutcomeWon": {
+    "message": "获胜",
+    "englishSource": "Won"
+  },
+  "predictionsOutcomesCount": {
+    "message": "$count$ 个结果",
+    "englishSource": "$count$ outcomes",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsOutcomesCountOne": {
+    "message": "1 个结果",
+    "englishSource": "1 outcome"
+  },
+  "predictionsPayoutOnWin": {
+    "message": "预测正确赔付",
+    "englishSource": "Payout if right"
+  },
+  "predictionsPendingTransfers": {
+    "message": "进行中的划转",
+    "englishSource": "Active transfers"
+  },
+  "predictionsPortfolioValue": {
+    "message": "预测账户总值",
+    "englishSource": "Predictions balance"
+  },
+  "predictionsPositionActionFailed": {
+    "message": "无法更新持仓，请重试。",
+    "englishSource": "Could not update shares. Try again."
+  },
+  "predictionsPositionDetailTitle": {
+    "message": "持仓详情",
+    "englishSource": "Position"
+  },
+  "predictionsPositionsCount": {
+    "message": "$count$ 笔持仓",
+    "englishSource": "$count$ positions",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsPositionsCountOne": {
+    "message": "1 个持仓",
+    "englishSource": "1 position"
+  },
+  "predictionsRealizedPnlLabel": {
+    "message": "Net P&L",
+    "englishSource": "Net P&L"
+  },
+  "predictionsRecoveryDescription": {
+    "message": "扫描钱包派生的隔离预测地址以找回 USDC 或结果份额。",
+    "englishSource": "Scan wallet-derived isolated prediction addresses for USDC or outcome shares."
+  },
+  "predictionsRecoveryFailed": {
+    "message": "地址扫描失败，请重试。",
+    "englishSource": "Address scan failed. Try again."
+  },
+  "predictionsRecoveryLinkTitle": {
+    "message": "扫描预测账户余额",
+    "englishSource": "Scan predictions balances"
+  },
+  "predictionsRecoveryNoneFound": {
+    "message": "未扫描到有余额的预测地址",
+    "englishSource": "No funded prediction addresses found in this range"
+  },
+  "predictionsRecoveryScanButton": {
+    "message": "扫描地址",
+    "englishSource": "Scan addresses"
+  },
+  "predictionsRecoveryScanMore": {
+    "message": "继续扫描",
+    "englishSource": "Scan next batch"
+  },
+  "predictionsRecoveryScannedRange": {
+    "message": "Scanned addresses #1–$count$",
+    "englishSource": "Scanned addresses #1–$count$",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsRecoveryTitle": {
+    "message": "找回预测资产",
+    "englishSource": "Predictions recovery"
+  },
+  "predictionsRenameAddressAria": {
+    "message": "重命名交易地址",
+    "englishSource": "Rename trading address"
+  },
+  "predictionsResolutionRulesTitle": {
+    "message": "结算规则",
+    "englishSource": "Resolution rules"
+  },
+  "predictionsReviewTermsCta": {
+    "message": "去确认",
+    "englishSource": "Accept"
+  },
+  "predictionsRulesTab": {
+    "message": "规则",
+    "englishSource": "Rules"
+  },
+  "predictionsScalarBreakeven": {
+    "message": "折算标的值",
+    "englishSource": "Implied scalar level"
+  },
+  "predictionsScalarChartUnitHint": {
+    "message": "0–100¢ · $low$–$high$",
+    "englishSource": "0–100¢ · $low$–$high$",
+    "placeholders": {
+      "low": {
+        "content": "$1"
+      },
+      "high": {
+        "content": "$2"
+      }
+    }
+  },
+  "predictionsScalarFormulaNote": {
+    "message": "线性标的计算比例为 (终值 - $low$) / ($high$ - $low$)。",
+    "englishSource": "Scalar payout fraction equals clamped (Final - $low$) / ($high$ - $low$).",
+    "placeholders": {
+      "low": {
+        "content": "$3"
+      },
+      "high": {
+        "content": "$2"
+      }
+    }
+  },
+  "predictionsScalarRangeLabel": {
+    "message": "区间范围：$low$ 至 $high$",
+    "englishSource": "Scalar bounds: $low$ to $high$",
+    "placeholders": {
+      "low": {
+        "content": "$1"
+      },
+      "high": {
+        "content": "$2"
+      }
+    }
+  },
+  "predictionsScalarRangeSubtitle": {
+    "message": "区间 $low$ – $high$ · 处于 $pct$",
+    "englishSource": "Range $low$ – $high$ · $pct$ of range",
+    "placeholders": {
+      "low": {
+        "content": "$1"
+      },
+      "high": {
+        "content": "$2"
+      },
+      "pct": {
+        "content": "$3"
+      }
+    }
+  },
+  "predictionsScalarSettleSplit": {
+    "message": "线性结算系数",
+    "englishSource": "Scalar settlement factor"
+  },
+  "predictionsSearchMarkets": {
+    "message": "搜索预测市场",
+    "englishSource": "Search markets"
+  },
+  "predictionsSell": {
+    "message": "卖出",
+    "englishSource": "Sell"
+  },
+  "predictionsSellCloseCta": {
+    "message": "卖出平仓",
+    "englishSource": "Sell position"
+  },
+  "predictionsSellSide": {
+    "message": "卖出 $side$",
+    "englishSource": "Sell $side$",
+    "placeholders": {
+      "side": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsSettledAtLabel": {
+    "message": "结算时间",
+    "englishSource": "Settled"
+  },
+  "predictionsSettledAutoUsdcNote": {
+    "message": "获胜份额将自动结算至您的 Spot USDC 余额。",
+    "englishSource": "Winning outcome shares automatically settle into your Spot USDC balance."
+  },
+  "predictionsSettledBadge": {
+    "message": "已结算",
+    "englishSource": "Settled"
+  },
+  "predictionsSettledPayoutLabel": {
+    "message": "Payout credited",
+    "englishSource": "Payout credited"
+  },
+  "predictionsSettledReceiptTitle": {
+    "message": "结算回执",
+    "englishSource": "Settlement receipt"
+  },
+  "predictionsSettledSharesLabel": {
+    "message": "Shares settled",
+    "englishSource": "Shares settled"
+  },
+  "predictionsSharesAvailableLabel": {
+    "message": "可用 $count$ 份",
+    "englishSource": "$count$ shares held",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsSharesAvailableLabelOne": {
+    "message": "持有 1 份",
+    "englishSource": "1 share held"
+  },
+  "predictionsSharesLabel": {
+    "message": "份额数量",
+    "englishSource": "Shares"
+  },
+  "predictionsSharesUnit": {
+    "message": "份",
+    "englishSource": "sh"
+  },
+  "predictionsSortEndingSoon": {
+    "message": "即将截止",
+    "englishSource": "Ending soon"
+  },
+  "predictionsSortVolume": {
+    "message": "成交量",
+    "englishSource": "Volume"
+  },
+  "predictionsSweepPerpBody": {
+    "message": "Move $amount$ from linked subaccount into Spot USDC before withdrawing.",
+    "englishSource": "Move $amount$ from linked subaccount into Spot USDC before withdrawing.",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsSweepPerpCta": {
+    "message": "划转至现货",
+    "englishSource": "Move to Spot"
+  },
+  "predictionsSweepPerpTitle": {
+    "message": "子账户 USDC 余额",
+    "englishSource": "Subaccount USDC balance"
+  },
+  "predictionsSwipeToBuy": {
+    "message": "滑动买入 $side$",
+    "englishSource": "Slide to buy $side$",
+    "placeholders": {
+      "side": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsSwipeToDeposit": {
+    "message": "滑动充值",
+    "englishSource": "Slide to deposit"
+  },
+  "predictionsSwipeToSell": {
+    "message": "滑动卖出 $side$",
+    "englishSource": "Slide to sell $side$",
+    "placeholders": {
+      "side": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsSwipeToWithdraw": {
+    "message": "滑动提现",
+    "englishSource": "Slide to withdraw"
+  },
+  "predictionsTradingAddressTitle": {
+    "message": "交易地址",
+    "englishSource": "Trading addresses"
+  },
+  "predictionsUnactivatedBadge": {
+    "message": "未启用",
+    "englishSource": "Unused"
+  },
+  "predictionsUnfundedCapReached": {
+    "message": "请先向现有空地址充值后再创建新地址。",
+    "englishSource": "Fund an existing empty address before creating another."
+  },
+  "predictionsUnrealizedPnl": {
+    "message": "未实现盈亏",
+    "englishSource": "Unrealized P&L"
+  },
+  "predictionsUnwatchAria": {
+    "message": "取消收藏",
+    "englishSource": "Remove from saved markets"
+  },
+  "predictionsVenueDisclosureNote": {
+    "message": "预测市场由 Hyperliquid HIP-4 链上 USDC 合约提供支持。",
+    "englishSource": "Markets run on Hyperliquid HIP-4 outcome contracts settled onchain in USDC."
+  },
+  "predictionsVolume24h": {
+    "message": "成交额",
+    "englishSource": "Vol"
+  },
+  "predictionsWatchAria": {
+    "message": "收藏市场",
+    "englishSource": "Save market"
+  },
+  "predictionsWatchlistEmpty": {
+    "message": "点击星标即可收藏关注的市场",
+    "englishSource": "Star any market to keep track of it here"
+  },
+  "predictionsWithdraw": {
+    "message": "提现",
+    "englishSource": "Withdraw"
+  },
+  "predictionsWithdrawAmountLabel": {
+    "message": "提现金额 (USDC)",
+    "englishSource": "Withdraw amount (USDC)"
+  },
+  "predictionsWithdrawFailed": {
+    "message": "提现失败，请重试。",
+    "englishSource": "Withdrawal failed. Try again."
+  },
+  "predictionsWithdrawFeeNotice": {
+    "message": "最低提现 $min$ USDC，提现时自动归集现货与子账户余额。",
+    "englishSource": "Minimum withdrawal $min$ USDC. Withdrawals reconcile Spot and linked subaccount USDC automatically.",
+    "placeholders": {
+      "min": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsWithdrawInFlightBody": {
+    "message": "Wait for the active withdrawal to finish in History before starting another.",
+    "englishSource": "Wait for the active withdrawal to finish in History before starting another."
+  },
+  "predictionsWithdrawInFlightTitle": {
+    "message": "Withdrawal in progress",
+    "englishSource": "Withdrawal in progress"
+  },
+  "predictionsWithdrawMinError": {
+    "message": "最低金额为 $min$ USDC",
+    "englishSource": "Enter at least $min$ USDC",
+    "placeholders": {
+      "min": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsWithdrawNetRow": {
+    "message": "预计到账",
+    "englishSource": "Estimated received"
+  },
+  "predictionsWithdrawTitle": {
+    "message": "提取 USDC",
+    "englishSource": "Withdraw USDC"
+  },
+  "predictionsYes": {
+    "message": "是",
+    "englishSource": "Yes"
+  },
+  "predictionsYourPositions": {
+    "message": "当前持仓",
+    "englishSource": "Your positions"
+  },
+  "markets": {
+    "message": "市场",
+    "englishSource": "Markets"
+  },
+  "marketsBuildStarterWatchlist": {
+    "message": "生成初始自选",
+    "englishSource": "Build starter watchlist"
+  },
+  "marketsClearSearch": {
+    "message": "清除搜索",
+    "englishSource": "Clear search"
+  },
+  "marketsFeaturedPredictionTitle": {
+    "message": "热门预测",
+    "englishSource": "Featured prediction"
+  },
+  "marketsFilterAll": {
+    "message": "全部",
+    "englishSource": "All"
+  },
+  "marketsJumpPerpsSubtitle": {
+    "message": "交易永续合约",
+    "englishSource": "Trade perpetuals"
+  },
+  "marketsJumpPredictionsSubtitle": {
+    "message": "事件合约",
+    "englishSource": "Event contracts"
+  },
+  "marketsJumpSpotSubtitle": {
+    "message": "Miden 代币",
+    "englishSource": "Miden tokens"
+  },
+  "marketsLensPulse": {
+    "message": "脉搏",
+    "englishSource": "Pulse"
+  },
+  "marketsLensSwitcherAria": {
+    "message": "市场视图",
+    "englishSource": "Markets views"
+  },
+  "marketsNoMoversYet": {
+    "message": "行情加载后将显示涨跌幅榜。",
+    "englishSource": "Live movers will appear once quotes arrive."
+  },
+  "marketsRecentSearches": {
+    "message": "最近搜索",
+    "englishSource": "Recent searches"
+  },
+  "marketsRelatedTitle": {
+    "message": "相关市场",
+    "englishSource": "Related markets"
+  },
+  "marketsSearchNoResultsSubtitle": {
+    "message": "尝试搜索代码、代币或事件。",
+    "englishSource": "Try searching a ticker, token, or event."
+  },
+  "marketsSearchNoResultsTitle": {
+    "message": "未找到市场",
+    "englishSource": "No markets found"
+  },
+  "marketsSearchPlaceholder": {
+    "message": "搜索市场",
+    "englishSource": "Search markets"
+  },
+  "marketsSeeAll": {
+    "message": "查看全部",
+    "englishSource": "See all"
+  },
+  "marketsShowAllTokens": {
+    "message": "显示全部代币",
+    "englishSource": "Show all tokens"
+  },
+  "marketsSpotEmptyFilter": {
+    "message": "当前筛选下没有匹配的代币。",
+    "englishSource": "No tokens match this filter right now."
+  },
+  "marketsSpotEmptyHeld": {
+    "message": "您持有的代币将显示在这里。",
+    "englishSource": "Tokens you hold will appear here."
+  },
+  "marketsSpotEmptyWatchlist": {
+    "message": "点击星标即可在此追踪代币。",
+    "englishSource": "Star any token to track it here."
+  },
+  "marketsSpotFilterGainers": {
+    "message": "涨幅榜",
+    "englishSource": "Gainers"
+  },
+  "marketsSpotFilterHeld": {
+    "message": "持有",
+    "englishSource": "Held"
+  },
+  "marketsSpotFilterLosers": {
+    "message": "跌幅榜",
+    "englishSource": "Losers"
+  },
+  "marketsSpotFiltersAria": {
+    "message": "现货筛选",
+    "englishSource": "Spot token filters"
+  },
+  "marketsTopMoversTitle": {
+    "message": "涨跌幅榜",
+    "englishSource": "Top movers"
+  },
+  "marketsUnwatchAria": {
+    "message": "从自选中移除 $name$",
+    "englishSource": "Remove $name$ from watchlist",
+    "placeholders": {
+      "name": {
+        "content": "$1"
+      }
+    }
+  },
+  "marketsVenuePerp": {
+    "message": "永续",
+    "englishSource": "Perp"
+  },
+  "marketsVenuePredict": {
+    "message": "预测",
+    "englishSource": "Predict"
+  },
+  "marketsVenueSpot": {
+    "message": "现货",
+    "englishSource": "Spot"
+  },
+  "marketsVenuesTitle": {
+    "message": "探索板块",
+    "englishSource": "Explore venues"
+  },
+  "marketsWatchAria": {
+    "message": "添加 $name$ 到自选",
+    "englishSource": "Add $name$ to watchlist",
+    "placeholders": {
+      "name": {
+        "content": "$1"
+      }
+    }
+  },
+  "marketsWatchlistEmptySubtitle": {
+    "message": "一站追踪现货、永续合约和预测市场。",
+    "englishSource": "Track Spot tokens, Perpetuals, and Predictions in one place."
+  },
+  "marketsWatchlistEmptyTitle": {
+    "message": "自选列表为空",
+    "englishSource": "Your watchlist is empty"
+  },
+  "marketsWatchlistTitle": {
+    "message": "自选",
+    "englishSource": "Watchlist"
+  },
+  "perpsEnableCta": {
+    "message": "启用永续合约",
+    "englishSource": "Enable Perpetuals"
+  },
+  "perpsOiShort": {
+    "message": "持仓量",
+    "englishSource": "OI"
+  },
+  "tokenDetailMarketPrice": {
+    "message": "市场价格",
+    "englishSource": "Market price"
+  },
+  "marketsColBalance": {
+    "message": "余额",
+    "englishSource": "Balance"
+  },
+  "marketsColChange24h": {
+    "message": "24h",
+    "englishSource": "24h"
+  },
+  "marketsColFunding": {
+    "message": "资金费率",
+    "englishSource": "Funding"
+  },
+  "marketsColMarket": {
+    "message": "市场",
+    "englishSource": "Market"
+  },
+  "marketsColOi": {
+    "message": "未平仓",
+    "englishSource": "OI"
+  },
+  "marketsColPrice": {
+    "message": "价格",
+    "englishSource": "Price"
+  },
+  "marketsColTrend": {
+    "message": "24h 走势",
+    "englishSource": "24h trend"
+  },
+  "marketsLiveStatus": {
+    "message": "实时",
+    "englishSource": "Live"
+  },
+  "marketsMaxLeverageBadge": {
+    "message": "$leverage$x",
+    "englishSource": "$leverage$x",
+    "placeholders": {
+      "leverage": {
+        "content": "$1"
+      }
+    }
+  },
+  "marketsPerpTicker": {
+    "message": "$coin$-PERP",
+    "englishSource": "$coin$-PERP",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      }
+    }
+  },
+  "marketsQuickSwap": {
+    "message": "兑换",
+    "englishSource": "Swap"
+  },
+  "marketsQuickTrade": {
+    "message": "交易",
+    "englishSource": "Trade"
+  },
+  "marketsRelatedSpotSwap": {
+    "message": "现货 • 兑换",
+    "englishSource": "Spot • Swap"
+  },
+  "marketsRelatedUpToLev": {
+    "message": "最高 $leverage$x",
+    "englishSource": "Up to $leverage$x",
+    "placeholders": {
+      "leverage": {
+        "content": "$1"
+      }
+    }
+  },
+  "marketsShowAll": {
+    "message": "全部 ($count$)",
+    "englishSource": "Show all ($count$)",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "marketsShowLess": {
+    "message": "收起",
+    "englishSource": "Show less"
+  },
+  "marketsSpotNavBadge": {
+    "message": "净值",
+    "englishSource": "NAV"
+  },
+  "marketsTelemetryCount": {
+    "message": "$count$ 实时",
+    "englishSource": "$count$ live",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "marketsTrendingHeading": {
+    "message": "热门",
+    "englishSource": "Trending"
+  },
+  "perpsMarketsLoadErrorBody": {
+    "message": "暂时无法获取永续合约行情。",
+    "englishSource": "Could not reach Perpetuals quotes right now."
+  },
+  "perpsMarketsLoadErrorTitle": {
+    "message": "无法加载市场",
+    "englishSource": "Unable to load markets"
+  },
+  "predictionsNoCents": {
+    "message": "$label$ $cents$¢",
+    "englishSource": "$label$ $cents$¢",
+    "placeholders": {
+      "label": {
+        "content": "$1"
+      },
+      "cents": {
+        "content": "$2"
+      }
+    }
+  },
+  "predictionsYesCents": {
+    "message": "$label$ $cents$¢",
+    "englishSource": "$label$ $cents$¢",
+    "placeholders": {
+      "label": {
+        "content": "$1"
+      },
+      "cents": {
+        "content": "$2"
+      }
+    }
+  },
+  "perps24hVolume": {
+    "message": "24h 成交量",
+    "englishSource": "24h vol"
+  },
+  "perpsOpenOrdersCountOne": {
+    "message": "1 个挂单",
+    "englishSource": "1 Open Order"
+  },
+  "marketsSearchAllVenues": {
+    "message": "搜索全部市场 ($count$)",
+    "englishSource": "Search all venues ($count$)",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "redPacketsActiveCount": {
+    "message": "$count$ 个有效",
+    "englishSource": "$count$ active",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "redPacketsAmountPlaceholder": {
+    "message": "0.00",
+    "englishSource": "0.00"
+  },
+  "redPacketsAmountTooSmallError": {
+    "message": "总金额必须保证每位接收者至少分得 1 个最小单位",
+    "englishSource": "Total amount must provide at least 1 base unit per recipient"
+  },
+  "redPacketsBackToList": {
+    "message": "返回红包列表",
+    "englishSource": "Back to Red Packets"
+  },
+  "redPacketsClaimCta": {
+    "message": "领取红包",
+    "englishSource": "Claim Link"
+  },
+  "redPacketsClaimFailed": {
+    "message": "领取红包失败",
+    "englishSource": "Failed to claim Red Packet"
+  },
+  "redPacketsClaimPlaceholder": {
+    "message": "https://bread.miden.xyz/claim#v=1&p=...",
+    "englishSource": "https://bread.miden.xyz/claim#v=1&p=..."
+  },
+  "redPacketsClaimQueuedBody": {
+    "message": "Bread 将在此设备上生成你的领取证明。",
+    "englishSource": "Bread will generate your claim proof on this device."
+  },
+  "redPacketsClaimQueuedTitle": {
+    "message": "已加入本地领取队列",
+    "englishSource": "Claim queued locally"
+  },
+  "redPacketsClaimTitle": {
+    "message": "领取红包",
+    "englishSource": "Claim Red Packet"
+  },
+  "redPacketsCreateCta": {
+    "message": "发红包",
+    "englishSource": "Create"
+  },
+  "redPacketsCreateFailed": {
+    "message": "创建红包失败",
+    "englishSource": "Failed to create Red Packet"
+  },
+  "redPacketsCreateSubmit": {
+    "message": "创建并分享红包",
+    "englishSource": "Create & Share Red Packet"
+  },
+  "redPacketsCreateTitle": {
+    "message": "新建红包",
+    "englishSource": "New Red Packet"
+  },
+  "redPacketsEmptyReceived": {
+    "message": "暂无已领取的红包",
+    "englishSource": "No claimed Red Packets yet"
+  },
+  "redPacketsEmptySent": {
+    "message": "暂无已发送的红包",
+    "englishSource": "No sent Red Packets yet"
+  },
+  "redPacketsErrorAllClaimed": {
+    "message": "该红包中的所有礼物已被领完。",
+    "englishSource": "All gifts in this Red Packet have already been claimed."
+  },
+  "redPacketsErrorAlreadyClaimed": {
+    "message": "您已领取过该红包中的礼物。",
+    "englishSource": "You already claimed a gift from this Red Packet."
+  },
+  "redPacketsErrorExpired": {
+    "message": "该红包已过期并被发送者收回。",
+    "englishSource": "This Red Packet expired and was reclaimed by its sender."
+  },
+  "redPacketsInsufficientBalanceError": {
+    "message": "此红包的 $symbol$ 余额不足。",
+    "englishSource": "Insufficient $symbol$ balance for this Red Packet.",
+    "placeholders": {
+      "symbol": {
+        "content": "$1"
+      }
+    }
+  },
+  "redPacketsExpiryHours": {
+    "message": "$hours$ 小时",
+    "englishSource": "$hours$h",
+    "placeholders": {
+      "hours": {
+        "content": "$1"
+      }
+    }
+  },
+  "redPacketsExpiryLabel": {
+    "message": "在此之后可收回",
+    "englishSource": "Reclaim available after"
+  },
+  "redPacketsFeeDustHint": {
+    "message": "附带少量原生 MIDEN 手续费，让零余额接收者也能顺利领取",
+    "englishSource": "Include small native MIDEN claim-fee dust so recipients with a zero balance can claim"
+  },
+  "redPacketsGiftNumber": {
+    "message": "礼物 #$index$",
+    "englishSource": "Gift #$index$",
+    "placeholders": {
+      "index": {
+        "content": "$1"
+      }
+    }
+  },
+  "redPacketsGroupSlotsSummary": {
+    "message": "群红包（共 $count$ 份礼物）",
+    "englishSource": "Group packet ($count$ gifts)",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "redPacketsHomeHint": {
+    "message": "可私密领取的礼物链接与红包",
+    "englishSource": "Private claimable gift links & envelopes"
+  },
+  "redPacketsIncludesFeeDust": {
+    "message": "已含领取手续费",
+    "englishSource": "Includes claim fee dust"
+  },
+  "redPacketsInvalidAmountError": {
+    "message": "请输入有效金额",
+    "englishSource": "Enter a valid amount"
+  },
+  "redPacketsInvalidClaimLink": {
+    "message": "请输入有效的 Bread 红包链接",
+    "englishSource": "Enter a valid Bread Red Packet link"
+  },
+  "redPacketsInvalidSlotsError": {
+    "message": "接收人数必须在 1 到 $max$ 之间",
+    "englishSource": "Recipients must be between 1 and $max$",
+    "placeholders": {
+      "max": {
+        "content": "$1"
+      }
+    }
+  },
+  "redPacketsLinkCopied": {
+    "message": "领取链接已复制",
+    "englishSource": "Claim link copied"
+  },
+  "redPacketsLinkModeLabel": {
+    "message": "链接类型",
+    "englishSource": "Link type"
+  },
+  "redPacketsLoadError": {
+    "message": "无法加载红包",
+    "englishSource": "Unable to load Red Packets"
+  },
+  "redPacketsMemoLabel": {
+    "message": "祝福语（可选）",
+    "englishSource": "Message (optional)"
+  },
+  "redPacketsMemoPlaceholder": {
+    "message": "万事如意！",
+    "englishSource": "Best wishes!"
+  },
+  "redPacketsMemoTooLongError": {
+    "message": "祝福语长度不能超过 $max$ 字节",
+    "englishSource": "Message must fit within $max$ bytes",
+    "placeholders": {
+      "max": {
+        "content": "$1"
+      }
+    }
+  },
+  "redPacketsModeGroup": {
+    "message": "一个共享链接",
+    "englishSource": "One shared link"
+  },
+  "redPacketsModeIndividual": {
+    "message": "每份礼物各有一个链接",
+    "englishSource": "One link per gift"
+  },
+  "redPacketsNetworkMismatch": {
+    "message": "此链接适用于 $network$。领取前请切换网络。",
+    "englishSource": "This link is for $network$. Switch networks before claiming.",
+    "placeholders": {
+      "network": {
+        "content": "$1"
+      }
+    }
+  },
+  "redPacketsOpenGiftButton": {
+    "message": "打开红包",
+    "englishSource": "Open Red Packet"
+  },
+  "redPacketsPasteLinkLabel": {
+    "message": "红包链接",
+    "englishSource": "Red Packet link"
+  },
+  "redPacketsProgressSummary": {
+    "message": "已领取 $claimed$ / $total$",
+    "englishSource": "$claimed$ of $total$ claimed",
+    "placeholders": {
+      "claimed": {
+        "content": "$1"
+      },
+      "total": {
+        "content": "$2"
+      }
+    }
+  },
+  "redPacketsQrHint": {
+    "message": "在 Bread 或任意相机中扫码领取",
+    "englishSource": "Scan in Bread or any camera to claim"
+  },
+  "redPacketsReclaimButton": {
+    "message": "收回未领取资产",
+    "englishSource": "Reclaim unclaimed"
+  },
+  "redPacketsReclaimFailed": {
+    "message": "未能取回未领取的 notes",
+    "englishSource": "Failed to reclaim unclaimed notes"
+  },
+  "redPacketsReclaimLockedUntil": {
+    "message": "锁定至区块 #$block$（约 $duration$）",
+    "englishSource": "Locked until Block #$block$ (~$duration$)",
+    "placeholders": {
+      "block": {
+        "content": "$1"
+      },
+      "duration": {
+        "content": "$2"
+      }
+    }
+  },
+  "redPacketsReclaimSubmitted": {
+    "message": "收回交易已加入队列",
+    "englishSource": "Reclaim transaction queued"
+  },
+  "redPacketsRecipientsLabel": {
+    "message": "接收人数",
+    "englishSource": "Recipients"
+  },
+  "redPacketsSealedBadge": {
+    "message": "密封红包",
+    "englishSource": "Sealed Red Packet"
+  },
+  "redPacketsSealedEnvelopeAria": {
+    "message": "待领取的 Bread 红包",
+    "englishSource": "Pending Bread Red Packet"
+  },
+  "redPacketsSealedGiftFallback": {
+    "message": "密封 Miden 礼物",
+    "englishSource": "Sealed Miden Gift"
+  },
+  "redPacketsSealedOnboardingHint": {
+    "message": "创建或导入钱包即可打开礼物 — 它会一直在此等您。",
+    "englishSource": "Create or import a wallet to open your gift — it stays waiting here."
+  },
+  "redPacketsSealedUnlockHint": {
+    "message": "解锁钱包即可打开等待中的礼物。",
+    "englishSource": "Unlock your wallet to open your waiting gift."
+  },
+  "redPacketsSecretUnavailable": {
+    "message": "当前会话中无法获取红包密钥",
+    "englishSource": "Envelope secret is unavailable in this session"
+  },
+  "redPacketsSelectGiftLink": {
+    "message": "选择要分享的接收者链接",
+    "englishSource": "Choose a recipient link to share"
+  },
+  "redPacketsCopyFailed": {
+    "message": "无法复制领取链接。",
+    "englishSource": "Could not copy the claim link."
+  },
+  "redPacketsCreateFunding": {
+    "message": "正在为红包注入资金",
+    "englishSource": "Funding Red Packet"
+  },
+  "redPacketsCreateFundingUnverified": {
+    "message": "Bread 无法确认礼物是否已可分享。",
+    "englishSource": "Bread could not verify that the gifts are ready to share."
+  },
+  "redPacketsPacketTotal": {
+    "message": "红包总额",
+    "englishSource": "Packet total"
+  },
+  "redPacketsPreviewGift": {
+    "message": "礼物详情",
+    "englishSource": "Gift details"
+  },
+  "redPacketsShareUnavailable": {
+    "message": "Bread 无法确认有可分享的礼物。请重试。",
+    "englishSource": "Bread could not verify a gift to share. Try again."
+  },
+  "redPacketsViewClaim": {
+    "message": "查看领取状态",
+    "englishSource": "View claim status"
+  },
+  "redPacketsStageIMessageCard": {
+    "message": "准备 iMessage 卡片",
+    "englishSource": "Prepare iMessage Card"
+  },
+  "redPacketsSendIMessageLink": {
+    "message": "在信息中发送链接",
+    "englishSource": "Send Link in Messages"
+  },
+  "redPacketsIMessageCardReady": {
+    "message": "卡片已准备好。在信息中打开对话，轻点 +，再选择 Bread Red Packet。选中礼物即可添加到草稿。",
+    "englishSource": "Card prepared. In Messages, open a conversation, tap +, then Bread Red Packet. Pick the gift to add it to the draft."
+  },
+  "redPacketsIMessageCardFailed": {
+    "message": "无法准备卡片。你仍可分享领取链接。",
+    "englishSource": "Could not prepare the card. You can still share the claim link."
+  },
+  "redPacketsSelectTokenError": {
+    "message": "请先选择代币",
+    "englishSource": "Select a token first"
+  },
+  "redPacketsShareButton": {
+    "message": "分享",
+    "englishSource": "Share"
+  },
+  "redPacketsShareCopy": {
+    "message": "复制链接",
+    "englishSource": "Copy Link"
+  },
+  "redPacketsShareFailed": {
+    "message": "无法打开分享目标",
+    "englishSource": "Unable to open share target"
+  },
+  "redPacketsShareIMessage": {
+    "message": "iMessage",
+    "englishSource": "iMessage"
+  },
+  "redPacketsMessengerOpened": {
+    "message": "已打开消息分享",
+    "englishSource": "Messaging opened"
+  },
+  "redPacketsShareOpened": {
+    "message": "已打开分享面板",
+    "englishSource": "Share sheet opened"
+  },
+  "redPacketsShareQr": {
+    "message": "二维码",
+    "englishSource": "QR Code"
+  },
+  "redPacketsShareSignal": {
+    "message": "Signal",
+    "englishSource": "Signal"
+  },
+  "redPacketsShareSystem": {
+    "message": "更多",
+    "englishSource": "More"
+  },
+  "redPacketsShareTelegram": {
+    "message": "Telegram",
+    "englishSource": "Telegram"
+  },
+  "redPacketsShareTitle": {
+    "message": "分享红包",
+    "englishSource": "Share Red Packet"
+  },
+  "redPacketsShareWhatsApp": {
+    "message": "WhatsApp",
+    "englishSource": "WhatsApp"
+  },
+  "redPacketsSingleRecipient": {
+    "message": "单人礼物链接",
+    "englishSource": "Single-recipient gift link"
+  },
+  "redPacketsSlotsRemaining": {
+    "message": "剩余 $remaining$ / $total$",
+    "englishSource": "$remaining$ of $total$ left",
+    "placeholders": {
+      "remaining": {
+        "content": "$1"
+      },
+      "total": {
+        "content": "$2"
+      }
+    }
+  },
+  "redPacketsSplitEqual": {
+    "message": "均分金额",
+    "englishSource": "Equal Split"
+  },
+  "redPacketsSplitLucky": {
+    "message": "拼手气随机",
+    "englishSource": "Lucky Random"
+  },
+  "redPacketsSplitModeLabel": {
+    "message": "金额分配方式",
+    "englishSource": "Amount distribution"
+  },
+  "redPacketsTabReceived": {
+    "message": "已收到",
+    "englishSource": "Received"
+  },
+  "redPacketsTabSent": {
+    "message": "已发出",
+    "englishSource": "Sent"
+  },
+  "redPacketsTapToUnwrap": {
+    "message": "轻触拆开红包",
+    "englishSource": "Tap to Unwrap Envelope"
+  },
+  "redPacketsTitle": {
+    "message": "红包",
+    "englishSource": "Red Packets"
+  },
+  "redPacketsTokenLabel": {
+    "message": "代币",
+    "englishSource": "Token"
+  },
+  "redPacketsUnknownToken": {
+    "message": "代币",
+    "englishSource": "Tokens"
+  },
+  "redPacketsUnwrappedBadge": {
+    "message": "红包已拆开",
+    "englishSource": "Envelope Unwrapped"
+  },
+  "alertsActionAddMargin": {
+    "message": "追加保证金",
+    "englishSource": "Add Margin"
+  },
+  "alertsActionReview": {
+    "message": "查看详情",
+    "englishSource": "View Details"
+  },
+  "alertsActionTrade": {
+    "message": "交易",
+    "englishSource": "Trade"
+  },
+  "alertsActionViewMarket": {
+    "message": "查看市场",
+    "englishSource": "View Market"
+  },
+  "alertsAddRuleCta": {
+    "message": "添加提醒",
+    "englishSource": "Add Alert"
+  },
+  "alertsBellMutedAria": {
+    "message": "提醒（已静音）",
+    "englishSource": "Alerts (Muted)"
+  },
+  "alertsBellUnreadAria": {
+    "message": "提醒（$count$ 条未读）",
+    "englishSource": "Alerts ($count$ unread)",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "alertsBridgeSettlementRuleTitle": {
+    "message": "跨链转账结算更新",
+    "englishSource": "Bridge Settlement Update"
+  },
+  "alertsBurnerWatchDesc": {
+    "message": "应用关闭时仍可监控未平仓的永续合约和预测市场仓位。",
+    "englishSource": "Monitor open perps and prediction positions when the app is closed."
+  },
+  "alertsBurnerWatchTitle": {
+    "message": "监控交易账户",
+    "englishSource": "Watch Trading Accounts"
+  },
+  "alertsCategoriesSectionTitle": {
+    "message": "提醒类别",
+    "englishSource": "Alert Categories"
+  },
+  "alertsCategoryPerps": {
+    "message": "永续",
+    "englishSource": "Perps"
+  },
+  "alertsCategoryPredictions": {
+    "message": "预测市场",
+    "englishSource": "Predictions"
+  },
+  "alertsCategoryPrices": {
+    "message": "价格",
+    "englishSource": "Prices"
+  },
+  "alertsCategoryWallet": {
+    "message": "钱包",
+    "englishSource": "Wallet"
+  },
+  "alertsChartTargetTag": {
+    "message": "警报",
+    "englishSource": "Alert"
+  },
+  "alertsClearInbox": {
+    "message": "全部清除",
+    "englishSource": "Clear all"
+  },
+  "alertsCreateCta": {
+    "message": "创建提醒",
+    "englishSource": "Create Alert"
+  },
+  "alertsCreateRuleCta": {
+    "message": "创建提醒",
+    "englishSource": "Create Alert"
+  },
+  "alertsCrossMarginCloseCta": {
+    "message": "减仓或平仓",
+    "englishSource": "Reduce or Close Position"
+  },
+  "alertsCrossMarginDepositCta": {
+    "message": "存入抵押品",
+    "englishSource": "Deposit Collateral"
+  },
+  "alertsCrossMarginRescueBody": {
+    "message": "您的 $coin$-USD 仓位使用全仓保证金，共享账户抵押品。请补充抵押品或减少敞口。",
+    "englishSource": "Your $coin$-USD position uses Cross Margin, which shares your account collateral. Deposit collateral or reduce exposure instead.",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      }
+    }
+  },
+  "alertsCrossMarginRescueNoticeTitle": {
+    "message": "全仓保证金保护",
+    "englishSource": "Cross-Margin Protection"
+  },
+  "alertsCrossMarginRescueTitle": {
+    "message": "$coin$-USD 保证金补救措施",
+    "englishSource": "$coin$-USD Margin Rescue",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      }
+    }
+  },
+  "alertsCrossMarginTpSlCta": {
+    "message": "编辑止盈／止损",
+    "englishSource": "Edit Take Profit / Stop Loss"
+  },
+  "alertsCurrentOddsLabel": {
+    "message": "当前 $side$ 的概率",
+    "englishSource": "Current $side$ probability",
+    "placeholders": {
+      "side": {
+        "content": "$1"
+      }
+    }
+  },
+  "alertsCurrentPriceLabel": {
+    "message": "当前价格",
+    "englishSource": "Current price"
+  },
+  "alertsDelete": {
+    "message": "删除",
+    "englishSource": "Delete"
+  },
+  "alertsDeleteRuleAria": {
+    "message": "删除提醒规则",
+    "englishSource": "Delete alert rule"
+  },
+  "alertsDetailBellActiveAria": {
+    "message": "管理提醒（$count$ 条生效）",
+    "englishSource": "Manage alerts ($count$ active)",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "alertsDetailBellAria": {
+    "message": "设置提醒",
+    "englishSource": "Set alert"
+  },
+  "alertsDirectionAbove": {
+    "message": "向上突破",
+    "englishSource": "Crosses above"
+  },
+  "alertsDirectionAboveShort": {
+    "message": "高于",
+    "englishSource": "above"
+  },
+  "alertsDirectionAria": {
+    "message": "触发方向",
+    "englishSource": "Trigger direction"
+  },
+  "alertsDirectionBelow": {
+    "message": "向下跌破",
+    "englishSource": "Crosses below"
+  },
+  "alertsDirectionBelowShort": {
+    "message": "低于",
+    "englishSource": "below"
+  },
+  "alertsDismiss": {
+    "message": "关闭",
+    "englishSource": "Dismiss"
+  },
+  "alertsDone": {
+    "message": "完成",
+    "englishSource": "Done"
+  },
+  "alertsEnableOsNotifications": {
+    "message": "启用通知",
+    "englishSource": "Enable Notifications"
+  },
+  "alertsExistingForTarget": {
+    "message": "此资产的提醒",
+    "englishSource": "Alerts on this asset"
+  },
+  "alertsFilterAll": {
+    "message": "全部",
+    "englishSource": "All"
+  },
+  "alertsFocus1h": {
+    "message": "1h",
+    "englishSource": "1h"
+  },
+  "alertsFocus24h": {
+    "message": "24 小时",
+    "englishSource": "24h"
+  },
+  "alertsFocus4h": {
+    "message": "4h",
+    "englishSource": "4h"
+  },
+  "alertsFocus8h": {
+    "message": "8 小时",
+    "englishSource": "8h"
+  },
+  "alertsFocusMuteLabel": {
+    "message": "专注静音",
+    "englishSource": "Focus Mute"
+  },
+  "alertsFocusMutedBannerBody": {
+    "message": "提醒声音和横幅通知已暂停。",
+    "englishSource": "Alert sound and banner notifications are paused."
+  },
+  "alertsFocusMutedBannerTitle": {
+    "message": "专注静音已开启",
+    "englishSource": "Focus Mute active"
+  },
+  "alertsFocusOff": {
+    "message": "关闭",
+    "englishSource": "Off"
+  },
+  "alertsInboxAllRead": {
+    "message": "没有未读提醒",
+    "englishSource": "All caught up"
+  },
+  "alertsInboxEmptyDesc": {
+    "message": "目标价格、保证金预警和钱包更新将在此处显示。",
+    "englishSource": "Price targets, margin warnings, and wallet updates will appear here."
+  },
+  "alertsInboxEmptyTitle": {
+    "message": "暂无提醒",
+    "englishSource": "No alerts yet"
+  },
+  "alertsInboxUnreadCount": {
+    "message": "$count$ 条未读",
+    "englishSource": "$count$ unread",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "alertsMarginGuardrailTitle": {
+    "message": "保证金风险阈值（低于 $caution$% 时预警，低于 $urgent$% 时紧急提醒）",
+    "englishSource": "Margin guardrail (< $caution$% caution, < $urgent$% urgent)",
+    "placeholders": {
+      "caution": {
+        "content": "$1"
+      },
+      "urgent": {
+        "content": "$2"
+      }
+    }
+  },
+  "alertsMarkAllRead": {
+    "message": "全部标为已读",
+    "englishSource": "Mark all read"
+  },
+  "alertsMasterToggleDesc": {
+    "message": "检查价格、仓位和钱包规则。",
+    "englishSource": "Evaluate price, position, and wallet rules."
+  },
+  "alertsMasterToggleTitle": {
+    "message": "启用提醒",
+    "englishSource": "Enable Alerts"
+  },
+  "alertsMismatchBody": {
+    "message": "此通知是为 $account$ 触发的。请切换账户以查看完整详情。",
+    "englishSource": "This notification was triggered for $account$. Switch accounts to view its full details.",
+    "placeholders": {
+      "account": {
+        "content": "$1"
+      }
+    }
+  },
+  "alertsMismatchTitle": {
+    "message": "此提醒属于 $account$",
+    "englishSource": "Alert belongs to $account$",
+    "placeholders": {
+      "account": {
+        "content": "$1"
+      }
+    }
+  },
+  "alertsModePctMove": {
+    "message": "24 小时涨跌幅",
+    "englishSource": "24h % Move"
+  },
+  "alertsModePriceTarget": {
+    "message": "目标价格",
+    "englishSource": "Price Target"
+  },
+  "alertsNoteTagWakeupDesc": {
+    "message": "保护隐私的入账 Note 唤醒通知（14 位前缀）。",
+    "englishSource": "Privacy-preserving incoming note wakeups (14-bit prefix)."
+  },
+  "alertsNoteTagWakeupTitle": {
+    "message": "Note 唤醒推送",
+    "englishSource": "Note Wakeup Push"
+  },
+  "alertsNoteWakeupRuleTitle": {
+    "message": "入账 Note 唤醒通知",
+    "englishSource": "Incoming Note Wakeup"
+  },
+  "alertsOsPermissionLabel": {
+    "message": "系统权限",
+    "englishSource": "System permission"
+  },
+  "alertsPctDirectionDown": {
+    "message": "下跌",
+    "englishSource": "Drop"
+  },
+  "alertsPctDirectionEither": {
+    "message": "上涨或下跌",
+    "englishSource": "Either way"
+  },
+  "alertsPctDirectionUp": {
+    "message": "上涨",
+    "englishSource": "Surge"
+  },
+  "alertsPctDownLabel": {
+    "message": "下跌 $pct$%（24 小时）",
+    "englishSource": "down $pct$% (24h)",
+    "placeholders": {
+      "pct": {
+        "content": "$1"
+      }
+    }
+  },
+  "alertsPctEitherLabel": {
+    "message": "变动 $pct$%（24 小时）",
+    "englishSource": "moves $pct$% (24h)",
+    "placeholders": {
+      "pct": {
+        "content": "$1"
+      }
+    }
+  },
+  "alertsPctThresholdLabel": {
+    "message": "24 小时变动阈值（%）",
+    "englishSource": "24h change threshold (%)"
+  },
+  "alertsPctThresholdPlaceholder": {
+    "message": "例如 5",
+    "englishSource": "e.g. 5"
+  },
+  "alertsPctUpLabel": {
+    "message": "上涨 $pct$%（24 小时）",
+    "englishSource": "up $pct$% (24h)",
+    "placeholders": {
+      "pct": {
+        "content": "$1"
+      }
+    }
+  },
+  "alertsPermDenied": {
+    "message": "已阻止",
+    "englishSource": "Blocked"
+  },
+  "alertsPermGranted": {
+    "message": "已允许",
+    "englishSource": "Allowed"
+  },
+  "alertsPermissionDeniedInlineBody": {
+    "message": "系统通知已被阻止。您的规则仍会触发，提醒将显示在应用内的提醒收件箱中。",
+    "englishSource": "System notifications are blocked. Your rule will still trigger in the in-app Alerts Inbox."
+  },
+  "alertsPermissionDeniedSettingsBody": {
+    "message": "在设备或浏览器设置中允许 Bread 通知，即可接收锁屏提醒。",
+    "englishSource": "Enable notifications for Bread in your device or browser settings to receive lockscreen alerts."
+  },
+  "alertsPermissionDeniedTitle": {
+    "message": "系统通知已被阻止",
+    "englishSource": "OS Notifications Blocked"
+  },
+  "alertsPermissionPrimerBody": {
+    "message": "允许系统通知后，即使 Bread 已最小化或设备已锁定，也能向您发送提醒。",
+    "englishSource": "Allow system notifications so Bread can alert you even when minimized or locked."
+  },
+  "alertsPermPrompt": {
+    "message": "尚未请求",
+    "englishSource": "Not asked"
+  },
+  "alertsPermUnsupported": {
+    "message": "仅在应用内",
+    "englishSource": "In-app only"
+  },
+  "alertsPerpsFillsRuleTitle": {
+    "message": "永续合约订单成交",
+    "englishSource": "Perps Order Fills"
+  },
+  "alertsPickAssetEmpty": {
+    "message": "未找到匹配的代币或市场。",
+    "englishSource": "No matching tokens or markets found."
+  },
+  "alertsPickAssetSearchPlaceholder": {
+    "message": "搜索代币、永续合约或预测市场",
+    "englishSource": "Search tokens, perps, or predictions"
+  },
+  "alertsPickAssetTitle": {
+    "message": "选择资产",
+    "englishSource": "Choose Asset"
+  },
+  "alertsPredictionFillsRuleTitle": {
+    "message": "预测市场订单成交",
+    "englishSource": "Prediction Order Fills"
+  },
+  "alertsPredictionSettlementRuleTitle": {
+    "message": "预测市场结算",
+    "englishSource": "Prediction Settlements"
+  },
+  "alertsPreviewLockscreenBadge": {
+    "message": "锁屏预览",
+    "englishSource": "Lockscreen Preview"
+  },
+  "alertsPreviewRedactedBody": {
+    "message": "打开 Bread 私下查看详情。",
+    "englishSource": "Open Bread to review details privately."
+  },
+  "alertsPreviewRedactedTitle": {
+    "message": "Bread 钱包提醒",
+    "englishSource": "Bread Wallet Alert"
+  },
+  "alertsPreviewRichBody": {
+    "message": "公开价格提醒。余额与仓位仍采用端到端加密。",
+    "englishSource": "Public price alert — balances and positions stay end-to-end encrypted."
+  },
+  "alertsPreviewRichTitle": {
+    "message": "BTC 越过目标价格",
+    "englishSource": "BTC crossed target price"
+  },
+  "alertsPreviewTimestampNow": {
+    "message": "刚刚",
+    "englishSource": "now"
+  },
+  "alertsPrivacyPrivateDesc": {
+    "message": "在锁屏上隐藏金额、仓位和市场名称。",
+    "englishSource": "Hide amounts, positions, and market names on the lock screen."
+  },
+  "alertsPrivacyPrivateTitle": {
+    "message": "私密",
+    "englishSource": "Private"
+  },
+  "alertsPrivacyRichDesc": {
+    "message": "在锁屏上显示公开行情价格。余额、仓位和 Notes 保持私密，并采用端到端加密。",
+    "englishSource": "Show public ticker prices on the lock screen. Balances, positions, and notes stay private and E2EE."
+  },
+  "alertsPrivacyRichTitle": {
+    "message": "详细预览",
+    "englishSource": "Rich Preview"
+  },
+  "alertsPrivacySectionSubtitle": {
+    "message": "设置设备锁定时提醒的显示方式",
+    "englishSource": "Control how alerts appear while your device is locked"
+  },
+  "alertsPrivacySectionTitle": {
+    "message": "锁屏隐私",
+    "englishSource": "Lockscreen Privacy"
+  },
+  "alertsQuickTitleOdds": {
+    "message": "$side$ 达到目标时提醒",
+    "englishSource": "Alert when $side$ hits",
+    "placeholders": {
+      "side": {
+        "content": "$1"
+      }
+    }
+  },
+  "alertsQuickTitlePrice": {
+    "message": "$asset$ 价格提醒",
+    "englishSource": "$asset$ Price Alert",
+    "placeholders": {
+      "asset": {
+        "content": "$1"
+      }
+    }
+  },
+  "alertsQuietAllowUrgentDesc": {
+    "message": "即使在免打扰时段，您仍会收到强平风险提醒。",
+    "englishSource": "Liquidation risk alerts still break through during quiet hours."
+  },
+  "alertsQuietAllowUrgentTitle": {
+    "message": "允许紧急提醒",
+    "englishSource": "Allow Urgent Alerts"
+  },
+  "alertsQuietEndLabel": {
+    "message": "结束",
+    "englishSource": "End"
+  },
+  "alertsQuietHoursSectionTitle": {
+    "message": "免打扰时段",
+    "englishSource": "Quiet Hours"
+  },
+  "alertsQuietHoursToggleDesc": {
+    "message": "在设定时段内将非紧急提醒静音。",
+    "englishSource": "Silence non-urgent alerts during scheduled hours."
+  },
+  "alertsQuietHoursToggleTitle": {
+    "message": "启用免打扰时段",
+    "englishSource": "Enable Quiet Hours"
+  },
+  "alertsQuietStartLabel": {
+    "message": "开始",
+    "englishSource": "Start"
+  },
+  "alertsRemoteBadge": {
+    "message": "推送",
+    "englishSource": "Push"
+  },
+  "alertsRemotePushSectionSubtitle": {
+    "message": "仅在您明确选择启用后才会发送数据",
+    "englishSource": "Zero-egress unless explicitly opted in"
+  },
+  "alertsRemotePushSectionTitle": {
+    "message": "后台推送通知",
+    "englishSource": "Background Push Relay"
+  },
+  "alertsRemotePushToggleDesc": {
+    "message": "同步价格规则，并接收端到端加密的唤醒推送。",
+    "englishSource": "Sync price rules and receive end-to-end encrypted wakeup pushes."
+  },
+  "alertsRemotePushToggleTitle": {
+    "message": "启用端到端加密推送",
+    "englishSource": "Enable E2EE Push Notifications"
+  },
+  "alertsRemotePushUnavailableDesc": {
+    "message": "此版本未配置推送服务。本地提醒仍可使用。",
+    "englishSource": "Push relay service is not configured for this build. Local alerts remain active."
+  },
+  "alertsRepeatHint": {
+    "message": "当价格反向越过目标 0.5% 后，自动重新启用提醒。",
+    "englishSource": "Re-arm automatically after a 0.5% move back across target."
+  },
+  "alertsRepeatLabel": {
+    "message": "重复提醒",
+    "englishSource": "Repeat Alert"
+  },
+  "alertsResumeAlerts": {
+    "message": "恢复",
+    "englishSource": "Resume"
+  },
+  "alertsRulesActiveSummary": {
+    "message": "共 $total$ 条，$active$ 条生效",
+    "englishSource": "$active$ active of $total$",
+    "placeholders": {
+      "active": {
+        "content": "$1"
+      },
+      "total": {
+        "content": "$2"
+      }
+    }
+  },
+  "alertsRuleSavedTitle": {
+    "message": "提醒已创建",
+    "englishSource": "Alert Created"
+  },
+  "alertsRulesEmptyDesc": {
+    "message": "可为任意代币、永续合约市场或预测结果设置目标。",
+    "englishSource": "Set targets on any token, perp market, or prediction outcome."
+  },
+  "alertsRulesEmptyTitle": {
+    "message": "没有生效的规则",
+    "englishSource": "No active rules"
+  },
+  "alertsRuleTypeAria": {
+    "message": "提醒规则类型",
+    "englishSource": "Alert rule type"
+  },
+  "alertsSendTestCta": {
+    "message": "发送测试通知",
+    "englishSource": "Send Test Notification"
+  },
+  "alertsSettingsTitle": {
+    "message": "通知",
+    "englishSource": "Notifications"
+  },
+  "alertsSeverityCaution": {
+    "message": "注意",
+    "englishSource": "Caution"
+  },
+  "alertsSeverityUrgent": {
+    "message": "紧急",
+    "englishSource": "Urgent"
+  },
+  "alertsSnooze24h": {
+    "message": "暂停 24 小时",
+    "englishSource": "Snooze 24h"
+  },
+  "alertsStatusActive": {
+    "message": "已启用",
+    "englishSource": "Active"
+  },
+  "alertsStatusExpired": {
+    "message": "已过期",
+    "englishSource": "Expired"
+  },
+  "alertsStatusPaused": {
+    "message": "已暂停",
+    "englishSource": "Paused"
+  },
+  "alertsStatusSnoozed": {
+    "message": "已推迟",
+    "englishSource": "Snoozed"
+  },
+  "alertsStatusTriggered": {
+    "message": "已触发",
+    "englishSource": "Triggered"
+  },
+  "alertsSwitchAccount": {
+    "message": "切换账户",
+    "englishSource": "Switch Account"
+  },
+  "alertsTabInbox": {
+    "message": "收件箱",
+    "englishSource": "Inbox"
+  },
+  "alertsTabRules": {
+    "message": "规则",
+    "englishSource": "Rules"
+  },
+  "alertsTabsAria": {
+    "message": "提醒栏目",
+    "englishSource": "Alerts sections"
+  },
+  "alertsTabSettings": {
+    "message": "设置",
+    "englishSource": "Settings"
+  },
+  "alertsTargetPriceLabel": {
+    "message": "目标价格（USD）",
+    "englishSource": "Target price (USD)"
+  },
+  "alertsTargetPricePlaceholder": {
+    "message": "例如 100000",
+    "englishSource": "e.g. 100000"
+  },
+  "alertsTargetProbabilityLabel": {
+    "message": "目标概率（%）",
+    "englishSource": "Target probability (%)"
+  },
+  "alertsTargetProbabilityPlaceholder": {
+    "message": "例如 65",
+    "englishSource": "e.g. 65"
+  },
+  "alertsTestDetailedBody": {
+    "message": "这是一条本地测试提醒。",
+    "englishSource": "This is a local test alert."
+  },
+  "alertsTestDetailedTitle": {
+    "message": "Bread 测试通知",
+    "englishSource": "Bread Test Notification"
+  },
+  "alertsTestFeedbackSent": {
+    "message": "测试提醒已添加到您的收件箱。",
+    "englishSource": "Test alert added to your inbox."
+  },
+  "alertsTestFeedbackSuppressed": {
+    "message": "提醒目前已暂停或静音。",
+    "englishSource": "Alerts are currently paused or muted."
+  },
+  "alertsTestRedactedBody": {
+    "message": "打开 Bread 验证通知设置。",
+    "englishSource": "Open Bread to verify notification settings."
+  },
+  "alertsTestRedactedTitle": {
+    "message": "Bread 钱包提醒",
+    "englishSource": "Bread Wallet Alert"
+  },
+  "alertsTimeDaysAgo": {
+    "message": "$count$ 天前",
+    "englishSource": "$count$d ago",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "alertsTimeHoursAgo": {
+    "message": "$count$ 小时前",
+    "englishSource": "$count$h ago",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "alertsTimeJustNow": {
+    "message": "刚刚",
+    "englishSource": "now"
+  },
+  "alertsTimeMinutesAgo": {
+    "message": "$count$ 分钟前",
+    "englishSource": "$count$m ago",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "alertsTitle": {
+    "message": "提醒",
+    "englishSource": "Alerts"
+  },
+  "alertsToggleRuleAria": {
+    "message": "切换提醒规则",
+    "englishSource": "Toggle alert rule"
+  },
+  "alertsUnreadDotAria": {
+    "message": "未读提醒",
+    "englishSource": "Unread alert"
+  },
+  "alertsUnreadLabel": {
+    "message": "$count$ 条未读提醒",
+    "englishSource": "$count$ unread alerts",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "alertsValidationInvalidOdds": {
+    "message": "请输入介于 1% 和 99% 之间的概率。",
+    "englishSource": "Enter a probability between 1% and 99%."
+  },
+  "alertsValidationInvalidPct": {
+    "message": "请输入介于 0.5% 和 500% 之间的百分比。",
+    "englishSource": "Enter a percentage between 0.5% and 500%."
+  },
+  "alertsValidationInvalidPrice": {
+    "message": "请输入有效的正数价格。",
+    "englishSource": "Enter a valid positive price."
+  },
+  "alertsCancel": {
+    "message": "取消",
+    "englishSource": "Cancel"
+  },
+  "alertsCategoriesPausedByMaster": {
+    "message": "关闭提醒时暂停。",
+    "englishSource": "Paused while Alerts are turned off."
+  },
+  "alertsClearConfirmBody": {
+    "message": "此操作将清除收件箱历史记录中的所有提醒。",
+    "englishSource": "This removes every alert from your inbox history."
+  },
+  "alertsClearConfirmCta": {
+    "message": "清空收件箱",
+    "englishSource": "Clear Inbox"
+  },
+  "alertsClearConfirmTitle": {
+    "message": "清除所有提醒？",
+    "englishSource": "Clear all alerts?"
+  },
+  "alertsDeltaPctHint": {
+    "message": "距当前价格 $pct$",
+    "englishSource": "$pct$ from current price",
+    "placeholders": {
+      "pct": {
+        "content": "$1"
+      }
+    }
+  },
+  "alertsDeltaPtsHint": {
+    "message": "距当前概率 $pts$ 个百分点",
+    "englishSource": "$pts$ pts from current probability",
+    "placeholders": {
+      "pts": {
+        "content": "$1"
+      }
+    }
+  },
+  "alertsEditRule": {
+    "message": "编辑",
+    "englishSource": "Edit"
+  },
+  "alertsEngineCautionPositionDetailedBody": {
+    "message": "$coin$ 标记价格与强平价的差距已缩小至 $threshold$% 以内（相差 $distance$%）。",
+    "englishSource": "$coin$ mark price moved within $threshold$% of liquidation ($distance$% away).",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      },
+      "threshold": {
+        "content": "$2"
+      },
+      "distance": {
+        "content": "$3"
+      }
+    }
+  },
+  "alertsEngineCautionPositionDetailedTitle": {
+    "message": "$coin$ 仓位保证金预警（距强平价 $distance$%）",
+    "englishSource": "$coin$ position margin caution ($distance$% away)",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      },
+      "distance": {
+        "content": "$2"
+      }
+    }
+  },
+  "alertsEngineCautionPositionRedactedBody": {
+    "message": "一个杠杆仓位正在接近保证金阈值。",
+    "englishSource": "A leveraged position is approaching its margin threshold."
+  },
+  "alertsEngineCautionPositionTitle": {
+    "message": "仓位风险提醒",
+    "englishSource": "Position health alert"
+  },
+  "alertsEngineFillBatchRedactedBody": {
+    "message": "多笔订单已成交。",
+    "englishSource": "Multiple orders filled."
+  },
+  "alertsEngineFillRedactedTitle": {
+    "message": "Bread",
+    "englishSource": "Bread"
+  },
+  "alertsEngineFillSingleDetailedTitle": {
+    "message": "$asset$ 订单已成交",
+    "englishSource": "$asset$ order filled",
+    "placeholders": {
+      "asset": {
+        "content": "$1"
+      }
+    }
+  },
+  "alertsEngineFillSingleRedactedBody": {
+    "message": "有一笔订单已成交。",
+    "englishSource": "An order was filled."
+  },
+  "alertsEnginePctMoveBody": {
+    "message": "$symbol$ 现价为 $current$ USD（24 小时变动 $pct$）。",
+    "englishSource": "$symbol$ is at $current$ USD ($pct$ 24h).",
+    "placeholders": {
+      "symbol": {
+        "content": "$1"
+      },
+      "current": {
+        "content": "$2"
+      },
+      "pct": {
+        "content": "$3"
+      }
+    }
+  },
+  "alertsEnginePctMoveTitle": {
+    "message": "$symbol$ 在 24 小时内变动 $pct$",
+    "englishSource": "$symbol$ moved $pct$ in 24h",
+    "placeholders": {
+      "symbol": {
+        "content": "$1"
+      },
+      "pct": {
+        "content": "$2"
+      }
+    }
+  },
+  "alertsEnginePerpsAboveTitle": {
+    "message": "$coin$-PERP 突破 $target$",
+    "englishSource": "$coin$-PERP crossed above $target$",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      },
+      "target": {
+        "content": "$2"
+      }
+    }
+  },
+  "alertsEnginePerpsBatchFillTitle": {
+    "message": "$count$ 笔永续合约订单已成交",
+    "englishSource": "$count$ Perps orders filled",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "alertsEnginePerpsBelowTitle": {
+    "message": "$coin$-PERP 跌破 $target$",
+    "englishSource": "$coin$-PERP dropped below $target$",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      },
+      "target": {
+        "content": "$2"
+      }
+    }
+  },
+  "alertsEnginePerpsPctBody": {
+    "message": "$coin$-PERP 交易价格约为 $price$ USD（$pct$）。",
+    "englishSource": "$coin$-PERP is trading around $price$ USD ($pct$).",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      },
+      "price": {
+        "content": "$2"
+      },
+      "pct": {
+        "content": "$3"
+      }
+    }
+  },
+  "alertsEnginePerpsPctTitle": {
+    "message": "$coin$-PERP 在 24 小时内变动 $pct$",
+    "englishSource": "$coin$-PERP moved $pct$ in 24h",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      },
+      "pct": {
+        "content": "$2"
+      }
+    }
+  },
+  "alertsEnginePerpsPriceBody": {
+    "message": "$coin$-PERP 标记价格为 $price$ USD。",
+    "englishSource": "$coin$-PERP mark price is $price$ USD.",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      },
+      "price": {
+        "content": "$2"
+      }
+    }
+  },
+  "alertsEnginePredictionBody": {
+    "message": "$label$：$side$ 的概率现为 $pct$%。",
+    "englishSource": "$label$: $side$ is now $pct$%.",
+    "placeholders": {
+      "label": {
+        "content": "$1"
+      },
+      "side": {
+        "content": "$2"
+      },
+      "pct": {
+        "content": "$3"
+      }
+    }
+  },
+  "alertsEnginePredictionTitle": {
+    "message": "$side$ 的概率越过 $pct$%",
+    "englishSource": "$side$ odds crossed $pct$%",
+    "placeholders": {
+      "side": {
+        "content": "$1"
+      },
+      "pct": {
+        "content": "$2"
+      }
+    }
+  },
+  "alertsEnginePredictionsBatchFillTitle": {
+    "message": "$count$ 笔预测市场订单已成交",
+    "englishSource": "$count$ Prediction orders filled",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "alertsEnginePriceAboveTitle": {
+    "message": "$symbol$ 突破 $target$",
+    "englishSource": "$symbol$ crossed above $target$",
+    "placeholders": {
+      "symbol": {
+        "content": "$1"
+      },
+      "target": {
+        "content": "$2"
+      }
+    }
+  },
+  "alertsEnginePriceBelowTitle": {
+    "message": "$symbol$ 跌破 $target$",
+    "englishSource": "$symbol$ dropped below $target$",
+    "placeholders": {
+      "symbol": {
+        "content": "$1"
+      },
+      "target": {
+        "content": "$2"
+      }
+    }
+  },
+  "alertsEnginePriceBody": {
+    "message": "$symbol$ 现价为 $current$（目标为 $target$ USD）。",
+    "englishSource": "$symbol$ is now $current$ (target $target$ USD).",
+    "placeholders": {
+      "symbol": {
+        "content": "$1"
+      },
+      "current": {
+        "content": "$2"
+      },
+      "target": {
+        "content": "$3"
+      }
+    }
+  },
+  "alertsEngineRedactedMarketBody": {
+    "message": "一条市场价格提醒已触发。",
+    "englishSource": "A market price alert triggered."
+  },
+  "alertsEngineRedactedMoveBody": {
+    "message": "一条 24 小时行情变动提醒已触发。",
+    "englishSource": "A 24h market move alert triggered."
+  },
+  "alertsEngineRedactedPredictionBody": {
+    "message": "一条预测市场概率提醒已触发。",
+    "englishSource": "A prediction market odds alert triggered."
+  },
+  "alertsEngineRedactedPriceBody": {
+    "message": "您设置的一条价格提醒刚刚触发。",
+    "englishSource": "A price alert you set just triggered."
+  },
+  "alertsEngineRedactedTitle": {
+    "message": "Bread 提醒",
+    "englishSource": "Bread Alert"
+  },
+  "alertsEngineRedactedVolBody": {
+    "message": "一条市场波动提醒已触发。",
+    "englishSource": "A market volatility alert triggered."
+  },
+  "alertsEngineSettledDetailedBody": {
+    "message": "点按查看结算状态。",
+    "englishSource": "Tap to review settlement status."
+  },
+  "alertsEngineSettledDetailedTitle": {
+    "message": "结果 #$id$ 已结算",
+    "englishSource": "Outcome #$id$ settled",
+    "placeholders": {
+      "id": {
+        "content": "$1"
+      }
+    }
+  },
+  "alertsEngineSettledRedactedBody": {
+    "message": "打开 Bread 查看已结算的结果。",
+    "englishSource": "Open Bread to check your settled outcome."
+  },
+  "alertsEngineSettledRedactedTitle": {
+    "message": "预测市场已结算",
+    "englishSource": "Prediction market settled"
+  },
+  "alertsEngineUrgentPositionDetailedBody": {
+    "message": "$coin$ 标记价格距强平价 $distance$%（阈值 $threshold$%）。请追加保证金或减少敞口。",
+    "englishSource": "$coin$ mark price is $distance$% from liquidation (threshold $threshold$%). Add margin or reduce exposure.",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      },
+      "distance": {
+        "content": "$2"
+      },
+      "threshold": {
+        "content": "$3"
+      }
+    }
+  },
+  "alertsEngineUrgentPositionDetailedTitle": {
+    "message": "$coin$ 面临强平风险（距强平价 $distance$%）",
+    "englishSource": "$coin$ liquidation danger ($distance$% away)",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      },
+      "distance": {
+        "content": "$2"
+      }
+    }
+  },
+  "alertsEngineUrgentPositionRedactedBody": {
+    "message": "有杠杆仓位的保证金需要立即检查。",
+    "englishSource": "A leveraged position needs immediate margin review."
+  },
+  "alertsEngineUrgentPositionTitle": {
+    "message": "紧急仓位警报",
+    "englishSource": "Urgent position alert"
+  },
+  "alertsInboxFilteredEmptyDesc": {
+    "message": "尝试切换类别或查看所有提醒。",
+    "englishSource": "Try switching categories or view all alerts."
+  },
+  "alertsInboxFilteredEmptyTitle": {
+    "message": "没有符合条件的提醒",
+    "englishSource": "No matching alerts"
+  },
+  "alertsPredictionSideAria": {
+    "message": "预测结果选项",
+    "englishSource": "Prediction outcome side"
+  },
+  "alertsPresetMinusPts": {
+    "message": "-$pts$ 个百分点",
+    "englishSource": "-$pts$ pts",
+    "placeholders": {
+      "pts": {
+        "content": "$1"
+      }
+    }
+  },
+  "alertsPresetPlusPts": {
+    "message": "+$pts$ 个百分点",
+    "englishSource": "+$pts$ pts",
+    "placeholders": {
+      "pts": {
+        "content": "$1"
+      }
+    }
+  },
+  "alertsShowAllFilter": {
+    "message": "显示全部",
+    "englishSource": "Show all"
+  },
+  "alertsUnsnooze": {
+    "message": "取消推迟",
+    "englishSource": "Unsnooze"
+  },
+  "alertsSaveChangesCta": {
+    "message": "保存更改",
+    "englishSource": "Save Changes"
+  },
+  "alertsTestPushAccepted": {
+    "message": "推送服务提供方已接受测试提醒。",
+    "englishSource": "The push provider accepted the test alert."
+  },
+  "alertsTestPushFailed": {
+    "message": "推送服务提供方未能接受测试提醒。",
+    "englishSource": "The push provider could not accept the test alert."
+  },
+  "rewardsActiveDaysFraction": {
+    "message": "活跃 $count$/7 天",
+    "englishSource": "$count$/7 days active",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsActiveFeeTierSummary": {
+    "message": "$tier$ 费率方案生效中",
+    "englishSource": "$tier$ fee schedule active",
+    "placeholders": {
+      "tier": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsAllTiersHeading": {
+    "message": "所有等级",
+    "englishSource": "All tiers"
+  },
+  "rewardsArcadeQuestHint": {
+    "message": "在 Arcade 完成即可获得积分",
+    "englishSource": "Complete in Arcade to earn points"
+  },
+  "rewardsArcadeQuestReady": {
+    "message": "可领取",
+    "englishSource": "Ready to claim"
+  },
+  "rewardsCarryoverBody": {
+    "message": "新赛季开始后的前 14 天内，参与者在累积新赛季进度的同时，可保留一档等级的跨季宽限期。",
+    "englishSource": "When a new season begins, participants keep a one-step tier grace window for the first 14 days while building new seasonal progress."
+  },
+  "rewardsCarryoverGraceActive": {
+    "message": "宽限生效中：$tier$",
+    "englishSource": "Carryover active: $tier$",
+    "placeholders": {
+      "tier": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsCarryoverTitle": {
+    "message": "赛季跨季宽限",
+    "englishSource": "Season carryover grace"
+  },
+  "rewardsClaim": {
+    "message": "领取",
+    "englishSource": "Claim"
+  },
+  "rewardsClaimableNotice": {
+    "message": "有可领取的奖励任务",
+    "englishSource": "Rewards quest ready to claim"
+  },
+  "rewardsCommandAria": {
+    "message": "赛季奖励与积分",
+    "englishSource": "Seasonal rewards and points"
+  },
+  "rewardsCountdownDaysHours": {
+    "message": "$days$天$hours$小时",
+    "englishSource": "$days$d $hours$h",
+    "placeholders": {
+      "days": {
+        "content": "$1"
+      },
+      "hours": {
+        "content": "$2"
+      }
+    }
+  },
+  "rewardsCountdownHoursMins": {
+    "message": "$hours$小时$minutes$分钟",
+    "englishSource": "$hours$h $minutes$m",
+    "placeholders": {
+      "hours": {
+        "content": "$1"
+      },
+      "minutes": {
+        "content": "$2"
+      }
+    }
+  },
+  "rewardsCurrentTierLabel": {
+    "message": "当前等级",
+    "englishSource": "Current tier"
+  },
+  "rewardsEmptyQuestsDesc": {
+    "message": "Miden 主网上符合条件的活动与任务将显示在这里。",
+    "englishSource": "Eligible activity and quests on Miden mainnet appear here."
+  },
+  "rewardsEmptyQuestsTitle": {
+    "message": "暂无可用任务",
+    "englishSource": "No quests available yet"
+  },
+  "rewardsEmptyReceiptsDesc": {
+    "message": "您已验证的兑换、转账、Earn 存款、跨链及交易记录将显示在这里。",
+    "englishSource": "Your verified swaps, sends, Earn deposits, bridges, and trades will appear here."
+  },
+  "rewardsEmptyReceiptsTitle": {
+    "message": "暂未获得积分",
+    "englishSource": "No points earned yet"
+  },
+  "rewardsEstFeesSavedLabel": {
+    "message": "预计节省手续费",
+    "englishSource": "Estimated fee savings"
+  },
+  "rewardsFeaturedQuestsHeading": {
+    "message": "进行中的任务",
+    "englishSource": "Active quests"
+  },
+  "rewardsHomeStripClaimable": {
+    "message": "有 $count$ 个任务可领取",
+    "englishSource": "$count$ quest ready to claim",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsHomeStripClaimableOne": {
+    "message": "有 1 个任务可领取",
+    "englishSource": "1 quest ready to claim"
+  },
+  "rewardsHomeStripClaimablePlural": {
+    "message": "有 $count$ 个任务可领取",
+    "englishSource": "$count$ quests ready to claim",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsHomeStripDefault": {
+    "message": "查看积分、任务与等级",
+    "englishSource": "Track points, quests, and tiers"
+  },
+  "rewardsHomeStripStreak": {
+    "message": "已连续活跃 $weeks$ 周",
+    "englishSource": "$weeks$ week streak active",
+    "placeholders": {
+      "weeks": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsMainnetNotice": {
+    "message": "赛季奖励追踪 Miden 主网活动。",
+    "englishSource": "Seasonal rewards track Miden mainnet activity."
+  },
+  "rewardsMaxTierReached": {
+    "message": "已达最高等级",
+    "englishSource": "Top tier reached"
+  },
+  "rewardsMultiplierLabel": {
+    "message": "积分倍率",
+    "englishSource": "Points multiplier"
+  },
+  "rewardsNextTierHint": {
+    "message": "距$tier$还差 $points$ 积分",
+    "englishSource": "$points$ pts to $tier$",
+    "placeholders": {
+      "points": {
+        "content": "$1"
+      },
+      "tier": {
+        "content": "$2"
+      }
+    }
+  },
+  "rewardsNotifRecapBody": {
+    "message": "新的 Bread 赛季即将开启。打开奖励查看您的进度。",
+    "englishSource": "A new Bread season is approaching. Open Rewards to check your progress."
+  },
+  "rewardsNotifRecapTitle": {
+    "message": "赛季进入最后一周",
+    "englishSource": "Season entering final week"
+  },
+  "rewardsNotifStreakAtRiskBody": {
+    "message": "本周完成一次符合条件的钱包操作，即可延续每周连续记录。",
+    "englishSource": "Complete a qualifying wallet action this week to keep your weekly streak alive."
+  },
+  "rewardsNotifStreakAtRiskTitle": {
+    "message": "每周连续记录即将中断",
+    "englishSource": "Weekly streak at risk"
+  },
+  "rewardsNotifTierUpBody": {
+    "message": "您解锁了更高的 Bread 赛季等级，获得更高的积分倍率与连续护盾。",
+    "englishSource": "You unlocked a higher Bread seasonal tier with boosted point multipliers and streak shields."
+  },
+  "rewardsNotifTierUpTitle": {
+    "message": "赛季等级已提升",
+    "englishSource": "Seasonal tier upgraded"
+  },
+  "rewardsNotifToggleSubtitle": {
+    "message": "在此设备上接收连续记录、等级与最终周的本地提醒",
+    "englishSource": "Local streak, tier, and final-week reminders on this device"
+  },
+  "rewardsNotifToggleTitle": {
+    "message": "赛季通知",
+    "englishSource": "Seasonal notifications"
+  },
+  "rewardsNotificationChannelDescription": {
+    "message": "Bread 赛季等级晋升与每周连续记录的本地提醒",
+    "englishSource": "Local alerts for Bread seasonal tier upgrades and weekly streaks"
+  },
+  "rewardsNotificationChannelName": {
+    "message": "赛季奖励",
+    "englishSource": "Seasonal Rewards"
+  },
+  "rewardsOpenAction": {
+    "message": "开始",
+    "englishSource": "Start"
+  },
+  "rewardsPendingBadge": {
+    "message": "待确认",
+    "englishSource": "Pending"
+  },
+  "rewardsPendingBridgeIn": {
+    "message": "跨链存入结算中",
+    "englishSource": "Bridge deposit settling"
+  },
+  "rewardsPendingEarn": {
+    "message": "Earn 交易结算中",
+    "englishSource": "Earn transaction settling"
+  },
+  "rewardsPendingHeading": {
+    "message": "待验证",
+    "englishSource": "Pending verification"
+  },
+  "rewardsPendingName": {
+    "message": "名称注册结算中",
+    "englishSource": "Name registration settling"
+  },
+  "rewardsPendingSend": {
+    "message": "转账结算中",
+    "englishSource": "Transfer settling"
+  },
+  "rewardsPendingSwap": {
+    "message": "兑换订单结算中",
+    "englishSource": "Swap order settling"
+  },
+  "rewardsPendingVerifying": {
+    "message": "正在验证链上凭证",
+    "englishSource": "Verifying on-chain receipt"
+  },
+  "rewardsPercent": {
+    "message": "$pct$%",
+    "englishSource": "$pct$%",
+    "placeholders": {
+      "pct": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsQuestCategoryEcosystem": {
+    "message": "生态",
+    "englishSource": "Ecosystem"
+  },
+  "rewardsQuestCategoryPioneer": {
+    "message": "先锋",
+    "englishSource": "Pioneer"
+  },
+  "rewardsQuestCategorySeasonal": {
+    "message": "赛季里程碑",
+    "englishSource": "Season milestones"
+  },
+  "rewardsQuestCategoryWeekly": {
+    "message": "每周任务",
+    "englishSource": "Weekly quests"
+  },
+  "rewardsQuestClaimAnnouncement": {
+    "message": "任务已领取，增加 $pts$ 积分。",
+    "englishSource": "Quest claimed. Plus $pts$ points.",
+    "placeholders": {
+      "pts": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsQuestClaimFailed": {
+    "message": "暂无法领取任务奖励。请刷新后重试。",
+    "englishSource": "Could not claim quest yet. Refresh and try again."
+  },
+  "rewardsQuestClaimSuccess": {
+    "message": "任务奖励已领取并计入赛季积分。",
+    "englishSource": "Quest reward claimed and added to seasonal points."
+  },
+  "rewardsQuestClaimed": {
+    "message": "已领取",
+    "englishSource": "Claimed"
+  },
+  "rewardsQuestCtaArcade": {
+    "message": "打开 Arcade",
+    "englishSource": "Open Arcade"
+  },
+  "rewardsQuestCtaBridge": {
+    "message": "存入 / 跨链",
+    "englishSource": "Deposit / Bridge"
+  },
+  "rewardsQuestCtaEarn": {
+    "message": "打开 Earn",
+    "englishSource": "Open Earn"
+  },
+  "rewardsQuestCtaExplore": {
+    "message": "查看奖励",
+    "englishSource": "View Rewards"
+  },
+  "rewardsQuestCtaName": {
+    "message": "注册名称",
+    "englishSource": "Claim Name"
+  },
+  "rewardsQuestCtaPerps": {
+    "message": "交易 Perps",
+    "englishSource": "Trade Perps"
+  },
+  "rewardsQuestCtaPredictions": {
+    "message": "交易预测市场",
+    "englishSource": "Trade Predictions"
+  },
+  "rewardsQuestCtaSend": {
+    "message": "转账",
+    "englishSource": "Send"
+  },
+  "rewardsQuestCtaSwap": {
+    "message": "兑换",
+    "englishSource": "Swap"
+  },
+  "rewardsQuestEcosystemArcadeDesc": {
+    "message": "在 Bread Arcade 玩游戏或收集卡牌。",
+    "englishSource": "Play a game or collect a card in Bread Arcade."
+  },
+  "rewardsQuestEcosystemArcadeTitle": {
+    "message": "探索 Bread Arcade",
+    "englishSource": "Explore Bread Arcade"
+  },
+  "rewardsQuestEcosystemNameDesc": {
+    "message": "在主网注册一个 .miden 名称。",
+    "englishSource": "Register a .miden name on mainnet."
+  },
+  "rewardsQuestEcosystemNameTitle": {
+    "message": "注册您的 Miden 名称",
+    "englishSource": "Claim your Miden name"
+  },
+  "rewardsQuestPioneerBridgeDesc": {
+    "message": "向 Miden 跨链转入至少 $10。",
+    "englishSource": "Bridge at least $10 onto Miden."
+  },
+  "rewardsQuestPioneerBridgeTitle": {
+    "message": "首次跨链存入",
+    "englishSource": "First bridge in"
+  },
+  "rewardsQuestPioneerEarnDesc": {
+    "message": "完成您的首次 Earn 金库存款。",
+    "englishSource": "Complete your first Earn vault deposit."
+  },
+  "rewardsQuestPioneerEarnTitle": {
+    "message": "首次 Earn 存款",
+    "englishSource": "First Earn deposit"
+  },
+  "rewardsQuestPioneerPerpsDesc": {
+    "message": "在永续合约中交易至少 $10。",
+    "englishSource": "Trade at least $10 in Perpetual Futures."
+  },
+  "rewardsQuestPioneerPerpsTitle": {
+    "message": "首次 Perps 交易",
+    "englishSource": "First Perps trade"
+  },
+  "rewardsQuestPioneerPredDesc": {
+    "message": "在预测市场中交易至少 $5。",
+    "englishSource": "Trade at least $5 in Prediction Markets."
+  },
+  "rewardsQuestPioneerPredTitle": {
+    "message": "首次预测交易",
+    "englishSource": "First prediction trade"
+  },
+  "rewardsQuestPioneerSendDesc": {
+    "message": "在 Miden 上发起一笔外部转账。",
+    "englishSource": "Send an external transfer on Miden."
+  },
+  "rewardsQuestPioneerSendTitle": {
+    "message": "首次外部转账",
+    "englishSource": "First external send"
+  },
+  "rewardsQuestPioneerSendTwoDesc": {
+    "message": "本赛季完成 2 笔外部转账。",
+    "englishSource": "Complete 2 external sends this season."
+  },
+  "rewardsQuestPioneerSendTwoTitle": {
+    "message": "完成 2 笔转账",
+    "englishSource": "Two sends"
+  },
+  "rewardsQuestPioneerSwapDesc": {
+    "message": "在 Miden 上兑换至少 $5。",
+    "englishSource": "Swap at least $5 on Miden."
+  },
+  "rewardsQuestPioneerSwapTitle": {
+    "message": "首次 Miden 兑换",
+    "englishSource": "First Miden swap"
+  },
+  "rewardsQuestPioneerTwoDaysDesc": {
+    "message": "本赛季在 2 个不同日期保持活跃。",
+    "englishSource": "Stay active across 2 distinct days this season."
+  },
+  "rewardsQuestPioneerTwoDaysTitle": {
+    "message": "活跃 2 天",
+    "englishSource": "Two active days"
+  },
+  "rewardsQuestPioneerTwoMovesDesc": {
+    "message": "本赛季完成 2 次符合条件的主网操作。",
+    "englishSource": "Complete 2 qualifying mainnet actions this season."
+  },
+  "rewardsQuestPioneerTwoMovesTitle": {
+    "message": "完成 2 次入门操作",
+    "englishSource": "Two starter moves"
+  },
+  "rewardsQuestProgressFraction": {
+    "message": "$current$ / $target$",
+    "englishSource": "$current$ / $target$",
+    "placeholders": {
+      "current": {
+        "content": "$1"
+      },
+      "target": {
+        "content": "$2"
+      }
+    }
+  },
+  "rewardsQuestProgressLabel": {
+    "message": "进度",
+    "englishSource": "Progress"
+  },
+  "rewardsQuestRewardPts": {
+    "message": "+$pts$ 积分",
+    "englishSource": "+$pts$ pts",
+    "placeholders": {
+      "pts": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsQuestSeasonalActionsDesc": {
+    "message": "本赛季完成 10 次符合条件的主网操作。",
+    "englishSource": "Complete 10 qualifying mainnet actions this season."
+  },
+  "rewardsQuestSeasonalActionsTitle": {
+    "message": "10 次赛季操作",
+    "englishSource": "10 seasonal actions"
+  },
+  "rewardsQuestSeasonalDaysDesc": {
+    "message": "本赛季在 14 个不同日期保持活跃。",
+    "englishSource": "Be active across 14 distinct days this season."
+  },
+  "rewardsQuestSeasonalDaysTitle": {
+    "message": "14 个活跃日",
+    "englishSource": "14 active days"
+  },
+  "rewardsQuestSeasonalPillarsDesc": {
+    "message": "本赛季使用 $count$ 个不同的 Bread Wallet 核心功能。",
+    "englishSource": "Use $count$ distinct Bread wallet pillars this season.",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsQuestSeasonalPillarsTitle": {
+    "message": "探索 $count$ 项钱包功能",
+    "englishSource": "Explore $count$ wallet pillars",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsQuestSeasonalStreakDesc": {
+    "message": "在赛季期间达成连续 4 周活跃记录。",
+    "englishSource": "Reach a 4-week active streak during the season."
+  },
+  "rewardsQuestSeasonalStreakTitle": {
+    "message": "连续 4 周活跃",
+    "englishSource": "4-week streak"
+  },
+  "rewardsQuestWkActive2dDesc": {
+    "message": "本周在 2 天内完成符合条件的操作。",
+    "englishSource": "Complete qualifying actions on 2 days this week."
+  },
+  "rewardsQuestWkActive2dTitle": {
+    "message": "本周活跃 2 天",
+    "englishSource": "2 active days this week"
+  },
+  "rewardsQuestWkActive3dDesc": {
+    "message": "本周在 3 天内完成符合条件的操作。",
+    "englishSource": "Complete qualifying actions on 3 days this week."
+  },
+  "rewardsQuestWkActive3dTitle": {
+    "message": "本周活跃 3 天",
+    "englishSource": "3 active days this week"
+  },
+  "rewardsQuestWkBridge25Desc": {
+    "message": "本周向 Miden 净跨链转入 $25。",
+    "englishSource": "Bridge $25 net into Miden this week."
+  },
+  "rewardsQuestWkBridge25Title": {
+    "message": "本周跨链 $25",
+    "englishSource": "Bridge $25 this week"
+  },
+  "rewardsQuestWkBridge50Desc": {
+    "message": "本周向 Miden 净跨链转入 $50。",
+    "englishSource": "Bridge $50 net into Miden this week."
+  },
+  "rewardsQuestWkBridge50Title": {
+    "message": "本周跨链 $50",
+    "englishSource": "Bridge $50 this week"
+  },
+  "rewardsQuestWkEarn25Desc": {
+    "message": "本周向 Earn 金库存入 $25。",
+    "englishSource": "Deposit $25 into Earn vaults this week."
+  },
+  "rewardsQuestWkEarn25Title": {
+    "message": "向 Earn 存入 $25",
+    "englishSource": "Deposit $25 to Earn"
+  },
+  "rewardsQuestWkEarn50Desc": {
+    "message": "本周向 Earn 金库存入 $50。",
+    "englishSource": "Deposit $50 into Earn vaults this week."
+  },
+  "rewardsQuestWkEarn50Title": {
+    "message": "向 Earn 存入 $50",
+    "englishSource": "Deposit $50 to Earn"
+  },
+  "rewardsQuestWkMultiPillarDesc": {
+    "message": "本周使用 $count$ 个不同的钱包核心功能。",
+    "englishSource": "Use $count$ different wallet pillars this week.",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsQuestWkMultiPillarTitle": {
+    "message": "本周体验 $count$ 项功能",
+    "englishSource": "$count$ pillars this week",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsQuestWkPerps50Desc": {
+    "message": "本周在 Perps 完成 $50 交易量。",
+    "englishSource": "Trade $50 in Perps volume this week."
+  },
+  "rewardsQuestWkPerps50Title": {
+    "message": "交易 $50 Perps",
+    "englishSource": "Trade $50 Perps"
+  },
+  "rewardsQuestWkPred25Desc": {
+    "message": "本周在预测市场交易 $25。",
+    "englishSource": "Trade $25 in Prediction Markets this week."
+  },
+  "rewardsQuestWkPred25Title": {
+    "message": "交易 $25 预测市场",
+    "englishSource": "Trade $25 Predictions"
+  },
+  "rewardsQuestWkSend1Desc": {
+    "message": "本周发起 1 笔 Miden 外部转账。",
+    "englishSource": "Send 1 external Miden transfer this week."
+  },
+  "rewardsQuestWkSend1Title": {
+    "message": "发起一次转账",
+    "englishSource": "Send a transfer"
+  },
+  "rewardsQuestWkSend2Desc": {
+    "message": "本周发起 2 笔 Miden 外部转账。",
+    "englishSource": "Send 2 external Miden transfers this week."
+  },
+  "rewardsQuestWkSend2Title": {
+    "message": "发起 2 笔转账",
+    "englishSource": "Send 2 transfers"
+  },
+  "rewardsQuestWkSwap25Desc": {
+    "message": "本周在 Miden 上兑换 $25。",
+    "englishSource": "Swap $25 on Miden this week."
+  },
+  "rewardsQuestWkSwap25Title": {
+    "message": "本周兑换 $25",
+    "englishSource": "Swap $25 this week"
+  },
+  "rewardsQuestWkSweepDesc": {
+    "message": "完成本周全部 3 项周任务即可获得额外奖励。",
+    "englishSource": "Finish all 3 weekly quests for a bonus."
+  },
+  "rewardsQuestWkSweepTitle": {
+    "message": "每周全清",
+    "englishSource": "Weekly sweep"
+  },
+  "rewardsReasonBelowFloor": {
+    "message": "低于最低美元门槛",
+    "englishSource": "Below minimum USD floor"
+  },
+  "rewardsReasonBridgeOutZero": {
+    "message": "跨链转出计 0 积分",
+    "englishSource": "Bridge-out carries 0 points"
+  },
+  "rewardsReasonCredited": {
+    "message": "已验证并计入",
+    "englishSource": "Verified & credited"
+  },
+  "rewardsReasonDailyCap": {
+    "message": "已达每日上限",
+    "englishSource": "Capped by daily limit"
+  },
+  "rewardsReasonDuplicateOutcome": {
+    "message": "重复结果已达上限",
+    "englishSource": "Duplicate outcome capped"
+  },
+  "rewardsReasonNetFlowZero": {
+    "message": "需要净流入",
+    "englishSource": "Net inflow required"
+  },
+  "rewardsReasonRoiBelow": {
+    "message": "低于 ROI 奖励门槛",
+    "englishSource": "Below ROI bonus threshold"
+  },
+  "rewardsReasonUnpriced": {
+    "message": "已跳过无定价资产",
+    "englishSource": "Unpriced asset skipped"
+  },
+  "rewardsReasonWashPenalty": {
+    "message": "因反刷量检查已扣减",
+    "englishSource": "Reduced by anti-wash check"
+  },
+  "rewardsReasonWeeklyCap": {
+    "message": "已达每周上限",
+    "englishSource": "Capped by weekly limit"
+  },
+  "rewardsRecapDismissBtn": {
+    "message": "继续",
+    "englishSource": "Continue"
+  },
+  "rewardsRecapLongestStreak": {
+    "message": "最长连续记录",
+    "englishSource": "Longest streak"
+  },
+  "rewardsRecapPeakTier": {
+    "message": "达到的最高等级",
+    "englishSource": "Peak tier reached"
+  },
+  "rewardsRecapSubtitle": {
+    "message": "您已完成赛季的已验证总结。",
+    "englishSource": "Your verified summary from the completed season."
+  },
+  "rewardsRecapTitle": {
+    "message": "第 $number$ 赛季回顾",
+    "englishSource": "Season $number$ Recap",
+    "placeholders": {
+      "number": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsRecapTotalPoints": {
+    "message": "本季获得积分",
+    "englishSource": "Season points earned"
+  },
+  "rewardsReceiptBaseLabel": {
+    "message": "基础积分",
+    "englishSource": "Base points"
+  },
+  "rewardsReceiptCreditedLabel": {
+    "message": "已计入积分",
+    "englishSource": "Credited points"
+  },
+  "rewardsReceiptDateLabel": {
+    "message": "结算日期 (UTC)",
+    "englishSource": "Settled date (UTC)"
+  },
+  "rewardsReceiptFactorLabel": {
+    "message": "调整系数",
+    "englishSource": "Adjustment factor"
+  },
+  "rewardsReceiptPlusPts": {
+    "message": "+$pts$ 积分",
+    "englishSource": "+$pts$ pts",
+    "placeholders": {
+      "pts": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsReceiptPtsCount": {
+    "message": "$pts$ 积分",
+    "englishSource": "$pts$ pts",
+    "placeholders": {
+      "pts": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsReceiptStatusLabel": {
+    "message": "验证状态",
+    "englishSource": "Verification"
+  },
+  "rewardsReceiptTitle": {
+    "message": "积分凭证",
+    "englishSource": "Points receipt"
+  },
+  "rewardsReceiptToday": {
+    "message": "今天 ($day$)",
+    "englishSource": "Today ($day$)",
+    "placeholders": {
+      "day": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsReceiptTxIdLabel": {
+    "message": "交易 ID",
+    "englishSource": "Transaction ID"
+  },
+  "rewardsReceiptVerifiedDesc": {
+    "message": "根据设备本地的结算凭证计算得出。",
+    "englishSource": "Computed locally from on-device settlement receipts."
+  },
+  "rewardsReceiptWeekLabel": {
+    "message": "统计周",
+    "englishSource": "Week window"
+  },
+  "rewardsReceiptZeroPts": {
+    "message": "0 积分",
+    "englishSource": "0 pts"
+  },
+  "rewardsRulesDisclaimerBody": {
+    "message": "赛季积分、连续记录、任务与等级仅用于衡量赛季期间设备本地钱包的参与度。它们不具备货币价值，也不代表对未来奖励或代币的任何承诺或保证。",
+    "englishSource": "Seasonal points, streaks, quests, and tiers measure on-device wallet participation during a season. They carry no monetary value and represent no commitment or promise of future rewards or tokens."
+  },
+  "rewardsRulesDisclaimerTitle": {
+    "message": "计划说明",
+    "englishSource": "Program notice"
+  },
+  "rewardsRulesFeePerpsLine": {
+    "message": "Perps 平台费率上限 $bps$ bps（下单界面内将自动应用等级折扣）。",
+    "englishSource": "Perps venue cap $bps$ bps (tiered discounts apply inside Order Entry).",
+    "placeholders": {
+      "bps": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsRulesFeePredictionsLine": {
+    "message": "预测市场平台费率上限 $bps$ bps（下单界面内将自动应用等级折扣）。",
+    "englishSource": "Prediction Markets venue cap $bps$ bps (tiered discounts apply inside Order Entry).",
+    "placeholders": {
+      "bps": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsRulesFeeTitle": {
+    "message": "交易手续费等级",
+    "englishSource": "Trading fee tiers"
+  },
+  "rewardsRulesSafeguardsBody": {
+    "message": "每日和每周分类上限、往返交易冷却检查以及净流入核算，确保积分反映真实使用情况，而非自我转账或高频刷量循环。",
+    "englishSource": "Daily and weekly category limits, round-trip cooldown checks, and net inflow accounting ensure points reflect real usage rather than self-transfers or rapid wash cycles."
+  },
+  "rewardsRulesSafeguardsTitle": {
+    "message": "公平参与保护机制",
+    "englishSource": "Fair-play safeguards"
+  },
+  "rewardsRulesStreaksBody": {
+    "message": "在连续的 ISO 周内保持活跃，最高可累积 1.15x 连续倍率。解锁青铜至黑曜石等级可获赠连续护盾，自动为您保护一次漏签的周次。",
+    "englishSource": "Staying active in consecutive ISO weeks builds up to a 1.15x streak multiplier. Unlocking Bronze through Obsidian grants Streak Shields that protect one missed week automatically."
+  },
+  "rewardsRulesStreaksTitle": {
+    "message": "每周连续记录与护盾",
+    "englishSource": "Weekly streaks & shields"
+  },
+  "rewardsRulesSubtitle": {
+    "message": "了解 Bread Wallet 中赛季积分、连续记录和等级的运作方式。",
+    "englishSource": "How seasonal points, streaks, and tiers work in Bread Wallet."
+  },
+  "rewardsRulesTitle": {
+    "message": "奖励规则",
+    "englishSource": "Rewards rules"
+  },
+  "rewardsRulesVerifiedBody": {
+    "message": "积分根据已结算的 Miden 主网交易、Earn 持仓、兑换、跨链及已签名的交易成交记录在本地计算，绝不计入待处理草稿。",
+    "englishSource": "Points are derived locally from settled Miden mainnet transactions, Earn positions, swaps, bridges, and signed venue fills — never from pending drafts."
+  },
+  "rewardsRulesVerifiedTitle": {
+    "message": "已验证凭证",
+    "englishSource": "Verified receipts"
+  },
+  "rewardsSeasonNumber": {
+    "message": "第 $number$ 赛季",
+    "englishSource": "Season $number$",
+    "placeholders": {
+      "number": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsSeasonPointsLabel": {
+    "message": "赛季积分",
+    "englishSource": "Season points"
+  },
+  "rewardsShareActionFailed": {
+    "message": "目前无法分享或复制。",
+    "englishSource": "Could not share or copy right now."
+  },
+  "rewardsShareCardAria": {
+    "message": "Bread 赛季奖励摘要卡片",
+    "englishSource": "Bread seasonal rewards summary card"
+  },
+  "rewardsShareCopyBtn": {
+    "message": "复制摘要",
+    "englishSource": "Copy summary"
+  },
+  "rewardsShareCopySummaryDone": {
+    "message": "摘要已复制到剪贴板",
+    "englishSource": "Summary copied to clipboard"
+  },
+  "rewardsShareDownloadBtn": {
+    "message": "保存 PNG",
+    "englishSource": "Save PNG"
+  },
+  "rewardsShareDownloaded": {
+    "message": "分享卡片 PNG 已保存",
+    "englishSource": "Share card PNG saved"
+  },
+  "rewardsShareFooter": {
+    "message": "Bread Wallet · 设备本地已验证活动",
+    "englishSource": "Bread Wallet · On-device verified activity"
+  },
+  "rewardsShareSeasonSubtitle": {
+    "message": "第 $number$ 赛季 · 剩余 $days$ 天",
+    "englishSource": "Season $number$ · $days$d remaining",
+    "placeholders": {
+      "number": {
+        "content": "$1"
+      },
+      "days": {
+        "content": "$2"
+      }
+    }
+  },
+  "rewardsShareSubtitle": {
+    "message": "仅分享您的等级与赛季连续记录，不包含钱包余额或地址。",
+    "englishSource": "Shares your tier and seasonal streak without wallet balances or addresses."
+  },
+  "rewardsShareSummaryText": {
+    "message": "Bread Wallet 第 $season$ 赛季 · $tier$等级 · $points$ 积分 · 连续 $weeks$ 周",
+    "englishSource": "Bread Wallet Season $season$ · $tier$ tier · $points$ pts · $weeks$w streak",
+    "placeholders": {
+      "season": {
+        "content": "$1"
+      },
+      "tier": {
+        "content": "$2"
+      },
+      "points": {
+        "content": "$3"
+      },
+      "weeks": {
+        "content": "$4"
+      }
+    }
+  },
+  "rewardsShareTitle": {
+    "message": "分享赛季卡片",
+    "englishSource": "Share season card"
+  },
+  "rewardsShieldProtectionActive": {
+    "message": "$count$ 个连续护盾生效中",
+    "englishSource": "$count$ streak shield active",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsShieldProtectionActiveOne": {
+    "message": "1 个连续护盾生效中",
+    "englishSource": "1 streak shield active"
+  },
+  "rewardsShieldProtectionActivePlural": {
+    "message": "$count$ 个连续护盾生效中",
+    "englishSource": "$count$ streak shields active",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsShieldsLabel": {
+    "message": "连续护盾",
+    "englishSource": "Streak shields"
+  },
+  "rewardsShowAll": {
+    "message": "显示全部",
+    "englishSource": "Show all"
+  },
+  "rewardsShowLess": {
+    "message": "收起",
+    "englishSource": "Show less"
+  },
+  "rewardsStreakAtRiskPill": {
+    "message": "连续记录将中断",
+    "englishSource": "Streak at risk"
+  },
+  "rewardsStreakEarnShieldHint": {
+    "message": "达到青铜等级即可获得首个连续护盾",
+    "englishSource": "Reach Bronze to earn your first streak shield"
+  },
+  "rewardsStreakLabel": {
+    "message": "每周连续记录",
+    "englishSource": "Weekly streak"
+  },
+  "rewardsStreakWeeksSummary": {
+    "message": "连续 $current$ 周（最高 $longest$ 周）",
+    "englishSource": "$current$w streak (best $longest$w)",
+    "placeholders": {
+      "current": {
+        "content": "$1"
+      },
+      "longest": {
+        "content": "$2"
+      }
+    }
+  },
+  "rewardsTabBadges": {
+    "message": "徽章",
+    "englishSource": "Badges"
+  },
+  "rewardsTabOverview": {
+    "message": "概览",
+    "englishSource": "Overview"
+  },
+  "rewardsTabQuests": {
+    "message": "任务",
+    "englishSource": "Quests"
+  },
+  "rewardsTabTiers": {
+    "message": "等级",
+    "englishSource": "Tiers"
+  },
+  "rewardsTabsAria": {
+    "message": "赛季奖励分区",
+    "englishSource": "Seasonal rewards sections"
+  },
+  "rewardsTierBronze": {
+    "message": "青铜",
+    "englishSource": "Bronze"
+  },
+  "rewardsTierCurrentTag": {
+    "message": "当前",
+    "englishSource": "Current"
+  },
+  "rewardsTierGold": {
+    "message": "黄金",
+    "englishSource": "Gold"
+  },
+  "rewardsTierObsidian": {
+    "message": "黑曜石",
+    "englishSource": "Obsidian"
+  },
+  "rewardsTierPerkMultiplier": {
+    "message": "$bonus$ 积分加成",
+    "englishSource": "$bonus$ points boost",
+    "placeholders": {
+      "bonus": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsTierPerkShield": {
+    "message": "+$count$ 连续护盾",
+    "englishSource": "+$count$ Streak Shield",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsTierPerpsBase": {
+    "message": "Perps 基础 $bps$ bps",
+    "englishSource": "Perps $bps$ bps base",
+    "placeholders": {
+      "bps": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsTierPerpsDiscount": {
+    "message": "Perps -$pct$% ($bps$ bps)",
+    "englishSource": "Perps -$pct$% ($bps$ bps)",
+    "placeholders": {
+      "pct": {
+        "content": "$1"
+      },
+      "bps": {
+        "content": "$2"
+      }
+    }
+  },
+  "rewardsTierPredictionsBase": {
+    "message": "预测市场基础 $bps$ bps",
+    "englishSource": "Predictions $bps$ bps base",
+    "placeholders": {
+      "bps": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsTierPredictionsDiscount": {
+    "message": "预测市场 -$pct$% ($bps$ bps)",
+    "englishSource": "Predictions -$pct$% ($bps$ bps)",
+    "placeholders": {
+      "pct": {
+        "content": "$1"
+      },
+      "bps": {
+        "content": "$2"
+      }
+    }
+  },
+  "rewardsTierProgressAria": {
+    "message": "距离下一奖励等级的进度",
+    "englishSource": "Progress to next rewards tier"
+  },
+  "rewardsTierSilver": {
+    "message": "白银",
+    "englishSource": "Silver"
+  },
+  "rewardsTierStarter": {
+    "message": "入门",
+    "englishSource": "Starter"
+  },
+  "rewardsTierThresholdPts": {
+    "message": "$pts$+ 积分",
+    "englishSource": "$pts$+ pts",
+    "placeholders": {
+      "pts": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsTierTotalPts": {
+    "message": "$pts$ 已验证赛季积分",
+    "englishSource": "$pts$ verified seasonal points",
+    "placeholders": {
+      "pts": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsTierUpAnnouncement": {
+    "message": "任务已领取，增加 $pts$ 积分，已解锁$tier$等级。",
+    "englishSource": "Quest claimed. Plus $pts$ points. $tier$ Tier unlocked.",
+    "placeholders": {
+      "pts": {
+        "content": "$1"
+      },
+      "tier": {
+        "content": "$2"
+      }
+    }
+  },
+  "rewardsTierUpDismissAria": {
+    "message": "关闭等级晋升提示",
+    "englishSource": "Dismiss tier upgrade"
+  },
+  "rewardsTierUpFeeDiscount": {
+    "message": "交易手续费减免 $pct$%",
+    "englishSource": "$pct$% trading fee discount",
+    "placeholders": {
+      "pct": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsTierUpMultiplier": {
+    "message": "积分倍率 $addon$",
+    "englishSource": "$addon$ points multiplier",
+    "placeholders": {
+      "addon": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsTierUpShareCta": {
+    "message": "分享",
+    "englishSource": "Share"
+  },
+  "rewardsTierUpShieldOne": {
+    "message": "+1 连续护盾",
+    "englishSource": "+1 Streak Shield"
+  },
+  "rewardsTierUpShieldPlural": {
+    "message": "+$count$ 连续护盾",
+    "englishSource": "+$count$ Streak Shields",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsTierUpTitle": {
+    "message": "已解锁$tier$等级",
+    "englishSource": "$tier$ Tier Unlocked",
+    "placeholders": {
+      "tier": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsTitle": {
+    "message": "奖励",
+    "englishSource": "Rewards"
+  },
+  "rewardsVerifiedActivityHeading": {
+    "message": "已验证活动",
+    "englishSource": "Verified activity"
+  },
+  "rewardsVerticalArcadeGc": {
+    "message": "Bread Arcade GC",
+    "englishSource": "Bread Arcade GC"
+  },
+  "rewardsVerticalBridgeIn": {
+    "message": "跨链存入",
+    "englishSource": "Bridge deposit"
+  },
+  "rewardsVerticalBridgeOut": {
+    "message": "跨链转出",
+    "englishSource": "Bridge withdrawal"
+  },
+  "rewardsVerticalEarnDeposit": {
+    "message": "Earn 存款",
+    "englishSource": "Earn deposit"
+  },
+  "rewardsVerticalEarnHold": {
+    "message": "Earn 持有奖励",
+    "englishSource": "Earn hold bonus"
+  },
+  "rewardsVerticalLegacyBadge": {
+    "message": "徽章奖励",
+    "englishSource": "Badge bonus"
+  },
+  "rewardsVerticalMidenName": {
+    "message": "Miden Name",
+    "englishSource": "Miden Name"
+  },
+  "rewardsVerticalPerps": {
+    "message": "Perps 交易",
+    "englishSource": "Perps trade"
+  },
+  "rewardsVerticalPredWin": {
+    "message": "预测获胜奖励",
+    "englishSource": "Prediction win bonus"
+  },
+  "rewardsVerticalPredictions": {
+    "message": "预测交易",
+    "englishSource": "Prediction trade"
+  },
+  "rewardsVerticalSend": {
+    "message": "外部转账",
+    "englishSource": "External send"
+  },
+  "rewardsVerticalSwap": {
+    "message": "Miden 兑换",
+    "englishSource": "Miden swap"
+  },
+  "rewardsViewAllQuests": {
+    "message": "查看全部",
+    "englishSource": "View all"
+  },
+  "rewardsWeekResetIn": {
+    "message": "$time$后重置",
+    "englishSource": "Resets $time$",
+    "placeholders": {
+      "time": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsWeeklyStreakHeading": {
+    "message": "每周连续记录",
+    "englishSource": "Weekly streak"
+  },
+  "rewardsWeeksShort": {
+    "message": "$count$周",
+    "englishSource": "$count$w",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "transactionTitlePerpsDeposit": {
+    "message": "正在充值至 Perps",
+    "englishSource": "Depositing to Perps"
+  },
+  "transactionTitlePredictionsDeposit": {
+    "message": "正在充值至 Predictions",
+    "englishSource": "Depositing to Predictions"
+  },
+  "transactionStepMarketDepositBridging": {
+    "message": "正在跨链至 Hyperliquid",
+    "englishSource": "Bridging to Hyperliquid"
+  },
+  "transactionStepMarketDepositCrediting": {
+    "message": "正在计入 Hyperliquid 余额",
+    "englishSource": "Crediting Hyperliquid balance"
+  },
+  "transactionStageMarketDepositBridgingDescription": {
+    "message": "正在将您的充值跨链至 Hyperliquid。",
+    "englishSource": "Bridging your deposit to Hyperliquid."
+  },
+  "transactionStageMarketDepositCreditingDescription": {
+    "message": "正在将资金计入您的 Hyperliquid 余额。",
+    "englishSource": "Crediting your Hyperliquid balance."
+  },
+  "marketDepositSuccessTitle": {
+    "message": "充值完成！",
+    "englishSource": "Deposit Complete!"
+  },
+  "marketDepositAvailableDescription": {
+    "message": "您的资金现已在 Hyperliquid 上可用。",
+    "englishSource": "Your funds are now available on Hyperliquid."
+  },
+  "marketDepositFailedTitle": {
+    "message": "充值失败",
+    "englishSource": "Deposit Failed"
+  },
+  "marketDepositStartNew": {
+    "message": "发起新的充值",
+    "englishSource": "Start a new deposit"
+  },
+  "marketDepositDestinationLabel": {
+    "message": "目标",
+    "englishSource": "Destination"
+  },
+  "marketDepositDepositedLabel": {
+    "message": "已充值",
+    "englishSource": "Deposited"
+  },
+  "marketDepositEstimatedCreditLabel": {
+    "message": "已计入 Hyperliquid",
+    "englishSource": "Credited to Hyperliquid"
+  },
+  "dappGuardianAuthRequest": {
+    "message": "该应用要求您的账户对Guardian请求进行身份验证",
+    "englishSource": "This app wants your account to authenticate a Guardian request"
+  },
+  "dappMultisigProposalApprovalRequest": {
+    "message": "该应用希望您的账户对多签提案进行联署",
+    "englishSource": "This app wants your account to cosign a multisig proposal"
+  },
+  "confirmGuardianAuth": {
+    "message": "确认Guardian请求",
+    "englishSource": "Confirm Guardian request"
+  },
+  "confirmMultisigProposal": {
+    "message": "批准多签提案",
+    "englishSource": "Approve multisig proposal"
+  },
+  "guardianAuthSessionGrantTitle": {
+    "message": "委托Guardian会话",
+    "englishSource": "Delegate Guardian session"
+  },
+  "guardianAuthRevokeAllTitle": {
+    "message": "撤销所有Guardian会话",
+    "englishSource": "Revoke all Guardian sessions"
+  },
+  "guardianAuthLookupTitle": {
+    "message": "查询Guardian账户",
+    "englishSource": "Look up Guardian account"
+  },
+  "guardianAuthAccountRequestTitle": {
+    "message": "授权Guardian请求",
+    "englishSource": "Authorize Guardian request"
+  },
+  "guardianAuthSessionGrantDescription": {
+    "message": "这将在$guardian$上生成一个临时会话密钥，该密钥可在有效期内代表该签名人共同签署的每个账户进行操作。",
+    "englishSource": "This creates a temporary session key on $guardian$ that can act for every account cosigned by this signer until it expires.",
+    "placeholders": {
+      "guardian": {
+        "content": "$1"
+      }
+    }
+  },
+  "guardianAuthSessionGrantDescriptionNoEndpoint": {
+    "message": "这将生成一个临时会话密钥，该密钥在过期前可适用于该签名人共同签署的每个账户。",
+    "englishSource": "This creates a temporary session key that can act for every account cosigned by this signer until it expires."
+  },
+  "guardianAuthRevokeAllDescription": {
+    "message": "此操作将撤销与您在$guardian$上的签名密钥相关的所有活跃Guardian会话。",
+    "englishSource": "This revokes every active Guardian session associated with your signing key on $guardian$.",
+    "placeholders": {
+      "guardian": {
+        "content": "$1"
+      }
+    }
+  },
+  "guardianAuthRevokeAllDescriptionNoEndpoint": {
+    "message": "这将撤销与您的签名密钥关联的所有活跃的Guardian会话。",
+    "englishSource": "This revokes every active Guardian session associated with your signing key."
+  },
+  "guardianAuthLookupDescription": {
+    "message": "这将验证您在$guardian$上对密钥承诺的查询请求。",
+    "englishSource": "This authenticates a lookup query for your key commitment on $guardian$.",
+    "placeholders": {
+      "guardian": {
+        "content": "$1"
+      }
+    }
+  },
+  "guardianAuthLookupDescriptionNoEndpoint": {
+    "message": "这将验证您密钥承诺的查询请求。",
+    "englishSource": "This authenticates a lookup query for your key commitment."
+  },
+  "guardianAuthAccountRequestDescription": {
+    "message": "这用于验证针对 $guardian$ 上的多签账户 $account$ 的请求。",
+    "englishSource": "This authenticates a request for multisig account $account$ on $guardian$.",
+    "placeholders": {
+      "account": {
+        "content": "$1"
+      },
+      "guardian": {
+        "content": "$2"
+      }
+    }
+  },
+  "guardianAuthAccountRequestDescriptionNoEndpoint": {
+    "message": "这验证了针对多签账户 $account$ 的请求。",
+    "englishSource": "This authenticates a request for multisig account $account$.",
+    "placeholders": {
+      "account": {
+        "content": "$1"
+      }
+    }
+  },
+  "signerCommitmentLabel": {
+    "message": "签署方承诺",
+    "englishSource": "Signer commitment"
+  },
+  "sessionKeyLabel": {
+    "message": "会话密钥",
+    "englishSource": "Session key"
+  },
+  "validFromLabel": {
+    "message": "生效日期：",
+    "englishSource": "Valid from"
+  },
+  "expiresLabel": {
+    "message": "过期",
+    "englishSource": "Expires"
+  },
+  "scopeLabel": {
+    "message": "适用范围",
+    "englishSource": "Scope"
+  },
+  "guardianKeyLabel": {
+    "message": "Guardian密钥",
+    "englishSource": "Guardian key"
+  },
+  "actionLabel": {
+    "message": "操作",
+    "englishSource": "Action"
+  },
+  "targetAccountLabel": {
+    "message": "目标账户",
+    "englishSource": "Target account"
+  },
+  "timestampLabel": {
+    "message": "时间戳",
+    "englishSource": "Timestamp"
+  },
+  "payloadLabel": {
+    "message": "有效载荷",
+    "englishSource": "Payload"
+  },
+  "digestLabel": {
+    "message": "摘要",
+    "englishSource": "Digest"
+  },
+  "formatLabel": {
+    "message": "格式",
+    "englishSource": "Format"
+  },
+  "guardianAuthLegacyFormat": {
+    "message": "账户时间戳",
+    "englishSource": "Account timestamp"
+  },
+  "guardianAuthRevokeAllAction": {
+    "message": "撤销所有会话",
+    "englishSource": "Revoke all sessions"
+  },
+  "guardianAuthLookupAction": {
+    "message": "账户查询",
+    "englishSource": "Account lookup"
+  },
+  "guardianAuthDefaultAction": {
+    "message": "账户请求",
+    "englishSource": "Account request"
+  },
+  "multisigProposalTitle": {
+    "message": "多签名联合签署提案",
+    "englishSource": "Cosign multisig proposal"
+  },
+  "multisigProposalDescription": {
+    "message": "您正在为多签账户 $account$ 的交易提案进行联署。",
+    "englishSource": "You are cosigning a transaction proposal for multisig account $account$.",
+    "placeholders": {
+      "account": {
+        "content": "$1"
+      }
+    }
+  },
+  "multisigAccountLabel": {
+    "message": "多签名账户",
+    "englishSource": "Multisig account"
+  },
+  "proposalCommitmentLabel": {
+    "message": "提案承诺",
+    "englishSource": "Proposal commitment"
+  },
+  "peerSwapPaybackHoldNotice": {
+    "message": "$time$ 之后可在此个人资料中领取",
+    "englishSource": "Claimable in this profile after $time$",
+    "placeholders": {
+      "time": {
+        "content": "$1"
+      }
+    }
+  },
+  "peerSwapPaybackHoldDescription": {
+    "message": "此掉期付款正在等待，以便下单的设备或个人资料可以优先领取。",
+    "englishSource": "This swap payout is waiting so the device or profile that placed the order can claim it first."
+  },
+  "peerSwapPaybackHoldHint": {
+    "message": "此掉期付款正在等待，以便下单的设备或个人资料可以优先领取。$time$ 之后可在此个人资料中领取。",
+    "englishSource": "This swap payout is waiting so the device or profile that placed the order can claim it first. Claimable in this profile after $time$.",
+    "placeholders": {
+      "time": {
+        "content": "$1"
+      }
+    }
   }
 }

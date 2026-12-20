@@ -467,7 +467,7 @@ const RotateGuardianReview: FC = () => {
           />
 
           <SubPageSection title={t('approveWith')} titleAs="h2" titleSize="md">
-            <DetailCard surface="outline">
+            <DetailCard>
               <DetailRow label={t('walletKeyHot')}>{hotKeyLabel}</DetailRow>
               <DetailRow label={t('recoveryPhraseCold')}>{t('required')}</DetailRow>
             </DetailCard>

@@ -3,6 +3,7 @@ import type { Proposal } from '@openzeppelin/miden-multisig-client';
 import type { ISwapExtraInputs, ITransaction } from 'lib/miden/db/types';
 import * as Repo from 'lib/miden/repo';
 import type { RequestOrder } from 'lib/miden/sdk/apply-after-submit';
+import { isPrivateSwapOrder } from 'lib/miden/swap/order-note-type';
 import { withProposalStep } from 'lib/telemetry/crash-diagnostics';
 
 import type { MultisigService } from './index';
@@ -26,8 +27,14 @@ export const proposeRebased = async (
   proposalType: string,
   approvalExpirationDelta?: number
 ): Promise<Proposal> => {
-  const rebased = await service.createRebasedCustomProposal(requestBytes, proposalType, approvalExpirationDelta);
   const recordsOrder = transaction.type === 'swap';
+  // The rebuild keeps the same order note, so a private order is read off it as it was at the build.
+  const rebased =
+    recordsOrder && isPrivateSwapOrder(transaction)
+      ? await service.createRebasedCustomProposal(requestBytes, proposalType, approvalExpirationDelta, {
+          privateOrder: true
+        })
+      : await service.createRebasedCustomProposal(requestBytes, proposalType, approvalExpirationDelta);
   transaction.requestBytes = rebased.requestBytes;
   if (recordsOrder) transaction.extraInputs = withRequestOrder(transaction.extraInputs, rebased.order);
   // The proposal exists by now: a failure here never means none was made.

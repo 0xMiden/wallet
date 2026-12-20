@@ -22,8 +22,9 @@ import { type IncomingMessage, type Server, type ServerResponse, createServer } 
  *   Withdraw (gasless redeem + bridge back — Sepolia→Miden, phase 2):
  *     GET  /gasless-status                       → relayer address (see caveat below)
  *     GET  /health                               → HealthCheckResponse (service configuration, availability, relayer fallback)
- *     POST /relay-enable-delegation              → { ok }
- *     POST /relay-execute                        → { nonce } (programmable)
+ *     POST /relay-enable-delegation              -> { ok } (or 202 { intentNonce } in async mode)
+ *     POST /relay-execute                        -> { nonce } (or 202 { intentNonce } in async mode)
+ *     GET  /relay-status/:intentNonce            -> 202 pending | terminal payload (async mode)
  *
  * The app fetches these cross-origin, so every response carries permissive CORS
  * headers and OPTIONS preflights are answered.
@@ -105,6 +106,14 @@ const DEFAULT_MIDEN_RECIPIENT = '0x537c15a622074e91188aa894456c52';
 
 /** Default reclaim minimum the allocator advertises (`midenMinReclaimBlocks`). */
 const DEFAULT_MIN_RECLAIM_BLOCKS = 100;
+
+export function allocatorRecipientResponse(midenRecipient = DEFAULT_MIDEN_RECIPIENT) {
+  return {
+    success: true,
+    midenP2IDRecipientAccountId: midenRecipient,
+    midenMinReclaimBlocks: DEFAULT_MIN_RECLAIM_BLOCKS
+  };
+}
 
 export interface AllocatorRequestLog {
   method: string;
@@ -208,9 +217,25 @@ function compactInputAmount(body: unknown): string | undefined {
 
 const intentKey = (owner: string, nonce: string) => `${owner.toLowerCase()}:${nonce}`;
 
+export interface AsyncRelayModeOptions {
+  readonly pendingPolls?: number;
+  readonly terminal?: { readonly status: number; readonly body: unknown };
+}
+
+interface AsyncRelayJob {
+  readonly defaultBody: unknown;
+  remainingPendingPolls: number;
+  readonly terminal?: { readonly status: number; readonly body: unknown };
+  isGateReleased?: () => boolean;
+  releaseGate?: () => void;
+}
+
 export class FakeEpochAllocator {
   private server?: Server;
-  private relayGate?: { accept: () => void; released: Promise<void>; release: () => void };
+  private relayGate?: { accept: () => void; released: Promise<void>; release: () => void; isReleased: () => boolean };
+  private asyncRelayMode: AsyncRelayModeOptions | null = null;
+  private asyncRelayJobs = new Map<string, AsyncRelayJob>();
+  private asyncRelaySeq = 0;
   private suggestedNonces?: string[];
   private allocationOutcomes = new Map<string, AllocationOutcome>();
   private intentStatuses = new Map<string, readonly AllocatorIntentLeg[]>();
@@ -259,15 +284,30 @@ export class FakeEpochAllocator {
   parkRelayResponse(): { accepted: Promise<void>; release: () => void } {
     if (this.relayGate) throw new Error('A relay response gate is already installed');
     let accept = () => {};
-    let release = () => {};
+    let releasePromise = () => {};
+    let releasedFlag = false;
     const accepted = new Promise<void>(resolve => {
       accept = resolve;
     });
     const released = new Promise<void>(resolve => {
-      release = resolve;
+      releasePromise = resolve;
     });
-    this.relayGate = { accept, released, release };
+    const release = () => {
+      releasedFlag = true;
+      releasePromise();
+    };
+    this.relayGate = { accept, released, release, isReleased: () => releasedFlag };
     return { accepted, release };
+  }
+
+  /** Enable or clear async 202 + GET /relay-status/:intentNonce mode on relay endpoints. */
+  setAsyncRelayMode(options: AsyncRelayModeOptions | null): void {
+    this.asyncRelayMode = options ? { ...options } : null;
+  }
+
+  private resolveAsyncIntentNonce(body: unknown): string {
+    const rawKey = body && typeof body === 'object' ? Reflect.get(body, 'idempotencyKey') : undefined;
+    return typeof rawKey === 'string' && rawKey.length > 0 ? rawKey : `relay-async-${++this.asyncRelaySeq}`;
   }
 
   setSuggestedNonces(nonces: readonly string[]): void {
@@ -329,6 +369,11 @@ export class FakeEpochAllocator {
   async stop(): Promise<void> {
     this.relayGate?.release();
     this.relayGate = undefined;
+    for (const job of this.asyncRelayJobs.values()) {
+      job.releaseGate?.();
+    }
+    this.asyncRelayJobs.clear();
+    this.asyncRelayMode = null;
     if (!this.server) return;
     await new Promise<void>(resolve => this.server!.close(() => resolve()));
     this.server = undefined;
@@ -411,11 +456,7 @@ export class FakeEpochAllocator {
       // the SDK's `getMidenCollateralConfig` reads: `midenP2IDRecipientAccountId`
       // (required — throws if absent) and `midenMinReclaimBlocks` (optional).
       if (method === 'GET' && path === '/miden-recipient') {
-        this.send(res, 200, {
-          success: true,
-          midenP2IDRecipientAccountId: this.midenRecipient,
-          midenMinReclaimBlocks: DEFAULT_MIN_RECLAIM_BLOCKS
-        });
+        this.send(res, 200, allocatorRecipientResponse(this.midenRecipient));
         return;
       }
 
@@ -518,8 +559,43 @@ export class FakeEpochAllocator {
         return;
       }
 
+      // GET /relay-status/:intentNonce - async relay job polling when async mode is enabled.
+      if (method === 'GET' && path.startsWith('/relay-status/')) {
+        const intentNonce = decodeURIComponent(path.slice('/relay-status/'.length));
+        const job = this.asyncRelayJobs.get(intentNonce);
+        if (!job) {
+          this.send(res, 404, { success: false, error: `unknown relay intentNonce ${intentNonce}` });
+          return;
+        }
+        if (job.isGateReleased && !job.isGateReleased()) {
+          this.send(res, 202, { intentNonce, status: 'pending' });
+          return;
+        }
+        if (job.remainingPendingPolls > 0) {
+          job.remainingPendingPolls -= 1;
+          this.send(res, 202, { intentNonce, status: 'pending' });
+          return;
+        }
+        if (job.terminal) {
+          this.send(res, job.terminal.status, job.terminal.body);
+          return;
+        }
+        this.send(res, 200, job.defaultBody);
+        return;
+      }
+
       // POST /relay-enable-delegation — 7702 delegation enablement ack.
       if (method === 'POST' && path === '/relay-enable-delegation') {
+        if (this.asyncRelayMode) {
+          const intentNonce = this.resolveAsyncIntentNonce(body);
+          this.asyncRelayJobs.set(intentNonce, {
+            defaultBody: { ok: true, txHash: `0x${'11'.repeat(32)}` },
+            remainingPendingPolls: this.asyncRelayMode.pendingPolls ?? 0,
+            terminal: this.asyncRelayMode.terminal
+          });
+          this.send(res, 202, { intentNonce });
+          return;
+        }
         this.send(res, 200, { ok: true });
         return;
       }
@@ -530,6 +606,29 @@ export class FakeEpochAllocator {
       // `ok`/`nonce` are ignored by the current SDK; `nonce` kept for older SDKs +
       // setWithdrawNonce.
       if (method === 'POST' && path === '/relay-execute') {
+        if (this.asyncRelayMode) {
+          const intentNonce = this.resolveAsyncIntentNonce(body);
+          const job: AsyncRelayJob = {
+            defaultBody: {
+              success: true,
+              txHash: `0x${'11'.repeat(32)}`,
+              ok: true,
+              nonce: this.withdrawNonce
+            },
+            remainingPendingPolls: this.asyncRelayMode.pendingPolls ?? 0,
+            terminal: this.asyncRelayMode.terminal
+          };
+          if (this.relayGate) {
+            const gate = this.relayGate;
+            this.relayGate = undefined;
+            gate.accept();
+            job.isGateReleased = gate.isReleased;
+            job.releaseGate = gate.release;
+          }
+          this.asyncRelayJobs.set(intentNonce, job);
+          this.send(res, 202, { intentNonce });
+          return;
+        }
         const reply = () => {
           if (!res.destroyed)
             this.send(res, 200, {

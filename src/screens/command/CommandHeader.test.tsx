@@ -1,11 +1,13 @@
 import React from 'react';
 
 import * as Dialog from '@radix-ui/react-dialog';
-import { act, render, screen, within } from '@testing-library/react';
+import { fireEvent, act, render, screen, within } from '@testing-library/react';
 
 import type { AccountScope } from 'lib/miden-chain/account-scope';
+import { useRewardsStore } from 'lib/rewards/store';
 import { WalletStatus, type WalletAccount } from 'lib/shared/types';
 import { useWalletStore } from 'lib/store';
+import { navigate } from 'lib/woozie';
 import { WalletType } from 'screens/onboarding/types';
 
 import { CommandHeader } from './CommandHeader';
@@ -31,28 +33,53 @@ const networks = [
 ];
 let effectiveNetwork = 'testnet';
 let effectiveRpc = 'https://test.rpc.private';
+let mockCustomEndpointOverride = false;
 jest.mock('lib/miden-chain/effective-endpoints', () => ({
   getEffectiveNetworkName: () => effectiveNetwork,
-  getEffectiveRpcUrl: () => effectiveRpc
+  getEffectiveRpcUrl: () => effectiveRpc,
+  getActiveOverride: () => (mockCustomEndpointOverride ? { rpcUrl: 'https://custom.rpc' } : null),
+  hasCustomEndpointOverride: (override: unknown) => Boolean(override)
 }));
 jest.mock('lib/miden/front/storage', () => ({
   usePassiveStorage: (_key: string, defaultValue: string) => [defaultValue, jest.fn()]
 }));
-const mockBridgeConfigListeners = new Set<() => void>();
+let mockRewardsEnabled = true;
+let mockRewardsUiEnabled = false;
+jest.mock('lib/feature-flags', () => ({
+  ...jest.requireActual<typeof import('lib/feature-flags')>('lib/feature-flags'),
+  isRewardsUiEnabled: () => mockRewardsUiEnabled
+}));
 jest.mock('lib/remote-config/runtime', () => ({
   subscribeBridgeConfig: (listener: () => void) => {
-    mockBridgeConfigListeners.add(listener);
+    const set = mockBridgeConfigListeners;
+    set.add(listener);
     return () => {
-      mockBridgeConfigListeners.delete(listener);
+      set.delete(listener);
     };
   }
+}));
+const mockBridgeConfigListeners = new Set<() => void>();
+jest.mock('lib/remote-config/use-feature-availability', () => ({
+  useBridgeConfigSnapshot: () => ({
+    status: 'ready',
+    network: effectiveNetwork,
+    config: { rewards: { enabled: mockRewardsEnabled } }
+  })
+}));
+let mockHasUnreadActivity = false;
+jest.mock('app/hooks/useHasUnreadActivity', () => ({
+  useHasUnreadActivity: () => mockHasUnreadActivity
 }));
 jest.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 jest.mock('lib/woozie', () => ({ navigate: jest.fn() }));
 
 beforeEach(() => {
+  jest.clearAllMocks();
+  mockHasUnreadActivity = false;
   effectiveNetwork = 'testnet';
   effectiveRpc = 'https://test.rpc.private';
+  mockCustomEndpointOverride = false;
+  mockRewardsEnabled = true;
   mockBridgeConfigListeners.clear();
   useWalletStore.setState({
     status: WalletStatus.Ready,
@@ -63,7 +90,9 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  mockRewardsUiEnabled = false;
   useWalletStore.setState({ currentAccount: null, networks: [], selectedNetworkId: null });
+  useRewardsStore.getState().resetMemory();
 });
 
 it('names the current wallet account and effective network in the pinned header without exposing addresses or endpoints', () => {
@@ -136,4 +165,187 @@ it('withholds the previous identity while the wallet is no longer ready', () => 
   const header = screen.getByRole('banner');
   expect(header.outerHTML).not.toContain(personal.name);
   expect(header.outerHTML).not.toContain('Testnet');
+});
+
+it('keeps the Home target large enough and returns to Home', () => {
+  render(
+    <Dialog.Root>
+      <CommandHeader scope={personalScope} />
+    </Dialog.Root>
+  );
+
+  const home = screen.getByRole('button', { name: 'appName' });
+  expect(home).toHaveClass('min-h-11');
+  fireEvent.click(home);
+  expect(navigate).toHaveBeenCalledWith('/');
+});
+
+it('renders the top-right Activity button with unread badge and navigates to /history', () => {
+  mockHasUnreadActivity = true;
+  render(
+    <Dialog.Root>
+      <CommandHeader scope={personalScope} />
+    </Dialog.Root>
+  );
+
+  const btn = screen.getByTestId('command-activity-button');
+  expect(btn).toHaveAttribute('aria-label', 'activity, activityUnread');
+  expect(btn).toHaveClass('h-11', 'w-11', 'bg-fill');
+  expect(btn).not.toHaveClass('-mx-2.5');
+  expect(screen.getByRole('button', { name: 'commandSearch' })).toHaveClass('h-11', 'w-11', 'bg-fill');
+  expect(screen.getByTestId('command-activity-unread')).toBeInTheDocument();
+
+  fireEvent.click(btn);
+  expect(navigate).toHaveBeenCalledWith('/history');
+});
+
+it('hides command-rewards-pill by default even on hydrated Mainnet when Rewards UI flag is disabled', () => {
+  effectiveNetwork = 'mainnet';
+  effectiveRpc = 'https://rpc.mainnet.miden.io';
+  const mainnetScope: AccountScope = {
+    accountId: personal.publicKey,
+    network: 'mainnet',
+    rpcUrl: 'https://rpc.mainnet.miden.io'
+  };
+  useWalletStore.setState({
+    status: WalletStatus.Ready,
+    currentAccount: personal,
+    networks: [{ id: 'mainnet', name: 'Mainnet', rpcBaseURL: 'https://rpc.mainnet.miden.io', autoSync: true }],
+    selectedNetworkId: 'mainnet'
+  });
+  useRewardsStore.setState({
+    isHydrated: true,
+    state: { tierId: 'silver', totalPoints: 2500 } as any,
+    quests: []
+  });
+
+  render(
+    <Dialog.Root>
+      <CommandHeader scope={mainnetScope} />
+    </Dialog.Root>
+  );
+
+  expect(screen.queryByTestId('command-rewards-pill')).toBeNull();
+});
+
+it('gates command-rewards-pill on Mainnet + rewards store hydration without flashing Starter early', () => {
+  mockRewardsUiEnabled = true;
+  try {
+    effectiveNetwork = 'mainnet';
+    effectiveRpc = 'https://rpc.mainnet.miden.io';
+    const mainnetScope: AccountScope = {
+      accountId: personal.publicKey,
+      network: 'mainnet',
+      rpcUrl: 'https://rpc.mainnet.miden.io'
+    };
+    useWalletStore.setState({
+      status: WalletStatus.Ready,
+      currentAccount: personal,
+      networks: [{ id: 'mainnet', name: 'Mainnet', rpcBaseURL: 'https://rpc.mainnet.miden.io', autoSync: true }],
+      selectedNetworkId: 'mainnet'
+    });
+    useRewardsStore.setState({ isHydrated: false, state: null, quests: [] });
+
+    const { rerender } = render(
+      <Dialog.Root>
+        <CommandHeader scope={mainnetScope} />
+      </Dialog.Root>
+    );
+
+    expect(screen.queryByTestId('command-rewards-pill')).toBeNull();
+
+    act(() => {
+      useRewardsStore.setState({
+        isHydrated: true,
+        state: { tierId: 'silver', totalPoints: 2500 } as any,
+        quests: []
+      });
+    });
+
+    const pill = screen.getByTestId('command-rewards-pill');
+    expect(pill).toBeInTheDocument();
+    expect(pill).toHaveTextContent('rewardsTitleSilver');
+
+    // Hydrated + ready config + matching identity on non-Mainnet still keeps the pill absent.
+    effectiveNetwork = 'testnet';
+    effectiveRpc = 'https://test.rpc.private';
+    useWalletStore.setState({
+      status: WalletStatus.Ready,
+      currentAccount: personal,
+      networks,
+      selectedNetworkId: 'testnet'
+    });
+    rerender(
+      <Dialog.Root>
+        <CommandHeader scope={personalScope} />
+      </Dialog.Root>
+    );
+    expect(screen.queryByTestId('command-rewards-pill')).toBeNull();
+  } finally {
+    mockRewardsUiEnabled = false;
+  }
+});
+
+it('hides command-rewards-pill after hydration when rewards are disabled or a custom endpoint override is active', () => {
+  mockRewardsUiEnabled = true;
+  try {
+    effectiveNetwork = 'mainnet';
+    effectiveRpc = 'https://rpc.mainnet.miden.io';
+    const mainnetScope: AccountScope = {
+      accountId: personal.publicKey,
+      network: 'mainnet',
+      rpcUrl: 'https://rpc.mainnet.miden.io'
+    };
+    useWalletStore.setState({
+      status: WalletStatus.Ready,
+      currentAccount: personal,
+      networks: [{ id: 'mainnet', name: 'Mainnet', rpcBaseURL: 'https://rpc.mainnet.miden.io', autoSync: true }],
+      selectedNetworkId: 'mainnet'
+    });
+    useRewardsStore.setState({
+      isHydrated: true,
+      state: { tierId: 'silver', totalPoints: 2500 } as any,
+      quests: []
+    });
+
+    const { rerender } = render(
+      <Dialog.Root>
+        <CommandHeader scope={mainnetScope} />
+      </Dialog.Root>
+    );
+    expect(screen.getByTestId('command-rewards-pill')).toBeInTheDocument();
+
+    mockRewardsEnabled = false;
+    rerender(
+      <Dialog.Root>
+        <CommandHeader scope={mainnetScope} />
+      </Dialog.Root>
+    );
+    expect(screen.queryByTestId('command-rewards-pill')).toBeNull();
+
+    mockRewardsEnabled = true;
+    mockCustomEndpointOverride = true;
+    rerender(
+      <Dialog.Root>
+        <CommandHeader scope={mainnetScope} />
+      </Dialog.Root>
+    );
+    expect(screen.queryByTestId('command-rewards-pill')).toBeNull();
+  } finally {
+    mockRewardsUiEnabled = false;
+  }
+});
+
+it('renders the top-right Alerts bell and navigates to /alerts', () => {
+  render(
+    <Dialog.Root>
+      <CommandHeader scope={personalScope} />
+    </Dialog.Root>
+  );
+
+  const bellBtn = screen.getByTestId('home-alerts-bell');
+  expect(bellBtn).toBeInTheDocument();
+
+  fireEvent.click(bellBtn);
+  expect(navigate).toHaveBeenCalledWith('/alerts', undefined, undefined);
 });

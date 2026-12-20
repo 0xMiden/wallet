@@ -54,6 +54,7 @@ describe('StatusBadge', () => {
     ['orderReclaimed', 'orderStatusReclaimed', 'neutral'],
     ['reclaiming', 'swapReclaiming', 'pending'],
     ['paybackStuck', 'swapPaybackStuck', 'negative'],
+    ['depositClaimFailed', 'depositClaimFailedStatus', 'pending'],
     ['loading', 'loading', 'neutral'],
     ['unavailable', 'trackingUnavailable', 'neutral'],
     ['guardianSwitchSubmitted', 'guardianSwitchSubmittedChip', 'pending'],
@@ -61,7 +62,10 @@ describe('StatusBadge', () => {
     ['offline', 'guardianOfflineLabel', 'negative'],
     ['needsAttention', 'guardianNeedsAttentionLabel', 'negative'],
     ['checking', 'guardianCheckingLabel', 'pending'],
-    ['notConnected', 'guardianNotConnectedLabel', 'neutral']
+    ['notConnected', 'guardianNotConnectedLabel', 'neutral'],
+    ['liquidated', 'perpsStatusLiquidated', 'negative'],
+    ['rejected', 'perpsStatusRejected', 'negative'],
+    ['triggered', 'perpsStatusTriggered', 'positive']
   ] as const)('%s reads "%s" in the %s tone', (status, labelKey, tone) => {
     render(<StatusBadge status={status} data-testid="badge" />);
     const badge = screen.getByTestId('badge');
@@ -71,7 +75,7 @@ describe('StatusBadge', () => {
   });
 
   it('covers every status in the table above', () => {
-    expect(STATUSES).toHaveLength(42);
+    expect(STATUSES).toHaveLength(46);
   });
 
   it.each(STATUSES)('labels %s with a key that exists in the English catalog', status => {

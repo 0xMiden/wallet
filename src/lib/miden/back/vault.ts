@@ -10,19 +10,35 @@ import {
   Poseidon2,
   Signature,
   SigningInputs,
+  TransactionSummary,
   Word,
   PublicKey
 } from '@miden-sdk/miden-sdk/lazy';
 import { SendTransaction, SignKind } from '@miden-sdk/miden-wallet-adapter-base';
+import { secp256k1 } from '@noble/curves/secp256k1';
 import { hexToBytes } from '@noble/hashes/utils';
 import { v4 as uuid } from 'uuid';
-import { parseTransaction, toHex } from 'viem';
-import type { Hex } from 'viem';
+import { parseSignature, parseTransaction, toHex } from 'viem';
+import type { Address, Hex } from 'viem';
 import { mnemonicToAccount, privateKeyToAccount } from 'viem/accounts';
 import type { PrivateKeyAccount } from 'viem/accounts';
 
 import { generateMnemonic, validateMnemonic } from '@miden/hd-key';
-import { MidenDAppErrorType } from 'lib/adapter/types';
+import { type GuardianAuthOperation, MidenDAppErrorType } from 'lib/adapter/types';
+import {
+  alertsPublicKeyHex,
+  deriveAlertsSecretKey,
+  generateRandomAlertsSecretKey,
+  isValidAlertsSecretKey,
+  signAlertsMessage
+} from 'lib/alerts/alert-key';
+import { ALERTS_STORE_STORAGE_KEY } from 'lib/alerts/constants';
+import {
+  alertsE2eePublicKeyFromSecret,
+  decryptAlertPayloadEnvelope,
+  generateAlertsE2eeSecretKey,
+  isValidAlertsE2eeSecretKey
+} from 'lib/alerts/crypto';
 import { type AuthPurpose, authPromptReason } from 'lib/auth/auth-purpose';
 import type { BackupMergeRecords } from 'lib/backup/state';
 import { deriveSyncSecretKey, isValidSyncSecretKey, signSyncMessage, syncPublicKeyHex } from 'lib/backup/sync-key';
@@ -33,6 +49,7 @@ import { getAccountsWriteQueue } from 'lib/miden/back/accounts-write-queue';
 import { HOT_KEY_CHANGED, HOT_KEY_NOT_STORED, PublicError } from 'lib/miden/back/defaults';
 import { undoFailedSetup } from 'lib/miden/back/failed-setup';
 import { getStoredPlatformVaultKey } from 'lib/miden/back/platform-unlock-store';
+import { CosignNotGrantedError } from 'lib/miden/back/public-error';
 import {
   encryptAndSaveMany,
   fetchAndDecryptOne,
@@ -42,20 +59,55 @@ import {
   savePlain,
   STORAGE_ITEM_NOT_FOUND
 } from 'lib/miden/back/safe-storage';
+import type { ClaimPacketSecretBundle } from 'lib/miden/claim-links/types';
 import { signableArbitraryElements } from 'lib/miden/dapp-sign-inputs';
 import { DAPP_SIGN_RULE } from 'lib/miden/dapp-sign-rule';
 import { readTransactionIndexChunks, statusIndexSpecs } from 'lib/miden/db/index-query';
 import { isCurrentRotationRequest, ITransaction, ITransactionStatus } from 'lib/miden/db/types';
+import { inStorageTurn } from 'lib/miden/front/storage';
 import { encodePrivateKeyPair, parsePrivateKeyPair } from 'lib/miden/guardian/private-key-pair';
+import {
+  computeGuardianAuthDigest,
+  MAX_TX_SUMMARY_B64_CHARS,
+  normalizeCallerOrigin,
+  normalizeCommitmentHex,
+  validateAndNormalizeGuardianAuthOperation
+} from 'lib/miden/guardian-auth/digest';
 import { deriveLoginKeyScalar } from 'lib/miden/login-key/derive';
 import * as Passworder from 'lib/miden/passworder';
+import { derivePerpsBurnerKey, MAX_PERPS_BURNER_INDEX, type PerpsBurnerMetadata } from 'lib/miden/perps-key/derive';
+import {
+  hashPerpsL1Action,
+  resolveHyperliquidUserChain,
+  signPerpsUserActionTypedData,
+  signatureToHyperliquidWire,
+  type HyperliquidNetwork,
+  type HyperliquidUserActionPayload,
+  type HyperliquidWireSignature
+} from 'lib/miden/perps-key/hyperliquid-digest';
+import {
+  PerpsSignRuleError,
+  planPerpsBurnerEvmSignature,
+  validatePerpsL1Action,
+  validatePerpsUserAction,
+  type PerpsBurnerEvmWithdrawTarget,
+  type SignValidationResult
+} from 'lib/miden/perps-key/sign-rules';
+import {
+  derivePredictionsBurnerKey,
+  MAX_PREDICTIONS_BURNER_INDEX,
+  type PredictionsBurnerMetadata
+} from 'lib/miden/predictions-key/derive';
+import { validatePredictionsL1Action, validatePredictionsUserAction } from 'lib/miden/predictions-key/sign-rules';
 import { deriveRelayKeyScalar } from 'lib/miden/relay-key/derive';
 import * as Repo from 'lib/miden/repo';
 import { clearStorage, SETUP_WIPE_KEPT_KEYS } from 'lib/miden/reset';
 import { signBytesInputs } from 'lib/miden/sign-bytes/domain';
 import { getEffectiveDefaultGuardianEndpoint } from 'lib/miden-chain/effective-endpoints';
 import { isDesktop, isMobile } from 'lib/platform';
-import { VAULT_KEY_PASSWORD_STORAGE_KEY } from 'lib/platform-auth/types';
+import { parsePlatformAuthCredential } from 'lib/platform-auth/protocol';
+import { VAULT_KEY_PASSWORD_STORAGE_KEY, type PlatformAuthCredential } from 'lib/platform-auth/types';
+import type { PerpsCctpFundingConfig, RelayConfig } from 'lib/remote-config/schema';
 import * as secureHotKey from 'lib/secure-hot-key';
 import { commitmentFromPublicKeyHex, commitmentToHex, sameCommitment } from 'lib/secure-hot-key/commitment';
 import { b64ToU8, bytesToHex, u8ToB64 } from 'lib/shared/helpers';
@@ -67,6 +119,7 @@ import {
   HotKeyRotatedOutVerdict,
   ImportedAccountBackup,
   KeyDerivation,
+  PerpsEnsureAgentResult,
   SignEvmOperation,
   WalletAccount,
   WalletBackupMaterial,
@@ -124,6 +177,14 @@ import { resolvePublicKeyCommitments } from '../sdk/resolve-public-key-commitmen
 import { isAccountNotFoundOnChainError, isWasmTrap, readWasmHandle, rethrowTrapOrKill } from '../sdk/sdk-error-code';
 import { isWasmClientPoisonedError } from '../sdk/wasm-client-poison';
 import { isFailedSignatureSwitchBeforeSubmit } from '../transaction/verdict-rules';
+export type { PerpsBurnerMetadata, PredictionsBurnerMetadata };
+
+export interface CosignSignatureResult {
+  signature: string;
+  scheme: AuthScheme;
+  publicKey?: string;
+  signedCommitment: string;
+}
 
 export interface VaultSpawnOptions {
   onBeforeCommit?: () => Promise<void>;
@@ -251,7 +312,16 @@ enum StorageEntity {
   Settings = 'settings',
   OwnMnemonic = 'ownmnemonic',
   SyncSecretKey = 'syncsecretkey',
-  BackupMerge = 'backupmerge'
+  BackupMerge = 'backupmerge',
+  PerpsBurners = 'perpsburners',
+  PerpsAgentSecretKey = 'perpsagentsecretkey',
+  PerpsNonceHwm = 'perpsnoncehwm',
+  PredictionsBurners = 'predictionsburners',
+  PredictionsAgentSecretKey = 'predictionsagentsecretkey',
+  PredictionsNonceHwm = 'predictionsnoncehwm',
+  AlertsSecretKey = 'alertssecretkey',
+  AlertsE2eeSecretKey = 'alertse2eesecretkey',
+  ClaimPacketSecret = 'claimpacketsecret'
 }
 
 const checkStrgKey = createStorageKey(StorageEntity.Check);
@@ -279,9 +349,78 @@ const ownMnemonicStrgKey = createStorageKey(StorageEntity.OwnMnemonic);
 // The encrypted-backup sync key (lib/backup/sync-key.ts), derived from the phrase on first use and kept under the
 // vault key, so the backup goes on after the phrase is removed from the device.
 const syncSecretKeyStrgKey = createStorageKey(StorageEntity.SyncSecretKey);
+const alertsSecretKeyStrgKey = createStorageKey(StorageEntity.AlertsSecretKey);
+const alertsE2eeSecretKeyStrgKey = createStorageKey(StorageEntity.AlertsE2eeSecretKey);
 // The backup's plaintext merge records (lib/backup/state.ts): account names and the contacts base. They
 // name the user's contacts, so they live under the vault key like the settings they describe.
 const backupMergeStrgKey = createStorageKey(StorageEntity.BackupMerge);
+const perpsBurnersStrgKey = createDynamicStorageKey(StorageEntity.PerpsBurners);
+const perpsAgentSecretKeyStrgKey = createDynamicStorageKey(StorageEntity.PerpsAgentSecretKey);
+const perpsNonceHwmStrgKey = createDynamicStorageKey(StorageEntity.PerpsNonceHwm);
+const predictionsBurnersStrgKey = createDynamicStorageKey(StorageEntity.PredictionsBurners);
+const predictionsAgentSecretKeyStrgKey = createDynamicStorageKey(StorageEntity.PredictionsAgentSecretKey);
+const predictionsNonceHwmStrgKey = createDynamicStorageKey(StorageEntity.PredictionsNonceHwm);
+const claimPacketSecretStrgKey = createDynamicStorageKey(StorageEntity.ClaimPacketSecret);
+
+interface StoredHyperCoreAgentKey {
+  privateKey: Hex;
+  address: Address;
+  createdAt: number;
+  approved: boolean;
+}
+
+interface HyperCoreBurnerRecord {
+  index: number;
+  address: Address;
+  alias: string;
+  createdAt: number;
+  activatedOnHyperCore?: boolean;
+}
+
+interface HyperCoreL1SignOpts {
+  closeOnly: boolean;
+  vaultAddress?: Address;
+  expiresAfter?: number;
+  allowedBuilder?: Address;
+  maxBuilderFeeBps?: number;
+}
+
+interface HyperCoreUserSignOpts {
+  closeOnly: boolean;
+  spotUsdcTokenId?: string;
+  allowedBuilder?: Address;
+  maxBuilderFeeBps: number;
+  credential?: string;
+  platformCredential?: PlatformAuthCredential;
+  authPurpose?: AuthPurpose;
+}
+
+interface HyperCoreDomainScope {
+  domainLabel: 'Perps' | 'Predictions';
+  burnersStrgKey: (key: string) => string;
+  agentSecretKeyStrgKey: (key: string) => string;
+  nonceHwmStrgKey: (key: string) => string;
+  burnersQueues: Map<string, Promise<unknown>>;
+  agentQueues: Map<string, Promise<unknown>>;
+  nonceQueues: Map<string, Promise<number>>;
+  maxBurnerIndex: number;
+  deriveBurner: (rootKey: Hex, index: number) => { index: number; privateKey: Hex; address: Address };
+  defaultAlias: (index: number) => string;
+  allowVaultAddress: boolean;
+  validateL1Action: (action: unknown, opts: HyperCoreL1SignOpts) => SignValidationResult;
+  validateUserAction: (
+    action: HyperliquidUserActionPayload,
+    opts: HyperCoreUserSignOpts & { network: HyperliquidNetwork; burnerAddress: Address }
+  ) => SignValidationResult;
+  userActionAuthPurpose: (type: 'withdraw3' | 'spotSend') => AuthPurpose;
+}
+
+const MAX_PERPS_NONCE_DRIFT_MS = 24 * 60 * 60 * 1000;
+const SECP256K1_ORDER = 0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141n;
+
+const normPerpsAccountKey = (accountPublicKey: string): string => accountPublicKey.trim().toLowerCase();
+const perpsAgentStorageSuffix = (accountPublicKey: string, burnerIndex: number, network: HyperliquidNetwork): string =>
+  `${normPerpsAccountKey(accountPublicKey)}:${burnerIndex}:${network}`;
 
 // The SDK prefixes serialized public keys and signatures with their scheme tag.
 const ECDSA_SIGNATURE_SCHEME_TAG = 0x01;
@@ -489,9 +628,18 @@ export class Vault {
           { limit: 1 }
         );
         if (pending) throw new PublicError(getMessage('seedRemovalBusy'));
+        const isActiveTransfer = (row: { restoredFromBackup?: boolean; status: string }) =>
+          !row.restoredFromBackup &&
+          (row.status === 'pending' || row.status === 'submitted' || row.status === 'settling');
+        const [activePerps, activePredictions] = await Promise.all([
+          Repo.perpsTransfers.filter(isActiveTransfer).first(),
+          Repo.predictionsTransfers.filter(isActiveTransfer).first()
+        ]);
+        if (activePerps || activePredictions) throw new PublicError(getMessage('seedRemovalBusy'));
         // The backup sync key is derived from the phrase. Store it before the phrase
         // leaves this device, so the backup continues to work after the removal.
         await this.withSyncSecretKey(() => undefined);
+        await this.withAlertsSecretKey(() => undefined);
         record = { status: 'removing', recoveryPublicKeys };
         await encryptAndSaveMany([[seedRemovalStrgKey, record]], this.vaultKey);
         onStarted?.();
@@ -698,14 +846,17 @@ export class Vault {
       action.initialCommitment,
       false
     );
-    const hot = await withWasmClientLock(async () => secureHotKey.generateHotKey(targetScheme), {
-      label: 'generate-signature-switch-everyday-key'
+    const hot = await secureHotKey.generateHotKey(targetScheme, async op => {
+      await getWasmOrThrow();
+      return withWasmClientLock(op, { label: 'generate-signature-switch-everyday-key' });
     });
     try {
+      const rawSignature = await secureHotKey.signHotDigest(hot.ciphertext, action.initialCommitment, async op => {
+        await getWasmOrThrow();
+        return withWasmClientLock(op, { label: 'verify-signature-switch-everyday-key-sign' });
+      });
       await withWasmClientLock(
-        async hold => {
-          const rawSignature = await secureHotKey.signHotDigest(hot.ciphertext, action.initialCommitment);
-          assertWasmHoldCurrent(hold, 'signature switch: verify the new everyday key');
+        async () => {
           const publicKey = Buffer.from(hot.publicKeyHex, 'hex');
           const raw = Buffer.from(rawSignature.replace(/^0x/, ''), 'hex');
           const verified = readWasmHandle(PublicKey.deserialize(new Uint8Array([tag, ...publicKey])), key =>
@@ -777,7 +928,26 @@ export class Vault {
   }
 
   /** Verify the configured protector without constructing or adopting another vault. */
-  static async verifyProtector(credential: string | undefined, purpose: AuthPurpose): Promise<void> {
+  static async verifyProtector(
+    credential: string | undefined,
+    purpose: AuthPurpose,
+    platformCredential?: PlatformAuthCredential
+  ): Promise<void> {
+    if (credential !== undefined && platformCredential !== undefined) {
+      throw new PublicError('Conflicting authentication credentials');
+    }
+    if (platformCredential !== undefined) {
+      const parsed = parsePlatformAuthCredential(platformCredential);
+      if (parsed === null) {
+        throw new PublicError('Invalid platform credential');
+      }
+      try {
+        await getStoredPlatformVaultKey(parsed.credentialId, parsed.prfSecret);
+      } catch {
+        throw new PublicError('Platform authentication failed');
+      }
+      return;
+    }
     if (credential !== undefined) {
       await Vault.unlockWithPassword(credential);
       return;
@@ -2790,48 +2960,308 @@ export class Vault {
     }
   }
 
-  private async signDataWithHotKey(
+  private async signHotKeyDigest(publicKey: string, wordHex: string, lockLabel: string): Promise<string> {
+    const hotCiphertext = await fetchAndDecryptOne<string>(accAuthSecretKeyStrgKey(publicKey), this.vaultKey);
+    return secureHotKey.signHotDigest(hotCiphertext, wordHex, async sign => {
+      await getWasmOrThrow();
+      return withWasmClientLock(sign, { label: lockLabel });
+    });
+  }
+
+  /** Called while holding `withWasmClientLock` after `getWasmOrThrow()`. */
+  private async assertHotSigningCommitment(
     account: WalletAccount,
-    publicKey: string,
-    data: string,
-    signKind: SignKind
-  ): Promise<SignedBytes> {
-    if (!account.hotPublicKey) {
+    requestedPublicKey: string
+  ): Promise<{ hotPublicKey: string; scheme: AuthScheme; commitment: string }> {
+    const hotPublicKey = account.hotPublicKey;
+    if (!hotPublicKey) {
       // A recovered account before its everyday key is activated (`requiresHotKeyRotation`), or one with no key.
-      throw new PublicError(
+      throw new CosignNotGrantedError(
         'This Guardian account has no active everyday key to sign with. Activate the everyday key in the wallet, then try again.'
       );
     }
     // After a hot-key rotation the session still holds the old commitment; a signature by the new key would not
     // verify against it. The extension refuses this after approval, before signing; mobile and desktop only here.
     // Read in every encoding the sign gate accepts (the connect base64 too), or a request it let through fails here.
-    const requested = commitmentToHex(publicKey);
-    const scheme = walletSignerScheme(account.hotPublicKey);
-    const commitment =
-      scheme === 'falcon'
-        ? await commitmentFromPublicKeyHex(account.hotPublicKey, scheme)
-        : await commitmentFromPublicKeyHex(account.hotPublicKey);
+    const requested = commitmentToHex(requestedPublicKey);
+    const scheme = walletSignerScheme(hotPublicKey);
+    const commitment = await commitmentFromPublicKeyHex(hotPublicKey, scheme);
     if (requested === undefined || !sameCommitment(commitment, requested)) {
-      throw new PublicError(
+      throw new CosignNotGrantedError(
         "This Guardian account's everyday key changed after this site connected. Reconnect the site, then try again."
       );
     }
-    // Same word the single-key path signs, so the hot key returns that signature and signed word. The native hot-key
-    // plugins sign only 32-byte words.
-    const word = signBytesInputs(b64ToU8(data), signKind);
-    let wordHex: string;
-    let signedCommitment: string;
-    try {
-      wordHex = word.toHex();
-      signedCommitment = u8ToB64(word.serialize());
-    } finally {
-      word.free();
-    }
-    const sigHex = await this.signWord(account.hotPublicKey, wordHex);
+    return { hotPublicKey, scheme, commitment };
+  }
+
+  private async signDataWithHotKey(
+    account: WalletAccount,
+    publicKey: string,
+    data: string,
+    signKind: SignKind
+  ): Promise<SignedBytes> {
+    await getWasmOrThrow();
+    const { hotPublicKey, scheme, wordHex, signedCommitment } = await withWasmClientLock(
+      async () => {
+        const resolved = await this.assertHotSigningCommitment(account, publicKey);
+        const encoded = readWasmHandle(signBytesInputs(b64ToU8(data), signKind), word => ({
+          wordHex: word.toHex(),
+          signedCommitment: u8ToB64(word.serialize())
+        }));
+        return { ...resolved, ...encoded };
+      },
+      { label: 'sign-data-hot-resolve' }
+    );
+    const sigHex = await this.signHotKeyDigest(hotPublicKey, wordHex, 'sign-data-hot-word');
     const rawSignature = Buffer.from(sigHex.replace(/^0x/, ''), 'hex');
     const tag = scheme === 'falcon' ? FALCON_SIGNATURE_SCHEME_TAG : ECDSA_SIGNATURE_SCHEME_TAG;
     const fullSignature = new Uint8Array([tag, ...rawSignature]);
     return { signature: u8ToB64(fullSignature), signedCommitment };
+  }
+
+  private collectGuardianKeyHexes(accounts: WalletAccount[]): Set<string> {
+    const keys = new Set<string>();
+    for (const acc of accounts) {
+      if (acc.type !== WalletType.Guardian) continue;
+      if (acc.hotPublicKey) keys.add(acc.hotPublicKey.replace(/^0x/i, '').toLowerCase());
+      if (acc.coldPublicKey) keys.add(acc.coldPublicKey.replace(/^0x/i, '').toLowerCase());
+    }
+    return keys;
+  }
+
+  /** Called while holding `withWasmClientLock` when `account.type === WalletType.Guardian`. */
+  private async resolveCosignSigner(
+    account: WalletAccount,
+    requestedPublicKey: string,
+    accounts: WalletAccount[]
+  ): Promise<
+    | { kind: 'guardian'; hotPublicKey: string; scheme: AuthScheme; activeCommitment: string }
+    | { kind: 'single'; requestedHex: string; guardianKeyHexes: Set<string> }
+  > {
+    if (account.type === WalletType.Guardian) {
+      const { hotPublicKey, scheme, commitment } = await this.assertHotSigningCommitment(account, requestedPublicKey);
+      return { kind: 'guardian', hotPublicKey, scheme, activeCommitment: commitment };
+    }
+    const requestedHex = commitmentToHex(requestedPublicKey);
+    if (requestedHex === undefined) {
+      throw new PublicError('Invalid signing key commitment');
+    }
+    return { kind: 'single', requestedHex, guardianKeyHexes: this.collectGuardianKeyHexes(accounts) };
+  }
+
+  private async signUnwrappedWordWithResolvedSigner(
+    signer:
+      | { kind: 'guardian'; hotPublicKey: string; scheme: AuthScheme; activeCommitment: string }
+      | { kind: 'single'; requestedHex: string; guardianKeyHexes: Set<string> },
+    wordHex: string,
+    signedCommitment: string,
+    checkActiveCommitment?: (activeCommitment: string) => void
+  ): Promise<CosignSignatureResult> {
+    if (signer.kind === 'guardian') {
+      checkActiveCommitment?.(signer.activeCommitment);
+      const sigHex = await this.signHotKeyDigest(signer.hotPublicKey, wordHex, 'cosign-hot-word-sign');
+      const rawSignature = Buffer.from(sigHex.replace(/^0x/i, ''), 'hex');
+      const rawPublicKeyB64 =
+        signer.scheme === 'ecdsa' ? u8ToB64(Buffer.from(signer.hotPublicKey.replace(/^0x/i, ''), 'hex')) : undefined;
+      return {
+        signature: u8ToB64(rawSignature),
+        scheme: signer.scheme,
+        ...(rawPublicKeyB64 !== undefined ? { publicKey: rawPublicKeyB64 } : {}),
+        signedCommitment
+      };
+    }
+
+    const secretKey = await fetchAndDecryptOne<string>(accAuthSecretKeyStrgKey(signer.requestedHex), this.vaultKey);
+    const secretKeyBytes = new Uint8Array(Buffer.from(secretKey, 'hex'));
+    try {
+      await getWasmOrThrow();
+      return await withWasmClientLock(
+        async () =>
+          readWasmHandle(AuthSecretKey.deserialize(secretKeyBytes), wasmSecretKey => {
+            const scheme = detectAuthScheme(wasmSecretKey);
+            return readWasmHandle(wasmSecretKey.publicKey(), wasmPublicKey => {
+              const rawPublicKeyHex = Buffer.from(wasmPublicKey.serialize().slice(1)).toString('hex').toLowerCase();
+              if (signer.guardianKeyHexes.has(rawPublicKeyHex)) {
+                throw new CosignNotGrantedError('Signing key belongs to a Guardian account');
+              }
+              const derivedCommitment = readWasmHandle(wasmPublicKey.toCommitment(), commitment => commitment.toHex());
+              if (!sameCommitment(derivedCommitment, signer.requestedHex)) {
+                throw new CosignNotGrantedError('Signing key does not match the connected commitment');
+              }
+              checkActiveCommitment?.(derivedCommitment);
+              return readWasmHandle(Word.fromHex(wordHex), wordHandle =>
+                readWasmHandle(wasmSecretKey.sign(wordHandle), sigHandle => {
+                  const serializedSig = sigHandle.serialize();
+                  const expectedTag = scheme === 'falcon' ? FALCON_SIGNATURE_SCHEME_TAG : ECDSA_SIGNATURE_SCHEME_TAG;
+                  if (serializedSig.length < 2 || serializedSig[0] !== expectedTag) {
+                    throw new PublicError('Signing key produced an unexpected signature scheme tag');
+                  }
+                  const rawSignature = serializedSig.slice(1);
+                  const rawPublicKeyB64 = scheme === 'ecdsa' ? u8ToB64(wasmPublicKey.serialize().slice(1)) : undefined;
+                  return {
+                    signature: u8ToB64(rawSignature),
+                    scheme,
+                    ...(rawPublicKeyB64 !== undefined ? { publicKey: rawPublicKeyB64 } : {}),
+                    signedCommitment
+                  };
+                })
+              );
+            });
+          }),
+        { label: 'cosign-word-sign' }
+      );
+    } finally {
+      secretKeyBytes.fill(0);
+    }
+  }
+
+  /**
+   * Recompute a structured Guardian authentication digest in WASM (binding caller `origin` on `sessionGrant` and
+   * enforcing key ownership and anti-self-account guards) and sign the unwrapped `Word` digest.
+   */
+  async signGuardianAuth(
+    accountId: string,
+    publicKey: string,
+    origin: string,
+    operation: GuardianAuthOperation
+  ): Promise<CosignSignatureResult> {
+    const normalizedOp = validateAndNormalizeGuardianAuthOperation(operation);
+    const normalizedOrigin = normalizeCallerOrigin(origin);
+    const accounts = await this.fetchAccounts();
+
+    await getWasmOrThrow();
+    let checkInvariant!: (activeCommitment: string) => void;
+    const { signer, wordHex, wordBytesB64 } = await withWasmClientLock(
+      async () => {
+        const account = accounts.find(acc => sameWalletAccountId(acc.publicKey, accountId));
+        if (!account) throw new CosignNotGrantedError('Account not found');
+        if (
+          normalizedOp.kind === 'accountRequest' &&
+          accounts.some(acc => sameWalletAccountId(acc.publicKey, normalizedOp.accountId))
+        ) {
+          throw new CosignNotGrantedError('Cannot sign a Guardian account request targeting a wallet account');
+        }
+
+        const resolvedSigner = await this.resolveCosignSigner(account, publicKey, accounts);
+        checkInvariant = (activeCommitment: string) => {
+          if (!sameCommitment(normalizedOp.signerCommitment, activeCommitment)) {
+            throw new CosignNotGrantedError('Guardian signer commitment does not match the connected account key');
+          }
+          if (normalizedOp.kind === 'lookup' && !sameCommitment(normalizedOp.keyCommitment, activeCommitment)) {
+            throw new CosignNotGrantedError('Guardian lookup key commitment does not match the connected account key');
+          }
+        };
+        checkInvariant(
+          resolvedSigner.kind === 'guardian' ? resolvedSigner.activeCommitment : resolvedSigner.requestedHex
+        );
+
+        const digest = computeGuardianAuthDigest(normalizedOp, normalizedOrigin);
+        return { signer: resolvedSigner, wordHex: digest.wordHex, wordBytesB64: digest.wordBytesB64 };
+      },
+      { label: 'guardian-auth-digest' }
+    );
+    return this.signUnwrappedWordWithResolvedSigner(signer, wordHex, wordBytesB64, checkInvariant);
+  }
+
+  /**
+   * Deserialize an external multisig `TransactionSummary` inside WASM, verify it does not target any wallet
+   * account (and matches `expectedMultisigAccountId`, `expectedCommitment`, and `expectedSignerCommitment` when
+   * provided), and sign its unwrapped commitment word.
+   */
+  async signMultisigProposal(
+    accountId: string,
+    publicKey: string,
+    txSummaryB64: string,
+    options?: {
+      expectedMultisigAccountId?: string;
+      expectedCommitment?: string;
+      expectedSignerCommitment?: string;
+    }
+  ): Promise<CosignSignatureResult> {
+    if (typeof txSummaryB64 !== 'string' || !txSummaryB64 || txSummaryB64.length > MAX_TX_SUMMARY_B64_CHARS) {
+      throw new PublicError('Transaction summary payload is invalid');
+    }
+    const opts = options ?? {};
+    const expectedCommitment =
+      opts.expectedCommitment !== undefined
+        ? normalizeCommitmentHex(opts.expectedCommitment, 'expectedCommitment')
+        : undefined;
+    const expectedSignerCommitment =
+      opts.expectedSignerCommitment !== undefined
+        ? normalizeCommitmentHex(opts.expectedSignerCommitment, 'expectedSignerCommitment')
+        : undefined;
+
+    let txSummaryBytes: Uint8Array;
+    try {
+      txSummaryBytes = b64ToU8(txSummaryB64);
+    } catch {
+      throw new PublicError('Transaction summary payload is invalid');
+    }
+    if (txSummaryBytes.length === 0) {
+      throw new PublicError('Transaction summary payload is invalid');
+    }
+
+    const accounts = await this.fetchAccounts();
+    await getWasmOrThrow();
+    let checkSignerCommitment: ((activeCommitment: string) => void) | undefined;
+    const { signer, wordHex, wordBytesB64 } = await withWasmClientLock(
+      async () => {
+        const account = accounts.find(acc => sameWalletAccountId(acc.publicKey, accountId));
+        if (!account) throw new CosignNotGrantedError('Account not found');
+
+        const resolvedSigner = await this.resolveCosignSigner(account, publicKey, accounts);
+        checkSignerCommitment =
+          expectedSignerCommitment !== undefined
+            ? (activeCommitment: string) => {
+                if (!sameCommitment(expectedSignerCommitment, activeCommitment)) {
+                  throw new CosignNotGrantedError('Signer commitment does not match the connected account key');
+                }
+              }
+            : undefined;
+        if (checkSignerCommitment) {
+          checkSignerCommitment(
+            resolvedSigner.kind === 'guardian' ? resolvedSigner.activeCommitment : resolvedSigner.requestedHex
+          );
+        }
+
+        const {
+          summaryAccountId,
+          wordHex: summaryWordHex,
+          wordBytesB64: summaryWordBytesB64
+        } = (() => {
+          try {
+            return readWasmHandle(TransactionSummary.deserialize(txSummaryBytes), summary => {
+              const accountIdStr = readWasmHandle(summary.accountDelta(), delta =>
+                readWasmHandle(delta.id(), id => id.toString())
+              );
+              return readWasmHandle(summary.toCommitment(), commitment => ({
+                summaryAccountId: accountIdStr,
+                wordHex: commitment.toHex(),
+                wordBytesB64: u8ToB64(commitment.serialize())
+              }));
+            });
+          } catch (error) {
+            rethrowTrapOrKill(error);
+            throw new PublicError('Transaction summary payload is invalid');
+          }
+        })();
+
+        if (accounts.some(acc => sameWalletAccountId(acc.publicKey, summaryAccountId))) {
+          throw new CosignNotGrantedError('Cannot approve a multisig proposal targeting a wallet account');
+        }
+        if (opts.expectedMultisigAccountId && !sameWalletAccountId(summaryAccountId, opts.expectedMultisigAccountId)) {
+          throw new CosignNotGrantedError('Multisig proposal account does not match the specified multisigAccountId');
+        }
+        if (expectedCommitment !== undefined && summaryWordHex.toLowerCase() !== expectedCommitment) {
+          throw new PublicError('Multisig proposal commitment does not match TransactionSummary commitment');
+        }
+
+        return { signer: resolvedSigner, wordHex: summaryWordHex, wordBytesB64: summaryWordBytesB64 };
+      },
+      { label: 'multisig-proposal-summary' }
+    );
+
+    return this.signUnwrappedWordWithResolvedSigner(signer, wordHex, wordBytesB64, checkSignerCommitment);
   }
 
   /**
@@ -3123,6 +3553,35 @@ export class Vault {
     return this.withSyncSecretKey(secret => signSyncMessage(secret, message));
   }
 
+  /**
+   * Compressed secp256k1 public key hex of the alerts push identity key.
+   * Available both for phrase-backed wallets (SLIP-0010 `'miden alerts'`) and seedless hot-key wallets.
+   */
+  async alertsPublicKey(): Promise<string | null> {
+    return this.withAlertsSecretKey(alertsPublicKeyHex);
+  }
+
+  /**
+   * Sign a challenge string with the dedicated alerts identity key (compact secp256k1 over SHA-256).
+   * Returns lowercase hex string or null when unavailable.
+   */
+  async signWithAlertsKey(message: string): Promise<string | null> {
+    return this.withAlertsSecretKey(secret => bytesToHex(signAlertsMessage(secret, message)));
+  }
+
+  /** Base64url X25519 device encryption public key; private scalar stays encrypted under vaultKey. */
+  async alertsE2eePublicKey(): Promise<string | null> {
+    return this.withAlertsE2eeSecretKey(alertsE2eePublicKeyFromSecret);
+  }
+
+  /** Decrypts a server push E2EE envelope inside Vault without exposing the X25519 private scalar. */
+  async decryptAlertEnvelope(
+    envelopeB64Url: string,
+    context: { profileId: string; deviceId: string; eventId: string }
+  ): Promise<Record<string, unknown> | null> {
+    return this.withAlertsE2eeSecretKey(secret => decryptAlertPayloadEnvelope(envelopeB64Url, secret, context));
+  }
+
   /** The stored backup merge records, as stored (the caller parses them), or undefined when there are none. */
   async fetchBackupMergeRecords(): Promise<unknown> {
     return withError('Failed to fetch the backup merge records', async () => {
@@ -3135,6 +3594,762 @@ export class Vault {
     return withError('Failed to save the backup merge records', async () => {
       await encryptAndSaveMany([[backupMergeStrgKey, records]], this.vaultKey);
     });
+  }
+
+  private readonly perpsDomainScope: HyperCoreDomainScope = {
+    domainLabel: 'Perps',
+    burnersStrgKey: perpsBurnersStrgKey,
+    agentSecretKeyStrgKey: perpsAgentSecretKeyStrgKey,
+    nonceHwmStrgKey: perpsNonceHwmStrgKey,
+    burnersQueues: new Map<string, Promise<unknown>>(),
+    agentQueues: new Map<string, Promise<unknown>>(),
+    nonceQueues: new Map<string, Promise<number>>(),
+    maxBurnerIndex: MAX_PERPS_BURNER_INDEX,
+    deriveBurner: derivePerpsBurnerKey,
+    defaultAlias: idx => `Trading ${idx + 1}`,
+    allowVaultAddress: true,
+    validateL1Action: (action, opts) =>
+      validatePerpsL1Action(action, {
+        closeOnly: opts.closeOnly,
+        allowedBuilder: opts.allowedBuilder,
+        maxBuilderFeeBps: opts.maxBuilderFeeBps
+      }),
+    validateUserAction: (action, opts) =>
+      validatePerpsUserAction(action, {
+        network: opts.network,
+        closeOnly: opts.closeOnly,
+        allowedBuilder: opts.allowedBuilder,
+        maxBuilderFeeBps: opts.maxBuilderFeeBps
+      }),
+    userActionAuthPurpose: type => (type === 'spotSend' ? 'perps-spot-send' : 'perps-withdraw')
+  };
+  private readonly predictionsDomainScope: HyperCoreDomainScope = {
+    domainLabel: 'Predictions',
+    burnersStrgKey: predictionsBurnersStrgKey,
+    agentSecretKeyStrgKey: predictionsAgentSecretKeyStrgKey,
+    nonceHwmStrgKey: predictionsNonceHwmStrgKey,
+    burnersQueues: new Map<string, Promise<unknown>>(),
+    agentQueues: new Map<string, Promise<unknown>>(),
+    nonceQueues: new Map<string, Promise<number>>(),
+    maxBurnerIndex: MAX_PREDICTIONS_BURNER_INDEX,
+    deriveBurner: derivePredictionsBurnerKey,
+    defaultAlias: idx => `Predictions ${idx + 1}`,
+    allowVaultAddress: false,
+    validateL1Action: (action, opts) =>
+      validatePredictionsL1Action(action, {
+        closeOnly: opts.closeOnly,
+        allowedBuilder: opts.allowedBuilder,
+        maxBuilderFeeBps: opts.maxBuilderFeeBps
+      }),
+    validateUserAction: (action, opts) =>
+      validatePredictionsUserAction(action, {
+        network: opts.network,
+        closeOnly: opts.closeOnly,
+        burnerAddress: opts.burnerAddress,
+        spotUsdcTokenId: opts.spotUsdcTokenId,
+        allowedBuilder: opts.allowedBuilder,
+        maxBuilderFeeBps: opts.maxBuilderFeeBps
+      }),
+    userActionAuthPurpose: type => (type === 'spotSend' ? 'predictions-spot-send' : 'predictions-withdraw')
+  };
+  private pendingPerpsAccountsUpdate: { accounts: WalletAccount[]; currentAccount: WalletAccount } | null = null;
+
+  consumePerpsAccountsUpdate(): { accounts: WalletAccount[]; currentAccount: WalletAccount } | null {
+    const pending = this.pendingPerpsAccountsUpdate;
+    this.pendingPerpsAccountsUpdate = null;
+    return pending;
+  }
+
+  /**
+   * WASM-free lookup of an account's encrypted root EVM key by normalized public key.
+   * NEVER calls `sameWalletAccountId()` so Perps hot paths never touch WASM.
+   */
+  private async fetchEvmPrivateKeyForPerps(accountPublicKey: string): Promise<Hex> {
+    const target = normPerpsAccountKey(accountPublicKey);
+    const accounts = await this.fetchAccounts();
+    const account = accounts.find(acc => normPerpsAccountKey(acc.publicKey) === target);
+    if (!account) {
+      throw new PublicError('Account has no EVM key');
+    }
+    const keyPath = account.evmAddress ? accEvmSecretKeyStrgKey(account.evmAddress.toLowerCase()) : undefined;
+    if (keyPath && (await isStored(keyPath))) {
+      return fetchAndDecryptOne<Hex>(keyPath, this.vaultKey);
+    }
+    if (account.hdIndex >= 0 && (await this.fetchSeedPhraseStatus()) === 'stored') {
+      const mnemonic = await fetchAndDecryptOne<string>(mnemonicStrgKey, this.vaultKey);
+      const evmKey = deriveEvmKeyPair(mnemonic, account.type, account.hdIndex);
+      if (account.evmAddress && evmKey.address.toLowerCase() !== account.evmAddress.toLowerCase()) {
+        throw new PublicError('EVM key not found');
+      }
+      await persistEvmKey(this.vaultKey, evmKey.address, evmKey.privateKeyHex);
+      if (!account.evmAddress || !account.relayEvmAddress) {
+        await getAccountsWriteQueue().add(async () => {
+          const latestAccounts = await this.fetchAccounts();
+          const latestAccount = latestAccounts.find(acc => normPerpsAccountKey(acc.publicKey) === target);
+          if (!latestAccount) {
+            throw new PublicError('Account has no EVM key');
+          }
+          if (latestAccount.evmAddress && evmKey.address.toLowerCase() !== latestAccount.evmAddress.toLowerCase()) {
+            throw new PublicError('EVM key not found');
+          }
+          if (latestAccount.evmAddress && latestAccount.relayEvmAddress) {
+            return;
+          }
+          const relayEvmAddress = latestAccount.relayEvmAddress ?? relayEvmAddressOf(evmKey.privateKeyHex);
+          const updatedAccounts = latestAccounts.map(acc =>
+            normPerpsAccountKey(acc.publicKey) === target
+              ? {
+                  ...acc,
+                  evmAddress: acc.evmAddress ?? evmKey.address,
+                  relayEvmAddress: acc.relayEvmAddress ?? relayEvmAddress
+                }
+              : acc
+          );
+          await encryptAndSaveMany([[accountsStrgKey, updatedAccounts]], this.vaultKey);
+          this.pendingPerpsAccountsUpdate = {
+            accounts: updatedAccounts,
+            currentAccount: await this.getCurrentAccount()
+          };
+        });
+      }
+      return evmKey.privateKeyHex;
+    }
+    throw new PublicError(account.evmAddress ? 'EVM key not found' : 'Account has no EVM key');
+  }
+
+  private async allocateScopedNonce(
+    scope: HyperCoreDomainScope,
+    accountPublicKey: string,
+    burnerIndex: number,
+    network: HyperliquidNetwork
+  ): Promise<number> {
+    const scopeKey = perpsAgentStorageSuffix(accountPublicKey, burnerIndex, network);
+    const prevQueue = scope.nonceQueues.get(scopeKey) ?? Promise.resolve(0);
+    const run = prevQueue
+      .catch(() => 0)
+      .then(async () => {
+        const storageKey = scope.nonceHwmStrgKey(scopeKey);
+        const prevHwm = (await isStored(storageKey)) ? await fetchAndDecryptOne<number>(storageKey, this.vaultKey) : 0;
+        const now = Date.now();
+        const next = Math.max(now, prevHwm + 1);
+        if (next - now > MAX_PERPS_NONCE_DRIFT_MS) {
+          throw new PublicError(`${scope.domainLabel} nonce drift exceeded 24 hours`);
+        }
+        await encryptAndSaveMany([[storageKey, next]], this.vaultKey);
+        return next;
+      });
+    scope.nonceQueues.set(scopeKey, run);
+    return run;
+  }
+
+  private enqueuePerpsScope<T>(
+    queues: Map<string, Promise<unknown>>,
+    scopeKey: string,
+    op: () => Promise<T>
+  ): Promise<T> {
+    const prevQueue = queues.get(scopeKey) ?? Promise.resolve();
+    const run = prevQueue.catch(() => undefined).then(op);
+    queues.set(
+      scopeKey,
+      run.catch(() => undefined)
+    );
+    return run;
+  }
+
+  private async readOrSeedScopedBurners(
+    scope: HyperCoreDomainScope,
+    accountPublicKey: string
+  ): Promise<HyperCoreBurnerRecord[]> {
+    const normKey = normPerpsAccountKey(accountPublicKey);
+    const storageKey = scope.burnersStrgKey(normKey);
+    if (await isStored(storageKey)) {
+      const stored = await fetchAndDecryptOne<HyperCoreBurnerRecord[]>(storageKey, this.vaultKey);
+      if (Array.isArray(stored) && stored.length > 0) return stored;
+    }
+    const evmRootKey = await this.fetchEvmPrivateKeyForPerps(accountPublicKey);
+    const burner0 = scope.deriveBurner(evmRootKey, 0);
+    const initial: HyperCoreBurnerRecord[] = [
+      {
+        index: 0,
+        address: burner0.address,
+        alias: scope.defaultAlias(0),
+        createdAt: Date.now()
+      }
+    ];
+    await encryptAndSaveMany([[storageKey, initial]], this.vaultKey);
+    return initial;
+  }
+
+  private listScopedBurners(scope: HyperCoreDomainScope, accountPublicKey: string): Promise<HyperCoreBurnerRecord[]> {
+    return this.enqueuePerpsScope(scope.burnersQueues, normPerpsAccountKey(accountPublicKey), () =>
+      withError(`Failed to list ${scope.domainLabel} trading addresses`, () =>
+        this.readOrSeedScopedBurners(scope, accountPublicKey)
+      )
+    );
+  }
+
+  private previewScopedBurnerAddresses(
+    scope: HyperCoreDomainScope,
+    accountPublicKey: string,
+    startIndex: number,
+    count: number
+  ): Promise<Array<{ index: number; address: Address }>> {
+    return withError(`Failed to preview ${scope.domainLabel} trading addresses`, async () => {
+      if (!Number.isSafeInteger(startIndex) || startIndex < 0) {
+        throw new PublicError(`Invalid ${scope.domainLabel} start index`);
+      }
+      if (!Number.isSafeInteger(count) || count < 1 || count > 20) {
+        throw new PublicError(`Invalid ${scope.domainLabel} preview count`);
+      }
+      if (startIndex > scope.maxBurnerIndex) {
+        return [];
+      }
+      const evmRootKey = await this.fetchEvmPrivateKeyForPerps(accountPublicKey);
+      const endIndex = Math.min(startIndex + count - 1, scope.maxBurnerIndex);
+      const out: Array<{ index: number; address: Address }> = [];
+      for (let idx = startIndex; idx <= endIndex; idx += 1) {
+        const derived = scope.deriveBurner(evmRootKey, idx);
+        out.push({ index: idx, address: derived.address });
+      }
+      return out;
+    });
+  }
+
+  private createScopedBurner(
+    scope: HyperCoreDomainScope,
+    accountPublicKey: string,
+    alias?: string
+  ): Promise<HyperCoreBurnerRecord> {
+    const normKey = normPerpsAccountKey(accountPublicKey);
+    return this.enqueuePerpsScope(scope.burnersQueues, normKey, () =>
+      withError(`Failed to create ${scope.domainLabel} trading address`, async () => {
+        const existing = await this.readOrSeedScopedBurners(scope, accountPublicKey);
+        const maxIdx = existing.reduce((max, item) => Math.max(max, item.index), -1);
+        const nextIdx = maxIdx + 1;
+        if (nextIdx > scope.maxBurnerIndex) {
+          throw new PublicError(`Maximum number of ${scope.domainLabel} trading addresses reached`);
+        }
+        const evmRootKey = await this.fetchEvmPrivateKeyForPerps(accountPublicKey);
+        const derived = scope.deriveBurner(evmRootKey, nextIdx);
+        const cleanAlias = alias?.trim().slice(0, 32) || scope.defaultAlias(nextIdx);
+        const record: HyperCoreBurnerRecord = {
+          index: nextIdx,
+          address: derived.address,
+          alias: cleanAlias,
+          createdAt: Date.now()
+        };
+        await encryptAndSaveMany([[scope.burnersStrgKey(normKey), [...existing, record]]], this.vaultKey);
+        return record;
+      })
+    );
+  }
+
+  private renameScopedBurner(
+    scope: HyperCoreDomainScope,
+    accountPublicKey: string,
+    burnerIndex: number,
+    alias: string
+  ): Promise<HyperCoreBurnerRecord[]> {
+    const normKey = normPerpsAccountKey(accountPublicKey);
+    return this.enqueuePerpsScope(scope.burnersQueues, normKey, () =>
+      withError(`Failed to rename ${scope.domainLabel} trading address`, async () => {
+        const trimmed = alias.trim();
+        if (!trimmed || trimmed.length > 32) {
+          throw new PublicError('Trading address alias must be 1 to 32 characters');
+        }
+        const list = await this.readOrSeedScopedBurners(scope, accountPublicKey);
+        if (!list.some(b => b.index === burnerIndex)) {
+          throw new PublicError(`${scope.domainLabel} trading address not found`);
+        }
+        const updated = list.map(b => (b.index === burnerIndex ? { ...b, alias: trimmed } : b));
+        await encryptAndSaveMany([[scope.burnersStrgKey(normKey), updated]], this.vaultKey);
+        return updated;
+      })
+    );
+  }
+
+  private restoreScopedBurners(
+    scope: HyperCoreDomainScope,
+    accountPublicKey: string,
+    discovered: Array<{ index: number; activatedOnHyperCore?: boolean }>
+  ): Promise<HyperCoreBurnerRecord[]> {
+    const normKey = normPerpsAccountKey(accountPublicKey);
+    return this.enqueuePerpsScope(scope.burnersQueues, normKey, () =>
+      withError(`Failed to restore ${scope.domainLabel} trading addresses`, async () => {
+        const evmRootKey = await this.fetchEvmPrivateKeyForPerps(accountPublicKey);
+        const existing = await this.readOrSeedScopedBurners(scope, accountPublicKey);
+        const byIndex = new Map<number, HyperCoreBurnerRecord>(existing.map(b => [b.index, b]));
+
+        for (const item of discovered) {
+          if (!Number.isSafeInteger(item.index) || item.index < 0 || item.index > scope.maxBurnerIndex) continue;
+          const current = byIndex.get(item.index);
+          if (current) {
+            if (item.activatedOnHyperCore !== undefined) {
+              byIndex.set(item.index, { ...current, activatedOnHyperCore: item.activatedOnHyperCore });
+            }
+          } else {
+            const derived = scope.deriveBurner(evmRootKey, item.index);
+            byIndex.set(item.index, {
+              index: item.index,
+              address: derived.address,
+              alias: scope.defaultAlias(item.index),
+              createdAt: Date.now(),
+              ...(item.activatedOnHyperCore === undefined ? {} : { activatedOnHyperCore: item.activatedOnHyperCore })
+            });
+          }
+        }
+
+        const sorted = [...byIndex.values()].sort((a, b) => a.index - b.index);
+        await encryptAndSaveMany([[scope.burnersStrgKey(normKey), sorted]], this.vaultKey);
+        return sorted;
+      })
+    );
+  }
+
+  private async ensureScopedAgent(
+    scope: HyperCoreDomainScope,
+    accountPublicKey: string,
+    burnerIndex: number,
+    network: HyperliquidNetwork,
+    opts: { forceRotate?: boolean } = {}
+  ): Promise<PerpsEnsureAgentResult> {
+    const scopeKey = perpsAgentStorageSuffix(accountPublicKey, burnerIndex, network);
+    return this.enqueuePerpsScope(scope.agentQueues, scopeKey, () =>
+      withError(`Failed to prepare ${scope.domainLabel} trading agent`, async () => {
+        const storageKey = scope.agentSecretKeyStrgKey(scopeKey);
+
+        let agentRecord: StoredHyperCoreAgentKey | null =
+          !opts.forceRotate && (await isStored(storageKey))
+            ? await fetchAndDecryptOne<StoredHyperCoreAgentKey>(storageKey, this.vaultKey)
+            : null;
+
+        if (agentRecord?.approved) {
+          return {
+            agentAddress: agentRecord.address,
+            alreadyApproved: true
+          };
+        }
+
+        const evmRootKey = await this.fetchEvmPrivateKeyForPerps(accountPublicKey);
+        const burner = scope.deriveBurner(evmRootKey, burnerIndex);
+
+        if (!agentRecord) {
+          let candidateBytes = secp256k1.utils.randomSecretKey();
+          let scalar = BigInt(`0x${bytesToHex(candidateBytes)}`);
+          while (scalar <= 0n || scalar >= SECP256K1_ORDER) {
+            candidateBytes = secp256k1.utils.randomSecretKey();
+            scalar = BigInt(`0x${bytesToHex(candidateBytes)}`);
+          }
+          const privateKey: Hex = `0x${bytesToHex(candidateBytes)}`;
+          const account = privateKeyToAccount(privateKey);
+          agentRecord = {
+            privateKey,
+            address: account.address,
+            createdAt: Date.now(),
+            approved: false
+          };
+          await encryptAndSaveMany([[storageKey, agentRecord]], this.vaultKey);
+        }
+
+        const nonce = await this.allocateScopedNonce(scope, accountPublicKey, burnerIndex, network);
+        const approveAgentAction: Extract<HyperliquidUserActionPayload, { type: 'approveAgent' }> = {
+          type: 'approveAgent',
+          hyperliquidChain: network === 'mainnet' ? 'Mainnet' : 'Testnet',
+          signatureChainId: '0x66eee',
+          agentAddress: agentRecord.address,
+          agentName: 'Bread',
+          nonce
+        };
+        const rawSig = await signPerpsUserActionTypedData(
+          privateKeyToAccount(burner.privateKey),
+          network,
+          approveAgentAction
+        );
+
+        return {
+          agentAddress: agentRecord.address,
+          approveAgentAction,
+          signature: signatureToHyperliquidWire(rawSig),
+          nonce,
+          alreadyApproved: agentRecord.approved
+        };
+      })
+    );
+  }
+
+  private async markScopedAgentApproved(
+    scope: HyperCoreDomainScope,
+    accountPublicKey: string,
+    burnerIndex: number,
+    network: HyperliquidNetwork,
+    agentAddress: Address
+  ): Promise<void> {
+    const scopeKey = perpsAgentStorageSuffix(accountPublicKey, burnerIndex, network);
+    return this.enqueuePerpsScope(scope.agentQueues, scopeKey, () =>
+      withError(`Failed to mark ${scope.domainLabel} trading agent approved`, async () => {
+        const storageKey = scope.agentSecretKeyStrgKey(scopeKey);
+        if (!(await isStored(storageKey))) throw new PublicError('AGENT_NOT_INITIALIZED');
+        const existing = await fetchAndDecryptOne<StoredHyperCoreAgentKey>(storageKey, this.vaultKey);
+        if (existing.address.toLowerCase() !== agentAddress.toLowerCase()) {
+          throw new PublicError('AGENT_MISMATCH');
+        }
+        if (!existing.approved) {
+          await encryptAndSaveMany([[storageKey, { ...existing, approved: true }]], this.vaultKey);
+        }
+      })
+    );
+  }
+
+  private signScopedBurnerEvmOp(
+    scope: HyperCoreDomainScope,
+    accountPublicKey: string,
+    burnerIndex: number,
+    request: unknown,
+    opts: {
+      cctpConfig: PerpsCctpFundingConfig;
+      relayConfig: RelayConfig;
+      closeOnly: boolean;
+      withdrawTarget?: PerpsBurnerEvmWithdrawTarget;
+    }
+  ): Promise<
+    | {
+        op: 'authorization';
+        authorization: { address: Address; chainId: number; nonce: number; r: Hex; s: Hex; yParity: 0 | 1 };
+      }
+    | { op: 'batch'; digest: Hex; signature: Hex }
+  > {
+    return withError(`Failed to sign ${scope.domainLabel} EVM operation`, async () => {
+      const evmRootKey = await this.fetchEvmPrivateKeyForPerps(accountPublicKey);
+      const burner = scope.deriveBurner(evmRootKey, burnerIndex);
+      const plan = (() => {
+        try {
+          return planPerpsBurnerEvmSignature(request, {
+            burnerAddress: burner.address,
+            cctpConfig: opts.cctpConfig,
+            relayConfig: opts.relayConfig,
+            nowSeconds: Math.floor(Date.now() / 1000),
+            closeOnly: opts.closeOnly,
+            withdrawTarget: opts.withdrawTarget
+          });
+        } catch (err) {
+          if (err instanceof PerpsSignRuleError) throw new PublicError(err.message);
+          throw err;
+        }
+      })();
+
+      const signature = await privateKeyToAccount(burner.privateKey).sign({ hash: plan.digest });
+      if (plan.op === 'authorization') {
+        const parsed = parseSignature(signature);
+        const yParity: 0 | 1 = parsed.yParity === 1 || parsed.v === 28n ? 1 : 0;
+        return {
+          op: 'authorization',
+          authorization: { ...plan.authorization, r: parsed.r, s: parsed.s, yParity }
+        };
+      }
+      return { op: 'batch', digest: plan.digest, signature };
+    });
+  }
+
+  async listPerpsBurners(accountPublicKey: string): Promise<PerpsBurnerMetadata[]> {
+    return this.listScopedBurners(this.perpsDomainScope, accountPublicKey);
+  }
+
+  async previewPerpsBurnerAddresses(
+    accountPublicKey: string,
+    startIndex: number,
+    count: number
+  ): Promise<Array<{ index: number; address: Address }>> {
+    return this.previewScopedBurnerAddresses(this.perpsDomainScope, accountPublicKey, startIndex, count);
+  }
+
+  async createPerpsBurner(accountPublicKey: string, alias?: string): Promise<PerpsBurnerMetadata> {
+    return this.createScopedBurner(this.perpsDomainScope, accountPublicKey, alias);
+  }
+
+  async renamePerpsBurner(
+    accountPublicKey: string,
+    burnerIndex: number,
+    alias: string
+  ): Promise<PerpsBurnerMetadata[]> {
+    return this.renameScopedBurner(this.perpsDomainScope, accountPublicKey, burnerIndex, alias);
+  }
+
+  async restorePerpsBurners(
+    accountPublicKey: string,
+    discovered: Array<{ index: number; activatedOnHyperCore?: boolean }>
+  ): Promise<PerpsBurnerMetadata[]> {
+    return this.restoreScopedBurners(this.perpsDomainScope, accountPublicKey, discovered);
+  }
+
+  async ensurePerpsAgent(
+    accountPublicKey: string,
+    burnerIndex: number,
+    network: HyperliquidNetwork,
+    opts: { forceRotate?: boolean } = {}
+  ) {
+    return this.ensureScopedAgent(this.perpsDomainScope, accountPublicKey, burnerIndex, network, opts);
+  }
+
+  async markPerpsAgentApproved(
+    accountPublicKey: string,
+    burnerIndex: number,
+    network: HyperliquidNetwork,
+    agentAddress: Address
+  ): Promise<void> {
+    return this.markScopedAgentApproved(this.perpsDomainScope, accountPublicKey, burnerIndex, network, agentAddress);
+  }
+
+  private signScopedL1Action(
+    scope: HyperCoreDomainScope,
+    accountPublicKey: string,
+    burnerIndex: number,
+    network: HyperliquidNetwork,
+    action: unknown,
+    opts: HyperCoreL1SignOpts
+  ): Promise<{ signature: HyperliquidWireSignature; nonce: number; rawHex: Hex; agentAddress: Address }> {
+    const scopeKey = perpsAgentStorageSuffix(accountPublicKey, burnerIndex, network);
+    return this.enqueuePerpsScope(scope.agentQueues, scopeKey, () =>
+      withError(`Failed to sign ${scope.domainLabel} L1 action`, async () => {
+        if (!scope.allowVaultAddress && opts.vaultAddress !== undefined) {
+          throw new PublicError(`${scope.domainLabel} actions do not support vault addresses`);
+        }
+        const check = scope.validateL1Action(action, opts);
+        if (!check.ok) throw new PublicError(check.reason);
+
+        const storageKey = scope.agentSecretKeyStrgKey(scopeKey);
+        if (!(await isStored(storageKey))) {
+          throw new PublicError('AGENT_NOT_INITIALIZED');
+        }
+        const agent = await fetchAndDecryptOne<StoredHyperCoreAgentKey>(storageKey, this.vaultKey);
+        if (!agent.approved) {
+          throw new PublicError('AGENT_NOT_APPROVED');
+        }
+        const nonce = await this.allocateScopedNonce(scope, accountPublicKey, burnerIndex, network);
+        const vaultAddress = scope.allowVaultAddress ? opts.vaultAddress : undefined;
+        const { typedData } = hashPerpsL1Action(network, action, nonce, vaultAddress, opts.expiresAfter);
+        const rawHex = await privateKeyToAccount(agent.privateKey).signTypedData(typedData);
+        return {
+          signature: signatureToHyperliquidWire(rawHex),
+          nonce,
+          rawHex,
+          agentAddress: agent.address
+        };
+      })
+    );
+  }
+
+  private signScopedUserAction(
+    scope: HyperCoreDomainScope,
+    accountPublicKey: string,
+    burnerIndex: number,
+    network: HyperliquidNetwork,
+    action: HyperliquidUserActionPayload,
+    opts: HyperCoreUserSignOpts
+  ): Promise<{
+    action: HyperliquidUserActionPayload;
+    signature: HyperliquidWireSignature;
+    nonce: number;
+    rawHex: Hex;
+    burnerAddress: Address;
+  }> {
+    return withError(`Failed to sign ${scope.domainLabel} user action`, async () => {
+      // Always derive the Vault burner address first before running any sign rule or prompt.
+      const evmRootKey = await this.fetchEvmPrivateKeyForPerps(accountPublicKey);
+      const burner = scope.deriveBurner(evmRootKey, burnerIndex);
+
+      const check = scope.validateUserAction(action, { ...opts, network, burnerAddress: burner.address });
+      if (!check.ok) throw new PublicError(check.reason);
+
+      if (action.type === 'withdraw3' || action.type === 'spotSend') {
+        const expectedPurpose = scope.userActionAuthPurpose(action.type);
+        if (opts.authPurpose !== undefined && opts.authPurpose !== expectedPurpose) {
+          throw new PublicError(`Invalid auth purpose for ${action.type}`);
+        }
+        if (opts.platformCredential !== undefined) {
+          await Vault.verifyProtector(opts.credential, expectedPurpose, opts.platformCredential);
+        } else {
+          await Vault.verifyProtector(opts.credential, expectedPurpose);
+        }
+      } else if (opts.authPurpose !== undefined) {
+        throw new PublicError(`Invalid auth purpose for ${action.type}`);
+      }
+
+      const allocated = await this.allocateScopedNonce(scope, accountPublicKey, burnerIndex, network);
+      const { hyperliquidChain, signatureChainId } = resolveHyperliquidUserChain(network, action);
+      const payload: HyperliquidUserActionPayload =
+        action.type === 'withdraw3' || action.type === 'spotSend'
+          ? { ...action, hyperliquidChain, signatureChainId, time: allocated }
+          : { ...action, hyperliquidChain, signatureChainId, nonce: allocated };
+      const rawHex = await signPerpsUserActionTypedData(privateKeyToAccount(burner.privateKey), network, payload);
+      return {
+        action: payload,
+        signature: signatureToHyperliquidWire(rawHex),
+        nonce: allocated,
+        rawHex,
+        burnerAddress: burner.address
+      };
+    });
+  }
+
+  async signPerpsL1Action(
+    accountPublicKey: string,
+    burnerIndex: number,
+    network: HyperliquidNetwork,
+    action: unknown,
+    opts: {
+      closeOnly: boolean;
+      allowedBuilder?: Address;
+      maxBuilderFeeBps?: number;
+      vaultAddress?: Address;
+      expiresAfter?: number;
+    }
+  ): Promise<{ signature: HyperliquidWireSignature; nonce: number; rawHex: Hex; agentAddress: Address }> {
+    return this.signScopedL1Action(this.perpsDomainScope, accountPublicKey, burnerIndex, network, action, opts);
+  }
+
+  async signPerpsUserAction(
+    accountPublicKey: string,
+    burnerIndex: number,
+    network: HyperliquidNetwork,
+    action: HyperliquidUserActionPayload,
+    opts: {
+      closeOnly: boolean;
+      allowedBuilder?: Address;
+      maxBuilderFeeBps: number;
+      credential?: string;
+      platformCredential?: PlatformAuthCredential;
+      authPurpose?: AuthPurpose;
+    }
+  ): Promise<{
+    action: HyperliquidUserActionPayload;
+    signature: HyperliquidWireSignature;
+    nonce: number;
+    rawHex: Hex;
+    burnerAddress: Address;
+  }> {
+    return this.signScopedUserAction(this.perpsDomainScope, accountPublicKey, burnerIndex, network, action, opts);
+  }
+
+  async signPerpsBurnerEvmOp(
+    accountPublicKey: string,
+    burnerIndex: number,
+    request: unknown,
+    opts: {
+      cctpConfig: PerpsCctpFundingConfig;
+      relayConfig: RelayConfig;
+      closeOnly: boolean;
+      withdrawTarget?: PerpsBurnerEvmWithdrawTarget;
+    }
+  ) {
+    return this.signScopedBurnerEvmOp(this.perpsDomainScope, accountPublicKey, burnerIndex, request, opts);
+  }
+
+  async listPredictionsBurners(accountPublicKey: string): Promise<PredictionsBurnerMetadata[]> {
+    return this.listScopedBurners(this.predictionsDomainScope, accountPublicKey);
+  }
+
+  async previewPredictionsBurnerAddresses(
+    accountPublicKey: string,
+    startIndex: number,
+    count: number
+  ): Promise<Array<{ index: number; address: Address }>> {
+    return this.previewScopedBurnerAddresses(this.predictionsDomainScope, accountPublicKey, startIndex, count);
+  }
+
+  async createPredictionsBurner(accountPublicKey: string, alias?: string): Promise<PredictionsBurnerMetadata> {
+    return this.createScopedBurner(this.predictionsDomainScope, accountPublicKey, alias);
+  }
+
+  async renamePredictionsBurner(
+    accountPublicKey: string,
+    burnerIndex: number,
+    alias: string
+  ): Promise<PredictionsBurnerMetadata[]> {
+    return this.renameScopedBurner(this.predictionsDomainScope, accountPublicKey, burnerIndex, alias);
+  }
+
+  async restorePredictionsBurners(
+    accountPublicKey: string,
+    discovered: Array<{ index: number; activatedOnHyperCore?: boolean }>
+  ): Promise<PredictionsBurnerMetadata[]> {
+    return this.restoreScopedBurners(this.predictionsDomainScope, accountPublicKey, discovered);
+  }
+
+  async ensurePredictionsAgent(
+    accountPublicKey: string,
+    burnerIndex: number,
+    network: HyperliquidNetwork,
+    opts: { forceRotate?: boolean } = {}
+  ) {
+    return this.ensureScopedAgent(this.predictionsDomainScope, accountPublicKey, burnerIndex, network, opts);
+  }
+
+  async markPredictionsAgentApproved(
+    accountPublicKey: string,
+    burnerIndex: number,
+    network: HyperliquidNetwork,
+    agentAddress: Address
+  ): Promise<void> {
+    return this.markScopedAgentApproved(
+      this.predictionsDomainScope,
+      accountPublicKey,
+      burnerIndex,
+      network,
+      agentAddress
+    );
+  }
+
+  async signPredictionsL1Action(
+    accountPublicKey: string,
+    burnerIndex: number,
+    network: HyperliquidNetwork,
+    action: unknown,
+    opts: {
+      closeOnly: boolean;
+      vaultAddress?: Address;
+      expiresAfter?: number;
+      allowedBuilder?: Address;
+      maxBuilderFeeBps?: number;
+    }
+  ): Promise<{ signature: HyperliquidWireSignature; nonce: number; rawHex: Hex; agentAddress: Address }> {
+    return this.signScopedL1Action(this.predictionsDomainScope, accountPublicKey, burnerIndex, network, action, opts);
+  }
+
+  async signPredictionsUserAction(
+    accountPublicKey: string,
+    burnerIndex: number,
+    network: HyperliquidNetwork,
+    action: HyperliquidUserActionPayload,
+    opts: {
+      closeOnly: boolean;
+      spotUsdcTokenId?: string;
+      allowedBuilder?: Address;
+      maxBuilderFeeBps: number;
+      credential?: string;
+      platformCredential?: PlatformAuthCredential;
+    }
+  ): Promise<{
+    action: HyperliquidUserActionPayload;
+    signature: HyperliquidWireSignature;
+    nonce: number;
+    rawHex: Hex;
+    burnerAddress: Address;
+  }> {
+    return this.signScopedUserAction(this.predictionsDomainScope, accountPublicKey, burnerIndex, network, action, opts);
+  }
+
+  async signPredictionsBurnerEvmOp(
+    accountPublicKey: string,
+    burnerIndex: number,
+    request: unknown,
+    opts: {
+      cctpConfig: PerpsCctpFundingConfig;
+      relayConfig: RelayConfig;
+      closeOnly: boolean;
+      withdrawTarget?: PerpsBurnerEvmWithdrawTarget;
+    }
+  ) {
+    return this.signScopedBurnerEvmOp(this.predictionsDomainScope, accountPublicKey, burnerIndex, request, opts);
   }
 
   /**
@@ -3157,6 +4372,49 @@ export class Vault {
     const secret = new Uint8Array(Buffer.from(secretHex, 'hex'));
     try {
       return isValidSyncSecretKey(secret) ? use(secret) : null;
+    } finally {
+      secret.fill(0);
+    }
+  }
+
+  private readOrCreateAlertsKey(
+    slot: string,
+    generate: () => Uint8Array | Promise<Uint8Array>
+  ): Promise<string | null> {
+    return inStorageTurn(ALERTS_STORE_STORAGE_KEY, async () => {
+      if (await isStored(slot)) {
+        return fetchAndDecryptOne<string | null>(slot, this.vaultKey);
+      }
+      // Authenticate the current vault before recreating a key slot the reset turn may have wiped.
+      await fetchAndDecryptOne<string>(checkStrgKey, this.vaultKey);
+      const secret = await generate();
+      const hex = bytesToHex(secret);
+      secret.fill(0);
+      await encryptAndSaveMany([[slot, hex]], this.vaultKey);
+      return hex;
+    });
+  }
+
+  private async withAlertsSecretKey<T>(use: (secret: Uint8Array) => T): Promise<T | null> {
+    const secretHex = await this.readOrCreateAlertsKey(alertsSecretKeyStrgKey, async () => {
+      if ((await this.fetchSeedPhraseStatus()) !== 'stored') return generateRandomAlertsSecretKey();
+      return deriveAlertsSecretKey(await fetchAndDecryptOne<string>(mnemonicStrgKey, this.vaultKey));
+    });
+    if (secretHex === null || !/^[0-9a-f]{64}$/.test(secretHex)) return null;
+    const secret = new Uint8Array(Buffer.from(secretHex, 'hex'));
+    try {
+      return isValidAlertsSecretKey(secret) ? use(secret) : null;
+    } finally {
+      secret.fill(0);
+    }
+  }
+
+  private async withAlertsE2eeSecretKey<T>(use: (secret: Uint8Array) => T): Promise<T | null> {
+    const secretHex = await this.readOrCreateAlertsKey(alertsE2eeSecretKeyStrgKey, generateAlertsE2eeSecretKey);
+    if (secretHex === null || !/^[0-9a-f]{64}$/.test(secretHex)) return null;
+    const secret = new Uint8Array(Buffer.from(secretHex, 'hex'));
+    try {
+      return isValidAlertsE2eeSecretKey(secret) ? use(secret) : null;
     } finally {
       secret.fill(0);
     }
@@ -3423,6 +4681,26 @@ export class Vault {
       throw new PublicError('Accounts not found');
     }
     return accounts;
+  }
+
+  async saveClaimPacketSecret(bundle: ClaimPacketSecretBundle): Promise<void> {
+    return withError('Failed to save claim packet secret', async () => {
+      const key = claimPacketSecretStrgKey(bundle.packId);
+      if (await isStored(key)) throw new PublicError('A Red Packet bundle already exists');
+      await encryptAndSaveMany([[key, bundle]], this.vaultKey);
+    });
+  }
+
+  discardUnqueuedClaimPacketSecret(packId: string): Promise<void> {
+    return removeMany([claimPacketSecretStrgKey(packId)]);
+  }
+
+  async getClaimPacketSecret(packId: string): Promise<ClaimPacketSecretBundle | null> {
+    return withError('Failed to read claim packet secret', async () => {
+      const key = claimPacketSecretStrgKey(packId);
+      if (!(await isStored(key))) return null;
+      return await fetchAndDecryptOne<ClaimPacketSecretBundle>(key, this.vaultKey);
+    });
   }
 }
 

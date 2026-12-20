@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 
 import { useTranslation } from 'react-i18next';
 
-import { AnimatedNumber, Button, ButtonVariant, SegmentedControl, SectionHeader } from 'components/ui';
+import { AnimatedNumber, SegmentedControl, SectionHeader } from 'components/ui';
 import { formatAmountDisplay } from 'lib/i18n/amount-display';
 import { getNumberSymbols } from 'lib/i18n/core';
 import { compareAccountIds } from 'lib/miden/activity/utils';
@@ -18,19 +18,22 @@ import type { AccountScope } from 'lib/miden-chain/account-scope';
 import { getEffectiveNetworkName, getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
 import { WalletStatus } from 'lib/shared/types';
 import { useWalletStore } from 'lib/store';
+import { HomeWatchlistStrip } from 'screens/markets/HomeWatchlistStrip';
+import { PerpsHomeStrip } from 'screens/perps/PerpsHomeStrip';
+import { PredictionsHomeStrip } from 'screens/predictions/PredictionsHomeStrip';
+import { RedPacketsHomeStrip } from 'screens/red-packets/RedPacketsHomeStrip';
 
 import { buildActivityHistoryObservations } from './activity-history';
 import { CommandAiBar } from './CommandAiBar';
 import { CommandAssets } from './CommandAssets';
 import { CommandHistoryTrace } from './CommandHistoryTrace';
 import { useCommandPortfolio } from './useCommandPortfolio';
-import { useCommandPrivacy } from './useCommandPrivacy';
 
 const BUCKET_MS = 15 * 60_000;
 const DAY_MS = 24 * 60 * 60_000;
 const BALANCE_PLACEHOLDER = '---';
 const PORTFOLIO_COLUMN_PADDING = 'px-5 py-6 sm:px-8';
-const PORTFOLIO_HEADER = 'flex min-h-9 flex-wrap items-center justify-between gap-x-3 gap-y-1';
+const PORTFOLIO_HEADER = 'flex min-h-11 flex-wrap items-center justify-between gap-x-3 gap-y-1';
 const PRESET_RANGES = { '1D': 1, '1W': 7, '1M': 30, '3M': 90, '1Y': 365 } as const;
 const ALLOCATION_COLORS = [
   'text-accent-tint-ink dark:text-accent-primary',
@@ -64,7 +67,6 @@ export function CommandPortfolio({
     grouping: true,
     separators: getNumberSymbols()
   };
-  const [hidden, setHidden] = useCommandPrivacy();
   const portfolio = useCommandPortfolio(scope);
   const [selectedRange, setSelectedRange] = useState<HistoryRange | null>(null);
   const [history, setHistory] = useState<{ key: string; rows: readonly PortfolioObservation[] } | null>(null);
@@ -217,7 +219,7 @@ export function CommandPortfolio({
   const sampleIndex = selected === null ? samples.length - 1 : Math.min(selected, samples.length - 1);
   const sample = samples[sampleIndex]?.row;
   const inspected = sample
-    ? `${new Date(sample.capturedAt).toLocaleString()} · ${hidden ? t('commandMaskedBalance') : `${formatAmountDisplay(sample.value, displayOptions)} USD${sample.coverage === 'partial' ? ` · ${t('commandPartialCoverage')}` : ''}`}`
+    ? `${new Date(sample.capturedAt).toLocaleString()} · ${formatAmountDisplay(sample.value, displayOptions)} USD${sample.coverage === 'partial' ? ` · ${t('commandPartialCoverage')}` : ''}`
     : '';
   const values = samples.map(({ row }) => Number(row.value));
   const min = Math.min(...values);
@@ -226,7 +228,6 @@ export function CommandPortfolio({
   const firstSampleValue = samples.length >= 2 ? Number(samples[0]!.row.value) : null;
   const lastSampleValue = samples.length >= 2 ? Number(samples[samples.length - 1]!.row.value) : null;
   const periodDelta =
-    !hidden &&
     firstSampleValue !== null &&
     lastSampleValue !== null &&
     Number.isFinite(firstSampleValue) &&
@@ -286,7 +287,7 @@ export function CommandPortfolio({
       <CommandAiBar scope={scope} assets={portfolio.actionBalances} tokenPrices={portfolio.livePrices} />
       <div
         data-testid="command-portfolio-surface"
-        className="relative isolate grid min-w-0 overflow-hidden rounded-3xl border border-hairline bg-linear-to-b from-fill/65 to-page lg:col-span-12 lg:grid-cols-12"
+        className="relative isolate grid min-w-0 grid-cols-1 overflow-hidden rounded-3xl border border-hairline bg-linear-to-b from-fill/65 to-page lg:col-span-12 lg:grid-cols-12"
       >
         <div
           aria-hidden="true"
@@ -297,26 +298,15 @@ export function CommandPortfolio({
           className="pointer-events-none absolute inset-y-0 right-0 -z-10 w-2/3 bg-[radial-gradient(circle,currentColor_1px,transparent_1px)] bg-size-[18px_18px] text-accent-tint-ink opacity-[0.14] mask-[radial-gradient(ellipse_at_top_right,black,transparent_72%)]"
         />
         <section
-          className={`min-w-0 lg:row-start-1 ${PORTFOLIO_COLUMN_PADDING} ${hidden ? 'lg:col-span-12' : 'lg:col-span-8'}`}
+          className={`min-w-0 lg:row-start-1 ${PORTFOLIO_COLUMN_PADDING} lg:col-span-8`}
           aria-label={t('commandPortfolio')}
         >
           <div className={PORTFOLIO_HEADER}>
             <SectionHeader size="xl">{t('commandPortfolio')}</SectionHeader>
-            <Button
-              size="sm"
-              variant={ButtonVariant.Secondary}
-              onClick={() => {
-                void setHidden(!hidden).catch(() => console.warn('[portfolio] privacy preference unavailable'));
-              }}
-            >
-              {hidden ? t('commandShowBalances') : t('commandHideBalances')}
-            </Button>
           </div>
           <p className="mt-7 text-label text-muted">{t('commandWalletBalance')}</p>
           <p className="my-2 break-words text-display tracking-tight text-ink tabular-nums sm:text-6xl xl:text-8xl">
-            {hidden ? (
-              t('commandMaskedBalance')
-            ) : value === null ? (
+            {value === null ? (
               <>
                 <span aria-hidden="true">{BALANCE_PLACEHOLDER}</span>
                 <span className="sr-only">{t('commandBalanceUnavailable')}</span>
@@ -330,10 +320,10 @@ export function CommandPortfolio({
               />
             )}
           </p>
-          {!hidden && value !== null && coverage === 'partial' && (
+          {value !== null && coverage === 'partial' && (
             <p className="text-caption text-muted">{t('commandPartialCoverage')}</p>
           )}
-          {!hidden && portfolio.current && portfolio.priceMovement24h && value !== null && (
+          {portfolio.current && portfolio.priceMovement24h && value !== null && (
             <p className="text-caption text-muted">
               {t('commandMarketPriceMovement24h', {
                 change: `${portfolio.priceMovement24h.absolute < 0 ? '-' : '+'}${formatAmountDisplay(Math.abs(portfolio.priceMovement24h.absolute), { ...displayOptions, formatting: 'fixed' })}`,
@@ -342,8 +332,16 @@ export function CommandPortfolio({
             </p>
           )}
         </section>
+        <div className="hidden flex-col gap-3 border-t border-hairline px-5 py-3.5 sm:px-8 lg:col-span-12 lg:row-start-2 has-[>:not(:empty)]:flex">
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2 empty:hidden">
+            <PerpsHomeStrip />
+            <PredictionsHomeStrip />
+          </div>
+          <HomeWatchlistStrip />
+          <RedPacketsHomeStrip />
+        </div>
         <section
-          className="min-w-0 border-t border-hairline bg-page bg-[radial-gradient(ellipse_at_bottom_right,var(--ds-accent-tint),transparent_72%)] px-5 py-5 sm:px-8 lg:col-span-12 lg:row-start-2"
+          className="min-w-0 border-t border-hairline bg-page bg-[radial-gradient(ellipse_at_bottom_right,var(--ds-accent-tint),transparent_72%)] px-5 py-5 sm:px-8 lg:col-span-12 lg:row-start-3"
           aria-label={t('commandObservedHistory')}
           aria-busy={history?.key !== key || activityRows?.key !== key}
           data-testid="command-history"
@@ -367,7 +365,8 @@ export function CommandPortfolio({
             </div>
             <SegmentedControl<HistoryRange>
               aria-label={t('commandHistoryRange')}
-              size="sm"
+              size="lg"
+              bubble="tint"
               layout="scroll"
               className="min-w-0 max-w-full px-1"
               value={range}
@@ -378,9 +377,7 @@ export function CommandPortfolio({
               }}
             />
           </div>
-          {hidden ? (
-            <p className="text-body-sm text-muted">{t('commandMaskedBalance')}</p>
-          ) : samples.length < 2 ? (
+          {samples.length < 2 ? (
             <div className="mt-4 grid min-h-36 place-content-center gap-2 rounded-2xl border border-dashed border-hairline p-6 text-center">
               {sample ? (
                 <>
@@ -482,85 +479,78 @@ export function CommandPortfolio({
             </>
           )}
         </section>
-        {!hidden && (
-          <section
-            className={`flex min-w-0 flex-col gap-4 border-t border-hairline lg:col-span-4 lg:row-start-1 lg:border-t-0 ${PORTFOLIO_COLUMN_PADDING}`}
-            aria-label={t('commandAllocation')}
-          >
-            <div className={PORTFOLIO_HEADER}>
-              <SectionHeader size="xl">{t('commandAllocation')}</SectionHeader>
-              <p className="text-label text-muted">{t('commandPricedAssets')}</p>
-            </div>
-            {allocation.length === 0 ? (
-              <p className="border-t border-hairline py-4 text-body-sm text-muted">
-                {t(portfolio.empty ? 'commandWalletEmpty' : 'commandAllocationUnavailable')}
-              </p>
-            ) : (
-              <>
-                <div className="grid items-center gap-4 min-[460px]:grid-cols-[6rem_minmax(0,1fr)] lg:grid-cols-1 xl:grid-cols-[6rem_minmax(0,1fr)]">
-                  <svg
-                    aria-hidden="true"
-                    className="mx-auto size-24 shrink-0"
-                    data-testid="command-allocation-ring"
-                    viewBox="0 0 100 100"
-                    fill="none"
-                  >
-                    <circle cx="50" cy="50" r="42" className="stroke-hairline" strokeWidth="10" />
-                    <g transform="rotate(-90 50 50)" strokeWidth="10">
-                      {allocation.map(entry => (
-                        <circle
-                          key={entry.tokenId}
-                          cx="50"
-                          cy="50"
-                          r="42"
-                          pathLength="100"
-                          stroke="currentColor"
-                          className={entry.color}
-                          strokeDasharray={`${entry.percentage} 100`}
-                          strokeDashoffset={-entry.offset}
-                        />
-                      ))}
-                    </g>
-                  </svg>
-                  <ul className="max-h-48 min-w-0 space-y-2.5 overflow-y-auto overscroll-contain pr-1">
+        <section
+          className={`flex min-w-0 flex-col gap-4 border-t border-hairline lg:col-span-4 lg:row-start-1 lg:border-t-0 ${PORTFOLIO_COLUMN_PADDING}`}
+          aria-label={t('commandAllocation')}
+        >
+          <div className={PORTFOLIO_HEADER}>
+            <SectionHeader size="xl">{t('commandAllocation')}</SectionHeader>
+            <p className="text-label text-muted">{t('commandPricedAssets')}</p>
+          </div>
+          {allocation.length === 0 ? (
+            <p className="border-t border-hairline py-4 text-body-sm text-muted">
+              {t(portfolio.empty ? 'commandWalletEmpty' : 'commandAllocationUnavailable')}
+            </p>
+          ) : (
+            <>
+              <div className="grid items-center gap-4 min-[460px]:grid-cols-[6rem_minmax(0,1fr)] lg:grid-cols-1 xl:grid-cols-[6rem_minmax(0,1fr)]">
+                <svg
+                  aria-hidden="true"
+                  className="mx-auto size-24 shrink-0"
+                  data-testid="command-allocation-ring"
+                  viewBox="0 0 100 100"
+                  fill="none"
+                >
+                  <circle cx="50" cy="50" r="42" className="stroke-hairline" strokeWidth="10" />
+                  <g transform="rotate(-90 50 50)" strokeWidth="10">
                     {allocation.map(entry => (
-                      <li key={entry.tokenId} className="flex min-w-0 items-start gap-2 text-body-sm text-ink">
-                        <span
-                          aria-hidden="true"
-                          className={`mt-1.5 size-2 shrink-0 rounded-full bg-current ${entry.color}`}
-                        />
-                        <span className="min-w-0 flex-1">
-                          <span className="block truncate" title={entry.name}>
-                            {entry.name}
-                          </span>
-                          <span className="block break-words text-caption text-muted tabular-nums">
-                            {formatAmountDisplay(entry.value, displayOptions)} USD
-                          </span>
-                        </span>
-                        <span className="shrink-0 font-semibold tabular-nums">
-                          {formatAmountDisplay(entry.percentage, { ...displayOptions, trimTrailingZeros: true })}
-                          {t('percentSign')}
-                        </span>
-                      </li>
+                      <circle
+                        key={entry.tokenId}
+                        cx="50"
+                        cy="50"
+                        r="42"
+                        pathLength="100"
+                        stroke="currentColor"
+                        className={entry.color}
+                        strokeDasharray={`${entry.percentage} 100`}
+                        strokeDashoffset={-entry.offset}
+                      />
                     ))}
-                  </ul>
-                </div>
-                {coverage === 'partial' && (
-                  <p className="border-t border-hairline pt-3 text-caption text-muted">{t('commandPartialCoverage')}</p>
-                )}
-              </>
-            )}
-          </section>
-        )}
+                  </g>
+                </svg>
+                <ul className="max-h-48 min-w-0 space-y-2.5 overflow-y-auto overscroll-contain pr-1">
+                  {allocation.map(entry => (
+                    <li key={entry.tokenId} className="flex min-w-0 items-start gap-2 text-body-sm text-ink">
+                      <span
+                        aria-hidden="true"
+                        className={`mt-1.5 size-2 shrink-0 rounded-full bg-current ${entry.color}`}
+                      />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate" title={entry.name}>
+                          {entry.name}
+                        </span>
+                        <span className="block break-words text-caption text-muted tabular-nums">
+                          {formatAmountDisplay(entry.value, displayOptions)} USD
+                        </span>
+                      </span>
+                      <span className="shrink-0 font-semibold tabular-nums">
+                        {formatAmountDisplay(entry.percentage, { ...displayOptions, trimTrailingZeros: true })}
+                        {t('percentSign')}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+              {coverage === 'partial' && (
+                <p className="border-t border-hairline pt-3 text-caption text-muted">{t('commandPartialCoverage')}</p>
+              )}
+            </>
+          )}
+        </section>
       </div>
       {prompts && <div className="lg:col-span-12">{prompts}</div>}
       <div className={recentActions ? 'min-w-0 lg:col-span-7' : 'min-w-0 lg:col-span-12'}>
-        <CommandAssets
-          assets={portfolio.assets}
-          prices={portfolio.tokenPrices}
-          hidden={hidden}
-          current={portfolio.shown}
-        />
+        <CommandAssets assets={portfolio.assets} prices={portfolio.tokenPrices} current={portfolio.shown} />
       </div>
       {recentActions && <div className="min-w-0 lg:col-span-5">{recentActions}</div>}
     </div>

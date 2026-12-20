@@ -47,6 +47,7 @@ import {
   type PreparedPswapReclaim,
   reconcileSwapOrderNotes
 } from '../swap/settlement';
+import { startSolverOrderPosts } from '../swap/solver-order-posts';
 import { ClaimFeeRefusedError } from '../transaction/claim-fee';
 import { chunkAutoConsumeBatch } from '../transaction/constants';
 import { getNoteHoldingTransactions } from '../transaction/get';
@@ -458,6 +459,9 @@ async function runSync(force: boolean): Promise<void> {
       // localSwapOrders is an unindexed full scan of the transactions table.
       const swapOrderRows = await localSwapOrders(accountPubKey);
       const ownSwapOrderIds = swapOrderIdsOf(swapOrderRows);
+      // The order posts to the solver are plain HTTP with no WASM lock; the lap does not wait for them. They need no
+      // unlocked vault, because a post signs nothing.
+      startSolverOrderPosts(swapOrderRows);
 
       // Block numbers only name blocks on the endpoint the notes are read from.
       const notesScope = getEffectiveRpcUrl();
@@ -474,7 +478,7 @@ async function runSync(force: boolean): Promise<void> {
       let notesReadHold: WasmLockHold | null = null;
       // Set by the hold below; read only once it has resolved, so an evicted hold's late write never reaches the check.
       let refusedRecoveredOrders: RecoveredSwapOrderRef[] = [];
-      const { parsedNotes, vaultAssets, noteBlocks, balanceSnapshot, zeroFillReclaims } = await withWasmClientLock(
+      const notesRead = await withWasmClientLock(
         async hold => {
           notesReadHold = hold;
           const client = await getMidenClient();
@@ -484,7 +488,8 @@ async function runSync(force: boolean): Promise<void> {
               vaultAssets: [] as SerializedVaultAsset[],
               noteBlocks: new Map<string, number>(),
               balanceSnapshot: undefined,
-              zeroFillReclaims: new Map<string, PreparedPswapReclaim>()
+              zeroFillReclaims: new Map<string, PreparedPswapReclaim>(),
+              filledOrderIds: new Set<string>()
             };
           // The client build is an await, and on the inline path it can be the long one
           // (a genesis fetch against a parked node). If this hold was evicted while it
@@ -539,7 +544,7 @@ async function runSync(force: boolean): Promise<void> {
             settlementNowSeconds,
             isUnlocked(store.getState())
           );
-          const { classified: swapOrders, zeroFillReclaims } = settlementSnapshot;
+          const { classified: swapOrders, zeroFillReclaims, filledOrderIds } = settlementSnapshot;
           refusedRecoveredOrders = settlementSnapshot.refusedRecoveredOrders;
           stillOurs('after the swap-order lineage read');
           // Inclusion block of each note, dated once this hold has released the client (below).
@@ -585,7 +590,8 @@ async function runSync(force: boolean): Promise<void> {
             vaultAssets: vault?.vaultAssets ?? [],
             noteBlocks,
             balanceSnapshot: finishSnapshot(vault?.accountNonce),
-            zeroFillReclaims
+            zeroFillReclaims,
+            filledOrderIds
           };
         },
         {
@@ -598,6 +604,7 @@ async function runSync(force: boolean): Promise<void> {
         noteZeroFillBuildHoldFailure(notesReadHold, err);
         throw err;
       });
+      const { parsedNotes, vaultAssets, noteBlocks, balanceSnapshot, zeroFillReclaims, filledOrderIds } = notesRead;
 
       // A recovered order whose cancel the hold refused is asked about on the node now that the hold is released, here
       // as well as on a page: only an open page closed a spent one, so this realm rebuilt its cancel every lap (#1487).
@@ -747,7 +754,9 @@ async function runSync(force: boolean): Promise<void> {
       }
 
       const managedAutoConsumeIds = new Set([
-        ...parsedNotes.filter(n => n.swapOrder && n.swapOrder.autoConsume !== false).map(n => n.id),
+        ...parsedNotes
+          .filter(n => n.swapOrder && (n.swapOrder.role === 'tip' || n.swapOrder.autoConsume !== false))
+          .map(n => n.id),
         ...nativeAutoConsumeNotes.map(n => n.id),
         ...heldNativeNoteIds
       ]);
@@ -858,7 +867,8 @@ async function runSync(force: boolean): Promise<void> {
             swapOrderRows,
             zeroFillReclaims,
             // Asked by the queue right before each claim row, so a lock landing while reconcile awaits queues none.
-            () => isUnlocked(store.getState())
+            () => isUnlocked(store.getState()),
+            filledOrderIds
           );
           if (settlement.queuedTransactionIds.length > 0) {
             const { startTransactionProcessing } = await import('./transaction-processor');

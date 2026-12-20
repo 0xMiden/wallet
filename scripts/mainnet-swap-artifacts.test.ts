@@ -58,6 +58,103 @@ describe('cancelled schedule reconciliation', () => {
   });
 });
 
+describe.each([
+  {
+    label: 'scheduled nightly',
+    digest: '67982ddfbe34a08e5ffaf46e33530efb9b3fc8d06d52148b74152d3ca0bc0775',
+    runId: 48937151251,
+    event: 'schedule',
+    head: '36787b498c9ab83dc7b585ad502ea4cb46ea1cf8',
+    jobId: 150513123937,
+    auditId: 49041024143,
+    auditWorkflowId: 451620432,
+    auditBranch: 'audit/swap-custody-stable-48937151251',
+    auditHead: '89d57347ae33184a001fbb88f9baf1dcf7f6711b'
+  },
+  {
+    label: 'private recording',
+    digest: '6b83ed8cdefa6175150aac9332eeec528fa0a9f34307190c0b19b23bca708cbd',
+    runId: 49134684242,
+    event: 'workflow_dispatch',
+    head: '36555f5db41ca2594b8c89e4942a1e5fb5718ee9',
+    jobId: 151145598672,
+    auditId: 49136942572,
+    auditWorkflowId: 452484227,
+    auditBranch: 'audit/swap-custody-extended2-49134684242',
+    auditHead: 'c71b06c5ca1d71079504034be7a36174541ff1d4'
+  },
+  {
+    label: 'carried-over scheduled nightly 49221248529',
+    digest: '5087dc38eb67895b10c8787f8d60c50b69cc05a414484dacd752f8cfaef2bfa7',
+    runId: 49221248529,
+    event: 'schedule',
+    head: 'be8834beb6cc838ba79c14427718640cc9cf64b5',
+    jobId: 151423150442,
+    auditId: 49859655112,
+    auditWorkflowId: 456849119,
+    auditBranch: 'audit/swap-custody-v2-49221248529',
+    auditHead: 'a7929da403151de6d24224cd7725c5ee14d14f65'
+  }
+])('interrupted Swap reconciliation for $label', proof => {
+  const { digest } = proof;
+  const source = {
+    id: proof.runId,
+    workflow_id: 391951744,
+    event: proof.event,
+    head_branch: 'main',
+    head_sha: proof.head,
+    run_attempt: 1,
+    status: 'completed',
+    conclusion: 'failure',
+    repository: { id: 853430876 }
+  };
+  const audit = {
+    id: proof.auditId,
+    workflow_id: proof.auditWorkflowId,
+    event: 'push',
+    head_branch: proof.auditBranch,
+    head_sha: proof.auditHead,
+    run_attempt: 1,
+    status: 'completed',
+    conclusion: 'success',
+    repository: { id: 853430876 }
+  };
+  const jobs = {
+    jobs: [{
+      id: proof.jobId,
+      name: 'Chrome mainnet round trip',
+      conclusion: 'failure',
+      steps: [
+        ...steps('Upload mainnet swap forward authorization').jobs[0].steps,
+        ...steps('Run mainnet swap forward').jobs[0].steps,
+        ...steps('Upload swap SDK forward authority', 'failure').jobs[0].steps,
+        ...steps('Upload swap SDK forward claim authority', 'skipped').jobs[0].steps,
+        ...steps('Wait for mainnet swap forward', 'skipped').jobs[0].steps,
+        ...steps('Retain mainnet swap checkpoint').jobs[0].steps
+      ]
+    }]
+  };
+
+  it('accepts the exact interrupted checkpoint and successful custody audit', () => {
+    expect(knownUnspentScheduledSwap(digest, source, jobs, audit)).toBe(true);
+  });
+
+  it('rejects altered checkpoint bytes, an attempt with SDK authority, and an unqualified audit', () => {
+    const withAuthority = {
+      jobs: [{ ...jobs.jobs[0], steps: jobs.jobs[0].steps.map(step =>
+        step.name === 'Upload swap SDK forward authority' ? { ...step, conclusion: 'success' } : step
+      ) }]
+    };
+    expect(knownUnspentScheduledSwap('0'.repeat(64), source, jobs, audit)).toBe(false);
+    expect(knownUnspentScheduledSwap(digest, { ...source, run_attempt: 2 }, jobs, audit)).toBe(false);
+    expect(knownUnspentScheduledSwap(digest, source, withAuthority, audit)).toBe(false);
+    expect(knownUnspentScheduledSwap(digest, source, jobs, { ...audit, conclusion: 'failure' })).toBe(false);
+    expect(knownUnspentScheduledSwap(digest, { ...source, event: 'push' }, jobs, audit)).toBe(false);
+    expect(knownUnspentScheduledSwap(digest, source, jobs, { ...audit, id: proof.auditId + 1 })).toBe(false);
+    expect(knownUnspentScheduledSwap(digest, source, jobs, { ...audit, head_sha: source.head_sha })).toBe(false);
+  });
+});
+
 describe('mainnet swap recovery artifact discovery', () => {
   const readOnlyLegacyRun = {
     id: 43562192705,
@@ -238,6 +335,90 @@ describe('mainnet swap recovery artifact discovery', () => {
     it('rejects duplicate reconciliation artifacts', async () => {
       await expect(nativeHistory(fixtureRun, fixtureReport, true)).rejects.toThrow(/legacy|unresolved/i);
     });
+  });
+  it('reconciles run 49896058787 native round trip failure after concurrent top-up settled cleanly', async () => {
+    const source = {
+      id: 49896058787,
+      head_sha: '6a02857c3a9d46758fb2c1e6130940563ade0cfa',
+      head_branch: 'main',
+      event: 'workflow_dispatch',
+      run_attempt: 1
+    };
+    const report = {
+      id: 17044583018,
+      name: 'wallet-e2e-v1-49896058787-1-mainnet',
+      expired: false,
+      digest: 'sha256:5834c4764b2c4551f93c71041d1cbc8f8112fd37eb4a9434e614b7e20cc4703a',
+      workflow_run: {
+        id: source.id,
+        head_sha: source.head_sha,
+        head_branch: 'main',
+        repository_id: 853430876,
+        head_repository_id: 853430876
+      }
+    };
+    const runHistory = (
+      candidate: typeof source = source,
+      artifactReport: typeof report = report,
+      conclusion = 'failure',
+      stage = 'Run native mainnet round trip'
+    ) => legacyHistory(candidate, artifactReport as typeof readOnlyLegacyReport, false, conclusion, stage);
+
+    await expect(runHistory()).resolves.toEqual({
+      runId: retainedSwapRun,
+      name: `mainnet-swap-final-${retainedSwapRun}`,
+      bootstrap: false
+    });
+    await expect(runHistory({ ...source, run_attempt: 2 })).rejects.toThrow(/legacy|unresolved/i);
+    await expect(runHistory({ ...source, event: 'schedule' })).rejects.toThrow(/legacy|unresolved/i);
+    await expect(runHistory(source, { ...report, expired: true })).rejects.toThrow(/legacy|unresolved/i);
+    await expect(runHistory(source, report, 'cancelled')).rejects.toThrow(/legacy|unresolved/i);
+    await expect(runHistory(source, { ...report, digest: 'sha256:' + '0'.repeat(64) })).rejects.toThrow(
+      /legacy|unresolved/i
+    );
+    await expect(runHistory(source, report, 'failure', 'Run USDCx bridge loops')).rejects.toThrow(/legacy|unresolved/i);
+  });
+  it('reconciles run 49984721311 native round trip failure after reclaimed Epoch 49884307688 collateral settled', async () => {
+    const source = {
+      id: 49984721311,
+      head_sha: '32f9e02b4585c0456805a2a276f8628c0ac9e152',
+      head_branch: 'main',
+      event: 'schedule',
+      run_attempt: 1
+    };
+    const report = {
+      id: 17083684495,
+      name: 'wallet-e2e-v1-49984721311-1-mainnet',
+      expired: false,
+      digest: 'sha256:3c96558844e9c066b17405ebd260a50ee43633b5ab3e8e4d458fdf8fce7321d4',
+      workflow_run: {
+        id: source.id,
+        head_sha: source.head_sha,
+        head_branch: 'main',
+        repository_id: 853430876,
+        head_repository_id: 853430876
+      }
+    };
+    const runHistory = (
+      candidate: typeof source = source,
+      artifactReport: typeof report = report,
+      conclusion = 'failure',
+      stage = 'Run native mainnet round trip'
+    ) => legacyHistory(candidate, artifactReport as typeof readOnlyLegacyReport, false, conclusion, stage);
+
+    await expect(runHistory()).resolves.toEqual({
+      runId: retainedSwapRun,
+      name: `mainnet-swap-final-${retainedSwapRun}`,
+      bootstrap: false
+    });
+    await expect(runHistory({ ...source, run_attempt: 2 })).rejects.toThrow(/legacy|unresolved/i);
+    await expect(runHistory({ ...source, event: 'workflow_dispatch' })).rejects.toThrow(/legacy|unresolved/i);
+    await expect(runHistory(source, { ...report, expired: true })).rejects.toThrow(/legacy|unresolved/i);
+    await expect(runHistory(source, report, 'cancelled')).rejects.toThrow(/legacy|unresolved/i);
+    await expect(runHistory(source, { ...report, digest: 'sha256:' + '0'.repeat(64) })).rejects.toThrow(
+      /legacy|unresolved/i
+    );
+    await expect(runHistory(source, report, 'failure', 'Run USDCx bridge loops')).rejects.toThrow(/legacy|unresolved/i);
   });
   it.each([
     'Run native mainnet round trip',

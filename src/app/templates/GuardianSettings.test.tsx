@@ -589,7 +589,7 @@ it('renders through SubPageLayout: section labels, muted copy, details card, Rot
   expect(page.querySelector('hr')).toBeNull();
   // The explanation is a muted body paragraph; the details sit in the shared DetailCard, outlined.
   expect(screen.getByText('guardianInfoDescription').closest('.text-muted')).toHaveClass('text-body');
-  expect(screen.getByText('guardianProvider').closest('.rounded-2xl')).toHaveClass('bg-page', 'border-hairline');
+  expect(screen.getByText('guardianProvider').closest('.divide-y')).not.toHaveClass('rounded-2xl');
 });
 
 // Hot-key-only import: no cold key on the account. This guards the CTA's

@@ -151,4 +151,12 @@ describe('SlideToConfirm', () => {
     fireEvent.keyDown(screen.getByTestId('slide-knob'), { key: 'Enter' });
     expect(onConfirm).toHaveBeenCalledTimes(2);
   });
+
+  it('applies packet flow accent and light-invariant knob glyph token', () => {
+    render(<SlideToConfirm label={LABEL} onConfirm={jest.fn()} accent="packet" data-testid="slide" />);
+    const knob = screen.getByTestId('slide-knob');
+    expect(screen.getByTestId('slide')).toHaveClass('bg-accent-packet');
+    expect(knob.className).toContain('text-[var(--qr-packet)]');
+    expect(knob.className).not.toContain('#b53528');
+  });
 });

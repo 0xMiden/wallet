@@ -908,6 +908,12 @@ export async function selectTheme(
   timeoutMs = 15_000
 ): Promise<void> {
   const tab = wallet.page.getByTestId(`theme-${theme}`);
+  if (!(await tab.isVisible().catch(() => false))) {
+    const toggle = wallet.page.getByTestId('General Settings/ThemeSelector-toggle');
+    if (await toggle.isVisible({ timeout: 2_000 }).catch(() => false)) {
+      await toggle.click({ timeout: timeoutMs });
+    }
+  }
   try {
     await tab.waitFor({ state: 'visible', timeout: timeoutMs });
   } catch {

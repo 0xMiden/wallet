@@ -88,6 +88,15 @@ export function CommandBridge(): React.ReactElement {
   const quote = bridge.review?.quote ?? bridge.quote;
   const amounts = route && quote ? quoteAmounts(route, quote) : undefined;
   const feeDisplay = route && routeFeeDisplay(route);
+  // A route has one Miden side; its faucet draws the token on both sides, as a bridge source token does.
+  const routeToken = route && {
+    faucetId:
+      route.source.kind === 'miden'
+        ? route.source.faucetId
+        : route.destination.kind === 'miden'
+          ? route.destination.faucetId
+          : undefined
+  };
   const locked = bridge.isSubmitting || Boolean(bridge.operationId);
   const { row, loaded, readFailed } = useTransactionRow(bridge.operationId ?? '');
   const stoppedBeforeSource =
@@ -131,12 +140,16 @@ export function CommandBridge(): React.ReactElement {
       <DetailRow label={t('commandBridgeEnvironment')}>{bridge.environment}</DetailRow>
       <DetailRow label={t('commandBridgeProvider')}>{t(`commandBridgeProvider_${route.provider}`)}</DetailRow>
       {amounts && (
-        <DetailRow label={t(isCircleSend ? 'amount' : 'commandBridgeSourceTotal')}>
+        <DetailRow label={t(isCircleSend ? 'amount' : 'commandBridgeSourceTotal')} token={routeToken}>
           <TokenAmount amount={amounts.sourceTotal} symbol={route.source.symbol} formatting="exact" />
         </DetailRow>
       )}
       {isCircleSend && (
-        <DetailRow label={t('networkFeeMax')} sub={t('usdcxSponsorshipFee', { symbol: route.source.symbol })}>
+        <DetailRow
+          label={t('networkFeeMax')}
+          token={networkFeeBudget ? routeToken : undefined}
+          sub={t('usdcxSponsorshipFee', { symbol: route.source.symbol })}
+        >
           {networkFeeBudget ? (
             <TokenAmount
               amount={BigInt(networkFeeBudget.maxAmount)}
@@ -190,7 +203,7 @@ export function CommandBridge(): React.ReactElement {
             <DetailRow label={t('commandBridgeTo')} stacked>
               {route.destination.symbol} · {route.destination.network}
             </DetailRow>
-            <DetailRow label={t('amount')}>
+            <DetailRow label={t('amount')} token={routeToken}>
               <TokenAmount amount={bridge.review.amount} symbol={route.source.symbol} formatting="exact" />
             </DetailRow>
             <DetailRow label={t('commandBridgeExternalAccount')} stacked>
@@ -199,7 +212,7 @@ export function CommandBridge(): React.ReactElement {
             <DetailRow label={t('commandBridgeMidenAccount')} stacked>
               {bridge.review.accounts.midenAccount}
             </DetailRow>
-            <DetailRow label={t('commandBridgeReceiveEstimate')}>
+            <DetailRow label={t('commandBridgeReceiveEstimate')} token={routeToken}>
               <TokenAmount amount={quote?.received} symbol={route.destination.symbol} formatting="exact" />
             </DetailRow>
           </DetailCard>
@@ -299,7 +312,7 @@ export function CommandBridge(): React.ReactElement {
                   />
                 )}
                 {route && side === 'destination' && (
-                  <DetailRow label={t('commandBridgeReceiveEstimate')}>
+                  <DetailRow label={t('commandBridgeReceiveEstimate')} token={routeToken}>
                     <TokenAmount amount={bridge.quote?.received} symbol={route.destination.symbol} rounding="down" />
                   </DetailRow>
                 )}

@@ -1,4 +1,5 @@
 import {
+  type Note,
   NoteType,
   type TransactionRequest,
   TransactionProver,
@@ -11,6 +12,14 @@ import { configKey } from 'lib/bridge/core/routes';
 import { assertBridgeOperationCurrent, bridgeOperationOf, hasBridgeOperation } from 'lib/bridge/operation';
 import { assertCompactEpochScope, assertEpochReviewedOutput } from 'lib/epoch/bridge';
 import { getMessage } from 'lib/i18n/core';
+import {
+  deleteEphemeralClaimSecret,
+  peekEphemeralClaimSecret,
+  popNextEphemeralClaimCandidate
+} from 'lib/miden/claim-links/ephemeral-secrets';
+import { ClaimPacketDelegationForbiddenError } from 'lib/miden/claim-links/errors';
+import { MAX_RED_PACKET_SLOTS } from 'lib/miden/claim-links/note-script-roots';
+import type { IConsumeClaimPacketLink } from 'lib/miden/claim-links/types';
 import { readTransactionIndexChunks, statusIndexSpecs } from 'lib/miden/db/index-query';
 import {
   clearGuardianServiceFor,
@@ -139,7 +148,8 @@ import {
   completeSwapTransaction,
   landedSwapOrder,
   completeSwitchGuardianTransaction,
-  completeUpdateProcedureThresholdTransaction
+  completeUpdateProcedureThresholdTransaction,
+  syncClaimPacketSlotRecords
 } from './complete';
 import {
   EARN_DEPOSIT_MISSING_REQUEST_ERROR,
@@ -217,7 +227,12 @@ import { isLikelyNetworkError, isPermanentHttpRejection } from '../activity/conn
 import { clearConnectivityIssue, markConnectivityIssue } from '../activity/connectivity-state';
 import { importAllNotes } from '../activity/notes';
 import { compareAccountIds } from '../activity/utils';
-import { dispatchGuardianPipeline, midenClientProxy, type SubmitGate } from '../back/miden-client-proxy';
+import {
+  dispatchGuardianPipeline,
+  midenClientProxy,
+  runsWasmInThisRealm,
+  type SubmitGate
+} from '../back/miden-client-proxy';
 import { isOperationAbortedError } from '../back/offscreen-codec';
 import { isOffscreenAvailable } from '../back/offscreen-prover';
 import { getRecoveryAction } from '../back/recovery-authorization';
@@ -230,6 +245,7 @@ import {
   IConsumeGcPurchaseExtraInputs,
   IRequeueStreak,
   IRequeueStreakArm,
+  type ISwapExtraInputs,
   type ISwapLandedOrder,
   ITransaction,
   ITransactionStage,
@@ -253,10 +269,12 @@ import {
   isLandedTailError,
   LandedTailError,
   landedTailErrorIn,
+  orderNoteBytesOf,
   recordedSwapOrder,
   requestOrderOf,
   submittedSwapOrder
 } from '../sdk/apply-after-submit';
+import { assertE2eTransactionsAllowed } from '../sdk/e2e-write-policy';
 import {
   accountRefToSdk,
   buildPswapCreateRequest,
@@ -316,6 +334,7 @@ import {
 } from '../sdk/test-guardian-authorization';
 import { observeTransactionExecutionRequest } from '../sdk/transaction-execution-diagnostics';
 import { isSyncWatchdogEviction, WasmClientPoisonedError } from '../sdk/wasm-client-poison';
+import { isPrivateSwapOrder, unpostablePrivateOrderError } from '../swap/order-note-type';
 import { isRecoveredReturnOrder } from '../swap/recovered-order';
 
 export * from './cancel';
@@ -1481,7 +1500,9 @@ const runLandedTail = async (
     throw new LandedTailError(error, {
       transactionId:
         kept.transactionId ?? keptLandedTransactionId(result) ?? readLandedTransactionId(transaction.id, result),
-      ...(transaction.type === 'swap' ? (kept.order ?? landedSwapOrder(transaction.id, result)) : {})
+      ...(transaction.type === 'swap'
+        ? (kept.order ?? landedSwapOrder(transaction.id, result, isPrivateSwapOrder(transaction)))
+        : {})
     });
   } finally {
     if (!structural) forgetLandedCompletion(result);
@@ -1979,6 +2000,146 @@ const requireRecordedRequest = (transaction: ITransaction): Uint8Array => {
 const requireBridgedSendRecordedRequest = requireRecordedRequest;
 const requireRegisterNameRecordedRequest = requireRecordedRequest;
 
+const requireClaimPacketRecordedRequest = (transaction: ITransaction): Uint8Array => {
+  if (!transaction.requestBytes?.length) {
+    throw new ProposalEffectRefusedError(
+      transaction.type,
+      'the transaction has no request bytes of its own',
+      getMessage('proposalEffectRefused')
+    );
+  }
+  const claimPacket = transaction.type === 'send' ? transaction.extraInputs?.claimPacket : undefined;
+  const builtNoteIds = transaction.approvedOutputNoteIds;
+  if (
+    !claimPacket ||
+    !builtNoteIds ||
+    builtNoteIds.length < 1 ||
+    builtNoteIds.length > MAX_RED_PACKET_SLOTS ||
+    builtNoteIds.length !== claimPacket.slotCount
+  ) {
+    throw new ProposalEffectRefusedError(
+      transaction.type,
+      'the Red Packet transaction has no valid recorded output notes',
+      getMessage('proposalEffectRefused')
+    );
+  }
+  return transaction.requestBytes;
+};
+
+const claimPacketConsumeSlotsOf = (transaction: ITransaction): IConsumeClaimPacketLink[] | undefined => {
+  if (transaction.type !== 'consume') return undefined;
+  const extra = transaction.extraInputs as
+    | { claimPacketReclaimSlots?: IConsumeClaimPacketLink[]; claimPacketClaim?: IConsumeClaimPacketLink }
+    | undefined;
+  if (extra?.claimPacketReclaimSlots?.length) {
+    return extra.claimPacketReclaimSlots;
+  }
+  if (extra?.claimPacketClaim) {
+    return [extra.claimPacketClaim];
+  }
+  return undefined;
+};
+
+const isNoteAlreadySpentOrNullifiedError = (error: unknown): boolean => {
+  const msg = error instanceof Error ? error.message : String(error ?? '');
+  return /already\s*(spent|consumed|nullified|exists)|nullifier|note\s+is\s+(spent|consumed)|input\s+notes?\s+.*\b(spent|consumed|invalid)/i.test(
+    msg
+  );
+};
+
+const isNonReclaimClaimPacketConsume = (transaction: ITransaction): boolean => {
+  const slots = claimPacketConsumeSlotsOf(transaction);
+  return Boolean(slots && slots.length > 0 && !slots.every(slot => slot.isReclaim === true));
+};
+
+const clearClaimPacketRequestBytesIfNeeded = (transaction: ITransaction) => {
+  if (isNonReclaimClaimPacketConsume(transaction)) {
+    transaction.requestBytes = undefined;
+  }
+};
+
+const clearInMemoryClaimPacketSecretIfNeeded = (transaction: ITransaction) => {
+  if (isNonReclaimClaimPacketConsume(transaction)) {
+    deleteEphemeralClaimSecret(transaction.id);
+    transaction.requestBytes = undefined;
+  }
+};
+
+const runWithClaimPacketSlotRetry = async <T>(
+  transaction: ITransaction,
+  initialSlots: readonly IConsumeClaimPacketLink[],
+  isReclaim: boolean,
+  runAttempt: (slots: readonly IConsumeClaimPacketLink[], secretBytes32: Uint8Array | undefined) => Promise<T>,
+  onAttemptError?: () => void
+): Promise<T> => {
+  let currentSlots = initialSlots;
+  while (true) {
+    const attemptSlots = currentSlots;
+    const secretBytes32 = !isReclaim ? peekEphemeralClaimSecret(transaction.id) : undefined;
+    try {
+      return await runAttempt(attemptSlots, secretBytes32);
+    } catch (err) {
+      onAttemptError?.();
+      if (
+        !isReclaim &&
+        !isApplyAfterSubmitError(err) &&
+        !isKilledPipeline(err) &&
+        !isRunningPipelineKill(err) &&
+        isNoteAlreadySpentOrNullifiedError(err)
+      ) {
+        const nextCandidate = popNextEphemeralClaimCandidate(transaction.id);
+        if (nextCandidate) {
+          nextCandidate.secretWordBytes32.fill(0);
+          const { link } = nextCandidate;
+          try {
+            const amount = BigInt(link.amount);
+            await Repo.db.transaction('rw', [Repo.transactions, Repo.claimPackets], async () => {
+              let applied = false;
+              const modified = await Repo.transactions.where({ id: transaction.id }).modify(row => {
+                if (
+                  row.type !== 'consume' ||
+                  row.status !== ITransactionStatus.GeneratingTransaction ||
+                  transaction.attemptId === undefined ||
+                  row.attemptId !== transaction.attemptId ||
+                  row.extraInputs?.claimPacketClaim?.noteId !== attemptSlots[0]?.noteId
+                ) {
+                  return false;
+                }
+                row.extraInputs = { ...row.extraInputs, claimPacketClaim: link };
+                row.noteId = link.noteId;
+                row.noteIds = [link.noteId];
+                row.amount = amount;
+                applied = true;
+                return undefined;
+              });
+              if (!applied || modified !== 1) throw err;
+              await syncClaimPacketSlotRecords({
+                localTxId: transaction.id,
+                claimPacketSlots: [link],
+                targetStatus: 'pending',
+                recordedTxId: transaction.id,
+                strict: true
+              });
+            });
+            currentSlots = [link];
+            transaction.extraInputs = { ...transaction.extraInputs, claimPacketClaim: link };
+            transaction.noteId = link.noteId;
+            transaction.noteIds = [link.noteId];
+            transaction.amount = amount;
+          } catch {
+            deleteEphemeralClaimSecret(transaction.id);
+            throw err;
+          }
+          continue;
+        }
+      }
+      throw err;
+    } finally {
+      secretBytes32?.fill(0);
+    }
+  }
+};
+
 export const EPOCH_BRIDGE_ABANDONED_ERROR =
   'This bridge was already abandoned, so its collateral note was not submitted.';
 
@@ -2215,6 +2376,7 @@ const generateTransactionWithProvider = async (
   _useWorker: boolean = true,
   guardianProvider: GuardianAccountProvider
 ) => {
+  assertE2eTransactionsAllowed();
   // Sync state first to ensure we have latest account state
   // Separate lock acquisition to avoid holding lock during network call
   // Errors propagate to the loop, which requeues ordinary transient failures
@@ -2702,6 +2864,51 @@ const generateTransactionWithProvider = async (
           // Only an eligible claim is stamped: a rotation-funding claim shares this leaf, and an entry on it would decide
           // nothing while its crossing relabelled it Not confirmed with no verdict ever coming (#1081).
           const attempt = canAwaitVerdict(transaction) ? attemptContextOf(transaction) : undefined;
+          const claimPacketSlots = claimPacketConsumeSlotsOf(transaction);
+          if (claimPacketSlots && claimPacketSlots.length > 0) {
+            const isReclaim = claimPacketSlots.every(slot => slot.isReclaim === true);
+            if (!isReclaim && transaction.delegateTransaction === true) {
+              throw new ClaimPacketDelegationForbiddenError();
+            }
+            // Secret claim transactions ALWAYS prove locally (delegateTransaction = false) and never persist
+            // `preparedPacketBytes` into Dexie or encrypted backups. Ephemeral secret stays in backend RAM
+            // across pre-submit deferrals/unlocks and is cleared on terminal status or wallet lock.
+            const delegate = isReclaim ? transaction.delegateTransaction : false;
+            return await runWithClaimPacketSlotRetry(
+              transaction,
+              claimPacketSlots,
+              isReclaim,
+              async (currentSlots, secretBytes32) => {
+                const buildConsume = (assertLive?: (step?: string) => void) =>
+                  midenClientProxy.buildClaimPacketConsumeRequest(
+                    transaction.accountId,
+                    currentSlots,
+                    secretBytes32,
+                    assertLive
+                  );
+                const preparedPacketBytes = runsWasmInThisRealm()
+                  ? await withWasmClientLock(
+                      hold => buildConsume(step => assertWasmHoldCurrent(hold, 'in claim-packet-consume', step)),
+                      { label: 'claim-packet-consume' }
+                    )
+                  : await buildConsume();
+                return await runStampedWriteLeaf(
+                  transaction.id,
+                  attempt,
+                  (stamp, submitGate) =>
+                    midenClientProxy.newTransaction(
+                      transaction.accountId,
+                      preparedPacketBytes,
+                      delegate,
+                      signer,
+                      stamp,
+                      submitGate
+                    ),
+                  { gated: true }
+                );
+              }
+            );
+          }
           const gcPurchase = gcPurchaseOf(transaction);
           // A GC purchase's request is built right before it runs, so it binds a height the node still serves and the
           // sale note the lineage holds now; a row that failed keeps the bytes of its last attempt until this rebuild.
@@ -2733,6 +2940,20 @@ const generateTransactionWithProvider = async (
           );
         }
         case 'send': {
+          const sendTx = transaction as SendTransaction;
+          if (sendTx.extraInputs?.claimPacket) {
+            const claimPacketBytes = requireClaimPacketRecordedRequest(transaction);
+            return runStampedWriteLeaf(transaction.id, attemptContextOf(transaction), (stamp, submitGate) =>
+              midenClientProxy.newTransaction(
+                transaction.accountId,
+                claimPacketBytes,
+                transaction.delegateTransaction,
+                signer,
+                stamp,
+                submitGate
+              )
+            );
+          }
           // The staged send stamps `executing`/`proving`/`submitting` as it runs so the
           // generating-transaction screen can time the proof + submit steps (#524).
           // Those stamps are keyed by the ROW id, which the offscreen write DTO
@@ -4248,6 +4469,34 @@ const generateGuardianTransactionOnFreshState = async (
   signCallback: (publicKey: string, signingInputs: string) => Promise<Uint8Array>,
   guardianProvider: GuardianAccountProvider
 ): Promise<void> => {
+  const claimPacketSlots = transaction.type === 'consume' ? claimPacketConsumeSlotsOf(transaction) : undefined;
+  if (claimPacketSlots && claimPacketSlots.length > 0) {
+    const isReclaim = claimPacketSlots.every(slot => slot.isReclaim === true);
+    if (!isReclaim && transaction.delegateTransaction === true) {
+      throw new ClaimPacketDelegationForbiddenError();
+    }
+    let cachedService: MultisigService | undefined;
+    try {
+      await runWithClaimPacketSlotRetry(
+        transaction,
+        claimPacketSlots,
+        isReclaim,
+        (currentSlots, secretBytes32) =>
+          generateGuardianTransaction(transaction, signCallback, guardianProvider, {
+            slots: currentSlots,
+            secretBytes32,
+            cachedService,
+            onServiceResolved: resolved => {
+              cachedService = resolved;
+            }
+          }),
+        () => clearClaimPacketRequestBytesIfNeeded(transaction)
+      );
+    } finally {
+      clearClaimPacketRequestBytesIfNeeded(transaction);
+    }
+    return;
+  }
   try {
     await generateGuardianTransaction(transaction, signCallback, guardianProvider);
     endSwapAttempt(transaction);
@@ -4717,7 +4966,13 @@ export const guardianCandidateRelease = (guardianProvider: GuardianAccountProvid
 const generateGuardianTransaction = async (
   transaction: ITransaction,
   signCallback: (publicKey: string, signingInputs: string) => Promise<Uint8Array>,
-  guardianProvider: GuardianAccountProvider
+  guardianProvider: GuardianAccountProvider,
+  claimPacketAttempt?: {
+    slots: readonly IConsumeClaimPacketLink[];
+    secretBytes32: Uint8Array | undefined;
+    cachedService?: MultisigService;
+    onServiceResolved?: (service: MultisigService) => void;
+  }
 ): Promise<void> => {
   // Gate ordinary guardian-signed ops while the stored endpoint is untrustworthy.
   // 'switch-guardian' is exempt: it's the deliberate, user-initiated provider
@@ -4772,8 +5027,17 @@ const generateGuardianTransaction = async (
       service = await getOrCreateMultisigService(transaction.accountId, guardianProvider);
       await releaseUnabandonedCandidate(transaction, service);
       await assertPriorCandidateSettled(transaction, service);
-      const { recallBlocks, calendarRecallTarget } = sendTx.extraInputs ?? {};
-      if (recallBlocks || calendarRecallTarget !== undefined) {
+      const { recallBlocks, calendarRecallTarget, claimPacket } = sendTx.extraInputs ?? {};
+      if (claimPacket) {
+        const claimPacketBytes = requireClaimPacketRecordedRequest(transaction);
+        proposalResult = await proposeRebased(
+          service,
+          transaction,
+          claimPacketBytes,
+          'claim_packet_send',
+          GUARDIAN_EXPIRATION_DELTA_BLOCKS
+        );
+      } else if (recallBlocks || calendarRecallTarget !== undefined) {
         // TEMP WORKAROUND (OpenZeppelin/guardian#366): the multisig client's
         // P2ID send proposal has no reclaim support, so the expiration the
         // user picked used to be silently dropped on Guardian accounts -
@@ -4831,6 +5095,23 @@ const generateGuardianTransaction = async (
     }
     case 'consume': {
       const consumeTx = transaction as ConsumeTransaction;
+      if (claimPacketAttempt) {
+        service =
+          claimPacketAttempt.cachedService ??
+          (await getOrCreateMultisigService(transaction.accountId, guardianProvider));
+        claimPacketAttempt.onServiceResolved?.(service);
+        await releaseUnabandonedCandidate(transaction, service);
+        await assertPriorCandidateSettled(transaction, service);
+        proposalResult = await service.createClaimPacketConsumeProposal(
+          claimPacketAttempt.slots,
+          claimPacketAttempt.secretBytes32,
+          bytes => {
+            // Keep secret-bearing request bytes strictly in RAM for co-signing; never persist to Dexie.
+            transaction.requestBytes = bytes;
+          }
+        );
+        break;
+      }
       const gcPurchase = gcPurchaseOf(transaction);
       if (gcPurchase) {
         service = await getOrCreateMultisigService(transaction.accountId, guardianProvider);
@@ -4856,6 +5137,9 @@ const generateGuardianTransaction = async (
         // Only a Guardian-recovered order's tip is a note this client never tracked, read on the node (#1487).
         const swapOrderTxId = transaction.extraInputs?.swapOrderTxId;
         const swapOrder = swapOrderTxId ? await Repo.transactions.where({ id: swapOrderTxId }).first() : undefined;
+        // The order's own copy of its note, for a store that has no record of it. A private order note has no body on
+        // the node, so the build never reads it there. The builder checks that the bytes rebuild the tip's id.
+        const orderNoteBytes = swapOrder?.type === 'swap' ? swapOrder.extraInputs?.orderNoteBytes : undefined;
         proposalResult = await service.createPswapCancelProposal(
           consumeTx.noteId,
           async requestBytes => {
@@ -4864,7 +5148,10 @@ const generateGuardianTransaction = async (
               t.requestBytes = requestBytes;
             });
           },
-          { allowNodeNote: swapOrder !== undefined && isRecoveredReturnOrder(swapOrder) }
+          {
+            allowNodeNote: swapOrder !== undefined && isRecoveredReturnOrder(swapOrder),
+            ...(orderNoteBytes instanceof Uint8Array ? { orderNoteBytes } : {})
+          }
         );
       } else {
         const consumeNoteIds = consumeTx.noteIds?.length > 0 ? consumeTx.noteIds : [consumeTx.noteId];
@@ -5222,6 +5509,8 @@ const generateGuardianTransaction = async (
       // map, and throws if they're missing). Persist them so a retry after a
       // process restart reuses the same request instead of registering a
       // second, divergent proposal.
+      // Read before any build: a value that is not a note type fails the row before a proposal exists.
+      const privateOrder = isPrivateNoteType(swapTx.noteType);
       if (!transaction.requestBytes) {
         const built = await swapStep('request_build', () =>
           withProposalStep('swap_request_build', async () => {
@@ -5266,8 +5555,10 @@ const generateGuardianTransaction = async (
                 swapTx.amount,
                 accountRefToSdk(swapTx.extraInputs.requestedFaucetId),
                 swapTx.extraInputs.requestedAmount,
-                NoteType.Public,
-                NoteType.Public
+                // The order note and its payback take the row's type. The solver delivers no payback body, and it
+                // needs none: the SDK rebuilds a private payback from the stored order note and the attachment.
+                privateOrder ? NoteType.Private : NoteType.Public,
+                privateOrder ? NoteType.Private : NoteType.Public
               );
               // `buildPswapCreateRequest` reads the creator Account - the SHARED
               // client's borrow, not the reader's - so the request build needs its
@@ -5290,19 +5581,37 @@ const generateGuardianTransaction = async (
                 GUARDIAN_EXPIRATION_DELTA_BLOCKS,
                 baseBuilder
               );
-              // Off the built request, never the reference note, which moved by value into its NoteArray.
-              return { bytes: request.serialize(), order: requestOrderOf(() => request.expectedOutputOwnNotes()) };
+              // Off the built request, never the reference note, which moved by value into its NoteArray. One read
+              // of its own notes serves both readers, each inside its own catch.
+              let ownNotes: Note[] | undefined;
+              const readOwnNotes = (): Note[] => (ownNotes ??= request.expectedOutputOwnNotes());
+              const orderNoteBytes = orderNoteBytesOf(readOwnNotes);
+              // A private order with no bytes, or with more than the solver takes, can never be posted. It stops
+              // here, inside the build step and the hold, before any bytes are stored or any proposal exists.
+              const unpostable = unpostablePrivateOrderError(privateOrder, orderNoteBytes);
+              if (unpostable !== undefined) throw unpostable;
+              return {
+                bytes: request.serialize(),
+                order: requestOrderOf(readOwnNotes, { includePrivate: privateOrder }),
+                orderNoteBytes
+              };
             });
           })
         );
-        const { bytes: requestBytes, order } = built;
+        const { bytes: requestBytes, order, orderNoteBytes } = built;
+        // The order note is written with the request bytes, before any proposal exists: for a private order the
+        // solver can get the order only from these bytes. A rebase keeps the same note, so it keeps them too.
+        const withOrderNote = (extraInputs: ISwapExtraInputs | undefined): ISwapExtraInputs | undefined => {
+          const recorded = withRequestOrder(extraInputs, order);
+          return recorded === undefined || orderNoteBytes === undefined ? recorded : { ...recorded, orderNoteBytes };
+        };
         transaction.requestBytes = requestBytes;
-        transaction.extraInputs = withRequestOrder(transaction.extraInputs, order);
+        transaction.extraInputs = withOrderNote(transaction.extraInputs);
         await swapStep('request_persist', () =>
           withProposalStep('swap_request_persist', () =>
             Repo.transactions.where({ id: transaction.id }).modify(t => {
               t.requestBytes = requestBytes;
-              t.extraInputs = withRequestOrder(t.extraInputs, order);
+              t.extraInputs = withOrderNote(t.extraInputs);
             })
           )
         );
@@ -6009,6 +6318,8 @@ const generateGuardianTransaction = async (
       return;
     }
     throw error;
+  } finally {
+    clearClaimPacketRequestBytesIfNeeded(transaction);
   }
 
   // From the landing on, so a client replaced by the commit wait or the Guardian sync is not retired for this result.
@@ -6148,6 +6459,7 @@ const generateGuardianTransaction = async (
 
     await stampPostSubmitStage(transaction.id, 'complete');
   });
+  clearInMemoryClaimPacketSecretIfNeeded(transaction);
 };
 
 export const generateTransactionsLoop = async (

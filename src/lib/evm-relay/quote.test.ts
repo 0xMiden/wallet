@@ -1,6 +1,6 @@
 import type { Address } from 'viem';
 
-import type { BatchCall } from './batch';
+import { RELAY_NONCE_KEY, STANDARD_NONCE_KEY, type BatchCall } from './batch';
 import type { RelayQuoteQuery } from './client';
 import { RelayApiError, RelayMismatchError, RelayRefusedError, RelayUnavailableError } from './errors';
 import { estimateRelayFee, quoteRelayFee, relayQuoteFee, type RelayFeeAsset } from './quote';
@@ -156,6 +156,52 @@ describe('quoteRelayFee', () => {
     );
     expect(error).toBe(notNeeded);
   });
+
+  it('defaults to the $0.50 cap for STANDARD_NONCE_KEY, preserves $0.05 for RELAY_NONCE_KEY, and honors maxFeeMicroUsd', async () => {
+    const shieldMax = await quoteRelayFee(RELAY_ADDRESS, CHAIN.chainId, CALLS, USDC_ASSET, {
+      nonceKey: STANDARD_NONCE_KEY,
+      fetchQuote: async () => ({ ...QUOTE, fee: 500_000n }),
+      priceMicroUsd: usdcPrice,
+      now: () => NOW_MS
+    });
+    expect(shieldMax.fee).toBe(500_000n);
+
+    await expect(
+      quoteRelayFee(RELAY_ADDRESS, CHAIN.chainId, CALLS, USDC_ASSET, {
+        nonceKey: STANDARD_NONCE_KEY,
+        fetchQuote: async () => ({ ...QUOTE, fee: 500_001n }),
+        priceMicroUsd: usdcPrice,
+        now: () => NOW_MS
+      })
+    ).rejects.toMatchObject({ name: 'RelayRefusedError', reason: 'fee-not-accepted' });
+
+    await expect(
+      quoteRelayFee(RELAY_ADDRESS, CHAIN.chainId, CALLS, USDC_ASSET, {
+        nonceKey: RELAY_NONCE_KEY,
+        fetchQuote: async () => ({ ...QUOTE, fee: 50_001n }),
+        priceMicroUsd: usdcPrice,
+        now: () => NOW_MS
+      })
+    ).rejects.toMatchObject({ name: 'RelayRefusedError', reason: 'fee-not-accepted' });
+
+    const raisedBridge = await quoteRelayFee(RELAY_ADDRESS, CHAIN.chainId, CALLS, USDC_ASSET, {
+      maxFeeMicroUsd: 200_000n,
+      fetchQuote: async () => ({ ...QUOTE, fee: 200_000n }),
+      priceMicroUsd: usdcPrice,
+      now: () => NOW_MS
+    });
+    expect(raisedBridge.fee).toBe(200_000n);
+
+    await expect(
+      quoteRelayFee(RELAY_ADDRESS, CHAIN.chainId, CALLS, USDC_ASSET, {
+        nonceKey: STANDARD_NONCE_KEY,
+        maxFeeMicroUsd: 20_000n,
+        fetchQuote: async () => ({ ...QUOTE, fee: 20_001n }),
+        priceMicroUsd: usdcPrice,
+        now: () => NOW_MS
+      })
+    ).rejects.toMatchObject({ name: 'RelayRefusedError', reason: 'fee-not-accepted' });
+  });
 });
 
 describe('estimateRelayFee', () => {
@@ -251,6 +297,47 @@ describe('estimateRelayFee', () => {
       })
     );
     expect(error).toBe(reverts);
+  });
+
+  it('defaults to the $0.50 cap for STANDARD_NONCE_KEY, preserves $0.05 for RELAY_NONCE_KEY, and honors maxFeeMicroUsd', async () => {
+    const shieldMax = await estimateRelayFee(RELAY_ADDRESS, CHAIN.chainId, CALLS, USDC_ASSET, {
+      nonceKey: STANDARD_NONCE_KEY,
+      fetchEstimate: async () => ({ ...ESTIMATE, fee: 500_000n }),
+      priceMicroUsd: usdcPrice
+    });
+    expect(shieldMax.fee).toBe(500_000n);
+
+    await expect(
+      estimateRelayFee(RELAY_ADDRESS, CHAIN.chainId, CALLS, USDC_ASSET, {
+        nonceKey: STANDARD_NONCE_KEY,
+        fetchEstimate: async () => ({ ...ESTIMATE, fee: 500_001n }),
+        priceMicroUsd: usdcPrice
+      })
+    ).rejects.toMatchObject({ name: 'RelayRefusedError', reason: 'fee-not-accepted' });
+
+    await expect(
+      estimateRelayFee(RELAY_ADDRESS, CHAIN.chainId, CALLS, USDC_ASSET, {
+        nonceKey: RELAY_NONCE_KEY,
+        fetchEstimate: async () => ({ ...ESTIMATE, fee: 50_001n }),
+        priceMicroUsd: usdcPrice
+      })
+    ).rejects.toMatchObject({ name: 'RelayRefusedError', reason: 'fee-not-accepted' });
+
+    const raisedBridge = await estimateRelayFee(RELAY_ADDRESS, CHAIN.chainId, CALLS, USDC_ASSET, {
+      maxFeeMicroUsd: 200_000n,
+      fetchEstimate: async () => ({ ...ESTIMATE, fee: 200_000n }),
+      priceMicroUsd: usdcPrice
+    });
+    expect(raisedBridge.fee).toBe(200_000n);
+
+    await expect(
+      estimateRelayFee(RELAY_ADDRESS, CHAIN.chainId, CALLS, USDC_ASSET, {
+        nonceKey: STANDARD_NONCE_KEY,
+        maxFeeMicroUsd: 20_000n,
+        fetchEstimate: async () => ({ ...ESTIMATE, fee: 20_001n }),
+        priceMicroUsd: usdcPrice
+      })
+    ).rejects.toMatchObject({ name: 'RelayRefusedError', reason: 'fee-not-accepted' });
   });
 });
 

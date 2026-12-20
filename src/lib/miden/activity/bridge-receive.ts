@@ -29,9 +29,9 @@ import { getMessage } from 'lib/i18n/core';
 import * as Repo from 'lib/miden/repo';
 import { initBridgeConfig } from 'lib/remote-config/runtime';
 import {
+  readRecordedBridgeSourceRoute,
   type BridgeOrphanCheck,
-  type BridgeReceiveFailureStep,
-  type BridgeSourceRoute
+  type BridgeReceiveFailureStep
 } from 'lib/telemetry/bridge-receive-failure';
 import {
   fetchXReserveAttestations,
@@ -58,7 +58,8 @@ import {
   registerPendingBridgeIn,
   resolveBridgeInNoteId
 } from './bridge-in';
-import { withinDeliveryWindow } from './bridge-receive-window';
+import { getDepositMintClaim } from './bridge-in-claim';
+import { isAttestedReady, withinDeliveryWindow } from './bridge-receive-window';
 import { IBridgedReceiveExtraInputs, ITransaction, IUsdcxCctpLeg } from '../db/types';
 import { updateBridgedReceivePhase } from '../transaction/complete';
 
@@ -448,7 +449,11 @@ async function reconcileUsdcxRow(
     }
     await updateBridgedReceivePhase(row.id, 'failed', {
       error: INTERRUPTED_BEFORE_HASH,
-      failure: { step: 'submission_interrupted', orphanCheck, sourceRoute: recordedSourceRoute(inputs) }
+      failure: {
+        step: 'submission_interrupted',
+        orphanCheck,
+        sourceRoute: readRecordedBridgeSourceRoute(inputs.usdcxSource?.route) ?? 'unrecorded'
+      }
     });
     return;
   }
@@ -681,11 +686,17 @@ async function reconcileUsdcxExecutorRow(
   else await updateBridgedReceivePhase(row.id, 'delivering', execution);
 }
 
-// Only the route the row itself recorded, never one the current config would pick for its chain.
-function recordedSourceRoute(inputs: IBridgedReceiveExtraInputs): BridgeSourceRoute {
-  const route: unknown = inputs.usdcxSource?.route;
-  if (route === 'xreserve') return 'xreserve';
-  return route === 'cctp-executor' ? 'cctp_executor' : 'unrecorded';
+/**
+ * Whether the minted note of an attested deposit is assigned to it (`getDepositMintClaim`). A read that fails gives
+ * false, so the row times out as before: a timed-out attested deposit still takes its note.
+ */
+async function hasMintClaim(row: ITransaction): Promise<boolean> {
+  try {
+    return (await getDepositMintClaim(row)) !== undefined;
+  } catch (error) {
+    console.warn('[bridge-receive] could not read the claim of a deposit note', row.id, error);
+    return false;
+  }
 }
 
 async function reconcileRow(
@@ -735,6 +746,10 @@ async function reconcileRow(
     return;
   }
   if (!withinDeliveryWindow(row, inputs, cutoffSec)) {
+    // The note of an attested deposit is on Miden and remains assigned while its claim is live or failed, so the
+    // delivery did not time out. Only a row that `takeUsdcxBridgeInInfo` pairs at any age stays open, so a later claim
+    // always finds it.
+    if (isAttestedReady(inputs) && (await hasMintClaim(row))) return;
     await updateBridgedReceivePhase(row.id, 'failed', {
       error: BRIDGE_DELIVERY_TIMED_OUT,
       failure: { step: 'delivery_timed_out' }

@@ -59,23 +59,29 @@ export const TokenDetailPosition: FC<TokenDetailPositionProps> = ({
       <SectionHeader size="2xl" tone="muted" className="px-0 pb-3">
         {t('tokenDetailPnlTitle')}
       </SectionHeader>
-      <DetailCard surface="outline">
+      <DetailCard>
         {pnl?.status === 'known' ? (
           <>
             <DetailRow label={t('tokenDetailPnlUnrealized')} data-testid="token-detail-pnl">
               <span
                 data-testid="token-detail-pnl-value"
                 className={classNames(
-                  pnl.pnlMicro > 0n && 'text-positive-tint-ink',
-                  pnl.pnlMicro < 0n && 'text-negative-tint-ink'
+                  pnl.pnlMicro > 0n
+                    ? 'text-positive-tint-ink'
+                    : pnl.pnlMicro < 0n
+                      ? 'text-negative-tint-ink'
+                      : undefined
                 )}
               >
-                <UsdAmount
-                  amount={pnl.pnlMicro}
-                  decimals={MICRO_DECIMALS}
-                  renderText={text => (pnl.pnlMicro > 0n ? `+${text}` : text)}
-                />
-                {pnl.pnlBps !== undefined && ` (${t('tokenDetailPnlPercent', { percent: signedPercent(pnl.pnlBps) })})`}
+                <>
+                  <UsdAmount
+                    amount={pnl.pnlMicro}
+                    decimals={MICRO_DECIMALS}
+                    renderText={text => (pnl.pnlMicro > 0n ? `+${text}` : text)}
+                  />
+                  {pnl.pnlBps !== undefined &&
+                    ` (${t('tokenDetailPnlPercent', { percent: signedPercent(pnl.pnlBps) })})`}
+                </>
               </span>
             </DetailRow>
             <DetailRow label={t('tokenDetailPnlCost')} data-testid="token-detail-pnl-cost">

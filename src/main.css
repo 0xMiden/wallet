@@ -101,7 +101,6 @@ button:disabled,
 
 [data-vaul-drawer][data-vaul-snap-points='false'][data-vaul-drawer-direction='bottom'][data-slot='drawer-content'][data-state='closed'] {
   animation-name: miden-sheet-close;
-  animation-timing-function: linear;
 }
 
 /* vaul animates the sheet and its backdrop three ways, and reduced motion has
@@ -247,6 +246,19 @@ button:disabled,
     U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
 
+/**
+ * Allo (Josh Puckett, OFL), the heading face. One variable file at the Friendly
+ * roundness (wght 100..900, opsz 9..32). It has no Cyrillic or Greek, so the
+ * heading stacks keep Nunito right behind it for those scripts.
+ */
+@font-face {
+  font-family: 'Allo';
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('../fonts/Allo/webfonts/AlloVariableFriendly.woff2') format('woff2');
+}
+
 @font-face {
   font-family: 'Nunito';
   font-style: normal;
@@ -299,9 +311,11 @@ button:disabled,
     'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Noto Sans',
     sans-serif;
   --font-heading:
-    'Nunito', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+    'Allo', 'Nunito', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial,
+    sans-serif;
   --font-onboarding-heading:
-    'Nunito', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+    'Allo', 'Nunito', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial,
+    sans-serif;
   --font-inter: 'Inter', system-ui, sans-serif;
   --default-font-family: var(--font-sans);
 }
@@ -810,14 +824,23 @@ body[data-home-band]::before {
     --action-receive: var(--card-green);
     --action-earn: var(--card-slate);
     --action-swap: var(--card-purple);
+    --action-perps: #477c82;
+    --action-predictions: #5b5bd6;
+    --action-packet: #b53528;
     --action-send-tint: #eceff2;
     --action-receive-tint: #eff1ee;
     --action-earn-tint: #efeef0;
     --action-swap-tint: #f0eef2;
+    --action-perps-tint: #e9eff0;
+    --action-predictions-tint: #ebebfa;
+    --action-packet-tint: #f6e7e5;
     --action-send-ink: #566f83;
     --action-receive-ink: #60715c;
     --action-earn-ink: #6d697b;
     --action-swap-ink: #746682;
+    --action-perps-ink: #3a696e;
+    --action-predictions-ink: #4747b8;
+    --action-packet-ink: #9c2b20;
     /* Each flow's accent is its tab's action colour. */
     --accent-send: var(--action-send);
     --accent-send-tint: var(--action-send-tint);
@@ -831,12 +854,28 @@ body[data-home-band]::before {
     --accent-swap: var(--action-swap);
     --accent-swap-tint: var(--action-swap-tint);
     --accent-swap-ink: var(--action-swap-ink);
+    --accent-perps: var(--action-perps);
+    --accent-perps-tint: var(--action-perps-tint);
+    --accent-perps-ink: var(--action-perps-ink);
+    --accent-predictions: var(--action-predictions);
+    --accent-predictions-tint: var(--action-predictions-tint);
+    --accent-predictions-ink: var(--action-predictions-ink);
+    --accent-packet: var(--action-packet);
+    --accent-packet-tint: var(--action-packet-tint);
+    --accent-packet-ink: var(--action-packet-ink);
     /* What a flow draws ON its fill (a glyph, the toggle thumb, the CTA label) needs 3:1 there. */
     --accent-brand-on: #ffffff;
     --accent-send-on: #ffffff;
     --accent-receive-on: #ffffff;
     --accent-earn-on: #ffffff;
     --accent-swap-on: #ffffff;
+    --accent-perps-on: #ffffff;
+    --accent-predictions-on: #ffffff;
+    --accent-packet-on: #ffffff;
+    --predictions-yes-bg: #2f7236;
+    --predictions-yes-on: #ffffff;
+    --predictions-no-bg: #b83227;
+    --predictions-no-on: #ffffff;
     /* Network chips: each network's own soft tint in Bread's warm palette; its logo stays as-is. */
     --network-miden-tint: #fff3ec;
     --network-miden-border: #f7d6c2;
@@ -868,6 +907,9 @@ body[data-home-band]::before {
     --tx-sent: var(--action-send);
     --tx-swap: var(--action-swap);
     --tx-earn: var(--action-earn);
+    --tx-perps: var(--action-perps);
+    --tx-predictions: var(--action-predictions);
+    --tx-packet: var(--action-packet);
     --tx-faucet: #ba839f;
     /* A mark with no category of its own (the Activity groups' "Other"): the same neutral a
      * cancelled row's mark already wears. */
@@ -887,6 +929,38 @@ body[data-home-band]::before {
     --surface-balance-pill: rgba(0, 0, 0, 0.24);
     /* The balance card's footer: its second tone, a darker well of the card's own color. */
     --surface-balance-footer: rgba(0, 0, 0, 0.2);
+    /* The balance card's light: a lift at the top-left falling to a shade at the bottom-right, over the
+     * card's own color, so it suits every card color. Kept gentle: a brighter corner takes the white
+     * label under 4.5:1 on the lighter card colors. */
+    --surface-balance-glow: radial-gradient(
+      130% 100% at 0% 0%,
+      rgba(255, 255, 255, 0.1) 0%,
+      rgba(255, 255, 255, 0) 45%,
+      rgba(0, 0, 0, 0.18) 100%
+    );
+    --ds-shadow-balance: inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 12px 26px rgba(63, 63, 63, 0.2);
+    /* The balance card's etched finish: hairline diagonals 3px apart, faded out from the upper right,
+     * and one soft band of light across them, like an etched metal card. Same on both themes. */
+    --surface-balance-etch: repeating-linear-gradient(
+      61deg,
+      rgba(255, 255, 255, 0.09) 0 1px,
+      rgba(255, 255, 255, 0) 1px 3px
+    );
+    --mask-balance-etch: radial-gradient(farthest-corner at 62% 15%, #000 0%, transparent 75%);
+    /* Brushed: vertical brushed-metal grain, a noise stretched along one axis. */
+    --surface-balance-brushed: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='360' height='200'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9 0.004' numOctaves='2' seed='3'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 2.2 -1.05'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+    /* Frosted: two soft pools of light under a fine grain, like the card sits behind etched glass. */
+    --surface-balance-frost:
+      radial-gradient(circle at 88% 0%, rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0) 55%),
+      radial-gradient(circle at 12% 100%, rgba(255, 255, 255, 0.07), rgba(255, 255, 255, 0) 50%);
+    --surface-balance-grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='360' height='200'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='1.1' numOctaves='2' seed='11'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 1.6 -0.75'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+    --surface-balance-sheen: linear-gradient(
+      125deg,
+      rgba(255, 255, 255, 0) 25%,
+      rgba(255, 255, 255, 0.1) 48%,
+      rgba(255, 255, 255, 0.04) 56%,
+      rgba(255, 255, 255, 0) 75%
+    );
     --surface-balance-positive: #4ade80;
     --surface-balance-handle: #b2b2b2;
 
@@ -909,6 +983,8 @@ body[data-home-band]::before {
     --qr-blue: #607c92;
     --qr-green: #778c72;
     --qr-purple: #847595;
+    --qr-packet: #b53528;
+    --packet-paper-ink: #8f2018;
 
     /* Design system, direction B (skills/miden-wallet-frontend/references/design-system.md).
      * Prefixed so a copied shadcn primitive can never redefine them. */
@@ -935,8 +1011,45 @@ body[data-home-band]::before {
     /* A raised, clicky bubble (tab bars' active pill): white, a hairline ring so it holds on white,
      * and a soft drop. Pressed sinks it: a tighter, lighter shadow. */
     --ds-raised: #ffffff;
+    --ds-well: #ebe6e0;
+    --ds-lens-raised: #ffffff;
+    --ds-lens-muted: #5a5652;
     --ds-shadow-raised: 0 0 0 1px rgba(63, 63, 63, 0.06), 0 1px 2px rgba(0, 0, 0, 0.06), 0 2px 8px rgba(0, 0, 0, 0.08);
     --ds-shadow-raised-pressed: 0 0 0 1px rgba(63, 63, 63, 0.06), 0 1px 1px rgba(0, 0, 0, 0.05);
+    /* A glossy key (Home's Deposit and Withdraw): a bright top lip, a grey ring for its outline and a
+     * soft drop. Pressed, the drop tightens as the key shrinks a little. */
+    --ds-shadow-chunky:
+      inset 0 1.5px 0 #ffffff, inset 0 -2px 4px rgba(63, 63, 63, 0.04), 0 0 0 1.5px #dcd7d0,
+      0 6px 14px rgba(63, 63, 63, 0.1);
+    --ds-shadow-chunky-pressed:
+      inset 0 1.5px 0 #ffffff, inset 0 -2px 4px rgba(63, 63, 63, 0.04), 0 0 0 1.5px #dcd7d0,
+      0 2px 6px rgba(63, 63, 63, 0.08);
+    /* The chunky key's gloss, the balance card's light on a white key: bright at the top-left, a warm
+     * shade toward the bottom-right. An overlay, so it sits on the key's own page color. */
+    --ds-chunky-gloss: radial-gradient(140% 120% at 0% 0%, rgba(120, 90, 60, 0) 40%, rgba(120, 90, 60, 0.08) 100%);
+    /* The brand CTA as a chunky key: an orange ring, a darker orange edge it stands on and a warm drop.
+     * The accent is the same in both themes, so dark mode keeps these. */
+    --ds-title-ink: #5c5c5c;
+    /* The Falcon card in the signature-scheme picker: a watercolour wash in one of the three pastel
+     * card colours (picked at random each time the picker opens), each as its base, a lighter pool and
+     * a deeper pool, under ink text. The same on both themes: the card is a painted object, not a
+     * surface, and white text falls under 3:1 on every pastel. */
+    --scheme-wash-blue: #91acc1;
+    --scheme-wash-blue-light: #b6c9d6;
+    --scheme-wash-blue-deep: #7593aa;
+    --scheme-wash-purple: #beacd2;
+    --scheme-wash-purple-light: #d6cae3;
+    --scheme-wash-purple-deep: #a491bd;
+    --scheme-wash-green: #a8bba3;
+    --scheme-wash-green-light: #c4d2c0;
+    --scheme-wash-green-deep: #8ea288;
+    --scheme-wash-ink: #3f3f3f;
+    --ds-shadow-chunky-accent: 0 0 0 1.5px #d0662d, 0 2px 0 1.5px #b85a26, 0 8px 14px 1.5px rgba(184, 90, 38, 0.25);
+    --ds-shadow-chunky-accent-pressed: 0 0 0 1.5px #d0662d, 0 0 0 1.5px #b85a26, 0 3px 6px rgba(184, 90, 38, 0.2);
+    --ds-shadow-well: inset 0 1px 2px rgba(63, 63, 63, 0.09), inset 0 0 0 1px rgba(63, 63, 63, 0.06);
+    --ds-shadow-lens:
+      0 1px 3px rgba(63, 63, 63, 0.12), 0 1px 1px rgba(63, 63, 63, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+    --ds-shadow-lens-pressed: 0 0.5px 1px rgba(63, 63, 63, 0.1), inset 0 1px 0 rgba(255, 255, 255, 0.7);
     /* Status badge tones, drawn from the activity icon family (sage #99ac94 for received): opaque
      * fills and their own inks, so a badge holds 4.5:1 on `page` and on `fill` alike. The inks
      * also color signed amounts. `--ds-*-ink` stay as they are for errors and destructive text. */
@@ -951,9 +1064,29 @@ body[data-home-band]::before {
      * notification mark means on every platform the wallet ships on; 3.3:1 on `page`, which is
      * the bar for a non-text mark. */
     --ds-notification: #ff3b30;
+
+    /* Seasonal Rewards tiers & streak tokens — all inks pass >= 4.5:1 on tint, page, and fill. */
+    --tier-starter-tint: #eef0f3;
+    --tier-starter-ink: #3c4654;
+    --tier-starter-accent: #526072;
+    --tier-bronze-tint: #fae9df;
+    --tier-bronze-ink: #8a3813;
+    --tier-bronze-accent: #a8481c;
+    --tier-silver-tint: #e8eef6;
+    --tier-silver-ink: #2c4a6e;
+    --tier-silver-accent: #446896;
+    --tier-gold-tint: #fbf1d8;
+    --tier-gold-ink: #6f4c08;
+    --tier-gold-accent: #825505;
+    --tier-obsidian-tint: #eceaf5;
+    --tier-obsidian-ink: #34296b;
+    --tier-obsidian-accent: #4c3b96;
+    --rewards-streak-tint: #fdeee5;
+    --rewards-streak-ink: #9c4010;
   }
 
   .dark {
+    --ds-title-ink: #ffffff;
     --chart-1: oklch(0.488 0.243 264.376);
     --chart-2: oklch(0.696 0.17 162.48);
     --chart-3: oklch(0.769 0.188 70.08);
@@ -984,17 +1117,34 @@ body[data-home-band]::before {
     --action-receive-tint: #2a2c2a;
     --action-earn-tint: #242426;
     --action-swap-tint: #2d2b2f;
+    --action-perps: #94c4ca;
+    --action-perps-tint: #282e2e;
+    --action-predictions: #9ea2ff;
+    --action-predictions-tint: #292935;
+    --action-packet: #f08a78;
+    --action-packet-tint: #332724;
     /* Dark mode's brand colours already read at 4.5:1 as text, all but the slate. */
     --action-send-ink: var(--action-send);
     --action-receive-ink: var(--action-receive);
     --action-earn-ink: #8d8a9a;
     --action-swap-ink: var(--action-swap);
+    --action-perps-ink: var(--action-perps);
+    --action-predictions-ink: var(--action-predictions);
+    --action-packet-ink: var(--action-packet);
     /* Dark mode's send, receive and swap fills are pastels, where white falls under 3:1. */
     --accent-brand-on: #ffffff;
     --accent-send-on: #191919;
     --accent-receive-on: #191919;
     --accent-earn-on: #ffffff;
     --accent-swap-on: #191919;
+    --accent-perps-on: #191919;
+    --accent-predictions-on: #191919;
+    --accent-packet-on: #191919;
+    --tx-packet: #c94436;
+    --predictions-yes-bg: #82c48c;
+    --predictions-yes-on: #191919;
+    --predictions-no-bg: #f27469;
+    --predictions-no-on: #191919;
     --network-miden-tint: #3a2418;
     --network-miden-border: #5c3622;
     --network-miden-text: #f2a57a;
@@ -1020,6 +1170,8 @@ body[data-home-band]::before {
     --tx-sent: #7697b2;
     --tx-swap: #a289bf;
     --tx-earn: #777487;
+    --tx-perps: #6d989d;
+    --tx-predictions: #6266d6;
     --tx-faucet: #ba839f;
     --tx-other: #737373;
     --rule-default: rgba(255, 255, 255, 0.08);
@@ -1034,6 +1186,14 @@ body[data-home-band]::before {
     --surface-balance-pill: rgba(0, 0, 0, 0.24);
     /* The balance card's footer: its second tone, a darker well of the card's own color. */
     --surface-balance-footer: rgba(0, 0, 0, 0.2);
+    --surface-balance-glow: radial-gradient(
+      130% 100% at 0% 0%,
+      rgba(255, 255, 255, 0.08) 0%,
+      rgba(255, 255, 255, 0) 45%,
+      rgba(0, 0, 0, 0.18) 100%
+    );
+    /* No drop on the dark page: only the top highlight carries the light. */
+    --ds-shadow-balance: inset 0 1px 0 rgba(255, 255, 255, 0.08);
     --surface-balance-positive: #4ade80;
     --surface-balance-handle: #b2b2b2;
 
@@ -1053,9 +1213,24 @@ body[data-home-band]::before {
     /* A drop shadow barely reads on #191919, so dark raises the bubble with the lighter fill, a
      * lit top edge and a faint ring. */
     --ds-raised: #262422;
+    --ds-well: #11100f;
+    --ds-lens-raised: #2c2926;
+    --ds-lens-muted: #a8a29c;
     --ds-shadow-raised:
       inset 0 1px 0 rgba(255, 255, 255, 0.1), 0 0 0 1px rgba(255, 255, 255, 0.06), 0 1px 2px rgba(0, 0, 0, 0.5);
     --ds-shadow-raised-pressed: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 0 0 1px rgba(255, 255, 255, 0.06);
+    /* Dark keeps the chunky key's shape: a faint ring and a near-black edge under it. */
+    --ds-shadow-chunky: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 0 0 1.5px rgba(255, 255, 255, 0.1);
+    --ds-shadow-chunky-pressed: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 0 0 1.5px rgba(255, 255, 255, 0.1);
+    --ds-chunky-gloss: radial-gradient(
+      140% 120% at 0% 0%,
+      rgba(255, 255, 255, 0.05) 0%,
+      rgba(255, 255, 255, 0) 40%,
+      rgba(0, 0, 0, 0.2) 100%
+    );
+    --ds-shadow-well: inset 0 1.5px 3px rgba(0, 0, 0, 0.65), inset 0 0 0 1px rgba(255, 255, 255, 0.06);
+    --ds-shadow-lens: 0 2px 6px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.11);
+    --ds-shadow-lens-pressed: 0 1px 2px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.06);
     --ds-ink: #ffffff;
     --ds-back-glyph: var(--ds-ink);
     --ds-muted: #a8a29c;
@@ -1072,6 +1247,25 @@ body[data-home-band]::before {
     --ds-negative-tint-ink: #e7a193;
     /* Lifted on #191919, where the light red sits at 2.9:1. */
     --ds-notification: #ff453a;
+
+    /* Seasonal Rewards tiers & streak tokens (dark) — >= 4.5:1 on tint, page, and fill. */
+    --tier-starter-tint: #282c33;
+    --tier-starter-ink: #c8d2e0;
+    --tier-starter-accent: #9aa8bc;
+    --tier-bronze-tint: #3b2418;
+    --tier-bronze-ink: #f4ad84;
+    --tier-bronze-accent: #e78a56;
+    --tier-silver-tint: #222c3a;
+    --tier-silver-ink: #b2ccf0;
+    --tier-silver-accent: #82a9df;
+    --tier-gold-tint: #392e15;
+    --tier-gold-ink: #f3c864;
+    --tier-gold-accent: #eab338;
+    --tier-obsidian-tint: #28243a;
+    --tier-obsidian-ink: #cec4f9;
+    --tier-obsidian-accent: #a696f2;
+    --rewards-streak-tint: #3a2418;
+    --rewards-streak-ink: #f5a67a;
   }
 
   /* Testnet turns the primary accent from the brand orange to blue, and the strip above every page
@@ -1666,4 +1860,37 @@ body[data-home-band]::before {
     animation: none;
     opacity: 0;
   }
+}
+
+.lens-sheen-pulse {
+  background: linear-gradient(to bottom, rgba(255, 255, 255, 0.8), transparent);
+}
+.dark .lens-sheen-pulse {
+  background: linear-gradient(to bottom, rgba(255, 255, 255, 0.08), transparent);
+}
+.lens-sheen-spot {
+  background: radial-gradient(85% 120% at 50% 0%, color-mix(in srgb, var(--accent-primary) 13%, transparent), transparent 72%);
+}
+.dark .lens-sheen-spot {
+  background: radial-gradient(85% 120% at 50% 0%, color-mix(in srgb, var(--accent-primary) 20%, transparent), transparent 72%);
+}
+.lens-sheen-perps {
+  background: radial-gradient(85% 120% at 50% 0%, color-mix(in srgb, var(--accent-perps) 13%, transparent), transparent 72%);
+}
+.dark .lens-sheen-perps {
+  background: radial-gradient(85% 120% at 50% 0%, color-mix(in srgb, var(--accent-perps) 20%, transparent), transparent 72%);
+}
+.lens-sheen-predictions {
+  background: radial-gradient(
+    85% 120% at 50% 0%,
+    color-mix(in srgb, var(--accent-predictions) 14%, transparent),
+    transparent 72%
+  );
+}
+.dark .lens-sheen-predictions {
+  background: radial-gradient(
+    85% 120% at 50% 0%,
+    color-mix(in srgb, var(--accent-predictions) 20%, transparent),
+    transparent 72%
+  );
 }

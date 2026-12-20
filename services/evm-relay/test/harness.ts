@@ -10,13 +10,16 @@ import type {
   QuoteState,
   ReceiptStatus,
   RelayCall,
-  RelayState
+  RelayState,
+  SimulateCall,
+  SimulationResult
 } from '../src/chain';
 import type { ChainConfig, Hex } from '../src/config';
 import { parseDecimal, type Decimal } from '../src/fee';
 import { isRecord } from '../src/http';
 import { handleRequest } from '../src/index';
 import { PriceUnavailableError, type PriceSource } from '../src/prices';
+import { resetRelaySimulationFailures } from '../src/routes/relay';
 import { RelaySender, type SenderDirectory } from '../src/sender';
 import type { RelaySenderObject } from '../src/sender-object';
 import type { Env } from '../src/types';
@@ -67,7 +70,10 @@ export function oneChainConfig(): string {
   return relayConfigOf({ '8453': chainEntry() });
 }
 
-/** The account state that the fake reader returns, unless a test sets another. */
+/**
+ * The account state that the fake reader returns, unless a test sets another. The relayer holds 1 native coin, and
+ * the `maxFeePerGas` is 2.1 gwei, so the sponsor reserve is 0.0021 native coin.
+ */
 export function readState(overrides: Partial<AccountState> = {}): AccountState {
   return {
     delegated: true,
@@ -75,6 +81,7 @@ export function readState(overrides: Partial<AccountState> = {}): AccountState {
     salt: `0x${'00'.repeat(12)}${'ca'.repeat(20)}`,
     balances: [],
     sequence: 0n,
+    relayer: { balance: 10n ** 18n, baseFee: 1_000_000_000n, priorityFee: 100_000_000n },
     ...overrides
   };
 }
@@ -106,6 +113,7 @@ export function quoteState(overrides: Partial<QuoteState> = {}): QuoteState {
     batchEstimate: 150_000n,
     sequence: 7n,
     calibration: { self: 25_000n, signed: 65_000n, signedWithAuthorization: 90_000n },
+    relayerBalance: 10n ** 18n,
     feeTokenDecimals: 6,
     ...overrides
   };
@@ -113,12 +121,22 @@ export function quoteState(overrides: Partial<QuoteState> = {}): QuoteState {
 
 /** A chain reader that answers from memory and records each call. */
 export class FakeReader implements ChainReader {
-  readonly calls: { chainId: number; address: Hex; tokens: readonly Hex[] }[] = [];
+  readonly calls: { chainId: number; address: Hex; tokens: readonly Hex[]; nonceKey?: bigint }[] = [];
+  /** The `relayer` of each account read, in call order: undefined for a read that asks for no relayer funds. */
+  readonly relayers: (Hex | undefined)[] = [];
   readonly relayCalls: { chainId: number; call: RelayCall }[] = [];
   readonly quoteCalls: { chainId: number; call: QuoteCall }[] = [];
+  readonly simulateCalls: { chainId: number; call: SimulateCall }[] = [];
   state: AccountState = readState();
   relay: RelayState = relayState();
   quote: QuoteState = quoteState();
+  simulation: SimulationResult = {
+    ok: true,
+    gasEstimate: 200_000n,
+    limitedSimulation: false,
+    assetChanges: [],
+    approvalChanges: []
+  };
   /**
    * The batch estimate of each account that runs the batch self-call (`simulateAs`, else `evmAddress`), in place of
    * `quote.batchEstimate`. Null: the batch reverts as that account.
@@ -126,8 +144,15 @@ export class FakeReader implements ChainReader {
   readonly batchEstimates = new Map<Hex, bigint | null>();
   error: Error | null = null;
 
-  async readAccount(chain: ChainConfig, address: Hex, tokens: readonly Hex[]): Promise<AccountState> {
-    this.calls.push({ chainId: chain.chainId, address, tokens });
+  async readAccount(
+    chain: ChainConfig,
+    address: Hex,
+    tokens: readonly Hex[],
+    relayer?: Hex,
+    nonceKey?: bigint
+  ): Promise<AccountState> {
+    this.calls.push({ chainId: chain.chainId, address, tokens, ...(nonceKey !== undefined ? { nonceKey } : {}) });
+    this.relayers.push(relayer);
     if (this.error !== null) throw this.error;
     return this.state;
   }
@@ -144,6 +169,12 @@ export class FakeReader implements ChainReader {
     const account = call.simulateAs ?? call.evmAddress;
     const estimate = this.batchEstimates.get(account);
     return estimate === undefined ? this.quote : { ...this.quote, batchEstimate: estimate };
+  }
+
+  async simulateBatch(chain: ChainConfig, call: SimulateCall): Promise<SimulationResult> {
+    this.simulateCalls.push({ chainId: chain.chainId, call });
+    if (this.error !== null) throw this.error;
+    return this.simulation;
   }
 }
 
@@ -208,7 +239,11 @@ export class TestSenders {
 
   readonly directory: SenderDirectory = chainId => {
     const sender = this.senderOf(chainId);
-    return { get: async id => sender.get(id), submit: job => sender.submit(job) };
+    return {
+      get: async id => sender.get(id),
+      refresh: id => sender.refresh(id),
+      submit: job => sender.submit(job)
+    };
   };
 
   /** Every stored relay of the chain. */
@@ -325,6 +360,7 @@ export interface Harness {
 }
 
 export function createHarness(options: EnvOptions = {}): Harness {
+  resetRelaySimulationFailures();
   const readLimit = new FakeRateLimit();
   const relayLimit = new FakeRateLimit();
   const env: Env = { ALLOWED_ORIGINS: options.allowedOrigins ?? JSON.stringify([ORIGIN]) };

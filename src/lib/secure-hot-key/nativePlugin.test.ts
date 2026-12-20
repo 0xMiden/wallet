@@ -41,8 +41,11 @@ jest.mock('lib/wallet-prompts', () => ({
   reportHotKeyHardwareFailure: (message: string) => mockReportHotKeyHardwareFailure(message)
 }));
 
+const mockCommitmentFree = jest.fn();
+const mockPublicKeyFree = jest.fn();
 const publicKeyDeserialize = jest.fn((bytes: Uint8Array) => ({
-  toCommitment: () => ({ toHex: () => `0xcommit:${Array.from(bytes).join(',')}` })
+  toCommitment: () => ({ toHex: () => `0xcommit:${Array.from(bytes).join(',')}`, free: mockCommitmentFree }),
+  free: mockPublicKeyFree
 }));
 jest.mock('@miden-sdk/miden-sdk/lazy', () => ({
   PublicKey: {
@@ -82,6 +85,48 @@ const sharedForwardingSpec = (label: 'iOS' | 'Android', setPlatform: () => void)
       expect(framed![0]).toBe(1); // type prefix
       expect(framed![1]).toBe(0x02); // first byte of compressed pubkey
       expect(out.commitmentHex).toMatch(/^0xcommit:1,2(,171){32}$/);
+      expect(mockPublicKeyFree).toHaveBeenCalledTimes(1);
+      expect(mockCommitmentFree).toHaveBeenCalledTimes(1);
+    });
+
+    it('wraps only WASM commitment derivation (never HotKey.generateHotKey or StrongBox reporting) in wrapWasm', async () => {
+      const order: string[] = [];
+      const wrapWasm = jest.fn(async <T>(op: () => Promise<T>) => {
+        order.push('wrapWasm:enter');
+        try {
+          return await op();
+        } finally {
+          order.push('wrapWasm:exit');
+        }
+      });
+      mockGenerateHotKey.mockImplementationOnce(async () => {
+        order.push('HotKey.generateHotKey');
+        return {
+          ciphertext: 'tag:payload',
+          publicKeyHex: '02' + 'ab'.repeat(32),
+          strongBoxError: 'degraded'
+        };
+      });
+      mockReportHotKeyHardwareFailure.mockImplementationOnce(async () => {
+        order.push('reportStrongBox');
+      });
+      publicKeyDeserialize.mockImplementationOnce((bytes: Uint8Array) => {
+        order.push('PublicKey.deserialize');
+        return {
+          toCommitment: () => ({ toHex: () => `0xcommit:${Array.from(bytes).length}`, free: mockCommitmentFree }),
+          free: mockPublicKeyFree
+        };
+      });
+
+      await Reflect.apply(nativePlugin.generateHotKey, undefined, ['ecdsa', wrapWasm]);
+      expect(wrapWasm).toHaveBeenCalledTimes(1);
+      expect(order).toEqual([
+        'HotKey.generateHotKey',
+        'reportStrongBox',
+        'wrapWasm:enter',
+        'PublicKey.deserialize',
+        'wrapWasm:exit'
+      ]);
     });
 
     it('frames a requested Falcon native key with the Falcon SDK tag', async () => {

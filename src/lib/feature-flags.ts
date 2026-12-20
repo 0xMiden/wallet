@@ -11,10 +11,32 @@
  * To gate swap again (per-platform, per-region, or behind a remote flag),
  * change only this function.
  */
+import { getBridgeConfigSnapshot } from './remote-config/runtime';
+
 export function isSwapEnabled(): boolean {
   return true;
 }
 
 export function isUpdateNotificationsEnabled(): boolean {
   return process.env.MIDEN_UPDATE_NOTIFICATIONS === 'true';
+}
+
+export function isPerpsEnabled(): boolean {
+  const { config } = getBridgeConfigSnapshot();
+  return Boolean(config?.features.perps && config?.perps);
+}
+
+export function isPredictionsEnabled(): boolean {
+  const { config } = getBridgeConfigSnapshot();
+  return Boolean(config?.features.predictions && config?.predictions);
+}
+
+/**
+ * Seasonal Rewards visual surfaces and user-facing notifications.
+ *
+ * Temporarily disabled visually across Bread while keeping Badges and
+ * background tracking/storage intact.
+ */
+export function isRewardsUiEnabled(): boolean {
+  return false;
 }

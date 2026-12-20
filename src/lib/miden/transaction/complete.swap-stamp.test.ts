@@ -1,5 +1,6 @@
 import type { TransactionResult } from '@miden-sdk/miden-sdk/lazy';
 
+import { peekEphemeralClaimSecret, setEphemeralClaimSecret } from 'lib/miden/claim-links/ephemeral-secrets';
 import { type ITransaction, ITransactionStatus } from 'lib/miden/db/types';
 import * as Repo from 'lib/miden/repo';
 
@@ -15,7 +16,7 @@ jest.mock('../sdk/helpers', () => ({
 }));
 
 // The reclaim of the account's own order note: 70 offered, sent by the account itself.
-function reclaimOfOrderNote(): TransactionResult {
+function reclaimOfOrderNote(noteId = 'order-note'): TransactionResult {
   const result: TransactionResult = Object.create(null);
   Object.assign(result, {
     executedTransaction: () => ({
@@ -24,7 +25,7 @@ function reclaimOfOrderNote(): TransactionResult {
         notes: () => [
           {
             note: () => ({
-              id: () => ({ toString: () => 'order-note' }),
+              id: () => ({ toString: () => noteId }),
               metadata: () => ({ sender: () => 'account', noteType: () => 0 }),
               assets: () => ({ fungibleAssets: () => [{ faucetId: () => 'offer', amount: () => 70n }] })
             })
@@ -191,4 +192,214 @@ it('leaves the close of a Guardian-recovered order to its lineage when its recla
   expect((await Repo.transactions.get('reclaim'))?.status).toBe(ITransactionStatus.Completed);
   expect(order?.extraInputs?.reclaimedAt).toBeUndefined();
   expect(order && isOpenRecoveredOrder(order)).toBe(true);
+});
+
+it('purges ephemeral claim secret and marks claimPacket slot claimed when Red Packet consume settles', async () => {
+  await Repo.transactions.put({
+    id: 'claim-row',
+    type: 'consume',
+    accountId: 'account',
+    status: ITransactionStatus.GeneratingTransaction,
+    initiatedAt: 1,
+    extraInputs: {
+      claimPacketClaim: {
+        packId: 'pack-c1',
+        slotIndex: 0,
+        noteId: 'order-note',
+        faucetId: 'offer',
+        amount: '70',
+        senderAccountId: 'sender',
+        serialHex: '0x01',
+        digestHex: '0x02',
+        tag: 1,
+        createdAtBlock: 1,
+        reclaimHeight: 100,
+        isReclaim: false
+      }
+    }
+  } as ITransaction);
+  await Repo.claimPackets.put({
+    packId: 'pack-c1',
+    role: 'claimed',
+    mode: 'group',
+    network: 'testnet',
+    senderAccountId: 'sender',
+    faucetId: 'offer',
+    totalAmount: '70',
+    slotCount: 1,
+    createdAtBlock: 1,
+    reclaimHeight: 100,
+    createdAt: 1,
+    updatedAt: 1,
+    slots: [
+      {
+        index: 0,
+        noteId: 'order-note',
+        nullifier: '0xnull',
+        serialHex: '0x01',
+        digestHex: '0x02',
+        tag: 1,
+        amount: '70',
+        status: 'pending'
+      }
+    ]
+  });
+  setEphemeralClaimSecret('claim-row', new Uint8Array(32).fill(0x5a));
+
+  await completeConsumeTransaction('claim-row', reclaimOfOrderNote());
+
+  expect(peekEphemeralClaimSecret('claim-row')).toBeUndefined();
+  const updatedPack = await Repo.claimPackets.get('pack-c1');
+  expect(updatedPack?.slots[0]?.status).toBe('claimed');
+  expect((await Repo.transactions.get('claim-row'))?.displayMessage).toBe('Red Packet claimed');
+});
+
+it('stamps only executed inputs when completing a partial Red Packet reclaim', async () => {
+  const packId = 'pack-partial-reclaim';
+  const consumedNoteId = `0x${'b'.repeat(64)}`;
+  const skippedNoteId = `0x${'a'.repeat(64)}`;
+  const claimPacketReclaimSlots = [skippedNoteId, consumedNoteId].map((noteId, slotIndex) => ({
+    packId,
+    slotIndex,
+    noteId,
+    faucetId: 'offer',
+    amount: '70',
+    senderAccountId: 'account',
+    serialHex: '0x01',
+    digestHex: '0x02',
+    tag: slotIndex + 1,
+    createdAtBlock: 1,
+    reclaimHeight: 100,
+    isReclaim: true
+  }));
+  await Repo.transactions.add({
+    id: 'partial-reclaim-row',
+    type: 'consume',
+    accountId: 'account',
+    status: ITransactionStatus.GeneratingTransaction,
+    displayIcon: 'RECEIVE',
+    initiatedAt: 1,
+    extraInputs: { claimPacketReclaimSlots }
+  });
+  await Repo.claimPackets.put({
+    packId,
+    role: 'sent',
+    mode: 'group',
+    network: 'testnet',
+    senderAccountId: 'account',
+    faucetId: 'offer',
+    totalAmount: '140',
+    slotCount: 2,
+    createdAtBlock: 1,
+    reclaimHeight: 100,
+    createdAt: 1,
+    updatedAt: 1,
+    slots: claimPacketReclaimSlots.map(link => ({
+      index: link.slotIndex,
+      noteId: link.noteId,
+      nullifier: '',
+      serialHex: link.serialHex,
+      digestHex: link.digestHex,
+      tag: link.tag,
+      amount: link.amount,
+      status: 'unclaimed'
+    }))
+  });
+
+  await completeConsumeTransaction('partial-reclaim-row', reclaimOfOrderNote(consumedNoteId));
+
+  expect((await Repo.claimPackets.get(packId))?.slots).toEqual([
+    expect.objectContaining({ noteId: skippedNoteId, status: 'unclaimed' }),
+    expect.objectContaining({ noteId: consumedNoteId, status: 'reclaimed', txId: 'chain-tx' })
+  ]);
+  expect(await Repo.transactions.get('partial-reclaim-row')).toMatchObject({
+    status: ITransactionStatus.Completed,
+    extraInputs: {
+      claimPacketReclaimSlots,
+      claimPacketReclaimSettlement: { packId, noteIds: [consumedNoteId] }
+    }
+  });
+});
+
+it('upserts settled fallback slot 1 as claimed while removing superseded pending slot 0 and survives backup/import', async () => {
+  await Repo.claimPackets.clear();
+  await Repo.transactions.put({
+    id: 'claim-fallback-row',
+    type: 'consume',
+    accountId: 'account',
+    status: ITransactionStatus.GeneratingTransaction,
+    initiatedAt: 1,
+    extraInputs: {
+      claimPacketClaim: {
+        packId: 'pack-fb-1',
+        slotIndex: 1,
+        noteId: 'order-note',
+        nullifierHex: '0xnullfb1',
+        faucetId: 'offer',
+        amount: '250',
+        senderAccountId: 'sender',
+        serialHex: '0x11',
+        digestHex: '0x22',
+        tag: 2,
+        createdAtBlock: 1,
+        reclaimHeight: 100,
+        isReclaim: false
+      }
+    }
+  } as ITransaction);
+  await Repo.claimPackets.put({
+    packId: 'pack-fb-1',
+    role: 'claimed',
+    mode: 'group',
+    network: 'testnet',
+    senderAccountId: 'sender',
+    faucetId: 'offer',
+    totalAmount: '70',
+    slotCount: 2,
+    claimedSlotIndex: 0,
+    createdAtBlock: 1,
+    reclaimHeight: 100,
+    createdAt: 1,
+    updatedAt: 1,
+    slots: [
+      {
+        index: 0,
+        noteId: '0xnote-abandoned-0',
+        nullifier: '0xnull0',
+        serialHex: '0x01',
+        digestHex: '0x02',
+        tag: 1,
+        amount: '70',
+        status: 'pending',
+        txId: 'claim-fallback-row'
+      }
+    ]
+  });
+  setEphemeralClaimSecret('claim-fallback-row', new Uint8Array(32).fill(0x5a));
+
+  await completeConsumeTransaction('claim-fallback-row', reclaimOfOrderNote());
+
+  const updatedPack = await Repo.claimPackets.get('pack-fb-1');
+  expect(updatedPack?.claimedSlotIndex).toBe(1);
+  expect(updatedPack?.totalAmount).toBe('250');
+  expect(updatedPack?.slots).toEqual([
+    expect.objectContaining({
+      index: 1,
+      noteId: 'order-note',
+      nullifier: '0xnullfb1',
+      amount: '250',
+      status: 'claimed',
+      txId: 'chain-tx'
+    })
+  ]);
+
+  const exported = await Repo.exportDb();
+  await Repo.claimPackets.clear();
+  await Repo.importDb(exported);
+  const restoredPack = await Repo.claimPackets.get('pack-fb-1');
+  expect(restoredPack?.claimedSlotIndex).toBe(1);
+  expect(restoredPack?.totalAmount).toBe('250');
+  expect(restoredPack?.slots).toEqual([
+    expect.objectContaining({ index: 1, noteId: 'order-note', nullifier: '0xnullfb1', status: 'claimed' })
+  ]);
 });
