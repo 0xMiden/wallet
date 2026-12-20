@@ -58,6 +58,7 @@ import { markErrorBeforeSubmit, markLockEvictedError } from 'lib/miden/sdk/sdk-e
 import {
   WasmClientPoisonedError,
   isWasmClientPoisonReason,
+  isWasmClientPoisonedError,
   WASM_LOCK_SYNC_WATCHDOG_MS
 } from 'lib/miden/sdk/wasm-client-poison';
 import {
@@ -1723,11 +1724,11 @@ export const midenClientProxy = {
         { deadlineMs: NODE_NOTE_CANCEL_DEADLINE_MS }
       );
     } catch (error) {
-      if (
-        !snapshotPurchaseBuild(error) &&
-        !(isOperationAbortedError(error) && safeOwnDiagnosticData(error, 'reason') === 'deadline')
-      ) {
-        annotatePurchaseBuild(error, { purchaseBuildReason: 'offscreen_call_failed' });
+      if (!snapshotPurchaseBuild(error)) {
+        const abortReason = isOperationAbortedError(error) ? safeOwnDiagnosticData(error, 'reason') : undefined;
+        if (abortReason !== 'deadline' && abortReason !== 'deadline-no-kill' && !isWasmClientPoisonedError(error)) {
+          annotatePurchaseBuild(error, { purchaseBuildReason: 'offscreen_call_failed' });
+        }
       }
       throw error;
     }

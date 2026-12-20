@@ -5899,6 +5899,40 @@ describe('buildPswapConsumeRequest purchase-build diagnostics', () => {
     expect(deadline).toBe(deadlineErr);
     expect(snapshotPurchaseBuild(deadline)).toBeUndefined();
 
+    const deadlineNoKillErr = new OperationAbortedError('op-deadline-no-kill', 'deadline-no-kill', {
+      started: true,
+      deadline: { owner: 'own', timer: 'dispatch', killer: 'read' }
+    });
+    jest.spyOn(midenClientProxy, 'call').mockRejectedValueOnce(deadlineNoKillErr);
+    const deadlineNoKill = await midenClientProxy.buildPswapConsumeRequest('mtst1buyer', inputs).catch(err => err);
+    expect(deadlineNoKill).toBe(deadlineNoKillErr);
+    expect(snapshotPurchaseBuild(deadlineNoKill)).toBeUndefined();
+
+    const docClosedErr = new OperationAbortedError('op-doc-closed', 'doc-closed', { started: true });
+    jest.spyOn(midenClientProxy, 'call').mockRejectedValueOnce(docClosedErr);
+    const docClosed = await midenClientProxy.buildPswapConsumeRequest('mtst1buyer', inputs).catch(err => err);
+    expect(docClosed).toBe(docClosedErr);
+    expect(snapshotPurchaseBuild(docClosed)).toEqual({ purchaseBuildReason: 'offscreen_call_failed' });
+
+    const { WasmClientPoisonedError } = await import('lib/miden/sdk/wasm-client-poison');
+    const directPoison = new WasmClientPoisonedError('watchdog', new Error('evicted'));
+    jest.spyOn(midenClientProxy, 'call').mockRejectedValueOnce(directPoison);
+    const poisoned = await midenClientProxy.buildPswapConsumeRequest('mtst1buyer', inputs).catch(err => err);
+    expect(poisoned).toBe(directPoison);
+    expect(snapshotPurchaseBuild(poisoned)).toBeUndefined();
+
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => ({
+      ok: false,
+      op_id: env.op_id,
+      errorName: 'WasmClientPoisonedError',
+      errorReason: 'watchdog',
+      error: 'evicted without purchase reason'
+    }));
+    const offscreenPoison = midenClientProxy.buildPswapConsumeRequest('mtst1buyer', inputs).catch(err => err);
+    await flush();
+    fireReady();
+    expect(snapshotPurchaseBuild(await offscreenPoison)).toBeUndefined();
+
     // Unrelated method ignores errorPurchaseBuildReason.
     fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => ({
       ok: false,
