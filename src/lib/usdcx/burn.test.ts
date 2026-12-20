@@ -229,6 +229,20 @@ describe('initiateUsdcxBurn', () => {
     expect(call[12]).toMatchObject({ noteId: 'burn-note-id' });
   });
 
+  it('forwards shieldFunding: true as arg 19 to initiateBridgedSendTransaction and omits it when undefined', async () => {
+    await initiateUsdcxBurn({ ...args, shieldFunding: true });
+
+    const withShieldCall: unknown[] = jest.mocked(initiateBridgedSendTransaction).mock.calls[0] ?? [];
+    expect(withShieldCall).toHaveLength(19);
+    expect(withShieldCall[18]).toBe(true);
+
+    await initiateUsdcxBurn(args);
+
+    const withoutShieldCall: unknown[] = jest.mocked(initiateBridgedSendTransaction).mock.calls[1] ?? [];
+    expect(withoutShieldCall).toHaveLength(16);
+    expect(withoutShieldCall[18]).toBeUndefined();
+  });
+
   it.each([
     ['no note', []],
     [
