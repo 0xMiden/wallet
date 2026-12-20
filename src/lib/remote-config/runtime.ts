@@ -496,6 +496,14 @@ function fire(): void {
   void check('timer');
 }
 
+function settleUnconfigured(state: NetworkState): BridgeConfigSnapshot {
+  if (!state.attempted) {
+    state.attempted = true;
+    publish(state);
+  }
+  return state.snapshot;
+}
+
 // One timer per realm, for the network current when it is set; none while the document is hidden.
 function arm(): void {
   clearTimer();
@@ -507,12 +515,17 @@ function arm(): void {
     return;
   }
   if (!state.hydrated || state.refreshing) return;
+  if (!hasPublishedBridgeConfig(state.network) && !state.stored && state.attempted) return;
   timer = setTimeout(fire, Math.max(0, state.checkedAt + pollInterval(state) - Date.now()));
 }
 
 async function check(kind: 'timer' | 'foreground'): Promise<void> {
   const state = await hydrateCurrent();
   if (document.visibilityState === 'hidden') return;
+  if (!hasPublishedBridgeConfig(state.network) && !state.stored) {
+    settleUnconfigured(state);
+    return;
+  }
   const interval = pollInterval(state);
   // On open and on a return to the foreground, a healthy copy counts as stale after 15 minutes, not 60.
   const threshold = kind === 'foreground' ? foregroundThreshold(interval) : interval;
@@ -556,7 +569,7 @@ async function hydrateCurrent(): Promise<NetworkState> {
  */
 export async function initBridgeConfig(): Promise<BridgeConfigSnapshot> {
   const state = await hydrateCurrent();
-  if (!hasPublishedBridgeConfig(state.network) && !state.stored) return state.snapshot;
+  if (!hasPublishedBridgeConfig(state.network) && !state.stored) return settleUnconfigured(state);
   // Every realm refreshes an hour-old copy on use; the service worker, which has no scheduler, depends on it.
   if (isDue(state, state.failures > 0 ? backoffDelay(state.failures) : HEALTHY_POLL_MS)) void startRefresh(state);
   ensureScheduler();
@@ -567,6 +580,7 @@ export async function initBridgeConfig(): Promise<BridgeConfigSnapshot> {
 export async function ensureBridgeConfig(): Promise<BridgeConfigSnapshot> {
   for (;;) {
     const state = await hydrateCurrent();
+    if (!hasPublishedBridgeConfig(state.network) && !state.stored) return settleUnconfigured(state);
     if (!state.stored) await startRefresh(state);
     if (getEffectiveNetworkName() !== state.network) continue;
     ensureScheduler();
@@ -584,7 +598,7 @@ export async function ensureBridgeConfigForNetwork(
 ): Promise<BridgeConfigSnapshot> {
   const state = await hydrateNetwork(network);
   if (!hasPublishedBridgeConfig(network) && !state.stored) {
-    return state.snapshot;
+    return settleUnconfigured(state);
   }
   if (getEffectiveNetworkName() === network) {
     if (!isReady(state.snapshot)) {

@@ -13,6 +13,7 @@ import {
   type BridgeConfigSnapshot,
   DEGRADED_POLL_MS,
   DEGRADED_VISIBLE_POLL_MS,
+  ensureBridgeConfig,
   ensureBridgeConfigForNetwork,
   ensurePerpsBackendEligibility,
   ensurePredictionsBackendEligibility,
@@ -2522,7 +2523,7 @@ describe('ensureBridgeConfigForNetwork', () => {
   it('waits for refresh and derivation when isReady is false and avoids remote fetch on unconfigured localnet', async () => {
     mockNetwork = 'localnet';
     const localSnapshot = await ensureBridgeConfigForNetwork('localnet', s => s.config !== null);
-    expect(localSnapshot).toMatchObject({ network: 'localnet', hydrated: true, config: null });
+    expect(localSnapshot).toMatchObject({ network: 'localnet', status: 'ready', hydrated: true, config: null });
     expect(mockFetch).not.toHaveBeenCalled();
 
     mockNetwork = 'testnet';
@@ -2609,5 +2610,45 @@ describe('ensureBridgeConfigForNetwork', () => {
     await flush();
     expect(snapshot.network).toBe('mainnet');
     expect(mockFetch).not.toHaveBeenCalled();
+  });
+
+  it('settles unconfigured localnet to ready without fetching across init, ensure, and network switches', async () => {
+    mockNetwork = 'localnet';
+    await expect(initBridgeConfig()).resolves.toMatchObject({
+      network: 'localnet',
+      status: 'ready',
+      hydrated: true,
+      config: null
+    });
+    await expect(ensureBridgeConfig()).resolves.toMatchObject({
+      network: 'localnet',
+      status: 'ready',
+      hydrated: true,
+      config: null
+    });
+    expect(mockFetch).not.toHaveBeenCalled();
+    jest.advanceTimersByTime(HEALTHY_POLL_MS * 2);
+    await flush();
+    expect(mockFetch).not.toHaveBeenCalled();
+
+    // Switching from a scheduled network onto unconfigured localnet must not trigger a fetch either.
+    _resetBridgeConfigRuntimeForTest();
+    mockNetwork = 'testnet';
+    seed(4, { network: 'testnet' });
+    await initBridgeConfig();
+    mockFetch.mockClear();
+    mockNetwork = 'localnet';
+    const stop = followEffectiveNetwork();
+    await flush();
+    expect(getBridgeConfigSnapshot('localnet')).toMatchObject({
+      network: 'localnet',
+      status: 'ready',
+      hydrated: true,
+      config: null
+    });
+    jest.advanceTimersByTime(HEALTHY_POLL_MS * 2);
+    await flush();
+    expect(mockFetch).not.toHaveBeenCalled();
+    stop();
   });
 });
