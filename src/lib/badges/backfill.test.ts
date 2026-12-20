@@ -155,6 +155,123 @@ it('does not award reclaimed swaps or unavailable tasks', () => {
   expect(badgesFromHistory([row()], ['account-a'], ['first-receive', 'recovery-checked', 'miniapp-explorer'])).toEqual(
     []
   );
+  expect(
+    badgesFromHistory(
+      [
+        row({
+          type: 'bridged-send',
+          extraInputs: { provider: 'near-intents', shieldFunding: true, oneClick: { phase: 'delivered' } }
+        })
+      ],
+      ['account-a'],
+      ['miniapp-explorer']
+    )
+  ).toEqual(['miniapp-explorer']);
+  expect(
+    badgesFromHistory(
+      [
+        row({
+          id: 'usdcx-ok',
+          type: 'bridged-send',
+          extraInputs: {
+            provider: 'usdcx',
+            shieldFunding: true,
+            usdcxBurn: { phase: 'confirmed', payout: { transactionHash: '0x1234' } }
+          }
+        })
+      ],
+      ['account-a'],
+      ['miniapp-explorer']
+    )
+  ).toEqual(['miniapp-explorer']);
+  expect(
+    badgesFromHistory(
+      [
+        row({
+          id: 'usdcx-balance-ok',
+          type: 'bridged-send',
+          extraInputs: {
+            provider: 'usdcx',
+            shieldFunding: true,
+            usdcxBurn: { phase: 'confirmed', destinationBalanceConfirmed: { balance: '500', blockNumber: '9' } }
+          }
+        })
+      ],
+      ['account-a'],
+      ['miniapp-explorer']
+    )
+  ).toEqual(['miniapp-explorer']);
+  expect(
+    badgesFromHistory(
+      [
+        row({ id: 'missing-provider', type: 'bridged-send', extraInputs: { shieldFunding: true } }),
+        row({
+          id: 'unflagged-near',
+          type: 'bridged-send',
+          extraInputs: { provider: 'near-intents', oneClick: { phase: 'delivered' } }
+        }),
+        row({
+          id: 'unflagged-usdcx',
+          type: 'bridged-send',
+          extraInputs: { provider: 'usdcx', usdcxBurn: { phase: 'confirmed', payout: { transactionHash: '0x1234' } } }
+        }),
+        row({
+          id: 'unflagged-epoch',
+          type: 'bridged-send',
+          extraInputs: { provider: 'epoch', epochStatus: 'confirmed' }
+        }),
+        row({
+          id: 'unflagged-agglayer',
+          type: 'bridged-send',
+          extraInputs: { provider: 'agglayer', claimStatus: 'claimed' }
+        }),
+        row({
+          id: 'near-refunded',
+          type: 'bridged-send',
+          extraInputs: { provider: 'near-intents', shieldFunding: true, oneClick: { phase: 'refunded' } }
+        }),
+        row({
+          id: 'usdcx-burn-confirmed-unpaid',
+          type: 'bridged-send',
+          extraInputs: { provider: 'usdcx', shieldFunding: true, usdcxBurn: { phase: 'confirmed' } }
+        }),
+        row({
+          id: 'usdcx-failed',
+          type: 'bridged-send',
+          extraInputs: {
+            provider: 'usdcx',
+            shieldFunding: true,
+            usdcxBurn: { phase: 'confirmed', withdrawal: { status: 'failed' } }
+          }
+        }),
+        row({
+          id: 'usdcx-expired',
+          type: 'bridged-send',
+          extraInputs: {
+            provider: 'usdcx',
+            shieldFunding: true,
+            usdcxBurn: {
+              phase: 'confirmed',
+              withdrawal: { status: 'expired' },
+              destinationBalanceConfirmed: { balance: '500', blockNumber: '9' }
+            }
+          }
+        }),
+        row({
+          id: 'epoch-failed',
+          type: 'bridged-send',
+          extraInputs: { provider: 'epoch', shieldFunding: true, epochStatus: 'failed' }
+        }),
+        row({
+          id: 'agglayer-pending',
+          type: 'bridged-send',
+          extraInputs: { provider: 'agglayer', shieldFunding: true, claimStatus: 'pending' }
+        })
+      ],
+      ['account-a'],
+      ['miniapp-explorer']
+    )
+  ).toEqual([]);
 });
 
 function source(earned: BadgeId[] = []): BadgeBackfillSource {
@@ -171,7 +288,7 @@ it('reads saved awards before history and queries only missing tasks', async () 
   const testSource = source(['first-deposit']);
   testSource.readTransactions = jest.fn(async wanted => {
     expect(testSource.readAwards).toHaveBeenCalledTimes(1);
-    expect(wanted).toEqual(['first-send', 'first-swap']);
+    expect(wanted).toEqual(['first-send', 'first-swap', 'miniapp-explorer']);
     return [row()];
   });
   await backfillWalletBadges(testSource);
