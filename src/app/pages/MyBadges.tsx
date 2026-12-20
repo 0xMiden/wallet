@@ -12,6 +12,7 @@ import { SubPageLayout } from 'components/ui/SubPageLayout';
 import type { BadgeId } from 'lib/badges/types';
 import { useBadgeBackfill } from 'lib/badges/useBadgeBackfill';
 import { useMarkWalletBadgesViewed, useWalletBadges } from 'lib/badges/useWalletBadges';
+import { isSwapEnabled } from 'lib/feature-flags';
 import { useNetwork } from 'lib/miden/front';
 import { MIDEN_NETWORK_NAME } from 'lib/miden-chain/constants';
 import { hapticLight } from 'lib/mobile/haptics';
@@ -31,7 +32,10 @@ const BadgeCard: React.FC<{ badge: BadgeDefinition; earned: boolean }> = ({ badg
   const { t } = useTranslation();
   const reduceMotion = useReducedMotion();
   const [spins, setSpins] = React.useState(0);
-  const actionPath = !earned && badge.available ? BADGE_ACTION_PATHS[badge.id] : undefined;
+  const actionPath =
+    !earned && badge.available && (badge.id !== 'first-swap' || isSwapEnabled())
+      ? BADGE_ACTION_PATHS[badge.id]
+      : undefined;
   const content = (
     <>
       {/* An earned badge spins a full turn on each tap, like flipping a coin. */}

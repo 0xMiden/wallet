@@ -22,6 +22,11 @@ jest.mock('lib/badges/useWalletBadges', () => ({
   useWalletBadges: () => mockEarned,
   useMarkWalletBadgesViewed: jest.fn()
 }));
+let mockSwapEnabled = true;
+jest.mock('lib/feature-flags', () => ({
+  ...jest.requireActual<typeof import('lib/feature-flags')>('lib/feature-flags'),
+  isSwapEnabled: () => mockSwapEnabled
+}));
 jest.mock('lib/miden/front', () => ({ useNetwork: () => ({ id: mockNetworkId }) }));
 jest.mock('lib/mobile/haptics', () => ({ hapticLight: jest.fn() }));
 const mockNavigate = jest.fn();
@@ -53,6 +58,7 @@ jest.mock('components/ui', () => ({
 afterEach(() => {
   mockNetworkId = 'testnet';
   mockEarned = [];
+  mockSwapEnabled = true;
   jest.clearAllMocks();
 });
 
@@ -134,4 +140,12 @@ it('takes an unearned, available badge to the page that earns it', () => {
     'bg-negative-tint',
     'text-negative-tint-ink'
   );
+});
+
+it('hides the first-swap action button when swap is disabled', () => {
+  mockSwapEnabled = false;
+  render(<MyBadges />);
+  expect(screen.getByTestId('badge-card-first-swap')).toBeInTheDocument();
+  expect(screen.queryByTestId('badge-action-first-swap')).toBeNull();
+  expect(screen.getByTestId('badge-action-first-send')).toBeInTheDocument();
 });
