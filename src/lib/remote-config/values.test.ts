@@ -943,45 +943,25 @@ describe('getters', () => {
 });
 
 describe('selectBurnerShieldEnabled and isBurnerShieldEnabled', () => {
-  const readyWith = (features: Partial<BridgeConfig['features']>): BridgeConfigSnapshot => ({
-    network: 'testnet',
-    status: 'ready',
-    config: {
-      network: 'testnet',
-      version: 1,
-      'bridge-providers': { epoch: {}, agglayer: {}, usdcx: {} },
-      supportedEvmChains: {},
-      swap: {},
-      features: { earn: false, nearIntents: false, ...features }
-    },
-    derived: null,
-    lastFetch: null
-  });
+  const off = snapshot({ ...CONFIG, features: { ...CONFIG.features, burnerShield: false } });
+  const on = snapshot({ ...CONFIG, features: { ...CONFIG.features, burnerShield: true } });
+  const loading: BridgeConfigSnapshot = { ...on, status: 'loading' };
 
   it('fails closed unless status is ready and features.burnerShield is explicitly true', () => {
-    const loading: BridgeConfigSnapshot = { ...readyWith({ burnerShield: true }), status: 'loading' };
     expect(selectBurnerShieldEnabled(loading)).toBe(false);
-    expect(
-      selectBurnerShieldEnabled({ network: 'testnet', status: 'ready', config: null, derived: null, lastFetch: null })
-    ).toBe(false);
-    expect(selectBurnerShieldEnabled(readyWith({}))).toBe(false);
-    expect(selectBurnerShieldEnabled(readyWith({ burnerShield: false }))).toBe(false);
-    expect(selectBurnerShieldEnabled(readyWith({ burnerShield: true }))).toBe(true);
+    expect(selectBurnerShieldEnabled(EMPTY)).toBe(false);
+    expect(selectBurnerShieldEnabled(snapshot())).toBe(false);
+    expect(selectBurnerShieldEnabled(off)).toBe(false);
+    expect(selectBurnerShieldEnabled(on)).toBe(true);
   });
 
   it('reflects the runtime snapshot without throwing while loading', () => {
-    const mocked = getBridgeConfigSnapshot as jest.MockedFunction<typeof getBridgeConfigSnapshot>;
-    const prev = mocked.getMockImplementation();
-    try {
-      mocked.mockReturnValue({ ...readyWith({ burnerShield: true }), status: 'loading' });
-      expect(isBurnerShieldEnabled()).toBe(false);
-      mocked.mockReturnValue(readyWith({ burnerShield: false }));
-      expect(isBurnerShieldEnabled()).toBe(false);
-      mocked.mockReturnValue(readyWith({ burnerShield: true }));
-      expect(isBurnerShieldEnabled()).toBe(true);
-    } finally {
-      if (prev) mocked.mockImplementation(prev);
-      else mocked.mockReset();
-    }
+    const mocked = jest.mocked(getBridgeConfigSnapshot);
+    mocked.mockReturnValue(loading);
+    expect(isBurnerShieldEnabled()).toBe(false);
+    mocked.mockReturnValue(off);
+    expect(isBurnerShieldEnabled()).toBe(false);
+    mocked.mockReturnValue(on);
+    expect(isBurnerShieldEnabled()).toBe(true);
   });
 });
