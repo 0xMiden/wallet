@@ -1,3 +1,4 @@
+import { errorNameOf } from 'lib/miden/back/offscreen-codec';
 import { DELEGATED_PROVE_TIMEOUT_MS } from 'lib/miden/sdk/delegated-prove-timeout';
 import { errorMessageParts, isWasmTrap, markErrorBeforeSubmit, someInCauseChain } from 'lib/miden/sdk/sdk-error-code';
 import { WASM_LOCK_WATCHDOG_MS } from 'lib/miden/sdk/wasm-client-poison';
@@ -122,36 +123,17 @@ const staleProofPaceOf = (provePace: number): StaleProofPace =>
 const staleProofReexecutionsOf = (reexecutions: number): StaleProofReexecutions =>
   reexecutions === 0 ? '0' : reexecutions === 1 ? '1' : '2';
 
-const safeErrorName = (value: unknown): string | undefined => {
-  if (typeof value !== 'object' || value === null) return undefined;
-  try {
-    const name = Reflect.get(value, 'name');
-    return typeof name === 'string' && name.length > 0 ? name : undefined;
-  } catch {
-    return undefined;
-  }
-};
-
 const classifyTipReadError = (
   error: unknown,
   isUnsettledTipRead?: (error: unknown) => boolean
 ): ProofFreshnessErrorClass => {
   if (someInCauseChain(error, isWasmTrap)) return 'wasm_trap';
-  if (
-    isUnsettledTipRead !== undefined &&
-    someInCauseChain(error, link => {
-      try {
-        return isUnsettledTipRead(link);
-      } catch {
-        return false;
-      }
-    })
-  ) {
+  if (isUnsettledTipRead !== undefined && someInCauseChain(error, isUnsettledTipRead)) {
     return 'unsettled_read_cap';
   }
   const parts = errorMessageParts(error).map(part => part.toLowerCase());
   if (
-    someInCauseChain(error, link => safeErrorName(link) === 'RpcTimeoutError') ||
+    someInCauseChain(error, link => errorNameOf(link) === 'RpcTimeoutError') ||
     parts.some(
       part =>
         part.includes('timed out') ||
