@@ -64,7 +64,7 @@ describe('Alert', () => {
     it('renders Error variant with correct styles', () => {
       const { container } = render(<Alert variant={AlertVariant.Error} />);
 
-      expect(container.firstChild).toHaveClass('bg-red-50');
+      expect(container.firstChild).toHaveClass('bg-negative-tint', 'text-negative-tint-ink');
       expect(screen.getByTestId('icon')).toHaveAttribute('data-name', 'CloseCircleFill');
     });
 

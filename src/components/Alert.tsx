@@ -32,8 +32,8 @@ const propsPerVariant = {
   },
   [AlertVariant.Error]: {
     icon: IconName.CloseCircleFill,
-    color: colors.yellow[500],
-    backgroundColor: 'bg-red-50 dark:bg-red-500/15'
+    color: 'var(--ds-negative-tint-ink)',
+    backgroundColor: 'bg-negative-tint text-negative-tint-ink'
   },
   [AlertVariant.Success]: {
     icon: IconName.CheckboxCircleFill,
