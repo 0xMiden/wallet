@@ -140,7 +140,9 @@ const App: FC<AppProps> = ({ env }) => {
                                   <OpenLinkPrompt />
                                   <BreadConnectPrompt />
                                   <RedPacketClaimPrompt />
-                                  <BadgeEarnedSheet />
+                                  <Suspense fallback={null}>
+                                    <BadgeEarnedSheet />
+                                  </Suspense>
                                   <PageRouter />
                                 </UpdateNotificationProvider>
                               </DappBrowserProvider>
@@ -152,7 +154,9 @@ const App: FC<AppProps> = ({ env }) => {
                                 <GuardianRecoveryProvider />
                                 <PendingDepositArrivalWatcher />
                                 <RedPacketClaimPrompt />
-                                <BadgeEarnedSheet />
+                                <Suspense fallback={null}>
+                                  <BadgeEarnedSheet />
+                                </Suspense>
                                 <PageRouter />
                               </UpdateNotificationProvider>
                             )}

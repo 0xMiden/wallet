@@ -1,4 +1,4 @@
-import React, { FC, useCallback, useEffect, useState } from 'react';
+import React, { FC, useCallback, useEffect, useRef, useState } from 'react';
 
 import { motion, useReducedMotion } from 'framer-motion';
 import { useTranslation } from 'react-i18next';
@@ -17,6 +17,7 @@ import { useWalletBadges } from 'lib/badges/useWalletBadges';
 import { useMidenContext } from 'lib/miden/front';
 import { useStorage } from 'lib/miden/front/storage';
 import { useWalletStore } from 'lib/store';
+import { onStorageCleared } from 'lib/storage-cleared';
 import { Drawer, DrawerContent, DrawerDescription, DrawerTitle } from 'lib/ui/drawer';
 import { cn } from 'lib/ui/util';
 import { navigate, useLocation } from 'lib/woozie';
@@ -31,6 +32,9 @@ const BADGES_PATH = '/me/badges';
  * sheet the user just closed while its seen write is still landing.
  */
 const closedThisSession = new Set<BadgeId>();
+onStorageCleared(() => {
+  closedThisSession.clear();
+});
 
 /** Timeline, in seconds from the sheet opening: the sheet settles, the lock falls off, the colour comes in. */
 const LOCK_OFF_AT = 0.45;
@@ -171,6 +175,29 @@ export const BadgeEarnedSheet: FC = () => {
   const [seen] = useStorage<unknown>(BADGE_SEEN_STORAGE_KEY, null);
   const [showing, setShowing] = useState<BadgeDefinition | null>(null);
   const [open, setOpen] = useState(false);
+  const currentRef = useRef(true);
+  const navTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    currentRef.current = true;
+    const stopReset = onStorageCleared(() => {
+      currentRef.current = false;
+      if (navTimerRef.current !== null) {
+        clearTimeout(navTimerRef.current);
+        navTimerRef.current = null;
+      }
+      setOpen(false);
+      setShowing(null);
+    });
+    return () => {
+      currentRef.current = false;
+      if (navTimerRef.current !== null) {
+        clearTimeout(navTimerRef.current);
+        navTimerRef.current = null;
+      }
+      stopReset();
+    };
+  }, []);
 
   const walletOpen =
     resolveRootView({ locked, ready, hydrated, finishingOnboarding }) === 'app' &&
@@ -190,7 +217,11 @@ export const BadgeEarnedSheet: FC = () => {
     : undefined;
 
   useEffect(() => {
-    if (open || !walletOpen || !next) return;
+    if (!walletOpen) {
+      if (open) setOpen(false);
+      return;
+    }
+    if (open || !next) return;
     setShowing(next);
     setOpen(true);
   }, [open, walletOpen, next]);
@@ -202,9 +233,21 @@ export const BadgeEarnedSheet: FC = () => {
       if (!showing) return;
       closedThisSession.add(showing.id);
       setOpen(false);
-      void markBadgesViewed([showing.id]).catch(error => console.warn('[badges] could not mark badge viewed', error));
+      const isCurrent = () => currentRef.current;
+      void markBadgesViewed([showing.id], isCurrent).catch(error =>
+        console.warn('[badges] could not mark badge viewed', error)
+      );
+      if (navTimerRef.current !== null) {
+        clearTimeout(navTimerRef.current);
+        navTimerRef.current = null;
+      }
       // The page opens once the sheet is on its way down, so the two never move against each other.
-      if (then) setTimeout(then, 120);
+      if (then) {
+        navTimerRef.current = setTimeout(() => {
+          navTimerRef.current = null;
+          if (currentRef.current) then();
+        }, 120);
+      }
     },
     [showing]
   );
