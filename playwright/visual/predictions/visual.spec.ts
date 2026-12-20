@@ -104,19 +104,34 @@ test('captures redesigned navigation + full predictions visual matrix locally un
   await page.goto('/?screen=nav-home&state=active&surface=mobile&unread=1&dark=1');
   await expect(marketsBtn).toBeVisible();
   await assertNoHorizontalOverflow(page);
-  const navButtons = page.locator('[data-tabbar-footer] nav button');
+  const nav = page.locator('[data-tabbar-footer] nav');
+  const navRect = (await nav.boundingBox())!;
+  expect(navRect.x).toBeGreaterThanOrEqual(0);
+  expect(navRect.x + navRect.width).toBeLessThanOrEqual(375);
+  const navButtons = nav.locator('button');
   await expect(navButtons).toHaveCount(4);
   const navLabels = await navButtons.evaluateAll(buttons =>
-    buttons.map(el => ({
-      name: (el.getAttribute('aria-label') ?? '').split(',')[0],
-      right: el.getBoundingClientRect().right,
-      left: el.getBoundingClientRect().left
-    }))
+    buttons.map(el => {
+      const rect = el.getBoundingClientRect();
+      return {
+        name: (el.getAttribute('aria-label') ?? '').split(',')[0],
+        left: rect.left,
+        right: rect.right,
+        width: rect.width,
+        height: rect.height,
+        visibleText: Array.from(el.querySelectorAll(':not(.sr-only)')).some(
+          node => node.children.length === 0 && (node.textContent ?? '').trim() !== ''
+        )
+      };
+    })
   );
   expect(navLabels.map(l => l.name)).toEqual(['Home', 'Activity', 'Explore', 'Profile']);
   for (const entry of navLabels) {
-    expect(entry.left).toBeGreaterThanOrEqual(0);
-    expect(entry.right).toBeLessThanOrEqual(375);
+    expect(entry.left).toBeGreaterThanOrEqual(navRect.x - 0.5);
+    expect(entry.right).toBeLessThanOrEqual(navRect.x + navRect.width + 0.5);
+    expect(entry.width).toBeGreaterThanOrEqual(43.5);
+    expect(entry.height).toBeGreaterThanOrEqual(43.5);
+    expect(entry.visibleText).toBe(false);
   }
   await snap(page, 'nav-03-home-375-mobile-expanded-dark.png');
 
@@ -157,7 +172,7 @@ test('captures redesigned navigation + full predictions visual matrix locally un
   await assertNoHorizontalOverflow(page);
   await snap(page, 'nav-06-activity-search-400-dark.png');
 
-  // nav-07 & nav-08: PredictionsRoot inside pushed /markets screen (Back button visible, no BottomNav)
+  // nav-07 & nav-08: PredictionsRoot in standalone harness (Back button visible; router footer absence is checked in predictions.spec.ts and PageRouter.test.tsx)
   await page.goto('/?screen=nav-predictions-tab&state=active&surface=mobile&unread=1&dark=1');
   await expect(page.getByTestId('predictions-root')).toBeVisible();
   await expect(page.getByTestId('page-back')).toBeVisible();
