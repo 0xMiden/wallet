@@ -15,7 +15,7 @@ import { resolveSpendsUsd } from './valuation';
 jest.mock('lib/token-list/runtime', () => ({
   ensureTokenPriceAssets: jest.fn(async () => 'ready'),
   loadTokenPriceAssets: jest.fn(async () => new Map([['mtst1ar3nfx83zanxz5ftttzdakrwcuw5fcz0', 'ETH']])),
-  peekTokenBaskets: jest.fn(() => null),
+  peekDeclaredBasketFaucetIds: jest.fn(() => new Set<string>()),
   peekTokenPriceAssets: () => new Map([['mtst1ar3nfx83zanxz5ftttzdakrwcuw5fcz0', 'ETH']])
 }));
 jest.mock('lib/miden-chain/native-asset', () => ({

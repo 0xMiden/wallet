@@ -5,6 +5,7 @@ import {
   loadTokenPriceAssets,
   loadVerifiedFaucetIds,
   onTokenListUpdated,
+  peekDeclaredBasketFaucetIds,
   peekTokenBaskets,
   peekTokenDecimals,
   peekTokenPriceAssets
@@ -197,11 +198,14 @@ it('loads the baskets and decimals with the price assets', async () => {
   );
   fetchMock.mockResolvedValue(response({ ...body, tokens }));
   expect(peekTokenBaskets('devnet')).toBeUndefined();
+  expect(peekDeclaredBasketFaucetIds('devnet')).toBeUndefined();
   await loadTokenPriceAssets('devnet');
   expect(peekTokenBaskets('devnet')).toBeNull();
+  expect(peekDeclaredBasketFaucetIds('devnet')).toBeNull();
   await flush();
   await loadTokenPriceAssets('devnet');
   expect(peekTokenBaskets('devnet')).toEqual(new Map([['basket', ['coin']]]));
+  expect(peekDeclaredBasketFaucetIds('devnet')).toEqual(new Set(['basket']));
   expect(peekTokenDecimals('devnet')).toEqual(
     new Map([
       ['coin', 8],
@@ -209,6 +213,7 @@ it('loads the baskets and decimals with the price assets', async () => {
     ])
   );
   expect(peekTokenBaskets('localnet')).toBeNull();
+  expect(peekDeclaredBasketFaucetIds('localnet')).toBeNull();
 });
 
 describe('ensureTokenPriceAssets', () => {

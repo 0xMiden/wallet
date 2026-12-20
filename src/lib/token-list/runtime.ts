@@ -25,6 +25,7 @@ interface LoadedList {
   priceAssets: Map<string, string> | null;
   faucetsBySymbol: Map<string, string> | null;
   baskets: Map<string, string[]> | null;
+  declaredBasketIds: Set<string> | null;
   decimals: Map<string, number> | null;
   symbols: Map<string, string> | null;
 }
@@ -92,6 +93,7 @@ async function readList(network: string): Promise<LoadedList> {
     priceAssets: bundled?.priceAssets ?? null,
     faucetsBySymbol: bundled?.faucetsBySymbol ?? null,
     baskets: bundled?.baskets ?? null,
+    declaredBasketIds: bundled?.declaredBasketIds ?? null,
     decimals: bundled?.decimals ?? null,
     symbols: bundled?.symbols ?? null
   };
@@ -236,6 +238,15 @@ export function peekTokenPriceAssets(network: string): Map<string, string> | nul
 export function peekTokenBaskets(network: string): Map<string, string[]> | null | undefined {
   if (network === MIDEN_NETWORK_NAME.LOCALNET) return null;
   return settled.get(network)?.baskets;
+}
+
+/**
+ * Every faucet id declaring a non-nullish `basket` field in the last loaded list (`TokenList.declaredBasketIds`),
+ * including entries omitted from `baskets`, or undefined before the first load completes.
+ */
+export function peekDeclaredBasketFaucetIds(network: string): Set<string> | null | undefined {
+  if (network === MIDEN_NETWORK_NAME.LOCALNET) return null;
+  return settled.get(network)?.declaredBasketIds;
 }
 
 /** Each listed token's decimals (`TokenList.decimals`), by faucet id as the list spells it, or undefined before. */

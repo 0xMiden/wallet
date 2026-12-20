@@ -25,7 +25,7 @@ import { initBridgeConfig } from 'lib/remote-config/runtime';
 import {
   ensureTokenPriceAssets,
   loadTokenPriceAssets,
-  peekTokenBaskets,
+  peekDeclaredBasketFaucetIds,
   peekTokenPriceAssets
 } from 'lib/token-list/runtime';
 
@@ -41,7 +41,7 @@ jest.mock('lib/token-list/runtime', () => ({
         ['mtst1ar3nfx83zanxz5ftttzdakrwcuw5fcz0', 'ETH']
       ])
   ),
-  peekTokenBaskets: jest.fn(() => null),
+  peekDeclaredBasketFaucetIds: jest.fn(() => new Set<string>()),
   peekTokenPriceAssets: jest.fn(
     () =>
       new Map([
@@ -456,7 +456,7 @@ describe('resolveSpendsUsd', () => {
     jest
       .mocked(peekTokenPriceAssets)
       .mockReturnValue(new Map([['mtst1basket', 'BLUEDW'], ...(defaultAssets?.('testnet') ?? [])]));
-    jest.mocked(peekTokenBaskets).mockReturnValue(new Map([['mtst1basket', [TEST_TOKEN_IETH.faucetId]]]));
+    jest.mocked(peekDeclaredBasketFaucetIds).mockReturnValue(new Set(['mtst1basket']));
     jest.mocked(hasNoUsdMarket).mockImplementation(symbol => symbol === 'BLUEDW');
     try {
       mockedMetadata.mockResolvedValue(base('BLUEDW', 6));
@@ -467,8 +467,37 @@ describe('resolveSpendsUsd', () => {
       expect(mockedPrice).not.toHaveBeenCalledWith('BLUEDW', 10);
     } finally {
       jest.mocked(peekTokenPriceAssets).mockImplementation(defaultAssets);
-      jest.mocked(peekTokenBaskets).mockReturnValue(null);
+      jest.mocked(peekDeclaredBasketFaucetIds).mockReturnValue(new Set());
       jest.mocked(hasNoUsdMarket).mockImplementation(() => false);
+    }
+  });
+
+  it('refuses a declared basket token even without a price symbol or when basket snapshot is missing', async () => {
+    jest.mocked(peekDeclaredBasketFaucetIds).mockReturnValueOnce(new Set(['mtst1unpricedbasket']));
+    mockedMetadata.mockResolvedValue(base('bsk', 6));
+    await expect(
+      resolveSpendsUsd([{ faucetId: 'mtst1unpricedbasket', amount: 1_000_000n }], 10)
+    ).rejects.toBeInstanceOf(SpendingLimitPriceUnavailableError);
+
+    jest.mocked(peekDeclaredBasketFaucetIds).mockReturnValueOnce(null);
+    mockedMetadata.mockResolvedValue(base('CUSTOM', 6));
+    await expect(resolveSpendsUsd([{ faucetId: 'mtst1custom', amount: 1_000_000n }], 10)).rejects.toBeInstanceOf(
+      SpendingLimitPriceUnavailableError
+    );
+  });
+
+  it('snapshots declared basket ids before metadata awaits so a mid-valuation clear cannot fail open', async () => {
+    jest.mocked(peekDeclaredBasketFaucetIds).mockReturnValueOnce(new Set(['mtst1basket']));
+    try {
+      mockedMetadata.mockImplementationOnce(async () => {
+        jest.mocked(peekDeclaredBasketFaucetIds).mockReturnValue(null);
+        return base('BLUEDW', 6);
+      });
+      await expect(resolveSpendsUsd([{ faucetId: 'mtst1basket', amount: 1_000_000n }], 10)).rejects.toBeInstanceOf(
+        SpendingLimitPriceUnavailableError
+      );
+    } finally {
+      jest.mocked(peekDeclaredBasketFaucetIds).mockReturnValue(new Set());
     }
   });
 

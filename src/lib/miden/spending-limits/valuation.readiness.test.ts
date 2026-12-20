@@ -434,6 +434,42 @@ describe('resolveSpendsUsd pricing readiness integration', () => {
     expect(mockedPrice).not.toHaveBeenCalledWith('BLUEDW', 10);
   });
 
+  it('refuses a declared basket omitted from usable baskets or lacking a valid price symbol', async () => {
+    seedStoredBridgeConfig('mainnet');
+    storageData.set('token_list_cache_v2:mainnet', {
+      fetchedAt: NOW_MS,
+      body: {
+        name: 'Miden Mainnet Verified Tokens',
+        timestamp: '2026-10-26T12:08:51.000Z',
+        version: { major: 1, minor: 0, patch: 0 },
+        tokens: [
+          {
+            network: 'mainnet',
+            faucetId: MAINNET_ETH_FAUCET,
+            symbol: 'IETH',
+            name: 'IETH',
+            decimals: 8,
+            binanceAsset: 'ETH'
+          },
+          {
+            network: 'mainnet',
+            faucetId: MAINNET_BASKET_FAUCET,
+            symbol: 'bluedw',
+            name: 'Unpriced Dropped Basket',
+            decimals: 6,
+            basket: { constituents: ['mm1qmissing0000000000000000000000000000'] }
+          }
+        ]
+      }
+    });
+    mockedMetadata.mockResolvedValue({ symbol: 'bluedw', decimals: 6, name: 'Unpriced Dropped Basket' });
+    mockedHasNoUsdMarket.mockImplementation(symbol => symbol === 'bluedw');
+
+    await expect(
+      resolveSpendsUsd([{ faucetId: MAINNET_BASKET_FAUCET, amount: 1_000_000n }], 10)
+    ).rejects.toBeInstanceOf(SpendingLimitPriceUnavailableError);
+  });
+
   it('continues valuing localnet native USDCX and E2E fixture spends without a remote bridge config or token list', async () => {
     mockNetwork = 'localnet';
     process.env.MIDEN_E2E_TEST = 'true';
