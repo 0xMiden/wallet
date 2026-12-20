@@ -262,6 +262,10 @@ describe('TransactionSuccess', () => {
     expect(container.textContent).toContain('to');
     expect(container.textContent).toContain('txIdLabel');
     expect(container.textContent).toContain('0xabcdef1234567890');
+    const explorerBtn = container.querySelector('button[aria-label="viewOnMidenscan"]') as HTMLButtonElement;
+    expect(explorerBtn).not.toBeNull();
+    explorerBtn.click();
+    expect(onViewExplorer).toHaveBeenCalledTimes(1);
 
     act(() => root.unmount());
   });
@@ -646,6 +650,8 @@ describe('TransactionSuccess', () => {
     );
     try {
       expect(container.textContent).toContain('5 AAA, 3 BBB');
+      expect(container.textContent).toContain('Total Accepted');
+      expect(container.textContent).not.toContain('youReceived');
       expect(container.textContent).not.toContain('$10');
       expect(container.querySelector('[data-testid="token-usd-value"]')).toBeNull();
     } finally {

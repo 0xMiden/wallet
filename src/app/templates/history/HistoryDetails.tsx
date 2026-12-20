@@ -1159,6 +1159,7 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
     entry !== null &&
     isReceiveEntry(entry) &&
     !isBridge &&
+    !spansMultipleAssets &&
     entry.status === ITransactionStatus.Completed &&
     !entry.isUnconfirmed &&
     !entry.isCancelled &&

@@ -52,7 +52,9 @@ export const SendSuccess: FC<TransactionSuccessProps> = ({ transaction, txHash, 
     return transaction?.noteId ? [transaction.noteId] : undefined;
   }, [isConsume, transaction?.noteId, transaction?.noteIds]);
 
-  const activityLayout = (transaction?.type === 'send' || isConsume) && amountText !== undefined;
+  const spansMultipleAssets = (transaction?.assetTotals?.length ?? 0) > 1;
+  const activityLayout =
+    (transaction?.type === 'send' || isConsume) && amountText !== undefined && !spansMultipleAssets;
   const rows = useMemo(
     () =>
       activityLayout
@@ -104,7 +106,6 @@ export const SendSuccess: FC<TransactionSuccessProps> = ({ transaction, txHash, 
       )}
     </span>
   );
-  const spansMultipleAssets = (transaction?.assetTotals?.length ?? 0) > 1;
   const usdCaption =
     !spansMultipleAssets && transaction?.amount !== undefined && hasKnownScale(tokenMetadata) ? (
       <TokenUsdValue
