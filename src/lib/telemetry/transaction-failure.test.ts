@@ -2397,6 +2397,34 @@ describe('every identity the reporter coins sits in a documented list', () => {
     expect(BROAD_CATEGORY_ERRORS.map(([kind]) => kind).sort()).toEqual([...(TELEMETRY_ERROR_KINDS ?? [])].sort());
   });
 
+  it('reports an unverified consume-note authentication error as unknown without leaking its note id', async () => {
+    const canaryNoteId = '0x0123abcd0123abcd';
+    const error = Object.assign(
+      new Error(
+        `consume_notes: note ${canaryNoteId} could not be authenticated: its inclusion proof was imported but the local store could not verify it against the chain even after a sync`
+      ),
+      {
+        name: 'ConsumeNoteNotAuthenticatedError',
+        code: 'consume_notes_note_not_authenticated'
+      }
+    );
+    reportTransactionFailure({
+      type: 'consume',
+      stage: 'creating-proposal',
+      entryPoint: 'swap_settlement',
+      lastDeferral: 'guardian_backpressure',
+      error
+    });
+    const message = await reportedMessage();
+    expect(reportedIdentity(message)).toBe('unknown');
+    expect(message).toContain('; point pipeline; unknown; thrown error. authentication');
+    expect(message).not.toContain('; storage.');
+    expect(message).not.toContain(canaryNoteId);
+    expect(message).not.toContain('local store');
+    expect(message).not.toContain('could not be authenticated');
+    expect(documentedIdentity(reportedIdentity(message))).toBe(true);
+  });
+
   it.each([
     ['alone', () => new Error('assertion failed with error code: 15404814807981965102')],
     [

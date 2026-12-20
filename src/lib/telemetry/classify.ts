@@ -11,6 +11,12 @@ const PROVING = /(?:^|[^ap])prov(?:e|ing)/;
 // A character class rather than a lookbehind, as for PROVING.
 const STORAGE = /quota|indexeddb|objectstore|(?:^|[^a-z])store/;
 
+// @openzeppelin/miden-multisig-client reports ConsumeNoteNotAuthenticatedError
+// with "the local store could not verify it" when an imported inclusion proof
+// still cannot be verified after sync, not when browser storage fails.
+const UNVERIFIED_NOTE_PROOF =
+  /consume_notes: note [^\s:]+ could not be authenticated: its inclusion proof was imported but the local store could not verify it against the chain even after a sync/g;
+
 /**
  * Map an error to a broad category. The message is inspected but NEVER
  * returned — the return type is a closed union, so no caught text can reach
@@ -33,7 +39,7 @@ export function classifyError(error: unknown): TelemetryErrorKind {
   if (message.includes('failed to fetch') || message.includes('network')) return 'network';
   if (message.includes('rpc')) return 'rpc';
   if (PROVING.test(message)) return 'proving';
-  if (STORAGE.test(message)) return 'storage';
+  if (STORAGE.test(message.replace(UNVERIFIED_NOTE_PROOF, ' '))) return 'storage';
   if (message.includes('password') || message.includes('unauthor') || message.includes('biometric')) return 'auth';
   if (message.includes('invalid') || message.includes('must be') || message.includes('required')) return 'validation';
   return 'unknown';
