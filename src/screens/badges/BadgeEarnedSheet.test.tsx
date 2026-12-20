@@ -7,18 +7,26 @@ import { storageCleared } from 'lib/storage-cleared';
 import { BadgeEarnedSheet } from './BadgeEarnedSheet';
 
 jest.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
+let mockReducedMotion = true;
+const capturedMotionProps: Array<{ animate?: Record<string, unknown>; transition?: Record<string, unknown> }> = [];
 jest.mock('framer-motion', () => {
   const ReactActual = jest.requireActual('react');
   const motion = new Proxy(
     {},
     {
       get: (_t, tag: string) => (props: Record<string, unknown>) => {
-        const { initial: _i, animate: _a, transition: _tr, exit: _e, ...rest } = props;
+        const { initial: _i, animate, transition, exit: _e, ...rest } = props;
+        if (animate || transition) {
+          capturedMotionProps.push({
+            animate: animate as Record<string, unknown> | undefined,
+            transition: transition as Record<string, unknown> | undefined
+          });
+        }
         return ReactActual.createElement(tag, rest);
       }
     }
   );
-  return { motion, useReducedMotion: () => true };
+  return { motion, useReducedMotion: () => mockReducedMotion };
 });
 let mockPathname = '/';
 const mockNavigate = jest.fn();
@@ -78,6 +86,8 @@ describe('BadgeEarnedSheet', () => {
     mockSeen = [];
     mockPendingStorage = false;
     mockOnOpenChange = undefined;
+    mockReducedMotion = true;
+    capturedMotionProps.length = 0;
     jest.clearAllMocks();
     storageCleared();
   });
@@ -213,5 +223,20 @@ describe('BadgeEarnedSheet', () => {
       jest.advanceTimersByTime(60);
     });
     expect(mockNavigate).toHaveBeenCalledWith('/me/badges');
+  });
+
+  it('never pairs a multi-keyframe animation array with a spring transition when motion is enabled', () => {
+    mockReducedMotion = false;
+    render(<BadgeEarnedSheet />);
+    expect(capturedMotionProps.length).toBeGreaterThan(0);
+    const multiKeyframeEntries = capturedMotionProps.filter(entry =>
+      Object.values(entry.animate ?? {}).some(v => Array.isArray(v) && v.length > 2)
+    );
+    expect(multiKeyframeEntries.length).toBeGreaterThan(0);
+    expect(multiKeyframeEntries.map(entry => entry.transition?.type)).not.toContain('spring');
+    const scalePop = capturedMotionProps.find(
+      entry => Array.isArray(entry.animate?.scale) && entry.animate.scale.length === 3
+    );
+    expect(scalePop?.transition?.times).toHaveLength(3);
   });
 });
