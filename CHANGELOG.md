@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.19.7 (TBD)
+
+- [FIX][all] Refuse to propose, prove, or submit a Red Packet reclaim when every input note was already spent or invalid instead of submitting an empty transaction and paying its fee.
+
 ## 1.19.6 (2026-12-20)
 
 - [FIX][all] Skip full account reads during Guardian sync when the account is unchanged (#2556).

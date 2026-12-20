@@ -1593,6 +1593,50 @@ describe('MultisigService', () => {
       });
       expect(createProposal).not.toHaveBeenCalled();
     });
+
+    it('refuses to propose a tolerant reclaim when execution dropped every input note', async () => {
+      currentWasmHold = { id: 1 };
+      const freeRequest = jest.fn();
+      const freeSummary = jest.fn();
+      const freeNotes = jest.fn();
+      mockTransactionRequestDeserialize.mockImplementationOnce(() => ({
+        ignoresInvalidInputNotes: () => true,
+        expectedOutputOwnNotes: () => [],
+        free: freeRequest
+      }));
+      mockExecuteForSummaryAtTip.mockImplementationOnce(async () => ({
+        inputNotes: () => ({ isEmpty: () => true, free: freeNotes }),
+        serialize: () => new Uint8Array([0xab]),
+        toCommitment: () => ({ toHex: () => SUMMARY_COMMITMENT, free: () => {} }),
+        free: freeSummary
+      }));
+      const createProposal = jest.fn(async () => ({ kind: 'custom', id: SUMMARY_COMMITMENT }));
+      const service = new MultisigService(makeMultisig({ createProposal }) as never, {} as never, 'https://x');
+      mockBuildClaimPacketConsumeRequest.mockResolvedValueOnce(new Uint8Array([5, 6, 7]));
+
+      await expect(
+        service.createClaimPacketConsumeProposal([
+          {
+            packId: 'pack-empty-reclaim',
+            slotIndex: 0,
+            noteId: '0xn0',
+            faucetId: '0xf1',
+            amount: '100',
+            senderAccountId: 'acc-id',
+            serialHex: `0x${'11'.repeat(32)}`,
+            digestHex: `0x${'22'.repeat(32)}`,
+            tag: 1,
+            createdAtBlock: 10,
+            reclaimHeight: 50,
+            isReclaim: true
+          }
+        ])
+      ).rejects.toMatchObject({ name: 'EmptyIgnoredInputNotesError' });
+      expect(createProposal).not.toHaveBeenCalled();
+      expect(freeNotes).toHaveBeenCalledTimes(1);
+      expect(freeSummary).toHaveBeenCalledTimes(1);
+      expect(freeRequest).toHaveBeenCalledTimes(1);
+    });
   });
 
   describe('signing helpers', () => {

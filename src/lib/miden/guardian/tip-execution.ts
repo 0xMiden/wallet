@@ -6,6 +6,7 @@ import {
 } from '@openzeppelin/miden-multisig-client';
 
 import { syncAndRecordFeeFaucet } from 'lib/miden/sdk/sync-and-record-fee-faucet';
+import { readWasmHandle } from 'lib/miden/sdk/wasm-handle';
 
 /**
  * A hand-built proposal request with no multisig auth args binds no block, and the Guardian
@@ -17,6 +18,41 @@ export class UnboundGuardianRequestError extends Error {
     this.name = 'UnboundGuardianRequestError';
   }
 }
+
+/**
+ * A request built with `ignoreInvalidInputNotes()` dropped every input note at execution time and creates no own
+ * output notes, so proposing, proving, or submitting it would pay a fee for a no-op transaction.
+ */
+export class EmptyIgnoredInputNotesError extends Error {
+  constructor() {
+    super('No valid input notes remain to consume; all input notes were already spent or invalid');
+    this.name = 'EmptyIgnoredInputNotesError';
+  }
+}
+
+type ExecutedWithInputNotes = {
+  inputNotes(): { isEmpty(): boolean; free?: () => void };
+};
+
+export const assertIgnoredInputNotesConsumed = (
+  request: Partial<Pick<TransactionRequest, 'ignoresInvalidInputNotes' | 'expectedOutputOwnNotes'>>,
+  readExecuted: () => ExecutedWithInputNotes,
+  { ownsExecuted = false }: { ownsExecuted?: boolean } = {}
+): void => {
+  if (request.ignoresInvalidInputNotes?.() !== true) return;
+  const check = (executed: ExecutedWithInputNotes) => {
+    if (!readWasmHandle(executed.inputNotes(), notes => notes.isEmpty())) return;
+    if (typeof request.expectedOutputOwnNotes === 'function') {
+      const ownNotes = request.expectedOutputOwnNotes();
+      const hasOwnOutputNotes = ownNotes.length > 0;
+      for (const note of ownNotes) note.free?.();
+      if (hasOwnOutputNotes) return;
+    }
+    throw new EmptyIgnoredInputNotesError();
+  };
+  if (ownsExecuted) readWasmHandle(readExecuted() as ExecutedWithInputNotes & { free?: () => void }, check);
+  else check(readExecuted());
+};
 
 /** The block a hand-built proposal request binds; read before its summary executes. */
 export const requireRequestBoundBlockNum = (

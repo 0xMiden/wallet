@@ -18922,6 +18922,61 @@ describe('generateTransaction - Guardian routing', () => {
       }
     });
 
+    it('stops before proving and abandons the candidate when an inline Guardian reclaim drops every input note', async () => {
+      const freeNotes = jest.fn();
+      const freeExecuted = jest.fn();
+      const emptyExecuted = {
+        id: () => ({ toHex: () => 'exec-empty-tx' }),
+        inputNotes: () => ({ isEmpty: () => true, notes: () => [], free: freeNotes }),
+        free: freeExecuted
+      };
+      const emptyResult = {
+        executedTransaction: () => emptyExecuted,
+        serialize: () => new Uint8Array([1])
+      };
+      const api = makeTransactionsApi(emptyResult as never);
+      const row = consumeRow('guardian-empty-reclaim-inline');
+      txStore.push({ ...row, status: ITransactionStatus.Queued, initiatedAt: Math.floor(Date.now() / 1000) });
+      const service = {
+        ...consumeProposal(),
+        signAndCreateTransactionRequest: jest.fn(async () => ({
+          serialize: () => new Uint8Array([1]),
+          authArg: () => undefined,
+          ignoresInvalidInputNotes: () => true,
+          expectedOutputOwnNotes: () => []
+        })),
+        abandonCandidate: jest.fn(async () => {}),
+        sync: jest.fn(async () => {})
+      };
+      mockGetOrCreateMultisigService.mockResolvedValue(service);
+      mockGetMidenClient.mockResolvedValue({
+        getAccount: jest.fn(async () => undefined),
+        syncState: jest.fn(async () => {}),
+        waitForTransactionCommit: jest.fn(async () => {}),
+        client: Object.assign(makeClientApi(emptyResult as never), {
+          transactions: api,
+          sync: jest.fn(async () => ({ blockNum: () => 100 }))
+        })
+      });
+
+      await generateTransaction(
+        { delegateTransaction: false, ...row } as never,
+        jest.fn(async () => new Uint8Array([2])),
+        false,
+        makeGuardianProvider(true)
+      );
+
+      expect(api.executeRequest).toHaveBeenCalledTimes(1);
+      expect(api.prove).not.toHaveBeenCalled();
+      expect(api.submitProven).not.toHaveBeenCalled();
+      expect(service.abandonCandidate).toHaveBeenCalledTimes(1);
+      expect(freeNotes).toHaveBeenCalledTimes(1);
+      expect(freeExecuted).toHaveBeenCalledTimes(1);
+      expect(txStore.find(r => r.id === row.id)).toMatchObject({
+        status: ITransactionStatus.Failed
+      });
+    });
+
     // A landed row's delivery records come from what its tail read before its waits, and an applied leaf leaves its
     // notes in the store under the ids its landing stamp named, so a note still owed after a failed read is the sweep's.
     describe('a delivery record survives a failed result read', () => {

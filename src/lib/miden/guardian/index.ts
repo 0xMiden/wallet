@@ -63,7 +63,7 @@ import {
 import { inspectSignaturePolicy, isQualifiedFalconGuardian } from './signature-switch';
 import { WalletSigner, type SignWordFunction } from './signer';
 import { readGuardianSyncAccount } from './sync-account-read';
-import { requireRequestBoundBlockNum } from './tip-execution';
+import { assertIgnoredInputNotesConsumed, requireRequestBoundBlockNum } from './tip-execution';
 import { midenClientProxy } from '../back/miden-client-proxy';
 import { requestOrderOf, type RequestOrder } from '../sdk/apply-after-submit';
 import { accountRefToSdk, feeAwareRequestBuilder, randomFeeSalt } from '../sdk/helpers';
@@ -895,6 +895,7 @@ export class MultisigService {
     try {
       summary = await executeForSummaryAtTip(client, this.accountId, request);
       assertWasmHoldCurrent(hold, `${label}: after the summary execution`);
+      assertIgnoredInputNotesConsumed(request, () => summary!);
       const commitmentHex = readWasmHandle(summary.toCommitment(), commitment =>
         normalizeProposalHexWord(commitment.toHex())
       );
