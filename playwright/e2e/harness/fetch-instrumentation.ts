@@ -12,9 +12,6 @@ export const installFetchInstrumentation = (prefix: string): void => {
 
   const origFetch: typeof fetch = g.fetch.bind(g);
   // Mirrors network-capture's classification; serialized functions cannot import it.
-  const HOST_PATTERN =
-    /\/miden\.note_transport\.v1\.NoteTransportService\/|rpc\.(testnet|devnet|mainnet)\.miden\.io|tx-prover\.(testnet|devnet|mainnet)\.miden\.io|transport\.(?:mainnet\.)?miden\.io|(localhost|127\.0\.0\.1):(57291|57292|5005[12])/;
-
   function classify(url: string): string {
     if (
       /\/miden\.note_transport\.v1\.NoteTransportService\/|transport\.(?:mainnet\.)?miden\.io|(localhost|127\.0\.0\.1):57292/.test(
@@ -30,9 +27,8 @@ export const installFetchInstrumentation = (prefix: string): void => {
   g.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
     const method = init?.method || (typeof input !== 'string' && !(input instanceof URL) ? input.method : 'GET');
-    if (!HOST_PATTERN.test(url)) return origFetch(input, init);
-
     const category = classify(url);
+    if (category === 'other') return origFetch(input, init);
     const faults = (g.__E2E_NET_FAULTS as FetchFaultWire[] | undefined) || [];
     if (faults.length) {
       g.__E2E_NET_FAULT_HITS = g.__E2E_NET_FAULT_HITS || {};
