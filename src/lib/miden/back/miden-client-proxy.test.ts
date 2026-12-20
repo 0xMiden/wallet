@@ -500,7 +500,7 @@ describe('MidenClientProxy — flag routing', () => {
     expect(G.__px.inlineDrainPrivateNoteTransport).toHaveBeenCalledTimes(1);
     expect(G.__px.inlineImportRecoveryNoteBytes).toHaveBeenCalledWith(noteBytes, G.__px.inlineHold);
     expect(G.__px.inlineResolveRecoveryScanRange).toHaveBeenCalledWith(1_700_000_000);
-    expect(G.__px.inlineRecoverPublicNotesRange).toHaveBeenCalledWith('mtst1guardian', 100, 200, 0);
+    expect(G.__px.inlineRecoverPublicNotesRange).toHaveBeenCalledWith('mtst1guardian', 100, 200, 0, G.__px.inlineHold);
     expect(imported).toEqual({ imported: 2, failures: 0 });
     expect(scanRange).toEqual({ startBlock: 7, latestBlock: 99 });
     expect(publicCount).toEqual({ imported: 3, failures: 0 });
@@ -2031,6 +2031,23 @@ describe('MidenClientProxy — slice-7a reach-through reads', () => {
     expect(env.argsB64[0].startsWith('b:')).toBe(true);
     expect(Array.from(Buffer.from(env.argsB64[0].slice(2), 'base64'))).toEqual([0xab, 0xcd]);
     expect(id).toBe('0xoffscreenid');
+  });
+
+  it('preserves a typed recovery journal failure from offscreen note import', async () => {
+    const { midenClientProxy } = await loadProxy(true);
+    const { WalletStorageUnavailableError } = await import('../storage-health');
+    fakeChrome.runtime.sendMessage.mockImplementation(async (env: { op_id: string }) => ({
+      ok: false,
+      op_id: env.op_id,
+      error: 'Wallet storage unavailable',
+      errorName: 'WalletStorageUnavailableError'
+    }));
+
+    const result = midenClientProxy.importNoteBytes(new Uint8Array([1]), callerHold).catch((error: unknown) => error);
+    await flush();
+    fireReady();
+
+    expect(await result).toBeInstanceOf(WalletStorageUnavailableError);
   });
 
   it('flag ON → a null importNoteBytes result throws (an import must yield an id)', async () => {
@@ -5395,6 +5412,65 @@ describe('MidenClientProxy — reloadOffscreenEndpointOverrides', () => {
     const { reloadOffscreenEndpointOverrides } = await loadProxy(true);
     fakeChrome.runtime.sendMessage.mockImplementation(async () => ({ ok: false, error: 'storage exploded' }));
     await expect(reloadOffscreenEndpointOverrides()).resolves.toBe(false);
+  });
+
+  it('passes the exact SDK store selected by recovery even when it is the default', async () => {
+    docExists = true;
+    const { reloadOffscreenEndpointOverrides } = await loadProxy(true);
+    const { getEffectiveRpcUrl } = await import('lib/miden-chain/effective-endpoints');
+    fakeChrome.runtime.sendMessage.mockResolvedValue({ ok: true });
+
+    await expect(
+      reloadOffscreenEndpointOverrides({ rpcUrl: getEffectiveRpcUrl(), usesCedarStore: false })
+    ).resolves.toBe(true);
+
+    expect(fakeChrome.runtime.sendMessage).toHaveBeenCalledWith({
+      target: 'offscreen',
+      type: 'OFFSCREEN_RELOAD_ENDPOINTS',
+      endpoints: { override: null, feeFaucetId: undefined },
+      recoveryUsesCedarStore: false
+    });
+  });
+
+  it('requires a still-open offscreen document to acknowledge recovery', async () => {
+    docExists = true;
+    const { reloadOffscreenEndpointOverrides } = await loadProxy(true);
+    const { getEffectiveRpcUrl } = await import('lib/miden-chain/effective-endpoints');
+    const recoveryStore = { rpcUrl: getEffectiveRpcUrl(), usesCedarStore: false };
+    fakeChrome.runtime.sendMessage.mockResolvedValueOnce({ ok: false });
+
+    await expect(reloadOffscreenEndpointOverrides(recoveryStore)).rejects.toThrow(
+      'Offscreen SDK did not adopt the wallet recovery store'
+    );
+
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(async () => {
+      docExists = false;
+      throw new Error('document closed');
+    });
+    await expect(reloadOffscreenEndpointOverrides(recoveryStore)).resolves.toBe(false);
+  });
+
+  it('refuses a recovery selection when another RPC becomes effective while waiting', async () => {
+    docExists = true;
+    const { reloadOffscreenEndpointOverrides } = await loadProxy(true, { overridesLoaded: false });
+    const endpoints = await import('lib/miden-chain/effective-endpoints');
+    const { getStorageProvider } = await import('lib/platform/storage-adapter');
+    const { MIDEN_NETWORK_NAME } = await import('lib/miden-chain/networks-config');
+    const stored = {
+      ...endpoints.buildDefaultOverrideFor(MIDEN_NETWORK_NAME.DEVNET),
+      rpcUrl: 'https://replacement.invalid'
+    };
+    await getStorageProvider().set({ [endpoints.ENDPOINT_OVERRIDE_STORAGE_KEY]: stored });
+    const recoveryStore = { rpcUrl: endpoints.getEffectiveRpcUrl(), usesCedarStore: false };
+    const reload = reloadOffscreenEndpointOverrides(recoveryStore);
+
+    await flush();
+
+    await Promise.all([
+      endpoints.loadEndpointOverrides(),
+      expect(reload).rejects.toThrow('Wallet storage unavailable')
+    ]);
+    expect(fakeChrome.runtime.sendMessage).not.toHaveBeenCalled();
   });
 
   it('resolves false instead of throwing when the doc is reaped between the check and the send', async () => {

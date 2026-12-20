@@ -3759,5 +3759,13 @@
   "proposalCommitmentLabel": "Verpflichtung zur Umsetzung des Vorschlags",
   "peerSwapPaybackHoldNotice": "In diesem Profil nach $time$ beanspruchbar",
   "peerSwapPaybackHoldDescription": "Diese Swap-Auszahlung wartet, damit das Gerät oder Profil, das den Auftrag erteilt hat, sie zuerst beanspruchen kann.",
-  "peerSwapPaybackHoldHint": "Diese Swap-Auszahlung wartet, damit das Gerät oder Profil, das den Auftrag erteilt hat, sie zuerst beanspruchen kann. In diesem Profil nach $time$ beanspruchbar."
+  "peerSwapPaybackHoldHint": "Diese Swap-Auszahlung wartet, damit das Gerät oder Profil, das den Auftrag erteilt hat, sie zuerst beanspruchen kann. In diesem Profil nach $time$ beanspruchbar.",
+  "storageRecoveryTitle": "Wallet-Speicher nicht verfügbar",
+  "storageRecoveryDescription": "Bread konnte Ihre Wallet-Daten auf diesem Gerät nicht lesen. Guthaben und Wallet-Aktionen sind pausiert, bis die Wiederherstellung überprüft wurde.",
+  "storageRecoveryRebuild": "Aus Wiederherstellungsdaten neu aufbauen",
+  "storageRecoveryWorking": "Gespeicherte Wallet-Daten werden geprüft…",
+  "storageRecoveryVerified": "Wallet-Speicher wiederhergestellt",
+  "storageRecoveryFailed": "Der Wallet-Speicher konnte nicht überprüft werden. Geben Sie bei Bedarf Speicherplatz frei und versuchen Sie es erneut. Wallet-Aktionen bleiben pausiert.",
+  "storageRecoveryUnlockOptions": "Zurück zu den Entsperroptionen",
+  "storageRecoveryProgress": "$verifiedAccounts$ von $expectedAccounts$ Konten und $verifiedNotes$ von $expectedNotes$ Notes überprüft."
 }

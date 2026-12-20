@@ -37,6 +37,7 @@ import { useBackupForegroundRefresh } from './useBackupForegroundRefresh';
 import { useForegroundRefresh } from './useForegroundRefresh';
 import { useSyncTrigger } from './useSyncTrigger';
 import { getMidenClient } from '../sdk/miden-client';
+import { WALLET_STORAGE_FAILURE_KEY } from '../storage-health';
 
 /**
  * How long MidenProvider holds its first render for the storage preload. A local read takes milliseconds; a native
@@ -58,6 +59,7 @@ const preloadedStorageKeys = () => [
   NETWORK_STORAGE_ID,
   BADGE_STORAGE_KEY,
   BADGE_SEEN_STORAGE_KEY,
+  WALLET_STORAGE_FAILURE_KEY,
   // SeedBackupGate's SEED_BACKUP_REQUIRED_KEY and WALLET_PROMPTS_STORAGE_KEY, read above every local Suspense
   // boundary. Spelled out: the gate's module imports this one through the front barrel.
   'seed_backup_required_v1',
@@ -200,7 +202,7 @@ export const MidenProvider: FC<PropsWithChildren> = ({ children }) => {
  * Previously had 5 nested providers, now simplified to 2 (FiatCurrency still uses constate)
  */
 const ConditionalProviders: FC<PropsWithChildren> = ({ children }) => {
-  const { ready } = useMidenContext();
+  const { ready, storageUnavailable } = useMidenContext();
   const status = useWalletStore(state => state.status);
   const accounts = useWalletStore(state => state.accounts);
   const lastPrunedAccounts = useRef<string | null>(null);
@@ -232,7 +234,7 @@ const ConditionalProviders: FC<PropsWithChildren> = ({ children }) => {
   }, [ready, status, accounts]);
 
   // On extension: send SyncRequest to service worker every 3s (replaces AutoSync)
-  useSyncTrigger();
+  useSyncTrigger(storageUnavailable);
   // On mobile: force an immediate sync + note refresh on app foreground so a note
   // that arrived while backgrounded appears promptly instead of after the poll
   // intervals elapse (#462). No-op off mobile.

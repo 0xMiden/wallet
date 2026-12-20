@@ -7,7 +7,16 @@ import { clearReachabilityIssues, markConnectivityIssue } from 'lib/miden/activi
 import { beginBalanceSnapshot } from 'lib/miden/balance-snapshot';
 import { isWorthClaiming, noteUnknownClaimFloor, totalClaimableAmount } from 'lib/miden/fees/spendable';
 import { getQuarantinedNoteIds } from 'lib/miden/note-quarantine';
-import { checkStorage, isStorageStalled, isStorageStalledError, isStorageStalledNow } from 'lib/miden/storage-health';
+import {
+  checkStorage,
+  getWalletStorageFailure,
+  isStorageStalled,
+  isStorageStalledError,
+  isStorageStalledNow,
+  markWalletStorageUnavailable,
+  observeWalletStorageError,
+  WalletStorageUnavailableError
+} from 'lib/miden/storage-health';
 import {
   computeSyncBackoffMs,
   FUSED_SYNC_PROBE_INTERVAL_MS,
@@ -36,6 +45,7 @@ import { mergeAndPersistSeenNoteIds } from './note-checker-storage';
 import { isRotationPendingAccount } from './rotation-pending';
 import { isUnlocked, store } from './store';
 import { Vault } from './vault';
+import { sameWalletAccountId } from '../sdk/helpers';
 import { getCurrentWasmLockHold, getMidenClient, withWasmClientLock, type WasmLockHold } from '../sdk/miden-client';
 import { isSyncWatchdogEviction, WASM_LOCK_SYNC_WATCHDOG_MS, WasmClientPoisonedError } from '../sdk/wasm-client-poison';
 import { isHeldBackPeerSwapPayback, isPeerSwapPayback, localSwapOrders, swapOrderIdsOf } from '../swap/classification';
@@ -228,7 +238,7 @@ async function runSync(force: boolean): Promise<void> {
     // Skip if wallet not set up
     const vault = await getVault();
     const exists = await vault.isExist();
-    if (!exists) return;
+    if (!exists || (await getWalletStorageFailure())) return;
 
     // [Lock 1] THE sync for the whole app. The timeout bounds only the
     // RPC itself, NOT the lock acquisition — when a local prove is in
@@ -414,6 +424,7 @@ async function runSync(force: boolean): Promise<void> {
       // cached state from a prior successful sync worth surfacing.
     }
 
+    if (await getWalletStorageFailure()) return;
     // Private-note delivery sweep. Hosted here rather than in the transaction
     // loop because that loop only runs while there is a transaction to process,
     // and the whole point of the sweep is to act minutes to hours after a send
@@ -453,6 +464,22 @@ async function runSync(force: boolean): Promise<void> {
     const intercom = getIntercom()!;
     const vault2 = await getVault();
     const accountPubKey = await vault2.getCurrentAccountPublicKey();
+    const current = store.getState();
+    if (syncSucceededAt !== undefined && isUnlocked(current) && current.vault.storageJournal) {
+      const { captureWalletAccounts } = await import('./storage-recovery');
+      const rpc = getEffectiveRpcUrl();
+      try {
+        await captureWalletAccounts(current.vault, current.accounts, () => {
+          if (store.getState().vault !== current.vault || getEffectiveRpcUrl() !== rpc) {
+            throw new WalletStorageUnavailableError();
+          }
+        });
+      } catch (err) {
+        observeWalletStorageError(err);
+        console.warn('[SyncManager] recovery capture failed:', err);
+      }
+      if (await getWalletStorageFailure()) return;
+    }
 
     if (accountPubKey && !(inlineWasm && syncHoldEvicted)) {
       // Loaded once per sync and threaded into classify + reconcile below —
@@ -584,6 +611,10 @@ async function runSync(force: boolean): Promise<void> {
             stillOurs('inside the balance vault read', step)
           );
           stillOurs('after the balance vault read');
+          if (!vault && store.getState().accounts.some(entry => sameWalletAccountId(entry.publicKey, accountPubKey))) {
+            await markWalletStorageUnavailable();
+            throw new WalletStorageUnavailableError();
+          }
 
           return {
             parsedNotes: notes,
@@ -600,6 +631,7 @@ async function runSync(force: boolean): Promise<void> {
           ...(inlineWasm ? { watchdogMs: WASM_LOCK_SYNC_WATCHDOG_MS } : {})
         }
       ).catch((err: unknown) => {
+        observeWalletStorageError(err);
         // A zero-fill build this hold's eviction abandoned books its own key; no other failure of the read is booked.
         noteZeroFillBuildHoldFailure(notesReadHold, err);
         throw err;

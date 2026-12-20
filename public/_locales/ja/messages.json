@@ -17984,5 +17984,51 @@
         "content": "$1"
       }
     }
+  },
+  "storageRecoveryTitle": {
+    "message": "ウォレットストレージを利用できません",
+    "englishSource": "Wallet storage unavailable"
+  },
+  "storageRecoveryDescription": {
+    "message": "Bread はこのデバイス上のウォレットデータを読み取れませんでした。復元が確認されるまで、残高とウォレット操作は一時停止されます。",
+    "englishSource": "Bread could not read your wallet data on this device. Balances and wallet actions are paused until recovery is verified."
+  },
+  "storageRecoveryRebuild": {
+    "message": "復旧データから再構築",
+    "englishSource": "Rebuild from recovery data"
+  },
+  "storageRecoveryWorking": {
+    "message": "保持されているウォレットデータを確認しています…",
+    "englishSource": "Checking retained wallet data…"
+  },
+  "storageRecoveryVerified": {
+    "message": "ウォレットストレージが復元されました",
+    "englishSource": "Wallet storage recovered"
+  },
+  "storageRecoveryFailed": {
+    "message": "ウォレットストレージを確認できませんでした。必要に応じて空き容量を確保してから再試行してください。ウォレット操作は一時停止されたままです。",
+    "englishSource": "Could not verify wallet storage. Free up disk space if needed, then try again. Wallet actions remain paused."
+  },
+  "storageRecoveryUnlockOptions": {
+    "message": "ロック解除オプションに戻る",
+    "englishSource": "Return to unlock options"
+  },
+  "storageRecoveryProgress": {
+    "message": "$expectedAccounts$ 件中 $verifiedAccounts$ 件のアカウントと $expectedNotes$ 件中 $verifiedNotes$ 件のノートを確認しました。",
+    "englishSource": "Verified $verifiedAccounts$ of $expectedAccounts$ accounts and $verifiedNotes$ of $expectedNotes$ notes.",
+    "placeholders": {
+      "verifiedaccounts": {
+        "content": "$1"
+      },
+      "expectedaccounts": {
+        "content": "$2"
+      },
+      "verifiednotes": {
+        "content": "$3"
+      },
+      "expectednotes": {
+        "content": "$4"
+      }
+    }
   }
 }

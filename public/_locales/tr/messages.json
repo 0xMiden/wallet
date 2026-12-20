@@ -17986,5 +17986,51 @@
         "content": "$1"
       }
     }
+  },
+  "storageRecoveryTitle": {
+    "message": "Cüzdan depolama alanı kullanılamıyor",
+    "englishSource": "Wallet storage unavailable"
+  },
+  "storageRecoveryDescription": {
+    "message": "Bread bu cihazdaki cüzdan verilerinizi okuyamadı. Kurtarma doğrulanana kadar bakiyeler ve cüzdan işlemleri duraklatıldı.",
+    "englishSource": "Bread could not read your wallet data on this device. Balances and wallet actions are paused until recovery is verified."
+  },
+  "storageRecoveryRebuild": {
+    "message": "Kurtarma verilerinden yeniden oluştur",
+    "englishSource": "Rebuild from recovery data"
+  },
+  "storageRecoveryWorking": {
+    "message": "Korunan cüzdan verileri kontrol ediliyor…",
+    "englishSource": "Checking retained wallet data…"
+  },
+  "storageRecoveryVerified": {
+    "message": "Cüzdan depolama alanı kurtarıldı",
+    "englishSource": "Wallet storage recovered"
+  },
+  "storageRecoveryFailed": {
+    "message": "Cüzdan depolama alanı doğrulanamadı. Gerekirse disk alanı açın ve tekrar deneyin. Cüzdan işlemleri duraklatılmış olarak kalır.",
+    "englishSource": "Could not verify wallet storage. Free up disk space if needed, then try again. Wallet actions remain paused."
+  },
+  "storageRecoveryUnlockOptions": {
+    "message": "Kilit açma seçeneklerine dön",
+    "englishSource": "Return to unlock options"
+  },
+  "storageRecoveryProgress": {
+    "message": "$expectedAccounts$ hesaptan $verifiedAccounts$ ve $expectedNotes$ nottan $verifiedNotes$ doğrulandı.",
+    "englishSource": "Verified $verifiedAccounts$ of $expectedAccounts$ accounts and $verifiedNotes$ of $expectedNotes$ notes.",
+    "placeholders": {
+      "verifiedaccounts": {
+        "content": "$1"
+      },
+      "expectedaccounts": {
+        "content": "$2"
+      },
+      "verifiednotes": {
+        "content": "$3"
+      },
+      "expectednotes": {
+        "content": "$4"
+      }
+    }
   }
 }

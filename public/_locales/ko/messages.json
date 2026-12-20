@@ -17984,5 +17984,51 @@
         "content": "$1"
       }
     }
+  },
+  "storageRecoveryTitle": {
+    "message": "지갑 저장소를 사용할 수 없음",
+    "englishSource": "Wallet storage unavailable"
+  },
+  "storageRecoveryDescription": {
+    "message": "Bread 에서 이 기기의 지갑 데이터를 읽을 수 없습니다. 복구가 확인될 때까지 잔액 및 지갑 작업이 일시 중지됩니다.",
+    "englishSource": "Bread could not read your wallet data on this device. Balances and wallet actions are paused until recovery is verified."
+  },
+  "storageRecoveryRebuild": {
+    "message": "복구 데이터에서 다시 빌드",
+    "englishSource": "Rebuild from recovery data"
+  },
+  "storageRecoveryWorking": {
+    "message": "보존된 지갑 데이터를 확인하는 중…",
+    "englishSource": "Checking retained wallet data…"
+  },
+  "storageRecoveryVerified": {
+    "message": "지갑 저장소 복구됨",
+    "englishSource": "Wallet storage recovered"
+  },
+  "storageRecoveryFailed": {
+    "message": "지갑 저장소를 확인할 수 없습니다. 필요한 경우 디스크 공간을 확보한 후 다시 시도하세요. 지갑 작업은 계속 일시 중지됩니다.",
+    "englishSource": "Could not verify wallet storage. Free up disk space if needed, then try again. Wallet actions remain paused."
+  },
+  "storageRecoveryUnlockOptions": {
+    "message": "잠금 해제 옵션으로 돌아가기",
+    "englishSource": "Return to unlock options"
+  },
+  "storageRecoveryProgress": {
+    "message": "계정 $expectedAccounts$개 중 $verifiedAccounts$개 및 노트 $expectedNotes$개 중 $verifiedNotes$개 확인됨.",
+    "englishSource": "Verified $verifiedAccounts$ of $expectedAccounts$ accounts and $verifiedNotes$ of $expectedNotes$ notes.",
+    "placeholders": {
+      "verifiedaccounts": {
+        "content": "$1"
+      },
+      "expectedaccounts": {
+        "content": "$2"
+      },
+      "verifiednotes": {
+        "content": "$3"
+      },
+      "expectednotes": {
+        "content": "$4"
+      }
+    }
   }
 }

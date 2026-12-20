@@ -17989,5 +17989,51 @@
         "content": "$1"
       }
     }
+  },
+  "storageRecoveryTitle": {
+    "message": "Pamięć portfela niedostępna",
+    "englishSource": "Wallet storage unavailable"
+  },
+  "storageRecoveryDescription": {
+    "message": "Bread nie może odczytać danych portfela na tym urządzeniu. Salda i działania portfela są wstrzymane do czasu zweryfikowania odzyskiwania.",
+    "englishSource": "Bread could not read your wallet data on this device. Balances and wallet actions are paused until recovery is verified."
+  },
+  "storageRecoveryRebuild": {
+    "message": "Odbuduj z danych odzyskiwania",
+    "englishSource": "Rebuild from recovery data"
+  },
+  "storageRecoveryWorking": {
+    "message": "Sprawdzanie zachowanych danych portfela…",
+    "englishSource": "Checking retained wallet data…"
+  },
+  "storageRecoveryVerified": {
+    "message": "Pamięć portfela odzyskana",
+    "englishSource": "Wallet storage recovered"
+  },
+  "storageRecoveryFailed": {
+    "message": "Nie udało się zweryfikować pamięci portfela. W razie potrzeby zwolnij miejsce na dysku i spróbuj ponownie. Działania portfela pozostają wstrzymane.",
+    "englishSource": "Could not verify wallet storage. Free up disk space if needed, then try again. Wallet actions remain paused."
+  },
+  "storageRecoveryUnlockOptions": {
+    "message": "Wróć do opcji odblokowania",
+    "englishSource": "Return to unlock options"
+  },
+  "storageRecoveryProgress": {
+    "message": "Zweryfikowano $verifiedAccounts$ z $expectedAccounts$ kont oraz $verifiedNotes$ z $expectedNotes$ notatek.",
+    "englishSource": "Verified $verifiedAccounts$ of $expectedAccounts$ accounts and $verifiedNotes$ of $expectedNotes$ notes.",
+    "placeholders": {
+      "verifiedaccounts": {
+        "content": "$1"
+      },
+      "expectedaccounts": {
+        "content": "$2"
+      },
+      "verifiednotes": {
+        "content": "$3"
+      },
+      "expectednotes": {
+        "content": "$4"
+      }
+    }
   }
 }
