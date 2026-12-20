@@ -60,7 +60,8 @@ const mockIsDesktop: jest.Mock = jest.fn(() => true);
 jest.mock('lib/platform', () => ({
   isDesktop: () => mockIsDesktop(),
   isMobile: () => false,
-  isExtension: () => false
+  isExtension: () => false,
+  isIOS: () => false
 }));
 
 // ── lib/store — selector-based wallet store stub ───────────────────
