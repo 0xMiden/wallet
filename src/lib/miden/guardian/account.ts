@@ -276,6 +276,7 @@ export function hasSignerCommitment(account: Account, commitmentHex: string): bo
  * Read the on-chain guardian operator key commitment — a SEPARATE storage slot
  * from the multisig signer keys read by `getSignerDetailsFromAccount`.
  * Returns unprefixed hex, or undefined if absent / the empty (all-zero) word.
+ * WASM traps and pipeline kills are rethrown rather than hidden as `undefined`.
  *
  * The type check is not redundant with the `catch`. The declared return type is
  * the library's promise, not a guarantee; a slot read that yields no string
@@ -285,15 +286,12 @@ export function hasSignerCommitment(account: Account, commitmentHex: string): bo
  * registration, skipping a drift verdict), so it has to be produced rather than
  * escaped.
  */
-export function getGuardianCommitmentFromAccount(
-  account: Account,
-  { rethrowClientFault = false }: { rethrowClientFault?: boolean } = {}
-): string | undefined {
+export function getGuardianCommitmentFromAccount(account: Account): string | undefined {
   let raw: unknown;
   try {
     raw = AccountInspector.getGuardianPublicKeyCommitment(account);
   } catch (error) {
-    if (rethrowClientFault) rethrowTrapOrKill(error);
+    rethrowTrapOrKill(error);
     return undefined;
   }
   if (typeof raw !== 'string') return undefined;

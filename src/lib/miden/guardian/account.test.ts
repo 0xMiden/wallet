@@ -500,6 +500,18 @@ describe('getGuardianCommitmentFromAccount', () => {
 
     expect(mockGetSignerCommitments).not.toHaveBeenCalled();
   });
+
+  it.each([
+    new WebAssembly.RuntimeError('unreachable'),
+    new WasmClientPoisonedError('watchdog'),
+    new Error('Client terminated')
+  ])('rethrows a trap or pipeline kill from the guardian commitment read: %s', error => {
+    mockGetGuardianCommitment.mockImplementation(() => {
+      throw error;
+    });
+
+    expect(() => getGuardianCommitmentFromAccount({} as never)).toThrow(error);
+  });
 });
 
 // This is the trust boundary for the one guardian response that becomes code:

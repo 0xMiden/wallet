@@ -10,18 +10,44 @@ import { wasmClientGeneration } from '../sdk/wasm-client-poison';
 
 type CheckRead = (step: string) => void;
 type AccountStore = Pick<MidenClient['accounts'], 'get' | 'list'>;
-type AccountIdentity = Pick<Account, 'id' | 'to_commitment'>;
+type AccountIdentity = Pick<Account, 'id' | 'to_commitment'> & { free?: () => void };
 type DriftSnapshot = {
-  ref: string;
   id: string;
-  scope: string;
-  generation: number;
   accountCommitment: string;
   guardianCommitment: string;
 };
+type DriftStoreCache = {
+  scope: string;
+  generation: number;
+  snapshots: Map<string, DriftSnapshot>;
+};
 
-// Latest header comparisons can reuse one reduced snapshot per client. Full Account handles stay in the owning realm.
-const driftSnapshots = new WeakMap<AccountStore, DriftSnapshot>();
+// Latest header comparisons can reuse reduced snapshots per (client, accountRef) for one (scope, generation).
+// Full Account handles stay in the owning realm.
+const driftSnapshots = new WeakMap<AccountStore, DriftStoreCache>();
+
+function freeOnError(handle: { free?: () => void }, error: unknown): void {
+  if (isWasmTrap(error)) return;
+  try {
+    handle.free?.();
+  } catch {
+    // Preserve the original failure when unwinding after an invalid or poisoned read.
+  }
+}
+
+function freeHeaders(headers: { free?: () => void }[], swallowErrors: boolean): void {
+  for (const header of headers) {
+    if (!swallowErrors) {
+      header.free?.();
+      continue;
+    }
+    try {
+      header.free?.();
+    } catch {
+      // Continue freeing remaining headers and preserve the original error.
+    }
+  }
+}
 
 function guardAccountRead(assertLive: CheckRead) {
   const scope = cacheScope();
@@ -53,17 +79,24 @@ async function readStoredCommitment(accounts: Pick<AccountStore, 'list'>, id: st
     check('after the account header read failed');
     return undefined;
   }
-  check('after the account header read');
+  try {
+    check('after the account header read');
+  } catch (error) {
+    if (!isWasmTrap(error)) freeHeaders(headers, true);
+    throw error;
+  }
   let trapped = false;
+  let failed = false;
   try {
     const header = headers.find(candidate => accountIdHex(candidate) === id);
     return header && accountCommitment(header);
   } catch (error) {
+    failed = true;
     trapped = isWasmTrap(error);
     rethrowTrapOrKill(error);
     return undefined;
   } finally {
-    if (!trapped) for (const header of headers) header.free();
+    if (!trapped) freeHeaders(headers, failed);
   }
 }
 
@@ -74,31 +107,38 @@ export async function readGuardianDriftCommitment(
 ): Promise<string | null> {
   const { check, scope, generation } = guardAccountRead(assertLive);
   check('before reading the Guardian drift commitment');
-  const cached = driftSnapshots.get(accounts);
-  if (cached?.ref === accountRef && cached.scope === scope && cached.generation === generation) {
+  let cache = driftSnapshots.get(accounts);
+  if (!cache || cache.scope !== scope || cache.generation !== generation) {
+    cache = { scope, generation, snapshots: new Map() };
+    driftSnapshots.set(accounts, cache);
+  }
+  const cached = cache.snapshots.get(accountRef);
+  if (cached) {
     const fresh = await readStoredCommitment(accounts, cached.id, check);
     check('before reusing the Guardian drift commitment');
     if (fresh === cached.accountCommitment) return cached.guardianCommitment;
   }
 
-  driftSnapshots.delete(accounts);
+  cache.snapshots.delete(accountRef);
   const account = await accounts.get(accountRef);
-  check('after the full Guardian drift account read');
+  try {
+    check('after the full Guardian drift account read');
+  } catch (error) {
+    if (account) freeOnError(account, error);
+    throw error;
+  }
   if (!account) return null;
   const snapshot = readWasmHandle(account, current => {
-    const guardianCommitment = getGuardianCommitmentFromAccount(current, { rethrowClientFault: true });
+    const guardianCommitment = getGuardianCommitmentFromAccount(current);
     if (!isGuardianKeyCommitment(guardianCommitment)) return;
     // Bind the key to the commitment of this same coherent full account read.
     return {
-      ref: accountRef,
       id: accountIdHex(current),
-      scope,
-      generation,
       accountCommitment: accountCommitment(current),
       guardianCommitment
     };
   });
-  if (snapshot) driftSnapshots.set(accounts, snapshot);
+  if (snapshot) cache.snapshots.set(accountRef, snapshot);
   return snapshot?.guardianCommitment ?? null;
 }
 
@@ -126,6 +166,11 @@ export async function readGuardianSyncAccount<T extends AccountIdentity>(
   }
 
   const account = await readFullAccount();
-  check('after the full Guardian sync account read');
+  try {
+    check('after the full Guardian sync account read');
+  } catch (error) {
+    if (account && account !== cachedAccount) freeOnError(account, error);
+    throw error;
+  }
   return account;
 }
