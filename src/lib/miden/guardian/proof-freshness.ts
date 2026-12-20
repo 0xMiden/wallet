@@ -215,9 +215,11 @@ const readTipInTime = (readTip: () => Promise<number>): Promise<TipReadOutcome> 
       if (settled) return;
       settled = true;
       cancelBound();
+      priorRejection = undefined;
       resolve(outcome);
     };
     const accept = (tip: number): void => {
+      if (settled) return;
       if (runningNow() - startedAt >= CHAIN_TIP_READ_TIMEOUT_MS) {
         console.warn('[Guardian] chain tip read outlasted its bound; freshness is unknown');
         finish({ ok: false, timedOut: true, attempts, rejection: priorRejection });
@@ -233,6 +235,7 @@ const readTipInTime = (readTip: () => Promise<number>): Promise<TipReadOutcome> 
       try {
         accept(await readTip());
       } catch (error) {
+        if (settled) return;
         if (runningNow() - startedAt >= CHAIN_TIP_READ_TIMEOUT_MS) {
           console.warn('[Guardian] chain tip read outlasted its bound; freshness is unknown', error);
           finish({ ok: false, timedOut: true, attempts, rejection: { error } });
@@ -244,6 +247,7 @@ const readTipInTime = (readTip: () => Promise<number>): Promise<TipReadOutcome> 
         try {
           accept(await readTip());
         } catch (retryError) {
+          if (settled) return;
           const timedOut = runningNow() - startedAt >= CHAIN_TIP_READ_TIMEOUT_MS;
           console.warn(
             timedOut

@@ -1024,6 +1024,105 @@ describe('withFreshProof', () => {
       });
     });
 
+    it('does not retry readTip or emit warnings after setRunningTimeout settles at leftMs < 1', async () => {
+      jest.useFakeTimers();
+      let now = 1_000;
+      const nowSpy = jest.spyOn(performance, 'now').mockImplementation(() => now);
+      let calls = 0;
+      let rejectFirst!: (reason: unknown) => void;
+      try {
+        const pending = withFreshProof({
+          executeAndProve: async () => ({ expirationBlock: FRESH }),
+          expirationBlockOf: proof => proof.expirationBlock,
+          readTip: () => {
+            calls += 1;
+            if (calls === 1) {
+              return new Promise<number>((_resolve, reject) => {
+                rejectFirst = reject;
+              });
+            }
+            return new Promise<number>(() => {});
+          },
+          assertLive: () => {},
+          budgetMs: OFFSCREEN_PROOF_BUDGET_MS
+        });
+        const caught = pending.catch((err: unknown) => err);
+        await Promise.resolve();
+        // Advance to 0.5 ms short of the 3 s bound so setRunningTimeout fires (leftMs < 1).
+        now = 1_000 + CHAIN_TIP_READ_TIMEOUT_MS - 0.5;
+        await jest.advanceTimersByTimeAsync(CHAIN_TIP_READ_TIMEOUT_MS);
+        const error = await caught;
+        expect(snapshotProofFreshnessUnknown(error)).toEqual({
+          proofFreshnessReason: 'timeout_silent',
+          proofFreshnessPhase: 'before_gate',
+          proofFreshnessAttempts: '1',
+          proofFreshnessErrorClass: 'none'
+        });
+        const warnCountAtSettle = warnSpy.mock.calls.length;
+        rejectFirst(new Error('late reject inside sub-1ms gap'));
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(calls).toBe(1);
+        expect(warnSpy).toHaveBeenCalledTimes(warnCountAtSettle);
+
+        // Late resolve inside the sub-1ms gap also stays silent.
+        let resolveLate!: (tip: number) => void;
+        now = 2_000;
+        const latePending = withFreshProof({
+          executeAndProve: async () => ({ expirationBlock: FRESH }),
+          expirationBlockOf: proof => proof.expirationBlock,
+          readTip: () =>
+            new Promise<number>(resolve => {
+              resolveLate = resolve;
+            }),
+          assertLive: () => {},
+          budgetMs: OFFSCREEN_PROOF_BUDGET_MS
+        });
+        const lateCaught = latePending.catch((err: unknown) => err);
+        await Promise.resolve();
+        now = 2_000 + CHAIN_TIP_READ_TIMEOUT_MS - 0.5;
+        await jest.advanceTimersByTimeAsync(CHAIN_TIP_READ_TIMEOUT_MS);
+        await lateCaught;
+        const warnCountAfterLate = warnSpy.mock.calls.length;
+        now = 2_000 + CHAIN_TIP_READ_TIMEOUT_MS + 10;
+        resolveLate(TIP);
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(warnSpy).toHaveBeenCalledTimes(warnCountAfterLate);
+
+        // Late retry rejection inside the sub-1ms gap also stays silent.
+        let retryCalls = 0;
+        let rejectSecond!: (reason: unknown) => void;
+        now = 3_000;
+        const retryPending = withFreshProof({
+          executeAndProve: async () => ({ expirationBlock: FRESH }),
+          expirationBlockOf: proof => proof.expirationBlock,
+          readTip: () => {
+            retryCalls += 1;
+            if (retryCalls === 1) return Promise.reject(new Error('first fast reject'));
+            return new Promise<number>((_resolve, reject) => {
+              rejectSecond = reject;
+            });
+          },
+          assertLive: () => {},
+          budgetMs: OFFSCREEN_PROOF_BUDGET_MS
+        });
+        const retryCaught = retryPending.catch((err: unknown) => err);
+        await Promise.resolve();
+        await Promise.resolve();
+        now = 3_000 + CHAIN_TIP_READ_TIMEOUT_MS - 0.5;
+        await jest.advanceTimersByTimeAsync(CHAIN_TIP_READ_TIMEOUT_MS);
+        await retryCaught;
+        const warnCountAfterRetry = warnSpy.mock.calls.length;
+        rejectSecond(new Error('late retry reject'));
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(warnSpy).toHaveBeenCalledTimes(warnCountAfterRetry);
+      } finally {
+        nowSpy.mockRestore();
+      }
+    });
+
     it.each([
       ['unsettled_read_cap', new Error('chain tip: too many unsettled node reads'), true],
       ['timeout', new Error('request deadline_exceeded'), false],
