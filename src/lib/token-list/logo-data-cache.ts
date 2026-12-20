@@ -124,23 +124,31 @@ function isUriReferenced(uri: string): boolean {
   return false;
 }
 
-function removeFaucetEntriesForUri(uri: string): void {
+function removeFaucetEntriesForUri(uri: string): boolean {
+  let removed = false;
   for (const [network, entries] of faucetLogosByNetwork) {
     for (const [faucetId, mappedUri] of entries) {
-      if (mappedUri === uri) entries.delete(faucetId);
+      if (mappedUri === uri) {
+        entries.delete(faucetId);
+        removed = true;
+      }
     }
     if (entries.size === 0) faucetLogosByNetwork.delete(network);
   }
+  return removed;
 }
 
-function deleteCachedUri(uri: string): void {
+function deleteCachedUri(uri: string): boolean {
+  let removed = false;
   const existing = uriToDataUrl.get(uri);
   if (existing !== undefined) {
     uriToDataUrl.delete(uri);
     totalDataUrlChars -= existing.length;
+    removed = true;
   }
   warmHydratedUris.delete(uri);
-  removeFaucetEntriesForUri(uri);
+  if (removeFaucetEntriesForUri(uri)) removed = true;
+  return removed;
 }
 
 function setFaucetLogo(networkName: string, faucetId: string, uri: string): boolean {
@@ -293,7 +301,7 @@ export function warmTokenLogoDataUrl(networkName: string, faucetId: string, uri:
   }
   readWarmWindowLogos(networkName);
   const cached = uriToDataUrl.get(uri);
-  if (cached !== undefined) {
+  if (cached !== undefined && !warmHydratedUris.has(uri)) {
     if (setFaucetLogo(networkName, faucetId, uri)) listeners.notify();
     return Promise.resolve(cached);
   }
@@ -426,6 +434,7 @@ export function snapshotSidebarLogos(
         const existing = uriToDataUrl.get(uri);
         if (existing !== undefined) {
           uriToDataUrl.delete(uri);
+          warmHydratedUris.delete(uri);
           totalDataUrlChars -= existing.length;
         }
       }
@@ -489,8 +498,12 @@ if (typeof window !== 'undefined' && typeof window.addEventListener === 'functio
     failedUntil.clear();
   });
   window.addEventListener('sidebar-warm-logos-cleared', () => {
-    for (const uri of [...warmHydratedUris]) deleteCachedUri(uri);
+    let removed = false;
+    for (const uri of [...warmHydratedUris]) {
+      if (deleteCachedUri(uri)) removed = true;
+    }
     hydratedWarmRef = null;
+    if (removed) listeners.notify();
   });
 }
 if (typeof onStorageCleared === 'function') {

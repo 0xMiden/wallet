@@ -774,49 +774,81 @@ describe('Explore', () => {
 
     it('watches initial loadTokenLogos settlement for the active network and ignores stale/rejected loads', async () => {
       const prevEndpoint = getEndpointState();
-      let resolveFirst!: (val: Map<string, string> | null) => void;
-      let rejectSecond!: (err: Error) => void;
+      const resolvers: Array<(val: Map<string, string> | null) => void> = [];
+      const rejectors: Array<(err: Error) => void> = [];
       const requestedNetworks: string[] = [];
       mockLoadTokenLogos = jest.fn(network => {
         requestedNetworks.push(network);
-        if (requestedNetworks.length === 1) {
-          return new Promise<Map<string, string> | null>(r => (resolveFirst = r));
-        }
-        return new Promise<Map<string, string> | null>((_r, rej) => (rejectSecond = rej));
+        return new Promise<Map<string, string> | null>((res, rej) => {
+          resolvers.push(res);
+          rejectors.push(rej);
+        });
       });
       mockPeekTokenLogos = () => undefined;
 
-      // Re-mount by toggling endpoint override so watchTokenList runs with our mock.
-      act(() => {
-        adoptEndpointState({
-          override: buildDefaultOverrideFor(MIDEN_NETWORK_NAME.MAINNET),
-          feeFaucetId: prevEndpoint.feeFaucetId
+      try {
+        // Trigger subscribeEffectiveEndpoints so watchTokenList runs with our mock.
+        act(() => {
+          adoptEndpointState({
+            override: buildDefaultOverrideFor(MIDEN_NETWORK_NAME.MAINNET),
+            feeFaucetId: prevEndpoint.feeFaucetId
+          });
         });
-      });
-      await advance(150);
-      postMessage.mockClear();
+        await advance(150);
+        postMessage.mockClear();
 
-      resolveFirst(new Map());
-      await advance(150);
-      expect(requestedNetworks[0]).toBe(MIDEN_NETWORK_NAME.MAINNET);
-      expect(postMessage).toHaveBeenCalledTimes(1);
+        resolvers[0]!(new Map());
+        await advance(150);
+        expect(requestedNetworks[0]).toBe(MIDEN_NETWORK_NAME.MAINNET);
+        expect(postMessage).toHaveBeenCalledTimes(1);
 
-      // Rejection does not throw unhandled or publish.
-      act(() => {
-        adoptEndpointState({
-          override: buildDefaultOverrideFor(MIDEN_NETWORK_NAME.TESTNET),
-          feeFaucetId: prevEndpoint.feeFaucetId
+        // Stale load from a previous network resolving after switching away does not publish.
+        act(() => {
+          adoptEndpointState({
+            override: buildDefaultOverrideFor(MIDEN_NETWORK_NAME.TESTNET),
+            feeFaucetId: prevEndpoint.feeFaucetId
+          });
         });
-      });
-      await advance(150);
-      postMessage.mockClear();
-      rejectSecond(new Error('offline'));
-      await advance(150);
-      expect(postMessage).not.toHaveBeenCalled();
+        await advance(150);
+        act(() => {
+          adoptEndpointState({
+            override: buildDefaultOverrideFor(MIDEN_NETWORK_NAME.MAINNET),
+            feeFaucetId: prevEndpoint.feeFaucetId
+          });
+        });
+        await advance(150);
+        postMessage.mockClear();
+        resolvers[1]!(new Map());
+        await advance(150);
+        expect(postMessage).not.toHaveBeenCalled();
 
-      act(() => {
-        adoptEndpointState(prevEndpoint);
-      });
+        // Rejection does not throw unhandled or publish.
+        postMessage.mockClear();
+        rejectors[2]!(new Error('offline'));
+        await advance(150);
+        expect(postMessage).not.toHaveBeenCalled();
+
+        // Pending load resolving after unmount does not publish.
+        act(() => {
+          adoptEndpointState({
+            override: buildDefaultOverrideFor(MIDEN_NETWORK_NAME.TESTNET),
+            feeFaucetId: prevEndpoint.feeFaucetId
+          });
+        });
+        await advance(150);
+        postMessage.mockClear();
+        act(() => {
+          unmount?.();
+          unmount = undefined;
+        });
+        resolvers[3]!(new Map());
+        await advance(150);
+        expect(postMessage).not.toHaveBeenCalled();
+      } finally {
+        act(() => {
+          adoptEndpointState(prevEndpoint);
+        });
+      }
     });
 
     it('drops settled zero-exposure strips instead of republishing stale warm strips', async () => {

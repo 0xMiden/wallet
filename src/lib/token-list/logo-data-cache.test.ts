@@ -831,26 +831,49 @@ describe('logo-data-cache', () => {
       );
       expect(fetchMock).toHaveBeenCalledTimes(2);
 
-      // sidebar-warm-logos-cleared removes warm-hydrated entries while keeping live-fetched and in-flight entries.
+      // sidebar-warm-logos-cleared removes unpromoted warm-hydrated entries (notifying listeners),
+      // while promoting a warm-hydrated entry via warmTokenLogoDataUrl keeps it alive without re-fetching.
       resetTokenLogoDataCache();
       fetchMock.mockReset();
+      const clearedListener = jest.fn();
+      onTokenLogoCached(clearedListener);
       const warmUri = logoUri('mtst1warmonly');
+      const promoUri = logoUri('mtst1warmpromo');
       const liveUri = logoUri('mtst1livekeep');
       const pendUri = logoUri('mtst1pendkeep');
       window.sidebarWarmLogos = {
         accountId: 'acct-1',
         networkName: MIDEN_NETWORK_NAME.TESTNET,
-        logos: { mtst1warmonly: { uri: warmUri, dataUrl: raceUrl } }
+        logos: {
+          mtst1warmonly: { uri: warmUri, dataUrl: raceUrl },
+          mtst1warmpromo: { uri: promoUri, dataUrl: raceUrl }
+        }
       };
+      // (a) Synchronous frame-1 warm peek returns dataUrl before any live fetch.
       expect(peekWarmTokenLogo(MIDEN_NETWORK_NAME.TESTNET, 'mtst1warmonly', undefined, false)).toBe(raceUrl);
+      expect(peekWarmTokenLogo(MIDEN_NETWORK_NAME.TESTNET, 'mtst1warmpromo', undefined, false)).toBe(raceUrl);
+      expect(fetchMock).not.toHaveBeenCalled();
+      // (b) Live warmTokenLogoDataUrl promotes warm-hydrated URI; subsequent call does not re-fetch.
+      fetchMock.mockResolvedValueOnce(pngResponse(raceBytes));
+      await expect(warmTokenLogoDataUrl(MIDEN_NETWORK_NAME.TESTNET, 'mtst1warmpromo', promoUri)).resolves.toBe(raceUrl);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      await expect(warmTokenLogoDataUrl(MIDEN_NETWORK_NAME.TESTNET, 'mtst1warmpromo', promoUri)).resolves.toBe(raceUrl);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
       fetchMock.mockResolvedValueOnce(pngResponse(makePngBytes(24)));
       const liveUrl = await warmTokenLogoDataUrl(MIDEN_NETWORK_NAME.TESTNET, 'mtst1livekeep', liveUri);
       let resolvePend!: (res: Response) => void;
       fetchMock.mockReturnValueOnce(new Promise<Response>(r => (resolvePend = r)));
       const pendPromise = warmTokenLogoDataUrl(MIDEN_NETWORK_NAME.TESTNET, 'mtst1pendkeep', pendUri);
+      // (c) Clearing unpromoted warm-hydrated entry removes it and notifies listeners once.
+      clearedListener.mockClear();
       window.dispatchEvent(new Event('sidebar-warm-logos-cleared'));
+      expect(clearedListener).toHaveBeenCalledTimes(1);
       expect(resolveCachedLogoDataUrl(warmUri)).toBeUndefined();
+      expect(resolveCachedLogoDataUrl(promoUri)).toBe(raceUrl);
       expect(resolveCachedLogoDataUrl(liveUri)).toBe(liveUrl);
+      // Second clear is a no-op and does not notify again.
+      window.dispatchEvent(new Event('sidebar-warm-logos-cleared'));
+      expect(clearedListener).toHaveBeenCalledTimes(1);
       resolvePend(pngResponse(makePngBytes(24)));
       await expect(pendPromise).resolves.toMatch(/^data:image\/png;base64,/);
     } finally {
