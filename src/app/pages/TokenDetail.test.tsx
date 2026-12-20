@@ -135,6 +135,7 @@ jest.mock('lib/platform', () => ({
   // For any module this page loads that branches on the platform. Without it,
   // a call to `isExtension` / `isDesktop` in such a module throws.
   isExtension: () => false,
+  hasExtensionRuntime: () => false,
   isDesktop: () => false
 }));
 
