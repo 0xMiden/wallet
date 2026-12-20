@@ -475,10 +475,10 @@ export function createEvalWorker({
 
   const estimateOf = (name, fallback = 4000) => heaviest[name] ?? fallback;
 
-  /** Every model one compile may ask: the router (with the card selector and answer check on help), and the writer and checker when a card can be written. */
+  /** Every model one compile may ask: the router (with the card selector and up to two parallel answer checks on help), and the writer and checker when a card can be written. */
   function estimatesFor(data, body) {
     const help = body.helpContext !== undefined;
-    const wanted = { [model]: estimateOf(model) * (help ? 3 : 1) };
+    const wanted = { [model]: estimateOf(model) * (help ? 4 : 1) };
     const { writer, checker, cards } = data.writing;
     if (cards.length > 0 && ![writer, checker].includes(model)) {
       for (const name of [writer, checker]) wanted[name] = (wanted[name] ?? 0) + estimateOf(name);

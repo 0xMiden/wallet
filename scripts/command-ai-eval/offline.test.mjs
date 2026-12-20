@@ -759,9 +759,9 @@ test('forwards shards through createEvalWorker, selectionWorker, and --selection
   assert.ok(cliGapMs >= 150, `Expected CLI --selection gap >= 150ms for shard 1/4, got ${cliGapMs}`);
 });
 
-test('reserves 3x router tokens when pacing combined helpContext and snapshot requests', async context => {
+test('reserves 4x router tokens when pacing combined helpContext and snapshot requests', async context => {
   mockProviderKey(context);
-  const headers = bucketHeaders(12000, 20000);
+  const headers = bucketHeaders(18900, 20000);
   fakeFetch(context, async () =>
     Response.json(
       {
@@ -777,7 +777,10 @@ test('reserves 3x router tokens when pacing combined helpContext and snapshot re
   const snapshotOnly = await worker.compile({ redactedText: 'cancel', snapshot });
   assert.equal(snapshotOnly.waitedMs, 0);
   const combined = await worker.compile({ redactedText: 'cancel', helpContext: null, snapshot });
-  assert.ok(combined.waitedMs >= 150, `Expected combined request to pace 3x router estimate, got ${combined.waitedMs}`);
+  assert.ok(
+    combined.waitedMs >= 150 && combined.waitedMs < 2000,
+    `Expected combined request to pace 4x router estimate (~300ms), got ${combined.waitedMs}`
+  );
 });
 
 test('reads the wait of a provider 429 instead of the Worker fixed minute', async context => {
