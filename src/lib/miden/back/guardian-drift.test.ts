@@ -125,7 +125,6 @@ beforeEach(async () => {
   // clearing it is async and has to be awaited or it leaks into the next case.
   await __resetGuardianDriftProbeCooldownForTest();
   mockMidenClient.mockResolvedValue({
-    getAccount: jest.fn(async () => ({})),
     getGuardianDriftCommitment: jest.fn(async () => mockGuardianCommitment() ?? null)
   });
 });
@@ -982,7 +981,6 @@ it('returns in-sync without any reads or writes when the account is not in the v
 
 it('returns in-sync without writes when the account has no on-chain SDK record', async () => {
   mockMidenClient.mockResolvedValue({
-    getAccount: jest.fn(async () => undefined),
     getGuardianDriftCommitment: jest.fn(async () => null)
   });
   const vault = makeVault({ publicKey: 'pk', guardianOperatorCommitment: 'abc' });
@@ -1186,9 +1184,6 @@ describe('revertGuardianEndpointAfterDiscard', () => {
     );
 
   it('rolls the binding back when the chain says the bound endpoint has no authority', async () => {
-    mockMidenClient.mockResolvedValue({
-      getGuardianDriftCommitment: jest.fn(async () => mockGuardianCommitment() ?? null)
-    });
     (getGuardianCommitmentFromAccount as jest.Mock).mockReturnValue('cc');
     authorityByEndpoint({ 'https://new': 'mismatch', 'https://old': 'match' });
     const vault = boundTo('https://new', 4);
@@ -1205,9 +1200,6 @@ describe('revertGuardianEndpointAfterDiscard', () => {
   // operator that is neither. Writing `revertTo` here binds the account to one it never
   // authorized, on evidence that only ever ruled the bound endpoint out.
   it("reports 'stale' when the rollback target has no authority either", async () => {
-    mockMidenClient.mockResolvedValue({
-      getGuardianDriftCommitment: jest.fn(async () => mockGuardianCommitment() ?? null)
-    });
     (getGuardianCommitmentFromAccount as jest.Mock).mockReturnValue('cc');
     authorityByEndpoint({ 'https://new': 'mismatch', 'https://old': 'mismatch' });
     const vault = boundTo('https://new', 4);
@@ -1218,9 +1210,6 @@ describe('revertGuardianEndpointAfterDiscard', () => {
   });
 
   it("reports 'stale' when the rollback target could not be reached to prove its authority", async () => {
-    mockMidenClient.mockResolvedValue({
-      getGuardianDriftCommitment: jest.fn(async () => mockGuardianCommitment() ?? null)
-    });
     (getGuardianCommitmentFromAccount as jest.Mock).mockReturnValue('cc');
     authorityByEndpoint({ 'https://new': 'mismatch', 'https://old': 'unreachable' });
     const vault = boundTo('https://new', 4);
@@ -1237,9 +1226,6 @@ describe('revertGuardianEndpointAfterDiscard', () => {
   // the epoch CAS is blind to it too. Retired here between the two probes and the write, which is
   // the window the long operator ceilings make wide.
   it("reports 'stale' when the realm repoints between the authority probe and the write", async () => {
-    mockMidenClient.mockResolvedValue({
-      getGuardianDriftCommitment: jest.fn(async () => mockGuardianCommitment() ?? null)
-    });
     (getGuardianCommitmentFromAccount as jest.Mock).mockReturnValue('cc');
     (verifyEndpointMatchesCommitment as jest.Mock).mockImplementation(async (endpoint: string) => {
       if (endpoint !== 'https://old') return 'mismatch';
@@ -1261,9 +1247,6 @@ describe('revertGuardianEndpointAfterDiscard', () => {
   // The binding still equals `discardedEndpoint` and the epoch has already
   // moved, so only the chain can say the account is correctly bound.
   it('supersedes when the bound endpoint does answer for the on-chain commitment', async () => {
-    mockMidenClient.mockResolvedValue({
-      getGuardianDriftCommitment: jest.fn(async () => mockGuardianCommitment() ?? null)
-    });
     (getGuardianCommitmentFromAccount as jest.Mock).mockReturnValue('cc');
     (verifyEndpointMatchesCommitment as jest.Mock).mockResolvedValue('match');
     const vault = boundTo('https://new', 4);
@@ -1279,9 +1262,6 @@ describe('revertGuardianEndpointAfterDiscard', () => {
   // a value from before BOTH would undo a commit that succeeded - but only the
   // CHAIN can say the newer one succeeded, so the move alone is not the answer.
   it('supersedes when the account moved on and the new binding has authority', async () => {
-    mockMidenClient.mockResolvedValue({
-      getGuardianDriftCommitment: jest.fn(async () => mockGuardianCommitment() ?? null)
-    });
     (getGuardianCommitmentFromAccount as jest.Mock).mockReturnValue('cc');
     (verifyEndpointMatchesCommitment as jest.Mock).mockResolvedValue('match');
     const vault = boundTo('https://newer');
@@ -1301,9 +1281,6 @@ describe('revertGuardianEndpointAfterDiscard', () => {
   // never authorized - with drift blind to it, because its cheap path compares
   // the baseline against the chain and both still name A.
   it("reports 'stale' when the account moved on to a binding that also lacks authority", async () => {
-    mockMidenClient.mockResolvedValue({
-      getGuardianDriftCommitment: jest.fn(async () => mockGuardianCommitment() ?? null)
-    });
     (getGuardianCommitmentFromAccount as jest.Mock).mockReturnValue('cc');
     (verifyEndpointMatchesCommitment as jest.Mock).mockResolvedValue('mismatch');
     const vault = boundTo('https://newer', 7);
@@ -1356,9 +1333,6 @@ describe('revertGuardianEndpointAfterDiscard', () => {
   // can be the same operator written two ways. A literal `!==` refused the
   // rollback for an account that needed it.
   it('matches the discarded target across trailing-slash and host-case spellings', async () => {
-    mockMidenClient.mockResolvedValue({
-      getGuardianDriftCommitment: jest.fn(async () => mockGuardianCommitment() ?? null)
-    });
     (getGuardianCommitmentFromAccount as jest.Mock).mockReturnValue('cc');
     // Keyed on the VAULT's spelling, which is what the probe is handed - normalization
     // decides whether the rollback fires, never which string the chain is asked about.
@@ -1384,9 +1358,6 @@ describe('revertGuardianEndpointAfterDiscard', () => {
   });
 
   it("reports 'stale' when the operator could not be reached to prove the mismatch", async () => {
-    mockMidenClient.mockResolvedValue({
-      getGuardianDriftCommitment: jest.fn(async () => mockGuardianCommitment() ?? null)
-    });
     (getGuardianCommitmentFromAccount as jest.Mock).mockReturnValue('cc');
     (verifyEndpointMatchesCommitment as jest.Mock).mockResolvedValue('unreachable');
     const vault = boundTo('https://new', 4);
@@ -1400,9 +1371,6 @@ describe('revertGuardianEndpointAfterDiscard', () => {
   // the rollback is still about the current target, the second that nothing
   // wrote between the read and the write. Only the CAS catches the latter.
   it("reports 'stale' when the epoch moved between the read and the write", async () => {
-    mockMidenClient.mockResolvedValue({
-      getGuardianDriftCommitment: jest.fn(async () => mockGuardianCommitment() ?? null)
-    });
     (getGuardianCommitmentFromAccount as jest.Mock).mockReturnValue('cc');
     authorityByEndpoint({ 'https://new': 'mismatch', 'https://old': 'match' });
     const vault = boundTo('https://new', 4);
@@ -1414,9 +1382,6 @@ describe('revertGuardianEndpointAfterDiscard', () => {
   // An account that never carried an epoch reads as 0, the same baseline a fresh
   // binding CAS expects - not a reason to skip the write.
   it('treats a missing epoch as 0 rather than refusing the rollback', async () => {
-    mockMidenClient.mockResolvedValue({
-      getGuardianDriftCommitment: jest.fn(async () => mockGuardianCommitment() ?? null)
-    });
     (getGuardianCommitmentFromAccount as jest.Mock).mockReturnValue('cc');
     authorityByEndpoint({ 'https://new': 'mismatch', 'https://old': 'match' });
     const vault = boundTo('https://new');
@@ -1544,12 +1509,7 @@ describe('post-await liveness guards refuse a hold the mutex has moved on from',
     });
 
   it('refuses the drift pass when the client was replaced under its account read', async () => {
-    mockMidenClient.mockResolvedValue({
-      getGuardianDriftCommitment: async () => {
-        currentWasmHold = {};
-        return 'abc';
-      }
-    });
+    stealTheHoldDuringTheAccountRead();
     const vault = makeVault({ publicKey: 'pk', guardianOperatorCommitment: 'abc' });
 
     await expect(resolveGuardianDrift(vault as never, 'pk')).rejects.toMatchObject({

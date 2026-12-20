@@ -1681,14 +1681,21 @@ describe('offscreen/main — OFFSCREEN_CALL dispatch (issue #260)', () => {
     capturedListener!(callReq({ op_id: 'sync-op', method: 'syncState', argsB64: [] }), {}, jest.fn());
     await flush();
     capturedListener!(
+      callReq({ op_id: 'drift-op', method: 'getGuardianDriftCommitment', argsB64: [encodeArg('mtst1qqaccount')] }),
+      {},
+      jest.fn()
+    );
+    await flush();
+    capturedListener!(
       callReq({ op_id: 'export-op', method: 'exportNote', argsB64: [encodeArg('n'), encodeArg('Details')] }),
       {},
       jest.fn()
     );
     await flush();
 
-    const [syncOptions, exportOptions] = miden.lockOptionsSeen.slice(before);
+    const [syncOptions, driftOptions, exportOptions] = miden.lockOptionsSeen.slice(before);
     expect(syncOptions).toEqual({ watchdogMs: 120_000, label: 'offscreen-sync' });
+    expect(driftOptions).toEqual({ watchdogMs: 120_000, label: 'offscreen-guardian-drift-read' });
     // A write is legitimately long — it signs and proves, and carries its own
     // deadline — so it stays on the default ceiling.
     expect(exportOptions).toBeUndefined();

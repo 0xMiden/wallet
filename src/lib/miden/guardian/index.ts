@@ -100,7 +100,7 @@ export { isGuardianAuthRejection } from './auth-facts';
  */
 function localAccountCommitment(multisig: Multisig): string | null {
   try {
-    return multisig.account.to_commitment().toHex();
+    return readWasmHandle(multisig.account.to_commitment(), word => word.toHex());
   } catch (error) {
     rethrowTrapOrKill(error);
     return null;
