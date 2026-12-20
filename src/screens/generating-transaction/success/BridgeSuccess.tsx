@@ -16,6 +16,7 @@ import { DetailRow } from 'components/ui/DetailCard';
 import { Status, StatusBadge } from 'components/ui/StatusBadge';
 import { IBridgedSendExtraInputs } from 'lib/miden/db/types';
 import { getExplorerTxUrl } from 'lib/miden-chain/constants';
+import { openExternalUrl } from 'lib/mobile/external-browser';
 import { isUsdcxPayoutConfirmed, isUsdcxPayoutDelayed, isUsdcxPayoutFailed } from 'lib/usdcx/destination-status';
 import { DEFAULT_CHAIN_ID, evmExplorerUrl, getChain } from 'lib/walletconnect/config';
 import { navigate } from 'lib/woozie';
@@ -75,6 +76,9 @@ export const BridgeSuccess: FC<BridgeSuccessProps> = ({
     bridgedInputs.agglayerRoute?.chainId ?? bridgedInputs.destinationNetwork ?? DEFAULT_CHAIN_ID
   );
   const networkName = bridgedInputs.destinationChain?.name ?? destinationChain?.name;
+  const destinationExplorerUrl = destinationAddress
+    ? evmExplorerUrl(destinationChain, 'address', destinationAddress)
+    : undefined;
   const route = isUsdcx
     ? t('usdcxRouteLabel')
     : `${bridgeSpeedLabel(t, bridgedInputs.provider)} · ${bridgeRouteValue(t, bridgedInputs.provider)}`;
@@ -134,8 +138,17 @@ export const BridgeSuccess: FC<BridgeSuccessProps> = ({
             <DetailRow label={t('to')}>
               <ExternalLinkValue
                 displayValue={<span className="font-extrabold">{truncateAddress(destinationAddress, false)}</span>}
-                href={evmExplorerUrl(destinationChain, 'address', destinationAddress)}
-                ariaLabel={t('viewOnExplorer', { defaultValue: 'View on explorer' })}
+                href={undefined}
+                onClick={
+                  destinationExplorerUrl
+                    ? () =>
+                        openExternalUrl({
+                          url: destinationExplorerUrl,
+                          title: networkName ?? t('viewOnBlockExplorer')
+                        })
+                    : undefined
+                }
+                ariaLabel={t('viewOnBlockExplorer')}
               />
             </DetailRow>
           )}

@@ -16,9 +16,11 @@ import { TokenUsdValue } from 'components/TokenUsdValue';
 import { DetailRow } from 'components/ui/DetailCard';
 import { hasKnownScale } from 'lib/miden/metadata/scale';
 import { getExplorerAccountUrl, getExplorerTxUrl } from 'lib/miden-chain/constants';
+import { openExternalUrl } from 'lib/mobile/external-browser';
 import { navigate } from 'lib/woozie';
 import { truncateAddress } from 'utils/string';
 
+import { EXPLORER_TITLE } from '../constants';
 import { buildReceiptRows } from './receipt';
 import {
   ReceiptRows,
@@ -86,6 +88,8 @@ export const SendSuccess: FC<TransactionSuccessProps> = ({ transaction, txHash, 
   // "You received", the amount and its USD line, then Status, Date, Transaction ID and the other party side by
   // side. Every other type that falls through here keeps the check, the pill and the stacked receipt.
   const isAccountDestination = Boolean(destinationAddress && !/^bridge$/i.test(destinationAddress));
+  const accountExplorerUrl =
+    destinationAddress && isAccountDestination ? getExplorerAccountUrl(destinationAddress) : undefined;
   const directionMark = (
     <span
       className="grid size-full place-items-center rounded-full"
@@ -163,7 +167,12 @@ export const SendSuccess: FC<TransactionSuccessProps> = ({ transaction, txHash, 
                 {isAccountDestination ? (
                   <ExternalLinkValue
                     displayValue={<span className="font-extrabold">{truncateAddress(destinationAddress, false)}</span>}
-                    href={getExplorerAccountUrl(destinationAddress)}
+                    href={undefined}
+                    onClick={
+                      accountExplorerUrl
+                        ? () => openExternalUrl({ url: accountExplorerUrl, title: EXPLORER_TITLE })
+                        : undefined
+                    }
                     ariaLabel={t('viewOnMidenscan')}
                   />
                 ) : (

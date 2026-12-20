@@ -585,8 +585,41 @@ describe('TransactionSuccess', () => {
       expect(btn).not.toBeNull();
       btn.click();
       expect(onBridgeExplorer).toHaveBeenCalledTimes(1);
+      const destBtn = bridgeView.container.querySelector(
+        'button[aria-label="viewOnBlockExplorer"]'
+      ) as HTMLButtonElement;
+      expect(destBtn).not.toBeNull();
+      destBtn.click();
+      expect(mockOpenExternalUrl).toHaveBeenCalledWith(
+        expect.objectContaining({
+          url: expect.stringContaining('0x1111111111111111111111111111111111111111')
+        })
+      );
     } finally {
       act(() => bridgeView.root.unmount());
+    }
+
+    mockOpenExternalUrl.mockClear();
+    const sendTx = baseTransaction({
+      type: 'send',
+      status: 2,
+      amount: 2_000_000n,
+      faucetId: 'faucet-1',
+      secondaryAccountId: 'mtst1recipient00000000000000000000'
+    });
+    const sendView = await renderInto(<TransactionSuccess transaction={sendTx} onDoneClick={() => {}} />);
+    try {
+      const destBtn = sendView.container.querySelector('button[aria-label="viewOnMidenscan"]') as HTMLButtonElement;
+      expect(destBtn).not.toBeNull();
+      destBtn.click();
+      expect(mockOpenExternalUrl).toHaveBeenCalledWith(
+        expect.objectContaining({
+          url: expect.stringContaining('mtst1recipient00000000000000000000'),
+          title: 'Midenscan'
+        })
+      );
+    } finally {
+      act(() => sendView.root.unmount());
     }
   });
 
