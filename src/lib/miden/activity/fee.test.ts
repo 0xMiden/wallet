@@ -557,7 +557,7 @@ describe('splitLandedOutputNotes', () => {
     const freeHeader = jest.fn();
     const fee = outputNote(TX_FEE_NOTE_TAG, [asset(163840n, 'native')]);
     const clean = {
-      outputNotes: () => ({ notes: () => [user, fee], free: freeNotes }),
+      outputNotes: () => ({ notes: jest.fn().mockReturnValue([user, fee]), free: freeNotes }),
       blockHeader: () => ({ verificationBaseFee: () => CHARGING, free: freeHeader })
     };
     splitExecutedOutputNotes(clean);
@@ -583,7 +583,7 @@ describe('splitLandedOutputNotes', () => {
     ).toThrow(nonTrap);
     expect(freeNotesErr).toHaveBeenCalledTimes(1);
     splitExecutedOutputNotes({
-      outputNotes: () => ({ notes: () => [user, fee], free: freeNotesErr }),
+      outputNotes: () => ({ notes: jest.fn().mockReturnValue([user, fee]), free: freeNotesErr }),
       blockHeader: () => ({
         verificationBaseFee: () => {
           throw nonTrap;
@@ -612,7 +612,7 @@ describe('splitLandedOutputNotes', () => {
     expect(
       thrownBy(() =>
         splitExecutedOutputNotes({
-          outputNotes: () => ({ notes: () => [user, fee], free: freeNotesTrap }),
+          outputNotes: () => ({ notes: jest.fn().mockReturnValue([user, fee]), free: freeNotesTrap }),
           blockHeader: () => ({
             verificationBaseFee: () => {
               throw trap;
@@ -627,7 +627,7 @@ describe('splitLandedOutputNotes', () => {
     const freeLandedHeaderTrap = jest.fn();
     splitLandedOutputNotes(
       landed({
-        outputNotes: () => ({ notes: () => [user, fee], free: freeNotesTrap }),
+        outputNotes: () => ({ notes: jest.fn().mockReturnValue([user, fee]), free: freeNotesTrap }),
         blockHeader: () => ({
           verificationBaseFee: () => {
             throw trap;
