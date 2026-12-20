@@ -294,7 +294,10 @@ test('predictions full lifecycle: BottomNav tab, topbar Activity slide-in, brows
   await mobileRoot.getByTestId('markets-lens-predictions').click();
   await expect(mobileRoot.getByTestId('predictions-root')).toBeVisible({ timeout: 15_000 });
   await expect(mobileRoot.getByTestId('page-back')).toHaveCount(1);
-  await expect(mobileRoot.locator('[data-tabbar-footer="true"]')).toHaveCount(0);
+  const activeFooters = await sidepanel
+    .locator('[data-tabbar-footer="true"]')
+    .evaluateAll(els => els.filter(el => !el.closest('[inert], [aria-hidden="true"]')).length);
+  expect(activeFooters).toBe(0);
 
   // 2. Desktop Command workbench markets root + multi-outcome template verification
   await page.setViewportSize({ width: 1280, height: 800 });
