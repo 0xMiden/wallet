@@ -7,7 +7,8 @@ import { isE2eFixtureSymbol } from 'lib/prices/constant';
 import { hasNoUsdMarket } from 'lib/prices/feed';
 import { fixedQuote } from 'lib/prices/fixed';
 import { getPriceMicro, prefetchUsdPrices } from 'lib/prices/usd';
-import { ensureTokenPriceAssets, peekTokenBaskets } from 'lib/token-list/runtime';
+import { initBridgeConfig } from 'lib/remote-config/runtime';
+import { ensureTokenPriceAssets, loadTokenPriceAssets, peekTokenBaskets } from 'lib/token-list/runtime';
 
 import { IConsumedAssetTotal } from '../db/types';
 import { fetchTokenMetadata } from '../metadata';
@@ -34,8 +35,6 @@ export interface ValuationContext {
   nativeId: string | undefined;
   nativeIdentityCause: unknown;
   nativeMetadata: Awaited<ReturnType<typeof getNativeAssetMetadata>> | undefined;
-  allowlistReady?: boolean;
-  allowlistCause?: unknown;
 }
 
 /** What every valuation reads once before identifying its assets. `label` names the refusal. */
@@ -47,21 +46,8 @@ export const loadValuationContext = async (label: string): Promise<ValuationCont
   } catch (cause) {
     throw new SpendingLimitPriceUnavailableError(label, { cause });
   }
-  const [bridgeResult, tokenResult] = await Promise.allSettled([
-    ensureBridgePriceAllowlist(network),
-    ensureTokenPriceAssets(network)
-  ]);
-  const bridgeReady =
-    bridgeResult.status === 'fulfilled' && (bridgeResult.value === 'ready' || bridgeResult.value === 'none');
-  const tokenReady =
-    tokenResult.status === 'fulfilled' && (tokenResult.value === 'ready' || tokenResult.value === 'none');
-  const allowlistReady = bridgeReady && tokenReady;
-  const allowlistCause =
-    bridgeResult.status === 'rejected'
-      ? bridgeResult.reason
-      : tokenResult.status === 'rejected'
-        ? tokenResult.reason
-        : undefined;
+  // Storage-only and non-blocking: post-completion position recording runs under a 2s deadline.
+  await Promise.allSettled([initBridgeConfig(), loadTokenPriceAssets(network)]);
   let nativeId: string | undefined;
   let nativeIdentityCause: unknown;
   let nativeMetadata;
@@ -80,7 +66,7 @@ export const loadValuationContext = async (label: string): Promise<ValuationCont
       throw new SpendingLimitPriceUnavailableError(label, { cause });
     }
   }
-  return { network, nativeId, nativeIdentityCause, nativeMetadata, allowlistReady, allowlistCause };
+  return { network, nativeId, nativeIdentityCause, nativeMetadata };
 };
 
 /** A faucet identified by id; `priceSymbol` is undefined for an asset nobody prices. */
@@ -181,14 +167,29 @@ export const resolveSpendsUsd = async (spends: readonly IConsumedAssetTotal[], n
   const [first] = spends;
   if (first === undefined) return 0n;
   const context = await loadValuationContext(first.faucetId);
+  const [bridgeResult, tokenResult] = await Promise.allSettled([
+    ensureBridgePriceAllowlist(context.network),
+    ensureTokenPriceAssets(context.network)
+  ]);
+  const bridgeReady =
+    bridgeResult.status === 'fulfilled' && (bridgeResult.value === 'ready' || bridgeResult.value === 'none');
+  const tokenReady =
+    tokenResult.status === 'fulfilled' && (tokenResult.value === 'ready' || tokenResult.value === 'none');
+  const allowlistReady = bridgeReady && tokenReady;
+  const allowlistCause =
+    bridgeResult.status === 'rejected'
+      ? bridgeResult.reason
+      : tokenResult.status === 'rejected'
+        ? tokenResult.reason
+        : undefined;
   const priced: (ValuedAsset & { label: string; amount: bigint; priceSymbol: string })[] = [];
   for (const spend of spends) {
     const asset = await identifyValuedAsset(spend.faucetId, context);
     if (asset.priceSymbol === undefined) {
-      if (context.allowlistReady !== true) {
+      if (!allowlistReady) {
         throw new SpendingLimitPriceUnavailableError(
           asset.symbol,
-          context.allowlistCause !== undefined ? { cause: context.allowlistCause } : undefined
+          allowlistCause !== undefined ? { cause: allowlistCause } : undefined
         );
       }
       continue;

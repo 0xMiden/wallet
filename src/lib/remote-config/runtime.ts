@@ -544,6 +544,7 @@ async function hydrateCurrent(): Promise<NetworkState> {
  */
 export async function initBridgeConfig(): Promise<BridgeConfigSnapshot> {
   const state = await hydrateCurrent();
+  if (!hasPublishedBridgeConfig(state.network) && !state.stored) return state.snapshot;
   // Every realm refreshes an hour-old copy on use; the service worker, which has no scheduler, depends on it.
   if (isDue(state, state.failures > 0 ? backoffDelay(state.failures) : HEALTHY_POLL_MS)) void startRefresh(state);
   ensureScheduler();

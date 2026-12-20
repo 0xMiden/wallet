@@ -21,13 +21,26 @@ import {
 } from 'lib/miden-chain/native-asset';
 import { hasNoUsdMarket } from 'lib/prices/feed';
 import { getPriceMicro, prefetchUsdPrices } from 'lib/prices/usd';
-import { ensureTokenPriceAssets, peekTokenBaskets, peekTokenPriceAssets } from 'lib/token-list/runtime';
+import { initBridgeConfig } from 'lib/remote-config/runtime';
+import {
+  ensureTokenPriceAssets,
+  loadTokenPriceAssets,
+  peekTokenBaskets,
+  peekTokenPriceAssets
+} from 'lib/token-list/runtime';
 
 import { fetchTokenMetadata } from '../metadata';
 import { SpendingLimitPriceUnavailableError } from './types';
-import { resolveSpendsUsd, usdMicroFromAmount } from './valuation';
+import { loadValuationContext, resolveSpendsUsd, usdMicroFromAmount } from './valuation';
 jest.mock('lib/token-list/runtime', () => ({
   ensureTokenPriceAssets: jest.fn(async () => 'ready'),
+  loadTokenPriceAssets: jest.fn(
+    async () =>
+      new Map([
+        ['mtst1azhcg3xy5lqfzy2xv6km5fw96qqklx5k', 'BTC'],
+        ['mtst1ar3nfx83zanxz5ftttzdakrwcuw5fcz0', 'ETH']
+      ])
+  ),
   peekTokenBaskets: jest.fn(() => null),
   peekTokenPriceAssets: jest.fn(
     () =>
@@ -132,6 +145,16 @@ describe('usdMicroFromAmount', () => {
 });
 
 describe('resolveSpendsUsd', () => {
+  it('keeps loadValuationContext storage-only without calling ensure allowlist loaders', async () => {
+    const context = await loadValuationContext('tx-1');
+    expect(initBridgeConfig).toHaveBeenCalledTimes(1);
+    expect(loadTokenPriceAssets).toHaveBeenCalledWith(context.network);
+    expect(ensureBridgePriceAllowlist).not.toHaveBeenCalled();
+    expect(ensureTokenPriceAssets).not.toHaveBeenCalled();
+    expect(context).not.toHaveProperty('allowlistReady');
+    expect(context).not.toHaveProperty('allowlistCause');
+  });
+
   it('waits for this realm to load the bridge allowlist before it identifies or prices a spend', async () => {
     let hydrated: () => void = () => undefined;
     jest.mocked(ensureBridgePriceAllowlist).mockImplementationOnce(
