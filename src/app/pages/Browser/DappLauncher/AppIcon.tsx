@@ -61,6 +61,9 @@ export function appInitial(name: string, url: string): string {
   return (Array.from(source)[0] ?? '?').toUpperCase();
 }
 
+/** True for remote HTTP(S) Explore icon URLs that require CORS/no-referrer attributes under COEP require-corp. */
+export const isRemoteIconUrl = (url: string): boolean => /^https?:\/\//i.test(url);
+
 export interface AppIconProps {
   url: string;
   name: string;
@@ -91,19 +94,29 @@ export const AppIcon: FC<AppIconProps> = ({ url, name, icon, size = 'row', surfa
         // Behind the image, its own centre magnified to fill the tile: an icon drawn on a transparent
         // ground (a shield, a badge) sits on its own main colour instead of the grey tile. An opaque
         // icon covers it completely.
-        <span
-          className="absolute inset-0"
-          style={{
-            backgroundImage: `url(${JSON.stringify(icon)})`,
-            backgroundSize: '10000%',
-            backgroundPosition: 'center'
-          }}
+        <img
+          src={icon}
+          alt=""
+          aria-hidden="true"
+          crossOrigin={isRemoteIconUrl(icon) ? 'anonymous' : undefined}
+          referrerPolicy={isRemoteIconUrl(icon) ? 'no-referrer' : undefined}
+          onError={() => setBroken(true)}
+          draggable={false}
+          className="pointer-events-none absolute inset-0 h-full w-full scale-[100] object-cover"
         />
       )}
       {showLetter ? (
         <span className={letterVariants({ size })}>{appInitial(name, url)}</span>
       ) : (
-        <img src={icon} alt="" className={imageVariants} onError={() => setBroken(true)} draggable={false} />
+        <img
+          src={icon}
+          alt=""
+          crossOrigin={isRemoteIconUrl(icon) ? 'anonymous' : undefined}
+          referrerPolicy={isRemoteIconUrl(icon) ? 'no-referrer' : undefined}
+          className={imageVariants}
+          onError={() => setBroken(true)}
+          draggable={false}
+        />
       )}
     </span>
   );

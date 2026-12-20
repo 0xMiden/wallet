@@ -12,7 +12,7 @@ import { useExploreMotion } from 'lib/animation';
 import { type ExploreItem } from 'lib/dapp-browser';
 import { hapticLight } from 'lib/mobile/haptics';
 
-import { AppName, appTint } from './AppIcon';
+import { AppName, appTint, isRemoteIconUrl } from './AppIcon';
 
 export interface AppBannerProps {
   item: ExploreItem;
@@ -46,6 +46,8 @@ export const AppBanner: FC<AppBannerProps> = ({ item, onOpen }) => {
             src={item.icon}
             alt=""
             draggable={false}
+            crossOrigin={isRemoteIconUrl(item.icon) ? 'anonymous' : undefined}
+            referrerPolicy={isRemoteIconUrl(item.icon) ? 'no-referrer' : undefined}
             onError={() => setMarkBroken(true)}
             className="absolute -top-7.5 -right-6 size-47.5 -rotate-12 rounded-[40px] object-cover shadow-raised"
           />

@@ -263,3 +263,25 @@ it('appends ArcadeQuestStrip after arcade-game-list strictly when an active Arca
     useRewardsStore.setState({ isHydrated: false, quests: [] });
   }
 });
+
+it('loads remote game icons via img with anonymous CORS and no-referrer instead of CSS backgroundImage', () => {
+  const remoteCatalog: ExploreView = {
+    ...catalog,
+    items: [
+      {
+        ...catalog.items[0]!,
+        icon: 'https://raw.githubusercontent.com/0xMiden/wallet-explore/main/icons/game.png'
+      }
+    ]
+  };
+  const { container } = render(<ArcadeLanding catalog={remoteCatalog} pending={false} onOpen={jest.fn()} />);
+  expect(container.querySelector('[style*="background-image"]')).toBeNull();
+  const imgs = Array.from(container.querySelectorAll('img')).filter(img =>
+    img.getAttribute('src')?.startsWith('https://')
+  );
+  expect(imgs.length).toBeGreaterThanOrEqual(4);
+  for (const img of imgs) {
+    expect(img).toHaveAttribute('crossorigin', 'anonymous');
+    expect(img).toHaveAttribute('referrerpolicy', 'no-referrer');
+  }
+});

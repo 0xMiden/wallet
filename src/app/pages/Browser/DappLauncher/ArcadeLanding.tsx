@@ -16,7 +16,7 @@ import { Drawer, DrawerContent, DrawerDescription, DrawerFooter, DrawerHeader, D
 import { navigate } from 'lib/woozie';
 import { ArcadeQuestStrip } from 'screens/rewards/ArcadeQuestStrip';
 
-import { AppIcon, appTint } from './AppIcon';
+import { AppIcon, appTint, isRemoteIconUrl } from './AppIcon';
 import { AppList } from './AppRow';
 
 const GameCard: React.FC<{ item: ExploreItem; onOpen: (url: string) => void; onDetails: () => void }> = ({
@@ -44,10 +44,14 @@ const GameCard: React.FC<{ item: ExploreItem; onOpen: (url: string) => void; onD
           style={{ backgroundColor: item.brandColor ?? appTint(item.url) }}
         />
         {item.icon && (
-          <span
+          <img
+            src={item.icon}
+            alt=""
             aria-hidden
-            className="absolute -inset-1/3 bg-cover bg-center opacity-85 [filter:blur(40px)_saturate(1.5)]"
-            style={{ backgroundImage: `url(${JSON.stringify(item.icon)})` }}
+            draggable={false}
+            crossOrigin={isRemoteIconUrl(item.icon) ? 'anonymous' : undefined}
+            referrerPolicy={isRemoteIconUrl(item.icon) ? 'no-referrer' : undefined}
+            className="pointer-events-none absolute -inset-1/3 h-[167%] w-[167%] max-w-none object-cover opacity-85 [filter:blur(40px)_saturate(1.5)]"
           />
         )}
         <span aria-hidden className="absolute inset-x-0 top-[34%] flex -translate-y-1/2 justify-center">
@@ -56,6 +60,8 @@ const GameCard: React.FC<{ item: ExploreItem; onOpen: (url: string) => void; onD
               src={item.icon}
               alt=""
               draggable={false}
+              crossOrigin={isRemoteIconUrl(item.icon) ? 'anonymous' : undefined}
+              referrerPolicy={isRemoteIconUrl(item.icon) ? 'no-referrer' : undefined}
               className="size-30 -rotate-6 rounded-[28px] object-cover shadow-[0_10px_24px_rgba(0,0,0,0.45)]"
             />
           ) : (

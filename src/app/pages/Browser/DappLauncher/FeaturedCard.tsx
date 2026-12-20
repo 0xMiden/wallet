@@ -21,7 +21,7 @@ import { EXPLORE_FILTERS, getExploreCategoryGroup } from 'lib/dapp-browser/explo
 import { hapticLight } from 'lib/mobile/haptics';
 import { cn } from 'lib/ui/util';
 
-import { AppIcon, AppName, appTint } from './AppIcon';
+import { AppIcon, AppName, appTint, isRemoteIconUrl } from './AppIcon';
 
 export interface FeaturedCardProps {
   item: ExploreItem;
@@ -96,6 +96,8 @@ export const FeaturedCard: FC<FeaturedCardProps> = ({ item, headline, onOpen, lo
               src={item.icon}
               alt=""
               draggable={false}
+              crossOrigin={isRemoteIconUrl(item.icon) ? 'anonymous' : undefined}
+              referrerPolicy={isRemoteIconUrl(item.icon) ? 'no-referrer' : undefined}
               onError={() => setMarkBroken(true)}
               className="absolute -top-6.5 -right-5.5 size-42.5 -rotate-12 rounded-[28px] object-cover shadow-raised"
             />
@@ -143,6 +145,8 @@ export const FeaturedCard: FC<FeaturedCardProps> = ({ item, headline, onOpen, lo
           alt=""
           aria-hidden="true"
           draggable={false}
+          crossOrigin={isRemoteIconUrl(item.icon) ? 'anonymous' : undefined}
+          referrerPolicy={isRemoteIconUrl(item.icon) ? 'no-referrer' : undefined}
           onError={() => setMarkBroken(true)}
           className="absolute -right-10 bottom-10 h-56 w-56 -rotate-12 rounded-4xl object-cover shadow-raised"
         />
