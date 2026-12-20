@@ -99,6 +99,24 @@ describe('ExternalLinkValue', () => {
     expect(icon).toHaveClass('text-tx-other');
   });
 
+  it('renders an accessible button when onClick is supplied and applies ariaLabel to anchors', () => {
+    const onClick = jest.fn();
+    const { rerender } = render(
+      <ExternalLinkValue displayValue="0xabc" onClick={onClick} ariaLabel="viewOnMidenscan" />
+    );
+    const btn = screen.getByRole('button', { name: 'viewOnMidenscan' });
+    btn.click();
+    expect(onClick).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <ExternalLinkValue displayValue="0xabc" href="https://explorer.example/tx/1" ariaLabel="viewOnMidenscan" />
+    );
+    expect(screen.getByRole('link', { name: 'viewOnMidenscan' })).toHaveAttribute(
+      'href',
+      'https://explorer.example/tx/1'
+    );
+  });
+
   it('renders a plain-string display value', () => {
     render(<ExternalLinkValue displayValue="raw text" href="https://x.test" />);
     expect(screen.getByText('raw text')).toBeInTheDocument();

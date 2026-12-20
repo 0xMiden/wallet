@@ -50,21 +50,25 @@ export const SendSuccess: FC<TransactionSuccessProps> = ({ transaction, txHash, 
     return transaction?.noteId ? [transaction.noteId] : undefined;
   }, [isConsume, transaction?.noteId, transaction?.noteIds]);
 
+  const activityLayout = (transaction?.type === 'send' || isConsume) && amountText !== undefined;
   const rows = useMemo(
     () =>
-      buildReceiptRows(t, {
-        destinationAddress,
-        destinationLabel: isConsume ? t('from') : undefined,
-        amountText,
-        amountLabel: isConsume ? t('totalConsumed', { defaultValue: 'Total Accepted' }) : undefined,
-        noteIds,
-        feeText,
-        txHash,
-        onViewExplorer,
-        amountFaucetId: transaction?.faucetId,
-        feeFaucetId: transaction?.feeFaucetId ?? nativeFaucetId ?? undefined
-      }),
+      activityLayout
+        ? []
+        : buildReceiptRows(t, {
+            destinationAddress,
+            destinationLabel: isConsume ? t('from') : undefined,
+            amountText,
+            amountLabel: isConsume ? t('totalConsumed', { defaultValue: 'Total Accepted' }) : undefined,
+            noteIds,
+            feeText,
+            txHash,
+            onViewExplorer,
+            amountFaucetId: transaction?.faucetId,
+            feeFaucetId: transaction?.feeFaucetId ?? nativeFaucetId ?? undefined
+          }),
     [
+      activityLayout,
       amountText,
       destinationAddress,
       feeText,
@@ -81,7 +85,7 @@ export const SendSuccess: FC<TransactionSuccessProps> = ({ transaction, txHash, 
   // A plain send or receive takes the Activity detail's layout: the token with its direction mark, "You sent" /
   // "You received", the amount and its USD line, then Status, Date, Transaction ID and the other party side by
   // side. Every other type that falls through here keeps the check, the pill and the stacked receipt.
-  const activityLayout = (transaction?.type === 'send' || isConsume) && amountText !== undefined;
+  const isAccountDestination = Boolean(destinationAddress && !/^bridge$/i.test(destinationAddress));
   const directionMark = (
     <span
       className="grid size-full place-items-center rounded-full"
@@ -138,16 +142,32 @@ export const SendSuccess: FC<TransactionSuccessProps> = ({ transaction, txHash, 
               <DetailRow label={t('txIdLabel')}>
                 <ExternalLinkValue
                   displayValue={<HashChip hash={txHash} trimHash className="ml-2" />}
-                  href={getExplorerTxUrl(txHash)}
+                  href={onViewExplorer ? undefined : getExplorerTxUrl(txHash)}
+                  onClick={onViewExplorer}
+                  ariaLabel={t('viewOnMidenscan')}
                 />
               </DetailRow>
             )}
+            {noteIds?.length ? (
+              <DetailRow label={t('notesConsumed', { defaultValue: 'Transfer IDs' })}>
+                <span className="flex flex-col items-end gap-1">
+                  {noteIds.map(id => (
+                    <HashChip key={id} hash={id} trimHash className="ml-2" />
+                  ))}
+                </span>
+              </DetailRow>
+            ) : null}
             {destinationAddress && (
               <DetailRow label={isConsume ? t('from') : t('to')}>
-                <ExternalLinkValue
-                  displayValue={<span className="font-extrabold">{truncateAddress(destinationAddress, false)}</span>}
-                  href={getExplorerAccountUrl(destinationAddress)}
-                />
+                {isAccountDestination ? (
+                  <ExternalLinkValue
+                    displayValue={<span className="font-extrabold">{truncateAddress(destinationAddress, false)}</span>}
+                    href={getExplorerAccountUrl(destinationAddress)}
+                    ariaLabel={t('viewOnMidenscan')}
+                  />
+                ) : (
+                  <span className="font-extrabold">{destinationAddress}</span>
+                )}
               </DetailRow>
             )}
             {feeText && (

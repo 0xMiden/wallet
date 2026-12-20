@@ -16,7 +16,7 @@ import { DetailRow } from 'components/ui/DetailCard';
 import { Status, StatusBadge } from 'components/ui/StatusBadge';
 import { IBridgedSendExtraInputs } from 'lib/miden/db/types';
 import { getExplorerTxUrl } from 'lib/miden-chain/constants';
-import { isUsdcxPayoutConfirmed, isUsdcxPayoutFailed } from 'lib/usdcx/destination-status';
+import { isUsdcxPayoutConfirmed, isUsdcxPayoutDelayed, isUsdcxPayoutFailed } from 'lib/usdcx/destination-status';
 import { DEFAULT_CHAIN_ID, evmExplorerUrl, getChain } from 'lib/walletconnect/config';
 import { navigate } from 'lib/woozie';
 import { truncateAddress } from 'utils/string';
@@ -30,11 +30,19 @@ export interface BridgeSuccessProps extends TransactionSuccessProps {
 }
 
 /** A USDCx burn's state as the Activity page's badge reads it; any other bridge is still on its way. */
-const bridgeStatusOf = (bridgedInputs: IBridgedSendExtraInputs): Status => {
+const bridgeStatusOf = (
+  bridgedInputs: IBridgedSendExtraInputs,
+  settledAtMs: number | undefined,
+  restoredFromBackup: boolean
+): Status => {
   if (bridgedInputs.provider !== 'usdcx') return 'inProgress';
   switch (bridgedInputs.usdcxBurn?.phase) {
     case 'confirmed':
-      return isUsdcxPayoutConfirmed(bridgedInputs.usdcxBurn) ? 'confirmed' : 'burnConfirmed';
+      if (isUsdcxPayoutFailed(bridgedInputs.usdcxBurn)) return 'payoutFailed';
+      if (isUsdcxPayoutConfirmed(bridgedInputs.usdcxBurn)) return 'confirmed';
+      return isUsdcxPayoutDelayed(bridgedInputs.usdcxBurn, settledAtMs, Date.now(), restoredFromBackup)
+        ? 'payoutDelayed'
+        : 'burnConfirmed';
     case 'discarded':
       return 'burnDiscarded';
     case 'consuming':
@@ -49,7 +57,13 @@ const bridgeStatusOf = (bridgedInputs: IBridgedSendExtraInputs): Status => {
  * receive and swap receipts share: the token with the bridge's slate mark, "You bridged", the amount,
  * the destination network under it, then the bridge's rows side by side.
  */
-export const BridgeSuccess: FC<BridgeSuccessProps> = ({ transaction, txHash, onDoneClick, bridgedInputs }) => {
+export const BridgeSuccess: FC<BridgeSuccessProps> = ({
+  transaction,
+  txHash,
+  onDoneClick,
+  onViewExplorer,
+  bridgedInputs
+}) => {
   const { t } = useTranslation();
   const { amountText, feeText } = useReceiptAmount(transaction);
   const nativeFaucetId = useMidenFaucetId();
@@ -104,7 +118,15 @@ export const BridgeSuccess: FC<BridgeSuccessProps> = ({ transaction, txHash, onD
       <div className="w-full">
         <DetailSection title={t('transferDetails')}>
           <DetailRow label={t('status')}>
-            <StatusBadge status={bridgeStatusOf(bridgedInputs)} size="md" live />
+            <StatusBadge
+              status={bridgeStatusOf(
+                bridgedInputs,
+                timestamp !== undefined ? timestamp * 1000 : undefined,
+                transaction?.restoredFromBackup === true
+              )}
+              size="md"
+              live
+            />
           </DetailRow>
           {timestamp !== undefined && <DetailRow label={t('date')}>{formatDate(timestamp)}</DetailRow>}
           {networkName && <DetailRow label={t('destinationNetwork')}>{networkName}</DetailRow>}
@@ -113,6 +135,7 @@ export const BridgeSuccess: FC<BridgeSuccessProps> = ({ transaction, txHash, onD
               <ExternalLinkValue
                 displayValue={<span className="font-extrabold">{truncateAddress(destinationAddress, false)}</span>}
                 href={evmExplorerUrl(destinationChain, 'address', destinationAddress)}
+                ariaLabel={t('viewOnExplorer', { defaultValue: 'View on explorer' })}
               />
             </DetailRow>
           )}
@@ -129,7 +152,9 @@ export const BridgeSuccess: FC<BridgeSuccessProps> = ({ transaction, txHash, onD
             <DetailRow label={t('txIdLabel')}>
               <ExternalLinkValue
                 displayValue={<HashChip hash={txHash} trimHash className="ml-2" />}
-                href={getExplorerTxUrl(txHash)}
+                href={onViewExplorer ? undefined : getExplorerTxUrl(txHash)}
+                onClick={onViewExplorer}
+                ariaLabel={t('viewOnMidenscan')}
               />
             </DetailRow>
           )}

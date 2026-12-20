@@ -488,11 +488,98 @@ describe('TransactionSuccess', () => {
       <TransactionSuccess transaction={transaction} onDoneClick={() => {}} />
     );
     try {
-      expect(container.textContent).toContain('usdcxBurnConfirmed');
       expect(container.textContent).toContain('usdcxPayoutFailed');
       expect(container.textContent).not.toContain('usdcxCircleWithdrawalNotice');
     } finally {
       act(() => root.unmount());
+    }
+  });
+
+  it('reports payoutDelayed for a confirmed USDCx burn past the delay threshold', async () => {
+    const transaction = baseTransaction({
+      type: 'bridged-send',
+      status: 2,
+      amount: 1_000_000n,
+      completedAt: Math.floor(Date.now() / 1000) - 8 * 60 * 60,
+      extraInputs: {
+        provider: 'usdcx',
+        destinationAddress: '0x1111111111111111111111111111111111111111',
+        destinationNetwork: 11155111,
+        usdcxBurn: {
+          noteId: 'burn-note',
+          destinationDomain: 0,
+          phase: 'confirmed'
+        }
+      }
+    });
+    const { container, root } = await renderInto(
+      <TransactionSuccess transaction={transaction} onDoneClick={() => {}} />
+    );
+    try {
+      expect(container.textContent).toContain('usdcxPayoutDelayed');
+    } finally {
+      act(() => root.unmount());
+    }
+  });
+
+  it('routes SendSuccess and BridgeSuccess tx links through onViewExplorer, omits /account/bridge, and keeps consume noteIds', async () => {
+    mockState.assetsMetadata = { 'faucet-1': { symbol: 'TST', decimals: 6 } };
+    const onViewExplorer = jest.fn();
+    const consumeTx = baseTransaction({
+      type: 'consume',
+      status: 2,
+      amount: 5_000_000n,
+      faucetId: 'faucet-1',
+      secondaryAccountId: 'bridge',
+      noteIds: ['0xnote111111111111', '0xnote222222222222']
+    });
+    const { container, root } = await renderInto(
+      <TransactionSuccess
+        transaction={consumeTx}
+        txHash="0xtxhash1234567890"
+        onDoneClick={() => {}}
+        onViewExplorer={onViewExplorer}
+      />
+    );
+    try {
+      expect(container.textContent).toContain('youReceived');
+      expect(container.querySelector('a[href*="/account/bridge"]')).toBeNull();
+      expect(container.textContent).toContain('Transfer IDs');
+      const btn = container.querySelector('button[aria-label="viewOnMidenscan"]') as HTMLButtonElement;
+      expect(btn).not.toBeNull();
+      btn.click();
+      expect(onViewExplorer).toHaveBeenCalledTimes(1);
+    } finally {
+      act(() => root.unmount());
+    }
+
+    const onBridgeExplorer = jest.fn();
+    const bridgeTx = baseTransaction({
+      type: 'bridged-send',
+      status: 2,
+      amount: 1_000_000n,
+      extraInputs: {
+        provider: 'usdcx',
+        destinationAddress: '0x1111111111111111111111111111111111111111',
+        destinationNetwork: 11155111,
+        usdcxBurn: { noteId: 'burn-note', destinationDomain: 0, phase: 'confirmed' }
+      }
+    });
+    const bridgeView = await renderInto(
+      <TransactionSuccess
+        transaction={bridgeTx}
+        txHash="0xbridgetx12345678"
+        onDoneClick={() => {}}
+        onViewExplorer={onBridgeExplorer}
+      />
+    );
+    try {
+      const btn = bridgeView.container.querySelector('button[aria-label="viewOnMidenscan"]') as HTMLButtonElement;
+      expect(btn).not.toBeNull();
+      btn.click();
+      expect(onBridgeExplorer).toHaveBeenCalledTimes(1);
+    } finally {
+      act(() => bridgeView.root.unmount());
     }
   });
 
