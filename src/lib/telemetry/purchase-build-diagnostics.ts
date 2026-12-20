@@ -25,13 +25,6 @@ export interface PurchaseBuildDiagnostics {
 export const validatePurchaseBuildDiagnostics = (value: unknown): PurchaseBuildDiagnostics | undefined =>
   closedDiagnosticPair(value, { purchaseBuildReason: PURCHASE_BUILD_REASONS });
 
-export const isPurchaseBuildReason = (value: unknown): value is PurchaseBuildReason =>
-  PURCHASE_BUILD_REASONS.find(reason => reason === value) !== undefined;
-
 const store = rootDiagnosticStore(validatePurchaseBuildDiagnostics);
 export const annotatePurchaseBuild = store.annotate;
 export const snapshotPurchaseBuild = store.snapshot;
-
-export function transferPurchaseBuildDiagnostics(source: unknown, target: unknown): void {
-  store.annotate(target, store.snapshot(source));
-}

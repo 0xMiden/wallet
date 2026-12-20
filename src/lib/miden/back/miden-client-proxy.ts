@@ -80,8 +80,8 @@ import {
 } from 'lib/telemetry/offscreen-deadline-diagnostics';
 import {
   annotatePurchaseBuild,
-  isPurchaseBuildReason,
-  snapshotPurchaseBuild
+  snapshotPurchaseBuild,
+  validatePurchaseBuildDiagnostics
 } from 'lib/telemetry/purchase-build-diagnostics';
 import {
   annotateTransactionExecution,
@@ -544,9 +544,11 @@ function finishOp(op_id: string, resp: OffscreenCallResponse | undefined): void 
             annotateTransactionExecution(error, execution);
           }
           if (op.method === 'buildPswapConsumeRequest') {
-            const purchaseBuildReason = safeOwnDiagnosticData(resp, 'errorPurchaseBuildReason');
-            if (isPurchaseBuildReason(purchaseBuildReason)) {
-              annotatePurchaseBuild(error, { purchaseBuildReason });
+            const purchaseBuild = validatePurchaseBuildDiagnostics({
+              purchaseBuildReason: safeOwnDiagnosticData(resp, 'errorPurchaseBuildReason')
+            });
+            if (purchaseBuild) {
+              annotatePurchaseBuild(error, purchaseBuild);
             }
           }
         }
