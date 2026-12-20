@@ -58,6 +58,7 @@ test('captures redesigned navigation + full predictions visual matrix locally un
   await page.goto('/?screen=nav-home&state=active&surface=extension&unread=1&dark=1');
   const marketsBtn = page.getByTestId('topbar-markets-button');
   await expect(marketsBtn).toBeVisible();
+  await expect(page.getByTestId('bottom-nav-unread')).toBeVisible();
   await assertNoHorizontalOverflow(page);
 
   const actBox = (await marketsBtn.boundingBox())!;
@@ -98,7 +99,7 @@ test('captures redesigned navigation + full predictions visual matrix locally un
   }
   expect((await marketsBtn.boundingBox())!.width).toBeGreaterThanOrEqual(43.5);
 
-  // nav-03: 375x812 Mobile expanded BottomNav with 5 labels (Predict must not truncate!)
+  // nav-03: 375x812 Mobile expanded BottomNav with 4 labels (Home, Activity, Explore, Profile)
   await page.setViewportSize({ width: 375, height: 812 });
   await page.goto('/?screen=nav-home&state=active&surface=mobile&unread=1&dark=1');
   await expect(marketsBtn).toBeVisible();
@@ -111,7 +112,7 @@ test('captures redesigned navigation + full predictions visual matrix locally un
       clientWidth: el.clientWidth
     }));
   });
-  expect(labelOverflow.map(l => l.text)).toEqual(['Home', 'Perps', 'Predict', 'Explore', 'Profile']);
+  expect(labelOverflow.map(l => l.text)).toEqual(['Home', 'Activity', 'Explore', 'Profile']);
   for (const entry of labelOverflow) {
     expect(entry.scrollWidth).toBeLessThanOrEqual(entry.clientWidth + 1);
   }
@@ -128,10 +129,10 @@ test('captures redesigned navigation + full predictions visual matrix locally un
   expect(homeRuleY).toBeGreaterThan(50);
   await snap(page, 'nav-04-home-400-sidepanel-dark.png');
 
-  // nav-05 & nav-06: Activity pushed screen (60px header-rule Y parity + stationary Search button)
+  // nav-05 & nav-06: Activity tab root screen (no Back button, 60px header-rule Y parity + stationary Search button)
   await page.goto('/?screen=nav-activity&surface=mobile&dark=1');
   await expect(page.getByTestId('activity-page')).toBeVisible();
-  await expect(page.getByTestId('page-back')).toBeVisible();
+  await expect(page.getByTestId('page-back')).toHaveCount(0);
   await expect(page.getByTestId('activity-view-button')).toBeVisible();
   const searchBtn = page.getByTestId('activity-search-toggle');
   const searchBoxBefore = await searchBtn.boundingBox();
@@ -154,11 +155,11 @@ test('captures redesigned navigation + full predictions visual matrix locally un
   await assertNoHorizontalOverflow(page);
   await snap(page, 'nav-06-activity-search-400-dark.png');
 
-  // nav-07 & nav-08: PredictionsRoot inside TabLayout (no Back button, BottomNav visible, conditional unread dot on Home)
+  // nav-07 & nav-08: PredictionsRoot inside pushed /markets screen (Back button visible, no BottomNav)
   await page.goto('/?screen=nav-predictions-tab&state=active&surface=mobile&unread=1&dark=1');
   await expect(page.getByTestId('predictions-root')).toBeVisible();
-  await expect(page.getByTestId('page-back')).toHaveCount(0);
-  await expect(page.getByTestId('bottom-nav-unread')).toBeVisible();
+  await expect(page.getByTestId('page-back')).toBeVisible();
+  await expect(page.locator('[data-tabbar-footer="true"]')).toHaveCount(0);
   await assertNoHorizontalOverflow(page);
   await snap(page, 'nav-07-predictions-tab-400-dark.png');
 

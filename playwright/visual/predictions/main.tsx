@@ -92,18 +92,13 @@ function useNavItems(activeTab: string): BottomNavItem[] {
     {
       id: 'home',
       label: t('home'),
-      icon: <Icon name={IconName.Home} className="w-6 h-6" fill="currentColor" />,
-      unread: hasUnreadActivity && activeTab !== 'home' ? { label: t('activityUnread') } : undefined
+      icon: <Icon name={IconName.Home} className="w-6 h-6" fill="currentColor" />
     },
     {
-      id: 'perps',
-      label: t('perps'),
-      icon: <Icon name={IconName.Perps} className="w-6 h-6" />
-    },
-    {
-      id: 'predictions',
-      label: t('commandPredictions'),
-      icon: <Icon name={IconName.Predictions} className="w-6 h-6" />
+      id: 'activity',
+      label: t('activity'),
+      icon: <Icon name={IconName.Activity} className="w-6 h-6" />,
+      unread: hasUnreadActivity && activeTab !== 'activity' ? { label: t('activityUnread') } : undefined
     },
     {
       id: 'explore',
@@ -216,7 +211,6 @@ function NavActivityHarness() {
     <div data-testid="activity-page" className="flex h-full min-h-0 flex-col bg-app-bg text-ink">
       <TabRootHeader
         title={t('activity')}
-        onBack={() => undefined}
         search={{ open: searchOpen, value: search, onChange: setSearch, placeholder: t('searchByNameOrSymbol') }}
         actions={
           <>
@@ -270,14 +264,15 @@ function NavActivityHarness() {
 }
 
 function NavPredictionsTabHarness() {
+  const { t } = useTranslation();
   return (
-    <div data-tab-layout="floating" className="relative flex h-full w-full flex-col overflow-hidden bg-app-bg text-ink">
+    <div data-page-layer="/markets" className="relative flex h-full w-full flex-col overflow-hidden bg-app-bg text-ink">
+      <TabRootHeader title={t('markets')} onBack={() => undefined} />
       <FlowPresentationProvider value="compact">
         <div className="flex min-h-0 flex-1 flex-col overflow-y-auto pt-3">
           <PredictionsRoot />
         </div>
       </FlowPresentationProvider>
-      <NavFloatingFooter activeId="predictions" />
     </div>
   );
 }
