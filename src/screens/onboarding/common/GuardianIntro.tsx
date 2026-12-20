@@ -90,7 +90,7 @@ export const GuardianIntroScreen: React.FC<GuardianIntroScreenProps> = ({ onCont
     >
       {/* The illustration as the design crops it: 375 by 234, flat along its bottom so the cloud meets
           the first benefit, straight under the pill and 5px past the right margin. */}
-      <div className="-mt-5 flex shrink-0 flex-col">
+      <div className="-mt-5 flex shrink-0 flex-col overflow-hidden">
         <img
           src={guardianHighFive}
           alt=""
