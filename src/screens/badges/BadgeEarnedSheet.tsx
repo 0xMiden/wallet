@@ -175,13 +175,16 @@ export const BadgeEarnedSheet: FC = () => {
   const [seen] = useStorage<unknown>(BADGE_SEEN_STORAGE_KEY, null);
   const [showing, setShowing] = useState<BadgeDefinition | null>(null);
   const [open, setOpen] = useState(false);
-  const currentRef = useRef(true);
+  const mountedRef = useRef(true);
+  const epochRef = useRef(0);
+  const navPendingRef = useRef(false);
   const navTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
-    currentRef.current = true;
+    mountedRef.current = true;
     const stopReset = onStorageCleared(() => {
-      currentRef.current = false;
+      epochRef.current += 1;
+      navPendingRef.current = false;
       if (navTimerRef.current !== null) {
         clearTimeout(navTimerRef.current);
         navTimerRef.current = null;
@@ -190,7 +193,9 @@ export const BadgeEarnedSheet: FC = () => {
       setShowing(null);
     });
     return () => {
-      currentRef.current = false;
+      mountedRef.current = false;
+      epochRef.current += 1;
+      navPendingRef.current = false;
       if (navTimerRef.current !== null) {
         clearTimeout(navTimerRef.current);
         navTimerRef.current = null;
@@ -218,10 +223,11 @@ export const BadgeEarnedSheet: FC = () => {
 
   useEffect(() => {
     if (!walletOpen) {
+      navPendingRef.current = false;
       if (open) setOpen(false);
       return;
     }
-    if (open || !next) return;
+    if (open || !next || navPendingRef.current) return;
     setShowing(next);
     setOpen(true);
   }, [open, walletOpen, next]);
@@ -232,8 +238,10 @@ export const BadgeEarnedSheet: FC = () => {
     (then?: () => void) => {
       if (!showing) return;
       closedThisSession.add(showing.id);
+      if (then) navPendingRef.current = true;
       setOpen(false);
-      const isCurrent = () => currentRef.current;
+      const epoch = epochRef.current;
+      const isCurrent = () => mountedRef.current && epochRef.current === epoch;
       void markBadgesViewed([showing.id], isCurrent).catch(error =>
         console.warn('[badges] could not mark badge viewed', error)
       );
@@ -245,7 +253,7 @@ export const BadgeEarnedSheet: FC = () => {
       if (then) {
         navTimerRef.current = setTimeout(() => {
           navTimerRef.current = null;
-          if (currentRef.current) then();
+          if (isCurrent()) then();
         }, 120);
       }
     },

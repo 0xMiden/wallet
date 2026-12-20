@@ -118,4 +118,51 @@ describe('BadgeEarnedSheet', () => {
     render(<BadgeEarnedSheet />);
     expect(screen.getByTestId('drawer-open')).toBeInTheDocument();
   });
+
+  it('keeps working for subsequent badges after an in-session storageCleared while mounted', () => {
+    const view = render(<BadgeEarnedSheet />);
+    fireEvent.click(screen.getByTestId('badge-earned-view'));
+    const firstIsCurrent = mockMarkBadgesViewed.mock.calls[0]![1] as () => boolean;
+    expect(firstIsCurrent()).toBe(true);
+
+    act(() => {
+      storageCleared();
+    });
+    expect(firstIsCurrent()).toBe(false);
+    act(() => {
+      jest.advanceTimersByTime(200);
+    });
+    expect(mockNavigate).not.toHaveBeenCalled();
+
+    mockEarned = ['first-swap'];
+    view.rerender(<BadgeEarnedSheet />);
+    expect(screen.getByTestId('drawer-open')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('badge-earned-view'));
+    const secondIsCurrent = mockMarkBadgesViewed.mock.calls[1]![1] as () => boolean;
+    expect(secondIsCurrent()).toBe(true);
+    act(() => {
+      jest.advanceTimersByTime(120);
+    });
+    expect(mockNavigate).toHaveBeenCalledWith('/me/badges');
+  });
+
+  it('does not reopen for a second unseen badge during the 120ms delay before /me/badges navigation', () => {
+    mockEarned = ['first-send', 'first-swap'];
+    render(<BadgeEarnedSheet />);
+    expect(screen.getByTestId('drawer-open')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('badge-earned-view'));
+    expect(screen.queryByTestId('drawer-open')).toBeNull();
+
+    act(() => {
+      jest.advanceTimersByTime(60);
+    });
+    expect(screen.queryByTestId('drawer-open')).toBeNull();
+    expect(mockNavigate).not.toHaveBeenCalled();
+
+    act(() => {
+      jest.advanceTimersByTime(60);
+    });
+    expect(mockNavigate).toHaveBeenCalledWith('/me/badges');
+  });
 });
