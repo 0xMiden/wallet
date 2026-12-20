@@ -212,7 +212,9 @@ export const isCompletedTransaction = (message: string): boolean => {
  * chip and the receipt's hero pill; `undefined` renders Confirmed. Pending only
  * for an open Guardian-recovered order, and for auto-consumed orders that carry an explicit expiry (stamped since
  * settlement shipped) and have no settlement stamp yet — settled, legacy, and
- * manual-claim orders all fall through to Confirmed. A settledAt stamp wins over
+ * manual-claim orders all fall through to Confirmed. A manual-claim order still
+ * reads Returning funds once its expiry or Cancel is stamped, since the wallet
+ * returns its unfilled offer by itself (#2635). A settledAt stamp wins over
  * reclaimedAt (a batch containing payback notes delivered funds even if the
  * order later expired).
  *
@@ -229,7 +231,7 @@ export const swapSettlementOf = (tx: ITransaction): IHistoryEntry['swapSettlemen
   if (extra.settledAt != null) return undefined;
   if (extra.reclaimedAt != null) return 'reclaimed';
   if (tx.recovered === true) return undefined;
-  if (extra.expiryTriggeredAt != null && extra.autoConsume !== false && extra.orderId != null) return 'reclaiming';
+  if (extra.expiryTriggeredAt != null && extra.orderId != null) return 'reclaiming';
   if (extra.autoConsume !== false && extra.orderId != null && extra.expiresAt != null) return 'pending';
   return undefined;
 };

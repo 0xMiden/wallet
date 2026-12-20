@@ -378,6 +378,48 @@ describe('mainnet swap recovery artifact discovery', () => {
     );
     await expect(runHistory(source, report, 'failure', 'Run USDCx bridge loops')).rejects.toThrow(/legacy|unresolved/i);
   });
+  it('reconciles run 49984721311 native round trip failure after reclaimed Epoch 49884307688 collateral settled', async () => {
+    const source = {
+      id: 49984721311,
+      head_sha: '32f9e02b4585c0456805a2a276f8628c0ac9e152',
+      head_branch: 'main',
+      event: 'schedule',
+      run_attempt: 1
+    };
+    const report = {
+      id: 17083684495,
+      name: 'wallet-e2e-v1-49984721311-1-mainnet',
+      expired: false,
+      digest: 'sha256:3c96558844e9c066b17405ebd260a50ee43633b5ab3e8e4d458fdf8fce7321d4',
+      workflow_run: {
+        id: source.id,
+        head_sha: source.head_sha,
+        head_branch: 'main',
+        repository_id: 853430876,
+        head_repository_id: 853430876
+      }
+    };
+    const runHistory = (
+      candidate: typeof source = source,
+      artifactReport: typeof report = report,
+      conclusion = 'failure',
+      stage = 'Run native mainnet round trip'
+    ) => legacyHistory(candidate, artifactReport as typeof readOnlyLegacyReport, false, conclusion, stage);
+
+    await expect(runHistory()).resolves.toEqual({
+      runId: retainedSwapRun,
+      name: `mainnet-swap-final-${retainedSwapRun}`,
+      bootstrap: false
+    });
+    await expect(runHistory({ ...source, run_attempt: 2 })).rejects.toThrow(/legacy|unresolved/i);
+    await expect(runHistory({ ...source, event: 'workflow_dispatch' })).rejects.toThrow(/legacy|unresolved/i);
+    await expect(runHistory(source, { ...report, expired: true })).rejects.toThrow(/legacy|unresolved/i);
+    await expect(runHistory(source, report, 'cancelled')).rejects.toThrow(/legacy|unresolved/i);
+    await expect(runHistory(source, { ...report, digest: 'sha256:' + '0'.repeat(64) })).rejects.toThrow(
+      /legacy|unresolved/i
+    );
+    await expect(runHistory(source, report, 'failure', 'Run USDCx bridge loops')).rejects.toThrow(/legacy|unresolved/i);
+  });
   it.each([
     'Run native mainnet round trip',
     'Run USDCx bridge loops',

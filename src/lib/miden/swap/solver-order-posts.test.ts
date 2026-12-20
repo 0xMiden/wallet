@@ -256,11 +256,22 @@ describe('postSolverOrders', () => {
     expect(cancelSwapOrder).not.toHaveBeenCalled();
   });
 
+  it('leaves a refused private order with Auto accept off to its expiry (#2635)', async () => {
+    await transactions.add(swapRow('swap-1', {}, { autoConsume: false }));
+    jest.mocked(postOrderNote).mockResolvedValue(rejected(422, 'pair_not_traded', 'pair_not_traded'));
+
+    await tick(NOW);
+    await tick(NOW + 60);
+
+    expect(await solverPostOf('swap-1')).toMatchObject({ state: 'rejected' });
+    expect(cancelSwapOrder).not.toHaveBeenCalled();
+  });
+
   it('keeps the tick alive when the cancel refuses', async () => {
     await transactions.add(swapRow('swap-1'));
     await transactions.add(swapRow('swap-2'));
     jest.mocked(postOrderNote).mockImplementation(async () => rejected(400, 'invalid', 'own_order'));
-    jest.mocked(cancelSwapOrder).mockRejectedValue(new Error('Swap swap-1 settles manually'));
+    jest.mocked(cancelSwapOrder).mockRejectedValue(new Error('Swap swap-1 has no open order to cancel'));
 
     await expect(tick(NOW)).resolves.toBeUndefined();
 
