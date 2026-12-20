@@ -49,6 +49,7 @@ import {
 } from 'lib/miden/claim-links/lifecycle';
 import { importReconstructedPacketNote, reconstructPacketSlotForReclaim } from 'lib/miden/claim-links/transport';
 import type { BuildClaimPacketCreateInput, IConsumeClaimPacketLink } from 'lib/miden/claim-links/types';
+import { readGuardianDriftCommitment } from 'lib/miden/guardian/sync-account-read';
 import { assertSwapAccountBalance, getSwapFeeContextSync, type SwapFeeContext } from 'lib/miden/swap/balance';
 import { UnpostablePrivateOrderError, unpostablePrivateOrderError } from 'lib/miden/swap/order-note-type';
 import { computeSyncBackoffMs, monotonicNowMs } from 'lib/miden/sync-backoff';
@@ -2163,6 +2164,10 @@ export class MidenClientInterface {
 
   async getAccount(accountId: string) {
     return await this.client.accounts.get(accountId);
+  }
+
+  async getGuardianDriftCommitment(accountId: string, assertLive: AssertLive): Promise<string | null> {
+    return readGuardianDriftCommitment(this.client.accounts, accountId, assertLive);
   }
 
   async getBalanceVaultSnapshot(

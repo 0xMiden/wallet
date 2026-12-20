@@ -183,6 +183,7 @@ function resetControl() {
     signingInputsDeserialize: jest.fn(() => ({ variantType: 1, free: jest.fn() })),
     prepareCustomRequestBytes: jest.fn(async (_client: unknown, _account: string, bytes: Uint8Array) => bytes),
     inlineGetAccount: jest.fn(async () => ({ __inlineAccount: true })),
+    inlineGetGuardianDriftCommitment: jest.fn(async () => null),
     inlineGetBalanceVaultSnapshot: jest.fn(async () => null),
     // The inline (flag-off) client also exposes the slice-3/4/5 methods so the
     // flag-off pass-through of each is assertable against a spy.
@@ -283,6 +284,7 @@ function resetControl() {
       getDetailsCommitmentMatches: (...a: any[]) => G.__px.inlineGetDetailsCommitmentMatches(...a),
       getTransactionCommitState: (...a: any[]) => G.__px.inlineGetTransactionCommitState(...a),
       getConsumableNoteDtos: (...a: any[]) => G.__px.inlineGetConsumableNoteDtos(...a),
+      getGuardianDriftCommitment: (...args: unknown[]) => G.__px.inlineGetGuardianDriftCommitment(...args),
       getBalanceVaultSnapshot: (...args: unknown[]) => G.__px.inlineGetBalanceVaultSnapshot(...args),
       buildPswapCancelRequest: (...a: any[]) => G.__px.inlineBuildPswapCancelRequest(...a),
       buildClaimPacketConsumeRequest: (...a: any[]) => G.__px.inlineBuildClaimPacketConsumeRequest(...a),
@@ -1341,6 +1343,100 @@ describe('MidenClientProxy — slice-4 consumable notes (DTO round-trip)', () =>
     await flush();
     fireReady();
     expect(await p).toEqual([]);
+  });
+});
+
+describe('MidenClientProxy Guardian drift reads', () => {
+  it('checks the inline hold before touching the client', async () => {
+    const { midenClientProxy } = await loadProxy(false);
+    const assertLive = jest.fn(() => {
+      throw new Error('hold replaced');
+    });
+
+    await expect(midenClientProxy.getGuardianDriftCommitment('acc-1', assertLive)).rejects.toThrow('hold replaced');
+    expect(assertLive).toHaveBeenCalledWith('after building the Guardian drift client');
+    expect(G.__px.inlineGetGuardianDriftCommitment).not.toHaveBeenCalled();
+  });
+
+  it('forwards inline reads after checking hold ownership', async () => {
+    const commitment = 'ab'.repeat(32);
+    G.__px.inlineGetGuardianDriftCommitment.mockResolvedValueOnce(commitment);
+    const { midenClientProxy } = await loadProxy(false);
+    const assertLive = jest.fn();
+
+    await expect(midenClientProxy.getGuardianDriftCommitment('acc-1', assertLive)).resolves.toBe(commitment);
+    expect(assertLive).toHaveBeenCalledWith('after building the Guardian drift client');
+    expect(G.__px.inlineGetGuardianDriftCommitment).toHaveBeenCalledWith('acc-1', assertLive);
+    expect(fakeChrome.runtime.sendMessage).not.toHaveBeenCalled();
+  });
+
+  it.each(['ab'.repeat(32), null])('decodes a reduced result without deserializing an account: %p', async value => {
+    const { midenClientProxy } = await loadProxy(true);
+    fakeChrome.runtime.sendMessage.mockImplementation(async (env: { op_id: string }) => ({
+      ok: true,
+      op_id: env.op_id,
+      resultB64: Buffer.from(JSON.stringify(value)).toString('base64'),
+      durationMs: 1
+    }));
+    const assertLive = jest.fn();
+    const result = midenClientProxy.getGuardianDriftCommitment('acc-1', assertLive);
+    await flush();
+    fireReady();
+
+    expect(await result).toEqual(value);
+    expect(assertLive).toHaveBeenCalledWith('after the offscreen Guardian drift read');
+    expect(G.__px.accountDeserialize).not.toHaveBeenCalled();
+    expect(fakeChrome.runtime.sendMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ method: 'getGuardianDriftCommitment', deadline_ms: 15_000, argsB64: ['s:"acc-1"'] })
+    );
+  });
+
+  it('rejects when cacheScope changes while the offscreen Guardian drift read is in flight', async () => {
+    let scope = 'mainnet';
+    jest.doMock('lib/miden-chain/native-asset', () => ({
+      ...jest.requireActual('lib/miden-chain/native-asset'),
+      cacheScope: jest.fn(() => scope)
+    }));
+    const { midenClientProxy } = await loadProxy(true);
+    jest.dontMock('lib/miden-chain/native-asset');
+    fakeChrome.runtime.sendMessage.mockImplementation(async (env: { op_id: string }) => {
+      scope = 'testnet';
+      return {
+        ok: true,
+        op_id: env.op_id,
+        resultB64: Buffer.from(JSON.stringify('ab'.repeat(32))).toString('base64'),
+        durationMs: 1
+      };
+    });
+
+    const result = midenClientProxy.getGuardianDriftCommitment('acc-1', jest.fn());
+    await flush();
+    fireReady();
+
+    await expect(result).rejects.toThrow('Guardian drift account read endpoint changed');
+  });
+
+  it.each([
+    null,
+    Buffer.from('not-json').toString('base64'),
+    Buffer.from(JSON.stringify('0x' + 'ab'.repeat(32))).toString('base64'),
+    Buffer.from(JSON.stringify('ab'.repeat(31))).toString('base64'),
+    Buffer.from(JSON.stringify('zz'.repeat(32))).toString('base64'),
+    Buffer.from(JSON.stringify(123)).toString('base64')
+  ])('rejects missing or malformed offscreen Guardian drift results: %p', async resultB64 => {
+    const { midenClientProxy } = await loadProxy(true);
+    fakeChrome.runtime.sendMessage.mockImplementation(async (env: { op_id: string }) => ({
+      ok: true,
+      op_id: env.op_id,
+      resultB64,
+      durationMs: 1
+    }));
+
+    const result = midenClientProxy.getGuardianDriftCommitment('acc-1', jest.fn());
+    await flush();
+    fireReady();
+
+    await expect(result).rejects.toThrow();
   });
 });
 

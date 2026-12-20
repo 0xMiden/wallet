@@ -421,6 +421,7 @@ function resetControl() {
     // OFFSCREEN_CALL dispatch: the offscreen-owned client's getAccount returns
     // an Account-like object exposing serialize() (the SDK's real serializer).
     clientGetAccount: jest.fn(async (_id: string) => ({ serialize: () => new Uint8Array([10, 20, 30]) })),
+    clientGetGuardianDriftCommitment: jest.fn<Promise<string | null>, unknown[]>(async () => null),
     clientGetBalanceVaultSnapshot: jest.fn(async () => null),
     // Slice-3 read methods on the offscreen-owned client.
     clientSyncState: jest.fn(async () => ({ __syncSummary: true })),
@@ -638,6 +639,7 @@ function resetControl() {
         getDetailsCommitmentMatches: (...a: any[]) => (globalThis as any).__off.clientGetDetailsCommitmentMatches(...a),
         getTransactionCommitState: (...a: any[]) => (globalThis as any).__off.clientGetTransactionCommitState(...a),
         getConsumableNoteDtos: (...a: any[]) => (globalThis as any).__off.clientGetConsumableNoteDtos(...a),
+        getGuardianDriftCommitment: (...args: unknown[]) => G.__off.clientGetGuardianDriftCommitment(...args),
         getBalanceVaultSnapshot: (...args: unknown[]) => G.__off.clientGetBalanceVaultSnapshot(...args),
         buildPswapCancelRequest: (...a: any[]) => (globalThis as any).__off.clientBuildPswapCancelRequest(...a),
         buildClaimPacketConsumeRequest: (...a: any[]) =>
@@ -1340,6 +1342,13 @@ describe('offscreen/main — OFFSCREEN_CALL dispatch (issue #260)', () => {
       'in offscreen getConsumableNotes, after the reader build'
     ],
     [
+      'getGuardianDriftCommitment',
+      'clientGetGuardianDriftCommitment',
+      ['mtst1qqaccount'],
+      'after the account header read',
+      'in offscreen getGuardianDriftCommitment, after the account header read'
+    ],
+    [
       'getBalanceVaultSnapshot',
       'clientGetBalanceVaultSnapshot',
       ['mtst1qqaccount'],
@@ -1672,14 +1681,21 @@ describe('offscreen/main — OFFSCREEN_CALL dispatch (issue #260)', () => {
     capturedListener!(callReq({ op_id: 'sync-op', method: 'syncState', argsB64: [] }), {}, jest.fn());
     await flush();
     capturedListener!(
+      callReq({ op_id: 'drift-op', method: 'getGuardianDriftCommitment', argsB64: [encodeArg('mtst1qqaccount')] }),
+      {},
+      jest.fn()
+    );
+    await flush();
+    capturedListener!(
       callReq({ op_id: 'export-op', method: 'exportNote', argsB64: [encodeArg('n'), encodeArg('Details')] }),
       {},
       jest.fn()
     );
     await flush();
 
-    const [syncOptions, exportOptions] = miden.lockOptionsSeen.slice(before);
+    const [syncOptions, driftOptions, exportOptions] = miden.lockOptionsSeen.slice(before);
     expect(syncOptions).toEqual({ watchdogMs: 120_000, label: 'offscreen-sync' });
+    expect(driftOptions).toEqual({ watchdogMs: 120_000, label: 'offscreen-guardian-drift-read' });
     // A write is legitimately long — it signs and proves, and carries its own
     // deadline — so it stays on the default ceiling.
     expect(exportOptions).toBeUndefined();
@@ -2631,6 +2647,26 @@ describe('offscreen/main — OFFSCREEN_CALL dispatch (issue #260)', () => {
         swapAttachment: null
       }
     ]);
+  });
+
+  it.each(['ab'.repeat(32), null])('encodes only the Guardian drift commitment: %p', async commitment => {
+    await loadModule();
+    G.__off.clientGetGuardianDriftCommitment.mockResolvedValueOnce(commitment);
+    const sendResponse = jest.fn();
+    expect(
+      capturedListener!(
+        callReq({ method: 'getGuardianDriftCommitment', argsB64: [encodeArg('mtst1qqaccount')] }),
+        {},
+        sendResponse
+      )
+    ).toBe(true);
+    await flush();
+
+    expect(G.__off.clientGetGuardianDriftCommitment).toHaveBeenCalledWith('mtst1qqaccount', expect.any(Function));
+    expect(G.__off.clientGetAccount).not.toHaveBeenCalled();
+    const response = sendResponse.mock.calls[0][0];
+    expect(response.ok).toBe(true);
+    expect(JSON.parse(Buffer.from(response.resultB64, 'base64').toString('utf8'))).toBe(commitment);
   });
 
   it('encodes an absent balance vault snapshot as JSON null', async () => {

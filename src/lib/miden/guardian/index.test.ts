@@ -5482,7 +5482,7 @@ describe('MultisigService', () => {
   });
 
   describe('sync de-duplication', () => {
-    it('coalesces overlapping sync() calls onto a single in-flight run', async () => {
+    it('prioritizes a shared periodic sync when a submitted send joins it', async () => {
       let resolveSync: () => void = () => {};
       const syncState = jest.fn(
         () =>
@@ -5493,7 +5493,7 @@ describe('MultisigService', () => {
       const multisig = makeMultisig({ syncState });
       const service = new MultisigService(multisig as never, {} as never, 'https://x');
 
-      const first = service.sync();
+      const first = service.sync({ reuseLocalAccount: true });
       expect(service.sync()).toBe(first);
       const { queueKind } = wasmLockOptionsSeen.at(-1) as WasmClientLockOptions;
       expect(typeof queueKind === 'function' && queueKind()).toBeUndefined();
@@ -5505,6 +5505,7 @@ describe('MultisigService', () => {
       resolveSync();
       await first;
       expect(syncState).toHaveBeenCalledTimes(1);
+      expect(syncState).toHaveBeenNthCalledWith(1, expect.any(Function));
 
       // After settling, a fresh call starts a new run.
       const third = service.sync();
@@ -5515,6 +5516,108 @@ describe('MultisigService', () => {
       resolveSync();
       await third;
       expect(syncState).toHaveBeenCalledTimes(2);
+      expect(syncState).toHaveBeenNthCalledWith(2);
+    });
+
+    it('forwards live multisig.account and hold checks through the syncState callback', async () => {
+      const idHex = '0x1111';
+      const commitHex = `0x${'12'.repeat(32)}`;
+      const makeAccount = () => ({
+        id: () => ({ toString: () => idHex, free: jest.fn() }),
+        to_commitment: () => ({ toHex: () => commitHex, free: jest.fn() }),
+        free: jest.fn()
+      });
+      const cached = makeAccount();
+      const swapped = makeAccount();
+      const readFullAccount = jest.fn().mockResolvedValue(swapped);
+      const list = jest.fn();
+      const previousImpl = mockAccountRefToSdk.getMockImplementation();
+      mockAccountRefToSdk.mockImplementation(() => ({ toString: () => idHex, free: jest.fn() }));
+      try {
+        const multisig = makeMultisig({
+          account: cached,
+          syncState: jest.fn(async (readLocalAccount?: (...args: unknown[]) => Promise<unknown>) => {
+            list.mockResolvedValueOnce([makeAccount()]);
+            const reused = await readLocalAccount?.({ accounts: { list } }, cached, idHex, readFullAccount);
+            expect(reused).toBe(cached);
+            expect(list).toHaveBeenCalledTimes(1);
+            expect(readFullAccount).not.toHaveBeenCalled();
+
+            list.mockImplementationOnce(async () => {
+              multisig.account = swapped as never;
+              return [makeAccount()];
+            });
+            const picked = await readLocalAccount?.({ accounts: { list } }, cached, idHex, readFullAccount);
+            expect(picked).toBe(swapped);
+            expect(list).toHaveBeenCalledTimes(2);
+            expect(readFullAccount).toHaveBeenCalledTimes(1);
+
+            list.mockImplementationOnce(async () => {
+              currentWasmHold = null;
+              return [makeAccount()];
+            });
+            await expect(
+              readLocalAccount?.({ accounts: { list } }, cached, idHex, readFullAccount)
+            ).rejects.toMatchObject({ name: 'WasmClientPoisonedError' });
+            expect(list).toHaveBeenCalledTimes(3);
+            expect(readFullAccount).toHaveBeenCalledTimes(1);
+            return { source: 'local' };
+          })
+        });
+        const service = new MultisigService(multisig as never, {} as never, 'https://x');
+
+        await service.sync({ reuseLocalAccount: true });
+        expect(multisig.syncState).toHaveBeenCalledTimes(1);
+      } finally {
+        if (previousImpl) mockAccountRefToSdk.mockImplementation(previousImpl);
+      }
+    });
+
+    it('frees the commitment Word handle in localAccountCommitment on success and skips free on a trap', async () => {
+      const okFree = jest.fn();
+      const multisig = makeMultisig({
+        account: {
+          to_commitment: () => ({ toHex: () => `0x${'ab'.repeat(32)}`, free: okFree })
+        },
+        syncState: jest.fn(async () => ({ source: 'local' }))
+      });
+      await new MultisigService(multisig as never, {} as never, 'https://x').sync();
+      expect(okFree).toHaveBeenCalledTimes(1);
+
+      const trapFree = jest.fn();
+      const trap = new WebAssembly.RuntimeError('unreachable');
+      const trappedMultisig = makeMultisig({
+        account: {
+          to_commitment: () => ({
+            toHex: () => {
+              throw trap;
+            },
+            free: trapFree
+          })
+        },
+        syncState: jest.fn(async () => ({ source: 'local' }))
+      });
+      await expect(new MultisigService(trappedMultisig as never, {} as never, 'https://x').sync()).rejects.toBe(trap);
+      expect(trapFree).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      new WebAssembly.RuntimeError('unreachable'),
+      new WasmClientPoisonedError('watchdog'),
+      new Error('Client terminated')
+    ])('rethrows a trap or pipeline kill from localAccountCommitment during sync: %s', async error => {
+      const multisig = makeMultisig({
+        account: {
+          to_commitment: () => {
+            throw error;
+          }
+        },
+        syncState: jest.fn(async () => ({ source: 'local' }))
+      });
+      const service = new MultisigService(multisig as never, {} as never, 'https://x');
+
+      await expect(service.sync()).rejects.toBe(error);
+      expect(multisig.syncState).not.toHaveBeenCalled();
     });
   });
 
