@@ -98,7 +98,7 @@ function useNavItems(activeTab: string): BottomNavItem[] {
       id: 'activity',
       label: t('activity'),
       icon: <Icon name={IconName.Activity} className="w-6 h-6" />,
-      unread: hasUnreadActivity && activeTab !== 'activity' ? { label: t('activityUnread') } : undefined
+      unread: hasUnreadActivity ? { label: t('activityUnread') } : undefined
     },
     {
       id: 'explore',
@@ -108,7 +108,7 @@ function useNavItems(activeTab: string): BottomNavItem[] {
     {
       id: 'me',
       label: t('profile'),
-      icon: <Icon name={IconName.User} className="w-6 h-6" fill="currentColor" />
+      icon: <Icon name={IconName.UserFill} className="w-6 h-6" fill="currentColor" />
     }
   ];
 }

@@ -99,22 +99,24 @@ test('captures redesigned navigation + full predictions visual matrix locally un
   }
   expect((await marketsBtn.boundingBox())!.width).toBeGreaterThanOrEqual(43.5);
 
-  // nav-03: 375x812 Mobile expanded BottomNav with 4 labels (Home, Activity, Explore, Profile)
+  // nav-03: 375x812 Mobile expanded BottomNav with 4 icon-only tabs (Home, Activity, Explore, Profile)
   await page.setViewportSize({ width: 375, height: 812 });
   await page.goto('/?screen=nav-home&state=active&surface=mobile&unread=1&dark=1');
   await expect(marketsBtn).toBeVisible();
   await assertNoHorizontalOverflow(page);
-  const labelOverflow = await page.evaluate(() => {
-    const labels = Array.from(document.querySelectorAll('[data-tabbar-footer] nav button span[aria-hidden]'));
-    return labels.map(el => ({
-      text: el.textContent,
-      scrollWidth: el.scrollWidth,
-      clientWidth: el.clientWidth
-    }));
-  });
-  expect(labelOverflow.map(l => l.text)).toEqual(['Home', 'Activity', 'Explore', 'Profile']);
-  for (const entry of labelOverflow) {
-    expect(entry.scrollWidth).toBeLessThanOrEqual(entry.clientWidth + 1);
+  const navButtons = page.locator('[data-tabbar-footer] nav button');
+  await expect(navButtons).toHaveCount(4);
+  const navLabels = await navButtons.evaluateAll(buttons =>
+    buttons.map(el => ({
+      name: (el.getAttribute('aria-label') ?? '').split(',')[0],
+      right: el.getBoundingClientRect().right,
+      left: el.getBoundingClientRect().left
+    }))
+  );
+  expect(navLabels.map(l => l.name)).toEqual(['Home', 'Activity', 'Explore', 'Profile']);
+  for (const entry of navLabels) {
+    expect(entry.left).toBeGreaterThanOrEqual(0);
+    expect(entry.right).toBeLessThanOrEqual(375);
   }
   await snap(page, 'nav-03-home-375-mobile-expanded-dark.png');
 
