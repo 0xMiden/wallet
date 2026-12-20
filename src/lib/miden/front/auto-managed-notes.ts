@@ -182,8 +182,12 @@ export function usePeerSwapPaybackNowSec(notes: readonly PeerSwapPaybackNoteShap
     nowSec: Math.floor(Date.now() / 1000),
     tick: 0
   }));
-  const tick = useDeadlineExpiredTick(soonestPeerSwapPaybackHoldMs(notes, snapshot.nowSec));
-  if (snapshot.notes !== notes || snapshot.tick !== tick) {
+  const nextSoonest = soonestPeerSwapPaybackHoldMs(notes, snapshot.nowSec);
+  const tick = useDeadlineExpiredTick(nextSoonest);
+  const notesMayHaveHold =
+    snapshot.notes !== notes &&
+    (nextSoonest !== null || soonestPeerSwapPaybackHoldMs(snapshot.notes, snapshot.nowSec) !== null);
+  if (notesMayHaveHold || snapshot.tick !== tick) {
     const next = { notes, nowSec: Math.floor(Date.now() / 1000), tick };
     setSnapshot(next);
     return next.nowSec;

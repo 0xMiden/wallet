@@ -467,6 +467,14 @@ describe('peer swap payback hold gating on attention surfaces (#2665)', () => {
     const nextNotes = [heldPeer];
     jest.setSystemTime(startMs + 20_000);
     rerender({ notes: nextNotes });
+    expect(result.current).toBe(startSec + 11);
+
+    // A new held peer swap payback refreshes the sampled second immediately.
+    const freshHeld = note('fresh-held', 'faucet-native', '1000000', {
+      peerSwapPayback: true,
+      receivedAt: startSec + 20
+    });
+    rerender({ notes: [freshHeld] });
     expect(result.current).toBe(startSec + 20);
   });
 });
