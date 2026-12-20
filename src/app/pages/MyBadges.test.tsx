@@ -126,11 +126,11 @@ it('takes an unearned, available badge to the page that earns it', () => {
   expect(mockNavigate).toHaveBeenCalledWith('/swap');
   expect(screen.queryByTestId('badge-action-first-send')).toBeNull();
   expect(screen.getByTestId('badge-spin-first-send')).toBeInTheDocument();
-  expect(within(screen.getByTestId('badge-card-first-send')).getByText('badgeEarned')).toHaveClass(
+  expect(within(screen.getByTestId('badge-card-first-send')).getByText('badgeEarned').parentElement).toHaveClass(
     'bg-positive-tint',
     'text-positive-tint-ink'
   );
-  expect(within(screen.getByTestId('badge-card-first-deposit')).getByText('locked')).toHaveClass(
+  expect(within(screen.getByTestId('badge-card-first-deposit')).getByText('locked').parentElement).toHaveClass(
     'bg-negative-tint',
     'text-negative-tint-ink'
   );
