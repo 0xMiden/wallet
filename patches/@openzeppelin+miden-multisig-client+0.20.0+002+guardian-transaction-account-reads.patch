@@ -43,7 +43,15 @@ diff --git a/node_modules/@openzeppelin/miden-multisig-client/dist/multisig.js b
  export class Multisig {
      account;
      threshold;
-@@ -336,7 +371,7 @@
+@@ -251,6 +286,7 @@
+     syncProposalsInFlight;
+     /** Whether proposals this client creates can be executed by Guardian. */
+     executionMode;
++    warnedAccountListFallback = false;
+     constructor(account, config, guardian, signer, midenClient, accountId, midenRpcEndpoint, proverConfig, rpcConfig, executionMode = 'self_executed') {
+         this.executionMode = executionMode;
+         this.account = account;
+@@ -336,7 +372,7 @@
              return options.nonce;
          }
          const labelled = account ?? (await this.getStoreAccount());
@@ -52,7 +60,7 @@ diff --git a/node_modules/@openzeppelin/miden-multisig-client/dist/multisig.js b
          if (next > BigInt(Number.MAX_SAFE_INTEGER)) {
              throw new Error(`${method}: the account nonce ${next - 1n} is too large to label a proposal with as a number; pass options.nonce`);
          }
-@@ -353,11 +388,52 @@
+@@ -353,11 +389,56 @@
       * base it has moved past, and a proposal on one it has not cannot execute.
       */
      async resolveProposalLabel(method, options, legacyArgs = []) {
@@ -83,12 +91,16 @@ diff --git a/node_modules/@openzeppelin/miden-multisig-client/dist/multisig.js b
 +                throw error;
 +            }
 +            // One unreadable row can fail the bulk list. Let the caller read just this account.
++            if (!this.warnedAccountListFallback) {
++                this.warnedAccountListFallback = true;
++                console.warn('Failed to list accounts for multisig header lookup; falling back to account read', error);
++            }
 +            return null;
 +        }
 +        let stopped = false;
 +        try {
 +            for (const header of headers) {
-+                const matches = readAccountValue(header.id(), id => id.toString()) === this._accountId;
++                const matches = readAccountValue(header.id(), id => id.toString()).toLowerCase() === this._accountId.toLowerCase();
 +                if (matches) {
 +                    return await read(header);
 +                }
@@ -109,7 +121,7 @@ diff --git a/node_modules/@openzeppelin/miden-multisig-client/dist/multisig.js b
      }
      /**
       * Read the current ordered signer public-key commitments from account
-@@ -740,11 +816,27 @@
+@@ -740,11 +821,27 @@
       * on the cache. With no store record the cache, last read from the store or
       * the loaded snapshot, is kept.
       */
@@ -139,7 +151,7 @@ diff --git a/node_modules/@openzeppelin/miden-multisig-client/dist/multisig.js b
      }
      /**
       * Refresh the cache from `account` where a stale cache is tolerable (a
-@@ -769,10 +861,16 @@
+@@ -769,10 +866,16 @@
      adoptConfigFromAccount(account) {
          const detected = AccountInspector.fromAccount(account);
          assertCompleteDetectedConfig(detected);
@@ -158,7 +170,7 @@ diff --git a/node_modules/@openzeppelin/miden-multisig-client/dist/multisig.js b
          this.guardianCommitment = detected.guardianCommitment;
          this.guardianScheme = detected.guardianScheme;
          this.procedureThresholds = new Map(detected.procedureThresholds);
-@@ -2232,9 +2330,7 @@
+@@ -2232,9 +2335,7 @@
          const normalizedProposalId = normalizeHexWord(proposalId);
          // The binding probe re-executes the producer's request at the store's sync height.
          await this.syncChain();
@@ -169,7 +181,7 @@ diff --git a/node_modules/@openzeppelin/miden-multisig-client/dist/multisig.js b
          const delta = await this.guardian.getDeltaProposal(this._accountId, normalizedProposalId);
          const existing = this.getLocalProposal(proposalId);
          const proposal = this.proposalFactory().fromDelta(delta, normalizedProposalId, existing?.metadata, existing?.signatures ?? []);
-@@ -2426,9 +2522,7 @@
+@@ -2426,9 +2527,7 @@
          // Verification and execution run at the store's sync height.
          await this.syncChain();
          await this.verifyProposalMetadataBinding(proposal);
