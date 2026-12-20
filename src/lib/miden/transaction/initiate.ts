@@ -271,24 +271,7 @@ export const initiateConsumeTransactionFromId = async (
     undefined,
     midenNameClaim
   );
-  if (dappOrigin !== undefined) await grantDappOrigin(committedId, dappOrigin);
   return committedId;
-};
-
-// One write, so a row the dedup answered with cannot become another transaction's holder between the check and the
-// grant. A fresh row already lists the origin from its insert.
-const grantDappOrigin = async (id: string, origin: string): Promise<void> => {
-  await Repo.db.transaction('rw', Repo.transactions, async () => {
-    const row = await Repo.transactions.where({ id }).first();
-    // A dApp transaction carries `heldNoteIds` whatever its type, since completion can re-type it as a consume.
-    if (row?.type !== 'consume' || row.heldNoteIds !== undefined) {
-      throw new Error(NOTE_HELD_BY_ANOTHER_TRANSACTION_ERROR);
-    }
-    if (row.dappOrigins?.includes(origin)) return;
-    await Repo.transactions.where({ id }).modify((dbTx: ITransaction) => {
-      dbTx.dappOrigins = [...(dbTx.dappOrigins ?? []), origin];
-    });
-  });
 };
 
 // NOTE: this used to take a `background` flag that routed Guardian auto-consume
@@ -813,6 +796,20 @@ const queueConsumeRows = async (
       }
     }
 
+    // Grant inside the same rw transaction as dedup so removeClaimMadeElsewhere cannot delete an adopted row in between.
+    const grantOrigin = async (id: string): Promise<void> => {
+      if (dappOrigin === undefined) return;
+      const row = await Repo.transactions.where({ id }).first();
+      // A dApp transaction carries `heldNoteIds` whatever its type, since completion can re-type it as a consume.
+      if (row?.type !== 'consume' || row.heldNoteIds !== undefined) {
+        throw new Error(NOTE_HELD_BY_ANOTHER_TRANSACTION_ERROR);
+      }
+      if (row.dappOrigins?.includes(dappOrigin)) return;
+      await Repo.transactions.where({ id }).modify((dbTx: ITransaction) => {
+        dbTx.dappOrigins = [...(dbTx.dappOrigins ?? []), dappOrigin];
+      });
+    };
+
     for (const note of notes) {
       const {
         rows: sameAccount,
@@ -820,6 +817,7 @@ const queueConsumeRows = async (
         backingOff
       } = await noteClaimCoverage(accountId, note.id, nowSec, rotationFunding);
       if (liveOrCompleted) {
+        await grantOrigin(liveOrCompleted.id);
         blockingId = blockingId ?? liveOrCompleted.id;
         coveringTxIdByNoteId.set(note.id, liveOrCompleted.id);
         if (midenNameClaim) {
@@ -862,6 +860,7 @@ const queueConsumeRows = async (
       // Unlike a claim above, a tap leaves the dApp transaction's own backoff alone: it is not a retry of that row.
       const dappTransactionId = heldByDappTransaction.get(note.id);
       if (dappTransactionId !== undefined) {
+        await grantOrigin(dappTransactionId);
         blockingId = blockingId ?? dappTransactionId;
         coveringTxIdByNoteId.set(note.id, dappTransactionId);
         continue;
@@ -872,6 +871,7 @@ const queueConsumeRows = async (
       // tap must always queue a fresh attempt rather than be throttled by the
       // auto-consume backoff.
       if (!manualRetry && backingOff) {
+        await grantOrigin(backingOff.id);
         blockingId = blockingId ?? backingOff.id;
         coveringTxIdByNoteId.set(note.id, backingOff.id);
         continue;
