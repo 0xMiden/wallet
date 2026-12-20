@@ -31,7 +31,7 @@ const NO_SPONSOR_CAUSE: RelaySponsorCheck = { cause: undefined };
 
 /** The time before the hook reads the price again after a read that gave no fee limit. */
 export const RELAY_FEE_RESERVE_RETRY_MS = 30_000;
-/** The time after which the hook asks for the estimate of a route again, while the step stays open. */
+/** The time after which the hook reads the relay account again in `sponsor` mode, while the step stays open. */
 export const RELAY_FEE_ESTIMATE_REFRESH_MS = 60_000;
 
 /**
@@ -140,8 +140,21 @@ export interface RelayFeeReserveInput {
   decimals: number;
   /** The relay address: the source of the estimate. */
   source: string | undefined;
-  /** The amount or the review step is on screen, and the page is active: only then the hook asks for estimates. */
+  /** The amount or the review step is on screen, and the page is active: only then the hook asks the relay. */
   active: boolean;
+  /**
+   * The user typed an amount above zero. The hook asks for no estimate before that: an estimate with no amount on
+   * screen is a request for nothing.
+   */
+  amountTyped: boolean;
+  /** Advancing this counter clears prior route estimates (e.g. when starting a new deposit). */
+  resetKey?: number;
+  /** Currently selected relay route (`estimateRoute`), used to hold blocked state while rebuilding calls. */
+  selectedRoute?: RelayRoute;
+  /** Extra per-route scope suffixes included in `routeKey` (e.g. executor and Miden account for `usdcx`). */
+  routeScopes?: Partial<Record<RelayRoute, string>>;
+  /** Called when a blocked or unpriced route schedules a retry after backoff. */
+  onRetry?: (route: RelayRoute) => void;
   /** The estimate calls of each route that has an estimate (`relayEstimateCallsOf`). */
   estimateCalls: RelayEstimateCalls;
   /**
@@ -151,18 +164,16 @@ export interface RelayFeeReserveInput {
   pendingRoutes?: readonly RelayRoute[];
 }
 
-/** A key of the calls: the same calls give the same key, whatever object holds them. */
-function callsKey(calls: readonly BatchCall[]): string {
-  return calls.map(call => `${call.to}:${call.value}:${call.data}`).join(',');
+function callsSignature(calls: readonly BatchCall[]): string {
+  return calls.map(call => `${call.to.toLowerCase()}:${call.value.toString()}:${call.data.toLowerCase()}`).join('|');
 }
 
 interface WantedEstimate {
   route: RelayRoute;
-  /** The key of the route for one chain, token and decimals. The last estimate of the route is kept under it. */
+  /** The key of the route for one reset epoch, source, chain, token and decimals. */
   routeKey: string;
-  /** The key of the calls of the route: one request for each. */
-  key: string;
   calls: readonly BatchCall[];
+  callsSig: string;
 }
 
 /**
@@ -176,14 +187,27 @@ interface WantedEstimate {
  *   (`relaySponsorReserveOf`).
  * - The fee limit is read once for each chain, token and decimals, and again every `RELAY_FEE_RESERVE_RETRY_MS` after
  *   an `unavailable` read.
- * - The estimate of a route is asked once for each chain, token and calls (the calls do not change with the typed
- *   amount), only while `active`, and again every `RELAY_FEE_ESTIMATE_REFRESH_MS` while it stays active. One request
- *   of a route runs at a time. While the first estimate of a route is in flight, that route has no reserve (null).
- *   When its calls change, it keeps its last estimate for the same chain, token and decimals until the new estimate
- *   answers. The same applies to a route of `pendingRoutes`, whose calls are not known yet.
+ * - The estimate of a route is asked ONE time for each chain, token and route, only while `active` and after the user
+ *   typed an amount (`amountTyped`). The estimate calls carry a tiny amount and do not change with the typed amount,
+ *   so one answer serves the route while the screen stays mounted: there is no refresh, and calls that change later
+ *   (Circle signs its sample quote again) start no new request. The margin over the estimate and the exact fees at
+ *   the arrival of the funds cover a gas price that moves. Until the estimate of a route answers, that route has no
+ *   reserve (null). The same applies to a route of `pendingRoutes`, whose calls are not known yet.
  */
 export function useRelayFeeReserve(input: RelayFeeReserveInput): RelayFeeReserve {
-  const { gasMode, chainId, decimals, active, estimateCalls, pendingRoutes = [] } = input;
+  const {
+    gasMode,
+    chainId,
+    decimals,
+    active,
+    amountTyped,
+    resetKey = 0,
+    selectedRoute,
+    routeScopes,
+    onRetry,
+    estimateCalls,
+    pendingRoutes = []
+  } = input;
   const address = gasMode === 'deduct' ? lowerAddress(input.token) : null;
   const source = lowerAddress(input.source);
   const limitKey = address === null ? null : `${chainId}:${address}:${decimals}`;
@@ -192,8 +216,25 @@ export function useRelayFeeReserve(input: RelayFeeReserveInput): RelayFeeReserve
   const [estimates, setEstimates] = useState<Readonly<Record<string, RelayEstimateResult>>>({});
   // The last `sponsor` mode check of each chain and source.
   const [sponsorChecks, setSponsorChecks] = useState<Readonly<Record<string, RelaySponsorCheck>>>({});
-  const askedAt = useRef(new Map<string, number>());
-  const inFlight = useRef(new Set<string>());
+  const inFlightRef = useRef(new Set<string>());
+  const settledRef = useRef(new Map<string, { kind: RelayEstimateResult['kind']; callsSig: string }>());
+  const retryTimersRef = useRef(new Map<string, ReturnType<typeof setTimeout>>());
+  const mountedRef = useRef(true);
+  const canRetryRef = useRef(active && amountTyped);
+  canRetryRef.current = active && amountTyped;
+  const onRetryRef = useRef(onRetry);
+  onRetryRef.current = onRetry;
+  const [estimateTick, setEstimateTick] = useState(0);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    const timers = retryTimersRef.current;
+    return () => {
+      mountedRef.current = false;
+      for (const timer of timers.values()) clearTimeout(timer);
+      timers.clear();
+    };
+  }, []);
 
   useEffect(() => {
     if (limitKey === null || address === null) return undefined;
@@ -212,49 +253,107 @@ export function useRelayFeeReserve(input: RelayFeeReserveInput): RelayFeeReserve
     };
   }, [address, attempt, chainId, decimals, limitKey]);
 
+  const routeKeyOf = (route: RelayRoute): string => {
+    const extraScope = routeScopes?.[route];
+    return extraScope !== undefined && extraScope !== ''
+      ? `${resetKey}:${source}:${limitKey}:${route}:${extraScope}`
+      : `${resetKey}:${source}:${limitKey}:${route}`;
+  };
+
   const wanted: WantedEstimate[] = [];
-  if (limitKey !== null) {
+  if (limitKey !== null && source !== null) {
     for (const route of ROUTES) {
       const calls = estimateCalls[route];
       if (calls !== undefined) {
-        const routeKey = `${limitKey}:${route}`;
-        wanted.push({ route, routeKey, key: `${routeKey}:${callsKey(calls)}`, calls });
+        wanted.push({
+          route,
+          routeKey: routeKeyOf(route),
+          calls,
+          callsSig: callsSignature(calls)
+        });
       }
     }
   }
-  const wantedKey = wanted.map(entry => entry.key).join('|');
+  const wantedCallsKey = wanted.map(entry => `${entry.routeKey}=${entry.callsSig}`).join('|');
   const wantedRef = useRef(wanted);
   wantedRef.current = wanted;
 
   useEffect(() => {
-    if (!active || wantedKey === '' || address === null || source === null) return undefined;
-    const feeToken: RelayFeeAsset = { address, decimals };
-    const ask = (refresh: boolean) => {
-      const now = Date.now();
-      // The calls of a route can change (Circle signs the sample quote of its estimate again). Calls that are no
-      // longer wanted are forgotten.
-      const wantedKeys = new Set(wantedRef.current.map(entry => entry.key));
-      for (const key of [...askedAt.current.keys()]) {
-        if (!wantedKeys.has(key)) askedAt.current.delete(key);
-      }
-      for (const { routeKey, key, calls } of wantedRef.current) {
-        const last = askedAt.current.get(key);
-        if (inFlight.current.has(key)) continue;
-        if (!refresh && last !== undefined && now - last < RELAY_FEE_ESTIMATE_REFRESH_MS) continue;
-        inFlight.current.add(key);
-        askedAt.current.set(key, now);
-        readRelayFeeEstimate(source, chainId, calls, feeToken).then(result => {
-          inFlight.current.delete(key);
-          // An answer for calls that the route no longer wants is dropped: the estimate of its new calls is asked.
-          if (!wantedRef.current.some(entry => entry.key === key)) return;
-          setEstimates(current => ({ ...current, [routeKey]: result }));
-        });
+    const cancelRetryTimers = (onlyUnwanted: boolean) => {
+      const activeKeys = onlyUnwanted ? new Set(wantedRef.current.map(entry => entry.routeKey)) : null;
+      for (const [key, timer] of retryTimersRef.current) {
+        if (activeKeys !== null && activeKeys.has(key)) continue;
+        clearTimeout(timer);
+        retryTimersRef.current.delete(key);
+        const settled = settledRef.current.get(key);
+        if (settled !== undefined && (settled.kind === 'blocked' || settled.kind === 'no-price')) {
+          settledRef.current.delete(key);
+        }
       }
     };
-    ask(false);
-    const timer = setInterval(() => ask(true), RELAY_FEE_ESTIMATE_REFRESH_MS);
-    return () => clearInterval(timer);
-  }, [active, address, chainId, decimals, source, wantedKey]);
+    if (!active || !amountTyped || wantedCallsKey === '' || address === null || source === null) {
+      cancelRetryTimers(false);
+      return undefined;
+    }
+    const feeToken: RelayFeeAsset = { address, decimals };
+    for (const { route, routeKey, calls, callsSig } of wantedRef.current) {
+      if (inFlightRef.current.has(routeKey)) continue;
+      const settled = settledRef.current.get(routeKey);
+      if (settled !== undefined && (settled.kind !== 'failed' || settled.callsSig === callsSig)) continue;
+      inFlightRef.current.add(routeKey);
+      readRelayFeeEstimate(source, chainId, calls, feeToken).then(result => {
+        inFlightRef.current.delete(routeKey);
+        if (!mountedRef.current) return;
+        const clearRetryTimer = () => {
+          const existingTimer = retryTimersRef.current.get(routeKey);
+          if (existingTimer !== undefined) {
+            clearTimeout(existingTimer);
+            retryTimersRef.current.delete(routeKey);
+          }
+        };
+        if (result.kind === 'fee') {
+          setEstimates(current => ({ ...current, [routeKey]: result }));
+          clearRetryTimer();
+          settledRef.current.set(routeKey, { kind: result.kind, callsSig });
+          return;
+        }
+        const currentWanted = wantedRef.current.find(entry => entry.routeKey === routeKey);
+        if (canRetryRef.current && currentWanted !== undefined && currentWanted.callsSig !== callsSig) {
+          clearRetryTimer();
+          settledRef.current.delete(routeKey);
+          setEstimateTick(tick => tick + 1);
+          return;
+        }
+        if (result.kind === 'failed') {
+          setEstimates(current => ({ ...current, [routeKey]: result }));
+          clearRetryTimer();
+          settledRef.current.set(routeKey, { kind: result.kind, callsSig });
+          return;
+        }
+        const stillWanted = canRetryRef.current && currentWanted !== undefined;
+        if (!stillWanted) {
+          settledRef.current.delete(routeKey);
+          return;
+        }
+        setEstimates(current => ({ ...current, [routeKey]: result }));
+        settledRef.current.set(routeKey, { kind: result.kind, callsSig });
+        if (!retryTimersRef.current.has(routeKey)) {
+          const delayMs = result.kind === 'blocked' ? RELAY_FEE_ESTIMATE_REFRESH_MS : RELAY_FEE_RESERVE_RETRY_MS;
+          const timer = setTimeout(() => {
+            retryTimersRef.current.delete(routeKey);
+            settledRef.current.delete(routeKey);
+            if (!mountedRef.current) return;
+            onRetryRef.current?.(route);
+            setEstimateTick(tick => tick + 1);
+          }, delayMs);
+          retryTimersRef.current.set(routeKey, timer);
+        }
+      });
+    }
+    return () => {
+      cancelRetryTimers(canRetryRef.current);
+    };
+  }, [active, address, amountTyped, chainId, decimals, estimateTick, source, wantedCallsKey]);
 
   const sponsorKey = gasMode === 'sponsor' && source !== null ? `${chainId}:${source}` : null;
   useEffect(() => {
@@ -282,8 +381,18 @@ export function useRelayFeeReserve(input: RelayFeeReserveInput): RelayFeeReserve
   const limit = read !== null && read.key === limitKey ? read.limit : LOADING;
   const stateOf = (route: RelayRoute): RelayEstimateState => {
     const entry = wanted.find(candidate => candidate.route === route);
-    // The last estimate of the route for this chain, token and decimals, whatever calls it was for.
+    // Keep the resolved estimate for this reset epoch, source, chain, token, and decimals across route switches.
     if (entry !== undefined) return estimates[entry.routeKey] ?? { kind: 'pending' };
+    if (amountTyped && limitKey !== null && source !== null) {
+      const cached = estimates[routeKeyOf(route)];
+      if (cached?.kind === 'fee') return cached;
+      if (
+        (route === selectedRoute || pendingRoutes.includes(route)) &&
+        (cached?.kind === 'blocked' || cached?.kind === 'no-price')
+      ) {
+        return cached;
+      }
+    }
     return pendingRoutes.includes(route) ? { kind: 'pending' } : { kind: 'none' };
   };
   const circle = stateOf('usdcx');

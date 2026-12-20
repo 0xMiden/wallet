@@ -44,6 +44,11 @@ jest.mock('lib/miden/front/storage', () => ({
   usePassiveStorage: (_key: string, defaultValue: string) => [defaultValue, jest.fn()]
 }));
 let mockRewardsEnabled = true;
+let mockRewardsUiEnabled = false;
+jest.mock('lib/feature-flags', () => ({
+  ...jest.requireActual<typeof import('lib/feature-flags')>('lib/feature-flags'),
+  isRewardsUiEnabled: () => mockRewardsUiEnabled
+}));
 jest.mock('lib/remote-config/runtime', () => ({
   subscribeBridgeConfig: (listener: () => void) => {
     const set = mockBridgeConfigListeners;
@@ -85,6 +90,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  mockRewardsUiEnabled = false;
   useWalletStore.setState({ currentAccount: null, networks: [], selectedNetworkId: null });
   useRewardsStore.getState().resetMemory();
 });
@@ -193,60 +199,7 @@ it('renders the top-right Activity button with unread badge and navigates to /hi
   expect(navigate).toHaveBeenCalledWith('/history');
 });
 
-it('gates command-rewards-pill on Mainnet + rewards store hydration without flashing Starter early', () => {
-  effectiveNetwork = 'mainnet';
-  effectiveRpc = 'https://rpc.mainnet.miden.io';
-  const mainnetScope: AccountScope = {
-    accountId: personal.publicKey,
-    network: 'mainnet',
-    rpcUrl: 'https://rpc.mainnet.miden.io'
-  };
-  useWalletStore.setState({
-    status: WalletStatus.Ready,
-    currentAccount: personal,
-    networks: [{ id: 'mainnet', name: 'Mainnet', rpcBaseURL: 'https://rpc.mainnet.miden.io', autoSync: true }],
-    selectedNetworkId: 'mainnet'
-  });
-  useRewardsStore.setState({ isHydrated: false, state: null, quests: [] });
-
-  const { rerender } = render(
-    <Dialog.Root>
-      <CommandHeader scope={mainnetScope} />
-    </Dialog.Root>
-  );
-
-  expect(screen.queryByTestId('command-rewards-pill')).toBeNull();
-
-  act(() => {
-    useRewardsStore.setState({
-      isHydrated: true,
-      state: { tierId: 'silver', totalPoints: 2500 } as any,
-      quests: []
-    });
-  });
-
-  const pill = screen.getByTestId('command-rewards-pill');
-  expect(pill).toBeInTheDocument();
-  expect(pill).toHaveTextContent('rewardsTitleSilver');
-
-  // Hydrated + ready config + matching identity on non-Mainnet still keeps the pill absent.
-  effectiveNetwork = 'testnet';
-  effectiveRpc = 'https://test.rpc.private';
-  useWalletStore.setState({
-    status: WalletStatus.Ready,
-    currentAccount: personal,
-    networks,
-    selectedNetworkId: 'testnet'
-  });
-  rerender(
-    <Dialog.Root>
-      <CommandHeader scope={personalScope} />
-    </Dialog.Root>
-  );
-  expect(screen.queryByTestId('command-rewards-pill')).toBeNull();
-});
-
-it('hides command-rewards-pill after hydration when rewards are disabled or a custom endpoint override is active', () => {
+it('hides command-rewards-pill by default even on hydrated Mainnet when Rewards UI flag is disabled', () => {
   effectiveNetwork = 'mainnet';
   effectiveRpc = 'https://rpc.mainnet.miden.io';
   const mainnetScope: AccountScope = {
@@ -266,29 +219,121 @@ it('hides command-rewards-pill after hydration when rewards are disabled or a cu
     quests: []
   });
 
-  const { rerender } = render(
+  render(
     <Dialog.Root>
       <CommandHeader scope={mainnetScope} />
     </Dialog.Root>
   );
-  expect(screen.getByTestId('command-rewards-pill')).toBeInTheDocument();
 
-  mockRewardsEnabled = false;
-  rerender(
-    <Dialog.Root>
-      <CommandHeader scope={mainnetScope} />
-    </Dialog.Root>
-  );
   expect(screen.queryByTestId('command-rewards-pill')).toBeNull();
+});
 
-  mockRewardsEnabled = true;
-  mockCustomEndpointOverride = true;
-  rerender(
-    <Dialog.Root>
-      <CommandHeader scope={mainnetScope} />
-    </Dialog.Root>
-  );
-  expect(screen.queryByTestId('command-rewards-pill')).toBeNull();
+it('gates command-rewards-pill on Mainnet + rewards store hydration without flashing Starter early', () => {
+  mockRewardsUiEnabled = true;
+  try {
+    effectiveNetwork = 'mainnet';
+    effectiveRpc = 'https://rpc.mainnet.miden.io';
+    const mainnetScope: AccountScope = {
+      accountId: personal.publicKey,
+      network: 'mainnet',
+      rpcUrl: 'https://rpc.mainnet.miden.io'
+    };
+    useWalletStore.setState({
+      status: WalletStatus.Ready,
+      currentAccount: personal,
+      networks: [{ id: 'mainnet', name: 'Mainnet', rpcBaseURL: 'https://rpc.mainnet.miden.io', autoSync: true }],
+      selectedNetworkId: 'mainnet'
+    });
+    useRewardsStore.setState({ isHydrated: false, state: null, quests: [] });
+
+    const { rerender } = render(
+      <Dialog.Root>
+        <CommandHeader scope={mainnetScope} />
+      </Dialog.Root>
+    );
+
+    expect(screen.queryByTestId('command-rewards-pill')).toBeNull();
+
+    act(() => {
+      useRewardsStore.setState({
+        isHydrated: true,
+        state: { tierId: 'silver', totalPoints: 2500 } as any,
+        quests: []
+      });
+    });
+
+    const pill = screen.getByTestId('command-rewards-pill');
+    expect(pill).toBeInTheDocument();
+    expect(pill).toHaveTextContent('rewardsTitleSilver');
+
+    // Hydrated + ready config + matching identity on non-Mainnet still keeps the pill absent.
+    effectiveNetwork = 'testnet';
+    effectiveRpc = 'https://test.rpc.private';
+    useWalletStore.setState({
+      status: WalletStatus.Ready,
+      currentAccount: personal,
+      networks,
+      selectedNetworkId: 'testnet'
+    });
+    rerender(
+      <Dialog.Root>
+        <CommandHeader scope={personalScope} />
+      </Dialog.Root>
+    );
+    expect(screen.queryByTestId('command-rewards-pill')).toBeNull();
+  } finally {
+    mockRewardsUiEnabled = false;
+  }
+});
+
+it('hides command-rewards-pill after hydration when rewards are disabled or a custom endpoint override is active', () => {
+  mockRewardsUiEnabled = true;
+  try {
+    effectiveNetwork = 'mainnet';
+    effectiveRpc = 'https://rpc.mainnet.miden.io';
+    const mainnetScope: AccountScope = {
+      accountId: personal.publicKey,
+      network: 'mainnet',
+      rpcUrl: 'https://rpc.mainnet.miden.io'
+    };
+    useWalletStore.setState({
+      status: WalletStatus.Ready,
+      currentAccount: personal,
+      networks: [{ id: 'mainnet', name: 'Mainnet', rpcBaseURL: 'https://rpc.mainnet.miden.io', autoSync: true }],
+      selectedNetworkId: 'mainnet'
+    });
+    useRewardsStore.setState({
+      isHydrated: true,
+      state: { tierId: 'silver', totalPoints: 2500 } as any,
+      quests: []
+    });
+
+    const { rerender } = render(
+      <Dialog.Root>
+        <CommandHeader scope={mainnetScope} />
+      </Dialog.Root>
+    );
+    expect(screen.getByTestId('command-rewards-pill')).toBeInTheDocument();
+
+    mockRewardsEnabled = false;
+    rerender(
+      <Dialog.Root>
+        <CommandHeader scope={mainnetScope} />
+      </Dialog.Root>
+    );
+    expect(screen.queryByTestId('command-rewards-pill')).toBeNull();
+
+    mockRewardsEnabled = true;
+    mockCustomEndpointOverride = true;
+    rerender(
+      <Dialog.Root>
+        <CommandHeader scope={mainnetScope} />
+      </Dialog.Root>
+    );
+    expect(screen.queryByTestId('command-rewards-pill')).toBeNull();
+  } finally {
+    mockRewardsUiEnabled = false;
+  }
 });
 
 it('renders the top-right Alerts bell and navigates to /alerts', () => {

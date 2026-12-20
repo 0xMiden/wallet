@@ -3,7 +3,9 @@ import React, { FC, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { useBackWithFallback } from 'app/hooks/useBackWithFallback';
+import { IconName } from 'app/icons/v2';
 import { Card, Pill, SegmentedControl, StatusBadge, type Status } from 'components/ui';
+import { EmptyState } from 'components/ui/EmptyState';
 import { SubPageLayout } from 'components/ui/SubPageLayout';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
 import type { IPredictionsTransfer, PredictionsTransferStatus } from 'lib/miden/db/types';
@@ -106,9 +108,7 @@ export const PredictionsHistory: FC = () => {
 
       {tab === 'trades' &&
         (fills.length === 0 ? (
-          <Card surface="fill" className="p-6 text-center text-body-sm text-muted">
-            {t('predictionsHistoryEmpty')}
-          </Card>
+          <EmptyState size="compact" icon={IconName.Activity} title={t('predictionsHistoryEmpty')} />
         ) : (
           <div className="flex flex-col gap-2">
             {fills.map(fill => {
@@ -153,9 +153,7 @@ export const PredictionsHistory: FC = () => {
 
       {tab === 'transfers' &&
         (transfers.length === 0 ? (
-          <Card surface="fill" className="p-6 text-center text-body-sm text-muted">
-            {t('predictionsHistoryEmpty')}
-          </Card>
+          <EmptyState size="compact" icon={IconName.Activity} title={t('predictionsHistoryEmpty')} />
         ) : (
           <div className="flex flex-col gap-2">
             {transfers.map(row => (

@@ -146,15 +146,20 @@ function implFor(ciphertext: string) {
   return ciphertext.includes(':') ? nativePlugin : jsFallback;
 }
 
-export async function generateHotKey(scheme: AuthScheme = 'ecdsa') {
-  if (!isMobile()) return jsFallback.generateHotKey(scheme);
+export async function generateHotKey(scheme: AuthScheme = 'ecdsa', wrapWasm?: <T>(op: () => Promise<T>) => Promise<T>) {
+  const runJs = () => (wrapWasm ? wrapWasm(() => jsFallback.generateHotKey()) : jsFallback.generateHotKey());
+  if (!isMobile()) {
+    return wrapWasm ? wrapWasm(() => jsFallback.generateHotKey(scheme)) : jsFallback.generateHotKey(scheme);
+  }
   return withHardwareFailureReport(async () => {
     try {
-      return await nativePlugin.generateHotKey(scheme);
+      return wrapWasm !== undefined
+        ? await nativePlugin.generateHotKey(scheme, wrapWasm)
+        : await nativePlugin.generateHotKey(scheme);
     } catch (error) {
       if (scheme === 'falcon' || !isHardwareUnavailable(error)) throw error;
       console.warn('[secure-hot-key] secure hardware unavailable, generating JS-fallback hot key:', error);
-      return jsFallback.generateHotKey();
+      return runJs();
     }
   });
 }
@@ -167,12 +172,54 @@ export async function importHotKey(secretKeyHex: string, scheme: 'falcon') {
   return withHardwareFailureReport(() => nativePlugin.importHotKey(secretKeyHex, scheme));
 }
 
-export async function signHotDigest(ciphertext: string, wordHex: string): Promise<string> {
-  return withHardwareFailureReport(() => implFor(ciphertext).signHotDigest(ciphertext, wordHex));
+export async function signHotDigest(
+  ciphertext: string,
+  wordHex: string,
+  wrapJs?: (sign: () => Promise<string>) => Promise<string>
+): Promise<string> {
+  if (!ciphertext.includes(':')) {
+    return withHardwareFailureReport(() =>
+      wrapJs
+        ? wrapJs(() => jsFallback.signHotDigest(ciphertext, wordHex))
+        : jsFallback.signHotDigest(ciphertext, wordHex)
+    );
+  }
+  return withHardwareFailureReport(() => nativePlugin.signHotDigest(ciphertext, wordHex));
 }
 
 export async function deleteHotKey(ciphertext: string): Promise<void> {
   return implFor(ciphertext).deleteHotKey(ciphertext);
+}
+
+/**
+ * A blob that the native plugin returns from a rewrap is usable only when it keeps the two
+ * properties that route a blob: a native blob contains ':', and a Falcon blob starts with
+ * "falcon:". A blob without them would sign through the wrong path.
+ */
+function isRoutedLike(ciphertext: string, rewrapped: string): boolean {
+  return rewrapped.includes(':') && rewrapped.startsWith('falcon:') === ciphertext.startsWith('falcon:');
+}
+
+/**
+ * Return the blob to store for this hot key. The native plugins move a key from an older wrap
+ * format (Secure Enclave P-256 on iOS, Keystore RSA on Android) to the current symmetric one.
+ * The result is the input when nothing changed. A JS-fallback blob has no native wrapper, so
+ * it does not change.
+ *
+ * The caller stores a changed blob and does nothing else. The native plugin keeps the old
+ * wrapper key until a later call gives it the new blob, which shows that the blob is stored.
+ * Thus a failed store loses nothing: the old blob still signs.
+ *
+ * A failure rejects and shows no prompt. The old blob stays in use, and a key that cannot
+ * sign reports that through `signHotDigest`.
+ */
+export async function rewrapHotKey(ciphertext: string): Promise<string> {
+  if (implFor(ciphertext) !== nativePlugin) return ciphertext;
+  const rewrapped = await nativePlugin.rewrapHotKey(ciphertext);
+  if (!isRoutedLike(ciphertext, rewrapped)) {
+    throw new Error('Native plugin returned an invalid rewrapped hot key');
+  }
+  return rewrapped;
 }
 
 /**

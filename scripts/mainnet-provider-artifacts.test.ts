@@ -6,6 +6,7 @@ import {
   chooseSwapCheckpoint,
   swapStepAttempted,
   knownUnspentEpochPreAuthorization,
+  knownReclaimedEpochCollateral,
   knownUnspentNearPreAuthorization,
   knownUnspentNearPreflight,
   github,
@@ -122,6 +123,221 @@ describe('known failed Epoch pre-authorization', () => {
   it('does not recognize a live original window or invalid observation time', () => {
     for (const time of [Date.parse('2026-11-14T17:24:34.674Z'), NaN])
       expect(knownUnspentEpochPreAuthorization(digest, run(), originalJobs(), time)).toBe(false);
+  });
+});
+
+describe('known reclaimed Epoch collateral in legacy run', () => {
+  const digest = '01c23405ecafd3035e3a3af78d0c9a7aff8b91cc06722dd6f05c907bae188d7a';
+  const run = () => ({
+    id: 49884307688,
+    repository: { id: 853430876 },
+    workflow_id: 391951744,
+    head_sha: '23d3142974eeed84eaeaf693c62594fd5aee8aad',
+    head_branch: 'main',
+    event: 'workflow_dispatch',
+    run_attempt: 1,
+    status: 'completed',
+    conclusion: 'failure'
+  });
+  const originalJobs = () => ({
+    jobs: [
+      {
+        id: 153727995239,
+        name: 'Chrome mainnet round trip',
+        status: 'completed',
+        conclusion: 'failure',
+        steps: [
+          ['Prepare mainnet Epoch loop', 'success'],
+          ['Run mainnet epoch forward', 'success'],
+          ['Upload Epoch native forward authority', 'success'],
+          ['Upload Epoch SDK forward authority', 'success'],
+          ['Wait for mainnet Epoch forward', 'failure'],
+          ['Run mainnet epoch reverse', 'skipped'],
+          ['Upload Epoch reverse authority', 'skipped'],
+          ['Upload mainnet epoch signed EVM 1', 'skipped'],
+          ['Upload mainnet epoch signed EVM 2', 'skipped'],
+          ['Upload mainnet epoch signed EVM 3', 'skipped'],
+          ['Upload mainnet epoch native return claim', 'skipped'],
+          ['Wait for mainnet Epoch return', 'skipped'],
+          ['Upload mainnet epoch signed EVM 1', 'skipped'],
+          ['Upload mainnet epoch signed EVM 2', 'skipped'],
+          ['Upload mainnet epoch signed EVM 3', 'skipped'],
+          ['Upload mainnet epoch native return claim', 'skipped'],
+          ['Retain mainnet Epoch checkpoint', 'success']
+        ].map(([name, conclusion]) => ({ name, status: 'completed', conclusion }))
+      }
+    ]
+  });
+  const reclaimRun = () => ({
+    id: 49984721311,
+    repository: { id: 853430876 },
+    workflow_id: 391951744,
+    head_sha: '32f9e02b4585c0456805a2a276f8628c0ac9e152',
+    head_branch: 'main',
+    event: 'schedule',
+    run_attempt: 1,
+    status: 'completed',
+    conclusion: 'failure'
+  });
+  const reclaimJobs = () => ({
+    jobs: [
+      {
+        id: 154073941182,
+        name: 'Chrome mainnet round trip',
+        status: 'completed',
+        conclusion: 'failure',
+        steps: [
+          ['Recover prior mainnet Epoch', 'skipped'],
+          ['Run native mainnet round trip', 'failure']
+        ].map(([name, conclusion]) => ({ name, status: 'completed', conclusion }))
+      }
+    ]
+  });
+  const reclaimArtifacts = () => ({
+    artifacts: [
+      {
+        id: 17083684495,
+        name: 'wallet-e2e-v1-49984721311-1-mainnet',
+        expired: false,
+        digest: 'sha256:3c96558844e9c066b17405ebd260a50ee43633b5ab3e8e4d458fdf8fce7321d4',
+        workflow_run: {
+          id: 49984721311,
+          head_sha: '32f9e02b4585c0456805a2a276f8628c0ac9e152',
+          head_branch: 'main',
+          repository_id: 853430876,
+          head_repository_id: 853430876
+        }
+      }
+    ]
+  });
+
+  it('recognizes only the exact pinned 49884307688 checkpoint and 49984721311 reclaim provenance', () => {
+    expect(
+      knownReclaimedEpochCollateral(digest, run(), originalJobs(), reclaimRun(), reclaimJobs(), reclaimArtifacts())
+    ).toBe(true);
+  });
+
+  it('rejects any changed raw checkpoint digest', () => {
+    expect(
+      knownReclaimedEpochCollateral(
+        '0'.repeat(64),
+        run(),
+        originalJobs(),
+        reclaimRun(),
+        reclaimJobs(),
+        reclaimArtifacts()
+      )
+    ).toBe(false);
+  });
+
+  it.each([
+    { id: 49884307689 },
+    { repository: { id: 1 } },
+    { workflow_id: 1 },
+    { head_sha: 'a'.repeat(40) },
+    { head_branch: 'other' },
+    { event: 'schedule' },
+    { run_attempt: 2 },
+    { status: 'in_progress' },
+    { conclusion: 'cancelled' }
+  ])('rejects changed source run metadata %j', changed => {
+    expect(
+      knownReclaimedEpochCollateral(
+        digest,
+        { ...run(), ...changed },
+        originalJobs(),
+        reclaimRun(),
+        reclaimJobs(),
+        reclaimArtifacts()
+      )
+    ).toBe(false);
+  });
+
+  it('rejects wrong source job id, duplicate jobs, or altered source steps', () => {
+    const wrongJob = originalJobs();
+    wrongJob.jobs[0]!.id = 1;
+    expect(
+      knownReclaimedEpochCollateral(digest, run(), wrongJob, reclaimRun(), reclaimJobs(), reclaimArtifacts())
+    ).toBe(false);
+
+    const extraJob = originalJobs();
+    extraJob.jobs.push({ ...extraJob.jobs[0]! });
+    expect(
+      knownReclaimedEpochCollateral(digest, run(), extraJob, reclaimRun(), reclaimJobs(), reclaimArtifacts())
+    ).toBe(false);
+
+    const badStep = originalJobs();
+    badStep.jobs[0]!.steps[4]!.conclusion = 'success';
+    expect(
+      knownReclaimedEpochCollateral(digest, run(), badStep, reclaimRun(), reclaimJobs(), reclaimArtifacts())
+    ).toBe(false);
+
+    const missingDup = originalJobs();
+    missingDup.jobs[0]!.steps.splice(15, 1);
+    expect(
+      knownReclaimedEpochCollateral(digest, run(), missingDup, reclaimRun(), reclaimJobs(), reclaimArtifacts())
+    ).toBe(false);
+  });
+
+  it.each([
+    { id: 49984721312 },
+    { repository: { id: 1 } },
+    { workflow_id: 1 },
+    { head_sha: 'b'.repeat(40) },
+    { head_branch: 'other' },
+    { event: 'workflow_dispatch' },
+    { run_attempt: 2 },
+    { status: 'in_progress' },
+    { conclusion: 'success' }
+  ])('rejects changed reclaim run metadata %j', changed => {
+    expect(
+      knownReclaimedEpochCollateral(
+        digest,
+        run(),
+        originalJobs(),
+        { ...reclaimRun(), ...changed },
+        reclaimJobs(),
+        reclaimArtifacts()
+      )
+    ).toBe(false);
+  });
+
+  it('rejects wrong reclaim job id, steps, or report artifact metadata', () => {
+    const wrongJob = reclaimJobs();
+    wrongJob.jobs[0]!.id = 2;
+    expect(
+      knownReclaimedEpochCollateral(digest, run(), originalJobs(), reclaimRun(), wrongJob, reclaimArtifacts())
+    ).toBe(false);
+
+    const ranEpochRecover = reclaimJobs();
+    ranEpochRecover.jobs[0]!.steps[0]!.conclusion = 'success';
+    expect(
+      knownReclaimedEpochCollateral(digest, run(), originalJobs(), reclaimRun(), ranEpochRecover, reclaimArtifacts())
+    ).toBe(false);
+
+    const expired = reclaimArtifacts();
+    expired.artifacts[0]!.expired = true;
+    expect(
+      knownReclaimedEpochCollateral(digest, run(), originalJobs(), reclaimRun(), reclaimJobs(), expired)
+    ).toBe(false);
+
+    const badDigest = reclaimArtifacts();
+    badDigest.artifacts[0]!.digest = `sha256:${'f'.repeat(64)}`;
+    expect(
+      knownReclaimedEpochCollateral(digest, run(), originalJobs(), reclaimRun(), reclaimJobs(), badDigest)
+    ).toBe(false);
+
+    const badId = reclaimArtifacts();
+    badId.artifacts[0]!.id = 999;
+    expect(
+      knownReclaimedEpochCollateral(digest, run(), originalJobs(), reclaimRun(), reclaimJobs(), badId)
+    ).toBe(false);
+
+    const badWorkflowRun = reclaimArtifacts();
+    badWorkflowRun.artifacts[0]!.workflow_run.head_sha = 'c'.repeat(40);
+    expect(
+      knownReclaimedEpochCollateral(digest, run(), originalJobs(), reclaimRun(), reclaimJobs(), badWorkflowRun)
+    ).toBe(false);
   });
 });
 

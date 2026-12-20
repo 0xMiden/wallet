@@ -34,7 +34,12 @@ import {
 import { readBalanceSnapshot } from 'lib/miden/balance-snapshot';
 import { useAccount, useAllBalances, useAllTokensBaseMetadata, useMidenContext } from 'lib/miden/front';
 import type { TokenBalanceData } from 'lib/miden/front';
-import { excludeAutoManagedNotes, selectAutoConsumeBatch } from 'lib/miden/front/auto-managed-notes';
+import {
+  excludeAutoManagedNotes,
+  selectAutoConsumeBatch,
+  useFailedClaimNoteIds,
+  usePeerSwapPaybackNowSec
+} from 'lib/miden/front/auto-managed-notes';
 import { useClaimableNotes } from 'lib/miden/front/claimable-notes';
 import { isDustBalance } from 'lib/miden/front/dust';
 import { zustandProvider } from 'lib/miden/front/guardian-sync';
@@ -156,10 +161,20 @@ const Explore: FC<{ balanceAction?: React.ReactNode }> = ({ balanceAction }) => 
   // What the "You have transfers to accept" card may ask the user to act on: the notes this
   // page, the SW and NativeNoteAutoConsumeManager will NOT claim for them. Feeding it
   // the raw list surfaced a card, with a USD total, for native notes that were already
-  // being auto-consumed (#811).
+  // being auto-consumed (#811). A note whose last claim failed stays on the card.
+  const peerHoldNowSec = usePeerSwapPaybackNowSec(claimableNotes);
+  const failedClaimNoteIds = useFailedClaimNoteIds(account.publicKey, claimableNotes);
   const manuallyClaimableNotes = useMemo(
-    () => excludeAutoManagedNotes(claimableNotes, feeFaucetId, shouldAutoConsume, claimFloorBaseFee),
-    [claimableNotes, feeFaucetId, shouldAutoConsume, claimFloorBaseFee]
+    () =>
+      excludeAutoManagedNotes(
+        claimableNotes,
+        feeFaucetId,
+        shouldAutoConsume,
+        claimFloorBaseFee,
+        failedClaimNoteIds,
+        peerHoldNowSec
+      ),
+    [claimableNotes, feeFaucetId, shouldAutoConsume, claimFloorBaseFee, failedClaimNoteIds, peerHoldNowSec]
   );
 
   const autoConsumeMidenNotes = useCallback(async () => {
@@ -392,7 +407,7 @@ const Explore: FC<{ balanceAction?: React.ReactNode }> = ({ balanceAction }) => 
       >
         {isMobileApp && (
           <div
-            className="pointer-events-none absolute inset-x-0 top-0 flex h-14 items-center justify-center text-text-secondary-token"
+            className="pointer-events-none absolute inset-x-0 top-0 flex h-14 items-center justify-center text-muted"
             data-testid="pull-to-refresh-indicator"
             aria-live="polite"
           >

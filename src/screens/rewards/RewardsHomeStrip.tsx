@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 
 import { Icon, IconName } from 'app/icons/v2';
 import { hasSidebarCachedHome, isBridgeConfigReady } from 'lib/extension/sidebar-home-strips';
+import { isRewardsUiEnabled } from 'lib/feature-flags';
 import { useNetwork } from 'lib/miden/front';
 import { MIDEN_NETWORK_NAME } from 'lib/miden-chain/constants';
 import { getActiveOverride, hasCustomEndpointOverride } from 'lib/miden-chain/effective-endpoints';
@@ -33,7 +34,9 @@ export const RewardsHomeStrip: React.FC<RewardsHomeStripProps> = ({ reveal }) =>
   const bridgeSnapshot = useBridgeConfigSnapshot({ load: false });
   const rewardsConfig = selectRewardsConfig(bridgeSnapshot);
   const rewardsNetworkEligible =
-    network.id === MIDEN_NETWORK_NAME.MAINNET && !hasCustomEndpointOverride(getActiveOverride());
+    isRewardsUiEnabled() &&
+    network.id === MIDEN_NETWORK_NAME.MAINNET &&
+    !hasCustomEndpointOverride(getActiveOverride());
   const rewardsEnabled = rewardsConfig?.enabled !== false;
   const rewardsEligible = rewardsNetworkEligible && rewardsEnabled;
   const configReady = isBridgeConfigReady(bridgeSnapshot);

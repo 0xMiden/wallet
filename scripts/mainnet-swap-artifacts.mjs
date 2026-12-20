@@ -58,6 +58,94 @@ export function knownUnspentEpochPreAuthorization(checkpointDigest, run, jobs, n
   });
 }
 
+export function knownReclaimedEpochCollateral(checkpointDigest, run, jobs, reclaimRun, reclaimJobs, reclaimArtifacts) {
+  if (
+    checkpointDigest !== '01c23405ecafd3035e3a3af78d0c9a7aff8b91cc06722dd6f05c907bae188d7a' ||
+    run?.id !== 49884307688 ||
+    run.repository?.id !== 853430876 ||
+    run.workflow_id !== 391951744 ||
+    run.head_sha !== '23d3142974eeed84eaeaf693c62594fd5aee8aad' ||
+    run.head_branch !== 'main' ||
+    run.event !== 'workflow_dispatch' ||
+    run.run_attempt !== 1 ||
+    run.status !== 'completed' ||
+    run.conclusion !== 'failure' ||
+    !Array.isArray(jobs?.jobs) ||
+    reclaimRun?.id !== 49984721311 ||
+    reclaimRun.repository?.id !== 853430876 ||
+    reclaimRun.workflow_id !== 391951744 ||
+    reclaimRun.head_sha !== '32f9e02b4585c0456805a2a276f8628c0ac9e152' ||
+    reclaimRun.head_branch !== 'main' ||
+    reclaimRun.event !== 'schedule' ||
+    reclaimRun.run_attempt !== 1 ||
+    reclaimRun.status !== 'completed' ||
+    reclaimRun.conclusion !== 'failure' ||
+    !Array.isArray(reclaimJobs?.jobs) ||
+    !Array.isArray(reclaimArtifacts?.artifacts)
+  )
+    return false;
+  const matching = jobs.jobs.filter(job => job.name === 'Chrome mainnet round trip');
+  if (
+    matching.length !== 1 ||
+    matching[0].id !== 153727995239 ||
+    matching[0].status !== 'completed' ||
+    matching[0].conclusion !== 'failure' ||
+    !Array.isArray(matching[0].steps)
+  )
+    return false;
+  const stepsOk = [
+    ['Prepare mainnet Epoch loop', 'success'],
+    ['Run mainnet epoch forward', 'success'],
+    ['Upload Epoch native forward authority', 'success'],
+    ['Upload Epoch SDK forward authority', 'success'],
+    ['Wait for mainnet Epoch forward', 'failure'],
+    ['Run mainnet epoch reverse', 'skipped'],
+    ['Upload Epoch reverse authority', 'skipped'],
+    ['Upload mainnet epoch signed EVM 1', 'skipped', 2],
+    ['Upload mainnet epoch signed EVM 2', 'skipped', 2],
+    ['Upload mainnet epoch signed EVM 3', 'skipped', 2],
+    ['Upload mainnet epoch native return claim', 'skipped', 2],
+    ['Wait for mainnet Epoch return', 'skipped'],
+    ['Retain mainnet Epoch checkpoint', 'success']
+  ].every(([name, conclusion, count = 1]) => {
+    const matches = matching[0].steps.filter(step => step.name === name);
+    return (
+      matches.length === count && matches.every(step => step.status === 'completed' && step.conclusion === conclusion)
+    );
+  });
+  if (!stepsOk) return false;
+  const reclaimMatching = reclaimJobs.jobs.filter(job => job.name === 'Chrome mainnet round trip');
+  if (
+    reclaimMatching.length !== 1 ||
+    reclaimMatching[0].id !== 154073941182 ||
+    reclaimMatching[0].status !== 'completed' ||
+    reclaimMatching[0].conclusion !== 'failure' ||
+    !Array.isArray(reclaimMatching[0].steps)
+  )
+    return false;
+  const reclaimStepsOk = [
+    ['Recover prior mainnet Epoch', 'skipped'],
+    ['Run native mainnet round trip', 'failure']
+  ].every(([name, conclusion]) => {
+    const matches = reclaimMatching[0].steps.filter(step => step.name === name);
+    return matches.length === 1 && matches[0].status === 'completed' && matches[0].conclusion === conclusion;
+  });
+  if (!reclaimStepsOk) return false;
+  const reports = reclaimArtifacts.artifacts.filter(item => item.name === 'wallet-e2e-v1-49984721311-1-mainnet');
+  if (reports.length !== 1) return false;
+  const [report] = reports;
+  return (
+    report.id === 17083684495 &&
+    report.expired === false &&
+    report.digest === 'sha256:3c96558844e9c066b17405ebd260a50ee43633b5ab3e8e4d458fdf8fce7321d4' &&
+    report.workflow_run?.id === 49984721311 &&
+    report.workflow_run.head_sha === '32f9e02b4585c0456805a2a276f8628c0ac9e152' &&
+    report.workflow_run.head_branch === 'main' &&
+    report.workflow_run.repository_id === 853430876 &&
+    report.workflow_run.head_repository_id === 853430876
+  );
+}
+
 export function knownUnspentNearPreAuthorization(checkpointDigest, run, jobs, audit, auditJobs, now = Date.now()) {
   // The pinned native gate persists its SDK request before upload, then releases it only after immutable ACK.
   const attempt01 = checkpointDigest === 'a4546b4126ba6c81bc19272117d60ac904eedcea65add3ed7ff7d990817d2b12';
@@ -422,6 +510,16 @@ const INTERRUPTED_SWAP_AUDITS = {
     auditWorkflow: 452484227,
     auditBranch: 'audit/swap-custody-extended2-49134684242',
     auditHead: 'c71b06c5ca1d71079504034be7a36174541ff1d4'
+  },
+  49221248529: {
+    digest: '5087dc38eb67895b10c8787f8d60c50b69cc05a414484dacd752f8cfaef2bfa7',
+    event: 'schedule',
+    head: 'be8834beb6cc838ba79c14427718640cc9cf64b5',
+    job: 151423150442,
+    audit: 49859655112,
+    auditWorkflow: 456849119,
+    auditBranch: 'audit/swap-custody-v2-49221248529',
+    auditHead: 'a7929da403151de6d24224cd7725c5ee14d14f65'
   }
 };
 
@@ -506,6 +604,29 @@ const RECONCILED_LEGACY_FAILURES = [
     artifact: 'mainnet-agglayer-46847058321',
     artifactId: 15591820224,
     digest: 'sha256:c4d5cea75fb3555f48cf90c2e6947ed903cb1648988a8362c2c7873fac966d80'
+  },
+  {
+    // First leg settled Plain's 1 base unit plus a concurrent 110 USDCX external top-up into Guardian's vault
+    // (pendingNoteTotal == 0) before the gain assertion stopped the reverse leg.
+    runId: 49896058787,
+    event: 'workflow_dispatch',
+    source: '6a02857c3a9d46758fb2c1e6130940563ade0cfa',
+    step: 'Run native mainnet round trip',
+    artifact: 'wallet-e2e-v1-49896058787-1-mainnet',
+    artifactId: 17044583018,
+    digest: 'sha256:5834c4764b2c4551f93c71041d1cbc8f8112fd37eb4a9434e614b7e20cc4703a'
+  },
+  {
+    // First leg settled Plain's 1 base unit plus reclaimed Epoch 49884307688 collateral (1,000,421 USDCX,
+    // nullified at block 1825549) across two Guardian consume txs (1 + 1,000,421 - 266 = 1,000,156;
+    // pendingNoteTotal == 0) before the gain assertion stopped the reverse leg.
+    runId: 49984721311,
+    event: 'schedule',
+    source: '32f9e02b4585c0456805a2a276f8628c0ac9e152',
+    step: 'Run native mainnet round trip',
+    artifact: 'wallet-e2e-v1-49984721311-1-mainnet',
+    artifactId: 17083684495,
+    digest: 'sha256:3c96558844e9c066b17405ebd260a50ee43633b5ab3e8e4d458fdf8fce7321d4'
   }
 ];
 
@@ -800,11 +921,22 @@ async function main() {
           );
         output('forward_pre_authority_unspent', verified);
       }
-      if (provider === 'epoch' && leg === 'forward')
-        output(
-          'forward_pre_authority_unspent',
-          knownUnspentEpochPreAuthorization(createHash('sha256').update(checkpoint).digest('hex'), run, jobs)
-        );
+      if (provider === 'epoch' && leg === 'forward') {
+        const checkpointDigest = createHash('sha256').update(checkpoint).digest('hex');
+        output('forward_pre_authority_unspent', knownUnspentEpochPreAuthorization(checkpointDigest, run, jobs));
+        const reclaimed =
+          id === '49884307688'
+            ? knownReclaimedEpochCollateral(
+                checkpointDigest,
+                run,
+                jobs,
+                await github('actions/runs/49984721311'),
+                await github('actions/runs/49984721311/attempts/1/jobs?per_page=100'),
+                await github('actions/runs/49984721311/artifacts?per_page=100')
+              )
+            : false;
+        output('forward_reclaimed_in_legacy', reclaimed);
+      }
     }
     return;
   }

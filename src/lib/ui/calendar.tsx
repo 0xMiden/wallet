@@ -70,18 +70,18 @@ function Calendar({
           'select-none font-medium',
           captionLayout === 'label'
             ? 'text-sm'
-            : 'cn-calendar-caption-label rounded-(--cell-radius) flex items-center gap-1 text-sm  [&>svg]:text-text-muted [&>svg]:size-3.5',
+            : 'cn-calendar-caption-label rounded-(--cell-radius) flex items-center gap-1 text-sm  [&>svg]:text-muted [&>svg]:size-3.5',
           defaultClassNames.caption_label
         ),
         table: 'w-full border-collapse',
         weekdays: cn('flex', defaultClassNames.weekdays),
         weekday: cn(
-          'text-text-muted rounded-(--cell-radius) flex-1 font-normal text-[0.8rem] select-none',
+          'text-muted rounded-(--cell-radius) flex-1 font-normal text-[0.8rem] select-none',
           defaultClassNames.weekday
         ),
         week: cn('flex w-full mt-2', defaultClassNames.week),
         week_number_header: cn('select-none w-(--cell-size)', defaultClassNames.week_number_header),
-        week_number: cn('text-[0.8rem] select-none text-text-muted', defaultClassNames.week_number),
+        week_number: cn('text-[0.8rem] select-none text-muted', defaultClassNames.week_number),
         day: cn(
           'relative w-full rounded-(--cell-radius) h-full p-0 text-center [&:last-child[data-selected=true]_button]:rounded-r-(--cell-radius) group/day aspect-square select-none',
           props.showWeekNumber
@@ -102,8 +102,8 @@ function Calendar({
           'bg-fill text-ink rounded-(--cell-radius) data-[selected=true]:rounded-none',
           defaultClassNames.today
         ),
-        outside: cn('text-text-muted aria-selected:text-text-muted', defaultClassNames.outside),
-        disabled: cn('text-text-muted opacity-50', defaultClassNames.disabled),
+        outside: cn('text-muted', defaultClassNames.outside),
+        disabled: cn('text-muted opacity-50', defaultClassNames.disabled),
         hidden: cn('invisible', defaultClassNames.hidden),
         ...classNames
       }}

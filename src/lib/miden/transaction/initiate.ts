@@ -98,6 +98,7 @@ import {
 } from '../spending-limits/queue';
 import { SpendingLimitAuthorization, SpendingLimitPriceUnavailableError } from '../spending-limits/types';
 import { ConsumableNote, NoteTypeEnum, NoteType as NoteTypeString } from '../types';
+import { unattendedClaimBackoffSec } from './claim-backoff';
 import {
   ClaimBelowFloorError,
   ClaimFeeContext,
@@ -654,7 +655,7 @@ export const noteClaimCoverage = async (
   // 2^(n-1)), capped at MAX_RETRY_BACKOFF_SEC. Counting lifetime failures -
   // not a sliding window - is what terminates the storm; see the policy note
   // on the constants below (#215, #313).
-  const backoffSec = Math.min(RETRY_COOLDOWN_SEC * 2 ** (failures.length - 1), MAX_RETRY_BACKOFF_SEC);
+  const backoffSec = unattendedClaimBackoffSec(failures.length);
   const backingOff =
     mostRecentFailed && nowSec - (mostRecentFailed.completedAt ?? mostRecentFailed.initiatedAt) < backoffSec
       ? mostRecentFailed
@@ -744,7 +745,9 @@ const queueConsumeRows = async (
   // caller read: a stale or older list can still name another trader's PSWAP order,
   // and consuming it fills that order from this account's balance (#2118).
   if (midenNameClaim === undefined && requiresOwnClaimableNotes(entryPoint)) {
-    const foreign = notes.filter(note => !isOwnClaimableNote(note)).map(note => note.id);
+    const foreign = notes
+      .filter(note => !isOwnClaimableNote(note) || note.swapOrder?.role === 'tip')
+      .map(note => note.id);
     if (foreign.length > 0) throw new ForeignNoteClaimRefusedError(foreign);
   }
 
@@ -1036,7 +1039,7 @@ export const initiateConsumeNotesTransaction = async (...args: Parameters<typeof
  *     Failed `completedAt` before allowing another attempt, capped at
  *     MAX_RETRY_BACKOFF_SEC.
  *
- * The interval therefore grows without bound (5 min → 10 → 20 → … → 24 h),
+ * The interval therefore grows without bound (15 min → 30 → 60 → … → 24 h),
  * so the storm decays to at most a daily probe. It stays a *probe*, not a
  * permanent give-up: a note that later becomes consumable (its reclaim
  * height is reached, chain state advances) is retried at the next expiry and
@@ -1044,9 +1047,15 @@ export const initiateConsumeNotesTransaction = async (...args: Parameters<typeof
  * transient failure that clears early still retries promptly because a
  * Completed row reactivates the existing-non-Failed dedup branch, and an
  * explicit user Retry (`manualRetry`) bypasses the backoff entirely.
+ *
+ * The first wait is 15 minutes, not 5: a failed claim is shown to the user with
+ * its error and the time of the next attempt (`failed-claims.ts`), so a quick
+ * second failure adds nothing that the user can act on.
+ *
+ * The constants and the schedule are in `claim-backoff.ts`, which the display
+ * modules read without this queue.
  */
-export const RETRY_COOLDOWN_SEC = 5 * 60; // 5 minutes - base backoff after the first failure
-export const MAX_RETRY_BACKOFF_SEC = 24 * 60 * 60; // 24 hours - backoff ceiling
+export { MAX_RETRY_BACKOFF_SEC, RETRY_COOLDOWN_SEC } from './claim-backoff';
 
 /**
  * Queue a swap (PSWAP-create) transaction: the account offers `offeredAmount`

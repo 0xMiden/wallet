@@ -100,8 +100,11 @@ jest.mock('lib/miden-chain/effective-endpoints', () => ({
   getEffectiveNetworkName: jest.fn(() => 'mainnet'),
   hasCustomEndpointOverride: jest.fn(() => false)
 }));
+let mockRewardsUiEnabled = false;
 jest.mock('lib/feature-flags', () => ({
-  isSwapEnabled: jest.fn(() => true)
+  ...jest.requireActual<typeof import('lib/feature-flags')>('lib/feature-flags'),
+  isSwapEnabled: jest.fn(() => true),
+  isRewardsUiEnabled: jest.fn(() => mockRewardsUiEnabled)
 }));
 jest.mock('lib/remote-config/availability', () => {
   const actual = jest.requireActual('lib/remote-config/availability');
@@ -150,6 +153,7 @@ function makeClaimBridgeSnapshot() {
 
 describe('rewards/engine', () => {
   beforeEach(() => {
+    mockRewardsUiEnabled = false;
     useRewardsStore.getState().resetMemory();
   });
 
@@ -1586,11 +1590,51 @@ describe('rewards/engine', () => {
     emptyEngine.stop();
   });
 
+  it('suppresses rewards notification candidates when Rewards UI is disabled while still tracking points', async () => {
+    const now = SEASON_1_START_MS + SEASON_DURATION_MS - 1_000;
+    const storage = new Map<string, unknown>([[REWARDS_PREFS_STORAGE_KEY, { notificationsEnabled: true }]]);
+    const notify = jest.fn(async (candidates: readonly notificationsMod.RewardsNotificationCandidate[]) =>
+      Object.fromEntries(candidates.map(({ key }) => [key, now]))
+    );
+    const engine = createRewardsEngine({
+      now: () => now,
+      isMainnet: () => true,
+      getAccounts: () => ['acc1'],
+      getAccountMetas: () => [{ publicKey: 'acc1' }],
+      getExposureFlags: () => ({ hasPerpsExposure: false, hasPredictionsExposure: false }),
+      getBridgeSnapshot: () => makeBridgeSnapshot(),
+      readMidenEvents: async () => [
+        { kind: 'earn-deposit', id: 'earn-recap', accountId: 'acc1', notionalUsd: 100, settledAt: now - 1_000 }
+      ],
+      readPendingActivity: async () => [],
+      readPersistedSeasonReceipts: async () => [],
+      getSecondaryBurners: () => [],
+      fetchStorage: async key => storage.get(key) ?? null,
+      putStorage: async (key, value) => {
+        storage.set(key, value);
+      },
+      inTurn: async (_key, op) => op(),
+      isWalletStored: async () => true,
+      replaceSeasonReceipts: async () => {},
+      notify
+    });
+
+    try {
+      await engine.refresh();
+      expect(useRewardsStore.getState().state?.totalPoints).toBeGreaterThan(0);
+      expect(notify).toHaveBeenCalledWith([], expect.any(Number));
+      expect(useRewardsStore.getState().state?.notifiedKeys).toEqual({});
+    } finally {
+      engine.stop();
+    }
+  });
+
   it.each([
     { prefsAtCommit: 'enabled', expectedKeys: ['rewards:season-recap:season-1'] },
     { prefsAtCommit: 'disabled', expectedKeys: [] },
     { prefsAtCommit: 'unreadable', expectedKeys: [] }
   ])('reads $prefsAtCommit notification prefs inside the storage turn', async ({ prefsAtCommit, expectedKeys }) => {
+    mockRewardsUiEnabled = true;
     const now = SEASON_1_START_MS + SEASON_DURATION_MS - 1_000;
     const storage = new Map<string, unknown>([[REWARDS_PREFS_STORAGE_KEY, { notificationsEnabled: true }]]);
     let prefsUnavailable = false;
@@ -2230,6 +2274,7 @@ describe('rewards/engine', () => {
   });
 
   it('fences in-flight runPass against rewards disablement, off-mainnet transition, resetMemory, and stop', async () => {
+    mockRewardsUiEnabled = true;
     let currentNowMs = SEASON_1_START_MS + 60_000;
     const storage = new Map<string, unknown>();
     let latestReceipts: any[] = [];

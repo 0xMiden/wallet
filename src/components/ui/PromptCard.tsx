@@ -93,7 +93,7 @@ const ICON_BUBBLE_TONE: Record<PromptIconTone, string> = {
   accent: 'bg-accent-primary/15 text-accent-primary',
   solid: 'bg-accent-primary text-pure-white',
   positive: 'bg-status-positive/15 text-status-positive',
-  negative: 'bg-status-negative/15 text-status-negative',
+  negative: 'bg-status-negative/15 text-negative-ink',
   // On the Receive tint a tint bubble would vanish, so it is the solid Receive colour with its
   // on-colour glyph: the one solid bubble, for money waiting.
   receive: 'bg-accent-receive text-accent-receive-on',
@@ -124,7 +124,7 @@ const DEFAULT_VARIANT_STYLE: PromptCardVariantStyle = {
   glyph: undefined,
   title: undefined,
   body: 'text-muted',
-  dismiss: 'text-text-tertiary-token',
+  dismiss: 'text-muted',
   chevron: 'dark:stroke-pure-white'
 };
 
@@ -142,7 +142,7 @@ export const PROMPT_CARD_VARIANT_STYLE: Record<PromptCardVariant, PromptCardVari
     title: 'font-extrabold',
     // In Nunito semibold: `face-heading` points the caption's own face there.
     body: 'face-heading font-semibold text-accent-receive-ink',
-    dismiss: 'text-text-tertiary-token',
+    dismiss: 'text-muted',
     // The chevron's stroke is set on its path, so the colour has to reach the path.
     chevron: '[&_path]:stroke-accent-receive-ink'
   },
@@ -408,7 +408,7 @@ export const PromptCard: FC<PromptCardProps> = ({
               </PromptIconBubble>
               <span className="text-title-page text-ink">{hero.label}</span>
             </div>
-            {hero.subLabel && <span className="text-caption text-text-tertiary-token">{hero.subLabel}</span>}
+            {hero.subLabel && <span className="text-caption text-muted">{hero.subLabel}</span>}
           </motion.div>
         ) : (
           <Lockup className="flex flex-col gap-0.5 min-w-0 flex-1 text-left text-ink">

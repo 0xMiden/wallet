@@ -597,7 +597,7 @@ describe('HistoryView full-history rows (buildRowProps branches)', () => {
 
     const row = rowByTitle('bridgeRowTitle');
     expect(iconNameIn(row)).toBe('Close');
-    expect(row).toHaveAttribute('data-iconbg', 'bg-gray-400');
+    expect(row).toHaveAttribute('data-iconbg', 'bg-tx-other');
   });
 
   // The money helper already formatted both amounts; the symbol inside the value must not be what keeps the row
@@ -679,7 +679,7 @@ describe('HistoryView full-history rows (buildRowProps branches)', () => {
 
       expect(row()).toHaveAttribute('data-status', 'expired');
       expect(row()).toHaveAttribute('data-amount-value', '');
-      expect(row()).toHaveAttribute('data-iconbg', 'bg-gray-400');
+      expect(row()).toHaveAttribute('data-iconbg', 'bg-tx-other');
     } finally {
       jest.useRealTimers();
     }
@@ -1069,7 +1069,7 @@ describe('HistoryView full-history rows (buildRowProps branches)', () => {
     // Failed rows use the raw failed-cross SVG (not the Icon component). Every svg is one mock, so the cross's
     // size tells it from the swap glyph.
     expect(row.querySelector('svg')).toHaveClass('w-3.5', 'h-3.5');
-    expect(row).toHaveAttribute('data-iconbg', 'bg-[#CC5D5D]');
+    expect(row).toHaveAttribute('data-iconbg', 'bg-status-negative');
     // Underscore address → slice(0,6)…slice(-7).
     expect(row).toHaveAttribute('data-subtitle', 'to: mtst1_…address');
     expect(row).toHaveAttribute('data-amount-value', '5');
@@ -1120,7 +1120,7 @@ describe('HistoryView full-history rows (buildRowProps branches)', () => {
       // Cancelled rows (incl. cancelled bridges) drop the bridge layout and
       // render the grey cancelled treatment.
       expect(row).toHaveAttribute('data-title', 'cancelled');
-      expect(row).toHaveAttribute('data-iconbg', 'bg-gray-400');
+      expect(row).toHaveAttribute('data-iconbg', 'bg-tx-other');
       expect(row).toHaveAttribute('data-status', 'cancelled');
       expect(row.querySelector('svg')).not.toBeNull();
     }
@@ -1189,7 +1189,7 @@ describe('HistoryView full-history rows (buildRowProps branches)', () => {
       .getAllByTestId('activity-row')
       .find(el => el.getAttribute('data-title') === 'transactionFailedNotificationTitle')!;
     expect(failedRow).toHaveAttribute('data-status', 'failed');
-    expect(failedRow).toHaveAttribute('data-iconbg', 'bg-[#CC5D5D]');
+    expect(failedRow).toHaveAttribute('data-iconbg', 'bg-status-negative');
   });
 
   // A cancelled bridge-out falls through to the plain row, whose generic pass would round the typed amount again.
@@ -1737,15 +1737,15 @@ describe('HistoryView Guardian ops', () => {
     ];
     render(<HistoryView {...baseProps} entries={entries} fullHistory />);
 
-    // TransactionIcon's slate (#777487) is the detail page's accent for all three.
-    expect(getTransactionIconBackgroundColor(entries[1]!)).toBe('#777487');
+    // TransactionIcon's slate (the --tx-bridge token) is the detail page's accent for all three.
+    expect(getTransactionIconBackgroundColor(entries[1]!)).toBe('var(--tx-bridge)');
     // A switch draws its full avatar as an image on the page surface, not a glyph on the slate.
     const switchRow = rowByTitle('Guardian switched');
     expect(switchRow).toHaveAttribute('data-iconbg', 'bg-page');
     expect(switchRow.querySelector('img')).not.toBeNull();
     for (const title of ['Device key rotated', 'Account secured']) {
       const row = rowByTitle(title);
-      expect(row).toHaveAttribute('data-iconbg', 'bg-[#777487]');
+      expect(row).toHaveAttribute('data-iconbg', 'bg-tx-bridge');
       expect(iconNameIn(row)).toBe('Key');
       expect(row.querySelector('svg')).toBeNull();
     }
@@ -1774,7 +1774,7 @@ describe('HistoryView Guardian ops', () => {
     render(<HistoryView {...baseProps} entries={entries} fullHistory />);
 
     const failed = rowByTitle('Guardian failed');
-    expect(failed).toHaveAttribute('data-iconbg', 'bg-[#CC5D5D]');
+    expect(failed).toHaveAttribute('data-iconbg', 'bg-status-negative');
     // Every svg is one mock, so each glyph is told apart by the size its branch draws it at.
     expect(failed.querySelector('svg')).toHaveClass('w-3.5', 'h-3.5');
     expect(failed.querySelector('svg')).not.toHaveClass('w-5');
@@ -1835,7 +1835,7 @@ describe('HistoryView Guardian switch audit trail', () => {
       expect(row).toHaveAttribute('data-iconbg', 'bg-page');
       expect(row.querySelector('img')).not.toBeNull();
     }
-    expect(screen.getAllByTestId('activity-row')[3]).toHaveAttribute('data-iconbg', 'bg-[#CC5D5D]');
+    expect(screen.getAllByTestId('activity-row')[3]).toHaveAttribute('data-iconbg', 'bg-status-negative');
   });
 
   it('renders legacy rows with an unknown source and the recorded destination', () => {

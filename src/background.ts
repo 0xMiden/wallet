@@ -16,6 +16,7 @@ import {
   syncExtensionBadgeFromStore
 } from 'lib/extension/alerts-poller';
 import { ensurePlatformUnlockStartup } from 'lib/extension/platform-unlock-startup';
+import { isRewardsUiEnabled } from 'lib/feature-flags';
 import { start } from 'lib/miden/back/main';
 import { doSync, setupSyncManager } from 'lib/miden/back/sync-manager';
 import { setupTransactionProcessor } from 'lib/miden/back/transaction-processor';
@@ -116,8 +117,9 @@ browser.notifications.onClicked.addListener(notificationId => {
       .catch(err => console.warn('[Background] Alert click startup error:', err));
     return;
   }
+  const rewardsTargetPath = isRewardsUiEnabled() ? '/rewards' : '/me';
   const targetPath = notificationId.startsWith('rewards-')
-    ? '/rewards'
+    ? rewardsTargetPath
     : notificationId.startsWith('predictions-')
       ? '/predictions'
       : notificationId.startsWith('perps-')

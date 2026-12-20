@@ -483,6 +483,17 @@ globalThis.fetch = async url => {
     expect(index('Check prior NEAR submission attempts')).toBeLessThan(index('Recover prior mainnet NEAR'));
     expect(object(object(object(document.on).workflow_dispatch).inputs).MAINNET_NEAR_PREAUTH_UNSPENT).toBeUndefined();
   });
+  it('binds known reclaimed Epoch collateral only to official artifact provenance without exposing a dispatch input', () => {
+    expect(object(step('Recover prior mainnet Epoch').env)).toMatchObject({
+      MAINNET_EPOCH_FORWARD_ATTEMPTED: '${{ steps.epoch-attempts.outputs.forward_attempted }}',
+      MAINNET_EPOCH_PREAUTH_UNSPENT: '${{ steps.epoch-attempts.outputs.forward_pre_authority_unspent }}',
+      MAINNET_EPOCH_RECLAIMED_IN_LEGACY: '${{ steps.epoch-attempts.outputs.forward_reclaimed_in_legacy }}'
+    });
+    expect(index('Check prior Epoch submission attempts')).toBeLessThan(index('Recover prior mainnet Epoch'));
+    expect(
+      object(object(object(document.on).workflow_dispatch).inputs).MAINNET_EPOCH_RECLAIMED_IN_LEGACY
+    ).toBeUndefined();
+  });
   it.each(['mainnet-nightly', 'mainnet-agglayer'])(
     'uses the existing dedicated Reown project and scoped origin for both build and counterparty in %s',
     name => {

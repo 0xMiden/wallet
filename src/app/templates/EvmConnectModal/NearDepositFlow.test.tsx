@@ -10,7 +10,10 @@ import type {
   OneClickQuoteRequest,
   OneClickQuoteResponse
 } from 'lib/one-click/types';
+import { USD_QUOTE_MAX_AGE_MS } from 'lib/prices/amount';
+import type { TokenPriceInfo } from 'lib/prices/binance';
 import type { WalletAccount } from 'lib/shared/types';
+import { useWalletStore } from 'lib/store';
 import { reportUserVisibleError } from 'lib/telemetry/user-visible-error';
 import { navigate } from 'lib/woozie';
 import type { DepositAmountViewProps } from 'screens/deposit-flow/DepositAmountView';
@@ -36,6 +39,13 @@ jest.mock('lib/miden/front', () => ({ useAccount: () => ({ publicKey: mockPublic
 jest.mock('lib/miden-chain/effective-endpoints', () => ({
   getEffectiveNetworkName: () => 'mainnet',
   getEffectiveRpcUrl: () => 'https://rpc.test'
+}));
+let mockPriceSymbols: Record<string, string | undefined> = {};
+let mockTokenQuotes: Record<string, TokenPriceInfo | undefined> = {};
+jest.mock('lib/miden/swap/tokens', () => ({
+  priceSymbolFor: (faucetId: string) => mockPriceSymbols[faucetId],
+  tokenQuote: (_prices: unknown, faucetId: string | undefined) =>
+    faucetId === undefined ? undefined : mockTokenQuotes[faucetId]
 }));
 jest.mock('lib/mobile/haptics', () => ({ hapticLight: jest.fn(), hapticMedium: jest.fn() }));
 let mockBackHandler: (() => boolean | void) | undefined;
@@ -336,6 +346,9 @@ beforeEach(() => {
   mockCap = { state: 'none' };
   mockExpired = false;
   mockMobile = false;
+  mockPriceSymbols = {};
+  mockTokenQuotes = {};
+  useWalletStore.setState({ tokenPrices: {} });
   mockPublicKey = 'miden-account';
   mockPageActive = true;
   mockBackHandler = undefined;
@@ -889,5 +902,87 @@ describe('NearDepositFlow hand-over', () => {
     expect(agglayer).toBeDefined();
     expect(agglayer?.received).toBeUndefined();
     expect(agglayer?.fee).toBeUndefined();
+  });
+
+  it('never uses the destination token price for a cross-asset deposit and rejects nominal or stale quotes', () => {
+    const now = Date.now();
+    const ready: TokenPriceInfo = {
+      price: 150,
+      change24h: 0,
+      percentageChange24h: 0,
+      observedAt: now,
+      kind: 'market'
+    };
+    mockPriceSymbols = { wsol: 'SOL' };
+    mockTokenQuotes = { wsol: ready };
+    useWalletStore.setState({ tokenPrices: { SOL: ready } });
+
+    mockQuote = { loading: true, request: request(RELAY), amountUnits: 100_000_000n };
+    const btcView = render(<NearDepositFlow {...props({ pairs: PAIRS, initialPairId: BTC_ID })} />);
+    expect(amountProps?.amountUsd).toBeUndefined();
+    btcView.unmount();
+
+    // Same underlying asset (SOL -> wSOL) uses the ready market quote.
+    mockQuote = { loading: true, request: request(RELAY), amountUnits: 2_000_000_000n };
+    const solView = render(<NearDepositFlow {...props({ pairs: PAIRS, initialPairId: SOL_ID })} />);
+    expect(amountProps?.amountUsd).toBe(300);
+
+    // Nominal quote is rejected.
+    const nominal: TokenPriceInfo = { ...ready, kind: 'nominal' };
+    mockTokenQuotes = { wsol: nominal };
+    solView.rerender(<NearDepositFlow {...props({ pairs: PAIRS, initialPairId: SOL_ID })} />);
+    expect(amountProps?.amountUsd).toBeUndefined();
+
+    // Stale quote (> USD_QUOTE_MAX_AGE_MS) is rejected.
+    const stale: TokenPriceInfo = { ...ready, observedAt: now - USD_QUOTE_MAX_AGE_MS - 1 };
+    mockTokenQuotes = { wsol: stale };
+    solView.rerender(<NearDepositFlow {...props({ pairs: PAIRS, initialPairId: SOL_ID })} />);
+    expect(amountProps?.amountUsd).toBeUndefined();
+
+    solView.unmount();
+  });
+
+  it('keeps the ready USD fallback for USDC -> USDCx when priceSymbolFor returns USDCX', () => {
+    const readyUsdc: TokenPriceInfo = {
+      price: 1,
+      change24h: 0,
+      percentageChange24h: 0,
+      kind: 'fixed'
+    };
+    mockPriceSymbols = { usdcx: 'USDCX' };
+    mockTokenQuotes = { usdcx: readyUsdc };
+    useWalletStore.setState({ tokenPrices: { USDCX: readyUsdc } });
+    mockQuote = { loading: true, request: request(RELAY), amountUnits: 5_000_000n };
+
+    render(<NearDepositFlow {...props({ pairs: PAIRS, initialPairId: '1:CIRCLE_USDC' })} />);
+    expect(amountProps?.amountUsd).toBe(5);
+  });
+
+  it('clears a ready market quote fallback when USD_QUOTE_MAX_AGE_MS elapses without rerendering', () => {
+    jest.useFakeTimers();
+    try {
+      const now = Date.now();
+      const ready: TokenPriceInfo = {
+        price: 150,
+        change24h: 0,
+        percentageChange24h: 0,
+        observedAt: now,
+        kind: 'market'
+      };
+      mockPriceSymbols = { wsol: 'SOL' };
+      mockTokenQuotes = { wsol: ready };
+      useWalletStore.setState({ tokenPrices: { SOL: ready } });
+      mockQuote = { loading: true, request: request(RELAY), amountUnits: 2_000_000_000n };
+
+      render(<NearDepositFlow {...props({ pairs: PAIRS, initialPairId: SOL_ID })} />);
+      expect(amountProps?.amountUsd).toBe(300);
+
+      act(() => {
+        jest.advanceTimersByTime(USD_QUOTE_MAX_AGE_MS + 1);
+      });
+      expect(amountProps?.amountUsd).toBeUndefined();
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });

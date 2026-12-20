@@ -62,6 +62,7 @@ import {
 } from './serialize';
 import { inspectSignaturePolicy, isQualifiedFalconGuardian } from './signature-switch';
 import { WalletSigner, type SignWordFunction } from './signer';
+import { readGuardianSyncAccount } from './sync-account-read';
 import { requireRequestBoundBlockNum } from './tip-execution';
 import { midenClientProxy } from '../back/miden-client-proxy';
 import { requestOrderOf, type RequestOrder } from '../sdk/apply-after-submit';
@@ -83,6 +84,7 @@ import {
   isPipelineKillLink,
   isWasmTrap,
   readWasmHandle,
+  rethrowTrapOrKill,
   someInCauseChain
 } from '../sdk/sdk-error-code';
 import { syncAndRecordFeeFaucet } from '../sdk/sync-and-record-fee-faucet';
@@ -94,13 +96,13 @@ export { isGuardianAuthRejection } from './auth-facts';
 
 /**
  * The commitment of the multisig's copy of the account, or null when it cannot
- * be read. A trap is not a failed read: it goes to the lock, which retires the client.
+ * be read. A trap or pipeline kill is not a failed read: it escapes to the lock.
  */
 function localAccountCommitment(multisig: Multisig): string | null {
   try {
-    return multisig.account.to_commitment().toHex();
+    return readWasmHandle(multisig.account.to_commitment(), word => word.toHex());
   } catch (error) {
-    if (error instanceof WebAssembly.RuntimeError) throw error;
+    rethrowTrapOrKill(error);
     return null;
   }
 }
@@ -1360,7 +1362,10 @@ export class MultisigService {
     if (adopted) signalGuardianStateAdopted();
   }
 
-  sync({ postSubmit = false }: { postSubmit?: boolean } = {}): Promise<void> {
+  sync({
+    reuseLocalAccount = false,
+    postSubmit = false
+  }: { reuseLocalAccount?: boolean; postSubmit?: boolean } = {}): Promise<void> {
     this.syncPostSubmit ||= postSubmit;
     // Coalesce overlapping ticks onto a single in-flight run so the retry
     // counter and `syncState` aren't driven concurrently. Not `async`: return
@@ -1368,14 +1373,14 @@ export class MultisigService {
     if (this.syncInFlight) {
       return this.syncInFlight;
     }
-    this.syncInFlight = this.runSync().finally(() => {
+    this.syncInFlight = this.runSync(reuseLocalAccount).finally(() => {
       this.syncInFlight = null;
       this.syncPostSubmit = false;
     });
     return this.syncInFlight;
   }
 
-  private async runSync(): Promise<void> {
+  private async runSync(reuseLocalAccount: boolean): Promise<void> {
     // Iterative retry (not recursion): the WASM mutex is non-reentrant, so a
     // recursive `await this.sync()` while holding it would deadlock. We lock
     // around each `syncState` attempt and release during the back-off wait so
@@ -1398,7 +1403,19 @@ export class MultisigService {
             // The SDK does not say whether it overwrote the local account, so compare the
             // commitment of the local copy before and after the sync (architecture doc 10).
             const before = localAccountCommitment(this.multisig);
-            const result: SyncStateResult | undefined = await this.multisig.syncState();
+            const multisig = this.multisig;
+            const result: SyncStateResult | undefined = reuseLocalAccount
+              ? await multisig.syncState((client, cachedAccount, accountId, readFullAccount) =>
+                  readGuardianSyncAccount(
+                    client.accounts,
+                    cachedAccount,
+                    accountId,
+                    () => multisig.account,
+                    readFullAccount,
+                    step => assertWasmHoldCurrent(hold, 'guardian periodic sync', step)
+                  )
+                )
+              : await multisig.syncState();
             // Only a Guardian-sourced result can overwrite local. The sync parked: an evicted
             // hold reads nothing more, since its caller already saw the eviction.
             if (result?.source !== 'guardian' || getCurrentWasmLockHold() !== hold) return false;

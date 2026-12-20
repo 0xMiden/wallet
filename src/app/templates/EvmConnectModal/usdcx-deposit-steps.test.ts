@@ -104,6 +104,40 @@ describe('usdcxDepositSteps', () => {
     ]);
   });
 
+  it('completes the mint and adds one failed claim step when the claim of the minted note failed', () => {
+    expect(shape({ sourceChainId: ARC_TESTNET, phase: 'ready', claimFailed: true })).toEqual([
+      'source:complete',
+      'deposit-attested:complete',
+      'minted:complete',
+      'claim:failed'
+    ]);
+    expect(usdcxDepositSteps({ sourceChainId: ARC_TESTNET, phase: 'ready', claimFailed: true }).at(-1)).toMatchObject({
+      labelKey: 'depositClaimFailedStatus'
+    });
+    // A deposit the reconciler timed out after attestation: its note is on Miden too.
+    expect(
+      shape({
+        sourceChainId: BASE_SEPOLIA,
+        phase: 'failed',
+        claimFailed: true,
+        cctp: { sourceDomain: 6, forwarded: true }
+      })
+    ).toEqual([
+      'source:complete',
+      'burn-attested:complete',
+      'execute:complete',
+      'deposit-attested:complete',
+      'minted:complete',
+      'claim:failed'
+    ]);
+  });
+
+  it('adds no step while no claim failed', () => {
+    expect(shape({ sourceChainId: ARC_TESTNET, phase: 'ready', claimFailed: false })).toEqual(
+      shape({ sourceChainId: ARC_TESTNET, phase: 'ready' })
+    );
+  });
+
   it('copes with a legacy row that recorded no source chain', () => {
     expect(shape({ phase: 'delivering' })).toEqual(['source:complete', 'deposit-attested:active', 'minted:pending']);
   });

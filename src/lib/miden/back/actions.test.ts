@@ -29,6 +29,11 @@ import {
   SpendingLimitPriceUnavailableError
 } from 'lib/miden/spending-limits/types';
 import { resolveSpendsUsd } from 'lib/miden/spending-limits/valuation';
+import {
+  clearVerifiedStorageFailure,
+  getWalletStorageFailure,
+  markWalletStorageUnavailable
+} from 'lib/miden/storage-health';
 import { NoteTypeEnum } from 'lib/miden/types';
 import { MIDEN_NETWORK_NAME } from 'lib/miden-chain/networks-config';
 import { getStorageProvider } from 'lib/platform/storage-adapter';
@@ -175,6 +180,7 @@ jest.mock('lib/miden-chain/effective-endpoints', () => {
 });
 
 const mockVault = {
+  storageJournal: { read: jest.fn(), retain: jest.fn().mockResolvedValue(undefined) },
   fetchSeedPhraseStatus: jest.fn().mockResolvedValue('stored'),
   provideRecoverySeed: jest.fn(),
   fetchAccounts: jest.fn(),
@@ -364,6 +370,8 @@ jest.mock('./dapp', () => ({
   requestImportPrivateNote: jest.fn(),
   requestConsumableNotes: jest.fn(),
   requestGuardianInfo: jest.fn(),
+  requestGuardianAuth: jest.fn(),
+  requestMultisigProposalApproval: jest.fn(),
   requestLoginKey: jest.fn(),
   requestLoginSign: jest.fn(),
   waitForTransaction: jest.fn()
@@ -438,7 +446,11 @@ describe('actions', () => {
     mockAccountsUpdated.mockClear();
     mockSettingsUpdated.mockClear();
     mockCurrentAccountUpdated.mockClear();
-    Object.values(mockVault).forEach((mock: jest.Mock) => mock.mockClear());
+    Object.values(mockVault).forEach(mock => {
+      if (typeof mock === 'function') mock.mockClear();
+    });
+    mockVault.storageJournal.read.mockClear();
+    mockVault.storageJournal.retain.mockClear();
     mockRealmGetKey = null;
     mockExportAccountFile.mockReset().mockImplementation(async (_account, assertLive) => {
       assertLive('after account export');
@@ -630,6 +642,24 @@ describe('actions', () => {
       }
     );
 
+    it('exposes the active failure ID even when the disk refuses the marker', async () => {
+      mockStoreState.inited = true;
+      mockStoreState.status = WalletStatus.Ready;
+      mockStorageSet.mockRejectedValueOnce(new DOMException('No space left', 'QuotaExceededError'));
+
+      await markWalletStorageUnavailable();
+      const failure = await getWalletStorageFailure();
+      try {
+        expect(failure).toEqual(expect.any(String));
+        await expect(getFrontState()).resolves.toMatchObject({
+          storageFailure: failure,
+          storageUnavailable: true
+        });
+      } finally {
+        if (failure) await clearVerifiedStorageFailure(failure);
+      }
+    });
+
     it('returns pending Idle when inited is false', async () => {
       mockStoreState.inited = false;
 
@@ -796,6 +826,7 @@ describe('actions', () => {
       getCurrentAccount: jest.fn().mockResolvedValue(null),
       isOwnMnemonic: jest.fn().mockResolvedValue(true),
       backfillRelayEvmAddresses: jest.fn().mockResolvedValue(undefined),
+      rewrapHotKeys: jest.fn().mockResolvedValue(undefined),
       insertKeySink: jest.fn()
     });
 
@@ -907,7 +938,8 @@ describe('actions', () => {
         fetchSettings: jest.fn().mockResolvedValue({}),
         getCurrentAccount: jest.fn().mockResolvedValue(null),
         isOwnMnemonic: jest.fn().mockResolvedValue(true),
-        backfillRelayEvmAddresses: jest.fn().mockResolvedValue(undefined)
+        backfillRelayEvmAddresses: jest.fn().mockResolvedValue(undefined),
+        rewrapHotKeys: jest.fn().mockResolvedValue(undefined)
       };
       Vault.setup.mockResolvedValueOnce(mockVaultInstance);
 
@@ -963,6 +995,30 @@ describe('actions', () => {
       expect(mockUnlocked).toHaveBeenCalled();
     });
 
+    it('rewraps the hot keys before it reads the accounts it publishes', async () => {
+      const { Vault } = jest.requireMock('lib/miden/back/vault');
+      const vault = unlockableVault();
+      Vault.setup.mockResolvedValueOnce(vault);
+
+      await unlock('pw');
+
+      expect(vault.rewrapHotKeys).toHaveBeenCalledTimes(1);
+      expect(vault.rewrapHotKeys.mock.invocationCallOrder[0]).toBeLessThan(
+        vault.fetchAccounts.mock.invocationCallOrder[0]!
+      );
+      expect(mockUnlocked).toHaveBeenCalled();
+    });
+
+    it('still unlocks when the hot key rewrap fails', async () => {
+      const { Vault } = jest.requireMock('lib/miden/back/vault');
+      const vault = unlockableVault();
+      vault.rewrapHotKeys.mockRejectedValueOnce(new Error('rewrap failed'));
+      Vault.setup.mockResolvedValueOnce(vault);
+
+      await expect(unlock('pw')).resolves.toBeUndefined();
+      expect(mockUnlocked).toHaveBeenCalled();
+    });
+
     it('still unlocks when the resumed seed removal fails, leaving the status at removing', async () => {
       const { Vault } = jest.requireMock('lib/miden/back/vault');
       // removeSeedPhrase throws seedRemovalFailed by design, and reaches the
@@ -976,7 +1032,8 @@ describe('actions', () => {
         fetchSettings: jest.fn().mockResolvedValue({}),
         getCurrentAccount: jest.fn().mockResolvedValue(null),
         isOwnMnemonic: jest.fn().mockResolvedValue(true),
-        backfillRelayEvmAddresses: jest.fn().mockResolvedValue(undefined)
+        backfillRelayEvmAddresses: jest.fn().mockResolvedValue(undefined),
+        rewrapHotKeys: jest.fn().mockResolvedValue(undefined)
       };
       Vault.setup.mockResolvedValueOnce(mockVaultInstance);
 
@@ -1000,7 +1057,8 @@ describe('actions', () => {
         fetchSettings: jest.fn().mockResolvedValue({}),
         getCurrentAccount: jest.fn().mockResolvedValue(null),
         isOwnMnemonic: jest.fn().mockResolvedValue(true),
-        backfillRelayEvmAddresses: jest.fn().mockResolvedValue(undefined)
+        backfillRelayEvmAddresses: jest.fn().mockResolvedValue(undefined),
+        rewrapHotKeys: jest.fn().mockResolvedValue(undefined)
       };
       Vault.setup.mockResolvedValueOnce(mockVaultInstance);
       installNavigatorLocksMock(null); // the loop holds it
@@ -3229,6 +3287,76 @@ describe('actions', () => {
       }
       expect(requestLoginKey).toHaveBeenCalledTimes(1);
       expect(requestLoginSign).toHaveBeenCalledTimes(1);
+    });
+
+    it('routes GuardianAuthRequest and MultisigProposalApprovalRequest sequentially with sessionId and DAppEnabled gate', async () => {
+      const { requestDisconnect, requestSign, requestGuardianAuth, requestMultisigProposalApproval } =
+        jest.requireMock('./dapp');
+      const authReq = {
+        type: MidenDAppMessageType.GuardianAuthRequest,
+        version: 1,
+        sourceAccountId: 'acc',
+        sourcePublicKey: 'pk',
+        operation: {
+          version: 1,
+          kind: 'lookup',
+          guardianEndpoint: 'https://guardian.testnet.miden.io',
+          signerCommitment: `0x${'11'.repeat(32)}`,
+          keyCommitment: `0x${'11'.repeat(32)}`,
+          timestampMs: 1_700_000_000_000
+        }
+      };
+      const propReq = {
+        type: MidenDAppMessageType.MultisigProposalApprovalRequest,
+        version: 1,
+        sourceAccountId: 'acc',
+        sourcePublicKey: 'pk',
+        txSummary: 'AQID',
+        multisigAccountId: 'mtst1ms'
+      };
+      requestGuardianAuth
+        .mockReset()
+        .mockResolvedValue({ type: MidenDAppMessageType.GuardianAuthResponse, signature: 'sig1' });
+      requestMultisigProposalApproval
+        .mockReset()
+        .mockResolvedValue({ type: MidenDAppMessageType.MultisigProposalApprovalResponse, signature: 'sig2' });
+
+      let releaseQueue = () => {};
+      requestDisconnect.mockReset();
+      requestSign.mockReset().mockImplementationOnce(
+        () =>
+          new Promise<void>(resolve => {
+            releaseQueue = resolve;
+          })
+      );
+
+      const held = processDApp('https://example.com', { type: MidenDAppMessageType.SignRequest } as any);
+      await new Promise(r => setTimeout(r, 0));
+      const pAuth = processDApp('https://example.com', authReq as any, 'sess-1');
+      const pProp = processDApp('https://example.com', propReq as any, 'sess-2');
+      try {
+        await new Promise(r => setTimeout(r, 0));
+        expect(requestGuardianAuth).not.toHaveBeenCalled();
+        expect(requestMultisigProposalApproval).not.toHaveBeenCalled();
+      } finally {
+        releaseQueue();
+      }
+      await expect(pAuth).resolves.toEqual({ type: MidenDAppMessageType.GuardianAuthResponse, signature: 'sig1' });
+      await expect(pProp).resolves.toEqual({
+        type: MidenDAppMessageType.MultisigProposalApprovalResponse,
+        signature: 'sig2'
+      });
+      await held;
+      expect(requestGuardianAuth).toHaveBeenCalledWith('https://example.com', authReq, 'sess-1');
+      expect(requestMultisigProposalApproval).toHaveBeenCalledWith('https://example.com', propReq, 'sess-2');
+
+      const browser = jest.requireMock('webextension-polyfill');
+      for (const req of [authReq, propReq]) {
+        browser.storage.local.get.mockResolvedValueOnce({ DAppEnabled: false });
+        await expect(processDApp('https://example.com', req as any)).rejects.toThrow('NOT_GRANTED');
+      }
+      expect(requestGuardianAuth).toHaveBeenCalledTimes(1);
+      expect(requestMultisigProposalApproval).toHaveBeenCalledTimes(1);
     });
 
     it("leaves a login signature's word out of the debug dump", async () => {

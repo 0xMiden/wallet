@@ -227,18 +227,18 @@ describe('the relay fee limit', () => {
   });
 
   it('gives the gas price at which the Ethereum limit refuses an AggLayer batch', () => {
-    // 300 000 quote gas at 1.3 gwei and 1 610 USD for one ETH: 0.000448 ETH, about 0.72 USD.
+    // 300 000 quote gas at 1.3 gwei and 1 610 USD for one ETH: 0.00039 ETH, about 0.63 USD.
     const now = nativeFeeCapAnalysis({
       gas: 300_000n,
       gasPriceWei: 1_300_000_000n,
       nativeUsdMicros: 1_610_000_000n,
       capMicros: 500_000n
     });
-    expect(now.feeWei).toBe(448_500_000_000_000n);
-    expect(now.feeUsdMicros).toBe(722_085n);
+    expect(now.feeWei).toBe(390_000_000_000_000n);
+    expect(now.feeUsdMicros).toBe(627_900n);
     expect(now.refused).toBe(true);
-    // The limit accepts this gas up to about 0.90 gwei.
-    expect(now.refusalGasPriceWei).toBe(900_171_032n);
+    // The limit accepts this gas up to about 1.04 gwei.
+    expect(now.refusalGasPriceWei).toBe(1_035_196_687n);
     const atLimit = nativeFeeCapAnalysis({
       gas: 300_000n,
       gasPriceWei: now.refusalGasPriceWei,

@@ -10,6 +10,7 @@ import { SwapOrderType, SwapOrderTypeTag } from 'components/SwapOrderTypeTag';
 import { SwapTokenInfoButton } from 'components/SwapTokenInfoSheet';
 import { TokenValue } from 'components/TokenValue';
 import { DetailRow } from 'components/ui/DetailCard';
+import { ErrorDetails } from 'components/ui/ErrorDetails';
 import { Notice } from 'components/ui/Notice';
 import { Status, StatusBadge } from 'components/ui/StatusBadge';
 import { TokenAmount } from 'components/ui/TokenAmount';
@@ -20,6 +21,7 @@ import type { PaybackClaimStuckReason } from 'lib/miden/swap/payback-claim';
 import { getExplorerAccountUrl, getExplorerTxUrl } from 'lib/miden-chain/constants';
 import type { UiEvidenceInput } from 'lib/telemetry/ui-producer-diagnostics';
 import type { UserErrorId } from 'lib/telemetry/user-visible-error';
+import { formatErrorReport } from 'lib/ui/error-report';
 
 import HashChip from '../HashChip';
 import { AmountProgress } from './AmountProgress';
@@ -101,6 +103,8 @@ interface SwapDetailProps {
    * false: a refused order then reads as staying open.
    */
   solverRefusalReturnsFunds?: boolean;
+  /** The id of the swap's wallet row. The error reports name it. Absent: the reports name no row. */
+  rowId?: string;
 }
 
 interface SwapNoteRowProps {
@@ -139,7 +143,7 @@ const settlementTime = (completedAt: number | undefined): string | undefined => 
   return timeFormatter.format(new Date(completedAt * 1000));
 };
 
-const SwapNoteRow = memo(function SwapNoteRow({
+export const SwapNoteRow = memo(function SwapNoteRow({
   number,
   kind,
   transaction,
@@ -172,9 +176,7 @@ const SwapNoteRow = memo(function SwapNoteRow({
               {t('swapFillNote', { number })}
             </p>
             {consumedAt && (
-              <p className="mt-1 text-sm font-semibold text-text-tertiary-token">
-                {t('swapConsumedAt', { time: consumedAt })}
-              </p>
+              <p className="mt-1 text-sm font-semibold text-muted">{t('swapConsumedAt', { time: consumedAt })}</p>
             )}
           </div>
           <div className="flex min-w-0 flex-col items-end text-right">
@@ -204,9 +206,7 @@ const SwapNoteRow = memo(function SwapNoteRow({
           <div className="min-w-0">
             <p className="font-heading text-base font-semibold text-text-primary-token">{t('reclaimed')}</p>
             {consumedAt && (
-              <p className="mt-1 text-sm font-semibold text-text-tertiary-token">
-                {t('swapReturnedAt', { time: consumedAt })}
-              </p>
+              <p className="mt-1 text-sm font-semibold text-muted">{t('swapReturnedAt', { time: consumedAt })}</p>
             )}
           </div>
           <div className="min-w-0 text-right">
@@ -226,8 +226,8 @@ const SwapNoteRow = memo(function SwapNoteRow({
       return (
         <div className="flex min-h-20 items-center justify-between gap-4 py-4" role="status">
           <div className="min-w-0">
-            <p className="font-heading text-base font-semibold text-text-secondary-token">{t('swapOpenFill')}</p>
-            <p className="text-sm font-medium text-text-tertiary-token">{t('swapMatchingDex')}</p>
+            <p className="font-heading text-base font-semibold text-muted">{t('swapOpenFill')}</p>
+            <p className="text-sm font-medium text-muted">{t('swapMatchingDex')}</p>
           </div>
           <StatusBadge status="pending" className="shrink-0" />
         </div>
@@ -300,7 +300,8 @@ export const SwapDetail: FC<SwapDetailProps> = ({
   onRetryPayback,
   orderType,
   solverPost,
-  solverRefusalReturnsFunds = false
+  solverRefusalReturnsFunds = false,
+  rowId
 }) => {
   const { t } = useTranslation();
   const solverPostKey = swapSolverPostLabelKey(solverPost, Math.floor(Date.now() / 1000), solverRefusalReturnsFunds);
@@ -359,13 +360,11 @@ export const SwapDetail: FC<SwapDetailProps> = ({
               4xl radius clamps to the pill's half height; on two it keeps the corners clear of the text. */}
           <div
             data-testid="swap-order-hero"
-            className="mt-2 flex min-h-14 w-full flex-wrap items-center justify-center gap-x-2 gap-y-1 rounded-4xl bg-fill px-4 py-2 font-heading text-2xl font-extrabold text-text-primary-token"
+            className="mt-2 flex min-h-14 w-full flex-wrap items-center justify-center gap-x-2 gap-y-1 rounded-2xl bg-fill px-4 py-2 font-heading text-2xl font-extrabold text-text-primary-token"
           >
             <span className="flex min-w-0 max-w-full items-center gap-2">
               <TokenAmount amount={entry.amount?.toString()} rounding="up" />
-              {entry.token && (
-                <span className="shrink-0 whitespace-nowrap text-text-secondary-token">{entry.token}</span>
-              )}
+              {entry.token && <span className="shrink-0 whitespace-nowrap text-muted">{entry.token}</span>}
               {entry.token && <SwapTokenInfoButton faucetId={entry.faucetId} label={entry.token} />}
             </span>
             <span className="flex min-w-0 max-w-full items-center gap-2">
@@ -377,16 +376,12 @@ export const SwapDetail: FC<SwapDetailProps> = ({
               ) : (
                 formattedRequested
               )}
-              {requestedSymbol && (
-                <span className="shrink-0 whitespace-nowrap text-text-secondary-token">{requestedSymbol}</span>
-              )}
+              {requestedSymbol && <span className="shrink-0 whitespace-nowrap text-muted">{requestedSymbol}</span>}
               {requestedSymbol && <SwapTokenInfoButton faucetId={requestedFaucetId} label={requestedSymbol} />}
             </span>
           </div>
 
-          {approximateUsdAmount && (
-            <p className="mt-1 text-sm font-medium text-text-secondary-token">{approximateUsdAmount}</p>
-          )}
+          {approximateUsdAmount && <p className="mt-1 text-sm font-medium text-muted">{approximateUsdAmount}</p>}
 
           <div className="mt-2">
             <StatusPill
@@ -431,7 +426,7 @@ export const SwapDetail: FC<SwapDetailProps> = ({
           <section className="mt-6" aria-labelledby="swap-notes-label">
             <div
               id="swap-notes-label"
-              className="inline-flex rounded-full bg-fill px-2.5 py-1 font-heading text-sm font-bold leading-4 text-text-secondary-token"
+              className="inline-flex rounded-full bg-fill px-2.5 py-1 font-heading text-sm font-bold leading-4 text-muted"
             >
               {t('swapActivityTitle')}
             </div>
@@ -469,9 +464,7 @@ export const SwapDetail: FC<SwapDetailProps> = ({
                 status line above already reads "Not available"; adding a
                 confident denial underneath it is worse than saying nothing. */}
               {!showPendingRow && !hasSettlementRows && progressKnown && (
-                <p className="py-6 text-center text-sm font-medium text-text-tertiary-token">
-                  {t('swapNoBundledNotes')}
-                </p>
+                <p className="py-6 text-center text-sm font-medium text-muted">{t('swapNoBundledNotes')}</p>
               )}
             </div>
           </section>
@@ -487,6 +480,14 @@ export const SwapDetail: FC<SwapDetailProps> = ({
                 isCancelled={entry.isCancelled}
                 isUnconfirmed={entry.isUnconfirmed}
                 hintKey={entry.notConfirmedHint}
+                report={formatErrorReport({
+                  context: 'swap',
+                  error: entry.errorMessage,
+                  rawError: entry.rawErrorMessage,
+                  rowId,
+                  transactionId: entry.externalTxId,
+                  failedAt: entry.timestamp
+                })}
               />
             </section>
           )}
@@ -581,6 +582,28 @@ export const SwapDetail: FC<SwapDetailProps> = ({
             <Notice tone="warning" role="status" data-testid="swap-payback-stuck">
               {t(PAYBACK_STUCK_REASON_KEYS[paybackStuck.reason])}
             </Notice>
+          )}
+          {/* The failed claim's own error. The claim row is not in Activity, so this is the only place it shows. */}
+          {paybackStuck && (
+            <div data-testid="swap-payback-stuck-error">
+              {paybackStuck.error && (
+                <Notice variant="inline" tone="warning" data-testid="swap-payback-stuck-error-message">
+                  {paybackStuck.error}
+                </Notice>
+              )}
+              <ErrorDetails
+                details={paybackStuck.rawError}
+                report={formatErrorReport({
+                  context: 'Swap payout claim',
+                  error: paybackStuck.error,
+                  rawError: paybackStuck.rawError,
+                  rowId: paybackStuck.failedClaimId,
+                  noteIds: paybackStuck.noteIds,
+                  failedAt: paybackStuck.failedAt
+                })}
+                className="mt-1 px-1"
+              />
+            </div>
           )}
           {paybackRetryError && (
             <Notice
