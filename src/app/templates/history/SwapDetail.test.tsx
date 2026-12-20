@@ -104,9 +104,27 @@ jest.mock('./TransactionIcon', () => ({
 }));
 
 jest.mock('./TransactionFailureCard', () => ({
-  TransactionFailureCard: ({ isUnconfirmed, hintKey }: { isUnconfirmed?: boolean; hintKey?: string }) => (
-    <div data-testid="failure-card" data-unconfirmed={String(Boolean(isUnconfirmed))} data-hint-key={hintKey} />
+  TransactionFailureCard: ({
+    isUnconfirmed,
+    hintKey,
+    report
+  }: {
+    isUnconfirmed?: boolean;
+    hintKey?: string;
+    report?: string;
+  }) => (
+    <div
+      data-testid="failure-card"
+      data-unconfirmed={String(Boolean(isUnconfirmed))}
+      data-hint-key={hintKey}
+      data-report={report}
+    />
   )
+}));
+
+const mockClipboardWrite = jest.fn<Promise<void>, [{ string: string }]>();
+jest.mock('@capacitor/clipboard', () => ({
+  Clipboard: { write: (options: { string: string }) => mockClipboardWrite(options) }
 }));
 
 jest.mock('./transactionUtils', () => ({
@@ -527,6 +545,27 @@ describe('SwapDetail failure card', () => {
     const card = screen.getByTestId('failure-card');
     expect(card).toHaveAttribute('data-unconfirmed', 'true');
     expect(card).toHaveAttribute('data-hint-key', 'transactionUndeterminedHint');
+  });
+
+  it("gives the card a report with the swap's error, row and transaction", () => {
+    renderDetail({
+      rowId: 'swap-row-1',
+      entry: {
+        ...entry,
+        status: ITransactionStatus.Failed,
+        errorMessage: 'Swap failed',
+        rawErrorMessage: 'Error: kernel refused',
+        externalTxId: '0xswaptx'
+      }
+    });
+
+    const report = screen.getByTestId('failure-card').getAttribute('data-report') ?? '';
+    expect(report).toContain('What: swap');
+    expect(report).toContain('Error: Swap failed');
+    expect(report).toContain('Full error: Error: kernel refused');
+    expect(report).toContain('Wallet row: swap-row-1');
+    expect(report).toContain('Transaction: 0xswaptx');
+    expect(report).toContain(`Failed at: ${new Date(1_700_000_000 * 1000).toISOString()}`);
   });
 });
 
@@ -957,7 +996,58 @@ describe('SwapDetail stuck payout claim (#1644)', () => {
     render(<LiveStuckPayback swapEntry={entry} />);
 
     expect(screen.queryByTestId('swap-payback-stuck')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('swap-payback-stuck-error')).not.toBeInTheDocument();
     expect(screen.queryByTestId('swap-retry-payback-button')).not.toBeInTheDocument();
+  });
+
+  const erroredEntry = {
+    ...entry,
+    paybackClaimStuck: {
+      failedClaimId: 'payback-claim-1',
+      reason: 'other',
+      error: 'Transaction failed',
+      rawError: 'note script failed 0xdeadbeef',
+      failedAt: 1_700_000_500,
+      noteIds: ['0xnote1', '0xnote2']
+    }
+  } as unknown as IHistoryEntry;
+
+  it("shows the failed claim's own error under the notice, with its raw error behind the toggle", () => {
+    render(<LiveStuckPayback swapEntry={erroredEntry} />);
+
+    expect(screen.getByTestId('swap-payback-stuck')).toHaveTextContent('swapPaybackStuckOther');
+    expect(screen.getByTestId('swap-payback-stuck-error-message')).toHaveTextContent('Transaction failed');
+    expect(screen.queryByText('note script failed 0xdeadbeef')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByText('showFullError'));
+    expect(screen.getByText('note script failed 0xdeadbeef')).toBeInTheDocument();
+    expect(screen.getByTestId('swap-retry-payback-button')).toBeInTheDocument();
+  });
+
+  it('copies a report that names the claim, its notes and its failure time', async () => {
+    mockClipboardWrite.mockReset().mockResolvedValue(undefined);
+    render(<LiveStuckPayback swapEntry={erroredEntry} />);
+
+    fireEvent.click(within(screen.getByTestId('swap-payback-stuck-error')).getByTestId('error-details-copy'));
+    await settle();
+
+    expect(mockClipboardWrite).toHaveBeenCalledTimes(1);
+    const report = mockClipboardWrite.mock.calls[0]?.[0].string ?? '';
+    expect(report).toContain('What: Swap payout claim');
+    expect(report).toContain('Error: Transaction failed');
+    expect(report).toContain('Full error: note script failed 0xdeadbeef');
+    expect(report).toContain('Wallet row: payback-claim-1');
+    expect(report).toContain('Notes: 0xnote1, 0xnote2');
+    expect(report).toContain(`Failed at: ${new Date(1_700_000_500 * 1000).toISOString()}`);
+  });
+
+  it('offers the copy action with no error text for a claim that recorded no error', () => {
+    render(<LiveStuckPayback />);
+
+    expect(screen.queryByTestId('swap-payback-stuck-error-message')).not.toBeInTheDocument();
+    expect(screen.queryByText('showFullError')).not.toBeInTheDocument();
+    expect(
+      within(screen.getByTestId('swap-payback-stuck-error')).getByTestId('error-details-copy')
+    ).toBeInTheDocument();
   });
 });
 

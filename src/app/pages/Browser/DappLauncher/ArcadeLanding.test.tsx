@@ -11,6 +11,12 @@ import { ArcadeLanding } from './ArcadeLanding';
 let mockArcadeNetworkId = 'mainnet';
 let mockArcadeCustomOverride = false;
 let mockArcadeRewardsEnabled: boolean | null = null;
+let mockRewardsUiEnabled = false;
+
+jest.mock('lib/feature-flags', () => ({
+  ...jest.requireActual<typeof import('lib/feature-flags')>('lib/feature-flags'),
+  isRewardsUiEnabled: () => mockRewardsUiEnabled
+}));
 
 jest.mock('lib/miden-chain/effective-endpoints', () => {
   const actual = jest.requireActual('lib/miden-chain/effective-endpoints');
@@ -67,6 +73,7 @@ beforeEach(() => {
   mockArcadeNetworkId = 'mainnet';
   mockArcadeCustomOverride = false;
   mockArcadeRewardsEnabled = null;
+  mockRewardsUiEnabled = false;
   jest.clearAllMocks();
 });
 
@@ -171,7 +178,38 @@ it('removes details when the catalog changes and shows loading before an empty s
   expect(onOpen).not.toHaveBeenCalled();
 });
 
+it('hides ArcadeQuestStrip by default when Rewards UI flag is disabled', () => {
+  const { useRewardsStore } = jest.requireActual('lib/rewards/store');
+  useRewardsStore.setState({
+    isHydrated: true,
+    quests: [
+      {
+        id: 'eco-arcade',
+        category: 'ecosystem',
+        periodKey: 'season-1',
+        titleKey: 'rewardsQuestEcosystemArcadeTitle',
+        descriptionKey: 'rewardsQuestEcosystemArcadeDesc',
+        points: 50,
+        current: 0,
+        target: 1,
+        completed: false,
+        claimed: false,
+        actionTarget: 'arcade',
+        actionRoute: '/arcade'
+      }
+    ]
+  });
+
+  try {
+    render(<ArcadeLanding catalog={catalog} pending={false} onOpen={jest.fn()} />);
+    expect(screen.queryByTestId('arcade-quest-strip')).toBeNull();
+  } finally {
+    useRewardsStore.setState({ isHydrated: false, quests: [] });
+  }
+});
+
 it('appends ArcadeQuestStrip after arcade-game-list strictly when an active Arcade quest exists', () => {
+  mockRewardsUiEnabled = true;
   const { useRewardsStore } = jest.requireActual('lib/rewards/store');
   useRewardsStore.setState({
     isHydrated: true,
@@ -221,6 +259,7 @@ it('appends ArcadeQuestStrip after arcade-game-list strictly when an active Arca
     rerender(<ArcadeLanding catalog={catalog} pending={false} onOpen={jest.fn()} />);
     expect(screen.getByTestId('arcade-quest-strip')).toBeInTheDocument();
   } finally {
+    mockRewardsUiEnabled = false;
     useRewardsStore.setState({ isHydrated: false, quests: [] });
   }
 });

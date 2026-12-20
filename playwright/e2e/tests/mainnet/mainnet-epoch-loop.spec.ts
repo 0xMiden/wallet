@@ -20,6 +20,7 @@ import {
   runEpochRefund,
   runEpochForward,
   runEpochReverse,
+  verifyReclaimedEpochCollateral,
   verifyUnstartedEpochForward
 } from '../../helpers/mainnet-epoch-runtime';
 import { planEpochRoundTrip } from '../../helpers/mainnet-epoch-ui';
@@ -93,6 +94,23 @@ test('mainnet Epoch staged round trip', async ({ walletB }, info) => {
         await verifyUnstartedEpochForward(walletB, previous);
       }
       previous.phase = 'unspent';
+      readOnlyRecorded = true;
+      observe({ recoveryEffect: 'read_only' }, { key: 'cleanup', status: 'passed', origin: 'wallet_assertion' });
+      previous.updatedAt = new Date().toISOString();
+      saveMainnetEpochCheckpoint(STATE_PATH, previous);
+    }
+    if (
+      previous?.phase === 'recovery-required' &&
+      previous.sourceRunId === '49884307688' &&
+      process.env.MAINNET_EPOCH_RECLAIMED_IN_LEGACY === 'true'
+    ) {
+      const keyPair = process.env.E2E_MAINNET_GUARDIAN_KEY_PAIR?.trim();
+      if (!keyPair) throw new Error('Original Guardian key is required for live Epoch reclaim verification');
+      await restoreMainnetLoopGuardian(walletB, keyPair);
+      await verifyReclaimedEpochCollateral(walletB, previous);
+      previous.phase = 'cancelled';
+      previous.returnNoteId = previous.forwardNoteId;
+      previous.paidMidenFees = '266';
       readOnlyRecorded = true;
       observe({ recoveryEffect: 'read_only' }, { key: 'cleanup', status: 'passed', origin: 'wallet_assertion' });
       previous.updatedAt = new Date().toISOString();

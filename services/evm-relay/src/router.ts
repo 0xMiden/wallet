@@ -2,13 +2,14 @@ import type { ChainReader } from './chain';
 import { ApiError, notFound } from './errors';
 import type { Hex } from './parse';
 import type { PriceSource } from './prices';
-import { limitRead, limitRelay } from './rate-limit';
+import { limitRead, limitRelay, limitSimulate } from './rate-limit';
 import { account } from './routes/account';
 import { chains } from './routes/chains';
 import { healthz } from './routes/health';
 import { estimate, quote } from './routes/quote';
 import { relay } from './routes/relay';
 import { relayStatus } from './routes/relay-status';
+import { simulate } from './routes/simulate';
 import type { SenderDirectory } from './sender';
 import type { Env, Handler, RequestContext } from './types';
 
@@ -17,7 +18,7 @@ const RELAY_STATUS_PATH = /^\/v1\/relay\/([^/]+)$/;
 const RELAY_ID = /^0x[0-9a-fA-F]{64}$/;
 
 type Route =
-  | { name: 'healthz' | 'chains' | 'account' | 'quote' | 'estimate' | 'relay' }
+  | { name: 'healthz' | 'chains' | 'account' | 'quote' | 'estimate' | 'simulate' | 'relay' }
   | { name: 'relayStatus'; id: Hex };
 
 const ALLOWED_METHODS: Readonly<Record<Route['name'], string>> = {
@@ -26,6 +27,7 @@ const ALLOWED_METHODS: Readonly<Record<Route['name'], string>> = {
   account: 'GET',
   quote: 'POST',
   estimate: 'POST',
+  simulate: 'POST',
   relay: 'POST',
   relayStatus: 'GET'
 };
@@ -48,6 +50,8 @@ function matchRoute(pathname: string): Route {
       return { name: 'quote' };
     case '/v1/estimate':
       return { name: 'estimate' };
+    case '/v1/simulate':
+      return { name: 'simulate' };
     case '/v1/relay':
       return { name: 'relay' };
     default:
@@ -77,6 +81,8 @@ function handlerFor(route: Route): Handler {
       return limited(limitRead, quote);
     case 'estimate':
       return limited(limitRead, estimate);
+    case 'simulate':
+      return limited(limitSimulate, simulate);
     case 'relay':
       return limited(limitRelay, relay);
     case 'relayStatus': {

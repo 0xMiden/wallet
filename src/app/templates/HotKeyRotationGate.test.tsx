@@ -2121,6 +2121,75 @@ describe('HotKeyRotationGate', () => {
       });
       expect(mockReportUserVisibleError.mock.calls).toEqual([]);
     });
+
+    it('unlocks a held native peer swap payback for rotation funding when its hold expires without changing claimableNotes', async () => {
+      const startMs = 1_800_000_000_000;
+      jest.setSystemTime(startMs);
+      const nowSec = Math.floor(startMs / 1000);
+      trackShortfall();
+      mockBalances = [nativeBalance(0)];
+      mockClaimable = {
+        data: [
+          {
+            ...nativeNote('peer-held'),
+            peerSwapPayback: true,
+            receivedAt: nowSec - (600 - 10)
+          }
+        ],
+        isFallback: false
+      };
+      mockTable = [shortfallRow()];
+      render(<HotKeyRotationGate />);
+      await settleTelemetry();
+      expect(mockEnqueue).not.toHaveBeenCalled();
+
+      await act(async () => {
+        // Hold expires at 10s; let React flush the unlocked selection before the 12s funding poll fires.
+        jest.advanceTimersByTime(10_500);
+      });
+      await act(async () => {
+        jest.advanceTimersByTime(1_500);
+      });
+      await settleTelemetry();
+      expect(mockEnqueue).toHaveBeenCalled();
+    });
+
+    it('still unlocks a held native peer swap payback when an unrelated re-render occurs before the timer wakes', async () => {
+      const startMs = 1_800_000_000_000;
+      jest.setSystemTime(startMs);
+      const nowSec = Math.floor(startMs / 1000);
+      trackShortfall();
+      mockBalances = [nativeBalance(0)];
+      mockClaimable = {
+        data: [
+          {
+            ...nativeNote('peer-held'),
+            peerSwapPayback: true,
+            receivedAt: nowSec - (600 - 10)
+          }
+        ],
+        isFallback: false
+      };
+      mockTable = [shortfallRow()];
+      const { rerender } = render(<HotKeyRotationGate />);
+      await settleTelemetry();
+      expect(mockEnqueue).not.toHaveBeenCalled();
+
+      jest.setSystemTime(startMs + 10_500);
+      rerender(<HotKeyRotationGate />);
+      await settleTelemetry();
+      expect(mockEnqueue).not.toHaveBeenCalled();
+
+      await act(async () => {
+        // 1s wakes the deadline ticker past expiry; let React flush before the 3s funding poll fires.
+        jest.advanceTimersByTime(1_000);
+      });
+      await act(async () => {
+        jest.advanceTimersByTime(2_000);
+      });
+      await settleTelemetry();
+      expect(mockEnqueue).toHaveBeenCalled();
+    });
   });
 });
 

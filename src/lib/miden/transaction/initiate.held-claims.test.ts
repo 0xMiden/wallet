@@ -335,13 +335,38 @@ describe('what queued a consume row', () => {
     expect(await Repo.transactions.count()).toBe(0);
   });
 
-  it("claims this wallet's own swap-order note from the claim list, though it is no standard payment", async () => {
+  it("claims this wallet's own swap-order payback from the claim list, though it is no standard payment", async () => {
+    const ownPayback: ConsumableNote = {
+      ...note('own-payback'),
+      standardPayment: false,
+      swapOrder: { orderId: '7', depth: 1, role: 'payback', lineageState: 'active', expiresAt: 220, autoConsume: false }
+    };
+    expect(await stamp(await initiateConsumeTransaction(ACCOUNT, ownPayback, false, true, 'claim'))).toBe('claim');
+  });
+
+  it('refuses a swap-order tip note on manual and auto claim entry points, while swap settlement queues it', async () => {
     const ownTip: ConsumableNote = {
       ...note('own-tip'),
       standardPayment: false,
       swapOrder: { orderId: '7', depth: 1, role: 'tip', lineageState: 'active', expiresAt: 220, autoConsume: false }
     };
-    expect(await stamp(await initiateConsumeTransaction(ACCOUNT, ownTip, false, true, 'claim'))).toBe('claim');
+    for (const entryPoint of ['claim', 'claim_all', 'auto_consume'] as const) {
+      await expect(
+        queueConsumeNotes(ACCOUNT, [ownTip], false, true, undefined, null, entryPoint)
+      ).rejects.toMatchObject({ name: 'ForeignNoteClaimRefusedError', noteIds: ['own-tip'] });
+    }
+    expect(await Repo.transactions.count()).toBe(0);
+
+    const { committedId } = await queueConsumeNotes(
+      ACCOUNT,
+      [ownTip],
+      false,
+      true,
+      undefined,
+      undefined,
+      'swap_settlement'
+    );
+    expect(await stamp(committedId)).toBe('swap_settlement');
   });
 
   it('refuses a consume queued with no entry point when a note is not its own, and writes no row', async () => {

@@ -77,6 +77,7 @@ export const DEFAULT_FEE_TOKENS: ReadonlyMap<number, ReadonlyMap<Hex, PriceSymbo
     )
   ],
   [137, tokens(['0x3c499c542cef5e3811e1192ce70d8cc03d5c3359', USD_SYMBOL])], // Polygon: USDC
+  [10, tokens(['0x0b2c639c533813f4aa9d7837caf62653d097ff85', USD_SYMBOL])], // OP Mainnet: USDC
   [4663, tokens(['0x5fc5360d0400a0fd4f2af552add042d716f1d168', USD_SYMBOL])], // Robinhood: USDG
   [5042, tokens(['0x3600000000000000000000000000000000000000', USD_SYMBOL])], // Arc: USDC
   [8453, tokens(['0x833589fcd6edb6e08f4c7c32d4f71b54bda02913', USD_SYMBOL])], // Base: USDC

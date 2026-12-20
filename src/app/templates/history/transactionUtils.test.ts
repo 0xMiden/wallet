@@ -751,6 +751,20 @@ describe('bridgeBadgeStatusOf for a USDCx deposit', () => {
     expect(bridgeBadgeStatusOf(deposit({ bridgeInPhase: 'failed' }))).toBe('failed');
   });
 
+  it('reads Not added to balance while the claim of the minted note failed, also after a timeout', () => {
+    const depositClaimFailed = {
+      noteId: 'note-1',
+      claimId: 'claim-1',
+      failedAt: 1_700_000_000,
+      failureCount: 1,
+      nextAttemptAt: 1_700_000_900
+    };
+    expect(bridgeBadgeStatusOf(deposit({ bridgeInPhase: 'ready', depositClaimFailed }))).toBe('depositClaimFailed');
+    expect(
+      bridgeBadgeStatusOf(deposit({ bridgeInPhase: 'failed', status: ITransactionStatus.Failed, depositClaimFailed }))
+    ).toBe('depositClaimFailed');
+  });
+
   it('keeps Confirmed for a received deposit of another route', () => {
     expect(
       bridgeBadgeStatusOf(
@@ -1897,8 +1911,13 @@ describe('swap settlement state', () => {
     );
   });
 
-  it('leaves a manual-claim order Confirmed — nothing settles it on a schedule', () => {
-    expect(swapSettlementOf(swap({ orderId: 42n, expiresAt: 1_700_000_120, autoConsume: false }))).toBeUndefined();
+  it('leaves a manual-claim order Confirmed until the wallet returns its unfilled offer (#2635)', () => {
+    const manual = { orderId: 42n, expiresAt: 1_700_000_120, autoConsume: false };
+    expect(swapSettlementOf(swap(manual))).toBeUndefined();
+    expect(swapSettlementOf(swap({ ...manual, expiryTriggeredAt: 1_700_000_120 }))).toBe('reclaiming');
+    expect(swapSettlementOf(swap({ ...manual, expiryTriggeredAt: 1_700_000_120, reclaimedAt: 1_700_000_130 }))).toBe(
+      'reclaimed'
+    );
   });
 
   it('leaves a legacy order without an expiry Confirmed rather than pending forever', () => {

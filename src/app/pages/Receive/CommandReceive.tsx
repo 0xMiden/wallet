@@ -123,7 +123,7 @@ export function CommandReceive({
                                   ? 'unconfirmed'
                                   : item.status === 'claiming'
                                     ? 'inProgress'
-                                    : item.status === 'failed'
+                                    : item.status === 'failed' && item.peerPaybackHoldUntil === undefined
                                       ? 'failed'
                                       : 'pending'
                             }

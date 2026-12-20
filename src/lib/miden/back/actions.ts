@@ -163,9 +163,11 @@ import {
   requestAssets,
   requestImportPrivateNote,
   requestConsumableNotes,
+  requestGuardianAuth,
   requestGuardianInfo,
   requestLoginKey,
   requestLoginSign,
+  requestMultisigProposalApproval,
   waitForTransaction
 } from './dapp';
 
@@ -1958,6 +1960,12 @@ export async function processDApp(
 
     case MidenDAppMessageType.LoginSignRequest:
       return queued(() => requestLoginSign(origin, req, sessionId));
+
+    case MidenDAppMessageType.GuardianAuthRequest:
+      return queued(() => requestGuardianAuth(origin, req, sessionId));
+
+    case MidenDAppMessageType.MultisigProposalApprovalRequest:
+      return queued(() => requestMultisigProposalApproval(origin, req, sessionId));
 
     case MidenDAppMessageType.AssetsRequest:
       return queued(() => requestAssets(origin, req, sessionId));
