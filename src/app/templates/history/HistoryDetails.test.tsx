@@ -6119,6 +6119,35 @@ describe('HistoryDetails earn-withdraw', () => {
     expect(screen.queryByText(/historyDetailsFiatApprox/)).not.toBeInTheDocument();
   });
 
+  it('keeps the cross-chain hero for a completed legacy send row with oneClickTracking', async () => {
+    setMockRow({
+      ...baseSendTx,
+      status: 2,
+      extraInputs: {
+        oneClick: {
+          direction: 'miden-to-evm',
+          phase: 'delivered',
+          depositAddress: '0xdep',
+          createdAt: Date.now() - 60_000,
+          updatedAt: Date.now(),
+          request: {
+            recipient: '0x1111111111111111111111111111111111111111',
+            originAsset: 'nep141:miden',
+            destinationAsset: 'nep141:eth-usdc',
+            amount: '1000000'
+          },
+          originAsset: { assetId: 'nep141:miden', blockchain: 'miden', symbol: 'MID', decimals: 6, faucetId: 'faucet-1' },
+          destinationAsset: { assetId: 'nep141:eth-usdc', blockchain: 'eth', symbol: 'USDC', decimals: 6 },
+          quote: {
+            quote: { amountIn: '1000000', amountOut: '990000', minAmountOut: '980000' }
+          }
+        }
+      }
+    });
+    await renderAndLoad();
+    expect(screen.queryByText('youSent')).not.toBeInTheDocument();
+  });
+
   it('prices no estimate for the redeemed side while the config names no Earn collateral', async () => {
     mockEarnCollateral = null;
     setMockRow(nativeWithdrawTx({ phase: 'delivering', sourceAmount: '10.50' }));

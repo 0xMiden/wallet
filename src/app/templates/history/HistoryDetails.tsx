@@ -1153,10 +1153,12 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
     historyAmount !== undefined &&
     entry.token !== undefined;
   // A plain completed send takes the same token hero as a receive, as its success receipt does: "You sent".
+  // Legacy NEAR Intents sends store txType === 'send' with oneClickTracking and keep the cross-chain badge.
   const sendHero =
     entry !== null &&
     entry.txType === 'send' &&
     !isBridge &&
+    !sectionPolicy?.oneClick &&
     entry.status === ITransactionStatus.Completed &&
     !entry.isUnconfirmed &&
     !entry.isCancelled &&
