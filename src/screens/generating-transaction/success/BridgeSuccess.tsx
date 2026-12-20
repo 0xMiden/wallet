@@ -168,6 +168,12 @@ export const BridgeSuccess: FC<BridgeSuccessProps> = ({
               : t('bridgeTrackedInActivity', { network: networkName ?? '' })}
           </span>
         </p>
+        {isUsdcx && bridgeStatus === 'payoutDelayed' && (
+          <p className="flex w-full items-start gap-1.5 pb-4 text-left text-caption text-muted">
+            <InfoIcon className="mt-0.5 h-4 w-4 shrink-0 fill-current" aria-hidden="true" />
+            <span>{t('usdcxPayoutVerificationDelayedNotice')}</span>
+          </p>
+        )}
       </div>
     </TransactionSuccessLayout>
   );

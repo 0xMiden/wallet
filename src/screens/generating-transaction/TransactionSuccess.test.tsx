@@ -523,6 +523,7 @@ describe('TransactionSuccess', () => {
       expect(container.textContent).toContain('usdcxBurnTitle');
       expect(container.textContent).toContain('usdcxBurnConfirmed');
       expect(container.textContent).toContain('usdcxPayoutDelayed');
+      expect(container.textContent).toContain('usdcxPayoutVerificationDelayedNotice');
     } finally {
       act(() => root.unmount());
     }

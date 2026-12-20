@@ -423,9 +423,10 @@ export const BridgeClaimSection: FC<BridgeClaimSectionProps> = ({
         </DetailRow>
         {isUsdcx && entry.usdcxBurn && (
           <>
-            {(payoutFailed || isUsdcxPayoutConfirmed(entry.usdcxBurn)) && (
-              <DetailRow label={t('usdcxBurnTitle')}>{t('usdcxBurnConfirmed')}</DetailRow>
-            )}
+            {entry.usdcxBurn.phase === 'confirmed' &&
+              (nodeReturnStatus !== undefined || bridgeBadgeStatusOf(entry) !== 'burnConfirmed') && (
+                <DetailRow label={t('usdcxBurnTitle')}>{t('usdcxBurnConfirmed')}</DetailRow>
+              )}
             {payoutValue && (
               <DetailRow label={t('usdcxPayoutReceived')}>
                 <TokenValue faucetId={entry.faucetId}>
