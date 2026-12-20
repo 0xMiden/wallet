@@ -1,12 +1,13 @@
 import React from 'react';
 
 import { Filesystem } from '@capacitor/filesystem';
-import { Share } from '@capacitor/share';
+import { Share, type ShareResult } from '@capacitor/share';
 import { fireEvent, waitFor } from '@testing-library/react';
 import { createRoot } from 'react-dom/client';
 import { act } from 'react-dom/test-utils';
 
 import { PageActiveContext } from 'app/layouts/page-active';
+import { FlowPresentationProvider } from 'components/flow/FlowPresentation';
 import { stepFooterCushionClass } from 'components/flow/footer-cushion';
 import { reducedMotionTransition, tabBarMotion } from 'lib/animation';
 import { hapticLight } from 'lib/mobile/haptics';
@@ -14,6 +15,7 @@ import type { FeatureAvailability } from 'lib/remote-config/availability';
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import type { BridgeConfig } from 'lib/remote-config/schema';
 import { ROUTE_DWELL_MS } from 'lib/telemetry/use-route-dwell';
+import { CommandDraftProvider } from 'screens/command/command-drafts';
 
 import { Receive } from './Receive';
 
@@ -40,8 +42,7 @@ jest.mock('framer-motion', () => {
   };
 });
 
-// Pending (claimable) notes live in the Activity tab's Pending filter - see
-// ActivityPendingHistory.test.tsx for the claim-flow coverage. Receive is address-only.
+// Command Receive shares Activity's native pending-note controller; compact remains address-only.
 
 // Echoes the interpolated values so a test can tell which network reached the copy.
 jest.mock('react-i18next', () => ({
@@ -78,6 +79,7 @@ jest.mock('app/icons/v2', () => ({
     Checkmark: 'Checkmark',
     CopyNew: 'CopyNew',
     CrossChain: 'CrossChain',
+    Receive: 'Receive',
     Share: 'Share',
     WarningFill: 'WarningFill'
   }
@@ -87,7 +89,34 @@ let mockNetworkKey: 'testnet' | 'devnet' | 'localnet' | null = 'testnet';
 jest.mock('lib/miden-chain/effective-endpoints', () => ({
   getTestNetworkNameKey: () => mockNetworkKey,
   // The network the USDCx route reads: on testnet that route keeps Cross Chain open on its own.
-  getEffectiveNetworkName: () => mockNetworkKey ?? 'mainnet'
+  getEffectiveNetworkName: () => mockNetworkKey ?? 'mainnet',
+  getEffectiveRpcUrl: () => 'https://rpc.test.invalid',
+  subscribeEffectiveEndpoints: () => () => undefined
+}));
+
+// The Miden Name row reads Dexie and the network config; MidenNameReceiveRow.test.tsx covers it.
+jest.mock('app/pages/Receive/MidenNameReceiveRow', () => ({
+  MidenNameReceiveRow: () => null
+}));
+
+// The owned name reads Dexie; a test sets the label directly. Undefined is "no owned name".
+let mockOwnedLabel: string | undefined;
+jest.mock('lib/miden/name/registrations', () => ({
+  useOwnedMidenName: () => mockOwnedLabel
+}));
+
+// The network deployment check. By default the network has no deployment.
+let mockNameSupported = false;
+jest.mock('lib/miden/name/config', () => ({
+  ...jest.requireActual('lib/miden/name/config'),
+  isMidenNameSupported: () => mockNameSupported
+}));
+
+// The registry record of the owned label: the account it points to, or null for no record.
+let mockRecordAccount: string | null = null;
+const mockFetchRecord = jest.fn(async (_label: string) => mockRecordAccount);
+jest.mock('lib/miden/name/resolver', () => ({
+  fetchDomainRecordAccount: (label: string) => mockFetchRecord(label)
 }));
 
 jest.mock('app/templates/EvmConnectModal', () => ({
@@ -148,7 +177,25 @@ jest.mock('components/QRCode', () => ({
 let mockPublicKey = 'test-account-123';
 
 jest.mock('lib/miden/front', () => ({
-  useAccount: () => ({ publicKey: mockPublicKey })
+  request: jest.fn(),
+  useAccount: () => ({ publicKey: mockPublicKey }),
+  useAllTokensBaseMetadata: () => ({}),
+  useAllBalances: () => ({
+    data: [
+      { tokenId: 'faucet-one', metadata: { symbol: 'ONE', name: 'One', decimals: 6 }, balance: 1 },
+      { tokenId: 'faucet-two', metadata: { symbol: 'TWO', name: 'Two', decimals: 6 }, balance: 0 }
+    ],
+    isLoading: false
+  })
+}));
+
+jest.mock('app/templates/history/useActivityClaimList', () => ({
+  useActivityClaimList: () => ({
+    listItems: [],
+    renderPendingItem: () => null,
+    isLoadingNotes: false,
+    hidden: { loaded: true, failed: false }
+  })
 }));
 
 type TelemetryHandle = { complete: jest.Mock; cancel: jest.Mock; fail: jest.Mock };
@@ -168,7 +215,8 @@ const mockIsMobile = jest.fn(() => false);
 const mockIsExtension = jest.fn(() => false);
 jest.mock('lib/platform', () => ({
   isMobile: () => mockIsMobile(),
-  isExtension: () => mockIsExtension()
+  isExtension: () => mockIsExtension(),
+  hasExtensionRuntime: () => mockIsExtension()
 }));
 
 let mockUsdcxDepositAvailable = false;
@@ -217,7 +265,8 @@ const expectBridgeInHold = (expected: boolean) => {
 };
 
 jest.mock('lib/mobile/haptics', () => ({
-  hapticLight: jest.fn()
+  hapticLight: jest.fn(),
+  hapticSelection: jest.fn()
 }));
 
 jest.mock('lib/walletconnect/useEvmWalletConnection', () => ({
@@ -270,6 +319,10 @@ describe('Receive - Address', () => {
     mockClipboardWrite.mockClear();
     mockIsMobile.mockReturnValue(false);
     jest.mocked(hapticLight).mockClear();
+    mockOwnedLabel = undefined;
+    mockNameSupported = false;
+    mockRecordAccount = null;
+    mockFetchRecord.mockClear();
   });
 
   afterEach(async () => {
@@ -309,11 +362,112 @@ describe('Receive - Address', () => {
     });
   };
 
+  it('keeps a selected faucet across Receive minimize and reopen without changing the live account QR or copy', async () => {
+    testContainer = document.createElement('div');
+    testRoot = createRoot(testContainer);
+    const renderCommand = async (open: boolean) => {
+      await act(async () => {
+        testRoot!.render(
+          <CommandDraftProvider scope={{ accountId: 'scope-one', network: 'testnet', rpcUrl: 'rpc-one' }}>
+            <FlowPresentationProvider value="command">{open && <Receive />}</FlowPresentationProvider>
+          </CommandDraftProvider>
+        );
+      });
+    };
+    await renderCommand(true);
+    expect(mockQRCodeProps).toHaveBeenLastCalledWith(expect.objectContaining({ address: 'test-account-123' }));
+    fireEvent.click(testContainer.querySelector('[data-testid="receive-asset-picker"]')!);
+    fireEvent.click(document.body.querySelector('[data-testid="receive-asset-faucet-two"]')!);
+    expect(testContainer.querySelector('[data-testid="receive-selected-asset"]')).toHaveTextContent('TWO');
+    const bridge = testContainer.querySelector<HTMLButtonElement>('[data-testid="receive-cross-chain"]');
+    const guide = testContainer.querySelector('[data-testid="receive-asset-picker"]');
+    expect(bridge).not.toBeNull();
+    expect(testContainer.querySelector('[data-testid="receive-actions"]')).not.toContainElement(bridge);
+    expect(bridge!.closest('[data-testid="receive-bridge-utility"]')).not.toBeNull();
+    expect(guide!.compareDocumentPosition(bridge!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(testContainer.querySelectorAll('[data-testid="receive-cross-chain"]')).toHaveLength(1);
+    fireEvent.click(bridge!);
+    expect(jest.requireMock<typeof import('lib/woozie')>('lib/woozie').navigate).toHaveBeenCalledWith(
+      '/bridge/deposit'
+    );
+    await renderCommand(false);
+    await renderCommand(true);
+    expect(testContainer.querySelector('[data-testid="receive-selected-asset"]')).toHaveTextContent('TWO');
+    expect(mockQRCodeProps).toHaveBeenLastCalledWith(expect.objectContaining({ address: 'test-account-123' }));
+    fireEvent.click(testContainer.querySelector('[data-testid="receive-copy-address"]')!);
+    await waitFor(() => expect(mockClipboardWrite).toHaveBeenCalledWith({ string: 'test-account-123' }));
+  });
+
   it('renders the account address', async () => {
     const container = await renderReceive();
 
     const full = container.querySelector('[data-testid="receive-address-full"]');
     expect(full?.textContent).toBe('test-account-123');
+  });
+
+  describe('Miden Name headline', () => {
+    it('renders no headline when the account owns no name', async () => {
+      const container = await renderReceive();
+
+      expect(container.querySelector('[data-testid="receive-miden-name-headline"]')).toBeNull();
+      expect(container.querySelector('[data-testid="receive-miden-name-unresolved"]')).toBeNull();
+    });
+
+    it('shows the owned name between the QR and the address, which the copy still copies', async () => {
+      mockOwnedLabel = 'alice';
+      const container = await renderReceive();
+
+      const headline = container.querySelector('[data-testid="receive-miden-name-headline"]')!;
+      expect(headline.textContent).toBe('alice.miden');
+      expect(container.querySelector('[data-testid="receive-miden-name-unresolved"]')?.textContent).toBe(
+        'midenNameNotYetResolvable'
+      );
+      expect(container.querySelector('[data-testid="receive-miden-name-resolves"]')).toBeNull();
+
+      const qrSlot = container.querySelector('[data-testid="receive-qr-slot"]')!;
+      const copyButton = container.querySelector('[data-testid="receive-copy-address"]')!;
+      expect(qrSlot.compareDocumentPosition(headline)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+      expect(headline.compareDocumentPosition(copyButton)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+
+      await act(async () => {
+        fireEvent.click(copyButton);
+      });
+      expect(mockClipboardWrite).toHaveBeenCalledWith({ string: 'test-account-123' });
+    });
+
+    it('does not read the registry record on a network without a deployment', async () => {
+      mockOwnedLabel = 'alice';
+      mockRecordAccount = 'test-account-123';
+      await renderReceive();
+
+      expect(mockFetchRecord).not.toHaveBeenCalled();
+    });
+
+    it('shows the resolves pill only when the registry record of the owned name points here', async () => {
+      mockOwnedLabel = 'alice';
+      mockNameSupported = true;
+      mockRecordAccount = 'test-account-123';
+      const container = await renderReceive();
+
+      await waitFor(() =>
+        expect(container.querySelector('[data-testid="receive-miden-name-resolves"]')?.textContent).toBe(
+          'midenNameResolvesHere'
+        )
+      );
+      expect(mockFetchRecord).toHaveBeenCalledWith('alice');
+      expect(container.querySelector('[data-testid="receive-miden-name-unresolved"]')).toBeNull();
+    });
+
+    it('keeps the muted pill when the registry record points to another account', async () => {
+      mockOwnedLabel = 'alice';
+      mockNameSupported = true;
+      mockRecordAccount = 'mtst1someoneelse';
+      const container = await renderReceive();
+
+      await waitFor(() => expect(mockFetchRecord).toHaveBeenCalled());
+      expect(container.querySelector('[data-testid="receive-miden-name-resolves"]')).toBeNull();
+      expect(container.querySelector('[data-testid="receive-miden-name-unresolved"]')).not.toBeNull();
+    });
   });
 
   it('rolls the address to "copied" and morphs the glyph to a check for a beat, then reverts', async () => {
@@ -377,18 +531,94 @@ describe('Receive - Address', () => {
     expect(navigate).toHaveBeenCalledWith('/bridge/deposit');
   });
 
-  it('renders Share and Cross-chain as two outlined tiles side by side, with one haptic per tap', async () => {
+  it('reports funding discovery only for the active, available Receive tile', async () => {
+    jest.useFakeTimers();
+    const previousObserver = window.IntersectionObserver;
+    const observers: IntersectionObserverCallback[] = [];
+    window.IntersectionObserver = jest.fn(callback => {
+      observers.push(callback);
+      return { observe: jest.fn(), disconnect: jest.fn() };
+    }) as unknown as typeof IntersectionObserver;
+    const visibility = jest.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+    const { request } = jest.requireMock<typeof import('lib/miden/front')>('lib/miden/front');
+    const reporter = jest.mocked(request);
+    reporter.mockClear();
+    const tile = () => testContainer!.querySelector<HTMLButtonElement>('[data-testid="receive-cross-chain"]')!;
+    try {
+      mockNetworkKey = 'devnet';
+      mockCrossChain = { state: 'unavailable', reason: 'service-down', detail: 'fixture unavailable' };
+      const container = await renderReceive();
+      document.body.append(container);
+
+      expect(tile()).toBeDisabled();
+      tile().click();
+      expect(reporter).not.toHaveBeenCalled();
+      expect(observers).toHaveLength(0);
+
+      mockCrossChain = { state: 'available' };
+      await setPageActive(false);
+      expect(tile()).toBeEnabled();
+      tile().click();
+      expect(reporter).not.toHaveBeenCalled();
+      expect(observers).toHaveLength(0);
+
+      await setPageActive(true);
+      expect(observers).toHaveLength(1);
+      act(() => {
+        observers[0]!(
+          [{ isIntersecting: true, intersectionRatio: 1 } as IntersectionObserverEntry],
+          {} as IntersectionObserver
+        );
+        jest.advanceTimersByTime(ROUTE_DWELL_MS - 1);
+      });
+      expect(reporter).not.toHaveBeenCalled();
+      act(() => jest.advanceTimersByTime(1));
+      await act(async () => tile().click());
+
+      expect(reporter.mock.calls.map(([message]) => 'event' in message && message.event)).toEqual([
+        expect.objectContaining({
+          phase: 'discovery',
+          feature: 'funding',
+          entryPoint: 'receive_tile',
+          discoveryAction: 'exposed'
+        }),
+        expect.objectContaining({
+          phase: 'discovery',
+          feature: 'funding',
+          entryPoint: 'receive_tile',
+          discoveryAction: 'selected'
+        })
+      ]);
+    } finally {
+      visibility.mockReturnValue('hidden');
+      document.dispatchEvent(new Event('visibilitychange'));
+      visibility.mockRestore();
+      reporter.mockClear();
+      window.IntersectionObserver = previousObserver;
+      jest.useRealTimers();
+    }
+  });
+
+  it('renders Share and Cross-chain as two chunky tiles side by side, with one haptic per tap', async () => {
     const container = await renderReceive();
 
     const actions = container.querySelector('[data-testid="receive-actions"]')!;
-    // Two equal choices in a row, each its own outlined tile.
-    expect(actions).toHaveClass('flex', 'gap-2.5');
+    // Two equal choices in a row, each its own chunky tile, with room under them for the edge.
+    expect(actions).toHaveClass('flex', 'gap-3', 'pb-1.5');
     const share = actions.querySelector('[data-testid="receive-share"]')!;
     const crossChain = actions.querySelector('[data-testid="receive-cross-chain"]')!;
     expect(share.tagName).toBe('BUTTON');
     expect(crossChain.tagName).toBe('BUTTON');
     for (const tile of [share, crossChain]) {
-      expect(tile).toHaveClass('flex-1', 'flex-col', 'items-center', 'text-center', 'border-hairline');
+      expect(tile).toHaveClass(
+        'flex-1',
+        'flex-col',
+        'items-center',
+        'text-center',
+        'shadow-chunky',
+        'focus-visible:ring-2',
+        'disabled:hover:bg-page'
+      );
       expect(tile).not.toHaveClass('bg-fill');
     }
     expect(share.querySelector('[data-slot="title"]')?.textContent).toBe('share');
@@ -557,9 +787,8 @@ describe('Receive - Address', () => {
     expect(container.querySelector('[data-testid="receive-page"]')).toHaveClass(stepFooterCushionClass());
   });
 
-  it('leaves the horizontal swipe to the home carousel', async () => {
-    // The pager is a native scroller: a body that allowed only `pan-y` would swallow the sideways
-    // pan, and one that scrolled sideways itself would take it.
+  it('pans on both axes and never scrolls sideways itself', async () => {
+    // Both axes stay free for a sideways scroller inside, and the body itself never becomes one.
     const container = await renderReceive();
 
     const page = container.querySelector<HTMLElement>('[data-testid="receive-page"]')!;
@@ -946,6 +1175,7 @@ describe('Receive - Address', () => {
 
         await waitFor(() => expect(mockClipboardWrite).toHaveBeenCalledWith({ string: 'test-account-123' }));
         expect(mockClipboardWrite).toHaveBeenCalledTimes(1);
+        expect(container.querySelector('[data-testid="receive-share-copy-failed"]')).toBeNull();
         expect(warn.mock.calls).toEqual(warns ? dismissed : []);
       } finally {
         warn.mockRestore();
@@ -974,8 +1204,129 @@ describe('Receive - Address', () => {
           await new Promise(resolve => setTimeout(resolve, 20));
         });
         expect(errorSpy).toHaveBeenCalledWith(expect.stringMatching(/^\[clipboard\]/), expect.any(Error));
+        const failure = container.querySelector('[data-testid="receive-share-copy-failed"]');
+        expect(failure).toHaveAttribute('role', 'alert');
+        expect(failure).toHaveTextContent('receiveShareCopyFailed');
+        const selectable = container.querySelector<HTMLTextAreaElement>('[data-testid="receive-share-manual-address"]');
+        expect(selectable).toHaveValue('test-account-123');
+        document.body.appendChild(testContainer!);
+        const select = jest.spyOn(selectable!, 'select');
+        selectable!.focus();
+        expect(document.activeElement).toBe(selectable);
+        expect(select).toHaveBeenCalledTimes(1);
+        expect(selectable!.selectionStart).toBe(0);
+        expect(selectable!.selectionEnd).toBe('test-account-123'.length);
+        Object.defineProperty(navigator, 'share', { value: share, configurable: true });
+        await clickShare(container);
+        expect(share).toHaveBeenCalledTimes(1);
+        expect(mockClipboardWrite).toHaveBeenCalledTimes(1);
+        expect(container.querySelector('[data-testid="receive-share-copy-failed"]')).toBeNull();
       } finally {
         errorSpy.mockRestore();
+      }
+    });
+
+    it('offers the same selectable address when Command Share and its clipboard fallback fail', async () => {
+      mockIsMobile.mockReturnValue(false);
+      delete (navigator as { share?: unknown }).share;
+      mockClipboardWrite.mockRejectedValueOnce(new Error('clipboard denied'));
+      const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+      try {
+        testContainer = document.createElement('div');
+        testRoot = createRoot(testContainer);
+        await act(async () => {
+          testRoot!.render(
+            <CommandDraftProvider scope={{ accountId: 'scope-one', network: 'testnet', rpcUrl: 'rpc-one' }}>
+              <FlowPresentationProvider value="command">
+                <Receive />
+              </FlowPresentationProvider>
+            </CommandDraftProvider>
+          );
+        });
+        await act(async () => {
+          testContainer!.querySelector<HTMLButtonElement>('[data-testid="receive-share"]')!.click();
+        });
+        await waitFor(() =>
+          expect(testContainer!.querySelector('[data-testid="receive-share-copy-failed"]')).not.toBeNull()
+        );
+        expect(testContainer!.querySelector('[data-testid="receive-share-manual-address"]')).toHaveValue(
+          'test-account-123'
+        );
+        expect(errorSpy).toHaveBeenCalledTimes(1);
+      } finally {
+        errorSpy.mockRestore();
+      }
+    });
+
+    it.each([
+      { platform: 'web', mobile: false, changeAccount: false },
+      { platform: 'native', mobile: true, changeAccount: false },
+      { platform: 'web after account change', mobile: false, changeAccount: true }
+    ])(
+      'does not let an older $platform Share success erase a newer clipboard failure',
+      async ({ mobile, changeAccount }) => {
+        const originalAccount = mockPublicKey;
+        mockIsMobile.mockReturnValue(mobile);
+        let finishOlderShare: () => void = () => {};
+        const olderShare = new Promise<ShareResult>(resolve => {
+          finishOlderShare = () => resolve({ activityType: 'test-share' });
+        });
+        const shareAction = mobile ? jest.mocked(Share.share) : share;
+        shareAction
+          .mockReset()
+          .mockImplementationOnce(() => olderShare)
+          .mockRejectedValueOnce(new Error('dismissed'));
+        mockClipboardWrite.mockRejectedValueOnce(new Error('clipboard denied'));
+        const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+        const error = jest.spyOn(console, 'error').mockImplementation(() => {});
+        try {
+          const container = await renderReceive();
+          await clickShare(container);
+          expect(shareAction).toHaveBeenCalledTimes(1);
+          if (changeAccount) {
+            mockPublicKey = 'other-account';
+            await setPageActive(true);
+          }
+          await clickShare(container);
+          await waitFor(() =>
+            expect(container.querySelector('[data-testid="receive-share-copy-failed"]')).not.toBeNull()
+          );
+          expect(container.querySelector('[data-testid="receive-share-manual-address"]')).toHaveValue(mockPublicKey);
+          await act(async () => finishOlderShare());
+          expect(shareAction).toHaveBeenCalledTimes(2);
+          expect(mockClipboardWrite).toHaveBeenCalledTimes(1);
+          expect(container.querySelector('[data-testid="receive-share-copy-failed"]')).toHaveAttribute('role', 'alert');
+          expect(container.querySelector('[data-testid="receive-share-manual-address"]')).toHaveValue(mockPublicKey);
+        } finally {
+          finishOlderShare();
+          mockPublicKey = originalAccount;
+          warn.mockRestore();
+          error.mockRestore();
+        }
+      }
+    );
+
+    it('does not copy a previous account when its Share rejects after switching accounts', async () => {
+      const originalAccount = mockPublicKey;
+      let rejectOlderShare: (error: Error) => void = () => {};
+      const olderShare = new Promise<void>((_, reject) => {
+        rejectOlderShare = reject;
+      });
+      share.mockReset().mockImplementationOnce(() => olderShare);
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+      try {
+        const container = await renderReceive();
+        await clickShare(container);
+        expect(share).toHaveBeenCalledTimes(1);
+        mockPublicKey = 'other-account';
+        await setPageActive(true);
+        await act(async () => rejectOlderShare(new Error('dismissed')));
+        expect(mockClipboardWrite).not.toHaveBeenCalled();
+        expect(container.querySelector('[data-testid="receive-share-copy-failed"]')).toBeNull();
+        expect(container.querySelector('[data-testid="receive-address-full"]')).toHaveTextContent('other-account');
+      } finally {
+        mockPublicKey = originalAccount;
+        warn.mockRestore();
       }
     });
 
@@ -1038,7 +1389,7 @@ describe('Receive - receive_share telemetry', () => {
 
   /**
    * Let the route settle. Entering a pane no longer begins its flow on arrival:
-   * the carousel commits a route on every swipe release, so a route has to hold
+   * quick taps and back pops commit every route they pass, so a route has to hold
    * still to count as a visit — see `useRouteDwell`. Every render helper below
    * dwells by default, since that is what a real visit does; the tests that
    * exercise a transit are the ones that deliberately do not.
@@ -1177,9 +1528,9 @@ describe('Receive - receive_share telemetry', () => {
     expect(handleAt(0).complete).toHaveBeenCalledTimes(1);
   });
 
-  it('reports nothing for a pane the carousel only swiped past', async () => {
+  it('reports nothing for a pane only passed through', async () => {
     // Receive sits between Send and Earn, so it is the pane transited most, and
-    // its flow completes on sight of the address — meaning a swipe past it used
+    // its flow completes on sight of the address, so passing through it used
     // to emit a `completed` share indistinguishable from a real one. No
     // duration filter on the reading side could separate them, because both
     // last milliseconds. This is why the gate is a dwell and not a route check.
@@ -1208,5 +1559,52 @@ describe('Receive - receive_share telemetry', () => {
 
     expect(beginFlowMock.mock.calls.length).toBeGreaterThan(0);
     expect(telemetryPayload()).not.toContain('test-account-123');
+  });
+});
+
+describe('Receive - tabs', () => {
+  let testRoot: ReturnType<typeof createRoot> | null = null;
+  let testContainer: HTMLDivElement | null = null;
+
+  beforeAll(() => {
+    (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+  });
+
+  afterAll(() => {
+    delete (globalThis as any).IS_REACT_ACT_ENVIRONMENT;
+  });
+
+  afterEach(async () => {
+    if (testRoot) {
+      await act(async () => {
+        testRoot!.unmount();
+      });
+      testRoot = null;
+    }
+    testContainer?.remove();
+    testContainer = null;
+  });
+
+  const renderReceive = async () => {
+    testContainer = document.createElement('div');
+    testRoot = createRoot(testContainer);
+    await act(async () => {
+      testRoot!.render(<Receive />);
+    });
+    return testContainer;
+  };
+
+  it('draws no tabs: the page is the Miden address alone, with the Cross-chain tile into the Deposit flow', async () => {
+    const container = await renderReceive();
+
+    expect(container.querySelector('[data-testid="receive-tabs"]')).toBeNull();
+    expect(container.querySelector('[data-testid="receive-tab-near-intents"]')).toBeNull();
+    expect(container.querySelector('[data-testid="receive-page"]')).not.toBeNull();
+    const { navigate } = jest.requireMock<typeof import('lib/woozie')>('lib/woozie');
+    jest.mocked(navigate).mockClear();
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="receive-cross-chain"]')!.click();
+    });
+    expect(navigate).toHaveBeenCalledWith('/bridge/deposit');
   });
 });

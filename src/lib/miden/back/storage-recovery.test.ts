@@ -40,6 +40,10 @@ jest.mock('../guardian/account', () => ({}));
 jest.mock('../guardian/native-http', () => ({}));
 jest.mock('../guardian/recovery-verification', () => ({ readAccountChainStates: jest.fn() }));
 jest.mock('../sdk/helpers', () => ({ canonicalWalletAccountId: (id: string) => id }));
+jest.mock('../note-quarantine', () => ({
+  getQuarantinedNoteIds: () => mockGetQuarantinedNoteIds(),
+  getQuarantinedNoteCommitments: () => mockGetQuarantinedNoteCommitments()
+}));
 jest.mock('../repo', () => ({
   checkRecoveryStoreCompatibility: jest.fn(),
   deserializeRecoveryTransfers: jest.fn(),
@@ -87,6 +91,8 @@ const mockWriteStorage = jest.fn<Promise<void>, [string, unknown]>();
 const mockJournal = { read: jest.fn(), retain: jest.fn() };
 const mockResetMidenClient = jest.fn<Promise<void>, [recoveryStore?: SdkRecoveryStore]>(async () => {});
 const mockReloadOffscreenClient = jest.fn<Promise<boolean>, [recoveryStore?: SdkRecoveryStore]>(async () => true);
+const mockGetQuarantinedNoteIds = jest.fn<Promise<Set<string>>, []>(async () => new Set());
+const mockGetQuarantinedNoteCommitments = jest.fn<Promise<Set<string>>, []>(async () => new Set());
 const mockGetTransaction = jest.fn<Promise<ITransaction | undefined>, [string]>();
 const mockBlockCommitment = jest.fn<Promise<string>, [number]>();
 const testAccount: WalletAccount = {
@@ -140,6 +146,8 @@ beforeAll(() => {
 beforeEach(() => {
   jest.resetAllMocks();
   mockStorage.set(storageHealth.WALLET_STORAGE_FAILURE_KEY, failureEpoch);
+  mockGetQuarantinedNoteIds.mockResolvedValue(new Set());
+  mockGetQuarantinedNoteCommitments.mockResolvedValue(new Set());
   mockWriteStorage.mockImplementation(async (key, value) => {
     mockStorage.set(key, value);
   });
@@ -315,6 +323,53 @@ it('acknowledges an incoming ID-only pointer without turning it into mandatory r
   await retainWalletNotes([u8ToB64(Uint8Array.of(7, 8)), proof], 'https://node.invalid');
 
   expect((await save.mock.results[0]!.value).notes).toEqual([proof]);
+});
+
+it('excludes quarantined simulation notes (including Word detailsCommitment handles) from account capture', async () => {
+  const scratchCommitment = '0xscratch';
+  const scratchWordFree = jest.fn();
+  const keptWordFree = jest.fn();
+  const scratchFileFree = jest.fn();
+  const keptFileFree = jest.fn();
+  const keptBytes = Uint8Array.of(9, 8, 7);
+  mockGetQuarantinedNoteIds.mockResolvedValueOnce(new Set());
+  mockGetQuarantinedNoteCommitments.mockResolvedValueOnce(new Set([scratchCommitment]));
+  mockClient.notes.listPage.mockResolvedValueOnce([
+    {
+      detailsCommitment: () => ({ toHex: () => scratchCommitment, free: scratchWordFree }),
+      id: () => undefined,
+      isConsumed: () => false,
+      recoveryNoteFile: () => ({ serialize: () => Uint8Array.of(1, 2), free: scratchFileFree }),
+      free: jest.fn()
+    },
+    {
+      detailsCommitment: () => ({ toHex: () => '0xkept', free: keptWordFree }),
+      id: () => undefined,
+      isConsumed: () => false,
+      recoveryNoteFile: () => ({ serialize: () => keptBytes, free: keptFileFree }),
+      free: jest.fn()
+    }
+  ]);
+  jest
+    .mocked(NoteFile.deserialize)
+    .mockReset()
+    .mockImplementation(() => ({ ...noteDetailsFile, detailsCommitment: () => '0xkept' }) as unknown as NoteFile);
+  jest.mocked(Repo.readWalletStoreGeneration).mockResolvedValue(retained.walletStoreGeneration);
+  mockJournal.read.mockResolvedValue({ ...retained, notes: [] });
+  mockSpendingHistory.toArray.mockResolvedValue([]);
+  const save = mockJournal.retain.mockImplementation(async change => change({ ...retained, notes: [] }));
+
+  await captureWalletAccounts(
+    mockSession.vault as unknown as Parameters<typeof captureWalletAccounts>[0],
+    mockSession.accounts,
+    () => {}
+  );
+
+  expect((await save.mock.results[0]!.value).notes).toEqual([u8ToB64(keptBytes)]);
+  expect(scratchWordFree).toHaveBeenCalledTimes(1);
+  expect(keptWordFree).toHaveBeenCalledTimes(1);
+  expect(scratchFileFree).not.toHaveBeenCalled();
+  expect(keptFileFree).toHaveBeenCalledTimes(1);
 });
 
 it('drops old pointers during capture and retains a full proof over the matching expected note', async () => {
@@ -496,7 +551,7 @@ it('carries only freshly verified transfer outcomes into the live store before c
   const oldHistory = { ...transfer, id: 'old-history', status: ITransactionStatus.Completed };
   jest.mocked(Repo.deserializeRecoveryTransfers).mockReturnValue([transfer, oldHistory]);
   jest.mocked(Repo.readWalletStoreGeneration).mockResolvedValue(retained.walletStoreGeneration);
-  const landed = { attemptId: transfer.attemptId!, proof: { kind: 'note', noteId: 'note-proof' } } as const;
+  const landed = { attemptId: transfer.attemptId!, proof: { kind: 'note', noteId: 'note-proof', block: 1 } } as const;
   jest.mocked(judgeSubmitEvidence).mockResolvedValue({
     rowId: transfer.id,
     judgedEntries: [],
@@ -556,7 +611,7 @@ it.each([
       extraInputs: { requestedFaucetId: 'requested-faucet', requestedAmount: 5n },
       submitEvidence: [evidence]
     };
-    const landed = { attemptId: evidence.attemptId, proof: { kind: 'note', noteId } } as const;
+    const landed = { attemptId: evidence.attemptId, proof: { kind: 'note', noteId, block: 1 } } as const;
     jest.mocked(Repo.deserializeRecoveryTransfers).mockReturnValue([swap]);
     jest.mocked(orderFromSavedRequest).mockResolvedValue(savedOrder);
     jest.mocked(judgeSubmitEvidence).mockResolvedValue({

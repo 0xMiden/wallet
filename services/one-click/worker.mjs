@@ -20,18 +20,6 @@ function validOrigins(env) {
   return new Set(origins);
 }
 
-function validFees(env) {
-  if (!env.APP_FEES) return [];
-  const fees = JSON.parse(env.APP_FEES);
-  if (!Array.isArray(fees) || fees.length > 3 || fees.some(fee => !record(fee) ||
-      typeof fee.recipient !== 'string' || fee.recipient.length < 2 || fee.recipient.length > 64 ||
-      !/^[a-z0-9._-]+$/.test(fee.recipient) || !Number.isSafeInteger(fee.fee) || fee.fee < 0 || fee.fee > 1000) ||
-      fees.reduce((sum, fee) => sum + fee.fee, 0) > 1000) {
-    throw new Error('Invalid app fee configuration');
-  }
-  return fees;
-}
-
 async function readJson(request, maxBytes = MAX_BODY_BYTES, timeoutMs = MAX_TIMEOUT_MS) {
   const declaredLength = Number(request.headers.get('Content-Length'));
   if (Number.isFinite(declaredLength) && declaredLength > maxBytes) throw new Error('Request too large');
@@ -67,9 +55,10 @@ async function readJson(request, maxBytes = MAX_BODY_BYTES, timeoutMs = MAX_TIME
   return value;
 }
 
-function quoteBody(value, fees) {
+// The request names no fees: 1Click attaches the fees that NEAR set up for the partner key.
+function quoteBody(value) {
   const required = ['dry', 'swapType', 'slippageTolerance', 'originAsset', 'depositType', 'destinationAsset', 'amount', 'refundTo', 'refundType', 'recipient', 'recipientType', 'deadline'];
-  const allowed = new Set([...required, 'appFees']);
+  const allowed = new Set(required);
   if (Object.keys(value).some(key => !allowed.has(key)) || required.some(key => !(key in value)) ||
       typeof value.dry !== 'boolean' || value.swapType !== 'EXACT_INPUT' || value.depositType !== 'ORIGIN_CHAIN' ||
       value.refundType !== 'ORIGIN_CHAIN' || value.recipientType !== 'DESTINATION_CHAIN' ||
@@ -79,8 +68,7 @@ function quoteBody(value, fees) {
       !boundedString(value.refundTo, 256) || !boundedString(value.recipient, 256) || !validDeadline(value.deadline)) {
     throw new Error('Invalid quote request');
   }
-  if (value.appFees !== undefined && JSON.stringify(value.appFees) !== JSON.stringify(fees)) throw new Error('App fees differ from service configuration');
-  return { ...value, ...(fees.length ? { appFees: fees } : {}) };
+  return value;
 }
 
 function boundedString(value, limit) {
@@ -110,13 +98,33 @@ async function upstreamFetch(fetchImpl, url, init, timeoutMs) {
       text += decoder.decode(part.value, { stream: true });
     }
     text += decoder.decode();
-    if (!response.ok) return json({ error: 'upstream_request_failed' }, response.status >= 400 && response.status < 500 ? response.status : 502);
+    if (!response.ok) return json({ error: upstreamErrorCode(text) }, response.status >= 400 && response.status < 500 ? response.status : 502);
     JSON.parse(text);
     return new Response(text, { status: 200, headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'private, no-store' } });
   } finally {
     clearTimeout(timer);
     controller.abort();
   }
+}
+
+// The provider's refusal text never reaches the wallet. Only a reason on this fixed list becomes its own code,
+// so the wallet can tell the user what to change. Other text, for example "Internal server error", stays
+// `upstream_request_failed`.
+const UPSTREAM_REASON_CODES = new Map([
+  ['No liquidity available', 'no_liquidity'],
+  ['recipient is not valid', 'invalid_recipient']
+]);
+
+function upstreamErrorCode(text) {
+  try {
+    const body = JSON.parse(text);
+    if (record(body) && typeof body.message === 'string' && UPSTREAM_REASON_CODES.has(body.message)) {
+      return UPSTREAM_REASON_CODES.get(body.message);
+    }
+  } catch {
+    // A body that is not JSON has no reason the wallet can use.
+  }
+  return 'upstream_request_failed';
 }
 
 function upstreamUrl(path, params = new URLSearchParams()) {
@@ -128,6 +136,20 @@ function upstreamUrl(path, params = new URLSearchParams()) {
 function allowedOrigin(request, origins) {
   const origin = request.headers.get('Origin');
   return origin !== null && origins.has(origin) ? origin : null;
+}
+
+const EXTENSION_READ_PATHS = ['/v0/tokens', '/v0/status'];
+
+// The wallet extension's content script gives it access to every https host, so the browser sends its GET requests
+// with no Origin header and marks them `Sec-Fetch-Site: none`. A web page cannot set that header, and its requests
+// are never `none`. Only the two read routes accept such a request. A POST from the extension has its Origin header.
+function isExtensionRead(request, url) {
+  return (
+    request.method === 'GET' &&
+    !request.headers.has('Origin') &&
+    request.headers.get('Sec-Fetch-Site') === 'none' &&
+    EXTENSION_READ_PATHS.includes(url.pathname)
+  );
 }
 
 function cors(origin, requestHeaders = 'content-type') {
@@ -144,18 +166,19 @@ export function createService({ fetchImpl = fetch, timeoutMs = MAX_TIMEOUT_MS } 
   return {
     async fetch(request, env) {
       let origins;
-      let fees;
       try {
         origins = validOrigins(env);
-        fees = validFees(env);
       } catch {
         return json({ error: 'service_unavailable' }, 503);
       }
-      const origin = allowedOrigin(request, origins);
-      if (!origin) return json({ error: 'origin_not_allowed' }, 403);
-      if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors(origin, 'content-type') });
-      if (!env.ONE_CLICK_PARTNER_KEY || env.ONE_CLICK_PARTNER_KEY.length > 512) return json({ error: 'service_unavailable' }, 503, cors(origin));
       const url = new URL(request.url);
+      const origin = allowedOrigin(request, origins);
+      if (!origin && !isExtensionRead(request, url)) return json({ error: 'origin_not_allowed' }, 403);
+      // A request with no Origin header is not a CORS request, so its response has no CORS headers.
+      const responseCors = origin ? cors(origin) : { Vary: 'Origin' };
+      if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors(origin, 'content-type') });
+      // A 1Click partner key is a signed token of more than 512 characters, so the limit is 4096.
+      if (!env.ONE_CLICK_PARTNER_KEY || env.ONE_CLICK_PARTNER_KEY.length > 4096) return json({ error: 'service_unavailable' }, 503, responseCors);
       const authHeaders = { Authorization: `Bearer ${env.ONE_CLICK_PARTNER_KEY}`, Accept: 'application/json' };
       let response;
       try {
@@ -164,9 +187,9 @@ export function createService({ fetchImpl = fetch, timeoutMs = MAX_TIMEOUT_MS } 
         } else if (url.pathname === '/v0/quote' && request.method === 'POST' && url.search === '') {
           let body;
           try {
-            body = quoteBody(await readJson(request, MAX_BODY_BYTES, timeoutMs), fees);
+            body = quoteBody(await readJson(request, MAX_BODY_BYTES, timeoutMs));
           } catch {
-            return json({ error: 'invalid_quote_request' }, 400, cors(origin));
+            return json({ error: 'invalid_quote_request' }, 400, responseCors);
           }
           response = await upstreamFetch(fetchImpl, upstreamUrl('/v0/quote'), {
             method: 'POST', headers: { ...authHeaders, 'Content-Type': 'application/json' }, body: JSON.stringify(body)
@@ -174,18 +197,18 @@ export function createService({ fetchImpl = fetch, timeoutMs = MAX_TIMEOUT_MS } 
         } else if (url.pathname === '/v0/status' && request.method === 'GET' && [...url.searchParams.keys()].every(key => key === 'depositAddress' || key === 'depositMemo')) {
           const address = url.searchParams.get('depositAddress');
           const memo = url.searchParams.get('depositMemo');
-          if (!boundedString(address, 256) || (memo !== null && !boundedString(memo, 256))) return json({ error: 'invalid_status_request' }, 400, cors(origin));
+          if (!boundedString(address, 256) || (memo !== null && !boundedString(memo, 256))) return json({ error: 'invalid_status_request' }, 400, responseCors);
           response = await upstreamFetch(fetchImpl, upstreamUrl('/v0/status', new URLSearchParams({ depositAddress: address, ...(memo === null ? {} : { depositMemo: memo }) })), { method: 'GET', headers: authHeaders }, timeoutMs);
         } else if (url.pathname === '/v0/deposit/submit' && request.method === 'POST' && url.search === '') {
           let body;
           try {
             body = await readJson(request, MAX_BODY_BYTES, timeoutMs);
           } catch {
-            return json({ error: 'invalid_deposit_submission' }, 400, cors(origin));
+            return json({ error: 'invalid_deposit_submission' }, 400, responseCors);
           }
           if (Object.keys(body).some(key => !['depositAddress', 'txHash', 'memo'].includes(key)) || !boundedString(body.depositAddress, 256) ||
               typeof body.txHash !== 'string' || !HASH.test(body.txHash) || (body.memo !== undefined && !boundedString(body.memo, 256))) {
-            return json({ error: 'invalid_deposit_submission' }, 400, cors(origin));
+            return json({ error: 'invalid_deposit_submission' }, 400, responseCors);
           }
           response = await upstreamFetch(fetchImpl, upstreamUrl('/v0/deposit/submit'), {
             method: 'POST', headers: { ...authHeaders, 'Content-Type': 'application/json' }, body: JSON.stringify(body)
@@ -193,13 +216,13 @@ export function createService({ fetchImpl = fetch, timeoutMs = MAX_TIMEOUT_MS } 
         } else if (url.pathname === '/v1/receipts/resolve' && request.method === 'POST' && url.search === '') {
           response = await resolveReceipts(request, env, fetchImpl, timeoutMs);
         } else {
-          return json({ error: 'not_found' }, 404, cors(origin));
+          return json({ error: 'not_found' }, 404, responseCors);
         }
       } catch {
-        return json({ error: 'upstream_unavailable' }, 502, cors(origin));
+        return json({ error: 'upstream_unavailable' }, 502, responseCors);
       }
       const headers = new Headers(response.headers);
-      for (const [key, value] of Object.entries(cors(origin))) headers.set(key, value);
+      for (const [key, value] of Object.entries(responseCors)) headers.set(key, value);
       headers.set('X-Content-Type-Options', 'nosniff');
       return new Response(response.body, { status: response.status, headers });
     }

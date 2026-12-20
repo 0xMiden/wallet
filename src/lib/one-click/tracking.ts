@@ -1,36 +1,59 @@
-import { useEffect, useState } from 'react';
-
-import { liveQuery } from 'dexie';
-
-import { midenClientProxy } from 'lib/miden/back/miden-client-proxy';
 import {
   ITransactionStatus,
   BridgedReceiveTransaction,
+  type IMarketDepositExtraInputs,
+  type IOneClickPhase,
   type IOneClickTrackingData,
   type ITransaction
 } from 'lib/miden/db/types';
 import * as Repo from 'lib/miden/repo';
 import { sameWalletAccountId } from 'lib/miden/sdk/helpers';
-import { assertWasmHoldCurrent, withWasmClientLock } from 'lib/miden/sdk/miden-client';
-import { WASM_LOCK_SYNC_WATCHDOG_MS } from 'lib/miden/sdk/wasm-client-poison';
 import type { SpendingLimitAuthorization } from 'lib/miden/spending-limits/types';
-import { NoteTypeEnum } from 'lib/miden/types';
+import { provenBadgeNetwork } from 'lib/miden-chain/effective-endpoints';
 
 import {
-  ONE_CLICK_EVM_CHAIN_IDS,
+  OneClickHttpError,
   assertOneClickQuoteBinding,
   fetchOneClickStatus,
   resolveOneClickDestinationReceipts,
   submitOneClickDeposit
 } from './client';
 import { assertOneClickFundingDeadline } from './deadline';
-import { oneClickActualOutputAmount, oneClickDestinationFaucet, hasOneClickDeliveryArrived } from './delivery';
-import type { OneClickAsset, OneClickConfig, OneClickQuoteRequest, OneClickQuoteResponse } from './types';
+import {
+  oneClickActualOutputAmount,
+  oneClickDestinationFaucet,
+  hasOneClickDeliveryArrived,
+  hasOneClickDeliveryArrivedByAmount
+} from './delivery';
+import { isNearIntentsDepositExpired, isOneClickTerminalPhase as isTerminal } from './expiry';
+import type {
+  NearIntentsConfig,
+  OneClickAsset,
+  OneClickQuoteRequest,
+  OneClickQuoteResponse,
+  OneClickStatusResponse
+} from './types';
 
-export interface OneClickTrackingInput {
+const oneClickFailureError = (status: OneClickStatusResponse): string | undefined =>
+  status.status === 'FAILED' ? (status.swapDetails.refundReason ?? 'The 1Click swap failed.') : undefined;
+
+export { NEAR_INTENTS_DEPOSIT_EXPIRY_GRACE_MS, isNearIntentsDepositExpired } from './expiry';
+/**
+ * The additional time before a row expires when 1Click has no record of its address (HTTP 404). A 404 is weaker
+ * evidence than a `PENDING_DEPOSIT` answer, so the row stays open for one day in case the answer is an error.
+ */
+export const NEAR_INTENTS_UNKNOWN_DEPOSIT_EXPIRY_MS = 24 * 60 * 60_000;
+/**
+ * How long after 1Click reports the delivery the wallet looks for the delivered note. After this time the row
+ * closes as delivered, so a note that the wallet cannot match does not keep the row open.
+ */
+export const NEAR_INTENTS_ARRIVAL_CHECK_WINDOW_MS = 60 * 60_000;
+export const NEAR_INTENTS_DEPOSIT_EXPIRED_ERROR = 'No deposit reached the 1Click address before the quote deadline.';
+
+interface OneClickTrackingInput {
   request: OneClickQuoteRequest;
   quote: OneClickQuoteResponse;
-  config: OneClickConfig;
+  config: NearIntentsConfig;
   network: string;
   accountId: string;
   accountAddress: string;
@@ -39,9 +62,10 @@ export interface OneClickTrackingInput {
   faucetId: string;
 }
 
-export interface OneClickMidenDepositDetails extends OneClickTrackingInput {
+interface OneClickMidenDepositDetails extends OneClickTrackingInput {
   accountId: string;
   accountAddress: string;
+  marketDeposit?: IMarketDepositExtraInputs;
 }
 
 function oneClickOf(transaction: ITransaction): IOneClickTrackingData | undefined {
@@ -52,28 +76,21 @@ function oneClickOf(transaction: ITransaction): IOneClickTrackingData | undefine
   return tracking;
 }
 
-export const isOneClickTransaction = (transaction: ITransaction): boolean => oneClickOf(transaction) !== undefined;
+const isOpenOneClickTransaction = (transaction: ITransaction): boolean => {
+  const tracking = oneClickOf(transaction);
+  return tracking !== undefined && !isTerminal(tracking.phase);
+};
 
 export async function getOneClickTransactions(): Promise<ITransaction[]> {
-  const [sends, receives] = await Promise.all([
-    Repo.transactions.where('type').equals('send').toArray(),
-    Repo.transactions.where('type').equals('bridged-receive').toArray()
+  // A send from Miden is a `bridged-send` row; an older build wrote it as a `send` row.
+  const queryOpen = (type: ITransaction['type']) =>
+    Repo.transactions.where('type').equals(type).filter(isOpenOneClickTransaction).toArray();
+  const [sends, bridgedSends, receives] = await Promise.all([
+    queryOpen('send'),
+    queryOpen('bridged-send'),
+    queryOpen('bridged-receive')
   ]);
-  return [...sends, ...receives]
-    .filter(isOneClickTransaction)
-    .sort((left, right) => right.initiatedAt - left.initiatedAt);
-}
-
-export function useOneClickTransactions(): ITransaction[] {
-  const [rows, setRows] = useState<ITransaction[]>([]);
-  useEffect(() => {
-    const subscription = liveQuery(getOneClickTransactions).subscribe({
-      next: setRows,
-      error: error => console.warn('[one-click-tracking] transaction query failed', error)
-    });
-    return () => subscription.unsubscribe();
-  }, []);
-  return rows;
+  return [...sends, ...bridgedSends, ...receives].sort((left, right) => right.initiatedAt - left.initiatedAt);
 }
 
 function validateTrackingInput(input: OneClickTrackingInput): string {
@@ -122,101 +139,20 @@ function trackingData(
     faucetId: input.faucetId,
     amount: direction === 'evm-to-miden' ? input.quote.quote.amountOut : input.quote.quote.amountIn,
     phase: 'depositing',
-    ...(direction === 'evm-to-miden' && ONE_CLICK_EVM_CHAIN_IDS[input.originAsset.blockchain] !== undefined
-      ? { evmSubmission: 'not-started' as const }
-      : {}),
     depositAddress: input.quote.quote.depositAddress,
     depositMemo: input.quote.quote.depositMemo,
     updatedAt: Date.now()
   };
 }
 
-function samePersistedDepositReference(left: IOneClickTrackingData, right: IOneClickTrackingData): boolean {
-  const leftChainId = left.originAsset.chainId ?? left.request.originAsset.chainId ?? '';
-  const rightChainId = right.originAsset.chainId ?? right.request.originAsset.chainId ?? '';
-  return (
-    left.originAsset.blockchain === right.originAsset.blockchain &&
-    leftChainId === rightChainId &&
-    left.depositAddress?.trim().toLowerCase() === right.depositAddress?.trim().toLowerCase() &&
-    (left.depositMemo ?? '') === (right.depositMemo ?? '')
-  );
-}
-
-function blocksEvmDepositRetry(tracking: IOneClickTrackingData): boolean {
-  if (tracking.originTransactionHash || tracking.evmSubmission === 'known') return true;
-  if (tracking.evmSubmission === 'not-started') return false;
-  return true;
-}
-
-export class OneClickEvmDepositAlreadyAttemptedError extends Error {
-  constructor() {
-    super('This EVM deposit reference already has a pending or ambiguous funding attempt');
-    this.name = 'OneClickEvmDepositAlreadyAttemptedError';
-  }
-}
-
-export async function claimOneClickEvmDepositAttempt(rowId: string): Promise<void> {
-  await Repo.db.transaction('rw', Repo.transactions, async () => {
-    const row = await Repo.transactions.get(rowId);
-    const tracking = row ? oneClickOf(row) : undefined;
-    if (
-      !row ||
-      !tracking ||
-      tracking.direction !== 'evm-to-miden' ||
-      ONE_CLICK_EVM_CHAIN_IDS[tracking.originAsset.blockchain] === undefined
-    ) {
-      throw new Error('The EVM deposit tracking row could not be claimed');
-    }
-    if (tracking.evmSubmission !== 'not-started' || tracking.originTransactionHash) {
-      throw new OneClickEvmDepositAlreadyAttemptedError();
-    }
-    const existing = await Repo.transactions.where('type').equals('bridged-receive').toArray();
-    const conflict = existing.some(candidate => {
-      if (candidate.id === rowId) return false;
-      const persisted = oneClickOf(candidate);
-      if (!persisted || persisted.direction !== 'evm-to-miden') return false;
-      if (!samePersistedDepositReference(tracking, persisted)) return false;
-      return blocksEvmDepositRetry(persisted);
-    });
-    if (conflict) throw new OneClickEvmDepositAlreadyAttemptedError();
-    await Repo.transactions.update(rowId, {
-      extraInputs: {
-        ...row.extraInputs,
-        phase: 'delivering',
-        oneClick: { ...tracking, evmSubmission: 'attempted', updatedAt: Date.now() }
-      }
-    });
-  });
-}
-
-export async function retireOneClickEvmPreflightFailure(rowId: string, ownsAttemptClaim = false): Promise<void> {
-  await Repo.db.transaction('rw', Repo.transactions, async () => {
-    const transaction = await Repo.transactions.get(rowId);
-    const tracking = transaction ? oneClickOf(transaction) : undefined;
-    if (
-      !transaction ||
-      !tracking ||
-      tracking.direction !== 'evm-to-miden' ||
-      tracking.originTransactionHash ||
-      tracking.evmSubmission === 'known' ||
-      (tracking.evmSubmission === 'attempted' && !ownsAttemptClaim) ||
-      (tracking.evmSubmission !== 'attempted' && tracking.evmSubmission !== 'not-started')
-    ) {
-      return;
-    }
-    await Repo.transactions.update(rowId, {
-      extraInputs: {
-        ...transaction.extraInputs,
-        phase: 'failed',
-        oneClick: { ...tracking, evmSubmission: 'not-started', phase: 'failed', updatedAt: Date.now() }
-      }
-    });
-  });
-}
-
-export async function persistOneClickTrackingRow(input: OneClickTrackingInput): Promise<string> {
+/**
+ * Write the tracking-only row of a NEAR Intents deposit into Miden and return its id. The user pays the deposit
+ * address from a wallet outside this one, so the row has no origin transaction hash. The row follows the deposit
+ * through `GET /v0/status` alone.
+ */
+export async function persistNearIntentsDeposit(input: OneClickTrackingInput): Promise<string> {
   if (input.destinationAsset.blockchain !== 'miden' || input.originAsset.blockchain === 'miden') {
-    throw new Error('A tracking-only 1Click row requires an EVM-to-Miden quote.');
+    throw new Error('A NEAR Intents deposit row requires a quote from another chain into Miden.');
   }
   const tracking = trackingData(input, 'evm-to-miden');
   const row = new BridgedReceiveTransaction(
@@ -232,64 +168,50 @@ export async function persistOneClickTrackingRow(input: OneClickTrackingInput): 
   );
   row.extraInputs.oneClick = tracking;
   row.extraInputs.phase = 'submitting';
-  row.displayMessage = 'Swapping through 1Click';
-  await Repo.transactions.add(row);
+  row.displayMessage = 'Receiving through NEAR Intents';
+  await Repo.transactions.add({ ...row, badgeNetwork: provenBadgeNetwork() });
   return row.id;
 }
 
 export async function initiateOneClickMidenDeposit(
   input: OneClickMidenDepositDetails,
-  authorization?: SpendingLimitAuthorization
+  authorization?: SpendingLimitAuthorization,
+  delegateTransaction?: boolean
 ): Promise<string> {
   if (input.originAsset.blockchain !== 'miden' || input.destinationAsset.blockchain === 'miden') {
     throw new Error('A 1Click Miden deposit requires a Miden-to-EVM quote.');
   }
   const tracking = trackingData(input, 'miden-to-evm');
-  const { initiateSendTransaction } = await import('lib/miden/activity');
-  return initiateSendTransaction(
-    input.accountId,
-    tracking.depositAddress ?? '',
-    input.faucetId,
-    NoteTypeEnum.Public,
-    BigInt(tracking.amount),
-    undefined,
-    undefined,
-    authorization,
-    undefined,
-    tracking
-  );
+  // A `bridged-send` row with `provider: 'near-intents'`; `initiateNearIntentsSendTransaction` checks the quote again.
+  const { initiateNearIntentsSendTransaction } = await import('lib/miden/activity');
+  const send = {
+    senderAccountId: input.accountId,
+    depositAddress: tracking.depositAddress ?? '',
+    faucetId: input.faucetId,
+    amount: BigInt(tracking.amount)
+  };
+  if (input.marketDeposit !== undefined) {
+    return initiateNearIntentsSendTransaction(send, tracking, authorization, delegateTransaction, input.marketDeposit);
+  }
+  return delegateTransaction !== undefined
+    ? initiateNearIntentsSendTransaction(send, tracking, authorization, delegateTransaction)
+    : initiateNearIntentsSendTransaction(send, tracking, authorization);
 }
 
-export async function recordOneClickOriginTransactionHash(rowId: string, transactionHash: string): Promise<void> {
-  await Repo.transactions
-    .where('id')
-    .equals(rowId)
-    .modify(transaction => {
-      const tracking = oneClickOf(transaction);
-      if (!tracking) return false;
-      if (tracking.direction !== 'evm-to-miden') return false;
-      transaction.extraInputs = {
-        ...transaction.extraInputs,
-        evmTxHash: transactionHash,
-        oneClick: {
-          ...tracking,
-          originTransactionHash: transactionHash,
-          phase: 'known-deposit-tx',
-          evmSubmission: 'known',
-          updatedAt: Date.now()
-        }
-      };
-      return undefined;
-    });
+function rowPhaseForOneClick(phase: IOneClickPhase): 'received' | 'failed' | 'delivering' {
+  switch (phase) {
+    case 'delivered':
+      return 'received';
+    case 'failed':
+    case 'refunded':
+    case 'expired':
+      return 'failed';
+    default:
+      return 'delivering';
+  }
 }
 
-function rowPhaseForOneClick(phase: IOneClickTrackingData['phase']): 'received' | 'failed' | 'delivering' {
-  if (phase === 'delivered') return 'received';
-  if (phase === 'failed' || phase === 'refunded') return 'failed';
-  return 'delivering';
-}
-
-export async function updateOneClickTrackingPhase(rowId: string, phase: IOneClickTrackingData['phase']): Promise<void> {
+export async function updateOneClickTrackingPhase(rowId: string, phase: IOneClickPhase): Promise<void> {
   await Repo.transactions
     .where('id')
     .equals(rowId)
@@ -305,9 +227,6 @@ export async function updateOneClickTrackingPhase(rowId: string, phase: IOneClic
     });
 }
 
-const isTerminal = (phase: IOneClickTrackingData['phase']): boolean =>
-  phase === 'delivered' || phase === 'refunded' || phase === 'failed';
-
 async function updateTracking(rowId: string, patch: Partial<IOneClickTrackingData>): Promise<void> {
   await Repo.transactions
     .where('id')
@@ -319,7 +238,6 @@ async function updateTracking(rowId: string, patch: Partial<IOneClickTrackingDat
       const next: IOneClickTrackingData = {
         ...current,
         ...patch,
-        evmSubmission: current.evmSubmission ?? patch.evmSubmission,
         originTransactionHash: current.originTransactionHash ?? patch.originTransactionHash,
         providerSubmitted: current.providerSubmitted || patch.providerSubmitted,
         updatedAt: Math.max(current.updatedAt ?? 0, patch.updatedAt ?? 0)
@@ -333,18 +251,30 @@ async function updateTracking(rowId: string, patch: Partial<IOneClickTrackingDat
     });
 }
 
+/**
+ * True while a send from Miden has no landed Miden transaction to give 1Click: the row is not Completed or has no
+ * `transactionId`. A deposit into Miden (`bridged-receive`) never waits for one.
+ */
+function waitsForMidenSend(transaction: ITransaction): boolean {
+  switch (transaction.type) {
+    case 'send':
+    case 'bridged-send':
+      return transaction.status !== ITransactionStatus.Completed || !transaction.transactionId;
+    default:
+      return false;
+  }
+}
+
 async function reconcileRow(transaction: ITransaction): Promise<void> {
   const tracking = oneClickOf(transaction);
   if (!tracking || transaction.restoredFromBackup || isTerminal(tracking.phase)) return;
-  if (
-    transaction.type === 'send' &&
-    (transaction.status !== ITransactionStatus.Completed || !transaction.transactionId)
-  )
-    return;
+  if (waitsForMidenSend(transaction)) return;
 
   const depositAddress = tracking.depositAddress;
   if (!depositAddress) return;
   let updated = tracking;
+  // A NEAR Intents deposit row has no origin hash: the user pays from another wallet. So this step runs only for a
+  // Miden send and for a row that an older build recorded with a hash.
   const originTransactionHash =
     tracking.direction === 'miden-to-evm' ? transaction.transactionId : tracking.originTransactionHash;
   if (originTransactionHash && !tracking.providerSubmitted) {
@@ -360,12 +290,14 @@ async function reconcileRow(transaction: ITransaction): Promise<void> {
         submitted.status === 'SUCCESS' && tracking.direction === 'miden-to-evm'
           ? 'delivered'
           : phaseForProviderStatus(submitted.status);
+      const submittedError = oneClickFailureError(submitted);
       updated = {
         ...updated,
         providerSubmitted: true,
         providerStatus: submitted.status,
         statusResponse: submitted,
         phase: submittedPhase,
+        ...(submittedError !== undefined ? { error: submittedError } : {}),
         updatedAt: Date.now()
       };
       await updateTracking(transaction.id, {
@@ -373,9 +305,10 @@ async function reconcileRow(transaction: ITransaction): Promise<void> {
         providerStatus: submitted.status,
         statusResponse: submitted,
         phase: submittedPhase,
+        error: submittedError,
         updatedAt: updated.updatedAt
       });
-      if (submittedPhase === 'delivered') return;
+      if (isTerminal(submittedPhase)) return;
     } catch (error) {
       console.warn('[one-click-tracking] deposit submission failed', transaction.id, error);
     }
@@ -383,6 +316,16 @@ async function reconcileRow(transaction: ITransaction): Promise<void> {
 
   try {
     const status = await fetchOneClickStatus(tracking.config, depositAddress, tracking.depositMemo, tracking.quote);
+    if (isNearIntentsDepositExpired({ ...updated, providerStatus: status.status })) {
+      await updateTracking(transaction.id, {
+        phase: 'expired',
+        providerStatus: status.status,
+        statusResponse: status,
+        error: NEAR_INTENTS_DEPOSIT_EXPIRED_ERROR,
+        updatedAt: Date.now()
+      });
+      return;
+    }
     let phase = phaseForProviderStatus(status.status);
     const actualOutputAmount =
       tracking.direction === 'evm-to-miden' && status.status === 'SUCCESS'
@@ -404,6 +347,8 @@ async function reconcileRow(transaction: ITransaction): Promise<void> {
         statusResponse: status,
         updatedAt: updated.updatedAt
       });
+      // The receipt service names the exact notes of the delivery. It is optional: when it gives no note ids, the
+      // check below finds the delivery by its amount.
       try {
         const hashes = status.swapDetails.destinationChainTxHashes.map(item => item.hash);
         if (hashes.length > 0) {
@@ -416,30 +361,41 @@ async function reconcileRow(transaction: ITransaction): Promise<void> {
                 .flatMap(receipt => receipt.noteIds)
             )
           ];
-          const faucetId = oneClickDestinationFaucet(tracking);
-          const amount = oneClickActualOutputAmount(tracking, status.swapDetails.amountOut);
-          if (faucetId && destinationNoteIds.length > 0 && amount !== undefined) {
-            const notes = await withWasmClientLock(
-              async hold =>
-                midenClientProxy.getConsumableNotes(tracking.accountId, step =>
-                  assertWasmHoldCurrent(hold, 'inside the 1Click delivery note read', step)
-                ),
-              { watchdogMs: WASM_LOCK_SYNC_WATCHDOG_MS, label: 'one-click-delivery' }
-            );
-            const consumed = await Repo.transactions.where('type').equals('consume').toArray();
-            if (
-              hasOneClickDeliveryArrived({
-                targetAccountId: tracking.accountId,
-                faucetId,
-                amount,
-                noteIds: destinationNoteIds,
-                consumableNotes: notes,
-                transactions: consumed
-              })
-            ) {
-              phase = 'delivered';
-            }
-          }
+        }
+      } catch (error) {
+        console.warn('[one-click-tracking] destination receipt lookup failed', transaction.id, error);
+      }
+      try {
+        const faucetId = oneClickDestinationFaucet(tracking);
+        const amount = oneClickActualOutputAmount(tracking, status.swapDetails.amountOut);
+        const successAgeMs = Date.now() - Date.parse(status.updatedAt);
+        if (successAgeMs > NEAR_INTENTS_ARRIVAL_CHECK_WINDOW_MS) {
+          // 1Click reported the delivery long ago and the wallet found no matching note (for example, a batch
+          // claim took it). The success of the provider is final, so the row closes and the note reads stop.
+          phase = 'delivered';
+        } else if (faucetId && amount !== undefined) {
+          // A committed note is ready to claim, not yet received; only a completed local consume closes the row.
+          const consumed = await Repo.transactions.where('type').equals('consume').toArray();
+          const noteIds = destinationNoteIds ?? [];
+          const arrived =
+            noteIds.length > 0
+              ? hasOneClickDeliveryArrived({
+                  targetAccountId: tracking.accountId,
+                  faucetId,
+                  amount,
+                  noteIds,
+                  consumableNotes: [],
+                  transactions: consumed
+                })
+              : hasOneClickDeliveryArrivedByAmount({
+                  targetAccountId: tracking.accountId,
+                  faucetId,
+                  amount,
+                  since: transaction.initiatedAt,
+                  consumableNotes: [],
+                  transactions: consumed
+                });
+          if (arrived) phase = 'delivered';
         }
       } catch (error) {
         console.warn('[one-click-tracking] destination delivery check failed', transaction.id, error);
@@ -447,6 +403,7 @@ async function reconcileRow(transaction: ITransaction): Promise<void> {
     } else if (status.status === 'SUCCESS' && tracking.direction === 'miden-to-evm') {
       phase = 'delivered';
     }
+    const statusError = oneClickFailureError(status);
     updated = {
       ...updated,
       ...(actualOutputAmount !== undefined ? { amount: actualOutputAmount.toString() } : {}),
@@ -454,7 +411,7 @@ async function reconcileRow(transaction: ITransaction): Promise<void> {
       providerStatus: status.status,
       statusResponse: status,
       ...(destinationNoteIds !== undefined ? { destinationNoteIds } : {}),
-      ...(status.status === 'FAILED' ? { error: status.swapDetails.refundReason ?? 'The 1Click swap failed.' } : {}),
+      ...(statusError !== undefined ? { error: statusError } : {}),
       updatedAt: Date.now()
     };
     await updateTracking(transaction.id, {
@@ -463,10 +420,25 @@ async function reconcileRow(transaction: ITransaction): Promise<void> {
       providerStatus: status.status,
       statusResponse: status,
       ...(destinationNoteIds !== undefined ? { destinationNoteIds } : {}),
-      error: status.status === 'FAILED' ? (status.swapDetails.refundReason ?? 'The 1Click swap failed.') : undefined,
+      error: statusError,
       updatedAt: updated.updatedAt
     });
   } catch (error) {
+    // 404 means 1Click has no record of the deposit address. The row expires one day after its deadline, so a row
+    // that nobody paid does not stay open, and one incorrect 404 cannot close a paid deposit. Any other failure can
+    // be a network fault, so the row stays open and the next round reads the status again.
+    if (
+      error instanceof OneClickHttpError &&
+      error.status === 404 &&
+      isNearIntentsDepositExpired(updated, Date.now() - NEAR_INTENTS_UNKNOWN_DEPOSIT_EXPIRY_MS)
+    ) {
+      await updateTracking(transaction.id, {
+        phase: 'expired',
+        error: NEAR_INTENTS_DEPOSIT_EXPIRED_ERROR,
+        updatedAt: Date.now()
+      });
+      return;
+    }
     console.warn('[one-click-tracking] status reconciliation failed', transaction.id, error);
   }
 }
@@ -482,9 +454,7 @@ export async function reconcileOneClickSwaps(): Promise<void> {
   }
 }
 
-export function phaseForProviderStatus(
-  status: IOneClickTrackingData['providerStatus']
-): IOneClickTrackingData['phase'] {
+export function phaseForProviderStatus(status: IOneClickTrackingData['providerStatus']): IOneClickPhase {
   switch (status) {
     case 'KNOWN_DEPOSIT_TX':
       return 'known-deposit-tx';

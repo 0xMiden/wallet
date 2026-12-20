@@ -61,9 +61,17 @@ const policy = (overrides = {}) => ({
   ...overrides
 });
 
-const oneClick = {
+const usdcx = { assetId: 'miden:usdc', faucetId: `0x${'ab'.repeat(15)}`, decimals: 6 };
+const nearIntents = {
   serviceUrl: 'https://one-click.example/api',
-  midenAssets: [{ assetId: 'miden:usdc', faucetId: `0x${'ab'.repeat(15)}`, decimals: 6 }]
+  midenAssets: { usdcx },
+  chains: {
+    eth: {
+      name: 'Ethereum',
+      addressKind: 'evm',
+      tokens: { USDC: { assetId: 'eth:usdc', decimals: 6, miden: ['usdcx'] } }
+    }
+  }
 };
 
 const walletRules = {
@@ -199,7 +207,7 @@ test('returns only decisions and accepted policy version, using the edge caller 
   assert.deepEqual(await response.json(), {
     network: 'testnet',
     version: 13,
-    allowed: { wallet: true, earn: true, swap: true }
+    allowed: { wallet: true, earn: true, swap: true, perps: false, predictions: false }
   });
   assert.equal(h.paidCalls()[0].url, 'https://geoip.maxmind.com/geoip/v2.1/city/203.0.113.7');
   assert.equal(h.paidCalls()[0].init.headers.Authorization, `Basic ${btoa('example-account:example-license')}`);
@@ -382,62 +390,49 @@ test('two colo caches share only the global lease budget under a bounded mock bu
 
 test('enables swap for explicitly enabled Near Intents with a usable 1Click mapping', async () => {
   const h = harness({
-    policy: policy({ features: { earn: false, nearIntents: true }, swap: { oneClick } })
+    policy: policy({ features: { earn: false, nearIntents: true }, swap: {}, nearIntents })
   });
   const response = await h.request();
   assert.equal(response.status, 200);
-  assert.deepEqual((await response.json()).allowed, { wallet: true, earn: false, swap: true });
+  assert.deepEqual((await response.json()).allowed, { wallet: true, earn: false, swap: true, perps: false, predictions: false });
   assert.equal(h.paidCalls().length, 0);
 });
 
-for (const [name, features, swap] of [
-  ['missing switch', { earn: false }, { oneClick }],
-  ['disabled switch', { earn: false, nearIntents: false }, { oneClick }],
-  ['missing 1Click config', { earn: false, nearIntents: true }, {}],
-  ['missing asset mappings', { earn: false, nearIntents: true }, { oneClick: { ...oneClick, midenAssets: [] } }],
+for (const [name, features, section] of [
+  ['missing switch', { earn: false }, nearIntents],
+  ['disabled switch', { earn: false, nearIntents: false }, nearIntents],
+  ['missing section', { earn: false, nearIntents: true }, undefined],
+  ['the old swap.oneClick list shape', { earn: false, nearIntents: true }, { ...nearIntents, midenAssets: [usdcx] }],
+  ['missing asset mappings', { earn: false, nearIntents: true }, { ...nearIntents, midenAssets: {} }],
+  ['missing chains', { earn: false, nearIntents: true }, { ...nearIntents, chains: {} }],
   [
     'invalid service URL',
     { earn: false, nearIntents: true },
-    { oneClick: { ...oneClick, serviceUrl: 'http://one-click.example' } }
+    { ...nearIntents, serviceUrl: 'http://one-click.example' }
   ],
   [
     'invalid asset mapping',
     { earn: false, nearIntents: true },
-    { oneClick: { ...oneClick, midenAssets: [{ assetId: 'miden:usdc', faucetId: 'bad', decimals: 6 }] } }
+    { ...nearIntents, midenAssets: { usdcx: { ...usdcx, faucetId: 'bad' } } }
   ],
   [
     'invalid additional mapping',
     { earn: false, nearIntents: true },
-    {
-      oneClick: {
-        ...oneClick,
-        midenAssets: [...oneClick.midenAssets, { assetId: 'miden:bad', faucetId: 'bad', decimals: 6 }]
-      }
-    }
+    { ...nearIntents, midenAssets: { usdcx, bad: { assetId: 'miden:bad', faucetId: 'bad', decimals: 6 } } }
   ],
   [
     'duplicate asset mappings',
     { earn: false, nearIntents: true },
-    {
-      oneClick: {
-        ...oneClick,
-        midenAssets: [...oneClick.midenAssets, { ...oneClick.midenAssets[0], faucetId: `0x${'cd'.repeat(15)}` }]
-      }
-    }
+    { ...nearIntents, midenAssets: { usdcx, other: { ...usdcx, faucetId: `0x${'cd'.repeat(15)}` } } }
   ],
   [
     'duplicate faucet mappings',
     { earn: false, nearIntents: true },
-    {
-      oneClick: {
-        ...oneClick,
-        midenAssets: [...oneClick.midenAssets, { ...oneClick.midenAssets[0], assetId: 'miden:other' }]
-      }
-    }
+    { ...nearIntents, midenAssets: { usdcx, other: { ...usdcx, assetId: 'miden:other' } } }
   ]
 ]) {
   test(`does not enable Near Intents for ${name}`, async () => {
-    const response = await harness({ policy: policy({ features, swap }) }).request();
+    const response = await harness({ policy: policy({ features, swap: {}, nearIntents: section }) }).request();
     assert.equal(response.status, 200);
     assert.equal((await response.json()).allowed.swap, false);
   });
@@ -445,24 +440,25 @@ for (const [name, features, swap] of [
 
 test('rejects a nonboolean Near Intents switch', async () => {
   const response = await harness({
-    policy: policy({ features: { earn: false, nearIntents: 'true' }, swap: { oneClick } })
+    policy: policy({ features: { earn: false, nearIntents: 'true' }, swap: {}, nearIntents })
   }).request();
   assert.equal(response.status, 503);
   assert.deepEqual(await response.json(), { error: 'eligibility_unavailable' });
 });
 
-test('applies swap geo restrictions to OneClick-enabled Near Intents', async () => {
+test('applies swap geo restrictions to enabled Near Intents', async () => {
   const h = harness({
     policy: policy({
       features: { earn: false, nearIntents: true },
-      swap: { oneClick },
+      swap: {},
+      nearIntents,
       geo: { wallet: {}, swap: { 'block US-CA': 'yes' } }
     }),
     place: { country: { iso_code: 'US' }, subdivisions: [{ iso_code: 'CA' }] }
   });
   const response = await h.request();
   assert.equal(response.status, 200);
-  assert.deepEqual((await response.json()).allowed, { wallet: true, earn: false, swap: false });
+  assert.deepEqual((await response.json()).allowed, { wallet: true, earn: false, swap: false, perps: false, predictions: false });
   assert.equal(h.paidCalls().length, 1);
 });
 
@@ -470,11 +466,11 @@ for (const [name, place, allowed] of [
   [
     'New York',
     { country: { iso_code: 'US' }, subdivisions: [{ iso_code: 'NY' }] },
-    { wallet: true, earn: false, swap: true }
+    { wallet: true, earn: false, swap: true, perps: false, predictions: false }
   ],
-  ['United Kingdom', { country: { iso_code: 'GB' } }, { wallet: true, earn: false, swap: true }],
-  ['US without state', { country: { iso_code: 'US' } }, { wallet: true, earn: false, swap: true }],
-  ['Germany', { country: { iso_code: 'DE' } }, { wallet: true, earn: true, swap: true }]
+  ['United Kingdom', { country: { iso_code: 'GB' } }, { wallet: true, earn: false, swap: true, perps: false, predictions: false }],
+  ['US without state', { country: { iso_code: 'US' } }, { wallet: true, earn: false, swap: true, perps: false, predictions: false }],
+  ['Germany', { country: { iso_code: 'DE' } }, { wallet: true, earn: true, swap: true, perps: false, predictions: false }]
 ]) {
   test(`applies Earn rules for ${name} without gating unrelated Swap operations`, async () => {
     const response = await harness({ place }).request();
@@ -486,7 +482,7 @@ test('evaluates independent Swap and ISO subdivision rules with one paid query',
   const h = harness({
     policy: policy({ geo: { wallet: {}, earn: { 'block US-NY': 'yes' }, swap: { 'block US-CA': 'yes' } } })
   });
-  assert.deepEqual((await (await h.request()).json()).allowed, { wallet: true, earn: true, swap: false });
+  assert.deepEqual((await (await h.request()).json()).allowed, { wallet: true, earn: true, swap: false, perps: false, predictions: false });
   assert.equal(h.paidCalls().length, 1);
 });
 
@@ -513,7 +509,7 @@ for (const [name, country, region] of [
     assert.deepEqual(await response.json(), {
       network: 'testnet',
       version: 13,
-      allowed: { wallet: false, earn: false, swap: false }
+      allowed: { wallet: false, earn: false, swap: false, perps: false, predictions: false }
     });
     assert.equal(h.paidCalls().length, 1);
   });
@@ -532,7 +528,7 @@ for (const [name, place, wallet] of [
     });
     const response = await h.request();
     assert.equal(response.status, 200);
-    assert.deepEqual((await response.json()).allowed, { wallet, earn: false, swap: false });
+    assert.deepEqual((await response.json()).allowed, { wallet, earn: false, swap: false, perps: false, predictions: false });
     assert.equal(h.paidCalls().length, 1);
   });
 }
@@ -560,7 +556,13 @@ for (const [name, document] of [
     const h = harness({ policy: document, env: { MAXMIND_ACCOUNT_ID: '', MAXMIND_LICENSE_KEY: '' } });
     const response = await h.request();
     assert.equal(response.status, 200);
-    assert.deepEqual((await response.json()).allowed, { wallet: true, earn: document.features.earn, swap: true });
+    assert.deepEqual((await response.json()).allowed, {
+      wallet: true,
+      earn: document.features.earn,
+      swap: true,
+      perps: false,
+      predictions: false
+    });
     assert.equal(h.paidCalls().length, 0);
   });
 }
@@ -611,7 +613,7 @@ test('unknown prototype-like feature names cannot create eligibility rules', asy
   });
   const response = await h.request();
   assert.equal(response.status, 200);
-  assert.deepEqual((await response.json()).allowed, { wallet: true, earn: true, swap: true });
+  assert.deepEqual((await response.json()).allowed, { wallet: true, earn: true, swap: true, perps: false, predictions: false });
   assert.equal(h.paidCalls().length, 0);
 });
 
@@ -624,7 +626,7 @@ test('disabled products skip paid lookups only when the explicit wallet policy h
     })
   });
   const response = await h.request();
-  assert.deepEqual((await response.json()).allowed, { wallet: true, earn: false, swap: false });
+  assert.deepEqual((await response.json()).allowed, { wallet: true, earn: false, swap: false, perps: false, predictions: false });
   assert.equal(h.paidCalls().length, 0);
 });
 
@@ -648,6 +650,8 @@ for (const [name, options] of [
   ['invalid rule', { policy: policy({ geo: { wallet: {}, earn: { 'block NY state': true } } }) }],
   ['invalid feature shape', { policy: policy({ features: 'true' }) }],
   ['invalid feature switch', { policy: policy({ features: { earn: 'true' } }) }],
+  ['invalid perps switch', { policy: policy({ features: { earn: true, perps: 'true' } }) }],
+  ['invalid predictions switch', { policy: policy({ features: { earn: true, predictions: 'true' } }) }],
   ['invalid Swap URL', { policy: policy({ swap: { etaUrl: 'http://solver.example' } }) }],
   ['invalid geo shape', { policy: policy({ geo: [] }) }],
   ['invalid feature rules', { policy: policy({ geo: { wallet: {}, earn: [] } }) }],
@@ -730,7 +734,7 @@ test('a new authoritative policy version invalidates a cached decision', async (
   assert.deepEqual(await response.json(), {
     network: 'testnet',
     version: 14,
-    allowed: { wallet: true, earn: false, swap: true }
+    allowed: { wallet: true, earn: false, swap: true, perps: false, predictions: false }
   });
   assert.equal(h.paidCalls().length, 2);
 });
@@ -744,9 +748,133 @@ test('a changed global policy invalidates a cached wallet allow before its five-
   assert.deepEqual(await response.json(), {
     network: 'testnet',
     version: 14,
-    allowed: { wallet: false, earn: false, swap: false }
+    allowed: { wallet: false, earn: false, swap: false, perps: false, predictions: false }
   });
   assert.equal(h.paidCalls().length, 2);
+});
+
+test('old three-decision cache entries without perps trigger a fresh lookup and cannot authorize access', async () => {
+  const h = harness();
+  await h.request();
+  const callerStorage = [...h.callerStates.values()][0].storage;
+  const callerKey = [...callerStorage.values.keys()].find(key => key.startsWith('caller:'));
+  const caller = callerStorage.values.get(callerKey);
+  caller.cache.testnet.allowed = { wallet: true, earn: true, swap: true };
+  callerStorage.values.set(callerKey, caller);
+  const response = await h.request();
+  assert.deepEqual((await response.json()).allowed, {
+    wallet: true,
+    earn: true,
+    swap: true,
+    perps: false,
+    predictions: false
+  });
+  assert.equal(h.paidCalls().length, 2);
+});
+
+test('old four-decision cache entries without predictions trigger a fresh lookup and cannot authorize access', async () => {
+  const h = harness();
+  await h.request();
+  const callerStorage = [...h.callerStates.values()][0].storage;
+  const callerKey = [...callerStorage.values.keys()].find(key => key.startsWith('caller:'));
+  const caller = callerStorage.values.get(callerKey);
+  caller.cache.testnet.allowed = { wallet: true, earn: true, swap: true, perps: false };
+  callerStorage.values.set(callerKey, caller);
+  const response = await h.request();
+  assert.deepEqual((await response.json()).allowed, {
+    wallet: true,
+    earn: true,
+    swap: true,
+    perps: false,
+    predictions: false
+  });
+  assert.equal(h.paidCalls().length, 2);
+});
+
+test('enables perps only with features.perps, valid endpoints, and independent geo rules', async () => {
+  const validPerps = { apiUrl: 'https://api.hyperliquid.xyz', wsBaseUrl: 'wss://api.hyperliquid.xyz/ws' };
+  const h = harness({
+    policy: policy({
+      features: { earn: true, perps: true },
+      perps: validPerps,
+      geo: { wallet: {}, perps: { 'block US-CA': 'yes' } }
+    }),
+    place: { country: { iso_code: 'US' }, subdivisions: [{ iso_code: 'NY' }] }
+  });
+  assert.deepEqual((await (await h.request()).json()).allowed, {
+    wallet: true,
+    earn: true,
+    swap: true,
+    perps: true,
+    predictions: false
+  });
+
+  const blockedCa = harness({
+    policy: policy({
+      features: { earn: true, perps: true },
+      perps: validPerps,
+      geo: { wallet: {}, perps: { 'block US-CA': 'yes' } }
+    }),
+    place: { country: { iso_code: 'US' }, subdivisions: [{ iso_code: 'CA' }] }
+  });
+  assert.deepEqual((await (await blockedCa.request()).json()).allowed, {
+    wallet: true,
+    earn: true,
+    swap: true,
+    perps: false,
+    predictions: false
+  });
+
+  const insecureWs = harness({
+    policy: policy({
+      features: { earn: true, perps: true },
+      perps: { apiUrl: 'https://api.hyperliquid.xyz', wsBaseUrl: 'ws://api.hyperliquid.xyz/ws' }
+    })
+  });
+  assert.equal((await (await insecureWs.request()).json()).allowed.perps, false);
+});
+
+test('enables predictions only with features.predictions, valid endpoints, and independent geo rules', async () => {
+  const validPredictions = { apiUrl: 'https://api.hyperliquid.xyz', wsBaseUrl: 'wss://api.hyperliquid.xyz/ws' };
+  const h = harness({
+    policy: policy({
+      features: { earn: true, predictions: true },
+      predictions: validPredictions,
+      geo: { wallet: {}, predictions: { 'block US': 'yes' } }
+    }),
+    place: { country: { iso_code: 'DE' } }
+  });
+  assert.deepEqual((await (await h.request()).json()).allowed, {
+    wallet: true,
+    earn: true,
+    swap: true,
+    perps: false,
+    predictions: true
+  });
+
+  const blockedUs = harness({
+    policy: policy({
+      features: { earn: true, predictions: true },
+      predictions: validPredictions,
+      geo: { wallet: {}, predictions: { 'block US': 'yes' } }
+    }),
+    place: { country: { iso_code: 'US' }, subdivisions: [{ iso_code: 'CA' }] }
+  });
+  assert.deepEqual((await (await blockedUs.request()).json()).allowed, {
+    wallet: true,
+    earn: true,
+    swap: true,
+    perps: false,
+    predictions: false
+  });
+
+  const insecureWs = harness({
+    policy: policy({
+      features: { earn: true, predictions: true },
+      predictions: { apiUrl: 'https://api.hyperliquid.xyz', wsBaseUrl: 'ws://api.hyperliquid.xyz/ws' }
+    })
+  });
+  assert.equal((await (await insecureWs.request()).json()).allowed.predictions, false);
 });
 
 test('old two-decision cache entries cannot authorize wallet access even with a matching policy identity', async () => {
@@ -758,7 +886,13 @@ test('old two-decision cache entries cannot authorize wallet access even with a 
   caller.cache.testnet.allowed = { earn: true, swap: true };
   callerStorage.values.set(callerKey, caller);
   const response = await h.request();
-  assert.deepEqual((await response.json()).allowed, { wallet: true, earn: true, swap: true });
+  assert.deepEqual((await response.json()).allowed, {
+    wallet: true,
+    earn: true,
+    swap: true,
+    perps: false,
+    predictions: false
+  });
   assert.equal(h.paidCalls().length, 2);
 });
 

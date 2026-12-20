@@ -4,6 +4,7 @@ import {
   bridgeConfigCacheKey,
   bridgeConfigUrl,
   fetchAndStoreBridgeConfig,
+  hasPublishedBridgeConfig,
   readStoredBridgeConfig
 } from './source';
 
@@ -33,13 +34,18 @@ const parsed = (version: number) => ({
 // A document an E2E harness serves, pointing at its local fakes.
 const localDoc = (version: number) =>
   doc(version, { 'bridge-providers': { epoch: { allocatorUrl: 'http://127.0.0.1:8548' } } });
-const oneClickDoc = (version: number) =>
+const nearIntentsDoc = (version: number) =>
   doc(version, {
     network: 'localnet',
-    swap: {
-      oneClick: {
-        serviceUrl: 'http://127.0.0.1:8550',
-        midenAssets: [{ assetId: 'miden:usdc', faucetId: '0x537c15a622074e91188aa894456c52', decimals: 6 }]
+    nearIntents: {
+      serviceUrl: 'http://127.0.0.1:8550',
+      midenAssets: { usdcx: { assetId: 'miden:usdc', faucetId: '0x537c15a622074e91188aa894456c52', decimals: 6 } },
+      chains: {
+        eth: {
+          name: 'Ethereum',
+          addressKind: 'evm',
+          tokens: { ETH: { assetId: 'nep141:eth.omft.near', decimals: 18, miden: ['usdcx'] } }
+        }
       }
     }
   });
@@ -128,30 +134,60 @@ describe('bridgeConfigUrl', () => {
     expect(bridgeConfigCacheKey('devnet')).toBe('bridge_config_v1:devnet');
     expect(BRIDGE_CONFIG_FLOOR_KEY).toBe(FLOOR);
   });
+
+  // Every E2E build that serves its own document is a development build (`MODE_ENV` defaults to `development`), and
+  // the E2E suites read and clear the stored config under these plain keys.
+  it('keeps the same keys in a development build that serves its own document', () => {
+    const savedMode = process.env.MODE_ENV;
+    process.env.MODE_ENV = 'development';
+    setEnv('true', SERVED_BASE);
+    try {
+      jest.isolateModules(() => {
+        const fresh = jest.requireActual<typeof import('./source')>('./source');
+        expect(fresh.bridgeConfigCacheKey('testnet')).toBe('bridge_config_v1:testnet');
+        expect(fresh.BRIDGE_CONFIG_FLOOR_KEY).toBe(FLOOR);
+      });
+    } finally {
+      if (savedMode === undefined) delete process.env.MODE_ENV;
+      else process.env.MODE_ENV = savedMode;
+    }
+  });
+  it('reports published config presence for non-localnet networks and E2E localnet overrides', () => {
+    expect(hasPublishedBridgeConfig('mainnet')).toBe(true);
+    expect(hasPublishedBridgeConfig('testnet')).toBe(true);
+    expect(hasPublishedBridgeConfig('devnet')).toBe(true);
+    expect(hasPublishedBridgeConfig('localnet')).toBe(false);
+    setEnv('true', SERVED_BASE);
+    expect(hasPublishedBridgeConfig('localnet')).toBe(true);
+    setEnv('false', SERVED_BASE);
+    expect(hasPublishedBridgeConfig('localnet')).toBe(false);
+  });
 });
 
 describe('fetchAndStoreBridgeConfig', () => {
-  it('keeps localnet 1Click hidden without the dedicated E2E compile flags', async () => {
+  it('keeps localnet NEAR Intents hidden without the dedicated E2E compile flags', async () => {
     setEnv('true', `${SERVED_BASE}/`, undefined, 'localhost');
     setup();
-    fetchMock.mockResolvedValue(response(oneClickDoc(1)));
-    await expect(fetchAndStoreBridgeConfig('localnet')).resolves.toMatchObject({ config: { swap: {} } });
+    fetchMock.mockResolvedValue(response(nearIntentsDoc(1)));
+    const { config } = await fetchAndStoreBridgeConfig('localnet');
+    expect(config.nearIntents).toBeUndefined();
   });
 
-  it('allows localnet 1Click only when both E2E gates and the localhost build target are explicit', async () => {
+  it('allows localnet NEAR Intents only when both E2E gates and the localhost build target are explicit', async () => {
     setEnv('true', `${SERVED_BASE}/`, 'true', 'localhost');
     setup();
-    fetchMock.mockResolvedValue(response(oneClickDoc(1)));
+    fetchMock.mockResolvedValue(response(nearIntentsDoc(1)));
     await expect(fetchAndStoreBridgeConfig('localnet')).resolves.toMatchObject({
-      config: { swap: { oneClick: { serviceUrl: 'http://127.0.0.1:8550' } } }
+      config: { nearIntents: { serviceUrl: 'http://127.0.0.1:8550' } }
     });
   });
 
-  it('keeps localnet 1Click hidden when the build network is not localhost', async () => {
+  it('keeps localnet NEAR Intents hidden when the build network is not localhost', async () => {
     setEnv('true', `${SERVED_BASE}/`, 'true', 'testnet');
     setup();
-    fetchMock.mockResolvedValue(response(oneClickDoc(1)));
-    await expect(fetchAndStoreBridgeConfig('localnet')).resolves.toMatchObject({ config: { swap: {} } });
+    fetchMock.mockResolvedValue(response(nearIntentsDoc(1)));
+    const { config } = await fetchAndStoreBridgeConfig('localnet');
+    expect(config.nearIntents).toBeUndefined();
   });
 
   it('fetches past the browser cache, then stores the body as fetched and raises the floor', async () => {

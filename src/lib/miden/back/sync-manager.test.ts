@@ -13,9 +13,14 @@
 const mockIsExist = jest.fn();
 const mockGetCurrentAccountPublicKey = jest.fn();
 let mockWalletStorageFailure: string | undefined;
+let mockStorageStalled = false;
+let mockCheckStorageImpl: (() => Promise<boolean>) | undefined;
 jest.mock('../storage-health', () => ({
   ...jest.requireActual('../storage-health'),
   getWalletStorageFailure: async () => mockWalletStorageFailure,
+  isStorageStalled: () => mockStorageStalled,
+  isStorageStalledNow: async () => mockStorageStalled,
+  checkStorage: () => (mockCheckStorageImpl ? mockCheckStorageImpl() : Promise.resolve(mockStorageStalled)),
   markWalletStorageUnavailable: async () => {
     mockWalletStorageFailure = 'missing-account';
   }
@@ -121,6 +126,20 @@ const evictSwLockHold = () => {
 let watchdogEvictSwLockHold: (() => void) | null = null;
 // Overridable so a test can evict the hold from INSIDE the client build, which on the
 // inline path is the long await the read's liveness guard exists for.
+const mockRunsWasmInThisRealm = jest.fn(() => true);
+const mockGetBalanceVaultSnapshot = jest.fn();
+jest.mock('./miden-client-proxy', () => {
+  const actual = jest.requireActual('./miden-client-proxy');
+  return {
+    ...actual,
+    runsWasmInThisRealm: () => mockRunsWasmInThisRealm(),
+    midenClientProxy: {
+      ...actual.midenClientProxy,
+      getBalanceVaultSnapshot: (...args: unknown[]) => mockGetBalanceVaultSnapshot(...args)
+    }
+  };
+});
+
 const mockGetMidenClient = jest.fn(async () => mockClient);
 jest.mock('../sdk/miden-client', () => ({
   getMidenClient: () => mockGetMidenClient(),
@@ -285,7 +304,11 @@ jest.mock('../swap/recovered-order-tracking', () => ({
 
 // The real settlement, recording what the lap hands it: the lap must pass the classification's own clock and
 // prepared reclaims on to the reconcile, or the zero-fill reclaim never reaches the queue.
-const mockSettlementSeen: { classify: Array<{ args: unknown[]; result: any }>; reconcile: unknown[][] } = {
+const mockSettlementSeen: {
+  classify: Array<{ args: unknown[]; result: any }>;
+  reconcile: unknown[][];
+  classifyOverride?: (...args: unknown[]) => Promise<any>;
+} = {
   classify: [],
   reconcile: []
 };
@@ -294,7 +317,9 @@ jest.mock('../swap/settlement', () => {
   return {
     ...actual,
     classifySwapSettlementSnapshot: async (...args: unknown[]) => {
-      const result = await actual.classifySwapSettlementSnapshot(...args);
+      const result = mockSettlementSeen.classifyOverride
+        ? await mockSettlementSeen.classifyOverride(...args)
+        : await actual.classifySwapSettlementSnapshot(...args);
       mockSettlementSeen.classify.push({ args, result });
       return result;
     },
@@ -382,11 +407,10 @@ beforeEach(() => {
   mockGetCurrentAccountPublicKey.mockResolvedValue('pk-1');
   mockClient.syncState.mockResolvedValue(undefined);
   mockClient.getConsumableNoteDtos.mockResolvedValue([]);
-  mockClient.getAccount.mockImplementation(async () =>
-    mockStoreAccounts.length
-      ? { nonce: () => ({ asInt: () => 0n }), vault: () => ({ fungibleAssets: () => [] }) }
-      : null
-  );
+  mockClient.getAccount.mockResolvedValue(null);
+  mockGetBalanceVaultSnapshot
+    .mockReset()
+    .mockImplementation(async () => (mockStoreAccounts.length ? { vaultAssets: [], accountNonce: '0' } : null));
   mockFetchTokenMetadata.mockResolvedValue({
     decimals: 6,
     symbol: 'TOK',
@@ -442,7 +466,7 @@ describe('computeSyncBackoffMs (gap 14 — exponential backoff + jitter)', () =>
 describe('doSync', () => {
   it('does not publish zero balances when the vault account is missing from IndexedDB', async () => {
     mockStoreAccounts = [{ publicKey: 'pk-1' }];
-    mockClient.getAccount.mockResolvedValueOnce(null);
+    mockGetBalanceVaultSnapshot.mockResolvedValueOnce(null);
 
     await doSync();
 
@@ -464,8 +488,12 @@ describe('doSync', () => {
     expect(mockClient.getConsumableNoteDtos).not.toHaveBeenCalled();
   });
 
-  it('reads notes and vault assets, enriches with metadata, and writes to chrome.storage', async () => {
+  it('publishes the selective vault snapshot with enriched notes and balances without loading the full account', async () => {
     mockClient.getConsumableNoteDtos.mockResolvedValueOnce([fakeNote({ id: 'n1', faucetId: 'f1' })]);
+    mockGetBalanceVaultSnapshot.mockResolvedValueOnce({
+      accountNonce: '5',
+      vaultAssets: [{ faucetId: 'f2', amountBaseUnits: '200' }]
+    });
     mockClient.getAccount.mockResolvedValueOnce({
       nonce: () => ({ asInt: () => 5n }),
       vault: () => ({
@@ -484,15 +512,28 @@ describe('doSync', () => {
     // The second argument is the sync's own `stillOurs` check, forwarded into the
     // read so the reach-through past its internal await is guarded too.
     expect(mockClient.getConsumableNoteDtos).toHaveBeenCalledWith('pk-1', expect.any(Function));
-    expect(mockClient.getAccount).toHaveBeenCalledWith('pk-1');
+    expect(mockGetBalanceVaultSnapshot).toHaveBeenCalledWith('pk-1', expect.any(Function));
+    expect(mockClient.getAccount).not.toHaveBeenCalled();
     expect(mockFetchTokenMetadata).toHaveBeenCalledWith('f1');
     expect(mockFetchTokenMetadata).toHaveBeenCalledWith('f2');
     expect(mockStorageSet).toHaveBeenCalledWith(
       expect.objectContaining({
         miden_cached_consumable_notes: expect.any(Array),
+        sidebar_sync_vault: {
+          accountId: 'pk-1',
+          effectiveNetwork: 'testnet',
+          rpcUrl: expect.any(String),
+          vaultKey: '["f2","200"]'
+        },
         miden_sync_data: expect.objectContaining({
           accountPublicKey: 'pk-1',
-          balanceSnapshot: { network: 'testnet', accountNonce: '5' }
+          balanceSnapshot: expect.objectContaining({
+            network: 'testnet',
+            accountNonce: '5',
+            effectiveNetwork: 'testnet',
+            rpcUrl: expect.any(String),
+            capturedAt: expect.any(Number)
+          })
         })
       })
     );
@@ -502,6 +543,8 @@ describe('doSync', () => {
         miden_sync_data: expect.objectContaining({
           vaultAssets: expect.arrayContaining([
             expect.objectContaining({
+              faucetId: 'f2',
+              amountBaseUnits: '200',
               metadata: expect.objectContaining({ name: 'Token', description: 'A test token' })
             })
           ])
@@ -646,7 +689,19 @@ describe('doSync', () => {
     // and its genesis fetch goes to the node that just parked. Left on the default
     // backstop it held this realm's only WASM mutex for 300s on top of [Lock 1]'s
     // 120s — worse than the 30s timeout it replaced (#777).
-    expect(lockOptionsSeen[1]).toEqual({ watchdogMs: WASM_LOCK_SYNC_WATCHDOG_MS, label: 'sw-notes-read' });
+    expect(lockOptionsSeen[1]).toEqual({
+      watchdogMs: WASM_LOCK_SYNC_WATCHDOG_MS,
+      label: 'sw-notes-read',
+      queueKind: 'note-refresh'
+    });
+  });
+
+  it('labels both offscreen sync holds without setting the inline watchdog', async () => {
+    mockRunsWasmInThisRealm.mockReturnValueOnce(false);
+    lockOptionsSeen.length = 0;
+    await doSync();
+
+    expect(lockOptionsSeen).toEqual([{ label: 'sw-sync' }, { label: 'sw-notes-read', queueKind: 'note-refresh' }]);
   });
 
   it('skips the downstream note read for the lap whose INLINE sync hold was evicted (#777)', async () => {
@@ -685,7 +740,7 @@ describe('doSync', () => {
     mockClient.syncState.mockReset();
     mockClient.syncState.mockResolvedValue(undefined);
     mockClient.getConsumableNoteDtos.mockClear();
-    mockClient.getAccount.mockClear();
+    mockGetBalanceVaultSnapshot.mockClear();
     // The read's own hold is the second one, so let the sync's build through and evict
     // during the read's.
     let builds = 0;
@@ -744,13 +799,13 @@ describe('doSync', () => {
   it('stops the note read at the FIRST WASM call after an eviction mid-read (#777)', async () => {
     // The build is not the only parking await in this hold: the consumable-note read is
     // itself a network round trip, and an eviction during it releases the mutex while
-    // this callback carries on to `getAccount`. One guard after the build covered the
+    // this callback carries on to the vault read. One guard after the build covered the
     // first of the read's calls and none of the rest.
     jest.spyOn(console, 'warn').mockImplementation();
     mockClient.syncState.mockReset();
     mockClient.syncState.mockResolvedValue(undefined);
     mockClient.getConsumableNoteDtos.mockClear();
-    mockClient.getAccount.mockClear();
+    mockGetBalanceVaultSnapshot.mockClear();
     mockClient.getConsumableNoteDtos.mockImplementationOnce(async () => {
       evictSwLockHold();
       return [];
@@ -759,14 +814,14 @@ describe('doSync', () => {
     await doSync();
 
     expect(mockClient.getConsumableNoteDtos).toHaveBeenCalledTimes(1);
-    // The account read is more WASM on a hold that is no longer ours, so it must not run.
-    expect(mockClient.getAccount).not.toHaveBeenCalled();
+    // The vault read is more WASM on a hold that is no longer ours, so it must not run.
+    expect(mockGetBalanceVaultSnapshot).not.toHaveBeenCalled();
 
-    // Falsifier: with the hold intact the same read goes on to the account.
+    // Falsifier: with the hold intact the same read goes on to the vault.
     mockClient.getConsumableNoteDtos.mockClear();
-    mockClient.getAccount.mockClear();
+    mockGetBalanceVaultSnapshot.mockClear();
     await doSync();
-    expect(mockClient.getAccount).toHaveBeenCalled();
+    expect(mockGetBalanceVaultSnapshot).toHaveBeenCalled();
     jest.restoreAllMocks();
   });
 
@@ -982,7 +1037,7 @@ describe('doSync', () => {
 
   it('does not throw when broadcast fails in the main happy-path branch', async () => {
     mockClient.getConsumableNoteDtos.mockResolvedValueOnce([]);
-    mockClient.getAccount.mockResolvedValueOnce(null);
+    mockGetBalanceVaultSnapshot.mockResolvedValueOnce(null);
     mockMergeAndPersistSeenNoteIds.mockResolvedValueOnce([]);
     mockBroadcast.mockImplementationOnce(() => {
       throw new Error('no ports');
@@ -1297,7 +1352,7 @@ describe('doSync — note metadata branches', () => {
 
   it('handles when no account exists in client (assets array stays empty)', async () => {
     mockClient.getConsumableNoteDtos.mockResolvedValueOnce([]);
-    mockClient.getAccount.mockResolvedValueOnce(null);
+    mockGetBalanceVaultSnapshot.mockResolvedValueOnce(null);
     await doSync();
     expect(mockStorageSet).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -1364,6 +1419,66 @@ describe('doSync — syncState timeout + circuit breaker', () => {
       await Promise.all([active, forced]);
 
       expect(mockClient.syncState).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  it('a stalled-storage failure is no node outage: no failure streak, breaker window or banner, and nothing past it runs', async () => {
+    await jest.isolateModulesAsync(async () => {
+      const warnSpy = jest.spyOn(console, 'warn').mockImplementation();
+      const { StorageStalledError } = jest.requireActual('lib/miden/storage-health');
+      mockClient.syncState.mockReset();
+      mockClient.syncState.mockRejectedValue(new StorageStalledError());
+
+      const { doSync: isolated } = await import('./sync-manager');
+      for (let i = 0; i < 5; i++) await isolated();
+
+      expect(mockMarkConnectivityIssue).not.toHaveBeenCalled();
+      expect(warnSpy).not.toHaveBeenCalledWith(expect.stringContaining('circuit breaker open'));
+      expect(mockClient.getConsumableNoteDtos).not.toHaveBeenCalled();
+      expect(mockBroadcast).toHaveBeenCalledTimes(5);
+      warnSpy.mockRestore();
+    });
+  });
+
+  it('a watchdog eviction is probed afresh, and a stall is no node failure', async () => {
+    await jest.isolateModulesAsync(async () => {
+      const warnSpy = jest.spyOn(console, 'warn').mockImplementation();
+      const probe = jest.fn(async () => true);
+      mockCheckStorageImpl = probe;
+      const { WasmClientPoisonedError } = jest.requireActual('../sdk/wasm-client-poison');
+      mockClient.syncState.mockReset();
+      mockClient.syncState.mockRejectedValue(new WasmClientPoisonedError('watchdog'));
+
+      const { doSync: isolated } = await import('./sync-manager');
+      try {
+        for (let i = 0; i < 4; i++) await isolated();
+      } finally {
+        mockCheckStorageImpl = undefined;
+      }
+
+      expect(probe).toHaveBeenCalledTimes(4);
+      expect(mockMarkConnectivityIssue).not.toHaveBeenCalled();
+      expect(warnSpy).not.toHaveBeenCalledWith(expect.stringContaining('circuit breaker open'));
+      warnSpy.mockRestore();
+    });
+  });
+
+  it('while storage is stalled a lap neither reads the vault, syncs nor runs the reaper', async () => {
+    await jest.isolateModulesAsync(async () => {
+      mockStorageStalled = true;
+      mockClient.syncState.mockReset();
+
+      const { doSync: isolated } = await import('./sync-manager');
+      try {
+        await isolated();
+      } finally {
+        mockStorageStalled = false;
+      }
+
+      expect(mockIsExist).not.toHaveBeenCalled();
+      expect(mockClient.syncState).not.toHaveBeenCalled();
+      expect(mockTrimResultBytes).not.toHaveBeenCalled();
+      expect(mockBroadcast).toHaveBeenCalledTimes(1);
     });
   });
 
@@ -1802,6 +1917,48 @@ describe('doSync — native-note auto-consume', () => {
     await doSync();
     expect(mockInitiateConsumeBatch).toHaveBeenCalledTimes(1);
     expect(mockInitiateConsumeBatch.mock.calls[0]?.[1]).toEqual([expect.objectContaining({ id: 'payment' })]);
+  });
+
+  it('never claims the payback of a swap order that another device of the account placed', async () => {
+    mockIsAutoConsumeAsync.mockResolvedValue(true);
+    mockGetFaucetIdSetting.mockResolvedValue('native-faucet');
+    mockBaseFee = 7;
+    // A native standard payment with the order's attachment. This device holds no such order, so the device that
+    // placed it settles the payback, and here it stays a transfer to accept by hand.
+    mockClient.getConsumableNoteDtos.mockResolvedValueOnce([
+      fakeNote({ id: 'payment', faucetId: 'native-faucet', amount: '1000000' }),
+      {
+        ...fakeNote({ id: 'peer-payback', faucetId: 'native-faucet', amount: '1000000' }),
+        swapAttachment: { orderId: '77', depth: 1 }
+      }
+    ]);
+    await doSync();
+    expect(mockInitiateConsumeBatch).toHaveBeenCalledTimes(1);
+    expect(mockInitiateConsumeBatch.mock.calls[0]?.[1]).toEqual([expect.objectContaining({ id: 'payment' })]);
+  });
+
+  it('does not record a held-back peer swap payback as seen, so it is announced only after its hold', async () => {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const peerPayback = (id: string, blockNum: number) => ({
+      ...fakeNote({ id, faucetId: 'f1' }),
+      swapAttachment: { orderId: '901', depth: 1 },
+      blockNum
+    });
+    mockClient.getConsumableNoteDtos.mockResolvedValueOnce([
+      fakeNote({ id: 'payment', faucetId: 'f1' }),
+      peerPayback('fresh-payback', 10),
+      peerPayback('old-payback', 11)
+    ]);
+    mockGetBlockTimestamps.mockResolvedValueOnce(
+      new Map([
+        [10, nowSec - 30],
+        [11, nowSec - 3600]
+      ])
+    );
+
+    await doSync();
+
+    expect(mockMergeAndPersistSeenNoteIds).toHaveBeenCalledWith(['payment', 'old-payback']);
   });
 
   it('fee identity: service worker auto-consumes actual native A instead of legacy B', async () => {
@@ -2819,6 +2976,117 @@ describe('doSync - expired swap order settlement', () => {
       feeContext.mockReset();
       feeContext.mockImplementation(jest.requireActual('../transaction/claim-fee').readClaimFeeContext);
       undoRealQueue();
+      mockGetMidenClient.mockImplementation(async () => mockClient);
+      await Repo.transactions.clear();
+    }
+  });
+
+  it('excludes swap tip notes from incoming-transfer notifications even when autoConsume is false', async () => {
+    await Repo.transactions.put({
+      ...partFilledOrderRow,
+      extraInputs: { ...partFilledOrderRow.extraInputs, expiresAt: 2_000_000_000, autoConsume: false }
+    });
+    mockGetMidenClient.mockImplementation(async () => ({
+      ...mockClient,
+      client: { pswap: { lineages: async () => [partFilledLineage] } }
+    }));
+    mockClient.getConsumableNoteDtos.mockResolvedValue([
+      fakeNote({ id: 'remainder-tip', faucetId: 'offer', standardPayment: false })
+    ]);
+    mockHasClients.mockReturnValue(false);
+    mockMergeAndPersistSeenNoteIds.mockResolvedValueOnce(['remainder-tip']);
+    const notify = jest.fn();
+    const notificationHost = Reflect.get(globalThis, 'chrome');
+    const previousNotifications = Reflect.get(notificationHost, 'notifications');
+    Reflect.set(notificationHost, 'notifications', { create: notify });
+    try {
+      await doSync();
+      expect(notify).not.toHaveBeenCalled();
+
+      // Even if a tip arrives classified with autoConsume: false (e.g. an uncancelled recovered tip),
+      // managedAutoConsumeIds still excludes role: 'tip' from incoming-transfer notifications.
+      mockSettlementSeen.classifyOverride = async () => ({
+        classified: new Map([
+          [
+            'tip-false',
+            {
+              orderId: '77',
+              depth: 0,
+              role: 'tip',
+              lineageState: 'active',
+              expiresAt: 2_000_000_000,
+              autoConsume: false
+            }
+          ]
+        ]),
+        zeroFillReclaims: new Map(),
+        refusedRecoveredOrders: [],
+        filledOrderIds: new Set()
+      });
+      try {
+        mockClient.getConsumableNoteDtos.mockResolvedValueOnce([
+          fakeNote({ id: 'tip-false', faucetId: 'offer', standardPayment: false })
+        ]);
+        mockMergeAndPersistSeenNoteIds.mockResolvedValueOnce(['tip-false']);
+        await doSync();
+        expect(notify).not.toHaveBeenCalled();
+      } finally {
+        delete mockSettlementSeen.classifyOverride;
+      }
+    } finally {
+      Reflect.set(notificationHost, 'notifications', previousNotifications);
+      mockGetMidenClient.mockImplementation(async () => mockClient);
+      await Repo.transactions.clear();
+    }
+  });
+
+  it('clears expiryTriggeredAt via doSync from filled lineage only when no tip or open reclaim remains', async () => {
+    mockGetMidenClient.mockImplementation(async () => ({
+      ...mockClient,
+      client: { pswap: { lineages: async () => [{ ...partFilledLineage, state: () => 1 }] } }
+    }));
+    const filledManualOrder: ITransaction = {
+      ...partFilledOrderRow,
+      extraInputs: { ...partFilledOrderRow.extraInputs, autoConsume: false, expiryTriggeredAt: 220 }
+    };
+    try {
+      // Tip note still consumable: keep expiryTriggeredAt.
+      await Repo.transactions.put(filledManualOrder);
+      mockClient.getConsumableNoteDtos.mockResolvedValueOnce([
+        fakeNote({ id: 'remainder-tip', faucetId: 'offer', standardPayment: false })
+      ]);
+      await doSync();
+      expect((await Repo.transactions.get('swap-1'))?.extraInputs?.expiryTriggeredAt).toBe(220);
+
+      // Open reclaim consume exists: keep expiryTriggeredAt.
+      await Repo.transactions.put({
+        id: 'reclaim-open',
+        accountId: 'pk-1',
+        type: 'consume',
+        status: ITransactionStatus.Unconfirmed,
+        initiatedAt: 5,
+        displayIcon: 'RECEIVE',
+        noteId: 'remainder-tip',
+        noteIds: ['remainder-tip'],
+        extraInputs: { swapOrderTxId: 'swap-1', swapSettleKind: 'reclaim' }
+      });
+      mockClient.getConsumableNoteDtos.mockResolvedValueOnce([]);
+      await doSync();
+      expect((await Repo.transactions.get('swap-1'))?.extraInputs?.expiryTriggeredAt).toBe(220);
+
+      // Neither tip nor open reclaim remains: clear expiryTriggeredAt from filled lineage.
+      await Repo.transactions.delete('reclaim-open');
+      mockClient.getConsumableNoteDtos.mockResolvedValueOnce([]);
+      await doSync();
+      expect((await Repo.transactions.get('swap-1'))?.extraInputs).not.toHaveProperty('expiryTriggeredAt');
+
+      // When Lock 2 sees no client, the early return still threads an empty filledOrderIds set.
+      mockSettlementSeen.reconcile.length = 0;
+      await Repo.transactions.put(filledManualOrder);
+      mockGetMidenClient.mockResolvedValueOnce(mockClient).mockResolvedValueOnce(null as any);
+      await doSync();
+      expect(mockSettlementSeen.reconcile.at(-1)?.[7]).toEqual(new Set());
+    } finally {
       mockGetMidenClient.mockImplementation(async () => mockClient);
       await Repo.transactions.clear();
     }

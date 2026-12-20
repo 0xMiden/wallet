@@ -67,12 +67,36 @@ jest.mock('lib/store', () => {
 // rather than swallow it — a mock that only calls the fetcher makes the gate untestable.
 const swrConfigSeen: any[] = [];
 // One stable mutate, so a test can see whether a refresh revalidated.
-const mockSwrMutate = jest.fn();
+let latestSwrFetcher: any = null;
+let latestSwrKey: any = null;
+let latestSwrConfig: any = null;
+const mockSwrMutate = jest.fn(() => {
+  if (!latestSwrFetcher) return Promise.resolve(undefined);
+  const result = latestSwrFetcher();
+  if (result instanceof Promise) {
+    const p = result
+      .then((data: any) => {
+        (globalThis as any).__cnTest.lastFetchData = data;
+        (globalThis as any).__cnTest.liveDataByKey[JSON.stringify(latestSwrKey)] = data;
+        return data;
+      })
+      .catch((e: any) => {
+        latestSwrConfig?.onError?.(e);
+        return undefined;
+      });
+    (globalThis as any).__cnTest.lastFetchPromise = p;
+    return p;
+  }
+  return Promise.resolve(result);
+});
 
 jest.mock('lib/swr', () => ({
   useRetryableSWR: jest.fn((_key: any, fetcher: any, config: any) => {
     swrConfigSeen.push(config);
     if (!fetcher) return { data: undefined, mutate: jest.fn(), isLoading: false, isValidating: false };
+    latestSwrFetcher = fetcher;
+    latestSwrKey = _key;
+    latestSwrConfig = config;
     // Run the fetcher and expose its settlement promise so tests can await it.
     // On rejection, drive the onError callback like real SWR would.
     const result = fetcher();
@@ -172,6 +196,8 @@ jest.mock('../metadata', () => ({
 }));
 
 jest.mock('../sdk/helpers', () => ({
+  __esModule: true,
+  ...jest.requireActual('../sdk/helpers'),
   getBech32AddressFromAccountId: (x: any) => (typeof x === 'string' ? x : 'bech-stub')
 }));
 
@@ -605,17 +631,17 @@ describe('useClaimableNotes (extension mode)', () => {
       metadata: { decimals: 6, symbol: 'TOK', name: 'Token' },
       standardPayment
     });
-    const ownTip = {
-      ...synced('own-tip', false),
-      swapOrder: { orderId: '9', depth: 1, role: 'tip', lineageState: 'active', expiresAt: 220, autoConsume: false }
+    const ownPayback = {
+      ...synced('own-payback', false),
+      swapOrder: { orderId: '9', depth: 1, role: 'payback', lineageState: 'active', expiresAt: 220, autoConsume: false }
     };
-    _g.__cnTest.walletState.extensionClaimableNotes = [synced('a', true), ownTip];
+    _g.__cnTest.walletState.extensionClaimableNotes = [synced('a', true), ownPayback];
 
     const { result } = renderHook(() => useClaimableNotes('pk-1'));
 
     expect(result.current.data?.map(note => [note.id, note.standardPayment])).toEqual([
       ['a', true],
-      ['own-tip', false]
+      ['own-payback', false]
     ]);
   });
 
@@ -697,13 +723,29 @@ describe('useClaimableNotes (extension mode)', () => {
         amountBaseUnits: '100',
         senderAddress: 's1',
         noteType: 'public',
-        // A PSWAP tip is no standard payment; its swap order makes it this account's.
         standardPayment: false,
         metadata,
         swapOrder: {
           orderId: '78',
           depth: 0,
           role: 'tip',
+          lineageState: 'active',
+          expiresAt: 220,
+          autoConsume: false
+        }
+      },
+      {
+        id: 'manual-swap-payback',
+        faucetId: 'f1',
+        amountBaseUnits: '100',
+        senderAddress: 's1',
+        noteType: 'public',
+        standardPayment: true,
+        metadata,
+        swapOrder: {
+          orderId: '78',
+          depth: 1,
+          role: 'payback',
           lineageState: 'active',
           expiresAt: 220,
           autoConsume: false
@@ -721,7 +763,37 @@ describe('useClaimableNotes (extension mode)', () => {
     ];
 
     const { result } = renderHook(() => useClaimableNotes('pk-1'));
-    expect(result.current.data?.map(note => note.id)).toEqual(['manual-swap-tip', 'ordinary-same-token-and-amount']);
+    expect(result.current.data?.map(note => note.id)).toEqual([
+      'manual-swap-payback',
+      'ordinary-same-token-and-amount'
+    ]);
+  });
+
+  it('keeps held peer swap paybacks listed with metadata so Pending Activity can show the wait status (#2665)', () => {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const metadata = { name: 'Token', symbol: 'TOK', decimals: 6 };
+    _g.__cnTest.walletState.extensionClaimableNotes = [
+      {
+        id: 'held-peer-payback',
+        faucetId: 'f1',
+        amountBaseUnits: '250',
+        senderAddress: 's1',
+        noteType: 'public',
+        standardPayment: true,
+        peerSwapPayback: true,
+        receivedAt: nowSec - 30,
+        metadata
+      }
+    ];
+
+    const { result } = renderHook(() => useClaimableNotes('pk-1'));
+    expect(result.current.data).toEqual([
+      expect.objectContaining({
+        id: 'held-peer-payback',
+        peerSwapPayback: true,
+        receivedAt: nowSec - 30
+      })
+    ]);
   });
 
   it('mutate triggers a SyncRequest via intercom', async () => {
@@ -1200,6 +1272,53 @@ describe('useClaimableNotes (local mode — mobile/desktop)', () => {
     }
   });
 
+  it('hides tip notes of an Auto accept off order while listing its paybacks on the live read', async () => {
+    await Repo.transactions.put({
+      id: 'swap-manual',
+      accountId: 'pk-1',
+      type: 'swap',
+      status: ITransactionStatus.Completed,
+      initiatedAt: 1,
+      completedAt: 2,
+      displayIcon: 'SWAP',
+      faucetId: 'offer',
+      amount: 50n,
+      extraInputs: {
+        requestedFaucetId: 'miden-faucet',
+        requestedAmount: 50n,
+        orderId: '77',
+        expiresAt: 220,
+        autoConsume: false
+      }
+    });
+    jest.mocked(midenClientProxy.getPswapLineages).mockResolvedValue([
+      {
+        orderId: '77',
+        currentTipNoteId: 'tip',
+        currentDepth: 1,
+        state: 0,
+        remainingOffered: '20',
+        remainingRequested: '20'
+      }
+    ]);
+    _g.__cnTest.metadataCache = { offer: { decimals: 6, symbol: 'OFF', name: 'Offer' } };
+    _g.__cnTest.consumableNotes = [
+      { ...makeMockNote({ id: 'tip', faucetId: 'offer' }), standardPayment: false },
+      payback('payback-1', 'miden-faucet', 1, '30'),
+      makeMockNote({ id: 'payment' })
+    ];
+    try {
+      const notes = await readList();
+
+      expect(notes.map(note => note.id).sort()).toEqual(['payback-1', 'payment']);
+      expect(notes.find(note => note.id === 'payback-1')?.swapOrder).toEqual(
+        expect.objectContaining({ role: 'payback', autoConsume: false })
+      );
+    } finally {
+      await forgetOrder();
+    }
+  });
+
   it('uses the in-progress consume transactions to mark notes as being claimed', async () => {
     _g.__cnTest.consumableNotes = [makeMockNote({ id: 'note-being-claimed' })];
     _g.__cnTest.uncompletedTxs = [{ type: 'consume', noteId: 'note-being-claimed' }];
@@ -1530,24 +1649,42 @@ describe('useClaimableNotes (local mode — mobile/desktop)', () => {
     });
   });
 
-  it("keeps a cached note of the account's own swap order", async () => {
+  it('keeps a cached manual payback while dropping a cached swap tip note', async () => {
     _g.__cnTest.kv[CACHE_KEY] = [
       {
         ...makeCachedNote('tip'),
         standardPayment: false,
         swapOrder: { orderId: '7', depth: 1, role: 'tip', lineageState: 'active', expiresAt: 220, autoConsume: false }
+      },
+      {
+        ...makeCachedNote('payback'),
+        standardPayment: true,
+        swapOrder: {
+          orderId: '7',
+          depth: 1,
+          role: 'payback',
+          lineageState: 'active',
+          expiresAt: 220,
+          autoConsume: false
+        }
       }
     ];
     neverSettlingRead();
     const { result } = renderHook(() => useClaimableNotes('pk-1'));
     await waitFor(() => {
-      expect(result.current.data?.map((n: any) => n.id)).toEqual(['tip']);
+      expect(result.current.data?.map((n: any) => n.id)).toEqual(['payback']);
     });
   });
 
   it('marks cached entries fromCache so every claim gate drops them, and live entries not at all', async () => {
     _g.__cnTest.kv[CACHE_KEY] = [makeCachedNote('cached-1')];
-    neverSettlingRead();
+    let resolveRead!: (notes: any[]) => void;
+    _g.__cnTest.proxyGetConsumableNotes = jest.fn(
+      () =>
+        new Promise(resolve => {
+          resolveRead = resolve;
+        })
+    );
     const { result } = renderHook(() => useClaimableNotes('pk-1'));
     await waitFor(() => {
       expect(result.current.data).toHaveLength(1);
@@ -1556,15 +1693,20 @@ describe('useClaimableNotes (local mode — mobile/desktop)', () => {
 
     // The live read carries no flag, so the same gates admit it.
     _g.__cnTest.consumableNotes = [makeMockNote({ id: 'live-1' })];
-    _g.__cnTest.proxyGetConsumableNotes = jest.fn(async () => _g.__cnTest.consumableNotes);
-    renderHook(() => useClaimableNotes('pk-1'));
+    resolveRead(_g.__cnTest.consumableNotes);
     await _g.__cnTest.lastFetchPromise;
     expect(_g.__cnTest.lastFetchData.map((n: any) => [n.id, n.fromCache])).toEqual([['live-1', undefined]]);
   });
 
   it('reports the persisted list as a fallback until a live read replaces it', async () => {
     _g.__cnTest.kv[CACHE_KEY] = [makeCachedNote('cached-1')];
-    neverSettlingRead();
+    let resolveRead!: (notes: any[]) => void;
+    _g.__cnTest.proxyGetConsumableNotes = jest.fn(
+      () =>
+        new Promise(resolve => {
+          resolveRead = resolve;
+        })
+    );
     const { result, rerender } = renderHook(() => useClaimableNotes('pk-1'));
     await waitFor(() => {
       expect(result.current.data?.map((n: any) => n.id)).toEqual(['cached-1']);
@@ -1572,8 +1714,7 @@ describe('useClaimableNotes (local mode — mobile/desktop)', () => {
     expect(result.current.isFallback).toBe(true);
 
     _g.__cnTest.consumableNotes = [makeMockNote({ id: 'live-1' })];
-    _g.__cnTest.proxyGetConsumableNotes = jest.fn(async () => _g.__cnTest.consumableNotes);
-    rerender();
+    resolveRead(_g.__cnTest.consumableNotes);
     await _g.__cnTest.lastFetchPromise;
     rerender();
     expect(result.current.data?.map((n: any) => n.id)).toEqual(['live-1']);
@@ -1606,6 +1747,42 @@ describe('useClaimableNotes (local mode — mobile/desktop)', () => {
     const ids = (notes: Array<{ id: string }> | undefined) => (notes ?? []).map(note => note.id);
     expect(ids(result.current.data)).toEqual(['payment']);
     await waitFor(() => expect(ids(_g.__cnTest.kv[CACHE_KEY])).toEqual(['payment']));
+  });
+
+  it('keeps a held peer swap payback listed with peerSwapPayback and receivedAt so Pending Activity can show its wait (#2665)', async () => {
+    const nowSec = Math.floor(Date.now() / 1000);
+    _g.__cnTest.getBlockTimestamps = jest.fn(
+      async () =>
+        new Map([
+          [10, nowSec - 30],
+          [11, nowSec - 3600]
+        ])
+    );
+    // This device holds no order 901, so each payback of it is a peer's.
+    const peerPayback = (id: string, blockNum?: number) => ({
+      ...makeMockNote({ id }),
+      swapAttachment: { orderId: '901', depth: 1 },
+      blockNum
+    });
+    _g.__cnTest.consumableNotes = [
+      makeMockNote({ id: 'payment' }),
+      peerPayback('fresh-payback', 10),
+      peerPayback('old-payback', 11),
+      // No receive time is known, so the note is shown without a wait: a failed block-time read never holds a note.
+      peerPayback('undated-payback')
+    ];
+    const { result, rerender } = renderHook(() => useClaimableNotes('pk-1'));
+    await _g.__cnTest.lastFetchPromise;
+    rerender();
+
+    const ids = (result.current.data ?? []).map(note => note.id).sort();
+    expect(ids).toEqual(['fresh-payback', 'old-payback', 'payment', 'undated-payback']);
+    expect(result.current.data?.find(note => note.id === 'fresh-payback')).toMatchObject({
+      peerSwapPayback: true,
+      receivedAt: nowSec - 30
+    });
+    expect(result.current.data?.find(note => note.id === 'old-payback')).toMatchObject({ peerSwapPayback: true });
+    expect(result.current.data?.find(note => note.id === 'payment')?.peerSwapPayback).toBeUndefined();
   });
 
   it('live single-asset notes preserve explicit asset knowledge', async () => {
@@ -1666,6 +1843,13 @@ describe('useClaimableNotes (local mode — mobile/desktop)', () => {
       expect(result.current.data?.map((n: any) => n.id)).toEqual(['chain-a']);
     });
 
+    let resolveChainB!: (notes: any[]) => void;
+    _g.__cnTest.proxyGetConsumableNotes = jest.fn(
+      () =>
+        new Promise(resolve => {
+          resolveChainB = resolve;
+        })
+    );
     _g.__cnTest.rpcUrl = 'https://rpc-b.example';
     rerender();
     expect(result.current.data).toBeUndefined();
@@ -1673,8 +1857,7 @@ describe('useClaimableNotes (local mode — mobile/desktop)', () => {
     expect(result.current.data).toBeUndefined();
 
     _g.__cnTest.consumableNotes = [makeMockNote({ id: 'chain-b' })];
-    _g.__cnTest.proxyGetConsumableNotes = jest.fn(async () => _g.__cnTest.consumableNotes);
-    rerender();
+    resolveChainB(_g.__cnTest.consumableNotes);
     await _g.__cnTest.lastFetchPromise;
     rerender();
     const chainBKey = 'claimable_notes:v1:https://rpc-b.example|testnet:pk-1';
@@ -1772,16 +1955,23 @@ describe('useClaimableNotes (local mode — mobile/desktop)', () => {
     await _g.__cnTest.lastFetchPromise;
     rerender();
     await waitFor(() => expect(_g.__cnTest.puts).toBe(1));
+    await _g.__cnTest.lastFetchPromise;
+    await Promise.resolve();
+    await Promise.resolve();
 
     _g.__cnTest.consumableNotes = [makeMockNote({ id: 'second' })];
     rerender();
     await _g.__cnTest.lastFetchPromise;
+    await Promise.resolve();
+    await Promise.resolve();
     rerender();
     await waitFor(() => expect(_g.__cnTest.puts).toBe(2));
 
     failFirstWrite(new Error('Storage unavailable'));
     await new Promise(resolve => setTimeout(resolve, 0));
     await _g.__cnTest.lastFetchPromise;
+    await Promise.resolve();
+    await Promise.resolve();
     rerender();
     await new Promise(resolve => setTimeout(resolve, 0));
     expect(_g.__cnTest.puts).toBe(2);
@@ -1807,7 +1997,13 @@ describe('useClaimableNotes (local mode — mobile/desktop)', () => {
       makeCachedNote('newest', 30),
       makeCachedNote('a-note', 10)
     ];
-    neverSettlingRead();
+    let resolveRead!: (notes: any[]) => void;
+    _g.__cnTest.proxyGetConsumableNotes = jest.fn(
+      () =>
+        new Promise(resolve => {
+          resolveRead = resolve;
+        })
+    );
     const { result } = renderHook(() => useClaimableNotes('pk-1'));
     await waitFor(() => {
       expect(result.current.data?.map((n: any) => n.id)).toEqual(['newest', 'a-note', 'b-note']);
@@ -1828,8 +2024,7 @@ describe('useClaimableNotes (local mode — mobile/desktop)', () => {
           [2, 30]
         ])
     );
-    _g.__cnTest.proxyGetConsumableNotes = jest.fn(async () => _g.__cnTest.consumableNotes);
-    renderHook(() => useClaimableNotes('pk-1'));
+    resolveRead(_g.__cnTest.consumableNotes);
     await _g.__cnTest.lastFetchPromise;
     expect(_g.__cnTest.getBlockTimestamps).toHaveBeenCalledWith([1, 3, 1, 2], 'https://rpc-a.example');
     expect(_g.__cnTest.lastFetchData.map((n: any) => [n.id, n.receivedAt])).toEqual([
@@ -1851,12 +2046,19 @@ describe('useClaimableNotes (local mode — mobile/desktop)', () => {
 
 describe('useClaimableNotes note refresh while the pager moves', () => {
   const mutate = () => mockSwrMutate;
-  const setup = () => {
+  const setup = async () => {
     jest.useFakeTimers();
     _resetInteractionPriorityForTest();
     _g.__cnTest.isExtension = false;
+    _g.__cnTest.proxyGetConsumableNotes = jest.fn(async () => []);
     const view = renderHook(() => useClaimableNotes('pk-1'));
+    await act(async () => {
+      await _g.__cnTest.lastFetchPromise;
+      await Promise.resolve();
+      await Promise.resolve();
+    });
     mutate().mockClear();
+    _g.__cnTest.proxyGetConsumableNotes.mockClear();
     return view;
   };
 
@@ -1866,66 +2068,81 @@ describe('useClaimableNotes note refresh while the pager moves', () => {
   });
 
   it('revalidates at once when idle', async () => {
-    setup();
+    await setup();
     await act(async () => {
       requestNotesRefresh();
+      await _g.__cnTest.lastFetchPromise;
     });
     expect(mutate()).toHaveBeenCalledTimes(1);
+    expect(_g.__cnTest.proxyGetConsumableNotes).toHaveBeenCalledTimes(1);
   });
 
   it('holds the revalidation while an interaction is active, then runs it once the interaction ends', async () => {
-    setup();
+    await setup();
     const end = beginInteraction();
     await act(async () => {
       requestNotesRefresh();
       jest.advanceTimersByTime(1000);
     });
-    expect(mutate()).not.toHaveBeenCalled();
+    expect(_g.__cnTest.proxyGetConsumableNotes).not.toHaveBeenCalled();
 
     await act(async () => {
       end();
       jest.advanceTimersByTime(50);
     });
-    expect(mutate()).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      await _g.__cnTest.lastFetchPromise;
+    });
+    expect(_g.__cnTest.proxyGetConsumableNotes).toHaveBeenCalledTimes(1);
   });
 
   it('revalidates at the cap when the interaction never ends', async () => {
-    setup();
+    await setup();
     beginInteraction();
     await act(async () => {
       requestNotesRefresh();
       jest.advanceTimersByTime(1400);
     });
-    expect(mutate()).not.toHaveBeenCalled();
+    expect(_g.__cnTest.proxyGetConsumableNotes).not.toHaveBeenCalled();
 
     await act(async () => {
       jest.advanceTimersByTime(200);
     });
-    expect(mutate()).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      await _g.__cnTest.lastFetchPromise;
+    });
+    expect(_g.__cnTest.proxyGetConsumableNotes).toHaveBeenCalledTimes(1);
   });
 
   it('coalesces refreshes that arrive during one wait into a single revalidation', async () => {
-    setup();
+    await setup();
     const end = beginInteraction();
     await act(async () => {
       requestNotesRefresh();
       requestNotesRefresh();
       requestNotesRefresh();
     });
+    expect(_g.__cnTest.proxyGetConsumableNotes).not.toHaveBeenCalled();
     await act(async () => {
       end();
       jest.advanceTimersByTime(50);
     });
-    expect(mutate()).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      await _g.__cnTest.lastFetchPromise;
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(_g.__cnTest.proxyGetConsumableNotes).toHaveBeenCalledTimes(1);
 
     await act(async () => {
       requestNotesRefresh();
+      await _g.__cnTest.lastFetchPromise;
     });
-    expect(mutate()).toHaveBeenCalledTimes(2);
+    expect(_g.__cnTest.proxyGetConsumableNotes).toHaveBeenCalledTimes(2);
   });
 
   it('does not revalidate a deferred refresh after unmount', async () => {
-    const { unmount } = setup();
+    const { unmount } = await setup();
     const end = beginInteraction();
     await act(async () => {
       requestNotesRefresh();
@@ -1935,7 +2152,7 @@ describe('useClaimableNotes note refresh while the pager moves', () => {
       end();
       jest.advanceTimersByTime(50);
     });
-    expect(mutate()).not.toHaveBeenCalled();
+    expect(_g.__cnTest.proxyGetConsumableNotes).not.toHaveBeenCalled();
   });
 
   it('holds a read, the 5s poll included, until the pager gesture ends', async () => {

@@ -9,17 +9,20 @@
  * `setAssetsMetadata` alone - never onto the row - so resolving from `t.metadata.symbol` by itself
  * returns 0 for exactly the CLI-deployed faucet every spec trades.
  */
-export function buildBalanceTotalScript(tokenSymbol?: string): string {
+export function buildBalanceTotalScript(tokenSymbol?: string, accountPublicKey?: string): string {
   const wanted = tokenSymbol === undefined ? '' : tokenSymbol.toUpperCase();
+  const account = accountPublicKey ?? '';
   return (
     `var s = window.__TEST_STORE__; ` +
     `if (!s) return 0; ` +
     `var st = s.getState(); ` +
     `var want = ${JSON.stringify(wanted)}; ` +
+    `var accountFilter = ${JSON.stringify(account)}; ` +
     `var meta = st.assetsMetadata || {}; ` +
     `var total = 0; ` +
     `var balances = st.balances || {}; ` +
     `for (var k in balances) { ` +
+    `  if (accountFilter && k !== accountFilter) continue; ` +
     `  var list = balances[k]; ` +
     `  if (!Array.isArray(list)) continue; ` +
     `  for (var i = 0; i < list.length; i++) { ` +

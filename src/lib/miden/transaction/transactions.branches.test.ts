@@ -82,7 +82,14 @@ jest.mock('lib/miden/repo', () => {
       _table: unknown,
       indexName: string,
       reverse: boolean,
-      bound?: { lower?: number; lowerOpen?: boolean; upper?: number; upperOpen?: boolean }
+      bound?: {
+        lower?: number;
+        lowerOpen?: boolean;
+        upper?: number;
+        upperOpen?: boolean;
+        resumeAt?: { key: number; primaryKey: string };
+        resumeAfter?: { key: number; primaryKey: string };
+      }
     ) => {
       const keyOf = (tx: ITransaction): number | undefined => {
         const value =
@@ -103,6 +110,21 @@ jest.mock('lib/miden/repo', () => {
       indexed.sort((a, b) => a.key - b.key || (a.tx.id < b.tx.id ? -1 : a.tx.id > b.tx.id ? 1 : 0));
       const rows = indexed.map(entry => entry.tx);
       if (reverse) rows.reverse();
+      const target = bound?.resumeAfter ?? bound?.resumeAt;
+      if (target !== undefined) {
+        const inclusive = bound?.resumeAfter === undefined;
+        const cmpEntry = (tx: ITransaction): number => {
+          const key = keyOf(tx) ?? 0;
+          if (key !== target.key) return key < target.key ? -1 : 1;
+          return tx.id < target.primaryKey ? -1 : tx.id > target.primaryKey ? 1 : 0;
+        };
+        const firstIdx = rows.findIndex(tx => {
+          const order = reverse ? -cmpEntry(tx) : cmpEntry(tx);
+          return inclusive ? order >= 0 : order > 0;
+        });
+        if (firstIdx === -1) return null;
+        rows.splice(0, firstIdx);
+      }
       if (rows.length === 0) return null;
       let index = 0;
       transactionQueryMetrics.rowsVisited += 1;
@@ -271,12 +293,13 @@ jest.mock('../helpers', () => ({
 }));
 
 jest.mock('../sdk/helpers', () => ({
+  __esModule: true,
+  ...jest.requireActual('../sdk/helpers'),
   getBech32AddressFromAccountId: (x: any) => (typeof x === 'string' ? x : 'bech32-stub'),
   // Needed once a test enters the Guardian branch of generateTransaction
   // (isGuardianAccount → true): the per-account lock key is canonicalized and
   // wallet-account matching is done via these helpers.
-  canonicalWalletAccountId: (id: string) => id,
-  sameWalletAccountId: (a: string, b: string) => a === b
+  canonicalWalletAccountId: (id: string) => id
 }));
 
 // The guardian branch wraps generateGuardianTransaction in a per-account lock;
@@ -388,7 +411,7 @@ describe('completeSendTransaction', () => {
     expect(txStore[0]!.status).toBe(ITransactionStatus.Completed);
   });
 
-  it('marks failed when extractFullNote returns undefined for private note', async () => {
+  it('rejects when extractFullNote returns undefined for a private note and writes no Failed row', async () => {
     const tx = makeSendTx({ noteType: NoteTypeEnum.Private });
     txStore.push({ ...tx });
     // Need to make the helpers mock return 'private' for this test
@@ -396,9 +419,11 @@ describe('completeSendTransaction', () => {
     const orig = helpers.toNoteTypeString;
     helpers.toNoteTypeString = () => 'private';
     try {
-      await completeSendTransaction(tx, makeResult({ hasOutputNote: false }));
-      expect(txStore[0]!.status).toBe(ITransactionStatus.Failed);
-      expect(txStore[0]!.displayMessage).toContain('unavailable');
+      await expect(completeSendTransaction(tx, makeResult({ hasOutputNote: false }))).rejects.toThrow(
+        'Missing full note for private send'
+      );
+      expect(txStore[0]!.status).toBe(ITransactionStatus.GeneratingTransaction);
+      expect(txStore[0]!.displayMessage).not.toBe('Send failed: note unavailable');
     } finally {
       helpers.toNoteTypeString = orig;
     }
@@ -661,20 +686,20 @@ describe('completeSendTransaction', () => {
     }
   });
 
-  it('records undelivered when the full note is unavailable for a landed private send', async () => {
-    // Failed, but the transaction LANDED — so a private note exists on chain that
-    // was never relayed. "Failed" and "undelivered" are different claims and only
-    // the second says value is sitting somewhere unreachable.
+  it('rejects when the full note is unavailable for a private send and writes no Failed row', async () => {
+    // The landed arm records the stamp. This direct call throws and writes nothing, so the row stays
+    // unfailed and never shows "Send failed: note unavailable".
     const tx = makeSendTx({ noteType: NoteTypeEnum.Private });
     txStore.push({ ...tx });
     const helpers = require('../helpers');
     const orig = helpers.toNoteTypeString;
     helpers.toNoteTypeString = () => 'private';
     try {
-      await completeSendTransaction(tx, makeResult({ hasOutputNote: false }));
-      expect(txStore[0]!.status).toBe(ITransactionStatus.Failed);
-      expect(txStore[0]!.noteDelivery).toBe('undelivered');
-      expect(txStore[0]!.transactionId).toBeTruthy();
+      await expect(completeSendTransaction(tx, makeResult({ hasOutputNote: false }))).rejects.toThrow(
+        'Missing full note for private send'
+      );
+      expect(txStore[0]!.status).toBe(ITransactionStatus.GeneratingTransaction);
+      expect(txStore[0]!.displayMessage).not.toBe('Send failed: note unavailable');
     } finally {
       helpers.toNoteTypeString = orig;
     }
@@ -1306,6 +1331,47 @@ describe('getSwapSettlementNotes', () => {
     expect(notes.settledTransactions.map(tx => tx.id)).toEqual(['c-1']);
     expect(notes.settledTransactions.flatMap(tx => tx.noteIds)).toEqual(['n-1', 'n-2']);
     expect(notes.reclaimedTransactions[0]?.id).toBe('c-3');
+  });
+
+  it('sums the recorded payback amounts only when each note of the claim has one', async () => {
+    txStore.push(
+      {
+        id: 'c-1',
+        type: 'consume',
+        status: ITransactionStatus.Completed,
+        noteIds: ['n-1', 'n-2'],
+        amount: 1000n,
+        completedAt: 1_700_000_000,
+        extraInputs: {
+          swapOrderTxId: 'swap-1',
+          swapSettleKind: 'settle',
+          swapPaybackAmounts: { 'n-1': '400', 'n-2': '600' }
+        }
+      },
+      {
+        id: 'c-2',
+        type: 'consume',
+        status: ITransactionStatus.Completed,
+        // A claim that also took a note that settlement did not record: its sum can count another source.
+        noteIds: ['n-3', 'n-4'],
+        amount: 900n,
+        completedAt: 1_700_000_050,
+        extraInputs: { swapOrderTxId: 'swap-1', swapSettleKind: 'settle', swapPaybackAmounts: { 'n-3': '500' } }
+      },
+      {
+        id: 'c-3',
+        type: 'consume',
+        status: ITransactionStatus.Completed,
+        noteIds: ['n-5'],
+        completedAt: 1_700_000_100,
+        extraInputs: { swapOrderTxId: 'swap-1', swapSettleKind: 'reclaim', swapPaybackAmounts: { 'n-5': '700' } }
+      }
+    );
+
+    const notes = await getSwapSettlementNotes('swap-1');
+
+    expect(notes.settledTransactions.map(tx => tx.paybackAmount)).toEqual([1000n, undefined]);
+    expect(notes.reclaimedTransactions[0]?.paybackAmount).toBeUndefined();
   });
 
   it('attributes an overlapping note to the earlier consume only', async () => {
@@ -1954,7 +2020,12 @@ describe('generateTransactionsLoop error paths', () => {
       },
       'Swapped'
     ],
-    ['execute', { type: 'execute', requestBytes: new Uint8Array([8]) }, 'Executed']
+    // No private-note count is known, so the execute may owe one.
+    [
+      'execute',
+      { type: 'execute', requestBytes: new Uint8Array([8]) },
+      'Executed - the private note could not be delivered'
+    ]
   ])(
     'labels a landed %s as its completion handler would on the apply-after-submit error (#1233)',
     async (_label, fields, label) => {
@@ -2698,6 +2769,25 @@ describe('safeGenerateTransactionsLoop outcome and the ready predicate (#1266)',
     txStore.push(queued('ready'));
     await expect(safeGenerateTransactionsLoop(dummySign, true, seedWaitingProvider)).resolves.toBe('processed');
     expect(seedWaitingProvider.prepareRecoveryTransaction).toHaveBeenCalledWith('ready');
+  });
+
+  it('lets an incapable processor take the next ordinary row without touching a signature switch', async () => {
+    const rotation = { ...queued('rotation'), type: 'switch-signature-scheme', initiatedAt: nowSec() - 1 };
+    txStore.push(rotation, queued('ordinary'));
+
+    await expect(safeGenerateTransactionsLoop(dummySign, true, seedWaitingProvider)).resolves.toBe('processed');
+
+    expect(seedWaitingProvider.prepareRecoveryTransaction.mock.calls).toEqual([['ordinary']]);
+    expect(rotation.status).toBe(ITransactionStatus.Queued);
+  });
+
+  it('lets the vault-backed processor take a ready signature switch', async () => {
+    txStore.push({ ...queued('rotation'), type: 'switch-signature-scheme' });
+    const provider = { ...seedWaitingProvider, finalizeSignatureSwitch: jest.fn() };
+
+    await expect(safeGenerateTransactionsLoop(dummySign, true, provider)).resolves.toBe('processed');
+
+    expect(seedWaitingProvider.prepareRecoveryTransaction.mock.calls).toEqual([['rotation']]);
   });
 
   // Jest 30 keeps a queued one-shot across clearAllMocks, so a case that stops before its one-shots run drops them

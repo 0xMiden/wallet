@@ -43,6 +43,7 @@ jest.mock('./ios', () => ({
   }
 }));
 jest.mock('./chrome', () => ({
+  ...jest.requireActual<typeof import('./chrome')>('./chrome'),
   ChromeUpdateAdapter: class {
     readonly platform = 'chrome';
     check = async () => ({ status: 'unknown' as const });

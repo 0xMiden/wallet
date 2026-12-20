@@ -3,19 +3,22 @@ import {
   concatHex,
   encodeAbiParameters,
   encodeFunctionData,
+  formatUnits,
   Hash,
   Hex,
   isAddress,
   padHex,
-  parseUnits,
   stringToHex,
   toHex
 } from 'viem';
 
+import { parseArcAmount } from 'lib/bridge/providers/xreserve/deposit-terms';
+import type { OwnedUsdcxDeposit } from 'lib/bridge/providers/xreserve/ownership';
 import type { updateBridgedReceivePhase } from 'lib/miden/activity';
+import type { IUsdcxCctpLeg } from 'lib/miden/db/types';
 import { walletRaised } from 'lib/telemetry/bridge-receive-failure';
 
-import { CctpBurnQuote, fetchCctpBurnQuote } from './cctp';
+import { CctpBurnQuote, fetchCctpBurnQuote, validateCctpBurnQuote } from './cctp';
 import type { UsdcxExecutorSource, UsdcxExecutorTarget } from './constant';
 import {
   CCTP_EXECUTOR_HOOK_NAME,
@@ -214,7 +217,7 @@ export function buildExecutorBurnIntent(
 ): ExecutorBurnIntent {
   if (!isAddress(recoveryAddress)) throw walletRaised(new Error(`Invalid EVM address: ${recoveryAddress}`));
   return {
-    value: parseUnits(amount.trim(), CIRCLE_USDC_DECIMALS),
+    value: parseArcAmount(amount),
     destinationCaller: addressToBytes32(source.target.executor),
     hookData: encodeExecutorHookData(source.target, remoteRecipient, recoveryAddress)
   };
@@ -235,6 +238,36 @@ export function quoteExecutorBurn(source: UsdcxExecutorSource, intent: ExecutorB
   });
 }
 
+export interface ExecutorBurnPlan {
+  intent: ExecutorBurnIntent;
+  quote: CctpBurnQuote;
+}
+
+/** Find a signed burn quote that spends the source budget, including Circle's fee. */
+export async function quoteExecutorBurnForBudget(
+  budget: bigint,
+  source: UsdcxExecutorSource,
+  recipient: Hex,
+  depositor: Address,
+  quoteBurn = quoteExecutorBurn,
+  initialFee = 0n
+): Promise<ExecutorBurnPlan> {
+  let amount = budget - initialFee;
+  let rounded: ExecutorBurnPlan | undefined;
+  for (let attempt = 0; attempt < 4 && amount > 0n; attempt += 1) {
+    const intent = buildExecutorBurnIntent(formatUnits(amount, CIRCLE_USDC_DECIMALS), source, recipient, depositor);
+    const quote = await quoteBurn(source, intent);
+    const remainder = budget - amount - quote.feeTotalAmount;
+    if (remainder === 0n) return { intent, quote };
+    // Circle can round a fee up by one unit when the burn grows by one unit.
+    if (remainder === 1n) rounded = { intent, quote };
+    if (remainder === -1n && rounded?.intent.value === amount - 1n) return rounded;
+    amount += remainder;
+  }
+  if (rounded !== undefined) return rounded;
+  throw new UsdcxForwardQuoteUnavailableError('Circle did not quote a burn within the deposit budget');
+}
+
 /** Build the forwarded burn from its intent and the quote Circle signed for it. */
 export function buildDepositForBurnWithHookAndFeesArgs(
   source: UsdcxExecutorSource,
@@ -253,11 +286,30 @@ export function buildDepositForBurnWithHookAndFeesArgs(
   ];
 }
 
-/** Signs and broadcasts the source-chain transactions. The screen supplies the native or wagmi flavour. */
+/** What the row records with the burn hash: the recipient that the burn signed (lower case) and its CCTP leg. */
+export interface UsdcxBurnFacts {
+  usdcxRemoteRecipient: string;
+  /** The burn's leg: its source domain, a forwarded burn, and the quoted fee it pays on top of the amount. */
+  cctp: Required<Pick<IUsdcxCctpLeg, 'sourceDomain' | 'forwarded' | 'forwardFee'>>;
+}
+
+/** Signs and broadcasts the source-chain transactions. The screen supplies the native, wagmi or relay flavour. */
 export interface UsdcxExecutorSigner {
   approve(spender: Address, value: bigint): Promise<Hash>;
   /** The forwarded burn, through the fee entry point. */
   depositForBurnWithHookAndFees(args: DepositForBurnWithHookAndFeesArgs): Promise<Hash>;
+  /**
+   * Optional. Sends the approval and the forwarded burn as one atomic unit: both execute, or neither, so no receipt
+   * wait comes between them and the burn signs the first quote. When it is set, the deposit uses it and never
+   * `approve` or `depositForBurnWithHookAndFees`. `approval` is null when the allowance covers the burn. `facts` is
+   * what the row records with the burn hash: the signer gets it before it sends, so it can record a reference to the
+   * send with these facts first.
+   */
+  approveAndBurn?(
+    approval: { spender: Address; value: bigint } | null,
+    args: DepositForBurnWithHookAndFeesArgs,
+    facts: UsdcxBurnFacts
+  ): Promise<Hash>;
 }
 
 export interface UsdcxExecutorDepositDeps {
@@ -275,6 +327,9 @@ export interface UsdcxExecutorDepositDeps {
   updatePhase: typeof updateBridgedReceivePhase;
   /** Circle's quote for the forwarded burn; `quoteExecutorBurn` unless a test supplies one. */
   fetchQuote?: (intent: ExecutorBurnIntent) => Promise<CctpBurnQuote>;
+  /** The burn and quote sized to the funds left after the relay fee. */
+  preparedBurn?: ExecutorBurnPlan;
+  owned?: OwnedUsdcxDeposit;
 }
 
 /**
@@ -292,7 +347,8 @@ export interface UsdcxExecutorDepositDeps {
  * quote; the approval covers twice the quoted fee, and a fee beyond that fails the deposit the same way. The
  * approval wait can outlast the balance read too, so the balance is read again once the approval confirms, before the
  * second quote, and a balance short of the second fee fails the deposit after the paid approval with
- * `UsdcxExecutorBalanceTooLowError`, before the burn prompt.
+ * `UsdcxExecutorBalanceTooLowError`, before the burn prompt. A batch signer sends the approval (for the amount plus the
+ * first quote's fee, when the allowance is short) and the burn as one atomic unit, so no second quote is necessary.
  */
 export async function runUsdcxExecutorDeposit(
   trackingTxId: string,
@@ -307,9 +363,19 @@ export async function runUsdcxExecutorDeposit(
     readBalance,
     waitForReceipt,
     updatePhase,
-    fetchQuote = intent => quoteExecutorBurn(source, intent)
+    fetchQuote = intent => quoteExecutorBurn(source, intent),
+    preparedBurn,
+    owned
   }: UsdcxExecutorDepositDeps
 ): Promise<Hash> {
+  const original = owned && { ...owned, operation: structuredClone(owned.operation) };
+  const ownership = original && (await import('lib/bridge/providers/xreserve/ownership'));
+  const assertCurrent = async () => {
+    if (original && ownership) await ownership.assertUsdcxDepositCurrent(original);
+  };
+  if (original && ownership)
+    ownership.assertUsdcxDepositTerms(original, trackingTxId, amount, remoteRecipient, source, depositor);
+  await assertCurrent();
   const intent = buildExecutorBurnIntent(amount, source, remoteRecipient, depositor);
 
   const remoteDomain = midenDomainOf(source);
@@ -319,7 +385,21 @@ export async function runUsdcxExecutorDeposit(
 
   const quoteOrFail = async (): Promise<CctpBurnQuote> => {
     try {
-      return await fetchQuote(intent);
+      if (preparedBurn !== undefined) {
+        const prepared = preparedBurn.intent;
+        if (
+          prepared.value !== intent.value ||
+          prepared.destinationCaller !== intent.destinationCaller ||
+          prepared.hookData !== intent.hookData
+        ) {
+          throw new Error('The prepared Circle quote is for a different burn');
+        }
+        return preparedBurn.quote;
+      }
+      const quote = await fetchQuote(intent);
+      if (original && ownership)
+        ownership.assertUsdcxDepositTerms(original, trackingTxId, amount, remoteRecipient, source, depositor, quote);
+      return quote;
     } catch (error) {
       throw new UsdcxForwardQuoteUnavailableError('the quote request failed', { cause: error });
     }
@@ -339,8 +419,12 @@ export async function runUsdcxExecutorDeposit(
   };
   let quote = await quoteOrFail();
   ensureBalanceCovers(quote, balance);
-  if (feeAllowance < intent.value + quote.feeTotalAmount) {
+  const needsApproval = feeAllowance < intent.value + quote.feeTotalAmount;
+  // A batch signer sends the approval and the burn as one atomic unit, so the first quote is still fresh when the burn
+  // signs: the approval covers exactly the amount and that fee.
+  if (needsApproval && signer.approveAndBurn === undefined) {
     const approvedSpend = intent.value + 2n * quote.feeTotalAmount;
+    await assertCurrent();
     await waitForReceipt(await signer.approve(source.tokenMessengerWithFees, approvedSpend));
     const freshBalance = await readBalance();
     quote = await quoteOrFail();
@@ -350,14 +434,26 @@ export async function runUsdcxExecutorDeposit(
     }
   }
 
-  const burnHash = await signer.depositForBurnWithHookAndFees(
-    buildDepositForBurnWithHookAndFeesArgs(source, intent, quote, depositor)
-  );
-  await updatePhase(trackingTxId, 'submitting', {
-    evmTxHash: burnHash,
+  const burnArgs = buildDepositForBurnWithHookAndFeesArgs(source, intent, quote, depositor);
+  const deadline =
+    original || preparedBurn ? await validateCctpBurnQuote(source.domain, source.irisApi, burnArgs, quote) : undefined;
+  await assertCurrent();
+  if (deadline !== undefined && performance.now() >= deadline)
+    throw new UsdcxForwardQuoteUnavailableError('the reviewed quote expires before the burn can be signed');
+  const forwardFee = quote.feeTotalAmount.toString();
+  const facts: UsdcxBurnFacts = {
     usdcxRemoteRecipient: remoteRecipient.toLowerCase(),
-    cctp: { sourceDomain: source.domain, forwarded: true, forwardFee: quote.feeTotalAmount.toString() }
-  });
+    cctp: { sourceDomain: source.domain, forwarded: true, forwardFee }
+  };
+  const approval = needsApproval
+    ? { spender: source.tokenMessengerWithFees, value: intent.value + quote.feeTotalAmount }
+    : null;
+  const burnHash =
+    signer.approveAndBurn !== undefined
+      ? await signer.approveAndBurn(approval, burnArgs, facts)
+      : await signer.depositForBurnWithHookAndFees(burnArgs);
+  if (original && ownership) await ownership.recordUsdcxDepositHash(original, burnHash, forwardFee);
+  await updatePhase(trackingTxId, 'submitting', { evmTxHash: burnHash, ...facts });
   await waitForReceipt(burnHash);
   await updatePhase(trackingTxId, 'delivering', { evmTxHash: burnHash });
   return burnHash;

@@ -61,9 +61,19 @@ const WIRING_INSIDE_TELEMETRY = 'lib/telemetry/transaction-operation.ts';
  * is. Which is fine — as long as the search for one is confined to the tables
  * that actually feed a reporter, and not to every object literal in the tree.
  */
-const STEP_TABLES: readonly { path: string; accessor: string }[] = [
+const STEP_TABLES: readonly { path: string; accessor: string; consumer?: string }[] = [
   { path: WIRING_INSIDE_TELEMETRY, accessor: 'stepOfStage' },
-  { path: 'app/pages/Welcome.tsx', accessor: 'ONBOARDING_TELEMETRY_STEPS' }
+  { path: 'app/pages/Welcome.tsx', accessor: 'ONBOARDING_TELEMETRY_STEPS' },
+  {
+    path: 'app/templates/EvmConnectModal/deposit-screen-helpers.ts',
+    accessor: 'RECEIVE_STEP_TELEMETRY',
+    consumer: 'stepForReceiveRoute'
+  },
+  {
+    path: 'screens/send-flow/SendManager.tsx',
+    accessor: 'SEND_STEP_TELEMETRY',
+    consumer: 'stepForNavigatorRoute'
+  }
 ];
 
 /** Non-test sources, excluding the telemetry module's own plumbing. */
@@ -95,7 +105,7 @@ const CALL_SITES: readonly { path: string; text: string }[] = sourceFiles(SRC)
  * would have satisfied `review` again. That file is allowed by path instead,
  * which is exact.
  */
-const REPORTS_TELEMETRY = /from 'lib\/telemetry/;
+const REPORTS_TELEMETRY = /from '(?:lib\/telemetry|app\/hooks\/useFundTelemetry)/;
 
 /** Files that report telemetry without importing it, because they ARE it. */
 const INSIDE_TELEMETRY: readonly string[] = [WIRING_INSIDE_TELEMETRY];
@@ -125,6 +135,8 @@ const EVERY_FLOW: Record<TelemetryFlow, TelemetryFlow> = {
   send: 'send',
   swap: 'swap',
   earn: 'earn',
+  perps: 'perps',
+  predictions: 'predictions',
   dapp_connect: 'dapp_connect',
   dapp_tx: 'dapp_tx',
   guardian_rotate: 'guardian_rotate',
@@ -137,6 +149,7 @@ const EVERY_STEP: Record<TelemetryStep, TelemetryStep> = {
   select_amount: 'select_amount',
   select_route: 'select_route',
   review: 'review',
+  status: 'status',
   submitting: 'submitting',
   swap_amounts: 'swap_amounts',
   choose_protection: 'choose_protection',
@@ -167,6 +180,8 @@ const EVERY_OPERATION: Record<TelemetryOperation, TelemetryOperation> = {
   tx_guardian: 'tx_guardian',
   tx_dapp: 'tx_dapp',
   tx_other: 'tx_other',
+  perps_order: 'perps_order',
+  predictions_order: 'predictions_order',
   prove: 'prove',
   service_prover: 'service_prover',
   service_node: 'service_node',
@@ -257,8 +272,23 @@ const isConsumedByAReporter = (accessor: string): boolean =>
  * next line, and `stepOfStage` is called as the value of a `step:` key inside a
  * reporter's argument.
  */
-const isConsumedByAStepReporter = (accessor: string): boolean =>
-  CALL_SITES.some(file => file.text.includes(accessor) && /\.step\(|\bstep:\s/.test(file.text));
+const isConsumedByAStepReporter = (table: { path: string; accessor: string; consumer?: string }): boolean => {
+  if (
+    table.consumer !== undefined &&
+    !new RegExp(String.raw`function\s+${table.consumer}\b[\s\S]{0,160}\b${table.accessor}\[`).test(textOf(table.path))
+  ) {
+    return false;
+  }
+  const lookup = table.consumer ?? table.accessor;
+  const directStepKey = new RegExp(String.raw`\bstep:\s*[^,\n}]*\b${lookup}\(`);
+  const directReporterArg = new RegExp(String.raw`(?:\.(?:step|enterStep)|reportSendStep)\([^)]*\b${lookup}\(`);
+  const localVarReporterArg = new RegExp(
+    String.raw`\bconst\s+(\w+)\s*=\s*${lookup}(?:\[[^\]]+\]|\([^)]*\));[\s\S]{0,120}(?:\.(?:step|enterStep)|reportSendStep)\(\1\)`
+  );
+  return CALL_SITES.some(
+    file => directStepKey.test(file.text) || directReporterArg.test(file.text) || localVarReporterArg.test(file.text)
+  );
+};
 
 describe('every declared operation is actually reported somewhere', () => {
   const reachable = (Object.keys(EVERY_OPERATION) as TelemetryOperation[]).filter(
@@ -337,7 +367,7 @@ describe('every declared step is actually reported somewhere', () => {
     // exactly where they were.
     const inTable = new RegExp(String.raw`:\s*'${step}'`);
     const viaTable = STEP_TABLES.filter(
-      table => inTable.test(textOf(table.path)) && isConsumedByAStepReporter(table.accessor)
+      table => inTable.test(textOf(table.path)) && isConsumedByAStepReporter(table)
     ).map(table => table.path);
 
     expect([...reported, ...viaTable].length).toBeGreaterThan(0);

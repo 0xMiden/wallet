@@ -150,6 +150,8 @@ async function captureGuardianAuthStructureForTest(address: string, account: Sdk
         {
           threshold: number;
           signerCommitments: string[];
+          signerSchemes?: Array<'ecdsa' | 'falcon' | null>;
+          guardianScheme?: 'ecdsa' | 'falcon' | null;
           procedureThresholds: Record<string, number>;
           guardianCommitment?: string;
         }
@@ -160,6 +162,11 @@ async function captureGuardianAuthStructureForTest(address: string, account: Sdk
       [address]: {
         threshold: config.threshold,
         signerCommitments: config.signerCommitments,
+        signerSchemes: config.signerCommitments.map((commitment, index) => {
+          const signer = config.signers?.[index];
+          return signer?.commitment === commitment ? signer.scheme : null;
+        }),
+        guardianScheme: config.guardianScheme,
         procedureThresholds: Object.fromEntries(config.procedureThresholds),
         guardianCommitment: getGuardianCommitmentFromAccount(account)
       }

@@ -16,6 +16,8 @@ import { SubPageLayout, SubPageSection } from 'components/ui/SubPageLayout';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
 import { classifySpendingLimitChange } from 'lib/miden/spending-limits/change';
 import type { SpendingLimitConfiguration, SpendingLimitDraft } from 'lib/miden/spending-limits/types';
+import { usePauseParentEdgeSwipe } from 'lib/mobile/useEdgeSwipeBack';
+import { useMobileBackHandler } from 'lib/mobile/useMobileBackHandler';
 import { useWalletStore } from 'lib/store';
 import { UserErrorId } from 'lib/telemetry/user-visible-error';
 
@@ -220,12 +222,22 @@ const SpendingLimits: FC = () => {
     [persist]
   );
 
+  usePauseParentEdgeSwipe(authenticating || saving);
+  useMobileBackHandler(() => {
+    if (savingRef.current || saving) return true;
+    if (!authenticating) return false;
+    handleAuthentication('cancelled');
+    return true;
+  }, [authenticating, handleAuthentication, saving]);
+
   const ready = !loading && !loadError;
   const currentLimit = configuration === undefined ? undefined : formatLimitUsd(initialValue(configuration.limit));
 
   return (
     <SubPageLayout
       data-testid="spending-limits-settings"
+      onBack={authenticating ? () => handleAuthentication('cancelled') : undefined}
+      backDisabled={saving}
       footer={
         ready && !authenticating ? (
           <Button
@@ -274,6 +286,7 @@ const SpendingLimits: FC = () => {
           {authenticating ? (
             <StrictActionAuthentication
               reason={t('spendingLimitAuthenticationReason')}
+              purpose="change-spending-limit"
               onResult={handleAuthentication}
             />
           ) : (

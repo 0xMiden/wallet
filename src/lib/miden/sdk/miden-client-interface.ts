@@ -3,7 +3,8 @@ import {
   AccountFile,
   type AccountId,
   Address,
-  AuthSecretKey,
+  type AssetVault,
+  type AuthSecretKey,
   Endpoint,
   type ConsumableNoteRecord,
   exportStore,
@@ -41,9 +42,17 @@ import { clearConnectivityIssue, markConnectivityIssue } from 'lib/miden/activit
 import { splitExecutedOutputNotes } from 'lib/miden/activity/fee-notes';
 import { PublicError } from 'lib/miden/back/defaults';
 import { isOffscreenAvailable, proveViaOffscreen } from 'lib/miden/back/offscreen-prover';
+import {
+  buildConsumeClaimRequestFromLink,
+  buildCreateRedPacketRequest,
+  type BuiltCreateRedPacketResult
+} from 'lib/miden/claim-links/lifecycle';
+import { importReconstructedPacketNote, reconstructPacketSlotForReclaim } from 'lib/miden/claim-links/transport';
+import type { BuildClaimPacketCreateInput, IConsumeClaimPacketLink } from 'lib/miden/claim-links/types';
 import { assertSwapAccountBalance, getSwapFeeContextSync, type SwapFeeContext } from 'lib/miden/swap/balance';
+import { UnpostablePrivateOrderError, unpostablePrivateOrderError } from 'lib/miden/swap/order-note-type';
 import { computeSyncBackoffMs, monotonicNowMs } from 'lib/miden/sync-backoff';
-import { isOtherNetworkGuardian } from 'lib/miden-chain/constants';
+import { ensureSdkWasmReady, isOtherNetworkGuardian } from 'lib/miden-chain/constants';
 import {
   getEffectiveFeeFaucetId,
   getEffectiveNetworkName,
@@ -60,7 +69,8 @@ import {
   isOneClickDeadlineError
 } from 'lib/one-click/deadline';
 import { isMobile } from 'lib/platform';
-import type { AuthScheme } from 'lib/shared/types';
+import { u8ToB64 } from 'lib/shared/helpers';
+import type { AuthScheme, BalanceVaultSnapshotDto } from 'lib/shared/types';
 import { annotateCrash, type CrashDiagnostics } from 'lib/telemetry/crash-diagnostics';
 import { reportProve } from 'lib/telemetry/report-operation';
 // Deep path, not the `lib/telemetry` barrel: the barrel re-exports
@@ -74,10 +84,12 @@ import {
 import { wasmStartupEvidence } from 'lib/telemetry/wasm-startup';
 import { WalletType } from 'screens/onboarding/types';
 
-import { applyAfterSubmit } from './apply-after-submit';
+import { applyAfterSubmit, orderNoteBytesOf, requestOrderOf, type RequestOrder } from './apply-after-submit';
 import { COMMIT_WAIT_POLL_INTERVAL_MS, NoteExportType } from './constants';
 import { type ConsumableNoteDto, isStandardPayment, reduceConsumableNoteRecords } from './consumable-notes';
 import { DELEGATED_PROVE_TIMEOUT_MS } from './delegated-prove-timeout';
+import { deriveGuardianColdKey, type DeriveGuardianColdSeed } from './derive-seed';
+import { assertE2eTransactionsAllowed } from './e2e-write-policy';
 import { buildGcSaleRequest } from './gc-sale-request';
 import { decodeGuardianSummary, guardianResultCommitment } from './guardian-history';
 import { NoGuardianAccountsFoundError } from './guardian-recovery-errors';
@@ -105,11 +117,15 @@ import { normalizedCommitment, noteDetailsCommitment } from './note-details-comm
 import { beginProveAttempt } from './prove-telemetry';
 import { readPswapOrderNote } from './pswap-order-note';
 import {
+  errorMessageParts,
+  isAccountNotFoundOnChainError,
   isApplyAfterSubmitError,
   isPipelineKillLink,
   isSubmitCrossingUnrecorded,
   markErrorBeforeSubmit,
-  readWasmHandle
+  markLockEvictedError,
+  readWasmHandle,
+  rethrowTrapOrKill
 } from './sdk-error-code';
 import { pinSdkRecoveryStore, sdkStoreNameFor } from './store-name';
 import { readSubmitEvidence } from './submit-evidence';
@@ -117,7 +133,7 @@ import { bindFeeFaucetClientScope, syncAndRecordFeeFaucet } from './sync-and-rec
 import { awaitTestConsumeAuthorization } from './test-consume-authorization';
 import { awaitTestSendAuthorization } from './test-send-authorization';
 import { observeTransactionExecutionRequest } from './transaction-execution-diagnostics';
-import { WasmClientPoisonedError, wasmClientGeneration } from './wasm-client-poison';
+import { isWasmClientPoisonedError, WasmClientPoisonedError, wasmClientGeneration } from './wasm-client-poison';
 import { ConsumeTransaction, ITransactionStage, SendTransaction, StageDetail, SwapTransaction } from '../db/types';
 // guardian/index is dynamic-imported inside the methods that use it and is never imported
 // statically: miden-client-interface → guardian/index → sdk/miden-client → miden-client-interface
@@ -126,7 +142,7 @@ import { ConsumeTransaction, ITransactionStage, SendTransaction, StageDetail, Sw
 // are statically imported and cycle-safe.
 import {
   createGuardianAccount,
-  getSignerDetailsFromAccount,
+  hasSignerCommitment,
   insertGuardianAccountMonotonically,
   type CreatedGuardianKeys,
   type GuardianCreateKey,
@@ -134,6 +150,7 @@ import {
 } from '../guardian/account';
 import { GuardianHistoryDataError } from '../guardian/history-errors';
 import { withGuardianProbe } from '../guardian/native-http';
+import { normalizeFalconHotSecretKeyHex } from '../guardian/private-key-pair';
 import {
   assertRecoverySignerMatches,
   assertUndeployedStateFromSeed,
@@ -150,8 +167,17 @@ import {
   isPrivateNoteType,
   mayConsume,
   noteConsumeRestriction,
-  reclaimDisabledP2ideTarget
+  reclaimDisabledP2ideTarget,
+  resolveSendReclaimHeight
 } from '../helpers';
+import { WalletStorageUnavailableError } from '../storage-health';
+
+/** Construct a lock/client-replacement poison error tagged as lock-evicted for pre-submit tracking. */
+const evictedPoisonError = (message: string): WasmClientPoisonedError => {
+  const error = new WasmClientPoisonedError('watchdog', new Error(message));
+  markLockEvictedError(error);
+  return error;
+};
 
 export interface GuardianAccountCreationResult {
   accountId: string;
@@ -179,6 +205,43 @@ export interface RecoveredGuardianAccount {
   hdIndex: number;
   coldPublicKey: string;
   coldSecretKeyHex: string;
+  guardianWalletAuthScheme?: AuthScheme;
+}
+
+export type PreparedServedGuardianState = ServedGuardianState & {
+  accountId?: string;
+};
+
+export interface PreparedGuardianSeedEntry {
+  hdIndex: number;
+  coldPublicKey: string;
+  coldSecretKeyHex: string;
+  coldSecretKey: AuthSecretKey;
+  guardianWalletAuthScheme?: AuthScheme;
+  state: PreparedServedGuardianState;
+}
+
+export interface PreparedGuardianSeedRecovery {
+  guardianEndpoint: string;
+  accountIds: string[];
+  entries: PreparedGuardianSeedEntry[];
+  dispose: () => void;
+}
+
+export interface PreparedGuardianHotKeyRecovery {
+  guardianEndpoint: string;
+  accountIds: string[];
+  hotPublicKey: string;
+  guardianWalletAuthScheme?: AuthScheme;
+  states: PreparedServedGuardianState[];
+  secretKey: AuthSecretKey;
+  dispose: () => void;
+}
+
+export interface PreparedWalletSeedRecovery {
+  walletType: WalletType;
+  accountId: string;
+  foundOnChain: boolean;
 }
 
 const MAX_RECOVERY_HD_INDEX = 20;
@@ -381,12 +444,46 @@ export interface PswapCancelRequestOptions {
    * on another device and reached this one through Guardian history recovery (#1487).
    */
   allowNodeNote?: boolean;
+  /**
+   * The order note as the swap row keeps it (`extraInputs.orderNoteBytes`), used when this client's output-note store
+   * has no record of the note. For a private order the node holds no body, so these bytes are the only other source.
+   */
+  orderNoteBytes?: Uint8Array;
+}
+
+/**
+ * The row's saved order note, or undefined when there are no bytes or they do not decode. The decode builds a
+ * standalone object and does not call the client. A trap or a kill leaves as itself; any other failure means the
+ * bytes cannot serve the cancel, so the caller goes on to its other sources.
+ */
+function decodeOwnOrderNote(orderNoteBytes: Uint8Array | undefined, noteId: string): Note | undefined {
+  if (orderNoteBytes === undefined) return undefined;
+  try {
+    return Note.deserialize(orderNoteBytes);
+  } catch (error) {
+    rethrowTrapOrKill(error);
+    console.warn('[buildPswapCancelRequest] the saved order note does not decode', noteId, error);
+    return undefined;
+  }
 }
 
 const noAssertLive: AssertLive = () => {};
 
 /** A leaf's stage stamp; the 'submitting' call carries the evidence read just before the submit (#1081). */
 type LeafStage = (stage: ITransactionStage, detail?: StageDetail) => Promise<void> | void;
+
+/** What a staged submit carries besides its execution. */
+interface StagedSubmit {
+  /** Runs just before the submit; a throw stops the write before it. */
+  beforeSubmit?: () => void;
+  /**
+   * A swap's order, read off its request before the execute, for the 'submitting' stamp's evidence and the landed facts
+   * (`applyAfterSubmit`).
+   */
+  requestOrder?: RequestOrder;
+  /** A swap's order note in base64, read off its request before the execute, for the 'submitting' stamp's crossing. */
+  orderNoteB64?: string;
+}
 
 /** The SDK's `_withInnerWebClient` escape hatch, which its types do not declare. */
 interface InnerClientAccess {
@@ -663,6 +760,29 @@ export function getRealmReaderClient(): Promise<WasmWebClient> {
   return entry.client;
 }
 
+/**
+ * Single AST call site for `sdk.MidenClient.createMock(` in wallet source so
+ * `store-clients.test.ts` continues to observe exactly one mock-client opener.
+ */
+async function createMockSdkClient(
+  options?: Parameters<typeof MidenClient.createMock>[0],
+  onBeforeCreate?: () => void
+): Promise<MidenClient> {
+  const sdk = await import('@miden-sdk/miden-sdk/lazy');
+  onBeforeCreate?.();
+  return await sdk.MidenClient.createMock(options);
+}
+
+function connectivityLookupError(cause: unknown): never {
+  rethrowTrapOrKill(cause);
+  if (cause instanceof PublicError) throw cause;
+  const reason = cause instanceof Error ? cause.message : String(cause);
+  throw new PublicError(
+    'Could not reach the Miden network to look up your account. Your recovery phrase is fine. ' +
+      `Please check your connection and try restoring again. Details: ${reason}`
+  );
+}
+
 export class MidenClientInterface {
   client: MidenClient;
   network: string;
@@ -671,7 +791,7 @@ export class MidenClientInterface {
     client: MidenClient,
     network: string,
     liveness: ClientLiveness = { disposed: false },
-    scope = cacheScope()
+    private readonly scope = cacheScope()
   ) {
     this.client = client;
     this.network = network;
@@ -688,9 +808,9 @@ export class MidenClientInterface {
     let stage: CrashDiagnostics['stage'] = mock ? 'mock_import' : 'client_create';
     try {
       if (mock) {
-        const sdk = await import('@miden-sdk/miden-sdk/lazy');
-        stage = 'mock_create';
-        const mockClient = await sdk.MidenClient.createMock({ seed: options.seed });
+        const mockClient = await createMockSdkClient({ seed: options.seed }, () => {
+          stage = 'mock_create';
+        });
         return new MidenClientInterface(mockClient, 'mock', { disposed: false }, scope);
       }
 
@@ -705,9 +825,8 @@ export class MidenClientInterface {
       const feeFaucetId = getEffectiveFeeFaucetId();
       const proverUrl = getEffectiveProverUrl();
       const storeName = await sdkStoreNameFor(rpcUrl);
-      const { retainIncomingNotes, reportSdkStorageFailure } = await import('./storage-recovery-bridge');
+      const { reportSdkStorageFailure } = await import('./storage-recovery-bridge');
       const storageRecovery = {
-        beforeNoteAcquisition: (batch: { notes: readonly Uint8Array[] }) => retainIncomingNotes(batch, rpcUrl),
         indexedDb: {
           durability: 'strict' as const,
           onFailure: () => {
@@ -977,21 +1096,189 @@ export class MidenClientInterface {
    *   the endpoint the account was originally registered with — account IDs
    *   are content-hash bound to the guardian pubkey baked into storage.
    */
-  async recoverGuardianAccountsBySeed(
-    deriveColdSeed: (hdIndex: number) => Uint8Array,
+  private freeWasmKeySafely(key: AuthSecretKey): void {
+    if (this.isDisposed) return;
+    try {
+      (key as { free?: () => void }).free?.();
+    } catch {
+      // Best-effort cleanup when abandoning prepared WASM keys.
+    }
+  }
+
+  /**
+   * Read-only Genesis commitment lookup verifying the Miden node is reachable
+   * before destructive restore wipes existing wallet state.
+   */
+  async checkNodeReachable(): Promise<void> {
+    const { createNodeReads } = await import('../transaction/reconcile-reads');
+    const reads = await createNodeReads();
+    const commitment = await reads.blockCommitment(0);
+    if (!commitment) {
+      throw new Error('Could not reach the Miden network');
+    }
+  }
+
+  /**
+   * Pre-commit seed recovery preparation for OnChain and OffChain wallets:
+   * derives the deterministic account ID in memory via an ephemeral mock client
+   * without mutating MidenClientDB, then performs read-only node reachability /
+   * chain discovery outside the WASM client lock.
+   */
+  async prepareWalletSeedRecovery(
+    walletType: WalletType,
+    seed: Uint8Array,
+    auth?: AuthScheme
+  ): Promise<PreparedWalletSeedRecovery> {
+    if (walletType === WalletType.Guardian) {
+      throw new Error(
+        'A Guardian account is recovered with prepareGuardianRecoveryBySeed, not prepareWalletSeedRecovery'
+      );
+    }
+
+    const isPublic = walletType === WalletType.OnChain;
+    const mockClient = await createMockSdkClient();
+    let accountId: string;
+    let skipTerminate = false;
+    try {
+      const wallet: Account = await mockClient.accounts.create({
+        storage: isPublic ? 'public' : 'private',
+        seed,
+        ...(auth ? { auth } : {})
+      });
+      accountId = getBech32AddressFromAccountId(wallet.id());
+    } catch (error) {
+      try {
+        rethrowTrapOrKill(error);
+      } catch (trapOrKill) {
+        skipTerminate = true;
+        throw trapOrKill;
+      }
+      throw error;
+    } finally {
+      if (!skipTerminate) {
+        try {
+          mockClient.terminate();
+        } catch (terminateError) {
+          console.error('[prepareWalletSeedRecovery] could not terminate mock client:', terminateError);
+        }
+      }
+    }
+
+    if (!isPublic) {
+      try {
+        await this.checkNodeReachable();
+      } catch (error) {
+        connectivityLookupError(error);
+      }
+      return { walletType, accountId, foundOnChain: false };
+    }
+
+    let rpc: RpcClient | undefined;
+    let proof: Awaited<ReturnType<RpcClient['getAccountProof']>> | undefined;
+    let trapOrKill = false;
+    try {
+      await ensureSdkWasmReady();
+      rpc = new RpcClient(new Endpoint(getEffectiveRpcUrl()));
+      proof = await withRpcTimeout(
+        () => rpc!.getAccountProof(accountRefToSdk(accountId), null, null),
+        'restoreAccountProof',
+        { retries: 0 }
+      );
+      const commitmentHandle = proof.accountCommitment();
+      let commitmentHex: string;
+      try {
+        commitmentHex = commitmentHandle.toHex();
+      } catch (err) {
+        try {
+          rethrowTrapOrKill(err);
+        } catch (handledTrapOrKill) {
+          trapOrKill = true;
+          throw handledTrapOrKill;
+        }
+        try {
+          (commitmentHandle as { free?: () => void }).free?.();
+        } catch {
+          // Best-effort cleanup of commitment handle.
+        }
+        throw err;
+      }
+      try {
+        (commitmentHandle as { free?: () => void }).free?.();
+      } catch {
+        // Best-effort cleanup of commitment handle.
+      }
+      return {
+        walletType,
+        accountId,
+        foundOnChain: !/^(0x)?0+$/i.test(commitmentHex.trim())
+      };
+    } catch (error) {
+      try {
+        rethrowTrapOrKill(error);
+      } catch (handledTrapOrKill) {
+        trapOrKill = true;
+        throw handledTrapOrKill;
+      }
+      if (
+        isAccountNotFoundOnChainError(error) ||
+        errorMessageParts(error).some(part => /\baccount \S+ not found at block \d+\b/i.test(part))
+      ) {
+        return { walletType, accountId, foundOnChain: false };
+      }
+      if (isLikelyNetworkError(error)) {
+        connectivityLookupError(error);
+      }
+      const { getMessage } = await import('lib/i18n');
+      const reason = error instanceof Error ? error.message : String(error);
+      throw new PublicError(getMessage('restoreAccountLookupFailed', { reason }));
+    } finally {
+      if (!trapOrKill) {
+        try {
+          (proof as { free?: () => void } | undefined)?.free?.();
+        } catch (freeError) {
+          console.error('[prepareWalletSeedRecovery] could not free account proof:', freeError);
+        }
+        try {
+          (rpc as { free?: () => void } | undefined)?.free?.();
+        } catch (freeError) {
+          console.error('[prepareWalletSeedRecovery] could not free RPC client:', freeError);
+        }
+      }
+    }
+  }
+
+  /**
+   * Phase 1 of seed-based Guardian recovery: walks HD cold keys, verifies served
+   * states on-chain, selects adoptable accounts, and checks for empty results,
+   * with ZERO local MidenClientDB or keystore writes.
+   */
+  async prepareGuardianRecoveryBySeed(
+    deriveColdSeed: DeriveGuardianColdSeed,
     guardianEndpoint: string
-  ): Promise<RecoveredGuardianAccount[]> {
-    const recovered: RecoveredGuardianAccount[] = [];
+  ): Promise<PreparedGuardianSeedRecovery> {
     type Match = {
       hdIndex: number;
+      authScheme: AuthScheme;
       sk: AuthSecretKey;
-      coldSeed: Uint8Array;
       coldCommitment: string;
       coldPublicKey: string;
       coldSecretKeyHex: string;
-      states: ServedGuardianState[];
+      states: PreparedServedGuardianState[];
     };
     const found: Match[] = [];
+    const liveKeys = new Set<AuthSecretKey>();
+    const releaseKey = (key: AuthSecretKey) => {
+      if (!liveKeys.delete(key)) return;
+      this.freeWasmKeySafely(key);
+    };
+    let disposed = false;
+    const releaseRemainingKeys = () => {
+      if (disposed) return;
+      disposed = true;
+      for (const key of Array.from(liveKeys)) {
+        releaseKey(key);
+      }
+    };
     let consecutiveMisses = 0;
 
     // The scan holds `this` across many independently-locked ops; a recovery
@@ -1004,87 +1291,146 @@ export class MidenClientInterface {
         throw new Error('The Miden client was replaced while scanning for Guardian accounts — please try again.');
       }
     };
-    // Not yet bound to an account: on mobile its origin routes through native HTTP
-    // while it is scanned, and for the session only once an account is adopted from it.
-    await withGuardianProbe(
-      guardianEndpoint,
-      async () => {
-        for (let hdIndex = 0; hdIndex < MAX_RECOVERY_HD_INDEX; hdIndex++) {
-          refuseIfReplaced();
-          const coldSeed = deriveColdSeed(hdIndex);
-          const coldSk = AuthSecretKey.ecdsaWithRNG(coldSeed);
-          const coldPublicKeyHandle = coldSk.publicKey();
-          const coldPublicKey = Buffer.from(coldPublicKeyHandle.serialize().slice(1)).toString('hex');
-          const commitmentHandle = coldPublicKeyHandle.toCommitment();
-          const coldCommitment = commitmentHandle.toHex();
-          commitmentHandle.free();
-          coldPublicKeyHandle.free();
-          const coldSecretKeyHex = Buffer.from(coldSk.serialize()).toString('hex');
 
-          const states = await this.lookupServedStatesByKey(coldSk, guardianEndpoint, acc =>
-            assertRecoverySignerMatches(acc, coldCommitment)
-          );
+    try {
+      const selectedEntries = await withGuardianProbe(
+        guardianEndpoint,
+        async () => {
+          for (let hdIndex = 0; hdIndex < MAX_RECOVERY_HD_INDEX; hdIndex++) {
+            let matched = false;
+            for (const authScheme of ['ecdsa', 'falcon'] as const) {
+              refuseIfReplaced();
+              const coldSk = deriveGuardianColdKey(deriveColdSeed, hdIndex, authScheme);
+              liveKeys.add(coldSk);
+              const coldPublicKeyHandle = coldSk.publicKey();
+              const coldPublicKey = Buffer.from(coldPublicKeyHandle.serialize().slice(1)).toString('hex');
+              const commitmentHandle = coldPublicKeyHandle.toCommitment();
+              const coldCommitment = commitmentHandle.toHex();
+              commitmentHandle.free();
+              coldPublicKeyHandle.free();
+              const coldSecretKeyHex = Buffer.from(coldSk.serialize()).toString('hex');
 
-          if (states.length === 0) {
-            // Tolerate a small gap before giving up, so a non-contiguous index or a
-            // transient empty guardian response doesn't silently drop later accounts.
-            consecutiveMisses++;
-            if (consecutiveMisses >= RECOVERY_GAP_LIMIT) break;
-            continue;
-          }
-          consecutiveMisses = 0;
-          found.push({ hdIndex, sk: coldSk, coldSeed, coldCommitment, coldPublicKey, coldSecretKeyHex, states });
-        }
-        // One client for every account, outside every WASM hold: a network read must not pin the client.
-        const chain = await readAccountChainStates(
-          found.flatMap(({ states }) => states.map(({ accountIdHex }) => accountIdHex))
-        );
-        refuseIfReplaced();
-        const judged: Array<
-          Match & { state: ServedGuardianState; verdict: Exclude<ServedStateVerdict, 'undeployed'> }
-        > = [];
-        for (const match of found) {
-          for (const state of match.states) {
-            const verdict = judgeServedState(state, chain.get(state.accountIdHex) ?? { kind: 'unknown' });
-            // A never-deployed account has nothing on the chain to match yet, so it must be the one this phrase builds.
-            if (verdict === 'undeployed') {
-              await assertUndeployedStateFromSeed(state, match.coldSeed, match.coldCommitment);
+              const states = await this.lookupServedStatesByKey(
+                coldSk,
+                guardianEndpoint,
+                acc => assertRecoverySignerMatches(acc, coldCommitment, authScheme),
+                authScheme
+              );
+
+              if (states.length === 0) {
+                releaseKey(coldSk);
+                continue;
+              }
+              matched = true;
+              found.push({
+                hdIndex,
+                authScheme,
+                sk: coldSk,
+                coldCommitment,
+                coldPublicKey,
+                coldSecretKeyHex,
+                states
+              });
             }
-            judged.push({ ...match, state, verdict: verdict === 'undeployed' ? 'verified' : verdict });
+            // Count gaps by index so a miss in one scheme cannot hide a hit in the other.
+            consecutiveMisses = matched ? 0 : consecutiveMisses + 1;
+            if (consecutiveMisses >= RECOVERY_GAP_LIMIT) break;
           }
-        }
-        for (const { hdIndex, sk, coldPublicKey, coldSecretKeyHex, state } of await selectAdoptable(judged)) {
-          for (const accountId of await this.adoptServedStates([state], sk)) {
-            recovered.push({ accountId, hdIndex, coldPublicKey, coldSecretKeyHex });
+          // One client for every account, outside every WASM hold: a network read must not pin the client.
+          const chain = await readAccountChainStates(
+            found.flatMap(({ states }) => states.map(({ accountIdHex }) => accountIdHex))
+          );
+          refuseIfReplaced();
+          const judged: Array<
+            Match & { state: PreparedServedGuardianState; verdict: Exclude<ServedStateVerdict, 'undeployed'> }
+          > = [];
+          for (const match of found) {
+            for (const state of match.states) {
+              const verdict = judgeServedState(state, chain.get(state.accountIdHex) ?? { kind: 'unknown' });
+              // A never-deployed account has nothing on the chain to match yet, so it must be the one this phrase builds.
+              if (verdict === 'undeployed') {
+                const coldSeed = deriveColdSeed(match.hdIndex, match.authScheme);
+                try {
+                  await assertUndeployedStateFromSeed(state, coldSeed, match.coldCommitment, match.authScheme);
+                } finally {
+                  coldSeed.fill(0);
+                }
+              }
+              judged.push({ ...match, state, verdict: verdict === 'undeployed' ? 'verified' : verdict });
+            }
           }
-        }
-        return recovered;
-      },
-      adopted => adopted.length > 0
-    );
+          const adoptable = await selectAdoptable(judged);
+          const neededKeys = new Set(adoptable.map(({ sk }) => sk));
+          for (const match of found) {
+            if (!neededKeys.has(match.sk)) {
+              releaseKey(match.sk);
+            }
+          }
+          return adoptable.map(({ hdIndex, authScheme, sk, coldPublicKey, coldSecretKeyHex, state }) => ({
+            hdIndex,
+            coldPublicKey,
+            coldSecretKeyHex,
+            coldSecretKey: sk,
+            ...(authScheme === 'falcon' && { guardianWalletAuthScheme: authScheme }),
+            state
+          }));
+        },
+        entries => entries.length > 0
+      );
 
-    if (recovered.length === 0) {
-      throw new NoGuardianAccountsFoundError();
+      if (selectedEntries.length === 0) {
+        throw new NoGuardianAccountsFoundError();
+      }
+
+      return {
+        guardianEndpoint,
+        accountIds: selectedEntries.map(({ state }) => state.accountId ?? state.accountIdHex),
+        entries: selectedEntries,
+        dispose: releaseRemainingKeys
+      };
+    } catch (error) {
+      if (!(error instanceof WebAssembly.RuntimeError) && !isWasmClientPoisonedError(error)) {
+        releaseRemainingKeys();
+      }
+      throw error;
     }
-
-    return recovered;
   }
 
   /**
-   * Look up + adopt the Guardian accounts authorized by one key, as used by
-   * `recoverGuardianAccountByHotKey`. An empty return is a MISS, not an error —
-   * the callers own their empty semantics.
-   *
-   * `verifyAccount` (when given) runs inside the WASM lock on the decoded
-   * account BEFORE it is adopted; throwing from it aborts the adoption and
-   * propagates.
+   * Phase 2 of seed-based Guardian recovery: writes verified accounts to
+   * IndexedDB and keystore after commit.
    */
-  private async recoverAndAdoptByKey(
-    sk: AuthSecretKey,
-    guardianEndpoint: string,
-    verifyAccount?: (acc: Account) => Promise<void>
-  ): Promise<string[]> {
-    return this.adoptServedStates(await this.lookupServedStatesByKey(sk, guardianEndpoint, verifyAccount), sk);
+  async adoptPreparedGuardianSeedRecovery(prepared: PreparedGuardianSeedRecovery): Promise<RecoveredGuardianAccount[]> {
+    const recovered: RecoveredGuardianAccount[] = [];
+    let abortedByPoisonOrTrap = false;
+    try {
+      for (const {
+        hdIndex,
+        coldPublicKey,
+        coldSecretKeyHex,
+        coldSecretKey,
+        guardianWalletAuthScheme,
+        state
+      } of prepared.entries) {
+        for (const accountId of await this.adoptServedStates([state], coldSecretKey)) {
+          recovered.push({
+            accountId,
+            hdIndex,
+            coldPublicKey,
+            coldSecretKeyHex,
+            ...(guardianWalletAuthScheme && { guardianWalletAuthScheme })
+          });
+        }
+      }
+      return recovered;
+    } catch (error) {
+      abortedByPoisonOrTrap = error instanceof WebAssembly.RuntimeError || isWasmClientPoisonedError(error);
+      throw error;
+    } finally {
+      if (!abortedByPoisonOrTrap) {
+        prepared.dispose();
+      }
+    }
   }
 
   /**
@@ -1095,23 +1441,22 @@ export class MidenClientInterface {
   private async lookupServedStatesByKey(
     sk: AuthSecretKey,
     guardianEndpoint: string,
-    verifyAccount?: (acc: Account) => Promise<void>
-  ): Promise<ServedGuardianState[]> {
+    verifyAccount?: (acc: Account) => Promise<void>,
+    authScheme: AuthScheme = 'ecdsa'
+  ): Promise<PreparedServedGuardianState[]> {
     // Refused before the lookup, which would show that operator the recovery's key.
     if (isOtherNetworkGuardian(guardianEndpoint, this.network)) {
       const { getMessage } = await import('lib/i18n');
       throw new Error(getMessage('guardianOtherNetwork'));
     }
-    const [{ assertWasmHoldCurrent, withWasmClientLock }, { MultisigClient, EcdsaSigner }] = await Promise.all([
-      import('../sdk/miden-client'),
-      import('@openzeppelin/miden-multisig-client')
-    ]);
+    const [{ assertWasmHoldCurrent, withWasmClientLock }, { MultisigClient, EcdsaSigner, FalconSigner }] =
+      await Promise.all([import('../sdk/miden-client'), import('@openzeppelin/miden-multisig-client')]);
 
     const lookupClient = new MultisigClient(this.client, {
       guardianEndpoint,
       midenRpcEndpoint: getEffectiveRpcUrl()
     });
-    const lookupSigner = new EcdsaSigner(sk);
+    const lookupSigner = authScheme === 'falcon' ? new FalconSigner(sk) : new EcdsaSigner(sk);
     const matches = await withRpcTimeout(() => lookupClient.recoverByKey(lookupSigner), 'recoverGuardianByKey', {
       timeoutMs: 30_000,
       retries: 0
@@ -1120,7 +1465,7 @@ export class MidenClientInterface {
       throw new Error('The Miden client was replaced while scanning for Guardian accounts — please try again.');
     }
 
-    const states: ServedGuardianState[] = [];
+    const states: PreparedServedGuardianState[] = [];
     for (const { state } of matches) {
       const accountBytes = new Uint8Array(Buffer.from(state.stateJson.data, 'base64'));
       states.push(
@@ -1131,7 +1476,7 @@ export class MidenClientInterface {
             assertWasmHoldCurrent(hold, 'recover-guardian-decode after verification');
             const facts = await readServedStateFacts(acc, accountBytes);
             assertWasmHoldCurrent(hold, 'recover-guardian-decode after reading the facts');
-            return facts;
+            return { ...facts, accountId: getBech32AddressFromAccountId(acc.id()) };
           },
           { label: 'recover-guardian-decode' }
         )
@@ -1168,56 +1513,126 @@ export class MidenClientInterface {
     return adopted;
   }
 
-  /**
-   * Adopt the Guardian account authorized by a pasted HOT secret key — the
-   * seed-less import flow. One lookup against one operator, no HD walk.
-   *
-   * The guardian's lookup is by key commitment over EVERY registered signer,
-   * so before adopting each match the pasted key is checked against the
-   * on-chain HOT signer slot: a pasted COLD key also produces a lookup hit but
-   * an account imported on it could never sign day-to-day, and a rotated-out
-   * hot key can still be known to the guardian while the on-chain slot holds
-   * its successor. Both are refused with a pointed message.
-   */
-  async recoverGuardianAccountByHotKey(
-    hotSecretKeyHex: string,
-    guardianEndpoint: string
-  ): Promise<{ accountId: string; hotPublicKey: string }[]> {
-    const [{ deserializeHotSecretKey }, { getMessage }] = await Promise.all([
+  private async prepareHotKeyVerification(hotSecretKeyHex: string): Promise<{
+    sk: AuthSecretKey;
+    hotPublicKey: string;
+    authScheme: AuthScheme;
+    verifyAccount: (acc: Account) => Promise<void>;
+    noAccountMessage: string;
+  }> {
+    const [{ deserializeHotSecretKey, hasActiveFalconWalletSigner }, { getMessage }] = await Promise.all([
       import('../guardian/hot-key-import'),
       import('lib/i18n')
     ]);
 
     // Outside any hold: a trap leaves as itself, for the caller to retire, and frees nothing.
     const sk = deserializeHotSecretKey(hotSecretKeyHex);
+    const authScheme = normalizeFalconHotSecretKeyHex(hotSecretKeyHex) ? 'falcon' : 'ecdsa';
     const normalizeCommitment = (hex: string) => hex.replace(/^0x/i, '').toLowerCase();
     const { hotPublicKey, pastedCommitment } = readWasmHandle(sk.publicKey(), publicKey => ({
       hotPublicKey: Buffer.from(publicKey.serialize().slice(1)).toString('hex'),
       pastedCommitment: readWasmHandle(publicKey.toCommitment(), commitment => normalizeCommitment(commitment.toHex()))
     }));
 
-    // Not yet bound to an account: on mobile its origin routes through native HTTP
-    // while it is looked up, and for the session only once an account is adopted from it.
-    const adopted = await withGuardianProbe(
-      guardianEndpoint,
-      () =>
-        this.recoverAndAdoptByKey(sk, guardianEndpoint, async acc => {
-          const { commitment: hotCommitment } = await getSignerDetailsFromAccount(acc, false);
-          if (normalizeCommitment(hotCommitment) === pastedCommitment) return;
-          const { commitment: coldCommitment } = await getSignerDetailsFromAccount(acc, true);
-          if (normalizeCommitment(coldCommitment) === pastedCommitment) {
-            throw new Error(getMessage('importHotKeyIsRecoveryKey'));
-          }
-          throw new Error(getMessage('importHotKeyNotActive'));
-        }),
-      found => found.length > 0
-    );
+    const verifyAccount = async (acc: Account) => {
+      // Membership, not position: the signer set can hold more than one hot key, and a
+      // membership change moves the slots. A key in no slot is rotated out.
+      const active =
+        authScheme === 'falcon'
+          ? hasActiveFalconWalletSigner(acc, pastedCommitment)
+          : hasSignerCommitment(acc, pastedCommitment);
+      if (active) return;
+      throw new Error(getMessage('importHotKeyNotActive'));
+    };
 
-    if (adopted.length === 0) {
-      throw new NoGuardianAccountsFoundError(getMessage('importHotKeyNoAccount'));
+    return {
+      sk,
+      hotPublicKey,
+      authScheme,
+      verifyAccount,
+      noAccountMessage: getMessage('importHotKeyNoAccount')
+    };
+  }
+
+  /**
+   * Phase 1 of hot-key Guardian recovery: verifies the pasted key is an active
+   * signer on the served Guardian account(s) without adopting or writing keys.
+   */
+  async prepareGuardianRecoveryByHotKey(
+    hotSecretKeyHex: string,
+    guardianEndpoint: string
+  ): Promise<PreparedGuardianHotKeyRecovery> {
+    const { sk, hotPublicKey, authScheme, verifyAccount, noAccountMessage } =
+      await this.prepareHotKeyVerification(hotSecretKeyHex);
+    let disposed = false;
+    let handedOff = false;
+    const dispose = () => {
+      if (disposed) return;
+      disposed = true;
+      this.freeWasmKeySafely(sk);
+    };
+
+    try {
+      const states = await withGuardianProbe(
+        guardianEndpoint,
+        async () => {
+          const served = await this.lookupServedStatesByKey(sk, guardianEndpoint, verifyAccount, authScheme);
+          if (authScheme !== 'falcon' || served.length === 0) return served;
+          const chain = await readAccountChainStates(served.map(state => state.accountIdHex));
+          const judged = served.map(state => {
+            const verdict = judgeServedState(state, chain.get(state.accountIdHex) ?? { kind: 'unknown' });
+            return { state, verdict: verdict === 'undeployed' ? ('unverified' as const) : verdict };
+          });
+          return (await selectAdoptable(judged)).map(entry => entry.state);
+        },
+        found => found.length > 0
+      );
+
+      if (states.length === 0) {
+        throw new NoGuardianAccountsFoundError(noAccountMessage);
+      }
+
+      handedOff = true;
+      return {
+        guardianEndpoint,
+        accountIds: states.map(s => s.accountId ?? s.accountIdHex),
+        hotPublicKey,
+        ...(authScheme === 'falcon' && { guardianWalletAuthScheme: authScheme }),
+        states,
+        secretKey: sk,
+        dispose
+      };
+    } catch (error) {
+      if (!handedOff && !(error instanceof WebAssembly.RuntimeError) && !isWasmClientPoisonedError(error)) {
+        dispose();
+      }
+      throw error;
     }
+  }
 
-    return adopted.map(accountId => ({ accountId, hotPublicKey }));
+  /**
+   * Phase 2 of hot-key Guardian recovery: adopts verified states into IndexedDB
+   * and keystore after commit, then frees the prepared WASM secret key handle.
+   */
+  async adoptPreparedGuardianHotKeyRecovery(
+    prepared: PreparedGuardianHotKeyRecovery
+  ): Promise<{ accountId: string; hotPublicKey: string; guardianWalletAuthScheme?: AuthScheme }[]> {
+    let abortedByPoisonOrTrap = false;
+    try {
+      const adopted = await this.adoptServedStates(prepared.states, prepared.secretKey);
+      return adopted.map(accountId => ({
+        accountId,
+        hotPublicKey: prepared.hotPublicKey,
+        ...(prepared.guardianWalletAuthScheme && { guardianWalletAuthScheme: prepared.guardianWalletAuthScheme })
+      }));
+    } catch (error) {
+      abortedByPoisonOrTrap = error instanceof WebAssembly.RuntimeError || isWasmClientPoisonedError(error);
+      throw error;
+    } finally {
+      if (!abortedByPoisonOrTrap) {
+        prepared.dispose();
+      }
+    }
   }
 
   /**
@@ -1230,9 +1645,72 @@ export class MidenClientInterface {
    * details commitment, not a note ID. A dApp's `requestConsume` accepts it
    * once a sync has committed the note ({@link getDetailsCommitmentMatches}, #1389).
    */
-  async importNoteBytes(noteBytes: Uint8Array, hold: WasmLockHold): Promise<string> {
+  private assertNoteImportCurrent(hold?: WasmLockHold): void {
+    if (hold) assertWasmHoldCurrent(hold, 'during note import');
+    if (this.isDisposed) throw new WasmClientPoisonedError('watchdog', new Error('note import client was replaced'));
+    if (cacheScope() !== this.scope) throw new WalletStorageUnavailableError();
+  }
+
+  private freeBorrowedNoteFile(noteFile: NoteFile, hold?: WasmLockHold): void {
     try {
-      const noteFile = deserializeNoteFileOrNote(noteBytes);
+      noteFile.free();
+    } catch (cleanupError) {
+      if (hold && cleanupError instanceof WebAssembly.RuntimeError) {
+        retireWasmClientForCaughtTrap(hold, cleanupError);
+      }
+    }
+  }
+
+  private async retainNoteFileBeforeImport(
+    noteFile: NoteFile,
+    rpcUrl: string,
+    opId: string | undefined,
+    hold?: WasmLockHold
+  ): Promise<void> {
+    if (noteFile.noteType() === 'NoteId') return;
+    const bytes = noteFile.serialize();
+    const { retainIncomingNotes } = await import('./storage-recovery-bridge');
+    this.assertNoteImportCurrent(hold);
+    try {
+      await retainIncomingNotes({ notes: [bytes] }, rpcUrl, opId);
+    } catch (error) {
+      if (hold && error instanceof WebAssembly.RuntimeError) retireWasmClientForCaughtTrap(hold, error);
+      rethrowTrapOrKill(error);
+      if (error instanceof WalletStorageUnavailableError) throw error;
+      throw new WalletStorageUnavailableError({ cause: error });
+    }
+    this.assertNoteImportCurrent(hold);
+  }
+
+  async importNoteBytes(
+    noteBytes: Uint8Array,
+    hold: WasmLockHold,
+    { quarantinedSimulation = false, opId }: { quarantinedSimulation?: boolean; opId?: string } = {}
+  ): Promise<string> {
+    let noteFile: NoteFile | undefined;
+    try {
+      this.assertNoteImportCurrent(hold);
+      const rpcUrl = getEffectiveRpcUrl();
+      noteFile = deserializeNoteFileOrNote(noteBytes);
+      if (quarantinedSimulation) {
+        const commitment = typeof noteFile.detailsCommitment === 'function' ? noteFile.detailsCommitment() : undefined;
+        const noteIdHandle = typeof noteFile.noteId === 'function' ? noteFile.noteId() : undefined;
+        const noteId =
+          noteIdHandle == null
+            ? undefined
+            : typeof noteIdHandle === 'string'
+              ? noteIdHandle
+              : readWasmHandle(noteIdHandle, id => id.toString());
+        if (commitment) {
+          const { quarantineNoteDetailsCommitments } = await import('../note-quarantine');
+          this.assertNoteImportCurrent(hold);
+          await quarantineNoteDetailsCommitments([{ commitment, noteId }]);
+          this.assertNoteImportCurrent(hold);
+        }
+      } else {
+        await this.retainNoteFileBeforeImport(noteFile, rpcUrl, opId, hold);
+      }
+
       // String(...) tolerates both return shapes across the 0.15 alpha line:
       // alpha.4 resolves a NoteId object, current `next` resolves the hex
       // string directly.
@@ -1242,6 +1720,8 @@ export class MidenClientInterface {
       // note's failure and go on, so the lock may never see it.
       if (error instanceof WebAssembly.RuntimeError) retireWasmClientForCaughtTrap(hold, error);
       throw error;
+    } finally {
+      if (noteFile) this.freeBorrowedNoteFile(noteFile, hold);
     }
   }
 
@@ -1274,7 +1754,8 @@ export class MidenClientInterface {
     encoded: string,
     accountId: string,
     noteId: string,
-    hold: WasmLockHold
+    hold: WasmLockHold,
+    opId?: string
   ): Promise<void> {
     const summary = TransactionSummary.deserialize(new Uint8Array(Buffer.from(encoded, 'base64')));
     try {
@@ -1300,7 +1781,7 @@ export class MidenClientInterface {
         }
         if (!note || note.recipient().script().root().toHex() !== p2ideRoot) continue;
         if (note.metadata().sender().toString() !== owner) continue;
-        const result = await this.importRecoveryNoteBytes([note.serialize()], hold);
+        const result = await this.importRecoveryNoteBytes([note.serialize()], hold, opId);
         if (result.failures > 0) throw new Error('Could not import a recovered P2IDE note');
       }
     } catch (error) {
@@ -1322,9 +1803,11 @@ export class MidenClientInterface {
 
   async importRecoveryNoteBytes(
     proposalNoteBytes: Uint8Array[],
-    hold: WasmLockHold
+    hold: WasmLockHold,
+    opId?: string
   ): Promise<{ imported: number; failures: number }> {
-    const rpc = new RpcClient(new Endpoint(getEffectiveRpcUrl()));
+    const rpcUrl = getEffectiveRpcUrl();
+    const rpc = new RpcClient(new Endpoint(rpcUrl));
     let imported = 0;
     let failures = 0;
 
@@ -1380,10 +1863,17 @@ export class MidenClientInterface {
         const inputNote = inclusionProof
           ? InputNote.authenticated(note, inclusionProof)
           : InputNote.unauthenticated(note);
-        await this.client.notes.import(NoteFile.fromInputNote(inputNote));
+        const noteFile = NoteFile.fromInputNote(inputNote);
+        try {
+          await this.retainNoteFileBeforeImport(noteFile, rpcUrl, opId, hold);
+          await this.client.notes.import(noteFile);
+        } finally {
+          this.freeBorrowedNoteFile(noteFile, hold);
+        }
         imported++;
       } catch (error) {
         rethrowClientFault(error, hold);
+        if (error instanceof WalletStorageUnavailableError) throw error;
         failures++;
         console.warn('[GuardianRecovery] Failed to import one proposal note:', error);
       }
@@ -1484,12 +1974,14 @@ export class MidenClientInterface {
     accountId: string,
     blockFrom: number,
     blockTo: number,
-    noteOffset = 0
+    noteOffset = 0,
+    opId?: string
   ): Promise<RecoveryRangeResult> {
-    const rpc = new RpcClient(new Endpoint(getEffectiveRpcUrl()));
+    const rpcUrl = getEffectiveRpcUrl();
+    const rpc = new RpcClient(new Endpoint(rpcUrl));
     const accountSdkId = walletAccountIdToSdk(accountId);
     const noteTag = Address.fromAccountId(accountSdkId).toNoteTag();
-    return this.recoverPublicNotesInRange(rpc, noteTag, blockFrom, blockTo, noteOffset);
+    return this.recoverPublicNotesInRange(rpc, rpcUrl, noteTag, blockFrom, blockTo, noteOffset, opId);
   }
 
   /**
@@ -1535,10 +2027,12 @@ export class MidenClientInterface {
 
   private async recoverPublicNotesInRange(
     rpc: RpcClient,
+    rpcUrl: string,
     noteTag: ReturnType<Address['toNoteTag']>,
     blockFrom: number,
     blockTo: number,
-    noteOffset: number
+    noteOffset: number,
+    opId?: string
   ): Promise<RecoveryRangeResult> {
     const span = blockTo - blockFrom + 1;
     const splittable = span > MidenClientInterface.MIN_SPLIT_SPAN_BLOCKS;
@@ -1629,11 +2123,17 @@ export class MidenClientInterface {
           continue;
         }
         try {
-          await this.client.notes.import(NoteFile.fromInputNote(inputNote));
+          const noteFile = NoteFile.fromInputNote(inputNote);
+          try {
+            await this.retainNoteFileBeforeImport(noteFile, rpcUrl, opId);
+            await this.client.notes.import(noteFile);
+          } finally {
+            this.freeBorrowedNoteFile(noteFile);
+          }
           imported++;
         } catch (error) {
           // A trap or a kill (an eviction, a terminated client) ends the range; the lock this runs under retires a trap.
-          if (isClientFault(error)) throw error;
+          if (isClientFault(error) || error instanceof WalletStorageUnavailableError) throw error;
           failures++;
           console.warn('[GuardianRecovery] Failed to import one public note:', error);
         }
@@ -1650,6 +2150,74 @@ export class MidenClientInterface {
 
   async getAccount(accountId: string) {
     return await this.client.accounts.get(accountId);
+  }
+
+  async getBalanceVaultSnapshot(
+    accountId: string,
+    assertLive: AssertLive = noAssertLive
+  ): Promise<BalanceVaultSnapshotDto | null> {
+    const scope = cacheScope();
+    const checkRead = (step: string) => {
+      assertLive(step);
+      if (cacheScope() !== scope) throw new Error('Balance vault snapshot endpoint changed during the read');
+    };
+    const owned: { free?: () => void }[] = [];
+    const own = <T extends { free?: () => void }>(handle: T): T => {
+      owned.push(handle);
+      return handle;
+    };
+    const serialize = (vault: AssetVault) => {
+      const assets = vault.fungibleAssets();
+      assets.forEach(own);
+      return assets.map(asset => ({
+        faucetId: getBech32AddressFromAccountId(own(asset.faucetId())),
+        amountBaseUnits: asset.amount().toString()
+      }));
+    };
+
+    let trapped = false;
+    try {
+      checkRead('before the balance vault read');
+      if (this.network === 'mock') {
+        const account = await this.getAccount(accountId);
+        if (account) own(account);
+        checkRead('after the mock account read');
+        if (!account) return null;
+        return {
+          accountNonce: own(account.nonce()).asInt().toString(),
+          vaultAssets: serialize(own(account.vault()))
+        };
+      }
+
+      const wasm = await getWasmOrThrow();
+      checkRead('after WASM initialization');
+      const reader = await getRealmReaderClient();
+      checkRead('after the reader build');
+      const id: AccountId = own(resolveAccountId(wasm, accountId));
+      const accountHex = id.toString();
+
+      // Listing latest headers distinguishes an absent account from a failed SDK read.
+      const headers = await reader.getAccounts();
+      headers.forEach(own);
+      checkRead('after the account headers read');
+      const header = headers.find(candidate => own(candidate.id()).toString() === accountHex);
+      if (!header) return null;
+      const accountNonce = own(header.nonce()).asInt().toString();
+      const expectedRoot = own(header.vaultCommitment()).toHex();
+
+      const vault = own(await reader.getAccountVault(id));
+      checkRead('after the vault read');
+      // The reads can observe different versions of the account. The root binds these assets to the nonce's header.
+      if (own(vault.root()).toHex() !== expectedRoot) throw new Error('Balance vault root changed during the read');
+      return { accountNonce, vaultAssets: serialize(vault) };
+    } catch (error) {
+      trapped = error instanceof WebAssembly.RuntimeError;
+      throw error;
+    } finally {
+      if (!trapped) {
+        for (const handle of owned.reverse()) handle.free?.();
+      }
+    }
   }
 
   async importAccountById(accountId: string) {
@@ -1703,7 +2271,7 @@ export class MidenClientInterface {
       this.client,
       () => this.client.sync(),
       () => {
-        if (this.isDisposed) throw new WasmClientPoisonedError('watchdog', new Error('sync client was replaced'));
+        if (this.isDisposed) throw evictedPoisonError('sync client was replaced');
         assertLive();
       }
     );
@@ -1867,10 +2435,14 @@ export class MidenClientInterface {
     accountId: string,
     noteId: string,
     assertLive: AssertLive = noAssertLive,
-    { allowNodeNote = false }: PswapCancelRequestOptions = {}
+    { allowNodeNote = false, orderNoteBytes }: PswapCancelRequestOptions = {}
   ): Promise<Uint8Array> {
     const [record] = await this.client.notes.listSent({ ids: [noteId] });
     assertLive('after the output-note listing');
+    // The row's own copy of the order note, used only when the store has no record and only when it is this note: a
+    // remainder after a partial fill is another note. Decoded only in that branch, so bytes that do not decode never
+    // break a cancel that the record or the node can serve.
+    const ownOrderNote = record ? undefined : decodeOwnOrderNote(orderNoteBytes, noteId);
     let note: Note;
     if (record) {
       if (record.isConsumed()) throw new Error(`PSWAP cancel output note ${noteId} is already consumed`);
@@ -1882,6 +2454,12 @@ export class MidenClientInterface {
         throw new Error(`PSWAP cancel output note ${noteId} was not created by account ${accountId}`);
       }
       note = new Note(record.assets(), record.metadata(), recipient);
+    } else if (ownOrderNote !== undefined && ownOrderNote.id().toString() === noteId) {
+      // No state of this note is known here, so the cancel execution fails if the note is spent on chain.
+      note = ownOrderNote;
+      if (note.metadata().sender().toString() !== walletAccountIdToSdk(accountId).toString()) {
+        throw new Error(`PSWAP cancel order note ${noteId} was not created by account ${accountId}`);
+      }
     } else if (allowNodeNote) {
       // Checked to be this creator's PSWAP note, on RPC clients of the read's own: this client is not called.
       const read = await readPswapOrderNote(noteId, accountId);
@@ -1915,6 +2493,103 @@ export class MidenClientInterface {
     return buildGcSaleRequest(this.client, accountId, { noteId, fillAmount, creatorAccountId }, assertLive);
   }
 
+  /**
+   * Build the fee-aware request to consume or reclaim one or more Red Packet notes in memory,
+   * importing any missing private note with its chain inclusion proof into this client first.
+   */
+  async buildClaimPacketConsumeRequest(
+    accountId: string,
+    slots: readonly IConsumeClaimPacketLink[],
+    secretWordBytes32?: Uint8Array,
+    assertLive: AssertLive = noAssertLive
+  ): Promise<Uint8Array> {
+    const rpcClient = this.network !== 'mock' ? new RpcClient(new Endpoint(getEffectiveRpcUrl())) : undefined;
+    try {
+      let importedAny = false;
+      for (const link of slots) {
+        const existing = await this.client.notes.get(link.noteId).catch(err => {
+          rethrowTrapOrKill(err);
+          return null;
+        });
+        assertLive('after claim packet note lookup');
+        if (existing) continue;
+        const reconstructed = await reconstructPacketSlotForReclaim({
+          slot: {
+            index: link.slotIndex,
+            serialHex: link.serialHex,
+            digestHex: link.digestHex,
+            tag: link.tag,
+            amount: link.amount,
+            feeDustAmount: link.feeDustAmount
+          },
+          senderAccountId: link.senderAccountId,
+          faucetId: link.faucetId,
+          feeDustFaucetId: link.feeDustFaucetId,
+          reclaimHeight: link.reclaimHeight,
+          assertLive
+        });
+        assertLive('after reconstructing claim packet note');
+        await importReconstructedPacketNote({
+          client: this.client,
+          reconstructed,
+          createdAtBlock: link.createdAtBlock,
+          rpcClient,
+          assertLive
+        });
+        assertLive('after importing reconstructed claim packet note');
+        importedAny = true;
+      }
+      if (importedAny && this.network === 'mock') {
+        await this.client.sync();
+        assertLive('after mock sync for claim packet consume');
+      }
+      return await buildConsumeClaimRequestFromLink({
+        client: this.client,
+        accountId,
+        slots,
+        secretWordBytes32,
+        assertLive
+      });
+    } finally {
+      try {
+        (rpcClient as { free?: () => void } | undefined)?.free?.();
+      } catch {
+        // Never let teardown mask an active WASM trap or pipeline failure.
+      }
+    }
+  }
+
+  /**
+   * Build the fee-aware create request + encrypted secret bundle against this realm's
+   * canonical synced `MidenClient` so UI Extension views never open a parallel client.
+   */
+  async buildClaimPacketCreateRequest(
+    input: BuildClaimPacketCreateInput,
+    assertLive: AssertLive = noAssertLive
+  ): Promise<BuiltCreateRedPacketResult> {
+    const createdAtBlock = await this.client.getSyncHeight();
+    assertLive('after reading sync height for claim packet create');
+    const reclaimHeight = input.blocksUntilExpiry > 0 ? createdAtBlock + input.blocksUntilExpiry : 0;
+    return buildCreateRedPacketRequest({
+      client: this.client,
+      senderAccountId: input.accountId,
+      faucetId: input.faucetId,
+      totalAmount: BigInt(input.totalAmount),
+      slotCount: input.slotCount,
+      distribution: input.distribution,
+      mode: input.mode,
+      network: input.network,
+      createdAtBlock,
+      reclaimHeight,
+      feeDustFaucetId: input.feeDustFaucetId,
+      feeDustPerSlot: input.feeDustPerSlot ? BigInt(input.feeDustPerSlot) : undefined,
+      memo: input.memo,
+      displaySymbol: input.displaySymbol,
+      displayDecimals: input.displayDecimals,
+      assertLive
+    });
+  }
+
   async sendTransaction(dbTransaction: SendTransaction, onStage?: LeafStage): Promise<TransactionResult> {
     const { accountId, secondaryAccountId, faucetId, noteType, amount, extraInputs } = dbTransaction;
     const oneClick = extraInputs?.oneClick;
@@ -1927,38 +2602,40 @@ export class MidenClientInterface {
       : undefined;
     const assertQuotedDeadline = fundingDeadline ? () => assertOneClickDeadline(fundingDeadline) : undefined;
 
-    // extraInputs.recallBlocks is a RELATIVE blocks-until-recall offset (every
-    // producer — send UI, dApp path, epoch bridge — passes an offset). This is
-    // the ONE place it becomes an absolute reclaim height; the SDK bakes
-    // `reclaimAfter` verbatim into the P2IDE note inputs. Adding an
-    // already-absolute value here doubles the chain height and makes recall
-    // fail for days (#308).
-    let reclaimAfter: number | undefined;
-    if (extraInputs?.recallBlocks) {
+    const { recallBlocks, calendarRecallTarget } = extraInputs ?? {};
+    let recallSyncHeight = 0;
+    if (recallBlocks || calendarRecallTarget !== undefined) {
       try {
-        const syncResult = await this.syncState();
-        reclaimAfter = syncResult.blockNum() + extraInputs.recallBlocks;
+        recallSyncHeight = (await this.syncState()).blockNum();
       } catch (error) {
         // Before any request exists, so the attempt provably never crossed (#1081).
         throw markErrorBeforeSubmit(error);
       }
     }
+    const resolveReclaimAfter = () => resolveSendReclaimHeight(recallSyncHeight, recallBlocks, calendarRecallTarget);
+    // Local fallback must keep the original note, not build a new one using an expired approval.
+    let calendarRequestBytes: Uint8Array | undefined;
 
     return proveWithFallback(
       async (prover, attempt) => {
         if (this.shouldUseOffscreenProver(prover)) {
           return await this.proveLocallyViaOffscreen(
             async (wasm, inner) => {
-              const args = await buildSendExecuteArgs(
-                wasm,
-                inner,
-                accountId,
-                secondaryAccountId,
-                faucetId,
-                noteType,
-                amount,
-                reclaimAfter
-              );
+              const args = calendarRequestBytes
+                ? {
+                    accountId: resolveAccountId(wasm, accountId),
+                    request: TransactionRequest.deserialize(calendarRequestBytes)
+                  }
+                : await buildSendExecuteArgs(
+                    wasm,
+                    inner,
+                    accountId,
+                    secondaryAccountId,
+                    faucetId,
+                    noteType,
+                    amount,
+                    resolveReclaimAfter
+                  );
               await awaitTestSendAuthorization(walletAccountIdToSdk(accountId).toString(), args.request);
               return args;
             },
@@ -1980,19 +2657,22 @@ export class MidenClientInterface {
         const access = this.innerClientAccess();
         // The callback returns the serialized request bytes, which cross the lock
         // boundary safely (a live wasm-bindgen request can't).
-        const requestBytes = await access._withInnerWebClient(async inner => {
-          const { request } = await buildSendExecuteArgs(
-            wasm,
-            inner,
-            accountId,
-            secondaryAccountId,
-            faucetId,
-            noteType,
-            amount,
-            reclaimAfter
-          );
-          return request.serialize();
-        });
+        const requestBytes =
+          calendarRequestBytes ??
+          (await access._withInnerWebClient(async inner => {
+            const { request } = await buildSendExecuteArgs(
+              wasm,
+              inner,
+              accountId,
+              secondaryAccountId,
+              faucetId,
+              noteType,
+              amount,
+              resolveReclaimAfter
+            );
+            return request.serialize();
+          }));
+        if (calendarRecallTarget !== undefined) calendarRequestBytes = requestBytes;
         await onStage?.('executing');
         await awaitTestSendAuthorization(walletAccountIdToSdk(accountId).toString(), { serialize: () => requestBytes });
         // The canonical id, which is what `buildSendExecuteArgs` read the vault
@@ -2006,8 +2686,10 @@ export class MidenClientInterface {
         );
         await onStage?.('proving');
         if (attempt.provesInWorker())
-          return await this.submitWorkerProof(executed, attempt, onStage, assertQuotedDeadline);
-        return await this.proveInRealmAndSubmit(executed, prover, attempt, 'send', onStage, assertQuotedDeadline);
+          return await this.submitWorkerProof(executed, attempt, onStage, { beforeSubmit: assertQuotedDeadline });
+        return await this.proveInRealmAndSubmit(executed, prover, attempt, 'send', onStage, {
+          beforeSubmit: assertQuotedDeadline
+        });
       },
       dbTransaction.delegateTransaction,
       this.liveness
@@ -2113,6 +2795,13 @@ export class MidenClientInterface {
   ): Promise<TransactionResult> {
     const { accountId, faucetId, amount, extraInputs } = transaction;
     const fee = feeContext ?? getSwapFeeContextSync(extraInputs.balanceScope);
+    let privateOrder: boolean;
+    try {
+      privateOrder = isPrivateNoteType(transaction.noteType);
+    } catch (error) {
+      // Before any request exists, so the attempt provably never crossed (#1081).
+      throw markErrorBeforeSubmit(error);
+    }
 
     const access = this.innerClientAccess();
 
@@ -2146,8 +2835,10 @@ export class MidenClientInterface {
             BigInt(amount),
             accountRefToSdk(extraInputs.requestedFaucetId),
             BigInt(extraInputs.requestedAmount),
-            NoteType.Public,
-            NoteType.Public
+            // The order note and its payback take the row's type. The solver delivers no payback body, and it needs
+            // none: the SDK rebuilds a private payback from the stored order note and the attachment on chain.
+            privateOrder ? NoteType.Private : NoteType.Public,
+            privateOrder ? NoteType.Private : NoteType.Public
           )
         );
         const request = buildPswapCreateRequest(
@@ -2157,6 +2848,23 @@ export class MidenClientInterface {
           BigInt(amount),
           EXPIRATION_DELTA_BLOCKS
         );
+        // This attempt's order, fixed by the serial its build drew, read before the execute so a landed failure that
+        // reads nothing off the result still carries it. A trap leaves as itself, for the lock to retire.
+        // One read of the request's own notes serves both readers; each reader still makes it inside its own catch.
+        let ownNotes: Note[] | undefined;
+        const readOwnNotes = (): Note[] => (ownNotes ??= request.expectedOutputOwnNotes());
+        const requestOrder = requestOrderOf(readOwnNotes, { includePrivate: privateOrder });
+        // The order note itself rides the crossing, which writes it onto the row before the submit: for a private
+        // order the solver can get the order only from these bytes.
+        const orderNoteBytes = orderNoteBytesOf(readOwnNotes);
+        // A private order with no bytes, or with more than the solver takes, can never be posted. The attempt has not
+        // crossed, so it stops here and no execute or submit follows.
+        const unpostable = unpostablePrivateOrderError(privateOrder, orderNoteBytes);
+        if (unpostable !== undefined) throw markErrorBeforeSubmit(unpostable);
+        const swapEvidence: StagedSubmit = {
+          requestOrder,
+          ...(orderNoteBytes === undefined ? {} : { orderNoteB64: u8ToB64(orderNoteBytes) })
+        };
         // Staged for every attempt (#1233): a worker leg proves in the prove worker (#945), every
         // other leg proves here, and both submit and apply themselves, so the apply after the submit
         // is reachable and a failure there classifies as landed. The prove is pre-submit, so a
@@ -2164,8 +2872,8 @@ export class MidenClientInterface {
         await onStage?.('executing');
         await awaitTestSendAuthorization(canonicalId, request, 'swap');
         const executed = await this.client.transactions.executeRequest(canonicalId, request);
-        if (attempt.provesInWorker()) return await this.submitWorkerProof(executed, attempt, onStage);
-        return await this.proveInRealmAndSubmit(executed, prover, attempt, 'swap', onStage);
+        if (attempt.provesInWorker()) return await this.submitWorkerProof(executed, attempt, onStage, swapEvidence);
+        return await this.proveInRealmAndSubmit(executed, prover, attempt, 'swap', onStage, swapEvidence);
       },
       transaction.delegateTransaction,
       this.liveness
@@ -2250,7 +2958,7 @@ export class MidenClientInterface {
     executed: TransactionExecution,
     attempt: ProveAttempt,
     onStage?: LeafStage,
-    beforeSubmit?: () => void
+    { beforeSubmit, requestOrder, orderNoteB64 }: StagedSubmit = {}
   ): Promise<TransactionResult> {
     const proof = await attempt.proveInWorker(executed.result);
     // Read under the hold that executed and proved it, before the stamp, so the evidence rides the stamp (#1081).
@@ -2258,11 +2966,17 @@ export class MidenClientInterface {
     // immediately before the proof is submitted.
     if (onStage) {
       await onStage('submitting', {
-        evidence: readSubmitEvidence(executed.result, proof, () => attempt.holdIsCurrent())
+        evidence: {
+          ...readSubmitEvidence(executed.result, proof, () => attempt.holdIsCurrent()),
+          ...requestOrder,
+          ...(orderNoteB64 === undefined ? {} : { orderNoteB64 })
+        }
       });
     }
+    // A gated write's stamp waits for the service worker to record the crossing, a real parking point, so ownership is
+    // asked again whether or not the write has a check of its own before its submit (#1081).
     if (attempt.evicted()) {
-      throw new WasmClientPoisonedError('watchdog', new Error('operation abandoned after worker prove'));
+      throw evictedPoisonError('operation abandoned after worker prove or submit gate');
     }
     beforeSubmit?.();
     attempt.markSubmitting();
@@ -2274,7 +2988,8 @@ export class MidenClientInterface {
       result: executed.result,
       readLocalAccount: accountId => this.client.accounts.get(accountId),
       holdIsCurrent: () => attempt.holdIsCurrent(),
-      retireTrap: cause => attempt.retireCaughtTrap(cause)
+      retireTrap: cause => attempt.retireCaughtTrap(cause),
+      requestOrder
     });
     return executed.result;
   }
@@ -2291,7 +3006,7 @@ export class MidenClientInterface {
     attempt: ProveAttempt,
     write: 'send' | 'newTransaction' | 'consume' | 'swap',
     onStage?: LeafStage,
-    beforeSubmit?: () => void
+    { beforeSubmit, requestOrder, orderNoteB64 }: StagedSubmit = {}
   ): Promise<TransactionResult> {
     // An explicit prover on the delegated path, see `remoteProver`: `prove({})` selects the SDK's
     // default-prover fallback, which needs an initialized client and so never dispatched in the
@@ -2309,25 +3024,28 @@ export class MidenClientInterface {
             `Delegated ${write} prove`,
             () => {
               if (attempt.evicted()) {
-                throw new WasmClientPoisonedError(
-                  'watchdog',
-                  new Error(`operation abandoned before the ${write} remote re-prove`)
-                );
+                throw evictedPoisonError(`operation abandoned before the ${write} remote re-prove`);
               }
             }
           )
         : executed.prove({ prover })
     );
     recordProveTiming(`${write} staged: prove returned; submitting`);
+    // A swap's order rides the stamp too, a plain value read before the execute: the only record of it a landing that
+    // cannot read the result has, since a single-key swap saves no request.
     if (onStage) {
       await onStage('submitting', {
-        evidence: readSubmitEvidence(executed.result, proven.proof, () => attempt.holdIsCurrent())
+        evidence: {
+          ...readSubmitEvidence(executed.result, proven.proof, () => attempt.holdIsCurrent()),
+          ...requestOrder,
+          ...(orderNoteB64 === undefined ? {} : { orderNoteB64 })
+        }
       });
     }
     // The prove and the stage stamp both park, and an eviction during either hands the client to a
     // successor: submitting on it would be a second borrow of a client this write no longer owns.
     if (attempt.evicted()) {
-      throw new WasmClientPoisonedError('watchdog', new Error(`operation abandoned after the ${write} prove`));
+      throw evictedPoisonError(`operation abandoned after the ${write} prove`);
     }
     beforeSubmit?.();
     // Point of no return: a retry past here would build a fresh request (a new note serial; for a
@@ -2342,7 +3060,8 @@ export class MidenClientInterface {
       result: executed.result,
       readLocalAccount: accountId => this.client.accounts.get(accountId),
       holdIsCurrent: () => attempt.holdIsCurrent(),
-      retireTrap: cause => attempt.retireCaughtTrap(cause)
+      retireTrap: cause => attempt.retireCaughtTrap(cause),
+      requestOrder
     });
     return executed.result;
   }
@@ -2432,11 +3151,15 @@ export class MidenClientInterface {
       if (onStage) {
         await onStage('submitting', { evidence: readSubmitEvidence(txResult, proven, () => attempt.holdIsCurrent()) });
       }
+      if (attempt.evicted()) {
+        throw evictedPoisonError('operation abandoned after offscreen prove or submit gate');
+      }
       await access._withInnerWebClient(async inner => {
         if (attempt.evicted()) {
-          throw new WasmClientPoisonedError('watchdog', new Error('operation abandoned after offscreen prove'));
+          throw evictedPoisonError('operation abandoned while acquiring offscreen submit client');
         }
         beforeSubmit?.();
+        // Point of no return — see the identical mark on the inline send path.
         attempt.markSubmitting();
         recordProveTiming('proveLocallyViaOffscreen inside SDK lock; submit');
         const height = await inner.submitProvenTransaction(proven, txResult);
@@ -2749,6 +3472,7 @@ export async function proveWithFallback<T>(
   delegateTransaction: boolean | undefined,
   liveness: ClientLiveness
 ): Promise<T> {
+  assertE2eTransactionsAllowed();
   recordProveTiming(`withProverFallback entered delegateTransaction=${delegateTransaction}`);
   const shouldDelegate = delegateTransaction === true;
 
@@ -2798,7 +3522,7 @@ export async function proveWithFallback<T>(
     // successor's. `proveInWorker` itself refuses a hold that is no longer current.
     proveInWorker: result =>
       liveness.disposed || hold === null
-        ? Promise.reject(new WasmClientPoisonedError('watchdog', new Error('worker prove refused: no live hold')))
+        ? Promise.reject(evictedPoisonError('worker prove refused: no live hold'))
         : proveInWorker(result, hold),
     holdIsCurrent: () => !liveness.disposed && hold !== null && getCurrentWasmLockHold() === hold,
     retireCaughtTrap: cause => {
@@ -2836,6 +3560,8 @@ export async function proveWithFallback<T>(
     return result;
   } catch (err) {
     if (isOneClickDeadlineError(err)) throw markErrorBeforeSubmit(err);
+    // A private order that can never be posted is refused on every build, so it takes no local fallback.
+    if (err instanceof UnpostablePrivateOrderError) throw markErrorBeforeSubmit(err);
     // A failed crossing write stopped the attempt before its submit, and no prover failed (#1081).
     if (isSubmitCrossingUnrecorded(err)) throw submitReached ? err : markErrorBeforeSubmit(err);
     // `submitReached` / `isApplyAfterSubmitError`: the attempt got far enough that
@@ -2854,7 +3580,7 @@ export async function proveWithFallback<T>(
       // recovery took away, while the row already takes the kill path (#1233).
       if (attempt.evicted()) {
         reportProve({ startedAt, step: 'prove_delegate', error: err });
-        throw new WasmClientPoisonedError('watchdog', new Error('operation abandoned before the local fallback'));
+        throw evictedPoisonError('operation abandoned before the local fallback');
       }
       const remoteDurationMs = performance.now() - startedAt;
       // The remote prover path failed. Whether or not we can fall back
@@ -2973,7 +3699,7 @@ async function buildSendExecuteArgs(
   faucetId: string,
   noteType: NoteType | string,
   amount: string | bigint,
-  reclaimAfter: number | undefined
+  resolveReclaimAfter: () => number | undefined
 ): Promise<{ accountId: any; request: TransactionRequest }> {
   const senderId = resolveAccountId(wasm, senderAccountId);
   const receiverId = resolveAccountId(wasm, recipientAccountId);
@@ -2994,7 +3720,7 @@ async function buildSendExecuteArgs(
     typeof amount === 'string' ? BigInt(amount) : amount,
     nt,
     EXPIRATION_DELTA_BLOCKS,
-    reclaimAfter
+    resolveReclaimAfter()
   );
   const senderIdForExec = resolveAccountId(wasm, senderAccountId);
   return { accountId: senderIdForExec, request };

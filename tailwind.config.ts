@@ -5,10 +5,13 @@ import customColors from './src/utils/colors';
 // Network-conditional branding: driven by MIDEN_NETWORK env variable (default: testnet)
 const isDevnet = process.env.MIDEN_NETWORK === 'devnet';
 
+// The brand ramp reads CSS variables (main.css) so testnet can turn it blue at runtime; a devnet build keeps its fixed slate.
+const brand = (devnet: string, name: string) => (isDevnet ? devnet : `var(--${name})`);
+
 const primaryPalette = {
-  50: isDevnet ? '#EEF1F4' : '#FFF3EC',
-  500: isDevnet ? '#7286A0' : '#E77537',
-  600: isDevnet ? '#5A6B80' : '#C95A21'
+  50: brand('#EEF1F4', 'primary-50'),
+  500: brand('#7286A0', 'primary-500'),
+  600: brand('#5A6B80', 'primary-600')
 };
 
 const successGreen = '#90BA89';
@@ -111,20 +114,22 @@ export default {
             },
         // Brand colors
         'primary-white': '#fcfaf7',
-        'primary-orange': isDevnet ? '#8A9DB5' : '#E77537',
-        'primary-orange-disabled': isDevnet ? '#7F95AD' : '#DCD4C8',
+        'primary-orange': brand('#8A9DB5', 'primary-orange'),
+        'primary-orange-disabled': brand('#7F95AD', 'primary-orange-disabled'),
         // Disabled primary button: the brand color at 40% over the page
         // background, pre-blended to a solid so it matches the palette's
         // opaque fills (light over #fbfbfb, dark over #191919).
         'primary-disabled': {
-          DEFAULT: isDevnet ? '#C4CCD7' : '#F3C5AD',
-          dark: isDevnet ? '#3D454F' : '#6B3E25'
+          DEFAULT: brand('#C4CCD7', 'primary-disabled'),
+          dark: brand('#3D454F', 'primary-disabled-dark')
         },
-        'primary-orange-light': isDevnet ? '#C5D0DC' : '#F7C8B1',
-        'primary-orange-dark': isDevnet ? '#4E5F73' : '#9F4518',
-        'primary-orange-lighter': isDevnet ? '#EEF1F4' : '#FFF3EC',
-        'primary-orange-darker': isDevnet ? '#3A4857' : '#652D15',
+        'primary-orange-light': brand('#C5D0DC', 'primary-orange-light'),
+        'primary-orange-dark': brand('#4E5F73', 'primary-orange-dark'),
+        'primary-orange-lighter': brand('#EEF1F4', 'primary-orange-lighter'),
+        'primary-orange-darker': brand('#3A4857', 'primary-orange-darker'),
         'primary-gray': '#656565',
+        'title-ink': 'var(--ds-title-ink)',
+        'scheme-wash-ink': 'var(--scheme-wash-ink)',
         'border-card': 'var(--color-border)',
         'border-faint': '#BABABA33',
         'chip-bg': 'var(--color-chip-bg)',
@@ -150,6 +155,15 @@ export default {
         'action-swap': 'var(--action-swap)',
         'action-swap-tint': 'var(--action-swap-tint)',
         'action-swap-ink': 'var(--action-swap-ink)',
+        'action-perps': 'var(--action-perps)',
+        'action-perps-tint': 'var(--action-perps-tint)',
+        'action-perps-ink': 'var(--action-perps-ink)',
+        'action-predictions': 'var(--action-predictions)',
+        'action-predictions-tint': 'var(--action-predictions-tint)',
+        'action-predictions-ink': 'var(--action-predictions-ink)',
+        'action-packet': 'var(--action-packet)',
+        'action-packet-tint': 'var(--action-packet-tint)',
+        'action-packet-ink': 'var(--action-packet-ink)',
         'accent-send': 'var(--accent-send)',
         'accent-send-tint': 'var(--accent-send-tint)',
         'accent-send-ink': 'var(--accent-send-ink)',
@@ -162,11 +176,29 @@ export default {
         'accent-swap': 'var(--accent-swap)',
         'accent-swap-tint': 'var(--accent-swap-tint)',
         'accent-swap-ink': 'var(--accent-swap-ink)',
+        'accent-perps': 'var(--accent-perps)',
+        'accent-perps-tint': 'var(--accent-perps-tint)',
+        'accent-perps-ink': 'var(--accent-perps-ink)',
+        'accent-predictions': 'var(--accent-predictions)',
+        'accent-predictions-tint': 'var(--accent-predictions-tint)',
+        'accent-predictions-ink': 'var(--accent-predictions-ink)',
+        'accent-packet': 'var(--accent-packet)',
+        'accent-packet-tint': 'var(--accent-packet-tint)',
+        'accent-packet-ink': 'var(--accent-packet-ink)',
         'accent-brand-on': 'var(--accent-brand-on)',
         'accent-send-on': 'var(--accent-send-on)',
         'accent-receive-on': 'var(--accent-receive-on)',
         'accent-earn-on': 'var(--accent-earn-on)',
         'accent-swap-on': 'var(--accent-swap-on)',
+        'accent-perps-on': 'var(--accent-perps-on)',
+        'accent-predictions-on': 'var(--accent-predictions-on)',
+        'accent-packet-on': 'var(--accent-packet-on)',
+        'packet-paper-ink': 'var(--packet-paper-ink)',
+        'tx-packet': 'var(--tx-packet)',
+        'predictions-yes-bg': 'var(--predictions-yes-bg)',
+        'predictions-yes-on': 'var(--predictions-yes-on)',
+        'predictions-no-bg': 'var(--predictions-no-bg)',
+        'predictions-no-on': 'var(--predictions-no-on)',
         'network-miden-tint': 'var(--network-miden-tint)',
         'network-miden-border': 'var(--network-miden-border)',
         'network-miden-text': 'var(--network-miden-text)',
@@ -188,12 +220,16 @@ export default {
         'tx-sent': 'var(--tx-sent)',
         'tx-swap': 'var(--tx-swap)',
         'tx-earn': 'var(--tx-earn)',
+        'tx-perps': 'var(--tx-perps)',
+        'tx-predictions': 'var(--tx-predictions)',
         'tx-faucet': 'var(--tx-faucet)',
         'tx-other': 'var(--tx-other)',
         'rule-default': 'var(--rule-default)',
         'rule-strong': 'var(--rule-strong)',
         // Design system, direction B. See skills/miden-wallet-frontend/references/design-system.md.
         page: 'var(--ds-page)',
+        'launcher-fill': 'var(--ds-launcher-fill)',
+        'launcher-ink': 'var(--ds-launcher-ink)',
         /* The dim behind a sheet or an overlay — one value in both themes, no blur. */
         scrim: 'var(--ds-scrim)',
         fill: 'var(--ds-fill)',
@@ -202,6 +238,9 @@ export default {
         'action-bar': 'var(--ds-action-bar)',
         hairline: 'var(--ds-hairline)',
         raised: 'var(--ds-raised)',
+        well: 'var(--ds-well)',
+        'lens-raised': 'var(--ds-lens-raised)',
+        'lens-muted': 'var(--ds-lens-muted)',
         ink: 'var(--ds-ink)',
         'back-glyph': 'var(--ds-back-glyph)',
         muted: 'var(--ds-muted)',
@@ -217,6 +256,23 @@ export default {
         'pending-tint-ink': 'var(--ds-pending-tint-ink)',
         'negative-tint-ink': 'var(--ds-negative-tint-ink)',
         notification: 'var(--ds-notification)',
+        'tier-starter-tint': 'var(--tier-starter-tint)',
+        'tier-starter-ink': 'var(--tier-starter-ink)',
+        'tier-starter-accent': 'var(--tier-starter-accent)',
+        'tier-bronze-tint': 'var(--tier-bronze-tint)',
+        'tier-bronze-ink': 'var(--tier-bronze-ink)',
+        'tier-bronze-accent': 'var(--tier-bronze-accent)',
+        'tier-silver-tint': 'var(--tier-silver-tint)',
+        'tier-silver-ink': 'var(--tier-silver-ink)',
+        'tier-silver-accent': 'var(--tier-silver-accent)',
+        'tier-gold-tint': 'var(--tier-gold-tint)',
+        'tier-gold-ink': 'var(--tier-gold-ink)',
+        'tier-gold-accent': 'var(--tier-gold-accent)',
+        'tier-obsidian-tint': 'var(--tier-obsidian-tint)',
+        'tier-obsidian-ink': 'var(--tier-obsidian-ink)',
+        'tier-obsidian-accent': 'var(--tier-obsidian-accent)',
+        'rewards-streak-tint': 'var(--rewards-streak-tint)',
+        'rewards-streak-ink': 'var(--rewards-streak-ink)',
         'border-button': 'var(--color-border-button)',
         // Balance card surface — signature royal blue, distinct from system surfaces.
         'surface-balance': 'var(--surface-balance)',
@@ -249,6 +305,17 @@ export default {
 
     extend: {
       // Custom shadows
+      backgroundImage: {
+        // The balance card's top-left light, over the card's own color.
+        'balance-glow': 'var(--surface-balance-glow)',
+        'balance-etch': 'var(--surface-balance-etch)',
+        'balance-sheen': 'var(--surface-balance-sheen)',
+        'balance-brushed': 'var(--surface-balance-brushed)',
+        'balance-frost': 'var(--surface-balance-frost)',
+        'balance-grain': 'var(--surface-balance-grain)',
+        // The chunky key's gloss, over its page color.
+        'chunky-gloss': 'var(--ds-chunky-gloss)'
+      },
       boxShadow: {
         'xs-white': '0 0 0 1px rgba(255, 255, 255, 0.05)',
         'top-light': '0 -1px 2px 0 rgba(0, 0, 0, 0.1)',
@@ -256,6 +323,16 @@ export default {
         // state; theme-aware through the CSS vars.
         raised: 'var(--ds-shadow-raised)',
         'raised-pressed': 'var(--ds-shadow-raised-pressed)',
+        // A chunky key that stands on a solid edge and sinks onto it when pressed.
+        chunky: 'var(--ds-shadow-chunky)',
+        'chunky-pressed': 'var(--ds-shadow-chunky-pressed)',
+        'chunky-accent': 'var(--ds-shadow-chunky-accent)',
+        'chunky-accent-pressed': 'var(--ds-shadow-chunky-accent-pressed)',
+        // The balance card: lit from the top edge and lifted off the page.
+        balance: 'var(--ds-shadow-balance)',
+        well: 'var(--ds-shadow-well)',
+        lens: 'var(--ds-shadow-lens)',
+        'lens-pressed': 'var(--ds-shadow-lens-pressed)',
         outline: isDevnet ? '0 0 0 3px rgba(114, 134, 160, 0.5)' : '0 0 0 3px rgba(231, 117, 55, 0.5)'
       },
       // Custom border radius

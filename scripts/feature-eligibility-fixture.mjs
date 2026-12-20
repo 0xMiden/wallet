@@ -37,17 +37,14 @@ function hasControlCharacters(value) {
   });
 }
 
-function hasOneClickSwap(document) {
+// Reads the top-level `nearIntents` section. Its `midenAssets` and `chains` are maps keyed by id.
+function hasNearIntents(document) {
   if (document.features?.nearIntents !== true) return false;
-  const config = document.swap?.oneClick;
-  if (
-    !record(config) ||
-    !Array.isArray(config.midenAssets) ||
-    config.midenAssets.length < 1 ||
-    config.midenAssets.length > 64
-  ) {
-    return false;
-  }
+  const config = document.nearIntents;
+  if (!record(config) || !record(config.chains) || Object.keys(config.chains).length < 1) return false;
+  if (!record(config.midenAssets)) return false;
+  const midenAssets = Object.values(config.midenAssets);
+  if (midenAssets.length < 1 || midenAssets.length > 64) return false;
   if (typeof config.serviceUrl !== 'string' || config.serviceUrl.length > 512) return false;
   let serviceUrl;
   try {
@@ -70,7 +67,7 @@ function hasOneClickSwap(document) {
   }
   const assetIds = new Set();
   const faucetIds = new Set();
-  return config.midenAssets.every(asset => {
+  return midenAssets.every(asset => {
     if (
       !record(asset) ||
       typeof asset.assetId !== 'string' ||
@@ -95,7 +92,33 @@ function hasOneClickSwap(document) {
 
 function hasSwapCapability(document) {
   const hasDexSolver = typeof document.swap?.etaUrl === 'string' && document.swap.etaUrl.length > 0;
-  return hasDexSolver || hasOneClickSwap(document);
+  return hasDexSolver || hasNearIntents(document);
+}
+
+function hasMarketCapability(enabled, section) {
+  if (enabled !== true) return false;
+  if (!record(section) || typeof section.apiUrl !== 'string' || typeof section.wsBaseUrl !== 'string') return false;
+  try {
+    const api = new URL(section.apiUrl);
+    const ws = new URL(section.wsBaseUrl);
+    const localHost = value => ['localhost', '127.0.0.1', '[::1]'].includes(value.hostname);
+    const apiOk = api.protocol === 'https:' || (api.protocol === 'http:' && localHost(api));
+    const wsOk = ws.protocol === 'wss:' || (ws.protocol === 'ws:' && localHost(ws));
+    return (
+      apiOk &&
+      wsOk &&
+      !api.username &&
+      !api.password &&
+      !api.search &&
+      !api.hash &&
+      !ws.username &&
+      !ws.password &&
+      !ws.search &&
+      !ws.hash
+    );
+  } catch {
+    return false;
+  }
 }
 
 /** Real HTTP decisions for explicitly compiled E2E builds, shared by page and background realms. */
@@ -123,6 +146,7 @@ export async function createEligibilityFixture({
   const waiting = new Set();
   let lastEligibilityOrigin;
   let mode = 'allowed';
+  let allowedOverrides;
   const readSource = async network => {
     const response = await fetchImpl(`${source.replace(/\/$/, '')}/${network}.json`, {
       signal: AbortSignal.timeout(10_000)
@@ -164,15 +188,20 @@ export async function createEligibilityFixture({
     if (mode === 'unavailable') return send(response, 503, { error: 'eligibility_unavailable' });
     try {
       const document = await read(network);
-      const wallet = mode === 'allowed';
+      const wallet = allowedOverrides?.wallet ?? mode === 'allowed';
+      const baseAllowed = {
+        wallet,
+        earn: wallet && (allowedOverrides?.earn ?? document.features?.earn === true),
+        swap: wallet && (allowedOverrides?.swap ?? hasSwapCapability(document)),
+        perps: wallet && (allowedOverrides?.perps ?? hasMarketCapability(document.features?.perps, document.perps)),
+        predictions:
+          wallet &&
+          (allowedOverrides?.predictions ?? hasMarketCapability(document.features?.predictions, document.predictions))
+      };
       send(response, 200, {
         network,
         version: document.version,
-        allowed: {
-          wallet,
-          earn: wallet && document.features?.earn === true,
-          swap: wallet && hasSwapCapability(document)
-        }
+        allowed: wallet ? baseAllowed : { wallet: false, earn: false, swap: false, perps: false, predictions: false }
       });
     } catch {
       send(response, 503, { error: 'eligibility_unavailable' });
@@ -194,10 +223,22 @@ export async function createEligibilityFixture({
         return send(response, 200, { reset: true });
       }
       if (request.method === 'POST' && url.pathname === '/_fixture/response') {
-        const { state } = await readBody(request);
+        const { state, allowed } = await readBody(request);
         if (!MODES.has(state)) return send(response, 400, { error: 'invalid_state' });
+        if (allowed !== undefined) {
+          if (!record(allowed)) return send(response, 400, { error: 'invalid_allowed' });
+          const validKeys = new Set(['wallet', 'earn', 'swap', 'perps', 'predictions']);
+          for (const [key, value] of Object.entries(allowed)) {
+            if (!validKeys.has(key) || typeof value !== 'boolean') {
+              return send(response, 400, { error: 'invalid_allowed' });
+            }
+          }
+          allowedOverrides = { ...allowed };
+        } else {
+          allowedOverrides = undefined;
+        }
         mode = state;
-        send(response, 200, { state });
+        send(response, 200, { state, ...(allowedOverrides ? { allowed: allowedOverrides } : {}) });
         const pending = [...waiting];
         waiting.clear();
         pending.forEach(({ response, network }) => void answer(response, network));

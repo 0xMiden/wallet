@@ -36,6 +36,15 @@ describe('WalletSigner', () => {
     expect(signer.scheme).toBe('ecdsa');
   });
 
+  it('advertises Falcon for a Falcon public key and signs with the same stored key', async () => {
+    const rawPublicKey = 'ab'.repeat(897);
+    const falcon = new WalletSigner('0x' + rawPublicKey, commitment, signWordFn);
+
+    expect(falcon.scheme).toBe('falcon');
+    await falcon.signCommitment('0x1234');
+    expect(signWordFn).toHaveBeenCalledWith(rawPublicKey, '0x1234');
+  });
+
   it('signAccountIdWithTimestamp hashes and delegates to signWord with publicKey stripped of 0x', async () => {
     mockFromAccountIdWithTimestamp.mockReturnValueOnce({ toHex: () => '0xdigest1' });
 

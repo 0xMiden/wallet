@@ -10,7 +10,8 @@
 # The library is `miden-mobile-prover` from the WEB-SDK repo (crates/mobile-prover),
 # not from this repo — it must be built from the web-sdk tag matching the wallet's
 # `@miden-sdk/miden-sdk` version, so the prover's transaction kernel matches the SDK
-# byte-for-byte. A mismatch is not caught at build time; it surfaces on-device as
+# byte-for-byte. The wallet Falcon bridge is compiled into the same archive.
+# A mismatch is not caught at build time; it surfaces on-device as
 # "procedure with root digest … could not be found".
 #
 # THE PROFILE FLAGS BELOW ARE LOAD-BEARING, not tuning. `cargo build --release` with
@@ -44,6 +45,7 @@ fi
 # Fail loudly if the checkout doesn't match the wallet's SDK pin — a silent mismatch
 # is the failure this whole file exists to prevent.
 WALLET_SDK="$(node -p "require('$PLUGIN_DIR/../../package.json').dependencies['@miden-sdk/miden-sdk']")"
+WEB_SDK="$(cd "$WEB_SDK" && pwd)"
 SDK_WORKSPACE_VERSION="$(grep -m1 '^version' "$WEB_SDK/Cargo.toml" | sed 's/.*"\(.*\)".*/\1/')"
 if [ "$WALLET_SDK" != "$SDK_WORKSPACE_VERSION" ]; then
   echo "Error: web-sdk checkout is $SDK_WORKSPACE_VERSION but the wallet pins $WALLET_SDK." >&2
@@ -67,11 +69,17 @@ declare -a SLICES=("aarch64-apple-ios:ios-arm64" "aarch64-apple-ios-sim:ios-arm6
 
 STAGING="$(mktemp -d)"
 trap 'rm -rf "$STAGING"' EXIT
+SDK_SOURCE="$STAGING/sdk"
+mkdir "$SDK_SOURCE"
+git -C "$WEB_SDK" archive "v$WALLET_SDK" | tar -x -C "$SDK_SOURCE"
+cp "$PLUGIN_DIR/android/rust-bridge/src/falcon.rs" "$SDK_SOURCE/crates/mobile-prover/src/falcon.rs"
+printf '\nmod falcon;\n' >> "$SDK_SOURCE/crates/mobile-prover/src/lib.rs"
+export CARGO_TARGET_DIR="$TARGET_DIR"
 
 for slice in "${SLICES[@]}"; do
   target="${slice%%:*}"
   echo "Building $target ..."
-  ( cd "$WEB_SDK" && cargo build --release --locked -p miden-mobile-prover --target "$target" )
+  ( cd "$SDK_SOURCE" && cargo build --release --locked -p miden-mobile-prover --target "$target" )
   built="$TARGET_DIR/$target/release/libmiden_mobile_prover.a"
   [ -f "$built" ] || { echo "Error: $target produced no library" >&2; exit 1; }
   # The C ABI the Swift plugin links against. If this is missing the app fails to
@@ -84,8 +92,10 @@ for slice in "${SLICES[@]}"; do
   # member — including the one carrying this symbol — and a good archive gets
   # rejected. The symbol it did find is the evidence we want; nm's status is not.
   symbols="$(nm -gU "$built" 2>/dev/null || true)"
-  grep -q '_miden_prove_transaction' <<<"$symbols" \
-    || { echo "Error: $target library does not export _miden_prove_transaction" >&2; exit 1; }
+  for symbol in _miden_prove_transaction _miden_falcon_generate _miden_falcon_public_key _miden_falcon_sign; do
+    grep -qw "$symbol" <<<"$symbols" \
+      || { echo "Error: $target library does not export $symbol" >&2; exit 1; }
+  done
   cp "$built" "$STAGING/$(basename "${slice##*:}").a"
 done
 

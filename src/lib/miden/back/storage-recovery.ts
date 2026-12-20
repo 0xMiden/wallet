@@ -16,6 +16,7 @@ import { resolveGuardianEndpoint } from '../guardian/account';
 import { registerGuardianOrigin } from '../guardian/native-http';
 import { readAccountChainStates, type AccountChainState } from '../guardian/recovery-verification';
 import { WalletSigner } from '../guardian/signer';
+import { getQuarantinedNoteCommitments, getQuarantinedNoteIds } from '../note-quarantine';
 import * as Repo from '../repo';
 import { canonicalWalletAccountId } from '../sdk/helpers';
 import { assertWasmHoldCurrent, getMidenClient, resetMidenClient, withWasmClientLock } from '../sdk/miden-client';
@@ -33,10 +34,29 @@ import { judgeSubmitEvidence } from '../transaction/reconcile-judge';
 import { createNodeReads, observedCadenceMs, RPC_READ_TIMEOUT_MS } from '../transaction/reconcile-reads';
 import { upsertEvidenceEntry } from '../transaction/verdict-rules';
 
-type RecoveryNote = InputNoteRecord & { detailsCommitment(): string; recoveryNoteFile(): NoteFile | undefined };
+type SdkTextHandle = string | { toHex(): string; free(): void };
+type RecoveryNote = InputNoteRecord & {
+  detailsCommitment(): SdkTextHandle;
+  recoveryNoteFile(): NoteFile | undefined;
+};
 type RecoveryNotes = MidenClient['notes'] & {
   listPage?: (query: { after?: string; limit: number }) => Promise<RecoveryNote[]>;
 };
+
+function readDetailsCommitment(record: { detailsCommitment(): SdkTextHandle }): string {
+  const value = record.detailsCommitment();
+  return typeof value === 'string' ? value : readWasmHandle(value, word => word.toHex());
+}
+
+function readRecordNoteId(record: InputNoteRecord): string | undefined {
+  const value: unknown = record.id();
+  if (value == null) return undefined;
+  if (typeof value === 'string') return value;
+  if (typeof value === 'object' && 'free' in value && typeof (value as { free?: unknown }).free === 'function') {
+    return readWasmHandle(value as { toString(): string; free(): void }, id => id.toString());
+  }
+  return String(value);
+}
 
 const ID_ONLY_NOTE_TYPE = 'NoteId';
 const PROOF_NOTE_TYPE = 'NoteWithProof';
@@ -68,6 +88,8 @@ function recoveryNoteIdentity(bytes: string): string | undefined {
 async function readExistingNoteFiles(
   client: MidenClient,
   retained: ReadonlySet<string | undefined>,
+  quarantinedIds: ReadonlySet<string>,
+  quarantinedCommitments: ReadonlySet<string>,
   assertCurrent: () => void
 ): Promise<{ files: string[]; consumed: Map<string, string> }> {
   const notes: RecoveryNotes = client.notes;
@@ -81,10 +103,17 @@ async function readExistingNoteFiles(
     try {
       for (const record of records) {
         assertCurrent();
+        const key = readDetailsCommitment(record);
         if (record.isConsumed()) {
-          const key = record.detailsCommitment();
           const nullifier = retained.has(key) ? record.nullifier() : undefined;
           if (nullifier) consumed.set(key, nullifier);
+          continue;
+        }
+        const recordId = readRecordNoteId(record);
+        if (
+          quarantinedCommitments.has(key.toLowerCase()) ||
+          (recordId !== undefined && quarantinedIds.has(recordId.toLowerCase()))
+        ) {
           continue;
         }
         const file = record.recoveryNoteFile();
@@ -96,7 +125,7 @@ async function readExistingNoteFiles(
         }
       }
       if (records.length < 64) return { files, consumed };
-      const next = records.at(-1)!.detailsCommitment();
+      const next = readDetailsCommitment(records.at(-1)!);
       if (after !== undefined && next <= after) throw new WalletStorageUnavailableError();
       after = next;
     } finally {
@@ -117,10 +146,16 @@ async function confirmConsumedNotes(candidates: ReadonlyMap<string, string>): Pr
   return new Set(confirmed.filter((id): id is string => id !== undefined));
 }
 
-export async function retainWalletNotes(notes: readonly string[], rpc: string): Promise<void> {
+export async function retainWalletNotes(notes: readonly string[], rpc: string, expectedVault?: Vault): Promise<void> {
   return withUnlocked(async ({ vault }) => {
     const assertCurrent = () => {
-      if (store.getState().vault !== vault || getEffectiveRpcUrl() !== rpc) throw new WalletStorageUnavailableError();
+      if (
+        (expectedVault !== undefined && vault !== expectedVault) ||
+        store.getState().vault !== vault ||
+        getEffectiveRpcUrl() !== rpc
+      ) {
+        throw new WalletStorageUnavailableError();
+      }
     };
     assertCurrent();
     await getWasmOrThrow();
@@ -221,8 +256,13 @@ export async function captureWalletAccounts(
       }
     }
     const { client } = await getMidenClient();
+    const [rawQuarantinedIds, quarantinedCommitments] = await Promise.all([
+      getQuarantinedNoteIds(),
+      getQuarantinedNoteCommitments()
+    ]);
+    const quarantinedIds = new Set([...rawQuarantinedIds].map(id => id.toLowerCase()));
     const retainedNotes = new Set(retained?.notes.map(recoveryNoteIdentity));
-    const notes = await readExistingNoteFiles(client, retainedNotes, () => {
+    const notes = await readExistingNoteFiles(client, retainedNotes, quarantinedIds, quarantinedCommitments, () => {
       assertCurrent();
       assertWasmHoldCurrent(hold, 'reading note recovery data');
     });
@@ -448,19 +488,22 @@ export async function rebuildWalletStorage(): Promise<WalletStorageRecoveryResul
           assertCurrent();
           assertWasmHoldCurrent(hold, 'restoring retained note data');
           const file = NoteFile.deserialize(b64ToU8(bytes));
-          let noteType: string;
+          let imported: string;
+          let noteId: string | undefined;
           try {
-            noteType = file.noteType();
+            if (file.noteType() === ID_ONLY_NOTE_TYPE) continue;
+            noteId = file.noteId()?.toString();
+            imported = await client.notes.import(file);
           } catch (error) {
-            if (!isWasmTrap(error)) file.free();
+            if (isWasmTrap(error)) throw error;
             throw error;
+          } finally {
+            try {
+              file.free();
+            } catch (cleanupError) {
+              if (isWasmTrap(cleanupError)) throw cleanupError;
+            }
           }
-          if (noteType === ID_ONLY_NOTE_TYPE) {
-            file.free();
-            continue;
-          }
-          const noteId = file.noteId()?.toString();
-          const imported = await client.notes.import(file);
           const query = noteId ? { ids: [noteId] } : { detailsCommitments: [imported] };
           const records = await client.notes.list(query as Parameters<MidenClient['notes']['list']>[0]);
           records.forEach(record => record.free());

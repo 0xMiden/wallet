@@ -50,7 +50,7 @@ describe('update notification build-time flag', () => {
 });
 
 // Every env read in the remote-config and Explore catalog modules except the E2E flag, which is pinned above, must be
-// forwarded as the raw value with an empty default. A config missing one would bake `{}.X`, i.e. undefined, into that
+// forwarded as the raw value with its expected default. A config missing one would bake `{}.X`, i.e. undefined, into that
 // bundle, and its E2E build would read the published repo instead of the served document. A later read with a
 // different default fails here on purpose, until the case is written for it.
 const REMOTE_CONFIG_KEYS = [
@@ -64,12 +64,24 @@ const REMOTE_CONFIG_KEYS = [
     key =>
       key !== 'MIDEN_E2E_TEST' &&
       key !== 'MIDEN_E2E_ONE_CLICK_TESTNET' &&
+      key !== 'MIDEN_E2E_SKIP_MARKETS_GEO' &&
       key !== 'NODE_ENV' &&
       key !== 'MIDEN_ELIGIBILITY_OPEN'
   )
   .sort();
 
 describe('remote config defines', () => {
+  it.each(CONFIGS)('%s only supports the Markets geography exception in Chrome E2E', config => {
+    const defines = defineSource(readSource(config));
+    const flag = 'MIDEN_E2E_SKIP_MARKETS_GEO';
+    const value =
+      config === 'vite.desktop.config.ts' || config === 'vite.mobile.config.ts'
+        ? "'false'"
+        : "TARGET_BROWSER === 'chrome' ? (process.env.MIDEN_E2E_SKIP_MARKETS_GEO ?? 'false') : 'false'";
+    expect(occurrences(defines, `'process.env.${flag}':`)).toBe(1);
+    expect(defines).toMatch(defineEntry(flag, value));
+  });
+
   it('finds the served-document URLs among the remote-config and Explore catalog env reads', () => {
     // A read moved out of the modules would otherwise drop out of the cases below unpinned.
     expect(REMOTE_CONFIG_KEYS).toEqual(expect.arrayContaining(['MIDEN_REMOTE_CONFIG_URL', 'MIDEN_EXPLORE_CONFIG_URL']));
@@ -92,11 +104,12 @@ describe('remote config defines', () => {
   });
 
   it.each(CONFIGS.flatMap(config => REMOTE_CONFIG_KEYS.map(key => [config, key])))(
-    '%s forwards %s with an empty default',
+    '%s forwards %s with its expected default',
     (config, key) => {
       const defines = defineSource(readSource(config));
       expect(occurrences(defines, `'process.env.${key}':`)).toBe(1);
-      expect(defines).toMatch(defineEntry(key, `process.env.${key} ?? ''`));
+      const defaultValue = key === 'MODE_ENV' ? 'development' : '';
+      expect(defines).toMatch(defineEntry(key, `process.env.${key} ?? '${defaultValue}'`));
     }
   );
 

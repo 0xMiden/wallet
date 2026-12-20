@@ -14,6 +14,8 @@ import { SubPageLayout } from 'components/ui/SubPageLayout';
 import { getCurrentLocale } from 'lib/i18n/core';
 import { useContacts } from 'lib/miden/front';
 import { useFilteredContacts } from 'lib/miden/front/use-filtered-contacts.hook';
+import { useSdkWasmReady } from 'lib/miden/front/use-sdk-wasm-ready';
+import { matchContactAddress } from 'lib/miden/transaction/recipient';
 import { useMobileBackHandler } from 'lib/mobile/useMobileBackHandler';
 import { WalletContact } from 'lib/shared/types';
 import { UserErrorId } from 'lib/telemetry/user-visible-error';
@@ -23,7 +25,7 @@ import { navigate, Redirect } from 'lib/woozie';
 import { BridgeNetworkId } from 'screens/send-flow/bridge-networks';
 import { NetworkField } from 'screens/send-flow/NetworkField';
 
-import { contactNetwork } from './contact-network';
+import { contactNetwork, useContactBridgeNetworks } from './contact-network';
 import { ADDRESS_BOOK_PATH } from './contact-paths';
 import { ContactNameInput } from './ContactNameInput';
 
@@ -56,13 +58,16 @@ const ContactView: React.FC<ContactViewProps> = ({ contact, onBack, onRetain, on
   const { updateContact, removeContact } = useContacts();
   const confirm = useConfirm();
   const { kind, bridgeNetwork } = contactNetwork(contact.address, contact.network);
+  const networks = useContactBridgeNetworks(contact.network);
 
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState(contact.name);
   const [network, setNetwork] = useState<BridgeNetworkId | undefined>(bridgeNetwork?.id);
+  const selectedNetwork = networks.find(option => option.id === network)?.id ?? bridgeNetwork?.id;
   const [saving, setSaving] = useState(false);
   // Only cleared on failure: a success unmounts this page via `onDeleted`.
   const [removing, setRemoving] = useState(false);
+  const busyRef = useRef(false);
   const [error, setError] = useState<{ text: string; id: UserErrorId }>();
 
   // `updateContact` and `removeContact` each rewrite the ENTIRE contact list from the same
@@ -86,7 +91,7 @@ const ContactView: React.FC<ContactViewProps> = ({ contact, onBack, onRetain, on
   // disagreeing with the chevron: the chevron closed the editor and stayed, while the gesture fell
   // through to the global bridge, which pops unconditionally and took the typed name with it.
   useMobileBackHandler(() => {
-    if (busy) return true;
+    if (busyRef.current || busy) return true;
     if (editing) {
       leaveEdit();
       return true;
@@ -99,7 +104,7 @@ const ContactView: React.FC<ContactViewProps> = ({ contact, onBack, onRetain, on
   // `defaultBridgeNetwork()`, so a `0x` contact saved without a network seeds `network` to that
   // default while `contact.network` stays undefined - which read as "changed" the moment edit mode
   // opened, enabling Save with nothing edited and writing a network the user never picked.
-  const changed = trimmedName !== contact.name || (kind === 'ethereum' && network !== bridgeNetwork?.id);
+  const changed = trimmedName !== contact.name || (kind === 'ethereum' && selectedNetwork !== bridgeNetwork?.id);
 
   const startEditing = () => {
     setName(contact.name);
@@ -109,10 +114,11 @@ const ContactView: React.FC<ContactViewProps> = ({ contact, onBack, onRetain, on
   };
 
   const save = async () => {
-    if (!trimmedName || !changed || busy) return;
+    if (!trimmedName || !changed || busyRef.current || busy) return;
     // BEFORE the write, not from an effect keyed on `busy`: `updateSettings` applies its optimistic
     // `set()` synchronously, so the row can leave the store in this same tick. A post-commit report
     // arrives one render too late and the page redirects out from under the write.
+    busyRef.current = true;
     onRetain(true);
     setSaving(true);
     setError(undefined);
@@ -120,13 +126,14 @@ const ContactView: React.FC<ContactViewProps> = ({ contact, onBack, onRetain, on
     try {
       await updateContact(contact.address, {
         name: trimmedName,
-        ...(kind === 'ethereum' ? { network } : {})
+        ...(kind === 'ethereum' ? { network: selectedNetwork } : {})
       });
       setEditing(false);
     } catch (err: unknown) {
       failed = err instanceof Error ? err.message : String(err);
       setError({ text: failed, id: 'raw_contact_save_failed' });
     }
+    busyRef.current = false;
     setSaving(false);
     // Lower to what is still true. Clearing unconditionally here would drop the row while the
     // rejection is on screen, unmounting the only node that can report it.
@@ -134,13 +141,19 @@ const ContactView: React.FC<ContactViewProps> = ({ contact, onBack, onRetain, on
   };
 
   const remove = async () => {
-    if (busy) return;
-    const confirmed = await confirm({
-      title: t('deleteContact'),
-      children: t('deleteContactConfirm'),
-      confirmLabel: t('delete'),
-      destructive: true
-    });
+    if (busyRef.current || busy) return;
+    busyRef.current = true;
+    let confirmed = false;
+    try {
+      confirmed = await confirm({
+        title: t('deleteContact'),
+        children: t('deleteContactConfirm'),
+        confirmLabel: t('delete'),
+        destructive: true
+      });
+    } finally {
+      if (!confirmed) busyRef.current = false;
+    }
     if (!confirmed) return;
     // Report the delete only once it has landed. Calling `onDeleted()` first navigated away before
     // the write was attempted, so a rejection left the user on a list still showing the contact
@@ -155,6 +168,7 @@ const ContactView: React.FC<ContactViewProps> = ({ contact, onBack, onRetain, on
       onDeleted();
     } catch (err: unknown) {
       setError({ text: err instanceof Error ? err.message : String(err), id: 'raw_contact_delete_failed' });
+      busyRef.current = false;
       setRemoving(false);
       // Stay retained: the row is already gone from the store and this error is the only thing
       // left explaining why the contact is still on screen.
@@ -187,8 +201,9 @@ const ContactView: React.FC<ContactViewProps> = ({ contact, onBack, onRetain, on
         // only thing that can report a failure - restoring the silent failure the delete fix
         // removed. Every other control here is gated on `busy`; this one has to be too.
         onBack={() => {
-          if (!busy) leaveEdit();
+          if (!busyRef.current && !busy) leaveEdit();
         }}
+        backDisabled={busy}
         onSubmit={event => {
           event.preventDefault();
           void save();
@@ -209,7 +224,8 @@ const ContactView: React.FC<ContactViewProps> = ({ contact, onBack, onRetain, on
         <ContactNameInput value={name} onChange={setName} autoFocus />
         <NetworkField
           chain={kind === 'ethereum' ? 'ethereum' : 'miden'}
-          network={network}
+          network={selectedNetwork}
+          networks={networks}
           onSelect={setNetwork}
           testIdPrefix="contact"
         />
@@ -276,6 +292,7 @@ const ContactView: React.FC<ContactViewProps> = ({ contact, onBack, onRetain, on
  */
 export const ContactDetailPage: React.FC<{ address: string }> = ({ address }) => {
   const { allContacts } = useFilteredContacts();
+  const wasmReady = useSdkWasmReady();
   const back = useBackWithFallback(ADDRESS_BOOK_PATH);
   const isMounted = useIsMounted();
   // Set on delete, so the contact vanishing from the store reads as leaving, not as an unknown id.
@@ -289,7 +306,8 @@ export const ContactDetailPage: React.FC<{ address: string }> = ({ address }) =>
   // the render-phase self-heal in `useFilteredContacts`, which drops any contact whose address
   // matches a wallet account.
   const [retain, setRetain] = useState(false);
-  const found = allContacts.find(c => c.address === address && !c.accountInWallet);
+  const savedContacts = allContacts.filter(c => !c.accountInWallet);
+  const found = savedContacts.find(matchContactAddress(address, c => c.address));
   const lastKnown = useRef(found);
   if (found) lastKnown.current = found;
   // While there is anything left to show for this row - a write in flight, or an error the user
@@ -297,7 +315,7 @@ export const ContactDetailPage: React.FC<{ address: string }> = ({ address }) =>
   const contact = found ?? (retain ? lastKnown.current : undefined);
 
   if (deleted) return null;
-  if (!contact) return <Redirect to={ADDRESS_BOOK_PATH} />;
+  if (!contact) return address.trim() && !wasmReady ? null : <Redirect to={ADDRESS_BOOK_PATH} />;
 
   return (
     <ContactView

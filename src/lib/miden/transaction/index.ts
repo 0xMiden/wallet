@@ -1,4 +1,5 @@
 import {
+  type Note,
   NoteType,
   type TransactionRequest,
   TransactionProver,
@@ -7,7 +8,19 @@ import {
 import { type Proposal } from '@openzeppelin/miden-multisig-client';
 import { v4 as uuid } from 'uuid';
 
+import { configKey } from 'lib/bridge/core/routes';
+import { assertBridgeOperationCurrent, bridgeOperationOf, hasBridgeOperation } from 'lib/bridge/operation';
+import { assertCompactEpochScope, assertEpochReviewedOutput } from 'lib/epoch/bridge';
 import { getMessage } from 'lib/i18n/core';
+import {
+  deleteEphemeralClaimSecret,
+  peekEphemeralClaimSecret,
+  popNextEphemeralClaimCandidate
+} from 'lib/miden/claim-links/ephemeral-secrets';
+import { ClaimPacketDelegationForbiddenError } from 'lib/miden/claim-links/errors';
+import { MAX_RED_PACKET_SLOTS } from 'lib/miden/claim-links/note-script-roots';
+import type { IConsumeClaimPacketLink } from 'lib/miden/claim-links/types';
+import { readTransactionIndexChunks, statusIndexSpecs } from 'lib/miden/db/index-query';
 import {
   clearGuardianServiceFor,
   getOrCreateMultisigService,
@@ -15,6 +28,7 @@ import {
   type GuardianAccountProvider
 } from 'lib/miden/front/guardian-manager';
 import {
+  ColdProposalAdoptionError,
   GUARDIAN_CANDIDATE_HOLD_MS,
   isProposalChainSyncError,
   MultisigService,
@@ -23,6 +37,8 @@ import {
   type AbandonTicket,
   type ProposalSyncPhase
 } from 'lib/miden/guardian';
+import { hasSignerCommitment } from 'lib/miden/guardian/account';
+import { ClaimStartedElsewhereError, claimNoteKeys } from 'lib/miden/guardian/claims-elsewhere';
 import {
   createDirectSwitchGuardianRequest,
   didDirectSwitchLand,
@@ -38,11 +54,13 @@ import { GUARDIAN_REQUEST_TIMEOUT_MS } from 'lib/miden/guardian/native-http';
 import {
   INLINE_PROOF_BUDGET_MS,
   isFailedReexecution,
+  isProofFreshnessUnknownError,
   isStaleProofError,
   markFailedReexecution,
   type ProofPass,
   withFreshProof
 } from 'lib/miden/guardian/proof-freshness';
+import { proposeRebased, withRequestOrder } from 'lib/miden/guardian/rebased-proposal';
 import {
   clearGuardianCandidate,
   getGuardianCandidate,
@@ -59,8 +77,10 @@ import {
 } from 'lib/miden/guardian/serialize';
 import { assertGuardianInSync } from 'lib/miden/guardian/sync-guard';
 import { prepareGuardianTipExecution } from 'lib/miden/guardian/tip-execution';
+import { assertMidenNameRegistrationLive } from 'lib/miden/name/guard';
 import * as Repo from 'lib/miden/repo';
 import { prepareCustomRequestBytes } from 'lib/miden/sdk/custom-request';
+import { classifyProposalCreateRejection } from 'lib/miden/sdk/proposal-create-error-family';
 import { assertSwapAccountBalance, assertSwapVaultBalance, readSwapFeeContext } from 'lib/miden/swap/balance';
 import { monotonicNowMs } from 'lib/miden/sync-backoff';
 import { syncUnderBoundedLock } from 'lib/miden/sync-lock';
@@ -75,7 +95,7 @@ import { setRunningTimeout } from 'lib/mobile/background-time';
 import { assertOneClickDeadline, assertOneClickFundingDeadlineMatches } from 'lib/one-click/deadline';
 import { isExtension, isMobile } from 'lib/platform';
 import { generateHotKey, type GeneratedHotKey } from 'lib/secure-hot-key';
-import { commitmentFromPublicKeyHex } from 'lib/secure-hot-key/commitment';
+import { commitmentFromPublicKeyHex, sameCommitment } from 'lib/secure-hot-key/commitment';
 import { sameGuardianEndpoint } from 'lib/settings/helpers';
 import { classifyError } from 'lib/telemetry/classify';
 import {
@@ -111,16 +131,25 @@ import {
   verifyConsumeLanded
 } from './cancel';
 import {
+  CLAIMED_ELSEWHERE_CHECK_SEC,
+  claimNoteIdsOf,
+  isRemovableClaim,
+  notesConsumedOutsideClient,
+  removeClaimMadeElsewhere
+} from './claim-made-elsewhere';
+import {
   completeBridgedSendTransaction,
   completeConsumeTransaction,
   completeCustomTransaction,
   completeEarnDepositTransaction,
+  completeRegisterNameTransaction,
   completeReplaceHotKeyTransaction,
   completeSendTransaction,
   completeSwapTransaction,
   landedSwapOrder,
   completeSwitchGuardianTransaction,
-  completeUpdateProcedureThresholdTransaction
+  completeUpdateProcedureThresholdTransaction,
+  syncClaimPacketSlotRecords
 } from './complete';
 import {
   EARN_DEPOSIT_MISSING_REQUEST_ERROR,
@@ -141,16 +170,19 @@ import {
   type AttemptContext,
   claimBridgeSubmit,
   completedSwapFields,
+  countNoteDeliveryWrite,
   isGuardianUnauthorizedExecutionError,
   isLockedError,
   landedTransactionIdFields,
   landedValueRowFields,
   type LandedWithoutResult,
   markAttemptPreSubmitEnd,
+  markAttemptPreSubmitEndOrThrow,
   markMayHaveSubmitted,
   pinGuardianCrossing,
   recordBridgeNoteLanded,
   recordKeptCandidate,
+  retractSubmitCrossing,
   recordLeafEnd,
   recordSubmitCrossing,
   setTransactionStage,
@@ -158,6 +190,14 @@ import {
   swapOrderExpiresAt,
   updateTransactionStatus
 } from './helper';
+import {
+  forgetLandedCompletion,
+  keptLandingFacts,
+  type LandedCompletion,
+  readLandedCompletion
+} from './landed-completion-reads';
+import { keptLandedTransactionId, readLandedResultFields } from './landed-result-fields';
+import { recordPositionEvents } from './position-recorder';
 import { assertProposalEffectApproved } from './proposal-effect-guard';
 import {
   noteQueueSighting,
@@ -168,17 +208,34 @@ import {
   type QueueAdmissionMember,
   type QueueSighting
 } from './queue-admission-diagnostics';
-import type { CandidateRelease } from './reconcile-unconfirmed';
+import {
+  type CandidateRelease,
+  landedDeliveryTargetValues,
+  landedExecuteDeliveryValues
+} from './reconcile-unconfirmed';
 import { bridgeProviderOf } from './retry';
-import { writeCommittedCompleted } from './terminal-write';
-import { attemptMayHaveCrossed, canAwaitVerdict } from './verdict-rules';
+import { completeSignatureSwitch, parkSignatureSwitch } from './signature-switch';
+import { readRowWithinTerminalBudget, writeCommittedCompleted } from './terminal-write';
+import {
+  attemptMayHaveCrossed,
+  canAwaitVerdict,
+  isFailedSignatureSwitchBeforeSubmit,
+  isUnresolvedEntry
+} from './verdict-rules';
 import { adoptLandedConsume } from '../activity/bridge-in';
 import { isLikelyNetworkError, isPermanentHttpRejection } from '../activity/connectivity-classify';
 import { clearConnectivityIssue, markConnectivityIssue } from '../activity/connectivity-state';
 import { importAllNotes } from '../activity/notes';
 import { compareAccountIds } from '../activity/utils';
-import { dispatchGuardianPipeline, midenClientProxy, type SubmitGate } from '../back/miden-client-proxy';
+import {
+  dispatchGuardianPipeline,
+  midenClientProxy,
+  runsWasmInThisRealm,
+  type SubmitGate
+} from '../back/miden-client-proxy';
+import { isOperationAbortedError } from '../back/offscreen-codec';
 import { isOffscreenAvailable } from '../back/offscreen-prover';
+import { getRecoveryAction } from '../back/recovery-authorization';
 import {
   BridgedSendTransaction,
   ConsumeTransaction,
@@ -188,22 +245,36 @@ import {
   IConsumeGcPurchaseExtraInputs,
   IRequeueStreak,
   IRequeueStreakArm,
+  type ISwapExtraInputs,
   type ISwapLandedOrder,
   ITransaction,
   ITransactionStage,
   ITransactionStatus,
+  isCurrentRotationRequest,
   ITransactionType,
+  nearIntentsSendTrackingOf,
   ReplaceHotKeyTransaction,
   SendTransaction,
   StageDetail,
   STRUCTURAL_GUARDIAN_TYPES,
+  type SubmitEvidenceFields,
   SwapTransaction,
   SwitchGuardianTransaction,
   Transaction,
   UpdateProcedureThresholdTransaction
 } from '../db/types';
-import { GUARDIAN_EXPIRATION_DELTA_BLOCKS, isPrivateNoteType } from '../helpers';
-import { applyAfterSubmit, isLandedTailError, LandedTailError, landedTailErrorIn } from '../sdk/apply-after-submit';
+import { GUARDIAN_EXPIRATION_DELTA_BLOCKS, isPrivateNoteType, resolveSendReclaimHeight } from '../helpers';
+import {
+  applyAfterSubmit,
+  isLandedTailError,
+  LandedTailError,
+  landedTailErrorIn,
+  orderNoteBytesOf,
+  recordedSwapOrder,
+  requestOrderOf,
+  submittedSwapOrder
+} from '../sdk/apply-after-submit';
+import { assertE2eTransactionsAllowed } from '../sdk/e2e-write-policy';
 import {
   accountRefToSdk,
   buildPswapCreateRequest,
@@ -236,14 +307,22 @@ import {
   extractSdkErrorCode,
   hasErrorBeforeSubmit,
   isApplyAfterSubmitError,
+  isClientTerminatedKill,
   isIndefiniteSubmitOutcomeError,
+  isInsideSubmitLeaf,
+  isKilledBeforeSubmit,
   isKilledPipeline,
+  isLockEvictedError,
   isPoisonedPipeline,
   isRunningPipelineKill,
   isStaleInitialCommitmentError,
   isSubmitCrossingUnrecorded,
   isTransactionDiscardedError,
   landedOrderFacts,
+  markErrorBeforeSubmit,
+  markInsideSubmitLeaf,
+  markKilledBeforeSubmit,
+  markLockEvictedError,
   someInCauseChain,
   SubmitCrossingUnrecordedError
 } from '../sdk/sdk-error-code';
@@ -255,6 +334,7 @@ import {
 } from '../sdk/test-guardian-authorization';
 import { observeTransactionExecutionRequest } from '../sdk/transaction-execution-diagnostics';
 import { isSyncWatchdogEviction, WasmClientPoisonedError } from '../sdk/wasm-client-poison';
+import { isPrivateSwapOrder, unpostablePrivateOrderError } from '../swap/order-note-type';
 import { isRecoveredReturnOrder } from '../swap/recovered-order';
 
 export * from './cancel';
@@ -281,7 +361,11 @@ const REQUEUEABLE_ON_PENDING_CONFLICT: ReadonlySet<ITransactionType> = new Set<I
   'consume',
   'swap',
   'earn-deposit',
-  'execute'
+  'execute',
+  // Pre-built bytes, like `swap`: a requeue proposes the SAME register note (same
+  // serial, same note id), so the chain cannot accept it two times. The guard runs
+  // again on each attempt, before the proposal.
+  'register-name'
 ]);
 
 // Minus `execute`, only ever a dApp request: the dApp reads its five-minute wait running out as a failure, while a
@@ -329,9 +413,12 @@ const OFFSCREEN_ROUTABLE_GUARDIAN_TYPES: ReadonlySet<ITransactionType> = new Set
   'execute',
   'switch-guardian',
   'replace-hot-key',
+  'switch-signature-scheme',
   'update-procedure-threshold',
   'bridged-send',
-  'earn-deposit'
+  'earn-deposit',
+  // Keep registration writes on the same client as account sync and name claims.
+  'register-name'
 ]);
 
 /**
@@ -623,6 +710,9 @@ const attemptContextOf = (transaction: ITransaction, guardianProposalNonce?: num
  * submit's precondition, so its failure stops the leaf before the submit rather than
  * letting a write reach the network unrecorded.
  */
+const isConfirmedKill = (error: unknown): boolean =>
+  isLockEvictedError(error) || isOperationAbortedError(error) || isClientTerminatedKill(error);
+
 const stageStampFor =
   (
     txId: string,
@@ -663,60 +753,121 @@ const stageStampFor =
   };
 
 /**
- * The offscreen Guardian leaf's submit gate (#1644), for one attempt. The leaf submits only once this answers yes, and
+ * An offscreen leaf's submit gate (#1644), for one attempt. The leaf submits only once this answers yes, and
  * it answers yes only after the reliable 'submitting' stamp recorded the crossing (a stamp that throws leaves it shut)
  * and while the attempt has not settled, so an attempt it never answered yes for never called submit. `settle` is
  * called first thing when the attempt's outcome is decided; a gate still recording then answers no.
  */
-const offscreenSubmitGate = (stamp: (stage: ITransactionStage, detail?: StageDetail) => Promise<void>) => {
+type OffscreenSubmitGateOptions = {
+  retractCrossing?: () => Promise<void>;
+  retireCrossing?: () => Promise<void>;
+};
+
+const offscreenSubmitGate = (
+  stamp: (stage: ITransactionStage, detail?: StageDetail) => Promise<void>,
+  options?: OffscreenSubmitGateOptions
+) => {
+  const { retractCrossing, retireCrossing } = options ?? {};
   let opened = false;
   let settled = false;
-  const gate: SubmitGate = async evidence => {
-    if (settled) return false;
-    await stamp('submitting', { evidence });
-    if (settled) return false;
-    opened = true;
-    return true;
+  let retractGeneration = 0;
+  let pending: Promise<void> = Promise.resolve();
+  const activeHandlers = new Set<Promise<unknown>>();
+  const track = (run: Promise<unknown>): void => {
+    activeHandlers.add(run);
+    void run
+      .finally(() => {
+        activeHandlers.delete(run);
+      })
+      .catch(() => undefined);
   };
+  const enqueue = <T>(fn: () => Promise<T>): Promise<T> => {
+    const run = pending.then(fn, fn);
+    pending = run.then(
+      () => undefined,
+      () => undefined
+    );
+    return run;
+  };
+  const drain = async (): Promise<void> => {
+    while (true) {
+      const currentPending = pending;
+      const handlers = [...activeHandlers];
+      await currentPending;
+      if (handlers.length > 0) {
+        await Promise.allSettled(handlers);
+      }
+      if (pending === currentPending && activeHandlers.size === 0) {
+        break;
+      }
+    }
+  };
+  const retireBestEffort = async (): Promise<boolean> => {
+    if (!retireCrossing) return false;
+    try {
+      await retireCrossing();
+      return true;
+    } catch {
+      /* retirement is best-effort so pre-submit errors remain visible */
+      return false;
+    }
+  };
+  const gate: SubmitGate = Object.assign(
+    async (evidence?: SubmitEvidenceFields) => {
+      if (settled) return false;
+      const entryGeneration = retractGeneration;
+      return enqueue(async () => {
+        if (settled || retractGeneration !== entryGeneration) return false;
+        try {
+          await stamp('submitting', { evidence });
+        } catch (error) {
+          if (settled) await retireBestEffort();
+          throw error;
+        }
+        opened = true;
+        if (settled) {
+          if (await retireBestEffort()) opened = false;
+          return false;
+        }
+        if (retractGeneration !== entryGeneration) return false;
+        return true;
+      });
+    },
+    {
+      ...(retractCrossing
+        ? {
+            retract: async () => {
+              if (settled) return false;
+              retractGeneration += 1;
+              return enqueue(async () => {
+                if (settled) return false;
+                await retractCrossing();
+                opened = false;
+                return !settled;
+              });
+            }
+          }
+        : {}),
+      settle: () => {
+        settled = true;
+      },
+      failClosed: async () => {
+        settled = true;
+        await enqueue(async () => {
+          if (await retireBestEffort()) opened = false;
+        });
+      },
+      track
+    }
+  );
   return {
     gate,
     opened: () => opened,
     settle: () => {
       settled = true;
-    }
+    },
+    drain
   };
-};
-
-const recoveryOnlyGate = (transaction: ITransaction): SubmitGate => {
-  const attemptId = transaction.attemptId;
-  return async evidence => {
-    if (attemptId === undefined) {
-      throw new Error(`Transaction ${transaction.id} reached its recovery submit gate without an attempt id`);
-    }
-    try {
-      const { assertWalletStorageAvailable } = await import('../storage-health');
-      await assertWalletStorageAvailable();
-      const { retainWalletTransfer } = await import('../back/storage-recovery');
-      await retainWalletTransfer(transaction.id, { attemptId, evidence });
-      await assertWalletStorageAvailable();
-      return true;
-    } catch (error) {
-      throw new SubmitCrossingUnrecordedError(transaction.id, error);
-    }
-  };
-};
-
-type OrdinaryWriteHooks = [stage: ReturnType<typeof stageStampFor> | undefined, gate?: SubmitGate];
-
-const runOrdinaryWrite = <T>(
-  transaction: ITransaction,
-  attempt: AttemptContext | undefined,
-  leaf: (...hooks: OrdinaryWriteHooks) => Promise<T>
-): Promise<T> => {
-  const hooks: OrdinaryWriteHooks = attempt
-    ? [stageStampFor(transaction.id, attempt)]
-    : [undefined, recoveryOnlyGate(transaction)];
-  return runWriteLeaf(transaction.id, attempt, writeLeafRunsOffscreen(), () => leaf(...hooks));
 };
 
 /** Pending liveness wakes, keyed by transaction id, so each row has at most one. */
@@ -1078,7 +1229,12 @@ function scheduleRequeueWake(
 }
 
 /** What an arm stamps on the row it requeues, on top of the requeue itself. */
-type RequeueExtraValues = { unauthorizedRetryUntil?: number; requeueStreak?: IRequeueStreak; guardianBusy?: true };
+type RequeueExtraValues = {
+  unauthorizedRetryUntil?: number;
+  claimedElsewhereCheckUntil?: number;
+  requeueStreak?: IRequeueStreak;
+  guardianBusy?: true;
+};
 
 /**
  * Return a tx to the Queued state for a later generateTransactionsLoop cycle
@@ -1224,8 +1380,8 @@ async function requeueWithWake(
 }
 
 /**
- * The Completed fields of a landed value-moving row: its label and delivery, and the id its failure carried. The row
- * owes notes no client store holds, so the delivery sweep leaves it inert (see `landedValueRowFields`).
+ * The Completed fields of a landed value-moving row: its label and delivery, and the id its failure carried. Which notes
+ * it owes, if any, is what its tail recorded or `appliedDeliveryValues` adds (see `landedValueRowFields`).
  */
 const landedRowFields = (tx: ITransaction, error: unknown) => {
   const landed = landedFactsOf(error);
@@ -1234,15 +1390,51 @@ const landedRowFields = (tx: ITransaction, error: unknown) => {
 
 /**
  * What a landed failure says about its transaction: the facts an apply-after-submit error carried, or a tail's id and
- * order, in the form `extractLanded` gives the other source's.
+ * order, in the form `extractLanded` gives the other source's. A tail is `applied`: it runs only on a result its leaf
+ * returned, and every leaf returns one only after its local apply resolved.
  */
 const landedFactsOf = (error: unknown): LandedWithoutResult => {
   const tail = landedTailErrorIn(error);
   if (tail === undefined) return extractLanded(error);
   return {
     ...landedTransactionIdFields({ transactionId: tail.transactionId }),
-    ...landedOrderFacts(tail.orderId, tail.orderNoteId)
+    ...landedOrderFacts(tail.orderId, tail.orderNoteId),
+    applied: true
   };
+};
+
+/**
+ * `facts` as the landing of `attemptId` knows them on `row`, the row as its write finds it: when they name no order, the
+ * one that attempt's 'submitting' stamp recorded, which a single-key swap's leaf read off its request before the
+ * submit. A single-key swap saves no request, so a landing that read nothing off the result (a trap, an offscreen
+ * result that did not serialize) has no other record of its order.
+ */
+const withSubmittedOrder = (
+  row: ITransaction,
+  facts: LandedWithoutResult,
+  attemptId: string | undefined
+): LandedWithoutResult => {
+  if (row.type !== 'swap' || facts.orderId !== undefined || attemptId === undefined) return facts;
+  const order = submittedSwapOrder(row.submitEvidence, entry => entry.attemptId === attemptId);
+  return order === undefined ? facts : { ...facts, ...order };
+};
+
+/**
+ * The order a landing holds on `row`, the row as its write finds it: the one the landed facts read or the landing
+ * attempt's stamp recorded, else, on a row holding no order of a landing yet, the one its saved request recorded beside
+ * the bytes stored with it. None for a row that already holds its own order, which the completion that stamped it read
+ * off the result.
+ */
+const landingOrderOf = (
+  row: ITransaction,
+  orderId: string | undefined,
+  orderNoteId: string | undefined
+): { orderId: string; orderNoteId?: string } | undefined => {
+  if (row.type !== 'swap' || row.status === ITransactionStatus.Completed || row.extraInputs?.orderId != null) {
+    return undefined;
+  }
+  if (orderId !== undefined) return { orderId, orderNoteId };
+  return row.extraInputs?.landedOrder == null ? recordedSwapOrder(row.extraInputs) : undefined;
 };
 
 /**
@@ -1250,28 +1442,27 @@ const landedFactsOf = (error: unknown): LandedWithoutResult => {
  * still names the transaction, and hold a swap's order beside it. Guard-free like `markMayHaveSubmitted`:
  * the cancel that follows is what makes the row terminal, and a Cancel or the reaper that finalizes the
  * row before its Completed write lands still leaves both. Each fact is recorded without the other, since
- * they are separate reads. A failed write is logged, never thrown: the store that just failed the apply
- * can fail this one too, and the cancel is what releases the awaiting caller.
+ * they are separate reads. An order the facts do not name can be the one the landing attempt's stamp
+ * recorded (`withSubmittedOrder`) or the row's saved request recorded (`landingOrderOf`), anchored at this
+ * landing like a read one. A failed write is logged, never thrown: the store that just failed the apply can
+ * fail this one too, and the cancel is what releases the awaiting caller.
  */
-const recordLandedFacts = async (txId: string, error: unknown): Promise<void> => {
-  const { transactionId, orderId, orderNoteId } = landedFactsOf(error);
-  if (transactionId === undefined && orderId === undefined) return;
+const recordLandedFacts = async (txId: string, error: unknown, attemptId: string | undefined): Promise<void> => {
+  const facts = landedFactsOf(error);
+  const { transactionId } = facts;
   const landedAt = Math.floor(Date.now() / 1000); // seconds
+  // Facts that name nothing still reach the row: a trap leaves them empty, and the recorded order is on the row.
   try {
     await Repo.transactions.where({ id: txId }).modify(row => {
-      // A row that already holds its own order keeps it: the completion that stamped it read the result.
-      const recordsOrder =
-        orderId !== undefined &&
-        row.type === 'swap' &&
-        row.status !== ITransactionStatus.Completed &&
-        row.extraInputs?.orderId == null;
-      if (transactionId === undefined && !recordsOrder) return false;
+      const { orderId, orderNoteId } = withSubmittedOrder(row, facts, attemptId);
+      const order = landingOrderOf(row, orderId, orderNoteId);
+      if (transactionId === undefined && order === undefined) return false;
       if (transactionId !== undefined) row.transactionId = transactionId;
-      if (recordsOrder) {
+      if (order !== undefined) {
         const landedOrder: ISwapLandedOrder = {
-          orderId,
+          orderId: order.orderId,
           expiresAt: swapOrderExpiresAt(row.extraInputs, landedAt),
-          ...(orderNoteId === undefined ? {} : { noteId: orderNoteId })
+          ...(order.orderNoteId === undefined ? {} : { noteId: order.orderNoteId })
         };
         row.extraInputs = { ...row.extraInputs, landedOrder };
       }
@@ -1285,27 +1476,43 @@ const recordLandedFacts = async (txId: string, error: unknown): Promise<void> =>
 /**
  * Run a landed row's post-submit tail under `retiringLandedTraps`, and reject with `LandedTailError` for whatever leaves
  * it: the leaf resolved, so the catches record the row as landed instead of failing it, and Retry cannot submit it again
- * (PR #2183). A structural row's tail is left as it is once it holds its id. It settles on the node's verdict itself (a
- * discard fails it, a rotation with no verdict never completes, nothing finalizes after an eviction), and its row offers
- * no Retry. Its id read comes before any verdict, so that read's failure leaves the tail as `LandedTailError`
- * (`readTailTransactionId`). A value row's tail reads no id of its own.
+ * (PR #2183). Signature switches also use this classification so their finalization can resume on the existing row.
+ * Other structural rows settle on the node's verdict themselves once they hold their id. An id read failure leaves
+ * those tails as `LandedTailError` (`readTailTransactionId`).
+ *
+ * Each tail first reads, under the generation the wrapper recorded, what its completion reads off the result: the
+ * outgoing guardian's delta push, the commit wait and a Guardian row's sync can replace the client, and the completion
+ * then writes the values read here. A structural row's completion reads only the id, bytes and fee
+ * (`readLandedResultFields`); a value row's reads each field its completion reads, in that completion's own order
+ * (`readLandedCompletion`). Neither read throws, so the switch delta is still pushed, and a Guardian value row still
+ * synced, before a failed read leaves the tail. A value row's failure names the id and swap order its read kept, else
+ * reads the handle late.
  */
 const runLandedTail = async (
-  transaction: Pick<ITransaction, 'id' | 'type'>,
+  transaction: ITransaction,
   result: TransactionResult,
   run: () => Promise<void>
 ): Promise<void> => {
-  if (STRUCTURAL_GUARDIAN_TYPES.includes(transaction.type)) {
-    await retiringLandedTraps(transaction.id, result, run);
-    return;
-  }
+  const structural = STRUCTURAL_GUARDIAN_TYPES.includes(transaction.type);
+  let read: LandedCompletion | undefined;
   try {
-    await retiringLandedTraps(transaction.id, result, run);
-  } catch (error) {
-    throw new LandedTailError(error, {
-      transactionId: readLandedTransactionId(transaction.id, result),
-      ...(transaction.type === 'swap' ? landedSwapOrder(transaction.id, result) : {})
+    await retiringLandedTraps(transaction.id, result, () => {
+      if (structural) readLandedResultFields(result, transaction.id);
+      else read = readLandedCompletion(transaction, result);
+      return run();
     });
+  } catch (error) {
+    if (structural && transaction.type !== 'switch-signature-scheme') throw error;
+    const kept = keptLandingFacts(read);
+    throw new LandedTailError(error, {
+      transactionId:
+        kept.transactionId ?? keptLandedTransactionId(result) ?? readLandedTransactionId(transaction.id, result),
+      ...(transaction.type === 'swap'
+        ? (kept.order ?? landedSwapOrder(transaction.id, result, isPrivateSwapOrder(transaction)))
+        : {})
+    });
+  } finally {
+    if (!structural) forgetLandedCompletion(result);
   }
 };
 
@@ -1332,26 +1539,107 @@ const reportLandedTail = (row: ITransaction, error: unknown): void => {
 };
 
 /**
+ * The delivery target of a landed row whose local apply completed before its failure (`applied`: a tail that failed,
+ * or a trap serializing the offscreen result): the store holds the notes, so a private send owes the ones the landing
+ * attempt's 'submitting' stamp recorded, as a reconciler landing bound to that transaction would, and an execute the
+ * private ones among them, to its row's recipient. `row` is the row as the write found it and `completed` the row with
+ * its landed fields. None after an apply that failed, which left the notes out of the store.
+ */
+const appliedDeliveryValues = (
+  row: ITransaction,
+  completed: ITransaction,
+  error: unknown,
+  attemptId: string | undefined
+) => {
+  if (landedFactsOf(error).applied !== true || attemptId === undefined) return undefined;
+  const entry = completed.submitEvidence?.find(candidate => candidate.attemptId === attemptId);
+  if (entry?.transactionId === undefined) return undefined;
+  return (
+    landedDeliveryTargetValues(completed, { boundTransactionId: entry.transactionId }) ??
+    landedExecuteDeliveryValues(row, entry)
+  );
+};
+
+/**
+ * Record the private notes an applied execute owes on a row that a Cancel or the reaper finalized while its pipeline
+ * ran on: neither stops the pipeline, so the leaf submitted and applied, and the landed write, which leaves a finalized
+ * row alone, recorded none. Unguarded on terminal status, as a cancelled pipeline's own relay record is
+ * (`recordNoteDelivery`), and bound to the landing attempt's stamp as `appliedDeliveryValues` binds it. It writes only
+ * the owed notes, their recipient and 'undelivered', with the relay schedule cleared, so the sweep pushes them from the
+ * completedAt the finalizing write stamped. That write's status, error, label, completedAt and root stay. Logged,
+ * never thrown, as the landed record is.
+ */
+const recordFinalizedExecuteDelivery = async (
+  txId: string,
+  error: unknown,
+  attemptId: string | undefined
+): Promise<void> => {
+  let wrote = false;
+  try {
+    await Repo.transactions.where({ id: txId }).modify(row => {
+      if (!hasLeftQueue(row)) return false;
+      // Only an execute's values name `relayNoteIds`; a send's target, which Retry records, is not taken here.
+      const owed = appliedDeliveryValues(row, row, error, attemptId);
+      if (owed === undefined || !('relayNoteIds' in owed) || !owed.relayNoteIds?.length) return false;
+      row.relayNoteIds = owed.relayNoteIds;
+      row.relayRecipientId = owed.relayRecipientId;
+      row.noteDelivery = 'undelivered';
+      delete row.relayAttempts;
+      delete row.nextRelayAt;
+      delete row.relayRetriesStopped;
+      wrote = true;
+      return undefined;
+    });
+  } catch (recordError) {
+    console.warn('Could not record the private notes a finalized execute owes', { txId, recordError });
+    return;
+  }
+  if (wrote) countNoteDeliveryWrite();
+};
+
+/**
  * Write a landed row's Completed verdict from the row as stored, retried as a committed rotation's terminal write is:
  * an IndexedDB abort under contention recurs at once and then clears, and a row left in progress is reaped into Failed,
  * which a Retry on the offscreen route could submit again. Each attempt reads the row afresh, so a delivery the tail
- * recorded and the order the landed record held are kept, and a row another writer finalized is left alone. The
- * failure's own order facts stand in for a landed record that did not commit. Returns the row as read before the
+ * recorded and the order the landed record held are kept, and a row another writer finalized keeps what that write
+ * left, gaining only the private notes an applied execute owes (`recordFinalizedExecuteDelivery`). The failure's own
+ * order facts, else the order the landing attempt's stamp recorded, stand in for a landed record that did not commit,
+ * and an applied send's or execute's delivery target is recorded in the same write. Returns the row as read before the
  * write that landed, whose stage is still the one the tail stopped at, or undefined when no write landed.
  */
-const writeLandedCompleted = (txId: string, error: unknown): Promise<ITransaction | undefined> =>
-  writeCommittedCompleted(
+const writeLandedCompleted = async (
+  txId: string,
+  error: unknown,
+  attemptId: string | undefined
+): Promise<ITransaction | undefined> => {
+  let delivery: ReturnType<typeof appliedDeliveryValues>;
+  const written = await writeCommittedCompleted(
     txId,
     row => {
       const completedAt = Math.floor(Date.now() / 1000); // seconds
+      const landedFields = landedRowFields(row, error);
+      delivery = appliedDeliveryValues(row, { ...row, ...landedFields }, error, attemptId);
       return {
-        ...landedRowFields(row, error),
+        ...landedFields,
         completedAt,
-        ...(row.type === 'swap' ? completedSwapFields(row, completedAt, landedFactsOf(error)) : {})
+        ...(row.type === 'swap'
+          ? completedSwapFields(row, completedAt, withSubmittedOrder(row, landedFactsOf(error), attemptId))
+          : {}),
+        ...delivery
       };
     },
     'landed'
   );
+  if (written === undefined) {
+    await recordFinalizedExecuteDelivery(txId, error, attemptId);
+    return undefined;
+  }
+  // A recorded target is a delivery write, so an idle sweep looks again; an execute that owes no note records none.
+  if (delivery !== undefined && ('outputNoteIds' in delivery || 'relayNoteIds' in delivery)) {
+    countNoteDeliveryWrite();
+  }
+  return written;
+};
 
 /** What a landed arm's log says failed: the leaf's local apply, or a step of the tail after it. */
 const landedFailureText = (error: unknown): string =>
@@ -1372,11 +1660,14 @@ const readLandedTransactionId = (landing: string, result: TransactionResult): st
 };
 
 /**
- * The executed transaction's id a structural row's tail asks the node about, read before its commit wait. A read that
- * throws leaves the tail before any node verdict: the trap is retired once under the row and the read rejects as
- * `LandedTailError` with no id, which the Guardian catch settles through the structural landed reconcile.
+ * The executed transaction's id a structural row's tail asks the node about, as the tail's first read kept it, else
+ * read again here, before its commit wait. A read that throws leaves the tail before any node verdict: the trap is
+ * retired once under the row and the read rejects as `LandedTailError` with no id, which the Guardian catch settles
+ * through the structural landed reconcile.
  */
 const readTailTransactionId = (transaction: Pick<ITransaction, 'id'>, result: TransactionResult): string => {
+  const kept = keptLandedTransactionId(result);
+  if (kept !== undefined) return kept;
   try {
     return result.executedTransaction().id().toHex();
   } catch (error) {
@@ -1691,11 +1982,11 @@ const requireEarnDepositRequestBytes = async (transaction: ITransaction): Promis
 };
 
 /**
- * A bridged send's precondition for both leaves: the non-empty request stored on the row, and the one note recorded
- * when those bytes were built. Signing may use only that pair. Bytes are judged first, so a row missing both names
- * the bytes. Called before any network call, so a guardian outage cannot requeue a row that fails it.
+ * A prebuilt-request outgoing row's precondition for both leaves: the non-empty request stored on the row, and the one
+ * note recorded when those bytes were built. Signing may use only that pair. Bytes are judged first, so a row missing
+ * both names the bytes. Called before any network call, so a guardian outage cannot requeue a row that fails it.
  */
-const requireBridgedSendRecordedRequest = (transaction: ITransaction): Uint8Array => {
+const requireRecordedRequest = (transaction: ITransaction): Uint8Array => {
   if (!transaction.requestBytes?.length) {
     throw new ProposalEffectRefusedError(
       transaction.type,
@@ -1711,6 +2002,149 @@ const requireBridgedSendRecordedRequest = (transaction: ITransaction): Uint8Arra
     );
   }
   return transaction.requestBytes;
+};
+
+const requireBridgedSendRecordedRequest = requireRecordedRequest;
+const requireRegisterNameRecordedRequest = requireRecordedRequest;
+
+const requireClaimPacketRecordedRequest = (transaction: ITransaction): Uint8Array => {
+  if (!transaction.requestBytes?.length) {
+    throw new ProposalEffectRefusedError(
+      transaction.type,
+      'the transaction has no request bytes of its own',
+      getMessage('proposalEffectRefused')
+    );
+  }
+  const claimPacket = transaction.type === 'send' ? transaction.extraInputs?.claimPacket : undefined;
+  const builtNoteIds = transaction.approvedOutputNoteIds;
+  if (
+    !claimPacket ||
+    !builtNoteIds ||
+    builtNoteIds.length < 1 ||
+    builtNoteIds.length > MAX_RED_PACKET_SLOTS ||
+    builtNoteIds.length !== claimPacket.slotCount
+  ) {
+    throw new ProposalEffectRefusedError(
+      transaction.type,
+      'the Red Packet transaction has no valid recorded output notes',
+      getMessage('proposalEffectRefused')
+    );
+  }
+  return transaction.requestBytes;
+};
+
+const claimPacketConsumeSlotsOf = (transaction: ITransaction): IConsumeClaimPacketLink[] | undefined => {
+  if (transaction.type !== 'consume') return undefined;
+  const extra = transaction.extraInputs as
+    | { claimPacketReclaimSlots?: IConsumeClaimPacketLink[]; claimPacketClaim?: IConsumeClaimPacketLink }
+    | undefined;
+  if (extra?.claimPacketReclaimSlots?.length) {
+    return extra.claimPacketReclaimSlots;
+  }
+  if (extra?.claimPacketClaim) {
+    return [extra.claimPacketClaim];
+  }
+  return undefined;
+};
+
+const isNoteAlreadySpentOrNullifiedError = (error: unknown): boolean => {
+  const msg = error instanceof Error ? error.message : String(error ?? '');
+  return /already\s*(spent|consumed|nullified|exists)|nullifier|note\s+is\s+(spent|consumed)|input\s+notes?\s+.*\b(spent|consumed|invalid)/i.test(
+    msg
+  );
+};
+
+const isNonReclaimClaimPacketConsume = (transaction: ITransaction): boolean => {
+  const slots = claimPacketConsumeSlotsOf(transaction);
+  return Boolean(slots && slots.length > 0 && !slots.every(slot => slot.isReclaim === true));
+};
+
+const clearClaimPacketRequestBytesIfNeeded = (transaction: ITransaction) => {
+  if (isNonReclaimClaimPacketConsume(transaction)) {
+    transaction.requestBytes = undefined;
+  }
+};
+
+const clearInMemoryClaimPacketSecretIfNeeded = (transaction: ITransaction) => {
+  if (isNonReclaimClaimPacketConsume(transaction)) {
+    deleteEphemeralClaimSecret(transaction.id);
+    transaction.requestBytes = undefined;
+  }
+};
+
+const runWithClaimPacketSlotRetry = async <T>(
+  transaction: ITransaction,
+  initialSlots: readonly IConsumeClaimPacketLink[],
+  isReclaim: boolean,
+  runAttempt: (slots: readonly IConsumeClaimPacketLink[], secretBytes32: Uint8Array | undefined) => Promise<T>,
+  onAttemptError?: () => void
+): Promise<T> => {
+  let currentSlots = initialSlots;
+  while (true) {
+    const attemptSlots = currentSlots;
+    const secretBytes32 = !isReclaim ? peekEphemeralClaimSecret(transaction.id) : undefined;
+    try {
+      return await runAttempt(attemptSlots, secretBytes32);
+    } catch (err) {
+      onAttemptError?.();
+      if (
+        !isReclaim &&
+        !isApplyAfterSubmitError(err) &&
+        !isKilledPipeline(err) &&
+        !isRunningPipelineKill(err) &&
+        isNoteAlreadySpentOrNullifiedError(err)
+      ) {
+        const nextCandidate = popNextEphemeralClaimCandidate(transaction.id);
+        if (nextCandidate) {
+          nextCandidate.secretWordBytes32.fill(0);
+          const { link } = nextCandidate;
+          try {
+            const amount = BigInt(link.amount);
+            await Repo.db.transaction('rw', [Repo.transactions, Repo.claimPackets], async () => {
+              let applied = false;
+              const modified = await Repo.transactions.where({ id: transaction.id }).modify(row => {
+                if (
+                  row.type !== 'consume' ||
+                  row.status !== ITransactionStatus.GeneratingTransaction ||
+                  transaction.attemptId === undefined ||
+                  row.attemptId !== transaction.attemptId ||
+                  row.extraInputs?.claimPacketClaim?.noteId !== attemptSlots[0]?.noteId
+                ) {
+                  return false;
+                }
+                row.extraInputs = { ...row.extraInputs, claimPacketClaim: link };
+                row.noteId = link.noteId;
+                row.noteIds = [link.noteId];
+                row.amount = amount;
+                applied = true;
+                return undefined;
+              });
+              if (!applied || modified !== 1) throw err;
+              await syncClaimPacketSlotRecords({
+                localTxId: transaction.id,
+                claimPacketSlots: [link],
+                targetStatus: 'pending',
+                recordedTxId: transaction.id,
+                strict: true
+              });
+            });
+            currentSlots = [link];
+            transaction.extraInputs = { ...transaction.extraInputs, claimPacketClaim: link };
+            transaction.noteId = link.noteId;
+            transaction.noteIds = [link.noteId];
+            transaction.amount = amount;
+          } catch {
+            deleteEphemeralClaimSecret(transaction.id);
+            throw err;
+          }
+          continue;
+        }
+      }
+      throw err;
+    } finally {
+      secretBytes32?.fill(0);
+    }
+  }
 };
 
 export const EPOCH_BRIDGE_ABANDONED_ERROR =
@@ -1737,6 +2171,10 @@ const settleLandedStructuralRow = async (
   guardianProvider: GuardianAccountProvider,
   error: unknown
 ): Promise<void> => {
+  if (transaction.type === 'switch-signature-scheme') {
+    await parkSignatureSwitch(transaction, landedFactsOf(error).transactionId);
+    return;
+  }
   try {
     await reconcileStructuralApplyFailure(transaction, guardianProvider, landedFactsOf(error));
   } catch (reconcileError) {
@@ -1759,11 +2197,13 @@ const settleLandedStructuralRow = async (
  * and a stored structural row stop after the record. A result-awaiting row (an earn deposit, or an Epoch
  * bridged-send) records its collateral note and is failed, so the caller waiting on `resultBytes` stops; one that has
  * already left the queue is not failed again. Every other stored row is Completed. `attemptId` is the attempt the
- * catch picked the row with, which is what the cancel compares.
+ * catch picked the row with, which is what the cancel compares. A store error leaving here would fail the landed row on
+ * the Guardian route and strand it for the reaper on the loop route, so the row is read under the terminal write's
+ * budget, and a row it cannot read stops as a missing one does.
  */
 const settleLandedValueRow = async (txId: string, error: unknown, attemptId: string | undefined): Promise<void> => {
-  await recordLandedFacts(txId, error);
-  const tx = await Repo.transactions.where({ id: txId }).first();
+  await recordLandedFacts(txId, error, attemptId);
+  const tx = await readRowWithinTerminalBudget(txId, 'landed');
   if (tx === undefined) return;
   // The Guardian catch settles both landed shapes of a structural row before they reach here
   // (`settleLandedStructuralRow`). A stored structural row has no status write on this path.
@@ -1773,7 +2213,12 @@ const settleLandedValueRow = async (txId: string, error: unknown, attemptId: str
       `${tx.type} submitted but ${landedFailureText(error)} - marking Failed so the awaiting caller stops waiting:`,
       error
     );
-    await recordBridgeNoteLanded(tx.id);
+    // Logged, not thrown, as the landed record is: the cancel after it is what releases the awaiting caller.
+    try {
+      await recordBridgeNoteLanded(tx.id);
+    } catch (recordError) {
+      console.warn('Could not record the landed bridge note', { txId: tx.id, recordError });
+    }
     if (!hasLeftQueue(tx)) {
       await cancelTransactionAfterPipelineStopped(tx, landedFailureOf(error), attemptId);
     }
@@ -1781,11 +2226,103 @@ const settleLandedValueRow = async (txId: string, error: unknown, attemptId: str
   }
   console.warn(`A submit landed but ${landedFailureText(error)} - marking Completed; sync will reconcile:`, error);
   // From the stored row, not the pick-time one: a tail that relayed its notes recorded the delivery there. A row that
-  // has left the queue is left as it is, including the id stamped above.
-  const written = await writeLandedCompleted(txId, error);
+  // has left the queue keeps what its finalizing write left, the id stamped above included; an applied execute gains
+  // only the private notes it owes.
+  const written = await writeLandedCompleted(txId, error, attemptId);
   if (written) reportLandedTail(written, error);
   if (tx.type === 'consume') await adoptLandedConsume(tx.id);
 };
+
+const isOwnedNativeBridge = (transaction: ITransaction): boolean =>
+  transaction.type === 'bridged-send' && hasBridgeOperation(transaction);
+
+const hasEpochReviewedOutput = (transaction: ITransaction): boolean =>
+  transaction.type === 'bridged-send' &&
+  transaction.extraInputs?.provider === 'epoch' &&
+  Object.prototype.hasOwnProperty.call(transaction.extraInputs, 'epochReviewedOutput');
+
+const isReviewedNativeBridge = (transaction: ITransaction): boolean =>
+  isOwnedNativeBridge(transaction) || hasEpochReviewedOutput(transaction);
+
+async function assertOwnedNativeBridgeSource(transaction: ITransaction, stored?: ITransaction): Promise<void> {
+  if (!isReviewedNativeBridge(transaction)) return;
+  const row = stored ?? (await Repo.transactions.where({ id: transaction.id }).first());
+  if (hasEpochReviewedOutput(transaction)) {
+    assertEpochReviewedOutput(transaction.extraInputs.epochReviewedOutput);
+    assertEpochReviewedOutput(row?.extraInputs.epochReviewedOutput);
+    if (configKey(transaction.extraInputs.epochReviewedOutput) !== configKey(row?.extraInputs.epochReviewedOutput))
+      throw new Error('Epoch reviewed output changed');
+    if (!isOwnedNativeBridge(transaction)) assertCompactEpochScope(transaction.extraInputs.epochReviewedOutput);
+  }
+  if (!isOwnedNativeBridge(transaction)) return;
+  const expected = bridgeOperationOf(transaction);
+  const operation = row && bridgeOperationOf(row);
+  if (
+    !row ||
+    !expected ||
+    !operation ||
+    expected.operationId !== operation.operationId ||
+    expected.revision !== operation.revision
+  )
+    throw new Error('Bridge operation identity changed');
+  assertBridgeOperationCurrent(transaction, expected);
+  assertBridgeOperationCurrent(row, expected);
+  assertBridgeOperationCurrent(row, operation);
+}
+
+async function mayStartOwnedNativeBridge(transaction: ITransaction): Promise<boolean> {
+  if (!isOwnedNativeBridge(transaction)) {
+    if (hasEpochReviewedOutput(transaction)) await assertOwnedNativeBridgeSource(transaction);
+    return true;
+  }
+  const row = await Repo.transactions.where({ id: transaction.id }).first();
+  if (!row) throw new Error('Bridge operation is unavailable');
+  // The existing node verdict, not a generated id or a lease, decides whether an earlier source can be retried.
+  if (
+    (row.status !== ITransactionStatus.Queued && row.status !== ITransactionStatus.GeneratingTransaction) ||
+    (row.neverCommittedAt === undefined &&
+      (row.submitEvidence?.some(isUnresolvedEntry) || (row.mayHaveSubmitted && !row.submitEvidence?.length)))
+  )
+    return false;
+  await assertOwnedNativeBridgeSource(transaction, row);
+  return true;
+}
+
+function ownedBridgeStageStamp(
+  transaction: ITransaction,
+  stamp?: ReturnType<typeof stageStampFor>
+): ReturnType<typeof stageStampFor> {
+  return async (stage, detail) => {
+    await stamp?.(stage, detail);
+    // Replayed offscreen stages are observations; only the awaited native stamp/submit gate may permit a write.
+    if (stage === 'submitting' && detail?.reliable !== false) await assertOwnedNativeBridgeSource(transaction);
+  };
+}
+
+async function cancelGeneratedTransaction(
+  transaction: Transaction,
+  error: unknown,
+  attemptId: string | undefined,
+  provider: GuardianAccountProvider
+) {
+  await cancelTransactionAfterPipelineStopped(transaction, error, attemptId);
+  if (
+    transaction.type !== 'switch-signature-scheme' ||
+    !provider.finalizeSignatureSwitch ||
+    !provider.releaseFailedSignatureSwitch ||
+    isKilledPipeline(error) ||
+    carriesIndefiniteSubmitOutcome(error)
+  ) {
+    return;
+  }
+  try {
+    if (isFailedSignatureSwitchBeforeSubmit(await Repo.transactions.get(transaction.id))) {
+      await provider.releaseFailedSignatureSwitch(transaction.id);
+    }
+  } catch {
+    logger.warning('Could not release the unused signature switch key');
+  }
+}
 
 export const generateTransaction = async (
   transaction: Transaction,
@@ -1793,10 +2330,16 @@ export const generateTransaction = async (
   useWorker: boolean = true,
   guardianProvider: GuardianAccountProvider
 ) => {
+  if (!(await mayStartOwnedNativeBridge(transaction))) return;
   let getAccounts = guardianProvider.getAccounts;
   if (guardianProvider.prepareRecoveryTransaction) {
     const preparation = await guardianProvider.prepareRecoveryTransaction(transaction.id);
     if (!preparation.ready) return;
+    if (transaction.type === 'switch-signature-scheme') {
+      const staged = await Repo.transactions.get(transaction.id);
+      if (!staged || staged.status !== ITransactionStatus.Queued) return;
+      (transaction as ITransaction).extraInputs = staged.extraInputs;
+    }
     const { coldPublicKey } = preparation;
     if (coldPublicKey) {
       // A hot-key-only import stores no cold public key. The seed prompt derived
@@ -1815,8 +2358,10 @@ export const generateTransaction = async (
   const provider: GuardianAccountProvider = {
     ...guardianProvider,
     getAccounts,
-    signWord: (publicKey, wordHex, transactionId) =>
-      guardianProvider.signWord(publicKey, wordHex, transactionId ?? transaction.id)
+    signWord: (publicKey, wordHex, transactionId, rotationProposal) =>
+      rotationProposal === true
+        ? guardianProvider.signWord(publicKey, wordHex, transactionId ?? transaction.id, true)
+        : guardianProvider.signWord(publicKey, wordHex, transactionId ?? transaction.id)
   };
   try {
     await generateTransactionWithProvider(transaction, signCallback, useWorker, provider);
@@ -1838,6 +2383,7 @@ const generateTransactionWithProvider = async (
   _useWorker: boolean = true,
   guardianProvider: GuardianAccountProvider
 ) => {
+  assertE2eTransactionsAllowed();
   // Sync state first to ensure we have latest account state
   // Separate lock acquisition to avoid holding lock during network call
   // Errors propagate to the loop, which requeues ordinary transient failures
@@ -1851,6 +2397,7 @@ const generateTransactionWithProvider = async (
     throw error;
   }
   await rememberPreflightSync(transaction, 'returned').catch(() => undefined);
+  await assertOwnedNativeBridgeSource(transaction);
 
   // Mark transaction as in progress
   // Each run is its own attempt, so evidence, ends and acknowledgements name the run they are about (#1081).
@@ -1889,6 +2436,7 @@ const generateTransactionWithProvider = async (
         } else {
           await settleLandedValueRow(transaction.id, error, transaction.attemptId);
         }
+        await recordPositionEvents(transaction.id, { anchor: landedFactsOf(error).applied === true });
         return;
       }
       // The wallet locked (vault === null) somewhere in the guardian flow: DEFER,
@@ -1906,9 +2454,10 @@ const generateTransactionWithProvider = async (
       if (isApplyAfterSubmitError(error)) {
         if (STRUCTURAL_GUARDIAN_TYPES.includes(transaction.type)) {
           await settleLandedStructuralRow(transaction, guardianProvider, error);
-          return;
+        } else {
+          await settleLandedValueRow(transaction.id, error, transaction.attemptId);
         }
-        await settleLandedValueRow(transaction.id, error, transaction.attemptId);
+        await recordPositionEvents(transaction.id, { anchor: landedFactsOf(error).applied === true });
         return;
       }
       // An offscreen wedge-kill (deadline / `closeDocument`) surfaces as a
@@ -1973,6 +2522,15 @@ const generateTransactionWithProvider = async (
         attemptMayHaveCrossed(currentRow, transaction.attemptId);
       // Both proposal stages are pre-submit; the 429 and unreachable arms below gate on this (see the 429 arm).
       const failedAtProposal = currentRow?.stage === 'creating-proposal' || currentRow?.stage === 'signing-proposal';
+      // Another device of the account has this claim (multi-device): the row is removed with no failure, or waits for
+      // the Guardian's history to name its notes. Before the arms below, each of which would requeue or fail the row.
+      if (
+        !abandonedWrite &&
+        failedAtProposal &&
+        (await settleClaimMadeElsewhere(transaction, error, currentRow, signCallback, guardianProvider))
+      ) {
+        return;
+      }
       if (!abandonedWrite && REQUEUEABLE_ON_PENDING_CONFLICT.has(transaction.type) && isGuardianBackpressure(error)) {
         const requeueStreak = nextRequeueStreak(currentRow, 'guardian-pending-conflict');
         const cooldown = guardianRequeueBackoffSec(PENDING_CONFLICT_REQUEUE_COOLDOWN_SEC, requeueStreak.count);
@@ -2013,14 +2571,15 @@ const generateTransactionWithProvider = async (
       // there would broadcast the transfer a second time. Falls through to the
       // funds-safe terminal path instead.
       // A crossing write that failed also leaves 'proving', but it is no prover failure (#1081), and neither is a proof
-      // that kept going stale, whose copy tells the user to retry, nor a re-execution that failed before it proved
-      // (#2060).
+      // that kept going stale, whose copy tells the user to retry, an unreadable chain tip (#2193), nor a re-execution
+      // that failed before it proved (#2060).
       if (
         transaction.delegateTransaction === true &&
         currentRow?.stage === 'proving' &&
         !abandonedWrite &&
         !isSubmitCrossingUnrecorded(error) &&
         !isStaleProofError(error) &&
+        !isProofFreshnessUnknownError(error) &&
         !isFailedReexecution(error) &&
         REQUEUEABLE_ON_PENDING_CONFLICT.has(transaction.type)
       ) {
@@ -2045,6 +2604,7 @@ const generateTransactionWithProvider = async (
         (currentRow?.stage === 'executing' || currentRow?.stage === 'proving') &&
         !abandonedWrite &&
         !isSubmitCrossingUnrecorded(error) &&
+        !isProofFreshnessUnknownError(error) &&
         !isGuardianUnauthorizedExecutionError(error) &&
         GUARDIAN_UNREACHABLE_REQUEUEABLE.has(transaction.type) &&
         isNodeOutage(error)
@@ -2252,8 +2812,14 @@ const generateTransactionWithProvider = async (
       // 'landed-external' (not provably mine) / 'invalid' / 'not-landed' /
       // 'unknown' fall through to the funds-safe cancelTransaction below. CONSUME
       // only - send/swap/execute have no post-kill node identity (deferred #3b).
-      if (await tryCompleteKilledConsume(transaction, error)) return;
-      await cancelTransactionAfterPipelineStopped(transaction, error, transaction.attemptId);
+      if (!isInsideSubmitLeaf(error) && isConfirmedKill(error)) {
+        markKilledBeforeSubmit(error);
+      }
+      if (await tryCompleteKilledConsume(transaction, error)) {
+        await recordPositionEvents(transaction.id, { anchor: false });
+        return;
+      }
+      await cancelGeneratedTransaction(transaction, error, transaction.attemptId, guardianProvider);
     }
     return;
   }
@@ -2293,13 +2859,63 @@ const generateTransactionWithProvider = async (
   try {
     // Validate before fee discovery; keep the pre-write read because the intent can change during that await.
     if (transaction.type === 'earn-deposit') await requireEarnDepositRequestBytes(transaction);
-    if (transaction.type === 'bridged-send') requireBridgedSendRecordedRequest(transaction);
+    if (transaction.type === 'bridged-send' && bridgeProviderOf(transaction) !== 'near-intents') {
+      requireBridgedSendRecordedRequest(transaction);
+    }
+    if (transaction.type === 'register-name') {
+      requireRegisterNameRecordedRequest(transaction);
+    }
     result = await withEffectCheckedSigner(transaction, signCallback, async signer => {
       switch (transaction.type) {
         case 'consume': {
           // Only an eligible claim is stamped: a rotation-funding claim shares this leaf, and an entry on it would decide
           // nothing while its crossing relabelled it Not confirmed with no verdict ever coming (#1081).
           const attempt = canAwaitVerdict(transaction) ? attemptContextOf(transaction) : undefined;
+          const claimPacketSlots = claimPacketConsumeSlotsOf(transaction);
+          if (claimPacketSlots && claimPacketSlots.length > 0) {
+            const isReclaim = claimPacketSlots.every(slot => slot.isReclaim === true);
+            if (!isReclaim && transaction.delegateTransaction === true) {
+              throw new ClaimPacketDelegationForbiddenError();
+            }
+            // Secret claim transactions ALWAYS prove locally (delegateTransaction = false) and never persist
+            // `preparedPacketBytes` into Dexie or encrypted backups. Ephemeral secret stays in backend RAM
+            // across pre-submit deferrals/unlocks and is cleared on terminal status or wallet lock.
+            const delegate = isReclaim ? transaction.delegateTransaction : false;
+            return await runWithClaimPacketSlotRetry(
+              transaction,
+              claimPacketSlots,
+              isReclaim,
+              async (currentSlots, secretBytes32) => {
+                const buildConsume = (assertLive?: (step?: string) => void) =>
+                  midenClientProxy.buildClaimPacketConsumeRequest(
+                    transaction.accountId,
+                    currentSlots,
+                    secretBytes32,
+                    assertLive
+                  );
+                const preparedPacketBytes = runsWasmInThisRealm()
+                  ? await withWasmClientLock(
+                      hold => buildConsume(step => assertWasmHoldCurrent(hold, 'in claim-packet-consume', step)),
+                      { label: 'claim-packet-consume' }
+                    )
+                  : await buildConsume();
+                return await runStampedWriteLeaf(
+                  transaction.id,
+                  attempt,
+                  (stamp, submitGate) =>
+                    midenClientProxy.newTransaction(
+                      transaction.accountId,
+                      preparedPacketBytes,
+                      delegate,
+                      signer,
+                      stamp,
+                      submitGate
+                    ),
+                  { gated: true }
+                );
+              }
+            );
+          }
           const gcPurchase = gcPurchaseOf(transaction);
           // A GC purchase's request is built right before it runs, so it binds a height the node still serves and the
           // sale note the lineage holds now; a row that failed keeps the bytes of its last attempt until this rebuild.
@@ -2312,19 +2928,39 @@ const generateTransactionWithProvider = async (
               t.requestBytes = preparedBytes;
             });
           }
-          return runOrdinaryWrite(transaction, attempt, (...hooks) =>
-            preparedBytes
-              ? midenClientProxy.newTransaction(
-                  transaction.accountId,
-                  preparedBytes,
-                  transaction.delegateTransaction,
-                  signer,
-                  ...hooks
-                )
-              : midenClientProxy.consumeNoteId(transaction as ConsumeTransaction, signer, ...hooks)
+          // A claim's own leaf keeps its fire-and-forget stamp: only a prepared request takes the gate.
+          return runStampedWriteLeaf(
+            transaction.id,
+            attempt,
+            (stamp, submitGate) =>
+              preparedBytes
+                ? midenClientProxy.newTransaction(
+                    transaction.accountId,
+                    preparedBytes,
+                    transaction.delegateTransaction,
+                    signer,
+                    stamp,
+                    submitGate
+                  )
+                : midenClientProxy.consumeNoteId(transaction as ConsumeTransaction, signer, stamp),
+            { gated: Boolean(preparedBytes) }
           );
         }
         case 'send': {
+          const sendTx = transaction as SendTransaction;
+          if (sendTx.extraInputs?.claimPacket) {
+            const claimPacketBytes = requireClaimPacketRecordedRequest(transaction);
+            return runStampedWriteLeaf(transaction.id, attemptContextOf(transaction), (stamp, submitGate) =>
+              midenClientProxy.newTransaction(
+                transaction.accountId,
+                claimPacketBytes,
+                transaction.delegateTransaction,
+                signer,
+                stamp,
+                submitGate
+              )
+            );
+          }
           // The staged send stamps `executing`/`proving`/`submitting` as it runs so the
           // generating-transaction screen can time the proof + submit steps (#524).
           // Those stamps are keyed by the ROW id, which the offscreen write DTO
@@ -2335,19 +2971,24 @@ const generateTransactionWithProvider = async (
           // matters because the SW build (`vite.background.config.ts`) is the ONE build
           // that defaults the flag ON - a stage callback that rode the inline leaf only
           // would silently lose the timings on Chrome, the primary platform.
-          const attempt = attemptContextOf(transaction);
-          return runOrdinaryWrite(transaction, attempt, stage =>
-            midenClientProxy.sendTransaction(transaction as SendTransaction, signer, stage)
+          return runStampedWriteLeaf(transaction.id, attemptContextOf(transaction), (stamp, submitGate) =>
+            midenClientProxy.sendTransaction(transaction as SendTransaction, signer, stamp, submitGate)
           );
         }
         case 'swap': {
-          const attempt = attemptContextOf(transaction);
-          return runOrdinaryWrite(transaction, attempt, stage =>
-            midenClientProxy.swapTransaction(transaction as SwapTransaction, signer, stage)
+          return runStampedWriteLeaf(transaction.id, attemptContextOf(transaction), (stamp, submitGate) =>
+            midenClientProxy.swapTransaction(transaction as SwapTransaction, signer, stamp, submitGate)
           );
         }
         case 'bridged-send':
         case 'earn-deposit': {
+          if (transaction.type === 'bridged-send' && bridgeProviderOf(transaction) === 'near-intents') {
+            // NEAR Intents send: a public P2ID to the 1Click deposit address whose quote deadline `sendTransaction`
+            // checks before its submit. It awaits a verdict and stamps stages like a plain send.
+            return runStampedWriteLeaf(transaction.id, attemptContextOf(transaction), (stamp, submitGate) =>
+              midenClientProxy.sendTransaction(transaction as SendTransaction, signer, stamp, submitGate)
+            );
+          }
           // Both carry the request built at initiate. A bridged send without its own bytes, or without the one note
           // those bytes recorded, was refused before this signer. So was an Earn deposit without its bytes or without
           // that one note, since nothing can rebuild its mandate binding.
@@ -2360,6 +3001,7 @@ const generateTransactionWithProvider = async (
             transaction.type === 'earn-deposit'
               ? await requireEarnDepositRequestBytes(transaction)
               : requireBridgedSendRecordedRequest(transaction);
+          await assertOwnedNativeBridgeSource(transaction);
           await requireBridgeSubmitClaim(transaction);
           // A BACKSTOP here, not a fix. This switch is the non-guardian leaf (guardian accounts
           // returned at the top of `generateTransaction`), and for a basic wallet miden-client
@@ -2371,13 +3013,39 @@ const generateTransactionWithProvider = async (
           // the annotation is idempotent.
           // Callers that need a terminal answer still get a recovery receipt without a live stage stamp.
           const attempt = canAwaitVerdict(transaction) ? attemptContextOf(transaction) : undefined;
-          return runOrdinaryWrite(transaction, attempt, (...hooks) =>
+          if (isReviewedNativeBridge(transaction)) {
+            const stamp = ownedBridgeStageStamp(transaction, stageStampFor(transaction.id, attempt));
+            const submitGate = offscreenSubmitGate(stamp, {
+              retireCrossing:
+                attempt === undefined
+                  ? undefined
+                  : () => markAttemptPreSubmitEndOrThrow(transaction.id, attempt.attemptId)
+            });
+            return runGatedWriteLeaf({
+              txId: transaction.id,
+              attempt,
+              offscreen: writeLeafRunsOffscreen(),
+              submitGate,
+              tagUnopenedBeforeSubmit: true,
+              leaf: () =>
+                midenClientProxy.newTransaction(
+                  transaction.accountId,
+                  requestBytes,
+                  transaction.delegateTransaction,
+                  signer,
+                  stamp,
+                  submitGate.gate
+                )
+            });
+          }
+          return runStampedWriteLeaf(transaction.id, attempt, (stamp, submitGate) =>
             midenClientProxy.newTransaction(
               transaction.accountId,
               requestBytes,
               transaction.delegateTransaction,
               signer,
-              ...hooks
+              stamp,
+              submitGate
             )
           );
         }
@@ -2418,20 +3086,41 @@ const generateTransactionWithProvider = async (
               t.requestBytes = executeBytes;
             });
           }
-          const attempt = attemptContextOf(transaction);
-          return runOrdinaryWrite(transaction, attempt, stage =>
+          return runStampedWriteLeaf(transaction.id, attemptContextOf(transaction), (stamp, submitGate) =>
             midenClientProxy.newTransaction(
               transaction.accountId,
               executeBytes,
               transaction.delegateTransaction,
               signer,
-              stage
+              stamp,
+              submitGate
+            )
+          );
+        }
+        case 'register-name': {
+          // RPC-only guard, immediately before the write: the name must still be
+          // free, the price and script allowlist unchanged, and the reclaim height
+          // not near. A throw goes to the loop catch, which marks the row Failed
+          // (no classifier there requeues these errors).
+          const registerBytes = requireRegisterNameRecordedRequest(transaction);
+          await assertMidenNameRegistrationLive(transaction);
+          return runStampedWriteLeaf(transaction.id, attemptContextOf(transaction), (stamp, submitGate) =>
+            midenClientProxy.newTransaction(
+              transaction.accountId,
+              registerBytes,
+              transaction.delegateTransaction,
+              signer,
+              stamp,
+              submitGate
             )
           );
         }
       }
     });
   } catch (error) {
+    if (!isInsideSubmitLeaf(error) && isConfirmedKill(error)) {
+      markKilledBeforeSubmit(error);
+    }
     // An unknown chain fee stops the check before it reads the summary, so the write fails before its submit. The
     // Guardian leaf requeues the same failure for the same types (`isGuardianOutage`), and so does this one, with the
     // same doubling wait but a cause and streak of its own, since no guardian is involved.
@@ -2477,6 +3166,9 @@ const generateTransactionWithProvider = async (
         break;
       case 'earn-deposit':
         await completeEarnDepositTransaction(transaction as EarnDepositTransaction, result);
+        break;
+      case 'register-name':
+        await completeRegisterNameTransaction(transaction, result);
         break;
       case 'execute':
       default:
@@ -2611,10 +3303,8 @@ const consumeServiceFor = async (
  * restart reuses them, which is also what lets the node reject the duplicate note
  * while the first copy is in flight (the reused serial pins the note id); Retry asks
  * before it reuses them. A retry only rebuilds them when the row
- * proves nothing was broadcast; see `PRE_SUBMIT_STAGES`. `recallBlocks` is a RELATIVE
- * blocks-until-recall offset, converted to an absolute reclaim height here
- * (`syncHeight + recallBlocks`) - the guardian-path counterpart of the
- * relative→absolute conversion in `MidenClientInterface.sendTransaction`.
+ * proves nothing was broadcast; see `PRE_SUBMIT_STAGES`. Like the single-key
+ * builder, Guardian resolves the approved recall term only when building fresh bytes.
  */
 const ensureGuardianRecallableSendRequestBytes = async (
   transaction: ITransaction,
@@ -2622,8 +3312,9 @@ const ensureGuardianRecallableSendRequestBytes = async (
   faucetId: string,
   amount: bigint,
   noteType: NoteType,
-  recallBlocks: number,
-  expirationDelta: number
+  recallBlocks: number | undefined,
+  expirationDelta: number,
+  calendarRecallTarget?: string
 ): Promise<Uint8Array> => {
   if (transaction.requestBytes) {
     // Pre-built bytes still need the fee auth. This early return used to hand back a request with
@@ -2695,7 +3386,7 @@ const ensureGuardianRecallableSendRequestBytes = async (
       amount,
       noteType,
       expirationDelta,
-      syncHeight + recallBlocks,
+      resolveSendReclaimHeight(syncHeight, recallBlocks, calendarRecallTarget),
       baseBuilder
     );
     // Serialization is its own step: a wasm-bindgen panic arrives as a bare
@@ -2716,36 +3407,6 @@ const ensureGuardianRecallableSendRequestBytes = async (
 };
 
 /**
- * Proposes a wallet-built guarded request, re-bound to the current sync height (see
- * `MultisigService.createRebasedCustomProposal`), and persists the bytes it was proposed from:
- * signing and execution rebuild from `transaction.requestBytes`, so it must be these.
- *
- * Proposes once. A value-moving type meets Guardian backpressure by requeueing (#312), so only
- * a caller that must wait out a 409 in process (a bridged-send) wraps this in
- * `withGuardianConflictRetry`.
- *
- * `approvalExpirationDelta` is the Guardian expiration of #1081 for the types that carry one: the rebuild drops the
- * request's own delta, so it travels here instead.
- */
-const proposeRebased = async (
-  service: MultisigService,
-  transaction: ITransaction,
-  requestBytes: Uint8Array,
-  proposalType: string,
-  approvalExpirationDelta?: number
-): Promise<Proposal> => {
-  const rebased = await service.createRebasedCustomProposal(requestBytes, proposalType, approvalExpirationDelta);
-  transaction.requestBytes = rebased.requestBytes;
-  // The proposal exists by now: a failure here never means none was made.
-  await withProposalStep('rebased_request_persist', () =>
-    Repo.transactions.where({ id: transaction.id }).modify(t => {
-      t.requestBytes = rebased.requestBytes;
-    })
-  );
-  return rebased.proposal;
-};
-
-/**
  * Refuse to keep driving a guardian write whose lock hold is gone.
  *
  * An eviction rejects the holder's promise but does NOT stop its callback, so a
@@ -2756,7 +3417,9 @@ const proposeRebased = async (
  */
 const assertStillHoldingLock = (hold: WasmLockHold, where: string): void => {
   if (getCurrentWasmLockHold() === hold) return;
-  throw new WasmClientPoisonedError('watchdog', new Error(`guardian pipeline abandoned ${where}`));
+  const error = new WasmClientPoisonedError('watchdog', new Error(`guardian pipeline abandoned ${where}`));
+  markLockEvictedError(error);
+  throw error;
 };
 
 /**
@@ -2786,17 +3449,28 @@ const assertStillHoldingLock = (hold: WasmLockHold, where: string): void => {
  * `result.executedTransaction().id()`), so its shape matches what
  * `dispatchGuardianPipeline` re-hydrates from the offscreen round-trip.
  */
+type RunGuardianPipelineOptions = {
+  oneClickDeadline?: string;
+  oneClickRequired?: boolean;
+  onSubmitCallReached?: () => void;
+  onLockEvicted?: () => void;
+  testAuthorizationKind?: TestGuardianAuthorizationKind;
+  retractSubmittingStage?: () => Promise<void>;
+};
+
 const runGuardianPipeline = async (
   accountId: string,
   tr: TransactionRequest,
   delegateTransaction: boolean | undefined,
   setStage: (stage: ITransactionStage, detail?: StageDetail) => Promise<void>,
-  _chainAnchorB64?: string,
-  oneClickDeadline?: string,
-  oneClickRequired = false,
-  onSubmitCallReached?: () => void,
-  onLockEvicted?: () => void,
-  testAuthorizationKind?: TestGuardianAuthorizationKind
+  {
+    oneClickDeadline,
+    oneClickRequired = false,
+    onSubmitCallReached,
+    onLockEvicted,
+    testAuthorizationKind,
+    retractSubmittingStage
+  }: RunGuardianPipelineOptions = {}
 ): Promise<TransactionResult> => {
   // MidenClient handles the full pipeline (execute → prove → submit → apply). The
   // sign inside `executeRequest` reaches the realm's installed signer (#878).
@@ -2828,14 +3502,15 @@ const runGuardianPipeline = async (
         assertStillHoldingLock(hold, 'while preparing tip execution')
       );
       assertStillHoldingLock(hold, 'before executing at the tip');
-      await assertTestGuardianRequestAuthorization(accountId, tr, testAuthorizationKind);
+      const canarySubmitDeadline = await assertTestGuardianRequestAuthorization(accountId, tr, testAuthorizationKind);
       assertStillHoldingLock(hold, 'after exact Guardian authorization verification');
       execution = observeTransactionExecutionRequest(tr, 'guardian_signed_request');
-      return midenClient.client.transactions.executeRequest(accountId, tr);
+      const executed = await midenClient.client.transactions.executeRequest(accountId, tr);
+      return { executed, canarySubmitDeadline };
     };
     const executeAndProve = async ({ reexecuting, proveLocally, delegatedProveFailed }: ProofPass) => {
       // Marked only here: a stage the offscreen copy posts never authors the row's stage, so it has none to misread.
-      const executedTx = await executeAtTip().catch((error: unknown) => {
+      const { executed: executedTx, canarySubmitDeadline } = await executeAtTip().catch((error: unknown) => {
         throw reexecuting ? markFailedReexecution(error) : error;
       });
       // Same pre-submit checks as the offscreen copy of this pipeline: an eviction
@@ -2971,34 +3646,63 @@ const runGuardianPipeline = async (
         observe(error, 'proof_evidence');
         throw error;
       }
-      return { executedTx, provenTx, evidence };
+      return { executedTx, provenTx, evidence, canarySubmitDeadline };
     };
-    const { executedTx, provenTx, evidence } = await withFreshProof({
+    const retractStageBestEffort = async (): Promise<void> => {
+      if (!retractSubmittingStage) return;
+      try {
+        await retractSubmittingStage();
+      } catch (retractError) {
+        console.warn('[Guardian] failed to retract submitting stage', retractError);
+      }
+    };
+    const { executedTx, provenTx, canarySubmitDeadline } = await withFreshProof({
       executeAndProve,
       expirationBlockOf: proven => proven.evidence.expirationBlock,
       readTip: readChainTip,
       assertLive: () => assertStillHoldingLock(hold, 'after reading the chain tip'),
-      budgetMs: INLINE_PROOF_BUDGET_MS
+      budgetMs: INLINE_PROOF_BUDGET_MS,
+      submitGate: {
+        commit: async proven => {
+          if (oneClickRequired) assertOneClickDeadline(oneClickDeadline);
+          // Deliberately AFTER the stage write, not before it. Stamping 'submitting'
+          // turns into `markMayHaveSubmitted`, and on an eviction that record is wanted:
+          // the abandoned callback keeps running and can still reach `submit()`, so a
+          // row that throws here must carry the crossing rather than look never-
+          // broadcast to Retry. `abandonCandidate` re-derives the same conclusion from
+          // the error shape, and exempts only the stages that are provably pre-WRITE;
+          // checking before the write would drop this pipeline's own record of it.
+          //
+          // Still pre-submit as to the BROADCAST - that is the next step after the
+          // post-gate freshness check - so throwing here cannot orphan a transaction
+          // the network has seen.
+          try {
+            await setStage('submitting', { evidence: proven.evidence });
+          } catch (error) {
+            observe(error, 'submitting_stage_write');
+            throw error;
+          }
+          escaped = undefined;
+          try {
+            assertStillHoldingLock(hold, 'before submit');
+          } catch (error) {
+            await retractStageBestEffort();
+            throw error;
+          }
+        },
+        retract: async () => {
+          await retractSubmittingStage?.();
+        }
+      }
     });
-    // Deliberately AFTER the stage write, not before it. Stamping 'submitting'
-    // turns into `markMayHaveSubmitted`, and on an eviction that record is wanted:
-    // the abandoned callback keeps running and can still reach `submit()`, so a
-    // row that throws here must carry the crossing rather than look never-
-    // broadcast to Retry. `abandonCandidate` re-derives the same conclusion from
-    // the error shape, and exempts only the stages that are provably pre-WRITE;
-    // checking before the write would drop this pipeline's own record of it.
-    //
-    // Still pre-submit as to the BROADCAST - that is the next line - so throwing
-    // here cannot orphan a transaction the network has seen.
     try {
-      await setStage('submitting', { evidence });
+      if (oneClickRequired) assertOneClickDeadline(oneClickDeadline);
+      if (canarySubmitDeadline !== undefined && Date.now() >= canarySubmitDeadline)
+        throw new Error('Wallet canary slot expired before submitting the order');
     } catch (error) {
-      observe(error, 'submitting_stage_write');
+      await retractStageBestEffort();
       throw error;
     }
-    escaped = undefined;
-    assertStillHoldingLock(hold, 'before submit');
-    if (oneClickRequired) assertOneClickDeadline(oneClickDeadline);
     onSubmitCallReached?.();
     const submittedTx = await provenTx.submit();
     // A rejected submit stays as it is: the node may not have the write. Once submit resolved it
@@ -3061,6 +3765,7 @@ const runWriteLeaf = async <T>(
   try {
     return await leaf();
   } catch (error) {
+    markInsideSubmitLeaf(error);
     if (
       attempt !== undefined &&
       offscreen &&
@@ -3072,6 +3777,183 @@ const runWriteLeaf = async <T>(
     }
     throw error;
   }
+};
+
+/**
+ * Run a single-key write leaf with its attempt's 'submitting' stamp and submit gate (#1081): the stamp is the submit's
+ * precondition on both routes, awaited by the inline leaf and through the gate by the offscreen one, which the proxy
+ * alone tells apart. Without an attempt the leaf stamps nothing and gets no gate.
+ */
+/**
+ * Wrap an offscreen-gated `runWriteLeaf` callback so failures settle `submitGate` synchronously before `runWriteLeaf`
+ * inspects the failure or runs `recordLeafEnd`. `tagUnopenedBeforeSubmit` is reserved for paths that do not rely on
+ * `recordLeafEnd` for untagged proxy decode errors.
+ */
+const runGatedWriteLeaf = async <T>({
+  txId,
+  attempt,
+  offscreen,
+  submitGate,
+  tagUnopenedBeforeSubmit = false,
+  deferPreSubmitKillMark = false,
+  leaf
+}: {
+  txId: string;
+  attempt: AttemptContext | undefined;
+  offscreen: boolean;
+  submitGate: ReturnType<typeof offscreenSubmitGate>;
+  tagUnopenedBeforeSubmit?: boolean;
+  deferPreSubmitKillMark?: boolean;
+  leaf: () => Promise<T>;
+}): Promise<T> =>
+  runWriteLeaf(txId, attempt, offscreen, async () => {
+    try {
+      return await leaf();
+    } catch (error) {
+      submitGate.settle();
+      await submitGate.drain();
+      if (!deferPreSubmitKillMark && offscreen && !submitGate.opened() && isKilledPipeline(error)) {
+        markKilledBeforeSubmit(error);
+      }
+      if (tagUnopenedBeforeSubmit && offscreen && !submitGate.opened()) {
+        throw markErrorBeforeSubmit(error);
+      }
+      throw error;
+    } finally {
+      submitGate.settle();
+      await submitGate.drain();
+    }
+  });
+
+const runInlineGuardianLeaf = async ({
+  txId,
+  attemptId,
+  accountId,
+  tr,
+  delegateTransaction,
+  stampStage,
+  options,
+  onSubmittingStageRecorded,
+  onSubmittingStageRetracted,
+  onPreSubmitFailure
+}: {
+  txId: string;
+  attemptId: string | undefined;
+  accountId: string;
+  tr: TransactionRequest;
+  delegateTransaction: boolean | undefined;
+  stampStage: (stage: ITransactionStage, detail?: StageDetail) => Promise<void>;
+  options?: Omit<RunGuardianPipelineOptions, 'onSubmitCallReached' | 'onLockEvicted' | 'retractSubmittingStage'>;
+  onSubmittingStageRecorded?: () => void;
+  onSubmittingStageRetracted?: () => void;
+  onPreSubmitFailure?: () => void;
+}): Promise<TransactionResult> => {
+  let inlineSubmittingStageStarted = false;
+  let submittingStampInFlight = false;
+  let submittingStampCompleted = false;
+  let submittingRetracted = false;
+  let inlineLockEvicted = false;
+  let inlineSubmitCallReached = false;
+  let endedPreSubmit = false;
+  const wrappedSetStage = async (stage: ITransactionStage, detail?: StageDetail): Promise<void> => {
+    if (stage === 'submitting') {
+      inlineSubmittingStageStarted = true;
+      submittingStampInFlight = true;
+      submittingStampCompleted = false;
+      submittingRetracted = false;
+    }
+    try {
+      await stampStage(stage, detail);
+    } finally {
+      if (stage === 'submitting') submittingStampInFlight = false;
+    }
+    if (stage === 'submitting') {
+      submittingStampCompleted = true;
+      if (endedPreSubmit) {
+        // Lock recovery can return while the detached crossing write is still pending. The catch cannot mark an entry
+        // that has not landed yet, so retire it again after the awaited stage stamp creates it, without flipping
+        // `submitStageRecorded` on the already-exited caller.
+        if (attemptId !== undefined) await markAttemptPreSubmitEnd(txId, attemptId);
+      } else {
+        onSubmittingStageRecorded?.();
+      }
+    }
+  };
+  const retractSubmittingStage = async (): Promise<void> => {
+    if (attemptId !== undefined) {
+      await retractSubmitCrossing(txId, attemptId, 'proving');
+      submittingRetracted = true;
+      onSubmittingStageRetracted?.();
+    }
+    // Keep `inlineSubmittingStageStarted` true: once an inline pass entered 'submitting' and retracted before
+    // `onSubmitCallReached`, a direct hold loss before submit must still classify as `inlineSubmitNotReached`.
+  };
+  try {
+    return await runGuardianPipeline(accountId, tr, delegateTransaction, wrappedSetStage, {
+      ...options,
+      onSubmitCallReached: () => {
+        inlineSubmitCallReached = true;
+      },
+      onLockEvicted: () => {
+        inlineLockEvicted = true;
+      },
+      retractSubmittingStage
+    });
+  } catch (error) {
+    markInsideSubmitLeaf(error);
+    const confirmedPreSubmitKill = !inlineSubmitCallReached && isConfirmedKill(error);
+    const inlineSubmitNotReached =
+      !inlineSubmitCallReached && (inlineSubmittingStageStarted || inlineLockEvicted || confirmedPreSubmitKill);
+    if (inlineSubmitNotReached) {
+      let preSubmitCleanlyRetired = !submittingStampInFlight;
+      if (preSubmitCleanlyRetired && submittingStampCompleted && !submittingRetracted) {
+        if (attemptId === undefined) {
+          preSubmitCleanlyRetired = false;
+        } else {
+          try {
+            await markAttemptPreSubmitEndOrThrow(txId, attemptId);
+            submittingRetracted = true;
+            onSubmittingStageRetracted?.();
+          } catch {
+            preSubmitCleanlyRetired = false;
+          }
+        }
+      }
+      // When `inlineLockEvicted` fired while `stampStage('submitting')` is still parked on Dexie,
+      // `assertStillHoldingLock` ('before submit') inside `runGuardianPipeline` blocks `submitProven()`,
+      // so the Guardian candidate can be safely abandoned without waiting on the parked DB write, while
+      // `markKilledBeforeSubmit` remains withheld until crossing retirement is actually confirmed.
+      if (preSubmitCleanlyRetired || (submittingStampInFlight && inlineLockEvicted)) {
+        endedPreSubmit = true;
+        onPreSubmitFailure?.();
+      }
+      if (preSubmitCleanlyRetired && isKilledPipeline(error)) {
+        markKilledBeforeSubmit(error);
+      }
+    }
+    throw error;
+  }
+};
+
+const runStampedWriteLeaf = async <T>(
+  txId: string,
+  attempt: AttemptContext | undefined,
+  leaf: (stamp?: ReturnType<typeof stageStampFor>, submitGate?: SubmitGate) => Promise<T>,
+  { gated = true }: { gated?: boolean } = {}
+): Promise<T> => {
+  if (attempt === undefined) return runWriteLeaf(txId, undefined, writeLeafRunsOffscreen(), () => leaf());
+  const stamp = stageStampFor(txId, attempt);
+  if (!gated) return runWriteLeaf(txId, attempt, writeLeafRunsOffscreen(), () => leaf(stamp));
+  const submitGate = offscreenSubmitGate(stamp, {
+    retireCrossing: () => markAttemptPreSubmitEndOrThrow(txId, attempt.attemptId)
+  });
+  return runGatedWriteLeaf({
+    txId,
+    attempt,
+    offscreen: writeLeafRunsOffscreen(),
+    submitGate,
+    leaf: () => leaf(stamp, submitGate.gate)
+  });
 };
 
 /**
@@ -3429,8 +4311,8 @@ const generateDirectSwitchGuardianTransaction = async (
       guardianProvider.signWord
     );
   } catch (error) {
-    // The build compared this device's hot key with the chain's signer slot 0 and
-    // found another device's key there. That is a finding about the ACCOUNT, not
+    // The build found this device's hot key in no slot of the chain's signer set: another
+    // device rotated it out. That is a finding about the ACCOUNT, not
     // about this switch, and the row's failure is the only place it would otherwise
     // surface; persist it so the wallet can say that another device holds the
     // account (`isHotKeyRotatedOut`). Best-effort, then the row fails as before.
@@ -3451,9 +4333,16 @@ const generateDirectSwitchGuardianTransaction = async (
     // Serialized outside the leaf: a request that cannot serialize never crossed, so it leaves no entry.
     const requestBytes = tr.serialize();
     const stamp = stageStampFor(transaction.id, attempt);
-    const submitGate = offscreenSubmitGate(stamp);
-    try {
-      result = await runWriteLeaf(transaction.id, attempt, true, () =>
+    const submitGate = offscreenSubmitGate(stamp, {
+      retractCrossing: () => retractSubmitCrossing(transaction.id, attempt.attemptId, 'sending'),
+      retireCrossing: () => markAttemptPreSubmitEndOrThrow(transaction.id, attempt.attemptId)
+    });
+    result = await runGatedWriteLeaf({
+      txId: transaction.id,
+      attempt,
+      offscreen: true,
+      submitGate,
+      leaf: () =>
         dispatchGuardianPipeline(
           transaction.accountId,
           requestBytes,
@@ -3463,17 +4352,16 @@ const generateDirectSwitchGuardianTransaction = async (
           undefined,
           submitGate.gate
         )
-      );
-    } finally {
-      submitGate.settle();
-    }
+    });
   } else {
-    result = await runGuardianPipeline(
-      transaction.accountId,
+    result = await runInlineGuardianLeaf({
+      txId: transaction.id,
+      attemptId: attempt.attemptId,
+      accountId: transaction.accountId,
       tr,
-      transaction.delegateTransaction,
-      stageStampFor(transaction.id, attempt)
-    );
+      delegateTransaction: transaction.delegateTransaction,
+      stampStage: stageStampFor(transaction.id, attempt)
+    });
   }
 
   await runLandedTail(transaction, result, async () => {
@@ -3588,6 +4476,34 @@ const generateGuardianTransactionOnFreshState = async (
   signCallback: (publicKey: string, signingInputs: string) => Promise<Uint8Array>,
   guardianProvider: GuardianAccountProvider
 ): Promise<void> => {
+  const claimPacketSlots = transaction.type === 'consume' ? claimPacketConsumeSlotsOf(transaction) : undefined;
+  if (claimPacketSlots && claimPacketSlots.length > 0) {
+    const isReclaim = claimPacketSlots.every(slot => slot.isReclaim === true);
+    if (!isReclaim && transaction.delegateTransaction === true) {
+      throw new ClaimPacketDelegationForbiddenError();
+    }
+    let cachedService: MultisigService | undefined;
+    try {
+      await runWithClaimPacketSlotRetry(
+        transaction,
+        claimPacketSlots,
+        isReclaim,
+        (currentSlots, secretBytes32) =>
+          generateGuardianTransaction(transaction, signCallback, guardianProvider, {
+            slots: currentSlots,
+            secretBytes32,
+            cachedService,
+            onServiceResolved: resolved => {
+              cachedService = resolved;
+            }
+          }),
+        () => clearClaimPacketRequestBytesIfNeeded(transaction)
+      );
+    } finally {
+      clearClaimPacketRequestBytesIfNeeded(transaction);
+    }
+    return;
+  }
   try {
     await generateGuardianTransaction(transaction, signCallback, guardianProvider);
     endSwapAttempt(transaction);
@@ -3614,12 +4530,66 @@ const generateGuardianTransactionOnFreshState = async (
  * proposal exists.
  */
 const resolveRotationHotKey = async (
-  rTx: ReplaceHotKeyTransaction
+  rTx: ReplaceHotKeyTransaction,
+  scheme: 'ecdsa' | 'falcon'
 ): Promise<{ commitmentHex: string; mintedKey?: GeneratedHotKey }> => {
   const persisted = rTx.extraInputs?.newHotPublicKey;
-  if (persisted) return { commitmentHex: await commitmentFromPublicKeyHex(persisted) };
-  const mintedKey = await generateHotKey();
+  if (persisted) {
+    return {
+      commitmentHex:
+        scheme === 'falcon'
+          ? await commitmentFromPublicKeyHex(persisted, scheme)
+          : await commitmentFromPublicKeyHex(persisted)
+    };
+  }
+  const mintedKey = scheme === 'falcon' ? await generateHotKey(scheme) : await generateHotKey();
   return { commitmentHex: mintedKey.commitmentHex, mintedKey };
+};
+
+/** The longest time the landed-add check waits for the node's commitment of the account. */
+const OWN_ADD_COMMITMENT_READ_MS = 15_000;
+
+/**
+ * True when the committed state of the account holds the key that an earlier run of this add row saved
+ * (`extraInputs.newHotPublicKey`) as a signer: the add landed, and only its completion did not run (for example, the
+ * browser closed during the post-commit re-register, and the row ran again after the restart).
+ *
+ * Only an add row with a saved key qualifies. A key that this run mints cannot be on chain, and a replace or a revoke
+ * row is not changed. Membership is by commitment, never by slot. The local copy can hold a transaction that the node
+ * did not commit yet, so the local copy proves nothing alone: its commitment must be the node's commitment for the
+ * account, which binds every storage slot and so the signer set. When the node does not answer, the answer is false,
+ * and the row proposes as before.
+ *
+ * The account read and the commitment are in one hold, with the ownership check after the read. The node read takes
+ * no lock. No catch is added: a trap or a kill leaves as itself, so the lock retires the client.
+ */
+const ownAddLanded = async (rTx: ReplaceHotKeyTransaction, accountPublicKey: string): Promise<boolean> => {
+  const savedKey = rTx.extraInputs?.newHotPublicKey;
+  if (rTx.extraInputs?.mode !== 'add' || rTx.extraInputs.revokedSignerCommitment || !savedKey) return false;
+  const commitmentHex = await commitmentFromPublicKeyHex(savedKey);
+  const localCommitment = await withWasmClientLock(
+    async hold => {
+      const account = await midenClientProxy.getAccount(accountPublicKey);
+      assertWasmHoldCurrent(hold, 'add-hot-key landed check: after the account read');
+      if (!account || !hasSignerCommitment(account, commitmentHex)) return undefined;
+      return account.to_commitment().toHex();
+    },
+    { label: 'add-hot-key-landed-read' }
+  );
+  if (localCommitment === undefined) return false;
+  const chainCommitment = await readChainAccountCommitment(accountPublicKey, OWN_ADD_COMMITMENT_READ_MS);
+  return chainCommitment !== undefined && sameCommitment(chainCommitment, localCommitment);
+};
+
+const completeOwnLandedAddIfConfirmed = async (
+  rTx: ReplaceHotKeyTransaction,
+  accountPublicKey: string,
+  guardianProvider: GuardianAccountProvider
+): Promise<boolean> => {
+  if (!(await ownAddLanded(rTx, accountPublicKey))) return false;
+  console.warn(`[Guardian] add-hot-key ${rTx.id}: its key is already a committed signer; completing the landed add`);
+  await completeReplaceHotKeyTransaction(rTx, undefined, guardianProvider);
+  return true;
 };
 
 /**
@@ -3708,6 +4678,81 @@ const assertPriorCandidateSettled = async (transaction: ITransaction, service: M
   const state = await service.priorCandidateState(prior.nonce);
   if (state === 'candidate') throw new GuardianBackpressureError(accountId, prior.nonce);
   if (state === 'settled') clearGuardianCandidate(accountId, prior.nonce);
+};
+
+/**
+ * Settle a claim that failed at its proposal because another device of the account has the note (multi-device).
+ * Returns true when the row is settled here: removed, or put back in the queue to ask again. False leaves the row
+ * to the arms after this one, with its own error.
+ *
+ * Two failures arrive here:
+ *
+ * - `ClaimStartedElsewhereError`: the gate saw the pending claim of another device. The row is removed.
+ * - The multisig client's `ConsumeNoteNotAuthenticatedError`: it cannot authenticate a note that is consumed. The
+ *   local store does not say who consumed it (a sender can take a note back), so the row is removed only when the
+ *   Guardian's canonical history names every such note as an input of this account, which shows that the account
+ *   holds the assets. The Guardian makes a delta canonical some seconds after its transaction lands, so a claim with
+ *   no such evidence waits in the queue until `claimedElsewhereCheckUntil` and then fails with its own error.
+ *
+ * Every read here can fail, and a failed read settles nothing.
+ */
+const settleClaimMadeElsewhere = async (
+  transaction: ITransaction,
+  error: unknown,
+  currentRow: ITransaction | undefined,
+  signCallback: (publicKey: string, signingInputs: string) => Promise<Uint8Array>,
+  guardianProvider: GuardianAccountProvider
+): Promise<boolean> => {
+  if (!isRemovableClaim(transaction)) return false;
+  if (error instanceof ClaimStartedElsewhereError) {
+    const removed = await removeClaimMadeElsewhere(transaction.id, transaction.attemptId);
+    if (removed) console.warn(`[Guardian] removed claim ${transaction.id}: another device started it`);
+    return removed;
+  }
+  if (classifyProposalCreateRejection(error) !== 'consume_note_authentication') return false;
+  let evidence: 'none' | 'claimed' | 'not-named-yet' = 'none';
+  try {
+    const consumed = await notesConsumedOutsideClient(claimNoteIdsOf(transaction));
+    if (consumed.length > 0) {
+      const service = await getOrCreateMultisigService(transaction.accountId, guardianProvider);
+      const claimed = await service.notesClaimedByAccount();
+      const named = claimed !== undefined && [...claimNoteKeys(consumed)].every(noteKey => claimed.has(noteKey));
+      evidence = named ? 'claimed' : 'not-named-yet';
+    }
+  } catch (readError) {
+    // The lock retired a trap in the note read before it came here. Nothing below calls the client again.
+    console.warn(`[Guardian] could not check whether another device made claim ${transaction.id}`, readError);
+    return false;
+  }
+  switch (evidence) {
+    case 'none':
+      return false;
+    case 'claimed': {
+      const removed = await removeClaimMadeElsewhere(transaction.id, transaction.attemptId);
+      if (removed) console.warn(`[Guardian] removed claim ${transaction.id}: another device claimed its notes`);
+      return removed;
+    }
+    case 'not-named-yet': {
+      const nowSec = Math.floor(Date.now() / 1000);
+      const deadline = currentRow?.claimedElsewhereCheckUntil ?? nowSec + CLAIMED_ELSEWHERE_CHECK_SEC;
+      // Room for the next attempt to run before the deadline, as the unauthorized arm requires.
+      if (nowSec + PENDING_CONFLICT_REQUEUE_COOLDOWN_SEC >= deadline) return false;
+      console.warn(
+        `[Guardian] the notes of claim ${transaction.id} are consumed and the Guardian's history does not name ` +
+          `them yet - asking again in ${PENDING_CONFLICT_REQUEUE_COOLDOWN_SEC}s`
+      );
+      await requeueWithWake(
+        transaction.id,
+        transaction.type,
+        PENDING_CONFLICT_REQUEUE_COOLDOWN_SEC,
+        signCallback,
+        guardianProvider,
+        'guardian_backpressure',
+        { claimedElsewhereCheckUntil: deadline, guardianBusy: true }
+      );
+      return true;
+    }
+  }
 };
 
 /**
@@ -3928,7 +4973,13 @@ export const guardianCandidateRelease = (guardianProvider: GuardianAccountProvid
 const generateGuardianTransaction = async (
   transaction: ITransaction,
   signCallback: (publicKey: string, signingInputs: string) => Promise<Uint8Array>,
-  guardianProvider: GuardianAccountProvider
+  guardianProvider: GuardianAccountProvider,
+  claimPacketAttempt?: {
+    slots: readonly IConsumeClaimPacketLink[];
+    secretBytes32: Uint8Array | undefined;
+    cachedService?: MultisigService;
+    onServiceResolved?: (service: MultisigService) => void;
+  }
 ): Promise<void> => {
   // Gate ordinary guardian-signed ops while the stored endpoint is untrustworthy.
   // 'switch-guardian' is exempt: it's the deliberate, user-initiated provider
@@ -3960,6 +5011,7 @@ const generateGuardianTransaction = async (
   // write leaves measures its retry window from here (#1317).
   const proposalStamps: ProposalStamps = { proposedAt: Date.now(), proposedAtMono: monotonicNowMs() };
   let proposalResult: Proposal;
+  let switchProposalExport: string | undefined;
   // The service that creates the proposal AND issues the final
   // signAndCreateTransactionRequest. Hot-bound for routine ops; cold-bound for
   // structural ops (replace-hot-key / update-procedure-threshold) and, per
@@ -3982,8 +5034,17 @@ const generateGuardianTransaction = async (
       service = await getOrCreateMultisigService(transaction.accountId, guardianProvider);
       await releaseUnabandonedCandidate(transaction, service);
       await assertPriorCandidateSettled(transaction, service);
-      const recallBlocks = sendTx.extraInputs?.recallBlocks;
-      if (recallBlocks) {
+      const { recallBlocks, calendarRecallTarget, claimPacket } = sendTx.extraInputs ?? {};
+      if (claimPacket) {
+        const claimPacketBytes = requireClaimPacketRecordedRequest(transaction);
+        proposalResult = await proposeRebased(
+          service,
+          transaction,
+          claimPacketBytes,
+          'claim_packet_send',
+          GUARDIAN_EXPIRATION_DELTA_BLOCKS
+        );
+      } else if (recallBlocks || calendarRecallTarget !== undefined) {
         // TEMP WORKAROUND (OpenZeppelin/guardian#366): the multisig client's
         // P2ID send proposal has no reclaim support, so the expiration the
         // user picked used to be silently dropped on Guardian accounts -
@@ -4012,7 +5073,8 @@ const generateGuardianTransaction = async (
           // send screens always set it.
           isPrivateNoteType(sendTx.noteType) ? NoteType.Private : NoteType.Public,
           recallBlocks,
-          GUARDIAN_EXPIRATION_DELTA_BLOCKS
+          GUARDIAN_EXPIRATION_DELTA_BLOCKS,
+          calendarRecallTarget
         );
         proposalResult = await proposeRebased(
           service,
@@ -4040,6 +5102,23 @@ const generateGuardianTransaction = async (
     }
     case 'consume': {
       const consumeTx = transaction as ConsumeTransaction;
+      if (claimPacketAttempt) {
+        service =
+          claimPacketAttempt.cachedService ??
+          (await getOrCreateMultisigService(transaction.accountId, guardianProvider));
+        claimPacketAttempt.onServiceResolved?.(service);
+        await releaseUnabandonedCandidate(transaction, service);
+        await assertPriorCandidateSettled(transaction, service);
+        proposalResult = await service.createClaimPacketConsumeProposal(
+          claimPacketAttempt.slots,
+          claimPacketAttempt.secretBytes32,
+          bytes => {
+            // Keep secret-bearing request bytes strictly in RAM for co-signing; never persist to Dexie.
+            transaction.requestBytes = bytes;
+          }
+        );
+        break;
+      }
       const gcPurchase = gcPurchaseOf(transaction);
       if (gcPurchase) {
         service = await getOrCreateMultisigService(transaction.accountId, guardianProvider);
@@ -4065,6 +5144,9 @@ const generateGuardianTransaction = async (
         // Only a Guardian-recovered order's tip is a note this client never tracked, read on the node (#1487).
         const swapOrderTxId = transaction.extraInputs?.swapOrderTxId;
         const swapOrder = swapOrderTxId ? await Repo.transactions.where({ id: swapOrderTxId }).first() : undefined;
+        // The order's own copy of its note, for a store that has no record of it. A private order note has no body on
+        // the node, so the build never reads it there. The builder checks that the bytes rebuild the tip's id.
+        const orderNoteBytes = swapOrder?.type === 'swap' ? swapOrder.extraInputs?.orderNoteBytes : undefined;
         proposalResult = await service.createPswapCancelProposal(
           consumeTx.noteId,
           async requestBytes => {
@@ -4073,14 +5155,21 @@ const generateGuardianTransaction = async (
               t.requestBytes = requestBytes;
             });
           },
-          { allowNodeNote: swapOrder !== undefined && isRecoveredReturnOrder(swapOrder) }
+          {
+            allowNodeNote: swapOrder !== undefined && isRecoveredReturnOrder(swapOrder),
+            ...(orderNoteBytes instanceof Uint8Array ? { orderNoteBytes } : {})
+          }
         );
       } else {
         const consumeNoteIds = consumeTx.noteIds?.length > 0 ? consumeTx.noteIds : [consumeTx.noteId];
         service = await consumeServiceFor(transaction, consumeNoteIds, guardianProvider);
         await releaseUnabandonedCandidate(transaction, service);
         await assertPriorCandidateSettled(transaction, service);
-        proposalResult = await service.createConsumeNotesProposal(consumeNoteIds);
+        // A claim that may be removed asks the Guardian first whether another device of the account already has it
+        // (multi-device). The loop's catch removes the row on the gate's refusal (`settleClaimMadeElsewhere`).
+        proposalResult = isRemovableClaim(transaction)
+          ? await service.createConsumeNotesProposal(consumeNoteIds, { stopIfStartedElsewhere: true })
+          : await service.createConsumeNotesProposal(consumeNoteIds);
       }
       break;
     }
@@ -4106,7 +5195,7 @@ const generateGuardianTransaction = async (
         );
         await releaseUnabandonedCandidate(transaction, service);
         unreachableSubject = 'outgoing or new guardian';
-        const { proposal } = await withGuardianConflictRetry(() => {
+        const { proposal, exportedProposal } = await withGuardianConflictRetry(() => {
           const phase: ProposalSyncPhase = { syncing: false, abandoned: false };
           syncPhase = phase;
           return withOutgoingGuardianDeadline(
@@ -4115,6 +5204,7 @@ const generateGuardianTransaction = async (
           );
         });
         proposalResult = proposal;
+        switchProposalExport = exportedProposal;
       } catch (error) {
         // The arm awaits this attempt no longer, whatever rejected it, so its hold must push nothing in any phase.
         if (syncPhase) syncPhase.abandoned = true;
@@ -4190,6 +5280,21 @@ const generateGuardianTransaction = async (
       }
       break;
     }
+    case 'switch-signature-scheme': {
+      const action = getRecoveryAction(transaction);
+      if (action.type !== 'switch-signature-scheme' || !action.newHotCommitment || !action.newColdCommitment) {
+        throw new Error('Replacement Wallet keys are unavailable');
+      }
+      const { newHotCommitment } = action;
+      service = await buildColdServiceForAccount(transaction.accountId, guardianProvider, { forProposal: true });
+      await releaseUnabandonedCandidate(transaction, service);
+      const sdkAccount = await withWasmClientLock(async () => midenClientProxy.getAccount(transaction.accountId));
+      if (!sdkAccount) throw new Error('The account is unavailable');
+      proposalResult = await withGuardianConflictRetry(() =>
+        service.createReplaceHotKeyProposal(sdkAccount, newHotCommitment, action)
+      );
+      break;
+    }
     case 'replace-hot-key': {
       const walletAccount = (await withProposalStep('service_select', () => guardianProvider.getAccounts())).find(a =>
         sameWalletAccountId(a.publicKey, transaction.accountId)
@@ -4200,6 +5305,18 @@ const generateGuardianTransaction = async (
           proposalGuard: 'account_not_guardian'
         });
       }
+      const rTx = transaction as ReplaceHotKeyTransaction;
+      const rotationRequest = rTx.extraInputs?.rotationRequest;
+      const isActivation = !rTx.extraInputs?.revokedSignerCommitment;
+      if (isActivation && !isCurrentRotationRequest(rotationRequest, walletAccount)) {
+        throw new Error(getMessage('recoveryActionUnavailable'));
+      }
+      // An earlier run of this add row landed on chain, and its completion did not run. A new proposal would be
+      // refused (`HotKeyAlreadySignerError`), so the row runs the completion of a landed rotation instead: the Guardian
+      // re-register, the key swap and the Completed write. Nothing is proposed, signed or submitted.
+      if (await completeOwnLandedAddIfConfirmed(rTx, walletAccount.publicKey, guardianProvider)) {
+        return;
+      }
       const sdkAccount = await withProposalStep('service_account_read', () =>
         withWasmClientLock(async () => midenClientProxy.getAccount(walletAccount.publicKey))
       );
@@ -4209,11 +5326,16 @@ const generateGuardianTransaction = async (
         });
       }
       service = await withProposalStep('service_load', () =>
-        MultisigService.buildColdMultisigService(sdkAccount, walletAccount, guardianProvider.signWord)
+        MultisigService.buildColdMultisigService(
+          sdkAccount,
+          walletAccount,
+          isActivation
+            ? (publicKey, wordHex) => guardianProvider.signWord(publicKey, wordHex, rTx.id, true)
+            : guardianProvider.signWord
+        )
       );
       // Stamp the guardian this rotation runs under before anything below can fail: a switch that
       // completed after initiation moved the account's endpoint, and the row must name this one.
-      const rTx = transaction as ReplaceHotKeyTransaction;
       rTx.extraInputs = { ...(rTx.extraInputs ?? {}), guardianEndpoint: service.guardianEndpoint };
       await Repo.transactions.where({ id: transaction.id }).modify(t => {
         t.extraInputs = rTx.extraInputs;
@@ -4222,10 +5344,49 @@ const generateGuardianTransaction = async (
       // The key is resolved once, outside the retried call, so every attempt proposes
       // the same one. After a seed recovery the 409 this waits out is usually the old
       // device's last transaction still settling (#904).
-      const { commitmentHex, mintedKey } = await resolveRotationHotKey(rTx);
-      proposalResult = await withGuardianConflictRetry(() =>
-        service.createReplaceHotKeyProposal(sdkAccount, commitmentHex)
+      if (rTx.extraInputs.revokedSignerCommitment) {
+        const target = rTx.extraInputs.revokedSignerCommitment;
+        if (!walletAccount.hotPublicKey || !walletAccount.coldPublicKey) {
+          throw new Error('Device and recovery public keys are required');
+        }
+        const hotPublicKey = walletAccount.hotPublicKey;
+        const coldPublicKey = walletAccount.coldPublicKey;
+        proposalResult = await withGuardianConflictRetry(() =>
+          service.createRevokeDeviceProposal(target, hotPublicKey, coldPublicKey)
+        );
+        break;
+      }
+      const { commitmentHex, mintedKey } = await resolveRotationHotKey(
+        rTx,
+        walletAccount.guardianWalletAuthScheme ?? 'ecdsa'
       );
+      // The mode selects the target signer set. A row without a mode is from before
+      // the field existed, and it is a replace.
+      try {
+        proposalResult = await withGuardianConflictRetry(() => {
+          switch (rTx.extraInputs?.mode) {
+            case 'add':
+              return service.createAddHotKeyProposal(sdkAccount, commitmentHex);
+            default:
+              return service.createReplaceHotKeyProposal(sdkAccount, commitmentHex);
+          }
+        });
+      } catch (error) {
+        // `createAddHotKeyProposal` syncs the local account first (`syncBeforeRotationBuild`), so an add whose local
+        // copy was pre-apply or lagged behind the chain at entry only surfaces here as `HotKeyAlreadySignerError`.
+        // Re-check node confirmation when the row already carried its persisted key; newly minted keys, uncommitted
+        // local state, and unreachable node commitments still fail with the refusal.
+        if (
+          rTx.extraInputs?.mode === 'add' &&
+          mintedKey === undefined &&
+          error instanceof Error &&
+          error.name === 'HotKeyAlreadySignerError' &&
+          (await completeOwnLandedAddIfConfirmed(rTx, walletAccount.publicKey, guardianProvider))
+        ) {
+          return;
+        }
+        throw error;
+      }
       // An earlier run of this row already persisted and stamped the key.
       if (mintedKey === undefined) break;
       if (!guardianProvider.persistNewHotKey) {
@@ -4261,19 +5422,31 @@ const generateGuardianTransaction = async (
       break;
     }
     case 'bridged-send': {
+      await assertOwnedNativeBridgeSource(transaction);
       const bridgeTx = transaction as BridgedSendTransaction;
+      const bridgeProvider = bridgeTx.extraInputs?.provider;
       // The recorded request and its one note, before the service load, which can reach the guardian. The note id
       // recorded at initiate stays the one signing is bound to after `proposeRebased` overwrites `requestBytes`.
-      const requestBytes = requireBridgedSendRecordedRequest(transaction);
+      const requestBytes =
+        bridgeProvider === 'near-intents' ? undefined : requireBridgedSendRecordedRequest(transaction);
       service = await getOrCreateMultisigService(transaction.accountId, guardianProvider);
       await releaseUnabandonedCandidate(transaction, service);
-      if (bridgeTx.extraInputs?.provider === 'epoch') {
+      if (bridgeProvider === 'near-intents') {
+        // NEAR Intents: a public P2ID note to the 1Click deposit address, with no recall window, as the
+        // ordinary send's non-recallable branch builds it. A bridged-send is not requeueable, so a transient
+        // 409 is waited out in process, as on the other bridge routes.
+        const depositAddress = bridgeTx.secondaryAccountId;
+        if (!depositAddress) throw new Error('The NEAR Intents send has no 1Click deposit address.');
         proposalResult = await withGuardianConflictRetry(() =>
-          proposeRebased(service, transaction, requestBytes, 'bridged_send', GUARDIAN_EXPIRATION_DELTA_BLOCKS)
+          service.createSendProposal(depositAddress, bridgeTx.faucetId, BigInt(bridgeTx.amount), NoteType.Public)
+        );
+      } else if (bridgeProvider === 'epoch') {
+        proposalResult = await withGuardianConflictRetry(() =>
+          proposeRebased(service, transaction, requestBytes!, 'bridged_send', GUARDIAN_EXPIRATION_DELTA_BLOCKS)
         );
       } else {
         proposalResult = await withGuardianConflictRetry(() =>
-          proposeRebased(service, transaction, requestBytes, 'agglayer_bridged_send', GUARDIAN_EXPIRATION_DELTA_BLOCKS)
+          proposeRebased(service, transaction, requestBytes!, 'agglayer_bridged_send', GUARDIAN_EXPIRATION_DELTA_BLOCKS)
         );
       }
       break;
@@ -4307,6 +5480,18 @@ const generateGuardianTransaction = async (
       proposalResult = await proposeRebased(service, transaction, requestBytes, 'earn_deposit');
       break;
     }
+    case 'register-name': {
+      // Keep the registration note and add the v17 Guardian auth advice.
+      // Build the auth args at the proposal's sync height, then store those
+      // request bytes so signing and execution use the same request.
+      const registerBytes = requireRegisterNameRecordedRequest(transaction);
+      await assertMidenNameRegistrationLive(transaction);
+      service = await getOrCreateMultisigService(transaction.accountId, guardianProvider);
+      await releaseUnabandonedCandidate(transaction, service);
+      await assertPriorCandidateSettled(transaction, service);
+      proposalResult = await proposeRebased(service, transaction, registerBytes, 'register_name');
+      break;
+    }
     case 'swap': {
       const swapService = await swapStep('service_prepare', async () => {
         const prepared = await getOrCreateMultisigService(transaction.accountId, guardianProvider);
@@ -4331,8 +5516,10 @@ const generateGuardianTransaction = async (
       // map, and throws if they're missing). Persist them so a retry after a
       // process restart reuses the same request instead of registering a
       // second, divergent proposal.
+      // Read before any build: a value that is not a note type fails the row before a proposal exists.
+      const privateOrder = isPrivateNoteType(swapTx.noteType);
       if (!transaction.requestBytes) {
-        const requestBytes = await swapStep('request_build', () =>
+        const built = await swapStep('request_build', () =>
           withProposalStep('swap_request_build', async () => {
             // Resolved BEFORE the lock: the reads drive their own RpcClient through the
             // WASM module and re-entering it under the client lock traps.
@@ -4375,8 +5562,10 @@ const generateGuardianTransaction = async (
                 swapTx.amount,
                 accountRefToSdk(swapTx.extraInputs.requestedFaucetId),
                 swapTx.extraInputs.requestedAmount,
-                NoteType.Public,
-                NoteType.Public
+                // The order note and its payback take the row's type. The solver delivers no payback body, and it
+                // needs none: the SDK rebuilds a private payback from the stored order note and the attachment.
+                privateOrder ? NoteType.Private : NoteType.Public,
+                privateOrder ? NoteType.Private : NoteType.Public
               );
               // `buildPswapCreateRequest` reads the creator Account - the SHARED
               // client's borrow, not the reader's - so the request build needs its
@@ -4391,22 +5580,45 @@ const generateGuardianTransaction = async (
               // Built once and rewritten once, in the same scope: each builder call
               // draws a fresh serial number, which IS the order id. See
               // `buildPswapCreateRequest`.
-              return buildPswapCreateRequest(
+              const request = buildPswapCreateRequest(
                 creatorAccount ?? undefined,
                 tr,
                 swapTx.faucetId,
                 BigInt(swapTx.amount),
                 GUARDIAN_EXPIRATION_DELTA_BLOCKS,
                 baseBuilder
-              ).serialize();
+              );
+              // Off the built request, never the reference note, which moved by value into its NoteArray. One read
+              // of its own notes serves both readers, each inside its own catch.
+              let ownNotes: Note[] | undefined;
+              const readOwnNotes = (): Note[] => (ownNotes ??= request.expectedOutputOwnNotes());
+              const orderNoteBytes = orderNoteBytesOf(readOwnNotes);
+              // A private order with no bytes, or with more than the solver takes, can never be posted. It stops
+              // here, inside the build step and the hold, before any bytes are stored or any proposal exists.
+              const unpostable = unpostablePrivateOrderError(privateOrder, orderNoteBytes);
+              if (unpostable !== undefined) throw unpostable;
+              return {
+                bytes: request.serialize(),
+                order: requestOrderOf(readOwnNotes, { includePrivate: privateOrder }),
+                orderNoteBytes
+              };
             });
           })
         );
+        const { bytes: requestBytes, order, orderNoteBytes } = built;
+        // The order note is written with the request bytes, before any proposal exists: for a private order the
+        // solver can get the order only from these bytes. A rebase keeps the same note, so it keeps them too.
+        const withOrderNote = (extraInputs: ISwapExtraInputs | undefined): ISwapExtraInputs | undefined => {
+          const recorded = withRequestOrder(extraInputs, order);
+          return recorded === undefined || orderNoteBytes === undefined ? recorded : { ...recorded, orderNoteBytes };
+        };
         transaction.requestBytes = requestBytes;
+        transaction.extraInputs = withOrderNote(transaction.extraInputs);
         await swapStep('request_persist', () =>
           withProposalStep('swap_request_persist', () =>
             Repo.transactions.where({ id: transaction.id }).modify(t => {
               t.requestBytes = requestBytes;
+              t.extraInputs = withOrderNote(t.extraInputs);
             })
           )
         );
@@ -4605,13 +5817,29 @@ const generateGuardianTransaction = async (
       // Wait out a transient 409 ConflictPendingDelta on the cold co-sign too -
       // otherwise a prior delta mid-canonicalization fails the whole switch even
       // though the hot proposal already landed.
-      await withGuardianConflictRetry(() =>
-        withOutgoingGuardianDeadline(
-          () => coldService.signProposal(proposalResult.id, outgoingGuardianHold('switch-guardian cold co-sign')),
+      await withGuardianConflictRetry(() => {
+        const phase: ProposalSyncPhase = { syncing: false, abandoned: false };
+        return withOutgoingGuardianDeadline(
+          // The cold service imports the export captured under the hot creation hold and signs the imported
+          // id. Without that export the SDK reads the outgoing guardian's full pending list, and one pending
+          // proposal that does not parse fails that read (#2225).
+          () =>
+            coldService.signProposal(
+              proposalResult.id,
+              outgoingGuardianHold('switch-guardian cold co-sign'),
+              switchProposalExport,
+              phase
+            ),
           'cold co-signing the switch-guardian proposal'
-        )
-      );
+        ).catch((error: unknown) => {
+          phase.abandoned = true;
+          if (phase.syncing && !isKilledPipeline(error)) throw new ProposalChainSyncError(error);
+          throw error;
+        });
+      });
     } catch (error) {
+      if (error instanceof ColdProposalAdoptionError) throw error.cause;
+      if (isProposalChainSyncError(error)) throw error;
       // Connectivity to the outgoing guardian dropped between proposal push and
       // cold co-sign, or the operator stopped being able to co-sign for this
       // account in that window: fall back to the direct on-chain switch.
@@ -4706,33 +5934,27 @@ const generateGuardianTransaction = async (
   // recallable send, swap, Earn deposit and custom execute.
   const offscreenLeaf = shouldRouteGuardianLeafOffscreen(transaction.type);
   let offscreenDispatched = false;
-  let inlineSubmittingStageStarted = false;
-  let inlineLockEvicted = false;
+  let preDispatchPinWritten = false;
+  let submitLeafEntered = false;
   let submitStageRecorded = false;
-  let inlineSubmitCallReached = false;
-  let markPreSubmitAfterStageWrite = false;
+  let inlineSubmitNotReached = false;
   // Outside the try, so `attemptContextOf` must not throw here: a throw would skip the catch's abandon of the pushed
   // proposal. Guarded only for that reason: a row without an attempt id (none reaches here through pickup) fails at
   // the leaf's own `attemptContextOf` inside the try, where the abandon runs.
-  const stampStage = stageStampFor(
+  const baseStampStage = stageStampFor(
     transaction.id,
     transaction.attemptId === undefined ? undefined : attemptContextOf(transaction, proposalResult.nonce)
   );
-  const stampAttemptStage = async (stage: ITransactionStage, detail?: StageDetail): Promise<void> => {
-    if (stage === 'submitting') inlineSubmittingStageStarted = true;
-    await stampStage(stage, detail);
-    if (stage === 'submitting') {
-      submitStageRecorded = true;
-      // Lock recovery can return while the detached crossing write is still pending. The catch cannot mark an entry
-      // that has not landed yet, so retire it again after the awaited stage stamp creates it.
-      if (markPreSubmitAfterStageWrite && transaction.attemptId !== undefined) {
-        await markAttemptPreSubmitEnd(transaction.id, transaction.attemptId);
-      }
-    }
-  };
-  // An offscreen attempt whose gate never answered yes never called submit, whatever ended it, a kill included, so
-  // its candidate is abandoned instead of held for the Guardian's grace (#1644).
-  const submitGate = offscreenSubmitGate(stampStage);
+  const stampStage = isReviewedNativeBridge(transaction)
+    ? ownedBridgeStageStamp(transaction, baseStampStage)
+    : baseStampStage;
+  const attemptId = transaction.attemptId;
+  const submitGate = offscreenSubmitGate(stampStage, {
+    retractCrossing:
+      attemptId === undefined ? undefined : () => retractSubmitCrossing(transaction.id, attemptId, 'sending'),
+    retireCrossing:
+      attemptId === undefined ? undefined : () => markAttemptPreSubmitEndOrThrow(transaction.id, attemptId)
+  });
   try {
     // The LAST outgoing-guardian round trip. The three calls above it carry the
     // 30s outgoing deadline precisely because a silent operator wedges the row at
@@ -4761,6 +5983,7 @@ const generateGuardianTransaction = async (
     // worse-attributed route, and it costs a leftover pending delta on a healthy
     // operator (best-effort abandoned below). A silent operator is the case that
     // matters, and the hold's deadline ceiling evicts it at about 30s.
+    await assertOwnedNativeBridgeSource(transaction);
     const tr =
       transaction.type === 'switch-guardian'
         ? await withOutgoingGuardianDeadline(
@@ -4778,7 +6001,8 @@ const generateGuardianTransaction = async (
     guardianCoSignReturned = true;
 
     const chainAnchorB64 = proposalResult.metadata?.chainAnchor;
-    const oneClick = transaction.type === 'send' ? transaction.extraInputs?.oneClick : undefined;
+    // A NEAR Intents send (a `bridged-send` row, or a `send` row of an older build) must not submit past its deadline.
+    const oneClick = nearIntentsSendTrackingOf(transaction);
     const oneClickDeadline = oneClick
       ? assertOneClickFundingDeadlineMatches(
           oneClick.fundingDeadline,
@@ -4841,43 +6065,59 @@ const generateGuardianTransaction = async (
       // Serialized before the pin and the flag: a request that cannot serialize never reached the leaf.
       const requestBytes = await withProposalStep('submit_serialize', async () => tr.serialize());
       if (transaction.requestBytes !== undefined) {
+        preDispatchPinWritten = true;
         await withProposalStep('submit_pin', () => pinGuardianCrossing(transaction.id, attempt));
       }
       offscreenDispatched = true;
-      result = await runWriteLeaf(transaction.id, attempt, true, () =>
-        dispatchGuardianPipeline(
-          transaction.accountId,
-          requestBytes,
-          transaction.delegateTransaction,
-          signCallback,
-          stampStage,
-          chainAnchorB64,
-          submitGate.gate,
+      submitLeafEntered = true;
+      result = await runGatedWriteLeaf({
+        txId: transaction.id,
+        attempt,
+        offscreen: true,
+        submitGate,
+        deferPreSubmitKillMark: preDispatchPinWritten,
+        leaf: () =>
+          dispatchGuardianPipeline(
+            transaction.accountId,
+            requestBytes,
+            transaction.delegateTransaction,
+            signCallback,
+            stampStage,
+            chainAnchorB64,
+            submitGate.gate,
+            oneClickDeadline,
+            oneClickRequired,
+            testAuthorizationKind
+          )
+      });
+    } else {
+      submitLeafEntered = true;
+      result = await runInlineGuardianLeaf({
+        txId: transaction.id,
+        attemptId,
+        accountId: transaction.accountId,
+        tr,
+        delegateTransaction: transaction.delegateTransaction,
+        stampStage,
+        options: {
           oneClickDeadline,
           oneClickRequired,
           testAuthorizationKind
-        )
-      );
-    } else {
-      result = await runGuardianPipeline(
-        transaction.accountId,
-        tr,
-        transaction.delegateTransaction,
-        stampAttemptStage,
-        chainAnchorB64,
-        oneClickDeadline,
-        oneClickRequired,
-        () => {
-          inlineSubmitCallReached = true;
         },
-        () => {
-          inlineLockEvicted = true;
+        onSubmittingStageRecorded: () => {
+          submitStageRecorded = true;
         },
-        testAuthorizationKind
-      );
+        onSubmittingStageRetracted: () => {
+          submitStageRecorded = false;
+        },
+        onPreSubmitFailure: () => {
+          inlineSubmitNotReached = true;
+        }
+      });
     }
   } catch (error) {
     submitGate.settle();
+    await submitGate.drain();
     // The message goes in the FORMAT STRING, not only in the object. Chrome
     // truncates strings nested inside a logged object's preview (~100 chars),
     // and a guardian write's whole diagnostic value is the executor's reason,
@@ -4893,13 +6133,42 @@ const generateGuardianTransaction = async (
       { error }
     );
     // The leaf proved this attempt ended before its submit (#1081): retire its pin, so the locked-sign and
-    // unauthorized requeues and the Failed tail all inherit it and it blocks no other row's notes.
-    const gateShut = offscreenDispatched && !submitGate.opened();
-    const inlineSubmitNotReached =
-      !offscreenDispatched && !inlineSubmitCallReached && (inlineSubmittingStageStarted || inlineLockEvicted);
-    if ((hasErrorBeforeSubmit(error) || gateShut || inlineSubmitNotReached) && transaction.attemptId !== undefined) {
-      if (inlineSubmitNotReached) markPreSubmitAfterStageWrite = true;
-      await markAttemptPreSubmitEnd(transaction.id, transaction.attemptId);
+    // unauthorized requeues and the Failed tail all inherit it and it blocks no other row's notes. When
+    // `pinGuardianCrossing` already wrote `mayHaveSubmitted = true`, retirement must use the throwing check and
+    // finish before `gateShut` or `markKilledBeforeSubmit` takes effect (#2325).
+    const rawGateShut = offscreenDispatched && !submitGate.opened();
+    const preSubmitConfirmed =
+      hasErrorBeforeSubmit(error) ||
+      rawGateShut ||
+      inlineSubmitNotReached ||
+      isKilledBeforeSubmit(error) ||
+      (!submitLeafEntered && isConfirmedKill(error));
+    let preDispatchPinRetired = !preDispatchPinWritten;
+    if (preSubmitConfirmed) {
+      if (preDispatchPinWritten) {
+        if (transaction.attemptId === undefined) {
+          preDispatchPinRetired = false;
+        } else {
+          try {
+            await markAttemptPreSubmitEndOrThrow(transaction.id, transaction.attemptId);
+            preDispatchPinRetired = true;
+          } catch (retireError) {
+            console.warn(
+              `[submit-evidence] could not retire the pre-dispatch pin of attempt ${transaction.attemptId} on ${transaction.id}`,
+              retireError
+            );
+            preDispatchPinRetired = false;
+          }
+        }
+      } else if (transaction.attemptId !== undefined) {
+        await markAttemptPreSubmitEnd(transaction.id, transaction.attemptId);
+      }
+    }
+    const gateShut = rawGateShut && preDispatchPinRetired;
+    if (!preDispatchPinRetired) {
+      markInsideSubmitLeaf(error);
+    } else if (isKilledPipeline(error) && (gateShut || (!submitLeafEntered && isConfirmedKill(error)))) {
+      markKilledBeforeSubmit(error);
     }
     // Kept for the node's verdict on a row that can await one (#1081): after a kill, whose pipeline may still submit,
     // or once this attempt may have crossed its submit, abandoning would retract a co-signature the chain may be about
@@ -4910,10 +6179,11 @@ const generateGuardianTransaction = async (
     // refusal after the crossing is kept too, since no classifier tells it from a lost response; a resolved submit is
     // the landed path's.
     const keptForVerdict =
-      canAwaitVerdict(transaction) &&
+      (canAwaitVerdict(transaction) || transaction.type === 'switch-signature-scheme') &&
       !isApplyAfterSubmitError(error) &&
       !gateShut &&
       !inlineSubmitNotReached &&
+      !isKilledBeforeSubmit(error) &&
       (isKilledPipeline(error) ||
         (submitStageRecorded && !hasErrorBeforeSubmit(error)) ||
         (offscreenDispatched && !hasErrorBeforeSubmit(error)));
@@ -4926,8 +6196,12 @@ const generateGuardianTransaction = async (
         const source = isKilledPipeline(error) ? 'kill' : isIndefiniteSubmitOutcomeError(error) ? 'error-text' : 'end';
         await recordKeptCandidate(transaction.id, attemptContextOf(transaction, proposalResult.nonce), source);
       }
+      if (transaction.type === 'switch-signature-scheme') {
+        await parkSignatureSwitch(transaction);
+        return;
+      }
     }
-    if (isPoisonedPipeline(error) && !inlineSubmitNotReached) {
+    if (isPoisonedPipeline(error) && !inlineSubmitNotReached && !gateShut && !isKilledBeforeSubmit(error)) {
       // A lock-recovery eviction ABANDONED this pipeline; its transaction may
       // still land. Abandoning the candidate would retract a co-signature the
       // chain may be about to consume. Let the next cycle's 409 pending-conflict
@@ -4956,7 +6230,9 @@ const generateGuardianTransaction = async (
     // when the node discards the write.
     if (
       submitResolved &&
-      (transaction.type === 'replace-hot-key' || transaction.type === 'update-procedure-threshold')
+      (transaction.type === 'replace-hot-key' ||
+        transaction.type === 'switch-signature-scheme' ||
+        transaction.type === 'update-procedure-threshold')
     ) {
       transaction.extraInputs = {
         ...transaction.extraInputs,
@@ -4997,8 +6273,10 @@ const generateGuardianTransaction = async (
           error: abandonError
         });
         if (
+          hasErrorBeforeSubmit(error) ||
           gateShut ||
           inlineSubmitNotReached ||
+          isKilledBeforeSubmit(error) ||
           (!offscreenDispatched && !isKilledPipeline(error) && !submitStageRecorded)
         ) {
           recordUnabandonedCandidate(transaction.accountId, service, proposalResult, proposalStamps);
@@ -5047,6 +6325,8 @@ const generateGuardianTransaction = async (
       return;
     }
     throw error;
+  } finally {
+    clearClaimPacketRequestBytesIfNeeded(transaction);
   }
 
   // From the landing on, so a client replaced by the commit wait or the Guardian sync is not retired for this result.
@@ -5086,11 +6366,7 @@ const generateGuardianTransaction = async (
     // For update-procedure-threshold, we wait so the post-completion guardian
     // re-registration serializes the COMMITTED post-threshold state - otherwise it
     // could push a pre-threshold blob and leave the guardian diverged again.
-    if (
-      transaction.type === 'switch-guardian' ||
-      transaction.type === 'replace-hot-key' ||
-      transaction.type === 'update-procedure-threshold'
-    ) {
+    if (STRUCTURAL_GUARDIAN_TYPES.includes(transaction.type)) {
       await stampPostSubmitStage(transaction.id, 'confirming');
       // The tx id, re-derived from the (possibly offscreen-round-tripped) result
       // rather than a separate handle: the offscreen pipeline returns only the
@@ -5119,19 +6395,18 @@ const generateGuardianTransaction = async (
     // else touches the local cache or storage", and this runs before the
     // completion switch below.
     //
-    // Post-completion bookkeeping only: the transaction is already marked Completed
-    // and the on-chain submit succeeded, so a sync failure here must NOT propagate
-    // (it would flip a genuinely-successful transaction to Failed). The next sync
-    // tick reconciles.
-    if (
-      transaction.type !== 'replace-hot-key' &&
-      transaction.type !== 'update-procedure-threshold' &&
-      transaction.type !== 'switch-guardian'
-    ) {
+    // The landed row's bookkeeping, before its completion writes it Completed: the on-chain submit succeeded, so a sync
+    // failure here must NOT propagate (it would fail a landed transaction). The next sync tick reconciles. The tail
+    // read what the completion reads before this sync, which can replace the client.
+    if (!STRUCTURAL_GUARDIAN_TYPES.includes(transaction.type)) {
       await stampPostSubmitStage(transaction.id, 'guardian-syncing');
       let synced = false;
       try {
-        await service.sync();
+        if (transaction.type === 'send') {
+          await service.sync({ postSubmit: true });
+        } else {
+          await service.sync();
+        }
         synced = true;
       } catch (error) {
         console.warn('[Guardian] post-completion sync failed; will reconcile on next tick', error);
@@ -5157,6 +6432,9 @@ const generateGuardianTransaction = async (
       case 'replace-hot-key':
         await completeReplaceHotKeyTransaction(transaction as ReplaceHotKeyTransaction, result, guardianProvider);
         break;
+      case 'switch-signature-scheme':
+        await completeSignatureSwitch(transaction, guardianProvider, readTailTransactionId(transaction, result));
+        break;
       case 'update-procedure-threshold':
         await completeUpdateProcedureThresholdTransaction(
           transaction as UpdateProcedureThresholdTransaction,
@@ -5177,6 +6455,9 @@ const generateGuardianTransaction = async (
         // routing this to the generic custom-tx completion would strand the deposit.
         await completeEarnDepositTransaction(transaction as EarnDepositTransaction, result);
         break;
+      case 'register-name':
+        await completeRegisterNameTransaction(transaction, result);
+        break;
       case 'execute':
       default:
         await completeCustomTransaction(transaction, result);
@@ -5185,6 +6466,7 @@ const generateGuardianTransaction = async (
 
     await stampPostSubmitStage(transaction.id, 'complete');
   });
+  clearInMemoryClaimPacketSecretIfNeeded(transaction);
 };
 
 export const generateTransactionsLoop = async (
@@ -5240,7 +6522,11 @@ export const generateTransactionsLoop = async (
   }
 
   // Find transactions waiting to process
-  const queuedTransactions = await Repo.transactions.filter(rec => rec.status === ITransactionStatus.Queued).toArray();
+  const queuedTransactions = await readTransactionIndexChunks(
+    Repo.transactions,
+    statusIndexSpecs([ITransactionStatus.Queued]),
+    () => true
+  );
   // `initiatedAt` is whole SECONDS, so rows queued in the same second tie -- and a
   // stable sort then preserves whatever order Dexie handed back, which is primary-key
   // order over random `uuid()`s. FIFO was approximate and a deliberate enqueue order
@@ -5265,7 +6551,9 @@ export const generateTransactionsLoop = async (
   const now = Math.floor(Date.now() / 1000);
   const examined: QueueAdmissionMember[] = [];
   const nextTransaction = queuedTransactions.find(tx => {
-    const ready = isQueuedRowReady(tx, now);
+    const ready =
+      isQueuedRowReady(tx, now) &&
+      (tx.type !== 'switch-signature-scheme' || guardianProvider.finalizeSignatureSwitch !== undefined);
     examined.push(tx);
     const observation = ready ? 'selected' : 'row_ineligible';
     recordQueueAdmission(tx, observation);
@@ -5287,6 +6575,8 @@ export const generateTransactionsLoop = async (
   const endBackgroundExecution = beginBackgroundExecution();
   try {
     await generateTransaction(nextTransaction, signCallback, useWorker, guardianProvider);
+    // After the row's completion and outside every hold, so the vault it reads already holds this transaction.
+    await recordPositionEvents(nextTransaction.id);
   } catch (e) {
     logger.warning('Failed to generate transaction', e);
     // A throw after the leaf resolved is a landed row (PR #2183). It is settled before the pre-send sync, locked and kill
@@ -5294,6 +6584,7 @@ export const generateTransactionsLoop = async (
     // submit it again.
     if (isLandedTailError(e)) {
       await settleLandedValueRow(nextTransaction.id, e, nextTransaction.attemptId);
+      await recordPositionEvents(nextTransaction.id, { anchor: landedFactsOf(e).applied === true });
       return false;
     }
     // A stable code string, when the SDK attaches one (web-sdk sets `code`; the
@@ -5401,6 +6692,7 @@ export const generateTransactionsLoop = async (
     // and produce a misleading "already consumed" error.
     if (isApplyAfterSubmitError(e)) {
       await settleLandedValueRow(nextTransaction.id, e, nextTransaction.attemptId);
+      await recordPositionEvents(nextTransaction.id, { anchor: landedFactsOf(e).applied === true });
       return false;
     }
 
@@ -5425,12 +6717,15 @@ export const generateTransactionsLoop = async (
     // (incl. 'landed-external' - consumed but not provably mine) fall through to
     // the funds-safe Failed path below. Send/swap/execute are untouched
     // (deferred #3b).
-    if (await tryCompleteKilledConsume(nextTransaction, e)) return false;
+    if (await tryCompleteKilledConsume(nextTransaction, e)) {
+      await recordPositionEvents(nextTransaction.id, { anchor: false });
+      return false;
+    }
 
     // Cancel the transaction if it hasn't already been cancelled
     const tx = await Repo.transactions.where({ id: nextTransaction.id }).first();
     if (tx && !hasLeftQueue(tx)) {
-      await cancelTransactionAfterPipelineStopped(tx, e, nextTransaction.attemptId);
+      await cancelGeneratedTransaction(tx, e, nextTransaction.attemptId, guardianProvider);
     } else if (tx?.status === ITransactionStatus.Failed && isIndefiniteSubmitOutcomeError(e) && canAwaitVerdict(tx)) {
       // A row a user cancel already failed still takes the Unconfirmed write's terminal-row branch, as the Guardian
       // catch's does: the pipeline has stopped, so the cancel's in-flight window ends and the attempt gains its entry.

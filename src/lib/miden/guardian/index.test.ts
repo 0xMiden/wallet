@@ -11,12 +11,17 @@
  * All external collaborators are stubbed to keep tests hermetic.
  */
 
-import { Account } from '@miden-sdk/miden-sdk/lazy';
-import { GuardianHttpClient } from '@openzeppelin/miden-multisig-client';
+import { Account, NoteScript, NoteType } from '@miden-sdk/miden-sdk/lazy';
+import { GuardianHttpClient, type Proposal } from '@openzeppelin/miden-multisig-client';
 
+import { signalGuardianStateAdopted } from 'lib/backup/adopt-signal';
+import type { MidenClientInterface } from 'lib/miden/sdk/miden-client-interface';
+import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
+import { setDocumentGuardians } from 'lib/miden-chain/guardian-registry';
 import { __resetBackgroundTimeForTest, initBackgroundTimeTracking } from 'lib/mobile/background-time';
 import { installHiddenDocument } from 'lib/mobile/testing/hidden-document';
-import { snapshotCrashDiagnostics } from 'lib/telemetry/crash-diagnostics';
+import type { GuardianSignatureSwitchTerms } from 'lib/shared/types';
+import { snapshotCrashDiagnostics, withProposalStep } from 'lib/telemetry/crash-diagnostics';
 
 import { OUTGOING_GUARDIAN_DEADLINE_MS } from './discover';
 import {
@@ -25,13 +30,15 @@ import {
   isProposalChainSyncError,
   isPostPushProposalVerificationFailure,
   isProposalIdMismatchError,
+  MAX_SIGNERS,
   MultisigService,
   POST_COMMIT_GUARDIAN_TIMEOUT_MS,
   PRIOR_CANDIDATE_CHECK_TIMEOUT_MS,
   ProposalChainSyncError,
   ProposalIdMismatchError,
   type AbandonTicket,
-  type ProposalSyncPhase
+  type ProposalSyncPhase,
+  SignerSetFullError
 } from './index';
 import {
   GUARDIAN_REGISTER_RETRY_MAX_DELAY_MS,
@@ -122,11 +129,18 @@ const mockRawWebClient = {
 };
 const mockBuildPswapCancelRequest = jest.fn();
 const mockBuildPswapConsumeRequest = jest.fn(async (..._args: unknown[]) => new Uint8Array([6, 6, 1]));
+type BuildClaimPacketConsumeRequest = MidenClientInterface['buildClaimPacketConsumeRequest'];
+const mockBuildClaimPacketConsumeRequest = jest.fn<
+  ReturnType<BuildClaimPacketConsumeRequest>,
+  Parameters<BuildClaimPacketConsumeRequest>
+>(async () => new Uint8Array([6, 6, 2]));
 const mockMidenClient = {
   getAccount: (...args: unknown[]) => mockGetAccount(...args),
   syncState: () => mockSyncState(),
   buildPswapCancelRequest: (...args: unknown[]) => mockBuildPswapCancelRequest(...args),
   buildPswapConsumeRequest: (...args: unknown[]) => mockBuildPswapConsumeRequest(...args),
+  buildClaimPacketConsumeRequest: (...args: Parameters<BuildClaimPacketConsumeRequest>) =>
+    mockBuildClaimPacketConsumeRequest(...args),
   client: mockRawWebClient
 };
 // The slice-2 offscreen client proxy reads getAccount through the `lib/...` alias
@@ -264,12 +278,22 @@ jest.mock('@openzeppelin/miden-multisig-client', () => ({
 }));
 
 const mockGetSignerDetailsFromAccount = jest.fn();
+// The cold lookup by membership. Without a test value it finds nothing.
+const mockFindOwnSignerCommitment = jest.fn(async (..._a: unknown[]): Promise<string | undefined> => undefined);
+// The on-chain signer set and its membership check, from one array a test sets.
+let mockSignerCommitments: string[] = [];
+const mockGetSignerCommitmentsFromAccount = jest.fn((..._a: unknown[]) => mockSignerCommitments);
+const mockHasSignerCommitment = jest.fn((_account: unknown, commitment: string) =>
+  mockSignerCommitments.some(c => c.toLowerCase() === commitment.toLowerCase())
+);
 // The staleness guard itself is a collaborator here, covered against real
 // nonces in account.test.ts; these tests only assert that the import path
 // routes its write THROUGH it rather than calling accounts.insert directly.
 const mockInsertGuardianAccountMonotonically = jest.fn();
 jest.mock('./account', () => ({
-  getSignerCommitmentsFromAccount: () => [],
+  getSignerCommitmentsFromAccount: (...a: unknown[]) => mockGetSignerCommitmentsFromAccount(...a),
+  findOwnSignerCommitment: (...a: unknown[]) => mockFindOwnSignerCommitment(...a),
+  hasSignerCommitment: (account: unknown, commitment: string) => mockHasSignerCommitment(account, commitment),
   // Kept REAL: it is pure string validation, and it is the guard that keeps a
   // guardian's wire response out of the transaction script source.
   assertGuardianKeyCommitment: jest.requireActual('./account').assertGuardianKeyCommitment,
@@ -309,6 +333,8 @@ if (typeof global.atob === 'undefined') {
 // request deserializer + note array the rebased custom proposal rebuilds through.
 const mockAccountDeserialize = jest.fn();
 const mockTransactionRequestDeserialize = jest.fn();
+const mockTransactionSummaryDeserialize = jest.fn();
+const mockWordFromFelts = jest.fn();
 const mockNoteArray = jest.fn((notes: unknown) => ({ kind: 'note-array', notes }));
 jest.mock('@miden-sdk/miden-sdk/lazy', () => {
   const actual = jest.requireActual('../../../../__mocks__/wasmMock.js');
@@ -321,6 +347,8 @@ jest.mock('@miden-sdk/miden-sdk/lazy', () => {
     TransactionRequest: {
       deserialize: (...args: unknown[]) => mockTransactionRequestDeserialize(...args)
     },
+    TransactionSummary: { deserialize: (...args: unknown[]) => mockTransactionSummaryDeserialize(...args) },
+    Word: Object.assign(actual.Word, { newFromFelts: (...args: unknown[]) => mockWordFromFelts(...args) }),
     NoteArray: function (notes: unknown) {
       return mockNoteArray(notes);
     }
@@ -339,11 +367,15 @@ jest.mock('@miden-sdk/miden-sdk', () => {
     TransactionRequest: {
       deserialize: (...args: unknown[]) => mockTransactionRequestDeserialize(...args)
     },
+    TransactionSummary: { deserialize: (...args: unknown[]) => mockTransactionSummaryDeserialize(...args) },
+    Word: Object.assign(actual.Word, { newFromFelts: (...args: unknown[]) => mockWordFromFelts(...args) }),
     NoteArray: function (notes: unknown) {
       return mockNoteArray(notes);
     }
   };
 });
+
+jest.mock('lib/backup/adopt-signal', () => ({ signalGuardianStateAdopted: jest.fn() }));
 
 const makeMultisig = (overrides: Partial<Record<string, unknown>> = {}) => ({
   accountId: 'acc-id',
@@ -369,10 +401,13 @@ const makeMultisig = (overrides: Partial<Record<string, unknown>> = {}) => ({
   })),
   getConsumableNotes: jest.fn(async () => ['note-a']),
   createSwitchGuardianProposal: jest.fn(async () => ({
+    id: 'switch-proposal',
     nonce: 7,
     txSummary: 'txs-b64',
     metadata: { proposalType: 'switch-guardian' }
   })),
+  exportProposalToJson: jest.fn((proposalId: string) => JSON.stringify({ commitment: proposalId })),
+  importProposal: jest.fn(async () => ({ id: 'imported' })),
   setGuardianClient: jest.fn(),
   registerOnGuardian: jest.fn(async () => {}),
   guardianPublicKey: 'old-pubkey',
@@ -466,6 +501,16 @@ describe('isPostPushProposalVerificationFailure', () => {
 });
 
 describe('MultisigService', () => {
+  // The cold-bound service a signer change runs on: its request signer is the recovery key.
+  // Carries over an `abandonCandidate` stub, which `jest.spyOn` installs on the instance it is given.
+  const coldBound = (service: MultisigService) => {
+    const bound = new MultisigService(service.multisig, service.client, service.guardianEndpoint, {
+      publicKey: '0xcoldpk'
+    } as never);
+    bound.abandonCandidate = service.abandonCandidate;
+    return bound;
+  };
+
   beforeEach(() => {
     jest.clearAllMocks();
     // A leaked hold/eviction flag from a prior test would flip an unrelated
@@ -486,6 +531,8 @@ describe('MultisigService', () => {
     mockFetchFromStorage.mockResolvedValue('https://stored.guardian.test');
     // Default: AccountInspector reads an empty signer set unless a test overrides it.
     mockAccountInspectorFromAccount.mockReturnValue({ signerCommitments: [] });
+    mockSignerCommitments = [];
+    mockFindOwnSignerCommitment.mockResolvedValue('cold-commit-no-prefix');
     guardianConfig.configure.mockReset();
     guardianConfig.configure.mockResolvedValue({ success: true, message: 'ok' });
     mockWaitForStateOnChain.mockReset();
@@ -1049,11 +1096,39 @@ describe('MultisigService', () => {
           path: 'replace-hot-key',
           sdk: 'createProposal',
           create: service => {
-            mockGetSignerDetailsFromAccount.mockResolvedValueOnce({ commitment: 'coldcommit' });
-            return service.createReplaceHotKeyProposal(
+            mockGetAccount.mockResolvedValueOnce({ kind: 'fresh-account' });
+            mockFindOwnSignerCommitment.mockResolvedValueOnce('coldcommit');
+            return coldBound(service).createReplaceHotKeyProposal(
               { id: () => ({ toString: () => 'acc-id' }) } as never,
               '0xnewhotcommit'
             );
+          }
+        },
+        {
+          path: 'add-hot-key',
+          sdk: 'createProposal',
+          create: service => {
+            mockGetAccount.mockResolvedValueOnce({ kind: 'fresh-account' });
+            mockSignerCommitments = ['0xhota', '0xcold'];
+            return service.createAddHotKeyProposal(
+              { id: () => ({ toString: () => 'acc-id' }) } as never,
+              '0xnewhotcommit'
+            );
+          }
+        },
+        {
+          path: 'revoke-device',
+          sdk: 'createProposal',
+          create: service => {
+            mockGetAccount.mockResolvedValueOnce({ kind: 'fresh-account' });
+            const hotA = `0x${'a1'.repeat(32)}`;
+            const cold = `0x${'c0'.repeat(32)}`;
+            const hotB = `0x${'b2'.repeat(32)}`;
+            mockSignerCommitments = [hotA, cold, hotB];
+            mockFindOwnSignerCommitment.mockImplementation(async (_account, publicKeyHex) =>
+              publicKeyHex === 'hotpk' ? hotB : publicKeyHex === 'coldpk' ? cold : undefined
+            );
+            return service.createRevokeDeviceProposal(hotA, 'hotpk', 'coldpk');
           }
         }
       ];
@@ -1217,6 +1292,43 @@ describe('MultisigService', () => {
         expect(result.requestBytes).toBe(rebasedBytes);
         // The id check derives the commitment from the rebuilt bytes, not from the bytes passed in.
         expect(mockTransactionRequestDeserialize).toHaveBeenLastCalledWith(rebasedBytes);
+      });
+
+      // The rebuild carries the notes over, and the order is read off the request whose bytes it returns, so the
+      // caller records it in the same write as those bytes.
+      it('a swap rebuild returns the order its rebuilt request names, beside the bytes', async () => {
+        const { service, builder } = arrange();
+        const orderNoteId = `0x${'AB'.repeat(32)}`;
+        const rebuiltOrderNote = {
+          id: () => ({ toString: () => orderNoteId }),
+          metadata: () => ({ noteType: () => NoteType.Public }),
+          recipient: () => ({
+            script: () => ({ root: () => NoteScript.pswap().root() }),
+            serialNum: () => ({ toFelts: () => [{ asInt: () => 0n }, { asInt: () => 42n }] })
+          })
+        };
+        const rebuilt = { serialize: () => rebasedBytes, expectedOutputOwnNotes: jest.fn(() => [rebuiltOrderNote]) };
+        builder.build.mockReturnValue(rebuilt);
+
+        const result = await service.createRebasedCustomProposal(originalBytes, 'swap');
+
+        expect(result).toEqual({
+          proposal: { kind: 'custom', id: SUMMARY_COMMITMENT },
+          requestBytes: rebasedBytes,
+          order: { orderId: '42', orderNoteId: orderNoteId.toLowerCase() }
+        });
+        expect(rebuilt.expectedOutputOwnNotes).toHaveBeenCalledTimes(1);
+      });
+
+      it('a rebuild of another type reads no order', async () => {
+        const { service, builder } = arrange();
+        const rebuilt = { serialize: () => rebasedBytes, expectedOutputOwnNotes: jest.fn(() => []) };
+        builder.build.mockReturnValue(rebuilt);
+
+        const result = await service.createRebasedCustomProposal(originalBytes, 'earn_deposit');
+
+        expect(result).not.toHaveProperty('order');
+        expect(rebuilt.expectedOutputOwnNotes).not.toHaveBeenCalled();
       });
 
       it('fails with ProposalIdMismatchError when the id is not the commitment of the rebuilt bytes', async () => {
@@ -1432,6 +1544,51 @@ describe('MultisigService', () => {
       }
 
       await expect(service.createPswapCancelProposal('zero-fill-tip', persistRequest)).rejects.toMatchObject({
+        name: 'WasmClientPoisonedError'
+      });
+      expect(createProposal).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('createClaimPacketConsumeProposal', () => {
+    it('passes hold-bound assertLive to buildClaimPacketConsumeRequest and aborts on evicted hold', async () => {
+      const createProposal = jest.fn(async () => ({ kind: 'custom', id: SUMMARY_COMMITMENT }));
+      const service = new MultisigService(makeMultisig({ createProposal }) as never, {} as never, 'https://x');
+      const builtBytes = new Uint8Array([5, 6, 7]);
+      const slots = [
+        {
+          packId: 'pack-1',
+          slotIndex: 0,
+          noteId: '0xn0',
+          faucetId: '0xf1',
+          amount: '100',
+          senderAccountId: 'acc-id',
+          serialHex: `0x${'11'.repeat(32)}`,
+          digestHex: `0x${'22'.repeat(32)}`,
+          tag: 1,
+          createdAtBlock: 10,
+          reclaimHeight: 50
+        }
+      ];
+      mockBuildClaimPacketConsumeRequest.mockImplementationOnce(async (_accountId, _slots, _secret, assertLive) => {
+        expect(typeof assertLive).toBe('function');
+        assertLive?.('during claim build');
+        return builtBytes;
+      });
+
+      const onBuilt = jest.fn();
+      const proposal = await service.createClaimPacketConsumeProposal(slots, undefined, onBuilt);
+      expect(onBuilt).toHaveBeenCalledWith(builtBytes);
+      expect(proposal).toEqual({ kind: 'custom', id: SUMMARY_COMMITMENT });
+
+      // When hold is evicted mid-build, assertLive rejects with WasmClientPoisonedError and proposes nothing.
+      mockBuildClaimPacketConsumeRequest.mockImplementationOnce(async (_accountId, _slots, _secret, assertLive) => {
+        currentWasmHold = null;
+        assertLive?.('after note lookup');
+        return builtBytes;
+      });
+      createProposal.mockClear();
+      await expect(service.createClaimPacketConsumeProposal(slots)).rejects.toMatchObject({
         name: 'WasmClientPoisonedError'
       });
       expect(createProposal).not.toHaveBeenCalled();
@@ -1693,15 +1850,27 @@ describe('MultisigService', () => {
       expect(tx).toBe('tx-req');
     });
 
-    it('signAndCreateTransactionRequest rejects a custom proposal with no request bytes', async () => {
+    it('requires custom request bytes and holds the client lock during preparation', async () => {
+      const preparationError = new Error('preparation failed');
+      const prepareCustomExecution = jest.fn(async () => {
+        expect(currentWasmHold).not.toBeNull();
+        throw preparationError;
+      });
       const multisig = makeMultisig({
-        signProposal: jest.fn(async () => ({ metadata: { proposalType: 'custom' } }))
+        signProposal: jest.fn(async () => ({ metadata: { proposalType: 'custom' } })),
+        prepareCustomExecution
       });
       const service = new MultisigService(multisig as never, {} as never, 'https://x');
 
       await expect(service.signAndCreateTransactionRequest('p-custom')).rejects.toThrow(
         'Request Bytes are required for custom execution'
       );
+      expect(prepareCustomExecution).not.toHaveBeenCalled();
+
+      const bytes = new Uint8Array([1, 2, 3]);
+      await expect(service.signAndCreateTransactionRequest('p-custom', bytes)).rejects.toBe(preparationError);
+      expect(prepareCustomExecution).toHaveBeenCalledWith('p-custom', bytes);
+      expect(currentWasmHold).toBeNull();
     });
 
     const unauthenticated = { code: 'authentication_failed', status: 401 };
@@ -2024,6 +2193,122 @@ describe('MultisigService', () => {
     });
   });
 
+  describe('claims that another device makes (multi-device)', () => {
+    const OWN = '0xaa11';
+    const pendingClaim = (proposerId: string, noteIds: string[], ageMs = 1_000) => ({
+      accountId: 'acc-id',
+      nonce: 8,
+      prevCommitment: '0xprev',
+      deltaPayload: {
+        txSummary: { data: 'c3VtbWFyeQ==' },
+        signatures: [],
+        metadata: { proposalType: 'consume_notes', noteIds }
+      },
+      status: {
+        status: 'pending',
+        timestamp: new Date(Date.now() - ageMs).toISOString(),
+        proposerId,
+        cosignerSigs: []
+      }
+    });
+    const serviceWith = (guardianClient: Record<string, jest.Mock>, multisig = makeMultisig(), signer = true) =>
+      new MultisigService(
+        multisig as never,
+        { guardianClient } as never,
+        'https://g.test',
+        (signer ? { commitment: OWN } : undefined) as never
+      );
+
+    it('claimStartedElsewhere is true for a recent pending claim of the note by another signer', async () => {
+      const getDeltaProposals = jest.fn(async () => [pendingClaim('0xbb22', ['0xN1'])]);
+
+      await expect(serviceWith({ getDeltaProposals }).claimStartedElsewhere(['n1'])).resolves.toBe(true);
+      expect(getDeltaProposals).toHaveBeenCalledWith('acc-id');
+    });
+
+    it.each([
+      ["this device's own proposal", [pendingClaim(OWN, ['n1'])]],
+      ['a claim of another note', [pendingClaim('0xbb22', ['n2'])]],
+      ['a proposal older than the window', [pendingClaim('0xbb22', ['n1'], 10 * 60_000)]],
+      ['no proposal', []]
+    ])('claimStartedElsewhere is false for %s', async (_name, proposals) => {
+      const getDeltaProposals = jest.fn(async () => proposals);
+
+      await expect(serviceWith({ getDeltaProposals }).claimStartedElsewhere(['n1'])).resolves.toBe(false);
+    });
+
+    it('claimStartedElsewhere is false, and never rejects, when the Guardian read fails', async () => {
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+      const getDeltaProposals = jest.fn(async () => {
+        throw new Error('guardian down');
+      });
+
+      await expect(serviceWith({ getDeltaProposals }).claimStartedElsewhere(['n1'])).resolves.toBe(false);
+      warn.mockRestore();
+    });
+
+    it('claimStartedElsewhere asks nothing for a service that cannot name its own signer', async () => {
+      const getDeltaProposals = jest.fn(async () => [pendingClaim('0xbb22', ['n1'])]);
+      const service = serviceWith({ getDeltaProposals }, makeMultisig(), false);
+
+      await expect(service.claimStartedElsewhere(['n1'])).resolves.toBe(false);
+      expect(getDeltaProposals).not.toHaveBeenCalled();
+    });
+
+    it('createConsumeNotesProposal with the gate stops before any proposal work', async () => {
+      const multisig = makeMultisig();
+      const getDeltaProposals = jest.fn(async () => [pendingClaim('0xbb22', ['n1'])]);
+      const service = serviceWith({ getDeltaProposals }, multisig);
+
+      await expect(service.createConsumeNotesProposal(['n1'], { stopIfStartedElsewhere: true })).rejects.toMatchObject({
+        name: 'ClaimStartedElsewhereError',
+        noteIds: ['n1']
+      });
+      expect(multisig.createConsumeNotesProposal).not.toHaveBeenCalled();
+    });
+
+    it('createConsumeNotesProposal with the gate proposes when no other device has the claim', async () => {
+      const multisig = makeMultisig();
+      const service = serviceWith({ getDeltaProposals: jest.fn(async () => []) }, multisig);
+
+      await expect(service.createConsumeNotesProposal(['n1'], { stopIfStartedElsewhere: true })).resolves.toEqual({
+        kind: 'consume'
+      });
+      expect(multisig.createConsumeNotesProposal).toHaveBeenCalledWith(['n1']);
+    });
+
+    it('createConsumeNotesProposal without the gate asks the Guardian nothing', async () => {
+      const getDeltaProposals = jest.fn(async () => [pendingClaim('0xbb22', ['n1'])]);
+
+      await serviceWith({ getDeltaProposals }).createConsumeNotesProposal(['n1']);
+      expect(getDeltaProposals).not.toHaveBeenCalled();
+    });
+
+    it('notesClaimedByAccount lists the input notes of the newest canonical deltas', async () => {
+      const getDeltaHistory = jest.fn(async () => ({
+        entries: [
+          { nonce: 9, status: 'canonical', timestamp: 't', inputNotes: [{ noteId: '0xAB' }], outputNotes: [] },
+          { nonce: 8, status: 'canonical', timestamp: 't', inputNotes: [{ noteId: 'cd' }], outputNotes: [] }
+        ]
+      }));
+
+      const claimed = await serviceWith({ getDeltaHistory }).notesClaimedByAccount();
+
+      expect([...(claimed ?? [])].sort()).toEqual(['ab', 'cd']);
+      expect(getDeltaHistory).toHaveBeenCalledWith('acc-id', { limit: 50 });
+    });
+
+    it('notesClaimedByAccount is undefined, and never rejects, when the Guardian read fails', async () => {
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+      const getDeltaHistory = jest.fn(async () => {
+        throw new Error('guardian down');
+      });
+
+      await expect(serviceWith({ getDeltaHistory }).notesClaimedByAccount()).resolves.toBeUndefined();
+      warn.mockRestore();
+    });
+  });
+
   describe('sync retry logic', () => {
     it('resets retry count after a successful sync', async () => {
       const multisig = makeMultisig();
@@ -2046,6 +2331,41 @@ describe('MultisigService', () => {
       await service.adoptGuardianStateOnce();
 
       expect(wasmLockOptionsSeen).toEqual([{ watchdogMs: WASM_LOCK_SYNC_WATCHDOG_MS, label: 'guardian-adopt' }]);
+    });
+
+    // Another device's transaction is what makes the Guardian's state newer, so a one-shot adopt that changed the
+    // local account asks the backup for a history read, as the retrying sync does. The next sync sees no change.
+    const adoptingMultisig = (source: string | undefined, after: string) => {
+      let commitment = '0xbefore';
+      return makeMultisig({
+        account: { nonce: () => ({ asInt: () => 5n }), to_commitment: () => ({ toHex: () => commitment }) },
+        syncState: jest.fn(async () => {
+          commitment = after;
+          return source === undefined ? undefined : { source };
+        })
+      });
+    };
+
+    it('signals the backup once when a one-shot Guardian adoption changes the local account', async () => {
+      jest.mocked(signalGuardianStateAdopted).mockClear();
+      const service = new MultisigService(adoptingMultisig('guardian', '0xafter') as never, {} as never, 'https://x');
+
+      await service.adoptGuardianStateOnce();
+
+      expect(signalGuardianStateAdopted).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+      ['an unchanged account', 'guardian', '0xbefore'],
+      ['a sync the chain answered', 'chain', '0xafter'],
+      ['a sync with no source', undefined, '0xafter']
+    ])('does not signal for %s', async (_name, source, after) => {
+      jest.mocked(signalGuardianStateAdopted).mockClear();
+      const service = new MultisigService(adoptingMultisig(source, after) as never, {} as never, 'https://x');
+
+      await service.adoptGuardianStateOnce();
+
+      expect(signalGuardianStateAdopted).not.toHaveBeenCalled();
     });
 
     it('reports how long adoptGuardianStateOnce held its lock, from acquisition, even when it fails', async () => {
@@ -2084,7 +2404,9 @@ describe('MultisigService', () => {
 
       await service.sync();
 
-      expect(wasmLockOptionsSeen).toEqual([{ watchdogMs: WASM_LOCK_SYNC_WATCHDOG_MS, label: 'guardian-sync' }]);
+      expect(wasmLockOptionsSeen).toEqual([
+        { watchdogMs: WASM_LOCK_SYNC_WATCHDOG_MS, label: 'guardian-sync', queueKind: expect.any(Function) }
+      ]);
     });
 
     it('rethrows immediately for non-nonce errors', async () => {
@@ -2711,10 +3033,14 @@ describe('MultisigService', () => {
       multisigClientConfig.load.mockClear();
       evictDuringClientBuild = true;
 
-      await expect(
+      const initializing = withProposalStep('service_load', () =>
         MultisigService.init(account, 'pub', 'commit', async () => 'sig', 'https://acct.guardian')
-      ).rejects.toMatchObject({ name: 'WasmClientPoisonedError' });
+      );
+      await expect(initializing).rejects.toMatchObject({ name: 'WasmClientPoisonedError' });
       expect(multisigClientConfig.load).not.toHaveBeenCalled();
+      const diagnostics = await initializing.catch(snapshotCrashDiagnostics);
+      expect(diagnostics).toMatchObject({ proposalStep: 'service_load' });
+      expect(diagnostics).not.toHaveProperty('proposalServiceLoadPhase');
 
       // Falsifier: with the hold intact the same init loads as before.
       evictDuringClientBuild = false;
@@ -2722,13 +3048,191 @@ describe('MultisigService', () => {
       expect(multisigClientConfig.load).toHaveBeenCalledTimes(1);
     });
 
-    it('re-throws when MultisigClient.load rejects', async () => {
+    it('records client_acquire when acquiring the service client rejects', async () => {
       const account = { id: () => ({ toString: () => 'acc-id' }) } as never;
-      multisigClientConfig.load.mockRejectedValueOnce(new Error('load failed'));
+      const error = new Error('client acquisition failed');
+      duringClientBuild = () => {
+        throw error;
+      };
 
       await expect(
-        MultisigService.init(account, 'pub', 'commit', async () => 'sig', 'https://acct.guardian')
-      ).rejects.toThrow('load failed');
+        withProposalStep('service_load', () =>
+          MultisigService.init(account, 'pub', 'commit', async () => 'sig', 'https://acct.guardian')
+        )
+      ).rejects.toBe(error);
+      expect(multisigClientConfig.load).not.toHaveBeenCalled();
+      expect(snapshotCrashDiagnostics(error)).toMatchObject({
+        proposalStep: 'service_load',
+        proposalServiceLoadPhase: 'client_acquire'
+      });
+    });
+
+    it('records sdk_load when MultisigClient.load rejects', async () => {
+      const account = { id: () => ({ toString: () => 'acc-id' }) } as never;
+      const error = new Error('load failed');
+      multisigClientConfig.load.mockRejectedValueOnce(error);
+
+      await expect(
+        withProposalStep('service_load', () =>
+          MultisigService.init(account, 'pub', 'commit', async () => 'sig', 'https://acct.guardian')
+        )
+      ).rejects.toBe(error);
+      expect(snapshotCrashDiagnostics(error)).toMatchObject({
+        proposalStep: 'service_load',
+        proposalServiceLoadPhase: 'sdk_load'
+      });
+    });
+
+    it('records sdk_load while a parked service_account_read is still pending', async () => {
+      const account = { id: () => ({ toString: () => 'acc-id' }) } as never;
+      let finishAccountRead: () => void = () => {};
+      const pendingAccountRead = new Promise<void>(resolve => {
+        finishAccountRead = resolve;
+      });
+      const accountRead = withProposalStep('service_account_read', () => pendingAccountRead);
+      const error = new Error('load failed');
+
+      try {
+        multisigClientConfig.load.mockRejectedValueOnce(error);
+        await expect(
+          withProposalStep('service_load', () =>
+            MultisigService.init(account, 'pub', 'commit', async () => 'sig', 'https://acct.guardian')
+          )
+        ).rejects.toBe(error);
+        expect(snapshotCrashDiagnostics(error)).toMatchObject({
+          proposalStep: 'service_load',
+          proposalServiceLoadPhase: 'sdk_load'
+        });
+      } finally {
+        finishAccountRead();
+        await accountRead;
+      }
+    });
+
+    it('leaves an account handle failure without a service load phase', async () => {
+      const error = new Error('account handle failed');
+      const account = {
+        id: () => {
+          throw error;
+        }
+      } as never;
+
+      await expect(
+        withProposalStep('service_load', () =>
+          MultisigService.init(account, 'pub', 'commit', async () => 'sig', 'https://acct.guardian')
+        )
+      ).rejects.toBe(error);
+      expect(multisigClientConfig.load).not.toHaveBeenCalled();
+      const diagnostics = snapshotCrashDiagnostics(error);
+      expect(diagnostics.proposalStep).toBe('service_load');
+      expect(diagnostics).not.toHaveProperty('proposalServiceLoadPhase');
+    });
+
+    it('preserves an SDK rejection when the diagnostic observer throws', async () => {
+      const account = { id: () => ({ toString: () => 'acc-id' }) } as never;
+      const error = new Error('load failed');
+      multisigClientConfig.load.mockRejectedValueOnce(error);
+      const observe = jest.fn(() => {
+        throw new Error('observation failed');
+      });
+
+      await expect(
+        MultisigService.init(
+          account,
+          'pub',
+          'commit',
+          async () => 'sig',
+          'https://acct.guardian',
+          undefined,
+          undefined,
+          observe
+        )
+      ).rejects.toBe(error);
+      expect(observe).toHaveBeenCalledWith(error, 'sdk_load');
+    });
+
+    it('clears the phase when a later unobserved attempt rejects with the same error', async () => {
+      const account = { id: () => ({ toString: () => 'acc-id' }) } as never;
+      const error = new Error('reused failure');
+      const init = () => MultisigService.init(account, 'pub', 'commit', async () => 'sig', 'https://acct.guardian');
+      const reject = async () => {
+        throw error;
+      };
+
+      multisigClientConfig.load.mockRejectedValueOnce(error);
+      await expect(withProposalStep('service_load', init)).rejects.toBe(error);
+      expect(snapshotCrashDiagnostics(error)).toHaveProperty('proposalServiceLoadPhase', 'sdk_load');
+
+      const wrapper = new Error('unobserved wrapper', { cause: error });
+      expect(snapshotCrashDiagnostics(wrapper)).not.toHaveProperty('proposalServiceLoadPhase');
+      await expect(withProposalStep('service_load', reject)).rejects.toBe(error);
+      expect(snapshotCrashDiagnostics(error)).not.toHaveProperty('proposalServiceLoadPhase');
+
+      multisigClientConfig.load.mockRejectedValueOnce(error);
+      await expect(withProposalStep('service_load', init)).rejects.toBe(error);
+      expect(snapshotCrashDiagnostics(error)).toHaveProperty('proposalServiceLoadPhase', 'sdk_load');
+      await expect(withProposalStep('chain_sync', reject)).rejects.toBe(error);
+      expect(snapshotCrashDiagnostics(error)).not.toHaveProperty('proposalServiceLoadPhase');
+    });
+
+    it('leaves the phase unset when the hold callback throws the same error as the SDK load', async () => {
+      const account = { id: () => ({ toString: () => 'acc-id' }) } as never;
+      const error = new Error('shared failure');
+      multisigClientConfig.load.mockRejectedValueOnce(error);
+      const onHeld = () => {
+        throw error;
+      };
+
+      await expect(
+        withProposalStep('service_load', () =>
+          MultisigService.init(account, 'pub', 'commit', async () => 'sig', 'https://acct.guardian', undefined, onHeld)
+        )
+      ).rejects.toBe(error);
+      expect(snapshotCrashDiagnostics(error)).not.toHaveProperty('proposalServiceLoadPhase');
+    });
+
+    it.each([
+      ['before', 'before'],
+      ['before', 'after'],
+      ['after', 'before'],
+      ['after', 'after']
+    ])('omits an overlapping phase when the SDK load starts %s setup and rejects %s it', async (start, finish) => {
+      const account = { id: () => ({ toString: () => 'acc-id' }) } as never;
+      const error = new Error('overlapping failure');
+      let rejectSetup: (reason: Error) => void = () => {};
+      const setup = new Promise<never>((_resolve, reject) => {
+        rejectSetup = reject;
+      });
+      let rejectSdk: (reason: Error) => void = () => {};
+      let sdkStarted: () => void = () => {};
+      const started = new Promise<void>(resolve => {
+        sdkStarted = resolve;
+      });
+      multisigClientConfig.load.mockImplementationOnce(() => {
+        sdkStarted();
+        return new Promise<never>((_resolve, reject) => {
+          rejectSdk = reject;
+        });
+      });
+
+      const startSdk = () =>
+        withProposalStep('service_load', () =>
+          MultisigService.init(account, 'pub', 'commit', async () => 'sig', 'https://acct.guardian')
+        );
+      const sdkStartedFirst = start === 'before' ? startSdk() : undefined;
+      const pendingSetup = withProposalStep('service_load', () => setup);
+      const pendingSdk = sdkStartedFirst ?? startSdk();
+      await started;
+      const operations = [
+        { wait: pendingSdk, reject: rejectSdk },
+        { wait: pendingSetup, reject: rejectSetup }
+      ];
+      if (finish === 'after') operations.reverse();
+      for (const operation of operations) {
+        operation.reject(error);
+        await expect(operation.wait).rejects.toBe(error);
+        expect(snapshotCrashDiagnostics(error)).not.toHaveProperty('proposalServiceLoadPhase');
+      }
     });
 
     it('holds its lock on the options a caller passes, and on the default hold otherwise', async () => {
@@ -2800,6 +3304,33 @@ describe('MultisigService', () => {
       expect(multisig.createProposal).not.toHaveBeenCalled();
       // On mobile the new endpoint stays routed through native HTTP once its key checks out.
       expect(mockProbeVerdicts).toEqual([['https://new', true]]);
+    });
+
+    it('returns the SDK export captured under the switch creation hold', async () => {
+      const proposal = { id: 'switch-proposal', nonce: 7 };
+      const exportBytes = '{"commitment":"switch-proposal"}';
+      let creationHold: object | null = null;
+      let exportHold: object | null = null;
+      const exportProposalToJson = jest.fn(() => {
+        exportHold = currentWasmHold;
+        return exportBytes;
+      });
+      const multisig = makeMultisig({
+        createSwitchGuardianProposal: jest.fn(async () => {
+          creationHold = currentWasmHold;
+          return proposal;
+        }),
+        exportProposalToJson
+      });
+      const service = new MultisigService(multisig as never, {} as never, 'https://old');
+      guardianConfig.getPubkey.mockResolvedValueOnce({ commitment: NEW_GUARDIAN_COMMITMENT, pubkey: 'new-pubkey' });
+
+      const result = await service.createSwitchGuardianProposal('https://new');
+
+      expect(exportProposalToJson).toHaveBeenCalledWith(proposal.id);
+      expect(creationHold).not.toBeNull();
+      expect(exportHold).toBe(creationHold);
+      expect(result).toMatchObject({ proposal, exportedProposal: exportBytes });
     });
 
     it('names a rejected switch-guardian proposal creation but not the new guardian key fetch', async () => {
@@ -3165,13 +3696,9 @@ describe('MultisigService', () => {
       expect(multisig.registerOnGuardian).not.toHaveBeenCalled();
     });
 
-    // Review Focus 5: a signer set read short, or not all ECDSA, is no policy to install on the new operator.
     it.each([
       ['a truncated read', { ...ECDSA_READ, signerCommitments: ['0xhot'] }],
-      [
-        'a falcon signer',
-        { ...ECDSA_READ, signers: [ECDSA_READ.signers[0], { commitment: '0xcold', scheme: 'falcon' }] }
-      ],
+      ['a Falcon Guardian scheme', { ...ECDSA_READ, guardianScheme: 'falcon' }],
       ['an unread guardian scheme', { ...ECDSA_READ, guardianScheme: null }]
     ])('finalizeGuardianSwitch refuses %s before any /configure', async (_label, read) => {
       const multisig = makeMultisig();
@@ -3376,7 +3903,12 @@ describe('MultisigService', () => {
         callOrder.push('createSwitchGuardianProposal');
         multisigHold = currentWasmHold;
         expect(currentWasmHold).not.toBeNull();
-        return { nonce: 7, txSummary: 'txs-b64', metadata: { proposalType: 'switch-guardian' } };
+        return {
+          id: 'switch-proposal',
+          nonce: 7,
+          txSummary: 'txs-b64',
+          metadata: { proposalType: 'switch-guardian' }
+        };
       });
       const multisig = makeMultisig({ createSwitchGuardianProposal });
       return {
@@ -3649,23 +4181,200 @@ describe('MultisigService', () => {
       await service.signProposal('p-3');
 
       expect(multisig.signProposal).toHaveBeenCalledWith('p-3');
+      expect(multisig.importProposal).not.toHaveBeenCalled();
       expect(multisig.executeProposal).not.toHaveBeenCalled();
       expect(multisig.createTransactionProposalRequest).not.toHaveBeenCalled();
+    });
+
+    // #2225: the SDK looks for a proposal that is not in its cache in the Guardian's full pending list, and
+    // one pending proposal that does not parse (a signature from a replaced hot key) fails that read.
+    it('adopts a known proposal before it signs, so the SDK finds it in its cache', async () => {
+      const calls: string[] = [];
+      const importedId = `0x${'cd'.repeat(32)}`;
+      const exported = JSON.stringify({
+        accountId: 'acc-id',
+        nonce: 7,
+        commitment: '0xPROP',
+        txSummaryBase64: 'txs-b64',
+        signatures: [
+          {
+            commitment: '0xhot',
+            signatureHex: '0xsig',
+            scheme: 'ecdsa',
+            publicKey: '0xpub',
+            messageFormat: 'eip712',
+            timestamp: '2026-11-19T00:00:00.000Z'
+          },
+          {
+            commitment: '0xfalcon',
+            signatureHex: '0xfsig',
+            scheme: 'falcon',
+            timestamp: '2026-11-19T00:00:01.000Z'
+          }
+        ],
+        metadata: { proposalType: 'switch_guardian' }
+      });
+      const importProposal = jest.fn(async (json: string) => {
+        calls.push('import');
+        return { id: json === exported ? importedId : 'other-spelling' };
+      });
+      const multisig = makeMultisig({
+        importProposal,
+        signProposal: jest.fn(async () => {
+          calls.push('sign');
+          return { signatures: [] };
+        })
+      });
+      const service = new MultisigService(multisig as never, {} as never, 'https://x');
+
+      await service.signProposal('0xPROP', undefined, exported);
+
+      expect(calls).toEqual(['import', 'sign']);
+      expect(importProposal).toHaveBeenCalledWith(exported);
+      expect(multisig.signProposal).toHaveBeenCalledWith(importedId);
+    });
+
+    it('does not sign when the known proposal fails its adoption', async () => {
+      const multisig = makeMultisig({
+        importProposal: jest.fn(async () => {
+          throw new Error('Invalid proposal: metadata salt does not match');
+        })
+      });
+      const service = new MultisigService(multisig as never, {} as never, 'https://x');
+
+      await expect(service.signProposal('0xprop', undefined, '{"commitment":"0xprop"}')).rejects.toThrow(
+        'metadata salt does not match'
+      );
+      expect(multisig.signProposal).not.toHaveBeenCalled();
+    });
+
+    it('does not start cold adoption after its caller stops waiting', async () => {
+      const importProposal = jest.fn(async () => ({}));
+      const multisig = makeMultisig({ importProposal });
+      const service = new MultisigService(multisig as never, {} as never, 'https://x');
+      const phase: ProposalSyncPhase = { syncing: false, abandoned: true };
+
+      await expect(service.signProposal('0xprop', undefined, '{"commitment":"0xprop"}', phase)).rejects.toThrow(
+        'abandoned'
+      );
+      expect(importProposal).not.toHaveBeenCalled();
+      expect(multisig.signProposal).not.toHaveBeenCalled();
+    });
+
+    it('signs an imported switch proposal from the SDK cache without listing pending proposals', async () => {
+      const { Multisig } = jest.requireActual<typeof import('@openzeppelin/miden-multisig-client')>(
+        '../../../../node_modules/@openzeppelin/miden-multisig-client/dist/multisig.js'
+      );
+      const commitment = `0x${'11'.repeat(32)}`;
+      const salt = `0x${'22'.repeat(32)}`;
+      const signerCommitment = `0x${'33'.repeat(32)}`;
+      const accountId = '0x000000000000000000000000000001';
+      const proposal: Proposal = {
+        id: commitment,
+        accountId,
+        nonce: 7,
+        status: 'pending',
+        txSummary: 'AQ==',
+        signatures: [],
+        metadata: {
+          description: 'Switch Guardian',
+          proposalType: 'switch_guardian',
+          newGuardianPubkey: signerCommitment,
+          newGuardianEndpoint: 'https://new.test',
+          saltHex: salt
+        },
+        verification: { status: 'unchecked' }
+      };
+      const summaryBytes = new Uint8Array(87);
+      summaryBytes[0] = 1;
+      mockTransactionSummaryDeserialize.mockReturnValue({
+        toCommitment: () => ({ toHex: () => commitment }),
+        serialize: () => summaryBytes,
+        blockCommitment: () => ({ serialize: () => new Uint8Array(32), free: () => {} }),
+        userParams: () => Array.from({ length: 6 }, () => ({ asInt: () => 0n })),
+        expirationDelta: () => 0
+      });
+      mockWordFromFelts.mockReturnValue({ toHex: () => salt });
+      const getDeltaProposals = jest.fn(async () => {
+        throw new Error('The test does not list pending proposals');
+      });
+      const signDeltaProposal = jest.fn(async () => ({
+        accountId,
+        nonce: proposal.nonce,
+        deltaPayload: { txSummary: { data: proposal.txSummary } },
+        status: { status: 'candidate' }
+      }));
+      const guardian = { getDeltaProposals, signDeltaProposal };
+      const signer = { commitment: signerCommitment, scheme: 'falcon', signCommitment: async () => '0x01' };
+      const client = {
+        defaultProver: null,
+        accounts: { get: async () => null },
+        syncChain: async () => {}
+      };
+      const multisig = new Multisig(
+        {} as never,
+        { threshold: 1, signerCommitments: [signerCommitment], guardianCommitment: signerCommitment },
+        guardian as never,
+        signer as never,
+        client as never,
+        accountId,
+        'https://node.test'
+      );
+      const service = new MultisigService(multisig, {} as never, 'https://old.test');
+      const exportedProposal = JSON.stringify({
+        accountId: proposal.accountId,
+        nonce: proposal.nonce,
+        commitment: proposal.id,
+        txSummaryBase64: proposal.txSummary,
+        signatures: [],
+        metadata: proposal.metadata
+      });
+
+      let outcome: PromiseSettledResult<void>;
+      try {
+        await service.signProposal(commitment, undefined, exportedProposal);
+        outcome = { status: 'fulfilled', value: undefined };
+      } catch (reason) {
+        outcome = { status: 'rejected', reason };
+      }
+
+      expect(getDeltaProposals).not.toHaveBeenCalled();
+      expect(outcome).toEqual({ status: 'fulfilled', value: undefined });
+      expect(signDeltaProposal).toHaveBeenCalledWith(expect.objectContaining({ accountId, commitment }));
     });
   });
 
   describe('buildColdMultisigService', () => {
-    it('reads the cold commitment from on-chain via getSignerDetailsFromAccount(_, true) and inits a service with cold pubkey', async () => {
+    it('records the SDK load after cold signer setup awaits', async () => {
+      const account = { id: () => ({ toString: () => 'acc-id' }) } as never;
+      const walletAccount = { publicKey: 'acc-id', coldPublicKey: 'cold-pub' } as never;
+      const error = new Error('cold load failed');
+      multisigClientConfig.load.mockRejectedValueOnce(error);
+
+      await expect(
+        withProposalStep('service_load', () =>
+          MultisigService.buildColdMultisigService(account, walletAccount, async () => 'sig')
+        )
+      ).rejects.toBe(error);
+      expect(snapshotCrashDiagnostics(error)).toMatchObject({
+        proposalStep: 'service_load',
+        proposalServiceLoadPhase: 'sdk_load'
+      });
+    });
+
+    it('finds the cold commitment by membership of the cold public key and inits a service with cold pubkey', async () => {
       const account = { id: () => ({ toString: () => 'acc-id' }) } as never;
       const walletAccount = { publicKey: 'acc-id', coldPublicKey: 'cold-pub' } as never;
       const loaded = makeMultisig();
       multisigClientConfig.load.mockResolvedValueOnce(loaded);
-      mockGetSignerDetailsFromAccount.mockResolvedValueOnce({ commitment: 'cold-commit-no-prefix' });
+      mockFindOwnSignerCommitment.mockResolvedValueOnce('cold-commit-no-prefix');
 
       const signWordFn = jest.fn(async () => 'sig');
       const svc = await MultisigService.buildColdMultisigService(account, walletAccount, signWordFn);
 
-      expect(mockGetSignerDetailsFromAccount).toHaveBeenCalledWith(account, true);
+      expect(mockFindOwnSignerCommitment).toHaveBeenCalledWith(account, 'cold-pub');
+      // Not by position: an add rotation can put a hot key at any index.
+      expect(mockGetSignerDetailsFromAccount).not.toHaveBeenCalled();
       expect(svc).toBeInstanceOf(MultisigService);
       // The service initialized via init forwards the COLD pubkey/commitment
       // (each prefixed with 0x) to the WalletSigner. We can't introspect that
@@ -3679,7 +4388,6 @@ describe('MultisigService', () => {
       const account = { id: () => ({ toString: () => 'acc-id' }) } as never;
       const walletAccount = { publicKey: 'acc-id', coldPublicKey: 'cold-pub', requiresHotKeyRotation: true } as never;
       const facts = { guardianSignerInSet: 'unknown', guardianSigningKey: 'cold', hotKeyRotationPending: 'yes' };
-      mockGetSignerDetailsFromAccount.mockResolvedValue({ commitment: 'cold-commit-no-prefix' });
       multisigClientConfig.load.mockResolvedValueOnce(makeMultisig());
       const svc = await MultisigService.buildColdMultisigService(account, walletAccount, async () => 'sig');
       expect(svc.authFacts).toEqual(facts);
@@ -3706,11 +4414,21 @@ describe('MultisigService', () => {
       expect(multisigClientConfig.load).not.toHaveBeenCalled();
     });
 
+    it('throws before init when the cold public key is not an on-chain signer', async () => {
+      const account = { id: () => ({ toString: () => 'acc-id' }) } as never;
+      const walletAccount = { publicKey: 'acc-id', coldPublicKey: 'cold-pub' } as never;
+      mockFindOwnSignerCommitment.mockResolvedValueOnce(undefined);
+
+      await expect(MultisigService.buildColdMultisigService(account, walletAccount, async () => 'sig')).rejects.toThrow(
+        'Guardian account acc-id: the recovery (cold) key is not an on-chain signer of this account'
+      );
+      expect(multisigClientConfig.load).not.toHaveBeenCalled();
+    });
+
     it('holds its commitment read and its init on the options a caller passes, and on the default hold otherwise', async () => {
       const account = { id: () => ({ toString: () => 'acc-id' }) } as never;
       const walletAccount = { publicKey: 'acc-id', coldPublicKey: 'cold-pub' } as never;
       const options = { watchdogMs: WASM_LOCK_SYNC_WATCHDOG_MS, label: 'guardian-self-heal-init' };
-      mockGetSignerDetailsFromAccount.mockResolvedValue({ commitment: 'cold-commit-no-prefix' });
       wasmLockOptionsSeen.length = 0;
 
       await MultisigService.buildColdMultisigService(account, walletAccount, async () => 'sig', options);
@@ -3722,12 +4440,22 @@ describe('MultisigService', () => {
   });
 
   describe('createReplaceHotKeyProposal', () => {
+    // A Replace runs on the cold-bound service, whose request signer is the recovery key.
+    const replaceFreshAccount = { kind: 'fresh-replace-account' };
+    const replaceService = (multisig: unknown) =>
+      new MultisigService(multisig as never, {} as never, 'https://x', { publicKey: '0xcoldpk' } as never);
+    beforeEach(() => {
+      // A test that fails before the recovery key read leaves its queued values behind.
+      mockGetAccount.mockReset().mockResolvedValue(replaceFreshAccount);
+      mockFindOwnSignerCommitment.mockReset().mockResolvedValue('cold-commit-no-prefix');
+    });
+
     it('builds a single-proposal swap with target list [newHot, cold] from the commitment it is given', async () => {
       const multisig = makeMultisig({ threshold: 1 });
-      const service = new MultisigService(multisig as never, {} as never, 'https://x');
+      const service = replaceService(multisig);
       const account = { id: () => ({ toString: () => 'acc-id' }) } as never;
 
-      mockGetSignerDetailsFromAccount.mockResolvedValueOnce({ commitment: 'coldcommitnoprefix' });
+      mockFindOwnSignerCommitment.mockResolvedValueOnce('coldcommitnoprefix');
       const builtRequest = { kind: 'request' };
       mockBuildUpdateSignersTransactionRequest.mockResolvedValueOnce({
         request: builtRequest,
@@ -3740,7 +4468,7 @@ describe('MultisigService', () => {
 
       expect(mockRequestBoundBlockNum).toHaveBeenCalledTimes(1);
       expect(mockRequestBoundBlockNum.mock.calls[0]?.[0]).toBe(builtRequest);
-      expect(mockGetSignerDetailsFromAccount).toHaveBeenCalledWith(account, true);
+      expect(mockFindOwnSignerCommitment).toHaveBeenCalledWith(replaceFreshAccount, '0xcoldpk');
       // Order preservation: newHot at index 0, cold at index 1.
       expect(mockBuildUpdateSignersTransactionRequest).toHaveBeenCalledWith(
         expect.anything(),
@@ -3776,16 +4504,128 @@ describe('MultisigService', () => {
       expect(result).toEqual({ kind: 'custom', id: SUMMARY_COMMITMENT });
     });
 
+    it('authorizes the ECDSA replacement proposal with the existing Falcon recovery signer', async () => {
+      const initialCommitment = `0x${'10'.repeat(32)}`;
+      const guardianCommitment = `0x${'20'.repeat(32)}`;
+      const oldHotCommitment = `0x${'30'.repeat(32)}`;
+      const oldColdCommitment = `0x${'40'.repeat(32)}`;
+      const newHotCommitment = `0x${'50'.repeat(32)}`;
+      const newColdCommitment = `0x${'60'.repeat(32)}`;
+      const terms = {
+        guardianEndpoint: 'https://x',
+        initialCommitment,
+        guardianCommitment,
+        oldSignerCommitments: [oldHotCommitment, oldColdCommitment],
+        newHotCommitment,
+        newColdCommitment,
+        maxFee: '10000',
+        targetScheme: 'ecdsa'
+      } satisfies GuardianSignatureSwitchTerms & { targetScheme: 'ecdsa' };
+      const multisig = makeMultisig({ threshold: 2 });
+      const signer = new WalletSigner('11'.repeat(897), oldColdCommitment, async () => 'sig');
+      const service = new MultisigService(multisig as never, serviceClient() as never, terms.guardianEndpoint, signer);
+      const account = {
+        to_commitment: () => ({ toHex: () => initialCommitment, free: () => {} })
+      } as never;
+      mockGetAccount.mockResolvedValue(account);
+      mockFindOwnSignerCommitment.mockResolvedValue(oldColdCommitment);
+      mockAccountInspectorFromAccount.mockReturnValue({
+        ...ecdsaRead(terms.oldSignerCommitments),
+        signers: terms.oldSignerCommitments.map(commitment => ({ commitment, scheme: 'falcon' })),
+        guardianCommitment,
+        threshold: 2
+      });
+
+      const network = getEffectiveNetworkName();
+      setDocumentGuardians(network, [
+        {
+          id: 'test',
+          name: 'Test Guardian',
+          operatedBy: 'Test',
+          location: 'Test',
+          endpoint: terms.guardianEndpoint,
+          falconWalletKeyAckCommitment: guardianCommitment
+        }
+      ]);
+      try {
+        await expect(service.createReplaceHotKeyProposal(account, newHotCommitment, terms)).resolves.toMatchObject({
+          id: SUMMARY_COMMITMENT
+        });
+      } finally {
+        setDocumentGuardians(network, undefined);
+      }
+      expect(mockBuildUpdateSignersTransactionRequest).toHaveBeenCalledWith(
+        expect.anything(),
+        2,
+        [
+          { commitment: newHotCommitment, scheme: 'ecdsa' },
+          { commitment: newColdCommitment, scheme: 'ecdsa' }
+        ],
+        { accountId: 'acc-id', signatureScheme: 'falcon' }
+      );
+      expect(multisig.createProposal).toHaveBeenCalledWith(
+        expect.any(Number),
+        'base64-bytes',
+        expect.objectContaining({
+          targetThreshold: 2,
+          targetSignerCommitments: [newHotCommitment, newColdCommitment],
+          targetSignerSchemes: ['ecdsa', 'ecdsa']
+        })
+      );
+    });
+
+    // After a revoke of the slot-0 device, `[hotA, cold, hotB]` re-packs to `[cold, hotB]`:
+    // slot 1 is another device's hot key. The recovery key is found by membership, so the
+    // Replace keeps it and drops the other device.
+    it('keeps the recovery key when a revoke moved it off slot 1', async () => {
+      const multisig = makeMultisig({ threshold: 1 });
+      const service = replaceService(multisig);
+      const account = { id: () => ({ toString: () => 'acc-id' }) } as never;
+      mockSignerCommitments = ['0xcold', '0xhotb'];
+      mockGetSignerDetailsFromAccount.mockResolvedValueOnce({ commitment: '0xhotb' });
+      mockFindOwnSignerCommitment.mockImplementation(async (_account, publicKeyHex) =>
+        publicKeyHex === '0xcoldpk' ? '0xcold' : undefined
+      );
+      mockBuildUpdateSignersTransactionRequest.mockResolvedValueOnce({
+        request: { kind: 'request' },
+        salt: { toHex: () => 'salt-hex' }
+      });
+      mockRequestBoundBlockNum.mockReturnValueOnce(4242);
+
+      await service.createReplaceHotKeyProposal(account, '0xnewhot');
+
+      expect(mockBuildUpdateSignersTransactionRequest).toHaveBeenCalledWith(
+        expect.anything(),
+        1,
+        ['0xnewhot', '0xcold'],
+        { accountId: 'acc-id', signatureScheme: 'ecdsa' }
+      );
+      expect(mockFindOwnSignerCommitment).toHaveBeenCalledWith(replaceFreshAccount, '0xcoldpk');
+    });
+
+    it('refuses before any build when the recovery key is in no signer slot', async () => {
+      const multisig = makeMultisig({ threshold: 1 });
+      const service = replaceService(multisig);
+      const account = { id: () => ({ toString: () => 'acc-id' }) } as never;
+      mockFindOwnSignerCommitment.mockResolvedValueOnce(undefined);
+
+      await expect(service.createReplaceHotKeyProposal(account, '0xnewhot')).rejects.toThrow(
+        'the recovery (cold) key is not an on-chain signer'
+      );
+      expect(mockBuildUpdateSignersTransactionRequest).not.toHaveBeenCalled();
+      expect(multisig.createProposal).not.toHaveBeenCalled();
+    });
+
     it('fails with ProposalIdMismatchError when the id is not the commitment of the summary it sent', async () => {
       const otherId = `0x${'77'.repeat(32)}`;
       const multisig = makeMultisig({
         threshold: 1,
         createProposal: jest.fn(async () => ({ kind: 'custom', id: otherId, nonce: 7 }))
       });
-      const service = new MultisigService(multisig as never, {} as never, 'https://x');
+      const service = replaceService(multisig);
       const abandonCandidate = stubAbandon(service);
       const account = { id: () => ({ toString: () => 'acc-id' }) } as never;
-      mockGetSignerDetailsFromAccount.mockResolvedValueOnce({ commitment: 'coldcommit' });
+      mockFindOwnSignerCommitment.mockResolvedValueOnce('coldcommit');
       mockBuildUpdateSignersTransactionRequest.mockResolvedValueOnce({
         request: { kind: 'request' },
         salt: { toHex: () => 'salt-hex' }
@@ -3816,10 +4656,15 @@ describe('MultisigService', () => {
           return { kind: 'custom', id: SUMMARY_COMMITMENT, nonce: 5 };
         })
       });
-      const service = new MultisigService(multisig as never, {} as never, 'https://x');
+      const service = replaceService(multisig);
       const account = { id: () => ({ toString: () => 'acc-id' }) } as never;
       mockAccountGet.mockResolvedValue({ nonce: () => ({ asInt: () => 4n }) });
-      mockGetSignerDetailsFromAccount.mockResolvedValueOnce({ commitment: 'coldcommit' });
+      mockFindOwnSignerCommitment.mockResolvedValueOnce('coldcommit');
+      mockBuildUpdateSignersTransactionRequest.mockResolvedValueOnce({
+        request: { kind: 'request' },
+        salt: { toHex: () => 'salt-hex' }
+      });
+      mockRequestBoundBlockNum.mockReturnValueOnce(4242);
 
       await service.createReplaceHotKeyProposal(account, '0xnewhotcommit');
 
@@ -3830,11 +4675,16 @@ describe('MultisigService', () => {
     it('a post-push verification failure abandons nonce 5 with the summary commitment', async () => {
       const error = new Error('Invalid proposal: bound block mismatch');
       const multisig = makeMultisig({ threshold: 1, createProposal: jest.fn(async () => Promise.reject(error)) });
-      const service = new MultisigService(multisig as never, {} as never, 'https://x');
+      const service = replaceService(multisig);
       const abandonCandidate = stubAbandon(service);
       const account = { id: () => ({ toString: () => 'acc-id' }) } as never;
       mockAccountGet.mockResolvedValue({ nonce: () => ({ asInt: () => 4n }) });
-      mockGetSignerDetailsFromAccount.mockResolvedValueOnce({ commitment: 'coldcommit' });
+      mockFindOwnSignerCommitment.mockResolvedValueOnce('coldcommit');
+      mockBuildUpdateSignersTransactionRequest.mockResolvedValueOnce({
+        request: { kind: 'request' },
+        salt: { toHex: () => 'salt-hex' }
+      });
+      mockRequestBoundBlockNum.mockReturnValueOnce(4242);
 
       await expect(service.createReplaceHotKeyProposal(account, '0xnewhotcommit')).rejects.toBe(error);
 
@@ -3852,9 +4702,9 @@ describe('MultisigService', () => {
       const account = { id: () => ({ toString: () => 'acc-id' }) } as never;
       for (const error of [refused, pending]) {
         const multisig = makeMultisig({ threshold: 1, createProposal: jest.fn(async () => Promise.reject(error)) });
-        const service = new MultisigService(multisig as never, {} as never, 'https://x');
+        const service = replaceService(multisig);
         const abandonCandidate = stubAbandon(service);
-        mockGetSignerDetailsFromAccount.mockResolvedValueOnce({ commitment: 'coldcommit' });
+        mockFindOwnSignerCommitment.mockResolvedValueOnce('coldcommit');
         mockBuildUpdateSignersTransactionRequest.mockResolvedValueOnce({
           request: { kind: 'request' },
           salt: { toHex: () => 'salt-hex' }
@@ -3871,10 +4721,10 @@ describe('MultisigService', () => {
     it('names a rejected replace-hot-key proposal creation but not its request build', async () => {
       const error = new Error('proposal refused');
       const multisig = makeMultisig({ threshold: 1, createProposal: jest.fn(async () => Promise.reject(error)) });
-      const service = new MultisigService(multisig as never, {} as never, 'https://x');
+      const service = replaceService(multisig);
       const abandonCandidate = stubAbandon(service);
       const account = { id: () => ({ toString: () => 'acc-id' }) } as never;
-      mockGetSignerDetailsFromAccount.mockResolvedValueOnce({ commitment: 'coldcommit' });
+      mockFindOwnSignerCommitment.mockResolvedValueOnce('coldcommit');
       mockBuildUpdateSignersTransactionRequest.mockResolvedValueOnce({
         request: { kind: 'request' },
         salt: { toHex: () => 'salt-hex' }
@@ -3888,7 +4738,7 @@ describe('MultisigService', () => {
       });
 
       const buildError = new Error('request build failed');
-      mockGetSignerDetailsFromAccount.mockResolvedValueOnce({ commitment: 'coldcommit' });
+      mockFindOwnSignerCommitment.mockResolvedValueOnce('coldcommit');
       mockBuildUpdateSignersTransactionRequest.mockRejectedValueOnce(buildError);
       await expect(service.createReplaceHotKeyProposal(account, '0xnewhotcommit')).rejects.toBe(buildError);
       expect(snapshotCrashDiagnostics(buildError)).toEqual({});
@@ -3900,12 +4750,12 @@ describe('MultisigService', () => {
     // somebody else is inside. All three transitions here are pre-sign/pre-submit,
     // so stopping costs a user-visible retry and nothing else.
     const seedReplaceHotKeyCollaborators = () => {
-      mockGetSignerDetailsFromAccount.mockResolvedValueOnce({ commitment: 'coldcommit' });
+      mockFindOwnSignerCommitment.mockResolvedValueOnce('coldcommit');
     };
 
     it('stops before the request build when the hold is evicted during the client build', async () => {
       const multisig = makeMultisig({ threshold: 1 });
-      const service = new MultisigService(multisig as never, {} as never, 'https://x');
+      const service = replaceService(multisig);
       const account = { id: () => ({ toString: () => 'acc-id' }) } as never;
       seedReplaceHotKeyCollaborators();
       evictDuringClientBuild = true;
@@ -3926,7 +4776,7 @@ describe('MultisigService', () => {
 
     it('stops before the summary execution when the hold is evicted during the request build', async () => {
       const multisig = makeMultisig({ threshold: 1 });
-      const service = new MultisigService(multisig as never, {} as never, 'https://x');
+      const service = replaceService(multisig);
       const account = { id: () => ({ toString: () => 'acc-id' }) } as never;
       seedReplaceHotKeyCollaborators();
       mockBuildUpdateSignersTransactionRequest.mockImplementationOnce(async () => {
@@ -3943,7 +4793,7 @@ describe('MultisigService', () => {
 
     it('stops before serializing when the hold is evicted during execution', async () => {
       const multisig = makeMultisig({ threshold: 1 });
-      const service = new MultisigService(multisig as never, {} as never, 'https://x');
+      const service = replaceService(multisig);
       const account = { id: () => ({ toString: () => 'acc-id' }) } as never;
       seedReplaceHotKeyCollaborators();
       const summarySerialize = jest.fn(() => new Uint8Array([0xab]));
@@ -3968,7 +4818,7 @@ describe('MultisigService', () => {
         throw new Error('freed after the trap');
       });
       const multisig = makeMultisig({ threshold: 1 });
-      const service = new MultisigService(multisig as never, {} as never, 'https://x');
+      const service = replaceService(multisig);
       const account = { id: () => ({ toString: () => 'acc-id' }) } as never;
       seedReplaceHotKeyCollaborators();
       mockExecuteForSummaryAtTip.mockImplementationOnce(async () => ({
@@ -3990,10 +4840,10 @@ describe('MultisigService', () => {
     it('adds the 0x prefix to a commitment given without one', async () => {
       // Defensive: not all commitment producers may prefix. We normalize.
       const multisig = makeMultisig({ threshold: 1 });
-      const service = new MultisigService(multisig as never, {} as never, 'https://x');
+      const service = replaceService(multisig);
       const account = { id: () => 'acc-id' } as never;
 
-      mockGetSignerDetailsFromAccount.mockResolvedValueOnce({ commitment: 'coldnoprefix' });
+      mockFindOwnSignerCommitment.mockResolvedValueOnce('coldnoprefix');
 
       await service.createReplaceHotKeyProposal(account, 'newhotnoprefix');
 
@@ -4027,7 +4877,7 @@ describe('MultisigService', () => {
         multisig.threshold = 2;
       });
       const { service, account } = await initRotationService(multisig);
-      mockGetSignerDetailsFromAccount.mockResolvedValueOnce({ commitment: 'coldcommit' });
+      mockFindOwnSignerCommitment.mockResolvedValueOnce('coldcommit');
       wasmLockOptionsSeen.length = 0;
 
       await service.createReplaceHotKeyProposal(account, '0xnewhotcommit');
@@ -4064,7 +4914,7 @@ describe('MultisigService', () => {
         )
       );
       const { service, account } = await initRotationService(multisig);
-      mockGetSignerDetailsFromAccount.mockResolvedValueOnce({ commitment: 'coldcommit' });
+      mockFindOwnSignerCommitment.mockResolvedValueOnce('coldcommit');
 
       await service.createReplaceHotKeyProposal(account, '0xnewhotcommit');
 
@@ -4089,7 +4939,7 @@ describe('MultisigService', () => {
     it('refuses a request that carries no multisig auth args before executing it or pushing a proposal', async () => {
       const multisig = makeMultisig({ threshold: 1 });
       const { service, account } = await initRotationService(multisig);
-      mockGetSignerDetailsFromAccount.mockResolvedValueOnce({ commitment: 'coldcommit' });
+      mockFindOwnSignerCommitment.mockResolvedValueOnce('coldcommit');
       mockRequestBoundBlockNum.mockReturnValueOnce(undefined);
 
       await expect(service.createReplaceHotKeyProposal(account, '0xnewhotcommit')).rejects.toMatchObject({
@@ -4098,6 +4948,115 @@ describe('MultisigService', () => {
       });
 
       expect(mockExecuteForSummaryAtTip).not.toHaveBeenCalled();
+      expect(multisig.createProposal).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('createAddHotKeyProposal', () => {
+    const staleAccount = { id: () => ({ toString: () => 'acc-id' }) } as never;
+    const freshAccount = { kind: 'fresh-account' };
+
+    it('builds a proposal whose target list is the current set plus the new hot key, threshold unchanged', async () => {
+      const multisig = makeMultisig({ threshold: 1 });
+      // The adopt refreshes the loaded config; the threshold is read after it.
+      multisig.syncState.mockImplementationOnce(async () => {
+        multisig.threshold = 2;
+      });
+      const service = new MultisigService(multisig as never, {} as never, 'https://x');
+      mockSignerCommitments = ['0xhot1', 'coldcommit', '0xhot2'];
+      mockGetAccount.mockResolvedValueOnce(freshAccount);
+      wasmLockOptionsSeen.length = 0;
+
+      const result = await service.createAddHotKeyProposal(staleAccount, 'newhot');
+
+      // The set comes from a fresh read after the sync and the adopt, not from the stale copy.
+      expect(mockGetAccount).toHaveBeenCalledWith('acc-id');
+      expect(mockGetSignerCommitmentsFromAccount).toHaveBeenCalledWith(freshAccount);
+      expect(mockGetSignerCommitmentsFromAccount).not.toHaveBeenCalledWith(staleAccount);
+      expect(mockBuildUpdateSignersTransactionRequest).toHaveBeenCalledWith(
+        expect.anything(),
+        2,
+        ['0xhot1', '0xcoldcommit', '0xhot2', '0xnewhot'],
+        { accountId: 'acc-id', signatureScheme: 'ecdsa' }
+      );
+      expect(wasmLockOptionsSeen).toContainEqual({ label: 'add-hot-key-build' });
+      expect(multisig.createProposal).toHaveBeenCalledWith(
+        expect.any(Number),
+        'base64-bytes',
+        expect.objectContaining({
+          proposalType: 'add_signer',
+          targetThreshold: 2,
+          targetSignerCommitments: ['0xhot1', '0xcoldcommit', '0xhot2', '0xnewhot'],
+          saltHex: 'salt-hex',
+          boundBlockNum: 4242,
+          requiredSignatures: 1,
+          description: 'Add device (hot) signer'
+        })
+      );
+      expect(multisig.getEffectiveThreshold).toHaveBeenCalledWith('add_signer');
+      expect(result).toEqual({ kind: 'custom', id: SUMMARY_COMMITMENT });
+    });
+
+    it('refuses a new hot key that is already a signer, before it builds', async () => {
+      const multisig = makeMultisig({ threshold: 1 });
+      const service = new MultisigService(multisig as never, {} as never, 'https://x');
+      mockSignerCommitments = ['0xhot1', '0xcold', '0xNEWHOT'];
+      mockGetAccount.mockResolvedValueOnce(freshAccount);
+
+      await expect(service.createAddHotKeyProposal(staleAccount, '0xnewhot')).rejects.toMatchObject({
+        name: 'HotKeyAlreadySignerError'
+      });
+      expect(mockHasSignerCommitment).toHaveBeenCalledWith(freshAccount, '0xnewhot');
+      expect(mockBuildUpdateSignersTransactionRequest).not.toHaveBeenCalled();
+      expect(multisig.createProposal).not.toHaveBeenCalled();
+    });
+
+    it('refuses when the set already holds MAX_SIGNERS signers, and builds one below it', async () => {
+      const multisig = makeMultisig({ threshold: 1 });
+      const service = new MultisigService(multisig as never, {} as never, 'https://x');
+      mockSignerCommitments = Array.from({ length: MAX_SIGNERS }, (_, i) => `0xsigner${i}`);
+      mockGetAccount.mockResolvedValueOnce(freshAccount);
+
+      const refusal = service.createAddHotKeyProposal(staleAccount, '0xnewhot');
+      await expect(refusal).rejects.toBeInstanceOf(SignerSetFullError);
+      await expect(refusal).rejects.toThrow(`it already has ${MAX_SIGNERS} signers`);
+      expect(mockBuildUpdateSignersTransactionRequest).not.toHaveBeenCalled();
+      expect(multisig.createProposal).not.toHaveBeenCalled();
+
+      // Falsifier: one signer fewer goes through, and the new key is the last of MAX_SIGNERS.
+      mockSignerCommitments = mockSignerCommitments.slice(1);
+      mockGetAccount.mockResolvedValueOnce(freshAccount);
+      await service.createAddHotKeyProposal(staleAccount, '0xnewhot');
+      const targets = mockBuildUpdateSignersTransactionRequest.mock.calls[0]?.[2];
+      expect(Array.isArray(targets) ? targets.length : 0).toBe(MAX_SIGNERS);
+    });
+
+    it('refuses an account whose signer set cannot be read', async () => {
+      const multisig = makeMultisig({ threshold: 1 });
+      const service = new MultisigService(multisig as never, {} as never, 'https://x');
+      mockSignerCommitments = [];
+      mockGetAccount.mockResolvedValueOnce(freshAccount);
+
+      await expect(service.createAddHotKeyProposal(staleAccount, '0xnewhot')).rejects.toThrow(
+        'Account acc-id: its on-chain signer set cannot be read'
+      );
+      expect(mockBuildUpdateSignersTransactionRequest).not.toHaveBeenCalled();
+    });
+
+    it('stops before it reads the signer set when the hold is evicted during the account read', async () => {
+      const multisig = makeMultisig({ threshold: 1 });
+      const service = new MultisigService(multisig as never, {} as never, 'https://x');
+      mockSignerCommitments = ['0xhot1', '0xcold'];
+      mockGetAccount.mockImplementationOnce(async () => {
+        currentWasmHold = null;
+        return freshAccount;
+      });
+
+      await expect(service.createAddHotKeyProposal(staleAccount, '0xnewhot')).rejects.toMatchObject({
+        name: 'WasmClientPoisonedError'
+      });
+      expect(mockGetSignerCommitmentsFromAccount).not.toHaveBeenCalled();
+      expect(mockBuildUpdateSignersTransactionRequest).not.toHaveBeenCalled();
       expect(multisig.createProposal).not.toHaveBeenCalled();
     });
   });
@@ -4115,8 +5074,12 @@ describe('MultisigService', () => {
       const service = new MultisigService(multisig as never, {} as never, 'https://x');
 
       const first = service.sync();
-      const second = service.sync();
-      expect(first).toBe(second); // second tick reuses the in-flight promise
+      expect(service.sync()).toBe(first);
+      const { queueKind } = wasmLockOptionsSeen.at(-1) as WasmClientLockOptions;
+      expect(typeof queueKind === 'function' && queueKind()).toBeUndefined();
+
+      expect(service.sync({ postSubmit: true })).toBe(first);
+      expect(typeof queueKind === 'function' && queueKind()).toBe('guardian-post-submit');
 
       await Promise.resolve();
       resolveSync();
@@ -4126,6 +5089,8 @@ describe('MultisigService', () => {
       // After settling, a fresh call starts a new run.
       const third = service.sync();
       expect(third).not.toBe(first);
+      const { queueKind: nextQueueKind } = wasmLockOptionsSeen.at(-1) as WasmClientLockOptions;
+      expect(typeof nextQueueKind === 'function' && nextQueueKind()).toBeUndefined();
       await Promise.resolve();
       resolveSync();
       await third;
@@ -4185,9 +5150,12 @@ describe('MultisigService', () => {
         threshold: 1,
         createProposal: jest.fn(async () => Promise.reject(error))
       });
-      const service = new MultisigService(multisig as never, {} as never, 'https://x');
+      const service = new MultisigService(multisig as never, {} as never, 'https://x', {
+        publicKey: '0xcoldpk'
+      } as never);
       const account = { id: () => ({ toString: () => accountId }) } as never;
-      mockGetSignerDetailsFromAccount.mockResolvedValueOnce({ commitment: 'coldcommit' });
+      mockGetAccount.mockResolvedValueOnce({ kind: 'fresh-account' });
+      mockFindOwnSignerCommitment.mockResolvedValueOnce('coldcommit');
       mockBuildUpdateSignersTransactionRequest.mockResolvedValueOnce({
         request: { kind: 'request' },
         salt: { toHex: () => 'salt-hex' }

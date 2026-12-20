@@ -88,3 +88,71 @@ pub extern "system" fn Java_com_miden_nativeprover_MidenNativeProverPlugin_prove
         }
     }
 }
+
+mod falcon;
+
+fn clear_secret(bytes: &mut [u8]) {
+    for byte in bytes {
+        // Do not let the compiler remove the wipe of a native copy about to leave scope.
+        unsafe { std::ptr::write_volatile(byte, 0) }
+    }
+}
+
+fn falcon_output(env: &mut JNIEnv<'_>, output: Option<&[u8]>) -> jbyteArray {
+    if let Some(bytes) = output {
+        if let Ok(array) = env.byte_array_from_slice(bytes) {
+            return array.into_raw();
+        }
+    }
+    let _ = env.throw_new(
+        "java/lang/IllegalArgumentException",
+        "Falcon key operation failed",
+    );
+    std::ptr::null_mut()
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_miden_wallet_HotKeyPlugin_generateFalconSecret<'local>(
+    mut env: JNIEnv<'local>,
+    _plugin: jni::objects::JObject<'local>,
+) -> jbyteArray {
+    let mut output = [0; falcon::SECRET_KEY_LEN];
+    let success = falcon::generate_secret(&mut output);
+    let result = falcon_output(&mut env, success.then_some(&output));
+    clear_secret(&mut output);
+    result
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_miden_wallet_HotKeyPlugin_falconPublicKey<'local>(
+    mut env: JNIEnv<'local>,
+    _plugin: jni::objects::JObject<'local>,
+    secret: JByteArray<'local>,
+) -> jbyteArray {
+    let Ok(mut secret) = env.convert_byte_array(secret) else {
+        return falcon_output(&mut env, None);
+    };
+    let mut output = [0; falcon::PUBLIC_KEY_LEN];
+    let success = falcon::public_key(&secret, &mut output);
+    clear_secret(&mut secret);
+    falcon_output(&mut env, success.then_some(&output))
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_miden_wallet_HotKeyPlugin_signFalcon<'local>(
+    mut env: JNIEnv<'local>,
+    _plugin: jni::objects::JObject<'local>,
+    secret: JByteArray<'local>,
+    message: JByteArray<'local>,
+) -> jbyteArray {
+    let Ok(message) = env.convert_byte_array(message) else {
+        return falcon_output(&mut env, None);
+    };
+    let Ok(mut secret) = env.convert_byte_array(secret) else {
+        return falcon_output(&mut env, None);
+    };
+    let mut output = [0; falcon::SIGNATURE_LEN];
+    let success = falcon::sign(&secret, &message, &mut output);
+    clear_secret(&mut secret);
+    falcon_output(&mut env, success.then_some(&output))
+}

@@ -83,20 +83,15 @@ describe('SegmentedActionBar — exports & structure', () => {
     expect(SegmentedActionBarDefault).toBe(SegmentedActionBar);
   });
 
-  it("carries a caller's band on the bar itself, over its own rule", () => {
-    renderBar({ className: 'bg-action-bar' });
-    expect(screen.getByRole('tablist')).toHaveClass('bg-action-bar', 'border-b', 'border-hairline');
-  });
-
   it('renders a tablist with one tab per item, each carrying its icon and aria-label', () => {
     renderBar();
 
     const tablist = screen.getByRole('tablist');
-    // No band of its own (a caller passes one in `className`): snug under the status bar (4px above
-    // the 48px segments, 8px below), with a hairline rule on its bottom edge like the bottom nav's top rule.
-    expect(tablist).toHaveClass('px-3', 'gap-1', 'pt-1', 'pb-2', 'border-b', 'border-hairline');
+    expect(tablist).toHaveClass('px-3', 'gap-1', 'max-[399px]:gap-0.5', 'py-1');
+    expect(tablist).not.toHaveClass('overflow-hidden');
+    expect(tablist).not.toHaveClass('border-b');
     expect(tablist.className).not.toMatch(/(^|\s)bg-/);
-    expect(tablist.className).not.toMatch(/(^|\s)(h-\d+|pt-[2-9]|py-)/);
+    expect(tablist.className).not.toMatch(/(^|\s)(h-\d+|pt-[2-9]|py-[2-9])/);
 
     const tabs = screen.getAllByRole('tab');
     expect(tabs).toHaveLength(3);
@@ -132,49 +127,30 @@ describe('SegmentedActionBar — active vs inactive rendering', () => {
     expect(getTab('Swap')).toHaveAttribute('aria-selected', 'false');
   });
 
-  it('shows the preview while keeping tap no-ops tied to the committed route', () => {
-    const onChange = jest.fn();
-    const { rerender } = renderBar({ activeId: 'receive', onChange });
-    const previewProps: React.ComponentProps<typeof SegmentedActionBar> & { displayId: string } = {
-      items,
-      activeId: 'receive',
-      displayId: 'send',
-      onChange
-    };
-
-    rerender(<SegmentedActionBar {...previewProps} />);
-
-    expect(getTab('Send')).toHaveAttribute('aria-selected', 'true');
-    expect(getTab('Receive')).toHaveAttribute('aria-selected', 'false');
-    expect(pillIn(getTab('Send'))).not.toBeNull();
-    expect(mockHapticSelection).not.toHaveBeenCalled();
-
-    fireEvent.click(getTab('Send'));
-    expect(onChange).toHaveBeenCalledTimes(1);
-    expect(onChange).toHaveBeenCalledWith('send');
-    expect(mockHapticSelection).toHaveBeenCalledTimes(1);
-
-    fireEvent.click(getTab('Receive'));
-    expect(onChange).toHaveBeenCalledTimes(1);
-    expect(mockHapticSelection).toHaveBeenCalledTimes(1);
-  });
-
   it('applies the active layout classes to the selected tab and the fill classes to the rest', () => {
     renderBar({ activeId: 'send' });
 
     // The floor, not a fixed width: the segment grows to fit a longer label and gives width back
     // when the bar runs out (#1069).
-    expect(getTab('Send')).toHaveClass('min-w-28', 'max-[359px]:min-w-24', 'flex-initial', 'px-2.5', 'h-12');
+    expect(getTab('Send')).toHaveClass(
+      'min-w-28',
+      'max-[389px]:min-w-22',
+      'max-[359px]:min-w-18',
+      'flex-initial',
+      'px-2.5',
+      'h-12'
+    );
     expect(getTab('Send')).not.toHaveClass('w-28');
     expect(getTab('Send')).not.toHaveClass('max-[359px]:w-24');
     expect(getTab('Send')).not.toHaveClass('flex-none');
-    expect(contentOf(getTab('Send'))).toHaveClass('gap-1.5', 'max-[359px]:gap-1', 'min-w-0');
+    expect(contentOf(getTab('Send'))).toHaveClass('gap-1.5', 'max-[389px]:gap-1', 'min-w-0');
 
     // Inactive: stretches to fill the row with no horizontal padding.
     expect(getTab('Receive')).toHaveClass('flex-1', 'px-0');
     expect(getTab('Receive')).not.toHaveClass('w-28');
-    // 44px keeps every inactive segment a touch target when the active one grows.
+    // 44px keeps every inactive segment a touch target at all widths, including below 360px.
     expect(getTab('Receive')).toHaveClass('min-w-11');
+    expect(getTab('Receive')).not.toHaveClass('max-[359px]:min-w-9');
     expect(getTab('Receive')).not.toHaveClass('min-w-28');
   });
 
@@ -342,8 +318,8 @@ describe('SegmentedActionBar - shown again after its pane was hidden', () => {
   });
 
   // A slide page closing back onto Home (TokenDetail to Send, Earn's withdraw Done to Overview) only
-  // flips PageActiveContext, not the tab itself: HomeSwipeContainer's carousel animates that reveal, so
-  // the bar must too, instead of reading it as a swap (#1068 design review).
+  // flips PageActiveContext, not the tab itself: the Home panes animate that reveal, so the bar must
+  // too, instead of reading it as a swap (#1068 design review).
   it('animates normally when a slide page closes back onto Home with a different segment', () => {
     const { rerender } = render(
       <PageActiveContext.Provider value={true}>
@@ -401,7 +377,7 @@ describe('SegmentedActionBar — selection behaviour and haptics', () => {
     expect(mockHapticSelection).toHaveBeenCalledTimes(1);
   });
 
-  it('stays silent when a swipe moves the active segment (HomeSwipeContainer buzzes for that)', () => {
+  it('stays silent when the route, not a tap, moves the active segment', () => {
     const { rerender } = renderBar({ activeId: 'send' });
 
     rerender(<SegmentedActionBar items={items} activeId="receive" onChange={jest.fn()} />);

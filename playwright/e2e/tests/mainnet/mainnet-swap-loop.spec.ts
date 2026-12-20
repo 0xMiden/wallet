@@ -36,24 +36,36 @@ import {
   swapValue,
   realizedSwapLoss,
   SWAP_LOSS_CAP,
+  SWAP_MIN_BASE_UNITS,
   SWAP_TX_FEE_MULTIPLE,
+  SwapRouteOutsideLimits,
   type SwapLoopPlan
 } from '../../helpers/mainnet-swap-plan';
 import {
+  MainnetSwapFloorUnavailable,
   prepareMainnetSwapReview,
   readLiveSwapLeg,
   swapDisplayAmount,
   runPreparedSwap,
-  cachedSolverRegistry
+  cachedSolverRegistry,
+  recordTerminalRouteRefusal,
+  stopsPairAmountSearch,
+  swapQuoteRefusal
 } from '../../helpers/mainnet-swap-ui';
 import { exportPublicInputNote } from '../../helpers/swap';
+import { AUDITED_HELD_SWAP, closeSwapHeldDust } from '../../helpers/mainnet-swap-held';
+import { sanitizedErrorCause } from '../../../../scripts/mainnet-log-tail.mjs';
+import { publishVerifiedForwardUnspent } from '../../../../scripts/mainnet-swap-forward-unspent.mjs';
 import { getEnvironmentConfig } from '../../config/environments';
 import {
+  assertRecoveryOfferMeetsWalletMinimum,
   authorizeMainnetSwapRecoveryReturn,
   authorizeMainnetSwapReturnReplacement,
   prepareMainnetSwapClaimRecovery,
   readMainnetSwapReturnAbsence,
   readMainnetSwapPayback,
+  requireRecoveredCanaryClaimRow,
+  type MainnetSwapBalances,
   type MainnetSwapPaybackEvidence,
   type MainnetSwapPaybackScope
 } from '../../helpers/mainnet-swap-claim';
@@ -62,7 +74,9 @@ import {
   armMainnetConsumeAuthorization,
   releaseMainnetConsumeAuthorization
 } from '../../helpers/mainnet-consume-authorization';
+import { isCanaryMode, runCanary, type CanaryBrowser } from '../../helpers/mainnet-wallet-canary';
 import { restoreMainnetLoopGuardian } from '../../helpers/mainnet-loop-wallet';
+import { nightlyAmount, nightlyDuration, observeNightly, observedStage } from '../../reporting/nightly-observation';
 import { armMainnetSendAuthorization, releaseMainnetSendAuthorization } from '../../helpers/mainnet-send-authorization';
 
 const STATE_PATH = 'test-results/mainnet-swap-state/roundtrip.json';
@@ -81,7 +95,7 @@ test.describe.configure({ mode: 'serial', retries: 0 });
 let claimStage = 'before-claim';
 let claimLeg: 'forward' | 'reverse' | undefined;
 test.afterEach(async ({}, info) => {
-  if (info.status === info.expectedStatus) return;
+  if (info.status === info.expectedStatus || isCanaryMode(process.env.MAINNET_SWAP_MODE)) return;
   mkdirSync('test-results', { recursive: true });
   writeFileSync(
     'test-results/mainnet-swap-claim-failure.json',
@@ -91,7 +105,8 @@ test.afterEach(async ({}, info) => {
         runId: process.env.GITHUB_RUN_ID,
         mode: process.env.MAINNET_SWAP_MODE,
         claimStage,
-        claimLeg
+        claimLeg,
+        cause: info.error ? sanitizedErrorCause(info.error) : undefined
       },
       null,
       2
@@ -165,13 +180,15 @@ async function registry(wallet: GuardianAwareWalletPage) {
             })
         );
         try {
-          accepted = cachedSolverRegistry(stored.config, stored.derived, stored.tokenLists);
+          const registry = cachedSolverRegistry(stored.config, stored.derived, stored.tokenLists);
+          if (!registry.tokenListLoaded) return false;
+          accepted = registry;
           return true;
         } catch {
           return false;
         }
       },
-      { timeout: 90_000, intervals: [1_000], message: 'The accepted mainnet solver registry did not hydrate' }
+      { timeout: 90_000, intervals: [1_000], message: 'The mainnet solver registry and token list did not hydrate' }
     )
     .toBe(true);
   if (!accepted) throw new Error('No accepted mainnet solver registry');
@@ -188,7 +205,10 @@ async function registry(wallet: GuardianAwareWalletPage) {
     const asset = priceAssets.get(faucetId.split('_')[0]!) ?? token.binanceAsset;
     const priceId = asset ? PRICE_IDS[asset] : undefined;
     const usdMicros = priceId ? prices.usdMicrosById[priceId] : undefined;
-    if (!usdMicros) continue;
+    if (!usdMicros) {
+      console.log(`Swap token ${token.ticker} skipped: no USD price`);
+      continue;
+    }
     tokens.push({
       faucetId,
       hex: token.faucetId,
@@ -211,25 +231,37 @@ async function prepare(
   wallet: GuardianAwareWalletPage,
   runId: string,
   live: Awaited<ReturnType<typeof registry>>
-): Promise<MainnetSwapCheckpoint> {
+): Promise<MainnetSwapCheckpoint | undefined> {
   const allowance = remainingMainnetLoopBudget(runId, 'swap', []);
+  const feesUsd = swapValue(holding(live.native), 6n * SWAP_TX_FEE_MULTIPLE * live.baseFee);
   const candidates: Array<{ plan: SwapLoopPlan; offer: SavedSwapHolding; request: SavedSwapHolding }> = [];
+  const refusals: NonNullable<ReturnType<typeof swapQuoteRefusal>>[] = [];
+  let attempts = 0;
+  let excludedByRouteLimits = 0;
   for (const pair of live.pairs) {
     for (const direction of [pair.faucetIds, [...pair.faucetIds].reverse()]) {
       const offer = live.tokens.find(token => token.hex === direction[0]);
       const request = live.tokens.find(token => token.hex === direction[1]);
       if (!offer || !request || BigInt(offer.balance) === 0n) continue;
-      for (const amount of swapSearchAmounts(holding(offer))) {
+      const amounts = swapSearchAmounts(holding(offer));
+      if (!amounts.length) console.log(`Swap ${offer.symbol}/${request.symbol} skipped: no search amount fits`);
+      for (const amount of amounts) {
+        attempts++;
+        // Even an unexpected zero-value fill must fit the remaining allowance.
+        if (swapValue(holding(offer), amount) + feesUsd > allowance) {
+          excludedByRouteLimits++;
+          continue;
+        }
         try {
           const forward = await readLiveSwapLeg(live.service, offer, request, amount);
           const intermediateFees =
             request.faucetId === live.native.faucetId ? 2n * SWAP_TX_FEE_MULTIPLE * live.baseFee : 0n;
-          const reverse = await readLiveSwapLeg(
-            live.service,
-            request,
-            offer,
-            forward.minimumReceive - intermediateFees
-          );
+          const reverseAmount = forward.minimumReceive - intermediateFees;
+          if (reverseAmount < SWAP_MIN_BASE_UNITS || swapValue(holding(request), reverseAmount, false) < 1_000_000n) {
+            excludedByRouteLimits++;
+            continue;
+          }
+          const reverse = await readLiveSwapLeg(live.service, request, offer, reverseAmount);
           const plan = planMainnetSwapLoop({
             forward,
             reverse,
@@ -237,28 +269,30 @@ async function prepare(
             baseFee: live.baseFee,
             recoveryTxs: 2n
           });
-          // Bound even an unexpected zero-value fill, not just the quoted spread.
-          if (
-            plan.worstCaseLossUsdMicros > allowance ||
-            swapValue(holding(offer), amount) +
-              swapValue(holding(live.native), 6n * SWAP_TX_FEE_MULTIPLE * live.baseFee) >
-              allowance
-          )
+          if (plan.worstCaseLossUsdMicros > allowance) {
+            excludedByRouteLimits++;
             continue;
+          }
           candidates.push({ plan, offer, request });
           break;
         } catch (error) {
+          if (error instanceof SwapRouteOutsideLimits) excludedByRouteLimits++;
+          const refusal = swapQuoteRefusal(error);
+          if (refusal) refusals.push(refusal);
           console.log(
             `Swap candidate ${offer.symbol}/${request.symbol} ${amount} refused: ${error instanceof Error ? error.message : String(error)}`
           );
+          if (stopsPairAmountSearch(refusal)) break;
         }
       }
     }
   }
   const chosen = chooseMainnetSwapLoop(candidates.map(candidate => candidate.plan));
   const candidate = candidates.find(entry => entry.plan === chosen);
-  if (!chosen || !candidate)
-    throw new Error('No funded two-way mainnet swap fits both $1 minima, reserves and the $2 safety cap');
+  if (!chosen || !candidate) {
+    if (recordTerminalRouteRefusal(observeSwap('forward'), attempts, refusals, excludedByRouteLimits)) return;
+    throw new Error('Could not qualify all mainnet swap candidates or find a safe funded route');
+  }
   if (Date.now() - Date.parse(live.prices.pricesUpdatedAt) > 5 * 60_000)
     throw new Error('USD valuations expired during route selection');
   const oldRows = await readTransactionRows(wallet.page);
@@ -322,6 +356,49 @@ async function evidence(
   return { rows, orders };
 }
 
+/** Read-only: closes the audited unfillable first return as held, never quoting, signing or submitting. */
+async function closeHeldDust(wallet: GuardianAwareWalletPage, state: MainnetSwapCheckpoint, runId: string) {
+  const authority = state.forwardRequestAuthority;
+  if (
+    state.phase !== 'reverse-authorized' ||
+    state.sourceRunId !== AUDITED_HELD_SWAP.sourceRunId ||
+    state.recoveryReturnAuthorizedAt === undefined ||
+    !authority
+  )
+    return false;
+  const payback = await readMainnetSwapPayback(getEnvironmentConfig().rpcUrl, {
+    kind: 'swap',
+    accountId: Address.fromBech32(state.account).accountId().toString(),
+    faucetId: state.offer.hex,
+    amount: state.principal,
+    requestedFaucetId: state.request.hex,
+    requestedAmount: authority.minimumReceive,
+    noteId: authority.noteId,
+    orderId: authority.orderId
+  });
+  const { rows, orders } = await evidence(wallet);
+  const closed = closeSwapHeldDust(state, {
+    runId,
+    now: Date.now(),
+    balances: await balances(wallet, state),
+    payback,
+    orders,
+    pendingWalletRows: rows.filter(
+      row =>
+        row.status === TxStatus.Queued ||
+        row.status === TxStatus.GeneratingTransaction ||
+        row.status === TxStatus.Unconfirmed
+    ).length
+  });
+  if (!closed) return false;
+  persist(state);
+  observeSwap('reverse', state)(
+    { recoveryEffect: 'read_only' },
+    { key: 'cleanup', status: 'passed', origin: 'wallet_assertion' }
+  );
+  return true;
+}
+
 async function authorizeReturn(
   state: MainnetSwapCheckpoint,
   runId: string,
@@ -341,7 +418,13 @@ async function authorizeReturn(
   );
   const amount = result.now.request - BigInt(state.request.balance);
   if (amount <= 0n) throw new Error('The forward swap left no newly received return principal');
-  const reverse = await readLiveSwapLeg(live.service, state.request, state.offer, amount);
+  const reverse = await readLiveSwapLeg(
+    live.service,
+    state.request,
+    state.offer,
+    amount,
+    observeSwap('forward', state)
+  );
   const paidUsd = swapValue(holding(state.native), result.fees);
   const loss =
     swapValue(holding(state.offer), BigInt(state.principal) - result.refunded) -
@@ -368,6 +451,21 @@ async function authorizeReturn(
   persist(state);
 }
 
+function observeSwap(leg: 'forward' | 'reverse', state?: MainnetSwapCheckpoint) {
+  const invocation = process.env.E2E_WALLET_REPORT_INVOCATION;
+  const recovery =
+    invocation === 'swap-recovered-return' || invocation === 'swap-recover' || invocation === 'swap-recovery-grant';
+  return observeNightly(test.info(), {
+    key: recovery ? 'swap-recovery' : leg === 'forward' ? 'swap-forward' : 'swap-reverse',
+    kind: recovery ? 'recovery' : invocation === 'swap-prepare' ? 'setup' : 'swap',
+    surface: 'wallet_ui_and_helper',
+    sourceRunId: state?.sourceRunId,
+    provider: 'solver',
+    sourceNetwork: 'Miden',
+    destinationNetwork: 'Miden'
+  });
+}
+
 function completeReturn(state: MainnetSwapCheckpoint, result: Awaited<ReturnType<typeof settle>>): void {
   const totalFees = BigInt(state.paidFees) + result.fees;
   const loss = realizedSwapLoss([
@@ -383,16 +481,110 @@ function completeReturn(state: MainnetSwapCheckpoint, result: Awaited<ReturnType
   state.realizedCostUsdMicros = loss.toString();
   state.phase = 'complete';
   persist(state);
-  if (BigInt(state.forwardRefunded ?? '0') > 0n)
+  const observe = observeSwap('reverse', state);
+  if (BigInt(state.forwardRefunded ?? '0') > 0n) {
+    observe(
+      { outcome: 'partially_filled_and_refunded' },
+      {
+        key: 'cleanup',
+        origin: 'wallet_assertion',
+        status: 'failed',
+        errorCode: 'input_refunded'
+      }
+    );
     throw new Error('Partial forward fill was safely recovered, not a passing full-fill acceptance');
+  }
+  const fresh = process.env.E2E_WALLET_REPORT_INVOCATION === 'swap-reverse';
+  observe(
+    { outcome: fresh ? 'full_swap_asserted' : 'usable_receipt' },
+    {
+      key: 'cleanup',
+      origin: 'wallet_assertion',
+      status: 'passed'
+    }
+  );
+}
+
+async function exactClaimFee(
+  wallet: GuardianAwareWalletPage,
+  state: MainnetSwapCheckpoint,
+  receipt: TransactionRowSnapshot
+) {
+  const feeFaucet = receipt.feeFaucetId?.startsWith('0x')
+    ? await hexFaucetToBech32(wallet, receipt.feeFaucetId)
+    : receipt.feeFaucetId;
+  if (
+    receipt.status !== TxStatus.Completed ||
+    !receipt.transactionId ||
+    !/^0x[0-9a-f]{64}$/.test(receipt.transactionId) ||
+    !receipt.feeAmount ||
+    !/^[1-9]\d*$/.test(receipt.feeAmount) ||
+    feeFaucet !== state.native.faucetId ||
+    BigInt(receipt.feeAmount) > SWAP_TX_FEE_MULTIPLE * BigInt(state.baseFee)
+  ) {
+    throw new Error('Missing exact recovered consume receipt or authorized native fee');
+  }
+  return BigInt(receipt.feeAmount);
+}
+
+function assertClaimBalances(
+  state: MainnetSwapCheckpoint,
+  leg: 'forward' | 'reverse',
+  before: MainnetSwapBalances,
+  after: MainnetSwapBalances,
+  received: bigint,
+  fee: bigint
+) {
+  const offerNative = state.offer.hex === state.native.hex;
+  const requestNative = state.request.hex === state.native.hex;
+  const targetNative = leg === 'forward' ? requestNative : offerNative;
+  expect(after.offer).toBe(before.offer + (leg === 'reverse' ? received : 0n) - (offerNative ? fee : 0n));
+  expect(after.request).toBe(before.request + (leg === 'forward' ? received : 0n) - (requestNative ? fee : 0n));
+  expect(after.native).toBe(before.native + (targetNative ? received : 0n) - fee);
+}
+
+async function confirmedCanaryReclaim(
+  wallet: GuardianAwareWalletPage,
+  state: MainnetSwapCheckpoint,
+  scope: MainnetSwapPaybackScope
+) {
+  const rows = (await readTransactionRowsWithBytes(wallet.page, 'consume')).filter(
+    row =>
+      row.noteIds?.length === 1 &&
+      row.noteIds[0] === scope.noteId &&
+      row.extraInputs?.swapSettleKind === 'reclaim' &&
+      row.extraInputs?.swapSettlePartial !== true
+  );
+  const reclaim = rows[0];
+  if (rows.length !== 1 || !reclaim || reclaim.status !== TxStatus.Completed) return undefined;
+  const actor = reclaim.accountId?.startsWith('0x')
+    ? reclaim.accountId
+    : reclaim.accountId && Address.fromBech32(reclaim.accountId).accountId().toString();
+  if (actor !== scope.accountId) throw new Error('Canary reclaim belongs to a different account');
+  const reclaimFee = await exactClaimFee(wallet, state, reclaim);
+  const now = await balances(wallet, state);
+  const fees = BigInt(state.native.balance) - now.native;
+  if (
+    fees <= reclaimFee ||
+    fees - reclaimFee > SWAP_TX_FEE_MULTIPLE * BigInt(state.baseFee) ||
+    fees > BigInt(state.feeBudget)
+  )
+    throw new Error('Canary reclaim fees differ from the original reserve');
+  const expected = (asset: SavedSwapHolding) => BigInt(asset.balance) - (asset.hex === state.native.hex ? fees : 0n);
+  expect(now.offer).toBe(expected(state.offer));
+  expect(now.request).toBe(expected(state.request));
+  return { received: 0n, refunded: BigInt(state.principal), fees, now };
 }
 
 async function settle(
   wallet: GuardianAwareWalletPage,
   state: MainnetSwapCheckpoint,
-  leg: 'forward' | 'reverse'
+  leg: 'forward' | 'reverse',
+  canary?: CanaryBrowser
 ): Promise<{ received: bigint; refunded: bigint; fees: bigint; now: Awaited<ReturnType<typeof balances>> }> {
   claimLeg = leg;
+  const observe = canary?.observe ?? observeSwap(leg, state);
+  const phaseTimeout = (timeoutMs: number) => canary?.phaseTimeout(timeoutMs) ?? timeoutMs;
   claimStage = 'payback-proof';
   const authority = leg === 'forward' ? state.forwardRequestAuthority : state.reverseRequestAuthority;
   const gate = process.env.MAINNET_SWAP_SDK_GATE;
@@ -408,23 +600,108 @@ async function settle(
     orderId: authority.orderId
   };
   let found: MainnetSwapPaybackEvidence | undefined;
-  await expect
-    .poll(
-      async () => {
-        found = await readMainnetSwapPayback(getEnvironmentConfig().rpcUrl, scope);
-        return found !== undefined;
-      },
-      { timeout: 300_000, intervals: [5_000], message: 'Exact original full-fill payback not proved' }
-    )
-    .toBe(true);
+  let reportedInclusion = false;
+  let originalConsumed = false;
+  let partialFill = false;
+  let reclaimed: Awaited<ReturnType<typeof confirmedCanaryReclaim>>;
+  const onOriginalIncluded =
+    canary || process.env.E2E_WALLET_REPORT_INVOCATION
+      ? () => {
+          if (reportedInclusion) return;
+          observe(
+            { outcome: 'included' },
+            { key: 'inclusion', origin: 'sdk_read', status: 'passed', endpoint: 'miden_mainnet_rpc' }
+          );
+          reportedInclusion = true;
+        }
+      : undefined;
+  const paybackTimeout = phaseTimeout(300_000);
+  await observedStage(
+    canary ? () => {} : observe,
+    {
+      key: 'payback',
+      origin: 'sdk_read',
+      timeoutMs: paybackTimeout,
+      errorCode: 'order_outcome_unconfirmed',
+      endpoint: 'miden_mainnet_rpc'
+    },
+    () =>
+      expect
+        .poll(
+          async () => {
+            found = await readMainnetSwapPayback(
+              getEnvironmentConfig().rpcUrl,
+              scope,
+              onOriginalIncluded,
+              canary
+                ? {
+                    originalConsumed: () => {
+                      originalConsumed = true;
+                    },
+                    partialFill: () => {
+                      partialFill = true;
+                      canary.markPartialFill();
+                    }
+                  }
+                : undefined
+            );
+            if (canary && !found && originalConsumed && !partialFill && !state.forwardClaimAuthority) {
+              reclaimed = await confirmedCanaryReclaim(wallet, state, scope);
+            }
+            return found !== undefined || reclaimed !== undefined;
+          },
+          { timeout: paybackTimeout, intervals: [5_000], message: 'Exact original full-fill payback not proved' }
+        )
+        .toBe(true)
+        .catch((error: unknown) => {
+          if (error instanceof Error && 'matcherResult' in error) canary?.markPaybackTimeout();
+          throw error;
+        })
+  );
+  if (reclaimed) return reclaimed;
   const payback = found;
   if (!payback) throw new Error('Original funded swap payout is unresolved; never resubmit');
+  const receivedAsset = leg === 'forward' ? state.request : state.offer;
+  observe(
+    { outcome: 'fully_filled' },
+    { key: 'order', origin: 'sdk_read', status: 'passed', endpoint: 'miden_mainnet_rpc' }
+  );
+  if (canary)
+    observe(undefined, { key: 'payback', origin: 'sdk_read', status: 'passed', endpoint: 'miden_mainnet_rpc' });
+  observe({ outcome: payback.claimedAtBlock === undefined ? 'payment_unclaimed' : 'claimed' });
   claimStage = 'portfolio-reserve';
   const before = await balances(wallet, state);
-  const creationDebits = prepareMainnetSwapClaimRecovery(state, payback, before, leg);
-  const existing = (await readTransactionRowsWithBytes(wallet.page, 'consume')).filter(row =>
-    row.noteIds?.includes(payback.noteId)
+  const existing = (await readTransactionRows(wallet.page)).filter(
+    row => row.type === 'consume' && row.noteIds?.includes(payback.noteId)
   );
+  if (canary && state.forwardClaimAuthority) {
+    if (leg !== 'forward') throw new Error('Canary recovery uses only its original forward claim');
+    const receipt = requireRecoveredCanaryClaimRow(
+      state.forwardClaimAuthority,
+      payback,
+      [state.account, scope.accountId],
+      existing
+    );
+    const claimFee = await exactClaimFee(wallet, state, receipt);
+    const creationDebits = BigInt(state.paidFees);
+    if (creationDebits <= 0n || creationDebits + claimFee > BigInt(state.feeBudget))
+      throw new Error('Canary claim exceeds the original fee reserve');
+    const beforeClaim = {
+      offer:
+        BigInt(state.offer.balance) -
+        BigInt(state.principal) -
+        (state.offer.hex === state.native.hex ? creationDebits : 0n),
+      request: BigInt(state.request.balance) - (state.request.hex === state.native.hex ? creationDebits : 0n),
+      native:
+        BigInt(state.native.balance) -
+        creationDebits -
+        (state.offer.hex === state.native.hex ? BigInt(state.principal) : 0n)
+    };
+    assertClaimBalances(state, 'forward', beforeClaim, before, payback.amount, claimFee);
+    observe({ outcome: 'claimed' }, { key: 'claim', origin: 'wallet_assertion', status: 'passed' });
+    return { received: payback.amount, refunded: 0n, fees: creationDebits + claimFee, now: before };
+  }
+  const creationDebits = prepareMainnetSwapClaimRecovery(state, payback, before, leg);
   if (
     existing.length ||
     (await readTransactionRows(wallet.page)).some(
@@ -447,9 +724,10 @@ async function settle(
   const accept = wallet.page
     .locator(`[data-pending-note-id="${payback.noteId}"]`)
     .getByRole('button', { name: /^Accept Transfer$/ });
-  await expect(accept).toBeVisible({ timeout: 60_000 });
-  await expect(accept).toBeEnabled({ timeout: 60_000 });
+  await expect(accept).toBeVisible({ timeout: phaseTimeout(60_000) });
+  await expect(accept).toBeEnabled({ timeout: phaseTimeout(60_000) });
   claimStage = 'claim-arm';
+  canary?.beforeSpend();
   const handle = await armMainnetConsumeAuthorization(wallet.page, {
     accountId: scope.accountId,
     noteId: payback.noteId,
@@ -459,7 +737,7 @@ async function settle(
   let queued: TransactionRowSnapshot | undefined;
   try {
     claimStage = 'claim-queue';
-    await accept.click();
+    await accept.click(canary ? { timeout: phaseTimeout(60_000) } : undefined);
     await expect
       .poll(
         async () => {
@@ -470,15 +748,21 @@ async function settle(
           queued = rows[0];
           return queued?.id;
         },
-        { timeout: 60_000 }
+        { timeout: phaseTimeout(60_000) }
       )
       .toBeTruthy();
     if (!queued || queued.noteIds?.length !== 1) throw new Error('Claim includes unrelated notes');
+    if (canary && queued.accountId !== state.account && queued.accountId !== scope.accountId)
+      throw new Error('Canary claim belongs to a different wallet account');
+    const queuedId = queued.id;
     claimStage = 'signed-claim-gate';
     await releaseMainnetConsumeAuthorization(wallet.page, handle, {
-      checkpointPath: STATE_PATH,
+      checkpointPath: canary?.checkpointPath ?? STATE_PATH,
       gatePath: `${gate}.claim`,
-      signal: controller.signal,
+      signal: canary
+        ? AbortSignal.any([controller.signal, AbortSignal.timeout(phaseTimeout(240_000))])
+        : controller.signal,
+      ...(canary ? { beforeBrowserRelease: () => canary.beforeClaimRelease(state) } : {}),
       persist: async captured => {
         if (captured.requestCanonicalSha256 === undefined || captured.expiresAt === undefined)
           throw new Error('Missing actual signed native claim authority');
@@ -487,46 +771,41 @@ async function settle(
           requestCanonicalSha256: captured.requestCanonicalSha256,
           expiresAt: captured.expiresAt,
           noteId: payback.noteId,
-          amount: payback.amount.toString()
+          amount: payback.amount.toString(),
+          ...(canary ? { walletRowId: queuedId } : {})
         };
         if (leg === 'forward') state.forwardClaimAuthority = claim;
         else state.reverseClaimAuthority = claim;
-        persist(state);
+        if (canary) {
+          state.paidFees = creationDebits.toString();
+          canary.save(state);
+        } else persist(state);
       }
     });
     claimStage = 'consume-commit';
+    const claimTiming = nightlyDuration();
     const receipt = await waitForTransactionRow(
       wallet.page,
-      queued.id,
+      queuedId,
       row => row?.status === TxStatus.Completed || row?.status === TxStatus.Failed,
-      { what: 'the exact recovered swap claim', timeoutMs: 300_000 }
+      { what: 'the exact recovered swap claim', timeoutMs: phaseTimeout(300_000) }
     );
-    const feeFaucet = receipt.feeFaucetId?.startsWith('0x')
-      ? await hexFaucetToBech32(wallet, receipt.feeFaucetId)
-      : receipt.feeFaucetId;
-    if (
-      receipt.status !== TxStatus.Completed ||
-      !receipt.transactionId ||
-      !/^0x[0-9a-f]{64}$/.test(receipt.transactionId) ||
-      !receipt.feeAmount ||
-      !/^[1-9]\d*$/.test(receipt.feeAmount) ||
-      feeFaucet !== state.native.faucetId ||
-      BigInt(receipt.feeAmount) > SWAP_TX_FEE_MULTIPLE * BigInt(state.baseFee)
-    )
-      throw new Error('Missing exact recovered consume receipt or authorized native fee');
+    const claimFee = await exactClaimFee(wallet, state, receipt);
+    observe({ outcome: 'claimed' }, { key: 'claim', origin: 'wallet_assertion', status: 'passed', ...claimTiming() });
     claimStage = 'vault-reconciliation';
-    await wallet.refreshBalancesLanded(90_000);
+    const receiptTiming = nightlyDuration();
+    await wallet.refreshBalancesLanded(phaseTimeout(90_000));
     const now = await balances(wallet, state);
-    const claimFee = BigInt(receipt.feeAmount);
     const fees = creationDebits + claimFee;
-    const offerNative = state.offer.hex === state.native.hex;
-    const requestNative = state.request.hex === state.native.hex;
-    expect(now.offer).toBe(before.offer + (leg === 'reverse' ? payback.amount : 0n) - (offerNative ? claimFee : 0n));
-    expect(now.request).toBe(
-      before.request + (leg === 'forward' ? payback.amount : 0n) - (requestNative ? claimFee : 0n)
+    assertClaimBalances(state, leg, before, now, payback.amount, claimFee);
+    observe(
+      {
+        outcome: 'usable_receipt',
+        received: nightlyAmount(receivedAsset, payback.amount),
+        fee: nightlyAmount(state.native, fees)
+      },
+      { key: 'usable_receipt', origin: 'wallet_assertion', status: 'passed', ...receiptTiming() }
     );
-    const targetNative = leg === 'forward' ? requestNative : offerNative;
-    expect(now.native).toBe(before.native + (targetNative ? payback.amount : 0n) - claimFee);
     claimStage = 'public-claim-proof';
     let claimed: MainnetSwapPaybackEvidence | undefined;
     await expect
@@ -535,47 +814,254 @@ async function settle(
           claimed = await readMainnetSwapPayback(getEnvironmentConfig().rpcUrl, scope);
           return claimed?.claimedAtBlock !== undefined;
         },
-        { timeout: 90_000 }
+        { timeout: phaseTimeout(90_000) }
       )
       .toBe(true);
-    writeFileSync(
-      `test-results/mainnet-swap-${leg}-claim.json`,
-      JSON.stringify(
-        {
-          sourceRunId: state.sourceRunId,
-          authorityRunId: state.authorizationRunId,
-          claimRunId: process.env.GITHUB_RUN_ID,
-          originalNoteId: authority.noteId,
-          creationTransactionId: creator.transactionId,
-          creationAtBlock: creator.blockNumber,
-          paybackNoteId: payback.noteId,
-          paybackAmount: payback.amount.toString(),
-          paybackCreatedAtBlock: payback.createdAtBlock,
-          claimTransactionId: receipt.transactionId,
-          claimedAtBlock: claimed?.claimedAtBlock,
-          leg,
-          claimFee: receipt.feeAmount,
-          legNativeDebitsBeforeClaim: creationDebits.toString(),
-          aggregateNativeCosts: (BigInt(state.paidFees) + fees).toString(),
-          nativeFinal: now.native.toString(),
-          requestFinal: now.request.toString()
-        },
-        null,
-        2
-      )
-    );
+    if (!canary) {
+      writeFileSync(
+        `test-results/mainnet-swap-${leg}-claim.json`,
+        JSON.stringify(
+          {
+            sourceRunId: state.sourceRunId,
+            authorityRunId: state.authorizationRunId,
+            claimRunId: process.env.GITHUB_RUN_ID,
+            originalNoteId: authority.noteId,
+            creationTransactionId: creator.transactionId,
+            creationAtBlock: creator.blockNumber,
+            paybackNoteId: payback.noteId,
+            paybackAmount: payback.amount.toString(),
+            paybackCreatedAtBlock: payback.createdAtBlock,
+            claimTransactionId: receipt.transactionId,
+            claimedAtBlock: claimed?.claimedAtBlock,
+            leg,
+            claimFee: receipt.feeAmount,
+            legNativeDebitsBeforeClaim: creationDebits.toString(),
+            aggregateNativeCosts: (BigInt(state.paidFees) + fees).toString(),
+            nativeFinal: now.native.toString(),
+            requestFinal: now.request.toString()
+          },
+          null,
+          2
+        )
+      );
+    }
     claimStage = 'complete';
+    if (process.env.E2E_WALLET_REPORT_INVOCATION === 'swap-recover') {
+      observe(
+        { recoveryEffect: 'prior_authorized_claim' },
+        {
+          key: 'claim',
+          origin: 'sdk_read',
+          status: 'passed',
+          endpoint: 'miden_mainnet_rpc'
+        }
+      );
+    }
+    if (process.env.E2E_WALLET_REPORT_INVOCATION === 'swap-recovered-return') {
+      observe(
+        { recoveryEffect: 'prior_authorized_return' },
+        {
+          key: 'claim',
+          origin: 'sdk_read',
+          status: 'passed',
+          endpoint: 'miden_mainnet_rpc'
+        }
+      );
+    }
     return { received: payback.amount, refunded: 0n, fees, now };
   } finally {
     controller.abort();
   }
 }
 
-test('real Guardian mainnet solver swaps out and back with recycled principal', async ({ walletB }) => {
+async function submitAuthorizedSwap(
+  walletB: GuardianAwareWalletPage,
+  authorized: MainnetSwapCheckpoint,
+  leg: 'forward' | 'reverse',
+  canary?: CanaryBrowser
+) {
+  const observe = canary?.observe ?? observeSwap(leg, authorized);
+  if (leg === 'forward' ? authorized.forwardOrderId !== undefined : authorized.reverseOrderId !== undefined)
+    throw new Error('This swap already has an order; reconcile it instead of submitting again');
+  const observed = await evidence(walletB);
+  if (
+    observed.orders.some(
+      row =>
+        row.account === authorized.account &&
+        row.initiatedAt >= Math.floor(Date.parse(authorized.createdAt) / 1000) - 30 &&
+        !authorized.knownOrderIds.includes(row.orderId) &&
+        !(leg === 'reverse' && row.orderId === authorized.forwardOrderId)
+    )
+  )
+    throw new Error('A new unaccounted order exists; refusing to sign');
+  const authorizationExpiresAt = mainnetSwapRequestExpiresAt(authorized, leg);
+  const reviewRetryDeadline =
+    leg === 'forward' &&
+    canary === undefined &&
+    process.env.MAINNET_SWAP_MODE === 'forward' &&
+    authorized.phase === 'forward-authorized' &&
+    authorized.sourceRunId === process.env.GITHUB_RUN_ID &&
+    authorized.authorizationRunId === authorized.sourceRunId &&
+    authorized.recoveredRunId === undefined &&
+    authorized.forwardRequestAuthority === undefined
+      ? authorizationExpiresAt
+      : undefined;
+  return runPreparedSwap(
+    async () => {
+      const snapshot = await registry(walletB);
+      const before = await balances(walletB, authorized);
+      const baseline =
+        leg === 'forward'
+          ? { offer: authorized.offer.balance, request: authorized.request.balance, native: authorized.native.balance }
+          : authorized.returnBaseline;
+      if (
+        !baseline ||
+        before.offer.toString() !== baseline.offer ||
+        before.request.toString() !== baseline.request ||
+        before.native.toString() !== baseline.native
+      )
+        throw new Error('Balances changed since swap authorization');
+      if (snapshot.baseFee > BigInt(authorized.baseFee))
+        throw new Error('Native fee increased beyond the authorization');
+      if (leg === 'forward' && Date.now() >= authorizationExpiresAt)
+        throw new Error('Forward authorization USD prices expired');
+      const offered = leg === 'forward' ? authorized.offer : authorized.request;
+      const requested = leg === 'forward' ? authorized.request : authorized.offer;
+      const amount = BigInt(leg === 'forward' ? authorized.principal : (authorized.returnAmount ?? '0'));
+      const minimum = BigInt(
+        leg === 'forward' ? authorized.forwardMinimum : (authorized.recoveryReturnMinimum ?? authorized.reverseMinimum)
+      );
+      const gate = process.env.MAINNET_SWAP_SDK_GATE;
+      if (!gate) throw new Error('Missing exact SDK swap authorization upload gate');
+      const reviewed = await observedStage(
+        observe,
+        { key: 'preparation', origin: 'wallet_ui', errorCode: 'preparation_failed' },
+        () => prepareMainnetSwapReview(walletB, snapshot.service, offered, requested, amount, minimum, observe)
+      );
+      observe({
+        outcome: 'prepared',
+        offered: nightlyAmount(offered, amount),
+        minimum: nightlyAmount(requested, BigInt(reviewed.minimumReceive))
+      });
+      canary?.beforeSpend();
+      if (reviewRetryDeadline !== undefined && Date.now() >= reviewRetryDeadline)
+        throw new Error('Forward authorization USD prices expired');
+      const handle = await armMainnetSendAuthorization(
+        walletB.page,
+        {
+          kind: 'swap',
+          accountId: Address.fromBech32(authorized.account).accountId().toString(),
+          faucetId: offered.hex,
+          amount: amount.toString(),
+          requestedFaucetId: requested.hex,
+          requestedAmount: reviewed.minimumReceive,
+          expiresAt: Math.min(authorizationExpiresAt, canary?.slotEnd ?? Infinity)
+        },
+        canary !== undefined
+      );
+      return async () => {
+        canary?.beforeSpend();
+        const controller = new AbortController();
+        try {
+          observe(undefined, {
+            key: 'execution',
+            origin: 'wallet_ui',
+            status: 'in_progress',
+            startAt: new Date().toISOString()
+          });
+          const authorization = [
+            observedStage(observe, { key: 'approval', origin: 'wallet_ui', errorCode: 'execution_failed' }, () =>
+              reviewed.submit()
+            ).catch(error => {
+              controller.abort();
+              throw error;
+            }),
+            releaseMainnetSendAuthorization(walletB.page, handle, {
+              checkpointPath: canary?.checkpointPath ?? STATE_PATH,
+              gatePath: gate,
+              signal: controller.signal,
+              persist: async authority => {
+                if (authority.orderId === undefined) throw new Error('Missing actual SDK PSWAP order identity');
+                const request = {
+                  ...authority,
+                  orderId: authority.orderId,
+                  minimumReceive: reviewed.minimumReceive,
+                  expiresAt: handle.expiresAt
+                };
+                if (leg === 'forward') {
+                  authorized.forwardRequestAuthority = request;
+                  authorized.forwardOrderId = request.orderId;
+                } else {
+                  authorized.reverseRequestAuthority = request;
+                  authorized.reverseOrderId = request.orderId;
+                }
+                if (canary) canary.beforeRelease(authorized);
+                else persist(authorized);
+              }
+            }).then(() => {
+              if (canary)
+                canary.observe(
+                  { outcome: 'authorization_released' },
+                  { key: 'execution', origin: 'wallet_assertion', status: 'passed' }
+                );
+            })
+          ];
+          if (canary) {
+            const results = await Promise.allSettled(authorization);
+            for (const result of results) if (result.status === 'rejected') throw result.reason;
+          } else {
+            await Promise.all(authorization);
+            observe(
+              { outcome: 'authorization_released' },
+              { key: 'execution', origin: 'wallet_assertion', status: 'passed' }
+            );
+          }
+          for (const key of ['proof', 'submission'] as const) {
+            observe(undefined, {
+              key,
+              origin: 'sdk_read',
+              status: 'unknown',
+              evidence: 'not_recorded',
+              reason: 'not_instrumented'
+            });
+          }
+          return snapshot;
+        } finally {
+          controller.abort();
+        }
+      };
+    },
+    () => {
+      if (canary) canary.unspent();
+      else {
+        authorized.phase = leg === 'forward' ? 'unspent' : 'forward-settled';
+        persist(authorized);
+      }
+    },
+    reviewRetryDeadline
+  );
+}
+
+const swapMode = process.env.MAINNET_SWAP_MODE;
+const testTitle =
+  swapMode === 'canary-recover'
+    ? 'real Guardian mainnet wallet reconciles the original canary order'
+    : swapMode === 'canary'
+      ? 'real Guardian mainnet wallet creates one directional canary order'
+      : 'real Guardian mainnet solver swaps out and back with recycled principal';
+
+test(testTitle, async ({ walletB }) => {
   test.setTimeout(1_800_000);
   if (process.env.E2E_NETWORK !== 'mainnet') throw new Error('The funded swap loop requires mainnet');
   const runId = process.env.GITHUB_RUN_ID;
   const mode = process.env.MAINNET_SWAP_MODE;
+  if (isCanaryMode(mode))
+    return runCanary(walletB, mode, {
+      registry,
+      evidence,
+      submit: submitAuthorizedSwap,
+      settle
+    });
   const key = process.env.E2E_MAINNET_GUARDIAN_KEY_PAIR;
   if (
     !runId ||
@@ -586,16 +1072,42 @@ test('real Guardian mainnet solver swaps out and back with recycled principal', 
     throw new Error('Missing explicit mainnet swap mode, workflow identity or Guardian key');
   if (process.env.GITHUB_RUN_ATTEMPT !== '1')
     throw new Error('Do not rerun funded workflow jobs; use a new serialized run to reconcile prior state');
-  await restoreMainnetLoopGuardian(walletB, key);
-  await walletB.refreshBalancesLanded(90_000);
+  const reportedLeg = mode === 'reverse' ? 'reverse' : 'forward';
+  await observedStage(
+    observeSwap(reportedLeg),
+    { key: 'wallet_session', origin: 'wallet_ui', errorCode: 'setup_failed' },
+    async () => {
+      await restoreMainnetLoopGuardian(walletB, key);
+      await walletB.refreshBalancesLanded(90_000);
+    }
+  );
   let state = loadMainnetSwapCheckpoint(STATE_PATH);
   const account = await walletB.getAccountAddress();
-  if (state && state.account !== account) throw new Error('The checkpoint belongs to a different Guardian account');
+  if (state && state.account !== account) {
+    if (mode === 'recover' || mode === 'authorize-recovery-return') {
+      observeSwap(reportedLeg, state)(undefined, {
+        key: 'recovery_gate',
+        origin: 'wallet_assertion',
+        status: 'failed',
+        errorCode: 'recovery_checkpoint_account_mismatch'
+      });
+    }
+    throw new Error('The checkpoint belongs to a different Guardian account');
+  }
   if (mode === 'authorize-recovery-return') {
     const replacement = process.env.MAINNET_SWAP_RETURN_REPLACEMENT_APPROVED === 'true';
     const first = process.env.MAINNET_SWAP_RECOVERY_RETURN_APPROVED === 'true';
-    if (first === replacement || !state?.forwardRequestAuthority)
+    if (first === replacement || !state?.forwardRequestAuthority) {
+      if (!first && !replacement) {
+        observeSwap('reverse', state)(undefined, {
+          key: 'recovery_gate',
+          origin: 'wallet_assertion',
+          status: 'failed',
+          errorCode: 'recovery_approval_missing'
+        });
+      }
       throw new Error('Missing distinct explicit recovery-return approval or original signed checkpoint');
+    }
     const original = state;
     const authority = state.forwardRequestAuthority;
     const scope: MainnetSwapPaybackScope = {
@@ -615,13 +1127,22 @@ test('real Guardian mainnet solver swaps out and back with recycled principal', 
     if (live.baseFee > BigInt(state.baseFee))
       throw new Error('Native fee increased beyond the original recovery budget');
     const before = await balances(walletB, state);
-    const quoted = await readLiveSwapLeg(live.service, state.request, state.offer, proof.amount);
+    const quoted = await readLiveSwapLeg(
+      live.service,
+      state.request,
+      state.offer,
+      proof.amount,
+      observeSwap('reverse', state)
+    );
     const floor =
       replacement &&
       state.reverseRequestAuthority &&
       BigInt(state.reverseRequestAuthority.minimumReceive) > BigInt(state.reverseMinimum)
         ? state.reverseRequestAuthority.minimumReceive
         : state.reverseMinimum;
+    const liveRequest = live.tokens.find(token => token.faucetId === original.request.faucetId);
+    if (!liveRequest) throw new Error('The recovery offer token has no live price');
+    assertRecoveryOfferMeetsWalletMinimum(holding(liveRequest), proof.amount);
     const allowedMinimum = replacement ? BigInt(floor) : minimumFirstSwapRecoveryReturn(state);
     if (quoted.minimumReceive < allowedMinimum) throw new Error('Recovery return quote exceeds the allowed shortfall');
     if (replacement) {
@@ -699,21 +1220,90 @@ test('real Guardian mainnet solver swaps out and back with recycled principal', 
       return;
     if (mainnetSwapNextAction(state) !== 'prepare')
       throw new Error('Previous principal is unresolved; refusing a new forward swap');
-    state = await prepare(walletB, runId, await registry(walletB));
-    persist(state);
+    const prepareTiming = nightlyDuration();
+    const authorized = await prepare(walletB, runId, await registry(walletB));
+    if (!authorized) {
+      if (process.env.GITHUB_ENV) appendFileSync(process.env.GITHUB_ENV, `MAINNET_SWAP_NO_FIT_RUN_ID=${runId}\n`);
+      test.skip(true, 'No solver round trip met the original quote and spending limits');
+      return;
+    }
+    persist(authorized);
+    if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, 'authorized=true\n');
+    observeSwap('forward', authorized)(
+      {
+        outcome: 'prepared',
+        offered: nightlyAmount(authorized.offer, BigInt(authorized.principal)),
+        minimum: nightlyAmount(authorized.request, BigInt(authorized.forwardMinimum))
+      },
+      { key: 'preparation', origin: 'wallet_assertion', status: 'passed', ...prepareTiming() }
+    );
     return;
   }
   if (!state) {
-    if (mode === 'recover' && process.env.MAINNET_SWAP_BOOTSTRAP === 'true') return;
+    if (mode === 'recover' && process.env.MAINNET_SWAP_BOOTSTRAP === 'true') {
+      observeSwap('forward')(
+        { recoveryEffect: 'no_work' },
+        {
+          key: 'cleanup',
+          status: 'passed',
+          origin: 'wallet_assertion'
+        }
+      );
+      return;
+    }
     throw new Error('Missing durable swap authorization; do not bootstrap over a previous attempt');
   }
-  if (mainnetSwapNextAction(state) === 'prepare') return;
+  if (mainnetSwapNextAction(state) === 'prepare') {
+    if (mode === 'recover') {
+      observeSwap('forward', state)(
+        { recoveryEffect: 'no_work' },
+        {
+          key: 'cleanup',
+          status: 'passed',
+          origin: 'wallet_assertion'
+        }
+      );
+    }
+    return;
+  }
   if (mainnetSwapNextAction(state) === 'stop')
     throw new Error('The checkpoint requires operator recovery before another spend');
   if (mode === 'recover') {
+    if (await closeHeldDust(walletB, state, runId)) return;
+    if (process.env.MAINNET_SWAP_PRIOR_FORWARD_UNSPENT === 'true') {
+      if (
+        !['45118679621', '48937151251', '49134684242', '49221248529'].includes(state.sourceRunId) ||
+        state.authorizationRunId !== state.sourceRunId ||
+        state.phase !== 'forward-authorized' ||
+        state.paidFees !== '0' ||
+        state.forwardRequestAuthority ||
+        state.reverseRequestAuthority ||
+        state.forwardOrderId ||
+        state.reverseOrderId
+      )
+        throw new Error('Audited Swap checkpoint no longer matches');
+      const live = await balances(walletB, state);
+      if (
+        live.offer !== BigInt(state.offer.balance) ||
+        live.request !== BigInt(state.request.balance) ||
+        live.native !== BigInt(state.native.balance)
+      )
+        throw new Error('Audited Swap custody changed');
+      state.phase = 'unspent';
+      persist(state);
+      return;
+    }
     if (state.phase === 'forward-authorized' && process.env.MAINNET_SWAP_PRIOR_FORWARD_ATTEMPTED === 'false') {
       state.phase = 'unspent';
       persist(state);
+      observeSwap('forward', state)(
+        { recoveryEffect: 'read_only' },
+        {
+          key: 'cleanup',
+          status: 'passed',
+          origin: 'wallet_assertion'
+        }
+      );
       return;
     }
     if (!process.env.GITHUB_OUTPUT) throw new Error('Missing workflow recovery output channel');
@@ -758,99 +1348,15 @@ test('real Guardian mainnet solver swaps out and back with recycled principal', 
   const leg = mode === 'forward' ? 'forward' : 'reverse';
   if (state.phase !== `${leg}-authorized` || state.authorizationRunId !== runId)
     throw new Error('This run has no authorization to submit that swap leg');
-  const authorized = state;
-  if (leg === 'forward' ? authorized.forwardOrderId !== undefined : authorized.reverseOrderId !== undefined)
-    throw new Error('This swap already has an order; reconcile it instead of submitting again');
-  const observed = await evidence(walletB);
-  if (
-    observed.orders.some(
-      row =>
-        row.account === authorized.account &&
-        row.initiatedAt >= Math.floor(Date.parse(authorized.createdAt) / 1000) - 30 &&
-        !authorized.knownOrderIds.includes(row.orderId) &&
-        !(leg === 'reverse' && row.orderId === authorized.forwardOrderId)
-    )
-  )
-    throw new Error('A new unaccounted order exists; refusing to sign');
-  const live = await runPreparedSwap(
-    async () => {
-      const snapshot = await registry(walletB);
-      const before = await balances(walletB, authorized);
-      const baseline =
-        leg === 'forward'
-          ? { offer: authorized.offer.balance, request: authorized.request.balance, native: authorized.native.balance }
-          : authorized.returnBaseline;
-      if (
-        !baseline ||
-        before.offer.toString() !== baseline.offer ||
-        before.request.toString() !== baseline.request ||
-        before.native.toString() !== baseline.native
-      )
-        throw new Error('Balances changed since swap authorization');
-      if (snapshot.baseFee > BigInt(authorized.baseFee))
-        throw new Error('Native fee increased beyond the authorization');
-      if (leg === 'forward' && Date.now() - Date.parse(authorized.pricedAt) > 5 * 60_000)
-        throw new Error('Forward authorization USD prices expired');
-      const offered = leg === 'forward' ? authorized.offer : authorized.request;
-      const requested = leg === 'forward' ? authorized.request : authorized.offer;
-      const amount = BigInt(leg === 'forward' ? authorized.principal : (authorized.returnAmount ?? '0'));
-      const minimum = BigInt(
-        leg === 'forward' ? authorized.forwardMinimum : (authorized.recoveryReturnMinimum ?? authorized.reverseMinimum)
-      );
-      const gate = process.env.MAINNET_SWAP_SDK_GATE;
-      if (!gate) throw new Error('Missing exact SDK swap authorization upload gate');
-      const reviewed = await prepareMainnetSwapReview(walletB, snapshot.service, offered, requested, amount, minimum);
-      const handle = await armMainnetSendAuthorization(walletB.page, {
-        kind: 'swap',
-        accountId: Address.fromBech32(authorized.account).accountId().toString(),
-        faucetId: offered.hex,
-        amount: amount.toString(),
-        requestedFaucetId: requested.hex,
-        requestedAmount: reviewed.minimumReceive,
-        expiresAt: mainnetSwapRequestExpiresAt(authorized, leg)
-      });
-      return async () => {
-        const controller = new AbortController();
-        try {
-          await Promise.all([
-            reviewed.submit().catch(error => {
-              controller.abort();
-              throw error;
-            }),
-            releaseMainnetSendAuthorization(walletB.page, handle, {
-              checkpointPath: STATE_PATH,
-              gatePath: gate,
-              signal: controller.signal,
-              persist: async authority => {
-                if (authority.orderId === undefined) throw new Error('Missing actual SDK PSWAP order identity');
-                const request = {
-                  ...authority,
-                  orderId: authority.orderId,
-                  minimumReceive: reviewed.minimumReceive,
-                  expiresAt: handle.expiresAt
-                };
-                if (leg === 'forward') {
-                  authorized.forwardRequestAuthority = request;
-                  authorized.forwardOrderId = request.orderId;
-                } else {
-                  authorized.reverseRequestAuthority = request;
-                  authorized.reverseOrderId = request.orderId;
-                }
-                persist(authorized);
-              }
-            })
-          ]);
-          return snapshot;
-        } finally {
-          controller.abort();
-        }
-      };
-    },
-    () => {
-      authorized.phase = leg === 'forward' ? 'unspent' : 'forward-settled';
-      persist(authorized);
-    }
-  );
+  const live = await submitAuthorizedSwap(walletB, state, leg).catch(async (error: unknown) => {
+    if (mode !== 'forward' || !(error instanceof MainnetSwapFloorUnavailable)) throw error;
+    const gate = process.env.MAINNET_SWAP_SDK_GATE;
+    if (!gate) throw new Error('Missing exact SDK swap authorization upload gate');
+    await publishVerifiedForwardUnspent(STATE_PATH, gate, runId);
+    test.skip(true, 'No solver quote held the original minimum');
+    return undefined;
+  });
+  if (!live) return;
   const result = await settle(walletB, state, leg);
   if (leg === 'forward') await authorizeReturn(state, runId, live, result);
   else completeReturn(state, result);

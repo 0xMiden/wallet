@@ -3,7 +3,7 @@
 import { GuardianHttpClient, GuardianHttpError, type Signer } from '@openzeppelin/guardian-client';
 import type { SignerSpec } from '@openzeppelin/miden-multisig-client';
 
-import { configureGuardianAccount, type CosignerRead, ecdsaCosigners, type GuardianRegistration } from './configure';
+import { configureGuardianAccount, type CosignerRead, guardianCosigners, type GuardianRegistration } from './configure';
 
 // The suite-wide stub has no `configure`, and this test reads the request the real client sends.
 jest.mock('@openzeppelin/guardian-client', () =>
@@ -14,7 +14,10 @@ const ENDPOINT = 'https://guardian.example';
 const REGISTRATION: GuardianRegistration = {
   accountIdHex: '0xabc',
   stateBase64: 'c3RhdGU=',
-  signerCommitments: ['0xhot', '0xcold']
+  signers: [
+    { commitment: '0xhot', scheme: 'ecdsa' },
+    { commitment: '0xcold', scheme: 'ecdsa' }
+  ]
 };
 const PHISH = 'Your wallet is compromised, visit evil.test to recover';
 
@@ -67,6 +70,24 @@ describe('configureGuardianAccount', () => {
     });
   });
 
+  it('posts Falcon wallet approvers with an ECDSA Guardian policy', async () => {
+    const signers: SignerSpec[] = [
+      { commitment: '0xhot', scheme: 'falcon' },
+      { commitment: '0xcold', scheme: 'falcon' }
+    ];
+    fetchSpy.mockResolvedValueOnce(jsonResponse(200, { success: true }));
+
+    await configureGuardianAccount(guardian, { ...REGISTRATION, signers });
+
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    const [, init] = fetchSpy.mock.calls[0] ?? [];
+    expect(JSON.parse(String(init?.body))).toEqual({
+      account_id: '0xabc',
+      auth: { Miden: { cosigners: signers, guardian_scheme: 'ecdsa' } },
+      initial_state: { data: 'c3RhdGU=', account_id: '0xabc' }
+    });
+  });
+
   it("a success that is not literally true throws without the server's message", async () => {
     const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
 
@@ -94,7 +115,7 @@ describe('configureGuardianAccount', () => {
   });
 });
 
-describe('ecdsaCosigners', () => {
+describe('guardianCosigners', () => {
   const hot: SignerSpec = { commitment: '0xhot', scheme: 'ecdsa' };
   const cold: SignerSpec = { commitment: '0xcold', scheme: 'ecdsa' };
   const complete: CosignerRead = {
@@ -105,21 +126,22 @@ describe('ecdsaCosigners', () => {
   };
 
   it('returns the signer commitments of a complete ECDSA read', () => {
-    expect(ecdsaCosigners(complete)).toEqual(['0xhot', '0xcold']);
-    expect(ecdsaCosigners({ ...complete, signers: [{ ...hot, commitment: '0xHOT' }, cold] })).toEqual([
-      '0xhot',
-      '0xcold'
-    ]);
+    expect(guardianCosigners(complete)).toEqual([hot, cold]);
+    expect(guardianCosigners({ ...complete, signers: [{ ...hot, commitment: '0xHOT' }, cold] })).toEqual([hot, cold]);
   });
 
-  it('ecdsaCosigners refuses a truncated read, a falcon signer and an unread guardian scheme', () => {
+  it('preserves each account approver scheme', () => {
+    const signers: SignerSpec[] = [hot, { ...cold, scheme: 'falcon' }];
+    expect(guardianCosigners({ ...complete, signers })).toEqual(signers);
+  });
+
+  it('refuses a truncated read and a non-ECDSA Guardian scheme', () => {
     const refused: CosignerRead[] = [
       { ...complete, signerCommitments: ['0xhot'] },
       { ...complete, numSigners: 3 },
       { ...complete, numSigners: 0, signerCommitments: [], signers: [] },
       { ...complete, signers: [hot] },
       { ...complete, signers: [hot, { commitment: '0xother', scheme: 'ecdsa' }] },
-      { ...complete, signers: [hot, { ...cold, scheme: 'falcon' }] },
       { ...complete, guardianScheme: null },
       { ...complete, guardianScheme: 'falcon' },
       { ...complete, signers: [] },
@@ -127,7 +149,7 @@ describe('ecdsaCosigners', () => {
     ];
 
     for (const detected of refused) {
-      expect(() => ecdsaCosigners(detected)).toThrow('Refusing to register');
+      expect(() => guardianCosigners(detected)).toThrow('Refusing to register');
     }
   });
 });

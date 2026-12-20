@@ -1,18 +1,16 @@
-import React, { FC, useCallback, useState } from 'react';
+import React, { FC } from 'react';
 
 import classNames from 'clsx';
 import { useTranslation } from 'react-i18next';
 
 import { Icon, IconName } from 'app/icons/v2';
-import { useUserVisibleError } from 'lib/telemetry/use-user-visible-error';
 import type { UpdateNotice } from 'lib/update/types';
+import { useUpdateActionState } from 'lib/update/use-update-action-state';
 
 export interface UpdateNotificationCardProps {
   notice: UpdateNotice;
   onDismiss: () => void;
 }
-
-type ActionState = 'idle' | 'loading' | 'failure';
 
 // Store destinations and reload behavior are client policy. Remote metadata
 // cannot replace these labels or select a different action.
@@ -29,20 +27,9 @@ const actionKey = (platform: UpdateNotice['platform']): string => {
 
 export const UpdateNotificationCard: FC<UpdateNotificationCardProps> = ({ notice, onDismiss }) => {
   const { t } = useTranslation();
-  const [actionState, setActionState] = useState<ActionState>('idle');
-  useUserVisibleError(actionState === 'failure' ? 'updateNotificationActionFailed' : null, 'inline');
-
-  const runAction = useCallback(async () => {
-    setActionState('loading');
-    try {
-      await notice.action();
-      setActionState('idle');
-    } catch {
-      setActionState('failure');
-    }
-  }, [notice]);
-
-  const actionLabel = actionState === 'failure' ? t('retry') : t(actionKey(notice.platform));
+  const { isLoading, isFailure, buttonLabel, runAction } = useUpdateActionState({
+    actionLabelKey: actionKey(notice.platform)
+  });
 
   return (
     // Urgency selects only fixed local styles. It never removes dismissal,
@@ -74,19 +61,19 @@ export const UpdateNotificationCard: FC<UpdateNotificationCardProps> = ({ notice
               ? t('updateNotificationReleaseNotes', { summary: notice.summary })
               : t('updateNotificationGenericSummary')}
           </p>
-          {actionState === 'failure' && (
+          {isFailure && (
             <p className="mt-2 text-xs font-medium text-status-negative">{t('updateNotificationActionFailed')}</p>
           )}
           <button
             type="button"
             data-testid="update-notification-action"
-            disabled={actionState === 'loading'}
-            aria-label={actionState === 'loading' ? t('updateNotificationActionInProgress') : actionLabel}
-            onClick={() => void runAction()}
+            disabled={isLoading}
+            aria-label={buttonLabel}
+            onClick={() => void runAction(notice.action)}
             className="mt-3 inline-flex min-h-9 items-center justify-center gap-2 rounded-full bg-accent-primary px-4 text-sm font-bold text-text-on-accent disabled:cursor-wait disabled:opacity-70"
           >
-            {actionState === 'loading' && <Icon name={IconName.Loader} size="xs" className="animate-spin" />}
-            {actionState === 'loading' ? t('updateNotificationActionInProgress') : actionLabel}
+            {isLoading && <Icon name={IconName.Loader} size="xs" className="animate-spin" />}
+            {buttonLabel}
           </button>
         </div>
         <button

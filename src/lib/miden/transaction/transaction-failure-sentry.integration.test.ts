@@ -1,6 +1,6 @@
 import { Capacitor, registerPlugin } from '@capacitor/core';
 
-import { StaleProofError } from 'lib/miden/guardian/proof-freshness';
+import { ProofFreshnessUnknownError, StaleProofError } from 'lib/miden/guardian/proof-freshness';
 import * as Repo from 'lib/miden/repo';
 import { captureCrash } from 'lib/telemetry/crash';
 import { reportTransactionFailure } from 'lib/telemetry/transaction-failure';
@@ -170,6 +170,7 @@ describe('committed terminal transaction failure reports', () => {
     ['the node check of an unconsumed note', TRANSACTION_INTERRUPTED_ERROR, 'consume_not_landed'],
     ['the node check of an invalid note', INVALID_NOTE_ERROR, 'note_invalid'],
     ['a proof that kept going stale', new StaleProofError(), 'stale_proof'],
+    ['an unreadable chain tip', new ProofFreshnessUnknownError(), 'proof_freshness_unknown'],
     ['the rotation gate', new RotationGateConsumeRefusal(ROTATION_PENDING_CONSUME_ERROR), 'rotation_key_pending'],
     [
       'the rotation claim of a vanished note',
@@ -573,6 +574,56 @@ describe('committed terminal transaction failure reports', () => {
     );
   });
 
+  it.each([
+    ['falls back to the stored xReserve route', 'usdcx', 'xreserve', undefined, 'xreserve'],
+    ['falls back to the stored CCTP route', 'usdcx', 'cctp-executor', undefined, 'cctp_executor'],
+    ['preserves an explicit route over the stored route', 'usdcx', 'xreserve', 'unrecorded', 'unrecorded'],
+    ['omits a missing stored route', 'usdcx', undefined, undefined, undefined],
+    ['omits an unknown stored route', 'usdcx', 'unknown-route', undefined, undefined],
+    ['ignores the stored USDCx route for another provider', 'epoch', 'xreserve', undefined, undefined]
+  ] as const)(
+    '%s in terminal bridge failure reports',
+    async (_name, provider, storedRoute, reportedRoute, expected) => {
+      const error = 'Wallet deposit request failed';
+      const cause = new Error('RPC request failed');
+      const usdcxSource = storedRoute
+        ? { route: storedRoute, attestationApi: 'https://private-source.invalid' }
+        : undefined;
+      await Repo.transactions.put({
+        ...phased('bridged-receive', 'submitting'),
+        extraInputs: { phase: 'submitting', provider, usdcxSource, sourceAddress: 'private-source-address' }
+      });
+
+      await updateBridgedReceivePhase('tx', 'failed', {
+        error,
+        failure: {
+          step: 'wallet_deposit',
+          requestClient: 'wagmi',
+          cause,
+          ...(reportedRoute === undefined ? {} : { sourceRoute: reportedRoute })
+        }
+      });
+
+      expect(report).toHaveBeenCalledTimes(1);
+      expect(report.mock.calls[0]?.[0]).toStrictEqual({
+        point: 'bridge_receive_settlement',
+        type: 'bridged-receive',
+        stage: 'proving',
+        delegateTransaction: true,
+        diagnostics: undefined,
+        lastDeferral: undefined,
+        error,
+        bridgeReceive: {
+          route: provider,
+          step: 'wallet_deposit',
+          requestClient: 'wagmi',
+          cause,
+          ...(expected === undefined ? {} : { sourceRoute: expected })
+        }
+      });
+    }
+  );
+
   describe('ephemeral native request failures', () => {
     const expectedSnapshot: ReownNativeFailure = {
       nativeOrigin: 'wallet_error',
@@ -659,16 +710,17 @@ describe('committed terminal transaction failure reports', () => {
       expectNoPersistedNativeFailure(persisted);
     });
 
-    it('does not report or persist a marked failure on a restored inbound bridge', async () => {
+    // A restored row is a receipt of another device or an earlier wallet. `updateBridgedReceivePhase` refuses it,
+    // so a failure this device sees neither changes the receipt nor reaches a crash report.
+    it('does not report a marked failure on a restored inbound bridge and leaves its receipt as restored', async () => {
       const caught = await nativeApprovalRejection();
-      await Repo.transactions.put(
-        row({
-          type: 'bridged-receive',
-          status: ITransactionStatus.Completed,
-          restoredFromBackup: true,
-          extraInputs: { phase: 'submitting', provider: 'usdcx' }
-        })
-      );
+      const restored = row({
+        type: 'bridged-receive',
+        status: ITransactionStatus.Completed,
+        restoredFromBackup: true,
+        extraInputs: { phase: 'submitting', provider: 'usdcx' }
+      });
+      await Repo.transactions.put(restored);
       const failure = {
         error: 'Request expired',
         failure: { step: 'wallet_approve', cause: caught }
@@ -677,33 +729,25 @@ describe('committed terminal transaction failure reports', () => {
       await updateBridgedReceivePhase('tx', 'failed', failure);
 
       const persisted = await Repo.transactions.get('tx');
-      expect(persisted).toMatchObject({
-        restoredFromBackup: true,
-        error: 'Request expired',
-        extraInputs: { phase: 'failed', provider: 'usdcx', error: 'Request expired' }
-      });
+      expect(persisted).toEqual(restored);
       if (persisted === undefined) throw new Error('Expected a persisted restored inbound bridge');
       expectNoPersistedNativeFailure(persisted);
       expect(report).not.toHaveBeenCalled();
     });
   });
 
-  it('fails a restored inbound bridge the reconciler cannot verify without reporting it', async () => {
-    await Repo.transactions.put(
-      row({
-        type: 'bridged-receive',
-        status: ITransactionStatus.Completed,
-        restoredFromBackup: true,
-        extraInputs: { phase: 'submitting', provider: 'usdcx' }
-      })
-    );
+  it('leaves a restored inbound bridge the reconciler cannot verify as restored, without a report', async () => {
+    const restored = row({
+      type: 'bridged-receive',
+      status: ITransactionStatus.Completed,
+      restoredFromBackup: true,
+      extraInputs: { phase: 'submitting', provider: 'usdcx' }
+    });
+    await Repo.transactions.put(restored);
 
     await updateBridgedReceivePhase('tx', 'failed', { error: 'delivery could not be verified' });
 
-    expect(await Repo.transactions.get('tx')).toMatchObject({
-      error: 'delivery could not be verified',
-      extraInputs: { phase: 'failed', provider: 'usdcx' }
-    });
+    expect(await Repo.transactions.get('tx')).toEqual(restored);
     expect(report).not.toHaveBeenCalled();
   });
 
@@ -1106,7 +1150,7 @@ it.each([false, true])('uses only earlier exact gate membership at committed exp
   const waiting = row({ id: 'queue-member', status: ITransactionStatus.Queued, initiatedAt: now, queuedSeq: 1 });
   await Repo.transactions.put(waiting);
   await Repo.transactions.put(row({ id: 'active', processingStartedAt: now }));
-  const queries = jest.spyOn(Repo.transactions, 'filter');
+  const queries = jest.spyOn(Repo.transactions.core, 'openCursor');
   try {
     await generateTransactionsLoop(async () => new Uint8Array(), false, {
       getAccounts: async () => [],
@@ -1121,7 +1165,9 @@ it.each([false, true])('uses only earlier exact gate membership at committed exp
     } finally {
       clock.mockRestore();
     }
-    expect(queries).toHaveBeenCalledTimes(4);
+    // 4 readTransactionIndexChunks status passes across the loop and reaper (1+1+1+1).
+    const statusReads = queries.mock.calls.filter(([req]) => req.query.index.name === 'status');
+    expect(statusReads).toHaveLength(4);
     expect(report).toHaveBeenCalledTimes(1);
     expect(report).toHaveBeenCalledWith(
       expect.objectContaining({

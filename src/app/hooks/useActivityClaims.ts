@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 
 import { useClaimNotes } from 'app/hooks/useClaimNotes';
 import useNativeFeeFaucetId from 'app/hooks/useNativeFeeFaucetId';
-import useVerificationBaseFee from 'app/hooks/useVerificationBaseFee';
+import useVerificationBaseFee, { useClaimFloorBaseFee } from 'app/hooks/useVerificationBaseFee';
 import type { PendingActivityItem, PendingActivityStatus } from 'app/templates/history/PendingActivityCard';
 import { subscribeToLiveQuery } from 'lib/dexie-live-query';
 import {
@@ -19,17 +19,22 @@ import { agglayerDeliverySenders } from 'lib/miden/activity/bridge-in';
 import { ITransaction, ITransactionStatus } from 'lib/miden/db/types';
 import { claimFeeShortfalls } from 'lib/miden/fees/spendable';
 import { useAllBalances, useAllTokensBaseMetadata, useMidenContext } from 'lib/miden/front';
+import { autoConsumedNoteIds, usePeerSwapPaybackNowSec } from 'lib/miden/front/auto-managed-notes';
 import { groupNotesForClaim } from 'lib/miden/front/claim-groups';
 import { reportNoteClaim } from 'lib/miden/front/claim-telemetry';
-import type { ClaimableNoteWithMetadata } from 'lib/miden/front/claimable-notes';
+import type { ClaimableNoteWithMetadata, ScopedClaimableNotesRead } from 'lib/miden/front/claimable-notes';
 import { zustandProvider } from 'lib/miden/front/guardian-sync';
+import { useFailedNoteClaims } from 'lib/miden/front/useFailedNoteClaims';
 import * as Repo from 'lib/miden/repo';
+import { sameWalletAccountId } from 'lib/miden/sdk/helpers';
+import { peerSwapPaybackHoldUntil } from 'lib/miden/swap/classification';
 import { ClaimFeeRefusedError } from 'lib/miden/transaction/claim-fee';
 import { isGuardianHoldRetryError, retryRefusalText } from 'lib/miden/transaction/retry-refusal';
 import { shownSubmissionFeedback, type SubmissionFeedback } from 'lib/miden/transaction/submission-feedback';
 import { keptCandidateHoldUntil, nowSeconds } from 'lib/miden/transaction/verdict-rules';
 import { getEffectiveNetworkName, getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
 import { isExtension } from 'lib/platform';
+import { isAutoConsumeEnabled } from 'lib/settings/helpers';
 import { safeOwnDiagnosticData } from 'lib/telemetry/closed-root-diagnostics';
 import { classifyUiFailure, snapshotPendingRetry } from 'lib/telemetry/ui-producer-diagnostics';
 
@@ -50,9 +55,11 @@ type FeeSnapshot = {
   baseFee: number | null;
   balancesLoading: boolean;
 };
-type ClaimAttempt = PendingActivityItem & { feeRefusedAt?: FeeSnapshot };
+// `failedAt` (seconds) dates a refusal that wrote no row, the one failure with no row to order it by.
+type ClaimAttempt = PendingActivityItem & { feeRefusedAt?: FeeSnapshot; failedAt?: number };
 type RetryFailure = { message: string; metHold?: true } & NonNullable<PendingActivityItem['failure']>;
 type Attempts = ReadonlyMap<string, ClaimAttempt>;
+type ClaimOrigin = { noteId: string; origin: string };
 type ClaimSlot = {
   attempts: Attempts;
   busy: Set<string>;
@@ -140,9 +147,9 @@ export function __resetActivityClaimsForTest(): void {
   slots.clear();
 }
 
-export function useActivityClaims() {
+export function useActivityClaims(sharedRead?: ScopedClaimableNotesRead) {
   const { t } = useTranslation();
-  const claim = useClaimNotes();
+  const claim = useClaimNotes(sharedRead);
   const { signTransaction } = useMidenContext();
   const nativeFaucetId = useNativeFeeFaucetId();
   const allTokensBaseMetadata = useAllTokensBaseMetadata();
@@ -150,7 +157,20 @@ export function useActivityClaims() {
   const verificationBaseFee = useVerificationBaseFee();
   // Before the first balance read lands the rows are a zero placeholder, which would refuse every claim.
   const feeGateBaseFee = balancesLoading ? null : verificationBaseFee;
-  const key = `${claim.account.publicKey}|${getEffectiveRpcUrl()}|${getEffectiveNetworkName()}`;
+  const accountId = claim.account.publicKey;
+  const key = `${accountId}|${getEffectiveRpcUrl()}|${getEffectiveNetworkName()}`;
+  // The last failed claim of each listed note, read live from the queue's rows: its card shows the row's own reason.
+  const listedNoteIds = useMemo(() => claim.safeClaimableNotes.map(note => note.id), [claim.safeClaimableNotes]);
+  const failedNoteClaims = useFailedNoteClaims(accountId, listedNoteIds);
+  // The notes that the native auto-consumers claim again without the user, judged as the Home surfaces judge them.
+  // Only for these notes does a card give the time of the next automatic attempt. A rotation-pending account's native
+  // notes are the rotation gate's to claim (#805), so no card promises an attempt for them.
+  const claimFloorBaseFee = useClaimFloorBaseFee();
+  const autoConsumeEnabled = isAutoConsumeEnabled() && claim.account.requiresHotKeyRotation !== true;
+  const unattendedNoteIds = useMemo(
+    () => autoConsumedNoteIds(claim.safeClaimableNotes, nativeFaucetId, autoConsumeEnabled, claimFloorBaseFee),
+    [claim.safeClaimableNotes, nativeFaucetId, autoConsumeEnabled, claimFloorBaseFee]
+  );
   const attempts = useSyncExternalStore(subscribe, () => slots.get(key)?.attempts ?? noAttempts);
   const setAttempts = (update: (previous: Attempts) => Attempts) => updateAttempts(key, update);
   // Notes whose claim is being queued right now. Once queued, the attempt's
@@ -214,40 +234,78 @@ export function useActivityClaims() {
     .join(',');
   const [heldTxIds, setHeldTxIds] = useState<ReadonlySet<string>>(new Set());
   const [retryErrors, setRetryErrors] = useState<ReadonlyMap<string, RetryFailure>>(new Map());
-  // Rows the queue put back after a Guardian 409 (#1666), as of the last emission for this slot: another account,
-  // endpoint or network reuses no wait, and nothing watched means none is known.
-  const [guardianWait, setGuardianWait] = useState<{ key: string; txIds: ReadonlySet<string> }>({
+  // Queue waits belong to the account, endpoint and network that observed the row.
+  const [queueWait, setQueueWait] = useState<{
+    key: string;
+    guardian: ReadonlySet<string>;
+    automaticRetry: ReadonlySet<string>;
+  }>({ key, guardian: new Set(), automaticRetry: new Set() });
+  const [failedClaims, setFailedClaims] = useState<{ key: string; txIds: ReadonlySet<string> }>({
     key,
     txIds: new Set()
   });
   const [submissionByTx, setSubmissionByTx] = useState<ReadonlyMap<string, SubmissionFeedback>>(() => new Map());
   const [holdByTx, setHoldByTx] = useState<ReadonlyMap<string, number>>(() => new Map());
+  const [originByTx, setOriginByTx] = useState<{ key: string; values: ReadonlyMap<string, ClaimOrigin> }>();
 
   useEffect(() => {
     if (!watchedTxIds) {
-      setGuardianWait(previous => (previous.txIds.size === 0 ? previous : { key, txIds: new Set() }));
+      setQueueWait(previous =>
+        previous.guardian.size === 0 && previous.automaticRetry.size === 0
+          ? previous
+          : { key, guardian: new Set(), automaticRetry: new Set() }
+      );
+      setFailedClaims(previous => (previous.txIds.size === 0 ? previous : { key, txIds: new Set() }));
       setSubmissionByTx(previous => (previous.size === 0 ? previous : new Map()));
       setHoldByTx(previous => (previous.size === 0 ? previous : new Map()));
+      setOriginByTx(undefined);
       return;
     }
     const txIds = watchedTxIds.split(',');
+    const watched = new Set(txIds);
     let latestRows: ITransaction[] | undefined;
     let holdEnds: ReturnType<typeof setTimeout> | undefined;
     const publish = (rows: ITransaction[]) => {
       latestRows = rows;
       clearTimeout(holdEnds);
+      const present = new Set(rows.map(tx => tx.id));
       const settled = new Map<string, Pick<PendingActivityItem, 'status' | 'claimedAt' | 'submission'>>();
       const failedRows = new Map<string, ITransaction>();
+      const failedClaimIds = new Set<string>();
       const held = new Set<string>();
-      const waiting = new Set<string>();
+      const guardian = new Set<string>();
+      const automaticRetry = new Set<string>();
       const submissions = new Map<string, SubmissionFeedback>();
       const holds = new Map<string, number>();
+      const origins = new Map<string, ClaimOrigin>();
       const nowSec = nowSeconds();
       for (const tx of rows) {
+        if (
+          tx.type === 'consume' &&
+          tx.initiatingDappOrigin &&
+          !tx.restoredFromBackup &&
+          !tx.recovered &&
+          sameWalletAccountId(tx.accountId, accountId)
+        ) {
+          const noteId = tx.noteIds ? (tx.noteIds.length === 1 ? tx.noteIds[0] : undefined) : tx.noteId;
+          if (noteId) origins.set(tx.id, { noteId, origin: tx.initiatingDappOrigin });
+        }
         const feedback = shownSubmissionFeedback(tx);
         if (feedback !== undefined) submissions.set(tx.id, feedback);
-        if (tx.status === ITransactionStatus.Queued && tx.guardianBusy === true) {
-          waiting.add(tx.id);
+        if (tx.status === ITransactionStatus.Queued) {
+          if (tx.guardianBusy === true) guardian.add(tx.id);
+          else if (
+            tx.type === 'consume' &&
+            tx.consumeEntryPoint === 'claim_all' &&
+            tx.lastDeferral !== undefined &&
+            tx.lastDeferral !== 'wallet_locked' &&
+            tx.awaitingRecoverySeed !== true &&
+            Number.isFinite(tx.nextEligibleAt) &&
+            tx.stageTimestamps?.syncing === undefined
+          ) {
+            // Requeue clears the stage stamps. Pickup stamps syncing before the status advances.
+            automaticRetry.add(tx.id);
+          }
         } else if (tx.status === ITransactionStatus.Completed) {
           settled.set(tx.id, { status: 'claimed', claimedAt: tx.completedAt, submission: undefined });
         } else if (tx.status === ITransactionStatus.Failed || tx.status === ITransactionStatus.Unconfirmed) {
@@ -261,15 +319,32 @@ export function useActivityClaims() {
               submission: feedback
             });
             failedRows.set(tx.id, tx);
+            if (tx.type === 'consume') failedClaimIds.add(tx.id);
           }
         }
       }
+      setFailedClaims(previous =>
+        previous.key === key && sameIds(previous.txIds, failedClaimIds) ? previous : { key, txIds: failedClaimIds }
+      );
       setSubmissionByTx(previous => (sameFeedback(previous, submissions) ? previous : submissions));
       setHoldByTx(previous => (sameHolds(previous, holds) ? previous : holds));
+      setOriginByTx(previous => {
+        if (origins.size === 0) return undefined;
+        return previous?.key === key &&
+          previous.values.size === origins.size &&
+          [...origins].every(([id, value]) => {
+            const old = previous.values.get(id);
+            return old?.noteId === value.noteId && old.origin === value.origin;
+          })
+          ? previous
+          : { key, values: origins };
+      });
       // Every emission lists every watched row; an unchanged set keeps its identity so the items do not rebuild.
       setHeldTxIds(previous => (sameIds(previous, held) ? previous : held));
-      setGuardianWait(previous =>
-        previous.key === key && sameIds(previous.txIds, waiting) ? previous : { key, txIds: waiting }
+      setQueueWait(previous =>
+        previous.key === key && sameIds(previous.guardian, guardian) && sameIds(previous.automaticRetry, automaticRetry)
+          ? previous
+          : { key, guardian, automaticRetry }
       );
       // A refusal describes the hold it met: it ends with that hold, and once the row moves on it must not return with
       // a later one.
@@ -286,6 +361,13 @@ export function useActivityClaims() {
         let next: Map<string, PendingActivityItem> | undefined;
         for (const [noteId, item] of previous) {
           if (item.txId === undefined) continue;
+          // The queue removed the row of this claim: another device of the account has it (multi-device). The attempt
+          // ends with its row, and the card follows the note again. Only a row that this subscription watches.
+          if (item.status === 'claiming' && watched.has(item.txId) && !present.has(item.txId)) {
+            next ??= new Map(previous);
+            next.delete(noteId);
+            continue;
+          }
           if (item.status === 'failed') {
             // The failure itself stays one object, or the card would restart its report on every re-read.
             const submission = submissions.get(item.txId);
@@ -331,14 +413,19 @@ export function useActivityClaims() {
       document.removeEventListener('visibilitychange', resample);
       unsubscribe();
     };
-  }, [watchedTxIds, key]);
+  }, [watchedTxIds, key, accountId]);
+
+  const peerHoldNowSec = usePeerSwapPaybackNowSec(claim.safeClaimableNotes);
 
   const items = useMemo(() => {
     // A refusal belongs to the held claim whose Retry met it: once the row settles or runs again it no longer applies.
     const rowFields = (
       status: PendingActivityStatus,
       txId: string | undefined
-    ): Pick<PendingActivityItem, 'held' | 'retryError' | 'failure' | 'guardianBusy' | 'submission' | 'holdUntil'> => {
+    ): Pick<
+      PendingActivityItem,
+      'held' | 'retryError' | 'failure' | 'guardianBusy' | 'automaticRetryQueued' | 'submission' | 'holdUntil'
+    > => {
       if (txId === undefined) return {};
       const submission = submissionByTx.get(txId);
       const holdUntil = holdByTx.get(txId);
@@ -346,10 +433,11 @@ export function useActivityClaims() {
       if (status === 'failed') return { ...hold, ...(submission === undefined ? {} : { submission }) };
       if (status !== 'claiming') return {};
       if (!heldTxIds.has(txId)) {
-        const guardianBusy = guardianWait.key === key && guardianWait.txIds.has(txId);
-        if (!guardianBusy && submission === undefined) return {};
+        const guardianBusy = queueWait.key === key && queueWait.guardian.has(txId);
+        const automaticRetryQueued = queueWait.key === key && queueWait.automaticRetry.has(txId);
         return {
           ...(guardianBusy ? { guardianBusy: true as const } : {}),
+          ...(automaticRetryQueued ? { automaticRetryQueued: true as const } : {}),
           ...(submission !== undefined ? { submission } : {})
         };
       }
@@ -366,9 +454,12 @@ export function useActivityClaims() {
     };
     const result = new Map<string, PendingActivityItem>();
     for (const note of claim.safeClaimableNotes) {
+      // The note snapshot can still say claiming after its watched claim has settled.
+      const failedClaim =
+        failedClaims.key === key && note.claimingTxId !== undefined && failedClaims.txIds.has(note.claimingTxId);
       let status: PendingActivityStatus = 'pending';
       switch (true) {
-        case note.isBeingClaimed:
+        case note.isBeingClaimed && !failedClaim:
           status = 'claiming';
           break;
         // The check holds back a note until its state is known; a cached note cannot be accepted, so it stays listed.
@@ -378,14 +469,23 @@ export function useActivityClaims() {
         case claim.invalidNoteIds.has(note.id):
           status = 'unavailable';
           break;
-        case claim.retriableNoteIds.has(note.id):
+        case failedClaim || claim.retriableNoteIds.has(note.id):
           status = 'failed';
           break;
       }
       const txId = note.claimingTxId ?? (status === 'failed' ? claim.retriableTxIds.get(note.id) : undefined);
-      result.set(note.id, { note, status, txId, ...rowFields(status, txId) });
+      const peerPaybackHoldUntil =
+        status === 'pending' || status === 'failed' ? peerSwapPaybackHoldUntil(note, peerHoldNowSec) : undefined;
+      result.set(note.id, {
+        note,
+        status,
+        txId,
+        ...(peerPaybackHoldUntil === undefined ? {} : { peerPaybackHoldUntil }),
+        ...rowFields(status, txId)
+      });
     }
     for (const [id, attempt] of attempts) {
+      const { failedAt: attemptFailedAt, ...attemptItem } = attempt;
       const current = result.get(id);
       if (
         attempt.feeRefusedAt !== undefined &&
@@ -399,9 +499,40 @@ export function useActivityClaims() {
       // Claimed receipts and queued claims outlive the note on purpose.
       if (attempt.status === 'failed' && (!current || (current.status !== 'pending' && current.status !== 'failed')))
         continue;
-      result.set(id, { ...attempt, note: current?.note ?? attempt.note, ...rowFields(attempt.status, attempt.txId) });
+      // A newer claim of the note failed since this attempt (an unattended retry): its row is the item's own, and the
+      // note's latest failure names it, so the card shows that claim's reason and next attempt, not this attempt's. An
+      // attempt with a row is older when the latest failure names another row; a refusal that wrote no row is older
+      // when that failure came after it or in the same second (both times are whole seconds).
+      const latestFailure = failedNoteClaims.get(id);
+      if (
+        attempt.status === 'failed' &&
+        current?.status === 'failed' &&
+        current.txId !== undefined &&
+        latestFailure?.claimId === current.txId &&
+        (attempt.txId !== undefined
+          ? current.txId !== attempt.txId
+          : attemptFailedAt !== undefined && latestFailure.failedAt >= attemptFailedAt)
+      )
+        continue;
+      const effectiveNote = current?.note ?? attempt.note;
+      const peerPaybackHoldUntil =
+        attempt.status === 'pending' || attempt.status === 'failed'
+          ? peerSwapPaybackHoldUntil(effectiveNote, peerHoldNowSec)
+          : undefined;
+      delete attemptItem.peerPaybackHoldUntil;
+      result.set(id, {
+        ...attemptItem,
+        note: effectiveNote,
+        ...(peerPaybackHoldUntil === undefined ? {} : { peerPaybackHoldUntil }),
+        ...rowFields(attempt.status, attempt.txId)
+      });
     }
-    const built = [...result.values()];
+    const built = [...result.values()].map(item => {
+      if (originByTx?.key !== key || !item.txId || (item.status !== 'claiming' && item.status !== 'failed'))
+        return item;
+      const match = originByTx.values.get(item.txId);
+      return match?.noteId === item.note.id ? { ...item, initiatingDappOrigin: match.origin } : item;
+    });
     // Each card's Accept claims its note alone, after whatever is already queued.
     const gated = built.filter(
       item => (item.status === 'pending' || item.status === 'failed') && item.note.fromCache !== true
@@ -416,7 +547,14 @@ export function useActivityClaims() {
     const refusedById = new Map(gated.map((item, index) => [item.note.id, refused[index] === true]));
     return built.map(item => {
       const cannotPayFee = item.cannotPayFee === true || refusedById.get(item.note.id);
-      return cannotPayFee === undefined ? item : { ...item, cannotPayFee };
+      const withFee = cannotPayFee === undefined ? item : { ...item, cannotPayFee };
+      // Only the failure that this card's own row recorded has a reason to show. A claim that the queue refused before
+      // it wrote a row has no `txId`, and an Unconfirmed row that reads as failed is not the Failed row: an older row's
+      // reason would not be the reason of this failure.
+      const noteFailure = withFee.status === 'failed' ? failedNoteClaims.get(item.note.id) : undefined;
+      const claimFailure = noteFailure?.claimId === withFee.txId ? noteFailure : undefined;
+      if (claimFailure === undefined) return withFee;
+      return { ...withFee, claimFailure, unattendedRetry: unattendedNoteIds.has(item.note.id) };
     });
   }, [
     claim.safeClaimableNotes,
@@ -426,15 +564,20 @@ export function useActivityClaims() {
     claim.retriableTxIds,
     attempts,
     heldTxIds,
-    guardianWait,
+    queueWait,
+    failedClaims,
     submissionByTx,
     holdByTx,
+    originByTx,
     key,
     retryErrors,
     balances,
     nativeFaucetId,
     feeGateBaseFee,
-    feeSnapshot
+    feeSnapshot,
+    peerHoldNowSec,
+    failedNoteClaims,
+    unattendedNoteIds
   ]);
 
   // Which of `transactions` are certain to fail on the fee when queued after `ahead`.
@@ -456,7 +599,16 @@ export function useActivityClaims() {
     // cannot start a claim. The live read replaces it within one poll lap.
     if (note.fromCache) return;
     const item = items.find(candidate => candidate.note.id === note.id);
-    if (!item || (item.status !== 'pending' && item.status !== 'failed') || busy.has(note.id)) return;
+    if (
+      !item ||
+      (item.status !== 'pending' && item.status !== 'failed') ||
+      item.note.fromCache ||
+      item.holdUntil !== undefined ||
+      item.peerPaybackHoldUntil !== undefined ||
+      peerSwapPaybackHoldUntil(item.note, nowSeconds()) !== undefined ||
+      busy.has(note.id)
+    )
+      return;
     // The card withholds Accept, so this is a tap that raced the balance landing.
     if (item.cannotPayFee === true) return;
     busy.add(note.id);
@@ -479,6 +631,7 @@ export function useActivityClaims() {
         new Map(previous).set(note.id, {
           note,
           status: 'failed',
+          failedAt: nowSeconds(),
           failure: noteClaimFailure('queue_single', classifyUiFailure(error))
         })
       );
@@ -503,7 +656,15 @@ export function useActivityClaims() {
       // Same gate as `accept`: unconfirmed cache entries are never claimed.
       if (note.fromCache) return false;
       const item = items.find(candidate => candidate.note.id === note.id);
-      return item !== undefined && (item.status === 'pending' || item.status === 'failed') && !busy.has(note.id);
+      return (
+        item !== undefined &&
+        (item.status === 'pending' || item.status === 'failed') &&
+        !item.note.fromCache &&
+        item.holdUntil === undefined &&
+        item.peerPaybackHoldUntil === undefined &&
+        peerSwapPaybackHoldUntil(item.note, nowSeconds()) === undefined &&
+        !busy.has(note.id)
+      );
     });
     if (accepted.length === 0) return;
     for (const note of accepted) busy.add(note.id);
@@ -578,6 +739,7 @@ export function useActivityClaims() {
             next.set(note.id, {
               note,
               status: 'failed',
+              failedAt: nowSeconds(),
               failure: noteClaimFailure('queue_batch', classifyUiFailure(error))
             });
           }

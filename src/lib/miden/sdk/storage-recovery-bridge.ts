@@ -24,13 +24,18 @@ export async function reportSdkStorageFailure(): Promise<void> {
   await markWalletStorageUnavailable();
 }
 
-export async function retainIncomingNotes(batch: { notes: readonly Uint8Array[] }, rpc: string): Promise<void> {
+export async function retainIncomingNotes(
+  batch: { notes: readonly Uint8Array[] },
+  rpc: string,
+  opId?: string
+): Promise<void> {
   if (getEffectiveRpcUrl() !== rpc) throw new Error('The wallet network changed');
   const notes = batch.notes.map(u8ToB64);
   if (inOffscreenDocument()) {
     const response: unknown = await chrome.runtime.sendMessage({
       target: SW_TARGET,
       type: OFFSCREEN_RETAIN_RECOVERY_NOTES,
+      op_id: opId,
       scope: rpc,
       notes
     });

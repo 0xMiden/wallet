@@ -36,17 +36,18 @@ import java.security.PublicKey
 import java.security.SecureRandom
 import java.security.spec.MGF1ParameterSpec
 import javax.crypto.Cipher
+import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.OAEPParameterSpec
 import javax.crypto.spec.PSource
+import javax.crypto.spec.SecretKeySpec
 
 // Per-account Guardian "hot" signing key (3-key migration, Phase 4b — Android
 // counterpart of ios/App/App/HotKeyPlugin.swift).
 //
 // SECURITY MODEL — hardware-WRAPPED at rest, not hardware-held signing. The
-// k256 scalar is generated in app memory, wrapped under a non-exportable
-// Keystore RSA key, and unwrapped back into app memory for every sign/reveal
-// (Android Keystore cannot run secp256k1/Keccak itself). The Keystore
-// guarantee covers the RSA wrapper key only; the plaintext scalar transiently
+// signing secret is generated in app memory, wrapped under a non-exportable
+// Keystore RSA key, and unwrapped back into app memory for every sign/reveal.
+// The Keystore guarantee covers the RSA wrapper key only; the plaintext secret transiently
 // exists in the app process and is zeroed best-effort. Do not describe this
 // key to users or servers as "never leaves secure hardware", and do not treat
 // publicKeyHex as an attestation of hardware backing.
@@ -61,9 +62,10 @@ import javax.crypto.spec.PSource
 //     per-use auth would loop BiometricPrompt (see generateRsaWrapperKey).
 //     Legacy keys from older builds ARE auth-bound and take a prompt
 //     fallback until rotated. revealHotKey (but not sign — autosync) demands
-//     fresh user presence via BiometricPrompt before returning the scalar.
+//     fresh user presence via BiometricPrompt before returning the secret.
 //   - Returned ciphertext is "<b64-suffix>:<b64-OAEP-payload>" so signWith /
-//     deleteWith can recover the alias from the blob alone.
+//     deleteWith can recover the alias from the blob alone. Falcon adds a scheme
+//     prefix, an independent alias namespace, and an AES-GCM envelope.
 //
 // The k256 secret is wrapped with RSA-OAEP-SHA-256 because Android Keystore
 // can't do EC-encrypt directly; iOS uses ECIES (the SE-native primitive). The
@@ -92,6 +94,15 @@ class HotKeyPlugin : Plugin() {
         private const val TAG = "HotKey"
         private const val ANDROID_KEYSTORE = "AndroidKeyStore"
         private const val OAEP_TRANSFORMATION = "RSA/ECB/OAEPWithSHA-256AndMGF1Padding"
+        private const val AES_GCM_TRANSFORMATION = "AES/GCM/NoPadding"
+
+        private val falconLibrary by lazy {
+            try {
+                System.loadLibrary("miden_native_prover_jni")
+            } catch (e: LinkageError) {
+                throw IllegalStateException("Native Falcon signing library unavailable", e)
+            }
+        }
 
         // Wire-format bounds and pure parsing/classification logic live in
         // HotKeyLogic (plain-JUnit-testable, no Keystore).
@@ -106,6 +117,12 @@ class HotKeyPlugin : Plugin() {
         private val DOMAIN = ECDomainParameters(SECP256K1.curve, SECP256K1.g, SECP256K1.n, SECP256K1.h)
         private val HALF_N: BigInteger = SECP256K1.n.shiftRight(1)
     }
+
+    private fun loadFalconLibrary() = falconLibrary
+
+    private external fun generateFalconSecret(): ByteArray
+    private external fun falconPublicKey(secret: ByteArray): ByteArray
+    private external fun signFalcon(secret: ByteArray, message: ByteArray): ByteArray
 
     private enum class PendingOp { LEGACY_SIGN, LEGACY_REVEAL, REVEAL_CONFIRM }
 
@@ -138,35 +155,48 @@ class HotKeyPlugin : Plugin() {
     fun generateHotKey(call: PluginCall) {
         Log.d(TAG, "generateHotKey called")
 
-        val secretBytes = ByteArray(32)
+        val scheme = call.getString("scheme") ?: "ecdsa"
+        val imported = call.getString("secretKeyHex")
+        if ((scheme != "ecdsa" && scheme != "falcon") || (imported != null && scheme != "falcon")) {
+            call.reject("Unsupported hot-key scheme or import", "INVALID_INPUT")
+            return
+        }
+        if (imported != null && (imported.length != HotKeyLogic.FALCON_SECRET_BYTES * 2 ||
+            imported.any { it !in '0'..'9' && it !in 'a'..'f' && it !in 'A'..'F' })) {
+            call.reject("Malformed Falcon secret key", "INVALID_INPUT")
+            return
+        }
+        val falcon = scheme == "falcon"
+        var secretBytes: ByteArray? = null
         var alias: String? = null
         try {
-            // 1. Random k256 secret + compressed (33-byte: 0x02/0x03 || x) public key.
-            //    Rejection-sample so the scalar is a valid private key (1 <= d < n).
-            //    iOS returns the same 33-byte form; commitmentFromPublicKeyHex on the
-            //    JS side rejects anything else.
             val rng = SecureRandom()
-            var d: BigInteger
-            do {
-                rng.nextBytes(secretBytes)
-                d = BigInteger(1, secretBytes)
-            } while (!HotKeyLogic.isValidScalar(d, SECP256K1.n))
-            val publicKeyHex = derivePublicKeyHex(secretBytes)
+            val secret = if (falcon) {
+                loadFalconLibrary()
+                imported?.let { hexDecode(it) } ?: generateFalconSecret()
+            } else {
+                generateEcdsaSecret(rng)
+            }
+            secretBytes = secret
+            val publicKeyHex = if (falcon) {
+                try {
+                    falconPublicKey(secret).toHex()
+                } catch (_: IllegalArgumentException) {
+                    call.reject("Malformed Falcon secret key", "INVALID_INPUT")
+                    return
+                }
+            } else {
+                derivePublicKeyHex(secret)
+            }
 
-            // 2. 16-byte tag suffix → base64; full Keystore alias = prefix + suffix.
             val tagSuffix = ByteArray(HotKeyLogic.TAG_SUFFIX_BYTES)
             rng.nextBytes(tagSuffix)
             val tagSuffixB64 = Base64.encodeToString(tagSuffix, Base64.NO_WRAP)
-            alias = HotKeyLogic.KEY_ALIAS_PREFIX + tagSuffixB64
+            alias = (if (falcon) HotKeyLogic.FALCON_KEY_ALIAS_PREFIX else HotKeyLogic.KEY_ALIAS_PREFIX) + tagSuffixB64
 
-            // 3. Generate the wrapper key and a PROVEN-decryptable blob:
-            //    StrongBox attempt first, ordinary TEE retry if any step of
-            //    the StrongBox attempt fails (see wrapSecretProven).
-            val wrapResult = wrapSecretProven(alias, secretBytes)
-
-            // 4. Pack into "<base64-tag>:<base64-payload>" so signWithHotKey can
-            //    recover the alias from the ciphertext alone.
-            val packed = tagSuffixB64 + ":" + Base64.encodeToString(wrapResult.wrapped, Base64.NO_WRAP)
+            val wrapResult = if (falcon) wrapFalconSecret(alias, secret, rng) else wrapSecretProven(alias, secret)
+            val prefix = if (falcon) HotKeyLogic.FALCON_PREFIX else ""
+            val packed = prefix + tagSuffixB64 + ":" + Base64.encodeToString(wrapResult.wrapped, Base64.NO_WRAP)
 
             val result = JSObject()
             result.put("ciphertext", packed)
@@ -190,15 +220,12 @@ class HotKeyPlugin : Plugin() {
                 call.reject("Failed to generate hot key: ${describeThrowable(e)}")
             }
         } finally {
-            zero(secretBytes)
+            secretBytes?.let { zero(it) }
         }
     }
 
-    /// Unwrap the hot-key secret inside the Keystore, Keccak-256 the supplied
-    /// 32-byte word (digestHex is a PREIMAGE — it is hashed again before ECDSA,
-    /// matching the iOS plugin; do not pass an already-Keccak'd digest), sign
-    /// (recoverable) over secp256k1, and return r||s||v as 0x-prefixed hex
-    /// (65 bytes). The unwrapped secret is zeroed before returning.
+    /// Unwrap the secret and sign the 32-byte Miden word using the stored scheme.
+    /// ECDSA hashes the word with Keccak first. The returned signature is untagged, 0x-prefixed hex.
     ///
     /// Silent (no BiometricPrompt) for keys created by the current plugin —
     /// they are not auth-bound, because guardian sync signs on the ~3s AutoSync
@@ -220,6 +247,7 @@ class HotKeyPlugin : Plugin() {
         try {
             // 1. Split tag from payload.
             val (alias, payload) = parseCiphertext(ciphertext)
+            val falcon = alias.startsWith(HotKeyLogic.FALCON_KEY_ALIAS_PREFIX)
 
             // 2. Decode the digest (caller passes it 0x-prefixed, matching
             //    Word.toHex()). Must be 32 bytes — Miden Words are 4 felts × 8.
@@ -241,9 +269,7 @@ class HotKeyPlugin : Plugin() {
             }
 
             // 3. Look up the Keystore wrapper private key by alias.
-            val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE)
-            keyStore.load(null)
-            val privateKey = keyStore.getKey(alias, null) as? PrivateKey
+            val privateKey = keyForAlias(alias)
             if (privateKey == null) {
                 Log.e(TAG, "signWithHotKey: Keystore key not found at $alias")
                 call.reject("Hot-key Keystore key not found", "KEY_NOT_FOUND")
@@ -253,20 +279,31 @@ class HotKeyPlugin : Plugin() {
             // 4. Unwrap directly. Only a legacy auth-bound key throws
             //    UserNotAuthenticatedException here — route it through the
             //    BiometricPrompt fallback.
-            var unwrapped: ByteArray? = null
+            val unwrapped: ByteArray
             try {
-                unwrapped = unwrapSecret(privateKey, payload)
+                unwrapped = unwrapHotKey(privateKey, payload, falcon)
             } catch (e: UserNotAuthenticatedException) {
+                if (falcon) throw e
                 promptForLegacyKey(call, privateKey, payload, digestBytes, PendingOp.LEGACY_SIGN, "Sign transaction")
                 return
             }
 
             try {
-                if (unwrapped.size != 32) {
+                if (unwrapped.size != secretSize(falcon)) {
                     call.reject("Unwrapped hot-key has wrong length")
                     return
                 }
-                val signatureHex = signRecoverable(unwrapped, digestBytes)
+                val signatureHex = if (falcon) {
+                    loadFalconLibrary()
+                    try {
+                        "0x" + signFalcon(unwrapped, digestBytes).toHex()
+                    } catch (_: IllegalArgumentException) {
+                        call.reject("Falcon hot-key signing failed", "INVALID_INPUT")
+                        return
+                    }
+                } else {
+                    signRecoverable(unwrapped, digestBytes)
+                }
                 val res = JSObject()
                 res.put("signatureHex", signatureHex)
                 Log.d(TAG, "signWithHotKey success")
@@ -280,12 +317,11 @@ class HotKeyPlugin : Plugin() {
         }
     }
 
-    /// Unwrap the hot-key secret inside the Keystore and return the raw 32-byte
-    /// secp256k1 secret as hex. Used by Settings → Reveal Hot Key. Same OAEP
-    /// unwrap path as `signWithHotKey`, minus the signing step — but unlike
+    /// Unwrap the hot-key secret inside the Keystore and return its raw hex.
+    /// Used by Settings → Reveal Hot Key. Same unwrap path as `signWithHotKey`, minus the signing step, but unlike
     /// sign (which must stay silent for autosync), reveal demands fresh native
     /// user presence: for non-auth-bound keys a BiometricPrompt (biometric or
-    /// device credential) must succeed before the scalar is returned to JS, so
+    /// device credential) must succeed before the secret is returned to JS, so
     /// script running in the WebView can't silently exfiltrate the key. Legacy
     /// auth-bound keys already prompt via their CryptoObject path. The
     /// unwrapped secret is zeroed on every non-success path.
@@ -301,10 +337,9 @@ class HotKeyPlugin : Plugin() {
 
         try {
             val (alias, payload) = parseCiphertext(ciphertext)
+            val falcon = alias.startsWith(HotKeyLogic.FALCON_KEY_ALIAS_PREFIX)
 
-            val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE)
-            keyStore.load(null)
-            val privateKey = keyStore.getKey(alias, null) as? PrivateKey
+            val privateKey = keyForAlias(alias)
             if (privateKey == null) {
                 Log.e(TAG, "revealHotKey: Keystore key not found at $alias")
                 call.reject("Hot-key Keystore key not found", "KEY_NOT_FOUND")
@@ -313,13 +348,14 @@ class HotKeyPlugin : Plugin() {
 
             val unwrapped: ByteArray
             try {
-                unwrapped = unwrapSecret(privateKey, payload)
+                unwrapped = unwrapHotKey(privateKey, payload, falcon)
             } catch (e: UserNotAuthenticatedException) {
+                if (falcon) throw e
                 promptForLegacyKey(call, privateKey, payload, null, PendingOp.LEGACY_REVEAL, "Reveal device key")
                 return
             }
 
-            if (unwrapped.size != 32) {
+            if (unwrapped.size != secretSize(falcon)) {
                 zero(unwrapped)
                 call.reject("Unwrapped hot-key has wrong length")
                 return
@@ -469,7 +505,7 @@ class HotKeyPlugin : Plugin() {
         promptForBiometric(mine, cipher = null, subtitle = "Reveal device key", authenticators = authenticators)
     }
 
-    /// Resolves a reveal call with the scalar hex and zeroes the buffer.
+    /// Resolves a reveal call with the raw secret hex and zeroes the buffer.
     private fun resolveReveal(call: PluginCall, secret: ByteArray) {
         try {
             val res = JSObject()
@@ -641,9 +677,7 @@ class HotKeyPlugin : Plugin() {
         for (strongBox in attempts) {
             try {
                 val wrapperPub = generateRsaWrapperKey(alias, strongBox)
-                val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE)
-                keyStore.load(null)
-                val wrapperPriv = keyStore.getKey(alias, null) as? PrivateKey
+                val wrapperPriv = keyForAlias(alias)
                     ?: throw ProviderException("Keystore wrapper key missing right after generation")
                 verifyHardwareBacked(wrapperPriv)
 
@@ -671,6 +705,54 @@ class HotKeyPlugin : Plugin() {
             }
         }
         throw lastError ?: IllegalStateException("hot-key wrap failed with no attempts")
+    }
+
+    // A serialized Falcon key exceeds RSA-OAEP's payload limit. Use Keystore RSA
+    // to wrap a per-key AES key and authenticate the Falcon secret with AES-GCM.
+    private fun wrapFalconSecret(alias: String, secret: ByteArray, rng: SecureRandom): WrapResult {
+        val aesKey = ByteArray(32)
+        try {
+            rng.nextBytes(aesKey)
+            val wrappedKey = wrapSecretProven(alias, aesKey)
+            val cipher = Cipher.getInstance(AES_GCM_TRANSFORMATION)
+            cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(aesKey, "AES"))
+            check(cipher.iv.size == HotKeyLogic.FALCON_NONCE_BYTES)
+            val payload = wrappedKey.wrapped + cipher.iv + cipher.doFinal(secret)
+            val privateKey = keyForAlias(alias)
+                ?: throw ProviderException("Keystore wrapper key missing right after generation")
+            val probe = unwrapHotKey(privateKey, payload, falcon = true)
+            try {
+                check(probe.contentEquals(secret)) { "Falcon hot-key wrap round-trip mismatch" }
+            } finally {
+                zero(probe)
+            }
+            return WrapResult(payload, wrappedKey.strongBoxError)
+        } finally {
+            zero(aesKey)
+        }
+    }
+
+    private fun unwrapHotKey(privateKey: PrivateKey, payload: ByteArray, falcon: Boolean): ByteArray {
+        if (!falcon) return unwrapSecret(privateKey, payload)
+        val nonceOffset = HotKeyLogic.RSA_PAYLOAD_BYTES
+        val secretOffset = nonceOffset + HotKeyLogic.FALCON_NONCE_BYTES
+        val aesKey = unwrapSecret(privateKey, payload.copyOfRange(0, nonceOffset))
+        try {
+            val cipher = Cipher.getInstance(AES_GCM_TRANSFORMATION)
+            val params = GCMParameterSpec(HotKeyLogic.FALCON_AUTH_TAG_BYTES * 8, payload, nonceOffset, HotKeyLogic.FALCON_NONCE_BYTES)
+            cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(aesKey, "AES"), params)
+            return cipher.doFinal(payload, secretOffset, payload.size - secretOffset)
+        } catch (e: Exception) {
+            throw UnwrapFailedException("Falcon hot-key payload authentication failed", e)
+        } finally {
+            zero(aesKey)
+        }
+    }
+
+    private fun keyForAlias(alias: String): PrivateKey? {
+        val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE)
+        keyStore.load(null)
+        return keyStore.getKey(alias, null) as? PrivateKey
     }
 
     private fun generateRsaWrapperKey(alias: String, strongBox: Boolean): PublicKey {
@@ -787,6 +869,16 @@ class HotKeyPlugin : Plugin() {
     }
 
     // -- secp256k1 + Keccak-256 -----------------------------------------------
+
+    private fun secretSize(falcon: Boolean): Int = if (falcon) HotKeyLogic.FALCON_SECRET_BYTES else 32
+
+    private fun generateEcdsaSecret(rng: SecureRandom): ByteArray {
+        val secret = ByteArray(32)
+        do {
+            rng.nextBytes(secret)
+        } while (!HotKeyLogic.isValidScalar(BigInteger(1, secret), SECP256K1.n))
+        return secret
+    }
 
     /**
      * Compressed secp256k1 public key (33 bytes: 0x02/0x03 parity prefix +

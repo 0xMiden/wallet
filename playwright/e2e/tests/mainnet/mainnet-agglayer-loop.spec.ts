@@ -1,7 +1,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { isHex, type Hex } from 'viem';
+import type { Hex } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
 
 import { isAgglayerDepositClaimed, type AgglayerDeposit } from '../../../../src/lib/agglayer/status';
@@ -15,6 +15,7 @@ import {
   exitCursor,
   exitStep,
   fetchIndexedDeposits,
+  rejectUnreadableClaimHash,
   tonightsExit,
   type AgglayerNight
 } from '../../helpers/mainnet-agglayer-exit';
@@ -29,17 +30,19 @@ import {
   SELF_CLAIM_ATTEMPTS,
   shouldBroadcastClaim
 } from '../../helpers/mainnet-bridge-evm';
-import { agglayerShortfall, bridgeLoops, midenFeeReserve } from '../../helpers/mainnet-bridge-plan';
+import { agglayerShortfall, midenFeeReserve } from '../../helpers/mainnet-bridge-plan';
+import { readAgglayerIndexerWithRetry } from '../../helpers/mainnet-bridge-read';
 import {
   AGGLAYER_BRIDGE,
   AGGLAYER_INDEXER,
-  loadMainnetDocument,
+  isMainnetAgglayerConfigured,
   mainnetEvmKey,
   midenFeeProblem,
   openPlainAccount,
   readEthereumFunds
 } from '../../helpers/mainnet-bridge-run';
 import { AGGLAYER_LOOP_WEI, CEDAR_ROLLUP_ID, mainnetChain, mainnetRpc } from '../../helpers/mainnet-bridge-sources';
+import { nightlyAmount, nightlyDuration, observeNightly, observedStage } from '../../reporting/nightly-observation';
 
 // One night: ETH from Ethereum to the plain Miden account over AggLayer, then back. The exit takes 40 to 45 minutes to
 // become claimable, so this runs in its own job after the main one, which shares the account and the Ethereum key.
@@ -49,6 +52,7 @@ test.skip(!process.env.E2E_MAINNET_EVM_KEY, 'E2E_MAINNET_EVM_KEY is unset');
 
 /** The deposit lands on Miden after the L1 bridge's finality: about 18 minutes on 2026-10-24. */
 const LANDING_MS = 1_500_000;
+const BRIDGE_OUT_MS = 3 * 60_000;
 const POLL_MS = 30_000;
 /** The claim on Miden and the bridge-out. */
 const MIDEN_TXS = 2n;
@@ -65,6 +69,25 @@ const VERIFY_MS = 5 * 60_000;
 const OUTPUT_DIR = process.env.E2E_PLAYWRIGHT_OUTPUT_DIR ?? 'test-results';
 
 const night: AgglayerNight = {};
+
+type AgglayerDepositOutcome =
+  | { kind: 'history-before-wallet' | 'deadline-before-submit' }
+  | { kind: 'finalized-revert'; hash: Hex; feeWei: string };
+
+function writeAgglayerDepositOutcome(outcome: AgglayerDepositOutcome): void {
+  const receipt = process.env.MAINNET_AGGLAYER_DEPOSIT_RECEIPT;
+  if (!receipt) return;
+  writeFileSync(
+    receipt,
+    JSON.stringify({
+      run: process.env.GITHUB_RUN_ID,
+      attempt: process.env.GITHUB_RUN_ATTEMPT,
+      source: process.env.GITHUB_SHA,
+      ...outcome
+    }),
+    { flag: 'wx', mode: 0o600 }
+  );
+}
 
 /** Each step is written as it happens, so a run that times out still says how far it got. */
 function record(patch: Partial<AgglayerNight>): void {
@@ -93,12 +116,15 @@ async function retried<T>(read: () => Promise<T>): Promise<T> {
 test('loops ETH from Ethereum to Miden and back over AggLayer', async ({ walletA }) => {
   const started = Date.now();
   test.setTimeout(TEST_MS);
-  const doc = await loadMainnetDocument();
-  const listed = bridgeLoops(Object.values(doc.supportedEvmChains)).some(loop => loop.kind === 'agglayer');
-  test.skip(!listed, 'the mainnet config lists no AggLayer bridge on Ethereum');
+  test.skip(!(await isMainnetAgglayerConfigured()), 'the mainnet config lists no AggLayer bridge on Ethereum');
   const signer = mainnetEvmKey();
   const evm = privateKeyToAccount(signer);
   const chain = mainnetChain(1);
+  // The setup probe checks one page. Read the full history before opening the wallet.
+  await fetchIndexedDeposits(AGGLAYER_INDEXER, evm.address, readAgglayerIndexerWithRetry).catch((error: unknown) => {
+    writeAgglayerDepositOutcome({ kind: 'history-before-wallet' });
+    throw error;
+  });
   const { address } = await openPlainAccount(walletA);
 
   const problems: string[] = [];
@@ -112,31 +138,62 @@ test('loops ETH from Ethereum to Miden and back over AggLayer', async ({ walletA
     throw new Error(`refusing to bridge:\n${problems.join('\n')}`);
   }
 
-  // An indexer that cannot be read now could not settle tonight's exit either, so nothing is sent.
-  const target = { rollupId: CEDAR_ROLLUP_ID, address: evm.address };
-  await fetchIndexedDeposits(AGGLAYER_INDEXER, evm.address);
-  const ethBefore = await vaultBalance(walletA.page, 'ETH');
-  const depositTx = await bridgeEthToMiden({
-    key: signer,
-    chain,
-    rpcUrl: mainnetRpc(1),
-    bridge: AGGLAYER_BRIDGE,
-    rollupId: CEDAR_ROLLUP_ID,
-    midenAddress: address,
-    wei: AGGLAYER_LOOP_WEI
+  const provider = 'AggLayer';
+  const deposit = observeNightly(test.info(), {
+    key: 'agglayer-deposit',
+    kind: 'bridge',
+    surface: 'wallet_ui_and_helper',
+    provider,
+    sourceNetwork: 'Ethereum',
+    destinationNetwork: 'Miden'
   });
-  record({ depositTx, depositAt: iso() });
+  const withdrawal = observeNightly(test.info(), {
+    key: 'agglayer-withdrawal',
+    kind: 'bridge',
+    surface: 'wallet_ui_and_helper',
+    provider,
+    sourceNetwork: 'Miden',
+    destinationNetwork: 'Ethereum'
+  });
+  const target = { rollupId: CEDAR_ROLLUP_ID, address: evm.address };
+  const ethBefore = await vaultBalance(walletA.page, 'ETH');
+  await observedStage(
+    deposit,
+    { key: 'submission', origin: 'sdk_read', errorCode: 'submission_failed' },
+    () =>
+      bridgeEthToMiden({
+        key: signer,
+        chain,
+        rpcUrl: mainnetRpc(1),
+        bridge: AGGLAYER_BRIDGE,
+        rollupId: CEDAR_ROLLUP_ID,
+        midenAddress: address,
+        wei: AGGLAYER_LOOP_WEI,
+        latestDepositAtMs: started + TEST_MS - LANDING_MS - BRIDGE_OUT_MS - EXIT_WAIT_MS - VERIFY_MS,
+        onDepositDeadlineExpired: () => writeAgglayerDepositOutcome({ kind: 'deadline-before-submit' }),
+        onMined: depositTx => record({ depositTx, depositAt: iso() }),
+        verifiedRevertDeadlineAtMs: Math.min(started + TEST_MS - VERIFY_MS, Date.now() + 20 * 60_000),
+        onVerifiedRevert: ({ hash, feeWei }) =>
+          writeAgglayerDepositOutcome({ kind: 'finalized-revert', hash, feeWei: feeWei.toString() })
+      })
+  );
   // Sync and claim until the balance rises above what the account held before this night's deposit.
-  await expect
-    .poll(
-      async () => {
-        await walletA.triggerSync(true);
-        await walletA.claimAllNotes();
-        return vaultBalance(walletA.page, 'ETH');
-      },
-      { timeout: LANDING_MS, intervals: [POLL_MS] }
-    )
-    .toBeGreaterThan(ethBefore);
+  await observedStage(
+    deposit,
+    { key: 'usable_receipt', origin: 'wallet_assertion', timeoutMs: LANDING_MS, errorCode: 'receipt_unconfirmed' },
+    () =>
+      expect
+        .poll(
+          async () => {
+            await walletA.triggerSync(true);
+            await walletA.claimAllNotes();
+            return vaultBalance(walletA.page, 'ETH');
+          },
+          { timeout: LANDING_MS, intervals: [POLL_MS] }
+        )
+        .toBeGreaterThan(ethBefore)
+  );
+  deposit({ outcome: 'usable_receipt', offered: nightlyAmount({ symbol: 'ETH', decimals: 18 }, AGGLAYER_LOOP_WEI) });
   record({ landedAt: iso() });
 
   // Read again just before the bridge-out, so an exit filed during the landing is not mistaken for tonight's.
@@ -164,8 +221,19 @@ test('loops ETH from Ethereum to Miden and back over AggLayer', async ({ walletA
 
   const readClaim = (hash: Hex) => retried(() => readEthereumClaim({ chain, rpcUrl: mainnetRpc(1), hash }));
 
+  const finalityTiming = nightlyDuration();
+  const recordFinalityFailure = (reason: string): void => {
+    withdrawal(undefined, {
+      key: 'bridge_finality',
+      origin: 'wallet_assertion',
+      status: 'failed',
+      errorCode: 'bridge_failed',
+      ...finalityTiming()
+    });
+    record({ outcome: reason });
+  };
   const settle = async (claimTxHash: string, exit: AgglayerDeposit, read?: ClaimRead): Promise<void> => {
-    if (!isHex(claimTxHash)) throw new Error(`exit ${exit.deposit_cnt} has a claim hash that is not hex`);
+    rejectUnreadableClaimHash(claimTxHash, exit.deposit_cnt, recordFinalityFailure);
     const claim = read ?? (await readClaim(claimTxHash));
     record({
       claimTx: claimTxHash,
@@ -176,10 +244,26 @@ test('loops ETH from Ethereum to Miden and back over AggLayer', async ({ walletA
     });
     const problem = claimPaysExit(claim.receipt, exit, { bridge: AGGLAYER_BRIDGE, destination: evm.address });
     if (problem) {
+      withdrawal(undefined, {
+        key: 'bridge_finality',
+        origin: 'wallet_assertion',
+        status: 'failed',
+        errorCode: 'bridge_failed',
+        ...finalityTiming()
+      });
       record({ outcome: `claim did not pay the exit: ${problem}` });
       throw new Error(`claim ${claimTxHash}: ${problem}`);
     }
     record({ outcome: 'settled' });
+    withdrawal(
+      { outcome: 'bridge_completion_asserted' },
+      {
+        key: 'bridge_finality',
+        origin: 'wallet_assertion',
+        status: 'passed',
+        ...finalityTiming()
+      }
+    );
   };
 
   // The exit wait ends before the test does, so a slow night fails with its own message and summary.
@@ -212,7 +296,7 @@ test('loops ETH from Ethereum to Miden and back over AggLayer', async ({ walletA
     }
     if (step.kind !== 'settled') readySince = step.readySince;
     if (exit && step.kind === 'settled') {
-      if (!isHex(step.claimTxHash)) throw new Error(`exit ${exit.deposit_cnt} has a claim hash that is not hex`);
+      rejectUnreadableClaimHash(step.claimTxHash, exit.deposit_cnt, recordFinalityFailure);
       // The RPC can trail the indexer: a claim receipt it cannot serve yet is read again next lap.
       const read = await readClaim(step.claimTxHash).catch((error: unknown) => {
         lastError = error instanceof Error ? error.message : String(error);
@@ -306,6 +390,14 @@ test('loops ETH from Ethereum to Miden and back over AggLayer', async ({ walletA
     night.exitDepositCnt === undefined
       ? `no exit above ${cursor} carrying ${AGGLAYER_LOOP_WEI} wei was indexed`
       : `exit ${night.exitDepositCnt} ${exitState}`;
+  withdrawal(undefined, {
+    key: 'bridge_finality',
+    origin: 'wallet_assertion',
+    status: 'failed',
+    errorCode: 'bridge_failed',
+    deadlineAt: new Date(deadline).toISOString(),
+    ...finalityTiming()
+  });
   record({ outcome: `timed out: ${where}` });
   throw new Error(
     `AggLayer exit to ${evm.address} not settled within ${Math.round((Date.now() - waitStarted) / 60_000)} minutes: ${where}` +

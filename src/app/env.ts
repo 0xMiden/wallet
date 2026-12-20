@@ -1,4 +1,14 @@
-import { FC, useCallback, useLayoutEffect, useRef } from 'react';
+import {
+  createContext,
+  createElement,
+  FC,
+  ReactNode,
+  useCallback,
+  useContext,
+  useLayoutEffect,
+  useMemo,
+  useRef
+} from 'react';
 
 import constate from 'constate';
 import type { Browser, Tabs } from 'webextension-polyfill';
@@ -33,7 +43,16 @@ export enum WindowType {
 
 export type BackHandler = () => void;
 
-export const [AppEnvProvider, useAppEnv] = constate((env: AppEnvironment) => {
+const OptionalAppEnvContext = createContext<{ sidePanel: boolean; confirmWindow: boolean }>({
+  sidePanel: false,
+  confirmWindow: false
+});
+
+export function useOptionalAppEnv() {
+  return useContext(OptionalAppEnvContext);
+}
+
+const [BaseAppEnvProvider, useAppEnv] = constate((env: AppEnvironment) => {
   const fullPage = env.windowType === WindowType.FullPage;
   const popup = env.windowType === WindowType.Popup;
   const sidePanel = env.windowType === WindowType.SidePanel;
@@ -73,6 +92,34 @@ export const [AppEnvProvider, useAppEnv] = constate((env: AppEnvironment) => {
   };
 });
 
+export { useAppEnv };
+
+export const AppEnvProvider: FC<AppEnvironment & { children?: ReactNode }> = ({ children, ...env }) => {
+  const sidePanel = env.windowType === WindowType.SidePanel;
+  const confirmWindow = env.confirmWindow ?? false;
+  const optionalValue = useMemo(() => ({ sidePanel, confirmWindow }), [confirmWindow, sidePanel]);
+  return createElement(
+    OptionalAppEnvContext.Provider,
+    { value: optionalValue },
+    createElement(BaseAppEnvProvider, env, children)
+  );
+};
+
+async function prepareChromeSidebarClose() {
+  const panel = typeof chrome === 'undefined' ? undefined : chrome.sidePanel;
+  if (!panel || !('close' in panel) || typeof panel.close !== 'function') return undefined;
+  const close = panel.close as (options: { windowId: number }) => Promise<void>;
+
+  try {
+    // Tab activation can change focus, so identify this panel's window before it.
+    const { id } = await chrome.windows.getCurrent();
+    return id === undefined ? undefined : () => close.call(panel, { windowId: id });
+  } catch {
+    // Without an initiating window, do not target a different panel.
+    return undefined;
+  }
+}
+
 export const OpenInFullPage: FC = () => {
   const appEnv = useAppEnv();
 
@@ -88,23 +135,22 @@ export const OpenInFullPage: FC = () => {
         const urls = await onboardingUrls();
         const tabs = await browser.tabs.query({});
         const onboardingTab = tabs.find((t: Tabs.Tab) => t.url && urls.includes(t.url));
+        const closeSidebar = appEnv.sidePanel ? await prepareChromeSidebarClose() : undefined;
         if (onboardingTab?.id) {
-          browser.tabs.update(onboardingTab.id, { active: true });
-          if (appEnv.compact) {
-            window.close();
-          }
+          await browser.tabs.update(onboardingTab.id, { active: true });
         } else {
-          // unable to find existing onboarding tab, open a new one
           await openInFullPage();
-          if (appEnv.compact) {
-            window.close();
-          }
+        }
+        if (closeSidebar) {
+          await closeSidebar();
+        } else if (appEnv.compact) {
+          window.close();
         }
       } catch (err) {
         console.error('OpenInFullPage error:', err);
       }
     })();
-  }, [appEnv.compact]);
+  }, [appEnv.compact, appEnv.sidePanel]);
 
   return null;
 };
@@ -146,6 +192,27 @@ export const onboardingUrls = async () => {
   return urls;
 };
 
+export async function openCommandHome(source: WindowType.Popup | WindowType.SidePanel): Promise<void> {
+  if (!isExtension()) return;
+  const chromePanel = typeof chrome === 'undefined' ? undefined : chrome.sidePanel;
+  const closeChromePanel = source === WindowType.SidePanel ? await prepareChromeSidebarClose() : undefined;
+  const browser = await getBrowser();
+  await browser.tabs.create({ url: browser.runtime.getURL('fullpage.html#/'), active: true });
+  if (source === WindowType.Popup) {
+    window.close();
+  } else {
+    try {
+      if (chromePanel) {
+        await closeChromePanel?.();
+      } else {
+        await browser.sidebarAction?.close?.();
+      }
+    } catch {
+      // The new tab is already open; failure to close the old panel is harmless.
+    }
+  }
+}
+
 export async function openInFullPage() {
   // Only extension can open new tabs
   if (!isExtension()) {
@@ -155,7 +222,7 @@ export async function openInFullPage() {
   const browser = await getBrowser();
   const { search, hash } = window.location;
   const url = createUrl('fullpage.html', search, hash);
-  browser.tabs.create({
+  await browser.tabs.create({
     url: browser.runtime.getURL(url)
   });
 }

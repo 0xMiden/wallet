@@ -7,10 +7,13 @@
 // A module, though it exports nothing: as a script its top-level names would be globals across the whole program.
 export {};
 
+import type { MeasuredSubmitContext } from './protocol';
+
 interface PageCommand {
   id: string;
   command: string;
   input: unknown;
+  expiresAt?: number;
 }
 type Answer = { ok: true; value: unknown } | { ok: false; error: { name: string; message: string } };
 
@@ -78,14 +81,20 @@ function report(kind: string, data: Record<string, unknown> = {}, keepalive = fa
   else void post('/event', body, keepalive);
 }
 
-function testDapp(): { ready: boolean; call: ((command: string, input: unknown) => Promise<unknown>) | undefined } {
+function testDapp(): {
+  ready: boolean;
+  call: ((command: string, input: unknown, expiresAt?: number, measured?: MeasuredSubmitContext) => Promise<unknown>) | undefined;
+} {
   const api: unknown = Reflect.get(window, 'testDapp');
   if (typeof api !== 'object' || api === null) return { ready: false, call: undefined };
   const call: unknown = Reflect.get(api, 'call');
   return {
     ready: Reflect.get(api, 'ready') === true,
     call:
-      typeof call === 'function' ? (name, input) => Promise.resolve(Reflect.apply(call, api, [name, input])) : undefined
+      typeof call === 'function'
+        ? (name, input, expiresAt, measured) =>
+            Promise.resolve(Reflect.apply(call, api, measured ? [name, input, expiresAt, measured] : [name, input, expiresAt]))
+        : undefined
   };
 }
 
@@ -159,7 +168,16 @@ async function run(command: PageCommand): Promise<unknown> {
   if (command.command === '__fetchLog') return Reflect.get(window, '__dappFetchLog') ?? [];
   const api = testDapp();
   if (!api.ready || api.call === undefined) throw new Error('window.testDapp is not ready');
-  return api.call(command.command, command.input);
+  const measured = command.command === 'submitCustomMeasured' && command.expiresAt !== undefined
+    ? {
+        trailingCutoff: command.expiresAt - (2 * POST_ATTEMPT_MS + RETRY_MS + 1_000),
+        reportLeadingNode: (error?: { name: string; message: string }) => post('/event', JSON.stringify({
+          kind: error === undefined ? 'leading-node-recovered' : 'leading-node-failure',
+          data: { id: command.id, ...error }
+        }))
+      }
+    : undefined;
+  return api.call(command.command, command.input, command.expiresAt, measured);
 }
 
 function answerBody(command: PageCommand, answer: Answer): string {
@@ -203,7 +221,9 @@ async function loop(): Promise<void> {
           continue;
         }
         // Not awaited: a command waiting on the approval sheet must not stop the next poll.
-        void dispatch({ id, command: name, input: read('input') });
+        const expiry = read('expiresAt');
+        const expiresAt = typeof expiry === 'number' && Number.isFinite(expiry) ? expiry : undefined;
+        void dispatch({ id, command: name, input: read('input'), expiresAt });
       } else if (response.status === 409) {
         // A newer poll for this key took over, so another loop owns it: this one stops, or the two trade 409s forever.
         report('pollSuperseded', { poll: n });
@@ -240,15 +260,25 @@ async function probePresentation(): Promise<void> {
   }
 }
 
-function watch(kind: string, present: () => boolean): void {
+const providerStartup: unknown = Reflect.get(window, '__dappProviderStartup');
+const startupValue = (key: string): unknown =>
+  typeof providerStartup === 'object' && providerStartup !== null ? Reflect.get(providerStartup, key) : undefined;
+const pageStartedAt = startupValue('pageStartedAt');
+const providerAtBoot = startupValue('atBoot');
+
+function watch(
+  kind: string,
+  present: () => boolean,
+  snapshot: (atModuleStart: boolean) => Record<string, unknown> = atBoot => ({ atBoot })
+): void {
   if (present()) {
-    report(kind, { atBoot: true });
+    report(kind, snapshot(true));
     return;
   }
   const timer = setInterval(() => {
     if (!present()) return;
     clearInterval(timer);
-    report(kind, { atBoot: false });
+    report(kind, snapshot(false));
   }, 100);
 }
 
@@ -258,17 +288,38 @@ report('boot', {
   isSecureContext: window.isSecureContext,
   userAgent: navigator.userAgent,
   readyState: document.readyState,
-  providerAtBoot: typeof Reflect.get(window, 'midenWallet'),
+  pageStartedAt,
+  providerAtBoot,
+  providerAtModuleStart: Reflect.get(window, 'midenWallet') !== undefined,
   ...pageFacts()
 });
-window.addEventListener('load', () => {
-  report('load');
+const onLoad = (): void => {
+  report('load', {
+    pageStartedAt,
+    loadedAt: startupValue('loadedAt'),
+    providerAtLoad: startupValue('atLoad')
+  });
   void probePresentation();
-});
+};
+if (typeof startupValue('loadedAt') === 'number') onLoad();
+else window.addEventListener('load', onLoad, { once: true });
 document.addEventListener('visibilitychange', () => report('visibility'));
 window.addEventListener('pagehide', event => report('pagehide', { persisted: event.persisted }, true));
 window.addEventListener('error', event => report('pageError', { message: event.message }));
 window.addEventListener('unhandledrejection', event => report('unhandledRejection', describeError(event.reason)));
-watch('provider', () => Reflect.get(window, 'midenWallet') !== undefined);
+watch(
+  'provider',
+  () => Reflect.get(window, 'midenWallet') !== undefined,
+  atModuleStart => {
+    const providerAtLoad = startupValue('atLoad');
+    return {
+      pageStartedAt,
+      atBoot: providerAtBoot,
+      atModuleStart,
+      beforeLoad: providerAtLoad === null || typeof providerAtLoad === 'boolean' ? providerAtLoad !== false : undefined,
+      providerAtLoad
+    };
+  }
+);
 watch('ready', () => testDapp().ready);
 void loop();

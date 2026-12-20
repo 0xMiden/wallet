@@ -1,14 +1,23 @@
-import React, { FC, useEffect, useState } from 'react';
+import React, { FC, useEffect, useRef, useState } from 'react';
 
 import { useTranslation } from 'react-i18next';
 
+import { usePlatformUnlock } from 'app/hooks/usePlatformUnlock';
 import { Icon, IconName } from 'app/icons/v2';
-import { Button } from 'components/Button';
+import {
+  clearOnboardingPasskeyPassword,
+  takeOnboardingPasskeyPassword,
+  useOnboardingPasskeyAvailable
+} from 'app/onboarding-finish';
+import { Button, ButtonVariant } from 'components/Button';
+import { ErrorLine } from 'components/ui/ErrorLine';
 import { Hero } from 'components/ui/Hero';
+import { Notice } from 'components/ui/Notice';
 import { Spinner } from 'components/ui/Spinner';
 import { SubPageLayout } from 'components/ui/SubPageLayout';
 import { closeOnboardingTab, openSidePanelToWallet } from 'lib/extension/side-panel-handoff';
 import { useMidenContext } from 'lib/miden/front';
+import { enrollPlatformCredential } from 'lib/platform-auth/enrollment';
 import { navigate } from 'lib/woozie';
 
 // Escape hatch if creation never reports Ready — e.g. the service worker died
@@ -34,8 +43,15 @@ const READY_TIMEOUT_MS = 60_000;
  */
 const OpenSidePanel: FC = () => {
   const { t } = useTranslation();
-  const { ready } = useMidenContext();
+  const { ready, platformUnlock } = useMidenContext();
   const [opening, setOpening] = useState(false);
+  const [enrolling, setEnrolling] = useState(false);
+  const [enrolled, setEnrolled] = useState(false);
+  const [error, setError] = useState<'passkeyCanceled' | 'passkeyOnboardingSetupFailed' | null>(null);
+  const enrollment = useRef<AbortController | null>(null);
+  const hasHandoffPassword = useOnboardingPasskeyAvailable();
+  const { state: passkey, refresh } = usePlatformUnlock(ready);
+  const canEnroll = passkey.available && passkey.hasPassword && !passkey.credential && hasHandoffPassword;
 
   // Don't spin forever if Ready never arrives — bail to the wallet home (which
   // shows Explore when ready, or the onboarding screen if creation truly
@@ -46,7 +62,37 @@ const OpenSidePanel: FC = () => {
     return () => clearTimeout(timer);
   }, [ready]);
 
+  useEffect(() => () => enrollment.current?.abort(), []);
+
+  const onEnable = async () => {
+    if (!canEnroll || opening || enrollment.current) return;
+    const attempt = new AbortController();
+    enrollment.current = attempt;
+    setEnrolling(true);
+    setError(null);
+    try {
+      await enrollPlatformCredential(platformUnlock, null, takeOnboardingPasskeyPassword, attempt.signal);
+      if (!attempt.signal.aborted) setEnrolled(true);
+    } catch (cause) {
+      if (!attempt.signal.aborted) {
+        setError(
+          cause instanceof DOMException && ['AbortError', 'NotAllowedError'].includes(cause.name)
+            ? 'passkeyCanceled'
+            : 'passkeyOnboardingSetupFailed'
+        );
+      }
+    } finally {
+      if (!attempt.signal.aborted) {
+        await refresh().catch(() => undefined);
+        if (!attempt.signal.aborted) setEnrolling(false);
+      }
+      enrollment.current = null;
+    }
+  };
+
   const onOpen = async () => {
+    if (enrollment.current) return;
+    clearOnboardingPasskeyPassword();
     setOpening(true);
     const opened = await openSidePanelToWallet();
     if (opened) {
@@ -83,8 +129,28 @@ const OpenSidePanel: FC = () => {
         </div>
       ) : (
         <SubPageLayout
+          footerLayout="stack"
           footer={
-            <Button tabIndex={0} title={t('openWallet')} className="max-w-none" onClick={onOpen} isLoading={opening} />
+            <>
+              <Button
+                tabIndex={0}
+                title={t('openWallet')}
+                className="max-w-none"
+                onClick={onOpen}
+                isLoading={opening}
+                disabled={enrolling}
+              />
+              {(canEnroll || enrolling) && (
+                <Button
+                  variant={ButtonVariant.Secondary}
+                  title={t('passkeyEnable')}
+                  className="max-w-none"
+                  onClick={onEnable}
+                  disabled={opening || enrolling}
+                  isLoading={enrolling}
+                />
+              )}
+            </>
           }
         >
           <Hero
@@ -97,6 +163,14 @@ const OpenSidePanel: FC = () => {
             }
             name={t('yourWalletIsReady')}
           />
+          {enrolled && (
+            <Notice role="status" tone="positive" errorId={null}>
+              {t('passkeyUnlockEnabled')}
+            </Notice>
+          )}
+          {error && (
+            <ErrorLine errorId={error === 'passkeyCanceled' ? null : 'passkeySetupFailed'}>{t(error)}</ErrorLine>
+          )}
         </SubPageLayout>
       )}
     </div>

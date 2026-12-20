@@ -13,15 +13,19 @@ const document = (network = 'testnet', version = 13) => ({
   features: { earn: true },
   swap: { etaUrl: 'https://quotes.test' }
 });
-const oneClick = {
+const usdcx = { assetId: 'miden:usdc', faucetId: `0x${'ab'.repeat(15)}`, decimals: 6 };
+const nearIntents = {
   serviceUrl: 'https://one-click.example/api',
-  midenAssets: [{ assetId: 'miden:usdc', faucetId: `0x${'ab'.repeat(15)}`, decimals: 6 }]
+  midenAssets: { usdcx },
+  chains: {
+    eth: { name: 'Ethereum', addressKind: 'evm', tokens: { USDC: { assetId: 'eth:usdc', decimals: 6, miden: ['usdcx'] } } }
+  }
 };
-const nearIntentsDocument = (network = 'testnet', version = 13, serviceUrl = oneClick.serviceUrl) => ({
+const nearIntentsDocument = (network = 'testnet', version = 13, serviceUrl = nearIntents.serviceUrl) => ({
   network,
   version,
   features: { earn: false, nearIntents: true },
-  swap: { oneClick: { ...oneClick, serviceUrl } },
+  nearIntents: { ...nearIntents, serviceUrl },
   geo: { wallet: {} }
 });
 async function start(options = {}) {
@@ -47,7 +51,11 @@ test('freezes one upstream policy and serves identical versions in config and de
   const decision = await (await fetch(`${fixture.url}/v1/eligibility?network=testnet`)).json();
   assert.equal(calls, 1);
   assert.deepEqual(config.geo.wallet, {});
-  assert.deepEqual(decision, { network: 'testnet', version: 13, allowed: { wallet: true, earn: true, swap: true } });
+  assert.deepEqual(decision, {
+    network: 'testnet',
+    version: 13,
+    allowed: { wallet: true, earn: true, swap: true, perps: false, predictions: false }
+  });
   assert.equal((await fetch(`${fixture.url}/v1/eligibility?network=devnet`)).status, 400);
 });
 
@@ -80,7 +88,7 @@ test('generates localnet explicitly without requesting a nonexistent published d
   assert.deepEqual(await (await fetch(`${fixture.url}/v1/eligibility?network=localnet`)).json(), {
     network: 'localnet',
     version: 1,
-    allowed: { wallet: true, earn: false, swap: false }
+    allowed: { wallet: true, earn: false, swap: false, perps: false, predictions: false }
   });
 });
 
@@ -111,39 +119,34 @@ test('config overrides update both realms and strict decisions together', async 
   assert.deepEqual(await (await fetch(`${fixture.url}/v1/eligibility?network=testnet`)).json(), {
     network: 'testnet',
     version: 14,
-    allowed: { wallet: true, earn: false, swap: true }
+    allowed: { wallet: true, earn: false, swap: true, perps: false, predictions: false }
   });
 });
 
-test('oneClick-only swap capability is eligible only with nearIntents and a valid Miden mapping', async () => {
+test('a Near Intents section alone is eligible only with nearIntents and a valid Miden mapping', async () => {
   const oneClickDocument = {
     network: 'testnet',
     version: 13,
     features: { earn: false, nearIntents: true },
-    swap: {
-      oneClick: {
-        serviceUrl: 'https://oneclick.example',
-        midenAssets: [{ assetId: 'miden:usdc', faucetId: `0x${'11'.repeat(15)}`, decimals: 6 }]
-      }
-    }
+    nearIntents: { ...nearIntents, serviceUrl: 'https://oneclick.example' }
   };
   const fixture = await start({ fetchImpl: async () => new Response(JSON.stringify(oneClickDocument)) });
   const eligible = await fetch(`${fixture.url}/v1/eligibility?network=testnet`);
-  assert.deepEqual((await eligible.json()).allowed, { wallet: true, earn: false, swap: true });
+  assert.deepEqual((await eligible.json()).allowed, { wallet: true, earn: false, swap: true, perps: false, predictions: false });
 
   const nearIntentsOff = { ...oneClickDocument, version: 14, features: { earn: false, nearIntents: false } };
   await fetch(`${fixture.url}/_fixture/config`, { method: 'POST', body: JSON.stringify(nearIntentsOff) });
   const disabled = await fetch(`${fixture.url}/v1/eligibility?network=testnet`);
-  assert.deepEqual((await disabled.json()).allowed, { wallet: true, earn: false, swap: false });
+  assert.deepEqual((await disabled.json()).allowed, { wallet: true, earn: false, swap: false, perps: false, predictions: false });
 
   const missingMapping = {
     ...oneClickDocument,
     version: 15,
-    swap: { oneClick: { serviceUrl: 'https://oneclick.example', midenAssets: [] } }
+    nearIntents: { ...nearIntents, serviceUrl: 'https://oneclick.example', midenAssets: {} }
   };
   await fetch(`${fixture.url}/_fixture/config`, { method: 'POST', body: JSON.stringify(missingMapping) });
   const unusable = await fetch(`${fixture.url}/v1/eligibility?network=testnet`);
-  assert.deepEqual((await unusable.json()).allowed, { wallet: true, earn: false, swap: false });
+  assert.deepEqual((await unusable.json()).allowed, { wallet: true, earn: false, swap: false, perps: false, predictions: false });
 });
 
 test('HTTP eligibility follows OneClick-only Near Intents policy and validates mappings and service URLs', async () => {
@@ -164,13 +167,13 @@ test('HTTP eligibility follows OneClick-only Near Intents policy and validates m
     assert.deepEqual(await (await fetch(`${fixture.url}/v1/eligibility?network=${network}`)).json(), {
       network,
       version: 13,
-      allowed: { wallet: true, earn: false, swap: true }
+      allowed: { wallet: true, earn: false, swap: true, perps: false, predictions: false }
     });
   }
   assert.deepEqual(await (await fetch(`${fixture.url}/v1/eligibility?network=localnet`)).json(), {
     network: 'localnet',
     version: 1,
-    allowed: { wallet: true, earn: false, swap: false }
+    allowed: { wallet: true, earn: false, swap: false, perps: false, predictions: false }
   });
 
   for (const network of ['mainnet', 'testnet', 'devnet']) {
@@ -193,10 +196,11 @@ test('HTTP eligibility follows OneClick-only Near Intents policy and validates m
   for (const config of [
     { ...nearIntentsDocument('testnet', 16), features: { earn: false } },
     { ...nearIntentsDocument('testnet', 17), features: { nearIntents: false } },
-    { ...nearIntentsDocument('testnet', 18), swap: { oneClick: { ...oneClick, midenAssets: [] } } },
-    { ...nearIntentsDocument('testnet', 19), swap: { oneClick: { ...oneClick, midenAssets: [{ ...oneClick.midenAssets[0], assetId: '' }] } } },
-    { ...nearIntentsDocument('testnet', 20), swap: { oneClick: { ...oneClick, midenAssets: [...oneClick.midenAssets, { ...oneClick.midenAssets[0], faucetId: `0x${'cd'.repeat(15)}` }] } } },
-    { ...nearIntentsDocument('testnet', 21), swap: { oneClick: { ...oneClick, midenAssets: [...oneClick.midenAssets, { ...oneClick.midenAssets[0], assetId: 'miden:other' }] } } }
+    { ...nearIntentsDocument('testnet', 18), nearIntents: { ...nearIntents, midenAssets: {} } },
+    { ...nearIntentsDocument('testnet', 19), nearIntents: { ...nearIntents, midenAssets: { usdcx: { ...usdcx, assetId: '' } } } },
+    { ...nearIntentsDocument('testnet', 20), nearIntents: { ...nearIntents, midenAssets: { usdcx, other: { ...usdcx, faucetId: `0x${'cd'.repeat(15)}` } } } },
+    { ...nearIntentsDocument('testnet', 21), nearIntents: { ...nearIntents, midenAssets: { usdcx, other: { ...usdcx, assetId: 'miden:other' } } } },
+    { ...nearIntentsDocument('testnet', 22), nearIntents: { ...nearIntents, chains: {} } }
   ]) {
     const result = await update('testnet', config);
     assert.equal(result.allowed.swap, false);
@@ -216,7 +220,9 @@ test('explicit restricted and failed modes fail closed', async () => {
   assert.deepEqual((await (await fetch(`${fixture.url}/v1/eligibility?network=testnet`)).json()).allowed, {
     wallet: false,
     earn: false,
-    swap: false
+    swap: false,
+    perps: false,
+    predictions: false
   });
   await set('unavailable');
   assert.equal((await fetch(`${fixture.url}/v1/eligibility?network=testnet`)).status, 503);
@@ -257,7 +263,7 @@ test('loading waits for a state change before allowing wallet access', { timeout
   assert.deepEqual(await response.json(), {
     network: 'testnet',
     version: 14,
-    allowed: { wallet: true, earn: false, swap: true }
+    allowed: { wallet: true, earn: false, swap: true, perps: false, predictions: false }
   });
 });
 
@@ -288,7 +294,7 @@ test('explicit prelaunch testnet keeps general onboarding after the published la
   assert.deepEqual(await (await fetch(`${fixture.url}/v1/eligibility?network=testnet`)).json(), {
     network: 'testnet',
     version: 13,
-    allowed: { wallet: true, earn: true, swap: true }
+    allowed: { wallet: true, earn: true, swap: true, perps: false, predictions: false }
   });
   const updated = { ...published, version: 14, features: { earn: false } };
   await fetch(`${fixture.url}/_fixture/config`, { method: 'POST', body: JSON.stringify(updated) });
@@ -296,13 +302,15 @@ test('explicit prelaunch testnet keeps general onboarding after the published la
     ...updated, mainnetCountdown: { ...published.mainnetCountdown, enabled: false }
   });
   assert.deepEqual(await (await fetch(`${fixture.url}/v1/eligibility?network=testnet`)).json(), {
-    network: 'testnet', version: 14, allowed: { wallet: true, earn: false, swap: true }
+    network: 'testnet', version: 14, allowed: { wallet: true, earn: false, swap: true, perps: false, predictions: false }
   });
   await fetch(`${fixture.url}/_fixture/response`, { method: 'POST', body: JSON.stringify({ state: 'restricted' }) });
   assert.deepEqual((await (await fetch(`${fixture.url}/v1/eligibility?network=testnet`)).json()).allowed, {
     wallet: false,
     earn: false,
-    swap: false
+    swap: false,
+    perps: false,
+    predictions: false
   });
   assert.equal((await fetch(`${fixture.url}/mainnet.json`)).status, 404);
   assert.equal((await fetch(`${fixture.url}/v1/eligibility?network=mainnet`)).status, 400);
@@ -327,4 +335,53 @@ test('prelaunch mode refuses Mainnet and mixed-network fixtures', async () => {
       })
     );
   }
+});
+
+test('supports Perps and Predictions capability detection and per-feature allowed overrides on /_fixture/response', async () => {
+  const perpsDoc = {
+    ...document('testnet', 14),
+    features: { earn: true, perps: true, predictions: true },
+    perps: { apiUrl: 'http://127.0.0.1:8560', wsBaseUrl: 'ws://127.0.0.1:8560/ws' },
+    predictions: { apiUrl: 'http://127.0.0.1:8560', wsBaseUrl: 'ws://127.0.0.1:8560/ws' }
+  };
+  const fixture = await start({ fetchImpl: async () => new Response(JSON.stringify(perpsDoc)) });
+  assert.deepEqual((await (await fetch(`${fixture.url}/v1/eligibility?network=testnet`)).json()).allowed, {
+    wallet: true,
+    earn: true,
+    swap: true,
+    perps: true,
+    predictions: true
+  });
+
+  const override = await fetch(`${fixture.url}/_fixture/response`, {
+    method: 'POST',
+    body: JSON.stringify({ state: 'allowed', allowed: { perps: false, predictions: false } })
+  });
+  assert.equal(override.status, 200);
+  assert.deepEqual((await (await fetch(`${fixture.url}/v1/eligibility?network=testnet`)).json()).allowed, {
+    wallet: true,
+    earn: true,
+    swap: true,
+    perps: false,
+    predictions: false
+  });
+
+  const reset = await fetch(`${fixture.url}/_fixture/response`, {
+    method: 'POST',
+    body: JSON.stringify({ state: 'allowed' })
+  });
+  assert.equal(reset.status, 200);
+  assert.deepEqual((await (await fetch(`${fixture.url}/v1/eligibility?network=testnet`)).json()).allowed, {
+    wallet: true,
+    earn: true,
+    swap: true,
+    perps: true,
+    predictions: true
+  });
+
+  const badOverride = await fetch(`${fixture.url}/_fixture/response`, {
+    method: 'POST',
+    body: JSON.stringify({ state: 'allowed', allowed: { predictions: 'no' } })
+  });
+  assert.equal(badOverride.status, 400);
 });

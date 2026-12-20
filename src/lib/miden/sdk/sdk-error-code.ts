@@ -192,10 +192,12 @@ export function isRunningPipelineKill(err: unknown): boolean {
  * The landed shape stays landed: a terminated client under an apply-after-submit
  * error failed the local apply after the node took the write.
  */
+export function isClientTerminatedKill(err: unknown): boolean {
+  return someInCauseChain(err, isClientTerminatedError) && !isApplyAfterSubmitError(err);
+}
+
 export function isKilledPipeline(err: unknown): boolean {
-  return (
-    isRunningPipelineKill(err) || (someInCauseChain(err, isClientTerminatedError) && !isApplyAfterSubmitError(err))
-  );
+  return isRunningPipelineKill(err) || isClientTerminatedKill(err);
 }
 
 /**
@@ -330,8 +332,18 @@ export function isApplyAfterSubmitError(err: unknown): boolean {
   // two errors that never described one event — and this classifier's verdict is
   // that the write DID reach the chain, which marks the row Completed. A
   // never-submitted write reported as success is the worse direction of the two.
-  return errorMessageParts(err).some(part =>
-    /accepted into the node's mempool[\s\S]*local store update failed/i.test(part)
+  return errorMessageParts(err).some(
+    part =>
+      /accepted into the node's mempool[\s\S]*local store update failed/i.test(part) ||
+      // web-sdk's `applyTransaction` binding, which every SDK write sequence
+      // (`submitNewTransaction*`, the JS `transactions.submit`, and this wallet's
+      // split `submit()` + `apply()` leaves) calls ONLY after
+      // `submitProvenTransaction` returned a height. It wraps a failed store
+      // update with one of these two context strings and no code, so without
+      // them a landed write whose local apply failed (for example the note
+      // screener refusing an output note) is misread as a failed submit.
+      /failed to build transaction update/i.test(part) ||
+      /failed to apply transaction result/i.test(part)
   );
 }
 
@@ -403,6 +415,46 @@ export function hasErrorBeforeSubmit(err: unknown): boolean {
   }
 }
 
+const killedBeforeSubmit = new WeakSet<object>();
+const lockEvictedErrors = new WeakSet<object>();
+const insideSubmitLeafErrors = new WeakSet<object>();
+
+/** Record a confirmed pre-submit pipeline kill (`isKilledPipeline(err)`) without mutating frozen/proxy errors. */
+export function markKilledBeforeSubmit(err: unknown): void {
+  if (typeof err === 'object' && err !== null && isKilledPipeline(err)) {
+    killedBeforeSubmit.add(err);
+  }
+}
+
+/** True when any link in `err`'s cause chain was recorded via {@link markKilledBeforeSubmit}. */
+export function isKilledBeforeSubmit(err: unknown): boolean {
+  return someInCauseChain(err, link => killedBeforeSubmit.has(link));
+}
+
+/** Record a real lock-eviction or replaced-client `WasmClientPoisonedError`. */
+export function markLockEvictedError(err: unknown): void {
+  if (typeof err === 'object' && err !== null) {
+    lockEvictedErrors.add(err);
+  }
+}
+
+/** True when any link in `err`'s cause chain was recorded via {@link markLockEvictedError}. */
+export function isLockEvictedError(err: unknown): boolean {
+  return someInCauseChain(err, link => lockEvictedErrors.has(link));
+}
+
+/** Record an error that escaped from inside a submit leaf (`runWriteLeaf` or `runInlineGuardianLeaf`). */
+export function markInsideSubmitLeaf(err: unknown): void {
+  if (typeof err === 'object' && err !== null) {
+    insideSubmitLeafErrors.add(err);
+  }
+}
+
+/** True when any link in `err`'s cause chain was recorded via {@link markInsideSubmitLeaf}. */
+export function isInsideSubmitLeaf(err: unknown): boolean {
+  return someInCauseChain(err, link => insideSubmitLeafErrors.has(link));
+}
+
 /**
  * A reliable 'submitting' stamp whose crossing write failed (#1081). The stamp is the submit's precondition, so the
  * leaf stopped before its submit. Not a prover failure either: nothing re-proves it, marks the prover down or takes
@@ -442,6 +494,11 @@ export interface LandedTransaction {
   orderId?: string;
   /** The id of the note `orderId` was read off, in lower case. */
   orderNoteId?: string;
+  /**
+   * The local apply completed, so the store holds the transaction's output notes: set only by a failure after it, a
+   * trap serializing the offscreen result. A landed private send then owes the notes its submit stamp recorded.
+   */
+  applied?: true;
 }
 
 /**
@@ -485,7 +542,7 @@ export function landedOrderFacts(
 /**
  * The landed facts off this realm's `ApplyAfterSubmitError` or off the rejection the service worker
  * rebuilds from an offscreen reply, keeping only a string id, a non-negative integer count, a string
- * final commitment, a canonical decimal felt as the order id and a note-id-shaped order note id.
+ * final commitment, a canonical decimal felt as the order id, a note-id-shaped order note id and an `applied` of true.
  */
 export function extractLanded(err: unknown): LandedTransaction {
   const landed = readGuarded(err, 'landed');
@@ -498,7 +555,8 @@ export function extractLanded(err: unknown): LandedTransaction {
       ? { privateOutputNotes }
       : {}),
     ...(typeof finalAccountCommitment === 'string' ? { finalAccountCommitment } : {}),
-    ...landedOrderFacts(readGuarded(landed, 'orderId'), readGuarded(landed, 'orderNoteId'))
+    ...landedOrderFacts(readGuarded(landed, 'orderId'), readGuarded(landed, 'orderNoteId')),
+    ...(readGuarded(landed, 'applied') === true ? { applied: true } : {})
   };
 }
 

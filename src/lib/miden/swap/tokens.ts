@@ -8,10 +8,13 @@ import {
 // The pure module, not the lib/prices index: the index reaches the store, which reaches this file.
 import { quotedPrice, type TokenPriceInfo, type TokenPrices } from 'lib/prices/binance';
 import { isE2eFixtureSymbol } from 'lib/prices/constant';
+import { feedFoundNoQuote } from 'lib/prices/display-feed';
+import { usdMarketPending } from 'lib/prices/feed';
+import { fixedQuote } from 'lib/prices/fixed';
 import { getBridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import type { SwapPairsToken } from 'lib/remote-config/swap-pairs';
 import { selectSwapPairs } from 'lib/remote-config/values';
-import { peekTokenPriceAssets } from 'lib/token-list/runtime';
+import { peekTokenBaskets, peekTokenPriceAssets } from 'lib/token-list/runtime';
 
 import { bridgePriceAllowlist, type PricedFaucet } from './bridge-price-allowlist';
 import { canonicalFaucetId, normalizedFaucetId } from './faucet-ids';
@@ -66,11 +69,15 @@ export const subscribeSwapTokens = (listener: () => void): (() => void) => {
 };
 
 // A faucet the reviewed document prices (bridged ETH, the Earn USDC) keeps the document's symbol: the solver's
-// assets can be stand-ins, and every reader of a token's price must agree with the spending cap.
+// assets can be stand-ins, and every reader of a token's price must agree with the spending cap. A faucet the
+// verified token list prices (USDT, SOL, NEAR, PAXG) is priced as the list says, as home and the cap do; the solver's
+// own asset only counts where the wallet's feed quotes it.
 function listedSwapToken(token: SwapPairsToken, allowlist: readonly PricedFaucet[]): SwapToken {
   const faucetId = normalizedFaucetId(token.faucetId);
   const priceSymbol =
-    allowlist.find(entry => normalizedFaucetId(entry.faucetId) === faucetId)?.priceSymbol ?? token.binanceAsset;
+    allowlist.find(entry => normalizedFaucetId(entry.faucetId) === faucetId)?.priceSymbol ??
+    priceSymbolFor(faucetId, token.ticker) ??
+    token.binanceAsset;
   return {
     symbol: token.ticker,
     faucetId,
@@ -182,8 +189,16 @@ export const getSwapTokenByFaucetId = (faucetId?: string): SwapToken | undefined
 export const getSwapTokenBySymbol = (symbol: string): SwapToken | undefined =>
   getSwapTokens().find(token => token.symbol === symbol);
 
+export interface PricedAllowlistSnapshot {
+  tokenPriceAssets: ReadonlyMap<string, string> | null | undefined;
+  bridgeEntries: readonly PricedFaucet[];
+}
+
 /** The native fixed quote, verified list assets, then bridge entries. Faucet identity sets coverage. */
-function pricedFaucets(network: string = getEffectiveNetworkName()): { faucetId: string; priceSymbol: string }[] {
+function pricedFaucets(
+  network: string = getEffectiveNetworkName(),
+  allowlist?: PricedAllowlistSnapshot
+): { faucetId: string; priceSymbol: string }[] {
   const nativeId = getNativeAssetIdSync();
   const metadata = getNativeAssetMetadataSync();
   const syncedId = !metadata || metadata.symbol === 'USDCX' ? getSdkSyncedNativeAssetIdSync() : null;
@@ -191,13 +206,15 @@ function pricedFaucets(network: string = getEffectiveNetworkName()): { faucetId:
     nativeId && syncedId && normalizedFaucetId(nativeId) === normalizedFaucetId(syncedId)
       ? [{ faucetId: nativeId, priceSymbol: 'USDCX' }]
       : [];
+  const tokenAssets = allowlist ? allowlist.tokenPriceAssets : peekTokenPriceAssets(network);
+  const bridgeEntries = allowlist ? allowlist.bridgeEntries : bridgePriceAllowlist(network);
   return [
     ...fixedNative,
-    ...Array.from(peekTokenPriceAssets(network) ?? [], ([faucetId, priceSymbol]) => ({
+    ...Array.from(tokenAssets ?? [], ([faucetId, priceSymbol]) => ({
       faucetId,
       priceSymbol
     })),
-    ...bridgePriceAllowlist()
+    ...bridgeEntries
   ];
 }
 
@@ -205,9 +222,10 @@ function matchPriceSymbol(
   canonicalId: string,
   symbol: string,
   canonicalize: (faucetId: string) => string,
-  network?: string
+  network?: string,
+  allowlist?: PricedAllowlistSnapshot
 ): string | undefined {
-  const priced = pricedFaucets(network).find(entry => canonicalize(entry.faucetId) === canonicalId);
+  const priced = pricedFaucets(network, allowlist).find(entry => canonicalize(entry.faucetId) === canonicalId);
   if (priced) return priced.priceSymbol;
   return isE2eFixtureSymbol(symbol) ? symbol : undefined;
 }
@@ -230,8 +248,13 @@ export function priceSymbolFor(faucetId: string, symbol: string): string | undef
  * would miss and count a priced spend as nothing. `network` names the verified list to match, so a
  * valuation keeps the list of the network it started on.
  */
-export function strictPriceSymbolFor(faucetId: string, symbol: string, network?: string): string | undefined {
-  return matchPriceSymbol(canonicalFaucetId(faucetId), symbol, canonicalFaucetId, network);
+export function strictPriceSymbolFor(
+  faucetId: string,
+  symbol: string,
+  network?: string,
+  allowlist?: PricedAllowlistSnapshot
+): string | undefined {
+  return matchPriceSymbol(canonicalFaucetId(faucetId), symbol, canonicalFaucetId, network, allowlist);
 }
 
 /** The distinct assets for the current network. The first entry for each faucet wins. */
@@ -249,6 +272,33 @@ export function getPriceSymbols(): string[] {
 }
 
 export const _allowlistedPriceSymbolsForTest = getPriceSymbols;
+
+/**
+ * Whether a quote may still arrive for a held token the figure cannot value yet. A token with no price asset waits only
+ * while a list that could map it is loading; a fixed rate never waits; a basket waits for its value; a market waits until
+ * every source has ruled it out, here or in this network's last feed run (Gamecoin on mainnet).
+ */
+export function quoteMayArrive(faucetId: string, symbol: string): boolean {
+  const network = getEffectiveNetworkName();
+  const priceSymbol = priceSymbolFor(faucetId, symbol);
+  if (priceSymbol === undefined) {
+    return peekTokenPriceAssets(network) === undefined || getBridgeConfigSnapshot().status !== 'ready';
+  }
+  if (fixedQuote(priceSymbol) !== undefined) return false;
+  const id = normalizedFaucetId(faucetId);
+  if (Array.from(peekTokenBaskets(network)?.keys() ?? [], normalizedFaucetId).includes(id)) return true;
+  return marketLookupPending(faucetId, symbol);
+}
+
+/** Whether a market quote may still arrive for a token whose price asset is known. */
+export function marketLookupPending(faucetId: string, symbol: string): boolean {
+  const network = getEffectiveNetworkName();
+  const priceSymbol = priceSymbolFor(faucetId, symbol);
+  if (priceSymbol === undefined || fixedQuote(priceSymbol) !== undefined) return false;
+  const id = normalizedFaucetId(faucetId);
+  if (Array.from(peekTokenBaskets(network)?.keys() ?? [], normalizedFaucetId).includes(id)) return false;
+  return usdMarketPending(priceSymbol) && !feedFoundNoQuote(network, priceSymbol);
+}
 
 /**
  * A held token's quote uses its verified price asset, or none when the feed does not quote it or

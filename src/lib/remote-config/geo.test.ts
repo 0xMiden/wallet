@@ -7,6 +7,7 @@ import {
   retainedStartupRequestFailure
 } from './geo';
 import * as geoModule from './geo';
+import type { NearIntentsConfig } from '../one-click/types';
 
 type AssertFalse<T extends false> = T;
 type StartupEligibilityFailureAliasesRemainRemoved = AssertFalse<
@@ -23,9 +24,17 @@ const invalid = (): never => {
   throw new Error('invalid');
 };
 
-const oneClick = {
+const nearIntents: NearIntentsConfig = {
   serviceUrl: 'https://intents.example/api',
-  midenAssets: [{ assetId: 'miden:usdc', faucetId: `0x${'ab'.repeat(15)}`, decimals: 6 }]
+  midenAssets: [{ id: 'usdcx', assetId: 'miden:usdc', faucetId: `0x${'ab'.repeat(15)}`, decimals: 6 }],
+  chains: [
+    {
+      id: 'eth',
+      name: 'Ethereum',
+      addressKind: 'evm',
+      tokens: [{ symbol: 'USDC', assetId: 'nep141:eth-usdc.omft.near', decimals: 6, miden: ['usdcx'] }]
+    }
+  ]
 };
 
 describe('geoFeatureEnabled', () => {
@@ -35,30 +44,42 @@ describe('geoFeatureEnabled', () => {
     );
   });
 
-  it('enables OneClick swap capability only with the explicit switch and a usable mapping', () => {
-    expect(geoFeatureEnabled('swap', { features: { earn: false, nearIntents: true }, swap: { oneClick } })).toBe(true);
-    expect(geoFeatureEnabled('swap', { features: { earn: false, nearIntents: false }, swap: { oneClick } })).toBe(
-      false
-    );
-    expect(geoFeatureEnabled('swap', { features: { earn: false }, swap: { oneClick } })).toBe(false);
-    expect(geoFeatureEnabled('swap', { features: { earn: false, nearIntents: 'true' }, swap: { oneClick } })).toBe(
-      false
-    );
+  it('enables the swap rules for NEAR Intents only with the explicit switch and a configured chain', () => {
+    expect(geoFeatureEnabled('swap', { features: { earn: false, nearIntents: true }, nearIntents })).toBe(true);
+    expect(geoFeatureEnabled('swap', { features: { earn: false, nearIntents: false }, nearIntents })).toBe(false);
+    expect(geoFeatureEnabled('swap', { features: { earn: false }, nearIntents })).toBe(false);
+    expect(geoFeatureEnabled('swap', { features: { earn: false, nearIntents: 'true' }, nearIntents })).toBe(false);
     expect(geoFeatureEnabled('swap', { features: { earn: false, nearIntents: true } })).toBe(false);
   });
 
-  it('does not enable a OneClick configuration without any parsed Miden mappings', () => {
+  it('does not enable a NEAR Intents section without any chain', () => {
     expect(
       geoFeatureEnabled('swap', {
         features: { earn: false, nearIntents: true },
-        swap: { oneClick: { ...oneClick, midenAssets: [] } }
+        nearIntents: { ...nearIntents, chains: [] }
       })
     ).toBe(false);
   });
 
   it('enables Earn only from its existing switch', () => {
     expect(geoFeatureEnabled('earn', { features: { earn: true } })).toBe(true);
-    expect(geoFeatureEnabled('earn', { features: { earn: false, nearIntents: true }, swap: { oneClick } })).toBe(false);
+    expect(geoFeatureEnabled('earn', { features: { earn: false, nearIntents: true }, nearIntents })).toBe(false);
+  });
+
+  it('enables Perps only when features.perps and endpoints are configured', () => {
+    const perps = { apiUrl: 'https://api.hyperliquid.xyz', wsBaseUrl: 'wss://api.hyperliquid.xyz/ws' };
+    expect(geoFeatureEnabled('perps', { features: { earn: false, perps: true }, perps })).toBe(true);
+    expect(geoFeatureEnabled('perps', { features: { earn: false, perps: false }, perps })).toBe(false);
+    expect(geoFeatureEnabled('perps', { features: { earn: false, perps: true } })).toBe(false);
+  });
+
+  it('enables Predictions only when features.predictions and endpoints are configured', () => {
+    const predictions = { apiUrl: 'https://api.hyperliquid.xyz', wsBaseUrl: 'wss://api.hyperliquid.xyz/ws' };
+    expect(geoFeatureEnabled('predictions', { features: { earn: false, predictions: true }, predictions })).toBe(true);
+    expect(geoFeatureEnabled('predictions', { features: { earn: false, predictions: false }, predictions })).toBe(
+      false
+    );
+    expect(geoFeatureEnabled('predictions', { features: { earn: false, predictions: true } })).toBe(false);
   });
 });
 
@@ -94,13 +115,17 @@ describe('readGeoBlocks', () => {
   const rules = {
     earn: { 'block NY state': 'yes', 'block UK': 'yes', 'block US-CA': 'no' },
     swap: { 'block DE': 'yes' },
+    perps: { 'block US': 'yes' },
+    predictions: { 'block GB': 'yes' },
     bridgeIn: { 'block UK': 'yes' }
   };
 
-  it('keeps the yes places for earn and swap, and skips a feature this build does not gate', () => {
+  it('keeps the yes places for earn, swap, perps, and predictions, and skips a feature this build does not gate', () => {
     expect(readGeoBlocks(rules, invalid)).toEqual({
       earn: [{ country: 'US', region: 'NY' }, { country: 'GB' }],
-      swap: [{ country: 'DE' }]
+      swap: [{ country: 'DE' }],
+      perps: [{ country: 'US' }],
+      predictions: [{ country: 'GB' }]
     });
     expect(hasGeoBlocks({ geo: readGeoBlocks(rules, invalid) })).toBe(true);
   });

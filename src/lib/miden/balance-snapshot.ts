@@ -1,3 +1,4 @@
+import type { AccountScope } from 'lib/miden-chain/account-scope';
 import {
   getActiveOverride,
   getEffectiveNetworkName,
@@ -7,33 +8,40 @@ import {
 
 import type { TokenBalanceData } from './front/balance';
 
-/** Captured under the WASM lock from the SAME account object as its vault assets. */
+/** Captured under the WASM lock for the account state that supplied the vault assets. */
 export interface BalanceSnapshot {
   network: string;
   /** Set only while a saved endpoint-free network choice held for the whole read; readers take it as that network. */
   selectedNetwork?: string;
   accountNonce?: string;
+  /** Captured during the account read, not when the rows later land. */
+  capturedAt?: number;
+  rpcUrl?: string;
+  effectiveNetwork?: string;
+  accountId?: string;
 }
 
 /**
- * Call immediately before the account read. The returned function builds the snapshot once the read
- * has returned and the hold is still the caller's (the nonce is a WASM call on the account); an
- * endpoint that changed in between labels the read `changed`.
+ * Capture scope before reading the account state. Finalize while the caller still owns the hold.
+ * The caller supplies the account handle or the nonce already paired with the returned vault.
  */
 export function beginBalanceSnapshot(): (
-  account: { nonce(): { asInt(): bigint } } | null | undefined
+  accountOrNonce: { nonce(): { asInt(): bigint } } | string | null | undefined
 ) => BalanceSnapshot {
   const override = getActiveOverride();
   const overridden = override !== null;
-  const selectedNetwork = override && isNetworkChoiceOverride(override) ? getEffectiveNetworkName() : undefined;
-  const network = overridden ? 'override' : getEffectiveNetworkName();
+  const readNetwork = getEffectiveNetworkName();
+  const selectedNetwork = override && isNetworkChoiceOverride(override) ? readNetwork : undefined;
+  const network = overridden ? 'override' : readNetwork;
   const rpc = getEffectiveRpcUrl();
-  return account => {
+  return accountOrNonce => {
     const currentOverride = getActiveOverride();
     const sameRpc = getEffectiveRpcUrl() === rpc;
+    const sameNetwork = getEffectiveNetworkName() === readNetwork;
     return {
-      network: sameRpc && (currentOverride !== null) === overridden ? network : 'changed',
-      accountNonce: account ? account.nonce().asInt().toString() : undefined,
+      network: sameRpc && sameNetwork && (currentOverride !== null) === overridden ? network : 'changed',
+      accountNonce: typeof accountOrNonce === 'string' ? accountOrNonce : accountOrNonce?.nonce().asInt().toString(),
+      ...(sameRpc && sameNetwork && { rpcUrl: rpc, effectiveNetwork: readNetwork, capturedAt: Date.now() }),
       ...(selectedNetwork &&
       sameRpc &&
       getEffectiveNetworkName() === selectedNetwork &&
@@ -54,8 +62,41 @@ export interface BalanceRequirement {
 // Proof belongs to the exact rows landed in Zustand, not to an address or a fetch timestamp.
 // Replacing/clearing balances drops the proof, and nothing is persisted across wallet resets.
 const snapshots = new WeakMap<readonly TokenBalanceData[], BalanceSnapshot>();
-export function tagBalanceSnapshot(rows: readonly TokenBalanceData[], snapshot: BalanceSnapshot): void {
-  snapshots.set(rows, snapshot);
+export function tagBalanceSnapshot(
+  rows: readonly TokenBalanceData[],
+  snapshot: BalanceSnapshot,
+  accountId?: string
+): void {
+  snapshots.set(rows, { ...snapshot, accountId });
+}
+
+/**
+ * Maps display-only changes (a rescaled native row) over landed rows. Nothing changing returns the same rows, and a
+ * change keeps the proof of the vault read: the read is the same, only how its amount is shown moved.
+ */
+export function remapBalanceRows(
+  rows: TokenBalanceData[],
+  map: (row: TokenBalanceData) => TokenBalanceData
+): TokenBalanceData[] {
+  const mapped = rows.map(map);
+  if (mapped.every((row, index) => row === rows[index])) return rows;
+  const snapshot = snapshots.get(rows);
+  if (snapshot) snapshots.set(mapped, snapshot);
+  return mapped;
+}
+
+/** Scope-checked read of the existing row-bound proof; legacy nonce/badge readers retain their own checks. */
+export function readBalanceSnapshot(rows: readonly TokenBalanceData[], scope: AccountScope): BalanceSnapshot | null {
+  const snapshot = snapshots.get(rows);
+  return snapshot?.accountId === scope.accountId &&
+    snapshot.network !== 'changed' &&
+    snapshot.effectiveNetwork === scope.network &&
+    snapshot.rpcUrl === scope.rpcUrl &&
+    snapshot.accountNonce !== undefined &&
+    /^\d+$/.test(snapshot.accountNonce) &&
+    Number.isFinite(snapshot.capturedAt)
+    ? snapshot
+    : null;
 }
 
 /** True only for the exact synchronized vault rows from the selected network. */

@@ -2,6 +2,8 @@ import React from 'react';
 
 import { act, fireEvent, render, screen } from '@testing-library/react';
 
+import { HistoryAction } from 'lib/woozie';
+
 import RecoverLockedFundsLock from './RecoverLockedFundsLock';
 
 // Echo the key, and the parameters when there are some, so the copy is assertable without the catalog.
@@ -19,15 +21,21 @@ const LOCK_ID = '42';
 const REF = { chainId: 11155111, lockId: LOCK_ID, sponsorAddress: SPONSOR };
 
 const mockLocation = { search: `?address=${SPONSOR}` };
-jest.mock('lib/woozie', () => ({ useLocation: () => mockLocation }));
+const mockNavigate = jest.fn();
+jest.mock('lib/woozie', () => ({
+  HistoryAction: jest.requireActual<typeof import('lib/woozie')>('lib/woozie').HistoryAction,
+  navigate: (...args: unknown[]) => mockNavigate(...args),
+  useLocation: () => mockLocation
+}));
 const mockBack = jest.fn();
 jest.mock('app/hooks/useBackWithFallback', () => ({ useBackWithFallback: () => mockBack }));
 
 const mockConnection: { address: string | undefined; connected: boolean } = { address: SPONSOR, connected: true };
 jest.mock('lib/walletconnect/useEvmWalletConnection', () => ({ useEvmWalletConnection: () => mockConnection }));
 const mockOpenPicker = jest.fn();
+const mockPicker: { error: string | undefined } = { error: undefined };
 jest.mock('lib/walletconnect/useEvmWalletPicker', () => ({
-  useEvmWalletPicker: () => ({ openWalletPicker: mockOpenPicker, error: undefined })
+  useEvmWalletPicker: () => ({ openWalletPicker: mockOpenPicker, error: mockPicker.error })
 }));
 // The real bridge-in-recovery module, which supplies the pure retry rule below, loads the rest of this module.
 jest.mock('lib/walletconnect/config', () => ({
@@ -68,6 +76,8 @@ const mockFinish = jest.fn();
 const mockCancel = jest.fn();
 const mockRetry = jest.fn();
 const mockDepositsOnLock = jest.fn();
+// The relay address of an account of this wallet, which signs with no connected wallet: none unless a case sets one.
+let mockRelaySponsor: string | undefined;
 jest.mock('lib/epoch/bridge-in-recovery', () => {
   class LockedDepositError extends Error {
     constructor(
@@ -80,6 +90,7 @@ jest.mock('lib/epoch/bridge-in-recovery', () => {
   return {
     LockedDepositError,
     sponsorWalletRefusal: (connected: string | undefined, sponsor: string) => {
+      if (mockRelaySponsor?.toLowerCase() === sponsor.toLowerCase()) return undefined;
       if (!connected) return 'walletDisconnected';
       return connected.toLowerCase() === sponsor.toLowerCase() ? undefined : 'wrongAccount';
     },
@@ -96,15 +107,17 @@ jest.mock('lib/epoch/bridge-in-recovery', () => {
 });
 
 async function renderLock(chainId = '11155111', lockId = LOCK_ID) {
-  render(<RecoverLockedFundsLock chainId={chainId} lockId={lockId} />);
+  const view = render(<RecoverLockedFundsLock chainId={chainId} lockId={lockId} />);
   // Let the reads settle.
   await act(async () => undefined);
+  return view;
 }
 
 beforeEach(() => {
   jest.clearAllMocks();
   jest.spyOn(Date, 'now').mockReturnValue(1_000_000);
   mockLocation.search = `?address=${SPONSOR}`;
+  mockPicker.error = undefined;
   mockSelectTokens.mockReturnValue([USDC_TOKEN]);
   mockConnection.address = SPONSOR;
   mockConnection.connected = true;
@@ -115,10 +128,28 @@ beforeEach(() => {
   mockFinish.mockResolvedValue('0xwithdraw');
   mockCancel.mockResolvedValue(undefined);
   mockRetry.mockResolvedValue('77');
+  mockRelaySponsor = undefined;
 });
 afterEach(() => jest.restoreAllMocks());
 
 describe('RecoverLockedFundsLock', () => {
+  it.each([
+    ['no wallet is connected', undefined, false],
+    ['another wallet is connected', OTHER, true]
+  ])('gives a relay sponsor its actions while %s', async (_case, address, connected) => {
+    mockRelaySponsor = SPONSOR;
+    mockConnection.address = address;
+    mockConnection.connected = connected;
+    await renderLock();
+
+    expect(screen.queryByTestId('recover-funds-lock-connect')).not.toBeInTheDocument();
+    expect(screen.queryByText(/epochDepositConnectSponsor|epochDepositWrongWallet/)).not.toBeInTheDocument();
+    await act(async () => fireEvent.click(screen.getByTestId('recover-funds-lock-withdraw')));
+
+    expect(mockStart).toHaveBeenCalledWith(REF);
+    expect(mockOpenPicker).not.toHaveBeenCalled();
+  });
+
   it('shows the lock and starts the forced withdrawal for the sponsor', async () => {
     await renderLock();
 
@@ -133,6 +164,7 @@ describe('RecoverLockedFundsLock', () => {
 
     expect(mockStart).toHaveBeenCalledWith(REF);
     expect(mockFinish).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('recover-funds-withdrawal-success')).not.toBeInTheDocument();
     // The action asks for a fresh read of the lock.
     expect(mockReadState).toHaveBeenCalledTimes(2);
   });
@@ -167,13 +199,96 @@ describe('RecoverLockedFundsLock', () => {
     expect(mockCancel).toHaveBeenCalledWith(REF);
   });
 
-  it('withdraws the whole lock once the withdrawal is due', async () => {
+  it('withdraws the whole lock once the withdrawal is due and shows the success confirmation', async () => {
+    const setIntervalSpy = jest.spyOn(globalThis, 'setInterval');
     mockReadState.mockResolvedValue({ balance: 1n, withdrawal: { status: 'Enabled', withdrawableAt: 900 } });
     await renderLock();
 
+    expect(setIntervalSpy).not.toHaveBeenCalled();
     expect(screen.getByTestId('recover-funds-lock-status')).toHaveTextContent('epochDepositWithdrawReady');
     await act(async () => fireEvent.click(screen.getByTestId('recover-funds-lock-withdraw')));
+
     expect(mockFinish).toHaveBeenCalledWith(REF);
+    expect(mockReadState).toHaveBeenCalledTimes(1);
+    expect(mockDepositsOnLock).toHaveBeenCalledTimes(1);
+    expect(mockReadRecord).toHaveBeenCalledTimes(1);
+    expect(setIntervalSpy).not.toHaveBeenCalled();
+    expect(screen.getByTestId('recover-funds-withdrawal-success')).toBeInTheDocument();
+    expect(screen.getByTestId('recover-funds-withdrawal-success-state')).toHaveTextContent(
+      'bridgeWithdrawalSuccessful'
+    );
+    expect(screen.getByTestId('recover-funds-lock-notice')).toHaveTextContent('recoverFundsWithdrawBlocksBridge');
+    expect(screen.getByTestId('recover-funds-lock-notice')).toHaveClass('bg-status-pending/10');
+    expect(screen.getByTestId('recover-funds-lock-cancel')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('recover-funds-return-to-list'));
+    expect(mockNavigate).toHaveBeenCalledWith('/settings/recover-funds', HistoryAction.Replace);
+
+    fireEvent.click(screen.getByTestId('recover-funds-return-home'));
+    expect(mockNavigate).toHaveBeenCalledWith('/', HistoryAction.Replace);
+  });
+
+  it('disables the forced withdrawal from the confirmation view and hides cancellation controls once completed', async () => {
+    const { LockedDepositError } = jest.requireMock('lib/epoch/bridge-in-recovery');
+    const consoleError = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      mockReadState.mockResolvedValue({ balance: 1n, withdrawal: { status: 'Enabled', withdrawableAt: 900 } });
+      const view = await renderLock();
+
+      await act(async () => fireEvent.click(screen.getByTestId('recover-funds-lock-withdraw')));
+      expect(screen.getByTestId('recover-funds-withdrawal-success')).toBeInTheDocument();
+
+      mockConnection.connected = false;
+      mockConnection.address = undefined;
+      mockPicker.error = 'picker failed';
+      view.rerender(<RecoverLockedFundsLock chainId="11155111" lockId={LOCK_ID} />);
+      expect(screen.getByTestId('recover-funds-lock-connect')).toHaveTextContent('connectEvmWallet');
+      expect(screen.getByText(/epochDepositConnectSponsor/)).toBeInTheDocument();
+      expect(screen.getByTestId('recover-funds-lock-error')).toHaveTextContent('picker failed');
+      expect(screen.queryByTestId('recover-funds-lock-cancel')).not.toBeInTheDocument();
+      fireEvent.click(screen.getByTestId('recover-funds-lock-connect'));
+      expect(mockOpenPicker).toHaveBeenCalledTimes(1);
+
+      mockConnection.connected = true;
+      mockConnection.address = OTHER;
+      mockPicker.error = undefined;
+      view.rerender(<RecoverLockedFundsLock chainId="11155111" lockId={LOCK_ID} />);
+      expect(screen.getByTestId('recover-funds-lock-connect')).toHaveTextContent('switchWallet');
+      expect(screen.getByText(/epochDepositWrongWallet/)).toBeInTheDocument();
+
+      mockConnection.address = SPONSOR;
+      view.rerender(<RecoverLockedFundsLock chainId="11155111" lockId={LOCK_ID} />);
+      mockCancel.mockRejectedValueOnce(new LockedDepositError('wrongChain', 'switch'));
+      await act(async () => fireEvent.click(screen.getByTestId('recover-funds-lock-cancel')));
+      expect(screen.getByTestId('recover-funds-lock-error')).toHaveTextContent('epochDepositErrorWrongChain');
+      expect(screen.getByTestId('recover-funds-withdrawal-success-state')).toBeInTheDocument();
+      expect(screen.getByTestId('recover-funds-lock-notice')).toBeInTheDocument();
+      expect(screen.getByTestId('recover-funds-lock-cancel')).toBeEnabled();
+
+      mockPicker.error = 'stale picker error';
+      await act(async () => fireEvent.click(screen.getByTestId('recover-funds-lock-cancel')));
+      expect(mockCancel).toHaveBeenCalledWith(REF);
+      expect(mockReadState).toHaveBeenCalledTimes(1);
+      expect(mockDepositsOnLock).toHaveBeenCalledTimes(1);
+      expect(mockReadRecord).toHaveBeenCalledTimes(1);
+      expect(screen.getByTestId('recover-funds-withdrawal-success-state')).toBeInTheDocument();
+      expect(screen.queryByTestId('recover-funds-lock-notice')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('recover-funds-lock-cancel')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('recover-funds-lock-connect')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('recover-funds-lock-error')).not.toBeInTheDocument();
+      expect(screen.queryByText(/epochDepositConnectSponsor/)).not.toBeInTheDocument();
+
+      mockConnection.connected = false;
+      mockConnection.address = undefined;
+      view.rerender(<RecoverLockedFundsLock chainId="11155111" lockId={LOCK_ID} />);
+      expect(screen.queryByTestId('recover-funds-lock-notice')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('recover-funds-lock-cancel')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('recover-funds-lock-connect')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('recover-funds-lock-error')).not.toBeInTheDocument();
+      expect(screen.queryByText(/epochDepositConnectSponsor/)).not.toBeInTheDocument();
+    } finally {
+      consoleError.mockRestore();
+    }
   });
 
   it('uses the recorded enable time when The Compact does not answer', async () => {
@@ -221,6 +336,7 @@ describe('RecoverLockedFundsLock', () => {
     await act(async () => fireEvent.click(screen.getByTestId('recover-funds-lock-withdraw')));
 
     expect(screen.getByTestId('recover-funds-lock-error')).toHaveTextContent('recoverFundsCouldNotCheckShort');
+    expect(screen.queryByTestId('recover-funds-withdrawal-success')).not.toBeInTheDocument();
   });
 
   it('asks for the sponsor wallet when none is connected', async () => {
@@ -268,5 +384,129 @@ describe('RecoverLockedFundsLock', () => {
     await renderLock();
     expect(screen.getByTestId('recover-funds-lock-invalid')).toBeInTheDocument();
     expect(mockReadState).not.toHaveBeenCalled();
+  });
+
+  it('stops the countdown interval once due and withdrawn, and skips rescan reads after withdrawal', async () => {
+    jest.useFakeTimers();
+    const startInterval = jest.spyOn(globalThis, 'setInterval');
+    const stopInterval = jest.spyOn(globalThis, 'clearInterval');
+    try {
+      const dateSpy = jest.spyOn(Date, 'now').mockReturnValue(1_000_000);
+      mockReadState.mockResolvedValue({ balance: 1n, withdrawal: { status: 'Pending', withdrawableAt: 1002 } });
+      await renderLock();
+
+      expect(startInterval).toHaveBeenCalledTimes(1);
+      expect(startInterval).toHaveBeenCalledWith(expect.any(Function), 1_000);
+      const countdown = startInterval.mock.results[0]?.value;
+      expect(screen.getByTestId('recover-funds-lock-withdraw')).toBeDisabled();
+
+      dateSpy.mockReturnValue(1_003_000);
+      await act(async () => {
+        jest.advanceTimersByTime(3_000);
+      });
+      expect(stopInterval).toHaveBeenCalledWith(countdown);
+      expect(screen.getByTestId('recover-funds-lock-withdraw')).toBeEnabled();
+
+      await act(async () => fireEvent.click(screen.getByTestId('recover-funds-lock-withdraw')));
+      expect(mockFinish).toHaveBeenCalledWith(REF);
+      expect(mockReadState).toHaveBeenCalledTimes(1);
+      expect(mockDepositsOnLock).toHaveBeenCalledTimes(1);
+      expect(mockReadRecord).toHaveBeenCalledTimes(1);
+      expect(startInterval).toHaveBeenCalledTimes(1);
+    } finally {
+      startInterval.mockRestore();
+      stopInterval.mockRestore();
+      jest.useRealTimers();
+    }
+  });
+
+  it('does not start a countdown interval for Disabled or un-enabled locks with stale local withdrawableAt', async () => {
+    jest.useFakeTimers();
+    const startInterval = jest.spyOn(globalThis, 'setInterval');
+    try {
+      mockReadState.mockResolvedValue({ balance: 1n, withdrawal: { status: 'Disabled' } });
+      mockReadRecord.mockResolvedValue({ enabledAt: 900, withdrawableAt: 2000 });
+      const firstView = await renderLock();
+      expect(startInterval).not.toHaveBeenCalled();
+      firstView.unmount();
+
+      mockReadState.mockResolvedValue({});
+      mockReadRecord.mockResolvedValue({ withdrawableAt: 2000 });
+      await renderLock();
+      expect(startInterval).not.toHaveBeenCalled();
+    } finally {
+      startInterval.mockRestore();
+      jest.useRealTimers();
+    }
+  });
+
+  it('shows ready immediately when an async read settles after withdrawableAt has passed without starting a timer', async () => {
+    let resolveState!: (value: { balance: bigint; withdrawal: { status: string; withdrawableAt: number } }) => void;
+    mockReadState.mockReturnValue(
+      new Promise(resolve => {
+        resolveState = resolve;
+      })
+    );
+    const setIntervalSpy = jest.spyOn(globalThis, 'setInterval');
+    const dateSpy = jest.spyOn(Date, 'now').mockReturnValue(1_000_000);
+
+    render(<RecoverLockedFundsLock chainId="11155111" lockId={LOCK_ID} />);
+    await act(async () => undefined);
+
+    dateSpy.mockReturnValue(1_002_000);
+    await act(async () => {
+      resolveState({ balance: 1n, withdrawal: { status: 'Pending', withdrawableAt: 1001 } });
+    });
+
+    expect(screen.getByTestId('recover-funds-lock-status')).toHaveTextContent('epochDepositWithdrawReady');
+    expect(screen.getByTestId('recover-funds-lock-withdraw')).toBeEnabled();
+    expect(setIntervalSpy).not.toHaveBeenCalled();
+  });
+
+  const completeDueWithdrawal = async () => {
+    mockReadState.mockResolvedValue({ balance: 1n, withdrawal: { status: 'Enabled', withdrawableAt: 900 } });
+    const view = await renderLock();
+    await act(async () => fireEvent.click(screen.getByTestId('recover-funds-lock-withdraw')));
+    expect(screen.getByTestId('recover-funds-withdrawal-success')).toBeInTheDocument();
+    return view;
+  };
+
+  it('invokes header back navigation from the withdrawal confirmation view', async () => {
+    await completeDueWithdrawal();
+
+    fireEvent.click(screen.getByTestId('page-back'));
+
+    expect(mockBack).toHaveBeenCalledTimes(1);
+  });
+
+  it('resets confirmation state when only sponsorAddress changes in the route', async () => {
+    const view = await completeDueWithdrawal();
+
+    mockLocation.search = `?address=${OTHER}`;
+    view.rerender(<RecoverLockedFundsLock chainId="11155111" lockId={LOCK_ID} />);
+    await act(async () => undefined);
+
+    expect(screen.queryByTestId('recover-funds-withdrawal-success')).not.toBeInTheDocument();
+    expect(mockReadState).toHaveBeenCalledWith(11155111, OTHER, 42n);
+  });
+
+  it('resets confirmation state when only lockId changes in the route', async () => {
+    const view = await completeDueWithdrawal();
+
+    view.rerender(<RecoverLockedFundsLock chainId="11155111" lockId="43" />);
+    await act(async () => undefined);
+
+    expect(screen.queryByTestId('recover-funds-withdrawal-success')).not.toBeInTheDocument();
+    expect(mockReadState).toHaveBeenCalledWith(11155111, SPONSOR, 43n);
+  });
+
+  it('resets confirmation state when only chainId changes in the route', async () => {
+    const view = await completeDueWithdrawal();
+
+    view.rerender(<RecoverLockedFundsLock chainId="1" lockId={LOCK_ID} />);
+    await act(async () => undefined);
+
+    expect(screen.queryByTestId('recover-funds-withdrawal-success')).not.toBeInTheDocument();
+    expect(mockReadState).toHaveBeenCalledWith(1, SPONSOR, 42n);
   });
 });

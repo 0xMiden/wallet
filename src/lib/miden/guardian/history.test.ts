@@ -7,6 +7,7 @@ import {
   reconcileRecoveredSwaps,
   recoveredAction,
   recoveredHistoryRecord,
+  recoveredHotKeyMode,
   sameNonemptyNotes
 } from './history';
 import { GuardianHistoryDataError } from './history-errors';
@@ -23,6 +24,46 @@ import * as Repo from '../repo';
 import type { GuardianHistoryNote, GuardianSummary } from '../sdk/guardian-history';
 import { recoveredSwapOrderRef } from '../swap/recovered-order';
 import { trackRecoveredSwapOrders } from '../swap/recovered-order-tracking';
+
+const mockCanonicalIds = [
+  {
+    hex: '0x817edea77acc5d71616e493afecea3',
+    bech32: 'mtst1azqhah480tx96utpdeyn4lkw5v5fsdmw',
+    canonical: '0x817edea77acc5d71616e493afecea3'
+  },
+  {
+    hex: '0x111111111111111111111111111111',
+    bech32: 'mtst1qqqqqqqqqqqqqqqqqqqqqqqqqqqqq2v',
+    canonical: '0x111111111111111111111111111111'
+  }
+];
+
+jest.mock('@miden-sdk/miden-sdk/lazy', () => {
+  const actual = jest.requireActual<typeof import('@miden-sdk/miden-sdk/lazy')>('@miden-sdk/miden-sdk/lazy');
+  const fromHex = jest.fn((hex: string) => {
+    const match = mockCanonicalIds.find(item => item.hex === hex.toLowerCase());
+    if (!match) throw new Error(`invalid hex account id: ${hex}`);
+    return { toString: () => match.canonical };
+  });
+  return {
+    ...actual,
+    AccountId: Object.assign(actual.AccountId, { fromHex }),
+    Address: {
+      ...actual.Address,
+      fromBech32: jest.fn((address: string): unknown => {
+        const match = mockCanonicalIds.find(item => item.bech32 === address);
+        if (match) {
+          return {
+            accountId: () => ({ toString: () => match.canonical }),
+            interface: () => 'BasicWallet',
+            toNoteTag: jest.fn()
+          };
+        }
+        return actual.Address.fromBech32(address);
+      })
+    }
+  };
+});
 
 // What the node says of a recovered order's lineage; its reads are pinned in pswap-order-note's suite.
 const mockReadPswapOrderLineage = jest.fn();
@@ -209,7 +250,23 @@ it('requires the device replacement marker', () => {
   expect(recoveredAction({ proposalType: 'add_signer', description: 'Replace device (hot) signer' })).toBe(
     'replace-hot-key'
   );
+  expect(recoveredAction({ proposalType: 'add_signer', description: 'Add device (hot) signer' })).toBe(
+    'replace-hot-key'
+  );
   expect(recoveredAction({ proposalType: 'add_signer', description: 'Other signer' })).toBe('execute');
+  // The wallet's own revocation (`createRevokeDeviceProposal`) rides the same row type; another removal does not.
+  expect(recoveredAction({ proposalType: 'remove_signer', description: 'Revoke device' })).toBe('replace-hot-key');
+  expect(recoveredAction({ proposalType: 'remove_signer', description: 'Other removal' })).toBe('execute');
+});
+
+// Only the add description reads as an add: every other rotation, and a proposal with no metadata, is a replace.
+it('reads the recovered rotation mode from the proposal description', () => {
+  expect(recoveredHotKeyMode({ proposalType: 'add_signer', description: 'Add device (hot) signer' })).toBe('add');
+  expect(recoveredHotKeyMode({ proposalType: 'add_signer', description: 'Replace device (hot) signer' })).toBe(
+    'replace'
+  );
+  expect(recoveredHotKeyMode({ proposalType: 'add_signer', description: 'add device (hot) signer' })).toBe('replace');
+  expect(recoveredHotKeyMode(undefined)).toBe('replace');
 });
 
 it('uses top-level metadata before legacy metadata', () => {
@@ -646,6 +703,7 @@ it('keeps a recovered custom transaction an execute with its output when it also
 
 it.each([
   { proposalType: 'add_signer', description: 'Replace device (hot) signer' },
+  { proposalType: 'add_signer', description: 'Add device (hot) signer' },
   { proposalType: 'switch_guardian', newGuardianEndpoint: 'https://next' },
   { proposalType: 'update_procedure_threshold', targetProcedure: 'send', targetThreshold: 2 }
 ])('keeps account-management fees separate from transfer amounts: %s', proposal => {
@@ -660,6 +718,26 @@ it('labels a recovered device-key rotation', () => {
   const proposal = { proposalType: 'add_signer', description: 'Replace device (hot) signer' };
   const row = recoveredHistoryRecord('account', '0x123', 'testnet', 'one', entry, delta(proposal), summary);
   expect(row.displayMessage).toBe('Device key rotated');
+  expect(row.extraInputs.mode).toBe('replace');
+});
+
+it('labels a recovered device addition', () => {
+  const proposal = { proposalType: 'add_signer', description: 'Add device (hot) signer' };
+  const row = recoveredHistoryRecord('account', '0x123', 'testnet', 'one', entry, delta(proposal), summary);
+  expect(row.type).toBe('replace-hot-key');
+  expect(row.displayMessage).toBe('Device added');
+  expect(row.extraInputs.mode).toBe('add');
+});
+
+// A revocation is not an activation: it keeps this device's key, so it carries no mode, and the
+// removed commitment is not in the retained metadata, so none is invented.
+it('labels a recovered device revocation', () => {
+  const proposal = { proposalType: 'remove_signer', description: 'Revoke device' };
+  const row = recoveredHistoryRecord('account', '0x123', 'testnet', 'one', entry, delta(proposal), summary);
+  expect(row.type).toBe('replace-hot-key');
+  expect(row.displayMessage).toBe('Device revoked');
+  expect(row.extraInputs.mode).toBeUndefined();
+  expect(row.extraInputs.revokedSignerCommitment).toBeUndefined();
 });
 
 it('recovers a Guardian endpoint from matching payload metadata', () => {
@@ -697,4 +775,74 @@ it('gives a commitment-less row the same id from either spelling of a renamed ho
   expect(historyCheckpointId('testnet', '0x123', 'https://guardian-testnet.openzeppelin.com')).toBe(
     historyCheckpointId('testnet', '0x123', 'https://guardian.openzeppelin.com')
   );
+});
+
+it('reconciles recovered swaps across hex and bech32 equivalent account and faucet IDs while preserving safeguards', () => {
+  const accountHex = '0x817edea77acc5d71616e493afecea3';
+  const accountBech32 = 'mtst1azqhah480tx96utpdeyn4lkw5v5fsdmw_qr7qqq9wr6w';
+  const otherAccountBech32 = 'mtst1qqqqqqqqqqqqqqqqqqqqqqqqqqqqq2v';
+  const faucetHex = '0x111111111111111111111111111111';
+  const faucetBech32 = 'mtst1qqqqqqqqqqqqqqqqqqqqqqqqqqqqq2v';
+
+  const { swap, consume } = recoveredSwapPair();
+  swap.accountId = accountHex;
+  swap.extraInputs = { ...swap.extraInputs, requestedFaucetId: faucetHex };
+  consume.accountId = accountBech32;
+  if (!consume.recovery?.inputNotes[0]) throw new Error('Missing input note');
+  consume.recovery.inputNotes[0] = {
+    ...consume.recovery.inputNotes[0],
+    assets: [{ faucetId: faucetBech32, amount: '30' }]
+  };
+
+  expect(reconcileRecoveredSwaps([consume, swap])).toEqual([consume]);
+  expect(consume.extraInputs).toMatchObject({ swapOrderTxId: swap.id, swapSettleKind: 'settle' });
+
+  // Safeguards remain strict across different accounts, empty IDs, networks, and mismatched faucets.
+  const unlinked = { ...consume, id: 'consume-unlinked', extraInputs: {} };
+  expect(reconcileRecoveredSwaps([unlinked, { ...swap, accountId: otherAccountBech32 }])).toEqual([]);
+  expect(reconcileRecoveredSwaps([unlinked, { ...swap, accountId: '' }])).toEqual([]);
+  expect(reconcileRecoveredSwaps([unlinked, { ...swap, recovery: { ...swap.recovery!, network: 'mainnet' } }])).toEqual(
+    []
+  );
+  expect(
+    reconcileRecoveredSwaps([
+      unlinked,
+      { ...swap, extraInputs: { ...swap.extraInputs, requestedFaucetId: accountHex } }
+    ])
+  ).toEqual([]);
+});
+
+it('detects own-swap reclaim across hex and bech32 equivalent account and sender IDs', () => {
+  const accountHex = '0x817edea77acc5d71616e493afecea3';
+  const accountBech32 = 'mtst1azqhah480tx96utpdeyn4lkw5v5fsdmw_qr7qqq9wr6w';
+  const { swap } = recoveredSwapPair();
+  const row = recoveredReclaim('custom_transaction', [{ ...orderNote(swap), sender: accountHex }]);
+  const rowWithComposite = recoveredHistoryRecord(
+    accountBech32,
+    '0x123',
+    'testnet',
+    'one',
+    entry,
+    delta({ proposalType: 'custom_transaction' }),
+    { ...summary, outputNotes: [], inputNotes: [{ ...orderNote(swap), sender: accountHex }] }
+  );
+  expect(rowWithComposite.type).toBe('consume');
+  expect(rowWithComposite.recovery?.reclaimed).toBe(true);
+
+  const foreignRow = recoveredHistoryRecord(
+    accountBech32,
+    '0x123',
+    'testnet',
+    'one',
+    entry,
+    delta({ proposalType: 'custom_transaction' }),
+    {
+      ...summary,
+      outputNotes: [],
+      inputNotes: [{ ...orderNote(swap), sender: 'mtst1qqqqqqqqqqqqqqqqqqqqqqqqqqqqq2v' }]
+    }
+  );
+  expect(foreignRow.type).toBe('execute');
+  expect(foreignRow.recovery?.reclaimed).toBe(false);
+  expect(row.type).toBe('execute');
 });

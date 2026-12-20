@@ -2,10 +2,13 @@ import React from 'react';
 
 import { fireEvent, render, screen } from '@testing-library/react';
 
+import { TEST_MIDEN_USDC_FAUCET } from 'lib/epoch/testing/bridge-config';
 import type { BridgeFeature, FeatureAvailability } from 'lib/remote-config/availability';
 
 import { SendRoute, SendRouteProps } from './SendRoute';
 import { AgglayerEligibility, useAgglayerEligibility } from './useAgglayerEligibility';
+import type { NearIntentsSendQuote } from './useNearIntentsSendQuote';
+import { useSendRouteEligibility } from './useSendRouteEligibility';
 
 jest.mock('./useAgglayerEligibility', () => ({ useAgglayerEligibility: jest.fn(() => 'allowed') }));
 
@@ -15,15 +18,42 @@ const DOWN: FeatureAvailability = {
   detail: 'allocator /health: timeout'
 };
 let mockAvailability: Partial<Record<BridgeFeature, FeatureAvailability>> = {};
+let mockAgglayerChain = true;
 jest.mock('lib/remote-config/use-feature-availability', () => ({
-  useBridgeConfigSnapshot: () =>
-    jest.requireActual<typeof import('lib/epoch/testing/bridge-config')>('lib/epoch/testing/bridge-config')
-      .TEST_BRIDGE_CONFIG_SNAPSHOT,
+  useBridgeConfigSnapshot: () => {
+    const snapshot = jest.requireActual<typeof import('lib/epoch/testing/bridge-config')>(
+      'lib/epoch/testing/bridge-config'
+    ).TEST_BRIDGE_CONFIG_SNAPSHOT;
+    if (!mockAgglayerChain || !snapshot.config?.supportedEvmChains.sepolia) return snapshot;
+    return {
+      ...snapshot,
+      config: {
+        ...snapshot.config,
+        supportedEvmChains: {
+          ...snapshot.config.supportedEvmChains,
+          sepolia: {
+            ...snapshot.config.supportedEvmChains.sepolia,
+            bridges: {
+              ...snapshot.config.supportedEvmChains.sepolia.bridges,
+              agglayer: {
+                withdrawalEnabled: true,
+                depositEnabled: true,
+                contractAddress: '0x0000000000000000000000000000000000000001',
+                midenBridgeId: '0x3b66e20b5088f25133b69216484652'
+              }
+            }
+          }
+        }
+      }
+    };
+  },
   useFeatureAvailability: (feature: BridgeFeature) => mockAvailability[feature] ?? { state: 'available' }
 }));
 
 beforeEach(() => {
   mockAvailability = {};
+  mockAgglayerChain = true;
+  mockNearIntentsQuote = { status: 'idle' };
 });
 
 jest.mock('react-i18next', () => ({
@@ -63,9 +93,24 @@ jest.mock('./Route', () => ({
       data-fast-reason={props.fastAvailability.state === 'unavailable' ? props.fastAvailability.reason : ''}
       data-slow-state={props.slowAvailability.state}
       data-slow-reason={props.slowAvailability.state === 'unavailable' ? props.slowAvailability.reason : ''}
+      data-bridge-routes={String(props.bridgeRoutesAvailable)}
+    >
+      {props.nearIntentsCard}
+    </div>
+  ),
+  NearIntentsRouteCard: (props: any) => (
+    <button
+      type="button"
+      data-testid="near-intents-card"
+      data-status={props.quote.status}
+      data-selected={String(props.selected)}
+      onClick={props.onSelect}
     />
   )
 }));
+
+// SendManager owns the quote hook and passes the quote down; the card states have their own tests.
+let mockNearIntentsQuote: NearIntentsSendQuote = { status: 'idle' };
 
 // Stubs the accent through to a `data-accent` attribute (the SendAmount.test.tsx pattern) so the
 // Confirm CTA's flow colour is assertable without the real Button's cva class computation.
@@ -78,17 +123,31 @@ jest.mock('components/Button', () => ({
   )
 }));
 
-function renderRoute(overrides: Partial<SendRouteProps> = {}) {
-  const props: SendRouteProps = {
-    faucetId: 'token',
-    route: 'epoch',
+function renderRoute(
+  overrides: Partial<Omit<SendRouteProps, 'eligibility'>> & { faucetId?: string; destinationChainId?: number } = {}
+) {
+  const { faucetId = TEST_MIDEN_USDC_FAUCET, destinationChainId = 11155111, ...viewOverrides } = overrides;
+  const props = {
+    nearIntentsQuote: mockNearIntentsQuote,
+    route: 'epoch' as const,
     onRouteChange: jest.fn(),
     fastQuoteLoading: false,
     onBack: jest.fn(),
     onConfirm: jest.fn(),
-    ...overrides
+    bridgeRoutesAvailable: true,
+    ...viewOverrides
   };
-  render(<SendRoute {...props} />);
+  const Probe = () => {
+    const eligibility = useSendRouteEligibility(
+      faucetId,
+      destinationChainId,
+      props.route,
+      !!props.usdcxAvailable,
+      true
+    );
+    return <SendRoute {...props} eligibility={eligibility} />;
+  };
+  render(<Probe />);
   return props;
 }
 
@@ -163,6 +222,68 @@ describe('SendRoute', () => {
     expect(screen.getByTestId('bridge-route-confirm')).toHaveAttribute('data-accent', 'send');
   });
 
+  describe('NEAR Intents', () => {
+    const NEAR_INTENTS = { chainId: 'sol', recipient: 'SoLaNaRecipient', amount: 20_000_000n };
+
+    it('shows no NEAR Intents card when NEAR Intents does not offer the network', () => {
+      renderRoute();
+
+      expect(screen.queryByTestId('near-intents-card')).not.toBeInTheDocument();
+    });
+
+    it('shows the NEAR Intents card beside the bridge routes with the quote it is given', () => {
+      mockNearIntentsQuote = { status: 'loading' };
+      renderRoute({ nearIntents: NEAR_INTENTS });
+
+      expect(screen.getByTestId('route-options')).toHaveAttribute('data-bridge-routes', 'true');
+      expect(screen.getByTestId('near-intents-card')).toHaveAttribute('data-selected', 'false');
+      expect(screen.getByTestId('near-intents-card')).toHaveAttribute('data-status', 'loading');
+    });
+
+    it('selects NEAR Intents when the card is tapped', () => {
+      const props = renderRoute({ nearIntents: NEAR_INTENTS });
+
+      fireEvent.click(screen.getByTestId('near-intents-card'));
+
+      expect(props.onRouteChange).toHaveBeenCalledWith('near-intents');
+    });
+
+    it('selects NEAR Intents at once when no bridge route serves the network', () => {
+      const props = renderRoute({ nearIntents: NEAR_INTENTS, bridgeRoutesAvailable: false });
+
+      expect(screen.getByTestId('route-options')).toHaveAttribute('data-bridge-routes', 'false');
+      expect(props.onRouteChange).toHaveBeenCalledWith('near-intents');
+    });
+
+    it.each<NearIntentsSendQuote['status']>(['idle', 'loading', 'unsupported', 'error'])(
+      'blocks Confirm while the quote is %s',
+      status => {
+        mockNearIntentsQuote = { status };
+        const props = renderRoute({ route: 'near-intents', nearIntents: NEAR_INTENTS });
+
+        expect(screen.getByTestId('bridge-route-confirm')).toBeDisabled();
+        fireEvent.click(screen.getByTestId('bridge-route-confirm'));
+        expect(props.onConfirm).not.toHaveBeenCalled();
+      }
+    );
+
+    it('confirms NEAR Intents once the quote is ready, whatever the bridge features say', () => {
+      mockAvailability = { fastBridgeOut: DOWN, bridgeOut: DOWN };
+      mockNearIntentsQuote = { status: 'ready' };
+      const props = renderRoute({ route: 'near-intents', nearIntents: NEAR_INTENTS, bridgeRoutesAvailable: false });
+
+      fireEvent.click(screen.getByTestId('bridge-route-confirm'));
+
+      expect(props.onConfirm).toHaveBeenCalledTimes(1);
+    });
+
+    it('blocks Confirm on a bridge route when no bridge route serves the network', () => {
+      renderRoute({ route: 'epoch', nearIntents: NEAR_INTENTS, bridgeRoutesAvailable: false });
+
+      expect(screen.getByTestId('bridge-route-confirm')).toBeDisabled();
+    });
+  });
+
   it('forces the send accent on the route options regardless of the route, and wires Confirm', () => {
     const props = renderRoute({ route: 'agglayer' });
 
@@ -176,6 +297,7 @@ describe('SendRoute', () => {
 });
 
 it('hides AggLayer on an Epoch-only chain', () => {
+  mockAgglayerChain = false;
   renderRoute({ destinationChainId: 11155111 });
   expect(screen.getByTestId('route-options')).toHaveAttribute('data-show-fast', 'true');
   expect(screen.getByTestId('route-options')).toHaveAttribute('data-show-slow', 'false');

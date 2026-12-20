@@ -29,8 +29,14 @@ jest.mock('lib/miden/activity', () => ({
   startBackgroundTransactionProcessing: jest.fn(),
   waitForTransactionCompletion: jest.fn(async () => ({ txHash: '0xhash' }))
 }));
+const mockReadTransaction = jest.fn(async () => ({
+  outputNoteIds: ['note-1'],
+  approvedOutputNoteIds: ['note-stamped'],
+  requestBytes: new Uint8Array([1, 2, 3]),
+  extraInputs: { epochCollateralRequestBytes: new Uint8Array([1, 2, 3]) }
+}));
 jest.mock('lib/miden/repo', () => ({
-  transactions: { where: () => ({ first: async () => ({ outputNoteIds: ['note-1'] }) }) }
+  transactions: { where: () => ({ first: mockReadTransaction }) }
 }));
 jest.mock('lib/platform', () => ({ isExtension: () => true }));
 jest.mock('lib/miden/types', () => ({ NoteTypeEnum: { Public: 'public', Private: 'private' } }));
@@ -74,6 +80,8 @@ jest.mock('@miden-sdk/miden-sdk', () => ({
   NetworkId: { testnet: () => 'mtst', devnet: () => 'mdev', mainnet: () => 'mm', custom: (p: string) => p },
   AccountInterface: { BasicWallet: 'BasicWallet' }
 }));
+
+import { requestSWTransactionProcessing, waitForTransactionCompletion } from 'lib/miden/activity';
 
 import { createEarnP2IDENote } from './earn-note';
 import { createBridgeP2IDENote, ifHextoBech32 } from './miden-note';
@@ -124,6 +132,28 @@ describe('epoch id encoding (ifHextoBech32)', () => {
       reclaimHeight: 6000,
       reclaimNoteId: 'note-stamped'
     });
+  });
+
+  it('retains the queued collateral id without proceeding when its first audit read fails', async () => {
+    mockReadTransaction.mockRejectedValueOnce(new Error('Collateral audit read interrupted'));
+    const onRowCreated = jest.fn();
+    const result = await createBridgeP2IDENote({
+      senderAccountId: 'mlcl1sender',
+      faucetId: '0xfaucet',
+      amount: '250',
+      allocatorId: '0xallocator',
+      recallBlocks: 5_000,
+      bindingAttachmentFelts: [1n, 2n],
+      destinationAddress: '0xevm',
+      destinationNetwork: 8453,
+      deps,
+      onRowCreated
+    });
+    expect(result).toEqual({ success: false, txId: 'tx-bridge' });
+    expect(onRowCreated).not.toHaveBeenCalled();
+    expect(mockInitiateBridgedSendTransaction).toHaveBeenCalledTimes(1);
+    expect(requestSWTransactionProcessing).not.toHaveBeenCalled();
+    expect(waitForTransactionCompletion).not.toHaveBeenCalled();
   });
 
   it('stores the effective-network faucet + allocator ids on the earn-deposit row', async () => {
@@ -319,5 +349,228 @@ describe('epoch id encoding (ifHextoBech32)', () => {
         deps
       })
     ).resolves.toEqual({ success: false });
+
+    const priceUnavailableErr = { code: 'SPENDING_LIMIT_PRICE_UNAVAILABLE', symbol: 'USDC' };
+    mockInitiateEarnDepositTransaction.mockRejectedValueOnce(priceUnavailableErr);
+    await expect(
+      createEarnP2IDENote({
+        senderAccountId: 'mlcl1sender',
+        faucetId: '0xfaucet',
+        amount: '250',
+        allocatorId: '0xallocator',
+        recallBlocks: 5_000,
+        bindingAttachmentFelts: [1n, 2n],
+        evmRecipient: '0xevm',
+        marketUid: 'AAVE:11155111:USDC',
+        deps
+      })
+    ).rejects.toBe(priceUnavailableErr);
+
+    const reviewChangedErr = Object.assign(new Error('earnDepositRefresh'), {
+      name: 'EarnDepositReviewChangedError'
+    });
+    mockInitiateEarnDepositTransaction.mockRejectedValueOnce(reviewChangedErr);
+    await expect(
+      createEarnP2IDENote({
+        senderAccountId: 'mlcl1sender',
+        faucetId: '0xfaucet',
+        amount: '250',
+        allocatorId: '0xallocator',
+        recallBlocks: 5_000,
+        bindingAttachmentFelts: [1n, 2n],
+        evmRecipient: '0xevm',
+        marketUid: 'AAVE:11155111:USDC',
+        deps
+      })
+    ).rejects.toBe(reviewChangedErr);
+
+    (waitForTransactionCompletion as jest.Mock).mockRejectedValueOnce(priceUnavailableErr);
+    await expect(
+      createEarnP2IDENote({
+        senderAccountId: 'mlcl1sender',
+        faucetId: '0xfaucet',
+        amount: '250',
+        allocatorId: '0xallocator',
+        recallBlocks: 5_000,
+        bindingAttachmentFelts: [1n, 2n],
+        evmRecipient: '0xevm',
+        marketUid: 'AAVE:11155111:USDC',
+        deps
+      })
+    ).resolves.toEqual({ success: false });
+  });
+
+  it('aborts pre-row Earn note creation without initiating a row, but completes once onRowCreated fires', async () => {
+    const { buildEpochCollateralRequestBytes } = jest.requireMock<{ buildEpochCollateralRequestBytes: jest.Mock }>(
+      './collateral-note'
+    );
+
+    const preAborted = new AbortController();
+    preAborted.abort();
+    await expect(
+      createEarnP2IDENote({
+        senderAccountId: 'mlcl1sender',
+        faucetId: '0xfaucet',
+        amount: '250',
+        allocatorId: '0xallocator',
+        recallBlocks: 5_000,
+        bindingAttachmentFelts: [1n, 2n],
+        evmRecipient: '0xevm',
+        marketUid: 'AAVE:11155111:USDC',
+        deps,
+        signal: preAborted.signal
+      })
+    ).rejects.toMatchObject({ name: 'AbortError' });
+    expect(buildEpochCollateralRequestBytes).not.toHaveBeenCalled();
+    expect(mockInitiateEarnDepositTransaction).not.toHaveBeenCalled();
+
+    let resolveBuild!: (value: unknown) => void;
+    buildEpochCollateralRequestBytes.mockImplementationOnce(() => new Promise(resolve => (resolveBuild = resolve)));
+    const buildController = new AbortController();
+    const pending = createEarnP2IDENote({
+      senderAccountId: 'mlcl1sender',
+      faucetId: '0xfaucet',
+      amount: '250',
+      allocatorId: '0xallocator',
+      recallBlocks: 5_000,
+      bindingAttachmentFelts: [1n, 2n],
+      evmRecipient: '0xevm',
+      marketUid: 'AAVE:11155111:USDC',
+      deps,
+      signal: buildController.signal
+    });
+    buildController.abort();
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+    expect(buildEpochCollateralRequestBytes).toHaveBeenCalledWith(
+      expect.objectContaining({ signal: buildController.signal })
+    );
+    resolveBuild({ requestBytes: new Uint8Array([1, 2, 3]), reclaimHeight: 6000, noteId: 'note-stamped' });
+    expect(mockInitiateEarnDepositTransaction).not.toHaveBeenCalled();
+
+    const postRowController = new AbortController();
+    const onRowCreated = jest.fn(() => postRowController.abort());
+    await expect(
+      createEarnP2IDENote({
+        senderAccountId: 'mlcl1sender',
+        faucetId: '0xfaucet',
+        amount: '250',
+        allocatorId: '0xallocator',
+        recallBlocks: 5_000,
+        bindingAttachmentFelts: [1n, 2n],
+        evmRecipient: '0xevm',
+        marketUid: 'AAVE:11155111:USDC',
+        deps,
+        onRowCreated,
+        signal: postRowController.signal
+      })
+    ).resolves.toEqual({ success: true, noteId: 'note-1', txId: 'tx-earn' });
+    expect(mockInitiateEarnDepositTransaction.mock.calls.at(-1)?.[13]).toEqual(
+      expect.objectContaining({ signal: postRowController.signal })
+    );
+    expect(requestSWTransactionProcessing).toHaveBeenCalledTimes(1);
+    expect(waitForTransactionCompletion).toHaveBeenCalledWith('tx-earn');
+
+    const postRowAbortErr = Object.assign(new Error('Aborted'), { name: 'AbortError' });
+    (waitForTransactionCompletion as jest.Mock).mockRejectedValueOnce(postRowAbortErr);
+    await expect(
+      createEarnP2IDENote({
+        senderAccountId: 'mlcl1sender',
+        faucetId: '0xfaucet',
+        amount: '250',
+        allocatorId: '0xallocator',
+        recallBlocks: 5_000,
+        bindingAttachmentFelts: [1n, 2n],
+        evmRecipient: '0xevm',
+        marketUid: 'AAVE:11155111:USDC',
+        deps,
+        onRowCreated: jest.fn()
+      })
+    ).resolves.toEqual({ success: false });
+
+    mockInitiateEarnDepositTransaction.mockClear();
+    const preRowUpstreamAbort = new AbortController();
+    buildEpochCollateralRequestBytes.mockRejectedValueOnce(Object.assign(new Error('Aborted'), { name: 'AbortError' }));
+    await expect(
+      createEarnP2IDENote({
+        senderAccountId: 'mlcl1sender',
+        faucetId: '0xfaucet',
+        amount: '250',
+        allocatorId: '0xallocator',
+        recallBlocks: 5_000,
+        bindingAttachmentFelts: [1n, 2n],
+        evmRecipient: '0xevm',
+        marketUid: 'AAVE:11155111:USDC',
+        deps,
+        signal: preRowUpstreamAbort.signal
+      })
+    ).resolves.toEqual({ success: false });
+    expect(mockInitiateEarnDepositTransaction).not.toHaveBeenCalled();
+
+    // Forwards onRowCommitting and beforeCommit into initiateEarnDepositTransaction.
+    const onRowCommitting = jest.fn();
+    const beforeCommit = jest.fn();
+    await expect(
+      createEarnP2IDENote({
+        senderAccountId: 'mlcl1sender',
+        faucetId: '0xfaucet',
+        amount: '250',
+        allocatorId: '0xallocator',
+        recallBlocks: 5_000,
+        bindingAttachmentFelts: [1n, 2n],
+        evmRecipient: '0xevm',
+        marketUid: 'AAVE:11155111:USDC',
+        deps,
+        onRowCommitting,
+        beforeCommit,
+        onRowCreated: jest.fn()
+      })
+    ).resolves.toEqual({ success: true, noteId: 'note-1', txId: 'tx-earn' });
+    expect(mockInitiateEarnDepositTransaction.mock.calls.at(-1)?.[13]).toEqual(
+      expect.objectContaining({ onRowCommitting, beforeCommit })
+    );
+
+    // Microtask abort arriving as buildEpochCollateralRequestBytes resolves stops before initiateEarnDepositTransaction.
+    mockInitiateEarnDepositTransaction.mockClear();
+    const microResolveAbort = new AbortController();
+    buildEpochCollateralRequestBytes.mockImplementationOnce(async () => {
+      void Promise.resolve().then(() => Promise.resolve().then(() => microResolveAbort.abort()));
+      return { requestBytes: new Uint8Array([1, 2, 3]), reclaimHeight: 6000, noteId: 'note-stamped' };
+    });
+    await expect(
+      createEarnP2IDENote({
+        senderAccountId: 'mlcl1sender',
+        faucetId: '0xfaucet',
+        amount: '250',
+        allocatorId: '0xallocator',
+        recallBlocks: 5_000,
+        bindingAttachmentFelts: [1n, 2n],
+        evmRecipient: '0xevm',
+        marketUid: 'AAVE:11155111:USDC',
+        deps,
+        signal: microResolveAbort.signal
+      })
+    ).rejects.toMatchObject({ name: 'AbortError' });
+    expect(mockInitiateEarnDepositTransaction).not.toHaveBeenCalled();
+
+    // Microtask abort arriving as buildEpochCollateralRequestBytes rejects with non-abort error rejects AbortError pre-row.
+    const microRejectAbort = new AbortController();
+    buildEpochCollateralRequestBytes.mockImplementationOnce(async () => {
+      void Promise.resolve().then(() => Promise.resolve().then(() => microRejectAbort.abort()));
+      throw new Error('rpc failed during build');
+    });
+    await expect(
+      createEarnP2IDENote({
+        senderAccountId: 'mlcl1sender',
+        faucetId: '0xfaucet',
+        amount: '250',
+        allocatorId: '0xallocator',
+        recallBlocks: 5_000,
+        bindingAttachmentFelts: [1n, 2n],
+        evmRecipient: '0xevm',
+        marketUid: 'AAVE:11155111:USDC',
+        deps,
+        signal: microRejectAbort.signal
+      })
+    ).rejects.toMatchObject({ name: 'AbortError' });
   });
 });

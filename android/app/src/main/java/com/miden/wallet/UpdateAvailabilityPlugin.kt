@@ -59,6 +59,11 @@ class UpdateAvailabilityPlugin : Plugin() {
             .addOnFailureListener { call.reject("Google Play update check failed", it) }
     }
 
+    @PluginMethod
+    fun openPlayStore(call: PluginCall) {
+        openPlayListing(call)
+    }
+
     // Play downloads a flexible update in the background. The card does not follow
     // that download: a later check reports the downloaded state, and its action
     // completes the install.

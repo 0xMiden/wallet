@@ -527,12 +527,17 @@ describe('no App Tracking Transparency, and no advertising identifier', () => {
     ).toEqual([]);
   });
 
-  it('asks for no Android permission beyond internet access and vibration', () => {
+  it('asks for no Android permission beyond internet access, vibration, and local notifications', () => {
     const requested = captured(fileText(ANDROID_MANIFEST), /<uses-permission[^>]*android:name="([^"]+)"/g);
     expect(requested.length).toBeGreaterThan(0);
     expect(
       requested
-        .filter(name => name !== 'android.permission.INTERNET' && name !== 'android.permission.VIBRATE')
+        .filter(
+          name =>
+            name !== 'android.permission.INTERNET' &&
+            name !== 'android.permission.VIBRATE' &&
+            name !== 'android.permission.POST_NOTIFICATIONS'
+        )
         .map(
           name =>
             `${ANDROID_MANIFEST} requests ${name}. Widen this list only after confirming the permission is not a tracking permission — com.google.android.gms.permission.AD_ID, QUERY_ALL_PACKAGES, READ_PHONE_STATE and the location permissions all are.`
@@ -545,11 +550,13 @@ describe('no App Tracking Transparency, and no advertising identifier', () => {
     // MetaMask" can be hidden when MetaMask is absent; nothing may report them,
     // and nothing may grow them into a survey of what else is on the device.
     const deepLinkTargets = [
+      'app.phantom',
       'cbwallet',
       'com.ledger.live',
       'com.okinc.okex.gp',
       'com.uniswap.mobile',
       'com.wallet.crypto.trustapp',
+      'com.whatsapp',
       'io.metamask',
       'io.safe.global',
       'io.zerion.android',
@@ -557,11 +564,17 @@ describe('no App Tracking Transparency, and no advertising identifier', () => {
       'me.rainbow',
       'metamask',
       'okx',
+      'org.telegram.messenger',
+      'org.thoughtcrime.securesms',
       'org.toshi',
+      'phantom',
       'rainbow',
       'safe',
+      'sms',
+      'tg',
       'trust',
       'uniswap',
+      'whatsapp',
       'zerion'
     ];
 

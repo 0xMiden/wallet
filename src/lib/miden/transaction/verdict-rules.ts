@@ -12,13 +12,17 @@ import {
   SubmitEvidenceSource
 } from '../db/types';
 
-/** Retry's types (`REQUEUEABLE_TYPES` in retry.ts); a bridged-send only on the Agglayer and USDCx routes. */
+/**
+ * Retry's types (`REQUEUEABLE_TYPES` in retry.ts) plus `register-name`; a bridged-send only on the Agglayer, USDCx
+ * and NEAR Intents routes.
+ */
 const VERDICT_TYPES: ReadonlySet<ITransactionType> = new Set<ITransactionType>([
   'send',
   'consume',
   'swap',
   'execute',
-  'bridged-send'
+  'bridged-send',
+  'register-name'
 ]);
 
 /** How long the production Guardian holds a pending candidate: its 600 s grace plus 48 checks 10 s apart (#1644). */
@@ -45,8 +49,18 @@ export const canAwaitVerdict = (
   if (tx.restoredFromBackup === true || tx.rotationFunding === true) return false;
   if (tx.type !== 'bridged-send') return true;
   const extra: IBridgedSendExtraInputs | undefined = tx.extraInputs;
-  // Nothing awaits an Agglayer or USDCx burn's row, and its note lands on its own once submitted.
-  return extra?.provider === 'agglayer' || extra?.provider === 'usdcx';
+  switch (extra?.provider) {
+    // Nothing awaits an Agglayer or USDCx burn's row, and its note lands on its own once submitted. A NEAR Intents
+    // send is a plain P2ID to the 1Click deposit address: its tracking waits for the row to complete, as it did when
+    // the row was a `send`.
+    case 'agglayer':
+    case 'usdcx':
+    case 'near-intents':
+      return true;
+    case 'epoch':
+    case undefined:
+      return false;
+  }
 };
 
 export type ProvableEvidence = ISubmitEvidence &
@@ -162,6 +176,28 @@ export const notConfirmedHintKey = (row: VerdictRow, nowSec?: number): NotConfir
 export const isUnresolvedEntry = (entry: ISubmitEvidence): boolean =>
   entry.verdict !== 'never-committed' && entry.preSubmitEnd !== true;
 
+export const isFailedSignatureSwitchBeforeSubmit = (row: ITransaction | undefined): row is ITransaction =>
+  row?.type === 'switch-signature-scheme' &&
+  row.status === ITransactionStatus.Failed &&
+  !row.restoredFromBackup &&
+  row.transactionId === undefined &&
+  row.cancelledInFlightAt === undefined &&
+  !row.mayHaveSubmitted &&
+  !row.submitEvidence?.some(entry => entry.preSubmitEnd !== true) &&
+  typeof row.extraInputs?.newHotPublicKey === 'string' &&
+  row.extraInputs?.previousWalletSigners === undefined &&
+  row.stage !== 'submitting' &&
+  row.stage !== 'confirming' &&
+  row.stage !== 'complete';
+
+/** Block `block` can include this attempt: after its reference block and at or before its expiration, where recorded. */
+export const admitsInclusionAt = (
+  entry: Pick<ISubmitEvidence, 'refBlock' | 'expirationBlock'>,
+  block: number
+): boolean =>
+  (entry.refBlock === undefined || block > entry.refBlock) &&
+  (entry.expirationBlock === undefined || block <= entry.expirationBlock);
+
 /**
  * This attempt may have reached its submit call: a crossing is on record for it, and its leaf did not prove it ended
  * before that call. The row's `stage` cannot say so alone, because the stamp swallows a stage write that fails after
@@ -232,11 +268,12 @@ export interface EvidencePatch {
 }
 
 /**
- * Upsert the entry of `attemptId` (#1081). Evidence fills what the entry lacks; an id never changes once set, because
- * an attempt submits at most one transaction and its stamp precedes any error text about it, so evidence naming
- * another id is a contradiction: logged, not recorded. The first end wins, and `fromExecute` and `preSubmitEnd` are
- * sticky. `raisedFlag` is honoured only when the pin creates the entry. A pre-submit end drops a kept mark an outside
- * end left, since the leaf that proves it abandons that candidate itself; a keep that follows records it again.
+ * Upsert the entry of `attemptId` (#1081). Evidence fills what the entry lacks, a swap's order as a pair, and the
+ * private notes only with the note list they narrow; an id never changes once set, because an attempt submits at most
+ * one transaction and its stamp precedes any error text about it, so evidence naming another id is a contradiction:
+ * logged, not recorded. The first end wins, and `fromExecute` and `preSubmitEnd` are sticky. `raisedFlag` is honoured
+ * only when the pin creates the entry. A pre-submit end drops a kept mark an outside end left, since the leaf that
+ * proves it abandons that candidate itself; a keep that follows records it again.
  */
 export function upsertEvidenceEntry(
   entries: readonly ISubmitEvidence[] | undefined,
@@ -272,6 +309,8 @@ export function upsertEvidenceEntry(
   if (next.initialNonce === undefined && evidence.initialNonce !== undefined) next.initialNonce = evidence.initialNonce;
   if (next.outputNoteIds === undefined && evidence.outputNoteIds !== undefined) {
     next.outputNoteIds = evidence.outputNoteIds;
+    // Only with the list it narrows, so both come from one stamp's read.
+    if (evidence.privateOutputNoteIds !== undefined) next.privateOutputNoteIds = evidence.privateOutputNoteIds;
   }
   if (next.nullifiers === undefined && evidence.nullifiers !== undefined) next.nullifiers = evidence.nullifiers;
   if (next.refBlock === undefined && evidence.refBlock !== undefined) next.refBlock = evidence.refBlock;
@@ -280,6 +319,16 @@ export function upsertEvidenceEntry(
   }
   if (next.expirationBlock === undefined && evidence.expirationBlock !== undefined) {
     next.expirationBlock = evidence.expirationBlock;
+  }
+  // Both or neither, so an order and a note never come from two stamps.
+  if (
+    next.orderId === undefined &&
+    next.orderNoteId === undefined &&
+    evidence.orderId !== undefined &&
+    evidence.orderNoteId !== undefined
+  ) {
+    next.orderId = evidence.orderId;
+    next.orderNoteId = evidence.orderNoteId;
   }
   if (next.guardianProposalNonce === undefined && patch.guardianProposalNonce !== undefined) {
     next.guardianProposalNonce = patch.guardianProposalNonce;

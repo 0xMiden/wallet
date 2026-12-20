@@ -7,6 +7,7 @@ import useMidenFaucetId from 'app/hooks/useMidenFaucetId';
 import { Button, ButtonVariant } from 'components/Button';
 import { FlowAccent } from 'components/flow/accent';
 import { FlowLayout } from 'components/flow/FlowLayout';
+import { useFlowPresentation } from 'components/flow/FlowPresentation';
 import { DetailCard, DetailRow } from 'components/ui/DetailCard';
 import { Hero } from 'components/ui/Hero';
 import { TokenAmount } from 'components/ui/TokenAmount';
@@ -19,6 +20,7 @@ import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availabil
 import { useWalletStore } from 'lib/store';
 
 import { TransactionHeroIcon } from '../components';
+import type { MarketDepositTransferLike } from '../helper';
 import { ArrowFill, formatConsumeAssetParts, TransactionSummaryBadge } from '../TransactionSummaryBadge';
 
 /**
@@ -39,6 +41,7 @@ export interface TransactionSuccessProps {
   txHash?: string | null;
   onDoneClick: () => void;
   onViewExplorer?: () => void;
+  marketDepositTransfer?: MarketDepositTransferLike;
 }
 
 export interface SuccessAction {
@@ -46,6 +49,7 @@ export interface SuccessAction {
   onClick: () => void;
   /** Defaults to `Primary`. */
   variant?: ButtonVariant;
+  testId?: string;
 }
 
 export interface ReceiptRow {
@@ -57,8 +61,10 @@ export interface ReceiptRow {
   onClick?: () => void;
   /** Accessible label for the clickable value (e.g. "View on Midenscan"). */
   actionLabel?: string;
-  /** Stack the value under the label, for long values like a full address. */
-  stacked?: boolean;
+  /** Type override for the value, for one that must be set smaller than the row's `text-value`. */
+  valueClassName?: string;
+  /** The token an amount row is in: its logo is drawn before the value (`DetailRow`'s `token`). */
+  token?: { faucetId: string | undefined };
 }
 
 /**
@@ -162,25 +168,23 @@ export const SuccessSummaryPill: FC<{
   <TransactionSummaryBadge lhs={lhs} rhs={rhs} separator={separator} fillForArrow={fillForArrow} className="mt-1" />
 );
 
-/** Key/value receipt rows, as the shared compact details card. Renders nothing when there are no rows.
- *  `surface="outline"` draws it on the page with a hairline edge, set in Nunito (the earn flow's). */
+/**
+ * A receipt's rows, flat on the page with a hairline under each, every row stacked, its label above its value on the left
+ * edge, so a full address and a short amount line up the same way. Labels are Nunito semibold and
+ * values extrabold.
+ */
 export const ReceiptRows: FC<{
   rows: ReceiptRow[];
-  surface?: 'fill' | 'outline';
   /** `heading` sets the labels in Nunito semibold, as the review card before it does. */
   face?: 'sans' | 'heading';
   className?: string;
-}> = ({ rows, surface = 'fill', face, className }) => {
+}> = ({ rows, face = 'heading', className }) => {
   if (rows.length === 0) return null;
 
   return (
-    <DetailCard
-      surface={surface}
-      face={face}
-      className={classNames('tx-stage-list w-full', surface === 'outline' && 'face-heading', className)}
-    >
+    <DetailCard face={face} className={classNames('w-full face-heading', className)} listClassName="tx-stage-list">
       {rows.map(row => (
-        <DetailRow key={row.label} label={row.label} sub={row.subValue} stacked={row.stacked}>
+        <DetailRow key={row.label} label={row.label} sub={row.subValue} token={row.token} stacked>
           {row.onClick ? (
             <button
               type="button"
@@ -189,12 +193,12 @@ export const ReceiptRows: FC<{
               // `accent-tint-ink` — same as `DetailRow`'s own inline action — is the
               // accent pair that actually clears 4.5:1 on `fill`; the flow's own
               // accent (e.g. `accent-send`) sat at ~2:1 here.
-              className="min-w-0 bg-transparent p-0 text-right font-heading font-bold text-accent-tint-ink underline-offset-2 hover:underline"
+              className="min-w-0 bg-transparent p-0 text-left font-heading font-extrabold text-accent-tint-ink underline-offset-2 hover:underline"
             >
               {row.value}
             </button>
           ) : (
-            row.value
+            <span className={classNames('font-extrabold', row.valueClassName)}>{row.value}</span>
           )}
         </DetailRow>
       ))}
@@ -210,11 +214,14 @@ const FooterAction: FC<{ action: SuccessAction; accent: FlowAccent }> = ({ actio
     accent={accent}
     title={action.label}
     onClick={action.onClick}
+    data-testid={action.testId}
     className="w-full max-w-none"
   />
 );
 
 export interface TransactionSuccessLayoutProps {
+  /** Optional `data-testid` on the outer layout container. */
+  testId?: string;
   /** Header-bar title (e.g. "Success!"). */
   headerTitle: string;
   /** Large centered title (e.g. "Transaction Complete!"). */
@@ -230,6 +237,8 @@ export interface TransactionSuccessLayoutProps {
   children?: ReactNode;
   /** Paragraph shown above the footer buttons. */
   footerDescription?: ReactNode;
+  /** Earn's Command receipt pins these same actions in the outer workbench footer. */
+  commandFooter?: boolean;
   /** Primary call to action. */
   primaryAction: SuccessAction;
   /** Optional secondary call to action. */
@@ -241,18 +250,21 @@ export interface TransactionSuccessLayoutProps {
 }
 
 export const TransactionSuccessLayout: FC<TransactionSuccessLayoutProps> = ({
+  testId,
   headerTitle,
   title,
   hero,
   accent = 'brand',
   children,
   footerDescription,
+  commandFooter,
   primaryAction,
   secondaryAction,
   secondaryFirst = false,
   onClose
 }) => {
   const { t } = useTranslation();
+  const command = useFlowPresentation() === 'command';
   const titleRef = useRef<HTMLHeadingElement>(null);
 
   // The success view owns the whole screen — keep the bottom tab navbar
@@ -279,16 +291,19 @@ export const TransactionSuccessLayout: FC<TransactionSuccessLayoutProps> = ({
   const actions = ordered.map(action => <FooterAction key={action.label} action={action} accent={accent} />);
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-app-bg text-ink">
+    <div data-testid={testId} className="flex min-h-0 flex-1 flex-col overflow-hidden bg-app-bg text-ink">
       {/* The receipt replaces Processing in place, so it keeps the same frame: close top right, a
           title where Processing's was, the hero and heading below, the CTAs pinned to the bottom.
           Only the body scrolls on a short popup, so the CTAs stay reachable (#463). */}
       <FlowLayout
         title={headerTitle || t('success')}
         onClose={onClose}
+        commandFooter={command || commandFooter}
         footer={
           <div className="flex w-full flex-col items-center gap-3">
-            {footerDescription && <p className="text-center text-sm text-gray">{footerDescription}</p>}
+            {footerDescription && (
+              <p className="text-center font-heading text-sm font-semibold text-gray">{footerDescription}</p>
+            )}
             {actions}
           </div>
         }

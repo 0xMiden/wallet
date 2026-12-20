@@ -2,6 +2,8 @@ import { simulatedBytesToView, type TxAssetView } from 'app/confirm/decode';
 import { midenClientProxy, runsWasmInThisRealm } from 'lib/miden/back/miden-client-proxy';
 import { accountRefToSdk } from 'lib/miden/sdk/helpers';
 import { assertWasmHoldCurrent, withWasmClientLock } from 'lib/miden/sdk/miden-client';
+import { isKilledPipeline } from 'lib/miden/sdk/sdk-error-code';
+import { WASM_LOCK_SYNC_WATCHDOG_MS } from 'lib/miden/sdk/wasm-client-poison';
 import { getNativeAssetId, getNativeAssetIdSync } from 'lib/miden-chain/native-asset';
 import { initBridgeConfig } from 'lib/remote-config/runtime';
 import type { UsdcxBurnFeeEstimate } from 'lib/shared/types';
@@ -35,10 +37,12 @@ const USDCX_BURN_FEE_MARGIN_PERCENT = 25n;
 export const USDCX_BURN_FEE_LOCK_WAIT_MS = 30_000;
 
 /**
- * The inline dry run's ceiling, counted from the moment the lock is held. Offscreen the proxy's own deadline on the
- * forwarded op bounds it instead: a JS timeout there is safe, since the WASM runs in that realm behind its mutex.
+ * The ceiling of the inline hold, counted from the moment the lock is held. The hold starts with a chain sync, so it
+ * takes the sync ceiling: a shorter one evicts a sync that is only slow, and an eviction replaces the client.
+ * Offscreen the proxy's own deadlines on the two forwarded ops bound them instead: a JS timeout there is safe, since
+ * the WASM runs in that realm behind its mutex.
  */
-const USDCX_BURN_FEE_DRY_RUN_DEADLINE_MS = 30_000;
+const USDCX_BURN_FEE_HOLD_DEADLINE_MS = WASM_LOCK_SYNC_WATCHDOG_MS;
 
 const BUSY: UsdcxBurnFeeEstimate = { outcome: 'busy' };
 
@@ -53,14 +57,14 @@ const inFlight = new Map<string, Promise<UsdcxBurnFeeEstimate>>();
  * from the vault in the native asset beyond the burned amount: the kernel's fee note and any other output the
  * transaction adds. The result includes `USDCX_BURN_FEE_MARGIN_PERCENT` headroom.
  *
- * The dry run goes through `midenClientProxy.dryRunTransaction`, so it never syncs or imports a note, and on the
- * extension it runs on the offscreen document's client rather than building the service worker's own. Concurrent
- * callers for one account and chain share the estimate in flight.
+ * The sync and the dry run go through `midenClientProxy`, so the estimate imports no note, and on the extension both
+ * run on the offscreen document's client rather than building the service worker's own. Concurrent callers for one
+ * account and chain share the estimate in flight.
  *
  * Answers `measured` with the reserve, which is 0n for a burn that costs nothing, `busy` when the lock was not won
- * within `USDCX_BURN_FEE_LOCK_WAIT_MS` so nothing ran, and `failed` when the dry run could not measure the cost (it
- * failed, its result did not show the probe, or the destination is not configured). A WebAssembly trap is rethrown,
- * never read as an unmeasured cost.
+ * within `USDCX_BURN_FEE_LOCK_WAIT_MS` so nothing ran, and `failed` when the dry run could not measure the cost (the
+ * sync or the dry run failed, its result did not show the probe, or the destination is not configured). A
+ * WebAssembly trap is rethrown, never read as an unmeasured cost.
  */
 export function estimateUsdcxBurnFeeReserve(
   accountPublicKey: string,
@@ -126,10 +130,11 @@ async function measureBurnFeeReserve(
       scope
     };
   } catch (err) {
-    if (decoding) failure = 'result_decode_failed';
     // A trap from the dry run or from decoding its result rejects this hold, and `withWasmClientLock` retires the
     // client before this rethrow; reading that trap as an unmeasured cost would hide it.
     if (typeof WebAssembly !== 'undefined' && err instanceof WebAssembly.RuntimeError) throw err;
+    if (decoding) failure = 'result_decode_failed';
+    else if (failure === 'dry_run_failed' && isKilledPipeline(err)) failure = 'dry_run_interrupted';
     console.warn('[usdcx burn fee] could not estimate the burn fee', err);
     return { outcome: 'failed', failure };
   }
@@ -139,6 +144,12 @@ async function measureBurnFeeReserve(
  * The dry run's decoded view under the WASM lock, or null when the lock was not won within
  * `USDCX_BURN_FEE_LOCK_WAIT_MS`. The decode runs inside the hold: its fee checks rethrow a trap, which only this
  * lock can retire.
+ *
+ * The hold syncs the chain before the dry run (#2522). The dry run executes at the client's sync height, and the
+ * kernel loads the USDCx faucet at that block as a foreign account for the asset callback. The node keeps account
+ * state for approximately 49 blocks, and the periodic sync does not run in the Send flow, so without this sync the
+ * load fails when the last sync is older than that. A sync that fails fails the estimate: a client that cannot sync
+ * cannot fetch the faucet either.
  */
 function dryRunUnderLock(
   accountIdHex: string,
@@ -159,13 +170,16 @@ function dryRunUnderLock(
       clearTimeout(lockWaitTimer);
       // Nobody waits for an estimate that gave up, so its hold ends before any call on the client.
       if (gaveUp) return null;
+      await midenClientProxy.syncState();
+      // An evicted hold makes no more calls on the client.
+      assertWasmHoldCurrent(hold, 'after the usdcx burn-fee sync');
       const result = await midenClientProxy.dryRunTransaction(accountIdHex, requestBytes, hold);
       // An evicted hold decodes nothing: its trap would reach no lock.
       assertWasmHoldCurrent(hold, 'after the usdcx burn-fee dry run');
       markDecoding();
       return simulatedBytesToView(result);
     },
-    runsWasmInThisRealm() ? { watchdogMs: USDCX_BURN_FEE_DRY_RUN_DEADLINE_MS, label } : { label }
+    runsWasmInThisRealm() ? { watchdogMs: USDCX_BURN_FEE_HOLD_DEADLINE_MS, label } : { label }
   );
   return Promise.race([dryRun, lockWait]);
 }

@@ -243,6 +243,32 @@ describe('SegmentedControl — structure and semantics', () => {
     screen.getAllByRole('radio').forEach(radio => expect(radio).toHaveAttribute('type', 'button'));
   });
 
+  it('draws the badge and the rainbow ring only on the item that asks for them', () => {
+    renderControl({
+      items: [
+        { id: 'all', label: 'All' },
+        { id: 'pending', label: 'Pending', badge: 'BETA', ring: 'rainbow' }
+      ]
+    });
+
+    // The badge is outside the button, on the edge of the pill, so the name of the button states it.
+    const marked = getRadio('Pending BETA');
+    const wrapper = marked.parentElement;
+    const ring = wrapper?.querySelector('[data-testid="segmented-control-rainbow-ring"]');
+    expect(ring).toHaveAttribute('aria-hidden', 'true');
+    expect(ring).toHaveClass('pointer-events-none', 'absolute', 'inset-0');
+    // The ring and the badge are siblings of the button: they take the size of the pill, not of its text.
+    expect(marked.querySelector('[data-testid="segmented-control-rainbow-ring"]')).toBeNull();
+    const badge = wrapper?.querySelector('[data-testid="segmented-control-badge"]');
+    expect(badge).toHaveTextContent('BETA');
+    expect(badge).toHaveAttribute('aria-hidden', 'true');
+    expect(marked).not.toHaveTextContent('BETA');
+
+    expect(screen.getAllByTestId('segmented-control-rainbow-ring')).toHaveLength(1);
+    expect(screen.getAllByTestId('segmented-control-badge')).toHaveLength(1);
+    expect(getRadio('All')).not.toHaveAttribute('aria-label');
+  });
+
   it('keeps item and control test ids', () => {
     renderControl({ 'data-testid': 'filters' });
 
@@ -267,11 +293,11 @@ describe('SegmentedControl — the raised bubble', () => {
     const bubble = bubbleIn(selected)!;
     // The bottom nav's bubble in everything but its fill — the shadow, the pressed shadow and the
     // `-inset-px` that reaches past the item's padding box to cover the outline it carries when
-    // it is not selected - filled with the accent tint.
-    expect(bubble).toHaveClass('-inset-px', 'rounded-full', 'bg-accent-tint', 'shadow-raised');
+    // it is not selected - filled with the solid brand accent.
+    expect(bubble).toHaveClass('-inset-px', 'rounded-full', 'bg-accent-primary', 'shadow-raised');
     expect(bubble).not.toHaveClass('bg-raised');
     expect(bubble).toHaveClass('group-active:shadow-raised-pressed');
-    expect(selected).toHaveClass('group', 'rounded-full', 'text-accent-tint-ink');
+    expect(selected).toHaveClass('group', 'rounded-full', 'text-accent-brand-on');
     expect(selected).not.toHaveClass('overflow-hidden');
 
     expect(bubbleIn(getRadio('All'))).toBeNull();
@@ -619,7 +645,7 @@ describe('SegmentedControl selection', () => {
     { id: 'sent', label: 'Sent' }
   ];
 
-  it('outlines every item and puts the selected one under the accent-tint bubble', () => {
+  it('outlines every item and puts the selected one under the solid accent bubble', () => {
     render(<SegmentedControl items={pillItems} value="all" onChange={() => undefined} />);
     const all = screen.getByRole('radio', { name: 'All' });
     const sent = screen.getByRole('radio', { name: 'Sent' });
@@ -631,17 +657,35 @@ describe('SegmentedControl selection', () => {
     // Selected: the same border, transparent, so the width never shifts, and the bubble over it.
     expect(all).toHaveClass('border', 'border-transparent');
     expect(all).not.toHaveClass('border-hairline');
-    expect(all.querySelector('[data-slot="motion-highlight"]')).toHaveClass('bg-accent-tint', 'shadow-raised');
+    expect(all.querySelector('[data-slot="motion-highlight"]')).toHaveClass('bg-accent-primary', 'shadow-raised');
 
-    // The tint carries an `accent-tint-ink` label (the tested 4.5:1 pairing; white on the accent is
-    // 3:1, short of text contrast at 14px), crossfading in on the bubble's own clock.
-    expect(all).toHaveClass('text-accent-tint-ink');
-    expect(all).not.toHaveClass('text-pure-white');
+    // The solid accent carries the app buttons' `on` label, crossfading in on the bubble's own clock.
+    expect(all).toHaveClass('text-accent-brand-on');
+    expect(all).not.toHaveClass('text-accent-tint-ink');
     expect(all.className).toContain('transition-colors');
     expect(all.className).toContain('motion-reduce:transition-none');
 
     // 8px between outlined pills: two hairlines 4px apart read as one seam.
     expect(screen.getByRole('radiogroup')).toHaveClass('gap-2');
+  });
+
+  it('keeps the accent tint and its ink label for bubble="tint"', () => {
+    render(<SegmentedControl items={pillItems} value="all" onChange={() => undefined} bubble="tint" />);
+    const all = screen.getByRole('radio', { name: 'All' });
+
+    expect(bubbleIn(all)).toHaveClass('bg-accent-tint', 'shadow-raised');
+    expect(bubbleIn(all)).not.toHaveClass('bg-accent-primary');
+    expect(all).toHaveClass('text-accent-tint-ink');
+    expect(all).not.toHaveClass('text-accent-brand-on');
+  });
+
+  it("puts the solid bubble in the flow's own colour, with its on label, when given an accent", () => {
+    render(<SegmentedControl items={pillItems} value="all" onChange={() => undefined} accent="send" />);
+    const all = screen.getByRole('radio', { name: 'All' });
+
+    expect(bubbleIn(all)).toHaveClass('bg-accent-send', 'shadow-raised');
+    expect(bubbleIn(all)).not.toHaveClass('bg-accent-primary');
+    expect(all).toHaveClass('text-accent-send-on');
   });
 
   it('slides the selection above the other pills', () => {

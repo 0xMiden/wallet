@@ -3,17 +3,29 @@ import React from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 
 import { TEST_BRIDGE_CONFIG_SNAPSHOT, TEST_MIDEN_USDC_FAUCET } from 'lib/epoch/testing/bridge-config';
+import { getCurrentLocale } from 'lib/i18n/core';
+import { formatHoldDeadline } from 'lib/i18n/hold-deadline';
 import type { ClaimableNoteWithMetadata } from 'lib/miden/front/claimable-notes';
+import type { FailedNoteClaim } from 'lib/miden/transaction/failed-claims';
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import { markActivityRead, resetActivityReadState } from 'lib/settings/activity-read';
 import { reportUserVisibleError } from 'lib/telemetry/user-visible-error';
+import { formatErrorReport } from 'lib/ui/error-report';
 
-import { PendingActivityCard, type PendingActivityItem, type PendingActivityStatus } from './PendingActivityCard';
+import {
+  isActivityClaimWaiting,
+  PendingActivityCard,
+  type PendingActivityItem,
+  type PendingActivityStatus
+} from './PendingActivityCard';
 
 const mockNavigate = jest.fn();
 
 jest.mock('lib/telemetry/user-visible-error', () => ({ reportUserVisibleError: jest.fn() }));
-jest.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
+const mockT = jest.fn((key: string, ..._args: unknown[]) => key);
+jest.mock('react-i18next', () => ({
+  useTranslation: () => ({ t: (...args: [string, ...unknown[]]) => mockT(...args) })
+}));
 // The presets, with the transition of each tagged so the card's CHOICE of transition is readable.
 // `reducedMotionTransition` keeps its real shape: it is what the card falls back to, and the tests
 // below tell the two apart by name, not by duration.
@@ -49,6 +61,11 @@ jest.mock('framer-motion', () => {
 
 jest.mock('lib/mobile/haptics', () => ({ hapticLight: jest.fn() }));
 jest.mock('lib/woozie', () => ({ navigate: (path: string) => mockNavigate(path) }));
+// The real report text, with a spy that records what the card hands it.
+jest.mock('lib/ui/error-report', () => {
+  const actual = jest.requireActual<typeof import('lib/ui/error-report')>('lib/ui/error-report');
+  return { ...actual, formatErrorReport: jest.fn(actual.formatErrorReport) };
+});
 jest.mock('app/icons/v2', () => ({
   Icon: ({ name }: { name: string }) => <svg data-testid={`icon-${name}`} />,
   IconName: { Receive: 'receive', ChevronDown: 'chevron-down' }
@@ -502,6 +519,157 @@ describe('PendingActivityCard', () => {
       expect(bar?.className).not.toMatch(/\bp[xb]-/);
     });
   });
+
+  describe('a failed claim that a row recorded', () => {
+    const nowSec = () => Math.floor(Date.now() / 1000);
+    const claimFailure = (over: Partial<FailedNoteClaim> = {}): FailedNoteClaim => ({
+      noteId: note.id,
+      claimId: 'tx-failed',
+      error: 'Note is not consumable',
+      rawError: 'raw: note is not consumable',
+      failedAt: nowSec() - 60,
+      failureCount: 1,
+      nextAttemptAt: nowSec() + 15 * 60,
+      ...over
+    });
+    const openFailed = (over: Partial<PendingActivityItem>) => {
+      renderCard('failed', { txId: 'tx-failed', ...over });
+      fireEvent.click(screen.getByRole('button', { expanded: false }));
+      return screen.getByTestId('pending-activity-hint');
+    };
+
+    it("shows the row's reason in place of the generic hint", () => {
+      const notice = openFailed({ claimFailure: claimFailure() });
+
+      expect(notice.querySelector('[data-slot="title"]')).toHaveTextContent('Note is not consumable');
+      expect(notice).not.toHaveTextContent('noteClaimFailedRetry');
+      expect(notice).toHaveAttribute('data-tone', 'negative');
+    });
+
+    it('keeps the generic hint when the row keeps no reason', () => {
+      const notice = openFailed({ claimFailure: claimFailure({ error: undefined }) });
+
+      expect(notice.querySelector('[data-slot="title"]')).toHaveTextContent('noteClaimFailedRetry');
+    });
+
+    it('offers the full error and a copy of the error report', () => {
+      const failure = claimFailure();
+      openFailed({ claimFailure: failure });
+
+      const details = screen.getByTestId('pending-activity-error-details');
+      expect(details).toHaveTextContent('showFullError');
+      expect(details).toHaveTextContent('copyErrorDetails');
+      expect(jest.mocked(formatErrorReport)).toHaveBeenLastCalledWith({
+        context: 'Claim',
+        error: failure.error,
+        rawError: failure.rawError,
+        rowId: 'tx-failed',
+        noteIds: [note.id],
+        failedAt: failure.failedAt,
+        nextAttemptAt: undefined
+      });
+    });
+
+    it('gives the time of the next automatic attempt when an unattended consumer will make it', () => {
+      const failure = claimFailure();
+      const notice = openFailed({ claimFailure: failure, unattendedRetry: true });
+
+      expect(notice.querySelector('[data-slot="body"]')).toHaveTextContent('claimFailedNextAttempt');
+      expect(notice).not.toHaveTextContent('claimFailedNextAttemptSoon');
+      expect(jest.mocked(formatErrorReport)).toHaveBeenLastCalledWith(
+        expect.objectContaining({ nextAttemptAt: failure.nextAttemptAt })
+      );
+    });
+
+    it('says the next attempt comes soon when its time is past', () => {
+      const notice = openFailed({
+        claimFailure: claimFailure({ nextAttemptAt: nowSec() - 1 }),
+        unattendedRetry: true
+      });
+
+      expect(notice).toHaveTextContent('claimFailedNextAttemptSoon');
+    });
+
+    it('promises no automatic attempt for a note that only the user claims', () => {
+      const notice = openFailed({ claimFailure: claimFailure(), unattendedRetry: false });
+
+      expect(notice).not.toHaveTextContent('claimFailedNextAttempt');
+      expect(notice.querySelector('[data-slot="body"]')).toBeNull();
+    });
+
+    it('keeps the recall deadline under the next attempt', () => {
+      const notice = openFailed({
+        note: { ...note, recallableAtMs: Date.now() + 60_000 },
+        claimFailure: claimFailure(),
+        unattendedRetry: true
+      });
+
+      const body = notice.querySelector('[data-slot="body"]');
+      expect(body?.children).toHaveLength(2);
+      expect(body?.children[0]).toHaveTextContent('claimFailedNextAttempt');
+      expect(body?.children[1]).toHaveTextContent(/^noteReturnsToSenderBy/);
+    });
+
+    it('keeps the Guardian hold hint, and promises no attempt during the hold', () => {
+      const notice = openFailed({
+        claimFailure: claimFailure(),
+        unattendedRetry: true,
+        holdUntil: nowSec() + 600
+      });
+
+      expect(notice.querySelector('[data-slot="title"]')).toHaveTextContent('guardianHoldRetryRefused');
+      expect(notice).not.toHaveTextContent('claimFailedNextAttempt');
+      expect(screen.getByTestId('pending-activity-error-details')).toBeInTheDocument();
+    });
+
+    it('ignores a failure on an item that is not failed', () => {
+      renderCard('pending', { claimFailure: claimFailure(), unattendedRetry: true });
+      fireEvent.click(screen.getByRole('button', { expanded: false }));
+
+      expect(screen.getByTestId('pending-activity-hint')).toHaveTextContent('activityNotYetAccepted');
+      expect(screen.queryByTestId('pending-activity-error-details')).toBeNull();
+    });
+
+    it('keeps Retry as the action', () => {
+      openFailed({ claimFailure: claimFailure(), unattendedRetry: true });
+
+      expect(screen.getByRole('button', { name: 'retry' })).toBeEnabled();
+    });
+  });
+
+  describe('row status badge', () => {
+    it('shows failed badge beside Retry when the claim failed', () => {
+      renderCard('failed');
+
+      const badge = screen.getByTestId('pending-activity-row-status');
+      expect(badge).toHaveTextContent('failed');
+      expect(badge).toHaveClass('text-negative-tint-ink');
+      expect(screen.getByRole('button', { name: 'retry' })).toBeInTheDocument();
+    });
+
+    it('shows notConfirmed badge beside Retry when a claim tx is held unconfirmed', () => {
+      renderCard('claiming', { held: true, txId: 'tx-held' });
+
+      const badge = screen.getByTestId('pending-activity-row-status');
+      expect(badge).toHaveTextContent('notConfirmed');
+      expect(screen.getByRole('button', { name: 'retry' })).toBeInTheDocument();
+    });
+
+    it('shows trackingUnavailable badge when note state is unavailable', () => {
+      renderCard('unavailable');
+
+      expect(screen.getByTestId('pending-activity-row-status')).toHaveTextContent('trackingUnavailable');
+    });
+
+    it('keeps pending badge for pending and active non-held claiming transfers', () => {
+      const { unmount } = renderCard('pending');
+      expect(screen.getByTestId('pending-activity-row-status')).toHaveTextContent('pending');
+      unmount();
+
+      renderCard('claiming');
+      expect(screen.getByTestId('pending-activity-row-status')).toHaveTextContent('pending');
+    });
+  });
 });
 
 describe('PendingActivityCard live failure reporting', () => {
@@ -786,5 +954,96 @@ describe('Guardian wait on a pending card (#1666)', () => {
     fireEvent.click(retry);
     expect(onRetryHeld).toHaveBeenCalledWith(item);
     expect(onAccept).not.toHaveBeenCalled();
+  });
+
+  describe('peer swap payback hold (#2665)', () => {
+    beforeEach(() => {
+      localStorage.clear();
+      resetActivityReadState();
+    });
+
+    afterEach(() => {
+      jest.useRealTimers();
+    });
+
+    it('shows the received amount, wait explanation, claimable deadline, countdown, and disables Accept while held', () => {
+      jest.useFakeTimers();
+      jest.setSystemTime(1_800_000_000_000);
+      const nowSec = Math.floor(Date.now() / 1000);
+      const peerPaybackHoldUntil = nowSec + 300;
+      const expectedTime = formatHoldDeadline(peerPaybackHoldUntil, { locale: getCurrentLocale() });
+      const onAccept = jest.fn();
+      mockT.mockClear();
+
+      const { rerender } = render(
+        <PendingActivityCard
+          item={{ note, status: 'pending', peerPaybackHoldUntil }}
+          onAccept={onAccept}
+          onReject={jest.fn()}
+        />
+      );
+
+      expect(screen.getByRole('button', { expanded: false })).toBeInTheDocument();
+      expect(screen.getByTestId('pending-activity-row')).toHaveTextContent('+1 TOK');
+
+      const holdNotice = screen.getByTestId('pending-activity-peer-payback-hold');
+      expect(holdNotice).toHaveTextContent('peerSwapPaybackHoldNotice');
+      expect(holdNotice).toHaveTextContent('peerSwapPaybackHoldDescription');
+      expect(holdNotice).toHaveTextContent('05:00');
+      expect(mockT).toHaveBeenCalledWith('peerSwapPaybackHoldNotice', { time: expectedTime });
+      expect(reportUserVisibleError).not.toHaveBeenCalled();
+
+      const accept = screen.getByTestId('pending-activity-accept');
+      expect(accept).toBeDisabled();
+      expect(accept).toHaveAttribute('aria-describedby', holdNotice.id);
+      fireEvent.click(accept);
+      expect(onAccept).not.toHaveBeenCalled();
+
+      fireEvent.click(screen.getByRole('button', { expanded: false }));
+      const hint = screen.getByTestId('pending-activity-hint');
+      expect(hint).toHaveTextContent('peerSwapPaybackHoldHint');
+      expect(mockT).toHaveBeenCalledWith('peerSwapPaybackHoldHint', { time: expectedTime });
+      expect(hint).toHaveAttribute('data-tone', 'neutral');
+
+      rerender(<PendingActivityCard item={{ note, status: 'pending' }} onAccept={onAccept} onReject={jest.fn()} />);
+      expect(screen.queryByTestId('pending-activity-peer-payback-hold')).toBeNull();
+      expect(screen.getByTestId('pending-activity-accept')).toBeEnabled();
+    });
+
+    it('renders neutral tone when a failed item carries peerPaybackHoldUntil', () => {
+      jest.useFakeTimers();
+      jest.setSystemTime(1_800_000_000_000);
+      const peerPaybackHoldUntil = Math.floor(Date.now() / 1000) + 300;
+
+      render(
+        <PendingActivityCard
+          item={{ note, status: 'failed', peerPaybackHoldUntil }}
+          onAccept={jest.fn()}
+          onReject={jest.fn()}
+          initiallyExpanded
+        />
+      );
+
+      expect(screen.getByTestId('pending-activity-hint')).toHaveAttribute('data-tone', 'neutral');
+    });
+
+    it('suppresses waiting, Decline, and unread dot while held, then restores them once expired', () => {
+      jest.useFakeTimers();
+      jest.setSystemTime(1_800_000_000_000);
+      const peerPaybackHoldUntil = Math.floor(Date.now() / 1000) + 300;
+      const heldItem: PendingActivityItem = { note, status: 'pending', peerPaybackHoldUntil };
+
+      expect(isActivityClaimWaiting(heldItem, true)).toBe(false);
+
+      const { rerender } = render(<PendingActivityCard item={heldItem} onAccept={jest.fn()} onReject={jest.fn()} />);
+      expect(screen.getByRole('button', { name: 'activityRejectTransfer' })).toBeDisabled();
+      expect(screen.queryByTestId('pending-activity-unread')).toBeNull();
+
+      const releasedItem: PendingActivityItem = { note, status: 'pending' };
+      expect(isActivityClaimWaiting(releasedItem, true)).toBe(true);
+      rerender(<PendingActivityCard item={releasedItem} onAccept={jest.fn()} onReject={jest.fn()} />);
+      expect(screen.getByRole('button', { name: 'activityRejectTransfer' })).toBeEnabled();
+      expect(screen.getByTestId('pending-activity-unread')).toBeInTheDocument();
+    });
   });
 });

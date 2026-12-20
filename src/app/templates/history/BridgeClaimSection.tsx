@@ -3,6 +3,7 @@ import React, { FC, useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { useNetworkFeeEstimate } from 'app/hooks/useNetworkFeeEstimate';
+import { TokenValue } from 'components/TokenValue';
 import { Button } from 'components/ui/Button';
 import { DetailRow } from 'components/ui/DetailCard';
 import { StatusBadge } from 'components/ui/StatusBadge';
@@ -32,7 +33,7 @@ import { isDelegateProofEnabled } from 'lib/settings/helpers';
 import { useUserVisibleError } from 'lib/telemetry/use-user-visible-error';
 import type { UserErrorId } from 'lib/telemetry/user-visible-error';
 import { USDCX_DECIMALS } from 'lib/usdcx/constant';
-import { isUsdcxPayoutConfirmed, isUsdcxPayoutDelayed } from 'lib/usdcx/destination-status';
+import { isUsdcxPayoutConfirmed, isUsdcxPayoutDelayed, isUsdcxPayoutFailed } from 'lib/usdcx/destination-status';
 import { DEFAULT_CHAIN_ID, evmExplorerUrl, getChain } from 'lib/walletconnect/config';
 import { nativeSigningErrorId, nativeSigningErrorMessage } from 'lib/walletconnect/signing-error';
 import { useEvmWalletProvider } from 'lib/walletconnect/useEvmWalletProvider';
@@ -50,7 +51,9 @@ const SEPOLIA_TX_URL = (hash: string) => `https://sepolia.etherscan.io/tx/${hash
 const EPOCH_STATUS_LABEL: Record<BridgeStatus, string> = {
   pending: 'bridgeInProgress',
   confirmed: 'confirmed',
-  failed: 'bridgeFailed'
+  failed: 'bridgeFailed',
+  // Only a NEAR Intents deposit expires; an Epoch row never reads it.
+  expired: 'statusExpired'
 };
 
 const CLAIM_STATUS_LABEL: Record<IBridgeClaimStatus, string> = {
@@ -101,12 +104,14 @@ export const BridgeClaimSection: FC<BridgeClaimSectionProps> = ({
   const maxNetworkFee = useNetworkFeeEstimate();
   const { provider: evmProvider, address: evmAddress, isConnected, connect } = useEvmWalletProvider();
   const account = useAccount();
+  const reclaimAccountSelected = !!entry.address && account.publicKey === entry.address;
 
   const isAgglayer = entry.bridgeProvider === 'agglayer';
   const isEpoch = entry.bridgeProvider === 'epoch';
   const isUsdcx = entry.bridgeProvider === 'usdcx';
+  const payoutFailed = isUsdcx && isUsdcxPayoutFailed(entry.usdcxBurn);
   const destination = entry.bridgeDestinationAddress ?? '';
-  const payout = isUsdcx && isUsdcxPayoutConfirmed(entry.usdcxBurn) ? entry.usdcxBurn?.payout : undefined;
+  const payoutValue = isUsdcx && isUsdcxPayoutConfirmed(entry.usdcxBurn) ? entry.usdcxBurn?.payout?.value : undefined;
   const destinationChain = getChain(
     entry.bridgeAgglayerRoute?.chainId ?? entry.bridgeDestinationNetwork ?? DEFAULT_CHAIN_ID
   );
@@ -343,7 +348,7 @@ export const BridgeClaimSection: FC<BridgeClaimSectionProps> = ({
   }, [canShowReclaim, nodeReturnStatus]);
 
   const handleReclaim = useCallback(async () => {
-    if (!reclaimNoteId) return;
+    if (!reclaimNoteId || !reclaimAccountSelected) return;
     hapticMedium();
     setReclaimError(null);
     setReclaimErrorId(null);
@@ -354,7 +359,7 @@ export const BridgeClaimSection: FC<BridgeClaimSectionProps> = ({
       // earlier failed reclaim puts the note behind auto-consume's exponential
       // backoff, so the tap queues nothing and navigates to the old failed receipt.
       const txId = await initiateConsumeTransactionFromId(
-        account.publicKey,
+        entry.address,
         reclaimNoteId,
         isDelegateProofEnabled(),
         true,
@@ -374,10 +379,10 @@ export const BridgeClaimSection: FC<BridgeClaimSectionProps> = ({
       }
       setReclaiming(false);
     }
-  }, [reclaimNoteId, account.publicKey, t]);
+  }, [reclaimNoteId, reclaimAccountSelected, entry.address, t]);
 
   return (
-    <div className="mt-6 mb-4">
+    <div className="mb-4">
       <DetailSection title={t('bridgeDetails')}>
         <DetailRow label={t('route')}>
           {isUsdcx ? t('usdcxRouteLabel') : isEpoch ? t('fastRouteLabel') : t('slowRouteLabel')}
@@ -418,24 +423,28 @@ export const BridgeClaimSection: FC<BridgeClaimSectionProps> = ({
         </DetailRow>
         {isUsdcx && entry.usdcxBurn && (
           <>
-            {isUsdcxPayoutConfirmed(entry.usdcxBurn) && (
+            {(payoutFailed || isUsdcxPayoutConfirmed(entry.usdcxBurn)) && (
               <DetailRow label={t('usdcxBurnTitle')}>{t('usdcxBurnConfirmed')}</DetailRow>
             )}
-            {payout && (
+            {payoutValue && (
               <DetailRow label={t('usdcxPayoutReceived')}>
-                {t('usdcxPayoutAmount', {
-                  amount: formatAmountDisplay(BigInt(payout.value), { decimals: USDCX_DECIMALS, rounding: 'down' })
-                })}
+                <TokenValue faucetId={entry.faucetId}>
+                  {t('usdcxPayoutAmount', {
+                    amount: formatAmountDisplay(BigInt(payoutValue), { decimals: USDCX_DECIMALS, rounding: 'down' })
+                  })}
+                </TokenValue>
               </DetailRow>
             )}
-            {payout && sentAmount !== undefined && sentAmount > BigInt(payout.value) && (
+            {payoutValue && sentAmount !== undefined && sentAmount > BigInt(payoutValue) && (
               <DetailRow label={t('usdcxCircleFee')}>
-                {t('usdcxPayoutAmount', {
-                  amount: formatAmountDisplay(sentAmount - BigInt(payout.value), {
-                    decimals: USDCX_DECIMALS,
-                    rounding: 'up'
-                  })
-                })}
+                <TokenValue faucetId={entry.faucetId}>
+                  {t('usdcxPayoutAmount', {
+                    amount: formatAmountDisplay(sentAmount - BigInt(payoutValue), {
+                      decimals: USDCX_DECIMALS,
+                      rounding: 'up'
+                    })
+                  })}
+                </TokenValue>
               </DetailRow>
             )}
             <DetailRow label={t('usdcxBurnNoteId')}>
@@ -453,7 +462,7 @@ export const BridgeClaimSection: FC<BridgeClaimSectionProps> = ({
             )}
           </>
         )}
-        {isUsdcx && destinationTxHash && destinationChain && (
+        {isUsdcx && !payoutFailed && destinationTxHash && destinationChain && (
           <DetailRow label={t('receivingTx')}>
             <ExternalLinkValue
               displayValue={<HashChip hash={destinationTxHash} trimHash className="ml-2" />}
@@ -470,12 +479,14 @@ export const BridgeClaimSection: FC<BridgeClaimSectionProps> = ({
           </DetailRow>
         )}
       </DetailSection>
-      {isUsdcx && <p className="mt-3 px-4 text-caption text-muted">{t('usdcxWithdrawalNotice')}</p>}
+      {isUsdcx && !payoutFailed && (
+        <p className="mt-3 px-4 text-caption text-muted">{t('usdcxCircleWithdrawalNotice')}</p>
+      )}
       {isUsdcx &&
         !transactionFailed &&
         !entry.isUnconfirmed &&
         isUsdcxPayoutDelayed(entry.usdcxBurn, entry.bridgeSettledAt, Date.now(), restoredFromBackup) && (
-          <p className="mt-3 px-4 text-caption text-muted">{t('usdcxPayoutDelayedNotice')}</p>
+          <p className="mt-3 px-4 text-caption text-muted">{t('usdcxPayoutVerificationDelayedNotice')}</p>
         )}
 
       {/* Claim UI is Agglayer-only — Epoch (Fast) auto-settles, so it shows none. */}
@@ -520,14 +531,14 @@ export const BridgeClaimSection: FC<BridgeClaimSectionProps> = ({
           )}
           {(nodeReturnStatus ? nodeReturnStatus === 'readyToClaim' : reclaimReached) ? (
             <>
-              {maxNetworkFee && (
+              {reclaimAccountSelected && maxNetworkFee && (
                 // Reclaiming consumes the recallable note -- a real transaction with a
                 // real fee, submitted on this tap with no review step in between.
                 <div className="text-center text-xs text-ink">
                   {t('networkFeeMax')} · {maxNetworkFee}
                 </div>
               )}
-              <Button size="sm" onClick={handleReclaim} disabled={reclaiming}>
+              <Button size="sm" onClick={handleReclaim} disabled={reclaiming || !reclaimAccountSelected}>
                 {reclaiming ? t('reclaiming') : t('reclaimFunds')}
               </Button>
             </>

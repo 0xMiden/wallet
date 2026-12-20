@@ -15,6 +15,7 @@ import { keccak_256 } from '@noble/hashes/sha3';
 import { hexToBytes } from '@noble/hashes/utils';
 import { mnemonicToAccount } from 'viem/accounts';
 
+import { alertsPublicKeyHex, deriveAlertsSecretKey } from 'lib/alerts/alert-key';
 import { deserializeHotSecretKey } from 'lib/miden/guardian/hot-key-import';
 import { deriveLoginKeyScalar, type LoginKeySource } from 'lib/miden/login-key/derive';
 import * as Passworder from 'lib/miden/passworder';
@@ -22,7 +23,7 @@ import { b64ToU8, bytesToHex, u8ToB64 } from 'lib/shared/helpers';
 import { WalletAccount } from 'lib/shared/types';
 import { WalletType } from 'screens/onboarding/types';
 
-import { encryptAndSaveMany, fetchAndDecryptOne, removeMany } from './safe-storage';
+import { encryptAndSaveMany, fetchAndDecryptOne, isStored, removeMany } from './safe-storage';
 import { Vault } from './vault';
 
 // A Guardian spawn, a restore and a key-QR import each run the production PBKDF2 key derivation (~10.3M SHA-256
@@ -192,9 +193,16 @@ function mockGuardianAccount(seed: Uint8Array) {
   };
 }
 
-const mockRecoverGuardianAccountByHotKey = jest.fn(
-  async (_hotSecretKeyHex: string, _endpoint: string): Promise<{ accountId: string; hotPublicKey: string }[]> => []
-);
+const mockPrepareGuardianRecoveryByHotKey = jest.fn(async (_hotSecretKeyHex: string, endpoint: string) => ({
+  guardianEndpoint: endpoint,
+  accountIds: [] as string[],
+  hotPublicKey: 'dead',
+  states: [],
+  secretKey: {} as any,
+  recovered: [] as { accountId: string; hotPublicKey: string }[],
+  dispose: jest.fn()
+}));
+const mockAdoptPreparedGuardianHotKeyRecovery = jest.fn(async (prepared: any) => prepared.recovered);
 // The lock hands its callback a hold, and assertWasmHoldCurrent runs the real comparison against it.
 let currentWasmHold: object | null = null;
 const mockRetireUnheldTrap = jest.fn();
@@ -207,12 +215,28 @@ jest.mock('../sdk/miden-client', () => ({
       await mockInsertKey(coldKey);
       return { accountId, keys };
     },
-    recoverGuardianAccountsBySeed: async (deriveColdSeed: (hdIndex: number) => Uint8Array) => {
+    prepareGuardianRecoveryBySeed: async (deriveColdSeed: (hdIndex: number) => Uint8Array, endpoint: string) => {
       const { accountId, keys } = mockGuardianAccount(deriveColdSeed(0));
-      return [{ accountId, hdIndex: 0, coldPublicKey: keys.coldPublicKey, coldSecretKeyHex: keys.coldSecretKeyHex }];
+      return {
+        guardianEndpoint: endpoint,
+        accountIds: [accountId],
+        entries: [{ hdIndex: 0, coldPublicKey: keys.coldPublicKey, coldSecretKeyHex: keys.coldSecretKeyHex }],
+        dispose: jest.fn()
+      };
     },
-    recoverGuardianAccountByHotKey: (hotSecretKeyHex: string, endpoint: string) =>
-      mockRecoverGuardianAccountByHotKey(hotSecretKeyHex, endpoint),
+    adoptPreparedGuardianSeedRecovery: async (prepared: {
+      entries: { hdIndex: number; coldPublicKey: string; coldSecretKeyHex: string }[];
+      accountIds: string[];
+    }) =>
+      prepared.entries.map((entry, idx) => ({
+        accountId: prepared.accountIds[idx]!,
+        hdIndex: entry.hdIndex,
+        coldPublicKey: entry.coldPublicKey,
+        coldSecretKeyHex: entry.coldSecretKeyHex
+      })),
+    prepareGuardianRecoveryByHotKey: (hotSecretKeyHex: string, endpoint: string) =>
+      mockPrepareGuardianRecoveryByHotKey(hotSecretKeyHex, endpoint),
+    adoptPreparedGuardianHotKeyRecovery: (prepared: unknown) => mockAdoptPreparedGuardianHotKeyRecovery(prepared),
     client: {
       accounts: { insert: async () => {} },
       keystore: {
@@ -307,6 +331,7 @@ const ck = (id: string) => `${VAULT_PREFIX}_${id}`;
 const keys = {
   accounts: ck('accounts'),
   mnemonic: ck('mnemonic'),
+  alertsSecretKey: ck('alertssecretkey'),
   accAuthSecretKey: (id: string) => `${ck('accauthsecretkey')}_${id}`,
   accColdSecretKey: (publicKey: string) => `${ck('accouldsecretkey')}_${publicKey}`,
   accEvmSecretKey: (address: string) => `${ck('accevmsecretkey')}_${address.toLowerCase()}`
@@ -473,9 +498,15 @@ describe('Vault login keys', () => {
   it('gives a key-QR device the same login key', async () => {
     const loginKey = await vault.loginKeyCommitment(account.publicKey, DOMAIN);
     const keyPair = await Vault.revealHotKey(account.publicKey, 'pw');
-    mockRecoverGuardianAccountByHotKey.mockResolvedValueOnce([
-      { accountId: account.publicKey, hotPublicKey: account.hotPublicKey! }
-    ]);
+    mockPrepareGuardianRecoveryByHotKey.mockResolvedValueOnce({
+      guardianEndpoint: 'https://default.guardian',
+      accountIds: [account.publicKey],
+      hotPublicKey: account.hotPublicKey!,
+      states: [],
+      secretKey: {} as any,
+      recovered: [{ accountId: account.publicKey, hotPublicKey: account.hotPublicKey! }],
+      dispose: jest.fn()
+    });
 
     const device = await Vault.spawnFromHotKey('pw', keyPair);
     expect(await device.fetchSeedPhraseStatus()).toBe('unavailable');
@@ -488,6 +519,22 @@ describe('Vault login keys', () => {
     await vault.removeSeedPhrase();
     expect(await vault.fetchSeedPhraseStatus()).toBe('removed');
     expect(await vault.loginKeyCommitment(account.publicKey, DOMAIN)).toBe(loginKey);
+  });
+
+  it('persists the unused phrase-derived Alerts identity before removing the seed', async () => {
+    const secret = deriveAlertsSecretKey(TEST_MNEMONIC);
+    const expectedPublicKey = alertsPublicKeyHex(secret);
+    secret.fill(0);
+    expect(await isStored(keys.mnemonic)).toBe(true);
+    expect(await isStored(keys.alertsSecretKey)).toBe(false);
+
+    await vault.removeSeedPhrase();
+
+    const reopened = new Vault(baseVaultKey);
+    expect(await reopened.fetchSeedPhraseStatus()).toBe('removed');
+    expect(await isStored(keys.mnemonic)).toBe(false);
+    expect(await isStored(keys.alertsSecretKey)).toBe(true);
+    expect(await reopened.alertsPublicKey()).toBe(expectedPublicKey);
   });
 
   it("derives an older account's EVM key from its seed phrase without saving it", async () => {

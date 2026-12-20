@@ -120,6 +120,11 @@ test.describe('infra resilience — claim attempted during a node outage', () =>
           .catch((e: unknown) => `threw:${e instanceof Error ? e.message.slice(0, 80) : String(e)}`);
         // eslint-disable-next-line no-console
         console.log(`[claim-outage] recovery-claim outcome=${outcome2}`);
+        // Pending is read from storage, the vault from the store's 3 s poll: let that poll land before reading both.
+        await waitForVaultBalance(walletA.page, TOKEN, MINT_BASE_UNITS, {
+          timeoutMs: 30_000,
+          decimals: TOKEN_DECIMALS
+        }).catch(() => {});
         const afterReclaim = await snapshot('after-recovery-claim');
 
         // FUND-SAFETY INVARIANT: however the internals settled, the minted funds

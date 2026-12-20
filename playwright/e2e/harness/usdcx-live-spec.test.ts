@@ -72,16 +72,25 @@ describe('the burn half the live iOS specs share', () => {
     ).toEqual([]);
   });
 
-  // R20: the payout refills the key the deposit spent, and the gate counts from the leg's read right before the burn.
-  it('burns back to the deposit key and holds the wallet to the snapshot the payout gate counts from', () => {
+  // R20: the payout refills the key the deposit spent.
+  it('burns back to the deposit key and verifies the wallet recorded that destination', () => {
     expect(between(burnHalf, 'settle_grant', 'burn_via_send')).toMatch(/takeKey: \(\) => ctx\.depositKey,/);
     expect(between(burnHalf, 'burn_via_send', 'burn_completed')).toMatch(/destAddress: key\.address,/);
-    expect(between(burnHalf, 'burn_completed', 'burn_consumed')).toMatch(/before: snapshot\.balance\.toString\(\)/);
+    expect(between(burnHalf, 'burn_completed', 'burn_consumed')).toMatch(
+      /provider: 'usdcx',\s*to: key\.address\.toLowerCase\(\),\s*chain: chain\.chainId,\s*domain: chain\.burnDomain/
+    );
   });
 });
 
 describe('the live iOS USDCx deposits on the executor route', () => {
   const executorSpec = read('../ios/tests/usdcx-live-executor-deposit.ios.spec.ts');
+
+  it('creates only the deposit wallet in each live route', () => {
+    expect([arcSpec, executorSpec].map(spec => between(spec, 'create_wallet', 'native_asset').match(/\bwallet[AB]\.create\w+Wallet\(/g))).toEqual([
+      ['walletA.createGuardianWallet('],
+      ['walletA.createGuardianWallet(']
+    ]);
+  });
 
   // Each job runs one source chain; a slug that names none fails the file instead of running nothing.
   it('defines one test per executor source, only the one USDCX_LIVE_SOURCE names when it is set', () => {

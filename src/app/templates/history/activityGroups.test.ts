@@ -1,9 +1,13 @@
 import { ICON_BY_TYPE, ITransactionType } from 'lib/miden/db/types';
+import { canonicalWalletAccountId } from 'lib/miden/sdk/helpers';
 
 import {
   ActivityCategory,
+  ActivityKeyMemory,
   activityCategoryOf,
   activityClaimGroupKeyOf,
+  activityClaimMatcher,
+  activityCounterpartyNames,
   activityGroupKeyOf,
   activityGroupMatcher,
   activityGroupPath,
@@ -13,6 +17,11 @@ import {
   isPendingActivityEntry
 } from './activityGroups';
 import { HistoryEntryType, IHistoryEntry } from './IHistoryEntry';
+
+jest.mock('lib/miden/sdk/helpers', () => {
+  const actual = jest.requireActual<typeof import('lib/miden/sdk/helpers')>('lib/miden/sdk/helpers');
+  return { ...actual, canonicalWalletAccountId: jest.fn(actual.canonicalWalletAccountId) };
+});
 
 const FAUCET = 'miden-native-faucet';
 
@@ -40,6 +49,55 @@ const entry = (over: Partial<IHistoryEntry> = {}): IHistoryEntry => ({
   type: HistoryEntryType.CompletedTransaction,
   txType: 'send',
   ...over
+});
+
+describe('verified dApp grouping', () => {
+  it.each(['claiming', 'failed'] as const)(
+    'keeps a represented %s consume in the same dApp group as its transaction',
+    status => {
+      const initiatingDappOrigin = 'https://example.test:8443';
+      const note = {
+        id: 'note',
+        faucetId: FAUCET,
+        senderAddress: 'mtst1alice',
+        amount: '1',
+        isBeingClaimed: status === 'claiming',
+        type: 'unknown' as const,
+        metadata: { name: 'Token', symbol: 'TOK', decimals: 6 }
+      };
+      const claim = { note, status, txId: 'consume', initiatingDappOrigin };
+      const manualClaim = { note: { ...note, id: 'manual-note' }, status, txId: 'manual-consume' };
+      const claims = [claim, manualClaim];
+      const groups = groupActivityEntries([], () => 'Alice', claims);
+      expect(groups.map(({ kind, id, claims }) => [kind, id, claims.length])).toEqual([
+        ['dapp', initiatingDappOrigin, 1],
+        ['address', note.senderAddress, 1]
+      ]);
+      expect(claims.filter(activityClaimMatcher('dapp', initiatingDappOrigin))).toEqual([claim]);
+      expect(claims.filter(activityClaimMatcher('address', note.senderAddress))).toEqual([manualClaim]);
+    }
+  );
+
+  it('groups once by exact initiating origin without grouping legacy or wait-result grant rows there', () => {
+    const origin = 'https://example.test:8443';
+    const counterparty = { secondaryAddress: 'mtst1alice' };
+    const initiated = { ...entry(counterparty), initiatingDappOrigin: origin };
+    const sameHostDifferentPort = { ...entry(counterparty), initiatingDappOrigin: 'https://example.test' };
+    const grantOnly = { ...entry(counterparty), dappOrigins: [origin] };
+    const legacy = entry(counterparty);
+    const groups = groupActivityEntries([initiated, sameHostDifferentPort, grantOnly, legacy], () => 'Alice');
+
+    expect(groups.map(({ kind, id, entries }) => ({ kind, id, keys: entries.map(row => row.key) }))).toEqual([
+      { kind: 'dapp', id: 'https://example.test', keys: [sameHostDifferentPort.key] },
+      { kind: 'dapp', id: origin, keys: [initiated.key] },
+      { kind: 'address', id: 'mtst1alice', keys: [grantOnly.key, legacy.key] }
+    ]);
+    const dapp = groups[1]!;
+    expect(activityGroupPath(dapp)).toBe('/activity/group/dapp/https%3A%2F%2Fexample.test%3A8443');
+    expect(
+      [initiated, sameHostDifferentPort, grantOnly, legacy].filter(activityGroupMatcher(dapp.kind, dapp.id))
+    ).toEqual([initiated]);
+  });
 });
 
 describe('activityGroupKeyOf', () => {
@@ -128,6 +186,21 @@ describe('groupActivityEntries', () => {
       ['address', 'mtst1alice', 2],
       ['swap', 'swap', 1]
     ]);
+  });
+
+  it('preserves unrecognized hexadecimal references without decoding them', () => {
+    const parseHex = jest.mocked(canonicalWalletAccountId);
+    const callsBefore = parseHex.mock.calls.length;
+    const groups = groupActivityEntries([
+      entry({ secondaryAddress: '0xABCD' }),
+      entry({ secondaryAddress: '0xabcd' }),
+      entry({ secondaryAddress: '0xABCD_tag' })
+    ]);
+    expect(groups.map(({ id, count }) => [id, count])).toEqual([
+      ['0xABCD', 2],
+      ['0xABCD_tag', 1]
+    ]);
+    expect(parseHex.mock.calls).toHaveLength(callsBefore);
   });
 
   it('sorts the groups by their latest entry, newest first', () => {
@@ -267,6 +340,92 @@ describe('activityGroupMatcher', () => {
     expect(matches(entry({ txType: 'replace-hot-key' }))).toBe(true);
   });
 
+  it('keeps case-distinct valid Base58 Solana counterparties separate', () => {
+    const solLowerJ = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
+    const solUpperJ = 'EPJFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
+    const nameOf = activityCounterpartyNames([
+      { address: solLowerJ, name: 'Sol One' },
+      { address: solUpperJ, name: 'Sol Two' }
+    ]);
+    const activityKeys: ActivityKeyMemory = new Map();
+    const groups = groupActivityEntries(
+      [entry({ timestamp: 900, secondaryAddress: solLowerJ }), entry({ timestamp: 800, secondaryAddress: solUpperJ })],
+      nameOf,
+      [],
+      activityKeys
+    );
+
+    expect(groups.map(g => [g.id, g.count, g.name])).toEqual([
+      [solLowerJ, 1, 'Sol One'],
+      [solUpperJ, 1, 'Sol Two']
+    ]);
+    expect(
+      [entry({ secondaryAddress: solLowerJ }), entry({ secondaryAddress: solUpperJ })].filter(
+        activityGroupMatcher('address', solLowerJ, activityKeys)
+      )
+    ).toHaveLength(1);
+  });
+
+  it('merges tagged and bare Miden counterparties on pre-WASM fallback without caching non-hex keys', () => {
+    const parseHex = jest.mocked(canonicalWalletAccountId);
+    const tagged = 'mtst1aplqzwh6s4gvcyzsvx726y6xvsgt5qv5_qruqqypuyph';
+    const bare = 'mtst1aplqzwh6s4gvcyzsvx726y6xvsgt5qv5';
+    const hexKey = '0x' + 'ab'.repeat(15);
+    const activityKeys: ActivityKeyMemory = new Map();
+
+    try {
+      parseHex.mockImplementation(id => id.split('_')[0] ?? id);
+      const nameOfPreWasm = activityCounterpartyNames([{ address: tagged, name: 'Alice' }]);
+      const preWasmGroups = groupActivityEntries(
+        [entry({ timestamp: 900, secondaryAddress: tagged }), entry({ timestamp: 800, secondaryAddress: bare })],
+        nameOfPreWasm,
+        [],
+        activityKeys
+      );
+
+      expect(preWasmGroups).toHaveLength(1);
+      expect(preWasmGroups[0]?.count).toBe(2);
+      expect(preWasmGroups[0]?.name).toBe('Alice');
+      expect(activityKeys.size).toBe(0);
+
+      parseHex.mockImplementation(() => hexKey);
+      const nameOfReady = activityCounterpartyNames([{ address: tagged, name: 'Alice' }]);
+      const readyGroups = groupActivityEntries(
+        [entry({ timestamp: 900, secondaryAddress: tagged })],
+        nameOfReady,
+        [],
+        activityKeys
+      );
+
+      expect(readyGroups[0]?.name).toBe('Alice');
+      expect(activityKeys.get(tagged)).toBe(hexKey);
+    } finally {
+      const actual = jest.requireActual<typeof import('lib/miden/sdk/helpers')>('lib/miden/sdk/helpers');
+      parseHex.mockImplementation(actual.canonicalWalletAccountId);
+    }
+  });
+
+  it('keeps distinct tag-only addresses in separate groups and avoids mislabeling across tags', () => {
+    const nameOf = activityCounterpartyNames([
+      { address: '_tag1', name: 'TagOne' },
+      { address: '   ', name: 'BlankName' }
+    ]);
+    const groups = groupActivityEntries(
+      [entry({ timestamp: 900, secondaryAddress: '_tag1' }), entry({ timestamp: 800, secondaryAddress: '_tag2' })],
+      nameOf
+    );
+
+    expect(groups.map(g => [g.id, g.count, g.name])).toEqual([
+      ['_tag1', 1, 'TagOne'],
+      ['_tag2', 1, undefined]
+    ]);
+    expect(
+      [entry({ secondaryAddress: '_tag1' }), entry({ secondaryAddress: '_tag2' })].filter(
+        activityGroupMatcher('address', '_tag1')
+      )
+    ).toHaveLength(1);
+  });
+
   it('matches nothing when an address group is asked for without an address', () => {
     expect(activityGroupMatcher('address')(entry({ secondaryAddress: 'mtst1alice' }))).toBe(false);
   });
@@ -296,7 +455,9 @@ describe('activityCategoryOf', () => {
     execute: 'others',
     'switch-guardian': 'others',
     'replace-hot-key': 'others',
-    'update-procedure-threshold': 'others'
+    'switch-signature-scheme': 'others',
+    'update-procedure-threshold': 'others',
+    'register-name': 'others'
   };
 
   const TYPES: ITransactionType[] = [
@@ -310,7 +471,9 @@ describe('activityCategoryOf', () => {
     'execute',
     'switch-guardian',
     'replace-hot-key',
-    'update-procedure-threshold'
+    'switch-signature-scheme',
+    'update-procedure-threshold',
+    'register-name'
   ];
 
   it('puts each transaction type in its category', () => {

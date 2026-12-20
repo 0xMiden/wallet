@@ -88,6 +88,7 @@ export async function releaseMainnetConsumeAuthorization(
     gatePath: string;
     signal: AbortSignal;
     persist: (authority: MainnetConsumeAuthority) => Promise<void>;
+    beforeBrowserRelease?: () => void | Promise<void>;
   }
 ): Promise<void> {
   const expected = { ...handle };
@@ -121,6 +122,10 @@ export async function releaseMainnetConsumeAuthorization(
   await options.persist(authority);
   await awaitMainnetLoopAuthorization(options.checkpointPath, options.gatePath, options.signal);
   if (options.signal.aborted) throw new Error('Native consume authorization aborted during upload');
+  if (options.beforeBrowserRelease) {
+    await options.beforeBrowserRelease();
+    if (options.signal.aborted) throw new Error('Native consume authorization aborted before release');
+  }
   await page.evaluate(
     async ({ key, expected }) => {
       const value = (await chrome.storage.local.get(key))[key];

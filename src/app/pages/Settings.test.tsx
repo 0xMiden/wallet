@@ -1,16 +1,17 @@
 import React from 'react';
 
-import { createEvent, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { App } from '@capacitor/app';
+import { act, createEvent, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 import { getCurrentLocale } from 'lib/i18n/core';
+import { initMobileBackHandler } from 'lib/mobile/back-handler';
 import { hapticLight } from 'lib/mobile/haptics';
+import { _resetEdgeSwipeOwnershipForTest } from 'lib/mobile/useEdgeSwipeBack';
 import type { PlatformUnlockState } from 'lib/platform-auth/types';
 import { SeedPhraseStatus } from 'lib/shared/types';
 import { goBack, navigate } from 'lib/woozie';
 
 import { PRIVACY_POLICY_URL, TERMS_OF_USE_URL } from '../constants';
-// Import the component under test AFTER the mocks are declared.
-import Settings from './Settings';
 
 // ---------------------------------------------------------------------------
 // Mutable state used by the store / platform / motion mocks. Names are
@@ -27,6 +28,9 @@ const mockWalletState: {
   seedPhraseStatus: 'stored'
 };
 let mockIsMobile = false;
+let mockIsExtension = false;
+let mockIsIOS = false;
+let mockWalletLocked = false;
 let mockHistoryPosition = 1;
 let mockReduceMotion: boolean | null = false;
 let mockPlatformState: PlatformUnlockState = { available: false, hasPassword: false, credential: null };
@@ -89,15 +93,49 @@ jest.mock('lib/miden-chain/constants', () => ({
 const mockShowDevEndpoints = { value: false };
 const mockIsEndpointOverrideActive = jest.fn(() => Promise.resolve(mockShowDevEndpoints.value));
 jest.mock('lib/miden-chain/effective-endpoints', () => ({
-  isEndpointOverrideActive: () => mockIsEndpointOverrideActive()
+  isEndpointOverrideActive: () => mockIsEndpointOverrideActive(),
+  getEffectiveNetworkName: () => 'testnet',
+  getEffectiveRpcUrl: () => 'https://rpc.example',
+  subscribeEffectiveEndpoints: () => () => undefined
 }));
 
+jest.mock('@capacitor/app', () => ({
+  App: { addListener: jest.fn(), minimizeApp: jest.fn() }
+}));
+
+let mockChildBackHandler: (() => boolean | void) | null = null;
+let mockChildPauseEdgeSwipe = false;
+jest.mock('app/templates/CryptographySettings', () => {
+  const { SubPageLayout } = jest.requireActual('components/ui/SubPageLayout');
+  const { usePauseParentEdgeSwipe } = jest.requireActual('lib/mobile/useEdgeSwipeBack');
+  const { useMobileBackHandler } = jest.requireActual('lib/mobile/useMobileBackHandler');
+  return {
+    __esModule: true,
+    default: function MockCryptographySettings() {
+      usePauseParentEdgeSwipe(mockChildPauseEdgeSwipe);
+      useMobileBackHandler(() => (mockChildBackHandler ? mockChildBackHandler() : false), []);
+      return (
+        <SubPageLayout data-testid="cryptography">
+          <span />
+        </SubPageLayout>
+      );
+    }
+  };
+});
+
 jest.mock('lib/store', () => ({
-  useWalletStore: (selector: (s: typeof mockWalletState) => unknown) => selector(mockWalletState)
+  selectIsLocked: () => mockWalletLocked,
+  useWalletStore: Object.assign((selector: (s: typeof mockWalletState) => unknown) => selector(mockWalletState), {
+    getState: () => mockWalletState
+  })
 }));
 
 jest.mock('lib/platform', () => ({
-  isMobile: () => mockIsMobile
+  ...jest.requireActual('lib/platform'),
+  isMobile: () => mockIsMobile,
+  isExtension: () => mockIsExtension,
+  isIOS: () => mockIsIOS,
+  isAndroid: () => false
 }));
 
 jest.mock('lib/mobile/haptics', () => ({
@@ -252,6 +290,10 @@ jest.mock('app/templates/EditMidenFaucetId', () => ({
   __esModule: true,
   default: mockLayoutPage('edit-faucet')
 }));
+jest.mock('app/templates/DeviceSettings', () => ({
+  __esModule: true,
+  default: mockLayoutPage('device-settings-body')
+}));
 jest.mock('app/templates/GuardianSettings', () => ({
   __esModule: true,
   default: mockLayoutPage('guardian-settings-body')
@@ -263,6 +305,15 @@ jest.mock('app/templates/KeysSettings', () => ({
 jest.mock('app/templates/LanguageSettings', () => ({
   __esModule: true,
   default: mockLayoutPage('language-settings')
+}));
+jest.mock('app/templates/MidenNameSettings', () => ({
+  __esModule: true,
+  default: mockLayoutPage('miden-name-settings')
+}));
+// Off by default: the Miden Name tests turn the deployment on.
+let mockMidenNameSupported = false;
+jest.mock('lib/miden/name/config', () => ({
+  isMidenNameSupported: () => mockMidenNameSupported
 }));
 jest.mock('app/templates/SpendingLimits', () => ({
   __esModule: true,
@@ -311,6 +362,9 @@ jest.mock('./RecoverLockedFunds', () => ({
   default: mockLayoutPage('recover-locked-funds')
 }));
 
+// Venue stores check the platform when Settings loads.
+const { default: Settings } = jest.requireActual<typeof import('./Settings')>('./Settings');
+
 const mockNavigate = navigate as jest.Mock;
 const mockGoBack = goBack as jest.Mock;
 const mockHapticLight = hapticLight as jest.Mock;
@@ -325,9 +379,15 @@ function setAccount(account: MockAccount) {
 beforeEach(() => {
   jest.clearAllMocks();
   mockIsMobile = false;
+  mockIsExtension = false;
+  mockIsIOS = false;
+  mockWalletLocked = false;
+  mockChildBackHandler = null;
+  mockChildPauseEdgeSwipe = false;
   mockHistoryPosition = 1;
   mockReduceMotion = false;
   mockShowDevEndpoints.value = false;
+  mockMidenNameSupported = false;
   mockPlatformState = { available: false, hasPassword: false, credential: null };
   mockPlatformLoading = false;
   mockWalletState.seedPhraseStatus = 'stored';
@@ -343,6 +403,18 @@ afterEach(() => {
 });
 
 describe('Settings passkey availability', () => {
+  it('keeps the settings entry discoverable on Chromium extensions even if capability detection fails', () => {
+    const target = process.env.TARGET_BROWSER;
+    process.env.TARGET_BROWSER = 'chrome';
+    mockIsExtension = true;
+    try {
+      render(<Settings />);
+      expect(screen.getByRole('button', { name: 'passkeyUnlock' })).toBeVisible();
+    } finally {
+      if (target === undefined) delete process.env.TARGET_BROWSER;
+      else process.env.TARGET_BROWSER = target;
+    }
+  });
   it('offers the passkey settings route for an eligible password wallet', () => {
     mockPlatformState = { available: true, hasPassword: true, credential: null };
     render(<Settings />);
@@ -522,17 +594,34 @@ describe('Settings page - root menu (non-guardian)', () => {
     screen.getAllByTestId(/^row-/).forEach(r => expect(r).toHaveAttribute('data-chevron', 'true'));
   });
 
-  it('shows each group header with its coloured glyph in a 32px circle', () => {
+  it('shows each group header with its white glyph on a tinted 32px circle', () => {
     render(<Settings tabSlug={null} />);
 
-    ['preferences', 'security', 'developer', 'about'].forEach(key => {
+    const tints: Record<string, string> = {
+      preferences: 'bg-tx-sent',
+      security: 'bg-tx-received',
+      developer: 'bg-tx-earn',
+      about: 'bg-tx-swap'
+    };
+    Object.entries(tints).forEach(([key, tint]) => {
       const heading = screen.getByRole('heading', { level: 2, name: key });
       // The icon circle is `heading`'s sibling, both under the icon+label wrapper.
       const glyphCircle = heading.previousElementSibling;
       expect(glyphCircle).toHaveAttribute('aria-hidden', 'true');
-      expect(glyphCircle).toHaveClass('h-8', 'w-8', 'rounded-full', 'bg-fill');
+      expect(glyphCircle).toHaveClass('h-8', 'w-8', 'rounded-full', tint);
+      expect(glyphCircle).not.toHaveClass('bg-fill');
       expect(glyphCircle?.querySelector('svg')).toBeInTheDocument();
     });
+  });
+
+  it('routes Cryptography from the Profile security group', () => {
+    render(<Settings tabSlug={null} />);
+
+    const heading = screen.getByRole('heading', { level: 2, name: 'security' });
+    const cryptography = screen.getByTestId('row-cryptography');
+    expect(heading.closest('section')).toContainElement(cryptography);
+    expect(cryptography).toHaveAttribute('data-slug', '/settings/cryptography');
+    expect(screen.getByTestId('row-keys').nextElementSibling).toBe(cryptography);
   });
 
   it('passes the per-item testID through to menu items', () => {
@@ -651,7 +740,7 @@ describe('Settings page - root menu (non-guardian)', () => {
 
     expect(mockOpenExternalUrl).toHaveBeenCalledTimes(1);
     expect(mockOpenExternalUrl).toHaveBeenCalledWith({
-      url: 'https://cmuv78o9w003x5ebpyha3cf6p.zapier.app/page',
+      url: 'https://support.miden.xyz/contact/',
       title: 'Send feedback'
     });
   });
@@ -810,6 +899,38 @@ describe('Settings page - root menu (non-guardian)', () => {
 
     expect(mockNavigate).toHaveBeenCalledWith('/me', 'replace');
     expect(screen.queryByTestId('nav-title')).not.toBeInTheDocument();
+  });
+});
+
+describe('Settings page — Miden Name', () => {
+  it('hides the row and bounces the route on a network with no Miden Name deployment', () => {
+    render(<Settings tabSlug={null} />);
+    expect(screen.queryByTestId('row-midenName')).not.toBeInTheDocument();
+  });
+
+  it('bounces the miden-name slug when the network has no deployment', () => {
+    render(<Settings tabSlug="miden-name" />);
+
+    expect(mockNavigate).toHaveBeenCalledWith('/me', 'replace');
+    expect(screen.queryByTestId('miden-name-settings')).not.toBeInTheDocument();
+  });
+
+  it('links the Miden Name row to its routed page in the preferences group when supported', () => {
+    mockMidenNameSupported = true;
+    render(<Settings tabSlug={null} />);
+
+    const row = screen.getByTestId('row-midenName');
+    expect(row).toHaveAttribute('data-slug', '/settings/miden-name');
+    expect(row).toHaveAttribute('data-selector', 'Settings/MidenNameButton');
+  });
+
+  it('renders the Miden Name page under its title when supported', () => {
+    mockMidenNameSupported = true;
+    render(<Settings tabSlug="miden-name" />);
+
+    expect(screen.getByTestId('nav-title')).toHaveTextContent('midenName');
+    expect(screen.getByTestId('miden-name-settings')).toBeInTheDocument();
+    expect(mockNavigate).not.toHaveBeenCalledWith('/me', 'replace');
   });
 });
 
@@ -1195,5 +1316,122 @@ describe('Settings page — encrypted wallet file gate', () => {
     mockWalletState.accounts = [{ type: 'guardian' }, { type: 'on-chain' }];
     view.rerender(<Settings tabSlug={null} />);
     expect(screen.getByTestId('row-encryptedWalletFile')).toBeInTheDocument();
+  });
+});
+
+describe('Settings edge swipe back', () => {
+  let onNativeBack: (payload: { canGoBack: boolean; source?: string }) => void;
+
+  beforeAll(async () => {
+    mockIsMobile = true;
+    await initMobileBackHandler();
+    const backListener = jest.mocked(App.addListener).mock.calls.find(([name]) => name === 'backButton')?.[1];
+    if (!backListener) throw new Error('Expected Capacitor backButton listener');
+    onNativeBack = backListener as (payload: { canGoBack: boolean; source?: string }) => void;
+  });
+
+  beforeEach(() => {
+    _resetEdgeSwipeOwnershipForTest();
+    mockIsMobile = true;
+    mockIsIOS = true;
+  });
+
+  it('lets a nested child handler consume native edge_swipe before parent Settings falls back to /me', () => {
+    const child = jest.fn(() => true);
+    mockChildBackHandler = child;
+    mockHistoryPosition = 1;
+
+    render(<Settings tabSlug="cryptography" />);
+
+    act(() => onNativeBack({ canGoBack: true, source: 'edge_swipe' }));
+
+    expect(child).toHaveBeenCalledTimes(1);
+    expect(mockGoBack).not.toHaveBeenCalled();
+    expect(mockNavigate).not.toHaveBeenCalled();
+  });
+
+  it('pops sub-page or replaces to /me on unlocked native edge_swipe when no child consumes it', () => {
+    mockChildBackHandler = () => false;
+    mockHistoryPosition = 1;
+    const { unmount } = render(<Settings tabSlug="cryptography" />);
+
+    act(() => onNativeBack({ canGoBack: true, source: 'edge_swipe' }));
+    expect(mockGoBack).toHaveBeenCalledWith('edge_swipe');
+    expect(mockNavigate).not.toHaveBeenCalled();
+    unmount();
+
+    jest.clearAllMocks();
+    mockHistoryPosition = 0;
+    render(<Settings tabSlug="general-settings" />);
+    act(() => onNativeBack({ canGoBack: false, source: 'edge_swipe' }));
+    expect(mockNavigate).toHaveBeenCalledWith('/me', 'replace', 'edge_swipe');
+    expect(mockGoBack).not.toHaveBeenCalled();
+  });
+
+  it('ignores native edge_swipe when wallet is locked or on Settings root, and suppresses duplicate navigation while JS swipe owns the gesture', () => {
+    mockHistoryPosition = 1;
+    const { rerender } = render(
+      <div data-page-layer>
+        <Settings tabSlug="general-settings" />
+      </div>
+    );
+
+    mockWalletLocked = true;
+    act(() => onNativeBack({ canGoBack: true, source: 'edge_swipe' }));
+    expect(mockGoBack).not.toHaveBeenCalled();
+    expect(mockNavigate).not.toHaveBeenCalled();
+
+    mockWalletLocked = false;
+    const body = screen.getByTestId('general-settings');
+    fireEvent.touchStart(body, { touches: [{ identifier: 1, clientX: 5, clientY: 100 }] });
+    fireEvent.touchMove(body, { touches: [{ identifier: 1, clientX: 30, clientY: 100 }] });
+
+    act(() => onNativeBack({ canGoBack: true, source: 'edge_swipe' }));
+    expect(mockGoBack).not.toHaveBeenCalled();
+    expect(mockNavigate).not.toHaveBeenCalled();
+
+    fireEvent.touchCancel(body, { changedTouches: [{ identifier: 1, clientX: 30, clientY: 100 }] });
+    _resetEdgeSwipeOwnershipForTest();
+
+    rerender(
+      <div data-page-layer>
+        <Settings tabSlug={null} />
+      </div>
+    );
+    act(() => onNativeBack({ canGoBack: true, source: 'edge_swipe' }));
+    expect(mockGoBack).not.toHaveBeenCalled();
+    expect(mockNavigate).not.toHaveBeenCalled();
+  });
+
+  it('pauses parent JS and native edge_swipe while a child calls usePauseParentEdgeSwipe(true), then resumes', () => {
+    mockHistoryPosition = 1;
+    mockChildPauseEdgeSwipe = true;
+    const { rerender } = render(
+      <div data-page-layer>
+        <Settings tabSlug="cryptography" />
+      </div>
+    );
+
+    const body = screen.getByTestId('cryptography');
+    fireEvent.touchStart(body, { touches: [{ identifier: 1, clientX: 5, clientY: 100 }] });
+    fireEvent.touchMove(body, { touches: [{ identifier: 1, clientX: 100, clientY: 100 }] });
+    fireEvent.touchEnd(body, { changedTouches: [{ identifier: 1, clientX: 100, clientY: 100 }] });
+    expect(mockGoBack).not.toHaveBeenCalled();
+    expect(mockNavigate).not.toHaveBeenCalled();
+
+    act(() => onNativeBack({ canGoBack: true, source: 'edge_swipe' }));
+    expect(mockGoBack).not.toHaveBeenCalled();
+    expect(mockNavigate).not.toHaveBeenCalled();
+
+    mockChildPauseEdgeSwipe = false;
+    rerender(
+      <div data-page-layer>
+        <Settings tabSlug="cryptography" />
+      </div>
+    );
+    fireEvent.touchStart(body, { touches: [{ identifier: 1, clientX: 5, clientY: 100 }] });
+    fireEvent.touchMove(body, { touches: [{ identifier: 1, clientX: 100, clientY: 100 }] });
+    fireEvent.touchEnd(body, { changedTouches: [{ identifier: 1, clientX: 100, clientY: 100 }] });
+    expect(mockGoBack).toHaveBeenCalledWith('edge_swipe');
   });
 });

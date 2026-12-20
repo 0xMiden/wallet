@@ -1,4 +1,4 @@
-import React, { FC, useEffect, useMemo, useState } from 'react';
+import React, { FC, useEffect, useMemo, useRef, useState } from 'react';
 
 import { markReloadToRecover } from 'app/reload-to-recover';
 import { NoteToastProvider } from 'components/NoteToastProvider';
@@ -9,6 +9,9 @@ import { FIAT_CURRENCY_STORAGE_KEY, FiatCurrencyProvider } from 'lib/fiat-curren
 import { BackgroundLockManager } from 'lib/lock-up/BackgroundLockManager';
 import { BridgeIntentWatcher } from 'lib/miden/activity/BridgeIntentWatcher';
 import { MidenContextProvider, useMidenContext } from 'lib/miden/front/client';
+import { MidenNameWatcher } from 'lib/miden/name/MidenNameWatcher';
+import { prunePortfolioObservations } from 'lib/miden/portfolio-observations';
+import { prepareRecipientHistory } from 'lib/miden/repo';
 import { MidenSharedStorageKey } from 'lib/miden/types';
 import { ensureSdkWasmReady } from 'lib/miden-chain/constants';
 import { loadEndpointOverrides } from 'lib/miden-chain/effective-endpoints';
@@ -18,7 +21,10 @@ import { isExtension } from 'lib/platform';
 import { PriceProvider } from 'lib/prices';
 import { PropsWithChildren } from 'lib/props-with-children';
 import { followEffectiveNetwork } from 'lib/remote-config/runtime';
+import { RewardsEngineManager } from 'lib/rewards/RewardsEngineManager';
 import { mirrorBackgroundSettings } from 'lib/settings/helpers';
+import { WalletStatus } from 'lib/shared/types';
+import { useWalletStore } from 'lib/store';
 import { WalletStoreProvider } from 'lib/store/WalletStoreProvider';
 
 import { ALL_TOKENS_BASE_METADATA_STORAGE_KEY, TokensMetadataProvider } from './assets';
@@ -27,6 +33,7 @@ import { OrphanedTransactionRecovery } from './OrphanedTransactionRecovery';
 import { preloadStorage } from './storage';
 import { SwapOrderTrackingManager } from './SwapOrderTrackingManager';
 import { SwapSettlementManager } from './SwapSettlementManager';
+import { useBackupForegroundRefresh } from './useBackupForegroundRefresh';
 import { useForegroundRefresh } from './useForegroundRefresh';
 import { useSyncTrigger } from './useSyncTrigger';
 import { getMidenClient } from '../sdk/miden-client';
@@ -178,8 +185,9 @@ export const MidenProvider: FC<PropsWithChildren> = ({ children }) => {
     <WalletStoreProvider>
       {ready && (
         <MidenContextProvider>
-          {/* Prices are public and need no unlock. Fetched only once the wallet turned ready, they
-              landed after Home's first frame, so the balance card showed a placeholder and then the total. */}
+          {/* The wallet owns the write client: no SDK provider, which would build another client
+              and run a startup sync. Prices are public and need no unlock. Fetched only once the
+              wallet turned ready, they landed after Home's first frame, so the balance card showed a placeholder and then the total. */}
           <PriceProvider />
           <ConditionalProviders>{children}</ConditionalProviders>
         </MidenContextProvider>
@@ -195,6 +203,35 @@ export const MidenProvider: FC<PropsWithChildren> = ({ children }) => {
  */
 const ConditionalProviders: FC<PropsWithChildren> = ({ children }) => {
   const { ready, storageUnavailable } = useMidenContext();
+  const status = useWalletStore(state => state.status);
+  const accounts = useWalletStore(state => state.accounts);
+  const lastPrunedAccounts = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!ready || status !== WalletStatus.Ready) return;
+    void prepareRecipientHistory().catch(err => console.warn('[recipient-history] preparation failed', err));
+  }, [ready, status]);
+
+  useEffect(() => {
+    // Setup clears the startup mirror without necessarily remounting this page.
+    if (ready && status === WalletStatus.Ready && isExtension()) mirrorBackgroundSettings();
+  }, [ready, status]);
+
+  useEffect(() => {
+    if (!ready || status !== WalletStatus.Ready) {
+      lastPrunedAccounts.current = null;
+      return;
+    }
+    const accountIds = accounts.map(account => account.publicKey).sort();
+    const listKey = JSON.stringify(accountIds);
+    if (lastPrunedAccounts.current === listKey) return;
+    lastPrunedAccounts.current = listKey;
+    void prunePortfolioObservations(accountIds).catch(() => {
+      if (lastPrunedAccounts.current === listKey) lastPrunedAccounts.current = null;
+      // History is local, best-effort data; failure must not hold wallet readiness or financial actions.
+      console.warn('[portfolio] account history cleanup failed');
+    });
+  }, [ready, status, accounts]);
 
   // On extension: send SyncRequest to service worker every 3s (replaces AutoSync)
   useSyncTrigger(storageUnavailable);
@@ -202,6 +239,8 @@ const ConditionalProviders: FC<PropsWithChildren> = ({ children }) => {
   // that arrived while backgrounded appears promptly instead of after the poll
   // intervals elapse (#462). No-op off mobile.
   useForegroundRefresh();
+  // The encrypted backup reads its storage index when the wallet comes to the foreground.
+  useBackupForegroundRefresh();
 
   return useMemo(
     () =>
@@ -213,8 +252,10 @@ const ConditionalProviders: FC<PropsWithChildren> = ({ children }) => {
             <SwapOrderTrackingManager />
             <NativeNoteAutoConsumeManager />
             <EarnIntentWatcher />
+            <MidenNameWatcher />
             <BridgeIntentWatcher />
             <BadgeIssuanceManager />
+            <RewardsEngineManager />
             {/* Startup recovery for transactions orphaned by an app kill. No-op on
                 the extension, where the service worker's `setupTransactionProcessor`
                 already does this. */}

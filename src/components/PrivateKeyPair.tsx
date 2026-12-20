@@ -5,7 +5,11 @@ import { useTranslation } from 'react-i18next';
 
 import { Button, ButtonVariant } from 'components/Button';
 import { MaskedSecretBox } from 'components/ui/SeedPhraseGrid';
-import { parsePrivateKeyPair } from 'lib/miden/guardian/private-key-pair';
+import {
+  encodePrivateKeyPair,
+  FALCON_HOT_KEY_RAW_HEX_LEN,
+  parsePrivateKeyPair
+} from 'lib/miden/guardian/private-key-pair';
 import { useUserVisibleError } from 'lib/telemetry/use-user-visible-error';
 import { handleSecretCopyEvent, selectedFieldText } from 'lib/ui/secret-clipboard';
 
@@ -15,6 +19,10 @@ export function PrivateKeyPair({ payload, masked = false }: { payload: string; m
   const [textMode, setTextMode] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
   const pair = parsePrivateKeyPair(payload);
+  const falconQrData =
+    pair && pair.hotPrivateKey.length >= FALCON_HOT_KEY_RAW_HEX_LEN
+      ? encodePrivateKeyPair(pair).toUpperCase()
+      : undefined;
   useUserVisibleError(pair ? null : 'importHotKeyInvalid', 'inline');
 
   useEffect(() => {
@@ -25,8 +33,8 @@ export function PrivateKeyPair({ payload, masked = false }: { payload: string; m
       width: 260,
       height: 260,
       margin: 12,
-      data: payload,
-      qrOptions: { errorCorrectionLevel: 'M' },
+      data: falconQrData ?? payload,
+      qrOptions: { errorCorrectionLevel: 'M', ...(falconQrData && { mode: 'Alphanumeric' }) },
       dotsOptions: { color: '#000000' },
       backgroundOptions: { color: '#ffffff' }
     });
@@ -34,7 +42,7 @@ export function PrivateKeyPair({ payload, masked = false }: { payload: string; m
     return () => {
       container.replaceChildren();
     };
-  }, [payload, textMode, masked]);
+  }, [falconQrData, payload, textMode, masked]);
 
   if (!pair) return <p role="alert">{t('importHotKeyInvalid')}</p>;
   const fields = [

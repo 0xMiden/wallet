@@ -1,9 +1,10 @@
 import type { BrowserContext, Page, Request, Response as PwResponse, Worker } from '@playwright/test';
+import { writeFileSync } from 'node:fs';
 
 import { installFetchInstrumentation, SW_FETCH_LOG_PREFIX } from './fetch-instrumentation';
 import type { TimelineRecorder } from './timeline-recorder';
 import { decodeSendNoteBase64, decodeSendNoteBody, isSendNoteUrl } from './transport-wire';
-import type { NetworkCategory } from './types';
+import type { NetworkCategory, WalletLabel } from './types';
 
 /**
  * How a URL is classified into a network category.
@@ -46,6 +47,48 @@ export function isMidenRelated(url: string): boolean {
   return classifyUrl(url) !== 'other';
 }
 
+interface ReownRequestEvents {
+  on(event: 'request', listener: (request: Pick<Request, 'method' | 'url'>) => void): void;
+  once(event: 'close', listener: () => void): void;
+}
+
+/** One counter per wallet, shared by its original context and any replacement contexts. */
+export function createReownRpcCounter(outputFile: string) {
+  const byChain: Record<string, number> = {};
+  let total = 0;
+
+  return (context: ReownRequestEvents): void => {
+    // Startup requests before launchPersistentContext resolves and extension requests
+    // Chromium does not surface to Playwright are outside the count.
+    context.on('request', request => {
+      if (request.method() !== 'POST') return;
+      const requestUrl = request.url();
+      let url: URL;
+      try {
+        url = new URL(requestUrl);
+      } catch (error) {
+        if (error && typeof error === 'object' && 'code' in error && error.code === 'ERR_INVALID_URL') return;
+        throw error;
+      }
+      if (url.origin !== 'https://rpc.walletconnect.org' || url.pathname !== '/v1' || url.username || url.password)
+        return;
+      const chainIds = url.searchParams.getAll('chainId');
+      const chainId = chainIds.length === 1 ? /^eip155:([1-9][0-9]{0,31})$/.exec(chainIds[0] ?? '')?.[1] : undefined;
+      if (!chainId) return;
+      byChain[chainId] = (byChain[chainId] ?? 0) + 1;
+      total++;
+    });
+
+    context.once('close', () => {
+      try {
+        writeFileSync(outputFile, JSON.stringify({ total, byChain }) + '\n');
+      } catch {
+        // Diagnostic output must not interrupt browser teardown.
+      }
+    });
+  };
+}
+
 function truncate(s: string, maxLen: number): string {
   return s.length > maxLen ? s.slice(0, maxLen) + `... (truncated, ${s.length} total)` : s;
 }
@@ -70,7 +113,7 @@ async function safeResponseText(response: PwResponse): Promise<string | undefine
  */
 export function attachNetworkCapture(
   context: BrowserContext,
-  walletLabel: 'A' | 'B',
+  walletLabel: WalletLabel,
   timeline: TimelineRecorder
 ): void {
   context.on('requestfinished', async (request: Request) => {
@@ -171,7 +214,7 @@ export function attachNetworkCapture(
  */
 export async function attachServiceWorkerFetchCapture(
   serviceWorker: Worker,
-  walletLabel: 'A' | 'B',
+  walletLabel: WalletLabel,
   timeline: TimelineRecorder
 ): Promise<void> {
   // Inside the guard, like the evaluate below. Attaching to a worker that has
@@ -270,7 +313,7 @@ export async function attachServiceWorkerFetchCapture(
  * sentinel lines into network_request events. Applied to every worker
  * spawned by the page (current + future).
  */
-export function attachPageWorkersCapture(page: Page, walletLabel: 'A' | 'B', timeline: TimelineRecorder): void {
+export function attachPageWorkersCapture(page: Page, walletLabel: WalletLabel, timeline: TimelineRecorder): void {
   // `.catch`, not bare `void`: these are deliberately not awaited, so without a
   // rejection handler a worker that dies mid-attach surfaces as an unhandled
   // rejection and Playwright fails whichever test happens to be running. The

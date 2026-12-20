@@ -8,16 +8,17 @@
  */
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react-swc';
-import { readFileSync, existsSync, mkdirSync, writeFileSync, cpSync, readdirSync, statSync } from 'fs';
+import { appendFileSync, readFileSync, existsSync, mkdirSync, writeFileSync, cpSync, readdirSync, statSync } from 'fs';
 import { resolve, join, sep } from 'path';
-import { defineConfig, type Plugin } from 'vite';
+import { build, defineConfig, type Plugin } from 'vite';
 import { nodePolyfills } from 'vite-plugin-node-polyfills';
 // vite-plugin-svgr doesn't work with Vite 8's Rolldown -- use custom plugin
 import wasm from 'vite-plugin-wasm';
 
-import { readWalletBuildIdentity } from './src/lib/build-assets/crash-build-identity';
-import { devEligibilityOpen } from './src/lib/remote-config/dev-eligibility-open';
 import { walletCrashArtifactRegistry } from './src/lib/build-assets/crash-artifact-registry';
+import { readWalletBuildIdentity } from './src/lib/build-assets/crash-build-identity';
+import { transformChromeSidepanelHtml } from './src/lib/extension/sidepanel-html';
+import { devEligibilityOpen } from './src/lib/remote-config/dev-eligibility-open';
 
 const walletBuildIdentity = readWalletBuildIdentity(__dirname);
 
@@ -59,7 +60,43 @@ function transformManifestKeys(manifest: any, vendor: string): any {
 
 // ── Copy public assets (ported from webpack.public.config.js) ───────────────
 
-function copyPublicAssets(outDir: string): Plugin {
+async function bundleSidebarPainter(outDir: string): Promise<void> {
+  const built = await build({
+    configFile: false,
+    publicDir: false,
+    logLevel: 'error',
+    resolve: { alias: { lib: resolve(__dirname, 'src/lib') } },
+    build: {
+      target: 'es2022',
+      write: false,
+      lib: {
+        entry: resolve(__dirname, 'src/sidebar-home-prefetch.ts'),
+        name: 'SidebarHomePrefetch',
+        formats: ['iife']
+      }
+    }
+  });
+  const bundled = Array.isArray(built) ? built[0] : built;
+  const painter = bundled && 'output' in bundled && bundled.output[0];
+  if (!painter || painter.type !== 'chunk') throw new Error('Sidebar painter bundle missing');
+  appendFileSync(join(outDir, 'globals.js'), `\n${painter.code}\n`);
+
+  const mainCssPath = join(outDir, 'static', 'styles', 'main.css');
+  const cachedCssPath = join(outDir, 'sidebar-cached-home.css');
+  if (existsSync(mainCssPath) && existsSync(cachedCssPath)) {
+    const fontFaces = readFileSync(mainCssPath, 'utf8').match(/@font-face\s*\{[^}]*\}/g);
+    if (fontFaces?.length) {
+      const existing = readFileSync(cachedCssPath, 'utf8');
+      const declaration = existing.match(/^@layer\s+cached-base\s*,\s*cached-utilities\s*;/);
+      const injected = declaration
+        ? `${declaration[0]}\n${fontFaces.join('\n')}\n${existing.slice(declaration[0].length)}`
+        : `${fontFaces.join('\n')}\n${existing}`;
+      writeFileSync(cachedCssPath, injected);
+    }
+  }
+}
+
+function copyPublicAssets(outDir: string, prepareSidebar?: (directory: string) => Promise<void>): Plugin {
   return {
     name: 'copy-public-assets',
     closeBundle() {
@@ -87,6 +124,8 @@ function copyPublicAssets(outDir: string): Plugin {
         const dest = join(outDir, entry);
         if (entry.endsWith('.html')) continue;
         if (entry === 'manifest.v2.json') continue;
+        if (entry === 'sidebar-cache-start.js' && TARGET_BROWSER !== 'chrome') continue;
+        if (entry === 'sidebar-cached-home.css' && TARGET_BROWSER !== 'chrome') continue;
         // sw.js IS needed -- it registers onInstalled before importing background.js
         if (entry === '_locales') {
           // Only copy EN locale
@@ -172,6 +211,7 @@ function copyPublicAssets(outDir: string): Plugin {
           cpSync(sdkWasm, join(assetsDir, 'miden_client_web.wasm'));
         }
       }
+      return prepareSidebar?.(outDir);
     }
   };
 }
@@ -250,6 +290,10 @@ const sharedDefine = {
   'process.env.MIDEN_NETWORK': JSON.stringify(process.env.MIDEN_NETWORK ?? ''),
   'process.env.MIDEN_NOTE_TRANSPORT_URL': JSON.stringify(process.env.MIDEN_NOTE_TRANSPORT_URL ?? ''),
   'process.env.MIDEN_E2E_TEST': JSON.stringify(process.env.MIDEN_E2E_TEST ?? 'false'),
+  'process.env.MIDEN_E2E_SKIP_MARKETS_GEO': JSON.stringify(
+    TARGET_BROWSER === 'chrome' ? (process.env.MIDEN_E2E_SKIP_MARKETS_GEO ?? 'false') : 'false'
+  ),
+  'process.env.MIDEN_E2E_FALCON_GUARDIAN_URL': 'undefined',
   'process.env.MIDEN_E2E_ONE_CLICK_TESTNET': JSON.stringify(process.env.MIDEN_E2E_ONE_CLICK_TESTNET ?? 'false'),
   'process.env.MIDEN_E2E_ONE_CLICK_MANAGER_PUBLIC_KEY': JSON.stringify(
     process.env.MIDEN_E2E_ONE_CLICK_MANAGER_PUBLIC_KEY ?? ''
@@ -261,6 +305,16 @@ const sharedDefine = {
   // is 'true' (lib/explore-config/source.ts); empty by default, so every other build reads the repo.
   'process.env.MIDEN_EXPLORE_CONFIG_URL': JSON.stringify(process.env.MIDEN_EXPLORE_CONFIG_URL ?? ''),
   'process.env.MIDEN_FEE_FAUCET_ID': JSON.stringify(process.env.MIDEN_FEE_FAUCET_ID ?? ''),
+  // Loopback-only development override of the encrypted-backup service base URL (lib/backup/api-client.ts): an
+  // http://localhost or http://127.0.0.1 URL of a local Worker goes before the wallet-config document's
+  // backup.baseUrl; any other value is ignored. Empty by default, so every other build reads the document.
+  'process.env.MIDEN_WALLET_API_URL': JSON.stringify(process.env.MIDEN_WALLET_API_URL ?? ''),
+  // Loopback-only development override of the actionable alerts push base URL (lib/alerts/api-client.ts).
+  'process.env.MIDEN_ALERTS_API_URL': JSON.stringify(process.env.MIDEN_ALERTS_API_URL ?? ''),
+  // Loopback-only development override of the deposit relay base URL (lib/evm-relay/base-url.ts): an
+  // http://localhost or http://127.0.0.1 URL of a local Worker goes before the wallet-config document's
+  // relay.baseUrl; any other value is ignored. Empty by default, so every other build reads the document.
+  'process.env.MIDEN_EVM_RELAY_URL': JSON.stringify(process.env.MIDEN_EVM_RELAY_URL ?? ''),
   // E2E behaviour opt-outs. Separate from MIDEN_E2E_TEST (which only installs
   // the __TEST_*__ hooks) so a harness build can keep the hooks while still
   // exercising the real side panel / endpoint-override paths. Default 'false'
@@ -300,7 +354,8 @@ const sharedDefine = {
   'process.env.WALLET_BUILD_DIRTY': JSON.stringify(walletBuildIdentity.dirty),
   'process.env.SENTRY_DSN': JSON.stringify(process.env.SENTRY_DSN ?? ''),
   'process.env.FEATURE_ELIGIBILITY_URL': JSON.stringify(process.env.FEATURE_ELIGIBILITY_URL ?? ''),
-  'process.env.MIDEN_ELIGIBILITY_OPEN': JSON.stringify(devEligibilityOpen(process.env) ? 'true' : '')
+  'process.env.MIDEN_ELIGIBILITY_OPEN': JSON.stringify(devEligibilityOpen(process.env) ? 'true' : ''),
+  'process.env.COMMAND_AI_PROXY_URL': JSON.stringify(process.env.COMMAND_AI_PROXY_URL ?? '')
 };
 
 export default defineConfig({
@@ -367,11 +422,14 @@ export default defineConfig({
     {
       name: 'extension-html-fixes',
       enforce: 'post',
-      transformIndexHtml(html) {
-        let out = html
-          .replace(/ crossorigin/g, '')
+      transformIndexHtml(html, { path }) {
+        let out = html.replace(/ crossorigin/g, '');
+        if (TARGET_BROWSER === 'chrome' && path.endsWith('/sidepanel.html')) {
+          out = transformChromeSidepanelHtml(out);
+        } else {
           // Inject process global via external script (inline scripts blocked by CSP)
-          .replace('<script type="module"', '<script src="/globals.js"></script>\n    <script type="module"');
+          out = out.replace('<script type="module"', '<script src="/globals.js"></script>\n    <script type="module"');
+        }
         // Devnet builds: swap the tab favicon to the green devnet icon, mirroring
         // the manifest icon swap above, so a wallet tab is recognizable as devnet
         // instead of showing the orange production logo.
@@ -395,7 +453,7 @@ export default defineConfig({
         }
       }
     } satisfies Plugin,
-    copyPublicAssets(resolve(__dirname, OUTPUT_DIR))
+    copyPublicAssets(resolve(__dirname, OUTPUT_DIR), TARGET_BROWSER === 'chrome' ? bundleSidebarPainter : undefined)
   ],
 
   // Disable Vite's built-in public dir handling -- our copyPublicAssets plugin

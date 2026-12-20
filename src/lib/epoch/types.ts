@@ -1,5 +1,21 @@
 import type { CompactResponse } from '@epoch-protocol/epoch-intents-sdk';
 
+import type { QuoteValidity } from 'lib/bridge/core/quote';
+import type { AccountScope } from 'lib/miden-chain/account-scope';
+import type { ReownNativeFailure } from 'lib/walletconnect/native-request-failure';
+
+export interface EpochReviewedQuote {
+  validity: QuoteValidity;
+  outputTokenAddress: `0x${string}`;
+  outputTokenDecimals: number;
+}
+
+export interface EpochReviewedOutput extends EpochReviewedQuote {
+  minimumOutputBaseUnits: string;
+  /** Compact's original wallet endpoint; owned Command rows already carry this in bridgeOperation. */
+  walletScope?: Pick<AccountScope, 'network' | 'rpcUrl'>;
+}
+
 export interface MidenAccount {
   id: string;
   label: string;
@@ -57,11 +73,25 @@ export interface EVMToMidenIntentParams {
   midenRecipientId: string;
   midenFaucetId: string;
   /**
-   * Miden-side output to receive, in faucet base units. EVM→Miden is reverse-quoted:
-   * task data pairs this with `tokenInAmount: "0"` and SIO derives the EVM `tokenIn`.
+   * Miden-side output to receive, in faucet base units. Without `tokenInAmount` the quote is a reverse quote: task data
+   * pairs this with `tokenInAmount: "0"` and SIO derives the EVM `tokenIn`. With `tokenInAmount` it is the floor of a
+   * forward quote: the allocator refuses a quote that gives less.
    */
   minTokenOut: string;
+  /**
+   * The fixed deposit of a forward quote, in base units of the source token. The allocator then quotes what arrives on
+   * Miden for this deposit. Absent means a reverse quote.
+   */
+  tokenInAmount?: string;
 }
+
+/**
+ * The input of a forward EVM→Miden quote (`getEVMToMidenSendQuote`): a fixed deposit and no floor. The floor is not
+ * known before the quote, so the quote finds it and puts it in the params that it returns.
+ */
+export type EVMToMidenSendParams = Omit<EVMToMidenIntentParams, 'minTokenOut' | 'tokenInAmount'> & {
+  tokenInAmount: string;
+};
 
 export interface IntentResult {
   taskTypeString: string;
@@ -87,6 +117,7 @@ export interface IntentResult {
     };
   };
   error?: string;
+  nativeFailure?: ReownNativeFailure;
   /** The intent nonce used for status tracking (userAddress:intentNonce in SIO) */
   intentNonce?: string;
   /** Chain id the compact deposit landed on (= source EVM chain). */

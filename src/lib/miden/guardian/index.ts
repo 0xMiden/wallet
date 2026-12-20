@@ -10,15 +10,22 @@ import {
   summaryBoundBlockNum,
   type ProposalMetadata,
   type TransactionProposal,
-  type Proposal
+  type Proposal,
+  type SyncStateResult
 } from '@openzeppelin/miden-multisig-client';
 
+import { signalGuardianStateAdopted } from 'lib/backup/adopt-signal';
+import type { IConsumeClaimPacketLink } from 'lib/miden/claim-links/types';
 import { getEffectiveDefaultGuardianEndpoint, getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
+import { sameCommitment } from 'lib/secure-hot-key/commitment';
+import { sameGuardianEndpoint } from 'lib/settings/helpers';
 import { b64ToU8, u8ToB64 } from 'lib/shared/helpers';
-import type { WalletAccount } from 'lib/shared/types';
+import type { AuthScheme, GuardianSignatureSwitchTerms, WalletAccount } from 'lib/shared/types';
 import {
   annotateCrash,
+  currentProposalServiceLoadObserver,
   withProposalStep,
+  type ProposalServiceLoadPhase,
   type ProposalStep,
   type SecurityChangeAction
 } from 'lib/telemetry/crash-diagnostics';
@@ -26,13 +33,16 @@ import { observeProposalCreateRejection } from 'lib/telemetry/proposal-create-di
 
 import {
   assertGuardianKeyCommitment,
+  findOwnSignerCommitment,
   getSignerCommitmentsFromAccount,
-  getSignerDetailsFromAccount,
+  hasSignerCommitment,
   insertGuardianAccountMonotonically,
   resolveGuardianEndpoint
 } from './account';
 import { readGuardianAuthFacts, withGuardianAuthFacts, type GuardianAuthFacts } from './auth-facts';
-import { configureGuardianAccount, ecdsaCosigners, type GuardianRegistration } from './configure';
+import { ClaimStartedElsewhereError, claimNoteKeys, isClaimStartedElsewhere, notesClaimedIn } from './claims-elsewhere';
+import { configureGuardianAccount, guardianCosigners, type GuardianRegistration } from './configure';
+import { deviceSignersAfterRevocation } from './device-signers';
 import { waitForStateOnChain } from './direct-switch';
 import {
   GuardianProbeTimeoutError,
@@ -50,9 +60,11 @@ import {
   markNewGuardianAnswer,
   NEW_GUARDIAN_PUBKEY_TIMEOUT_MS
 } from './serialize';
+import { inspectSignaturePolicy, isQualifiedFalconGuardian } from './signature-switch';
 import { WalletSigner, type SignWordFunction } from './signer';
 import { requireRequestBoundBlockNum } from './tip-execution';
 import { midenClientProxy } from '../back/miden-client-proxy';
+import { requestOrderOf, type RequestOrder } from '../sdk/apply-after-submit';
 import { accountRefToSdk, feeAwareRequestBuilder, randomFeeSalt } from '../sdk/helpers';
 import {
   assertWasmHoldCurrent,
@@ -74,15 +86,24 @@ import {
   someInCauseChain
 } from '../sdk/sdk-error-code';
 import { syncAndRecordFeeFaucet } from '../sdk/sync-and-record-fee-faucet';
-import {
-  WASM_LOCK_SYNC_WATCHDOG_MS,
-  WasmClientPoisonedError,
-  isWasmClientPoisonedError
-} from '../sdk/wasm-client-poison';
+import { WASM_LOCK_SYNC_WATCHDOG_MS, isWasmClientPoisonedError } from '../sdk/wasm-client-poison';
 import { monotonicNowMs } from '../sync-backoff';
 import { syncUnderBoundedLock } from '../sync-lock';
 
 export { isGuardianAuthRejection } from './auth-facts';
+
+/**
+ * The commitment of the multisig's copy of the account, or null when it cannot
+ * be read. A trap is not a failed read: it goes to the lock, which retires the client.
+ */
+function localAccountCommitment(multisig: Multisig): string | null {
+  try {
+    return multisig.account.to_commitment().toHex();
+  } catch (error) {
+    if (error instanceof WebAssembly.RuntimeError) throw error;
+    return null;
+  }
+}
 
 /**
  * The chain sync a proposal runs right before it is built failed. That is the node's answer, never
@@ -100,6 +121,13 @@ export class ProposalChainSyncError extends Error {
 
 export function isProposalChainSyncError(err: unknown): boolean {
   return someInCauseChain(err, link => link instanceof ProposalChainSyncError);
+}
+
+export class ColdProposalAdoptionError extends Error {
+  constructor(cause: unknown) {
+    super(cause instanceof Error ? cause.message : String(cause), { cause });
+    this.name = 'ColdProposalAdoptionError';
+  }
 }
 
 /**
@@ -216,6 +244,33 @@ export class GuardianReRegisterRefusedError extends Error {
 
 export const isGuardianReRegisterRefusal = (error: unknown): boolean => error instanceof GuardianReRegisterRefusedError;
 
+/**
+ * The highest number of signers a multisig account can hold. This value is the
+ * `MAX_SIGNERS` of `@openzeppelin/miden-multisig-client` (`account/layout`).
+ * The package does not export it from its root, and its `exports` map does not
+ * permit a deep import, so this copy must agree with it.
+ */
+export const MAX_SIGNERS = 64;
+
+/** `createAddHotKeyProposal` refused: the new hot key is already an on-chain signer. */
+export class HotKeyAlreadySignerError extends Error {
+  constructor(accountId: string) {
+    super(`Not adding the device key to account ${accountId}: it is already an on-chain signer`);
+    this.name = 'HotKeyAlreadySignerError';
+  }
+}
+
+/** `createAddHotKeyProposal` refused: the account already holds `MAX_SIGNERS` signers. */
+export class SignerSetFullError extends Error {
+  constructor(accountId: string, signerCount: number) {
+    super(
+      `Not adding the device key to account ${accountId}: it already has ${signerCount} signers, ` +
+        `and the limit is ${MAX_SIGNERS}`
+    );
+    this.name = 'SignerSetFullError';
+  }
+}
+
 const MAX_SYNC_RETRIES = 30;
 const SYNC_RETRY_DELAY_MS = 1000;
 // The guardian typically re-canonicalizes an accepted delta within ~2-10 ticks,
@@ -267,6 +322,12 @@ export const POST_COMMIT_GUARDIAN_TIMEOUT_MS = 30_000;
 export const PRIOR_CANDIDATE_CHECK_TIMEOUT_MS = 10_000;
 
 /**
+ * How many of the newest canonical deltas `notesClaimedByAccount` reads. The claim it looks for landed a short time
+ * before the read, so it is near the top of the history.
+ */
+const CLAIMED_NOTES_HISTORY_PAGE = 50;
+
+/**
  * The Guardian's own hold on a candidate that never settles: past it the Guardian has released it (#1317). The
  * production server waits out its 600 s submission grace, then 48 more checks 10 s apart (`CanonicalizationConfig::
  * new(10, 48)` in the server's main.rs), so 1080 s, not the grace alone (#1644).
@@ -308,6 +369,7 @@ export class MultisigService {
   // awaiting prior ticks, and the cached service instance is shared, so two ticks
   // could otherwise drive `syncState()` concurrently and clobber `syncRetryCount`.
   private syncInFlight: Promise<void> | null = null;
+  private syncPostSubmit = false;
   private switchProposalId?: string;
   /**
    * The Guardian client this account registers on: the one `load` signed, until `finalizeGuardianSwitch` moves it to
@@ -365,8 +427,10 @@ export class MultisigService {
     signWordFn: SignWordFunction,
     guardianEndpoint: string,
     lockOptions?: WasmClientLockOptions,
-    onHeld?: (ms: number) => void
+    onHeld?: (ms: number) => void,
+    observeServiceLoad = currentProposalServiceLoadObserver()
   ): Promise<MultisigService> {
+    let failedLoad: { error: unknown; phase: ProposalServiceLoadPhase } | undefined;
     try {
       const signer = new WalletSigner(publicKey, signerCommitment, signWordFn);
 
@@ -383,37 +447,57 @@ export class MultisigService {
       // lib's rawClientCache WeakMap (keyed by this client instance) hit across
       // every init, so at most ONE shared raw worker is created total.
       const loadUnderHold = async (hold: WasmLockHold) => {
-        const webClient = (await getMidenClient()).client;
+        const acquiringClient = getMidenClient();
+        let midenClient: Awaited<ReturnType<typeof getMidenClient>>;
+        try {
+          midenClient = await acquiringClient;
+        } catch (error) {
+          failedLoad = { error, phase: 'client_acquire' };
+          throw error;
+        }
+        const webClient = midenClient.client;
         // The build above is an await, and on the #777 path it is the long one: this
         // initializer is reachable from the unattended guardian sync loop, whose whole
         // problem is a client that parks on a node that never answers. If the hold was
         // evicted while it ran, the mutex is already somebody else's and `load()` below -
         // a WASM call on that borrowed client - is the double borrow the lock exists to
         // prevent. Strictly pre-write, so failing here costs a retry and nothing else.
-        if (getCurrentWasmLockHold() !== hold) {
-          throw new WasmClientPoisonedError(
-            'watchdog',
-            new Error('guardian service init abandoned after the client build')
-          );
-        }
+        assertWasmHoldCurrent(hold, 'after the guardian service client build');
         registerGuardianOrigin(guardianEndpoint);
         const multisigClient = new MultisigClient(webClient, {
           guardianEndpoint,
           midenRpcEndpoint: getEffectiveRpcUrl()
         });
-        return { multisig: await multisigClient.load(account.id().toString(), signer), client: multisigClient };
+        const loading = multisigClient.load(account.id().toString(), signer);
+        try {
+          return { multisig: await loading, client: multisigClient };
+        } catch (error) {
+          failedLoad = { error, phase: 'sdk_load' };
+          throw error;
+        }
       };
       const { multisig, client } = await withWasmClientLock(async hold => {
         const heldFrom = monotonicNowMs();
         try {
           return await loadUnderHold(hold);
         } finally {
-          onHeld?.(monotonicNowMs() - heldFrom);
+          try {
+            onHeld?.(monotonicNowMs() - heldFrom);
+          } catch (error) {
+            failedLoad = undefined;
+            throw error;
+          }
         }
       }, lockOptions);
 
       return new MultisigService(multisig, client, guardianEndpoint, signer);
     } catch (error) {
+      try {
+        if (failedLoad !== undefined && Object.is(failedLoad.error, error))
+          observeServiceLoad?.(error, failedLoad.phase);
+      } catch {
+        // The observer is diagnostic only.
+      }
       console.log('Error initializing MultisigService:', error);
       throw error;
     }
@@ -421,10 +505,11 @@ export class MultisigService {
 
   /**
    * Build a transient cold-bound MultisigService for ops that must be cold-signed
-   * (switch_guardian co-sign and replace_hot_key). The cold commitment is read
-   * from on-chain storage via getSignerDetailsFromAccount(_, true) - order
-   * convention `[hot, cold]` is preserved across rotations because
-   * createReplaceHotKeyProposal uses an in-place swap target list.
+   * (switch_guardian co-sign and replace_hot_key). The cold commitment is the
+   * on-chain signer whose commitment is the commitment of
+   * `walletAccount.coldPublicKey` (`findOwnSignerCommitment`). Do not use a
+   * position in the signer list: an add rotation appends a hot key, so the set
+   * can have more than two signers and its order is not a contract.
    *
    * Caller is expected to drop the returned service immediately after use so
    * cold key material doesn't outlive the operation.
@@ -439,11 +524,12 @@ export class MultisigService {
     signWordFn: SignWordFunction,
     lockOptions?: WasmClientLockOptions
   ): Promise<MultisigService> {
+    const observeServiceLoad = currentProposalServiceLoadObserver();
     if (!walletAccount.coldPublicKey) {
       throw new Error(`Guardian account ${walletAccount.publicKey} is missing coldPublicKey - re-create the wallet`);
     }
-    // UNDER A HOLD. `getSignerDetailsFromAccount` walks the account's storage
-    // maps, so it is a WASM call and not a field read - and every one of this
+    // UNDER A HOLD. The signer read walks the account's storage maps, so it is
+    // a WASM call and not a field read - and every one of this
     // method's five callers hands in an `account` read under a hold that has
     // already RELEASED, which left this call free to run concurrently with
     // another flow's client operation: the `recursive use of an object ...
@@ -466,14 +552,23 @@ export class MultisigService {
     // surfaces as the SDK's own `isDisposed` throw, i.e. a failed attempt and a
     // retry, not a wrong commitment written to the guardian. Should this method
     // ever read a field that a rotation moves, that reasoning expires and the
-    // threading is required.
-    const { commitment, signerCommitments } = await withWasmClientLock(
-      async () => ({
-        commitment: (await getSignerDetailsFromAccount(account, true)).commitment,
-        signerCommitments: getSignerCommitmentsFromAccount(account)
-      }),
-      lockOptions
-    );
+    // threading is required. The cold commitment is found by membership
+    // (`findOwnSignerCommitment`), not by position, so a rotation that moves the
+    // order does not change the result. That lookup parks on a dynamic SDK import
+    // after the storage read, and no client call follows it inside this hold, so
+    // no ownership re-check is needed after it; add one if a read ever follows.
+    const coldPublicKey = walletAccount.coldPublicKey;
+    const { commitment, signerCommitments } = await withWasmClientLock(async () => {
+      const allCommitments = getSignerCommitmentsFromAccount(account);
+      const ownCold = await findOwnSignerCommitment(account, coldPublicKey);
+      return { commitment: ownCold, signerCommitments: allCommitments };
+    }, lockOptions);
+    if (commitment === undefined) {
+      throw new Error(
+        `Guardian account ${walletAccount.publicKey}: the recovery (cold) key is not an on-chain signer of this account`
+      );
+    }
+    const coldCommitment = commitment.startsWith('0x') ? commitment : `0x${commitment}`;
     const guardianEndpoint = resolveGuardianEndpoint(walletAccount);
     const authFacts = await readGuardianAuthFacts(
       `0x${walletAccount.coldPublicKey}`,
@@ -485,10 +580,12 @@ export class MultisigService {
       MultisigService.init(
         account,
         `0x${walletAccount.coldPublicKey}`,
-        `0x${commitment}`,
+        coldCommitment,
         signWordFn,
         guardianEndpoint,
-        lockOptions
+        lockOptions,
+        undefined,
+        observeServiceLoad
       )
     );
     service.authFacts = authFacts;
@@ -574,8 +671,16 @@ export class MultisigService {
 
   /**
    * Create a consume notes transaction proposal.
+   *
+   * `stopIfStartedElsewhere` is the multi-device gate. Each device of an account sees the same note, and the Guardian
+   * accepts a proposal from each. With the gate on, a recent pending claim of one of `noteIds` by another device
+   * stops this claim with `ClaimStartedElsewhereError` before the hold and before any proposal work
+   * (`claimStartedElsewhere`). No answer from the Guardian lets the claim go ahead.
    */
-  async createConsumeNotesProposal(noteIds: string[]): Promise<Proposal> {
+  async createConsumeNotesProposal(noteIds: string[], gate?: { stopIfStartedElsewhere: boolean }): Promise<Proposal> {
+    if (gate?.stopIfStartedElsewhere === true && (await this.claimStartedElsewhere(noteIds))) {
+      throw new ClaimStartedElsewhereError(noteIds);
+    }
     return this.withChainSyncedHold('consume proposal', () =>
       this.proposalStep(
         'proposal_create',
@@ -596,7 +701,8 @@ export class MultisigService {
    * The account's loaded on-chain auth structure: overall threshold, signer
    * commitments, and per-procedure thresholds. Used by the E2E harness to
    * assert the 3-key shape (e.g. that `update_guardian` is hardened to 2 and
-   * the signer set is `[hot, cold]`) - properties the balance-only checks miss.
+   * the signer set holds the cold key and one or more hot keys, `[hot, cold]`
+   * for a new account) - properties the balance-only checks miss.
    */
   getAuthInfo(): { threshold: number; signerCommitments: string[]; procedureThresholds: Record<string, number> } {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -824,21 +930,35 @@ export class MultisigService {
    * The request's own expiration delta does not survive either, and a tip execution would count
    * it from the tip anyway. `approvalExpirationDelta` is the bound the proposal keeps instead,
    * counted from the bound block this rebuild takes (#1081).
+   *
+   * A swap's rebuild also returns `order`, the order read off the rebuilt request whose bytes it returns, for the
+   * caller to record in the write that stores them; it is absent when that read named none.
    */
   async createRebasedCustomProposal(
     requestBytes: Uint8Array,
     proposalType: string,
-    approvalExpirationDelta?: number
-  ): Promise<{ proposal: Proposal; requestBytes: Uint8Array }> {
+    approvalExpirationDelta?: number,
+    /** A swap whose order note is private: its order is read off the private PSWAP note too. */
+    { privateOrder = false }: { privateOrder?: boolean } = {}
+  ): Promise<{ proposal: Proposal; requestBytes: Uint8Array; order?: RequestOrder }> {
     return await this.withChainSyncedHold('rebased custom proposal', async (hold, client) => {
       const { notes, builder } = await this.proposalStep('rebase_build', async () => ({
         notes: TransactionRequest.deserialize(requestBytes).expectedOutputOwnNotes(),
         builder: await feeAwareRequestBuilder(client, this.accountId, randomFeeSalt(), approvalExpirationDelta)
       }));
       assertWasmHoldCurrent(hold, 'rebased custom proposal: after the fee-aware builder');
-      const rebased = await this.proposalStep('rebase_build', async () =>
-        builder.withOwnOutputNotes(new NoteArray(notes)).build().serialize()
-      );
+      const { rebased, order } = await this.proposalStep('rebase_build', async () => {
+        const request = builder.withOwnOutputNotes(new NoteArray(notes)).build();
+        // Read off the request whose bytes are returned, after the hold check above: the notes it was built from may
+        // have moved into its NoteArray by value.
+        return {
+          rebased: request.serialize(),
+          order:
+            proposalType === 'swap'
+              ? requestOrderOf(() => request.expectedOutputOwnNotes(), { includePrivate: privateOrder })
+              : undefined
+        };
+      });
       assertWasmHoldCurrent(hold, 'rebased custom proposal: after the rebuild');
       // The check runs on `rebased`, the bytes this proposal is made from and the caller persists.
       const proposal = await this.proposeCheckedCustomRequest(
@@ -848,7 +968,7 @@ export class MultisigService {
         proposalType,
         'rebased custom proposal'
       );
-      return { proposal, requestBytes: rebased };
+      return { proposal, requestBytes: rebased, ...(order === undefined ? {} : { order }) };
     });
   }
 
@@ -866,7 +986,7 @@ export class MultisigService {
   async createPswapCancelProposal(
     noteId: string,
     persistRequest: (requestBytes: Uint8Array) => Promise<void>,
-    { allowNodeNote = false }: PswapCancelRequestOptions = {}
+    { allowNodeNote = false, orderNoteBytes }: PswapCancelRequestOptions = {}
   ): Promise<Proposal> {
     return await this.withChainSyncedHold('PSWAP cancel proposal', async (hold, client) => {
       const requestBytes = await this.proposalStep('reclaim_build', () =>
@@ -874,7 +994,7 @@ export class MultisigService {
           this.accountId,
           noteId,
           step => assertWasmHoldCurrent(hold, 'PSWAP cancel proposal: inside the cancel-request build', step),
-          { allowNodeNote }
+          { allowNodeNote, ...(orderNoteBytes === undefined ? {} : { orderNoteBytes }) }
         )
       );
       assertWasmHoldCurrent(hold, 'PSWAP cancel proposal: after the cancel-request build');
@@ -922,6 +1042,29 @@ export class MultisigService {
   }
 
   /**
+   * Build and propose a Red Packet consume or reclaim request using `buildClaimPacketConsumeRequest`.
+   * Keeps the built bytes strictly in memory (`onBuiltInMemory`) so claim secrets never hit Dexie.
+   */
+  async createClaimPacketConsumeProposal(
+    slots: readonly IConsumeClaimPacketLink[],
+    secretWordBytes32?: Uint8Array,
+    onBuiltInMemory?: (requestBytes: Uint8Array) => void
+  ): Promise<Proposal> {
+    const isReclaim = slots.every(slot => slot.isReclaim === true);
+    const label = isReclaim ? 'Red Packet reclaim proposal' : 'Red Packet consume proposal';
+    return await this.withChainSyncedHold(label, async (hold, client) => {
+      const requestBytes = await this.proposalStep(isReclaim ? 'reclaim_build' : 'custom_request_build', () =>
+        midenClientProxy.buildClaimPacketConsumeRequest(this.accountId, slots, secretWordBytes32, step =>
+          assertWasmHoldCurrent(hold, `${label}: ${step ?? 'building claim packet request'}`, step)
+        )
+      );
+      assertWasmHoldCurrent(hold, `${label}: after the claim packet request build`);
+      onBuiltInMemory?.(requestBytes);
+      return this.proposeCheckedCustomRequest(hold, client, requestBytes, 'custom_transaction', label);
+    });
+  }
+
+  /**
    * Sign a proposal with this service's bound signer. Used by switch_guardian's
    * cold co-sign path where cold contributes a signature without driving the
    * follow-up createTransactionProposalRequest call (hot does that).
@@ -929,11 +1072,47 @@ export class MultisigService {
    *
    * The WASM hold spans the guardian round trip, so a caller with its own deadline
    * passes `lockOptions` to bound the hold by it.
+   *
+   * `exportedProposal` is the JSON `exportProposalToJson` returned under the hold that created the
+   * proposal. This service imports that string before it signs, and signs the id the import
+   * returned, so the SDK finds the proposal in its cache. Without the export the SDK reads the
+   * Guardian's full pending list, and one pending proposal that does not parse (a signature from a
+   * hot key that a rotation replaced) fails the read and thus the signature (#2225). A call with
+   * only an id signs that id and does not import. The adoption and the signature each check that
+   * the proposal's metadata binds its summary.
    */
-  async signProposal(id: string, lockOptions?: Parameters<typeof withWasmClientLock>[1]): Promise<void> {
+  async signProposal(
+    id: string,
+    lockOptions?: Parameters<typeof withWasmClientLock>[1],
+    exportedProposal?: string,
+    phase?: ProposalSyncPhase
+  ): Promise<void> {
+    const abandoned = (when: string) => {
+      if (phase?.abandoned) throw new Error(`guardian proposal signing: abandoned by its caller ${when}`);
+    };
     // Signing syncs and previews with the same shared client as account creation.
     await withWasmClientLock(async hold => {
-      await withGuardianAuthFacts(this.authFacts, () => this.multisig.signProposal(id));
+      abandoned('while it waited for the hold');
+      let signedId = id;
+      if (exportedProposal !== undefined) {
+        if (phase) phase.syncing = true;
+        try {
+          const imported = await this.multisig.importProposal(exportedProposal);
+          signedId = imported.id;
+        } catch (error) {
+          if (error instanceof WebAssembly.RuntimeError) {
+            retireWasmClientForCaughtTrap(hold, error);
+            throw error;
+          }
+          if (isPipelineKillLink(error)) throw error;
+          throw new ColdProposalAdoptionError(error);
+        } finally {
+          if (phase) phase.syncing = false;
+        }
+        assertWasmHoldCurrent(hold, 'guardian proposal signing: after adopting the known proposal');
+        abandoned('after adopting the known proposal');
+      }
+      await withGuardianAuthFacts(this.authFacts, () => this.multisig.signProposal(signedId));
       assertWasmHoldCurrent(hold, 'guardian proposal signing');
     }, lockOptions);
   }
@@ -1071,6 +1250,50 @@ export class MultisigService {
     }
   }
 
+  /**
+   * True when another device of this account has a recent pending claim of one of `noteIds` on this service's
+   * Guardian (multi-device). HTTP only, never under the WASM lock, and never rejects: a failed read, no answer
+   * within PRIOR_CANDIDATE_CHECK_TIMEOUT_MS, or a service with no request signer answers false, and the claim
+   * goes ahead as it did before this check.
+   */
+  async claimStartedElsewhere(noteIds: readonly string[]): Promise<boolean> {
+    const ownCommitment = this.requestSigner?.commitment;
+    if (ownCommitment === undefined) return false;
+    try {
+      const proposals = await withTimeout(
+        this.client.guardianClient.getDeltaProposals(this.accountId),
+        PRIOR_CANDIDATE_CHECK_TIMEOUT_MS,
+        'reading the pending guardian proposals'
+      );
+      const noteKeys = claimNoteKeys(noteIds);
+      const nowMs = Date.now();
+      return proposals.some(proposal => isClaimStartedElsewhere(proposal, ownCommitment, noteKeys, nowMs));
+    } catch (error) {
+      console.warn('[Guardian] could not read the pending proposals; the claim goes ahead', error);
+      return false;
+    }
+  }
+
+  /**
+   * The notes that the newest canonical deltas of this account consumed, from one page of the Guardian's history
+   * (multi-device). A note in this set is in the account's vault: a device of the account claimed it. Undefined
+   * when the Guardian gave no answer within PRIOR_CANDIDATE_CHECK_TIMEOUT_MS. HTTP only, never under the WASM
+   * lock, and never rejects.
+   */
+  async notesClaimedByAccount(): Promise<ReadonlySet<string> | undefined> {
+    try {
+      const page = await withTimeout(
+        this.client.guardianClient.getDeltaHistory(this.accountId, { limit: CLAIMED_NOTES_HISTORY_PAGE }),
+        PRIOR_CANDIDATE_CHECK_TIMEOUT_MS,
+        'reading the guardian delta history'
+      );
+      return notesClaimedIn(page.entries);
+    } catch (error) {
+      console.warn('[Guardian] could not read the delta history for the claimed notes', error);
+      return undefined;
+    }
+  }
+
   async signAndCreateTransactionRequest(
     id: string,
     requestBytes?: Uint8Array,
@@ -1116,20 +1339,29 @@ export class MultisigService {
    * how long the hold lasted, from acquisition, even when the read throws.
    */
   async adoptGuardianStateOnce(onHeld?: (ms: number) => void): Promise<void> {
-    await withWasmClientLock(
-      async () => {
+    const adopted = await withWasmClientLock(
+      async hold => {
         const heldFrom = monotonicNowMs();
         try {
-          await this.multisig.syncState();
+          // As in runSync: a Guardian-sourced sync that changed the local copy is an adoption.
+          const before = localAccountCommitment(this.multisig);
+          const result: SyncStateResult | undefined = await this.multisig.syncState();
+          if (result?.source !== 'guardian' || getCurrentWasmLockHold() !== hold) return false;
+          const after = localAccountCommitment(this.multisig);
+          return after !== null && after !== before;
         } finally {
           onHeld?.(monotonicNowMs() - heldFrom);
         }
       },
       { watchdogMs: WASM_LOCK_SYNC_WATCHDOG_MS, label: 'guardian-adopt' }
     );
+    // Outside the hold, as runSync does: another device made a transaction, so the backup reads the
+    // history. Without it the next runSync sees no change and the read waits for another trigger.
+    if (adopted) signalGuardianStateAdopted();
   }
 
-  sync(): Promise<void> {
+  sync({ postSubmit = false }: { postSubmit?: boolean } = {}): Promise<void> {
+    this.syncPostSubmit ||= postSubmit;
     // Coalesce overlapping ticks onto a single in-flight run so the retry
     // counter and `syncState` aren't driven concurrently. Not `async`: return
     // the cached promise itself so concurrent callers share one identity.
@@ -1138,6 +1370,7 @@ export class MultisigService {
     }
     this.syncInFlight = this.runSync().finally(() => {
       this.syncInFlight = null;
+      this.syncPostSubmit = false;
     });
     return this.syncInFlight;
   }
@@ -1160,11 +1393,28 @@ export class MultisigService {
         // to GUARDIAN_REQUEST_TIMEOUT_MS, so one unresponsive guardian holds the
         // whole app's WASM access for that minute once per retry in this loop; the
         // ceiling bounds the hold as a whole.
-        await withWasmClientLock(() => this.multisig.syncState(), {
-          watchdogMs: WASM_LOCK_SYNC_WATCHDOG_MS,
-          label: 'guardian-sync'
-        });
+        const adopted = await withWasmClientLock(
+          async hold => {
+            // The SDK does not say whether it overwrote the local account, so compare the
+            // commitment of the local copy before and after the sync (architecture doc 10).
+            const before = localAccountCommitment(this.multisig);
+            const result: SyncStateResult | undefined = await this.multisig.syncState();
+            // Only a Guardian-sourced result can overwrite local. The sync parked: an evicted
+            // hold reads nothing more, since its caller already saw the eviction.
+            if (result?.source !== 'guardian' || getCurrentWasmLockHold() !== hold) return false;
+            const after = localAccountCommitment(this.multisig);
+            return after !== null && after !== before;
+          },
+          {
+            watchdogMs: WASM_LOCK_SYNC_WATCHDOG_MS,
+            label: 'guardian-sync',
+            queueKind: () => (this.syncPostSubmit ? 'guardian-post-submit' : undefined)
+          }
+        );
         this.syncRetryCount = 0; // Reset retry count on successful sync
+        // Outside the hold: a newer state from the Guardian means another device made a
+        // transaction, so the backup reads the history. Never throws, never waits.
+        if (adopted) signalGuardianStateAdopted();
         return;
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
@@ -1272,7 +1522,7 @@ export class MultisigService {
   async createSwitchGuardianProposal(
     newGuardianEndpoint: string,
     syncPhase?: ProposalSyncPhase
-  ): Promise<{ proposal: Proposal; newEndpoint: string }> {
+  ): Promise<{ proposal: Proposal; exportedProposal: string; newEndpoint: string }> {
     try {
       // Not yet known to be a Guardian: on mobile its origin routes through native HTTP only while it is checked.
       const commitment = await withGuardianProbe(newGuardianEndpoint, async () => {
@@ -1293,21 +1543,31 @@ export class MultisigService {
           NEW_GUARDIAN_PUBKEY_TIMEOUT_MS,
           `New guardian ${newGuardianEndpoint} pubkey fetch`
         );
-        return assertGuardianKeyCommitment(answer.commitment, newGuardianEndpoint);
+        const ack = assertGuardianKeyCommitment(answer.commitment, newGuardianEndpoint);
+        if (this.requestSigner?.scheme === 'falcon' && !isQualifiedFalconGuardian(newGuardianEndpoint, ack)) {
+          throw new Error('The new Guardian has not been verified for Falcon Wallet keys');
+        }
+        return ack;
       });
       // `createSwitchGuardianProposal` already creates and returns the proposal;
       // calling `createProposal` again would duplicate it (nonce collision).
-      const proposal = await this.withChainSyncedHold(
+      // The export is read on this same hold, before the callback returns: the SDK cache that
+      // `exportProposalToJson` reads belongs to the multisig that just created the proposal.
+      const { proposal, exportedProposal } = await this.withChainSyncedHold(
         'switch-guardian proposal',
-        () =>
-          this.proposalStep(
+        async hold => {
+          const created = await this.proposalStep(
             'proposal_create',
             () => this.multisig.createSwitchGuardianProposal(newGuardianEndpoint, commitment),
             'switch-guardian'
-          ),
+          );
+          assertWasmHoldCurrent(hold, 'switch-guardian proposal: after creating the proposal');
+          const exported = this.multisig.exportProposalToJson(created.id);
+          return { proposal: created, exportedProposal: exported };
+        },
         syncPhase
       );
-      return { proposal, newEndpoint: newGuardianEndpoint };
+      return { proposal, exportedProposal, newEndpoint: newGuardianEndpoint };
     } catch (error) {
       console.error('Error creating switch-guardian proposal:', error);
       throw error;
@@ -1316,9 +1576,11 @@ export class MultisigService {
 
   /**
    * Build a proposal that replaces this account's hot signer in-place. Constructs an
-   * `update_signers` proposal whose target list is `[newHotCommit, coldCommit]`
-   * (preserving the `[hot, cold]` ordering convention so getSignerDetailsFromAccount
-   * keeps working post-rotation) from the commitment it is given.
+   * `update_signers` proposal whose target list is `[newHotCommit, coldCommit]` from the
+   * commitment it is given. The cold commitment is the on-chain signer of this service's
+   * request signer (the recovery key, `buildColdMultisigService`), found by membership in a
+   * fresh read of the account after the sync: a revoke re-packs the set, so slot 1 can hold
+   * another device's hot key, and a Replace that read it would remove the recovery key.
    *
    * Bypasses the SDK's createAddSignerProposal/createRemoveSignerProposal
    * convenience wrappers (those compute different target lists). At execution
@@ -1335,11 +1597,19 @@ export class MultisigService {
    * Each call first runs `syncBeforeRotationBuild`, so a retry after a
    * pending-delta 409 builds on the settled state.
    */
-  async createReplaceHotKeyProposal(account: Account, newHotCommitmentHex: string): Promise<Proposal> {
+  async createReplaceHotKeyProposal(
+    _account: Account,
+    newHotCommitmentHex: string,
+    signatureSwitch?: GuardianSignatureSwitchTerms & { targetScheme: AuthScheme }
+  ): Promise<Proposal> {
+    const coldPublicKey = this.requestSigner?.publicKey;
+    if (!coldPublicKey) {
+      throw new Error(
+        `Account ${this.accountId}: a Replace needs the cold-bound service, which holds the recovery key`
+      );
+    }
     await this.syncBeforeRotationBuild();
-    const { commitment: coldCommitRaw } = await getSignerDetailsFromAccount(account, true);
     const ensure0x = (h: string): string => (h.startsWith('0x') ? h : `0x${h}`);
-    const targetSignerCommitments = [ensure0x(newHotCommitmentHex), ensure0x(coldCommitRaw)];
     // After the sync on purpose: the adopt refreshes the loaded config from the adopted account.
     const targetThreshold = this.multisig.threshold;
 
@@ -1348,15 +1618,59 @@ export class MultisigService {
         const webClient = (await getMidenClient()).client;
         // An eviction ABANDONS this callback rather than cancelling it, so every
         // WASM call after a parking await needs the ownership re-check - the build,
-        // the request construction, and the summary execution can each park on the
-        // network, and past an eviction the mutex (and the client) belong to a
-        // successor. All three transitions are pre-sign/pre-submit: stopping costs
+        // the account read, the request construction, and the summary execution can
+        // each park on the network, and past an eviction the mutex (and the client)
+        // belong to a successor. All of them are pre-sign/pre-submit: stopping costs
         // the user a retry and nothing else.
         assertWasmHoldCurrent(hold, 'replace-hot-key: after the client build');
+        const freshAccount = await midenClientProxy.getAccount(this.accountId);
+        assertWasmHoldCurrent(hold, 'replace-hot-key: after the account read');
+        if (!freshAccount) {
+          throw new Error(`Account ${this.accountId} is missing from local client`);
+        }
+        const coldCommitment = await findOwnSignerCommitment(freshAccount, coldPublicKey);
+        assertWasmHoldCurrent(hold, 'replace-hot-key: after the recovery key read');
+        if (!coldCommitment) {
+          throw new Error(`Account ${this.accountId}: the recovery (cold) key is not an on-chain signer`);
+        }
+        const targetSignerCommitments = [ensure0x(newHotCommitmentHex), ensure0x(coldCommitment)];
+        if (signatureSwitch) {
+          const current = inspectSignaturePolicy(freshAccount);
+          const { initialCommitment, guardianCommitment, oldSignerCommitments, newHotCommitment, newColdCommitment } =
+            signatureSwitch;
+          const sourceScheme = signatureSwitch.targetScheme === 'falcon' ? 'ecdsa' : 'falcon';
+          if (
+            !newHotCommitment ||
+            !newColdCommitment ||
+            this.requestSigner?.scheme !== sourceScheme ||
+            !sameCommitment(newHotCommitment, newHotCommitmentHex) ||
+            sameCommitment(newHotCommitment, newColdCommitment) ||
+            !sameGuardianEndpoint(this.guardianEndpoint, signatureSwitch.guardianEndpoint) ||
+            !isQualifiedFalconGuardian(this.guardianEndpoint, guardianCommitment) ||
+            !sameCommitment(current.commitment, initialCommitment) ||
+            !sameCommitment(current.guardianCommitment, guardianCommitment) ||
+            current.threshold !== targetThreshold ||
+            current.signers.length !== oldSignerCommitments.length ||
+            current.signers.some(
+              (signer, index) =>
+                signer.scheme !== sourceScheme ||
+                !sameCommitment(signer.commitment, oldSignerCommitments[index]!) ||
+                sameCommitment(signer.commitment, newHotCommitment) ||
+                sameCommitment(signer.commitment, newColdCommitment)
+            )
+          ) {
+            throw new Error('The Guardian account no longer matches the reviewed signature change');
+          }
+          targetSignerCommitments[1] = ensure0x(newColdCommitment);
+        }
+        const targetScheme = signatureSwitch?.targetScheme;
+        const targets = targetScheme
+          ? targetSignerCommitments.map(commitment => ({ commitment, scheme: targetScheme }))
+          : targetSignerCommitments;
         const { request, salt } = await buildUpdateSignersTransactionRequest(
           webClient,
           targetThreshold,
-          targetSignerCommitments,
+          targets,
           // This site drives the low-level builder directly (it needs the request AND
           // salt back to build the proposal by hand), so it names the account the
           // multisig auth args are committed for. That account id is what selects the
@@ -1366,7 +1680,7 @@ export class MultisigService {
           // `boundBlockNum` and a rebuild pins it.
           {
             accountId: this.accountId,
-            signatureScheme: 'ecdsa'
+            signatureScheme: this.requestSigner?.scheme ?? 'ecdsa'
           }
         );
         assertWasmHoldCurrent(hold, 'replace-hot-key: after the update-signers request build');
@@ -1386,22 +1700,180 @@ export class MultisigService {
           proposalType: 'add_signer',
           targetThreshold,
           targetSignerCommitments,
+          ...(targetScheme && { targetSignerSchemes: [targetScheme, targetScheme] }),
           saltHex,
           boundBlockNum,
           requiredSignatures: this.multisig.getEffectiveThreshold('add_signer'),
-          description: 'Replace device (hot) signer'
+          description: targetScheme
+            ? `Switch Wallet keys to ${targetScheme === 'ecdsa' ? 'ECDSA' : 'Falcon'}`
+            : 'Replace device (hot) signer'
         };
 
         return this.proposalStep(
           'proposal_create',
           () => this.createCheckedProposal(hold, nonce, summaryBase64, metadata, summaryCommitmentHex),
-          'replace-hot-key'
+          signatureSwitch ? 'switch-signature-scheme' : 'replace-hot-key'
         );
       },
       { label: 'replace-hot-key-build' }
     );
     console.log('Created replace-hot-key proposal:', proposal.id);
     return proposal;
+  }
+
+  /**
+   * Build a proposal that adds a hot signer and keeps every current signer. It is
+   * an `update_signers` proposal whose target list is the current on-chain set
+   * followed by `newHotCommit`, with the threshold unchanged. The other devices'
+   * hot keys continue to work.
+   *
+   * The current set is read in the build hold from a fresh read of the account,
+   * after `syncBeforeRotationBuild`. Do not read it from `account`: that copy was
+   * read before the sync and the guardian adopt, so a signer that another device
+   * added since then is not in it, and the update would remove that signer. Do not
+   * use the SDK's `createAddSignerProposal` either: it reads a cached list and it
+   * does not give the salt back.
+   *
+   * Refuses with `HotKeyAlreadySignerError` when the new commitment is already a
+   * signer, and with `SignerSetFullError` when the set holds `MAX_SIGNERS`. Both
+   * refusals occur before a sign or a submit.
+   *
+   * Sign and submit this proposal with a cold-bound MultisigService, as for
+   * `createReplaceHotKeyProposal`. The first parameter is kept for call-site parity
+   * with it and is not read, for the reason above.
+   */
+  async createAddHotKeyProposal(_account: Account, newHotCommitmentHex: string): Promise<Proposal> {
+    await this.syncBeforeRotationBuild();
+    const ensure0x = (h: string): string => (h.startsWith('0x') ? h : `0x${h}`);
+    const newHotCommitment = ensure0x(newHotCommitmentHex);
+    // After the sync on purpose: the adopt refreshes the loaded config from the adopted account.
+    const targetThreshold = this.multisig.threshold;
+
+    const proposal = await withWasmClientLock(
+      async hold => {
+        const webClient = (await getMidenClient()).client;
+        // An eviction ABANDONS this callback rather than cancelling it, so every
+        // WASM call after a parking await needs the ownership re-check. All the
+        // transitions here are pre-sign and pre-submit: stopping costs the user a
+        // retry and nothing else.
+        assertWasmHoldCurrent(hold, 'add-hot-key: after the client build');
+        const freshAccount = await midenClientProxy.getAccount(this.accountId);
+        assertWasmHoldCurrent(hold, 'add-hot-key: after the account read');
+        if (!freshAccount) {
+          throw new Error(`Account ${this.accountId} is missing from local client`);
+        }
+        const currentSigners = getSignerCommitmentsFromAccount(freshAccount).map(ensure0x);
+        if (currentSigners.length === 0) {
+          throw new Error(`Account ${this.accountId}: its on-chain signer set cannot be read`);
+        }
+        if (hasSignerCommitment(freshAccount, newHotCommitment)) {
+          throw new HotKeyAlreadySignerError(this.accountId);
+        }
+        if (currentSigners.length >= MAX_SIGNERS) {
+          throw new SignerSetFullError(this.accountId, currentSigners.length);
+        }
+        const targets = [...currentSigners, newHotCommitment];
+        const { request, salt } = await buildUpdateSignersTransactionRequest(webClient, targetThreshold, targets, {
+          // The account id selects the fee-aware builder (see createReplaceHotKeyProposal).
+          accountId: this.accountId,
+          signatureScheme: this.requestSigner?.scheme ?? 'ecdsa'
+        });
+        assertWasmHoldCurrent(hold, 'add-hot-key: after the update-signers request build');
+        const boundBlockNum = requireRequestBoundBlockNum(request, this.accountId, 'update-signers');
+        const summary = await executeForSummaryAtTip(webClient, this.accountId, request);
+        // `summary` and `salt` are borrows of the client's RefCell, so touching them
+        // past an eviction IS the double borrow.
+        assertWasmHoldCurrent(hold, 'add-hot-key: after the summary execution');
+        const summaryCommitmentHex = readWasmHandle(summary.toCommitment(), commitment =>
+          normalizeProposalHexWord(commitment.toHex())
+        );
+        const summaryBase64 = u8ToB64(summary.serialize());
+        const saltHex = salt.toHex();
+        const nonce = await this.nextProposalNonce(hold, webClient, 'add-hot-key');
+        assertWasmHoldCurrent(hold, 'add-hot-key: before creating the proposal');
+        const metadata: ProposalMetadata = {
+          proposalType: 'add_signer',
+          targetThreshold,
+          targetSignerCommitments: targets,
+          saltHex,
+          boundBlockNum,
+          requiredSignatures: this.multisig.getEffectiveThreshold('add_signer'),
+          description: 'Add device (hot) signer'
+        };
+
+        // The id of the proposal must be the commitment of the summary this device derived and sent, before any
+        // signature.
+        return this.proposalStep(
+          'proposal_create',
+          () => this.createCheckedProposal(hold, nonce, summaryBase64, metadata, summaryCommitmentHex),
+          'replace-hot-key'
+        );
+      },
+      { label: 'add-hot-key-build' }
+    );
+    console.log('Created add-hot-key proposal:', proposal.id);
+    return proposal;
+  }
+
+  /** Remove one device after a fresh state read. Keep this device and the recovery key. */
+  async createRevokeDeviceProposal(target: string, hotPublicKey: string, coldPublicKey: string): Promise<Proposal> {
+    await this.syncBeforeRotationBuild();
+    const targetThreshold = this.multisig.threshold;
+    return withWasmClientLock(
+      async hold => {
+        const webClient = (await getMidenClient()).client;
+        assertWasmHoldCurrent(hold, 'revoke device', 'after client read');
+        const account = await midenClientProxy.getAccount(this.accountId);
+        assertWasmHoldCurrent(hold, 'revoke device', 'after account read');
+        if (!account) throw new Error('Account is unavailable');
+        const own = await findOwnSignerCommitment(account, hotPublicKey);
+        assertWasmHoldCurrent(hold, 'revoke device', 'after device key read');
+        const cold = await findOwnSignerCommitment(account, coldPublicKey);
+        assertWasmHoldCurrent(hold, 'revoke device', 'after recovery key read');
+        if (!own || !cold) throw new Error('Device or recovery key is not a signer');
+        const targetSignerCommitments = deviceSignersAfterRevocation(
+          getSignerCommitmentsFromAccount(account),
+          target,
+          own,
+          cold,
+          targetThreshold
+        );
+        const { request, salt } = await buildUpdateSignersTransactionRequest(
+          webClient,
+          targetThreshold,
+          targetSignerCommitments,
+          { accountId: this.accountId, signatureScheme: this.requestSigner?.scheme ?? 'ecdsa' }
+        );
+        assertWasmHoldCurrent(hold, 'revoke device', 'after request build');
+        const boundBlockNum = requireRequestBoundBlockNum(request, this.accountId, 'update-signers');
+        const summary = await executeForSummaryAtTip(webClient, this.accountId, request);
+        assertWasmHoldCurrent(hold, 'revoke device', 'after summary execution');
+        const summaryCommitmentHex = readWasmHandle(summary.toCommitment(), commitment =>
+          normalizeProposalHexWord(commitment.toHex())
+        );
+        const summaryBase64 = u8ToB64(summary.serialize());
+        const saltHex = salt.toHex();
+        const nonce = await this.nextProposalNonce(hold, webClient, 'revoke-device');
+        assertWasmHoldCurrent(hold, 'revoke device', 'before creating the proposal');
+        const metadata: ProposalMetadata = {
+          proposalType: 'remove_signer',
+          targetThreshold,
+          targetSignerCommitments,
+          saltHex,
+          boundBlockNum,
+          requiredSignatures: this.multisig.getEffectiveThreshold('remove_signer'),
+          description: 'Revoke device'
+        };
+        // The id of the proposal must be the commitment of the summary this device derived and sent, before any
+        // signature.
+        return this.proposalStep(
+          'proposal_create',
+          () => this.createCheckedProposal(hold, nonce, summaryBase64, metadata, summaryCommitmentHex),
+          'replace-hot-key'
+        );
+      },
+      { label: 'revoke-device-build' }
+    );
   }
 
   /**
@@ -1515,10 +1987,10 @@ export class MultisigService {
         // RefCell, so the read await needs its own re-check.
         assertWasmHoldCurrent(hold, 'finalize-switch: after the account read');
         // The allowlist the new operator installs comes from the same post-switch account as the
-        // state, never the cached config, and a short or non-ECDSA read refuses before any POST.
-        const signerCommitments = ecdsaCosigners(AccountInspector.fromAccount(account));
+        // state, never the cached config, and an incomplete read refuses before any POST.
+        const signers = guardianCosigners(AccountInspector.fromAccount(account));
         return {
-          registration: { accountIdHex: this.accountId, stateBase64: u8ToB64(account.serialize()), signerCommitments },
+          registration: { accountIdHex: this.accountId, stateBase64: u8ToB64(account.serialize()), signers },
           // The commitment of those bytes, which the node has to hold before a 0.19 Guardian stores them.
           stateCommitment: account.to_commitment().toHex()
         };
@@ -1677,7 +2149,7 @@ export class MultisigService {
     lockOptions?: WasmClientLockOptions,
     stopAtStateNotOnChain = false
   ): Promise<void> {
-    const { stateBase64, signerCommitments } = await withWasmClientLock(async hold => {
+    const { stateBase64, signers } = await withWasmClientLock(async hold => {
       await midenClientProxy.syncState();
       // Reachable from the BACKGROUND runSync stage-2 last resort - exactly the
       // unattended loop whose failure mode is a sync parked on a dead node, i.e.
@@ -1711,10 +2183,10 @@ export class MultisigService {
       // stored blob and can still be the PRE-rotation [old-hot, cold]. Without this, a
       // re-register after a hot-key rotation could re-push the old hot key and re-arm
       // the permanent 401 this method exists to prevent. The inspector skips what it
-      // cannot read, so a short or non-ECDSA read refuses here, before any POST: the
+      // cannot read, so an incomplete read refuses here, before any POST: the
       // cached set is no fallback, since the server refuses a set that is not the chain's.
-      const signerCommitments = ecdsaCosigners(AccountInspector.fromAccount(account));
-      return { stateBase64: u8ToB64(account.serialize()), signerCommitments };
+      const signers = guardianCosigners(AccountInspector.fromAccount(account));
+      return { stateBase64: u8ToB64(account.serialize()), signers };
       // Bounded and labelled BY THE CALLER, because both callers are on the ~3s
       // guardian cadence: `runSync`'s stage-2 last resort and the cold
       // re-register self-heal. This was the one hold left in the file on the
@@ -1723,13 +2195,14 @@ export class MultisigService {
       // flows had parked. The sibling holds here already make this argument for
       // themselves (`guardian-adopt`, `guardian-sync`).
     }, lockOptions);
+    const signerCommitments = signers.map(signer => signer.commitment);
     this.multisig.signerCommitments = signerCommitments;
     // The POST is now unavoidable from the caller's point of view: past this line a
     // `/configure` may land even if the retry loop then throws or is torn down.
     onBeforeRegister?.(signerCommitments);
     await this.registerOnGuardianWithRetry(
       this.registrationGuardian,
-      { accountIdHex: this.accountId, stateBase64, signerCommitments },
+      { accountIdHex: this.accountId, stateBase64, signers },
       stopAtStateNotOnChain
     );
   }

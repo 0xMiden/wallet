@@ -15,6 +15,7 @@ import { TokenAmount } from 'components/ui/TokenAmount';
 import { useMotion } from 'lib/animation';
 import { durations } from 'lib/animation/durations';
 import { easings } from 'lib/animation/easings';
+import { balanceLowerBound } from 'lib/i18n/numbers';
 import { hapticLight } from 'lib/mobile/haptics';
 import { midenTokenLabel } from 'lib/remote-config/token-labels';
 import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availability';
@@ -24,11 +25,12 @@ import { isUserErrorId } from 'lib/telemetry/user-visible-error-contract';
 import { truncateAddress } from 'utils/string';
 
 import { AmountShortcuts } from './AmountShortcuts';
-import { getBridgeNetwork, SendNetworkId } from './bridge-networks';
+import { getSendNetwork, SendNetworkId } from './bridge-networks';
 import { SendStepLayout } from './SendStepLayout';
 import { UIToken } from './types';
 
 export interface SendAmountProps {
+  embedded?: boolean;
   /** The token with its spendable balance (the native token's fee reserve already taken off). */
   token?: UIToken;
   amount: string;
@@ -48,6 +50,7 @@ export interface SendAmountProps {
   network?: SendNetworkId;
   onAmountChange: (amount: string) => void;
   onSelectToken: () => void;
+  tokenAnchorRef?: React.Ref<HTMLButtonElement>;
   /** Opens Receive, offered when the account has no MIDEN for the fee. */
   onReceive: () => void;
   onBack: () => void;
@@ -60,6 +63,7 @@ export interface SendAmountProps {
  * made of: the token (with its available balance and Max) and where it goes.
  */
 export const SendAmount: React.FC<SendAmountProps> = ({
+  embedded,
   token,
   amount,
   isValidAmount,
@@ -73,6 +77,7 @@ export const SendAmount: React.FC<SendAmountProps> = ({
   network,
   onAmountChange,
   onSelectToken,
+  tokenAnchorRef,
   onReceive,
   onBack,
   onConfirm
@@ -92,19 +97,29 @@ export const SendAmount: React.FC<SendAmountProps> = ({
   // an unknown-scale token can't be sent (see SelectAmount).
   const scaleIsKnown = token === undefined || token.scaleIsKnown;
   const canProceed = !!token && scaleIsKnown && isValidAmount;
+  const availableBalance = token && scaleIsKnown ? balanceLowerBound(token.balance, token.decimals) : 0;
   // The missing-fee shortfall is about the account, not the typed number, so it
   // gets a notice with a way out instead of turning the amount red. An empty
   // field isn't an invalid amount yet.
   const feeShortfall = error === 'insufficientFeeAsset';
   const amountError =
     error && !feeShortfall && (amount || error !== 'invalidAmount') ? t(error, errorValues) : undefined;
+  const amountErrorDiagnostics: UiEvidenceInput | undefined =
+    error === 'invalidAmount'
+      ? { kind: 'invalid_amount', invalidAmountProducer: embedded ? 'command_send' : 'send_step' }
+      : errorDiagnostics;
   useUserVisibleError(feeShortfall ? 'insufficientFeeAsset' : null, 'notice');
-  useUserVisibleError(token && !scaleIsKnown ? 'unknownTokenScale' : null, 'inline');
+  useUserVisibleError(token && !scaleIsKnown ? 'unknownTokenScale' : null, 'inline', undefined, {
+    kind: 'token_scale',
+    tokenScaleProducer: 'send_amount'
+  });
 
-  const bridgeNetwork = network && network !== 'miden' ? getBridgeNetwork(network) : undefined;
+  // An EVM network or a NEAR Intents chain (Solana, Bitcoin, NEAR). `NetworkLogo` finds each mark by its id.
+  const bridgeNetwork = network && network !== 'miden' ? getSendNetwork(network) : undefined;
 
   return (
     <SendStepLayout
+      embedded={embedded}
       title={t('enterAmount')}
       onBack={onBack}
       footer={
@@ -130,7 +145,7 @@ export const SendAmount: React.FC<SendAmountProps> = ({
         invalid={!!amountError}
         error={amountError}
         errorId={isUserErrorId(error) ? error : null}
-        errorDiagnostics={errorDiagnostics}
+        errorDiagnostics={amountErrorDiagnostics}
         showDivider={false}
         data-testid="send-amount-input"
         onValueChange={value => {
@@ -158,7 +173,9 @@ export const SendAmount: React.FC<SendAmountProps> = ({
       <Card surface="outline" padding="none" className="mt-8">
         <div className="flex items-center gap-3 px-4 py-3">
           <button
+            ref={tokenAnchorRef}
             type="button"
+            aria-haspopup={tokenAnchorRef ? 'dialog' : undefined}
             data-testid="send-token-selector"
             onClick={() => {
               hapticLight();
@@ -182,7 +199,7 @@ export const SendAmount: React.FC<SendAmountProps> = ({
                   {scaleIsKnown ? (
                     <TokenAmount
                       key={token.id}
-                      amount={token.balance}
+                      amount={availableBalance}
                       prefix={`${t('available')} `}
                       minimumFractionDigits={4}
                       rounding="down"
@@ -193,7 +210,7 @@ export const SendAmount: React.FC<SendAmountProps> = ({
                   )}
                   {scaleIsKnown && (
                     <TokenUsdValue
-                      amount={token.balance}
+                      amount={availableBalance}
                       faucetId={token.id}
                       symbol={token.name}
                       className="block text-caption text-muted"
@@ -205,22 +222,24 @@ export const SendAmount: React.FC<SendAmountProps> = ({
           </button>
         </div>
 
-        <div className="mx-4 border-t border-rule-default" />
+        {!embedded && <div className="mx-4 border-t border-rule-default" />}
 
-        <div className="flex items-center gap-3 px-4 py-3">
-          <span className="text-sm text-text-muted">{t('to')}</span>
-          <span
-            data-testid="send-amount-recipient"
-            className="min-w-0 flex-1 truncate font-heading text-base font-bold text-ink"
-          >
-            {recipientName ?? truncateAddress(recipientAddress)}
-          </span>
-          {bridgeNetwork ? (
-            <NetworkChip kind="ethereum" network={bridgeNetwork.id} label={bridgeNetwork.name} />
-          ) : (
-            <NetworkChip kind="miden" label={t('miden')} />
-          )}
-        </div>
+        {!embedded && (
+          <div className="flex items-center gap-3 px-4 py-3">
+            <span className="text-sm text-text-muted">{t('to')}</span>
+            <span
+              data-testid="send-amount-recipient"
+              className="min-w-0 flex-1 truncate font-heading text-base font-bold text-ink"
+            >
+              {recipientName ?? truncateAddress(recipientAddress)}
+            </span>
+            {bridgeNetwork ? (
+              <NetworkChip kind="ethereum" network={bridgeNetwork.id} label={bridgeNetwork.name} />
+            ) : (
+              <NetworkChip kind="miden" label={t('miden')} />
+            )}
+          </div>
+        )}
       </Card>
 
       {tokenHeld && (

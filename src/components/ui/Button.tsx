@@ -19,11 +19,15 @@ export enum ButtonVariant {
   /** A destructive action: `fill`, `negative-ink` label. */
   Destructive = 'destructive',
   /** A quiet outlined action, for the few places a filled secondary is too heavy. */
-  Ghost = 'ghost'
+  Ghost = 'ghost',
+  /** The compact wallet's fixed high-contrast fullscreen launch action. */
+  Launcher = 'launcher',
+  /** Icon above its label in the fullscreen Command dock. */
+  CommandShortcut = 'command-shortcut'
 }
 
 /** `lg` is the 48px CTA; `sm` the 36px compact button. */
-export type ButtonSize = 'lg' | 'sm';
+export type ButtonSize = 'lg' | 'sm' | 'tile';
 
 export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: ButtonVariant;
@@ -39,6 +43,13 @@ export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElemen
   iconLeft?: React.ReactNode | IconName;
   iconRight?: React.ReactNode | IconName;
   isLoading?: boolean;
+  /**
+   * The brand `primary` as a chunky key: it stands on a darker orange edge and sinks onto it when
+   * pressed, like the chunky cards (Home's Deposit and Withdraw).
+   */
+  chunky?: boolean;
+  /** Stacks button contents vertically with automatic height for multi-line CTAs. */
+  multiline?: boolean;
   /** Optional E2E hook, forwarded to the root <button>. Set by specific callers. */
   'data-testid'?: string;
 }
@@ -61,12 +72,17 @@ const buttonVariants = cva(
         [ButtonVariant.Destructive]:
           'bg-fill text-negative-ink hover:bg-fill-pressed disabled:bg-fill disabled:text-muted',
         [ButtonVariant.Ghost]:
-          'border border-hairline bg-transparent text-ink hover:bg-fill disabled:bg-transparent disabled:text-muted'
+          'border border-hairline bg-transparent text-ink hover:bg-fill disabled:bg-transparent disabled:text-muted',
+        [ButtonVariant.Launcher]:
+          'bg-launcher-fill bg-linear-to-br from-pure-white/40 via-pure-white/8 to-transparent text-launcher-ink inset-shadow-xs inset-shadow-pure-white/30 shadow-md shadow-pure-black/25 transition-[box-shadow,translate] hover:shadow-lg active:shadow-sm motion-safe:hover:-translate-y-0.5 motion-reduce:transition-none',
+        [ButtonVariant.CommandShortcut]:
+          'min-w-0 flex-1 flex-col gap-1 rounded-xl text-ink hover:bg-fill-pressed motion-reduce:transition-none'
       },
       size: {
         // 48px, not 52: a pinned CTA (often with a secondary under it) was eating the page.
         lg: 'h-12 w-full max-w-92.5 text-cta',
-        sm: 'h-9 text-cta-sm'
+        sm: 'h-9 text-cta-sm',
+        tile: 'min-h-24 w-full flex-col gap-2 rounded-2xl px-2 py-3 text-caption'
       }
     },
     defaultVariants: {
@@ -93,6 +109,8 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(function 
     disabled,
     className,
     isLoading,
+    chunky = false,
+    multiline = false,
     children,
     ...props
   },
@@ -135,9 +153,19 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(function 
   return (
     <motion.button
       ref={ref}
+      data-slot="button"
       className={cn(
         buttonVariants({ variant, size }),
         variant === ButtonVariant.Primary && ACCENT_CLASSES[accent].cta,
+        variant === ButtonVariant.Launcher && 'max-w-none',
+        chunky &&
+          'shadow-chunky-accent transition-[translate,box-shadow] duration-150 ease-hover enabled:active:translate-y-0.5 enabled:active:shadow-chunky-accent-pressed disabled:shadow-none',
+        multiline &&
+          (size === 'sm'
+            ? 'h-auto min-h-9 flex-col gap-y-0.5 py-1.5 text-center'
+            : size === 'lg'
+              ? 'h-auto min-h-12 flex-col gap-y-0.5 py-2 text-center'
+              : 'flex-col gap-y-0.5 text-center'),
         isLoading && 'pointer-events-none',
         className
       )}
@@ -153,7 +181,9 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(function 
         <>
           {/* The label stays laid out but transparent, so the button holds its width and keeps
               its accessible name (`invisible` would drop it from the accessibility tree). */}
-          <span className="flex items-center justify-center gap-x-2 opacity-0">{content}</span>
+          <span className={cn('flex items-center justify-center gap-x-2 opacity-0', multiline && 'flex-col gap-y-0.5')}>
+            {content}
+          </span>
           <span aria-hidden="true" className="absolute inset-0 flex items-center justify-center">
             <Loader color="currentColor" />
           </span>

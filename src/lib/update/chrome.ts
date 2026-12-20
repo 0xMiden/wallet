@@ -59,10 +59,58 @@ const isStoredAvailability = (value: unknown): value is StoredAvailability =>
   isStrictVersion(value.currentVersion) &&
   isStrictVersion(value.availableVersion);
 
-const isNormalInstall = async (dependencies: ChromeUpdateDependencies): Promise<boolean> => {
+const isNormalInstall = async (dependencies: Pick<ChromeUpdateDependencies, 'management'>): Promise<boolean> => {
   if (!dependencies.management?.getSelf) return false;
   return (await dependencies.management.getSelf()).installType === 'normal';
 };
+
+export async function requestChromeUpdateCheck(
+  dependencies: Pick<ChromeUpdateDependencies, 'runtime' | 'management'> = defaultDependencies()
+): Promise<void> {
+  try {
+    if (!dependencies.runtime?.requestUpdateCheck) return;
+    if (!(await isNormalInstall(dependencies))) return;
+    await dependencies.runtime.requestUpdateCheck();
+  } catch {
+    // Chrome throttling or extension teardown leaves availability unchanged.
+  }
+}
+
+export const isChromeUpdateAvailableMessage = (message: unknown): boolean =>
+  isRecord(message) && message.type === CHROME_UPDATE_AVAILABLE_MESSAGE;
+
+export function subscribeChromeUpdateEvents(
+  onUpdate: () => void,
+  options: { includeStorageChanges?: boolean } = {}
+): () => void {
+  const cleanups: Array<() => void> = [];
+  const onMessage = (message: unknown) => {
+    if (isChromeUpdateAvailableMessage(message)) {
+      onUpdate();
+    }
+  };
+
+  browser.runtime?.onMessage?.addListener?.(onMessage);
+  cleanups.push(() => {
+    browser.runtime?.onMessage?.removeListener?.(onMessage);
+  });
+
+  if (options.includeStorageChanges) {
+    const onStorageChanged = (changes: Record<string, unknown>, areaName: string) => {
+      if (areaName === 'local' && Object.prototype.hasOwnProperty.call(changes, CHROME_UPDATE_STORAGE_KEY)) {
+        onUpdate();
+      }
+    };
+    browser.storage?.onChanged?.addListener?.(onStorageChanged);
+    cleanups.push(() => {
+      browser.storage?.onChanged?.removeListener?.(onStorageChanged);
+    });
+  }
+
+  return () => {
+    cleanups.forEach(cleanup => cleanup());
+  };
+}
 
 export async function persistChromeUpdate(
   details: { version: string },
@@ -166,7 +214,7 @@ export class ChromeUpdateAdapter implements UpdateAvailabilityAdapter {
 function defaultDependencies(): ChromeUpdateDependencies {
   return {
     runtime: browser.runtime as unknown as ChromeRuntime,
-    storage: browser.storage.local as unknown as ChromeStorage,
+    storage: browser.storage?.local as unknown as ChromeStorage,
     management: browser.management as unknown as ChromeManagement
   };
 }

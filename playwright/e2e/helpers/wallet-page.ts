@@ -1,5 +1,6 @@
 import { expect, test, type Page, type TestInfo } from '@playwright/test';
 
+import { commandSendForm, confirmCommandSendReview } from './command-send';
 import { SEPOLIA_NETWORK, selectSendNetwork } from './contact-network';
 import {
   CONFIRMATION_SUBMIT,
@@ -19,6 +20,7 @@ import type { IdbDumpSource } from './idb-dump';
 import { openGuardianPickerFromMeetGuardian } from './meet-guardian';
 import { acknowledgeNetworkNotice } from './network-notice';
 import { openImportTypeScreen } from './onboarding-entry';
+import { NON_OPTION_SEND_TOKEN_IDS, SEND_TOKEN_OPTION_SELECTOR } from './send-flow-scripts';
 import { dismissTelemetryConsent } from './telemetry-consent';
 import { ACTIVITY_PENDING_PATH } from '../../../src/app/pages/activity-paths';
 import { encodePrivateKeyPair, parsePrivateKeyPair } from '../../../src/lib/miden/guardian/private-key-pair';
@@ -55,6 +57,17 @@ export async function authenticateSpendingLimitChallenge(page: Page, password = 
   const challenge = page.locator(SPENDING_LIMIT_CHALLENGE);
   await challenge.locator('#strict-action-password').fill(password);
   await challenge.getByRole('button', { name: 'Continue', exact: true }).click();
+}
+
+export async function fillRecoveryPhraseFields(page: Page, words: readonly string[]): Promise<void> {
+  for (const [index, word] of words.entries()) {
+    try {
+      await page.locator(`#seed-phrase-input-${index}`).fill(word);
+    } catch {
+      // Playwright can include the entered word in the failure call log.
+      throw new Error(`Could not enter recovery phrase word ${index + 1}`);
+    }
+  }
 }
 
 /**
@@ -251,7 +264,7 @@ export interface ChromeWalletPageApi extends WalletPage, IdbDumpSource {
    * specs run on device.
    */
   getEvmAddress(): Promise<string>;
-  sendTokens(params: SendTokensParams & { tokenId?: string }): Promise<void>;
+  sendTokens(params: SendTokensParams & { tokenId?: string }, onRow?: (rowId: string) => void): Promise<void>;
   /**
    * Complete the create-wallet flow choosing the Guardian recovery method,
    * pointing the account at `guardianUrl` (a locally-spawned guardian). The
@@ -366,6 +379,23 @@ export interface ChromeWalletPageApi extends WalletPage, IdbDumpSource {
    * up, and the telemetry consent prompt standing behind it — because the specs
    * on this path drive that rotation themselves. Every one of them must
    * therefore await `completeHotKeyRotation()`, which is what clears both.
+   * Before it resolves, it answers the gate's device-role step with `role`, so
+   * the rotation is queued when it returns.
+   *
+   * `role` is the answer to the gate's device-role step (`ChooseDeviceRole`),
+   * which every seed recovery shows before its rotation starts:
+   *   - `'main'` (default): "Make this device the main one", the replace
+   *     rotation. The signer set becomes `[newHot, cold]` (2 signers), which is
+   *     what every recovery spec written before the step expects.
+   *   - `'add'`: "Add this device". This device's new hot key joins the signer
+   *     set on chain, and the other devices stay.
+   *
+   * `recoveryPhrasePrompt` decides what happens to the "Keep your recovery
+   * phrase?" sheet (`RecoveryPhraseKeepPrompt`) that the role answer arms and
+   * that opens once the rotation lands. `'keep'` (default) answers Keep through
+   * a Playwright locator handler, whenever the sheet appears, because the sheet
+   * cannot be dismissed and blocks every later click. `'leave'` lets the spec
+   * answer it.
    *
    * `viaUI: true` — drives the real recovery journey: Welcome → "Recover your
    * account" → 12-word seed grid → submit → (extension: full password step,
@@ -378,10 +408,7 @@ export interface ChromeWalletPageApi extends WalletPage, IdbDumpSource {
    *     MIDEN to pay its fee (#805). The caller funds the address and finishes with
    *     `completeHotKeyRotation({ fundingExpected: true })`.
    */
-  recoverGuardianFromSeed(
-    seed: string,
-    opts: { viaUI: boolean; guardianUrl?: string; rotation?: 'complete' | 'await-funding' }
-  ): Promise<void>;
+  recoverGuardianFromSeed(seed: string, opts: RecoverGuardianFromSeedOptions): Promise<void>;
   /**
    * Import a Guardian account with its hot and EVM private key pair — the
    * seed-less import path. Drives the real screens: Welcome → Recover (on
@@ -432,9 +459,15 @@ export interface ChromeWalletPageApi extends WalletPage, IdbDumpSource {
    * fails there, naming the cause, instead of timing out on a gate that never
    * detaches. With `fundingExpected` the funding panel is the path to the cleared
    * gate, and a failed funding claim throws instead. `timeoutMs` bounds the wait
-   * for the gate to clear (default 120 s).
+   * for the gate to clear (default 120 s), counted again from the role answer
+   * when the gate asks for the device role.
+   *
+   * When the gate shows its device-role step (no rotation exists yet, for
+   * example after the forgot-password recovery), this answers it with `role`
+   * (default `'main'`). See `recoverGuardianFromSeed` for `role` and
+   * `recoveryPhrasePrompt`.
    */
-  completeHotKeyRotation(opts?: { fundingExpected?: boolean; timeoutMs?: number }): Promise<void>;
+  completeHotKeyRotation(opts?: CompleteHotKeyRotationOptions): Promise<void>;
   /**
    * Wait for the rotation gate's funding panel (#805) and return the address it
    * shows and why it is up (`data-funding-reason`).
@@ -618,9 +651,60 @@ export interface ChromeWalletPageApi extends WalletPage, IdbDumpSource {
   waitForQueueDrained(timeoutMs?: number): Promise<void>;
 }
 
+/**
+ * The answer to the everyday-key gate's device-role step (`ChooseDeviceRole`):
+ * `'main'` is "Make this device the main one" (the replace rotation, signer set
+ * `[newHot, cold]`), `'add'` is "Add this device" (the new hot key joins the set).
+ */
+export type DeviceRole = 'add' | 'main';
+
+/** What the harness does with the "Keep your recovery phrase?" sheet that a role answer arms. */
+export type RecoveryPhrasePromptPolicy = 'keep' | 'leave';
+
+export interface CompleteHotKeyRotationOptions {
+  fundingExpected?: boolean;
+  timeoutMs?: number;
+  /** The device-role answer, when the gate asks for one. Default `'main'`. */
+  role?: DeviceRole;
+  /** Default `'keep'`. */
+  recoveryPhrasePrompt?: RecoveryPhrasePromptPolicy;
+}
+
+export interface RecoverGuardianFromSeedOptions {
+  viaUI: boolean;
+  guardianUrl?: string;
+  rotation?: 'complete' | 'await-funding';
+  /** The device-role answer. Default `'main'`, the replace rotation every older spec expects. */
+  role?: DeviceRole;
+  /** Default `'keep'`. */
+  recoveryPhrasePrompt?: RecoveryPhrasePromptPolicy;
+}
+
+/** The test ids of `ChooseDeviceRole` (src/screens/onboarding/import-wallet-flow/ChooseDeviceRole.tsx). */
+const DEVICE_ROLE_STEP_TESTID = 'choose-device-role';
+const DEVICE_ROLE_CONTINUE_TESTID = 'device-role-continue';
+const DEVICE_ROLE_OPTION_TESTID: Record<DeviceRole, string> = {
+  add: 'device-role-add',
+  main: 'device-role-main'
+};
+
+/** The Keep action of `RecoveryPhraseKeepPrompt` (src/app/templates/RecoveryPhraseKeepPrompt.tsx). */
+const RECOVERY_PHRASE_KEEP_TESTID = 'recovery-phrase-keep-keep';
+
+/**
+ * How long the device-role step can take to show: the gate first reads the transaction rows
+ * to learn that no rotation exists. Matches the funding panel's wait in `waitForHotKeyRotationFunding`.
+ */
+const DEVICE_ROLE_STEP_TIMEOUT_MS = 120_000;
+
+/** The gate shows the role step once per activation. More than this many in one wait is a product loop. */
+const MAX_DEVICE_ROLE_ANSWERS = 3;
+
 export interface GuardianAuthInfo {
   threshold: number;
   signerCommitments: string[];
+  signerSchemes?: Array<'ecdsa' | 'falcon' | null>;
+  guardianScheme?: 'ecdsa' | 'falcon' | null;
   procedureThresholds: Record<string, number>;
   /**
    * Active guardian-operator commitment (`GUARDIAN_SLOT_NAMES.PUBLIC_KEY`) —
@@ -645,15 +729,16 @@ export type GuardianAbandonProbe =
   | { error: string };
 
 /**
- * In the page: a create's home surface. The new home (Explore) has no stable "Send"/"Receive" text, so this signals on
- * the store's currentAccount.publicKey (register() populates it in place, with no reload) or the home page's testid.
+ * During creation, register() populates currentAccount before the consent interstitial closes. Once it closes,
+ * FullPage must render Command rather than silently passing on the legacy Explore page.
  */
 function walletAtHomeSurface(): boolean {
   const store = (window as unknown as { __TEST_STORE__?: { getState(): { currentAccount?: { publicKey?: string } } } })
     .__TEST_STORE__;
   const pk = store?.getState?.().currentAccount?.publicKey ?? '';
+  if (document.querySelector('[data-testid="explore-page"]')) return false;
   if (/^m[a-z]{1,4}1[a-z0-9]+/i.test(pk)) return true;
-  return !!document.querySelector('[data-testid="explore-page"]');
+  return !!document.querySelector('[data-testid="command-shell"]');
 }
 
 /**
@@ -669,6 +754,11 @@ export class ChromeWalletPage implements ChromeWalletPageApi {
   // this wallet's persistent context on the same userDataDir and returns the
   // fresh page, so the wallet resumes from its on-disk profile.
   private readonly relaunch?: () => Promise<Page>;
+  // What to do with the recovery phrase keep prompt. `null` until a device-role
+  // answer arms the prompt. `reopen()` installs the Keep handler again on its new page.
+  private recoveryPhrasePrompt: RecoveryPhrasePromptPolicy | null = null;
+  // The page that has the Keep locator handler, so the handler is installed once per page.
+  private keepHandlerPage: Page | null = null;
 
   constructor(page: Page, extensionId: string, userDataDir: string = '', relaunch?: () => Promise<Page>) {
     this.currentPage = page;
@@ -836,15 +926,10 @@ export class ChromeWalletPage implements ChromeWalletPageApi {
     if (!rotationGateOwnsThePrompt) {
       // After the readiness wait, not before it: a short poll placed ahead of it
       // would be racing a `register()` that is allowed to run for two minutes.
-      // Still raced against `explore-page` rather than trusted to be instant,
-      // because the wait above can resolve on `currentAccount.publicKey` — which
-      // the service worker's own StateUpdated broadcast can publish while
-      // `Welcome.tsx` is still inside `waitForReadyState`, i.e. seconds before it
-      // navigates anywhere. Note that arm can no longer be the winning signal on a
-      // profile with no stored choice: the consent route is where the flow lands
-      // first, and `explore-page` only follows the decline below.
+      // The store can become ready before the consent interstitial closes;
+      // only the Command surface proves FullPage reached its actual home.
       await dismissTelemetryConsent(this.page, {
-        nextSurface: '[data-testid="explore-page"]',
+        nextSurface: '[data-testid="command-shell"]',
         timeoutMs: 60_000
       });
     }
@@ -1298,11 +1383,10 @@ export class ChromeWalletPage implements ChromeWalletPageApi {
    * Recover a Guardian account from its seed phrase. See the interface doc
    * comment (ChromeWalletPageApi) for the `viaUI` split.
    */
-  async recoverGuardianFromSeed(
-    seed: string,
-    opts: { viaUI: boolean; guardianUrl?: string; rotation?: 'complete' | 'await-funding' }
-  ): Promise<void> {
+  async recoverGuardianFromSeed(seed: string, opts: RecoverGuardianFromSeedOptions): Promise<void> {
     const words = seed.trim().split(/\s+/);
+    const role = opts.role ?? 'main';
+    const recoveryPhrasePrompt = opts.recoveryPhrasePrompt ?? 'keep';
 
     if (!opts.viaUI) {
       await this.createWalletViaBypass({
@@ -1311,17 +1395,15 @@ export class ChromeWalletPage implements ChromeWalletPageApi {
         guardianUrl: opts.guardianUrl,
         seed: words
       });
+      // The gate asks for the device role before it queues a rotation
+      // (`HotKeyRotationGate.tsx`, `roleChoicePending`). The callers of this path
+      // watch or fault the rotation after this returns, so it must be queued now.
+      await this.answerDeviceRoleStep(role, recoveryPhrasePrompt);
       return;
     }
 
     await this.openImportSeedPhraseScreen();
-
-    for (let i = 0; i < words.length; i++) {
-      // `id="seed-phrase-input-N"` is the component's own stable per-word id
-      // (see ImportSeedPhrase.tsx) — reused as-is rather than adding a
-      // redundant data-testid.
-      await this.page.locator(`#seed-phrase-input-${i}`).fill(words[i]!);
-    }
+    await fillRecoveryPhraseFields(this.page, words);
     await this.page.getByTestId('import-seed-submit').click();
 
     // Extension builds have no hardware-security path (checkHardwareSecurityAvailable
@@ -1353,10 +1435,70 @@ export class ChromeWalletPage implements ChromeWalletPageApi {
     // HotKeyRotationGate.tsx. This also clears the consent prompt the gate was
     // covering, which is why neither recovery branch dismisses it itself.
     if (opts.rotation === 'await-funding') {
+      // The role step comes before the funding panel: the gate shows the funding
+      // panel only for a rotation, and no rotation starts without a role.
+      await this.answerDeviceRoleStep(role, recoveryPhrasePrompt);
       await this.waitForHotKeyRotationFunding();
       return;
     }
-    await this.completeHotKeyRotation();
+    await this.completeHotKeyRotation({ role, recoveryPhrasePrompt });
+  }
+
+  /**
+   * Answer the gate's device-role step (`ChooseDeviceRole`): wait for it, select
+   * `role`, press Continue, and wait until the step leaves. The step leaves at
+   * once on Continue, because the gate keeps the chosen mode and starts the
+   * rotation with it. Then arm the recovery phrase prompt policy, since the
+   * same Continue arms that prompt (`armRecoveryPhraseKeepPrompt`).
+   */
+  private async answerDeviceRoleStep(
+    role: DeviceRole,
+    recoveryPhrasePrompt: RecoveryPhrasePromptPolicy
+  ): Promise<void> {
+    const step = this.page.getByTestId(DEVICE_ROLE_STEP_TESTID);
+    await step.waitFor({ state: 'visible', timeout: DEVICE_ROLE_STEP_TIMEOUT_MS });
+    const option = this.page.getByTestId(DEVICE_ROLE_OPTION_TESTID[role]);
+    await option.click();
+    await expect(option, `device role "${role}" must be selected before Continue`).toHaveAttribute(
+      'aria-checked',
+      'true'
+    );
+    await this.page.getByTestId(DEVICE_ROLE_CONTINUE_TESTID).click();
+    await step.waitFor({ state: 'detached', timeout: 30_000 });
+    await this.applyRecoveryPhrasePromptPolicy(recoveryPhrasePrompt);
+  }
+
+  /**
+   * Record the policy for the recovery phrase keep prompt and apply it to the
+   * current page. `'keep'` installs a locator handler that presses Keep when the
+   * sheet shows. The sheet opens only after the rotation lands and the
+   * pending-note scan ends, which can be in any later step, and it cannot be
+   * dismissed, so a one-time wait cannot catch it. `'leave'` removes the handler.
+   */
+  private async applyRecoveryPhrasePromptPolicy(policy: RecoveryPhrasePromptPolicy): Promise<void> {
+    this.recoveryPhrasePrompt = policy;
+    const keep = this.page.getByTestId(RECOVERY_PHRASE_KEEP_TESTID);
+    switch (policy) {
+      case 'keep':
+        if (this.keepHandlerPage === this.page) return;
+        await this.page.addLocatorHandler(
+          keep,
+          async button => {
+            // The sheet can close by itself before the click lands: a gate takes the account over, or the
+            // page closes. Then nothing blocks the page and there is nothing to press. A sheet that stays
+            // up runs this handler again before the next action.
+            await button.click({ timeout: 5_000 }).catch(() => undefined);
+          },
+          { noWaitAfter: true }
+        );
+        this.keepHandlerPage = this.page;
+        return;
+      case 'leave':
+        if (this.keepHandlerPage !== this.page) return;
+        await this.page.removeLocatorHandler(keep);
+        this.keepHandlerPage = null;
+        return;
+    }
   }
 
   /**
@@ -1438,9 +1580,12 @@ export class ChromeWalletPage implements ChromeWalletPageApi {
    * covering. Throws if it instead reaches its terminal-failure surface within
    * the timeout.
    */
-  async completeHotKeyRotation(opts: { fundingExpected?: boolean; timeoutMs?: number } = {}): Promise<void> {
+  async completeHotKeyRotation(opts: CompleteHotKeyRotationOptions = {}): Promise<void> {
     const timeout = opts.timeoutMs ?? 120_000;
-    const gate = this.page.getByTestId('hot-key-rotation-gate');
+    const role = opts.role ?? 'main';
+    const recoveryPhrasePrompt = opts.recoveryPhrasePrompt ?? this.recoveryPhrasePrompt ?? 'keep';
+    const gateTestId = 'hot-key-rotation-gate';
+    const gate = this.page.getByTestId(gateTestId);
     await gate.waitFor({ state: 'visible', timeout: 30_000 });
 
     // The gate only says "it failed". The reason is on the row -- and on a
@@ -1459,38 +1604,59 @@ export class ChromeWalletPage implements ChromeWalletPageApi {
         .join('');
       return failed.length > 0 ? `\n  failed rows:${failed}` : '\n  (no failed transaction rows on this wallet)';
     };
-    // A surface that ends the wait with an error. Its own timeout never settles, so only
-    // the gate's detach wait can time the race out.
-    const failsOn = (selector: string, describe: () => Promise<string>): Promise<void> =>
-      this.page
-        .locator(selector)
-        .waitFor({ state: 'visible', timeout })
-        .then(
-          async () => {
-            throw new Error(`completeHotKeyRotation: ${await describe()}`);
+    // Concurrent locator waits can trigger the same Keep handler and strand one another in Playwright.
+    for (let answers = 0; ; answers++) {
+      const outcome = await this.page
+        .waitForFunction(
+          ({ gateTestId, roleStepTestId, fundingExpected }) => {
+            const visible = (selector: string): boolean => {
+              const element = document.querySelector(selector);
+              if (!element) return false;
+              const { width, height } = element.getBoundingClientRect();
+              return width > 0 && height > 0 && getComputedStyle(element).visibility === 'visible';
+            };
+            if (!document.querySelector(`[data-testid="${gateTestId}"]`)) return 'cleared';
+            if (visible(`[data-testid="${roleStepTestId}"]`)) return 'role-step';
+            if (visible('[data-testid="hot-key-rotation-failed"]')) return 'rotation-failed';
+            if (fundingExpected) {
+              if (visible('[data-testid="hot-key-rotation-funding-status"][data-state="claim-failed"]')) {
+                return 'claim-failed';
+              }
+            } else if (visible('[data-testid="hot-key-rotation-funding"][data-funding-reason="rotation-shortfall"]')) {
+              return 'shortfall';
+            }
+            return false;
           },
-          () => new Promise<void>(() => undefined)
+          { gateTestId, roleStepTestId: DEVICE_ROLE_STEP_TESTID, fundingExpected: opts.fundingExpected },
+          { timeout, polling: 100 }
+        )
+        .then(handle => handle.jsonValue());
+      if (outcome === 'cleared') break;
+      if (outcome === 'rotation-failed') {
+        throw new Error(`completeHotKeyRotation: rotation reached its terminal-failure surface${await failedRows()}`);
+      }
+      if (outcome === 'claim-failed') {
+        throw new Error(`completeHotKeyRotation: the funding claim failed${await failedRows()}`);
+      }
+      if (outcome === 'shortfall') {
+        const address = await this.page.getByTestId('hot-key-rotation-funding-address').textContent();
+        throw new Error(
+          'completeHotKeyRotation: rotation needs network-fee funding; pre-fund with ensureFeeFunded before recovery, or pass ' +
+            `fundingExpected (address ${address?.trim() ?? '?'})`
         );
+      }
+      if (answers >= MAX_DEVICE_ROLE_ANSWERS) {
+        throw new Error(
+          `completeHotKeyRotation: the gate asked for the device role ${answers + 1} times; ` +
+            'each answer must start a rotation'
+        );
+      }
+      await this.answerDeviceRoleStep(role, recoveryPhrasePrompt);
+    }
 
-    await Promise.race([
-      gate.waitFor({ state: 'detached', timeout }),
-      failsOn(
-        '[data-testid="hot-key-rotation-failed"]',
-        async () => `rotation reached its terminal-failure surface${await failedRows()}`
-      ),
-      opts.fundingExpected
-        ? failsOn(
-            '[data-testid="hot-key-rotation-funding-status"][data-state="claim-failed"]',
-            async () => `the funding claim failed${await failedRows()}`
-          )
-        : failsOn('[data-testid="hot-key-rotation-funding"][data-funding-reason="rotation-shortfall"]', async () => {
-            const address = await this.page.getByTestId('hot-key-rotation-funding-address').textContent();
-            return (
-              'rotation needs network-fee funding; pre-fund with ensureFeeFunded before recovery, or pass ' +
-              `fundingExpected (address ${address?.trim() ?? '?'})`
-            );
-          })
-    ]);
+    // The rotation landed. A caller that answered no role here (a gate that adopted
+    // its rotation after `reopen()`) still gets the prompt policy on this page.
+    await this.applyRecoveryPhrasePromptPolicy(recoveryPhrasePrompt);
 
     // Every wallet that raises this gate got here by being RECOVERED, and a
     // recovered wallet's route is the one-time consent prompt — which the scrim
@@ -1615,7 +1781,7 @@ export class ChromeWalletPage implements ChromeWalletPageApi {
     await this.page.getByTestId('meet-guardian-continue').click();
     await this.page.getByTestId('onboarding-confirmation-submit').click();
     await this.waitForCreatedWalletReady('ChromeWalletPage.createGuardianWalletViaUi', 120_000, () =>
-      this.page.getByTestId('explore-page').isVisible()
+      this.page.getByTestId('command-shell').isVisible()
     );
     return this.getAccountAddress();
   }
@@ -1846,12 +2012,15 @@ export class ChromeWalletPage implements ChromeWalletPageApi {
     };
     const freshPage = await openFreshPage();
     this.currentPage = freshPage;
+    // A locator handler belongs to one page. The recovery phrase keep prompt can
+    // open on this new page, so the policy of the last role answer goes with it.
+    if (this.recoveryPhrasePrompt !== null) await this.applyRecoveryPhrasePromptPolicy(this.recoveryPhrasePrompt);
 
-    const explore = this.page.getByTestId('explore-page');
+    const home = this.page.getByTestId('command-shell');
     const unlock = this.page.getByTestId('unlock-password');
 
     // Wait for the reopened, already-onboarded wallet to settle on either the
-    // Explore surface (normal case, still unlocked) or the unlock screen.
+    // Command surface (normal case, still unlocked) or the unlock screen.
     //
     // On a normal page swap the service worker stays warm, so ONE 90s window is
     // ample. On the crash-recovery relaunch path the SW is COLD and must re-load
@@ -1863,7 +2032,7 @@ export class ChromeWalletPage implements ChromeWalletPageApi {
     for (let attempt = 1; attempt <= readinessAttempts; attempt++) {
       await this.page.goto(this.fullpageUrl, { waitUntil: 'domcontentloaded' });
       try {
-        await explore.or(unlock).first().waitFor({ timeout: 90_000 });
+        await home.or(unlock).first().waitFor({ timeout: 90_000 });
         break;
       } catch (err) {
         if (attempt === readinessAttempts) throw err;
@@ -1876,7 +2045,7 @@ export class ChromeWalletPage implements ChromeWalletPageApi {
     if (await unlock.isVisible().catch(() => false)) {
       await this.unlockWallet();
     } else {
-      await explore.waitFor({ timeout: 15_000 });
+      await home.waitFor({ timeout: 15_000 });
     }
 
     return relaunched;
@@ -3062,10 +3231,9 @@ export class ChromeWalletPage implements ChromeWalletPageApi {
    * faucet account id the stress suite selects by instead.
    */
   async prepareSendReview(params: SendTokensParams & { tokenId?: string }): Promise<void> {
-    // 1. Navigate to send. The v0-UI order is recipient → amount(+token) → review.
+    // FullPage extension uses the single Command composer; native/popup drivers keep their compact steps.
     await this.navigateTo('/send');
-    const sendFlow = this.page.getByTestId('send-flow');
-    await sendFlow.waitFor({ timeout: 15_000 });
+    const sendFlow = await commandSendForm(this.page, 15_000);
 
     // Step timeouts sized for the worst-case actionability wait under stress: a
     // sync tick that started just before the navigation can hold the WASM lock
@@ -3073,15 +3241,12 @@ export class ChromeWalletPage implements ChromeWalletPageApi {
     // is comfortable headroom rather than a regular hit.
     const STEP_TIMEOUT_MS = 30_000;
 
-    // 2. SelectRecipient: fill the recipient address and confirm.
+    // Recipient and amount are edited together in Command.
     await sendFlow.getByTestId('send-recipient-input').fill(params.recipientAddress);
     if (params.recipientAddress.trim().startsWith('0x')) {
       await selectSendNetwork(this.page, SEPOLIA_NETWORK, STEP_TIMEOUT_MS);
     }
-    await sendFlow.getByTestId('send-recipient-confirm').click({ timeout: STEP_TIMEOUT_MS });
-
-    // 3. SelectAmount: open the token picker, pick a token, then fill the
-    // amount. The amount Confirm stays disabled until a token is picked.
+    // Pick a live token and type the amount. Review stays disabled until both are valid.
     // The picker is a bottom-sheet drawer PORTALED outside the send-flow
     // container, so its content must be page-scoped — wait for the drawer
     // to mount before enumerating rows.
@@ -3126,23 +3291,19 @@ export class ChromeWalletPage implements ChromeWalletPageApi {
         .first()
         .waitFor({ state: 'attached', timeout: 10_000 })
         .catch(() => {});
-      const symbolRowCount = await tokenRow.count().catch(() => 0);
-      if (symbolRowCount > 0) {
-        await tokenRow.first().click({ timeout: STEP_TIMEOUT_MS });
-      } else {
-        // No row for the requested symbol - fall back to the first non-USDCX row
-        // (USDCX can sit at zero balance above the funded token).
-        await this.clickFirstNonNativeTokenRow(this.page, STEP_TIMEOUT_MS);
+      const symbolRowCount = await tokenRow.count();
+      if (symbolRowCount === 0) {
+        throw new Error(`WalletPage.sendTokens: requested token symbol "${params.tokenSymbol}" is unavailable`);
       }
+      await tokenRow.first().click({ timeout: STEP_TIMEOUT_MS });
     } else {
       await this.clickFirstNonNativeTokenRow(this.page, STEP_TIMEOUT_MS);
     }
 
-    // Back on SelectAmount after the sub-screen closes.
     await sendFlow.getByTestId('send-amount-input').fill(params.amount);
-    await sendFlow.getByTestId('send-amount-confirm').click({ timeout: STEP_TIMEOUT_MS });
+    await confirmCommandSendReview(this.page, STEP_TIMEOUT_MS);
 
-    // 4. Force the note type. The public/private toggle was removed (private by
+    // Force the note type. The public/private toggle was removed (private by
     // default). Review is now a separate full-screen route (/send/review) that
     // installs the E2E hook on mount — wait for it before calling.
     await this.page.waitForFunction(
@@ -3165,7 +3326,7 @@ export class ChromeWalletPage implements ChromeWalletPageApi {
     await this.page.getByTestId('send-review-submit').click({ timeout: 30_000 });
   }
 
-  async waitForSendSubmissionAccepted(timeoutMs = 120_000): Promise<void> {
+  async waitForSendSubmissionAccepted(timeoutMs = 120_000, onRow?: (rowId: string) => void): Promise<void> {
     const submitAccepted = await this.page
       .getByTestId('send-review-submit')
       .waitFor({ state: 'detached', timeout: timeoutMs })
@@ -3175,9 +3336,24 @@ export class ChromeWalletPage implements ChromeWalletPageApi {
     // A successful submit routes to /generating-transaction/:txId. Wait for that
     // hash rather than sleeping, so the body-text scrape below reads the settled
     // screen. Capped at the 2s it replaced.
-    await this.page
-      .waitForFunction(() => window.location.hash.includes('generating-transaction'), undefined, { timeout: 2_000 })
-      .catch(() => {});
+    const route = await this.page
+      .waitForFunction(
+        () =>
+          window.location.hash.match(/^#\/generating-transaction(?:-full)?\/([A-Za-z0-9_-]+)(?:\?.*)?$/)?.[1] || false,
+        undefined,
+        { timeout: 2_000 }
+      )
+      .catch(() => undefined);
+    if (route && onRow) {
+      try {
+        const rowId = await route.jsonValue().catch(() => undefined);
+        if (typeof rowId === 'string') onRow(rowId);
+      } finally {
+        await route.dispose().catch(() => {});
+      }
+    } else if (route) {
+      await route.dispose().catch(() => {});
+    }
 
     // Fail HERE, at the real failure point. Both of these used to be swallowed:
     // the detach timeout by a bare `.catch(() => {})`, and a rendered error
@@ -3225,35 +3401,59 @@ export class ChromeWalletPage implements ChromeWalletPageApi {
   /**
    * Execute the full send flow and require the review submission to be accepted.
    */
-  async sendTokens(params: SendTokensParams & { tokenId?: string }): Promise<void> {
+  async sendTokens(params: SendTokensParams & { tokenId?: string }, onRow?: (rowId: string) => void): Promise<void> {
     await this.prepareSendReview(params);
     await this.submitSendReview();
-    await this.waitForSendSubmissionAccepted();
+    await this.waitForSendSubmissionAccepted(undefined, onRow);
   }
 
   /**
-   * In the SelectToken sub-screen, click the first available token row whose
-   * testid is not `send-token-USDCX`. Falls back to the very first row if
-   * USDCX is the only one present.
+   * In the SelectToken sub-screen, wait for real token option rows (excluding
+   * picker chrome and loading skeletons), click the first available row whose
+   * testid is not `send-token-USDCX`, or fall back only to a mounted
+   * `send-token-USDCX` row. Throws if no real option mounts.
    */
   private async clickFirstNonNativeTokenRow(
     scope: Page | ReturnType<Page['getByTestId']>,
     timeoutMs: number
   ): Promise<void> {
-    const rows = scope.locator('[data-testid^="send-token-"]');
-    const total = await rows.count().catch(() => 0);
+    const rows = scope.locator(SEND_TOKEN_OPTION_SELECTOR);
+    const failures: string[] = [];
+    const noteFailure = (stage: string, e: unknown) =>
+      failures.push(`${stage}: ${e instanceof Error ? e.message : String(e)}`);
+    await rows
+      .first()
+      .waitFor({ state: 'attached', timeout: timeoutMs })
+      .catch(e => noteFailure('wait', e));
+
+    const total = await rows.count().catch(e => {
+      noteFailure('count', e);
+      return 0;
+    });
     for (let i = 0; i < total; i++) {
       const row = rows.nth(i);
       const testid = (await row.getAttribute('data-testid').catch(() => '')) ?? '';
-      // Skip the token selector control itself and the USDCX row.
-      if (testid === 'send-token-selector' || testid === 'send-token-search' || testid === 'send-token-USDCX') {
+      if (!testid || NON_OPTION_SEND_TOKEN_IDS.some(id => id === testid) || testid === 'send-token-USDCX') {
         continue;
       }
       await row.click({ timeout: timeoutMs });
       return;
     }
-    // Only USDCX (or no other token rows) - take the first row.
-    await rows.first().click({ timeout: timeoutMs });
+
+    const usdcxRow = scope.getByTestId('send-token-USDCX');
+    const usdcxCount = await usdcxRow.count().catch(e => {
+      noteFailure('usdcxCount', e);
+      return 0;
+    });
+    if (usdcxCount > 0) {
+      await usdcxRow.first().click({ timeout: timeoutMs });
+      return;
+    }
+
+    throw new Error(
+      `WalletPage.clickFirstNonNativeTokenRow: no token row to select` +
+        (failures.length > 0 ? ` (${failures.join('; ')})` : '')
+    );
   }
 
   // ── Balance Waiting ───────────────────────────────────────────────────────
@@ -3354,7 +3554,7 @@ export class ChromeWalletPage implements ChromeWalletPageApi {
 
     // Submitting reloads the page on the extension; wait for the home surface
     // to re-render.
-    await this.page.getByTestId('explore-page').waitFor({ timeout: 30_000 });
+    await this.page.getByTestId('command-shell').waitFor({ timeout: 30_000 });
   }
 
   async setDelegateProofEnabled(enabled: boolean): Promise<void> {

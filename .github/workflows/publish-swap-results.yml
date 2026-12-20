@@ -1,0 +1,78 @@
+name: Publish wallet swap results
+
+on:
+  workflow_run:
+    workflows: ['E2E Mainnet Nightly']
+    types: [completed]
+    branches: [main]
+  schedule:
+    - cron: '17 8 * * *' # Catch up after the 05:30 UTC nightly.
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: wallet-swap-results-feed
+  cancel-in-progress: false
+
+jobs:
+  collect:
+    if: >-
+      github.repository == '0xMiden/wallet' && github.ref == 'refs/heads/main' &&
+      (github.event_name != 'workflow_run' ||
+        (github.event.workflow_run.workflow_id == 391951744 &&
+         github.event.workflow_run.head_repository.full_name == github.repository &&
+         contains(fromJSON('["schedule","workflow_dispatch"]'), github.event.workflow_run.event)))
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      base: ${{ steps.collect.outputs.base }}
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+      - name: Read previously published results and collect existing nightly reports
+        id: collect
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMPLETED_RUN_ID: ${{ github.event.workflow_run.id }}
+        run: |
+          base=$(node scripts/wallet-e2e/publish-swap-feed.mjs previous "$RUNNER_TEMP/previous")
+          echo "base=$base" >> "$GITHUB_OUTPUT"
+          node scripts/wallet-e2e/collect-swap-feed.mjs "$RUNNER_TEMP/previous/wallet-e2e/v1" "$RUNNER_TEMP/snapshot"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        id: upload
+        with:
+          name: wallet-swap-results-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/snapshot/index.json
+            ${{ runner.temp }}/snapshot/details/*.json
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    needs: collect
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          artifact-ids: ${{ needs.collect.outputs.artifact }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/snapshot
+      - name: Publish the index and new immutable details to wallet-e2e-feed
+        env:
+          BASE: ${{ needs.collect.outputs.base }}
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/wallet-e2e/publish-swap-feed.mjs publish "$RUNNER_TEMP/feed" "$RUNNER_TEMP/snapshot" "$BASE"

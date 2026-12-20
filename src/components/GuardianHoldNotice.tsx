@@ -2,12 +2,11 @@ import React, { FC } from 'react';
 
 import { useTranslation } from 'react-i18next';
 
-import { Icon, IconName } from 'app/icons/v2';
-import { Notice, NoticeProps } from 'components/ui/Notice';
+import { HoldCountdownNotice } from 'components/HoldCountdownNotice';
+import { NoticeProps } from 'components/ui/Notice';
 import { getCurrentLocale } from 'lib/i18n/core';
-import { formatHoldCountdown, formatHoldDeadline, holdSecondsLeft } from 'lib/i18n/hold-deadline';
+import { formatHoldDeadline } from 'lib/i18n/hold-deadline';
 import { useUserVisibleError } from 'lib/telemetry/use-user-visible-error';
-import { useDeadlineNow } from 'lib/ui/deadline-ticker';
 
 interface GuardianHoldNoticeProps {
   /** From `useGuardianHoldUntil`, or the row's reading of the same rule. */
@@ -23,29 +22,16 @@ interface GuardianHoldNoticeProps {
  */
 export const GuardianHoldNotice: FC<GuardianHoldNoticeProps> = ({ clearsAtSec, variant, className }) => {
   const { t } = useTranslation();
-  const nowMs = useDeadlineNow(clearsAtSec * 1000);
   useUserVisibleError('guardianHoldNotice', 'notice');
-  const secondsLeft = holdSecondsLeft(clearsAtSec, nowMs);
-  if (secondsLeft <= 0) return null;
 
   return (
-    <Notice
-      role="status"
-      tone="caution"
+    <HoldCountdownNotice
+      clearsAtSec={clearsAtSec}
       variant={variant}
       className={className}
-      icon={<Icon name={IconName.Hourglass} size="sm" fill="currentColor" />}
       title={t('guardianHoldNotice', { time: formatHoldDeadline(clearsAtSec, { locale: getCurrentLocale() }) })}
-      trailing={
-        <time
-          dateTime={`PT${secondsLeft}S`}
-          className="shrink-0 text-label tabular-nums text-pending-tint-ink"
-          data-testid="guardian-hold-countdown"
-        >
-          {formatHoldCountdown(secondsLeft)}
-        </time>
-      }
       data-testid="guardian-hold-notice"
+      countdownTestId="guardian-hold-countdown"
     />
   );
 };

@@ -22,6 +22,7 @@ import {
   openPlainAccount
 } from '../../helpers/mainnet-bridge-run';
 import { burnUsdcxToAddress, tokenIdBySymbol } from '../../helpers/mainnet-bridge-send';
+import { nightlyAmount, nightlyDuration, observeNightly, observedStage } from '../../reporting/nightly-observation';
 import {
   executorSource,
   mainnetChain,
@@ -47,6 +48,28 @@ const PAYOUT_POLL_MS = 10_000;
 const PAYOUT_SUMMARY = 'test-results/mainnet-usdcx-payouts.md';
 
 /** A loop's burn: the wallet row that records it and the USDC Circle pays it in. */
+function observeUsdcx(loop: UsdcxLoop) {
+  const routes = new Map<
+    number,
+    ['usdcx-ethereum' | 'usdcx-base' | 'usdcx-arbitrum' | 'usdcx-arc', 'Ethereum' | 'Base' | 'Arbitrum' | 'Arc']
+  >([
+    [1, ['usdcx-ethereum', 'Ethereum']],
+    [8453, ['usdcx-base', 'Base']],
+    [42161, ['usdcx-arbitrum', 'Arbitrum']],
+    [5042, ['usdcx-arc', 'Arc']]
+  ]);
+  const route = routes.get(loop.chainId);
+  if (!route) return () => {};
+  return observeNightly(test.info(), {
+    key: route[0],
+    kind: 'bridge',
+    surface: 'wallet_ui_and_helper',
+    provider: loop.route === 'xreserve' ? 'Circle xReserve' : 'Circle USDCx',
+    sourceNetwork: 'Miden',
+    destinationNetwork: route[1]
+  });
+}
+
 interface MainnetBurn {
   loop: UsdcxLoop;
   rowId: string;
@@ -74,15 +97,22 @@ test('loops the minimum on every mainnet USDCx route', async ({ walletA }) => {
   }
 
   const burns: MainnetBurn[] = [];
-  for (const loop of loops) burns.push(await runUsdcx(doc, loop, signer, accountId, evm.address, walletA));
+  for (const loop of loops) {
+    const observe = observeUsdcx(loop);
+    const burn = await observedStage(
+      observe,
+      { key: 'execution', origin: 'wallet_assertion', errorCode: 'bridge_failed' },
+      () => runUsdcx(doc, loop, signer, accountId, evm.address, walletA)
+    );
+    observe({ outcome: 'executed', offered: nightlyAmount({ symbol: 'USDCx', decimals: 6 }, LOOP_USDC) });
+    burns.push(burn);
+  }
   const latest = started + test.info().timeout - VERIFY_MARGIN_MS;
   await proveMainnetPayouts(doc, burns, evm.address, walletA, Math.min(Date.now() + PAYOUT_WAIT_MS, latest));
 });
 
 /**
- * Waits until `deadline` for the wallet to record every burn's payout mint, then proves each on chain and logs Circle's
- * fee. The fees of the paid burns are logged before a burn left unpaid or unproven fails the test; when the gateway
- * source cannot be read, each paid burn's fee is logged as the wallet reported it, marked unverified.
+ * Wait for the wallet to record each Circle payout hash. Check the mints on chain and record the fees.
  */
 async function proveMainnetPayouts(
   doc: MainnetUsdcxDocument,
@@ -95,9 +125,11 @@ async function proveMainnetPayouts(
     const rows = await readBridgedSendRows(wallet.page);
     return burns.map(burn => ({ burn, usdcxBurn: rows.find(row => row.id === burn.rowId)?.extraInputs?.usdcxBurn }));
   };
+  const timing = nightlyDuration();
+  const observedDeadline = new Date(deadline).toISOString();
   const waitedMinutes = Math.max(0, Math.round((deadline - Date.now()) / 60_000));
   let found = await read();
-  while (found.some(({ usdcxBurn }) => !usdcxBurn?.payout) && Date.now() < deadline) {
+  while (found.some(({ usdcxBurn }) => !usdcxBurn?.payout?.transactionHash) && Date.now() < deadline) {
     await new Promise(resolve => setTimeout(resolve, Math.min(PAYOUT_POLL_MS, Math.max(0, deadline - Date.now()))));
     found = await read();
   }
@@ -108,46 +140,65 @@ async function proveMainnetPayouts(
   });
   for (const { burn, usdcxBurn } of found) {
     const chain = mainnetChain(burn.loop.chainId).name;
-    const payout = usdcxBurn?.payout;
-    if (!usdcxBurn || !payout) {
+    const observe = observeUsdcx(burn.loop);
+    const failedPayout = () =>
+      observe(undefined, {
+        key: 'bridge_finality',
+        origin: 'wallet_assertion',
+        status: 'failed',
+        errorCode: 'bridge_failed',
+        deadlineAt: observedDeadline,
+        ...timing()
+      });
+    const transactionHash = usdcxBurn?.payout?.transactionHash;
+    if (!usdcxBurn || !transactionHash) {
+      failedPayout();
       failures.push(
         `${chain}: burn ${usdcxBurn?.noteId ?? `row ${burn.rowId} with no note id`} unpaid after ` +
           `${waitedMinutes} minutes, phase ${usdcxBurn?.phase ?? 'none'}, ` +
           `last error ${usdcxBurn?.lastError ?? 'none'}, ` +
-          `the wallet's payout scan reached block ${usdcxBurn?.payoutScannedBlock ?? 'none'}`
+          `the last withdrawal mapping revision was ${usdcxBurn?.withdrawalRevision ?? 'none'}`
       );
       continue;
     }
-    if (!isHash(payout.transactionHash)) {
-      failures.push(`${chain}: burn ${usdcxBurn.noteId} recorded mint ${payout.transactionHash}, not a hash`);
+    if (!isHash(transactionHash)) {
+      failedPayout();
+      failures.push(`${chain}: burn ${usdcxBurn.noteId} recorded mint ${transactionHash}, not a hash`);
       continue;
     }
-    if (!/^\d+$/.test(payout.value)) {
-      failures.push(`${chain}: burn ${usdcxBurn.noteId} recorded value ${payout.value}, not base units`);
-      continue;
-    }
-    const entry = { chain, burnUnits: LOOP_USDC, transactionHash: payout.transactionHash };
     if (!gateway) {
-      recordPayoutFee(
-        { ...entry, suite: 'mainnet-bridge-loop (unverified)', value: BigInt(payout.value) },
-        PAYOUT_SUMMARY
-      );
+      failedPayout();
       continue;
     }
+    const entry = { chain, burnUnits: LOOP_USDC, transactionHash };
     try {
       const { value } = await verifyMainnetPayout({
         chainId: burn.loop.chainId,
-        transactionHash: payout.transactionHash,
+        transactionHash,
         recipient,
         usdc: burn.usdc,
         burnNoteId: usdcxBurn.noteId,
         burnUnits: LOOP_USDC,
-        walletValue: BigInt(payout.value),
         gatewayMinter: gateway.gatewayMinter,
         depositor: gateway.depositor
       });
       recordPayoutFee({ ...entry, suite: 'mainnet-bridge-loop', value }, PAYOUT_SUMMARY);
+      observe(
+        {
+          outcome: 'bridge_completion_asserted',
+          received: nightlyAmount({ symbol: 'USDC', decimals: 6 }, value),
+          fee: nightlyAmount({ symbol: 'USDC', decimals: 6 }, LOOP_USDC - value)
+        },
+        {
+          key: 'bridge_finality',
+          origin: 'wallet_assertion',
+          status: 'passed',
+          deadlineAt: observedDeadline,
+          ...timing()
+        }
+      );
     } catch (error) {
+      failedPayout();
       failures.push(`${chain}: ${errorMessage(error)}`);
     }
   }

@@ -1,0 +1,52 @@
+name: nightly-e2e
+run-name: ${{ inputs.request && format('nightly-e2e {0}', inputs.request) || 'nightly-e2e' }}
+
+# The heaviest checks of main run here once a night instead of on every merge (#2469): PR Tests' full unit
+# suite, its seven coverage shards and Coverage Check (95% minimum), mock-e2e, and local-e2e (chrome). This
+# file calls pr.yml and pr-e2e-local.yml, so each job is defined once; their
+# `github.event_name != 'pull_request'` conditions run them under schedule and workflow_dispatch, and a pull
+# request still reports them as skipped. pr.yml's fast checks run here too.
+#
+#   schedule            main, nightly
+#   workflow_dispatch   any branch or tag, by hand or from Release E2E, which sets `request` to find its run
+#
+# The Badges workflow reads the coverage-badge-data artifact of a run on main: a called workflow's
+# artifacts belong to this run.
+
+on:
+  schedule:
+    # 02:00 UTC, clear of the mainnet nightly (05:35).
+    - cron: '0 2 * * *'
+  workflow_dispatch:
+    inputs:
+      request:
+        description: Set by Release E2E to find the run it started; leave empty by hand
+        required: false
+        default: ''
+        type: string
+
+# One nightly at a time, and none cancelled once started.
+concurrency:
+  group: nightly-e2e
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  pr-tests:
+    name: PR Tests
+    uses: ./.github/workflows/pr.yml
+    # pr.yml's translations job declares contents: write, and its linked-PR comment pull-requests: write; it
+    # pushes and comments only on a pull request.
+    permissions:
+      contents: write
+      pull-requests: write
+    secrets: inherit
+
+  local-e2e:
+    name: Local E2E
+    uses: ./.github/workflows/pr-e2e-local.yml
+    permissions:
+      contents: read
+      pull-requests: read

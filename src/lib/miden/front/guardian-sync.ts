@@ -6,7 +6,7 @@ import { classifyGuardianRecovery, noteRecoveryDivergence } from 'lib/miden/back
 import { isGuardianAuthRejection, isGuardianReRegisterRefusal, MultisigService } from 'lib/miden/guardian';
 import {
   getGuardianCommitmentFromAccount,
-  getSignerDetailsFromAccount,
+  getSignerCommitmentsFromAccount,
   resolveChosenGuardianEndpoint,
   resolveGuardianEndpoint
 } from 'lib/miden/guardian/account';
@@ -46,9 +46,15 @@ import { commitmentFromPublicKeyHex, sameCommitment } from 'lib/secure-hot-key/c
 import { canonicalGuardianEndpoint, sameGuardianEndpoint } from 'lib/settings/helpers';
 import type { WalletAccount } from 'lib/shared/types';
 import { useWalletStore } from 'lib/store';
+import type { GuardianOutageReason, UiEvidenceInput } from 'lib/telemetry/ui-producer-diagnostics';
 import { WalletType } from 'screens/onboarding/types';
 
-import { clearGuardianServiceFor, getOrCreateMultisigService, type GuardianAccountProvider } from './guardian-manager';
+import {
+  clearGuardianServiceFor,
+  getOrCreateMultisigService,
+  isHotKeySignerMissingError,
+  type GuardianAccountProvider
+} from './guardian-manager';
 import {
   SELF_HEAL_AUTH_FAILURE_THRESHOLD,
   SELF_HEAL_COOLDOWN_MS,
@@ -61,6 +67,7 @@ import {
   guardianSelfHealFuseKey,
   guardianSyncFuseKey,
   isSyncFused,
+  noteLocalProbeFailure,
   noteNonEvictionSyncFailure,
   noteAbandonedSyncProbe,
   noteProbeFailure,
@@ -91,8 +98,10 @@ export const zustandProvider: GuardianAccountProvider = {
   releaseRecoveryAuthorization: id => useWalletStore.getState().releaseRecoveryAuthorization(id),
   getAccounts: async () => useWalletStore.getState().accounts,
   getPublicKeyForCommitment: (commitment: string) => useWalletStore.getState().getPublicKeyForCommitment(commitment),
-  signWord: (publicKey: string, wordHex: string, transactionId?: string) =>
-    useWalletStore.getState().signWord(publicKey, wordHex, transactionId),
+  signWord: (publicKey, wordHex, transactionId, rotationProposal) =>
+    rotationProposal === true
+      ? useWalletStore.getState().signWord(publicKey, wordHex, transactionId, true)
+      : useWalletStore.getState().signWord(publicKey, wordHex, transactionId),
   persistNewHotKey: (newHotPubKey: string, newHotCiphertext: string) =>
     useWalletStore.getState().persistNewHotKey(newHotPubKey, newHotCiphertext),
   swapHotKey: (accountPublicKey: string, newHotPubKey: string, expectedHotPubKey?: string | null) =>
@@ -313,7 +322,8 @@ const guardianRateLimit = createRateCooldown(GUARDIAN_RATE_LIMIT_BOUNDS, monoton
 export const GUARDIAN_SYNC_OUTAGE_THRESHOLD = 6;
 
 const consecutiveServerFailures = new Map<string, number>();
-const outageAccounts = new Set<string>();
+type GuardianOutage = Readonly<Extract<UiEvidenceInput, { kind: 'guardian_outage' }>>;
+const outageAccounts = new Map<string, GuardianOutage>();
 // Answering, unusable, and out of automatic repairs — see `isGuardianUnrepairable`.
 const unrepairableAccounts = new Set<string>();
 const outageListeners = new Set<() => void>();
@@ -361,6 +371,10 @@ export function subscribeGuardianSyncOutage(listener: () => void): () => void {
 /** Is this account's guardian currently flagged as down? */
 export function isGuardianSyncOutage(accountPublicKey: string): boolean {
   return outageAccounts.has(accountPublicKey);
+}
+
+export function getGuardianSyncOutage(accountPublicKey: string): GuardianOutage | undefined {
+  return outageAccounts.get(accountPublicKey);
 }
 
 /** `Date.now()` of this account's last completed guardian sync, if any this session. */
@@ -507,19 +521,20 @@ function markGuardianUnrepairable(accountPublicKey: string, reason: string): voi
 }
 
 /** Flag this account's guardian as down, which surfaces the switch-guardian prompt. Arms once. */
-function armGuardianOutage(accountPublicKey: string, reason: string): void {
+function armGuardianOutage(accountPublicKey: string, guardianOutageReason: GuardianOutageReason, reason: string): void {
   if (outageAccounts.has(accountPublicKey)) return;
   console.warn(
     `[Guardian Sync] guardian unreachable for ${accountPublicKey} (${reason}) - surfacing the switch-guardian prompt`
   );
-  outageAccounts.add(accountPublicKey);
+  outageAccounts.set(accountPublicKey, { kind: 'guardian_outage', guardianOutageReason });
   notifyOutageListeners();
 }
 
 function recordGuardianServerFailure(accountPublicKey: string): void {
   const fails = (consecutiveServerFailures.get(accountPublicKey) ?? 0) + 1;
   consecutiveServerFailures.set(accountPublicKey, fails);
-  if (fails >= GUARDIAN_SYNC_OUTAGE_THRESHOLD) armGuardianOutage(accountPublicKey, `${fails} consecutive failures`);
+  if (fails >= GUARDIAN_SYNC_OUTAGE_THRESHOLD)
+    armGuardianOutage(accountPublicKey, 'consecutive_unreachable', `${fails} consecutive failures`);
 }
 
 /** The server answered (success, 401, 429) — it is alive, so the outage is over. */
@@ -1241,6 +1256,21 @@ async function adoptFromPreviousGuardian(
   return adoptedGuardian;
 }
 
+/** A signer commitment without its 0x prefix, the form `0x${...}` callers expect. */
+const stripHexPrefix = (hex: string): string => (hex.startsWith('0x') ? hex.slice(2) : hex);
+
+/** Which side of the hot-signer check this device could not read, for the refusal log. */
+function unreadSideOf(chainUnread: boolean, deviceUnread: boolean): string {
+  switch (true) {
+    case chainUnread && deviceUnread:
+      return 'either side';
+    case chainUnread:
+      return 'chain';
+    default:
+      return 'this device';
+  }
+}
+
 /**
  * Push a registration to an operator that reports no record of the account.
  *
@@ -1274,7 +1304,18 @@ async function adoptFromPreviousGuardian(
  * operator's authoritative `initialState`. An account with no pointer at all must
  * refuse.
  */
-async function attemptMissingRegistrationSelfHeal(account: WalletAccount, fuseKey: SyncFuseKey): Promise<boolean> {
+/** Why the registration that needs no Guardian read runs, in the operator's own words. */
+type MissingRegistrationCause = 'unknown-account' | 'signers-rejected';
+const MISSING_REGISTRATION_CAUSE: Record<MissingRegistrationCause, string> = {
+  'unknown-account': 'the operator holds no record of the account',
+  'signers-rejected': "the operator's record does not name the account's signers"
+};
+
+async function attemptMissingRegistrationSelfHeal(
+  account: WalletAccount,
+  fuseKey: SyncFuseKey,
+  cause: MissingRegistrationCause = 'unknown-account'
+): Promise<boolean> {
   const endpoint = resolveChosenGuardianEndpoint(account);
   if (!endpoint) return false;
 
@@ -1282,7 +1323,7 @@ async function attemptMissingRegistrationSelfHeal(account: WalletAccount, fuseKe
   // guards, and (via `finalizeDirectGuardianSwitch`, which re-syncs and re-reads
   // for the bytes it actually pushes) the write itself.
   // Both reads happen INSIDE the one hold, and only plain strings come out.
-  // `getGuardianCommitmentFromAccount` and `getSignerDetailsFromAccount` reach
+  // `getGuardianCommitmentFromAccount` and `getSignerCommitmentsFromAccount` reach
   // into the WASM account handle, so performing them after the hold released
   // raced any queued client operation for the single-threaded client — the
   // `recursive use of an object` failure. `resolveGuardianDrift` already reads
@@ -1299,13 +1340,12 @@ async function attemptMissingRegistrationSelfHeal(account: WalletAccount, fuseKe
       assertWasmHoldCurrent(hold, 'guardian missing-registration snapshot, after the account read');
       return {
         guardian: getGuardianCommitmentFromAccount(sdkAccount),
-        // Its own failure is still a distinct outcome from "no account": the
-        // hot-signer guard below refuses on an unread commitment, so it must be
-        // able to tell an absent value from an unreached one.
-        hot: await getSignerDetailsFromAccount(sdkAccount, false).catch(hotError => {
-          console.warn(`[Guardian Sync] could not read the on-chain hot signer for ${account.publicKey}:`, hotError);
-          return undefined;
-        })
+        // The FULL signer set, not one slot: the set can hold more than one hot key,
+        // and a membership change moves the slots. An empty set is an unread set,
+        // which is still a distinct outcome from "no account": the hot-signer guard
+        // below refuses on it, so it must be able to tell an absent value from an
+        // unreached one.
+        signers: getSignerCommitmentsFromAccount(sdkAccount)
       };
     }, GUARDIAN_READ_LOCK_OPTIONS);
 
@@ -1366,13 +1406,13 @@ async function attemptMissingRegistrationSelfHeal(account: WalletAccount, fuseKe
     // pushing — a standstill nothing else surfaces, since an unknown-account
     // answer clears the outage flag and stamps no sync.
     if (missingRegistrationLedger.budgetSpent(healSubject)) {
-      markGuardianUnrepairable(account.publicKey, 'the operator holds no record of the account');
+      markGuardianUnrepairable(account.publicKey, MISSING_REGISTRATION_CAUSE[cause]);
     }
     return false;
   }
 
-  // STOP unless this device is PROVABLY still the account's on-chain hot signer
-  // — same arbiter, same reasoning as the cold re-register self-heal:
+  // STOP unless this device is PROVABLY still one of the account's on-chain hot
+  // signers — same arbiter, same reasoning as the cold re-register self-heal:
   // `/configure` is account-wide, so a device that was rotated out would revoke
   // the device that now owns the account.
   //
@@ -1385,34 +1425,51 @@ async function attemptMissingRegistrationSelfHeal(account: WalletAccount, fuseKe
   //
   // Weaker here than in the 401 path, unavoidably: that path adopts the
   // guardian's own copy of the state before reading the signer set, and this
-  // operator has no copy to adopt. So this reads whatever slot 0 says in THIS
-  // device's account, which cannot show a hot-key rotation performed elsewhere.
+  // operator has no copy to adopt. So this reads whatever signer set THIS
+  // device's account names, which cannot show a hot-key rotation performed
+  // elsewhere. The check is membership: the device is rotated out only when no
+  // slot holds its hot key.
   // The residual risk is bounded by the guardian-key guard below — a copy
   // predating the guardian rotation is refused outright — leaving only the narrow
   // window where a copy is current for the guardian rotation yet stale for a
   // later hot-key rotation.
-  const onChainHot = snapshot.hot;
+  const onChainSigners = snapshot.signers;
   // A record with no hot key never reaches this function — the sync loop filters
   // those accounts out — so the ternary is here for the type, and it refuses on
   // that path too rather than reading an absent key as "no objection".
-  const localHot = account.hotPublicKey
-    ? await commitmentFromPublicKeyHex(account.hotPublicKey).catch(localError => {
-        console.warn(`[Guardian Sync] could not derive this device's hot-key commitment:`, localError);
-        return undefined;
-      })
-    : undefined;
-  if (!onChainHot || !localHot) {
+  // Naming the recovery key as hot holds no everyday key: its slot proves nothing about this device.
+  const hotIsCold =
+    account.hotPublicKey !== undefined &&
+    account.coldPublicKey !== undefined &&
+    stripHexPrefix(account.hotPublicKey).toLowerCase() === stripHexPrefix(account.coldPublicKey).toLowerCase();
+  const localHot =
+    account.hotPublicKey && !hotIsCold
+      ? await commitmentFromPublicKeyHex(account.hotPublicKey).catch(localError => {
+          console.warn(`[Guardian Sync] could not derive this device's hot-key commitment:`, localError);
+          return undefined;
+        })
+      : undefined;
+  if (hotIsCold) {
+    console.warn(
+      `[Guardian Sync] not registering ${account.publicKey} on ${endpoint}: the record names its recovery key ` +
+        `as its everyday key, so it has no everyday key to register until its own rotation lands.`
+    );
+    return false;
+  }
+  const chainUnread = onChainSigners.length === 0;
+  if (chainUnread || !localHot) {
     console.warn(
       `[Guardian Sync] not registering ${account.publicKey} on ${endpoint}: could not read the hot-signer ` +
-        `commitment on ${!onChainHot && !localHot ? 'either side' : !onChainHot ? 'chain' : 'this device'}, so ` +
+        `commitment on ${unreadSideOf(chainUnread, !localHot)}, so ` +
         `this device cannot show it is still the account's signer.`
     );
     return false;
   }
-  if (!sameCommitment(localHot, onChainHot.commitment)) {
+  const ownHot = onChainSigners.find(signer => sameCommitment(signer, localHot));
+  if (ownHot === undefined) {
     console.warn(
-      `[Guardian Sync] not registering ${account.publicKey} on ${endpoint}: this device's hot key is no longer ` +
-        `the account's on-chain signer (it was rotated to another device).`
+      `[Guardian Sync] not registering ${account.publicKey} on ${endpoint}: no on-chain signer holds this ` +
+        `device's hot key any more (it was rotated out by another device).`
     );
     return false;
   }
@@ -1452,7 +1509,7 @@ async function attemptMissingRegistrationSelfHeal(account: WalletAccount, fuseKe
   if (endpointHoldsGuardianKey === 'mismatch') {
     let adoptedGuardian: string | undefined;
     try {
-      adoptedGuardian = await adoptFromPreviousGuardian(account, endpoint, onChainHot.commitment);
+      adoptedGuardian = await adoptFromPreviousGuardian(account, endpoint, stripHexPrefix(ownHot));
     } catch (adoptError) {
       if (!isWasmClientPoisonedError(adoptError)) throw adoptError;
       // Booked on the adopt's own fuse where it was caught. Nothing was pushed, so the attempt is
@@ -1523,7 +1580,7 @@ async function attemptMissingRegistrationSelfHeal(account: WalletAccount, fuseKe
       },
       // One chain read, and a preflight refusal when the node does not hold this device's state: on a device whose
       // copy is ahead of the chain, every lap would otherwise post a state a 0.19 Guardian refuses.
-      'require'
+      cause === 'signers-rejected' ? 'require-landed' : 'require'
     );
     noteSyncSuccess(fuseKey);
     pushAttempt.settle('charged');
@@ -1534,7 +1591,7 @@ async function attemptMissingRegistrationSelfHeal(account: WalletAccount, fuseKe
       console.warn(`[Guardian Sync] could not clear the unsaved-switch flag for ${account.publicKey}:`, clearError)
     );
     console.warn(
-      `[Guardian Sync] registered ${account.publicKey} on ${endpoint} after the operator reported no record of it`
+      `[Guardian Sync] registered ${account.publicKey} on ${endpoint}: ${MISSING_REGISTRATION_CAUSE[cause]}`
     );
   } catch (e) {
     if (isWasmClientPoisonedError(e)) {
@@ -1623,14 +1680,22 @@ const GUARDIAN_SELF_HEAL_REGISTER_LOCK_OPTIONS = {
   label: 'guardian-self-heal-register'
 };
 
-/** This device's own Failed rotation whose new key is the one the chain's slot 0 names (#1233). */
+/** This device's own Failed rotation whose new key a slot of the chain's signer set holds (#1233). */
 type OwnRotation = FailedHotKeyRotation & { commitment: string };
 
-/** Rejects when the rows cannot be read; a key whose commitment cannot be derived is skipped. */
-async function findOwnRotation(accountPublicKey: string, onChainCommitment: string): Promise<OwnRotation | undefined> {
+/**
+ * Find this device's own Failed rotation whose new key is a member of the on-chain signer set, in
+ * any slot. Rejects when the rows cannot be read; a key whose commitment cannot be derived is skipped.
+ */
+async function findOwnRotation(
+  accountPublicKey: string,
+  onChainSigners: readonly string[]
+): Promise<OwnRotation | undefined> {
   for (const row of await findFailedHotKeyRotations(accountPublicKey)) {
     const commitment = await commitmentFromPublicKeyHex(row.newHotPublicKey).catch(() => undefined);
-    if (commitment !== undefined && sameCommitment(commitment, onChainCommitment)) return { ...row, commitment };
+    if (commitment !== undefined && onChainSigners.some(signer => sameCommitment(signer, commitment))) {
+      return { ...row, commitment };
+    }
   }
   return undefined;
 }
@@ -1732,6 +1797,8 @@ async function attemptColdReRegisterSelfHeal(
   let evicted = false;
   let failed = false;
   let poisoned = false;
+  // The Guardian rejected the cold key's own read, before any `/configure` (see `'signers-rejected'`).
+  let signersRejected = false;
   try {
     // getAccount needs no syncState here: buildColdMultisigService only reads the
     // COLD commitment (stable across the rotation), and
@@ -1810,6 +1877,8 @@ async function attemptColdReRegisterSelfHeal(
         // was still inside WASM, and the loop's fuse feed then classified the
         // ORIGINAL 401 and zeroed the eviction count. Hand it back.
         if (isWasmClientPoisonedError(e)) throw e;
+        // The Guardian rejected the cold key: the outer catch answers it, as it does for the load.
+        if (isGuardianAuthRejection(e)) throw e;
         // The canonicalization refusal is an answer, not a failed hold.
         if (isGuardianCanonicalizationError(e)) {
           console.warn(
@@ -1846,10 +1915,11 @@ async function attemptColdReRegisterSelfHeal(
     // `selfHealLedger`, so SELF_HEAL_MAX_ATTEMPTS never accumulates and the
     // livelock is unbounded).
     //
-    // The on-chain signer set is the arbiter: signer slot 0 is the hot key by
-    // convention ([hot, cold] — see guardian/account.ts). If it no longer matches
-    // this device's key, this device did not lose authorization to a stale
-    // allowlist — it was rotated out, and there is nothing here to repair.
+    // The on-chain signer set is the arbiter, by MEMBERSHIP: the set can hold
+    // more than one hot key, and a membership change moves the slots, so no slot
+    // is this device's by position. If no slot holds this device's key, this
+    // device did not lose authorization to a stale allowlist — it was rotated
+    // out, and there is nothing here to repair.
     // Fails CLOSED on an unread commitment, exactly like the missing-registration
     // guard: a guard over write authority cannot treat "I could not tell" as
     // permission. This path is the more dangerous of the two by its own comment
@@ -1867,19 +1937,17 @@ async function attemptColdReRegisterSelfHeal(
     // the heal quietly refused. Same shape, and same fix, as the
     // missing-registration snapshot. Bounded and labelled for the same reason as
     // every other hold this ~3 s loop takes.
-    const onChainHot = await withWasmClientLock(async hold => {
+    const onChainSigners = await withWasmClientLock(async hold => {
       const sdkAccount = await midenClientProxy.getAccount(account.publicKey);
-      if (!sdkAccount) return undefined;
+      if (!sdkAccount) return [];
       assertWasmHoldCurrent(hold, 'guardian cold re-register, after the account read');
-      return getSignerDetailsFromAccount(sdkAccount, false).catch(hotError => {
-        console.warn(`[Guardian Sync] could not read the on-chain hot signer for ${account.publicKey}:`, hotError);
-        return undefined;
-      });
+      // The full set; an empty one is an unread one.
+      return getSignerCommitmentsFromAccount(sdkAccount);
     }, GUARDIAN_READ_LOCK_OPTIONS);
     // TRANSIENT on either unreadable commitment: this device failing to look is not a finding about
     // the account. Spending an attempt on it would let three read failures exhaust a budget that can
     // only be reset by a successful sync, which the stale allowlist is precisely what prevents.
-    if (!onChainHot) {
+    if (onChainSigners.length === 0) {
       console.warn(
         `[Guardian Sync] not self-healing ${account.publicKey}: could not read the hot-signer commitment on ` +
           `chain, so this device cannot show it is still the account's signer.`
@@ -1903,17 +1971,27 @@ async function attemptColdReRegisterSelfHeal(
         return 'refused-transiently';
       }
     }
-    if (!localHot || !sameCommitment(localHot, onChainHot.commitment)) {
-      // Slot 0 may name this device's own rotation, one that landed after its row failed. It is finished
+    // This device is rotated out only when NO slot holds its hot key. A record that names its cold key
+    // as hot holds no everyday key at all: the recovery slot is on every account, so its membership says
+    // nothing about this device, and only its own rotation is something to finish (#1233).
+    const hotIsCold =
+      account.hotPublicKey !== undefined &&
+      account.coldPublicKey !== undefined &&
+      stripHexPrefix(account.hotPublicKey).toLowerCase() === stripHexPrefix(account.coldPublicKey).toLowerCase();
+    const ownLocalHot = localHot;
+    const localIsMember =
+      !hotIsCold && ownLocalHot !== undefined && onChainSigners.some(signer => sameCommitment(signer, ownLocalHot));
+    if (!localIsMember) {
+      // The set may hold this device's own rotation, one that landed after its row failed. It is finished
       // only on the signer set the re-register reads from the account it verified against the chain,
       // never on this match alone (#1233).
       try {
-        rotation = await findOwnRotation(account.publicKey, onChainHot.commitment);
+        rotation = await findOwnRotation(account.publicKey, onChainSigners);
       } catch (readError) {
         console.warn(`[Guardian Sync] not self-healing ${account.publicKey}: could not read its rotations:`, readError);
         return 'refused-transiently';
       }
-      if (!rotation && keyless) {
+      if (!rotation && (keyless || hotIsCold)) {
         console.warn(
           `[Guardian Sync] not self-healing ${account.publicKey}: it has no everyday key to repair until its own ` +
             `rotation lands.`
@@ -1922,9 +2000,9 @@ async function attemptColdReRegisterSelfHeal(
       }
       if (!rotation) {
         console.warn(
-          `[Guardian Sync] not self-healing ${account.publicKey}: this device's hot key is no longer the ` +
-            `account's on-chain signer (it was rotated to another device). Re-registering would revoke ` +
-            `the device that now owns the account.`
+          `[Guardian Sync] not self-healing ${account.publicKey}: no on-chain signer holds this device's hot ` +
+            `key any more (it was rotated out by another device). Re-registering would revoke ` +
+            `the devices that now hold the account.`
         );
         // The verdict is persisted so the wallet can SAY so: without it this device
         // looks healthy between ticks (reads never touch the guardian) and every
@@ -1935,10 +2013,11 @@ async function attemptColdReRegisterSelfHeal(
         // turn a permanent verdict into a failed attempt that re-asks the guardian next cooldown.
         if (account.hotPublicKey) {
           try {
+            // Evidence only: the first signer the chain names, since no slot holds this device's key.
             await zustandProvider.markHotKeyRotatedOut?.(
               account.publicKey,
               account.hotPublicKey,
-              onChainHot.commitment
+              stripHexPrefix(onChainSigners[0] ?? '')
             );
           } catch (markError) {
             console.warn(`[Guardian Sync] could not record that ${account.publicKey} was rotated out:`, markError);
@@ -1950,7 +2029,7 @@ async function attemptColdReRegisterSelfHeal(
         return 'refused-permanently';
       }
       console.warn(
-        `[Guardian Sync] ${account.publicKey}'s on-chain hot signer is this device's own rotation; ` +
+        `[Guardian Sync] ${account.publicKey}'s on-chain signer set holds this device's own rotation; ` +
           `re-registering the chain's state to finish it`
       );
     }
@@ -2031,7 +2110,17 @@ async function attemptColdReRegisterSelfHeal(
       );
       return 'refused-transiently';
     }
-    if (isGuardianStateNotOnChain(e)) {
+    if (!attempted && isGuardianAuthRejection(e)) {
+      // The cold key signs only the service load and the adopt read before the push. A stale allowlist
+      // keeps the cold key, so this rejection means the Guardian's record names none of this account's
+      // signers. The record cannot be read, so the caller registers without a Guardian read.
+      signersRejected = true;
+      console.warn(
+        `[Guardian Sync] the Guardian rejected the cold key of ${account.publicKey} too: its record does not ` +
+          `name this account's signers`,
+        e
+      );
+    } else if (isGuardianStateNotOnChain(e)) {
       stateNotOnChain = true;
       console.warn(
         `[Guardian Sync] not re-registering ${account.publicKey} yet: its Guardian's node does not hold this state`,
@@ -2043,7 +2132,8 @@ async function attemptColdReRegisterSelfHeal(
       console.warn(`[Guardian Sync] cold re-register self-heal failed for ${account.publicKey}:`, e);
     }
   } finally {
-    if (!poisoned) {
+    // The fallback owns the shared fuse after a cold-read rejection.
+    if (!poisoned && (!signersRejected || finishOnly)) {
       if (evicted) {
         noteSyncWatchdogEviction(fuseKey);
       } else if (failed) {
@@ -2053,6 +2143,8 @@ async function attemptColdReRegisterSelfHeal(
       }
     }
   }
+  // The finisher has no 401 to repair, so only the sync loop's call asks for the other registration.
+  if (signersRejected && !finishOnly) return 'signers-rejected';
   // Also after a push that failed once it started: the push starts only after the chain check, so the
   // set still stands, as completion swaps when its re-register fails.
   const finishing = rotation;
@@ -2589,14 +2681,19 @@ async function runGuardianAccountsSync(generation: number): Promise<void> {
       // canonicalization — so a transient 401 clears on its own. Only after the
       // 401 has PERSISTED (the persistence gate + `selfHealLedger`) do we cold-re-register
       // to repair a genuinely-stale allowlist, and only a bounded number of
-      // times.
-      if (isGuardianAuthRejection(error)) {
-        // A 401 is the server answering — the guardian is up. It also proves the
-        // operator HAS this account (it knows the account and rejects the
-        // signer), so any unknown-account streak is broken.
-        clearGuardianServerFailures(account.publicKey);
+      // times. A build that cannot find this device's hot signer reaches the same
+      // budgeted heal: its chain-verified membership check decides the verdict.
+      const hotSignerMissing = isHotKeySignerMissingError(error);
+      if (hotSignerMissing || isGuardianAuthRejection(error)) {
+        if (!hotSignerMissing) {
+          // A 401 is the server answering — the guardian is up. It also proves the
+          // operator HAS this account (it knows the account and rejects the
+          // signer), so any unknown-account streak is broken. A local build
+          // refusal reached no server and provides neither fact.
+          clearGuardianServerFailures(account.publicKey);
+          consecutiveUnknownAccount.delete(account.publicKey);
+        }
         clearGuardianServiceFor(account.publicKey);
-        consecutiveUnknownAccount.delete(account.publicKey);
         const fails = (consecutiveAuthFailures.get(account.publicKey) ?? 0) + 1;
         consecutiveAuthFailures.set(account.publicKey, fails);
         const healSubject = { accountPublicKey: account.publicKey, endpoint: canonicalGuardianEndpoint(endpoint) };
@@ -2631,16 +2728,27 @@ async function runGuardianAccountsSync(generation: number): Promise<void> {
             // callee can tell a parked node from a trap.
             break;
           }
-          attempt.settle(
-            outcome === 'attempted' ? 'charged' : outcome === 'refused-permanently' ? 'closed' : 'refunded'
-          );
-          // Budget spent (or closed): the 401 is now permanent as far as this
-          // wallet is concerned, and nothing else would ever say so on screen.
-          // Reachable only from outcomes that are ACTUALLY about the operator -
-          // `'evicted'` returns above precisely so a local WASM failure cannot
-          // reach this line and accuse a healthy guardian.
-          if (selfHealLedger.budgetSpent(healSubject)) {
-            markGuardianUnrepairable(account.publicKey, 'the operator keeps rejecting this device');
+          if (outcome === 'signers-rejected') {
+            // The Guardian's record names none of this account's signers, so no key of this device can
+            // read it. The cold heal pushed nothing, so its attempt is refunded. The registration that needs no Guardian read
+            // has its own budget and guards: this device's key is the account's hot signer, the operator
+            // serves the Guardian key the account names, and the chain holds this device's state.
+            attempt.settle('refunded');
+            if (!(await passMayRecord(generation, account.publicKey, endpoint))) continue;
+            if (await attemptMissingRegistrationSelfHeal(account, healFuseKey, 'signers-rejected')) break;
+            noteLocalProbeFailure(healFuseKey);
+          } else {
+            attempt.settle(
+              outcome === 'attempted' ? 'charged' : outcome === 'refused-permanently' ? 'closed' : 'refunded'
+            );
+            // Budget spent (or closed): the 401 is now permanent as far as this
+            // wallet is concerned, and nothing else would ever say so on screen.
+            // Reachable only from outcomes that are ACTUALLY about the operator -
+            // `'evicted'` returns above precisely so a local WASM failure cannot
+            // reach this line and accuse a healthy guardian.
+            if (selfHealLedger.budgetSpent(healSubject)) {
+              markGuardianUnrepairable(account.publicKey, 'the operator keeps rejecting this device');
+            }
           }
         }
       } else if (isGuardianRateLimited(error)) {
@@ -2752,7 +2860,7 @@ async function runGuardianAccountsSync(generation: number): Promise<void> {
       // The fuse lights below the outage threshold and a fused account skips this catch until its next probe, half an
       // hour away, so a silent Guardian would otherwise reach the switch-guardian prompt only an hour later.
       if (guardianTimedOut && isSyncFused(fuseKey)) {
-        armGuardianOutage(account.publicKey, 'its requests keep timing out');
+        armGuardianOutage(account.publicKey, 'request_timeout_fuse', 'its requests keep timing out');
       }
       console.error(`[Guardian Sync] Error syncing Guardian account ${account.publicKey}:`, error);
     }

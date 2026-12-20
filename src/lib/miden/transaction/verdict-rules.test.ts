@@ -70,9 +70,12 @@ describe('canAwaitVerdict', () => {
     ['execute', { type: 'execute' }, true],
     ['Agglayer bridged-send', { type: 'bridged-send', extraInputs: { provider: 'agglayer' } }, true],
     ['USDCx bridged-send', { type: 'bridged-send', extraInputs: { provider: 'usdcx' } }, true],
+    ['NEAR Intents bridged-send', { type: 'bridged-send', extraInputs: { provider: 'near-intents' } }, true],
     ['Epoch bridged-send', { type: 'bridged-send', extraInputs: { provider: 'epoch' } }, false],
     ['bridged-send with no provider', { type: 'bridged-send' }, false],
     ['earn-deposit', { type: 'earn-deposit' }, false],
+    ['register-name', { type: 'register-name' }, true],
+    ['a restored register-name', { type: 'register-name', restoredFromBackup: true }, false],
     ['switch-guardian', { type: 'switch-guardian' }, false],
     ['a restored send', { type: 'send', restoredFromBackup: true }, false],
     ['a rotation-funding claim', { type: 'consume', rotationFunding: true }, false]
@@ -203,6 +206,63 @@ describe('upsertEvidenceEntry', () => {
     expect(entries[0]).toEqual(provable());
     expect(warn).toHaveBeenCalled();
     warn.mockRestore();
+  });
+
+  // The order rides the stamp of the attempt that submits it, so it is recorded once and whole.
+  it('records a swap order as a pair, once, and never half of one', () => {
+    let entries = upsertEvidenceEntry(undefined, 'a1', { source: 'pin' }, NOW);
+    entries = upsertEvidenceEntry(
+      entries,
+      'a1',
+      { source: 'stage', evidence: { transactionId: hex(1), orderId: '42', orderNoteId: hex(9) } },
+      NOW
+    );
+    expect(entries[0]).toMatchObject({ transactionId: hex(1), orderId: '42', orderNoteId: hex(9) });
+    entries = upsertEvidenceEntry(
+      entries,
+      'a1',
+      { source: 'stage', evidence: { orderId: '7', orderNoteId: hex(8) } },
+      NOW
+    );
+    expect(entries[0]).toMatchObject({ orderId: '42', orderNoteId: hex(9) });
+    const half = upsertEvidenceEntry(undefined, 'a1', { source: 'stage', evidence: { orderId: '42' } }, NOW);
+    expect(half[0]).not.toHaveProperty('orderId');
+  });
+
+  // The private notes narrow the stamp's own note list, so both come from one stamp.
+  it('takes privateOutputNoteIds only with the first outputNoteIds it records, and never from a later stamp', () => {
+    let entries = upsertEvidenceEntry(undefined, 'a1', { source: 'pin' }, NOW);
+    entries = upsertEvidenceEntry(
+      entries,
+      'a1',
+      { source: 'stage', evidence: { outputNoteIds: [hex(5), hex(6)], privateOutputNoteIds: [hex(6)] } },
+      NOW
+    );
+    expect(entries[0]).toMatchObject({ outputNoteIds: [hex(5), hex(6)], privateOutputNoteIds: [hex(6)] });
+    entries = upsertEvidenceEntry(
+      entries,
+      'a1',
+      { source: 'stage', evidence: { outputNoteIds: [hex(7)], privateOutputNoteIds: [hex(7)] } },
+      NOW
+    );
+    expect(entries[0]).toMatchObject({ outputNoteIds: [hex(5), hex(6)], privateOutputNoteIds: [hex(6)] });
+    // A list that names its notes without their types stays unknown, and a later stamp cannot fill it in.
+    entries = upsertEvidenceEntry(undefined, 'a2', { source: 'stage', evidence: { outputNoteIds: [hex(5)] } }, NOW);
+    entries = upsertEvidenceEntry(
+      entries,
+      'a2',
+      { source: 'stage', evidence: { outputNoteIds: [hex(5)], privateOutputNoteIds: [hex(5)] } },
+      NOW
+    );
+    expect(entries[0]).not.toHaveProperty('privateOutputNoteIds');
+    // Never on its own: an entry whose note list is unknown keeps the private list unknown too.
+    const alone = upsertEvidenceEntry(
+      undefined,
+      'a3',
+      { source: 'stage', evidence: { privateOutputNoteIds: [] } },
+      NOW
+    );
+    expect(alone[0]).not.toHaveProperty('privateOutputNoteIds');
   });
 
   it('lets an error-text id fill only an entry without one', () => {

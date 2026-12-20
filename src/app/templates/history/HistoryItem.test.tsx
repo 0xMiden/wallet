@@ -1,16 +1,19 @@
 import React from 'react';
 
-import { render, screen, fireEvent } from '@testing-library/react';
+import { act, render, screen, fireEvent } from '@testing-library/react';
 
+import { paymentTracking } from 'lib/one-click/testing/payment-tracking';
 import { isMobile } from 'lib/platform';
 
 import HistoryItem from './HistoryItem';
-import { bridgeRowDisplay, isFaucetRequest } from './transactionUtils';
+import { bridgeRowDisplay, isBridgeInEntry, isFaucetRequest } from './transactionUtils';
 
 // `react-i18next` pulls in the full i18n runtime; stub `useTranslation` so
 // `t(key)` echoes `t:<key>` back and we can assert which label branch rendered.
+// The mock keeps its interpolation arguments so tests can assert what each label was given.
+const mockT = jest.fn((key: string, _options?: Record<string, unknown>) => `t:${key}`);
 jest.mock('react-i18next', () => ({
-  useTranslation: () => ({ t: (key: string) => `t:${key}` })
+  useTranslation: () => ({ t: mockT })
 }));
 
 // `useAppEnv` reads a module-scoped holder so individual tests can flip
@@ -89,6 +92,8 @@ jest.mock('./TransactionIcon', () => ({
 jest.mock('./transactionUtils', () => ({
   isFaucetRequest: jest.fn(() => false),
   bridgeRowDisplay: jest.fn(),
+  bridgeInRowDisplay: jest.requireActual('./transactionUtils').bridgeInRowDisplay,
+  nextNearIntentsEntryExpiryAt: jest.requireActual('./transactionUtils').nextNearIntentsEntryExpiryAt,
   bridgeBadgeStatusOf: jest.requireActual('./transactionUtils').bridgeBadgeStatusOf,
   hasOwnBridgeBadge: jest.requireActual('./transactionUtils').hasOwnBridgeBadge,
   isReceiveEntry: jest.requireActual('./transactionUtils').isReceiveEntry,
@@ -121,14 +126,58 @@ const contentRoot = (container: HTMLElement) => container.querySelector('div.py-
 
 beforeEach(() => {
   mockCompact = false;
+  mockT.mockClear();
   mockIsMobile.mockReturnValue(false);
   mockIsFaucetRequest.mockReturnValue(false);
 });
 
 describe('HistoryItem', () => {
+  it('titles a recovered add-device row as an added device', () => {
+    render(
+      <HistoryItem entry={makeEntry({ guardianRecovered: true, txType: 'replace-hot-key', hotKeyAdded: true })} />
+    );
+    expect(screen.getByText('t:guardianHistoryDeviceAdded')).toBeInTheDocument();
+    expect(screen.queryByText('t:guardianHistoryDeviceReplaced')).not.toBeInTheDocument();
+  });
+
+  it('titles a recovered revocation as a revoked device', () => {
+    render(
+      <HistoryItem
+        entry={makeEntry({
+          guardianRecovered: true,
+          txType: 'replace-hot-key',
+          revokedSignerCommitment: `0x${'ab'.repeat(32)}`
+        })}
+      />
+    );
+    expect(screen.getByText('t:deviceRevoked')).toBeInTheDocument();
+  });
+
   it('titles a legacy row with no stored message by its action', () => {
     render(<HistoryItem entry={makeEntry({ message: undefined, txType: 'send' })} />);
     expect(screen.getByText('t:sent')).toBeInTheDocument();
+  });
+
+  it('shows an unconfirmed Epoch Receive quote without a positive credit', () => {
+    mockCompact = true;
+    render(
+      <HistoryItem
+        entry={makeEntry({
+          txType: 'bridged-receive',
+          transactionIcon: 'RECEIVE',
+          bridgeInProvider: 'epoch',
+          bridgeInPhase: 'failed',
+          bridgeInWalletReplyUnconfirmed: true,
+          isUnconfirmed: true,
+          amount: '5',
+          token: 'USDC'
+        })}
+      />
+    );
+
+    expect(screen.getByText('t:notConfirmed')).toBeInTheDocument();
+    expect(screen.queryByText('+5')).not.toBeInTheDocument();
+    expect(screen.getByText('5')).not.toHaveClass('text-positive-tint-ink');
   });
 
   it('shows a bridge row output under its label', () => {
@@ -146,6 +195,61 @@ describe('HistoryItem', () => {
     render(<HistoryItem entry={makeEntry({ txType: 'bridged-send' })} fullHistory lastEntry={false} />);
 
     expect(screen.getByText('4.98 Test Epoch USDC')).toBeInTheDocument();
+  });
+
+  it('shows a NEAR Intents send with the quoted destination amount, its symbol and the destination chain', () => {
+    mockBridgeRowDisplay.mockImplementation(jest.requireActual('./transactionUtils').bridgeRowDisplay);
+
+    render(
+      <HistoryItem
+        entry={makeEntry({
+          txType: 'bridged-send',
+          token: 'MUSDC',
+          amount: '5',
+          bridgeProvider: 'near-intents',
+          bridgeDestinationNetwork: -1,
+          bridgeDestinationChain: { id: 'sol', name: 'Solana' },
+          oneClickTracking: {
+            direction: 'miden-to-evm',
+            phase: 'processing',
+            destinationAsset: { assetId: 'sol-sol', blockchain: 'sol', symbol: 'SOL', decimals: 9 },
+            quote: { quote: { amountOutFormatted: '2.5' } }
+          }
+        })}
+        fullHistory
+        lastEntry={false}
+      />
+    );
+
+    expect(screen.getByText('2.5 SOL')).toBeInTheDocument();
+    expect(screen.queryByText('5 SOL')).not.toBeInTheDocument();
+    expect(screen.getByText('t:bridgeRowTitle')).toBeInTheDocument();
+    expect(screen.getByText('t:bridgeRowVia')).toBeInTheDocument();
+    expect(mockT).toHaveBeenCalledWith('bridgeRowTitle', { from: 'MUSDC', to: 'SOL' });
+    expect(mockT).toHaveBeenCalledWith('bridgeRowVia', { provider: '1Click', network: 'Solana' });
+  });
+
+  it('shows no destination amount for a NEAR Intents send without a destination quote', () => {
+    mockBridgeRowDisplay.mockImplementation(jest.requireActual('./transactionUtils').bridgeRowDisplay);
+
+    render(
+      <HistoryItem
+        entry={makeEntry({
+          txType: 'bridged-send',
+          token: 'MUSDC',
+          amount: '5',
+          bridgeProvider: 'near-intents',
+          bridgeDestinationNetwork: -1,
+          bridgeDestinationChain: { id: 'sol', name: 'Solana' },
+          bridgeOutputSymbol: 'SOL'
+        })}
+        fullHistory
+        lastEntry={false}
+      />
+    );
+
+    expect(screen.queryByText(/ SOL$/)).not.toBeInTheDocument();
+    expect(screen.getByText('t:bridgeRowTitle')).toBeInTheDocument();
   });
 
   it.each([
@@ -471,6 +575,15 @@ describe('HistoryItem', () => {
     expect(screen.getByTestId('earn-deposit-status')).toHaveTextContent('t:pending');
   });
 
+  it.each(['Deposited to lending', 'Deposited to Earn'])(
+    'localizes the completed Earn deposit label stored as %s',
+    message => {
+      render(<HistoryItem entry={makeEntry({ txType: 'earn-deposit', message, earnDepositStatus: 'confirmed' })} />);
+      expect(screen.getByText('t:earnDepositRowTitle')).toBeInTheDocument();
+      expect(screen.queryByText(message)).toBeNull();
+    }
+  );
+
   it('shows a failed lending leg', () => {
     const entry = makeEntry({ txType: 'earn-deposit', earnDepositStatus: 'failed', message: 'Depositing' });
 
@@ -581,5 +694,58 @@ describe('HistoryItem', () => {
       expect(line).not.toContainElement(screen.getByText(/earnWithdrawStatusDelivering/));
       expectCappedColumn([line]);
     });
+  });
+});
+
+describe('HistoryItem for a NEAR Intents deposit into Miden (#2514)', () => {
+  const deadline = Date.parse(paymentTracking().fundingDeadline ?? '');
+  const deposit = (tracking: Parameters<typeof paymentTracking>[0] = {}) =>
+    makeEntry({
+      txType: 'bridged-receive',
+      token: 'USDCx',
+      bridgeInProvider: 'near-intents',
+      bridgeInPhase: 'delivering',
+      bridgeInOutputAmount: '45.91',
+      bridgeInOutputSymbol: 'USDCx',
+      bridgeInSourceSymbol: 'USDC',
+      oneClickTracking: paymentTracking(tracking)
+    });
+
+  beforeEach(() => {
+    jest.mocked(isBridgeInEntry).mockImplementation(entry => entry.txType === 'bridged-receive');
+  });
+
+  afterEach(() => {
+    jest.mocked(isBridgeInEntry).mockImplementation(() => false);
+    jest.useRealTimers();
+  });
+
+  it('reads Waiting for deposit with its amount before the deadline, then Expired with no amount at the deadline', () => {
+    jest.useFakeTimers();
+    jest.setSystemTime(deadline - 1_000);
+
+    render(<HistoryItem entry={deposit()} />);
+
+    expect(screen.getByText('t:oneClickStatusPendingDeposit')).toBeInTheDocument();
+    expect(screen.getByText('45.91 USDCx')).toBeInTheDocument();
+
+    // No data changes at the deadline: the row's own timer draws it again.
+    act(() => {
+      jest.advanceTimersByTime(1_000);
+    });
+
+    expect(screen.getByText('t:statusExpired')).toBeInTheDocument();
+    expect(screen.queryByText('t:oneClickStatusPendingDeposit')).not.toBeInTheDocument();
+    expect(screen.queryByText('45.91 USDCx')).not.toBeInTheDocument();
+  });
+
+  it('keeps Pending and the amount once 1Click saw the deposit, past the deadline', () => {
+    jest.useFakeTimers();
+    jest.setSystemTime(deadline + 60_000);
+
+    render(<HistoryItem entry={deposit({ phase: 'processing', providerStatus: 'PROCESSING' })} />);
+
+    expect(screen.getByText('t:pending')).toBeInTheDocument();
+    expect(screen.getByText('45.91 USDCx')).toBeInTheDocument();
   });
 });

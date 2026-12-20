@@ -1,6 +1,7 @@
-import { Note, TransactionResult } from '@miden-sdk/miden-sdk/lazy';
+import { TransactionResult } from '@miden-sdk/miden-sdk/lazy';
 
 import { sameTxHash } from 'lib/agglayer/status';
+import { signalTransactionCompleted } from 'lib/backup/adopt-signal';
 import { earnWithdrawExecutionIdentity, validateEarnWithdrawPreparedExecution } from 'lib/epoch/earn-withdraw-policy';
 import {
   matchesEarnDepositIntent,
@@ -8,6 +9,9 @@ import {
   type ExpectedEarnDepositIntent,
   type ExpectedEarnWithdrawIntent
 } from 'lib/epoch/intent-key';
+import { getMessage } from 'lib/i18n/core';
+import { deleteEphemeralClaimSecret } from 'lib/miden/claim-links/ephemeral-secrets';
+import type { IConsumeClaimPacketLink } from 'lib/miden/claim-links/types';
 import { clearGuardianServiceFor, type GuardianAccountProvider } from 'lib/miden/front/guardian-manager';
 import { MultisigService } from 'lib/miden/guardian';
 import {
@@ -25,9 +29,9 @@ import {
 } from 'lib/miden/guardian/post-switch-state';
 import { rotationVerdict } from 'lib/miden/guardian/rotation-verdict';
 import * as Repo from 'lib/miden/repo';
-import type { BridgeReceiveFailureSource } from 'lib/telemetry/bridge-receive-failure';
+import { readRecordedBridgeSourceRoute, type BridgeReceiveFailureSource } from 'lib/telemetry/bridge-receive-failure';
 import { classifyError } from 'lib/telemetry/classify';
-import { annotateCrash, withCompletionStep, type CompletionGuard } from 'lib/telemetry/crash-diagnostics';
+import { withCompletionStep } from 'lib/telemetry/crash-diagnostics';
 import { reportOperation } from 'lib/telemetry/report-operation';
 import { reportTransactionFailure } from 'lib/telemetry/transaction-failure';
 import { elapsedMsSince, operationOfType, stepOfStage } from 'lib/telemetry/transaction-operation';
@@ -42,9 +46,21 @@ import {
   stampPostSubmitStage,
   swapOrderExpiresAt,
   undeliveredDisplayMessage,
-  updateTransactionStatus
+  updateTransactionStatus,
+  verifiedLandingRowFields
 } from './helper';
+import { hotKeyActivationMessage } from './hot-key-rotation-residual';
 import { ensureGuardianProcedureThresholds } from './initiate';
+import {
+  bridgedSendCompletionRead,
+  consumeCompletionRead,
+  customCompletionRead,
+  earnDepositCompletionRead,
+  keptOrThrow,
+  sendCompletionRead,
+  swapCompletionRead
+} from './landed-completion-reads';
+import { keptValue, landedFee, readLandedResultFields } from './landed-result-fields';
 import { orderFromSavedRequest } from './pinned-replay-check';
 import {
   TERMINAL_STATUS_WRITE_ATTEMPTS,
@@ -52,7 +68,6 @@ import {
   writeCommittedCompleted
 } from './terminal-write';
 import { adoptBridgeDeliveries } from '../activity/bridge-in';
-import { feeFieldsFromResult } from '../activity/fee';
 import { splitLandedOutputNotes } from '../activity/fee-notes';
 import { interpretTransactionResult } from '../activity/helpers';
 import { compareAccountIds } from '../activity/utils';
@@ -61,113 +76,58 @@ import {
   BridgedSendTransaction,
   EarnDepositTransaction,
   IBridgeClaimStatus,
+  IBridgeProvider,
   IBridgedReceiveExtraInputs,
   IBridgedReceivePhase,
   IBridgedSendExtraInputs,
-  IConsumedAssetTotal,
   IConsumeSwapSettleExtraInputs,
   IEarnDepositExtraInputs,
   IEarnWithdrawExtraInputs,
   IEarnWithdrawPhase,
   IEarnWithdrawPreparedExecution,
+  IConsumeMidenNameExtraInputs,
+  IMidenNameClaimLink,
   INoteDeliveryState,
+  IRegisterNameExtraInputs,
   isOpenSettlementClaim,
   ITransaction,
   ITransactionStatus,
+  MidenNamePhase,
   ReplaceHotKeyTransaction,
   SendTransaction,
   SwapTransaction,
   SwitchGuardianTransaction,
   UpdateProcedureThresholdTransaction
 } from '../db/types';
-import { isPrivateNoteType, toNoteTypeString } from '../helpers';
-import { swapOrderOf } from '../sdk/apply-after-submit';
-import { getBech32AddressFromAccountId, sameWalletAccountId } from '../sdk/helpers';
+import { bindMidenNameClaimRegistration } from '../name/registrations';
+import { recordedSwapOrder, swapOrderOf } from '../sdk/apply-after-submit';
+import { sameWalletAccountId } from '../sdk/helpers';
 import { retireLandedTrap } from '../sdk/landed-trap-retirement';
 import { assertWasmHoldCurrent, withWasmClientLock } from '../sdk/miden-client';
 import { isPoisonedPipeline } from '../sdk/sdk-error-code';
+import { isWasmClientPoisonedError } from '../sdk/wasm-client-poison';
+import { isPrivateSwapOrder } from '../swap/order-note-type';
 import { isRecoveredSwapOrder } from '../swap/recovered-order';
-import { NoteTypeEnum } from '../types';
 
 export const completeCustomTransaction = async (transaction: ITransaction, result: TransactionResult) => {
-  const executedTx = result.executedTransaction();
-  // Fee note excluded, like the other two paths that walk output notes: the loop below
-  // RELAYS every private note to `transaction.secondaryAccountId`, a recipient named by
-  // the requesting site, so a fee note reaching it would be sent to the user's
-  // counterparty. Consistent with `extractFullNote` and `completeSwapTransaction`.
-  const { userNotes: outputNotes } = splitLandedOutputNotes(result, transaction.id);
-
-  // Every private note this transaction produced, with the id it is owed under. Collected
-  // first so the relays below are a flat sequence: the commit wait then happens ONCE,
-  // after them, rather than once per note inside the loop.
-  const notesToRelay: { noteId: string; fullNote: Note }[] = [];
-
-  // How many of this transaction's private notes cannot be shown to have reached
-  // the transport. Counted across BOTH phases - conversion and relay - because a
-  // note that could not even be turned into a relayable note is as undelivered as
-  // one whose relay was rejected, and dropping either with only a console line is
-  // how a note goes missing without a trace.
-  //
-  // A count rather than a flag so the row can say how many, which is the difference
-  // between a user knowing one note of several is stuck and assuming the whole
-  // transaction failed.
-  let undeliveredNotes = 0;
-  // Every private note, relayable or not, since `noteDelivery` and the label cover them all.
-  const relayNoteIds: string[] = [];
-  // Read before `interpretTransactionResult`, which puts the input note's sender in `secondaryAccountId` on a consume.
-  const relayRecipientId = transaction.secondaryAccountId;
-  // Owed notes no relay can ever carry.
-  const relayDeadNoteIds: string[] = [];
-
-  for (const note of outputNotes) {
-    // Only care about private notes
-    if (toNoteTypeString(note.metadata().noteType()) !== NoteTypeEnum.Private) {
-      continue;
-    }
-    const noteId = note.id().toString();
-    relayNoteIds.push(noteId);
-
-    if (!transaction.secondaryAccountId) {
-      // The recipient is supplied by the requesting site and is optional, so a
-      // custom request that emits a private note without naming one lands here.
-      // The row then has no recipient, which leaves it inert for the delivery
-      // sweep: there is no one to re-push its notes to.
-      console.error('Missing recipient account id for private note', { txId: transaction.id });
-      undeliveredNotes++;
-      continue;
-    }
-
-    // intoFull() can throw or return undefined. Either way the note is recorded dead:
-    // the sweep re-pushes by id from the same output note record, and a note that
-    // yields no relayable note here yields none there, so pushing it would only
-    // spend attempts.
-    try {
-      const maybeFullNote = note.intoFull();
-      if (!maybeFullNote) {
-        console.error('intoFull() returned undefined for output note', { txId: transaction.id });
-        undeliveredNotes++;
-        relayDeadNoteIds.push(noteId);
-        continue;
-      }
-      notesToRelay.push({ noteId, fullNote: maybeFullNote });
-    } catch (error) {
-      // No lock sees this trap: the read runs after the submit, outside any hold.
-      retireLandedTrap(error, transaction.id, result);
-      console.error('Failed to convert output note into full note', { txId: transaction.id, error });
-      undeliveredNotes++;
-      relayDeadNoteIds.push(noteId);
-      continue;
-    }
-  }
+  // Read before the commit wait and the relays, any of which can replace the client: by the tail when it ran, else
+  // here (`landed-completion-reads.ts`). The writes below use these values, and read the handle themselves only where
+  // a read failed there.
+  const read = keptOrThrow(customCompletionRead(transaction, result));
+  const { executedTx, notesToRelay, relayNoteIds, relayDeadNoteIds, relayRecipientId, landed, interpreted } = read;
+  // Counted across the conversion the read made and the relays below.
+  let undeliveredNotes = read.undeliveredNotes;
+  const landedId = () => keptValue(landed.transactionId) ?? executedTx.id().toHex();
 
   // What the sweep needs to re-push this row's notes if the pipeline stops before its
-  // terminal write: which notes, to whom, and which of them no push can carry.
-  const relayEvidence = () => ({
-    transactionId: executedTx.id().toHex(),
+  // terminal write: which notes, to whom, and which of them no push can carry. Only values the read kept, so an id
+  // that did not read leaves out the id alone.
+  const relayEvidence = {
+    transactionId: keptValue(landed.transactionId),
     relayNoteIds,
     relayRecipientId,
     deadNoteIds: relayDeadNoteIds
-  });
+  };
 
   let noteDelivery: INoteDeliveryState | undefined;
 
@@ -176,9 +136,8 @@ export const completeCustomTransaction = async (transaction: ITransaction, resul
     // the SDK keeps no record of a relay it could not make, so this row is the only
     // durable trace that a note is owed, and what the delivery sweep retries from.
     try {
-      await recordNoteDelivery(transaction.id, 'pending', relayEvidence());
+      await recordNoteDelivery(transaction.id, 'pending', relayEvidence);
     } catch (error) {
-      retireLandedTrap(error, transaction.id, result);
       console.warn('Could not record the pending note delivery', { txId: transaction.id, error });
     }
 
@@ -199,7 +158,7 @@ export const completeCustomTransaction = async (transaction: ITransaction, resul
     // and a failed one must not skip either.
     await stampPostSubmitStage(transaction.id, 'confirming');
     try {
-      await midenClientProxy.waitForTransactionCommit(executedTx.id().toHex());
+      await midenClientProxy.waitForTransactionCommit(landedId());
     } catch (error) {
       retireLandedTrap(error, transaction.id, result);
       console.warn('Commit wait failed before relaying private notes; the relay may find no proof', {
@@ -247,20 +206,19 @@ export const completeCustomTransaction = async (transaction: ITransaction, resul
     // Private notes existed but none could be turned into a relayable note.
     noteDelivery = 'undelivered';
     try {
-      await recordNoteDelivery(transaction.id, noteDelivery, relayEvidence());
+      await recordNoteDelivery(transaction.id, noteDelivery, relayEvidence);
     } catch (error) {
-      retireLandedTrap(error, transaction.id, result);
       console.warn('Could not record the note delivery outcome', { txId: transaction.id, error });
     }
   }
 
-  const updatedTransaction = interpretTransactionResult(transaction, result);
+  const updatedTransaction = interpreted ?? interpretTransactionResult({ ...transaction }, result);
   updatedTransaction.completedAt = Math.floor(Date.now() / 1000); // seconds
   // `interpretTransactionResult` carries type/amount/notes but no fee fields, so this
   // route - the `execute` and default transaction types - was the one completion path
   // that recorded no fee, leaving its history row without the fee line every other
   // type shows.
-  Object.assign(updatedTransaction, feeFieldsFromResult(result, transaction.id));
+  Object.assign(updatedTransaction, landedFee(landed));
   // Set explicitly AFTER interpretTransactionResult: that returns the whole
   // pick-time row, which predates every delivery write above and would otherwise
   // hand back the stale (absent) value.
@@ -308,67 +266,158 @@ const orderHasSettleClaim = async (swapOrderTxId: string): Promise<boolean> =>
     .filter(tx => tx.type === 'consume' && tx.extraInputs?.swapSettleKind !== 'reclaim')
     .count()) > 0;
 
-const readConsumeResult = (result: TransactionResult, landing: string) => {
-  const executedTransaction = result.executedTransaction();
-  const inputNotes = executedTransaction.inputNotes().notes();
-  const firstInputNote = inputNotes[0];
-  if (!firstInputNote) {
-    throw refusedCompletion('completeConsumeTransaction: no input notes on executed transaction', 'no_input_notes');
+const midenNameClaimLinksOf = (
+  extraInputs: Partial<IConsumeMidenNameExtraInputs> | undefined
+): IMidenNameClaimLink[] => {
+  const byRegisterTxId = new Map<string, IMidenNameClaimLink>();
+  if (extraInputs?.midenNameClaim) {
+    byRegisterTxId.set(extraInputs.midenNameClaim.registerTxId, extraInputs.midenNameClaim);
   }
-  const note = firstInputNote.note();
-  const sender = getBech32AddressFromAccountId(note.metadata().sender());
-  const asset = note.assets().fungibleAssets()[0];
-  if (!asset) {
-    throw refusedCompletion('completeConsumeTransaction: note has no fungible assets', 'no_fungible_assets');
-  }
-  const faucetId = getBech32AddressFromAccountId(asset.faucetId());
-  // Per-faucet totals over EVERY asset of EVERY consumed note. The queue-time
-  // value the `ConsumeTransaction` constructor wrote is only an estimate (its
-  // `ConsumableNote` inputs carry just the first fungible asset per note), so a
-  // completed row recomputes it here against the executed transaction and stays
-  // consistent with `amount` (which is this list's `faucetId` entry).
-  const totalsByFaucet = new Map<string, bigint>();
-  for (const inputNote of inputNotes) {
-    for (const noteAsset of inputNote.note().assets().fungibleAssets()) {
-      const assetFaucetId = getBech32AddressFromAccountId(noteAsset.faucetId());
-      totalsByFaucet.set(assetFaucetId, (totalsByFaucet.get(assetFaucetId) ?? 0n) + noteAsset.amount());
+  if (extraInputs?.midenNameClaims) {
+    for (const link of Object.values(extraInputs.midenNameClaims)) {
+      byRegisterTxId.set(link.registerTxId, link);
     }
   }
-  const assetTotals: IConsumedAssetTotal[] = Array.from(totalsByFaucet, ([id, total]) => ({
-    faucetId: id,
-    amount: total
-  }));
-  // Only a uniform batch has a single answer, matching the constructor's rule;
-  // otherwise the details card would label a mixed claim by its first note alone.
-  const noteTypes = inputNotes.map(inputNote => toNoteTypeString(inputNote.note().metadata().noteType()));
-  const firstNoteType = noteTypes[0];
-  return {
-    inputNotes,
-    sender,
-    transactionId: executedTransaction.id().toHex(),
-    faucetId,
-    assetTotals,
-    amount: totalsByFaucet.get(faucetId) ?? 0n,
-    uniformNoteType: noteTypes.every(type => type === firstNoteType) ? firstNoteType : undefined,
-    fees: feeFieldsFromResult(result, landing)
-  };
+  return [...byRegisterTxId.values()];
 };
 
-function refusedCompletion(message: string, completionGuard: CompletionGuard): Error {
-  const error = new Error(message);
-  annotateCrash(error, { completionStep: 'result_read', completionGuard });
-  return error;
-}
+/**
+ * Keeps Repo.claimPackets synchronized with active fallback or settled claim/reclaim slots so UI progress,
+ * lucky-random amounts, and the post-restore one-claim-per-wallet guard never get stuck on abandoned slots.
+ */
+export const syncClaimPacketSlotRecords = async (params: {
+  localTxId: string;
+  claimPacketSlots: readonly IConsumeClaimPacketLink[];
+  targetStatus: 'pending' | 'claimed' | 'reclaimed';
+  recordedTxId: string;
+  strict?: boolean;
+}): Promise<void> => {
+  const { localTxId, claimPacketSlots, targetStatus, recordedTxId, strict } = params;
+  if (claimPacketSlots.length === 0) return;
+  const syncSlots = async () => {
+    const firstSlot = claimPacketSlots[0]!;
+    const packet = await Repo.claimPackets.get(firstSlot.packId);
+    if (strict && !packet?.slots.some(slot => slot.status === 'pending' && slot.txId === localTxId)) {
+      throw new Error('The pending Red Packet claim changed before selecting a fallback');
+    }
+    if (!packet) return;
+
+    const now = Date.now();
+    const isClaimRole = packet.role === 'claimed';
+    const isReclaim = targetStatus === 'reclaimed';
+    const touchedNoteIds = new Set(claimPacketSlots.map(s => s.noteId.toLowerCase()));
+    const byNoteId = new Map(claimPacketSlots.map(s => [s.noteId.toLowerCase(), s] as const));
+
+    const retained = packet.slots.filter(
+      slot =>
+        !(
+          !isReclaim &&
+          isClaimRole &&
+          slot.status === 'pending' &&
+          slot.txId === localTxId &&
+          !touchedNoteIds.has(slot.noteId.toLowerCase())
+        )
+    );
+    const presentNoteIds = new Set(retained.map(s => s.noteId.toLowerCase()));
+    if (strict && !isClaimRole && !presentNoteIds.has(firstSlot.noteId.toLowerCase())) {
+      throw new Error('The fallback Red Packet slot is missing');
+    }
+    const updatedSlots = retained.map(slot => {
+      const matched = byNoteId.get(slot.noteId.toLowerCase());
+      if (!matched) return slot;
+      if (
+        strict &&
+        (slot.status === 'claimed' ||
+          slot.status === 'reclaimed' ||
+          (slot.status === 'pending' && slot.txId !== localTxId))
+      ) {
+        throw new Error('The fallback Red Packet slot already has a claim');
+      }
+      return {
+        ...slot,
+        ...(matched.nullifierHex && !slot.nullifier ? { nullifier: matched.nullifierHex } : {}),
+        ...(matched.amount ? { amount: matched.amount } : {}),
+        ...(matched.feeDustAmount !== undefined ? { feeDustAmount: matched.feeDustAmount } : {}),
+        status: targetStatus,
+        ...(targetStatus === 'pending' ? {} : { claimedAt: now }),
+        txId: recordedTxId
+      };
+    });
+
+    if (!isReclaim && isClaimRole) {
+      for (const link of claimPacketSlots) {
+        if (presentNoteIds.has(link.noteId.toLowerCase())) continue;
+        presentNoteIds.add(link.noteId.toLowerCase());
+        updatedSlots.push({
+          index: link.slotIndex,
+          noteId: link.noteId,
+          nullifier: link.nullifierHex ?? '',
+          serialHex: link.serialHex,
+          digestHex: link.digestHex,
+          tag: link.tag,
+          amount: link.amount,
+          ...(link.feeDustAmount !== undefined ? { feeDustAmount: link.feeDustAmount } : {}),
+          status: targetStatus,
+          ...(targetStatus === 'pending' ? {} : { claimedAt: now }),
+          txId: recordedTxId
+        });
+      }
+    }
+
+    await Repo.claimPackets.put({
+      ...packet,
+      updatedAt: now,
+      ...(!isReclaim && isClaimRole
+        ? {
+            claimedSlotIndex: firstSlot.slotIndex,
+            totalAmount: firstSlot.amount
+          }
+        : {}),
+      slots: updatedSlots
+    });
+  };
+  try {
+    await Repo.db.transaction('rw', Repo.claimPackets, syncSlots);
+  } catch (error) {
+    if (strict) throw error;
+    // Non-fatal UI sync update
+  }
+};
 
 export const completeConsumeTransaction = async (id: string, result: TransactionResult) => {
-  const { inputNotes, sender, transactionId, faucetId, assetTotals, amount, uniformNoteType, fees } =
-    await withCompletionStep('result_read', async () => readConsumeResult(result, id));
+  // The tail's read when it ran, else one now; each part rethrows in the step where it always surfaced.
+  const read = consumeCompletionRead(id, result);
+  const { bytes, sender, transactionId, faucetId, assetTotals, amount, uniformNoteType, fees } =
+    await withCompletionStep('result_read', async () => keptOrThrow(read));
 
   const dbTransaction = await withCompletionStep('row_read', () => Repo.transactions.where({ id }).first());
   const reclaimed = compareAccountIds(dbTransaction?.accountId ?? '', sender);
-  const displayMessage = reclaimed ? 'Reclaimed' : 'Received';
+  // A consume that claims one or more Miden Name delivery notes carries links
+  // to their `register-name` rows. Those notes hold non-fungible assets only.
+  const nameClaimInputs: Partial<IConsumeMidenNameExtraInputs> | undefined = dbTransaction?.extraInputs;
+  const midenNameClaims = midenNameClaimLinksOf(nameClaimInputs);
+  let displayMessage = reclaimed ? 'Reclaimed' : 'Received';
+  if (midenNameClaims.length > 0) displayMessage = 'Name received';
+  const claimPacketSlots: IConsumeClaimPacketLink[] | undefined =
+    dbTransaction?.type === 'consume'
+      ? ((dbTransaction.extraInputs?.claimPacketReclaimSlots as IConsumeClaimPacketLink[] | undefined) ??
+        (dbTransaction.extraInputs?.claimPacketClaim
+          ? [dbTransaction.extraInputs.claimPacketClaim as IConsumeClaimPacketLink]
+          : undefined))
+      : undefined;
+  const packetReclaim = Boolean(claimPacketSlots?.length && claimPacketSlots.every(slot => slot.isReclaim === true));
+  if (claimPacketSlots?.length) {
+    displayMessage = packetReclaim ? 'Red Packet reclaimed' : 'Red Packet claimed';
+  }
   const secondaryAccountId = reclaimed ? undefined : sender;
-  const resultBytes = await withCompletionStep('result_serialize', async () => result.serialize());
+  const { resultBytes, deliveries } = await withCompletionStep('result_serialize', async () => keptOrThrow(bytes));
+  const landedNoteIds = packetReclaim
+    ? new Set(keptValue(deliveries)?.map(note => note.id.toLowerCase()) ?? [])
+    : undefined;
+  const settledPacketSlots = landedNoteIds
+    ? claimPacketSlots?.filter(slot => landedNoteIds.has(slot.noteId.toLowerCase()))
+    : claimPacketSlots;
+  const reclaimedSlot = packetReclaim ? settledPacketSlots?.[0] : undefined;
   // A GC purchase consumed the whole sale note, but received only what its fill bought; the rest went back out as
   // the remainder note. The row keeps the amount the fill was quoted at, which the PSWAP script's arithmetic fixes.
   const gcPurchase = dbTransaction?.type === 'consume' ? dbTransaction.extraInputs?.gcPurchase : undefined;
@@ -389,29 +438,34 @@ export const completeConsumeTransaction = async (id: string, result: Transaction
       ...received,
       noteType: uniformNoteType,
       completedAt: Math.floor(Date.now() / 1000), // Convert to seconds.
+      ...(reclaimedSlot && {
+        extraInputs: {
+          ...dbTransaction?.extraInputs,
+          claimPacketReclaimSettlement: {
+            packId: reclaimedSlot.packId,
+            noteIds: [...new Set(settledPacketSlots?.map(slot => slot.noteId.toLowerCase()))]
+          }
+        }
+      }),
       resultBytes
     })
   );
 
-  // A note parked by an EVM→Miden intent, or minted for a tracked deposit, settles its bridge row. Each executed
-  // note goes over by its own first asset: the per-faucet totals above are no single delivery's amount. Must never
-  // fail the consume itself.
+  // Sync ClaimPackets store and purge any ephemeral claim secret once settled.
+  if (claimPacketSlots?.length) deleteEphemeralClaimSecret(id);
+  if (settledPacketSlots?.length) {
+    await syncClaimPacketSlotRecords({
+      localTxId: id,
+      claimPacketSlots: settledPacketSlots,
+      targetStatus: packetReclaim ? 'reclaimed' : 'claimed',
+      recordedTxId: transactionId
+    });
+  }
+
+  // A note parked by an EVM→Miden intent, or minted for a tracked deposit, settles its bridge row. Must never fail the
+  // consume itself.
   try {
-    await adoptBridgeDeliveries(
-      id,
-      inputNotes.map(inputNote => {
-        const executed = inputNote.note();
-        const noteAsset = executed.assets().fungibleAssets()[0];
-        // A note with no fungible asset can only be a registry delivery, which pairs by id alone.
-        if (!noteAsset) return { id: executed.id().toString(), senderAddress: '', faucetId: '' };
-        return {
-          id: executed.id().toString(),
-          senderAddress: getBech32AddressFromAccountId(executed.metadata().sender()),
-          faucetId: getBech32AddressFromAccountId(noteAsset.faucetId()),
-          amount: noteAsset.amount()
-        };
-      })
-    );
+    await adoptBridgeDeliveries(id, keptOrThrow(deliveries));
   } catch (err) {
     retireLandedTrap(err, id, result);
     console.warn('[bridge-in] consume tagging failed (non-fatal)', err);
@@ -448,27 +502,33 @@ export const completeConsumeTransaction = async (id: string, result: Transaction
   } catch (err) {
     console.warn('[swap-settlement] consume stamping failed (non-fatal)', err);
   }
+
+  // Miden Name claim: the name is now in the account, so move each linked
+  // `register-name` row to `owned`. The tracker also gets `owned` from this
+  // consume row, so a failure here must not fail the consume.
+  for (const claim of midenNameClaims) {
+    try {
+      if (!(await patchRegisterNameExtraInputs(claim.registerTxId, { phase: 'owned' }))) {
+        await bindMidenNameClaimRegistration(claim.registerTxId, id, 'completed');
+      }
+    } catch (err) {
+      console.warn('[miden-name] owned patch failed (non-fatal)', err);
+    }
+  }
 };
 
 export const completeSwapTransaction = async (tx: SwapTransaction, result: TransactionResult) => {
-  const executedTx = result.executedTransaction();
-  // The kernel's fee note is an output note of this transaction too. The order is the unique public
-  // note whose recipient script is the PSWAP script, so an unset-aside fee note is not the order.
-  const split = splitLandedOutputNotes(result, tx.id);
-  if (split.userNotes.length === 0) {
-    throw new Error('Swap Transaction Failed');
-  }
-  const fromResult = swapOrderOf(split);
-  // Read before the decode below: it waits on the WASM lock and can retire the client, so the write stores
-  // the values read here, not reads of a result whose handles may no longer answer.
-  const feeFields = feeFieldsFromResult(result, tx.id);
-  const transactionId = executedTx.id().toHex();
-  const resultBytes = result.serialize();
-  // The result named no order, so the saved request's one public PSWAP note does. Any order an earlier
-  // attempt's landing held is dropped below, so it does not stand in. Decoded before the status write;
-  // this runs past submit, outside any hold.
-  const fromRequest = fromResult === undefined ? await orderFromSavedRequest(tx.requestBytes) : undefined;
-  const order = fromResult ?? fromRequest;
+  // In the swap's own order (the split and the order, then the fee, the id and the bytes), before the decode below.
+  const { fromResult, feeFields, transactionId, resultBytes } = keptOrThrow(swapCompletionRead(tx, result));
+  // The result named no order, so the saved request's one public PSWAP note does: the order recorded beside those
+  // bytes, else, on a row that recorded none, a decode of them. Any order an earlier attempt's landing held is dropped
+  // below, so it does not stand in. Decoded before the status write; this runs past submit, outside any hold.
+  const recorded = fromResult === undefined ? recordedSwapOrder(tx.extraInputs) : undefined;
+  const fromRequest =
+    fromResult === undefined && recorded === undefined
+      ? await orderFromSavedRequest(tx.requestBytes, { includePrivate: isPrivateSwapOrder(tx) })
+      : undefined;
+  const order = fromResult ?? recorded ?? fromRequest;
 
   // TODO: track the created PSWAP note + payback note for richer activity
   // display (offered/requested asset breakdown). For now record the tx as
@@ -506,10 +566,12 @@ export const completeSwapTransaction = async (tx: SwapTransaction, result: Trans
 /** Read the swap order again when its tail fails, without replacing the original failure if the result traps. */
 export const landedSwapOrder = (
   landing: string,
-  result: TransactionResult
+  result: TransactionResult,
+  /** The row's order note is private: open the private PSWAP note too. */
+  includePrivate = false
 ): { orderId?: string; orderNoteId?: string } => {
   try {
-    return swapOrderOf(splitLandedOutputNotes(result, landing)) ?? {};
+    return swapOrderOf(splitLandedOutputNotes(result, landing), { includePrivate }) ?? {};
   } catch (error) {
     retireLandedTrap(error, landing, result);
     return {};
@@ -564,7 +626,7 @@ export const completeReplaceHotKeyTransaction = async (
   // Set only by the landed reconcile, where `result` is absent (#1233).
   landed?: LandedWithoutResult
 ) => {
-  // Read once, before the swap commits the new key locally: a trap here completes without the fields instead of
+  // Read once, with the fee, before the re-register and the swap: a trap here completes without the fields instead of
   // taking the catch's Failed write for a rotation already on chain.
   const resultFields = readTransactionResultFields(result, tx.id);
   let reRegisterFailed = false;
@@ -572,11 +634,11 @@ export const completeReplaceHotKeyTransaction = async (
   let storedAccountId = tx.accountId;
   try {
     const newHotPublicKey = tx.extraInputs?.newHotPublicKey;
-    if (!newHotPublicKey) {
+    if (!newHotPublicKey && !tx.extraInputs.revokedSignerCommitment) {
       throw new Error('Replace-hot-key tx is missing newHotPublicKey in extraInputs');
     }
 
-    if (!guardianProvider.swapHotKey) {
+    if (!guardianProvider.swapHotKey && !tx.extraInputs.revokedSignerCommitment) {
       throw new Error('swapHotKey not implemented in this provider');
     }
 
@@ -590,7 +652,8 @@ export const completeReplaceHotKeyTransaction = async (
     // `signerCommitments`. `buildColdMultisigService` loads that field from the
     // guardian's stored blob (which can still be pre-rotation), so
     // `reRegisterCurrentStateOnGuardian` re-derives it from the freshly-synced
-    // on-chain account (now [new-hot, cold]) right before registering (#619 gap
+    // on-chain account (now [new-hot, cold] after a replace, or the earlier set
+    // plus new-hot after an add) right before registering (#619 gap
     // 3) - otherwise this could re-push the OLD allowlist, the historical
     // permanent-401 bug. Runs BEFORE `swapHotKey` arms the ~3s hot-sync.
     // Best-effort: an on-chain-successful rotation must not be failed by a
@@ -672,7 +735,9 @@ export const completeReplaceHotKeyTransaction = async (
     // Vault.swapHotKey resolves the previous hot pubkey from the persisted
     // WalletAccount and is idempotent: if the record already reflects
     // `newHotPublicKey` (retry), the cleanup branch is a no-op.
-    await guardianProvider.swapHotKey(storedAccountId, newHotPublicKey);
+    // A revocation installs no new key, so it has nothing to swap.
+    if (newHotPublicKey && guardianProvider.swapHotKey)
+      await guardianProvider.swapHotKey(storedAccountId, newHotPublicKey);
   } catch (error) {
     retireLandedTrap(error, tx.id, result);
     console.error('Error completing replace-hot-key transaction:', error);
@@ -695,8 +760,11 @@ export const completeReplaceHotKeyTransaction = async (
   await writeCommittedCompleted(
     tx.id,
     {
-      ...feeFieldsFromResult(result, tx.id),
-      displayMessage: 'Everyday key rotated',
+      // Kept from the read made before the re-register and the swap, which can replace the client.
+      ...(result ? landedFee(readLandedResultFields(result, tx.id)) : {}),
+      displayMessage: tx.extraInputs.revokedSignerCommitment
+        ? getMessage('deviceRevoked')
+        : hotKeyActivationMessage(tx.extraInputs.mode),
       completedAt: Math.floor(Date.now() / 1000),
       // Spread the whole record (updateTransactionStatus Object.assigns the whole extraInputs):
       // newHotPublicKey and the stamped guardianEndpoint both survive. Then record whether the
@@ -709,7 +777,8 @@ export const completeReplaceHotKeyTransaction = async (
     'everyday key rotation'
   );
 
-  // The account now has both signers on-chain, so bring it up to the same
+  // The account now has its new hot signer and the cold signer on-chain (and,
+  // after an add, the other devices' hot signers too), so bring it up to the same
   // hardening a freshly-created 3-key account has (update_guardian threshold
   // 2, which the update_signers rotation above can't carry). Best-effort and
   // idempotent; never affects the rotation's success. After an eviction during
@@ -746,7 +815,7 @@ export const completeUpdateProcedureThresholdTransaction = async (
   await writeCommittedCompleted(
     tx.id,
     {
-      ...feeFieldsFromResult(result, tx.id),
+      ...landedFee(readLandedResultFields(result, tx.id)),
       displayMessage: 'Account secured',
       completedAt: Math.floor(Date.now() / 1000),
       ...(resultFields ?? {})
@@ -777,19 +846,24 @@ export const completeUpdateProcedureThresholdTransaction = async (
  * read, so callers can spread it into a status payload unconditionally. The three
  * rotation completions (switch guardian, replace hot key, update procedure
  * threshold) read their result through it, so a committed rotation never fails on it.
+ * The fields are the landed read's (`readLandedResultFields`), which the structural
+ * tail makes before its commit wait, and which keeps the fee the rotation writes later.
  */
 const readTransactionResultFields = (
   result: TransactionResult | undefined,
   landing: string
 ): { transactionId: string; resultBytes: Uint8Array } | undefined => {
   if (!result) return undefined;
-  try {
-    return { transactionId: result.executedTransaction().id().toHex(), resultBytes: result.serialize() };
-  } catch (error) {
-    retireLandedTrap(error, landing, result);
-    console.warn('Could not read the transaction result for the rotation row (completing without it):', error);
-    return undefined;
+  const { transactionId, resultBytes } = readLandedResultFields(result, landing);
+  const unread = 'Could not read the transaction result for the rotation row (completing without it):';
+  if ('error' in transactionId) {
+    console.warn(unread, transactionId.error);
+  } else if ('error' in resultBytes) {
+    console.warn(unread, resultBytes.error);
+  } else {
+    return { transactionId: transactionId.value, resultBytes: resultBytes.value };
   }
+  return undefined;
 };
 
 /**
@@ -883,7 +957,8 @@ export const completeSwitchGuardianTransaction = async (
     writeCommittedCompleted(
       tx.id,
       {
-        ...feeFieldsFromResult(result, tx.id),
+        // Kept from the read made before the registration, which can replace the client; the fallback writes it too.
+        ...(result ? landedFee(readLandedResultFields(result, tx.id)) : {}),
         // The Activity list renders this string as the row title, so it is a
         // claim about the chain, not a log line. "Guardian switched" is one the
         // unconfirmed path cannot make - and the receipt's recovery copy used to
@@ -1069,99 +1144,14 @@ export const completeSwitchGuardianTransaction = async (
   }
 };
 
-const extractFullNote = (result: TransactionResult, landing: string): Note | undefined => {
-  try {
-    // Excluding the kernel's fee note, which is an output note of this transaction like
-    // any other and whose position among them is the kernel's business. The note this
-    // returns is the one a PRIVATE send RELAYS to its recipient, so picking the fee note
-    // here would hand the transport the wrong note and leave the payment undeliverable
-    // while the row still completed.
-    const { userNotes } = splitLandedOutputNotes(result, landing);
-
-    const firstOutput = userNotes[0];
-    if (!firstOutput) {
-      console.error('No output notes found for executed transaction');
-      return undefined;
-    }
-
-    const fullNote = firstOutput.intoFull();
-
-    if (!fullNote) {
-      console.error('intoFull() returned undefined for first output note');
-      return undefined;
-    }
-
-    return fullNote;
-  } catch (error) {
-    retireLandedTrap(error, landing, result);
-    console.error('Failed to extract full note from transaction result', { error });
-    return undefined;
-  }
-};
-
-/**
- * Does this send owe a transport relay?
- *
- * Asks the row first and then the note, and lets the note win when the two
- * disagree about privacy. The row's `noteType` is a wallet-side string recorded at
- * initiate time; the note's metadata is what the transaction actually put on
- * chain. When they diverge, only one of them determines whether the recipient can
- * ever see the note.
- *
- * The asymmetry is deliberate. Relaying a note that turns out to be public wastes a
- * request. NOT relaying one that is actually private strands the funds with no
- * trace, because a private note is unreachable without its relayed body. So a
- * mismatch resolves toward attempting the relay.
- *
- * A row whose `noteType` is unreadable is treated the same way: unknown means
- * "ask the note", not "assume public".
- */
-const isPrivateOutputSend = (tx: SendTransaction, note: Note | undefined, result: TransactionResult): boolean => {
-  // Via `isPrivateNoteType`, not a bare `=== NoteTypeEnum.Private` compare: a row can
-  // carry the SDK's NUMERIC note type (the enum is accepted wherever a note type is
-  // taken, and `Private` is `0`), which a string compare answers "public" for. That
-  // would build a private note and then skip its relay entirely.
-  //
-  // The throw is swallowed rather than propagated because this runs AFTER the
-  // transaction is on chain: failing a LANDED send before its id is captured would
-  // leave Retry to rebuild the request and pay a second time. An unreadable value
-  // falls through to the note's own metadata below, which is the better answer than
-  // either assuming public or escalating a delivery problem into a double spend.
-  try {
-    if (isPrivateNoteType(tx.noteType)) return true;
-  } catch (error) {
-    console.warn('Unrecognized noteType on the row; deferring to the note metadata', {
-      txId: tx.id,
-      noteType: tx.noteType,
-      error
-    });
-  }
-
-  if (note) {
-    try {
-      if (toNoteTypeString(note.metadata().noteType()) === NoteTypeEnum.Private) {
-        if (tx.noteType === NoteTypeEnum.Public) {
-          console.warn('Row says public but the note is private; relaying anyway', { txId: tx.id });
-        }
-        return true;
-      }
-    } catch (error) {
-      // Metadata unreadable - keep the row's answer rather than inventing one.
-      retireLandedTrap(error, tx.id, result);
-      console.warn('Could not read note metadata to verify note type', { txId: tx.id, error });
-    }
-  }
-
-  return false;
-};
-
 export const completeSendTransaction = async (tx: SendTransaction, result: TransactionResult) => {
-  const executedTx = result.executedTransaction();
-  const note = extractFullNote(result, tx.id);
-  const noteId = note?.id().toString();
-  const outputNoteIds = noteId ? [noteId] : [];
-
-  const isPrivateSend = isPrivateOutputSend(tx, note, result);
+  // Read before the commit wait and the relay, either of which can replace the client: by the tail when it ran, else
+  // here (`landed-completion-reads.ts`). Each write below uses these values, and reads the handle itself only where a
+  // read failed there.
+  const { executedTx, note, noteId, outputNoteIds, isPrivateSend, landed } = keptOrThrow(
+    sendCompletionRead(tx, result)
+  );
+  const landedId = () => keptValue(landed.transactionId) ?? executedTx.id().toHex();
 
   // Delivery state for the terminal write below. `undefined` on a public send -
   // the chain carries the whole note, so there is nothing to deliver.
@@ -1175,13 +1165,13 @@ export const completeSendTransaction = async (tx: SendTransaction, result: Trans
     // not make, so without this stamp nothing between submit and the terminal write
     // would say a note is owed to anyone, and an interrupted relay would read like a
     // delivered one. The worst case is a row left at `pending`, which the delivery
-    // sweep (`note-delivery-sweep.ts`) picks up and retries.
+    // sweep (`note-delivery-sweep.ts`) picks up and retries. Only values the read kept, so an id that did not read
+    // leaves out the id alone.
     try {
-      await recordNoteDelivery(tx.id, 'pending', { transactionId: executedTx.id().toHex(), outputNoteIds });
+      await recordNoteDelivery(tx.id, 'pending', { transactionId: keptValue(landed.transactionId), outputNoteIds });
     } catch (error) {
       // Best-effort: a failed journal write must not stop the relay, which is the
       // thing that actually delivers the note.
-      retireLandedTrap(error, tx.id, result);
       console.warn('Could not record the pending note delivery', { txId: tx.id, noteId, error });
     }
 
@@ -1193,7 +1183,7 @@ export const completeSendTransaction = async (tx: SendTransaction, result: Trans
       // syncs past the block. The wait routes through `midenClientProxy` (issue
       // #260, slice 7b) and runs on the client that applied the transaction; the
       // relay runs on the SW client, whose store holds that output note too.
-      await midenClientProxy.waitForTransactionCommit(executedTx.id().toHex());
+      await midenClientProxy.waitForTransactionCommit(landedId());
     } catch (error) {
       retireLandedTrap(error, tx.id, result);
       console.warn('Commit wait failed during private send; the relay may find no proof', { txId: tx.id, error });
@@ -1238,67 +1228,256 @@ export const completeSendTransaction = async (tx: SendTransaction, result: Trans
       console.warn('Could not record the note delivery outcome', { txId: tx.id, noteId, noteDelivery, error });
     }
   } else if (isPrivateSend && (!note || !noteId)) {
-    // No output note id to re-push by, so the delivery sweep leaves this row inert.
+    // The full note is what the relay sends. A Failed write here would finish the tail, so the landed arm would never
+    // queue the note the submit stamp recorded. Throw and write nothing: that catch settles the row as applied and
+    // records the stamp. A trap `extractFullNote` already turned into this missing note stays that result.
     console.error('Missing full note for private send', { txId: tx.id });
-    await updateTransactionStatus(tx.id, ITransactionStatus.Failed, {
-      displayMessage: 'Send failed: note unavailable',
-      displayIcon: 'FAILED',
-      transactionId: executedTx.id().toHex(),
-      outputNoteIds,
-      // Failed, but the transaction LANDED - the id above is the proof - so a
-      // private note exists on chain that was never relayed. Recorded because
-      // "failed" and "undelivered" are different claims and only the second one
-      // tells a later reader that value is sitting somewhere unreachable.
-      noteDelivery: 'undelivered',
-      completedAt: Math.floor(Date.now() / 1000) // seconds
-    });
-    return;
+    throw new Error('Missing full note for private send');
   }
 
   await updateTransactionStatus(tx.id, ITransactionStatus.Completed, {
-    ...feeFieldsFromResult(result, tx.id),
+    ...landedFee(landed),
     // Completed is correct even when the relay failed: the assets have left the
     // account, so Failed would be untrue and would offer a Retry that spends a
     // second time. But it must not read as an unqualified success either.
-    displayMessage: noteDelivery === 'undelivered' ? undeliveredDisplayMessage('Sent') : 'Sent',
-    transactionId: executedTx.id().toHex(),
+    displayMessage: tx.extraInputs?.claimPacket
+      ? 'Red Packet sent'
+      : noteDelivery === 'undelivered'
+        ? undeliveredDisplayMessage('Sent')
+        : 'Sent',
+    transactionId: landedId(),
     outputNoteIds,
     noteDelivery,
     completedAt: Math.floor(Date.now() / 1000), // seconds
-    resultBytes: result.serialize()
+    resultBytes: keptValue(landed.resultBytes) ?? result.serialize()
   });
+
+  const packId = tx.extraInputs?.claimPacket?.packId;
+  if (packId) {
+    try {
+      await Repo.db.transaction('rw', Repo.claimPackets, async () => {
+        const packet = await Repo.claimPackets.get(packId);
+        if (!packet) return;
+        await Repo.claimPackets.put({
+          ...packet,
+          txId: landedId(),
+          updatedAt: Date.now(),
+          slots: packet.slots.map(slot => (slot.status === 'pending' ? { ...slot, status: 'unclaimed' } : slot))
+        });
+      });
+    } catch {
+      // Non-fatal UI sync update
+    }
+  }
+};
+
+/** The stored message of a landed bridged-send. A NEAR Intents send can go to a chain that is not EVM. */
+const bridgedSendLandedMessage = (provider: IBridgeProvider | undefined): string => {
+  switch (provider) {
+    case 'usdcx':
+      return 'USDCx burn submitted';
+    case 'near-intents':
+      return 'Sent through NEAR Intents';
+    case 'epoch':
+    case 'agglayer':
+    case undefined:
+      return 'Bridged to EVM';
+  }
 };
 
 export const completeBridgedSendTransaction = async (tx: BridgedSendTransaction, result: TransactionResult) => {
-  const executedTx = result.executedTransaction();
-  // Network-note sponsorship adds another output. The persisted burn id identifies
-  // the user's note regardless of where the SDK puts the sponsorship/fee outputs.
-  const burnId = tx.extraInputs?.usdcxBurn?.noteId;
-  const noteId = burnId ?? extractFullNote(result, tx.id)?.id().toString();
-  const outputNoteIds = noteId ? [noteId] : [];
+  const { outputNoteIds, feeFields, transactionId, resultBytes } = keptOrThrow(bridgedSendCompletionRead(tx, result));
 
   await updateTransactionStatus(tx.id, ITransactionStatus.Completed, {
-    ...feeFieldsFromResult(result, tx.id, tx),
-    displayMessage: tx.extraInputs?.provider === 'usdcx' ? 'USDCx burn submitted' : 'Bridged to EVM',
-    transactionId: executedTx.id().toHex(),
+    ...feeFields,
+    displayMessage: bridgedSendLandedMessage(tx.extraInputs?.provider),
+    transactionId,
     outputNoteIds,
     completedAt: Math.floor(Date.now() / 1000), // seconds
-    resultBytes: result.serialize()
+    resultBytes
   });
 };
 
 /** Complete the Miden collateral-note leg of an Epoch Earn deposit. */
 export const completeEarnDepositTransaction = async (tx: EarnDepositTransaction, result: TransactionResult) => {
-  const executedTx = result.executedTransaction();
-  const note = extractFullNote(result, tx.id);
-  const noteId = note?.id().toString();
-  const outputNoteIds = noteId ? [noteId] : [];
+  const { outputNoteIds, feeFields, transactionId, resultBytes } = keptOrThrow(earnDepositCompletionRead(tx, result));
 
   await updateTransactionStatus(tx.id, ITransactionStatus.Completed, {
-    ...feeFieldsFromResult(result, tx.id),
-    displayMessage: 'Deposited to lending',
+    ...feeFields,
+    displayMessage: 'Deposited to Earn',
+    transactionId,
+    outputNoteIds,
+    completedAt: Math.floor(Date.now() / 1000), // seconds
+    resultBytes
+  });
+};
+
+/** Rank of each non-terminal phase. A patch can only keep or increase the rank. */
+const MIDEN_NAME_PHASE_RANK: Record<Exclude<MidenNamePhase, 'failed'>, number> = {
+  requested: 0,
+  submitted: 1,
+  issued: 2,
+  claiming: 3,
+  owned: 4
+};
+
+/**
+ * Whether a row in phase `current` can go to phase `next`. Exported for tests.
+ *
+ * `failed` and `owned` are terminal: nothing moves them. A same-phase patch is
+ * permitted, so that a caller can add fields (for example `deliveryScanFrom`).
+ * `failed` is permitted from each non-terminal phase. The one move back is
+ * `claiming → issued`: the tracker makes it when the claim consume failed, so
+ * that it can queue a new claim.
+ */
+export const canMoveMidenNamePhase = (current: MidenNamePhase, next: MidenNamePhase): boolean => {
+  if (current === next) return true;
+  switch (current) {
+    case 'failed':
+    case 'owned':
+      return false;
+    case 'claiming':
+      if (next === 'issued') return true;
+      break;
+    default:
+      break;
+  }
+  if (next === 'failed') return true;
+  return MIDEN_NAME_PHASE_RANK[next] >= MIDEN_NAME_PHASE_RANK[current];
+};
+
+export type RegisterNameExtraInputsPatch = Partial<
+  Pick<
+    IRegisterNameExtraInputs,
+    'phase' | 'failure' | 'lastError' | 'deliveryNoteId' | 'claimTxId' | 'claimAttempts' | 'deliveryScanFrom'
+  >
+>;
+
+const nextRegisterNameExtraInputs = (
+  tx: ITransaction | undefined,
+  patch: RegisterNameExtraInputsPatch,
+  options: { expectPhase?: MidenNamePhase; defaultPhase?: (current: MidenNamePhase) => MidenNamePhase } = {}
+): IRegisterNameExtraInputs | undefined => {
+  if (!tx || tx.type !== 'register-name' || tx.restoredFromBackup === true) return undefined;
+  const inputs: IRegisterNameExtraInputs | undefined = tx.extraInputs;
+  if (!inputs) return undefined;
+  if (options.expectPhase !== undefined && inputs.phase !== options.expectPhase) return undefined;
+  const fallbackPhase = options.defaultPhase ? options.defaultPhase(inputs.phase) : inputs.phase;
+  const nextPhase = patch.phase ?? fallbackPhase;
+  if (!canMoveMidenNamePhase(inputs.phase, nextPhase)) return undefined;
+  return {
+    ...inputs,
+    ...patch,
+    phase: nextPhase,
+    phaseUpdatedAt: nextPhase !== inputs.phase ? Date.now() : inputs.phaseUpdatedAt
+  };
+};
+
+/**
+ * Patch the `extraInputs` of a `register-name` row. Returns true when the patch
+ * was written.
+ *
+ * Refuses (returns false) when the row is not a `register-name` row, is
+ * restored from a backup, has a phase other than `expectPhase` (when given), or
+ * when the phase move is not permitted (see `canMoveMidenNamePhase`).
+ * `phaseUpdatedAt` changes only when the phase changes.
+ */
+export const patchRegisterNameExtraInputs = async (
+  id: string,
+  patch: RegisterNameExtraInputsPatch,
+  options: { expectPhase?: MidenNamePhase } = {}
+): Promise<boolean> => {
+  let written = false;
+  await Repo.transactions.where({ id }).modify(tx => {
+    const next = nextRegisterNameExtraInputs(tx, patch, options);
+    // `false`, not a bare return - dexie re-puts the deep clone for any other value.
+    if (!next) return false;
+    tx.extraInputs = next;
+    written = true;
+    return undefined;
+  });
+  return written;
+};
+
+/**
+ * Promote a `Failed` or `Unconfirmed` `register-name` row whose registration
+ * note is proven on chain to `Completed` atomically with advancing its phase (`requested` →
+ * `submitted`, or the phase in `patch`). Returns the updated `extraInputs` when
+ * written, or `undefined` when declined.
+ */
+export const promoteLandedRegisterNameRow = async (
+  id: string,
+  patch: RegisterNameExtraInputsPatch = {},
+  options: { expectPhase?: MidenNamePhase } = {}
+): Promise<IRegisterNameExtraInputs | undefined> => {
+  let reconciled: ITransaction | undefined;
+  let writtenInputs: IRegisterNameExtraInputs | undefined;
+  await Repo.transactions.where({ id }).modify(tx => {
+    if (tx.status !== ITransactionStatus.Failed && tx.status !== ITransactionStatus.Unconfirmed) return false;
+    const next = nextRegisterNameExtraInputs(tx, patch, {
+      ...options,
+      defaultPhase: current => (current === 'requested' ? 'submitted' : current)
+    });
+    if (!next) return false;
+    applyVerifiedLanding(tx, {
+      ...verifiedLandingRowFields(tx),
+      completedAt: tx.completedAt ?? Math.floor(Date.now() / 1000),
+      extraInputs: next
+    });
+    reconciled = tx;
+    writtenInputs = next;
+    return undefined;
+  });
+
+  if (reconciled !== undefined) {
+    reportVerifiedLanding(reconciled);
+  }
+  return writtenInputs;
+};
+
+/**
+ * Complete a `register-name` row. Record the ids of the user output notes (the
+ * register note and, when the kernel shows it as a user note, the sponsorship
+ * note) and move the phase to `submitted`. The register note id comes first.
+ */
+export const completeRegisterNameTransaction = async (tx: ITransaction, result: TransactionResult) => {
+  const executedTx = result.executedTransaction();
+  // The transaction is on chain here. A failed read of the output notes must not
+  // fail the row, so record no ids and continue. An eviction is the exception
+  // (see `feePaidFromResult`): continue on that client is a double borrow.
+  let noteIds: string[] = [];
+  try {
+    noteIds = splitLandedOutputNotes(result, tx.id).userNotes.map(note => note.id().toString());
+  } catch (err) {
+    if (isWasmClientPoisonedError(err)) throw err;
+    console.warn('[miden-name] could not read the output notes of the register transaction', err);
+  }
+  const inputs: Partial<IRegisterNameExtraInputs> | undefined = tx.extraInputs;
+  const expectedNoteId = inputs?.registrationNoteId;
+  const hasExpectedNote = expectedNoteId !== undefined && noteIds.includes(expectedNoteId);
+  const outputNoteIds = hasExpectedNote
+    ? [expectedNoteId, ...noteIds.filter(noteId => noteId !== expectedNoteId)]
+    : noteIds;
+  if (!hasExpectedNote) {
+    console.warn('[miden-name] the executed transaction has no output note with the registration note id', {
+      txId: tx.id,
+      expectedNoteId,
+      outputNoteIds
+    });
+  }
+
+  // The phase goes in the same write as the status, so that no crash can leave
+  // a Completed row in phase `requested`. Read the row again: the in-memory copy
+  // is from the time when the loop picked the row.
+  const freshRow = await Repo.transactions.where({ id: tx.id }).first();
+  const submittedInputs = nextRegisterNameExtraInputs(freshRow, { phase: 'submitted' });
+
+  await updateTransactionStatus(tx.id, ITransactionStatus.Completed, {
+    ...landedFee(readLandedResultFields(result, tx.id, tx)),
+    displayMessage: 'Name requested',
     transactionId: executedTx.id().toHex(),
     outputNoteIds,
+    ...(submittedInputs ? { extraInputs: submittedInputs } : {}),
     completedAt: Math.floor(Date.now() / 1000), // seconds
     resultBytes: result.serialize()
   });
@@ -1544,11 +1723,9 @@ export const updateEarnWithdrawPhase = async (
 ) => {
   let settled: ITransaction | undefined;
   await Repo.transactions.where({ id }).modify(tx => {
-    if (
-      expected &&
-      (tx.restoredFromBackup || tx.status !== ITransactionStatus.Completed || !matchesEarnWithdrawIntent(tx, expected))
-    )
-      return;
+    if (tx.restoredFromBackup) return false;
+    if (expected && (tx.status !== ITransactionStatus.Completed || !matchesEarnWithdrawIntent(tx, expected)))
+      return false;
     const inputs: IEarnWithdrawExtraInputs = tx.extraInputs;
     if (!canAdvanceEarnWithdrawPhase(inputs.phase, phase)) {
       console.warn(`[earn-withdraw] refusing phase downgrade ${inputs.phase} -> ${phase} on ${id}`);
@@ -1563,6 +1740,8 @@ export const updateEarnWithdrawPhase = async (
     if (phase === 'failed' && extra?.error) tx.error = extra.error;
     return undefined;
   });
+
+  if (settled !== undefined && !settled.restoredFromBackup) signalTransactionCompleted();
 
   if (settled !== undefined && phase === 'failed' && !settled.restoredFromBackup) {
     reportTransactionFailure({
@@ -1622,6 +1801,7 @@ export const updateBridgedReceivePhase = async (
     Pick<
       IBridgedReceiveExtraInputs,
       | 'evmTxHash'
+      | 'relayJob'
       | 'intentNonce'
       | 'midenNoteId'
       | 'outputAmount'
@@ -1640,19 +1820,24 @@ export const updateBridgedReceivePhase = async (
   received?: { amount: bigint; faucetId: string; transactionId?: string },
   // The reconciler's adoption of Circle's forward lands only on a leg with no execute hash, so it never replaces a
   // manual execute; the wallet's own execute always lands, and the reconciler reopens on whichever held hash reverts.
-  { onlyIfNoExecuteHash = false }: { onlyIfNoExecuteHash?: boolean } = {}
+  {
+    onlyIfNoExecuteHash = false,
+    canUpdate
+  }: { onlyIfNoExecuteHash?: boolean; canUpdate?: (row: ITransaction) => boolean } = {}
 ) => {
   const { failure: source, ...details }: NonNullable<typeof extra> = extra ?? {};
   let settled: ITransaction | undefined;
   let failed: ITransaction | undefined;
+  let receiptChanged = false;
   await Repo.transactions.where({ id }).modify(tx => {
+    if (tx.restoredFromBackup) return false;
     const inputs: IBridgedReceiveExtraInputs | undefined = tx.extraInputs;
-    if (!canMoveBridgedReceivePhase(inputs?.phase, phase)) return;
+    if (!canMoveBridgedReceivePhase(inputs?.phase, phase) || (canUpdate && !canUpdate(tx))) return false;
     // A reopen clears only the Arc execute it saw revert or stall: a newer execute saved meanwhile, with its proof,
     // stands.
     const reopened = extra?.cctp?.revertedExecuteTxHash ?? extra?.cctp?.stalledExecuteTxHash;
-    if (reopened !== undefined && inputs?.cctp?.executeTxHash !== reopened) return;
-    if (onlyIfNoExecuteHash && inputs?.cctp?.executeTxHash !== undefined) return;
+    if (reopened !== undefined && inputs?.cctp?.executeTxHash !== reopened) return false;
+    if (onlyIfNoExecuteHash && inputs?.cctp?.executeTxHash !== undefined) return false;
     const nowSec = Math.floor(Date.now() / 1000);
     // The CCTP leg is written a field at a time (the burn's domain, then the attestation, then the
     // execute hash), so a write merges into what the row holds instead of replacing it.
@@ -1672,6 +1857,7 @@ export const updateBridgedReceivePhase = async (
     // through both and must report on the first.
     const fromPhase = inputs?.phase;
     if (phase === 'failed' && fromPhase !== 'failed') failed = tx;
+    receiptChanged = fromPhase !== phase && BRIDGED_RECEIVE_SETTLED_PHASES.has(phase);
     if (
       (fromPhase === undefined || !BRIDGED_RECEIVE_SETTLED_PHASES.has(fromPhase)) &&
       BRIDGED_RECEIVE_SETTLED_PHASES.has(phase)
@@ -1695,10 +1881,16 @@ export const updateBridgedReceivePhase = async (
       tx.displayMessage = 'Bridged from EVM';
     }
     if (phase === 'failed' && extra?.error) tx.error = extra.error;
+    return undefined;
   });
+
+  if (receiptChanged) signalTransactionCompleted();
 
   if (failed !== undefined && !failed.restoredFromBackup) {
     const inputs: IBridgedReceiveExtraInputs | undefined = failed.extraInputs;
+    const sourceRoute =
+      source?.sourceRoute ??
+      (inputs?.provider === 'usdcx' ? readRecordedBridgeSourceRoute(inputs.usdcxSource?.route) : undefined);
     reportTransactionFailure({
       point: 'bridge_receive_settlement',
       type: failed.type,
@@ -1707,7 +1899,7 @@ export const updateBridgedReceivePhase = async (
       diagnostics: failed.failureDiagnostics,
       lastDeferral: failed.lastDeferral,
       error: extra?.error ?? failed.rawError ?? failed.error,
-      bridgeReceive: { ...source, route: inputs?.provider }
+      bridgeReceive: { ...source, route: inputs?.provider, ...(sourceRoute === undefined ? {} : { sourceRoute }) }
     });
   }
 
@@ -1798,6 +1990,7 @@ export const updateBridgeClaimStatus = async (
 ) => {
   let landed: ITransaction | undefined;
   await Repo.transactions.where({ id }).modify(tx => {
+    if (tx.restoredFromBackup) return false;
     const ei: IBridgedSendExtraInputs = tx.extraInputs ?? {};
     if (ei.provider === 'agglayer') {
       if (ei.claimStatus === 'claimed' && claimStatus !== 'claimed') return;
@@ -1819,6 +2012,7 @@ export const updateBridgeClaimStatus = async (
       applyVerifiedLanding(tx, bridgedSendLandedValues());
       landed = tx;
     }
+    return undefined;
   });
 
   if (landed !== undefined) {
@@ -1847,7 +2041,10 @@ export const listUnconfirmedSwitchRows = async (accountId: string): Promise<Swit
   const rows = await Repo.transactions
     .where('type')
     .equals('switch-guardian')
-    .filter(row => row.accountId === accountId && rotationVerdict(row)?.kind === 'submitted-unconfirmed')
+    .filter(
+      row =>
+        !row.restoredFromBackup && row.accountId === accountId && rotationVerdict(row)?.kind === 'submitted-unconfirmed'
+    )
     .toArray();
   return rows.filter((row): row is SwitchGuardianTransaction => row.type === 'switch-guardian');
 };
@@ -1880,14 +2077,16 @@ export const listUnconfirmedSwitchRows = async (accountId: string): Promise<Swit
 export const resolveUnconfirmedSwitch = async (id: string, landed: boolean): Promise<void> => {
   if (landed) {
     await Repo.transactions.where({ id }).modify(tx => {
+      if (tx.restoredFromBackup) return false;
       tx.displayMessage = 'Guardian switched';
       tx.extraInputs = { ...tx.extraInputs, commitUnconfirmed: false };
+      return undefined;
     });
     return;
   }
   let failed: ITransaction | undefined;
   await Repo.transactions.where({ id }).modify(tx => {
-    if (rotationVerdict(tx)?.kind !== 'submitted-unconfirmed') return false;
+    if (tx.restoredFromBackup || rotationVerdict(tx)?.kind !== 'submitted-unconfirmed') return false;
     tx.status = ITransactionStatus.Failed;
     tx.displayMessage = 'Guardian switch discarded';
     // Plain prose, like every other `tx.error` (the field carries thrown-error
@@ -1998,6 +2197,7 @@ export const markBridgedSendFailed = async (id: string, error: string) => {
   });
   if (demoted === undefined) return;
   if (!demoted.restoredFromBackup) {
+    signalTransactionCompleted();
     reportTransactionFailure({
       point: 'bridge_send_settlement',
       type: demoted.type,

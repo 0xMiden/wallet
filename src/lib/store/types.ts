@@ -2,28 +2,44 @@ import { AllowedPrivateData, PrivateDataPermission } from '@miden-sdk/miden-wall
 
 import type { TxAssetView } from 'app/confirm/decode';
 import type { NoteFlow } from 'app/confirm/note-flow';
+import type { AuthPurpose } from 'lib/auth/auth-purpose';
 import type { StrictAuthenticationProtectors } from 'lib/auth/strict-action-authentication';
 import { ExchangeRateRecord, FiatCurrencyOption } from 'lib/fiat-currency';
 import type { IConsumedAssetTotal } from 'lib/miden/db/types';
 import { TokenBalanceData } from 'lib/miden/front/balance';
 import { AssetMetadata } from 'lib/miden/metadata';
 import type { TokenMetadataOverride, TokenMetadataOverrides } from 'lib/miden/metadata/overrides';
+import type { PerpsBurnerMetadata } from 'lib/miden/perps-key/derive';
+import type { HyperliquidUserActionPayload } from 'lib/miden/perps-key/hyperliquid-digest';
+import type { PredictionsBurnerMetadata } from 'lib/miden/predictions-key/derive';
 import type {
   SpendingLimitAssessment,
   SpendingLimitConfiguration,
   SpendingLimitDraft
 } from 'lib/miden/spending-limits/types';
 import { MidenDAppSessions, MidenNetwork, MidenState } from 'lib/miden/types';
-import type { PlatformUnlockCommand, PlatformUnlockResult } from 'lib/platform-auth/types';
+import type { PlatformAuthCredential, PlatformUnlockCommand, PlatformUnlockResult } from 'lib/platform-auth/types';
 import { type TokenPrices } from 'lib/prices/binance';
 import {
   ApplyUserEndpointOutcome,
+  BackupRefreshOutcome,
+  BackupRefreshReason,
   GuardianSyncStatus,
   ImportedAccountBackup,
   GuardianRecoveryAction,
+  PerpsDiscoveredBurnerInput,
+  PerpsEnsureAgentResult,
+  PerpsSignL1ActionResult,
+  PerpsSignUserActionResult,
+  PredictionsDiscoveredBurnerInput,
+  PredictionsEnsureAgentResult,
+  PredictionsSignL1ActionResult,
+  PredictionsSignUserActionResult,
   RecoveryPreparation,
   SerializedConsumableNote,
   SignEvmOperation,
+  RelaySignRequest,
+  RelaySignResult,
   SeedPhraseStatus,
   UsdcxBurnFeeEstimate,
   WalletAccount,
@@ -56,6 +72,7 @@ export interface BalancesSlice {
   balances: Record<string, TokenBalanceData[]>;
   balancesLoading: Record<string, boolean>;
   balanceReadFailed: Record<string, boolean>;
+  balanceRefreshFailed: Record<string, boolean>;
   balanceReadInFlight: Record<string, boolean>;
   balancesLastFetched: Record<string, number>;
   /**
@@ -210,12 +227,92 @@ export interface WalletActions {
     spends: readonly IConsumedAssetTotal[]
   ) => Promise<SpendingLimitAssessment | undefined>;
   getStrictAuthenticationProtectors: () => Promise<StrictAuthenticationProtectors>;
-  verifyStrictActionAuthentication: (credential?: string) => Promise<void>;
+  verifyStrictActionAuthentication: (credential: string | undefined, purpose: AuthPurpose) => Promise<void>;
 
   // Signing actions
   signTransaction: (publicKey: string, signingInputs: string) => Promise<Uint8Array>;
-  signWord: (publicKey: string, wordHex: string, transactionId?: string) => Promise<string>;
+  signWord: (publicKey: string, wordHex: string, transactionId?: string, rotationProposal?: true) => Promise<string>;
   signEvm: (accountPublicKey: string, operation: SignEvmOperation) => Promise<`0x${string}`>;
+  /** Signs with the account's relay key; the backend builds what it signs (`lib/miden/relay-key/sign-rules.ts`). */
+  signRelay: (accountPublicKey: string, request: RelaySignRequest) => Promise<RelaySignResult>;
+  perpsListBurners: (accountPublicKey: string) => Promise<PerpsBurnerMetadata[]>;
+  perpsCreateBurner: (accountPublicKey: string, alias?: string) => Promise<PerpsBurnerMetadata>;
+  perpsRenameBurner: (accountPublicKey: string, burnerIndex: number, alias: string) => Promise<PerpsBurnerMetadata[]>;
+  perpsRestoreBurners: (
+    accountPublicKey: string,
+    discovered: PerpsDiscoveredBurnerInput[]
+  ) => Promise<PerpsBurnerMetadata[]>;
+  perpsPreviewBurnerAddresses: (
+    accountPublicKey: string,
+    startIndex: number,
+    count: number
+  ) => Promise<Array<{ index: number; address: `0x${string}` }>>;
+  perpsEnsureAgent: (
+    accountPublicKey: string,
+    burnerIndex: number,
+    opts?: { forceRotate?: boolean }
+  ) => Promise<PerpsEnsureAgentResult>;
+  perpsMarkAgentApproved: (accountPublicKey: string, burnerIndex: number, agentAddress: `0x${string}`) => Promise<void>;
+  perpsSignL1Action: (
+    accountPublicKey: string,
+    burnerIndex: number,
+    action: Record<string, unknown>,
+    opts?: { vaultAddress?: `0x${string}`; expiresAfter?: number }
+  ) => Promise<PerpsSignL1ActionResult>;
+  perpsSignUserAction: (
+    accountPublicKey: string,
+    burnerIndex: number,
+    action: HyperliquidUserActionPayload,
+    opts?: { credential?: string; platformCredential?: PlatformAuthCredential; authPurpose?: AuthPurpose }
+  ) => Promise<PerpsSignUserActionResult>;
+  perpsSignBurnerEvmOp: (
+    accountPublicKey: string,
+    burnerIndex: number,
+    request: RelaySignRequest
+  ) => Promise<RelaySignResult>;
+  predictionsListBurners: (accountPublicKey: string) => Promise<PredictionsBurnerMetadata[]>;
+  predictionsCreateBurner: (accountPublicKey: string, alias?: string) => Promise<PredictionsBurnerMetadata>;
+  predictionsRenameBurner: (
+    accountPublicKey: string,
+    burnerIndex: number,
+    alias: string
+  ) => Promise<PredictionsBurnerMetadata[]>;
+  predictionsRestoreBurners: (
+    accountPublicKey: string,
+    discovered: PredictionsDiscoveredBurnerInput[]
+  ) => Promise<PredictionsBurnerMetadata[]>;
+  predictionsPreviewBurnerAddresses: (
+    accountPublicKey: string,
+    startIndex: number,
+    count: number
+  ) => Promise<Array<{ index: number; address: `0x${string}` }>>;
+  predictionsEnsureAgent: (
+    accountPublicKey: string,
+    burnerIndex: number,
+    opts?: { forceRotate?: boolean }
+  ) => Promise<PredictionsEnsureAgentResult>;
+  predictionsMarkAgentApproved: (
+    accountPublicKey: string,
+    burnerIndex: number,
+    agentAddress: `0x${string}`
+  ) => Promise<void>;
+  predictionsSignL1Action: (
+    accountPublicKey: string,
+    burnerIndex: number,
+    action: Record<string, unknown>,
+    opts?: { vaultAddress?: `0x${string}`; expiresAfter?: number }
+  ) => Promise<PredictionsSignL1ActionResult>;
+  predictionsSignUserAction: (
+    accountPublicKey: string,
+    burnerIndex: number,
+    action: HyperliquidUserActionPayload,
+    opts?: { credential?: string; platformCredential?: PlatformAuthCredential }
+  ) => Promise<PredictionsSignUserActionResult>;
+  predictionsSignBurnerEvmOp: (
+    accountPublicKey: string,
+    burnerIndex: number,
+    request: RelaySignRequest
+  ) => Promise<RelaySignResult>;
   persistNewHotKey: (newHotPubKey: string, newHotCiphertext: string) => Promise<void>;
   swapHotKey: (accountPublicKey: string, newHotPubKey: string, expectedHotPubKey?: string | null) => Promise<void>;
   /** Installs the everyday key from a saved key pair on a recovered account that has none. */
@@ -244,6 +341,13 @@ export interface WalletActions {
    * flag the account for the rotation `HotKeyRotationGate` runs.
    */
   retireRotatedOutHotKey: (accountPublicKey: string, expectedHotPubKey: string) => Promise<void>;
+  /**
+   * Ask the backend for the encrypted-backup refresh of one event. The backend
+   * holds the keys; this only names the event and returns what it did.
+   */
+  refreshBackup: (reason: BackupRefreshReason) => Promise<BackupRefreshOutcome>;
+  /** Delete the encrypted-backup profile on the server and the local backup records. */
+  deleteBackup: () => Promise<BackupRefreshOutcome>;
   checkGuardianDrift: (accountPublicKey: string) => Promise<GuardianSyncStatus>;
   applyUserGuardianEndpoint: (accountPublicKey: string, guardianEndpoint: string) => Promise<ApplyUserEndpointOutcome>;
   startGuardianRecovery: (accountPublicKey: string) => Promise<boolean>;
@@ -291,8 +395,8 @@ export interface BalanceActions {
   fetchBalances: (accountAddress: string, tokenMetadatas: Record<string, AssetMetadata>) => Promise<void>;
   setBalancesLoading: (accountAddress: string, isLoading: boolean) => void;
   /**
-   * Drops every address's balances, loading flag, last fetch, balanceReadFailed and balanceReadInFlight,
-   * so each reader waits for a new read.
+   * Drops every address's balances, loading flag, last fetch, balanceReadFailed, balanceRefreshFailed and
+   * balanceReadInFlight, so each reader waits for a new read.
    */
   clearBalances: () => void;
 }

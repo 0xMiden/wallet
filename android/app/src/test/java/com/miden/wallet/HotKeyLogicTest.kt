@@ -36,6 +36,24 @@ class HotKeyLogicTest {
         assertArrayEquals(payload, parsedPayload)
     }
 
+    @Test
+    fun parseCiphertext_keepsFalconInItsOwnNamespace() {
+        val tag = ByteArray(HotKeyLogic.TAG_SUFFIX_BYTES) { 23 }
+        val encrypted = ByteArray(256 + 12 + 1281 + 16) { 71 }
+        val (alias, payload) = HotKeyLogic.parseCiphertext(
+            "falcon:${encodeB64(tag)}:${encodeB64(encrypted)}",
+            decodeB64
+        )
+
+        assertEquals(HotKeyLogic.KEY_ALIAS_PREFIX + "falcon." + encodeB64(tag), alias)
+        assertArrayEquals(encrypted, payload)
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun parseCiphertext_willNotTreatEcdsaPayloadAsFalcon() {
+        HotKeyLogic.parseCiphertext("falcon:" + validCiphertext(), decodeB64)
+    }
+
     @Test(expected = IllegalArgumentException::class)
     fun parseCiphertext_rejectsOversizedInputBeforeDecoding() {
         // One char over the bound; the decoder must never see it.

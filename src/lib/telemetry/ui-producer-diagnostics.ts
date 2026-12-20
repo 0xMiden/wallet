@@ -20,6 +20,7 @@ export const FEATURE_UNAVAILABLE_REASONS = [
   'service-down',
   'unknown'
 ] as const;
+export const GUARDIAN_OUTAGE_REASONS = ['consecutive_unreachable', 'request_timeout_fuse'] as const;
 export const SUBMISSION_FEEDBACK_BRANCHES = [
   'prover_at_submit',
   'guardian_unanswered',
@@ -57,6 +58,8 @@ export const PENDING_RETRY_REASONS = [
   'row_missing',
   'not_retryable',
   'guardian_hold',
+  'retry_run_active',
+  'retry_ack_required',
   'landing_pending',
   'verdict_busy',
   'unsafe_retry',
@@ -73,8 +76,21 @@ export const EARN_POSITIONS_LOAD_STAGES = [
   'unrecorded'
 ] as const;
 export const EARN_POSITIONS_LOAD_OUTCOMES = ['complete_failure', 'partial_failure'] as const;
+export const EARN_DEPOSIT_SUBMIT_ORIGINS = ['preflight', 'open_position'] as const;
+export const SWAP_SUBMIT_FAILURE_ORIGINS = ['review_submit_catch', 'run_swap_catch'] as const;
+export const FAUCET_FAILURE_PHASES = [
+  'local_request_guard',
+  'request_preparation',
+  'definitive_refusal',
+  'unrecorded'
+] as const;
+export type FaucetFailurePhase = (typeof FAUCET_FAILURE_PHASES)[number];
+export const CONFIRM_APPROVAL_FAILURE_ORIGINS = ['approve', 'decline', 'automatic_reconnect'] as const;
+export type ConfirmApprovalFailureOrigin = (typeof CONFIRM_APPROVAL_FAILURE_ORIGINS)[number];
 export type EarnPositionsLoadStage = (typeof EARN_POSITIONS_LOAD_STAGES)[number];
 export type EarnPositionsLoadOutcome = (typeof EARN_POSITIONS_LOAD_OUTCOMES)[number];
+type EarnDepositSubmitOrigin = (typeof EARN_DEPOSIT_SUBMIT_ORIGINS)[number];
+type SwapSubmitFailureOrigin = (typeof SWAP_SUBMIT_FAILURE_ORIGINS)[number];
 export type BridgeBalanceBranch = 'fast_usdc' | 'circle_usdc' | 'native' | 'registered_erc20' | 'unrecorded';
 export type BridgeBalanceStage =
   | 'configuration'
@@ -109,6 +125,8 @@ export const RETRY_NOTICE_ORIGINS = [
   'status_screen'
 ] as const;
 export const RECIPIENT_VALIDATION_STAGES = ['prefix_rejected', 'decoder_throw', 'validator_exception'] as const;
+export const TOKEN_SCALE_PRODUCERS = ['send_amount', 'select_amount'] as const;
+export const INVALID_AMOUNT_PRODUCERS = ['send_step', 'command_send'] as const;
 export type MainnetAccessCheckFailure =
   | 'endpoint_resolve'
   | 'sdk_ready'
@@ -163,13 +181,26 @@ export function classifyUiFailure(error: unknown): UiFailureKind {
 
 export const BACKUP_NETWORK_FAILURE_STAGES = ['declared_network', 'genesis_header'] as const;
 export type BackupNetworkFailureStage = (typeof BACKUP_NETWORK_FAILURE_STAGES)[number];
+export const BACKUP_EXPORT_FAILURE_STAGES = ['snapshot', 'file_preparation', 'browser_handoff'] as const;
+export type BackupExportFailureStage = (typeof BACKUP_EXPORT_FAILURE_STAGES)[number];
 export type FeatureUnavailableFeature = (typeof FEATURE_UNAVAILABLE_FEATURES)[number];
 export type FeatureUnavailableReason = (typeof FEATURE_UNAVAILABLE_REASONS)[number];
 export type SubmissionFeedbackBranch = (typeof SUBMISSION_FEEDBACK_BRANCHES)[number];
 export type PendingRetryReason = (typeof PENDING_RETRY_REASONS)[number];
 export type RetryNoticeOrigin = (typeof RETRY_NOTICE_ORIGINS)[number];
 export type RecipientValidationStage = (typeof RECIPIENT_VALIDATION_STAGES)[number];
+type TokenScaleProducer = (typeof TOKEN_SCALE_PRODUCERS)[number];
+type InvalidAmountProducer = (typeof INVALID_AMOUNT_PRODUCERS)[number];
+export type GuardianOutageReason = (typeof GUARDIAN_OUTAGE_REASONS)[number];
+const ONE_CLICK_QUOTE_FAILURES = ['no_liquidity', 'invalid_recipient', 'http_refused', 'upstream', 'other'] as const;
+export type OneClickQuoteFailure = (typeof ONE_CLICK_QUOTE_FAILURES)[number];
+
 export type UiEvidenceInput =
+  | { kind: 'guardian_outage'; guardianOutageReason: GuardianOutageReason }
+  | { kind: 'earn_deposit_submit'; earnDepositSubmitOrigin: EarnDepositSubmitOrigin }
+  | { kind: 'swap_submit_failure'; swapSubmitFailureOrigin: SwapSubmitFailureOrigin }
+  | { kind: 'faucet_failure'; faucetFailurePhase: FaucetFailurePhase }
+  | { kind: 'confirm_approval_failure'; confirmApprovalFailureOrigin: ConfirmApprovalFailureOrigin }
   | {
       kind: 'bridge_balance_read';
       bridgeBalanceBranch: BridgeBalanceBranch;
@@ -195,22 +226,31 @@ export type UiEvidenceInput =
   | { kind: 'history_payback_retry'; retryNoticeOrigin: 'history_payback'; pendingRetryReason: PendingRetryReason }
   | { kind: 'transaction_retry'; retryNoticeOrigin: 'status_screen'; pendingRetryReason: PendingRetryReason }
   | { kind: 'recipient_validation'; recipientValidationStage: RecipientValidationStage }
+  | { kind: 'token_scale'; tokenScaleProducer: TokenScaleProducer }
+  | { kind: 'invalid_amount'; invalidAmountProducer: InvalidAmountProducer }
   | {
       kind: 'earn_positions_load';
       earnPositionsLoadStage: EarnPositionsLoadStage;
       earnPositionsLoadOutcome: EarnPositionsLoadOutcome;
     }
   | { kind: 'burn_fee'; burnFeeFailure: BurnFeeFailure }
+  | { kind: 'one_click_quote'; oneClickQuoteFailure: OneClickQuoteFailure }
   | { kind: 'mainnet_access_check'; mainnetAccessCheckFailure: MainnetAccessCheckFailure; uiFailureKind: UiFailureKind }
   | {
       kind: 'mainnet_access_code_rejection';
       mainnetAccessCodeRejectionOrigin: MainnetAccessCodeRejectionOrigin;
     }
   | { kind: 'note_claim'; noteClaimFailureOrigin: NoteClaimFailureOrigin; uiFailureKind: UiFailureKind }
-  | { kind: 'backup_network_failure'; backupNetworkFailureStage: BackupNetworkFailureStage };
+  | { kind: 'backup_network_failure'; backupNetworkFailureStage: BackupNetworkFailureStage }
+  | { kind: 'backup_export_failure'; backupExportFailureStage: BackupExportFailureStage };
 export type UiProducerDiagnostics = {
+  confirmApprovalFailureOrigin?: ConfirmApprovalFailureOrigin;
+  guardianOutageReason?: GuardianOutageReason;
   earnPositionsLoadStage?: EarnPositionsLoadStage;
   earnPositionsLoadOutcome?: EarnPositionsLoadOutcome;
+  earnDepositSubmitOrigin?: EarnDepositSubmitOrigin;
+  swapSubmitFailureOrigin?: SwapSubmitFailureOrigin;
+  faucetFailurePhase?: FaucetFailurePhase;
   bridgeBalanceBranch?: BridgeBalanceBranch;
   bridgeBalanceStage?: BridgeBalanceStage;
   featureUnavailableFeature?: FeatureUnavailableFeature;
@@ -221,16 +261,25 @@ export type UiProducerDiagnostics = {
   pendingRetryReason?: PendingRetryReason;
   retryNoticeOrigin?: RetryNoticeOrigin;
   recipientValidationStage?: RecipientValidationStage;
+  tokenScaleProducer?: TokenScaleProducer;
+  invalidAmountProducer?: InvalidAmountProducer;
   burnFeeFailure?: BurnFeeFailure;
+  oneClickQuoteFailure?: OneClickQuoteFailure;
   mainnetAccessCheckFailure?: MainnetAccessCheckFailure;
   mainnetAccessCodeRejectionOrigin?: MainnetAccessCodeRejectionOrigin;
   noteClaimFailureOrigin?: NoteClaimFailureOrigin;
   uiFailureKind?: UiFailureKind;
   backupNetworkFailureStage?: BackupNetworkFailureStage;
+  backupExportFailureStage?: BackupExportFailureStage;
 };
 export const UI_PRODUCER_KEYS = [
+  'confirmApprovalFailureOrigin',
+  'guardianOutageReason',
   'earnPositionsLoadStage',
   'earnPositionsLoadOutcome',
+  'earnDepositSubmitOrigin',
+  'swapSubmitFailureOrigin',
+  'faucetFailurePhase',
   'bridgeBalanceBranch',
   'bridgeBalanceStage',
   'featureUnavailableFeature',
@@ -241,14 +290,43 @@ export const UI_PRODUCER_KEYS = [
   'pendingRetryReason',
   'retryNoticeOrigin',
   'recipientValidationStage',
+  'tokenScaleProducer',
+  'invalidAmountProducer',
   'burnFeeFailure',
+  'oneClickQuoteFailure',
   'mainnetAccessCheckFailure',
   'mainnetAccessCodeRejectionOrigin',
   'noteClaimFailureOrigin',
   'uiFailureKind',
-  'backupNetworkFailureStage'
+  'backupNetworkFailureStage',
+  'backupExportFailureStage'
 ] as const;
 const groups = {
+  confirm_approval_failure: {
+    id: 'raw_confirm_approval_failed',
+    surface: 'notice',
+    fields: { confirmApprovalFailureOrigin: CONFIRM_APPROVAL_FAILURE_ORIGINS }
+  },
+  guardian_outage: {
+    id: 'connectivityGuardianBody',
+    surface: 'inline',
+    fields: { guardianOutageReason: GUARDIAN_OUTAGE_REASONS }
+  },
+  earn_deposit_submit: {
+    id: 'raw_earn_deposit_submit_failed',
+    surface: 'notice',
+    fields: { earnDepositSubmitOrigin: EARN_DEPOSIT_SUBMIT_ORIGINS }
+  },
+  swap_submit_failure: {
+    id: 'raw_swap_submit_failed',
+    surface: 'review',
+    fields: { swapSubmitFailureOrigin: SWAP_SUBMIT_FAILURE_ORIGINS }
+  },
+  faucet_failure: {
+    id: 'raw_home_faucet_failed',
+    surface: 'prompt',
+    fields: { faucetFailurePhase: FAUCET_FAILURE_PHASES }
+  },
   earn_positions_load: {
     id: 'earnPositionsLoadError',
     surface: 'notice',
@@ -305,6 +383,11 @@ const groups = {
     surface: 'field',
     fields: { burnFeeFailure: BURN_FEE_FAILURES }
   },
+  one_click_quote: {
+    id: 'oneClickQuoteUnavailable',
+    surface: 'inline',
+    fields: { oneClickQuoteFailure: ONE_CLICK_QUOTE_FAILURES }
+  },
   history_retry: {
     id: 'raw_history_retry_failed',
     surface: 'inline',
@@ -328,10 +411,25 @@ const groups = {
     surface: 'field',
     fields: { backupNetworkFailureStage: BACKUP_NETWORK_FAILURE_STAGES }
   },
+  backup_export_failure: {
+    id: 'encryptedWalletFileExportFailedDesc',
+    surface: 'inline',
+    fields: { backupExportFailureStage: BACKUP_EXPORT_FAILURE_STAGES }
+  },
   recipient_validation: {
     id: 'invalidMidenAccountId',
     surface: 'inline',
     fields: { recipientValidationStage: RECIPIENT_VALIDATION_STAGES }
+  },
+  token_scale: {
+    id: 'unknownTokenScale',
+    surface: 'inline',
+    fields: { tokenScaleProducer: TOKEN_SCALE_PRODUCERS }
+  },
+  invalid_amount: {
+    id: 'invalidAmount',
+    surface: 'field',
+    fields: { invalidAmountProducer: INVALID_AMOUNT_PRODUCERS }
   }
 } as const;
 export function validateUiEvidence(id: unknown, surface: unknown, value: unknown): UiEvidenceInput | undefined {

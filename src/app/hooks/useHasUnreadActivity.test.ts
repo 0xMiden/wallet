@@ -12,22 +12,41 @@ import { useHasUnreadActivity } from './useHasUnreadActivity';
 // collaborators and the SDK are stubbed.
 jest.mock('@miden-sdk/miden-sdk/lazy', () => ({ PswapLineageState: {}, InputNoteState: { Invalid: 'Invalid' } }));
 jest.mock('lib/miden/back/miden-client-proxy', () => ({ midenClientProxy: {} }));
+jest.mock('lib/miden/activity', () => ({
+  ...jest.requireActual('lib/miden/activity'),
+  getCompletedTransactions: () => {
+    throw new Error('The unread indicator must use bounded history reads');
+  }
+}));
 jest.mock('lib/miden/sdk/miden-client', () => ({ withWasmClientLock: (fn: () => unknown) => fn() }));
 jest.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 
 // Counts the live query's deliveries, so a test can wait for a read to land rather than a timer.
 const mockDeliveries = { value: 0 };
+const mockReadSettled: { first?: () => void } = {};
 jest.mock('lib/dexie-live-query', () => {
   const actual = jest.requireActual('lib/dexie-live-query');
   return {
     subscribeToLiveQuery: (query: () => unknown, observer: { next: (value: unknown) => void; error: () => void }) =>
-      actual.subscribeToLiveQuery(query, {
-        ...observer,
-        next: (value: unknown) => {
-          observer.next(value);
-          mockDeliveries.value += 1;
+      actual.subscribeToLiveQuery(
+        () => {
+          const onSettled = mockReadSettled.first;
+          mockReadSettled.first = undefined;
+          return onSettled
+            ? Promise.resolve(query()).then(value => {
+                onSettled();
+                return value;
+              })
+            : query();
+        },
+        {
+          ...observer,
+          next: (value: unknown) => {
+            observer.next(value);
+            mockDeliveries.value += 1;
+          }
         }
-      })
+      )
   };
 });
 
@@ -87,10 +106,10 @@ function setRead(...keys: string[]) {
 const txKey = (id: string) => `tx:${id}`;
 
 /** Renders the hook and waits for the live query's first read, so the answer is not the initial state. */
-async function renderUnread() {
+async function renderUnread(timeout = 5000) {
   const delivered = mockDeliveries.value;
   const rendered = renderHook(() => useHasUnreadActivity());
-  await waitFor(() => expect(mockDeliveries.value).toBeGreaterThan(delivered), { timeout: 5000 });
+  await waitFor(() => expect(mockDeliveries.value).toBeGreaterThan(delivered), { timeout });
   return rendered.result;
 }
 
@@ -221,6 +240,195 @@ describe('useHasUnreadActivity - the account feed rows', () => {
     rerender();
     await waitFor(() => expect(result.current).toBe(true));
   });
+
+  it('clears an unread queued row when it completes outside the recent window', async () => {
+    const completed = Array.from({ length: 70 }, (_, i) => tx(`recent-${i}`, { completedAt: 200 + i }));
+    const queued = tx('queued', { initiatedAt: 10, completedAt: undefined, status: ITransactionStatus.Queued });
+    await transactions.bulkAdd([queued, ...completed]);
+    setRead(...completed.map(row => txKey(row.id)));
+
+    const result = await renderUnread();
+    expect(result.current).toBe(true);
+    await transactions.update(queued.id, { status: ITransactionStatus.Completed, completedAt: 20 });
+    await waitFor(() => expect(result.current).toBe(false));
+  });
+
+  it('keeps the newest 50 visible rows when a timestamp tie spans pages', async () => {
+    const visible = Array.from({ length: 51 }, (_, i) => tx(`row-${String(i).padStart(3, '0')}`));
+    const hidden = Array.from({ length: 55 }, (_, i) =>
+      tx(`settle-${i}`, { type: 'consume', extraInputs: { swapOrderTxId: 'swap' } })
+    );
+    await transactions.bulkAdd([
+      tx('swap', { type: 'swap', displayIcon: 'SWAP', initiatedAt: 1, completedAt: 1 }),
+      ...visible,
+      ...hidden
+    ]);
+    setRead(...visible.slice(1).map(row => txKey(row.id)));
+    expect((await renderUnread()).current).toBe(false);
+  });
+
+  it('includes the oldest visible row in the recent window across tied pages', async () => {
+    const visible = Array.from({ length: 50 }, (_, i) => tx(`row-${String(i).padStart(3, '0')}`));
+    const hidden = Array.from({ length: 55 }, (_, i) =>
+      tx(`settle-${i}`, { type: 'consume', extraInputs: { swapOrderTxId: 'swap' } })
+    );
+    await transactions.bulkAdd([
+      tx('swap', { type: 'swap', displayIcon: 'SWAP', initiatedAt: 1, completedAt: 1 }),
+      ...visible,
+      ...hidden
+    ]);
+    setRead(txKey('swap'), ...visible.slice(1).map(row => txKey(row.id)));
+    expect((await renderUnread()).current).toBe(true);
+  });
+
+  it('updates when a new transaction enters the recent window', async () => {
+    const completed = Array.from({ length: 60 }, (_, i) => tx(`c${i}`, { completedAt: 200 + i }));
+    await transactions.bulkAdd(completed);
+    setRead(...completed.map(row => txKey(row.id)));
+    const result = await renderUnread();
+    expect(result.current).toBe(false);
+    await transactions.add(tx('new', { completedAt: 500 }));
+    await waitFor(() => expect(result.current).toBe(true));
+  });
+
+  it.each([ITransactionStatus.Failed, ITransactionStatus.Unconfirmed])(
+    'keeps the unread status-ranked row at a timestamp boundary (%s)',
+    async status => {
+      const read = Array.from({ length: 50 }, (_, i) => tx(`z-${String(i).padStart(3, '0')}`, { completedAt: 500 }));
+      await transactions.bulkAdd([...read, tx('a-unread', { status, completedAt: 500 })]);
+      setRead(...read.map(row => txKey(row.id)));
+      expect((await renderUnread()).current).toBe(true);
+    }
+  );
+
+  it('keeps the newest initiated failure at a timestamp boundary', async () => {
+    const read = Array.from({ length: 50 }, (_, i) =>
+      tx(`z-${String(i).padStart(3, '0')}`, { status: ITransactionStatus.Failed, completedAt: 500 })
+    );
+    await transactions.bulkAdd([
+      ...read,
+      tx('a-unread', { status: ITransactionStatus.Failed, initiatedAt: 200, completedAt: 500 })
+    ]);
+    setRead(...read.map(row => txKey(row.id)));
+    expect((await renderUnread()).current).toBe(true);
+  });
+
+  it('excludes the lower-ranked row outside the tied recent window', async () => {
+    const completed = Array.from({ length: 50 }, (_, i) => tx(`z-${String(i).padStart(3, '0')}`, { completedAt: 500 }));
+    await transactions.bulkAdd([...completed, tx('a-read', { status: ITransactionStatus.Failed, completedAt: 500 })]);
+    setRead(txKey('a-read'), ...completed.slice(1).map(row => txKey(row.id)));
+    expect((await renderUnread()).current).toBe(false);
+  });
+
+  it('looks up each claim note once across suppressed pages', async () => {
+    const failed = Array.from({ length: 150 }, (_, i) =>
+      tx(`failed-${i}`, {
+        type: 'consume',
+        status: ITransactionStatus.Failed,
+        noteId: 'claimed-note',
+        completedAt: 500 + i
+      })
+    );
+    const visible = Array.from({ length: 50 }, (_, i) => tx(`visible-${i}`, { completedAt: 200 + i }));
+    await transactions.bulkAdd([
+      ...failed,
+      ...visible,
+      tx('claim', { type: 'consume', noteId: 'other-note', noteIds: ['other-note', 'claimed-note'], completedAt: 1 })
+    ]);
+    setRead(...visible.map(row => txKey(row.id)));
+    const where = jest.spyOn(transactions, 'where');
+    try {
+      expect((await renderUnread()).current).toBe(false);
+      expect(where.mock.calls.filter(([index]) => typeof index === 'string' && index === 'noteId')).toHaveLength(1);
+      expect(where.mock.calls.filter(([index]) => typeof index === 'string' && index === 'noteIds')).toHaveLength(1);
+    } finally {
+      where.mockRestore();
+    }
+  });
+
+  it('checks claim evidence again when a new claim changes the visible window', async () => {
+    const failed = Array.from({ length: 150 }, (_, i) =>
+      tx(`failed-${i}`, {
+        type: 'consume',
+        status: ITransactionStatus.Failed,
+        noteId: 'claimed-note',
+        completedAt: 500 + i
+      })
+    );
+    const visible = Array.from({ length: 49 }, (_, i) => tx(`visible-${i}`, { completedAt: 200 + i }));
+    await transactions.bulkAdd([...failed, ...visible, tx('older-unread', { completedAt: 100 })]);
+    setRead(...[...failed, ...visible].map(row => txKey(row.id)));
+    const result = await renderUnread();
+    expect(result.current).toBe(false);
+    await transactions.add(tx('claim', { type: 'consume', noteId: 'claimed-note', completedAt: 1 }));
+    await waitFor(() => expect(result.current).toBe(true));
+  });
+
+  it('observes a new GeneratingTransaction row for account A past >64 Queued rows for account B', async () => {
+    await transactions.bulkAdd(
+      Array.from({ length: 70 }, (_, i) =>
+        tx(`b-queued-${i}`, {
+          accountId: B,
+          status: ITransactionStatus.Queued,
+          completedAt: undefined,
+          initiatedAt: 100 + i
+        })
+      )
+    );
+    const result = await renderUnread();
+    expect(result.current).toBe(false);
+
+    await transactions.add(
+      tx('a-generating', {
+        accountId: A,
+        status: ITransactionStatus.GeneratingTransaction,
+        completedAt: undefined,
+        initiatedAt: 500
+      })
+    );
+    await waitFor(() => expect(result.current).toBe(true), { timeout: 5000 });
+  });
+
+  it('lets a transaction write commit before the unread history read settles', async () => {
+    const completed = Array.from({ length: 24 }, (_, i) => tx(`old-${i}`, { completedAt: 200 + i }));
+    // Walk past more than a full read chunk before reaching this account's rows.
+    const other = Array.from({ length: 80 }, (_, i) => tx(`other-${i}`, { accountId: B, completedAt: 400 + i }));
+    await transactions.bulkAdd([...completed, ...other]);
+    setRead(...completed.map(row => txKey(row.id)));
+
+    const order: string[] = [];
+    const origOpenCursor = transactions.core.openCursor.bind(transactions.core);
+    let signalCursor = () => {};
+    let writeTimer: ReturnType<typeof setTimeout> | undefined;
+    const write = new Promise<void>((resolve, reject) => {
+      signalCursor = () => {
+        if (writeTimer !== undefined) return;
+        // Leave Dexie's live-query scope before creating the independent writer.
+        writeTimer = setTimeout(() => {
+          transactions.add(tx('new', { completedAt: 1000 })).then(() => {
+            order.push('write committed');
+            resolve();
+          }, reject);
+        }, 0);
+      };
+    });
+    const cursor = jest.spyOn(transactions.core, 'openCursor').mockImplementation(request => {
+      signalCursor();
+      return origOpenCursor(request);
+    });
+    mockReadSettled.first = () => order.push('read settled');
+
+    try {
+      const [result] = await Promise.all([renderUnread(10000), write]);
+      expect(cursor).toHaveBeenCalled();
+      expect(order).toEqual(['write committed', 'read settled']);
+      await waitFor(() => expect(result.current).toBe(true), { timeout: 5000 });
+    } finally {
+      clearTimeout(writeTimer);
+      cursor.mockRestore();
+      mockReadSettled.first = undefined;
+    }
+  }, 20000);
 });
 
 describe('useHasUnreadActivity - transfers the claim check found unavailable', () => {

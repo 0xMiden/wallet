@@ -41,8 +41,11 @@ jest.mock('lib/wallet-prompts', () => ({
   reportHotKeyHardwareFailure: (message: string) => mockReportHotKeyHardwareFailure(message)
 }));
 
+const mockCommitmentFree = jest.fn();
+const mockPublicKeyFree = jest.fn();
 const publicKeyDeserialize = jest.fn((bytes: Uint8Array) => ({
-  toCommitment: () => ({ toHex: () => `0xcommit:${Array.from(bytes).join(',')}` })
+  toCommitment: () => ({ toHex: () => `0xcommit:${Array.from(bytes).join(',')}`, free: mockCommitmentFree }),
+  free: mockPublicKeyFree
 }));
 jest.mock('@miden-sdk/miden-sdk/lazy', () => ({
   PublicKey: {
@@ -82,6 +85,77 @@ const sharedForwardingSpec = (label: 'iOS' | 'Android', setPlatform: () => void)
       expect(framed![0]).toBe(1); // type prefix
       expect(framed![1]).toBe(0x02); // first byte of compressed pubkey
       expect(out.commitmentHex).toMatch(/^0xcommit:1,2(,171){32}$/);
+      expect(mockPublicKeyFree).toHaveBeenCalledTimes(1);
+      expect(mockCommitmentFree).toHaveBeenCalledTimes(1);
+    });
+
+    it('wraps only WASM commitment derivation (never HotKey.generateHotKey or StrongBox reporting) in wrapWasm', async () => {
+      const order: string[] = [];
+      const wrapWasm = jest.fn(async <T>(op: () => Promise<T>) => {
+        order.push('wrapWasm:enter');
+        try {
+          return await op();
+        } finally {
+          order.push('wrapWasm:exit');
+        }
+      });
+      mockGenerateHotKey.mockImplementationOnce(async () => {
+        order.push('HotKey.generateHotKey');
+        return {
+          ciphertext: 'tag:payload',
+          publicKeyHex: '02' + 'ab'.repeat(32),
+          strongBoxError: 'degraded'
+        };
+      });
+      mockReportHotKeyHardwareFailure.mockImplementationOnce(async () => {
+        order.push('reportStrongBox');
+      });
+      publicKeyDeserialize.mockImplementationOnce((bytes: Uint8Array) => {
+        order.push('PublicKey.deserialize');
+        return {
+          toCommitment: () => ({ toHex: () => `0xcommit:${Array.from(bytes).length}`, free: mockCommitmentFree }),
+          free: mockPublicKeyFree
+        };
+      });
+
+      await Reflect.apply(nativePlugin.generateHotKey, undefined, ['ecdsa', wrapWasm]);
+      expect(wrapWasm).toHaveBeenCalledTimes(1);
+      expect(order).toEqual([
+        'HotKey.generateHotKey',
+        'reportStrongBox',
+        'wrapWasm:enter',
+        'PublicKey.deserialize',
+        'wrapWasm:exit'
+      ]);
+    });
+
+    it('frames a requested Falcon native key with the Falcon SDK tag', async () => {
+      const publicKeyHex = 'ab'.repeat(897);
+      mockGenerateHotKey.mockResolvedValue({ ciphertext: 'falcon:tag:payload', publicKeyHex });
+
+      const generated = await nativePlugin.generateHotKey('falcon');
+
+      expect(mockGenerateHotKey).toHaveBeenCalledWith({ scheme: 'falcon' });
+      expect(generated.publicKeyHex).toBe(publicKeyHex);
+      expect(publicKeyDeserialize).toHaveBeenCalledWith(new Uint8Array([2, ...new Array(897).fill(0xab)]));
+    });
+
+    it('restores the original Falcon secret using the protected native bridge', async () => {
+      const secretKeyHex = 'cd'.repeat(1281);
+      const restored = { ciphertext: 'falcon:tag:payload', publicKeyHex: 'ab'.repeat(897) };
+      mockGenerateHotKey.mockResolvedValue(restored);
+      const restore: (secret: string, scheme: 'falcon') => Promise<typeof restored> =
+        Reflect.get(secureHotKey, 'importHotKey') ?? ((_secret, scheme) => secureHotKey.generateHotKey(scheme));
+
+      await expect(restore(secretKeyHex, 'falcon')).resolves.toMatchObject(restored);
+      expect(mockGenerateHotKey).toHaveBeenCalledWith({ scheme: 'falcon', secretKeyHex });
+    });
+
+    it('rejects trailing whitespace before sending Falcon key material to native storage', async () => {
+      await expect(secureHotKey.importHotKey(`${'cd'.repeat(1281)}\n`, 'falcon')).rejects.toThrow(
+        'Invalid raw Falcon hot key'
+      );
+      expect(mockGenerateHotKey).not.toHaveBeenCalled();
     });
 
     it('generateHotKey reports (without failing) when native carries a strongBoxError', async () => {
@@ -166,6 +240,14 @@ const sharedForwardingSpec = (label: 'iOS' | 'Android', setPlatform: () => void)
 
       expect(mockRevealHotKey).toHaveBeenCalledWith({ ciphertext: 'tag:payload' });
       expect(secret).toBe('aa'.repeat(32));
+    });
+
+    it('passes a reveal approval through the facade to the plugin', async () => {
+      mockRevealHotKey.mockResolvedValue({ secretKeyHex: 'aa'.repeat(32) });
+
+      await secureHotKey.revealHotKey('tag:payload', 'APPROVAL');
+
+      expect(mockRevealHotKey).toHaveBeenCalledWith({ ciphertext: 'tag:payload', approval: 'APPROVAL' });
     });
   });
 };

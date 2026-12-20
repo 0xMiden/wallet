@@ -5,7 +5,7 @@ import sharp from 'sharp';
 import { completeSeedImportOnboarding } from '../e2e/helpers/dapp-confirm';
 import { expect, test } from '../fixtures/extension';
 
-// Only cleared Settings/Unlock screens are retained, never private inputs or ceremony results.
+// Only cleared onboarding, Home, Settings and Unlock screens are retained, never private inputs or ceremony results.
 test.use({ trace: 'off', video: 'off', screenshot: 'off' });
 
 // Runner-only observations survive page reloads and never enter artifacts or wallet state.
@@ -177,7 +177,7 @@ async function snapshot(page: Page, info: TestInfo, name: string) {
   await info.attach(name, { path: file, contentType: 'image/png' });
 }
 
-async function setup(context: BrowserContext, id: string) {
+async function setup(context: BrowserContext, id: string, entry: 'onboarding' | 'home' | 'settings' = 'settings') {
   await simulateEligibleOs(context);
   const onboarding = await context.newPage();
   try {
@@ -185,10 +185,13 @@ async function setup(context: BrowserContext, id: string) {
   } catch {
     throw new Error('Disposable Guardian acceptance wallet did not finish setup');
   }
-  const page = await context.newPage();
-  await page.setViewportSize({ width: 360, height: 800 });
-  // Drive the real side-panel entry document in a test tab, not native Chrome sidebar chrome.
-  await page.goto(`chrome-extension://${id}/sidepanel.html#/settings/passkey-unlock`);
+  const page = entry === 'onboarding' ? onboarding : await context.newPage();
+  if (entry !== 'onboarding') {
+    await page.setViewportSize({ width: 360, height: 800 });
+    // Drive the real side-panel entry document in a test tab, not native Chrome sidebar chrome.
+    const route = entry === 'settings' ? '#/settings/passkey-unlock' : '';
+    await page.goto(`chrome-extension://${id}/sidepanel.html${route}`);
+  }
   const evidence = async () => {
     const data: unknown = Reflect.get(navigator, 'userAgentData');
     const getValues: unknown = data && typeof data === 'object' ? Reflect.get(data, 'getHighEntropyValues') : null;
@@ -198,7 +201,7 @@ async function setup(context: BrowserContext, id: string) {
       brands: data && typeof data === 'object' ? Reflect.get(data, 'brands') : null,
       values,
       extensionRuntime: Boolean(chrome.runtime.id),
-      scheme: location.protocol,
+      scheme: globalThis.location.protocol,
       protectionApi: typeof Reflect.get(chrome.storage.local, 'setAccessLevel'),
       originalUaDataStable: Reflect.get(globalThis, '__platformOriginalUaDataStable'),
       passwordPresent: typeof stored.vault_key_password === 'string' && stored.vault_key_password.length > 0
@@ -223,7 +226,12 @@ async function setup(context: BrowserContext, id: string) {
   const diagnosticPath = test.info().outputPath('platform-boundaries.json');
   await writeFile(diagnosticPath, diagnostic);
   await test.info().attach('platform-boundaries', { contentType: 'application/json', path: diagnosticPath });
-  await expect(page.getByTestId('passkey-unlock-settings')).toBeVisible({ timeout: 30_000 });
+  const readyTestId = {
+    onboarding: 'finish-side-panel',
+    home: 'asset-list',
+    settings: 'passkey-unlock-settings'
+  }[entry];
+  await expect(page.getByTestId(readyTestId)).toBeVisible({ timeout: 30_000 });
   return page;
 }
 
@@ -263,12 +271,12 @@ async function storedRecord(page: Page) {
   });
 }
 
-test('real Chrome virtual PRF enrolls, unlocks after reload and preserves password fallback', async ({
+test('real Chrome virtual PRF enrolls during onboarding, unlocks after reload and preserves password fallback', async ({
   extensionContext,
   extensionId
 }, info) => {
   test.setTimeout(360_000);
-  const page = await setup(extensionContext, extensionId);
+  const page = await setup(extensionContext, extensionId, 'onboarding');
   const observations = prfObservations.get(extensionContext);
   if (!observations) throw new Error('Private PRF observer unavailable');
   const messages: string[] = [];
@@ -281,9 +289,49 @@ test('real Chrome virtual PRF enrolls, unlocks after reload and preserves passwo
   const passwordBefore: unknown = await page.evaluate(
     async () => (await chrome.storage.local.get('vault_key_password')).vault_key_password
   );
-  await privateInput(page, 'Password123!');
-  await page.getByRole('button', { name: 'Enable passkey unlock', exact: true }).click();
-  await expect(page.getByText('Passkey unlock is enabled for this wallet.')).toBeVisible({ timeout: 60_000 });
+  const handoff = page.getByTestId('finish-side-panel');
+  const openWallet = handoff.getByRole('button', { name: 'Open wallet', exact: true });
+  const enablePasskey = handoff.getByRole('button', { name: 'Enable passkey unlock', exact: true });
+  const passwordInput = page.locator('input[type="password"]');
+  expect(await ceremonyCounts(page)).toEqual({ started: 0, settled: 0 });
+  for (const colorScheme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme });
+    await expect
+      .poll(() => page.evaluate(() => document.documentElement.classList.contains('dark')))
+      .toBe(colorScheme === 'dark');
+    await expect(openWallet).toBeVisible();
+    await expect(enablePasskey).toBeVisible({ timeout: 30_000 });
+    await expect
+      .poll(async () => {
+        const [openBounds, enableBounds] = await Promise.all([openWallet.boundingBox(), enablePasskey.boundingBox()]);
+        return openBounds && enableBounds ? Math.abs(openBounds.width - enableBounds.width) : Infinity;
+      })
+      .toBeLessThanOrEqual(1);
+    await expect(passwordInput).toHaveCount(0);
+    await snapshot(page, info, `onboarding-ready-${colorScheme}`);
+  }
+
+  await page.bringToFront();
+  await expect.poll(() => page.evaluate(() => document.hasFocus())).toBe(true);
+  await enablePasskey.click();
+  try {
+    await expect(handoff.getByRole('status').getByText('Passkey unlock is enabled for this wallet.')).toBeVisible({
+      timeout: 60_000
+    });
+  } catch (error) {
+    const alert = handoff.getByRole('alert').first();
+    const progress = {
+      ceremonies: await ceremonyCounts(page).catch(() => null),
+      setupError: await alert.isVisible().catch(() => false),
+      prfReturned: observations.count > 0
+    };
+    throw new Error(`Onboarding passkey progress: ${JSON.stringify(progress)}`, { cause: error });
+  }
+  expect(await ceremonyCounts(page)).toEqual({ started: 1, settled: 1 });
+  await expect(passwordInput).toHaveCount(0);
+  await expect(page.getByTestId('passkey-unlock-settings')).toHaveCount(0);
+  await expect(enablePasskey).toHaveCount(0);
+  await expect(openWallet).toBeEnabled();
   expect(observations.count).toBe(1);
   const record = await storedRecord(page);
   expect(record?.keys).toEqual(['backupEligible', 'credentialId', 'prfSalt', 'version', 'wrappedKey']);
@@ -293,6 +341,11 @@ test('real Chrome virtual PRF enrolls, unlocks after reload and preserves passwo
   expect(
     await page.evaluate(async () => (await chrome.storage.local.get('vault_key_password')).vault_key_password)
   ).toEqual(passwordBefore);
+  await page.setViewportSize({ width: 360, height: 800 });
+  await page.goto(`chrome-extension://${extensionId}/sidepanel.html`);
+  await expect(page.getByTestId('asset-list')).toHaveAttribute('aria-busy', 'false', { timeout: 30_000 });
+  await expect(page.getByTestId('passkey-unlock-prompt')).toHaveCount(0);
+  await page.goto(`chrome-extension://${extensionId}/sidepanel.html#/settings/passkey-unlock`);
   for (const shell of ['popup.html', 'fullpage.html']) {
     const outside = await extensionContext.newPage();
     await outside.setViewportSize({ width: shell === 'popup.html' ? 360 : 640, height: 640 });
@@ -439,11 +492,32 @@ test('real Chrome virtual PRF enrolls, unlocks after reload and preserves passwo
 test('browser capability true does not enroll a virtual provider without actual PRF', async ({
   extensionContext,
   extensionId
-}) => {
+}, info) => {
   test.setTimeout(240_000);
-  const page = await setup(extensionContext, extensionId);
+  const page = await setup(extensionContext, extensionId, 'home');
   const messages: string[] = [];
   page.on('console', message => messages.push(message.text()));
+  const prompt = page.getByTestId('passkey-unlock-prompt');
+  const openPasskeySettings = prompt.getByRole('button', { name: /^Enable passkey\b/ });
+  await expect(prompt.getByText('Enable passkey', { exact: true })).toBeVisible({ timeout: 30_000 });
+  await expect(prompt.getByText('Unlock your wallet with your device sign-in.', { exact: true })).toBeVisible();
+  await openPasskeySettings.focus();
+  await expect(prompt).toBeInViewport({ ratio: 0.99 });
+  await openPasskeySettings.blur();
+  expect(await ceremonyCounts(page)).toEqual({ started: 0, settled: 0 });
+  for (const colorScheme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme });
+    await expect
+      .poll(() => page.evaluate(() => document.documentElement.classList.contains('dark')))
+      .toBe(colorScheme === 'dark');
+    await expect(prompt).toBeInViewport({ ratio: 0.99 });
+    await expect(page.locator('input[type="password"]')).toHaveCount(0);
+    await snapshot(page, info, `home-prompt-${colorScheme}`);
+  }
+  await openPasskeySettings.click();
+  await expect(page).toHaveURL(`chrome-extension://${extensionId}/sidepanel.html#/settings/passkey-unlock`);
+  await expect(page.getByTestId('passkey-unlock-settings')).toBeVisible();
+  await expect(page.getByLabel('Password', { exact: true })).toHaveValue('');
   await authenticator(page, false);
   const browserPrf = await page.evaluate(async () => {
     const getCapabilities: unknown = Reflect.get(PublicKeyCredential, 'getClientCapabilities');

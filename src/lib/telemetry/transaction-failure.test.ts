@@ -1,8 +1,7 @@
-import { GUARDIAN_ERROR_CODES } from '@openzeppelin/guardian-client';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { OperationAbortedError } from 'lib/miden/back/offscreen-codec';
+import { OFFSCREEN_TRANSPORT_REASONS, OperationAbortedError } from 'lib/miden/back/offscreen-codec';
 import { TRANSACTION_STAGES } from 'lib/miden/db/types';
 import { WasmClientPoisonedError } from 'lib/miden/sdk/wasm-client-poison';
 import { isDesktop, isIOS } from 'lib/platform';
@@ -54,6 +53,7 @@ import {
   PROVING_PREFERENCES,
   REAP_AGES,
   REAPED_ATTEMPT_ORIGINS,
+  REPORTED_GUARDIAN_CODES,
   REPORTED_IDENTITIES,
   reportTransactionFailure,
   SIGNING_STEPS,
@@ -99,6 +99,13 @@ const capturedMessage = (index: number): string => {
 
 const REPO_ROOT = join(__dirname, '..', '..', '..');
 
+const AUTH_PREPARATION_FAILURE_PHASE_VALUES = [
+  'hold_check',
+  'request_deserialize',
+  'auth_observation',
+  'request_rebuild'
+];
+
 const THROWN_CLASS_VALUES = [
   'wasm_runtime_error',
   'type_error',
@@ -137,7 +144,7 @@ const nativeHotKeyCodes = (): string[] => {
     'ios/App/App/HotKeyPlugin.swift'
   ]) {
     const text = readFileSync(join(REPO_ROOT, source), 'utf8');
-    for (const match of text.matchAll(/,\s*"([A-Z][A-Z_]+)"\s*\)/g)) codes.add(match[1]!);
+    for (const match of text.matchAll(/\breject\(\s*"[^\r\n]*",\s*"([A-Z][A-Z_]+)"\s*\)/g)) codes.add(match[1]!);
     for (const match of text.matchAll(/const val ERR_[A-Z_]+ = "([A-Z][A-Z_]+)"/g)) codes.add(match[1]!);
   }
   return [...codes].sort();
@@ -193,6 +200,7 @@ it('hands crash scrubbing every closed name a report can carry, and nothing else
     OFFSCREEN_DEADLINE_TIMERS,
     OFFSCREEN_DEADLINE_KILLERS,
     OFFSCREEN_OP_STARTED,
+    OFFSCREEN_TRANSPORT_REASONS,
     EXECUTION_CAUSES,
     SIGNING_STEPS,
     CONFIRMING_STEPS,
@@ -211,7 +219,7 @@ it('hands crash scrubbing every closed name a report can carry, and nothing else
     SUBMIT_RECORDS,
     ['none', 'unrecorded', 'unavailable', 'other'],
     HOT_KEY_CODES,
-    GUARDIAN_ERROR_CODES,
+    REPORTED_GUARDIAN_CODES,
     TELEMETRY_ERROR_KINDS,
     FAILURE_OUTCOMES,
     TRANSACTION_OPERATIONS,
@@ -221,6 +229,7 @@ it('hands crash scrubbing every closed name a report can carry, and nothing else
     FAILURE_PLATFORMS,
     FAILURE_POINTS,
     AUTH_PREPARATIONS,
+    AUTH_PREPARATION_FAILURE_PHASE_VALUES,
     AUTH_LAYOUTS,
     COMMITMENT_MATCHES,
     ACCOUNT_AUTH_CODES,
@@ -714,7 +723,18 @@ it('reports the shipped GuardianHttpError by the status and code it sets, for a 
   }
 });
 
-it.each([...GUARDIAN_ERROR_CODES])('reports the published Guardian code %s', async code => {
+it.each(['module_denied', 'module_not_disableable', 'module_params_stale', 'module_not_found', 'module_unavailable'])(
+  'keeps undocumented Guardian code %s out of telemetry',
+  async code => {
+    reportTransactionFailure({ type: 'send', error: guardianRefusal(400, 'Bad Request', code) });
+    const message = await reportedMessage();
+    expect(message).toContain('; guardian_http_400; guardian code other. ');
+    expect(message).not.toContain(code);
+    expect(jest.mocked(captureCrash).mock.calls[0]?.[2]?.closedNames).not.toContain(code);
+  }
+);
+
+it.each([...REPORTED_GUARDIAN_CODES])('reports the documented Guardian code %s', async code => {
   reportTransactionFailure({ type: 'send', error: guardianRefusal(400, 'Bad Request', code) });
   expect(await reportedMessage()).toContain(`; guardian_http_400; guardian code ${code}. `);
 });
@@ -1531,7 +1551,7 @@ describe('a pipeline killed from outside', () => {
     ['deadline', `offscreen_aborted_deadline; ${unrecorded}`],
     ['deadline-no-kill', `offscreen_aborted_deadline_no_kill; ${unrecorded}`],
     ['doc-closed', 'offscreen_aborted_doc_closed; op start reported unavailable'],
-    ['transport', 'offscreen_aborted_transport; op start reported unavailable'],
+    ['transport', 'offscreen_aborted_transport; op start reported unavailable; transport reason unknown'],
     [`stalled on ${ACCOUNT_HEX}`, 'offscreen_aborted_other; op start reported unavailable']
   ])('names an offscreen abort for %s by its reason, never its operation id', async (reason, identity) => {
     reportTransactionFailure({
@@ -1627,9 +1647,30 @@ describe('a pipeline killed from outside', () => {
     reportTransactionFailure({ type: 'consume', stage: 'sending', error: hostile });
     await settle();
     const [started, unreadable] = jest.mocked(captureCrash).mock.calls.map(([error]) => (error as Error).message);
-    expect(started).toContain('; point pipeline; offscreen_aborted_transport; op start reported yes. ');
-    expect(unreadable).toContain('; point pipeline; offscreen_aborted_transport; op start reported unavailable. ');
+    expect(started).toContain(
+      '; point pipeline; offscreen_aborted_transport; op start reported yes; transport reason unknown. '
+    );
+    expect(unreadable).toContain(
+      '; point pipeline; offscreen_aborted_transport; op start reported unavailable; transport reason unknown. '
+    );
     expectNoTransactionData(`${started} ${unreadable}`);
+  });
+
+  it.each([
+    ['response_channel_closed', 'response_channel_closed'],
+    ['context_invalidated', 'context_invalidated'],
+    ['no_receiver', 'no_receiver'],
+    [ACCOUNT_HEX, 'unknown']
+  ])('reports only the closed transport reason for %s', async (fact, expected) => {
+    const abort = new OperationAbortedError(OP_ID, 'transport', { started: true, transportReason: fact } as never);
+    abort.cause = new Error(`private transport details for ${ACCOUNT_HEX} amount ${AMOUNT}`);
+    reportTransactionFailure({ type: 'consume', stage: 'sending', error: sync(abort) });
+    const message = await reportedMessage();
+    expect(message).toContain(
+      `; point pipeline; offscreen_aborted_transport; op start reported yes; transport reason ${expected}. `
+    );
+    expect(message).not.toContain('private transport details');
+    expectNoTransactionData(message);
   });
 
   it('names the kill rather than the unknown outcome text it abandoned', async () => {
@@ -2175,7 +2216,7 @@ const POLICY_ROWS: readonly PolicyRow[] = [
   ],
   [
     'Guardian refusal code',
-    () => [...GUARDIAN_ERROR_CODES, 'other', 'none'],
+    () => [...REPORTED_GUARDIAN_CODES, 'other', 'none'],
     () => policyText(GUARDIAN, GUARDIAN_CODES)
   ],
   ['device key code', () => [...HOT_KEY_CODES, 'other', 'none'], () => policyText(DEVICE_KEY, DEVICE_KEY_CODES)],
@@ -2204,6 +2245,7 @@ const POLICY_ROWS: readonly PolicyRow[] = [
   ],
   ['refusal node error', () => SUBMIT_NODE_ERRORS, () => policyText(REFUSED, "; and the network's own reason")],
   ['pipeline kill', () => PIPELINE_KILLS, () => policyText('Work the App stopped')],
+  ['offscreen transport reason', () => OFFSCREEN_TRANSPORT_REASONS, () => policyText('Work the App stopped')],
   ['execution cause', () => EXECUTION_CAUSES, () => policyText(EXECUTION, EXECUTION_CAUSE_LIST, COINED_ASSERTIONS)],
   ['signing step', () => SIGNING_STEPS, () => policyText('The signing step')],
   ['confirming step', () => CONFIRMING_STEPS, () => policyText('The confirming step')],
@@ -2235,6 +2277,11 @@ const POLICY_ROWS: readonly PolicyRow[] = [
   ['submit crossing', () => SUBMIT_CROSSINGS, () => policyText("The attempt's submit crossing")],
   ['submit record', () => [...SUBMIT_RECORDS, 'unavailable'], () => policyText('The startup check')],
   ['outcome', () => FAILURE_OUTCOMES, () => policyParagraph('Handled transaction failures are also reported')],
+  [
+    'authentication preparation failure phase',
+    () => AUTH_PREPARATION_FAILURE_PHASE_VALUES,
+    () => policyText('The authentication preparation failure phase')
+  ],
   ...Object.entries(IDENTITY_TEXT).map(
     ([identity, text]): PolicyRow => [`reported identity ${identity}`, () => [identity], text]
   )
@@ -2382,7 +2429,7 @@ it.each([
 });
 
 it('the privacy policy states the Guardian HTTP status range and its fallback', () => {
-  const sentence = /[^.]*\bHTTP status\b[^.]*\./.exec(crashReportPolicy())?.[0] ?? '';
+  const sentence = /[^.]*\bHTTP status\b[^.]*\./.exec(policyText('A guardian refusal'))?.[0] ?? '';
   expect(sentence).toMatch(/\b100\b[^.]*\b599\b/);
   expect(sentence).toContain('`other`');
 });

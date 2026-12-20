@@ -1,4 +1,4 @@
-import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { useTranslation } from 'react-i18next';
 
@@ -7,11 +7,13 @@ import useVerificationBaseFee from 'app/hooks/useVerificationBaseFee';
 import { Icon, IconName } from 'app/icons/v2';
 import { HomeGroupPaneBody, HomeGroupPaneRoot } from 'app/layouts/HomeGroupPane';
 import { usePageActive } from 'app/layouts/page-active';
+import { useFlowPresentation, useRegisterCommandFlowBack } from 'components/flow/FlowPresentation';
 import { Navigator, NavigatorProvider, Route, useNavigator } from 'components/Navigator';
 import { SpendingLimitChallenge, SpendingLimitChallengeProps } from 'components/SpendingLimitChallenge';
 import { Notice } from 'components/ui/Notice';
 import { confirmSensitiveAction } from 'lib/biometric';
 import { amountExceedsTokenDecimals, formatBigInt, stringToBigInt, typedAmountExceedsBalance } from 'lib/i18n/numbers';
+import { resolveSwapQueryPair } from 'lib/markets/swap-query';
 import { initiateSwapTransaction, requestSWTransactionProcessing } from 'lib/miden/activity';
 import { probeHardwareProtector } from 'lib/miden/back/protector-probe';
 import { IConsumedAssetTotal } from 'lib/miden/db/types';
@@ -26,43 +28,42 @@ import { assertSwapVaultBalance } from 'lib/miden/swap/balance';
 import { normalizedFaucetId } from 'lib/miden/swap/faucet-ids';
 import { swapMinimumError } from 'lib/miden/swap/minimum';
 import { DEFAULT_SWAP_SLIPPAGE_BPS, swapEtaBlocksSubmit, SwapQuote, SwapQuoteErrorCode } from 'lib/miden/swap/quote';
+import { fetchOrdersOpen } from 'lib/miden/swap/solver-orders';
 import {
   getDefaultSwapPair,
   getSwapPartners,
+  getSwapTokenByFaucetId,
+  getSwapTokens,
   isSwapPair,
   SwapPair,
   SwapToken,
   tokenQuote
 } from 'lib/miden/swap/tokens';
 import { swapAvailability, useSwapTokens } from 'lib/miden/swap/use-swap-tokens';
-import { getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
+import { NoteTypeEnum } from 'lib/miden/types';
 import { cacheScope } from 'lib/miden-chain/native-asset';
 import { useMobileBackHandler } from 'lib/mobile/useMobileBackHandler';
-import { createMidenAssetMetadataResolver, fetchOneClickAssets } from 'lib/one-click/client';
-import { useOneClickConfig } from 'lib/one-click/config';
-import type { OneClickAsset, OneClickConfig } from 'lib/one-click/types';
 import { isExtension } from 'lib/platform';
 import { quoteExpiryMs, usdQuoteStatus } from 'lib/prices/amount';
 import { useQuoteClock } from 'lib/prices/use-quote-clock';
 import { geoFeatureGate } from 'lib/remote-config/availability';
-import { readMidenFaucetMetadata } from 'lib/remote-config/derive';
 import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availability';
+import { getPrivateSwapOrdersEnabled } from 'lib/remote-config/values';
 import { isDelegateProofEnabled } from 'lib/settings/helpers';
 import { useWalletStore } from 'lib/store';
 import { beginFlow, classifyError, FlowHandle } from 'lib/telemetry';
 import { useRouteDwell } from 'lib/telemetry/use-route-dwell';
 import { UserErrorId } from 'lib/telemetry/user-visible-error-contract';
 import { HistoryAction, navigate, useLocation } from 'lib/woozie';
+import { useOptionalCommandDrafts } from 'screens/command/command-drafts';
+import type { TransferType } from 'screens/send-flow/TransferTypeDrawer';
 
 import { isValidExpirySeconds } from './expiry';
-import { OneClickNetworkOption } from './OneClickPickers';
-import { ReviewSwap } from './ReviewSwap';
+import { ReviewSwap, type ReviewSwapProps, swapReviewTermsChanged } from './ReviewSwap';
 import { SelectSwapTokenDrawer } from './SelectSwapToken';
 import { SwapAmounts } from './SwapAmounts';
 import { SwapFlowStep, SwapSide } from './types';
 import { useSwapQuote } from './useSwapQuote';
-
-const OneClickFlow = React.lazy(() => import('./OneClickFlow').then(module => ({ default: module.OneClickFlow })));
 
 /** Two minutes, unchanged: long enough for the usual fill, short enough to get the tip back. */
 const DEFAULT_EXPIRY_SECONDS = 120;
@@ -88,21 +89,27 @@ interface SwapManagerProps {
   /** The pair the form opens on; idle registry changes remount the manager. */
   defaultPair: SwapPair;
   onBusyChange: (busy: boolean) => void;
-  oneClickConfig?: OneClickConfig;
-  oneClickAssets?: readonly OneClickAsset[];
-  oneClickNetworks?: readonly OneClickNetworkOption[];
 }
 
-const SwapManager: React.FC<SwapManagerProps> = ({
-  defaultPair,
-  onBusyChange,
-  oneClickConfig,
-  oneClickAssets = [],
-  oneClickNetworks = []
-}) => {
+const SwapManager: React.FC<SwapManagerProps> = ({ defaultPair, onBusyChange }) => {
   const { t } = useTranslation();
+  const command = useFlowPresentation() === 'command';
+  const commandDrafts = useOptionalCommandDrafts();
+  const writeCommandDraft = commandDrafts?.writeDraft;
+  const clearCommandDraft = commandDrafts?.clearDraft;
+  const [savedDraft] = useState(() => (command ? commandDrafts?.readDraft('swap') : undefined));
+  const savedSwap = savedDraft?.engine === 'swap' ? savedDraft : undefined;
   const { navigateTo, goBack, cardStack } = useNavigator();
-  const { pathname } = useLocation();
+  const { pathname, search, historyPosition } = useLocation();
+  const [initialQueryPair] = useState(() =>
+    pathname.startsWith('/swap') ? resolveSwapQueryPair(search, getSwapTokens()) : null
+  );
+  const autoReviewPending = useRef(!initialQueryPair && Boolean(savedSwap?.autoReview));
+  const lastQueryKeyRef = useRef<string | null>(
+    pathname.startsWith('/swap') && search ? `${historyPosition}:${search}` : null
+  );
+  const activeSwapHistoryPosition = useRef<typeof historyPosition | undefined>(historyPosition);
+  const reviewGenerationRef = useRef(0);
   const { publicKey } = useAccount();
   const activeAccount = useRef(publicKey);
   activeAccount.current = publicKey;
@@ -113,16 +120,15 @@ const SwapManager: React.FC<SwapManagerProps> = ({
   const verificationBaseFee = useVerificationBaseFee();
   const feeAssetMissing = hasNoFeeAsset(balanceData, nativeFaucetId, verificationBaseFee);
 
-  const [offerToken, setOfferToken] = useState<SwapToken>(defaultPair.offer);
-  const [requestToken, setRequestToken] = useState<SwapToken>(defaultPair.request);
-  const [offerNetwork, setOfferNetwork] = useState<OneClickNetworkOption | undefined>(
-    oneClickNetworks.find(network => network.id === 'miden')
+  const [offerToken, setOfferToken] = useState<SwapToken>(
+    () => initialQueryPair?.offer ?? getSwapTokenByFaucetId(savedSwap?.payTokenId) ?? defaultPair.offer
   );
-  const [requestNetwork, setRequestNetwork] = useState<OneClickNetworkOption | undefined>(
-    oneClickNetworks.find(network => network.id === 'miden')
+  const [requestToken, setRequestToken] = useState<SwapToken>(
+    () => initialQueryPair?.request ?? getSwapTokenByFaucetId(savedSwap?.receiveTokenId) ?? defaultPair.request
   );
-  const [offerAmount, setOfferAmount] = useState('');
+  const [offerAmount, setOfferAmount] = useState(() => (initialQueryPair ? '' : (savedSwap?.payAmount ?? '')));
   const [requestAmount, setRequestAmount] = useState('');
+
   const prices = useWalletStore(state => state.tokenPrices);
   const offerUsdQuote = tokenQuote(prices, offerToken.faucetId, offerToken.symbol);
   useQuoteClock(quoteExpiryMs(offerUsdQuote));
@@ -130,16 +136,25 @@ const SwapManager: React.FC<SwapManagerProps> = ({
   const minimumError = swapMinimumError(offerAmount, offerUsdQuote);
   // The last edited side anchors the quote; its opposite side is derived.
   const [requestEdited, setRequestEdited] = useState(false);
-  const [expirySeconds, setExpirySeconds] = useState(String(DEFAULT_EXPIRY_SECONDS));
-  const [slippageBps, setSlippageBps] = useState(DEFAULT_SWAP_SLIPPAGE_BPS);
-  const [autoConsume, setAutoConsume] = useState(true);
+  const [expirySeconds, setExpirySeconds] = useState(savedSwap?.expirySeconds ?? String(DEFAULT_EXPIRY_SECONDS));
+  const [slippageBps, setSlippageBps] = useState(savedSwap?.slippageBps ?? DEFAULT_SWAP_SLIPPAGE_BPS);
+  const [autoConsume, setAutoConsume] = useState(savedSwap?.autoAccept ?? true);
+  // Private is the default order type. The review offers the choice only while private swap orders are on; while
+  // they are off, the order is public whatever this value is.
+  const [orderType, setOrderType] = useState<TransferType>('private');
   const [selectingSide, setSelectingSide] = useState<SwapSide>('offer');
   const [showTokenDrawer, setShowTokenDrawer] = useState(false);
+  const offerTokenAnchorRef = useRef<HTMLButtonElement>(null);
+  const requestTokenAnchorRef = useRef<HTMLButtonElement>(null);
   const [submitting, setSubmitting] = useState(false);
-  const [submitError, setSubmitError] = useState<string | null>(null);
-  const [submitErrorId, setSubmitErrorId] = useState<UserErrorId | null>(null);
+  const [submitWarning, setSubmitWarning] = useState<{
+    message: string;
+    id?: UserErrorId;
+    diagnostics?: ReviewSwapProps['submitErrorDiagnostics'];
+  } | null>(null);
   const [spendingLimitChallenge, setSpendingLimitChallenge] =
     useState<Pick<SpendingLimitChallengeProps, 'assessment' | 'spends' | 'unpriced'>>();
+
   const submissionPhase = useRef<'idle' | 'checking' | 'challenge' | 'executing'>('idle');
   const releaseSubmission = useCallback(() => {
     submissionPhase.current = 'idle';
@@ -222,11 +237,11 @@ const SwapManager: React.FC<SwapManagerProps> = ({
   }, []);
 
   // Gated on the route, not on mount, for the same reason as the send flow: the
-  // home carousel mounts this screen on every app open and keeps it mounted, so
+  // Home pages mount this screen on every app open and keep it mounted, so
   // a mount-triggered flow would report a swap nobody started and then leave it
-  // open, because swiping to another page does not unmount this one.
-  // Dwelled on rather than merely current: a swipe from Overview to Swap commits
-  // the panes in between, and this one is itself transited on the way back.
+  // open, because switching to another page does not unmount this one.
+  // Dwelled on rather than merely current: quick taps and back pops commit the
+  // panes they pass through, and this one is itself passed on the way back.
   const onSwapRoute = useRouteDwell(pathname === '/swap' || pathname.startsWith('/swap/'));
   useEffect(() => {
     if (!onSwapRoute) return;
@@ -241,14 +256,37 @@ const SwapManager: React.FC<SwapManagerProps> = ({
   }, [onSwapRoute, settleSwap]);
 
   // Keyed on the route gate as well as the step, since the flow begins when the
-  // user arrives at /swap — after this screen mounted inside the carousel — and
+  // user arrives at /swap (after this screen mounted inside the Home stack), and
   // a step reported before then would land in no flow at all.
   const currentStep = cardStack[cardStack.length - 1]?.name;
+
   useEffect(() => {
     if (!onSwapRoute) return;
     if (currentStep === SwapFlowStep.SwapAmounts) flowRef.current?.step('swap_amounts');
     if (currentStep === SwapFlowStep.ReviewSwap) flowRef.current?.step('review');
   }, [currentStep, onSwapRoute]);
+
+  useEffect(() => {
+    if (!command || !writeCommandDraft) return;
+    writeCommandDraft('swap', {
+      engine: 'swap',
+      payTokenId: offerToken.faucetId,
+      receiveTokenId: requestToken.faucetId,
+      payAmount: offerAmount,
+      expirySeconds,
+      slippageBps,
+      autoAccept: autoConsume
+    });
+  }, [
+    command,
+    writeCommandDraft,
+    offerToken.faucetId,
+    requestToken.faucetId,
+    offerAmount,
+    expirySeconds,
+    slippageBps,
+    autoConsume
+  ]);
 
   const sameToken = offerToken.faucetId === requestToken.faucetId;
   const pairListed = isSwapPair(offerToken.faucetId, requestToken.faucetId);
@@ -350,14 +388,56 @@ const SwapManager: React.FC<SwapManagerProps> = ({
     spendingLimitChallenge
   ]);
 
+  // Apply a new pair after both quote mirrors so their old amounts cannot overwrite the reset.
+  useEffect(() => {
+    if (!pathname.startsWith('/swap')) {
+      if (lastQueryKeyRef.current !== null) reviewGenerationRef.current += 1;
+      lastQueryKeyRef.current = null;
+      activeSwapHistoryPosition.current = undefined;
+      return;
+    }
+    if (submitting || spendingLimitChallenge !== undefined) return;
+    const key = `${historyPosition}:${search}`;
+    const sameEntry = activeSwapHistoryPosition.current === historyPosition;
+    activeSwapHistoryPosition.current = historyPosition;
+    if (lastQueryKeyRef.current === key) return;
+    lastQueryKeyRef.current = key;
+    const isAlert = sameEntry || new URLSearchParams(search).has('alertId');
+    if (isAlert && (savedSwap || offerAmount || requestAmount)) return;
+    const pair = resolveSwapQueryPair(search, getSwapTokens());
+    if (!pair) return;
+    reviewGenerationRef.current += 1;
+    autoReviewPending.current = false;
+    setOfferToken(pair.offer);
+    setRequestToken(pair.request);
+    setOfferAmount('');
+    setRequestAmount('');
+    setRequestEdited(false);
+    setSubmitWarning(null);
+    if (cardStack.length > 1) {
+      goBack();
+    }
+  }, [
+    cardStack.length,
+    goBack,
+    historyPosition,
+    offerAmount,
+    pathname,
+    requestAmount,
+    savedSwap,
+    search,
+    spendingLimitChallenge,
+    submitting
+  ]);
+
   // The review's Rate, verdict and fill-time lines come from the same quote as its amount, so they
   // hold with it: a held amount beside a live rate would show a price the swap does not use.
   const [reviewQuote, setReviewQuote] = useState<SwapQuote | undefined>(swapQuote.quote);
   useEffect(() => {
-    if (!submitting && spendingLimitChallenge === undefined) {
+    if (!submitting && spendingLimitChallenge === undefined && !(command && currentStep === SwapFlowStep.ReviewSwap)) {
       setReviewQuote(swapQuote.quote);
     }
-  }, [swapQuote.quote, submitting, spendingLimitChallenge]);
+  }, [swapQuote.quote, submitting, spendingLimitChallenge, command, currentStep]);
 
   // Balances are keyed by `getBech32AddressFromAccountId(faucet)` (BasicWallet
   // interface + active-network HRP), while the swap registry stores
@@ -439,24 +519,51 @@ const SwapManager: React.FC<SwapManagerProps> = ({
     !swapEtaBlocksSubmit(swapQuote.quote.eta) &&
     validExpiry;
 
+  const pushReview = useCallback(() => {
+    const captured = reviewGenerationRef.current;
+    navigateTo(SwapFlowStep.ReviewSwap, () => captured === reviewGenerationRef.current);
+  }, [navigateTo]);
+
+  useEffect(() => {
+    if (
+      !command ||
+      !autoReviewPending.current ||
+      currentStep !== SwapFlowStep.SwapAmounts ||
+      !canProceed ||
+      !swapQuote.quote
+    ) {
+      return;
+    }
+    autoReviewPending.current = false;
+    setReviewQuote(swapQuote.quote);
+    pushReview();
+  }, [command, currentStep, canProceed, swapQuote.quote, pushReview]);
+
   const onOfferAmountChange = useCallback((amount: string) => {
+    autoReviewPending.current = false;
     setOfferAmount(amount);
     setRequestAmount('');
     setRequestEdited(false);
-    setSubmitError(null);
+    setSubmitWarning(null);
   }, []);
 
   const onRequestAmountChange = useCallback((amount: string) => {
+    autoReviewPending.current = false;
     setRequestAmount(amount);
     setOfferAmount('');
     setRequestEdited(true);
-    setSubmitError(null);
+    setSubmitWarning(null);
   }, []);
 
   const onSwapDirection = useCallback(() => {
+    autoReviewPending.current = false;
     setOfferToken(requestToken);
     setRequestToken(offerToken);
-    if (requestEdited) {
+    if (command) {
+      setOfferAmount(amountExceedsTokenDecimals(requestAmount, requestToken.decimals) ? '' : requestAmount);
+      setRequestAmount('');
+      setRequestEdited(false);
+    } else if (requestEdited) {
       setOfferAmount(requestAmount);
       setRequestAmount('');
       setRequestEdited(false);
@@ -465,8 +572,8 @@ const SwapManager: React.FC<SwapManagerProps> = ({
       setRequestAmount(offerAmount);
       setRequestEdited(true);
     }
-    setSubmitError(null);
-  }, [offerToken, requestToken, offerAmount, requestAmount, requestEdited]);
+    setSubmitWarning(null);
+  }, [offerToken, requestToken, offerAmount, requestAmount, requestEdited, command]);
 
   const onSelectOfferToken = useCallback(() => {
     setSelectingSide('offer');
@@ -485,6 +592,7 @@ const SwapManager: React.FC<SwapManagerProps> = ({
   // anchored draft keeps its target and stays blocked while the pair is unsupported.
   const onTokenSelected = useCallback(
     (token: SwapToken) => {
+      autoReviewPending.current = false;
       const currentToken = selectingSide === 'offer' ? offerToken : requestToken;
       if (token.faucetId === currentToken.faucetId) return;
       const flipsPair =
@@ -502,7 +610,11 @@ const SwapManager: React.FC<SwapManagerProps> = ({
         setRequestToken(token);
       }
       if (flipsPair) {
-        if (requestEdited) {
+        if (command) {
+          setOfferAmount(amountExceedsTokenDecimals(requestAmount, token.decimals) ? '' : requestAmount);
+          setRequestAmount('');
+          setRequestEdited(false);
+        } else if (requestEdited) {
           setOfferAmount(requestAmount);
           setRequestAmount('');
           setRequestEdited(false);
@@ -518,9 +630,9 @@ const SwapManager: React.FC<SwapManagerProps> = ({
         setOfferAmount(offerAmount);
         setRequestAmount('');
       }
-      setSubmitError(null);
+      setSubmitWarning(null);
     },
-    [selectingSide, offerToken, requestToken, offerAmount, requestAmount, requestEdited]
+    [selectingSide, offerToken, requestToken, offerAmount, requestAmount, requestEdited, command]
   );
 
   const runSwap = useCallback(
@@ -541,18 +653,37 @@ const SwapManager: React.FC<SwapManagerProps> = ({
         releaseSubmission();
         return;
       }
+      // The order type and the flag are read once, here, before any await. The gate read and the note type both use
+      // this value.
+      const privateOrder = getPrivateSwapOrdersEnabled() && orderType === 'private';
+      submissionPhase.current = 'executing';
+      onBusyChange(true);
+      setSubmitting(true);
+      setSubmitWarning(null);
+      setSpendingLimitChallenge(undefined);
+      // Only a private order depends on the solver's gate. It is read once more just before the order is queued,
+      // because the review page reads it only every few seconds. A closed or unknown gate stops the swap. This read
+      // is the only await before the queue, so the checks below see the state as it is at the queue.
+      if (privateOrder) {
+        const gate = await fetchOrdersOpen().catch(() => ({ open: false }));
+        if (!gate.open) {
+          setSubmitWarning({ message: t('swapsPaused') });
+          setSubmitting(false);
+          releaseSubmission();
+          return;
+        }
+      }
       // The gate holds this manager and its pair while a submission is in flight, so a delist that lands while the
-      // user authorizes reaches here.
+      // user authorizes, or while the gate is read, reaches here.
       if (!isSwapPair(offerToken.faucetId, requestToken.faucetId)) {
-        setSubmitError(t('swapPairNotListed'));
-        setSubmitErrorId('swapPairNotListed');
+        setSubmitWarning({ message: t('swapPairNotListed'), id: 'swapPairNotListed' });
         setSpendingLimitChallenge(undefined);
         setSubmitting(false);
         releaseSubmission();
         return;
       }
       if (activeAccount.current !== publicKey || cacheScope() !== balanceScope) {
-        setSubmitError(t('swapBalanceUnavailable'));
+        setSubmitWarning({ message: t('swapBalanceUnavailable') });
         setSubmitting(false);
         releaseSubmission();
         return;
@@ -562,18 +693,13 @@ const SwapManager: React.FC<SwapManagerProps> = ({
         tokenQuote(useWalletStore.getState().tokenPrices, offerToken.faucetId, offerToken.symbol)
       );
       if (minimumError) {
-        setSubmitError(t(minimumError));
-        setSubmitErrorId(minimumError);
+        setSubmitWarning({ message: t(minimumError), id: minimumError });
         setSpendingLimitChallenge(undefined);
         setSubmitting(false);
         releaseSubmission();
         return;
       }
-      submissionPhase.current = 'executing';
-      onBusyChange(true);
-      setSubmitting(true);
-      setSubmitError(null);
-      setSpendingLimitChallenge(undefined);
+      const noteType = privateOrder ? NoteTypeEnum.Private : NoteTypeEnum.Public;
       // Past the point of no return for both the review button and a spending-limit
       // authorization. A failure inside this try is ours, not a change of mind.
       flowRef.current?.step('submitting');
@@ -591,14 +717,12 @@ const SwapManager: React.FC<SwapManagerProps> = ({
           // The order counts as filled at `requested × (1 − slippage)`; a typed ask has no slippage.
           requestEdited ? undefined : slippageBps
         ] as const;
-        const txId =
-          authorization === undefined
-            ? await initiateSwapTransaction(...commonArguments)
-            : await initiateSwapTransaction(...commonArguments, authorization);
+        const txId = await initiateSwapTransaction(...commonArguments, authorization, noteType);
         if (isExtension()) requestSWTransactionProcessing();
         // Settled before navigation: that navigation unmounts this component and
         // the route cleanup would otherwise report the swap as abandoned.
         settleSwap(flow => flow.complete());
+        if (command) clearCommandDraft?.('swap');
         releaseSubmission();
         navigate(`/generating-transaction/${encodeURIComponent(txId)}`, HistoryAction.Replace);
       } catch (error) {
@@ -624,14 +748,19 @@ const SwapManager: React.FC<SwapManagerProps> = ({
           return;
         }
         settleSwap(flow => flow.fail(classifyError(error)));
-        setSubmitError(error instanceof Error ? error.message : String(error));
-        setSubmitErrorId('raw_swap_submit_failed');
+        setSubmitWarning({
+          message: error instanceof Error ? error.message : String(error),
+          id: 'raw_swap_submit_failed',
+          diagnostics: { kind: 'swap_submit_failure', swapSubmitFailureOrigin: 'run_swap_catch' }
+        });
         setSubmitting(false);
         releaseSubmission();
       }
     },
     [
       balanceScope,
+      command,
+      clearCommandDraft,
       autoConsume,
       expirySecondsValue,
       offerAmount,
@@ -640,6 +769,7 @@ const SwapManager: React.FC<SwapManagerProps> = ({
       offerToken.symbol,
       onBusyChange,
       openUnpricedChallenge,
+      orderType,
       publicKey,
       requestAmountBaseUnits,
       requestEdited,
@@ -663,8 +793,7 @@ const SwapManager: React.FC<SwapManagerProps> = ({
     // here so an invalid amount shows a clear message instead of a BigInt(NaN)
     // throw from `stringToBigInt('')`.
     if (sameToken || !hasOfferAmount || !hasRequestAmount || offerAmountExceedsBalance || !validExpiry) {
-      setSubmitError(t('swapInvalidAmounts'));
-      setSubmitErrorId('swapInvalidAmounts');
+      setSubmitWarning({ message: t('swapInvalidAmounts'), id: 'swapInvalidAmounts' });
       // Deliberately not settled: the user is still on the review screen and can
       // fix the amount, so this is one attempt failing inside a flow that is
       // still running, not the end of the flow.
@@ -672,21 +801,22 @@ const SwapManager: React.FC<SwapManagerProps> = ({
     }
     // Also in `canProceed`; a registry update can delist the pair after review opens.
     if (!isSwapPair(offerToken.faucetId, requestToken.faucetId)) {
-      setSubmitError(t('swapPairNotListed'));
-      setSubmitErrorId('swapPairNotListed');
+      setSubmitWarning({ message: t('swapPairNotListed'), id: 'swapPairNotListed' });
       return;
     }
     // Re-checked here as well as in `canProceed`, for the same reason the amounts are:
     // the review screen's Swap button is not gated by `canProceed`, and the balance can
     // resolve or drain between opening review and tapping it.
     if (feeAssetMissing) {
-      setSubmitError(t('insufficientFeeAsset'));
-      setSubmitErrorId('insufficientFeeAsset');
+      setSubmitWarning({ message: t('insufficientFeeAsset'), id: 'insufficientFeeAsset' });
       return;
     }
     if (minimumError) {
-      setSubmitError(t(minimumError));
-      setSubmitErrorId(minimumError);
+      setSubmitWarning({ message: t(minimumError), id: minimumError });
+      return;
+    }
+    if (command && !canProceed) {
+      setSubmitWarning({ message: t('swapPriceMoved'), id: 'swapPriceMoved' });
       return;
     }
     submissionPhase.current = 'checking';
@@ -706,16 +836,30 @@ const SwapManager: React.FC<SwapManagerProps> = ({
       try {
         fresh = await quoteNow(requestAmountBaseUnits);
       } catch {
-        setSubmitError(t('swapPriceUnavailable'));
-        setSubmitErrorId('swapPriceUnavailable');
+        setSubmitWarning({ message: t('swapPriceUnavailable'), id: 'swapPriceUnavailable' });
+        setSubmitting(false);
+        releaseSubmission();
+        return;
+      }
+      if (
+        command &&
+        (reviewQuote === undefined ||
+          fresh.offeredAmount !== reviewQuote.offeredAmount ||
+          fresh.requestedAmount !== reviewQuote.requestedAmount ||
+          fresh.price.fillPrice !== reviewQuote.price.fillPrice ||
+          fresh.price.feePpm !== reviewQuote.price.feePpm ||
+          fresh.slippageBps !== reviewQuote.slippageBps ||
+          swapReviewTermsChanged(t, reviewQuote, fresh, requestToken.decimals))
+      ) {
+        setReviewQuote(fresh);
+        setSubmitWarning({ message: t('swapPriceMoved'), id: 'swapPriceMoved' });
         setSubmitting(false);
         releaseSubmission();
         return;
       }
       setReviewQuote(fresh);
       if (swapEtaBlocksSubmit(fresh.eta)) {
-        setSubmitError(t('swapPriceMoved'));
-        setSubmitErrorId('swapPriceMoved');
+        setSubmitWarning({ message: t('swapPriceMoved'), id: 'swapPriceMoved' });
         // A wallet-built ask is rebuilt from the new price at once; the field follows once the
         // press has settled. A user-edited one is theirs to change.
         if (!requestEdited) quoteNow().catch(() => undefined);
@@ -755,13 +899,19 @@ const SwapManager: React.FC<SwapManagerProps> = ({
         setSubmitting(false);
         return;
       }
-      setSubmitError(error instanceof Error ? error.message : String(error));
-      setSubmitErrorId('raw_swap_submit_failed');
+      setSubmitWarning({
+        message: error instanceof Error ? error.message : String(error),
+        id: 'raw_swap_submit_failed',
+        diagnostics: { kind: 'swap_submit_failure', swapSubmitFailureOrigin: 'review_submit_catch' }
+      });
       setSubmitting(false);
       releaseSubmission();
     }
   }, [
     assessSpendingLimit,
+    command,
+    canProceed,
+    reviewQuote,
     offerAmountBaseUnits,
     openUnpricedChallenge,
     onBusyChange,
@@ -774,6 +924,7 @@ const SwapManager: React.FC<SwapManagerProps> = ({
     balanceScope,
     offerToken,
     requestToken.faucetId,
+    requestToken.decimals,
     hasOfferAmount,
     hasRequestAmount,
     requestAmountBaseUnits,
@@ -849,39 +1000,8 @@ const SwapManager: React.FC<SwapManagerProps> = ({
     t
   ]);
 
-  const oneClickActive =
-    oneClickConfig !== undefined &&
-    offerNetwork !== undefined &&
-    requestNetwork !== undefined &&
-    (offerNetwork.id !== 'miden' || requestNetwork.id !== 'miden');
-
   const renderStep = useCallback(
     (route: Route) => {
-      if (oneClickActive && oneClickConfig && offerNetwork && requestNetwork) {
-        return (
-          <Suspense
-            fallback={
-              <HomeGroupPaneBody title={t('swap')}>
-                <span aria-busy="true" />
-              </HomeGroupPaneBody>
-            }
-          >
-            <OneClickFlow
-              config={oneClickConfig}
-              assets={oneClickAssets}
-              networks={oneClickNetworks}
-              offerNetwork={offerNetwork}
-              requestNetwork={requestNetwork}
-              midenAddress={publicKey ?? ''}
-              onBackToSwap={() => {
-                const miden = oneClickNetworks.find(network => network.id === 'miden');
-                setOfferNetwork(miden);
-                setRequestNetwork(miden);
-              }}
-            />
-          </Suspense>
-        );
-      }
       switch (route.name) {
         case SwapFlowStep.SwapAmounts:
           return (
@@ -895,51 +1015,57 @@ const SwapManager: React.FC<SwapManagerProps> = ({
               offerAmount={offerAmount}
               onOfferAmountChange={onOfferAmountChange}
               onSelectOfferToken={onSelectOfferToken}
+              offerTokenAnchorRef={command ? offerTokenAnchorRef : undefined}
               requestToken={requestToken}
               requestAmount={requestAmount}
               onRequestAmountChange={onRequestAmountChange}
               onSelectRequestToken={onSelectRequestToken}
+              requestTokenAnchorRef={command ? requestTokenAnchorRef : undefined}
               requestLoading={requestCalculating}
               offerLoading={offerCalculating}
               quoteLoading={swapQuote.loading || requestCalculating || offerCalculating}
               requestEdited={requestEdited}
               onSwapDirection={onSwapDirection}
               onConfirm={() => {
-                if (canProceed) navigateTo(SwapFlowStep.ReviewSwap);
+                if (canProceed) {
+                  if (command) setReviewQuote(swapQuote.quote);
+                  pushReview();
+                }
               }}
               canProceed={canProceed}
               statusMessage={statusMessage?.text}
               statusIsError={statusMessage?.isError}
               statusErrorId={statusMessage?.errorId}
-              oneClickNetworks={oneClickNetworks.length > 0 ? oneClickNetworks : undefined}
-              offerNetwork={offerNetwork}
-              requestNetwork={requestNetwork}
-              onOfferNetworkChange={setOfferNetwork}
-              onRequestNetworkChange={setRequestNetwork}
             />
           );
-        case SwapFlowStep.ReviewSwap:
+        case SwapFlowStep.ReviewSwap: {
+          const reviewedRequestAmount =
+            command && reviewQuote ? formatBigInt(reviewQuote.requestedAmount, requestToken.decimals) : requestAmount;
           return (
             <ReviewSwap
               offerToken={offerToken}
               offerAmount={offerAmount}
               requestToken={requestToken}
-              requestAmount={requestAmount}
+              requestAmount={reviewedRequestAmount}
               requestEdited={requestEdited}
               quote={reviewQuote}
               expirySeconds={expirySeconds}
               slippageBps={slippageBps}
               autoConsume={autoConsume}
+              orderType={orderType}
+              onOrderTypeChange={setOrderType}
               onExpirySecondsChange={setExpirySeconds}
               onSlippageBpsChange={setSlippageBps}
               onAutoConsumeChange={setAutoConsume}
-              submitError={submitError}
-              submitErrorId={submitErrorId}
+              submitError={submitWarning?.message}
+              submitErrorId={submitWarning?.id}
+              submitErrorDiagnostics={submitWarning?.diagnostics}
               onGoBack={goBack}
               onSubmit={onSubmit}
               submitting={submitting}
             />
           );
+        }
         default:
           return <></>;
       }
@@ -956,10 +1082,12 @@ const SwapManager: React.FC<SwapManagerProps> = ({
       expirySeconds,
       slippageBps,
       autoConsume,
+      orderType,
       submitting,
-      submitError,
-      submitErrorId,
+      submitWarning,
       canProceed,
+      command,
+      swapQuote.quote,
       requestCalculating,
       offerCalculating,
       swapQuote.loading,
@@ -970,25 +1098,18 @@ const SwapManager: React.FC<SwapManagerProps> = ({
       onSelectRequestToken,
       onSwapDirection,
       onSubmit,
-      navigateTo,
+      pushReview,
       goBack,
       // Rendered into the review step. Omitted, the "you have no MIDEN to pay the
       // fee" state is captured from first render, before the balance and the base
       // fee have resolved -- so the warning shows stale, which on this screen means
       // either hiding a real blocker or blocking a swap that can pay.
-      feeAssetMissing,
-      oneClickActive,
-      oneClickConfig,
-      oneClickAssets,
-      oneClickNetworks,
-      offerNetwork,
-      requestNetwork,
-      publicKey,
-      setOfferNetwork,
-      setRequestNetwork,
-      t
+      feeAssetMissing
     ]
   );
+
+  const closeTokenDrawer = useCallback(() => setShowTokenDrawer(false), []);
+  useRegisterCommandFlowBack(showTokenDrawer ? closeTokenDrawer : undefined);
 
   return (
     // The shared home-group pane box, the same one Send, Receive and Earn are drawn in.
@@ -998,6 +1119,7 @@ const SwapManager: React.FC<SwapManagerProps> = ({
       <SelectSwapTokenDrawer
         open={showTokenDrawer}
         onOpenChange={setShowTokenDrawer}
+        anchorRef={command ? (selectingSide === 'offer' ? offerTokenAnchorRef : requestTokenAnchorRef) : undefined}
         currentFaucetId={selectingSide === 'offer' ? offerToken.faucetId : requestToken.faucetId}
         partnersOf={selectingSide === 'offer' ? undefined : offerToken.faucetId}
         onSelect={onTokenSelected}
@@ -1058,68 +1180,12 @@ const SwapUnavailable: React.FC<{ availability: ReturnType<typeof swapAvailabili
  * and pair until settlement, including when the latest configuration removes every token.
  */
 const SwapFlowGate: React.FC = () => {
-  const { t } = useTranslation();
   const tokens = useSwapTokens();
   const snapshot = useBridgeConfigSnapshot();
   const availability = swapAvailability(snapshot);
   const geoGate = geoFeatureGate('swap', snapshot.geo);
-  const oneClickConfig = useOneClickConfig();
-  const [oneClickAssets, setOneClickAssets] = useState<OneClickAsset[]>([]);
-  useEffect(() => {
-    let active = true;
-    setOneClickAssets([]);
-    if (!oneClickConfig)
-      return () => {
-        active = false;
-      };
-    const rpcUrl = getEffectiveRpcUrl();
-    const resolver = createMidenAssetMetadataResolver(faucetId => readMidenFaucetMetadata(faucetId, rpcUrl));
-    void fetchOneClickAssets(oneClickConfig, resolver).then(
-      assets => {
-        if (active) setOneClickAssets(assets);
-      },
-      () => {
-        if (active) setOneClickAssets([]);
-      }
-    );
-    return () => {
-      active = false;
-    };
-  }, [oneClickConfig, snapshot.network]);
-  const oneClickNetworks = useMemo<OneClickNetworkOption[]>(() => {
-    const labels: Record<string, string> = {
-      miden: 'oneClickNetworkMiden',
-      eth: 'oneClickNetworkEthereum',
-      base: 'oneClickNetworkBase',
-      arb: 'oneClickNetworkArbitrum',
-      op: 'oneClickNetworkOptimism',
-      arc: 'oneClickNetworkArc'
-    };
-    return Array.from(new Set(oneClickAssets.map(asset => asset.blockchain))).map(id => {
-      const key = labels[id];
-      const name = key
-        ? t(key)
-        : id
-            .split(/[-_]/)
-            .map(part => part.charAt(0).toUpperCase() + part.slice(1))
-            .join(' ');
-      return { id, name, kind: id === 'miden' ? 'miden' : 'ethereum' };
-    });
-  }, [oneClickAssets, t]);
-  const hasOneClickRoute =
-    !!oneClickConfig &&
-    oneClickAssets.some(asset => asset.blockchain === 'miden') &&
-    oneClickAssets.some(asset => asset.blockchain !== 'miden');
-  const firstMidenAsset = oneClickAssets.find(asset => asset.blockchain === 'miden');
-  const fallbackToken: SwapToken | undefined = firstMidenAsset?.faucetId
-    ? {
-        symbol: firstMidenAsset.symbol,
-        faucetId: normalizedFaucetId(firstMidenAsset.faucetId),
-        decimals: firstMidenAsset.decimals
-      }
-    : undefined;
-  const defaultPair = getDefaultSwapPair() ?? (fallbackToken ? { offer: fallbackToken, request: fallbackToken } : null);
-  const registryKey = JSON.stringify({ tokens, defaultPair, oneClickConfig, oneClickAssets });
+  const defaultPair = getDefaultSwapPair();
+  const registryKey = JSON.stringify({ tokens, defaultPair });
   const [, setBusy] = useState(false);
   const busyRef = useRef(false);
   const onBusyChange = useCallback((busy: boolean) => {
@@ -1131,23 +1197,14 @@ const SwapFlowGate: React.FC = () => {
   if (!busyRef.current && activeRegistry.key !== registryKey) {
     setActiveRegistry({ key: registryKey, defaultPair });
   }
-  // The startup decision covers every swap route, the 1Click one included.
+  // The startup decision covers the swap route.
   if (geoGate && !busyRef.current) return <SwapUnavailable availability={geoGate} />;
-  if (
-    activeRegistry.defaultPair === null ||
-    (!busyRef.current && availability.state !== 'available' && !hasOneClickRoute)
-  ) {
+  if (activeRegistry.defaultPair === null || (!busyRef.current && availability.state !== 'available')) {
     return <SwapUnavailable availability={availability} />;
   }
   return (
     <NavigatorProvider key={activeRegistry.key} routes={ROUTES} initialRouteName={SwapFlowStep.SwapAmounts}>
-      <SwapManager
-        defaultPair={activeRegistry.defaultPair}
-        onBusyChange={onBusyChange}
-        oneClickConfig={oneClickConfig ?? undefined}
-        oneClickAssets={oneClickAssets}
-        oneClickNetworks={oneClickNetworks}
-      />
+      <SwapManager defaultPair={activeRegistry.defaultPair} onBusyChange={onBusyChange} />
     </NavigatorProvider>
   );
 };

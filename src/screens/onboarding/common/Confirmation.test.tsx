@@ -138,16 +138,15 @@ describe('ConfirmationScreen', () => {
 
     it('renders the hero illustration, decorative and capped at 280px', () => {
       const { container } = renderComponent();
-      const svg = container.querySelector('svg');
-      expect(svg).toHaveClass('max-w-[280px]');
-      expect(svg).toHaveAttribute('aria-hidden', 'true');
+      const img = container.querySelector('img');
+      expect(img).toHaveClass('max-w-[280px]');
+      expect(img).toHaveAttribute('aria-hidden', 'true');
     });
 
     it('renders the translated ready heading and reminder copy', () => {
       renderComponent();
       expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('yourWalletIsReady');
       expect(screen.getByText('recoveryPhraseSevenDayReminder')).toBeInTheDocument();
-      expect(screen.getByText('recoveryPhraseDailyReminder')).toBeInTheDocument();
     });
 
     it('tells an import that opening the wallet finishes the restore, with no create reminder', () => {
@@ -162,7 +161,7 @@ describe('ConfirmationScreen', () => {
       renderComponent({ onboardingType: OnboardingType.Create });
 
       expect(screen.getByText('recoveryPhraseSevenDayReminder')).toBeInTheDocument();
-      expect(screen.getByTestId('onboarding-confirmation-reminder')).toBeInTheDocument();
+      expect(screen.queryByTestId('onboarding-confirmation-reminder')).not.toBeInTheDocument();
     });
 
     it('renders a single primary submit button titled "openWallet"', () => {
@@ -209,14 +208,11 @@ describe('ConfirmationScreen', () => {
 
     it('draws the outcome hero with the reminders and pins the CTA in the footer', () => {
       renderComponent();
-      // The page title's size: the hero is the screen's only heading.
-      expect(screen.getByRole('heading', { level: 1 })).toHaveClass('text-title-tab');
+      // The xl hero size: the screen's only heading, a step up from the page title.
+      expect(screen.getByRole('heading', { level: 1 })).toHaveClass('text-hero-value', 'font-extrabold');
       expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('yourWalletIsReady');
-      // The daily reminder is one quiet caption line under the subtitle, not a Notice panel.
-      const reminder = screen.getByTestId('onboarding-confirmation-reminder');
-      expect(reminder).toHaveTextContent('recoveryPhraseDailyReminder');
-      expect(reminder).toHaveClass('text-explainer', 'font-semibold', 'text-muted');
-      expect(reminder.closest('[role="note"]')).toBeNull();
+      // The daily reminder line is gone; the seven-day subtitle is the only reminder.
+      expect(screen.queryByTestId('onboarding-confirmation-reminder')).not.toBeInTheDocument();
       expect(screen.getByText('recoveryPhraseSevenDayReminder')).toHaveClass('text-balance');
       expect(screen.getByTestId('onboarding-confirmation-submit').closest('[data-slot="footer"]')).not.toBeNull();
     });
@@ -466,5 +462,85 @@ describe('user-visible error reporting', () => {
     view.unmount();
     dwellForError();
     expect(reportUserVisibleError).not.toHaveBeenCalled();
+  });
+
+  it('reports an explicit recoveryErrorId instead of raw_onboarding_recovery_failed when provided', () => {
+    renderComponent({ recoveryError: 'smthWentWrong', recoveryErrorId: 'smthWentWrong' });
+    dwellForError();
+    expect(reportUserVisibleError).toHaveBeenCalledWith('smthWentWrong', 'notice');
+  });
+});
+
+describe('replacing an existing wallet (replacesExistingWallet)', () => {
+  it('renders no replace-wallet warning or cancel action by default', () => {
+    renderComponent();
+    expect(screen.queryByTestId('onboarding-replace-wallet-warning')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('onboarding-confirmation-cancel')).not.toBeInTheDocument();
+  });
+
+  it('shows honest erase warning, restore submit label, and back-to-unlock action when restoring over an existing wallet', () => {
+    const onCancel = jest.fn();
+    renderComponent({
+      onboardingType: OnboardingType.Import,
+      replacesExistingWallet: true,
+      onCancel
+    });
+
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('replaceWalletConfirmTitle');
+    expect(screen.getByText('replaceWalletRestoreSubtitle')).toBeInTheDocument();
+    expect(screen.getByTestId('onboarding-replace-wallet-warning')).toHaveTextContent('replaceWalletEraseWarning');
+    expect(screen.getByTestId('onboarding-confirmation-submit')).toHaveTextContent('eraseAndRestoreWallet');
+
+    const cancelButton = screen.getByTestId('onboarding-confirmation-cancel');
+    expect(cancelButton).toHaveTextContent('backToUnlock');
+    fireEvent.click(cancelButton);
+    expect(onCancel).toHaveBeenCalledTimes(1);
+  });
+
+  it('uses create replacement copy and eraseAndCreateWallet label for OnboardingType.Create', () => {
+    renderComponent({
+      onboardingType: OnboardingType.Create,
+      replacesExistingWallet: true,
+      onCancel: jest.fn()
+    });
+
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('replaceWalletConfirmTitle');
+    expect(screen.getByText('replaceWalletCreateSubtitle')).toBeInTheDocument();
+    expect(screen.getByTestId('onboarding-replace-wallet-warning')).toHaveTextContent('replaceWalletEraseWarning');
+    expect(screen.getByTestId('onboarding-confirmation-submit')).toHaveTextContent('eraseAndCreateWallet');
+  });
+
+  it('disables the back-to-unlock cancel button while registration is running', () => {
+    const onCancel = jest.fn();
+    renderComponent({
+      onboardingType: OnboardingType.Import,
+      replacesExistingWallet: true,
+      onCancel,
+      isLoading: true
+    });
+
+    const cancelButton = screen.getByTestId('onboarding-confirmation-cancel');
+    expect(cancelButton).toBeDisabled();
+    fireEvent.click(cancelButton);
+    expect(onCancel).not.toHaveBeenCalled();
+  });
+
+  it('switches submit to retry while keeping back-to-unlock reachable after a failed replace attempt', () => {
+    const onCancel = jest.fn();
+    renderComponent({
+      onboardingType: OnboardingType.Import,
+      replacesExistingWallet: true,
+      recoveryError: 'guardian unreachable',
+      onCancel
+    });
+
+    expect(screen.getByTestId('onboarding-confirmation-failed')).toHaveTextContent('guardian unreachable');
+    expect(screen.getByTestId('onboarding-confirmation-submit')).toHaveTextContent('retry');
+    expect(screen.queryByTestId('onboarding-replace-wallet-warning')).not.toBeInTheDocument();
+
+    const cancelButton = screen.getByTestId('onboarding-confirmation-cancel');
+    expect(cancelButton).toHaveTextContent('backToUnlock');
+    fireEvent.click(cancelButton);
+    expect(onCancel).toHaveBeenCalledTimes(1);
   });
 });

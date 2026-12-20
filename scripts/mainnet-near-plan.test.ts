@@ -1,10 +1,12 @@
 /** @jest-environment node */
 import type { OneClickAsset, OneClickQuoteRequest, OneClickQuoteResponse } from '../src/lib/one-click/types';
 import {
+  preparedMainnetNearNonce,
   prepareMainnetNearRoundTrip,
   selectMainnetNearNativeAsset,
   type MainnetNearPlanningFacts
 } from '../playwright/e2e/helpers/mainnet-near-plan';
+import { usesMainnetNearSignedEconomics } from '../playwright/e2e/helpers/mainnet-near-plan';
 import { nativeNearFixture } from './helpers/mainnet-near-fixture';
 import type { MainnetEvmHolding } from '../playwright/e2e/helpers/mainnet-one-click-evm';
 jest.mock('@miden-sdk/miden-sdk', () => ({
@@ -16,6 +18,8 @@ jest.mock('@miden-sdk/miden-sdk', () => ({
   }
 }));
 const native = '0xe69e6ca6e39df1b10c1e5399399feb';
+const DIRECT_PROVIDER = 'https://1click.chaindefuser.com';
+const UNSIGNED_PROVIDER = 'https://one-click.example';
 const asset: OneClickAsset = {
   assetId: `nep141:miden-${native}.omft.near`,
   blockchain: 'miden',
@@ -74,10 +78,9 @@ function planningFixture() {
     lossBudgetUsdMicros: 1999095n,
     nativeAsset: asset,
     config: {
-      serviceUrl: saved.serviceUrl,
-      appFees: saved.appFees,
-      feePolicy: saved.feePolicy,
-      midenAssets: [{ assetId: asset.assetId, faucetId: native, symbol: 'USDCX', decimals: 6 }]
+      serviceUrl: UNSIGNED_PROVIDER,
+      chains: [],
+      midenAssets: [{ id: 'usdcx', assetId: asset.assetId, faucetId: native, decimals: 6 }]
     },
     candidates: [{ holding, tokenUsdMicros: 1000000n, gasUsdMicros: 2000000000n }]
   };
@@ -141,32 +144,51 @@ it('builds a bounded native checkpoint from real quote-boundary results without 
   expect(state.forwardQuote).toBeUndefined();
   expect(state.sendAuthority).toBeUndefined();
 });
+it.each([
+  [DIRECT_PROVIDER, true],
+  [`${DIRECT_PROVIDER}/`, true],
+  [UNSIGNED_PROVIDER, false],
+  ['https://1click.chaindefuser.com.evil.example', false],
+  ['https://proxy.example/1click.chaindefuser.com', false]
+])('selects signed economics only for the direct provider URL: %s', (serviceUrl, signed) => {
+  expect(usesMainnetNearSignedEconomics({ serviceUrl })).toBe(signed);
+});
+it('writes no app fees or fee policy into a new checkpoint', async () => {
+  const f = planningFixture();
+  const state = await prepareMainnetNearRoundTrip(f.facts, f.quote);
+  expect(state.appFees).toEqual([]);
+  expect(state).not.toHaveProperty('feePolicy');
+});
 it('rejects dry fee terms when direct nightly planning requires signed execution terms', async () => {
   const f = planningFixture();
-  f.facts.config.feePolicy = undefined;
+  f.facts.config.serviceUrl = DIRECT_PROVIDER;
   await expect(prepareMainnetNearRoundTrip(f.facts, f.quote)).rejects.toThrow(/signed execution terms/);
 });
 it('rejects direct execution terms that would refund no principal', async () => {
   const f = planningFixture();
-  f.facts.config.feePolicy = undefined;
-  await expect(prepareMainnetNearRoundTrip(f.facts, async request => {
-    const response = await f.quote(request);
-    if (response) {
-      response.quoteRequest.dry = false;
-      response.quote.refundFee = response.quote.amountIn;
-    }
-    return response;
-  })).rejects.toThrow(/bounded refund fee/);
+  f.facts.config.serviceUrl = DIRECT_PROVIDER;
+  await expect(
+    prepareMainnetNearRoundTrip(f.facts, async request => {
+      const response = await f.quote(request);
+      if (response) {
+        response.quoteRequest.dry = false;
+        response.quote.refundFee = response.quote.amountIn;
+      }
+      return response;
+    })
+  ).rejects.toThrow(/bounded refund fee/);
 });
-it('accepts bounded execution terms without a fabricated partner policy', async () => {
+it('accepts bounded signed execution terms and records no fee fields', async () => {
   const f = planningFixture();
-  f.facts.config.feePolicy = undefined;
+  f.facts.config.serviceUrl = DIRECT_PROVIDER;
   const state = await prepareMainnetNearRoundTrip(f.facts, async request => {
     const response = await f.quote(request);
     if (response) response.quoteRequest.dry = false;
     return response;
   });
+  expect(state.appFees).toEqual([]);
   expect(state.feePolicy).toBeUndefined();
+  expect(state.serviceUrl).toBe(DIRECT_PROVIDER);
   expect(state.sendAuthority).toBeUndefined();
 });
 it('refuses a requested route whose conservative quote/fee pair exceeds the actual remaining shared allowance', async () => {
@@ -243,4 +265,32 @@ it('does not silently trust different native decimals', () => {
 it('does not authorize negative balance or fee facts', () => {
   expect(() => selectMainnetNearNativeAsset([asset], native, -1n, 420n)).toThrow();
   expect(() => selectMainnetNearNativeAsset([asset], native, 20000000n, -1n)).toThrow();
+});
+
+describe('EVM nonce read at prepare', () => {
+  const preparedNonce = preparedMainnetNearNonce;
+  it('records the latest nonce when nothing is pending', async () => {
+    const count = jest.fn(async () => 112);
+    await expect(preparedNonce(count)).resolves.toBe(112);
+    expect(count.mock.calls).toEqual([['latest'], ['pending']]);
+  });
+  it.each([
+    ['a pending transaction', async (tag: string) => (tag === 'pending' ? 113 : 112)],
+    ['a negative nonce', async () => -1],
+    ['a fractional nonce', async () => 1.5]
+  ])('refuses %s', async (_name, count) => {
+    await expect(Promise.resolve().then(() => preparedNonce(count))).rejects.toThrow(
+      'Native NEAR EVM nonce is pending or unreadable at preparation'
+    );
+  });
+  it('refuses when a nonce read fails', async () => {
+    const failed = new Error('rpc down');
+    await expect(
+      Promise.resolve().then(() =>
+        preparedNonce(async () => {
+          throw failed;
+        })
+      )
+    ).rejects.toBe(failed);
+  });
 });

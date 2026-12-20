@@ -132,3 +132,45 @@ export async function selectSendNetworkByScript(
     );
   }
 }
+
+export const NON_OPTION_SEND_TOKEN_IDS = ['send-token-selector', 'send-token-search', 'send-token-skeleton'] as const;
+
+export const SEND_TOKEN_OPTION_SELECTOR =
+  `[data-testid^="send-token-"]` +
+  NON_OPTION_SEND_TOKEN_IDS.map(id => `:not([data-testid=${JSON.stringify(id)}])`).join('');
+
+const SEND_TOKEN_OPTIONS_EXPR =
+  `Array.from(document.querySelectorAll('[data-testid^="send-token-"]')).filter(function(r) { ` +
+  `var id = r.getAttribute('data-testid') || ''; ` +
+  `return id !== '' && ${JSON.stringify(NON_OPTION_SEND_TOKEN_IDS)}.indexOf(id) === -1; ` +
+  `})`;
+
+/**
+ * CDP readiness script that waits until at least one real `send-token-<SYMBOL>` option row is mounted,
+ * excluding picker chrome (`send-token-selector`, `send-token-search`) and loading skeletons (`send-token-skeleton`).
+ */
+export function buildSendTokenReadyScript(): string {
+  return `return ${SEND_TOKEN_OPTIONS_EXPR}.length > 0;`;
+}
+
+/**
+ * CDP script that clicks `send-token-<tokenSymbol>` when given, or otherwise clicks the first non-USDCX
+ * token option (falling back to the first real token option, never picker chrome or skeletons).
+ */
+export function buildSelectSendTokenScript(tokenSymbol?: string): string {
+  return (
+    `var symbol = ${JSON.stringify(tokenSymbol ?? '')}; ` +
+    `if (symbol) { ` +
+    `  var want = document.querySelector('[data-testid="send-token-' + symbol + '"]'); ` +
+    `  if (want) { want.click(); return true; } ` +
+    `  return false; ` +
+    `} ` +
+    `var options = ${SEND_TOKEN_OPTIONS_EXPR}; ` +
+    `var pick = options.find(function(r) { ` +
+    `  return (r.getAttribute('data-testid') || '') !== 'send-token-USDCX'; ` +
+    `}) || options[0]; ` +
+    `if (!pick) return false; ` +
+    `pick.click(); ` +
+    `return true;`
+  );
+}

@@ -49,6 +49,7 @@ const LAMBDA = 'https://miden-guardian.lambdaclass.com';
 interface FakeOperator {
   accounts?: string[];
   accountsByIndex?: Record<number, string[]>;
+  falconAccountsByIndex?: Record<number, string[]>;
   nonces?: Record<string, bigint>;
   /** Commitment of the state this operator serves per account; defaults to `state-<accountId>`, the chain's default too. */
   stateCommitments?: Record<string, string>;
@@ -74,6 +75,7 @@ interface FakeOperator {
   authGates?: Promise<void>[];
   authDelaysMs?: Partial<Record<'lookup' | 'initial-state' | 'delta' | 'settling-state', number[]>>;
   authWaits?: Array<'lookup' | 'initial-state' | 'delta' | 'settling-state'>;
+  authSignals?: AbortSignal[];
   authResumedAt?: number[];
   delayMs?: number;
   /** Internal: how many times getState has been called on this operator. */
@@ -90,6 +92,7 @@ const mockSigners: object[] = [];
 /** Cold-seed HD indices the probe asked for, in order. */
 const mockSeedsRequested: number[] = [];
 const mockDeserialize = jest.fn();
+const mockInspectAccount = jest.fn();
 const mockAuthDeserialize = jest.fn();
 /** The chain's tip commitment per account id; an account absent here is at `state-<accountId>`, the operators' default. */
 const mockChainCommitments = new Map<string, string>();
@@ -113,6 +116,8 @@ async function mockWaitForSignerAuth(
   if (operator.authHoldPath !== path) return;
   operator.authWaits ??= [];
   operator.authWaits.push(path);
+  operator.authSignals ??= [];
+  operator.authSignals.push(mockGuardianProbeRequestBudgets.at(-1)!.signal);
   const gate = operator.authGates?.shift();
   if (gate) await gate;
   const delayMs = operator.authDelaysMs?.[path]?.shift();
@@ -150,7 +155,15 @@ const { mockProbedEndpoints, mockProbeVerdicts, mockGuardianProbeRequestBudgets,
 >('lib/miden/guardian/native-http');
 
 jest.mock('@openzeppelin/miden-multisig-client', () => ({
+  AccountInspector: { fromAccount: (account: unknown) => mockInspectAccount(account) },
   EcdsaSigner: class {
+    readonly commitment: string;
+    constructor(secretKey: { commitmentHex: string }) {
+      this.commitment = secretKey.commitmentHex;
+      mockSigners.push(this);
+    }
+  },
+  FalconSigner: class {
     readonly commitment: string;
     constructor(secretKey: { commitmentHex: string }) {
       this.commitment = secretKey.commitmentHex;
@@ -165,6 +178,11 @@ jest.mock('@miden-sdk/miden-sdk/lazy', () => ({
     // carries it through to the lookup call.
     ecdsaWithRNG: (seed: Uint8Array) => {
       const key = { commitmentHex: `commitment-${seed[0]}`, free: jest.fn() };
+      mockSecretKeys.push(key);
+      return key;
+    },
+    rpoFalconWithRNG: (seed: Uint8Array) => {
+      const key = { commitmentHex: `falcon-commitment-${seed[0]}`, free: jest.fn() };
       mockSecretKeys.push(key);
       return key;
     },
@@ -211,6 +229,11 @@ jest.mock('@openzeppelin/guardian-client', () => ({
     async lookupAccountByKeyCommitment(commitmentHex: string) {
       const operator = mockBackend.get(this.url);
       if (!operator) return { accounts: [] };
+      if (commitmentHex.startsWith('falcon-commitment-')) {
+        const hdIndex = Number(commitmentHex.replace('falcon-commitment-', ''));
+        const ids = operator.falconAccountsByIndex?.[hdIndex] ?? [];
+        return { accounts: ids.map(accountId => ({ accountId })) };
+      }
       operator.lookupCalls = (operator.lookupCalls ?? 0) + 1;
       await mockWaitForSignerAuth(operator, 'lookup');
       if (operator.transportHoldPath === 'lookup') await this.fetch('/lookup');
@@ -405,6 +428,26 @@ afterEach(() => {
 });
 
 describe('discoverGuardianForSeed', () => {
+  it('finds a Falcon-rotated account alongside an ECDSA account at the same operator', async () => {
+    mockBackend.set(OZ, {
+      accounts: ['acct-original'],
+      falconAccountsByIndex: { 1: ['acct-rotated'] },
+      nonces: { 'acct-original': 1n, 'acct-rotated': 7n }
+    });
+    const derive = jest.fn((hdIndex: number, scheme?: 'ecdsa' | 'falcon') => {
+      const seed = fakeDeriveSeed(hdIndex);
+      if (scheme === 'falcon') seed[1] = 9;
+      return seed;
+    });
+
+    const result = await discoverGuardianForSeed(derive, { ...testnet, maxHdIndex: 2 });
+
+    expect(result.best?.endpoint).toBe(OZ);
+    expect(new Set(result.best?.accountIds)).toEqual(new Set(['acct-original', 'acct-rotated']));
+    expect(derive).toHaveBeenCalledWith(1, 'ecdsa');
+    expect(derive).toHaveBeenCalledWith(1, 'falcon');
+  });
+
   it('picks the operator holding the highest nonce when several answer', async () => {
     mockBackend.set(OZ, { accounts: ['acct-old'], nonces: { 'acct-old': 3n } });
     mockBackend.set(GATEWAY, { accounts: ['acct-new'], nonces: { 'acct-new': 9n } });
@@ -496,11 +539,11 @@ describe('discoverGuardianForSeed', () => {
 
   it('probes only HD index 0 by default and honours maxHdIndex', async () => {
     await discoverGuardianForSeed(fakeDeriveSeed, { ...testnet, endpoints: [OZ] });
-    expect(mockSeedsRequested).toEqual([0]);
+    expect(mockSeedsRequested).toEqual([0, 0]);
 
     mockSeedsRequested.length = 0;
     await discoverGuardianForSeed(fakeDeriveSeed, { ...testnet, endpoints: [OZ], maxHdIndex: 3 });
-    expect(mockSeedsRequested).toEqual([0, 1, 2]);
+    expect(mockSeedsRequested).toEqual([0, 0, 1, 1, 2, 2]);
   });
 
   it('keeps a lone lookup match even when the follow-up getState fails, with an unknown nonce', async () => {
@@ -599,11 +642,9 @@ describe('discoverGuardianForSeed', () => {
     expect(mockDeserialize).toHaveBeenCalledTimes(2);
     expect(mockBackend.get(LAMBDA)?.deltaCalls).toEqual([{ accountId: 'acct-1', nonce: 5 }]);
     expect(mockBackend.get(LAMBDA)?.stateCalls).toBe(2);
-    expect(mockSecretKeys).toHaveLength(2);
-    expect(mockSecretKeys[1]).not.toBe(mockSecretKeys[0]);
-    expect((mockSecretKeys[1] as { free: jest.Mock }).free).toHaveBeenCalledTimes(1);
-    expect(mockSigners).toHaveLength(2);
-    expect(mockSigners[1]).not.toBe(mockSigners[0]);
+    expect(new Set(mockSecretKeys).size).toBe(3);
+    expect((mockSecretKeys.at(-1) as { free: jest.Mock }).free).toHaveBeenCalledTimes(1);
+    expect(new Set(mockSigners).size).toBe(3);
     expect(result.best).toMatchObject({ endpoint: LAMBDA, nonce: 5n, holdsCurrentState: true });
   });
 
@@ -885,17 +926,16 @@ describe('discoverGuardianForSeed', () => {
 
     await discoverGuardianForSeed(fakeDeriveSeed, { ...testnet, endpoints: [OZ, GATEWAY], maxHdIndex: 3 });
 
-    // 2 endpoints x 3 HD indices = 6 independent AuthSecretKey/EcdsaSigner pairs.
-    expect(mockSecretKeys).toHaveLength(6);
-    expect(new Set(mockSecretKeys).size).toBe(6);
-    expect(mockSigners).toHaveLength(6);
-    expect(new Set(mockSigners).size).toBe(6);
+    expect(mockSecretKeys).toHaveLength(12);
+    expect(new Set(mockSecretKeys).size).toBe(12);
+    expect(mockSigners).toHaveLength(12);
+    expect(new Set(mockSigners).size).toBe(12);
   });
 
   it('frees every cold secret key it derives', async () => {
     await discoverGuardianForSeed(fakeDeriveSeed, { ...testnet, endpoints: [OZ], maxHdIndex: 3 });
 
-    expect(mockSecretKeys).toHaveLength(3);
+    expect(mockSecretKeys).toHaveLength(6);
     for (const key of mockSecretKeys) {
       expect(jest.mocked(Reflect.get(key, 'free'))).toHaveBeenCalled();
     }
@@ -1187,7 +1227,6 @@ describe('discoverGuardianForSeed', () => {
     async path => {
       const endpoint = `https://retry-auth-${path}.example.com`;
       const accountId = `retry-auth-${path}-acct`;
-      const requestIndex = path === 'lookup' ? 0 : 1;
       const firstAttemptModule = loadDiscoverModule();
       const firstOperator: FakeOperator = {
         accounts: [accountId],
@@ -1206,9 +1245,7 @@ describe('discoverGuardianForSeed', () => {
       });
       const returnedAt = Date.now();
       const bothAuthCallsResumed = await waitForCondition(() => firstOperator.authResumedAt?.length === 2, 500);
-      const failedAttemptSignals = mockGuardianProbeRequestBudgets
-        .slice(requestIndex, requestIndex + 2)
-        .map(budget => budget.signal);
+      const failedAttemptSignals = firstOperator.authSignals!;
 
       expect(bothAuthCallsResumed).toBe(true);
       expect(returnedAt - firstStartedAt).toBeLessThan(firstOperator.authResumedAt![1]! - firstStartedAt);
@@ -1239,9 +1276,7 @@ describe('discoverGuardianForSeed', () => {
         () => successOperator.authResumedAt?.length === 2,
         500
       );
-      const successfulAttemptSignals = mockGuardianProbeRequestBudgets
-        .slice(requestIndex, requestIndex + 2)
-        .map(budget => budget.signal);
+      const successfulAttemptSignals = successOperator.authSignals!;
       const successfulFetches = mockGuardianFetch.mock.calls.filter(([url]) => url === successEndpoint);
 
       expect(bothSuccessAuthCallsResumed).toBe(true);
@@ -1285,7 +1320,7 @@ describe('discoverGuardianForSeed', () => {
       expect(secondAuthStarted).toBe(true);
       authGates[1]!.resolve();
       const result = await discovery;
-      const settlingSignals = mockGuardianProbeRequestBudgets.slice(3, 5).map(budget => budget.signal);
+      const settlingSignals = operator.authSignals!;
       const settlingFetches = mockGuardianFetch.mock.calls.filter(
         ([url, path]) => url === endpoint && path === '/state'
       );
@@ -2042,6 +2077,37 @@ describe('discoverGuardianForHotKey', () => {
     // The pasted hex reached the SDK, tag byte intact.
     const bytes = mockAuthDeserialize.mock.calls[0]![0] as Uint8Array;
     expect(Buffer.from(bytes).toString('hex')).toBe(HOT_KEY_HEX);
+  });
+
+  it('only selects an operator for a pasted Falcon key with a current, matching policy', async () => {
+    const commitment = 'falcon-commitment-0';
+    const raw = 'a7'.repeat(1281);
+    const policy = {
+      numSigners: 2,
+      signerCommitments: [commitment, 'falcon-recovery'],
+      signers: [
+        { commitment, scheme: 'falcon' },
+        { commitment: 'falcon-recovery', scheme: 'falcon' }
+      ],
+      guardianCommitment: `0x${'be'.repeat(32)}`,
+      guardianScheme: 'ecdsa'
+    };
+    mockAuthDeserialize.mockReturnValue({ commitmentHex: commitment, free: jest.fn() });
+    mockInspectAccount.mockReturnValue(policy);
+    mockBackend.set(GATEWAY, { falconAccountsByIndex: { 0: ['acct-hot'] }, nonces: { 'acct-hot': 5n } });
+
+    const found = await discoverGuardianForHotKey(raw, testnet);
+    expect(found.best?.endpoint).toBe(GATEWAY);
+    expect(found.best?.accountIds).toEqual(['acct-hot']);
+    expect(found.best?.holdsCurrentState).toBe(true);
+    expect(Buffer.from(mockAuthDeserialize.mock.calls[0]![0]).toString('hex')).toBe(`02${raw}`);
+
+    mockChainCommitments.set('acct-hot', 'new-state');
+    expect((await discoverGuardianForHotKey(raw, testnet)).best).toBeUndefined();
+
+    mockChainCommitments.clear();
+    mockInspectAccount.mockReturnValue({ ...policy, guardianScheme: 'falcon' });
+    expect((await discoverGuardianForHotKey(raw, testnet)).best).toBeUndefined();
   });
 
   it('resolves with no best match when no operator knows the key — never throws', async () => {

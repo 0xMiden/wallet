@@ -1,5 +1,5 @@
 import { decodePlatformBytes, parsePlatformCredentialMetadata } from './crypto';
-import type { PlatformUnlockCommand } from './types';
+import type { PlatformAuthCredential, PlatformUnlockCommand } from './types';
 
 function bytes(value: unknown, length: number | null): value is string {
   if (typeof value !== 'string') return false;
@@ -9,6 +9,13 @@ function bytes(value: unknown, length: number | null): value is string {
   } catch {
     return false;
   }
+}
+
+export function parsePlatformAuthCredential(value: unknown): PlatformAuthCredential | null {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return null;
+  const credentialId: unknown = Reflect.get(value, 'credentialId');
+  const prfSecret: unknown = Reflect.get(value, 'prfSecret');
+  return bytes(credentialId, null) && bytes(prfSecret, 32) ? { credentialId, prfSecret } : null;
 }
 
 export function parsePlatformUnlockCommand(value: unknown): PlatformUnlockCommand | null {
@@ -40,9 +47,8 @@ export function parsePlatformUnlockCommand(value: unknown): PlatformUnlockComman
     case 'abandon':
       return bytes(enrollmentId, 32) ? { action, enrollmentId } : null;
     case 'unlock': {
-      const credentialId: unknown = Reflect.get(value, 'credentialId');
-      const prfSecret: unknown = Reflect.get(value, 'prfSecret');
-      return bytes(credentialId, null) && bytes(prfSecret, 32) ? { action, credentialId, prfSecret } : null;
+      const parsed = parsePlatformAuthCredential(value);
+      return parsed ? { action, ...parsed } : null;
     }
     case 'signal-complete': {
       const credentialId: unknown = Reflect.get(value, 'credentialId');

@@ -13,7 +13,6 @@ import { TokenUsdValue } from 'components/TokenUsdValue';
 import { DetailCard, DetailDisclosure, DetailRow } from 'components/ui/DetailCard';
 import { Notice } from 'components/ui/Notice';
 import { Spinner } from 'components/ui/Spinner';
-import { SubPageLayout } from 'components/ui/SubPageLayout';
 import { TokenAmount } from 'components/ui/TokenAmount';
 import { gaslessEarnWithdrawalToMiden } from 'lib/epoch';
 import { quoteEarnWithdrawal, type EarnWithdrawalQuote } from 'lib/epoch/earn-withdraw-quote';
@@ -35,6 +34,7 @@ import {
 import { EARN_PLACEHOLDER, placeholderPosition } from './earn-mapping';
 import { EarnLoadError } from './EarnLoadError';
 import { EarnLoading } from './EarnLoading';
+import { EarnPageLayout } from './EarnPageLayout';
 import { EarnPosition } from './types';
 import { earnItemLoadState, useEarnPositions } from './useEarnPositions';
 
@@ -172,9 +172,7 @@ const EarnWithdrawReview: FC<EarnWithdrawReviewProps> = ({ positionId }) => {
         amount,
         review: quote,
         underlyingDecimals: position.decimals,
-        // No Miden-side transaction happens (gasless EVM intent sign), so the
-        // handoff goes to the bespoke withdraw status screen — not the
-        // prove/submit generating-transaction page.
+        // Open the withdrawal status screen after the wallet checks the balance and saves the tracking row.
         onRowCreated: txId =>
           navigate({
             pathname: `/earn/withdraw-status/${encodeURIComponent(txId)}`,
@@ -182,9 +180,7 @@ const EarnWithdrawReview: FC<EarnWithdrawReviewProps> = ({ positionId }) => {
           })
       });
     } catch (e) {
-      // If the row was already created we have navigated away and the
-      // generating screen renders the failed phase; this only surfaces
-      // pre-row validation errors.
+      // The status screen shows errors for saved withdrawals. Review shows errors before the wallet saves a row.
       setSubmitError(e instanceof Error ? t(e.message) : t('earnGaslessWithdrawalFailed'));
       setSubmitErrorId(
         e instanceof Error
@@ -210,11 +206,17 @@ const EarnWithdrawReview: FC<EarnWithdrawReviewProps> = ({ positionId }) => {
       {/* The shared pushed-page frame, so this review and the deposit review are one page shape.
           Until the position is found the header names the route, never a placeholder position,
           and the CTA waits with the body. */}
-      <SubPageLayout
+      <EarnPageLayout
         data-testid="earn-withdraw-review-page"
+        showCommandSubject
         title={found ? earnSubjectTitle(found) : t('withdraw')}
         subtitle={found && <EarnSubjectSubtitle subject={found} />}
         onBack={goBack}
+        formId="earn-withdraw-review-form"
+        onSubmit={event => {
+          event.preventDefault();
+          void handleWithdraw();
+        }}
         headerActions={
           found && <EarnAssetMark asset={found.asset} network={found.network} faucetId={assetFaucetId} decorative />
         }
@@ -229,12 +231,13 @@ const EarnWithdrawReview: FC<EarnWithdrawReviewProps> = ({ positionId }) => {
               )}
               <Button
                 data-testid="earn-withdraw-review-confirm"
+                type="submit"
+                form="earn-withdraw-review-form"
                 aria-busy={isSubmitting || quotePending}
                 iconLeft={(isSubmitting || quotePending) && <Spinner size="sm" />}
                 title={isSubmitting ? t('withdrawing') : t('withdraw')}
                 variant={ButtonVariant.Primary}
                 accent="earn"
-                onClick={handleWithdraw}
                 disabled={isSubmitting || Boolean(validation) || !position.id || position.stale || !quote}
                 className="w-full max-w-none"
               />
@@ -314,9 +317,10 @@ const EarnWithdrawReview: FC<EarnWithdrawReviewProps> = ({ positionId }) => {
                 }}
               />
             )}
-            <DetailCard surface="outline" face="heading">
+            <DetailCard face="heading">
               <DetailRow
                 label={t('earnWithdrawYouWithdraw')}
+                token={assetFaucetId ? { faucetId: assetFaucetId } : undefined}
                 sub={
                   <>
                     {amount === position.withdrawable ? t('earnWithdrawAll') : undefined}
@@ -336,6 +340,7 @@ const EarnWithdrawReview: FC<EarnWithdrawReviewProps> = ({ positionId }) => {
               </DetailRow>
               <DetailRow
                 label={t('earnWithdrawStaysInvested')}
+                token={remaining !== undefined && assetFaucetId ? { faucetId: assetFaucetId } : undefined}
                 data-testid="earn-withdraw-remaining"
                 sub={
                   remaining !== undefined && (
@@ -352,6 +357,7 @@ const EarnWithdrawReview: FC<EarnWithdrawReviewProps> = ({ positionId }) => {
               </DetailRow>
               <DetailRow
                 label={t('earnWithdrawMinimumReceipt')}
+                token={quote && minimumReceipt ? { faucetId: quote.destinationFaucetId } : undefined}
                 sub={
                   quote &&
                   minimumReceipt && (
@@ -387,6 +393,7 @@ const EarnWithdrawReview: FC<EarnWithdrawReviewProps> = ({ positionId }) => {
                 <DetailRow label={t('positionOwnerLabel')}>{truncateAddress(position.owner, false, 8, 8)}</DetailRow>
                 <DetailRow
                   label={t('earnWithdrawExactAmount')}
+                  token={assetFaucetId ? { faucetId: assetFaucetId } : undefined}
                   stacked
                   sub={
                     <EvmUsdValue
@@ -403,6 +410,7 @@ const EarnWithdrawReview: FC<EarnWithdrawReviewProps> = ({ positionId }) => {
                   <>
                     <DetailRow
                       label={t('earnWithdrawExpectedReceipt')}
+                      token={{ faucetId: quote.destinationFaucetId }}
                       stacked
                       sub={
                         <TokenUsdValue
@@ -417,6 +425,7 @@ const EarnWithdrawReview: FC<EarnWithdrawReviewProps> = ({ positionId }) => {
                     </DetailRow>
                     <DetailRow
                       label={t('earnWithdrawMinimumReceipt')}
+                      token={{ faucetId: quote.destinationFaucetId }}
                       stacked
                       sub={
                         <TokenUsdValue
@@ -441,7 +450,7 @@ const EarnWithdrawReview: FC<EarnWithdrawReviewProps> = ({ positionId }) => {
             </DetailCard>
           </>
         )}
-      </SubPageLayout>
+      </EarnPageLayout>
     </div>
   );
 };

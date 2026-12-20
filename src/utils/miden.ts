@@ -1,8 +1,11 @@
 import { Address } from '@miden-sdk/miden-sdk/lazy';
 import { isAddress } from 'viem';
 
+import { MIDEN_NAME_SUFFIX } from 'lib/miden/name/encoding';
+import { normalizeMidenAddress } from 'lib/miden/sdk/normalize-miden-address';
 import { MIDEN_NETWORK_NAME } from 'lib/miden-chain/constants';
 import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
+import { detectNearIntentsAddressKind } from 'lib/one-click/address';
 import { annotateRecipientValidation } from 'lib/telemetry/ui-producer-diagnostics';
 
 export const isHexAddress = (address: string) => {
@@ -29,12 +32,21 @@ const MIDEN_BECH32_PREFIXES = [MIDEN_MAINNET_PREFIX, MIDEN_TESTNET_PREFIX, MIDEN
 // there and reads as wrong-network only while the wallet targets another Miden
 // network — which the QR wrapper still accepts, surfacing a network message
 // instead of the old hard rejection.
-const NETWORK_ADDRESS_PREFIXES: Record<MIDEN_NETWORK_NAME, string> = {
-  [MIDEN_NETWORK_NAME.MAINNET]: MIDEN_MAINNET_PREFIX,
-  [MIDEN_NETWORK_NAME.TESTNET]: MIDEN_TESTNET_PREFIX,
-  [MIDEN_NETWORK_NAME.DEVNET]: MIDEN_DEVNET_PREFIX,
-  [MIDEN_NETWORK_NAME.LOCALNET]: MIDEN_LOCALNET_PREFIX
-};
+// Evaluated lazily instead of at module load so partial test mocks of
+// `lib/miden-chain/constants` that omit `MIDEN_NETWORK_NAME` do not throw
+// whenever `utils/miden` is transitively imported.
+function networkAddressPrefix(network: MIDEN_NETWORK_NAME): string {
+  switch (network) {
+    case MIDEN_NETWORK_NAME.MAINNET:
+      return MIDEN_MAINNET_PREFIX;
+    case MIDEN_NETWORK_NAME.TESTNET:
+      return MIDEN_TESTNET_PREFIX;
+    case MIDEN_NETWORK_NAME.DEVNET:
+      return MIDEN_DEVNET_PREFIX;
+    case MIDEN_NETWORK_NAME.LOCALNET:
+      return MIDEN_LOCALNET_PREFIX;
+  }
+}
 
 export class MidenAddressError extends Error {
   readonly reason: 'invalid' | 'wrong-network';
@@ -60,20 +72,20 @@ export class MidenAddressError extends Error {
  * can show a specific message.
  */
 export const isValidMidenAddress = (address: string): true => {
-  const trimmed = address.trim();
-  if (!MIDEN_BECH32_PREFIXES.some(prefix => trimmed.startsWith(prefix))) {
+  const normalized = normalizeMidenAddress(address);
+  if (!MIDEN_BECH32_PREFIXES.some(prefix => normalized.startsWith(prefix))) {
     const error = new MidenAddressError('invalid');
     annotateRecipientValidation(error, 'prefix_rejected');
     throw error;
   }
   try {
-    Address.fromBech32(trimmed);
+    Address.fromBech32(normalized);
   } catch {
     const error = new MidenAddressError('invalid');
     annotateRecipientValidation(error, 'decoder_throw');
     throw error;
   }
-  if (!trimmed.startsWith(NETWORK_ADDRESS_PREFIXES[getEffectiveNetworkName()])) {
+  if (!normalized.startsWith(networkAddressPrefix(getEffectiveNetworkName()))) {
     throw new MidenAddressError('wrong-network');
   }
   return true;
@@ -95,24 +107,51 @@ export const isValidEthereumAddress = (address: string) => {
   return isAddress(trimmed);
 };
 
-/** Chain-aware recipient validity: `0x…` checks as Ethereum, anything else as Miden. */
-export const isValidRecipientAddress = (address: string) => {
-  if (isHexAddress(address.trim())) return isValidEthereumAddress(address);
-  try {
-    return isValidMidenAddress(address);
-  } catch {
-    return false;
-  }
-};
-
-export type AddressChain = 'miden' | 'ethereum';
+export type AddressChain = 'miden' | 'ethereum' | 'solana' | 'bitcoin' | 'near';
 
 /**
  * Detect which chain a recipient address targets, for UI affordances like the
- * send-flow "To" badge. A hex (`0x…`) address reads as Ethereum (cross-chain);
- * a Miden bech32 address — and any other / partial / empty input — reads as
- * Miden (same-chain), so the badge defaults to Miden until a `0x` is typed.
+ * send-flow "To" badge. A hex (`0x…`) address reads as Ethereum (cross-chain),
+ * also while it is partial. A full Solana, Bitcoin or NEAR address reads as that
+ * chain (a NEAR Intents send). A Miden bech32 address, and any other, partial or
+ * empty input, reads as Miden (same-chain).
  */
 export const detectAddressChain = (address: string): AddressChain => {
-  return isHexAddress(address.trim()) ? 'ethereum' : 'miden';
+  const trimmed = address.trim();
+  if (isHexAddress(trimmed)) return 'ethereum';
+  // A `.miden` name is a Miden Name, never a NEAR named account.
+  if (trimmed.toLowerCase().endsWith(MIDEN_NAME_SUFFIX)) return 'miden';
+  const kind = detectNearIntentsAddressKind(trimmed);
+  switch (kind) {
+    case 'solana':
+    case 'bitcoin':
+    case 'near':
+      return kind;
+    default:
+      // The `0x` rule above owns an EVM address.
+      return 'miden';
+  }
+};
+
+/**
+ * Chain-aware recipient validity: `0x…` checks as Ethereum, a Solana, Bitcoin
+ * or NEAR address by its format, anything else as Miden. This does not check
+ * that the wallet can send to the chain: the send flow does that.
+ */
+export const isValidRecipientAddress = (address: string) => {
+  const chain = detectAddressChain(address);
+  switch (chain) {
+    case 'ethereum':
+      return isValidEthereumAddress(address);
+    case 'solana':
+    case 'bitcoin':
+    case 'near':
+      return true;
+    case 'miden':
+      try {
+        return isValidMidenAddress(address);
+      } catch {
+        return false;
+      }
+  }
 };

@@ -16,11 +16,13 @@ const summary = jest.fn();
 const save = jest.fn();
 const fundedForward = jest.fn();
 const verifiedUnspent = jest.fn();
+const verifiedReclaimed = jest.fn();
 const head = jest.fn();
 const account = jest.fn();
 const wallet = { getAccountAddress: account };
 let previous: ReturnType<typeof epochCheckpointFixture> | undefined;
-let callback: ((fixtures: { walletB: typeof wallet }) => Promise<void>) | undefined;
+type Info = { annotations: { type: string; description?: string }[]; timeout: number };
+let callback: ((fixtures: { walletB: typeof wallet }, info?: Info) => Promise<void>) | undefined;
 const test = Object.assign(
   jest.fn((_name: string, body: typeof callback) => {
     callback = body;
@@ -41,7 +43,9 @@ const keys = [
   'E2E_MAINNET_EVM_KEY',
   'MAINNET_EPOCH_FORWARD_ATTEMPTED',
   'MAINNET_EPOCH_PREAUTH_UNSPENT',
-  'MAINNET_LOOP_RECOVERY_CLEARED'
+  'MAINNET_EPOCH_RECLAIMED_IN_LEGACY',
+  'MAINNET_LOOP_RECOVERY_CLEARED',
+  'E2E_WALLET_REPORT_INVOCATION'
 ];
 const modules = [
   '../playwright/e2e/fixtures/two-wallets',
@@ -71,7 +75,9 @@ beforeEach(() => {
   delete process.env.E2E_MAINNET_EVM_KEY;
   delete process.env.MAINNET_EPOCH_FORWARD_ATTEMPTED;
   delete process.env.MAINNET_EPOCH_PREAUTH_UNSPENT;
+  delete process.env.MAINNET_EPOCH_RECLAIMED_IN_LEGACY;
   delete process.env.MAINNET_LOOP_RECOVERY_CLEARED;
+  delete process.env.E2E_WALLET_REPORT_INVOCATION;
   previous = {
     ...epochCheckpointFixture(),
     phase: 'recovery-required',
@@ -87,6 +93,7 @@ beforeEach(() => {
   returned.mockResolvedValue(undefined);
   restore.mockResolvedValue(undefined);
   verifiedUnspent.mockResolvedValue(undefined);
+  verifiedReclaimed.mockResolvedValue(undefined);
   jest.doMock(modules[0]!, () => ({ test }));
   jest.doMock(modules[1]!, () => ({ loadMainnetEpochCheckpoint: () => previous, saveMainnetEpochCheckpoint: save }));
   jest.doMock(modules[2]!, () => ({
@@ -95,6 +102,7 @@ beforeEach(() => {
     recoverEpochForward: forward,
     runEpochForward: fundedForward,
     verifyUnstartedEpochForward: verifiedUnspent,
+    verifyReclaimedEpochCollateral: verifiedReclaimed,
     runEpochReverse: reverse
   }));
   jest.doMock(modules[3]!, () => ({
@@ -118,10 +126,14 @@ afterEach(() => {
   for (const module of modules) jest.dontMock(module);
   jest.resetModules();
 });
-const run = () => {
+const run = (info?: Info) => {
   if (!callback) throw new Error('Epoch staged callback was not registered');
-  return callback({ walletB: wallet });
+  return callback({ walletB: wallet }, info);
 };
+const reported = (info: Info) =>
+  info.annotations.map(
+    row => JSON.parse(row.description ?? '{}').operation as { recoveryEffect: string; outcome: string }
+  );
 it.each(['forward', 'reverse'])(
   'dispatches an unused same-run Epoch %s only after the complete recovery barrier',
   async mode => {
@@ -203,6 +215,72 @@ it('keeps that certified checkpoint unresolved if original live outcomes differ'
   expect(fundedForward).not.toHaveBeenCalled();
   expect(reverse).not.toHaveBeenCalled();
   expect(refund).not.toHaveBeenCalled();
+});
+it('closes pinned reclaimed Epoch 49884307688 collateral only after live on-chain verification', async () => {
+  process.env.E2E_WALLET_REPORT_INVOCATION = 'epoch-recover';
+  previous = {
+    ...previous!,
+    sourceRunId: '49884307688',
+    authorizationRunId: '49884307688',
+    paidMidenFees: '133'
+  };
+  process.env.MAINNET_EPOCH_RECLAIMED_IN_LEGACY = 'true';
+  const original = JSON.stringify(previous);
+  const info: Info = { annotations: [], timeout: 30_000 };
+  await run(info);
+  expect(restore).toHaveBeenCalledWith(wallet, 'existing-fixture-key');
+  expect(verifiedReclaimed).toHaveBeenCalledWith(wallet, expect.objectContaining({ sourceRunId: '49884307688' }));
+  expect(previous).toEqual({
+    ...JSON.parse(original),
+    phase: 'cancelled',
+    returnNoteId: previous.forwardNoteId,
+    paidMidenFees: '266',
+    updatedAt: expect.any(String)
+  });
+  const { parseMainnetEpochCheckpoint } = jest.requireActual(
+    '../playwright/e2e/helpers/mainnet-epoch-checkpoint'
+  ) as typeof import('../playwright/e2e/helpers/mainnet-epoch-checkpoint');
+  expect(() => parseMainnetEpochCheckpoint(previous)).not.toThrow();
+  expect(save).toHaveBeenCalledWith(expect.any(String), previous);
+  expect(summary).toHaveBeenCalledWith(
+    'test-results/mainnet-epoch-recovery.json',
+    `${JSON.stringify({ recoveryOnly: false })}\n`
+  );
+  expect(reported(info)[0]).toMatchObject({ recoveryEffect: 'read_only' });
+  expect(refund).not.toHaveBeenCalled();
+  expect(reverse).not.toHaveBeenCalled();
+  expect(returned).not.toHaveBeenCalled();
+});
+it('keeps reclaimed Epoch 49884307688 unresolved when live verification fails', async () => {
+  previous = {
+    ...previous!,
+    sourceRunId: '49884307688',
+    authorizationRunId: '49884307688',
+    paidMidenFees: '133'
+  };
+  process.env.MAINNET_EPOCH_RECLAIMED_IN_LEGACY = 'true';
+  verifiedReclaimed.mockRejectedValue(new Error('Epoch reclaimed collateral nullifier mismatch'));
+  const original = JSON.stringify(previous);
+  await expect(run()).rejects.toThrow('Epoch reclaimed collateral nullifier mismatch');
+  expect(JSON.stringify(previous)).toBe(original);
+  expect(save).not.toHaveBeenCalled();
+  expect(refund).not.toHaveBeenCalled();
+  expect(reverse).not.toHaveBeenCalled();
+  expect(returned).not.toHaveBeenCalled();
+});
+it('does not use the reclaimed shortcut for other runs or without the provenance flag', async () => {
+  previous = { ...previous!, sourceRunId: '49884307689', authorizationRunId: '49884307689' };
+  process.env.MAINNET_EPOCH_RECLAIMED_IN_LEGACY = 'true';
+  await run();
+  expect(verifiedReclaimed).not.toHaveBeenCalled();
+  expect(refund).toHaveBeenCalledTimes(1);
+
+  jest.clearAllMocks();
+  previous = { ...previous!, sourceRunId: '49884307688', authorizationRunId: '49884307688' };
+  delete process.env.MAINNET_EPOCH_RECLAIMED_IN_LEGACY;
+  await run();
+  expect(verifiedReclaimed).not.toHaveBeenCalled();
+  expect(refund).toHaveBeenCalledTimes(1);
 });
 it('keeps a missing original Epoch collateral fingerprint unresolved when the forward stage was attempted', async () => {
   previous = epochCheckpointFixture();
@@ -319,6 +397,42 @@ it('does not restore a funded actor for a terminal checkpoint', async () => {
   expect(restore).not.toHaveBeenCalled();
   expect(refund).not.toHaveBeenCalled();
   expect(returned).not.toHaveBeenCalled();
+});
+it('reports no work for a terminal checkpoint', async () => {
+  process.env.E2E_WALLET_REPORT_INVOCATION = 'epoch-recover';
+  previous!.phase = 'cancelled';
+  const info: Info = { annotations: [], timeout: 30_000 };
+  await run(info);
+  expect(reported(info)).toMatchObject([{ recoveryEffect: 'no_work', outcome: 'unknown' }]);
+});
+it('reports a settled collateral refund as a prior-authorized return with a refunded outcome', async () => {
+  process.env.E2E_WALLET_REPORT_INVOCATION = 'epoch-recover';
+  refund.mockImplementation(async () => {
+    Object.assign(previous!, { phase: 'cancelled' });
+  });
+  const info: Info = { annotations: [], timeout: 30_000 };
+  await run(info);
+  expect(reported(info)).toMatchObject([{ recoveryEffect: 'prior_authorized_return', outcome: 'refunded' }]);
+});
+it('reports a settled original return as a prior-authorized return with a completed bridge', async () => {
+  process.env.E2E_WALLET_REPORT_INVOCATION = 'epoch-recover';
+  Object.assign(previous!, {
+    forwardReceived: '1001000',
+    forwardEvmTxHash: hash,
+    reverseNonce: '10',
+    returnAmount: '1000501',
+    evmNonceBefore: 0,
+    reverseAuthority: epochReverseAuthorityFixture(),
+    transactions: [{ kind: 'deposit', nonce: 0, hash }]
+  });
+  returned.mockImplementation(async () => {
+    Object.assign(previous!, { phase: 'complete' });
+  });
+  const info: Info = { annotations: [], timeout: 30_000 };
+  await run(info);
+  expect(reported(info)).toMatchObject([
+    { recoveryEffect: 'prior_authorized_return', outcome: 'bridge_completion_asserted' }
+  ]);
 });
 it('does not restore a funded actor when there is no previous authorization', async () => {
   previous = undefined;

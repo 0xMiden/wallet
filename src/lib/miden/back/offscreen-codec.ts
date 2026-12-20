@@ -116,6 +116,7 @@ export interface OffscreenSendDto {
   delegateTransaction?: boolean;
   extraInputs: {
     recallBlocks?: number;
+    calendarRecallTarget?: string;
     oneClick?: {
       fundingDeadline?: string;
       request: { deadline: string };
@@ -170,6 +171,8 @@ export const OFFSCREEN_PROVE_MARKER = 'OFFSCREEN_PROVE_MARKER' as const;
  * the per-op deadline the SW enforces; `null` means "no deadline". `endpoints`
  * is the SW's endpoint state when the call is sent: this realm has no extension
  * storage, so it runs every call on the network the call names (#1482).
+ * `submitGated` says the SW registered a submit gate for the op, which a
+ * single-key write then asks for its 'submitting' stamp (#1081).
  */
 export interface OffscreenCallRequest {
   target: typeof OFFSCREEN_TARGET;
@@ -179,6 +182,7 @@ export interface OffscreenCallRequest {
   argsB64: string[];
   deadline_ms: number | null;
   endpoints: EndpointState;
+  submitGated?: true;
 }
 
 /**
@@ -204,8 +208,8 @@ export interface OffscreenCallRequest {
  * rebuilt error names the mechanism that actually fired rather than guessing.
  * `errorLanded` carries what an `ApplyAfterSubmitError` could read about the executed
  * transaction, its id, private output note count and the swap order it opened (the
- * order id as decimal text), so a landed row the service worker completes still
- * records them (#1233). `errorBeforeSubmit` carries the leaf's tag that the error was raised
+ * order id as decimal text), and whether its local apply completed, so a landed row
+ * the service worker completes still records them (#1233). `errorBeforeSubmit` carries the leaf's tag that the error was raised
  * before its submit call (#1081).
  */
 export type OffscreenCallResponse =
@@ -268,11 +272,13 @@ export interface OffscreenSignRequest {
 }
 
 /** offscreen → SW submit gate request. See {@link OFFSCREEN_SUBMIT_GATE}. `evidence` is the submit evidence the
- * 'submitting' stamp carries (#1081), untrusted on arrival like the stamp's. */
+ * 'submitting' stamp carries (#1081), untrusted on arrival like the stamp's. `action: 'retract'` rolls back a
+ * pre-submit crossing when a proof expires before broadcast (#2325). */
 export interface OffscreenSubmitGateRequest {
   target: typeof SW_TARGET;
   type: typeof OFFSCREEN_SUBMIT_GATE;
   op_id: string;
+  action?: 'enter' | 'retract';
   evidence?: SubmitEvidenceFields;
 }
 
@@ -517,9 +523,18 @@ export class OperationAbortedError extends Error {
 /** Which timer of the deadline-holding op fired: armed at dispatch, the write backstop, at start, or after a sign. */
 export type OffscreenDeadlineTimer = 'dispatch' | 'backstop' | 'started' | 'resumed';
 
+export const OFFSCREEN_TRANSPORT_REASONS = [
+  'response_channel_closed',
+  'context_invalidated',
+  'no_receiver',
+  'unknown'
+] as const;
+export type OffscreenTransportReason = (typeof OFFSCREEN_TRANSPORT_REASONS)[number];
+
 export interface OffscreenAbortFacts {
   /** Whether the offscreen doc's signal that this op won its mutex had arrived; the signal can be dropped. */
   started: boolean;
+  transportReason?: OffscreenTransportReason;
   /** For a deadline abort: whose deadline fired, which of its timers, and whether that op was a write. */
   deadline?: { owner: 'own' | 'collateral'; timer: OffscreenDeadlineTimer; killer: 'write' | 'read' };
 }

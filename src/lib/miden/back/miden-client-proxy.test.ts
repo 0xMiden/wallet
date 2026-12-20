@@ -43,6 +43,19 @@ jest.mock('@miden-sdk/miden-sdk/lazy', () => {
   };
 });
 
+// The stall flag is driven by the test; the error class stays real.
+jest.mock('lib/miden/storage-health', () => {
+  const g = globalThis as any;
+  return {
+    ...jest.requireActual('lib/miden/storage-health'),
+    checkStorage: async () => {
+      await g.__px.probeGate;
+      return g.__px.storageStalled;
+    },
+    isStorageStalledNow: async () => g.__px.storageStalled
+  };
+});
+
 // The dry run's request preparation, which reads the account through the client, answered here.
 jest.mock('lib/miden/sdk/custom-request', () => {
   const g = globalThis as any;
@@ -161,6 +174,7 @@ let ORIGINAL_FLAG: string | undefined;
 
 function resetControl() {
   G.__px = {
+    storageStalled: false,
     getWasmOrThrow: jest.fn(async () => ({})),
     accountDeserialize: jest.fn((bytes: Uint8Array) => ({ __account: Array.from(bytes) })),
     // Slice 5: rehydrate a serialized TransactionResult on the SW side.
@@ -169,6 +183,7 @@ function resetControl() {
     signingInputsDeserialize: jest.fn(() => ({ variantType: 1, free: jest.fn() })),
     prepareCustomRequestBytes: jest.fn(async (_client: unknown, _account: string, bytes: Uint8Array) => bytes),
     inlineGetAccount: jest.fn(async () => ({ __inlineAccount: true })),
+    inlineGetBalanceVaultSnapshot: jest.fn(async () => null),
     // The inline (flag-off) client also exposes the slice-3/4/5 methods so the
     // flag-off pass-through of each is assertable against a spy.
     inlineSyncState: jest.fn(async () => ({ __syncSummary: true, blockNum: () => 5000 })),
@@ -183,6 +198,14 @@ function resetControl() {
     inlineGetDetailsCommitmentMatches: jest.fn(async () => [{ notes: [{ __inlineDetail: true }], uncommitted: 1 }]),
     inlineGetConsumableNoteDtos: jest.fn(async () => [{ __inlineConsumable: true }]),
     inlineBuildPswapCancelRequest: jest.fn(async () => new Uint8Array([20, 14, 7, 6])),
+    inlineBuildClaimPacketConsumeRequest: jest.fn(async () => new Uint8Array([15, 16, 17])),
+    inlineBuildClaimPacketCreateRequest: jest.fn(async () => ({
+      requestBytes: new Uint8Array([1, 2, 3]),
+      approvedOutputNoteIds: ['0xn0'],
+      packetRecord: { packId: 'p1' },
+      secretBundle: { packId: 'p1' },
+      shareUrls: ['https://bread.miden.xyz/claim#v=1&p=test']
+    })),
     inlineConsumeNoteId: jest.fn(async () => ({ __inlineTxResult: true })),
     // Slice 5b: the flag-off passthrough of each remaining non-guardian write.
     inlineSendTransaction: jest.fn(async () => ({ __inlineSendResult: true })),
@@ -260,7 +283,10 @@ function resetControl() {
       getDetailsCommitmentMatches: (...a: any[]) => G.__px.inlineGetDetailsCommitmentMatches(...a),
       getTransactionCommitState: (...a: any[]) => G.__px.inlineGetTransactionCommitState(...a),
       getConsumableNoteDtos: (...a: any[]) => G.__px.inlineGetConsumableNoteDtos(...a),
+      getBalanceVaultSnapshot: (...args: unknown[]) => G.__px.inlineGetBalanceVaultSnapshot(...args),
       buildPswapCancelRequest: (...a: any[]) => G.__px.inlineBuildPswapCancelRequest(...a),
+      buildClaimPacketConsumeRequest: (...a: any[]) => G.__px.inlineBuildClaimPacketConsumeRequest(...a),
+      buildClaimPacketCreateRequest: (...a: any[]) => G.__px.inlineBuildClaimPacketCreateRequest(...a),
       consumeNoteId: (...a: any[]) => G.__px.inlineConsumeNoteId(...a),
       sendTransaction: (...a: any[]) => G.__px.inlineSendTransaction(...a),
       swapTransaction: (...a: any[]) => G.__px.inlineSwapTransaction(...a),
@@ -1318,6 +1344,63 @@ describe('MidenClientProxy — slice-4 consumable notes (DTO round-trip)', () =>
   });
 });
 
+describe('MidenClientProxy balance vault snapshots', () => {
+  it('checks inline hold ownership after building the client', async () => {
+    const { midenClientProxy } = await loadProxy(false);
+    const assertLive = jest.fn(() => {
+      throw new Error('hold replaced');
+    });
+
+    await expect(midenClientProxy.getBalanceVaultSnapshot('acc-1', assertLive)).rejects.toThrow('hold replaced');
+    expect(assertLive).toHaveBeenCalledWith('after the balance vault client build');
+    expect(G.__px.inlineGetBalanceVaultSnapshot).not.toHaveBeenCalled();
+  });
+
+  const snapshot = {
+    accountNonce: '5',
+    vaultAssets: [{ faucetId: 'mtst1qfaucet', amountBaseUnits: '200' }]
+  };
+
+  it.each([snapshot, null])('decodes an explicit offscreen snapshot or absent account: %p', async value => {
+    const { midenClientProxy } = await loadProxy(true);
+    fakeChrome.runtime.sendMessage.mockImplementation(async (env: { op_id: string }) => ({
+      ok: true,
+      op_id: env.op_id,
+      resultB64: Buffer.from(JSON.stringify(value)).toString('base64'),
+      durationMs: 1
+    }));
+
+    const result = midenClientProxy.getBalanceVaultSnapshot('acc-1');
+    await flush();
+    fireReady();
+    expect(await result).toEqual(value);
+    expect(fakeChrome.runtime.sendMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ method: 'getBalanceVaultSnapshot', deadline_ms: 15_000, argsB64: ['s:"acc-1"'] })
+    );
+  });
+
+  it.each([
+    null,
+    Buffer.from(JSON.stringify({ ...snapshot, accountNonce: '1.5' })).toString('base64'),
+    Buffer.from(
+      JSON.stringify({ ...snapshot, vaultAssets: [{ faucetId: 'mtst1qfaucet', amountBaseUnits: '-1' }] })
+    ).toString('base64')
+  ])('rejects missing bytes or malformed offscreen values: %p', async resultB64 => {
+    const { midenClientProxy } = await loadProxy(true);
+    fakeChrome.runtime.sendMessage.mockImplementation(async (env: { op_id: string }) => ({
+      ok: true,
+      op_id: env.op_id,
+      resultB64,
+      durationMs: 1
+    }));
+
+    const result = midenClientProxy.getBalanceVaultSnapshot('acc-1');
+    await flush();
+    fireReady();
+    await expect(result).rejects.toThrow();
+  });
+});
+
 describe('MidenClientProxy — zero-fill PSWAP cancel request', () => {
   it('flag OFF builds in the inline canonical client and forwards the hold check', async () => {
     const { midenClientProxy } = await loadProxy(false);
@@ -1388,6 +1471,29 @@ describe('MidenClientProxy — zero-fill PSWAP cancel request', () => {
     expect(env.deadline_ms).toBe(25_000);
   });
 
+  // A private order note has no body on the node: the row's own copy crosses as base64 as a fourth argument.
+  it("flag ON sends the row's order note bytes as base64 only when the caller has them", async () => {
+    const { midenClientProxy } = await loadProxy(true);
+    const bytes = new Uint8Array([7]);
+    fakeChrome.runtime.sendMessage.mockImplementation(async (env: any) => ({
+      ok: true,
+      op_id: env.op_id,
+      resultB64: Buffer.from(bytes).toString('base64'),
+      durationMs: 2
+    }));
+
+    const pending = midenClientProxy.buildPswapCancelRequest('acc-4', 'tip-4', undefined, {
+      orderNoteBytes: new Uint8Array([1, 2, 3])
+    });
+    await flush();
+    fireReady();
+
+    await expect(pending).resolves.toEqual(bytes);
+    const env = fakeChrome.runtime.sendMessage.mock.calls[0][0];
+    expect(env.argsB64).toEqual(['s:"acc-4"', 's:"tip-4"', 's:false', 's:"AQID"']);
+    expect(env.deadline_ms).toBe(15_000);
+  });
+
   it('flag ON refuses a missing request payload', async () => {
     const { midenClientProxy } = await loadProxy(true);
     fakeChrome.runtime.sendMessage.mockImplementation(async (env: any) => ({
@@ -1402,6 +1508,95 @@ describe('MidenClientProxy — zero-fill PSWAP cancel request', () => {
     fireReady();
 
     await expect(pending).rejects.toThrow('returned no request bytes');
+  });
+
+  it('flag OFF builds in inline canonical client and forwards assertLive without inspecting or acquiring lock', async () => {
+    const { midenClientProxy } = await loadProxy(false);
+    const input = {
+      accountId: 'acc',
+      faucetId: '0xf1',
+      totalAmount: '100',
+      slotCount: 1,
+      distribution: 'equal' as const,
+      mode: 'group' as const,
+      network: 'testnet' as const,
+      blocksUntilExpiry: 0
+    };
+    const assertLive = jest.fn();
+
+    // Even when another coroutine holds the inline WASM lock, proxy forwards caller's assertLive directly.
+    G.__px.inlineHold = { foreign: true };
+    const resHeld = await midenClientProxy.buildClaimPacketCreateRequest(input, assertLive);
+    expect(G.__px.inlineBuildClaimPacketCreateRequest).toHaveBeenCalledWith(input, assertLive);
+    expect(G.__px.withWasmClientLock).not.toHaveBeenCalled();
+    expect(resHeld.requestBytes).toEqual(new Uint8Array([1, 2, 3]));
+
+    G.__px.inlineHold = null;
+    const resUnheld = await midenClientProxy.buildClaimPacketCreateRequest(input);
+    expect(G.__px.inlineBuildClaimPacketCreateRequest).toHaveBeenLastCalledWith(input, undefined);
+    expect(G.__px.withWasmClientLock).not.toHaveBeenCalled();
+    expect(resUnheld.requestBytes).toEqual(new Uint8Array([1, 2, 3]));
+
+    const secret = new Uint8Array(32).fill(5);
+    const consumeBytes = await midenClientProxy.buildClaimPacketConsumeRequest('acc', [], secret, assertLive);
+    expect(G.__px.inlineBuildClaimPacketConsumeRequest).toHaveBeenCalledWith('acc', [], secret, assertLive);
+    expect(G.__px.withWasmClientLock).not.toHaveBeenCalled();
+    expect(consumeBytes).toEqual(new Uint8Array([15, 16, 17]));
+  });
+
+  it('flag ON → buildClaimPacketCreateRequest decodes offscreen JSON + requestBytesB64 and throws on null', async () => {
+    const { midenClientProxy } = await loadProxy(true);
+    const wire = {
+      requestBytesB64: Buffer.from([7, 8, 9]).toString('base64'),
+      approvedOutputNoteIds: ['0xn0'],
+      packetRecord: { packId: 'p1' },
+      secretBundle: { packId: 'p1' },
+      shareUrls: ['https://bread.miden.xyz/claim#v=1&p=test']
+    };
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: any) => ({
+      ok: true,
+      op_id: env.op_id,
+      resultB64: Buffer.from(JSON.stringify(wire), 'utf8').toString('base64'),
+      durationMs: 3
+    }));
+
+    const pending = midenClientProxy.buildClaimPacketCreateRequest({
+      accountId: 'acc',
+      faucetId: '0xf1',
+      totalAmount: '100',
+      slotCount: 1,
+      distribution: 'equal',
+      mode: 'group',
+      network: 'testnet',
+      blocksUntilExpiry: 0
+    });
+    await flush();
+    fireReady();
+    const res = await pending;
+    expect(res.requestBytes).toEqual(new Uint8Array([7, 8, 9]));
+    expect(res.packetRecord.packId).toBe('p1');
+
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: any) => ({
+      ok: true,
+      op_id: env.op_id,
+      resultB64: null,
+      durationMs: 1
+    }));
+    const errPending = midenClientProxy
+      .buildClaimPacketCreateRequest({
+        accountId: 'acc',
+        faucetId: '0xf1',
+        totalAmount: '100',
+        slotCount: 1,
+        distribution: 'equal',
+        mode: 'group',
+        network: 'testnet',
+        blocksUntilExpiry: 0
+      })
+      .catch((e: Error) => e);
+    await flush();
+    fireReady();
+    expect(((await errPending) as Error).message).toContain('returned no payload');
   });
 });
 
@@ -1838,6 +2033,23 @@ describe('MidenClientProxy — slice-7a reach-through reads', () => {
     expect(id).toBe('0xoffscreenid');
   });
 
+  it('preserves a typed recovery journal failure from offscreen note import', async () => {
+    const { midenClientProxy } = await loadProxy(true);
+    const { WalletStorageUnavailableError } = await import('../storage-health');
+    fakeChrome.runtime.sendMessage.mockImplementation(async (env: { op_id: string }) => ({
+      ok: false,
+      op_id: env.op_id,
+      error: 'Wallet storage unavailable',
+      errorName: 'WalletStorageUnavailableError'
+    }));
+
+    const result = midenClientProxy.importNoteBytes(new Uint8Array([1]), callerHold).catch((error: unknown) => error);
+    await flush();
+    fireReady();
+
+    expect(await result).toBeInstanceOf(WalletStorageUnavailableError);
+  });
+
   it('flag ON → a null importNoteBytes result throws (an import must yield an id)', async () => {
     const { midenClientProxy } = await loadProxy(true);
     fakeChrome.runtime.sendMessage.mockImplementation(async (env: any) => ({
@@ -2178,6 +2390,91 @@ describe('MidenClientProxy — deadline kill', () => {
     expect(__test.inFlightSize()).toBe(0);
   });
 
+  it('lets a running sync finish when a queued delivery check reaches its deadline', async () => {
+    jest.useFakeTimers();
+    try {
+      const { midenClientProxy, markOpStarted } = await loadProxy(true);
+      let finishSync!: () => void;
+      const syncWork = new Promise<void>(resolve => {
+        finishSync = resolve;
+      });
+      fakeChrome.runtime.sendMessage.mockImplementation(async (env: { method: string; op_id: string }) => {
+        if (env.method === 'syncState') {
+          markOpStarted(env.op_id);
+          await syncWork;
+          return { ok: true, op_id: env.op_id, resultB64: null, durationMs: 20_000 };
+        }
+        return new Promise(() => {});
+      });
+
+      const sync = midenClientProxy.syncState();
+      void sync.catch(() => {});
+      await jest.advanceTimersByTimeAsync(0);
+      fireReady();
+      await jest.advanceTimersByTimeAsync(0);
+      expect(fakeChrome.runtime.sendMessage).toHaveBeenCalledWith(expect.objectContaining({ method: 'syncState' }));
+
+      const delivery = midenClientProxy.isOutputNoteConsumed('mock-note').catch((error: unknown) => error);
+      await jest.advanceTimersByTimeAsync(0);
+      expect(fakeChrome.runtime.sendMessage).toHaveBeenCalledWith(
+        expect.objectContaining({ method: 'isOutputNoteConsumed', deadline_ms: 15_000 })
+      );
+
+      await jest.advanceTimersByTimeAsync(15_000);
+      fireReady();
+      await expect(delivery).resolves.toMatchObject({ reason: 'deadline-no-kill', facts: { started: false } });
+      expect(fakeChrome.offscreen.closeDocument).not.toHaveBeenCalled();
+
+      finishSync();
+      await expect(sync).resolves.toBeUndefined();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it.each([
+    { scenario: 'without an observed started sync', started: false, timer: 'dispatch' },
+    { scenario: 'after its start is observed', started: true, timer: 'started' }
+  ])('recovers the offscreen document when a delivery check times out $scenario', async ({ started, timer }) => {
+    jest.useFakeTimers();
+    try {
+      const { midenClientProxy, markOpStarted, __test } = await loadProxy(true);
+      const { OperationAbortedError } = await import('./offscreen-codec');
+      fakeChrome.runtime.sendMessage.mockImplementation((env: { op_id: string }) => {
+        if (started) markOpStarted(env.op_id);
+        return new Promise(() => {});
+      });
+
+      // The service worker may still be waiting for a previous sync response.
+      const sync = started ? midenClientProxy.syncState().catch((error: unknown) => error) : undefined;
+      const delivery = midenClientProxy.isOutputNoteConsumed('mock-note').catch((error: unknown) => error);
+      await jest.advanceTimersByTimeAsync(0);
+      fireReady();
+      await jest.advanceTimersByTimeAsync(0);
+      expect(fakeChrome.runtime.sendMessage).toHaveBeenCalledWith(
+        expect.objectContaining({ method: 'isOutputNoteConsumed', deadline_ms: 15_000 })
+      );
+
+      await jest.advanceTimersByTimeAsync(15_000);
+      fireReady();
+
+      const error = await delivery;
+      expect(error).toBeInstanceOf(OperationAbortedError);
+      expect(error).toMatchObject({
+        reason: 'deadline',
+        facts: { started, deadline: { owner: 'own', timer, killer: 'read' } }
+      });
+      expect(fakeChrome.offscreen.closeDocument).toHaveBeenCalledTimes(1);
+      expect(fakeChrome.offscreen.createDocument).toHaveBeenCalledTimes(2);
+      expect(__test.inFlightSize()).toBe(0);
+      const syncError = (await sync) as InstanceType<typeof OperationAbortedError> | undefined;
+      expect(syncError?.reason).toBe(started ? 'deadline' : undefined);
+      expect(syncError?.facts?.deadline?.owner).toBe(started ? 'collateral' : undefined);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it('a single kill rejects EVERY in-flight op (closing the doc kills all realms)', async () => {
     const { midenClientProxy, __test } = await loadProxy(true);
     const { OperationAbortedError } = await import('./offscreen-codec');
@@ -2322,6 +2619,69 @@ describe('MidenClientProxy — deadline kill', () => {
   });
 });
 
+describe('MidenClientProxy — stalled browser storage (#2148)', () => {
+  it('a read deadline while storage is stalled fails the read without closing or reopening the document', async () => {
+    const { midenClientProxy, __test } = await loadProxy(true);
+    const { StorageStalledError } = await import('lib/miden/storage-health');
+    fakeChrome.runtime.sendMessage.mockReturnValue(new Promise(() => {}));
+
+    const p = midenClientProxy.call('getAccount', ['acc'], { deadlineMs: 20 }).catch((e: Error) => e);
+    await flush();
+    fireReady();
+    await flush();
+    G.__px.storageStalled = true;
+    await wait(40);
+    await flush();
+
+    expect(await p).toBeInstanceOf(StorageStalledError);
+    expect(fakeChrome.offscreen.closeDocument).not.toHaveBeenCalled();
+    expect(fakeChrome.offscreen.createDocument).toHaveBeenCalledTimes(1);
+    expect(__test.inFlightSize()).toBe(0);
+  });
+
+  it('refuses to dispatch while storage is stalled, before any document or message exists', async () => {
+    const { midenClientProxy, __test } = await loadProxy(true);
+    const { StorageStalledError } = await import('lib/miden/storage-health');
+    G.__px.storageStalled = true;
+
+    const err = await midenClientProxy.call('getAccount', ['acc'], { deadlineMs: 20 }).catch((e: Error) => e);
+
+    expect(err).toBeInstanceOf(StorageStalledError);
+    expect(fakeChrome.offscreen.createDocument).not.toHaveBeenCalled();
+    expect(fakeChrome.runtime.sendMessage).not.toHaveBeenCalled();
+    expect(__test.inFlightSize()).toBe(0);
+  });
+});
+
+describe('MidenClientProxy — a write that starts while the deadline probe runs (#2148)', () => {
+  it('fails the read without killing the realm that now runs the write', async () => {
+    const { midenClientProxy, __test } = await loadProxy(true);
+    const { OperationAbortedError } = await import('./offscreen-codec');
+    const prover = await import('./offscreen-prover');
+    fakeChrome.runtime.sendMessage.mockReturnValue(new Promise(() => {}));
+    let finishProbe!: () => void;
+    G.__px.probeGate = new Promise<void>(resolve => {
+      finishProbe = resolve;
+    });
+
+    const p = midenClientProxy.call('getAccount', ['acc'], { deadlineMs: 20 }).catch((e: Error) => e);
+    await flush();
+    fireReady();
+    await flush();
+    await wait(40); // the deadline fires and parks on the probe
+    prover.incrementCriticalOp(); // a write takes the document during the probe
+    finishProbe();
+    await flush();
+
+    const err = await p;
+    expect(err).toBeInstanceOf(OperationAbortedError);
+    expect((err as any).reason).toBe('deadline-no-kill');
+    expect(fakeChrome.offscreen.closeDocument).not.toHaveBeenCalled();
+    expect(__test.inFlightSize()).toBe(0);
+    prover.decrementCriticalOp();
+  });
+});
+
 describe('MidenClientProxy — settlement paths', () => {
   it('an undefined response (doc reaped/closed) → OperationAbortedError(doc-closed)', async () => {
     const { midenClientProxy } = await loadProxy(true);
@@ -2344,21 +2704,88 @@ describe('MidenClientProxy — settlement paths', () => {
   // same error TYPE. It used to surface as a bare Error, which classified as an
   // ordinary failure everywhere downstream: `tryCompleteKilledConsume` skipped its
   // node check, and the persisted `rawError` carried no recognizable kill reason.
-  it('a sendMessage transport rejection settles as OperationAbortedError(transport), keeping the cause', async () => {
-    const { midenClientProxy } = await loadProxy(true);
-    const { OperationAbortedError } = await import('./offscreen-codec');
-    const transportError = new Error('message port closed before a response');
-    fakeChrome.runtime.sendMessage.mockRejectedValue(transportError);
+  it.each([
+    ['The message port closed before a response was received.', 'response_channel_closed'],
+    [
+      'A listener indicated an asynchronous response by returning true, but the message channel closed before a response was received.',
+      'response_channel_closed'
+    ],
+    ['Extension context invalidated.', 'context_invalidated'],
+    ['Could not establish connection. Receiving end does not exist.', 'no_receiver'],
+    ['Unrecognized failure: Extension context invalidated.', 'unknown'],
+    [null, 'unknown']
+  ])(
+    'classifies sendMessage transport rejection %s while keeping the cause',
+    async (browserMessage, transportReason) => {
+      const { midenClientProxy } = await loadProxy(true);
+      const { OperationAbortedError } = await import('./offscreen-codec');
+      const transportError =
+        browserMessage === null
+          ? Object.defineProperty(new Error(), 'message', {
+              get() {
+                throw new Error('Unreadable transport message');
+              }
+            })
+          : new Error(`${browserMessage} account 0x1234567890abcdef amount 987654321`);
+      fakeChrome.runtime.sendMessage.mockRejectedValue(transportError);
 
-    const p = midenClientProxy.call('getAccount', ['a'], { deadlineMs: null }).catch((e: Error) => e);
-    await flush();
-    fireReady();
-    const err = await p;
-    expect(err).toBeInstanceOf(OperationAbortedError);
-    expect((err as { reason?: string }).reason).toBe('transport');
-    expect((err as { facts?: unknown }).facts).toEqual({ started: false });
-    // The original transport message is preserved, not swallowed.
-    expect((err as Error).cause).toBe(transportError);
+      const p = midenClientProxy.call('getAccount', ['a'], { deadlineMs: null }).catch((e: Error) => e);
+      await flush();
+      fireReady();
+      const err = await p;
+      expect(err).toBeInstanceOf(OperationAbortedError);
+      expect((err as { reason?: string }).reason).toBe('transport');
+      expect((err as { facts?: unknown }).facts).toEqual({ started: false, transportReason });
+      // The original transport message is preserved, not swallowed.
+      expect((err as Error).cause).toBe(transportError);
+      expect(fakeChrome.offscreen.closeDocument).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each([
+    {
+      title:
+        'settles a synchronous sendMessage throw with no deadline as a transport abort and drops the in-flight entry',
+      deadlineMs: null
+    },
+    {
+      title: 'a synchronous sendMessage throw with a deadline does not leave the entry to fire that deadline',
+      deadlineMs: 20
+    }
+  ])('$title', async ({ deadlineMs }) => {
+    jest.useFakeTimers();
+    try {
+      const { midenClientProxy, __test } = await loadProxy(true);
+      const { OperationAbortedError } = await import('./offscreen-codec');
+      const transportError = new Error('Extension context invalidated.');
+      let inFlightAtDispatch: number | undefined;
+      fakeChrome.runtime.sendMessage.mockImplementation(() => {
+        inFlightAtDispatch = __test.inFlightSize();
+        throw transportError;
+      });
+      const timersBeforeCall = jest.getTimerCount();
+
+      const result = midenClientProxy.call('getAccount', ['a'], { deadlineMs }).catch((error: unknown) => error);
+      await jest.advanceTimersByTimeAsync(0);
+      fireReady();
+      const error = await result;
+      expect(fakeChrome.runtime.sendMessage).toHaveBeenCalledTimes(1);
+      expect(inFlightAtDispatch).toBe(1);
+      expect(error).toBeInstanceOf(OperationAbortedError);
+      expect(error).toMatchObject({
+        reason: 'transport',
+        facts: { started: false, transportReason: 'context_invalidated' }
+      });
+      expect((error as Error).cause).toBe(transportError);
+      expect(__test.inFlightSize()).toBe(0);
+
+      expect(jest.getTimerCount()).toBe(timersBeforeCall);
+      await jest.advanceTimersByTimeAsync(40);
+      expect(fakeChrome.offscreen.closeDocument).not.toHaveBeenCalled();
+      expect(__test.inFlightSize()).toBe(0);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });
 
@@ -3162,7 +3589,7 @@ describe('MidenClientProxy - slice-5b sendTransaction flag routing', () => {
     expect(fakeChrome.runtime.sendMessage).not.toHaveBeenCalled();
   });
 
-  it('flag ON → dispatches a whole-op OFFSCREEN_CALL (minimal DTO, write deadline, criticalOp bracketed) + rehydrates', async () => {
+  it.each([false, true])('flag ON → dispatches a minimal send DTO and rehydrates (calendar: %s)', async calendar => {
     const { midenClientProxy, __test } = await loadProxy(true);
     const prover = await import('./offscreen-prover');
     let criticalDuring: boolean | undefined;
@@ -3173,8 +3600,10 @@ describe('MidenClientProxy - slice-5b sendTransaction flag routing', () => {
       return { ok: true, op_id: env.op_id, resultB64: Buffer.from([1, 2, 3]).toString('base64'), durationMs: 4 };
     });
 
+    const tx = sendTx();
+    const calendarRecallTarget = '2030-01-01T12:00:30.000Z';
     const p = midenClientProxy.sendTransaction(
-      sendTx() as any,
+      (calendar ? { ...tx, extraInputs: { recallBlocks: 100, calendarRecallTarget } } : tx) as any,
       jest.fn(async () => new Uint8Array())
     );
     await flush();
@@ -3198,14 +3627,16 @@ describe('MidenClientProxy - slice-5b sendTransaction flag routing', () => {
       noteType: 'public',
       amount: '1000',
       delegateTransaction: false,
-      extraInputs: {
-        recallBlocks: 100,
-        oneClick: {
-          fundingDeadline: '2026-10-22T12:00:00.000Z',
-          request: { deadline: '2026-10-22T12:00:00.000Z' },
-          quote: { quote: { deadline: '2026-10-22T12:10:00.000Z' } }
-        }
-      }
+      extraInputs: calendar
+        ? { recallBlocks: 100, calendarRecallTarget }
+        : {
+            recallBlocks: 100,
+            oneClick: {
+              fundingDeadline: '2026-10-22T12:00:00.000Z',
+              request: { deadline: '2026-10-22T12:00:00.000Z' },
+              quote: { quote: { deadline: '2026-10-22T12:10:00.000Z' } }
+            }
+          }
     });
     expect(criticalDuring).toBe(true);
     expect(signCbSizeDuring).toBe(1);
@@ -3701,6 +4132,63 @@ describe('MidenClientProxy — slice-5b swapTransaction flag routing', () => {
 describe('MidenClientProxy — slice-5b newTransaction (execute) flag routing', () => {
   const reqBytes = new Uint8Array([0xde, 0xad, 0xbe, 0xef]);
 
+  it('an owned newTransaction registers the existing op-scoped SW submit gate and requires it on the wire', async () => {
+    const { midenClientProxy, handleOffscreenSubmitGate } = await loadProxy(true);
+    const submitGate = jest.fn(async () => true);
+    let answer: unknown;
+    let opId = '';
+    let required: string | undefined;
+    fakeChrome.runtime.sendMessage.mockImplementation(async (env: { op_id: string; argsB64: string[] }) => {
+      opId = env.op_id;
+      required = env.argsB64[3];
+      answer = await handleOffscreenSubmitGate({
+        target: 'sw',
+        type: 'OFFSCREEN_SUBMIT_GATE',
+        op_id: opId,
+        evidence: { refBlock: 4 }
+      });
+      return { ok: true, op_id: opId, resultB64: Buffer.from([1]).toString('base64'), durationMs: 1 };
+    });
+    const pending = midenClientProxy.newTransaction(
+      'acct',
+      reqBytes,
+      false,
+      async () => new Uint8Array(),
+      undefined,
+      submitGate
+    );
+    await flush();
+    fireReady();
+    await pending;
+    expect(required).toBe('s:true');
+    expect(submitGate).toHaveBeenCalledWith({ refBlock: 4 });
+    expect(answer).toEqual({ ok: true });
+    expect(await handleOffscreenSubmitGate({ target: 'sw', type: 'OFFSCREEN_SUBMIT_GATE', op_id: opId })).toMatchObject(
+      { ok: false }
+    );
+    expect(submitGate).toHaveBeenCalledTimes(1);
+  });
+
+  it('the inline newTransaction waits for the same gate and refuses a non-granted source', async () => {
+    const { midenClientProxy } = await loadProxy(false);
+    const gate = jest.fn(async () => false);
+    G.__px.inlineNewTransaction.mockImplementation(
+      async (
+        _account: string,
+        _bytes: Uint8Array,
+        _delegated: boolean,
+        onStage?: (stage: 'submitting', detail: { evidence: { refBlock: number } }) => void | Promise<void>
+      ) => {
+        await onStage?.('submitting', { evidence: { refBlock: 4 } });
+        return { __inlineNewResult: true };
+      }
+    );
+    await expect(
+      midenClientProxy.newTransaction('acct', reqBytes, false, async () => new Uint8Array(), undefined, gate)
+    ).rejects.toThrow();
+    expect(gate).toHaveBeenCalledWith({ refBlock: 4 });
+  });
+
   it('flag OFF → newTransaction runs inline under withWasmClientLock, signed by the per-write signer for its hold', async () => {
     const { midenClientProxy } = await loadProxy(false);
     const signCallback = jest.fn(async () => new Uint8Array([1]));
@@ -3899,6 +4387,7 @@ describe('MidenClientProxy — offscreen WRITE errorCode preservation (funds-cri
     async ({ invoke }) => {
       const { midenClientProxy } = await loadProxy(true);
       const { isWasmClientPoisonedError } = await import('../sdk/wasm-client-poison');
+      const { isLockEvictedError } = await import('../sdk/sdk-error-code');
       fakeChrome.runtime.sendMessage.mockImplementation(async (env: any) => ({
         ok: false,
         op_id: env.op_id,
@@ -3913,6 +4402,7 @@ describe('MidenClientProxy — offscreen WRITE errorCode preservation (funds-cri
       const err = await p;
 
       expect(isWasmClientPoisonedError(err)).toBe(true);
+      expect(isLockEvictedError(err)).toBe(true);
       expect((err as { reason?: string }).reason).toBe('realm-error');
     }
   );
@@ -4349,38 +4839,6 @@ describe('MidenClientProxy — slice-6a dispatchGuardianPipeline (guardian leaf 
 // loadEndpointOverrides() + resetMidenClient() reach only the SW realm. Flag-on it
 // is the OFFSCREEN client that talks to the node, so it needs its own nudge.
 // The offscreen document has no extension storage, so the network it runs on is the one these messages carry (#1482).
-describe('MidenClientProxy ordinary submit gate', () => {
-  it.each([true, false])('acks submit only when the durable stage stamp completes (%s)', async accepted => {
-    const { midenClientProxy, handleOffscreenSubmitGate } = await loadProxy(true);
-    const evidence = { refBlock: 4 };
-    const onStage = jest.fn(async () => {
-      if (!accepted) throw new Error('Could not retain transfer');
-    });
-    let answer: unknown;
-    fakeChrome.runtime.sendMessage.mockImplementation(async (env: { op_id: string }) => {
-      answer = await handleOffscreenSubmitGate({
-        target: 'sw',
-        type: 'OFFSCREEN_SUBMIT_GATE',
-        op_id: env.op_id,
-        evidence
-      });
-      return { ok: true, op_id: env.op_id, resultB64: Buffer.from([1]).toString('base64'), durationMs: 1 };
-    });
-
-    const write = midenClientProxy.sendTransaction(
-      sendTx() as never,
-      jest.fn(async () => new Uint8Array()),
-      onStage
-    );
-    await flush();
-    fireReady();
-    await write;
-
-    expect(onStage).toHaveBeenCalledWith('submitting', { evidence });
-    expect(answer).toMatchObject({ ok: accepted });
-  });
-});
-
 // #1644: the Guardian leaf's submit gate opens only for an op this worker still runs, after the leaf recorded the
 // crossing, so a leaf the worker never let through never submits.
 describe('MidenClientProxy — the Guardian leaf submit gate (#1644)', () => {
@@ -4466,6 +4924,335 @@ describe('MidenClientProxy — the Guardian leaf submit gate (#1644)', () => {
       expect.objectContaining({ ok: false })
     );
     expect(submitGate).not.toHaveBeenCalled();
+  });
+
+  it('retracts an open submit gate for an in-flight op and refuses retract failures (#2325)', async () => {
+    const { dispatchGuardianPipeline, handleOffscreenSubmitGate } = await loadProxy(true);
+    const retract = jest.fn(async () => true);
+    const submitGate = Object.assign(
+      jest.fn(async () => true),
+      { retract }
+    );
+    const answers: unknown[] = [];
+    fakeChrome.runtime.sendMessage.mockImplementation(async (env: any) => {
+      answers.push(
+        await handleOffscreenSubmitGate({
+          target: 'sw',
+          type: 'OFFSCREEN_SUBMIT_GATE',
+          op_id: env.op_id,
+          action: 'retract'
+        })
+      );
+      retract.mockResolvedValueOnce(false);
+      answers.push(
+        await handleOffscreenSubmitGate({
+          target: 'sw',
+          type: 'OFFSCREEN_SUBMIT_GATE',
+          op_id: env.op_id,
+          action: 'retract'
+        })
+      );
+      retract.mockRejectedValueOnce(new Error('IndexedDB failed'));
+      answers.push(
+        await handleOffscreenSubmitGate({
+          target: 'sw',
+          type: 'OFFSCREEN_SUBMIT_GATE',
+          op_id: env.op_id,
+          action: 'retract'
+        })
+      );
+      return { ok: true, op_id: env.op_id, resultB64: Buffer.from([1]).toString('base64'), durationMs: 1 };
+    });
+    const p = dispatchGuardianPipeline(
+      'acc',
+      trBytes(),
+      false,
+      jest.fn(async () => new Uint8Array()),
+      undefined,
+      undefined,
+      submitGate
+    );
+    await flush();
+    fireReady();
+    await p;
+    expect(retract).toHaveBeenCalledTimes(3);
+    expect(answers).toEqual([
+      { ok: true },
+      expect.objectContaining({ ok: false, error: expect.stringContaining('already settled') }),
+      expect.objectContaining({
+        ok: false,
+        error: expect.stringContaining('could not retract its submit: Error: IndexedDB failed')
+      })
+    ]);
+  });
+
+  it('refuses retract completion if the op leaves inFlight while retracting (#2325)', async () => {
+    const { dispatchGuardianPipeline, handleOffscreenSubmitGate } = await loadProxy(true);
+    let opId = '';
+    let resolveRetract!: (ok: boolean) => void;
+    const submitGate = Object.assign(
+      jest.fn(async () => true),
+      {
+        retract: jest.fn(
+          () =>
+            new Promise<boolean>(resolve => {
+              resolveRetract = resolve;
+            })
+        )
+      }
+    );
+    let finishOp!: (r: unknown) => void;
+    fakeChrome.runtime.sendMessage.mockImplementation(
+      (env: any) =>
+        new Promise(resolve => {
+          opId = env.op_id;
+          finishOp = resolve;
+        })
+    );
+    const p = dispatchGuardianPipeline(
+      'acc',
+      trBytes(),
+      false,
+      jest.fn(async () => new Uint8Array()),
+      undefined,
+      undefined,
+      submitGate
+    );
+    await flush();
+    fireReady();
+    await flush();
+    const retractPending = handleOffscreenSubmitGate({
+      target: 'sw',
+      type: 'OFFSCREEN_SUBMIT_GATE',
+      op_id: opId,
+      action: 'retract'
+    });
+    await flush();
+    finishOp({ ok: true, op_id: opId, resultB64: Buffer.from([1]).toString('base64'), durationMs: 1 });
+    await p;
+    resolveRetract(true);
+    const resolveRetractPending = await retractPending;
+    expect(resolveRetractPending).toEqual(
+      expect.objectContaining({ ok: false, error: expect.stringContaining('ended while retracting its submit') })
+    );
+  });
+
+  it('settles submitGate synchronously on takeInFlight, tracks task, and calls failClosed if op leaves inFlight mid-record (#2325)', async () => {
+    const { dispatchGuardianPipeline, handleOffscreenSubmitGate } = await loadProxy(true);
+    let opId = '';
+    let resolveRecord!: (ok: boolean) => void;
+    let releaseFailClosed!: () => void;
+    const settle = jest.fn();
+    const tracked: Promise<unknown>[] = [];
+    const track = jest.fn((task: Promise<unknown>) => {
+      tracked.push(task);
+    });
+    const failClosed = jest.fn(
+      () =>
+        new Promise<void>(resolve => {
+          releaseFailClosed = resolve;
+        })
+    );
+    const submitGate = Object.assign(
+      jest.fn(
+        () =>
+          new Promise<boolean>(resolve => {
+            resolveRecord = resolve;
+          })
+      ),
+      { settle, failClosed, track }
+    );
+    let finishOp!: (r: unknown) => void;
+    fakeChrome.runtime.sendMessage.mockImplementation(
+      (env: any) =>
+        new Promise(resolve => {
+          opId = env.op_id;
+          finishOp = resolve;
+        })
+    );
+    const p = dispatchGuardianPipeline(
+      'acc',
+      trBytes(),
+      false,
+      jest.fn(async () => new Uint8Array()),
+      undefined,
+      undefined,
+      submitGate
+    );
+    await flush();
+    fireReady();
+    await flush();
+
+    const recordPending = handleOffscreenSubmitGate({
+      target: 'sw',
+      type: 'OFFSCREEN_SUBMIT_GATE',
+      op_id: opId,
+      evidence: { refBlock: 4 }
+    });
+    expect(track).toHaveBeenCalledTimes(1);
+    let trackedSettled = false;
+    void tracked[0]!.then(() => {
+      trackedSettled = true;
+    });
+    await flush();
+
+    expect(settle).not.toHaveBeenCalled();
+    finishOp({ ok: true, op_id: opId, resultB64: Buffer.from([1]).toString('base64'), durationMs: 1 });
+    await p;
+    expect(settle).toHaveBeenCalledTimes(1);
+
+    resolveRecord(true);
+    await flush();
+    expect(failClosed).toHaveBeenCalledTimes(1);
+    expect(trackedSettled).toBe(false);
+    releaseFailClosed();
+    expect(await recordPending).toEqual(
+      expect.objectContaining({ ok: false, error: expect.stringContaining('ended while recording its submit') })
+    );
+    await tracked[0];
+    expect(trackedSettled).toBe(true);
+  });
+
+  it('refuses action retract when the op gate has no retract handler (#2325)', async () => {
+    const { midenClientProxy, handleOffscreenSubmitGate } = await loadProxy(true);
+    const submitGate = jest.fn(async () => true);
+    let answer: unknown;
+    fakeChrome.runtime.sendMessage.mockImplementation(async (env: any) => {
+      answer = await handleOffscreenSubmitGate({
+        target: 'sw',
+        type: 'OFFSCREEN_SUBMIT_GATE',
+        op_id: env.op_id,
+        action: 'retract'
+      });
+      return { ok: true, op_id: env.op_id, resultB64: Buffer.from([1]).toString('base64'), durationMs: 1 };
+    });
+    const p = midenClientProxy.newTransaction(
+      'mtst1qacc',
+      new Uint8Array([1]),
+      false,
+      jest.fn(async () => new Uint8Array()),
+      jest.fn(async () => {}),
+      submitGate
+    );
+    await flush();
+    fireReady();
+    await p;
+    expect(submitGate).not.toHaveBeenCalled();
+    expect(answer).toEqual(
+      expect.objectContaining({ ok: false, error: expect.stringContaining('does not support retracting') })
+    );
+  });
+});
+
+// The single-key send, swap and custom writes take the same gate (#1081): the call names it, so the offscreen leaf asks
+// it for its 'submitting' stamp and submits only once the crossing is recorded.
+describe('MidenClientProxy - the single-key writes submit gate (#1081)', () => {
+  const gateReq = (op_id: string, evidence?: unknown) =>
+    ({ target: 'sw', type: 'OFFSCREEN_SUBMIT_GATE', op_id, evidence }) as never;
+  // Called by name, since the gate is the argument after the stage callback this suite is about.
+  const callWrite = (proxy: object, method: string, args: unknown[]): Promise<unknown> => {
+    const write: unknown = Reflect.get(proxy, method);
+    if (typeof write !== 'function') throw new Error(`midenClientProxy.${method} is missing`);
+    return Promise.resolve(Reflect.apply(write, proxy, args));
+  };
+  const signer = () => jest.fn(async () => new Uint8Array());
+  const writes: Array<[string, (onStage: unknown, gate?: unknown) => unknown[]]> = [
+    ['sendTransaction', (onStage, gate) => [sendTx(), signer(), onStage, gate]],
+    ['swapTransaction', (onStage, gate) => [swapTx(), signer(), onStage, gate]],
+    ['newTransaction', (onStage, gate) => ['mtst1qacc', new Uint8Array([1]), false, signer(), onStage, gate]]
+  ];
+
+  it.each(writes)('flag ON → %s opens its gate for its op, named on the call', async (method, argsOf) => {
+    const { midenClientProxy, handleOffscreenSubmitGate } = await loadProxy(true);
+    const submitGate = jest.fn(async () => true);
+    let answer: unknown;
+    let envelope: any;
+    fakeChrome.runtime.sendMessage.mockImplementation(async (env: any) => {
+      envelope = env;
+      answer = await handleOffscreenSubmitGate(gateReq(env.op_id, { refBlock: 4 }));
+      return { ok: true, op_id: env.op_id, resultB64: Buffer.from([1]).toString('base64'), durationMs: 1 };
+    });
+    const p = callWrite(
+      midenClientProxy,
+      method,
+      argsOf(
+        jest.fn(async () => {}),
+        submitGate
+      )
+    );
+    await flush();
+    fireReady();
+    await p;
+    expect(answer).toEqual({ ok: true });
+    expect(submitGate).toHaveBeenCalledWith({ refBlock: 4 });
+    expect(envelope).toMatchObject({ method, submitGated: true });
+  });
+
+  it.each(writes)('flag ON → %s called without a gate names none, and its op refuses one', async (method, argsOf) => {
+    const { midenClientProxy, handleOffscreenSubmitGate } = await loadProxy(true);
+    let answer: unknown;
+    let envelope: any;
+    fakeChrome.runtime.sendMessage.mockImplementation(async (env: any) => {
+      envelope = env;
+      answer = await handleOffscreenSubmitGate(gateReq(env.op_id));
+      return { ok: true, op_id: env.op_id, resultB64: Buffer.from([1]).toString('base64'), durationMs: 1 };
+    });
+    const p = callWrite(midenClientProxy, method, argsOf(jest.fn(async () => {})));
+    await flush();
+    fireReady();
+    await p;
+    expect(answer).toEqual(expect.objectContaining({ ok: false }));
+    expect(envelope.method).toBe(method);
+    expect(envelope).not.toHaveProperty('submitGated');
+  });
+
+  // Inline, a send or swap leaf awaits the stamp itself before its submit, so the gate has nothing to add. An inline
+  // newTransaction asks its gate in place of the 'submitting' stamp instead, since a reviewed bridge source's caller
+  // reads whether the gate opened (see 'the inline newTransaction waits for the same gate').
+  it('flag OFF → an inline send or swap gets its stage callback as before and the gate is never asked', async () => {
+    const { midenClientProxy } = await loadProxy(false);
+    const onStage = jest.fn(async () => {});
+    const submitGate = jest.fn(async () => true);
+    const send = sendTx();
+    const swap = swapTx();
+
+    await callWrite(midenClientProxy, 'sendTransaction', [send, signer(), onStage, submitGate]);
+    await callWrite(midenClientProxy, 'swapTransaction', [swap, signer(), onStage, submitGate]);
+
+    expect(G.__px.inlineSendTransaction).toHaveBeenCalledWith(send, onStage);
+    expect(G.__px.inlineSwapTransaction).toHaveBeenCalledWith(swap, onStage, expect.objectContaining({ baseFee: 7n }));
+    expect(submitGate).not.toHaveBeenCalled();
+  });
+
+  it('flag OFF → an inline newTransaction stamps its other stages and asks the gate for its submit', async () => {
+    const { midenClientProxy } = await loadProxy(false);
+    const onStage = jest.fn(async () => {});
+    const submitGate = jest.fn(async () => true);
+    G.__px.inlineNewTransaction.mockImplementation(
+      async (
+        _account: string,
+        _bytes: Uint8Array,
+        _delegated: boolean,
+        stage?: (s: 'proving' | 'submitting', detail?: { evidence: { refBlock: number } }) => void | Promise<void>
+      ) => {
+        await stage?.('proving');
+        await stage?.('submitting', { evidence: { refBlock: 4 } });
+        return { __inlineNewResult: true };
+      }
+    );
+
+    await callWrite(midenClientProxy, 'newTransaction', [
+      'mtst1qacc',
+      new Uint8Array([1]),
+      true,
+      signer(),
+      onStage,
+      submitGate
+    ]);
+
+    expect(onStage).toHaveBeenCalledWith('proving', undefined);
+    expect(onStage).not.toHaveBeenCalledWith('submitting', expect.anything());
+    expect(submitGate).toHaveBeenCalledWith({ refBlock: 4 });
   });
 });
 
@@ -4758,6 +5545,25 @@ describe('the errorBeforeSubmit tag across the bus (#1081)', () => {
     fireReady();
     const error = await failed;
     expect(isStaleProofError(error)).toBe(true);
+    expect(hasErrorBeforeSubmit(error)).toBe(true);
+  });
+
+  it('rebuilds ProofFreshnessUnknownError as its class, tagged, so the row keeps its copy (#2193)', async () => {
+    const { __test } = await loadProxy(true);
+    const { hasErrorBeforeSubmit } = await import('lib/miden/sdk/sdk-error-code');
+    const { isProofFreshnessUnknownError } = await import('lib/miden/guardian/proof-freshness');
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: any) => ({
+      ok: false,
+      op_id: env.op_id,
+      error: 'tip unknown',
+      errorName: 'ProofFreshnessUnknownError'
+    }));
+    const failed = __test.dispatchCritical('sendTransaction', [{}], null).promise.catch((e: unknown) => e);
+    await flush();
+    fireReady();
+    const error = await failed;
+    expect(isProofFreshnessUnknownError(error)).toBe(true);
+    expect((error as Error).message).toBe('tip unknown');
     expect(hasErrorBeforeSubmit(error)).toBe(true);
   });
 
@@ -5096,3 +5902,141 @@ it.each(['newTransaction', 'guardianPipeline'])(
     expect(snapshotCrashDiagnostics(error)).toEqual({});
   }
 );
+
+describe('MidenClientProxy - a deadline re-armed while its probe runs (#2148)', () => {
+  const parkOnProbe = async () => {
+    const loaded = await loadProxy(true);
+    fakeChrome.runtime.sendMessage.mockReturnValue(new Promise(() => {}));
+    let finishProbe!: () => void;
+    G.__px.probeGate = new Promise<void>(resolve => {
+      finishProbe = resolve;
+    });
+    const p = loaded.midenClientProxy.call('getAccount', ['acc'], { deadlineMs: 20 }).catch((e: Error) => e);
+    await flush();
+    fireReady();
+    await flush();
+    await wait(40); // the first deadline fires and parks on the probe
+    const [op_id] = loaded.__test.inFlightOpIds();
+    return { ...loaded, p, op_id: op_id!, finishProbe };
+  };
+
+  it('leaves the realm alone when the start signal re-armed the op during the probe', async () => {
+    const { __test, markOpStarted, op_id, finishProbe, p } = await parkOnProbe();
+    markOpStarted(op_id);
+    finishProbe();
+    await flush();
+
+    expect(fakeChrome.offscreen.closeDocument).not.toHaveBeenCalled();
+    expect(__test.inFlightSize()).toBe(1);
+
+    // The fresh deadline is still live: let it fire so no timer outlives the test.
+    await wait(60);
+    await p;
+  });
+
+  it('leaves the realm alone when a sign pause and resume re-armed the op during the probe', async () => {
+    const { __test, handleOffscreenSignRequest, op_id, finishProbe, p } = await parkOnProbe();
+    const release = __test.allowDefaultSigner(op_id);
+    await handleOffscreenSignRequest(signRequestFor(op_id), async () => new Uint8Array([0x7]));
+    release();
+    finishProbe();
+    await flush();
+
+    expect(fakeChrome.offscreen.closeDocument).not.toHaveBeenCalled();
+    expect(__test.inFlightSize()).toBe(1);
+
+    // The fresh deadline is still live: let it fire so no timer outlives the test.
+    await wait(60);
+    await p;
+  });
+});
+
+describe('MidenClientProxy - a deadline re-armed or blocked while its close waits on the document', () => {
+  /** Holds the next document check, which the close makes after the storage probe; later checks answer as usual. */
+  const holdNextDocumentCheck = () => {
+    let finishCheck!: () => void;
+    fakeChrome.offscreen.hasDocument.mockImplementationOnce(
+      () =>
+        new Promise<boolean>(resolve => {
+          finishCheck = () => resolve(true);
+        })
+    );
+    return () => finishCheck();
+  };
+
+  const parkOnClose = async () => {
+    const loaded = await loadProxy(true);
+    fakeChrome.runtime.sendMessage.mockReturnValue(new Promise(() => {}));
+    const p = loaded.midenClientProxy.call('getAccount', ['acc'], { deadlineMs: 20 }).catch((e: Error) => e);
+    await flush();
+    fireReady();
+    await flush();
+    const finishCheck = holdNextDocumentCheck();
+    await wait(40); // the deadline fires, passes the probe and parks on the close's document check
+    const [op_id] = loaded.__test.inFlightOpIds();
+    return { ...loaded, p, op_id: op_id!, finishCheck };
+  };
+
+  it('leaves the realm alone when the start signal re-armed the op while the close waited', async () => {
+    const { __test, markOpStarted, op_id, finishCheck, p } = await parkOnClose();
+    markOpStarted(op_id);
+    finishCheck();
+    await flush();
+
+    expect(fakeChrome.offscreen.closeDocument).not.toHaveBeenCalled();
+    expect(__test.inFlightSize()).toBe(1);
+
+    // The fresh deadline is still live: let it fire and its reopen come up, so nothing outlives the test.
+    await wait(60);
+    fireReady();
+    await p;
+  });
+
+  it('leaves the realm alone when a sign pause and resume re-armed the op while the close waited', async () => {
+    const { __test, handleOffscreenSignRequest, op_id, finishCheck, p } = await parkOnClose();
+    const release = __test.allowDefaultSigner(op_id);
+    await handleOffscreenSignRequest(signRequestFor(op_id), async () => new Uint8Array([0x7]));
+    release();
+    finishCheck();
+    await flush();
+
+    expect(fakeChrome.offscreen.closeDocument).not.toHaveBeenCalled();
+    expect(__test.inFlightSize()).toBe(1);
+
+    // The fresh deadline is still live: let it fire and its reopen come up, so nothing outlives the test.
+    await wait(60);
+    fireReady();
+    await p;
+  });
+
+  it('fails only the read when a write takes the document while the close waits', async () => {
+    const { midenClientProxy, __test } = await loadProxy(true);
+    const { OperationAbortedError } = await import('./offscreen-codec');
+    const prover = await import('./offscreen-prover');
+    const sent = new Map<string, { method: string; resolve: (resp: unknown) => void }>();
+    fakeChrome.runtime.sendMessage.mockImplementation(
+      (env: { op_id: string; method: string }) =>
+        new Promise(resolve => sent.set(env.op_id, { method: env.method, resolve }))
+    );
+    const pRead = midenClientProxy.call('getAccount', ['acc'], { deadlineMs: 20 }).catch((e: Error) => e);
+    const pOther = midenClientProxy.call('syncState', [], { deadlineMs: 100_000 }).catch((e: Error) => e);
+    await flush();
+    fireReady();
+    await flush();
+    const finishCheck = holdNextDocumentCheck();
+    await wait(40); // the read's deadline fires, passes the probe and parks on the close's document check
+    prover.incrementCriticalOp(); // a write takes the document while the close waits
+    finishCheck();
+    const err = await pRead;
+
+    expect(fakeChrome.offscreen.closeDocument).not.toHaveBeenCalled();
+    expect(err).toBeInstanceOf(OperationAbortedError);
+    expect((err as any).reason).toBe('deadline-no-kill');
+    const otherId = [...sent].find(([, send]) => send.method === 'syncState')![0];
+    expect(__test.inFlightOpIds()).toEqual([otherId]);
+
+    prover.decrementCriticalOp();
+    sent.get(otherId)!.resolve({ ok: true, op_id: otherId, resultB64: null, durationMs: 0 });
+    expect(await pOther).toBeNull();
+  });
+});

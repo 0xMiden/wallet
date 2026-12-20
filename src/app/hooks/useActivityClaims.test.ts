@@ -2,18 +2,24 @@ import React from 'react';
 
 import { act, fireEvent, render, renderHook, screen } from '@testing-library/react';
 
+import { Receive } from 'app/pages/Receive';
 import { PendingActivityCard } from 'app/templates/history/PendingActivityCard';
+import { FlowPresentationProvider } from 'components/flow/FlowPresentation';
 import { TEST_NATIVE_ETH_FAUCET } from 'lib/epoch/testing/bridge-config';
-import type { ISubmitEvidence } from 'lib/miden/db/types';
+import type { ISubmitEvidence, ITransaction } from 'lib/miden/db/types';
 import { claimFeeShortfalls } from 'lib/miden/fees/spendable';
 import type { TokenBalanceData } from 'lib/miden/front/balance';
 import type { ClaimableNoteWithMetadata } from 'lib/miden/front/claimable-notes';
+import { PEER_SWAP_PAYBACK_HOLD_SECONDS } from 'lib/miden/swap/classification';
 import { ClaimFeeRefusedError } from 'lib/miden/transaction/claim-fee';
+import type { FailedNoteClaim } from 'lib/miden/transaction/failed-claims';
 import { GuardianHoldRetryError } from 'lib/miden/transaction/retry-refusal';
 import { GUARDIAN_PENDING_HOLD_SEC } from 'lib/miden/transaction/verdict-rules';
+import { isExtension } from 'lib/platform';
 import { resetActivityReadState } from 'lib/settings/activity-read';
 import { annotatePendingRetry } from 'lib/telemetry/ui-producer-diagnostics';
 import { reportUserVisibleError } from 'lib/telemetry/user-visible-error';
+import { CommandDraftProvider } from 'screens/command/command-drafts';
 
 import { __resetActivityClaimsForTest, useActivityClaims } from './useActivityClaims';
 
@@ -32,9 +38,20 @@ type MockRow = {
   completedAt?: number;
   held?: boolean;
   guardianBusy?: true;
-  lastDeferral?: 'guardian_backpressure';
+  awaitingRecoverySeed?: true;
+  consumeEntryPoint?: ITransaction['consumeEntryPoint'];
+  lastDeferral?: ITransaction['lastDeferral'];
+  nextEligibleAt?: number;
+  stageTimestamps?: ITransaction['stageTimestamps'];
   stage?: 'submitting';
-  type?: 'consume';
+  type?: 'consume' | 'execute';
+  accountId?: string;
+  noteId?: string;
+  noteIds?: string[];
+  initiatingDappOrigin?: string;
+  dappOrigins?: string[];
+  restoredFromBackup?: boolean;
+  recovered?: boolean;
   error?: string;
   rawError?: string;
   mayHaveSubmitted?: boolean;
@@ -55,7 +72,6 @@ const mockSubscriptions: Array<{
   observer: { next: (rows: MockRow[]) => void; error: (error: unknown) => void };
   unsubscribe: jest.Mock;
 }> = [];
-const mockFlags = { extension: false };
 const mockEndpoint = { rpc: 'rpc', network: 'testnet' };
 let mockFeeCopy = 'worker-fee-copy';
 jest.mock('lib/i18n', () => ({
@@ -87,8 +103,30 @@ jest.mock('lib/remote-config/token-labels', () => ({
   midenTokenLabel: (_snapshot: unknown, _faucetId: string, symbol: string) => symbol
 }));
 jest.mock('lib/remote-config/use-feature-availability', () => ({ useBridgeConfigSnapshot: () => ({}) }));
+jest.mock('lib/usdcx/use-bridge-in-availability', () => ({
+  useBridgeInAvailability: () => ({ state: 'available' }),
+  isBridgeInOfferedOnNetwork: () => false
+}));
+jest.mock('app/hooks/useActivityHiddenNotes', () => ({
+  useActivityHiddenNotes: () => ({ ids: new Set(), loaded: true, hide: jest.fn(), restore: jest.fn() })
+}));
+jest.mock('lib/ui/dialog', () => ({ useConfirm: () => jest.fn() }));
+// The asset picker is not involved in claiming a note; Receive.test.tsx exercises its real drawer.
+jest.mock('lib/ui/drawer', () => ({
+  Drawer: () => null,
+  DrawerContent: () => null,
+  DrawerHeader: () => null,
+  DrawerTitle: () => null
+}));
+jest.mock('app/pages/Receive/AddressTab', () => ({
+  AddressTab: ({ address }: { address: string }) =>
+    React.createElement('div', { 'data-testid': 'real-receive-address' }, address),
+  ReceiveBridgeTile: () => null
+}));
+jest.mock('lib/woozie', () => ({ useLocation: () => ({ pathname: '/receive' }), navigate: jest.fn() }));
+const mockAccount: { publicKey: string; requiresHotKeyRotation?: boolean } = { publicKey: 'account' };
 const mockClaim = {
-  account: { publicKey: 'account' },
+  account: mockAccount,
   safeClaimableNotes: [note],
   isFetchingNotes: false,
   isDelegatedProvingEnabled: false,
@@ -172,30 +210,55 @@ jest.mock('lib/miden/db/types', () => ({
 const mockBalances: { data: TokenBalanceData[]; isLoading: boolean } = { data: [], isLoading: false };
 let mockBaseFee: number | null = null;
 jest.mock('lib/miden/front', () => ({
+  useAccount: () => mockClaim.account,
   useMidenContext: () => ({ signTransaction: jest.fn() }),
   useAllTokensBaseMetadata: () => ({}),
   useAllBalances: () => mockBalances
 }));
-jest.mock('app/hooks/useVerificationBaseFee', () => ({ __esModule: true, default: () => mockBaseFee }));
+jest.mock('app/hooks/useVerificationBaseFee', () => ({
+  __esModule: true,
+  default: () => mockBaseFee,
+  useClaimFloorBaseFee: () => mockFloorFee
+}));
+// The failed claims of the listed notes, as the queue's rows record them. Its own tests read real Dexie.
+let mockFailedClaims: ReadonlyMap<string, FailedNoteClaim> = new Map();
+let mockFloorFee: number | null = null;
+let mockAutoConsume = true;
+jest.mock('lib/miden/front/useFailedNoteClaims', () => ({ useFailedNoteClaims: () => mockFailedClaims }));
+jest.mock('lib/settings/helpers', () => ({
+  ...jest.requireActual('lib/settings/helpers'),
+  isAutoConsumeEnabled: () => mockAutoConsume
+}));
 // The real rule runs; the spy counts how often the hook asks it.
 jest.mock('lib/miden/fees/spendable', () => {
   const actual = jest.requireActual<typeof import('lib/miden/fees/spendable')>('lib/miden/fees/spendable');
   return { ...actual, claimFeeShortfalls: jest.fn(actual.claimFeeShortfalls) };
 });
 jest.mock('lib/miden/front/guardian-sync', () => ({ zustandProvider: {} }));
-jest.mock('lib/platform', () => ({ isExtension: () => mockFlags.extension }));
-// This registry has only the native ETH faucet. The SDK mock returns each ID unchanged.
-jest.mock('lib/remote-config/runtime', () => ({
-  getBridgeConfigSnapshot: () => ({}),
-  initBridgeConfig: async () => ({})
+jest.mock('lib/platform', () => ({
+  ...jest.requireActual('lib/platform'),
+  isExtension: jest.fn(() => false)
 }));
+// This registry has only the native ETH faucet. The SDK mock returns each ID unchanged.
+jest.mock('lib/remote-config/runtime', () => {
+  // useSyncExternalStore needs a stable snapshot, so one object serves every read.
+  const snapshot = {};
+  return {
+    getBridgeConfigSnapshot: () => snapshot,
+    initBridgeConfig: async () => ({}),
+    subscribeBridgeConfig: () => () => undefined
+  };
+});
 jest.mock('lib/remote-config/values', () => ({
   selectAgglayerDeliveryFaucets: () => [
     jest.requireActual<typeof import('lib/epoch/testing/bridge-config')>('lib/epoch/testing/bridge-config')
       .TEST_NATIVE_ETH_FAUCET
   ]
 }));
-jest.mock('lib/miden/sdk/helpers', () => ({ accountRefToSdk: (ref: string) => ({ toString: () => ref }) }));
+jest.mock('lib/miden/sdk/helpers', () => ({
+  accountRefToSdk: (ref: string) => ({ toString: () => ref }),
+  sameWalletAccountId: jest.requireActual('lib/miden/sdk/helpers').sameWalletAccountId
+}));
 jest.mock('lib/miden-chain/effective-endpoints', () => ({
   getEffectiveRpcUrl: () => mockEndpoint.rpc,
   getEffectiveNetworkName: () => mockEndpoint.network
@@ -248,7 +311,7 @@ beforeEach(() => {
   mockBridgeRows.length = 0;
   mockSubscriptions.length = 0;
   mockReported.length = 0;
-  mockFlags.extension = false;
+  jest.mocked(isExtension).mockReturnValue(false);
   __resetActivityClaimsForTest();
   mockEndpoint.rpc = 'rpc';
   mockEndpoint.network = 'testnet';
@@ -263,6 +326,184 @@ beforeEach(() => {
   mockClaim.retriableTxIds = new Map();
   mockQueue.mockResolvedValue('tx-one');
   mockQueueMany.mockResolvedValue('tx-batch');
+  mockFailedClaims = new Map();
+  mockFloorFee = null;
+  mockAutoConsume = true;
+});
+
+function RealCommandReceive() {
+  return React.createElement(CommandDraftProvider, {
+    scope: { accountId: 'scope', network: mockEndpoint.network, rpcUrl: mockEndpoint.rpc },
+    children: React.createElement(FlowPresentationProvider, {
+      value: 'command',
+      children: React.createElement(Receive)
+    })
+  });
+}
+
+it('reviews a live incoming note before queuing exactly that note through the native claim controller', async () => {
+  const view = render(React.createElement(RealCommandReceive));
+  expect(view.getByTestId('real-receive-address')).toHaveTextContent('account');
+  expect(mockQueue).not.toHaveBeenCalled();
+  fireEvent.click(view.getByTestId('receive-note-note-one'));
+  expect(mockQueue).not.toHaveBeenCalled();
+  fireEvent.click(view.getByRole('button', { name: 'activityAcceptTransfer' }));
+  await act(async () => {});
+  expect(mockQueue).toHaveBeenCalledTimes(1);
+  expect(mockQueue).toHaveBeenCalledWith('account', note, ...ACCEPTS);
+});
+
+it('does not accept a cached incoming note through its review', async () => {
+  mockClaim.safeClaimableNotes = [{ ...note, fromCache: true }];
+  const view = render(React.createElement(RealCommandReceive));
+  fireEvent.click(view.getByTestId('receive-note-note-one'));
+  expect(view.getByRole('button', { name: 'activityAcceptTransfer' })).toBeDisabled();
+  expect(mockQueue).not.toHaveBeenCalled();
+});
+
+it('reviews an unverified note and permits only a fresh live note through native revalidation', async () => {
+  mockClaim.safeClaimableNotes = [{ ...note, fromCache: true }];
+  const view = render(React.createElement(RealCommandReceive));
+  fireEvent.click(view.getByTestId('receive-note-note-one'));
+  expect(view.getByText('activityNotYetAccepted')).toBeInTheDocument();
+  expect(view.getByRole('button', { name: 'activityAcceptTransfer' })).toBeDisabled();
+  mockClaim.safeClaimableNotes = [note];
+  view.rerender(React.createElement(RealCommandReceive));
+  fireEvent.click(view.getByRole('button', { name: 'activityAcceptTransfer' }));
+  await act(async () => {});
+  expect(mockQueue).toHaveBeenCalledWith('account', note, ...ACCEPTS);
+});
+
+it('withholds Receive review acceptance when the native fee is unavailable', () => {
+  mockBaseFee = 100;
+  mockBalances.data = [
+    {
+      tokenId: 'faucet-native',
+      tokenSlug: 'USDCX',
+      metadata: { name: 'USDCX', symbol: 'USDCX', decimals: 6 },
+      balance: 0,
+      fiatPrice: 0,
+      change24h: 0
+    }
+  ];
+  try {
+    const view = render(React.createElement(RealCommandReceive));
+    fireEvent.click(view.getByTestId('receive-note-note-one'));
+    expect(view.getByTestId('pending-activity-fee-notice')).toBeInTheDocument();
+    expect(view.getByRole('button', { name: 'activityAcceptTransfer' })).toBeDisabled();
+    expect(mockQueue).not.toHaveBeenCalled();
+  } finally {
+    mockBaseFee = null;
+    mockBalances.data = [];
+  }
+});
+
+it('keeps the initiating dApp on a represented claim from its exact local consume row', () => {
+  const txId = 'tx-dapp-claim';
+  const initiatingDappOrigin = 'https://dapp.example:8443';
+  mockClaim.account = { publicKey: 'mtst1qabc_wallet' };
+  mockClaim.safeClaimableNotes = [{ ...note, isBeingClaimed: true, claimingTxId: txId }];
+  const { result } = renderHook(() => useActivityClaims());
+  const row = {
+    id: txId,
+    status: 4,
+    held: true,
+    type: 'consume' as const,
+    accountId: 'mtst1qabc',
+    noteId: note.id,
+    initiatingDappOrigin
+  };
+
+  settle([{ ...row, accountId: 'mtst1qdef' }]);
+  expect(result.current.items[0]).not.toHaveProperty('initiatingDappOrigin', initiatingDappOrigin);
+
+  settle([{ ...row, id: 'tx-other' }]);
+  expect(result.current.items[0]).not.toHaveProperty('initiatingDappOrigin', initiatingDappOrigin);
+
+  settle([{ ...row, noteId: 'a-different-note' }]);
+  expect(result.current.items[0]).not.toHaveProperty('initiatingDappOrigin', initiatingDappOrigin);
+
+  settle([{ ...row, noteIds: [note.id, 'a-different-note'] }]);
+  expect(result.current.items[0]).not.toHaveProperty('initiatingDappOrigin', initiatingDappOrigin);
+
+  settle([{ ...row, type: 'execute' }]);
+  expect(result.current.items.map(item => item.initiatingDappOrigin)).toEqual([undefined]);
+
+  settle([{ ...row, initiatingDappOrigin: undefined, dappOrigins: [initiatingDappOrigin] }]);
+  expect(result.current.items.map(item => item.initiatingDappOrigin)).toEqual([undefined]);
+
+  settle([{ ...row, initiatingDappOrigin: '' }]);
+  expect(result.current.items.map(item => item.initiatingDappOrigin)).toEqual([undefined]);
+
+  settle([row]);
+  expect(result.current.items[0]).toHaveProperty('initiatingDappOrigin', initiatingDappOrigin);
+
+  settle([{ ...row, restoredFromBackup: true }]);
+  expect(result.current.items[0]).not.toHaveProperty('initiatingDappOrigin', initiatingDappOrigin);
+
+  settle([{ ...row, recovered: true }]);
+  expect(result.current.items[0]).not.toHaveProperty('initiatingDappOrigin', initiatingDappOrigin);
+});
+
+it('clears the verified origin when the watched claims disappear', () => {
+  const txId = 'tx-dapp-claim';
+  const origin = 'https://dapp.example:8443';
+  const claimedNote = { ...note, isBeingClaimed: true, claimingTxId: txId };
+  mockClaim.safeClaimableNotes = [claimedNote];
+  const { result, rerender } = renderHook(() => useActivityClaims());
+
+  settle([
+    { id: txId, status: 4, type: 'consume', accountId: 'account', noteId: note.id, initiatingDappOrigin: origin }
+  ]);
+  expect(result.current.items.map(item => item.initiatingDappOrigin)).toEqual([origin]);
+
+  mockClaim.safeClaimableNotes = [];
+  rerender();
+  expect(result.current.items).toEqual([]);
+
+  mockClaim.safeClaimableNotes = [claimedNote];
+  rerender();
+  expect(result.current.items.map(item => item.initiatingDappOrigin)).toEqual([undefined]);
+});
+
+it('does not reuse a verified claim origin across RPC endpoints', () => {
+  const txId = 'tx-dapp-claim';
+  const origin = 'https://dapp.example:8443';
+  mockClaim.safeClaimableNotes = [{ ...note, isBeingClaimed: true, claimingTxId: txId }];
+  const { result, rerender } = renderHook(() => useActivityClaims());
+
+  settle([
+    { id: txId, status: 4, type: 'consume', accountId: 'account', noteId: note.id, initiatingDappOrigin: origin }
+  ]);
+  expect(result.current.items[0]).toHaveProperty('initiatingDappOrigin', origin);
+
+  mockEndpoint.rpc = 'rpc-other';
+  rerender();
+  expect(result.current.items[0]).not.toHaveProperty('initiatingDappOrigin', origin);
+
+  settle([
+    {
+      id: txId,
+      status: 4,
+      type: 'consume',
+      accountId: 'account',
+      noteId: note.id,
+      initiatingDappOrigin: 'https://other-dapp.example'
+    }
+  ]);
+  expect(result.current.items[0]).toHaveProperty('initiatingDappOrigin', 'https://other-dapp.example');
+});
+
+it('resumes a held Receive note using the original transaction id rather than queuing a second claim', async () => {
+  mockClaim.safeClaimableNotes = [{ ...note, isBeingClaimed: true, claimingTxId: 'tx-held' }];
+  mockRequeue.mockResolvedValue(undefined);
+  const view = render(React.createElement(RealCommandReceive));
+  settle([{ id: 'tx-held', status: 4, held: true }]);
+  fireEvent.click(view.getByTestId('receive-note-note-one'));
+  fireEvent.click(view.getByRole('button', { name: 'retry' }));
+  await act(async () => {});
+  expect(mockRequeue).toHaveBeenCalledWith('tx-held');
+  expect(mockQueue).not.toHaveBeenCalled();
 });
 
 it('queues only once when the carousel and list accept the same note together', async () => {
@@ -313,7 +554,7 @@ it('drops a failed attempt once its note leaves the live list, so neither Retry 
 
 it('allows retry after queue failure and uses the worker on extension', async () => {
   const log = jest.spyOn(console, 'error').mockImplementation(() => {});
-  mockFlags.extension = true;
+  jest.mocked(isExtension).mockReturnValue(true);
   mockQueue.mockRejectedValueOnce(new Error('Queue failed'));
   const { result } = renderHook(() => useActivityClaims());
   await act(async () => {
@@ -413,7 +654,10 @@ it('marks every batch note as claiming at once, queues the native faucet group f
 
   // A row still being generated settles nothing.
   const unsettled = result.current.items;
-  settle([{ id: 'tx-native', status: 1 }]);
+  settle([
+    { id: 'tx-native', status: 1 },
+    { id: 'tx-token', status: 0 }
+  ]);
   expect(result.current.items).toBe(unsettled);
 
   settle([
@@ -502,6 +746,24 @@ it('records a failed transaction and lets the note be retried', async () => {
   expect(mockQueue).toHaveBeenCalledTimes(2);
 });
 
+it('ends a claiming attempt when the queue removed its row, so the note can be accepted again', async () => {
+  const { result } = renderHook(() => useActivityClaims());
+  await act(async () => {
+    await result.current.accept(note);
+  });
+  settle([{ id: 'tx-one', status: 1 }]);
+  expect(result.current.items[0]).toMatchObject({ status: 'claiming', txId: 'tx-one' });
+
+  // Another device of the account has the claim: the queue removed the row with no failure.
+  settle([]);
+  expect(result.current.items[0]).toMatchObject({ status: 'pending' });
+  expect(result.current.items[0]?.txId).toBeUndefined();
+  await act(async () => {
+    await result.current.accept(note);
+  });
+  expect(mockQueue).toHaveBeenCalledTimes(2);
+});
+
 it('leaves a queued claim active when its status cannot be read', async () => {
   const log = jest.spyOn(console, 'warn').mockImplementation(() => {});
   const { result } = renderHook(() => useActivityClaims());
@@ -545,7 +807,7 @@ it('marks every note in a failed batch retryable and does not wake a worker', as
 });
 
 it('filters cached and busy notes from a batch and wakes the extension worker', async () => {
-  mockFlags.extension = true;
+  jest.mocked(isExtension).mockReturnValue(true);
   const cached = { ...note, id: 'cached', fromCache: true };
   const accepted = { ...note, id: 'accepted' };
   mockClaim.safeClaimableNotes = [cached, accepted];
@@ -1791,6 +2053,41 @@ describe('live claim failures through PendingActivityCard and Notice', () => {
     ]);
   });
 
+  it('settles a stale claim card and only enables Retry after the Guardian hold clears', async () => {
+    const txId = 'tx-interrupted';
+    mockClaim.safeClaimableNotes = [{ ...note, isBeingClaimed: true, claimingTxId: txId }];
+    render(React.createElement(ClaimCards));
+    open();
+
+    settle([{ id: txId, status: 1, type: 'consume' }]);
+    expect(screen.getByRole('button', { name: 'activityAcceptingTransfer' })).toHaveAttribute('aria-busy', 'true');
+    expect(screen.queryByRole('button', { name: 'retry' })).not.toBeInTheDocument();
+
+    const capturedAt = Math.floor(Date.now() / 1000) - GUARDIAN_PENDING_HOLD_SEC + 30;
+    settle([
+      {
+        id: txId,
+        status: 3,
+        type: 'consume',
+        error: 'Transaction was interrupted when the browser closed',
+        submitEvidence: [{ attemptId: 'interrupted', capturedAt, source: 'stage', candidateKept: true }]
+      }
+    ]);
+    expect(screen.queryByRole('button', { name: 'activityAcceptingTransfer' })).not.toBeInTheDocument();
+    const retry = screen.getByRole('button', { name: 'retry' });
+    expect(retry).toBeDisabled();
+    expect(retry).toHaveAttribute('aria-busy', 'false');
+    expect(screen.getByTestId('guardian-hold-notice')).toHaveTextContent('guardianHoldNotice');
+    await click('Accept All');
+    expect(mockQueueMany).not.toHaveBeenCalled();
+    expect(mockQueue).not.toHaveBeenCalled();
+
+    advance(31_000);
+    expect(screen.queryByTestId('guardian-hold-notice')).not.toBeInTheDocument();
+    expect(screen.getByTestId('pending-activity-hint')).toHaveTextContent('noteClaimFailedRetry');
+    expect(screen.getByRole('button', { name: 'retry' })).toBeEnabled();
+  });
+
   it('reports a real queued attempt whose watched row becomes failed while mounted', async () => {
     render(React.createElement(ClaimCards));
     open();
@@ -2230,7 +2527,7 @@ describe('proof submission feedback on Activity claims (#1689)', () => {
     });
   });
 
-  it('keeps the plain claim, with no submission verdict, when the stored submit error is unrecognized', async () => {
+  it('shows a failed claim with no submission verdict when the stored submit error is unrecognized', async () => {
     mockClaim.safeClaimableNotes = [{ ...note, isBeingClaimed: true, claimingTxId: 'tx-unrecognized' }];
     const { result } = renderHook(() => useActivityClaims());
     await latestSubscription().query();
@@ -2245,7 +2542,7 @@ describe('proof submission feedback on Activity claims (#1689)', () => {
       }
     ]);
 
-    expect(result.current.items[0]).toMatchObject({ status: 'claiming' });
+    expect(result.current.items[0]).toMatchObject({ status: 'failed' });
     expect(result.current.items[0]?.submission).toBeUndefined();
   });
 });
@@ -2512,12 +2809,71 @@ describe('a failed claim follows its row (#2060)', () => {
     await act(async () => {
       await result.current.accept(note);
     });
+    expect(mockQueue).toHaveBeenCalledTimes(1);
+
+    settle([proven('tx-one', { candidateKept: undefined })]);
+    await act(async () => {
+      await result.current.accept(note);
+    });
 
     expect(result.current.items[0]).toMatchObject({ status: 'claiming', txId: 'tx-two' });
     expect(result.current.items[0]?.submission).toBeUndefined();
     await latestSubscription().query();
     expect(mockAnyOf).toHaveBeenLastCalledWith('id', ['tx-two']);
   });
+});
+
+it('shows a scheduled Claim All retry without offering another claim', async () => {
+  render(React.createElement(ClaimCards));
+  fireEvent.click(screen.getByRole('button', { name: 'Accept All' }));
+  await settleDeliverySenders();
+  expect(mockQueueMany).toHaveBeenCalledTimes(1);
+
+  const row = { id: 'tx-batch', type: 'consume', consumeEntryPoint: 'claim_all' } as const;
+  settle([{ ...row, status: 0 }]);
+  expect(screen.queryByText('activityClaimQueuedRetry')).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'activityAcceptingTransfer' })).toHaveAttribute('aria-busy', 'true');
+
+  const retry = {
+    ...row,
+    lastDeferral: 'node_unreachable',
+    nextEligibleAt: Math.floor(Date.now() / 1000) + 60
+  } as const;
+  for (const waiting of [
+    { ...retry, lastDeferral: 'wallet_locked' },
+    { ...retry, awaitingRecoverySeed: true },
+    { ...retry, consumeEntryPoint: 'claim' },
+    { ...retry, guardianBusy: true },
+    { ...retry, nextEligibleAt: undefined }
+  ] as const) {
+    settle([{ ...waiting, status: 0 }]);
+    expect(screen.queryByText('activityClaimQueuedRetry')).not.toBeInTheDocument();
+  }
+  settle([{ ...retry, status: 0 }]);
+  expect(screen.getByText('activityClaimQueuedRetry')).toBeVisible();
+  expect(screen.getByRole('button', { name: 'activityClaimQueued' })).toBeDisabled();
+  expect(screen.queryByRole('button', { name: 'activityAcceptTransfer' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'retry' })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Accept All' }));
+  await settleDeliverySenders();
+  expect(mockQueueMany).toHaveBeenCalledTimes(1);
+  expect(mockQueue).not.toHaveBeenCalled();
+  expect(mockRequeue).not.toHaveBeenCalled();
+
+  settle([{ ...retry, status: 0, nextEligibleAt: Math.floor(Date.now() / 1000) - 1 }]);
+  expect(screen.getByText('activityClaimQueuedRetry')).toBeVisible();
+
+  settle([{ ...retry, status: 0, stageTimestamps: { syncing: Date.now() } }]);
+  expect(screen.queryByText('activityClaimQueuedRetry')).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'activityAcceptingTransfer' })).toHaveAttribute('aria-busy', 'true');
+
+  settle([{ ...retry, status: 1 }]);
+  expect(screen.queryByText('activityClaimQueuedRetry')).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'activityAcceptingTransfer' })).toHaveAttribute('aria-busy', 'true');
+
+  settle([{ ...retry, status: 3 }]);
+  expect(screen.queryByText('activityClaimQueuedRetry')).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'retry' })).toBeEnabled();
 });
 
 describe('Guardian wait on Activity claims (#1666)', () => {
@@ -2655,5 +3011,397 @@ describe('Guardian wait on Activity claims (#1666)', () => {
     expect(mockRequeue).not.toHaveBeenCalled();
     expect(container.textContent).toContain('guardianBusyStep');
     expect(screen.getByText('guardianBusyStep')).toBeVisible();
+  });
+});
+
+describe('peer swap payback hold (#2665)', () => {
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  it('surfaces a held peer swap payback with peerPaybackHoldUntil, blocks claims while held, and unlocks at expiry', async () => {
+    jest.useFakeTimers();
+    jest.setSystemTime(1_800_000_000_000);
+    const currentSec = Math.floor(Date.now() / 1000);
+    const receivedAt = currentSec - (PEER_SWAP_PAYBACK_HOLD_SECONDS - 15);
+    const heldNote: ClaimableNoteWithMetadata = {
+      ...note,
+      id: 'peer-payback-note',
+      peerSwapPayback: true,
+      receivedAt
+    };
+    mockClaim.safeClaimableNotes = [heldNote];
+
+    const { result } = renderHook(() => useActivityClaims());
+
+    expect(result.current.items[0]).toMatchObject({
+      status: 'pending',
+      peerPaybackHoldUntil: receivedAt + PEER_SWAP_PAYBACK_HOLD_SECONDS
+    });
+
+    await act(async () => {
+      await result.current.accept(heldNote);
+      await result.current.acceptMany([heldNote]);
+    });
+    expect(mockQueue).not.toHaveBeenCalled();
+    expect(mockQueueMany).not.toHaveBeenCalled();
+
+    act(() => {
+      jest.advanceTimersByTime(14_000);
+    });
+    expect(result.current.items[0]?.peerPaybackHoldUntil).toBe(receivedAt + PEER_SWAP_PAYBACK_HOLD_SECONDS);
+
+    act(() => {
+      jest.advanceTimersByTime(1_000);
+    });
+    expect(result.current.items[0]?.peerPaybackHoldUntil).toBeUndefined();
+
+    await act(async () => {
+      await result.current.accept(heldNote);
+    });
+    expect(mockQueue).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not attach a peer hold when receivedAt is unknown', () => {
+    mockClaim.safeClaimableNotes = [{ ...note, id: 'peer-undated', peerSwapPayback: true }];
+    const { result } = renderHook(() => useActivityClaims());
+    expect(result.current.items[0]?.peerPaybackHoldUntil).toBeUndefined();
+  });
+
+  it('keeps peerPaybackHoldUntil when a held peer swap payback is failed', () => {
+    jest.useFakeTimers();
+    jest.setSystemTime(1_800_000_000_000);
+    const currentSec = Math.floor(Date.now() / 1000);
+    const receivedAt = currentSec - (PEER_SWAP_PAYBACK_HOLD_SECONDS - 60);
+    const heldNote: ClaimableNoteWithMetadata = {
+      ...note,
+      id: 'peer-payback-failed',
+      peerSwapPayback: true,
+      receivedAt
+    };
+    mockClaim.safeClaimableNotes = [heldNote];
+    mockClaim.retriableNoteIds = new Set([heldNote.id]);
+    mockClaim.retriableTxIds = new Map([[heldNote.id, 'tx-failed']]);
+
+    const { result } = renderHook(() => useActivityClaims());
+
+    expect(result.current.items[0]).toMatchObject({
+      status: 'failed',
+      peerPaybackHoldUntil: receivedAt + PEER_SWAP_PAYBACK_HOLD_SECONDS
+    });
+  });
+
+  it('checks item.note in accept and acceptMany when caller passes a different note object', async () => {
+    jest.useFakeTimers();
+    jest.setSystemTime(1_800_000_000_000);
+    const currentSec = Math.floor(Date.now() / 1000);
+    const receivedAt = currentSec - (PEER_SWAP_PAYBACK_HOLD_SECONDS - 60);
+    const heldNote: ClaimableNoteWithMetadata = {
+      ...note,
+      id: 'peer-payback-item-note',
+      peerSwapPayback: true,
+      receivedAt
+    };
+    // Simulate a caller passing an unflagged copy while the item holds the flagged note.
+    const unflaggedCallerCopy: ClaimableNoteWithMetadata = {
+      ...note,
+      id: 'peer-payback-item-note'
+    };
+    mockClaim.safeClaimableNotes = [heldNote];
+
+    const { result } = renderHook(() => useActivityClaims());
+
+    await act(async () => {
+      await result.current.accept(unflaggedCallerCopy);
+      await result.current.acceptMany([unflaggedCallerCopy]);
+    });
+    expect(mockQueue).not.toHaveBeenCalled();
+    expect(mockQueueMany).not.toHaveBeenCalled();
+  });
+
+  it('preserves peerPaybackHoldUntil from current.note on a failed attempts overlay', async () => {
+    jest.useFakeTimers();
+    jest.setSystemTime(1_800_000_000_000);
+    const currentSec = Math.floor(Date.now() / 1000);
+    const receivedAt = currentSec - (PEER_SWAP_PAYBACK_HOLD_SECONDS - 60);
+    const unflaggedNote: ClaimableNoteWithMetadata = {
+      ...note,
+      id: 'peer-payback-overlay'
+    };
+    const heldLiveNote: ClaimableNoteWithMetadata = {
+      ...unflaggedNote,
+      peerSwapPayback: true,
+      receivedAt
+    };
+    const log = jest.spyOn(console, 'error').mockImplementation(() => {});
+    mockClaim.safeClaimableNotes = [unflaggedNote];
+    mockQueue.mockRejectedValueOnce(new Error('Queue failed'));
+
+    try {
+      const { result, rerender } = renderHook(() => useActivityClaims());
+
+      await act(async () => {
+        await result.current.accept(unflaggedNote);
+      });
+      expect(result.current.items[0]).toMatchObject({ status: 'failed' });
+      expect(result.current.items[0]?.peerPaybackHoldUntil).toBeUndefined();
+
+      mockClaim.safeClaimableNotes = [heldLiveNote];
+      rerender();
+
+      expect(result.current.items[0]).toMatchObject({
+        status: 'failed',
+        note: heldLiveNote,
+        peerPaybackHoldUntil: receivedAt + PEER_SWAP_PAYBACK_HOLD_SECONDS
+      });
+
+      act(() => {
+        jest.advanceTimersByTime(60_000);
+      });
+      expect(result.current.items[0]).toMatchObject({ status: 'failed' });
+      expect(result.current.items[0]?.peerPaybackHoldUntil).toBeUndefined();
+    } finally {
+      log.mockRestore();
+    }
+  });
+});
+
+describe('the failed claim of a note', () => {
+  const nativeNote: ClaimableNoteWithMetadata = {
+    ...note,
+    id: 'native-note',
+    faucetId: 'faucet-native',
+    standardPayment: true
+  };
+  const failure = (noteId: string): FailedNoteClaim => ({
+    noteId,
+    claimId: 'tx-old',
+    error: 'Note is not consumable',
+    rawError: 'raw: note is not consumable',
+    failedAt: 1_000,
+    failureCount: 2,
+    nextAttemptAt: 2_800,
+    entryPoint: 'auto_consume'
+  });
+  const failNote = (target: ClaimableNoteWithMetadata) => {
+    mockClaim.safeClaimableNotes = [target];
+    mockClaim.retriableNoteIds = new Set([target.id]);
+    mockClaim.retriableTxIds = new Map([[target.id, 'tx-old']]);
+    mockFailedClaims = new Map([[target.id, failure(target.id)]]);
+  };
+  const failedItem = (target: ClaimableNoteWithMetadata) => {
+    failNote(target);
+    return renderHook(() => useActivityClaims());
+  };
+
+  it('is attached to the failed item of its note', () => {
+    const { result } = failedItem(note);
+
+    expect(result.current.items[0]).toMatchObject({ status: 'failed', txId: 'tx-old', claimFailure: failure(note.id) });
+  });
+
+  // An Unconfirmed claim that holds no notes reads as failed, under its own row: an older row's reason is not its reason.
+  it("is not attached to a failed item whose own row is not the failed claim's row", () => {
+    failNote(note);
+    mockClaim.retriableTxIds = new Map([[note.id, 'tx-unconfirmed']]);
+    const { result } = renderHook(() => useActivityClaims());
+
+    expect(result.current.items[0]).toMatchObject({ status: 'failed', txId: 'tx-unconfirmed' });
+    expect(result.current.items[0]?.claimFailure).toBeUndefined();
+  });
+
+  // The user's claim A failed, then auto-consume claimed the note again and B failed: the card shows B, the latest
+  // failure, not the session's attempt A, which would hide B's reason and its next attempt.
+  it('shows the newer failed claim of the note, not an older failed attempt of the session', async () => {
+    mockQueue.mockResolvedValue('tx-a');
+    const { result, rerender } = renderHook(() => useActivityClaims());
+    await act(async () => {
+      await result.current.accept(note);
+    });
+    settle([{ id: 'tx-a', status: 3, completedAt: 321 }]);
+    expect(result.current.items[0]).toMatchObject({ status: 'failed', txId: 'tx-a' });
+
+    mockClaim.retriableNoteIds = new Set([note.id]);
+    mockClaim.retriableTxIds = new Map([[note.id, 'tx-b']]);
+    mockFailedClaims = new Map([[note.id, { ...failure(note.id), claimId: 'tx-b' }]]);
+    rerender();
+
+    expect(result.current.items[0]).toMatchObject({ status: 'failed', txId: 'tx-b' });
+    expect(result.current.items[0]?.claimFailure?.claimId).toBe('tx-b');
+  });
+
+  // While the session's attempt is the latest failure, it keeps its row and its reason.
+  it('keeps the failed attempt of the session while it is the latest failure', async () => {
+    mockQueue.mockResolvedValue('tx-a');
+    const { result, rerender } = renderHook(() => useActivityClaims());
+    await act(async () => {
+      await result.current.accept(note);
+    });
+    settle([{ id: 'tx-a', status: 3, completedAt: 321 }]);
+    mockClaim.retriableNoteIds = new Set([note.id]);
+    mockClaim.retriableTxIds = new Map([[note.id, 'tx-a']]);
+    mockFailedClaims = new Map([[note.id, { ...failure(note.id), claimId: 'tx-a' }]]);
+    rerender();
+
+    // Only the session attempt carries its row's completion time: the row-derived item has none.
+    expect(result.current.items[0]).toMatchObject({ status: 'failed', txId: 'tx-a', claimedAt: 321 });
+    expect(result.current.items[0]?.claimFailure?.claimId).toBe('tx-a');
+  });
+
+  // The queue refused the user's claim before it wrote a row, then auto-consume claimed the note and that claim failed:
+  // the card shows the newer claim's row, reason and next attempt, not the refusal.
+  it.each([
+    ['accept', (claims: ReturnType<typeof useActivityClaims>) => claims.accept(note)],
+    ['acceptMany', (claims: ReturnType<typeof useActivityClaims>) => claims.acceptMany([note])]
+  ])('shows a newer failed claim over a refusal of %s that wrote no row', async (_label, claim) => {
+    mockQueue.mockRejectedValue(new Error('queue write failed'));
+    mockQueueMany.mockRejectedValue(new Error('queue write failed'));
+    const error = jest.spyOn(console, 'error').mockImplementation(() => {});
+    const { result, rerender } = renderHook(() => useActivityClaims());
+    await act(async () => {
+      await claim(result.current);
+    });
+    expect(result.current.items[0]).toMatchObject({ status: 'failed' });
+    expect(result.current.items[0]?.txId).toBeUndefined();
+    expect(result.current.items[0]?.failure?.diagnostics).toMatchObject({
+      noteClaimFailureOrigin: _label === 'accept' ? 'queue_single' : 'queue_batch'
+    });
+
+    mockClaim.retriableNoteIds = new Set([note.id]);
+    mockClaim.retriableTxIds = new Map([[note.id, 'tx-b']]);
+    const later = Math.floor(Date.now() / 1000) + 60;
+    mockFailedClaims = new Map([[note.id, { ...failure(note.id), claimId: 'tx-b', failedAt: later }]]);
+    rerender();
+
+    expect(result.current.items[0]).toMatchObject({ status: 'failed', txId: 'tx-b' });
+    expect(result.current.items[0]?.claimFailure).toMatchObject({ claimId: 'tx-b', nextAttemptAt: 2_800 });
+    error.mockRestore();
+  });
+
+  // Both times are whole seconds, so a claim that fails in the refusal's own second is as new as the refusal: the card
+  // shows that claim's row, which carries a reason and a next attempt the refusal does not.
+  it.each([
+    ['accept', (claims: ReturnType<typeof useActivityClaims>) => claims.accept(note)],
+    ['acceptMany', (claims: ReturnType<typeof useActivityClaims>) => claims.acceptMany([note])]
+  ])('shows a failed claim of the same second over a refusal of %s that wrote no row', async (_label, claim) => {
+    const instant = 1_700_000_000_500;
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(instant);
+    mockQueue.mockRejectedValue(new Error('queue write failed'));
+    mockQueueMany.mockRejectedValue(new Error('queue write failed'));
+    const error = jest.spyOn(console, 'error').mockImplementation(() => {});
+    const { result, rerender } = renderHook(() => useActivityClaims());
+    await act(async () => {
+      await claim(result.current);
+    });
+    expect(result.current.items[0]?.txId).toBeUndefined();
+
+    mockClaim.retriableNoteIds = new Set([note.id]);
+    mockClaim.retriableTxIds = new Map([[note.id, 'tx-b']]);
+    const sameSecond = Math.floor(instant / 1000);
+    mockFailedClaims = new Map([[note.id, { ...failure(note.id), claimId: 'tx-b', failedAt: sameSecond }]]);
+    rerender();
+
+    expect(result.current.items[0]).toMatchObject({ status: 'failed', txId: 'tx-b' });
+    expect(result.current.items[0]?.claimFailure).toMatchObject({ claimId: 'tx-b', nextAttemptAt: 2_800 });
+    error.mockRestore();
+    clock.mockRestore();
+  });
+
+  // A refusal later than the note's last failed claim is the latest failure: it keeps its own reason and Retry.
+  it('keeps a refusal that wrote no row while it is later than the failed claim of its note', async () => {
+    mockQueue.mockRejectedValue(new Error('queue write failed'));
+    const error = jest.spyOn(console, 'error').mockImplementation(() => {});
+    const { result, rerender } = renderHook(() => useActivityClaims());
+    await act(async () => {
+      await result.current.accept(note);
+    });
+    mockClaim.retriableNoteIds = new Set([note.id]);
+    mockClaim.retriableTxIds = new Map([[note.id, 'tx-b']]);
+    mockFailedClaims = new Map([[note.id, { ...failure(note.id), claimId: 'tx-b' }]]);
+    rerender();
+
+    expect(result.current.items[0]).toMatchObject({ status: 'failed' });
+    expect(result.current.items[0]?.txId).toBeUndefined();
+    expect(result.current.items[0]?.failure?.diagnostics).toMatchObject({ noteClaimFailureOrigin: 'queue_single' });
+    // The time that orders the refusal stays in the session's slot: the card's item does not carry it.
+    expect(result.current.items[0]).not.toHaveProperty('failedAt');
+    error.mockRestore();
+  });
+
+  it('is not attached to an item that is not failed', () => {
+    mockFailedClaims = new Map([[note.id, failure(note.id)]]);
+    const { result } = renderHook(() => useActivityClaims());
+
+    expect(result.current.items[0]).toMatchObject({ status: 'pending' });
+    expect(result.current.items[0]?.claimFailure).toBeUndefined();
+  });
+
+  it('is not attached to a claim that the queue refused before it wrote a row', async () => {
+    mockFailedClaims = new Map([[note.id, failure(note.id)]]);
+    mockQueue.mockRejectedValue(new Error('queue write failed'));
+    const error = jest.spyOn(console, 'error').mockImplementation(() => {});
+    const { result } = renderHook(() => useActivityClaims());
+
+    await act(async () => {
+      await result.current.accept(note);
+    });
+
+    expect(result.current.items[0]).toMatchObject({ status: 'failed' });
+    expect(result.current.items[0]?.claimFailure).toBeUndefined();
+    error.mockRestore();
+  });
+
+  it('promises an automatic attempt for a native note that auto-consume claims', () => {
+    mockFloorFee = 10;
+    const { result } = failedItem(nativeNote);
+
+    expect(result.current.items[0]).toMatchObject({ status: 'failed', unattendedRetry: true });
+  });
+
+  it.each([
+    ['a token that is not native', () => note],
+    ['a native note that is not a standard payment', () => ({ ...nativeNote, standardPayment: false })],
+    ['a payback of a swap that another device placed', () => ({ ...nativeNote, peerSwapPayback: true })]
+  ])('promises no automatic attempt for %s', (_label, target) => {
+    mockFloorFee = 10;
+    const { result } = failedItem(target());
+
+    expect(result.current.items[0]?.claimFailure).toBeDefined();
+    expect(result.current.items[0]?.unattendedRetry).toBe(false);
+  });
+
+  it('promises no automatic attempt while auto-consume is off', () => {
+    mockFloorFee = 10;
+    mockAutoConsume = false;
+    const { result } = failedItem(nativeNote);
+
+    expect(result.current.items[0]?.unattendedRetry).toBe(false);
+  });
+
+  it('promises no automatic attempt while the claim floor is unknown', () => {
+    mockFloorFee = null;
+    const { result } = failedItem(nativeNote);
+
+    expect(result.current.items[0]?.unattendedRetry).toBe(false);
+  });
+
+  it('promises no automatic attempt for an account whose hot-key rotation is pending', () => {
+    mockFloorFee = 10;
+    mockClaim.account = { publicKey: 'account', requiresHotKeyRotation: true };
+    const { result } = failedItem(nativeNote);
+
+    expect(result.current.items[0]?.unattendedRetry).toBe(false);
+  });
+
+  it("shows the row's reason, its details and the next attempt on the card", () => {
+    mockFloorFee = 10;
+    failNote(nativeNote);
+    render(React.createElement(ClaimCards));
+
+    fireEvent.click(screen.getByRole('button', { expanded: false }));
+
+    expect(screen.getByTestId('pending-activity-hint')).toHaveTextContent('Note is not consumable');
+    expect(screen.getByTestId('pending-activity-hint')).toHaveTextContent('claimFailedNextAttemptSoon');
+    expect(screen.getByTestId('pending-activity-error-details')).toBeInTheDocument();
   });
 });

@@ -1,15 +1,37 @@
 import { isHash } from 'viem';
 
 import { midenAddrToEvmAddr } from 'lib/agglayer/contract';
-import { fetchDeposits, isAgglayerDepositReady } from 'lib/agglayer/status';
+import { fetchDeposits, isAgglayerDepositClaimed, isAgglayerDepositReady } from 'lib/agglayer/status';
+import { walletBridgeProvider } from 'lib/bridge/core/provider';
+import { configKey } from 'lib/bridge/core/routes';
+import {
+  assertBridgeOperationCurrent,
+  bridgeOperationOf,
+  claimBridgeSourceAttempt,
+  findAdmittedBridgeOperation,
+  hasBridgeOperation,
+  type BridgeOperationSnapshot
+} from 'lib/bridge/operation';
+import { matchesAgglayerReceiveDeposit } from 'lib/bridge/providers/agglayer/agglayer-status';
+import {
+  assertOwnedCctpArcReceipt,
+  cctpSourceStillCurrent,
+  fetchOwnedAttestedCctpMessage,
+  ownedCctpSourceProof,
+  recoverOwnedCctpSourceProof
+} from 'lib/bridge/providers/xreserve/cctp-status';
 import { MIDEN_DESTINATION_CHAIN_ID } from 'lib/epoch/config';
 import { readEpochIntentStatus } from 'lib/epoch/intent-status';
+import { RelayExpiredError, RelayNotSubmittedError, RelayRevertedError } from 'lib/evm-relay/errors';
+import { RELAY_FINAL_JOB_RETENTION_SECONDS, type RelayJobCheck } from 'lib/evm-relay/submit';
+import type { RelayJobRef } from 'lib/evm-relay/types';
+import { getMessage } from 'lib/i18n/core';
 import * as Repo from 'lib/miden/repo';
 import { initBridgeConfig } from 'lib/remote-config/runtime';
 import {
+  readRecordedBridgeSourceRoute,
   type BridgeOrphanCheck,
-  type BridgeReceiveFailureStep,
-  type BridgeSourceRoute
+  type BridgeReceiveFailureStep
 } from 'lib/telemetry/bridge-receive-failure';
 import {
   fetchXReserveAttestations,
@@ -20,7 +42,7 @@ import {
 } from 'lib/usdcx/attestation';
 import {
   fetchAttestedCctpMessage,
-  isCctpForwardFailed,
+  cctpAllowsManualExecution,
   revertedExecuteLeg,
   stalledExecuteLeg,
   USDCX_EXECUTE_STALL_SEC
@@ -36,12 +58,14 @@ import {
   registerPendingBridgeIn,
   resolveBridgeInNoteId
 } from './bridge-in';
-import { withinDeliveryWindow } from './bridge-receive-window';
+import { getDepositMintClaim } from './bridge-in-claim';
+import { isAttestedReady, withinDeliveryWindow } from './bridge-receive-window';
 import { IBridgedReceiveExtraInputs, ITransaction, IUsdcxCctpLeg } from '../db/types';
 import { updateBridgedReceivePhase } from '../transaction/complete';
 
 const SUBMISSION_LOCK = 'bridge-receive-submission';
 const INTERRUPTED_BEFORE_HASH = 'Bridge submission was interrupted before a transaction hash was recorded.';
+const EPOCH_INTERRUPTED_BEFORE_INTENT = 'Bridge submission was interrupted before an intent was recorded.';
 
 /**
  * A restored bridge row's delivery cannot be confirmed: the tracking state that
@@ -72,18 +96,169 @@ function firstString(source: unknown, key: string): string | undefined {
   return typeof value === 'string' && value.trim() ? value.trim() : undefined;
 }
 
+/**
+ * One read of the relay job of a row (`check`, a GET that signs nothing), or undefined when this wallet does not read
+ * it: the source is not the relay address of an account of this wallet, the job is for another chain than the row,
+ * the relay does not serve the chain, or the reference is not valid.
+ */
+async function checkRowRelayJob(
+  row: ITransaction,
+  inputs: IBridgedReceiveExtraInputs,
+  job: RelayJobRef,
+  rowChainId: number | undefined
+): Promise<RelayJobCheck | undefined> {
+  // Loaded on use: the relay source reads the wallet store, which the service worker does not load with this module.
+  const { buildRelaySubmitter, findRelaySource } = await import('lib/evm-relay/source');
+  const source = findRelaySource(inputs.sourceAddress);
+  if (source === null) return undefined;
+  if (rowChainId !== undefined && rowChainId !== job.chainId) {
+    console.warn('[bridge-receive] relay job is for another chain', row.id);
+    return undefined;
+  }
+  try {
+    return await buildRelaySubmitter(source, job.chainId).check(job);
+  } catch (error) {
+    console.warn('[bridge-receive] relay job not readable', row.id, error);
+    return undefined;
+  }
+}
+
+type RelayJobFailure = NonNullable<Parameters<typeof updateBridgedReceivePhase>[2]>;
+
+function relayFailure(messageKey: string, cause: Error): RelayJobFailure {
+  return {
+    error: getMessage(messageKey),
+    errorId: 'raw_bridge_deposit_failed',
+    failure: { step: 'wallet_deposit', cause, requestClient: 'relay' }
+  };
+}
+
+/**
+ * The failure of a row whose relay job ended with no executed batch, in the words of the deposit screen: the funds
+ * are still at the relay address. Undefined for every other state. The relay deletes a final job
+ * `RELAY_FINAL_JOB_RETENTION_SECONDS` after it became final, and the job was posted after the row was created, so a
+ * `not-submitted` read from then on is not trusted: the job can have executed.
+ */
+function relayJobFailure(
+  row: ITransaction,
+  job: RelayJobRef,
+  checked: RelayJobCheck,
+  nowSec: number
+): RelayJobFailure | undefined {
+  switch (checked.state) {
+    case 'reverted':
+      return relayFailure('depositFlowRelayReverted', new RelayRevertedError(job.id, checked.hash));
+    case 'expired':
+      return relayFailure('depositFlowRelayExpired', new RelayExpiredError(job.id, checked.hash));
+    case 'not-submitted':
+      if (nowSec >= row.initiatedAt + RELAY_FINAL_JOB_RETENTION_SECONDS) return undefined;
+      return relayFailure('depositFlowRelayExpired', new RelayNotSubmittedError(job));
+    case 'succeeded':
+    case 'pending':
+    case 'unknown':
+    default:
+      return undefined;
+  }
+}
+
+/** A write lands only while the row still holds `job` and no source hash: no other writer moved it on. */
+function holdsRelayJob(job: RelayJobRef): (current: ITransaction) => boolean {
+  return current => {
+    const inputs: IBridgedReceiveExtraInputs | undefined = current.extraInputs;
+    return inputs?.phase === 'submitting' && !inputs.evmTxHash && inputs.relayJob?.id === job.id;
+  };
+}
+
+/**
+ * agglayer and usdcx: the row's relay job on `rowChainId`, read once for this pass. `succeeded`: the screen's own
+ * write after a mined deposit, the hash on the row; the next pass follows it on the hash path. `reverted`, `expired`,
+ * `not-submitted`: the row fails. `pending`, `unknown`: the row stays as it is, and the delivery window ends it.
+ */
+async function reconcileDepositRelayJob(
+  row: ITransaction,
+  inputs: IBridgedReceiveExtraInputs,
+  job: RelayJobRef,
+  rowChainId: number | undefined
+): Promise<void> {
+  const checked = await checkRowRelayJob(row, inputs, job, rowChainId);
+  if (checked === undefined) return;
+  const canUpdate = holdsRelayJob(job);
+  if (checked.state === 'succeeded') {
+    await updateBridgedReceivePhase(row.id, 'submitting', { evmTxHash: checked.hash }, undefined, { canUpdate });
+    return;
+  }
+  const failure = relayJobFailure(row, job, checked, Math.floor(Date.now() / 1000));
+  if (failure !== undefined) await updateBridgedReceivePhase(row.id, 'failed', failure, undefined, { canUpdate });
+}
+
+/**
+ * epoch: the row's relay job, read once for this pass. The Epoch SDK stops before it asks for an allocation when a
+ * send fails, so the row cannot deliver: it fails when the job is final. `reverted`, `expired`, `not-submitted`: in
+ * the words of the deposit screen (the funds are still at the relay address). `succeeded`: as interrupted before an
+ * intent was recorded; a deposit that executed is in a lock of The Compact, which the locked-funds scan of Settings
+ * finds. `pending`, `unknown`: the row stays as it is, and the delivery window ends it.
+ */
+async function reconcileEpochRelayJob(
+  row: ITransaction,
+  inputs: IBridgedReceiveExtraInputs,
+  job: RelayJobRef,
+  orphanCheck: BridgeOrphanCheck
+): Promise<void> {
+  const checked = await checkRowRelayJob(row, inputs, job, inputs.sourceChainId);
+  if (checked === undefined) return;
+  const canUpdate = holdsRelayJob(job);
+  if (checked.state === 'succeeded') {
+    await updateBridgedReceivePhase(
+      row.id,
+      'failed',
+      { error: EPOCH_INTERRUPTED_BEFORE_INTENT, failure: { step: 'submission_interrupted', orphanCheck } },
+      undefined,
+      { canUpdate }
+    );
+    return;
+  }
+  const failure = relayJobFailure(row, job, checked, Math.floor(Date.now() / 1000));
+  if (failure !== undefined) await updateBridgedReceivePhase(row.id, 'failed', failure, undefined, { canUpdate });
+}
+
 async function reconcileAgglayerRow(
   row: ITransaction,
   inputs: IBridgedReceiveExtraInputs,
   orphanCheck: BridgeOrphanCheck
 ): Promise<void> {
+  const operation = bridgeOperationOf(row);
+  const originalStillBound = async () => {
+    if (!hasBridgeOperation(row)) return true;
+    if (
+      !operation ||
+      operation.sourceAttempt?.phase !== 'known' ||
+      typeof operation.sourceAttempt.hash !== 'string' ||
+      !isHash(operation.sourceAttempt.hash) ||
+      operation.sourceAttempt.hash !== inputs.evmTxHash
+    )
+      return false;
+    const original = await findAdmittedBridgeOperation(operation).catch(() => undefined);
+    const recorded = original && bridgeOperationOf(original);
+    return (
+      original?.id === row.id &&
+      recorded?.revision === operation.revision &&
+      configKey(recorded.walletScope) === configKey(operation.walletScope)
+    );
+  };
+  if (!(await originalStillBound())) return;
   if (!inputs.evmTxHash) {
-    if (inputs.phase === 'submitting') {
-      await updateBridgedReceivePhase(row.id, 'failed', {
-        error: INTERRUPTED_BEFORE_HASH,
-        failure: { step: 'submission_interrupted', orphanCheck }
-      });
+    if (inputs.phase !== 'submitting') return;
+    // A relay job that the deposit screen stored can still execute after its page closed. Do not fail such a row as
+    // interrupted: read the job.
+    if (inputs.relayJob !== undefined) {
+      const rowChainId = inputs.agglayerRoute?.chainId ?? inputs.sourceChainId ?? DEFAULT_CHAIN_ID;
+      await reconcileDepositRelayJob(row, inputs, inputs.relayJob, rowChainId);
+      return;
     }
+    await updateBridgedReceivePhase(row.id, 'failed', {
+      error: INTERRUPTED_BEFORE_HASH,
+      failure: { step: 'submission_interrupted', orphanCheck }
+    });
     return;
   }
 
@@ -97,14 +272,13 @@ async function reconcileAgglayerRow(
     }
     // Only a confirmed revert fails the row: a failed row leaves reconciliation for good, so a deposit that
     // lands after an unreadable receipt would stay Failed. The delivery window bounds a dropped transaction.
-    let outcome: Awaited<ReturnType<typeof readEvmReceiptOutcome>>;
+    let outcome: Awaited<ReturnType<typeof readEvmReceiptOutcome>> = 'pending';
     try {
       outcome = await readEvmReceiptOutcome(inputs.evmTxHash, chain);
     } catch (error) {
       console.warn('[bridge-receive] AggLayer receipt read failed', row.id, error);
-      return;
     }
-    if (outcome === 'pending') return;
+    if (!(await originalStillBound())) return;
     if (outcome === 'reverted') {
       const revert = new EvmTransactionRevertedError(chain.name);
       await updateBridgedReceivePhase(row.id, 'failed', {
@@ -113,13 +287,24 @@ async function reconcileAgglayerRow(
       });
       return;
     }
-    await updateBridgedReceivePhase(row.id, 'delivering');
+    if (outcome === 'success') await updateBridgedReceivePhase(row.id, 'delivering');
   }
 
   try {
     const deposits = await fetchDeposits(midenAddrToEvmAddr(row.accountId), undefined, inputs.agglayerRoute);
-    const deposit = deposits.find(candidate => sameHash(candidate.tx_hash, inputs.evmTxHash!));
-    if (deposit && isAgglayerDepositReady(deposit)) {
+    const deposit = deposits.find(
+      candidate =>
+        sameHash(candidate.tx_hash, inputs.evmTxHash!) &&
+        (!hasBridgeOperation(row) ||
+          (operation &&
+            inputs.agglayerRoute &&
+            matchesAgglayerReceiveDeposit(candidate, operation, inputs.agglayerRoute)))
+    );
+    if (
+      deposit &&
+      (isAgglayerDepositReady(deposit) || isAgglayerDepositClaimed(deposit)) &&
+      (await originalStillBound())
+    ) {
       await updateBridgedReceivePhase(row.id, 'ready');
     }
   } catch (error) {
@@ -135,12 +320,16 @@ async function reconcileEpochRow(
   orphanCheck: BridgeOrphanCheck
 ): Promise<void> {
   if (!inputs.intentNonce) {
-    if (inputs.phase === 'submitting') {
-      await updateBridgedReceivePhase(row.id, 'failed', {
-        error: 'Bridge submission was interrupted before an intent was recorded.',
-        failure: { step: 'submission_interrupted', orphanCheck }
-      });
+    if (inputs.phase !== 'submitting') return;
+    // A relay send whose outcome the Epoch store did not know: its job can still execute.
+    if (inputs.relayJob !== undefined) {
+      await reconcileEpochRelayJob(row, inputs, inputs.relayJob, orphanCheck);
+      return;
     }
+    await updateBridgedReceivePhase(row.id, 'failed', {
+      error: EPOCH_INTERRUPTED_BEFORE_INTENT,
+      failure: { step: 'submission_interrupted', orphanCheck }
+    });
     return;
   }
 
@@ -246,11 +435,25 @@ async function reconcileUsdcxRow(
   inputs: IBridgedReceiveExtraInputs,
   orphanCheck: BridgeOrphanCheck
 ): Promise<void> {
-  // Reached only once no flow holds the submission: with no hash, nothing can ever move the row on.
+  // Reached only once no flow holds the submission: with no hash, nothing can ever move the row on, unless the deposit
+  // screen stored a relay job, which can still execute after its page closed.
   if (inputs.phase === 'submitting' && !inputs.evmTxHash) {
+    if (inputs.relayJob !== undefined) {
+      await reconcileDepositRelayJob(
+        row,
+        inputs,
+        inputs.relayJob,
+        inputs.usdcxSource?.chain.id ?? inputs.sourceChainId
+      );
+      return;
+    }
     await updateBridgedReceivePhase(row.id, 'failed', {
       error: INTERRUPTED_BEFORE_HASH,
-      failure: { step: 'submission_interrupted', orphanCheck, sourceRoute: recordedSourceRoute(inputs) }
+      failure: {
+        step: 'submission_interrupted',
+        orphanCheck,
+        sourceRoute: readRecordedBridgeSourceRoute(inputs.usdcxSource?.route) ?? 'unrecorded'
+      }
     });
     return;
   }
@@ -281,7 +484,8 @@ async function reconcileUsdcxRow(
         return;
     }
   } catch (error) {
-    console.warn('[bridge-receive] USDCx attestation poll failed', row.id, error);
+    if (hasBridgeOperation(row)) console.warn('[bridge-receive] owned USDCx status unavailable');
+    else console.warn('[bridge-receive] USDCx attestation poll failed', row.id, error);
   }
 }
 
@@ -310,7 +514,29 @@ async function reconcileUsdcxExecutorRow(
   const leg = inputs.cctp;
   if (!leg) return;
   const { target } = source;
+  const owned = hasBridgeOperation(row);
+  const original = owned ? ownedCctpSourceProof(row, source) : undefined;
+  if (owned && !original) return;
   if (leg.executeTxHash) {
+    let verifiedOutcome: 'success' | 'pending' | 'reverted' | undefined;
+    if (original) {
+      if (!isHash(leg.executeTxHash)) return;
+      const hash = leg.executeTxHash;
+      verifiedOutcome = await readEvmReceiptOutcome(hash, target.chain, receipt =>
+        assertOwnedCctpArcReceipt(row, source, original, hash, receipt)
+      );
+      if (verifiedOutcome !== 'success') {
+        if (verifiedOutcome === 'reverted')
+          await updateBridgedReceivePhase(row.id, 'delivering', {
+            cctp: revertedExecuteLeg(leg.sourceDomain, hash)
+          });
+        else if (executeStalled(row, leg))
+          await updateBridgedReceivePhase(row.id, 'delivering', {
+            cctp: stalledExecuteLeg(leg.sourceDomain, hash)
+          });
+        return;
+      }
+    }
     const verdict = await matchUsdcxDeposit(row, inputs, leg.executeTxHash, target.attestationApi);
     if (verdict?.kind === 'attested') {
       await updateBridgedReceivePhase(row.id, 'ready');
@@ -323,7 +549,7 @@ async function reconcileUsdcxExecutorRow(
     }
     if (!isHash(leg.executeTxHash)) return;
     // The foreground hook sees a revert only while its screen is open.
-    const outcome = await readEvmReceiptOutcome(leg.executeTxHash, target.chain);
+    const outcome = verifiedOutcome ?? (await readEvmReceiptOutcome(leg.executeTxHash, target.chain));
     if (outcome === 'reverted') {
       await updateBridgedReceivePhase(row.id, 'delivering', {
         cctp: revertedExecuteLeg(leg.sourceDomain, leg.executeTxHash)
@@ -337,14 +563,83 @@ async function reconcileUsdcxExecutorRow(
   }
   // A stalled execute can still mine, and its deposit then lands the row.
   if (leg.stalledExecuteTxHash) {
-    const verdict = await matchUsdcxDeposit(row, inputs, leg.stalledExecuteTxHash, target.attestationApi);
+    const hash = leg.stalledExecuteTxHash;
+    const verified =
+      !original ||
+      (isHash(hash) &&
+        (await readEvmReceiptOutcome(hash, target.chain, receipt =>
+          assertOwnedCctpArcReceipt(row, source, original, hash, receipt)
+        )) === 'success');
+    const verdict = verified ? await matchUsdcxDeposit(row, inputs, hash, target.attestationApi) : undefined;
     if (verdict?.kind === 'attested') {
       await updateBridgedReceivePhase(row.id, 'ready');
       return;
     }
   }
-  if (leg.attestation && !leg.forwarded) return;
-  const attested = await fetchAttestedCctpMessage(leg.sourceDomain, inputs.evmTxHash, { baseUrl: source.irisApi });
+  const manual = leg.executeAttempt;
+  const job = leg.executeRelayJob;
+  if (job) {
+    const checked = await checkRowRelayJob(row, inputs, job, target.chain.id);
+    const succeeded = checked?.state === 'succeeded';
+    if (!succeeded && checked?.state !== 'reverted' && checked?.state !== 'expired') return;
+    await updateBridgedReceivePhase(
+      row.id,
+      'delivering',
+      {
+        cctp: {
+          sourceDomain: leg.sourceDomain,
+          executeRelayJob: undefined,
+          executeAttempt: succeeded && manual ? { ...manual, phase: 'known', hash: checked.hash } : undefined,
+          ...(succeeded && { executeTxHash: checked.hash })
+        }
+      },
+      undefined,
+      {
+        onlyIfNoExecuteHash: true,
+        canUpdate: current => {
+          const latest = current.extraInputs;
+          return (
+            !current.recovered &&
+            latest?.provider === 'usdcx' &&
+            latest.phase === 'delivering' &&
+            latest.sourceAddress === inputs.sourceAddress &&
+            latest.evmTxHash === inputs.evmTxHash &&
+            latest.cctp?.executeRelayJob?.id === job.id &&
+            (!owned || cctpSourceStillCurrent(row, current))
+          );
+        }
+      }
+    );
+    return;
+  }
+  if (
+    original &&
+    leg.message &&
+    leg.attestation &&
+    manual?.phase === 'known' &&
+    typeof manual.hash === 'string' &&
+    isHash(manual.hash) &&
+    ![leg.revertedExecuteTxHash, leg.stalledExecuteTxHash].some(
+      hash => hash?.toLowerCase() === manual.hash?.toLowerCase()
+    )
+  ) {
+    await updateBridgedReceivePhase(
+      row.id,
+      'delivering',
+      { cctp: { sourceDomain: leg.sourceDomain, executeTxHash: manual.hash } },
+      undefined,
+      { onlyIfNoExecuteHash: true }
+    );
+    return;
+  }
+  const canUpdate = original ? (current: ITransaction) => cctpSourceStillCurrent(row, current) : undefined;
+  // Keep a historical pair as delivery evidence: clearing it can time out the row before Iris next answers.
+  // The CTA and wallet reservation both veto a pair that still belongs to Circle's forward.
+  const manualAllowed = cctpAllowsManualExecution(leg);
+  if (leg.attestation && !leg.forwarded && (!original || manualAllowed)) return;
+  const attested = original
+    ? await fetchOwnedAttestedCctpMessage(row, source, original)
+    : await fetchAttestedCctpMessage(leg.sourceDomain, inputs.evmTxHash, { baseUrl: source.irisApi });
   if (!attested) return;
   const forwardTxHash = attested.forwardTxHash;
   const forwardRefused =
@@ -360,38 +655,48 @@ async function reconcileUsdcxExecutorRow(
         cctp: {
           sourceDomain: leg.sourceDomain,
           executeTxHash: attested.forwardTxHash,
-          forwardState: attested.forwardState
+          forwardState: attested.forwardState,
+          ...(original && { message: attested.message, attestation: attested.attestation })
         }
       },
       undefined,
-      { onlyIfNoExecuteHash: true }
+      { onlyIfNoExecuteHash: true, ...(canUpdate && { canUpdate }) }
     );
     return;
   }
-  if (leg.forwarded && !isCctpForwardFailed(attested.forwardState)) {
+  const keepStagedProof = forwardRefused && leg.attestation !== undefined;
+  if (keepStagedProof || !cctpAllowsManualExecution({ ...leg, forwardState: attested.forwardState })) {
     if (attested.forwardState !== leg.forwardState) {
-      await updateBridgedReceivePhase(row.id, 'delivering', {
-        cctp: { sourceDomain: leg.sourceDomain, forwardState: attested.forwardState }
-      });
+      const progress = { cctp: { sourceDomain: leg.sourceDomain, forwardState: attested.forwardState } };
+      if (canUpdate) await updateBridgedReceivePhase(row.id, 'delivering', progress, undefined, { canUpdate });
+      else await updateBridgedReceivePhase(row.id, 'delivering', progress);
     }
     return;
   }
-  if (leg.attestation) return;
-  await updateBridgedReceivePhase(row.id, 'delivering', {
+  if (leg.attestation && manualAllowed) return;
+  const execution = {
     cctp: {
       sourceDomain: leg.sourceDomain,
       message: attested.message,
       attestation: attested.attestation,
       forwardState: attested.forwardState
     }
-  });
+  };
+  if (canUpdate) await updateBridgedReceivePhase(row.id, 'delivering', execution, undefined, { canUpdate });
+  else await updateBridgedReceivePhase(row.id, 'delivering', execution);
 }
 
-// Only the route the row itself recorded, never one the current config would pick for its chain.
-function recordedSourceRoute(inputs: IBridgedReceiveExtraInputs): BridgeSourceRoute {
-  const route: unknown = inputs.usdcxSource?.route;
-  if (route === 'xreserve') return 'xreserve';
-  return route === 'cctp-executor' ? 'cctp_executor' : 'unrecorded';
+/**
+ * Whether the minted note of an attested deposit is assigned to it (`getDepositMintClaim`). A read that fails gives
+ * false, so the row times out as before: a timed-out attested deposit still takes its note.
+ */
+async function hasMintClaim(row: ITransaction): Promise<boolean> {
+  try {
+    return (await getDepositMintClaim(row)) !== undefined;
+  } catch (error) {
+    console.warn('[bridge-receive] could not read the claim of a deposit note', row.id, error);
+    return false;
+  }
 }
 
 async function reconcileRow(
@@ -413,7 +718,38 @@ async function reconcileRow(
     await updateBridgedReceivePhase(row.id, 'failed', { error: RESTORED_BRIDGE_UNVERIFIABLE });
     return;
   }
+  if (hasBridgeOperation(row) && inputs.phase === 'submitting' && !inputs.evmTxHash && !inputs.intentNonce) {
+    const operation = bridgeOperationOf(row);
+    if (inputs.provider === 'agglayer' && operation?.approvals?.length && inputs.agglayerRoute) {
+      const { recoverAgglayerApprovals } = await import('lib/bridge/providers/agglayer/approval');
+      const { agglayerReadClient } = await import('lib/bridge/providers/agglayer/provider');
+      await recoverAgglayerApprovals(operation, agglayerReadClient(inputs.agglayerRoute.chainId));
+    } else if (inputs.provider === 'usdcx' && operation?.approvals?.length && inputs.sourceChainId !== undefined) {
+      const { recoverTokenApprovals } = await import('lib/bridge/evm/token-approval');
+      const { xreserveReadClient } = await import('lib/bridge/providers/xreserve/provider');
+      await recoverTokenApprovals(operation, xreserveReadClient(inputs.sourceChainId));
+    }
+    return;
+  }
+  const operation = bridgeOperationOf(row);
+  const originalSourceRoute =
+    operation?.review.route.recovery.config.supportedEvmChains[operation.review.route.source.network]?.bridges.usdcx
+      ?.deposit;
+  if (
+    hasBridgeOperation(row) &&
+    inputs.provider === 'usdcx' &&
+    inputs.evmTxHash &&
+    (inputs.usdcxSource?.route === 'cctp-executor' || originalSourceRoute?.route === 'executor') &&
+    (inputs.usdcxSource?.route !== 'cctp-executor' || !ownedCctpSourceProof(row, inputs.usdcxSource))
+  ) {
+    if (inputs.usdcxSource?.route === 'cctp-executor') await recoverOwnedCctpSourceProof(row, inputs.usdcxSource);
+    return;
+  }
   if (!withinDeliveryWindow(row, inputs, cutoffSec)) {
+    // The note of an attested deposit is on Miden and remains assigned while its claim is live or failed, so the
+    // delivery did not time out. Only a row that `takeUsdcxBridgeInInfo` pairs at any age stays open, so a later claim
+    // always finds it.
+    if (isAttestedReady(inputs) && (await hasMintClaim(row))) return;
     await updateBridgedReceivePhase(row.id, 'failed', {
       error: BRIDGE_DELIVERY_TIMED_OUT,
       failure: { step: 'delivery_timed_out' }
@@ -483,7 +819,10 @@ export function createBridgeReceiveReconciler({
   let startedSubmissions = 0;
 
   /** Resolves with the new row's id as soon as `create` returns it; the lock is held until `drive` settles. */
-  function startSubmission(create: () => Promise<string>, drive: (txId: string) => Promise<void>): Promise<string> {
+  function startSubmission(
+    create: () => Promise<string>,
+    drive: (txId: string, claimed?: BridgeOperationSnapshot) => Promise<void>
+  ): Promise<string> {
     return new Promise<string>((resolve, reject) => {
       const run = async () => {
         let txId: string;
@@ -495,9 +834,46 @@ export function createBridgeReceiveReconciler({
         }
         resolve(txId);
         try {
+          const row = await Repo.transactions.get(txId);
+          if (!row) return;
+          if (hasBridgeOperation(row)) {
+            const operation = bridgeOperationOf(row);
+            const inputs: IBridgedReceiveExtraInputs | undefined = row.extraInputs;
+            if (
+              !operation ||
+              row.type !== 'bridged-receive' ||
+              row.restoredFromBackup ||
+              row.recovered ||
+              !inputs ||
+              operation.review.route.mode !== 'receive' ||
+              inputs.provider !== walletBridgeProvider(operation.review.route.provider)
+            )
+              return;
+            // Epoch's existing store is its irreversible source owner; claiming here as well would suppress its first solve.
+            if (inputs.provider !== 'epoch') {
+              if ((await claimBridgeSourceAttempt(operation.operationId, operation.revision)) !== 'claimed') return;
+              const claimedRow = await Repo.transactions.get(txId);
+              const claimed = claimedRow && bridgeOperationOf(claimedRow);
+              const claimedInputs: IBridgedReceiveExtraInputs | undefined = claimedRow?.extraInputs;
+              if (
+                !claimedRow ||
+                !claimed ||
+                claimed.operationId !== operation.operationId ||
+                claimed.revision === operation.revision ||
+                claimed.sourceAttempt?.phase !== 'running' ||
+                claimedInputs?.phase !== 'submitting' ||
+                claimedInputs.evmTxHash ||
+                claimedInputs.intentNonce
+              )
+                return;
+              assertBridgeOperationCurrent(claimedRow, operation);
+              await drive(txId, claimed);
+              return;
+            }
+          }
           await drive(txId);
-        } catch (error) {
-          console.error('[bridge-receive] deposit submission failed', error);
+        } catch {
+          console.error('[bridge-receive] deposit submission failed');
         }
       };
 

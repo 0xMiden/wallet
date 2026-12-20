@@ -6,6 +6,8 @@
  */
 
 export const durations = {
+  /** The delay between one item and the next when a group comes in together. */
+  stagger: 0.03,
   fast: 0.18,
   normal: 0.28,
   slow: 0.42,
@@ -20,10 +22,14 @@ export const durations = {
    * moved, and much under half a second reads as a flash rather than a climb.
    */
   count: 0.6,
+  /** Duration of the one-shot Red Packet envelope choreography. */
+  redPacketReveal: 0.7,
   /** One pass of a looping shimmer (`presets.shimmer`) */
   shimmer: 1.2,
   /** One breath of a looping pulse — an unread indicator asking to be looked at (`presets.pulse`) */
-  pulse: 2.4
+  pulse: 2.4,
+  /** Seconds a slow decorative drift takes to move one tile along (the Finance hero's tile band, run on the Web Animations API) */
+  driftPerTile: 3
 } as const;
 
 export type DurationName = keyof typeof durations;

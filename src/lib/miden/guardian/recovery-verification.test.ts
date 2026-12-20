@@ -21,7 +21,11 @@ jest.mock('../transaction/reconcile-reads', () => ({
   createNodeReads: jest.fn()
 }));
 jest.mock('@openzeppelin/miden-multisig-client', () => ({
-  AccountInspector: { getSignerPublicKeyCommitments: jest.fn(), getGuardianPublicKeyCommitment: jest.fn() }
+  AccountInspector: {
+    getSignerPublicKeyCommitments: jest.fn(),
+    getGuardianPublicKeyCommitment: jest.fn(),
+    fromAccount: jest.fn()
+  }
 }));
 jest.mock('./account-recipe', () => ({
   ...jest.requireActual('./account-recipe'),
@@ -61,11 +65,47 @@ describe('recovery verification', () => {
   beforeEach(() => jest.resetAllMocks());
 
   describe('assertRecoverySignerMatches', () => {
+    it('refuses a Falcon recovery key registered under the wrong scheme', async () => {
+      signers.mockReturnValue(['hot', 'aabb']);
+      jest.mocked(AccountInspector.fromAccount).mockReturnValue({
+        numSigners: 1,
+        signerCommitments: ['aabb'],
+        signers: [{ commitment: 'aabb', scheme: 'ecdsa' }],
+        threshold: 1,
+        guardianCommitment: 'dd',
+        guardianScheme: 'ecdsa',
+        vaultBalances: [],
+        procedureThresholds: new Map()
+      });
+
+      await expect(assertRecoverySignerMatches(account(), '0xaabb', 'falcon')).rejects.toMatchObject({
+        code: 'GUARDIAN_RECOVERY_UNVERIFIED'
+      });
+    });
+
     it('passes an equal recovery slot', async () => {
       const acc = account();
       signers.mockReturnValue(['hot', 'aabb']);
       await expect(assertRecoverySignerMatches(acc, '0xAABB')).resolves.toBeUndefined();
       expect(signers).toHaveBeenCalledWith(acc);
+    });
+
+    // A revoke re-packs the set: `[hotA, cold, hotB]` loses hotA and becomes `[cold, hotB]`, and an add appends.
+    // The recovery key is found by membership, wherever it sits.
+    it.each([
+      ['first, after a revoke of slot 0', ['0xAABB', 'hotb']],
+      ['last, after an add', ['hota', 'hotb', '0xaabb']]
+    ])('passes the recovery key when it sits %s', async (_name, set) => {
+      signers.mockReturnValue(set);
+      await expect(assertRecoverySignerMatches(account(), '0xAABB')).resolves.toBeUndefined();
+    });
+
+    it('lets a WebAssembly trap reach the lock', async () => {
+      const trap = new WebAssembly.RuntimeError('unreachable');
+      signers.mockImplementation(() => {
+        throw trap;
+      });
+      await expect(assertRecoverySignerMatches(account(), '0xAABB')).rejects.toBe(trap);
     });
 
     it('refuses a different recovery slot', async () => {
@@ -287,6 +327,14 @@ describe('recovery verification', () => {
       mockLock.held = 0;
       mockLock.labels = [];
       mockLock.revoked = false;
+    });
+
+    it('refuses to rebuild undeployed genesis from a Falcon recovery key', async () => {
+      rebuild.mockResolvedValue(same);
+      await expect(assertUndeployedStateFromSeed(served(), coldSeed, '0xcold', 'falcon')).rejects.toMatchObject(
+        refusal
+      );
+      expect(rebuild).not.toHaveBeenCalled();
     });
 
     it('refuses a served account with no readable hot slot, rebuilding nothing', async () => {

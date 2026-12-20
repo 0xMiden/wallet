@@ -1,10 +1,8 @@
-import { USDCX_MIN_BURN } from '../../../src/lib/usdcx/protocol';
-
 /** Same budget as `L2_BRIDGE_IN_GAS`: one approve plus one forwarded burn. */
 const DEPOSIT_GAS = 1_100_000n;
 
-/** The burn minimum. The deposit sends this and the burn sends it back, so only fees leave the address. */
-export const LOOP_USDC = USDCX_MIN_BURN;
+/** The amount for each mainnet test transfer. The deposit and burn use the same amount. */
+export const LOOP_USDC = 5_000_000n;
 /** The approve covers twice the quoted forward fee, matching the L2 deposit helper. */
 export const FORWARD_FEE_MULTIPLE = 2n;
 export const NIGHTS = 2n;

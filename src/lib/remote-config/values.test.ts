@@ -3,7 +3,14 @@ import { TEST_EARN_VAULT_INFO } from 'lib/epoch/testing/bridge-config';
 import type { DerivedBridgeConfig, DerivedChainConfig } from './derive';
 import { _resetE2eOverridesForTest, setEarnCollateralFaucetOverride } from './e2e-overrides';
 import { type BridgeConfigSnapshot, getBridgeConfigSnapshot } from './runtime';
-import type { BridgeConfig } from './schema';
+import {
+  DEFAULT_DEPOSIT_MODE_CONFIG,
+  type DepositModeConfig,
+  RELAY_L1_CHAIN_IDS,
+  type BridgeConfig,
+  type RelayChainConfig,
+  type RelayConfig
+} from './schema';
 import { bridgeConfigBaseUrl, bridgeConfigUrl } from './source';
 import {
   BridgeConfigUnavailableError,
@@ -14,12 +21,27 @@ import {
   getAgglayerL1Bridge,
   getAgglayerMidenBridge,
   getAgglayerRollupId,
+  getBackupBaseUrl,
+  getDepositModeConfig,
   getEarnMarket,
   getEarnVaults,
   getEpochAllocatorUrl,
   getEpochPositionsUrl,
   getEvmChainId,
   getMidenUsdc,
+  getRelayChain,
+  getRelayConfig,
+  getPerpsConfig,
+  getPrivateSwapOrdersEnabled,
+  selectPrivateSwapOrdersEnabled,
+  selectPerpsConfig,
+  selectPerpsRelayConfig,
+  selectPredictionsConfig,
+  selectPredictionsRelayConfig,
+  selectBackupBaseUrl,
+  selectDepositModeConfig,
+  selectRelayChain,
+  selectRelayConfig,
   selectEarnMarket,
   selectEarnVault,
   selectEarnVaultCatalog,
@@ -410,6 +432,181 @@ describe('the Earn vaults', () => {
   });
 });
 
+describe('the encrypted backup base URL', () => {
+  const BACKUP_URL = 'https://wallet-api.example.workers.dev';
+  const on = snapshot({
+    ...CONFIG,
+    features: { ...CONFIG.features, encryptedBackup: true },
+    backup: { baseUrl: BACKUP_URL }
+  });
+
+  it("selects the document's URL while the switch is on", () => {
+    expect(selectBackupBaseUrl(on)).toBe(BACKUP_URL);
+  });
+
+  it('selects null while no document is accepted, or while the switch is off or absent', () => {
+    expect(selectBackupBaseUrl(EMPTY)).toBeNull();
+    expect(selectBackupBaseUrl(snapshot())).toBeNull();
+    expect(
+      selectBackupBaseUrl(
+        snapshot({
+          ...CONFIG,
+          features: { ...CONFIG.features, encryptedBackup: false },
+          backup: { baseUrl: BACKUP_URL }
+        })
+      )
+    ).toBeNull();
+  });
+
+  it("reads this realm's URL without throwing", () => {
+    jest.mocked(getBridgeConfigSnapshot).mockReturnValue(on);
+    expect(getBackupBaseUrl()).toBe(BACKUP_URL);
+    jest.mocked(getBridgeConfigSnapshot).mockReturnValue(EMPTY);
+    expect(getBackupBaseUrl()).toBeNull();
+  });
+});
+
+describe('private swap orders', () => {
+  const ETA_URL = 'https://api.forkchoice.xyz';
+  const withSolver = (etaUrl: string | undefined) =>
+    snapshot({ ...CONFIG, swap: etaUrl === undefined ? {} : { etaUrl } });
+
+  it('are on while the document names the solver', () => {
+    expect(selectPrivateSwapOrdersEnabled(withSolver(ETA_URL))).toBe(true);
+    expect(selectPrivateSwapOrdersEnabled(withSolver(undefined))).toBe(false);
+    expect(selectPrivateSwapOrdersEnabled(EMPTY)).toBe(false);
+  });
+
+  it("reads this realm's snapshot without throwing", () => {
+    jest.mocked(getBridgeConfigSnapshot).mockReturnValue(withSolver(ETA_URL));
+    expect(getPrivateSwapOrdersEnabled()).toBe(true);
+    jest.mocked(getBridgeConfigSnapshot).mockReturnValue(EMPTY);
+    expect(getPrivateSwapOrdersEnabled()).toBe(false);
+  });
+});
+
+describe('the deposit-address relay', () => {
+  const RELAY: RelayConfig = {
+    baseUrl: 'https://relay.example.org',
+    executor: '0x1111111111111111111111111111111111111111',
+    calibur: {
+      address: '0x000000009b1d0af20d8c6d0a44e162d11f9b8f00',
+      runtimeHash: `0x${'ab'.repeat(32)}`,
+      domainName: 'Calibur',
+      domainVersion: '1.0.0'
+    },
+    maxFee: { l1: 500_000, l2: 50_000 },
+    feeRecipient: '0xfefefefefefefefefefefefefefefefefefefefe'
+  };
+  const SEPOLIA_RELAY: RelayChainConfig = {
+    key: 'sepolia',
+    chainId: 11155111,
+    executor: RELAY.executor,
+    calibur: RELAY.calibur,
+    maxFeeMicroUsd: RELAY.maxFee.l1,
+    feeRecipient: '0xfefefefefefefefefefefefefefefefefefefefe'
+  };
+  const RELAY_CONFIG: BridgeConfig = {
+    ...CONFIG,
+    supportedEvmChains: { ...CONFIG.supportedEvmChains, 'base-sepolia': { chainId: 84532, bridges: {} } },
+    features: { ...CONFIG.features, relayDeposit: true },
+    relay: RELAY
+  };
+  const on = snapshot(RELAY_CONFIG);
+
+  it('selects the section while the switch is on', () => {
+    expect(selectRelayConfig(on)).toEqual(RELAY);
+    expect(selectRelayChain(on, 11155111)).toEqual(SEPOLIA_RELAY);
+    expect(selectRelayChain(on, 11155111)?.feeRecipient).toBe('0xfefefefefefefefefefefefefefefefefefefefe');
+  });
+
+  it('applies the one set of values to every chain of supportedEvmChains, under its own key', () => {
+    expect(selectRelayChain(on, 84532)).toEqual({
+      ...SEPOLIA_RELAY,
+      key: 'base-sepolia',
+      chainId: 84532,
+      maxFeeMicroUsd: RELAY.maxFee.l2
+    });
+  });
+
+  it('gives the L1 fee limit to Ethereum and Sepolia, and the L2 fee limit to every other chain', () => {
+    const chains = {
+      ethereum: { chainId: 1, bridges: {} },
+      sepolia: { chainId: 11155111, bridges: {} },
+      base: { chainId: 8453, bridges: {} },
+      polygon: { chainId: 137, bridges: {} }
+    };
+    const all = snapshot({ ...RELAY_CONFIG, supportedEvmChains: chains });
+    expect([...RELAY_L1_CHAIN_IDS]).toEqual([1, 11155111]);
+    expect([1, 11155111, 8453, 137].map(chainId => selectRelayChain(all, chainId)?.maxFeeMicroUsd)).toEqual([
+      RELAY.maxFee.l1,
+      RELAY.maxFee.l1,
+      RELAY.maxFee.l2,
+      RELAY.maxFee.l2
+    ]);
+  });
+
+  it('leaves the fee recipient out of the chain view when the section has none', () => {
+    const { feeRecipient: _feeRecipient, ...withoutRecipient } = RELAY;
+    const noRecipient = snapshot({ ...RELAY_CONFIG, relay: withoutRecipient });
+    expect(selectRelayChain(noRecipient, 11155111)).not.toHaveProperty('feeRecipient');
+    expect(selectRelayChain(noRecipient, 11155111)?.executor).toBe(RELAY.executor);
+  });
+
+  it('selects null while no document is accepted, or while the switch is off or absent', () => {
+    expect(selectRelayConfig(EMPTY)).toBeNull();
+    expect(selectRelayConfig(snapshot())).toBeNull();
+    const off = snapshot({ ...CONFIG, features: { ...CONFIG.features, relayDeposit: false }, relay: RELAY });
+    expect(selectRelayConfig(off)).toBeNull();
+    expect(selectRelayChain(off, 11155111)).toBeNull();
+    expect(selectRelayChain(EMPTY, 11155111)).toBeNull();
+  });
+
+  it('selects no chain that the document does not list', () => {
+    expect(selectRelayChain(on, 1)).toBeNull();
+    expect(selectRelayChain(on, 999_999)).toBeNull();
+  });
+
+  it('selects null while the switch is on but the parsed config has no section', () => {
+    const { relay: _relay, ...withoutSection } = RELAY_CONFIG;
+    expect(selectRelayConfig(snapshot(withoutSection))).toBeNull();
+    expect(selectRelayChain(snapshot(withoutSection), 11155111)).toBeNull();
+  });
+
+  it("reads this realm's section without throwing", () => {
+    jest.mocked(getBridgeConfigSnapshot).mockReturnValue(on);
+    expect(getRelayConfig()).toEqual(RELAY);
+    expect(getRelayChain(11155111)).toEqual(SEPOLIA_RELAY);
+    expect(getRelayChain(1)).toBeNull();
+    jest.mocked(getBridgeConfigSnapshot).mockReturnValue(EMPTY);
+    expect(getRelayConfig()).toBeNull();
+    expect(getRelayChain(11155111)).toBeNull();
+  });
+});
+
+describe('the deposit mode config', () => {
+  const DEPOSIT: DepositModeConfig = { defaultMode: 'deposit-address', userSelectable: true };
+  const on = snapshot({ ...CONFIG, deposit: DEPOSIT });
+
+  it("selects the document's section", () => {
+    expect(selectDepositModeConfig(on)).toEqual(DEPOSIT);
+  });
+
+  it('selects the default while no document is accepted, or while the document has no section', () => {
+    const fallback = { defaultMode: 'connect-wallet', userSelectable: false };
+    expect(DEFAULT_DEPOSIT_MODE_CONFIG).toEqual(fallback);
+    expect(selectDepositModeConfig(EMPTY)).toEqual(fallback);
+    expect(selectDepositModeConfig(snapshot())).toEqual(fallback);
+  });
+
+  it("reads this realm's config without throwing", () => {
+    jest.mocked(getBridgeConfigSnapshot).mockReturnValue(on);
+    expect(getDepositModeConfig()).toEqual(DEPOSIT);
+    jest.mocked(getBridgeConfigSnapshot).mockReturnValue(EMPTY);
+    expect(getDepositModeConfig()).toEqual(DEFAULT_DEPOSIT_MODE_CONFIG);
+  });
+});
+
 describe('selectEarnVaultLogoUrl', () => {
   const [listed] = CONFIG.earn?.vaults ?? [];
   if (!listed) throw new Error('the test document lists no vault');
@@ -624,5 +821,121 @@ describe('getters', () => {
     expect(selectAgglayerRegistryToken(unread, USDC, 11155111, 3)).toMatchObject({
       midenFaucetId: elsewhere.midenFaucetId
     });
+  });
+
+  it('reads Perps config and selects CCTP relay bypassing features.relayDeposit', () => {
+    const perpsRelay: RelayConfig = {
+      baseUrl: 'https://perps-relay.example',
+      executor: '0x4444444444444444444444444444444444444444',
+      calibur: {
+        address: '0x5555555555555555555555555555555555555555',
+        runtimeHash: `0x${'bb'.repeat(32)}`,
+        domainName: 'Calibur',
+        domainVersion: '1'
+      },
+      maxFee: { l1: 5_000_000, l2: 500_000 }
+    };
+    const baseSnap = snapshot();
+    if (!baseSnap.config) throw new Error('missing base config');
+    const base: BridgeConfigSnapshot = {
+      ...baseSnap,
+      config: {
+        ...baseSnap.config,
+        features: { ...baseSnap.config.features, relayDeposit: false, perps: false },
+        perps: {
+          apiUrl: 'https://api.hyperliquid.xyz',
+          wsBaseUrl: 'wss://api.hyperliquid.xyz/ws',
+          isTestnet: false,
+          platforms: { ios: true, android: true, extension: true, desktop: true },
+          maxBuilderFeeBps: 0,
+          maxLeverage: 40,
+          termsVersion: '2026-12-07',
+          funding: {
+            cctp: {
+              chainId: 42161,
+              usdc: '0xaf88d065e77c8cc2239327c5edb3a432268e5831',
+              tokenMessengerWithFees: '0x1111111111111111111111111111111111111111',
+              cctpForwarder: '0x2222222222222222222222222222222222222222',
+              bridge2: '0x3333333333333333333333333333333333333333',
+              hyperEvmDomain: 19,
+              relay: perpsRelay
+            }
+          }
+        }
+      }
+    };
+    jest.mocked(getBridgeConfigSnapshot).mockReturnValue(baseSnap);
+    expect(selectPerpsConfig(base)?.apiUrl).toBe('https://api.hyperliquid.xyz');
+    expect(selectRelayConfig(base)).toBeNull();
+    expect(selectPerpsRelayConfig(base)).toEqual(perpsRelay);
+    expect(() => getPerpsConfig()).toThrow(BridgeConfigUnavailableError);
+    jest.mocked(getBridgeConfigSnapshot).mockReturnValue(base);
+    expect(getPerpsConfig().apiUrl).toBe('https://api.hyperliquid.xyz');
+  });
+
+  it('reads Predictions config and selects CCTP relay bypassing features.relayDeposit', () => {
+    const predictionsRelay: RelayConfig = {
+      baseUrl: 'https://predictions-relay.example',
+      executor: '0x4444444444444444444444444444444444444444',
+      calibur: {
+        address: '0x5555555555555555555555555555555555555555',
+        runtimeHash: `0x${'cc'.repeat(32)}`,
+        domainName: 'Calibur',
+        domainVersion: '1'
+      },
+      maxFee: { l1: 5_000_000, l2: 500_000 }
+    };
+    const baseSnap = snapshot();
+    if (!baseSnap.config) throw new Error('missing base config');
+    const cctpFunding = {
+      chainId: 42161,
+      usdc: '0xaf88d065e77c8cc2239327c5edb3a432268e5831' as const,
+      tokenMessengerWithFees: '0x1111111111111111111111111111111111111111' as const,
+      cctpForwarder: '0x2222222222222222222222222222222222222222' as const,
+      bridge2: '0x3333333333333333333333333333333333333333' as const,
+      hyperEvmDomain: 19
+    };
+    const predictionsConfig = {
+      venue: 'hyperliquid-hip4' as const,
+      apiUrl: 'https://api.hyperliquid.xyz',
+      wsBaseUrl: 'wss://api.hyperliquid.xyz/ws',
+      isTestnet: false,
+      platforms: { ios: true, android: true, extension: true, desktop: true },
+      maxBuilderFeeBps: 0,
+      minOrderNotionalUsd: 10,
+      termsVersion: '2026-12-08',
+      funding: {
+        cctp: {
+          ...cctpFunding,
+          relay: predictionsRelay
+        }
+      }
+    };
+    const base: BridgeConfigSnapshot = {
+      ...baseSnap,
+      config: {
+        ...baseSnap.config,
+        features: { ...baseSnap.config.features, relayDeposit: false, predictions: false },
+        predictions: predictionsConfig
+      }
+    };
+    expect(selectPredictionsConfig(base)?.apiUrl).toBe('https://api.hyperliquid.xyz');
+    expect(selectRelayConfig(base)).toBeNull();
+    expect(selectPredictionsRelayConfig(base)).toEqual(predictionsRelay);
+    const fallbackRelay: RelayConfig = { ...predictionsRelay, baseUrl: 'https://fallback-relay.example' };
+    const withTopLevelRelay: BridgeConfigSnapshot = {
+      ...baseSnap,
+      config: {
+        ...baseSnap.config,
+        features: { ...baseSnap.config.features, relayDeposit: false, predictions: false },
+        relay: fallbackRelay,
+        predictions: {
+          ...predictionsConfig,
+          funding: { cctp: cctpFunding }
+        }
+      }
+    };
+    expect(selectPredictionsRelayConfig(withTopLevelRelay)).toEqual(fallbackRelay);
+    expect(selectPredictionsRelayConfig(EMPTY)).toBeNull();
   });
 });

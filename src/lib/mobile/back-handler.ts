@@ -1,6 +1,7 @@
 import { App } from '@capacitor/app';
 
-import { isAndroid, isMobile } from 'lib/platform';
+import { backgroundLockPending } from 'lib/lock-up/background-lock';
+import { isAndroid, isIOS, isMobile } from 'lib/platform';
 
 /**
  * Mobile back button handler system.
@@ -18,7 +19,9 @@ import { isAndroid, isMobile } from 'lib/platform';
  * If no handler consumes the event: Android minimizes app, iOS does nothing.
  */
 
-type BackHandler = () => boolean | void;
+export type BackHandler = (source?: 'edge_swipe') => boolean | void;
+
+export type BackHandlerTier = 'overlay' | 'page' | 'pageFallback' | 'root';
 
 export interface BackHandlerOptions {
   /**
@@ -26,11 +29,64 @@ export interface BackHandlerOptions {
    * closes itself (returning false while closed; the shared Drawer and `useCloseOnBack` do this).
    */
   overlay?: boolean;
+  /**
+   * Priority tier (`overlay -> page -> pageFallback -> root`). Defaults to `'page'` (or `'overlay'`
+   * when `overlay: true`).
+   */
+  tier?: BackHandlerTier;
 }
 
-const handlers: BackHandler[] = [];
 const overlayHandlers: BackHandler[] = [];
+const handlers: BackHandler[] = [];
+const pageFallbackHandlers: BackHandler[] = [];
+const rootHandlers: BackHandler[] = [];
 let initialized = false;
+
+/** How long after a swipe lets go that iOS's own late back still belongs to it, in ms. */
+const RELEASE_GRACE_MS = 500;
+// True from the moment a swipe goes sideways until it has settled, and briefly after.
+let swipeHeld = false;
+let swipeReleasedAt = -Infinity;
+
+export function holdEdgeSwipe(): void {
+  swipeHeld = true;
+}
+
+export function releaseEdgeSwipe(): void {
+  swipeHeld = false;
+  swipeReleasedAt = performance.now();
+}
+
+/**
+ * True while an edge swipe driven in JS is under the finger or settling. The native edge
+ * recognizer (`AppViewController`) also sends a back as the finger lifts; back handlers take that
+ * one and do nothing while this is true, since the swipe goes back itself. Without the check that
+ * back navigated at once and the page jumped instead of following the finger.
+ */
+export function edgeSwipeOwnsGesture(): boolean {
+  return swipeHeld || performance.now() - swipeReleasedAt < RELEASE_GRACE_MS;
+}
+
+/** Tests only: forget a swipe an earlier test left inside its grace window. */
+export function _resetEdgeSwipeOwnershipForTest(): void {
+  swipeHeld = false;
+  swipeReleasedAt = -Infinity;
+}
+
+function handlersForTier(options: BackHandlerOptions): BackHandler[] {
+  const tier: BackHandlerTier = options.overlay ? 'overlay' : (options.tier ?? 'page');
+  switch (tier) {
+    case 'overlay':
+      return overlayHandlers;
+    case 'pageFallback':
+      return pageFallbackHandlers;
+    case 'root':
+      return rootHandlers;
+    case 'page':
+    default:
+      return handlers;
+  }
+}
 
 /**
  * Initialize the mobile back button listener.
@@ -43,26 +99,41 @@ export async function initMobileBackHandler(): Promise<void> {
 
   initialized = true;
 
-  await App.addListener('backButton', () => {
-    // Overlays first, then pages; most recently registered first within each tier.
-    for (const tier of [overlayHandlers, handlers]) {
+  await App.addListener('backButton', event => {
+    const android = isAndroid();
+    if (!android && backgroundLockPending.get()) return;
+
+    const source =
+      !android &&
+      typeof event === 'object' &&
+      event !== null &&
+      'source' in event &&
+      event.source === 'edge_swipe' &&
+      isIOS()
+        ? 'edge_swipe'
+        : undefined;
+
+    // Overlays -> pages -> page fallbacks -> root; most recently registered first within each tier.
+    for (const tier of [overlayHandlers, handlers, pageFallbackHandlers, rootHandlers]) {
       for (let i = tier.length - 1; i >= 0; i--) {
         const handler = tier[i];
         /* c8 ignore next -- defensive guard for sparse array, mobile-only */ if (!handler) continue;
-        const result = handler();
+        const result = tier !== overlayHandlers && source ? handler(source) : handler();
         if (result === true) {
           // Handler consumed the event
           return;
         }
       }
+      if (tier === overlayHandlers && source === 'edge_swipe' && edgeSwipeOwnsGesture()) {
+        return;
+      }
     }
 
     // No handler consumed the event
-    if (isAndroid()) {
+    if (android) {
       // On Android, minimize the app (go to home screen)
       App.minimizeApp();
     }
-    // On iOS, do nothing (swipe gesture already handled by system if we get here)
   });
 }
 
@@ -92,7 +163,7 @@ export async function initMobileBackHandler(): Promise<void> {
  * ```
  */
 export function registerMobileBackHandler(handler: BackHandler, options: BackHandlerOptions = {}): () => void {
-  const tier = options.overlay ? overlayHandlers : handlers;
+  const tier = handlersForTier(options);
   tier.push(handler);
 
   return () => {

@@ -29,6 +29,10 @@ interface BuildReceiptRowsArgs {
   route?: string;
   /** Optional sub-line under the "Route" value (e.g. "Via Epoch"). */
   routeSub?: string;
+  /** The faucet the amount is in, for its logo; omitted draws no logo. */
+  amountFaucetId?: string;
+  /** The faucet the fee was paid in (the native asset when the row names none). */
+  feeFaucetId?: string;
 }
 
 /**
@@ -49,7 +53,9 @@ export const buildReceiptRows = (
     txHash,
     onViewExplorer,
     route,
-    routeSub
+    routeSub,
+    amountFaucetId,
+    feeFaucetId
   }: BuildReceiptRowsArgs
 ): ReceiptRow[] => {
   const rows: ReceiptRow[] = [];
@@ -59,7 +65,8 @@ export const buildReceiptRows = (
       label: destinationLabel ?? t('to'),
       // In full: the receipt is where the user confirms where the funds went.
       value: destinationAddress,
-      stacked: true
+      // A step smaller than the other values, so an account address keeps to one line.
+      valueClassName: 'text-[14px] leading-5'
     });
   }
 
@@ -74,7 +81,8 @@ export const buildReceiptRows = (
   if (amountText) {
     rows.push({
       label: amountLabel ?? t('totalPaid', { defaultValue: 'Total Paid' }),
-      value: amountText
+      value: amountText,
+      token: amountFaucetId !== undefined ? { faucetId: amountFaucetId } : undefined
     });
   }
 
@@ -84,7 +92,8 @@ export const buildReceiptRows = (
   if (feeText) {
     rows.push({
       label: t('networkFee'),
-      value: feeText
+      value: feeText,
+      token: feeFaucetId !== undefined ? { faucetId: feeFaucetId } : undefined
     });
   }
 
@@ -111,10 +120,12 @@ export const buildReceiptRows = (
 export const bridgeRouteValue = (t: TFn, provider: IBridgeProvider): string =>
   provider === 'epoch'
     ? t('bridgeRouteViaEpoch', { defaultValue: 'Via Epoch' })
-    : t('bridgeRouteViaAgglayer', { defaultValue: 'Via Agglayer' });
+    : provider === 'near-intents'
+      ? t('bridgeRouteViaOneClick', { defaultValue: 'Via 1Click' })
+      : t('bridgeRouteViaAgglayer', { defaultValue: 'Via Agglayer' });
 
 /** Human speed label used as the "Route" row value, by provider. */
 export const bridgeSpeedLabel = (t: TFn, provider: IBridgeProvider): string =>
-  provider === 'epoch'
+  provider === 'epoch' || provider === 'near-intents'
     ? t('bridgeSpeedFast', { defaultValue: 'Fast' })
     : t('bridgeSpeedSlow', { defaultValue: 'Slow' });

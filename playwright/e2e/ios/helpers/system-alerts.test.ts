@@ -250,46 +250,6 @@ describe('createNotificationAlertGate', () => {
 
       expect(looks).toBe(1);
     });
-
-    it('settles the prompt: waits for the request, taps the alert and reports the answer', async () => {
-      let taps = 0;
-      let polls = 0;
-      let gate: Gate | undefined;
-      const dismiss = async (): Promise<boolean> => {
-        taps += 1;
-        gate?.observeConsole(answered(14));
-        return true;
-      };
-      gate = createNotificationAlertGate('udid', {
-        ...quiet,
-        promptPollMs: 0,
-        dismiss,
-        sleep: async (): Promise<void> => {
-          polls += 1;
-          if (polls === 2) gate?.observeConsole(asked(14));
-        }
-      });
-
-      await expect(gate.settlePrompt(60_000)).resolves.toEqual({ answered: true });
-      expect(taps).toBe(1);
-    });
-
-    it('reports that the app never asked when no request arrives in time', async () => {
-      const gate = createNotificationAlertGate('udid', { ...noWait, dismiss: async () => false });
-
-      await expect(gate.settlePrompt(0)).resolves.toMatchObject({ answered: false, reason: 'not-asked' });
-    });
-
-    it('reports an asked but unanswered prompt apart from one that was never asked', async () => {
-      const gate = createNotificationAlertGate('udid', { ...noWait, dismiss: async () => false });
-      gate.observeConsole(asked(15));
-
-      await expect(gate.settlePrompt(0)).resolves.toMatchObject({
-        answered: false,
-        reason: 'not-answered',
-        detail: expect.stringContaining('0 tap(s)')
-      });
-    });
   });
 
   describe('when idb fails', () => {
@@ -317,7 +277,7 @@ describe('createNotificationAlertGate', () => {
       expect(dismiss).toHaveBeenCalledTimes(3);
     });
 
-    it("gives up after the reconnect, and the settled prompt carries idb's own error", async () => {
+    it('logs the native error and skips later looks after giving up', async () => {
       const logs: string[] = [];
       const dismiss = jest.fn(async (): Promise<boolean> => {
         throw idbError();
@@ -334,11 +294,8 @@ describe('createNotificationAlertGate', () => {
       });
       gate.observeConsole('%cnative %cLocalNotifications.requestPermissions (#16)');
 
-      await expect(gate.settlePrompt(60_000)).resolves.toMatchObject({
-        answered: false,
-        reason: 'idb-unavailable',
-        detail: expect.stringContaining('companion for udid is not reachable')
-      });
+      await gate.beforeCapture();
+      await gate.beforeCapture();
       expect(reconnect).toHaveBeenCalledTimes(1);
       expect(dismiss).toHaveBeenCalledTimes(4);
       expect(logs.some(message => message.includes('giving up') && message.includes('not reachable'))).toBe(true);
@@ -367,12 +324,12 @@ describe('createNotificationAlertGate', () => {
       const backgroundLook = gate.beforeCapture();
       await Promise.resolve();
       gate.observeConsole('%cnative %cLocalNotifications.requestPermissions (#17)');
-      const settled = gate.settlePrompt(60_000);
+      const pendingCapture = gate.beforeCapture();
       finishReconnect();
-      await backgroundLook;
+      await Promise.all([backgroundLook, pendingCapture]);
 
-      await expect(settled).resolves.toEqual({ answered: true });
       expect(reconnect).toHaveBeenCalledTimes(1);
+      expect(dismiss).toHaveBeenCalledTimes(3);
     });
 
     it('reconnects after the first call idb answers only by timing out', async () => {

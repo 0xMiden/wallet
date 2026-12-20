@@ -40,15 +40,23 @@ jest.mock('lib/explore-config/runtime', () => ({
 jest.mock('lib/mobile/useMobileBackHandler', () => ({ useMobileBackHandler: () => undefined }));
 
 jest.mock('components/DeadletteredNotesNotice', () => ({ DeadletteredNotesNotice: () => null }));
+jest.mock('app/templates/history/ActivityGroupedHistory', () => ({ ActivityGroupedHistory: () => null }));
 jest.mock('app/templates/history/ActivityPendingHistory', () => ({ ActivityPendingHistory: () => null }));
 jest.mock('lib/miden/front', () => ({ useAccount: () => ({ publicKey: 'test-public-key' }) }));
+jest.mock('lib/miden/front/client', () => ({
+  useMidenContext: () => ({ refreshBackup: () => Promise.resolve('disabled') })
+}));
 jest.mock('lib/miden-chain/effective-endpoints', () => ({
   getEffectiveRpcUrl: () => 'https://rpc.example',
   getEffectiveNetworkName: () => 'testnet'
 }));
 jest.mock('lib/woozie', () => ({
+  HistoryAction: { Push: 'pushstate', Replace: 'replacestate' },
+  goBack: jest.fn(),
+  listen: () => () => undefined,
+  createLocationState: () => ({ historyPosition: 0, href: '/history' }),
   navigate: jest.fn(),
-  useLocation: () => ({ pathname: '/history', hash: '', search: '' })
+  useLocation: () => ({ pathname: '/history', hash: '', search: '', historyPosition: 0 })
 }));
 
 const originalScrollIntoView = HTMLElement.prototype.scrollIntoView;
@@ -59,6 +67,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  localStorage.removeItem('activity_view_setting');
   HTMLElement.prototype.scrollIntoView = originalScrollIntoView;
 });
 
@@ -110,6 +119,7 @@ it('draws Activity, Explore and the shared component as one band, class for clas
   };
   explore.unmount();
 
+  localStorage.setItem('activity_view_setting', 'list');
   const activity = render(<AllHistory />);
   const activityBand = band(activity.container);
   const activityClasses = {
@@ -137,16 +147,16 @@ it('draws Activity, Explore and the shared component as one band, class for clas
   // margin, then a scrolling filter row at that margin with 6px of its own.
   expect(ref.header.className).toContain('h-14');
   expect(ref.header.className).not.toMatch(/border/);
-  expect(ref.rule).toHaveClass('mx-4', 'mb-2', 'h-1', 'rounded-full', 'bg-fill');
+  expect(ref.rule).toHaveClass('mx-4', 'mb-3', 'h-1', 'rounded-full', 'bg-fill');
   expect(ref.row).toHaveClass('overflow-x-auto', 'px-4', 'py-1');
   expect(ref.row.className).not.toMatch(/(^|\s)bg-/);
 
   // Every item is an outlined pill; the selected one carries the bottom nav's raised bubble,
-  // an accessible accent tint and ink, over a transparent border of the same width.
+  // the solid accent and its `on` label, over a transparent border of the same width.
   const bubble = (item: HTMLElement) => item.querySelector('[data-slot="motion-highlight"]');
-  expect(bubble(ref.selected)).toHaveClass('bg-accent-tint', 'shadow-raised');
+  expect(bubble(ref.selected)).toHaveClass('bg-accent-primary', 'shadow-raised');
   expect(bubble(ref.unselected)).toBeNull();
-  expect(ref.selected).toHaveClass('h-10', 'rounded-full', 'border', 'border-transparent', 'text-accent-tint-ink');
+  expect(ref.selected).toHaveClass('h-10', 'rounded-full', 'border', 'border-transparent', 'text-accent-brand-on');
   expect(ref.unselected).toHaveClass('border', 'border-hairline', 'bg-page', 'text-ink');
 
   ref.unmount();
@@ -154,11 +164,11 @@ it('draws Activity, Explore and the shared component as one band, class for clas
 
 it('gives every tab root the same rule, drawn by the header rather than the page', async () => {
   const explore = await renderExplore();
-  expect(explore.container.querySelector('header + div')).toHaveClass('mx-4', 'mb-2', 'h-1', 'bg-fill');
+  expect(explore.container.querySelector('header + div')).toHaveClass('mx-4', 'mb-3', 'h-1', 'bg-fill');
   explore.unmount();
 
   const activity = render(<AllHistory />);
-  expect(activity.container.querySelector('header + div')).toHaveClass('mx-4', 'mb-2', 'h-1', 'bg-fill');
+  expect(activity.container.querySelector('header + div')).toHaveClass('mx-4', 'mb-3', 'h-1', 'bg-fill');
 });
 
 it('keeps Explore on the category testids and its own accessible name', async () => {

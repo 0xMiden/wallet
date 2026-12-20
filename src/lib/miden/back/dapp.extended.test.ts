@@ -16,21 +16,29 @@ import { WalletAdapterNetwork } from '@miden-sdk/miden-wallet-adapter-base';
 import PQueue from 'p-queue';
 
 import { MidenDAppMessageType, MidenDAppErrorType } from 'lib/adapter/types';
+import { DAPP_SIGN_RULE } from 'lib/miden/dapp-sign-rule';
 import * as noteQuarantine from 'lib/miden/note-quarantine';
 import { WasmClientPoisonedError } from 'lib/miden/sdk/wasm-client-poison';
 import { TransactionQueuedError } from 'lib/miden/transaction/initiate';
 import { DEFAULT_DELEGATE_PROOF } from 'lib/settings/constants';
 import { WalletStatus } from 'lib/shared/types';
+import { WalletType } from 'screens/onboarding/types';
 
 // ── Shared mocks ───────────────────────────────────────────────────
 
 const mockWithUnlocked = jest.fn(async (fn: (ctx: unknown) => unknown) => fn({ vault: {} }));
 
 let mockWalletStatus: unknown = 'Ready';
+// The unlocked store's accounts, which the sign gate reads for the account kind. A locked store lists none.
+let mockAccounts: { publicKey: string; type: string }[] = [];
 const mockStoreListeners = new Set<(state: unknown) => void>();
 jest.mock('lib/miden/back/store', () => ({
   store: {
-    getState: () => ({ currentAccount: { publicKey: 'miden-account-1' }, status: mockWalletStatus }),
+    getState: () => ({
+      currentAccount: { publicKey: 'miden-account-1' },
+      status: mockWalletStatus,
+      accounts: mockAccounts
+    }),
     // Drives `waitForUnlock`: `unlockWallet()` notifies these the way the real store's updates do.
     updates: {
       watch: (listener: (state: unknown) => void) => {
@@ -146,6 +154,14 @@ jest.mock('lib/dapp-browser/confirmation-store', () => ({
 
 jest.mock('lib/miden/back/defaults', () => ({
   intercom: { broadcast: jest.fn() }
+}));
+
+// The real module, except the hot-key commitment, which needs the SDK's key decoder. A case steers it to name
+// THIS DEVICE's signer (multi-device: the signer set can hold one hot key per device).
+const mockCommitmentFromPublicKeyHex = jest.fn<Promise<string>, [string]>();
+jest.mock('lib/secure-hot-key/commitment', () => ({
+  ...jest.requireActual('lib/secure-hot-key/commitment'),
+  commitmentFromPublicKeyHex: (publicKeyHex: string) => mockCommitmentFromPublicKeyHex(publicKeyHex)
 }));
 
 /**
@@ -316,6 +332,7 @@ beforeEach(() => {
   _resetLockedPromptCooldownsForTest();
   jest.clearAllMocks();
   mockWalletStatus = 'Ready';
+  mockAccounts = [];
   mockStoreListeners.clear();
   mockIsDesktop = false;
   // The consume approval preview is derived from the note the wallet resolves, not
@@ -627,6 +644,45 @@ describe('mobile and desktop sheets wait for the app to unlock (#1414)', () => {
       expect(mockRequestConfirmation).not.toHaveBeenCalled();
     }
   );
+
+  describe('a Guardian account, which a locked store cannot tell from a single-key one at the entry gate', () => {
+    const signRequest = (kind: 'word' | 'signingInputs') =>
+      dapp.requestSign('https://miden.xyz', {
+        type: MidenDAppMessageType.SignRequest,
+        sourcePublicKey: 'miden-account-1',
+        sourceAccountId: 'miden-account-1',
+        payload: 'aGVsbG8=',
+        kind
+      } as never);
+    const unlockAsGuardian = () => {
+      mockAccounts = [{ publicKey: 'miden-account-1', type: WalletType.Guardian }];
+      unlockWallet();
+    };
+
+    it('refuses a raw word with the sign rule once unlocked, with no sheet', async () => {
+      const call = signRequest('word');
+      const outcome = call.then(
+        () => 'resolved',
+        (err: Error) => err.message
+      );
+      await new Promise(r => setTimeout(r, 0));
+      unlockAsGuardian();
+      await expect(outcome).resolves.toContain(DAPP_SIGN_RULE);
+      expect(mockRequestConfirmation).not.toHaveBeenCalled();
+    });
+
+    it('shows arbitrary signing inputs as a message once unlocked', async () => {
+      const call = signRequest('signingInputs');
+      await new Promise(r => setTimeout(r, 0));
+      expect(mockRequestConfirmation).not.toHaveBeenCalled();
+      unlockAsGuardian();
+      await call.catch(() => undefined);
+      expect(mockRequestConfirmation).toHaveBeenCalledTimes(1);
+      const sheet = mockRequestConfirmation.mock.calls[0]![0] as { transactionMessages?: string[] };
+      const rows = sheet.transactionMessages;
+      expect(rows).toContain('Message, 1, 2, 3');
+    });
+  });
 
   it('answers a reconnect of an existing permission with no sheet once the app is unlocked', async () => {
     const call = dapp.requestPermission('https://miden.xyz', {
@@ -2191,6 +2247,124 @@ describe('requestPermission (mobile)', () => {
       } as never)
     ).rejects.toThrow(MidenDAppErrorType.NotGranted);
     expectAskedAgainWith('Account not found');
+  });
+});
+
+// ── Connect hands the dApp THIS DEVICE's hot key (multi-device) ────
+
+describe('requestPermission (mobile) picks the signer by membership, never by slot', () => {
+  // An added device follows the earlier devices in the signer set, so slot 0 is another device's key.
+  const OTHER_DEVICE_BYTES = new Uint8Array(32).fill(0xcd);
+  const OWN_DEVICE_BYTES = new Uint8Array(32).fill(0xab);
+  const OWN_HOT_PUBLIC_KEY = `02${'11'.repeat(32)}`;
+  const signer = (bytes: Uint8Array) => ({
+    serialize: () => bytes,
+    toHex: () => `0x${Buffer.from(bytes).toString('hex')}`
+  });
+  const b64 = (bytes: Uint8Array) => Buffer.from(bytes).toString('base64');
+
+  const mockFetchAccounts = jest.fn<Promise<Array<{ publicKey: string; hotPublicKey?: string }>>, []>();
+
+  const connect = (origin: string) =>
+    dapp.requestPermission(origin, {
+      type: MidenDAppMessageType.PermissionRequest,
+      appMeta: { name: 'Multi Device Dapp' },
+      network: WalletAdapterNetwork.Testnet
+    });
+
+  beforeEach(() => {
+    mockCommitmentFromPublicKeyHex.mockReset().mockResolvedValue(`0x${Buffer.from(OWN_DEVICE_BYTES).toString('hex')}`);
+    mockFetchAccounts
+      .mockReset()
+      .mockResolvedValue([{ publicKey: 'miden-account-1', hotPublicKey: OWN_HOT_PUBLIC_KEY }]);
+    mockWithUnlocked.mockImplementation(async (fn: (ctx: unknown) => unknown) =>
+      fn({ vault: { fetchAccounts: mockFetchAccounts } })
+    );
+    mockGetAccount.mockResolvedValue({
+      getPublicKeyCommitments: () => [signer(OTHER_DEVICE_BYTES), signer(OWN_DEVICE_BYTES)]
+    });
+  });
+
+  it("returns this device's hot key when another device holds slot 0", async () => {
+    const res = await connect('https://multi-device-1.xyz');
+
+    expect(res.publicKey).toBe(b64(OWN_DEVICE_BYTES));
+    expect(mockCommitmentFromPublicKeyHex).toHaveBeenCalledWith(OWN_HOT_PUBLIC_KEY);
+    expect((storageState[STORAGE_KEY] as Record<string, unknown>)['https://multi-device-1.xyz']).toEqual([
+      expect.objectContaining({ accountId: 'miden-account-1', publicKey: b64(OWN_DEVICE_BYTES) })
+    ]);
+  });
+
+  it('keeps the signer order when the wallet record has no hot key', async () => {
+    mockFetchAccounts.mockResolvedValue([{ publicKey: 'miden-account-1' }]);
+
+    const res = await connect('https://multi-device-2.xyz');
+
+    expect(res.publicKey).toBe(b64(OTHER_DEVICE_BYTES));
+    expect(mockCommitmentFromPublicKeyHex).not.toHaveBeenCalled();
+  });
+
+  it('does not use the hot key of another wallet account', async () => {
+    mockFetchAccounts.mockResolvedValue([{ publicKey: 'miden-account-2', hotPublicKey: OWN_HOT_PUBLIC_KEY }]);
+
+    const res = await connect('https://multi-device-3.xyz');
+
+    expect(res.publicKey).toBe(b64(OTHER_DEVICE_BYTES));
+    expect(mockCommitmentFromPublicKeyHex).not.toHaveBeenCalled();
+  });
+
+  it('falls back to the signer order when the commitment cannot be derived', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    mockCommitmentFromPublicKeyHex.mockRejectedValue(new Error('unexpected public key length 3 (expected 33)'));
+    try {
+      const res = await connect('https://multi-device-4.xyz');
+
+      expect(res.publicKey).toBe(b64(OTHER_DEVICE_BYTES));
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining('Could not derive this device hot-key commitment'),
+        expect.any(Error)
+      );
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  // A trap leaves the WASM instance unusable: it is not "this key does not decode", so it reaches the
+  // connect's own failure path instead of quietly choosing a signer by order.
+  it('does not fall back to the signer order on a WebAssembly trap', async () => {
+    const trap = new WebAssembly.RuntimeError('unreachable');
+    mockCommitmentFromPublicKeyHex.mockRejectedValue(trap);
+    approveThenDeny();
+
+    await expect(connect('https://multi-device-trap.xyz')).rejects.toThrow(MidenDAppErrorType.NotGranted);
+    expectAskedAgainWith('unreachable');
+    expect(storageState[STORAGE_KEY]?.['https://multi-device-trap.xyz' as never]).toBeUndefined();
+  });
+
+  it('falls back to the signer order when the wallet accounts cannot be read', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    mockFetchAccounts.mockRejectedValue(new Error('vault read failed'));
+    try {
+      const res = await connect('https://multi-device-5.xyz');
+
+      expect(res.publicKey).toBe(b64(OTHER_DEVICE_BYTES));
+      expect(mockGetAccount).toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('reads the hot key before it takes the WASM lock, outside the hold', async () => {
+    let readInsideHold = false;
+    mockFetchAccounts.mockImplementation(async () => {
+      readInsideHold = currentWasmHold !== null;
+      return [{ publicKey: 'miden-account-1', hotPublicKey: OWN_HOT_PUBLIC_KEY }];
+    });
+
+    await connect('https://multi-device-6.xyz');
+
+    expect(mockFetchAccounts).toHaveBeenCalledTimes(1);
+    expect(readInsideHold).toBe(false);
   });
 });
 

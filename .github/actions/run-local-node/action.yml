@@ -363,7 +363,18 @@ runs:
         else
           namespace=local-node-install-$ARCH
         fi
-        echo "key=${namespace}-${REV}-fee${FEE}${PROTOCOL_SUFFIX}-rust1.98.0" >> "$GITHUB_OUTPUT"
+        # Keep stock entries warm. Linked builds use the job's compiler after removing checkout pins.
+        compiler_suffix=-rust1.98.0
+        if [ -n "$PROTOCOL_SUFFIX" ]; then
+          rustc_line=$(cd "$RUNNER_TEMP" && rustc --version)
+          if [[ "$rustc_line" =~ ^rustc[[:space:]]([0-9]+\.[0-9]+\.[0-9]+)([[:space:]]|$) ]]; then
+            compiler_suffix="-rust${BASH_REMATCH[1]}"
+          else
+            echo "::error title=run-local-node::Expected an exact Rust release version for the linked node cache."
+            exit 1
+          fi
+        fi
+        echo "key=${namespace}-${REV}-fee${FEE}${PROTOCOL_SUFFIX}${compiler_suffix}" >> "$GITHUB_OUTPUT"
     - name: Restore node build
       id: node_cache
       uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4

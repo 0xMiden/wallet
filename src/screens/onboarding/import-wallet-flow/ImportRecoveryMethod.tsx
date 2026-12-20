@@ -47,6 +47,7 @@ export interface ImportRecoveryMethodScreenProps {
   /** The last lookup failure's display text; `undefined`/`null` for none. */
   error?: string | null;
   errorId?: UserErrorId | null;
+  failedGuardianEndpoint?: string;
   /** Guardian auto-detection progress. Omitted => classic manual picker. */
   probe?: GuardianProbeState;
   /**
@@ -72,6 +73,7 @@ export interface ImportRecoveryMethodScreenProps {
 export const ImportRecoveryMethodScreen: React.FC<ImportRecoveryMethodScreenProps> = ({
   error,
   errorId = 'raw_import_recovery_lookup_failed',
+  failedGuardianEndpoint,
   probe,
   guardianOnly = false,
   network,
@@ -86,17 +88,24 @@ export const ImportRecoveryMethodScreen: React.FC<ImportRecoveryMethodScreenProp
   // network with none starts on the public account.
   const [defaultEndpoint] = useState<string>(() => getGuardianOptionsForNetwork(network)[0]?.endpoint ?? '');
   const guardianIsDefault = defaultEndpoint !== '';
+  const initialEndpoint = failedGuardianEndpoint ?? defaultEndpoint;
   const [selected, setSelected] = useState<WalletType>(
-    guardianIsDefault || guardianOnly ? WalletType.Guardian : WalletType.OnChain
+    initialEndpoint !== '' || guardianOnly ? WalletType.Guardian : WalletType.OnChain
   );
-  const [endpointInput, setEndpointInput] = useState<string>(defaultEndpoint);
-  const [isCustomizing, setIsCustomizing] = useState(false);
+  const [endpointInput, setEndpointInput] = useState(initialEndpoint);
+  const [isCustomizing, setIsCustomizing] = useState(
+    () =>
+      failedGuardianEndpoint !== undefined &&
+      !getGuardianOptionsForNetwork(network).some(option =>
+        sameGuardianEndpoint(failedGuardianEndpoint, option.endpoint)
+      )
+  );
   const [dirty, setDirty] = useState(false);
   const [escapeHatchVisible, setEscapeHatchVisible] = useState(false);
   // Once the user picks an endpoint themselves, a probe result that lands
   // afterwards must not silently overwrite their choice — and Continue must
   // work immediately, without waiting for the probe to settle.
-  const [userOverrodeEndpoint, setUserOverrodeEndpoint] = useState(false);
+  const [userOverrodeEndpoint, setUserOverrodeEndpoint] = useState(failedGuardianEndpoint !== undefined);
   // A public import creates an account from the phrase when none exists, so it waits for this tick.
   const [reusedPhraseAcknowledged, setReusedPhraseAcknowledged] = useState(false);
 
@@ -298,7 +307,7 @@ export const ImportRecoveryMethodScreen: React.FC<ImportRecoveryMethodScreenProp
     ) : null;
 
   const renderGuardianBody = () => {
-    if (isProbing) {
+    if (isProbing && failedGuardianEndpoint === undefined) {
       return (
         <>
           <div className="flex items-center gap-2 px-1" data-testid="guardian-probe-spinner">

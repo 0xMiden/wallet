@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 
 import { useTranslation } from 'react-i18next';
 
@@ -10,6 +10,7 @@ import { ListGroup } from 'components/ui/ListGroup';
 import { ListRow } from 'components/ui/ListRow';
 import { SearchInput } from 'components/ui/SearchInput';
 import { SubPageLayout, SubPageSection } from 'components/ui/SubPageLayout';
+import { useMidenContext } from 'lib/miden/front/client';
 import { useFilteredContacts } from 'lib/miden/front/use-filtered-contacts.hook';
 import { WalletContact } from 'lib/shared/types';
 import { navigate } from 'lib/woozie';
@@ -39,7 +40,16 @@ function avatarFor(contact: WalletContact): React.ReactNode {
 const AddressBook: React.FC = () => {
   const { t } = useTranslation();
   const { allContacts } = useFilteredContacts();
+  const { refreshBackup } = useMidenContext();
+  // The address book opening is the one event that reads the backup's contacts (architecture doc
+  // 7.3). A merged list lands in the settings, which `useFilteredContacts` follows.
+  useEffect(() => {
+    refreshBackup('address-book').catch(error =>
+      console.warn('[AddressBook] the backup contacts refresh failed:', error)
+    );
+  }, [refreshBackup]);
   const [searchQuery, setSearchQuery] = useState('');
+  const [searching, setSearching] = useState(false);
   const query = searchQuery.trim().toLowerCase();
 
   const { contacts, accounts } = useMemo(() => {
@@ -55,23 +65,34 @@ const AddressBook: React.FC = () => {
   return (
     <SubPageLayout
       data-testid="address-book"
+      // While the search has focus the keyboard is up: New contact stays behind it, as iOS's own
+      // search screens do, instead of riding the keyboard and cutting the results in half.
       footer={
-        <Button
-          title={t('newContact')}
-          variant={ButtonVariant.Secondary}
-          onClick={() => navigate(NEW_CONTACT_PATH)}
-          data-testid="address-book-new-contact"
-          className="flex-1 max-w-none"
-        />
+        searching ? undefined : (
+          <Button
+            title={t('newContact')}
+            variant={ButtonVariant.Secondary}
+            onClick={() => navigate(NEW_CONTACT_PATH)}
+            data-testid="address-book-new-contact"
+            className="flex-1 max-w-none"
+          />
+        )
       }
     >
-      <SearchInput
-        value={searchQuery}
-        onChange={setSearchQuery}
-        placeholder={t('searchContacts')}
-        data-testid="address-book-search"
+      <div
         className="shrink-0"
-      />
+        onFocus={() => setSearching(true)}
+        onBlur={e => {
+          if (!e.currentTarget.contains(e.relatedTarget)) setSearching(false);
+        }}
+      >
+        <SearchInput
+          value={searchQuery}
+          onChange={setSearchQuery}
+          placeholder={t('searchContacts')}
+          data-testid="address-book-search"
+        />
+      </div>
 
       {nothingFound ? (
         <EmptyState icon={IconName.ContactsBook} title={t('noContactsFound')} data-testid="address-book-no-results" />

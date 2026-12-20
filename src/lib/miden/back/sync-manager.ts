@@ -1,5 +1,6 @@
 import browser from 'webextension-polyfill';
 
+import { SIDEBAR_SYNC_VAULT_KEY, sidebarVaultProof } from 'lib/extension/sidebar-home-cache';
 import { getMessage } from 'lib/i18n';
 import { classifySyncError, isLikelyNetworkError } from 'lib/miden/activity/connectivity-classify';
 import { clearReachabilityIssues, markConnectivityIssue } from 'lib/miden/activity/connectivity-state';
@@ -7,7 +8,11 @@ import { beginBalanceSnapshot } from 'lib/miden/balance-snapshot';
 import { isWorthClaiming, noteUnknownClaimFloor, totalClaimableAmount } from 'lib/miden/fees/spendable';
 import { getQuarantinedNoteIds } from 'lib/miden/note-quarantine';
 import {
+  checkStorage,
   getWalletStorageFailure,
+  isStorageStalled,
+  isStorageStalledError,
+  isStorageStalledNow,
   markWalletStorageUnavailable,
   observeWalletStorageError,
   WalletStorageUnavailableError
@@ -40,10 +45,10 @@ import { mergeAndPersistSeenNoteIds } from './note-checker-storage';
 import { isRotationPendingAccount } from './rotation-pending';
 import { isUnlocked, store } from './store';
 import { Vault } from './vault';
-import { getBech32AddressFromAccountId, sameWalletAccountId } from '../sdk/helpers';
+import { sameWalletAccountId } from '../sdk/helpers';
 import { getCurrentWasmLockHold, getMidenClient, withWasmClientLock, type WasmLockHold } from '../sdk/miden-client';
 import { isSyncWatchdogEviction, WASM_LOCK_SYNC_WATCHDOG_MS, WasmClientPoisonedError } from '../sdk/wasm-client-poison';
-import { localSwapOrders } from '../swap/classification';
+import { isHeldBackPeerSwapPayback, isPeerSwapPayback, localSwapOrders, swapOrderIdsOf } from '../swap/classification';
 import type { RecoveredSwapOrderRef } from '../swap/recovered-order';
 import {
   checkRefusedRecoveredOrders,
@@ -52,6 +57,7 @@ import {
   type PreparedPswapReclaim,
   reconcileSwapOrderNotes
 } from '../swap/settlement';
+import { startSolverOrderPosts } from '../swap/solver-order-posts';
 import { ClaimFeeRefusedError } from '../transaction/claim-fee';
 import { chunkAutoConsumeBatch } from '../transaction/constants';
 import { getNoteHoldingTransactions } from '../transaction/get';
@@ -192,7 +198,7 @@ export function doSync(force = false): Promise<void> {
   // coalescing, nor the circuit breaker, nor the #777 fuse - which can hold this realm off the
   // node for 30 minutes at a time - has any business gating it. Self-throttled and fire-and-forget,
   // so it can neither slow a sync nor fail one.
-  void runTrimTick();
+  if (!isStorageStalled()) void runTrimTick();
 
   if (inFlight) {
     if (!force) return inFlight;
@@ -224,6 +230,11 @@ async function runSync(force: boolean): Promise<void> {
     // The `miden-sync` alarm can fire before start() has loaded the override; until then the note scope below and
     // the state sent to the offscreen document would be the build's network (#1482).
     await whenEndpointOverridesLoaded();
+    // Every step below reads IndexedDB; with the browser's backend not answering each one would park forever.
+    if (await isStorageStalledNow()) {
+      broadcastSyncCompleted();
+      return;
+    }
     // Skip if wallet not set up
     const vault = await getVault();
     const exists = await vault.isExist();
@@ -277,7 +288,7 @@ async function runSync(force: boolean): Promise<void> {
           }
           await withTimeout(midenClientProxy.syncState(), SYNC_TIMEOUT_MS);
         },
-        inlineWasm ? { watchdogMs: WASM_LOCK_SYNC_WATCHDOG_MS, label: 'sw-sync' } : undefined
+        inlineWasm ? { watchdogMs: WASM_LOCK_SYNC_WATCHDOG_MS, label: 'sw-sync' } : { label: 'sw-sync' }
       );
       consecutiveSyncFailures = 0;
       syncSucceededAt = Date.now();
@@ -293,6 +304,20 @@ async function runSync(force: boolean): Promise<void> {
       // health and is owned by withProverFallback.
       clearReachabilityIssues();
     } catch (err) {
+      // A stalled IndexedDB is the browser's fault, not the node's (#2148): no failure streak, breaker window or
+      // connectivity banner, and nothing below may touch storage. The 30 s timeout fires before the offscreen
+      // deadline reports the stall, so a timeout is checked against the probe here.
+      // A sync timeout, or on the inline path a watchdog eviction, is probed afresh: the cached flag is false after a
+      // healthy start, and a stall must not feed the node-failure streak.
+      if (
+        isStorageStalledError(err) ||
+        ((isSyncWatchdogEviction(err) || /sync timeout/i.test(String((err as any)?.message ?? err))) &&
+          (await checkStorage()))
+      ) {
+        console.warn('[SyncManager] sync skipped: browser storage is not answering');
+        broadcastSyncCompleted();
+        return;
+      }
       consecutiveSyncFailures++;
       // The FUSE (#777), same rule and constants as the mobile/desktop loop, because
       // this realm needs it for the same reason: after an eviction the SDK still
@@ -455,6 +480,10 @@ async function runSync(force: boolean): Promise<void> {
       // Loaded once per sync and threaded into classify + reconcile below —
       // localSwapOrders is an unindexed full scan of the transactions table.
       const swapOrderRows = await localSwapOrders(accountPubKey);
+      const ownSwapOrderIds = swapOrderIdsOf(swapOrderRows);
+      // The order posts to the solver are plain HTTP with no WASM lock; the lap does not wait for them. They need no
+      // unlocked vault, because a post signs nothing.
+      startSolverOrderPosts(swapOrderRows);
 
       // Block numbers only name blocks on the endpoint the notes are read from.
       const notesScope = getEffectiveRpcUrl();
@@ -471,7 +500,7 @@ async function runSync(force: boolean): Promise<void> {
       let notesReadHold: WasmLockHold | null = null;
       // Set by the hold below; read only once it has resolved, so an evicted hold's late write never reaches the check.
       let refusedRecoveredOrders: RecoveredSwapOrderRef[] = [];
-      const { parsedNotes, vaultAssets, noteBlocks, balanceSnapshot, zeroFillReclaims } = await withWasmClientLock(
+      const notesRead = await withWasmClientLock(
         async hold => {
           notesReadHold = hold;
           const client = await getMidenClient();
@@ -481,7 +510,8 @@ async function runSync(force: boolean): Promise<void> {
               vaultAssets: [] as SerializedVaultAsset[],
               noteBlocks: new Map<string, number>(),
               balanceSnapshot: undefined,
-              zeroFillReclaims: new Map<string, PreparedPswapReclaim>()
+              zeroFillReclaims: new Map<string, PreparedPswapReclaim>(),
+              filledOrderIds: new Set<string>()
             };
           // The client build is an await, and on the inline path it can be the long one
           // (a genesis fetch against a parked node). If this hold was evicted while it
@@ -536,7 +566,7 @@ async function runSync(force: boolean): Promise<void> {
             settlementNowSeconds,
             isUnlocked(store.getState())
           );
-          const { classified: swapOrders, zeroFillReclaims } = settlementSnapshot;
+          const { classified: swapOrders, zeroFillReclaims, filledOrderIds } = settlementSnapshot;
           refusedRecoveredOrders = settlementSnapshot.refusedRecoveredOrders;
           stillOurs('after the swap-order lineage read');
           // Inclusion block of each note, dated once this hold has released the client (below).
@@ -561,6 +591,7 @@ async function runSync(force: boolean): Promise<void> {
                 noteType: note.noteType !== undefined ? toNoteTypeString(note.noteType) : 'unknown',
                 recallableAtMs: note.recallableAtMs,
                 standardPayment: note.standardPayment,
+                peerSwapPayback: isPeerSwapPayback(note, ownSwapOrderIds) ? true : undefined,
                 carriesMoreAssets: note.assets.length > 1,
                 swapOrder: swapOrders.get(noteId)
               };
@@ -570,46 +601,37 @@ async function runSync(force: boolean): Promise<void> {
             // is consumable by anyone, and is not a payment to this account (#2118).
             .filter((note): note is SerializedConsumableNote => note !== null && isOwnClaimableNote(note));
 
-          // Read vault assets
           const finishSnapshot = beginBalanceSnapshot();
-          const account = await midenClientProxy.getAccount(accountPubKey);
-          // Before touching the returned Account: `vault().fungibleAssets()` is a WASM
-          // call on an object borrowed from the client's RefCell, so reading it after an
-          // eviction is the double borrow, not merely a stale read.
-          stillOurs('after the account read');
-          if (
-            !account &&
-            store.getState().accounts.some(entry => sameWalletAccountId(entry.publicKey, accountPubKey))
-          ) {
+          const vault = await midenClientProxy.getBalanceVaultSnapshot(accountPubKey, step =>
+            stillOurs('inside the balance vault read', step)
+          );
+          stillOurs('after the balance vault read');
+          if (!vault && store.getState().accounts.some(entry => sameWalletAccountId(entry.publicKey, accountPubKey))) {
             await markWalletStorageUnavailable();
             throw new WalletStorageUnavailableError();
-          }
-          const assets: SerializedVaultAsset[] = [];
-          if (account) {
-            const fungibleAssets = account.vault().fungibleAssets();
-            for (const asset of fungibleAssets) {
-              assets.push({
-                faucetId: getBech32AddressFromAccountId(asset.faucetId()),
-                amountBaseUnits: asset.amount().toString()
-              });
-            }
           }
 
           return {
             parsedNotes: notes,
-            vaultAssets: assets,
+            vaultAssets: vault?.vaultAssets ?? [],
             noteBlocks,
-            balanceSnapshot: finishSnapshot(account),
-            zeroFillReclaims
+            balanceSnapshot: finishSnapshot(vault?.accountNonce),
+            zeroFillReclaims,
+            filledOrderIds
           };
         },
-        inlineWasm ? { watchdogMs: WASM_LOCK_SYNC_WATCHDOG_MS, label: 'sw-notes-read' } : undefined
+        {
+          label: 'sw-notes-read',
+          queueKind: 'note-refresh',
+          ...(inlineWasm ? { watchdogMs: WASM_LOCK_SYNC_WATCHDOG_MS } : {})
+        }
       ).catch((err: unknown) => {
         observeWalletStorageError(err);
         // A zero-fill build this hold's eviction abandoned books its own key; no other failure of the read is booked.
         noteZeroFillBuildHoldFailure(notesReadHold, err);
         throw err;
       });
+      const { parsedNotes, vaultAssets, noteBlocks, balanceSnapshot, zeroFillReclaims, filledOrderIds } = notesRead;
 
       // A recovered order whose cancel the hold refused is asked about on the node now that the hold is released, here
       // as well as on a page: only an open page closed a spent one, so this realm rebuilt its cancel every lap (#1487).
@@ -716,8 +738,12 @@ async function runSync(force: boolean): Promise<void> {
             // Only a standard payment (P2ID or P2IDE) is claimed unattended. The consumable
             // list also holds other traders' public PSWAP orders on a pair tag the account
             // still tracks, and consuming one fills that order from this account's balance
-            // (#2118). A note with no flag is not claimed.
-            const candidates = nativeNotes.filter(n => !notesBeingClaimed.has(n.id) && n.standardPayment === true);
+            // (#2118). A note with no flag is not claimed. A payback of a PSWAP order that this device did not place
+            // is not claimed here: only the device that placed the order claims it unattended, so two devices of one
+            // account do not claim the same payback (the rule of `isUnattendedNativeNote` in the frontend).
+            const candidates = nativeNotes.filter(
+              n => !notesBeingClaimed.has(n.id) && n.standardPayment === true && n.peerSwapPayback !== true
+            );
             // A claim worth no more than its own fee costs the user money to collect.
             // This pass is unattended, so the wallet must not do that on their behalf;
             // while the fee is unknown it claims nothing and the notes are announced as
@@ -755,11 +781,17 @@ async function runSync(force: boolean): Promise<void> {
       }
 
       const managedAutoConsumeIds = new Set([
-        ...parsedNotes.filter(n => n.swapOrder && n.swapOrder.autoConsume !== false).map(n => n.id),
+        ...parsedNotes
+          .filter(n => n.swapOrder && (n.swapOrder.role === 'tip' || n.swapOrder.autoConsume !== false))
+          .map(n => n.id),
         ...nativeAutoConsumeNotes.map(n => n.id),
         ...heldNativeNoteIds
       ]);
-      const newIds = (await mergeAndPersistSeenNoteIds(parsedNotes.map(n => n.id))).filter(
+      // A payback of a swap that another device placed is held back from the claim list for a time
+      // (`isHeldBackPeerSwapPayback`). It is not recorded as seen while held, so it is announced only if it is still
+      // unclaimed when the hold ends.
+      const announceable = parsedNotes.filter(n => !isHeldBackPeerSwapPayback(n));
+      const newIds = (await mergeAndPersistSeenNoteIds(announceable.map(n => n.id))).filter(
         id => !managedAutoConsumeIds.has(id)
       );
 
@@ -781,7 +813,8 @@ async function runSync(force: boolean): Promise<void> {
         // fire-and-forget. `browser` gives promise + error semantics on both.
         await browser.storage.local.set({
           miden_cached_consumable_notes: parsedNotes,
-          miden_sync_data: syncData
+          miden_sync_data: syncData,
+          [SIDEBAR_SYNC_VAULT_KEY]: sidebarVaultProof(syncData)
         });
         lastPublishedSyncAt = syncData.syncedAt;
       } catch (err) {
@@ -861,7 +894,8 @@ async function runSync(force: boolean): Promise<void> {
             swapOrderRows,
             zeroFillReclaims,
             // Asked by the queue right before each claim row, so a lock landing while reconcile awaits queues none.
-            () => isUnlocked(store.getState())
+            () => isUnlocked(store.getState()),
+            filledOrderIds
           );
           if (settlement.queuedTransactionIds.length > 0) {
             const { startTransactionProcessing } = await import('./transaction-processor');
@@ -972,6 +1006,14 @@ async function runSync(force: boolean): Promise<void> {
     } catch {
       // No frontends connected
     }
+  }
+}
+
+function broadcastSyncCompleted(): void {
+  try {
+    getIntercom()!.broadcast({ type: WalletMessageType.SyncCompleted });
+  } catch {
+    // No frontends connected
   }
 }
 

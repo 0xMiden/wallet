@@ -76,6 +76,43 @@ describe('withWasmClientLock', () => {
     expect(order).toEqual(['first', 'second', 'third', 'fourth', 'fifth']);
   });
 
+  it('lets a submitted Guardian sync pass a queued note refresh once', async () => {
+    const order: string[] = [];
+    let finishHolder!: () => void;
+    const holderGate = new Promise<void>(resolve => {
+      finishHolder = resolve;
+    });
+    const holder = withWasmClientLock(async () => {
+      order.push('holder-start');
+      await holderGate;
+      order.push('holder-end');
+    });
+    const enqueue = (name: string, options?: Parameters<typeof withWasmClientLock>[1]) =>
+      withWasmClientLock(async () => {
+        order.push(name);
+      }, options);
+
+    const notes = { label: 'sw-notes-read', queueKind: 'note-refresh' as const };
+    let submitted = false;
+    const guardian = {
+      label: 'guardian-sync',
+      queueKind: () => (submitted ? ('guardian-post-submit' as const) : undefined)
+    };
+    const successor = { label: 'guardian-sync', queueKind: 'guardian-post-submit' as const };
+    const refresh = enqueue('refresh', notes);
+    const ordinary = enqueue('ordinary');
+    const pendingGuardian = enqueue('submitted', guardian);
+    submitted = true;
+    const laterGuardian = enqueue('later-submitted', successor);
+
+    await Promise.resolve();
+    expect(order).toEqual(['holder-start']);
+    finishHolder();
+    await Promise.all([holder, refresh, ordinary, pendingGuardian, laterGuardian]);
+
+    expect(order).toEqual(['holder-start', 'holder-end', 'ordinary', 'submitted', 'refresh', 'later-submitted']);
+  });
+
   it('does not allow concurrent execution', async () => {
     let concurrentCount = 0;
     let maxConcurrent = 0;
@@ -448,7 +485,7 @@ describe('getMidenClient singleton', () => {
       expect(newer).toHaveBeenCalledTimes(1);
       expect(older).not.toHaveBeenCalled();
       uninstallRealmKeystore({ getKey: newerGetKey, insertKey: newer });
-      await expect(getKeyCallback(publicKey)).rejects.toThrow('no getKey callback installed');
+      await expect(getKeyCallback(publicKey)).resolves.toBeNull();
       await expect(insertKeyCallback(publicKey, signingInputs)).rejects.toThrow('no insertKey callback installed');
     });
   });
@@ -596,6 +633,7 @@ describe('getMidenClient singleton', () => {
         { getMidenClient, installRealmKeystore, resetMidenClient, withHoldSigner, withWasmClientLock },
         create
       ) => {
+        const { isLockEvictedError } = require('./sdk-error-code') as typeof import('./sdk-error-code');
         installRealmKeystore({ sign: async () => new Uint8Array([1]) });
         await getMidenClient();
         const stale = create.mock.calls[0]![0].signCallback;
@@ -603,7 +641,9 @@ describe('getMidenClient singleton', () => {
         const perWrite = jest.fn(async () => new Uint8Array([2]));
         await withWasmClientLock(hold =>
           withHoldSigner(hold, perWrite, async () => {
-            await expect(stale(publicKey, signingInputs)).rejects.toMatchObject({ name: 'WasmClientPoisonedError' });
+            const staleErr = await stale(publicKey, signingInputs).catch((e: unknown) => e);
+            expect(staleErr).toMatchObject({ name: 'WasmClientPoisonedError' });
+            expect(isLockEvictedError(staleErr)).toBe(true);
           })
         );
         expect(perWrite).not.toHaveBeenCalled();
@@ -623,12 +663,12 @@ describe('getMidenClient singleton', () => {
     });
   });
 
-  it('routes getKey only while a realm callback is installed', async () => {
+  it('returns null for getKey when no realm callback is installed and routes when installed', async () => {
     await withKeystoreClient(async ({ getMidenClient, installRealmKeystore }, create) => {
       installRealmKeystore({ sign: async () => new Uint8Array(), insertKey: async () => {} });
       await getMidenClient();
       const { getKeyCallback } = create.mock.calls[0]![0];
-      await expect(getKeyCallback(publicKey)).rejects.toThrow('no getKey callback installed');
+      await expect(getKeyCallback(publicKey)).resolves.toBeNull();
       const getKey = jest.fn(async () => new Uint8Array([1]));
       installRealmKeystore({ getKey });
       await expect(getKeyCallback(publicKey)).resolves.toEqual(new Uint8Array([1]));
@@ -653,6 +693,9 @@ describe('getMidenClient singleton', () => {
       expect(older).not.toHaveBeenCalled();
       expect(newer).not.toHaveBeenCalled();
       await expect(liveGetKey(publicKey)).resolves.toEqual(new Uint8Array([2]));
+      installRealmKeystore({ getKey: null });
+      await expect(staleGetKey(publicKey)).rejects.toMatchObject({ name: 'WasmClientPoisonedError' });
+      await expect(liveGetKey(publicKey)).resolves.toBeNull();
     });
   });
 
@@ -724,10 +767,11 @@ describe('getMidenClient singleton', () => {
             await insertKeyCallback(publicKey, signingInputs);
             expect(sinkA).toHaveBeenCalledTimes(2);
             // Another vault's sink installed: refused, and that sink untouched.
+            const { isLockEvictedError } = require('./sdk-error-code') as typeof import('./sdk-error-code');
             installRealmKeystore({ insertKey: sinkB });
-            await expect(insertKeyCallback(publicKey, signingInputs)).rejects.toMatchObject({
-              name: 'WasmClientPoisonedError'
-            });
+            const insertErr = await insertKeyCallback(publicKey, signingInputs).catch((e: unknown) => e);
+            expect(insertErr).toMatchObject({ name: 'WasmClientPoisonedError' });
+            expect(isLockEvictedError(insertErr)).toBe(true);
             expect(sinkB).not.toHaveBeenCalled();
             expect(warn).toHaveBeenCalledWith(
               expect.stringContaining('insertKey refused: the WASM client was replaced')

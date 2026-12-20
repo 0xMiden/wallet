@@ -5,10 +5,12 @@ import {
 import { getBech32AddressFromAccountId } from 'lib/miden/sdk/helpers';
 import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
 import { getNativeAssetIdSync, getNativeAssetMetadataSync } from 'lib/miden-chain/native-asset';
+import { _resetDisplayFeedForTest, writeDisplayFeed } from 'lib/prices/display-feed';
+import { usdMarketPending } from 'lib/prices/feed';
 import { isCoveredSymbol } from 'lib/prices/usd';
 import { type BridgeConfigSnapshot, getBridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import { parseSwapPairs, type SwapPairs } from 'lib/remote-config/swap-pairs';
-import { peekTokenPriceAssets } from 'lib/token-list/runtime';
+import { peekTokenBaskets, peekTokenPriceAssets } from 'lib/token-list/runtime';
 
 import { bridgePriceAllowlist } from './bridge-price-allowlist';
 import {
@@ -30,6 +32,7 @@ import {
   getSwapTokenBySymbol,
   normalizedFaucetId,
   priceSymbolFor,
+  quoteMayArrive,
   strictPriceSymbolFor,
   tokenQuote,
   _allowlistedPriceSymbolsForTest,
@@ -38,8 +41,10 @@ import {
 } from './tokens';
 
 // The bridged price entries: the testnet config's by default (the manual mock's answer), and others a test sets.
-jest.mock('lib/token-list/runtime', () => ({ peekTokenPriceAssets: jest.fn() }));
+jest.mock('lib/token-list/runtime', () => ({ peekTokenPriceAssets: jest.fn(), peekTokenBaskets: jest.fn() }));
 jest.mock('./bridge-price-allowlist', () => ({ bridgePriceAllowlist: jest.fn() }));
+// Whether every market source has ruled a symbol out; the price feed's own suite covers the sources.
+jest.mock('lib/prices/feed', () => ({ usdMarketPending: jest.fn(() => true) }));
 jest.mock('lib/miden-chain/native-asset', () => ({
   getNativeAssetIdSync: jest.fn(),
   getNativeAssetMetadataSync: jest.fn(),
@@ -233,6 +238,19 @@ describe('swap token price symbols', () => {
     expect(getSwapTokenBySymbol('IBTC')?.priceSymbol).toBe('BTC');
   });
 
+  // #2112: the solver's own asset (USDT, SOL, NEAR, PAXG) is dropped unless the feed's short list has it, so the
+  // picker showed no value for them while home, which reads the verified token list, did.
+  it('prices a registry token the verified token list prices, whatever asset the solver names', () => {
+    jest.mocked(peekTokenPriceAssets).mockReturnValue(
+      new Map([
+        [TEST_TOKEN_IUSDT.faucetId, 'USDT'],
+        [TEST_TOKEN_IMIDEN.faucetId, 'SOL']
+      ])
+    );
+    expect(getSwapTokenBySymbol('IUSDT')?.priceSymbol).toBe('USDT');
+    expect(getSwapTokenBySymbol('IMIDEN')?.priceSymbol).toBe('SOL');
+  });
+
   it('leaves IUSDT and IMIDEN unpriced: the feed quotes neither asset the solver prices them with', () => {
     expect(getSwapTokenBySymbol('IUSDT')).toEqual(
       expect.objectContaining({ symbol: 'IUSDT', faucetId: canonical(TEST_TOKEN_IUSDT.faucetId) })
@@ -379,7 +397,7 @@ describe('strictPriceSymbolFor', () => {
 
   it('leaves the display match lenient: the same entry failure gives no price instead of throwing', () => {
     usdcEntryFailsToParse();
-    const usdc = { price: 1, change24h: 0, percentageChange24h: 0 };
+    const usdc = { price: 1, change24h: 0, percentageChange24h: 0, kind: 'market' as const };
     expect(priceSymbolFor(`testnet:${MIDEN_USDC_FAUCET}`, 'USDC')).toBeUndefined();
     expect(tokenQuote({ USDC: usdc }, `testnet:${MIDEN_USDC_FAUCET}`, 'USDC')).toBeUndefined();
   });
@@ -387,13 +405,14 @@ describe('strictPriceSymbolFor', () => {
 
 describe('tokenQuote', () => {
   beforeEach(() => mockGetNativeAssetIdSync.mockReturnValue(null));
-  const eth = { price: 3000, change24h: 40, percentageChange24h: 1.2 };
+  const eth = { price: 3000, change24h: 40, percentageChange24h: 1.2, kind: 'market' as const };
 
   it('quotes a registry token under its price symbol, IETH at ETH', () => {
     expect(tokenQuote({ ETH: eth }, TEST_TOKEN_IETH.faucetId, 'IETH')).toEqual({
       price: 3000,
       change24h: 40,
-      percentageChange24h: 1.2
+      percentageChange24h: 1.2,
+      kind: 'market' as const
     });
   });
 
@@ -405,7 +424,11 @@ describe('tokenQuote', () => {
 
   it('gives no quote for a zero price', () => {
     expect(
-      tokenQuote({ ETH: { price: 0, change24h: 0, percentageChange24h: 0 } }, TEST_TOKEN_IETH.faucetId, 'IETH')
+      tokenQuote(
+        { ETH: { price: 0, change24h: 0, percentageChange24h: 0, kind: 'market' as const } },
+        TEST_TOKEN_IETH.faucetId,
+        'IETH'
+      )
     ).toBeUndefined();
   });
 });
@@ -589,7 +612,12 @@ describe('SDK-confirmed native stablecoin pricing', () => {
   });
   it('prices the confirmed native faucet through either canonical spelling', () => {
     expect(priceSymbolFor('0xfee', 'USDCX')).toBe('USDCX');
-    expect(tokenQuote({}, 'testnet:0xfee', 'USDCX')).toEqual({ price: 1, change24h: 0, percentageChange24h: 0 });
+    expect(tokenQuote({}, 'testnet:0xfee', 'USDCX')).toEqual({
+      price: 1,
+      change24h: 0,
+      percentageChange24h: 0,
+      kind: 'fixed' as const
+    });
   });
   it('does not price a copied symbol or an arbitrary configured native override', () => {
     expect(tokenQuote({}, 'other-faucet', 'USDCX')).toBeUndefined();
@@ -598,7 +626,12 @@ describe('SDK-confirmed native stablecoin pricing', () => {
   });
   it('quotes the native USDCX unit independently of scale and respects a different chain symbol', () => {
     mockGetNativeAssetMetadataSync.mockReturnValue({ symbol: 'USDCX', decimals: 6, scaleIsUnknown: true });
-    expect(tokenQuote({}, '0xfee', 'USDCX')).toEqual({ price: 1, change24h: 0, percentageChange24h: 0 });
+    expect(tokenQuote({}, '0xfee', 'USDCX')).toEqual({
+      price: 1,
+      change24h: 0,
+      percentageChange24h: 0,
+      kind: 'fixed' as const
+    });
     expect(getSwapTokens().some(token => token.faucetId === 'testnet:0xfee')).toBe(false);
     mockGetNativeAssetMetadataSync.mockReturnValue({ symbol: 'MIDEN', decimals: 6 });
     expect(tokenQuote({}, '0xfee', 'MIDEN')).toBeUndefined();
@@ -613,7 +646,12 @@ describe('SDK-confirmed provisional native unit pricing', () => {
   });
   it('quotes the provisional native USDCX unit at one dollar before its scale resolves', () => {
     expect(priceSymbolFor('0xfee', 'USDCX')).toBe('USDCX');
-    expect(tokenQuote({}, 'testnet:0xfee', 'USDCX')).toEqual({ price: 1, change24h: 0, percentageChange24h: 0 });
+    expect(tokenQuote({}, 'testnet:0xfee', 'USDCX')).toEqual({
+      price: 1,
+      change24h: 0,
+      percentageChange24h: 0,
+      kind: 'fixed' as const
+    });
     expect(getSwapTokens().some(token => token.faucetId === 'testnet:0xfee')).toBe(false);
   });
   it('does not quote a copied symbol, missing SDK proof or an unsynced override', () => {
@@ -647,5 +685,82 @@ describe('verified list price mapping', () => {
     );
     expect(priceSymbolFor(TEST_TOKEN_IETH.faucetId, 'IETH')).toBe('IETH');
     expect(priceSymbolFor('mtst1listed', 'BTC')).toBe('IBTC');
+  });
+
+  it('forwards the frozen valuation network to bridgePriceAllowlist in strictPriceSymbolFor', () => {
+    jest.mocked(peekTokenPriceAssets).mockReturnValue(new Map());
+    jest
+      .mocked(bridgePriceAllowlist)
+      .mockClear()
+      .mockReturnValue([{ faucetId: MIDEN_USDC_FAUCET, priceSymbol: 'USDC' }]);
+    expect(strictPriceSymbolFor(MIDEN_USDC_FAUCET, 'USDC', 'mainnet')).toBe('USDC');
+    expect(bridgePriceAllowlist).toHaveBeenCalledWith('mainnet');
+  });
+
+  it('uses an explicit allowlist snapshot in strictPriceSymbolFor without reading live modules', () => {
+    jest.mocked(peekTokenPriceAssets).mockClear();
+    jest.mocked(bridgePriceAllowlist).mockClear();
+    expect(
+      strictPriceSymbolFor(MIDEN_USDC_FAUCET, 'USDC', 'mainnet', {
+        tokenPriceAssets: new Map(),
+        bridgeEntries: [{ faucetId: MIDEN_USDC_FAUCET, priceSymbol: 'USDC' }]
+      })
+    ).toBe('USDC');
+    expect(peekTokenPriceAssets).not.toHaveBeenCalled();
+    expect(bridgePriceAllowlist).not.toHaveBeenCalled();
+  });
+});
+
+describe('quoteMayArrive', () => {
+  beforeEach(() => {
+    mockGetNativeAssetIdSync.mockReturnValue(null);
+    jest.mocked(peekTokenPriceAssets).mockReturnValue(
+      new Map([
+        [TEST_TOKEN_IETH.faucetId, 'ETH'],
+        [TEST_TOKEN_IUSDT.faucetId, 'USDCX']
+      ])
+    );
+  });
+
+  it('never waits for a token without a price asset once the lists that could map it have loaded', () => {
+    expect(priceSymbolFor('mtst1unlisted', 'MICO')).toBeUndefined();
+    expect(quoteMayArrive('mtst1unlisted', 'MICO')).toBe(false);
+  });
+
+  it.each([
+    ['the verified list has not loaded', () => jest.mocked(peekTokenPriceAssets).mockReturnValue(undefined)],
+    ['the bridge config is still loading', () => mockSnapshot.mockReturnValue(UNLOADED)]
+  ])('waits for a token without a price asset while %s', (_case, unload) => {
+    unload();
+    expect(quoteMayArrive('mtst1unlisted', 'MICO')).toBe(true);
+  });
+
+  it('never waits for a fixed rate, and waits for a market the feed has not ruled out', () => {
+    expect(quoteMayArrive(TEST_TOKEN_IUSDT.faucetId, 'USDCX')).toBe(false);
+    expect(quoteMayArrive(TEST_TOKEN_IETH.faucetId, 'ETH')).toBe(true);
+  });
+
+  it('stops waiting for a market once every source ruled it out, here or in the last feed run', async () => {
+    jest.mocked(usdMarketPending).mockReturnValueOnce(false);
+    expect(quoteMayArrive(TEST_TOKEN_IETH.faucetId, 'ETH')).toBe(false);
+    _resetDisplayFeedForTest();
+    await writeDisplayFeed('testnet', {}, ['ETH']);
+    try {
+      expect(quoteMayArrive(TEST_TOKEN_IETH.faucetId, 'ETH')).toBe(false);
+    } finally {
+      _resetDisplayFeedForTest();
+    }
+  });
+
+  it('keeps a basket waiting for its value after the exchanges ruled its market out', () => {
+    jest.mocked(peekTokenPriceAssets).mockReturnValue(new Map([['mtst1basket', 'BLUEDW']]));
+    jest.mocked(peekTokenBaskets).mockReturnValue(new Map([['mtst1basket', [TEST_TOKEN_IETH.faucetId]]]));
+    jest.mocked(usdMarketPending).mockReturnValue(false);
+    try {
+      expect(quoteMayArrive('mtst1basket', 'BLUEDW')).toBe(true);
+    } finally {
+      jest.mocked(peekTokenBaskets).mockReturnValue(undefined);
+      jest.mocked(usdMarketPending).mockReturnValue(true);
+    }
   });
 });

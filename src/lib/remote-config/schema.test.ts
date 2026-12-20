@@ -1,6 +1,14 @@
 import { keccak256, toBytes } from 'viem';
 
-import { EARN_VAULT_PROTOCOLS, parseBridgeConfig, SUPPORTED_EVM_CHAIN_IDS } from './schema';
+import { TESTNET_MIDEN_NAME_DEPLOYMENT } from 'lib/miden/name/test-support/deployment';
+
+import {
+  DEFAULT_RELAY_MAX_FEE,
+  EARN_VAULT_PROTOCOLS,
+  MAX_HARD_UPDATE_BREAKPOINTS,
+  parseBridgeConfig,
+  SUPPORTED_EVM_CHAIN_IDS
+} from './schema';
 import testnet from './testing/testnet.json';
 
 describe('EARN_VAULT_PROTOCOLS', () => {
@@ -59,6 +67,43 @@ const doc = (overrides: Record<string, ConfigValue> = {}) => ({
   earn: { vaults: [DUMMY_VAULT] },
   mainnetCountdown: { enabled: true, launchAt: '2026-10-26T00:00:00Z' },
   ...overrides
+});
+
+describe('Miden Name deployment', () => {
+  it('reads an enabled Mainnet deployment and a disabled Testnet deployment', () => {
+    const mainnet = {
+      ...TESTNET_MIDEN_NAME_DEPLOYMENT,
+      registryAccountIdHex: '0xAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
+      paymentFaucetIdHex: '0xBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB',
+      registryCreationBlock: 1
+    };
+    const testnet = { ...TESTNET_MIDEN_NAME_DEPLOYMENT, enabled: false };
+    const parsedMainnet = parseBridgeConfig(
+      { network: 'mainnet', version: 1, midenName: mainnet },
+      'mainnet'
+    )?.midenName;
+    expect(parsedMainnet).toEqual({
+      enabled: true,
+      registryAccountIdHex: '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+      paymentFaucetIdHex: '0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+      registryCreationBlock: 1
+    });
+    expect(parsedMainnet).not.toEqual(TESTNET_MIDEN_NAME_DEPLOYMENT);
+    expect(parseBridgeConfig(doc({ midenName: testnet }), 'testnet')?.midenName).toEqual(testnet);
+    expect(parseBridgeConfig(doc(), 'testnet')?.midenName).toBeUndefined();
+  });
+
+  it.each([
+    { enabled: 'true' },
+    { registryAccountIdHex: 'invalid' },
+    { paymentFaucetIdHex: null },
+    { registryCreationBlock: -1 },
+    { registryCreationBlock: 0x1_0000_0000 }
+  ])('rejects an invalid deployment field (%p)', badField => {
+    expect(
+      parseBridgeConfig(doc({ midenName: { ...TESTNET_MIDEN_NAME_DEPLOYMENT, ...badField } }), 'testnet')
+    ).toBeNull();
+  });
 });
 
 type Section = 'evm' | 'agglayer' | 'epoch' | 'features' | 'mainnetCountdown';
@@ -196,6 +241,254 @@ describe('features.arcadeGcPurchase and arcade.sale', () => {
   });
 });
 
+describe('features.encryptedBackup and backup.baseUrl', () => {
+  const baseUrl = 'https://wallet-api.example.workers.dev';
+  const on = (backup: ConfigValue) => doc({ features: { earn: true, encryptedBackup: true }, backup });
+
+  it('is left out when absent, so the backup is off, and has no section', () => {
+    const parsed = parseBridgeConfig(doc(), 'testnet');
+    expect(parsed?.features.encryptedBackup).toBeUndefined();
+    expect(parsed?.backup).toBeUndefined();
+  });
+
+  it('reads the section while the switch is on', () => {
+    const parsed = parseBridgeConfig(on({ baseUrl }), 'testnet');
+    expect(parsed?.features.encryptedBackup).toBe(true);
+    expect(parsed?.backup).toEqual({ baseUrl });
+    expect(parseBridgeConfig(on({ baseUrl: `${baseUrl}/v1` }), 'testnet')?.backup).toEqual({
+      baseUrl: `${baseUrl}/v1`
+    });
+  });
+
+  it('lower-cases the host and drops a default port, as the config repo validator does', () => {
+    expect(
+      parseBridgeConfig(on({ baseUrl: 'https://Wallet-API.Example.workers.dev:443/v1' }), 'testnet')?.backup
+    ).toEqual({ baseUrl: `${baseUrl}/v1` });
+  });
+
+  it('keeps an explicit off without a section', () => {
+    const parsed = parseBridgeConfig(doc({ features: { earn: true, encryptedBackup: false } }), 'testnet');
+    expect(parsed?.features.encryptedBackup).toBe(false);
+    expect(parsed?.backup).toBeUndefined();
+  });
+
+  it.each([
+    ['the switch on without a section', { features: { earn: true, encryptedBackup: true } }],
+    ['a section while the switch is off', { features: { earn: true, encryptedBackup: false }, backup: { baseUrl } }],
+    ['a section while the switch is absent', { backup: { baseUrl } }],
+    ['a section with no base URL', { features: { earn: true, encryptedBackup: true }, backup: {} }],
+    ['a nonboolean switch', { features: { earn: true, encryptedBackup: 'true' }, backup: { baseUrl } }],
+    ['a section that is not an object', { features: { earn: true, encryptedBackup: true }, backup: baseUrl }]
+  ])('rejects %s', (_name, overrides) => {
+    expect(parseBridgeConfig(doc(overrides), 'testnet')).toBeNull();
+  });
+
+  it.each([
+    ['an http URL', 'http://wallet-api.example.workers.dev'],
+    ['a loopback http URL', 'http://127.0.0.1:8787'],
+    ['a trailing slash', `${baseUrl}/`],
+    ['a path with a trailing slash', `${baseUrl}/backup/`],
+    ['a query', `${baseUrl}?network=testnet`],
+    ['an empty query', `${baseUrl}?`],
+    ['a fragment', `${baseUrl}#backup`],
+    ['credentials', 'https://user:secret@wallet-api.example.workers.dev'],
+    ['a relative URL', '/v1'],
+    ['another scheme', 'wss://wallet-api.example.workers.dev'],
+    ['a number', 8787]
+  ])('rejects a base URL with %s', (_name, value) => {
+    expect(parseBridgeConfig(on({ baseUrl: value }), 'testnet')).toBeNull();
+    // The E2E local http allowance of the other URLs does not reach this one.
+    expect(parseBridgeConfig(on({ baseUrl: value }), 'testnet', { allowLocalHttp: true })).toBeNull();
+  });
+});
+
+describe('features.relayDeposit and the relay section', () => {
+  const baseUrl = 'https://relay.example.org';
+  const NATIVE = '0x0000000000000000000000000000000000000000';
+  const USDC = '0x2BB4FfD7E2c6D432b697554Efd77fA13bdbefd69';
+  const CALIBUR = {
+    address: '0x000000009B1D0aF20D8C6d0A44e162d11F9b8f00',
+    runtimeHash: `0x${'AB'.repeat(32)}`,
+    domainName: 'Calibur',
+    domainVersion: '1.0.0'
+  };
+  const relay = (fields: Record<string, ConfigValue> = {}) => ({
+    baseUrl,
+    executor: '0x1111111111111111111111111111111111111111',
+    calibur: CALIBUR,
+    maxFee: { l1: '0.75', l2: '0.02' },
+    ...fields
+  });
+  const calibur = (fields: Record<string, ConfigValue>) => relay({ calibur: { ...CALIBUR, ...fields } });
+  const on = (section: ConfigValue, overrides: Record<string, ConfigValue> = {}) =>
+    doc({ features: { earn: true, relayDeposit: true }, relay: section, ...overrides });
+
+  it('is off with no section when the switch is absent or false', () => {
+    const parsed = parseBridgeConfig(doc(), 'testnet');
+    expect(parsed?.features.relayDeposit).toBeUndefined();
+    expect(parsed?.relay).toBeUndefined();
+    const off = parseBridgeConfig(doc({ features: { earn: true, relayDeposit: false } }), 'testnet');
+    expect(off?.features.relayDeposit).toBe(false);
+    expect(off?.relay).toBeUndefined();
+  });
+
+  it('reads the section while the switch is on, with addresses and the hash in lowercase', () => {
+    const parsed = parseBridgeConfig(on(relay()), 'testnet');
+    expect(parsed?.features.relayDeposit).toBe(true);
+    expect(parsed?.relay).toEqual({
+      baseUrl,
+      executor: '0x1111111111111111111111111111111111111111',
+      calibur: {
+        address: '0x000000009b1d0af20d8c6d0a44e162d11f9b8f00',
+        runtimeHash: `0x${'ab'.repeat(32)}`,
+        domainName: 'Calibur',
+        domainVersion: '1.0.0'
+      },
+      maxFee: { l1: 750_000, l2: 20_000 }
+    });
+  });
+
+  it('uses the default fee limits (0.50 USD on L1, 0.05 USD on L2) for each limit that the section does not give', () => {
+    const maxFeeOf = (maxFee: ConfigValue) => parseBridgeConfig(on(relay({ maxFee })), 'testnet')?.relay?.maxFee;
+    expect(DEFAULT_RELAY_MAX_FEE).toEqual({ l1: 500_000, l2: 50_000 });
+    expect(maxFeeOf(undefined)).toEqual(DEFAULT_RELAY_MAX_FEE);
+    expect(maxFeeOf({})).toEqual(DEFAULT_RELAY_MAX_FEE);
+    expect(maxFeeOf({ l1: '1' })).toEqual({ l1: 1_000_000, l2: 50_000 });
+    expect(maxFeeOf({ l2: '0.1' })).toEqual({ l1: 500_000, l2: 100_000 });
+    // The token addresses of the older document shape are unknown keys.
+    expect(maxFeeOf({ [NATIVE]: '1000000000000000', [USDC]: '2500000' })).toEqual(DEFAULT_RELAY_MAX_FEE);
+  });
+
+  it.each<[string, number]>([
+    ['0.000001', 1],
+    ['0.05', 50_000],
+    ['0.50', 500_000],
+    ['12', 12_000_000],
+    ['999999.999999', 999_999_999_999]
+  ])('reads the fee limit %s USD as %s micro-dollars', (usd, micro) => {
+    expect(parseBridgeConfig(on(relay({ maxFee: { l1: usd, l2: usd } })), 'testnet')?.relay?.maxFee).toEqual({
+      l1: micro,
+      l2: micro
+    });
+  });
+
+  it('accepts a base path and unknown keys', () => {
+    const parsed = parseBridgeConfig(on(relay({ baseUrl: `${baseUrl}/v1`, extra: 1 })), 'testnet');
+    expect(parsed?.relay?.baseUrl).toBe(`${baseUrl}/v1`);
+    expect(parsed?.relay).not.toHaveProperty('extra');
+  });
+
+  it('ignores the per-chain list of the older document shape', () => {
+    const chains = { sepolia: { executor: '0x2222222222222222222222222222222222222222', maxFee: {} } };
+    const parsed = parseBridgeConfig(on(relay({ chains })), 'testnet');
+    expect(parsed?.relay).not.toHaveProperty('chains');
+    expect(parsed?.relay?.executor).toBe('0x1111111111111111111111111111111111111111');
+    // A per-chain list without the values at the top level does not give them.
+    expect(parseBridgeConfig(on({ baseUrl, chains: { sepolia: relay() } }), 'testnet')).toBeNull();
+  });
+
+  it('reads an optional fee recipient in lowercase, and leaves it out when the section has none', () => {
+    const recipient = '0xFeFeFeFeFeFeFeFeFeFeFeFeFeFeFeFeFeFeFeFe';
+    const parsed = parseBridgeConfig(on(relay({ feeRecipient: recipient })), 'testnet');
+    expect(parsed?.relay?.feeRecipient).toBe(recipient.toLowerCase());
+    const without = parseBridgeConfig(on(relay()), 'testnet');
+    expect(without?.relay).not.toHaveProperty('feeRecipient');
+  });
+
+  it.each([
+    ['the switch on without a section', { features: { earn: true, relayDeposit: true } }],
+    ['a section while the switch is off', { features: { earn: true, relayDeposit: false }, relay: relay() }],
+    ['a section while the switch is absent', { relay: relay() }],
+    ['a nonboolean switch', { features: { earn: true, relayDeposit: 'true' }, relay: relay() }]
+  ])('rejects %s', (_name, overrides) => {
+    expect(parseBridgeConfig(doc(overrides), 'testnet')).toBeNull();
+  });
+
+  it.each<[string, ConfigValue]>([
+    ['a section that is not an object', baseUrl],
+    ['a section list', [relay()]],
+    ['no base URL', relay({ baseUrl: undefined })],
+    ['an http base URL', relay({ baseUrl: 'http://relay.example.org' })],
+    ['a base URL with a trailing slash', relay({ baseUrl: `${baseUrl}/` })],
+    ['a base URL with a query', relay({ baseUrl: `${baseUrl}?a=1` })],
+    ['no executor', relay({ executor: undefined })],
+    ['a short executor', relay({ executor: '0x1234' })],
+    ['a zero executor', relay({ executor: NATIVE })],
+    ['no Calibur section', relay({ calibur: undefined })],
+    ['a Calibur section that is not an object', relay({ calibur: 'Calibur' })],
+    ['a zero Calibur address', calibur({ address: NATIVE })],
+    ['a Calibur address that is not hex', calibur({ address: `0x${'g'.repeat(40)}` })],
+    ['a short runtime hash', calibur({ runtimeHash: `0x${'ab'.repeat(31)}` })],
+    ['a runtime hash without 0x', calibur({ runtimeHash: 'ab'.repeat(32) })],
+    ['an empty domain name', calibur({ domainName: '' })],
+    ['a domain name over 32 characters', calibur({ domainName: 'x'.repeat(33) })],
+    ['a domain name with a control character', calibur({ domainName: 'Cal\nibur' })],
+    ['an empty domain version', calibur({ domainVersion: '' })],
+    ['a domain version over 16 characters', calibur({ domainVersion: '1'.repeat(17) })],
+    ['a null fee map', relay({ maxFee: null })],
+    ['a fee list', relay({ maxFee: [] })],
+    ['a zero fee limit', relay({ maxFee: { l1: '0' } })],
+    ['a zero fee limit with a fraction', relay({ maxFee: { l2: '0.000000' } })],
+    ['a fee limit with a leading zero', relay({ maxFee: { l1: '00.5' } })],
+    ['a negative fee limit', relay({ maxFee: { l2: '-0.05' } })],
+    ['a fee limit with more than 6 fraction digits', relay({ maxFee: { l2: '0.0500001' } })],
+    ['a fee limit with no digit after the point', relay({ maxFee: { l1: '1.' } })],
+    ['a fee limit with no digit before the point', relay({ maxFee: { l2: '.05' } })],
+    ['a fee limit in exponent form', relay({ maxFee: { l2: '5e-2' } })],
+    ['a fee limit of 1,000,000 USD', relay({ maxFee: { l1: '1000000' } })],
+    ['a fee limit as a number', relay({ maxFee: { l2: 0.05 } })],
+    ['a null fee limit', relay({ maxFee: { l1: null } })],
+    ['a zero fee recipient', relay({ feeRecipient: NATIVE })],
+    ['a fee recipient that is not an address', relay({ feeRecipient: '0x1234' })],
+    ['a null fee recipient', relay({ feeRecipient: null })]
+  ])('rejects a section with %s', (_name, section) => {
+    expect(parseBridgeConfig(on(section), 'testnet')).toBeNull();
+  });
+});
+
+describe('the deposit section', () => {
+  const withDeposit = (deposit: ConfigValue) => doc({ deposit });
+
+  it('is left out when absent', () => {
+    const parsed = parseBridgeConfig(doc(), 'testnet');
+    expect(parsed).not.toBeNull();
+    expect(parsed).not.toHaveProperty('deposit');
+  });
+
+  it.each([
+    [{ defaultMode: 'connect-wallet', userSelectable: false }],
+    [{ defaultMode: 'deposit-address', userSelectable: true }],
+    [{ defaultMode: 'deposit-address', userSelectable: false }]
+  ])('reads %j', deposit => {
+    expect(parseBridgeConfig(withDeposit(deposit), 'testnet')?.deposit).toEqual(deposit);
+  });
+
+  it('ignores unknown keys', () => {
+    const parsed = parseBridgeConfig(
+      withDeposit({ defaultMode: 'connect-wallet', userSelectable: true, extra: 1 }),
+      'testnet'
+    );
+    expect(parsed?.deposit).toEqual({ defaultMode: 'connect-wallet', userSelectable: true });
+  });
+
+  it.each([
+    ['a null section', null],
+    ['a section that is not an object', 'deposit-address'],
+    ['a section list', [{ defaultMode: 'connect-wallet', userSelectable: false }]],
+    ['an empty section', {}],
+    ['no default mode', { userSelectable: true }],
+    ['no userSelectable', { defaultMode: 'connect-wallet' }],
+    ['an unknown default mode', { defaultMode: 'walletconnect', userSelectable: true }],
+    ['a default mode in another case', { defaultMode: 'Deposit-Address', userSelectable: true }],
+    ['a null default mode', { defaultMode: null, userSelectable: true }],
+    ['a string userSelectable', { defaultMode: 'connect-wallet', userSelectable: 'true' }],
+    ['a number userSelectable', { defaultMode: 'connect-wallet', userSelectable: 1 }],
+    ['a null userSelectable', { defaultMode: 'connect-wallet', userSelectable: null }]
+  ])('rejects %s', (_name, deposit) => {
+    expect(parseBridgeConfig(withDeposit(deposit), 'testnet')).toBeNull();
+  });
+});
+
 describe('features.nearIntents', () => {
   it('defaults to false when absent and accepts an explicit true', () => {
     expect(parseBridgeConfig(doc(), 'testnet')?.features.nearIntents).toBe(false);
@@ -229,143 +522,312 @@ describe('swap section', () => {
     expect(parseBridgeConfig(doc({ swap }), 'testnet')?.swap).toStrictEqual({ etaUrl: 'https://quotes.example' });
   });
 
-  it('accepts an explicit mainnet one-click mapping and fixed app fees', () => {
-    const swap = {
-      oneClick: {
-        serviceUrl: 'https://swap.example',
-        midenAssets: [{ assetId: 'miden:token', faucetId: '0x123456789012345678901234567890', decimals: 6 }],
-        appFees: [{ recipient: 'wallet.near', fee: 25 }]
+  // NEAR Intents is the top-level `nearIntents` section now: a `swap.oneClick` an older document carries is not read.
+  it('ignores a swap.oneClick section, valid or not, on every network', () => {
+    const assets = {
+      usdcx: { assetId: 'miden:usdc', faucetId: '0x537c15a622074e91188aa894456c52', decimals: 6 }
+    };
+    const chains = {
+      eth: {
+        name: 'Ethereum',
+        addressKind: 'evm',
+        tokens: { ETH: { assetId: 'nep141:eth.omft.near', decimals: 18, miden: ['usdcx'] } }
       }
     };
-    expect(parseBridgeConfig({ ...doc({ swap }), network: 'mainnet' }, 'mainnet')?.swap).toStrictEqual({
-      ...swap,
-      oneClick: { ...swap.oneClick, evmAssets: [] }
-    });
-    expect(parseBridgeConfig(doc({ swap }), 'testnet')?.swap).toStrictEqual({});
-  });
+    const retired = { serviceUrl: 'https://retired.example', midenAssets: assets, chains };
+    const swap = { etaUrl: 'https://quotes.example', oneClick: retired };
+    const parsed = parseBridgeConfig(
+      { ...doc({ swap, nearIntents: { ...retired, serviceUrl: 'https://one-click.example' } }), network: 'mainnet' },
+      'mainnet'
+    );
+    expect(parsed?.nearIntents?.serviceUrl).toBe('https://one-click.example');
+    expect(parsed?.swap).toStrictEqual({ etaUrl: 'https://quotes.example' });
 
-  it.each([
-    { kind: 'partner', platformRecipient: 'platform.near', minimumPlatformFeeBps: 20 },
-    { kind: 'partner', platformRecipient: 'platform.near', minimumPlatformFeeBps: 1 },
-    { kind: 'public', platformRecipient: 'platform.near', minimumPlatformFeeBps: 25 }
-  ])('preserves an explicitly pinned 1Click fee schedule: %j', feePolicy => {
-    const oneClick = {
-      serviceUrl: 'https://swap.example',
-      midenAssets: [{ assetId: 'miden:token', faucetId: '0x123456789012345678901234567890', decimals: 6 }],
-      feePolicy
+    // This section is invalid. Parsing it would reject the document.
+    const invalidSwap = {
+      etaUrl: 'https://quotes.example',
+      oneClick: { serviceUrl: 'http://bad', midenAssets: 'none' }
     };
-    expect(parseBridgeConfig({ ...doc({ swap: { oneClick } }), network: 'mainnet' }, 'mainnet')?.swap).toStrictEqual({
-      oneClick: { ...oneClick, evmAssets: [] }
+    expect(parseBridgeConfig({ ...doc({ swap: invalidSwap }), network: 'mainnet' }, 'mainnet')?.swap).toStrictEqual({
+      etaUrl: 'https://quotes.example'
     });
-  });
-  it.each([
-    { kind: 'partner', platformRecipient: 'platform.near', minimumPlatformFeeBps: 25 },
-    { kind: 'public', platformRecipient: 'platform.near', minimumPlatformFeeBps: 20 },
-    { kind: 'partner', platformRecipient: '', minimumPlatformFeeBps: 20 },
-    { kind: 'partner', platformRecipient: 'platform.near', minimumPlatformFeeBps: 0 },
-    { kind: 'partner', platformRecipient: 'platform.near', minimumPlatformFeeBps: 20.5 },
-    { kind: 'unknown', platformRecipient: 'platform.near', minimumPlatformFeeBps: 20 },
-    { kind: 'partner', platformRecipient: 'platform.near', minimumPlatformFeeBps: 20, allowExtraFees: true }
-  ])('rejects an unapproved or ambiguous 1Click fee schedule: %j', feePolicy => {
-    const oneClick = {
-      serviceUrl: 'https://swap.example',
-      midenAssets: [{ assetId: 'miden:token', faucetId: '0x123456789012345678901234567890', decimals: 6 }],
-      feePolicy
-    };
-    expect(parseBridgeConfig({ ...doc({ swap: { oneClick } }), network: 'mainnet' }, 'mainnet')).toBeNull();
-  });
-
-  it.each([
-    {
-      serviceUrl: 'http://swap.example',
-      midenAssets: [{ assetId: 'm', faucetId: '0x123456789012345678901234567890', decimals: 6 }]
-    },
-    {
-      serviceUrl: 'https://swap.example/?key=x',
-      midenAssets: [{ assetId: 'm', faucetId: '0x123456789012345678901234567890', decimals: 6 }]
-    },
-    { serviceUrl: 'https://swap.example', midenAssets: [{ assetId: 'm', faucetId: 'bad id', decimals: 6 }] },
-    {
-      serviceUrl: 'https://swap.example',
-      midenAssets: [{ assetId: 'm', faucetId: '0x123456789012345678901234567890', decimals: 9007199254740992 }]
-    },
-    {
-      serviceUrl: 'https://swap.example',
-      midenAssets: [
-        { assetId: 'm', faucetId: '0x123456789012345678901234567890', decimals: 6 },
-        { assetId: 'm', faucetId: '0x567890123456789012345678901234', decimals: 6 }
-      ]
-    },
-    {
-      serviceUrl: 'https://swap.example',
-      midenAssets: [{ assetId: 'm', faucetId: '0x123456789012345678901234567890', decimals: 6 }],
-      appFees: [{ recipient: 'wallet.near', fee: 10001 }]
-    },
-    {
-      serviceUrl: 'https://swap.example',
-      midenAssets: [{ assetId: 'm', faucetId: '0x123456789012345678901234567890', decimals: 6 }],
-      appFees: [
-        { recipient: 'wallet.near', fee: 600 },
-        { recipient: 'wallet2.near', fee: 500 }
-      ]
-    }
-  ])('disables malformed one-click config: %j', oneClick => {
-    expect(parseBridgeConfig({ ...doc({ swap: { oneClick } }), network: 'mainnet' }, 'mainnet')).toBeNull();
+    expect(parseBridgeConfig(doc({ swap: invalidSwap }), 'testnet')?.swap).toStrictEqual({
+      etaUrl: 'https://quotes.example'
+    });
   });
 });
 
-describe('OneClick trusted EVM asset identities', () => {
-  const midenAssets = [{ assetId: 'miden:usdc', faucetId: '0x123456789012345678901234567890', decimals: 6 }];
-  const evmAsset = {
-    assetId: 'nep141:base-0x833589fcd6edb6e08f4c7c32d4f71b54bda02913.omft.near',
-    blockchain: 'base',
-    chainId: 8453,
-    contractAddress: '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913',
-    decimals: 6,
-    symbol: 'USDC'
+describe('nearIntents section', () => {
+  const USDCX = 'nep141:miden-0xe69e6ca6e39df1b10c1e5399399feb.omft.near';
+  const ETH_USDC = 'nep141:eth-0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48.omft.near';
+  type Section = Record<string, ConfigValue>;
+  const FAUCET_1 = `0x${'1'.repeat(30)}`;
+  const FAUCET_2 = `0x${'2'.repeat(30)}`;
+  const ETH_CHAIN = {
+    name: 'Ethereum',
+    addressKind: 'evm',
+    tokens: {
+      USDC: {
+        assetId: ETH_USDC,
+        decimals: 6,
+        contractAddress: '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48',
+        miden: ['usdcx']
+      },
+      ETH: { assetId: 'nep141:eth.omft.near', decimals: 18, miden: ['eth'] }
+    }
   };
+  const SOL_CHAIN = {
+    name: 'Solana',
+    addressKind: 'solana',
+    tokens: { SOL: { assetId: 'nep141:sol.omft.near', decimals: 9, miden: ['usdcx', 'eth'] } }
+  };
+  const section = (overrides: Section = {}): Section => ({
+    serviceUrl: 'https://intents.example/',
+    midenAssets: {
+      usdcx: { assetId: USDCX, faucetId: '0xE69E6CA6E39DF1B10C1E5399399FEB', decimals: 6 },
+      eth: { assetId: 'nep141:miden-eth.omft.near', faucetId: '0x123456789012345678901234567890', decimals: 8 }
+    },
+    chains: {
+      eth: ETH_CHAIN,
+      sol: SOL_CHAIN,
+      btc: {
+        name: 'Bitcoin',
+        addressKind: 'bitcoin',
+        tokens: { BTC: { assetId: 'nep141:btc.omft.near', decimals: 8, miden: ['usdcx'] } }
+      },
+      near: {
+        name: 'NEAR',
+        addressKind: 'near',
+        tokens: { wNEAR: { assetId: 'nep141:wrap.near', decimals: 24, miden: ['usdcx'] } }
+      }
+    },
+    ...overrides
+  });
+  const parse = (nearIntents: ConfigValue) =>
+    parseBridgeConfig({ ...doc({ nearIntents }), network: 'mainnet' }, 'mainnet');
+  const usdcToken = (overrides: Section = {}): Section => ({
+    assetId: ETH_USDC,
+    decimals: 6,
+    miden: ['usdcx'],
+    ...overrides
+  });
+  const withEthTokens = (tokens: Section) =>
+    section({ chains: { eth: { name: 'Ethereum', addressKind: 'evm', tokens } } });
+  const withEthToken = (token: Section) => withEthTokens({ USDC: token });
+  // `count` Miden assets m0, m1, and so on, each with its own asset id and faucet.
+  const manyMidenAssets = (count: number) =>
+    Object.fromEntries(
+      Array.from({ length: count }, (_, index) => [
+        `m${index}`,
+        { assetId: `miden-${index}`, faucetId: `0x${index.toString(16).padStart(30, '0')}`, decimals: 6 }
+      ])
+    );
+  const manyTokens = (count: number) =>
+    Object.fromEntries(
+      Array.from({ length: count }, (_, index) => [`T${index}`, usdcToken({ assetId: `t-${index}`, miden: ['m0'] })])
+    );
 
-  it('defaults missing EVM asset mappings to an empty list while preserving Miden mappings', () => {
-    const oneClick = { serviceUrl: 'https://swap.example', midenAssets };
-    const parsed = parseBridgeConfig({ ...doc({ swap: { oneClick } }), network: 'mainnet' }, 'mainnet');
-
-    expect(parsed?.swap?.oneClick).toStrictEqual({ ...oneClick, evmAssets: [] });
+  it('parses the keyed maps into lists in document order, with the key as id or symbol', () => {
+    expect(parse(section())?.nearIntents).toStrictEqual({
+      serviceUrl: 'https://intents.example',
+      midenAssets: [
+        { id: 'usdcx', assetId: USDCX, faucetId: '0xe69e6ca6e39df1b10c1e5399399feb', decimals: 6 },
+        { id: 'eth', assetId: 'nep141:miden-eth.omft.near', faucetId: '0x123456789012345678901234567890', decimals: 8 }
+      ],
+      chains: [
+        {
+          id: 'eth',
+          name: 'Ethereum',
+          addressKind: 'evm',
+          tokens: [
+            {
+              symbol: 'USDC',
+              assetId: ETH_USDC,
+              decimals: 6,
+              contractAddress: '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48',
+              miden: ['usdcx']
+            },
+            { symbol: 'ETH', assetId: 'nep141:eth.omft.near', decimals: 18, miden: ['eth'] }
+          ]
+        },
+        {
+          id: 'sol',
+          name: 'Solana',
+          addressKind: 'solana',
+          tokens: [{ symbol: 'SOL', assetId: 'nep141:sol.omft.near', decimals: 9, miden: ['usdcx', 'eth'] }]
+        },
+        {
+          id: 'btc',
+          name: 'Bitcoin',
+          addressKind: 'bitcoin',
+          tokens: [{ symbol: 'BTC', assetId: 'nep141:btc.omft.near', decimals: 8, miden: ['usdcx'] }]
+        },
+        {
+          id: 'near',
+          name: 'NEAR',
+          addressKind: 'near',
+          tokens: [{ symbol: 'wNEAR', assetId: 'nep141:wrap.near', decimals: 24, miden: ['usdcx'] }]
+        }
+      ]
+    });
   });
 
-  it('accepts a configured EVM asset identity binding', () => {
-    const oneClick = { serviceUrl: 'https://swap.example', midenAssets, evmAssets: [evmAsset] };
-    const parsed = parseBridgeConfig({ ...doc({ swap: { oneClick } }), network: 'mainnet' }, 'mainnet');
-
-    expect(parsed?.swap?.oneClick).toStrictEqual(oneClick);
+  it('keeps the order the document writes, not an alphabetical one', () => {
+    const reordered = section({ chains: { sol: SOL_CHAIN, eth: ETH_CHAIN } });
+    expect(parse(reordered)?.nearIntents?.chains.map(chain => chain.id)).toEqual(['sol', 'eth']);
   });
 
-  it.each([
-    ['missing asset ID', { ...evmAsset, assetId: undefined }],
-    ['unsupported chain', { ...evmAsset, blockchain: 'polygon', chainId: 137 }],
-    ['chain ID does not match its chain', { ...evmAsset, chainId: 1 }],
-    ['malformed contract address', { ...evmAsset, contractAddress: '0xnot-an-address' }],
-    ['invalid decimals', { ...evmAsset, decimals: 39 }],
-    ['missing display symbol', { ...evmAsset, symbol: '' }]
-  ])('disables an invalid EVM asset binding: %s', (_label, mapping) => {
-    const oneClick = { serviceUrl: 'https://swap.example', midenAssets, evmAssets: [mapping] };
-
-    expect(parseBridgeConfig({ ...doc({ swap: { oneClick } }), network: 'mainnet' }, 'mainnet')).toBeNull();
+  it('accepts a section that still names appFees and does not read them', () => {
+    const withFees = section({ appFees: [{ recipient: 'wallet.near', fee: 25 }] });
+    expect(parse(withFees)?.nearIntents).toStrictEqual(parse(section())?.nearIntents);
+    expect(parse(withFees)?.nearIntents).not.toHaveProperty('appFees');
   });
 
-  it('disables duplicate EVM asset IDs', () => {
-    const oneClick = { serviceUrl: 'https://swap.example', midenAssets, evmAssets: [evmAsset, { ...evmAsset }] };
-
-    expect(parseBridgeConfig({ ...doc({ swap: { oneClick } }), network: 'mainnet' }, 'mainnet')).toBeNull();
+  it('is absent when the document has no section', () => {
+    expect(parseBridgeConfig({ ...doc(), network: 'mainnet' }, 'mainnet')?.nearIntents).toBeUndefined();
   });
 
-  it('disables duplicate EVM chain and contract bindings', () => {
-    const oneClick = {
-      serviceUrl: 'https://swap.example',
-      midenAssets,
-      evmAssets: [evmAsset, { ...evmAsset, assetId: 'another-provider-id' }]
-    };
+  it('is not read outside mainnet, so a malformed section there does not reject the document', () => {
+    expect(parseBridgeConfig(doc({ nearIntents: section() }), 'testnet')?.nearIntents).toBeUndefined();
+    const parsed = parseBridgeConfig(doc({ nearIntents: { serviceUrl: 'http://bad' } }), 'testnet');
+    expect(parsed).not.toBeNull();
+    expect(parsed?.nearIntents).toBeUndefined();
+  });
 
-    expect(parseBridgeConfig({ ...doc({ swap: { oneClick } }), network: 'mainnet' }, 'mainnet')).toBeNull();
+  it('accepts every limit at its edge', () => {
+    const outputs = ['m0', 'm1', 'm2', 'm3', 'm4', 'm5', 'm6', 'm7'];
+    const edge = usdcToken({
+      assetId: 'a'.repeat(256),
+      decimals: 38,
+      contractAddress: 'c'.repeat(256),
+      miden: outputs
+    });
+    const first = { name: 'n'.repeat(64), addressKind: 'evm', tokens: { ...manyTokens(63), ['S'.repeat(32)]: edge } };
+    const other = (index: number) => ({
+      name: 'C',
+      addressKind: 'near',
+      tokens: { T: usdcToken({ assetId: `c-${index}`, decimals: 0, miden: ['m0'] }) }
+    });
+    const chains = Object.fromEntries(
+      Array.from({ length: 32 }, (_, index) => (index === 0 ? ['a'.repeat(32), first] : [`c${index}`, other(index)]))
+    );
+    const parsed = parse(section({ midenAssets: manyMidenAssets(64), chains }))?.nearIntents;
+    expect(parsed?.midenAssets).toHaveLength(64);
+    expect(parsed?.chains).toHaveLength(32);
+    expect(parsed?.chains[0]?.tokens).toHaveLength(64);
+    expect(parsed?.chains[0]?.tokens[63]?.miden).toEqual(outputs);
+  });
+
+  it.each<[string, ConfigValue]>([
+    ['a section that is not an object', []],
+    ['an http service', section({ serviceUrl: 'http://intents.example' })],
+    ['a service with a query', section({ serviceUrl: 'https://intents.example/?key=x' })],
+    ['no Miden asset', section({ midenAssets: {} })],
+    ['Miden assets as a list', section({ midenAssets: [{ assetId: USDCX, faucetId: FAUCET_1, decimals: 6 }] })],
+    ['more than 64 Miden assets', section({ midenAssets: manyMidenAssets(65) })],
+    [
+      'a Miden asset key in upper case',
+      section({ midenAssets: { USDCX: { assetId: USDCX, faucetId: FAUCET_1, decimals: 6 } } })
+    ],
+    [
+      'a Miden asset id with a control character',
+      section({ midenAssets: { usdcx: { assetId: 'a\u0007b', faucetId: FAUCET_1, decimals: 6 } } })
+    ],
+    [
+      'a Miden asset id longer than 256',
+      section({ midenAssets: { usdcx: { assetId: 'a'.repeat(257), faucetId: FAUCET_1, decimals: 6 } } })
+    ],
+    ['a bad faucet id', section({ midenAssets: { usdcx: { assetId: USDCX, faucetId: 'bad id', decimals: 6 } } })],
+    [
+      'Miden decimals above 38',
+      section({ midenAssets: { usdcx: { assetId: USDCX, faucetId: FAUCET_1, decimals: 39 } } })
+    ],
+    [
+      'two Miden assets with one asset id',
+      section({
+        midenAssets: {
+          usdcx: { assetId: USDCX, faucetId: FAUCET_1, decimals: 6 },
+          eth: { assetId: USDCX, faucetId: FAUCET_2, decimals: 6 }
+        }
+      })
+    ],
+    [
+      'two Miden assets with one faucet, written in two cases',
+      section({
+        midenAssets: {
+          usdcx: { assetId: USDCX, faucetId: '0xabcdefabcdefabcdefabcdefabcdef', decimals: 6 },
+          eth: { assetId: 'other', faucetId: '0xABCDEFABCDEFABCDEFABCDEFABCDEF', decimals: 6 }
+        }
+      })
+    ],
+    ['no chain', section({ chains: {} })],
+    [
+      'more than 32 chains',
+      section({
+        chains: Object.fromEntries(
+          Array.from({ length: 33 }, (_, index) => [
+            `c${index}`,
+            { name: 'C', addressKind: 'evm', tokens: { T: usdcToken({ assetId: `t-${index}` }) } }
+          ])
+        )
+      })
+    ],
+    ['a chain named miden', section({ chains: { miden: ETH_CHAIN } })],
+    ['a chain key in upper case', section({ chains: { ETH: ETH_CHAIN } })],
+    ['a chain key longer than 32', section({ chains: { ['a'.repeat(33)]: ETH_CHAIN } })],
+    ['a chain with no name', section({ chains: { eth: { addressKind: 'evm', tokens: { USDC: usdcToken() } } } })],
+    [
+      'a chain name longer than 64',
+      section({ chains: { eth: { name: 'n'.repeat(65), addressKind: 'evm', tokens: { USDC: usdcToken() } } } })
+    ],
+    [
+      'an unknown address kind',
+      section({ chains: { eth: { name: 'Ethereum', addressKind: 'cosmos', tokens: { USDC: usdcToken() } } } })
+    ],
+    ['a chain with no token', withEthTokens({})],
+    [
+      'more than 64 tokens on a chain',
+      section({
+        midenAssets: manyMidenAssets(1),
+        chains: { eth: { name: 'Ethereum', addressKind: 'evm', tokens: manyTokens(65) } }
+      })
+    ],
+    ['a symbol longer than 32', withEthTokens({ ['S'.repeat(33)]: usdcToken() })],
+    ['a symbol with a control character', withEthTokens({ 'US\nDC': usdcToken() })],
+    ['a token with no asset id', withEthToken(usdcToken({ assetId: undefined }))],
+    ['a token asset id longer than 256', withEthToken(usdcToken({ assetId: 'a'.repeat(257) }))],
+    ['token decimals above 38', withEthToken(usdcToken({ decimals: 39 }))],
+    ['negative token decimals', withEthToken(usdcToken({ decimals: -1 }))],
+    ['an empty contract address', withEthToken(usdcToken({ contractAddress: '' }))],
+    ['a contract address longer than 256', withEthToken(usdcToken({ contractAddress: 'a'.repeat(257) }))],
+    ['a token with no Miden output', withEthToken(usdcToken({ miden: [] }))],
+    ['a Miden output that is not listed', withEthToken(usdcToken({ miden: ['wbtc'] }))],
+    ['a Miden output listed twice', withEthToken(usdcToken({ miden: ['usdcx', 'usdcx'] }))],
+    [
+      'more than 8 Miden outputs',
+      section({
+        midenAssets: manyMidenAssets(9),
+        chains: {
+          eth: {
+            name: 'Ethereum',
+            addressKind: 'evm',
+            tokens: { USDC: usdcToken({ miden: Object.keys(manyMidenAssets(9)) }) }
+          }
+        }
+      })
+    ],
+    ['a token asset id that is a Miden asset id', withEthToken(usdcToken({ assetId: USDCX }))],
+    [
+      'one token asset id on two chains',
+      section({
+        chains: {
+          eth: { name: 'Ethereum', addressKind: 'evm', tokens: { USDC: usdcToken() } },
+          base: { name: 'Base', addressKind: 'evm', tokens: { USDC: usdcToken() } }
+        }
+      })
+    ]
+  ])('rejects the document for %s', (_label, nearIntents) => {
+    expect(parse(nearIntents)).toBeNull();
   });
 });
 
@@ -542,7 +1004,9 @@ describe('values this build does not know', () => {
   it('keeps an Epoch route of any token and its Miden symbol, and leaves out one that lists none', () => {
     const baseSepolia = chains['base-sepolia'];
     const listed = { WETH: { contractAddress: '0x4200000000000000000000000000000000000006', midenSymbol: 'ETH' } };
-    const withEpoch = (tokens: Record<string, { contractAddress: string; midenSymbol?: string }>) => {
+    const withEpoch = (
+      tokens: Record<string, { contractAddress: string; midenSymbol?: string; outputs?: ConfigValue }>
+    ) => {
       const epoch = { depositEnabled: true, withdrawalEnabled: true, tokens };
       return parseBridgeConfig(
         withChains({ ...chains, 'base-sepolia': { ...baseSepolia, bridges: { ...baseSepolia.bridges, epoch } } }),
@@ -554,6 +1018,11 @@ describe('values this build does not know', () => {
     });
     expect(withEpoch({})).toStrictEqual(published);
     expect(withEpoch({ WETH: { ...listed.WETH, midenSymbol: 'eth' } })).toBeNull();
+    expect(withEpoch({ weth: listed.WETH })).toBeNull();
+    expect(withEpoch({ ...listed, ETH: listed.WETH })).toBeNull();
+    expect(withEpoch({ WETH: { ...listed.WETH, outputs: 'usdc-testnet-output' } })).toBeNull();
+    expect(withEpoch({ WETH: { ...listed.WETH, outputs: [10] } })).toBeNull();
+    expect(withEpoch({ WETH: { ...listed.WETH, outputs: ['usdc-testnet-output', 'usdc-testnet-output'] } })).toBeNull();
   });
 
   it('leaves out a USDCx route that lists no token it knows', () => {
@@ -1086,77 +1555,64 @@ describe('the E2E local http allowance', () => {
   });
 });
 
-describe('the 1Click local E2E gate', () => {
-  const configured = doc({
-    swap: {
-      oneClick: {
-        serviceUrl: 'https://one-click.example',
-        midenAssets: [{ assetId: 'miden:usdc', faucetId: '0x537c15a622074e91188aa894456c52', decimals: 6 }]
+describe('the NEAR Intents local E2E gate', () => {
+  const nearIntents = (serviceUrl: string) => ({
+    serviceUrl,
+    midenAssets: { usdcx: { assetId: 'miden:usdc', faucetId: '0x537c15a622074e91188aa894456c52', decimals: 6 } },
+    chains: {
+      eth: {
+        name: 'Ethereum',
+        addressKind: 'evm',
+        tokens: { ETH: { assetId: 'nep141:eth.omft.near', decimals: 18, miden: ['usdcx'] } }
       }
     }
   });
+  const configured = doc({ nearIntents: nearIntents('https://one-click.example') });
+  const local = { ...doc({ nearIntents: nearIntents('http://127.0.0.1:8550') }), network: 'localnet' };
+  const both = { allowLocalHttp: true, allowOneClickLocalE2E: true };
 
-  it('hides 1Click outside mainnet unless the explicit local E2E option is enabled', () => {
-    expect(parseBridgeConfig(configured, 'testnet')?.swap?.oneClick).toBeUndefined();
-    const localnet = {
-      ...configured,
-      network: 'localnet',
-      swap: {
-        oneClick: {
-          serviceUrl: 'http://127.0.0.1:8550',
-          midenAssets: [{ assetId: 'miden:usdc', faucetId: '0x537c15a622074e91188aa894456c52', decimals: 6 }]
-        }
-      }
-    };
-    expect(parseBridgeConfig(localnet, 'localnet')?.swap?.oneClick).toBeUndefined();
-    expect(
-      parseBridgeConfig(localnet, 'localnet', { allowLocalHttp: true, allowOneClickLocalE2E: true })?.swap?.oneClick
-    ).toMatchObject({ serviceUrl: 'http://127.0.0.1:8550' });
+  it('rejects a mainnet LAN URL and a mainnet localhost URL outside the hermetic gate', () => {
+    const env = jest.replaceProperty(process, 'env', {
+      ...process.env,
+      MODE_ENV: 'development',
+      MIDEN_E2E_TEST: 'false'
+    });
+    try {
+      const mainnet = { ...local, network: 'mainnet' };
+      expect(parseBridgeConfig(mainnet, 'mainnet')).toBeNull();
+      const lanConfig = { ...mainnet, nearIntents: nearIntents('http://192.168.29.144:8787') };
+      expect(parseBridgeConfig(lanConfig, 'mainnet')).toBeNull();
+      const localhostConfig = { ...mainnet, nearIntents: nearIntents('http://localhost:8787') };
+      expect(parseBridgeConfig(localhostConfig, 'mainnet')).toBeNull();
+    } finally {
+      env.restore();
+    }
   });
 
-  it('does not allow the local E2E option to enable 1Click on testnet or another network', () => {
-    expect(parseBridgeConfig(configured, 'testnet', { allowOneClickLocalE2E: true })?.swap?.oneClick).toBeUndefined();
+  it('hides NEAR Intents outside mainnet unless the explicit local E2E option is enabled', () => {
+    expect(parseBridgeConfig(configured, 'testnet')?.nearIntents).toBeUndefined();
+    expect(parseBridgeConfig(local, 'localnet')?.nearIntents).toBeUndefined();
+    expect(parseBridgeConfig(local, 'localnet', both)?.nearIntents).toMatchObject({
+      serviceUrl: 'http://127.0.0.1:8550'
+    });
+  });
+
+  it('does not allow the local E2E option to enable NEAR Intents on testnet or another network', () => {
+    expect(parseBridgeConfig(configured, 'testnet', { allowOneClickLocalE2E: true })?.nearIntents).toBeUndefined();
     expect(
-      parseBridgeConfig({ ...configured, network: 'devnet' }, 'devnet', { allowOneClickLocalE2E: true })?.swap?.oneClick
+      parseBridgeConfig({ ...configured, network: 'devnet' }, 'devnet', { allowOneClickLocalE2E: true })?.nearIntents
     ).toBeUndefined();
   });
 
-  it('allows loopback HTTP for 1Click only when both local E2E allowances are enabled', () => {
-    const local = {
-      ...configured,
-      network: 'localnet',
-      swap: {
-        oneClick: {
-          serviceUrl: 'http://127.0.0.1:8550',
-          midenAssets: [{ assetId: 'miden:usdc', faucetId: '0x537c15a622074e91188aa894456c52', decimals: 6 }]
-        }
-      }
-    };
-    expect(parseBridgeConfig(local, 'localnet', { allowLocalHttp: true })?.swap?.oneClick).toBeUndefined();
-    expect(parseBridgeConfig(local, 'localnet', { allowOneClickLocalE2E: true })?.swap).toBeUndefined();
+  it('allows loopback HTTP for NEAR Intents only when both local E2E allowances are enabled', () => {
+    expect(parseBridgeConfig(local, 'localnet', { allowLocalHttp: true })?.nearIntents).toBeUndefined();
+    expect(parseBridgeConfig(local, 'localnet', { allowOneClickLocalE2E: true })).toBeNull();
+    expect(parseBridgeConfig(local, 'localnet', both)?.nearIntents).toMatchObject({
+      serviceUrl: 'http://127.0.0.1:8550'
+    });
+    expect(parseBridgeConfig({ ...local, network: 'mainnet' }, 'mainnet', both)).toBeNull();
     expect(
-      parseBridgeConfig(local, 'localnet', { allowLocalHttp: true, allowOneClickLocalE2E: true })?.swap?.oneClick
-    ).toMatchObject({ serviceUrl: 'http://127.0.0.1:8550' });
-    expect(
-      parseBridgeConfig({ ...local, network: 'mainnet' }, 'mainnet', {
-        allowLocalHttp: true,
-        allowOneClickLocalE2E: true
-      })
-    ).toBeNull();
-    expect(
-      parseBridgeConfig(
-        {
-          ...local,
-          swap: {
-            oneClick: {
-              ...local.swap.oneClick,
-              serviceUrl: 'https://one-click.example'
-            }
-          }
-        },
-        'localnet',
-        { allowLocalHttp: true, allowOneClickLocalE2E: true }
-      )
+      parseBridgeConfig({ ...local, nearIntents: nearIntents('https://one-click.example') }, 'localnet', both)
     ).toBeNull();
   });
 });
@@ -1231,5 +1687,392 @@ describe('geo place rules', () => {
 
   it('omits the section when the document names none', () => {
     expect(parseBridgeConfig(doc(), 'testnet')?.geo).toBeUndefined();
+  });
+});
+
+describe('updates.hardBreakpoints', () => {
+  it('omits updates when absent or when hardBreakpoints is omitted', () => {
+    expect(parseBridgeConfig(doc(), 'testnet')?.updates).toBeUndefined();
+    expect(parseBridgeConfig(doc({ updates: {} }), 'testnet')?.updates).toBeUndefined();
+  });
+
+  it('accepts an empty hardBreakpoints list and deduplicates repeated entries', () => {
+    expect(parseBridgeConfig(doc({ updates: { hardBreakpoints: [] } }), 'testnet')?.updates).toEqual({
+      hardBreakpoints: []
+    });
+    expect(
+      parseBridgeConfig(doc({ updates: { hardBreakpoints: ['1.18.0', '1.19.2', '1.18.0'] } }), 'testnet')?.updates
+    ).toEqual({
+      hardBreakpoints: ['1.18.0', '1.19.2']
+    });
+  });
+
+  it.each<[string, ConfigValue]>([
+    ['a non-object updates section', '1.18.0'],
+    ['an array updates section', ['1.18.0']],
+    ['a non-array hardBreakpoints field', { hardBreakpoints: '1.18.0' }],
+    ['a non-string entry in hardBreakpoints', { hardBreakpoints: [123] }],
+    ['an invalid semver entry', { hardBreakpoints: ['not-a-version'] }],
+    ['a prerelease semver entry', { hardBreakpoints: ['1.18.0-rc.1'] }],
+    ['a v-prefixed version entry', { hardBreakpoints: ['v1.18.0'] }],
+    ['a leading-zero version entry', { hardBreakpoints: ['01.18.0'] }],
+    [
+      'more entries than MAX_HARD_UPDATE_BREAKPOINTS allows',
+      { hardBreakpoints: Array.from({ length: MAX_HARD_UPDATE_BREAKPOINTS + 1 }, (_, i) => `1.0.${i}`) }
+    ]
+  ])('rejects %s', (_label, updates) => {
+    expect(parseBridgeConfig(doc({ updates }), 'testnet')).toBeNull();
+  });
+});
+
+describe('perps config section', () => {
+  const validCctp = {
+    chainId: 42161,
+    usdc: '0xaf88d065e77c8cc2239327c5edb3a432268e5831',
+    tokenMessengerWithFees: '0x1111111111111111111111111111111111111111',
+    cctpForwarder: '0x2222222222222222222222222222222222222222',
+    bridge2: '0x3333333333333333333333333333333333333333',
+    hyperEvmDomain: 19,
+    relay: {
+      baseUrl: 'https://relay.example',
+      executor: '0x4444444444444444444444444444444444444444',
+      calibur: {
+        address: '0x5555555555555555555555555555555555555555',
+        runtimeHash: `0x${'aa'.repeat(32)}`,
+        domainName: 'Calibur',
+        domainVersion: '1'
+      },
+      maxFee: { l1: '5.00', l2: '0.50' }
+    }
+  };
+
+  const validPerps = {
+    apiUrl: 'https://api.hyperliquid.xyz',
+    wsBaseUrl: 'wss://api.hyperliquid.xyz/ws',
+    isTestnet: false,
+    platforms: { ios: true, android: true, extension: true, desktop: true },
+    maxBuilderFeeBps: 0,
+    maxLeverage: 40,
+    termsVersion: '2026-12-07',
+    funding: {
+      cctp: validCctp,
+      nearIntents: {
+        serviceUrl: 'https://1click.chaindefuser.com/v0',
+        spotUsdcTokenId: '0x6d1e7cde53ba9467b783cb7c530ce054',
+        midenAssets: {
+          usdcx: { assetId: 'miden:usdc', faucetId: `0x${'ab'.repeat(15)}`, decimals: 6 }
+        },
+        chains: {
+          hypercore: {
+            name: 'HyperCore',
+            addressKind: 'evm',
+            tokens: { USDC: { assetId: 'nep141:hypercore-usdc', decimals: 6, miden: ['usdcx'] } }
+          }
+        }
+      }
+    }
+  };
+
+  it.each([
+    ['omitted funding', {}],
+    ['empty funding', { funding: {} }]
+  ])('applies Perps defaults with %s', (_label, overrides) => {
+    const { apiUrl, wsBaseUrl, termsVersion } = validPerps;
+    const parsed = parseBridgeConfig(
+      doc({
+        features: { earn: true, perps: true },
+        perps: { apiUrl, wsBaseUrl, termsVersion, ...overrides }
+      }),
+      'testnet'
+    );
+
+    expect(parsed?.perps).toEqual({
+      apiUrl,
+      wsBaseUrl,
+      termsVersion,
+      isTestnet: false,
+      platforms: { ios: true, android: true, extension: true, desktop: true },
+      maxBuilderFeeBps: 0,
+      maxLeverage: 40
+    });
+  });
+
+  it('keeps older NEAR-only Perps configuration without a Spot USDC token ID', () => {
+    const { serviceUrl, chains, midenAssets } = validPerps.funding.nearIntents;
+    const parsed = parseBridgeConfig(
+      doc({
+        network: 'mainnet',
+        features: { earn: true, perps: true },
+        perps: { ...validPerps, funding: { nearIntents: { serviceUrl, chains, midenAssets } } }
+      }),
+      'mainnet'
+    );
+
+    expect(parsed?.perps?.funding).toEqual({
+      nearIntents: {
+        serviceUrl,
+        chains: [expect.objectContaining({ id: 'hypercore' })],
+        midenAssets: [{ id: 'usdcx', ...midenAssets.usdcx }]
+      }
+    });
+  });
+
+  it('reads the configured Perps builder fee and address', () => {
+    const builderAddress = '0xAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
+    const parsed = parseBridgeConfig(
+      doc({
+        features: { earn: true, perps: true },
+        perps: { ...validPerps, maxBuilderFeeBps: 100, builderAddress }
+      }),
+      'testnet'
+    );
+
+    expect(parsed?.perps).toMatchObject({ maxBuilderFeeBps: 100, builderAddress: builderAddress.toLowerCase() });
+  });
+
+  it.each([
+    ['leverage below the minimum', { maxLeverage: 0 }],
+    ['leverage above the maximum', { maxLeverage: 101 }],
+    ['a builder fee above the maximum', { maxBuilderFeeBps: 101, builderAddress: validCctp.bridge2 }],
+    ['a nonpositive CCTP chain ID', { funding: { cctp: { ...validCctp, chainId: 0 } } }],
+    ['a WebSocket endpoint given as a number', { wsBaseUrl: 123 }],
+    ['a malformed WebSocket endpoint', { wsBaseUrl: 'not a URL' }]
+  ])('rejects %s in the Perps section', (_label, overrides) => {
+    expect(
+      parseBridgeConfig(
+        doc({ features: { earn: true, perps: true }, perps: { ...validPerps, ...overrides } }),
+        'testnet'
+      )
+    ).toBeNull();
+  });
+
+  it('parses a complete Perps section on mainnet including isolated funding.nearIntents and retains it when features.perps is false (Close-Only)', () => {
+    const active = parseBridgeConfig(
+      doc({ network: 'mainnet', features: { earn: true, perps: true }, perps: validPerps }),
+      'mainnet'
+    );
+    expect(active?.features.perps).toBe(true);
+    expect(active?.perps?.apiUrl).toBe('https://api.hyperliquid.xyz');
+    expect(active?.perps?.wsBaseUrl).toBe('wss://api.hyperliquid.xyz/ws');
+    expect(active?.perps?.funding?.nearIntents?.chains[0]?.id).toBe('hypercore');
+    expect(active?.nearIntents).toBeUndefined();
+
+    const killSwitched = parseBridgeConfig(
+      doc({ network: 'mainnet', features: { earn: true, perps: false }, perps: validPerps }),
+      'mainnet'
+    );
+    expect(killSwitched?.features.perps).toBe(false);
+    expect(killSwitched?.perps?.apiUrl).toBe('https://api.hyperliquid.xyz');
+    expect(killSwitched?.perps?.funding?.cctp?.chainId).toBe(42161);
+  });
+
+  it('drops perps.funding.nearIntents on non-mainnet unless local E2E gate is enabled', () => {
+    const parsedTestnet = parseBridgeConfig(
+      doc({ features: { earn: true, perps: true }, perps: validPerps }),
+      'testnet'
+    );
+    expect(parsedTestnet?.perps?.funding?.nearIntents).toBeUndefined();
+    expect(parsedTestnet?.perps?.funding?.cctp?.chainId).toBe(42161);
+
+    const parsedLocalE2e = parseBridgeConfig(
+      doc({
+        features: { earn: true, perps: true },
+        perps: {
+          ...validPerps,
+          apiUrl: 'http://127.0.0.1:8560',
+          wsBaseUrl: 'ws://127.0.0.1:8560/ws',
+          funding: {
+            ...validPerps.funding,
+            nearIntents: { ...validPerps.funding.nearIntents, serviceUrl: 'http://127.0.0.1:8550' }
+          }
+        }
+      }),
+      'testnet',
+      { allowLocalHttp: true, allowOneClickLocalE2E: true }
+    );
+    expect(parsedLocalE2e?.perps?.funding?.nearIntents?.serviceUrl).toBe('http://127.0.0.1:8550');
+  });
+
+  it('rejects missing perps when enabled, insecure ws:, or non-zero builder fee without builderAddress', () => {
+    expect(parseBridgeConfig(doc({ features: { earn: true, perps: true } }), 'testnet')).toBeNull();
+    expect(
+      parseBridgeConfig(
+        doc({
+          features: { earn: true, perps: true },
+          perps: { ...validPerps, wsBaseUrl: 'ws://api.hyperliquid.xyz/ws' }
+        }),
+        'testnet'
+      )
+    ).toBeNull();
+    expect(
+      parseBridgeConfig(
+        doc({
+          features: { earn: true, perps: true },
+          perps: { ...validPerps, maxBuilderFeeBps: 10 }
+        }),
+        'testnet'
+      )
+    ).toBeNull();
+    expect(
+      parseBridgeConfig(
+        doc({
+          network: 'mainnet',
+          features: { earn: true, perps: true },
+          perps: {
+            ...validPerps,
+            funding: {
+              ...validPerps.funding,
+              nearIntents: {
+                ...validPerps.funding.nearIntents,
+                spotUsdcTokenId: 'invalid-token-id'
+              }
+            }
+          }
+        }),
+        'mainnet'
+      )
+    ).toBeNull();
+  });
+});
+
+describe('predictions config section', () => {
+  const validCctp = {
+    chainId: 42161,
+    usdc: '0xaf88d065e77c8cc2239327c5edb3a432268e5831',
+    tokenMessengerWithFees: '0x1111111111111111111111111111111111111111',
+    cctpForwarder: '0x2222222222222222222222222222222222222222',
+    bridge2: '0x3333333333333333333333333333333333333333',
+    hyperEvmDomain: 19
+  };
+
+  const validPredictions = {
+    venue: 'hyperliquid-hip4',
+    apiUrl: 'https://api.hyperliquid.xyz',
+    wsBaseUrl: 'wss://api.hyperliquid.xyz/ws',
+    isTestnet: false,
+    platforms: { ios: true, android: true, extension: true, desktop: true },
+    maxBuilderFeeBps: 0,
+    minOrderNotionalUsd: 10,
+    termsVersion: '2026-12-08',
+    funding: {
+      cctp: validCctp,
+      nearIntents: {
+        serviceUrl: 'https://1click.chaindefuser.com/v0',
+        spotUsdcTokenId: '0x6D1E7CDE53BA9467B783CB7C530CE054',
+        midenAssets: {
+          usdcx: { assetId: 'miden:usdc', faucetId: `0x${'ab'.repeat(15)}`, decimals: 6 }
+        },
+        chains: {
+          hypercore: {
+            name: 'HyperCore',
+            addressKind: 'evm',
+            tokens: { USDC: { assetId: 'nep141:hypercore-usdc', decimals: 6, miden: ['usdcx'] } }
+          }
+        }
+      }
+    }
+  };
+
+  it('parses a complete Predictions section, normalizes spotUsdcTokenId to lowercase, and retains when disabled (Close-Only)', () => {
+    const active = parseBridgeConfig(
+      doc({ network: 'mainnet', features: { earn: true, predictions: true }, predictions: validPredictions }),
+      'mainnet'
+    );
+    expect(active?.features.predictions).toBe(true);
+    expect(active?.predictions?.venue).toBe('hyperliquid-hip4');
+    expect(active?.predictions?.minOrderNotionalUsd).toBe(10);
+    expect(active?.predictions?.funding?.nearIntents?.spotUsdcTokenId).toBe('0x6d1e7cde53ba9467b783cb7c530ce054');
+
+    const killSwitched = parseBridgeConfig(
+      doc({ network: 'mainnet', features: { earn: true, predictions: false }, predictions: validPredictions }),
+      'mainnet'
+    );
+    expect(killSwitched?.features.predictions).toBe(false);
+    expect(killSwitched?.predictions?.apiUrl).toBe('https://api.hyperliquid.xyz');
+  });
+
+  it('rejects missing spotUsdcTokenId on predictions.funding.nearIntents, out-of-bounds minOrderNotionalUsd, or unknown venue', () => {
+    const missingSpotToken = {
+      ...validPredictions,
+      funding: {
+        ...validPredictions.funding,
+        nearIntents: {
+          serviceUrl: 'https://1click.chaindefuser.com/v0',
+          midenAssets: validPredictions.funding.nearIntents.midenAssets,
+          chains: validPredictions.funding.nearIntents.chains
+        }
+      }
+    };
+    expect(
+      parseBridgeConfig(
+        doc({ network: 'mainnet', features: { earn: true, predictions: true }, predictions: missingSpotToken }),
+        'mainnet'
+      )
+    ).toBeNull();
+    expect(
+      parseBridgeConfig(
+        doc({
+          features: { earn: true, predictions: true },
+          predictions: { ...validPredictions, minOrderNotionalUsd: 0.5 }
+        }),
+        'testnet'
+      )
+    ).toBeNull();
+    expect(
+      parseBridgeConfig(
+        doc({ features: { earn: true, predictions: true }, predictions: { ...validPredictions, venue: 'unknown' } }),
+        'testnet'
+      )
+    ).toBeNull();
+    expect(
+      parseBridgeConfig(
+        doc({ features: { earn: true, predictions: true }, predictions: { ...validPredictions, venue: 'polymarket' } }),
+        'testnet'
+      )
+    ).toBeNull();
+  });
+
+  it('defaults omitted Predictions options while honoring an explicit platform switch', () => {
+    const predictions = {
+      apiUrl: validPredictions.apiUrl,
+      wsBaseUrl: validPredictions.wsBaseUrl,
+      isTestnet: false,
+      maxBuilderFeeBps: 0,
+      termsVersion: validPredictions.termsVersion,
+      platforms: { ios: false }
+    };
+    const parsed = parseBridgeConfig(
+      doc({ network: 'mainnet', features: { earn: true, predictions: true }, predictions }),
+      'mainnet'
+    );
+    expect(parsed?.predictions).toEqual({
+      ...predictions,
+      venue: 'hyperliquid-hip4',
+      minOrderNotionalUsd: 10,
+      platforms: { ios: false, android: true, extension: true, desktop: true }
+    });
+  });
+
+  it.each([1, 1000])('preserves the %s USD Predictions limit with CCTP as the only funding rail', min => {
+    const parsed = parseBridgeConfig(
+      doc({
+        network: 'mainnet',
+        features: { earn: true, predictions: true },
+        predictions: { ...validPredictions, minOrderNotionalUsd: min, funding: { cctp: validCctp } }
+      }),
+      'mainnet'
+    );
+    expect(parsed?.predictions?.minOrderNotionalUsd).toBe(min);
+    expect(parsed?.predictions?.funding).toEqual({ cctp: validCctp });
+  });
+
+  it('requires a Predictions section only when the feature is enabled', () => {
+    expect(
+      parseBridgeConfig(doc({ network: 'mainnet', features: { earn: true, predictions: true } }), 'mainnet')
+    ).toBeNull();
+    expect(
+      parseBridgeConfig(doc({ network: 'mainnet', features: { earn: true, predictions: false } }), 'mainnet')?.features
+        .predictions
+    ).toBe(false);
   });
 });

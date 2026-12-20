@@ -7,7 +7,7 @@ export { ensureEpochSmartAccount, getEpochSdk, getEpochSigningSdk, resetEpochSdk
 export { buildVaultEvmWalletClient } from './evm-account';
 export { useEpochStore } from './store';
 export type { EpochFlow, EpochStatus } from './store';
-export { bridgeEpochSend, quoteEpochSendOutput, pollEpochIntentFill } from './epoch-send';
+export { bridgeEpochSend, reviewedEpochMinimum, quoteEpochSendOutput, pollEpochIntentFill } from './epoch-send';
 export type { EpochSendArgs, EpochQuoteOutput, EpochIntentFill } from './epoch-send';
 export {
   openEarnPosition,
@@ -17,9 +17,18 @@ export {
   buildEarnTaskDataParams,
   getEarnQuote,
   buildEarnIntent,
-  earnCollateralFaucetId
+  earnCollateralFaucetId,
+  quoteEarnDeposit,
+  EarnDepositReviewChangedError
 } from './earn';
-export type { OpenEarnPositionArgs, EarnIntentParams, EarnQuote, EarnIntentOutcome, EpochLegStatus } from './earn';
+export type {
+  OpenEarnPositionArgs,
+  EarnIntentParams,
+  EarnQuote,
+  EarnIntentOutcome,
+  EpochLegStatus,
+  EarnDepositReview
+} from './earn';
 export {
   buildEarnWithdrawTaskDataParams,
   gaslessEarnWithdrawalToMiden,
@@ -44,12 +53,16 @@ export {
   formatQuoteTokenIn,
   getCrossChainQuote,
   getEVMToMidenQuote,
+  getEVMToMidenSendQuote,
   normalizeMidenIdToHex
 } from './bridge';
 export type { CrossChainQuote, EVMToMidenQuote } from './bridge';
 export type {
   CrossChainIntentParams,
+  EpochReviewedQuote,
+  EpochReviewedOutput,
   EVMToMidenIntentParams,
+  EVMToMidenSendParams,
   IntentResult,
   MidenAccount,
   MidenFaucetInfo,

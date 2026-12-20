@@ -10,6 +10,7 @@ const KEYBOARD_STABILITY_MS = 1_000;
 const KEYBOARD_WAIT_ATTEMPTS = 12;
 const PAGE_STATE_TIMEOUT_MS = 15_000;
 const TYPED_VALUE_WAIT_MS = 30_000;
+const IOS_KEY_DELIVERY_WAIT_MS = 4_000;
 const sleep = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
 
 type NativeKeyboardDevice = NativeKeyboardControls;
@@ -24,25 +25,37 @@ export interface NativeKeyboardJourneyInput {
   testInfo: Pick<TestInfo, 'outputPath' | 'attach'>;
 }
 
-const hasArea = (frame: NativeRect | null): boolean => frame !== null && frame.width > 0 && frame.height > 0;
+const hasArea = (frame: NativeRect | null): frame is NativeRect =>
+  frame !== null && frame.width > 0 && frame.height > 0;
+
+const sameRect = (a: NativeRect | null, b: NativeRect | null): boolean =>
+  a !== null && b !== null && a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
+
+function fieldInsideWebView(field: NativeRect, webView: NativeRect): boolean {
+  return (
+    field.x >= webView.x &&
+    field.y >= webView.y &&
+    field.x + field.width <= webView.x + webView.width &&
+    field.y + field.height <= webView.y + webView.height
+  );
+}
 
 function assertFieldAboveKeyboard(layout: NativeKeyboardLayout): void {
   const { fieldFrame: field, webViewFrame: webView, keyboardTop } = layout;
-  if (field === null || field.width <= 0 || field.height <= 0 || webView === null || keyboardTop === null) {
+  if (!hasArea(field) || webView === null || keyboardTop === null) {
     throw new HarnessFault(`native keyboard geometry is incomplete: ${JSON.stringify(layout)}`);
   }
-  const fieldRight = field.x + field.width;
-  const fieldBottom = field.y + field.height;
-  const webViewRight = webView.x + webView.width;
-  const webViewBottom = webView.y + webView.height;
-  const insideWebView =
-    field.x >= webView.x && field.y >= webView.y && fieldRight <= webViewRight && fieldBottom <= webViewBottom;
-  if (!insideWebView || fieldBottom > keyboardTop) {
+  if (!fieldInsideWebView(field, webView) || field.y + field.height > keyboardTop) {
     throw new HarnessFault(`the focused input is not fully visible above the keyboard: ${JSON.stringify(layout)}`);
   }
 }
 
-function formState(result: CommandResult): { activeField: unknown; inputValue: unknown; viewport: unknown } {
+function formState(result: CommandResult): {
+  activeField: unknown;
+  inputValue: unknown;
+  viewport: unknown;
+  visibility: unknown;
+} {
   if (result.status !== 'ok') {
     throw new HarnessFault(
       result.status === 'error'
@@ -56,7 +69,8 @@ function formState(result: CommandResult): { activeField: unknown; inputValue: u
   return {
     activeField: typeof form === 'object' && form !== null ? Reflect.get(form, 'activeField') : undefined,
     inputValue: typeof form === 'object' && form !== null ? Reflect.get(form, 'inputValue') : undefined,
-    viewport
+    viewport,
+    visibility: typeof value === 'object' && value !== null ? Reflect.get(value, 'visibility') : undefined
   };
 }
 
@@ -65,8 +79,15 @@ function formState(result: CommandResult): { activeField: unknown; inputValue: u
  * resize hides the field from accessibility for a moment. The wait is bounded: a cover that stays is a failure.
  * `hiddenReason` makes a hidden keyboard fail at once instead of being waited for.
  */
-async function waitForExposedField(device: NativeKeyboardDevice, hiddenReason?: string): Promise<NativeKeyboardLayout> {
+async function waitForExposedField(
+  { device, page, surface }: NativeKeyboardJourneyInput,
+  hiddenReason?: string
+): Promise<NativeKeyboardLayout> {
   let latest: NativeKeyboardLayout | undefined;
+  let hiddenReactivationAvailable = surface === 'ios' && hiddenReason === undefined;
+  let visibleReactivationsRemaining = surface === 'ios' && hiddenReason === undefined ? 2 : 0;
+  let previousFieldFrame: NativeRect | null = null;
+  let activeField: unknown;
   for (let attempt = 0; attempt < KEYBOARD_WAIT_ATTEMPTS; attempt += 1) {
     latest = await device.keyboardLayout('A', INPUT_LABEL);
     if (!latest.keyboardVisible && hiddenReason !== undefined) {
@@ -74,28 +95,73 @@ async function waitForExposedField(device: NativeKeyboardDevice, hiddenReason?: 
     }
     if (latest.keyboardVisible && latest.fieldFrame !== null) {
       assertFieldAboveKeyboard(latest);
-      return latest;
+      if (surface === 'android') return latest;
     }
+    if (
+      surface === 'ios' &&
+      hasArea(latest.fieldFrame) &&
+      hasArea(latest.webViewFrame) &&
+      fieldInsideWebView(latest.fieldFrame, latest.webViewFrame) &&
+      (latest.keyboardVisible || (hiddenReactivationAvailable && attempt > 0 && attempt < KEYBOARD_WAIT_ATTEMPTS - 1))
+    ) {
+      const state = await page.send('A', 'one', '__state', {}, PAGE_STATE_TIMEOUT_MS);
+      if (state.status === 'ok') {
+        const form = formState(state);
+        activeField = form.activeField;
+        if (form.visibility === 'visible' && activeField === INPUT_LABEL && latest.keyboardVisible) return latest;
+        if (activeField !== INPUT_LABEL && form.visibility === 'visible') {
+          if (!latest.keyboardVisible && hiddenReactivationAvailable) {
+            // A native tap can land on the adjacent field before WebKit settles the viewport.
+            hiddenReactivationAvailable = false;
+            await device.tapAccessibilityLabel('A', INPUT_LABEL);
+          } else if (
+            latest.keyboardVisible &&
+            visibleReactivationsRemaining > 0 &&
+            attempt < KEYBOARD_WAIT_ATTEMPTS - 1 &&
+            (visibleReactivationsRemaining === 2 ||
+              (attempt >= 2 && (sameRect(latest.fieldFrame, previousFieldFrame) || attempt >= 4)))
+          ) {
+            visibleReactivationsRemaining -= 1;
+            await device.tapAccessibilityLabel('A', INPUT_LABEL);
+          }
+        }
+      }
+      if (!latest.keyboardVisible) hiddenReactivationAvailable = false;
+    }
+    previousFieldFrame = latest.fieldFrame;
     await sleep(250);
   }
   if (latest?.fieldFrame === null) {
     throw new HarnessFault(`native accessibility did not expose the ${INPUT_LABEL} field: ${JSON.stringify(latest)}`);
   }
+  if (latest?.keyboardVisible) {
+    throw new HarnessFault(
+      `the dApp input did not own keyboard focus: ${JSON.stringify({ activeField, expectedField: INPUT_LABEL })}`
+    );
+  }
   throw new HarnessFault(`the keyboard did not become visible: ${JSON.stringify(latest)}`);
 }
 
-/** Android delivers `input text` key events after the command returns, so the page can still be mid-string. */
-async function waitForTypedValue(page: PageCommandSender): Promise<void> {
-  const deadline = Date.now() + TYPED_VALUE_WAIT_MS;
+async function waitForTypedValue(
+  page: PageCommandSender,
+  expectedValue = INPUT_VALUE,
+  timeoutMs = TYPED_VALUE_WAIT_MS,
+  previousValue?: string
+): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
   for (;;) {
     const state = formState(await page.send('A', 'one', '__state', {}, PAGE_STATE_TIMEOUT_MS));
-    if (state.activeField === INPUT_LABEL && state.inputValue === INPUT_VALUE) return;
-    if (Date.now() >= deadline) {
+    if (state.activeField === INPUT_LABEL && state.inputValue === expectedValue) return true;
+    const remainingMs = deadline - Date.now();
+    if (remainingMs <= 0) {
+      if (previousValue !== undefined && state.activeField === INPUT_LABEL && state.inputValue === previousValue) {
+        return false;
+      }
       throw new HarnessFault(
-        `native typing did not reach the focused dApp input: ${JSON.stringify({ ...state, expectedValue: INPUT_VALUE })}`
+        `native typing did not reach the focused dApp input: ${JSON.stringify({ ...state, expectedValue })}`
       );
     }
-    await sleep(500);
+    await sleep(Math.min(500, remainingMs));
   }
 }
 
@@ -133,13 +199,23 @@ export async function runNativeKeyboardJourney(input: NativeKeyboardJourneyInput
   try {
     await input.device.tapAccessibilityLabel('A', INPUT_LABEL);
     tapped = true;
-    latest = await waitForExposedField(input.device);
+    latest = await waitForExposedField(input);
     await sleep(KEYBOARD_STABILITY_MS);
-    latest = await waitForExposedField(input.device, 'the keyboard did not remain visible during the stability wait');
+    latest = await waitForExposedField(input, 'the keyboard did not remain visible during the stability wait');
 
-    await input.device.typeText('A', INPUT_VALUE);
+    if (input.surface === 'ios') {
+      // The HID command can return before WebKit delivers the key to the field.
+      let deliveredPrefix = '';
+      await input.device.typeText('A', INPUT_VALUE, async prefix => {
+        const delivered = await waitForTypedValue(input.page, prefix, IOS_KEY_DELIVERY_WAIT_MS, deliveredPrefix);
+        if (delivered) deliveredPrefix = prefix;
+        return delivered;
+      });
+    } else {
+      await input.device.typeText('A', INPUT_VALUE);
+    }
     await waitForTypedValue(input.page);
-    latest = await waitForExposedField(input.device, 'the keyboard became hidden while typing');
+    latest = await waitForExposedField(input, 'the keyboard became hidden while typing');
 
     const focusedPath = input.testInfo.outputPath(`dapp-keyboard-${input.surface}-focused.png`);
     await input.wallet.screenshot({ path: focusedPath });

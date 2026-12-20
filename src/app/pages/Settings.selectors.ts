@@ -1,5 +1,6 @@
 export enum SettingsSelectors {
   GeneralButton = 'Settings/GeneralButton',
+  NotificationsButton = 'Settings/NotificationsButton',
   LanguageButton = 'Settings/LanguageButton',
   SynchronizationButton = 'Settings/SynchronizationButton',
   AddressBookButton = 'Settings/AddressBookButton',
@@ -7,8 +8,11 @@ export enum SettingsSelectors {
   RevealPrivateKeyButton = 'Settings/RevealPrivateKeyButton',
   RevealHotKeyButton = 'Settings/RevealHotKeyButton',
   KeysButton = 'Settings/KeysButton',
+  CryptographyButton = 'Settings/CryptographyButton',
   PasskeyUnlockButton = 'Settings/PasskeyUnlockButton',
   SpendingLimitsButton = 'Settings/SpendingLimitsButton',
+  MidenNameButton = 'Settings/MidenNameButton',
+  DevicesButton = 'Settings/DevicesButton',
   GuardianSettingsButton = 'Settings/GuardianSettingsButton',
   RecoveryPhraseButton = 'Settings/RecoveryPhraseButton',
   DAppsButton = 'Settings/DAppsButton',

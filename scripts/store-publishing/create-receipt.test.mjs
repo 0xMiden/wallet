@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { generateKeyPairSync } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
@@ -183,7 +184,7 @@ test('workflow is manual, default-branch-only and validates the release before s
   assert.match(source, /gh release view "\$RELEASE_TAG"/);
   assert.match(source, /refs\/tags\/\$RELEASE_TAG\^\{commit\}/);
   assert.match(source, /validate-source/);
-  assert.match(source, /node services\/feature-eligibility\/check-deployment\.mjs/);
+  assert.match(source, /node \.\.\/automation\/services\/feature-eligibility\/check-deployment\.mjs/);
   assert.match(source, /FEATURE_ELIGIBILITY_NETWORKS: \$\{\{ format\('\["\{0\}"\]', inputs\.network\) \}\}/);
   assert.equal((source.match(/needs: prepare/g) ?? []).length, 3);
   assert.doesNotMatch(source, /inject-linked-|release upload|upload_to_app_store|upload_to_play_store|altool|destination.*upload/);
@@ -195,11 +196,16 @@ test('workflow keeps automation and source checkouts pinned and signing out of a
   assert.equal((source.match(/ref: \$\{\{ inputs\.source_sha \}\}/g) ?? []).length, 4);
   assert.equal((source.match(/run: yarn install --frozen-lockfile/g) ?? []).length, 3);
   assert.equal((source.match(/environment: wallet-store-signing/g) ?? []).length, 2);
-  assert.match(source, /runs-on: macos-26/);
+  const iosJob = source.match(/\n  ios:\n([\s\S]*?)(?=\n  [a-z0-9_-]+:|$)/)?.[1];
+  assert.ok(iosJob);
+  assert.match(iosJob, /^    runs-on: xcode-27$/m);
+  assert.match(iosJob, /^      DEVELOPER_DIR: \/Applications\/Xcode_27\.1\.app\/Contents\/Developer$/m);
+  assert.match(iosJob, /inspect-artifact\.py ios "\$ARTIFACT" --minimum-ios-sdk-major 27 > /);
   assert.match(source, /java-version: '21'/);
   assert.match(source, /bundleRelease -PandroidBuildNumber="\$BUILD_NUMBER"/);
-  assert.match(source, /'destination': 'export'/);
-  assert.match(source, /'manageAppVersionAndBuildNumber': False/);
+  assert.match(iosJob, /python3 automation\/scripts\/store-publishing\/apple-profile\.py export-options/);
+  assert.match(iosJob, /--directory "\$RUNNER_TEMP\/wallet-store-signing" > "\$RUNNER_TEMP\/wallet-store-export\.plist"/);
+  assert.match(iosJob, /-exportOptionsPlist "\$RUNNER_TEMP\/wallet-store-export\.plist"/);
   assert.doesNotMatch(source, /ios\/App\/ExportOptions\.plist/);
   assert.match(source, /MARKETING_VERSION="\$VERSION"/);
   assert.match(source, /CURRENT_PROJECT_VERSION="\$BUILD_NUMBER"/);
@@ -207,6 +213,60 @@ test('workflow keeps automation and source checkouts pinned and signing out of a
   assert.equal((source.match(/if: \$\{\{ always\(\) \}\}/g) ?? []).length, 2);
   assert.equal((source.match(/if-no-files-found: error/g) ?? []).length, 3);
   assert.equal((source.match(/path: release-output\//g) ?? []).length, 3);
+});
+
+test('Android store builds load Firebase client config only for source with native FCM support', () => {
+  const source = readFileSync(new URL('../../.github/workflows/build-store-artifacts.yml', import.meta.url), 'utf8');
+  const androidJob = source.match(/\n  android:\n([\s\S]*?)(?=\n  ios:\n)/)?.[1];
+  assert.ok(androidJob);
+  assert.match(androidJob, /ANDROID_FIREBASE_CONFIG_BASE64: \$\{\{ secrets\.ANDROID_FIREBASE_CONFIG_BASE64 \}\}/);
+  assert.match(androidJob, /if \[\[ -d source\/android\/app\/src\/fcm \]\]; then[\s\S]*base64 --decode > "\$firebase"/);
+  assert.match(androidJob, /firebase=source\/android\/app\/google-services\.json/);
+  const firebaseCheck =
+    /\.project_info\.project_id == "miden-wallet-push" and any\(\.client\[\]; \.client_info\.android_client_info\.package_name == "com\.miden\.wallet"\)/;
+  assert.match(androidJob, firebaseCheck);
+  const livePush = readFileSync(new URL('../../.github/workflows/e2e-live-push.yml', import.meta.url), 'utf8');
+  assert.match(livePush, firebaseCheck);
+  assert.ok(androidJob.indexOf('base64 --decode') < androidJob.indexOf('bundleRelease'));
+  assert.match(androidJob, /rm -f[^\n]*source\/android\/app\/google-services\.json/);
+});
+
+test('Xcode archive and export log checks distinguish warnings from errors', () => {
+  const source = readFileSync(new URL('../../.github/workflows/build-store-artifacts.yml', import.meta.url), 'utf8');
+  const sharedPattern = source.match(/^ +xcode_errors='([^']+)'$/m)?.[1];
+  const filters = [...source.matchAll(/grep -Eiq (?:'([^']+)'|"\$xcode_errors") "\$RUNNER_TEMP\/ios-(archive|export)\.log"/g)];
+  assert.deepEqual(filters.map(([, , phase]) => phase), ['archive', 'export']);
+
+  const warnings = [
+    '145 |         if context.canEvaluatePolicy(policy, error: &error) {',
+    'App.swift:147:13: warning: this will be an error in a future Swift language mode'
+  ];
+  const errors = [
+    'App.swift:147:13: error: switch must be exhaustive',
+    'error: exportArchive No profiles found',
+    'xcodebuild: error: Unable to load the workspace',
+    'clang: fatal error: input file not found'
+  ];
+
+  for (const [, literal, phase] of filters) {
+    const pattern = literal ?? sharedPattern;
+    assert.ok(pattern, `The Xcode ${phase} log must have an error filter`);
+    for (const [lines, status] of [[warnings, 1], [errors, 0]]) {
+      for (const input of lines) {
+        assert.equal(spawnSync('grep', ['-Eiq', pattern], { input: `${input}\n` }).status, status, `${phase}: ${input}`);
+      }
+    }
+  }
+});
+
+test('PRs touching store publishing scripts run the store regression suite', () => {
+  const source = readFileSync(new URL('../../.github/workflows/feature-eligibility.yml', import.meta.url), 'utf8');
+  const paths = source.match(/\n  pull_request:\n    paths:\n((?:      - [^\n]+\n)+)/)?.[1] ?? '';
+  assert.match(
+    paths,
+    /^      - 'scripts\/store-publishing\/\*\*'$/m,
+    'Store publishing PRs must run the SDK-floor regression checks'
+  );
 });
 
 test('current artifact producer explicitly refuses mainnet until source eligibility support is verified', async () => {
@@ -224,6 +284,13 @@ test('manual build choices expose only verified testnet and Chrome Devnet networ
   assert.match(choices, /- testnet/);
   assert.match(choices, /- devnet/);
   assert.doesNotMatch(choices, /- mainnet/);
+});
+
+test('PR compile surfaces iOS job uses the xcode-27-xlarge runner', () => {
+  const source = readFileSync(new URL('../../.github/workflows/pr-compile-surfaces.yml', import.meta.url), 'utf8');
+  const iosJob = source.match(/\n  ios:\n([\s\S]*?)(?=\n  [a-z0-9_-]+:|$)/)?.[1];
+  assert.ok(iosJob);
+  assert.match(iosJob, /^    runs-on: xcode-27-xlarge$/m);
 });
 
 test('Apple signing requires the existing provisioning profile as private decoded material', async () => {

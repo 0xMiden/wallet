@@ -1,53 +1,17 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
-import { ITransaction, ITransactionStatus } from 'lib/miden/db/types';
+import type { ITransaction } from 'lib/miden/db/types';
 import { useFilteredContacts } from 'lib/miden/front/use-filtered-contacts.hook';
-import * as Repo from 'lib/miden/repo';
+import { hasSentToRecipient } from 'lib/miden/repo';
 import { canonicalWalletAccountId } from 'lib/miden/sdk/helpers';
-import { WalletContact } from 'lib/shared/types';
-import { detectAddressChain } from 'utils/miden';
+import { recipientEvidenceInput, recipientKey } from 'lib/miden/transaction/recipient';
+import { ensureSdkWasmReady } from 'lib/miden-chain/constants';
+import type { WalletContact } from 'lib/shared/types';
 
-import { recipientOf } from './useRecentRecipients';
+export { recipientKey } from 'lib/miden/transaction/recipient';
 
-/**
- * One key per recipient whatever form it is typed in. A Miden address drops its routing suffix and
- * form through `canonicalWalletAccountId`; a `0x` address is compared trimmed and lowercased, since
- * `canonicalWalletAccountId` would fall back to its raw, case-sensitive text.
- */
-export function recipientKey(address: string): string {
-  return detectAddressChain(address) === 'ethereum'
-    ? address.trim().toLowerCase()
-    : canonicalWalletAccountId(address.trim());
-}
-
-/**
- * The keys of every recipient this account has sent to, from its non-failed `send` and `bridged-send`
- * rows; a row restored from a backup file never counts. The account is matched with
- * `canonicalWalletAccountId`, since a dApp may name its sender in hex, once per distinct id in the read.
- */
-function knownRecipientKeys(rows: readonly ITransaction[], accountId: string): Set<string> {
-  const canonicalIds = new Map<string, string>();
-  const canonicalOf = (id: string): string => {
-    let canonical = canonicalIds.get(id);
-    if (canonical === undefined) {
-      canonical = canonicalWalletAccountId(id);
-      canonicalIds.set(id, canonical);
-    }
-    return canonical;
-  };
-  const account = canonicalOf(accountId);
-  const keys = new Set<string>();
-  for (const row of rows) {
-    if (row.restoredFromBackup || row.status === ITransactionStatus.Failed) continue;
-    if (canonicalOf(row.accountId) !== account) continue;
-    const recipient = recipientOf(row);
-    if (recipient) keys.add(recipientKey(recipient.address));
-  }
-  return keys;
-}
-
-const isUnknown = (key: string, known: ReadonlySet<string>, contacts: readonly WalletContact[]): boolean =>
-  !known.has(key) && !contacts.some(contact => recipientKey(contact.address) === key);
+const isContact = (key: string, contacts: readonly WalletContact[]): boolean =>
+  contacts.some(contact => recipientKey(contact.address) === key);
 
 export function isNewRecipient({
   to,
@@ -60,13 +24,25 @@ export function isNewRecipient({
   rows: readonly ITransaction[];
   contacts: readonly WalletContact[];
 }): boolean {
-  return !!to.trim() && isUnknown(recipientKey(to), knownRecipientKeys(rows, accountId), contacts);
+  if (!to.trim()) return false;
+  const sender = canonicalWalletAccountId(accountId);
+  const key = recipientKey(to);
+  if (!key) return false;
+  return (
+    !isContact(key, contacts) &&
+    (!sender ||
+      !rows.some(row => {
+        const input = recipientEvidenceInput(row);
+        return input !== undefined && canonicalWalletAccountId(input[0]) === sender && recipientKey(input[1]) === key;
+      }))
+  );
 }
 
 interface HistoryRead {
   accountId: string;
+  sender: string;
   key: string;
-  known: ReadonlySet<string>;
+  known: boolean;
 }
 
 /**
@@ -80,27 +56,41 @@ interface HistoryRead {
 export function useIsNewRecipient(accountId: string | null | undefined, to: string): boolean | undefined {
   const { allContacts } = useFilteredContacts();
   const [read, setRead] = useState<HistoryRead>();
-  const key = to.trim() ? recipientKey(to) : '';
+  const completedReadRef = useRef<Pick<HistoryRead, 'accountId' | 'sender' | 'key'>>();
+  const trimmedTo = to.trim();
+  const key = trimmedTo ? recipientKey(trimmedTo) : '';
+  const sender = accountId ? canonicalWalletAccountId(accountId) : '';
 
   useEffect(() => {
-    if (!accountId || !key) return;
+    if (!accountId || !sender || !key) return;
+    const completed = completedReadRef.current;
+    if (completed && completed.accountId === accountId && completed.sender === sender && completed.key === key) {
+      return;
+    }
     let cancelled = false;
-    Repo.transactions
-      .where('type')
-      .anyOf('send', 'bridged-send')
-      .toArray()
-      .then(rows => {
-        if (!cancelled) setRead({ accountId, key, known: knownRecipientKeys(rows, accountId) });
-      })
-      .catch(err => console.warn('[useIsNewRecipient] history read failed', err));
+    (async () => {
+      await ensureSdkWasmReady();
+      if (cancelled) return;
+      const readySender = canonicalWalletAccountId(accountId);
+      const readyKey = recipientKey(trimmedTo);
+      if (!readySender || !readyKey) return;
+      const known = await hasSentToRecipient(readySender, readyKey);
+      if (!cancelled) {
+        completedReadRef.current = { accountId, sender: readySender, key: readyKey };
+        setRead({ accountId, sender: readySender, key: readyKey, known });
+      }
+    })().catch(err => console.warn('[useIsNewRecipient] history read failed', err));
     return () => {
       cancelled = true;
     };
-  }, [accountId, key]);
+  }, [accountId, sender, key, trimmedTo]);
 
-  const current = accountId && key && read?.accountId === accountId && read.key === key ? read : undefined;
+  const current =
+    accountId && sender && key && read?.accountId === accountId && read.sender === sender && read.key === key
+      ? read
+      : undefined;
   return useMemo(
-    () => (current ? isUnknown(current.key, current.known, allContacts) : undefined),
+    () => (current ? !current.known && !isContact(current.key, allContacts) : undefined),
     [current, allContacts]
   );
 }

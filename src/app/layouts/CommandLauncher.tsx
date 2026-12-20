@@ -1,0 +1,56 @@
+import React, { ReactElement, useId, useRef, useState } from 'react';
+
+import { useTranslation } from 'react-i18next';
+
+import { openCommandHome, useAppEnv, WindowType } from 'app/env';
+import { Icon, IconName } from 'app/icons/v2';
+import { Button, ButtonVariant } from 'components/ui/Button';
+import { ErrorLine } from 'components/ui/ErrorLine';
+import { isExtension } from 'lib/platform';
+import { useShowFullscreenButton } from 'lib/settings/fullscreen-button';
+
+export default function CommandLauncher(): ReactElement | null {
+  const { t } = useTranslation();
+  const { popup, sidePanel, confirmWindow } = useAppEnv();
+  const showFullscreenButton = useShowFullscreenButton();
+  const [error, setError] = useState(false);
+  const [opening, setOpening] = useState(false);
+  const openingRef = useRef(false);
+  const descriptionId = useId();
+
+  if (!showFullscreenButton || !isExtension() || confirmWindow || (!popup && !sidePanel)) return null;
+
+  const open = async () => {
+    if (openingRef.current) return;
+    openingRef.current = true;
+    setOpening(true);
+    setError(false);
+    try {
+      await openCommandHome(sidePanel ? WindowType.SidePanel : WindowType.Popup);
+    } catch {
+      setError(true);
+    } finally {
+      openingRef.current = false;
+      setOpening(false);
+    }
+  };
+
+  return (
+    <div className="min-w-0">
+      <Button
+        variant={ButtonVariant.Launcher}
+        className="w-12 px-0"
+        isLoading={opening}
+        aria-label={t('commandOpenFullscreen')}
+        aria-describedby={descriptionId}
+        onClick={open}
+      >
+        <Icon name={IconName.Fullscreen} className="h-5 w-5 shrink-0" fill="currentColor" aria-hidden="true" />
+      </Button>
+      <span id={descriptionId} className="sr-only">
+        {t('commandFullscreenNewTab')}
+      </span>
+      <ErrorLine errorId="commandFullscreenOpenFailed">{error && t('commandFullscreenOpenFailed')}</ErrorLine>
+    </div>
+  );
+}

@@ -25,8 +25,20 @@ jest.mock('app/icons/v2', () => ({
 
 // Vaul renders through a portal jsdom cannot drive; a flat stand-in that renders children only while
 // open is enough for the open/close wiring. The description keeps its className, so its variant is assertable.
+let mockDrawerAnchor: unknown;
 jest.mock('lib/ui/drawer', () => ({
-  Drawer: ({ open, children }: { open: boolean; children: React.ReactNode }) => (open ? <div>{children}</div> : null),
+  Drawer: ({
+    open,
+    anchorRef,
+    children
+  }: {
+    open: boolean;
+    anchorRef?: React.RefObject<HTMLElement | null>;
+    children: React.ReactNode;
+  }) => {
+    mockDrawerAnchor = anchorRef?.current;
+    return open ? <div>{children}</div> : null;
+  },
   DrawerContent: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
   DrawerHeader: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
   DrawerTitle: ({ children }: { children: React.ReactNode }) => <h2>{children}</h2>,
@@ -72,6 +84,9 @@ describe('SwapTokenInfoButton', () => {
     expect(screen.getByText('testIethDescription')).toBeInTheDocument();
     expect(screen.getByText('swapExecutionTitle')).toBeInTheDocument();
     expect(screen.getByText('testIethExecution')).toBeInTheDocument();
+
+    // In Command the sheet opens as a dropdown hanging from this button.
+    expect(mockDrawerAnchor).toBe(button);
 
     fireEvent.click(screen.getByTestId('swap-token-info-sheet-cta'));
     expect(screen.queryByTestId('swap-token-info-sheet')).not.toBeInTheDocument();

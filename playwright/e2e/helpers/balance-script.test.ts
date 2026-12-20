@@ -48,3 +48,17 @@ it('matches the symbol case-insensitively', () => {
 it('answers 0 when the store is absent rather than throwing', () => {
   expect(new Function(buildBalanceTotalScript('TST'))()).toBe(0);
 });
+
+it('scopes the total to a single account when accountPublicKey is supplied', () => {
+  const multiAccountState = {
+    balances: {
+      'account-a': [{ tokenId: 'faucet-in-cache', balance: 1000 }],
+      'account-b': [{ tokenId: 'faucet-in-cache', balance: 2000 }]
+    },
+    assetsMetadata: state.assetsMetadata
+  };
+
+  expect(runScript(buildBalanceTotalScript('TST'), multiAccountState)).toBe(3000);
+  expect(runScript(buildBalanceTotalScript('TST', 'account-a'), multiAccountState)).toBe(1000);
+  expect(runScript(buildBalanceTotalScript('TST', 'account-b'), multiAccountState)).toBe(2000);
+});

@@ -207,6 +207,8 @@ export interface ResolvedGuardianOption {
   operatedBy: string;
   location: string;
   endpoint: string;
+  /** ECDSA ACK commitment qualified for switching Wallet keys to Falcon. */
+  falconWalletKeyAckCommitment?: string;
   /**
    * Who runs the operator, in one English sentence: the guardian step shows it under the operator's name. Only a
    * config document gives it; without it the wallet shows its bundled sentence for `id`, else `operatedBy`.

@@ -4,12 +4,15 @@ import { useTranslation } from 'react-i18next';
 
 import { useActivityClaims } from 'app/hooks/useActivityClaims';
 import { useActivityHiddenNotes } from 'app/hooks/useActivityHiddenNotes';
-import type { ClaimableNoteWithMetadata } from 'lib/miden/front/claimable-notes';
+import type { ClaimableNoteWithMetadata, ScopedClaimableNotesRead } from 'lib/miden/front/claimable-notes';
+import { peerSwapPaybackHoldUntil } from 'lib/miden/swap/classification';
+import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import { midenTokenLabel } from 'lib/remote-config/token-labels';
 import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availability';
 import { markActivityRead } from 'lib/settings/activity-read';
 import { useConfirm } from 'lib/ui/dialog';
 
+import { activityDappCounterpartyName, type ActivityCounterpartyName } from './activityGroups';
 import { pendingNoteUnreadKey } from './activityUnread';
 import type { ActivityFilter } from './History';
 import { PendingActivityCard, type PendingActivityItem } from './PendingActivityCard';
@@ -40,12 +43,36 @@ function isShown(item: PendingActivityItem, hiddenIds: ReadonlySet<string>): boo
   return !hiddenIds.has(item.note.id) || item.status === 'claiming';
 }
 
+/** Whether a claim card answers a search; `query` is already lowercased. */
+export function activityClaimMatchesSearch(
+  item: PendingActivityItem,
+  query: string,
+  bridgeConfig: BridgeConfigSnapshot,
+  nameOf?: ActivityCounterpartyName
+): boolean {
+  return [
+    item.note.metadata.symbol,
+    midenTokenLabel(bridgeConfig, item.note.faucetId, item.note.metadata.symbol),
+    item.note.metadata.name,
+    item.note.senderAddress,
+    activityDappCounterpartyName(
+      { initiatingDappOrigin: item.initiatingDappOrigin, secondaryAddress: item.note.senderAddress },
+      nameOf
+    )
+  ].some(value => value?.toLowerCase().includes(query));
+}
+
 /**
  * The incoming transfers the Activity tab lists as claim cards, and the renderer for them. Both the List
  * and the Groups view read it, so a transfer can be accepted or declined from either and each hands the
  * same items to `History`, which hides the consume row a card already stands for.
  */
-export function useActivityClaimList(search: string, filter: ActivityFilter) {
+export function useActivityClaimList(
+  search: string,
+  filter: ActivityFilter,
+  sharedRead?: ScopedClaimableNotesRead,
+  nameOf?: ActivityCounterpartyName
+) {
   const { t } = useTranslation();
   const {
     items: claimItems,
@@ -55,7 +82,7 @@ export function useActivityClaimList(search: string, filter: ActivityFilter) {
     cannotPayFee,
     account,
     isLoadingNotes
-  } = useActivityClaims();
+  } = useActivityClaims(sharedRead);
   // Every claim is a card on every network: on Mainnet a note of the native asset sent by its
   // faucet is a bridge-in, which the USDCx faucet mints, so no network filters the faucet claims.
   const items = claimItems;
@@ -78,16 +105,9 @@ export function useActivityClaimList(search: string, filter: ActivityFilter) {
   const listItems = useMemo(
     () =>
       query
-        ? representedItems.filter(item =>
-            [
-              item.note.metadata.symbol,
-              midenTokenLabel(bridgeConfig, item.note.faucetId, item.note.metadata.symbol),
-              item.note.metadata.name,
-              item.note.senderAddress
-            ].some(value => value?.toLowerCase().includes(query))
-          )
+        ? representedItems.filter(item => activityClaimMatchesSearch(item, query, bridgeConfig, nameOf))
         : representedItems,
-    [representedItems, query, bridgeConfig]
+    [representedItems, query, bridgeConfig, nameOf]
   );
 
   // Declined transfers that could still be accepted, which Restore brings back.
@@ -98,6 +118,13 @@ export function useActivityClaimList(search: string, filter: ActivityFilter) {
   const declinedIds = declinedItems.map(item => item.note.id);
 
   const reject = async (note: ClaimableNoteWithMetadata) => {
+    const initial = currentItems.current.find(item => item.note.id === note.id);
+    if (
+      initial?.peerPaybackHoldUntil !== undefined ||
+      peerSwapPaybackHoldUntil(initial?.note ?? note, Math.floor(Date.now() / 1000)) !== undefined
+    ) {
+      return;
+    }
     const accepted = await confirm({
       title: t('activityRejectTransfer'),
       children: t('activityRejectExplanation'),
@@ -107,6 +134,12 @@ export function useActivityClaimList(search: string, filter: ActivityFilter) {
     if (!accepted) return;
     const latest = currentItems.current.find(item => item.note.id === note.id);
     if (!latest || (latest.status !== 'pending' && latest.status !== 'failed')) return;
+    if (
+      latest.peerPaybackHoldUntil !== undefined ||
+      peerSwapPaybackHoldUntil(latest.note, Math.floor(Date.now() / 1000)) !== undefined
+    ) {
+      return;
+    }
     // Declining settles the transfer as surely as accepting it does. Only once the hide is stored,
     // not at the tap: a decline the user backed out of, or one whose write was rolled back, is no
     // decision at all.
@@ -121,15 +154,21 @@ export function useActivityClaimList(search: string, filter: ActivityFilter) {
   rejectRef.current = reject;
   const hiddenLoaded = hidden.loaded;
   const renderPendingItem = useCallback(
-    (item: PendingActivityItem) => (
+    (item: PendingActivityItem, review = false) => (
       <PendingActivityCard
+        key={item.note.id}
         item={item}
+        initiallyExpanded={review}
+        senderName={activityDappCounterpartyName(
+          { initiatingDappOrigin: item.initiatingDappOrigin, secondaryAddress: item.note.senderAddress },
+          nameOf
+        )}
         onAccept={note => acceptRef.current(note)}
         onReject={hiddenLoaded ? note => rejectRef.current(note) : undefined}
         onRetryHeld={heldItem => retryHeldRef.current(heldItem)}
       />
     ),
-    [hiddenLoaded]
+    [hiddenLoaded, nameOf]
   );
 
   return {

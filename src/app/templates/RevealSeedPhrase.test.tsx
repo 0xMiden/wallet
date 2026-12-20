@@ -8,6 +8,7 @@ import { act } from 'react-dom/test-utils';
 import { PROTECTOR_PROBE_DEADLINE_MS } from 'app/hooks/useHardwareProtector';
 import { SECRET_REVEAL_MS } from 'components/ui/TextField';
 import { initMobileBackHandler } from 'lib/mobile/back-handler';
+import { useEdgeSwipePauseHost } from 'lib/mobile/useEdgeSwipeBack';
 import { SeedPhraseStatus } from 'lib/shared/types';
 import { reportUserVisibleError } from 'lib/telemetry/user-visible-error';
 
@@ -164,17 +165,20 @@ jest.mock('lib/miden/front', () => ({
 
 jest.mock('lib/mobile/haptics', () => ({ hapticError: jest.fn(), hapticLight: () => mockHapticLight() }));
 
+let mockIsAndroid = true;
+let mockIsIOS = false;
 jest.mock('lib/platform', () => ({
   isMobile: () => mockIsMobile,
-  isAndroid: () => true
+  isAndroid: () => mockIsAndroid,
+  isIOS: () => mockIsIOS
 }));
 
 // Hardware back runs through the real hook and registry; only the native listener is stubbed, so a
 // test presses the handler the page registered under its deps (#1042).
-let mockBackButton: (() => void) | undefined;
+let mockBackButton: ((payload?: { canGoBack?: boolean; source?: string }) => void) | undefined;
 jest.mock('@capacitor/app', () => ({
   App: {
-    addListener: jest.fn((event: string, callback: () => void) => {
+    addListener: jest.fn((event: string, callback: (payload?: { canGoBack?: boolean; source?: string }) => void) => {
       if (event === 'backButton') mockBackButton = callback;
       return Promise.resolve({ remove: jest.fn() });
     }),
@@ -235,6 +239,8 @@ describe('RevealSeedPhrase', () => {
     mockClipboardWrite.mockResolvedValue(undefined);
     mockWriteSecret.mockResolvedValue(undefined);
     mockIsMobile = false;
+    mockIsAndroid = true;
+    mockIsIOS = false;
     mockHistoryPosition = 1;
     mockHasHardwareProtector.mockResolvedValue(false);
     mockRevealMnemonic.mockResolvedValue('alpha beta gamma delta');
@@ -943,6 +949,51 @@ describe('RevealSeedPhrase', () => {
     expect(mockGoBack).toHaveBeenCalledTimes(1);
   });
 
+  it('delegates idle iOS edge_swipe to parent while pausing parent swipe during drawer/submit/reveal', async () => {
+    mockIsMobile = true;
+    mockIsAndroid = false;
+    mockIsIOS = true;
+    mockHasHardwareProtector.mockResolvedValue(false);
+
+    function Host() {
+      const { paused, EdgeSwipePauseProvider } = useEdgeSwipePauseHost();
+      return (
+        <div data-testid="pause-host" data-paused={String(paused)}>
+          <EdgeSwipePauseProvider>
+            <RevealSeedPhrase />
+          </EdgeSwipePauseProvider>
+        </div>
+      );
+    }
+
+    testContainer = document.createElement('div');
+    testRoot = createRoot(testContainer);
+    await act(async () => {
+      testRoot!.render(<Host />);
+    });
+    await flush();
+
+    const pauseHost = testContainer.querySelector('[data-testid="pause-host"]')!;
+    expect(pauseHost).toHaveAttribute('data-paused', 'false');
+
+    // Idle warning delegates native edge_swipe instead of calling leave() itself.
+    await act(async () => {
+      mockBackButton!({ canGoBack: true, source: 'edge_swipe' });
+    });
+    expect(mockGoBack).not.toHaveBeenCalled();
+
+    // Opening the password drawer pauses parent edge swipe and lets RevealSeedPhrase handle edge_swipe.
+    const viewBtn = Array.from(testContainer.querySelectorAll('button')).find(btn => btn.textContent === 'view')!;
+    await act(async () => {
+      viewBtn.click();
+    });
+    expect(pauseHost).toHaveAttribute('data-paused', 'true');
+    await act(async () => {
+      mockBackButton!({ canGoBack: true, source: 'edge_swipe' });
+    });
+    expect(mockGoBack).toHaveBeenCalledTimes(1);
+  });
+
   it('reveals the seed phrase via hardware unlock after View and shows the numbered word grid', async () => {
     mockHasHardwareProtector.mockResolvedValue(true);
     mockRevealMnemonic.mockResolvedValue('alpha beta gamma delta');
@@ -1619,5 +1670,131 @@ describe('RevealSeedPhrase', () => {
       testRoot = null;
     });
     expect(mockSetSecret).toHaveBeenCalledWith(null);
+  });
+
+  it('guards same-tick double reveals, clears loading state immediately on leave, and isolates stale finally', async () => {
+    mockHasHardwareProtector.mockResolvedValue(true);
+    let resolveFirst!: (phrase: string) => void;
+    let resolveSecond!: (phrase: string) => void;
+    mockRevealMnemonic
+      .mockImplementationOnce(
+        () =>
+          new Promise<string>(resolve => {
+            resolveFirst = resolve;
+          })
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise<string>(resolve => {
+            resolveSecond = resolve;
+          })
+      );
+
+    function PauseHost() {
+      const { paused, EdgeSwipePauseProvider } = useEdgeSwipePauseHost();
+      return (
+        <div data-testid="pause-host" data-paused={String(paused)}>
+          <EdgeSwipePauseProvider>
+            <RevealSeedPhrase />
+          </EdgeSwipePauseProvider>
+        </div>
+      );
+    }
+
+    testContainer = document.createElement('div');
+    testRoot = createRoot(testContainer);
+    await act(async () => {
+      testRoot!.render(<PauseHost />);
+    });
+    await flush();
+
+    // Same-tick double click before React commits isRevealing triggers revealMnemonic only once.
+    await act(async () => {
+      const viewButton = buttonWithText(testContainer!, 'view')!;
+      viewButton.click();
+      viewButton.click();
+    });
+    expect(mockRevealMnemonic).toHaveBeenCalledTimes(1);
+    expect(testContainer.querySelector('[data-testid="pause-host"]')!.getAttribute('data-paused')).toBe('true');
+    expect(buttonWithText(testContainer, 'view')!.disabled).toBe(true);
+
+    // Leaving clears pending reveal state synchronously so swipe pause and View disabled reset right away.
+    await act(async () => {
+      (testContainer!.querySelector('[data-testid="nh-back"]') as HTMLButtonElement).click();
+    });
+    expect(testContainer.querySelector('[data-testid="pause-host"]')!.getAttribute('data-paused')).toBe('false');
+    expect(buttonWithText(testContainer, 'view')!.disabled).toBe(false);
+
+    // Start a fresh reveal while the first abandoned request is still in-flight; settling the stale one
+    // must not clear the fresh reveal's pending state.
+    await clickView(testContainer);
+    expect(mockRevealMnemonic).toHaveBeenCalledTimes(2);
+    expect(buttonWithText(testContainer, 'view')!.disabled).toBe(true);
+    expect(testContainer.querySelector('[data-testid="pause-host"]')!.getAttribute('data-paused')).toBe('true');
+
+    await act(async () => {
+      resolveFirst('stale phrase');
+      await Promise.resolve();
+    });
+    expect(buttonWithText(testContainer, 'view')!.disabled).toBe(true);
+    expect(testContainer.querySelector('[data-testid="pause-host"]')!.getAttribute('data-paused')).toBe('true');
+
+    await act(async () => {
+      resolveSecond('alpha beta gamma delta');
+      await Promise.resolve();
+    });
+    expect(mockSetSecret).toHaveBeenCalledWith('alpha beta gamma delta');
+  });
+
+  it('guards same-tick double passcode submits via pendingRevealRef and isolates stale finally', async () => {
+    mockIsMobile = true;
+    mockHasHardwareProtector.mockResolvedValue(false);
+    let resolveFirst!: (phrase: string) => void;
+    let resolveSecond!: (phrase: string) => void;
+    mockRevealMnemonic
+      .mockImplementationOnce(
+        () =>
+          new Promise<string>(resolve => {
+            resolveFirst = resolve;
+          })
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise<string>(resolve => {
+            resolveSecond = resolve;
+          })
+      );
+    const container = await renderAndView();
+
+    await act(async () => {
+      const submitBtn = container.querySelector('[data-testid="passcode-submit"]') as HTMLButtonElement;
+      submitBtn.click();
+      submitBtn.click();
+    });
+    expect(mockRevealMnemonic).toHaveBeenCalledTimes(1);
+    expect(container.querySelector('[data-testid="passcode-submitting"]')!.textContent).toBe('true');
+
+    // Leave, re-open drawer, and start a fresh passcode reveal while the stale request is still pending.
+    await act(async () => {
+      (container.querySelector('[data-testid="drawer-close"]') as HTMLButtonElement).click();
+    });
+    await clickView(container);
+    await act(async () => {
+      (container.querySelector('[data-testid="passcode-submit"]') as HTMLButtonElement).click();
+    });
+    expect(mockRevealMnemonic).toHaveBeenCalledTimes(2);
+    expect(container.querySelector('[data-testid="passcode-submitting"]')!.textContent).toBe('true');
+
+    await act(async () => {
+      resolveFirst('stale phrase');
+      await Promise.resolve();
+    });
+    expect(container.querySelector('[data-testid="passcode-submitting"]')!.textContent).toBe('true');
+
+    await act(async () => {
+      resolveSecond('alpha beta gamma delta');
+      await Promise.resolve();
+    });
+    expect(mockSetSecret).toHaveBeenCalledWith('alpha beta gamma delta');
   });
 });

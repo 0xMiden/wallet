@@ -105,20 +105,35 @@ export const store = createStore<StoreState>({
     ownMnemonic,
     seedPhraseStatus
   }))
-  .on(accountsUpdated, (state, { accounts, currentAccount }) => ({
-    ...state,
-    accounts,
-    currentAccount: currentAccount || state.currentAccount
-  }))
-  .on(currentAccountUpdated, (state, currentAccount) => ({
-    ...state,
-    currentAccount
-  }))
-  .on(seedPhraseStatusUpdated, (state, seedPhraseStatus) => ({ ...state, seedPhraseStatus }))
-  .on(settingsUpdated, (state, settings) => ({
-    ...state,
-    settings
-  }));
+  .on(accountsUpdated, (state, { accounts, currentAccount }) => {
+    if (!isUnlocked(state)) return state;
+    return {
+      ...state,
+      accounts,
+      currentAccount: currentAccount || state.currentAccount
+    };
+  })
+  .on(currentAccountUpdated, (state, currentAccount) => {
+    if (!isUnlocked(state)) return state;
+    return {
+      ...state,
+      currentAccount
+    };
+  })
+  .on(seedPhraseStatusUpdated, (state, seedPhraseStatus) => {
+    if (!isUnlocked(state)) return state;
+    return {
+      ...state,
+      seedPhraseStatus
+    };
+  })
+  .on(settingsUpdated, (state, settings) => {
+    if (!isUnlocked(state)) return state;
+    return {
+      ...state,
+      settings
+    };
+  });
 
 /**
  * Helpers

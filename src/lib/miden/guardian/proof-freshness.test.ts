@@ -11,6 +11,8 @@ import {
   markFailedReexecution,
   MAX_PROOF_REEXECUTIONS,
   OFFSCREEN_PROOF_BUDGET_MS,
+  ProofFreshnessUnknownError,
+  isProofFreshnessUnknownError,
   StaleProofError,
   SUBMIT_EXPIRY_MARGIN_BLOCKS,
   withFreshProof
@@ -49,6 +51,26 @@ describe('StaleProofError', () => {
     expect(isStaleProofError(new Error('StaleProofError'))).toBe(false);
     expect(isStaleProofError('StaleProofError')).toBe(false);
     expect(isStaleProofError(undefined)).toBe(false);
+  });
+});
+
+describe('ProofFreshnessUnknownError', () => {
+  it('defaults to the timeout message with no cause', () => {
+    const error = new ProofFreshnessUnknownError();
+    expect(error.name).toBe('ProofFreshnessUnknownError');
+    expect(error.message).toBe(`Could not establish proof freshness within ${CHAIN_TIP_READ_TIMEOUT_MS} ms`);
+    expect(error.cause).toBeUndefined();
+    expect(hasErrorBeforeSubmit(error)).toBe(true);
+  });
+
+  it('accepts an explicit message and cause option', () => {
+    const cause = new TypeError('Failed to fetch');
+    const error = new ProofFreshnessUnknownError('Could not establish proof freshness: TypeError: Failed to fetch', {
+      cause
+    });
+    expect(error.message).toBe('Could not establish proof freshness: TypeError: Failed to fetch');
+    expect(error.cause).toBe(cause);
+    expect(hasErrorBeforeSubmit(error)).toBe(true);
   });
 });
 
@@ -137,12 +159,35 @@ describe('withFreshProof', () => {
     expect(executions).toHaveLength(1 + MAX_PROOF_REEXECUTIONS);
   });
 
-  it('submits as before when the tip read rejects', async () => {
+  it('fails before submit when both bounded tip reads reject, preserving cause without claiming 3000 ms', async () => {
+    const failure = new Error('node down');
     const { pending, executions } = run([STALE], async () => {
-      throw new Error('node down');
+      throw failure;
     });
-    await expect(pending).resolves.toEqual({ expirationBlock: STALE });
+    const error = await pending.catch((reason: unknown) => reason);
+    expect(error).toBeInstanceOf(ProofFreshnessUnknownError);
+    expect((error as Error).message).toContain('node down');
+    expect((error as Error).message).not.toContain('3000 ms');
+    expect((error as Error).cause).toBe(failure);
+    expect(hasErrorBeforeSubmit(error)).toBe(true);
+    expect(isProofFreshnessUnknownError(new Error('wrapped', { cause: error }))).toBe(true);
     expect(executions).toEqual([false]);
+  });
+
+  it('guards hostile rejection causes without losing the error message or failing to classify', async () => {
+    const hostile = Object.defineProperty(new Error('node unreachable'), 'name', {
+      get() {
+        throw new Error('throwing name');
+      }
+    });
+    const { pending } = run([STALE], async () => {
+      throw hostile;
+    });
+    const error = await pending.catch((reason: unknown) => reason);
+    expect(error).toBeInstanceOf(ProofFreshnessUnknownError);
+    expect((error as Error).message).toContain('node unreachable');
+    expect((error as Error).message).not.toContain('3000 ms');
+    expect((error as Error).cause).toBe(hostile);
   });
 
   it('reads the tip once more after a failed read, and judges that answer', async () => {
@@ -158,28 +203,36 @@ describe('withFreshProof', () => {
 
   it('reads the tip at most twice for one proof', async () => {
     const readTip = jest.fn<Promise<number>, []>().mockRejectedValue(new Error('node down'));
-    const { pending } = run([STALE], readTip);
-    await expect(pending).resolves.toEqual({ expirationBlock: STALE });
-    expect(readTip).toHaveBeenCalledTimes(2);
-  });
-
-  it('gives the second read what is left of the one bound', async () => {
-    jest.useFakeTimers();
-    const readTip = jest
-      .fn<Promise<number>, []>()
-      .mockImplementationOnce(async () => {
-        jest.advanceTimersByTime(CHAIN_TIP_READ_TIMEOUT_MS - 1);
-        throw new Error('connection lost on resume');
-      })
-      .mockImplementation(() => new Promise<number>(() => {}));
     const { pending, executions } = run([STALE], readTip);
-    await jest.advanceTimersByTimeAsync(1);
-    await expect(pending).resolves.toEqual({ expirationBlock: STALE });
+    await expect(pending).rejects.toMatchObject({ errorBeforeSubmit: true });
     expect(readTip).toHaveBeenCalledTimes(2);
     expect(executions).toEqual([false]);
   });
 
-  it('fails open when the app freezes across the read, whose bound a freeze still spends', async () => {
+  it('gives the second read what is left of the one bound, keeping 3000 ms with the prior cause when retry hangs', async () => {
+    jest.useFakeTimers();
+    const priorFailure = new Error('connection lost on resume');
+    const readTip = jest
+      .fn<Promise<number>, []>()
+      .mockImplementationOnce(async () => {
+        jest.advanceTimersByTime(CHAIN_TIP_READ_TIMEOUT_MS - 1);
+        throw priorFailure;
+      })
+      .mockImplementation(() => new Promise<number>(() => {}));
+    const { pending, executions } = run([STALE], readTip);
+    const rejected = pending.catch((reason: unknown) => reason);
+    await jest.advanceTimersByTimeAsync(1);
+    const error = await rejected;
+    expect(error).toBeInstanceOf(ProofFreshnessUnknownError);
+    expect((error as Error).message).toContain('3000 ms');
+    expect((error as Error).message).toContain('connection lost on resume');
+    expect((error as Error).cause).toBe(priorFailure);
+    expect(hasErrorBeforeSubmit(error)).toBe(true);
+    expect(readTip).toHaveBeenCalledTimes(2);
+    expect(executions).toEqual([false]);
+  });
+
+  it('fails closed when the app freezes across the read, whose bound a freeze still spends', async () => {
     jest.useFakeTimers();
     __resetBackgroundTimeForTest();
     const doc = installHiddenDocument();
@@ -190,7 +243,13 @@ describe('withFreshProof', () => {
       doc.setHidden(true);
       doc.freezeFor(60_000);
       doc.setHidden(false);
-      await expect(pending).resolves.toEqual({ expirationBlock: STALE });
+      const error = await pending.catch((reason: unknown) => reason);
+      expect(error).toBeInstanceOf(ProofFreshnessUnknownError);
+      expect((error as Error).message).toBe(
+        `Could not establish proof freshness within ${CHAIN_TIP_READ_TIMEOUT_MS} ms`
+      );
+      expect((error as Error).cause).toBeUndefined();
+      expect(hasErrorBeforeSubmit(error)).toBe(true);
       expect(executions).toEqual([false]);
     } finally {
       __resetBackgroundTimeForTest();
@@ -198,20 +257,53 @@ describe('withFreshProof', () => {
     }
   });
 
-  it('submits as before when the tip read throws where it is called', async () => {
+  it('fails before submit when the tip read throws where it is called', async () => {
     const { pending, executions } = run([STALE], () => {
       throw new Error('no endpoint');
     });
-    await expect(pending).resolves.toEqual({ expirationBlock: STALE });
+    const error = await pending.catch((reason: unknown) => reason);
+    expect(error).toBeInstanceOf(ProofFreshnessUnknownError);
+    expect((error as Error).message).toContain('no endpoint');
+    expect((error as Error).message).not.toContain('3000 ms');
+    expect(hasErrorBeforeSubmit(error)).toBe(true);
     expect(executions).toEqual([false]);
   });
 
-  it('submits as before when the tip read outlasts its bound', async () => {
+  it('fails before submit when the tip read outlasts its bound, with no cause', async () => {
     jest.useFakeTimers();
     const { pending, executions } = run([STALE], () => new Promise<number>(() => {}));
+    const rejected = pending.catch((reason: unknown) => reason);
     await jest.advanceTimersByTimeAsync(CHAIN_TIP_READ_TIMEOUT_MS);
-    await expect(pending).resolves.toEqual({ expirationBlock: STALE });
+    const error = await rejected;
+    expect(error).toBeInstanceOf(ProofFreshnessUnknownError);
+    expect((error as Error).message).toBe(`Could not establish proof freshness within ${CHAIN_TIP_READ_TIMEOUT_MS} ms`);
+    expect((error as Error).cause).toBeUndefined();
+    expect(hasErrorBeforeSubmit(error)).toBe(true);
     expect(executions).toEqual([false]);
+  });
+
+  it('rejects a tip delivered after the deadline before the overdue timer callback runs, with no cause', async () => {
+    jest.useFakeTimers();
+    let now = performance.now();
+    const nowSpy = jest.spyOn(performance, 'now').mockImplementation(() => now);
+    try {
+      let answer!: (tip: number) => void;
+      const { pending, executions } = run([STALE], () => new Promise<number>(resolve => (answer = resolve)));
+      const rejected = pending.catch((reason: unknown) => reason);
+      await jest.advanceTimersByTimeAsync(0);
+      now += CHAIN_TIP_READ_TIMEOUT_MS;
+      answer(TIP);
+      const error = await rejected;
+      expect(error).toBeInstanceOf(ProofFreshnessUnknownError);
+      expect((error as Error).message).toBe(
+        `Could not establish proof freshness within ${CHAIN_TIP_READ_TIMEOUT_MS} ms`
+      );
+      expect((error as Error).cause).toBeUndefined();
+      expect(hasErrorBeforeSubmit(error)).toBe(true);
+      expect(executions).toEqual([false]);
+    } finally {
+      nowSpy.mockRestore();
+    }
   });
 
   it('judges a tip that answers inside the bound', async () => {
@@ -511,6 +603,311 @@ describe('withFreshProof', () => {
         __resetBackgroundTimeForTest();
         doc.restore();
       }
+    });
+  });
+
+  describe('with a submit gate (#2325)', () => {
+    it('re-checks freshness after submitGate.commit, retracts and re-executes when the chain passed expiry during the gate', async () => {
+      let tip = TIP;
+      let pass = 0;
+      let committedId: number | undefined;
+      const trace: string[] = [];
+      const proofs = [
+        { id: 1, expirationBlock: FRESH },
+        { id: 2, expirationBlock: FRESH + 20 }
+      ];
+      const pending = withFreshProof({
+        executeAndProve: async ({ reexecuting }) => {
+          trace.push(`exec:${reexecuting}`);
+          return proofs[pass++]!;
+        },
+        expirationBlockOf: proof => proof.expirationBlock,
+        readTip: async () => {
+          trace.push(`tip:${tip}`);
+          return tip;
+        },
+        assertLive: () => {},
+        budgetMs: OFFSCREEN_PROOF_BUDGET_MS,
+        submitGate: {
+          commit: async proof => {
+            committedId = proof.id;
+            trace.push(`gate:${proof.id}`);
+            if (proof.id === 1) {
+              tip = FRESH;
+            }
+          },
+          retract: async () => {
+            trace.push(`retract:${committedId}`);
+          }
+        }
+      });
+
+      await expect(pending).resolves.toBe(proofs[1]);
+      expect(trace).toEqual([
+        `exec:false`,
+        `tip:${TIP}`,
+        `gate:1`,
+        `tip:${FRESH}`,
+        `retract:1`,
+        `exec:true`,
+        `tip:${FRESH}`,
+        `gate:2`,
+        `tip:${FRESH}`
+      ]);
+    });
+
+    it('retracts and throws StaleProofError once re-executions are spent after the gate', async () => {
+      const retracted: number[] = [];
+      let tip = TIP;
+      let pass = 0;
+      let committedId = 0;
+      const pending = withFreshProof({
+        executeAndProve: async () => {
+          pass += 1;
+          tip = TIP;
+          return { id: pass, expirationBlock: FRESH };
+        },
+        expirationBlockOf: proof => proof.expirationBlock,
+        readTip: async () => tip,
+        assertLive: () => {},
+        budgetMs: OFFSCREEN_PROOF_BUDGET_MS,
+        submitGate: {
+          commit: async proof => {
+            committedId = proof.id;
+            tip = FRESH;
+          },
+          retract: async () => {
+            retracted.push(committedId);
+          }
+        }
+      });
+
+      await expect(pending).rejects.toBeInstanceOf(StaleProofError);
+      expect(pass).toBe(1 + MAX_PROOF_REEXECUTIONS);
+      expect(retracted).toEqual([1, 2, 3]);
+    });
+
+    it('retracts and throws StaleProofError when the gate wait exhausts the remaining budget', async () => {
+      jest.useFakeTimers();
+      let tip = TIP;
+      let pass = 0;
+      let committedId = 0;
+      const retracted: number[] = [];
+      const pending = withFreshProof({
+        executeAndProve: async () => {
+          pass += 1;
+          jest.advanceTimersByTime(10_000);
+          return { id: pass, expirationBlock: FRESH };
+        },
+        expirationBlockOf: proof => proof.expirationBlock,
+        readTip: async () => tip,
+        assertLive: () => {},
+        budgetMs: OFFSCREEN_PROOF_BUDGET_MS,
+        submitGate: {
+          commit: async proof => {
+            committedId = proof.id;
+            jest.advanceTimersByTime(80_000);
+            tip = FRESH;
+          },
+          retract: async () => {
+            retracted.push(committedId);
+          }
+        }
+      });
+
+      await expect(pending).rejects.toBeInstanceOf(StaleProofError);
+      expect(pass).toBe(1);
+      expect(retracted).toEqual([1]);
+    });
+
+    it('retracts and fails closed with ProofFreshnessUnknownError when the post-gate tip read fails', async () => {
+      const retracted: number[] = [];
+      let reads = 0;
+      let committedId = 0;
+      const pending = withFreshProof({
+        executeAndProve: async () => ({ id: 1, expirationBlock: FRESH }),
+        expirationBlockOf: proof => proof.expirationBlock,
+        readTip: async () => {
+          reads += 1;
+          if (reads === 1) return TIP;
+          throw new Error('node offline after gate');
+        },
+        assertLive: () => {},
+        budgetMs: OFFSCREEN_PROOF_BUDGET_MS,
+        submitGate: {
+          commit: async proof => {
+            committedId = proof.id;
+          },
+          retract: async () => {
+            retracted.push(committedId);
+          }
+        }
+      });
+
+      const error = await pending.catch((reason: unknown) => reason);
+      expect(error).toBeInstanceOf(ProofFreshnessUnknownError);
+      expect((error as Error).message).toContain('node offline after gate');
+      expect(hasErrorBeforeSubmit(error)).toBe(true);
+      expect(retracted).toEqual([1]);
+    });
+
+    it('retracts best-effort when post-gate assertLive throws with undefined expirationBlock', async () => {
+      const retracted: number[] = [];
+      let committedId = 0;
+      let committed = false;
+      const eviction = new WasmClientPoisonedError('watchdog', new Error('evicted after gate'));
+      const pending = withFreshProof({
+        executeAndProve: async () => ({ id: 1, expirationBlock: undefined }),
+        expirationBlockOf: proof => proof.expirationBlock,
+        readTip: async () => TIP,
+        assertLive: () => {
+          if (committed) throw eviction;
+        },
+        budgetMs: OFFSCREEN_PROOF_BUDGET_MS,
+        submitGate: {
+          commit: async proof => {
+            committedId = proof.id;
+            committed = true;
+          },
+          retract: async () => {
+            retracted.push(committedId);
+          }
+        }
+      });
+
+      await expect(pending).rejects.toBe(eviction);
+      expect(retracted).toEqual([1]);
+    });
+
+    it('retracts best-effort when post-gate assertLive throws before postTipRead', async () => {
+      const retracted: number[] = [];
+      let committedId = 0;
+      let committed = false;
+      const eviction = new WasmClientPoisonedError('watchdog', new Error('evicted right after gate'));
+      const pending = withFreshProof({
+        executeAndProve: async () => ({ id: 1, expirationBlock: FRESH }),
+        expirationBlockOf: proof => proof.expirationBlock,
+        readTip: async () => TIP,
+        assertLive: () => {
+          if (committed) throw eviction;
+        },
+        budgetMs: OFFSCREEN_PROOF_BUDGET_MS,
+        submitGate: {
+          commit: async proof => {
+            committedId = proof.id;
+            committed = true;
+          },
+          retract: async () => {
+            retracted.push(committedId);
+          }
+        }
+      });
+
+      await expect(pending).rejects.toBe(eviction);
+      expect(retracted).toEqual([1]);
+    });
+
+    it('retracts best-effort when post-gate assertLive throws after postTipRead', async () => {
+      const retracted: number[] = [];
+      let committedId = 0;
+      let tipReads = 0;
+      const eviction = new WasmClientPoisonedError('watchdog', new Error('evicted after postTipRead'));
+      const pending = withFreshProof({
+        executeAndProve: async () => ({ id: 1, expirationBlock: FRESH }),
+        expirationBlockOf: proof => proof.expirationBlock,
+        readTip: async () => {
+          tipReads += 1;
+          return TIP;
+        },
+        assertLive: () => {
+          if (tipReads >= 2) throw eviction;
+        },
+        budgetMs: OFFSCREEN_PROOF_BUDGET_MS,
+        submitGate: {
+          commit: async proof => {
+            committedId = proof.id;
+          },
+          retract: async () => {
+            retracted.push(committedId);
+          }
+        }
+      });
+
+      await expect(pending).rejects.toBe(eviction);
+      expect(retracted).toEqual([1]);
+    });
+
+    it('still commits the gate without reading any tip when expirationBlock is undefined', async () => {
+      const readTip = jest.fn(async () => TIP);
+      const commit = jest.fn(async () => {});
+      const proof = { id: 1, expirationBlock: undefined };
+      await expect(
+        withFreshProof({
+          executeAndProve: async () => proof,
+          expirationBlockOf: item => item.expirationBlock,
+          readTip,
+          assertLive: () => {},
+          budgetMs: OFFSCREEN_PROOF_BUDGET_MS,
+          submitGate: { commit, retract: async () => {} }
+        })
+      ).resolves.toBe(proof);
+      expect(commit).toHaveBeenCalledTimes(1);
+      expect(readTip).not.toHaveBeenCalled();
+    });
+
+    it('stops with StaleProofError without re-executing when submitGate.retract fails', async () => {
+      let tip = TIP;
+      let execs = 0;
+      const pending = withFreshProof({
+        executeAndProve: async () => {
+          execs += 1;
+          return { id: execs, expirationBlock: FRESH };
+        },
+        expirationBlockOf: proof => proof.expirationBlock,
+        readTip: async () => tip,
+        assertLive: () => {},
+        budgetMs: OFFSCREEN_PROOF_BUDGET_MS,
+        submitGate: {
+          commit: async () => {
+            tip = FRESH;
+          },
+          retract: async () => {
+            throw new Error('retract refused');
+          }
+        }
+      });
+
+      await expect(pending).rejects.toBeInstanceOf(StaleProofError);
+      expect(execs).toBe(1);
+    });
+
+    it('does not count a slow submit gate as a slow remote prover when inline budget still fits', async () => {
+      jest.useFakeTimers();
+      let tip = TIP;
+      const proveLocally: boolean[] = [];
+      const pending = withFreshProof({
+        executeAndProve: async pass => {
+          proveLocally.push(pass.proveLocally);
+          jest.advanceTimersByTime(5_000);
+          return { id: proveLocally.length, expirationBlock: tip + SUBMIT_EXPIRY_MARGIN_BLOCKS + 10 };
+        },
+        expirationBlockOf: proof => proof.expirationBlock,
+        readTip: async () => tip,
+        assertLive: () => {},
+        budgetMs: INLINE_PROOF_BUDGET_MS,
+        submitGate: {
+          commit: async () => {
+            if (proveLocally.length === 1) {
+              jest.advanceTimersByTime(MAINNET_PROOF_WINDOW_MS);
+              tip += 20;
+            }
+          },
+          retract: async () => {}
+        }
+      });
+
+      await expect(pending).resolves.toMatchObject({ id: 2 });
+      expect(proveLocally).toEqual([false, false]);
     });
   });
 });

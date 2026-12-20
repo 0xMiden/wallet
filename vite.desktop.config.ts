@@ -9,8 +9,6 @@ import { defineConfig, type Plugin } from 'vite';
 import { nodePolyfills } from 'vite-plugin-node-polyfills';
 import wasm from 'vite-plugin-wasm';
 
-import { copyClassicWorkerWasm } from './src/lib/build-assets/worker-wasm-assets';
-
 import { readWalletBuildIdentity } from './src/lib/build-assets/crash-build-identity';
 import { devEligibilityOpen } from './src/lib/remote-config/dev-eligibility-open';
 import { walletCrashArtifactRegistry } from './src/lib/build-assets/crash-artifact-registry';
@@ -57,22 +55,6 @@ export default defineConfig({
       }
     } satisfies Plugin,
     wasm(),
-    // Put the SDK WASM where the CLASSIC worker looks for it. Tauri renders in
-    // WKWebView (macOS) / WebKitGTK (Linux), whose user agents carry `AppleWebKit`
-    // without `Chrome/`, so `WebClient._shouldUseClassicWorker()` picks the classic
-    // worker — and that worker resolves a hard-coded relative
-    // `assets/miden_client_web.wasm` against its own /assets/<name>.js URL, i.e.
-    // /assets/assets/miden_client_web.wasm, which `assetFileNames` never emits.
-    // Without this copy the wasm 404s, `__wbg_init` throws, and every SDK call
-    // rejects for the whole session. Windows (WebView2) reports `Chrome/` and takes
-    // the module-worker branch, which imports the hashed wasm — which is why the
-    // break is invisible there and in every Chrome-based test.
-    {
-      name: 'desktop-classic-worker-wasm',
-      closeBundle() {
-        copyClassicWorkerWasm(resolve(__dirname, 'dist/desktop'));
-      }
-    } satisfies Plugin,
     nodePolyfills({
       include: ['buffer', 'stream', 'assert', 'process'],
       globals: { Buffer: true, process: true }
@@ -110,7 +92,8 @@ export default defineConfig({
       components: resolve(__dirname, 'src/components'),
       screens: resolve(__dirname, 'src/screens'),
       utils: resolve(__dirname, 'src/utils'),
-      stories: resolve(__dirname, 'src/stories')
+      stories: resolve(__dirname, 'src/stories'),
+      'webextension-polyfill': resolve(__dirname, 'src/lib/webextension-polyfill-mock.js')
     }
   },
 
@@ -119,6 +102,7 @@ export default defineConfig({
     'process.env.MIDEN_PLATFORM': JSON.stringify('desktop'),
     'process.env.MIDEN_UPDATE_NOTIFICATIONS': JSON.stringify(process.env.MIDEN_UPDATE_NOTIFICATIONS ?? 'false'),
     'process.env.MIDEN_E2E_TEST': JSON.stringify(process.env.MIDEN_E2E_TEST ?? 'false'),
+    'process.env.MIDEN_E2E_SKIP_MARKETS_GEO': JSON.stringify('false'),
     'process.env.MIDEN_E2E_ONE_CLICK_TESTNET': JSON.stringify(process.env.MIDEN_E2E_ONE_CLICK_TESTNET ?? 'false'),
     'process.env.MIDEN_E2E_ONE_CLICK_MANAGER_PUBLIC_KEY': JSON.stringify(
       process.env.MIDEN_E2E_ONE_CLICK_MANAGER_PUBLIC_KEY ?? ''
@@ -128,6 +112,13 @@ export default defineConfig({
     // Explore catalog E2E source; see vite.extension.config.ts.
     'process.env.MIDEN_EXPLORE_CONFIG_URL': JSON.stringify(process.env.MIDEN_EXPLORE_CONFIG_URL ?? ''),
     'process.env.MIDEN_FEE_FAUCET_ID': JSON.stringify(process.env.MIDEN_FEE_FAUCET_ID ?? ''),
+    // Loopback-only development override of the encrypted-backup base URL; see vite.extension.config.ts.
+    'process.env.MIDEN_WALLET_API_URL': JSON.stringify(process.env.MIDEN_WALLET_API_URL ?? ''),
+    // Loopback-only development override of the actionable alerts push base URL; see vite.extension.config.ts.
+    'process.env.MIDEN_ALERTS_API_URL': JSON.stringify(process.env.MIDEN_ALERTS_API_URL ?? ''),
+    // Loopback-only development override of the deposit relay base URL; see vite.extension.config.ts.
+    'process.env.MIDEN_EVM_RELAY_URL': JSON.stringify(process.env.MIDEN_EVM_RELAY_URL ?? ''),
+    'process.env.COMMAND_AI_PROXY_URL': JSON.stringify(process.env.COMMAND_AI_PROXY_URL ?? ''),
     'process.env.MIDEN_USE_MOCK_CLIENT': JSON.stringify(process.env.MIDEN_USE_MOCK_CLIENT ?? 'false'),
     // Issue #260: offscreen client rehost is Chrome-MV3 only; keep the flag
     // defined (default OFF) so shared code that reads it resolves cleanly.
@@ -169,6 +160,8 @@ export default defineConfig({
   },
 
   worker: {
-    format: 'es'
+    format: 'es',
+    // Same name as the main pass, so the worker pass does not write a second copy of the SDK wasm.
+    rollupOptions: { output: { assetFileNames: 'static/[name].[hash][extname]' } }
   }
 });

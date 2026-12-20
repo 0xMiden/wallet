@@ -3,7 +3,8 @@ const state = {
   accounts: [] as any[],
   settings: {} as any,
   currentAccount: null as any,
-  ownMnemonic: false
+  ownMnemonic: false,
+  claimPacketSecrets: new Map<string, any>()
 };
 
 export class Vault {
@@ -54,6 +55,9 @@ export class Vault {
   // Best-effort on-unlock backfill of wallet-derived EVM addresses onto
   // pre-existing HD accounts — a no-op in the mock (no seed to derive from).
   async backfillEvmAddresses() {}
+
+  // The unlock backfill of the relay EVM address. It does nothing in the mock: the mock has no EVM key to derive from.
+  async backfillRelayEvmAddresses() {}
 
   // Best-effort post-unlock backfill of guardianEndpoint onto legacy Guardian
   // accounts (#408 stage 2) — a no-op in the mock (no accounts to resolve).
@@ -111,5 +115,13 @@ export class Vault {
 
   async getAuthSecretKey(key: string) {
     return `secret:${key}`;
+  }
+
+  async saveClaimPacketSecret(bundle: { packId: string }) {
+    state.claimPacketSecrets.set(bundle.packId, bundle);
+  }
+
+  async getClaimPacketSecret(packId: string) {
+    return state.claimPacketSecrets.get(packId) ?? null;
   }
 }

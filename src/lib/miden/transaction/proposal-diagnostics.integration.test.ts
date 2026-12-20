@@ -160,6 +160,8 @@ jest.mock('@openzeppelin/miden-multisig-client', () => ({
 jest.mock('../guardian/account', () => ({
   ...jest.requireActual('../guardian/account'),
   getSignerDetailsFromAccount: () => mockSignerRead(),
+  // The membership lookup reads the same stubbed signer, in the on-chain form it returns.
+  findOwnSignerCommitment: async () => (await mockSignerRead()).commitment,
   resolveGuardianEndpoint: () => 'https://guardian.invalid'
 }));
 jest.mock('../guardian/signer', () => ({ WalletSigner: class {} }));
@@ -217,6 +219,10 @@ jest.mock('../sdk/sync-and-record-fee-faucet', () => ({
   syncAndRecordFeeFaucet: async (_client: unknown, sync: () => Promise<void>) => sync()
 }));
 jest.mock('../sync-lock', () => ({ syncUnderBoundedLock: async () => {} }));
+jest.mock('../sdk/pswap-order-note', () => ({
+  ...jest.requireActual('../sdk/pswap-order-note'),
+  readChainTip: jest.fn(async () => 100)
+}));
 // These proposals carry no summary; both signing-time effect checks have their own tests (#2147).
 jest.mock('./proposal-effect-guard', () => ({
   assertProposalEffectApproved: async () => {},
@@ -455,8 +461,9 @@ it('carries the inner real service-load fact through the full terminal report pa
   const error = privateFailure();
   mockLoad.mockRejectedValueOnce(error);
   expectTerminal(await run());
-  await failureEvent('service_load');
-  expect(snapshotCrashDiagnostics(error)).toEqual({ proposalStep: 'service_load' });
+  const observation = { proposalStep: 'service_load', proposalServiceLoadPhase: 'sdk_load' } as const;
+  await failureEventWith(observation, consumeAtProposal);
+  expect(snapshotCrashDiagnostics(error)).toEqual(observation);
   expect(mockConsumeProposal).not.toHaveBeenCalled();
 });
 
@@ -701,8 +708,9 @@ describe.each(['update-procedure-threshold', 'replace-hot-key'] as const)('a %s 
     const error = privateFailure();
     mockLoad.mockRejectedValueOnce(error);
     expectTerminal(await runStructural());
-    await failureEvent('service_load', undefined, structuralAtProposal);
-    expect(snapshotCrashDiagnostics(error)).toEqual({ proposalStep: 'service_load' });
+    const observation = { proposalStep: 'service_load', proposalServiceLoadPhase: 'sdk_load' } as const;
+    await failureEventWith(observation, structuralAtProposal);
+    expect(snapshotCrashDiagnostics(error)).toEqual(observation);
   });
 });
 
@@ -721,8 +729,9 @@ it('reports a failed cold service load for a claim that funds the everyday key r
   await Repo.transactions.put(transaction);
   await generateTransaction(transaction, async () => new Uint8Array(), false, provider(rotating));
   expectTerminal(await Repo.transactions.get(transaction.id));
-  await failureEvent('service_load');
-  expect(snapshotCrashDiagnostics(error)).toEqual({ proposalStep: 'service_load' });
+  const observation = { proposalStep: 'service_load', proposalServiceLoadPhase: 'sdk_load' } as const;
+  await failureEventWith(observation, consumeAtProposal);
+  expect(snapshotCrashDiagnostics(error)).toEqual(observation);
 });
 
 const consumeAtSending = 'Transaction failed: tx_receive; stage sending; ';

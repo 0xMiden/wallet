@@ -3,6 +3,7 @@ import { execFile } from 'child_process';
 import sharp from 'sharp';
 import { promisify } from 'util';
 
+import { formatUsdDisplay } from '../../../src/lib/i18n/amount-display';
 import {
   NATIVE_ASSET_META_CACHE,
   NATIVE_ASSET_SYNCED_ID_CACHE
@@ -28,7 +29,9 @@ test('devnet discovers and values its USDCX fee asset without an override', asyn
 }, info) => {
   test.setTimeout(300_000);
 
-  await walletA.page.context().route('https://api.binance.com/api/v3/**', route => route.fulfill({ json: [] }));
+  // The discovered fee asset keeps its fixed USD value even when neither exchange can supply a quote.
+  await walletA.page.context().route('https://data-api.binance.vision/api/v3/**', route => route.abort());
+  await walletA.page.context().route('https://api.kraken.com/0/public/**', route => route.abort());
   await walletA.page.reload();
   expect((await walletA.dumpChromeStorage()).fee_faucet_id).toBeUndefined();
 
@@ -103,11 +106,15 @@ test('devnet discovers and values its USDCX fee asset without an override', asyn
   expect(typeof baseFee).toBe('number');
   expect(Number.isSafeInteger(baseFee) && baseFee >= 0).toBe(true);
   await expect.poll(() => walletDiscoveredBaseFee(walletA.page)).toBe(baseFee);
+  const feeCount = baseFee > 0 ? 1 : 0;
+  const feeAmount = fromBaseUnits(BigInt(baseFee) * 30n, 6);
   const feeLabel = walletA.page.getByText('Max network fee', { exact: true });
-  await expect(feeLabel).toHaveCount(baseFee > 0 ? 1 : 0);
-  await expect
-    .poll(async () => (await feeLabel.locator('..').allTextContents()).map(text => text.replace(/\s/g, '')))
-    .toEqual(baseFee > 0 ? [`Maxnetworkfee${fromBaseUnits(BigInt(baseFee * 30), 6)}USDCX`] : []);
+  const feeRow = feeLabel.locator('..');
+  await expect(feeLabel).toHaveCount(feeCount);
+  await expect(feeRow.getByText(`${feeAmount} USDCX`, { exact: true }).filter({ visible: true })).toHaveCount(feeCount);
+  await expect(
+    feeRow.getByText(`≈ ${formatUsdDisplay(feeAmount)} USD`, { exact: true }).filter({ visible: true })
+  ).toHaveCount(feeCount);
 
   const screenshotPath = info.outputPath('usdcx-send-review.png');
   const screenshot = await walletA.page.screenshot({ path: screenshotPath });

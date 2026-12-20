@@ -30,6 +30,32 @@ describe('user-visible error reports', () => {
     expect(isUserErrorId('earnBalanceLoadError')).toBe(true);
   });
 
+  it('recognizes the localized fullscreen tab creation failure as a closed error id', () => {
+    expect(isUserErrorId('commandFullscreenOpenFailed')).toBe(true);
+    expect(Object.prototype.hasOwnProperty.call(en, 'commandFullscreenOpenFailed')).toBe(true);
+  });
+
+  it('reports the fixed bridge review identity without rendered text or arbitrary bridge details', () => {
+    expect(isUserErrorId('bridgeReviewChanged')).toBe(true);
+    expect(en.bridgeReviewChanged).toBe('The bridge terms changed. Check Activity before continuing.');
+    Reflect.apply(reportUserVisibleError, undefined, [
+      'bridgeReviewChanged',
+      'review',
+      {
+        message: 'private rendered refusal',
+        rpcUrl: 'https://wallet.example/private',
+        recipient: '0xprivate',
+        quote: { amount: '123.45', bytes: new Uint8Array([81, 82]) }
+      }
+    ]);
+    const error = jest.mocked(captureCrash).mock.calls[0]?.[0];
+    if (!(error instanceof Error)) throw new Error('Missing bridge review report');
+    expect(error.message).toBe('User-visible error: bridgeReviewChanged; surface review');
+    expect(error.stack).toBeUndefined();
+    expect(error.cause).toBeUndefined();
+    expect(snapshotCrashDiagnostics(error)).toEqual({ userErrorId: 'bridgeReviewChanged', userErrorSurface: 'review' });
+  });
+
   it('reports a known id and surface once as WalletUserVisibleError', () => {
     reportUserVisibleError('usdcxFaucetUnavailable', 'review');
 
@@ -227,7 +253,10 @@ const uiCases = [
   ['submissionUnanswered', 'status_screen', { kind: 'submission_feedback', submissionFeedbackBranch: 'grpc_unknown' }],
   ['raw_pending_activity_retry_failed', 'notice', { kind: 'pending_retry', pendingRetryReason: 'guardian_hold' }],
   ['invalidMidenAccountId', 'inline', { kind: 'recipient_validation', recipientValidationStage: 'decoder_throw' }],
+  ['unknownTokenScale', 'inline', { kind: 'token_scale', tokenScaleProducer: 'send_amount' }],
+  ['unknownTokenScale', 'inline', { kind: 'token_scale', tokenScaleProducer: 'select_amount' }],
   ['usdcxBurnFeeUnavailable', 'field', { kind: 'burn_fee', burnFeeFailure: 'dry_run_failed' }],
+  ['oneClickQuoteUnavailable', 'inline', { kind: 'one_click_quote', oneClickQuoteFailure: 'upstream' }],
   [
     'mainnetAccessCheckFailed',
     'inline',
@@ -296,6 +325,28 @@ it('rejects partial or unknown feature evidence and never reads getters', () => 
       'featureUnavailableFeature'
     );
   }
+  expect(getter).not.toHaveBeenCalled();
+});
+
+it('omits invalid token scale evidence without changing the visible error identity', () => {
+  const getter = jest.fn(() => 'send_amount');
+  const valid = { kind: 'token_scale', tokenScaleProducer: 'send_amount' };
+  const privateContext = 'faucet 0xdeadbeef amount 12345.678';
+  for (const [surface, evidence] of [
+    ['review', valid],
+    ['inline', { kind: 'token_scale' }],
+    ['inline', { ...valid, tokenScaleProducer: privateContext }],
+    ['inline', { ...valid, rawError: privateContext }],
+    ['inline', Object.defineProperty({ kind: 'token_scale' }, 'tokenScaleProducer', { get: getter })]
+  ] as const) {
+    _resetUserVisibleErrorLimitsForTest();
+    Reflect.apply(reportUserVisibleError, undefined, ['unknownTokenScale', surface, evidence]);
+    const root = jest.mocked(captureCrash).mock.calls.at(-1)?.[0];
+    expect(root).toBeInstanceOf(Error);
+    expect((root as Error).message).toBe(`User-visible error: unknownTokenScale; surface ${surface}`);
+    expect(snapshotCrashDiagnostics(root)).toEqual({ userErrorId: 'unknownTokenScale', userErrorSurface: surface });
+  }
+  expect(captureCrash).toHaveBeenCalledTimes(5);
   expect(getter).not.toHaveBeenCalled();
 });
 

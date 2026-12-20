@@ -30,6 +30,7 @@ import {
   PAGE_NAVIGATIONS,
   PAGE_VISIBILITY,
   PROPOSAL_GUARDS,
+  PROPOSAL_SERVICE_LOAD_PHASES,
   PROPOSAL_STEPS,
   SECURITY_CHANGE_ACTIONS,
   STORAGE_OPERATIONS,
@@ -63,10 +64,18 @@ import { SUBMIT_ENDPOINTS, SUBMIT_GRPC_STATUSES } from './transaction-failure';
 import {
   FEATURE_UNAVAILABLE_FEATURES,
   FEATURE_UNAVAILABLE_REASONS,
+  CONFIRM_APPROVAL_FAILURE_ORIGINS,
+  EARN_DEPOSIT_SUBMIT_ORIGINS,
+  SWAP_SUBMIT_FAILURE_ORIGINS,
+  FAUCET_FAILURE_PHASES,
   SUBMISSION_FEEDBACK_BRANCHES,
   PENDING_RETRY_REASONS,
   RECIPIENT_VALIDATION_STAGES,
-  BACKUP_NETWORK_FAILURE_STAGES
+  TOKEN_SCALE_PRODUCERS,
+  INVALID_AMOUNT_PRODUCERS,
+  BACKUP_EXPORT_FAILURE_STAGES,
+  BACKUP_NETWORK_FAILURE_STAGES,
+  GUARDIAN_OUTAGE_REASONS
 } from './ui-producer-diagnostics';
 import { USER_ERROR_IDS, USER_ERROR_SURFACES } from './user-visible-error';
 import { EXTENSION_VIEW_COUNTS, SHARED_MEMORY_PROBES } from './wasm-startup';
@@ -112,6 +121,7 @@ const FIELDS: ReadonlyArray<readonly [string, readonly string[]]> = [
   ['how the approval window was last loaded', PAGE_NAVIGATIONS],
   ['reconnected to the background', ['true', 'false']],
   ['the preparation step that failed', PROPOSAL_STEPS],
+  ['the service-load phase that failed', PROPOSAL_SERVICE_LOAD_PHASES],
   ['which check refused it', PROPOSAL_GUARDS],
   ['which security change failed', SECURITY_CHANGE_ACTIONS],
   ['two fixed events', DIAGNOSTIC_LOG_EVENTS],
@@ -202,12 +212,20 @@ it('states the retention of the diagnostic records once, apart from the 90 days 
 it.each([
   ['featureUnavailableFeature', FEATURE_UNAVAILABLE_FEATURES],
   ['featureUnavailableReason', FEATURE_UNAVAILABLE_REASONS],
+  ['confirmApprovalFailureOrigin', CONFIRM_APPROVAL_FAILURE_ORIGINS],
+  ['earnDepositSubmitOrigin', EARN_DEPOSIT_SUBMIT_ORIGINS],
+  ['swapSubmitFailureOrigin', SWAP_SUBMIT_FAILURE_ORIGINS],
+  ['faucetFailurePhase', FAUCET_FAILURE_PHASES],
   ['submissionFeedbackBranch', SUBMISSION_FEEDBACK_BRANCHES],
   ['submissionRejectedEndpoint', SUBMIT_ENDPOINTS],
   ['submissionRejectedStatus', SUBMIT_GRPC_STATUSES],
   ['pendingRetryReason', PENDING_RETRY_REASONS],
   ['recipientValidationStage', RECIPIENT_VALIDATION_STAGES],
-  ['backupNetworkFailureStage', BACKUP_NETWORK_FAILURE_STAGES]
+  ['tokenScaleProducer', TOKEN_SCALE_PRODUCERS],
+  ['invalidAmountProducer', INVALID_AMOUNT_PRODUCERS],
+  ['backupExportFailureStage', BACKUP_EXPORT_FAILURE_STAGES],
+  ['backupNetworkFailureStage', BACKUP_NETWORK_FAILURE_STAGES],
+  ['guardianOutageReason', GUARDIAN_OUTAGE_REASONS]
 ] as const)('documents the exact closed UI producer values for %s', (field, values) => {
   expect(new Set(listedAfter(crashReportPolicy(), field))).toEqual(new Set(values));
 });
@@ -254,6 +272,7 @@ it('documents every closed burnFeeFailure value', () => {
       'native_asset_failed',
       'request_build_failed',
       'dry_run_failed',
+      'dry_run_interrupted',
       'result_decode_failed',
       'probe_mismatch',
       'busy_exhausted',

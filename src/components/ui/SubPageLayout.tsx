@@ -1,6 +1,12 @@
 import React, { createContext, useContext } from 'react';
 
 import { FlowFooter } from 'components/flow/FlowFooter';
+import {
+  useCommandWorkbenchSlots,
+  useFlowPresentation,
+  useRegisterCommandFlowBack,
+  useRegisterCommandFlowTitle
+} from 'components/flow/FlowPresentation';
 import { PageHeader } from 'components/PageHeader';
 import { SectionHeader } from 'components/ui/SectionHeader';
 import { cn } from 'lib/ui/util';
@@ -36,6 +42,10 @@ export const SubPageHeaderProvider: React.FC<{ value: SubPageHeaderConfig; child
 interface SubPageLayoutBaseProps extends SubPageHeaderConfig {
   /** A close button at the header's right, for a page that is dismissed rather than popped. */
   onClose?: () => void;
+  /** Disable the back action (header button and Command slot) while an action cannot be abandoned. */
+  backDisabled?: boolean;
+  /** Optional title registered into CommandWorkbench's header when rendered inside Command mode. */
+  commandTitle?: React.ReactNode;
   /** The page's sections, 20px apart. Optional: a page can be its header alone. */
   children?: React.ReactNode;
   /** Right side of the header row, e.g. an orange text action. */
@@ -97,6 +107,7 @@ export type SubPageLayoutProps = SubPageLayoutBaseProps & SubPageLayoutBodyProps
 export const SubPageLayout: React.FC<SubPageLayoutProps> = ({
   children,
   headerActions,
+  commandTitle,
   footer,
   footerLayout = 'row',
   bodyRef,
@@ -105,31 +116,52 @@ export const SubPageLayout: React.FC<SubPageLayoutProps> = ({
   formId,
   formRef,
   onClose,
+  backDisabled = false,
   bodyClassName,
   'data-testid': dataTestId,
   ...header
 }) => {
   const inherited = useContext(SubPageHeaderContext);
+  const command = useFlowPresentation() === 'command';
   const title = header.title ?? inherited.title;
   const subtitle = header.subtitle ?? inherited.subtitle;
-  const onBack = header.onBack ?? inherited.onBack;
+  const resolvedOnBack = header.onBack ?? inherited.onBack;
+  useRegisterCommandFlowBack(backDisabled ? undefined : resolvedOnBack);
+  useRegisterCommandFlowTitle(commandTitle);
+  const pinnedFooter = useCommandWorkbenchSlots(
+    command && footer ? (
+      <div
+        className={cn(
+          'flex w-full gap-2.5 [&>*]:min-w-0 [&>*]:flex-1',
+          footerLayout === 'stack' && 'flex-col [&>*]:flex-none'
+        )}
+      >
+        {footer}
+      </div>
+    ) : null
+  );
   const focusTitleOnMount = header.focusTitleOnMount ?? inherited.focusTitleOnMount;
   // One class string for both shapes: a form body scrolls, pads and spaces its sections exactly
   // like a div one, so a page gains nothing and loses nothing by needing a form.
   const bodyClasses = cn(
-    'flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-4',
+    'flex min-h-0 min-w-0 flex-1 flex-col gap-5 overflow-y-auto',
+    command ? 'px-0' : 'px-4',
     footer ? 'pb-4' : 'pb-[calc(1rem+var(--wallet-control-safe-bottom,0px))]',
     bodyClassName
   );
 
   return (
-    <div data-testid={dataTestId} className="flex min-h-0 flex-1 flex-col bg-app-bg">
-      {(title !== undefined || onBack || onClose) && (
+    <div
+      data-testid={dataTestId}
+      className={cn('flex min-h-0 min-w-0 flex-1 flex-col', command ? 'bg-transparent' : 'bg-app-bg')}
+    >
+      {!command && (title !== undefined || resolvedOnBack || onClose) && (
         <PageHeader
           className="px-4"
           title={title}
           subtitle={subtitle}
-          onBack={onBack}
+          onBack={resolvedOnBack}
+          backDisabled={backDisabled}
           onClose={onClose}
           actions={headerActions}
           focusTitleOnMount={focusTitleOnMount}
@@ -148,19 +180,21 @@ export const SubPageLayout: React.FC<SubPageLayoutProps> = ({
         </div>
       )}
 
-      {footer && (
-        // The flow's own pinned footer, so a sub-page's CTA rides the keyboard up and down on the
-        // same spring as the send and swap CTAs instead of jumping with the layout. In a column, a
-        // row-style `flex-1` sizes a child's height from a zero basis and squashes a button to its
-        // label, so the stack resets every child to its own height.
-        <FlowFooter
-          data-slot="footer"
-          navbarCushion={footerNavbarCushion}
-          className={cn('flex gap-2.5 px-4', footerLayout === 'stack' && 'flex-col [&>*]:flex-none')}
-        >
-          {footer}
-        </FlowFooter>
-      )}
+      {command
+        ? pinnedFooter
+        : footer && (
+            // The flow's own pinned footer, so a sub-page's CTA rides the keyboard up and down on the
+            // same spring as the send and swap CTAs instead of jumping with the layout. In a column, a
+            // row-style `flex-1` sizes a child's height from a zero basis and squashes a button to its
+            // label, so the stack resets every child to its own height.
+            <FlowFooter
+              data-slot="footer"
+              navbarCushion={footerNavbarCushion}
+              className={cn('flex gap-2.5 px-4', footerLayout === 'stack' && 'flex-col [&>*]:flex-none')}
+            >
+              {footer}
+            </FlowFooter>
+          )}
     </div>
   );
 };
@@ -179,6 +213,8 @@ export interface SubPageSectionProps {
    * off for a section whose content carries its own surface — that label stays the 13px one.
    */
   icon?: React.ReactNode;
+  /** Colours of the glyph's circle (`SectionHeader`'s `iconClassName`). */
+  iconClassName?: string;
   /** A `muted` paragraph under the label, above the section's content (`text-body`). */
   description?: React.ReactNode;
   /** `muted` secondary copy under the content, such as what a toggle above it does (`text-body-sm`). */
@@ -202,6 +238,7 @@ export const SubPageSection: React.FC<SubPageSectionProps> = ({
   titleAs,
   titleSize,
   icon,
+  iconClassName,
   description,
   footnote,
   children,
@@ -214,7 +251,13 @@ export const SubPageSection: React.FC<SubPageSectionProps> = ({
   return (
     <section data-testid={dataTestId} className={cn('flex flex-col', className)}>
       {title && (
-        <SectionHeader as={titleAs} size={icon ? 'lg' : titleSize} icon={icon} className={inset}>
+        <SectionHeader
+          as={titleAs}
+          size={icon ? 'lg' : titleSize}
+          icon={icon}
+          iconClassName={iconClassName}
+          className={inset}
+        >
           {title}
         </SectionHeader>
       )}

@@ -89,12 +89,12 @@ export async function receiveLeg(
     opts.budgetMs,
     async () => {
       const page = wallet.page;
-      // A row sampled at `ready` must read Confirmed, or Completed once a re-read shows it already `received`.
+      // A USDCx row sampled at `ready` stays Pending until claimed (#2333), or Completed once a re-read shows it `received`.
       const readyPill = deposit.tracker.positive.saw('ready') ? await historyPill(wallet, deposit.positiveId) : null;
       const phaseAfterPill = readyPill === null ? null : (await bridgeReceiveState(wallet, deposit.positiveId)).phase;
       if (
         readyPill !== null &&
-        readyPill !== enText('confirmed') &&
+        readyPill !== enText('pending') &&
         !(readyPill === enText('completed') && phaseAfterPill === 'received')
       ) {
         throw new Error(

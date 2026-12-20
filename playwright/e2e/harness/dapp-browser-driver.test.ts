@@ -2,6 +2,7 @@
  * @jest-environment node
  */
 import { mkdtemp, readFile, rm, writeFile } from 'fs/promises';
+import { JSDOM } from 'jsdom';
 import { tmpdir } from 'os';
 
 import {
@@ -258,6 +259,88 @@ describe('DappBrowserDriver screenshot checks', () => {
   });
 });
 
+describe('DappBrowserDriver Explore ownership', () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  it('uses the visible Explore tab button instead of setting the hash', async () => {
+    const { driver, target } = driverWith([1]);
+    const dom = new JSDOM(`
+      <div data-page-layer="/browser">
+        <div data-tab-pane="explore"><button data-testid="explore-search-toggle">Search</button></div>
+        <footer data-tabbar-footer="true"><nav>
+          <button aria-label="Home" aria-current="page">Home</button>
+          <button aria-label="Explore">Explore</button>
+        </nav></footer>
+      </div>
+    `);
+    const { document } = dom.window;
+    const home = document.querySelector('[aria-label="Home"]')!;
+    const explore = document.querySelector('[aria-label="Explore"]')!;
+    const search = document.querySelector('[data-testid="explore-search-toggle"]')!;
+    jest.spyOn(explore, 'getBoundingClientRect').mockReturnValue(new dom.window.DOMRect(50, 0, 48, 48));
+    jest.spyOn(search, 'getBoundingClientRect').mockReturnValue(new dom.window.DOMRect(0, 0, 48, 48));
+    Object.defineProperty(document, 'elementFromPoint', { value: (x: number) => (x > 50 ? explore : search) });
+    const picked = jest.fn(() => {
+      home.removeAttribute('aria-current');
+      explore.setAttribute('aria-current', 'page');
+    });
+    explore.addEventListener('click', picked);
+    jest.spyOn(target, 'evalJs').mockImplementation(async js => new Function('document', js)(document));
+    const forcedHash = jest.spyOn(target, 'navigateTo');
+
+    try {
+      await driver.gotoBrowserTab();
+      expect(picked).toHaveBeenCalledTimes(1);
+      expect(forcedHash).not.toHaveBeenCalled();
+    } finally {
+      dom.window.close();
+    }
+  });
+
+  it('waits for the retained launcher to own the active pane and receive hits', async () => {
+    const { driver, target, elapsed } = driverWith([1]);
+    const dom = new JSDOM(`
+      <div data-page-layer="/browser">
+        <div data-tab-pane="explore" aria-hidden="true" inert>
+          <button data-testid="explore-search-toggle">Search</button>
+        </div>
+        <footer data-tabbar-footer="true"><nav>
+          <button aria-label="Explore" aria-current="page">Explore</button>
+        </nav></footer>
+      </div>
+      <div id="cover"></div>
+    `);
+    const { document } = dom.window;
+    const pane = document.querySelector('[data-tab-pane]')!;
+    const toggle = document.querySelector('[data-testid="explore-search-toggle"]')!;
+    const explore = document.querySelector('[aria-label="Explore"]')!;
+    let hit: Element | null = document.getElementById('cover');
+    Object.defineProperty(document, 'elementFromPoint', { value: (x: number) => (x > 50 ? explore : hit) });
+    jest.spyOn(explore, 'getBoundingClientRect').mockReturnValue(new dom.window.DOMRect(50, 0, 48, 48));
+    jest.spyOn(toggle, 'getBoundingClientRect').mockReturnValue(new dom.window.DOMRect(0, 0, 48, 48));
+    jest.spyOn(target, 'evalJs').mockImplementation(async js => new Function('document', js)(document));
+    const delay = target.delay;
+    jest.spyOn(target, 'delay').mockImplementation(async ms => {
+      await delay(ms);
+      if (elapsed() === 250) {
+        pane.removeAttribute('aria-hidden');
+        pane.removeAttribute('inert');
+      } else {
+        hit = toggle;
+      }
+    });
+
+    try {
+      await driver.gotoBrowserTab();
+      expect(elapsed()).toBe(500);
+    } finally {
+      dom.window.close();
+    }
+  });
+});
+
 describe('DappBrowserDriver curated grid', () => {
   afterEach(() => {
     jest.restoreAllMocks();
@@ -347,7 +430,7 @@ describe('bundledGridCardCount', () => {
     process.env.E2E_NETWORK = 'devnet';
     expect(bundledGridCardCount()).toBe(1);
     delete process.env.E2E_NETWORK;
-    expect(bundledGridCardCount()).toBe(4);
+    expect(bundledGridCardCount()).toBe(3);
   });
 });
 

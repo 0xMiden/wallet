@@ -270,6 +270,77 @@ describe('useTransactionSummaryBadgeContent', () => {
     return { container, root };
   };
 
+  it('prefers Perps and Predictions deposit summaries over the NEAR Intents 1Click pill', async () => {
+    const perps = await renderProbe(
+      baseTransaction({
+        type: 'bridged-send',
+        amount: 50_000_000n,
+        extraInputs: {
+          provider: 'near-intents',
+          oneClick: nearIntentsTracking,
+          marketDeposit: {
+            venue: 'perps',
+            transferId: 'perps-1',
+            burnerIndex: 0,
+            burnerAddress: '0x1111111111111111111111111111111111111111',
+            rail: 'near-intents',
+            amountUsd: '50'
+          }
+        }
+      })
+    );
+    expect(perps.container.querySelector('[data-testid="lhs"]')?.textContent).toBe('50 USDCx');
+    expect(perps.container.textContent).toContain('Perps');
+    expect(perps.container.textContent).not.toContain('1600 USDC');
+    expect(perps.container.querySelector('rect')?.style.fill).toBe('var(--accent-perps)');
+    act(() => perps.root.unmount());
+
+    const preds = await renderProbe(
+      baseTransaction({
+        type: 'bridged-send',
+        amount: 25_000_000n,
+        extraInputs: {
+          provider: 'usdcx',
+          oneClick: nearIntentsTracking,
+          marketDeposit: {
+            venue: 'predictions',
+            transferId: 'pred-1',
+            burnerIndex: 0,
+            burnerAddress: '0x2222222222222222222222222222222222222222',
+            rail: 'usdcx-cctp',
+            amountUsd: '25'
+          }
+        }
+      })
+    );
+    expect(preds.container.querySelector('[data-testid="lhs"]')?.textContent).toBe('25 USDCx');
+    expect(preds.container.textContent).toContain('Predictions');
+    expect(preds.container.querySelector('rect')?.style.fill).toBe('var(--accent-predictions)');
+    act(() => preds.root.unmount());
+
+    mockFormatAmount.mockClear();
+    const grouped = await renderProbe(
+      baseTransaction({
+        type: 'bridged-send',
+        amount: 1_000_500_000n,
+        extraInputs: {
+          provider: 'near-intents',
+          marketDeposit: {
+            venue: 'perps',
+            transferId: 'perps-grouped',
+            burnerIndex: 0,
+            burnerAddress: '0x1111111111111111111111111111111111111111',
+            rail: 'near-intents',
+            amountUsd: '1000.5'
+          }
+        }
+      })
+    );
+    expect(grouped.container.querySelector('[data-testid="lhs"]')?.textContent).toBe('1,000.5 USDCx');
+    expect(mockFormatAmount).toHaveBeenCalledWith('1000.5', expect.objectContaining({ formatting: 'exact' }));
+    act(() => grouped.root.unmount());
+  });
+
   it('returns undefined when there is no transaction', async () => {
     const { container, root } = await renderProbe(undefined);
     expect(container.textContent).toContain('UNDEFINED');
@@ -507,6 +578,37 @@ describe('useTransactionSummaryBadgeContent', () => {
     act(() => root.unmount());
   });
 
+  const nearIntentsTracking = {
+    direction: 'miden-to-evm',
+    phase: 'processing',
+    quote: { quote: { amountIn: '962490256881558', amountOut: '1600000000' } },
+    config: { serviceUrl: 'https://one-click.example', midenAssets: [], chains: [] },
+    originAsset: { assetId: 'miden-eth', blockchain: 'miden', symbol: 'ETH', decimals: 18, faucetId: 'faucet-eth' },
+    destinationAsset: { assetId: 'sol-usdc', blockchain: 'sol', symbol: 'USDC', decimals: 6 }
+  };
+
+  it.each<[string, Partial<ITransaction>]>([
+    [
+      'bridged-send',
+      { type: 'bridged-send', extraInputs: { provider: 'near-intents', oneClick: nearIntentsTracking } }
+    ],
+    ['send', { type: 'send', extraInputs: { oneClick: nearIntentsTracking } }]
+  ])('names both sides of a NEAR Intents %s row from its own quote', async (_shape, row) => {
+    // The wallet has no metadata for the faucet yet: the pill must not read "Unknown".
+    mockState.assetsMetadata = {};
+    const { container, root } = await renderProbe(
+      baseTransaction({ amount: 962490256881558n, faucetId: 'faucet-eth', secondaryAccountId: 'mm1deposit', ...row })
+    );
+
+    // Rounded down to 6 decimal places, never the 18 that the token has.
+    expect(container.querySelector('[data-testid="lhs"]')?.textContent).toBe('0.000962 ETH');
+    expect(container.textContent).toContain('1600 USDC');
+    expect(container.textContent).not.toContain('Unknown');
+    expect(container.textContent).not.toContain('mm1deposit');
+    expect(container.querySelector('rect')?.style.fill).toBe('#777487');
+    act(() => root.unmount());
+  });
+
   it('names a claim and a send of the testnet bridge faucet by its label', async () => {
     mockBridgeSnapshot = TEST_BRIDGE_CONFIG_SNAPSHOT;
     mockState.assetsMetadata = { [TEST_MIDEN_USDC_FAUCET]: { symbol: 'USDC', decimals: 6 } };
@@ -729,6 +831,31 @@ describe('useTransactionSummaryBadgeContent', () => {
       baseTransaction({ amount: 8n, faucetId: 'faucet-native', secondaryAccountId: 'mtst1aprecipient_addr1234' })
     );
     expect(container.querySelector('[data-testid="lhs"]')?.textContent).toBe('0.000008 MIDEN');
+    act(() => root.unmount());
+  });
+
+  it('builds "{name} · {price} USDCX" for a register-name row', async () => {
+    const { container, root } = await renderProbe(
+      baseTransaction({
+        type: 'register-name',
+        amount: 20000000n,
+        faucetId: 'faucet-miden',
+        secondaryAccountId: 'mtst1registry',
+        extraInputs: { label: 'alice', phase: 'requested' }
+      })
+    );
+    expect(container.querySelector('[data-testid="lhs"]')?.textContent).toBe('alice.miden');
+    expect(container.textContent).toContain('·');
+    expect(container.textContent).toContain('20 USDCX');
+    expect(mockFormatAmount).toHaveBeenLastCalledWith(20000000n, { decimals: 6, rounding: 'down' });
+    act(() => root.unmount());
+  });
+
+  it('returns undefined for a register-name row with no label', async () => {
+    const { container, root } = await renderProbe(
+      baseTransaction({ type: 'register-name', amount: 20000000n, faucetId: 'faucet-miden' })
+    );
+    expect(container.textContent).toContain('UNDEFINED');
     act(() => root.unmount());
   });
 });

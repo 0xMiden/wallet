@@ -4,7 +4,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { PAGE_RETRY_MS } from '../helpers/dapp-command-server';
+import { commandShell, PAGE_RETRY_MS } from '../helpers/dapp-command-server';
+import { runMeasuredCustomSubmit, type DappOutput, type MeasuredSubmitContext } from './protocol';
 
 // The loop runs on import (command-loop.ts exports nothing), against a fetch that stands in for the command server.
 interface PollAnswer {
@@ -66,7 +67,9 @@ function installFetch(): void {
   Object.defineProperty(window, 'fetch', { value: fakeFetch, configurable: true, writable: true });
 }
 
-function installPage(call: (command: string, input: unknown) => Promise<unknown>): void {
+function installPage(
+  call: (command: string, input: unknown, expiresAt?: number, measured?: MeasuredSubmitContext) => Promise<unknown>
+): void {
   Object.defineProperty(window, 'testDapp', { value: { ready: true, call }, configurable: true, writable: true });
 }
 
@@ -132,6 +135,8 @@ beforeEach(() => {
   installFetch();
   installPage(async () => ({ ok: true }));
   Reflect.deleteProperty(window, 'bread');
+  Reflect.deleteProperty(window, 'midenWallet');
+  Reflect.deleteProperty(window, '__dappProviderStartup');
 });
 
 // A test's loop keeps its timers on that test's clock; the next useFakeTimers() installs a fresh one, so they never fire.
@@ -139,6 +144,40 @@ afterEach(() => {
   for (const remove of added) remove();
   jest.restoreAllMocks();
   jest.useRealTimers();
+});
+
+const startupShell = (): string =>
+  commandShell('<meta charset="utf-8" /><script type="module" src="/test-dapp.js"></script>');
+
+function startInlineProbe(): void {
+  const shell = new DOMParser().parseFromString(startupShell(), 'text/html');
+  const script = shell.querySelector('script:not([src])')?.textContent;
+  expect(script).toBeDefined();
+  window.eval(script ?? '');
+}
+
+test('reports the first parser observation when the provider appears before a delayed command module', async () => {
+  startInlineProbe();
+  window.dispatchEvent(new Event('load'));
+  Object.defineProperty(window, 'midenWallet', { value: {}, configurable: true });
+  startLoop();
+
+  expect(eventsOf('provider')).toEqual([
+    expect.objectContaining({
+      data: expect.objectContaining({ atBoot: false, atModuleStart: true, beforeLoad: false })
+    })
+  ]);
+});
+
+test('reports a provider present before the first parser observation as early', async () => {
+  Object.defineProperty(window, 'midenWallet', { value: {}, configurable: true });
+  startInlineProbe();
+  window.dispatchEvent(new Event('load'));
+  startLoop();
+
+  expect(eventsOf('provider')).toEqual([
+    expect.objectContaining({ data: expect.objectContaining({ atBoot: true, beforeLoad: true, providerAtLoad: true }) })
+  ]);
 });
 
 test('stops its loop when a newer poll for its key is answered 409', async () => {
@@ -183,6 +222,29 @@ test('answers a command with the value the page returned', async () => {
   startLoop();
   await jest.advanceTimersByTimeAsync(100);
   expect(resultsPosted()).toEqual([{ id: 'c1', ok: true, value: { name: 'session', input: { a: 1 } } }]);
+});
+
+test('forwards the measured submission expiry to the page', async () => {
+  const expiresAt = Date.now() + 30_000;
+  const answer = jest.fn(async (_name: string, _input: unknown, _expiry?: number, measured?: MeasuredSubmitContext) => {
+    await measured?.reportLeadingNode({ name: 'ChainUnavailableError', message: 'node failure' });
+    await measured?.reportLeadingNode();
+    return {};
+  });
+  installPage(answer);
+  pollAnswers = [
+    () => Promise.resolve({ status: 200, body: { id: 'c1', command: 'submitCustomMeasured', input: {}, expiresAt } })
+  ];
+  startLoop();
+  await jest.advanceTimersByTimeAsync(100);
+  expect(answer).toHaveBeenCalledWith('submitCustomMeasured', {}, expiresAt, {
+    reportLeadingNode: expect.any(Function),
+    trailingCutoff: expiresAt - (2 * POST_ATTEMPT_MS + PAGE_RETRY_MS + 1_000)
+  });
+  expect(eventsOf('leading-node-failure')).toEqual([
+    { kind: 'leading-node-failure', data: { id: 'c1', name: 'ChainUnavailableError', message: 'node failure' } }
+  ]);
+  expect(eventsOf('leading-node-recovered')).toEqual([{ kind: 'leading-node-recovered', data: { id: 'c1' } }]);
 });
 
 test('answers a result JSON cannot carry with an error naming the command', async () => {
@@ -270,6 +332,26 @@ test('abandons a never-settling first result POST after the bound and delivers t
   expect(resultAttempts).toBe(2);
   expect(resultSignals.map(signal => signal?.aborted)).toEqual([true, false]);
   expect(eventsOf('result-undelivered')).toEqual([]);
+});
+
+test('delivers the measured refusal on retry when the trailing read stalls', async () => {
+  const expiresAt = Date.now() + 30_000;
+  const refusal: DappOutput<'submitCustom'> = { ok: false, error: { name: 'Refused', message: 'refused' } };
+  const sync = jest.fn().mockResolvedValueOnce({ height: 10 }).mockImplementation(() => new Promise(() => undefined));
+  const submit = jest.fn(async () => refusal);
+  installPage((_name, _input, expiry, context) => runMeasuredCustomSubmit(sync, submit, expiry, context));
+  resultReplies = [neverPosted, () => new Promise(resolve => setTimeout(() => resolve(204), POST_ATTEMPT_MS - 100))];
+  pollAnswers = [
+    () => Promise.resolve({ status: 200, body: { id: 'measured', command: 'submitCustomMeasured', input: {}, expiresAt } })
+  ];
+  startLoop();
+  await jest.advanceTimersByTimeAsync(29_500);
+  expect(Date.now()).toBeLessThan(expiresAt);
+  expect(resultAttempts).toBe(2);
+  expect(resultsPosted()).toEqual([
+    { id: 'measured', ok: true, value: { result: refusal, timing: expect.objectContaining({ trailingReadFailed: true }) } }
+  ]);
+  expect(submit).toHaveBeenCalledTimes(1);
 });
 
 test('reports result-undelivered after three never-settling result POST attempts', async () => {

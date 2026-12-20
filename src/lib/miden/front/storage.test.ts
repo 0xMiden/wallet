@@ -1,10 +1,11 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
-import { mutate } from 'swr';
+import { mutate, SWRConfig } from 'swr';
 
 import { deferred, SharedEarnLocks } from 'lib/epoch/testing/earn-locks';
 import { storageCleared } from 'lib/storage-cleared';
 
 import {
+  currentStorageSequence,
   fetchFromStorage,
   inStorageTurn,
   inVerdictTurn,
@@ -108,6 +109,16 @@ describe('storage utilities', () => {
 
       expect(mockStorage.local.set).toHaveBeenCalledWith({ 'complex-key': complexValue });
     });
+
+    it('tracks a newer issue sequence when the same value is written again', async () => {
+      mockStorage.local.set.mockResolvedValue(undefined);
+
+      await putToStorage('repeat-key', true);
+      const first = currentStorageSequence('repeat-key');
+      await putToStorage('repeat-key', true);
+
+      expect(currentStorageSequence('repeat-key')).toBeGreaterThan(first);
+    });
   });
 
   describe('useStorage', () => {
@@ -120,7 +131,7 @@ describe('storage utilities', () => {
       expect(result.current[0]).toBe('fallback-value');
 
       await act(async () => {
-        await result.current[1]('next-value');
+        await expect(result.current[1]('next-value')).resolves.toBeUndefined();
       });
 
       expect(mockStorage.local.set).toHaveBeenCalledWith({ 'settings-key': 'next-value' });
@@ -370,6 +381,72 @@ describe('storage utilities', () => {
       await flushPromises();
 
       expect(callback).not.toHaveBeenCalled();
+    });
+
+    it('drops a clear re-read that resolves absent or false after a newer write', async () => {
+      mockIsExtension.mockReturnValue(false);
+      const callback = jest.fn();
+      mockStorage.local.set.mockResolvedValue(undefined);
+      let resolveGet: ((value: unknown) => void) | undefined;
+      mockStorage.local.get.mockImplementation(
+        () =>
+          new Promise(resolve => {
+            resolveGet = resolve;
+          })
+      );
+
+      try {
+        onStorageChanged('clear-seq-key', callback);
+        storageCleared();
+        await putToStorage('clear-seq-key', true);
+        const first = currentStorageSequence('clear-seq-key');
+        resolveGet?.({});
+        await flushPromises();
+        expect(callback).not.toHaveBeenCalled();
+
+        storageCleared();
+        await putToStorage('clear-seq-key', true);
+        resolveGet?.({ 'clear-seq-key': false });
+        await flushPromises();
+
+        expect(currentStorageSequence('clear-seq-key')).toBeGreaterThan(first);
+        expect(callback).not.toHaveBeenCalled();
+      } finally {
+        mockStorage.local.get.mockReset();
+      }
+    });
+
+    it('reports a failed listener attachment without rejecting, then a later attachment can succeed', async () => {
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+      mockStorage.onChanged.addListener.mockImplementationOnce(() => {
+        throw new Error('no storage events');
+      });
+      try {
+        const failed = onStorageChanged('attach-key', jest.fn());
+        await expect(failed.attached).resolves.toBe(false);
+
+        let registered: (changes: Record<string, { newValue?: unknown }>, areaName: string) => void = () => {};
+        mockStorage.onChanged.addListener.mockImplementation(handler => {
+          registered = handler;
+        });
+        const callback = jest.fn();
+        const succeeded = onStorageChanged('attach-key', callback);
+        await expect(succeeded.attached).resolves.toBe(true);
+
+        registered({ 'attach-key': { newValue: 'hidden' } }, 'local');
+        expect(callback).toHaveBeenCalledWith('hidden');
+        expect(warn).toHaveBeenCalled();
+      } finally {
+        warn.mockRestore();
+      }
+    });
+
+    it('resolves attached to false when cleanup precedes extension listener attachment', async () => {
+      const stop = onStorageChanged('my-key', jest.fn());
+      stop();
+
+      await expect(stop.attached).resolves.toBe(false);
+      expect(mockStorage.onChanged.addListener).not.toHaveBeenCalled();
     });
   });
 
@@ -761,5 +838,33 @@ describe('storage utilities', () => {
         warn.mockRestore();
       }
     });
+  });
+
+  it('keeps the cached storage value after a failed read and ignores a late result after a newer read succeeds', async () => {
+    const key = 'refresh-order-key';
+    mockStorage.local.get.mockResolvedValue({ [key]: 'initial' });
+    await preloadStorage([key]);
+    const cachedValue = () => SWRConfig.defaultValue.cache.get(key)?.data;
+    expect(cachedValue()).toBe('initial');
+
+    const pending = deferred<Record<string, string>>();
+    mockStorage.local.get.mockReturnValueOnce(pending.promise);
+    const olderRead = preloadStorage([key]);
+    try {
+      mockStorage.local.get.mockRejectedValueOnce(new Error('read failed'));
+      await expect(preloadStorage([key])).rejects.toThrow('read failed');
+      expect(cachedValue()).toBe('initial');
+
+      mockStorage.local.get.mockResolvedValue({ [key]: 'refreshed' });
+      await preloadStorage([key]);
+      expect(cachedValue()).toBe('refreshed');
+
+      pending.resolve({ [key]: 'outdated' });
+      await olderRead;
+      expect(cachedValue()).toBe('refreshed');
+    } finally {
+      pending.resolve({ [key]: 'outdated' });
+      await olderRead;
+    }
   });
 });

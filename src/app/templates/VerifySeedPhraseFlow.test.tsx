@@ -4,8 +4,15 @@ import { App } from '@capacitor/app';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 import { PROTECTOR_PROBE_DEADLINE_MS } from 'app/hooks/useHardwareProtector';
+import {
+  CommandFlowBackProvider,
+  FlowPresentationProvider,
+  useCommandFlowBack
+} from 'components/flow/FlowPresentation';
+import { SubPageHeaderProvider } from 'components/ui/SubPageLayout';
 import { SECRET_REVEAL_MS } from 'components/ui/TextField';
 import { initMobileBackHandler } from 'lib/mobile/back-handler';
+import { useEdgeSwipePauseHost } from 'lib/mobile/useEdgeSwipeBack';
 import type { SeedPhraseStatus } from 'lib/shared/types';
 import { reportUserVisibleError } from 'lib/telemetry/user-visible-error';
 
@@ -24,10 +31,10 @@ jest.mock('lib/store', () => ({
 }));
 // Hardware back runs through the real hook and registry; only the native listener is stubbed, so a
 // test presses the handler the page registered under its deps (#1042).
-let mockBackButton: (() => void) | undefined;
+let mockBackButton: ((payload?: { canGoBack?: boolean; source?: string }) => void) | undefined;
 jest.mock('@capacitor/app', () => ({
   App: {
-    addListener: jest.fn((event: string, callback: () => void) => {
+    addListener: jest.fn((event: string, callback: (payload?: { canGoBack?: boolean; source?: string }) => void) => {
       if (event === 'backButton') mockBackButton = callback;
       return Promise.resolve({ remove: jest.fn() });
     }),
@@ -44,6 +51,8 @@ const mockHapticMedium = jest.fn();
 const mockClipboardWrite = jest.fn();
 const mockWriteSecret = jest.fn();
 let mockIsMobile = false;
+let mockIsAndroid = true;
+let mockIsIOS = false;
 
 // ---------------------------------------------------------------------------
 // Module mocks. Each external/native dependency is replaced with a light stub
@@ -83,11 +92,21 @@ jest.mock('components/Button', () => ({
 }));
 
 jest.mock('components/PageHeader', () => ({
-  PageHeader: ({ title, onBack, className }: { title: string; onBack?: () => void; className?: string }) => (
+  PageHeader: ({
+    title,
+    onBack,
+    backDisabled,
+    className
+  }: {
+    title: string;
+    onBack?: () => void;
+    backDisabled?: boolean;
+    className?: string;
+  }) => (
     <div data-testid="nav-header" className={className}>
       <span data-testid="nav-title">{title}</span>
       {onBack ? (
-        <button data-testid="nav-back" onClick={onBack}>
+        <button data-testid="nav-back" disabled={backDisabled} onClick={backDisabled ? undefined : onBack}>
           back
         </button>
       ) : null}
@@ -171,7 +190,8 @@ jest.mock('lib/mobile/haptics', () => ({
 
 jest.mock('lib/platform', () => ({
   isMobile: () => mockIsMobile,
-  isAndroid: () => true
+  isAndroid: () => mockIsAndroid,
+  isIOS: () => mockIsIOS
 }));
 
 jest.mock('lib/wallet-prompts', () => ({
@@ -227,6 +247,8 @@ describe('VerifySeedPhraseFlow', () => {
     mockRenderActualPasscode = false;
     jest.clearAllMocks();
     mockIsMobile = false;
+    mockIsAndroid = true;
+    mockIsIOS = false;
     mockHasHardwareProtector.mockResolvedValue(false);
     mockHasPasswordProtector.mockResolvedValue(true);
     mockRevealMnemonic.mockResolvedValue(TWELVE);
@@ -346,6 +368,46 @@ describe('VerifySeedPhraseFlow', () => {
     });
     expect(screen.getByTestId('verify-seed-warning')).toBeTruthy();
     expect(screen.queryByTestId('verify-seed-review')).toBeNull();
+    expect(mockGoBack).not.toHaveBeenCalled();
+  });
+
+  it('delegates idle warning iOS edge_swipe to parent and pauses parent swipe on auth/submit/required', async () => {
+    mockIsMobile = true;
+    mockIsAndroid = false;
+    mockIsIOS = true;
+    mockHasHardwareProtector.mockResolvedValue(false);
+
+    function Host({ required = false }: { required?: boolean }) {
+      const { paused, EdgeSwipePauseProvider } = useEdgeSwipePauseHost();
+      return (
+        <div data-testid="pause-host" data-paused={String(paused)}>
+          <EdgeSwipePauseProvider>
+            <VerifySeedPhraseFlow required={required} />
+          </EdgeSwipePauseProvider>
+        </div>
+      );
+    }
+
+    const { rerender } = render(<Host />);
+    await waitFor(() => expect(screen.getByText('continue')).not.toBeDisabled());
+    expect(screen.getByTestId('pause-host')).toHaveAttribute('data-paused', 'false');
+
+    // Idle warning delegates native edge_swipe rather than calling onExit() directly.
+    act(() => mockBackButton!({ canGoBack: true, source: 'edge_swipe' }));
+    expect(mockGoBack).not.toHaveBeenCalled();
+
+    // Stepping into auth pauses parent edge swipe; native edge_swipe steps back to warning.
+    clickText('continue');
+    expect(screen.getByTestId('verify-seed-auth')).toBeInTheDocument();
+    expect(screen.getByTestId('pause-host')).toHaveAttribute('data-paused', 'true');
+    act(() => mockBackButton!({ canGoBack: true, source: 'edge_swipe' }));
+    expect(screen.getByTestId('verify-seed-warning')).toBeInTheDocument();
+    expect(screen.getByTestId('pause-host')).toHaveAttribute('data-paused', 'false');
+
+    // Required mode keeps parent edge swipe paused on warning.
+    rerender(<Host required />);
+    expect(screen.getByTestId('pause-host')).toHaveAttribute('data-paused', 'true');
+    act(() => mockBackButton!({ canGoBack: true, source: 'edge_swipe' }));
     expect(mockGoBack).not.toHaveBeenCalled();
   });
 
@@ -1140,6 +1202,259 @@ describe('seed removal', () => {
       expect(screen.getByRole('status').textContent).toBe(expected);
       // The flow itself must not start: there is nothing here to verify.
       expect(mockRemoveSeedPhrase).not.toHaveBeenCalled();
+    } finally {
+      mockSeedState.seedPhraseStatus = undefined;
+    }
+  });
+
+  it('disables header back, Command back, and cancel while seed removal is in-flight', async () => {
+    mockSeedState.seedPhraseStatus = 'stored';
+    mockIsMobile = true;
+    mockHasHardwareProtector.mockResolvedValue(true);
+    mockRevealMnemonic.mockResolvedValue(TWELVE);
+    let resolveRemove!: (outcome: 'pending') => void;
+    mockRemoveSeedPhrase.mockImplementation(
+      () =>
+        new Promise<'pending'>(resolve => {
+          resolveRemove = resolve;
+        })
+    );
+    const parentBack = jest.fn();
+
+    try {
+      const view = render(
+        <SubPageHeaderProvider value={{ title: 'recoveryPhrase', onBack: parentBack }}>
+          <VerifySeedPhraseFlow remove />
+        </SubPageHeaderProvider>
+      );
+      await waitFor(() => expect(screen.getByText('continue')).not.toBeDisabled());
+      fireEvent.click(screen.getByText('continue'));
+      await screen.findByText('removeSeedPhraseWriteDown');
+      fireEvent.click(screen.getByText('continue'));
+      fireEvent.click(screen.getByTestId('quiz-submit'));
+      await screen.findByText('removeSeedPhraseConfirmation');
+
+      expect(screen.getByTestId('nav-back')).toBeEnabled();
+      expect(screen.getByText('cancel')).toBeEnabled();
+
+      fireEvent.click(screen.getByText('removeSeedPhraseConfirm'));
+      expect(screen.getByTestId('nav-back')).toBeDisabled();
+      expect(screen.getByText('cancel')).toBeDisabled();
+      fireEvent.click(screen.getByTestId('nav-back'));
+      expect(mockGoBack).not.toHaveBeenCalled();
+      expect(parentBack).not.toHaveBeenCalled();
+      act(() => {
+        mockBackButton?.();
+      });
+      expect(mockGoBack).not.toHaveBeenCalled();
+
+      // If seedPhraseStatus flips to 'removing' while removal is still in-flight, header back and Close stay disabled.
+      mockSeedState.seedPhraseStatus = 'removing';
+      view.rerender(
+        <SubPageHeaderProvider value={{ title: 'recoveryPhrase', onBack: parentBack }}>
+          <VerifySeedPhraseFlow remove />
+        </SubPageHeaderProvider>
+      );
+      expect(screen.getByTestId('verify-seed-state')).toBeInTheDocument();
+      expect(screen.getByTestId('nav-back')).toBeDisabled();
+      expect(screen.getByText('close')).toBeDisabled();
+      fireEvent.click(screen.getByText('close'));
+      expect(mockGoBack).not.toHaveBeenCalled();
+
+      await act(async () => {
+        resolveRemove('pending');
+      });
+      await waitFor(() => expect(screen.getByTestId('nav-back')).toBeEnabled());
+      expect(screen.getByText('close')).toBeEnabled();
+      view.unmount();
+      mockSeedState.seedPhraseStatus = 'stored';
+
+      // Same-tick double-tap race on confirm: clicking Cancel before React flushes disabled={isRemoving} still blocks onExit.
+      let resolveRaceRemove!: (outcome: 'pending') => void;
+      mockRemoveSeedPhrase.mockImplementation(
+        () =>
+          new Promise<'pending'>(resolve => {
+            resolveRaceRemove = resolve;
+          })
+      );
+      const raceView = render(<VerifySeedPhraseFlow remove />);
+      await waitFor(() => expect(screen.getByText('continue')).not.toBeDisabled());
+      fireEvent.click(screen.getByText('continue'));
+      await screen.findByText('removeSeedPhraseWriteDown');
+      fireEvent.click(screen.getByText('continue'));
+      fireEvent.click(screen.getByTestId('quiz-submit'));
+      await screen.findByText('removeSeedPhraseConfirmation');
+      mockGoBack.mockClear();
+      act(() => {
+        fireEvent.click(screen.getByText('removeSeedPhraseConfirm'));
+        fireEvent.click(screen.getByText('cancel'));
+      });
+      expect(mockGoBack).not.toHaveBeenCalled();
+      await act(async () => {
+        resolveRaceRemove('pending');
+      });
+      await screen.findByTestId('verify-seed-state');
+      raceView.unmount();
+
+      // Backing out of auth mid-reveal leaves warning immediately interactive, and warning hardware unlock stays abandonable.
+      mockIsMobile = false;
+      mockHasHardwareProtector.mockResolvedValue(false);
+      mockRevealMnemonic.mockClear();
+      let resolveStaleAuth!: (phrase: string) => void;
+      let resolveFreshAuth!: (phrase: string) => void;
+      mockRevealMnemonic
+        .mockImplementationOnce(
+          () =>
+            new Promise<string>(resolve => {
+              resolveStaleAuth = resolve;
+            })
+        )
+        .mockImplementationOnce(
+          () =>
+            new Promise<string>(resolve => {
+              resolveFreshAuth = resolve;
+            })
+        );
+      function AuthPauseHost() {
+        const { paused, EdgeSwipePauseProvider } = useEdgeSwipePauseHost();
+        return (
+          <div data-testid="pause-host" data-paused={String(paused)}>
+            <EdgeSwipePauseProvider>
+              <SubPageHeaderProvider value={{ title: 'recoveryPhrase', onBack: parentBack }}>
+                <VerifySeedPhraseFlow />
+              </SubPageHeaderProvider>
+            </EdgeSwipePauseProvider>
+          </div>
+        );
+      }
+      const authBackView = render(<AuthPauseHost />);
+      await waitFor(() => expect(screen.getByText('continue')).not.toBeDisabled());
+      clickText('continue');
+      fireEvent.change(screen.getByPlaceholderText('********'), { target: { value: 'pw-1' } });
+      fireEvent.click(screen.getByText('continue'));
+      await flush();
+
+      fireEvent.click(screen.getByTestId('nav-back'));
+      expect(screen.getByTestId('verify-seed-warning')).toBeInTheDocument();
+      expect(screen.getByTestId('pause-host')).toHaveAttribute('data-paused', 'false');
+      expect(screen.getByTestId('nav-back')).toBeEnabled();
+      expect(screen.getByText('close')).toBeEnabled();
+      expect(screen.getByText('continue')).toBeEnabled();
+      expect(screen.getByText('continue')).toHaveAttribute('data-loading', 'false');
+
+      clickText('continue');
+      fireEvent.change(screen.getByPlaceholderText('********'), { target: { value: 'pw-2' } });
+      fireEvent.click(screen.getByText('continue'));
+      await flush();
+      expect(mockRevealMnemonic).toHaveBeenCalledTimes(2);
+      await act(async () => {
+        resolveFreshAuth(TWELVE);
+        resolveStaleAuth('other');
+      });
+      await screen.findByTestId('verify-seed-review');
+      authBackView.unmount();
+
+      // Hardware-protector reveal on warning remains abandonable via both header back and footer close.
+      mockIsMobile = true;
+      mockHasHardwareProtector.mockResolvedValue(true);
+      let rejectWarningReveal!: (err: Error) => void;
+      mockRevealMnemonic.mockImplementation(
+        () =>
+          new Promise<string>((_res, reject) => {
+            rejectWarningReveal = reject;
+          })
+      );
+      const warningView = render(
+        <SubPageHeaderProvider value={{ title: 'recoveryPhrase', onBack: parentBack }}>
+          <VerifySeedPhraseFlow />
+        </SubPageHeaderProvider>
+      );
+      await waitFor(() => expect(screen.getByText('continue')).not.toBeDisabled());
+      fireEvent.click(screen.getByText('continue'));
+      await flush();
+      expect(screen.getByText('continue')).toBeDisabled();
+      expect(screen.getByText('continue')).toHaveAttribute('data-loading', 'true');
+      expect(screen.getByTestId('nav-back')).toBeEnabled();
+      expect(screen.getByText('close')).toBeEnabled();
+      fireEvent.click(screen.getByTestId('nav-back'));
+      expect(mockGoBack).toHaveBeenCalledTimes(1);
+      await act(async () => {
+        rejectWarningReveal(new Error('late error'));
+        await Promise.resolve();
+      });
+      warningView.unmount();
+      mockGoBack.mockClear();
+
+      // In required mode, abandoning a hardware reveal keeps step === 'warning' and immediately clears loading state.
+      let resolveRequiredReveal!: (phrase: string) => void;
+      mockRevealMnemonic.mockImplementation(
+        () =>
+          new Promise<string>(resolve => {
+            resolveRequiredReveal = resolve;
+          })
+      );
+      const requiredView = render(<VerifySeedPhraseFlow required />);
+      await waitFor(() => expect(screen.getByText('continue')).not.toBeDisabled());
+      fireEvent.click(screen.getByText('continue'));
+      await flush();
+      expect(screen.getByText('continue')).toBeDisabled();
+      act(() => {
+        mockBackButton?.();
+      });
+      expect(screen.getByText('continue')).toBeEnabled();
+      expect(screen.getByText('continue')).toHaveAttribute('data-loading', 'false');
+      await act(async () => {
+        resolveRequiredReveal(TWELVE);
+      });
+      requiredView.unmount();
+
+      mockRevealMnemonic.mockResolvedValue(TWELVE);
+      mockSeedState.seedPhraseStatus = 'stored';
+
+      let resolveRemoveCommand!: (outcome: 'pending') => void;
+      mockRemoveSeedPhrase.mockImplementation(
+        () =>
+          new Promise<'pending'>(resolve => {
+            resolveRemoveCommand = resolve;
+          })
+      );
+      function CommandProbe({ children }: { children: React.ReactNode }) {
+        const commandBack = useCommandFlowBack()?.activeBack;
+        return (
+          <>
+            <button type="button" data-testid="command-back" disabled={!commandBack} onClick={commandBack}>
+              command-back
+            </button>
+            {children}
+          </>
+        );
+      }
+
+      render(
+        <FlowPresentationProvider value="command">
+          <CommandFlowBackProvider>
+            <CommandProbe>
+              <VerifySeedPhraseFlow remove />
+            </CommandProbe>
+          </CommandFlowBackProvider>
+        </FlowPresentationProvider>
+      );
+      await waitFor(() => expect(screen.getByText('continue')).not.toBeDisabled());
+      fireEvent.click(screen.getByText('continue'));
+      await screen.findByText('removeSeedPhraseWriteDown');
+      fireEvent.click(screen.getByText('continue'));
+      fireEvent.click(screen.getByTestId('quiz-submit'));
+      await screen.findByText('removeSeedPhraseConfirmation');
+
+      expect(screen.getByTestId('command-back')).toBeEnabled();
+      fireEvent.click(screen.getByText('removeSeedPhraseConfirm'));
+      expect(screen.getByTestId('command-back')).toBeDisabled();
+
+      await act(async () => {
+        resolveRemoveCommand('pending');
+      });
+      await screen.findByTestId('verify-seed-state');
+      expect(screen.getByTestId('command-back')).toBeEnabled();
     } finally {
       mockSeedState.seedPhraseStatus = undefined;
     }

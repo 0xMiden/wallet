@@ -2,6 +2,9 @@ import React from 'react';
 
 import { fireEvent, render, screen } from '@testing-library/react';
 
+import { FlowPresentationProvider } from 'components/flow/FlowPresentation';
+import { CommandWorkbench } from 'screens/command/CommandWorkbench';
+
 import { ReceiptRows, SuccessSummaryPill, TransactionSuccessLayout } from './TransactionSuccessLayout';
 
 /**
@@ -14,6 +17,11 @@ import { ReceiptRows, SuccessSummaryPill, TransactionSuccessLayout } from './Tra
  * that the layout honours them — the ordering there was that suite's own stub.
  */
 
+jest.mock('components/TokenLogo', () => ({
+  TokenLogo: ({ faucetId }: { faucetId: string | undefined }) => (
+    <span data-testid="receipt-token-logo" data-faucet-id={faucetId} />
+  )
+}));
 jest.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key })
 }));
@@ -41,6 +49,18 @@ const baseProps = {
 };
 
 const footerLabels = () => screen.getAllByTestId('footer-action').map(button => button.textContent);
+
+it('pins the existing success actions in the Command operation workbench without a second footer', () => {
+  render(
+    <FlowPresentationProvider value="command">
+      <CommandWorkbench route={{ kind: 'operation', id: 'original-row' }} container={document.body}>
+        <TransactionSuccessLayout {...baseProps} />
+      </CommandWorkbench>
+    </FlowPresentationProvider>
+  );
+  expect(screen.getByTestId('command-footer')).toContainElement(screen.getByRole('button', { name: 'Done' }));
+  expect(screen.getAllByRole('button', { name: 'Done' })).toHaveLength(1);
+});
 
 it('titles the page when the receipt passes no header title, so the page always has an h1', () => {
   render(<TransactionSuccessLayout {...baseProps} headerTitle="" />);
@@ -78,22 +98,25 @@ it('leaves the summary-to-card gap to the caller, with one margin class on the c
   expect(card.className.match(/\bmt-\d+\b/g)).toEqual(['mt-6']);
 });
 
-it('draws the outline receipt on the page with a hairline edge, in the heading face', () => {
-  const { container } = render(<ReceiptRows rows={[{ label: 'Network fee', value: '1 MDN' }]} surface="outline" />);
-
-  const card = container.firstElementChild!;
-  expect(card).toHaveClass('bg-page', 'border', 'border-hairline', 'face-heading');
-  expect(card).not.toHaveClass('bg-fill');
-});
-
-it('keeps the receipt on the fill card, in the default face, when no surface is given', () => {
+it('draws the receipt as flat rows under the rule in the heading face, every row stacked', () => {
   const { container } = render(<ReceiptRows rows={[{ label: 'Network fee', value: '1 MDN' }]} />);
 
-  const card = container.firstElementChild!;
-  expect(card).toHaveClass('bg-fill');
-  expect(card).not.toHaveClass('bg-page');
-  expect(card).not.toHaveClass('border-hairline');
-  expect(card).not.toHaveClass('face-heading');
+  const wrapper = container.firstElementChild!;
+  expect(wrapper).toHaveClass('face-heading');
+  const [rule, list] = Array.from(wrapper.children);
+  expect(rule).toHaveClass('h-1', 'bg-fill');
+  // The stagger class stays on the rows' own parent.
+  expect(list).toHaveClass('tx-stage-list', 'divide-y');
+  expect(list).not.toHaveClass('rounded-2xl', 'bg-fill');
+  // Label above value: the row is a column, and the value sits on the left edge.
+  expect(list?.firstElementChild).toHaveClass('flex-col');
+  expect(screen.getByText('1 MDN')).toHaveClass('font-extrabold');
+});
+
+it('draws the token logo before an amount row', () => {
+  render(<ReceiptRows rows={[{ label: 'Network fee', value: '1 MDN', token: { faucetId: 'faucet-a' } }]} />);
+
+  expect(screen.getByTestId('receipt-token-logo')).toHaveAttribute('data-faucet-id', 'faucet-a');
 });
 
 it('takes focus on mount so the outcome is announced', () => {

@@ -175,6 +175,23 @@ it('does not release when durable authorization persistence fails', async () => 
   expect(awaitMainnetLoopAuthorization).not.toHaveBeenCalled();
   expect(data[KEY]).toMatchObject({ status: 'waiting' });
 });
+it('does not release when recording the acknowledged claim release start fails', async () => {
+  data[KEY] = waitingPolicy();
+  jest.mocked(awaitMainnetLoopAuthorization).mockImplementation(async () => {
+    events.push('acknowledged');
+  });
+  const beforeBrowserRelease = async () => {
+    events.push('release start');
+    expect(data[KEY]).toMatchObject({ status: 'waiting' });
+    throw new Error('release start write failed');
+  };
+  const releaseOptions = { ...options(), beforeBrowserRelease };
+  await expect(releaseMainnetConsumeAuthorization(page, handle, releaseOptions)).rejects.toThrow(
+    'release start write failed'
+  );
+  expect(events).toEqual(['persist', 'acknowledged', 'release start']);
+  expect(data[KEY]).toEqual(waitingPolicy());
+});
 it('does not release when the exact artifact upload fails', async () => {
   data[KEY] = waitingPolicy();
   jest.mocked(awaitMainnetLoopAuthorization).mockRejectedValue(new Error('artifact upload failed'));

@@ -9,17 +9,17 @@ beforeEach(() => {
   jest.mocked(readUsdcxMinimumBurn).mockReset();
 });
 
-it('shows 5 USDCx until the read lands, then the read minimum', async () => {
+it('shows 1 USDCx until the read lands, then the read minimum', async () => {
   jest.mocked(readUsdcxMinimumBurn).mockResolvedValue(8_000_000n);
   const { result } = renderHook(() => useBurnMinimum(true));
-  expect(result.current).toBe(5_000_000n);
+  expect(result.current).toBe(1_000_000n);
   await act(async () => {});
   expect(result.current).toBe(8_000_000n);
 });
 
 it('makes no read while disabled', () => {
   const { result } = renderHook(() => useBurnMinimum(false));
-  expect(result.current).toBe(5_000_000n);
+  expect(result.current).toBe(1_000_000n);
   expect(readUsdcxMinimumBurn).not.toHaveBeenCalled();
 });
 

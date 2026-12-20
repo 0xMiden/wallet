@@ -6,6 +6,7 @@ import { TEST_BRIDGE_CONFIG_SNAPSHOT, TEST_MIDEN_USDC_FAUCET } from 'lib/epoch/t
 import type { IBridgedReceiveExtraInputs, IBridgedReceivePhase, ITransaction } from 'lib/miden/db/types';
 import { ITransactionStatus } from 'lib/miden/db/types';
 import type { AssetMetadata } from 'lib/miden/metadata/types';
+import type { FailedNoteClaim } from 'lib/miden/transaction/failed-claims';
 import { openExternalUrl } from 'lib/mobile/external-browser';
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import { NO_EXPLORER_CHAIN } from 'lib/walletconnect/testing/chains';
@@ -18,7 +19,7 @@ import { EvmBridgeDepositStatus } from './EvmBridgeDepositStatus';
  * recorded-error vs. generic-fallback message.
  */
 
-let mockRowState: { row?: ITransaction; loaded: boolean } = { row: undefined, loaded: false };
+let mockRowState: { row?: ITransaction; loaded: boolean; readFailed?: true } = { row: undefined, loaded: false };
 let mockAssetsMetadata: Record<string, AssetMetadata> = {};
 
 // The screen resolves the delivered faucet synchronously from the store, as the transaction badge does.
@@ -52,8 +53,10 @@ jest.mock('lib/shared/format', () => ({
 let mockTranslatedFallback = false;
 jest.mock('react-i18next', () => ({
   useTranslation: () => ({
-    t: (key: string) =>
-      mockTranslatedFallback && key === 'transactionErrorDescription' ? 'Visible generic bridge failure' : key
+    t: (key: string) => {
+      if (key === 'bridgeWalletReplyUnconfirmed') return 'Check your wallet activity to see what happened.';
+      return mockTranslatedFallback && key === 'transactionErrorDescription' ? 'Visible generic bridge failure' : key;
+    }
   })
 }));
 
@@ -77,9 +80,27 @@ jest.mock('lib/walletconnect/config', () => {
 
 // The step list animates with framer; here only its inputs matter.
 jest.mock('./UsdcxDepositSteps', () => ({
-  UsdcxDepositSteps: ({ sourceChainId, phase }: Record<string, unknown>) => (
-    <div data-testid="usdcx-deposit-steps" data-source-chain={String(sourceChainId)}>
+  UsdcxDepositSteps: ({ sourceChainId, phase, claimFailed }: Record<string, unknown>) => (
+    <div
+      data-testid="usdcx-deposit-steps"
+      data-source-chain={String(sourceChainId)}
+      data-claim-failed={String(claimFailed)}
+    >
       {String(phase)}
+    </div>
+  )
+}));
+
+// The failed claim of the deposit note: none unless a case sets one; undefined is a read that has not landed.
+let mockClaimFailure: FailedNoteClaim | null | undefined = null;
+jest.mock('./useDepositClaimFailure', () => ({
+  useDepositClaimFailure: () => mockClaimFailure
+}));
+// The block retries through the transaction queue; here only its placement and inputs matter.
+jest.mock('./DepositClaimFailure', () => ({
+  DepositClaimFailure: ({ failure, symbol }: { failure: FailedNoteClaim; symbol: string }) => (
+    <div data-testid="deposit-claim-failure" data-claim-id={failure.claimId}>
+      {symbol}
     </div>
   )
 }));
@@ -210,6 +231,92 @@ describe('EvmBridgeDepositStatus', () => {
     jest.clearAllMocks();
     mockRowState = { row: undefined, loaded: false };
     mockAssetsMetadata = { 'miden-usdc': { symbol: 'USDC', name: 'USDC', decimals: 6 } };
+    mockClaimFailure = null;
+  });
+
+  describe('a deposit whose note claim failed', () => {
+    const CLAIM_FAILURE: FailedNoteClaim = {
+      noteId: 'note-1',
+      claimId: 'claim-1',
+      error: 'Proof failed',
+      failedAt: 1_700_000_000,
+      failureCount: 1,
+      nextAttemptAt: 1_700_000_900
+    };
+    const usdcxRow = (overrides: Partial<IBridgedReceiveExtraInputs>) =>
+      makeRow(makeInputs({ provider: 'usdcx', sourceChainId: 5042002, evmTxHash: '0xabc', ...overrides }));
+
+    it('keeps an attested deposit Pending with no extra block while no claim failed', () => {
+      mockRowState = { row: usdcxRow({ phase: 'ready' }), loaded: true };
+      render(<EvmBridgeDepositStatus txId="bridge-1" onDone={onDone} />);
+
+      expect(screen.getByText('pending')).toBeInTheDocument();
+      expect(screen.getByTestId('success-footer')).toHaveTextContent('usdcxAttested');
+      expect(screen.queryByTestId('deposit-claim-failure')).not.toBeInTheDocument();
+      expect(screen.getByTestId('usdcx-deposit-steps')).toHaveAttribute('data-claim-failed', 'false');
+    });
+
+    it('names the failed claim in place of Pending and drops the "minted shortly" footer', () => {
+      mockClaimFailure = CLAIM_FAILURE;
+      mockRowState = { row: usdcxRow({ phase: 'ready' }), loaded: true };
+      render(<EvmBridgeDepositStatus txId="bridge-1" onDone={onDone} />);
+
+      expect(screen.getByText('depositClaimFailedStatus')).toBeInTheDocument();
+      expect(screen.queryByText('pending')).not.toBeInTheDocument();
+      expect(screen.getByTestId('success-footer')).toBeEmptyDOMElement();
+      expect(screen.getByTestId('deposit-claim-failure')).toHaveAttribute('data-claim-id', 'claim-1');
+      expect(screen.getByTestId('deposit-claim-failure')).toHaveTextContent('USDC');
+      expect(screen.getByTestId('usdcx-deposit-steps')).toHaveAttribute('data-claim-failed', 'true');
+    });
+
+    it('shows the block, not "Bridge delivery timed out", on a deposit timed out after attestation', () => {
+      mockClaimFailure = CLAIM_FAILURE;
+      mockRowState = {
+        row: usdcxRow({ phase: 'failed', readyAt: 10, error: 'Bridge delivery timed out.' }),
+        loaded: true
+      };
+      render(<EvmBridgeDepositStatus txId="bridge-1" onDone={onDone} />);
+
+      expect(screen.getByTestId('success-layout')).toBeInTheDocument();
+      expect(screen.getByTestId('deposit-claim-failure')).toBeInTheDocument();
+      expect(screen.queryByText('bridgeDepositFailed')).not.toBeInTheDocument();
+      expect(screen.queryByText('Bridge delivery timed out.')).not.toBeInTheDocument();
+    });
+
+    it('waits on the claim read before it shows a timed-out deposit as failed', () => {
+      mockClaimFailure = undefined;
+      mockRowState = {
+        row: usdcxRow({ phase: 'failed', readyAt: 10, error: 'Bridge delivery timed out.' }),
+        loaded: true
+      };
+      render(<EvmBridgeDepositStatus txId="bridge-1" onDone={onDone} />);
+
+      expect(screen.getByTestId('spinner')).toBeInTheDocument();
+      expect(screen.queryByText('bridgeDepositFailed')).not.toBeInTheDocument();
+    });
+  });
+
+  it('withholds destination execute on a stale row read and restores the original leg after recovery', () => {
+    const row = makeRow(
+      makeInputs({
+        provider: 'usdcx',
+        phase: 'ready',
+        sourceChainId: 84532,
+        cctp: { sourceDomain: 6, message: '0x12', attestation: '0xab' }
+      })
+    );
+    mockRowState = { row, loaded: true };
+    const view = render(<EvmBridgeDepositStatus txId="bridge-1" onDone={onDone} />);
+    expect(screen.getByTestId('usdcx-execute-action')).toBeInTheDocument();
+
+    mockRowState = { row, loaded: true, readFailed: true };
+    view.rerender(<EvmBridgeDepositStatus txId="bridge-1" onDone={onDone} />);
+    expect(screen.getByText('historyDetailsLoadError')).toBeInTheDocument();
+    expect(screen.queryByTestId('usdcx-execute-action')).not.toBeInTheDocument();
+
+    mockRowState = { row, loaded: true };
+    view.rerender(<EvmBridgeDepositStatus txId="bridge-1" onDone={onDone} />);
+    expect(screen.getByTestId('usdcx-execute-action')).toBeInTheDocument();
   });
 
   it('shows a spinner until a transaction row is available', () => {
@@ -311,6 +418,21 @@ describe('EvmBridgeDepositStatus', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'done' }));
     expect(onDone).toHaveBeenCalledTimes(1);
+  });
+
+  const legacyError = 'An unknown RPC error occurred. Details: Request expired';
+
+  it.each([
+    { rowKind: 'display ID only', error: undefined },
+    { rowKind: 'display ID and legacy raw error', error: legacyError }
+  ])('localizes an unconfirmed wallet reply with $rowKind', ({ error }) => {
+    const inputs = makeInputs({ phase: 'failed', error });
+    Reflect.set(inputs, 'errorId', 'bridgeWalletReplyUnconfirmed');
+    mockRowState = { row: makeRow(inputs), loaded: true };
+    render(<EvmBridgeDepositStatus txId="bridge-1" onDone={onDone} />);
+
+    expect(screen.getByText('Check your wallet activity to see what happened.')).toBeInTheDocument();
+    expect(screen.queryByText(legacyError)).not.toBeInTheDocument();
   });
 
   it('falls back to the generic transaction error for an unstamped failure', () => {
@@ -439,12 +561,12 @@ describe('EvmBridgeDepositStatus', () => {
       expect(screen.getByTestId('success-footer')).toHaveTextContent('usdcxAwaitingAttestation');
     });
 
-    it('reads Confirmed once the attestation moved the row to ready', () => {
+    it('reads Pending after attestation while the minted note awaits claim', () => {
       mockRowState = { row: makeRow(usdcxInputs({ phase: 'ready' })), loaded: true };
       render(<EvmBridgeDepositStatus txId="bridge-1" onDone={onDone} />);
 
-      expect(screen.getByTestId('receipt-rows')).toHaveTextContent('confirmed');
       expect(screen.getByTestId('success-footer')).toHaveTextContent('usdcxAttested');
+      expect(screen.getByTestId('receipt-rows')).toHaveTextContent('pending');
     });
 
     it('reads Completed once the minted note is received', () => {
@@ -737,6 +859,36 @@ describe('user-visible watched bridge failures', () => {
     view.rerender(<EvmBridgeDepositStatus txId="bridge-1" onDone={jest.fn()} />);
     expect(screen.getByTestId('bridge-deposit-processing-description')).toHaveTextContent(copy!);
     await expectErrorAfterDwell(id!, 'status_screen');
+  });
+
+  it('shows a known lock without reporting the expired wallet reply', async () => {
+    const error = 'legacy RPC payload';
+    const inputs = makeInputs({
+      phase: 'failed',
+      error,
+      errorId: 'bridgeWalletReplyUnconfirmed',
+      epochLockedDeposit: {
+        sponsorAddress: '0x1111111111111111111111111111111111111111',
+        chainId: 1,
+        lockId: '1',
+        tokenAddress: '0x2222222222222222222222222222222222222222',
+        isNative: false,
+        amount: '1000000',
+        taskTypeString: 'bridge',
+        intentData: {},
+        lockedAt: 1
+      }
+    });
+    mockRowState = { row: makeRow(inputs), loaded: true };
+    render(<EvmBridgeDepositStatus txId="bridge-1" newSubmissionTxId="bridge-1" onDone={jest.fn()} />);
+
+    expect(screen.getByText('epochDepositLocked')).toBeInTheDocument();
+    expect(screen.queryByText('Check your wallet activity to see what happened.')).not.toBeInTheDocument();
+    expect(screen.queryByText(error)).not.toBeInTheDocument();
+    await act(async () => {
+      jest.advanceTimersByTime(1000);
+    });
+    expect(mockReportUserVisibleError.mock.calls).toEqual([]);
   });
 
   it('keeps the same raw failure episode when only its displayed details change', async () => {

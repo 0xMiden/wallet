@@ -86,7 +86,7 @@ jest.mock('lib/remote-config/runtime', () => ({
     state: 'ready',
     network: 'testnet',
     version: 1,
-    allowed: { wallet: true, earn: true, swap: true }
+    allowed: { wallet: true, earn: true, swap: true, perps: false, predictions: false }
   })),
   subscribeBridgeConfig: () => () => undefined,
   getBridgeConfigSnapshot: () => ({ network: 'testnet', config: null })
@@ -172,6 +172,14 @@ jest.mock('app/providers/DappBrowserProvider', () => ({
   useHideForegroundDappWhileOpen: jest.fn()
 }));
 
+let mockForceUpdateRequired = false;
+jest.mock('app/ForceUpdateGate', () => ({
+  ForceUpdateGate: ({ children }: { children?: React.ReactNode }) => {
+    if (mockForceUpdateRequired) return <div data-testid="force-update-gate" />;
+    return <div data-testid="force-update-gate-open">{children}</div>;
+  }
+}));
+
 jest.mock('app/providers/UpdateNotificationProvider', () => ({
   UpdateNotificationProvider: ({ children }: { children?: React.ReactNode }) => (
     <div data-testid="update-notification-provider">{children}</div>
@@ -234,6 +242,9 @@ jest.mock('app/templates/HotKeyRotationGate', () => ({
 jest.mock('app/templates/HotKeyRotatedOutGate', () => ({
   HotKeyRotatedOutGate: () => null
 }));
+jest.mock('screens/deposit-flow/PendingDepositArrivalWatcher', () => ({
+  PendingDepositArrivalWatcher: () => <div data-testid="pending-deposit-arrival-watcher" />
+}));
 
 jest.mock('app/templates/OpenLinkPrompt', () => ({
   OpenLinkPrompt: () => <div data-testid="open-link-prompt" />
@@ -241,6 +252,9 @@ jest.mock('app/templates/OpenLinkPrompt', () => ({
 
 jest.mock('app/templates/BreadConnectPrompt', () => ({
   BreadConnectPrompt: () => <div data-testid="bread-connect-prompt" />
+}));
+jest.mock('screens/red-packets/RedPacketClaimPrompt', () => ({
+  RedPacketClaimPrompt: () => <div data-testid="red-packet-claim-prompt" />
 }));
 
 jest.mock('components/ConnectivityIssueBanner', () => ({
@@ -289,6 +303,7 @@ describe('app/App', () => {
 
   beforeEach(() => {
     mockBackupRequired = false;
+    mockForceUpdateRequired = false;
     mockMidenContext.storageUnavailable = false;
     // Silence the diagnostic `[AppProvider] Rendering ...` log.
     jest.spyOn(console, 'log').mockImplementation(() => {});
@@ -319,6 +334,32 @@ describe('app/App', () => {
     expect(view.queryByTestId('confirm-page')).not.toBeInTheDocument();
     expect(view.queryByTestId('dialogs')).not.toBeInTheDocument();
   });
+
+  it.each(['extension', 'mobile', 'desktop', 'confirmation'])(
+    'blocks %s surfaces behind ForceUpdateGate when a forced update is active',
+    async surface => {
+      mockForceUpdateRequired = true;
+      mockIsExtension.mockReturnValue(surface === 'extension' || surface === 'confirmation');
+      mockIsMobile.mockReturnValue(surface === 'mobile');
+      mockIsDesktop.mockReturnValue(surface === 'desktop');
+      const view = await renderApp({ windowType: WindowType.FullPage, confirmWindow: surface === 'confirmation' });
+      expect(view.getByTestId('force-update-gate')).toBeInTheDocument();
+      for (const id of [
+        'page-router',
+        'confirm-page',
+        'desktop-dapp-handler',
+        'desktop-confirm-modal',
+        'dapp-browser-provider',
+        'update-notification-provider',
+        'pin-extension-prompt',
+        'dialogs',
+        'open-link-prompt',
+        'bread-connect-prompt'
+      ]) {
+        expect(view.queryByTestId(id)).not.toBeInTheDocument();
+      }
+    }
+  );
 
   it.each(['extension', 'mobile', 'desktop', 'confirmation'])(
     'blocks %s controls during required backup',
@@ -369,6 +410,10 @@ describe('app/App', () => {
       expect(getByTestId('update-notification-provider')).toContainElement(getByTestId('page-router'));
       // Extension-only prompt is mounted.
       expect(getByTestId('pin-extension-prompt')).toBeInTheDocument();
+      // The arrival notice of a pending deposit follows every page.
+      expect(getByTestId('update-notification-provider')).toContainElement(
+        getByTestId('pending-deposit-arrival-watcher')
+      );
 
       // Structural wrappers still render their leaves.
       expect(getByTestId('dialogs')).toBeInTheDocument();
@@ -415,6 +460,7 @@ describe('app/App', () => {
       expect(dappHost).toContainElement(getByTestId('update-notification-provider'));
       // Opening a link's page needs the dApp browser.
       expect(dappHost).toContainElement(getByTestId('open-link-prompt'));
+      expect(dappHost).toContainElement(getByTestId('pending-deposit-arrival-watcher'));
 
       // Mobile back bridge is mounted; extension prompt is not.
       expect(getByTestId('mobile-back-bridge')).toBeInTheDocument();
@@ -437,6 +483,7 @@ describe('app/App', () => {
 
       expect(getByTestId('confirm-page')).toBeInTheDocument();
       expect(queryByTestId('page-router')).not.toBeInTheDocument();
+      expect(queryByTestId('pending-deposit-arrival-watcher')).not.toBeInTheDocument();
       expect(queryByTestId('update-notification-provider')).not.toBeInTheDocument();
       expect(queryByTestId('dapp-browser-provider')).not.toBeInTheDocument();
     });

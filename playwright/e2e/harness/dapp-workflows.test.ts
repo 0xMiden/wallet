@@ -1,8 +1,11 @@
 /**
  * @jest-environment node
  */
-import { readdirSync, readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
+import YAML from 'yaml';
 
 import { JOURNEY_TIMEOUT_MS } from '../helpers/dapp-matrix';
 
@@ -18,6 +21,111 @@ const jobBlock = (id: string, source = workflow, file = 'e2e-dapp.yml'): string 
   const next = source.slice(start + 1).search(/\n {2}[a-z][\w-]*:\n/);
   return next === -1 ? source.slice(start) : source.slice(start, start + 1 + next);
 };
+
+describe('Red Packets Android instrumentation gate', () => {
+  const script = resolve(__dirname, '../../../.github/scripts/run-red-packets-android-e2e.sh');
+  const testClass = 'com.miden.wallet.RedPacketShareAndClaimTest';
+  const testMethod = 'incomingClaimDeepLinkRendersSealedEnvelopeAndMessengerShareBridge';
+  const status = (className: string, methodName: string, code: number) => [
+    `INSTRUMENTATION_STATUS: class=${className}`,
+    'INSTRUMENTATION_STATUS: current=1',
+    'INSTRUMENTATION_STATUS: id=AndroidJUnitRunner',
+    'INSTRUMENTATION_STATUS: numtests=1',
+    'INSTRUMENTATION_STATUS: stream=',
+    `INSTRUMENTATION_STATUS: test=${methodName}`,
+    `INSTRUMENTATION_STATUS_CODE: ${code}`
+  ];
+  const started = status(testClass, testMethod, 1);
+  const completed = status(testClass, testMethod, 0);
+  const successSummary = ['OK (1 test)', 'INSTRUMENTATION_CODE: -1'];
+
+  it.each([
+    { name: 'zero executed tests', lines: ['OK (0 tests)'], runnerStatus: 0, expectedStatus: 1 },
+    { name: 'wrong test count', lines: [...completed, 'OK (2 tests)'], runnerStatus: 0, expectedStatus: 1 },
+    {
+      name: 'wrong completed class',
+      lines: [...started, ...status('com.miden.wallet.UnrelatedTest', testMethod, 0), ...successSummary],
+      runnerStatus: 0,
+      expectedStatus: 1
+    },
+    {
+      name: 'wrong completed method',
+      lines: [...started, ...status(testClass, 'unrelatedMethod', 0), ...successSummary],
+      runnerStatus: 0,
+      expectedStatus: 1
+    },
+    {
+      name: 'named start without completion',
+      lines: [...started, ...successSummary],
+      runnerStatus: 0,
+      expectedStatus: 1
+    },
+    {
+      name: 'named test identifiers in separate status bundles',
+      lines: [
+        'INSTRUMENTATION_STATUS: test=incomingClaimDeepLinkRendersSealedEnvelopeAndMessengerShareBridge',
+        'INSTRUMENTATION_STATUS_CODE: 1',
+        `INSTRUMENTATION_STATUS: class=${testClass}`,
+        'INSTRUMENTATION_STATUS_CODE: 0',
+        ...successSummary
+      ],
+      runnerStatus: 0,
+      expectedStatus: 1
+    },
+    {
+      name: 'activity failure',
+      lines: [...completed, 'FAILURES!!!', ...successSummary],
+      runnerStatus: 0,
+      expectedStatus: 1
+    },
+    { name: 'nonzero runner status', lines: [...completed, ...successSummary], runnerStatus: 7, expectedStatus: 1 },
+    {
+      name: 'one completed test with CRLF',
+      lines: [...started, ...completed, ...successSummary],
+      runnerStatus: 0,
+      expectedStatus: 0
+    }
+  ])('qualifies the expected Android test: $name', ({ lines, runnerStatus, expectedStatus }) => {
+    const cwd = mkdtempSync(resolve(tmpdir(), 'red-packets-android-'));
+    try {
+      writeFileSync(
+        resolve(cwd, 'adb'),
+        [
+          '#!/bin/sh',
+          'case "$1 $2 $3" in',
+          "  'install -r '*) exit 0 ;;",
+          "  'shell rm -f /sdcard/demo_part_*.mp4 ') exit 0 ;;",
+          "  'shell am instrument')",
+          '    printf "%s\\n" "$@" > adb-args',
+          '    printf "%s" "$FAKE_INSTRUMENTATION_OUTPUT"',
+          '    exit "$FAKE_INSTRUMENTATION_STATUS" ;;',
+          '  *) exit 127 ;;',
+          'esac'
+        ].join('\n'),
+        { mode: 0o700 }
+      );
+      const result = spawnSync('/bin/bash', [script], {
+        cwd,
+        encoding: 'utf8',
+        env: {
+          NODE_ENV: 'test',
+          PUBLIC_URL: '',
+          PATH: `${cwd}:/usr/bin:/bin`,
+          RECORD_DEMO_MP4: 'false',
+          FAKE_INSTRUMENTATION_OUTPUT: `${lines.join('\r\n')}\r\n`,
+          FAKE_INSTRUMENTATION_STATUS: String(runnerStatus)
+        },
+        timeout: 5_000
+      });
+      expect(result.error).toBeUndefined();
+      expect(result.status).toBe(expectedStatus);
+      const selectors = readFileSync(resolve(cwd, 'adb-args'), 'utf8').split('\n');
+      expect(selectors).toContain(`${testClass}#${testMethod}`);
+    } finally {
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+});
 
 describe('dApp E2E workflow', () => {
   it('runs only by dispatch (Release E2E starts it), never on a push, a pull request or a timer of its own', () => {
@@ -86,12 +194,28 @@ describe('the mobile legs of the dApp E2E workflow', () => {
     expect(workflow.match(/--retries=0/g)).toHaveLength(3);
   });
 
+  it('requires working idb before the iOS dApp journey', () => {
+    const setup = ios.slice(ios.indexOf('- name: Set up Python for idb'), ios.indexOf('- name: Pin test pair'));
+    expect(setup).not.toContain('continue-on-error');
+    expect(setup).toContain('brew install facebook/fb/idb-companion');
+    expect(setup).toContain('command -v idb_companion');
+    expect(setup).toContain('idb ui tap --help');
+  });
+
   it('lets a dispatch pick the surfaces, and runs every surface by default', () => {
     expect(workflow).toMatch(
       /surface:\n\s+description: Which surfaces run\n\s+type: choice\n\s+options: \[all, extension, mobile\]\n\s+default: all/
     );
+    const iosBuild = jobBlock('dapp-e2e-ios-build');
     expect(jobBlock('dapp-e2e')).toMatch(/if: \$\{\{ inputs\.surface != 'mobile' \}\}/);
-    expect([ios, android].filter(job => !/if: \$\{\{ inputs\.surface != 'extension' \}\}/.test(job))).toEqual([]);
+    expect(iosBuild).toMatch(
+      /if: \$\{\{ inputs\.surface != 'extension' && \(github\.ref == 'refs\/heads\/main' \|\| github\.ref == 'refs\/heads\/next' \|\| startsWith\(github\.ref, 'refs\/tags\/'\)\) \}\}/
+    );
+    expect(ios).toMatch(/needs: dapp-e2e-ios-build/);
+    expect(ios).toMatch(
+      /if: \$\{\{ always\(\) && !cancelled\(\) && \(needs\.dapp-e2e-ios-build\.result == 'success' \|\| needs\.dapp-e2e-ios-build\.result == 'skipped'\) && inputs\.surface != 'extension' \}\}/
+    );
+    expect(android).toMatch(/if: \$\{\{ inputs\.surface != 'extension' \}\}/);
   });
 
   it('bounds each mobile run step around the journey timeout and still renders, uploads and judges after it', () => {
@@ -142,7 +266,9 @@ describe('the mobile legs of the dApp E2E workflow', () => {
     expect(authTabScript).toContain('for _ in $(seq 1 30); do timeout 15s adb shell pm path android');
     expect(authTabScript).toContain('logcat-crash.txt');
     expect(authTabScript).toContain('verifier_verify_adb_installs');
-    expect(authTab).toContain("if: github.event_name == 'workflow_dispatch' && inputs.suite == 'auth-tab'");
+    expect(authTab).toContain(
+      "if: github.event_name != 'workflow_dispatch' || inputs.suite == 'all' || inputs.suite == 'auth-tab'"
+    );
     expect(authTab).toMatch(/timeout-minutes: \$\{\{ github\.event_name == 'workflow_dispatch' && 90 \|\| 60 \}\}/);
     expect(android).toContain('E2E_ANDROID_BASE_AVD: Pixel_API_37');
     expect(android).toContain('--name "$E2E_ANDROID_BASE_AVD"');
@@ -263,6 +389,127 @@ describe('the mobile legs of the dApp E2E workflow', () => {
     expect(acceptance).toContain('timeout 15s adb logcat');
   });
 
+  const inactivity = 'swipe-reply-started-no-injected: socket-inactivity';
+  const firstSwipeEligible = `${inactivity}: first-swipe-eligible`;
+  const nativeMilestones = [
+    'native-enter-only',
+    'native-swipe-succeeded',
+    'native-reply-built',
+    'native-write-returned'
+  ];
+
+  it.each<{ scenario: string; status: number; marker?: string; verdict?: string }>([
+    { scenario: 'success', marker: 'result-checks\n', status: 0, verdict: 'PASS' },
+    { scenario: 'success ignores the internal marker', marker: `${firstSwipeEligible}\n`, status: 0, verdict: 'PASS' },
+    { scenario: 'gesture case', marker: 'capsule-commit\n', status: 23, verdict: 'FAIL (capsule-commit)' },
+    { scenario: 'gesture case with extra data', marker: 'capsule-commit\nunexpected-marker-data\n', status: 37 },
+    { scenario: 'device phase', marker: 'device-webview-select\n', status: 41, verdict: 'FAIL (device-webview-select)' },
+    { scenario: 'device phase with extra data', marker: 'device-webview-select\nunexpected-marker-data\n', status: 43 },
+    { scenario: 'handoff', marker: 'swipe-handoff\n', status: 47, verdict: 'FAIL (swipe-handoff)' },
+    { scenario: 'handoff with extra data', marker: 'swipe-handoff\nunexpected-marker-data\n', status: 53 },
+    { scenario: 'no started reply', marker: 'swipe-reply-no-started\n', status: 61, verdict: 'FAIL (swipe-reply-no-started)' },
+    { scenario: 'no started reply with extra data', marker: 'swipe-reply-no-started\nunexpected-marker-data\n', status: 67 },
+    {
+      scenario: 'coarse started-without-injected fallback',
+      marker: 'swipe-reply-started-no-injected\n',
+      status: 71,
+      verdict: 'FAIL (swipe-reply-started-no-injected)'
+    },
+    { scenario: 'coarse marker with trailing space', marker: 'swipe-reply-started-no-injected \n', status: 73 },
+    {
+      scenario: 'framing-protocol',
+      marker: 'swipe-reply-started-no-injected: framing-protocol\n',
+      status: 77,
+      verdict: 'FAIL (swipe-reply-started-no-injected: framing-protocol)'
+    },
+    {
+      scenario: 'socket-error-or-close',
+      marker: 'swipe-reply-started-no-injected: socket-error-or-close\n',
+      status: 79,
+      verdict: 'FAIL (swipe-reply-started-no-injected: socket-error-or-close)'
+    },
+    {
+      scenario: 'socket-inactivity',
+      marker: 'swipe-reply-started-no-injected: socket-inactivity\n',
+      status: 81,
+      verdict: 'FAIL (swipe-reply-started-no-injected: socket-inactivity)'
+    },
+    { scenario: 'unlisted kind', marker: 'swipe-reply-started-no-injected: synthetic private detail\n', status: 83 },
+    { scenario: 'kind on the wrong phase', marker: 'swipe-reply-no-started: socket-inactivity\n', status: 85 },
+    { scenario: 'kind with no LF', marker: 'swipe-reply-started-no-injected: socket-inactivity', status: 87 },
+    { scenario: 'kind with CRLF', marker: 'swipe-reply-started-no-injected: socket-inactivity\r\n', status: 89 },
+    { scenario: 'kind with extra LF', marker: 'swipe-reply-started-no-injected: socket-inactivity\n\n', status: 91 },
+    { scenario: 'kind with trailing space', marker: 'swipe-reply-started-no-injected: socket-inactivity \n', status: 93 },
+    {
+      scenario: 'exact kind followed by an extra line',
+      marker: 'swipe-reply-started-no-injected: socket-inactivity\nunexpected-marker-data\n',
+      status: 95
+    },
+    {
+      scenario: 'eligible first swipe without native detail prints only the coarse label',
+      marker: `${firstSwipeEligible}\n`,
+      status: 97,
+      verdict: `FAIL (${inactivity})`
+    },
+    { scenario: 'eligible marker without LF', marker: firstSwipeEligible, status: 98 },
+    { scenario: 'eligible marker with junk', marker: `${firstSwipeEligible}\nsynthetic junk\n`, status: 99 },
+    ...nativeMilestones.flatMap((milestone, index) => {
+      const label = `${inactivity}: ${milestone}`;
+      return [
+        { scenario: milestone, marker: `${label}\n`, status: 100 + index, verdict: `FAIL (${label})` },
+        { scenario: `${milestone} with junk`, marker: `${label}\nsynthetic junk\n`, status: 110 + index }
+      ];
+    }),
+    { scenario: 'missing marker', status: 59 }
+  ])('prints only the private API36 gesture verdict: $scenario', ({ marker, status, verdict = 'FAIL (unknown)' }) => {
+    const browser = readFileSync(resolve(__dirname, '../../../.github/workflows/e2e-dapp-browser.yml'), 'utf8');
+    const steps: { name: string; with?: { script?: unknown } }[] =
+      YAML.parse(browser).jobs['android-presentation-gesture'].steps;
+    const script = steps.find(step => step.name === 'Run live API36 managed presentation gestures')?.with?.script;
+    if (typeof script !== 'string') throw new Error('Missing API36 presentation gesture wrapper');
+
+    // Run the actual folded workflow input, but resolve its relative child path only inside a temp directory.
+    const cwd = mkdtempSync(resolve(tmpdir(), 'api36-private-output-'));
+    try {
+      mkdirSync(resolve(cwd, '.github/scripts'), { recursive: true });
+      writeFileSync(
+        resolve(cwd, '.github/scripts/run-dapp-presentation-gesture-api36.sh'),
+        [
+          'printf "%s\\n" "fake child stdout"',
+          'printf "%s\\n" "fake child stderr" >&2',
+          'if [ -n "$FAKE_MARKER" ]; then',
+          '  printf "%s" "$FAKE_MARKER" > "${PRESENTATION_GESTURE_STAGE_FILE:?}" || exit 125',
+          'else',
+          '  rm -f -- "${PRESENTATION_GESTURE_STAGE_FILE:?}" || exit 125',
+          'fi',
+          'exit "$FAKE_STATUS"'
+        ].join('\n')
+      );
+      const result = spawnSync('/bin/sh', ['-c', script], {
+        cwd,
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe'],
+        env: {
+          PATH: '/usr/bin:/bin',
+          NODE_ENV: 'test',
+          PUBLIC_URL: '',
+          RUNNER_TEMP: cwd,
+          PRESENTATION_GESTURE_PRIVATE_OUTPUT: 'true',
+          FAKE_MARKER: marker ?? '',
+          FAKE_STATUS: String(status)
+        },
+        timeout: 5_000
+      });
+      expect(result.error).toBeUndefined();
+      expect(result.status).toBe(status);
+      expect(result.stderr).toBe('');
+      expect(readdirSync(cwd)).toEqual(['.github']);
+      expect(result.stdout).toBe(`Android API36 presentation gestures: ${verdict}\n`);
+    } finally {
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+
   it('assigns every in-app browser spec to the mobile leg of its platform', () => {
     const inapp = (dir: string): string[] =>
       readdirSync(resolve(__dirname, dir)).filter(name => /^dapp-inapp\..+\.spec\.ts$/.test(name));
@@ -278,21 +525,32 @@ describe('the mobile legs of the dApp E2E workflow', () => {
   });
 
   it('never reuses an app build across a run that injected a linked PR', () => {
+    const iosAppAction = readFileSync(resolve(__dirname, '../../../.github/actions/ios-e2e-app/action.yml'), 'utf8');
+    const notInjectedPattern =
+      /patched: \$\{\{ steps\.inject-web-sdk\.outputs\.patched == 'true' \|\| steps\.inject-guardian\.outputs\.patched == 'true' \}\}/;
+    const iosBuild = jobBlock('dapp-e2e-ios-build');
+    expect(iosBuild).toContain('uses: ./.github/actions/ios-e2e-app');
+    expect(iosBuild).toMatch(notInjectedPattern);
+    expect(ios).toContain('uses: ./.github/actions/ios-e2e-app');
+    expect(ios).toMatch(notInjectedPattern);
+    expect(iosAppAction).toContain("id: app-key\n      if: inputs.patched != 'true'");
+    expect(iosAppAction).toContain(
+      "- name: Restore the app build\n      id: app-cache\n      if: steps.app-key.outputs.key != ''"
+    );
+
     const notInjected =
       "if: steps.inject-web-sdk.outputs.patched != 'true' && steps.inject-guardian.outputs.patched != 'true'";
-    expect(ios).toContain(`id: app-key\n        ${notInjected}`);
     expect(android).toContain(`id: apk-key\n        ${notInjected}`);
-    expect(ios).toContain(
-      "- name: Restore the app build\n        id: app-cache\n        if: steps.app-key.outputs.key != ''"
-    );
     expect(android).toContain(
       "- name: Restore the APK build\n        id: apk-cache\n        if: steps.apk-key.outputs.key != ''"
     );
   });
 
   it('rebuilds the iOS app for a new Xcode, and stops Gradle only after a build started it', () => {
-    expect(ios).toMatch(/xcode=\$\(xcodebuild -version \| git hash-object --stdin\)/);
-    expect(ios).toMatch(/-\$\{tree:0:16\}-\$\{xcode:0:12\}" >> "\$GITHUB_OUTPUT"/);
+    const iosAppAction = readFileSync(resolve(__dirname, '../../../.github/actions/ios-e2e-app/action.yml'), 'utf8');
+    expect(iosAppAction).toMatch(/xcode=\$\(xcodebuild -version \| git hash-object --stdin\)/);
+    expect(iosAppAction).toMatch(/-\$\{tree:0:16\}-\$\{xcode:0:12\}" >> "\$GITHUB_OUTPUT"/);
+    expect(iosAppAction).toContain('yarn test:e2e:mobile:build');
     expect(android).toContain(
       "- name: Stop the Gradle daemon\n        if: steps.apk-cache.outputs.cache-hit != 'true'"
     );
@@ -301,7 +559,8 @@ describe('the mobile legs of the dApp E2E workflow', () => {
   // Without the fixture the wallet's access gate blocks onboarding, so no cell runs.
   it.each([
     ['dapp-e2e', 'yarn test:e2e:blockchain:build'],
-    ['dapp-e2e-ios', 'yarn test:e2e:mobile:build'],
+    ['dapp-e2e-ios-build', 'uses: ./.github/actions/ios-e2e-app'],
+    ['dapp-e2e-ios', 'uses: ./.github/actions/ios-e2e-app'],
     ['dapp-e2e-android', 'yarn test:e2e:android:build']
   ])('starts the eligibility fixture before %s builds the wallet', (job, build) => {
     const block = jobBlock(job);

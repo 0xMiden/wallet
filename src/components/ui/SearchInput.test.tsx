@@ -52,16 +52,17 @@ describe('SearchInput — container & input classes', () => {
     const { container, rerender } = render(<SearchInput value="" onChange={jest.fn()} />);
     const wrapper = container.firstChild as HTMLElement;
 
-    expect(wrapper.className).toContain('bg-fill');
-    expect(wrapper.className).not.toContain('border');
-    expect(wrapper.className).toContain('focus-within:ring-accent-primary');
+    // No fill: the page under a hairline edge, which turns accent (drawn inside) while typing.
+    expect(wrapper).toHaveClass('bg-page', 'border', 'border-hairline');
+    expect(wrapper.className).not.toContain('bg-fill');
+    expect(wrapper).toHaveClass('focus-within:border-accent-primary', 'focus-within:ring-inset');
     expect(wrapper.className).toContain('rounded-full');
     expect(wrapper.className).toContain('h-11');
     expect(screen.getByTestId('icon-search')).toBeInTheDocument();
 
     rerender(<SearchInput value="" onChange={jest.fn()} size="sm" />);
     expect(wrapper.className).toContain('h-9');
-    expect(wrapper.className).toContain('bg-fill');
+    expect(wrapper.className).toContain('bg-page');
   });
 
   it('appends a caller-supplied className onto the base container classes', () => {
@@ -69,7 +70,7 @@ describe('SearchInput — container & input classes', () => {
     const wrapper = container.firstChild as HTMLElement;
 
     expect(wrapper.className).toContain('my-extra-class');
-    expect(wrapper.className).toContain('bg-fill');
+    expect(wrapper.className).toContain('bg-page');
   });
 
   it('keeps typed text at 16px and left-aligned, so iOS does not zoom on focus', () => {
@@ -183,6 +184,28 @@ describe('SearchInput — Enter/onSubmit handling', () => {
     expect(notPrevented).toBe(false);
   });
 
+  it('leaves Escape to the input method while composing', () => {
+    const onEscape = jest.fn();
+    render(<SearchInput value="q" onChange={jest.fn()} onEscape={onEscape} />);
+
+    expect(fireEvent.keyDown(getInput(), { key: 'Escape', isComposing: true })).toBe(true);
+    expect(fireEvent.keyDown(getInput(), { key: 'Escape', keyCode: 229 })).toBe(true);
+    expect(onEscape).not.toHaveBeenCalled();
+
+    expect(fireEvent.keyDown(getInput(), { key: 'Escape' })).toBe(false);
+    expect(onEscape).toHaveBeenCalledTimes(1);
+  });
+
+  it('skips the IME commit but still submits a Gboard Enter key', () => {
+    const onSubmit = jest.fn();
+    render(<SearchInput value="q" onChange={jest.fn()} onSubmit={onSubmit} />);
+
+    expect(fireEvent.keyDown(getInput(), { key: 'Enter', keyCode: 229 })).toBe(true);
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(fireEvent.keyDown(getInput(), { key: 'Enter', keyCode: 13, isComposing: true })).toBe(false);
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+  });
+
   it('ignores non-Enter keys while onSubmit is provided', () => {
     const onSubmit = jest.fn();
     render(<SearchInput value="q" onChange={jest.fn()} onSubmit={onSubmit} />);
@@ -290,5 +313,19 @@ describe('SearchInput — Escape', () => {
     fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Enter' });
     expect(onSubmit).toHaveBeenCalledTimes(1);
     expect(onEscape).not.toHaveBeenCalled();
+  });
+
+  it('forwards external inputRef stably across rerenders', () => {
+    const ref: React.MutableRefObject<HTMLInputElement | null> = { current: null };
+    const { rerender } = render(<SearchInput value="" onChange={jest.fn()} inputRef={ref} />);
+    const firstNode = ref.current;
+    expect(firstNode).toBe(screen.getByRole('textbox'));
+
+    rerender(<SearchInput value="eth" onChange={jest.fn()} inputRef={ref} />);
+    expect(ref.current).toBe(firstNode);
+    expect(getInput()).toBe(firstNode);
+    expect(firstNode?.isConnected).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: /clear/i }));
+    expect(document.activeElement).toBe(firstNode);
   });
 });
