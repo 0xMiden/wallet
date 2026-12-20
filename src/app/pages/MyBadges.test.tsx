@@ -142,10 +142,12 @@ it('takes an unearned, available badge to the page that earns it', () => {
   );
 });
 
-it('hides the first-swap action button when swap is disabled', () => {
+it('hides the first-swap action button and marks it coming soon when swap is disabled', () => {
   mockSwapEnabled = false;
   render(<MyBadges />);
   expect(screen.getByTestId('badge-card-first-swap')).toBeInTheDocument();
   expect(screen.queryByTestId('badge-action-first-swap')).toBeNull();
+  expect(within(screen.getByTestId('badge-card-first-swap')).getByText('badgesStatComingSoon')).toBeInTheDocument();
+  expect(screen.getByTestId('badges-stat-locked')).toHaveTextContent('2');
   expect(screen.getByTestId('badge-action-first-send')).toBeInTheDocument();
 });

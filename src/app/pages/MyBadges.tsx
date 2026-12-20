@@ -28,14 +28,15 @@ const BADGE_ACTION_PATHS: Partial<Record<BadgeId, string>> = {
   'first-swap': '/swap'
 };
 
+const isBadgeAvailable = (badge: BadgeDefinition): boolean =>
+  badge.available && (badge.id !== 'first-swap' || isSwapEnabled());
+
 const BadgeCard: React.FC<{ badge: BadgeDefinition; earned: boolean }> = ({ badge, earned }) => {
   const { t } = useTranslation();
   const reduceMotion = useReducedMotion();
   const [spins, setSpins] = React.useState(0);
-  const actionPath =
-    !earned && badge.available && (badge.id !== 'first-swap' || isSwapEnabled())
-      ? BADGE_ACTION_PATHS[badge.id]
-      : undefined;
+  const available = isBadgeAvailable(badge);
+  const actionPath = !earned && available ? BADGE_ACTION_PATHS[badge.id] : undefined;
   const content = (
     <>
       {/* An earned badge spins a full turn on each tap, like flipping a coin. */}
@@ -45,15 +46,15 @@ const BadgeCard: React.FC<{ badge: BadgeDefinition; earned: boolean }> = ({ badg
           animate={{ rotateY: spins * 360 }}
           transition={reduceMotion ? { duration: 0 } : { duration: 0.9, ease: [0.22, 1, 0.36, 1] }}
         >
-          <BadgeMedallion badge={badge} earned={earned} available={badge.available} />
+          <BadgeMedallion badge={badge} earned={earned} available={available} />
         </motion.span>
       </span>
       <h3 className="mt-4 text-row-title font-extrabold text-ink">{t(badge.titleI18nKey)}</h3>
       {/* Two lines at most: the card's full width is enough for every description. */}
       <p className="mt-1 line-clamp-2 text-caption-heading font-bold text-muted">{t(badge.descriptionI18nKey)}</p>
       <span className="mt-1.5 flex">
-        <Pill size="xs" tone={earned ? 'positive' : badge.available ? 'negative' : 'inactive'}>
-          {t(earned ? 'badgeEarned' : badge.available ? 'locked' : 'badgesStatComingSoon')}
+        <Pill size="xs" tone={earned ? 'positive' : available ? 'negative' : 'inactive'}>
+          {t(earned ? 'badgeEarned' : available ? 'locked' : 'badgesStatComingSoon')}
         </Pill>
       </span>
     </>
@@ -129,7 +130,7 @@ export const BadgesGridContent: React.FC<BadgesGridContentProps> = ({ showMainne
   useMarkWalletBadgesViewed(earned);
   const isMainnet = network.id === MIDEN_NETWORK_NAME.MAINNET;
   const unearned = BADGE_CATALOG.filter(badge => !earned.includes(badge.id));
-  const lockedCount = unearned.filter(badge => badge.available).length;
+  const lockedCount = unearned.filter(isBadgeAvailable).length;
   const comingSoonCount = unearned.length - lockedCount;
 
   return (
