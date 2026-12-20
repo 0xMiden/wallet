@@ -155,30 +155,33 @@ describe('DepositAddressView on mobile', () => {
 
   it('reports a failure with its id, the default id when it names none', () => {
     jest.useFakeTimers();
-    const { rerender } = render(<DepositAddressView {...props({ status: { kind: 'failed' } })} />);
-    act(() => {
-      jest.advanceTimersByTime(1000);
-    });
-    expect(reportUserVisibleError).toHaveBeenLastCalledWith('raw_bridge_deposit_failed', 'notice');
+    try {
+      const { rerender } = render(<DepositAddressView {...props({ status: { kind: 'failed' } })} />);
+      act(() => {
+        jest.advanceTimersByTime(1000);
+      });
+      expect(reportUserVisibleError).toHaveBeenLastCalledWith('raw_bridge_deposit_failed', 'notice');
 
-    rerender(
-      <DepositAddressView
-        {...props({
-          status: {
-            kind: 'failed',
-            title: 'Did not start',
-            reason: 'db closed',
-            errorId: 'raw_bridge_deposit_submit_failed'
-          }
-        })}
-      />
-    );
-    expect(screen.getByTestId('deposit-address-failed')).toHaveTextContent('Did not start');
-    act(() => {
-      jest.advanceTimersByTime(1000);
-    });
-    expect(reportUserVisibleError).toHaveBeenLastCalledWith('raw_bridge_deposit_submit_failed', 'notice');
-    jest.useRealTimers();
+      rerender(
+        <DepositAddressView
+          {...props({
+            status: {
+              kind: 'failed',
+              title: 'Did not start',
+              reason: 'db closed',
+              errorId: 'raw_bridge_deposit_submit_failed'
+            }
+          })}
+        />
+      );
+      expect(screen.getByTestId('deposit-address-failed')).toHaveTextContent('Did not start');
+      act(() => {
+        jest.advanceTimersByTime(1000);
+      });
+      expect(reportUserVisibleError).toHaveBeenLastCalledWith('raw_bridge_deposit_submit_failed', 'notice');
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('disables every action while the bridge starts and says so in the strip', () => {
