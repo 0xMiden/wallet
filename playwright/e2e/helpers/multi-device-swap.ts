@@ -6,9 +6,11 @@
  * gives the product rules these helpers read:
  *
  * - Swap paybacks: only the device that placed the order claims its paybacks
- *   unattended. The other device flags the payback `peerSwapPayback`, keeps it out
- *   of the claim list for `PEER_SWAP_PAYBACK_HOLD_SECONDS` after its block, and does
- *   not record it in the seen-note record of the service worker while it is held.
+ *   unattended. The other device flags the payback `peerSwapPayback`, keeps it listed
+ *   in Pending Activity with Accept and Decline disabled and a wait countdown for
+ *   `PEER_SWAP_PAYBACK_HOLD_SECONDS` after its block, excludes it from Home, unread
+ *   indicators, and rotation funding, and does not record it in the seen-note record
+ *   of the service worker while it is held.
  * - Swap receipt on the other devices: that device has no lineage for the order, so
  *   its receipt takes the fill only from the claim rows that the backup restored
  *   (`swapPaybackAmounts`).
@@ -856,8 +858,24 @@ export class PeerPaybackWatch {
     const paybacks = notes.filter(note => sameFaucetId(note.faucetId, this.requestFaucetId));
     for (const note of paybacks) {
       if (!this.observed.has(note.id)) this.observed.set(note.id, note);
-      const accept = pendingCard(this.wallet, note.id).getByTestId('pending-activity-accept');
-      const listed = listLive && (await accept.count()) > 0 && (await accept.isEnabled());
+      const listed =
+        listLive &&
+        (await page.evaluate((id: string) => {
+          const activity = document.querySelector('[data-testid="activity-page"]');
+          if (!activity) return false;
+          const rows = activity.querySelectorAll('[data-testid="pending-activity-row"][data-entry-key]');
+          let article: Element | null = null;
+          for (const row of rows) {
+            if (row.getAttribute('data-entry-key') === id) {
+              article = row.closest('article');
+              break;
+            }
+          }
+          const button = article?.querySelector('[data-testid="pending-activity-accept"]');
+          return (
+            button instanceof HTMLButtonElement && !button.disabled && button.getAttribute('aria-disabled') !== 'true'
+          );
+        }, note.id));
       if (listed && this.firstListedAt[note.id] === undefined) this.firstListedAt[note.id] = nowSeconds;
       const verdict = judgePaybackSample({
         note,
