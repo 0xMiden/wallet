@@ -3760,5 +3760,13 @@
   "proposalCommitmentLabel": "Compromisso com a proposta",
   "peerSwapPaybackHoldNotice": "Resgatável neste perfil após $time$",
   "peerSwapPaybackHoldDescription": "Esse pagamento de swap está aguardando para que o dispositivo ou perfil que criou a ordem possa resgatá-lo primeiro.",
-  "peerSwapPaybackHoldHint": "Esse pagamento de swap está aguardando para que o dispositivo ou perfil que criou a ordem possa resgatá-lo primeiro. Resgatável neste perfil após $time$."
+  "peerSwapPaybackHoldHint": "Esse pagamento de swap está aguardando para que o dispositivo ou perfil que criou a ordem possa resgatá-lo primeiro. Resgatável neste perfil após $time$.",
+  "storageRecoveryTitle": "Armazenamento da carteira indisponível",
+  "storageRecoveryDescription": "Bread não conseguiu ler os dados da sua carteira neste dispositivo. Os saldos e as ações da carteira estão pausados até que a recuperação seja verificada.",
+  "storageRecoveryRebuild": "Reconstruir a partir dos dados de recuperação",
+  "storageRecoveryWorking": "A verificar os dados guardados da carteira…",
+  "storageRecoveryVerified": "Armazenamento da carteira recuperado",
+  "storageRecoveryFailed": "Não foi possível verificar o armazenamento da carteira. Liberte espaço em disco se necessário e tente novamente. As ações da carteira permanecem pausadas.",
+  "storageRecoveryUnlockOptions": "Voltar às opções de desbloqueio",
+  "storageRecoveryProgress": "Verificadas $verifiedAccounts$ de $expectedAccounts$ contas e $verifiedNotes$ de $expectedNotes$ notas."
 }

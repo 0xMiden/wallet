@@ -3769,5 +3769,13 @@
   "proposalCommitmentLabel": "Proposal commitment",
   "peerSwapPaybackHoldNotice": "Claimable in this profile after $time$",
   "peerSwapPaybackHoldDescription": "This swap payout is waiting so the device or profile that placed the order can claim it first.",
-  "peerSwapPaybackHoldHint": "This swap payout is waiting so the device or profile that placed the order can claim it first. Claimable in this profile after $time$."
+  "peerSwapPaybackHoldHint": "This swap payout is waiting so the device or profile that placed the order can claim it first. Claimable in this profile after $time$.",
+  "storageRecoveryTitle": "Wallet storage unavailable",
+  "storageRecoveryDescription": "Bread could not read your wallet data on this device. Balances and wallet actions are paused until recovery is verified.",
+  "storageRecoveryRebuild": "Rebuild from recovery data",
+  "storageRecoveryWorking": "Checking retained wallet data…",
+  "storageRecoveryVerified": "Wallet storage recovered",
+  "storageRecoveryFailed": "Could not verify wallet storage. Free up disk space if needed, then try again. Wallet actions remain paused.",
+  "storageRecoveryUnlockOptions": "Return to unlock options",
+  "storageRecoveryProgress": "Verified $verifiedAccounts$ of $expectedAccounts$ accounts and $verifiedNotes$ of $expectedNotes$ notes."
 }

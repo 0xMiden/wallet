@@ -3769,5 +3769,13 @@
   "proposalCommitmentLabel": "提案へのコミットメント",
   "peerSwapPaybackHoldNotice": "$time$ 以降にこのプロフィールで受取可能",
   "peerSwapPaybackHoldDescription": "このスワップの払い出しは、注文を出したデバイスまたはプロフィールが先に受け取れるよう待機しています。",
-  "peerSwapPaybackHoldHint": "このスワップの払い出しは、注文を出したデバイスまたはプロフィールが先に受け取れるよう待機しています。$time$ 以降にこのプロフィールで受取可能です。"
+  "peerSwapPaybackHoldHint": "このスワップの払い出しは、注文を出したデバイスまたはプロフィールが先に受け取れるよう待機しています。$time$ 以降にこのプロフィールで受取可能です。",
+  "storageRecoveryTitle": "ウォレットストレージを利用できません",
+  "storageRecoveryDescription": "Bread はこのデバイス上のウォレットデータを読み取れませんでした。復元が確認されるまで、残高とウォレット操作は一時停止されます。",
+  "storageRecoveryRebuild": "復旧データから再構築",
+  "storageRecoveryWorking": "保持されているウォレットデータを確認しています…",
+  "storageRecoveryVerified": "ウォレットストレージが復元されました",
+  "storageRecoveryFailed": "ウォレットストレージを確認できませんでした。必要に応じて空き容量を確保してから再試行してください。ウォレット操作は一時停止されたままです。",
+  "storageRecoveryUnlockOptions": "ロック解除オプションに戻る",
+  "storageRecoveryProgress": "$expectedAccounts$ 件中 $verifiedAccounts$ 件のアカウントと $expectedNotes$ 件中 $verifiedNotes$ 件のノートを確認しました。"
 }

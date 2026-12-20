@@ -3763,5 +3763,13 @@
   "proposalCommitmentLabel": "Engagement relatif à la proposition",
   "peerSwapPaybackHoldNotice": "Réclamable dans ce profil après $time$",
   "peerSwapPaybackHoldDescription": "Ce paiement de swap est en attente afin que l’appareil ou le profil qui a passé l’ordre puisse le réclamer en premier.",
-  "peerSwapPaybackHoldHint": "Ce paiement de swap est en attente afin que l’appareil ou le profil qui a passé l’ordre puisse le réclamer en premier. Réclamable dans ce profil après $time$."
+  "peerSwapPaybackHoldHint": "Ce paiement de swap est en attente afin que l’appareil ou le profil qui a passé l’ordre puisse le réclamer en premier. Réclamable dans ce profil après $time$.",
+  "storageRecoveryTitle": "Stockage du portefeuille indisponible",
+  "storageRecoveryDescription": "Bread n'a pas pu lire les données de votre portefeuille sur cet appareil. Les soldes et les actions du portefeuille sont suspendus jusqu'à la vérification de la récupération.",
+  "storageRecoveryRebuild": "Reconstruire à partir des données de récupération",
+  "storageRecoveryWorking": "Vérification des données conservées du portefeuille…",
+  "storageRecoveryVerified": "Stockage du portefeuille récupéré",
+  "storageRecoveryFailed": "Impossible de vérifier le stockage du portefeuille. Libérez de l'espace disque si nécessaire, puis réessayez. Les actions du portefeuille restent suspendues.",
+  "storageRecoveryUnlockOptions": "Retour aux options de déverrouillage",
+  "storageRecoveryProgress": "$verifiedAccounts$ comptes sur $expectedAccounts$ et $verifiedNotes$ notes sur $expectedNotes$ vérifiés."
 }

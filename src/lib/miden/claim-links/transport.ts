@@ -415,8 +415,9 @@ export async function importReconstructedPacketNote(params: {
   createdAtBlock: number;
   rpcClient?: RpcClient;
   assertLive?: (step?: string) => void;
+  opId?: string;
 }): Promise<boolean> {
-  const { client, reconstructed, createdAtBlock, rpcClient, assertLive } = params;
+  const { client, reconstructed, createdAtBlock, rpcClient, assertLive, opId } = params;
   await ensureSdkWasmReady();
 
   let inclusionProof: NoteInclusionProof | undefined;
@@ -443,6 +444,36 @@ export async function importReconstructedPacketNote(params: {
         new NoteTag(reconstructed.tag),
         Math.max(0, createdAtBlock - 1)
       );
-  await client.notes.import(noteFile);
-  return true;
+  let primaryError = false;
+  try {
+    if (noteFile.noteType() !== 'NoteId') {
+      const rpcUrl = getEffectiveRpcUrl();
+      const bytes = noteFile.serialize();
+      const [{ retainIncomingNotes }, { WalletStorageUnavailableError }] = await Promise.all([
+        import('lib/miden/sdk/storage-recovery-bridge'),
+        import('lib/miden/storage-health')
+      ]);
+      assertLive?.('before journaling reconstructed claim packet note');
+      try {
+        await retainIncomingNotes({ notes: [bytes] }, rpcUrl, opId);
+      } catch (error) {
+        rethrowTrapOrKill(error);
+        if (error instanceof WalletStorageUnavailableError) throw error;
+        throw new WalletStorageUnavailableError({ cause: error });
+      }
+      assertLive?.('after journaling reconstructed claim packet note');
+    }
+    await client.notes.import(noteFile);
+    return true;
+  } catch (error) {
+    primaryError = true;
+    throw error;
+  } finally {
+    try {
+      noteFile.free();
+    } catch (cleanupError) {
+      if (!primaryError && cleanupError instanceof WebAssembly.RuntimeError) throw cleanupError;
+      // Preserve the primary result or error; callers rely on hold checks for traps.
+    }
+  }
 }
