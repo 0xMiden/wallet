@@ -859,21 +859,81 @@ describe('command-ai client', () => {
     }
   });
 
-  it('ignores HTTP 400 bodies exceeding MAX_RESPONSE_BYTES without parsing JSON', async () => {
-    const oversizedBody = JSON.stringify({ message: 'Invalid help context.', pad: 'x'.repeat(64 * 1024) });
-    const fetchMock = jest
-      .fn()
-      .mockResolvedValue({ ok: false, status: 400, text: async () => oversizedBody }) as unknown as typeof fetch;
-    global.fetch = fetchMock;
+  it('enforces a streaming UTF-8 MAX_RESPONSE_BYTES cap on HTTP 400 and HTTP 200 responses', async () => {
+    const parseSpy = jest.spyOn(JSON, 'parse');
+    try {
+      const makeStreamBody = (chunks: Uint8Array[]) => {
+        let index = 0;
+        const read = jest.fn(async () =>
+          index < chunks.length ? { done: false, value: chunks[index++] } : { done: true, value: undefined }
+        );
+        return { body: { getReader: () => ({ read }) }, read };
+      };
 
-    await expect(
-      compileCommandPrompt({
-        redactedText: 'cancel',
-        helpContext: null,
-        snapshot: sampleSnapshot,
-        endpoint: 'https://oversized-400.example/v1/compile'
-      })
-    ).rejects.toMatchObject({ code: 'unavailable' });
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+      // (1) Streaming HTTP 400 exceeding 64 KiB stops reading chunks, aborts the signal, and rejects unavailable.
+      let signal400: AbortSignal | undefined;
+      const stream400 = makeStreamBody([new Uint8Array(64 * 1024 + 1), new Uint8Array(10)]);
+      const fetch400 = jest.fn(async (_url: string, init?: RequestInit) => {
+        signal400 = init?.signal ?? undefined;
+        return { ok: false, status: 400, body: stream400.body };
+      }) as unknown as typeof fetch;
+      global.fetch = fetch400;
+      await expect(
+        compileCommandPrompt({
+          redactedText: 'cancel',
+          helpContext: null,
+          snapshot: sampleSnapshot,
+          endpoint: 'https://oversized-stream-400.example/v1/compile'
+        })
+      ).rejects.toMatchObject({ code: 'unavailable' });
+      expect(fetch400).toHaveBeenCalledTimes(1);
+      expect(stream400.read).toHaveBeenCalledTimes(1);
+      expect(signal400?.aborted).toBe(true);
+
+      // (2) Streaming HTTP 200 exceeding 64 KiB stops reading chunks, aborts the signal, and rejects invalid_response.
+      let signal200: AbortSignal | undefined;
+      const stream200 = makeStreamBody([new Uint8Array(64 * 1024 + 1), new Uint8Array(10)]);
+      const fetch200 = jest.fn(async (_url: string, init?: RequestInit) => {
+        signal200 = init?.signal ?? undefined;
+        return { ok: true, status: 200, body: stream200.body };
+      }) as unknown as typeof fetch;
+      global.fetch = fetch200;
+      await expect(
+        compileCommandPrompt({
+          redactedText: 'cancel',
+          endpoint: 'https://oversized-stream-200.example/v1/compile'
+        })
+      ).rejects.toMatchObject({ code: 'invalid_response' });
+      expect(stream200.read).toHaveBeenCalledTimes(1);
+      expect(signal200?.aborted).toBe(true);
+
+      // (3) Multi-byte UTF-8 under 65,536 UTF-16 units but over 65,536 bytes is rejected without JSON.parse on 400 and 200.
+      const multibyte400 = JSON.stringify({ message: 'Invalid help context.', pad: '€'.repeat(25_000) });
+      expect(multibyte400.length).toBeLessThan(64 * 1024);
+      const multibyte200 = JSON.stringify({ output: { op: 'cancel' }, pad: '€'.repeat(25_000) });
+      expect(multibyte200.length).toBeLessThan(64 * 1024);
+      parseSpy.mockClear();
+      global.fetch = jest
+        .fn()
+        .mockResolvedValueOnce({ ok: false, status: 400, text: async () => multibyte400 })
+        .mockResolvedValueOnce({ ok: true, status: 200, text: async () => multibyte200 }) as unknown as typeof fetch;
+      await expect(
+        compileCommandPrompt({
+          redactedText: 'cancel',
+          helpContext: null,
+          snapshot: sampleSnapshot,
+          endpoint: 'https://multibyte-400.example/v1/compile'
+        })
+      ).rejects.toMatchObject({ code: 'unavailable' });
+      await expect(
+        compileCommandPrompt({
+          redactedText: 'cancel',
+          endpoint: 'https://multibyte-200.example/v1/compile'
+        })
+      ).rejects.toMatchObject({ code: 'invalid_response' });
+      expect(parseSpy).not.toHaveBeenCalled();
+    } finally {
+      parseSpy.mockRestore();
+    }
   });
 });

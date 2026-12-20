@@ -1,3 +1,4 @@
+import { readCappedText, ResponseTooLargeError } from '../remote-json';
 import { type AiCompilerOutput, type CommandHelpTopic, parseAiCompilerOutput } from './schema';
 
 export const COMMAND_AI_PROXY_STORAGE_KEY = 'bread_command_ai_proxy_url';
@@ -141,13 +142,14 @@ export function resolveCommandAiEndpoint(override?: string): string | null {
 async function readBadRequestMessage(response: Response, signal: AbortSignal): Promise<string | null> {
   if (response.status !== 400) return null;
   try {
-    const rawText = await response.text();
-    if (rawText.length > MAX_RESPONSE_BYTES) return null;
+    const rawText = await readCappedText(response, MAX_RESPONSE_BYTES);
+    if (rawText === null) return null;
     const body: unknown = JSON.parse(rawText);
     return typeof body === 'object' && body !== null && 'message' in body && typeof body.message === 'string'
       ? body.message
       : null;
   } catch (error) {
+    if (error instanceof ResponseTooLargeError) return null;
     if (signal.aborted) throw error;
     return null;
   }
@@ -161,9 +163,17 @@ async function parseCompileResponse(response: Response, allowExplain: boolean): 
     throw new CommandAiClientError('unavailable', `AI command service returned ${response.status}`);
   }
 
-  const rawText = await response.text();
-  if (rawText.length > MAX_RESPONSE_BYTES) {
-    throw new CommandAiClientError('invalid_response', 'AI command response exceeded size limit');
+  let rawText: string | null;
+  try {
+    rawText = await readCappedText(response, MAX_RESPONSE_BYTES);
+  } catch (error) {
+    if (error instanceof ResponseTooLargeError) {
+      throw new CommandAiClientError('invalid_response', 'AI command response exceeded size limit');
+    }
+    throw error;
+  }
+  if (rawText === null) {
+    throw new CommandAiClientError('invalid_response', 'AI command response was not valid JSON');
   }
 
   let parsedJson: unknown;
@@ -214,6 +224,7 @@ export async function compileCommandPrompt(req: CompileCommandRequest): Promise<
       throw new CommandAiClientError('unavailable', 'AI command service unreachable');
     } finally {
       clearTimeout(timeout);
+      controller.abort();
       req.signal?.removeEventListener('abort', onExternalAbort);
     }
   };

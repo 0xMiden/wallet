@@ -757,9 +757,9 @@ async function handleCompile(
     : helpPayload;
 
   // "No command found", for a reply the app must not get. The app shows it as an error and applies nothing.
-  const noCommand = (path: 'refused' | 'declined', selector?: HelpTrace['selector']) => {
+  const noCommand = (path: 'refused' | 'declined', extra?: Partial<HelpTrace>) => {
     console.warn(JSON.stringify({ event: `compile_${path}`, model }));
-    onTrace?.({ path, picked: [], unknownIds: [], served: null, ...(selector ? { selector } : {}) });
+    onTrace?.({ picked: [], unknownIds: [], ...extra, path, served: null });
     return jsonResponse({ output: NO_COMMAND }, 200);
   };
 
@@ -772,8 +772,9 @@ async function handleCompile(
     fromRefused = false,
     selector?: HelpTrace['selector']
   ): Promise<Response> => {
+    const selectorExtra = selector ? { selector } : undefined;
     if (remainingMs() <= 0) {
-      if (fromRefused) return noCommand('refused', selector);
+      if (fromRefused) return noCommand('refused', selectorExtra);
       throw new HttpError(504, 'service_unavailable', 'Compilation timed out.');
     }
     let retryOutput: Record<string, unknown>;
@@ -812,18 +813,31 @@ async function handleCompile(
         });
       }
       if (!retryRes.ok) {
-        if (await isUnshapedReply(retryRes, controller.signal)) return noCommand('refused', selector);
+        if (await isUnshapedReply(retryRes, controller.signal)) return noCommand('refused', selectorExtra);
         throw compilationFailed();
       }
       retryOutput = await readCompiledObject(retryRes);
     } catch (error) {
       if (error instanceof HttpError) throw error;
       if (fromRefused && ((error instanceof Error && error.name === 'AbortError') || controller.signal.aborted)) {
-        return noCommand('refused', selector);
+        return noCommand('refused', selectorExtra);
       }
       throw error;
     }
-    if (keepsStaleId(retryOutput, targetSnapshot, redactedText)) return noCommand('declined', selector);
+    if (keepsStaleId(retryOutput, targetSnapshot, redactedText)) return noCommand('declined', selectorExtra);
+    const retryReply = isRecord(retryOutput.result) ? retryOutput.result : retryOutput;
+    const retryTakeBack = TAKE_BACK_OVERRIDES.has(retryReply.op) ? takeBackCards(redactedText) : undefined;
+    if (retryTakeBack) {
+      const [card] = selectCards(retryTakeBack, dataset);
+      onTrace?.({
+        path: 'card',
+        picked: retryTakeBack,
+        unknownIds: [],
+        served: card!.id,
+        ...(selector ? { selector } : {})
+      });
+      return compiled(explainReply(card!), model);
+    }
     if (performance) normalizePerformanceWindow(retryOutput, redactedText);
     onTrace?.({ path: 'command', picked: [], unknownIds: [], served: null, ...(selector ? { selector } : {}) });
     return compiled(retryOutput, model);
@@ -919,7 +933,7 @@ async function handleCompile(
       isLedgerProblem(routed.op, redactedText);
     const suppressUnknown = Boolean(snapshot) && !allowUnknown;
     const rejectUnknown = (trace: HelpTrace): Response => {
-      if (refused) return noCommand('refused', trace.selector);
+      if (refused) return noCommand('refused', trace);
       onTrace?.({ ...trace, path: 'unknown', served: null });
       return compiled(routed.op === 'help' || Boolean(takeBack) ? NO_COMMAND : output, model);
     };
@@ -955,10 +969,17 @@ async function handleCompile(
       const ids = selectorPick(reply, dataset);
       actionSelected = ids === null;
       selector = ids === undefined ? 'failed' : ids === null ? 'action' : 'card';
-      const filteredIds = suppressUnknown && Array.isArray(ids) ? ids.filter(id => !UNKNOWN.has(id)) : ids;
-      droppedUnknown = Array.isArray(ids) && Array.isArray(filteredIds) && filteredIds.length === 0;
-      if (droppedUnknown && Array.isArray(ids)) selectorPickedIds = ids;
-      const effectiveIds = droppedUnknown ? null : filteredIds;
+      let effectiveIds = ids;
+      if (suppressUnknown && Array.isArray(ids) && ids.length > 0) {
+        const ranked = selectCards(ids, dataset);
+        droppedUnknown = ranked.every(card => UNKNOWN.has(card.id));
+        if (droppedUnknown) {
+          selectorPickedIds = ids;
+          effectiveIds = null;
+        } else {
+          effectiveIds = ranked.map(card => card.id);
+        }
+      }
       // "my balance is zero" is no request for the balance: say what to do, not what it shows.
       // A non-command unsupported reply that the selector left empty still falls back to not_covered,
       // except on non-question/non-problem combined requests where it stays unsupported.
@@ -978,7 +999,10 @@ async function handleCompile(
       return await compileSnapshotOnly(snapshot, refused, selector);
     }
     if (refused && !bareAction && !takeBack && (selector !== 'card' || droppedUnknown)) {
-      return noCommand('refused', selector);
+      return noCommand('refused', {
+        ...(selector ? { selector } : {}),
+        ...(droppedUnknown ? { picked: selectorPickedIds } : {})
+      });
     }
     if (droppedUnknown) {
       onTrace?.({ path: 'unknown', picked: selectorPickedIds, unknownIds: [], served: null, selector: 'card' });
