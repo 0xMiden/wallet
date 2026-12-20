@@ -29,8 +29,7 @@ const ALLOWED_TOKENS: Record<string, readonly string[]> = {
 const escapeRegExp = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const standaloneTokenPattern = (token: string): RegExp =>
   new RegExp(`(^|[\\s'"\`])${escapeRegExp(token)}(?=$|[\\s'"\`])`, 'g');
-const isCommentLine = (line: string): boolean =>
-  line.startsWith('//') || line.startsWith('*') || line.startsWith('/*');
+const isCommentLine = (line: string): boolean => line.startsWith('//') || line.startsWith('*') || line.startsWith('/*');
 const stripAllowedTokens = (line: string, tokens: readonly string[]): string => {
   let stripped = line;
   for (const token of tokens) stripped = stripped.replace(standaloneTokenPattern(token), '$1');

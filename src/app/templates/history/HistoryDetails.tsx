@@ -710,6 +710,18 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
   const [earnWithdraw, setEarnWithdraw] = useState<IEarnWithdrawExtraInputs | null>(null);
   // Smart Deposit (open-position) metadata for the details card.
   const [earnDeposit, setEarnDeposit] = useState<IEarnDepositExtraInputs | null>(null);
+  const pricedQuoteExpiry = useMemo(() => {
+    const faucetId =
+      earnWithdraw !== null && transaction !== undefined && earnWithdrawShowsSource(earnWithdraw, transaction.amount)
+        ? earnCollateral?.faucetId
+        : entry?.faucetId;
+    const quote =
+      entry?.token && (transaction?.assetTotals?.length ?? 0) <= 1
+        ? tokenQuote(tokenPrices, faucetId, entry.token)
+        : undefined;
+    return quoteExpiryMs(quote);
+  }, [earnWithdraw, transaction, earnCollateral?.faucetId, entry?.faucetId, entry?.token, tokenPrices]);
+  useQuoteClock(pricedQuoteExpiry);
 
   // Current store metadata supersedes storage reads; unknown scales remain retryable.
   const tokenMetadataCache = useRef(new Map<string, Awaited<ReturnType<typeof getTokenMetadata>>>());
@@ -1183,9 +1195,6 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
     earnWithdraw !== null && transaction !== undefined && earnWithdrawShowsSource(earnWithdraw, transaction.amount)
       ? earnCollateral?.faucetId
       : entry?.faucetId;
-  const pricedQuote =
-    entry?.token && !spansMultipleAssets ? tokenQuote(tokenPrices, pricedFaucetId, entry.token) : undefined;
-  useQuoteClock(quoteExpiryMs(pricedQuote));
   const approximateUsdAmount =
     pricedAmount !== undefined && entry?.token && !spansMultipleAssets
       ? formatFiatDisplayAmount(t, pricedAmount, pricedFaucetId, entry.token, tokenPrices)

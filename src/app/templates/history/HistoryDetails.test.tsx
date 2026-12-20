@@ -6136,7 +6136,13 @@ describe('HistoryDetails earn-withdraw', () => {
             destinationAsset: 'nep141:eth-usdc',
             amount: '1000000'
           },
-          originAsset: { assetId: 'nep141:miden', blockchain: 'miden', symbol: 'MID', decimals: 6, faucetId: 'faucet-1' },
+          originAsset: {
+            assetId: 'nep141:miden',
+            blockchain: 'miden',
+            symbol: 'MID',
+            decimals: 6,
+            faucetId: 'faucet-1'
+          },
           destinationAsset: { assetId: 'nep141:eth-usdc', blockchain: 'eth', symbol: 'USDC', decimals: 6 },
           quote: {
             quote: { amountIn: '1000000', amountOut: '990000', minAmountOut: '980000' }

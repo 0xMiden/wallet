@@ -89,12 +89,7 @@ const ARROW_CORNER_CLEARANCE = 16;
  * belongs to instead of as loose text. The bubble follows its trigger while the page scrolls and
  * flips to the other side when it would run off the screen.
  */
-export const InfoHint: React.FC<InfoHintProps> = ({
-  children,
-  label,
-  className,
-  'data-testid': dataTestId
-}) => {
+export const InfoHint: React.FC<InfoHintProps> = ({ children, label, className, 'data-testid': dataTestId }) => {
   const [open, setOpen] = useState(false);
   const arrowRef = useRef<SVGSVGElement>(null);
   const transition = useMotion(springs.tabSwitch);
