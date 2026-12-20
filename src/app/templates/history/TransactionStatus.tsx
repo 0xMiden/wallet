@@ -4,6 +4,7 @@ import { Icon, IconName } from 'app/icons/v2';
 import { useDetailCardSurface } from 'components/ui/detail-card-surface';
 import { Status, StatusBadge } from 'components/ui/StatusBadge';
 import { ITransactionStatus } from 'lib/miden/db/types';
+import { hapticLight } from 'lib/mobile/haptics';
 import { cn } from 'lib/ui/util';
 
 export const ExternalLinkValue: FC<{
@@ -12,7 +13,11 @@ export const ExternalLinkValue: FC<{
   // custom dev-settings override with a blank explorer URL) — render the value
   // without a dead arrow link rather than linking nowhere.
   href?: string;
-}> = ({ displayValue, href }) => {
+  /** Accessible name for the link or button action icon. */
+  ariaLabel?: string;
+  /** Optional handler (e.g. openExternalUrl on mobile) rendered as a labeled button instead of a raw anchor. */
+  onClick?: () => void;
+}> = ({ displayValue, href, ariaLabel, onClick }) => {
   // On a plain detail card the value takes the row's own type and colour (Nunito, bold, black).
   const plain = useDetailCardSurface() === 'plain';
   return (
@@ -24,10 +29,24 @@ export const ExternalLinkValue: FC<{
     // of pushing the row wider than the space actually available for it.
     <div className={cn('flex min-w-0 max-w-full items-center gap-1', !plain && 'text-sm text-ink font-medium')}>
       {displayValue}
-      {href && (
-        <a href={href} target="_blank" rel="noreferrer" className="shrink-0">
-          <Icon name={IconName.ArrowRightUp} size="xs" fill="#9E9E9E" />
-        </a>
+      {onClick ? (
+        <button
+          type="button"
+          onClick={() => {
+            hapticLight();
+            onClick();
+          }}
+          aria-label={ariaLabel}
+          className="shrink-0 bg-transparent p-0"
+        >
+          <Icon name={IconName.ArrowRightUp} size="xs" fill="currentColor" className="text-tx-other" />
+        </button>
+      ) : (
+        href && (
+          <a href={href} target="_blank" rel="noreferrer" aria-label={ariaLabel} className="shrink-0">
+            <Icon name={IconName.ArrowRightUp} size="xs" fill="currentColor" className="text-tx-other" />
+          </a>
+        )
       )}
     </div>
   );

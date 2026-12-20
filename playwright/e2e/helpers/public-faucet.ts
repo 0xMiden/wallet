@@ -414,12 +414,14 @@ export async function fundFreshGuardianThroughUi(page: Page, network: string, ou
   try {
     // Real taps exercise responsiveness without reloading the pending faucet request.
     await page
-      .getByTestId('topbar-activity-button')
+      .locator('[data-tabbar-footer="true"]')
+      .getByRole('button', { name: 'Activity' })
       .or(page.getByTestId('command-activity-button'))
       .click({ timeout: 10_000 });
     await page.waitForURL(/#\/history/, { timeout: 10_000 });
     await page
-      .getByTestId('page-back')
+      .locator('[data-tabbar-footer="true"]')
+      .getByRole('button', { name: 'Home' })
       .or(page.getByTestId('command-workbench').getByRole('button', { name: 'Back', exact: true }))
       .click({ timeout: 10_000 });
     await page.waitForURL(/#\/$/, { timeout: 10_000 });

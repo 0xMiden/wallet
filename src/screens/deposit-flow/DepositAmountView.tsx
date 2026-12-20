@@ -14,7 +14,15 @@ import { useUserVisibleError } from 'lib/telemetry/use-user-visible-error';
 import type { UserErrorId } from 'lib/telemetry/user-visible-error-contract';
 import { cn } from 'lib/ui/util';
 
-import { DepositAmount, depositAmountText, DepositFeeValue, DepositNotice, useUsdEstimateText } from './parts';
+import {
+  DepositAmount,
+  depositAmountText,
+  DepositFactCard,
+  DepositFactRow,
+  DepositFeeValue,
+  DepositNotice,
+  useUsdEstimateText
+} from './parts';
 import * as s from './styles';
 import type {
   DepositAmountValue,
@@ -138,7 +146,6 @@ export const DepositAmountView: React.FC<DepositAmountViewProps> = ({
   const amountUsdText = useUsdEstimateText(amountUsd);
   const receivedUsdText = useUsdEstimateText(received ? receivedUsd : undefined);
   const totalText = received ? depositAmountText(received, 'down') : '0.00';
-  const row = cn(s.RC3_ROW, ext && s.RC3_ROW_EXT);
 
   const onChange = (event: React.ChangeEvent<HTMLInputElement>) => {
     const normalized = normalizeLeadingZeroes(normalizeDecimalInput(event.target.value));
@@ -191,79 +198,81 @@ export const DepositAmountView: React.FC<DepositAmountViewProps> = ({
           data-testid="deposit-token-selector"
         >
           <span className={s.TK4_SEG}>
-            <TokenLogo faucetId={sourceToken.logoFaucetId} size="md" className={s.LOGO_28} />
+            <TokenLogo faucetId={sourceToken.logoFaucetId} size="md" className={s.LOGO_24} />
             {sourceToken.symbol}
           </span>
           <span className={s.TK4_SEG_NEXT}>
-            <span className="flex size-7 items-center justify-center [&>*]:!size-7" data-testid="deposit-network-logo">
+            <span className="flex size-6 items-center justify-center [&>*]:!size-6" data-testid="deposit-network-logo">
               <NetworkLogo kind="ethereum" network={network.id} size="md" />
             </span>
             <Icon name={IconName.ChevronDown} fill="currentColor" aria-hidden="true" className={s.ICON_14} />
           </span>
         </button>
 
-        <div className={cn(s.RC3, ext && s.RC3_EXT)} data-testid="deposit-receipt">
-          <div className={row} data-testid="deposit-receipt-fee">
-            <span className={s.ROW_LABEL}>{t('depositFlowBridgeFee')}</span>
-            <b className={s.RC3_VALUE}>
-              <DepositFeeValue fee={bridgeFee} symbol={sourceToken.symbol} minusSign={bridgeFeeDeducted} />
-            </b>
-          </div>
-          <div className={cn(row, s.RULE_TOP)} data-testid="deposit-receipt-route">
-            <span className={s.ROW_LABEL}>{t('route')}</span>
-            <b className={s.RC3_VALUE}>
-              {routeName}
-              {routeCount > 1 && (
-                <button
-                  type="button"
-                  aria-haspopup="dialog"
-                  onClick={() => {
-                    hapticLight();
-                    onChangeRoute();
-                  }}
-                  className={s.CHG}
-                  data-testid="deposit-route-change"
-                >
-                  {t('depositFlowChange')}
-                  <Icon name={IconName.ChevronDown} fill="currentColor" aria-hidden="true" className={s.ICON_12} />
-                </button>
-              )}
-            </b>
-          </div>
+        <DepositFactCard layout={layout} className={ext ? 'mt-3.5' : 'mt-6'} data-testid="deposit-receipt">
+          <DepositFactRow
+            label={t('depositFlowBridgeFee')}
+            token={bridgeFee.kind === 'amount' ? { faucetId: sourceToken.logoFaucetId } : undefined}
+            data-testid="deposit-receipt-fee"
+          >
+            <DepositFeeValue fee={bridgeFee} symbol={sourceToken.symbol} minusSign={bridgeFeeDeducted} />
+          </DepositFactRow>
+          <DepositFactRow label={t('route')} data-testid="deposit-receipt-route">
+            {routeName}
+            {routeCount > 1 && (
+              <button
+                type="button"
+                aria-haspopup="dialog"
+                onClick={() => {
+                  hapticLight();
+                  onChangeRoute();
+                }}
+                className={s.CHG}
+                data-testid="deposit-route-change"
+              >
+                {t('depositFlowChange')}
+                <Icon name={IconName.ChevronDown} fill="currentColor" aria-hidden="true" className={s.ICON_12} />
+              </button>
+            )}
+          </DepositFactRow>
           {arrivesIn !== undefined && (
-            <div className={cn(row, s.RULE_TOP)} data-testid="deposit-receipt-arrival">
-              <span className={s.ROW_LABEL}>{t('depositFlowArrivesIn')}</span>
-              <b className={s.RC3_VALUE}>{arrivesIn}</b>
-            </div>
+            <DepositFactRow label={t('depositFlowArrivesIn')} data-testid="deposit-receipt-arrival">
+              {arrivesIn}
+            </DepositFactRow>
           )}
           {relayFeeEstimate !== undefined && (
-            <div className={cn(row, s.RULE_TOP)} data-testid="deposit-receipt-relay-fee-estimate">
-              <span className={s.ROW_LABEL}>{t('depositFlowRelayFeeEstimate')}</span>
-              <b className={s.RC3_VALUE}>
-                <DepositFeeValue fee={relayFeeEstimate} symbol={sourceToken.symbol} />
-              </b>
-            </div>
+            <DepositFactRow
+              label={t('depositFlowRelayFeeEstimate')}
+              token={relayFeeEstimate.kind === 'amount' ? { faucetId: sourceToken.logoFaucetId } : undefined}
+              data-testid="deposit-receipt-relay-fee-estimate"
+            >
+              <DepositFeeValue fee={relayFeeEstimate} symbol={sourceToken.symbol} />
+            </DepositFactRow>
           )}
           {relayFee === undefined ? (
-            <div className={cn(row, s.RULE_TOP)} data-testid="deposit-receipt-gas">
-              <span className={s.ROW_LABEL}>{t('depositFlowNetworkGas')}</span>
-              <b className={s.RC3_VALUE}>{networkGas ?? t('depositFlowPaidByBread')}</b>
-            </div>
+            <DepositFactRow label={t('depositFlowNetworkGas')} data-testid="deposit-receipt-gas">
+              {networkGas ?? t('depositFlowPaidByBread')}
+            </DepositFactRow>
           ) : (
-            <div className={cn(row, s.RULE_TOP)} data-testid="deposit-receipt-relay-fee">
-              <span className={s.ROW_LABEL}>{relayFeeLabel ?? t('depositFlowRelayFee')}</span>
-              <b className={s.RC3_VALUE}>
-                <DepositFeeValue fee={relayFee} symbol={sourceToken.symbol} minusSign={bridgeFeeDeducted} />
-              </b>
-            </div>
+            <DepositFactRow
+              label={relayFeeLabel ?? t('depositFlowRelayFee')}
+              token={relayFee.kind === 'amount' ? { faucetId: sourceToken.logoFaucetId } : undefined}
+              data-testid="deposit-receipt-relay-fee"
+            >
+              <DepositFeeValue fee={relayFee} symbol={sourceToken.symbol} minusSign={bridgeFeeDeducted} />
+            </DepositFactRow>
           )}
           <div className={cn(s.TOT, ext && s.TOT_EXT)} data-testid="deposit-receipt-total">
             <span className={s.TOT_LABEL}>{t('depositFlowYouReceive')}</span>
             <b className={s.TOT_VALUE}>
               <span
-                className={cn(totalText.length > LONG_TOTAL_CHARS && s.TOT_VALUE_LONG)}
+                className={cn(
+                  'inline-flex items-center gap-2',
+                  totalText.length > LONG_TOTAL_CHARS && s.TOT_VALUE_LONG
+                )}
                 data-testid="deposit-receipt-total-amount"
               >
+                <TokenLogo faucetId={receivedToken.logoFaucetId} size="sm" className="shrink-0" />
                 {received ? (
                   <DepositAmount value={received} symbol={receivedToken.symbol} rounding="down" />
                 ) : (
@@ -273,7 +282,7 @@ export const DepositAmountView: React.FC<DepositAmountViewProps> = ({
               <small className={s.TOT_SMALL}>{receivedUsdText}</small>
             </b>
           </div>
-        </div>
+        </DepositFactCard>
 
         <div className={cn(s.BODY_STACK, 'pt-4')}>
           {field}

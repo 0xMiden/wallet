@@ -21,7 +21,7 @@ import { EXPLORE_FILTERS, getExploreCategoryGroup } from 'lib/dapp-browser/explo
 import { hapticLight } from 'lib/mobile/haptics';
 import { cn } from 'lib/ui/util';
 
-import { AppIcon, AppName, appTint } from './AppIcon';
+import { AppIcon, AppName, appTint, isRemoteIconUrl } from './AppIcon';
 
 export interface FeaturedCardProps {
   item: ExploreItem;
@@ -62,7 +62,8 @@ export function isLightColor(hex: string): boolean {
 export const FeaturedCard: FC<FeaturedCardProps> = ({ item, headline, onOpen, look = 'spotlight', className }) => {
   const { t } = useTranslation();
   const { press } = useExploreMotion();
-  const [markBroken, setMarkBroken] = useState(false);
+  const [brokenMark, setBrokenMark] = useState<string | null>(null);
+  const markBroken = Boolean(item.icon) && brokenMark === item.icon;
   const brand = item.brandColor ?? appTint(item.url);
   const group = getExploreCategoryGroup(item.category);
   const categoryKey = EXPLORE_FILTERS.find(filter => filter.id === group)?.labelKey;
@@ -80,7 +81,7 @@ export const FeaturedCard: FC<FeaturedCardProps> = ({ item, headline, onOpen, lo
         data-testid="explore-featured-card"
         data-dapp-url={item.url}
         className={cn(
-          'flex w-full flex-col overflow-hidden rounded-[18px] bg-page text-left face-heading outline-none ring-1 ring-hairline ring-inset',
+          'flex w-full flex-col overflow-hidden rounded-2xl border border-hairline bg-page text-left face-heading outline-none',
           'focus-visible:ring-2 focus-visible:ring-accent-primary focus-visible:ring-offset-2 focus-visible:ring-offset-page',
           className
         )}
@@ -96,7 +97,9 @@ export const FeaturedCard: FC<FeaturedCardProps> = ({ item, headline, onOpen, lo
               src={item.icon}
               alt=""
               draggable={false}
-              onError={() => setMarkBroken(true)}
+              crossOrigin={isRemoteIconUrl(item.icon) ? 'anonymous' : undefined}
+              referrerPolicy={isRemoteIconUrl(item.icon) ? 'no-referrer' : undefined}
+              onError={() => setBrokenMark(item.icon ?? null)}
               className="absolute -top-6.5 -right-5.5 size-42.5 -rotate-12 rounded-[28px] object-cover shadow-raised"
             />
           )}
@@ -143,7 +146,9 @@ export const FeaturedCard: FC<FeaturedCardProps> = ({ item, headline, onOpen, lo
           alt=""
           aria-hidden="true"
           draggable={false}
-          onError={() => setMarkBroken(true)}
+          crossOrigin={isRemoteIconUrl(item.icon) ? 'anonymous' : undefined}
+          referrerPolicy={isRemoteIconUrl(item.icon) ? 'no-referrer' : undefined}
+          onError={() => setBrokenMark(item.icon ?? null)}
           className="absolute -right-10 bottom-10 h-56 w-56 -rotate-12 rounded-4xl object-cover shadow-raised"
         />
       )}

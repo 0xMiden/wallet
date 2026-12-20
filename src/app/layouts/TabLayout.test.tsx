@@ -292,12 +292,19 @@ describe('TabLayout — active tab derivation (activeTabFromPath)', () => {
     expect(screen.getByTestId('bottom-nav')).toHaveAttribute('data-active', 'explore');
   });
 
+  it.each(['/history', '/history/program-1'])('maps %s to the activity tab', path => {
+    mockLocation.pathname = path;
+    renderLayout();
+    expect(screen.getByTestId('bottom-nav')).toHaveAttribute('data-active', 'activity');
+  });
+
+  // Markets is a pushed page from the topbar now, not a tab: its routes light no tab of their own.
   it.each(['/markets', '/markets/spot', '/markets/perps', '/markets/predictions', '/predictions', '/perps'])(
-    'maps %s to the markets tab',
+    'does not treat %s as a tab (falls back to home)',
     path => {
       mockLocation.pathname = path;
       renderLayout();
-      expect(screen.getByTestId('bottom-nav')).toHaveAttribute('data-active', 'markets');
+      expect(screen.getByTestId('bottom-nav')).toHaveAttribute('data-active', 'home');
     }
   );
 
@@ -360,11 +367,11 @@ describe('TabLayout — active action derivation (activeActionFromPath)', () => 
 });
 
 describe('TabLayout — action bar visibility (showActionBar)', () => {
-  it('renders the action bar, topbar Activity button, and HomePanes for home-group routes', () => {
+  it('renders the action bar, topbar Markets button, and HomePanes for home-group routes', () => {
     mockLocation.pathname = '/send';
     renderLayout();
     expect(screen.getByTestId('action-bar')).toBeInTheDocument();
-    expect(screen.getByTestId('topbar-activity-button')).toBeInTheDocument();
+    expect(screen.getByTestId('topbar-markets-button')).toBeInTheDocument();
     const band = screen.getByTestId('action-bar').closest('[data-home-actions="true"]')!;
     expect(band.className).toBe('shrink-0 relative z-10 pb-2');
     expect(screen.getByTestId('home-panes')).toBeInTheDocument();
@@ -384,7 +391,7 @@ describe('TabLayout — action bar visibility (showActionBar)', () => {
     mockPlatform.isMobile = true;
     const { unmount } = renderLayout();
     expect(screen.getByTestId('action-bar').closest('[data-home-actions="true"]')).toHaveClass('bg-action-bar');
-    expect(screen.getByTestId('topbar-activity-button')).toHaveClass('size-11', 'bg-fill');
+    expect(screen.getByTestId('topbar-markets-button')).toHaveClass('size-11', 'bg-fill');
     unmount();
 
     mockPlatform.isMobile = false;
@@ -396,7 +403,7 @@ describe('TabLayout — action bar visibility (showActionBar)', () => {
     mockLocation.pathname = '/browser';
     renderLayout();
     expect(screen.queryByTestId('action-bar')).toBeNull();
-    expect(screen.queryByTestId('topbar-activity-button')).toBeNull();
+    expect(screen.queryByTestId('topbar-markets-button')).toBeNull();
     expect(screen.queryByTestId('home-panes')).toBeNull();
     expect(screen.getByTestId('child-content')).toBeInTheDocument();
   });
@@ -431,14 +438,14 @@ describe('TabLayout — compact fullscreen launcher placement', () => {
 });
 
 describe('TabLayout — tabs list composition', () => {
-  it('shows Home, Markets, Explore, and Me (4 tabs) even when Perps and Predictions are disabled', () => {
+  it('shows Home, Activity, Explore, and Me (4 tabs) even when Perps and Predictions are disabled', () => {
     mockPlatform.isExtension = false;
     renderLayout();
     const ids = Array.from(screen.getByTestId('bottom-nav').querySelectorAll('[data-testid^="nav-"]')).map(el =>
       el.getAttribute('data-testid')
     );
-    expect(ids).toEqual(['nav-home', 'nav-markets', 'nav-explore', 'nav-me', 'nav-unknown']);
-    expect(screen.queryByTestId('nav-activity')).not.toBeInTheDocument();
+    expect(ids).toEqual(['nav-home', 'nav-activity', 'nav-explore', 'nav-me', 'nav-unknown']);
+    expect(screen.queryByTestId('nav-markets')).not.toBeInTheDocument();
   });
 
   // Explore opens its dApps in new browser tabs there (BrowserScreen).
@@ -449,11 +456,11 @@ describe('TabLayout — tabs list composition', () => {
     const ids = Array.from(screen.getByTestId('bottom-nav').querySelectorAll('[data-testid^="nav-"]')).map(el =>
       el.getAttribute('data-testid')
     );
-    expect(ids).toEqual(['nav-home', 'nav-markets', 'nav-explore', 'nav-me', 'nav-unknown']);
+    expect(ids).toEqual(['nav-home', 'nav-activity', 'nav-explore', 'nav-me', 'nav-unknown']);
     expect(screen.getByTestId('bottom-nav').parentElement).toHaveClass('px-4');
   });
 
-  it('localizes every tab label including markets for BottomNav', () => {
+  it('localizes every tab label including activity for BottomNav', () => {
     mockPlatform.isExtension = false;
     mockPerpsAvailability.canOpenPerps = true;
     mockPredictionsAvailability.canOpenPredictions = true;
@@ -461,7 +468,7 @@ describe('TabLayout — tabs list composition', () => {
     try {
       renderLayout();
       expect(screen.getByTestId('nav-home')).toHaveTextContent('translated:home');
-      expect(screen.getByTestId('nav-markets')).toHaveTextContent('translated:markets');
+      expect(screen.getByTestId('nav-activity')).toHaveTextContent('translated:activity');
       expect(screen.getByTestId('nav-explore')).toHaveTextContent('translated:explore');
       expect(screen.getByTestId('nav-me')).toHaveTextContent('translated:profile');
     } finally {
@@ -479,31 +486,33 @@ describe('TabLayout — tabs list composition', () => {
     expect(screen.getByTestId('action-swap')).toHaveTextContent('swap');
   });
 
-  it('marks the topbar Activity button unread when unread, and shows the unread dot on Home tab only off-Home', () => {
+  it('marks the Activity tab unread on every tab, and never the Home tab or the topbar Markets button', () => {
     mockHasUnread.value = true;
     mockLocation.pathname = '/';
     const { rerender } = renderLayout();
-    expect(screen.getByTestId('topbar-activity-button')).toHaveAttribute('aria-label', 'activity, activityUnread');
-    expect(screen.getByTestId('topbar-activity-unread')).toBeInTheDocument();
+    expect(screen.getByTestId('topbar-markets-button')).toHaveAttribute('aria-label', 'markets');
+    expect(screen.getByTestId('nav-activity')).toHaveAttribute('data-dot', 'true');
+    expect(screen.getByTestId('nav-activity')).toHaveAttribute('data-dot-label', 'activityUnread');
     expect(screen.getByTestId('nav-home')).toHaveAttribute('data-dot', 'false');
 
     mockLocation.pathname = '/browser';
     rerender(<TabLayout>{<div data-testid="child-content" />}</TabLayout>);
-    expect(screen.getByTestId('nav-home')).toHaveAttribute('data-dot', 'true');
-    expect(screen.getByTestId('nav-home')).toHaveAttribute('data-dot-label', 'activityUnread');
+    expect(screen.getByTestId('nav-activity')).toHaveAttribute('data-dot', 'true');
+    expect(screen.getByTestId('nav-home')).toHaveAttribute('data-dot', 'false');
   });
 
-  it('leaves topbar Activity and Home tab unmarked once nothing is unread', () => {
+  it('leaves the Activity and Home tabs unmarked once nothing is unread', () => {
     mockHasUnread.value = false;
     mockUnreadBadges.value = false;
     mockLocation.pathname = '/browser';
     const { rerender } = renderLayout();
     expect(screen.getByTestId('nav-home')).toHaveAttribute('data-dot', 'false');
+    expect(screen.getByTestId('nav-activity')).toHaveAttribute('data-dot', 'false');
 
     mockLocation.pathname = '/';
     rerender(<TabLayout>{<div data-testid="child-content" />}</TabLayout>);
-    expect(screen.getByTestId('topbar-activity-button')).toHaveAttribute('aria-label', 'activity');
-    expect(screen.queryByTestId('topbar-activity-unread')).not.toBeInTheDocument();
+    expect(screen.getByTestId('topbar-markets-button')).toHaveAttribute('aria-label', 'markets');
+    expect(screen.getByTestId('nav-activity')).toHaveAttribute('data-dot', 'false');
   });
 });
 
@@ -593,16 +602,16 @@ describe('TabLayout — tab change handling (handleTabChange)', () => {
     expect(mockNavigate).toHaveBeenCalledWith('/me', HistoryAction.Push, 'bottom_nav');
   });
 
-  it('pushes /history with haptic and discovery telemetry when clicking topbar Activity button', () => {
+  it('pushes /markets with haptic and discovery telemetry when clicking topbar Markets button', () => {
     mockLocation.pathname = '/';
     renderLayout();
-    fireEvent.click(screen.getByTestId('topbar-activity-button'));
+    fireEvent.click(screen.getByTestId('topbar-markets-button'));
     expect(mockHaptic).toHaveBeenCalledTimes(1);
-    expect(mockNavigate).toHaveBeenCalledWith('/history', HistoryAction.Push, 'home_actions');
+    expect(mockNavigate).toHaveBeenCalledWith('/markets', HistoryAction.Push, 'home_actions');
     expect(jest.mocked(request).mock.calls.map(([message]) => 'event' in message && message.event)).toContainEqual(
       expect.objectContaining({
         phase: 'discovery',
-        feature: 'activity',
+        feature: 'markets',
         entryPoint: 'home_actions',
         discoveryAction: 'selected'
       })
@@ -861,13 +870,13 @@ describe('TabLayout mobile navbar presentation', () => {
       const navigation = within(screen.getByTestId('bottom-nav')).getByRole('navigation');
       expect(navigation).toHaveClass('mt-1', 'p-0.5');
       const navbar = within(navigation);
-      for (const name of ['home', 'markets', 'explore', 'profile']) {
+      for (const name of ['home', 'activity', 'explore', 'profile']) {
         const button = navbar.getByRole('button', { name });
         expect(button).toBeVisible();
         expect(button).toBeEnabled();
       }
-      fireEvent.click(navbar.getByRole('button', { name: 'markets' }));
-      expect(mockNavigate).toHaveBeenCalledWith('/markets', HistoryAction.Push, 'bottom_nav');
+      fireEvent.click(navbar.getByRole('button', { name: 'activity' }));
+      expect(mockNavigate).toHaveBeenCalledWith('/history', HistoryAction.Push, 'bottom_nav');
     } finally {
       mockRealBottomNav = false;
     }
@@ -1251,25 +1260,18 @@ describe('TabLayout — mount fade and tab panes', () => {
     expect(paneOf('explore')).toHaveStyle({ visibility: 'hidden' });
   });
 
-  it('unifies /markets, /perps, and /predictions under the single markets pane without separate venue panes', () => {
-    mockPerpsAvailability.canOpenPerps = true;
-    mockPredictionsAvailability.canOpenPredictions = true;
-    mockLocation.pathname = '/predictions';
-    const { rerender } = renderLayout(<div data-testid="predictions-pane" />);
-    expect(screen.getByTestId('predictions-pane')).toBeInTheDocument();
-    expect(paneOf('markets')).not.toBeNull();
-    expect(paneOf('predictions')).toBeNull();
+  it('puts /history and /history/:programId under the single activity pane, with no markets pane', () => {
+    mockLocation.pathname = '/history';
+    const { rerender } = renderLayout(<div data-testid="history-pane" />);
+    expect(screen.getByTestId('history-pane')).toBeInTheDocument();
+    expect(paneOf('activity')).not.toBeNull();
+    expect(paneOf('history')).toBeNull();
 
-    mockLocation.pathname = '/perps';
-    rerender(<TabLayout>{<div data-testid="perps-pane" />}</TabLayout>);
-    expect(screen.getByTestId('perps-pane')).toBeInTheDocument();
-    expect(paneOf('markets')).not.toBeNull();
-    expect(paneOf('perps')).toBeNull();
-
-    mockLocation.pathname = '/markets';
-    rerender(<TabLayout>{<div data-testid="markets-pane" />}</TabLayout>);
-    expect(screen.getByTestId('markets-pane')).toBeInTheDocument();
-    expect(paneOf('markets')).not.toBeNull();
+    mockLocation.pathname = '/history/program-1';
+    rerender(<TabLayout>{<div data-testid="program-history-pane" />}</TabLayout>);
+    expect(screen.getByTestId('program-history-pane')).toBeInTheDocument();
+    expect(paneOf('activity')).not.toBeNull();
+    expect(paneOf('markets')).toBeNull();
   });
 
   // Every route PageRouter wraps in TabLayout. A tab that lights up in the nav without a pane shows a
@@ -1280,10 +1282,8 @@ describe('TabLayout — mount fade and tab panes', () => {
     ['/receive', 'home'],
     ['/earn', 'home'],
     ['/swap', 'home'],
-    ['/markets', 'markets'],
-    ['/markets/perps', 'markets'],
-    ['/perps', 'markets'],
-    ['/predictions', 'markets'],
+    ['/history', 'activity'],
+    ['/history/program-1', 'activity'],
     ['/browser', 'explore'],
     ['/me', 'me']
   ])('renders %s in a visible, interactive %s pane', (pathname, tab) => {
@@ -1437,63 +1437,49 @@ it('marks Profile unread independently from Activity', () => {
   renderLayout();
   expect(screen.getByTestId('nav-me')).toHaveAttribute('data-dot', 'true');
   expect(screen.getByTestId('nav-me')).toHaveAttribute('data-dot-label', 'activityUnread');
-  expect(screen.queryByTestId('topbar-activity-unread')).not.toBeInTheDocument();
+  expect(screen.getByTestId('nav-activity')).toHaveAttribute('data-dot', 'false');
 });
 
-describe('TabLayout - unified Markets tab integration', () => {
-  it('places Markets between Home and Explore with relaxed padding across 4 tabs', () => {
+describe('TabLayout - Activity tab integration', () => {
+  it('places Activity between Home and Explore with relaxed padding across 4 tabs', () => {
     mockPerpsAvailability.canOpenPerps = true;
     mockPredictionsAvailability.canOpenPredictions = true;
     renderLayout();
 
     const nav = screen.getByTestId('bottom-nav');
     const ids = Array.from(nav.querySelectorAll('[data-testid^="nav-"]')).map(el => el.getAttribute('data-testid'));
-    expect(ids).toEqual(['nav-home', 'nav-markets', 'nav-explore', 'nav-me', 'nav-unknown']);
+    expect(ids).toEqual(['nav-home', 'nav-activity', 'nav-explore', 'nav-me', 'nav-unknown']);
     expect(nav.parentElement).toHaveClass('px-4');
     expect(nav.parentElement).not.toHaveClass('px-2.5');
   });
 
-  it('maps /perps routes to the markets tab, navigates to /markets, and dispatches markets-tab-reset on re-tap', () => {
-    mockPerpsAvailability.canOpenPerps = true;
-    mockLocation.pathname = '/perps';
-    renderLayout();
-
-    expect(screen.getByTestId('bottom-nav')).toHaveAttribute('data-active', 'markets');
-
-    const resetSpy = jest.fn();
-    window.addEventListener('markets-tab-reset', resetSpy);
-    try {
-      fireEvent.click(screen.getByTestId('nav-markets'));
-      expect(mockHaptic).toHaveBeenCalledTimes(1);
-      expect(resetSpy).toHaveBeenCalledTimes(1);
-      expect(mockNavigate).toHaveBeenCalledWith('/markets', HistoryAction.Push, 'bottom_nav');
-    } finally {
-      window.removeEventListener('markets-tab-reset', resetSpy);
-    }
-  });
-
-  it('maps /markets routes to markets tab, navigates from Home, and dispatches markets-tab-reset on re-tap', () => {
-    mockPredictionsAvailability.canOpenPredictions = true;
+  it('maps /history routes to the activity tab, navigates there from Home, and re-tap is a silent no-op', () => {
     mockLocation.pathname = '/';
     const { rerender } = renderLayout();
 
-    fireEvent.click(screen.getByTestId('nav-markets'));
+    fireEvent.click(screen.getByTestId('nav-activity'));
     expect(mockHaptic).toHaveBeenCalledTimes(1);
-    expect(mockNavigate).toHaveBeenCalledWith('/markets', HistoryAction.Push, 'bottom_nav');
+    expect(mockNavigate).toHaveBeenCalledWith('/history', HistoryAction.Push, 'bottom_nav');
 
     mockNavigate.mockClear();
     mockHaptic.mockClear();
-    mockLocation.pathname = '/markets';
+    mockLocation.pathname = '/history';
     rerender(<TabLayout>{<div data-testid="child-content" />}</TabLayout>);
-    expect(screen.getByTestId('bottom-nav')).toHaveAttribute('data-active', 'markets');
+    expect(screen.getByTestId('bottom-nav')).toHaveAttribute('data-active', 'activity');
 
+    fireEvent.click(screen.getByTestId('nav-activity'));
+    expect(mockHaptic).not.toHaveBeenCalled();
+    expect(mockNavigate).not.toHaveBeenCalled();
+  });
+
+  it('no longer dispatches markets-tab-reset from the tab bar', () => {
+    mockLocation.pathname = '/history';
+    renderLayout();
     const resetSpy = jest.fn();
     window.addEventListener('markets-tab-reset', resetSpy);
     try {
-      fireEvent.click(screen.getByTestId('nav-markets'));
-      expect(mockHaptic).toHaveBeenCalledTimes(1);
-      expect(resetSpy).toHaveBeenCalledTimes(1);
-      expect(mockNavigate).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByTestId('nav-activity'));
+      expect(resetSpy).not.toHaveBeenCalled();
     } finally {
       window.removeEventListener('markets-tab-reset', resetSpy);
     }

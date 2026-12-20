@@ -10,7 +10,6 @@ import { ReactComponent as ChevronRightIcon } from 'app/icons/v2/chevron-right-l
 import { ReviewLayout } from 'components/review';
 import { SwapOrderTypeTag } from 'components/SwapOrderTypeTag';
 import { SwapTokenInfoButton } from 'components/SwapTokenInfoSheet';
-import { Toggle } from 'components/Toggle';
 import { TokenLogo } from 'components/TokenLogo';
 import { TokenUsdValue } from 'components/TokenUsdValue';
 import { AnimatedNumber } from 'components/ui/AnimatedNumber';
@@ -20,6 +19,7 @@ import { Notice } from 'components/ui/Notice';
 import { SegmentedControl } from 'components/ui/SegmentedControl';
 import { SwipeToConfirm } from 'components/ui/SwipeToConfirm';
 import { TextField } from 'components/ui/TextField';
+import { Toggle } from 'components/ui/Toggle';
 import { TokenAmount } from 'components/ui/TokenAmount';
 import { usePreset } from 'lib/animation';
 import { formatAmountDisplay } from 'lib/i18n/amount-display';
@@ -316,7 +316,7 @@ export const ReviewSwap: React.FC<ReviewSwapProps> = ({
           <TokenLogo faucetId={requestToken.faucetId} size="xl" className="size-12!" />
         </span>
       </div>
-      <h2 className="mt-3.5 text-title-tab text-ink [overflow-wrap:anywhere]">
+      <h2 className="mt-3.5 text-hero-value text-ink [overflow-wrap:anywhere]">
         {t(privateOrdersEnabled && orderType === 'private' ? 'swapReviewHeadlinePrivate' : 'swapReviewHeadline', {
           offer: `${payShown} ${offerLabel}`,
           request: `${receiveShown} ${requestLabel}`
@@ -589,18 +589,17 @@ export const ReviewSwap: React.FC<ReviewSwapProps> = ({
               <Toggle
                 data-testid="swap-auto-consume"
                 accent="swap"
-                value={autoConsume}
-                onChangeValue={onAutoConsumeChange}
+                checked={autoConsume}
+                onCheckedChange={onAutoConsumeChange}
                 disabled={submitting}
                 aria-label={t('swapAutoConsume')}
-                className="!h-8 !w-16 !px-1.5 [&>div]:!h-5 [&>div]:!w-5"
               />
             </DetailRow>
           </div>
           <p className="mt-2 text-caption text-muted" data-testid="swap-expiry-note">
             {t('swapExpiryNote', { amount: `${offerAmount} ${offerLabel}` })}
           </p>
-          {submitError && <p className="select-text pt-2 text-sm font-medium text-status-negative">{submitError}</p>}
+          {submitError && <p className="select-text pt-2 text-sm font-medium text-negative-ink">{submitError}</p>}
         </div>
       </ReviewLayout>
       {/* The shared Drawer closes itself on a mobile back, in the overlay tier, before the flow's own handler. */}

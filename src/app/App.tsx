@@ -41,6 +41,7 @@ import { setOperationTransport } from 'lib/telemetry/report-operation';
 import { DialogsProvider } from 'lib/ui/dialog';
 import { AppKitProvider } from 'lib/walletconnect/appkit';
 import * as Woozie from 'lib/woozie';
+import { BadgeEarnedSheet } from 'screens/badges/BadgeEarnedSheet';
 import { PendingDepositArrivalWatcher } from 'screens/deposit-flow/PendingDepositArrivalWatcher';
 import { RedPacketClaimPrompt } from 'screens/red-packets/RedPacketClaimPrompt';
 import '../i18n';
@@ -65,7 +66,7 @@ const RELAY_SURFACE: Record<WindowType, RelaySurface> = {
   [WindowType.SidePanel]: 'sidepanel'
 };
 
-const APP_FONT = { name: 'Inter', weights: [300, 400, 500, 600], className: 'antialiased font-inter' };
+const APP_FONT = { name: 'Allo', weights: [400, 500, 600, 700], className: 'antialiased font-inter' };
 
 export function preloadAppPresentation() {
   return Promise.all([preloadI18N(), preloadFonts(APP_FONT)]);
@@ -139,6 +140,9 @@ const App: FC<AppProps> = ({ env }) => {
                                   <OpenLinkPrompt />
                                   <BreadConnectPrompt />
                                   <RedPacketClaimPrompt />
+                                  <Suspense fallback={null}>
+                                    <BadgeEarnedSheet />
+                                  </Suspense>
                                   <PageRouter />
                                 </UpdateNotificationProvider>
                               </DappBrowserProvider>
@@ -150,6 +154,9 @@ const App: FC<AppProps> = ({ env }) => {
                                 <GuardianRecoveryProvider />
                                 <PendingDepositArrivalWatcher />
                                 <RedPacketClaimPrompt />
+                                <Suspense fallback={null}>
+                                  <BadgeEarnedSheet />
+                                </Suspense>
                                 <PageRouter />
                               </UpdateNotificationProvider>
                             )}

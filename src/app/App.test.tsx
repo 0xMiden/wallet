@@ -155,9 +155,14 @@ jest.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key })
 }));
 
+const mockAwaitFontsProps = jest.fn();
 jest.mock('app/a11y/AwaitFonts', () => ({
   __esModule: true,
-  default: ({ children }: { children?: React.ReactNode }) => <>{children}</>
+  preloadFonts: jest.fn(),
+  default: ({ children, ...props }: { children?: React.ReactNode; name?: string; weights?: number[] }) => {
+    mockAwaitFontsProps(props);
+    return <>{children}</>;
+  }
 }));
 
 jest.mock('app/a11y/BootAnimation', () => ({
@@ -252,6 +257,9 @@ jest.mock('app/templates/OpenLinkPrompt', () => ({
 
 jest.mock('app/templates/BreadConnectPrompt', () => ({
   BreadConnectPrompt: () => <div data-testid="bread-connect-prompt" />
+}));
+jest.mock('screens/badges/BadgeEarnedSheet', () => ({
+  BadgeEarnedSheet: () => null
 }));
 jest.mock('screens/red-packets/RedPacketClaimPrompt', () => ({
   RedPacketClaimPrompt: () => <div data-testid="red-packet-claim-prompt" />
@@ -606,6 +614,14 @@ describe('app/App', () => {
       await renderApp({ windowType: WindowType.Popup, confirmWindow: true });
 
       expect(jest.mocked(initFeatureEligibility)).toHaveBeenCalledTimes(2);
+    });
+
+    it('awaits Allo without Inter weight 300 on startup', async () => {
+      mockAwaitFontsProps.mockClear();
+      await renderApp({ windowType: WindowType.FullPage, confirmWindow: false });
+      expect(mockAwaitFontsProps).toHaveBeenCalledWith(
+        expect.objectContaining({ name: 'Allo', weights: [400, 500, 600, 700] })
+      );
     });
   });
 

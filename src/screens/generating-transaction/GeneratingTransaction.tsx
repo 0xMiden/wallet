@@ -812,7 +812,7 @@ export const GeneratingTransaction: React.FC<GeneratingTransactionProps> = ({
               </Button>
             )}
             {retryError && (
-              <p role="alert" className="text-center text-sm text-status-negative">
+              <p role="alert" className="text-center text-sm text-negative-ink">
                 {retryError}
               </p>
             )}

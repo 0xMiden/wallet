@@ -14,8 +14,8 @@ import { bridgeStatusOf, earnDepositSettlementOf, isFaucetRequest, TRANSACTION_C
 
 /**
  * Slate square behind the white swap glyph for bridge rows, and the accent for a Guardian op.
- * The same value the activity list paints on those rows (`bg-[#777487]`, HistoryView) — keep them
- * in sync, so a row's icon and its detail page's section rule are one colour.
+ * The `--tx-bridge` token the activity list paints on those rows (`bg-tx-bridge`, HistoryView),
+ * so a row's icon and its detail page's section rule are one colour.
  *
  * Read from `TRANSACTION_COLORS` rather than spelled out again: the bridge progress and receipt
  * screens tint their summary arrow with it, and they cannot import this module without pulling
@@ -61,16 +61,16 @@ export const getTransactionIconBackgroundColor = (entry: IHistoryEntry): string 
   // Checked first (#1250): a row the wallet cannot rule out as landed is not the grey
   // cancelled or red failed look, whatever the row's txType.
   if (entry.isUnconfirmed) return 'var(--status-pending)';
-  if (entry.isCancelled) return '#9E9E9E';
-  if (entry.transactionIcon === 'FAILED') return '#CC5D5D';
+  if (entry.isCancelled) return 'var(--tx-other)';
+  if (entry.transactionIcon === 'FAILED') return 'var(--status-negative)';
 
   if (entry.txType === 'bridged-send' || entry.bridgeInProvider) {
     switch (bridgeStatusOf(entry)) {
       case 'failed':
-        return '#CC5D5D';
+        return 'var(--status-negative)';
       // An expired deposit got no funds, so nothing failed: the grey of a cancelled row.
       case 'expired':
-        return '#9E9E9E';
+        return 'var(--tx-other)';
       default:
         return SLATE_ICON_BG;
     }
@@ -83,7 +83,7 @@ export const getTransactionIconBackgroundColor = (entry: IHistoryEntry): string 
 
   // Earn rows keep the Earn accent across states; any failed earn leg goes red.
   if (entry.txType === 'earn-deposit' || entry.txType === 'earn-withdraw') {
-    return isEarnRowFailed(entry) ? '#CC5D5D' : 'var(--tx-earn)';
+    return isEarnRowFailed(entry) ? 'var(--status-negative)' : 'var(--tx-earn)';
   }
 
   if (isFaucetRequest(entry)) return TRANSACTION_COLORS.faucet;
@@ -111,7 +111,7 @@ const TransactionIcon: FC<TransactionIconProps> = ({ entry, size = 'sm' }) => {
   // not the grey cancelled or red failed look, whatever the row's txType.
   if (entry.isUnconfirmed) {
     return (
-      <div className={`${config.container} rounded-10 flex items-center justify-center bg-status-pending`}>
+      <div className={`${config.container} rounded-full flex items-center justify-center bg-status-pending`}>
         <PendingIcon className={`${config.sendIcon} ${whiteIconClass}`} />
       </div>
     );
@@ -119,7 +119,7 @@ const TransactionIcon: FC<TransactionIconProps> = ({ entry, size = 'sm' }) => {
 
   if (entry.isCancelled) {
     return (
-      <div className={`${config.container} rounded-10 flex items-center justify-center bg-gray-400`}>
+      <div className={`${config.container} rounded-full flex items-center justify-center bg-tx-other`}>
         <FailedCrossIcon className={config.sendIcon} />
       </div>
     );
@@ -129,9 +129,9 @@ const TransactionIcon: FC<TransactionIconProps> = ({ entry, size = 'sm' }) => {
     const bridgeStatus = bridgeStatusOf(entry);
     if (bridgeStatus === 'failed' || bridgeStatus === 'expired') {
       // An expired deposit got no funds, so nothing failed: the grey of a cancelled row, not the red of a failure.
-      const background = bridgeStatus === 'expired' ? 'bg-gray-400' : 'bg-status-negative';
+      const background = bridgeStatus === 'expired' ? 'bg-tx-other' : 'bg-status-negative';
       return (
-        <div className={`${config.container} rounded-10 flex items-center justify-center ${background}`}>
+        <div className={`${config.container} rounded-full flex items-center justify-center ${background}`}>
           <Icon
             name={IconName.Close}
             size={size === 'lg' ? 'lg' : 'sm'}
@@ -144,7 +144,7 @@ const TransactionIcon: FC<TransactionIconProps> = ({ entry, size = 'sm' }) => {
 
     return (
       <div
-        className={`${config.container} rounded-10 flex items-center justify-center`}
+        className={`${config.container} rounded-full flex items-center justify-center`}
         style={{ backgroundColor: SLATE_ICON_BG }}
       >
         <SwapIcon className={config.icon} />
@@ -159,13 +159,13 @@ const TransactionIcon: FC<TransactionIconProps> = ({ entry, size = 'sm' }) => {
   if (entry.txType === 'earn-deposit' || entry.txType === 'earn-withdraw') {
     if (isEarnRowFailed(entry)) {
       return (
-        <div className={`${config.container} rounded-10 flex items-center justify-center bg-status-negative`}>
+        <div className={`${config.container} rounded-full flex items-center justify-center bg-status-negative`}>
           <FailedCrossIcon className={config.sendIcon} />
         </div>
       );
     }
     return (
-      <div className={`${config.container} rounded-10 flex items-center justify-center bg-tx-earn`}>
+      <div className={`${config.container} rounded-full flex items-center justify-center bg-tx-earn`}>
         <Icon
           name={IconName.Earn}
           size={size === 'lg' ? 'lg' : 'sm'}
@@ -184,14 +184,14 @@ const TransactionIcon: FC<TransactionIconProps> = ({ entry, size = 'sm' }) => {
   if (isGuardianOp(entry.txType)) {
     if (entry.transactionIcon === 'FAILED') {
       return (
-        <div className={`${config.container} rounded-10 flex items-center justify-center bg-[#CC5D5D]`}>
+        <div className={`${config.container} rounded-full flex items-center justify-center bg-status-negative`}>
           <FailedCrossIcon className={config.sendIcon} />
         </div>
       );
     }
     return (
       <div
-        className={`${config.container} rounded-10 flex items-center justify-center`}
+        className={`${config.container} rounded-full flex items-center justify-center`}
         style={{ backgroundColor: SLATE_ICON_BG }}
       >
         <Icon name={IconName.Key} size={size === 'lg' ? 'lg' : 'sm'} fill="currentColor" className="text-pure-white" />
@@ -223,7 +223,7 @@ const TransactionIcon: FC<TransactionIconProps> = ({ entry, size = 'sm' }) => {
   switch (entry.transactionIcon) {
     case 'FAILED':
       return (
-        <div className={`${config.container} rounded-10 flex items-center justify-center bg-[#CC5D5D]`}>
+        <div className={`${config.container} rounded-full flex items-center justify-center bg-status-negative`}>
           <FailedCrossIcon className={config.sendIcon} />
         </div>
       );
@@ -239,7 +239,7 @@ const TransactionIcon: FC<TransactionIconProps> = ({ entry, size = 'sm' }) => {
     case 'SWAP':
       // Purple square + white swap arrows, matching the ActivityRow treatment.
       return (
-        <div className={`${config.container} rounded-10 flex items-center justify-center bg-tx-swap`}>
+        <div className={`${config.container} rounded-full flex items-center justify-center bg-tx-swap`}>
           <Icon name={IconName.Convert} size={size === 'lg' ? 'lg' : 'sm'} className="[&_path]:stroke-pure-white" />
         </div>
       );

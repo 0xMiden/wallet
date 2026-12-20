@@ -25,6 +25,8 @@ export interface PageHeaderProps {
    * triggered it unmounts with its page, so without this the new page is never named.
    */
   focusTitleOnMount?: boolean;
+  /** Draw the 4px rule under the row (default). Onboarding steps leave it out: their progress bar already divides. */
+  rule?: boolean;
   backTestId?: string;
   closeTestId?: string;
   className?: string;
@@ -47,6 +49,7 @@ export const PageHeader: React.FC<PageHeaderProps> = ({
   onClose,
   actions,
   focusTitleOnMount = false,
+  rule = true,
   backTestId = 'page-back',
   closeTestId = 'page-close',
   className
@@ -112,7 +115,7 @@ export const PageHeader: React.FC<PageHeaderProps> = ({
         what made the encrypted-wallet-file page's first label sit against the rule while its
         siblings had air. A caller adds no top padding of its own.
       */}
-      <HeaderRule className="mb-3" />
+      {rule && <HeaderRule className="mb-3" />}
     </div>
   );
 };

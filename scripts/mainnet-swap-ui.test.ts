@@ -437,8 +437,10 @@ describe('prepareMainnetSwapReview order type and readiness gate', () => {
         }
         if (selector === '[data-testid="swap-auto-consume"]') {
           return {
-            classList: {
-              contains: (cls: string) => (autoConsumeOn ? cls === 'justify-end' : cls === 'justify-start')
+            getAttribute: (name: string) => {
+              if (name === 'aria-checked') return autoConsumeOn ? 'true' : 'false';
+              if (name === 'data-state') return autoConsumeOn ? 'checked' : 'unchecked';
+              return null;
             }
           };
         }
@@ -476,10 +478,12 @@ describe('prepareMainnetSwapReview order type and readiness gate', () => {
       },
       inputValue: async () => '1.01',
       textContent: async () => '1.009444',
-      evaluate: async (fn: (node: { classList: { contains: (cls: string) => boolean } }) => boolean) =>
+      evaluate: async (fn: (node: { getAttribute: (name: string) => string | null }) => boolean) =>
         fn({
-          classList: {
-            contains: (cls: string) => (autoConsumeOn ? cls === 'justify-end' : cls === 'justify-start')
+          getAttribute: (name: string) => {
+            if (name === 'aria-checked') return autoConsumeOn ? 'true' : 'false';
+            if (name === 'data-state') return autoConsumeOn ? 'checked' : 'unchecked';
+            return null;
           }
         }),
       click: async () => {

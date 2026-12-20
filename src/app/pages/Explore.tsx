@@ -407,7 +407,7 @@ const Explore: FC<{ balanceAction?: React.ReactNode }> = ({ balanceAction }) => 
       >
         {isMobileApp && (
           <div
-            className="pointer-events-none absolute inset-x-0 top-0 flex h-14 items-center justify-center text-text-secondary-token"
+            className="pointer-events-none absolute inset-x-0 top-0 flex h-14 items-center justify-center text-muted"
             data-testid="pull-to-refresh-indicator"
             aria-live="polite"
           >
