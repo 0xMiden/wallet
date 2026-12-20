@@ -14,7 +14,6 @@ import {
   useClaimableNotes,
   type ScopedClaimableNotesRead
 } from 'lib/miden/front/claimable-notes';
-import { isHeldBackPeerSwapPayback } from 'lib/miden/swap/classification';
 import { isAutoConsumeEnabled } from 'lib/settings/helpers';
 import { useWalletStore } from 'lib/store';
 
@@ -44,13 +43,6 @@ export function CommandHomePrompts({ sharedRead }: { sharedRead?: ScopedClaimabl
       ),
     [claimableNotes, feeFaucetId, shouldAutoConsume, claimFloorBaseFee, failedClaimNoteIds, peerHoldNowSec]
   );
-  const fundingNotes = useMemo(() => {
-    if (claimableNotesAreCached || !claimableNotes) {
-      return undefined;
-    }
-    const filtered = claimableNotes.filter(note => !isHeldBackPeerSwapPayback(note, peerHoldNowSec));
-    return filtered.length === claimableNotes.length ? claimableNotes : filtered;
-  }, [claimableNotes, claimableNotesAreCached, peerHoldNowSec]);
 
   return (
     <HomePrompts
@@ -58,7 +50,7 @@ export function CommandHomePrompts({ sharedRead }: { sharedRead?: ScopedClaimabl
       balances={balances}
       balancesLoading={balancesLoading}
       claimableNotes={manuallyClaimableNotes}
-      fundingNotes={fundingNotes}
+      fundingNotes={claimableNotesAreCached ? undefined : claimableNotes}
       tokenPrices={tokenPrices}
       requireReadableHiddenNotes
     />

@@ -46,7 +46,6 @@ import { zustandProvider } from 'lib/miden/front/guardian-sync';
 import { hasKnownScale } from 'lib/miden/metadata/scale';
 import { formatMidenName } from 'lib/miden/name/encoding';
 import { useOwnedMidenName } from 'lib/miden/name/registrations';
-import { isHeldBackPeerSwapPayback } from 'lib/miden/swap/classification';
 import { marketLookupPending, priceSymbolFor, quoteMayArrive, tokenQuote } from 'lib/miden/swap/tokens';
 import { ClaimFeeRefusedError } from 'lib/miden/transaction/claim-fee';
 import { chunkAutoConsumeBatch } from 'lib/miden/transaction/constants';
@@ -177,13 +176,6 @@ const Explore: FC<{ balanceAction?: React.ReactNode }> = ({ balanceAction }) => 
       ),
     [claimableNotes, feeFaucetId, shouldAutoConsume, claimFloorBaseFee, failedClaimNoteIds, peerHoldNowSec]
   );
-  const fundingNotes = useMemo(() => {
-    if (claimableNotesAreCached || !claimableNotes) {
-      return undefined;
-    }
-    const filtered = claimableNotes.filter(note => !isHeldBackPeerSwapPayback(note, peerHoldNowSec));
-    return filtered.length === claimableNotes.length ? claimableNotes : filtered;
-  }, [claimableNotes, claimableNotesAreCached, peerHoldNowSec]);
 
   const autoConsumeMidenNotes = useCallback(async () => {
     if (!shouldAutoConsume || !hasAutoConsumableNotes) {
@@ -457,7 +449,7 @@ const Explore: FC<{ balanceAction?: React.ReactNode }> = ({ balanceAction }) => 
             // A faucet baseline has to be a LIVE list: the hook serves the list
             // saved last session first, and a native note newer than that cache
             // would otherwise count as this request's mint arriving.
-            fundingNotes={fundingNotes}
+            fundingNotes={claimableNotesAreCached ? undefined : claimableNotes}
           />
         </div>
       </div>

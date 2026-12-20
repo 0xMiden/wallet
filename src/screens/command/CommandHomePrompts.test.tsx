@@ -99,13 +99,15 @@ it('hands the existing notice controller current account, balances, prices and d
   expect(prompts).toHaveAttribute('data-funding', 'unloaded');
 });
 
-it('excludes held peer swap paybacks from fundingNotes until peerHoldNowSec passes the hold deadline', () => {
+it('passes unfiltered live claimableNotes as fundingNotes even while a peer swap payback is held', () => {
   mockNowSec = 1_800_000_000;
   mockRawNotes = [{ id: 'peer-held', peerSwapPayback: true, receivedAt: mockNowSec - 590 }, { id: 'faucet-mint' }];
   const view = render(<CommandHomePrompts />);
-  expect(screen.getByTestId('home-prompts-inputs')).toHaveAttribute('data-funding-ids', 'faucet-mint');
+  expect(screen.getByTestId('home-prompts-inputs')).toHaveAttribute('data-funding', 'unfiltered');
+  expect(screen.getByTestId('home-prompts-inputs')).toHaveAttribute('data-funding-ids', 'peer-held,faucet-mint');
 
   mockNowSec = 1_800_000_010;
   view.rerender(<CommandHomePrompts />);
+  expect(screen.getByTestId('home-prompts-inputs')).toHaveAttribute('data-funding', 'unfiltered');
   expect(screen.getByTestId('home-prompts-inputs')).toHaveAttribute('data-funding-ids', 'peer-held,faucet-mint');
 });

@@ -2659,7 +2659,7 @@ describe('Explore', () => {
       expect(mockInitiateConsumeTransaction).not.toHaveBeenCalled();
     });
 
-    it('excludes held peer swap paybacks from fundingNotes until their hold expires', async () => {
+    it('passes unfiltered live claimableNotes as fundingNotes even while a peer swap payback is held', async () => {
       jest.useFakeTimers();
       try {
         const startMs = 1_800_000_000_000;
@@ -2676,7 +2676,7 @@ describe('Explore', () => {
           render(<Explore />);
         });
 
-        expect(screen.getByTestId('home-prompts')).toHaveAttribute('data-funding-notes', '1');
+        expect(screen.getByTestId('home-prompts')).toHaveAttribute('data-funding-notes', '2');
 
         await act(async () => {
           jest.advanceTimersByTime(10_500);
