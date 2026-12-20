@@ -3,6 +3,8 @@
 ## 1.19.6 (TBD)
 
 - [FIX][all] Wait for uncached token-list and bridge-config pricing readiness and require explicit approval when pricing data is unavailable or a spend uses a basket token during spending-limit checks (#2668).
+- [FIX][all] Preserve the cached token list across wallet recovery and resets, and allow re-fetching in an open session if the cache is removed (#2664).
+- [FIX][all] Show held peer swap paybacks in Pending Activity with their received amount, wait explanation, claimable time, and countdown instead of hiding them during the 10-minute cross-device hold (#2665).
 - [FIX][ci] Reconcile the mainnet nightly native round trip failure in run 49984721311 and the reclaimed Epoch 49884307688 collateral note it consumed.
 - [CHORE][all] Update the Miden Web SDK, React SDK, wallet adapters, and Vite plugin to 0.19.2.
 - [FIX][all] A swap with Auto accept off now returns its unfilled funds when its timeout ends, and its receipt offers Cancel swap; Auto accept decides only who accepts the received tokens (#2635).

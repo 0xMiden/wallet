@@ -3766,5 +3766,8 @@
   "multisigProposalTitle": "マルチシグの共同署名に関する提案",
   "multisigProposalDescription": "あなたは、マルチシグアカウント $account$ に対する取引提案に共同署名しています。",
   "multisigAccountLabel": "マルチシグ口座",
-  "proposalCommitmentLabel": "提案へのコミットメント"
+  "proposalCommitmentLabel": "提案へのコミットメント",
+  "peerSwapPaybackHoldNotice": "$time$ 以降にこのプロフィールで受取可能",
+  "peerSwapPaybackHoldDescription": "このスワップの払い出しは、注文を出したデバイスまたはプロフィールが先に受け取れるよう待機しています。",
+  "peerSwapPaybackHoldHint": "このスワップの払い出しは、注文を出したデバイスまたはプロフィールが先に受け取れるよう待機しています。$time$ 以降にこのプロフィールで受取可能です。"
 }

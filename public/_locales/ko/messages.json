@@ -17962,5 +17962,27 @@
   "proposalCommitmentLabel": {
     "message": "제안서 이행 약속",
     "englishSource": "Proposal commitment"
+  },
+  "peerSwapPaybackHoldNotice": {
+    "message": "$time$ 이후 이 프로필에서 수령 가능",
+    "englishSource": "Claimable in this profile after $time$",
+    "placeholders": {
+      "time": {
+        "content": "$1"
+      }
+    }
+  },
+  "peerSwapPaybackHoldDescription": {
+    "message": "이 스왑 지급금은 주문을 생성한 기기 또는 프로필이 먼저 수령할 수 있도록 대기 중입니다.",
+    "englishSource": "This swap payout is waiting so the device or profile that placed the order can claim it first."
+  },
+  "peerSwapPaybackHoldHint": {
+    "message": "이 스왑 지급금은 주문을 생성한 기기 또는 프로필이 먼저 수령할 수 있도록 대기 중입니다. $time$ 이후 이 프로필에서 수령할 수 있습니다.",
+    "englishSource": "This swap payout is waiting so the device or profile that placed the order can claim it first. Claimable in this profile after $time$.",
+    "placeholders": {
+      "time": {
+        "content": "$1"
+      }
+    }
   }
 }

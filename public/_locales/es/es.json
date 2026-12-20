@@ -3758,5 +3758,8 @@
   "multisigProposalTitle": "Propuesta de firma múltiple con cosignatario",
   "multisigProposalDescription": "Estás cofirmando una propuesta de transacción para la cuenta multisig $account$.",
   "multisigAccountLabel": "Cuenta multisig",
-  "proposalCommitmentLabel": "Compromiso con la propuesta"
+  "proposalCommitmentLabel": "Compromiso con la propuesta",
+  "peerSwapPaybackHoldNotice": "Reclamable en este perfil tras $time$",
+  "peerSwapPaybackHoldDescription": "Este pago de swap está en espera para que el dispositivo o perfil que realizó la orden pueda reclamarlo primero.",
+  "peerSwapPaybackHoldHint": "Este pago de swap está en espera para que el dispositivo o perfil que realizó la orden pueda reclamarlo primero. Reclamable en este perfil tras $time$."
 }

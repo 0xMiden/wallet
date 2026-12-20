@@ -2658,6 +2658,35 @@ describe('Explore', () => {
       expect(new Set(queued).size).toBe(20);
       expect(mockInitiateConsumeTransaction).not.toHaveBeenCalled();
     });
+
+    it('passes unfiltered live claimableNotes as fundingNotes even while a peer swap payback is held', async () => {
+      jest.useFakeTimers();
+      try {
+        const startMs = 1_800_000_000_000;
+        jest.setSystemTime(startMs);
+        const nowSec = Math.floor(startMs / 1000);
+        const heldPeer = {
+          ...makeNote('peer-held', 'faucet-native'),
+          peerSwapPayback: true,
+          receivedAt: nowSec - (600 - 10)
+        };
+        mockClaimableNotes = [heldPeer, makeNote('faucet-mint', 'faucet-native')];
+
+        await act(async () => {
+          render(<Explore />);
+        });
+
+        expect(screen.getByTestId('home-prompts')).toHaveAttribute('data-funding-notes', '2');
+
+        await act(async () => {
+          jest.advanceTimersByTime(10_500);
+        });
+
+        expect(screen.getByTestId('home-prompts')).toHaveAttribute('data-funding-notes', '2');
+      } finally {
+        jest.useRealTimers();
+      }
+    });
   });
 
   // AnimatedNumber renders its first value as-is and counts only on a change, so a figure keyed by

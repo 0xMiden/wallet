@@ -6,6 +6,7 @@ import { useTranslation } from 'react-i18next';
 import { Icon, IconName } from 'app/icons/v2';
 import { Button, ButtonVariant } from 'components/Button';
 import { GuardianHoldNotice } from 'components/GuardianHoldNotice';
+import { HoldCountdownNotice } from 'components/HoldCountdownNotice';
 import { ActivityRow } from 'components/ui/ActivityRow';
 import { Card } from 'components/ui/Card';
 import { ErrorDetails } from 'components/ui/ErrorDetails';
@@ -55,6 +56,8 @@ export interface PendingActivityItem {
   submission?: SubmissionFeedback;
   /** When the Guardian hold on its finished row clears, while one applies: Retry stays off until then (#2060). */
   holdUntil?: number;
+  /** When a peer swap payback hold expires so claiming stays off until then (#2665). */
+  peerPaybackHoldUntil?: number;
   /** The last failed claim of a failed item's note, from the queue's rows. The card shows its reason and details. */
   claimFailure?: FailedNoteClaim;
   /**
@@ -82,6 +85,7 @@ function claimActionState(item: PendingActivityItem) {
 }
 
 export function isActivityClaimWaiting(item: PendingActivityItem, hiddenLoaded: boolean): boolean {
+  if (item.peerPaybackHoldUntil !== undefined) return false;
   const { canAccept, feeBlocked, held } = claimActionState(item);
   const canAcceptOrRetry = item.holdUntil === undefined && ((canAccept && !feeBlocked) || held);
   // A failed transfer can still offer Decline during its Guardian hold once hidden notes load.
@@ -128,9 +132,11 @@ export const PendingActivityCard = ({
   // timestamp never falls under the high-water mark, so such a note simply stays unread until
   // that decision is taken.
   const unreadKey = pendingNoteUnreadKey(note.id);
-  const unread = !isActivityRead(readState, unreadKey, note.receivedAt ?? Number.NaN);
+  const unread =
+    item.peerPaybackHoldUntil === undefined && !isActivityRead(readState, unreadKey, note.receivedAt ?? Number.NaN);
   const detailsId = useId();
   const feeNoticeId = useId();
+  const peerHoldNoticeId = useId();
   const [expanded, setExpanded] = useState(initiallyExpanded);
   const sender = senderName ?? (note.senderAddress ? truncateAddress(note.senderAddress, false, 8, 4) : t('unknown'));
   const amount = hasKnownScale(note.metadata)
@@ -147,8 +153,9 @@ export const PendingActivityCard = ({
   // Retry runs only for a held claim (`onRetryHeld`). A claim still in flight keeps its spinner even
   // with a stored submit outcome, and the notice below explains it.
   const busy = (status === 'claiming' && !held) || status === 'checking';
-  const { holdUntil } = item;
+  const { holdUntil, peerPaybackHoldUntil } = item;
   const heldByGuardian = holdUntil !== undefined;
+  const heldPeerPayback = peerPaybackHoldUntil !== undefined;
   const waitingForRetry = status === 'claiming' && !held && item.automaticRetryQueued === true;
   const waitingOnGuardian = status === 'claiming' && !held && item.guardianBusy === true && submission === undefined;
   // The section renders only after a tap, so it always moves on the preset except while a claim is
@@ -186,6 +193,10 @@ export const PendingActivityCard = ({
   else if (held) hint = t('transactionNotConfirmedHint');
   else if (status === 'failed' && heldByGuardian) {
     hint = t('guardianHoldRetryRefused', { time: formatHoldDeadline(holdUntil, { locale: getCurrentLocale() }) });
+  } else if (heldPeerPayback) {
+    hint = t('peerSwapPaybackHoldHint', {
+      time: formatHoldDeadline(peerPaybackHoldUntil, { locale: getCurrentLocale() })
+    });
   } else if (status === 'failed' && submission?.kind !== 'guardianHold') {
     hint = claimFailure?.error ? claimFailure.error : t('noteClaimFailedRetry');
     showsFailureReason = true;
@@ -220,7 +231,9 @@ export const PendingActivityCard = ({
         });
   const negative =
     item.retryError !== undefined ||
-    (submission !== undefined ? submission.kind === 'rejected' : status === 'failed' && !heldByGuardian);
+    (submission !== undefined
+      ? submission.kind === 'rejected'
+      : status === 'failed' && !heldByGuardian && !heldPeerPayback);
   const failureId =
     item.retryError !== undefined ? (item.failure?.id ?? null) : status === 'failed' ? 'noteClaimFailedRetry' : null;
   const [observedFailure, setObservedFailure] = useState<{
@@ -428,6 +441,22 @@ export const PendingActivityCard = ({
               <GuardianHoldNotice clearsAtSec={holdUntil} variant="inline" />
             </div>
           )}
+          {heldPeerPayback && (
+            <div className="px-4 pb-3">
+              <HoldCountdownNotice
+                clearsAtSec={peerPaybackHoldUntil}
+                variant="inline"
+                id={peerHoldNoticeId}
+                data-testid="pending-activity-peer-payback-hold"
+                countdownTestId="pending-activity-peer-payback-countdown"
+                title={t('peerSwapPaybackHoldNotice', {
+                  time: formatHoldDeadline(peerPaybackHoldUntil, { locale: getCurrentLocale() })
+                })}
+              >
+                {t('peerSwapPaybackHoldDescription')}
+              </HoldCountdownNotice>
+            </div>
+          )}
           {feeBlocked && (
             <div className="px-4 pb-3">
               <Notice id={feeNoticeId} variant="inline" tone="warning" data-testid="pending-activity-fee-notice">
@@ -459,7 +488,7 @@ export const PendingActivityCard = ({
                 size="sm"
                 className="h-12 w-2/5 whitespace-nowrap rounded-none border-0"
                 title={t('activityRejectTransfer')}
-                disabled={!canAccept}
+                disabled={!canAccept || heldPeerPayback}
                 onClick={() => onReject(note)}
               />
             )}
@@ -472,11 +501,19 @@ export const PendingActivityCard = ({
               data-testid="pending-activity-accept"
               title={actionLabel}
               disabled={
-                waitingForRetry || (!canAccept && !held && status !== 'claiming') || feeBlocked || heldByGuardian
+                waitingForRetry ||
+                (!canAccept && !held && status !== 'claiming') ||
+                feeBlocked ||
+                heldByGuardian ||
+                heldPeerPayback
               }
               isLoading={status === 'claiming' && !held && !waitingForRetry}
               aria-busy={busy}
-              aria-describedby={feeBlocked ? feeNoticeId : undefined}
+              aria-describedby={
+                [feeBlocked ? feeNoticeId : undefined, heldPeerPayback ? peerHoldNoticeId : undefined]
+                  .filter(Boolean)
+                  .join(' ') || undefined
+              }
               onClick={() => {
                 // A loading Button refuses only pointer taps, so a keyboard press on a claim in flight stops here.
                 if (busy) return;

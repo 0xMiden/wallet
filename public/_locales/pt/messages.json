@@ -17971,5 +17971,27 @@
   "proposalCommitmentLabel": {
     "message": "Compromisso com a proposta",
     "englishSource": "Proposal commitment"
+  },
+  "peerSwapPaybackHoldNotice": {
+    "message": "Resgatável neste perfil após $time$",
+    "englishSource": "Claimable in this profile after $time$",
+    "placeholders": {
+      "time": {
+        "content": "$1"
+      }
+    }
+  },
+  "peerSwapPaybackHoldDescription": {
+    "message": "Esse pagamento de swap está aguardando para que o dispositivo ou perfil que criou a ordem possa resgatá-lo primeiro.",
+    "englishSource": "This swap payout is waiting so the device or profile that placed the order can claim it first."
+  },
+  "peerSwapPaybackHoldHint": {
+    "message": "Esse pagamento de swap está aguardando para que o dispositivo ou perfil que criou a ordem possa resgatá-lo primeiro. Resgatável neste perfil após $time$.",
+    "englishSource": "This swap payout is waiting so the device or profile that placed the order can claim it first. Claimable in this profile after $time$.",
+    "placeholders": {
+      "time": {
+        "content": "$1"
+      }
+    }
   }
 }

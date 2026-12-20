@@ -3766,5 +3766,8 @@
   "multisigProposalTitle": "多簽名共同簽署提案",
   "multisigProposalDescription": "您正在為多簽帳戶 $account$ 的交易提案進行共同簽署。",
   "multisigAccountLabel": "多簽帳戶",
-  "proposalCommitmentLabel": "提案承諾"
+  "proposalCommitmentLabel": "提案承諾",
+  "peerSwapPaybackHoldNotice": "$time$ 後可在此個人資料中領取",
+  "peerSwapPaybackHoldDescription": "此筆交換付款正在等待中，以便下單的裝置或個人資料可以優先領取。",
+  "peerSwapPaybackHoldHint": "此筆交換付款正在等待中，以便下單的裝置或個人資料可以優先領取。$time$ 後可在此個人資料中領取。"
 }

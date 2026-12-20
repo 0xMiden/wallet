@@ -3764,5 +3764,8 @@
   "multisigProposalTitle": "Çoklu imza (multisig) önerisini ortak imzalamak",
   "multisigProposalDescription": "$account$ çoklu imza hesabı için bir işlem teklifini ortak imzalıyorsunuz.",
   "multisigAccountLabel": "Çoklu imza hesabı",
-  "proposalCommitmentLabel": "Teklif taahhüdü"
+  "proposalCommitmentLabel": "Teklif taahhüdü",
+  "peerSwapPaybackHoldNotice": "$time$ sonrasında bu profilde talep edilebilir",
+  "peerSwapPaybackHoldDescription": "Bu takas ödemesi, emri veren cihaz veya profilin ödemeyi ilk olarak talep edebilmesi için bekliyor.",
+  "peerSwapPaybackHoldHint": "Bu takas ödemesi, emri veren cihaz veya profilin ödemeyi ilk olarak talep edebilmesi için bekliyor. $time$ sonrasında bu profilde talep edilebilir."
 }

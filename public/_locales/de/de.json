@@ -3756,5 +3756,8 @@
   "multisigProposalTitle": "Vorschlag zur Mitunterzeichnung bei Multisig",
   "multisigProposalDescription": "Sie unterzeichnen einen Transaktionsvorschlag für das Multisig-Konto $account$ mit.",
   "multisigAccountLabel": "Multisig-Konto",
-  "proposalCommitmentLabel": "Verpflichtung zur Umsetzung des Vorschlags"
+  "proposalCommitmentLabel": "Verpflichtung zur Umsetzung des Vorschlags",
+  "peerSwapPaybackHoldNotice": "In diesem Profil nach $time$ beanspruchbar",
+  "peerSwapPaybackHoldDescription": "Diese Swap-Auszahlung wartet, damit das Gerät oder Profil, das den Auftrag erteilt hat, sie zuerst beanspruchen kann.",
+  "peerSwapPaybackHoldHint": "Diese Swap-Auszahlung wartet, damit das Gerät oder Profil, das den Auftrag erteilt hat, sie zuerst beanspruchen kann. In diesem Profil nach $time$ beanspruchbar."
 }

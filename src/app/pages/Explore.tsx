@@ -37,7 +37,8 @@ import type { TokenBalanceData } from 'lib/miden/front';
 import {
   excludeAutoManagedNotes,
   selectAutoConsumeBatch,
-  useFailedClaimNoteIds
+  useFailedClaimNoteIds,
+  usePeerSwapPaybackNowSec
 } from 'lib/miden/front/auto-managed-notes';
 import { useClaimableNotes } from 'lib/miden/front/claimable-notes';
 import { isDustBalance } from 'lib/miden/front/dust';
@@ -161,11 +162,19 @@ const Explore: FC<{ balanceAction?: React.ReactNode }> = ({ balanceAction }) => 
   // page, the SW and NativeNoteAutoConsumeManager will NOT claim for them. Feeding it
   // the raw list surfaced a card, with a USD total, for native notes that were already
   // being auto-consumed (#811). A note whose last claim failed stays on the card.
+  const peerHoldNowSec = usePeerSwapPaybackNowSec(claimableNotes);
   const failedClaimNoteIds = useFailedClaimNoteIds(account.publicKey, claimableNotes);
   const manuallyClaimableNotes = useMemo(
     () =>
-      excludeAutoManagedNotes(claimableNotes, feeFaucetId, shouldAutoConsume, claimFloorBaseFee, failedClaimNoteIds),
-    [claimableNotes, feeFaucetId, shouldAutoConsume, claimFloorBaseFee, failedClaimNoteIds]
+      excludeAutoManagedNotes(
+        claimableNotes,
+        feeFaucetId,
+        shouldAutoConsume,
+        claimFloorBaseFee,
+        failedClaimNoteIds,
+        peerHoldNowSec
+      ),
+    [claimableNotes, feeFaucetId, shouldAutoConsume, claimFloorBaseFee, failedClaimNoteIds, peerHoldNowSec]
   );
 
   const autoConsumeMidenNotes = useCallback(async () => {

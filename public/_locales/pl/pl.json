@@ -3761,5 +3761,8 @@
   "multisigProposalTitle": "Współpodpisanie propozycji multisig",
   "multisigProposalDescription": "Współpodpisujesz propozycję transakcji dla konta wielopodpisowego $account$.",
   "multisigAccountLabel": "Konto z wielokrotnym podpisem",
-  "proposalCommitmentLabel": "Zobowiązanie dotyczące propozycji"
+  "proposalCommitmentLabel": "Zobowiązanie dotyczące propozycji",
+  "peerSwapPaybackHoldNotice": "Do odbioru w tym profilu po $time$",
+  "peerSwapPaybackHoldDescription": "Ta wypłata ze swapa oczekuje, aby urządzenie lub profil, który złożył zlecenie, mógł odebrać ją jako pierwszy.",
+  "peerSwapPaybackHoldHint": "Ta wypłata ze swapa oczekuje, aby urządzenie lub profil, który złożył zlecenie, mógł odebrać ją jako pierwszy. Do odbioru w tym profilu po $time$."
 }
