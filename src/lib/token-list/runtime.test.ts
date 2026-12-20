@@ -953,7 +953,7 @@ describe('cross-realm and same-realm cache invalidation', () => {
     expect(peekTokenPriceAssets('mainnet')).toEqual(new Map([['e2', 'T']]));
   });
 
-  it('does not advance appliedReadSeq on readFailed and preserves settled cache on transient post-refresh storage.get() rejection', async () => {
+  it('preserves settled cache on transient post-refresh storage.get() rejection', async () => {
     (globalThis as { chrome?: unknown }).chrome = { runtime: { id: 'test-runtime-id' } };
     let failGet = false;
     const controlledStorage = {
@@ -1004,5 +1004,279 @@ describe('cross-realm and same-realm cache invalidation', () => {
     fetch2.resolve(response(doc(['retry-after-remove'], 'mainnet')));
     await flush();
     expect(peekTokenPriceAssets('mainnet')).toEqual(new Map([['retry-after-remove', 'T']]));
+  });
+
+  it('fences superseded unsubscribed readList before retry completes and preserves refresh across transient readFailed', async () => {
+    (globalThis as { chrome?: unknown }).chrome = { runtime: { id: 'test-runtime-id' } };
+    const attach1 = deferred<boolean>();
+    const get1 = deferred<Record<string, unknown>>();
+    const get2 = deferred<Record<string, unknown>>();
+    const fetch1 = deferred<ReturnType<typeof response>>();
+    const oldEntry = { fetchedAt: NOW, body: doc(['old'], 'mainnet') };
+    const freshEntry = { fetchedAt: NOW + 5, body: doc(['fresh'], 'mainnet') };
+    jest
+      .mocked(onStorageChanged)
+      .mockImplementationOnce(() => Object.assign(jest.fn(), { attached: attach1.promise }))
+      .mockImplementationOnce(() => Object.assign(jest.fn()));
+    let getIdx = 0;
+    const controlledStorage = {
+      get: jest.fn((keys: string[]) => {
+        getIdx += 1;
+        if (getIdx === 1) return get1.promise;
+        if (getIdx === 2) return get2.promise;
+        return browser.storage.local.get(keys);
+      }),
+      set: jest.fn((items: Record<string, unknown>) => browser.storage.local.set(items)),
+      remove: jest.fn((keys: string[]) => browser.storage.local.remove(keys))
+    };
+    _resetTokenListForTest({ storage: controlledStorage, fetch: fetchMock, now: () => NOW });
+    fetchMock.mockImplementationOnce(() => fetch1.promise);
+
+    const p1 = loadTokenPriceAssets('mainnet');
+    await flush();
+    attach1.resolve(false);
+    await flush();
+
+    // Start retry p2 while p1 is still suspended on get1.
+    const p2 = loadTokenPriceAssets('mainnet');
+    await flush();
+
+    // p1 resolves BEFORE p2 with oldEntry: issuedReadSeq must fence p1 so it cannot commit or cancel p2's refresh.
+    get1.resolve({ [mainnetKey]: oldEntry });
+    await flush();
+    expect(peekTokenPriceAssets('mainnet')).toBeUndefined();
+
+    // p2 resolves with freshEntry and starts fetch1 without p1 cancelling it.
+    get2.resolve({ [mainnetKey]: freshEntry });
+    await expect(p1).resolves.toEqual(new Map([['fresh', 'T']]));
+    await expect(p2).resolves.toEqual(new Map([['fresh', 'T']]));
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    fetch1.resolve(response(doc(['refreshed'], 'mainnet')));
+    await flush();
+    expect(peekTokenPriceAssets('mainnet')).toEqual(new Map([['refreshed', 'T']]));
+
+    // Subcase 2: p1 resolves stale data while retry p2 hits readFailed; p1 stays fenced, load() does not spin.
+    const attachA = deferred<boolean>();
+    const getA = deferred<Record<string, unknown>>();
+    const getB = deferred<Record<string, unknown>>();
+    jest.mocked(onStorageChanged).mockClear();
+    jest
+      .mocked(onStorageChanged)
+      .mockImplementationOnce(() => Object.assign(jest.fn(), { attached: attachA.promise }))
+      .mockImplementationOnce(() => Object.assign(jest.fn()));
+    let getIdx2 = 0;
+    const controlledStorage2 = {
+      get: jest.fn((keys: string[]) => {
+        getIdx2 += 1;
+        if (getIdx2 === 1) return getA.promise;
+        if (getIdx2 === 2) return getB.promise;
+        return browser.storage.local.get(keys);
+      }),
+      set: jest.fn((items: Record<string, unknown>) => browser.storage.local.set(items)),
+      remove: jest.fn((keys: string[]) => browser.storage.local.remove(keys))
+    };
+    await browser.storage.local.set({ [mainnetKey]: freshEntry });
+    _resetTokenListForTest({ storage: controlledStorage2, fetch: fetchMock, now: () => NOW });
+    fetchMock.mockReset();
+    fetchMock.mockRejectedValue(new TypeError('offline'));
+
+    const q1 = loadTokenPriceAssets('mainnet');
+    await flush();
+    attachA.resolve(false);
+    await flush();
+    const q2 = loadTokenPriceAssets('mainnet');
+    await flush();
+    getA.resolve({ [mainnetKey]: oldEntry });
+    await flush();
+    getB.reject(new Error('transient read error'));
+    await expect(q1).resolves.toBeNull();
+    await expect(q2).resolves.toBeNull();
+    expect(peekTokenPriceAssets('mainnet')).toBeNull();
+  });
+
+  it('persists needsReread across transient readFailed and deduplicates concurrent recovery reads via runningReads', async () => {
+    (globalThis as { chrome?: unknown }).chrome = { runtime: { id: 'test-runtime-id' } };
+    const oldEntry = { fetchedAt: NOW, body: doc(['old'], 'mainnet') };
+    const freshEntry = { fetchedAt: NOW + 5, body: doc(['fresh'], 'mainnet') };
+    const get3 = deferred<Record<string, unknown>>();
+    const onChangedSpy = jest
+      .mocked(onStorageChanged)
+      .mockImplementationOnce(() => Object.assign(jest.fn(), { attached: Promise.resolve(false) }))
+      .mockImplementationOnce(() => Object.assign(jest.fn()));
+    let getIdx = 0;
+    const controlledStorage = {
+      get: jest.fn((keys: string[]) => {
+        getIdx += 1;
+        if (getIdx === 2) return Promise.reject(new Error('transient recovery failure'));
+        if (getIdx === 3) return get3.promise;
+        return browser.storage.local.get(keys);
+      }),
+      set: jest.fn((items: Record<string, unknown>) => browser.storage.local.set(items)),
+      remove: jest.fn((keys: string[]) => browser.storage.local.remove(keys))
+    };
+    await browser.storage.local.set({ [mainnetKey]: oldEntry });
+    _resetTokenListForTest({ storage: controlledStorage, fetch: fetchMock, now: () => NOW });
+    fetchMock.mockRejectedValue(new TypeError('offline'));
+    const listener = jest.fn();
+    onTokenListUpdated(listener);
+
+    // Initial read sees oldEntry while attach1 resolves false.
+    await expect(loadTokenPriceAssets('mainnet')).resolves.toEqual(new Map([['old', 'T']]));
+    await flush();
+    expect(onChangedSpy).toHaveBeenCalledTimes(1);
+
+    // Remote write missed while unsubscribed; recovery read attaches sub2 then fails storage.get() transiently.
+    await browser.storage.local.set({ [mainnetKey]: freshEntry });
+    listener.mockClear();
+    await expect(loadTokenPriceAssets('mainnet')).resolves.toEqual(new Map([['old', 'T']]));
+    await flush();
+    expect(onChangedSpy).toHaveBeenCalledTimes(2);
+    expect(peekTokenPriceAssets('mainnet')).toEqual(new Map([['old', 'T']]));
+
+    // Next external callers arrive concurrently while recovery read p3 is in flight: share one storage.get().
+    const p3a = loadTokenPriceAssets('mainnet');
+    preloadTokenList('mainnet');
+    const p3b = loadTokenPriceAssets('mainnet');
+    await flush();
+    expect(onChangedSpy).toHaveBeenCalledTimes(2);
+    expect(controlledStorage.get).toHaveBeenCalledTimes(3);
+
+    get3.resolve({ [mainnetKey]: freshEntry });
+    await expect(p3a).resolves.toEqual(new Map([['fresh', 'T']]));
+    await expect(p3b).resolves.toEqual(new Map([['fresh', 'T']]));
+    expect(listener).toHaveBeenCalledWith('mainnet');
+    expect(peekTokenPriceAssets('mainnet')).toEqual(new Map([['fresh', 'T']]));
+
+    // Once recovery read succeeds, needsReread is cleared and subsequent loads do not re-read storage.get().
+    await loadTokenPriceAssets('mainnet');
+    expect(controlledStorage.get).toHaveBeenCalledTimes(3);
+
+    // Also cover missed removal + invalidation mid-recovery whose replacement fails storage.get().
+    const get5 = deferred<Record<string, unknown>>();
+    jest.mocked(onStorageChanged).mockClear();
+    jest
+      .mocked(onStorageChanged)
+      .mockImplementationOnce(() => Object.assign(jest.fn(), { attached: Promise.resolve(false) }))
+      .mockImplementationOnce(() => Object.assign(jest.fn()));
+    let getIdx2 = 0;
+    const controlledStorage2 = {
+      get: jest.fn((keys: string[]) => {
+        getIdx2 += 1;
+        if (getIdx2 === 2) return get5.promise;
+        if (getIdx2 === 3) return Promise.reject(new Error('replacement read failed'));
+        return browser.storage.local.get(keys);
+      }),
+      set: jest.fn((items: Record<string, unknown>) => browser.storage.local.set(items)),
+      remove: jest.fn((keys: string[]) => browser.storage.local.remove(keys))
+    };
+    await browser.storage.local.set({ [mainnetKey]: oldEntry });
+    _resetTokenListForTest({ storage: controlledStorage2, fetch: fetchMock, now: () => NOW });
+    fetchMock.mockReset();
+    fetchMock.mockResolvedValue(response(doc(['recovered'], 'mainnet')));
+    const removalListener = jest.fn();
+    onTokenListUpdated(removalListener);
+    await loadTokenPriceAssets('mainnet');
+    await flush();
+    // Simulate removal while unsubscribed, start recovery read, invalidate mid-flight with reread whose get fails.
+    await browser.storage.local.remove(mainnetKey);
+    removalListener.mockClear();
+    const recovery = loadTokenPriceAssets('mainnet');
+    await flush();
+    await rereadStorageCache();
+    get5.resolve({});
+    await recovery;
+    await flush();
+    // Next preload retries because needsReread survived invalidation + readFailed.
+    preloadTokenList('mainnet');
+    await flush();
+    expect(removalListener).toHaveBeenCalledWith('mainnet');
+    expect(peekTokenPriceAssets('mainnet')).toEqual(new Map([['recovered', 'T']]));
+  });
+
+  it('clears attempted on removal when storedEntries and loaded are empty after echo+reject or invalid write', async () => {
+    (globalThis as { chrome?: unknown }).chrome = { runtime: { id: 'test-runtime-id' } };
+    const entry1 = { fetchedAt: NOW, body: doc(['e1'], 'mainnet') };
+    const emptyRejectStorage = {
+      get: jest.fn(async () => ({})),
+      set: jest.fn(async (items: Record<string, unknown>) => {
+        await browser.storage.local.set(items);
+        throw new Error('post-echo reject');
+      }),
+      remove: jest.fn((keys: string[]) => browser.storage.local.remove(keys))
+    };
+    _resetTokenListForTest({ storage: emptyRejectStorage, fetch: fetchMock, now: () => NOW });
+    fetchMock.mockResolvedValueOnce(response(entry1.body)).mockResolvedValueOnce(response(doc(['e2'], 'mainnet')));
+    const listener = jest.fn();
+    onTokenListUpdated(listener);
+
+    await loadTokenPriceAssets('mainnet');
+    await flush();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    // No listener reloaded; storedEntries and loaded are empty while attempted is still set.
+    listener.mockClear();
+    await browser.storage.local.remove(mainnetKey);
+    await flush();
+    expect(listener).toHaveBeenCalledWith('mainnet');
+
+    await loadTokenPriceAssets('mainnet');
+    await flush();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    // Case 2: empty-storage failed fetch followed by invalid defined write then removal.
+    _resetTokenListForTest({ storage: browser.storage.local, fetch: fetchMock, now: () => NOW });
+    fetchMock.mockReset();
+    fetchMock.mockRejectedValueOnce(new TypeError('offline')).mockResolvedValueOnce(response(doc(['ok'], 'mainnet')));
+    await loadTokenPriceAssets('mainnet');
+    await flush();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    await browser.storage.local.set({ [mainnetKey]: { fetchedAt: NOW + 1, body: { invalid: true } } });
+    await flush();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    await browser.storage.local.remove(mainnetKey);
+    await flush();
+    await loadTokenPriceAssets('mainnet');
+    await flush();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(peekTokenPriceAssets('mainnet')).toEqual(new Map([['ok', 'T']]));
+  });
+
+  it('restores settled from previousStored when storage.set() rejects after an echo over a cached entry', async () => {
+    (globalThis as { chrome?: unknown }).chrome = { runtime: { id: 'test-runtime-id' } };
+    const entry1 = { fetchedAt: NOW, body: doc(['e1'], 'mainnet') };
+    let failGet = false;
+    const controlledStorage = {
+      get: jest.fn(async (keys: string[]) => {
+        if (failGet) throw new Error('transient get failure');
+        return browser.storage.local.get(keys);
+      }),
+      set: jest.fn(async (items: Record<string, unknown>) => {
+        await browser.storage.local.set(items);
+        throw new Error('post-echo reject');
+      }),
+      remove: jest.fn((keys: string[]) => browser.storage.local.remove(keys))
+    };
+    await browser.storage.local.set({ [mainnetKey]: entry1 });
+    _resetTokenListForTest({ storage: controlledStorage, fetch: fetchMock, now: () => NOW + 1 });
+    fetchMock.mockResolvedValueOnce(response(doc(['e2'], 'mainnet')));
+
+    await loadTokenPriceAssets('mainnet');
+    await flush();
+    expect(peekTokenPriceAssets('mainnet')).toEqual(new Map([['e1', 'T']]));
+
+    // Even with a listener whose reload hits transient storage.get() failure, settled retains e1.
+    await browser.storage.local.set({ [mainnetKey]: entry1 });
+    _resetTokenListForTest({ storage: controlledStorage, fetch: fetchMock, now: () => NOW + 2 });
+    fetchMock.mockResolvedValueOnce(response(doc(['e3'], 'mainnet')));
+    onTokenListUpdated(network => {
+      if (network === 'mainnet') {
+        failGet = true;
+        void loadTokenPriceAssets('mainnet');
+      }
+    });
+
+    await loadTokenPriceAssets('mainnet');
+    await flush();
+    expect(peekTokenPriceAssets('mainnet')).toEqual(new Map([['e1', 'T']]));
   });
 });
