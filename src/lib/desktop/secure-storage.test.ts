@@ -132,22 +132,120 @@ describe('secure-storage', () => {
   });
 
   describe('encryptWithHardwareKey', () => {
-    it('passes the data through and returns the base64 ciphertext', async () => {
-      const invoke = jest.fn().mockResolvedValue('base64-cipher');
+    it('passes the data through and returns the item handle', async () => {
+      const invoke = jest.fn().mockResolvedValue('mvk1:0123456789abcdef0123456789abcdef');
       const { mod } = loadModule({ desktop: true, invoke });
 
-      await expect(mod.encryptWithHardwareKey('secret-plaintext')).resolves.toBe('base64-cipher');
+      await expect(mod.encryptWithHardwareKey('secret-plaintext')).resolves.toBe(
+        'mvk1:0123456789abcdef0123456789abcdef'
+      );
       expect(invoke).toHaveBeenCalledWith('encrypt_with_hardware_key', { data: 'secret-plaintext' });
     });
   });
 
   describe('decryptWithHardwareKey', () => {
-    it('passes the ciphertext through and returns the plaintext', async () => {
-      const invoke = jest.fn().mockResolvedValue('secret-plaintext');
+    it('passes the wrapper through and returns the plaintext', async () => {
+      const invoke = jest.fn().mockResolvedValue({ decrypted: 'secret-plaintext' });
       const { mod } = loadModule({ desktop: true, invoke });
 
-      await expect(mod.decryptWithHardwareKey('base64-cipher')).resolves.toBe('secret-plaintext');
-      expect(invoke).toHaveBeenCalledWith('decrypt_with_hardware_key', { encrypted: 'base64-cipher' });
+      await expect(mod.decryptWithHardwareKey('mvk1:0123456789abcdef0123456789abcdef')).resolves.toBe(
+        'secret-plaintext'
+      );
+      expect(invoke).toHaveBeenCalledWith('decrypt_with_hardware_key', {
+        encrypted: 'mvk1:0123456789abcdef0123456789abcdef'
+      });
+    });
+
+    it('awaits onRewrapped with the replacement wrapper and still returns the plaintext', async () => {
+      const invoke = jest
+        .fn()
+        .mockResolvedValue({ decrypted: 'secret-plaintext', rewrapped: 'mvk1:fedcba9876543210fedcba9876543210' });
+      const { mod } = loadModule({ desktop: true, invoke });
+      const stored: string[] = [];
+      const onRewrapped = jest.fn(async (rewrapped: string) => {
+        await Promise.resolve();
+        stored.push(rewrapped);
+      });
+
+      await expect(mod.decryptWithHardwareKey('bGVnYWN5LWJsb2I=', onRewrapped)).resolves.toBe('secret-plaintext');
+      expect(onRewrapped).toHaveBeenCalledTimes(1);
+      expect(onRewrapped).toHaveBeenCalledWith('mvk1:fedcba9876543210fedcba9876543210');
+      // The store finished before the decrypt resolved.
+      expect(stored).toEqual(['mvk1:fedcba9876543210fedcba9876543210']);
+      expect(invoke).toHaveBeenCalledWith('decrypt_with_hardware_key', { encrypted: 'bGVnYWN5LWJsb2I=' });
+    });
+
+    it('does not call onRewrapped when the native side returns no replacement', async () => {
+      const invoke = jest.fn().mockResolvedValue({ decrypted: 'secret-plaintext' });
+      const { mod } = loadModule({ desktop: true, invoke });
+      const onRewrapped = jest.fn(async () => {});
+
+      await expect(mod.decryptWithHardwareKey('bGVnYWN5LWJsb2I=', onRewrapped)).resolves.toBe('secret-plaintext');
+      expect(onRewrapped).not.toHaveBeenCalled();
+    });
+
+    it('calls onRewrapFailed only when the native side tried a replacement and could not make it', async () => {
+      const invoke = jest
+        .fn()
+        .mockResolvedValueOnce({ decrypted: 'secret-plaintext', rewrapFailed: true })
+        .mockResolvedValueOnce({ decrypted: 'secret-plaintext', rewrapped: 'mvk1:fedcba9876543210fedcba9876543210' })
+        .mockResolvedValueOnce({ decrypted: 'secret-plaintext' });
+      const { mod } = loadModule({ desktop: true, invoke });
+      const onRewrapFailed = jest.fn();
+
+      await expect(mod.decryptWithHardwareKey('bGVnYWN5LWJsb2I=', undefined, { onRewrapFailed })).resolves.toBe(
+        'secret-plaintext'
+      );
+      expect(onRewrapFailed).toHaveBeenCalledTimes(1);
+      // The callback is not an argument of the native command.
+      expect(invoke).toHaveBeenLastCalledWith('decrypt_with_hardware_key', { encrypted: 'bGVnYWN5LWJsb2I=' });
+
+      await mod.decryptWithHardwareKey('bGVnYWN5LWJsb2I=', undefined, { onRewrapFailed });
+      await mod.decryptWithHardwareKey('bGVnYWN5LWJsb2I=', undefined, { onRewrapFailed });
+      expect(onRewrapFailed).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not call onRewrapped when the replacement is null', async () => {
+      const invoke = jest.fn().mockResolvedValue({ decrypted: 'secret-plaintext', rewrapped: null });
+      const { mod } = loadModule({ desktop: true, invoke });
+      const onRewrapped = jest.fn(async () => {});
+
+      await expect(mod.decryptWithHardwareKey('bGVnYWN5LWJsb2I=', onRewrapped)).resolves.toBe('secret-plaintext');
+      expect(onRewrapped).not.toHaveBeenCalled();
+    });
+
+    it('returns the plaintext when a replacement comes but no onRewrapped is given', async () => {
+      const invoke = jest
+        .fn()
+        .mockResolvedValue({ decrypted: 'secret-plaintext', rewrapped: 'mvk1:fedcba9876543210fedcba9876543210' });
+      const { mod } = loadModule({ desktop: true, invoke });
+
+      await expect(mod.decryptWithHardwareKey('bGVnYWN5LWJsb2I=')).resolves.toBe('secret-plaintext');
+    });
+
+    it('tells the native side not to make a replacement only when the caller passes rewrap false', async () => {
+      const invoke = jest.fn().mockResolvedValue({ decrypted: 'secret-plaintext' });
+      const { mod } = loadModule({ desktop: true, invoke });
+
+      await mod.decryptWithHardwareKey('bGVnYWN5LWJsb2I=', undefined, { rewrap: true });
+      expect(invoke).toHaveBeenLastCalledWith('decrypt_with_hardware_key', { encrypted: 'bGVnYWN5LWJsb2I=' });
+
+      await mod.decryptWithHardwareKey('bGVnYWN5LWJsb2I=', undefined, { rewrap: false });
+      expect(invoke).toHaveBeenLastCalledWith('decrypt_with_hardware_key', {
+        encrypted: 'bGVnYWN5LWJsb2I=',
+        rewrap: false
+      });
+    });
+
+    it('rejects when the native decrypt rejects, without calling onRewrapped', async () => {
+      const invoke = jest.fn().mockRejectedValue(new Error('Vault key item read failed'));
+      const { mod } = loadModule({ desktop: true, invoke });
+      const onRewrapped = jest.fn(async () => {});
+
+      await expect(mod.decryptWithHardwareKey('mvk1:0123456789abcdef0123456789abcdef', onRewrapped)).rejects.toThrow(
+        'Vault key item read failed'
+      );
+      expect(onRewrapped).not.toHaveBeenCalled();
     });
   });
 
