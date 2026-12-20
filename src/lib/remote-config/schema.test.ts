@@ -2079,7 +2079,9 @@ describe('predictions config section', () => {
 
 describe('features.burnerShield', () => {
   it('omits burnerShield when absent, preserves booleans, and rejects non-booleans', () => {
-    expect(parseBridgeConfig(doc({ features: { earn: true } }), 'testnet')?.features.burnerShield).toBeUndefined();
+    const omitted = parseBridgeConfig(doc({ features: { earn: true } }), 'testnet');
+    expect(omitted).not.toBeNull();
+    expect(omitted?.features.burnerShield).toBeUndefined();
     expect(
       parseBridgeConfig(doc({ features: { earn: true, burnerShield: false } }), 'testnet')?.features.burnerShield
     ).toBe(false);
