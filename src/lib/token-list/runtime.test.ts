@@ -343,4 +343,65 @@ describe('ensureTokenPriceAssets', () => {
     await expect(ensureTokenPriceAssets('mainnet')).resolves.toBe('ready');
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
+
+  it('adopts valid cross-realm v2 storage updates, ignores removals/corrupt entries, and unsubscribes on reset', async () => {
+    const handlers = new Map<string, Set<() => void>>();
+    const unsubscribeSpies: jest.Mock[] = [];
+    const onStorageChangedMock = jest.fn((key: string, cb: () => void) => {
+      const set = handlers.get(key) ?? new Set<() => void>();
+      set.add(cb);
+      handlers.set(key, set);
+      const unsub = jest.fn(() => {
+        set.delete(cb);
+      });
+      unsubscribeSpies.push(unsub);
+      return Object.assign(unsub, { attached: Promise.resolve(true) });
+    });
+    _resetTokenListForTest({
+      storage,
+      fetch: fetchMock,
+      now: () => NOW,
+      onStorageChanged: onStorageChangedMock
+    });
+
+    const initialBody = doc(['old'], 'mainnet');
+    storage.data['token_list_cache_v2:mainnet'] = {
+      fetchedAt: NOW,
+      body: { ...initialBody, tokens: initialBody.tokens.map(token => ({ ...token, binanceAsset: 'ETH' })) }
+    };
+    fetchMock.mockRejectedValue(new Error('offline'));
+    const updated = jest.fn();
+    onTokenListUpdated(updated);
+
+    await expect(loadVerifiedFaucetIds('mainnet')).resolves.toEqual(new Set(['old']));
+    await flush();
+
+    // Valid cross-realm v2 write updates loaded/settled and notifies listeners.
+    const nextBody = doc(['new'], 'mainnet');
+    storage.data['token_list_cache_v2:mainnet'] = {
+      fetchedAt: NOW + 1_000,
+      body: { ...nextBody, tokens: nextBody.tokens.map(token => ({ ...token, binanceAsset: 'BTC' })) }
+    };
+    handlers.get('token_list_cache_v2:mainnet')?.forEach(cb => cb());
+    await flush();
+    await expect(loadVerifiedFaucetIds('mainnet')).resolves.toEqual(new Set(['new']));
+    expect(peekTokenPriceAssets('mainnet')).toEqual(new Map([['new', 'BTC']]));
+    expect(updated).toHaveBeenCalledWith('mainnet');
+
+    // Removal or corrupt write must not clobber the valid in-memory list.
+    delete storage.data['token_list_cache_v2:mainnet'];
+    handlers.get('token_list_cache_v2:mainnet')?.forEach(cb => cb());
+    await flush();
+    expect(peekTokenPriceAssets('mainnet')).toEqual(new Map([['new', 'BTC']]));
+
+    storage.data['token_list_cache_v2:mainnet'] = { fetchedAt: NOW + 2_000, body: { invalid: true } };
+    handlers.get('token_list_cache_v2:mainnet')?.forEach(cb => cb());
+    await flush();
+    expect(peekTokenPriceAssets('mainnet')).toEqual(new Map([['new', 'BTC']]));
+
+    // Reset unsubscribes active listeners.
+    _resetTokenListForTest({ storage, fetch: fetchMock, now: () => NOW });
+    expect(unsubscribeSpies.length).toBeGreaterThan(0);
+    unsubscribeSpies.forEach(spy => expect(spy).toHaveBeenCalledTimes(1));
+  });
 });

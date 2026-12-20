@@ -1,3 +1,4 @@
+import { onStorageChanged, type StorageChangeSubscription } from 'lib/miden/front/storage';
 import { MIDEN_NETWORK_NAME } from 'lib/miden-chain/networks-config';
 import { getStorageProvider, type StorageProvider } from 'lib/platform/storage-adapter';
 import { fetchBoundedJson, readTimestampedEntry } from 'lib/remote-json';
@@ -18,6 +19,7 @@ interface Dependencies {
   storage: () => StorageProvider;
   fetch: typeof fetch;
   now: () => number;
+  onStorageChanged: typeof onStorageChanged;
 }
 
 interface LoadedList {
@@ -34,7 +36,8 @@ interface LoadedList {
 const defaults = (): Dependencies => ({
   storage: getStorageProvider,
   fetch: (...args) => fetch(...args),
-  now: Date.now
+  now: Date.now,
+  onStorageChanged
 });
 let deps = defaults();
 // One read and parse per network per realm, shared by every row's hook until a refresh lands. It
@@ -50,17 +53,30 @@ const refreshing = new Map<string, Promise<void>>();
 const onDemandBackoff = new Map<string, { failures: number; failedAt: number }>();
 const countedFailedRefreshes = new WeakSet<Promise<void>>();
 const listeners = new Set<(network: string) => void>();
+const storageSubscriptions = new Map<string, StorageChangeSubscription>();
+const rereadVersions = new Map<string, number>();
+let resetGeneration = 0;
 
-/** Test-only: swap the storage, fetch and clock, and clear the loaded lists, refresh attempts and listeners. */
+/** Test-only: swap the storage, fetch, clock, and change hook, and clear loaded lists, attempts and listeners. */
 export function _resetTokenListForTest(
-  overrides: { storage?: StorageProvider; fetch?: typeof fetch; now?: () => number } = {}
+  overrides: {
+    storage?: StorageProvider;
+    fetch?: typeof fetch;
+    now?: () => number;
+    onStorageChanged?: typeof onStorageChanged;
+  } = {}
 ): void {
   const base = defaults();
   const { storage } = overrides;
+  resetGeneration += 1;
+  storageSubscriptions.forEach(sub => sub());
+  storageSubscriptions.clear();
+  rereadVersions.clear();
   deps = {
     storage: storage ? () => storage : base.storage,
     fetch: overrides.fetch ?? base.fetch,
-    now: overrides.now ?? base.now
+    now: overrides.now ?? base.now,
+    onStorageChanged: overrides.onStorageChanged ?? base.onStorageChanged
   };
   loaded.clear();
   settled.clear();
@@ -150,10 +166,44 @@ function startRefresh(network: string): void {
   void runRefresh(network).catch(() => undefined);
 }
 
+async function rereadFromStorage(network: string): Promise<void> {
+  const generation = resetGeneration;
+  const version = (rereadVersions.get(network) ?? 0) + 1;
+  rereadVersions.set(network, version);
+  let stored: Record<string, unknown> = {};
+  try {
+    stored = await deps.storage().get([cacheKey(network)]);
+  } catch {
+    return;
+  }
+  if (generation !== resetGeneration || rereadVersions.get(network) !== version) return;
+  const cached = readTimestampedEntry(stored[cacheKey(network)]);
+  const fromCache = cached ? parseTokenList(cached.body, network) : null;
+  if (!cached || !fromCache) return;
+  loaded.set(network, Promise.resolve(fromCache));
+  settled.set(network, fromCache);
+  onDemandBackoff.delete(network);
+  listeners.forEach(listener => listener(network));
+}
+
+function ensureStorageSubscription(network: string): StorageChangeSubscription | undefined {
+  if (network === MIDEN_NETWORK_NAME.LOCALNET) return undefined;
+  const existing = storageSubscriptions.get(network);
+  if (existing) return existing;
+  if (typeof deps.onStorageChanged !== 'function') return undefined;
+  const sub = deps.onStorageChanged(cacheKey(network), () => {
+    void rereadFromStorage(network);
+  });
+  storageSubscriptions.set(network, sub);
+  return sub;
+}
+
 function readListOnce(network: string): Promise<LoadedList> {
   let pending = loaded.get(network);
   if (!pending) {
-    pending = readList(network);
+    const sub = ensureStorageSubscription(network);
+    const attached = sub?.attached;
+    pending = attached ? attached.catch(() => false).then(() => readList(network)) : readList(network);
     loaded.set(network, pending);
   }
   return pending;
