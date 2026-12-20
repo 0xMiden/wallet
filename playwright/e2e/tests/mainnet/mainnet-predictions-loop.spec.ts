@@ -63,21 +63,29 @@ async function clickHeaderBack(page: Page): Promise<void> {
 
 async function goHome(page: Page): Promise<void> {
   const homeAssetList = page.locator('[data-tab-pane="home"]').getByTestId('asset-list');
-  const homeNav = navButton(page, 'Home');
   for (let i = 0; i < 4; i++) {
-    if (await homeAssetList.isVisible().catch(() => false)) return;
-    const canClickHome = await homeNav
-      .evaluate(el => {
-        const style = window.getComputedStyle(el);
-        return (
-          style.visibility !== 'hidden' &&
-          style.pointerEvents !== 'none' &&
-          !el.closest('[inert], [aria-hidden="true"]')
-        );
-      })
-      .catch(() => false);
-    if (canClickHome) {
-      await homeNav.click();
+    const state = await page.evaluate(() => {
+      const homePane = document.querySelector('[data-tab-pane="home"]');
+      const homeAsset = homePane?.querySelector('[data-testid="asset-list"]');
+      const onHome =
+        Boolean(homeAsset) &&
+        homePane !== null &&
+        !homePane.closest('[inert], [aria-hidden="true"]') &&
+        window.getComputedStyle(homePane).visibility !== 'hidden' &&
+        (window.location.hash === '' || window.location.hash === '#/' || window.location.hash === '#');
+      if (onHome) return 'home';
+      const footer = document.querySelector('[data-tabbar-footer="true"]');
+      if (!footer || footer.closest('[inert], [aria-hidden="true"]')) return 'back';
+      const btn = Array.from(footer.querySelectorAll('button')).find(el =>
+        /^Home(?:,|$)/.test(el.getAttribute('aria-label') ?? el.textContent ?? '')
+      );
+      if (!btn) return 'back';
+      const style = window.getComputedStyle(btn);
+      return style.visibility !== 'hidden' && style.pointerEvents !== 'none' ? 'click-home' : 'back';
+    });
+    if (state === 'home') return;
+    if (state === 'click-home') {
+      await navButton(page, 'Home').click({ timeout: 2_000 });
       await expect(homeAssetList).toBeVisible({ timeout: 15_000 });
       return;
     }
