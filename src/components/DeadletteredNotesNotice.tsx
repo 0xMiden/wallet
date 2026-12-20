@@ -116,10 +116,10 @@ export const DeadletteredNotesNotice: FC<DeadletteredNotesNoticeProps> = ({ clas
         <p className="text-ink text-sm font-medium">
           {count === 1 ? t('deadletteredNotesTitleOne') : t('deadletteredNotesTitle')}
         </p>
-        <p className="text-text-muted text-xs">
+        <p className="text-muted text-xs">
           {count === 1 ? t('deadletteredNotesBodyOne') : t('deadletteredNotesBody', { count })}
         </p>
-        {reasons && <p className="text-text-muted text-xs">{t('deadletteredNotesReasonSummary', { reasons })}</p>}
+        {reasons && <p className="text-muted text-xs">{t('deadletteredNotesReasonSummary', { reasons })}</p>}
       </div>
       <button
         type="button"

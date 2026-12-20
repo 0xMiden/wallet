@@ -27,7 +27,7 @@ const FormCheckbox = forwardRef<HTMLInputElement, FormCheckboxProps>(
         ) : null}
       </label>
 
-      {errorCaption ? <div className="text-xs text-red-500">{errorCaption}</div> : null}
+      {errorCaption ? <div className="text-xs text-negative-ink">{errorCaption}</div> : null}
     </div>
   )
 );

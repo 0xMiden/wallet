@@ -48,6 +48,8 @@ import { queueOutgoingTransaction } from '../spending-limits/queue';
 import { SpendingLimitAuthorization } from '../spending-limits/types';
 import { NoteTypeEnum } from '../types';
 // Import after mocks are set up
+jest.mock('../back/storage-recovery', () => ({ retainWalletTransfer: jest.fn(async () => {}) }));
+
 jest.mock('lib/miden/swap/balance', () => ({
   assertSwapVaultBalance: jest.fn(async () => {}),
   readSwapFeeContext: jest.fn(async () => ({})),
@@ -1312,7 +1314,7 @@ describe('transactions utilities', () => {
 
     it('grows the backoff with each failure: a gap that clears one failure still blocks after several', async () => {
       // The backoff doubles with lifetime failures. Five failures require
-      // RETRY_COOLDOWN_SEC · 2^4 = 80 min of idle. The most recent failure is
+      // RETRY_COOLDOWN_SEC · 2^4 = 4 h of idle. The most recent failure is
       // RETRY_COOLDOWN_SEC + 100s ago - enough to clear the base cooldown a
       // single failure would impose, but far short of the grown backoff - so the
       // new attempt is suppressed. This is exactly what a sliding window missed.

@@ -83,7 +83,7 @@ import type {
   SwapTransaction
 } from 'lib/miden/db/types';
 import { OFFSCREEN_PROOF_BUDGET_MS, type ProofPass, withFreshProof } from 'lib/miden/guardian/proof-freshness';
-import { prepareGuardianTipExecution } from 'lib/miden/guardian/tip-execution';
+import { assertIgnoredInputNotesConsumed, prepareGuardianTipExecution } from 'lib/miden/guardian/tip-execution';
 import { applyAfterSubmit } from 'lib/miden/sdk/apply-after-submit';
 import { COMMIT_WAIT_POLL_INTERVAL_MS } from 'lib/miden/sdk/constants';
 import { dryRunRequest } from 'lib/miden/sdk/dry-run-request';
@@ -105,7 +105,12 @@ import {
   withWasmClientLock,
   yieldWasmClientLock
 } from 'lib/miden/sdk/miden-client';
-import { MidenClientInterface, remoteProver, withDelegatedProveTimeout } from 'lib/miden/sdk/miden-client-interface';
+import {
+  MidenClientInterface,
+  remoteProver,
+  useSdkRecoveryStore,
+  withDelegatedProveTimeout
+} from 'lib/miden/sdk/miden-client-interface';
 import { reducePswapLineage } from 'lib/miden/sdk/pswap-lineage';
 import { readChainTip } from 'lib/miden/sdk/pswap-order-note';
 import {
@@ -127,10 +132,16 @@ import {
   WasmClientPoisonedError
 } from 'lib/miden/sdk/wasm-client-poison';
 import { assertSwapFeeContextMatches, readSwapFeeContext, type SwapFeeContext } from 'lib/miden/swap/balance';
-import { adoptEndpointState, sameEndpointState, type EndpointState } from 'lib/miden-chain/effective-endpoints';
+import {
+  adoptEndpointState,
+  getEffectiveRpcUrl,
+  sameEndpointState,
+  type EndpointState
+} from 'lib/miden-chain/effective-endpoints';
 import { setNativeAssetPublisher } from 'lib/miden-chain/native-asset';
 import { withRpcTimeout } from 'lib/miden-chain/rpc-timeout';
 import { assertOneClickDeadline } from 'lib/one-click/deadline';
+import { snapshotPurchaseBuild } from 'lib/telemetry/purchase-build-diagnostics';
 import { reportProve, setOperationTransport } from 'lib/telemetry/report-operation';
 import {
   annotateTransactionExecution,
@@ -557,9 +568,14 @@ function leafStageStamp(
 ): (stage: ITransactionStage, detail?: StageDetail) => Promise<void> | void {
   return (stage, detail) => {
     if (stage !== 'submitting' || !gated) return postStageEvent(context, stage, detail?.evidence);
-    return passSubmitGate(context, detail?.evidence).catch(error => {
-      throw new SubmitCrossingUnrecordedError(context.op_id, error);
-    });
+    return passSubmitGate(context, detail?.evidence)
+      .catch(error => {
+        throw new SubmitCrossingUnrecordedError(context.op_id, error);
+      })
+      .then(() => {
+        if (context.settled) throw new Error('offscreen submit gate: no live op to submit for');
+        assertWasmHoldCurrent(context.hold, 'after the submit gate');
+      });
   };
 }
 
@@ -775,6 +791,13 @@ const DISPATCH: Record<string, DispatchFn> = {
     return new TextEncoder().encode(JSON.stringify(dtos));
   },
 
+  getGuardianDriftCommitment: async (context, client, accountId: string) => {
+    const commitment = await client.getGuardianDriftCommitment(accountId, step =>
+      assertWasmHoldCurrent(context.hold, 'in offscreen getGuardianDriftCommitment', step)
+    );
+    return new TextEncoder().encode(JSON.stringify(commitment));
+  },
+
   getBalanceVaultSnapshot: async (context, client, accountId: string) => {
     const snapshot = await client.getBalanceVaultSnapshot(accountId, step =>
       assertWasmHoldCurrent(context.hold, 'in offscreen getBalanceVaultSnapshot', step)
@@ -826,8 +849,12 @@ const DISPATCH: Record<string, DispatchFn> = {
       secretBytes = b64ToBytes(secretB64);
     }
     try {
-      return await client.buildClaimPacketConsumeRequest(accountId, slots, secretBytes, step =>
-        assertWasmHoldCurrent(context.hold, 'in offscreen buildClaimPacketConsumeRequest', step)
+      return await client.buildClaimPacketConsumeRequest(
+        accountId,
+        slots,
+        secretBytes,
+        step => assertWasmHoldCurrent(context.hold, 'in offscreen buildClaimPacketConsumeRequest', step),
+        context.op_id
       );
     } finally {
       secretBytes?.fill(0);
@@ -939,7 +966,7 @@ const DISPATCH: Record<string, DispatchFn> = {
   // WRITE so the offscreen realm (which syncs + consumes) can see the note. Ships the
   // imported note id / details-commitment string back as UTF-8 bytes.
   importNoteBytes: async (context, client, noteBytes: Uint8Array) => {
-    const id = await client.importNoteBytes(noteBytes, context.hold);
+    const id = await client.importNoteBytes(noteBytes, context.hold, { opId: context.op_id });
     return new TextEncoder().encode(id);
   },
 
@@ -954,14 +981,18 @@ const DISPATCH: Record<string, DispatchFn> = {
     return new TextEncoder().encode(JSON.stringify(await client.decodeGuardianHistory(encoded, context.hold)));
   },
   importGuardianHistoryP2ideNotes: async (context, client, encoded: string, accountId: string, noteId: string) => {
-    await client.importGuardianHistoryP2ideNotes(encoded, accountId, noteId, context.hold);
+    await client.importGuardianHistoryP2ideNotes(encoded, accountId, noteId, context.hold, context.op_id);
     return null;
   },
   getGuardianResultCommitment: async (context, client, encoded: string) => {
     return new TextEncoder().encode(await client.getGuardianResultCommitment(b64ToBytes(encoded), context.hold));
   },
   importRecoveryNoteBytes: async (context, client, encodedProposalNotes: string[]) => {
-    const result = await client.importRecoveryNoteBytes(encodedProposalNotes.map(b64ToBytes), context.hold);
+    const result = await client.importRecoveryNoteBytes(
+      encodedProposalNotes.map(b64ToBytes),
+      context.hold,
+      context.op_id
+    );
     return new TextEncoder().encode(JSON.stringify(result));
   },
 
@@ -971,14 +1002,21 @@ const DISPATCH: Record<string, DispatchFn> = {
   },
 
   recoverPublicNotesRange: async (
-    _context,
+    context,
     client,
     accountId: string,
     blockFrom: number,
     blockTo: number,
     noteOffset?: number
   ) => {
-    const result = await client.recoverPublicNotesRange(accountId, blockFrom, blockTo, noteOffset ?? 0);
+    const result = await client.recoverPublicNotesRange(
+      accountId,
+      blockFrom,
+      blockTo,
+      noteOffset ?? 0,
+      context.hold,
+      context.op_id
+    );
     return new TextEncoder().encode(JSON.stringify(result));
   },
 
@@ -1011,9 +1049,7 @@ const DISPATCH: Record<string, DispatchFn> = {
       delegateTransaction?: boolean;
     }
   ) => {
-    const result = await client.consumeNoteId(dto as unknown as ConsumeTransaction, (stage, detail) =>
-      postStageEvent(context, stage, detail?.evidence)
-    );
+    const result = await client.consumeNoteId(dto as unknown as ConsumeTransaction, leafStageStamp(context));
     // Deliberately NO hold re-check before the serialize (#788): `consumeNoteId`
     // has submitted (and applied) by the time it returns, on either leg, so the
     // consume may already be broadcast. Completing beats aborting past
@@ -1188,6 +1224,7 @@ const DISPATCH: Record<string, DispatchFn> = {
           // points that are still provably PRE-SUBMIT, so the throw cannot cost a write
           // that already reached the network.
           assertWasmHoldCurrent(hold, 'in the guardian pipeline before proving');
+          assertIgnoredInputNotesConsumed(tr, () => executedTx.result.executedTransaction());
           // A re-execution stays on 'proving', as the inline pipeline does.
           if (!reexecuting) postStageEvent(context, 'proving');
           const txResult = executedTx.result;
@@ -1746,7 +1783,11 @@ async function handleCall(msg: OffscreenCallRequest, sendResponse: (r?: unknown)
     // discarded the answer four and a half minutes earlier. Only the sync gets it: the
     // writes are legitimately long (they sign and prove) and have their own deadlines.
     const lockOptions =
-      msg.method === 'syncState' ? { watchdogMs: WASM_LOCK_SYNC_WATCHDOG_MS, label: 'offscreen-sync' } : undefined;
+      msg.method === 'syncState'
+        ? { watchdogMs: WASM_LOCK_SYNC_WATCHDOG_MS, label: 'offscreen-sync' }
+        : msg.method === 'getGuardianDriftCommitment'
+          ? { watchdogMs: WASM_LOCK_SYNC_WATCHDOG_MS, label: 'offscreen-guardian-drift-read' }
+          : undefined;
     const execute = async (hold: WasmLockHold) => {
       // Resolved INSIDE the lock, deliberately. Reading the slot before queueing
       // would pin this op to the client that was current when it arrived — and
@@ -1913,6 +1954,8 @@ async function handleCall(msg: OffscreenCallRequest, sendResponse: (r?: unknown)
       error,
       errorCode,
       errorLanded,
+      errorPurchaseBuildReason:
+        msg?.method === 'buildPswapConsumeRequest' ? snapshotPurchaseBuild(err)?.purchaseBuildReason : undefined,
       errorTransactionExecution: snapshotTransactionExecution(err),
       // The error CLASS, for the classifications that key off it rather than off
       // a code — today `WasmClientPoisonedError` from this realm's own lock
@@ -1991,6 +2034,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           return;
         }
         adoptEndpoints(request.endpoints);
+        if (typeof request.recoveryUsesCedarStore === 'boolean') {
+          useSdkRecoveryStore(getEffectiveRpcUrl(), request.recoveryUsesCedarStore);
+        }
         // Dropped even when the state did not change: seed removal sends this only to discard the client.
         clientPromise = null;
         const response: OffscreenReloadEndpointsResponse = { ok: true };

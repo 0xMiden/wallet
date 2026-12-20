@@ -104,10 +104,12 @@ jest.mock('utils/miden', () => ({
   detectAddressChain: (a: string) => (a.startsWith('0x') ? 'ethereum' : 'miden')
 }));
 
-const PAUL = { name: 'Paul G', address: '0xpaul', network: 'sepolia', addedAt: Date.UTC(2026, 8, 18) };
+// Local-time midnights: the page formats `addedAt` in the runner's timezone, so a UTC midnight
+// reads as the day before anywhere west of UTC.
+const PAUL = { name: 'Paul G', address: '0xpaul', network: 'sepolia', addedAt: new Date(2026, 8, 18).getTime() };
 const ALICE = { name: 'Alice', address: 'mtst1alice' };
 // A `0x` contact saved before the network field existed, so it carries no `network`.
-const NINA = { name: 'Nina', address: '0xnina', addedAt: Date.UTC(2026, 8, 19) };
+const NINA = { name: 'Nina', address: '0xnina', addedAt: new Date(2026, 8, 19).getTime() };
 
 beforeEach(() => {
   jest.clearAllMocks();

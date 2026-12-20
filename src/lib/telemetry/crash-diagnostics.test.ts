@@ -21,6 +21,7 @@ import {
   withCompletionStep,
   withProposalStep
 } from './crash-diagnostics';
+import { annotatePurchaseBuild, snapshotPurchaseBuild } from './purchase-build-diagnostics';
 import { USER_ERROR_SURFACES } from './user-visible-error';
 
 describe('source-bound crash diagnostics', () => {
@@ -709,16 +710,44 @@ describe('source-bound crash diagnostics', () => {
 
   it("keeps a startup trap's memory evidence only as its fixed values", () => {
     const error = new Error('unreachable');
-    annotateCrash(error, { sharedMemoryProbe: 'refused', extensionViews: '2-3' });
-    expect(snapshotCrashDiagnostics(error)).toEqual({ sharedMemoryProbe: 'refused', extensionViews: '2-3' });
-    for (const [sharedMemoryProbe, extensionViews] of [
-      [5, 5],
-      ['5', '5'],
-      ['RangeError: WebAssembly.Memory.grow(): Maximum memory size exceeded', '4 +'],
-      ['REFUSED', 'one']
+    annotateCrash(error, {
+      sharedMemoryProbe: 'refused',
+      nonSharedMemoryProbe: 'grew',
+      sharedSmallMemoryProbe: 'unavailable',
+      extensionViews: '2-3',
+      currentExtensionView: 'sidepanel',
+      offscreenViewOpen: 'yes'
+    });
+    expect(snapshotCrashDiagnostics(error)).toEqual({
+      sharedMemoryProbe: 'refused',
+      nonSharedMemoryProbe: 'grew',
+      sharedSmallMemoryProbe: 'unavailable',
+      extensionViews: '2-3',
+      currentExtensionView: 'sidepanel',
+      offscreenViewOpen: 'yes'
+    });
+    for (const [
+      sharedMemoryProbe,
+      nonSharedMemoryProbe,
+      sharedSmallMemoryProbe,
+      extensionViews,
+      currentExtensionView,
+      offscreenViewOpen
+    ] of [
+      [5, 5, 5, 5, 5, true],
+      ['5', '5', '5', '5', '/popup.html', 'true'],
+      ['RangeError: WebAssembly.Memory.grow(): Maximum memory size exceeded', 'ok', 'failed', '4 +', 'index', 'open'],
+      ['REFUSED', 'GREW', 'UNAVAILABLE', 'one', 'POPUP', 'YES']
     ]) {
       const dropped = new Error('unreachable');
-      annotateCrash(dropped, { sharedMemoryProbe, extensionViews });
+      annotateCrash(dropped, {
+        sharedMemoryProbe,
+        nonSharedMemoryProbe,
+        sharedSmallMemoryProbe,
+        extensionViews,
+        currentExtensionView,
+        offscreenViewOpen
+      });
       expect(snapshotCrashDiagnostics(dropped)).toEqual({});
     }
   });
@@ -1199,3 +1228,81 @@ it.each(['walletAccessUnavailableBody', 'usdcxFaucetUnavailable'])(
     expect(snapshotCrashDiagnostics(outer)).not.toHaveProperty('startupEligibilityRequestFailure');
   }
 );
+
+it('retains purchaseBuildReason only on undefined or purchase_build step and ignores forged annotateCrash fields', () => {
+  const error = new Error('GameCoin sale note 0xabcdef is unavailable');
+  annotatePurchaseBuild(error, { purchaseBuildReason: 'sale_note_spent' });
+  expect(snapshotCrashDiagnostics(error)).toEqual({ purchaseBuildReason: 'sale_note_spent' });
+
+  annotateCrash(error, { proposalStep: 'purchase_build' });
+  expect(snapshotCrashDiagnostics(error)).toEqual({
+    proposalStep: 'purchase_build',
+    purchaseBuildReason: 'sale_note_spent'
+  });
+
+  const wrapped = new Error('wrapper', { cause: error });
+  expect(snapshotCrashDiagnostics(wrapped)).not.toHaveProperty('purchaseBuildReason');
+
+  const otherStep = new Error('proposal create failed');
+  annotatePurchaseBuild(otherStep, { purchaseBuildReason: 'sale_note_spent' });
+  annotateCrash(otherStep, { proposalStep: 'proposal_create' });
+  expect(snapshotPurchaseBuild(otherStep)).toBeUndefined();
+  expect(snapshotCrashDiagnostics(otherStep)).toEqual({ proposalStep: 'proposal_create' });
+
+  const completionCleared = new Error('completed');
+  annotatePurchaseBuild(completionCleared, { purchaseBuildReason: 'sale_note_spent' });
+  annotateCrash(completionCleared, { completionStep: 'result_read' });
+  expect(snapshotPurchaseBuild(completionCleared)).toBeUndefined();
+
+  const preserved = new Error('still purchase_build');
+  annotatePurchaseBuild(preserved, { purchaseBuildReason: 'sale_note_spent' });
+  annotateCrash(preserved, { proposalStep: 'purchase_build' });
+  annotateCrash(preserved, { proposalStep: 'not_a_step' });
+  annotateCrash(preserved, { completionStep: 'not_a_completion_step' });
+  annotateCrash(preserved, { proposalStep: 'proposal_create' });
+  expect(snapshotPurchaseBuild(preserved)).toEqual({ purchaseBuildReason: 'sale_note_spent' });
+  expect(snapshotCrashDiagnostics(preserved)).toEqual({
+    proposalStep: 'purchase_build',
+    purchaseBuildReason: 'sale_note_spent'
+  });
+
+  const lateAnnotation = new Error('annotated after proposal_create');
+  annotateCrash(lateAnnotation, { proposalStep: 'proposal_create' });
+  annotatePurchaseBuild(lateAnnotation, { purchaseBuildReason: 'sale_note_spent' });
+  expect(snapshotCrashDiagnostics(lateAnnotation)).toEqual({ proposalStep: 'proposal_create' });
+
+  const forged = new Error('forged');
+  annotateCrash(forged, { proposalStep: 'purchase_build', purchaseBuildReason: 'own_sale' });
+  expect(snapshotCrashDiagnostics(forged)).toEqual({ proposalStep: 'purchase_build' });
+});
+
+it('replaces stale purchase_build step and reason when an Error is reused by a later withProposalStep', async () => {
+  const reused = new Error('reused failure');
+  annotatePurchaseBuild(reused, { purchaseBuildReason: 'sale_note_spent' });
+  await expect(withProposalStep('purchase_build', () => Promise.reject(reused))).rejects.toBe(reused);
+  expect(snapshotCrashDiagnostics(reused)).toEqual({
+    proposalStep: 'purchase_build',
+    purchaseBuildReason: 'sale_note_spent'
+  });
+  await expect(withProposalStep('proposal_sign', () => Promise.reject(reused))).rejects.toBe(reused);
+  expect(snapshotPurchaseBuild(reused)).toBeUndefined();
+  expect(snapshotCrashDiagnostics(reused)).toEqual({ proposalStep: 'proposal_sign' });
+
+  annotatePurchaseBuild(reused, { purchaseBuildReason: 'note_read_failed' });
+  await expect(withProposalStep('purchase_build', () => Promise.reject(reused))).rejects.toBe(reused);
+  expect(snapshotCrashDiagnostics(reused)).toEqual({
+    proposalStep: 'purchase_build',
+    purchaseBuildReason: 'note_read_failed'
+  });
+
+  const completed = new Error('completed before purchase reason');
+  annotateCrash(completed, { completionStep: 'result_read' });
+  annotatePurchaseBuild(completed, { purchaseBuildReason: 'sale_note_spent' });
+  expect(snapshotCrashDiagnostics(completed)).toEqual({ completionStep: 'result_read' });
+  annotateCrash(completed, { proposalStep: 'purchase_build' });
+  expect(snapshotPurchaseBuild(completed)).toBeUndefined();
+  expect(snapshotCrashDiagnostics(completed)).toEqual({
+    completionStep: 'result_read',
+    proposalStep: 'purchase_build'
+  });
+});

@@ -649,7 +649,7 @@ export const AddressDepositScreen: React.FC<EvmBridgeDepositScreenProps> = props
   useEffect(() => {
     if (relaySource === undefined || relayStep !== 'address' || pendingDeposit === null || !pendingServed) return;
     if (relayStartError !== null || startedIds.current.has(pendingDeposit.id)) return;
-    if (relayArrival.state !== 'arrived') return;
+    if (relayArrival.state !== 'arrived' || bridgeConfig.status === 'loading' || bridgeConfig.config === null) return;
     const termsChanged = () => {
       quoteRequestedFor.current = null;
       setStartPhase('idle');
@@ -798,6 +798,8 @@ export const AddressDepositScreen: React.FC<EvmBridgeDepositScreenProps> = props
     arrivalBurn,
     arrivalCircleBurn,
     arrivalPricing,
+    bridgeConfig.config,
+    bridgeConfig.status,
     canConfirmRoute,
     capHold,
     debouncedAmount,
@@ -1092,12 +1094,14 @@ export const AddressDepositScreen: React.FC<EvmBridgeDepositScreenProps> = props
             sent={{
               value: { amount: neededUnits ?? 0n, decimals: pendingDeposit.token.decimals },
               symbol: pendingDeposit.token.symbol,
-              rounding: 'exact'
+              rounding: 'exact',
+              logoFaucetId: outputFaucetId
             }}
             received={{
               value: pendingDeposit.outputAmount === undefined ? undefined : { amount: pendingDeposit.outputAmount },
               symbol: pendingArrivingName,
-              rounding: 'down'
+              rounding: 'down',
+              logoFaucetId: outputFaucetId
             }}
             networkName={relayNetwork.name}
             routeName={routeNameOf(pendingRoute)}

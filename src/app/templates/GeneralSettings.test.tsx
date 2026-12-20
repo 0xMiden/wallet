@@ -87,7 +87,7 @@ beforeAll(() => {
   HTMLElement.prototype.scrollIntoView = jest.fn();
 });
 
-// `SettingToggle` wraps `ToggleSwitch` (analytics / haptics). Render a plain
+// `SettingToggle` wraps the Radix `Toggle` (haptics). Render a plain
 // controlled checkbox exposing checked/onChange/name plus the title so every
 // prop and branch of GeneralSettings is assertable. What a setting does sits
 // behind its (i), rendered inline here so the copy is assertable.
@@ -102,7 +102,7 @@ jest.mock('./SettingToggle', () => ({
     info
   }: {
     checked: boolean;
-    onChange: (evt: React.ChangeEvent<HTMLInputElement>) => void;
+    onChange: (checked: boolean) => void;
     name: string;
     testID: string;
     title: string;
@@ -111,7 +111,13 @@ jest.mock('./SettingToggle', () => ({
     <div data-testid={`${testID}-row`}>
       <span data-testid={`${testID}-title`}>{title}</span>
       {info}
-      <input type="checkbox" data-testid={testID} name={name} checked={checked} onChange={onChange} />
+      <input
+        type="checkbox"
+        data-testid={testID}
+        name={name}
+        checked={checked}
+        onChange={evt => onChange(evt.target.checked)}
+      />
     </div>
   )
 }));

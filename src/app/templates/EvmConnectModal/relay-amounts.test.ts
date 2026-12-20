@@ -1,3 +1,4 @@
+import { NO_FEE_YET } from './near-deposit';
 import {
   amountValueText,
   amountValueUsd,
@@ -257,6 +258,15 @@ describe('relayRouteView: the relay fee reserve of deduct mode', () => {
     );
 
     expect(view).toMatchObject({ sendUnits: null, noFit: false, fee: { kind: 'rate', text: '–' } });
+  });
+
+  it('shows no fee yet before an amount is typed when the reserve is pending', () => {
+    const view = relayRouteView(
+      'agglayer',
+      input({ typedUnits: null, typedText: '', relayReserve: { agglayer: null, epoch: null, usdcx: null } })
+    );
+
+    expect(view.relayFee).toEqual({ kind: 'rate', text: NO_FEE_YET });
   });
 
   it('gives each route row its own reserve', () => {

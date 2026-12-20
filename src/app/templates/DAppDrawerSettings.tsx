@@ -35,11 +35,11 @@ const DAppDrawerSettings: FC = () => {
   const changingRef = useRef(false);
 
   const handleChange = useCallback(
-    async (evt: React.ChangeEvent<HTMLInputElement>) => {
+    async (checked: boolean) => {
       if (changingRef.current) return;
       changingRef.current = true;
 
-      setDAppEnabled(evt.target.checked).catch(() => {});
+      setDAppEnabled(checked).catch(() => {});
 
       changingRef.current = false;
     },

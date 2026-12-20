@@ -82,6 +82,18 @@ describe.each([
     auditWorkflowId: 452484227,
     auditBranch: 'audit/swap-custody-extended2-49134684242',
     auditHead: 'c71b06c5ca1d71079504034be7a36174541ff1d4'
+  },
+  {
+    label: 'carried-over scheduled nightly 49221248529',
+    digest: '5087dc38eb67895b10c8787f8d60c50b69cc05a414484dacd752f8cfaef2bfa7',
+    runId: 49221248529,
+    event: 'schedule',
+    head: 'be8834beb6cc838ba79c14427718640cc9cf64b5',
+    jobId: 151423150442,
+    auditId: 49859655112,
+    auditWorkflowId: 456849119,
+    auditBranch: 'audit/swap-custody-v2-49221248529',
+    auditHead: 'a7929da403151de6d24224cd7725c5ee14d14f65'
   }
 ])('interrupted Swap reconciliation for $label', proof => {
   const { digest } = proof;
@@ -323,6 +335,90 @@ describe('mainnet swap recovery artifact discovery', () => {
     it('rejects duplicate reconciliation artifacts', async () => {
       await expect(nativeHistory(fixtureRun, fixtureReport, true)).rejects.toThrow(/legacy|unresolved/i);
     });
+  });
+  it('reconciles run 49896058787 native round trip failure after concurrent top-up settled cleanly', async () => {
+    const source = {
+      id: 49896058787,
+      head_sha: '6a02857c3a9d46758fb2c1e6130940563ade0cfa',
+      head_branch: 'main',
+      event: 'workflow_dispatch',
+      run_attempt: 1
+    };
+    const report = {
+      id: 17044583018,
+      name: 'wallet-e2e-v1-49896058787-1-mainnet',
+      expired: false,
+      digest: 'sha256:5834c4764b2c4551f93c71041d1cbc8f8112fd37eb4a9434e614b7e20cc4703a',
+      workflow_run: {
+        id: source.id,
+        head_sha: source.head_sha,
+        head_branch: 'main',
+        repository_id: 853430876,
+        head_repository_id: 853430876
+      }
+    };
+    const runHistory = (
+      candidate: typeof source = source,
+      artifactReport: typeof report = report,
+      conclusion = 'failure',
+      stage = 'Run native mainnet round trip'
+    ) => legacyHistory(candidate, artifactReport as typeof readOnlyLegacyReport, false, conclusion, stage);
+
+    await expect(runHistory()).resolves.toEqual({
+      runId: retainedSwapRun,
+      name: `mainnet-swap-final-${retainedSwapRun}`,
+      bootstrap: false
+    });
+    await expect(runHistory({ ...source, run_attempt: 2 })).rejects.toThrow(/legacy|unresolved/i);
+    await expect(runHistory({ ...source, event: 'schedule' })).rejects.toThrow(/legacy|unresolved/i);
+    await expect(runHistory(source, { ...report, expired: true })).rejects.toThrow(/legacy|unresolved/i);
+    await expect(runHistory(source, report, 'cancelled')).rejects.toThrow(/legacy|unresolved/i);
+    await expect(runHistory(source, { ...report, digest: 'sha256:' + '0'.repeat(64) })).rejects.toThrow(
+      /legacy|unresolved/i
+    );
+    await expect(runHistory(source, report, 'failure', 'Run USDCx bridge loops')).rejects.toThrow(/legacy|unresolved/i);
+  });
+  it('reconciles run 49984721311 native round trip failure after reclaimed Epoch 49884307688 collateral settled', async () => {
+    const source = {
+      id: 49984721311,
+      head_sha: '32f9e02b4585c0456805a2a276f8628c0ac9e152',
+      head_branch: 'main',
+      event: 'schedule',
+      run_attempt: 1
+    };
+    const report = {
+      id: 17083684495,
+      name: 'wallet-e2e-v1-49984721311-1-mainnet',
+      expired: false,
+      digest: 'sha256:3c96558844e9c066b17405ebd260a50ee43633b5ab3e8e4d458fdf8fce7321d4',
+      workflow_run: {
+        id: source.id,
+        head_sha: source.head_sha,
+        head_branch: 'main',
+        repository_id: 853430876,
+        head_repository_id: 853430876
+      }
+    };
+    const runHistory = (
+      candidate: typeof source = source,
+      artifactReport: typeof report = report,
+      conclusion = 'failure',
+      stage = 'Run native mainnet round trip'
+    ) => legacyHistory(candidate, artifactReport as typeof readOnlyLegacyReport, false, conclusion, stage);
+
+    await expect(runHistory()).resolves.toEqual({
+      runId: retainedSwapRun,
+      name: `mainnet-swap-final-${retainedSwapRun}`,
+      bootstrap: false
+    });
+    await expect(runHistory({ ...source, run_attempt: 2 })).rejects.toThrow(/legacy|unresolved/i);
+    await expect(runHistory({ ...source, event: 'workflow_dispatch' })).rejects.toThrow(/legacy|unresolved/i);
+    await expect(runHistory(source, { ...report, expired: true })).rejects.toThrow(/legacy|unresolved/i);
+    await expect(runHistory(source, report, 'cancelled')).rejects.toThrow(/legacy|unresolved/i);
+    await expect(runHistory(source, { ...report, digest: 'sha256:' + '0'.repeat(64) })).rejects.toThrow(
+      /legacy|unresolved/i
+    );
+    await expect(runHistory(source, report, 'failure', 'Run USDCx bridge loops')).rejects.toThrow(/legacy|unresolved/i);
   });
   it.each([
     'Run native mainnet round trip',

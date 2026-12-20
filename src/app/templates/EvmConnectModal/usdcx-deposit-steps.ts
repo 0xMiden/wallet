@@ -5,7 +5,7 @@ import type { TransactionStepState } from 'screens/generating-transaction/types'
 
 /** One step of a USDCx deposit, as the status screen and the Activity detail list them. */
 export interface UsdcxDepositStep {
-  id: 'source' | 'burn-attested' | 'execute' | 'deposit-attested' | 'minted';
+  id: 'source' | 'burn-attested' | 'execute' | 'deposit-attested' | 'minted' | 'claim';
   /** The i18n key of the step's label; `network` names the chain where the step happens. */
   labelKey: string;
   network?: string;
@@ -17,6 +17,11 @@ export interface UsdcxDepositStepsInput {
   sourceConfig?: UsdcxSourceChain;
   phase: IBridgedReceivePhase;
   cctp?: IUsdcxCctpLeg;
+  /**
+   * The minted note is on Miden and its claim failed (`useDepositClaimFailure`). The mint then reads complete, and one
+   * failed step follows it. A row that the reconciler timed out after attestation can hold such a claim too.
+   */
+  claimFailed?: boolean;
 }
 
 /**
@@ -26,15 +31,17 @@ export interface UsdcxDepositStepsInput {
  * the mint on Miden. An executor-route deposit has two more between the first and the second: Circle's
  * attestation of the CCTP burn, and the execute on Arc, which Circle does for a forwarded burn and the
  * user does once Circle gave up on it, or its execute reverted or stalled. A failed row marks the step it
- * was on as failed and leaves the rest pending.
+ * was on as failed and leaves the rest pending. A failed claim of the minted note completes every step and adds
+ * a failed claim step after the mint.
  */
 export function usdcxDepositSteps({
   sourceChainId,
   sourceConfig,
   phase,
-  cctp
+  cctp,
+  claimFailed = false
 }: UsdcxDepositStepsInput): UsdcxDepositStep[] {
-  const failed = phase === 'failed';
+  const failed = phase === 'failed' && !claimFailed;
   const source = sourceConfig ?? (sourceChainId === undefined ? undefined : usdcxSourceChains().get(sourceChainId));
   const sourceName = source?.chain.name;
   const executor = source?.route === 'cctp-executor';
@@ -42,7 +49,7 @@ export function usdcxDepositSteps({
 
   // Each flag is true once the step it names has happened; later phases imply the earlier steps.
   const sourceDone = phase !== 'submitting';
-  const minted = phase === 'received';
+  const minted = phase === 'received' || claimFailed;
   const depositAttested = minted || phase === 'ready';
   const executed = depositAttested || cctp?.executeTxHash !== undefined;
   const burnAttested =
@@ -86,5 +93,6 @@ export function usdcxDepositSteps({
     },
     { id: 'minted', labelKey: 'usdcxStepMinted', state: stateOf(minted, depositAttested) }
   );
+  if (claimFailed) steps.push({ id: 'claim', labelKey: 'depositClaimFailedStatus', state: 'failed' });
   return steps;
 }

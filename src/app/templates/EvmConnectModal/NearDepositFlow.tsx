@@ -8,6 +8,7 @@ import { usePageActive } from 'app/layouts/page-active';
 import { NetworkModeBanner, NetworkNamedByShell } from 'components/NetworkModeBanner';
 import { PageHeader } from 'components/PageHeader';
 import { useAccount } from 'lib/miden/front';
+import { tokenQuote, priceSymbolFor } from 'lib/miden/swap/tokens';
 import { getEffectiveNetworkName, getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
 import { hapticLight, hapticMedium } from 'lib/mobile/haptics';
 import { useMobileBackHandler } from 'lib/mobile/useMobileBackHandler';
@@ -20,7 +21,10 @@ import type {
   OneClickQuoteResponse
 } from 'lib/one-click/types';
 import { isExtension, isMobile } from 'lib/platform';
+import { quoteExpiryMs, usdQuoteStatus } from 'lib/prices/amount';
+import { useQuoteClock } from 'lib/prices/use-quote-clock';
 import type { WalletAccount } from 'lib/shared/types';
+import { useWalletStore } from 'lib/store';
 import { useUserVisibleError } from 'lib/telemetry/use-user-visible-error';
 import { navigate } from 'lib/woozie';
 import { DepositAmountView } from 'screens/deposit-flow/DepositAmountView';
@@ -32,7 +36,7 @@ import * as s from 'screens/deposit-flow/styles';
 import type { DepositAmountValue, DepositLayout } from 'screens/deposit-flow/types';
 import { resolveSelection } from 'screens/near-intents-flow/chains';
 import { isPreviewRefundAddress } from 'screens/near-intents-flow/preview-refund';
-import { nearIntentsQuoteExpired } from 'screens/near-intents-flow/useNearIntentsQuote';
+import { nearIntentsQuoteExpired, quoteFailureCategory } from 'screens/near-intents-flow/useNearIntentsQuote';
 import { approxFiatAmount } from 'screens/send-flow/amount-format';
 
 import { useBridgeInBalanceCap } from './bridge-in-balance-cap';
@@ -166,6 +170,7 @@ export const NearDepositFlow: React.FC<NearDepositFlowProps> = ({
     active: pageActive && !submitting
   });
   const { quote, request, amountUnits } = quoteState;
+  const tokenPrices = useWalletStore(state => state.tokenPrices);
   const requestRef = useRef<OneClickQuoteRequest | undefined>(request);
   requestRef.current = request;
 
@@ -178,7 +183,15 @@ export const NearDepositFlow: React.FC<NearDepositFlowProps> = ({
   });
   const capHold = capVerdict.state !== 'none' && capVerdict.state !== 'clear';
   const quoteFailed = request !== undefined && quoteState.error !== undefined && !quoteState.loading;
-  useUserVisibleError(quoteFailed && step === 'amount' ? 'oneClickQuoteUnavailable' : null, 'notice');
+  const quoteNoticeError = quoteFailed && step === 'amount' ? quoteState.error : undefined;
+  useUserVisibleError(
+    quoteNoticeError !== undefined ? 'oneClickQuoteUnavailable' : null,
+    'notice',
+    undefined,
+    quoteNoticeError !== undefined
+      ? { kind: 'one_click_quote', oneClickQuoteFailure: quoteFailureCategory(quoteNoticeError) }
+      : undefined
+  );
   useUserVisibleError(submitFailed ? 'oneClickSubmitFailed' : null, 'notice');
 
   const quoteUsable = quote !== undefined && !nearIntentsQuoteExpired(quote);
@@ -373,6 +386,22 @@ export const NearDepositFlow: React.FC<NearDepositFlowProps> = ({
     }
   }, []);
 
+  // Only reuse the destination token's price feed when the origin token shares its verified price asset
+  // (e.g. BTC -> wBTC, USDC -> USDCx), and reject nominal or stale quotes.
+  const canonicalPriceAsset = (symbol: string) => {
+    const upper = symbol.toUpperCase();
+    return upper === 'USDCX' ? 'USDC' : upper;
+  };
+  const outputPriceSymbol =
+    route?.output.faucetId === undefined ? undefined : priceSymbolFor(route.output.faucetId, route.output.symbol);
+  const feedQuote =
+    route !== undefined &&
+    outputPriceSymbol !== undefined &&
+    canonicalPriceAsset(route.token.symbol) === canonicalPriceAsset(outputPriceSymbol)
+      ? tokenQuote(tokenPrices, route.output.faucetId, route.output.symbol)
+      : undefined;
+  useQuoteClock(quoteExpiryMs(feedQuote));
+
   if (pair === undefined || route === undefined) return null;
 
   const { chain, token, output } = route;
@@ -398,7 +427,14 @@ export const NearDepositFlow: React.FC<NearDepositFlowProps> = ({
   const bridgeFee = nearFeeOf(displayedQuote, token.asset.decimals, waiting, t('loading'));
   const received = displayedQuote === undefined ? undefined : nearQuoteReceived(displayedQuote, output.decimals);
   const receivedUsd = quoteUsdOf(displayedQuote?.quote.amountOutUsd);
-  const amountUsd = quoteUsdOf(quote?.quote.amountInUsd);
+  const feedPrice = feedQuote && usdQuoteStatus(feedQuote) === 'ready' ? feedQuote.price : undefined;
+  const computedFallbackUsd =
+    amountUnits === undefined || amountUnits === 0n || feedPrice === undefined
+      ? undefined
+      : (Number(amountUnits) / 10 ** token.asset.decimals) * feedPrice;
+  const amountUsd =
+    quoteUsdOf(quote?.quote.amountInUsd) ??
+    (computedFallbackUsd !== undefined && Number.isFinite(computedFallbackUsd) ? computedFallbackUsd : undefined);
   const feeShare = displayedQuote === undefined ? undefined : nearQuoteFee(displayedQuote, token.asset.decimals)?.share;
 
   const routes = rankRouteOptions(

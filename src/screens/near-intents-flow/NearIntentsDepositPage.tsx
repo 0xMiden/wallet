@@ -104,14 +104,15 @@ const NearIntentsDepositScreenView: React.FC<{ tracking: IOneClickTrackingData; 
   const bridgeFee: DepositFee = nearIntentsBridgeFee(tracking) ?? { kind: 'rate', text: t('unknown') };
   const sentValue = nearIntentsSentValue(tracking);
   const receivedValue = nearIntentsReceivedValue(tracking);
-  const sent: DepositBadgeSide = { value: sentValue, symbol: origin.symbol, rounding: 'exact' };
+  // The wallet logos key on the Miden faucet the token arrives in, for both sides.
+  const logoFaucetId = tracking.faucetId;
+  const sent: DepositBadgeSide = { value: sentValue, symbol: origin.symbol, rounding: 'exact', logoFaucetId };
   const received: DepositBadgeSide = {
     value: receivedValue,
     symbol: tracking.destinationAsset.symbol,
-    rounding: 'down'
+    rounding: 'down',
+    logoFaucetId
   };
-  // The wallet logos key on the Miden faucet the token arrives in, for both sides.
-  const logoFaucetId = tracking.faucetId;
   const depositAddress = tracking.depositAddress ?? '';
   // Only wallets on this phone that can take the deposit, each with the address and amount filled in.
   const walletLinks = isMobile() ? installedPaymentLinks(depositPaymentLinks(tracking), installed) : [];

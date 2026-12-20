@@ -17,6 +17,7 @@ import {
 import { signalGuardianStateAdopted } from 'lib/backup/adopt-signal';
 import type { IConsumeClaimPacketLink } from 'lib/miden/claim-links/types';
 import { getEffectiveDefaultGuardianEndpoint, getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
+import { cacheScope, isVerificationBaseFeeKnownAbsent, refreshVerificationBaseFee } from 'lib/miden-chain/native-asset';
 import { sameCommitment } from 'lib/secure-hot-key/commitment';
 import { sameGuardianEndpoint } from 'lib/settings/helpers';
 import { b64ToU8, u8ToB64 } from 'lib/shared/helpers';
@@ -62,7 +63,8 @@ import {
 } from './serialize';
 import { inspectSignaturePolicy, isQualifiedFalconGuardian } from './signature-switch';
 import { WalletSigner, type SignWordFunction } from './signer';
-import { requireRequestBoundBlockNum } from './tip-execution';
+import { readGuardianSyncAccount } from './sync-account-read';
+import { assertIgnoredInputNotesConsumed, requireRequestBoundBlockNum } from './tip-execution';
 import { midenClientProxy } from '../back/miden-client-proxy';
 import { requestOrderOf, type RequestOrder } from '../sdk/apply-after-submit';
 import { accountRefToSdk, feeAwareRequestBuilder, randomFeeSalt } from '../sdk/helpers';
@@ -83,6 +85,7 @@ import {
   isPipelineKillLink,
   isWasmTrap,
   readWasmHandle,
+  rethrowTrapOrKill,
   someInCauseChain
 } from '../sdk/sdk-error-code';
 import { syncAndRecordFeeFaucet } from '../sdk/sync-and-record-fee-faucet';
@@ -94,13 +97,13 @@ export { isGuardianAuthRejection } from './auth-facts';
 
 /**
  * The commitment of the multisig's copy of the account, or null when it cannot
- * be read. A trap is not a failed read: it goes to the lock, which retires the client.
+ * be read. A trap or pipeline kill is not a failed read: it escapes to the lock.
  */
 function localAccountCommitment(multisig: Multisig): string | null {
   try {
-    return multisig.account.to_commitment().toHex();
+    return readWasmHandle(multisig.account.to_commitment(), word => word.toHex());
   } catch (error) {
-    if (error instanceof WebAssembly.RuntimeError) throw error;
+    rethrowTrapOrKill(error);
     return null;
   }
 }
@@ -741,9 +744,15 @@ export class MultisigService {
    * validates as lowercase snake_case (`[a-z0-9_]`) and rejects if it collides
    * with a built-in type - so the default must be snake_case, not `'custom transaction'`.
    */
+  private async refreshSummaryFeeScope(): Promise<string | undefined> {
+    const chainFee = await refreshVerificationBaseFee();
+    return chainFee === null && !isVerificationBaseFeeKnownAbsent() ? undefined : cacheScope();
+  }
+
   async createCustomProposal(requestBytes: Uint8Array, proposalType: string = 'custom_transaction'): Promise<Proposal> {
+    const summaryFeeScope = await this.refreshSummaryFeeScope();
     return await this.withChainSyncedHold('custom proposal', (hold, client) =>
-      this.proposeCheckedCustomRequest(hold, client, requestBytes, proposalType, 'custom proposal')
+      this.proposeCheckedCustomRequest(hold, client, requestBytes, proposalType, 'custom proposal', summaryFeeScope)
     );
   }
 
@@ -777,7 +786,8 @@ export class MultisigService {
     client: MidenClient,
     requestBytes: Uint8Array,
     proposalType: string,
-    label: string
+    label: string,
+    summaryFeeScope?: string
   ): Promise<Proposal> {
     return this.proposalStep('proposal_create', async () => {
       const rawProposalType = proposalType.trim().toLowerCase();
@@ -798,7 +808,8 @@ export class MultisigService {
         hold,
         client,
         requestBytes,
-        label
+        label,
+        summaryFeeScope
       );
       const nonce = await this.nextProposalNonce(hold, client, label);
       assertWasmHoldCurrent(hold, `${label}: before creating the proposal`);
@@ -885,7 +896,8 @@ export class MultisigService {
     hold: WasmLockHold,
     client: MidenClient,
     requestBytes: Uint8Array,
-    label: string
+    label: string,
+    summaryFeeScope?: string
   ): Promise<{ commitmentHex: string; summaryBase64: string; boundBlockNum: number }> {
     const request = TransactionRequest.deserialize(requestBytes);
     let summary: Awaited<ReturnType<typeof executeForSummaryAtTip>> | undefined;
@@ -893,6 +905,7 @@ export class MultisigService {
     try {
       summary = await executeForSummaryAtTip(client, this.accountId, request);
       assertWasmHoldCurrent(hold, `${label}: after the summary execution`);
+      assertIgnoredInputNotesConsumed(request, () => summary!, { ownsExecuted: false, summaryFeeScope });
       const commitmentHex = readWasmHandle(summary.toCommitment(), commitment =>
         normalizeProposalHexWord(commitment.toHex())
       );
@@ -1052,6 +1065,7 @@ export class MultisigService {
   ): Promise<Proposal> {
     const isReclaim = slots.every(slot => slot.isReclaim === true);
     const label = isReclaim ? 'Red Packet reclaim proposal' : 'Red Packet consume proposal';
+    const summaryFeeScope = isReclaim ? await this.refreshSummaryFeeScope() : undefined;
     return await this.withChainSyncedHold(label, async (hold, client) => {
       const requestBytes = await this.proposalStep(isReclaim ? 'reclaim_build' : 'custom_request_build', () =>
         midenClientProxy.buildClaimPacketConsumeRequest(this.accountId, slots, secretWordBytes32, step =>
@@ -1060,7 +1074,7 @@ export class MultisigService {
       );
       assertWasmHoldCurrent(hold, `${label}: after the claim packet request build`);
       onBuiltInMemory?.(requestBytes);
-      return this.proposeCheckedCustomRequest(hold, client, requestBytes, 'custom_transaction', label);
+      return this.proposeCheckedCustomRequest(hold, client, requestBytes, 'custom_transaction', label, summaryFeeScope);
     });
   }
 
@@ -1360,7 +1374,10 @@ export class MultisigService {
     if (adopted) signalGuardianStateAdopted();
   }
 
-  sync({ postSubmit = false }: { postSubmit?: boolean } = {}): Promise<void> {
+  sync({
+    reuseLocalAccount = false,
+    postSubmit = false
+  }: { reuseLocalAccount?: boolean; postSubmit?: boolean } = {}): Promise<void> {
     this.syncPostSubmit ||= postSubmit;
     // Coalesce overlapping ticks onto a single in-flight run so the retry
     // counter and `syncState` aren't driven concurrently. Not `async`: return
@@ -1368,14 +1385,14 @@ export class MultisigService {
     if (this.syncInFlight) {
       return this.syncInFlight;
     }
-    this.syncInFlight = this.runSync().finally(() => {
+    this.syncInFlight = this.runSync(reuseLocalAccount).finally(() => {
       this.syncInFlight = null;
       this.syncPostSubmit = false;
     });
     return this.syncInFlight;
   }
 
-  private async runSync(): Promise<void> {
+  private async runSync(reuseLocalAccount: boolean): Promise<void> {
     // Iterative retry (not recursion): the WASM mutex is non-reentrant, so a
     // recursive `await this.sync()` while holding it would deadlock. We lock
     // around each `syncState` attempt and release during the back-off wait so
@@ -1398,7 +1415,19 @@ export class MultisigService {
             // The SDK does not say whether it overwrote the local account, so compare the
             // commitment of the local copy before and after the sync (architecture doc 10).
             const before = localAccountCommitment(this.multisig);
-            const result: SyncStateResult | undefined = await this.multisig.syncState();
+            const multisig = this.multisig;
+            const result: SyncStateResult | undefined = reuseLocalAccount
+              ? await multisig.syncState((client, cachedAccount, accountId, readFullAccount) =>
+                  readGuardianSyncAccount(
+                    client.accounts,
+                    cachedAccount,
+                    accountId,
+                    () => multisig.account,
+                    readFullAccount,
+                    step => assertWasmHoldCurrent(hold, 'guardian periodic sync', step)
+                  )
+                )
+              : await multisig.syncState();
             // Only a Guardian-sourced result can overwrite local. The sync parked: an evicted
             // hold reads nothing more, since its caller already saw the eviction.
             if (result?.source !== 'guardian' || getCurrentWasmLockHold() !== hold) return false;

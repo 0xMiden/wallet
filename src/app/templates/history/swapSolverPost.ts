@@ -9,9 +9,9 @@ import type { NoteType } from 'lib/miden/types';
 export const SOLVER_POST_SLOW_AFTER_SECONDS = 5 * 60;
 
 /**
- * True when the wallet cancels an order that the solver refused for good, and so returns its funds. This holds only
- * for a private order that settles by itself and that this device placed. These are the same refusals as
- * `cancelSwapOrder` and the post tick: a public order, a manual-settle order and a restored order stay open.
+ * True when the wallet cancels an order at once because the solver refused it for good, and so returns its funds. This
+ * holds only for a private order with Auto accept on that this device placed, the rule of the post tick
+ * (`refusalCancels`). A public order and one with Auto accept off stay open until they expire or the user cancels them.
  */
 export function swapSolverRefusalReturnsFunds(row: {
   noteType?: NoteType | string;

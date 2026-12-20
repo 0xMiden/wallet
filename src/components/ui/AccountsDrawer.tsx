@@ -64,7 +64,7 @@ export const AccountsDrawer: FC<AccountsDrawerProps> = ({ open, onOpenChange }) 
   return (
     <Drawer open={open} onOpenChange={onOpenChange}>
       <DrawerContent>
-        <DrawerHeader closeButton={false}>
+        <DrawerHeader>
           <DrawerTitle>{t('accounts')}</DrawerTitle>
         </DrawerHeader>
 

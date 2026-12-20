@@ -29,15 +29,22 @@ async function pluginCall<T>(call: () => Promise<T>): Promise<T> {
   }
 }
 
-export function generateHotKey(scheme: AuthScheme = 'ecdsa'): Promise<GeneratedHotKey> {
-  return wrapHotKey(scheme);
+export function generateHotKey(
+  scheme: AuthScheme = 'ecdsa',
+  wrapWasm?: <T>(op: () => Promise<T>) => Promise<T>
+): Promise<GeneratedHotKey> {
+  return wrapHotKey(scheme, undefined, wrapWasm);
 }
 
 export function importHotKey(secretKeyHex: string, scheme: 'falcon'): Promise<GeneratedHotKey> {
   return wrapHotKey(scheme, secretKeyHex);
 }
 
-async function wrapHotKey(scheme: AuthScheme, secretKeyHex?: string): Promise<GeneratedHotKey> {
+async function wrapHotKey(
+  scheme: AuthScheme,
+  secretKeyHex?: string,
+  wrapWasm?: <T>(op: () => Promise<T>) => Promise<T>
+): Promise<GeneratedHotKey> {
   assertMobile();
 
   const { ciphertext, publicKeyHex, strongBoxError } = await pluginCall(() => {
@@ -58,7 +65,9 @@ async function wrapHotKey(scheme: AuthScheme, secretKeyHex?: string): Promise<Ge
       console.warn('[secure-hot-key] failed to surface StrongBox degradation prompt:', reportError);
     }
   }
-  const commitmentHex = await commitmentFromPublicKeyHex(publicKeyHex, scheme);
+  const commitmentHex = wrapWasm
+    ? await wrapWasm(() => commitmentFromPublicKeyHex(publicKeyHex, scheme))
+    : await commitmentFromPublicKeyHex(publicKeyHex, scheme);
   return { ciphertext, publicKeyHex, commitmentHex };
 }
 
@@ -78,6 +87,18 @@ export async function deleteHotKey(ciphertext: string): Promise<void> {
   assertMobile();
 
   await pluginCall(() => HotKey.deleteHotKey({ ciphertext }));
+}
+
+/**
+ * Ask the native plugin for the blob to store for this key. The result is the input when the
+ * key is already in the current wrap format. This is not a transaction step, so a failure
+ * gets no device-key mark.
+ */
+export async function rewrapHotKey(ciphertext: string): Promise<string> {
+  assertMobile();
+
+  const result = await HotKey.rewrapHotKey({ ciphertext });
+  return result.ciphertext;
 }
 
 export async function revealHotKey(ciphertext: string, approval?: string): Promise<string> {

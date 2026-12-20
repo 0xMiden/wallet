@@ -1,6 +1,7 @@
 // Read the chain RPC for the routes and the Sender, and send signed relay transactions. The account read sends at most
 // two JSON-RPC batches; the relay read, the quote read, the receipt read and the fee read one batch each; the
-// broadcast one call. It is not a general RPC proxy.
+// broadcast one call. An estimate (a quote read with `simulateAs`) in an ERC-20 sends one more batch, the balance slot
+// probe, when the isolate has no result for the token yet. It is not a general RPC proxy.
 import {
   decodeFunctionResult,
   encodeFunctionData,
@@ -13,6 +14,15 @@ import {
   serializeTransaction
 } from 'viem';
 
+import {
+  BALANCE_PROBE_TIMEOUT_MS,
+  BALANCE_SLOTS,
+  balanceOverride,
+  findBalanceSlot,
+  isRpcRevertError,
+  type BalanceSlots,
+  type StorageOverride
+} from './balance-override';
 import type { ChainConfig, Hex } from './config';
 import { notConfigured } from './errors';
 import { MAX_TOKEN_DECIMALS, NATIVE_DECIMALS } from './fee';
@@ -114,8 +124,8 @@ export interface QuoteCall {
   l1FeeData?: Hex;
   /**
    * The account that runs the self-call of the batch. Absent: `evmAddress`. POST /v1/estimate sets the relayer, which
-   * holds the fee tokens and the native coin. The other reads of the batch (the code, the sequence) stay on
-   * `evmAddress`.
+   * holds the native coin. For an ERC-20 fee token, that self-call also gets a simulated balance of the token
+   * (balance-override.ts). The other reads of the batch (the code, the sequence) stay on `evmAddress`.
    */
   simulateAs?: Hex;
   feeToken: Hex;
@@ -214,6 +224,8 @@ export interface ReaderOptions {
    * expire. The default is shared by every request of the isolate.
    */
   decimals?: Map<string, number>;
+  /** The fee token balance slot cache of POST /v1/estimate. The default is shared by every request of the isolate. */
+  balanceSlots?: BalanceSlots;
 }
 
 export interface CachedCode {
@@ -221,7 +233,7 @@ export interface CachedCode {
   expiresAt: number;
 }
 
-interface RpcCall {
+export interface RpcCall {
   method: string;
   params: unknown[];
 }
@@ -431,6 +443,7 @@ export function createRpcReader(env: Env, options: ReaderOptions = {}): ChainRea
   const now = options.now ?? Date.now;
   const cache = options.cache ?? IMPLEMENTATION_CACHE;
   const decimalsCache = options.decimals ?? DECIMALS_CACHE;
+  const balanceSlots = options.balanceSlots ?? BALANCE_SLOTS;
 
   /**
    * The decimals of the token when they are known without a read: 18 for the native coin, or the cached value. Null
@@ -571,6 +584,18 @@ export function createRpcReader(env: Env, options: ReaderOptions = {}): ChainRea
     return state;
   }
 
+  /**
+   * The override that gives `simulateAs` the simulated balance of the ERC-20 fee token. Empty for a quote (no
+   * `simulateAs`), for the native coin, and when the probe finds no balance slot or fails.
+   */
+  async function simulatedFeeBalance(chain: ChainConfig, call: QuoteCall, url: string): Promise<StorageOverride> {
+    const { simulateAs, feeToken } = call;
+    if (simulateAs === undefined || isNativeToken(feeToken)) return {};
+    const send = (calls: RpcCall[]) => sendBatch(fetcher, url, calls, AbortSignal.timeout(BALANCE_PROBE_TIMEOUT_MS));
+    const slot = await findBalanceSlot(send, chain.chainId, feeToken, simulateAs, balanceSlots);
+    return slot === null ? {} : balanceOverride(feeToken, simulateAs, slot);
+  }
+
   async function readQuote(chain: ChainConfig, call: QuoteCall): Promise<QuoteState> {
     const url = rpcUrlOf(env, chain.chainId);
     if (url === null) throw notConfigured();
@@ -578,6 +603,7 @@ export function createRpcReader(env: Env, options: ReaderOptions = {}): ChainRea
     const batchAccount = call.simulateAs ?? evmAddress;
     const delegationCode = caliburDelegationCode(chain.calibur);
     const known = knownDecimals(chain, call.feeToken);
+    const feeBalance = await simulatedFeeBalance(chain, call, url);
     const l1Data = call.l1FeeData ?? call.data;
     const noAuthL1Call = call.authorization !== true ? opStackL1FeeCall(chain.chainId, evmAddress, l1Data) : null;
     const withAuthL1Call =
@@ -592,7 +618,8 @@ export function createRpcReader(env: Env, options: ReaderOptions = {}): ChainRea
     // override, as the getSeq read of readRelay does: for an address that delegates already, it changes nothing. The
     // signed calibration batch with an authorization has no override: its authorization puts the delegation there, as
     // the real transaction of an address that does not delegate yet does. Only the batch self-call runs as
-    // `batchAccount`; the code read and the sequence read are always of `evmAddress`.
+    // `batchAccount`; the code read and the sequence read are always of `evmAddress`. For an estimate, the batch
+    // self-call also has the simulated fee token balance (`feeBalance`): one more entry of the same state override.
     const outcomes = await sendBatch(
       fetcher,
       url,
@@ -600,7 +627,7 @@ export function createRpcReader(env: Env, options: ReaderOptions = {}): ChainRea
         getCode(evmAddress),
         FEE_HISTORY,
         PRIORITY_FEE,
-        selfEstimate(batchAccount, call.data, delegationCode),
+        selfEstimate(batchAccount, call.data, delegationCode, feeBalance),
         selfEstimate(calibration.address, calibration.selfData, delegationCode),
         {
           method: 'eth_estimateGas',
@@ -774,11 +801,18 @@ function quoteField<T>(
   }
 }
 
-/** `eth_estimateGas` of `execute(BatchedCall)` from the account to itself, with the delegation put on the account. */
-function selfEstimate(account: Hex, data: Hex, delegationCode: Hex): RpcCall {
+/**
+ * `eth_estimateGas` of `execute(BatchedCall)` from the account to itself, with the delegation put on the account. The
+ * entries of `storage` (other contracts) go into the same state override.
+ */
+function selfEstimate(account: Hex, data: Hex, delegationCode: Hex, storage: StorageOverride = {}): RpcCall {
   return {
     method: 'eth_estimateGas',
-    params: [{ from: account, to: account, data, value: '0x0' }, 'latest', { [account]: { code: delegationCode } }]
+    params: [
+      { from: account, to: account, data, value: '0x0' },
+      'latest',
+      { ...storage, [account]: { code: delegationCode } }
+    ]
   };
 }
 
@@ -829,15 +863,8 @@ function isUnsupportedTraceError({ code, message }: { code: number; message: str
 }
 
 /** True when a JSON-RPC error of `eth_estimateGas` says that the call reverts, not that the node failed. */
-function isRevert({ code, message }: { code: number; message: string }): boolean {
-  switch (code) {
-    // 3: a revert with data (Geth, Besu). -32015: a VM execution error (Nethermind).
-    case 3:
-    case -32015:
-      return true;
-    default:
-      return /revert|gas required exceeds/i.test(message);
-  }
+function isRevert(error: { code: number; message: string }): boolean {
+  return isRpcRevertError(error);
 }
 
 /** The gas estimate, or null when the call reverts. Any other error is an RPC failure. */

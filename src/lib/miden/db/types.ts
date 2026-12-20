@@ -1320,6 +1320,8 @@ export interface ITransaction {
   recoverySeedRequestedAt?: number;
   status: ITransactionStatus;
   initiatedAt: number;
+  /** Time this row was first queued, in seconds; retries preserve this while re-stamping `initiatedAt`. */
+  firstInitiatedAt?: number;
   /**
    * Monotonic enqueue sequence, in milliseconds, used ONLY to break `initiatedAt`
    * ties when the processing loop picks the next queued row.
@@ -1391,6 +1393,7 @@ export interface ITransaction {
    * `Failed`; this flag is what keeps them there.
    */
   restoredFromBackup?: boolean;
+  retainedRecoverySpend?: boolean;
   /** Bridge details from a peer for a claim this device already recorded. */
   backupBridgeReceipt?: { bridgeIn: IBridgeInInfo; displayMessage?: string };
   /**

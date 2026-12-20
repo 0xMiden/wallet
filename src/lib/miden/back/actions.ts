@@ -83,6 +83,11 @@ import {
   toPersistedSpendingLimit,
   toSerializedSpendingLimitAssessment
 } from 'lib/miden/spending-limits/types';
+import {
+  assertWalletStorageAvailable,
+  getWalletStorageFailure,
+  observeWalletStorageError
+} from 'lib/miden/storage-health';
 import { buildSdkSignCallback } from 'lib/miden/transaction/sign-callback';
 import { ensureSdkWasmReady } from 'lib/miden-chain/constants';
 import {
@@ -167,9 +172,11 @@ import {
   requestAssets,
   requestImportPrivateNote,
   requestConsumableNotes,
+  requestGuardianAuth,
   requestGuardianInfo,
   requestLoginKey,
   requestLoginSign,
+  requestMultisigProposalApproval,
   waitForTransaction
 } from './dapp';
 
@@ -266,7 +273,13 @@ export async function getFrontState(): Promise<GetStateResponse['state']> {
   try {
     const state = store.getState();
     if (state.inited) {
-      return { ...toFront(state), backendInitialized: true };
+      // A thrown read fails closed with no id. A resolved id, including the volatile one kept when the disk write
+      // fails, is both the boolean and the generation the recovery screen binds to.
+      const storage = await getWalletStorageFailure().then(
+        failure => ({ storageFailure: failure, storageUnavailable: Boolean(failure) }),
+        () => ({ storageFailure: undefined, storageUnavailable: true })
+      );
+      return { ...toFront(state), backendInitialized: true, ...storage };
     }
   } catch {
     // store not initialized yet
@@ -513,6 +526,7 @@ export function registerNewWallet(
           if (unverified.length > 0) await assertEveryMainnetAdmitted(unverified);
         }
         const ownMnemonicFlag = await vault.isOwnMnemonic();
+        await captureBeforeUnlock(vault, accounts);
         unlocked({
           vault,
           accounts,
@@ -567,6 +581,7 @@ export function registerWalletFromHotKey(password?: string, keyPairPayload?: str
           if (unverified.length > 0) await assertEveryMainnetAdmitted(unverified);
         }
         const ownMnemonicFlag = await vault.isOwnMnemonic();
+        await captureBeforeUnlock(vault, accounts);
         unlocked({
           vault,
           accounts,
@@ -609,6 +624,7 @@ export function registerImportedWallet(
         const currentAccount = await vault.getCurrentAccount();
         if (inviteOnly) await assertEveryMainnetAdmitted(accounts);
         const ownMnemonicFlag = await vault.isOwnMnemonic();
+        await captureBeforeUnlock(vault, accounts);
         unlocked({
           vault,
           accounts,
@@ -725,6 +741,20 @@ export function unlock(password?: string) {
   );
 }
 
+async function captureBeforeUnlock(vault: Vault, accounts: WalletAccount[], canAdopt = () => true) {
+  const rpc = getEffectiveRpcUrl();
+  try {
+    if (!vault.storageJournal || (await getWalletStorageFailure())) return;
+    const { captureWalletAccounts } = await import('./storage-recovery');
+    await captureWalletAccounts(vault, accounts, () => {
+      if (!canAdopt() || getEffectiveRpcUrl() !== rpc) throw new Error('The wallet changed');
+    });
+  } catch (error) {
+    observeWalletStorageError(error);
+    console.warn('[Actions] unlock recovery capture failed:', error);
+  }
+}
+
 function unlockUsing(createVault: () => Promise<Vault>, canAdopt: () => boolean) {
   return withInited(() =>
     getUnlockQueue().add(async () => {
@@ -758,11 +788,15 @@ function unlockUsing(createVault: () => Promise<Vault>, canAdopt: () => boolean)
         await vault
           .backfillRelayEvmAddresses()
           .catch(e => console.warn('[unlock] relay address backfill failed (non-fatal):', e));
+        // Best-effort also: a hot key that stays in an older wrap format still signs.
+        await vault.rewrapHotKeys().catch(e => console.warn('[unlock] hot key rewrap failed (non-fatal):', e));
         const accounts = await vault.fetchAccounts();
         const settings = await vault.fetchSettings();
         const currentAccount = await vault.getCurrentAccount();
         const ownMnemonic = await vault.isOwnMnemonic();
         const seedPhraseStatus = await vault.fetchSeedPhraseStatus();
+        if (!canAdopt()) throw new PublicError(getMessage('passkeyUnlockUnavailable'));
+        await captureBeforeUnlock(vault, accounts, canAdopt);
         if (!canAdopt()) throw new PublicError(getMessage('passkeyUnlockUnavailable'));
         unlocked({
           vault,
@@ -1018,10 +1052,13 @@ export async function saveSpendingLimit(
   observedRevision: string | undefined,
   strictlyAuthenticated: boolean
 ): Promise<PersistedSpendingLimit | undefined> {
+  await assertWalletStorageAvailable();
   const saved = await saveStoredSpendingLimit(parseSerializedSpendingLimitDraft(serializedDraft), {
     observedRevision,
     strictlyAuthenticated
   });
+  const { retainSpendingLimits } = await import('./storage-recovery');
+  await retainSpendingLimits();
   return saved === undefined ? undefined : toPersistedSpendingLimit(saved);
 }
 
@@ -1048,22 +1085,21 @@ export async function verifyStrictActionAuthentication(
   await Vault.verifyProtector(credential, purpose);
 }
 
-export function signTransaction(publicKey: string, signingInputs: string) {
-  return withUnlocked(async ({ vault }) => {
-    return await vault.signTransaction(publicKey, signingInputs);
-  });
+export async function signTransaction(publicKey: string, signingInputs: string) {
+  await assertWalletStorageAvailable();
+  return withUnlocked(({ vault }) => vault.signTransaction(publicKey, signingInputs));
 }
 
-export function signWord(publicKey: string, wordHex: string, transactionId?: string, rotationProposal?: true) {
+export async function signWord(publicKey: string, wordHex: string, transactionId?: string, rotationProposal?: true) {
+  await assertWalletStorageAvailable();
   return withUnlocked(async ({ vault }) => {
     return await vault.signWord(publicKey, wordHex, transactionId, rotationProposal);
   });
 }
 
-export function signEvm(accountPublicKey: string, operation: SignEvmOperation) {
-  return withUnlocked(async ({ vault }) => {
-    return await vault.signEvm(accountPublicKey, operation);
-  });
+export async function signEvm(accountPublicKey: string, operation: SignEvmOperation) {
+  await assertWalletStorageAvailable();
+  return withUnlocked(({ vault }) => vault.signEvm(accountPublicKey, operation));
 }
 
 function signatureParity(yParity: number | undefined): 0 | 1 {
@@ -1084,6 +1120,7 @@ function signatureParity(yParity: number | undefined): 0 | 1 {
  */
 export async function signRelay(accountPublicKey: string, request: RelaySignRequest): Promise<RelaySignResult> {
   try {
+    await assertWalletStorageAvailable();
     const chainId = relaySignChainId(request);
     await initBridgeConfig();
     const chain = getRelayChain(chainId);
@@ -1355,6 +1392,7 @@ async function resolvePerpsWithdrawTarget(
 
 function withPerpsVault<T>(fn: (vault: Vault) => Promise<T>): Promise<T> {
   return withUnlocked(async ({ vault }) => {
+    await assertWalletStorageAvailable();
     try {
       return await fn(vault);
     } finally {
@@ -2076,6 +2114,12 @@ export async function processDApp(
 
     case MidenDAppMessageType.LoginSignRequest:
       return queued(() => requestLoginSign(origin, req, sessionId));
+
+    case MidenDAppMessageType.GuardianAuthRequest:
+      return queued(() => requestGuardianAuth(origin, req, sessionId));
+
+    case MidenDAppMessageType.MultisigProposalApprovalRequest:
+      return queued(() => requestMultisigProposalApproval(origin, req, sessionId));
 
     case MidenDAppMessageType.AssetsRequest:
       return queued(() => requestAssets(origin, req, sessionId));

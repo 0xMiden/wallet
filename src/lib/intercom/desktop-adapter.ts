@@ -11,6 +11,7 @@
 import * as Actions from 'lib/miden/back/actions';
 import { shieldBackRouter } from 'lib/miden/back/shield-router';
 import { store, toFront } from 'lib/miden/back/store';
+import { onWalletStorageChanged } from 'lib/miden/storage-health';
 import { WalletMessageType, WalletRequest, WalletResponse } from 'lib/shared/types';
 
 import { processInProcessRequest } from './in-process-request-handler';
@@ -34,11 +35,10 @@ export class DesktopIntercomAdapter {
     console.log('DesktopIntercomAdapter: Initializing backend');
     await Actions.init();
 
-    // Watch store changes and notify subscribers
-    const frontStore = store.map(toFront);
-    frontStore.watch(() => {
-      this.notifySubscribers({ type: WalletMessageType.StateUpdated });
-    });
+    if (this.initialized) return;
+    const notifyStateUpdated = () => this.notifySubscribers({ type: WalletMessageType.StateUpdated });
+    store.map(toFront).watch(notifyStateUpdated);
+    onWalletStorageChanged(notifyStateUpdated);
     shieldBackRouter.setBroadcast(state => {
       this.notifySubscribers({ type: WalletMessageType.ShieldTabStateUpdated, state });
     });

@@ -74,6 +74,11 @@ interface LineageTip {
  * new node at once (#1487).
  */
 const unsettledReads = new Map<string, number>();
+const unsettledReadErrors = new WeakSet<Error>();
+
+/** True when `error` is the local unsettled-read concurrency-cap refusal from `boundedRead`. */
+export const isPswapReadUnsettledError = (error: unknown): boolean =>
+  error instanceof Error && unsettledReadErrors.has(error);
 
 const MAX_UNSETTLED_CHAIN_TIP_READS = 4;
 
@@ -85,7 +90,11 @@ function boundedRead<T>(
   run: (rpc: RpcClient) => Promise<T>
 ): Promise<T> {
   const active = unsettledReads.get(slot) ?? 0;
-  if (active >= limit) return Promise.reject(new Error(limitMessage));
+  if (active >= limit) {
+    const error = new Error(limitMessage);
+    unsettledReadErrors.add(error);
+    return Promise.reject(error);
+  }
   unsettledReads.set(slot, active + 1);
   const settled = () => {
     const next = (unsettledReads.get(slot) ?? 0) - 1;

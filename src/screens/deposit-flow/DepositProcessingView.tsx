@@ -23,6 +23,8 @@ export interface DepositBadgeSide {
   value?: DepositAmountValue;
   symbol: string;
   rounding: DepositRounding | 'exact';
+  /** The Miden faucet that keys the token's logo on the success rows. Omit to draw no logo there. */
+  logoFaucetId?: string;
 }
 
 /** A failed deposit: the row's message and the id that reports it. */

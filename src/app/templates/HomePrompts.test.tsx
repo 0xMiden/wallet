@@ -1432,6 +1432,72 @@ describe('HomePrompts', () => {
       expect(mockClearFaucetFundingMarker).not.toHaveBeenCalled();
     });
 
+    it('does not treat a peer swap payback as an arriving faucet mint during an active wait or on hold expiry', async () => {
+      jest.useFakeTimers();
+      try {
+        const startMs = 1_800_000_000_000;
+        jest.setSystemTime(startMs);
+        mockUseWalletPromptStorage.mockReturnValue(makePromptState());
+        const requestedAt = startMs - 10_000;
+        markerStore.set('accountA', { requestedAt, baselineNoteIds: [], submitted: true });
+        const peerPayback: PendingNoteValue = {
+          ...pendingNotes[0]!,
+          id: 'peer-payback-note',
+          peerSwapPayback: true,
+          receivedAt: Math.floor(startMs / 1000) - 590
+        };
+
+        render(renderWith([peerPayback]));
+        await act(async () => {});
+
+        expect(mockSetFaucetStatus).not.toHaveBeenCalledWith('accountA', WalletPromptStatus.Completed);
+        expect(markerStore.has('accountA')).toBe(true);
+
+        await act(async () => {
+          jest.advanceTimersByTime(10_500);
+        });
+
+        expect(mockSetFaucetStatus).not.toHaveBeenCalledWith('accountA', WalletPromptStatus.Completed);
+        expect(markerStore.has('accountA')).toBe(true);
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it('captures a pre-existing held peer swap payback in baselineNoteIds and ignores its hold expiry', async () => {
+      jest.useFakeTimers();
+      try {
+        const startMs = 1_800_000_000_000;
+        jest.setSystemTime(startMs);
+        mockUseWalletPromptStorage.mockReturnValue(makePromptState());
+        mockFaucet.mockResolvedValueOnce({ status: 'ok' });
+        const heldPeer: PendingNoteValue = {
+          ...pendingNotes[0]!,
+          id: 'preexisting-peer-payback',
+          peerSwapPayback: true,
+          receivedAt: Math.floor(startMs / 1000) - 590
+        };
+
+        render(renderWith([heldPeer]));
+        await act(async () => {});
+        tapFund();
+        await act(async () => {});
+
+        expect(markerStore.get('accountA')).toEqual(
+          expect.objectContaining({ baselineNoteIds: ['preexisting-peer-payback'] })
+        );
+
+        await act(async () => {
+          jest.advanceTimersByTime(10_500);
+        });
+
+        expect(mockSetFaucetStatus).not.toHaveBeenCalledWith('accountA', WalletPromptStatus.Completed);
+        expect(markerStore.has('accountA')).toBe(true);
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
     it('stores the flag on a sent request stamped in the future, which the read only derived', async () => {
       mockUseWalletPromptStorage.mockReturnValue(makePromptState());
       const ahead = { requestedAt: Date.now() + 60_000, baselineNoteIds: [], submitted: true };
@@ -2605,6 +2671,55 @@ describe('HomePrompts', () => {
     expect(faucetCard).toBeInTheDocument();
     // ...but offering Fund would start a second real mint for funds already here.
     expect(faucetCard).toHaveAttribute('data-actionable', 'false');
+  });
+
+  it('does not suppress fee-broke faucet re-arming for a held peer swap payback until hold expiry', async () => {
+    jest.useFakeTimers();
+    try {
+      const startMs = 1_800_000_000_000;
+      jest.setSystemTime(startMs);
+      mockBaseFee = 10000;
+      mockUseWalletPromptStorage.mockReturnValue(
+        makePromptState({
+          storage: {
+            version: 1,
+            prompts: {},
+            pendingNotesDismissedIds: [],
+            faucetByAccount: { accountA: WalletPromptStatus.Completed }
+          }
+        })
+      );
+      const heldPeer: PendingNoteValue = {
+        ...pendingNotes[0]!,
+        id: 'held-peer-payback',
+        peerSwapPayback: true,
+        receivedAt: Math.floor(startMs / 1000) - 590
+      };
+
+      render(
+        <HomePrompts
+          account={account}
+          balances={[{ tokenId: NATIVE_FAUCET_ID, balance: 0 }] as TokenBalanceData[]}
+          balancesLoading={false}
+          claimableNotes={[]}
+          fundingNotes={[heldPeer]}
+          tokenPrices={tokenPrices}
+        />
+      );
+      await act(async () => {});
+
+      const getFaucetCard = () =>
+        screen.getAllByTestId('prompt-card').find(card => card.dataset.title === 'faucetPromptTitle')!;
+      expect(getFaucetCard()).toHaveAttribute('data-actionable', 'true');
+
+      await act(async () => {
+        jest.advanceTimersByTime(10_500);
+      });
+
+      expect(getFaucetCard()).toHaveAttribute('data-actionable', 'false');
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('keeps waiting instead of offering a retry when the mint request outcome is unknown (#919)', async () => {

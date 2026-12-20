@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { Icon, IconName } from 'app/icons/v2';
 import { useFlowPresentation } from 'components/flow/FlowPresentation';
 import { Button, ButtonVariant, Card, ErrorLine, Notice, Pill, Skeleton, UsdAmount } from 'components/ui';
+import { EmptyState } from 'components/ui/EmptyState';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
 import { buildCanonicalWatchlistSnapshot } from 'lib/markets/selectors';
 import { compareFiniteValues, parseFiniteNumber } from 'lib/markets/sparkline';
@@ -119,18 +120,6 @@ export const PredictionsRoot: FC = () => {
     return () => {
       flowRef.current?.complete();
     };
-  }, []);
-
-  useEffect(() => {
-    const onReset = () => {
-      setCategory('all');
-      setSortBy('volume');
-      const scrollContainer =
-        (scrollRef.current?.closest('.overflow-y-auto') as HTMLElement | null) ?? scrollRef.current;
-      scrollContainer?.scrollTo?.({ top: 0, behavior: 'smooth' });
-    };
-    window.addEventListener('markets-tab-reset', onReset);
-    return () => window.removeEventListener('markets-tab-reset', onReset);
   }, []);
 
   const activeBurner = burners.find(b => b.index === activeBurnerIndex) ?? burners[0];
@@ -347,7 +336,7 @@ export const PredictionsRoot: FC = () => {
           </div>
         )}
 
-        <div className="mt-auto grid grid-cols-2 gap-2">
+        <div className="mt-auto grid grid-cols-2 gap-2.5">
           <button
             type="button"
             disabled={outcome.settled}
@@ -358,7 +347,7 @@ export const PredictionsRoot: FC = () => {
                 : openGatedRoute(`/predictions/trade/${outcome.outcomeId}?side=0&action=buy`)
             }
             className={cn(
-              'flex min-h-11 items-center justify-between rounded-xl px-3 py-2 text-body-sm font-semibold transition-opacity hover:opacity-90 disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-predictions',
+              'flex min-h-11 items-center justify-between rounded-full px-4 py-2 text-body-sm font-semibold transition-opacity hover:opacity-90 disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-predictions',
               closeOnly ? 'border border-hairline bg-page text-ink' : 'bg-predictions-yes-bg text-predictions-yes-on'
             )}
           >
@@ -376,7 +365,7 @@ export const PredictionsRoot: FC = () => {
                 : openGatedRoute(`/predictions/trade/${outcome.outcomeId}?side=1&action=buy`)
             }
             className={cn(
-              'flex min-h-11 items-center justify-between rounded-xl px-3 py-2 text-body-sm font-semibold transition-opacity hover:opacity-90 disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-predictions',
+              'flex min-h-11 items-center justify-between rounded-full px-4 py-2 text-body-sm font-semibold transition-opacity hover:opacity-90 disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-predictions',
               closeOnly ? 'border border-hairline bg-page text-ink' : 'bg-predictions-no-bg text-predictions-no-on'
             )}
           >
@@ -811,9 +800,11 @@ export const PredictionsRoot: FC = () => {
               <Skeleton className="h-32 w-full rounded-2xl" />
             </div>
           ) : filteredGroups.length === 0 ? (
-            <Card surface="fill" className="p-6 text-center text-body-sm text-muted">
-              {category === 'watchlist' ? t('predictionsWatchlistEmpty') : t('predictionsMarketsEmpty')}
-            </Card>
+            <EmptyState
+              size="compact"
+              icon={IconName.Predictions}
+              title={category === 'watchlist' ? t('predictionsWatchlistEmpty') : t('predictionsMarketsEmpty')}
+            />
           ) : (
             <div className="grid grid-cols-1 gap-3 md:grid-cols-2">{filteredGroups.map(renderGroupCard)}</div>
           )}
@@ -857,9 +848,7 @@ export const PredictionsRoot: FC = () => {
           <div className="flex max-h-[60vh] flex-col gap-2 overflow-y-auto px-4 pb-6">
             <ErrorLine errorId="predictionsCancelOrderFailed">{cancelOrderError}</ErrorLine>
             {openOrders.length === 0 ? (
-              <div className="rounded-2xl bg-fill p-6 text-center text-body-sm text-muted">
-                {t('predictionsNoOpenOrders')}
-              </div>
+              <EmptyState size="compact" icon={IconName.List} title={t('predictionsNoOpenOrders')} />
             ) : (
               openOrders.map(order => {
                 const parsed = parseOutcomeCoin(order.coin);

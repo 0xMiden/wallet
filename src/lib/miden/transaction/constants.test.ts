@@ -1,7 +1,9 @@
+import { getMessage } from 'lib/i18n/core';
 import { OffscreenAbortFacts, OffscreenDeadlineTimer, OperationAbortedError } from 'lib/miden/back/offscreen-codec';
 import { ProposalChainSyncError } from 'lib/miden/guardian';
 import { GUARDIAN_REQUEST_TIMEOUT_MS, GuardianRequestTimeoutError } from 'lib/miden/guardian/native-http';
 import { markFailedReexecution, ProofFreshnessUnknownError, StaleProofError } from 'lib/miden/guardian/proof-freshness';
+import { IgnoredInputNotesFeeUnknownError } from 'lib/miden/guardian/tip-execution';
 import { ApplyAfterSubmitError, SubmitCrossingUnrecordedError } from 'lib/miden/sdk/sdk-error-code';
 import { WasmClientPoisonedError } from 'lib/miden/sdk/wasm-client-poison';
 import { annotateOffscreenDeadline } from 'lib/telemetry/offscreen-deadline-diagnostics';
@@ -762,6 +764,16 @@ describe('ProposalFeeUnknownError', () => {
     expect(isGuardianOutage(unknown)).toBe(true);
     expect(isGuardianOutage(wrapped)).toBe(true);
     expect(isGuardianOutage(new WasmClientPoisonedError('realm-error', unknown))).toBe(false);
+  });
+});
+
+describe('IgnoredInputNotesFeeUnknownError', () => {
+  it('is treated as a guardian outage unless wrapped in a kill, and maps to outage/chainFeeUnknown copy', () => {
+    const unknown = new IgnoredInputNotesFeeUnknownError();
+    expect(isGuardianOutage(unknown)).toBe(true);
+    expect(isGuardianOutage(new WasmClientPoisonedError('realm-error', unknown))).toBe(false);
+    expect(resolveTransactionErrorMessage(unknown, 'creating-proposal', true)).toBe(GUARDIAN_UNREACHABLE_ERROR);
+    expect(resolveTransactionErrorMessage(unknown, 'executing', true)).toBe(getMessage('chainFeeUnknown'));
   });
 });
 
