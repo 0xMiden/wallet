@@ -54,6 +54,11 @@ jest.mock('lib/mobile/haptics', () => ({
   hapticMedium: jest.fn(),
   hapticSelection: jest.fn()
 }));
+let mockRewardsUiEnabled = false;
+jest.mock('lib/feature-flags', () => ({
+  ...jest.requireActual<typeof import('lib/feature-flags')>('lib/feature-flags'),
+  isRewardsUiEnabled: () => mockRewardsUiEnabled
+}));
 jest.mock('lib/platform', () => ({
   ...jest.requireActual<typeof import('lib/platform')>('lib/platform'),
   isMobile: jest.fn(() => false)
@@ -958,7 +963,55 @@ describe('PredictionsOrderEntry', () => {
     unmount();
   });
 
+  it('hides predictions-fee-tier-pill by default while approving ceiling and submitting discounted builder fee', async () => {
+    const prevConfig = mockRuntime.predictionsConfig;
+    mockOrderSearch = '?side=0&action=buy&px=0.60';
+    try {
+      mockRuntime = { ...mockRuntime, predictionsConfig: { ...BASE_RUNTIME_CONFIG, maxBuilderFeeBps: 10 } };
+      act(() => {
+        usePredictionsStore.setState({ builderFeeConsentedBps: 0, builderFeeConsentedByAddress: {} });
+        useRewardsStore.setState({
+          state: { feeTierId: 'gold', tierId: 'gold' } as any,
+          eligibility: { isMainnet: true } as any
+        });
+      });
+      mockApproveBuilderFee.mockClear();
+      mockPlaceOrder.mockClear();
+
+      const view = render(<PredictionsOrderEntry outcomeId={101} />);
+      expect(screen.queryByTestId('predictions-fee-tier-pill')).not.toBeInTheDocument();
+
+      fireEvent.change(screen.getByTestId('predictions-shares-input'), { target: { value: '25' } });
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('predictions-order-submit'), { detail: 0 });
+      });
+      await waitFor(() =>
+        expect(mockApproveBuilderFee).toHaveBeenCalledWith(
+          'testnet',
+          'mid1acct',
+          0,
+          expect.any(String),
+          BASE_RUNTIME_CONFIG.builderAddress,
+          10
+        )
+      );
+      await waitFor(() =>
+        expect(mockPlaceOrder).toHaveBeenCalledWith(
+          expect.objectContaining({
+            isBuy: true,
+            builder: { address: BASE_RUNTIME_CONFIG.builderAddress, feeBps: 4 }
+          })
+        )
+      );
+      view.unmount();
+    } finally {
+      mockRuntime = { ...mockRuntime, predictionsConfig: prevConfig };
+      useRewardsStore.getState().resetMemory();
+    }
+  });
+
   it('approves ceiling fee while passing seasonal discounted fee on buy, hides pill on sell & maxBuilderFeeBps=0', async () => {
+    mockRewardsUiEnabled = true;
     const prevConfig = mockRuntime.predictionsConfig;
     mockOrderSearch = '?side=0&action=buy&px=0.60';
     try {
@@ -1091,6 +1144,7 @@ describe('PredictionsOrderEntry', () => {
       expect(mockApproveBuilderFee).not.toHaveBeenCalled();
       vObs.unmount();
     } finally {
+      mockRewardsUiEnabled = false;
       delete mockRuntime.snapshot;
       mockRuntime = { ...mockRuntime, predictionsConfig: prevConfig };
       useRewardsStore.getState().resetMemory();

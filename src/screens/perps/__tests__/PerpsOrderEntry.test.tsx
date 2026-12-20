@@ -56,6 +56,11 @@ jest.mock('lib/platform', () => ({
 }));
 
 let mockKeyboardOpen = false;
+let mockRewardsUiEnabled = false;
+jest.mock('lib/feature-flags', () => ({
+  ...jest.requireActual<typeof import('lib/feature-flags')>('lib/feature-flags'),
+  isRewardsUiEnabled: () => mockRewardsUiEnabled
+}));
 jest.mock('lib/mobile/keyboard-inset', () => ({
   useKeyboardOpen: () => mockKeyboardOpen
 }));
@@ -126,6 +131,7 @@ describe('PerpsOrderEntry', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    mockRewardsUiEnabled = false;
     jest.mocked(isMobile).mockReturnValue(false);
     mockKeyboardOpen = false;
     mockSearch = '';
@@ -496,7 +502,46 @@ describe('PerpsOrderEntry', () => {
     }
   });
 
+  it('hides perps-fee-tier-pill by default while still submitting discounted builder fee', async () => {
+    const builderAddress = '0x3333333333333333333333333333333333333333';
+    const prevConfig = mockRuntime.perpsConfig;
+    try {
+      (mockRuntime as { perpsConfig: typeof prevConfig & { builderAddress?: string } }).perpsConfig = {
+        ...prevConfig,
+        maxBuilderFeeBps: 5,
+        builderAddress
+      };
+      usePerpsStore.setState({
+        builderFeeConsentedBps: 5,
+        builderFeeConsentedByAddress: { '0x1111111111111111111111111111111111111111': 5 }
+      });
+      useRewardsStore.setState({
+        state: { feeTierId: 'gold', tierId: 'gold' } as any,
+        eligibility: { isMainnet: true } as any
+      });
+      mockPlaceOrder.mockClear();
+
+      const view = render(<PerpsOrderEntry coin="BTC" />);
+      expect(screen.queryByTestId('perps-fee-tier-pill')).not.toBeInTheDocument();
+
+      fireEvent.change(screen.getByTestId('perps-size-input'), { target: { value: '0.002' } });
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('perps-order-swipe'), { detail: 0 });
+      });
+      await waitFor(() => {
+        expect(mockPlaceOrder).toHaveBeenCalledWith(
+          expect.objectContaining({ builder: { address: builderAddress, feeBps: 2 } })
+        );
+      });
+      view.unmount();
+    } finally {
+      mockRuntime.perpsConfig = prevConfig;
+      useRewardsStore.getState().resetMemory();
+    }
+  });
+
   it('applies seasonal tier builder fee discount, omits pill at maxBuilderFeeBps=0, and omits builder on normalTpsl', async () => {
+    mockRewardsUiEnabled = true;
     const builderAddress = '0x3333333333333333333333333333333333333333';
     const prevConfig = mockRuntime.perpsConfig;
     try {
@@ -545,6 +590,7 @@ describe('PerpsOrderEntry', () => {
       });
       goldView.unmount();
     } finally {
+      mockRewardsUiEnabled = false;
       mockRuntime.perpsConfig = prevConfig;
       useRewardsStore.getState().resetMemory();
     }

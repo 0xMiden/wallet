@@ -73,6 +73,11 @@ jest.mock('lib/remote-config/runtime', () =>
 afterEach(() => {
   mockBridgeSnapshot = undefined;
 });
+let mockRewardsUiEnabled = false;
+jest.mock('lib/feature-flags', () => ({
+  ...jest.requireActual<typeof import('lib/feature-flags')>('lib/feature-flags'),
+  isRewardsUiEnabled: () => mockRewardsUiEnabled
+}));
 jest.mock('lib/prices/unquoted-default', () => ({ hasUnquotedDefaultPrice: jest.fn(() => false) }));
 const mockedHasUnquotedDefaultPrice = jest.mocked(hasUnquotedDefaultPrice);
 
@@ -1212,6 +1217,7 @@ describe('Explore', () => {
     });
 
     it('places Red Packets and Rewards right below Deposit/Withdraw with uniform column spacing', async () => {
+      mockRewardsUiEnabled = true;
       const prevRewards = useRewardsStore.getState();
       mockNetworkId = MIDEN_NETWORK_NAME.MAINNET;
       useRewardsStore.setState({ isHydrated: true });
@@ -1233,6 +1239,7 @@ describe('Explore', () => {
           Node.DOCUMENT_POSITION_FOLLOWING
         );
       } finally {
+        mockRewardsUiEnabled = false;
         mockNetworkId = undefined;
         useRewardsStore.setState({
           isHydrated: prevRewards.isHydrated,
@@ -2650,6 +2657,35 @@ describe('Explore', () => {
       );
       expect(new Set(queued).size).toBe(20);
       expect(mockInitiateConsumeTransaction).not.toHaveBeenCalled();
+    });
+
+    it('passes unfiltered live claimableNotes as fundingNotes even while a peer swap payback is held', async () => {
+      jest.useFakeTimers();
+      try {
+        const startMs = 1_800_000_000_000;
+        jest.setSystemTime(startMs);
+        const nowSec = Math.floor(startMs / 1000);
+        const heldPeer = {
+          ...makeNote('peer-held', 'faucet-native'),
+          peerSwapPayback: true,
+          receivedAt: nowSec - (600 - 10)
+        };
+        mockClaimableNotes = [heldPeer, makeNote('faucet-mint', 'faucet-native')];
+
+        await act(async () => {
+          render(<Explore />);
+        });
+
+        expect(screen.getByTestId('home-prompts')).toHaveAttribute('data-funding-notes', '2');
+
+        await act(async () => {
+          jest.advanceTimersByTime(10_500);
+        });
+
+        expect(screen.getByTestId('home-prompts')).toHaveAttribute('data-funding-notes', '2');
+      } finally {
+        jest.useRealTimers();
+      }
     });
   });
 

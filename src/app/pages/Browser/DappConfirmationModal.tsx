@@ -371,10 +371,13 @@ export const DappConfirmationModal: FC<DappConfirmationModalProps> = ({ request,
                       </div>
                     )}
 
-                    {request.type === 'transaction' &&
+                    {(request.type === 'transaction' || request.type === 'multisigProposalApproval') &&
                       request.noteFlow !== undefined &&
                       (request.noteFlow ? (
-                        <TransactionNoteFlow flow={request.noteFlow} account={accountId ?? undefined} />
+                        <TransactionNoteFlow
+                          flow={request.noteFlow}
+                          account={request.type === 'transaction' ? (accountId ?? undefined) : undefined}
+                        />
                       ) : (
                         <p className="mb-4 text-sm text-muted">{t('verifiedNoteDetailsUnavailable')}</p>
                       ))}

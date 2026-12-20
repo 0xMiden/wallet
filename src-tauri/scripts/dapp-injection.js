@@ -541,6 +541,62 @@
         return { noteId: res.noteId };
       }
 
+      async requestGuardianAuth(operation) {
+        if (!this.address || !this.publicKey) {
+          throw new Error('Wallet is not connected');
+        }
+        if (!operation || typeof operation !== 'object' || Array.isArray(operation)) {
+          throw new Error('Guardian auth operation is invalid');
+        }
+        if (operation.version !== undefined && operation.version !== 1) {
+          throw new Error('Unsupported Guardian auth request version');
+        }
+        let wireOperation = operation;
+        if (operation.kind === 'accountRequest' && operation.requestPayload !== undefined) {
+          const requestPayloadB64 = encodeCosignBinary(operation.requestPayload, 'requestPayload');
+          wireOperation = Object.assign({}, operation, { requestPayload: requestPayloadB64 });
+        }
+        const res = await request({
+          type: 'GUARDIAN_AUTH_REQUEST',
+          version: 1,
+          sourceAccountId: this.address,
+          sourcePublicKey: uint8ArrayToHex(this.publicKey),
+          operation: wireOperation,
+        });
+        return decodeCosignResponse(res);
+      }
+
+      async requestMultisigProposalApproval(proposalRequest) {
+        if (!this.address || !this.publicKey) {
+          throw new Error('Wallet is not connected');
+        }
+        if (!proposalRequest || typeof proposalRequest !== 'object' || Array.isArray(proposalRequest)) {
+          throw new Error('Proposal approval request is invalid');
+        }
+        if (proposalRequest.version !== undefined && proposalRequest.version !== 1) {
+          throw new Error('Unsupported proposal approval request version');
+        }
+        const txSummaryB64 = encodeCosignBinary(proposalRequest.txSummary, 'txSummary');
+        const res = await request({
+          type: 'MULTISIG_PROPOSAL_APPROVAL_REQUEST',
+          version: 1,
+          sourceAccountId: this.address,
+          sourcePublicKey: uint8ArrayToHex(this.publicKey),
+          txSummary: txSummaryB64,
+          ...(proposalRequest.commitment !== undefined ? { commitment: proposalRequest.commitment } : {}),
+          ...(proposalRequest.multisigAccountId !== undefined
+            ? { multisigAccountId: proposalRequest.multisigAccountId }
+            : {}),
+          ...(proposalRequest.guardianEndpoint !== undefined
+            ? { guardianEndpoint: proposalRequest.guardianEndpoint }
+            : {}),
+          ...(proposalRequest.signerCommitment !== undefined
+            ? { signerCommitment: proposalRequest.signerCommitment }
+            : {}),
+        });
+        return decodeCosignResponse(res);
+      }
+
       async waitForTransaction(txId) {
         const res = await request({
           type: 'WAIT_FOR_TRANSACTION_REQUEST',
@@ -616,6 +672,25 @@
     function uint8ArrayToHex(bytes) {
       if (!bytes) return '';
       return Array.from(bytes).map(b => b.toString(16).padStart(2, '0')).join('');
+    }
+
+    function encodeCosignBinary(value, fieldName) {
+      if (typeof value === 'string') {
+        return value;
+      }
+      if (value instanceof Uint8Array || ArrayBuffer.isView(value)) {
+        return uint8ArrayToBase64(new Uint8Array(value.buffer, value.byteOffset, value.byteLength));
+      }
+      throw new Error(fieldName + ' must be a Uint8Array or Base64 string');
+    }
+
+    function decodeCosignResponse(res) {
+      return {
+        signature: base64ToUint8Array(res.signature),
+        scheme: res.scheme,
+        ...(res.publicKey !== undefined ? { publicKey: base64ToUint8Array(res.publicKey) } : {}),
+        signedCommitment: base64ToUint8Array(res.signedCommitment),
+      };
     }
 
     // Create and expose the wallet instance

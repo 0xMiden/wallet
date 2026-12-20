@@ -22,7 +22,7 @@ import Welcome from 'app/pages/Welcome';
 import { MainnetCountdownBanner } from 'components/MainnetCountdownBanner';
 import { ARCADE_COINS_PATH } from 'lib/arcade';
 import { ONBOARDING_HANDOFF_ROUTES, OUTSIDE_WALLET_SHELL_ROUTES } from 'lib/extension/side-panel-handoff';
-import { isSwapEnabled } from 'lib/feature-flags';
+import { isRewardsUiEnabled, isSwapEnabled } from 'lib/feature-flags';
 import { backgroundLockPending } from 'lib/lock-up/background-lock';
 import type { MarketLensId } from 'lib/markets/types';
 import { useMarketsWatchlistStore } from 'lib/markets/watchlist-store';
@@ -345,8 +345,22 @@ const ROUTE_MAP = Woozie.Router.createMap<RouteContext>([
       </FullScreenPage>
     ))
   ],
-  ['/rewards/:tab', onlyReady(({ tab }, ctx) => commandOrSlide(ctx, <Rewards tab={tab ?? undefined} />, 'rewards'))],
-  ['/rewards', onlyReady((_params, ctx) => commandOrSlide(ctx, <Rewards />, 'rewards'))],
+  [
+    '/rewards/:tab',
+    onlyReady(({ tab }, ctx) =>
+      isRewardsUiEnabled() ? (
+        commandOrSlide(ctx, <Rewards tab={tab ?? undefined} />, 'rewards')
+      ) : (
+        <Woozie.Redirect to={tab === 'badges' ? '/me/badges' : '/me'} />
+      )
+    )
+  ],
+  [
+    '/rewards',
+    onlyReady((_params, ctx) =>
+      isRewardsUiEnabled() ? commandOrSlide(ctx, <Rewards />, 'rewards') : <Woozie.Redirect to="/me" />
+    )
+  ],
   [
     '/me',
     onlyReady(() => (

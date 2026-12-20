@@ -293,6 +293,19 @@ function hasMissingInvocationEvidence(expected, invocations, env) {
   });
 }
 
+function expectedGroupLegs(dispositions, prepareId, legs, { allowSkip = false } = {}) {
+  const prepare = dispositions.get(prepareId);
+  if (
+    prepare &&
+    prepare !== 'passed' &&
+    (allowSkip || prepare !== 'skipped') &&
+    legs.every(id => !dispositions.has(id))
+  ) {
+    return [prepareId];
+  }
+  return legs;
+}
+
 function assemble(root, identity, env) {
   const destination = join(root, REPORT_FILENAME);
   rmSync(destination, { force: true });
@@ -318,12 +331,11 @@ function assemble(root, identity, env) {
   const timeoutMs = jobLimits[identity.event === 'schedule' ? 'scheduled' : 'manual'] * 60_000;
   const observations = workflowObservations(env);
   const agglayer = identity.jobKey === 'agglayer';
-  const bridges = agglayer
-    ? ['agglayer-round-trip']
-    : ['epoch-forward', 'epoch-reverse', 'near-forward', 'near-reverse'];
+  const epochExpected = expectedGroupLegs(dispositions, 'epoch-prepare', ['epoch-forward', 'epoch-reverse']);
+  const nearExpected = expectedGroupLegs(dispositions, 'near-prepare', ['near-forward', 'near-reverse']);
+  const bridges = agglayer ? ['agglayer-round-trip'] : [...epochExpected, ...nearExpected];
   if (!agglayer && !job.loopsOnly) bridges.push('usdcx-round-trip');
   const swapLegs = ['swap-forward', 'swap-reverse'];
-  const swapPrepare = dispositions.get('swap-prepare');
   const freshSwapsStarted = freshSwapCount(
     invocations.find(invocation => invocation.id === 'swap-forward'),
     env.REPORT_INVOCATION_SWAP_FORWARD
@@ -335,9 +347,7 @@ function assemble(root, identity, env) {
     freshSwapsStarted.value !== 1;
   const swapExpected = verifiedForwardSkip
     ? ['swap-forward']
-    : swapPrepare && swapPrepare !== 'passed' && swapLegs.every(id => !dispositions.has(id))
-      ? ['swap-prepare']
-      : swapLegs;
+    : expectedGroupLegs(dispositions, 'swap-prepare', swapLegs, { allowSkip: true });
   const coverage = {
     swap: agglayer
       ? { selection: 'not_selected', status: 'not_started', reason: 'outside_job' }

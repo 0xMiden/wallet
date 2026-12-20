@@ -1000,6 +1000,64 @@ describe('DappConfirmationModal test ids', () => {
     fireEvent.click(screen.getByTestId('dapp-confirmation-approve'));
     expect(onResolve).toHaveBeenCalledWith(expect.objectContaining({ confirmed: true }), 'req-1');
   });
+
+  it('renders guardianAuth confirmation rows and approves or denies cleanly', () => {
+    const onResolve = jest.fn();
+    render(
+      <DappConfirmationModal
+        request={buildRequest({
+          type: 'guardianAuth',
+          sourcePublicKey: FULL_ACCOUNT_ID,
+          transactionMessages: ['Action, Lookup key', 'Endpoint, https://guardian.testnet.miden.io', 'Digest, 0xabcd']
+        })}
+        accountId={FULL_ACCOUNT_ID}
+        onResolve={onResolve}
+      />
+    );
+    expect(screen.getByText('dappGuardianAuthRequest')).toBeInTheDocument();
+    expect(screen.getByText('Action, Lookup key')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('dapp-confirmation-approve'));
+    expect(onResolve).toHaveBeenCalledWith(expect.objectContaining({ confirmed: true }), 'req-1');
+  });
+
+  it('renders multisigProposalApproval with noteFlow when present and without it when absent', () => {
+    const onResolve = jest.fn();
+    const withFlow = render(
+      <DappConfirmationModal
+        request={buildRequest({
+          type: 'multisigProposalApproval',
+          sourcePublicKey: FULL_ACCOUNT_ID,
+          transactionMessages: ['Multisig account, mtst1multisig', 'Proposal commitment, 0xabcd'],
+          noteFlow: {
+            inputCount: 0,
+            inputs: [],
+            outputs: [{ id: 'note-ms-1', kind: 'P2ID', visibility: 'public', assets: [] }]
+          }
+        })}
+        accountId={FULL_ACCOUNT_ID}
+        onResolve={onResolve}
+      />
+    );
+    expect(screen.getByText('dappMultisigProposalApprovalRequest')).toBeInTheDocument();
+    expect(screen.getByTestId('tx-note-flow')).toBeInTheDocument();
+    expect(screen.getByText('Multisig account, mtst1multisig')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('dapp-confirmation-deny'));
+    expect(onResolve).toHaveBeenCalledWith({ confirmed: false }, 'req-1');
+    withFlow.unmount();
+
+    render(
+      <DappConfirmationModal
+        request={buildRequest({
+          type: 'multisigProposalApproval',
+          sourcePublicKey: FULL_ACCOUNT_ID,
+          transactionMessages: ['Multisig account, mtst1multisig']
+        })}
+        accountId={FULL_ACCOUNT_ID}
+        onResolve={jest.fn()}
+      />
+    );
+    expect(screen.queryByTestId('tx-note-flow')).not.toBeInTheDocument();
+  });
 });
 
 describe('DappConfirmationModal - a login signature', () => {

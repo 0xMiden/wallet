@@ -29,8 +29,10 @@ import { ReceiptRows, TransactionSuccessLayout } from 'screens/generating-transa
 import { TransactionSummaryBadge } from 'screens/generating-transaction/TransactionSummaryBadge';
 import { useTransactionRow } from 'screens/generating-transaction/useTransactionRow';
 
+import { DepositClaimFailure } from './DepositClaimFailure';
 import { UsdcxDepositSteps } from './UsdcxDepositSteps';
 import { UsdcxExecuteAction } from './UsdcxExecuteAction';
+import { useDepositClaimFailure } from './useDepositClaimFailure';
 
 interface EvmBridgeDepositStatusProps {
   txId: string;
@@ -50,6 +52,22 @@ interface EvmBridgeDepositStatusProps {
   awaitingNextConfirmation?: boolean;
 }
 
+/** The symbol of the token that the deposit mints on Miden, as the badge names it once it is received. */
+const mintedSymbol = (
+  bridgeConfig: BridgeConfigSnapshot,
+  row: ITransaction,
+  inputs: IBridgedReceiveExtraInputs,
+  assetsMetadata: Record<string, AssetMetadata>,
+  nativeFaucetId: string | null
+): string => {
+  const metadata = resolveDisplayMetadata(row.faucetId, assetsMetadata, nativeFaucetId);
+  return midenTokenLabel(
+    bridgeConfig,
+    row.faucetId,
+    hasKnownScale(metadata) ? metadata.symbol : (inputs.outputSymbol ?? metadata.symbol)
+  );
+};
+
 /**
  * The badge's output side: the stored "you receive" amount in flight, and what was credited once the
  * note is received, so the quote never shows beside Received. An unscalable faucet withholds the
@@ -64,11 +82,7 @@ const outputLabel = (
 ): string => {
   if (inputs.phase === 'received') {
     const metadata = resolveDisplayMetadata(row.faucetId, assetsMetadata, nativeFaucetId);
-    const symbol = midenTokenLabel(
-      bridgeConfig,
-      row.faucetId,
-      hasKnownScale(metadata) ? metadata.symbol : (inputs.outputSymbol ?? metadata.symbol)
-    );
+    const symbol = mintedSymbol(bridgeConfig, row, inputs, assetsMetadata, nativeFaucetId);
     const amount = creditedAmount(row.amount, metadata);
     return amount === undefined ? symbol : `${amount} ${symbol}`;
   }
@@ -78,12 +92,15 @@ const outputLabel = (
 
 /**
  * The status word and footer of a submitted deposit. A USDCx deposit stays Pending after
- * attestation and reads Completed when the minted note is received.
+ * attestation and reads Completed when the minted note is received. A deposit whose note claim
+ * failed has its own status word and no footer: `DepositClaimFailure` explains it.
  */
 function submittedCopyOf(
   inputs: IBridgedReceiveExtraInputs,
-  t: (key: string) => string
+  t: (key: string) => string,
+  claimFailed: boolean
 ): { statusValue: string; footerDescription?: string } {
+  if (claimFailed) return { statusValue: t('depositClaimFailedStatus') };
   const usdcx = inputs.provider === 'usdcx';
   // An executor-route deposit in flight explains itself through `UsdcxExecuteAction`, step by step.
   const executorInFlight =
@@ -141,6 +158,9 @@ export const EvmBridgeDepositStatus: React.FC<EvmBridgeDepositStatusProps> = ({
   const bridgeConfig = useBridgeConfigSnapshot({ load: false });
 
   const inputs: IBridgedReceiveExtraInputs | undefined = row?.extraInputs;
+  // The deposit's note is on Miden and its claim failed: the deposit reads submitted, with the claim's error. A row
+  // the reconciler timed out after attestation can hold one too, so it is not a failed deposit then.
+  const claimFailure = useDepositClaimFailure(row?.id === txId ? row : undefined);
   const firstLoadedRow = useRef<{ txId: string; failed?: boolean }>({ txId });
   if (firstLoadedRow.current.txId !== txId) firstLoadedRow.current = { txId };
   const matchingRow = loaded && row?.id === txId && inputs !== undefined;
@@ -160,13 +180,17 @@ export const EvmBridgeDepositStatus: React.FC<EvmBridgeDepositStatusProps> = ({
         ? inputs.errorId
         : 'raw_bridge_deposit_failed';
   useUserVisibleError(
-    matchingRow && !readFailed && inputs.phase === 'failed' && failureIsFresh && !depositLocked ? failureId : null,
+    matchingRow && !readFailed && inputs.phase === 'failed' && claimFailure === null && failureIsFresh && !depositLocked
+      ? failureId
+      : null,
     'status_screen'
   );
 
   if (readFailed) return <EmptyState icon={IconName.Warning} title={t('historyDetailsLoadError')} role="status" />;
 
-  if (!loaded || !row || row.id !== txId || inputs === undefined)
+  // A timed-out deposit waits for its claim read, so it never shows as failed before the read lands.
+  const claimPending = inputs?.phase === 'failed' && claimFailure === undefined;
+  if (!loaded || !row || row.id !== txId || inputs === undefined || claimPending)
     return (
       <div className="flex h-8 justify-center pt-5">
         <Spinner />
@@ -185,8 +209,10 @@ export const EvmBridgeDepositStatus: React.FC<EvmBridgeDepositStatusProps> = ({
     sourceToken: inputs.agglayerDelivery?.originToken
   });
   const sourceLabel = `${sourceAmount} ${sourceSymbol}`;
-  const failed = inputs.phase === 'failed';
-  const submitted = inputs.phase === 'delivering' || inputs.phase === 'ready' || inputs.phase === 'received';
+  const claimFailed = claimFailure !== null && claimFailure !== undefined;
+  const failed = inputs.phase === 'failed' && !claimFailed;
+  const submitted =
+    claimFailed || inputs.phase === 'delivering' || inputs.phase === 'ready' || inputs.phase === 'received';
   const dismissalBlocked = inputs.provider === 'usdcx' && submissionPending && !failed;
   // A failure has its own message, and a submitted deposit has left this screen, so the wait only
   // speaks while the deposit is still in flight.
@@ -198,7 +224,7 @@ export const EvmBridgeDepositStatus: React.FC<EvmBridgeDepositStatusProps> = ({
     const sourceTxUrl = inputs.evmTxHash ? evmExplorerUrl(sourceChain, 'tx', inputs.evmTxHash) : undefined;
     const viewExplorer =
       sourceTxUrl && sourceChain ? () => openExternalUrl({ url: sourceTxUrl, title: sourceChain.name }) : undefined;
-    const { statusValue, footerDescription } = submittedCopyOf(inputs, t);
+    const { statusValue, footerDescription } = submittedCopyOf(inputs, t, claimFailed);
     return (
       <TransactionSuccessLayout
         accent="receive"
@@ -235,6 +261,15 @@ export const EvmBridgeDepositStatus: React.FC<EvmBridgeDepositStatusProps> = ({
             sourceConfig={inputs.usdcxSource}
             phase={inputs.phase}
             cctp={inputs.cctp}
+            claimFailed={claimFailed}
+            className="mt-4"
+          />
+        )}
+        {claimFailed && (
+          <DepositClaimFailure
+            deposit={row}
+            failure={claimFailure}
+            symbol={mintedSymbol(bridgeConfig, row, inputs, assetsMetadata, nativeFaucetId)}
             className="mt-4"
           />
         )}

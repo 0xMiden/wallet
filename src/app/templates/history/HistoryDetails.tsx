@@ -74,6 +74,7 @@ import { useWalletStore } from 'lib/store';
 import type { UiEvidenceInput } from 'lib/telemetry/ui-producer-diagnostics';
 import { useUserVisibleError } from 'lib/telemetry/use-user-visible-error';
 import type { UserErrorId } from 'lib/telemetry/user-visible-error';
+import { formatErrorReport } from 'lib/ui/error-report';
 import { cn } from 'lib/ui/util';
 import { isUsdcxExecutorSource } from 'lib/usdcx/constant';
 import { useUsdcxDestinationTransaction } from 'lib/usdcx/use-destination-transaction';
@@ -89,9 +90,11 @@ import { useTransactionRow } from 'screens/generating-transaction/useTransaction
 import { formatNearIntentsAmount } from 'screens/send-flow/near-intents-format';
 
 import AddressChip from '../AddressChip';
+import { DepositClaimFailure } from '../EvmConnectModal/DepositClaimFailure';
 import { EpochLockedDepositAction } from '../EvmConnectModal/EpochLockedDepositAction';
 import { UsdcxDepositSteps } from '../EvmConnectModal/UsdcxDepositSteps';
 import { UsdcxExecuteAction } from '../EvmConnectModal/UsdcxExecuteAction';
+import { useDepositClaimFailure } from '../EvmConnectModal/useDepositClaimFailure';
 import HashChip from '../HashChip';
 import { AmountProgress } from './AmountProgress';
 import { BridgeClaimSection } from './BridgeClaimSection';
@@ -663,16 +666,19 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
   const [derivedEntry, setDerivedEntry] = useState<IHistoryEntry | null>(null);
   // Live on its own: the payout claims are other rows, which the swap row's subscription never sees.
   const paybackState = usePaybackClaimState(readFailed ? undefined : row);
+  // Live on its own for the same reason: the claim of a deposit's note is another row.
+  const depositClaimFailure = useDepositClaimFailure(readFailed ? undefined : row);
   // Labelled at render, so the page follows a config publish without deriving the row again.
   const entry = useMemo(
     () =>
       derivedEntry
         ? labelHistoryEntry(bridgeConfig, {
             ...derivedEntry,
-            paybackClaimStuck: stuckPaybackClaim(paybackState ?? undefined)
+            paybackClaimStuck: stuckPaybackClaim(paybackState ?? undefined),
+            depositClaimFailed: depositClaimFailure ?? undefined
           })
         : null,
-    [bridgeConfig, derivedEntry, paybackState]
+    [bridgeConfig, derivedEntry, paybackState, depositClaimFailure]
   );
   // The page draws again at the deadline of a NEAR Intents deposit, so it shows Expired at the same time as the
   // deposit page.
@@ -1258,6 +1264,7 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
         ) : entry.txType === 'swap' && requestedToken && (!transaction?.recovered || requestedToken.faucetId) ? (
           <SwapDetail
             entry={entry}
+            rowId={transactionId}
             requestedAmount={requestedToken.amount}
             requestedDecimals={requestedToken.decimals}
             requestedScaleIsKnown={requestedToken.scaleIsKnown}
@@ -1755,11 +1762,13 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
               </div>
             )}
 
-            {/* Failure reason (persisted on `tx.error` by cancelTransaction) */}
+            {/* Failure reason (persisted on `tx.error` by cancelTransaction). A deposit whose note claim failed
+                shows the claim's error in its bridge section in place of the deposit's own. */}
             {(entry.status === ITransactionStatus.Failed ||
               entry.status === ITransactionStatus.Unconfirmed ||
               (isBridgeIn && entry.bridgeInPhase === 'failed')) &&
-              entry.errorMessage && (
+              entry.errorMessage &&
+              entry.depositClaimFailed === undefined && (
                 <div>
                   <SectionDivider color={sectionDividerColor} />
                   <div>
@@ -1774,6 +1783,15 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
                         isCancelled={entry.isCancelled}
                         isUnconfirmed={entry.isUnconfirmed}
                         hintKey={entry.notConfirmedHint}
+                        report={formatErrorReport({
+                          context: entry.txType,
+                          error: entry.errorMessage,
+                          rawError: entry.rawErrorMessage,
+                          rowId: transactionId,
+                          transactionId: entry.externalTxId,
+                          noteIds: entry.noteId ? [entry.noteId] : undefined,
+                          failedAt: entry.timestamp
+                        })}
                       />
                     )}
                   </div>
@@ -1986,8 +2004,17 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
                       sourceConfig={entry.bridgeInSourceConfig}
                       phase={entry.bridgeInPhase}
                       cctp={entry.bridgeInCctp}
+                      claimFailed={entry.depositClaimFailed !== undefined}
                     />
                   </div>
+                )}
+                {entry.depositClaimFailed && row && (
+                  <DepositClaimFailure
+                    deposit={row}
+                    failure={entry.depositClaimFailed}
+                    symbol={bridgeInRowDisplay(bridgeConfig, entry, now).outLabel}
+                    className="mt-5"
+                  />
                 )}
                 <div>
                   <DetailSection title={t('bridgeDetails')}>

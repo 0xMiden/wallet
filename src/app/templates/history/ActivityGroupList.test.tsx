@@ -173,6 +173,38 @@ describe('ActivityGroupList — unread', () => {
 
     expect(screen.queryByTestId('list-row-unread')).toBeNull();
   });
+
+  it('excludes held peer swap payback claims from a group unread dot until the hold expires (#2665)', () => {
+    const heldClaim = {
+      note: {
+        id: 'peer-payback-held',
+        faucetId: 'token-faucet',
+        senderAddress: 'mtst1alice',
+        amount: '1',
+        isBeingClaimed: false,
+        type: 'unknown' as const,
+        receivedAt: 1_000,
+        metadata: { name: 'Token', symbol: 'TOK', decimals: 6 }
+      },
+      status: 'pending' as const,
+      peerPaybackHoldUntil: 1_600
+    };
+
+    const { rerender } = renderList([], { claims: [heldClaim] });
+    expect(screen.queryByTestId('list-row-unread')).toBeNull();
+
+    rerender(
+      <ActivityGroupList
+        entries={[]}
+        claims={[{ note: heldClaim.note, status: 'pending' }]}
+        nameOf={() => undefined}
+        initialLoading={false}
+        hasMore={false}
+        loadMore={jest.fn()}
+      />
+    );
+    expect(screen.getByTestId('list-row-unread')).toBeInTheDocument();
+  });
 });
 
 describe('ActivityGroupList', () => {

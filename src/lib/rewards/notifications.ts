@@ -1,3 +1,4 @@
+import { isRewardsUiEnabled } from 'lib/feature-flags';
 import { getMessage } from 'lib/i18n/core';
 import { showRewardsAlertNotification } from 'lib/mobile/native-notifications';
 import { isExtension, isMobile } from 'lib/platform';
@@ -133,7 +134,7 @@ export async function dispatchRewardsNotifications(
   nowMs: number
 ): Promise<Record<string, number>> {
   const dispatched: Record<string, number> = {};
-  if (candidates.length === 0) return dispatched;
+  if (!isRewardsUiEnabled() || candidates.length === 0) return dispatched;
 
   for (const item of candidates) {
     const safeTitle = sanitizeRewardsNotificationText(item.title, FALLBACK_COPY[item.kind].title);

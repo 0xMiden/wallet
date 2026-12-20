@@ -716,6 +716,7 @@ const writeRequeue = async (txId: string, plan: RequeuePlan, feeContext?: ClaimF
       }
       dbTx.status = ITransactionStatus.Queued;
       if (decision !== undefined) dbTx.feeAdmission = decision.admission;
+      dbTx.firstInitiatedAt ??= dbTx.initiatedAt;
       dbTx.initiatedAt = Math.floor(Date.now() / 1000);
       // Re-stamped with the timestamp, not left at the original. `initiatedAt` is
       // whole SECONDS, so the processing loop breaks ties on `queuedSeq` - and a

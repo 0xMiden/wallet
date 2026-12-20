@@ -10,6 +10,7 @@ import { SwapOrderType, SwapOrderTypeTag } from 'components/SwapOrderTypeTag';
 import { SwapTokenInfoButton } from 'components/SwapTokenInfoSheet';
 import { TokenValue } from 'components/TokenValue';
 import { DetailRow } from 'components/ui/DetailCard';
+import { ErrorDetails } from 'components/ui/ErrorDetails';
 import { Notice } from 'components/ui/Notice';
 import { Status, StatusBadge } from 'components/ui/StatusBadge';
 import { TokenAmount } from 'components/ui/TokenAmount';
@@ -20,6 +21,7 @@ import type { PaybackClaimStuckReason } from 'lib/miden/swap/payback-claim';
 import { getExplorerAccountUrl, getExplorerTxUrl } from 'lib/miden-chain/constants';
 import type { UiEvidenceInput } from 'lib/telemetry/ui-producer-diagnostics';
 import type { UserErrorId } from 'lib/telemetry/user-visible-error';
+import { formatErrorReport } from 'lib/ui/error-report';
 
 import HashChip from '../HashChip';
 import { AmountProgress } from './AmountProgress';
@@ -101,6 +103,8 @@ interface SwapDetailProps {
    * false: a refused order then reads as staying open.
    */
   solverRefusalReturnsFunds?: boolean;
+  /** The id of the swap's wallet row. The error reports name it. Absent: the reports name no row. */
+  rowId?: string;
 }
 
 interface SwapNoteRowProps {
@@ -296,7 +300,8 @@ export const SwapDetail: FC<SwapDetailProps> = ({
   onRetryPayback,
   orderType,
   solverPost,
-  solverRefusalReturnsFunds = false
+  solverRefusalReturnsFunds = false,
+  rowId
 }) => {
   const { t } = useTranslation();
   const solverPostKey = swapSolverPostLabelKey(solverPost, Math.floor(Date.now() / 1000), solverRefusalReturnsFunds);
@@ -475,6 +480,14 @@ export const SwapDetail: FC<SwapDetailProps> = ({
                 isCancelled={entry.isCancelled}
                 isUnconfirmed={entry.isUnconfirmed}
                 hintKey={entry.notConfirmedHint}
+                report={formatErrorReport({
+                  context: 'swap',
+                  error: entry.errorMessage,
+                  rawError: entry.rawErrorMessage,
+                  rowId,
+                  transactionId: entry.externalTxId,
+                  failedAt: entry.timestamp
+                })}
               />
             </section>
           )}
@@ -569,6 +582,28 @@ export const SwapDetail: FC<SwapDetailProps> = ({
             <Notice tone="warning" role="status" data-testid="swap-payback-stuck">
               {t(PAYBACK_STUCK_REASON_KEYS[paybackStuck.reason])}
             </Notice>
+          )}
+          {/* The failed claim's own error. The claim row is not in Activity, so this is the only place it shows. */}
+          {paybackStuck && (
+            <div data-testid="swap-payback-stuck-error">
+              {paybackStuck.error && (
+                <Notice variant="inline" tone="warning" data-testid="swap-payback-stuck-error-message">
+                  {paybackStuck.error}
+                </Notice>
+              )}
+              <ErrorDetails
+                details={paybackStuck.rawError}
+                report={formatErrorReport({
+                  context: 'Swap payout claim',
+                  error: paybackStuck.error,
+                  rawError: paybackStuck.rawError,
+                  rowId: paybackStuck.failedClaimId,
+                  noteIds: paybackStuck.noteIds,
+                  failedAt: paybackStuck.failedAt
+                })}
+                className="mt-1 px-1"
+              />
+            </div>
           )}
           {paybackRetryError && (
             <Notice
