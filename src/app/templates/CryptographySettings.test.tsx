@@ -56,6 +56,7 @@ let mockExtension = true;
 let mockMobile = false;
 jest.mock('lib/platform', () => ({
   isExtension: () => mockExtension,
+  hasExtensionRuntime: () => mockExtension,
   isMobile: () => mockMobile,
   isIOS: () => mockMobile,
   isAndroid: () => false
