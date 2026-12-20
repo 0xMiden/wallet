@@ -4266,84 +4266,247 @@ describe('MultisigService', () => {
         '../../../../node_modules/@openzeppelin/miden-multisig-client/dist/multisig.js'
       );
       const accountId = '0x000000000000000000000000000001';
+      const otherAccountId = '0x000000000000000000000000000002';
       const commitment = `0x${'11'.repeat(32)}`;
-      const header = {
-        id: () => ({ toString: () => accountId }),
-        nonce: () => ({ asInt: () => 6n }),
-        to_commitment: () => ({ toHex: () => commitment })
+      const makeTrackedHeader = (idValue: string, nonceValue = 6n, commitmentValue = commitment) => {
+        const idFree = jest.fn();
+        const nonceFree = jest.fn();
+        const commitmentFree = jest.fn();
+        const headerFree = jest.fn();
+        const trackedHeader = {
+          id: () => ({ toString: () => idValue, free: idFree }),
+          nonce: () => ({ asInt: () => nonceValue, free: nonceFree }),
+          to_commitment: () => ({ toHex: () => commitmentValue, free: commitmentFree }),
+          free: headerFree
+        };
+        return { header: trackedHeader, idFree, nonceFree, commitmentFree, headerFree };
       };
-      const get = jest.fn(async () => header);
-      const list = jest.fn(async () => [header]);
-      const client = { accounts: { get, list } };
-      const multisig = new Multisig(
-        header as never,
-        { threshold: 1, signerCommitments: [commitment], guardianCommitment: commitment },
-        {} as never,
-        { commitment, scheme: 'falcon' } as never,
-        client as never,
-        accountId,
-        'https://node.test'
-      );
-      const labeler = multisig as unknown as {
-        resolveProposalLabel(method: string, options: object): Promise<{ nonce: number; baseCommitment: string }>;
+      const makeMultisigWithAccounts = (accounts: Record<string, unknown>, id = accountId) => {
+        const snapshot = makeTrackedHeader(accountId).header;
+        const instance = new Multisig(
+          snapshot as never,
+          { threshold: 1, signerCommitments: [commitment], guardianCommitment: commitment },
+          {} as never,
+          { commitment, scheme: 'falcon' } as never,
+          { accounts } as never,
+          id,
+          'https://node.test'
+        );
+        return instance as unknown as {
+          resolveProposalLabel(method: string, options: object): Promise<{ nonce: number; baseCommitment: string }>;
+        };
       };
 
-      await expect(labeler.resolveProposalLabel('createP2idProposal', {})).resolves.toEqual({
-        nonce: 7,
-        baseCommitment: commitment
-      });
-      expect(get).not.toHaveBeenCalled();
-      expect(list).toHaveBeenCalledTimes(1);
+      const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
+      try {
+        const leading = makeTrackedHeader(otherAccountId, 1n);
+        const target = makeTrackedHeader(accountId, 6n);
+        const trailing = makeTrackedHeader(otherAccountId, 2n);
+        const get = jest.fn(async () => makeTrackedHeader(accountId).header);
+        const list = jest.fn(async () => [leading.header, target.header, trailing.header]);
+        const labeler = makeMultisigWithAccounts({ get, list });
 
-      const trap = new WebAssembly.RuntimeError('synthetic header read trap');
-      list.mockRejectedValueOnce(trap);
-      await expect(labeler.resolveProposalLabel('createP2idProposal', {})).rejects.toBe(trap);
-      expect(get).not.toHaveBeenCalled();
+        await expect(labeler.resolveProposalLabel('createP2idProposal', {})).resolves.toEqual({
+          nonce: 7,
+          baseCommitment: commitment
+        });
+        expect(get).not.toHaveBeenCalled();
+        expect(list).toHaveBeenCalledTimes(1);
+        expect(leading.idFree).toHaveBeenCalledTimes(1);
+        expect(leading.headerFree).toHaveBeenCalledTimes(1);
+        expect(target.idFree).toHaveBeenCalledTimes(1);
+        expect(target.nonceFree).toHaveBeenCalledTimes(1);
+        expect(target.commitmentFree).toHaveBeenCalledTimes(1);
+        expect(target.headerFree).toHaveBeenCalledTimes(1);
+        expect(trailing.idFree).not.toHaveBeenCalled();
+        expect(trailing.headerFree).toHaveBeenCalledTimes(1);
 
-      const stopped = [
-        new WasmClientPoisonedError('watchdog'),
-        new Error('Header read aborted', {
-          cause: Object.assign(new Error('Stopped'), { name: 'OperationAbortedError' })
-        }),
-        new Error('WebClient terminated')
-      ];
-      for (const error of stopped) {
-        list.mockRejectedValueOnce(error);
-        await expect(labeler.resolveProposalLabel('createP2idProposal', {})).rejects.toBe(error);
+        const trap = new WebAssembly.RuntimeError('synthetic header read trap');
+        const circularStopped: Error & { cause?: unknown } = new Error('Circular stopped');
+        circularStopped.cause = Object.assign(new Error('Stopped node', { cause: circularStopped }), {
+          name: 'OperationAbortedError'
+        });
+        const throwingCauseError = new Error('Unreadable error');
+        Object.defineProperty(throwingCauseError, 'cause', {
+          get: () => {
+            throw new Error('synthetic getter failure');
+          }
+        });
+        const stopped = [
+          trap,
+          new WasmClientPoisonedError('watchdog'),
+          new Error('Header read aborted', {
+            cause: Object.assign(new Error('Stopped'), { name: 'OperationAbortedError' })
+          }),
+          new DOMException('The operation was cancelled.', 'AbortError'),
+          new Error('WebClient terminated'),
+          new Error('Client terminated'),
+          circularStopped,
+          throwingCauseError
+        ];
+        for (const error of stopped) {
+          const callsBefore = list.mock.calls.length;
+          list.mockRejectedValueOnce(error);
+          await expect(labeler.resolveProposalLabel('createP2idProposal', {})).rejects.toBe(error);
+          expect(list).toHaveBeenCalledTimes(callsBefore + 1);
+        }
+        expect(get).not.toHaveBeenCalled();
+        expect(warnSpy).not.toHaveBeenCalled();
+
+        // Missing list() and empty / unmatched list() fall back to get() and free unmatched headers.
+        const missingListGet = jest.fn(async () => makeTrackedHeader(accountId).header);
+        const missingListLabeler = makeMultisigWithAccounts({ get: missingListGet });
+        await expect(missingListLabeler.resolveProposalLabel('createP2idProposal', {})).resolves.toEqual({
+          nonce: 7,
+          baseCommitment: commitment
+        });
+        expect(missingListGet).toHaveBeenCalledWith(accountId);
+
+        const fallbackFromEmpty = makeTrackedHeader(accountId);
+        list.mockResolvedValueOnce([]);
+        get.mockResolvedValueOnce(fallbackFromEmpty.header);
+        await expect(labeler.resolveProposalLabel('createP2idProposal', {})).resolves.toEqual({
+          nonce: 7,
+          baseCommitment: commitment
+        });
+        expect(fallbackFromEmpty.nonceFree).toHaveBeenCalledTimes(1);
+        expect(fallbackFromEmpty.commitmentFree).toHaveBeenCalledTimes(1);
+
+        const onlyUnmatched = makeTrackedHeader(otherAccountId);
+        const fallbackFromUnmatched = makeTrackedHeader(accountId);
+        list.mockResolvedValueOnce([onlyUnmatched.header]);
+        get.mockResolvedValueOnce(fallbackFromUnmatched.header);
+        await expect(labeler.resolveProposalLabel('createP2idProposal', {})).resolves.toEqual({
+          nonce: 7,
+          baseCommitment: commitment
+        });
+        expect(onlyUnmatched.idFree).toHaveBeenCalledTimes(1);
+        expect(onlyUnmatched.headerFree).toHaveBeenCalledTimes(1);
+        expect(fallbackFromUnmatched.nonceFree).toHaveBeenCalledTimes(1);
+        expect(fallbackFromUnmatched.commitmentFree).toHaveBeenCalledTimes(1);
+
+        // Non-stopped list() failure (including circular cause) warns once per instance and falls back.
+        const circularNonStopped: Error & { cause?: unknown } = new Error('Invalid header for another account');
+        circularNonStopped.cause = circularNonStopped;
+        const fallbackAccountOne = makeTrackedHeader(accountId);
+        const fallbackAccountTwo = makeTrackedHeader(accountId);
+        list.mockRejectedValueOnce(circularNonStopped);
+        get.mockResolvedValueOnce(fallbackAccountOne.header);
+        await expect(labeler.resolveProposalLabel('createP2idProposal', {})).resolves.toEqual({
+          nonce: 7,
+          baseCommitment: commitment
+        });
+        expect(fallbackAccountOne.nonceFree).toHaveBeenCalledTimes(1);
+        expect(fallbackAccountOne.commitmentFree).toHaveBeenCalledTimes(1);
+        expect(warnSpy).toHaveBeenCalledTimes(1);
+
+        list.mockRejectedValueOnce(new Error('Second unreadable header'));
+        get.mockResolvedValueOnce(fallbackAccountTwo.header);
+        await expect(labeler.resolveProposalLabel('createP2idProposal', {})).resolves.toEqual({
+          nonce: 7,
+          baseCommitment: commitment
+        });
+        expect(warnSpy).toHaveBeenCalledTimes(1);
+        expect(get).toHaveBeenLastCalledWith(accountId);
+
+        // Non-stopped error inside read(header) frees child and all headers and does not fall back.
+        const readError = new Error('synthetic nonce decode error');
+        const badChildFree = jest.fn();
+        const badHeaderFree = jest.fn();
+        const badSibling = makeTrackedHeader(otherAccountId);
+        const badTarget = {
+          id: () => ({ toString: () => accountId, free: jest.fn() }),
+          nonce: () => ({
+            asInt: () => {
+              throw readError;
+            },
+            free: badChildFree
+          }),
+          to_commitment: () => ({ toHex: () => commitment, free: jest.fn() }),
+          free: badHeaderFree
+        };
+        const getCallsBeforeReadErr = get.mock.calls.length;
+        list.mockResolvedValueOnce([badTarget, badSibling.header]);
+        await expect(labeler.resolveProposalLabel('createP2idProposal', {})).rejects.toBe(readError);
+        expect(get).toHaveBeenCalledTimes(getCallsBeforeReadErr);
+        expect(badChildFree).toHaveBeenCalledTimes(1);
+        expect(badHeaderFree).toHaveBeenCalledTimes(1);
+        expect(badSibling.headerFree).toHaveBeenCalledTimes(1);
+
+        // Uppercase/mixed-case hex account IDs match via the header path without falling back to get().
+        const upperHex = `0x${'0'.repeat(27)}A1B`;
+        const lowerHex = upperHex.toLowerCase();
+        const upperHeader = makeTrackedHeader(upperHex);
+        const lowerLabelerGet = jest.fn();
+        const lowerLabeler = makeMultisigWithAccounts(
+          {
+            get: lowerLabelerGet,
+            list: jest.fn(async () => [upperHeader.header])
+          },
+          lowerHex
+        );
+        await expect(lowerLabeler.resolveProposalLabel('createP2idProposal', {})).resolves.toEqual({
+          nonce: 7,
+          baseCommitment: commitment
+        });
+        expect(lowerLabelerGet).not.toHaveBeenCalled();
+
+        const lowerHeader = makeTrackedHeader(lowerHex);
+        const upperLabelerGet = jest.fn();
+        const upperLabeler = makeMultisigWithAccounts(
+          {
+            get: upperLabelerGet,
+            list: jest.fn(async () => [lowerHeader.header])
+          },
+          upperHex
+        );
+        await expect(upperLabeler.resolveProposalLabel('createP2idProposal', {})).resolves.toEqual({
+          nonce: 7,
+          baseCommitment: commitment
+        });
+        expect(upperLabelerGet).not.toHaveBeenCalled();
+
+        // Both child-handle traps and direct header-method traps skip child and header free().
+        const readTrap = () => {
+          throw trap;
+        };
+        const free = jest.fn(() => {
+          throw new Error('synthetic cleanup failure after WASM trap');
+        });
+        const headerFree = jest.fn(() => {
+          throw new Error('synthetic header cleanup failure after WASM trap');
+        });
+        const trappedSibling = {
+          id: () => ({ toString: () => otherAccountId, free: jest.fn() }),
+          nonce: () => ({ asInt: () => 1n, free: jest.fn() }),
+          to_commitment: () => ({ toHex: () => commitment, free: jest.fn() }),
+          free: headerFree
+        };
+        const baseTarget = {
+          id: () => ({ toString: () => accountId, free: jest.fn() }),
+          nonce: () => ({ asInt: () => 6n, free: jest.fn() }),
+          to_commitment: () => ({ toHex: () => commitment, free: jest.fn() }),
+          free: headerFree
+        };
+        const trappedHeaders = [
+          { ...baseTarget, id: () => ({ toString: readTrap, free }) },
+          { ...baseTarget, nonce: () => ({ asInt: readTrap, free }) },
+          { ...baseTarget, to_commitment: () => ({ toHex: readTrap, free }) },
+          { ...baseTarget, id: readTrap },
+          { ...baseTarget, nonce: readTrap },
+          { ...baseTarget, to_commitment: readTrap }
+        ];
+        const warnCountBeforeTraps = warnSpy.mock.calls.length;
+        for (const trappedHeader of trappedHeaders) {
+          list.mockResolvedValueOnce([trappedSibling, trappedHeader, trappedSibling]);
+          await expect(labeler.resolveProposalLabel('createP2idProposal', {})).rejects.toBe(trap);
+        }
+        expect(free).not.toHaveBeenCalled();
+        expect(headerFree).not.toHaveBeenCalled();
+        expect(warnSpy).toHaveBeenCalledTimes(warnCountBeforeTraps);
+      } finally {
+        warnSpy.mockRestore();
       }
-      expect(get).not.toHaveBeenCalled();
-
-      const abort = new DOMException('The operation was cancelled.', 'AbortError');
-      const beforeAbort = list.mock.calls.length;
-      list.mockRejectedValueOnce(abort);
-      await expect(labeler.resolveProposalLabel('createP2idProposal', {})).rejects.toBe(abort);
-      expect(list).toHaveBeenCalledTimes(beforeAbort + 1);
-      expect(get).not.toHaveBeenCalled();
-
-      list.mockRejectedValueOnce(new Error('Invalid header for another account'));
-      await expect(labeler.resolveProposalLabel('createP2idProposal', {})).resolves.toEqual({
-        nonce: 7,
-        baseCommitment: commitment
-      });
-      expect(get).toHaveBeenCalledTimes(1);
-      expect(get).toHaveBeenCalledWith(accountId);
-
-      const readTrap = () => {
-        throw trap;
-      };
-      const free = jest.fn(() => {
-        throw new Error('synthetic cleanup failure after WASM trap');
-      });
-      const trappedHeaders = [
-        { ...header, id: () => ({ toString: readTrap, free }) },
-        { ...header, nonce: () => ({ asInt: readTrap, free }) },
-        { ...header, to_commitment: () => ({ toHex: readTrap, free }) }
-      ];
-      for (const trappedHeader of trappedHeaders) {
-        list.mockResolvedValueOnce([trappedHeader]);
-        await expect(labeler.resolveProposalLabel('createP2idProposal', {})).rejects.toBe(trap);
-      }
-      expect(free).not.toHaveBeenCalled();
     });
 
     it('reuses validated Guardian signer config only while the stored commitment matches', async () => {
@@ -4356,16 +4519,32 @@ describe('MultisigService', () => {
       const accountId = '0x000000000000000000000000000001';
       const firstSigner = `0x${'11'.repeat(32)}`;
       const secondSigner = `0x${'22'.repeat(32)}`;
-      const makeState = (commitment: string, signer: string) => ({
-        account: { to_commitment: () => ({ toHex: () => commitment }) },
-        header: { id: () => ({ toString: () => accountId }), to_commitment: () => ({ toHex: () => commitment }) },
-        signer
-      });
+      const makeState = (commitment: string, signer: string) => {
+        const accountCommitmentFree = jest.fn();
+        const headerIdFree = jest.fn();
+        const headerCommitmentFree = jest.fn();
+        const headerFree = jest.fn();
+        return {
+          commitment,
+          account: { to_commitment: () => ({ toHex: () => commitment, free: accountCommitmentFree }) },
+          header: {
+            id: () => ({ toString: () => accountId, free: headerIdFree }),
+            to_commitment: () => ({ toHex: () => commitment, free: headerCommitmentFree }),
+            free: headerFree
+          },
+          signer,
+          accountCommitmentFree,
+          headerIdFree,
+          headerCommitmentFree,
+          headerFree
+        };
+      };
       const first = makeState(`0x${'33'.repeat(32)}`, firstSigner);
       const replacement = makeState(`0x${'44'.repeat(32)}`, secondSigner);
       let stored = first;
       const get = jest.fn(async () => stored.account);
       const list = jest.fn(async () => [stored.header]);
+      const getDeltaProposal = jest.fn(async () => ({}));
       const inspect = jest.spyOn(AccountInspector, 'fromAccount').mockImplementation(account => {
         const signer = Object.is(account, first.account) ? first.signer : replacement.signer;
         return {
@@ -4375,29 +4554,36 @@ describe('MultisigService', () => {
           signers: [{ commitment: signer, scheme: 'falcon' }],
           guardianCommitment: firstSigner,
           guardianScheme: 'falcon',
-          procedureThresholds: new Map()
+          procedureThresholds: new Map([['send_asset', 1]]),
+          vaultBalances: []
         } as ReturnType<typeof AccountInspector.fromAccount>;
       });
       const multisig = new Multisig(
         first.account as never,
         { threshold: 1, signerCommitments: [firstSigner], guardianCommitment: firstSigner },
-        {} as never,
+        { getDeltaProposal } as never,
         { commitment: firstSigner, scheme: 'falcon' } as never,
         { accounts: { get, list }, syncChain: jest.fn(async () => {}) } as never,
         accountId,
         'https://node.test'
       );
       const sdk = multisig as unknown as {
-        refreshConfigFromStore(): Promise<void>;
+        refreshConfigFromStore(useSnapshot?: boolean): Promise<string | null>;
+        adoptConfigFromAccount(account: unknown): unknown;
         getLocalProposal(id: string): { accountId: string; metadata: { proposalType: string } };
         verifyProposalMetadataBinding(proposal: unknown): Promise<void>;
+        proposalFactory(): { fromDelta(): { metadata: { proposalType: string } } };
       };
-      const refresh = () => sdk.refreshConfigFromStore();
+      const refresh = (useSnapshot?: boolean) => sdk.refreshConfigFromStore(useSnapshot);
 
       try {
         await refresh();
         await refresh();
         expect(get).toHaveBeenCalledTimes(1);
+        expect(first.accountCommitmentFree).toHaveBeenCalledTimes(1);
+        expect(first.headerIdFree).toHaveBeenCalledTimes(1);
+        expect(first.headerCommitmentFree).toHaveBeenCalledTimes(1);
+        expect(first.headerFree).toHaveBeenCalledTimes(1);
 
         stored = replacement;
         await refresh();
@@ -4409,9 +4595,25 @@ describe('MultisigService', () => {
         expect(multisig.signerCommitments).toEqual([firstSigner]);
         expect(get).toHaveBeenCalledTimes(3);
 
-        multisig.signerCommitments = [secondSigner];
+        // Mutating public config fields and nested collections in place must not corrupt cached config.
+        multisig.signerCommitments.push(secondSigner);
+        const firstSignerSpec = multisig.signers[0];
+        if (!firstSignerSpec) {
+          throw new Error('Expected first signer entry');
+        }
+        firstSignerSpec.scheme = 'ecdsa';
+        multisig.procedureThresholds.set('send_asset', 2);
+        multisig.threshold = 9;
+        multisig.guardianCommitment = secondSigner;
+        multisig.guardianScheme = 'ecdsa';
         await refresh();
         expect(multisig.signerCommitments).toEqual([firstSigner]);
+        expect(multisig.signers).toEqual([{ commitment: firstSigner, scheme: 'falcon' }]);
+        expect(multisig.procedureThresholds).toEqual(new Map([['send_asset', 1]]));
+        expect(multisig.threshold).toBe(1);
+        expect(multisig.guardianCommitment).toBe(firstSigner);
+        expect(multisig.guardianScheme).toBe('falcon');
+        expect(get).toHaveBeenCalledTimes(3);
 
         const lookup = jest
           .spyOn(sdk, 'getLocalProposal')
@@ -4422,10 +4624,58 @@ describe('MultisigService', () => {
             'Cannot execute a custom proposal via executeProposal'
           );
           expect(get).toHaveBeenCalledTimes(3);
+
+          const factory = jest.spyOn(sdk, 'proposalFactory').mockReturnValue({
+            fromDelta: () => ({ metadata: { proposalType: 'p2id' } })
+          });
+          try {
+            await expect(multisig.prepareCustomExecution(firstSigner, new Uint8Array())).rejects.toThrow(
+              'prepareCustomExecution is only for custom proposals'
+            );
+            expect(getDeltaProposal).toHaveBeenCalledTimes(1);
+            expect(get).toHaveBeenCalledTimes(3);
+          } finally {
+            factory.mockRestore();
+          }
         } finally {
           lookup.mockRestore();
           verify.mockRestore();
         }
+
+        // Missing store record with useSnapshot=false clears storeConfig and returns null.
+        list.mockResolvedValueOnce([]);
+        get.mockResolvedValueOnce(null as never);
+        await expect(refresh(false)).resolves.toBeNull();
+        expect(get).toHaveBeenCalledTimes(4);
+
+        // Missing store record with useSnapshot=true falls back to this.account without repopulating storeConfig.
+        const listCallsAfterClear = list.mock.calls.length;
+        multisig.signerCommitments = [secondSigner];
+        get.mockResolvedValueOnce(null as never);
+        await expect(refresh(true)).resolves.toBe(first.commitment);
+        expect(multisig.signerCommitments).toEqual([firstSigner]);
+        expect(list).toHaveBeenCalledTimes(listCallsAfterClear);
+        expect(get).toHaveBeenCalledTimes(5);
+
+        await refresh(true);
+        expect(list).toHaveBeenCalledTimes(listCallsAfterClear);
+        expect(get).toHaveBeenCalledTimes(6);
+
+        // Concurrent invalidation while list() is in flight must not restore stale cached config.
+        let resolveList!: (headers: Array<typeof first.header>) => void;
+        list.mockImplementationOnce(
+          () =>
+            new Promise(resolve => {
+              resolveList = resolve;
+            })
+        );
+        const inflight = refresh();
+        sdk.adoptConfigFromAccount(replacement.account);
+        stored = replacement;
+        resolveList([first.header]);
+        await inflight;
+        expect(multisig.signerCommitments).toEqual([secondSigner]);
+        expect(get).toHaveBeenCalledTimes(7);
       } finally {
         inspect.mockRestore();
       }
