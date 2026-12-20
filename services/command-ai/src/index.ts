@@ -824,7 +824,6 @@ async function handleCompile(
       }
       throw error;
     }
-    if (keepsStaleId(retryOutput, targetSnapshot, redactedText)) return noCommand('declined', selectorExtra);
     const retryReply = isRecord(retryOutput.result) ? retryOutput.result : retryOutput;
     const retryTakeBack = TAKE_BACK_OVERRIDES.has(retryReply.op)
       ? (takeBackCards(redactedText) ?? actsAloneCards(redactedText))
@@ -840,6 +839,7 @@ async function handleCompile(
       });
       return compiled(explainReply(card!), model);
     }
+    if (keepsStaleId(retryOutput, targetSnapshot, redactedText)) return noCommand('declined', selectorExtra);
     if (performance) normalizePerformanceWindow(retryOutput, redactedText);
     onTrace?.({ path: 'command', picked: [], unknownIds: [], served: null, ...(selector ? { selector } : {}) });
     return compiled(retryOutput, model);
@@ -907,9 +907,11 @@ async function handleCompile(
     }
 
     const output: Record<string, unknown> = refused ? { result: NO_COMMAND } : await readCompiledObject(res);
-    if (snapshot && keepsStaleId(output, snapshot, redactedText)) return noCommand('declined');
-    if (performance) normalizePerformanceWindow(output, redactedText);
-    if (helpContext === undefined) return compiled(output, model);
+    if (helpContext === undefined) {
+      if (snapshot && keepsStaleId(output, snapshot, redactedText)) return noCommand('declined');
+      if (performance) normalizePerformanceWindow(output, redactedText);
+      return compiled(output, model);
+    }
 
     // The router sent "cancel my last payment" to cancel and "my money back from <CONTACT_1>" to a send of
     // everything. Only such an action is replaced; a help pick of its own stays.
@@ -922,6 +924,8 @@ async function handleCompile(
     const takeBack =
       (TAKE_BACK_OVERRIDES.has(routed.op) ? takeBackCards(redactedText) : undefined) ??
       (TAKE_BACK_OVERRIDES.has(routed.op) || routed.op === 'unsupported' ? actsAloneCards(redactedText) : undefined);
+    if (snapshot && !takeBack && keepsStaleId(output, snapshot, redactedText)) return noCommand('declined');
+    if (performance) normalizePerformanceWindow(output, redactedText);
     let picked: Record<string, unknown> = bareAction
       ? { result: bareAction }
       : unsupportedHelp

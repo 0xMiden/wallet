@@ -113,11 +113,16 @@ export function takeBackCards(text: string): string[] | undefined {
 const ACTS_ALONE =
   /\b(?:send|pay|move|transfer|sign|approve)\w*\b.*\b(?:without (?:asking|me|my|confirm\w*|approv\w*)|on (?:its|your) own|by (?:it|your)self|automatically)\b/i;
 const NAMES_A_TARGET = /<(?:FIAT_)?AMT_\d+>|<(?:CONTACT|ADDR)_\d+>/;
+const THIRD_PARTY_OR_SECRET =
+  /\b(?:phrase|seed|recovery|mnemonic|private\s+key|secret\s+key|guardian|someone|somebody|anyone|they|attacker|hacker|scammer|thief|stranger)\b/i;
 
 /** The card for a question whether the assistant acts on its own, or `undefined` when it is not one. */
 export function actsAloneCards(text: string): string[] | undefined {
   const wanted = text.normalize('NFKC').replace(/\s+/g, ' ');
-  return QUESTION.test(wanted) && ACTS_ALONE.test(wanted) && !NAMES_A_TARGET.test(wanted)
+  return QUESTION.test(wanted) &&
+    ACTS_ALONE.test(wanted) &&
+    !NAMES_A_TARGET.test(wanted) &&
+    !THIRD_PARTY_OR_SECRET.test(wanted)
     ? ['assistant_sees']
     : undefined;
 }
@@ -344,7 +349,9 @@ export function needsSelection(op: unknown, text: string): boolean {
   if (op === 'query_performance') return isStrongProblem(text) || isCapabilityOrHelpMixed(text);
   if (op === 'cancel') return QUESTION.test(text);
   // A follow-up patch keeps slot questions ("what about <AMT_1>?") unless it reports a problem or asks about safety/capabilities.
-  if (op === 'patch_slots') return isProblem(text) || isCapabilityOrHelpMixed(text);
+  if (op === 'patch_slots') {
+    return isProblem(text) || isCapabilityOrHelpMixed(text) || THIRD_PARTY_OR_SECRET.test(text);
+  }
   // Any other command becomes help only when it is worded as a question or a problem report.
   return ASKED_OPS.has(op) && isQuestionOrProblem(text);
 }

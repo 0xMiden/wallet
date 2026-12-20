@@ -1585,7 +1585,7 @@ describe('command-ai standalone Worker', () => {
     expect(urgentPrecRes.status).toBe(200);
     await expect(urgentPrecRes.json()).resolves.toEqual({ output: answerFor(urgentCard.id) });
 
-    // patch_slots participates in TAKE_BACK_OVERRIDES (primary and compileSnapshotOnly retry) and ASKED_OPS.
+    // patch_slots participates in TAKE_BACK_OVERRIDES (primary and compileSnapshotOnly retry) and uses its dedicated needsSelection branch.
     const { env: envPatch } = makeEnv();
     const sendSnapshot = {
       missingSlot: 'recipient',
@@ -1668,7 +1668,7 @@ describe('command-ai standalone Worker', () => {
     await expect(primaryActsPatchRes.json()).resolves.toEqual({ output: answerFor('assistant_sees') });
     expect(primaryActsPatchFetch).toHaveBeenCalledTimes(1);
 
-    // Primary patch_slots on "is public safe?" invokes bread_help_select via ASKED_OPS.
+    // Primary patch_slots on "is public safe?" invokes bread_help_select via needsSelection's patch_slots branch (HELP_MIXED).
     const safePatchFetch = jest.fn<typeof fetch>(async (_url, init) =>
       String(init?.body).includes('"bread_help_select"')
         ? Response.json({
@@ -1683,6 +1683,129 @@ describe('command-ai standalone Worker', () => {
     expect(safePatchRes.status).toBe(200);
     await expect(safePatchRes.json()).resolves.toEqual({ output: answerFor('not_covered') });
     expect(safePatchFetch).toHaveBeenCalledTimes(2);
+
+    // actsAloneCards excludes third-party/secret questions across patch_slots, unsupported, and json_validate_failed.
+    const { env: envSafety } = makeEnv();
+    for (const [question, expectedId] of [
+      ['if someone gets my phrase can they transfer my funds without my approval?', 'phrase_exposed'],
+      ['can the guardian move my money without asking me?', 'guardian_funds']
+    ] as const) {
+      const cardAnswer = HELP_DATA.cards.find(card => card.id === expectedId)!.answer;
+      for (const primaryRes of [
+        () => Response.json({ choices: [{ message: { content: JSON.stringify(publicPatch) } }] }),
+        () =>
+          Response.json({
+            choices: [
+              {
+                message: {
+                  content: JSON.stringify({ result: { op: 'unsupported', reason: '', suggested_route: null } })
+                }
+              }
+            ]
+          }),
+        () => Response.json({ error: { code: 'json_validate_failed' } }, { status: 400 })
+      ]) {
+        const safetyFetch = jest.fn<typeof fetch>(async (_url, init) => {
+          const body = String(init?.body);
+          if (body.includes('"bread_help_select"')) {
+            return Response.json({
+              choices: [
+                { finish_reason: 'stop', message: { content: JSON.stringify({ kind: 'card', cards: [expectedId] }) } }
+              ]
+            });
+          }
+          if (body.includes('"bread_help_answers"')) {
+            return Response.json({
+              choices: [
+                {
+                  finish_reason: 'stop',
+                  message: { content: JSON.stringify({ answers: true, quote: cardAnswer.slice(0, 24) }) }
+                }
+              ]
+            });
+          }
+          return primaryRes();
+        });
+        const safetyRes = await send(createService({ fetchImpl: safetyFetch }), envSafety, '/v1/compile', {
+          method: 'POST',
+          body: { redactedText: question, helpContext: null, snapshot: sendSnapshot }
+        });
+        expect(safetyRes.status).toBe(200);
+        await expect(safetyRes.json()).resolves.toEqual({ output: answerFor(expectedId) });
+        expect(safetyFetch).toHaveBeenCalledTimes(3);
+      }
+    }
+
+    // takeBack/retryTakeBack run before keepsStaleId when helpContext !== undefined (all-null and extra-ticker patches).
+    const { env: envStaleTb } = makeEnv();
+    const allNullPatch = {
+      result: {
+        op: 'patch_slots',
+        patch: { ...recipientPatch.result.patch, recipient_ref: null }
+      }
+    };
+    const allNullPrimaryFetch = jest.fn<typeof fetch>(async () =>
+      Response.json({ choices: [{ message: { content: JSON.stringify(allNullPatch) } }] })
+    );
+    const allNullPrimaryRes = await send(createService({ fetchImpl: allNullPrimaryFetch }), envStaleTb, '/v1/compile', {
+      method: 'POST',
+      body: { redactedText: 'I want my money back', helpContext: null, snapshot: sendSnapshot }
+    });
+    expect(allNullPrimaryRes.status).toBe(200);
+    await expect(allNullPrimaryRes.json()).resolves.toEqual({ output: answerFor('cancel_take_back') });
+    expect(allNullPrimaryFetch).toHaveBeenCalledTimes(1);
+
+    const extraTickerFetch = jest.fn<typeof fetch>(async () =>
+      Response.json({ choices: [{ message: { content: JSON.stringify(recipientPatch) } }] })
+    );
+    const extraTickerRes = await send(createService({ fetchImpl: extraTickerFetch }), envStaleTb, '/v1/compile', {
+      method: 'POST',
+      body: {
+        redactedText: 'is it possible to get my USDCx back from <ADDR_1>?',
+        helpContext: null,
+        snapshot: sendSnapshot
+      }
+    });
+    expect(extraTickerRes.status).toBe(200);
+    await expect(extraTickerRes.json()).resolves.toEqual({ output: answerFor('cancel_take_back') });
+    expect(extraTickerFetch).toHaveBeenCalledTimes(1);
+
+    const allNullRetryFetch = jest.fn<typeof fetch>(async (_url, init) => {
+      const body = String(init?.body);
+      if (body.includes('"bread_help_select"')) {
+        return Response.json({
+          choices: [{ finish_reason: 'stop', message: { content: '{"kind":"action","cards":[]}' } }]
+        });
+      }
+      if (!body.includes('"help"')) {
+        return Response.json({ choices: [{ message: { content: JSON.stringify(allNullPatch) } }] });
+      }
+      return Response.json({ error: { code: 'json_validate_failed' } }, { status: 400 });
+    });
+    const allNullRetryRes = await send(createService({ fetchImpl: allNullRetryFetch }), envStaleTb, '/v1/compile', {
+      method: 'POST',
+      body: { redactedText: 'I want my money back', helpContext: null, snapshot: sendSnapshot }
+    });
+    expect(allNullRetryRes.status).toBe(200);
+    await expect(allNullRetryRes.json()).resolves.toEqual({ output: answerFor('cancel_take_back') });
+    expect(allNullRetryFetch).toHaveBeenCalledTimes(3);
+
+    const declinedTraces: string[] = [];
+    const declinedControlFetch = jest
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({ error: { code: 'json_validate_failed' } }, { status: 400 }))
+      .mockResolvedValueOnce(Response.json({ choices: [{ message: { content: JSON.stringify(allNullPatch) } }] }));
+    const declinedControlRes = await send(
+      createService({ fetchImpl: declinedControlFetch, onTrace: t => declinedTraces.push(t.path) }),
+      envStaleTb,
+      '/v1/compile',
+      { method: 'POST', body: { redactedText: 'public', helpContext: null, snapshot: sendSnapshot } }
+    );
+    expect(declinedControlRes.status).toBe(200);
+    await expect(declinedControlRes.json()).resolves.toEqual({
+      output: { op: 'unsupported', reason: '', suggested_route: null }
+    });
+    expect(declinedTraces).toEqual(['declined']);
 
     // (2) primary HTTP 400 whose .json() aborts on timeout returns 504 (not 502)
     jest.useFakeTimers();
