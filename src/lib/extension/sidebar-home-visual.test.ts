@@ -1,5 +1,9 @@
 /** @jest-environment jsdom */
-import { MAX_LOGO_DATA_URL_LENGTH, MAX_TOTAL_LOGO_DATA_URL_CHARS } from './sidebar-home-logos';
+import {
+  MAX_CACHED_SIDEBAR_LOGOS,
+  MAX_LOGO_DATA_URL_LENGTH,
+  MAX_TOTAL_LOGO_DATA_URL_CHARS
+} from './sidebar-home-logos';
 import { captureSidebarVisual, renderSidebarVisual, type SidebarVisual } from './sidebar-home-visual';
 
 const origin = 'chrome-extension://wallet/';
@@ -121,4 +125,60 @@ it('rejects data URLs on non-img elements during renderSidebarVisual', () => {
   expect(rendered.getAttribute('src')).toBeNull();
   expect(rendered.querySelector('use')?.getAttribute('href')).toBeNull();
   expect(rendered.querySelector('img')?.getAttribute('src')).toBeNull();
+});
+
+it('filters inline PNG data URLs when allowDataUrl is supplied', () => {
+  const disallowed = `data:image/png;base64,${'B'.repeat(5000)}`;
+  const root = document.createElement('div');
+  root.innerHTML = `<img src="${validDataUrl}"><img src="${disallowed}">`;
+
+  const visual = captureSidebarVisual(root, origin, undefined, value => value === validDataUrl);
+  const rendered = renderSidebarVisual(visual!, origin) as Element;
+  expect(Array.from(rendered.querySelectorAll('img')).map(img => img.getAttribute('src'))).toEqual([
+    validDataUrl,
+    null
+  ]);
+});
+
+it('caps serialized repeated PNG data URLs and distinct PNG data URL count during capture and render', () => {
+  const bigValid = `data:image/png;base64,${'R'.repeat(80_000)}`;
+  const maxSerialized = MAX_TOTAL_LOGO_DATA_URL_CHARS * 4;
+  const expectedRepeats = Math.floor(maxSerialized / bigValid.length);
+  const root = document.createElement('div');
+  root.innerHTML = Array.from({ length: 30 }, () => `<img src="${bigValid}">`).join('');
+
+  const visual = captureSidebarVisual(root, origin) as Exclude<SidebarVisual, string>;
+  expect(
+    visual.children.flatMap(child => (typeof child !== 'string' && child.attributes.src ? [child.attributes.src] : []))
+  ).toHaveLength(expectedRepeats);
+
+  const craftedRepeats = {
+    tag: 'div',
+    attributes: {},
+    children: Array.from({ length: 30 }, () => ({ tag: 'img', attributes: { src: bigValid }, children: [] }))
+  };
+  const renderedRepeats = renderSidebarVisual(craftedRepeats, origin) as Element;
+  expect(renderedRepeats.querySelectorAll('img[src]')).toHaveLength(expectedRepeats);
+
+  const distinctSmall = Array.from(
+    { length: MAX_CACHED_SIDEBAR_LOGOS + 2 },
+    (_, i) => `data:image/png;base64,${'A'.repeat(16 + i)}`
+  );
+  const distinctRoot = document.createElement('div');
+  distinctRoot.innerHTML = distinctSmall.map(src => `<img src="${src}">`).join('');
+  const distinctVisual = captureSidebarVisual(distinctRoot, origin) as Exclude<SidebarVisual, string>;
+  expect(
+    distinctVisual.children.flatMap(child =>
+      typeof child !== 'string' && child.attributes.src ? [child.attributes.src] : []
+    )
+  ).toHaveLength(MAX_CACHED_SIDEBAR_LOGOS);
+
+  const craftedDistinct = {
+    tag: 'div',
+    attributes: {},
+    children: distinctSmall.map(src => ({ tag: 'img', attributes: { src }, children: [] }))
+  };
+  expect((renderSidebarVisual(craftedDistinct, origin) as Element).querySelectorAll('img[src]')).toHaveLength(
+    MAX_CACHED_SIDEBAR_LOGOS
+  );
 });

@@ -179,9 +179,9 @@ describe('logo-data-cache', () => {
     await expect(warmTokenLogoDataUrl(MIDEN_NETWORK_NAME.TESTNET, 'mtst1cool', uri)).resolves.toBeUndefined();
     expect(fetchMock).toHaveBeenCalledTimes(1);
 
-    // Online event clears cooldown.
-    window.dispatchEvent(new Event('online'));
+    // Online event clears cooldown and retries failed target.
     fetchMock.mockResolvedValueOnce(pngResponse(makePngBytes(24)));
+    window.dispatchEvent(new Event('online'));
     await expect(warmTokenLogoDataUrl(MIDEN_NETWORK_NAME.TESTNET, 'mtst1cool', uri)).resolves.toMatch(
       /^data:image\/png;base64,/
     );
@@ -667,6 +667,147 @@ describe('logo-data-cache', () => {
       fetchMock.mockResolvedValueOnce(pngResponse(makePngBytes(24)));
       await warmTokenLogoDataUrl(MIDEN_NETWORK_NAME.TESTNET, 'mtst1afterreset', logoUri('mtst1afterreset'));
       expect(listener).not.toHaveBeenCalled();
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+
+  it('prunes window.sidebarWarmLogos on settled list removal and skips out-of-scope evictions', async () => {
+    const uri = logoUri('mtst1prune');
+    const dataUrl = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUg==';
+    const listener = jest.fn();
+    onTokenLogoCached(listener);
+
+    // Hydrated warm entry is pruned from window.sidebarWarmLogos when settled list drops it.
+    window.sidebarWarmLogos = {
+      accountId: 'acct-1',
+      networkName: MIDEN_NETWORK_NAME.TESTNET,
+      logos: { MTST1PRUNE: { uri, dataUrl } }
+    };
+    expect(peekWarmTokenLogo(MIDEN_NETWORK_NAME.TESTNET, 'mtst1prune', undefined, false)).toBe(dataUrl);
+    expect(snapshotSidebarLogos(MIDEN_NETWORK_NAME.TESTNET, new Map())).toBeUndefined();
+    expect(window.sidebarWarmLogos).toBeUndefined();
+    // Subsequent eviction of the already-pruned data URL does not notify or enter cooldown.
+    listener.mockClear();
+    evictCachedLogoDataUrl(dataUrl);
+    expect(listener).not.toHaveBeenCalled();
+    fetchMock.mockResolvedValueOnce(pngResponse(makePngBytes(24)));
+    await warmTokenLogoDataUrl(MIDEN_NETWORK_NAME.TESTNET, 'mtst1prune', uri);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    // Out-of-scope window.sidebarWarmLogos entries are untouched by evictCachedLogoDataUrl.
+    const foreignUri = logoUri('mtst1foreign');
+    const cases: Array<() => void> = [
+      () => {
+        window.sidebarWarmLogos = {
+          accountId: 'acct-1',
+          networkName: MIDEN_NETWORK_NAME.MAINNET,
+          logos: { mtst1foreign: { uri: foreignUri, dataUrl } }
+        };
+      },
+      () => {
+        window.sidebarWarmLogos = {
+          accountId: 'acct-other',
+          networkName: MIDEN_NETWORK_NAME.TESTNET,
+          logos: { mtst1foreign: { uri: foreignUri, dataUrl } }
+        };
+      },
+      () => {
+        useWalletStore.setState({ status: WalletStatus.Locked });
+        window.sidebarWarmLogos = {
+          accountId: 'acct-1',
+          networkName: MIDEN_NETWORK_NAME.TESTNET,
+          logos: { mtst1foreign: { uri: foreignUri, dataUrl } }
+        };
+      }
+    ];
+    for (const setup of cases) {
+      resetTokenLogoDataCache();
+      onTokenLogoCached(listener);
+      listener.mockClear();
+      fetchMock.mockReset();
+      useWalletStore.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'acct-1' } as never });
+      setup();
+      evictCachedLogoDataUrl(dataUrl);
+      expect(window.sidebarWarmLogos).toBeDefined();
+      expect(listener).not.toHaveBeenCalled();
+      delete window.sidebarWarmLogos;
+      useWalletStore.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'acct-1' } as never });
+      fetchMock.mockResolvedValueOnce(pngResponse(makePngBytes(24)));
+      await warmTokenLogoDataUrl(MIDEN_NETWORK_NAME.TESTNET, 'mtst1foreign', foreignUri);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it('retries only failed warm targets on online and post-cooldown visibilitychange without thrashing FIFO-evicted logos', async () => {
+    const failedUri = logoUri('mtst1retry');
+    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      fetchMock.mockRejectedValueOnce(new Error('offline'));
+      await expect(warmTokenLogoDataUrl(MIDEN_NETWORK_NAME.TESTNET, 'mtst1retry', failedUri)).resolves.toBeUndefined();
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+
+      // Hidden visibilitychange does not retry; visible during cooldown does not retry.
+      const hidden = jest.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+      document.dispatchEvent(new Event('visibilitychange'));
+      hidden.mockRestore();
+      const visible = jest.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+      document.dispatchEvent(new Event('visibilitychange'));
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+
+      // After cooldown expires, visible visibilitychange retries the failed target.
+      jest.advanceTimersByTime(30_000);
+      fetchMock.mockRejectedValueOnce(new Error('still offline'));
+      document.dispatchEvent(new Event('visibilitychange'));
+      for (let i = 0; i < 6; i += 1) await Promise.resolve();
+      visible.mockRestore();
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+
+      // Online clears cooldown and retries the failed target.
+      fetchMock.mockResolvedValueOnce(pngResponse(makePngBytes(24)));
+      window.dispatchEvent(new Event('online'));
+      for (let i = 0; i < 6; i += 1) await Promise.resolve();
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+      expect(resolveCachedLogoDataUrl(failedUri)).toBeDefined();
+
+      // FIFO-evicted healthy logos are NOT retried on online or visible visibilitychange.
+      resetTokenLogoDataCache();
+      fetchMock.mockReset();
+      const smallBytes = makePngBytes(24);
+      for (let i = 0; i < MAX_CACHED_SIDEBAR_LOGOS + 1; i += 1) {
+        fetchMock.mockResolvedValueOnce(pngResponse(smallBytes));
+        await warmTokenLogoDataUrl(MIDEN_NETWORK_NAME.TESTNET, `e${i}`, logoUri(`e${i}`));
+      }
+      expect(resolveCachedLogoDataUrl(logoUri('e0'))).toBeUndefined();
+      fetchMock.mockClear();
+      window.dispatchEvent(new Event('online'));
+      const vis2 = jest.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+      document.dispatchEvent(new Event('visibilitychange'));
+      vis2.mockRestore();
+      await Promise.resolve();
+      expect(fetchMock).not.toHaveBeenCalled();
+
+      // Throwing subscriber does not mark a newly stored valid logo as failed or skip later listeners.
+      resetTokenLogoDataCache();
+      fetchMock.mockReset();
+      onTokenLogoCached(() => {
+        throw new Error('subscriber boom');
+      });
+      const afterThrow = jest.fn();
+      onTokenLogoCached(afterThrow);
+      const isoUri = logoUri('mtst1iso');
+      fetchMock.mockResolvedValueOnce(pngResponse(makePngBytes(24)));
+      const stored = await warmTokenLogoDataUrl(MIDEN_NETWORK_NAME.TESTNET, 'mtst1iso', isoUri);
+      expect(stored).toMatch(/^data:image\/png;base64,/);
+      expect(afterThrow).toHaveBeenCalledTimes(1);
+      expect(resolveCachedLogoDataUrl(isoUri)).toBe(stored);
+      // Not poisoned with failedUntil.
+      evictCachedLogoDataUrl(stored!);
+      fetchMock.mockResolvedValueOnce(pngResponse(makePngBytes(24)));
+      window.dispatchEvent(new Event('online'));
+      await expect(warmTokenLogoDataUrl(MIDEN_NETWORK_NAME.TESTNET, 'mtst1iso', isoUri)).resolves.toMatch(
+        /^data:image\/png;base64,/
+      );
     } finally {
       warnSpy.mockRestore();
     }

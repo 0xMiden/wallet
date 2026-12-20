@@ -1,4 +1,6 @@
-import { isPngDataUrl, MAX_TOTAL_LOGO_DATA_URL_CHARS } from './sidebar-home-logos';
+import { isPngDataUrl, MAX_CACHED_SIDEBAR_LOGOS, MAX_TOTAL_LOGO_DATA_URL_CHARS } from './sidebar-home-logos';
+
+const MAX_SERIALIZED_LOGO_DATA_URL_CHARS = MAX_TOTAL_LOGO_DATA_URL_CHARS * 4;
 
 export type SidebarVisual = string | { tag: string; attributes: Record<string, string>; children: SidebarVisual[] };
 
@@ -30,10 +32,12 @@ function isLocalImage(value: string, origin: string): boolean {
 export function captureSidebarVisual(
   root: Element,
   origin: string,
-  resolveImageSrc?: (value: string) => string | undefined
+  resolveImageSrc?: (value: string) => string | undefined,
+  allowDataUrl?: (dataUrl: string) => boolean
 ): SidebarVisual | null {
   let elements = 0;
   let totalDataUrlChars = 0;
+  let serializedDataUrlChars = 0;
   const seenDataUrls = new Set<string>();
   let exceeded = false;
   function capture(source: Node, depth: number): SidebarVisual | null {
@@ -58,13 +62,23 @@ export function captureSidebarVisual(
         } else {
           const alreadyValid = isPngDataUrl(value);
           const candidate = alreadyValid ? value : resolveImageSrc?.(value);
-          if (candidate && (alreadyValid || isPngDataUrl(candidate))) {
+          if (
+            candidate &&
+            (alreadyValid || isPngDataUrl(candidate)) &&
+            (!allowDataUrl || allowDataUrl(candidate)) &&
+            serializedDataUrlChars + candidate.length <= MAX_SERIALIZED_LOGO_DATA_URL_CHARS
+          ) {
             if (seenDataUrls.has(candidate)) {
               attributes[name] = candidate;
-            } else if (totalDataUrlChars + candidate.length <= MAX_TOTAL_LOGO_DATA_URL_CHARS) {
+              serializedDataUrlChars += candidate.length;
+            } else if (
+              seenDataUrls.size < MAX_CACHED_SIDEBAR_LOGOS &&
+              totalDataUrlChars + candidate.length <= MAX_TOTAL_LOGO_DATA_URL_CHARS
+            ) {
               attributes[name] = candidate;
               seenDataUrls.add(candidate);
               totalDataUrlChars += candidate.length;
+              serializedDataUrlChars += candidate.length;
             }
           }
         }
@@ -90,6 +104,7 @@ export function captureSidebarVisual(
 export function renderSidebarVisual(visual: SidebarVisual, origin: string): Node | null {
   let elements = 0;
   let totalDataUrlChars = 0;
+  let serializedDataUrlChars = 0;
   const seenDataUrls = new Set<string>();
   function render(source: SidebarVisual, depth: number): Node | null {
     if (depth > MAX_DEPTH || ++elements > MAX_ELEMENTS) return null;
@@ -104,13 +119,18 @@ export function renderSidebarVisual(visual: SidebarVisual, origin: string): Node
       if (name === 'src' && source.tag === 'img') {
         if (value.length <= MAX_TEXT && isLocalImage(value, origin)) {
           node.setAttribute(name, value);
-        } else if (isPngDataUrl(value)) {
+        } else if (isPngDataUrl(value) && serializedDataUrlChars + value.length <= MAX_SERIALIZED_LOGO_DATA_URL_CHARS) {
           if (seenDataUrls.has(value)) {
             node.setAttribute(name, value);
-          } else if (totalDataUrlChars + value.length <= MAX_TOTAL_LOGO_DATA_URL_CHARS) {
+            serializedDataUrlChars += value.length;
+          } else if (
+            seenDataUrls.size < MAX_CACHED_SIDEBAR_LOGOS &&
+            totalDataUrlChars + value.length <= MAX_TOTAL_LOGO_DATA_URL_CHARS
+          ) {
             node.setAttribute(name, value);
             seenDataUrls.add(value);
             totalDataUrlChars += value.length;
+            serializedDataUrlChars += value.length;
           }
         }
         continue;

@@ -51,16 +51,19 @@ jest.mock('lib/miden/swap/bridge-price-allowlist');
 // Set verified price assets directly. Swap metadata does not set price assets.
 const mockVerifiedPriceAssets = new Map<string, string>();
 let mockTokenBaskets: Map<string, string[]> | undefined;
+let mockTokenLogos: Map<string, string> | null | undefined;
 jest.mock('lib/token-list/runtime', () => ({
   ...jest.requireActual<typeof import('lib/token-list/runtime')>('lib/token-list/runtime'),
   peekTokenPriceAssets: () => mockVerifiedPriceAssets,
-  peekTokenBaskets: () => mockTokenBaskets
+  peekTokenBaskets: () => mockTokenBaskets,
+  peekTokenLogos: () => mockTokenLogos
 }));
 beforeEach(() => {
   mockVerifiedPriceAssets.clear();
   mockVerifiedPriceAssets.set(TEST_TOKEN_IETH.faucetId, 'ETH');
   mockVerifiedPriceAssets.set(TEST_TOKEN_IBTC.faucetId, 'BTC');
   mockTokenBaskets = undefined;
+  mockTokenLogos = undefined;
   mockNumberSymbols = { group: ',', decimal: '.' };
 });
 
@@ -686,8 +689,48 @@ describe('Explore', () => {
         await advance(150);
         expect(postMessage).toHaveBeenCalledTimes(1);
         expect(JSON.stringify(postMessage.mock.calls[0][0].visual)).toContain('/misc/token-logos/default.svg');
+
+        // Unhydrated window.sidebarWarmLogos hydrates before captureSidebarVisual runs.
+        const warmUri = 'https://raw.githubusercontent.com/0xMiden/token-list/main/logos/mtst1warmpub/logo.png';
+        const warmDataUrl = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUg==';
+        window.sidebarWarmLogos = {
+          accountId: 'mtst1account',
+          networkName: getEffectiveNetworkName(),
+          logos: { mtst1warmpub: { uri: warmUri, dataUrl: warmDataUrl } }
+        };
+        postMessage.mockClear();
+        act(() => {
+          img.setAttribute('src', warmUri);
+        });
+        await advance(150);
+        expect(postMessage).toHaveBeenCalledTimes(1);
+        expect(JSON.stringify(postMessage.mock.calls[0][0].visual)).toContain(warmDataUrl);
+        expect(postMessage.mock.calls[0][0].logos?.mtst1warmpub).toEqual({ uri: warmUri, dataUrl: warmDataUrl });
+
+        // Settled token list dropping the faucet omits it from both logos and visual (for URI and inline data URL).
+        mockTokenLogos = new Map();
+        postMessage.mockClear();
+        act(() => {
+          img.setAttribute('src', warmUri);
+          img.setAttribute('alt', 'stale-uri');
+        });
+        await advance(150);
+        expect(postMessage).toHaveBeenCalledTimes(1);
+        expect(postMessage.mock.calls[0][0].logos).toBeUndefined();
+        expect(JSON.stringify(postMessage.mock.calls[0][0].visual)).not.toContain(warmDataUrl);
+
+        postMessage.mockClear();
+        act(() => {
+          img.setAttribute('src', warmDataUrl);
+        });
+        await advance(150);
+        expect(postMessage).toHaveBeenCalledTimes(1);
+        expect(postMessage.mock.calls[0][0].logos).toBeUndefined();
+        expect(JSON.stringify(postMessage.mock.calls[0][0].visual)).not.toContain(warmDataUrl);
       } finally {
         img.remove();
+        delete window.sidebarWarmLogos;
+        mockTokenLogos = undefined;
         global.fetch = originalFetch;
         resetTokenLogoDataCache();
       }

@@ -239,29 +239,20 @@ describe('TokenLogo', () => {
       expect(getImg(container)?.getAttribute('src')).toBe(DEFAULT_LOGO);
     });
 
-    it('retries warming on online and visible visibilitychange when cachedLogo is missing', () => {
+    it('attaches no per-component warm-retry listeners on online or visibilitychange', () => {
       mockLogo = 'https://raw.githubusercontent.com/0xMiden/token-list/main/logos/mtst1aaa/logo.png';
       render(<TokenLogo faucetId="mtst1aaa" />);
-      expect(mockWarmTokenLogoDataUrl).toHaveBeenCalledTimes(1);
-
-      const hidden = jest.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
-      act(() => {
-        document.dispatchEvent(new Event('visibilitychange'));
-      });
-      hidden.mockRestore();
       expect(mockWarmTokenLogoDataUrl).toHaveBeenCalledTimes(1);
 
       act(() => {
         window.dispatchEvent(new Event('online'));
       });
-      expect(mockWarmTokenLogoDataUrl).toHaveBeenCalledTimes(2);
-
       const visible = jest.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
       act(() => {
         document.dispatchEvent(new Event('visibilitychange'));
       });
       visible.mockRestore();
-      expect(mockWarmTokenLogoDataUrl).toHaveBeenCalledTimes(3);
+      expect(mockWarmTokenLogoDataUrl).toHaveBeenCalledTimes(1);
     });
 
     it('does not re-warm on online when cachedLogo is already present', () => {

@@ -582,10 +582,13 @@ function SidebarHomePublisher({
       ) {
         return;
       }
-      const visual = captureSidebarVisual(view, chrome.runtime.getURL(''), resolveCachedLogoDataUrl);
+      const networkName = getEffectiveNetworkName();
+      const logos = snapshotSidebarLogos(networkName, peekTokenLogos(networkName));
+      const activeDataUrls = new Set(Object.values(logos ?? {}).map(entry => entry.dataUrl));
+      const visual = captureSidebarVisual(view, chrome.runtime.getURL(''), resolveCachedLogoDataUrl, value =>
+        activeDataUrls.has(value)
+      );
       if (visual) {
-        const networkName = getEffectiveNetworkName();
-        const logos = snapshotSidebarLogos(networkName, peekTokenLogos(networkName));
         const perpsState = typeof usePerpsStore?.getState === 'function' ? usePerpsStore.getState() : undefined;
         const predState =
           typeof usePredictionsStore?.getState === 'function' ? usePredictionsStore.getState() : undefined;
