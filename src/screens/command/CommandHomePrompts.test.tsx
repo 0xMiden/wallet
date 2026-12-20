@@ -4,7 +4,9 @@ import { render, screen } from '@testing-library/react';
 
 import { CommandHomePrompts } from './CommandHomePrompts';
 
-const mockRawNotes = [{ id: 'unfiltered-note' }];
+let mockRawNotes: Array<{ id: string; peerSwapPayback?: boolean; receivedAt?: number }> = [
+  { id: 'unfiltered-note' }
+];
 const mockManualNotes = [{ id: 'manual-note' }];
 const mockBalances = [{ tokenId: 'known-token' }];
 const mockPrices = { knownToken: { price: 5 } };
@@ -14,6 +16,7 @@ const mockExcludeAutoManagedNotes = jest.fn(
     mockManualNotes
 );
 let mockCached = false;
+let mockNowSec = 1_800_000_000;
 
 jest.mock('app/hooks/useNativeFeeFaucetId', () => ({ __esModule: true, default: () => 'native-fee-token' }));
 jest.mock('app/hooks/useVerificationBaseFee', () => ({ useClaimFloorBaseFee: () => 5 }));
@@ -31,8 +34,8 @@ jest.mock('app/templates/HomePrompts', () => ({
     account: { publicKey: string };
     balances: unknown[];
     balancesLoading: boolean;
-    claimableNotes: unknown[];
-    fundingNotes?: unknown[];
+    claimableNotes: Array<{ id: string }>;
+    fundingNotes?: Array<{ id: string }>;
     tokenPrices: unknown;
     requireReadableHiddenNotes: boolean;
   }) => (
@@ -43,6 +46,7 @@ jest.mock('app/templates/HomePrompts', () => ({
       data-loading={String(balancesLoading)}
       data-attention={claimableNotes === mockManualNotes ? 'filtered' : 'wrong'}
       data-funding={fundingNotes === undefined ? 'unloaded' : fundingNotes === mockRawNotes ? 'unfiltered' : 'wrong'}
+      data-funding-ids={fundingNotes === undefined ? 'unloaded' : fundingNotes.map(note => note.id).join(',')}
       data-prices={tokenPrices === mockPrices ? 'current' : 'wrong'}
       data-require-readable-hidden-notes={String(requireReadableHiddenNotes)}
     />
@@ -60,7 +64,7 @@ jest.mock('lib/miden/front/auto-managed-notes', () => ({
   excludeAutoManagedNotes: (...args: [unknown, string, boolean, number, ReadonlySet<string>, number | undefined]) =>
     mockExcludeAutoManagedNotes(...args),
   useFailedClaimNoteIds: () => mockFailedClaimNoteIds,
-  usePeerSwapPaybackNowSec: () => 1_800_000_000
+  usePeerSwapPaybackNowSec: () => mockNowSec
 }));
 jest.mock('lib/settings/helpers', () => ({ isAutoConsumeEnabled: () => true }));
 jest.mock('lib/store', () => ({
@@ -68,7 +72,9 @@ jest.mock('lib/store', () => ({
 }));
 
 afterEach(() => {
+  mockRawNotes = [{ id: 'unfiltered-note' }];
   mockCached = false;
+  mockNowSec = 1_800_000_000;
   mockExcludeAutoManagedNotes.mockClear();
 });
 
@@ -93,4 +99,18 @@ it('hands the existing notice controller current account, balances, prices and d
   mockCached = true;
   view.rerender(<CommandHomePrompts />);
   expect(prompts).toHaveAttribute('data-funding', 'unloaded');
+});
+
+it('excludes held peer swap paybacks from fundingNotes until peerHoldNowSec passes the hold deadline', () => {
+  mockNowSec = 1_800_000_000;
+  mockRawNotes = [
+    { id: 'peer-held', peerSwapPayback: true, receivedAt: mockNowSec - 590 },
+    { id: 'faucet-mint' }
+  ];
+  const view = render(<CommandHomePrompts />);
+  expect(screen.getByTestId('home-prompts-inputs')).toHaveAttribute('data-funding-ids', 'faucet-mint');
+
+  mockNowSec = 1_800_000_010;
+  view.rerender(<CommandHomePrompts />);
+  expect(screen.getByTestId('home-prompts-inputs')).toHaveAttribute('data-funding-ids', 'peer-held,faucet-mint');
 });
