@@ -486,4 +486,20 @@ describe('request_note_consumed during proposal creation', () => {
     expect(row?.lastDeferral).toBeUndefined();
     expect(row?.guardianBusy).toBeUndefined();
   });
+
+  it('shifts claimedElsewhereCheckUntil forward on an unrelated guardian 409 backpressure requeue', async () => {
+    const initialDeadline = NOW + 60;
+    mockCreateConsumeNotesProposal.mockRejectedValue(
+      Object.assign(new Error('HTTP 409 conflict_pending_delta'), { status: 409, code: 'conflict_pending_delta' })
+    );
+
+    const row = await run(claim({ consumeEntryPoint: 'auto_consume', claimedElsewhereCheckUntil: initialDeadline }));
+
+    expect(row).toMatchObject({
+      status: ITransactionStatus.Queued,
+      lastDeferral: 'guardian_backpressure',
+      guardianBusy: true
+    });
+    expect(row?.claimedElsewhereCheckUntil).toBeGreaterThan(initialDeadline);
+  });
 });

@@ -1306,23 +1306,21 @@ async function requeueTransactionForRetry(
   // `otherValues`, so the undefined lands in the same transaction as the status.
   const row = await Repo.transactions.where({ id: txId }).first();
   const clearRequestBytes = txType === 'send' && row?.mayHaveSubmitted !== true;
-  // The unauthorized budget is a wall clock, so time this row spends backing off
-  // for an UNRELATED reason would otherwise be charged against it. That is not
-  // hypothetical arithmetic: a rate limit from the same overloaded guardian can
-  // park a row for 300s, five minutes against a 180s budget, so a row that raced
-  // once and then waited out a 429 would arrive at its next genuine race with
-  // nothing left and fail on the first attempt - while an identical send that
-  // never raced gets the full three minutes. Push the deadline out by whatever
-  // this cooldown costs.
+  // The unauthorized and claimed-elsewhere budgets are wall clocks, so time this row
+  // spends backing off for an UNRELATED reason would otherwise be charged against them.
+  // Push each active deadline out by whatever this cooldown costs.
   //
-  // The unauthorized arm itself must NOT have its value moved, and does not:
-  // `extraValues` is spread AFTER this below, so a caller that passes its own
-  // deadline overwrites what is computed here. That ordering is the guard - keep
-  // the two spreads in this order.
-  const carriedDeadline =
-    row?.unauthorizedRetryUntil !== undefined
+  // Neither arm itself has its own value moved: `extraValues` is spread AFTER this below,
+  // so a caller that passes its own deadline overwrites what is computed here. That
+  // ordering is the guard - keep the two spreads in this order.
+  const carriedDeadline = {
+    ...(row?.unauthorizedRetryUntil !== undefined
       ? { unauthorizedRetryUntil: row.unauthorizedRetryUntil + cooldownSec }
-      : {};
+      : {}),
+    ...(row?.claimedElsewhereCheckUntil !== undefined
+      ? { claimedElsewhereCheckUntil: row.claimedElsewhereCheckUntil + cooldownSec }
+      : {})
+  };
   // Every caller requeues a pre-submit attempt, so a bridge submit claim never outlives its attempt.
   await Repo.transactions.where({ id: txId }).modify(tx => {
     const ei: Record<string, unknown> | undefined = tx.extraInputs;

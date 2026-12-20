@@ -837,13 +837,21 @@ const queueConsumeRows = async (
         // cooldown lets the existing row be picked on the next cycle instead of
         // making a deliberate tap look like it did nothing. Same reasoning as
         // `requeueFailedTransaction`, which clears it for the Failed-row path.
-        if (manualRetry && liveOrCompleted.status === ITransactionStatus.Queued && liveOrCompleted.nextEligibleAt) {
+        if (
+          manualRetry &&
+          liveOrCompleted.status === ITransactionStatus.Queued &&
+          (liveOrCompleted.nextEligibleAt ||
+            liveOrCompleted.unauthorizedRetryUntil !== undefined ||
+            liveOrCompleted.claimedElsewhereCheckUntil !== undefined)
+        ) {
           await Repo.transactions.where({ id: liveOrCompleted.id }).modify((dbTx: ITransaction) => {
             dbTx.nextEligibleAt = undefined;
             // Same reasoning as the cooldown above: a deliberate tap earns a
             // fresh unauthorized-retry budget, or the row stays terminal on its
             // next unauthorized failure however long the user waits.
             dbTx.unauthorizedRetryUntil = undefined;
+            // And a fresh Guardian-history check window for a multi-device claim retry.
+            dbTx.claimedElsewhereCheckUntil = undefined;
             // And the guardian backoff, so the tapped row's next requeue waits its arm's base cooldown (#1223).
             dbTx.requeueStreak = undefined;
           });
