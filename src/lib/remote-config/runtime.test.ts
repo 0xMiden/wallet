@@ -2638,7 +2638,7 @@ describe('ensureBridgeConfigForNetwork', () => {
     await initBridgeConfig();
     mockFetch.mockClear();
     mockNetwork = 'localnet';
-    const stop = followEffectiveNetwork();
+    followEffectiveNetwork();
     await flush();
     expect(getBridgeConfigSnapshot('localnet')).toMatchObject({
       network: 'localnet',
@@ -2649,6 +2649,5 @@ describe('ensureBridgeConfigForNetwork', () => {
     jest.advanceTimersByTime(HEALTHY_POLL_MS * 2);
     await flush();
     expect(mockFetch).not.toHaveBeenCalled();
-    stop();
   });
 });
