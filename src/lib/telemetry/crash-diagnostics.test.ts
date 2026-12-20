@@ -709,16 +709,44 @@ describe('source-bound crash diagnostics', () => {
 
   it("keeps a startup trap's memory evidence only as its fixed values", () => {
     const error = new Error('unreachable');
-    annotateCrash(error, { sharedMemoryProbe: 'refused', extensionViews: '2-3' });
-    expect(snapshotCrashDiagnostics(error)).toEqual({ sharedMemoryProbe: 'refused', extensionViews: '2-3' });
-    for (const [sharedMemoryProbe, extensionViews] of [
-      [5, 5],
-      ['5', '5'],
-      ['RangeError: WebAssembly.Memory.grow(): Maximum memory size exceeded', '4 +'],
-      ['REFUSED', 'one']
+    annotateCrash(error, {
+      sharedMemoryProbe: 'refused',
+      nonSharedMemoryProbe: 'grew',
+      sharedSmallMemoryProbe: 'unavailable',
+      extensionViews: '2-3',
+      currentExtensionView: 'sidepanel',
+      offscreenViewOpen: 'yes'
+    });
+    expect(snapshotCrashDiagnostics(error)).toEqual({
+      sharedMemoryProbe: 'refused',
+      nonSharedMemoryProbe: 'grew',
+      sharedSmallMemoryProbe: 'unavailable',
+      extensionViews: '2-3',
+      currentExtensionView: 'sidepanel',
+      offscreenViewOpen: 'yes'
+    });
+    for (const [
+      sharedMemoryProbe,
+      nonSharedMemoryProbe,
+      sharedSmallMemoryProbe,
+      extensionViews,
+      currentExtensionView,
+      offscreenViewOpen
+    ] of [
+      [5, 5, 5, 5, 5, true],
+      ['5', '5', '5', '5', '/popup.html', 'true'],
+      ['RangeError: WebAssembly.Memory.grow(): Maximum memory size exceeded', 'ok', 'failed', '4 +', 'index', 'open'],
+      ['REFUSED', 'GREW', 'UNAVAILABLE', 'one', 'POPUP', 'YES']
     ]) {
       const dropped = new Error('unreachable');
-      annotateCrash(dropped, { sharedMemoryProbe, extensionViews });
+      annotateCrash(dropped, {
+        sharedMemoryProbe,
+        nonSharedMemoryProbe,
+        sharedSmallMemoryProbe,
+        extensionViews,
+        currentExtensionView,
+        offscreenViewOpen
+      });
       expect(snapshotCrashDiagnostics(dropped)).toEqual({});
     }
   });
