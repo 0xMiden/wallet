@@ -8,7 +8,7 @@ import { usePageActive } from 'app/layouts/page-active';
 import { NetworkModeBanner, NetworkNamedByShell } from 'components/NetworkModeBanner';
 import { PageHeader } from 'components/PageHeader';
 import { useAccount } from 'lib/miden/front';
-import { priceSymbolFor } from 'lib/miden/swap/tokens';
+import { tokenQuote, priceSymbolFor } from 'lib/miden/swap/tokens';
 import { getEffectiveNetworkName, getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
 import { hapticLight, hapticMedium } from 'lib/mobile/haptics';
 import { useMobileBackHandler } from 'lib/mobile/useMobileBackHandler';
@@ -21,7 +21,7 @@ import type {
   OneClickQuoteResponse
 } from 'lib/one-click/types';
 import { isExtension, isMobile } from 'lib/platform';
-import { quotedPrice } from 'lib/prices/binance';
+import { usdQuoteStatus } from 'lib/prices/amount';
 import type { WalletAccount } from 'lib/shared/types';
 import { useWalletStore } from 'lib/store';
 import { useUserVisibleError } from 'lib/telemetry/use-user-visible-error';
@@ -402,17 +402,21 @@ export const NearDepositFlow: React.FC<NearDepositFlowProps> = ({
   const bridgeFee = nearFeeOf(displayedQuote, token.asset.decimals, waiting, t('loading'));
   const received = displayedQuote === undefined ? undefined : nearQuoteReceived(displayedQuote, output.decimals);
   const receivedUsd = quoteUsdOf(displayedQuote?.quote.amountOutUsd);
-  // The quote's value of the amount, else the price feed's for the Miden token it arrives as (wBTC at BTC), so the
-  // estimate under the amount shows while a quote loads or when none can be had.
-  const feedPrice =
-    output.faucetId === undefined
+  // Only reuse the destination token's price feed when the origin token shares its verified price asset
+  // (e.g. BTC -> wBTC, USDC -> USDCx), and reject nominal or stale quotes.
+  const outputPriceSymbol = output.faucetId === undefined ? undefined : priceSymbolFor(output.faucetId, output.symbol);
+  const feedQuote =
+    outputPriceSymbol !== undefined && token.symbol.toUpperCase() === outputPriceSymbol.toUpperCase()
+      ? tokenQuote(tokenPrices, output.faucetId, output.symbol)
+      : undefined;
+  const feedPrice = feedQuote && usdQuoteStatus(feedQuote) === 'ready' ? feedQuote.price : undefined;
+  const computedFallbackUsd =
+    amountUnits === undefined || amountUnits === 0n || feedPrice === undefined
       ? undefined
-      : quotedPrice(tokenPrices, priceSymbolFor(output.faucetId, output.symbol))?.price;
+      : (Number(amountUnits) / 10 ** token.asset.decimals) * feedPrice;
   const amountUsd =
     quoteUsdOf(quote?.quote.amountInUsd) ??
-    (amountUnits === undefined || amountUnits === 0n || feedPrice === undefined
-      ? undefined
-      : (Number(amountUnits) / 10 ** token.asset.decimals) * feedPrice);
+    (computedFallbackUsd !== undefined && Number.isFinite(computedFallbackUsd) ? computedFallbackUsd : undefined);
   const feeShare = displayedQuote === undefined ? undefined : nearQuoteFee(displayedQuote, token.asset.decimals)?.share;
 
   const routes = rankRouteOptions(

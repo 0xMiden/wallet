@@ -10,6 +10,9 @@ import type {
   OneClickQuoteRequest,
   OneClickQuoteResponse
 } from 'lib/one-click/types';
+import type { TokenPriceInfo } from 'lib/prices/binance';
+import { USD_QUOTE_MAX_AGE_MS } from 'lib/prices/amount';
+import { useWalletStore } from 'lib/store';
 import type { WalletAccount } from 'lib/shared/types';
 import { reportUserVisibleError } from 'lib/telemetry/user-visible-error';
 import { navigate } from 'lib/woozie';
@@ -37,8 +40,13 @@ jest.mock('lib/miden-chain/effective-endpoints', () => ({
   getEffectiveNetworkName: () => 'mainnet',
   getEffectiveRpcUrl: () => 'https://rpc.test'
 }));
-// The amount's USD estimate reads the price feed's symbol for the Miden token; these tests price nothing.
-jest.mock('lib/miden/swap/tokens', () => ({ priceSymbolFor: () => undefined }));
+let mockPriceSymbols: Record<string, string | undefined> = {};
+let mockTokenQuotes: Record<string, TokenPriceInfo | undefined> = {};
+jest.mock('lib/miden/swap/tokens', () => ({
+  priceSymbolFor: (faucetId: string) => mockPriceSymbols[faucetId],
+  tokenQuote: (_prices: unknown, faucetId: string | undefined) =>
+    faucetId === undefined ? undefined : mockTokenQuotes[faucetId]
+}));
 jest.mock('lib/mobile/haptics', () => ({ hapticLight: jest.fn(), hapticMedium: jest.fn() }));
 let mockBackHandler: (() => boolean | void) | undefined;
 jest.mock('lib/mobile/useMobileBackHandler', () => ({
@@ -891,5 +899,46 @@ describe('NearDepositFlow hand-over', () => {
     expect(agglayer).toBeDefined();
     expect(agglayer?.received).toBeUndefined();
     expect(agglayer?.fee).toBeUndefined();
+  });
+
+  it('never uses the destination token price for a cross-asset deposit and rejects nominal or stale quotes', () => {
+    const now = Date.now();
+    const ready: TokenPriceInfo = {
+      price: 150,
+      change24h: 0,
+      percentageChange24h: 0,
+      observedAt: now,
+      kind: 'market'
+    };
+    mockPriceSymbols = { wsol: 'SOL' };
+    mockTokenQuotes = { wsol: ready };
+    useWalletStore.setState({ tokenPrices: { SOL: ready } });
+
+    mockQuote = { loading: true, request: request(RELAY), amountUnits: 100_000_000n };
+    const btcView = render(<NearDepositFlow {...props({ pairs: PAIRS, initialPairId: BTC_ID })} />);
+    expect(amountProps?.amountUsd).toBeUndefined();
+    btcView.unmount();
+
+    // Same underlying asset (SOL -> wSOL) uses the ready market quote.
+    mockQuote = { loading: true, request: request(RELAY), amountUnits: 2_000_000_000n };
+    const solView = render(<NearDepositFlow {...props({ pairs: PAIRS, initialPairId: SOL_ID })} />);
+    expect(amountProps?.amountUsd).toBe(300);
+
+    // Nominal quote is rejected.
+    const nominal: TokenPriceInfo = { ...ready, kind: 'nominal' };
+    mockTokenQuotes = { wsol: nominal };
+    solView.rerender(<NearDepositFlow {...props({ pairs: PAIRS, initialPairId: SOL_ID })} />);
+    expect(amountProps?.amountUsd).toBeUndefined();
+
+    // Stale quote (> USD_QUOTE_MAX_AGE_MS) is rejected.
+    const stale: TokenPriceInfo = { ...ready, observedAt: now - USD_QUOTE_MAX_AGE_MS - 1 };
+    mockTokenQuotes = { wsol: stale };
+    solView.rerender(<NearDepositFlow {...props({ pairs: PAIRS, initialPairId: SOL_ID })} />);
+    expect(amountProps?.amountUsd).toBeUndefined();
+
+    solView.unmount();
+    mockPriceSymbols = {};
+    mockTokenQuotes = {};
+    useWalletStore.setState({ tokenPrices: {} });
   });
 });
