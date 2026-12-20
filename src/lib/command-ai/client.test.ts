@@ -828,8 +828,17 @@ describe('command-ai client', () => {
       jest.advanceTimersByTime(1_000);
       for (let i = 1; i < 32; i++) await call(i);
 
-      // Advance past ep(0) TTL (still < ep(1)..ep(31) TTL): inserting ep(32) prunes ep(0) without evicting ep(1).
-      jest.advanceTimersByTime(5 * 60_000 - 500);
+      // Refresh ep(0) at t=299s (still valid) so it moves to MRU behind ep(1) without extending its 300s TTL.
+      jest.advanceTimersByTime(5 * 60_000 - 2_000);
+      await compileCommandPrompt({
+        redactedText: 'cancel',
+        helpContext: null,
+        snapshot: sampleSnapshot,
+        endpoint: ep(0)
+      });
+
+      // Advance past ep(0) TTL (still < ep(1)..ep(31) TTL): inserting ep(32) prunes expired ep(0) instead of live ep(1).
+      jest.advanceTimersByTime(1_500);
       await call(32);
       seenBodies.clear();
       await call(1);
