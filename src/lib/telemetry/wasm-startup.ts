@@ -103,30 +103,51 @@ function readOffscreenViewOpen(views: readonly unknown[]): OffscreenViewState {
   }
 }
 
-function inspectExtensionViews(): Pick<WasmStartupEvidence, 'extensionViews' | 'offscreenViewOpen'> {
+function isExtensionContext(): boolean {
+  if (typeof chrome !== 'undefined' && typeof chrome.extension?.getViews === 'function') return true;
+  const protocol: unknown = globalThis.location?.protocol;
+  if (typeof protocol === 'string' && protocol.length > 0) {
+    return protocol === 'chrome-extension:' || protocol === 'moz-extension:' || protocol === 'safari-web-extension:';
+  }
+  if (typeof chrome !== 'undefined' && Boolean(chrome.runtime?.id)) return true;
+  if (!('browser' in globalThis) || typeof globalThis.browser !== 'object' || globalThis.browser === null) {
+    return false;
+  }
+  const runtime: unknown = 'runtime' in globalThis.browser ? globalThis.browser.runtime : undefined;
+  return typeof runtime === 'object' && runtime !== null && 'id' in runtime && Boolean(runtime.id);
+}
+
+function inspectExtensionViews(
+  currentExtensionView: ExtensionViewName
+): Pick<WasmStartupEvidence, 'extensionViews' | 'offscreenViewOpen'> {
+  const fallbackOffscreen: OffscreenViewState = currentExtensionView === 'offscreen' ? 'yes' : 'unavailable';
   try {
     if (typeof chrome === 'undefined' || typeof chrome.extension?.getViews !== 'function') {
-      return { extensionViews: 'unavailable', offscreenViewOpen: 'unavailable' };
+      return { extensionViews: 'unavailable', offscreenViewOpen: fallbackOffscreen };
     }
     // Every page of this extension, the offscreen document included (Chrome 153).
     const views: unknown = chrome.extension.getViews();
     if (!Array.isArray(views)) {
-      return { extensionViews: 'unavailable', offscreenViewOpen: 'unavailable' };
+      return { extensionViews: 'unavailable', offscreenViewOpen: fallbackOffscreen };
     }
     const count = views.length;
     const extensionViews: (typeof EXTENSION_VIEW_COUNTS)[number] =
       count >= 4 ? '4+' : count >= 2 ? '2-3' : count === 1 ? '1' : 'unavailable';
-    return { extensionViews, offscreenViewOpen: readOffscreenViewOpen(views) };
+    const observed = readOffscreenViewOpen(views);
+    return {
+      extensionViews,
+      offscreenViewOpen: observed === 'yes' || fallbackOffscreen === 'yes' ? 'yes' : observed
+    };
   } catch {
-    return { extensionViews: 'unavailable', offscreenViewOpen: 'unavailable' };
+    return { extensionViews: 'unavailable', offscreenViewOpen: fallbackOffscreen };
   }
 }
 
 function readCurrentExtensionView(): ExtensionViewName {
   try {
-    if (typeof chrome === 'undefined' || typeof chrome.extension?.getViews !== 'function') return 'unavailable';
+    if (!isExtensionContext()) return 'unavailable';
     const pathname: unknown = globalThis.location?.pathname;
-    if (typeof pathname !== 'string' || pathname.length === 0) return 'unavailable';
+    if (typeof pathname !== 'string' || pathname.length === 0 || pathname === '/background.js') return 'unavailable';
     return EXTENSION_VIEW_PATHNAMES.get(pathname) ?? 'other';
   } catch {
     return 'unavailable';
@@ -141,8 +162,8 @@ export function wasmStartupEvidence(error: unknown, options?: WasmStartupEvidenc
     const sharedMemoryProbe = probeMemory({ initial: 1, maximum: 65536, shared: true });
     const nonSharedMemoryProbe = probeMemory({ initial: 1, maximum: 65536 });
     const sharedSmallMemoryProbe = probeMemory({ initial: 1, maximum: 256, shared: true });
-    const { extensionViews, offscreenViewOpen } = inspectExtensionViews();
     const currentExtensionView = readCurrentExtensionView();
+    const { extensionViews, offscreenViewOpen } = inspectExtensionViews(currentExtensionView);
     return {
       sharedMemoryProbe,
       nonSharedMemoryProbe,

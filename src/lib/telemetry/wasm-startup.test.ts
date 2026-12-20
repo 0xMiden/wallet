@@ -296,6 +296,93 @@ describe('wasmStartupEvidence', () => {
     });
   });
 
+  it('reports offscreen and extension views without chrome.extension.getViews while rejecting service worker and web origins', () => {
+    isolated(growingMemory());
+
+    replace(globalThis, 'chrome', { runtime: { id: 'ext-id' } });
+    replace(globalThis, 'location', { protocol: 'chrome-extension:', pathname: '/offscreen.html' });
+    expect(wasmStartupEvidence(trap())).toMatchObject({
+      extensionViews: 'unavailable',
+      currentExtensionView: 'offscreen',
+      offscreenViewOpen: 'yes'
+    });
+
+    replace(globalThis, 'chrome', undefined);
+    replace(globalThis, 'location', { protocol: 'chrome-extension:', pathname: '/offscreen.html' });
+    expect(wasmStartupEvidence(trap())).toMatchObject({
+      extensionViews: 'unavailable',
+      currentExtensionView: 'offscreen',
+      offscreenViewOpen: 'yes'
+    });
+
+    replace(globalThis, 'location', { protocol: 'moz-extension:', pathname: '/popup.html' });
+    expect(wasmStartupEvidence(trap())).toMatchObject({
+      extensionViews: 'unavailable',
+      currentExtensionView: 'popup',
+      offscreenViewOpen: 'unavailable'
+    });
+
+    replace(globalThis, 'location', { protocol: 'safari-web-extension:', pathname: '/sidepanel.html' });
+    expect(wasmStartupEvidence(trap())).toMatchObject({
+      extensionViews: 'unavailable',
+      currentExtensionView: 'sidepanel',
+      offscreenViewOpen: 'unavailable'
+    });
+
+    replace(globalThis, 'chrome', { runtime: { id: 'ext-id' } });
+    replace(globalThis, 'location', { pathname: '/popup.html' });
+    expect(wasmStartupEvidence(trap())).toMatchObject({
+      extensionViews: 'unavailable',
+      currentExtensionView: 'popup',
+      offscreenViewOpen: 'unavailable'
+    });
+
+    replace(globalThis, 'chrome', undefined);
+    replace(globalThis, 'browser', { runtime: { id: 'ext-id' } });
+    replace(globalThis, 'location', { pathname: '/popup.html' });
+    expect(wasmStartupEvidence(trap())).toMatchObject({
+      extensionViews: 'unavailable',
+      currentExtensionView: 'popup',
+      offscreenViewOpen: 'unavailable'
+    });
+    replace(globalThis, 'browser', undefined);
+
+    replace(globalThis, 'chrome', { runtime: { id: 'ext-id' } });
+    replace(globalThis, 'location', { protocol: 'https:', pathname: '/popup.html' });
+    expect(wasmStartupEvidence(trap())).toMatchObject({
+      extensionViews: 'unavailable',
+      currentExtensionView: 'unavailable',
+      offscreenViewOpen: 'unavailable'
+    });
+
+    replace(globalThis, 'location', { protocol: 'chrome-extension:', pathname: '/background.js' });
+    expect(wasmStartupEvidence(trap())).toMatchObject({
+      extensionViews: 'unavailable',
+      currentExtensionView: 'unavailable',
+      offscreenViewOpen: 'unavailable'
+    });
+
+    replace(globalThis, 'location', { protocol: 'chrome-extension:', pathname: '/offscreen.html' });
+    for (const [getViews, expectedCount] of [
+      [
+        () => {
+          throw new Error('getViews unavailable');
+        },
+        'unavailable'
+      ],
+      [() => [], 'unavailable'],
+      [() => null, 'unavailable'],
+      [() => [{ location: {} }], '1']
+    ] as const) {
+      replace(globalThis, 'chrome', { extension: { getViews } });
+      expect(wasmStartupEvidence(trap())).toMatchObject({
+        extensionViews: expectedCount,
+        currentExtensionView: 'offscreen',
+        offscreenViewOpen: 'yes'
+      });
+    }
+  });
+
   it('still emits memory and view evidence when worker RuntimeError is checked without WebAssembly global', () => {
     views(1, ['/confirm.html']);
     locationPath('/confirm.html');
