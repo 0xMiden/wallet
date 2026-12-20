@@ -291,7 +291,11 @@ jest.mock('../swap/recovered-order-tracking', () => ({
 
 // The real settlement, recording what the lap hands it: the lap must pass the classification's own clock and
 // prepared reclaims on to the reconcile, or the zero-fill reclaim never reaches the queue.
-const mockSettlementSeen: { classify: Array<{ args: unknown[]; result: any }>; reconcile: unknown[][] } = {
+const mockSettlementSeen: {
+  classify: Array<{ args: unknown[]; result: any }>;
+  reconcile: unknown[][];
+  classifyOverride?: (...args: unknown[]) => Promise<any>;
+} = {
   classify: [],
   reconcile: []
 };
@@ -300,7 +304,9 @@ jest.mock('../swap/settlement', () => {
   return {
     ...actual,
     classifySwapSettlementSnapshot: async (...args: unknown[]) => {
-      const result = await actual.classifySwapSettlementSnapshot(...args);
+      const result = mockSettlementSeen.classifyOverride
+        ? await mockSettlementSeen.classifyOverride(...args)
+        : await actual.classifySwapSettlementSnapshot(...args);
       mockSettlementSeen.classify.push({ args, result });
       return result;
     },
@@ -2946,6 +2952,117 @@ describe('doSync - expired swap order settlement', () => {
       feeContext.mockReset();
       feeContext.mockImplementation(jest.requireActual('../transaction/claim-fee').readClaimFeeContext);
       undoRealQueue();
+      mockGetMidenClient.mockImplementation(async () => mockClient);
+      await Repo.transactions.clear();
+    }
+  });
+
+  it('excludes swap tip notes from incoming-transfer notifications even when autoConsume is false', async () => {
+    await Repo.transactions.put({
+      ...partFilledOrderRow,
+      extraInputs: { ...partFilledOrderRow.extraInputs, expiresAt: 2_000_000_000, autoConsume: false }
+    });
+    mockGetMidenClient.mockImplementation(async () => ({
+      ...mockClient,
+      client: { pswap: { lineages: async () => [partFilledLineage] } }
+    }));
+    mockClient.getConsumableNoteDtos.mockResolvedValue([
+      fakeNote({ id: 'remainder-tip', faucetId: 'offer', standardPayment: false })
+    ]);
+    mockHasClients.mockReturnValue(false);
+    mockMergeAndPersistSeenNoteIds.mockResolvedValueOnce(['remainder-tip']);
+    const notify = jest.fn();
+    const notificationHost = Reflect.get(globalThis, 'chrome');
+    const previousNotifications = Reflect.get(notificationHost, 'notifications');
+    Reflect.set(notificationHost, 'notifications', { create: notify });
+    try {
+      await doSync();
+      expect(notify).not.toHaveBeenCalled();
+
+      // Even if a tip arrives classified with autoConsume: false (e.g. an uncancelled recovered tip),
+      // managedAutoConsumeIds still excludes role: 'tip' from incoming-transfer notifications.
+      mockSettlementSeen.classifyOverride = async () => ({
+        classified: new Map([
+          [
+            'tip-false',
+            {
+              orderId: '77',
+              depth: 0,
+              role: 'tip',
+              lineageState: 'active',
+              expiresAt: 2_000_000_000,
+              autoConsume: false
+            }
+          ]
+        ]),
+        zeroFillReclaims: new Map(),
+        refusedRecoveredOrders: [],
+        filledOrderIds: new Set()
+      });
+      try {
+        mockClient.getConsumableNoteDtos.mockResolvedValueOnce([
+          fakeNote({ id: 'tip-false', faucetId: 'offer', standardPayment: false })
+        ]);
+        mockMergeAndPersistSeenNoteIds.mockResolvedValueOnce(['tip-false']);
+        await doSync();
+        expect(notify).not.toHaveBeenCalled();
+      } finally {
+        delete mockSettlementSeen.classifyOverride;
+      }
+    } finally {
+      Reflect.set(notificationHost, 'notifications', previousNotifications);
+      mockGetMidenClient.mockImplementation(async () => mockClient);
+      await Repo.transactions.clear();
+    }
+  });
+
+  it('clears expiryTriggeredAt via doSync from filled lineage only when no tip or open reclaim remains', async () => {
+    mockGetMidenClient.mockImplementation(async () => ({
+      ...mockClient,
+      client: { pswap: { lineages: async () => [{ ...partFilledLineage, state: () => 1 }] } }
+    }));
+    const filledManualOrder: ITransaction = {
+      ...partFilledOrderRow,
+      extraInputs: { ...partFilledOrderRow.extraInputs, autoConsume: false, expiryTriggeredAt: 220 }
+    };
+    try {
+      // Tip note still consumable: keep expiryTriggeredAt.
+      await Repo.transactions.put(filledManualOrder);
+      mockClient.getConsumableNoteDtos.mockResolvedValueOnce([
+        fakeNote({ id: 'remainder-tip', faucetId: 'offer', standardPayment: false })
+      ]);
+      await doSync();
+      expect((await Repo.transactions.get('swap-1'))?.extraInputs?.expiryTriggeredAt).toBe(220);
+
+      // Open reclaim consume exists: keep expiryTriggeredAt.
+      await Repo.transactions.put({
+        id: 'reclaim-open',
+        accountId: 'pk-1',
+        type: 'consume',
+        status: ITransactionStatus.Unconfirmed,
+        initiatedAt: 5,
+        displayIcon: 'RECEIVE',
+        noteId: 'remainder-tip',
+        noteIds: ['remainder-tip'],
+        extraInputs: { swapOrderTxId: 'swap-1', swapSettleKind: 'reclaim' }
+      });
+      mockClient.getConsumableNoteDtos.mockResolvedValueOnce([]);
+      await doSync();
+      expect((await Repo.transactions.get('swap-1'))?.extraInputs?.expiryTriggeredAt).toBe(220);
+
+      // Neither tip nor open reclaim remains: clear expiryTriggeredAt from filled lineage.
+      await Repo.transactions.delete('reclaim-open');
+      mockClient.getConsumableNoteDtos.mockResolvedValueOnce([]);
+      await doSync();
+      expect((await Repo.transactions.get('swap-1'))?.extraInputs).not.toHaveProperty('expiryTriggeredAt');
+
+      // When Lock 2 sees no client, the early return still threads an empty filledOrderIds set.
+      mockSettlementSeen.reconcile.length = 0;
+      await Repo.transactions.put(filledManualOrder);
+      mockGetMidenClient.mockResolvedValueOnce(mockClient).mockResolvedValueOnce(null as any);
+      await doSync();
+      expect(mockSettlementSeen.reconcile.at(-1)?.[7]).toEqual(new Set());
+    } finally {
       mockGetMidenClient.mockImplementation(async () => mockClient);
       await Repo.transactions.clear();
     }
