@@ -4,6 +4,7 @@ import { Icon, IconName } from 'app/icons/v2';
 import { useDetailCardSurface } from 'components/ui/detail-card-surface';
 import { Status, StatusBadge } from 'components/ui/StatusBadge';
 import { ITransactionStatus } from 'lib/miden/db/types';
+import { hapticLight } from 'lib/mobile/haptics';
 import { cn } from 'lib/ui/util';
 
 export const ExternalLinkValue: FC<{
@@ -29,7 +30,15 @@ export const ExternalLinkValue: FC<{
     <div className={cn('flex min-w-0 max-w-full items-center gap-1', !plain && 'text-sm text-ink font-medium')}>
       {displayValue}
       {onClick ? (
-        <button type="button" onClick={onClick} aria-label={ariaLabel} className="shrink-0 bg-transparent p-0">
+        <button
+          type="button"
+          onClick={() => {
+            hapticLight();
+            onClick();
+          }}
+          aria-label={ariaLabel}
+          className="shrink-0 bg-transparent p-0"
+        >
           <Icon name={IconName.ArrowRightUp} size="xs" fill="currentColor" className="text-tx-other" />
         </button>
       ) : (

@@ -7,6 +7,7 @@ import { ReactComponent as InfoIcon } from 'app/icons/information.svg';
 import { AmountProgress } from 'app/templates/history/AmountProgress';
 import { DetailSection } from 'app/templates/history/DetailSection';
 import { SwapNoteRow } from 'app/templates/history/SwapDetail';
+import { ExternalLinkValue } from 'app/templates/history/TransactionStatus';
 import { Button, ButtonVariant } from 'components/Button';
 import { accentForTransactionType } from 'components/flow/accent';
 import { FlowLayout } from 'components/flow/FlowLayout';
@@ -16,6 +17,7 @@ import { DetailRow } from 'components/ui/DetailCard';
 import { StatusBadge } from 'components/ui/StatusBadge';
 import { TokenAmount } from 'components/ui/TokenAmount';
 import { getDateFnsLocale } from 'lib/i18n';
+import { getExplorerTxUrl } from 'lib/miden-chain/constants';
 import { useHideNavbarWhileOpen } from 'lib/mobile/useHideNavbarWhileOpen';
 import { navigate } from 'lib/woozie';
 import { truncateHash } from 'utils/string';
@@ -181,19 +183,12 @@ export const SwapSuccess: FC<TransactionSuccessProps> = ({ transaction, txHash, 
                 label={t('sourceTx', { defaultValue: 'Transaction ID' })}
                 data-testid="swap-success-transaction-id"
               >
-                {/* Still opens the explorer when available, without the row's chevron. */}
-                {onViewExplorer ? (
-                  <button
-                    type="button"
-                    onClick={onViewExplorer}
-                    aria-label={t('viewOnMidenscan')}
-                    className="bg-transparent p-0 tabular-nums"
-                  >
-                    {truncateHash(txHash, 6, 4)}
-                  </button>
-                ) : (
-                  <span className="tabular-nums">{truncateHash(txHash, 6, 4)}</span>
-                )}
+                <ExternalLinkValue
+                  displayValue={<span className="tabular-nums">{truncateHash(txHash, 6, 4)}</span>}
+                  href={onViewExplorer ? undefined : getExplorerTxUrl(txHash)}
+                  onClick={onViewExplorer}
+                  ariaLabel={t('viewOnMidenscan')}
+                />
               </DetailRow>
             )}
           </DetailSection>
