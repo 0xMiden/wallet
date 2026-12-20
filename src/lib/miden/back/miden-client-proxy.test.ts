@@ -5742,6 +5742,67 @@ describe('the errorBeforeSubmit tag across the bus (#1081)', () => {
       op_id: env.op_id,
       error: 'tip unknown',
       errorName: 'ProofFreshnessUnknownError',
+      errorStaleProof: validStale
+    }));
+    const reverseCrossField = __test
+      .dispatchCritical('guardianPipeline', ['acct', new Uint8Array([1])], null)
+      .promise.catch((e: unknown) => e);
+    await flush();
+    fireReady();
+    const reverseErr = await reverseCrossField;
+    expect(snapshotStaleProof(reverseErr)).toBeUndefined();
+    expect(snapshotProofFreshnessUnknown(reverseErr)).toBeUndefined();
+
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => ({
+      ok: false,
+      op_id: env.op_id,
+      error: 'plain error',
+      errorStaleProof: validStale
+    }));
+    const plainErrResp = __test
+      .dispatchCritical('guardianPipeline', ['acct', new Uint8Array([1])], null)
+      .promise.catch((e: unknown) => e);
+    await flush();
+    fireReady();
+    expect(snapshotStaleProof(await plainErrResp)).toBeUndefined();
+
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => ({
+      ok: false,
+      op_id: env.op_id,
+      error: 'tip unknown',
+      errorName: 'ProofFreshnessUnknownError',
+      errorProofFreshnessUnknown: {
+        ...validUnknown,
+        proofFreshnessReason: 'timeout_silent',
+        proofFreshnessErrorClass: 'none'
+      }
+    }));
+    const silentAttempt2 = __test
+      .dispatchCritical('guardianPipeline', ['acct', new Uint8Array([1])], null)
+      .promise.catch((e: unknown) => e);
+    await flush();
+    fireReady();
+    expect(snapshotProofFreshnessUnknown(await silentAttempt2)).toBeUndefined();
+
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => ({
+      ok: false,
+      op_id: env.op_id,
+      error: 'stale',
+      errorName: 'StaleProofError',
+      errorStaleProof: { ...validStale, staleProofReason: 'retract_failed', staleProofPhase: 'before_gate' }
+    }));
+    const badStaleTuple = __test
+      .dispatchCritical('guardianPipeline', ['acct', new Uint8Array([1])], null)
+      .promise.catch((e: unknown) => e);
+    await flush();
+    fireReady();
+    expect(snapshotStaleProof(await badStaleTuple)).toBeUndefined();
+
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => ({
+      ok: false,
+      op_id: env.op_id,
+      error: 'tip unknown',
+      errorName: 'ProofFreshnessUnknownError',
       errorProofFreshnessUnknown: { ...validUnknown, proofFreshnessErrorClass: 'raw text' }
     }));
     const invalidEnum = __test
