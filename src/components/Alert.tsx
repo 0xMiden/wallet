@@ -3,7 +3,6 @@ import React, { HTMLAttributes } from 'react';
 import classNames from 'clsx';
 
 import { Icon, IconName } from 'app/icons/v2';
-import colors from 'utils/tailwind-colors';
 
 export enum AlertVariant {
   Info = 'info',
@@ -22,13 +21,13 @@ export interface AlertProps extends Omit<HTMLAttributes<HTMLDivElement>, 'title'
 const propsPerVariant = {
   [AlertVariant.Info]: {
     icon: IconName.InformationFill,
-    color: 'var(--color-primary)',
-    backgroundColor: 'bg-primary-50 dark:bg-primary-500/15'
+    color: 'var(--ds-accent-tint-ink)',
+    backgroundColor: 'bg-accent-tint text-accent-tint-ink'
   },
   [AlertVariant.Warning]: {
     icon: IconName.WarningFill,
-    color: colors.yellow[500],
-    backgroundColor: 'bg-yellow-50 dark:bg-yellow-600/20'
+    color: 'var(--ds-pending-tint-ink)',
+    backgroundColor: 'bg-pending-tint text-pending-tint-ink'
   },
   [AlertVariant.Error]: {
     icon: IconName.CloseCircleFill,
@@ -37,8 +36,8 @@ const propsPerVariant = {
   },
   [AlertVariant.Success]: {
     icon: IconName.CheckboxCircleFill,
-    color: colors.green[500],
-    backgroundColor: 'bg-green-50 dark:bg-green-500/15'
+    color: 'var(--ds-positive-tint-ink)',
+    backgroundColor: 'bg-positive-tint text-positive-tint-ink'
   }
 };
 
