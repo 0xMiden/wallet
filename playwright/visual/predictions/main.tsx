@@ -28,7 +28,6 @@ import {
   TabRootHeader
 } from '../../../src/components/ui';
 import { HeaderRule } from '../../../src/components/ui/HeaderRule';
-import { UnreadDot } from '../../../src/components/ui/UnreadDot';
 import { useTabBarMotion } from '../../../src/lib/animation';
 import type { AccountScope } from '../../../src/lib/miden-chain/account-scope';
 import { CommandDock } from '../../../src/screens/command/CommandDock';
@@ -140,7 +139,6 @@ function NavFloatingFooter({ activeId }: { activeId: string }) {
 function NavHomeHarness() {
   const { t } = useTranslation();
   const [activeAction, setActiveAction] = useState('overview');
-  const hasUnreadActivity = useHasUnreadActivity();
   const tabBarMotionTokens = useTabBarMotion();
   const mobileSurface = params.get('surface') !== 'extension';
   const actionItems = [
@@ -177,14 +175,7 @@ function NavHomeHarness() {
             {...tabBarMotionTokens.press}
             className="relative flex size-11 shrink-0 items-center justify-center rounded-full bg-fill text-ink ring-1 ring-inset ring-ink/[0.06] transition-colors hover:bg-fill-pressed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary/30 dark:ring-pure-white/[0.08]"
           >
-            <Icon name={IconName.Activity} size="md" />
-            <UnreadDot
-              unread={hasUnreadActivity}
-              placement="badge"
-              label={t('activityUnread')}
-              data-testid="topbar-markets-unread"
-              className={`top-0.5 right-0.5 ${mobileSurface ? 'ring-action-bar' : 'ring-app-bg'}`}
-            />
+            <Icon name={IconName.Markets} size="md" />
           </motion.button>
         </div>
         <HeaderRule className="mx-4" />

@@ -53,15 +53,14 @@ async function waitForChartCanvas(page: Page): Promise<void> {
 test('captures redesigned navigation + full predictions visual matrix locally under headless Chrome', async ({
   page
 }) => {
-  // nav-01 & nav-02: 360x600 Popup (dark & light) + 44px touch targets + Activity button X invariance across segment clicks
+  // nav-01 & nav-02: 360x600 Popup (dark & light) + 44px touch targets + Markets button X invariance across segment clicks
   await page.setViewportSize({ width: 360, height: 600 });
   await page.goto('/?screen=nav-home&state=active&surface=extension&unread=1&dark=1');
-  const activityBtn = page.getByTestId('topbar-markets-button');
-  await expect(activityBtn).toBeVisible();
-  await expect(page.getByTestId('topbar-markets-unread')).toBeVisible();
+  const marketsBtn = page.getByTestId('topbar-markets-button');
+  await expect(marketsBtn).toBeVisible();
   await assertNoHorizontalOverflow(page);
 
-  const actBox = (await activityBtn.boundingBox())!;
+  const actBox = (await marketsBtn.boundingBox())!;
   expect(actBox.width).toBeGreaterThanOrEqual(43.5);
   expect(actBox.height).toBeGreaterThanOrEqual(43.5);
   const segWidths = await page.evaluate(() =>
@@ -76,19 +75,19 @@ test('captures redesigned navigation + full predictions visual matrix locally un
   // Click through Send / Receive / Earn / Swap and verify Activity button X coordinate never shifts
   for (const label of ['Send', 'Receive', 'Earn', 'Swap', 'Home']) {
     await page.getByRole('tab', { name: label }).click();
-    const movedBox = (await activityBtn.boundingBox())!;
+    const movedBox = (await marketsBtn.boundingBox())!;
     expect(Math.abs(movedBox.x - actBox.x)).toBeLessThanOrEqual(0.5);
   }
 
   await page.goto('/?screen=nav-home&state=active&surface=extension&unread=1');
-  await expect(activityBtn).toBeVisible();
+  await expect(marketsBtn).toBeVisible();
   await assertNoHorizontalOverflow(page);
   await snap(page, 'nav-02-home-360-popup-light.png');
 
   // Verify narrow (<346px) split/mini viewport keeps >=44px targets without horizontal overflow
   await page.setViewportSize({ width: 320, height: 568 });
   await page.goto('/?screen=nav-home&state=active&surface=extension&unread=1&dark=1');
-  await expect(activityBtn).toBeVisible();
+  await expect(marketsBtn).toBeVisible();
   await assertNoHorizontalOverflow(page);
   const narrowWidths = await page.evaluate(() =>
     Array.from(document.querySelectorAll('[role="tablist"] [role="tab"]')).map(el => el.getBoundingClientRect().width)
@@ -97,12 +96,12 @@ test('captures redesigned navigation + full predictions visual matrix locally un
   for (const w of narrowWidths) {
     expect(w).toBeGreaterThanOrEqual(43.5);
   }
-  expect((await activityBtn.boundingBox())!.width).toBeGreaterThanOrEqual(43.5);
+  expect((await marketsBtn.boundingBox())!.width).toBeGreaterThanOrEqual(43.5);
 
   // nav-03: 375x812 Mobile expanded BottomNav with 5 labels (Predict must not truncate!)
   await page.setViewportSize({ width: 375, height: 812 });
   await page.goto('/?screen=nav-home&state=active&surface=mobile&unread=1&dark=1');
-  await expect(activityBtn).toBeVisible();
+  await expect(marketsBtn).toBeVisible();
   await assertNoHorizontalOverflow(page);
   const labelOverflow = await page.evaluate(() => {
     const labels = Array.from(document.querySelectorAll('[data-tabbar-footer] nav button span[aria-hidden]'));
@@ -121,7 +120,7 @@ test('captures redesigned navigation + full predictions visual matrix locally un
   // nav-04: 400x844 Extension sidepanel dark + capture HeaderRule Y coordinate for 60px horizon check
   await page.setViewportSize({ width: 400, height: 844 });
   await page.goto('/?screen=nav-home&state=active&surface=extension&unread=1&dark=1');
-  await expect(activityBtn).toBeVisible();
+  await expect(marketsBtn).toBeVisible();
   const homeRuleY = await page.evaluate(() => {
     const rule = document.querySelector('[data-home-actions="true"] div.bg-fill.h-1');
     return rule ? rule.getBoundingClientRect().y : -1;
