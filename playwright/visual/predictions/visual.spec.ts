@@ -56,9 +56,9 @@ test('captures redesigned navigation + full predictions visual matrix locally un
   // nav-01 & nav-02: 360x600 Popup (dark & light) + 44px touch targets + Activity button X invariance across segment clicks
   await page.setViewportSize({ width: 360, height: 600 });
   await page.goto('/?screen=nav-home&state=active&surface=extension&unread=1&dark=1');
-  const activityBtn = page.getByTestId('topbar-activity-button');
+  const activityBtn = page.getByTestId('topbar-markets-button');
   await expect(activityBtn).toBeVisible();
-  await expect(page.getByTestId('topbar-activity-unread')).toBeVisible();
+  await expect(page.getByTestId('topbar-markets-unread')).toBeVisible();
   await assertNoHorizontalOverflow(page);
 
   const actBox = (await activityBtn.boundingBox())!;

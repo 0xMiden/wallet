@@ -738,7 +738,7 @@ test('loops a Hyperliquid predictions deposit, trade, withdrawal, and Miden USDC
           .toMatch(new RegExp(`${groupedWhole}[.,]${fracPart}\\s*USDCX?`, 'i'));
         summary.homeUiVerified = true;
 
-        await page.getByTestId('topbar-activity-button').click();
+        await page.locator('[data-tabbar-footer="true"]').getByRole('button', { name: 'Activity' }).click();
         const activityPane = page.getByTestId('activity-page');
         await expect(activityPane).toBeVisible({ timeout: 15_000 });
         if (

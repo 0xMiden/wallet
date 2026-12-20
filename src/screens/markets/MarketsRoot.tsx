@@ -31,8 +31,6 @@ import { MarketsPulseView } from './MarketsPulseView';
 import { hasForegroundDialog, MarketsSearchOverlay } from './MarketsSearchOverlay';
 import { MarketsSpotView } from './MarketsSpotView';
 
-export const MARKETS_TAB_RESET_EVENT = 'markets-tab-reset';
-
 export interface MarketsRootProps {
   initialLens?: MarketLensId;
   routePath?: string;
@@ -166,21 +164,6 @@ export const MarketsRoot: FC<MarketsRootProps> = ({ initialLens, routePath }) =>
       }
     };
   }, [routePath, setRouteLensOverride]);
-
-  // Tab reset listener (re-tapping active Markets BottomNav tab resets search, scroll, and the default lens)
-  useEffect(() => {
-    const onReset = () => {
-      const defaultLens = availableIds.includes('pulse') ? 'pulse' : 'spot';
-      setSearchOpen(false);
-      setSearchQuery('');
-      setLocalLens(defaultLens);
-      setStoredLens(defaultLens);
-      publishRouteLens(defaultLens, false);
-      setScrollResetCount(count => count + 1);
-    };
-    window.addEventListener(MARKETS_TAB_RESET_EVENT, onReset);
-    return () => window.removeEventListener(MARKETS_TAB_RESET_EVENT, onReset);
-  }, [availableIds, publishRouteLens, setStoredLens]);
 
   useMarketsPublicFeeds({
     activeLens,

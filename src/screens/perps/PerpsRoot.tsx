@@ -256,18 +256,6 @@ export const PerpsRoot: FC = () => {
     };
   }, []);
 
-  useEffect(() => {
-    const onReset = () => {
-      setFilter('all');
-      setSortColumn('default');
-      const scrollContainer =
-        (scrollRef.current?.closest('.overflow-y-auto') as HTMLElement | null) ?? scrollRef.current;
-      scrollContainer?.scrollTo?.({ top: 0, behavior: 'smooth' });
-    };
-    window.addEventListener('markets-tab-reset', onReset);
-    return () => window.removeEventListener('markets-tab-reset', onReset);
-  }, []);
-
   const requiredTerms = perpsConfig?.termsVersion || 'v1';
   const needsOnboarding = prefsHydrated && !closeOnly && acceptedTermsVersion !== requiredTerms;
 

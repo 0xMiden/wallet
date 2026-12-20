@@ -508,10 +508,12 @@ export async function prepareMainnetSwapReview(
       return tag?.textContent?.trim().toLowerCase() === 'public';
     });
   }
-  if (await autoConsume.evaluate(node => node.classList.contains('justify-end'))) await autoConsume.click();
+  if (await autoConsume.evaluate(node => node.getAttribute('aria-checked') === 'true' || node.getAttribute('data-state') === 'checked')) {
+    await autoConsume.click();
+  }
   await page.waitForFunction(() => {
     const toggle = document.querySelector('[data-testid="swap-auto-consume"]');
-    return toggle?.classList.contains('justify-start') && !toggle.classList.contains('justify-end');
+    return toggle?.getAttribute('aria-checked') === 'false' || toggle?.getAttribute('data-state') === 'unchecked';
   });
   if (expiry !== '2m') {
     await page.getByTestId('swap-expiry-row').locator('button[aria-expanded]').click();

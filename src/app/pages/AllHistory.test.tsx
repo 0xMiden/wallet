@@ -220,13 +220,15 @@ jest.mock('lib/platform', () => ({
 }));
 
 const mockBackHandler = { fn: undefined as ((source?: 'edge_swipe') => boolean | void) | undefined };
+const mockOverlayBackHandler = { fn: undefined as ((source?: 'edge_swipe') => boolean | void) | undefined };
 jest.mock('lib/mobile/useMobileBackHandler', () => ({
   useMobileBackHandler: (
     handler: (source?: 'edge_swipe') => boolean | void,
     _deps: unknown[],
     options?: { overlay?: boolean }
   ) => {
-    if (!options?.overlay) mockBackHandler.fn = handler;
+    if (options?.overlay) mockOverlayBackHandler.fn = handler;
+    else mockBackHandler.fn = handler;
   }
 }));
 
@@ -1193,5 +1195,20 @@ describe('AllHistory - shipped SHOW_VIEW_SWITCHER = false', () => {
     expect(screen.queryByTestId('grouped-history')).not.toBeInTheDocument();
     expect(screen.getByRole('radio', { name: 'all' })).toBeChecked();
     expect(screen.queryByTestId('activity-view-button')).not.toBeInTheDocument();
+  });
+
+  it('closes open search and clears query on mobile back', () => {
+    render(<AllHistory />);
+    fireEvent.click(screen.getByRole('button', { name: 'activitySearch' }));
+    const input = screen.getByTestId('search-input');
+    fireEvent.change(input, { target: { value: 'usdc' } });
+    expect(screen.getByTestId('history')).toHaveAttribute('data-search-query', 'usdc');
+
+    act(() => {
+      mockOverlayBackHandler.fn?.();
+    });
+
+    expect(screen.queryByTestId('search-input')).not.toBeInTheDocument();
+    expect(screen.getByTestId('history')).toHaveAttribute('data-search-query', '');
   });
 });

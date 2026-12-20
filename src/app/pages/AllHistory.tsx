@@ -17,6 +17,7 @@ import { SegmentedControl, SegmentedControlItem } from 'components/ui/SegmentedC
 import { useAccount } from 'lib/miden/front';
 import { useMidenContext } from 'lib/miden/front/client';
 import { getEffectiveNetworkName, getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
+import { useCloseOnBack } from 'lib/mobile/useCloseOnBack';
 import { setActivityView, useActivityView } from 'lib/settings/activity-view';
 import type { ActivityView } from 'lib/settings/constants';
 import { beginFlow, FlowHandle } from 'lib/telemetry';
@@ -169,10 +170,12 @@ const AllHistory: FC<AllHistoryProps> = ({ programId }) => {
     });
   };
 
-  const closeSearch = () => {
+  const closeSearch = useCallback(() => {
     setSearch('');
     setSearchOpen(false);
-  };
+  }, []);
+
+  useCloseOnBack(searchOpen && !command, closeSearch);
 
   const actionButtons = (
     <>

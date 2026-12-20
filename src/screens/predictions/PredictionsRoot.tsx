@@ -122,18 +122,6 @@ export const PredictionsRoot: FC = () => {
     };
   }, []);
 
-  useEffect(() => {
-    const onReset = () => {
-      setCategory('all');
-      setSortBy('volume');
-      const scrollContainer =
-        (scrollRef.current?.closest('.overflow-y-auto') as HTMLElement | null) ?? scrollRef.current;
-      scrollContainer?.scrollTo?.({ top: 0, behavior: 'smooth' });
-    };
-    window.addEventListener('markets-tab-reset', onReset);
-    return () => window.removeEventListener('markets-tab-reset', onReset);
-  }, []);
-
   const activeBurner = burners.find(b => b.index === activeBurnerIndex) ?? burners[0];
   const snapshot = activeBurner ? burnerSnapshots[activeBurner.index] : undefined;
   const snapshotReady = loaded && (burners.length === 0 || snapshot !== undefined);

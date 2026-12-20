@@ -171,8 +171,8 @@ function NavHomeHarness() {
           />
           <motion.button
             type="button"
-            data-testid="topbar-activity-button"
-            aria-label={hasUnreadActivity ? `${t('activity')}, ${t('activityUnread')}` : t('activity')}
+            data-testid="topbar-markets-button"
+            aria-label={t('markets')}
             onClick={() => undefined}
             {...tabBarMotionTokens.press}
             className="relative flex size-11 shrink-0 items-center justify-center rounded-full bg-fill text-ink ring-1 ring-inset ring-ink/[0.06] transition-colors hover:bg-fill-pressed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary/30 dark:ring-pure-white/[0.08]"
@@ -182,7 +182,7 @@ function NavHomeHarness() {
               unread={hasUnreadActivity}
               placement="badge"
               label={t('activityUnread')}
-              data-testid="topbar-activity-unread"
+              data-testid="topbar-markets-unread"
               className={`top-0.5 right-0.5 ${mobileSurface ? 'ring-action-bar' : 'ring-app-bg'}`}
             />
           </motion.button>
