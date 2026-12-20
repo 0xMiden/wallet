@@ -75,7 +75,7 @@ test('blocks balances and send review after the disposable wallet loses IndexedD
   await page.setViewportSize({ width: 800, height: 800 });
   await page.goto(fullPage, { waitUntil: 'domcontentloaded' });
 
-  const balance = page.getByTestId('balance-card-label');
+  const balance = page.locator('section[aria-label="Portfolio"]');
   const unlock = page.getByTestId('unlock-password');
   await balance.or(unlock).first().waitFor({ timeout: 30_000 });
   if (await unlock.isVisible()) {
@@ -118,6 +118,7 @@ test('blocks balances and send review after the disposable wallet loses IndexedD
     await panel.goto(`${origin}/sidepanel.html`, { waitUntil: 'domcontentloaded' });
     await expect(panel.getByRole('heading', { name: 'Wallet storage unavailable' })).toBeInViewport({ ratio: 1 });
     await expect(panel.getByRole('button', { name: 'Rebuild from recovery data' })).toBeInViewport({ ratio: 1 });
+    await expect(panel.getByTestId('balance-card-label')).toHaveCount(0);
     const file = info.outputPath('wallet-access-storage-recovery.png');
     const screenshot = await panel.screenshot({ scale: 'css', animations: 'disabled' });
     await writeFile(
