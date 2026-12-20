@@ -2529,7 +2529,10 @@ const generateTransactionWithProvider = async (
           return;
         }
         const refreshedRow = await Repo.transactions.where({ id: transaction.id }).first();
-        abandonedWrite = attemptMayHaveCrossed(refreshedRow, transaction.attemptId);
+        abandonedWrite =
+          attemptMayHaveCrossed(refreshedRow, transaction.attemptId) ||
+          refreshedRow?.status !== ITransactionStatus.GeneratingTransaction ||
+          refreshedRow.attemptId !== transaction.attemptId;
       }
       if (!abandonedWrite && REQUEUEABLE_ON_PENDING_CONFLICT.has(transaction.type) && isGuardianBackpressure(error)) {
         const requeueStreak = nextRequeueStreak(currentRow, 'guardian-pending-conflict');
@@ -2685,7 +2688,12 @@ const generateTransactionWithProvider = async (
       //
       // A repeat doubles the wait (#1223). At a flat 60 s, three rows each failing at a 30 s gateway timeout keep one
       // of them eligible, and oldest, at every lap, so every other account's transaction waits until they expire.
-      if (isGuardianOutage(error) && GUARDIAN_UNREACHABLE_REQUEUEABLE.has(transaction.type) && failedAtProposal) {
+      if (
+        !abandonedWrite &&
+        isGuardianOutage(error) &&
+        GUARDIAN_UNREACHABLE_REQUEUEABLE.has(transaction.type) &&
+        failedAtProposal
+      ) {
         const requeueStreak = nextRequeueStreak(currentRow, 'guardian-unreachable');
         const cooldown = guardianRequeueBackoffSec(GUARDIAN_UNREACHABLE_REQUEUE_COOLDOWN_SEC, requeueStreak.count);
         console.warn(`[Guardian] guardian unreachable pre-submit, requeueing in ${cooldown}s`, error);
@@ -3129,10 +3137,15 @@ const generateTransactionWithProvider = async (
     }
     // An intent abandoned during fee discovery must fail instead of requeueing.
     if (transaction.type === 'earn-deposit') await requireEarnDepositRequestBytes(transaction);
-    const requeueStreak = nextRequeueStreak(
-      await Repo.transactions.where({ id: transaction.id }).first(),
-      'chain-fee-unknown'
-    );
+    const feeRow = await Repo.transactions.where({ id: transaction.id }).first();
+    if (
+      isKilledPipeline(error) ||
+      isIndefiniteSubmitOutcomeError(error) ||
+      attemptMayHaveCrossed(feeRow, transaction.attemptId)
+    ) {
+      throw error;
+    }
+    const requeueStreak = nextRequeueStreak(feeRow, 'chain-fee-unknown');
     const cooldown = guardianRequeueBackoffSec(GUARDIAN_UNREACHABLE_REQUEUE_COOLDOWN_SEC, requeueStreak.count);
     console.warn(`[transaction] the chain fee is not known yet, requeueing in ${cooldown}s`, error);
     await requeueWithWake(
