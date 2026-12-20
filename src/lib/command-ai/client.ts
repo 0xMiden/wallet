@@ -48,6 +48,70 @@ export interface CompileCommandRequest {
 const REQUEST_TIMEOUT_MS = 12_000;
 const COMMAND_AI_ANSWERS = ['performance'];
 const MAX_RESPONSE_BYTES = 64 * 1024;
+const CAPABILITY_CACHE_TTL_MS = 5 * 60_000;
+const CAPABILITY_CACHE_MAX_ENTRIES = 32;
+
+interface EndpointCapabilities {
+  noAnswersUntil?: number;
+  noCombinedUntil?: number;
+}
+
+const endpointCapabilities = new Map<string, EndpointCapabilities>();
+
+export function resetCommandAiCapabilityCacheForTests(): void {
+  endpointCapabilities.clear();
+}
+
+function getFreshCapabilities(endpoint: string, now: number): { noAnswers: boolean; noCombined: boolean } {
+  const entry = endpointCapabilities.get(endpoint);
+  if (!entry) return { noAnswers: false, noCombined: false };
+  if (entry.noAnswersUntil !== undefined && entry.noAnswersUntil <= now) delete entry.noAnswersUntil;
+  if (entry.noCombinedUntil !== undefined && entry.noCombinedUntil <= now) delete entry.noCombinedUntil;
+  if (entry.noAnswersUntil === undefined && entry.noCombinedUntil === undefined) {
+    endpointCapabilities.delete(endpoint);
+    return { noAnswers: false, noCombined: false };
+  }
+  // Refresh insertion order for LRU eviction.
+  endpointCapabilities.delete(endpoint);
+  endpointCapabilities.set(endpoint, entry);
+  return {
+    noAnswers: entry.noAnswersUntil !== undefined,
+    noCombined: entry.noCombinedUntil !== undefined
+  };
+}
+
+function pruneCapabilityCache(now: number): void {
+  for (const [key, entry] of endpointCapabilities) {
+    if (entry.noAnswersUntil !== undefined && entry.noAnswersUntil <= now) delete entry.noAnswersUntil;
+    if (entry.noCombinedUntil !== undefined && entry.noCombinedUntil <= now) delete entry.noCombinedUntil;
+    if (entry.noAnswersUntil === undefined && entry.noCombinedUntil === undefined) {
+      endpointCapabilities.delete(key);
+    }
+  }
+  while (endpointCapabilities.size >= CAPABILITY_CACHE_MAX_ENTRIES) {
+    const oldest = endpointCapabilities.keys().next().value;
+    if (oldest === undefined) break;
+    endpointCapabilities.delete(oldest);
+  }
+}
+
+function markCapabilityUnsupported(endpoint: string, key: keyof EndpointCapabilities, now: number): void {
+  const existing = endpointCapabilities.get(endpoint);
+  if (!existing) pruneCapabilityCache(now);
+  const next: EndpointCapabilities = existing ? { ...existing } : {};
+  next[key] = now + CAPABILITY_CACHE_TTL_MS;
+  endpointCapabilities.delete(endpoint);
+  endpointCapabilities.set(endpoint, next);
+}
+
+function clearCapabilityUnsupported(endpoint: string, key: keyof EndpointCapabilities): void {
+  const existing = endpointCapabilities.get(endpoint);
+  if (!existing) return;
+  delete existing[key];
+  if (existing.noAnswersUntil === undefined && existing.noCombinedUntil === undefined) {
+    endpointCapabilities.delete(endpoint);
+  }
+}
 
 export function resolveCommandAiEndpoint(override?: string): string | null {
   const candidates = [
@@ -74,15 +138,20 @@ export function resolveCommandAiEndpoint(override?: string): string | null {
   return null;
 }
 
-async function readBadRequestMessage(response: Response): Promise<string | null> {
+async function readBadRequestMessage(response: Response, signal: AbortSignal): Promise<string | null> {
   if (response.status !== 400) return null;
-  const body: unknown = await response.json().catch(() => null);
-  return typeof body === 'object' && body !== null && 'message' in body && typeof body.message === 'string'
-    ? body.message
-    : null;
+  try {
+    const body: unknown = await response.json();
+    return typeof body === 'object' && body !== null && 'message' in body && typeof body.message === 'string'
+      ? body.message
+      : null;
+  } catch (error) {
+    if (signal.aborted) throw error;
+    return null;
+  }
 }
 
-async function parseCompileResponse(response: Response): Promise<AiCompilerOutput> {
+async function parseCompileResponse(response: Response, allowExplain: boolean): Promise<AiCompilerOutput> {
   if (response.status === 429) {
     throw new CommandAiClientError('rate_limited', 'AI command service rate limited');
   }
@@ -110,6 +179,9 @@ async function parseCompileResponse(response: Response): Promise<AiCompilerOutpu
   if (!output) {
     throw new CommandAiClientError('invalid_response', 'AI command response failed schema validation');
   }
+  if (!allowExplain && output.op === 'explain') {
+    throw new CommandAiClientError('invalid_response', 'Unexpected explanation');
+  }
   return output;
 }
 
@@ -119,14 +191,34 @@ export async function compileCommandPrompt(req: CompileCommandRequest): Promise<
     throw new CommandAiClientError('unconfigured', 'AI command proxy endpoint is not configured');
   }
 
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort('timeout'), REQUEST_TIMEOUT_MS);
-  const onExternalAbort = () => controller.abort('external');
-  req.signal?.addEventListener('abort', onExternalAbort, { once: true });
+  const runAttempt = async <T>(execute: (signal: AbortSignal) => Promise<T>): Promise<T> => {
+    if (req.signal?.aborted) {
+      throw new CommandAiClientError('aborted', 'AI command request was aborted');
+    }
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort('timeout'), REQUEST_TIMEOUT_MS);
+    const onExternalAbort = () => controller.abort('external');
+    req.signal?.addEventListener('abort', onExternalAbort, { once: true });
+    try {
+      return await execute(controller.signal);
+    } catch (error) {
+      if (error instanceof CommandAiClientError) throw error;
+      if (controller.signal.aborted) {
+        if (req.signal?.aborted) {
+          throw new CommandAiClientError('aborted', 'AI command request was aborted');
+        }
+        throw new CommandAiClientError('timeout', 'AI command request timed out');
+      }
+      throw new CommandAiClientError('unavailable', 'AI command service unreachable');
+    } finally {
+      clearTimeout(timeout);
+      req.signal?.removeEventListener('abort', onExternalAbort);
+    }
+  };
 
-  try {
-    const send = (options: { answers: boolean; includeHelp: boolean; includeSnapshot: boolean }) =>
-      fetch(`${endpoint}/v1/compile`, {
+  const postCompile = (options: { answers: boolean; includeHelp: boolean; includeSnapshot: boolean }) =>
+    runAttempt(async signal => {
+      const response = await fetch(`${endpoint}/v1/compile`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'omit',
@@ -136,42 +228,60 @@ export async function compileCommandPrompt(req: CompileCommandRequest): Promise<
           ...(options.includeSnapshot && req.snapshot ? { snapshot: req.snapshot } : {}),
           ...(options.answers ? { answers: COMMAND_AI_ANSWERS } : {})
         }),
-        signal: controller.signal
+        signal
       });
-    const wantsHelp = req.helpContext !== undefined;
-    const wantsCombined = wantsHelp && req.snapshot !== undefined;
-    let includeAnswers = wantsHelp;
-    // A first message or follow-up may get an answer the app renders itself. Older Workers may refuse the answers
-    // flag or a combined helpContext + snapshot payload, so fall back gracefully until the Worker is updated.
-    let response = await send({ answers: includeAnswers, includeHelp: wantsHelp, includeSnapshot: true });
-    let badRequest = await readBadRequestMessage(response);
-    if (includeAnswers && badRequest === 'Unexpected field: answers.') {
-      includeAnswers = false;
-      response = await send({ answers: false, includeHelp: wantsHelp, includeSnapshot: true });
-      badRequest = await readBadRequestMessage(response);
-    }
-    if (wantsCombined && badRequest === 'Invalid help context.') {
-      let helpResponse = await send({ answers: includeAnswers, includeHelp: true, includeSnapshot: false });
-      if (includeAnswers && (await readBadRequestMessage(helpResponse)) === 'Unexpected field: answers.') {
-        helpResponse = await send({ answers: false, includeHelp: true, includeSnapshot: false });
+      if (response.status === 400) {
+        const badRequest = await readBadRequestMessage(response, signal);
+        return { kind: 'bad_request' as const, response, badRequest };
       }
-      const helpOutput = await parseCompileResponse(helpResponse);
-      if (helpOutput.op === 'explain') return helpOutput;
-      response = await send({ answers: false, includeHelp: false, includeSnapshot: true });
-    }
+      const output = await parseCompileResponse(response, options.includeHelp);
+      return { kind: 'ok' as const, output };
+    });
 
-    return await parseCompileResponse(response);
-  } catch (error) {
-    if (error instanceof CommandAiClientError) throw error;
-    if (controller.signal.aborted) {
-      if (req.signal?.aborted) {
-        throw new CommandAiClientError('aborted', 'AI command request was aborted');
-      }
-      throw new CommandAiClientError('timeout', 'AI command request timed out');
+  const cached = getFreshCapabilities(endpoint, Date.now());
+  const wantsHelp = req.helpContext !== undefined;
+  const wantsCombined = wantsHelp && req.snapshot !== undefined;
+  let includeAnswers = wantsHelp && !cached.noAnswers;
+
+  // A first message or follow-up may get an answer the app renders itself. Older Workers may refuse the answers
+  // flag or a combined helpContext + snapshot payload, so fall back gracefully and cache rejections per endpoint.
+  const sendWithAnswersFallback = async (includeHelp: boolean, includeSnapshot: boolean) => {
+    let result = await postCompile({ answers: includeAnswers, includeHelp, includeSnapshot });
+    if (result.kind === 'bad_request' && includeAnswers && result.badRequest === 'Unexpected field: answers.') {
+      markCapabilityUnsupported(endpoint, 'noAnswersUntil', Date.now());
+      includeAnswers = false;
+      result = await postCompile({ answers: false, includeHelp, includeSnapshot });
     }
-    throw new CommandAiClientError('unavailable', 'AI command service unreachable');
-  } finally {
-    clearTimeout(timeout);
-    req.signal?.removeEventListener('abort', onExternalAbort);
+    return result;
+  };
+
+  const runLegacyTwoStep = async (): Promise<AiCompilerOutput> => {
+    const helpResult = await sendWithAnswersFallback(true, false);
+    if (helpResult.kind === 'bad_request') {
+      if (helpResult.badRequest === 'Invalid help context.') {
+        clearCapabilityUnsupported(endpoint, 'noCombinedUntil');
+      }
+      return await parseCompileResponse(helpResult.response, true);
+    }
+    if (helpResult.output.op === 'explain' || helpResult.output.op === 'query_performance') {
+      return helpResult.output;
+    }
+    const snapshotResult = await postCompile({ answers: false, includeHelp: false, includeSnapshot: true });
+    if (snapshotResult.kind === 'bad_request') {
+      return await parseCompileResponse(snapshotResult.response, false);
+    }
+    return snapshotResult.output;
+  };
+
+  if (wantsCombined && cached.noCombined) {
+    return await runLegacyTwoStep();
   }
+
+  const first = await sendWithAnswersFallback(wantsHelp, true);
+  if (first.kind === 'ok') return first.output;
+  if (wantsCombined && first.badRequest === 'Invalid help context.') {
+    markCapabilityUnsupported(endpoint, 'noCombinedUntil', Date.now());
+    return await runLegacyTwoStep();
+  }
+  return await parseCompileResponse(first.response, wantsHelp);
 }

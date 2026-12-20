@@ -2,6 +2,7 @@ import {
   COMMAND_AI_PROXY_STORAGE_KEY,
   CommandAiClientError,
   compileCommandPrompt,
+  resetCommandAiCapabilityCacheForTests,
   resolveCommandAiEndpoint
 } from './client';
 
@@ -12,6 +13,7 @@ describe('command-ai client', () => {
   beforeEach(() => {
     localStorage.clear();
     delete process.env.COMMAND_AI_PROXY_URL;
+    resetCommandAiCapabilityCacheForTests();
   });
 
   afterEach(() => {
@@ -346,6 +348,360 @@ describe('command-ai client', () => {
     expect(JSON.parse(fetchMock.mock.calls[3][1].body)).toEqual({
       redactedText: 'cancel',
       snapshot
+    });
+  });
+
+  const sampleSnapshot = {
+    missingSlot: 'provider',
+    allowedOptionIds: ['option_1'],
+    draft: {
+      action: 'bridge',
+      asset: 'USDC',
+      to_asset: null,
+      from_chain: null,
+      to_chain: 'miden',
+      hasAmount: true,
+      hasRecipient: false,
+      provider: null,
+      note_type: null,
+      earn_op: null
+    }
+  };
+
+  it('gives each fallback attempt its own 12 s timeout and honors external aborts including during 400 body reads', async () => {
+    jest.useFakeTimers();
+    try {
+      const delayed = (ms: number, response: Partial<Response>) => (_url: string, init?: RequestInit) =>
+        new Promise<Response>((resolve, reject) => {
+          const timer = setTimeout(() => resolve(response as Response), ms);
+          init?.signal?.addEventListener(
+            'abort',
+            () => {
+              clearTimeout(timer);
+              const err = new Error('aborted');
+              err.name = 'AbortError';
+              reject(err);
+            },
+            { once: true }
+          );
+        });
+
+      const fetchMock = jest
+        .fn()
+        .mockImplementationOnce(
+          delayed(100, {
+            ok: false,
+            status: 400,
+            json: async () => ({ error: 'bad_request', message: 'Invalid help context.' })
+          })
+        )
+        .mockImplementationOnce(
+          delayed(7_000, {
+            ok: true,
+            status: 200,
+            text: async () => JSON.stringify({ output: { op: 'unsupported', reason: '', suggested_route: null } })
+          })
+        )
+        .mockImplementationOnce(
+          delayed(7_000, {
+            ok: true,
+            status: 200,
+            text: async () => JSON.stringify({ output: { op: 'cancel' } })
+          })
+        );
+      global.fetch = fetchMock as unknown as typeof fetch;
+
+      const promise = compileCommandPrompt({
+        redactedText: 'cancel',
+        helpContext: null,
+        snapshot: sampleSnapshot,
+        endpoint: 'http://127.0.0.1:8787'
+      });
+      await jest.advanceTimersByTimeAsync(15_000);
+      await expect(promise).resolves.toEqual({ op: 'cancel' });
+
+      // Stalled 400 body read should reject with timeout or aborted rather than unavailable.
+      resetCommandAiCapabilityCacheForTests();
+      const abortController = new AbortController();
+      global.fetch = jest.fn().mockImplementationOnce(async (_url: string, init?: RequestInit) => ({
+        ok: false,
+        status: 400,
+        json: () =>
+          new Promise((_resolve, reject) => {
+            init?.signal?.addEventListener('abort', () => reject(new Error('body aborted')), { once: true });
+          })
+      })) as unknown as typeof fetch;
+      const abortedPromise = compileCommandPrompt({
+        redactedText: 'cancel',
+        helpContext: null,
+        snapshot: sampleSnapshot,
+        endpoint: 'http://127.0.0.1:8787',
+        signal: abortController.signal
+      });
+      await Promise.resolve();
+      abortController.abort();
+      await expect(abortedPromise).rejects.toMatchObject({ code: 'aborted' });
+
+      resetCommandAiCapabilityCacheForTests();
+      global.fetch = jest.fn().mockImplementationOnce(async (_url: string, init?: RequestInit) => ({
+        ok: false,
+        status: 400,
+        json: () =>
+          new Promise((_resolve, reject) => {
+            init?.signal?.addEventListener('abort', () => reject(new Error('body timed out')), { once: true });
+          })
+      })) as unknown as typeof fetch;
+      const timeoutPromise = compileCommandPrompt({
+        redactedText: 'cancel',
+        helpContext: null,
+        snapshot: sampleSnapshot,
+        endpoint: 'http://127.0.0.1:8787'
+      });
+      await Promise.all([
+        expect(timeoutPromise).rejects.toMatchObject({ code: 'timeout' }),
+        jest.advanceTimersByTimeAsync(12_001)
+      ]);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('caches unsupported capabilities per endpoint with TTL and retries answers on cached legacy help-only calls', async () => {
+    jest.useFakeTimers();
+    try {
+      const fetchMock = jest
+        .fn()
+        .mockResolvedValueOnce({
+          ok: false,
+          status: 400,
+          json: async () => ({ error: 'bad_request', message: 'Invalid help context.' })
+        } as Response)
+        .mockResolvedValueOnce({
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({ output: { op: 'unsupported', reason: '', suggested_route: null } })
+        } as Response)
+        .mockResolvedValueOnce({
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({ output: { op: 'cancel' } })
+        } as Response)
+        // Second call skips combined probe, hits help-only with answers, and retries without answers (3p2 P1).
+        .mockResolvedValueOnce({
+          ok: false,
+          status: 400,
+          json: async () => ({ error: 'bad_request', message: 'Unexpected field: answers.' })
+        } as Response)
+        .mockResolvedValueOnce({
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({ output: { op: 'unsupported', reason: '', suggested_route: null } })
+        } as Response)
+        .mockResolvedValueOnce({
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({ output: { op: 'cancel' } })
+        } as Response)
+        // Third call after TTL expiry re-probes combined + answers.
+        .mockResolvedValueOnce({
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({ output: { op: 'cancel' } })
+        } as Response);
+      global.fetch = fetchMock as unknown as typeof fetch;
+
+      await expect(
+        compileCommandPrompt({
+          redactedText: 'cancel',
+          helpContext: null,
+          snapshot: sampleSnapshot,
+          endpoint: 'http://127.0.0.1:8787'
+        })
+      ).resolves.toEqual({ op: 'cancel' });
+
+      await expect(
+        compileCommandPrompt({
+          redactedText: 'cancel',
+          helpContext: null,
+          snapshot: sampleSnapshot,
+          endpoint: 'http://127.0.0.1:8787'
+        })
+      ).resolves.toEqual({ op: 'cancel' });
+      expect(JSON.parse(String((fetchMock.mock.calls[3][1] as RequestInit).body))).toEqual({
+        redactedText: 'cancel',
+        helpContext: null,
+        answers: ['performance']
+      });
+      expect(JSON.parse(String((fetchMock.mock.calls[4][1] as RequestInit).body))).toEqual({
+        redactedText: 'cancel',
+        helpContext: null
+      });
+
+      jest.advanceTimersByTime(5 * 60_000 + 1);
+      await expect(
+        compileCommandPrompt({
+          redactedText: 'cancel',
+          helpContext: null,
+          snapshot: sampleSnapshot,
+          endpoint: 'http://127.0.0.1:8787'
+        })
+      ).resolves.toEqual({ op: 'cancel' });
+      expect(JSON.parse(String((fetchMock.mock.calls[6][1] as RequestInit).body))).toEqual({
+        redactedText: 'cancel',
+        helpContext: null,
+        snapshot: sampleSnapshot,
+        answers: ['performance']
+      });
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('returns explain and query_performance early during legacy fallback and rejects unexpected explain on non-help calls', async () => {
+    const explain = { op: 'explain', topic: 'Privacy', answer: 'Private notes stay off chain.' };
+    const perf = { op: 'query_performance', asset: null, window: 'prev_month' };
+
+    const explainFetch = jest
+      .fn()
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 400,
+        json: async () => ({ error: 'bad_request', message: 'Invalid help context.' })
+      } as Response)
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({ output: explain })
+      } as Response);
+    global.fetch = explainFetch as unknown as typeof fetch;
+    await expect(
+      compileCommandPrompt({
+        redactedText: 'How private is it?',
+        helpContext: null,
+        snapshot: sampleSnapshot,
+        endpoint: 'http://127.0.0.1:8787'
+      })
+    ).resolves.toEqual(explain);
+    expect(explainFetch).toHaveBeenCalledTimes(2);
+
+    resetCommandAiCapabilityCacheForTests();
+    const perfFetch = jest
+      .fn()
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 400,
+        json: async () => ({ error: 'bad_request', message: 'Invalid help context.' })
+      } as Response)
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        text: async () =>
+          JSON.stringify({
+            output: {
+              op: 'query_ledger',
+              query: 'performance',
+              asset: null,
+              counterparty_ref: null,
+              direction: 'all',
+              window: 'prev_month'
+            }
+          })
+      } as Response);
+    global.fetch = perfFetch as unknown as typeof fetch;
+    await expect(
+      compileCommandPrompt({
+        redactedText: 'how did my portfolio perform last month',
+        helpContext: null,
+        snapshot: sampleSnapshot,
+        endpoint: 'http://127.0.0.1:8787'
+      })
+    ).resolves.toEqual(perf);
+    expect(perfFetch).toHaveBeenCalledTimes(2);
+
+    resetCommandAiCapabilityCacheForTests();
+    global.fetch = jest.fn().mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify({ output: explain })
+    }) as unknown as typeof fetch;
+    await expect(
+      compileCommandPrompt({
+        redactedText: 'agglayer',
+        snapshot: sampleSnapshot,
+        endpoint: 'http://127.0.0.1:8787'
+      })
+    ).rejects.toMatchObject({ code: 'invalid_response', message: 'Unexpected explanation' });
+
+    resetCommandAiCapabilityCacheForTests();
+    global.fetch = jest
+      .fn()
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 400,
+        json: async () => ({ error: 'bad_request', message: 'Invalid help context.' })
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({ output: { op: 'unsupported', reason: '', suggested_route: null } })
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({ output: explain })
+      }) as unknown as typeof fetch;
+    await expect(
+      compileCommandPrompt({
+        redactedText: 'agglayer',
+        helpContext: null,
+        snapshot: sampleSnapshot,
+        endpoint: 'http://127.0.0.1:8787'
+      })
+    ).rejects.toMatchObject({ code: 'invalid_response', message: 'Unexpected explanation' });
+  });
+
+  it('clears cached combined rejection when help-only retry also returns Invalid help context', async () => {
+    const fetchMock = jest
+      .fn()
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 400,
+        json: async () => ({ error: 'bad_request', message: 'Invalid help context.' })
+      } as Response)
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 400,
+        json: async () => ({ error: 'bad_request', message: 'Invalid help context.' })
+      } as Response)
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({ output: { op: 'cancel' } })
+      } as Response);
+    global.fetch = fetchMock as unknown as typeof fetch;
+
+    await expect(
+      compileCommandPrompt({
+        redactedText: 'cancel',
+        helpContext: 'Privacy',
+        snapshot: sampleSnapshot,
+        endpoint: 'http://127.0.0.1:8787'
+      })
+    ).rejects.toMatchObject({ code: 'unavailable' });
+
+    await expect(
+      compileCommandPrompt({
+        redactedText: 'cancel',
+        helpContext: null,
+        snapshot: sampleSnapshot,
+        endpoint: 'http://127.0.0.1:8787'
+      })
+    ).resolves.toEqual({ op: 'cancel' });
+    expect(JSON.parse(String((fetchMock.mock.calls[2][1] as RequestInit).body))).toEqual({
+      redactedText: 'cancel',
+      helpContext: null,
+      snapshot: sampleSnapshot,
+      answers: ['performance']
     });
   });
 });
