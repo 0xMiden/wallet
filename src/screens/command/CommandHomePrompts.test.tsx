@@ -10,7 +10,8 @@ const mockBalances = [{ tokenId: 'known-token' }];
 const mockPrices = { knownToken: { price: 5 } };
 const mockFailedClaimNoteIds: ReadonlySet<string> = new Set(['failed-note']);
 const mockExcludeAutoManagedNotes = jest.fn(
-  (_notes: unknown, _fee: string, _enabled: boolean, _floor: number, _failed: ReadonlySet<string>) => mockManualNotes
+  (_notes: unknown, _fee: string, _enabled: boolean, _floor: number, _failed: ReadonlySet<string>, _nowSec?: number) =>
+    mockManualNotes
 );
 let mockCached = false;
 
@@ -56,9 +57,10 @@ jest.mock('lib/miden/front/claimable-notes', () => ({
   useClaimableNotes: () => ({ data: mockRawNotes, isFallback: mockCached })
 }));
 jest.mock('lib/miden/front/auto-managed-notes', () => ({
-  excludeAutoManagedNotes: (...args: [unknown, string, boolean, number, ReadonlySet<string>]) =>
+  excludeAutoManagedNotes: (...args: [unknown, string, boolean, number, ReadonlySet<string>, number | undefined]) =>
     mockExcludeAutoManagedNotes(...args),
-  useFailedClaimNoteIds: () => mockFailedClaimNoteIds
+  useFailedClaimNoteIds: () => mockFailedClaimNoteIds,
+  usePeerSwapPaybackNowSec: () => 1_800_000_000
 }));
 jest.mock('lib/settings/helpers', () => ({ isAutoConsumeEnabled: () => true }));
 jest.mock('lib/store', () => ({
@@ -85,7 +87,8 @@ it('hands the existing notice controller current account, balances, prices and d
     'native-fee-token',
     true,
     5,
-    mockFailedClaimNoteIds
+    mockFailedClaimNoteIds,
+    1_800_000_000
   );
   mockCached = true;
   view.rerender(<CommandHomePrompts />);

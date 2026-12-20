@@ -148,6 +148,26 @@ describe('selectRotationFundingNotes', () => {
 
     expect(selection.native.map(n => n.id)).toEqual(['expired-peer']);
   });
+
+  it('uses an explicit nowSeconds when deciding peer swap payback holds', () => {
+    const receivedAt = 1_800_000_000;
+    const held = note('peer', { peerSwapPayback: true, receivedAt });
+    const beforeExpiry = selectRotationFundingNotes(
+      live([held]),
+      NATIVE,
+      10000,
+      receivedAt + PEER_SWAP_PAYBACK_HOLD_SECONDS - 1
+    );
+    const atExpiry = selectRotationFundingNotes(
+      live([held]),
+      NATIVE,
+      10000,
+      receivedAt + PEER_SWAP_PAYBACK_HOLD_SECONDS
+    );
+
+    expect(beforeExpiry.native).toEqual([]);
+    expect(atExpiry.native.map(n => n.id)).toEqual(['peer']);
+  });
 });
 
 describe('the gate row predicates', () => {

@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 
 import useNativeFeeFaucetId from 'app/hooks/useNativeFeeFaucetId';
 import { useClaimFloorBaseFee } from 'app/hooks/useVerificationBaseFee';
@@ -169,26 +169,53 @@ export function useFailedClaimNoteIds(
  * `allNotes`, to record every listed note as seen, and `isFallback`, so it never takes
  * the persisted list for what exists at load.
  */
+type PeerSwapPaybackNoteShape = { peerSwapPayback?: boolean; receivedAt?: number };
+
+/**
+ * Tracks the Unix second used to evaluate peer swap payback holds across `notes`.
+ * Refreshes only when `notes` changes or the soonest hold deadline expires, so an
+ * unrelated re-render after expiry cannot cancel the deadline timer before it wakes.
+ */
+export function usePeerSwapPaybackNowSec(notes: readonly PeerSwapPaybackNoteShape[] | undefined): number {
+  const [snapshot, setSnapshot] = useState(() => ({
+    notes,
+    nowSec: Math.floor(Date.now() / 1000),
+    tick: 0
+  }));
+  const tick = useDeadlineExpiredTick(soonestPeerSwapPaybackHoldMs(notes, snapshot.nowSec));
+  if (snapshot.notes !== notes || snapshot.tick !== tick) {
+    const next = { notes, nowSec: Math.floor(Date.now() / 1000), tick };
+    setSnapshot(next);
+    return next.nowSec;
+  }
+  return snapshot.nowSec;
+}
+
 export function useManuallyClaimableNotes(publicAddress: string, enabled: boolean = true) {
   const { data: allNotes, isFallback } = useClaimableNotes(publicAddress, enabled);
   const nativeFaucetId = useNativeFeeFaucetId();
   const claimFloorBaseFee = useClaimFloorBaseFee();
   const autoConsumeEnabled = isAutoConsumeEnabled();
-  const holdNowSec = Math.floor(Date.now() / 1000);
-  const peerHoldTick = useDeadlineExpiredTick(soonestPeerSwapPaybackHoldMs(allNotes, holdNowSec));
+  const peerHoldNowSec = usePeerSwapPaybackNowSec(allNotes);
 
-  const announcedNotes = useMemo(() => {
-    const nowSec = Math.floor(Date.now() / 1000);
-    return allNotes?.filter(note => !isHeldBackPeerSwapPayback(note, nowSec));
-    // Re-evaluate when the soonest peer payback hold expires even if no sync arrived.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [allNotes, peerHoldTick]);
+  const announcedNotes = useMemo(
+    () => allNotes?.filter(note => !isHeldBackPeerSwapPayback(note, peerHoldNowSec)),
+    [allNotes, peerHoldNowSec]
+  );
 
   const failedNoteIds = useFailedClaimNoteIds(enabled ? publicAddress : undefined, allNotes);
 
   const data = useMemo(
-    () => excludeAutoManagedNotes(announcedNotes, nativeFaucetId, autoConsumeEnabled, claimFloorBaseFee, failedNoteIds),
-    [announcedNotes, nativeFaucetId, autoConsumeEnabled, claimFloorBaseFee, failedNoteIds]
+    () =>
+      excludeAutoManagedNotes(
+        announcedNotes,
+        nativeFaucetId,
+        autoConsumeEnabled,
+        claimFloorBaseFee,
+        failedNoteIds,
+        peerHoldNowSec
+      ),
+    [announcedNotes, nativeFaucetId, autoConsumeEnabled, claimFloorBaseFee, failedNoteIds, peerHoldNowSec]
   );
 
   return { data, allNotes: announcedNotes, isFallback };

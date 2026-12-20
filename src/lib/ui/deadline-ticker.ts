@@ -123,8 +123,12 @@ export function useDeadlineExpiredTick(deadlineMs: number | null): number {
   const [tick, bumpTick] = useReducer((renders: number) => renders + 1, 0);
   useEffect(() => {
     if (deadlineMs === null) return undefined;
+    let fired = false;
     return subscribeDeadlineSample(deadlineMs, nowMs => {
-      if (nowMs >= deadlineMs) bumpTick();
+      if (!fired && nowMs >= deadlineMs) {
+        fired = true;
+        bumpTick();
+      }
     });
   }, [deadlineMs]);
   return tick;

@@ -107,6 +107,34 @@ describe('the deadline ticker (#2060)', () => {
     });
     expect(result.current).toBe(1);
     expect(renders).toBe(2);
+
+    // Another subscriber publishing past the same deadline must not bump the tick again.
+    let stopOther!: () => void;
+    act(() => {
+      stopOther = subscribeDeadlineSample(START + 5_000, () => undefined);
+    });
+    expect(result.current).toBe(1);
+    expect(renders).toBe(2);
+    stopOther();
+    unmount();
+  });
+
+  it('re-arms useDeadlineExpiredTick when deadlineMs changes after firing', () => {
+    const { result, rerender, unmount } = renderHook(({ deadline }) => useDeadlineExpiredTick(deadline), {
+      initialProps: { deadline: START + 1_000 }
+    });
+    act(() => {
+      jest.advanceTimersByTime(1_000);
+    });
+    expect(result.current).toBe(1);
+
+    rerender({ deadline: START + 3_000 });
+    expect(result.current).toBe(1);
+
+    act(() => {
+      jest.advanceTimersByTime(2_000);
+    });
+    expect(result.current).toBe(2);
     unmount();
   });
 });

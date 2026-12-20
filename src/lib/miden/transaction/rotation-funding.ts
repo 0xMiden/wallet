@@ -119,7 +119,8 @@ export interface RotationFundingSelection<T> {
 export function selectRotationFundingNotes<T extends FundingNoteShape>(
   list: ClaimableNotesSnapshot<T>,
   feeFaucetId: string | null,
-  baseFee: number | null
+  baseFee: number | null,
+  nowSeconds: number = Math.floor(Date.now() / 1000)
 ): RotationFundingSelection<T> {
   if (list.isFallback || !list.data || feeFaucetId === null) return { native: [], batch: [], tooSmall: false };
   const native = list.data.filter(
@@ -128,7 +129,7 @@ export function selectRotationFundingNotes<T extends FundingNoteShape>(
       !note.swapOrder &&
       !note.fromCache &&
       note.standardPayment === true &&
-      !isHeldBackPeerSwapPayback(note)
+      !isHeldBackPeerSwapPayback(note, nowSeconds)
   );
   const unclaimed = native.filter(note => !note.isBeingClaimed);
   // An unknown fee is waiting, not too small: the floor cannot judge the notes yet. The gate mounts for the

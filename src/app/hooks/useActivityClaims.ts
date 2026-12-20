@@ -19,7 +19,7 @@ import { agglayerDeliverySenders } from 'lib/miden/activity/bridge-in';
 import { ITransaction, ITransactionStatus } from 'lib/miden/db/types';
 import { claimFeeShortfalls } from 'lib/miden/fees/spendable';
 import { useAllBalances, useAllTokensBaseMetadata, useMidenContext } from 'lib/miden/front';
-import { autoConsumedNoteIds } from 'lib/miden/front/auto-managed-notes';
+import { autoConsumedNoteIds, usePeerSwapPaybackNowSec } from 'lib/miden/front/auto-managed-notes';
 import { groupNotesForClaim } from 'lib/miden/front/claim-groups';
 import { reportNoteClaim } from 'lib/miden/front/claim-telemetry';
 import type { ClaimableNoteWithMetadata, ScopedClaimableNotesRead } from 'lib/miden/front/claimable-notes';
@@ -27,7 +27,7 @@ import { zustandProvider } from 'lib/miden/front/guardian-sync';
 import { useFailedNoteClaims } from 'lib/miden/front/useFailedNoteClaims';
 import * as Repo from 'lib/miden/repo';
 import { sameWalletAccountId } from 'lib/miden/sdk/helpers';
-import { peerSwapPaybackHoldUntil, soonestPeerSwapPaybackHoldMs } from 'lib/miden/swap/classification';
+import { peerSwapPaybackHoldUntil } from 'lib/miden/swap/classification';
 import { ClaimFeeRefusedError } from 'lib/miden/transaction/claim-fee';
 import { isGuardianHoldRetryError, retryRefusalText } from 'lib/miden/transaction/retry-refusal';
 import { shownSubmissionFeedback, type SubmissionFeedback } from 'lib/miden/transaction/submission-feedback';
@@ -37,7 +37,6 @@ import { isExtension } from 'lib/platform';
 import { isAutoConsumeEnabled } from 'lib/settings/helpers';
 import { safeOwnDiagnosticData } from 'lib/telemetry/closed-root-diagnostics';
 import { classifyUiFailure, snapshotPendingRetry } from 'lib/telemetry/ui-producer-diagnostics';
-import { useDeadlineExpiredTick } from 'lib/ui/deadline-ticker';
 
 function noteClaimFailure(
   origin: 'queue_single' | 'queue_batch' | 'transaction_row',
@@ -416,13 +415,7 @@ export function useActivityClaims(sharedRead?: ScopedClaimableNotesRead) {
     };
   }, [watchedTxIds, key, accountId]);
 
-  const peerHoldTick = useDeadlineExpiredTick(soonestPeerSwapPaybackHoldMs(claim.safeClaimableNotes, nowSeconds()));
-  const peerHoldNowSec = useMemo(
-    () => nowSeconds(),
-    // Re-sample the clock when notes change or the soonest peer swap payback hold expires.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [claim.safeClaimableNotes, peerHoldTick]
-  );
+  const peerHoldNowSec = usePeerSwapPaybackNowSec(claim.safeClaimableNotes);
 
   const items = useMemo(() => {
     // A refusal belongs to the held claim whose Retry met it: once the row settles or runs again it no longer applies.
