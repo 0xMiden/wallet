@@ -320,7 +320,7 @@ it('absorbs port.disconnect throws across invalidation, early exits, and paintCa
     delete window.sidebarHomeReady;
   }
 
-  // 4. Preserves original paintCachedHome throw rather than masking it with disconnect error
+  // 4. Preserves original paintCachedHome throw, rolls back warm globals and root.hidden, and ignores disconnect error
   const rootD = document.createElement('div');
   rootD.id = 'root';
   rootD.before = () => {
@@ -333,7 +333,14 @@ it('absorbs port.disconnect throws across invalidation, early exits, and paintCa
     onMessage: { addListener: jest.fn(), removeListener: jest.fn() }
   } as unknown as chrome.runtime.Port;
   const failMarks: string[] = [];
-  window.sidebarHomeRequest = Promise.resolve({ port: portD, model });
+  window.sidebarHomeRequest = Promise.resolve({
+    port: portD,
+    model: {
+      ...model,
+      strips: { perps: { totalExposureUsd: 4.65, positionCount: 0, totalUnrealizedPnl: 0 } },
+      logos: warmLogos
+    }
+  });
   try {
     await jest.isolateModulesAsync(async () => {
       jest.doMock('lib/telemetry/sidebar-startup', () => ({
@@ -344,6 +351,9 @@ it('absorbs port.disconnect throws across invalidation, early exits, and paintCa
     });
     expect(failMarks).toContain('home-cache-read-refused');
     expect(portD.disconnect).toHaveBeenCalledTimes(1);
+    expect(window.sidebarWarmStrips).toBeUndefined();
+    expect(window.sidebarWarmLogos).toBeUndefined();
+    expect(rootD.hidden).toBe(false);
   } finally {
     jest.dontMock('lib/telemetry/sidebar-startup');
   }

@@ -39,48 +39,14 @@ function paintCachedHome(root: HTMLElement, model: SidebarHomeModel, port: chrom
     return;
   }
 
-  if (model.strips) {
-    window.sidebarWarmStrips = {
-      accountId: model.accountId,
-      networkName: model.networkName,
-      strips: model.strips
-    };
-  }
-  if (model.logos) {
-    window.sidebarWarmLogos = {
-      accountId: model.accountId,
-      networkName: model.networkName,
-      logos: model.logos
-    };
-  }
-
   const page = document.createElement('main');
   page.className = 'h-full bg-app-bg font-inter';
   page.dataset.sidebarCachedHome = '';
   page.inert = true;
   page.appendChild(visual);
 
-  let timer: number;
+  let timer: number | undefined;
   const onHashChange = () => remove(true);
-  const remove = (clearWarm: boolean) => {
-    if (life.isFinished()) return;
-    life.markFinished();
-    if (clearWarm) {
-      delete window.sidebarWarmStrips;
-      delete window.sidebarWarmLogos;
-    }
-    life.cleanupListeners();
-    observer.disconnect();
-    clearTimeout(timer);
-    window.removeEventListener('hashchange', onHashChange);
-    if (page.isConnected) {
-      page.remove();
-      root.hidden = false;
-    }
-    disconnectPort(port);
-  };
-  life.bindRemove(remove);
-
   const observer = new MutationObserver(() => {
     const balance = root.querySelector('[data-testid="balance-card-currency"]');
     const blocked = root.querySelector(
@@ -95,15 +61,51 @@ function paintCachedHome(root: HTMLElement, model: SidebarHomeModel, port: chrom
     const cardsPending = root.querySelector('[data-sidebar-home-card-pending]');
     if (balance && promptsReady && !cardsPending) remove(false);
   });
-  observer.observe(root, { childList: true, subtree: true });
+  const remove = (clearWarm: boolean) => {
+    if (life.isFinished()) return;
+    life.markFinished();
+    if (clearWarm) {
+      delete window.sidebarWarmStrips;
+      delete window.sidebarWarmLogos;
+    }
+    life.cleanupListeners();
+    observer.disconnect();
+    if (timer !== undefined) clearTimeout(timer);
+    window.removeEventListener('hashchange', onHashChange);
+    if (page.isConnected) page.remove();
+    root.hidden = false;
+    disconnectPort(port);
+  };
+  life.bindRemove(remove);
 
-  if (model.networkName) document.documentElement.dataset.network = model.networkName;
-  root.hidden = true;
-  root.before(page);
-  window.addEventListener('hashchange', onHashChange, { once: true });
-  // Fail open to the normal UI if its error or loading state has no transition marker.
-  timer = window.setTimeout(() => remove(true), 3000);
-  markSidebarStartup('cached-home-inserted');
+  try {
+    if (model.strips) {
+      window.sidebarWarmStrips = {
+        accountId: model.accountId,
+        networkName: model.networkName,
+        strips: model.strips
+      };
+    }
+    if (model.logos) {
+      window.sidebarWarmLogos = {
+        accountId: model.accountId,
+        networkName: model.networkName,
+        logos: model.logos
+      };
+    }
+    observer.observe(root, { childList: true, subtree: true });
+
+    if (model.networkName) document.documentElement.dataset.network = model.networkName;
+    root.hidden = true;
+    root.before(page);
+    window.addEventListener('hashchange', onHashChange, { once: true });
+    // Fail open to the normal UI if its error or loading state has no transition marker.
+    timer = window.setTimeout(() => remove(true), 3000);
+    markSidebarStartup('cached-home-inserted');
+  } catch (error) {
+    remove(true);
+    throw error;
+  }
 }
 
 declare global {
@@ -196,7 +198,7 @@ async function prefetchHome() {
       }
     });
   } catch (error) {
-    abort();
+    if (!finished) abort();
     throw error;
   }
 }

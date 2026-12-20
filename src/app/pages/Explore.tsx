@@ -70,6 +70,7 @@ import { isAutoConsumeEnabled, isDelegateProofEnabled } from 'lib/settings/helpe
 import { WalletAccount } from 'lib/shared/types';
 import { isWalletReadyNow, useWalletStore } from 'lib/store';
 import { onTokenLogoCached, resolveCachedLogoDataUrl, snapshotSidebarLogos } from 'lib/token-list/logo-data-cache';
+import { peekTokenLogos } from 'lib/token-list/runtime';
 import type { PendingNoteValue } from 'lib/wallet-prompts';
 import { navigate } from 'lib/woozie';
 import { PendingDepositHomeRow } from 'screens/deposit-flow/PendingDepositHomeRow';
@@ -584,7 +585,7 @@ function SidebarHomePublisher({
       const visual = captureSidebarVisual(view, chrome.runtime.getURL(''), resolveCachedLogoDataUrl);
       if (visual) {
         const networkName = getEffectiveNetworkName();
-        const logos = snapshotSidebarLogos(networkName);
+        const logos = snapshotSidebarLogos(networkName, peekTokenLogos(networkName));
         const perpsState = typeof usePerpsStore?.getState === 'function' ? usePerpsStore.getState() : undefined;
         const predState =
           typeof usePredictionsStore?.getState === 'function' ? usePredictionsStore.getState() : undefined;

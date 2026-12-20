@@ -339,7 +339,7 @@ describe('logo-data-cache', () => {
     });
     expect(window.sidebarWarmLogos).toBeDefined();
 
-    // Network switch clears warm logos.
+    // Network switch clears warm logos when cache is populated.
     adoptEndpointState({
       override: buildNetworkChoiceOverride(MIDEN_NETWORK_NAME.MAINNET),
       feeFaucetId: prevEndpointState.feeFaucetId
@@ -347,8 +347,37 @@ describe('logo-data-cache', () => {
     expect(window.sidebarWarmLogos).toBeUndefined();
     expect(resolveCachedLogoDataUrl(uri)).toBeUndefined();
 
-    // Account switch clears warm logos.
+    // Cold-start override load switching from DEFAULT_NETWORK preserves matching warm logos when RAM/in-flight state is empty.
     adoptEndpointState({ override: null, feeFaucetId: prevEndpointState.feeFaucetId });
+    resetTokenLogoDataCache();
+    seed('acct-warm', MIDEN_NETWORK_NAME.MAINNET);
+    adoptEndpointState({
+      override: buildNetworkChoiceOverride(MIDEN_NETWORK_NAME.MAINNET),
+      feeFaucetId: prevEndpointState.feeFaucetId
+    });
+    expect(window.sidebarWarmLogos).toBeDefined();
+    expect(peekWarmTokenLogo(MIDEN_NETWORK_NAME.MAINNET, 'mtst1scope', undefined, false)).toBe(dataUrl);
+
+    // Cold-start override load still clears warm logos whose networkName mismatches the loaded override.
+    adoptEndpointState({ override: null, feeFaucetId: prevEndpointState.feeFaucetId });
+    resetTokenLogoDataCache();
+    seed('acct-warm', MIDEN_NETWORK_NAME.TESTNET);
+    adoptEndpointState({
+      override: buildNetworkChoiceOverride(MIDEN_NETWORK_NAME.MAINNET),
+      feeFaucetId: prevEndpointState.feeFaucetId
+    });
+    expect(window.sidebarWarmLogos).toBeUndefined();
+
+    // Idle(null) -> Ready('acct-other') clears warm logos belonging to 'acct-warm'.
+    adoptEndpointState({ override: null, feeFaucetId: prevEndpointState.feeFaucetId });
+    resetTokenLogoDataCache();
+    useWalletStore.setState({ status: WalletStatus.Idle, currentAccount: null });
+    seed('acct-warm');
+    useWalletStore.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'acct-other' } as never });
+    expect(window.sidebarWarmLogos).toBeUndefined();
+
+    // Account switch clears warm logos.
+    useWalletStore.setState({ status: WalletStatus.Ready, currentAccount: { publicKey: 'acct-warm' } as never });
     seed('acct-warm');
     useWalletStore.setState({ currentAccount: { publicKey: 'acct-other' } as never });
     expect(window.sidebarWarmLogos).toBeUndefined();
@@ -437,6 +466,22 @@ describe('logo-data-cache', () => {
     // Repeating an identical cached mapping does not notify again.
     await warmTokenLogoDataUrl(MIDEN_NETWORK_NAME.MAINNET, 'mtst1inflight', uri);
     expect(listener).toHaveBeenCalledTimes(2);
+
+    // Stale in-flight joiner resolves to undefined if cache is cleared between leader store and joiner continuation.
+    resetTokenLogoDataCache();
+    fetchMock.mockReset();
+    const unsubClear = onTokenLogoCached(() => {
+      unsubClear();
+      clearWarmSidebarLogos();
+    });
+    let resolveStaleJoin!: (res: Response) => void;
+    fetchMock.mockReturnValueOnce(new Promise<Response>(r => (resolveStaleJoin = r)));
+    const leader = warmTokenLogoDataUrl(MIDEN_NETWORK_NAME.TESTNET, 'mtst1inflight', uri);
+    const joiner = warmTokenLogoDataUrl(MIDEN_NETWORK_NAME.MAINNET, 'mtst1inflight', uri);
+    resolveStaleJoin(pngResponse(makePngBytes(24)));
+    await leader;
+    await expect(joiner).resolves.toBeUndefined();
+    expect(resolveCachedLogoDataUrl(uri)).toBeUndefined();
   });
 
   it('notifies listeners once on eviction (RAM and warm-window) and sets cooldown for warm-only entries', () => {
@@ -461,9 +506,24 @@ describe('logo-data-cache', () => {
     // Warm-only eviction also enters the 30s cooldown.
     void warmTokenLogoDataUrl(MIDEN_NETWORK_NAME.TESTNET, 'mtst1evict', uri);
     expect(fetchMock).not.toHaveBeenCalled();
+
+    // Evicting a spoofed warm-window entry deletes it silently without cooldown or listener notification.
+    listener.mockClear();
+    const victimUri = logoUri('mtst1victim');
+    window.sidebarWarmLogos = {
+      accountId: 'acct-1',
+      networkName: MIDEN_NETWORK_NAME.TESTNET,
+      logos: { mtst1spoof: { uri: victimUri, dataUrl } }
+    };
+    evictCachedLogoDataUrl(dataUrl);
+    expect(window.sidebarWarmLogos).toBeUndefined();
+    expect(listener).not.toHaveBeenCalled();
+    fetchMock.mockResolvedValueOnce(pngResponse(makePngBytes(24)));
+    void warmTokenLogoDataUrl(MIDEN_NETWORK_NAME.TESTNET, 'mtst1victim', victimUri);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
-  it('clears hydrated logos on null->other account transition even after window.sidebarWarmLogos is deleted', () => {
+  it('clears hydrated RAM logos on acct-1->null transition even after window.sidebarWarmLogos is deleted', () => {
     const uri = logoUri('mtst1hyd');
     const dataUrl = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUg==';
     window.sidebarWarmLogos = {
@@ -473,9 +533,55 @@ describe('logo-data-cache', () => {
     };
     expect(peekWarmTokenLogo(MIDEN_NETWORK_NAME.TESTNET, 'mtst1hyd', undefined, false)).toBe(dataUrl);
     delete window.sidebarWarmLogos;
+    expect(resolveCachedLogoDataUrl(uri)).toBe(dataUrl);
     useWalletStore.setState({ currentAccount: null });
-    useWalletStore.setState({ currentAccount: { publicKey: 'acct-2' } as never });
     expect(resolveCachedLogoDataUrl(uri)).toBeUndefined();
+  });
+
+  it('enforces faucet-to-URI binding in peekWarmTokenLogo and prunes delisted/replaced mappings on snapshot', async () => {
+    const keepUri = logoUri('mtst1keep');
+    const goneUri = logoUri('mtst1gone');
+    const oldUri = logoUri('mtst1replaced');
+    const sharedUri = logoUri('mtst1shared');
+    const bytes = makePngBytes(24);
+    fetchMock
+      .mockResolvedValueOnce(pngResponse(bytes))
+      .mockResolvedValueOnce(pngResponse(bytes))
+      .mockResolvedValueOnce(pngResponse(bytes))
+      .mockResolvedValueOnce(pngResponse(bytes));
+
+    const keepUrl = await warmTokenLogoDataUrl(MIDEN_NETWORK_NAME.TESTNET, 'mtst1keep', keepUri);
+    await warmTokenLogoDataUrl(MIDEN_NETWORK_NAME.TESTNET, 'mtst1gone', goneUri);
+    await warmTokenLogoDataUrl(MIDEN_NETWORK_NAME.TESTNET, 'mtst1replaced', oldUri);
+    await warmTokenLogoDataUrl(MIDEN_NETWORK_NAME.MAINNET, 'mtst1shared', sharedUri);
+    await warmTokenLogoDataUrl(MIDEN_NETWORK_NAME.TESTNET, 'mtst1shared', sharedUri);
+
+    // Mismatched faucetId and listedLogo returns undefined even when listedLogo is cached.
+    expect(peekWarmTokenLogo(MIDEN_NETWORK_NAME.TESTNET, 'mtst1other', keepUri, true)).toBeUndefined();
+    expect(peekWarmTokenLogo(MIDEN_NETWORK_NAME.TESTNET, undefined, keepUri, true)).toBeUndefined();
+
+    // Unsettled list (undefined) preserves all entries.
+    expect(Object.keys(snapshotSidebarLogos(MIDEN_NETWORK_NAME.TESTNET, undefined) ?? {}).sort()).toEqual([
+      'mtst1gone',
+      'mtst1keep',
+      'mtst1replaced',
+      'mtst1shared'
+    ]);
+
+    // Settled list prunes delisted/replaced entries and deletes orphaned URIs while keeping URIs still referenced on another network.
+    const settled = new Map<string, string>([
+      ['MTST1KEEP', keepUri],
+      ['mtst1replaced', logoUri('mtst1new')]
+    ]);
+    expect(snapshotSidebarLogos(MIDEN_NETWORK_NAME.TESTNET, settled)).toEqual({
+      mtst1keep: { uri: keepUri, dataUrl: keepUrl }
+    });
+    expect(resolveCachedLogoDataUrl(keepUri)).toBe(keepUrl);
+    expect(resolveCachedLogoDataUrl(goneUri)).toBeUndefined();
+    expect(resolveCachedLogoDataUrl(oldUri)).toBeUndefined();
+    expect(resolveCachedLogoDataUrl(sharedUri)).toBeDefined();
+    expect(snapshotSidebarLogos(MIDEN_NETWORK_NAME.TESTNET, null)).toBeUndefined();
+    expect(resolveCachedLogoDataUrl(keepUri)).toBeUndefined();
   });
 
   it('skips non-sidepanel pages, rejects mismatched faucet/URI, cancels oversized streams, times out, and bounds warnings', async () => {

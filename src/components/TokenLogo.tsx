@@ -70,6 +70,22 @@ export const TokenLogo: FC<TokenLogoProps> = ({ faucetId, size = 'md', badge, cl
     void warmTokenLogoDataUrl(network, faucetId, listedLogo);
   }, [network, faucetId, listedLogo]);
 
+  useEffect(() => {
+    if (!faucetId || !listedLogo || cachedLogo !== undefined) return;
+    const retry = () => {
+      void warmTokenLogoDataUrl(network, faucetId, listedLogo);
+    };
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') retry();
+    };
+    window.addEventListener('online', retry);
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      window.removeEventListener('online', retry);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [network, faucetId, listedLogo, cachedLogo]);
+
   const avatarSize = AVATAR_SIZES[size];
   const displayLogo =
     cachedLogo !== undefined && cachedLogo !== failedLogo

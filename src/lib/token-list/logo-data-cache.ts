@@ -30,7 +30,6 @@ const inFlightControllers = new Map<string, AbortController>();
 const failedUntil = new Map<string, number>();
 let listeners = createListenerSet();
 let hydratedWarmRef: object | null = null;
-let hydratedAccountId: string | null = null;
 let lastObservedNetwork: string | null =
   typeof getEffectiveNetworkName === 'function' ? getEffectiveNetworkName() : null;
 let warnLogCount = 0;
@@ -82,6 +81,15 @@ async function readCappedPngBytes(res: Response, maxBytes: number): Promise<Uint
     return out;
   }
   return new Uint8Array(await res.arrayBuffer());
+}
+
+function isUriReferenced(uri: string): boolean {
+  for (const entries of faucetLogosByNetwork.values()) {
+    for (const mappedUri of entries.values()) {
+      if (mappedUri === uri) return true;
+    }
+  }
+  return false;
 }
 
 function removeFaucetEntriesForUri(uri: string): void {
@@ -170,7 +178,6 @@ function readWarmWindowLogos(networkName: string): void {
   }
   if (entry !== hydratedWarmRef) {
     hydratedWarmRef = entry;
-    hydratedAccountId = entry.accountId;
     for (const [faucetId, logo] of Object.entries(entry.logos ?? {})) {
       if (!logo || typeof logo !== 'object' || !NORMALIZED_FAUCET_ID_RE.test(faucetId)) continue;
       if (!isVerifiedTokenLogoUrlForFaucet(normalizedFaucetId(faucetId), logo.uri) || !isPngDataUrl(logo.dataUrl)) {
@@ -196,7 +203,9 @@ export function peekWarmTokenLogo(
 ): string | undefined {
   readWarmWindowLogos(networkName);
   if (listedLogo !== undefined) {
-    return isVerifiedTokenLogoUrl(listedLogo) ? uriToDataUrl.get(listedLogo) : undefined;
+    return faucetId !== undefined && isVerifiedTokenLogoUrlForFaucet(normalizedFaucetId(faucetId), listedLogo)
+      ? uriToDataUrl.get(listedLogo)
+      : undefined;
   }
   if (tokenListSettled || faucetId === undefined) return undefined;
   const uri = faucetLogosByNetwork.get(networkName)?.get(normalizedFaucetId(faucetId));
@@ -218,14 +227,19 @@ export function evictCachedLogoDataUrl(dataUrl: string): void {
   if (typeof window !== 'undefined' && window.sidebarWarmLogos?.logos) {
     const { logos } = window.sidebarWarmLogos;
     for (const [faucetId, entry] of Object.entries(logos)) {
-      if (entry?.dataUrl === dataUrl) {
-        if (isVerifiedTokenLogoUrl(entry.uri)) {
-          failedUntil.set(entry.uri, now + FAILED_COOLDOWN_MS);
-        }
+      const validEntry = Boolean(
+        entry &&
+        typeof entry === 'object' &&
+        NORMALIZED_FAUCET_ID_RE.test(faucetId) &&
+        isVerifiedTokenLogoUrlForFaucet(normalizedFaucetId(faucetId), entry.uri) &&
+        isPngDataUrl(entry.dataUrl)
+      );
+      if (!validEntry) {
+        delete logos[faucetId];
+      } else if (entry.dataUrl === dataUrl) {
+        failedUntil.set(entry.uri, now + FAILED_COOLDOWN_MS);
         delete logos[faucetId];
         removed = true;
-      } else if (!entry || !isVerifiedTokenLogoUrlForFaucet(faucetId, entry.uri) || !isPngDataUrl(entry.dataUrl)) {
-        delete logos[faucetId];
       }
     }
     if (Object.keys(logos).length === 0) {
@@ -257,12 +271,10 @@ export function warmTokenLogoDataUrl(networkName: string, faucetId: string, uri:
   if (pending) {
     const startedEpoch = cacheEpoch;
     return pending.then(dataUrl => {
-      if (
-        dataUrl &&
-        startedEpoch === cacheEpoch &&
-        uriToDataUrl.get(uri) === dataUrl &&
-        setFaucetLogo(networkName, faucetId, uri)
-      ) {
+      if (!(dataUrl && startedEpoch === cacheEpoch && uriToDataUrl.get(uri) === dataUrl)) {
+        return undefined;
+      }
+      if (setFaucetLogo(networkName, faucetId, uri)) {
         listeners.notify();
       }
       return dataUrl;
@@ -331,10 +343,39 @@ export function warmTokenLogoDataUrl(networkName: string, faucetId: string, uri:
   return task;
 }
 
-export function snapshotSidebarLogos(networkName: string): SidebarHomeLogos | undefined {
+export function snapshotSidebarLogos(
+  networkName: string,
+  settledLogos?: Map<string, string> | null
+): SidebarHomeLogos | undefined {
   readWarmWindowLogos(networkName);
   const entries = faucetLogosByNetwork.get(networkName);
   if (!entries || entries.size === 0) return undefined;
+  if (settledLogos !== undefined) {
+    const normalizedSettled = new Map<string, string>();
+    if (settledLogos) {
+      for (const [id, uri] of settledLogos) {
+        normalizedSettled.set(normalizedFaucetId(id), uri);
+      }
+    }
+    const removedUris = new Set<string>();
+    for (const [faucetId, uri] of entries) {
+      if (normalizedSettled.get(faucetId) !== uri) {
+        entries.delete(faucetId);
+        removedUris.add(uri);
+      }
+    }
+    if (entries.size === 0) faucetLogosByNetwork.delete(networkName);
+    for (const uri of removedUris) {
+      if (!isUriReferenced(uri)) {
+        const existing = uriToDataUrl.get(uri);
+        if (existing !== undefined) {
+          uriToDataUrl.delete(uri);
+          totalDataUrlChars -= existing.length;
+        }
+      }
+    }
+    if (entries.size === 0) return undefined;
+  }
   const snapshot: SidebarHomeLogos = {};
   let count = 0;
   let totalChars = 0;
@@ -366,7 +407,6 @@ export function clearWarmSidebarLogos(): void {
   faucetLogosByNetwork.clear();
   failedUntil.clear();
   hydratedWarmRef = null;
-  hydratedAccountId = null;
   if (typeof window !== 'undefined' && window.sidebarWarmLogos) {
     delete window.sidebarWarmLogos;
   }
@@ -395,7 +435,9 @@ if (typeof subscribeEffectiveEndpoints === 'function') {
     const hasOtherNetwork = [...faucetLogosByNetwork.keys()].some(network => network !== activeNetwork);
     const networkChanged = lastObservedNetwork !== null && activeNetwork !== lastObservedNetwork;
     lastObservedNetwork = activeNetwork;
-    if (networkChanged || (warmNetwork && activeNetwork !== warmNetwork) || hasOtherNetwork) {
+    const hasState =
+      uriToDataUrl.size > 0 || faucetLogosByNetwork.size > 0 || inFlight.size > 0 || failedUntil.size > 0;
+    if ((warmNetwork && activeNetwork !== warmNetwork) || hasOtherNetwork || (networkChanged && hasState)) {
       clearWarmSidebarLogos();
     }
   });
@@ -415,9 +457,7 @@ if (typeof useWalletStore?.subscribe === 'function') {
       const warmAccountId = typeof window !== 'undefined' ? window.sidebarWarmLogos?.accountId : undefined;
       if (
         (prevAccountId && nextAccountId !== prevAccountId) ||
-        (nextAccountId &&
-          ((warmAccountId && warmAccountId !== nextAccountId) ||
-            (hydratedAccountId && hydratedAccountId !== nextAccountId)))
+        (nextAccountId && warmAccountId && warmAccountId !== nextAccountId)
       ) {
         clearWarmSidebarLogos();
       }
