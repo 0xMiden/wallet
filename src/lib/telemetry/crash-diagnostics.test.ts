@@ -21,7 +21,7 @@ import {
   withCompletionStep,
   withProposalStep
 } from './crash-diagnostics';
-import { annotatePurchaseBuild } from './purchase-build-diagnostics';
+import { annotatePurchaseBuild, snapshotPurchaseBuild } from './purchase-build-diagnostics';
 import { USER_ERROR_SURFACES } from './user-visible-error';
 
 describe('source-bound crash diagnostics', () => {
@@ -1218,9 +1218,45 @@ it('retains purchaseBuildReason only on undefined or purchase_build step and ign
   const otherStep = new Error('proposal create failed');
   annotatePurchaseBuild(otherStep, { purchaseBuildReason: 'sale_note_spent' });
   annotateCrash(otherStep, { proposalStep: 'proposal_create' });
+  expect(snapshotPurchaseBuild(otherStep)).toBeUndefined();
   expect(snapshotCrashDiagnostics(otherStep)).toEqual({ proposalStep: 'proposal_create' });
+
+  const completionCleared = new Error('completed');
+  annotatePurchaseBuild(completionCleared, { purchaseBuildReason: 'sale_note_spent' });
+  annotateCrash(completionCleared, { completionStep: 'result_read' });
+  expect(snapshotPurchaseBuild(completionCleared)).toBeUndefined();
+
+  const preserved = new Error('still purchase_build');
+  annotatePurchaseBuild(preserved, { purchaseBuildReason: 'sale_note_spent' });
+  annotateCrash(preserved, { proposalStep: 'purchase_build' });
+  annotateCrash(preserved, { proposalStep: 'not_a_step' });
+  annotateCrash(preserved, { completionStep: 'not_a_completion_step' });
+  annotateCrash(preserved, { proposalStep: 'proposal_create' });
+  expect(snapshotPurchaseBuild(preserved)).toEqual({ purchaseBuildReason: 'sale_note_spent' });
+  expect(snapshotCrashDiagnostics(preserved)).toEqual({
+    proposalStep: 'purchase_build',
+    purchaseBuildReason: 'sale_note_spent'
+  });
+
+  const lateAnnotation = new Error('annotated after proposal_create');
+  annotateCrash(lateAnnotation, { proposalStep: 'proposal_create' });
+  annotatePurchaseBuild(lateAnnotation, { purchaseBuildReason: 'sale_note_spent' });
+  expect(snapshotCrashDiagnostics(lateAnnotation)).toEqual({ proposalStep: 'proposal_create' });
 
   const forged = new Error('forged');
   annotateCrash(forged, { proposalStep: 'purchase_build', purchaseBuildReason: 'own_sale' });
   expect(snapshotCrashDiagnostics(forged)).toEqual({ proposalStep: 'purchase_build' });
+});
+
+it('replaces stale purchase_build step and reason when an Error is reused by a later withProposalStep', async () => {
+  const reused = new Error('reused failure');
+  annotatePurchaseBuild(reused, { purchaseBuildReason: 'sale_note_spent' });
+  await expect(withProposalStep('purchase_build', () => Promise.reject(reused))).rejects.toBe(reused);
+  expect(snapshotCrashDiagnostics(reused)).toEqual({
+    proposalStep: 'purchase_build',
+    purchaseBuildReason: 'sale_note_spent'
+  });
+  await expect(withProposalStep('proposal_sign', () => Promise.reject(reused))).rejects.toBe(reused);
+  expect(snapshotPurchaseBuild(reused)).toBeUndefined();
+  expect(snapshotCrashDiagnostics(reused)).toEqual({ proposalStep: 'proposal_sign' });
 });

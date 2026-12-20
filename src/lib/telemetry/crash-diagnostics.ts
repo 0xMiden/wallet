@@ -393,11 +393,6 @@ function annotateCrashAtBoundary(
         suppliedCompletionStep !== undefined)
     )
       clearProposalCreateDiagnostics(error);
-    if (
-      !preserveInner &&
-      ((suppliedStep !== undefined && suppliedStep !== 'purchase_build') || suppliedCompletionStep !== undefined)
-    )
-      annotatePurchaseBuild(error, undefined);
     if (operation === 'intercom_request' || operation === 'confirm_payload' || operation === 'sdk_initialize') {
       safe.operation = operation;
     }
@@ -506,6 +501,13 @@ function annotateCrashAtBoundary(
       const completionGuard = COMPLETION_GUARDS.find(guard => guard === suppliedCompletionGuard);
       if (completionGuard !== undefined) safe.completionGuard = completionGuard;
     }
+    const effectiveProposalStep = safe.proposalStep ?? previous.proposalStep;
+    if (
+      !preserveInner &&
+      ((effectiveProposalStep !== undefined && effectiveProposalStep !== 'purchase_build') ||
+        completionStep !== undefined)
+    )
+      annotatePurchaseBuild(error, undefined);
     const bridgeBalanceCheck = BRIDGE_BALANCE_CHECKS.find(value => value === suppliedBalanceCheck);
     if (bridgeBalanceCheck !== undefined) safe.bridgeBalanceCheck = bridgeBalanceCheck;
     const bridgeOrphanCheck = BRIDGE_ORPHAN_CHECKS.find(value => value === suppliedOrphanCheck);
@@ -573,7 +575,13 @@ async function annotatingRejection<T>(
         preserveInner = previousInvocation !== undefined && previousInvocation > invocation;
         if (!preserveInner) {
           proposalInvocationByError.set(error, invocation);
-          refreshProposal = onReject !== undefined || snapshotProposalCreateDiagnostics(error) !== undefined;
+          refreshProposal =
+            onReject !== undefined ||
+            snapshotProposalCreateDiagnostics(error) !== undefined ||
+            (previousInvocation !== undefined &&
+              previousInvocation < invocation &&
+              snapshotPurchaseBuild(error) !== undefined &&
+              diagnostics.proposalStep !== 'purchase_build');
         }
       }
     } catch {}
