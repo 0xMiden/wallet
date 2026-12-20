@@ -6,6 +6,18 @@ import {
 } from './sidebar-home-logos';
 import { captureSidebarVisual, renderSidebarVisual, type SidebarVisual } from './sidebar-home-visual';
 
+const mockPngSpy = jest.fn();
+jest.mock('./sidebar-home-logos', () => {
+  const actual = jest.requireActual<typeof import('./sidebar-home-logos')>('./sidebar-home-logos');
+  return {
+    ...actual,
+    isPngDataUrl: (value: string) => {
+      mockPngSpy(value);
+      return actual.isPngDataUrl(value);
+    }
+  };
+});
+
 const origin = 'chrome-extension://wallet/';
 const verifiedPngUrl = 'https://raw.githubusercontent.com/0xMiden/token-list/main/logos/mtst1aaa/logo.png';
 const validDataUrl = `data:image/png;base64,${'A'.repeat(5000)}`;
@@ -181,4 +193,31 @@ it('caps serialized repeated PNG data URLs and distinct PNG data URL count durin
   expect((renderSidebarVisual(craftedDistinct, origin) as Element).querySelectorAll('img[src]')).toHaveLength(
     MAX_CACHED_SIDEBAR_LOGOS
   );
+
+  // Short-circuit seenDataUrls before re-running isPngDataUrl or allowDataUrl on repeated occurrences.
+  const allowSpy = jest.fn(() => true);
+  mockPngSpy.mockClear();
+  const inlineDupRoot = document.createElement('div');
+  inlineDupRoot.innerHTML = `<img src="${validDataUrl}"><img src="${validDataUrl}"><img src="${validDataUrl}">`;
+  captureSidebarVisual(inlineDupRoot, origin, undefined, allowSpy);
+  expect(allowSpy).toHaveBeenCalledTimes(1);
+  expect(mockPngSpy).toHaveBeenCalledTimes(1);
+
+  allowSpy.mockClear();
+  mockPngSpy.mockClear();
+  const resolvedDupRoot = document.createElement('div');
+  resolvedDupRoot.innerHTML = `<img src="${verifiedPngUrl}"><img src="${verifiedPngUrl}">`;
+  const resolvedVisual = captureSidebarVisual(
+    resolvedDupRoot,
+    origin,
+    url => (url === verifiedPngUrl ? validDataUrl : undefined),
+    allowSpy
+  )!;
+  expect(allowSpy).toHaveBeenCalledTimes(1);
+  // Once for inline check on img1, once for candidate check on img1, once for inline check on img2 (candidate short-circuits).
+  expect(mockPngSpy).toHaveBeenCalledTimes(3);
+
+  mockPngSpy.mockClear();
+  renderSidebarVisual(resolvedVisual, origin);
+  expect(mockPngSpy).toHaveBeenCalledTimes(1);
 });

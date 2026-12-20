@@ -14,6 +14,11 @@ interface PaintLifecycle {
   markFinished: () => void;
 }
 
+function clearWarmLogos() {
+  delete window.sidebarWarmLogos;
+  window.dispatchEvent(new Event('sidebar-warm-logos-cleared'));
+}
+
 function disconnectPort(port: chrome.runtime.Port) {
   try {
     port.disconnect?.();
@@ -66,7 +71,7 @@ function paintCachedHome(root: HTMLElement, model: SidebarHomeModel, port: chrom
     life.markFinished();
     if (clearWarm) {
       delete window.sidebarWarmStrips;
-      delete window.sidebarWarmLogos;
+      clearWarmLogos();
     }
     life.cleanupListeners();
     observer.disconnect();
@@ -160,7 +165,7 @@ async function prefetchHome() {
     }
     finished = true;
     delete window.sidebarWarmStrips;
-    delete window.sidebarWarmLogos;
+    clearWarmLogos();
   };
   const onPortMessage = (message: unknown) => {
     if (message === null) handleInvalidation();
@@ -179,6 +184,8 @@ async function prefetchHome() {
   const { hash } = window.location;
   const abort = () => {
     finished = true;
+    delete window.sidebarWarmStrips;
+    clearWarmLogos();
     cleanupListeners();
     disconnectPort(response.port);
   };

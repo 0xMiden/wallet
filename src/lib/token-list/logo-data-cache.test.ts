@@ -809,6 +809,50 @@ describe('logo-data-cache', () => {
       await expect(inFlightJoiner).resolves.toBeUndefined();
       expect(resolveCachedLogoDataUrl(raceUri)).toBeUndefined();
       expect(listener).toHaveBeenCalledTimes(1);
+
+      // Synchronous throw from fetch resolves to undefined, records cooldown, and does not wedge inFlight.
+      resetTokenLogoDataCache();
+      fetchMock.mockReset();
+      const syncUri = logoUri('mtst1syncthrow');
+      fetchMock.mockImplementationOnce(() => {
+        throw new Error('sync boom');
+      });
+      await expect(
+        warmTokenLogoDataUrl(MIDEN_NETWORK_NAME.TESTNET, 'mtst1syncthrow', syncUri)
+      ).resolves.toBeUndefined();
+      await expect(
+        warmTokenLogoDataUrl(MIDEN_NETWORK_NAME.TESTNET, 'mtst1syncthrow', syncUri)
+      ).resolves.toBeUndefined();
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      window.dispatchEvent(new Event('online'));
+      fetchMock.mockResolvedValueOnce(pngResponse(makePngBytes(24)));
+      await expect(warmTokenLogoDataUrl(MIDEN_NETWORK_NAME.TESTNET, 'mtst1syncthrow', syncUri)).resolves.toMatch(
+        /^data:image\/png;base64,/
+      );
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+
+      // sidebar-warm-logos-cleared removes warm-hydrated entries while keeping live-fetched and in-flight entries.
+      resetTokenLogoDataCache();
+      fetchMock.mockReset();
+      const warmUri = logoUri('mtst1warmonly');
+      const liveUri = logoUri('mtst1livekeep');
+      const pendUri = logoUri('mtst1pendkeep');
+      window.sidebarWarmLogos = {
+        accountId: 'acct-1',
+        networkName: MIDEN_NETWORK_NAME.TESTNET,
+        logos: { mtst1warmonly: { uri: warmUri, dataUrl: raceUrl } }
+      };
+      expect(peekWarmTokenLogo(MIDEN_NETWORK_NAME.TESTNET, 'mtst1warmonly', undefined, false)).toBe(raceUrl);
+      fetchMock.mockResolvedValueOnce(pngResponse(makePngBytes(24)));
+      const liveUrl = await warmTokenLogoDataUrl(MIDEN_NETWORK_NAME.TESTNET, 'mtst1livekeep', liveUri);
+      let resolvePend!: (res: Response) => void;
+      fetchMock.mockReturnValueOnce(new Promise<Response>(r => (resolvePend = r)));
+      const pendPromise = warmTokenLogoDataUrl(MIDEN_NETWORK_NAME.TESTNET, 'mtst1pendkeep', pendUri);
+      window.dispatchEvent(new Event('sidebar-warm-logos-cleared'));
+      expect(resolveCachedLogoDataUrl(warmUri)).toBeUndefined();
+      expect(resolveCachedLogoDataUrl(liveUri)).toBe(liveUrl);
+      resolvePend(pngResponse(makePngBytes(24)));
+      await expect(pendPromise).resolves.toMatch(/^data:image\/png;base64,/);
     } finally {
       warnSpy.mockRestore();
     }

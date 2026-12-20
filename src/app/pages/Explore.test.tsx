@@ -52,14 +52,15 @@ jest.mock('lib/miden/swap/bridge-price-allowlist');
 const mockVerifiedPriceAssets = new Map<string, string>();
 let mockTokenBaskets: Map<string, string[]> | undefined;
 let mockTokenLogos: Map<string, string> | null | undefined;
-let mockLoadTokenLogos: (() => Promise<Map<string, string> | null>) | undefined;
+let mockPeekTokenLogos: ((network: string) => Map<string, string> | null | undefined) | undefined;
+let mockLoadTokenLogos: ((network: string) => Promise<Map<string, string> | null>) | undefined;
 const mockTokenListListeners = new Set<(network: string) => void>();
 jest.mock('lib/token-list/runtime', () => ({
   ...jest.requireActual<typeof import('lib/token-list/runtime')>('lib/token-list/runtime'),
   peekTokenPriceAssets: () => mockVerifiedPriceAssets,
   peekTokenBaskets: () => mockTokenBaskets,
-  peekTokenLogos: () => mockTokenLogos,
-  loadTokenLogos: () => (mockLoadTokenLogos ? mockLoadTokenLogos() : Promise.resolve(null)),
+  peekTokenLogos: (network: string) => (mockPeekTokenLogos ? mockPeekTokenLogos(network) : mockTokenLogos),
+  loadTokenLogos: (network: string) => (mockLoadTokenLogos ? mockLoadTokenLogos(network) : Promise.resolve(null)),
   onTokenListUpdated: (listener: (network: string) => void) => {
     mockTokenListListeners.add(listener);
     return () => {
@@ -73,6 +74,7 @@ beforeEach(() => {
   mockVerifiedPriceAssets.set(TEST_TOKEN_IBTC.faucetId, 'BTC');
   mockTokenBaskets = undefined;
   mockTokenLogos = undefined;
+  mockPeekTokenLogos = undefined;
   mockLoadTokenLogos = undefined;
   mockTokenListListeners.clear();
   mockNumberSymbols = { group: ',', decimal: '.' };
@@ -768,6 +770,53 @@ describe('Explore', () => {
         global.fetch = originalFetch;
         resetTokenLogoDataCache();
       }
+    });
+
+    it('watches initial loadTokenLogos settlement for the active network and ignores stale/rejected loads', async () => {
+      const prevEndpoint = getEndpointState();
+      let resolveFirst!: (val: Map<string, string> | null) => void;
+      let rejectSecond!: (err: Error) => void;
+      const requestedNetworks: string[] = [];
+      mockLoadTokenLogos = jest.fn(network => {
+        requestedNetworks.push(network);
+        if (requestedNetworks.length === 1) {
+          return new Promise<Map<string, string> | null>(r => (resolveFirst = r));
+        }
+        return new Promise<Map<string, string> | null>((_r, rej) => (rejectSecond = rej));
+      });
+      mockPeekTokenLogos = () => undefined;
+
+      // Re-mount by toggling endpoint override so watchTokenList runs with our mock.
+      act(() => {
+        adoptEndpointState({
+          override: buildDefaultOverrideFor(MIDEN_NETWORK_NAME.MAINNET),
+          feeFaucetId: prevEndpoint.feeFaucetId
+        });
+      });
+      await advance(150);
+      postMessage.mockClear();
+
+      resolveFirst(new Map());
+      await advance(150);
+      expect(requestedNetworks[0]).toBe(MIDEN_NETWORK_NAME.MAINNET);
+      expect(postMessage).toHaveBeenCalledTimes(1);
+
+      // Rejection does not throw unhandled or publish.
+      act(() => {
+        adoptEndpointState({
+          override: buildDefaultOverrideFor(MIDEN_NETWORK_NAME.TESTNET),
+          feeFaucetId: prevEndpoint.feeFaucetId
+        });
+      });
+      await advance(150);
+      postMessage.mockClear();
+      rejectSecond(new Error('offline'));
+      await advance(150);
+      expect(postMessage).not.toHaveBeenCalled();
+
+      act(() => {
+        adoptEndpointState(prevEndpoint);
+      });
     });
 
     it('drops settled zero-exposure strips instead of republishing stale warm strips', async () => {

@@ -64,9 +64,16 @@ it.each(['worker invalidation', 'a hash change'])(
     expect(root.hidden).toBe(true);
     expect(disconnect).not.toHaveBeenCalled();
 
-    if (cause === 'worker invalidation') receive(null);
-    else window.dispatchEvent(new Event('hashchange'));
+    const clearedListener = jest.fn();
+    window.addEventListener('sidebar-warm-logos-cleared', clearedListener);
+    try {
+      if (cause === 'worker invalidation') receive(null);
+      else window.dispatchEvent(new Event('hashchange'));
 
+      expect(clearedListener).toHaveBeenCalledTimes(1);
+    } finally {
+      window.removeEventListener('sidebar-warm-logos-cleared', clearedListener);
+    }
     expect(document.querySelector('[data-sidebar-cached-home]')).toBeNull();
     expect(root.hidden).toBe(false);
     expect(disconnect).toHaveBeenCalledTimes(1);

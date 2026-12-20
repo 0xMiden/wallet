@@ -23,6 +23,7 @@ const MAX_WARN_LOGS = 20;
 const PNG_MAGIC = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a] as const;
 
 const uriToDataUrl = new Map<string, string>();
+const warmHydratedUris = new Set<string>();
 let totalDataUrlChars = 0;
 const faucetLogosByNetwork = new Map<string, Map<string, string>>();
 const inFlight = new Map<string, Promise<string | undefined>>();
@@ -138,6 +139,7 @@ function deleteCachedUri(uri: string): void {
     uriToDataUrl.delete(uri);
     totalDataUrlChars -= existing.length;
   }
+  warmHydratedUris.delete(uri);
   removeFaucetEntriesForUri(uri);
 }
 
@@ -167,6 +169,7 @@ function storeCachedLogo(
   const existing = uriToDataUrl.get(uri);
   if (existing !== undefined) {
     if (!evict || existing === dataUrl) {
+      if (evict) warmHydratedUris.delete(uri);
       const mappingChanged = setFaucetLogo(networkName, key, uri);
       return { stored: true, changed: evict ? mappingChanged : false };
     }
@@ -193,6 +196,7 @@ function storeCachedLogo(
 
   uriToDataUrl.set(uri, dataUrl);
   totalDataUrlChars += dataUrl.length;
+  if (evict) warmHydratedUris.delete(uri);
   setFaucetLogo(networkName, key, uri);
   return { stored: true, changed: true };
 }
@@ -209,7 +213,9 @@ function readWarmWindowLogos(networkName: string): void {
         continue;
       }
       if (isFailed(logo.uri)) continue;
+      const wasPresent = uriToDataUrl.has(logo.uri);
       const { stored } = storeCachedLogo(networkName, faucetId, logo.uri, logo.dataUrl, false);
+      if (stored && !wasPresent) warmHydratedUris.add(logo.uri);
       if (!stored && uriToDataUrl.size >= MAX_CACHED_SIDEBAR_LOGOS) break;
     }
   }
@@ -313,8 +319,8 @@ export function warmTokenLogoDataUrl(networkName: string, faucetId: string, uri:
     LOGO_FETCH_TIMEOUT_MS
   );
   inFlightControllers.set(uri, controller);
-  let task!: Promise<string | undefined>;
-  task = (async (): Promise<string | undefined> => {
+  let settled = false;
+  const task = (async (): Promise<string | undefined> => {
     let result: string | undefined;
     let shouldNotify = false;
     try {
@@ -349,26 +355,29 @@ export function warmTokenLogoDataUrl(networkName: string, faucetId: string, uri:
         if (bytes[i] !== PNG_MAGIC[i]) throw new Error('invalid png magic');
       }
       const dataUrl = `data:image/png;base64,${u8ToB64(bytes)}`;
-      if (startedEpoch !== cacheEpoch || inFlight.get(uri) !== task || isFailed(uri)) return undefined;
+      if (startedEpoch !== cacheEpoch || inFlightControllers.get(uri) !== controller || isFailed(uri)) return undefined;
       const { stored, changed } = storeCachedLogo(networkName, faucetId, uri, dataUrl, true);
       shouldNotify = stored && changed;
       result = stored ? dataUrl : undefined;
     } catch (error) {
-      if (startedEpoch === cacheEpoch && inFlight.get(uri) === task) {
+      if (startedEpoch === cacheEpoch && inFlightControllers.get(uri) === controller) {
         recordFailedUntil(uri);
         warnLogoFailure(uri, error);
       }
       return undefined;
     } finally {
+      settled = true;
       clearTimeout(timer);
-      if (inFlight.get(uri) === task) inFlight.delete(uri);
-      if (inFlightControllers.get(uri) === controller) inFlightControllers.delete(uri);
+      if (inFlightControllers.get(uri) === controller) {
+        inFlight.delete(uri);
+        inFlightControllers.delete(uri);
+      }
     }
     if (shouldNotify) listeners.notify();
     return result;
   })();
 
-  inFlight.set(uri, task);
+  if (!settled) inFlight.set(uri, task);
   return task;
 }
 
@@ -458,6 +467,7 @@ export function clearWarmSidebarLogos(): void {
   inFlightControllers.clear();
   inFlight.clear();
   uriToDataUrl.clear();
+  warmHydratedUris.clear();
   totalDataUrlChars = 0;
   faucetLogosByNetwork.clear();
   failedUntil.clear();
@@ -477,6 +487,10 @@ export function resetTokenLogoDataCache(): void {
 if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
   window.addEventListener('online', () => {
     failedUntil.clear();
+  });
+  window.addEventListener('sidebar-warm-logos-cleared', () => {
+    for (const uri of [...warmHydratedUris]) deleteCachedUri(uri);
+    hydratedWarmRef = null;
   });
 }
 if (typeof onStorageCleared === 'function') {
