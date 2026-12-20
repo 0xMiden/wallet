@@ -303,8 +303,8 @@ export interface ScreenVisitEvent {
 }
 
 export const TELEMETRY_DISCOVERY_FEATURES = {
-  bottom_nav: ['overview', 'markets', 'explore', 'me'],
-  home_actions: ['overview', 'send', 'receive', 'earn', 'swap', 'activity', 'markets'],
+  bottom_nav: ['overview', 'activity', 'explore', 'me'],
+  home_actions: ['overview', 'send', 'receive', 'earn', 'swap', 'markets'],
   receive_tile: ['funding']
 } as const;
 
