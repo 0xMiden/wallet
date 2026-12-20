@@ -569,10 +569,11 @@ test('captures unified Markets visual matrix and runs Grader v2.0 mechanical aud
     theme: 'dark'
   });
 
-  // 06: Predictions embedded in Markets (compact mobile positions summary ensures >= 2 cards above fold)
+  // 06: Predictions embedded in Markets (pushed screen with Back button and no BottomNav)
   await page.goto('/?screen=markets-mobile&lens=predictions&surface=mobile&state=active&dark=1');
   await expect(page.getByTestId('predictions-root')).toBeVisible();
-  await expect(page.getByTestId('page-back')).toHaveCount(0);
+  await expect(page.getByTestId('page-back')).toBeVisible();
+  await expect(page.locator('[data-tabbar-footer="true"]')).toHaveCount(0);
   const predictReport = await captureWithRail('06-markets-predict-375-dark.png', {
     screen: 'markets-predict-375-dark',
     viewport: { width: 375, height: 812 },
