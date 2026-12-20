@@ -362,6 +362,15 @@ describe('wasmStartupEvidence', () => {
       offscreenViewOpen: 'unavailable'
     });
 
+    for (const protocol of ['moz-extension:', 'safari-web-extension:']) {
+      replace(globalThis, 'location', { protocol, pathname: '/_generated_background_page.html' });
+      expect(wasmStartupEvidence(trap())).toMatchObject({
+        extensionViews: 'unavailable',
+        currentExtensionView: 'unavailable',
+        offscreenViewOpen: 'unavailable'
+      });
+    }
+
     replace(globalThis, 'location', { protocol: 'chrome-extension:', pathname: '/offscreen.html' });
     for (const [getViews, expectedCount] of [
       [

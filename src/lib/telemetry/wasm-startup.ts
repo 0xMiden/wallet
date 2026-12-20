@@ -143,7 +143,14 @@ function readCurrentExtensionView(): ExtensionViewName {
   try {
     if (!isExtensionContext()) return 'unavailable';
     const pathname: unknown = globalThis.location?.pathname;
-    if (typeof pathname !== 'string' || pathname.length === 0 || pathname === '/background.js') return 'unavailable';
+    if (
+      typeof pathname !== 'string' ||
+      pathname.length === 0 ||
+      pathname === '/background.js' ||
+      pathname === '/_generated_background_page.html'
+    ) {
+      return 'unavailable';
+    }
     return EXTENSION_VIEW_PATHNAMES.get(pathname) ?? 'other';
   } catch {
     return 'unavailable';
