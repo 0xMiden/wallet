@@ -502,4 +502,22 @@ describe('request_note_consumed during proposal creation', () => {
     });
     expect(row?.claimedElsewhereCheckUntil).toBeGreaterThan(initialDeadline);
   });
+
+  it('fails immediately on a guardian 500 wrapping request_note_consumed when the check window is over', async () => {
+    const serverError = Object.assign(
+      new Error(
+        'failed to execute transaction: invalid transaction request: note with details commitment 0xdeadbeef has already been consumed'
+      ),
+      { status: 500 }
+    );
+    mockCreateConsumeNotesProposal.mockRejectedValue(serverError);
+    mockNotesClaimedByAccount.mockResolvedValue(new Set());
+    const expiredDeadline = NOW + 5;
+
+    const row = await run(claim({ consumeEntryPoint: 'auto_consume', claimedElsewhereCheckUntil: expiredDeadline }));
+
+    expect(row?.status).toBe(ITransactionStatus.Failed);
+    expect(row?.lastDeferral).toBeUndefined();
+    expect(row?.claimedElsewhereCheckUntil).toBe(expiredDeadline);
+  });
 });

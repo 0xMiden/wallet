@@ -21,7 +21,13 @@ import {
   ITransactionStatus,
   STRUCTURAL_GUARDIAN_TYPES
 } from '../db/types';
-import { causeChain, isKilledPipeline, isSubmitCrossingUnrecorded, someInCauseChain } from '../sdk/sdk-error-code';
+import {
+  causeChain,
+  isKilledPipeline,
+  isRequestNoteConsumedError,
+  isSubmitCrossingUnrecorded,
+  someInCauseChain
+} from '../sdk/sdk-error-code';
 
 /**
  * User-facing error messages persisted on `ITransaction.error` (surfaced in
@@ -729,7 +735,9 @@ export function isGuardianOutage(error: unknown): boolean {
   // The fetch boundary's cut-off is the Guardian not answering wherever a caller wrapped it, which the message check
   // below cannot see.
   if (isGuardianRequestTimeout(error)) return true;
-  if (!isGuardianUnreachableError(error) || isProverProcedureMismatch(error)) return false;
+  if (!isGuardianUnreachableError(error) || isProverProcedureMismatch(error) || isRequestNoteConsumedError(error)) {
+    return false;
+  }
   const raw = formatRawTransactionError(error);
   return !isFeeConversionInfoMissingError(raw) && !isVaultShortfallError(raw);
 }

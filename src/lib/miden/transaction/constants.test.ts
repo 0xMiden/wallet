@@ -391,6 +391,16 @@ describe('the vault shortfall by its kernel code (#805)', () => {
   });
 });
 
+describe('isRequestNoteConsumedError in guardian 5xx responses', () => {
+  it('treats a guardian 5xx carrying request_note_consumed as terminal rather than an outage', () => {
+    const consumedMessage =
+      'failed to execute transaction: invalid transaction request: note with details commitment 0xdeadbeef has already been consumed';
+    const in5xx = Object.assign(new Error(consumedMessage), { status: 500 });
+    expect(isGuardianOutage(in5xx)).toBe(false);
+    expect(resolveTransactionErrorMessage(in5xx, 'creating-proposal')).toContain('has already been consumed');
+  });
+});
+
 describe('isVaultShortfallRow', () => {
   type RowShape = Pick<ITransaction, 'type' | 'status' | 'error' | 'rawError'>;
   const failedRotation: RowShape = { type: 'replace-hot-key', status: ITransactionStatus.Failed };
