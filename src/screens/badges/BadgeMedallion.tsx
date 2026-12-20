@@ -60,7 +60,7 @@ export const BadgeMedallion: React.FC<BadgeMedallionProps> = ({
           className={cn(
             'absolute inset-0 h-full w-full rounded-full object-cover',
             // A locked badge keeps its colour, faded; one not available yet is greyed out.
-            !earned && (available ? 'opacity-45' : 'opacity-55 grayscale')
+            !earned && (available ? 'opacity-45' : 'opacity-55 [filter:grayscale(1)]')
           )}
         />
       ) : (
