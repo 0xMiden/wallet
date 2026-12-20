@@ -2397,17 +2397,30 @@ describe('every identity the reporter coins sits in a documented list', () => {
     expect(BROAD_CATEGORY_ERRORS.map(([kind]) => kind).sort()).toEqual([...(TELEMETRY_ERROR_KINDS ?? [])].sort());
   });
 
-  it('reports an unverified consume-note authentication error as unknown without leaking its note id', async () => {
+  it.each([
+    [
+      'unverified imported proof',
+      'ConsumeNoteNotAuthenticatedError',
+      'consume_notes_note_not_authenticated',
+      (noteId: string) =>
+        `consume_notes: note ${noteId} could not be authenticated: its inclusion proof was imported but the local store could not verify it against the chain even after a sync`
+    ],
+    [
+      'missing inclusion proof to pin',
+      'ConsumeNoteNotAuthenticatedError',
+      'consume_notes_note_not_authenticated',
+      (noteId: string) =>
+        `consume_notes: note ${noteId} could not be authenticated: the local store holds no inclusion proof to pin it with`
+    ],
+    [
+      'legacy missing consume note',
+      'LegacyConsumeNotesNoteMissingError',
+      'consume_notes_legacy_note_missing',
+      (noteId: string) => `consume_notes legacy verification: note not found in local store: ${noteId}`
+    ]
+  ])('reports %s as unknown without leaking its note id', async (_label, name, code, buildMessage) => {
     const canaryNoteId = '0x0123abcd0123abcd';
-    const error = Object.assign(
-      new Error(
-        `consume_notes: note ${canaryNoteId} could not be authenticated: its inclusion proof was imported but the local store could not verify it against the chain even after a sync`
-      ),
-      {
-        name: 'ConsumeNoteNotAuthenticatedError',
-        code: 'consume_notes_note_not_authenticated'
-      }
-    );
+    const error = Object.assign(new Error(buildMessage(canaryNoteId)), { name, code });
     reportTransactionFailure({
       type: 'consume',
       stage: 'creating-proposal',
