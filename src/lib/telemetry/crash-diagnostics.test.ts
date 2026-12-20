@@ -1259,4 +1259,22 @@ it('replaces stale purchase_build step and reason when an Error is reused by a l
   await expect(withProposalStep('proposal_sign', () => Promise.reject(reused))).rejects.toBe(reused);
   expect(snapshotPurchaseBuild(reused)).toBeUndefined();
   expect(snapshotCrashDiagnostics(reused)).toEqual({ proposalStep: 'proposal_sign' });
+
+  annotatePurchaseBuild(reused, { purchaseBuildReason: 'note_read_failed' });
+  await expect(withProposalStep('purchase_build', () => Promise.reject(reused))).rejects.toBe(reused);
+  expect(snapshotCrashDiagnostics(reused)).toEqual({
+    proposalStep: 'purchase_build',
+    purchaseBuildReason: 'note_read_failed'
+  });
+
+  const completed = new Error('completed before purchase reason');
+  annotateCrash(completed, { completionStep: 'result_read' });
+  annotatePurchaseBuild(completed, { purchaseBuildReason: 'sale_note_spent' });
+  expect(snapshotCrashDiagnostics(completed)).toEqual({ completionStep: 'result_read' });
+  annotateCrash(completed, { proposalStep: 'purchase_build' });
+  expect(snapshotPurchaseBuild(completed)).toBeUndefined();
+  expect(snapshotCrashDiagnostics(completed)).toEqual({
+    completionStep: 'result_read',
+    proposalStep: 'purchase_build'
+  });
 });

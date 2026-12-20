@@ -1181,7 +1181,10 @@ export function reportTransactionFailure(failure: TransactionFailure): void {
     if (point === 'node_verdict' && reason === 'never_committed' && reportedNeverCommittedRule === 'expired')
       annotateProofWaitAvailability(report, snapshotProofWaitAvailability(failure));
     if (inherited.proposalStep === 'proposal_create') transferProposalCreateDiagnostics(failure.error, report);
-    if (inherited.proposalStep === undefined || inherited.proposalStep === 'purchase_build')
+    if (
+      inherited.completionStep === undefined &&
+      (inherited.proposalStep === undefined || inherited.proposalStep === 'purchase_build')
+    )
       annotatePurchaseBuild(report, snapshotPurchaseBuild(failure.error));
     annotateGuardianProving(report, snapshotGuardianProving(failure.error));
     if (identity.startsWith('offscreen_aborted_deadline;')) transferOffscreenDeadline(failure.error, report);

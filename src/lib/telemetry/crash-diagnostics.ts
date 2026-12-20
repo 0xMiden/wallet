@@ -502,10 +502,11 @@ function annotateCrashAtBoundary(
       if (completionGuard !== undefined) safe.completionGuard = completionGuard;
     }
     const effectiveProposalStep = safe.proposalStep ?? previous.proposalStep;
+    const effectiveCompletionStep = safe.completionStep ?? previous.completionStep;
     if (
       !preserveInner &&
       ((effectiveProposalStep !== undefined && effectiveProposalStep !== 'purchase_build') ||
-        completionStep !== undefined)
+        effectiveCompletionStep !== undefined)
     )
       annotatePurchaseBuild(error, undefined);
     const bridgeBalanceCheck = BRIDGE_BALANCE_CHECKS.find(value => value === suppliedBalanceCheck);
@@ -580,8 +581,7 @@ async function annotatingRejection<T>(
             snapshotProposalCreateDiagnostics(error) !== undefined ||
             (previousInvocation !== undefined &&
               previousInvocation < invocation &&
-              snapshotPurchaseBuild(error) !== undefined &&
-              diagnostics.proposalStep !== 'purchase_build');
+              snapshotPurchaseBuild(error) !== undefined);
         }
       }
     } catch {}
@@ -773,7 +773,10 @@ export function snapshotCrashDiagnostics(error: unknown): CrashDiagnostics {
   ] as const)
     delete snapshot[key];
   if (snapshot.proposalStep === 'proposal_create') Object.assign(snapshot, snapshotProposalCreateDiagnostics(error));
-  if (snapshot.proposalStep === undefined || snapshot.proposalStep === 'purchase_build')
+  if (
+    snapshot.completionStep === undefined &&
+    (snapshot.proposalStep === undefined || snapshot.proposalStep === 'purchase_build')
+  )
     Object.assign(snapshot, snapshotPurchaseBuild(error));
   Object.assign(snapshot, snapshotGuardianProving(error));
   Object.assign(snapshot, snapshotOffscreenDeadlineForCrash(error));
