@@ -38,12 +38,16 @@ jest.mock('../sdk/miden-client', () => ({
 }));
 
 const mockCreateConsumeNotesProposal = jest.fn();
+const mockCreateClaimPacketConsumeProposal = jest.fn();
+const mockCreatePswapCancelProposal = jest.fn();
 const mockNotesClaimedByAccount = jest.fn();
 const mockSign = jest.fn();
 const mockService = {
   guardianEndpoint: 'https://guardian.test',
   priorCandidateState: jest.fn(async () => 'settled'),
   createConsumeNotesProposal: (...a: unknown[]) => mockCreateConsumeNotesProposal(...a),
+  createClaimPacketConsumeProposal: (...a: unknown[]) => mockCreateClaimPacketConsumeProposal(...a),
+  createPswapCancelProposal: (...a: unknown[]) => mockCreatePswapCancelProposal(...a),
   notesClaimedByAccount: () => mockNotesClaimedByAccount(),
   signAndCreateTransactionRequest: (...a: unknown[]) => mockSign(...a),
   abandonCandidate: jest.fn(async () => {}),
@@ -281,5 +285,86 @@ describe('request_note_consumed during proposal creation', () => {
 
     expect(row?.status).toBe(ITransactionStatus.Failed);
     expect(mockGetInputNoteDetails).not.toHaveBeenCalled();
+  });
+
+  it('fails Red Packet claim and reclaim rows immediately on request_note_consumed without removal or requeue', async () => {
+    const packetLink = {
+      packId: 'pack-1',
+      slotIndex: 0,
+      noteId: '0xNOTE',
+      nullifierHex: '0xnull',
+      serialHex: '0xserial',
+      digestHex: '0xdigest',
+      amount: '5',
+      faucetId: 'native-faucet',
+      senderAccountId: 'sender',
+      secretWordHex: '0xsecret'
+    };
+    mockCreateClaimPacketConsumeProposal.mockRejectedValue(requestNoteConsumed());
+
+    const claimRow = await run(
+      claim({
+        id: 'packet-claim',
+        consumeEntryPoint: undefined,
+        delegateTransaction: false,
+        extraInputs: { claimPacketClaim: packetLink }
+      })
+    );
+    expect(claimRow?.status).toBe(ITransactionStatus.Failed);
+    expect(mockCreateClaimPacketConsumeProposal).toHaveBeenCalledTimes(1);
+    expect(mockCreateConsumeNotesProposal).not.toHaveBeenCalled();
+    expect(mockGetInputNoteDetails).not.toHaveBeenCalled();
+    expect(mockNotesClaimedByAccount).not.toHaveBeenCalled();
+
+    const reclaimRow = await run(
+      claim({
+        id: 'packet-reclaim',
+        consumeEntryPoint: undefined,
+        extraInputs: { claimPacketReclaimSlots: [{ ...packetLink, isReclaim: true }] }
+      })
+    );
+    expect(reclaimRow?.status).toBe(ITransactionStatus.Failed);
+    expect(mockCreateClaimPacketConsumeProposal).toHaveBeenCalledTimes(2);
+    expect(mockCreateConsumeNotesProposal).not.toHaveBeenCalled();
+    expect(mockGetInputNoteDetails).not.toHaveBeenCalled();
+    expect(mockNotesClaimedByAccount).not.toHaveBeenCalled();
+  });
+
+  it('fails Miden Name, dApp-granted and PSWAP reclaim rows immediately on request_note_consumed', async () => {
+    mockCreateConsumeNotesProposal.mockRejectedValue(requestNoteConsumed());
+    mockCreatePswapCancelProposal.mockRejectedValue(requestNoteConsumed());
+
+    const nameRow = await run(
+      claim({
+        id: 'miden-name',
+        consumeEntryPoint: undefined,
+        extraInputs: { midenNameClaim: { label: 'alice', registerTxId: 'reg-1' } }
+      })
+    );
+    expect(nameRow?.status).toBe(ITransactionStatus.Failed);
+    expect(mockCreateConsumeNotesProposal).toHaveBeenLastCalledWith(['0xNOTE']);
+
+    const dappGranted = await run(
+      claim({
+        id: 'dapp-granted',
+        consumeEntryPoint: 'auto_consume',
+        dappOrigins: ['https://dapp.example']
+      })
+    );
+    expect(dappGranted?.status).toBe(ITransactionStatus.Failed);
+    expect(mockCreateConsumeNotesProposal).toHaveBeenLastCalledWith(['0xNOTE']);
+
+    const pswapReclaim = await run(
+      claim({
+        id: 'pswap-reclaim',
+        consumeEntryPoint: 'swap_settlement',
+        requestBytes: new Uint8Array([1, 2, 3]),
+        extraInputs: { swapOrderTxId: 'swap-1', swapSettleKind: 'reclaim' }
+      })
+    );
+    expect(pswapReclaim?.status).toBe(ITransactionStatus.Failed);
+    expect(mockCreatePswapCancelProposal).toHaveBeenCalledTimes(1);
+    expect(mockGetInputNoteDetails).not.toHaveBeenCalled();
+    expect(mockNotesClaimedByAccount).not.toHaveBeenCalled();
   });
 });
