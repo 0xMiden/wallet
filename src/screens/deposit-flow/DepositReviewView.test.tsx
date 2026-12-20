@@ -116,6 +116,15 @@ describe('DepositReviewView', () => {
     expect(screen.getByTestId('deposit-review-hero')).not.toHaveTextContent('depositFlowUsdEstimate');
   });
 
+  it.each<DepositFee>([
+    { kind: 'none' },
+    { kind: 'rate', text: '0.3%' }
+  ])('keeps the logo on You send and hides it on Bridge fee when bridgeFee is $kind', bridgeFee => {
+    render(<DepositReviewView {...props({ bridgeFee })} />);
+    expect(screen.getByTestId('deposit-review-send').querySelector('[data-testid^="logo-"]')).not.toBeNull();
+    expect(screen.getByTestId('deposit-review-fee').querySelector('[data-testid^="logo-"]')).toBeNull();
+  });
+
   it('warns only when the fee is more than 5% of the deposit', () => {
     const { rerender } = render(<DepositReviewView {...props({ feeShare: 0.05 })} />);
     expect(screen.queryByTestId('deposit-review-high-fee')).not.toBeInTheDocument();

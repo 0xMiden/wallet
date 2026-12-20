@@ -165,7 +165,7 @@ export const DepositReviewView: React.FC<DepositReviewViewProps> = ({
         <DepositFactCard data-testid="deposit-review-facts">
           <DepositFactRow
             label={t('depositFlowYouSend')}
-            token={bridgeFee.kind === 'amount' ? { faucetId: sourceToken.logoFaucetId } : undefined}
+            token={{ faucetId: sourceToken.logoFaucetId }}
             data-testid="deposit-review-send"
           >
             {sendText}
@@ -175,7 +175,7 @@ export const DepositReviewView: React.FC<DepositReviewViewProps> = ({
           </DepositFactRow>
           <DepositFactRow
             label={t('depositFlowBridgeFee')}
-            token={{ faucetId: sourceToken.logoFaucetId }}
+            token={bridgeFee.kind === 'amount' ? { faucetId: sourceToken.logoFaucetId } : undefined}
             data-testid="deposit-review-fee"
           >
             <DepositFeeValue fee={bridgeFee} symbol={sourceToken.symbol} />
