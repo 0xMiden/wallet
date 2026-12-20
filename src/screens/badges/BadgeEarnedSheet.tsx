@@ -9,7 +9,7 @@ import { useHideForegroundDappWhileOpen } from 'app/providers/DappBrowserProvide
 import { resolveRootView } from 'app/root-view';
 import { Button, ButtonVariant } from 'components/ui/Button';
 import { Pill } from 'components/ui/Pill';
-import { easings, springs, useMotion } from 'lib/animation';
+import { easings } from 'lib/animation';
 import { ISSUABLE_BADGES } from 'lib/badges/evidence';
 import { markBadgesViewed } from 'lib/badges/progress';
 import { BADGE_SEEN_STORAGE_KEY, readEarnedBadges, type BadgeId } from 'lib/badges/types';
@@ -110,7 +110,6 @@ const Burst: FC = () => (
 /** The badge as it unlocks: greyed and locked, then the lock falls away, the art colours in and the burst plays. */
 const UnlockingMedallion: FC<{ badge: BadgeDefinition }> = ({ badge }) => {
   const reduce = useReducedMotion();
-  const pop = useMotion(springs.magnetic);
   if (reduce) {
     return (
       <span className="relative mx-auto block size-33 rounded-full bg-accent-tint">
@@ -123,7 +122,7 @@ const UnlockingMedallion: FC<{ badge: BadgeDefinition }> = ({ badge }) => {
       className="relative mx-auto block size-33 rounded-full bg-accent-tint"
       initial={{ scale: 1 }}
       animate={{ scale: [1, 0.9, 1] }}
-      transition={{ ...pop, delay: UNLOCK_AT - 0.05 }}
+      transition={{ duration: 0.35, times: [0, 0.4, 1], ease: easings.easeOutCubic, delay: UNLOCK_AT - 0.05 }}
     >
       {badge.art ? (
         <motion.img
