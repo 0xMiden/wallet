@@ -315,7 +315,7 @@ describe('MidenClientInterface', () => {
         clientRole: 'primary'
       });
     }
-    // A trap adds its memory evidence; outside an isolated extension page both read as unavailable.
+    // A trap adds its memory evidence; outside an isolated extension page shared probes and views read as unavailable.
     const trap = new WebAssembly.RuntimeError('unreachable');
     createMock.mockRejectedValueOnce(trap);
     await expect(MidenClientInterface.create({ useWorker: true })).rejects.toBe(trap);
@@ -325,7 +325,47 @@ describe('MidenClientInterface', () => {
       workerMode: 'enabled',
       clientRole: 'primary',
       sharedMemoryProbe: 'unavailable',
-      extensionViews: 'unavailable'
+      nonSharedMemoryProbe: 'grew',
+      sharedSmallMemoryProbe: 'unavailable',
+      extensionViews: 'unavailable',
+      currentExtensionView: 'unavailable',
+      offscreenViewOpen: 'unavailable'
+    });
+    // Worker-deserialized RuntimeError (plain Error with name "RuntimeError") gets startup evidence only when useWorker is true.
+    const workerTrap = new Error('unreachable');
+    workerTrap.name = 'RuntimeError';
+    createMock.mockRejectedValueOnce(workerTrap);
+    await expect(MidenClientInterface.create({ useWorker: true })).rejects.toBe(workerTrap);
+    expect(snapshotCrashDiagnostics(workerTrap)).toEqual({
+      operation: 'sdk_initialize',
+      stage: 'client_create',
+      workerMode: 'enabled',
+      clientRole: 'primary',
+      sharedMemoryProbe: 'unavailable',
+      nonSharedMemoryProbe: 'grew',
+      sharedSmallMemoryProbe: 'unavailable',
+      extensionViews: 'unavailable',
+      currentExtensionView: 'unavailable',
+      offscreenViewOpen: 'unavailable'
+    });
+    const nonWorkerSpoof = new Error('unreachable');
+    nonWorkerSpoof.name = 'RuntimeError';
+    createMock.mockRejectedValueOnce(nonWorkerSpoof);
+    await expect(MidenClientInterface.create({ useWorker: false })).rejects.toBe(nonWorkerSpoof);
+    expect(snapshotCrashDiagnostics(nonWorkerSpoof)).toEqual({
+      operation: 'sdk_initialize',
+      stage: 'client_create',
+      workerMode: 'disabled',
+      clientRole: 'primary'
+    });
+    const workerPlainError = new Error('unreachable');
+    createMock.mockRejectedValueOnce(workerPlainError);
+    await expect(MidenClientInterface.create({ useWorker: true })).rejects.toBe(workerPlainError);
+    expect(snapshotCrashDiagnostics(workerPlainError)).toEqual({
+      operation: 'sdk_initialize',
+      stage: 'client_create',
+      workerMode: 'enabled',
+      clientRole: 'primary'
     });
     createMock.mockClear();
     const insertKeyCallback = jest.fn();
