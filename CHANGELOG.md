@@ -2,9 +2,10 @@
 
 ## 1.19.6 (TBD)
 
-- [FIX][all] Avoid reloading unchanged Guardian account storage during proposal and signature checks (#2557).
+- [FIX][extension] Show the Options page heading again: it asked for a translation key no locale has, so it rendered empty, and the key-coverage check now reads `getMessage` calls too.
 - [FIX][mobile][desktop] Protect the device-wrapped vault key (iOS, macOS) and hot key (iOS, Android) with symmetric keys only: a Keychain item on iOS and macOS and a Keystore AES-256-GCM key on Android replace the Secure Enclave P-256 and Keystore RSA-2048 wraps. A wallet moves to the new format at unlock, with no action from the user.
 - [FIX][all] Wait for uncached token-list and bridge-config pricing readiness and require explicit approval when pricing data is unavailable or a spend uses a basket token during spending-limit checks (#2668).
+- [FIX][all] Pause wallet actions when local storage is unavailable and rebuild the account from verified recovery data kept outside IndexedDB.
 - [FIX][all] Preserve the cached token list across wallet recovery and resets, and allow re-fetching in an open session if the cache is removed (#2664).
 - [FIX][all] Show held peer swap paybacks in Pending Activity with their received amount, wait explanation, claimable time, and countdown instead of hiding them during the 10-minute cross-device hold (#2665).
 - [FIX][ci] Reconcile the mainnet nightly native round trip failure in run 49984721311 and the reclaimed Epoch 49884307688 collateral note it consumed.
@@ -22,6 +23,7 @@
 - [CHORE][all] Update the Epoch Intents SDK to 2.3.0, which submits gasless relay calls as jobs and polls for their result.
 
 - [CHANGE][ci] Reduce E2E runner spend by gating PR iOS simulator runs to native/iOS changes, reusing recent exact-SHA green runs in Release E2E, sharing `ios-e2e-app-v3` simulator build caches across iOS workflows, and moving public-testnet Chrome suites onto `ubuntu-latest`.
+- [FIX][all] Avoid reloading unchanged Guardian account storage during proposal and signature checks (#2557).
 
 ## 1.19.5 (2026-12-15)
 

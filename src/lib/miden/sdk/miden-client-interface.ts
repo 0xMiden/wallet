@@ -127,7 +127,7 @@ import {
   readWasmHandle,
   rethrowTrapOrKill
 } from './sdk-error-code';
-import { sdkStoreNameFor } from './store-name';
+import { pinSdkRecoveryStore, sdkStoreNameFor } from './store-name';
 import { readSubmitEvidence } from './submit-evidence';
 import { bindFeeFaucetClientScope, syncAndRecordFeeFaucet } from './sync-and-record-fee-faucet';
 import { awaitTestConsumeAuthorization } from './test-consume-authorization';
@@ -170,6 +170,7 @@ import {
   reclaimDisabledP2ideTarget,
   resolveSendReclaimHeight
 } from '../helpers';
+import { WalletStorageUnavailableError } from '../storage-health';
 
 /** Construct a lock/client-replacement poison error tagged as lock-evicted for pre-submit tracking. */
 const evictedPoisonError = (message: string): WasmClientPoisonedError => {
@@ -619,6 +620,12 @@ type RealmReader = {
 };
 let realmReader: RealmReader | undefined;
 
+export function useSdkRecoveryStore(rpcUrl: string, usesCedarStore: boolean): void {
+  pinSdkRecoveryStore(rpcUrl, usesCedarStore);
+  // An in-flight operation can still own the displaced reader.
+  realmReader = undefined;
+}
+
 /**
  * The ONE raw reader client each realm uses (issue #868): the consumability
  * read and the guardian PSWAP request build both go through it.
@@ -784,7 +791,7 @@ export class MidenClientInterface {
     client: MidenClient,
     network: string,
     liveness: ClientLiveness = { disposed: false },
-    scope = cacheScope()
+    private readonly scope = cacheScope()
   ) {
     this.client = client;
     this.network = network;
@@ -818,7 +825,17 @@ export class MidenClientInterface {
       const feeFaucetId = getEffectiveFeeFaucetId();
       const proverUrl = getEffectiveProverUrl();
       const storeName = await sdkStoreNameFor(rpcUrl);
+      const { reportSdkStorageFailure } = await import('./storage-recovery-bridge');
+      const storageRecovery = {
+        indexedDb: {
+          durability: 'strict' as const,
+          onFailure: () => {
+            if (!liveness.disposed) void reportSdkStorageFailure();
+          }
+        }
+      };
       const midenClient = await MidenClient.create({
+        ...storageRecovery,
         rpcUrl,
         ...(storeName ? { storeName } : {}),
         noteTransportUrl,
@@ -1628,18 +1645,86 @@ export class MidenClientInterface {
    * details commitment, not a note ID. A dApp's `requestConsume` accepts it
    * once a sync has committed the note ({@link getDetailsCommitmentMatches}, #1389).
    */
-  async importNoteBytes(noteBytes: Uint8Array, hold: WasmLockHold): Promise<string> {
+  private assertNoteImportCurrent(hold: WasmLockHold): void {
+    assertWasmHoldCurrent(hold, 'during note import');
+    if (this.isDisposed) throw new WasmClientPoisonedError('watchdog', new Error('note import client was replaced'));
+    if (cacheScope() !== this.scope) throw new WalletStorageUnavailableError();
+  }
+
+  private freeBorrowedNoteFile(noteFile: NoteFile, hold: WasmLockHold, rethrowTrap = false): void {
     try {
-      const noteFile = deserializeNoteFileOrNote(noteBytes);
+      noteFile.free();
+    } catch (cleanupError) {
+      if (cleanupError instanceof WebAssembly.RuntimeError) {
+        retireWasmClientForCaughtTrap(hold, cleanupError);
+        if (rethrowTrap) throw cleanupError;
+      }
+    }
+  }
+
+  private async retainNoteFileBeforeImport(
+    noteFile: NoteFile,
+    rpcUrl: string,
+    opId: string | undefined,
+    hold: WasmLockHold
+  ): Promise<void> {
+    if (noteFile.noteType() === 'NoteId') return;
+    const bytes = noteFile.serialize();
+    const { retainIncomingNotes } = await import('./storage-recovery-bridge');
+    this.assertNoteImportCurrent(hold);
+    try {
+      await retainIncomingNotes({ notes: [bytes] }, rpcUrl, opId);
+    } catch (error) {
+      if (error instanceof WebAssembly.RuntimeError) retireWasmClientForCaughtTrap(hold, error);
+      rethrowTrapOrKill(error);
+      if (error instanceof WalletStorageUnavailableError) throw error;
+      throw new WalletStorageUnavailableError({ cause: error });
+    }
+    this.assertNoteImportCurrent(hold);
+  }
+
+  async importNoteBytes(
+    noteBytes: Uint8Array,
+    hold: WasmLockHold,
+    { quarantinedSimulation = false, opId }: { quarantinedSimulation?: boolean; opId?: string } = {}
+  ): Promise<string> {
+    let noteFile: NoteFile | undefined;
+    let primaryError = false;
+    try {
+      this.assertNoteImportCurrent(hold);
+      const rpcUrl = getEffectiveRpcUrl();
+      noteFile = deserializeNoteFileOrNote(noteBytes);
+      if (quarantinedSimulation) {
+        const commitment = typeof noteFile.detailsCommitment === 'function' ? noteFile.detailsCommitment() : undefined;
+        const noteIdHandle = typeof noteFile.noteId === 'function' ? noteFile.noteId() : undefined;
+        const noteId =
+          noteIdHandle == null
+            ? undefined
+            : typeof noteIdHandle === 'string'
+              ? noteIdHandle
+              : readWasmHandle(noteIdHandle, id => id.toString());
+        if (commitment) {
+          const { quarantineNoteDetailsCommitments } = await import('../note-quarantine');
+          this.assertNoteImportCurrent(hold);
+          await quarantineNoteDetailsCommitments([{ commitment, noteId }]);
+          this.assertNoteImportCurrent(hold);
+        }
+      } else {
+        await this.retainNoteFileBeforeImport(noteFile, rpcUrl, opId, hold);
+      }
+
       // String(...) tolerates both return shapes across the 0.15 alpha line:
       // alpha.4 resolves a NoteId object, current `next` resolves the hex
       // string directly.
       return String(await this.client.notes.import(noteFile));
     } catch (error) {
+      primaryError = true;
       // A trap from either deserialize, the fallback's conversion or the import: this hold's callers catch a
       // note's failure and go on, so the lock may never see it.
       if (error instanceof WebAssembly.RuntimeError) retireWasmClientForCaughtTrap(hold, error);
       throw error;
+    } finally {
+      if (noteFile) this.freeBorrowedNoteFile(noteFile, hold, !primaryError);
     }
   }
 
@@ -1672,7 +1757,8 @@ export class MidenClientInterface {
     encoded: string,
     accountId: string,
     noteId: string,
-    hold: WasmLockHold
+    hold: WasmLockHold,
+    opId?: string
   ): Promise<void> {
     const summary = TransactionSummary.deserialize(new Uint8Array(Buffer.from(encoded, 'base64')));
     try {
@@ -1698,7 +1784,7 @@ export class MidenClientInterface {
         }
         if (!note || note.recipient().script().root().toHex() !== p2ideRoot) continue;
         if (note.metadata().sender().toString() !== owner) continue;
-        const result = await this.importRecoveryNoteBytes([note.serialize()], hold);
+        const result = await this.importRecoveryNoteBytes([note.serialize()], hold, opId);
         if (result.failures > 0) throw new Error('Could not import a recovered P2IDE note');
       }
     } catch (error) {
@@ -1720,9 +1806,11 @@ export class MidenClientInterface {
 
   async importRecoveryNoteBytes(
     proposalNoteBytes: Uint8Array[],
-    hold: WasmLockHold
+    hold: WasmLockHold,
+    opId?: string
   ): Promise<{ imported: number; failures: number }> {
-    const rpc = new RpcClient(new Endpoint(getEffectiveRpcUrl()));
+    const rpcUrl = getEffectiveRpcUrl();
+    const rpc = new RpcClient(new Endpoint(rpcUrl));
     let imported = 0;
     let failures = 0;
 
@@ -1778,10 +1866,21 @@ export class MidenClientInterface {
         const inputNote = inclusionProof
           ? InputNote.authenticated(note, inclusionProof)
           : InputNote.unauthenticated(note);
-        await this.client.notes.import(NoteFile.fromInputNote(inputNote));
+        const noteFile = NoteFile.fromInputNote(inputNote);
+        let primaryError = false;
+        try {
+          await this.retainNoteFileBeforeImport(noteFile, rpcUrl, opId, hold);
+          await this.client.notes.import(noteFile);
+        } catch (error) {
+          primaryError = true;
+          throw error;
+        } finally {
+          this.freeBorrowedNoteFile(noteFile, hold, !primaryError);
+        }
         imported++;
       } catch (error) {
         rethrowClientFault(error, hold);
+        if (error instanceof WalletStorageUnavailableError) throw error;
         failures++;
         console.warn('[GuardianRecovery] Failed to import one proposal note:', error);
       }
@@ -1882,12 +1981,15 @@ export class MidenClientInterface {
     accountId: string,
     blockFrom: number,
     blockTo: number,
-    noteOffset = 0
+    noteOffset = 0,
+    hold: WasmLockHold,
+    opId?: string
   ): Promise<RecoveryRangeResult> {
-    const rpc = new RpcClient(new Endpoint(getEffectiveRpcUrl()));
+    const rpcUrl = getEffectiveRpcUrl();
+    const rpc = new RpcClient(new Endpoint(rpcUrl));
     const accountSdkId = walletAccountIdToSdk(accountId);
     const noteTag = Address.fromAccountId(accountSdkId).toNoteTag();
-    return this.recoverPublicNotesInRange(rpc, noteTag, blockFrom, blockTo, noteOffset);
+    return this.recoverPublicNotesInRange(rpc, rpcUrl, noteTag, blockFrom, blockTo, noteOffset, hold, opId);
   }
 
   /**
@@ -1933,10 +2035,13 @@ export class MidenClientInterface {
 
   private async recoverPublicNotesInRange(
     rpc: RpcClient,
+    rpcUrl: string,
     noteTag: ReturnType<Address['toNoteTag']>,
     blockFrom: number,
     blockTo: number,
-    noteOffset: number
+    noteOffset: number,
+    hold: WasmLockHold,
+    opId?: string
   ): Promise<RecoveryRangeResult> {
     const span = blockTo - blockFrom + 1;
     const splittable = span > MidenClientInterface.MIN_SPLIT_SPAN_BLOCKS;
@@ -2027,11 +2132,21 @@ export class MidenClientInterface {
           continue;
         }
         try {
-          await this.client.notes.import(NoteFile.fromInputNote(inputNote));
+          const noteFile = NoteFile.fromInputNote(inputNote);
+          let primaryError = false;
+          try {
+            await this.retainNoteFileBeforeImport(noteFile, rpcUrl, opId, hold);
+            await this.client.notes.import(noteFile);
+          } catch (error) {
+            primaryError = true;
+            throw error;
+          } finally {
+            this.freeBorrowedNoteFile(noteFile, hold, !primaryError);
+          }
           imported++;
         } catch (error) {
           // A trap or a kill (an eviction, a terminated client) ends the range; the lock this runs under retires a trap.
-          if (isClientFault(error)) throw error;
+          if (isClientFault(error) || error instanceof WalletStorageUnavailableError) throw error;
           failures++;
           console.warn('[GuardianRecovery] Failed to import one public note:', error);
         }
@@ -2399,7 +2514,8 @@ export class MidenClientInterface {
     accountId: string,
     slots: readonly IConsumeClaimPacketLink[],
     secretWordBytes32?: Uint8Array,
-    assertLive: AssertLive = noAssertLive
+    assertLive: AssertLive = noAssertLive,
+    opId?: string
   ): Promise<Uint8Array> {
     const rpcClient = this.network !== 'mock' ? new RpcClient(new Endpoint(getEffectiveRpcUrl())) : undefined;
     try {
@@ -2432,7 +2548,8 @@ export class MidenClientInterface {
           reconstructed,
           createdAtBlock: link.createdAtBlock,
           rpcClient,
-          assertLive
+          assertLive,
+          opId
         });
         assertLive('after importing reconstructed claim packet note');
         importedAny = true;
@@ -2860,6 +2977,8 @@ export class MidenClientInterface {
   ): Promise<TransactionResult> {
     const proof = await attempt.proveInWorker(executed.result);
     // Read under the hold that executed and proved it, before the stamp, so the evidence rides the stamp (#1081).
+    // The submitting callback now waits on the submit gate, so the hold is checked again after it returns and
+    // immediately before the proof is submitted.
     if (onStage) {
       await onStage('submitting', {
         evidence: {
@@ -3050,13 +3169,13 @@ export class MidenClientInterface {
       if (attempt.evicted()) {
         throw evictedPoisonError('operation abandoned after offscreen prove or submit gate');
       }
-      beforeSubmit?.();
-      // Point of no return — see the identical mark on the inline send path.
-      attempt.markSubmitting();
       await access._withInnerWebClient(async inner => {
         if (attempt.evicted()) {
           throw evictedPoisonError('operation abandoned while acquiring offscreen submit client');
         }
+        beforeSubmit?.();
+        // Point of no return — see the identical mark on the inline send path.
+        attempt.markSubmitting();
         recordProveTiming('proveLocallyViaOffscreen inside SDK lock; submit');
         const height = await inner.submitProvenTransaction(proven, txResult);
         recordProveTiming(`proveLocallyViaOffscreen submit returned height=${height}; applying`);

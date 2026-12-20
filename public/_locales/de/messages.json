@@ -17994,5 +17994,51 @@
         "content": "$1"
       }
     }
+  },
+  "storageRecoveryTitle": {
+    "message": "Wallet-Speicher nicht verfügbar",
+    "englishSource": "Wallet storage unavailable"
+  },
+  "storageRecoveryDescription": {
+    "message": "Bread konnte Ihre Wallet-Daten auf diesem Gerät nicht lesen. Guthaben und Wallet-Aktionen sind pausiert, bis die Wiederherstellung überprüft wurde.",
+    "englishSource": "Bread could not read your wallet data on this device. Balances and wallet actions are paused until recovery is verified."
+  },
+  "storageRecoveryRebuild": {
+    "message": "Aus Wiederherstellungsdaten neu aufbauen",
+    "englishSource": "Rebuild from recovery data"
+  },
+  "storageRecoveryWorking": {
+    "message": "Gespeicherte Wallet-Daten werden geprüft…",
+    "englishSource": "Checking retained wallet data…"
+  },
+  "storageRecoveryVerified": {
+    "message": "Wallet-Speicher wiederhergestellt",
+    "englishSource": "Wallet storage recovered"
+  },
+  "storageRecoveryFailed": {
+    "message": "Der Wallet-Speicher konnte nicht überprüft werden. Geben Sie bei Bedarf Speicherplatz frei und versuchen Sie es erneut. Wallet-Aktionen bleiben pausiert.",
+    "englishSource": "Could not verify wallet storage. Free up disk space if needed, then try again. Wallet actions remain paused."
+  },
+  "storageRecoveryUnlockOptions": {
+    "message": "Zurück zu den Entsperroptionen",
+    "englishSource": "Return to unlock options"
+  },
+  "storageRecoveryProgress": {
+    "message": "$verifiedAccounts$ von $expectedAccounts$ Konten und $verifiedNotes$ von $expectedNotes$ Notes überprüft.",
+    "englishSource": "Verified $verifiedAccounts$ of $expectedAccounts$ accounts and $verifiedNotes$ of $expectedNotes$ notes.",
+    "placeholders": {
+      "verifiedaccounts": {
+        "content": "$1"
+      },
+      "expectedaccounts": {
+        "content": "$2"
+      },
+      "verifiednotes": {
+        "content": "$3"
+      },
+      "expectednotes": {
+        "content": "$4"
+      }
+    }
   }
 }

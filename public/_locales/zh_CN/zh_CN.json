@@ -3769,5 +3769,13 @@
   "proposalCommitmentLabel": "提案承诺",
   "peerSwapPaybackHoldNotice": "$time$ 之后可在此个人资料中领取",
   "peerSwapPaybackHoldDescription": "此掉期付款正在等待，以便下单的设备或个人资料可以优先领取。",
-  "peerSwapPaybackHoldHint": "此掉期付款正在等待，以便下单的设备或个人资料可以优先领取。$time$ 之后可在此个人资料中领取。"
+  "peerSwapPaybackHoldHint": "此掉期付款正在等待，以便下单的设备或个人资料可以优先领取。$time$ 之后可在此个人资料中领取。",
+  "storageRecoveryTitle": "钱包存储不可用",
+  "storageRecoveryDescription": "Bread 无法读取此设备上的钱包数据。在恢复得到验证之前，余额和钱包操作已暂停。",
+  "storageRecoveryRebuild": "从恢复数据重建",
+  "storageRecoveryWorking": "正在检查保留的钱包数据…",
+  "storageRecoveryVerified": "钱包存储已恢复",
+  "storageRecoveryFailed": "无法验证钱包存储。如有需要，请释放磁盘空间后重试。钱包操作仍处于暂停状态。",
+  "storageRecoveryUnlockOptions": "返回解锁选项",
+  "storageRecoveryProgress": "已验证 $verifiedAccounts$ / $expectedAccounts$ 个账户和 $verifiedNotes$ / $expectedNotes$ 条票据。"
 }

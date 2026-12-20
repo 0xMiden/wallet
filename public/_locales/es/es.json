@@ -3761,5 +3761,13 @@
   "proposalCommitmentLabel": "Compromiso con la propuesta",
   "peerSwapPaybackHoldNotice": "Reclamable en este perfil tras $time$",
   "peerSwapPaybackHoldDescription": "Este pago de swap está en espera para que el dispositivo o perfil que realizó la orden pueda reclamarlo primero.",
-  "peerSwapPaybackHoldHint": "Este pago de swap está en espera para que el dispositivo o perfil que realizó la orden pueda reclamarlo primero. Reclamable en este perfil tras $time$."
+  "peerSwapPaybackHoldHint": "Este pago de swap está en espera para que el dispositivo o perfil que realizó la orden pueda reclamarlo primero. Reclamable en este perfil tras $time$.",
+  "storageRecoveryTitle": "Almacenamiento de la wallet no disponible",
+  "storageRecoveryDescription": "Bread no pudo leer los datos de tu wallet en este dispositivo. Los saldos y las acciones de la wallet están en pausa hasta que se verifique la recuperación.",
+  "storageRecoveryRebuild": "Reconstruir desde los datos de recuperación",
+  "storageRecoveryWorking": "Comprobando los datos conservados de la wallet…",
+  "storageRecoveryVerified": "Almacenamiento de la wallet recuperado",
+  "storageRecoveryFailed": "No se pudo verificar el almacenamiento de la wallet. Libera espacio en disco si es necesario e inténtalo de nuevo. Las acciones de la wallet siguen en pausa.",
+  "storageRecoveryUnlockOptions": "Volver a las opciones de desbloqueo",
+  "storageRecoveryProgress": "Verificadas $verifiedAccounts$ de $expectedAccounts$ cuentas y $verifiedNotes$ de $expectedNotes$ notas."
 }

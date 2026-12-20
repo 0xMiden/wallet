@@ -3769,5 +3769,13 @@
   "proposalCommitmentLabel": "提案承諾",
   "peerSwapPaybackHoldNotice": "$time$ 後可在此個人資料中領取",
   "peerSwapPaybackHoldDescription": "此筆交換付款正在等待中，以便下單的裝置或個人資料可以優先領取。",
-  "peerSwapPaybackHoldHint": "此筆交換付款正在等待中，以便下單的裝置或個人資料可以優先領取。$time$ 後可在此個人資料中領取。"
+  "peerSwapPaybackHoldHint": "此筆交換付款正在等待中，以便下單的裝置或個人資料可以優先領取。$time$ 後可在此個人資料中領取。",
+  "storageRecoveryTitle": "錢包儲存空間無法使用",
+  "storageRecoveryDescription": "Bread 無法讀取此裝置上的錢包資料。在復原通過驗證前，餘額與錢包操作已暫停。",
+  "storageRecoveryRebuild": "從復原資料重建",
+  "storageRecoveryWorking": "正在檢查保留的錢包資料…",
+  "storageRecoveryVerified": "錢包儲存空間已復原",
+  "storageRecoveryFailed": "無法驗證錢包儲存空間。如有需要，請釋放磁碟空間後重試。錢包操作仍處於暫停狀態。",
+  "storageRecoveryUnlockOptions": "返回解鎖選項",
+  "storageRecoveryProgress": "已驗證 $verifiedAccounts$ / $expectedAccounts$ 個帳戶及 $verifiedNotes$ / $expectedNotes$ 筆票據。"
 }

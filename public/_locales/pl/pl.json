@@ -3764,5 +3764,13 @@
   "proposalCommitmentLabel": "Zobowiązanie dotyczące propozycji",
   "peerSwapPaybackHoldNotice": "Do odbioru w tym profilu po $time$",
   "peerSwapPaybackHoldDescription": "Ta wypłata ze swapa oczekuje, aby urządzenie lub profil, który złożył zlecenie, mógł odebrać ją jako pierwszy.",
-  "peerSwapPaybackHoldHint": "Ta wypłata ze swapa oczekuje, aby urządzenie lub profil, który złożył zlecenie, mógł odebrać ją jako pierwszy. Do odbioru w tym profilu po $time$."
+  "peerSwapPaybackHoldHint": "Ta wypłata ze swapa oczekuje, aby urządzenie lub profil, który złożył zlecenie, mógł odebrać ją jako pierwszy. Do odbioru w tym profilu po $time$.",
+  "storageRecoveryTitle": "Pamięć portfela niedostępna",
+  "storageRecoveryDescription": "Bread nie może odczytać danych portfela na tym urządzeniu. Salda i działania portfela są wstrzymane do czasu zweryfikowania odzyskiwania.",
+  "storageRecoveryRebuild": "Odbuduj z danych odzyskiwania",
+  "storageRecoveryWorking": "Sprawdzanie zachowanych danych portfela…",
+  "storageRecoveryVerified": "Pamięć portfela odzyskana",
+  "storageRecoveryFailed": "Nie udało się zweryfikować pamięci portfela. W razie potrzeby zwolnij miejsce na dysku i spróbuj ponownie. Działania portfela pozostają wstrzymane.",
+  "storageRecoveryUnlockOptions": "Wróć do opcji odblokowania",
+  "storageRecoveryProgress": "Zweryfikowano $verifiedAccounts$ z $expectedAccounts$ kont oraz $verifiedNotes$ z $expectedNotes$ notatek."
 }
