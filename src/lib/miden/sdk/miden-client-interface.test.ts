@@ -5114,17 +5114,21 @@ describe('MidenClientInterface', () => {
 
       const { MidenClientInterface } = await import('./miden-client-interface');
       const client = MidenClientInterface.fromClient(fakeMidenClient as any, 'testnet');
-      client.free();
 
       const err = await client
-        .sendTransaction({
-          accountId: 'sender',
-          secondaryAccountId: 'recip',
-          faucetId: 'faucet',
-          noteType: 'public' as any,
-          amount: BigInt(100),
-          extraInputs: {}
-        } as any)
+        .sendTransaction(
+          {
+            accountId: 'sender',
+            secondaryAccountId: 'recip',
+            faucetId: 'faucet',
+            noteType: 'public' as any,
+            amount: BigInt(100),
+            extraInputs: {}
+          } as any,
+          async stage => {
+            if (stage === 'proving') client.free();
+          }
+        )
         .catch((caught: unknown) => caught);
 
       expect(err).toMatchObject({ name: 'WasmClientPoisonedError' });
