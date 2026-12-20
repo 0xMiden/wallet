@@ -75,8 +75,10 @@ describe('installFetchInstrumentation - SDK 0.17 note-transport traffic', () => 
 
   it.each([
     ['https://rpc.mainnet.miden.io/miden.node.v1.NodeService/GetAccount', 'rpc'],
-    ['https://tx-prover.mainnet.miden.io/miden.remote_prover.v1.ProverService/Prove', 'prover']
-  ])('captures the mainnet request %s as %s', async (url, category) => {
+    ['https://tx-prover.mainnet.miden.io/miden.remote_prover.v1.ProverService/Prove', 'prover'],
+    ['https://transport.mainnet.miden.io/', 'transport'],
+    ['https://transport.miden.io/', 'transport']
+  ])('captures the deployed request %s as %s', async (url, category) => {
     await fetch(new Request(url, { method: 'POST', body: new Uint8Array([1]) }));
 
     const lines = capturedLines();
