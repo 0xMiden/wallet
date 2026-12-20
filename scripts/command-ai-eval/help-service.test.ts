@@ -1238,7 +1238,9 @@ describe('card selector', () => {
     ['my portfolio chart is stuck', true],
     ['portfolio performance shows an error', true],
     ['my holdings disappeared since march', true],
-    ['my balance is wrong this week', true]
+    ['my balance is wrong this week', true],
+    ['wrong one', false],
+    ['actually, wrong one', false]
   ])('sends a performance question to the selector only for a problem report: %j', (text, expected) => {
     expect(needsSelection('query_performance', text)).toBe(expected);
     expect(isLedgerProblem('query_performance', text)).toBe(expected);

@@ -269,14 +269,16 @@ const PROBLEM =
   /\b(?:can'?t|cannot|won'?t|doesn'?t|didn'?t|isn'?t|not(?!\s+<(?:ADDR|CONTACT|AMT|FIAT_AMT|TOKEN)_\d+>)|nothing|stuck|fail\w*|error|missing|disappear\w*|gone|lost|zero|nol|cero|z[eé]ro|empty|wrong|help|restor\w*)\b|--|\bwhere(?:'s| is| did)?\s+my\s+(?:money|funds?|balance|tokens?|coins?|payment)\b|\b(?:balance|wallet|account)\s+(?:is\s+)?(?:way\s+)?(?:lower|less|smaller|dropped|shrunk)\b|\bshows?\s+<AMT_\d+>\s+balance\b|\bbalance\s+shows?\s+<AMT_\d+>/i;
 const NEGATED_VALUE = `(?:the\\s+)?(?:${[...CHOICES, 'that', 'this', 'it'].join('|')}|<(?:ADDR|CONTACT|AMT|FIAT_AMT|TOKEN)_\\d+>)(?:\\s+one)?`;
 const NEGATED_CHOICE = new RegExp(
-  `^\\W*(?:actually\\s+|no[,\\s]+)?(?:not\\s+${NEGATED_VALUE}|wrong\\s+one)(?:[,\\s]+(?:use|make\\s+it|change\\s+to)\\s+${NEGATED_VALUE})?\\W*$`,
+  `^\\W*(?:(?:actually|no)[,\\s]+)?(?:not\\s+${NEGATED_VALUE}|wrong\\s+one)(?:[,\\s]+(?:use|make\\s+it|change\\s+to)\\s+${NEGATED_VALUE})?\\W*$`,
   'i'
 );
-const isProblem = (text: string): boolean => PROBLEM.test(text) && !NEGATED_CHOICE.test(text);
-export const isQuestionOrProblem = (text: string): boolean => QUESTION.test(text) || isProblem(text);
 // "lost", "down" or "not doing well" describe a performance question; only these report a problem with one.
 const STRONG_PROBLEM =
   /\b(?:error\w*|stuck|fail\w*|missing|disappear\w*|gone|wrong|broken|(?:can'?t|cannot|won'?t|doesn'?t|isn'?t|not) (?:load|show|open|update)\w*)\b|--/i;
+const isStrongProblem = (text: string): boolean => STRONG_PROBLEM.test(text) && !NEGATED_CHOICE.test(text);
+const isProblem = (text: string): boolean =>
+  (PROBLEM.test(text) || STRONG_PROBLEM.test(text)) && !NEGATED_CHOICE.test(text);
+export const isQuestionOrProblem = (text: string): boolean => QUESTION.test(text) || isProblem(text);
 // Safety or how-it-works questions mixed into a performance query still need help, never a bare performance card.
 const HELP_MIXED = /\b(?:safe(?:ty)?|risk(?:y|s)?|insured|how does|what is (?:a |an )?(?!my\b))\b/i;
 // The router often keeps its default period when a message names one of these, so the words decide.
@@ -327,6 +329,10 @@ const ASSISTANT_CAPABILITY_Q =
 const BREAD_CAPABILITY_Q =
   /\b(?:can|does|do|will)\s+bread\s+(?:produce|export|report|track|log|store|keep|block|freeze|reverse|recover|reset|insure|sell|charge|lock|unlock|delete|hide|list|support|allow|offer|have|work|run|see|read|view|access|know)\b/i;
 
+/** Whether a message asks about assistant/Bread capabilities or mixes a help topic into a query. */
+export const isCapabilityOrHelpMixed = (text: string): boolean =>
+  ASSISTANT_CAPABILITY_Q.test(text) || BREAD_CAPABILITY_Q.test(text) || HELP_MIXED.test(text);
+
 /** Whether the selector should check a router reply: every help pick and refusal, and a command worded as a question or a problem. */
 export function needsSelection(op: unknown, text: string): boolean {
   if (op === 'help' || op === 'explain') return true;
@@ -335,7 +341,7 @@ export function needsSelection(op: unknown, text: string): boolean {
   if (op === 'query_ledger') {
     return isProblem(text) || ASSISTANT_CAPABILITY_Q.test(text) || BREAD_CAPABILITY_Q.test(text);
   }
-  if (op === 'query_performance') return STRONG_PROBLEM.test(text) || HELP_MIXED.test(text);
+  if (op === 'query_performance') return isStrongProblem(text) || HELP_MIXED.test(text);
   if (op === 'cancel') return QUESTION.test(text);
   // Any other command becomes help only when it is worded as a question or a problem report.
   return ASKED_OPS.has(op) && isQuestionOrProblem(text);
@@ -344,7 +350,7 @@ export function needsSelection(op: unknown, text: string): boolean {
 /** Whether a ledger query reads as a report of a problem, which a balance figure does not answer. */
 export const isLedgerProblem = (op: unknown, text: string): boolean =>
   (op === 'query_ledger' && !QUESTION.test(text) && isProblem(text)) ||
-  (op === 'query_performance' && STRONG_PROBLEM.test(text));
+  (op === 'query_performance' && isStrongProblem(text));
 
 /** The selector's card ids, `null` to keep the router's action, or `undefined` for a reply it did not shape. */
 export function selectorPick(reply: unknown, data: HelpDataset): string[] | null | undefined {

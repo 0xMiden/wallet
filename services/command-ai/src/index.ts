@@ -21,6 +21,7 @@ import {
   SELECT_SCHEMA,
   actsAloneCards,
   bareActionIntent,
+  isCapabilityOrHelpMixed,
   isLedgerProblem,
   isQuestionOrProblem,
   isUnsupportedCommand,
@@ -615,10 +616,15 @@ export async function askModel(call: ModelCall): Promise<unknown> {
 }
 
 /** The provider's refusal of a reply its model could not fit to the schema. */
-async function isUnshapedReply(res: Response): Promise<boolean> {
+async function isUnshapedReply(res: Response, signal?: AbortSignal): Promise<boolean> {
   if (res.status !== 400) return false;
-  const data: unknown = await res.json().catch(() => null);
-  return isRecord(data) && isRecord(data.error) && data.error.code === 'json_validate_failed';
+  try {
+    const data: unknown = await res.json();
+    return isRecord(data) && isRecord(data.error) && data.error.code === 'json_validate_failed';
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    return false;
+  }
 }
 
 function normalizePerformanceWindow(output: Record<string, unknown>, text: string): void {
@@ -751,9 +757,9 @@ async function handleCompile(
     : helpPayload;
 
   // "No command found", for a reply the app must not get. The app shows it as an error and applies nothing.
-  const noCommand = (path: 'refused' | 'declined') => {
+  const noCommand = (path: 'refused' | 'declined', selector?: HelpTrace['selector']) => {
     console.warn(JSON.stringify({ event: `compile_${path}`, model }));
-    onTrace?.({ path, picked: [], unknownIds: [], served: null });
+    onTrace?.({ path, picked: [], unknownIds: [], served: null, ...(selector ? { selector } : {}) });
     return jsonResponse({ output: NO_COMMAND }, 200);
   };
 
@@ -763,53 +769,63 @@ async function handleCompile(
 
   const compileSnapshotOnly = async (
     targetSnapshot: Record<string, unknown>,
-    fromRefused = false
+    fromRefused = false,
+    selector?: HelpTrace['selector']
   ): Promise<Response> => {
     if (remainingMs() <= 0) {
-      if (fromRefused) return noCommand('refused');
+      if (fromRefused) return noCommand('refused', selector);
       throw new HttpError(504, 'service_unavailable', 'Compilation timed out.');
     }
-    const retryRes = await fetchImpl(GROQ_ENDPOINT, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${apiKey}`
-      },
-      body: JSON.stringify({
-        model,
-        messages: [
-          { role: 'system', content: `${commandPrompt}\n\n${SNAPSHOT_RULES}` },
-          { role: 'user', content: JSON.stringify({ snapshot: targetSnapshot, utterance: redactedText }) }
-        ],
-        temperature: 0.1,
-        reasoning_effort: reasoningEffort,
-        include_reasoning: false,
-        max_completion_tokens: 512,
-        stream: false,
-        response_format: {
-          type: 'json_schema',
-          json_schema: {
-            name: 'bread_command_intent',
-            strict: true,
-            schema: performance ? withPerformance(COMMAND_AI_JSON_SCHEMA) : COMMAND_AI_JSON_SCHEMA
+    let retryOutput: Record<string, unknown>;
+    try {
+      const retryRes = await fetchImpl(GROQ_ENDPOINT, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${apiKey}`
+        },
+        body: JSON.stringify({
+          model,
+          messages: [
+            { role: 'system', content: `${commandPrompt}\n\n${SNAPSHOT_RULES}` },
+            { role: 'user', content: JSON.stringify({ snapshot: targetSnapshot, utterance: redactedText }) }
+          ],
+          temperature: 0.1,
+          reasoning_effort: reasoningEffort,
+          include_reasoning: false,
+          max_completion_tokens: 512,
+          stream: false,
+          response_format: {
+            type: 'json_schema',
+            json_schema: {
+              name: 'bread_command_intent',
+              strict: true,
+              schema: performance ? withPerformance(COMMAND_AI_JSON_SCHEMA) : COMMAND_AI_JSON_SCHEMA
+            }
           }
-        }
-      }),
-      signal: controller.signal
-    });
-    if (retryRes.status === 429) {
-      throw new HttpError(429, 'rate_limited', 'Too many requests. Try again later.', {
-        'Retry-After': RATE_LIMIT_RETRY_S
+        }),
+        signal: controller.signal
       });
+      if (retryRes.status === 429) {
+        throw new HttpError(429, 'rate_limited', 'Too many requests. Try again later.', {
+          'Retry-After': RATE_LIMIT_RETRY_S
+        });
+      }
+      if (!retryRes.ok) {
+        if (await isUnshapedReply(retryRes, controller.signal)) return noCommand('refused', selector);
+        throw compilationFailed();
+      }
+      retryOutput = await readCompiledObject(retryRes);
+    } catch (error) {
+      if (error instanceof HttpError) throw error;
+      if (fromRefused && ((error instanceof Error && error.name === 'AbortError') || controller.signal.aborted)) {
+        return noCommand('refused', selector);
+      }
+      throw error;
     }
-    if (!retryRes.ok) {
-      if (await isUnshapedReply(retryRes)) return noCommand('refused');
-      throw compilationFailed();
-    }
-    const retryOutput = await readCompiledObject(retryRes);
-    if (keepsStaleId(retryOutput, targetSnapshot, redactedText)) return noCommand('declined');
+    if (keepsStaleId(retryOutput, targetSnapshot, redactedText)) return noCommand('declined', selector);
     if (performance) normalizePerformanceWindow(retryOutput, redactedText);
-    onTrace?.({ path: 'command', picked: [], unknownIds: [], served: null });
+    onTrace?.({ path: 'command', picked: [], unknownIds: [], served: null, ...(selector ? { selector } : {}) });
     return compiled(retryOutput, model);
   };
 
@@ -862,7 +878,7 @@ async function handleCompile(
     // immediately, and other replies fall back to the card selector.
     let refused = false;
     if (!res.ok) {
-      if (!(snapshot && helpContext === undefined) && (await isUnshapedReply(res))) {
+      if (!(snapshot && helpContext === undefined) && (await isUnshapedReply(res, controller.signal))) {
         if (helpContext === undefined) return noCommand('refused');
         if (isTypedReply(redactedText)) {
           return snapshot ? await compileSnapshotOnly(snapshot, true) : noCommand('refused');
@@ -897,7 +913,11 @@ async function handleCompile(
         : takeBack
           ? { result: { op: 'help', cards: takeBack } }
           : output;
-    const suppressUnknown = Boolean(snapshot) && !isQuestionOrProblem(redactedText);
+    const allowUnknown =
+      isQuestionOrProblem(redactedText) ||
+      isCapabilityOrHelpMixed(redactedText) ||
+      isLedgerProblem(routed.op, redactedText);
+    const suppressUnknown = Boolean(snapshot) && !allowUnknown;
     const rejectUnknown = (trace: HelpTrace): Response => {
       if (refused) return noCommand('refused');
       onTrace?.({ ...trace, path: 'unknown', served: null });
@@ -945,10 +965,7 @@ async function handleCompile(
       const cards =
         ids === null && isLedgerProblem(routed.op, redactedText)
           ? ['cannot_diagnose']
-          : !refused &&
-              effectiveIds === undefined &&
-              routed.op === 'unsupported' &&
-              !(snapshot && !isQuestionOrProblem(redactedText))
+          : !refused && effectiveIds === undefined && routed.op === 'unsupported' && !(snapshot && !allowUnknown)
             ? ['not_covered']
             : effectiveIds;
       if (cards) picked = { result: { op: 'help', cards } };
@@ -956,17 +973,21 @@ async function handleCompile(
     if (
       snapshot &&
       actionSelected &&
-      (refused || ((routed.op === 'help' || routed.op === 'unsupported') && !isQuestionOrProblem(redactedText)))
+      (refused || ((routed.op === 'help' || routed.op === 'unsupported') && !allowUnknown))
     ) {
-      return await compileSnapshotOnly(snapshot, refused);
+      return await compileSnapshotOnly(snapshot, refused, selector);
     }
-    if (refused && (selector !== 'card' || droppedUnknown)) return noCommand('refused');
+    if (refused && !bareAction && !takeBack && (selector !== 'card' || droppedUnknown)) return noCommand('refused');
     if (droppedUnknown) {
       onTrace?.({ path: 'unknown', picked: selectorPickedIds, unknownIds: [], served: null, selector: 'card' });
       return compiled(routed.op === 'help' ? NO_COMMAND : output, model);
     }
     let help = answerHelp(picked, redactedText, dataset);
-    if (snapshot && help.trace.path === 'placeholder') {
+    if (
+      snapshot &&
+      (help.trace.path === 'placeholder' ||
+        (!refused && !bareAction && !takeBack && routed.op === 'unsupported' && isTypedReply(redactedText)))
+    ) {
       return await compileSnapshotOnly(snapshot, false);
     }
     if (selector) help = { ...help, trace: { ...help.trace, selector } };
