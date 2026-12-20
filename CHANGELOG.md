@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.19.7 (TBD)
+
+- [FEAT][all] Add Burner Shield key derivation, IndexedDB v5.3 stores, shared bridge/tab types, and explore/badge schema support (#2658).
+
 ## 1.19.6 (2026-12-20)
 
 - [FIX][all] Skip full account reads during Guardian sync when the account is unchanged (#2556).

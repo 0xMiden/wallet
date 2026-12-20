@@ -1,7 +1,7 @@
 import { compareAccountIds } from 'lib/miden/activity/utils';
 import { ITransactionStatus, type ITransaction } from 'lib/miden/db/types';
 
-import { BADGE_EVIDENCE_TYPES, ISSUABLE_BADGES } from './evidence';
+import { BADGE_EVIDENCE_TYPES, hasDeliveredShieldFunding, ISSUABLE_BADGES } from './evidence';
 import { readEarnedBadges, type BadgeId } from './types';
 
 /** Read completed history without an SDK request or a current balance snapshot. */
@@ -67,6 +67,8 @@ export function badgesFromHistory(
           }, 0n);
           return received >= requested;
         }
+        case 'miniapp-explorer':
+          return hasDeliveredShieldFunding(row);
         default:
           return false;
       }

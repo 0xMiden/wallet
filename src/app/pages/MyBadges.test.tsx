@@ -75,8 +75,8 @@ it('does not award badges just because the account is on Mainnet', () => {
   mockNetworkId = 'mainnet';
   render(<MyBadges />);
   expect(screen.queryByText('badgesMainnetNoticeDescription')).not.toBeInTheDocument();
-  expect(screen.getAllByText('locked')).toHaveLength(3);
-  for (const id of ['first-receive', 'recovery-checked', 'miniapp-explorer']) {
+  expect(screen.getAllByText('locked')).toHaveLength(4);
+  for (const id of ['first-receive', 'recovery-checked']) {
     expect(within(screen.getByTestId(`badge-card-${id}`)).getByText('badgesStatComingSoon')).toBeInTheDocument();
   }
 });
@@ -90,8 +90,8 @@ it('returns to the profile through the shared back handler', () => {
 it('splits the set into earned, earnable and not-yet-available counts', () => {
   render(<MyBadges />);
   expect(screen.getByTestId('badges-stat-earned')).toHaveTextContent('0badgesStatEarned');
-  expect(screen.getByTestId('badges-stat-locked')).toHaveTextContent('3badgesStatLocked');
-  expect(screen.getByTestId('badges-stat-coming-soon')).toHaveTextContent('3badgesStatSoon');
+  expect(screen.getByTestId('badges-stat-locked')).toHaveTextContent('4badgesStatLocked');
+  expect(screen.getByTestId('badges-stat-coming-soon')).toHaveTextContent('2badgesStatSoon');
   expect(screen.queryByText('mainnetOnly')).not.toBeInTheDocument();
 });
 
@@ -99,8 +99,8 @@ it('counts an earned badge in the tiles', () => {
   mockEarned = ['first-deposit'];
   render(<MyBadges />);
   expect(screen.getByTestId('badges-stat-earned')).toHaveTextContent('1badgesStatEarned');
-  expect(screen.getByTestId('badges-stat-locked')).toHaveTextContent('2badgesStatLocked');
-  expect(screen.getByTestId('badges-stat-coming-soon')).toHaveTextContent('3badgesStatSoon');
+  expect(screen.getByTestId('badges-stat-locked')).toHaveTextContent('3badgesStatLocked');
+  expect(screen.getByTestId('badges-stat-coming-soon')).toHaveTextContent('2badgesStatSoon');
 });
 
 it('lists available badges first in the shared product order, independent of earned state', () => {
@@ -110,11 +110,11 @@ it('lists available badges first in the shared product order, independent of ear
     'badge-card-first-send',
     'badge-card-first-deposit',
     'badge-card-first-swap',
+    'badge-card-miniapp-explorer',
     'badge-card-first-receive',
-    'badge-card-recovery-checked',
-    'badge-card-miniapp-explorer'
+    'badge-card-recovery-checked'
   ]);
-  for (const id of ['first-receive', 'recovery-checked', 'miniapp-explorer']) {
+  for (const id of ['first-receive', 'recovery-checked']) {
     const card = screen.getByTestId(`badge-card-${id}`);
     expect(within(card).getByText('badgesStatComingSoon')).toBeInTheDocument();
     expect(within(card).queryByRole('button')).toBeNull();
@@ -148,6 +148,6 @@ it('hides the first-swap action button and marks it coming soon when swap is dis
   expect(screen.getByTestId('badge-card-first-swap')).toBeInTheDocument();
   expect(screen.queryByTestId('badge-action-first-swap')).toBeNull();
   expect(within(screen.getByTestId('badge-card-first-swap')).getByText('badgesStatComingSoon')).toBeInTheDocument();
-  expect(screen.getByTestId('badges-stat-locked')).toHaveTextContent('2');
+  expect(screen.getByTestId('badges-stat-locked')).toHaveTextContent('3');
   expect(screen.getByTestId('badge-action-first-send')).toBeInTheDocument();
 });
