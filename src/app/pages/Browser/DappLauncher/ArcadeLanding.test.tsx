@@ -284,4 +284,11 @@ it('loads remote game icons via img with anonymous CORS and no-referrer instead 
     expect(img).toHaveAttribute('crossorigin', 'anonymous');
     expect(img).toHaveAttribute('referrerpolicy', 'no-referrer');
   }
+
+  fireEvent.error(imgs[0]!);
+  const remainingImgs = screen.getByTestId('arcade-open-game').querySelectorAll('img');
+  expect(remainingImgs).toHaveLength(2);
+  fireEvent.error(remainingImgs[0]!);
+  expect(screen.getByTestId('arcade-open-game').querySelectorAll('img')).toHaveLength(0);
+  expect(within(screen.getByTestId('arcade-open-game')).getAllByText('A').length).toBeGreaterThanOrEqual(2);
 });

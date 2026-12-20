@@ -1,4 +1,4 @@
-import React, { useId, useState } from 'react';
+import React, { useEffect, useId, useState } from 'react';
 
 import { useTranslation } from 'react-i18next';
 
@@ -27,6 +27,11 @@ const GameCard: React.FC<{ item: ExploreItem; onOpen: (url: string) => void; onD
   const { t } = useTranslation();
   const detailsTitleId = useId();
   const detailsNoteId = useId();
+  const [iconBroken, setIconBroken] = useState(false);
+  useEffect(() => {
+    setIconBroken(false);
+  }, [item.icon]);
+  const showIcon = Boolean(item.icon) && !iconBroken;
   return (
     <div className="flex flex-col gap-4 pb-1.5" data-testid="arcade-featured-game">
       {/* The artwork is the button, as on Apple Games: tapping the card opens the game. */}
@@ -43,7 +48,7 @@ const GameCard: React.FC<{ item: ExploreItem; onOpen: (url: string) => void; onD
           className="absolute inset-0"
           style={{ backgroundColor: item.brandColor ?? appTint(item.url) }}
         />
-        {item.icon && (
+        {showIcon && item.icon && (
           <img
             src={item.icon}
             alt=""
@@ -51,17 +56,19 @@ const GameCard: React.FC<{ item: ExploreItem; onOpen: (url: string) => void; onD
             draggable={false}
             crossOrigin={isRemoteIconUrl(item.icon) ? 'anonymous' : undefined}
             referrerPolicy={isRemoteIconUrl(item.icon) ? 'no-referrer' : undefined}
+            onError={() => setIconBroken(true)}
             className="pointer-events-none absolute -inset-1/3 h-[167%] w-[167%] max-w-none object-cover opacity-85 [filter:blur(40px)_saturate(1.5)]"
           />
         )}
         <span aria-hidden className="absolute inset-x-0 top-[34%] flex -translate-y-1/2 justify-center">
-          {item.icon ? (
+          {showIcon && item.icon ? (
             <img
               src={item.icon}
               alt=""
               draggable={false}
               crossOrigin={isRemoteIconUrl(item.icon) ? 'anonymous' : undefined}
               referrerPolicy={isRemoteIconUrl(item.icon) ? 'no-referrer' : undefined}
+              onError={() => setIconBroken(true)}
               className="size-30 -rotate-6 rounded-[28px] object-cover shadow-[0_10px_24px_rgba(0,0,0,0.45)]"
             />
           ) : (
