@@ -102,11 +102,18 @@ async function goHome(page: Page): Promise<void> {
       return style.visibility !== 'hidden' && style.pointerEvents !== 'none';
     });
     if (canClickHome) {
-      await navButton(page, 'Home').click({ timeout: 2_000 });
-      await expect.poll(() => isOnActiveHome(page), { timeout: 15_000 }).toBe(true);
-      return;
+      try {
+        await navButton(page, 'Home').click({ timeout: 2_000 });
+        await expect.poll(() => isOnActiveHome(page), { timeout: 15_000 }).toBe(true);
+        return;
+      } catch {
+        continue;
+      }
     }
-    await clickHeaderBack(page);
+    const backBtn = page.getByTestId('page-back');
+    if (await backBtn.isVisible().catch(() => false)) {
+      await backBtn.click();
+    }
     await page.waitForTimeout(300);
   }
   await expect.poll(() => isOnActiveHome(page), { timeout: 15_000 }).toBe(true);
