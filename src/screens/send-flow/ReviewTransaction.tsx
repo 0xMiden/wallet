@@ -20,7 +20,6 @@ import useNativeFeeFaucetId from 'app/hooks/useNativeFeeFaucetId';
 import { formatNetworkFeeEstimate, useNetworkFeeEstimateDetails } from 'app/hooks/useNetworkFeeEstimate';
 import { Icon, IconName } from 'app/icons/v2';
 import { usePageActive } from 'app/layouts/page-active';
-import { shortAddr } from 'app/templates/history/HistoryView';
 import { formatMoneyAmount } from 'app/templates/history/transactionUtils';
 import { Button, ButtonVariant } from 'components/Button';
 import { FeatureUnavailableNotice, isFeatureBlocked } from 'components/FeatureUnavailable';
@@ -32,7 +31,6 @@ import { TokenLogo } from 'components/TokenLogo';
 import { TokenUsdValue } from 'components/TokenUsdValue';
 import { DetailCard, DetailDisclosure, DetailRow } from 'components/ui/DetailCard';
 import { Hero } from 'components/ui/Hero';
-import { InfoHint } from 'components/ui/InfoHint';
 import { Notice } from 'components/ui/Notice';
 import { Pill } from 'components/ui/Pill';
 import { Skeleton } from 'components/ui/Skeleton';
@@ -433,13 +431,9 @@ export const ReviewTransaction: React.FC = () => {
   const isNearIntents = isBridge && route === 'near-intents';
   const isNewRecipient = useIsNewRecipient(publicKey, to);
   const recipientAddressHint = to ? (
-    <InfoHint
-      label={t('moreInfoAbout', { label: t('to') })}
-      trigger={<span className="block text-right font-semibold text-ink">{shortAddr(to)}</span>}
-      data-testid="review-recipient-address"
-    >
-      <span className="block break-all">{to}</span>
-    </InfoHint>
+    <span className="block break-all text-right font-semibold text-ink" data-testid="review-recipient-address">
+      {to}
+    </span>
   ) : null;
   const bridgeNetworkObj = getBridgeNetwork(network);
   const sendNetwork = isSendNetworkId(network) ? getSendNetwork(network) : undefined;
