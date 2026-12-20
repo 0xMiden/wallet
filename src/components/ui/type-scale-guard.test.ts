@@ -103,5 +103,12 @@ describe('type scale guard', () => {
 
   it('keeps the allow-list honest: every entry still exists', () => {
     for (const file of Object.keys(ALLOWED)) expect(fs.existsSync(path.join(SRC, file))).toBe(true);
+    for (const [file, tokens] of Object.entries(ALLOWED_TOKENS)) {
+      const fullPath = path.join(SRC, file);
+      expect(fs.existsSync(fullPath)).toBe(true);
+      expect(FILES).toContain(file);
+      const source = fs.readFileSync(fullPath, 'utf8');
+      for (const token of tokens) expect(source).toContain(token);
+    }
   });
 });
