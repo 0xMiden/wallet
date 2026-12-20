@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.19.7 (TBD)
+
+- [FEAT][all] Add Burner Shield key derivation, IndexedDB v5.3 stores, shared bridge/tab types, and explore/badge schema support (#2658).
+
 ## 1.19.6 (2026-12-20)
 
 - [FIX][desktop] Give the desktop dApp provider `requestGuardianInfo` and the `createAccount` refusal the extension and mobile providers have, so a dApp calling either no longer fails with `TypeError: ... is not a function`.

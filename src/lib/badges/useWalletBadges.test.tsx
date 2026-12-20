@@ -97,7 +97,7 @@ test('awards arriving while the collection is open are acknowledged after render
 });
 
 test('coming-soon identifiers never notify', () => {
-  mockValues.set(BADGE_STORAGE_KEY, ['first-receive', 'recovery-checked', 'miniapp-explorer']);
+  mockValues.set(BADGE_STORAGE_KEY, ['first-receive', 'recovery-checked']);
   mockValues.set(BADGE_SEEN_STORAGE_KEY, []);
   render(<Indicator />);
   expect(screen.getByTestId('unread')).toHaveTextContent('false');
