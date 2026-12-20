@@ -739,57 +739,10 @@ describe('logo-data-cache', () => {
     }
   });
 
-  it('retries only failed warm targets on online and post-cooldown visibilitychange without thrashing FIFO-evicted logos', async () => {
-    const failedUri = logoUri('mtst1retry');
+  it('isolates throwing subscribers without poisoning failedUntil and caps failure cooldowns', async () => {
     const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
     try {
-      fetchMock.mockRejectedValueOnce(new Error('offline'));
-      await expect(warmTokenLogoDataUrl(MIDEN_NETWORK_NAME.TESTNET, 'mtst1retry', failedUri)).resolves.toBeUndefined();
-      expect(fetchMock).toHaveBeenCalledTimes(1);
-
-      // Hidden visibilitychange does not retry; visible during cooldown does not retry.
-      const hidden = jest.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
-      document.dispatchEvent(new Event('visibilitychange'));
-      hidden.mockRestore();
-      const visible = jest.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
-      document.dispatchEvent(new Event('visibilitychange'));
-      expect(fetchMock).toHaveBeenCalledTimes(1);
-
-      // After cooldown expires, visible visibilitychange retries the failed target.
-      jest.advanceTimersByTime(30_000);
-      fetchMock.mockRejectedValueOnce(new Error('still offline'));
-      document.dispatchEvent(new Event('visibilitychange'));
-      for (let i = 0; i < 6; i += 1) await Promise.resolve();
-      visible.mockRestore();
-      expect(fetchMock).toHaveBeenCalledTimes(2);
-
-      // Online clears cooldown and retries the failed target.
-      fetchMock.mockResolvedValueOnce(pngResponse(makePngBytes(24)));
-      window.dispatchEvent(new Event('online'));
-      for (let i = 0; i < 6; i += 1) await Promise.resolve();
-      expect(fetchMock).toHaveBeenCalledTimes(3);
-      expect(resolveCachedLogoDataUrl(failedUri)).toBeDefined();
-
-      // FIFO-evicted healthy logos are NOT retried on online or visible visibilitychange.
-      resetTokenLogoDataCache();
-      fetchMock.mockReset();
-      const smallBytes = makePngBytes(24);
-      for (let i = 0; i < MAX_CACHED_SIDEBAR_LOGOS + 1; i += 1) {
-        fetchMock.mockResolvedValueOnce(pngResponse(smallBytes));
-        await warmTokenLogoDataUrl(MIDEN_NETWORK_NAME.TESTNET, `e${i}`, logoUri(`e${i}`));
-      }
-      expect(resolveCachedLogoDataUrl(logoUri('e0'))).toBeUndefined();
-      fetchMock.mockClear();
-      window.dispatchEvent(new Event('online'));
-      const vis2 = jest.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
-      document.dispatchEvent(new Event('visibilitychange'));
-      vis2.mockRestore();
-      await Promise.resolve();
-      expect(fetchMock).not.toHaveBeenCalled();
-
       // Throwing subscriber does not mark a newly stored valid logo as failed or skip later listeners.
-      resetTokenLogoDataCache();
-      fetchMock.mockReset();
       onTokenLogoCached(() => {
         throw new Error('subscriber boom');
       });
@@ -801,11 +754,23 @@ describe('logo-data-cache', () => {
       expect(stored).toMatch(/^data:image\/png;base64,/);
       expect(afterThrow).toHaveBeenCalledTimes(1);
       expect(resolveCachedLogoDataUrl(isoUri)).toBe(stored);
-      // Not poisoned with failedUntil.
-      evictCachedLogoDataUrl(stored!);
+      // Not poisoned with failedUntil (prune without calling evictCachedLogoDataUrl or dispatching online).
+      expect(snapshotSidebarLogos(MIDEN_NETWORK_NAME.TESTNET, new Map())).toBeUndefined();
       fetchMock.mockResolvedValueOnce(pngResponse(makePngBytes(24)));
-      window.dispatchEvent(new Event('online'));
       await expect(warmTokenLogoDataUrl(MIDEN_NETWORK_NAME.TESTNET, 'mtst1iso', isoUri)).resolves.toMatch(
+        /^data:image\/png;base64,/
+      );
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+
+      // failedUntil FIFO cap evicts oldest cooldown after MAX_CACHED_SIDEBAR_LOGOS distinct failures.
+      resetTokenLogoDataCache();
+      fetchMock.mockReset();
+      for (let i = 0; i < MAX_CACHED_SIDEBAR_LOGOS + 1; i += 1) {
+        fetchMock.mockRejectedValueOnce(new Error('offline'));
+        await warmTokenLogoDataUrl(MIDEN_NETWORK_NAME.TESTNET, `tf${i}`, logoUri(`tf${i}`));
+      }
+      fetchMock.mockResolvedValueOnce(pngResponse(makePngBytes(24)));
+      await expect(warmTokenLogoDataUrl(MIDEN_NETWORK_NAME.TESTNET, 'tf0', logoUri('tf0'))).resolves.toMatch(
         /^data:image\/png;base64,/
       );
     } finally {

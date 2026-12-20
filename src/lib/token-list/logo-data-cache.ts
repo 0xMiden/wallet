@@ -28,7 +28,6 @@ const faucetLogosByNetwork = new Map<string, Map<string, string>>();
 const inFlight = new Map<string, Promise<string | undefined>>();
 const inFlightControllers = new Map<string, AbortController>();
 const failedUntil = new Map<string, number>();
-const failedWarmTargets = new Map<string, { networkName: string; faucetId: string }>();
 let listeners = createListenerSet();
 let hydratedWarmRef: object | null = null;
 let lastObservedNetwork: string | null =
@@ -59,6 +58,15 @@ function isWarmWindowScopeMatch(entry: NonNullable<Window['sidebarWarmLogos']>, 
     if (!currentAccountId || entry.accountId !== currentAccountId) return false;
   }
   return true;
+}
+
+function recordFailedUntil(uri: string): void {
+  failedUntil.delete(uri);
+  if (failedUntil.size >= MAX_CACHED_SIDEBAR_LOGOS) {
+    const oldest = failedUntil.keys().next().value;
+    if (oldest !== undefined) failedUntil.delete(oldest);
+  }
+  failedUntil.set(uri, Date.now() + FAILED_COOLDOWN_MS);
 }
 
 function warnLogoFailure(uri: string, error: unknown): void {
@@ -178,7 +186,6 @@ function storeCachedLogo(
 
   uriToDataUrl.set(uri, dataUrl);
   totalDataUrlChars += dataUrl.length;
-  failedWarmTargets.delete(uri);
   setFaucetLogo(networkName, key, uri);
   return { stored: true, changed: true };
 }
@@ -229,20 +236,12 @@ export function evictCachedLogoDataUrl(dataUrl: string): void {
   for (const [uri, cached] of uriToDataUrl) {
     if (cached === dataUrl) evictedUris.push(uri);
   }
-  const now = Date.now();
   let removed = evictedUris.length > 0;
-  for (const uri of evictedUris) {
-    for (const [network, entries] of faucetLogosByNetwork) {
-      for (const [faucetId, mappedUri] of entries) {
-        if (mappedUri === uri && !failedWarmTargets.has(uri)) {
-          failedWarmTargets.set(uri, { networkName: network, faucetId });
-        }
-      }
-    }
-    deleteCachedUri(uri);
-    failedUntil.set(uri, now + FAILED_COOLDOWN_MS);
-  }
   const activeNetwork = typeof getEffectiveNetworkName === 'function' ? getEffectiveNetworkName() : '';
+  for (const uri of evictedUris) {
+    deleteCachedUri(uri);
+    recordFailedUntil(uri);
+  }
   if (
     typeof window !== 'undefined' &&
     window.sidebarWarmLogos?.logos &&
@@ -260,8 +259,7 @@ export function evictCachedLogoDataUrl(dataUrl: string): void {
       if (!validEntry) {
         delete logos[faucetId];
       } else if (entry.dataUrl === dataUrl) {
-        failedUntil.set(entry.uri, now + FAILED_COOLDOWN_MS);
-        failedWarmTargets.set(entry.uri, { networkName: activeNetwork, faucetId: normalizedFaucetId(faucetId) });
+        recordFailedUntil(entry.uri);
         delete logos[faucetId];
         removed = true;
       }
@@ -348,8 +346,7 @@ export function warmTokenLogoDataUrl(networkName: string, faucetId: string, uri:
       result = stored ? dataUrl : undefined;
     } catch (error) {
       if (startedEpoch === cacheEpoch) {
-        failedUntil.set(uri, Date.now() + FAILED_COOLDOWN_MS);
-        failedWarmTargets.set(uri, { networkName, faucetId });
+        recordFailedUntil(uri);
         warnLogoFailure(uri, error);
       }
       return undefined;
@@ -455,7 +452,6 @@ export function clearWarmSidebarLogos(): void {
   totalDataUrlChars = 0;
   faucetLogosByNetwork.clear();
   failedUntil.clear();
-  failedWarmTargets.clear();
   hydratedWarmRef = null;
   if (typeof window !== 'undefined' && window.sidebarWarmLogos) {
     delete window.sidebarWarmLogos;
@@ -472,18 +468,6 @@ export function resetTokenLogoDataCache(): void {
 if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
   window.addEventListener('online', () => {
     failedUntil.clear();
-    if (!isSidepanelContext()) return;
-    for (const [uri, target] of [...failedWarmTargets]) {
-      void warmTokenLogoDataUrl(target.networkName, target.faucetId, uri);
-    }
-  });
-}
-if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
-  document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState !== 'visible' || !isSidepanelContext()) return;
-    for (const [uri, target] of [...failedWarmTargets]) {
-      if (!isFailed(uri)) void warmTokenLogoDataUrl(target.networkName, target.faucetId, uri);
-    }
   });
 }
 if (typeof onStorageCleared === 'function') {
@@ -498,11 +482,7 @@ if (typeof subscribeEffectiveEndpoints === 'function') {
     const networkChanged = lastObservedNetwork !== null && activeNetwork !== lastObservedNetwork;
     lastObservedNetwork = activeNetwork;
     const hasState =
-      uriToDataUrl.size > 0 ||
-      faucetLogosByNetwork.size > 0 ||
-      inFlight.size > 0 ||
-      failedUntil.size > 0 ||
-      failedWarmTargets.size > 0;
+      uriToDataUrl.size > 0 || faucetLogosByNetwork.size > 0 || inFlight.size > 0 || failedUntil.size > 0;
     if ((warmNetwork && activeNetwork !== warmNetwork) || hasOtherNetwork || (networkChanged && hasState)) {
       clearWarmSidebarLogos();
     }

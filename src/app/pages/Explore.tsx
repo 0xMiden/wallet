@@ -16,6 +16,7 @@ import { WalletPostQuantumBadge } from 'app/templates/WalletPostQuantumBadge';
 import { AssetRow } from 'components/AssetRow';
 import { ConnectivityIssueBanner } from 'components/ConnectivityIssueBanner';
 import { Loader } from 'components/Loader';
+import { SidebarLogoWarmProvider } from 'components/TokenLogo';
 import { AccountsDrawer, AssetListItemSkeleton, BalanceCard, ErrorLine, TextAction } from 'components/ui';
 import { TokenAmount } from 'components/ui/TokenAmount';
 import { playHomeReveal, springs, useMotion, usePreset } from 'lib/animation';
@@ -885,16 +886,18 @@ const HomeOverview: FC<HomeOverviewProps> = ({
         {balancesLoading ? (
           <AssetListItemSkeleton data-testid="asset-row-skeleton" />
         ) : (
-          sortedTokens.map(asset => (
-            <AssetRow
-              // Keyed by the account too, for the same reason as the total: a new account's row lands.
-              key={`${address}:${asset.tokenId}`}
-              asset={asset}
-              tokenPrices={displayQuotes}
-              liveTokenPrices={tokenPrices}
-              onClick={() => navigate(`/token-detail/${asset.tokenId}`)}
-            />
-          ))
+          <SidebarLogoWarmProvider value={true}>
+            {sortedTokens.map(asset => (
+              <AssetRow
+                // Keyed by the account too, for the same reason as the total: a new account's row lands.
+                key={`${address}:${asset.tokenId}`}
+                asset={asset}
+                tokenPrices={displayQuotes}
+                liveTokenPrices={tokenPrices}
+                onClick={() => navigate(`/token-detail/${asset.tokenId}`)}
+              />
+            ))}
+          </SidebarLogoWarmProvider>
         )}
       </div>
 
@@ -908,7 +911,9 @@ const HomeOverview: FC<HomeOverviewProps> = ({
           assetListRef={assetListRef}
         />
       )}
-      <HomeWatchlistStrip reveal={reveal} />
+      <SidebarLogoWarmProvider value={true}>
+        <HomeWatchlistStrip reveal={reveal} />
+      </SidebarLogoWarmProvider>
       <WalletPostQuantumBadge account={account} />
     </>
   );

@@ -1,4 +1,4 @@
-import React, { FC, useEffect, useState } from 'react';
+import React, { createContext, FC, useContext, useEffect, useState } from 'react';
 
 import clsx from 'clsx';
 
@@ -39,10 +39,14 @@ interface TokenLogoProps {
   className?: string;
 }
 
+const SidebarLogoWarmContext = createContext(false);
+export const SidebarLogoWarmProvider = SidebarLogoWarmContext.Provider;
+
 /**
  * A token's mark: the verified list's logo for the faucet, else a generic default. A thin wrapper over `Avatar`.
  */
 export const TokenLogo: FC<TokenLogoProps> = ({ faucetId, size = 'md', badge, className }) => {
+  const shouldWarm = useContext(SidebarLogoWarmContext);
   const network = getEffectiveNetworkName();
   const listedLogo = useTokenLogoUri(faucetId);
   const tokenListSettled = faucetId !== undefined && peekTokenLogos(network) !== undefined;
@@ -66,9 +70,9 @@ export const TokenLogo: FC<TokenLogoProps> = ({ faucetId, size = 'md', badge, cl
   }, [failedLogo]);
 
   useEffect(() => {
-    if (!faucetId || !listedLogo) return;
+    if (!shouldWarm || !faucetId || !listedLogo) return;
     void warmTokenLogoDataUrl(network, faucetId, listedLogo);
-  }, [network, faucetId, listedLogo]);
+  }, [shouldWarm, network, faucetId, listedLogo]);
 
   const avatarSize = AVATAR_SIZES[size];
   const displayLogo =

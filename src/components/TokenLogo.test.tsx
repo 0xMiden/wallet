@@ -2,7 +2,7 @@ import React from 'react';
 
 import { act, fireEvent, render } from '@testing-library/react';
 
-import { TokenLogo } from './TokenLogo';
+import { SidebarLogoWarmProvider, TokenLogo } from './TokenLogo';
 
 let mockLogo: string | undefined;
 let mockCachedLogo: string | undefined;
@@ -205,12 +205,19 @@ describe('TokenLogo', () => {
       expect(mockWarmTokenLogoDataUrl).not.toHaveBeenCalled();
     });
 
-    it('warms the listed logo when faucetId and listedLogo exist and reports tokenListSettled', () => {
+    it('warms the listed logo only inside SidebarLogoWarmProvider', () => {
       mockLogo = 'https://raw.githubusercontent.com/0xMiden/token-list/main/logos/mtst1aaa/logo.png';
       mockSettledLogos = new Map([['mtst1aaa', mockLogo]]);
       render(<TokenLogo faucetId="mtst1aaa" />);
 
       expect(mockPeekWarmTokenLogo).toHaveBeenCalledWith(expect.any(String), 'mtst1aaa', mockLogo, true);
+      expect(mockWarmTokenLogoDataUrl).not.toHaveBeenCalled();
+
+      render(
+        <SidebarLogoWarmProvider value={true}>
+          <TokenLogo faucetId="mtst1aaa" />
+        </SidebarLogoWarmProvider>
+      );
       expect(mockWarmTokenLogoDataUrl).toHaveBeenCalledWith(expect.any(String), 'mtst1aaa', mockLogo);
     });
 
@@ -241,7 +248,11 @@ describe('TokenLogo', () => {
 
     it('attaches no per-component warm-retry listeners on online or visibilitychange', () => {
       mockLogo = 'https://raw.githubusercontent.com/0xMiden/token-list/main/logos/mtst1aaa/logo.png';
-      render(<TokenLogo faucetId="mtst1aaa" />);
+      render(
+        <SidebarLogoWarmProvider value={true}>
+          <TokenLogo faucetId="mtst1aaa" />
+        </SidebarLogoWarmProvider>
+      );
       expect(mockWarmTokenLogoDataUrl).toHaveBeenCalledTimes(1);
 
       act(() => {
@@ -258,7 +269,11 @@ describe('TokenLogo', () => {
     it('does not re-warm on online when cachedLogo is already present', () => {
       mockLogo = 'https://raw.githubusercontent.com/0xMiden/token-list/main/logos/mtst1aaa/logo.png';
       mockCachedLogo = cachedPng;
-      render(<TokenLogo faucetId="mtst1aaa" />);
+      render(
+        <SidebarLogoWarmProvider value={true}>
+          <TokenLogo faucetId="mtst1aaa" />
+        </SidebarLogoWarmProvider>
+      );
       expect(mockWarmTokenLogoDataUrl).toHaveBeenCalledTimes(1);
 
       act(() => {
