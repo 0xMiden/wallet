@@ -56,18 +56,28 @@ export const validateProofFreshnessUnknownDiagnostics = (
     proofFreshnessErrorClass: PROOF_FRESHNESS_ERROR_CLASSES
   });
   if (!safe) return undefined;
-  return (safe.proofFreshnessReason === 'timeout_silent') === (safe.proofFreshnessErrorClass === 'none')
-    ? safe
-    : undefined;
+  if ((safe.proofFreshnessReason === 'timeout_silent') !== (safe.proofFreshnessErrorClass === 'none')) return undefined;
+  if (safe.proofFreshnessReason === 'timeout_silent' && safe.proofFreshnessAttempts !== '1') return undefined;
+  if (safe.proofFreshnessReason === 'rejected' && safe.proofFreshnessAttempts !== '2') return undefined;
+  return safe;
 };
 
-export const validateStaleProofDiagnostics = (value: unknown): StaleProofDiagnostics | undefined =>
-  closedDiagnosticPair<StaleProofDiagnostics>(value, {
+export const validateStaleProofDiagnostics = (value: unknown): StaleProofDiagnostics | undefined => {
+  const safe = closedDiagnosticPair<StaleProofDiagnostics>(value, {
     staleProofReason: STALE_PROOF_REASONS,
     staleProofPhase: STALE_PROOF_PHASES,
     staleProofReexecutions: STALE_PROOF_REEXECUTIONS,
     staleProofPace: STALE_PROOF_PACES
   });
+  if (!safe) return undefined;
+  const valid =
+    safe.staleProofReason === 'max_reexecutions'
+      ? safe.staleProofReexecutions === '2'
+      : safe.staleProofReason === 'budget_exceeded'
+        ? safe.staleProofReexecutions !== '2'
+        : safe.staleProofPhase === 'after_gate' && safe.staleProofReexecutions !== '2';
+  return valid ? safe : undefined;
+};
 
 const unknownStore = rootDiagnosticStore(validateProofFreshnessUnknownDiagnostics);
 export const annotateProofFreshnessUnknown = unknownStore.annotate;

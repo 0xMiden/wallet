@@ -76,7 +76,23 @@ describe('proof-freshness-diagnostics', () => {
     expect(
       validateProofFreshnessUnknownDiagnostics({ ...silent, proofFreshnessErrorClass: 'network' })
     ).toBeUndefined();
+    expect(validateProofFreshnessUnknownDiagnostics({ ...silent, proofFreshnessAttempts: '2' })).toBeUndefined();
     expect(validateProofFreshnessUnknownDiagnostics({ ...rejected, proofFreshnessErrorClass: 'none' })).toBeUndefined();
+    expect(validateProofFreshnessUnknownDiagnostics({ ...rejected, proofFreshnessAttempts: '1' })).toBeUndefined();
+    expect(
+      validateProofFreshnessUnknownDiagnostics({
+        ...rejected,
+        proofFreshnessReason: 'timeout_after_error',
+        proofFreshnessAttempts: '1'
+      })
+    ).toEqual({ ...rejected, proofFreshnessReason: 'timeout_after_error', proofFreshnessAttempts: '1' });
+    expect(
+      validateProofFreshnessUnknownDiagnostics({
+        ...rejected,
+        proofFreshnessReason: 'timeout_after_error',
+        proofFreshnessAttempts: '2'
+      })
+    ).toEqual({ ...rejected, proofFreshnessReason: 'timeout_after_error', proofFreshnessAttempts: '2' });
 
     // Unknown values, missing keys, extra keys, symbol keys, arrays, accessors rejected.
     expect(validateProofFreshnessUnknownDiagnostics(null)).toBeUndefined();
@@ -98,6 +114,44 @@ describe('proof-freshness-diagnostics', () => {
       staleProofPace: '16_to_48s'
     };
     expect(validateStaleProofDiagnostics(valid)).toEqual(valid);
+    expect(
+      validateStaleProofDiagnostics({
+        ...valid,
+        staleProofReason: 'max_reexecutions',
+        staleProofReexecutions: '2'
+      })
+    ).toEqual({ ...valid, staleProofReason: 'max_reexecutions', staleProofReexecutions: '2' });
+    expect(
+      validateStaleProofDiagnostics({
+        ...valid,
+        staleProofReason: 'budget_exceeded',
+        staleProofPhase: 'before_gate',
+        staleProofReexecutions: '0'
+      })
+    ).toEqual({
+      ...valid,
+      staleProofReason: 'budget_exceeded',
+      staleProofPhase: 'before_gate',
+      staleProofReexecutions: '0'
+    });
+    expect(
+      validateStaleProofDiagnostics({
+        ...valid,
+        staleProofReason: 'budget_exceeded',
+        staleProofReexecutions: '1'
+      })
+    ).toEqual({ ...valid, staleProofReason: 'budget_exceeded', staleProofReexecutions: '1' });
+    expect(validateStaleProofDiagnostics({ ...valid, staleProofPhase: 'before_gate' })).toBeUndefined();
+    expect(validateStaleProofDiagnostics({ ...valid, staleProofReexecutions: '2' })).toBeUndefined();
+    expect(
+      validateStaleProofDiagnostics({ ...valid, staleProofReason: 'max_reexecutions', staleProofReexecutions: '0' })
+    ).toBeUndefined();
+    expect(
+      validateStaleProofDiagnostics({ ...valid, staleProofReason: 'max_reexecutions', staleProofReexecutions: '1' })
+    ).toBeUndefined();
+    expect(
+      validateStaleProofDiagnostics({ ...valid, staleProofReason: 'budget_exceeded', staleProofReexecutions: '2' })
+    ).toBeUndefined();
     expect(validateStaleProofDiagnostics(null)).toBeUndefined();
     expect(validateStaleProofDiagnostics([])).toBeUndefined();
     expect(validateStaleProofDiagnostics({ ...valid, extra: 'x' })).toBeUndefined();
