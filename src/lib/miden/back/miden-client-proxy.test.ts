@@ -500,7 +500,7 @@ describe('MidenClientProxy — flag routing', () => {
     expect(G.__px.inlineDrainPrivateNoteTransport).toHaveBeenCalledTimes(1);
     expect(G.__px.inlineImportRecoveryNoteBytes).toHaveBeenCalledWith(noteBytes, G.__px.inlineHold);
     expect(G.__px.inlineResolveRecoveryScanRange).toHaveBeenCalledWith(1_700_000_000);
-    expect(G.__px.inlineRecoverPublicNotesRange).toHaveBeenCalledWith('mtst1guardian', 100, 200, 0);
+    expect(G.__px.inlineRecoverPublicNotesRange).toHaveBeenCalledWith('mtst1guardian', 100, 200, 0, G.__px.inlineHold);
     expect(imported).toEqual({ imported: 2, failures: 0 });
     expect(scanRange).toEqual({ startBlock: 7, latestBlock: 99 });
     expect(publicCount).toEqual({ imported: 3, failures: 0 });

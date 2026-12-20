@@ -11,6 +11,7 @@ import type { SdkRecoveryStore } from '../sdk/store-name';
 import { assessSpendingLimit } from '../spending-limits/policy';
 import { orderFromSavedRequest } from '../transaction/pinned-replay-check';
 import { judgeSubmitEvidence } from '../transaction/reconcile-judge';
+import { NoteTypeEnum } from '../types';
 
 jest.mock('@miden-sdk/miden-sdk/lazy', () => ({
   Account: { deserialize: jest.fn() },
@@ -70,7 +71,7 @@ jest.mock('../transaction/pinned-replay-check', () => ({
   orderFromSavedRequest: jest.fn()
 }));
 jest.mock('../transaction/reconcile-reads', () => ({
-  createNodeReads: async () => ({ blockCommitment: mockBlockCommitment }),
+  createNodeReads: async () => ({ blockCommitment: mockBlockCommitment, nullifierHeight: mockNullifierHeight }),
   observedCadenceMs: () => 5000
 }));
 
@@ -95,6 +96,7 @@ const mockGetQuarantinedNoteIds = jest.fn<Promise<Set<string>>, []>(async () => 
 const mockGetQuarantinedNoteCommitments = jest.fn<Promise<Set<string>>, []>(async () => new Set());
 const mockGetTransaction = jest.fn<Promise<ITransaction | undefined>, [string]>();
 const mockBlockCommitment = jest.fn<Promise<string>, [number]>();
+const mockNullifierHeight = jest.fn<Promise<number | undefined>, [string, number, number]>();
 const testAccount: WalletAccount = {
   publicKey: accountId,
   name: 'Saved account',
@@ -127,18 +129,12 @@ const noteDetailsFile = { noteType: () => 'NoteDetails', noteId: () => undefined
 let captureWalletAccounts: typeof import('./storage-recovery').captureWalletAccounts;
 let rebuildWalletStorage: typeof import('./storage-recovery').rebuildWalletStorage;
 let retainWalletNotes: typeof import('./storage-recovery').retainWalletNotes;
-let retainWalletTransfer: typeof import('./storage-recovery').retainWalletTransfer;
 let storageHealth: typeof import('../storage-health');
 
 beforeAll(() => {
   // Jest's setup imports the real repo and storage health before this suite installs its storage mocks.
   jest.isolateModules(() => {
-    ({
-      captureWalletAccounts,
-      rebuildWalletStorage,
-      retainWalletNotes,
-      retainWalletTransfer
-    } = require('./storage-recovery'));
+    ({ captureWalletAccounts, rebuildWalletStorage, retainWalletNotes } = require('./storage-recovery'));
     storageHealth = require('../storage-health');
   });
 });
@@ -626,7 +622,7 @@ it.each([
 
     await rebuildWalletStorage();
 
-    expect(orderFromSavedRequest).toHaveBeenCalledWith(swap.requestBytes);
+    expect(orderFromSavedRequest).toHaveBeenCalledWith(swap.requestBytes, { includePrivate: false });
     expect(jest.mocked(orderFromSavedRequest).mock.invocationCallOrder[0]).toBeLessThan(
       mockBlockCommitment.mock.invocationCallOrder[0]!
     );
@@ -642,55 +638,120 @@ it.each([
   }
 );
 
-it('keeps a recovery-only submit pending through capture and requires its chain verdict on rebuild', async () => {
-  const live: ITransaction = {
-    id: 'recovery-only-submit',
-    attemptId: 'active-attempt',
-    type: 'earn-deposit',
+it('passes includePrivate when verifying a landed private swap order on rebuild', async () => {
+  const noteId = '0xorder-private';
+  const evidence = {
+    attemptId: 'private-swap-attempt',
+    refBlock: 1,
+    refBlockCommitment: '0xblock',
+    capturedAt: 1,
+    source: 'stage' as const
+  };
+  const swap: ITransaction = {
+    id: 'private-swap-tx',
+    attemptId: evidence.attemptId,
+    type: 'swap',
+    noteType: NoteTypeEnum.Private,
     accountId,
     displayIcon: 'DEFAULT',
     initiatedAt: Math.floor(Date.now() / 1000),
-    status: ITransactionStatus.Failed,
-    spentUsd: 10n
+    status: ITransactionStatus.Unconfirmed,
+    mayHaveSubmitted: true,
+    requestBytes: Uint8Array.of(9, 9),
+    extraInputs: { requestedFaucetId: 'requested-faucet', requestedAmount: 5n },
+    submitEvidence: [evidence]
   };
+  const landed = { attemptId: evidence.attemptId, proof: { kind: 'note', noteId, block: 1 } } as const;
+  jest.mocked(Repo.deserializeRecoveryTransfers).mockReturnValue([swap]);
+  jest.mocked(orderFromSavedRequest).mockResolvedValue(undefined);
+  jest.mocked(judgeSubmitEvidence).mockResolvedValue({
+    rowId: swap.id,
+    judgedEntries: [evidence],
+    entries: [],
+    landed,
+    allDead: false,
+    landingHeld: false
+  });
+  mockBlockCommitment.mockResolvedValueOnce(evidence.refBlockCommitment);
+
+  await rebuildWalletStorage();
+
+  expect(orderFromSavedRequest).toHaveBeenCalledWith(swap.requestBytes, { includePrivate: true });
+});
+
+it('drops neverCommittedAt and restoredFromBackup transfers during capture and confirms beyond 8 consumed notes', async () => {
   const codec = jest.requireActual<typeof Repo>('../repo');
   jest.mocked(Repo.serializeRecoveryTransfer).mockImplementation(codec.serializeRecoveryTransfer);
   jest.mocked(Repo.deserializeRecoveryTransfers).mockImplementation(codec.deserializeRecoveryTransfers);
   jest.mocked(Repo.readWalletStoreGeneration).mockResolvedValue(retained.walletStoreGeneration);
-  mockGetTransaction.mockResolvedValue(live);
-  mockSpendingHistory.toArray.mockResolvedValue([live]);
-  let snapshot: typeof retained & { transfers: Record<string, string> } = { ...retained, notes: [] };
-  mockJournal.read.mockImplementation(async () => snapshot);
-  mockJournal.retain.mockImplementation(async change => {
-    snapshot = await change(snapshot);
-  });
-
-  const transactionId = `0x${'a'.repeat(64)}`;
-  await retainWalletTransfer(live.id, { attemptId: live.attemptId!, evidence: { transactionId } });
-  expect(live.mayHaveSubmitted).toBeUndefined();
-  expect(live.submitEvidence).toBeUndefined();
+  const now = Math.floor(Date.now() / 1000);
+  const live: ITransaction = {
+    id: 'live-unresolved',
+    type: 'send',
+    accountId,
+    displayIcon: 'DEFAULT',
+    initiatedAt: now,
+    status: ITransactionStatus.Unconfirmed,
+    mayHaveSubmitted: true
+  };
+  const neverCommitted: ITransaction = {
+    ...live,
+    id: 'never-committed',
+    status: ITransactionStatus.Failed,
+    neverCommittedAt: now
+  };
+  const backup: ITransaction = {
+    ...live,
+    id: 'backup-row',
+    restoredFromBackup: true
+  };
+  const priorNoteNames = Array.from({ length: 10 }, (_, index) => `note-${index}`);
+  const priorNoteBytes = priorNoteNames.map(name => u8ToB64(new TextEncoder().encode(name)));
+  const free = jest.fn();
+  const previous = {
+    ...retained,
+    notes: priorNoteBytes,
+    transfers: {
+      [live.id]: codec.serializeRecoveryTransfer(live),
+      [neverCommitted.id]: codec.serializeRecoveryTransfer(neverCommitted),
+      [backup.id]: codec.serializeRecoveryTransfer(backup)
+    }
+  };
+  mockJournal.read.mockResolvedValue(previous);
+  mockSpendingHistory.toArray.mockResolvedValue([]);
+  const save = mockJournal.retain.mockImplementation(async change => change(previous));
+  jest
+    .mocked(NoteFile.deserialize)
+    .mockReset()
+    .mockImplementation((bytes: Uint8Array) => {
+      const text = new TextDecoder().decode(bytes);
+      return {
+        noteType: () => 'NoteWithProof',
+        detailsCommitment: () => `commit-${text}`,
+        noteId: () => undefined,
+        free
+      } as unknown as NoteFile;
+    });
+  mockClient.notes.listPage.mockResolvedValueOnce(
+    priorNoteNames.map((name, index) => ({
+      detailsCommitment: () => ({ toHex: () => `commit-${name}`, free }),
+      isConsumed: () => true,
+      nullifier: () => `null-${index}`,
+      free
+    }))
+  );
+  mockNullifierHeight.mockResolvedValue(42);
 
   await captureWalletAccounts(
     mockSession.vault as unknown as Parameters<typeof captureWalletAccounts>[0],
     mockSession.accounts,
     () => {}
   );
-  const [record] = codec.deserializeRecoveryTransfers(snapshot.transfers, id => id === accountId);
-  expect(record).toMatchObject({
-    mayHaveSubmitted: true,
-    submitEvidence: [{ attemptId: live.attemptId, transactionId }]
-  });
 
-  jest.mocked(judgeSubmitEvidence).mockResolvedValue({
-    rowId: live.id,
-    judgedEntries: [],
-    entries: [],
-    allDead: false,
-    landingHeld: false
-  });
-  await expect(rebuildWalletStorage()).rejects.toThrow(storageHealth.WalletStorageUnavailableError);
-  expect(judgeSubmitEvidence).toHaveBeenCalledWith(expect.objectContaining({ id: live.id }), expect.anything());
-  await expect(storageHealth.getWalletStorageFailure()).resolves.toBe(failureEpoch);
+  const saved = await save.mock.results[0]!.value;
+  expect(Object.keys(saved.transfers)).toEqual([live.id]);
+  expect(mockNullifierHeight).toHaveBeenCalledTimes(10);
+  expect(saved.notes).toEqual([]);
 });
 
 it('stays paused if the verified rebuild cannot be written to the recovery journal', async () => {

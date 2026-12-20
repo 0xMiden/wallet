@@ -106,4 +106,5 @@ it('does not acknowledge an oversized journal or evict the previous notes', asyn
 
   expect(await journal.read()).toMatchObject({ generation: 1, notes: ['first'] });
   expect(mockSet).toHaveBeenCalledTimes(3);
+  expect(markWalletStorageUnavailable).not.toHaveBeenCalled();
 });

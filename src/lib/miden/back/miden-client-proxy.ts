@@ -1176,16 +1176,6 @@ type OffscreenSwapDto = {
  * 'submitting' stamp before submitting (#1081). A write called without either
  * callback registers nothing.
  */
-function stageForInlineLeaf(onStage?: StageCallback, submitGate?: SubmitGate): StageCallback | undefined {
-  if (onStage) return onStage;
-  if (!submitGate) return undefined;
-  // The same recovery gate the offscreen leaf awaits, so an inline submitting hook journals before markSubmitting.
-  return async (stage, detail) => {
-    if (stage !== 'submitting') return;
-    if (!(await submitGate(detail?.evidence))) throw new Error('submit gate refused');
-  };
-}
-
 async function dispatchOffscreenWrite(
   method: string,
   args: unknown[],
@@ -2010,8 +2000,8 @@ export const midenClientProxy = {
     noteOffset = 0
   ): Promise<RecoveryRangeResult> {
     if (!USE_OFFSCREEN_CLIENT || !isOffscreenAvailable()) {
-      return withWasmClientLock(async () =>
-        (await getMidenClient()).recoverPublicNotesRange(accountId, blockFrom, blockTo, noteOffset)
+      return withWasmClientLock(async hold =>
+        (await getMidenClient()).recoverPublicNotesRange(accountId, blockFrom, blockTo, noteOffset, hold)
       );
     }
     const resultB64 = await this.call('recoverPublicNotesRange', [accountId, blockFrom, blockTo, noteOffset], {
@@ -2049,14 +2039,11 @@ export const midenClientProxy = {
   async consumeNoteId(
     transaction: ConsumeTransaction,
     signCallback: RawSignCallback,
-    onStage?: StageCallback,
-    submitGate?: SubmitGate
+    onStage?: StageCallback
   ): Promise<TransactionResult> {
     if (!USE_OFFSCREEN_CLIENT || !isOffscreenAvailable()) {
       return withWasmClientLock(async hold =>
-        withHoldSigner(hold, signCallback, async () =>
-          (await getMidenClient()).consumeNoteId(transaction, stageForInlineLeaf(onStage, submitGate))
-        )
+        withHoldSigner(hold, signCallback, async () => (await getMidenClient()).consumeNoteId(transaction, onStage))
       );
     }
     const dto: OffscreenConsumeDto = {
@@ -2065,7 +2052,7 @@ export const midenClientProxy = {
       noteIds: transaction.noteIds,
       delegateTransaction: transaction.delegateTransaction
     };
-    return dispatchOffscreenWrite('consumeNoteId', [dto], signCallback, onStage, submitGate);
+    return dispatchOffscreenWrite('consumeNoteId', [dto], signCallback, onStage);
   },
 
   /**

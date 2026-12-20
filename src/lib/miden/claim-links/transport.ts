@@ -415,8 +415,9 @@ export async function importReconstructedPacketNote(params: {
   createdAtBlock: number;
   rpcClient?: RpcClient;
   assertLive?: (step?: string) => void;
+  opId?: string;
 }): Promise<boolean> {
-  const { client, reconstructed, createdAtBlock, rpcClient, assertLive } = params;
+  const { client, reconstructed, createdAtBlock, rpcClient, assertLive, opId } = params;
   await ensureSdkWasmReady();
 
   let inclusionProof: NoteInclusionProof | undefined;
@@ -453,7 +454,7 @@ export async function importReconstructedPacketNote(params: {
       ]);
       assertLive?.('before journaling reconstructed claim packet note');
       try {
-        await retainIncomingNotes({ notes: [bytes] }, rpcUrl);
+        await retainIncomingNotes({ notes: [bytes] }, rpcUrl, opId);
       } catch (error) {
         rethrowTrapOrKill(error);
         if (error instanceof WalletStorageUnavailableError) throw error;

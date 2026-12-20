@@ -841,8 +841,12 @@ const DISPATCH: Record<string, DispatchFn> = {
       secretBytes = b64ToBytes(secretB64);
     }
     try {
-      return await client.buildClaimPacketConsumeRequest(accountId, slots, secretBytes, step =>
-        assertWasmHoldCurrent(context.hold, 'in offscreen buildClaimPacketConsumeRequest', step)
+      return await client.buildClaimPacketConsumeRequest(
+        accountId,
+        slots,
+        secretBytes,
+        step => assertWasmHoldCurrent(context.hold, 'in offscreen buildClaimPacketConsumeRequest', step),
+        context.op_id
       );
     } finally {
       secretBytes?.fill(0);
@@ -997,7 +1001,14 @@ const DISPATCH: Record<string, DispatchFn> = {
     blockTo: number,
     noteOffset?: number
   ) => {
-    const result = await client.recoverPublicNotesRange(accountId, blockFrom, blockTo, noteOffset ?? 0, context.op_id);
+    const result = await client.recoverPublicNotesRange(
+      accountId,
+      blockFrom,
+      blockTo,
+      noteOffset ?? 0,
+      context.hold,
+      context.op_id
+    );
     return new TextEncoder().encode(JSON.stringify(result));
   },
 

@@ -10,7 +10,7 @@ import { WalletType } from 'screens/onboarding/types';
 import { midenClientProxy, reloadOffscreenEndpointOverrides } from './miden-client-proxy';
 import { withUnlocked, store } from './store';
 import type { Vault } from './vault';
-import { ITransactionStatus, type ITransaction, type SubmitEvidenceFields } from '../db/types';
+import { ITransactionStatus, type ITransaction } from '../db/types';
 import { inStorageTurn } from '../front/storage';
 import { resolveGuardianEndpoint } from '../guardian/account';
 import { registerGuardianOrigin } from '../guardian/native-http';
@@ -29,10 +29,10 @@ import {
   markWalletStorageUnavailable,
   WalletStorageUnavailableError
 } from '../storage-health';
+import { isPrivateSwapOrder } from '../swap/order-note-type';
 import { orderFromSavedRequest, swapOpensOrderFromRead } from '../transaction/pinned-replay-check';
 import { judgeSubmitEvidence } from '../transaction/reconcile-judge';
 import { createNodeReads, observedCadenceMs, RPC_READ_TIMEOUT_MS } from '../transaction/reconcile-reads';
-import { upsertEvidenceEntry } from '../transaction/verdict-rules';
 
 type SdkTextHandle = string | { toHex(): string; free(): void };
 type RecoveryNote = InputNoteRecord & {
@@ -95,7 +95,7 @@ async function readExistingNoteFiles(
   const notes: RecoveryNotes = client.notes;
   const files: string[] = [];
   const consumed = new Map<string, string>();
-  if (!notes.listPage) return { files, consumed };
+  if (!notes.listPage) throw new WalletStorageUnavailableError();
   let after: string | undefined;
   for (;;) {
     assertCurrent();
@@ -137,13 +137,20 @@ async function readExistingNoteFiles(
 async function confirmConsumedNotes(candidates: ReadonlyMap<string, string>): Promise<Set<string>> {
   if (!candidates.size) return new Set();
   const node = await createNodeReads();
-  const confirmed = await Promise.all(
-    [...candidates].slice(0, 8).map(async ([identity, nullifier]) => {
-      const spentAt = await node.nullifierHeight(nullifier, 0, RPC_READ_TIMEOUT_MS);
-      return typeof spentAt === 'number' ? identity : undefined;
-    })
-  );
-  return new Set(confirmed.filter((id): id is string => id !== undefined));
+  const entries = [...candidates];
+  const confirmed = new Set<string>();
+  for (let i = 0; i < entries.length; i += 8) {
+    const batch = await Promise.all(
+      entries.slice(i, i + 8).map(async ([identity, nullifier]) => {
+        const spentAt = await node.nullifierHeight(nullifier, 0, RPC_READ_TIMEOUT_MS);
+        return typeof spentAt === 'number' ? identity : undefined;
+      })
+    );
+    for (const id of batch) {
+      if (id !== undefined) confirmed.add(id);
+    }
+  }
+  return confirmed;
 }
 
 export async function retainWalletNotes(notes: readonly string[], rpc: string, expectedVault?: Vault): Promise<void> {
@@ -186,10 +193,7 @@ function serializeCapturedTransfer(priorRaw: string | undefined, row: ITransacti
   );
 }
 
-export async function retainWalletTransfer(
-  id: string,
-  recoveryOnly?: { attemptId: string; evidence?: SubmitEvidenceFields }
-): Promise<void> {
+export async function retainWalletTransfer(id: string): Promise<void> {
   return withUnlocked(async ({ vault }) => {
     const rpc = getEffectiveRpcUrl();
     const assertCurrent = () => {
@@ -197,22 +201,8 @@ export async function retainWalletTransfer(
     };
     await vault.storageJournal.retain(async data => {
       const [row, limits] = await Promise.all([Repo.transactions.get(id), Repo.spendingLimits.toArray()]);
-      if (!row || (recoveryOnly && row.attemptId !== recoveryOnly.attemptId)) throw new WalletStorageUnavailableError();
-      const prior = journaledTransfer(data.transfers[id]);
-      const retained = recoveryOnly
-        ? {
-            ...row,
-            mayHaveSubmitted: true,
-            submitEvidence: upsertEvidenceEntry(
-              prior?.submitEvidence ?? row.submitEvidence,
-              recoveryOnly.attemptId,
-              { source: 'stage', evidence: recoveryOnly.evidence },
-              Math.floor(Date.now() / 1000)
-            )
-          }
-        : row;
-      if (retained.mayHaveSubmitted !== true) throw new WalletStorageUnavailableError();
-      return { ...data, limits, transfers: { ...data.transfers, [id]: Repo.serializeRecoveryTransfer(retained) } };
+      if (!row || row.mayHaveSubmitted !== true) throw new WalletStorageUnavailableError();
+      return { ...data, limits, transfers: { ...data.transfers, [id]: Repo.serializeRecoveryTransfer(row) } };
     }, assertCurrent);
   });
 }
@@ -298,8 +288,10 @@ export async function captureWalletAccounts(
       const transaction = JSON.parse(value);
       return (
         accountIds.has(canonicalWalletAccountId(transaction.accountId)) &&
+        transaction.restoredFromBackup !== true &&
         transaction.mayHaveSubmitted === true &&
-        transaction.status !== ITransactionStatus.Completed
+        transaction.status !== ITransactionStatus.Completed &&
+        transaction.neverCommittedAt === undefined
       );
     });
     const notes = new Map<string, { bytes: string; proof: boolean }>();
@@ -382,7 +374,10 @@ async function verifyRetainedTransfers(
     const verdict = await judgeSubmitEvidence(row, { node, accountRows: rows, nowSec, cadenceMs: observedCadenceMs() });
     const { landed } = verdict;
     if (!landed && !verdict.allDead) throw new WalletStorageUnavailableError();
-    let savedOrder = landed && swapOpensOrderFromRead(row) ? await orderFromSavedRequest(row.requestBytes) : undefined;
+    let savedOrder =
+      landed && swapOpensOrderFromRead(row)
+        ? await orderFromSavedRequest(row.requestBytes, { includePrivate: isPrivateSwapOrder(row) })
+        : undefined;
     if (landed && savedOrder) {
       const entry = verdict.judgedEntries.find(entry => entry.attemptId === landed.attemptId);
       const noteIds = [...(entry?.outputNoteIds ?? [])];
@@ -494,9 +489,6 @@ export async function rebuildWalletStorage(): Promise<WalletStorageRecoveryResul
             if (file.noteType() === ID_ONLY_NOTE_TYPE) continue;
             noteId = file.noteId()?.toString();
             imported = await client.notes.import(file);
-          } catch (error) {
-            if (isWasmTrap(error)) throw error;
-            throw error;
           } finally {
             try {
               file.free();

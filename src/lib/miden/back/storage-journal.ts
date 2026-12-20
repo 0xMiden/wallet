@@ -28,7 +28,35 @@ interface Snapshot extends RecoveryData {
   network: string;
 }
 
-function validate(snapshot: Snapshot): Snapshot {
+function sameRecoveryData(previous: RecoveryData, next: RecoveryData): boolean {
+  if (previous.walletStoreGeneration !== next.walletStoreGeneration) return false;
+  if (previous.accounts.length !== next.accounts.length) return false;
+  if (
+    previous.accounts.some(
+      (account, index) => account.id !== next.accounts[index]!.id || account.state !== next.accounts[index]!.state
+    )
+  ) {
+    return false;
+  }
+  if (previous.notes.length !== next.notes.length) return false;
+  if (previous.notes.some((note, index) => note !== next.notes[index])) return false;
+  const prevKeys = Object.keys(previous.transfers);
+  const nextKeys = Object.keys(next.transfers);
+  if (prevKeys.length !== nextKeys.length) return false;
+  if (
+    prevKeys.some(
+      key =>
+        !Object.prototype.hasOwnProperty.call(next.transfers, key) || previous.transfers[key] !== next.transfers[key]
+    )
+  ) {
+    return false;
+  }
+  return JSON.stringify(previous.limits) === JSON.stringify(next.limits);
+}
+
+class JournalCapacityError extends WalletStorageUnavailableError {}
+
+function validate(snapshot: Snapshot, { capacityError }: { capacityError?: () => Error } = {}): Snapshot {
   if (
     snapshot?.version !== 1 ||
     !Number.isSafeInteger(snapshot.generation) ||
@@ -42,10 +70,12 @@ function validate(snapshot: Snapshot): Snapshot {
     snapshot.transfers === null ||
     Object.values(snapshot.transfers).some(row => typeof row !== 'string') ||
     !Array.isArray(snapshot.limits) ||
-    (snapshot.walletStoreGeneration !== undefined && typeof snapshot.walletStoreGeneration !== 'string') ||
-    new TextEncoder().encode(JSON.stringify(snapshot)).byteLength > MAX_BYTES
+    (snapshot.walletStoreGeneration !== undefined && typeof snapshot.walletStoreGeneration !== 'string')
   ) {
     throw new WalletStorageUnavailableError();
+  }
+  if (new TextEncoder().encode(JSON.stringify(snapshot)).byteLength > MAX_BYTES) {
+    throw capacityError ? capacityError() : new WalletStorageUnavailableError();
   }
   return snapshot;
 }
@@ -79,7 +109,7 @@ export class StorageJournal {
     change: (old: RecoveryData) => RecoveryData | Promise<RecoveryData>,
     assertCurrent: () => void
   ): Promise<void> {
-    let sessionChanged = false;
+    let markUnavailable = true;
     try {
       await inStorageTurn(TURN, async () => {
         const network = getEffectiveNetworkName();
@@ -88,7 +118,7 @@ export class StorageJournal {
             assertCurrent();
             if (getEffectiveNetworkName() !== network) throw new WalletStorageUnavailableError();
           } catch (error) {
-            sessionChanged = true;
+            markUnavailable = false;
             throw error;
           }
         };
@@ -99,21 +129,21 @@ export class StorageJournal {
         const empty: RecoveryData = { accounts: [], notes: [], transfers: {}, limits: [] };
         const data = await change(previous ?? empty);
         assertSession();
-        const snapshot = validate({
-          ...data,
-          version: 1,
-          network,
-          generation: (previous?.generation ?? 0) + 1
-        });
-        if (
-          previous &&
-          JSON.stringify(previous.accounts) === JSON.stringify(snapshot.accounts) &&
-          JSON.stringify(previous.notes) === JSON.stringify(snapshot.notes) &&
-          JSON.stringify(previous.transfers) === JSON.stringify(snapshot.transfers) &&
-          JSON.stringify(previous.limits) === JSON.stringify(snapshot.limits) &&
-          previous.walletStoreGeneration === snapshot.walletStoreGeneration
-        )
-          return;
+        const snapshot = validate(
+          {
+            ...data,
+            version: 1,
+            network,
+            generation: (previous?.generation ?? 0) + 1
+          },
+          {
+            capacityError: () => {
+              markUnavailable = false;
+              return new JournalCapacityError();
+            }
+          }
+        );
+        if (previous && sameRecoveryData(previous, snapshot)) return;
 
         const slot = slots[snapshot.generation % slots.length]!;
         const value = await encryptJson(snapshot, this.key);
@@ -129,7 +159,7 @@ export class StorageJournal {
         assertSession();
       });
     } catch (error) {
-      if (!sessionChanged) await markWalletStorageUnavailable();
+      if (markUnavailable) await markWalletStorageUnavailable();
       throw error;
     }
   }

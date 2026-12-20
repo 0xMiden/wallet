@@ -1645,18 +1645,19 @@ export class MidenClientInterface {
    * details commitment, not a note ID. A dApp's `requestConsume` accepts it
    * once a sync has committed the note ({@link getDetailsCommitmentMatches}, #1389).
    */
-  private assertNoteImportCurrent(hold?: WasmLockHold): void {
-    if (hold) assertWasmHoldCurrent(hold, 'during note import');
+  private assertNoteImportCurrent(hold: WasmLockHold): void {
+    assertWasmHoldCurrent(hold, 'during note import');
     if (this.isDisposed) throw new WasmClientPoisonedError('watchdog', new Error('note import client was replaced'));
     if (cacheScope() !== this.scope) throw new WalletStorageUnavailableError();
   }
 
-  private freeBorrowedNoteFile(noteFile: NoteFile, hold?: WasmLockHold): void {
+  private freeBorrowedNoteFile(noteFile: NoteFile, hold: WasmLockHold, rethrowTrap = false): void {
     try {
       noteFile.free();
     } catch (cleanupError) {
-      if (hold && cleanupError instanceof WebAssembly.RuntimeError) {
+      if (cleanupError instanceof WebAssembly.RuntimeError) {
         retireWasmClientForCaughtTrap(hold, cleanupError);
+        if (rethrowTrap) throw cleanupError;
       }
     }
   }
@@ -1665,7 +1666,7 @@ export class MidenClientInterface {
     noteFile: NoteFile,
     rpcUrl: string,
     opId: string | undefined,
-    hold?: WasmLockHold
+    hold: WasmLockHold
   ): Promise<void> {
     if (noteFile.noteType() === 'NoteId') return;
     const bytes = noteFile.serialize();
@@ -1674,7 +1675,7 @@ export class MidenClientInterface {
     try {
       await retainIncomingNotes({ notes: [bytes] }, rpcUrl, opId);
     } catch (error) {
-      if (hold && error instanceof WebAssembly.RuntimeError) retireWasmClientForCaughtTrap(hold, error);
+      if (error instanceof WebAssembly.RuntimeError) retireWasmClientForCaughtTrap(hold, error);
       rethrowTrapOrKill(error);
       if (error instanceof WalletStorageUnavailableError) throw error;
       throw new WalletStorageUnavailableError({ cause: error });
@@ -1688,6 +1689,7 @@ export class MidenClientInterface {
     { quarantinedSimulation = false, opId }: { quarantinedSimulation?: boolean; opId?: string } = {}
   ): Promise<string> {
     let noteFile: NoteFile | undefined;
+    let primaryError = false;
     try {
       this.assertNoteImportCurrent(hold);
       const rpcUrl = getEffectiveRpcUrl();
@@ -1716,12 +1718,13 @@ export class MidenClientInterface {
       // string directly.
       return String(await this.client.notes.import(noteFile));
     } catch (error) {
+      primaryError = true;
       // A trap from either deserialize, the fallback's conversion or the import: this hold's callers catch a
       // note's failure and go on, so the lock may never see it.
       if (error instanceof WebAssembly.RuntimeError) retireWasmClientForCaughtTrap(hold, error);
       throw error;
     } finally {
-      if (noteFile) this.freeBorrowedNoteFile(noteFile, hold);
+      if (noteFile) this.freeBorrowedNoteFile(noteFile, hold, !primaryError);
     }
   }
 
@@ -1864,11 +1867,15 @@ export class MidenClientInterface {
           ? InputNote.authenticated(note, inclusionProof)
           : InputNote.unauthenticated(note);
         const noteFile = NoteFile.fromInputNote(inputNote);
+        let primaryError = false;
         try {
           await this.retainNoteFileBeforeImport(noteFile, rpcUrl, opId, hold);
           await this.client.notes.import(noteFile);
+        } catch (error) {
+          primaryError = true;
+          throw error;
         } finally {
-          this.freeBorrowedNoteFile(noteFile, hold);
+          this.freeBorrowedNoteFile(noteFile, hold, !primaryError);
         }
         imported++;
       } catch (error) {
@@ -1975,13 +1982,14 @@ export class MidenClientInterface {
     blockFrom: number,
     blockTo: number,
     noteOffset = 0,
+    hold: WasmLockHold,
     opId?: string
   ): Promise<RecoveryRangeResult> {
     const rpcUrl = getEffectiveRpcUrl();
     const rpc = new RpcClient(new Endpoint(rpcUrl));
     const accountSdkId = walletAccountIdToSdk(accountId);
     const noteTag = Address.fromAccountId(accountSdkId).toNoteTag();
-    return this.recoverPublicNotesInRange(rpc, rpcUrl, noteTag, blockFrom, blockTo, noteOffset, opId);
+    return this.recoverPublicNotesInRange(rpc, rpcUrl, noteTag, blockFrom, blockTo, noteOffset, hold, opId);
   }
 
   /**
@@ -2032,6 +2040,7 @@ export class MidenClientInterface {
     blockFrom: number,
     blockTo: number,
     noteOffset: number,
+    hold: WasmLockHold,
     opId?: string
   ): Promise<RecoveryRangeResult> {
     const span = blockTo - blockFrom + 1;
@@ -2124,11 +2133,15 @@ export class MidenClientInterface {
         }
         try {
           const noteFile = NoteFile.fromInputNote(inputNote);
+          let primaryError = false;
           try {
-            await this.retainNoteFileBeforeImport(noteFile, rpcUrl, opId);
+            await this.retainNoteFileBeforeImport(noteFile, rpcUrl, opId, hold);
             await this.client.notes.import(noteFile);
+          } catch (error) {
+            primaryError = true;
+            throw error;
           } finally {
-            this.freeBorrowedNoteFile(noteFile);
+            this.freeBorrowedNoteFile(noteFile, hold, !primaryError);
           }
           imported++;
         } catch (error) {
@@ -2501,7 +2514,8 @@ export class MidenClientInterface {
     accountId: string,
     slots: readonly IConsumeClaimPacketLink[],
     secretWordBytes32?: Uint8Array,
-    assertLive: AssertLive = noAssertLive
+    assertLive: AssertLive = noAssertLive,
+    opId?: string
   ): Promise<Uint8Array> {
     const rpcClient = this.network !== 'mock' ? new RpcClient(new Endpoint(getEffectiveRpcUrl())) : undefined;
     try {
@@ -2534,7 +2548,8 @@ export class MidenClientInterface {
           reconstructed,
           createdAtBlock: link.createdAtBlock,
           rpcClient,
-          assertLive
+          assertLive,
+          opId
         });
         assertLive('after importing reconstructed claim packet note');
         importedAny = true;

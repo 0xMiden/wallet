@@ -2792,7 +2792,8 @@ describe('offscreen/main — OFFSCREEN_CALL dispatch (issue #260)', () => {
         'acc',
         [],
         expect.any(Uint8Array),
-        expect.any(Function)
+        expect.any(Function),
+        'op-abc'
       );
       expect(seenSecretRef).toEqual(new Uint8Array(32).fill(0));
       expect(sendResponse.mock.calls[0][0].ok).toBe(true);
@@ -3188,7 +3189,14 @@ describe('offscreen/main — OFFSCREEN_CALL dispatch (issue #260)', () => {
     expect(ret).toBe(true);
     await flush();
 
-    expect(G.__off.clientRecoverPublicNotesRange).toHaveBeenCalledWith('mtst1guardian', 1000, 200_999, 200, 'op-abc');
+    expect(G.__off.clientRecoverPublicNotesRange).toHaveBeenCalledWith(
+      'mtst1guardian',
+      1000,
+      200_999,
+      200,
+      expect.anything(),
+      'op-abc'
+    );
     const response = sendResponse.mock.calls[0][0];
     expect(JSON.parse(Buffer.from(response.resultB64, 'base64').toString('utf8'))).toEqual({
       imported: 2,
@@ -3211,7 +3219,14 @@ describe('offscreen/main — OFFSCREEN_CALL dispatch (issue #260)', () => {
     );
     await flush();
 
-    expect(G.__off.clientRecoverPublicNotesRange).toHaveBeenCalledWith('mtst1guardian', 1000, 200_999, 0, 'op-abc');
+    expect(G.__off.clientRecoverPublicNotesRange).toHaveBeenCalledWith(
+      'mtst1guardian',
+      1000,
+      200_999,
+      0,
+      expect.anything(),
+      'op-abc'
+    );
   });
 
   it('dispatches the private-note transport drain with a null result', async () => {
@@ -3703,8 +3718,41 @@ describe('offscreen/main — OFFSCREEN_CALL dispatch (issue #260)', () => {
     expect(Array.from(Buffer.from(sendResponse.mock.calls[0][0].resultB64, 'base64'))).toEqual([11, 22, 33]);
   });
 
+  it('consumeNoteId refuses to submit when the recovery journal rejects the evidence', async () => {
+    await loadModule();
+    const posted: unknown[] = [];
+    G.chrome.runtime.sendMessage = jest.fn(async (message: { type: string }) => {
+      posted.push(message);
+      return message.type === OFFSCREEN_SUBMIT_GATE ? { ok: false, error: 'Recovery journal write failed' } : undefined;
+    });
+    const submit = jest.fn();
+    G.__off.clientConsumeNoteId = jest.fn(async (...args: unknown[]) => {
+      const onStage = args.find(arg => typeof arg === 'function');
+      if (typeof onStage === 'function') await onStage('submitting', { evidence: { refBlock: 9 } });
+      submit();
+      return { serialize: () => new Uint8Array([1]) };
+    });
+    const sendResponse = jest.fn();
+    capturedListener!(
+      callReq({
+        op_id: 'op-evidence',
+        method: 'consumeNoteId',
+        argsB64: [encodeArg({ accountId: 'mtst1qacc', noteId: '0xn1', noteIds: ['0xn1'] })],
+        submitGated: true
+      }),
+      {},
+      sendResponse
+    );
+    await flush();
+
+    expect(submit).not.toHaveBeenCalled();
+    expect(sendResponse.mock.calls[0][0]).toMatchObject({ ok: false });
+    expect(posted).toContainEqual(
+      expect.objectContaining({ type: OFFSCREEN_SUBMIT_GATE, op_id: 'op-evidence', evidence: { refBlock: 9 } })
+    );
+  });
+
   it.each<[string, string[]]>([
-    ['consumeNoteId', [encodeArg({ accountId: 'mtst1qacc', noteId: '0xn1', noteIds: ['0xn1'] })]],
     [
       'sendTransaction',
       [
@@ -3736,35 +3784,35 @@ describe('offscreen/main — OFFSCREEN_CALL dispatch (issue #260)', () => {
       ]
     ],
     ['newTransaction', [encodeArg('mtst1qacc'), encodeArg(new Uint8Array([1])), encodeArg(true)]]
-  ])('%s refuses to submit when the recovery journal rejects the evidence', async (method, argsB64) => {
+  ])('%s posts its submitting stamp with the evidence the leaf read (#1081)', async (method, argsB64) => {
     await loadModule();
     const posted: unknown[] = [];
-    G.chrome.runtime.sendMessage = jest.fn(async (message: { type: string }) => {
+    G.chrome.runtime.sendMessage = jest.fn(async (message: unknown) => {
       posted.push(message);
-      return message.type === OFFSCREEN_SUBMIT_GATE ? { ok: false, error: 'Recovery journal write failed' } : undefined;
     });
-    const submit = jest.fn();
     const leaf = jest.fn(async (...args: unknown[]) => {
       const onStage = args.find(arg => typeof arg === 'function');
       if (typeof onStage === 'function') await onStage('submitting', { evidence: { refBlock: 9 } });
-      submit();
       return { serialize: () => new Uint8Array([1]) };
     });
     const leaves: Record<string, string> = {
-      consumeNoteId: 'clientConsumeNoteId',
       sendTransaction: 'clientSendTransaction',
       swapTransaction: 'clientSwapTransaction',
       newTransaction: 'clientNewTransaction'
     };
     G.__off[leaves[method]!] = leaf;
     const sendResponse = jest.fn();
-    capturedListener!(callReq({ op_id: 'op-evidence', method, argsB64, submitGated: true }), {}, sendResponse);
+    capturedListener!(callReq({ op_id: 'op-evidence', method, argsB64 }), {}, sendResponse);
     await flush();
 
-    expect(submit).not.toHaveBeenCalled();
-    expect(sendResponse.mock.calls[0][0]).toMatchObject({ ok: false });
+    expect(sendResponse.mock.calls[0][0]).toMatchObject({ ok: true });
     expect(posted).toContainEqual(
-      expect.objectContaining({ type: OFFSCREEN_SUBMIT_GATE, op_id: 'op-evidence', evidence: { refBlock: 9 } })
+      expect.objectContaining({
+        type: 'OFFSCREEN_STAGE_EVENT',
+        op_id: 'op-evidence',
+        stage: 'submitting',
+        evidence: { refBlock: 9 }
+      })
     );
   });
 
@@ -3936,8 +3984,7 @@ describe('offscreen/main — OFFSCREEN_CALL dispatch (issue #260)', () => {
     // Model both failure modes on the SAME channel the OP_STARTED signal uses: a
     // rejected promise (no SW receiver) and a synchronous throw (torn-down port).
     let call = 0;
-    G.chrome.runtime.sendMessage = jest.fn((m: { type?: string }) => {
-      if (m?.type === OFFSCREEN_SUBMIT_GATE) return Promise.resolve({ ok: true });
+    G.chrome.runtime.sendMessage = jest.fn(() => {
       call += 1;
       if (call % 2 === 0) throw new Error('port closed');
       return Promise.reject(new Error('no receiver'));

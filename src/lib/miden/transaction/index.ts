@@ -3011,7 +3011,7 @@ const generateTransactionWithProvider = async (
           // colliding when an auth arg is already present, and the commitment built here is the
           // same shape it would have built. Persisted because the commitment carries a fresh salt;
           // the annotation is idempotent.
-          // Callers that need a terminal answer still get a recovery receipt without a live stage stamp.
+          // An earn deposit and an Epoch bridge stay unstamped: their callers need a terminal answer (#1081).
           const attempt = canAwaitVerdict(transaction) ? attemptContextOf(transaction) : undefined;
           if (isReviewedNativeBridge(transaction)) {
             const stamp = ownedBridgeStageStamp(transaction, stageStampFor(transaction.id, attempt));
