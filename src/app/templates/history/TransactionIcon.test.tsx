@@ -30,7 +30,7 @@ jest.mock('./transactionUtils', () => ({
   // Faithful to the real one-liner (`entry.earnDepositStatus ?? 'pending'`) so the
   // failed-lending-leg branch is exercised, not stubbed away.
   earnDepositSettlementOf: (entry: { earnDepositStatus?: string }) => entry.earnDepositStatus ?? 'pending',
-  TRANSACTION_COLORS: { send: '#7697B2', receive: '#839A7D', faucet: '#BA839F', bridge: '#777487' }
+  TRANSACTION_COLORS: jest.requireActual('./transactionUtils').TRANSACTION_COLORS
 }));
 
 const NATIVE_FAUCET = 'miden-native-faucet';
@@ -143,7 +143,7 @@ describe('TransactionIcon', () => {
 
       const wrapper = root(container);
       expect(wrapper).toHaveClass('rounded-full');
-      expect(wrapper).toHaveStyle({ backgroundColor: '#777487' });
+      expect(wrapper).toHaveStyle({ backgroundColor: 'var(--tx-bridge)' });
       expect(wrapper.querySelector('svg')).toHaveClass('w-4.5', 'h-4.5');
     });
 
@@ -169,7 +169,7 @@ describe('TransactionIcon', () => {
 
       const wrapper = root(container);
       expect(wrapper).toHaveClass('w-18', 'h-18', 'rounded-full');
-      expect(wrapper).toHaveStyle({ backgroundColor: '#777487' });
+      expect(wrapper).toHaveStyle({ backgroundColor: 'var(--tx-bridge)' });
       expect(wrapper).not.toHaveStyle({ backgroundColor: TRANSACTION_COLORS.receive });
       expect(wrapper.querySelector('svg')).toBeNull();
       const icon = within(wrapper).getByTestId('v2-icon');
@@ -193,7 +193,7 @@ describe('TransactionIcon', () => {
 
       const wrapper = root(container);
       expect(wrapper).toHaveClass('bg-status-negative', 'rounded-full');
-      expect(wrapper).not.toHaveStyle({ backgroundColor: '#777487' });
+      expect(wrapper).not.toHaveStyle({ backgroundColor: 'var(--tx-bridge)' });
       expect(wrapper.querySelector('svg')).toHaveClass('w-8', 'h-8');
     });
   });
@@ -276,13 +276,13 @@ describe('TransactionIcon', () => {
       ['bridged-send', { txType: 'bridged-send' as const }],
       ['a provider-stamped row', { bridgeInProvider: 'epoch' as const }]
     ])('uses the slate bridge accent for %s', (_label, overrides) => {
-      expect(getTransactionIconBackgroundColor(makeEntry(overrides))).toBe('#777487');
+      expect(getTransactionIconBackgroundColor(makeEntry(overrides))).toBe('var(--tx-bridge)');
     });
 
     it.each([['switch-guardian' as const], ['replace-hot-key' as const], ['update-procedure-threshold' as const]])(
       'gives %s the same slate the activity row paints, not the receive green',
       txType => {
-        expect(getTransactionIconBackgroundColor(makeEntry({ txType }))).toBe('#777487');
+        expect(getTransactionIconBackgroundColor(makeEntry({ txType }))).toBe('var(--tx-bridge)');
       }
     );
 

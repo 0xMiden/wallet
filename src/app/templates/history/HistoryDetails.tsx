@@ -1402,7 +1402,7 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
                 label={oneClickDepositLabel}
                 percentageText={t('swapProgressPercent', { percentage: oneClickDepositProgress.progress.text })}
                 labelId="near-intents-deposit-progress-label"
-                fillClassName="bg-[#777487]"
+                fillClassName="bg-tx-bridge"
                 fillTestId="near-intents-deposit-progress-fill"
                 labelTestId="near-intents-deposit-progress"
               />

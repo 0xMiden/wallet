@@ -1393,7 +1393,7 @@ describe('HistoryDetails', () => {
       expect(screen.getByTestId('near-intents-deposit-progress')).toHaveTextContent(
         'oneClickDepositProgress_0.4_1_USDC'
       );
-      expect(screen.getByTestId('near-intents-deposit-progress-fill')).toHaveClass('bg-[#777487]');
+      expect(screen.getByTestId('near-intents-deposit-progress-fill')).toHaveClass('bg-tx-bridge');
       // The bar sits after the hero's status pill and before the first detail section.
       const pill = screen.getByTestId('history-status-pill');
       const firstSection = sectionByTitle('transferDetails');
