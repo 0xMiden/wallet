@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.19.6 (TBD)
+## 1.19.6 (2026-12-20)
 
 - [FIX][all] Skip full account reads during Guardian sync when the account is unchanged (#2556).
 - [CHANGE][ui] Design polish: Allo app-wide; new onboarding illustrations and design-matched onboarding steps; Activity in the tab bar with Markets in the top bar; Activity-style success receipts for send, receive, swap and bridge; one grey, one red, shared empty states, 16px radii, one toggle and dark-mode fixes; a badge-earned celebration sheet, status seals on My badges with tap-to-earn and tap-to-spin, the full recipient address shown inline on send review, and the Activity send detail in the receipt layout.
