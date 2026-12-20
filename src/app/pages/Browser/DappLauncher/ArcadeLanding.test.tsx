@@ -313,5 +313,13 @@ it('loads remote game icons via img with anonymous CORS and no-referrer instead 
   const v2Imgs = Array.from(heroContainer.querySelectorAll('img')).filter(img =>
     img.getAttribute('src')?.includes('game-v2.png')
   );
-  expect(v2Imgs.length).toBeGreaterThanOrEqual(4);
+  expect(v2Imgs).toHaveLength(6);
+  const recoveredHeroImgs = Array.from(within(heroContainer).getByTestId('arcade-open-game').querySelectorAll('img'));
+  expect(recoveredHeroImgs).toHaveLength(4);
+  for (const img of recoveredHeroImgs) {
+    expect(img).toHaveAttribute(
+      'src',
+      'https://raw.githubusercontent.com/0xMiden/wallet-explore/main/icons/game-v2.png'
+    );
+  }
 });
