@@ -100,8 +100,9 @@ export const SendSuccess: FC<TransactionSuccessProps> = ({ transaction, txHash, 
       )}
     </span>
   );
+  const spansMultipleAssets = (transaction?.assetTotals?.length ?? 0) > 1;
   const usdCaption =
-    transaction?.amount !== undefined && hasKnownScale(tokenMetadata) ? (
+    !spansMultipleAssets && transaction?.amount !== undefined && hasKnownScale(tokenMetadata) ? (
       <TokenUsdValue
         amount={transaction.amount}
         decimals={tokenMetadata.decimals}

@@ -590,6 +590,36 @@ describe('TransactionSuccess', () => {
     }
   });
 
+  it('omits the single-faucet USD caption for multi-asset consume claims', async () => {
+    mockState.assetsMetadata = {
+      'faucet-1': { symbol: 'AAA', decimals: 6 },
+      'faucet-2': { symbol: 'BBB', decimals: 6 }
+    };
+    mockState.tokenPrices = {
+      AAA: { price: 2, change24h: 0, percentageChange24h: 0, kind: 'fixed' }
+    };
+    const multiConsume = baseTransaction({
+      type: 'consume',
+      status: 2,
+      amount: 5_000_000n,
+      faucetId: 'faucet-1',
+      assetTotals: [
+        { faucetId: 'faucet-1', amount: 5_000_000n },
+        { faucetId: 'faucet-2', amount: 3_000_000n }
+      ]
+    });
+    const { container, root } = await renderInto(
+      <TransactionSuccess transaction={multiConsume} onDoneClick={() => {}} />
+    );
+    try {
+      expect(container.textContent).toContain('5 AAA, 3 BBB');
+      expect(container.textContent).not.toContain('$10');
+      expect(container.querySelector('[data-testid="token-usd-value"]')).toBeNull();
+    } finally {
+      act(() => root.unmount());
+    }
+  });
+
   it('renders a Fast route row for an epoch bridged send', async () => {
     mockNativeAssetId = 'faucet-native';
     const { container, root } = await renderInto(
