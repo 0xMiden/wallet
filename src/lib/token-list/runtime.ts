@@ -168,11 +168,17 @@ export function preloadTokenList(network: string): void {
 }
 
 async function load(network: string): Promise<LoadedList> {
-  const list = await readListOnce(network);
-  settled.set(network, list);
+  const pending = readListOnce(network);
+  const list = await pending;
+  const previous = settled.get(network);
+  // Never let an older pre-refresh read or a transient storage-error null fallback overwrite a valid settled list.
+  if (loaded.get(network) !== pending) return previous ?? list;
+  if (list.priceAssets !== null || !previous || previous.priceAssets === null) {
+    settled.set(network, list);
+  }
   // The attempt guard prevents more requests until the next launch.
   startRefresh(network);
-  return list;
+  return settled.get(network) ?? list;
 }
 
 /**
@@ -258,6 +264,18 @@ export async function ensureTokenPriceAssets(network: string): Promise<TokenPric
 export async function loadTokenFaucetsBySymbol(network: string): Promise<Map<string, string> | null> {
   if (network === MIDEN_NETWORK_NAME.LOCALNET) return null;
   return (await load(network)).faucetsBySymbol;
+}
+
+export interface TokenPriceAllowlistSnapshot {
+  priceAssets: Map<string, string> | null | undefined;
+  declaredBasketIds: Set<string> | null | undefined;
+}
+
+/** Price assets and declared basket ids from a single settled list entry for `network`. */
+export function peekTokenPriceAllowlistSnapshot(network: string): TokenPriceAllowlistSnapshot {
+  if (network === MIDEN_NETWORK_NAME.LOCALNET) return { priceAssets: null, declaredBasketIds: null };
+  const entry = settled.get(network);
+  return { priceAssets: entry?.priceAssets, declaredBasketIds: entry?.declaredBasketIds };
 }
 
 /** The last loaded price assets, or undefined before the first load completes. */

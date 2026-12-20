@@ -696,6 +696,19 @@ describe('verified list price mapping', () => {
     expect(strictPriceSymbolFor(MIDEN_USDC_FAUCET, 'USDC', 'mainnet')).toBe('USDC');
     expect(bridgePriceAllowlist).toHaveBeenCalledWith('mainnet');
   });
+
+  it('uses an explicit allowlist snapshot in strictPriceSymbolFor without reading live modules', () => {
+    jest.mocked(peekTokenPriceAssets).mockClear();
+    jest.mocked(bridgePriceAllowlist).mockClear();
+    expect(
+      strictPriceSymbolFor(MIDEN_USDC_FAUCET, 'USDC', 'mainnet', {
+        tokenPriceAssets: new Map(),
+        bridgeEntries: [{ faucetId: MIDEN_USDC_FAUCET, priceSymbol: 'USDC' }]
+      })
+    ).toBe('USDC');
+    expect(peekTokenPriceAssets).not.toHaveBeenCalled();
+    expect(bridgePriceAllowlist).not.toHaveBeenCalled();
+  });
 });
 
 describe('quoteMayArrive', () => {

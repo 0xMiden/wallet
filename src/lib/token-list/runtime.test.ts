@@ -8,6 +8,7 @@ import {
   peekDeclaredBasketFaucetIds,
   peekTokenBaskets,
   peekTokenDecimals,
+  peekTokenPriceAllowlistSnapshot,
   peekTokenPriceAssets
 } from './runtime';
 
@@ -212,8 +213,37 @@ it('loads the baskets and decimals with the price assets', async () => {
       ['basket', 8]
     ])
   );
+  expect(peekTokenPriceAllowlistSnapshot('devnet')).toEqual({
+    priceAssets: new Map([
+      ['coin', 'T'],
+      ['basket', 'B']
+    ]),
+    declaredBasketIds: new Set(['basket'])
+  });
+  expect(peekTokenPriceAllowlistSnapshot('localnet')).toEqual({
+    priceAssets: null,
+    declaredBasketIds: null
+  });
   expect(peekTokenBaskets('localnet')).toBeNull();
   expect(peekDeclaredBasketFaucetIds('localnet')).toBeNull();
+});
+
+it('preserves a non-null settled list when a subsequent reload hits a storage read error', async () => {
+  const body = doc(['coin'], 'mainnet');
+  storage.data['token_list_cache_v2:mainnet'] = {
+    fetchedAt: 1_000,
+    body: { ...body, tokens: body.tokens.map(token => ({ ...token, binanceAsset: 'ETH' })) }
+  };
+  fetchMock.mockResolvedValueOnce(
+    response({ ...body, tokens: body.tokens.map(token => ({ ...token, binanceAsset: 'ETH' })) })
+  );
+  await loadTokenPriceAssets('mainnet');
+  expect(peekTokenPriceAssets('mainnet')).toEqual(new Map([['coin', 'ETH']]));
+  await flush();
+
+  storage.get.mockRejectedValueOnce(new Error('storage failure'));
+  await loadTokenPriceAssets('mainnet');
+  expect(peekTokenPriceAssets('mainnet')).toEqual(new Map([['coin', 'ETH']]));
 });
 
 describe('ensureTokenPriceAssets', () => {

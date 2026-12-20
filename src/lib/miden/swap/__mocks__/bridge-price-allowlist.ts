@@ -5,13 +5,17 @@
  */
 import { TEST_MIDEN_USDC_FAUCET, TEST_NATIVE_ETH_FAUCET } from 'lib/epoch/testing/bridge-config';
 
-import type { BridgePriceAllowlistStatus, PricedFaucet } from '../bridge-price-allowlist';
+import type { BridgePriceAllowlistSnapshot, BridgePriceAllowlistStatus, PricedFaucet } from '../bridge-price-allowlist';
 
 export function bridgePriceAllowlist(_network?: string): PricedFaucet[] {
   return [
     { faucetId: TEST_MIDEN_USDC_FAUCET, priceSymbol: 'USDC' },
     { faucetId: TEST_NATIVE_ETH_FAUCET, priceSymbol: 'ETH' }
   ];
+}
+
+export function readBridgePriceAllowlist(network?: string): BridgePriceAllowlistSnapshot {
+  return { status: 'ready', entries: bridgePriceAllowlist(network) };
 }
 
 export async function ensureBridgePriceAllowlist(_network?: string): Promise<BridgePriceAllowlistStatus> {

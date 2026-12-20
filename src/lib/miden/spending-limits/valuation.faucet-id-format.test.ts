@@ -16,6 +16,10 @@ jest.mock('lib/token-list/runtime', () => ({
   ensureTokenPriceAssets: jest.fn(async () => 'ready'),
   loadTokenPriceAssets: jest.fn(async () => new Map([['mtst1ar3nfx83zanxz5ftttzdakrwcuw5fcz0', 'ETH']])),
   peekDeclaredBasketFaucetIds: jest.fn(() => new Set<string>()),
+  peekTokenPriceAllowlistSnapshot: () => ({
+    priceAssets: new Map([['mtst1ar3nfx83zanxz5ftttzdakrwcuw5fcz0', 'ETH']]),
+    declaredBasketIds: new Set<string>()
+  }),
   peekTokenPriceAssets: () => new Map([['mtst1ar3nfx83zanxz5ftttzdakrwcuw5fcz0', 'ETH']])
 }));
 jest.mock('lib/miden-chain/native-asset', () => ({

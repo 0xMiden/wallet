@@ -3,7 +3,7 @@ import { _resetE2eOverridesForTest, setEarnCollateralFaucetOverride } from 'lib/
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import type { BridgeConfig } from 'lib/remote-config/schema';
 
-import { bridgePriceAllowlist, ensureBridgePriceAllowlist } from './bridge-price-allowlist';
+import { bridgePriceAllowlist, ensureBridgePriceAllowlist, readBridgePriceAllowlist } from './bridge-price-allowlist';
 
 let mockSnapshot: BridgeConfigSnapshot;
 const mockEnsure = jest.fn(
@@ -230,6 +230,18 @@ describe('ensureBridgePriceAllowlist', () => {
     expect(lastPredicate()?.(mockSnapshot)).toBe(false);
 
     bridgePriceAllowlist('mainnet');
+    expect(runtimeMock.getBridgeConfigSnapshot).toHaveBeenCalledWith('mainnet');
+
+    runtimeMock.getBridgeConfigSnapshot.mockClear();
+    mockSnapshot = snapshot(config(USDC_FAUCET), registry);
+    expect(readBridgePriceAllowlist('mainnet')).toEqual({
+      status: 'ready',
+      entries: [
+        { faucetId: USDC_FAUCET, priceSymbol: 'USDC' },
+        { faucetId: ETH_FAUCET, priceSymbol: 'ETH' }
+      ]
+    });
+    expect(runtimeMock.getBridgeConfigSnapshot).toHaveBeenCalledTimes(1);
     expect(runtimeMock.getBridgeConfigSnapshot).toHaveBeenCalledWith('mainnet');
   });
 });

@@ -1,5 +1,5 @@
-import { ensureBridgePriceAllowlist } from 'lib/miden/swap/bridge-price-allowlist';
-import { canonicalFaucetId, strictPriceSymbolFor } from 'lib/miden/swap/tokens';
+import { ensureBridgePriceAllowlist, readBridgePriceAllowlist } from 'lib/miden/swap/bridge-price-allowlist';
+import { canonicalFaucetId, type PricedAllowlistSnapshot, strictPriceSymbolFor } from 'lib/miden/swap/tokens';
 import { ensureSdkWasmReady } from 'lib/miden-chain/constants';
 import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
 import { getNativeAssetId, getNativeAssetMetadata, getSdkSyncedNativeAssetIdSync } from 'lib/miden-chain/native-asset';
@@ -8,7 +8,11 @@ import { hasNoUsdMarket } from 'lib/prices/feed';
 import { fixedQuote } from 'lib/prices/fixed';
 import { getPriceMicro, prefetchUsdPrices } from 'lib/prices/usd';
 import { initBridgeConfig } from 'lib/remote-config/runtime';
-import { ensureTokenPriceAssets, loadTokenPriceAssets, peekDeclaredBasketFaucetIds } from 'lib/token-list/runtime';
+import {
+  ensureTokenPriceAssets,
+  loadTokenPriceAssets,
+  peekTokenPriceAllowlistSnapshot
+} from 'lib/token-list/runtime';
 
 import { IConsumedAssetTotal } from '../db/types';
 import { fetchTokenMetadata } from '../metadata';
@@ -89,7 +93,11 @@ export interface ValuedAsset {
 }
 
 /** Identifies one faucet as `resolveSpendsUsd` documents, or throws `SpendingLimitPriceUnavailableError`. */
-export const identifyValuedAsset = async (spendFaucetId: string, context: ValuationContext): Promise<ValuedAsset> => {
+export const identifyValuedAsset = async (
+  spendFaucetId: string,
+  context: ValuationContext,
+  allowlist?: PricedAllowlistSnapshot
+): Promise<ValuedAsset> => {
   const { network, nativeId, nativeIdentityCause, nativeMetadata } = context;
   let faucetId: string;
   let symbol: string;
@@ -127,7 +135,7 @@ export const identifyValuedAsset = async (spendFaucetId: string, context: Valuat
   if (!scaleKnown) throw new SpendingLimitPriceUnavailableError(symbol);
   let priceSymbol: string | undefined;
   try {
-    priceSymbol = authenticatedNativeUsdcx ? 'USDCX' : strictPriceSymbolFor(faucetId, symbol, network);
+    priceSymbol = authenticatedNativeUsdcx ? 'USDCX' : strictPriceSymbolFor(faucetId, symbol, network, allowlist);
   } catch (cause) {
     throw new SpendingLimitPriceUnavailableError(symbol, { cause });
   }
@@ -181,16 +189,25 @@ export const resolveSpendsUsd = async (spends: readonly IConsumedAssetTotal[], n
     ensureTokenPriceAssets(context.network)
   ]);
   assertNetworkUnchanged(context.network, first.faucetId);
+  // Snapshot both allowlists atomically before any per-spend metadata await so a refresh, version bump, or transient
+  // storage error cannot swap, tear, or clear pricing data mid-valuation.
+  const tokenSnapshot = peekTokenPriceAllowlistSnapshot(context.network);
+  const bridgeSnapshot = readBridgePriceAllowlist(context.network);
+  const declaredBasketIds = tokenSnapshot.declaredBasketIds;
   const bridgeReady =
-    bridgeResult.status === 'fulfilled' && (bridgeResult.value === 'ready' || bridgeResult.value === 'none');
-  const tokenReady =
-    tokenResult.status === 'fulfilled' && (tokenResult.value === 'ready' || tokenResult.value === 'none');
-  // Snapshot declared baskets before any per-spend metadata await so a refresh or transient storage failure cannot
-  // swap or clear the set mid-valuation.
-  const declaredBasketIds = peekDeclaredBasketFaucetIds(context.network);
+    bridgeResult.status === 'fulfilled' &&
+    (bridgeResult.value === 'ready' || bridgeResult.value === 'none') &&
+    (bridgeSnapshot.status === 'ready' || bridgeSnapshot.status === 'none');
   const tokenListReady = tokenResult.status === 'fulfilled' && tokenResult.value === 'ready';
+  const tokenReady =
+    tokenResult.status === 'fulfilled' &&
+    (tokenResult.value === 'none' || (tokenResult.value === 'ready' && tokenSnapshot.priceAssets instanceof Map));
   const basketSnapshotReady = !tokenListReady || declaredBasketIds instanceof Set;
   const allowlistReady = bridgeReady && tokenReady && basketSnapshotReady;
+  const allowlist: PricedAllowlistSnapshot = {
+    tokenPriceAssets: tokenSnapshot.priceAssets,
+    bridgeEntries: bridgeSnapshot.entries
+  };
   const allowlistCause =
     bridgeResult.status === 'rejected'
       ? bridgeResult.reason
@@ -199,7 +216,7 @@ export const resolveSpendsUsd = async (spends: readonly IConsumedAssetTotal[], n
         : undefined;
   const priced: (ValuedAsset & { label: string; amount: bigint; priceSymbol: string })[] = [];
   for (const spend of spends) {
-    const asset = await identifyValuedAsset(spend.faucetId, context);
+    const asset = await identifyValuedAsset(spend.faucetId, context, allowlist);
     if (declaredBasketIds instanceof Set) {
       let basket = false;
       try {

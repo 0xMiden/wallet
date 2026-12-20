@@ -14,6 +14,11 @@ export interface PricedFaucet {
 
 export type BridgePriceAllowlistStatus = 'ready' | 'none' | 'unavailable';
 
+export interface BridgePriceAllowlistSnapshot {
+  status: BridgePriceAllowlistStatus;
+  entries: PricedFaucet[];
+}
+
 function entriesForSnapshot(snapshot: BridgeConfigSnapshot): PricedFaucet[] {
   const entries = [
     { faucetId: selectMidenUsdcFaucetId(snapshot), priceSymbol: 'USDC' },
@@ -54,6 +59,12 @@ function isBridgeAllowlistComplete(snapshot: BridgeConfigSnapshot): boolean {
  */
 export function bridgePriceAllowlist(network?: string): PricedFaucet[] {
   return entriesForSnapshot(getBridgeConfigSnapshot(network));
+}
+
+/** Read readiness status and entries from a single bridge-config snapshot for `network`. */
+export function readBridgePriceAllowlist(network?: string): BridgePriceAllowlistSnapshot {
+  const snapshot = getBridgeConfigSnapshot(network);
+  return { status: statusFromSnapshot(snapshot), entries: entriesForSnapshot(snapshot) };
 }
 
 /** Hydrate `network`'s bridge config and await any needed fetch or derivation before reporting allowlist readiness. */
