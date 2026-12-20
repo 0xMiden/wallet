@@ -89,8 +89,9 @@ export const ActivityPendingHistory = ({
   // `isShown`'s, and a declined transfer is not on it. `HomePrompts` reads the same set through
   // the same store, which is what makes the banner and this row agree.
   // Read the current verified price assets on each render.
+  const waitingItems = listItems.filter(item => item.peerPaybackHoldUntil === undefined);
   const waitingTotalUsd = getPendingNotesUsdTotal(
-    listItems.map(item => item.note),
+    waitingItems.map(item => item.note),
     tokenPrices
   );
   // Pinned to the total's own precision, so a figure travelling towards a dust total does not
@@ -100,7 +101,7 @@ export const ActivityPendingHistory = ({
   // the SAME sentence as a clause rather than becoming a second line - and it is the clause the
   // truncation eats first, so the figure survives a 360px row. With nothing waiting at all there
   // is no money to report and the hidden count takes the slot on its own.
-  const waitingCount = listItems.length;
+  const waitingCount = waitingItems.length;
   const summary =
     waitingCount === 0
       ? t('activityHiddenTransfers', { count: hiddenCount })

@@ -474,7 +474,8 @@ export function useActivityClaims(sharedRead?: ScopedClaimableNotesRead) {
           break;
       }
       const txId = note.claimingTxId ?? (status === 'failed' ? claim.retriableTxIds.get(note.id) : undefined);
-      const peerPaybackHoldUntil = status === 'pending' ? peerSwapPaybackHoldUntil(note, peerHoldNowSec) : undefined;
+      const peerPaybackHoldUntil =
+        status === 'pending' || status === 'failed' ? peerSwapPaybackHoldUntil(note, peerHoldNowSec) : undefined;
       result.set(note.id, {
         note,
         status,
@@ -513,9 +514,16 @@ export function useActivityClaims(sharedRead?: ScopedClaimableNotesRead) {
           : attemptFailedAt !== undefined && latestFailure.failedAt >= attemptFailedAt)
       )
         continue;
+      const effectiveNote = current?.note ?? attempt.note;
+      const peerPaybackHoldUntil =
+        attempt.status === 'pending' || attempt.status === 'failed'
+          ? peerSwapPaybackHoldUntil(effectiveNote, peerHoldNowSec)
+          : undefined;
+      delete attemptItem.peerPaybackHoldUntil;
       result.set(id, {
         ...attemptItem,
-        note: current?.note ?? attempt.note,
+        note: effectiveNote,
+        ...(peerPaybackHoldUntil === undefined ? {} : { peerPaybackHoldUntil }),
         ...rowFields(attempt.status, attempt.txId)
       });
     }
@@ -597,7 +605,7 @@ export function useActivityClaims(sharedRead?: ScopedClaimableNotesRead) {
       item.note.fromCache ||
       item.holdUntil !== undefined ||
       item.peerPaybackHoldUntil !== undefined ||
-      peerSwapPaybackHoldUntil(note, nowSeconds()) !== undefined ||
+      peerSwapPaybackHoldUntil(item.note, nowSeconds()) !== undefined ||
       busy.has(note.id)
     )
       return;
@@ -654,7 +662,7 @@ export function useActivityClaims(sharedRead?: ScopedClaimableNotesRead) {
         !item.note.fromCache &&
         item.holdUntil === undefined &&
         item.peerPaybackHoldUntil === undefined &&
-        peerSwapPaybackHoldUntil(note, nowSeconds()) === undefined &&
+        peerSwapPaybackHoldUntil(item.note, nowSeconds()) === undefined &&
         !busy.has(note.id)
       );
     });

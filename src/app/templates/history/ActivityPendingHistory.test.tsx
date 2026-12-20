@@ -993,6 +993,8 @@ describe('peer swap payback hold in Pending Activity (#2665)', () => {
     if (!(card instanceof HTMLElement)) throw new Error('Missing held peer payback card');
     expect(within(card).getByTestId('pending-activity-peer-payback-hold')).toBeInTheDocument();
     expect(within(card).getByRole('button', { name: 'activityAcceptTransfer' })).toBeDisabled();
+    expect(screen.getByText('activityPendingWaiting:1')).toBeInTheDocument();
+    expect(screen.getByTestId('pending-row-total')).toHaveTextContent('$2.00');
 
     fireEvent.click(screen.getByRole('button', { name: 'acceptAll' }));
     expect(mockAcceptMany.mock.calls[0]?.[0].map((note: { id: string }) => note.id)).toEqual(['second']);
@@ -1014,5 +1016,25 @@ describe('peer swap payback hold in Pending Activity (#2665)', () => {
     expect(within(card).getByTestId('pending-activity-peer-payback-hold')).toBeInTheDocument();
     expect(within(card).getByRole('button', { name: 'activityAcceptTransfer' })).toBeDisabled();
     expect(screen.queryByRole('button', { name: 'acceptAll' })).toBeNull();
+  });
+
+  it('keeps Guardian-held transfers counted in waiting summary while excluding peer swap payback holds', () => {
+    jest.useFakeTimers();
+    jest.setSystemTime(1_800_000_000_000);
+    const holdUntil = Math.floor(Date.now() / 1000) + 300;
+    const [heldPeer, guardianHeld, hiddenNote] = mockItems;
+    if (!heldPeer || !guardianHeld || !hiddenNote) throw new Error('Missing note fixtures');
+
+    mockHidden.ids = new Set([hiddenNote.note.id]);
+    mockState.items = [
+      { ...heldPeer, peerPaybackHoldUntil: holdUntil },
+      { ...guardianHeld, status: 'failed', holdUntil },
+      hiddenNote
+    ];
+
+    render(<ActivityPendingHistory search="" filter="pending" />);
+
+    expect(screen.getByText('activityPendingWaitingHidden:1:1')).toBeInTheDocument();
+    expect(screen.getByTestId('pending-row-total')).toHaveTextContent('$2.00');
   });
 });

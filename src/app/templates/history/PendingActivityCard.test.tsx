@@ -3,6 +3,8 @@ import React from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 
 import { TEST_BRIDGE_CONFIG_SNAPSHOT, TEST_MIDEN_USDC_FAUCET } from 'lib/epoch/testing/bridge-config';
+import { getCurrentLocale } from 'lib/i18n/core';
+import { formatHoldDeadline } from 'lib/i18n/hold-deadline';
 import type { ClaimableNoteWithMetadata } from 'lib/miden/front/claimable-notes';
 import type { FailedNoteClaim } from 'lib/miden/transaction/failed-claims';
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
@@ -15,7 +17,10 @@ import { PendingActivityCard, type PendingActivityItem, type PendingActivityStat
 const mockNavigate = jest.fn();
 
 jest.mock('lib/telemetry/user-visible-error', () => ({ reportUserVisibleError: jest.fn() }));
-jest.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
+const mockT = jest.fn((key: string, ..._args: unknown[]) => key);
+jest.mock('react-i18next', () => ({
+  useTranslation: () => ({ t: (...args: [string, ...unknown[]]) => mockT(...args) })
+}));
 // The presets, with the transition of each tagged so the card's CHOICE of transition is readable.
 // `reducedMotionTransition` keeps its real shape: it is what the card falls back to, and the tests
 // below tell the two apart by name, not by duration.
@@ -956,7 +961,9 @@ describe('Guardian wait on a pending card (#1666)', () => {
       jest.setSystemTime(1_800_000_000_000);
       const nowSec = Math.floor(Date.now() / 1000);
       const peerPaybackHoldUntil = nowSec + 300;
+      const expectedTime = formatHoldDeadline(peerPaybackHoldUntil, { locale: getCurrentLocale() });
       const onAccept = jest.fn();
+      mockT.mockClear();
 
       const { rerender } = render(
         <PendingActivityCard
@@ -973,21 +980,41 @@ describe('Guardian wait on a pending card (#1666)', () => {
       expect(holdNotice).toHaveTextContent('peerSwapPaybackHoldNotice');
       expect(holdNotice).toHaveTextContent('peerSwapPaybackHoldDescription');
       expect(holdNotice).toHaveTextContent('05:00');
+      expect(mockT).toHaveBeenCalledWith('peerSwapPaybackHoldNotice', { time: expectedTime });
       expect(reportUserVisibleError).not.toHaveBeenCalled();
 
       const accept = screen.getByTestId('pending-activity-accept');
       expect(accept).toBeDisabled();
+      expect(accept).toHaveAttribute('aria-describedby', holdNotice.id);
       fireEvent.click(accept);
       expect(onAccept).not.toHaveBeenCalled();
 
       fireEvent.click(screen.getByRole('button', { expanded: false }));
       const hint = screen.getByTestId('pending-activity-hint');
       expect(hint).toHaveTextContent('peerSwapPaybackHoldHint');
+      expect(mockT).toHaveBeenCalledWith('peerSwapPaybackHoldHint', { time: expectedTime });
       expect(hint).toHaveAttribute('data-tone', 'neutral');
 
       rerender(<PendingActivityCard item={{ note, status: 'pending' }} onAccept={onAccept} onReject={jest.fn()} />);
       expect(screen.queryByTestId('pending-activity-peer-payback-hold')).toBeNull();
       expect(screen.getByTestId('pending-activity-accept')).toBeEnabled();
+    });
+
+    it('renders neutral tone when a failed item carries peerPaybackHoldUntil', () => {
+      jest.useFakeTimers();
+      jest.setSystemTime(1_800_000_000_000);
+      const peerPaybackHoldUntil = Math.floor(Date.now() / 1000) + 300;
+
+      render(
+        <PendingActivityCard
+          item={{ note, status: 'failed', peerPaybackHoldUntil }}
+          onAccept={jest.fn()}
+          onReject={jest.fn()}
+          initiallyExpanded
+        />
+      );
+
+      expect(screen.getByTestId('pending-activity-hint')).toHaveAttribute('data-tone', 'neutral');
     });
   });
 });

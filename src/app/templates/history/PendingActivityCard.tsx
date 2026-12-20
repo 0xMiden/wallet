@@ -230,7 +230,9 @@ export const PendingActivityCard = ({
         });
   const negative =
     item.retryError !== undefined ||
-    (submission !== undefined ? submission.kind === 'rejected' : status === 'failed' && !heldByGuardian);
+    (submission !== undefined
+      ? submission.kind === 'rejected'
+      : status === 'failed' && !heldByGuardian && !heldPeerPayback);
   const failureId =
     item.retryError !== undefined ? (item.failure?.id ?? null) : status === 'failed' ? 'noteClaimFailedRetry' : null;
   const [observedFailure, setObservedFailure] = useState<{
