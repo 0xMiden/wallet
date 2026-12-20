@@ -61,38 +61,43 @@ async function clickHeaderBack(page: Page): Promise<void> {
   await page.getByRole('button', { name: 'Back', exact: true }).click();
 }
 
+async function isOnActiveHome(page: Page): Promise<boolean> {
+  return page.evaluate(() => {
+    const homePane = document.querySelector('[data-tab-pane="home"]');
+    const homeAsset = homePane?.querySelector('[data-testid="asset-list"]');
+    return (
+      Boolean(homeAsset) &&
+      homePane !== null &&
+      !homePane.closest('[inert], [aria-hidden="true"]') &&
+      window.getComputedStyle(homePane).visibility !== 'hidden' &&
+      (window.location.hash === '' || window.location.hash === '#/' || window.location.hash === '#')
+    );
+  });
+}
+
 async function goHome(page: Page): Promise<void> {
-  const homeAssetList = page.locator('[data-tab-pane="home"]').getByTestId('asset-list');
   for (let i = 0; i < 4; i++) {
-    const state = await page.evaluate(() => {
-      const homePane = document.querySelector('[data-tab-pane="home"]');
-      const homeAsset = homePane?.querySelector('[data-testid="asset-list"]');
-      const onHome =
-        Boolean(homeAsset) &&
-        homePane !== null &&
-        !homePane.closest('[inert], [aria-hidden="true"]') &&
-        window.getComputedStyle(homePane).visibility !== 'hidden' &&
-        (window.location.hash === '' || window.location.hash === '#/' || window.location.hash === '#');
-      if (onHome) return 'home';
+    if (await isOnActiveHome(page)) return;
+    const canClickHome = await page.evaluate(() => {
+      if (document.body.hasAttribute('data-hide-navbar')) return false;
       const footer = document.querySelector('[data-tabbar-footer="true"]');
-      if (!footer || footer.closest('[inert], [aria-hidden="true"]')) return 'back';
+      if (!footer || footer.closest('[inert], [aria-hidden="true"]')) return false;
       const btn = Array.from(footer.querySelectorAll('button')).find(el =>
         /^Home(?:,|$)/.test(el.getAttribute('aria-label') ?? el.textContent ?? '')
       );
-      if (!btn) return 'back';
+      if (!btn || btn.closest('[inert], [aria-hidden="true"]')) return false;
       const style = window.getComputedStyle(btn);
-      return style.visibility !== 'hidden' && style.pointerEvents !== 'none' ? 'click-home' : 'back';
+      return style.visibility !== 'hidden' && style.pointerEvents !== 'none';
     });
-    if (state === 'home') return;
-    if (state === 'click-home') {
+    if (canClickHome) {
       await navButton(page, 'Home').click({ timeout: 2_000 });
-      await expect(homeAssetList).toBeVisible({ timeout: 15_000 });
+      await expect.poll(() => isOnActiveHome(page), { timeout: 15_000 }).toBe(true);
       return;
     }
     await clickHeaderBack(page);
     await page.waitForTimeout(300);
   }
-  await expect(homeAssetList).toBeVisible({ timeout: 15_000 });
+  await expect.poll(() => isOnActiveHome(page), { timeout: 15_000 }).toBe(true);
 }
 
 async function revealPredictionsPositionRow(page: Page, row: Locator): Promise<void> {
