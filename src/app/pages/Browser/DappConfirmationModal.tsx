@@ -383,23 +383,23 @@ export const DappConfirmationModal: FC<DappConfirmationModalProps> = ({ request,
                       ))}
 
                     {!isTransaction && (
-                      <div className="mb-4 rounded-xl bg-grey-50 p-4">
+                      <div className="mb-4 rounded-xl bg-fill p-4">
                         <p className="mb-1 text-xs text-muted">{t('account')}</p>
-                        <p className="font-inter text-sm text-grey-900">
+                        <p className="font-inter text-sm text-ink">
                           {shownAccountId ? truncateAddress(shownAccountId) : t('noAccountSelected')}
                         </p>
                       </div>
                     )}
 
                     {request.type === 'connect' && (
-                      <div className="mb-4 rounded-xl bg-grey-50 p-4" data-testid="private-data-scope">
-                        <p className="text-sm font-semibold text-grey-900">
+                      <div className="mb-4 rounded-xl bg-fill p-4" data-testid="private-data-scope">
+                        <p className="text-sm font-semibold text-ink">
                           {requestsStandingPrivateData ? t('privateDataAccessAuto') : t('privateDataAccessUponRequest')}
                         </p>
                         {requestsStandingPrivateData ? (
                           <>
                             <p className="mt-1 text-xs text-muted">{t('accessWillBeGranted')}</p>
-                            <p className="text-xs font-semibold text-grey-900">{allowedPrivateDataList}</p>
+                            <p className="text-xs font-semibold text-ink">{allowedPrivateDataList}</p>
                             <p className="mt-2 text-xs text-muted">{t('confirmPrivateDataPermissionDescription')}</p>
                             <CheckboxConsent
                               className="mt-3"

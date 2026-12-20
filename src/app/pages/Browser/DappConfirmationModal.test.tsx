@@ -256,6 +256,12 @@ describe('DappConfirmationModal', () => {
     expect(scope.textContent).toContain('accessWillBeGranted');
     expect(scope.textContent).toContain('Assets, Notes');
     expect(screen.getByRole('checkbox', { name: 'confirmRisk' })).toBeInTheDocument();
+    expect(scope).toHaveClass('bg-fill');
+    expect(scope).not.toHaveClass('bg-grey-50');
+    expect(scope.querySelector('.text-grey-900')).toBeNull();
+    const accountCard = screen.getByText('account').closest('div');
+    expect(accountCard).toHaveClass('bg-fill');
+    expect(accountCard).not.toHaveClass('bg-grey-50');
   });
 
   it('downgrades an unacknowledged Auto request to UponRequest on Approve', () => {
