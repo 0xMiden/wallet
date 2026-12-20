@@ -169,6 +169,7 @@ it('caches drift snapshots per account ref without evicting sibling accounts', a
 
 it('binds cached drift snapshot to the full account commitment rather than the list header', async () => {
   const stateC = `0x${'56'.repeat(32)}`;
+  const guardianC = 'ef'.repeat(32);
   const initial = header(stateA);
   const staleList = header(stateB);
   const actualAccount = header(stateC);
@@ -191,12 +192,13 @@ it('binds cached drift snapshot to the full account commitment rather than the l
     .mocked(getGuardianCommitmentFromAccount)
     .mockReturnValueOnce(guardianA)
     .mockReturnValueOnce(guardianB)
-    .mockReturnValueOnce(guardianB);
+    .mockReturnValueOnce(guardianC);
 
   expect(await readGuardianDriftCommitment(accounts, id, assertLive)).toBe(guardianA);
   expect(await readGuardianDriftCommitment(accounts, id, assertLive)).toBe(guardianB);
-  expect(await readGuardianDriftCommitment(accounts, id, assertLive)).toBe(guardianB);
-  expect(await readGuardianDriftCommitment(accounts, id, assertLive)).toBe(guardianB);
+  expect(await readGuardianDriftCommitment(accounts, id, assertLive)).toBe(guardianC);
+  expect(accounts.get).toHaveBeenCalledTimes(3);
+  expect(await readGuardianDriftCommitment(accounts, id, assertLive)).toBe(guardianC);
   expect(accounts.get).toHaveBeenCalledTimes(3);
 });
 
@@ -221,7 +223,6 @@ it('deletes only the absent or non-guardian account from the drift cache', async
       .fn()
       .mockResolvedValueOnce([header(stateB, idB).value])
       .mockResolvedValueOnce([header(stateB, idB).value])
-      .mockResolvedValueOnce([header(stateB, idB).value])
       .mockResolvedValueOnce([header(stateB, idB).value]),
     get: jest
       .fn()
@@ -229,6 +230,7 @@ it('deletes only the absent or non-guardian account from the drift cache', async
       .mockResolvedValueOnce(accountB.value)
       .mockResolvedValueOnce(null)
       .mockResolvedValueOnce(nonGuardianA.value)
+      .mockResolvedValueOnce(null)
   };
   jest
     .mocked(getGuardianCommitmentFromAccount)
@@ -238,12 +240,22 @@ it('deletes only the absent or non-guardian account from the drift cache', async
 
   expect(await readGuardianDriftCommitment(accounts, id, assertLive)).toBe(guardianA);
   expect(await readGuardianDriftCommitment(accounts, idB, assertLive)).toBe(guardianB);
+  // Call 3: id missing from list -> full read returns null -> deletes id only.
   expect(await readGuardianDriftCommitment(accounts, id, assertLive)).toBeNull();
+  expect(accounts.list).toHaveBeenCalledTimes(1);
+  // Call 4: idB still hits cache.
   expect(await readGuardianDriftCommitment(accounts, idB, assertLive)).toBe(guardianB);
-
+  expect(accounts.list).toHaveBeenCalledTimes(2);
+  // Call 5: id must miss directly without consulting list, then non-guardian deletes id again.
   expect(await readGuardianDriftCommitment(accounts, id, assertLive)).toBeNull();
+  expect(accounts.list).toHaveBeenCalledTimes(2);
+  // Call 6: idB still hits cache.
   expect(await readGuardianDriftCommitment(accounts, idB, assertLive)).toBe(guardianB);
-  expect(accounts.get).toHaveBeenCalledTimes(4);
+  expect(accounts.list).toHaveBeenCalledTimes(3);
+  // Call 7: id must miss directly without consulting list after non-guardian read.
+  expect(await readGuardianDriftCommitment(accounts, id, assertLive)).toBeNull();
+  expect(accounts.list).toHaveBeenCalledTimes(3);
+  expect(accounts.get).toHaveBeenCalledTimes(5);
 });
 
 it('frees headers on non-trap header inspection failure, skips free on WASM trap, and frees on kill error', async () => {
@@ -397,6 +409,25 @@ it('falls back when currentAccount swaps during sync header read and propagates 
   expect(cached.value.free).not.toHaveBeenCalled();
   expect(readFullAccount).toHaveBeenCalledTimes(1);
 
+  const mismatched = header(stateA, '0x2222');
+  const mismatchList = jest.fn().mockResolvedValue([header(stateA, id).value]);
+  const mismatchFull = header(stateB, id);
+  readFullAccount.mockClear();
+  readFullAccount.mockResolvedValueOnce(mismatchFull.value);
+  expect(
+    await readGuardianSyncAccount(
+      { list: mismatchList },
+      mismatched.value,
+      id,
+      () => mismatched.value,
+      readFullAccount,
+      assertLive
+    )
+  ).toBe(mismatchFull.value);
+  expect(mismatchList).not.toHaveBeenCalled();
+  expect(mismatched.value.free).not.toHaveBeenCalled();
+  expect(readFullAccount).toHaveBeenCalledTimes(1);
+
   const trap = new WebAssembly.RuntimeError('trapped');
   list.mockRejectedValueOnce(trap);
   readFullAccount.mockClear();
@@ -408,13 +439,68 @@ it('falls back when currentAccount swaps during sync header read and propagates 
 
 it('propagates a trap from getGuardianCommitmentFromAccount without freeing or caching', async () => {
   const account = header(stateA);
+  const fresh = header(stateA);
   const trap = new WebAssembly.RuntimeError('trapped');
-  const accounts = { list: jest.fn(), get: jest.fn().mockResolvedValue(account.value) };
-  jest.mocked(getGuardianCommitmentFromAccount).mockImplementationOnce(() => {
-    throw trap;
-  });
+  const accounts = {
+    list: jest.fn().mockResolvedValue([header(stateA).value]),
+    get: jest.fn().mockResolvedValueOnce(account.value).mockResolvedValueOnce(fresh.value)
+  };
+  jest
+    .mocked(getGuardianCommitmentFromAccount)
+    .mockImplementationOnce(() => {
+      throw trap;
+    })
+    .mockReturnValueOnce(guardianA);
 
   await expect(readGuardianDriftCommitment(accounts, id, assertLive)).rejects.toBe(trap);
   expect(account.value.free).not.toHaveBeenCalled();
   expect(accounts.list).not.toHaveBeenCalled();
+
+  await expect(readGuardianDriftCommitment(accounts, id, assertLive)).resolves.toBe(guardianA);
+  expect(accounts.list).not.toHaveBeenCalled();
+  expect(accounts.get).toHaveBeenCalledTimes(2);
+});
+
+it('propagates traps and kills from header.free on fallback and frees remaining headers on normal return', async () => {
+  const accounts = { list: jest.fn(), get: jest.fn().mockResolvedValue(header(stateA).value) };
+  jest.mocked(getGuardianCommitmentFromAccount).mockReturnValue(guardianA);
+  await readGuardianDriftCommitment(accounts, id, assertLive);
+
+  const trap = new WebAssembly.RuntimeError('free trapped');
+  const badTrapHeader = header(stateA);
+  const secondTrapHeader = header(stateB, '0x2222');
+  badTrapHeader.value.id.mockImplementation(() => {
+    throw new Error('decode failed');
+  });
+  badTrapHeader.value.free.mockImplementation(() => {
+    throw trap;
+  });
+  accounts.list.mockResolvedValueOnce([badTrapHeader.value, secondTrapHeader.value]);
+  await expect(readGuardianDriftCommitment(accounts, id, assertLive)).rejects.toBe(trap);
+  expect(secondTrapHeader.value.free).not.toHaveBeenCalled();
+  expect(accounts.get).toHaveBeenCalledTimes(1);
+
+  const kill = new Error('Client terminated');
+  const badKillHeader = header(stateA);
+  const secondKillHeader = header(stateB, '0x2222');
+  badKillHeader.value.id.mockImplementation(() => {
+    throw new Error('decode failed');
+  });
+  badKillHeader.value.free.mockImplementation(() => {
+    throw kill;
+  });
+  accounts.list.mockResolvedValueOnce([badKillHeader.value, secondKillHeader.value]);
+  await expect(readGuardianDriftCommitment(accounts, id, assertLive)).rejects.toBe(kill);
+  expect(secondKillHeader.value.free).toHaveBeenCalledTimes(1);
+  expect(accounts.get).toHaveBeenCalledTimes(1);
+
+  const freeErr = new Error('free failed');
+  const firstNormal = header(stateA);
+  const secondNormal = header(stateB, '0x2222');
+  firstNormal.value.free.mockImplementation(() => {
+    throw freeErr;
+  });
+  accounts.list.mockResolvedValueOnce([firstNormal.value, secondNormal.value]);
+  await expect(readGuardianDriftCommitment(accounts, id, assertLive)).rejects.toBe(freeErr);
+  expect(secondNormal.value.free).toHaveBeenCalledTimes(1);
 });

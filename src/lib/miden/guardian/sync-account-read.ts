@@ -5,7 +5,7 @@ import { cacheScope } from 'lib/miden-chain/native-asset';
 import { getGuardianCommitmentFromAccount } from './account';
 import { isGuardianKeyCommitment } from './key-commitment';
 import { accountRefToSdk } from '../sdk/helpers';
-import { isWasmTrap, readWasmHandle, rethrowTrapOrKill } from '../sdk/sdk-error-code';
+import { isWasmTrap, pipelineKillIn, readWasmHandle, rethrowTrapOrKill } from '../sdk/sdk-error-code';
 import { wasmClientGeneration } from '../sdk/wasm-client-poison';
 
 type CheckRead = (step: string) => void;
@@ -35,18 +35,23 @@ function freeOnError(handle: { free?: () => void }, error: unknown): void {
   }
 }
 
-function freeHeaders(headers: { free?: () => void }[], swallowErrors: boolean): void {
+function freeHeaders(headers: { free?: () => void }[], unwinding: boolean): void {
+  let firstError: unknown;
+  let hasError = false;
   for (const header of headers) {
-    if (!swallowErrors) {
-      header.free?.();
-      continue;
-    }
     try {
       header.free?.();
-    } catch {
-      // Continue freeing remaining headers and preserve the original error.
+    } catch (error) {
+      if (isWasmTrap(error)) throw error;
+      if (!unwinding) {
+        if (!hasError || (pipelineKillIn(firstError) === undefined && pipelineKillIn(error) !== undefined)) {
+          firstError = error;
+          hasError = true;
+        }
+      }
     }
   }
+  if (hasError) throw firstError;
 }
 
 function guardAccountRead(assertLive: CheckRead) {
@@ -86,17 +91,18 @@ async function readStoredCommitment(accounts: Pick<AccountStore, 'list'>, id: st
     throw error;
   }
   let trapped = false;
-  let failed = false;
+  let rethrown = false;
   try {
     const header = headers.find(candidate => accountIdHex(candidate) === id);
     return header && accountCommitment(header);
   } catch (error) {
-    failed = true;
     trapped = isWasmTrap(error);
+    rethrown = true;
     rethrowTrapOrKill(error);
+    rethrown = false;
     return undefined;
   } finally {
-    if (!trapped) freeHeaders(headers, failed);
+    if (!trapped) freeHeaders(headers, rethrown);
   }
 }
 
