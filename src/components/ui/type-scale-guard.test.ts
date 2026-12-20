@@ -18,9 +18,12 @@ const AD_HOC = [
 /** Files whose text is sized to something other than a text role. */
 const ALLOWED: Record<string, string> = {
   // Initials scale with the avatar (10px on 24px up to 30px on 88px), not with a text role.
-  'components/ui/Avatar.tsx': 'initials',
-  // The onboarding title's tracking and description's leading are matched to the onboarding design.
-  'screens/onboarding/common/OnboardingStepLayout.tsx': 'design-matched tracking and leading'
+  'components/ui/Avatar.tsx': 'initials'
+};
+
+/** Exact design-matched classes permitted in an otherwise-guarded file. */
+const ALLOWED_TOKENS: Record<string, readonly string[]> = {
+  'screens/onboarding/common/OnboardingStepLayout.tsx': ['tracking-[-0.5px]', 'leading-[21px]']
 };
 
 const SRC = path.join(__dirname, '../..');
@@ -63,9 +66,14 @@ const FILES = [
 describe('type scale guard', () => {
   it.each(FILES.filter(f => !(f in ALLOWED)))('%s uses the role utilities, not ad-hoc typography', file => {
     const source = fs.readFileSync(path.join(SRC, file), 'utf8');
+    const allowedTokens = ALLOWED_TOKENS[file] ?? [];
     const offenders = source
       .split('\n')
-      .map((line, i) => ({ line: i + 1, text: line.trim() }))
+      .map((line, i) => {
+        let stripped = line.trim();
+        for (const token of allowedTokens) stripped = stripped.split(token).join('');
+        return { line: i + 1, text: stripped };
+      })
       // Comments may name the classes they replaced.
       .filter(({ text }) => !text.startsWith('//') && !text.startsWith('*') && !text.startsWith('/*'))
       .filter(({ text }) => AD_HOC.some(pattern => pattern.test(text)));
