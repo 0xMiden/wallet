@@ -33,6 +33,18 @@ interface LoadedList {
   symbols: Map<string, string> | null;
 }
 
+interface ReadResult {
+  list: LoadedList;
+  removed: boolean;
+  changed: boolean;
+  stale: boolean;
+}
+
+interface TrackedSubscription {
+  unsubscribe: StorageChangeSubscription;
+  attached: Promise<boolean> | undefined;
+}
+
 const defaults = (): Dependencies => ({
   storage: getStorageProvider,
   fetch: (...args) => fetch(...args),
@@ -42,26 +54,33 @@ let deps = defaults();
 // One read and parse per network per realm, shared by every row's hook until a refresh lands. It
 // holds the ids as the list spells them: an encoding depends on the active network, which can change
 // while a read is pending, so the hook normalizes at compare time.
-const loaded = new Map<string, Promise<LoadedList>>();
+const loaded = new Map<string, Promise<ReadResult>>();
 // Read synchronously, so a row mounted after a list loaded draws it on its first render.
 const settled = new Map<string, LoadedList>();
 // Each app launch or popup realm checks each network once, unless a persisted cache is removed.
 const attempted = new Set<string>();
 const refreshing = new Map<string, Promise<void>>();
-const hadPersistedCache = new Set<string>();
 const storedEntries = new Map<string, unknown>();
 const lastWritten = new Map<string, unknown>();
 const generations = new Map<string, number>();
-const subscriptions = new Map<string, StorageChangeSubscription>();
-const skipNextClearedRemoval = new Set<string>();
+const writeGenerations = new Map<string, number>();
+const appliedReadSeq = new Map<string, number>();
+const subscriptions = new Map<string, TrackedSubscription>();
+const needsResubscribe = new Set<string>();
 const listeners = new Set<(network: string) => void>();
+let nextReadSeq = 0;
 let rereadRegistered = false;
 
 const generationOf = (network: string): number => generations.get(network) ?? 0;
+const writeGenerationOf = (network: string): number => writeGenerations.get(network) ?? 0;
 
 function invalidateLoaded(network: string): void {
   loaded.delete(network);
   generations.set(network, generationOf(network) + 1);
+}
+
+function bumpWriteGeneration(network: string): void {
+  writeGenerations.set(network, writeGenerationOf(network) + 1);
 }
 
 function notifyListeners(network: string): void {
@@ -71,33 +90,40 @@ function notifyListeners(network: string): void {
 function markCacheRemoved(network: string): void {
   lastWritten.delete(network);
   storedEntries.delete(network);
-  hadPersistedCache.delete(network);
   attempted.delete(network);
+  refreshing.delete(network);
   invalidateLoaded(network);
+  bumpWriteGeneration(network);
   settled.delete(network);
 }
 
 function handleStorageChange(network: string, newValue: unknown): void {
   if (newValue === undefined) {
-    if (skipNextClearedRemoval.delete(network)) return;
-    if (!hadPersistedCache.has(network) && !loaded.has(network)) return;
+    if (!storedEntries.has(network) && !loaded.has(network)) return;
     markCacheRemoved(network);
     notifyListeners(network);
     return;
   }
-  skipNextClearedRemoval.delete(network);
-  if (isEqual(newValue, lastWritten.get(network)) || isEqual(newValue, storedEntries.get(network))) return;
+  if (isEqual(newValue, lastWritten.get(network))) {
+    if (!isEqual(newValue, storedEntries.get(network))) {
+      storedEntries.set(network, newValue);
+      invalidateLoaded(network);
+    }
+    return;
+  }
+  if (isEqual(newValue, storedEntries.get(network))) return;
   lastWritten.delete(network);
   invalidateLoaded(network);
+  bumpWriteGeneration(network);
   const cached = readTimestampedEntry(newValue);
   const fromCache = cached ? parseTokenList(cached.body, network) : null;
   if (cached && fromCache) {
     storedEntries.set(network, newValue);
-    hadPersistedCache.add(network);
     settled.set(network, fromCache);
   } else {
-    storedEntries.delete(network);
-    if (hadPersistedCache.delete(network)) attempted.delete(network);
+    const hadPersisted = storedEntries.delete(network);
+    const hadRefreshing = refreshing.delete(network);
+    if (hadPersisted || hadRefreshing) attempted.delete(network);
     settled.delete(network);
   }
   notifyListeners(network);
@@ -111,32 +137,19 @@ function ensureRereadRegistered(): void {
       ...loaded.keys(),
       ...settled.keys(),
       ...attempted,
-      ...hadPersistedCache,
+      ...storedEntries.keys(),
       ...subscriptions.keys()
     ]);
     await Promise.all(
       [...networks].map(async network => {
-        subscriptions.get(network)?.();
-        subscriptions.delete(network);
         invalidateLoaded(network);
-        const previousHadPersisted = hadPersistedCache.has(network);
-        const previousEntry = storedEntries.get(network);
-        const list = await readList(network);
-        const currentEntry = storedEntries.get(network);
-        const removed = previousHadPersisted && !hadPersistedCache.has(network);
-        const changed = removed || !isEqual(previousEntry, currentEntry);
-        if (removed) {
-          settled.delete(network);
-          lastWritten.delete(network);
-          attempted.delete(network);
-          if (!isExtension()) skipNextClearedRemoval.add(network);
-        } else if (changed) {
-          skipNextClearedRemoval.delete(network);
-          settled.set(network, list);
-        } else {
-          skipNextClearedRemoval.delete(network);
+        const startedGeneration = generationOf(network);
+        const result = await readListOnce(network);
+        if (result.stale || generationOf(network) !== startedGeneration) return;
+        if (result.changed) {
+          if (!result.removed) settled.set(network, result.list);
+          notifyListeners(network);
         }
-        if (changed) notifyListeners(network);
       })
     );
   });
@@ -144,15 +157,38 @@ function ensureRereadRegistered(): void {
 
 function ensureSubscribed(network: string): Promise<boolean> | undefined {
   ensureRereadRegistered();
+  if (!isExtension()) return undefined;
   const existing = subscriptions.get(network);
   if (existing) return existing.attached;
   if (typeof onStorageChanged !== 'function') return undefined;
+  needsResubscribe.delete(network);
   const subscription = onStorageChanged<unknown>(tokenListCacheKey(network), newValue => {
     handleStorageChange(network, newValue);
   });
   if (typeof subscription !== 'function') return undefined;
-  subscriptions.set(network, subscription);
-  return subscription.attached;
+  const entry: TrackedSubscription = { unsubscribe: subscription, attached: undefined };
+  if (subscription.attached) {
+    entry.attached = subscription.attached.then(
+      ok => {
+        if (!ok && subscriptions.get(network) === entry) {
+          entry.unsubscribe();
+          subscriptions.delete(network);
+          needsResubscribe.add(network);
+        }
+        return ok;
+      },
+      () => {
+        if (subscriptions.get(network) === entry) {
+          entry.unsubscribe();
+          subscriptions.delete(network);
+          needsResubscribe.add(network);
+        }
+        return false;
+      }
+    );
+  }
+  subscriptions.set(network, entry);
+  return entry.attached;
 }
 
 /** Test-only: swap the storage, fetch and clock, and clear the loaded lists, refresh attempts and listeners. */
@@ -166,17 +202,19 @@ export function _resetTokenListForTest(
     fetch: overrides.fetch ?? base.fetch,
     now: overrides.now ?? base.now
   };
-  subscriptions.forEach(unsubscribe => unsubscribe());
+  subscriptions.forEach(entry => entry.unsubscribe());
   subscriptions.clear();
   loaded.clear();
   settled.clear();
   attempted.clear();
   refreshing.clear();
-  hadPersistedCache.clear();
   storedEntries.clear();
   lastWritten.clear();
   generations.clear();
-  skipNextClearedRemoval.clear();
+  writeGenerations.clear();
+  appliedReadSeq.clear();
+  needsResubscribe.clear();
+  nextReadSeq = 0;
   listeners.clear();
 }
 
@@ -203,10 +241,19 @@ function fallbackList(network: string, legacyValue: unknown): LoadedList {
   };
 }
 
-async function readList(network: string): Promise<LoadedList> {
+async function readList(network: string): Promise<ReadResult> {
+  const startedGeneration = generationOf(network);
+  const readSeq = ++nextReadSeq;
   const attached = ensureSubscribed(network);
   if (attached) await attached;
-  const startedGeneration = generationOf(network);
+  if (generationOf(network) !== startedGeneration || readSeq < (appliedReadSeq.get(network) ?? 0)) {
+    return {
+      list: settled.get(network) ?? fallbackList(network, undefined),
+      removed: false,
+      changed: false,
+      stale: true
+    };
+  }
   let stored: Record<string, unknown> = {};
   let readFailed = false;
   try {
@@ -215,27 +262,54 @@ async function readList(network: string): Promise<LoadedList> {
     readFailed = true;
     // Unreadable storage reads as empty, so the snapshot stands in.
   }
+  if (generationOf(network) !== startedGeneration || readSeq < (appliedReadSeq.get(network) ?? 0)) {
+    return {
+      list: settled.get(network) ?? fallbackList(network, stored[legacyCacheKey(network)]),
+      removed: false,
+      changed: false,
+      stale: true
+    };
+  }
+  if (readFailed) {
+    return {
+      list: settled.get(network) ?? fallbackList(network, stored[legacyCacheKey(network)]),
+      removed: false,
+      changed: false,
+      stale: false
+    };
+  }
+  appliedReadSeq.set(network, readSeq);
+  const previousEntry = storedEntries.get(network);
   const rawEntry = stored[tokenListCacheKey(network)];
   const cached = readTimestampedEntry(rawEntry);
   const fromCache = cached ? parseTokenList(cached.body, network) : null;
   if (cached && fromCache) {
-    if (generationOf(network) === startedGeneration) {
-      storedEntries.set(network, rawEntry);
-      hadPersistedCache.add(network);
+    storedEntries.set(network, rawEntry);
+    const changed = !isEqual(previousEntry, rawEntry);
+    if (changed && !isEqual(rawEntry, lastWritten.get(network))) {
+      lastWritten.delete(network);
+      bumpWriteGeneration(network);
     }
-    return fromCache;
+    return { list: fromCache, removed: false, changed, stale: false };
   }
-  if (!readFailed && generationOf(network) === startedGeneration) {
-    storedEntries.delete(network);
-    if (hadPersistedCache.delete(network)) {
-      attempted.delete(network);
-    }
+  const removed = storedEntries.delete(network);
+  if (removed) {
+    lastWritten.delete(network);
+    refreshing.delete(network);
+    attempted.delete(network);
+    settled.delete(network);
+    bumpWriteGeneration(network);
   }
-  return fallbackList(network, stored[legacyCacheKey(network)]);
+  return {
+    list: fallbackList(network, stored[legacyCacheKey(network)]),
+    removed,
+    changed: removed,
+    stale: false
+  };
 }
 
 /** Fetches the list and stores it once it validates; rejects when it is not whole, not valid or not stored. */
-async function fetchAndStore(network: string): Promise<LoadedList> {
+async function fetchAndStore(network: string, startedWriteGeneration: number): Promise<number | null> {
   const body = await fetchBoundedJson(
     (url, init) => deps.fetch(url, { ...init, cache: 'no-cache' }),
     tokenListUrl(network),
@@ -244,54 +318,90 @@ async function fetchAndStore(network: string): Promise<LoadedList> {
   // Validate the full document before replacing the persistent cache.
   const parsed = parseTokenList(body, network);
   if (parsed === null) throw new Error('the token list does not parse');
+  if (writeGenerationOf(network) !== startedWriteGeneration) return null;
   const entry = { fetchedAt: deps.now(), body };
+  const previousStored = storedEntries.get(network);
   lastWritten.set(network, entry);
   try {
     await deps.storage().set({ [tokenListCacheKey(network)]: entry });
   } catch (error) {
     if (lastWritten.get(network) === entry) lastWritten.delete(network);
+    if (
+      writeGenerationOf(network) === startedWriteGeneration &&
+      !isEqual(previousStored, entry) &&
+      isEqual(storedEntries.get(network), entry)
+    ) {
+      if (previousStored === undefined) {
+        storedEntries.delete(network);
+      } else {
+        storedEntries.set(network, previousStored);
+      }
+      invalidateLoaded(network);
+      settled.delete(network);
+      notifyListeners(network);
+    }
     throw error;
   }
+  if (lastWritten.get(network) === entry) lastWritten.delete(network);
+  if (writeGenerationOf(network) !== startedWriteGeneration) return null;
   storedEntries.set(network, entry);
-  hadPersistedCache.add(network);
-  skipNextClearedRemoval.delete(network);
+  invalidateLoaded(network);
+  bumpWriteGeneration(network);
+  settled.set(network, parsed);
+  const committedWriteGeneration = writeGenerationOf(network);
   try {
     await deps.storage().remove([legacyCacheKey(network)]);
   } catch {
     // Left behind, it is never read: readList reaches it only when no v2 entry parses.
   }
-  return parsed;
+  return committedWriteGeneration;
 }
 
-async function refresh(network: string): Promise<void> {
-  let parsed: LoadedList;
+async function refresh(network: string, startedWriteGeneration: number, clearRefreshing: () => void): Promise<void> {
+  let committedWriteGeneration: number | null;
   try {
-    parsed = await fetchAndStore(network);
+    committedWriteGeneration = await fetchAndStore(network, startedWriteGeneration);
   } catch (error) {
+    if (writeGenerationOf(network) !== startedWriteGeneration) return;
     console.warn(`[token-list] refresh failed for ${network}:`, error);
     return;
   }
-  // Forgotten before the notice, so the loads it sets off read what was just stored.
-  invalidateLoaded(network);
-  settled.set(network, parsed);
+  if (committedWriteGeneration === null || writeGenerationOf(network) !== committedWriteGeneration) return;
+  clearRefreshing();
   notifyListeners(network);
 }
 
 function startRefresh(network: string): void {
   if (attempted.has(network) || refreshing.has(network)) return;
   attempted.add(network);
-  const run = refresh(network).finally(() => {
+  const startedWriteGeneration = writeGenerationOf(network);
+  let run!: Promise<void>;
+  const clearRefreshing = () => {
     if (refreshing.get(network) === run) refreshing.delete(network);
-  });
+  };
+  run = refresh(network, startedWriteGeneration, clearRefreshing).finally(clearRefreshing);
   refreshing.set(network, run);
   run.catch(() => undefined);
 }
 
-function readListOnce(network: string): Promise<LoadedList> {
+function readListOnce(network: string): Promise<ReadResult> {
   let pending = loaded.get(network);
-  if (!pending) {
+  const isRetry = Boolean(pending && isExtension() && needsResubscribe.has(network));
+  if (!pending || isRetry) {
+    const startedGeneration = isRetry ? generationOf(network) : undefined;
     pending = readList(network);
     loaded.set(network, pending);
+    if (isRetry && startedGeneration !== undefined) {
+      pending.then(
+        result => {
+          if (!result.stale && result.changed && generationOf(network) === startedGeneration) {
+            if (!result.removed) settled.set(network, result.list);
+            notifyListeners(network);
+          }
+        },
+        () => undefined
+      );
+    }
   }
   return pending;
 }
@@ -306,15 +416,25 @@ export function preloadTokenList(network: string): void {
 }
 
 async function load(network: string): Promise<LoadedList> {
+  let startedGeneration = generationOf(network);
+  let pending = readListOnce(network);
   for (;;) {
-    const startedGeneration = generationOf(network);
-    const list = await readListOnce(network);
-    if (generationOf(network) === startedGeneration) {
-      settled.set(network, list);
-      // The attempt guard prevents more requests until the next launch or persisted cache removal.
-      startRefresh(network);
-      return list;
+    const result = await pending;
+    if (generationOf(network) !== startedGeneration) {
+      startedGeneration = generationOf(network);
+      pending = readListOnce(network);
+      continue;
     }
+    if (result.stale) {
+      const current = loaded.get(network);
+      if (!current || current === pending) return result.list;
+      pending = current;
+      continue;
+    }
+    settled.set(network, result.list);
+    // The attempt guard prevents more requests until the next launch or persisted cache removal.
+    startRefresh(network);
+    return result.list;
   }
 }
 
