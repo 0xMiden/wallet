@@ -19,6 +19,7 @@ import { initiateBridgedReceiveTransaction, updateBridgedReceivePhase } from 'li
 import { ITransactionStatus, type ITransaction } from 'lib/miden/db/types';
 import * as Repo from 'lib/miden/repo';
 import type { TokenPriceInfo, TokenPrices } from 'lib/prices';
+import { USD_QUOTE_MAX_AGE_MS } from 'lib/prices/amount';
 import type { BridgeFeature, FeatureAvailability } from 'lib/remote-config/availability';
 import type { BridgeToken } from 'lib/remote-config/derive';
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
@@ -1211,10 +1212,35 @@ describe('EvmBridgeDepositScreen deposit reporting', () => {
     expect(screen.getByTestId('receive-fast-fee')).toBeEmptyDOMElement();
 
     mockTokenPrices = {
-      ETH: { price: 2, change24h: 0, percentageChange24h: 0, kind: 'market', observedAt: now - 10 * 60_000 - 1 }
+      ETH: {
+        price: 2,
+        change24h: 0,
+        percentageChange24h: 0,
+        kind: 'market',
+        observedAt: now - USD_QUOTE_MAX_AGE_MS - 1
+      }
     };
     view.rerender(depositScreen());
     expect(screen.getByTestId('receive-fast-fee')).toBeEmptyDOMElement();
+  });
+
+  it('clears a ready market Fast USD fee automatically when USD_QUOTE_MAX_AGE_MS elapses', async () => {
+    const { view } = await openSharedReceiveRoute(sharedNativeEpoch, FUNDED);
+    jest.useFakeTimers();
+    try {
+      mockTokenPrices = {
+        ETH: { price: 2, change24h: 0, percentageChange24h: 0, kind: 'market', observedAt: Date.now() }
+      };
+      view.rerender(depositScreen());
+      expect(screen.getByTestId('receive-fast-fee')).not.toBeEmptyDOMElement();
+
+      act(() => {
+        jest.advanceTimersByTime(USD_QUOTE_MAX_AGE_MS + 1);
+      });
+      expect(screen.getByTestId('receive-fast-fee')).toBeEmptyDOMElement();
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('keeps manually selected Fast on definitive Fast unavailability', async () => {
