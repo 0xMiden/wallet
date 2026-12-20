@@ -2,6 +2,8 @@
 
 ## 1.19.7 (TBD)
 
+- [FIX][all] Send command assistant clarification follow-ups in a single combined request with fallback and safety-card protections (#2507).
+- [FIX][all] Report the existing closed `oneClickQuoteFailure` category on Deposit NEAR Intents `oneClickQuoteUnavailable` notices to match the Receive inline quote warning.
 - [FIX][all] Refuse to propose, prove, or submit a Red Packet reclaim when every input note was already spent or invalid instead of submitting an empty transaction and paying its fee.
 - [FEAT][all] Add Burner Shield execution engine: vault burner management, EIP-1193 provider, ERC-7821 multicall, bridged funding, sweep, idle alerts, and recovery scanner (#2658).
 - [FIX][all] Attach closed-enum failure reasons when an Arcade GameCoin purchase request build fails (including across the extension offscreen boundary), without sending note IDs, addresses, amounts, or error text.
