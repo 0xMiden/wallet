@@ -288,7 +288,30 @@ it('loads remote game icons via img with anonymous CORS and no-referrer instead 
   fireEvent.error(imgs[0]!);
   const remainingImgs = screen.getByTestId('arcade-open-game').querySelectorAll('img');
   expect(remainingImgs).toHaveLength(2);
-  fireEvent.error(remainingImgs[0]!);
+  fireEvent.error(remainingImgs[1]!);
   expect(screen.getByTestId('arcade-open-game').querySelectorAll('img')).toHaveLength(0);
   expect(within(screen.getByTestId('arcade-open-game')).getAllByText('A').length).toBeGreaterThanOrEqual(2);
+
+  const recoveredCatalog: ExploreView = {
+    ...catalog,
+    items: [
+      {
+        ...catalog.items[0]!,
+        icon: 'https://raw.githubusercontent.com/0xMiden/wallet-explore/main/icons/game-v2.png'
+      }
+    ]
+  };
+  const { rerender, container: heroContainer } = render(
+    <ArcadeLanding catalog={remoteCatalog} pending={false} onOpen={jest.fn()} />
+  );
+  const heroImgs = Array.from(heroContainer.querySelectorAll('img')).filter(img =>
+    img.getAttribute('src')?.startsWith('https://')
+  );
+  fireEvent.error(heroImgs[1]!);
+  expect(heroImgs[1]).not.toBeInTheDocument();
+  rerender(<ArcadeLanding catalog={recoveredCatalog} pending={false} onOpen={jest.fn()} />);
+  const v2Imgs = Array.from(heroContainer.querySelectorAll('img')).filter(img =>
+    img.getAttribute('src')?.includes('game-v2.png')
+  );
+  expect(v2Imgs.length).toBeGreaterThanOrEqual(4);
 });

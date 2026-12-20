@@ -71,4 +71,20 @@ describe('AppIcon', () => {
       expect(img).toHaveAttribute('referrerpolicy', 'no-referrer');
     }
   });
+
+  it('falls back on foreground img error and recovers when the icon URL changes', () => {
+    const { container, rerender } = render(
+      <AppIcon url="https://a.example" name="Apple" icon="https://raw.githubusercontent.com/org/repo/one.png" />
+    );
+    const imgs = container.querySelectorAll('img');
+    expect(imgs).toHaveLength(2);
+    fireEvent.error(imgs[1]!);
+    expect(slot(container)).toHaveAttribute('data-letter', 'true');
+
+    rerender(
+      <AppIcon url="https://a.example" name="Apple" icon="https://raw.githubusercontent.com/org/repo/two.png" />
+    );
+    expect(slot(container)).not.toHaveAttribute('data-letter');
+    expect(container.querySelectorAll('img')).toHaveLength(2);
+  });
 });

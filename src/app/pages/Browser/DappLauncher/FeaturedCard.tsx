@@ -62,7 +62,8 @@ export function isLightColor(hex: string): boolean {
 export const FeaturedCard: FC<FeaturedCardProps> = ({ item, headline, onOpen, look = 'spotlight', className }) => {
   const { t } = useTranslation();
   const { press } = useExploreMotion();
-  const [markBroken, setMarkBroken] = useState(false);
+  const [brokenMark, setBrokenMark] = useState<string | null>(null);
+  const markBroken = Boolean(item.icon) && brokenMark === item.icon;
   const brand = item.brandColor ?? appTint(item.url);
   const group = getExploreCategoryGroup(item.category);
   const categoryKey = EXPLORE_FILTERS.find(filter => filter.id === group)?.labelKey;
@@ -98,7 +99,7 @@ export const FeaturedCard: FC<FeaturedCardProps> = ({ item, headline, onOpen, lo
               draggable={false}
               crossOrigin={isRemoteIconUrl(item.icon) ? 'anonymous' : undefined}
               referrerPolicy={isRemoteIconUrl(item.icon) ? 'no-referrer' : undefined}
-              onError={() => setMarkBroken(true)}
+              onError={() => setBrokenMark(item.icon ?? null)}
               className="absolute -top-6.5 -right-5.5 size-42.5 -rotate-12 rounded-[28px] object-cover shadow-raised"
             />
           )}
@@ -147,7 +148,7 @@ export const FeaturedCard: FC<FeaturedCardProps> = ({ item, headline, onOpen, lo
           draggable={false}
           crossOrigin={isRemoteIconUrl(item.icon) ? 'anonymous' : undefined}
           referrerPolicy={isRemoteIconUrl(item.icon) ? 'no-referrer' : undefined}
-          onError={() => setMarkBroken(true)}
+          onError={() => setBrokenMark(item.icon ?? null)}
           className="absolute -right-10 bottom-10 h-56 w-56 -rotate-12 rounded-4xl object-cover shadow-raised"
         />
       )}

@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useState } from 'react';
+import React, { useId, useState } from 'react';
 
 import { useTranslation } from 'react-i18next';
 
@@ -27,11 +27,8 @@ const GameCard: React.FC<{ item: ExploreItem; onOpen: (url: string) => void; onD
   const { t } = useTranslation();
   const detailsTitleId = useId();
   const detailsNoteId = useId();
-  const [iconBroken, setIconBroken] = useState(false);
-  useEffect(() => {
-    setIconBroken(false);
-  }, [item.icon]);
-  const showIcon = Boolean(item.icon) && !iconBroken;
+  const [brokenIcon, setBrokenIcon] = useState<string | null>(null);
+  const showIcon = Boolean(item.icon) && brokenIcon !== item.icon;
   return (
     <div className="flex flex-col gap-4 pb-1.5" data-testid="arcade-featured-game">
       {/* The artwork is the button, as on Apple Games: tapping the card opens the game. */}
@@ -56,7 +53,7 @@ const GameCard: React.FC<{ item: ExploreItem; onOpen: (url: string) => void; onD
             draggable={false}
             crossOrigin={isRemoteIconUrl(item.icon) ? 'anonymous' : undefined}
             referrerPolicy={isRemoteIconUrl(item.icon) ? 'no-referrer' : undefined}
-            onError={() => setIconBroken(true)}
+            onError={() => setBrokenIcon(item.icon ?? null)}
             className="pointer-events-none absolute -inset-1/3 h-[167%] w-[167%] max-w-none object-cover opacity-85 [filter:blur(40px)_saturate(1.5)]"
           />
         )}
@@ -68,7 +65,7 @@ const GameCard: React.FC<{ item: ExploreItem; onOpen: (url: string) => void; onD
               draggable={false}
               crossOrigin={isRemoteIconUrl(item.icon) ? 'anonymous' : undefined}
               referrerPolicy={isRemoteIconUrl(item.icon) ? 'no-referrer' : undefined}
-              onError={() => setIconBroken(true)}
+              onError={() => setBrokenIcon(item.icon ?? null)}
               className="size-30 -rotate-6 rounded-[28px] object-cover shadow-[0_10px_24px_rgba(0,0,0,0.45)]"
             />
           ) : (

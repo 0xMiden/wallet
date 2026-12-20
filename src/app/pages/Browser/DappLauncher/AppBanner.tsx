@@ -21,7 +21,8 @@ export interface AppBannerProps {
 
 export const AppBanner: FC<AppBannerProps> = ({ item, onOpen }) => {
   const { press } = useExploreMotion();
-  const [markBroken, setMarkBroken] = useState(false);
+  const [brokenMark, setBrokenMark] = useState<string | null>(null);
+  const markBroken = Boolean(item.icon) && brokenMark === item.icon;
 
   return (
     <motion.button
@@ -48,7 +49,7 @@ export const AppBanner: FC<AppBannerProps> = ({ item, onOpen }) => {
             draggable={false}
             crossOrigin={isRemoteIconUrl(item.icon) ? 'anonymous' : undefined}
             referrerPolicy={isRemoteIconUrl(item.icon) ? 'no-referrer' : undefined}
-            onError={() => setMarkBroken(true)}
+            onError={() => setBrokenMark(item.icon ?? null)}
             className="absolute -top-7.5 -right-6 size-47.5 -rotate-12 rounded-[40px] object-cover shadow-raised"
           />
         )}

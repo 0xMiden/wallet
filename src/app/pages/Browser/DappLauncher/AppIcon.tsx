@@ -74,7 +74,8 @@ export interface AppIconProps {
 }
 
 export const AppIcon: FC<AppIconProps> = ({ url, name, icon, size = 'row', surface = 'page', className }) => {
-  const [broken, setBroken] = useState(false);
+  const [brokenIcon, setBrokenIcon] = useState<string | null>(null);
+  const broken = Boolean(icon) && brokenIcon === icon;
   const showLetter = !icon || broken;
 
   return (
@@ -100,7 +101,7 @@ export const AppIcon: FC<AppIconProps> = ({ url, name, icon, size = 'row', surfa
           aria-hidden="true"
           crossOrigin={isRemoteIconUrl(icon) ? 'anonymous' : undefined}
           referrerPolicy={isRemoteIconUrl(icon) ? 'no-referrer' : undefined}
-          onError={() => setBroken(true)}
+          onError={() => setBrokenIcon(icon)}
           draggable={false}
           className="pointer-events-none absolute inset-0 h-full w-full scale-[100] object-cover"
         />
@@ -114,7 +115,7 @@ export const AppIcon: FC<AppIconProps> = ({ url, name, icon, size = 'row', surfa
           crossOrigin={isRemoteIconUrl(icon) ? 'anonymous' : undefined}
           referrerPolicy={isRemoteIconUrl(icon) ? 'no-referrer' : undefined}
           className={imageVariants}
-          onError={() => setBroken(true)}
+          onError={() => setBrokenIcon(icon)}
           draggable={false}
         />
       )}
