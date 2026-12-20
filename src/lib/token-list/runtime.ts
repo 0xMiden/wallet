@@ -15,11 +15,13 @@ const cacheKey = (network: string) => `token_list_cache_v2:${network}`;
 // Read the old cache only when the current cache is not valid.
 const legacyCacheKey = (network: string) => `token_list_cache_v1:${network}`;
 
+type StorageChangeListener = (key: string, callback: () => void) => StorageChangeSubscription;
+
 interface Dependencies {
   storage: () => StorageProvider;
   fetch: typeof fetch;
   now: () => number;
-  onStorageChanged: typeof onStorageChanged;
+  onStorageChanged: StorageChangeListener;
 }
 
 interface LoadedList {
@@ -63,7 +65,7 @@ export function _resetTokenListForTest(
     storage?: StorageProvider;
     fetch?: typeof fetch;
     now?: () => number;
-    onStorageChanged?: typeof onStorageChanged;
+    onStorageChanged?: StorageChangeListener;
   } = {}
 ): void {
   const base = defaults();

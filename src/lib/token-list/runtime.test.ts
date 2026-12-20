@@ -347,7 +347,7 @@ describe('ensureTokenPriceAssets', () => {
   it('adopts valid cross-realm v2 storage updates, ignores removals/corrupt entries, and unsubscribes on reset', async () => {
     const handlers = new Map<string, Set<() => void>>();
     const unsubscribeSpies: jest.Mock[] = [];
-    const onStorageChangedMock = jest.fn((key: string, cb: () => void) => {
+    const onStorageChangedMock = (key: string, cb: () => void) => {
       const set = handlers.get(key) ?? new Set<() => void>();
       set.add(cb);
       handlers.set(key, set);
@@ -356,7 +356,7 @@ describe('ensureTokenPriceAssets', () => {
       });
       unsubscribeSpies.push(unsub);
       return Object.assign(unsub, { attached: Promise.resolve(true) });
-    });
+    };
     _resetTokenListForTest({
       storage,
       fetch: fetchMock,

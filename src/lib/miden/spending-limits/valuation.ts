@@ -8,11 +8,7 @@ import { hasNoUsdMarket } from 'lib/prices/feed';
 import { fixedQuote } from 'lib/prices/fixed';
 import { getPriceMicro, prefetchUsdPrices } from 'lib/prices/usd';
 import { initBridgeConfig } from 'lib/remote-config/runtime';
-import {
-  ensureTokenPriceAssets,
-  loadTokenPriceAssets,
-  peekTokenPriceAllowlistSnapshot
-} from 'lib/token-list/runtime';
+import { ensureTokenPriceAssets, loadTokenPriceAssets, peekTokenPriceAllowlistSnapshot } from 'lib/token-list/runtime';
 
 import { IConsumedAssetTotal } from '../db/types';
 import { fetchTokenMetadata } from '../metadata';

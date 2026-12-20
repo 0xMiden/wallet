@@ -38,8 +38,10 @@ jest.mock('lib/token-list/runtime', () => {
       ['mtst1azhcg3xy5lqfzy2xv6km5fw96qqklx5k', 'BTC'],
       ['mtst1ar3nfx83zanxz5ftttzdakrwcuw5fcz0', 'ETH']
     ]);
-  const peekTokenPriceAssetsMock = jest.fn(defaultAssets);
-  const peekDeclaredBasketFaucetIdsMock = jest.fn((): Set<string> | null | undefined => new Set<string>());
+  const peekTokenPriceAssetsMock = jest.fn((_network?: string) => defaultAssets());
+  const peekDeclaredBasketFaucetIdsMock = jest.fn(
+    (_network?: string): Set<string> | null | undefined => new Set<string>()
+  );
   return {
     ensureTokenPriceAssets: jest.fn(async () => 'ready'),
     loadTokenPriceAssets: jest.fn(async () => defaultAssets()),
