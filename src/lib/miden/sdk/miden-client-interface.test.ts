@@ -1873,6 +1873,63 @@ describe('MidenClientInterface', () => {
     expect(executedTransaction).not.toHaveBeenCalled();
   });
 
+  it('short-circuits EmptyIgnoredInputNotesError during local fallback without reporting prove_fallback or overwriting cause', async () => {
+    const remoteErr = new Error('remote prover deadline exceeded');
+    const freeNotes = jest.fn();
+    const freeExecuted = jest.fn();
+    const reportProve = jest.fn();
+    const executeRequest = jest
+      .fn()
+      .mockResolvedValueOnce({
+        id: 'tx-id-1',
+        result: {
+          executedTransaction: () => ({
+            inputNotes: () => ({ isEmpty: () => false, free: freeNotes }),
+            free: freeExecuted
+          })
+        },
+        prove: jest.fn(async () => {
+          throw remoteErr;
+        })
+      })
+      .mockResolvedValueOnce({
+        id: 'tx-id-2',
+        result: {
+          executedTransaction: () => ({
+            inputNotes: () => ({ isEmpty: () => true, free: freeNotes }),
+            free: freeExecuted
+          })
+        },
+        prove: jest.fn()
+      });
+    const fakeMidenClient = buildFakeMidenClient({ transactions: { executeRequest } });
+    jest.doMock('lib/telemetry/report-operation', () => ({ reportProve }));
+    jest.doMock('@miden-sdk/miden-sdk/lazy', () => ({
+      NoteType: { Private: 0, Public: 1 },
+      TransactionProver: { newLocalProver: jest.fn(() => 'local') },
+      TransactionRequest: {
+        deserialize: jest.fn(() => ({
+          ignoresInvalidInputNotes: () => true,
+          expectedOutputOwnNotes: () => []
+        }))
+      }
+    }));
+
+    const { MidenClientInterface } = await import('./miden-client-interface');
+    const { hasErrorBeforeSubmit } = await import('./sdk-error-code');
+    const client = MidenClientInterface.fromClient(fakeMidenClient as any, 'testnet');
+
+    const error = await client.newTransaction('acc-id', new Uint8Array([1, 2]), true).catch((e: unknown) => e);
+
+    expect(executeRequest).toHaveBeenCalledTimes(2);
+    expect(error).toMatchObject({ name: 'EmptyIgnoredInputNotesError' });
+    expect((error as Error).cause).toBeUndefined();
+    expect(hasErrorBeforeSubmit(error)).toBe(true);
+    expect(reportProve).not.toHaveBeenCalledWith(expect.objectContaining({ step: 'prove_fallback' }));
+    expect(freeNotes).toHaveBeenCalledTimes(2);
+    expect(freeExecuted).toHaveBeenCalledTimes(2);
+  });
+
   it('reports a newTransaction whose apply fails after its submit as submitted, with the store error as its cause (#1233)', async () => {
     const storeAbort = new Error('IndexedDB transaction aborted while applying the transaction update');
     const executeRequest = jest.fn(async () => ({

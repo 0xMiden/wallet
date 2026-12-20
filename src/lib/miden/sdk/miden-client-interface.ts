@@ -3645,6 +3645,10 @@ export async function proveWithFallback<T>(
         reportProve({ startedAt, step: 'prove_fallback' });
         return result;
       } catch (fallbackErr) {
+        // A tolerant reclaim whose input notes were all dropped fails on every prover, so it is no failed fallback.
+        if (fallbackErr instanceof EmptyIgnoredInputNotesError) {
+          throw submitReached ? fallbackErr : markErrorBeforeSubmit(fallbackErr);
+        }
         // The fallback proved and then stopped before its submit, so it is no failed prove (#1081).
         if (isSubmitCrossingUnrecorded(fallbackErr)) {
           throw submitReached ? fallbackErr : markErrorBeforeSubmit(fallbackErr);
