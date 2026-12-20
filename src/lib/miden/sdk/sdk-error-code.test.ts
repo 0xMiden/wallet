@@ -1,6 +1,7 @@
 import {
   ApplyAfterSubmitError,
   carriesIndefiniteSubmitOutcome,
+  DATA_STORE_ERROR_TEXT,
   extractLanded,
   extractSdkErrorCode,
   hasErrorBeforeSubmit,
@@ -26,11 +27,14 @@ import {
   markInsideSubmitLeaf,
   markKilledBeforeSubmit,
   markLockEvictedError,
+  opaqueErrorBoundary,
   pipelineKillIn,
   readWasmHandle,
   REQUEST_NOTE_CONSUMED_TEXT,
   rethrowTrapOrKill,
-  someInCauseChain
+  RPC_ERROR_TEXT,
+  someInCauseChain,
+  STORAGE_ERROR_TEXT
 } from './sdk-error-code';
 import { OperationAbortedError } from '../back/offscreen-codec';
 
@@ -1014,6 +1018,25 @@ describe('isRequestNoteConsumedError', () => {
 
   it('uses a stateless non-global pattern', () => {
     expect(REQUEST_NOTE_CONSUMED_TEXT.global).toBe(false);
+    expect(DATA_STORE_ERROR_TEXT.global).toBe(false);
+    expect(STORAGE_ERROR_TEXT.global).toBe(false);
+    expect(RPC_ERROR_TEXT.global).toBe(false);
+  });
+
+  it('ignores matches after opaque RPC, storage, or data store boundaries in the same link', () => {
+    expect(opaqueErrorBoundary('plain message')).toBe('plain message'.length);
+    for (const opaque of ['RPC error', 'storage error', 'data store error']) {
+      expect(
+        isRequestNoteConsumedError(
+          new Error(
+            `failed to execute transaction: ${opaque}: note with details commitment 0xdeadbeef has already been consumed`
+          )
+        )
+      ).toBe(false);
+    }
+    expect(
+      isRequestNoteConsumedError(new Error('failed to execute transaction: RPC error', { cause: new Error(message) }))
+    ).toBe(true);
   });
 
   it('matches the SDK message directly and in a cause chain', () => {
