@@ -729,6 +729,7 @@ async function captureBeforeUnlock(vault: Vault, accounts: WalletAccount[], canA
     });
   } catch (error) {
     observeWalletStorageError(error);
+    console.warn('[Actions] unlock recovery capture failed:', error);
   }
 }
 
@@ -1094,6 +1095,7 @@ function signatureParity(yParity: number | undefined): 0 | 1 {
  */
 export async function signRelay(accountPublicKey: string, request: RelaySignRequest): Promise<RelaySignResult> {
   try {
+    await assertWalletStorageAvailable();
     const chainId = relaySignChainId(request);
     await initBridgeConfig();
     const chain = getRelayChain(chainId);
@@ -1365,6 +1367,7 @@ async function resolvePerpsWithdrawTarget(
 
 function withPerpsVault<T>(fn: (vault: Vault) => Promise<T>): Promise<T> {
   return withUnlocked(async ({ vault }) => {
+    await assertWalletStorageAvailable();
     try {
       return await fn(vault);
     } finally {

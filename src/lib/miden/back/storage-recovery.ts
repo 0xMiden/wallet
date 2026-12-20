@@ -383,7 +383,12 @@ async function verifyRetainedTransfers(
       const noteIds = [...(entry?.outputNoteIds ?? [])];
       if (landed.proof.kind === 'note') noteIds.push(landed.proof.noteId);
       const noteId = savedOrder.orderNoteId;
-      if (noteIds.length && (!noteId || !noteIds.some(id => sameCommitment(id, noteId)))) savedOrder = undefined;
+      if (
+        !noteId ||
+        (noteIds.length ? !noteIds.some(id => sameCommitment(id, noteId)) : landed.attemptId !== row.attemptId)
+      ) {
+        savedOrder = undefined;
+      }
     }
     assertCurrent();
     for (const entry of verdict.judgedEntries) {
@@ -532,7 +537,7 @@ export async function rebuildWalletStorage(): Promise<WalletStorageRecoveryResul
         assertCurrent
       );
       assertCurrent();
-      await clearVerifiedStorageFailure(failure);
+      await clearVerifiedStorageFailure(failure, assertCurrent);
       return {
         verifiedAccounts: states.length,
         expectedAccounts: accounts.length,

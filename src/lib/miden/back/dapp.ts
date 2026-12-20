@@ -192,7 +192,7 @@ import {
   someInCauseChain
 } from '../sdk/sdk-error-code';
 import { readWasmHandle } from '../sdk/wasm-handle';
-import { WalletStorageUnavailableError } from '../storage-health';
+import { assertWalletStorageAvailable, WalletStorageUnavailableError } from '../storage-health';
 import {
   initiateSendTransaction,
   requestCustomTransaction,
@@ -954,6 +954,7 @@ const generatePromisifySign = async (
       }
       // The entry gate ran before the sheet opened; the session or the current account may have changed since (#1419).
       await assertDappSendStillAuthorized(origin, req.sourceAccountId, dApp.accountId);
+      await assertWalletStorageAvailable();
       const { signature, signedCommitment } = await withUnlocked(async ({ vault }) =>
         vault.signData(req.sourcePublicKey, req.payload, req.kind, req.sourceAccountId)
       );
@@ -1015,6 +1016,7 @@ const generatePromisifySign = async (
           try {
             // See the mobile/desktop arm: same post-approval re-check.
             await assertDappSendStillAuthorized(origin, req.sourceAccountId, dApp.accountId);
+            await assertWalletStorageAvailable();
             const { signature, signedCommitment } = await withUnlocked(async ({ vault }) =>
               vault.signData(req.sourcePublicKey, req.payload, req.kind, req.sourceAccountId)
             );
@@ -1081,6 +1083,7 @@ const generatePromisifyLoginSign = async (
   const sign = async (): Promise<MidenDAppLoginSignResponse> => {
     // The entry gate ran before the prompt; the session or the current account may have changed since (#1419).
     await assertDappSendStillAuthorized(origin, req.sourceAccountId, dApp.accountId);
+    await assertWalletStorageAvailable();
     const signature = await withUnlocked(({ vault }) => vault.signWithLoginKey(dApp.accountId, domain, req.payload));
     return { type: MidenDAppMessageType.LoginSignResponse, signature };
   };
@@ -1497,6 +1500,7 @@ export async function requestGuardianAuth(
         digestHex
       }),
       sign: async (): Promise<MidenDAppGuardianAuthResponse> => {
+        await assertWalletStorageAvailable();
         const res = await withUnlocked(({ vault }) =>
           vault.signGuardianAuth(dApp.accountId, req.sourcePublicKey, normalizedOrigin, normalizedOp)
         );
@@ -1682,6 +1686,7 @@ export async function requestMultisigProposalApproval(
         signingEffects: toSimulatedEffectsWire(view, noteFlow)
       }),
       sign: async (): Promise<MidenDAppMultisigProposalApprovalResponse> => {
+        await assertWalletStorageAvailable();
         const res = await withUnlocked(({ vault }) =>
           vault.signMultisigProposal(dApp.accountId, req.sourcePublicKey, req.txSummary, {
             expectedMultisigAccountId: req.multisigAccountId,

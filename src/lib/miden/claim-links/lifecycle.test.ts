@@ -1171,5 +1171,27 @@ describe('claim-links lifecycle & transport', () => {
     ).rejects.toThrow('import failed after InputNote.authenticated moved note');
     expect(importFail).toHaveBeenCalledTimes(1);
     expect(assetsSpy4).not.toHaveBeenCalled();
+
+    // 5. Synchronous WASM trap from noteFile.free() propagates when no primary error occurred
+    const freeTrapNote = await makeRec();
+    const freeTrap = new WebAssembly.RuntimeError('trap in free');
+    const { NoteFile } = jest.requireMock('@miden-sdk/miden-sdk/lazy');
+    NoteFile.fromInputNote.mockImplementationOnce((inputNote: unknown) => ({
+      kind: 'input',
+      inputNote,
+      noteType: () => 'NoteWithProof',
+      serialize: () => Uint8Array.of(4, 5, 6),
+      free: () => {
+        throw freeTrap;
+      }
+    }));
+    await expect(
+      importReconstructedPacketNote({
+        client: { notes: { import: jest.fn(async () => undefined) } } as unknown as MidenClient,
+        reconstructed: freeTrapNote,
+        createdAtBlock: 10,
+        rpcClient: rpcWithProof
+      })
+    ).rejects.toBe(freeTrap);
   });
 });

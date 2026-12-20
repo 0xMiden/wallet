@@ -75,10 +75,17 @@ export function observeWalletStorageError(error: unknown): void {
   }
 }
 
-export async function clearVerifiedStorageFailure(expected: string): Promise<void> {
+export async function clearVerifiedStorageFailure(expected: string, assertCurrent?: () => void): Promise<void> {
   const { inStorageTurn, putToStorage } = await import('./front/storage');
+  const { getStorageProvider } = await import('lib/platform/storage-adapter');
   await inStorageTurn(WALLET_STORAGE_FAILURE_KEY, async () => {
-    if ((await getWalletStorageFailure()) !== expected) throw new WalletStorageUnavailableError();
+    const stored: unknown = (await getStorageProvider().get([WALLET_STORAGE_FAILURE_KEY]))[WALLET_STORAGE_FAILURE_KEY];
+    const storedMatches = stored === expected;
+    const volatileMatches = (stored === undefined || stored === null) && pendingFailure === expected;
+    if ((!storedMatches && !volatileMatches) || (pendingFailure && pendingFailure !== expected)) {
+      throw new WalletStorageUnavailableError();
+    }
+    assertCurrent?.();
     await putToStorage(WALLET_STORAGE_FAILURE_KEY, null);
     if (pendingFailure && pendingFailure !== expected) throw new WalletStorageUnavailableError();
     pendingFailure = undefined;

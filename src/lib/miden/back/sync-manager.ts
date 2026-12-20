@@ -468,11 +468,16 @@ async function runSync(force: boolean): Promise<void> {
     if (syncSucceededAt !== undefined && isUnlocked(current) && current.vault.storageJournal) {
       const { captureWalletAccounts } = await import('./storage-recovery');
       const rpc = getEffectiveRpcUrl();
-      await captureWalletAccounts(current.vault, current.accounts, () => {
-        if (store.getState().vault !== current.vault || getEffectiveRpcUrl() !== rpc) {
-          throw new WalletStorageUnavailableError();
-        }
-      });
+      try {
+        await captureWalletAccounts(current.vault, current.accounts, () => {
+          if (store.getState().vault !== current.vault || getEffectiveRpcUrl() !== rpc) {
+            throw new WalletStorageUnavailableError();
+          }
+        });
+      } catch (err) {
+        observeWalletStorageError(err);
+        console.warn('[SyncManager] recovery capture failed:', err);
+      }
       if (await getWalletStorageFailure()) return;
     }
 

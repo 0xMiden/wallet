@@ -60,6 +60,7 @@ import { WasmClientPoisonedError } from 'lib/miden/sdk/wasm-client-poison';
 import {
   assertWalletStorageAvailable,
   beginStartupProbe,
+  getWalletStorageFailure,
   markWalletStorageUnavailable,
   onWalletStorageChanged,
   WalletStorageUnavailableError
@@ -492,11 +493,30 @@ export async function start() {
   sidebarHomeInvalidation = undefined;
   sidebarReadCacheClear = undefined;
   if (typeof chrome !== 'undefined' && typeof chrome.runtime?.onConnect?.addListener === 'function') {
+    let storageUnavailableForSidebar = false;
+    let notifyInvalidate: (revokePublishers?: boolean) => void = () => undefined;
+    const syncSidebarStorageHealth = () => {
+      void getWalletStorageFailure()
+        .then(failure => {
+          const unavailable = Boolean(failure);
+          if (unavailable === storageUnavailableForSidebar) return;
+          storageUnavailableForSidebar = unavailable;
+          if (unavailable) notifyInvalidate(true);
+        })
+        .catch(() => {
+          if (storageUnavailableForSidebar) return;
+          storageUnavailableForSidebar = true;
+          notifyInvalidate(true);
+        });
+    };
+    syncSidebarStorageHealth();
+    onWalletStorageChanged(syncSidebarStorageHealth);
     const getSidebarScope = () => {
       const state = store.getState();
       const config = getBridgeConfigSnapshot();
       if (
         locksPending ||
+        storageUnavailableForSidebar ||
         state.status !== WalletStatus.Ready ||
         !state.vault ||
         !state.currentAccount ||
@@ -515,7 +535,6 @@ export async function start() {
       };
     };
 
-    let notifyInvalidate: (revokePublishers?: boolean) => void = () => undefined;
     const sidebarStorage = createSidebarCanReadStorage(
       () => {
         const accountId = store.getState().currentAccount?.publicKey;

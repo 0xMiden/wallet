@@ -7,7 +7,7 @@ import type { PersistedSpendingLimit } from '../spending-limits/types';
 import { markWalletStorageUnavailable, WalletStorageUnavailableError } from '../storage-health';
 
 const TURN = 'miden_recovery_v1';
-const MAX_BYTES = 2 * 1024 * 1024;
+const MAX_BYTES = 1536 * 1024;
 
 export interface RecoveryAccount {
   id: string;

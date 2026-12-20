@@ -679,6 +679,59 @@ it('passes includePrivate when verifying a landed private swap order on rebuild'
   expect(orderFromSavedRequest).toHaveBeenCalledWith(swap.requestBytes, { includePrivate: true });
 });
 
+it('drops savedOrder for an earlier attempt landed without note ids or a note proof', async () => {
+  const evidence = {
+    attemptId: 'earlier-attempt',
+    refBlock: 1,
+    refBlockCommitment: '0xblock',
+    capturedAt: 1,
+    source: 'stage' as const
+  };
+  const swap: ITransaction = {
+    id: 'earlier-commitment-swap',
+    attemptId: 'current-attempt',
+    type: 'swap',
+    accountId,
+    displayIcon: 'DEFAULT',
+    initiatedAt: Math.floor(Date.now() / 1000),
+    status: ITransactionStatus.Unconfirmed,
+    mayHaveSubmitted: true,
+    requestBytes: Uint8Array.of(9, 9),
+    extraInputs: { requestedFaucetId: 'requested-faucet', requestedAmount: 5n },
+    submitEvidence: [evidence]
+  };
+  const landed = {
+    attemptId: evidence.attemptId,
+    proof: { kind: 'commitment', commitment: '0xcommit', block: 1 }
+  } as const;
+  jest.mocked(Repo.deserializeRecoveryTransfers).mockReturnValue([swap]);
+  jest.mocked(orderFromSavedRequest).mockResolvedValue({
+    orderId: 'order-id',
+    orderNoteId: '0xorder'
+  });
+  jest.mocked(judgeSubmitEvidence).mockResolvedValue({
+    rowId: swap.id,
+    judgedEntries: [evidence],
+    entries: [],
+    landed,
+    allDead: false,
+    landingHeld: false
+  });
+  mockBlockCommitment.mockResolvedValueOnce(evidence.refBlockCommitment);
+
+  await rebuildWalletStorage();
+
+  expect(Repo.restoreRecoveryTransfers).toHaveBeenCalledWith(
+    [expect.objectContaining({ status: ITransactionStatus.Completed })],
+    retained.limits,
+    expect.any(Function),
+    expect.any(Function),
+    expect.objectContaining({
+      verifiedTransfers: new Map([[swap.id, landed]])
+    })
+  );
+});
+
 it('drops neverCommittedAt and restoredFromBackup transfers during capture and confirms beyond 8 consumed notes', async () => {
   const codec = jest.requireActual<typeof Repo>('../repo');
   jest.mocked(Repo.serializeRecoveryTransfer).mockImplementation(codec.serializeRecoveryTransfer);

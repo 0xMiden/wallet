@@ -444,6 +444,7 @@ export async function importReconstructedPacketNote(params: {
         new NoteTag(reconstructed.tag),
         Math.max(0, createdAtBlock - 1)
       );
+  let primaryError = false;
   try {
     if (noteFile.noteType() !== 'NoteId') {
       const rpcUrl = getEffectiveRpcUrl();
@@ -464,10 +465,14 @@ export async function importReconstructedPacketNote(params: {
     }
     await client.notes.import(noteFile);
     return true;
+  } catch (error) {
+    primaryError = true;
+    throw error;
   } finally {
     try {
       noteFile.free();
-    } catch {
+    } catch (cleanupError) {
+      if (!primaryError && cleanupError instanceof WebAssembly.RuntimeError) throw cleanupError;
       // Preserve the primary result or error; callers rely on hold checks for traps.
     }
   }
