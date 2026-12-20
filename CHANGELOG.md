@@ -1,8 +1,159 @@
 # Changelog
 
-## 1.18.4 (TBD)
+## 1.19.6 (2026-12-20)
 
 - [FIX][e2e] Record mainnet node and prover requests in the E2E network timeline; the capture recognised only testnet and devnet hosts.
+- [FIX][all] Skip full account reads during Guardian sync when the account is unchanged (#2556).
+- [CHANGE][ui] Design polish: Allo app-wide; new onboarding illustrations and design-matched onboarding steps; Activity in the tab bar with Markets in the top bar; Activity-style success receipts for send, receive, swap and bridge; one grey, one red, shared empty states, 16px radii, one toggle and dark-mode fixes; a badge-earned celebration sheet, status seals on My badges with tap-to-earn and tap-to-spin, the full recipient address shown inline on send review, and the Activity send detail in the receipt layout.
+- [CHANGE][ui] Bridge-in polish: a banner Bridge in page, line-row deposit details with token logos, "You send" as Review's first row, a smaller token picker, a price-feed USD estimate before the quote, and sheets that no longer drag the page behind them on iOS.
+- [FIX][extension] Show the Options page heading again: it asked for a translation key no locale has, so it rendered empty, and the key-coverage check now reads `getMessage` calls too.
+- [FIX][mobile][desktop] Protect the device-wrapped vault key (iOS, macOS) and hot key (iOS, Android) with symmetric keys only: a Keychain item on iOS and macOS and a Keystore AES-256-GCM key on Android replace the Secure Enclave P-256 and Keystore RSA-2048 wraps. A wallet moves to the new format at unlock, with no action from the user.
+- [FIX][all] Wait for uncached token-list and bridge-config pricing readiness and require explicit approval when pricing data is unavailable or a spend uses a basket token during spending-limit checks (#2668).
+- [FIX][all] Pause wallet actions when local storage is unavailable and rebuild the account from verified recovery data kept outside IndexedDB.
+- [FIX][all] Preserve the cached token list across wallet recovery and resets, and allow re-fetching in an open session if the cache is removed (#2664).
+- [FIX][all] Show held peer swap paybacks in Pending Activity with their received amount, wait explanation, claimable time, and countdown instead of hiding them during the 10-minute cross-device hold (#2665).
+- [FIX][ci] Reconcile the mainnet nightly native round trip failure in run 49984721311 and the reclaimed Epoch 49884307688 collateral note it consumed.
+- [CHORE][all] Update the Miden Web SDK, React SDK, wallet adapters, and Vite plugin to 0.19.2.
+- [FIX][all] A swap with Auto accept off now returns its unfilled funds when its timeout ends, and its receipt offers Cancel swap; Auto accept decides only who accepts the received tokens (#2635).
+- [FIX][all] A deposit to a deposit address now asks for the relay fee estimate one time, for the selected route only, and only after an amount is typed; the relay's estimate no longer fails when the relayer holds too little of the fee token, and the relay fee no longer has a 15% margin on the estimated gas cost.
+- [FIX][all] Show a failed automatic claim: a bridge-in whose note could not be claimed says that the bridge completed and the funds are not in the balance yet, the claim's error shows on the deposit, the Activity card and the swap page with a "Copy error details" action and the time of the next attempt, a note with a failed claim returns to Home's transfers card, and the first automatic retry waits 15 minutes.
+- [FEAT][all] Add dApp API support for Guardian auth signing (`requestGuardianAuth`) and raw multisig proposal approval (`requestMultisigProposalApproval`) for Guardian cosigner and single-key accounts (#2679).
+
+- [FEAT][all] Add Burner Shield Calibur EIP-7702 relay client, simulation trace parser, and $0.50 fee-cap gas quoting (#2658).
+- [CHANGE][all] Hide Seasonal Rewards UI surfaces and notifications behind the Rewards UI feature flag while keeping Badges enabled (#2678).
+- [FIX][ci] Reconcile the mainnet nightly native round trip failure in run 49896058787 after a concurrent external USDCX top-up settled cleanly into Guardian's vault.
+- [FIX][ci] Break mainnet Swap amount probing on pair-wide solver liquidity/pause refusals before price expiry, and skip Markets mainnet specs when published config disables Perps or Predictions.
+- [FIX][ci] Select Public order type during mainnet nightly Swap review, fail closed before arming when Swap submit stays disabled, and recognize audited interrupted Swap checkpoint 49221248529.
+- [CHORE][all] Update the Epoch Intents SDK to 2.3.0, which submits gasless relay calls as jobs and polls for their result.
+
+- [CHANGE][ci] Reduce E2E runner spend by gating PR iOS simulator runs to native/iOS changes, reusing recent exact-SHA green runs in Release E2E, sharing `ios-e2e-app-v3` simulator build caches across iOS workflows, and moving public-testnet Chrome suites onto `ubuntu-latest`.
+- [FIX][all] Avoid reloading unchanged Guardian account storage during proposal and signature checks (#2557).
+
+## 1.19.5 (2026-12-15)
+
+- [FIX][all] Keep the Unlock button stationary when an incorrect password message is shown.
+- [FEAT][all] Show the number of previous sends and a "Last sent" badge on Send's recent recipients.
+- [FIX][all] Show the Earn deposit's quoted credit, minimum and route fee on the review, and refuse a deposit that the market would credit below that minimum (#1350).
+- [CHANGE][all] Polish the Home screen: remove the Bread Arcade card, align the Watchlist heading style with Assets, move the Rewards card below Red Packets, unify vertical spacing across Home cards, and prevent Home card flicker when reopening the sidebar (#2648).
+- [CHORE][all] Update the Miden Web SDK, React SDK, wallet adapters, and Vite plugin to 0.19.1 (#2650).
+- [FEAT][all] A private swap order now pays its fills with private payback notes, and the encrypted backup carries the note of each private swap order.
+- [CHANGE][all] Upgrade Markets amount inputs, route Perps withdrawal confirmation through the standard wallet unlock sheet with passkey support, make notification cards clickable, and polish the Red Packets UI (#2646).
+- [CHANGE][all] December polish: headings in Allo; the balance card lit from the top-left, with its footer in the card's own type; glossy white outlined cards for Home's Deposit and Withdraw, the Arcade banner, Receive's Share and Cross-chain, and the Arcade featured game (art card, one Details row, glossy quick actions); Settings group and Deposit/Withdraw icons as white glyphs on tinted circles; the extension unlock screen opens on the welcome illustration with "Welcome back!", a pill password field that turns white with a grey outline when selected, and an Unlock with a thin edge that sits flat while disabled; bottom sheets open without overshoot and close on an ease-out, and a selected choice row is a rounded tile with room around its content; the Cryptography page centres the current signature scheme under its art, with an (i) beside "Signature scheme" that explains what one is, and the scheme picker's Falcon card is the painted falcon on a watercolour wash in a pastel picked at random each time it opens; the Accounts sheet adds a Card Design picker (Blank, Etched, Brushed, Frosted, Logo; Etched by default) under Card Color, both picked by a ring, with the colours at an even gap and each design named; the bottom nav drops its labels, Profile its title bar, Home the rule under its actions, Activity its view switcher (hidden behind a flag), and received transactions their To row; detail lists (reviews, receipts, token and settings details) lay their rows flat on the page under the header rule instead of on a card, with the token's logo beside every amount; pages start their content 12px under the header rule; the ECDSA art is the painted ring; General settings drops its icon headings for small grey labels (Assets & transfers, Advanced), shows Theme and Auto-lock as one row each with the current choice and a chevron that opens the pills, and puts every explanation behind an (i); search bars have no fill, a grey outline that turns orange while typing, and Address Book hides New contact while searching; settings pages go back with an iOS edge swipe; the close X is thicker and rounder with no circle behind it, the Accounts sheet drops its X, and dragging a sheet no longer pulls the page behind it; settings and Activity detail pages keep the page's own swipe-back drag under the finger on iOS (the native edge recognizer no longer cancels it), and General's (i) buttons sit right next to their setting names.
+- [CHANGE][ci] Publish a CI funds page at /ci-funds/ on GitHub Pages: the balances of the testnet and mainnet CI addresses, derived from the repository secrets by the Pages workflow, and the balance change of each run of the USDCx workflows.
+
+## 1.19.4 (2026-12-14)
+
+- [FIX][all] Sync the notification badge when alerts are read, marked all read, or cleared in the inbox.
+- [FIX][ios] Set BreadMessagesExtension productType to com.apple.product-type.app-extension.messages so Xcode compiles all required iMessage App Icon assets into the App Store IPA.
+- [FIX][chrome] Speed up warm side-panel reopens by caching the background sidebar home storage read check and painting cached Home with dedicated critical CSS (#2583).
+
+## 1.19.3 (2026-12-14)
+
+- [FIX][all] Keep the active Markets lens pane hidden when switching away from the Markets tab (#2637).
+- [FIX][all] Render Red Packets action button and sheet icons with currentColor so button labels stay centered (#2636).
+
+## 1.19.2 (2026-12-14)
+
+- [FEAT][all] Route Perps and Predictions deposits through the standard transaction progress and confirmation screen until funds credit on Hyperliquid and refresh the wallet balance.
+- [FIX][all] Send wallet feedback through the Miden Support contact form (#2594).
+- [FIX][ci] Keep unused Hyperliquid requests from interrupting the Perps and Predictions nightlies.
+- [CHANGE][all] Use standard confirmation buttons on Chrome and desktop for Deposit review, Perps order entry, and Predictions deposit, order, and withdrawal, while keeping slide/swipe-to-confirm on mobile.
+- [FIX][all] Suppress post-submit balance, share, and margin warnings while a filled Perps or Predictions order refreshes and closes.
+- [FIX][ci] Keep dApp journeys independent of notification permission during setup and retry a crashed Android hierarchy read once.
+- [FIX][ci] Limit private Markets recordings to the funded Perps and Predictions round trips after custody checks.
+
+- [FIX][ci] Distinguish the backup and relay URLs in Multi-device E2E and use the active Home layout in the Guardian funding test.
+- [FIX][ci] Use the nightly Markets test build when capturing a private sidebar recording.
+
+- [CHORE][ci] Capture a private Markets sidebar walkthrough during an explicitly requested mainnet nightly.
+
+- [FIX][ios] Sign App Store builds with the production push entitlement and verify it in the exported app.
+- [FIX][ci] Recognize the audited interrupted mainnet Swap checkpoint after rechecking live custody.
+
+- [CHANGE][all] Always show available balances across Bread and remove the Hide balances setting.
+
+- [FIX][all] Open Perps and Predictions funding forms with a blank amount, show quote progress, and retry failed quotes without reentering the amount. Keep Predictions order entry neutral until a quantity is entered, show precise order book prices, and hide liquidation estimates for unaffordable Perps orders.
+
+- [CHANGE][all] Reuse unchanged transaction and transfer history when refreshing Seasonal Rewards.
+- [FEAT][all] Swap orders are private by default and go to the solver through its Wallet Orders API; the wallet sends each order note to the solver (public orders too, so they fill sooner), checks its state until it is filled, and takes the funds back when the solver refuses a private order. It is on wherever the remote config names the solver (`swap.etaUrl`).
+- [FIX][ci] Choose Public in the localnet Swap tests that fill and reclaim on-chain orders.
+- [FEAT][all] Add local-first Seasonal Points, Quests, Weekly Streaks, Streak Shields, Seasonal Tiers, offline Canvas2D share card, and remote-config-aware fee-tier integration across mobile, Chrome extension, and desktop Command.
+- [FEAT][all] Add an Alerts Inbox and configurable price, perpetual futures, and prediction market alerts, with quiet hours and opt-in push notifications (#2592).
+- [FIX][all] A deposit to a deposit address now tries a failed relay again, up to 10 times with a longer wait each time, before it shows a failure, and the failure has a "Try again" action.
+- [FIX][all] The Deposit amount step now stops a deposit to an address, with a message, before it shows the address, when the relayer cannot pay the gas or the deposit service does not match the wallet configuration. This applies to both gas modes of the deposit service: when the service pays the gas itself, its account answer says if the relayer holds enough for new deposits.
+- [FIX][all] A new deposit to a deposit address no longer starts from the balance that an earlier deposit read, and an address that holds too little now says so and no longer shows a relay fee message.
+- [FIX][all] A deposit from a deposit address through Epoch now deposits the full amount at the address less the relay fee, so no small rest stays at the deposit address.
+- [CHORE][ci] Add a testnet Deposit address E2E suite (Epoch and AggLayer through a local relay Worker on Sepolia) to Release E2E.
+- [FEAT][all] The Deposit page now has both of its forms: deposit from a connected EVM wallet, or send funds to a deposit address with no wallet connection. The wallet configuration names the default form and whether Settings > Advanced shows the "Deposit without connecting a wallet" switch. NEAR Intents is available in both forms, and a pending deposit to a deposit address always opens.
+- [FEAT][all] Deposit through NEAR Intents from the Deposit flow: it is a route beside the deposit-address routes, with the same amount, review, address and progress screens, and no longer a tab of Receive. Home shows the newest pending deposit, and a one-time notice says when its funds arrive. The connect-wallet page is removed: when the deposit relay is off, Deposit offers NEAR Intents alone, or says why it is not available.
+- [FIX][all] Open NEAR Intents Deposit as soon as its token catalog is ready, even if the deposit relay is slow or unavailable.
+- [FEAT][all] Add Private Claimable Payment Links (Bread Links) & Multi-Claim Red Packets across Chrome Extension, Desktop, iOS (with native iMessage App Extension), and Android with Level-1 sharing via Telegram, WhatsApp, Signal, system share sheet, copy link, and QR code (#2596).
+- [FEAT][all] Refine the Red Packet journey from funding and sharing to the recipient’s animated opening and claim status.
+- [FEAT][all] Unify Pulse, Spot, Perps, and Prediction Markets into the Markets tab with shared watchlist persistence, Cmd+K cross-venue search, and remote kill-switch and geo-eligibility gating. Perps charts update live while preserving the viewport.
+- [CHANGE][ci] Cover One Click response handling and Predictions funding recovery edge cases.
+- [FEAT][all] Add native Hyperliquid HIP-4 prediction markets trading with deterministic multi-burner addresses, binary/multi-outcome/scalar markets, Simple/Pro order book and charts, NEAR Intents and CCTP funding rails, Close-Only Safe Mode, and remote kill-switch/geo-gating.
+- [FEAT][all] Add native Hyperliquid perpetual futures trading with deterministic multi-burner addresses, Simple/Pro charts, funding rails, and Close-Only Safe Mode.
+- [FIX][all] Retry the startup eligibility check once after reconnecting so Swap and Earn can recover from an offline launch.
+- [FIX][all] Fix gas estimates for relay authorizations with leading zeros in their signatures.
+- [CHANGE][all] Distinguish the recorded xReserve and CCTP routes in USDCx deposit failure diagnostics.
+- [FEAT][all] Deposit Circle USDC with a deposit address: the relay sends the Circle deposit (an xReserve deposit, or a forwarded burn on Circle's executor route) from the account's own EVM address, with no connected wallet. In `deduct` mode the review keeps a relay fee reserve from the relay's estimate of the fee and shows it beside the Circle fee, and when the funds arrive the wallet sizes the deposit or the burn from the signed relay fee. For Circle USDC, the relay shows Circle and also Epoch when it supports the same token contract.
+- [FEAT][all] Deposit from another chain with a deposit address, on Agglayer and Epoch: the Deposit flow shows the account's own EVM address, the user sends tokens to it from any wallet or exchange, and Bread bridges them to Miden through the relay with no connected wallet and no EVM gas from the user. When the relay is in `deduct` mode, the review keeps a relay fee reserve out of the typed amount and shows it in its own "Relay fee" row, beside the "Bridge fee" row of the route (twice the relay's estimate of the fee when the relay can give one, never above the fee limit; else the highest relay fee that the wallet accepts). When the funds arrive, the wallet gets the exact relay fee (a signed quote) and bridges the typed amount less that fee, so the user receives at least what the review showed, and it signs nothing when the fee is above the reviewed reserve. An Epoch deposit sends its approval and its deposit as one relayed transaction with one fee, and the wallet signs it only when every call goes to the Compact address that the wallet knows. The connect-wallet flow stays available while the relay is off.
+- [FEAT][all] The deposit relay can take its gas cost from the deposit in place of a sponsored relay: in `deduct` mode the relay service quotes the fee of a batch from its simulated gas cost, priced in the fee token, and checks the signed fee again before it relays. The wallet library asks for the quote and signs only the reviewed fee.
+- [FIX][all] Let submitted Guardian sends finish syncing before queued background note refreshes (#2578).
+- [CHANGE][ios] Distinguish transaction-details edge swipes in opt-in screen visit analytics (#1969).
+- [FIX][ci] Wait for the current workflow attempt’s artifact before deploying GitHub Pages.
+- [FIX][all] Look up Send review recipients without scanning unrelated transaction history (#2567).
+- [FIX][all] Explain the USD value at arrival used in token profit and loss, including when that value is unavailable (#2029).
+- [CHANGE][all] Distinguish bottom navigation and Home actions in opt-in screen visit analytics (#1969).
+- [CHANGE][all] Read the Miden Name registry and availability for each network from wallet-config.
+- [FIX][all] Read vault balances without loading account storage during background sync (#2555).
+- [FIX][ci] Let successful iOS store archives continue to export when Xcode logs Swift warnings (#2564).
+- [CHANGE][all] Explore: the featured card fills with the app's brand color under its category pill and headline, with its name and Open on a dark bar; the Finance chip opens on a tilted band of drifting app and action tiles over a left-aligned headline, then its featured apps as store cards (brand art with the category pill, the app's logo, name and headline on white), and lists its apps as stacked brand-color banners with each full tagline, sections split by a light divider; switching to or from Finance crossfades the page; section titles are set in Nunito Black.
+- [CHANGE][all] Transaction details: flat Nunito rows with grey dividers and no section headers, token logos beside amounts, a receive hero ("You received" over the amount), and the Guardian switch hero in the same style with status as the first row.
+- [FEATURE][mobile] Swipe from the left edge on iOS to go back from a transaction's details, with the page following the finger.
+- [CHANGE][all] Polish across the wallet: the Swap amounts show one bold USD line per field (a zero value when empty) and drop the balance's own USD line, and on mobile the percent shortcuts; the Send recipient step shows a blinking caret before its prompt, its network as an outline pill (filled once chosen) and its actions as outline pills, with Scan as a QR icon; the swap review states the swap in one headline with its settings as editable rows and, on mobile, is confirmed with a swipe; the Generating page and receipt keep the token pair in place from the review on; the swap receipt opens on the token pair and lists the order's status, date, amounts, fee and transaction ID; the selected pill of every segmented control is solid brand orange with white lettering; the bottom nav's highlight fills its tab; Devices draws each signer as a pass, with Refresh in the header; an Explore category with no apps shows "Coming soon to Bread" as an open slot between app tiles; Home's pieces rise into place after an unlock; a tab header's search field is uncovered from the search button's side as the title slides away, with no accent ring; a second tap on Activity returns its filter to All; the Send sheet's "No other accounts" state takes the address book's dashed style; and the mobile connect sheet shows the same connect view as the extension window.
+- [FIX][ci] Build signed iOS store artifacts with Xcode 27.1 and require the iOS 27 SDK or later (#2564).
+- [FEAT][all] Add the relay source library of the deposit-address bridge, with no change on screen yet: an account's relay address can be the source wallet of an Epoch bridge-in (quote, deposit, intent status and locked-deposit recovery) with no external wallet; a pending-deposit record, an arrival watch and a read of the chains the relay serves (`GET /v1/chains`); and the bridge reconciler reads a relay job again after a lost answer, with no second signature.
+- [FIX][mobile] Keep the dApp browser launcher stable when the page re-renders.
+- [FIX][all] Keep transaction progress writes responsive while checking for unread Activity on wallets with long histories (#2554).
+
+## 1.19.1 (2026-12-06)
+
+- [FIX][ci] Read the latest result of a retried Release E2E suite while the gate is still running.
+- [FIX][ci] Complete Android browser setup before setting the Auth Tab test device PIN.
+- [FIX][extension] Avoid a startup spinner and white flash when reopening the wallet sidebar (#2546).
+- [FEAT][all] In `deduct` mode the deposit relay quotes expected gas costs with a 15% buffer, priced in the deposit token when supported. The wallet signs the reviewed fee, and refuses a fee whose USD value, at the wallet's own price of the token, is above a limit: 0.50 USD on Ethereum and 0.05 USD on every other chain by default (`relay.maxFee.l1` and `relay.maxFee.l2` in the remote config). The relay covers any shortfall if the gas price rises. Before the funds arrive at the deposit address, the relay gives an unsigned fee estimate for the review. The Deposit screens use sponsored mode.
+- [FIX][ci] Evaluate missing Wallet readiness checks from the trusted main workflow (#2506).
+- [FIX][all] Make the ECDSA picker title readable in dark mode and match the Falcon card layout (#2552).
+- [FEAT][all] Add the deposit relay service (`services/evm-relay`, a Cloudflare Worker separate from `wallet-api`): it submits a Calibur batch of raw calls that the wallet signs for its EVM deposit address and pays the gas, so a deposit bridges to Miden with no EVM gas from the user. The service knows no bridge, has no login and keeps only its nonce counter and the open relays.
+- [FIX][all] Keep the portfolio performance chart within its plot and preserve a consistent stroke width across wallet layouts (#2547).
+- [FEAT][all] Let eligible Guardian wallets switch their Falcon keys back to ECDSA at the same address.
+- [FEAT][ios] Go back by swiping in from the left edge of Wallet screens (#2542).
+- [FIX][ci] Advance the mainnet nightly recovery cutoff to the latest verified scheduled run and retain the newer settled checkpoints (#2538).
+- [FIX][ci] Preserve mainnet nightly handoffs and recovery evidence, and report unavailable solver routes without claiming swap coverage (#2538).
+- [FIX][mobile] Show an unconfirmed status and guidance when a connected wallet fails to return an Epoch deposit request result (#2520).
+
+## 1.19.0 (TBD)
+
+- [FEAT][all] Switch eligible Guardian Wallet keys to Falcon under Profile > Security > Cryptography. Home shows a PQ badge after confirmation (#2533).
+- [CHANGE][all] Upgrade the Guardian clients and local Guardian test servers to 0.20.0.
+- [CHANGE][all] Upgrade to Web SDK 0.19.0 for validator quorum changes and rebuild the iOS and Android native provers with the matching transaction kernel.
+- [FIX][mobile] Send valid WalletConnect network URLs on Android and explain when the connected wallet rejects the network details (#2525).
+- [FIX][all] Sync the chain before the USDCx burn fee estimate, so Enter amount no longer blocks a withdrawal with "Unable to measure this burn's network fee" when the last sync is more than approximately 2.5 minutes old; the periodic sync does not run in the Send flow, and the node serves the USDCx faucet only for recent blocks (#2522).
+- [FIX][ci] Check native iOS notification permission when the dApp test misses the prompt result.
+- [FIX][ci] Use HTTPS Ubuntu mirrors when installing desktop build dependencies.
+- [FIX][ci] Check native iOS notification permission when the dApp test misses the prompt result.
+- [FIX][mobile] Keep the wallet navbar responsive to the first scroll gesture on short pages.
+- [FIX][ios] Restore payout confirmation for USDCx withdrawals.
+- [FIX][all] Keep the unread Activity dot still and stop the Receive rainbow ring while its tab is hidden (#2510).
+- [FIX][ci] Retry a timed-out iOS accessibility read during the native dApp keyboard test.
+- [FIX][ci] Reconcile the finalized reverted AggLayer deposit from the December 2 mainnet nightly verification.
+- [FIX][all] An unpaid NEAR Intents deposit reads Waiting for deposit in Activity, reads Expired at its deadline as on the deposit page, and once expired shows no amount, no deposit address and no memo; an incomplete deposit shows the deposited part as a progress bar in its details (#2514).
+- [FIX][ci] Report the skipped Local E2E job on a pull request under the required check name `local-e2e (chrome)`.
+- [FEAT][all] Add the wallet library of the deposit-address bridge, with no change on screen yet: each account gets a second EVM key, the relay key, derived from its stored EVM key (its address, `relayEvmAddress`, is the deposit address); one shared module builds the Calibur batch that the wallet signs and the relay Worker checks; an EIP-1193 provider relays the transactions of a bridge flow through the relay service; and the remote config gains the `relay` section behind `features.relayDeposit`.
+- [FIX][all] Restore last-known prices, charts, and the 24-hour balance change when the wallet reopens or refreshes after browser resume (#2503).
+- [FIX][all] Match the divider below the Home action bar to the other wallet tabs (#2501).
+- [ADD][ci] Record per-wallet Reown RPC attempt totals by EVM chain in Chrome E2E artifacts (#2498).
 - [FIX][ci] Keep the mainnet nightly on direct 1Click after the wallet switches to the browser proxy.
 - [FIX][ci] Serialize Release E2E runs and report child run lookup failures with a safe diagnostic.
 - [ADD][ci] Add an opt-in one-way wallet canary that records on-chain orders and spendable receipts and reconciles interrupted runs without submitting again.
@@ -24,6 +175,7 @@
 - [CHANGE][all] Distinguish an interrupted USDCx burn-fee request in opt-in crash reports.
 - [FIX][all] Keep the Near Intents send logo tied to the origin token, using the default mark when a verified origin logo is unavailable. Let the 1Click proxy answer the extension's token-list and status reads that arrive without an `Origin` header.
 
+- [FEATURE][all] Track USDCx withdrawals through Miden and Circle. Activity shows Confirmed when Circle confirms the withdrawal and links to the transaction Circle reports. The wallet accepts burns from 1 USDCx when the faucet minimum and Circle fee allow it.
 - [FIX][mobile] Ship the SDK wasm once in the iOS and Android packages (and the desktop build) instead of four identical copies, about 65 MB less per package before compression, and fail a build that ships it twice (#2458).
 - [FEATURE][all] The Bread assistant answers how the portfolio or one token performed over a period ("how did my portfolio perform last month", "what are the trends of my portfolio"): a card with the change prices made, money added and sent, fees, a value chart and the tokens that moved it, all computed on the device from balances, history and price history; the model still sees only the redacted words (#2445).
 - [CHANGE][all] In Bread Command, pickers open as a dropdown under the control that opened them instead of a bottom sheet: the send network, address book, add contact, scan, transfer type, expiration date, receive asset and the network and swap token info. Confirmation prompts open as a centred dialog (#2441).
@@ -40,6 +192,7 @@
 - [CHANGE][ci] Build linked Web SDK packages once for the Android, desktop and iOS compile jobs.
 - [CHANGE][ci] Install the attested miden-client CLI on Apple Silicon when the release matches the exact wallet pins.
 - [FIX][all] Make Bread Command, its pickers, and its dialogs follow the wallet theme and network accent (#2480).
+- [ADD][ci] Publish wallet swap results from the mainnet nightly so the swap monitor can show which swaps ran and where they stopped.
 
 ## 1.18.3 (2026-11-29)
 

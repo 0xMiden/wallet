@@ -20,6 +20,7 @@ import {
 import type { RotationVerdictKind } from 'lib/miden/guardian/rotation-verdict';
 import { formatMidenName } from 'lib/miden/name/encoding';
 import type { PaybackClaimStuckReason } from 'lib/miden/swap/payback-claim';
+import type { FailedNoteClaim } from 'lib/miden/transaction/failed-claims';
 import type { CompletedHistoryCursor } from 'lib/miden/transaction/get';
 import type { SubmissionMessageKey } from 'lib/miden/transaction/submission-feedback';
 import type { NotConfirmedHintKey } from 'lib/miden/transaction/verdict-rules';
@@ -79,6 +80,7 @@ export interface IHistoryEntry {
   isCancelled?: boolean;
   /** A row whose outcome is unknown rather than confirmed-failed (`readsAsNotConfirmed`). */
   isUnconfirmed?: boolean;
+  bridgeInWalletReplyUnconfirmed?: boolean;
   /** Which not-confirmed hint the detail page shows (`notConfirmedHintKey`, #1081); set by the detail page only. */
   notConfirmedHint?: NotConfirmedHintKey | SubmissionMessageKey;
   /**
@@ -138,7 +140,22 @@ export interface IHistoryEntry {
   /** Requested-token execution ratio, independent of token display decimals. Unknown is omitted. */
   swapFillProgress?: string;
   /** Swap only: a failed payout claim's notes are still unclaimed and no payout claim is live (`getPaybackClaimStates`). */
-  paybackClaimStuck?: { failedClaimId: string; reason: PaybackClaimStuckReason };
+  paybackClaimStuck?: {
+    failedClaimId: string;
+    reason: PaybackClaimStuckReason;
+    /** The failed claim's own reason and thrown error, so the swap's page shows why the payout fails. */
+    error?: string;
+    rawError?: string;
+    /** When that claim failed, in seconds. */
+    failedAt?: number;
+    /** The notes that the failed claim names. */
+    noteIds?: string[];
+  };
+  /**
+   * Bridge-in only: the deposit's note is on Miden and its last claim failed, so the bridge completed and the funds
+   * are not in the balance yet (`lib/miden/activity/bridge-in-claim`).
+   */
+  depositClaimFailed?: FailedNoteClaim;
   secondaryAddress?: string;
   recipientName?: string;
   cancel?: () => Promise<void>;

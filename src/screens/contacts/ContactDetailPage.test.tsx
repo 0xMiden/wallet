@@ -52,9 +52,14 @@ jest.mock('lib/i18n/core', () => ({ getCurrentLocale: () => 'en_US' }));
 jest.mock('app/hooks/useBackWithFallback', () => ({ useBackWithFallback: () => backMock }));
 jest.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 jest.mock('components/ui/SubPageLayout', () => ({
-  SubPageLayout: ({ title, headerActions, onBack, onSubmit, children, footer, ...rest }: any) => (
+  SubPageLayout: ({ title, headerActions, onBack, backDisabled, onSubmit, children, footer, ...rest }: any) => (
     <div data-testid={rest['data-testid']} data-body-class={rest.bodyClassName}>
-      <button type="button" onClick={onBack} data-testid="page-back" />
+      <button
+        type="button"
+        disabled={backDisabled}
+        onClick={backDisabled ? undefined : onBack}
+        data-testid="page-back"
+      />
       <h1>{title}</h1>
       {headerActions}
       <form onSubmit={onSubmit}>{children}</form>
@@ -99,10 +104,12 @@ jest.mock('utils/miden', () => ({
   detectAddressChain: (a: string) => (a.startsWith('0x') ? 'ethereum' : 'miden')
 }));
 
-const PAUL = { name: 'Paul G', address: '0xpaul', network: 'sepolia', addedAt: Date.UTC(2026, 8, 18) };
+// Local-time midnights: the page formats `addedAt` in the runner's timezone, so a UTC midnight
+// reads as the day before anywhere west of UTC.
+const PAUL = { name: 'Paul G', address: '0xpaul', network: 'sepolia', addedAt: new Date(2026, 8, 18).getTime() };
 const ALICE = { name: 'Alice', address: 'mtst1alice' };
 // A `0x` contact saved before the network field existed, so it carries no `network`.
-const NINA = { name: 'Nina', address: '0xnina', addedAt: Date.UTC(2026, 8, 19) };
+const NINA = { name: 'Nina', address: '0xnina', addedAt: new Date(2026, 8, 19).getTime() };
 
 beforeEach(() => {
   jest.clearAllMocks();
@@ -335,12 +342,14 @@ it('will not leave edit mode while a write is in flight, so the error still has 
 
   // The role="alert" node lives only in the editing branch, so leaving edit mode mid-write would
   // destroy the only thing that can report the failure below.
+  expect(screen.getByTestId('page-back')).toBeDisabled();
   fireEvent.click(screen.getByTestId('page-back'));
   expect(screen.getByTestId('contact-save')).toBeInTheDocument();
 
   await act(async () => {
     reject(new Error('contact store unavailable'));
   });
+  expect(screen.getByTestId('page-back')).toBeEnabled();
   expect(screen.getByRole('alert')).toHaveTextContent('contact store unavailable');
 });
 
@@ -433,13 +442,13 @@ it('deletes only after confirming, then goes back', async () => {
   expect(backMock).toHaveBeenCalledTimes(1);
 });
 
-it('redirects to the address book for an unknown address or one of my accounts', () => {
+it('redirects to the address book for an unknown address or one of my accounts', async () => {
   const { unmount } = render(<ContactDetailPage address="0xnobody" />);
-  expect(screen.getByTestId('redirect')).toHaveTextContent('/settings/address-book');
+  expect(await screen.findByTestId('redirect')).toHaveTextContent('/settings/address-book');
   unmount();
 
   render(<ContactDetailPage address="mtst1mine" />);
-  expect(screen.getByTestId('redirect')).toBeInTheDocument();
+  expect(await screen.findByTestId('redirect')).toBeInTheDocument();
 });
 
 it('keeps the failed rename on screen when the row leaves the store mid-write', async () => {
@@ -639,4 +648,161 @@ it('edits a Mainnet contact with production choices and preserves a stored test 
   fireEvent.change(screen.getByTestId('address-book-name-input'), { target: { value: 'Renamed' } });
   await act(async () => fireEvent.click(screen.getByTestId('contact-save')));
   expect(updateContactMock).toHaveBeenCalledWith('0xpaul', { name: 'Renamed', network: 'sepolia' });
+});
+
+it('guards same-tick save, double-tap, back, and post-confirm delete with synchronous busyRef', async () => {
+  let rejectSave!: (err: Error) => void;
+  updateContactMock.mockImplementation(
+    () =>
+      new Promise<void>((_, reject) => {
+        rejectSave = reject;
+      })
+  );
+
+  render(<ContactDetailPage address="0xpaul" />);
+  fireEvent.click(screen.getByTestId('contact-edit'));
+  fireEvent.change(screen.getByTestId('address-book-name-input'), { target: { value: 'Paulina' } });
+
+  // Same-tick race before React commits busy=true: double save, page-back click, and mobile back all see busyRef.current.
+  act(() => {
+    fireEvent.click(screen.getByTestId('contact-save'));
+    fireEvent.click(screen.getByTestId('contact-save'));
+    fireEvent.click(screen.getByTestId('page-back'));
+    expect(capturedMobileBack!()).toBe(true);
+  });
+  expect(updateContactMock).toHaveBeenCalledTimes(1);
+  expect(screen.getByTestId('contact-save')).toBeInTheDocument();
+
+  await act(async () => {
+    rejectSave(new Error('save failed'));
+  });
+  expect(screen.getByRole('alert')).toHaveTextContent('save failed');
+
+  // While delete confirmation dialog is unresolved, concurrent save or second confirm cannot start.
+  let resolveConfirm!: (accepted: boolean) => void;
+  confirmMock.mockImplementation(
+    () =>
+      new Promise<boolean>(resolve => {
+        resolveConfirm = resolve;
+      })
+  );
+  updateContactMock.mockClear();
+
+  act(() => {
+    fireEvent.click(screen.getByTestId('contact-delete'));
+    fireEvent.click(screen.getByTestId('contact-delete'));
+    fireEvent.click(screen.getByTestId('contact-save'));
+    fireEvent.click(screen.getByTestId('page-back'));
+    expect(capturedMobileBack!()).toBe(true);
+  });
+  expect(confirmMock).toHaveBeenCalledTimes(1);
+  expect(updateContactMock).not.toHaveBeenCalled();
+  expect(screen.getByTestId('contact-save')).toBeInTheDocument();
+
+  await act(async () => {
+    resolveConfirm(false);
+  });
+  expect(removeContactMock).not.toHaveBeenCalled();
+
+  // Cancelling confirm clears busyRef so retrying confirm + delete succeeds.
+  let resolveSecondConfirm!: (accepted: boolean) => void;
+  let rejectDelete!: (err: Error) => void;
+  confirmMock.mockImplementationOnce(
+    () =>
+      new Promise<boolean>(resolve => {
+        resolveSecondConfirm = resolve;
+      })
+  );
+  removeContactMock.mockImplementationOnce(
+    () =>
+      new Promise<void>((_, reject) => {
+        rejectDelete = reject;
+      })
+  );
+  fireEvent.click(screen.getByTestId('contact-delete'));
+  await act(async () => {
+    resolveSecondConfirm(true);
+  });
+  await act(async () => {
+    rejectDelete(new Error('delete failed'));
+  });
+  expect(screen.getByRole('alert')).toHaveTextContent('delete failed');
+  act(() => {
+    fireEvent.click(screen.getByTestId('contact-save'));
+  });
+  expect(updateContactMock).toHaveBeenCalledTimes(1);
+});
+
+it('matches non-wallet contacts canonically while keeping empty-key exact fallback and own-account exclusion', async () => {
+  contactsMock.mockReturnValue([
+    PAUL,
+    ALICE,
+    NINA,
+    { name: 'TagOnly', address: '_tag1' },
+    { name: 'Main', address: 'mtst1mine', accountInWallet: true }
+  ]);
+
+  const { rerender } = render(<ContactDetailPage address="MTST1ALICE_qr7qqq9wr6w" />);
+  expect(screen.getByRole('heading')).toHaveTextContent('Alice');
+  expect(screen.getByTestId('contact-address')).toHaveTextContent('mtst1alice');
+
+  rerender(<ContactDetailPage address="0xPAUL" />);
+  expect(screen.getByRole('heading')).toHaveTextContent('Paul G');
+  expect(screen.getByTestId('contact-address')).toHaveTextContent('0xpaul');
+
+  rerender(<ContactDetailPage address=" _tag1 " />);
+  expect(screen.getByRole('heading')).toHaveTextContent('TagOnly');
+
+  rerender(<ContactDetailPage address="MTST1MINE_qr7qqq9wr6w" />);
+  expect(await screen.findByTestId('redirect')).toHaveTextContent('/settings/address-book');
+
+  rerender(<ContactDetailPage address="   " />);
+  expect(screen.getByTestId('redirect')).toHaveTextContent('/settings/address-book');
+});
+
+it('defers non-empty not-found redirect until SDK WASM is ready so canonical Miden hex aliases resolve', async () => {
+  const sdk = require('@miden-sdk/miden-sdk/lazy');
+  const { _resetCanonicalWalletAccountIdsForTest } = require('lib/miden/sdk/helpers');
+  const b32 = 'mtst1apfjwvs5f8mey5f6a6s5llnhp533fe5p';
+  const hex = '0x000000000000000000000000000001';
+  let ready = false;
+  let resolveReady!: () => void;
+  const readyPromise = new Promise<void>(r => {
+    resolveReady = r;
+  });
+  const bech32Spy = jest.spyOn(sdk.Address, 'fromBech32').mockImplementation(((a: string) => {
+    if (!ready) throw new Error('WASM not ready');
+    if (a === b32) return { accountId: () => ({ toString: () => hex }) };
+    throw new Error(`unexpected bech32: ${a}`);
+  }) as never);
+  const readySpy = jest.spyOn(sdk.MidenClient, 'ready').mockImplementation(() => readyPromise);
+  try {
+    _resetCanonicalWalletAccountIdsForTest();
+    contactsMock.mockReturnValue([{ name: 'Alice HexAlias', address: `${b32}_qr7` }]);
+
+    const { rerender } = render(<ContactDetailPage address="   " />);
+    expect(screen.getByTestId('redirect')).toHaveTextContent('/settings/address-book');
+
+    rerender(<ContactDetailPage address="mtst1unknown" />);
+    expect(screen.queryByTestId('redirect')).toBeNull();
+
+    rerender(<ContactDetailPage address={hex} />);
+    expect(screen.queryByTestId('redirect')).toBeNull();
+    expect(screen.queryByRole('heading')).toBeNull();
+
+    await act(async () => {
+      ready = true;
+      resolveReady();
+      await readyPromise;
+    });
+    expect(screen.getByRole('heading')).toHaveTextContent('Alice HexAlias');
+    expect(screen.queryByTestId('redirect')).toBeNull();
+
+    rerender(<ContactDetailPage address="mtst1unknown" />);
+    expect(screen.getByTestId('redirect')).toHaveTextContent('/settings/address-book');
+  } finally {
+    bech32Spy.mockRestore();
+    readySpy.mockRestore();
+    _resetCanonicalWalletAccountIdsForTest();
+  }
 });

@@ -18,7 +18,8 @@ export const SHEET_IDS = {
   approve: 'dapp-confirmation-approve',
   deny: 'dapp-confirmation-deny',
   message: 'dapp-confirmation-message',
-  standingAccess: 'dapp-standing-private-data'
+  standingAccess: 'dapp-standing-private-data',
+  connectConsent: 'connect-private-data-consent'
 } as const;
 
 export type SheetWallet = Pick<DappDriverTarget, 'evalJs'>;
@@ -69,8 +70,12 @@ const press = (id: string): string =>
   `${FIND} if (!d) return 'no-sheet'; var b = d.querySelector('[data-testid="${id}"]'); ` +
   `if (!b) return 'no-button'; if (b.disabled) return 'disabled'; b.click(); return 'clicked';`;
 const TICK =
-  `${FIND} if (!d) return 'no-sheet'; var box = d.querySelector('#${SHEET_IDS.standingAccess}'); ` +
-  `if (!box) return 'no-box'; if (!box.checked) box.click(); return box.checked ? 'ticked' : 'unticked';`;
+  // Both consents are checkbox buttons (`role="checkbox"`, `aria-checked`) found by test id.
+  `${FIND} if (!d) return 'no-sheet'; ` +
+  `var box = d.querySelector('[data-testid="${SHEET_IDS.connectConsent}"]') || d.querySelector('[data-testid="${SHEET_IDS.standingAccess}"]'); ` +
+  `if (!box) return 'no-box'; ` +
+  `var on = function () { return box.checked === true || box.getAttribute('aria-checked') === 'true'; }; ` +
+  `if (!on()) box.click(); return on() ? 'ticked' : 'unticked';`;
 // A sheet can open and close between two polls (a mount-time auto-deny, then a 0.18 s exit), so a request that must
 // not prompt is also watched by an observer in the webview. Added nodes are searched too: a sheet added and removed
 // before the observer's callback is gone from the document by then.
@@ -359,7 +364,10 @@ export async function approveSheetIfShown<T>(
 // spans about a block of a 3 s chain on its own; a refusal after enqueue waits on a prove, many blocks.
 const REFUSAL_BLOCKS = 2;
 
-export function assertRefusalBlocks(timing: NonNullable<CellContext['evidence']['refusalTiming']>, ctx: CellContext): void {
+export function assertRefusalBlocks(
+  timing: NonNullable<CellContext['evidence']['refusalTiming']>,
+  ctx: CellContext
+): void {
   ctx.evidence.refusalTiming = timing;
   if (timing.trailingReadFailed) {
     throw new InfrastructureFault('Trailing chain-height read failed; refusal timing could not be measured', {

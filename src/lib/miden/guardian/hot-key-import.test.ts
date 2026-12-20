@@ -93,6 +93,20 @@ describe('deserializeHotSecretKey', () => {
     expect(Buffer.from(bytes).toString('hex')).toBe(`03${SCALAR_HEX}`);
   });
 
+  it('frames a raw Falcon hot key and preserves its tagged form', () => {
+    const raw = 'a7'.repeat(1281);
+    const tagged = `02${raw}`;
+    expect(normalizeHotSecretKeyHex(` 0x${raw.toUpperCase()} `)).toBe(raw);
+    expect(normalizeHotSecretKeyHex(`0x${tagged}`)).toBe(tagged);
+    expect(normalizeHotSecretKeyHex(`03${raw}`)).toBeNull();
+    deserializeHotSecretKey(raw);
+    deserializeHotSecretKey(`0x${tagged}`);
+    expect(mockedAuthSecretKey.deserialize.mock.calls.map(([bytes]) => Buffer.from(bytes).toString('hex'))).toEqual([
+      tagged,
+      tagged
+    ]);
+  });
+
   it('throws on input the normalizer rejects, before touching the SDK', () => {
     expect(() => deserializeHotSecretKey('not-a-key')).toThrow();
     expect(mockedAuthSecretKey.deserialize).not.toHaveBeenCalled();

@@ -3,7 +3,6 @@ import path from 'path';
 
 import type { CdpSession } from './cdp-bridge';
 import type { SimulatorControl } from './simulator-control';
-import type { PromptSettlement } from './system-alerts';
 import { ACTIVITY_PENDING_PATH } from '../../../../src/app/pages/activity-paths';
 import type { TimelineRecorder } from '../../harness/timeline-recorder';
 import { buildBalanceTotalScript } from '../../helpers/balance-script';
@@ -83,6 +82,26 @@ const UNLOCKED_CONDITION_JS =
   `if (!s) return !!document.querySelector('[data-testid="explore-page"]'); ` +
   `var st = s.getState(); ` +
   `return (st.status === 2 || st.status === 'Ready') && !!st.currentAccount;`;
+
+// Ready can render the wallet before Unlock finishes resolving its destination. Woozie emits
+// a push or replace even when unlock returns to the same hash already set by navigateHome.
+const WATCH_UNLOCK_ROUTE_JS = `
+  const store = window.__TEST_STORE__;
+  const status = store?.getState().status;
+  if (status !== 1 && status !== 'Locked') return false;
+  const route = { committed: false, observer: new AbortController() };
+  window.__E2E_UNLOCK_ROUTE__ = route;
+  const onRoute = event => {
+    const status = store.getState().status;
+    if (event.detail || (status !== 2 && status !== 'Ready')) return;
+    route.committed = true;
+    route.observer.abort();
+  };
+  for (const event of ['pushstate', 'replacestate']) {
+    window.addEventListener(event, onRoute, { signal: route.observer.signal });
+  }
+  return true;
+`;
 
 /** The chain's native (fee) asset as the wallet discovered it; the mobile dApp harness reads it the same way. */
 export type IosNativeAsset = MobileNativeAsset;
@@ -212,11 +231,6 @@ interface IosWalletPageOpts {
    * capture path shoots a frame while the SpringBoard permission alert is up.
    */
   beforeCapture?: () => Promise<void>;
-  /**
-   * Waits until the app has asked for notification permission and the prompt is answered, tapping Allow the way
-   * the capture gate does. Resolves how that ended, and why when the prompt was not answered.
-   */
-  settleNotificationPrompt?: () => Promise<PromptSettlement>;
 }
 
 /**
@@ -243,7 +257,6 @@ export class IosWalletPage implements WalletPage {
   private cdp: CdpSession;
   private sim: SimulatorControl;
   private beforeCapture?: () => Promise<void>;
-  private settlePrompt?: () => Promise<PromptSettlement>;
   private pollStats: PollStats = { pollCount: 0, pollIterations: 0, pollMs: 0, pollSleepMs: 0 };
 
   constructor(opts: IosWalletPageOpts) {
@@ -252,7 +265,6 @@ export class IosWalletPage implements WalletPage {
     this.udid = opts.udid;
     this.bundleId = opts.bundleId;
     this.beforeCapture = opts.beforeCapture;
-    this.settlePrompt = opts.settleNotificationPrompt;
   }
 
   /** Read poll stats snapshot. Includes CdpSession totals too. */
@@ -265,17 +277,6 @@ export class IosWalletPage implements WalletPage {
   async screenshot(opts: { path: string }): Promise<void> {
     await this.beforeCapture?.();
     await this.sim.screenshot(this.udid, opts.path);
-  }
-
-  /** Whether the app asked for notification permission and the prompt was answered, and why not when it was not. */
-  async settleNotificationPrompt(): Promise<PromptSettlement> {
-    return (
-      (await this.settlePrompt?.()) ?? {
-        answered: false,
-        reason: 'no-gate',
-        detail: 'no notification alert gate is wired to this wallet page'
-      }
-    );
   }
 
   async evaluate<T = unknown>(fn: () => T | Promise<T>): Promise<T> {
@@ -572,7 +573,7 @@ export class IosWalletPage implements WalletPage {
     const payout = usdcxPayoutRowsText(chain.chainId, opts.amount);
     const routeFees = enText('usdcxMidenFees', { symbol });
     const sponsorshipFee = enText('usdcxSponsorshipFee', { symbol });
-    const notice = enText('usdcxWithdrawalNotice');
+    const notice = enText('usdcxCircleWithdrawalNotice');
     const rowsBefore = new Set((await this.readBridgedSendRows()).map(row => row.id));
     fs.mkdirSync(opts.screenshotDir, { recursive: true });
 
@@ -1290,39 +1291,45 @@ export class IosWalletPage implements WalletPage {
    * be validated by a later simulator run. The fallback keeps the method robust
    * either way.
    *
-   * Post-condition (both branches): `UNLOCKED_CONDITION_JS`. The fallback branch
+   * Post-condition (both branches): `UNLOCKED_CONDITION_JS`, plus the route
+   * transaction for an observed Locked-to-Ready unlock. The fallback branch
    * used to be two tolerant `.catch(() => {})`s and a fixed 3s sleep, so a run
    * where neither the numpad nor the text form was ever found returned "unlocked"
    * with the wallet still on the lock screen — and the spec failed later, on a
    * missing home surface or an empty balance, pointing anywhere but here.
    */
   async unlockWallet(password: string = DEFAULT_PASSWORD): Promise<void> {
-    await this.navigateHome();
+    const watchRoute = await this.cdp.eval<boolean>(WATCH_UNLOCK_ROUTE_JS);
+    try {
+      await this.navigateHome();
 
-    // Primary path: 6-digit numpad. Poll briefly — if biometric auto-unlock
-    // took over there may be no numpad to drive.
-    const numpadReady = await this.pollForSelector('[data-testid="unlock-passcode"]', 10_000)
-      .then(() => true)
-      .catch(() => false);
+      // Biometric auto-unlock may take over before the numpad appears.
+      const numpadReady = await this.pollForSelector('[data-testid="unlock-passcode"]', 10_000)
+        .then(() => true)
+        .catch(() => false);
 
-    if (numpadReady) {
-      for (const ch of password) {
-        await this.click(`[data-testid="numpad-${ch}"]`);
-        await sleep(150);
+      if (numpadReady) {
+        for (const ch of password) {
+          await this.click(`[data-testid="numpad-${ch}"]`);
+          await sleep(150);
+        }
+      } else {
+        // The Ready check also covers auto-unlock, where there is no form to fill.
+        await this.fillInputAny(['input[type="password"]', 'input'], password).catch(() => {});
+        await this.clickByText('button', /unlock|continue|submit/i).catch(() => {});
       }
-      // Entering the final digit auto-submits; wait for the unlocked state.
-      await this.assertUnlocked('numpad', 30_000);
-      return;
-    }
 
-    // Fallback: legacy text-input unlock (or biometric already unlocked us, in
-    // which case there's nothing to do and the fill/click no-op safely). The
-    // tolerant catches stay — they cannot distinguish "already unlocked" from
-    // "no unlock form found", which is exactly why the assertion below is the
-    // thing that decides whether this method succeeded.
-    await this.fillInputAny(['input[type="password"]', 'input'], password).catch(() => {});
-    await this.clickByText('button', /unlock|continue|submit/i).catch(() => {});
-    await this.assertUnlocked('text-input fallback', 30_000);
+      await this.assertUnlocked(numpadReady ? 'numpad' : 'text-input fallback', 30_000);
+      if (watchRoute) {
+        await this.pollForCondition('return window.__E2E_UNLOCK_ROUTE__?.committed === true;', 30_000);
+      }
+    } finally {
+      if (watchRoute) {
+        await this.cdp
+          .eval('window.__E2E_UNLOCK_ROUTE__?.observer.abort(); delete window.__E2E_UNLOCK_ROUTE__; return null;')
+          .catch(() => {});
+      }
+    }
   }
 
   /** Poll `UNLOCKED_CONDITION_JS`, reporting what is on screen if it never holds. */
@@ -1393,6 +1400,8 @@ export class IosWalletPage implements WalletPage {
            return {
              threshold: v.threshold,
              signerCommitments: v.signerCommitments,
+             signerSchemes: v.signerSchemes,
+             guardianScheme: v.guardianScheme,
              procedureThresholds: v.procedureThresholds,
              guardianCommitment: v.guardianCommitment
            };`

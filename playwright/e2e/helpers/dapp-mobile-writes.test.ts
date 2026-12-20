@@ -232,6 +232,7 @@ describe('mobile write read boundaries', () => {
       held: { w4: { noteId: '', amount: 0n }, r7: { noteId: '', amount: 0n } },
       produced: { noteId: '', bytesB64: '', nullifierHex: '', amount: 0n },
       providerAtBoot: true,
+      providerBeforeLoad: false,
       memo: new Map(),
       outputNoteIds: new Set(),
       senders: () => ['mtst1a', 'mtst1b'],

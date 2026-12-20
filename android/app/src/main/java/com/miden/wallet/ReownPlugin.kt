@@ -40,6 +40,7 @@ class ReownPlugin : Plugin(), AppKit.ModalDelegate, CoreClient.CoreDelegate {
         private const val DEFAULT_CHAIN_ID = 11155111
         private const val APPKIT_SHEET_TAG = "ReownAppKitSheet"
         private const val CHOOSE_NETWORK_KEY = "chooseNetwork"
+        private val JSON_SLASH_OR_BACKSLASH_ESCAPE = Regex("""\\[\\/]""")
 
         private var configured = false
         private val pendingDeepLinks = mutableListOf<String>()
@@ -216,7 +217,7 @@ class ReownPlugin : Plugin(), AppKit.ModalDelegate, CoreClient.CoreDelegate {
             publishRequest(
                 call = call,
                 method = method,
-                params = paramsToJsonString(params),
+                params = paramsToJsonString(method, params),
                 chainId = "eip155:$chainId",
                 resolvesHash = false,
                 observation = observation
@@ -702,12 +703,17 @@ class ReownPlugin : Plugin(), AppKit.ModalDelegate, CoreClient.CoreDelegate {
             .ifEmpty { fallback }
     }
 
-    private fun paramsToJsonString(params: Any): String {
-        return when (params) {
-            is JSONArray -> params.toString()
-            is JSONObject -> params.toString()
-            is String -> params
-            else -> JSONArray().put(params).toString()
+    private fun paramsToJsonString(method: String, params: Any): String {
+        val json = when (params) {
+            is JSONArray, is JSONObject -> params.toString()
+            is String -> return params
+            else -> return JSONArray().put(params).toString()
+        }
+        if (method != "wallet_addEthereumChain") return json
+
+        // Consume escaped backslashes as pairs so literal backslashes survive normalization.
+        return JSON_SLASH_OR_BACKSLASH_ESCAPE.replace(json) { escape ->
+            if (escape.value == "\\/") "/" else escape.value
         }
     }
 

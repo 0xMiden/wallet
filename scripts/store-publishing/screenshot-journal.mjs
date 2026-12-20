@@ -65,7 +65,7 @@ export function validateScreenshotJournal(value, binding = {}) {
     const key = `${group.locale}/${group.displayType}`;
     if (
       !/^[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$/.test(group.locale ?? '') ||
-      !/^APP_[A-Z0-9_]+$/.test(group.displayType ?? '') ||
+      !/^(?:APP|IMESSAGE_APP)_[A-Z0-9_]+$/.test(group.displayType ?? '') ||
       seen.has(key) ||
       !identifier(group.localizationId) ||
       !(group.setId === null || identifier(group.setId))

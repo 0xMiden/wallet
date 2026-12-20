@@ -2,6 +2,7 @@ import type { Account } from '@miden-sdk/miden-sdk/lazy';
 import { AccountInspector } from '@openzeppelin/miden-multisig-client';
 
 import { sameCommitment } from 'lib/secure-hot-key/commitment';
+import type { AuthScheme } from 'lib/shared/types';
 
 import { deriveGuardianAccountSeed, rebuildGuardianAccount } from './account-recipe';
 import {
@@ -99,8 +100,24 @@ function signerCommitments(acc: Account): string[] {
  * Refuses an account whose signers do not include the key the phrase derives at this index. Found by membership:
  * a revoke re-packs the set and an add appends to it, so the recovery key is not always in slot 1.
  */
-export async function assertRecoverySignerMatches(acc: Account, coldCommitment: string): Promise<void> {
-  if (signerCommitments(acc).some(served => sameCommitment(served, coldCommitment))) return;
+export async function assertRecoverySignerMatches(
+  acc: Account,
+  coldCommitment: string,
+  authScheme: AuthScheme = 'ecdsa'
+): Promise<void> {
+  if (authScheme === 'falcon') {
+    const policy = AccountInspector.fromAccount(acc);
+    if (
+      policy.guardianCommitment &&
+      policy.guardianScheme === 'ecdsa' &&
+      policy.numSigners === policy.signers.length &&
+      policy.signers.every(signer => signer.scheme === 'falcon') &&
+      policy.signers.some(signer => sameCommitment(signer.commitment, coldCommitment))
+    )
+      return;
+  } else if (signerCommitments(acc).some(served => sameCommitment(served, coldCommitment))) {
+    return;
+  }
   throw await refusal(GUARDIAN_RECOVERY_UNVERIFIED, 'guardianRecoveryUnverified');
 }
 
@@ -114,9 +131,11 @@ export async function assertRecoverySignerMatches(acc: Account, coldCommitment: 
 export async function assertUndeployedStateFromSeed(
   state: ServedGuardianState,
   coldSeed: Uint8Array,
-  coldCommitment: string
+  coldCommitment: string,
+  authScheme: AuthScheme = 'ecdsa'
 ): Promise<void> {
   const unverified = () => refusal(GUARDIAN_RECOVERY_UNVERIFIED, 'guardianRecoveryUnverified');
+  if (authScheme === 'falcon') throw await unverified();
   const orUnverified = async <T>(work: Promise<T>): Promise<T> => {
     try {
       return await work;

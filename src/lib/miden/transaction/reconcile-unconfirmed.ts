@@ -43,6 +43,7 @@ import { ISubmitEvidence, ITransaction, ITransactionStatus } from '../db/types';
 import { submittedSwapOrder } from '../sdk/apply-after-submit';
 import { sameWalletAccountId } from '../sdk/helpers';
 import { normalizeHex, privateOutputNoteIdsOf } from '../sdk/submit-evidence';
+import { isPrivateSwapOrder } from '../swap/order-note-type';
 
 export { judgeSubmitEvidence } from './reconcile-judge';
 
@@ -404,7 +405,10 @@ const NO_SAVED_ORDER: SavedRequestOrder = {};
 async function savedRequestOrder(rowId: string): Promise<SavedRequestOrder> {
   const preview = await Repo.transactions.where({ id: rowId }).first();
   if (preview === undefined || preview.type !== 'swap' || !swapOpensOrderFromRead(preview)) return NO_SAVED_ORDER;
-  return { decodedBytes: preview.requestBytes, savedOrder: await orderFromSavedRequest(preview.requestBytes) };
+  return {
+    decodedBytes: preview.requestBytes,
+    savedOrder: await orderFromSavedRequest(preview.requestBytes, { includePrivate: isPrivateSwapOrder(preview) })
+  };
 }
 
 /**
@@ -604,6 +608,38 @@ async function writeVerdicts(rowId: string, judgement: RowJudgement): Promise<vo
     fresh.submitEvidence = entries;
     return undefined;
   });
+}
+
+export async function settleUncommittedSignatureSwitch(rowId: string): Promise<boolean> {
+  const turn = await inVerdictTurn(
+    rowId,
+    async () => {
+      const row = await Repo.transactions.get(rowId);
+      const nowSec = nowSeconds();
+      if (
+        row?.type !== 'switch-signature-scheme' ||
+        row.restoredFromBackup ||
+        row.status !== ITransactionStatus.Unconfirmed ||
+        !row.submitEvidence?.some(entry => isCheckable(entry, nowSec))
+      ) {
+        return false;
+      }
+      const node = await createNodeReads();
+      const judgement = await judgeSubmitEvidence(row, {
+        node,
+        accountRows: await accountRowsOf(row),
+        nowSec,
+        cadenceMs: observedCadenceMs()
+      });
+      // A landed switch can complete only after the Guardian and new keys are verified.
+      if (!judgement.allDead) return false;
+      const submitted = judgement.judgedEntries.filter(entry => entry.preSubmitEnd !== true);
+      if (!(await networkStillMatches(node, submitted))) return false;
+      return writeNeverCommitted(row.id, judgement, nowSec);
+    },
+    { ifAvailable: true }
+  );
+  return turn.ran && turn.value;
 }
 
 /**

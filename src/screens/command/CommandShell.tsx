@@ -2,6 +2,7 @@ import React, { Suspense, useEffect, useLayoutEffect, useRef, useState } from 'r
 
 import * as Dialog from '@radix-ui/react-dialog';
 
+import { WalletPostQuantumBadge } from 'app/templates/WalletPostQuantumBadge';
 import { CommandFlowBackProvider, FlowPresentationProvider } from 'components/flow/FlowPresentation';
 import { useAccount } from 'lib/miden/front';
 import { useClaimableNotes, type ScopedClaimableNotesRead } from 'lib/miden/front/claimable-notes';
@@ -15,7 +16,6 @@ import type { CommandRoute } from './command-routes';
 import { CommandDock } from './CommandDock';
 import { CommandHeader } from './CommandHeader';
 import { CommandHomePrompts } from './CommandHomePrompts';
-import { CommandOperation } from './CommandOperation';
 import { CommandPalette } from './CommandPalette';
 import { CommandPortfolio } from './CommandPortfolio';
 import { CommandRecentActions } from './CommandRecentActions';
@@ -34,7 +34,7 @@ class DashboardBoundary extends React.Component<{ children: React.ReactNode }> {
   }
 }
 
-function CommandDashboard({ scope }: { scope: AccountScope }): React.ReactElement {
+function CommandDashboard({ scope, active }: { scope: AccountScope; active: boolean }): React.ReactElement {
   const account = useAccount();
   const scopeCurrent =
     !isExtension() ||
@@ -46,11 +46,14 @@ function CommandDashboard({ scope }: { scope: AccountScope }): React.ReactElemen
   const sharedRead: ScopedClaimableNotesRead | undefined = shareNotes ? { scope, result } : undefined;
 
   return (
-    <CommandPortfolio
-      scope={scope}
-      prompts={<CommandHomePrompts sharedRead={sharedRead} />}
-      recentActions={<CommandRecentActions scope={scope} sharedRead={sharedRead} scopeCurrent={scopeCurrent} />}
-    />
+    <>
+      <CommandPortfolio
+        scope={scope}
+        prompts={<CommandHomePrompts sharedRead={sharedRead} />}
+        recentActions={<CommandRecentActions scope={scope} sharedRead={sharedRead} scopeCurrent={scopeCurrent} />}
+      />
+      {active && scopeCurrent && <WalletPostQuantumBadge account={account} />}
+    </>
   );
 }
 
@@ -127,23 +130,25 @@ export function CommandShell({
                   >
                     <DashboardBoundary key={scopeKey}>
                       <Suspense fallback={null}>
-                        <CommandDashboard scope={scope} />
+                        <CommandDashboard scope={scope} active={!hasWorkbench} />
                       </Suspense>
                     </DashboardBoundary>
                   </div>
                   <div
                     ref={setPortalHost}
                     data-command-portals="true"
-                    className="pointer-events-none absolute inset-0 grid min-h-0 place-items-center px-3 pt-3 pb-28 sm:px-7 sm:pt-6"
+                    className="pointer-events-none absolute inset-0 grid min-h-0 grid-cols-1 place-items-center px-3 pt-3 pb-28 sm:px-7 sm:pt-6"
                   />
                   {route.kind !== 'dashboard' && portalHost && (
                     <CommandWorkbench route={route} container={portalHost}>
                       {route.kind === 'operation' ? (
                         <Suspense key={route.id} fallback={null}>
-                          <CommandOperation>{children}</CommandOperation>
+                          {children}
                         </Suspense>
                       ) : (
-                        <React.Fragment key={route.action}>{children}</React.Fragment>
+                        <React.Fragment key={route.kind === 'flow' ? route.action : route.kind}>
+                          {children}
+                        </React.Fragment>
                       )}
                     </CommandWorkbench>
                   )}

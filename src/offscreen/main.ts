@@ -105,7 +105,12 @@ import {
   withWasmClientLock,
   yieldWasmClientLock
 } from 'lib/miden/sdk/miden-client';
-import { MidenClientInterface, remoteProver, withDelegatedProveTimeout } from 'lib/miden/sdk/miden-client-interface';
+import {
+  MidenClientInterface,
+  remoteProver,
+  useSdkRecoveryStore,
+  withDelegatedProveTimeout
+} from 'lib/miden/sdk/miden-client-interface';
 import { reducePswapLineage } from 'lib/miden/sdk/pswap-lineage';
 import { readChainTip } from 'lib/miden/sdk/pswap-order-note';
 import {
@@ -127,7 +132,12 @@ import {
   WasmClientPoisonedError
 } from 'lib/miden/sdk/wasm-client-poison';
 import { assertSwapFeeContextMatches, readSwapFeeContext, type SwapFeeContext } from 'lib/miden/swap/balance';
-import { adoptEndpointState, sameEndpointState, type EndpointState } from 'lib/miden-chain/effective-endpoints';
+import {
+  adoptEndpointState,
+  getEffectiveRpcUrl,
+  sameEndpointState,
+  type EndpointState
+} from 'lib/miden-chain/effective-endpoints';
 import { setNativeAssetPublisher } from 'lib/miden-chain/native-asset';
 import { withRpcTimeout } from 'lib/miden-chain/rpc-timeout';
 import { assertOneClickDeadline } from 'lib/one-click/deadline';
@@ -557,9 +567,14 @@ function leafStageStamp(
 ): (stage: ITransactionStage, detail?: StageDetail) => Promise<void> | void {
   return (stage, detail) => {
     if (stage !== 'submitting' || !gated) return postStageEvent(context, stage, detail?.evidence);
-    return passSubmitGate(context, detail?.evidence).catch(error => {
-      throw new SubmitCrossingUnrecordedError(context.op_id, error);
-    });
+    return passSubmitGate(context, detail?.evidence)
+      .catch(error => {
+        throw new SubmitCrossingUnrecordedError(context.op_id, error);
+      })
+      .then(() => {
+        if (context.settled) throw new Error('offscreen submit gate: no live op to submit for');
+        assertWasmHoldCurrent(context.hold, 'after the submit gate');
+      });
   };
 }
 
@@ -775,16 +790,41 @@ const DISPATCH: Record<string, DispatchFn> = {
     return new TextEncoder().encode(JSON.stringify(dtos));
   },
 
+  getGuardianDriftCommitment: async (context, client, accountId: string) => {
+    const commitment = await client.getGuardianDriftCommitment(accountId, step =>
+      assertWasmHoldCurrent(context.hold, 'in offscreen getGuardianDriftCommitment', step)
+    );
+    return new TextEncoder().encode(JSON.stringify(commitment));
+  },
+
+  getBalanceVaultSnapshot: async (context, client, accountId: string) => {
+    const snapshot = await client.getBalanceVaultSnapshot(accountId, step =>
+      assertWasmHoldCurrent(context.hold, 'in offscreen getBalanceVaultSnapshot', step)
+    );
+    return new TextEncoder().encode(JSON.stringify(snapshot));
+  },
+
   // Fee-aware depth-0 PSWAP reclaim request. The full output-note record exists
   // only in the creator's canonical realm; return the serialized request, never
   // a live note or request object. The third argument lets the build read the
-  // note on the node when no record exists, as for a recovered order (#1487).
-  buildPswapCancelRequest: async (context, client, accountId: string, noteId: string, allowNodeNote?: boolean) =>
+  // note on the node when no record exists, as for a recovered order (#1487). The fourth argument is the row's own
+  // copy of the order note in base64 (a private order has no body on the node), or null.
+  buildPswapCancelRequest: async (
+    context,
+    client,
+    accountId: string,
+    noteId: string,
+    allowNodeNote?: boolean,
+    orderNoteB64?: string | null
+  ) =>
     client.buildPswapCancelRequest(
       accountId,
       noteId,
       step => assertWasmHoldCurrent(context.hold, 'in offscreen buildPswapCancelRequest', step),
-      { allowNodeNote: allowNodeNote === true }
+      {
+        allowNodeNote: allowNodeNote === true,
+        ...(typeof orderNoteB64 === 'string' ? { orderNoteBytes: b64ToBytes(orderNoteB64) } : {})
+      }
     ),
 
   // Fee-aware fill of a public PSWAP sale note (an Arcade GC purchase). The note is read on the
@@ -800,6 +840,38 @@ const DISPATCH: Record<string, DispatchFn> = {
     client.buildPswapConsumeRequest(accountId, { noteId, fillAmount: BigInt(fillAmount), creatorAccountId }, step =>
       assertWasmHoldCurrent(context.hold, 'in offscreen buildPswapConsumeRequest', step)
     ),
+
+  buildClaimPacketConsumeRequest: async (context, client, accountId: string, slotsJson: string, secretB64: string) => {
+    const slots = JSON.parse(slotsJson);
+    let secretBytes: Uint8Array | undefined;
+    if (secretB64) {
+      secretBytes = b64ToBytes(secretB64);
+    }
+    try {
+      return await client.buildClaimPacketConsumeRequest(
+        accountId,
+        slots,
+        secretBytes,
+        step => assertWasmHoldCurrent(context.hold, 'in offscreen buildClaimPacketConsumeRequest', step),
+        context.op_id
+      );
+    } finally {
+      secretBytes?.fill(0);
+    }
+  },
+
+  buildClaimPacketCreateRequest: async (context, client, inputJson: string) => {
+    const input = JSON.parse(inputJson);
+    const { requestBytes, ...rest } = await client.buildClaimPacketCreateRequest(input, step =>
+      assertWasmHoldCurrent(context.hold, 'in offscreen buildClaimPacketCreateRequest', step)
+    );
+    return new TextEncoder().encode(
+      JSON.stringify({
+        ...rest,
+        requestBytesB64: bytesToB64(requestBytes)
+      })
+    );
+  },
 
   // Deferred reach-through READS moved offscreen (issue #260, slice 7a). Each reads
   // the OFFSCREEN client's canonical synced state — the whole point, since flag-on
@@ -893,7 +965,7 @@ const DISPATCH: Record<string, DispatchFn> = {
   // WRITE so the offscreen realm (which syncs + consumes) can see the note. Ships the
   // imported note id / details-commitment string back as UTF-8 bytes.
   importNoteBytes: async (context, client, noteBytes: Uint8Array) => {
-    const id = await client.importNoteBytes(noteBytes, context.hold);
+    const id = await client.importNoteBytes(noteBytes, context.hold, { opId: context.op_id });
     return new TextEncoder().encode(id);
   },
 
@@ -908,14 +980,18 @@ const DISPATCH: Record<string, DispatchFn> = {
     return new TextEncoder().encode(JSON.stringify(await client.decodeGuardianHistory(encoded, context.hold)));
   },
   importGuardianHistoryP2ideNotes: async (context, client, encoded: string, accountId: string, noteId: string) => {
-    await client.importGuardianHistoryP2ideNotes(encoded, accountId, noteId, context.hold);
+    await client.importGuardianHistoryP2ideNotes(encoded, accountId, noteId, context.hold, context.op_id);
     return null;
   },
   getGuardianResultCommitment: async (context, client, encoded: string) => {
     return new TextEncoder().encode(await client.getGuardianResultCommitment(b64ToBytes(encoded), context.hold));
   },
   importRecoveryNoteBytes: async (context, client, encodedProposalNotes: string[]) => {
-    const result = await client.importRecoveryNoteBytes(encodedProposalNotes.map(b64ToBytes), context.hold);
+    const result = await client.importRecoveryNoteBytes(
+      encodedProposalNotes.map(b64ToBytes),
+      context.hold,
+      context.op_id
+    );
     return new TextEncoder().encode(JSON.stringify(result));
   },
 
@@ -925,14 +1001,21 @@ const DISPATCH: Record<string, DispatchFn> = {
   },
 
   recoverPublicNotesRange: async (
-    _context,
+    context,
     client,
     accountId: string,
     blockFrom: number,
     blockTo: number,
     noteOffset?: number
   ) => {
-    const result = await client.recoverPublicNotesRange(accountId, blockFrom, blockTo, noteOffset ?? 0);
+    const result = await client.recoverPublicNotesRange(
+      accountId,
+      blockFrom,
+      blockTo,
+      noteOffset ?? 0,
+      context.hold,
+      context.op_id
+    );
     return new TextEncoder().encode(JSON.stringify(result));
   },
 
@@ -965,9 +1048,7 @@ const DISPATCH: Record<string, DispatchFn> = {
       delegateTransaction?: boolean;
     }
   ) => {
-    const result = await client.consumeNoteId(dto as unknown as ConsumeTransaction, (stage, detail) =>
-      postStageEvent(context, stage, detail?.evidence)
-    );
+    const result = await client.consumeNoteId(dto as unknown as ConsumeTransaction, leafStageStamp(context));
     // Deliberately NO hold re-check before the serialize (#788): `consumeNoteId`
     // has submitted (and applied) by the time it returns, on either leg, so the
     // consume may already be broadcast. Completing beats aborting past
@@ -1011,6 +1092,7 @@ const DISPATCH: Record<string, DispatchFn> = {
       faucetId: string;
       amount: string;
       delegateTransaction?: boolean;
+      noteType?: string;
       extraInputs: { requestedFaucetId: string; requestedAmount: string; balanceScope?: string };
       swapFeeContext: { scope: string; nativeAssetId: string; feeFaucetId: string | null; baseFee: string };
     },
@@ -1023,6 +1105,8 @@ const DISPATCH: Record<string, DispatchFn> = {
           faucetId: dto.faucetId,
           amount: BigInt(dto.amount),
           delegateTransaction: dto.delegateTransaction,
+          // The leaf reads it with `isPrivateNoteType` and refuses a value that is not a note type before the build.
+          noteType: dto.noteType,
           extraInputs: {
             requestedFaucetId: dto.extraInputs.requestedFaucetId,
             requestedAmount: BigInt(dto.extraInputs.requestedAmount),
@@ -1697,7 +1781,11 @@ async function handleCall(msg: OffscreenCallRequest, sendResponse: (r?: unknown)
     // discarded the answer four and a half minutes earlier. Only the sync gets it: the
     // writes are legitimately long (they sign and prove) and have their own deadlines.
     const lockOptions =
-      msg.method === 'syncState' ? { watchdogMs: WASM_LOCK_SYNC_WATCHDOG_MS, label: 'offscreen-sync' } : undefined;
+      msg.method === 'syncState'
+        ? { watchdogMs: WASM_LOCK_SYNC_WATCHDOG_MS, label: 'offscreen-sync' }
+        : msg.method === 'getGuardianDriftCommitment'
+          ? { watchdogMs: WASM_LOCK_SYNC_WATCHDOG_MS, label: 'offscreen-guardian-drift-read' }
+          : undefined;
     const execute = async (hold: WasmLockHold) => {
       // Resolved INSIDE the lock, deliberately. Reading the slot before queueing
       // would pin this op to the client that was current when it arrived — and
@@ -1942,6 +2030,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           return;
         }
         adoptEndpoints(request.endpoints);
+        if (typeof request.recoveryUsesCedarStore === 'boolean') {
+          useSdkRecoveryStore(getEffectiveRpcUrl(), request.recoveryUsesCedarStore);
+        }
         // Dropped even when the state did not change: seed removal sends this only to discard the client.
         clientPromise = null;
         const response: OffscreenReloadEndpointsResponse = { ok: true };

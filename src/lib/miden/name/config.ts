@@ -4,8 +4,9 @@
 
 import type { AssetMetadata } from 'lib/miden/metadata/types';
 import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
-import { MIDEN_NAME_DEPLOYMENTS, MIDEN_NETWORK_NAME } from 'lib/miden-chain/networks-config';
+import type { MIDEN_NETWORK_NAME } from 'lib/miden-chain/networks-config';
 
+import { getMidenNameDeployment } from './deployment';
 import { REGISTER_DOMAIN_SCRIPT_ROOT_HEX } from './note-script-roots';
 
 export { MIDEN_NAME_MAX_LENGTH, MIDEN_NAME_SUFFIX } from './encoding';
@@ -50,8 +51,8 @@ export const MIDEN_NAME_FEE_ENTRY_MARKER = 1n;
 export function getMidenNameConfig(
   network: MIDEN_NETWORK_NAME = getEffectiveNetworkName()
 ): MidenNameConfig | undefined {
-  const deployment = MIDEN_NAME_DEPLOYMENTS.get(network);
-  if (!deployment) return undefined;
+  const deployment = getMidenNameDeployment(network);
+  if (!deployment?.enabled) return undefined;
   return {
     network,
     registryAccountIdHex: deployment.registryAccountIdHex,
@@ -65,5 +66,5 @@ export function isMidenNameSupported(): boolean {
   return getMidenNameConfig() !== undefined;
 }
 
-/** Payment token of the v17 testnet deployment. */
+/** Payment token metadata for the supported v0.17 deployment. */
 export const MIDEN_NAME_PAYMENT_METADATA: AssetMetadata = { decimals: 6, symbol: 'USDCX', name: 'USDCX' };

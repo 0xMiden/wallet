@@ -92,7 +92,8 @@ export default defineConfig({
       components: resolve(__dirname, 'src/components'),
       screens: resolve(__dirname, 'src/screens'),
       utils: resolve(__dirname, 'src/utils'),
-      stories: resolve(__dirname, 'src/stories')
+      stories: resolve(__dirname, 'src/stories'),
+      'webextension-polyfill': resolve(__dirname, 'src/lib/webextension-polyfill-mock.js')
     }
   },
 
@@ -101,6 +102,7 @@ export default defineConfig({
     'process.env.MIDEN_PLATFORM': JSON.stringify('desktop'),
     'process.env.MIDEN_UPDATE_NOTIFICATIONS': JSON.stringify(process.env.MIDEN_UPDATE_NOTIFICATIONS ?? 'false'),
     'process.env.MIDEN_E2E_TEST': JSON.stringify(process.env.MIDEN_E2E_TEST ?? 'false'),
+    'process.env.MIDEN_E2E_SKIP_MARKETS_GEO': JSON.stringify('false'),
     'process.env.MIDEN_E2E_ONE_CLICK_TESTNET': JSON.stringify(process.env.MIDEN_E2E_ONE_CLICK_TESTNET ?? 'false'),
     'process.env.MIDEN_E2E_ONE_CLICK_MANAGER_PUBLIC_KEY': JSON.stringify(
       process.env.MIDEN_E2E_ONE_CLICK_MANAGER_PUBLIC_KEY ?? ''
@@ -112,6 +114,10 @@ export default defineConfig({
     'process.env.MIDEN_FEE_FAUCET_ID': JSON.stringify(process.env.MIDEN_FEE_FAUCET_ID ?? ''),
     // Loopback-only development override of the encrypted-backup base URL; see vite.extension.config.ts.
     'process.env.MIDEN_WALLET_API_URL': JSON.stringify(process.env.MIDEN_WALLET_API_URL ?? ''),
+    // Loopback-only development override of the actionable alerts push base URL; see vite.extension.config.ts.
+    'process.env.MIDEN_ALERTS_API_URL': JSON.stringify(process.env.MIDEN_ALERTS_API_URL ?? ''),
+    // Loopback-only development override of the deposit relay base URL; see vite.extension.config.ts.
+    'process.env.MIDEN_EVM_RELAY_URL': JSON.stringify(process.env.MIDEN_EVM_RELAY_URL ?? ''),
     'process.env.COMMAND_AI_PROXY_URL': JSON.stringify(process.env.COMMAND_AI_PROXY_URL ?? ''),
     'process.env.MIDEN_USE_MOCK_CLIENT': JSON.stringify(process.env.MIDEN_USE_MOCK_CLIENT ?? 'false'),
     // Issue #260: offscreen client rehost is Chrome-MV3 only; keep the flag

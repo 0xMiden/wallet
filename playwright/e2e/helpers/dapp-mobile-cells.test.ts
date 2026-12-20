@@ -205,6 +205,7 @@ describe('mobile cell assertions', () => {
         };
         return session;
       }
+      if (command === 'detect') return { readyState: 'Installed', isAvailable: true };
       if (command === 'disconnect') return { adapterAddress: null };
       if (command === 'connect' && id === 'S6') return { ok: true, value: connected };
       if (command === 'buildCustom')
@@ -244,6 +245,7 @@ describe('mobile cell assertions', () => {
       held: { w4: { noteId: 'w4', amount: 0n }, r7: { noteId: 'r7', amount: 0n } },
       produced: { noteId: '', bytesB64: '', nullifierHex: '', amount: 0n },
       providerAtBoot: false,
+      providerBeforeLoad: false,
       memo: new Map(),
       outputNoteIds: new Set(),
       senders: () => ['mtst1a', 'mtst1b'],
@@ -279,6 +281,26 @@ describe('mobile cell assertions', () => {
     };
     return { run, record, ctx, softFail, send, j };
   }
+
+  it('detects readiness in S1 after both startup checks pass', async () => {
+    const f = fixture('S1', { name: 'Error', message: 'unused' });
+    await expect(f.run()).resolves.toBeUndefined();
+    expect(f.send).toHaveBeenCalledWith('detect', { timeoutMs: 10_000 }, expect.anything());
+  });
+
+  it('rejects S1 when the provider appeared before load after an empty parser observation', async () => {
+    const f = fixture('S1', { name: 'Error', message: 'unused' });
+    Object.assign(f.j, { providerBeforeLoad: true });
+    await expect(f.run()).rejects.toThrow();
+    expect(f.send).not.toHaveBeenCalled();
+  });
+
+  it('rejects S1 when the provider was genuinely present at parser start', async () => {
+    const f = fixture('S1', { name: 'Error', message: 'unused' });
+    Object.assign(f.j, { providerAtBoot: true });
+    await expect(f.run()).rejects.toThrow();
+    expect(f.send).not.toHaveBeenCalled();
+  });
 
   it.each([
     { label: 'two blocks', afterHeight: 12, trailingReadFailed: false, passes: true },

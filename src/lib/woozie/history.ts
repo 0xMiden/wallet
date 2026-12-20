@@ -10,14 +10,23 @@ export enum HistoryAction {
   Replace = 'replacestate'
 }
 
+export type NavigationSource = 'bottom_nav' | 'home_actions' | 'edge_swipe';
+
 export interface PatchedHistory extends History {
   lastAction: HistoryAction;
+  navigationSource?: NavigationSource;
   position: number;
+  pushState(data: unknown, unused: string, url?: string | URL | null, source?: NavigationSource): void;
+  replaceState(data: unknown, unused: string, url?: string | URL | null, source?: NavigationSource): void;
 }
 
 export type HistoryListener = () => void;
 
 const listeners = new Set<HistoryListener>();
+// The History API has no completion signal for a traversal that never moves.
+const EDGE_SWIPE_POP_MS = 1000;
+let previousPushHref: string | undefined;
+let pendingEdgeSwipe: { href: string; expiresAt: number; timer: number } | undefined;
 
 export function listen(listener: HistoryListener) {
   listeners.add(listener);
@@ -31,7 +40,12 @@ export function useHistory() {
   useLayoutEffect(() => listen(forceUpdate), [forceUpdate]);
 }
 
-export function changeState(action: HistoryAction.Push | HistoryAction.Replace, state: any, url: string) {
+export function changeState(
+  action: HistoryAction.Push | HistoryAction.Replace,
+  state: unknown,
+  url: string,
+  source?: NavigationSource
+) {
   /* c8 ignore start */ if (typeof window === 'undefined') return; /* c8 ignore stop */
 
   const title = ''; // Deprecated stuff
@@ -43,22 +57,40 @@ export function changeState(action: HistoryAction.Push | HistoryAction.Replace, 
 
   switch (action) {
     case HistoryAction.Push:
-      window.history.pushState(state, title, url);
+      (window.history as PatchedHistory).pushState(state, title, url, source);
       break;
 
     case HistoryAction.Replace:
-      window.history.replaceState(state, title, url);
+      (window.history as PatchedHistory).replaceState(state, title, url, source);
       break;
   }
 }
 
 export function go(delta: number) {
   /* c8 ignore start */ if (typeof window === 'undefined') return; /* c8 ignore stop */
+  forgetTraversal();
   window.history.go(delta);
 }
 
-export function goBack() {
-  go(-1);
+export function goBack(source?: 'edge_swipe') {
+  if (source !== 'edge_swipe' || !previousPushHref || previousPushHref === window.location.href) {
+    go(-1);
+    return;
+  }
+
+  clearPendingEdgeSwipe();
+  pendingEdgeSwipe = {
+    href: previousPushHref,
+    expiresAt: performance.now() + EDGE_SWIPE_POP_MS,
+    timer: window.setTimeout(clearPendingEdgeSwipe, EDGE_SWIPE_POP_MS)
+  };
+  previousPushHref = undefined;
+  try {
+    window.history.go(-1);
+  } catch (error) {
+    clearPendingEdgeSwipe();
+    throw error;
+  }
 }
 
 export function goForward() {
@@ -77,6 +109,7 @@ export function createUrl(pathname: string = '/', search: string = '', hash: str
 
 export function resetHistoryPosition() {
   /* c8 ignore start */ if (typeof window === 'undefined') return; /* c8 ignore stop */
+  forgetTraversal();
   (window.history as PatchedHistory).position = 0;
   notifyListeners();
 }
@@ -89,28 +122,49 @@ if (typeof window !== 'undefined') {
   window.addEventListener(HistoryAction.Pop, handlePopstate);
   window.addEventListener(HistoryAction.Push, handlePushstate);
   window.addEventListener(HistoryAction.Replace, handleReplacestate);
+  window.addEventListener('pagehide', forgetTraversal);
 }
 
-function handlePopstate() {
-  patchHistory(HistoryAction.Pop);
+function clearPendingEdgeSwipe() {
+  if (pendingEdgeSwipe) window.clearTimeout(pendingEdgeSwipe.timer);
+  pendingEdgeSwipe = undefined;
+}
+
+function forgetTraversal() {
+  clearPendingEdgeSwipe();
+  previousPushHref = undefined;
+}
+
+function handlePopstate(event: PopStateEvent) {
+  const matchesSwipe =
+    event.isTrusted &&
+    pendingEdgeSwipe?.href === window.location.href &&
+    performance.now() < pendingEdgeSwipe.expiresAt;
+  forgetTraversal();
+  patchHistory(HistoryAction.Pop, matchesSwipe ? 'edge_swipe' : undefined);
   notifyListeners();
 }
-function handlePushstate() {
-  patchHistory(HistoryAction.Push);
+function handlePushstate(event: Event) {
+  clearPendingEdgeSwipe();
+  const source: unknown = event instanceof CustomEvent ? event.detail : undefined;
+  patchHistory(HistoryAction.Push, source === 'bottom_nav' || source === 'home_actions' ? source : undefined);
   notifyListeners();
 }
-function handleReplacestate() {
-  patchHistory(HistoryAction.Replace);
+function handleReplacestate(event: Event) {
+  clearPendingEdgeSwipe();
+  const source: unknown = event instanceof CustomEvent ? event.detail : undefined;
+  patchHistory(HistoryAction.Replace, source === 'edge_swipe' ? source : undefined);
   notifyListeners();
 }
 
-function patchHistory(action: HistoryAction) {
+function patchHistory(action: HistoryAction, navigationSource?: NavigationSource) {
   const patchedHistory = window.history as PatchedHistory;
   const popAction = action === HistoryAction.Pop ? -1 : 0;
   const position = (patchedHistory.position ?? 0) + (action === HistoryAction.Push ? 1 : popAction);
 
   Object.assign(patchedHistory, {
     lastAction: action,
+    navigationSource,
     position
   });
 }
@@ -123,11 +177,14 @@ function patchMethod(method: string, eventType: HistoryAction) {
   const history = window.history as any;
   const original = history[method];
 
-  history[method] = function (state: any) {
-    const result = original.apply(this, arguments);
+  history[method] = function (...args: unknown[]) {
+    const previousHref = window.location.href;
+    const result = original.apply(this, args.slice(0, 3));
+    if (eventType === HistoryAction.Push) previousPushHref = previousHref;
 
-    const event = new CustomEvent(eventType);
-    (event as any).state = state;
+    const detail = eventType === HistoryAction.Push || previousHref !== window.location.href ? args[3] : undefined;
+    const event = new CustomEvent(eventType, { detail });
+    (event as any).state = args[0];
     window.dispatchEvent(event);
 
     return result;

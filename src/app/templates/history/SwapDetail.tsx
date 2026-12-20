@@ -1,30 +1,35 @@
 import React, { FC, memo } from 'react';
 
-import { motion } from 'framer-motion';
 import { useTranslation } from 'react-i18next';
 
+import useMidenFaucetId from 'app/hooks/useMidenFaucetId';
 import { Icon, IconName } from 'app/icons/v2';
 import { Button, ButtonVariant } from 'components/Button';
 import { useFlowPresentation } from 'components/flow/FlowPresentation';
+import { SwapOrderType, SwapOrderTypeTag } from 'components/SwapOrderTypeTag';
 import { SwapTokenInfoButton } from 'components/SwapTokenInfoSheet';
+import { TokenValue } from 'components/TokenValue';
 import { DetailRow } from 'components/ui/DetailCard';
+import { ErrorDetails } from 'components/ui/ErrorDetails';
 import { Notice } from 'components/ui/Notice';
 import { Status, StatusBadge } from 'components/ui/StatusBadge';
 import { TokenAmount } from 'components/ui/TokenAmount';
-import { springs, useMotion } from 'lib/animation';
 import { formatAmountDisplay } from 'lib/i18n/amount-display';
 import { SwapOrderState, SwapSettlementTransaction } from 'lib/miden/activity';
-import { ITransactionStatus } from 'lib/miden/db/types';
+import { ISwapSolverPost, ITransactionStatus } from 'lib/miden/db/types';
 import type { PaybackClaimStuckReason } from 'lib/miden/swap/payback-claim';
 import { getExplorerAccountUrl, getExplorerTxUrl } from 'lib/miden-chain/constants';
 import type { UiEvidenceInput } from 'lib/telemetry/ui-producer-diagnostics';
 import type { UserErrorId } from 'lib/telemetry/user-visible-error';
+import { formatErrorReport } from 'lib/ui/error-report';
 
 import HashChip from '../HashChip';
+import { AmountProgress } from './AmountProgress';
 import { DetailSection } from './DetailSection';
 import { IHistoryEntry } from './IHistoryEntry';
 import { swapFillProgress } from './swapFillProgress';
 import { deliveredRequestedToken, isPartialSwapFill } from './swapReceipt';
+import { swapSolverPostLabelKey } from './swapSolverPost';
 import { TransactionFailureCard } from './TransactionFailureCard';
 import TransactionIcon from './TransactionIcon';
 import { ExternalLinkValue, StatusPill } from './TransactionStatus';
@@ -89,6 +94,17 @@ interface SwapDetailProps {
   paybackRetryErrorId?: UserErrorId | null;
   paybackRetryErrorDiagnostics?: Extract<UiEvidenceInput, { kind: 'history_payback_retry' }>;
   onRetryPayback?: () => void;
+  /** The type of the order note. Absent: the receipt shows no order type (a caller that does not know it). */
+  orderType?: SwapOrderType;
+  /** The order's post to the solver (`extraInputs.solverPost`). Absent: the receipt shows no solver line. */
+  solverPost?: ISwapSolverPost;
+  /**
+   * True when the wallet cancels the order after the solver refuses it (`swapSolverRefusalReturnsFunds`). Default
+   * false: a refused order then reads as staying open.
+   */
+  solverRefusalReturnsFunds?: boolean;
+  /** The id of the swap's wallet row. The error reports name it. Absent: the reports name no row. */
+  rowId?: string;
 }
 
 interface SwapNoteRowProps {
@@ -127,7 +143,7 @@ const settlementTime = (completedAt: number | undefined): string | undefined => 
   return timeFormatter.format(new Date(completedAt * 1000));
 };
 
-const SwapNoteRow = memo(function SwapNoteRow({
+export const SwapNoteRow = memo(function SwapNoteRow({
   number,
   kind,
   transaction,
@@ -160,9 +176,7 @@ const SwapNoteRow = memo(function SwapNoteRow({
               {t('swapFillNote', { number })}
             </p>
             {consumedAt && (
-              <p className="mt-1 text-sm font-semibold text-text-tertiary-token">
-                {t('swapConsumedAt', { time: consumedAt })}
-              </p>
+              <p className="mt-1 text-sm font-semibold text-muted">{t('swapConsumedAt', { time: consumedAt })}</p>
             )}
           </div>
           <div className="flex min-w-0 flex-col items-end text-right">
@@ -192,9 +206,7 @@ const SwapNoteRow = memo(function SwapNoteRow({
           <div className="min-w-0">
             <p className="font-heading text-base font-semibold text-text-primary-token">{t('reclaimed')}</p>
             {consumedAt && (
-              <p className="mt-1 text-sm font-semibold text-text-tertiary-token">
-                {t('swapReturnedAt', { time: consumedAt })}
-              </p>
+              <p className="mt-1 text-sm font-semibold text-muted">{t('swapReturnedAt', { time: consumedAt })}</p>
             )}
           </div>
           <div className="min-w-0 text-right">
@@ -214,8 +226,8 @@ const SwapNoteRow = memo(function SwapNoteRow({
       return (
         <div className="flex min-h-20 items-center justify-between gap-4 py-4" role="status">
           <div className="min-w-0">
-            <p className="font-heading text-base font-semibold text-text-secondary-token">{t('swapOpenFill')}</p>
-            <p className="text-sm font-medium text-text-tertiary-token">{t('swapMatchingDex')}</p>
+            <p className="font-heading text-base font-semibold text-muted">{t('swapOpenFill')}</p>
+            <p className="text-sm font-medium text-muted">{t('swapMatchingDex')}</p>
           </div>
           <StatusBadge status="pending" className="shrink-0" />
         </div>
@@ -285,11 +297,16 @@ export const SwapDetail: FC<SwapDetailProps> = ({
   paybackRetryError = null,
   paybackRetryErrorId = null,
   paybackRetryErrorDiagnostics,
-  onRetryPayback
+  onRetryPayback,
+  orderType,
+  solverPost,
+  solverRefusalReturnsFunds = false,
+  rowId
 }) => {
   const { t } = useTranslation();
+  const solverPostKey = swapSolverPostLabelKey(solverPost, Math.floor(Date.now() / 1000), solverRefusalReturnsFunds);
+  const nativeFaucetId = useMidenFaucetId();
   const command = useFlowPresentation() === 'command';
-  const progressTransition = useMotion(springs.standard);
   // An unknown fill (no lineage and no settlement consume in the requested
   // token) is not a zero fill, and neither is an unknown requested total.
   // Printing "0 of 1000" - or drawing an empty bar and "0%" beside a "-" -
@@ -343,13 +360,11 @@ export const SwapDetail: FC<SwapDetailProps> = ({
               4xl radius clamps to the pill's half height; on two it keeps the corners clear of the text. */}
           <div
             data-testid="swap-order-hero"
-            className="mt-2 flex min-h-14 w-full flex-wrap items-center justify-center gap-x-2 gap-y-1 rounded-4xl bg-fill px-4 py-2 font-heading text-2xl font-extrabold text-text-primary-token"
+            className="mt-2 flex min-h-14 w-full flex-wrap items-center justify-center gap-x-2 gap-y-1 rounded-2xl bg-fill px-4 py-2 font-heading text-2xl font-extrabold text-text-primary-token"
           >
             <span className="flex min-w-0 max-w-full items-center gap-2">
               <TokenAmount amount={entry.amount?.toString()} rounding="up" />
-              {entry.token && (
-                <span className="shrink-0 whitespace-nowrap text-text-secondary-token">{entry.token}</span>
-              )}
+              {entry.token && <span className="shrink-0 whitespace-nowrap text-muted">{entry.token}</span>}
               {entry.token && <SwapTokenInfoButton faucetId={entry.faucetId} label={entry.token} />}
             </span>
             <span className="flex min-w-0 max-w-full items-center gap-2">
@@ -361,16 +376,12 @@ export const SwapDetail: FC<SwapDetailProps> = ({
               ) : (
                 formattedRequested
               )}
-              {requestedSymbol && (
-                <span className="shrink-0 whitespace-nowrap text-text-secondary-token">{requestedSymbol}</span>
-              )}
+              {requestedSymbol && <span className="shrink-0 whitespace-nowrap text-muted">{requestedSymbol}</span>}
               {requestedSymbol && <SwapTokenInfoButton faucetId={requestedFaucetId} label={requestedSymbol} />}
             </span>
           </div>
 
-          {approximateUsdAmount && (
-            <p className="mt-1 text-sm font-medium text-text-secondary-token">{approximateUsdAmount}</p>
-          )}
+          {approximateUsdAmount && <p className="mt-1 text-sm font-medium text-muted">{approximateUsdAmount}</p>}
 
           <div className="mt-2">
             <StatusPill
@@ -382,61 +393,40 @@ export const SwapDetail: FC<SwapDetailProps> = ({
               testId="history-status-pill"
             />
           </div>
+          {/* A private order shows its lock tag in the hero, as on the progress page. */}
+          {orderType === 'private' && (
+            <SwapOrderTypeTag orderType="private" size="sm" className="mt-2" data-testid="swap-order-private-tag" />
+          )}
         </section>
 
-        <section className="mt-5" aria-labelledby="swap-amount-progress-label">
-          <div
-            className="h-3.5 overflow-hidden rounded-full bg-surface-inactive"
-            role="progressbar"
-            aria-labelledby="swap-amount-progress-label"
-            aria-valuemin={0}
-            aria-valuemax={100}
-            aria-valuenow={percentage}
-            aria-valuetext={progress && t('swapProgressPercent', { percentage: progress.text })}
-          >
-            {percentage !== undefined && (
-              <motion.div
-                data-testid="swap-amount-progress-fill"
-                className="h-full origin-left rounded-full bg-tx-swap"
-                initial={{ scaleX: 0 }}
-                animate={{ scaleX: Math.max(percentage, filledAmount && filledAmount > 0n ? 0.1 : 0) / 100 }}
-                transition={progressTransition}
-              />
-            )}
-          </div>
-
-          <div className="mt-2 flex items-start justify-between gap-4 font-heading">
-            <span
-              id="swap-amount-progress-label"
-              data-testid="swap-order-amount-filled"
-              className="text-sm font-semibold text-text-primary-token"
-            >
-              {t('swapAmountProgress', {
-                filled: formattedFilled,
-                total: formattedRequested,
-                symbol: requestedSuffix
-              })}
-            </span>
-            {percentage !== undefined && (
-              <span className="shrink-0 text-sm font-semibold text-text-secondary-token">
-                {t('swapProgressPercent', { percentage: progress?.text })}
-              </span>
-            )}
-          </div>
-
+        <AmountProgress
+          className="mt-5"
+          percentage={percentage}
+          aboveZero={filledAmount !== undefined && filledAmount > 0n}
+          label={t('swapAmountProgress', {
+            filled: formattedFilled,
+            total: formattedRequested,
+            symbol: requestedSuffix
+          })}
+          percentageText={progress && t('swapProgressPercent', { percentage: progress.text })}
+          labelId="swap-amount-progress-label"
+          fillClassName="bg-tx-swap"
+          fillTestId="swap-amount-progress-fill"
+          labelTestId="swap-order-amount-filled"
+        >
           <StatusBadge
             status={reclaiming ? 'reclaiming' : orderStatusOf(orderState, trackingLoading, isPartialFill)}
             live
             className="mt-1"
             data-testid="swap-order-status"
           />
-        </section>
+        </AmountProgress>
 
         {(!reclaiming || hasSettlementRows) && (
           <section className="mt-6" aria-labelledby="swap-notes-label">
             <div
               id="swap-notes-label"
-              className="inline-flex rounded-full bg-fill px-2.5 py-1 font-heading text-sm font-bold leading-4 text-text-secondary-token"
+              className="inline-flex rounded-full bg-fill px-2.5 py-1 font-heading text-sm font-bold leading-4 text-muted"
             >
               {t('swapActivityTitle')}
             </div>
@@ -474,9 +464,7 @@ export const SwapDetail: FC<SwapDetailProps> = ({
                 status line above already reads "Not available"; adding a
                 confident denial underneath it is worse than saying nothing. */}
               {!showPendingRow && !hasSettlementRows && progressKnown && (
-                <p className="py-6 text-center text-sm font-medium text-text-tertiary-token">
-                  {t('swapNoBundledNotes')}
-                </p>
+                <p className="py-6 text-center text-sm font-medium text-muted">{t('swapNoBundledNotes')}</p>
               )}
             </div>
           </section>
@@ -485,21 +473,39 @@ export const SwapDetail: FC<SwapDetailProps> = ({
         {(entry.status === ITransactionStatus.Failed || entry.status === ITransactionStatus.Unconfirmed) &&
           entry.errorMessage && (
             <section className="mt-6">
-              <div className="mb-5 h-1 w-full rounded-full bg-tx-swap" />
+              <div className="h-1 w-full rounded-full bg-fill" />
               <TransactionFailureCard
                 errorMessage={entry.errorMessage}
                 rawErrorMessage={entry.rawErrorMessage}
                 isCancelled={entry.isCancelled}
                 isUnconfirmed={entry.isUnconfirmed}
                 hintKey={entry.notConfirmedHint}
+                report={formatErrorReport({
+                  context: 'swap',
+                  error: entry.errorMessage,
+                  rawError: entry.rawErrorMessage,
+                  rowId,
+                  transactionId: entry.externalTxId,
+                  failedAt: entry.timestamp
+                })}
               />
             </section>
           )}
 
         <section className="mt-6 pb-2">
-          <div className="mb-5 h-1 w-full rounded-full bg-tx-swap" />
+          <div className="h-1 w-full rounded-full bg-fill" />
           <DetailSection title={t('transferDetails')}>
             <DetailRow label={t('date')}>{formatDate(entry.timestamp)}</DetailRow>
+            {orderType !== undefined && (
+              <DetailRow label={t('swapOrderType')} data-testid="swap-detail-order-type">
+                <SwapOrderTypeTag orderType={orderType} />
+              </DetailRow>
+            )}
+            {solverPostKey !== undefined && (
+              <DetailRow label={t('swapSolverStatus')} data-testid="swap-detail-solver-post">
+                {t(solverPostKey)}
+              </DetailRow>
+            )}
             {entry.externalTxId && (
               <DetailRow label={t('txIdLabel')}>
                 <ExplorerTxValue txId={entry.externalTxId} />
@@ -508,7 +514,11 @@ export const SwapDetail: FC<SwapDetailProps> = ({
             {/* The generic detail card renders this for every other type; swap took a
                 specialised branch and so was the one history view that dropped it.
                 `entry.fee` is already resolved by the caller. */}
-            {entry.fee && <DetailRow label={t('networkFee')}>{entry.fee}</DetailRow>}
+            {entry.fee && (
+              <DetailRow label={t('networkFee')}>
+                <TokenValue faucetId={nativeFaucetId ?? undefined}>{entry.fee}</TokenValue>
+              </DetailRow>
+            )}
             <DetailRow label={t('from')}>{fromAccount}</DetailRow>
             {/*
               A swap touches two faucets, so neither can be labelled "Faucet ID" on
@@ -572,6 +582,28 @@ export const SwapDetail: FC<SwapDetailProps> = ({
             <Notice tone="warning" role="status" data-testid="swap-payback-stuck">
               {t(PAYBACK_STUCK_REASON_KEYS[paybackStuck.reason])}
             </Notice>
+          )}
+          {/* The failed claim's own error. The claim row is not in Activity, so this is the only place it shows. */}
+          {paybackStuck && (
+            <div data-testid="swap-payback-stuck-error">
+              {paybackStuck.error && (
+                <Notice variant="inline" tone="warning" data-testid="swap-payback-stuck-error-message">
+                  {paybackStuck.error}
+                </Notice>
+              )}
+              <ErrorDetails
+                details={paybackStuck.rawError}
+                report={formatErrorReport({
+                  context: 'Swap payout claim',
+                  error: paybackStuck.error,
+                  rawError: paybackStuck.rawError,
+                  rowId: paybackStuck.failedClaimId,
+                  noteIds: paybackStuck.noteIds,
+                  failedAt: paybackStuck.failedAt
+                })}
+                className="mt-1 px-1"
+              />
+            </div>
           )}
           {paybackRetryError && (
             <Notice

@@ -23,6 +23,7 @@ import React from 'react';
 
 import { AllowedPrivateData, PrivateDataPermission } from '@miden-sdk/miden-wallet-adapter-base';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { flushSync } from 'react-dom';
 
 import {
   dappConfirmationStore,
@@ -59,16 +60,26 @@ const mockIsDesktop: jest.Mock = jest.fn(() => true);
 jest.mock('lib/platform', () => ({
   isDesktop: () => mockIsDesktop(),
   isMobile: () => false,
-  isExtension: () => false
+  isExtension: () => false,
+  isIOS: () => false
 }));
 
 // ── lib/store — selector-based wallet store stub ───────────────────
-let mockCurrentAccount: { publicKey: string } | null = null;
-let mockAccounts: Array<{ publicKey: string }> = [];
+// A wallet account always has a name: the connect prompt draws it beside the key.
+let mockCurrentAccount: { publicKey: string; name: string; isPublic?: boolean } | null = null;
+let mockAccounts: Array<{ publicKey: string; name: string }> = [];
 jest.mock('lib/store', () => ({
   useWalletStore: (selector: (s: unknown) => unknown) =>
     selector({ currentAccount: mockCurrentAccount, accounts: mockAccounts })
 }));
+
+let mockWalletNetwork: string | undefined;
+jest.mock('lib/miden-chain/effective-endpoints', () => {
+  const actual = jest.requireActual<typeof import('lib/miden-chain/effective-endpoints')>(
+    'lib/miden-chain/effective-endpoints'
+  );
+  return { ...actual, getEffectiveNetworkName: () => mockWalletNetwork ?? actual.getEffectiveNetworkName() };
+});
 
 // ── shared-modal environment (mirrors DappConfirmationModal.test.tsx) ──
 jest.mock('react-i18next', () => ({
@@ -78,12 +89,18 @@ jest.mock('react-i18next', () => ({
 jest.mock('lib/animation', () => ({
   installSheetKeyframes: () => {},
   sheetMotionVars: {},
-  useSprings: () => ({ overlay: {}, modal: {}, sheetPresent: {}, reduceMotion: false })
+  useSprings: () => ({ overlay: {}, modal: {}, sheetPresent: {}, reduceMotion: false }),
+  usePreset: () => ({}),
+  resolveTransition: () => ({}),
+  springs: { snappy: {} },
+  tabBarMotion: { highlight: {} },
+  useTabBarMotion: () => ({ press: {} })
 }));
 
 jest.mock('lib/mobile/haptics', () => ({
   hapticLight: jest.fn(),
-  hapticMedium: jest.fn()
+  hapticMedium: jest.fn(),
+  hapticSelection: jest.fn()
 }));
 
 jest.mock('lib/mobile/useMobileBackHandler', () => ({
@@ -92,11 +109,19 @@ jest.mock('lib/mobile/useMobileBackHandler', () => ({
 
 jest.mock('framer-motion', () => {
   const ReactActual = jest.requireActual('react');
-  const passthrough = ReactActual.forwardRef(
-    ({ children, ...rest }: { children?: React.ReactNode }, ref: React.Ref<HTMLDivElement>) =>
-      ReactActual.createElement('div', { ref, ...rest }, children)
-  );
-  return { motion: new Proxy({}, { get: () => passthrough }) };
+  // Each `motion.<tag>` renders its own tag (the shared Button is a `motion.button`), minus framer-only props.
+  const cache: Record<string, unknown> = {};
+  const forTag = (tag: string) =>
+    (cache[tag] ??= ReactActual.forwardRef(
+      (
+        { children, whileTap: _whileTap, transition: _transition, ...rest }: Record<string, unknown>,
+        ref: React.Ref<HTMLElement>
+      ) => ReactActual.createElement(tag, { ref, ...rest }, children)
+    ));
+  return {
+    motion: new Proxy({}, { get: (_target, tag) => forTag(String(tag)) }),
+    useReducedMotion: () => false
+  };
 });
 
 jest.mock('app/icons/v2', () => ({
@@ -185,8 +210,9 @@ async function flush(): Promise<void> {
 beforeEach(() => {
   jest.clearAllMocks();
   mockIsDesktop.mockReturnValue(true);
-  mockCurrentAccount = { publicKey: FULL_KEY };
+  mockCurrentAccount = { publicKey: FULL_KEY, name: 'Mine', isPublic: false };
   mockAccounts = [];
+  mockWalletNetwork = undefined;
 });
 
 afterEach(async () => {
@@ -227,11 +253,11 @@ describe('DesktopDappConfirmationModal', () => {
     expect(screen.getByRole('dialog')).toBeInTheDocument();
     // The dApp-sent name is never shown: the title is the verified origin.
     expect(screen.queryByText('Miden Faucet')).not.toBeInTheDocument();
-    expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('https://faucet.testnet.miden.io');
+    expect(screen.getByRole('dialog', { name: 'https://faucet.testnet.miden.io' })).toBeInTheDocument();
     expect(screen.getByTestId('dapp-confirmation-origin').textContent).toBe('https://faucet.testnet.miden.io');
 
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'approve' }));
+      fireEvent.click(screen.getByTestId('dapp-confirmation-approve'));
     });
     await flush();
 
@@ -246,7 +272,7 @@ describe('DesktopDappConfirmationModal', () => {
     await flush();
 
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'deny' }));
+      fireEvent.click(screen.getByTestId('dapp-confirmation-deny'));
     });
     await flush();
 
@@ -297,14 +323,14 @@ describe('DesktopDappConfirmationModal', () => {
       .then(result => {
         second = result;
       });
-    fireEvent.click(screen.getByRole('button', { name: 'deny' }));
+    fireEvent.click(screen.getByTestId('dapp-confirmation-deny'));
 
-    await waitFor(() => expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('https://second.test'));
+    await waitFor(() => expect(screen.getByRole('dialog', { name: 'https://second.test' })).toBeInTheDocument());
     expect(first.get()).toEqual({ confirmed: false });
     expect(second).toBeUndefined();
 
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'deny' }));
+      fireEvent.click(screen.getByTestId('dapp-confirmation-deny'));
     });
     await flush();
     expect(second).toEqual({ confirmed: false });
@@ -378,7 +404,7 @@ describe('DesktopDappConfirmationModal', () => {
     expect(screen.getByRole('dialog')).toBeInTheDocument();
 
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'approve' }));
+      fireEvent.click(screen.getByTestId('dapp-confirmation-approve'));
     });
     await flush();
     expect(result.get()).toMatchObject({ confirmed: true });
@@ -386,13 +412,13 @@ describe('DesktopDappConfirmationModal', () => {
 
   it('falls back to the first account when none is current', async () => {
     mockCurrentAccount = null;
-    mockAccounts = [{ publicKey: FULL_KEY }];
+    mockAccounts = [{ publicKey: FULL_KEY, name: 'Mine' }];
     render(<DesktopDappConfirmationModal />);
     const result = pushRequest(buildRequest());
     await flush();
 
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'approve' }));
+      fireEvent.click(screen.getByTestId('dapp-confirmation-approve'));
     });
     await flush();
     expect(result.get()).toMatchObject({ accountPublicKey: FULL_KEY });
@@ -405,7 +431,7 @@ describe('DesktopDappConfirmationModal', () => {
     pushRequest(buildRequest());
     await flush();
 
-    expect(screen.getByRole('button', { name: 'approve' })).toBeDisabled();
+    expect(screen.getByTestId('dapp-confirmation-approve')).toBeDisabled();
   });
 
   it('unsubscribes from the store on unmount', async () => {
@@ -417,5 +443,80 @@ describe('DesktopDappConfirmationModal', () => {
     // No focus call means the subscription is really gone (the component is
     // unmounted, so there is no tree left to assert against).
     expect(mockFocusMainWindow).not.toHaveBeenCalled();
+  });
+
+  it('downgrades an unacknowledged Auto connect request to UponRequest and grants Auto only after ticking consent', async () => {
+    const autoConnect = (overrides: Partial<DAppConfirmationRequest> = {}) =>
+      buildRequest({
+        privateDataPermission: PrivateDataPermission.Auto,
+        allowedPrivateData: AllowedPrivateData.Notes | AllowedPrivateData.Assets,
+        ...overrides
+      });
+
+    render(<DesktopDappConfirmationModal />);
+    const first = pushRequest(autoConnect({ id: 'req-auto-1' }));
+    await flush();
+
+    expect(screen.getByTestId('connect-private-data-consent')).not.toBeChecked();
+    expect(screen.getByTestId('connect-fact-private-ask')).toBeInTheDocument();
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('dapp-confirmation-approve'));
+    });
+    await flush();
+    expect(first.get()?.privateDataPermission).toBe(PrivateDataPermission.UponRequest);
+
+    const second = pushRequest(autoConnect({ id: 'req-auto-2' }));
+    await flush();
+    fireEvent.click(screen.getByTestId('connect-private-data-consent'));
+    expect(screen.getByTestId('connect-fact-private-auto')).toBeInTheDocument();
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('dapp-confirmation-approve'));
+    });
+    await flush();
+    expect(second.get()?.privateDataPermission).toBe(PrivateDataPermission.Auto);
+  });
+
+  it('resets standing-access consent immediately when a new request replaces the current one before effects run', async () => {
+    const autoConnect = (overrides: Partial<DAppConfirmationRequest> = {}) =>
+      buildRequest({
+        privateDataPermission: PrivateDataPermission.Auto,
+        allowedPrivateData: AllowedPrivateData.Notes,
+        ...overrides
+      });
+
+    render(<DesktopDappConfirmationModal />);
+    pushRequest(autoConnect({ id: 'req-1', origin: 'https://first.test' }));
+    await flush();
+
+    fireEvent.click(screen.getByTestId('connect-private-data-consent'));
+    expect(screen.getByTestId('connect-private-data-consent')).toBeChecked();
+
+    let second: DAppConfirmationResult | undefined;
+    flushSync(() => {
+      void dappConfirmationStore
+        .requestConfirmation(autoConnect({ id: 'req-2', origin: 'https://second.test' }))
+        .then(result => {
+          second = result;
+        });
+    });
+
+    expect(screen.getByTestId('connect-private-data-consent')).not.toBeChecked();
+    expect(screen.getByTestId('connect-fact-private-ask')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('dapp-confirmation-approve'));
+    await flush();
+
+    expect(second?.confirmed).toBe(true);
+    expect(second?.privateDataPermission).toBe(PrivateDataPermission.UponRequest);
+  });
+
+  it('discloses a network mismatch warning on connect when claimed network differs from effective network', async () => {
+    mockWalletNetwork = 'mainnet';
+    render(<DesktopDappConfirmationModal />);
+    pushRequest(buildRequest({ network: 'testnet' }));
+    await flush();
+
+    expect(screen.getByTestId('dapp-network-mismatch')).toBeInTheDocument();
   });
 });

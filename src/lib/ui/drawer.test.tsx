@@ -13,11 +13,27 @@ jest.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key })
 }));
 
+const mockIsIOS = jest.fn(() => false);
+const capturedDisablePreventScroll: Array<boolean | undefined> = [];
 jest.mock('lib/platform', () => ({
   ...jest.requireActual('lib/platform'),
   isExtension: jest.fn(() => false),
-  isMobile: jest.fn(() => true)
+  isMobile: jest.fn(() => true),
+  isIOS: () => mockIsIOS()
 }));
+jest.mock('vaul', () => {
+  const actual = jest.requireActual('vaul');
+  return {
+    ...actual,
+    Drawer: {
+      ...actual.Drawer,
+      Root: (props: Record<string, unknown>) => {
+        capturedDisablePreventScroll.push(props.disablePreventScroll as boolean | undefined);
+        return actual.Drawer.Root(props);
+      }
+    }
+  };
+});
 
 // The real useMobileBackHandler over a recorded registry: every registration with its options and
 // its own unregister spy, so a test sees which handler is live.
@@ -276,7 +292,7 @@ describe('Drawer', () => {
     expect(overlay?.style.pointerEvents).toBe('none');
   });
 
-  it('draws the header close as a 32px circle on fill, per the design system', () => {
+  it('draws the header close as a bare ink X with a 44px hit area, no circle', () => {
     render(
       <Drawer open>
         <DrawerContent>
@@ -288,10 +304,8 @@ describe('Drawer', () => {
     );
 
     const close = screen.getByLabelText('close');
-    expect(close.className).toContain('h-8');
-    expect(close.className).toContain('w-8');
-    expect(close.className).toContain('bg-fill');
-    expect(close.className).toContain('text-muted');
+    expect(close).toHaveClass('h-11', 'w-11', 'text-ink');
+    expect(close.className).not.toContain('bg-fill');
   });
 
   it('sizes a title in the header at the tab title and ends the header with the rule', () => {
@@ -706,5 +720,29 @@ describe('Drawer mobile back', () => {
 
     render(sheet({ open: true, dismissible: false }));
     expect(liveBackHandlers()).toHaveLength(0);
+  });
+});
+
+describe('Drawer iOS scroll lock prop', () => {
+  it('leaves disablePreventScroll unset so vaul keeps its default true on every platform', () => {
+    capturedDisablePreventScroll.length = 0;
+    mockIsIOS.mockReturnValue(true);
+    const view = render(
+      <Drawer open onOpenChange={() => {}}>
+        <DrawerContent>
+          <DrawerTitle>iOS</DrawerTitle>
+        </DrawerContent>
+      </Drawer>
+    );
+    mockIsIOS.mockReturnValue(false);
+    view.rerender(
+      <Drawer open onOpenChange={() => {}}>
+        <DrawerContent>
+          <DrawerTitle>Non-iOS</DrawerTitle>
+        </DrawerContent>
+      </Drawer>
+    );
+    mockIsIOS.mockReturnValue(false);
+    expect(capturedDisablePreventScroll).toEqual([undefined, undefined]);
   });
 });

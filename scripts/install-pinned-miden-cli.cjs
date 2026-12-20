@@ -103,15 +103,11 @@ function validPreparedBinary(pkg, root) {
 
 function attestedRelease(pkg, platform = process.platform, arch = process.arch) {
   const { git, client, protocol } = pinIdentity(pkg);
-  // This tag's locked release build pins the same client and Miden kernel.
-  if (
-    platform === 'darwin' &&
-    arch === 'arm64' &&
-    git.url === 'https://github.com/0xMiden/rust-sdk' &&
-    git.rev === '502b7b79fa87a486121b86e2101aafe5e05cd02d' &&
-    client === '0.18.2' &&
-    protocol === '0.18.0'
-  ) {
+  // Each tag's locked release build pins the same client and Miden kernel.
+  const pinnedTuple =
+    (git.rev === '502b7b79fa87a486121b86e2101aafe5e05cd02d' && client === '0.18.2' && protocol === '0.18.0') ||
+    (git.rev === 'fcbfca7408ecc21e883e3931cb8bc4686fea0ac6' && client === '0.19.0' && protocol === '0.19.0');
+  if (platform === 'darwin' && arch === 'arm64' && git.url === 'https://github.com/0xMiden/rust-sdk' && pinnedTuple) {
     return 'miden-client-aarch64-apple-darwin';
   }
 }

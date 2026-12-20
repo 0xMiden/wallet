@@ -305,7 +305,7 @@ export const SendRequest: FC<{
             }
           ]}
         />
-        <DetailCard surface="outline" face="heading">
+        <DetailCard face="heading">
           <RequestRows origin={origin} />
           {recallBlocks && <DetailRow label={t('confirmTxRecallBlocks')}>{recallBlocks}</DetailRow>}
           <OtherLines rows={rows} known={SEND_LINES} />
@@ -386,7 +386,7 @@ export const ConsumeRequest: FC<{
           ]}
           fee={maxFee ? { label: t('networkFeeMax'), value: maxFee.replace(/^-/, '') } : undefined}
         />
-        <DetailCard surface="outline" face="heading">
+        <DetailCard face="heading">
           <RequestRows origin={origin} />
           {receiving.map((nft, i) => (
             <DetailRow key={i} label={t('confirmTxReceiving')}>
@@ -518,7 +518,7 @@ export const CustomRequest: FC<{
           </section>
         )}
 
-        <DetailCard surface="outline" face="heading">
+        <DetailCard face="heading">
           <RequestRows origin={origin} />
           {view.account && (
             <DetailRow label={t('account')} sub={truncateAddress(view.account)}>

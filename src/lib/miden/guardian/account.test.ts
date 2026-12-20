@@ -212,10 +212,12 @@ const { mockProbeVerdicts, registerGuardianOrigin, resetMockProbes } =
 
 // Only the key→commitment derivation is stubbed (it needs a real 33-byte key);
 // `sameCommitment` stays real, so prefix and case handling are exercised.
-const mockCommitmentFromPublicKeyHex = jest.fn(async (publicKeyHex: string) => `commitment-of-${publicKeyHex}`);
+const mockCommitmentFromPublicKeyHex = jest.fn(
+  async (...[publicKeyHex]: [string, string?]) => `commitment-of-${publicKeyHex}`
+);
 jest.mock('lib/secure-hot-key/commitment', () => ({
   ...jest.requireActual('lib/secure-hot-key/commitment'),
-  commitmentFromPublicKeyHex: (publicKeyHex: string) => mockCommitmentFromPublicKeyHex(publicKeyHex)
+  commitmentFromPublicKeyHex: (...args: [string, string?]) => mockCommitmentFromPublicKeyHex(...args)
 }));
 
 describe('getSignerDetailsFromAccount', () => {
@@ -278,6 +280,18 @@ describe('getSignerDetailsFromAccount', () => {
     );
   });
 
+  it.each([
+    new WebAssembly.RuntimeError('unreachable'),
+    new WasmClientPoisonedError('watchdog'),
+    new Error('Client terminated')
+  ])('rethrows a trap or pipeline kill from the signer read: %s', async error => {
+    mockGetSignerCommitments.mockImplementation(() => {
+      throw error;
+    });
+
+    await expect(getSignerDetailsFromAccount({} as never)).rejects.toBe(error);
+  });
+
   it('treats an empty-word entry (0x / all-zeros) as no signer', async () => {
     withSigners(['0x']);
 
@@ -299,6 +313,17 @@ describe('findOwnSignerCommitment', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockCommitmentFromPublicKeyHex.mockImplementation(async (publicKeyHex: string) => `commitment-of-${publicKeyHex}`);
+  });
+
+  it('derives Falcon membership using the Falcon key encoding', async () => {
+    const publicKey = '0x' + 'ab'.repeat(897);
+    const commitment = '0x1234';
+    mockGetSignerCommitments.mockReturnValue([commitment]);
+    mockCommitmentFromPublicKeyHex.mockImplementation(async (_publicKey: string, scheme?: string) =>
+      scheme === 'falcon' ? commitment : '0xother'
+    );
+
+    expect(await findOwnSignerCommitment({} as never, publicKey)).toBe(commitment);
   });
 
   it('finds the device key at slot 0, as stored on chain', async () => {
@@ -486,6 +511,18 @@ describe('getGuardianCommitmentFromAccount', () => {
     getGuardianCommitmentFromAccount({} as never);
 
     expect(mockGetSignerCommitments).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    new WebAssembly.RuntimeError('unreachable'),
+    new WasmClientPoisonedError('watchdog'),
+    new Error('Client terminated')
+  ])('rethrows a trap or pipeline kill from the guardian commitment read: %s', error => {
+    mockGetGuardianCommitment.mockImplementation(() => {
+      throw error;
+    });
+
+    expect(() => getGuardianCommitmentFromAccount({} as never)).toThrow(error);
   });
 });
 
@@ -941,7 +978,10 @@ describe('createGuardianAccount', () => {
       registration: {
         accountIdHex: 'guardian-acc-id',
         stateBase64: u8ToB64(ACCOUNT_STATE),
-        signerCommitments: [HOT_COMMITMENT, '0xcommit-s1-2-3-4']
+        signers: [
+          { commitment: HOT_COMMITMENT, scheme: 'ecdsa' },
+          { commitment: '0xcommit-s1-2-3-4', scheme: 'ecdsa' }
+        ]
       },
       rateLimitBudgetLeftMs: createKey.rateLimitBudgetLeftMs
     });

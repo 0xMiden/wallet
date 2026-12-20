@@ -6,6 +6,7 @@ import { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 
 import { useBackWithFallback } from 'app/hooks/useBackWithFallback';
+import { guardianEndpointDisplayName } from 'app/hooks/useCurrentGuardianEndpoint';
 import { useGuardianHoldUntil } from 'app/hooks/useGuardianHoldUntil';
 import useMidenFaucetId from 'app/hooks/useMidenFaucetId';
 import { useNetworkFeeEstimate } from 'app/hooks/useNetworkFeeEstimate';
@@ -18,6 +19,9 @@ import { useFlowPresentation } from 'components/flow/FlowPresentation';
 import { GuardianChangeSummary } from 'components/GuardianChangeSummary';
 import { GuardianHoldNotice } from 'components/GuardianHoldNotice';
 import { PageHeader } from 'components/PageHeader';
+import { swapOrderTypeOf } from 'components/SwapOrderTypeTag';
+import { TokenLogo } from 'components/TokenLogo';
+import { TokenValue } from 'components/TokenValue';
 import { DetailRow } from 'components/ui/DetailCard';
 import { SectionHeader } from 'components/ui/SectionHeader';
 import { Spinner } from 'components/ui/Spinner';
@@ -25,7 +29,7 @@ import { StatusBadge } from 'components/ui/StatusBadge';
 import { isAgglayerExitUnfindable } from 'lib/agglayer/status';
 import { earnRowChain } from 'lib/epoch/market-uid';
 import { isDisplayable } from 'lib/i18n/adaptive-precision';
-import { formatAmountDisplay, formatUsdDisplay } from 'lib/i18n/amount-display';
+import { type AmountFormatting, formatAmountDisplay, formatUsdDisplay } from 'lib/i18n/amount-display';
 import { isUserCancelledTransaction, notConfirmedHintKey } from 'lib/miden/activity';
 import { feeTextFromTransaction } from 'lib/miden/activity/fee';
 import {
@@ -58,7 +62,11 @@ import { readsAsNotConfirmed, shownSubmissionFeedback } from 'lib/miden/transact
 import { getExplorerAccountUrl, getExplorerTxUrl } from 'lib/miden-chain/constants';
 import { getNativeAssetIdSync } from 'lib/miden-chain/native-asset';
 import { hapticLight } from 'lib/mobile/haptics';
+import { useEdgeSwipePageBack } from 'lib/mobile/useEdgeSwipeBack';
+import { isNearIntentsDepositShownExpired, nearIntentsDepositHasKnownPayment } from 'lib/one-click/expiry';
 import type { TokenPrices } from 'lib/prices';
+import { quoteExpiryMs, usdQuoteStatus } from 'lib/prices/amount';
+import { useQuoteClock } from 'lib/prices/use-quote-clock';
 import { midenTokenLabel } from 'lib/remote-config/token-labels';
 import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availability';
 import { selectMidenUsdc } from 'lib/remote-config/values';
@@ -68,6 +76,7 @@ import { useWalletStore } from 'lib/store';
 import type { UiEvidenceInput } from 'lib/telemetry/ui-producer-diagnostics';
 import { useUserVisibleError } from 'lib/telemetry/use-user-visible-error';
 import type { UserErrorId } from 'lib/telemetry/user-visible-error';
+import { formatErrorReport } from 'lib/ui/error-report';
 import { cn } from 'lib/ui/util';
 import { isUsdcxExecutorSource } from 'lib/usdcx/constant';
 import { useUsdcxDestinationTransaction } from 'lib/usdcx/use-destination-transaction';
@@ -83,18 +92,22 @@ import { useTransactionRow } from 'screens/generating-transaction/useTransaction
 import { formatNearIntentsAmount } from 'screens/send-flow/near-intents-format';
 
 import AddressChip from '../AddressChip';
+import { DepositClaimFailure } from '../EvmConnectModal/DepositClaimFailure';
 import { EpochLockedDepositAction } from '../EvmConnectModal/EpochLockedDepositAction';
 import { UsdcxDepositSteps } from '../EvmConnectModal/UsdcxDepositSteps';
 import { UsdcxExecuteAction } from '../EvmConnectModal/UsdcxExecuteAction';
+import { useDepositClaimFailure } from '../EvmConnectModal/useDepositClaimFailure';
 import HashChip from '../HashChip';
+import { AmountProgress } from './AmountProgress';
 import { BridgeClaimSection } from './BridgeClaimSection';
 import { DetailSection } from './DetailSection';
 import { guardianHistoryIcon, guardianRecoveredActionKey } from './guardianHistoryLabels';
 import { HistoryEntryType, IHistoryEntry, midenNameActivityOf, midenNameLabelOf } from './IHistoryEntry';
 import { SwapDetail } from './SwapDetail';
 import { deriveSwapReceipt } from './swapReceipt';
+import { swapSolverRefusalReturnsFunds } from './swapSolverPost';
 import { TransactionFailureCard } from './TransactionFailureCard';
-import TransactionIcon, { getTransactionIconBackgroundColor, isGuardianOp } from './TransactionIcon';
+import TransactionIcon, { isGuardianOp } from './TransactionIcon';
 import { ExternalLinkValue, StatusPill } from './TransactionStatus';
 import {
   bridgeInRowDisplay,
@@ -107,15 +120,21 @@ import {
   historySecondaryAddressOf,
   isBridgeInEntry,
   isReceiveEntry,
+  isUnconfirmedEpochReceive,
   labelHistoryEntry,
   loadedActivityOneClickTracking,
   lockedDepositStateOf,
+  type NearIntentsDepositProgress,
+  nearIntentsDepositProgressOf,
   swapSettlementOf
 } from './transactionUtils';
 import { useEpochReturnState } from './useEpochReturnState';
+import { useNearIntentsExpiryRender } from './useNearIntentsExpiryRender';
 import { usePaybackClaimState } from './usePaybackClaimState';
 import { useSwapSettlementNotes } from './useSwapSettlementNotes';
 import { useTransactionActions } from './useTransactionActions';
+
+const NO_HISTORY_ENTRIES: readonly IHistoryEntry[] = [];
 
 const ONE_CLICK_NETWORK_LABELS: Record<string, string> = {
   miden: 'oneClickNetworkMiden',
@@ -173,10 +192,11 @@ function oneClickProviderStatus(t: TFunction, status: IOneClickTrackingData['pro
 /**
  * Return true when an inbound 1Click row can still get a deposit or still waits for one.
  * The deposit page shows the address and the status of this row only. An outbound row, a row that
- * 1Click reports as delivered (`arriving`) and a row in a terminal phase do not get the page.
+ * 1Click reports as delivered (`arriving`), a row in a terminal phase and a row that shows as expired (its deadline
+ * is past, as on the deposit page) do not get the page.
  */
-function isOpenNearIntentsDeposit(tracking: IOneClickTrackingData): boolean {
-  if (tracking.direction !== 'evm-to-miden') return false;
+function isOpenNearIntentsDeposit(tracking: IOneClickTrackingData, now: number): boolean {
+  if (tracking.direction !== 'evm-to-miden' || isNearIntentsDepositShownExpired(tracking, now)) return false;
   switch (tracking.phase) {
     case 'arriving':
     case 'delivered':
@@ -237,10 +257,32 @@ function nearIntentsSendStatus(t: TFunction, phase: IOneClickPhase): string {
   }
 }
 
-function formatOneClickBaseUnit(value: string | undefined, decimals: number): string | undefined {
+/** `formatting` is `exact` for an amount that the user must read in full, such as the amounts of a part deposit. */
+function formatOneClickBaseUnit(
+  value: string | undefined,
+  decimals: number,
+  formatting: AmountFormatting = 'adaptive'
+): string | undefined {
   if (!value || !/^[0-9]{1,78}$/.test(value) || !Number.isInteger(decimals) || decimals < 0 || decimals > 38)
     return undefined;
-  return formatAmountDisplay(BigInt(value), { decimals, rounding: 'down' });
+  return formatAmountDisplay(BigInt(value), { decimals, rounding: 'down', formatting });
+}
+
+/**
+ * The line under the deposit bar: "2 of 3 USDC deposited", in the origin token, exact. Undefined when there is no
+ * bar or the origin decimals are not valid.
+ */
+function oneClickDepositProgressLabel(
+  t: TFunction,
+  tracking: IOneClickTrackingData | undefined,
+  progress: NearIntentsDepositProgress | undefined
+): string | undefined {
+  if (tracking === undefined || progress === undefined) return undefined;
+  const decimals = tracking.originAsset.decimals;
+  const deposited = formatOneClickBaseUnit(progress.deposited.toString(), decimals, 'exact');
+  const total = formatOneClickBaseUnit(progress.total.toString(), decimals, 'exact');
+  if (deposited === undefined || total === undefined) return undefined;
+  return t('oneClickDepositProgress', { deposited, total, symbol: tracking.originAsset.symbol });
 }
 interface HistoryDetailsProps {
   transactionId: string;
@@ -296,7 +338,8 @@ const receiveSectionPolicy = (entry: IHistoryEntry): HistoryDetailsSectionPolicy
     inboundBridge: isInboundBridge,
     oneClick: hasOneClick,
     from: isInboundBridge || isNearIntents ? 'none' : 'secondary',
-    to: 'account'
+    // A receive always lands in the account the details are open on, so a To row only repeats it.
+    to: 'none'
   };
 };
 
@@ -364,6 +407,7 @@ export const getHistoryDetailsSectionPolicy = (entry: IHistoryEntry): HistoryDet
       };
     case 'switch-guardian':
     case 'replace-hot-key':
+    case 'switch-signature-scheme':
     case 'update-procedure-threshold':
       return {
         bridgeClaim: false,
@@ -410,12 +454,15 @@ const SectionDivider: FC<{ color: string }> = ({ color }) => (
   />
 );
 
-/** Bridge hero amounts: "IN → OUT" with the destination token greyed, matching the activity row. */
-const BridgeHeroAmounts: FC<{ entry: IHistoryEntry }> = ({ entry }) => {
+/**
+ * Bridge hero amounts: "IN → OUT" with the destination token greyed, matching the activity row. An expired NEAR
+ * Intents deposit got no funds, so its out side reads "-".
+ */
+const BridgeHeroAmounts: FC<{ entry: IHistoryEntry; now: number }> = ({ entry, now }) => {
   const bridgeConfig = useBridgeConfigSnapshot({ load: false });
   const bridgeIn = isBridgeInEntry(entry);
   const { inSymbol, inLabel, outLabel, outAmount } = bridgeIn
-    ? bridgeInRowDisplay(bridgeConfig, entry)
+    ? bridgeInRowDisplay(bridgeConfig, entry, now)
     : bridgeRowDisplay(bridgeConfig, entry);
   // A bridge-in's source side is what an Earn withdrawal redeemed (rounded down), what a Fast
   // deposit cost (rounded up) or what was typed on the Slow route. A bridge-out's is the typed
@@ -428,17 +475,17 @@ const BridgeHeroAmounts: FC<{ entry: IHistoryEntry }> = ({ entry }) => {
   return (
     <div className="mt-1 flex w-full min-w-0 max-w-full flex-wrap items-baseline justify-center gap-2 text-center font-heading font-extrabold text-[2.5rem] leading-none break-all">
       <span className="min-w-0 text-ink">{inAmount}</span>
-      <span className="min-w-0 text-text-muted">{inLabel}</span>
+      <span className="min-w-0 text-muted">{inLabel}</span>
       {entry.bridgeProvider !== 'usdcx' && (
         <>
           <Icon
             name={IconName.ArrowRight}
             size="md"
             fill="currentColor"
-            className="mx-0.5 shrink-0 self-center text-text-muted"
+            className="mx-0.5 shrink-0 self-center text-muted"
           />
           <span className="min-w-0 text-ink">{displayedOutAmount}</span>
-          <span className="min-w-0 text-text-muted">{outLabel}</span>
+          <span className="min-w-0 text-muted">{outLabel}</span>
         </>
       )}
     </div>
@@ -458,7 +505,7 @@ function formatFiatDisplayAmount(
 
   // Nor for an amount outside the display window, which the money helper passes through as written: expanding it
   // here writes out every digit.
-  if (!isDisplayable(displayAmount) || !quote) {
+  if (!isDisplayable(displayAmount) || !quote || usdQuoteStatus(quote) !== 'ready') {
     return undefined;
   }
 
@@ -590,6 +637,11 @@ function useHistorySwapOrderTracking(
   return { trackingEntry, orderKey, tracksOrder, recoveredOrderOpen, settlementNotes };
 }
 
+// The receive and Guardian-switch heroes share one type scale: a grey line, a headline, a caption.
+const HERO_EYEBROW_CLASS = 'mt-2 text-center font-heading text-[20px] font-extrabold leading-tight text-muted';
+const HERO_HEADLINE_CLASS = 'max-w-full truncate text-center text-hero-value leading-tight text-ink';
+const HERO_CAPTION_CLASS = '-mt-0.5 text-body-sm font-bold text-muted';
+
 export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
   const { t } = useTranslation();
   const command = useFlowPresentation() === 'command';
@@ -597,7 +649,9 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
   // toolbar's fallback too. `/history-details/:transactionId` is a real route, so a reload or a
   // deep link opens it cold, where a bare `goBack()` is inert and the header chevron is the only
   // exit left on extension and desktop.
-  const handleBack = useBackWithFallback('/');
+  const handleBack = useBackWithFallback('/history');
+  // iOS edge swipe goes back the same way the header chevron does. A command-bar view has no page to leave.
+  useEdgeSwipePageBack(handleBack, { enabled: !command });
   const maxNetworkFee = useNetworkFeeEstimate();
   const allAccounts = useAllAccounts();
   const account = useAccount();
@@ -614,17 +668,23 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
   const [derivedEntry, setDerivedEntry] = useState<IHistoryEntry | null>(null);
   // Live on its own: the payout claims are other rows, which the swap row's subscription never sees.
   const paybackState = usePaybackClaimState(readFailed ? undefined : row);
+  // Live on its own for the same reason: the claim of a deposit's note is another row.
+  const depositClaimFailure = useDepositClaimFailure(readFailed ? undefined : row);
   // Labelled at render, so the page follows a config publish without deriving the row again.
   const entry = useMemo(
     () =>
       derivedEntry
         ? labelHistoryEntry(bridgeConfig, {
             ...derivedEntry,
-            paybackClaimStuck: stuckPaybackClaim(paybackState ?? undefined)
+            paybackClaimStuck: stuckPaybackClaim(paybackState ?? undefined),
+            depositClaimFailed: depositClaimFailure ?? undefined
           })
         : null,
-    [bridgeConfig, derivedEntry, paybackState]
+    [bridgeConfig, derivedEntry, paybackState, depositClaimFailure]
   );
+  // The page draws again at the deadline of a NEAR Intents deposit, so it shows Expired at the same time as the
+  // deposit page.
+  useNearIntentsExpiryRender(entry ? [entry] : NO_HISTORY_ENTRIES);
   const [transaction, setTransaction] = useState<ITransaction | undefined>();
   const transactionSummaryBadgeContent = useTransactionSummaryBadgeContent(transaction);
   const usdcxDestinationTxHash = useUsdcxDestinationTransaction(readFailed ? undefined : transaction);
@@ -641,10 +701,27 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
   const [swapAutoConsume, setSwapAutoConsume] = useState(true);
   const [swapSlippageBps, setSwapSlippageBps] = useState<number | undefined>(undefined);
   const [swapExpiresAt, setSwapExpiresAt] = useState<number | null>(null);
+  // The order type and the solver post of a swap row, read off the row on each render, so a solver answer that the
+  // settlement loop writes shows at once.
+  const swapRow = transaction?.type === 'swap' ? transaction : undefined;
+  const swapRowExtra: Partial<ISwapExtraInputs> | undefined = swapRow?.extraInputs;
+  const swapOrderType = swapRow === undefined ? undefined : swapOrderTypeOf(swapRow);
   // Smart Withdraw metadata (market, position owner, intent nonce, phase) for the details card.
   const [earnWithdraw, setEarnWithdraw] = useState<IEarnWithdrawExtraInputs | null>(null);
   // Smart Deposit (open-position) metadata for the details card.
   const [earnDeposit, setEarnDeposit] = useState<IEarnDepositExtraInputs | null>(null);
+  const pricedQuoteExpiry = useMemo(() => {
+    const faucetId =
+      earnWithdraw !== null && transaction !== undefined && earnWithdrawShowsSource(earnWithdraw, transaction.amount)
+        ? earnCollateral?.faucetId
+        : entry?.faucetId;
+    const quote =
+      entry?.token && (transaction?.assetTotals?.length ?? 0) <= 1
+        ? tokenQuote(tokenPrices, faucetId, entry.token)
+        : undefined;
+    return quoteExpiryMs(quote);
+  }, [earnWithdraw, transaction, earnCollateral?.faucetId, entry?.faucetId, entry?.token, tokenPrices]);
+  useQuoteClock(pricedQuoteExpiry);
 
   // Current store metadata supersedes storage reads; unknown scales remain retryable.
   const tokenMetadataCache = useRef(new Map<string, Awaited<ReturnType<typeof getTokenMetadata>>>());
@@ -716,7 +793,8 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
           tx.type === 'switch-guardian' ? tx.extraInputs : undefined;
         const hotKeyExtra = tx.type === 'replace-hot-key' ? tx.extraInputs : undefined;
         const submission = shownSubmissionFeedback(tx);
-        const isUnconfirmed = readsAsNotConfirmed(tx);
+        const walletReplyUnconfirmed = isUnconfirmedEpochReceive(bridgeReceive);
+        const isUnconfirmed = walletReplyUnconfirmed || readsAsNotConfirmed(tx);
         const earnWithdrawFields = earnWithdrawExtra
           ? earnWithdrawAmountFields(earnWithdrawExtra, tx.amount, tokenMetadata)
           : undefined;
@@ -782,11 +860,15 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
           rotationGuardianEndpoint: hotKeyExtra?.guardianEndpoint,
           hotKeyAdded: hotKeyExtra?.mode === 'add',
           revokedSignerCommitment: hotKeyExtra?.revokedSignerCommitment,
-          errorMessage:
-            submission !== undefined && !isUnconfirmed ? (submission.rowCopy ?? t(submission.messageKey)) : tx.error,
-          rawErrorMessage: submission?.details ?? tx.rawError,
+          errorMessage: walletReplyUnconfirmed
+            ? t('bridgeWalletReplyUnconfirmed')
+            : submission !== undefined && !isUnconfirmed
+              ? (submission.rowCopy ?? t(submission.messageKey))
+              : tx.error,
+          rawErrorMessage: walletReplyUnconfirmed ? undefined : (submission?.details ?? tx.rawError),
           isCancelled: isUserCancelledTransaction(tx.error),
           isUnconfirmed,
+          bridgeInWalletReplyUnconfirmed: walletReplyUnconfirmed,
           notConfirmedHint:
             submission !== undefined && submission.kind !== 'rejected'
               ? submission.messageKey
@@ -946,6 +1028,17 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
       })()
     : undefined;
   const sectionPolicy = sectionState?.policy;
+  // Every NEAR Intents rule of this draw reads the same `now`.
+  const now = Date.now();
+  const oneClickShownExpired =
+    entry?.oneClickTracking !== undefined && isNearIntentsDepositShownExpired(entry.oneClickTracking, now);
+  const oneClickKnownPayment =
+    entry?.oneClickTracking !== undefined && nearIntentsDepositHasKnownPayment(entry.oneClickTracking);
+  const oneClickDepositProgress =
+    entry?.txType === 'bridged-receive' && entry.oneClickTracking !== undefined
+      ? nearIntentsDepositProgressOf(entry.oneClickTracking, now)
+      : undefined;
+  const oneClickDepositLabel = oneClickDepositProgressLabel(t, entry?.oneClickTracking, oneClickDepositProgress);
   // For an outbound bridge the sender is the Miden account; the EVM destination is
   // shown in the BridgeClaimSection (with the right explorer link), so the Miden
   // "to" row is omitted here. A stamped user cancel keeps the bridge section too: it
@@ -983,6 +1076,9 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
           : !entry.guardianRecovered && guardianSwitchTitleKey
             ? t(guardianSwitchTitleKey)
             : entry.message;
+  // A switch that went through reads "Guardian switched to"; any other outcome keeps its own title.
+  const guardianSwitchEyebrow =
+    guardianSwitchTitle === t('guardianSwitchedRowTitle') ? t('guardianSwitchedTo') : guardianSwitchTitle;
   const isUnconfirmedSwitch =
     isGuardianSwitch &&
     !entry?.isCancelled &&
@@ -1056,14 +1152,41 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
           lhs: `${historyAmount} ${entry.token}`
         }
       : transactionSummaryBadgeContent;
+  // A plain receive leads with the token and "You received", and its status moves into the first detail row.
+  // "Received" is a fact only once the claim completed: a queued, running, failed or unconfirmed one keeps
+  // the generic hero with its status pill.
+  const receiveHero =
+    entry !== null &&
+    isReceiveEntry(entry) &&
+    !isBridge &&
+    !spansMultipleAssets &&
+    entry.status === ITransactionStatus.Completed &&
+    !entry.isUnconfirmed &&
+    !entry.isCancelled &&
+    historyAmount !== undefined &&
+    entry.token !== undefined;
+  // A plain completed send takes the same token hero as a receive, as its success receipt does: "You sent".
+  // Legacy NEAR Intents sends store txType === 'send' with oneClickTracking and keep the cross-chain badge.
+  const sendHero =
+    entry !== null &&
+    entry.txType === 'send' &&
+    !isBridge &&
+    !sectionPolicy?.oneClick &&
+    entry.status === ITransactionStatus.Completed &&
+    !entry.isUnconfirmed &&
+    !entry.isCancelled &&
+    historyAmount !== undefined &&
+    entry.token !== undefined;
+  const tokenHero = receiveHero || sendHero;
   // The estimate prices a bridge-in's out side, the row's exact stored amount where SwapDetail or a claim's badge
-  // shows it (both round it for display), and historyAmount otherwise.
+  // shows it (both round it for display), and historyAmount otherwise. An expired NEAR Intents deposit has no out
+  // side, so it gets no estimate.
   const heroPrintsRowAmount =
     (entry?.txType === 'swap' && requestedToken !== null) ||
     (transactionSummaryBadgeContent !== undefined && !badgeShowsHistoryAmount);
   const pricedAmount =
     entry && isBridgeIn
-      ? bridgeInRowDisplay(bridgeConfig, entry).outAmount
+      ? bridgeInRowDisplay(bridgeConfig, entry, now).outAmount
       : heroPrintsRowAmount
         ? entry?.amount
         : historyAmount;
@@ -1077,13 +1200,52 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
     pricedAmount !== undefined && entry?.token && !spansMultipleAssets
       ? formatFiatDisplayAmount(t, pricedAmount, pricedFaucetId, entry.token, tokenPrices)
       : undefined;
-  const sectionDividerColor = entry ? getTransactionIconBackgroundColor(entry) : 'transparent';
+  // Section rules are the neutral fill on every type; the hero carries the type's colour.
+  const sectionDividerColor = 'var(--ds-fill)';
   const isPending =
     entry?.status === ITransactionStatus.Queued || entry?.status === ITransactionStatus.GeneratingTransaction;
 
+  const statusPill = entry ? (
+    isBridge ? (
+      // Not-confirmed wins over the route's own lifecycle (#1250 F-024): the row's
+      // outcome is unknown, not the confirmed failure `bridgeStatusOf` would report.
+      // A USDCx deposit and a USDCx burn read their own phases (`bridgeBadgeStatusOf`).
+      <StatusBadge
+        size="md"
+        live
+        status={epochReturn.status ?? (entry.isUnconfirmed ? 'unconfirmed' : bridgeBadgeStatusOf(entry, now))}
+        data-testid="history-status-pill"
+      />
+    ) : isEarnWithdraw && earnWithdraw ? (
+      // Not-confirmed wins over the withdraw phase for the same reason (#1250 F-024).
+      <StatusBadge
+        size="md"
+        live
+        status={entry.isUnconfirmed ? 'unconfirmed' : earnWithdraw.phase}
+        data-testid="history-status-pill"
+      />
+    ) : isEarnDeposit && earnDeposit && entry.status === ITransactionStatus.Completed ? (
+      // Miden note landed - the pill tracks the solver-fulfilled
+      // lending leg instead of the (long-settled) Miden tx status.
+      <StatusBadge size="md" live status={earnDeposit.epochStatus ?? 'pending'} data-testid="history-status-pill" />
+    ) : isUnconfirmedSwitch ? (
+      // Amber "Submitted" for a switch-guardian row whose commit was never confirmed:
+      // the generic pill reads its Completed status as a green "Confirmed", the exact
+      // claim the row cannot make.
+      <StatusBadge size="md" live status="guardianSwitchSubmitted" data-testid="history-status-pill" />
+    ) : (
+      <StatusPill
+        status={entry.status}
+        isCancelled={entry.isCancelled}
+        isUnconfirmed={entry.isUnconfirmed}
+        testId="history-status-pill"
+      />
+    )
+  ) : null;
+
   return (
     <PageLayout embedded={command} hideToolbar>
-      {!command && <PageHeader className="px-4" title={t('transaction')} onBack={handleBack} />}
+      {!command && <PageHeader className="px-4" title={t('transaction')} onBack={() => handleBack()} />}
       {/* Every line of the detail page is Nunito: the body styles that read `--font-sans` (row labels,
           section labels, the ID chips) resolve to the heading face here, and the text that sets no
           face of its own inherits it. */}
@@ -1095,7 +1257,7 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
       >
         {loadError ? (
           <div className="flex-1 flex flex-col items-center justify-center p-4">
-            <p className="text-red-500 text-center mb-2">{t('smthWentWrong')}</p>
+            <p className="text-negative-ink text-center mb-2">{t('smthWentWrong')}</p>
             <HistoryError
               errorId={
                 deriveError
@@ -1104,11 +1266,11 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
                     : null
                   : 'historyDetailsLoadError'
               }
-              className="text-text-muted text-sm text-center select-text"
+              className="text-muted text-sm text-center select-text"
             >
               {loadError}
             </HistoryError>
-            <p className="text-text-muted text-xs text-center mt-2 select-text">
+            <p className="text-muted text-xs text-center mt-2 select-text">
               {t('historyDetailsIdLabel', { id: transactionId })}
             </p>
           </div>
@@ -1119,6 +1281,7 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
         ) : entry.txType === 'swap' && requestedToken && (!transaction?.recovered || requestedToken.faucetId) ? (
           <SwapDetail
             entry={entry}
+            rowId={transactionId}
             requestedAmount={requestedToken.amount}
             requestedDecimals={requestedToken.decimals}
             requestedScaleIsKnown={requestedToken.scaleIsKnown}
@@ -1150,37 +1313,78 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
             paybackRetryErrorId={actions.paybackRetryErrorId}
             paybackRetryErrorDiagnostics={actions.paybackRetryErrorDiagnostics}
             onRetryPayback={actions.onRetryPayback}
+            orderType={swapOrderType}
+            solverPost={swapRowExtra?.solverPost}
+            solverRefusalReturnsFunds={swapRow !== undefined && swapSolverRefusalReturnsFunds(swapRow)}
           />
         ) : (
           <div className={cn('flex-1 flex min-w-0 flex-col', !command && 'overflow-y-auto overflow-x-hidden')}>
             {/* Top Section - bridges and Guardian switches use purpose-built transition heroes. */}
-            <div className="flex flex-col items-center justify-center pt-6 pb-5">
+            <div
+              className={cn(
+                'flex flex-col items-center justify-center pb-5',
+                tokenHero || isGuardianSwitch ? 'pt-2' : 'pt-6'
+              )}
+            >
               {isGuardianSwitch ? (
                 <>
-                  {/* Titled like the activity row; the status pill follows it and the change card comes last. */}
-                  {/* The same Guardian avatar as the Activity row, at the 72px transaction-icon size. */}
-                  <img src={guardianSwitchAvatarUrl} alt="" className="mb-3 h-18 w-18 rounded-full" />
-                  <h2 className="text-center text-hero-name text-ink">{guardianSwitchTitle}</h2>
-                  <GuardianChangeSummary
-                    kind="switch"
-                    previousEndpoint={entry.previousGuardianEndpoint}
-                    newEndpoint={entry.newGuardianEndpoint}
-                    className="order-last mt-4"
-                  />
+                  {/* Laid out like a receive: the Guardian avatar with a switch badge, the outcome in grey,
+                      the new operator as the headline and the old one under it. Its status is the first row. */}
+                  <span className="relative size-18 shrink-0">
+                    <img src={guardianSwitchAvatarUrl} alt="" className="size-18 rounded-full" />
+                    <span className="absolute -right-1 -bottom-1 grid size-7 place-items-center rounded-full border-2 border-page bg-accent-primary text-pure-white">
+                      <Icon name={IconName.SwitchArrows} size="xs" fill="currentColor" aria-hidden="true" />
+                    </span>
+                  </span>
+                  {/* One heading for both lines, so it reads "Guardian switched to LambdaClass". */}
+                  <h2 className="flex max-w-full flex-col items-center" data-testid="guardian-switch-hero">
+                    <span className={HERO_EYEBROW_CLASS}>{guardianSwitchEyebrow}</span>
+                    <span className={HERO_HEADLINE_CLASS}>
+                      {guardianEndpointDisplayName(entry.newGuardianEndpoint, t('unknown'))}
+                    </span>
+                  </h2>
+                  {entry.previousGuardianEndpoint && (
+                    <p className={HERO_CAPTION_CLASS} data-testid="guardian-switch-from">
+                      {t('guardianSwitchFrom', {
+                        from: guardianEndpointDisplayName(entry.previousGuardianEndpoint, t('unknown'))
+                      })}
+                    </p>
+                  )}
                 </>
               ) : rotationGuardianEndpoint ? (
                 <GuardianChangeSummary kind="single" endpoint={rotationGuardianEndpoint} />
               ) : (
                 <>
-                  <TransactionIcon entry={entry} size="lg" />
-                  {isBridge ? (
-                    <BridgeHeroAmounts entry={entry} />
+                  {tokenHero ? (
+                    <>
+                      <TokenLogo
+                        faucetId={entry.faucetId}
+                        size="2xl"
+                        className="size-18!"
+                        // The receive mark from the Activity row, on the token it brought in.
+                        badge={
+                          <span className="grid size-full place-items-center [&>div]:size-full! [&_svg]:size-3.5!">
+                            <TransactionIcon entry={entry} size="sm" />
+                          </span>
+                        }
+                      />
+                      <p className={HERO_EYEBROW_CLASS}>{t(sendHero ? 'youSent' : 'youReceived')}</p>
+                      <p className={HERO_HEADLINE_CLASS}>
+                        {(sendHero ? historySummaryBadgeContent?.lhs : transactionSummaryBadgeContent?.lhs) ??
+                          `${historyAmount} ${entry.token}`}
+                      </p>
+                    </>
+                  ) : (
+                    <TransactionIcon entry={entry} size="lg" />
+                  )}
+                  {tokenHero ? null : isBridge ? (
+                    <BridgeHeroAmounts entry={entry} now={now} />
                   ) : historySummaryBadgeContent ? (
                     <TransactionSummaryBadge {...historySummaryBadgeContent} className="mt-2" />
                   ) : (
                     <div className="mt-1 flex max-w-full items-baseline justify-center gap-2 text-center font-heading font-extrabold text-[2.5rem] leading-none">
                       {historyAmount !== undefined && <span className="text-ink">{historyAmount}</span>}
-                      {entry.token && <span className="text-text-muted">{entry.token}</span>}
+                      {entry.token && <span className="text-muted">{entry.token}</span>}
                       {/* A name claim moves no fungible asset: show the name, not an empty amount. */}
                       {entry.amount === undefined && !entry.token && entry.midenNameLabel && (
                         <span className="min-w-0 truncate text-ink">{formatMidenName(entry.midenNameLabel)}</span>
@@ -1190,63 +1394,44 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
                   {approximateUsdAmount && (
                     // Under the summary badge it sits the same 8px from the badge as the status pill sits from it.
                     <p
-                      className={cn('text-sm font-medium text-gray', historySummaryBadgeContent && !isBridge && 'mt-2')}
+                      className={cn(
+                        // Under the receive amount it reads as that amount's own caption, tucked up to it.
+                        tokenHero ? HERO_CAPTION_CLASS : 'text-sm font-medium text-muted',
+                        !tokenHero && historySummaryBadgeContent && !isBridge && 'mt-2'
+                      )}
                     >
                       {approximateUsdAmount}
                     </p>
                   )}
                 </>
               )}
-              <div className="mt-2">
-                {isBridge ? (
-                  // Not-confirmed wins over the route's own lifecycle (#1250 F-024): the row's
-                  // outcome is unknown, not the confirmed failure `bridgeStatusOf` would report.
-                  // A USDCx deposit and a USDCx burn read their own phases (`bridgeBadgeStatusOf`).
-                  <StatusBadge
-                    size="md"
-                    live
-                    status={epochReturn.status ?? (entry.isUnconfirmed ? 'unconfirmed' : bridgeBadgeStatusOf(entry))}
-                    data-testid="history-status-pill"
-                  />
-                ) : isEarnWithdraw && earnWithdraw ? (
-                  // Not-confirmed wins over the withdraw phase for the same reason (#1250 F-024).
-                  <StatusBadge
-                    size="md"
-                    live
-                    status={entry.isUnconfirmed ? 'unconfirmed' : earnWithdraw.phase}
-                    data-testid="history-status-pill"
-                  />
-                ) : isEarnDeposit && earnDeposit && entry.status === ITransactionStatus.Completed ? (
-                  // Miden note landed - the pill tracks the solver-fulfilled
-                  // lending leg instead of the (long-settled) Miden tx status.
-                  <StatusBadge
-                    size="md"
-                    live
-                    status={earnDeposit.epochStatus ?? 'pending'}
-                    data-testid="history-status-pill"
-                  />
-                ) : isUnconfirmedSwitch ? (
-                  // Amber "Submitted" for a switch-guardian row whose commit was never confirmed:
-                  // the generic pill reads its Completed status as a green "Confirmed", the exact
-                  // claim the row cannot make.
-                  <StatusBadge size="md" live status="guardianSwitchSubmitted" data-testid="history-status-pill" />
-                ) : (
-                  <StatusPill
-                    status={entry.status}
-                    isCancelled={entry.isCancelled}
-                    isUnconfirmed={entry.isUnconfirmed}
-                    testId="history-status-pill"
-                  />
-                )}
-              </div>
+              {!tokenHero && !isGuardianSwitch && <div className="mt-2">{statusPill}</div>}
             </div>
+
+            {/* The deposited part of an incomplete NEAR Intents deposit, the bar of the swap receipt. The hero's own
+                20px is the gap above it, the 20px of the swap receipt's `mt-5`; its `mb-5` keeps that gap above the
+                rule below. */}
+            {oneClickDepositProgress && oneClickDepositLabel !== undefined && (
+              <AmountProgress
+                className="mb-5"
+                percentage={oneClickDepositProgress.progress.value}
+                aboveZero={oneClickDepositProgress.deposited > 0n}
+                label={oneClickDepositLabel}
+                percentageText={t('swapProgressPercent', { percentage: oneClickDepositProgress.progress.text })}
+                labelId="near-intents-deposit-progress-label"
+                fillClassName="bg-tx-bridge"
+                fillTestId="near-intents-deposit-progress-fill"
+                labelTestId="near-intents-deposit-progress"
+              />
+            )}
 
             {/* Transfer Details: flush under the hero, whose own 20px is the gap above the rule. */}
             <div>
               {/* A Guardian switch's change card already closes the hero, so it takes no colored rule. */}
-              {!isGuardianSwitch && <SectionDivider color={sectionDividerColor} />}
-              <div className={isGuardianSwitch ? undefined : 'mt-5'}>
+              <SectionDivider color={sectionDividerColor} />
+              <div>
                 <DetailSection title={t(guardianOp ? 'details' : 'transferDetails')}>
+                  {(tokenHero || isGuardianSwitch) && <DetailRow label={t('status')}>{statusPill}</DetailRow>}
                   <DetailRow label={t('date')}>{formatDate(entry.timestamp)}</DetailRow>
 
                   {/* A NEAR Intents row stores the refund address in this field, not the sender: the wallet does
@@ -1264,7 +1449,13 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
                     </DetailRow>
                   )}
 
-                  {entry.fee && <DetailRow label={t('networkFee')}>{entry.fee}</DetailRow>}
+                  {entry.fee && (
+                    <DetailRow label={t('networkFee')}>
+                      <TokenValue faucetId={transaction?.feeFaucetId ?? configuredNativeFaucet ?? undefined}>
+                        {entry.fee}
+                      </TokenValue>
+                    </DetailRow>
+                  )}
 
                   {entry.externalTxId && (
                     <DetailRow label={t('txIdLabel')} data-testid="history-detail-tx-id">
@@ -1359,9 +1550,9 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
               the account explorer that From/To and the single-faucet row use.
             */}
             {assetBreakdown.length > 0 && (
-              <div className="mt-6">
+              <div>
                 <SectionDivider color={sectionDividerColor} />
-                <div className="mt-5">
+                <div>
                   <DetailSection title={t('faucetIds')}>
                     {assetBreakdown.map(part => (
                       <DetailRow key={part.faucetId} label={part.label} data-testid="history-detail-faucet-id">
@@ -1378,9 +1569,9 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
 
             {/* Smart Withdraw details (market, position owner, intent, note) */}
             {isEarnWithdraw && earnWithdraw && (
-              <div className="mt-6">
+              <div>
                 <SectionDivider color={sectionDividerColor} />
-                <div className="mt-5">
+                <div>
                   <DetailSection title={t('earnWithdrawDetailsTitle')}>
                     {typeof earnWithdraw.marketUid === 'string' && earnWithdraw.marketUid !== '' && (
                       <DetailRow label={t('earnMarketLabel')}>
@@ -1419,7 +1610,7 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
                     </DetailRow>
                     {earnWithdraw.phase === 'failed' && earnWithdraw.error && (
                       <DetailRow label={t('error')}>
-                        <span className="text-status-negative wrap-break-word select-text">{earnWithdraw.error}</span>
+                        <span className="text-negative-ink wrap-break-word select-text">{earnWithdraw.error}</span>
                       </DetailRow>
                     )}
                   </DetailSection>
@@ -1429,9 +1620,9 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
 
             {/* Smart Deposit details (market, position owner, intent, EVM tx on the market's chain) */}
             {isEarnDeposit && earnDeposit && (
-              <div className="mt-6">
+              <div>
                 <SectionDivider color={sectionDividerColor} />
-                <div className="mt-5">
+                <div>
                   <DetailSection title={t('earnDepositDetailsTitle')}>
                     {typeof earnDeposit.marketUid === 'string' && earnDeposit.marketUid !== '' && (
                       <DetailRow label={t('earnMarketLabel')}>
@@ -1478,9 +1669,9 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
 
             {/* Miden Name registration details (name, registry, register note, phase) */}
             {registerName && (
-              <div className="mt-6">
+              <div>
                 <SectionDivider color={sectionDividerColor} />
-                <div className="mt-5">
+                <div>
                   <DetailSection title={t('midenName')}>
                     <DetailRow label={t('midenNameReceiptName')}>
                       <span className="select-text" data-testid="history-miden-name">
@@ -1527,9 +1718,9 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
               can recover the transfer.
             */}
             {(entry.noteDelivery === 'undelivered' || entry.noteDelivery === 'pending') && (
-              <div className="mt-6">
+              <div>
                 <SectionDivider color={sectionDividerColor} />
-                <div className="mt-5">
+                <div>
                   <DetailSection
                     title={
                       entry.noteDelivery === 'undelivered'
@@ -1542,13 +1733,13 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
                     <div className="px-4 py-3">
                       <p
                         data-testid="history-note-delivery-warning"
-                        className="text-sm font-medium text-status-negative wrap-break-word select-text"
+                        className="text-sm font-medium text-negative-ink wrap-break-word select-text"
                       >
                         {entry.noteDelivery === 'undelivered'
                           ? t('noteDeliveryUndeliveredBody')
                           : t('noteDeliveryPendingBody')}
                       </p>
-                      <p className="text-xs font-medium text-text-muted wrap-break-word select-text">
+                      <p className="text-xs font-medium text-muted wrap-break-word select-text">
                         {entry.relayRetriesStopped
                           ? t('noteDeliveryRetriesStoppedHint')
                           : t('noteDeliveryRecoveryHint')}
@@ -1573,9 +1764,9 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
               problem warn above.
             */}
             {entry.noteDelivery === 'confirmed' && (
-              <div className="mt-6">
+              <div>
                 <SectionDivider color={sectionDividerColor} />
-                <div className="mt-5">
+                <div>
                   <DetailSection title={t('noteDeliveryConfirmedTitle')}>
                     <p
                       data-testid="history-note-delivery-confirmed"
@@ -1588,33 +1779,53 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
               </div>
             )}
 
-            {/* Failure reason (persisted on `tx.error` by cancelTransaction) */}
+            {/* Failure reason (persisted on `tx.error` by cancelTransaction). A deposit whose note claim failed
+                shows the claim's error in its bridge section in place of the deposit's own. */}
             {(entry.status === ITransactionStatus.Failed ||
               entry.status === ITransactionStatus.Unconfirmed ||
               (isBridgeIn && entry.bridgeInPhase === 'failed')) &&
-              entry.errorMessage && (
-                <div className="mt-6">
+              entry.errorMessage &&
+              entry.depositClaimFailed === undefined && (
+                <div>
                   <SectionDivider color={sectionDividerColor} />
-                  <div className="mt-5">
-                    <TransactionFailureCard
-                      errorMessage={entry.errorMessage}
-                      rawErrorMessage={entry.rawErrorMessage}
-                      isCancelled={entry.isCancelled}
-                      isUnconfirmed={entry.isUnconfirmed}
-                      hintKey={entry.notConfirmedHint}
-                    />
+                  <div>
+                    {entry.bridgeInWalletReplyUnconfirmed ? (
+                      <DetailSection title={t('notConfirmed')}>
+                        <p className="px-4 py-3 text-sm text-muted wrap-break-word">{entry.errorMessage}</p>
+                      </DetailSection>
+                    ) : (
+                      <TransactionFailureCard
+                        errorMessage={entry.errorMessage}
+                        rawErrorMessage={entry.rawErrorMessage}
+                        isCancelled={entry.isCancelled}
+                        isUnconfirmed={entry.isUnconfirmed}
+                        hintKey={entry.notConfirmedHint}
+                        report={formatErrorReport({
+                          context: entry.txType,
+                          error: entry.errorMessage,
+                          rawError: entry.rawErrorMessage,
+                          rowId: transactionId,
+                          transactionId: entry.externalTxId,
+                          noteIds: entry.noteId ? [entry.noteId] : undefined,
+                          failedAt: entry.timestamp
+                        })}
+                      />
+                    )}
                   </div>
                 </div>
               )}
 
             {/* NEAR Intents (1Click) details and open-deposit action */}
             {sectionPolicy?.oneClick && entry.oneClickTracking && (
-              <div className="mt-6 mb-4" data-testid="one-click-history-details">
+              <div className="mb-4" data-testid="one-click-history-details">
                 <SectionDivider color={sectionDividerColor} />
-                <div className="mt-5">
+                <div>
                   <DetailSection title={t('oneClickDepositInstructions')}>
+                    {/* An expired deposit no longer waits: 1Click refunds a late deposit. */}
                     <DetailRow label={t('oneClickProviderStatus')}>
-                      {oneClickProviderStatus(t, entry.oneClickTracking.providerStatus)}
+                      {oneClickShownExpired
+                        ? t('statusExpired')
+                        : oneClickProviderStatus(t, entry.oneClickTracking.providerStatus)}
                     </DetailRow>
                     {/* A NEAR Intents send: what 1Click reports now, kept current by the app-root watcher. */}
                     {entry.oneClickTracking.direction === 'miden-to-evm' && (
@@ -1650,32 +1861,39 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
                         entry.oneClickTracking
                       )}
                     </DetailRow>
-                    <DetailRow label={t('oneClickAmount')}>
-                      {entry.oneClickTracking.direction === 'evm-to-miden'
-                        ? formatOneClickBaseUnit(
-                            entry.oneClickTracking.statusResponse?.swapDetails.amountOut ??
-                              entry.oneClickTracking.quote.quote.amountOut,
+                    {!oneClickShownExpired && (
+                      <>
+                        <DetailRow label={t('oneClickAmount')}>
+                          {entry.oneClickTracking.direction === 'evm-to-miden'
+                            ? formatOneClickBaseUnit(
+                                entry.oneClickTracking.statusResponse?.swapDetails.amountOut ??
+                                  entry.oneClickTracking.quote.quote.amountOut,
+                                entry.oneClickTracking.destinationAsset.decimals
+                              )
+                            : formatOneClickBaseUnit(
+                                entry.oneClickTracking.quote.quote.amountIn,
+                                entry.oneClickTracking.originAsset.decimals
+                              )}{' '}
+                          {entry.oneClickTracking.direction === 'evm-to-miden'
+                            ? entry.oneClickTracking.destinationAsset.symbol
+                            : entry.oneClickTracking.originAsset.symbol}
+                        </DetailRow>
+                        <DetailRow label={t('oneClickMinimumOutput')}>
+                          {formatOneClickBaseUnit(
+                            entry.oneClickTracking.quote.quote.minAmountOut,
                             entry.oneClickTracking.destinationAsset.decimals
-                          )
-                        : formatOneClickBaseUnit(
-                            entry.oneClickTracking.quote.quote.amountIn,
-                            entry.oneClickTracking.originAsset.decimals
                           )}{' '}
-                      {entry.oneClickTracking.direction === 'evm-to-miden'
-                        ? entry.oneClickTracking.destinationAsset.symbol
-                        : entry.oneClickTracking.originAsset.symbol}
-                    </DetailRow>
-                    <DetailRow label={t('oneClickMinimumOutput')}>
-                      {formatOneClickBaseUnit(
-                        entry.oneClickTracking.quote.quote.minAmountOut,
-                        entry.oneClickTracking.destinationAsset.decimals
-                      )}{' '}
-                      {entry.oneClickTracking.destinationAsset.symbol}
-                    </DetailRow>
-                    <DetailRow label={t('oneClickDepositAddress')}>
-                      <span className="select-text break-all">{entry.oneClickTracking.depositAddress}</span>
-                    </DetailRow>
-                    {entry.oneClickTracking.depositMemo && (
+                          {entry.oneClickTracking.destinationAsset.symbol}
+                        </DetailRow>
+                      </>
+                    )}
+                    {/* Payment instructions could prompt a duplicate or late deposit. */}
+                    {!oneClickShownExpired && !oneClickKnownPayment && (
+                      <DetailRow label={t('oneClickDepositAddress')}>
+                        <span className="select-text break-all">{entry.oneClickTracking.depositAddress}</span>
+                      </DetailRow>
+                    )}
+                    {!oneClickShownExpired && !oneClickKnownPayment && entry.oneClickTracking.depositMemo && (
                       <DetailRow label={t('oneClickDepositMemo')}>
                         <span className="select-text break-all">{entry.oneClickTracking.depositMemo}</span>
                       </DetailRow>
@@ -1714,7 +1932,7 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
                         <span
                           className={classNames(
                             'wrap-break-word select-text',
-                            entry.oneClickTracking.phase === 'expired' ? 'text-muted' : 'text-status-negative'
+                            entry.oneClickTracking.phase === 'expired' ? 'text-muted' : 'text-negative-ink'
                           )}
                         >
                           {entry.oneClickTracking.error ??
@@ -1761,7 +1979,7 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
                   </DetailSection>
                   {transaction &&
                     !transaction.restoredFromBackup &&
-                    isOpenNearIntentsDeposit(entry.oneClickTracking) && (
+                    isOpenNearIntentsDeposit(entry.oneClickTracking, now) && (
                       <Button
                         data-testid="history-near-intents-deposit-button"
                         variant={ButtonVariant.Secondary}
@@ -1776,7 +1994,7 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
 
             {sectionPolicy?.bridgeClaim && (
               <>
-                <div className="mt-6">
+                <div>
                   <SectionDivider color={sectionDividerColor} />
                 </div>
                 <BridgeClaimSection
@@ -1792,7 +2010,7 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
             {/* Inbound bridge details. A NEAR Intents row has its own section above; this one would name the
                 Agglayer route and a note id that the row never has. */}
             {sectionPolicy?.inboundBridge && (
-              <div className="mt-6 mb-4">
+              <div className="mb-4">
                 <SectionDivider color={sectionDividerColor} />
                 {/* The steps between Pending and Confirmed of a USDCx deposit, read off the row. */}
                 {entry.bridgeInProvider === 'usdcx' && entry.bridgeInPhase && (
@@ -1803,10 +2021,19 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
                       sourceConfig={entry.bridgeInSourceConfig}
                       phase={entry.bridgeInPhase}
                       cctp={entry.bridgeInCctp}
+                      claimFailed={entry.depositClaimFailed !== undefined}
                     />
                   </div>
                 )}
-                <div className="mt-5">
+                {entry.depositClaimFailed && row && (
+                  <DepositClaimFailure
+                    deposit={row}
+                    failure={entry.depositClaimFailed}
+                    symbol={bridgeInRowDisplay(bridgeConfig, entry, now).outLabel}
+                    className="mt-5"
+                  />
+                )}
+                <div>
                   <DetailSection title={t('bridgeDetails')}>
                     <DetailRow label={t('route')}>
                       {(() => {
@@ -1880,9 +2107,9 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
 
             {/* Notes */}
             {hasNoteData && (
-              <div className="mt-6 mb-4">
+              <div className="mb-4">
                 <SectionDivider color={sectionDividerColor} />
-                <div className="mt-5">
+                <div>
                   <DetailSection title={t('notesSection')}>
                     {noteTypeLabel && (
                       <DetailRow label={t('noteTypeLabel')} data-testid="history-note-type">
@@ -1917,7 +2144,7 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
         {canCancel && (
           <div className="shrink-0 pt-3 pb-4">
             {actions.cancelError && (
-              <HistoryError errorId={actions.cancelErrorId} className="mb-2 text-center text-sm text-status-negative">
+              <HistoryError errorId={actions.cancelErrorId} className="mb-2 text-center text-sm text-negative-ink">
                 {actions.cancelError}
               </HistoryError>
             )}
@@ -1947,7 +2174,7 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
                 errorId={actions.retryErrorId}
                 diagnostics={actions.retryErrorDiagnostics}
                 data-testid="history-retry-error"
-                className="mb-2 text-center text-sm text-status-negative"
+                className="mb-2 text-center text-sm text-negative-ink"
               >
                 {actions.retryError}
               </HistoryError>

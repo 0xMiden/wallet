@@ -579,6 +579,17 @@ describe('hardware security service', () => {
       expect(local.decryptWithHardwareKey).toHaveBeenCalledWith({ encrypted: 'CIPHER' });
     });
 
+    it('tells the plugin not to replace the wrapper only when the caller passes rewrap false', async () => {
+      const local = makePlugin({ decryptWithHardwareKey: jest.fn().mockResolvedValue({ decrypted: 'PLAIN' }) });
+      const { mod } = load({ platform: IOS, local });
+
+      await mod.decryptWithHardwareKey('CIPHER', undefined, { rewrap: true });
+      expect(local.decryptWithHardwareKey).toHaveBeenLastCalledWith({ encrypted: 'CIPHER' });
+
+      await mod.decryptWithHardwareKey('CIPHER', undefined, { rewrap: false });
+      expect(local.decryptWithHardwareKey).toHaveBeenLastCalledWith({ encrypted: 'CIPHER', rewrap: false });
+    });
+
     it('hands a replacement wrapper to the caller before returning the plaintext', async () => {
       const local = makePlugin({
         decryptWithHardwareKey: jest.fn().mockResolvedValue({ decrypted: 'PLAIN', rewrapped: 'up1:ID:NEW' })
@@ -646,6 +657,36 @@ describe('hardware security service', () => {
 
       await mod.decryptWithHardwareKey('CIPHER', onRewrapped);
       expect(onRewrapped).not.toHaveBeenCalled();
+    });
+
+    it('tells the caller when the platform tried a replacement and could not make it', async () => {
+      const local = makePlugin({
+        decryptWithHardwareKey: jest.fn().mockResolvedValue({ decrypted: 'PLAIN', rewrapFailed: true })
+      });
+      const { mod } = load({ platform: IOS, local });
+      const onRewrapped = jest.fn();
+      const onRewrapFailed = jest.fn();
+
+      await expect(mod.decryptWithHardwareKey('CIPHER', onRewrapped, { onRewrapFailed })).resolves.toBe('PLAIN');
+
+      expect(onRewrapFailed).toHaveBeenCalledTimes(1);
+      expect(onRewrapped).not.toHaveBeenCalled();
+    });
+
+    it('does not report a failed replacement for a decrypt that made one or tried none', async () => {
+      const local = makePlugin({
+        decryptWithHardwareKey: jest
+          .fn()
+          .mockResolvedValueOnce({ decrypted: 'PLAIN', rewrapped: 'kc1:NEW' })
+          .mockResolvedValueOnce({ decrypted: 'PLAIN' })
+      });
+      const { mod } = load({ platform: IOS, local });
+      const onRewrapFailed = jest.fn();
+
+      await mod.decryptWithHardwareKey('CIPHER', undefined, { onRewrapFailed });
+      await mod.decryptWithHardwareKey('CIPHER', undefined, { onRewrapFailed });
+
+      expect(onRewrapFailed).not.toHaveBeenCalled();
     });
 
     it('throws when hardware security is unavailable', async () => {

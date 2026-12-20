@@ -122,6 +122,7 @@ import { __resetNoteDeliverySweepForTests, sweepNoteDeliveries } from './note-de
 import type { NodeReads } from './reconcile-reads';
 import { judgeAndWrite } from './reconcile-unconfirmed';
 import { isRequeueableTransaction } from './retry';
+import { completeSignatureSwitch } from './signature-switch';
 import { keptCandidateHoldUntil } from './verdict-rules';
 import { getConnectivityState, resetConnectivityState } from '../activity/connectivity-state';
 import { TX_FEE_NOTE_TAG } from '../activity/fee-notes';
@@ -136,10 +137,13 @@ import {
   ITransactionStatus,
   ReplaceHotKeyTransaction,
   SwitchGuardianTransaction,
+  SwitchSignatureSchemeTransaction,
   Transaction,
   UpdateProcedureThresholdTransaction
 } from '../db/types';
 import { markErrorBeforeSubmit } from '../sdk/sdk-error-code';
+jest.mock('../back/storage-recovery', () => ({ retainWalletTransfer: jest.fn(async () => {}) }));
+
 jest.mock('lib/miden/swap/balance', () => ({
   assertSwapVaultBalance: jest.fn(async () => {}),
   readSwapFeeContext: jest.fn(async () => ({})),
@@ -192,6 +196,7 @@ jest.mock('lib/miden/repo', () => ({
     add: jest.fn(async (tx: Record<string, unknown>) => {
       txStore.push({ ...tx });
     }),
+    get: jest.fn(async (id: string) => txStore.find(row => row.id === id)),
     where: jest.fn((query: { id: string }) => ({
       modify: jest.fn(async (fn: (tx: Record<string, unknown>) => void) => {
         const row = txStore.find(r => r.id === query.id);
@@ -578,6 +583,11 @@ jest.mock('./proposal-effect-guard', () => ({
   assertProposalEffectApproved: (...a: Parameters<typeof mockAssertProposalEffect>) => mockAssertProposalEffect(...a),
   isEffectChecked: () => false
 }));
+
+jest.mock('./signature-switch', () => {
+  const actual = jest.requireActual<typeof import('./signature-switch')>('./signature-switch');
+  return { ...actual, completeSignatureSwitch: jest.fn(actual.completeSignatureSwitch) };
+});
 
 jest.mock('../sdk/native-prover-mobile', () => ({
   buildNativeProverCallback: jest.fn(() => async () => new Uint8Array())
@@ -2242,6 +2252,122 @@ describe('generateTransaction - Guardian routing', () => {
   };
   const proposalFor = () =>
     jest.fn(async (_account: unknown, _newHotCommitmentHex: string) => ({ id: 'prop-replace', nonce: 7 }));
+
+  const arrangeSignatureSwitch = (
+    createProposal = proposalFor(),
+    waitForTransactionCommit = jest.fn(async () => {})
+  ) => {
+    const {
+      tx: rotation,
+      row,
+      coldService,
+      client,
+      provider: rotationProvider
+    } = arrangeRotation(createProposal, waitForTransactionCommit);
+    const transaction = new SwitchSignatureSchemeTransaction(rotation.accountId, {
+      guardianEndpoint: coldService.guardianEndpoint,
+      initialCommitment: '11'.repeat(32),
+      guardianCommitment: '22'.repeat(32),
+      oldSignerCommitments: ['33'.repeat(32), '44'.repeat(32)],
+      newHotCommitment: '55'.repeat(32),
+      newColdCommitment: '66'.repeat(32),
+      maxFee: '1',
+      newHotPublicKey: 'a1'.repeat(897),
+      newColdPublicKey: 'b2'.repeat(897)
+    });
+    transaction.id = rotation.id;
+    Object.assign(row()!, transaction);
+    const finalizeSignatureSwitch = jest.fn(async () => {});
+    const statusesAtRelease: unknown[] = [];
+    const releaseFailedSignatureSwitch = jest.fn(async (_transactionId: string) => {
+      statusesAtRelease.push(row()?.status);
+    });
+    const provider = {
+      ...rotationProvider,
+      prepareRecoveryTransaction: async () => ({ ready: true }),
+      finalizeSignatureSwitch,
+      releaseFailedSignatureSwitch
+    };
+    return { transaction, row, coldService, client, provider, statusesAtRelease };
+  };
+
+  it('Guardian signature switch: releases its staged hot key after a definite proposal failure', async () => {
+    const refusal = 'The Guardian account no longer matches the reviewed signature change';
+    const createProposal = proposalFor().mockRejectedValueOnce(new Error(refusal));
+    const { transaction, row, client, provider, statusesAtRelease } = arrangeSignatureSwitch(createProposal);
+    expect(row()?.extraInputs).toMatchObject({ newHotPublicKey: 'a1'.repeat(897) });
+
+    await generateTransactionsLoop(
+      jest.fn(async () => new Uint8Array([1])),
+      false,
+      provider
+    );
+
+    expect(createProposal).toHaveBeenCalledTimes(1);
+    expect(client.transactions.submitProven).not.toHaveBeenCalled();
+    expect(provider.finalizeSignatureSwitch).not.toHaveBeenCalled();
+    expect(row()).toMatchObject({ status: ITransactionStatus.Failed, error: expect.stringContaining(refusal) });
+    expect(provider.releaseFailedSignatureSwitch.mock.calls).toEqual([[transaction.id]]);
+    expect(statusesAtRelease).toEqual([ITransactionStatus.Failed]);
+  });
+
+  it('Guardian signature switch: retains its staged hot key when submission is uncertain', async () => {
+    const createProposal = proposalFor();
+    const { row, client, coldService, provider } = arrangeSignatureSwitch(createProposal);
+    client.transactions.submitProven.mockRejectedValue(new Error(INDEFINITE));
+    const sign = jest.fn(async () => new Uint8Array([1]));
+
+    await generateTransactionsLoop(sign, false, provider);
+    await generateTransactionsLoop(sign, false, provider);
+
+    expect(createProposal).toHaveBeenCalledTimes(1);
+    expect(client.transactions.submitProven).toHaveBeenCalledTimes(1);
+    expect(coldService.abandonCandidate).not.toHaveBeenCalled();
+    expect(provider.finalizeSignatureSwitch).not.toHaveBeenCalled();
+    expect(provider.releaseFailedSignatureSwitch).not.toHaveBeenCalled();
+    expect(row()).toMatchObject({
+      status: ITransactionStatus.Unconfirmed,
+      stage: 'confirming',
+      extraInputs: { newHotPublicKey: 'a1'.repeat(897) },
+      submitEvidence: [expect.objectContaining({ candidateKept: true, guardianProposalNonce: 7 })]
+    });
+  });
+
+  it('Guardian signature switch: parks a confirmed submission when custody finalization fails', async () => {
+    const waitForTransactionCommit = jest.fn(async () => {});
+    const createProposal = proposalFor();
+    const { transaction, row, coldService, client, provider } = arrangeSignatureSwitch(
+      createProposal,
+      waitForTransactionCommit
+    );
+    const complete = jest.mocked(completeSignatureSwitch);
+    const originalCompletion = complete.getMockImplementation()!;
+    complete.mockRejectedValue(new Error('Temporary custody write failure'));
+    const sign = jest.fn(async () => new Uint8Array([1]));
+    try {
+      await generateTransactionsLoop(sign, false, provider);
+      expect(waitForTransactionCommit).toHaveBeenCalledWith('exec-tx-hash');
+      expect(complete).toHaveBeenCalledWith(
+        expect.objectContaining({ id: transaction.id }),
+        expect.objectContaining({ finalizeSignatureSwitch: provider.finalizeSignatureSwitch }),
+        'exec-tx-hash'
+      );
+      expect(waitForTransactionCommit.mock.invocationCallOrder[0]).toBeLessThan(complete.mock.invocationCallOrder[0]!);
+
+      await generateTransactionsLoop(sign, false, provider);
+      expect(createProposal).toHaveBeenCalledTimes(1);
+      expect(client.transactions.submitProven).toHaveBeenCalledTimes(1);
+      expect(coldService.abandonCandidate).not.toHaveBeenCalled();
+      expect(row()).toMatchObject({
+        status: ITransactionStatus.Unconfirmed,
+        stage: 'confirming',
+        transactionId: 'exec-tx-hash'
+      });
+    } finally {
+      complete.mockImplementation(originalCompletion);
+    }
+  });
+
   const PENDING_DELTA_409 = { status: 409, code: 'conflict_pending_delta' };
   // What a Guardian-backpressure requeue leaves on the row (#312): back in the queue at the proposal stage, marked busy
   // for the transaction screen, and backed off by the cooldown its pending-conflict streak earns.
@@ -3663,10 +3789,11 @@ describe('generateTransaction - Guardian routing', () => {
         .mocked(captureDiagnosticLog)
         .mock.calls.map(([event, attributes]) => [event, attributes.step, attributes.outcome]);
 
-    const arrangeSwap = (apply?: Parameters<typeof makeClientApi>[1]) => {
+    const arrangeSwap = (apply?: Parameters<typeof makeClientApi>[1], noteType?: 'private' | 'public') => {
       const transaction = Object.assign(new Transaction('mtst1creator_qruqqypuyph', new Uint8Array()), {
         id: 'guardian-swap-diagnostics',
         type: 'swap',
+        ...(noteType === undefined ? {} : { noteType }),
         amount: 1000n,
         faucetId: '0xoffer',
         requestBytes: undefined,
@@ -3865,6 +3992,60 @@ describe('generateTransaction - Guardian routing', () => {
       expect(txStore[0]?.status).toBe(ITransactionStatus.Failed);
       expect(snapshotCrashDiagnostics(error)).toEqual({ proposalStep: 'swap_request_build' });
       expect(multisigService.createRebasedCustomProposal).not.toHaveBeenCalled();
+    });
+
+    // The solver gets a private order only from its note bytes, so a private order whose bytes cannot be read, or can
+    // never be posted, makes no proposal.
+    const swapOrderNoteOfSize = (size: number) => ({
+      recipient: () => ({ script: () => ({ root: () => NoteScript.pswap().root() }) }),
+      serialize: () => new Uint8Array(size)
+    });
+
+    it.each<[string, () => unknown[]]>([
+      ['has no readable order note', () => []],
+      ['has an order note longer than the solver accepts', () => [swapOrderNoteOfSize(4097)]]
+    ])('a Guardian private swap whose request %s creates no proposal', async (_label, notes) => {
+      const { run, multisigService } = arrangeSwap(undefined, 'private');
+      const built = { serialize: () => new Uint8Array([11, 12, 13]), expectedOutputOwnNotes: notes };
+      mockBuildPswapCreateRequest.mockReturnValue(built);
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+      try {
+        await run();
+      } finally {
+        warn.mockRestore();
+      }
+      expect(txStore[0]?.status).toBe(ITransactionStatus.Failed);
+      expect(multisigService.createRebasedCustomProposal).not.toHaveBeenCalled();
+      expect(multisigService.createCustomProposal).not.toHaveBeenCalled();
+      expect(txStore[0]?.requestBytes).toBeUndefined();
+    });
+
+    it.each<['private' | 'public', NoteType]>([
+      ['private', NoteType.Private],
+      ['public', NoteType.Public]
+    ])('a Guardian %s swap gives its order note and its payback the same type', async (noteType, expected) => {
+      const { run, newPswapCreateTransactionRequest } = arrangeSwap(undefined, noteType);
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+      try {
+        await run();
+      } finally {
+        warn.mockRestore();
+      }
+      expect(newPswapCreateTransactionRequest).toHaveBeenCalledTimes(1);
+      const [args] = newPswapCreateTransactionRequest.mock.calls;
+      expect(args?.slice(5)).toEqual([expected, expected]);
+    });
+
+    it('a Guardian public swap whose request has no readable order note still creates its proposal', async () => {
+      const { run, multisigService } = arrangeSwap(undefined, 'public');
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+      try {
+        await run();
+      } finally {
+        warn.mockRestore();
+      }
+      expect(multisigService.createRebasedCustomProposal).toHaveBeenCalledTimes(1);
+      expect(txStore[0]?.requestBytes).toBeDefined();
     });
 
     it('names a failed fee salt of a new swap request as the swap request build', async () => {
@@ -18248,6 +18429,7 @@ describe('generateTransaction - Guardian routing', () => {
       expect(failing.outcome.failed).toBe(true);
       expect(stampsOf(row())['guardian-syncing']).toBeUndefined();
       expect(service.sync).toHaveBeenCalledTimes(1);
+      expect(service.sync).toHaveBeenCalledWith({ postSubmit: true });
       expect(stampsOf(row())['guardian-synced']).toBeDefined();
       expect(row()?.status).toBe(ITransactionStatus.Completed);
     });

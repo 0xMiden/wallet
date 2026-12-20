@@ -100,6 +100,77 @@ describe('IosWalletPage app switching', () => {
   });
 });
 
+describe('IosWalletPage.unlockWallet', () => {
+  afterEach(() => jest.useRealTimers());
+
+  function walletWithRoute(initialStatus: number) {
+    let status = initialStatus;
+    let digits = 0;
+    const location = { hash: '#/' };
+    const window = Object.assign(new EventTarget(), {
+      location,
+      __TEST_STORE__: { getState: () => ({ status, currentAccount: {} }) }
+    });
+    const document = {
+      querySelector: (selector: string) => {
+        if (status !== 1) return null;
+        if (selector === '[data-testid="unlock-passcode"]') return {};
+        if (!selector.startsWith('[data-testid="numpad-')) return null;
+        return {
+          click: () => {
+            if (++digits === 6) status = 2;
+          }
+        };
+      },
+      querySelectorAll: () => []
+    };
+    const context = vm.createContext({ window, document, location, AbortController });
+    const page = new IosWalletPage({
+      cdp: { eval: async (js: string) => vm.runInContext(`(function () { ${js} })()`, context) } as CdpSession,
+      sim: {} as SimulatorControl,
+      udid: 'udid',
+      bundleId: 'bundle'
+    });
+    return { page, window, location, getStatus: () => status };
+  }
+
+  it.each([
+    ['replacestate', '#/'],
+    ['pushstate', '#/alerts']
+  ])('waits after Ready for the Woozie %s to %s', async (event, route) => {
+    jest.useFakeTimers();
+    const { page, window, location, getStatus } = walletWithRoute(1);
+    let finished = false;
+    const unlock = page.unlockWallet('123456').then(() => {
+      finished = true;
+    });
+
+    await jest.advanceTimersByTimeAsync(1_600);
+    expect(getStatus()).toBe(2);
+    window.dispatchEvent(new Event('hashchange'));
+    await jest.advanceTimersByTimeAsync(650);
+    const finishedBeforeRoute = finished;
+
+    location.hash = route;
+    window.dispatchEvent(new Event(event));
+    await jest.advanceTimersByTimeAsync(650);
+    await unlock;
+
+    expect(finishedBeforeRoute).toBe(false);
+    expect(location.hash).toBe(route);
+  });
+
+  it('does not require a navigation for an already Ready wallet', async () => {
+    jest.useFakeTimers();
+    const { page } = walletWithRoute(2);
+    const unlock = page.unlockWallet();
+
+    await jest.advanceTimersByTimeAsync(11_500);
+
+    await expect(unlock).resolves.toBeUndefined();
+  });
+});
+
 describe('IosWalletPage.prepareSendReview', () => {
   afterEach(() => jest.useRealTimers());
 
@@ -355,7 +426,7 @@ describe('IosWalletPage.claimAllNotes', () => {
         claimed = true;
       })
     };
-    const document = {
+    const activityPane = {
       querySelector: (selector: string) =>
         selector === '[data-testid="pending-row-accept-all"]' &&
         !claimed &&
@@ -363,6 +434,10 @@ describe('IosWalletPage.claimAllNotes', () => {
           ? acceptAll
           : null,
       querySelectorAll: () => (claimed ? [] : [{}])
+    };
+    const document = {
+      querySelector: (selector: string) =>
+        selector === '[data-page-layer="/history"]:not([inert])' ? activityPane : null
     };
     let metadataAtFirstAttempt: MetadataByFaucet | undefined;
     const scripts: string[] = [];
@@ -668,7 +743,7 @@ function spikeAnswer(js: string, overrides: SpikeOverrides = {}): unknown {
       pressed: 'true',
       cardText: ROUTE_CARD_TEXT,
       fee: enText('usdcxPayoutFeeVaries'),
-      notice: enText('usdcxWithdrawalNotice')
+      notice: enText('usdcxCircleWithdrawalNotice')
     };
   }
   if (js.includes('location.href')) return { href: HREF, hash: HREF.slice(HREF.indexOf('#')), submit: true };
@@ -677,7 +752,7 @@ function spikeAnswer(js: string, overrides: SpikeOverrides = {}): unknown {
       network: 'Arc Testnet',
       networkFee: '0.000289 USDCXPaid in USDCX, including faucet execution sponsorship',
       fee: enText('usdcxPayoutFeeVaries'),
-      notice: enText('usdcxWithdrawalNotice')
+      notice: enText('usdcxCircleWithdrawalNotice')
     };
   }
   if (js.includes("state: 'enabled'")) return overrides.ready ?? { state: 'enabled' };
@@ -741,7 +816,8 @@ describe('IosWalletPage.burnUsdcxViaSendFlow', () => {
     const root = {
       querySelectorAll: (selector: string) => (selector === 'span' ? spans : []),
       querySelector: (selector: string) => {
-        if (selector === '[data-testid="usdcx-burn-notice"]') return { textContent: enText('usdcxWithdrawalNotice') };
+        if (selector === '[data-testid="usdcx-burn-notice"]')
+          return { textContent: enText('usdcxCircleWithdrawalNotice') };
         if (selector === '[data-testid="usdcx-payout-fee"]')
           return { querySelector: () => ({ textContent: 'Deducted from the payout. Varies with network fees.' }) };
         return null;
@@ -851,7 +927,7 @@ describe('IosWalletPage.burnUsdcxViaSendFlow', () => {
             network: BASE_SEPOLIA_PAYOUT.networkName,
             networkFee: '0.000289 USDCXPaid in USDCX, including faucet execution sponsorship',
             fee: rows.fee,
-            notice: enText('usdcxWithdrawalNotice')
+            notice: enText('usdcxCircleWithdrawalNotice')
           };
         }
         if (js.includes('bridge-route-usdcx')) {
@@ -859,7 +935,7 @@ describe('IosWalletPage.burnUsdcxViaSendFlow', () => {
             pressed: 'true',
             cardText: ROUTE_CARD_TEXT,
             fee: rows.fee,
-            notice: enText('usdcxWithdrawalNotice')
+            notice: enText('usdcxCircleWithdrawalNotice')
           };
         }
         return spikeAnswer(js, { sheetOpen, summary: BASE_SEPOLIA_PAYOUT.networkName, pressed, extraRow });

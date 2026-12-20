@@ -31,6 +31,16 @@ const CHARSET_TAG = '<meta charset="utf-8" />';
 const TEST_DAPP_TAG = '<script type="module" src="/test-dapp.js"></script>';
 const LOOP_TAG = '<script type="module" src="/command-loop.js"></script>';
 
+// Both samples must happen before a delayed module can mislabel their order.
+const PROVIDER_STARTUP_BODY = `
+var startup = { pageStartedAt: Date.now(), atBoot: typeof window.midenWallet !== 'undefined', atLoad: null };
+window.__dappProviderStartup = startup;
+window.addEventListener('load', function () {
+  startup.loadedAt = Date.now();
+  startup.atLoad = typeof window.midenWallet !== 'undefined';
+}, { once: true });
+`;
+
 export interface PageEvent {
   key: string;
   kind: string;
@@ -129,7 +139,7 @@ export function commandShell(html: string): string {
   }
   return html
     .split(CHARSET_TAG)
-    .join(`${CHARSET_TAG}\n    <script>(function () {${FETCH_LOG_BODY}})();</script>`)
+    .join(`${CHARSET_TAG}\n    <script>(function () {${PROVIDER_STARTUP_BODY}${FETCH_LOG_BODY}})();</script>`)
     .split(TEST_DAPP_TAG)
     .join(`${LOOP_TAG}\n    ${TEST_DAPP_TAG}`);
 }

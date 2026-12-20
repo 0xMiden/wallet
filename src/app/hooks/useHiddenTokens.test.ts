@@ -240,10 +240,20 @@ it("reads the new network's set on a rerender, the real path for a network switc
   expect(result.current.isHidden('mtst1old')).toBe(false);
 });
 
-it('returns only what its callers use', async () => {
+it('returns the visibility key of the stored raw ids alongside the hidden-token actions', async () => {
+  storedIds.set(KEY, [SPAM, SPAM_HEX]);
   const { result } = await renderLoaded();
 
-  expect(Object.keys(result.current).sort()).toEqual(['canHide', 'hide', 'isHidden', 'loaded', 'unhide', 'unreadable']);
+  expect(Object.keys(result.current).sort()).toEqual([
+    'canHide',
+    'hide',
+    'isHidden',
+    'loaded',
+    'unhide',
+    'unreadable',
+    'visibilityKey'
+  ]);
+  expect(result.current.visibilityKey).toBe(JSON.stringify([SPAM_HEX, SPAM]));
 });
 
 it('keeps isHidden the same function until the set changes', async () => {

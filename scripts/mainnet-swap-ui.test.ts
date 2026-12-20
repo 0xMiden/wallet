@@ -9,7 +9,9 @@ import {
   resumeSwapAutoAcceptInPage,
   runPreparedSwap,
   cachedSolverRegistry,
-  prepareMainnetSwapReview
+  prepareMainnetSwapReview,
+  stopsPairAmountSearch,
+  swapQuoteRefusal
 } from '../playwright/e2e/helpers/mainnet-swap-ui';
 
 it('selects both tokens on the Command composer without using a second compact selector', async () => {
@@ -214,6 +216,128 @@ describe('read-only preparation versus possibly submitted swaps', () => {
   });
 });
 
+describe('fresh forward swap review retry', () => {
+  const authorizedOffer = 1_010_000n;
+  const authorizedMinimum = 1_009_000n;
+  const expiresAt = 12_000;
+  const belowFloor = { offer: authorizedOffer, minimum: authorizedMinimum - 1n };
+  const runForwardSwap: (
+    prepare: () => Promise<() => Promise<void>>,
+    unspent: () => void,
+    reviewRetryDeadline: number
+  ) => Promise<void> = runPreparedSwap;
+
+  beforeEach(() => {
+    jest.spyOn(Date, 'now').mockReturnValue(expiresAt - 1);
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  function fixture(...reviews: ({ offer: bigint; minimum: bigint } | Error)[]) {
+    const arm = jest.fn();
+    const submit = jest.fn<Promise<void>, []>().mockResolvedValue(undefined);
+    const unspent = jest.fn();
+    const prepare = jest.fn(async () => {
+      const review = reviews.shift();
+      if (review instanceof Error) throw review;
+      const { offer, minimum } = review ?? { offer: authorizedOffer, minimum: authorizedMinimum };
+      validateSwapReview(offer, minimum, authorizedOffer, authorizedMinimum);
+      arm();
+      return submit;
+    });
+    return { arm, submit, unspent, prepare };
+  }
+
+  it('refreshes a same-offer quote below the original floor once before arming', async () => {
+    const { arm, submit, unspent, prepare } = fixture(belowFloor);
+
+    await expect(runForwardSwap(prepare, unspent, expiresAt)).resolves.toBeUndefined();
+    expect(prepare).toHaveBeenCalledTimes(2);
+    expect(arm).toHaveBeenCalledTimes(1);
+    expect(submit).toHaveBeenCalledTimes(1);
+    expect(unspent).not.toHaveBeenCalled();
+  });
+
+  it('reports persistent verified floor drift only after the fresh review is also too low', async () => {
+    const { arm, submit, unspent, prepare } = fixture(belowFloor, belowFloor);
+
+    const result = runForwardSwap(prepare, unspent, expiresAt);
+    await expect(result).rejects.toThrow();
+    expect(prepare).toHaveBeenCalledTimes(2);
+    expect(arm).not.toHaveBeenCalled();
+    expect(submit).not.toHaveBeenCalled();
+    expect(unspent).toHaveBeenCalledTimes(1);
+    await expect(result).rejects.toMatchObject({ name: 'MainnetSwapFloorUnavailable' });
+  });
+
+  it('keeps a failed refresh as its original preparation error', async () => {
+    const failure = new Error('quote transport lost');
+    const { arm, submit, unspent, prepare } = fixture(belowFloor, failure);
+
+    await expect(runForwardSwap(prepare, unspent, expiresAt)).rejects.toBe(failure);
+    expect(prepare).toHaveBeenCalledTimes(2);
+    expect(arm).not.toHaveBeenCalled();
+    expect(submit).not.toHaveBeenCalled();
+    expect(unspent).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not declare persistent floor drift when expiry elapses during the refresh', async () => {
+    const { arm, submit, unspent, prepare } = fixture(belowFloor, belowFloor);
+    const readReview = jest.fn(async () => {
+      if (prepare.mock.calls.length === 1) jest.spyOn(Date, 'now').mockReturnValue(expiresAt);
+      return prepare();
+    });
+
+    await expect(runForwardSwap(readReview, unspent, expiresAt)).rejects.not.toMatchObject({
+      name: 'MainnetSwapFloorUnavailable'
+    });
+    expect(prepare).toHaveBeenCalledTimes(2);
+    expect(arm).not.toHaveBeenCalled();
+    expect(submit).not.toHaveBeenCalled();
+    expect(unspent).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    { name: 'a mismatched offer', review: { ...belowFloor, offer: authorizedOffer + 1n }, deadline: expiresAt },
+    { name: 'a zero minimum', review: { ...belowFloor, minimum: 0n }, deadline: expiresAt },
+    { name: 'an expired authorization', review: belowFloor, deadline: expiresAt - 1 }
+  ])('does not refresh $name', async ({ review, deadline }) => {
+    const { arm, submit, unspent, prepare } = fixture(review);
+
+    await expect(runForwardSwap(prepare, unspent, deadline)).rejects.not.toMatchObject({
+      name: 'MainnetSwapFloorUnavailable'
+    });
+    expect(prepare).toHaveBeenCalledTimes(1);
+    expect(arm).not.toHaveBeenCalled();
+    expect(submit).not.toHaveBeenCalled();
+    expect(unspent).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves the refresh disabled for callers without an explicit deadline', async () => {
+    const { arm, submit, unspent, prepare } = fixture(belowFloor);
+
+    await expect(runPreparedSwap(prepare, unspent)).rejects.not.toMatchObject({ name: 'MainnetSwapFloorUnavailable' });
+    expect(prepare).toHaveBeenCalledTimes(1);
+    expect(arm).not.toHaveBeenCalled();
+    expect(submit).not.toHaveBeenCalled();
+    expect(unspent).toHaveBeenCalledTimes(1);
+  });
+
+  it('never prepares or submits again after an ambiguous submission error', async () => {
+    const { arm, submit, unspent, prepare } = fixture();
+    const failure = new Error('submission response lost');
+    submit.mockRejectedValue(failure);
+
+    await expect(runForwardSwap(prepare, unspent, expiresAt)).rejects.toBe(failure);
+    expect(prepare).toHaveBeenCalledTimes(1);
+    expect(arm).toHaveBeenCalledTimes(1);
+    expect(submit).toHaveBeenCalledTimes(1);
+    expect(unspent).not.toHaveBeenCalled();
+  });
+});
+
 describe('live nightly swap pre-sign boundary', () => {
   it('uses the wallet fill price and 5 bps slippage, rounding down in token base units', () => {
     expect(quotedSwapMinimum(price(), 'a', 'b', 6, 6, 1_010_000n, 1_000_000)).toBe(1_009_444n);
@@ -254,5 +378,274 @@ describe('live nightly swap pre-sign boundary', () => {
     await expect(submit()).rejects.toThrow('transport lost');
     await expect(submit()).rejects.toThrow(/already attempted/);
     expect(submissions).toBe(1);
+  });
+});
+
+describe('prepareMainnetSwapReview order type and readiness gate', () => {
+  const originalDocument = Reflect.get(globalThis, 'document');
+  const fetchMock = jest.fn();
+  const assetA = {
+    faucetId: 'mm1a',
+    hex: 'a',
+    symbol: 'USDCX',
+    decimals: 6,
+    balance: '10000000',
+    usdMicros: '1000000'
+  };
+  const assetB = {
+    faucetId: 'mm1b',
+    hex: 'b',
+    symbol: 'USDT',
+    decimals: 6,
+    balance: '0',
+    usdMicros: '1000000'
+  };
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+    if (originalDocument === undefined) {
+      Reflect.deleteProperty(globalThis, 'document');
+    } else {
+      Reflect.set(globalThis, 'document', originalDocument);
+    }
+  });
+
+  function createReviewFixture({ allowPublicEnable }: { allowPublicEnable: boolean }) {
+    const clicked: string[] = [];
+    let orderType: 'private' | 'public' = 'private';
+    let drawerOpen = false;
+    let autoConsumeOn = true;
+    let expiry: '2m' | '1h' | '1d' | '7d' = '2m';
+    let expiryExpanded = false;
+    let submitEnabled = false;
+    const etaBody = eta();
+
+    jest.spyOn(globalThis, 'fetch').mockImplementation(fetchMock);
+    fetchMock.mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => etaBody
+    });
+
+    Reflect.set(globalThis, 'document', {
+      querySelector: (selector: string) => {
+        if (selector === '[data-testid="command-swap-receive-amount"]') {
+          return { textContent: '1.009444' };
+        }
+        if (selector === '[data-testid="swap-order-type-row"] [data-testid="swap-order-type-tag"]') {
+          return { textContent: orderType === 'public' ? 'Public' : 'Private' };
+        }
+        if (selector === '[data-testid="swap-auto-consume"]') {
+          return {
+            getAttribute: (name: string) => {
+              if (name === 'aria-checked') return autoConsumeOn ? 'true' : 'false';
+              if (name === 'data-state') return autoConsumeOn ? 'checked' : 'unchecked';
+              return null;
+            }
+          };
+        }
+        const presetMatch = selector.match(/^\[data-testid="swap-expiry-preset-(2m|1h|1d|7d)"\]$/);
+        if (presetMatch) {
+          if (!expiryExpanded) return null;
+          return {
+            getAttribute: (attr: string) => (attr === 'aria-checked' ? String(expiry === presetMatch[1]) : null)
+          };
+        }
+        if (selector === '[data-testid="swap-submit"]') {
+          return {
+            disabled: !submitEnabled,
+            getAttribute: () => null
+          };
+        }
+        return null;
+      }
+    });
+
+    const locator = (path: string): any => ({
+      or: () => locator(path),
+      first: () => locator(path),
+      locator: (sub: string) => locator(`${path}/${sub}`),
+      getByTestId: (id: string) => locator(`${path}/${id}`),
+      isVisible: async () => path === 'command-swap-composer' || path === 'swap-order-type-row',
+      isEnabled: async () => path === 'swap-submit' && submitEnabled,
+      waitFor: async ({ state }: { state?: string } = {}) => {
+        if (path === 'transfer-type-drawer' && state === 'visible' && !drawerOpen) {
+          throw new Error('drawer did not open');
+        }
+        if (path === 'transfer-type-drawer' && state === 'hidden' && drawerOpen) {
+          throw new Error('drawer did not close');
+        }
+      },
+      inputValue: async () => '1.01',
+      textContent: async () => '1.009444',
+      evaluate: async (fn: (node: { getAttribute: (name: string) => string | null }) => boolean) =>
+        fn({
+          getAttribute: (name: string) => {
+            if (name === 'aria-checked') return autoConsumeOn ? 'true' : 'false';
+            if (name === 'data-state') return autoConsumeOn ? 'checked' : 'unchecked';
+            return null;
+          }
+        }),
+      click: async () => {
+        clicked.push(path);
+        if (path === 'swap-order-type-row') drawerOpen = true;
+        if (path === 'transfer-type-drawer/transfer-type-public') {
+          orderType = 'public';
+          submitEnabled = allowPublicEnable;
+        }
+        if (path === 'transfer-type-drawer/transfer-type-done') drawerOpen = false;
+        if (path === 'swap-auto-consume') autoConsumeOn = false;
+        if (path === 'swap-expiry-row/button[aria-expanded]') expiryExpanded = !expiryExpanded;
+        const presetMatch = path.match(/^swap-expiry-preset-(2m|1h|1d|7d)$/);
+        if (presetMatch) {
+          if (!expiryExpanded) throw new Error('swap-expiry-row must be expanded before clicking preset');
+          expiry = presetMatch[1] as '2m' | '1h' | '1d' | '7d';
+        }
+      },
+      fill: async () => {}
+    });
+
+    const wallet = {
+      extensionId: 'wallet',
+      page: {
+        goto: jest.fn(),
+        getByTestId: locator,
+        waitForResponse: async () => ({
+          ok: () => true,
+          status: () => 200,
+          url: () =>
+            'https://solver.example/v2/swap-eta?offered_faucet=a&requested_faucet=b&offered_amount=1010000&requested_amount=1009444',
+          json: async () => etaBody
+        }),
+        waitForFunction: async (fn: (arg?: unknown) => boolean, arg?: unknown) => {
+          if (!fn(arg)) throw new Error('waitForFunction condition stayed false');
+        },
+        waitForURL: jest.fn()
+      }
+    };
+
+    return {
+      wallet,
+      clicked,
+      getOrderType: () => orderType,
+      getAutoConsume: () => autoConsumeOn,
+      getExpiry: () => expiry,
+      isExpiryExpanded: () => expiryExpanded
+    };
+  }
+
+  it('switches Private default to Public, turns off auto-consume, selects 7d expiry, and enables swap-submit before arming', async () => {
+    const { wallet, clicked, getOrderType, getAutoConsume, getExpiry } = createReviewFixture({
+      allowPublicEnable: true
+    });
+    const prepared = await Reflect.apply(prepareMainnetSwapReview, undefined, [
+      wallet,
+      'https://solver.example',
+      assetA,
+      assetB,
+      1_010_000n,
+      1_009_000n
+    ]);
+    expect(getOrderType()).toBe('public');
+    expect(getAutoConsume()).toBe(false);
+    expect(getExpiry()).toBe('7d');
+    expect(prepared.minimumReceive).toBe('1009444');
+    expect(clicked).toEqual([
+      'command-swap-composer/send-token-selector',
+      'swap-token-USDCX',
+      'command-swap-composer/command-swap-receive/command-swap-receive-token',
+      'swap-token-USDT',
+      'swap-review-submit',
+      'swap-order-type-row',
+      'transfer-type-drawer/transfer-type-public',
+      'transfer-type-drawer/transfer-type-done',
+      'swap-auto-consume',
+      'swap-expiry-row/button[aria-expanded]',
+      'swap-expiry-preset-7d'
+    ]);
+    await prepared.submit();
+    expect(clicked.at(-1)).toBe('swap-submit');
+  });
+
+  it('leaves swap expiry untouched when 2m is passed explicitly', async () => {
+    const { wallet, clicked, getExpiry, isExpiryExpanded } = createReviewFixture({ allowPublicEnable: true });
+    await Reflect.apply(prepareMainnetSwapReview, undefined, [
+      wallet,
+      'https://solver.example',
+      assetA,
+      assetB,
+      1_010_000n,
+      1_009_000n,
+      () => {},
+      '2m'
+    ]);
+    expect(getExpiry()).toBe('2m');
+    expect(isExpiryExpanded()).toBe(false);
+    expect(clicked).not.toContain('swap-expiry-row/button[aria-expanded]');
+    expect(clicked).not.toContain('swap-expiry-preset-2m');
+  });
+
+  it('throws during preparation so runPreparedSwap marks the attempt unspent when swap-submit stays disabled', async () => {
+    const { wallet } = createReviewFixture({ allowPublicEnable: false });
+    const unspent = jest.fn();
+    await expect(
+      runPreparedSwap(async () => {
+        const prepared = await Reflect.apply(prepareMainnetSwapReview, undefined, [
+          wallet,
+          'https://solver.example',
+          assetA,
+          assetB,
+          1_010_000n,
+          1_009_000n
+        ]);
+        return prepared.submit;
+      }, unspent)
+    ).rejects.toThrow('The wallet refused the live swap review');
+    expect(unspent).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('stopsPairAmountSearch', () => {
+  const refusalFor = (body: object) => {
+    try {
+      validateSwapEta({ ...eta(), ...body }, 'a', 'b', 1_010_000n, 1_009_444n);
+    } catch (error) {
+      return swapQuoteRefusal(error);
+    }
+    throw new Error('Expected quote refusal');
+  };
+
+  it('stops probing larger amounts on illiquid, paused, or unavailable pairs', () => {
+    const illiquid = refusalFor({
+      fillStatus: 'none',
+      reason: 'liquidity',
+      fillableOfferedAmount: '0',
+      fillableRequestedAmount: '0'
+    });
+    const paused = refusalFor({ settlementsRunning: false });
+    const unavailable = refusalFor({
+      priceBand: null,
+      fillStatus: 'none',
+      reason: 'no_market',
+      fillableOfferedAmount: '0',
+      fillableRequestedAmount: '0'
+    });
+    expect(stopsPairAmountSearch(illiquid)).toBe(true);
+    expect(stopsPairAmountSearch(paused)).toBe(true);
+    expect(stopsPairAmountSearch(unavailable)).toBe(true);
+  });
+
+  it('keeps searching when a pair is only off-market or has no refusal', () => {
+    const offMarket = refusalFor({
+      priceBand: 'off_market',
+      fillStatus: 'none',
+      reason: 'price',
+      fillableOfferedAmount: '0',
+      fillableRequestedAmount: '0'
+    });
+    expect(stopsPairAmountSearch(offMarket)).toBe(false);
+    expect(stopsPairAmountSearch({ errorCode: 'quote_price_stale', endpoint: 'inicio_pair_price' })).toBe(false);
+    expect(stopsPairAmountSearch({ errorCode: 'quote_price_clock_skew', endpoint: 'inicio_pair_price' })).toBe(false);
+    expect(stopsPairAmountSearch(undefined)).toBe(false);
   });
 });

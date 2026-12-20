@@ -1,8 +1,11 @@
 import React from 'react';
 
 import { act, fireEvent, render, screen } from '@testing-library/react';
+import jsQR from 'jsqr';
 import { Options } from 'qr-code-styling';
+import qrcode from 'qrcode-generator';
 
+import { parsePrivateKeyPair } from 'lib/miden/guardian/private-key-pair';
 import { reportUserVisibleError } from 'lib/telemetry/user-visible-error';
 
 import { PrivateKeyPair } from './PrivateKeyPair';
@@ -50,6 +53,45 @@ it('renders an exact QR payload first, exposes no secret attribute, and switches
   expect(view.container.querySelectorAll('canvas')).toHaveLength(1);
   view.unmount();
   expect(view.container.innerHTML).toBe('');
+});
+
+it('scans a Falcon key pair within QR capacity and keeps the normal text fields', () => {
+  mockQrOptions.mockClear();
+  const hot = 'ab'.repeat(1281);
+  const evm = 'cd'.repeat(32);
+  const payload = `${hot}:${evm}`;
+  render(<PrivateKeyPair payload={payload} />);
+  expect(mockQrOptions).toHaveBeenCalledWith(
+    expect.objectContaining({
+      data: payload.toUpperCase(),
+      qrOptions: { errorCorrectionLevel: 'M', mode: 'Alphanumeric' }
+    })
+  );
+  const options = mockQrOptions.mock.lastCall![0] as Options;
+  const qr = qrcode(0, options.qrOptions!.errorCorrectionLevel!);
+  qr.addData(options.data!, options.qrOptions!.mode);
+  qr.make();
+
+  const modules = qr.getModuleCount();
+  const pixelsPerModule = 2;
+  const quietZone = 4;
+  const width = (modules + 2 * quietZone) * pixelsPerModule;
+  const pixels = new Uint8ClampedArray(width * width * 4).fill(255);
+  for (let y = 0; y < width; y++) {
+    for (let x = 0; x < width; x++) {
+      const column = Math.floor(x / pixelsPerModule) - quietZone;
+      const row = Math.floor(y / pixelsPerModule) - quietZone;
+      if (row >= 0 && row < modules && column >= 0 && column < modules && qr.isDark(row, column)) {
+        const start = (y * width + x) * 4;
+        pixels.fill(0, start, start + 3);
+      }
+    }
+  }
+  const decoded = jsQR(pixels, width, width);
+  expect(parsePrivateKeyPair(decoded?.data ?? '')).toEqual({ hotPrivateKey: hot, evmPrivateKey: evm });
+  fireEvent.click(screen.getByRole('button', { name: 'showPrivateKeyText' }));
+  expect(screen.getByLabelText('midenHotPrivateKey')).toHaveValue(hot);
+  expect(screen.getByLabelText('evmPrivateKey')).toHaveValue(evm);
 });
 
 it('draws bars and neither the QR, the keys nor the view switch while masked', () => {

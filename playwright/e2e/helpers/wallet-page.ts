@@ -59,6 +59,17 @@ export async function authenticateSpendingLimitChallenge(page: Page, password = 
   await challenge.getByRole('button', { name: 'Continue', exact: true }).click();
 }
 
+export async function fillRecoveryPhraseFields(page: Page, words: readonly string[]): Promise<void> {
+  for (const [index, word] of words.entries()) {
+    try {
+      await page.locator(`#seed-phrase-input-${index}`).fill(word);
+    } catch {
+      // Playwright can include the entered word in the failure call log.
+      throw new Error(`Could not enter recovery phrase word ${index + 1}`);
+    }
+  }
+}
+
 /**
  * Floor for any claim-drain budget when running against the LOCAL stack (#718).
  *
@@ -692,6 +703,8 @@ const MAX_DEVICE_ROLE_ANSWERS = 3;
 export interface GuardianAuthInfo {
   threshold: number;
   signerCommitments: string[];
+  signerSchemes?: Array<'ecdsa' | 'falcon' | null>;
+  guardianScheme?: 'ecdsa' | 'falcon' | null;
   procedureThresholds: Record<string, number>;
   /**
    * Active guardian-operator commitment (`GUARDIAN_SLOT_NAMES.PUBLIC_KEY`) —
@@ -1390,13 +1403,7 @@ export class ChromeWalletPage implements ChromeWalletPageApi {
     }
 
     await this.openImportSeedPhraseScreen();
-
-    for (let i = 0; i < words.length; i++) {
-      // `id="seed-phrase-input-N"` is the component's own stable per-word id
-      // (see ImportSeedPhrase.tsx) — reused as-is rather than adding a
-      // redundant data-testid.
-      await this.page.locator(`#seed-phrase-input-${i}`).fill(words[i]!);
-    }
+    await fillRecoveryPhraseFields(this.page, words);
     await this.page.getByTestId('import-seed-submit').click();
 
     // Extension builds have no hardware-security path (checkHardwareSecurityAvailable

@@ -179,6 +179,7 @@ jest.mock('./transactionUtils', () => ({
   // The real naming, so a label assertion runs the rule the list renders with.
   labelHistoryEntry: jest.requireActual('./transactionUtils').labelHistoryEntry,
   historySecondaryAddressOf: jest.requireActual('./transactionUtils').historySecondaryAddressOf,
+  isUnconfirmedEpochReceive: jest.requireActual('./transactionUtils').isUnconfirmedEpochReceive,
   loadedActivityOneClickTracking: jest.requireActual('./transactionUtils').loadedActivityOneClickTracking,
   resolveConsumeExtraAmounts: (...args: unknown[]) => mockResolveConsumeExtraAmounts(...args)
 }));
@@ -1036,7 +1037,13 @@ describe('History', () => {
       );
       expect(
         mockHistoryViewProps.entries.find((entry: any) => entry.key === 'completed-SWAP-B').paybackClaimStuck
-      ).toEqual({ failedClaimId: 'FAILED-B', reason: 'other' });
+      ).toEqual({
+        failedClaimId: 'FAILED-B',
+        reason: 'other',
+        error: 'Transaction failed',
+        failedAt: 2400,
+        noteIds: ['failed-b-note']
+      });
     } finally {
       where.mockRestore();
       jest.mocked(resolveSwapHistoryProgress).mockImplementation(async () => new Map());
@@ -1556,6 +1563,31 @@ describe('History', () => {
     // Whitespace-only query → filter skipped (all entries retained).
     await doRerender({ searchQuery: '   ' });
     expect(entryKeys().length).toBe(9);
+  });
+
+  it('finds locally attributed dApp activity by the displayed counterparty name', async () => {
+    const base = {
+      accountId: '0xme',
+      displayMessage: 'Transfer',
+      displayIcon: 'SEND',
+      type: 'send',
+      secondaryAccountId: '0xbbb'
+    };
+    const local = { initiatingDappOrigin: 'https://creator.example' };
+    mockGetCompletedTransactions.mockResolvedValueOnce([
+      { ...base, ...local, id: 'local-completed', status: STATUS.Completed, completedAt: 400 },
+      { ...base, id: 'direct-completed', status: STATUS.Completed, completedAt: 300 }
+    ]);
+    mockGetUncompletedTransactions.mockResolvedValueOnce([
+      { ...base, ...local, id: 'local-pending', status: STATUS.Queued, initiatedAt: 500 },
+      { ...base, ...local, id: 'restored-pending', status: STATUS.Queued, initiatedAt: 200, restoredFromBackup: true }
+    ]);
+
+    await renderHistory({
+      searchQuery: 'DeMo MeRchAnT',
+      counterpartyNameOf: (address: string) => (address === '0xbbb' ? 'Demo Merchant' : undefined)
+    });
+    await waitFor(() => expect(entryKeys().sort()).toEqual(['completed-local-completed', 'pending-local-pending']));
   });
 
   it('finds a send by its saved recipient name', async () => {
@@ -3283,6 +3315,42 @@ describe('History near-intents outbound plumbing', () => {
           bridgeDestinationChain: destinationChain,
           oneClickTracking: pendingTracking
         })
+      ])
+    );
+  });
+
+  it('formats queued and completed outbound amounts from the quote asset when faucet scale is unavailable', async () => {
+    const originAsset = { assetId: 'miden-usdc', blockchain: 'miden', symbol: 'MUSDC', decimals: 8 };
+    const inputs = {
+      provider: 'near-intents',
+      destinationAddress: 'destination',
+      oneClick: { direction: 'miden-to-evm', phase: 'processing', originAsset }
+    };
+    const base = {
+      type: 'bridged-send',
+      amount: 125_000_000n,
+      faucetId: 'unresolved',
+      initiatedAt: 1000,
+      displayMessage: 'Bridged send',
+      extraInputs: inputs
+    };
+    mockGetCompletedTransactions.mockResolvedValueOnce([
+      {
+        ...base,
+        id: 'priced-completed',
+        status: STATUS.Completed,
+        completedAt: 3000,
+        extraInputs: { ...inputs, oneClick: { ...inputs.oneClick, phase: 'delivered' } }
+      }
+    ]);
+    mockGetUncompletedTransactions.mockResolvedValueOnce([{ ...base, id: 'priced-pending', status: STATUS.Queued }]);
+
+    await renderHistory();
+    await waitFor(() => expect(mockHistoryViewProps.entries).toHaveLength(2));
+    expect(mockHistoryViewProps.entries).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ key: 'completed-priced-completed', amount: 'fmt(125000000,8)', token: 'MUSDC' }),
+        expect.objectContaining({ key: 'pending-priced-pending', amount: 'fmt(125000000,8)', token: 'MUSDC' })
       ])
     );
   });

@@ -1,18 +1,11 @@
 /**
- * Native plugin path for the secure-hot-key facade. iOS landed in Phase 4a of
- * the 3-key migration (Secure Enclave-wrapped k256 secret); Android landed in
- * Phase 4b (Android Keystore RSA-OAEP-wrapped k256 secret, StrongBox-preferred).
- * Both platforms register the same `HotKey` Capacitor plugin with an identical
- * wire format: ciphertext is "<b64-tag>:<b64-payload>" and the signature is
- * `0x<r||s||v>` (65 bytes hex), so this wrapper is platform-agnostic past the
- * isMobile gate.
- *
- * Native side returns only ciphertext + raw k256 publicKeyHex (the wrap blob
- * embeds its own tag). The commitmentHex needed by MultisigClient.create is
- * derived here via the SDK so the GeneratedHotKey shape matches jsFallback.
+ * Native iOS and Android use the same HotKey bridge. The ciphertext contains
+ * a wrapper tag and, for Falcon, a scheme prefix. Both platforms return
+ * untagged SDK public key and signature bytes.
  */
 
 import { isAndroid, isIOS } from 'lib/platform';
+import type { AuthScheme } from 'lib/shared/types';
 
 import { commitmentFromPublicKeyHex } from './commitment';
 import { markHotKeyFailure } from './failure';
@@ -36,10 +29,31 @@ async function pluginCall<T>(call: () => Promise<T>): Promise<T> {
   }
 }
 
-export async function generateHotKey(): Promise<GeneratedHotKey> {
+export function generateHotKey(
+  scheme: AuthScheme = 'ecdsa',
+  wrapWasm?: <T>(op: () => Promise<T>) => Promise<T>
+): Promise<GeneratedHotKey> {
+  return wrapHotKey(scheme, undefined, wrapWasm);
+}
+
+export function importHotKey(secretKeyHex: string, scheme: 'falcon'): Promise<GeneratedHotKey> {
+  return wrapHotKey(scheme, secretKeyHex);
+}
+
+async function wrapHotKey(
+  scheme: AuthScheme,
+  secretKeyHex?: string,
+  wrapWasm?: <T>(op: () => Promise<T>) => Promise<T>
+): Promise<GeneratedHotKey> {
   assertMobile();
 
-  const { ciphertext, publicKeyHex, strongBoxError } = await pluginCall(() => HotKey.generateHotKey());
+  const { ciphertext, publicKeyHex, strongBoxError } = await pluginCall(() => {
+    if (scheme === 'ecdsa') return HotKey.generateHotKey();
+    return HotKey.generateHotKey(secretKeyHex === undefined ? { scheme } : { scheme, secretKeyHex });
+  });
+  if (scheme === 'falcon' && !ciphertext.startsWith('falcon:')) {
+    throw new Error('Native plugin returned an invalid Falcon hot-key envelope');
+  }
   if (strongBoxError) {
     // The key works (TEE-backed), but a present StrongBox failed to produce
     // one — surface the report prompt with the raw error without failing the
@@ -51,7 +65,9 @@ export async function generateHotKey(): Promise<GeneratedHotKey> {
       console.warn('[secure-hot-key] failed to surface StrongBox degradation prompt:', reportError);
     }
   }
-  const commitmentHex = await commitmentFromPublicKeyHex(publicKeyHex);
+  const commitmentHex = wrapWasm
+    ? await wrapWasm(() => commitmentFromPublicKeyHex(publicKeyHex, scheme))
+    : await commitmentFromPublicKeyHex(publicKeyHex, scheme);
   return { ciphertext, publicKeyHex, commitmentHex };
 }
 
@@ -71,6 +87,18 @@ export async function deleteHotKey(ciphertext: string): Promise<void> {
   assertMobile();
 
   await pluginCall(() => HotKey.deleteHotKey({ ciphertext }));
+}
+
+/**
+ * Ask the native plugin for the blob to store for this key. The result is the input when the
+ * key is already in the current wrap format. This is not a transaction step, so a failure
+ * gets no device-key mark.
+ */
+export async function rewrapHotKey(ciphertext: string): Promise<string> {
+  assertMobile();
+
+  const result = await HotKey.rewrapHotKey({ ciphertext });
+  return result.ciphertext;
 }
 
 export async function revealHotKey(ciphertext: string, approval?: string): Promise<string> {

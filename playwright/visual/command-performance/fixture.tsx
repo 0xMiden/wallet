@@ -83,6 +83,19 @@ export const PERFORMANCE_CASES: Record<string, PerformanceResult> = {
     ],
     notes: [{ kind: 'historyStart', at: at(2, 14) }]
   },
+  steep_drop: {
+    ...base,
+    mode: 'value',
+    startMs: at(10, 1),
+    endMs: at(11, 2),
+    startValue: 4000,
+    endValue: 3000,
+    change: -1000,
+    series: Array.from({ length: 32 }, (_, index) => ({
+      at: at(10, 1) + index * DAY,
+      value: index < 16 ? 4000 : 3000
+    }))
+  },
   testnet: {
     ...base,
     mode: 'amounts',

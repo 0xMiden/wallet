@@ -295,11 +295,11 @@ export interface UsdcxBalanceSnapshotRow {
   blockNumber: string;
 }
 
-/** Circle's mint that paid a USDCx burn, as the wallet recorded it: base units and the block as decimal strings. */
+/** The Circle payout the wallet recorded and any details saved by older wallets. */
 export interface UsdcxPayoutRow {
-  transactionHash: string;
-  blockNumber: string;
-  value: string;
+  transactionHash?: string;
+  blockNumber?: string;
+  value?: string;
 }
 
 export interface UsdcxBurnRow {
@@ -308,14 +308,14 @@ export interface UsdcxBurnRow {
   /** 'pending' | 'consuming' | 'confirmed' | 'discarded'. */
   phase: string;
   lastError?: string;
-  /** Read before the burn was queued (usdcx/burn.ts). */
+  /** Read by older wallets before the burn was queued. */
   destinationBalanceBefore?: UsdcxBalanceSnapshotRow;
   /** The balance that met the expected payout: how the wallet confirmed a burn before it read the payout mint. */
   destinationBalanceConfirmed?: UsdcxBalanceSnapshotRow;
-  /** The payout mint whose transaction carries the burn note id: the wallet's own destination confirmation. */
+  /** The wallet's saved Circle confirmation. */
   payout?: UsdcxPayoutRow;
-  /** The last payout-chain block the wallet's scan for that mint covered. */
-  payoutScannedBlock?: string;
+  /** The latest revision from the Miden withdrawal lookup. */
+  withdrawalRevision?: number;
   attemptCount?: number;
   lastAttemptBlockNum?: number;
 }
@@ -465,9 +465,9 @@ function payoutOf(source: JsonObject | undefined): UsdcxPayoutRow | undefined {
   const transactionHash = stringField(source, 'transactionHash');
   const blockNumber = stringField(source, 'blockNumber');
   const value = stringField(source, 'value');
-  return transactionHash !== undefined && blockNumber !== undefined && value !== undefined
-    ? { transactionHash, blockNumber, value }
-    : undefined;
+  if (!source) return;
+  if (blockNumber !== undefined && value !== undefined) return { transactionHash, blockNumber, value };
+  return transactionHash === undefined ? {} : { transactionHash };
 }
 
 function usdcxBurnOf(source: JsonObject | undefined): UsdcxBurnRow | undefined {
@@ -483,7 +483,7 @@ function usdcxBurnOf(source: JsonObject | undefined): UsdcxBurnRow | undefined {
     destinationBalanceBefore: balanceSnapshotOf(objectField(source, 'destinationBalanceBefore')),
     destinationBalanceConfirmed: balanceSnapshotOf(objectField(source, 'destinationBalanceConfirmed')),
     payout: payoutOf(objectField(source, 'payout')),
-    payoutScannedBlock: stringField(source, 'payoutScannedBlock'),
+    withdrawalRevision: numberField(objectField(source, 'withdrawal'), 'revision'),
     attemptCount: numberField(source, 'attemptCount'),
     lastAttemptBlockNum: numberField(source, 'lastAttemptBlockNum')
   };
@@ -907,7 +907,7 @@ export async function bridgeOutUsdcx(wallet: Wallet, opts: BridgeOutUsdcxOptions
   const payout = usdcxPayoutRowsText(payoutChain.chainId, opts.amount);
   const routeFees = enText('usdcxMidenFees', { symbol: opts.nativeSymbol });
   const sponsorshipFee = enText('usdcxSponsorshipFee', { symbol: opts.nativeSymbol });
-  const notice = enText('usdcxWithdrawalNotice');
+  const notice = enText('usdcxCircleWithdrawalNotice');
   const rowsBefore = new Set((await readBridgedSendRows(page)).map(row => row.id));
   fs.mkdirSync(opts.screenshotDir, { recursive: true });
 

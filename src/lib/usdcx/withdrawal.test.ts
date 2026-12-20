@@ -78,12 +78,12 @@ describe('USDCx withdrawal encoding', () => {
   );
 
   it('requires the configured faucet, testnet, positive amount, and a testnet destination chain id', () => {
-    // 5 USDCx, the minimum burn.
-    expect(() => validateUsdcxWithdrawal(USDCX_FAUCET_ID_BECH32, 5042002, 5_000_000n)).not.toThrow();
+    // Arc and the L2 destinations accept the wallet minimum.
+    expect(() => validateUsdcxWithdrawal(USDCX_FAUCET_ID_BECH32, 5042002, 1_000_000n)).not.toThrow();
     // Sepolia, Base Sepolia and Arbitrum Sepolia are direct-payout destinations of the burn.
     expect(() => validateUsdcxWithdrawal(USDCX_FAUCET_ID_BECH32, 11155111, 5_000_000n)).not.toThrow();
-    expect(() => validateUsdcxWithdrawal(USDCX_FAUCET_ID_BECH32, 84532, 5_000_000n)).not.toThrow();
-    expect(() => validateUsdcxWithdrawal(USDCX_FAUCET_ID_BECH32, 421614, 5_000_000n)).not.toThrow();
+    expect(() => validateUsdcxWithdrawal(USDCX_FAUCET_ID_BECH32, 84532, 1_000_000n)).not.toThrow();
+    expect(() => validateUsdcxWithdrawal(USDCX_FAUCET_ID_BECH32, 421614, 1_000_000n)).not.toThrow();
     expect(() => validateUsdcxWithdrawal('another-faucet', 5042002, 1n)).toThrow('usdcxUnsupportedFaucet');
     // Mainnet destinations are configured but not offered while withdrawals are testnet-only.
     expect(() => validateUsdcxWithdrawal(USDCX_FAUCET_ID_BECH32, 1, 1n)).toThrow('usdcxInvalidDestination');
@@ -95,8 +95,8 @@ describe('USDCx withdrawal encoding', () => {
   });
 
   it('refuses a burn below the minimum, naming it, and takes a larger faucet minimum', () => {
-    expect(() => validateUsdcxWithdrawal(USDCX_FAUCET_ID_BECH32, 5042002, 4_999_999n)).toThrow(
-      expect.objectContaining({ translationKey: 'usdcxBelowMinimumBurn', values: { amount: '5' } })
+    expect(() => validateUsdcxWithdrawal(USDCX_FAUCET_ID_BECH32, 5042002, 999_999n)).toThrow(
+      expect.objectContaining({ translationKey: 'usdcxBelowMinimumBurn', values: { amount: '1' } })
     );
     expect(() => validateUsdcxWithdrawal(USDCX_FAUCET_ID_BECH32, 5042002, 6_000_000n, 7_500_000n)).toThrow(
       expect.objectContaining({ translationKey: 'usdcxBelowMinimumBurn', values: { amount: '7.5' } })
@@ -105,15 +105,25 @@ describe('USDCx withdrawal encoding', () => {
   });
 
   it('keeps the mandatory burn floor in the helper when an explicit minimum is lower', () => {
-    expect(usdcxMinimumBurnShortfall(5_000_000n, 1n)).toBeUndefined();
-    expect(usdcxMinimumBurnShortfall(4_999_999n, 1n)).toEqual({ amount: '5' });
+    expect(usdcxMinimumBurnShortfall(1_000_000n, 1n)).toBeUndefined();
+    expect(usdcxMinimumBurnShortfall(999_999n, 1n)).toEqual({ amount: '1' });
   });
 
   it('keeps the mandatory burn floor in the validator when an explicit minimum is lower', () => {
-    expect(() => validateUsdcxWithdrawal(USDCX_FAUCET_ID_BECH32, 5042002, 5_000_000n, 1n)).not.toThrow();
-    expect(() => validateUsdcxWithdrawal(USDCX_FAUCET_ID_BECH32, 5042002, 4_999_999n, 1n)).toThrow(
-      expect.objectContaining({ translationKey: 'usdcxBelowMinimumBurn', values: { amount: '5' } })
+    expect(() => validateUsdcxWithdrawal(USDCX_FAUCET_ID_BECH32, 5042002, 1_000_000n, 1n)).not.toThrow();
+    expect(() => validateUsdcxWithdrawal(USDCX_FAUCET_ID_BECH32, 5042002, 999_999n, 1n)).toThrow(
+      expect.objectContaining({ translationKey: 'usdcxBelowMinimumBurn', values: { amount: '1' } })
     );
+  });
+
+  it.each([1_000_000n, 1_500_000n])('requires more than the Ethereum fee allowance for %s base units', amount => {
+    expect(() => validateUsdcxWithdrawal(USDCX_FAUCET_ID_BECH32, 11155111, amount)).toThrow(
+      expect.objectContaining({
+        translationKey: 'usdcxSendMoreThanPayoutFee',
+        values: { amount: '1.5', network: 'Sepolia' }
+      })
+    );
+    expect(() => validateUsdcxWithdrawal(USDCX_FAUCET_ID_BECH32, 11155111, 1_500_001n)).not.toThrow();
   });
 
   it('offers withdrawals on testnet only, whatever the token', () => {

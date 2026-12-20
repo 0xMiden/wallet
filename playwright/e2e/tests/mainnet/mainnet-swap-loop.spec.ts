@@ -36,21 +36,26 @@ import {
   swapValue,
   realizedSwapLoss,
   SWAP_LOSS_CAP,
+  SWAP_MIN_BASE_UNITS,
   SWAP_TX_FEE_MULTIPLE,
+  SwapRouteOutsideLimits,
   type SwapLoopPlan
 } from '../../helpers/mainnet-swap-plan';
 import {
+  MainnetSwapFloorUnavailable,
   prepareMainnetSwapReview,
   readLiveSwapLeg,
   swapDisplayAmount,
   runPreparedSwap,
   cachedSolverRegistry,
   recordTerminalRouteRefusal,
+  stopsPairAmountSearch,
   swapQuoteRefusal
 } from '../../helpers/mainnet-swap-ui';
 import { exportPublicInputNote } from '../../helpers/swap';
 import { AUDITED_HELD_SWAP, closeSwapHeldDust } from '../../helpers/mainnet-swap-held';
 import { sanitizedErrorCause } from '../../../../scripts/mainnet-log-tail.mjs';
+import { publishVerifiedForwardUnspent } from '../../../../scripts/mainnet-swap-forward-unspent.mjs';
 import { getEnvironmentConfig } from '../../config/environments';
 import {
   assertRecoveryOfferMeetsWalletMinimum,
@@ -226,12 +231,13 @@ async function prepare(
   wallet: GuardianAwareWalletPage,
   runId: string,
   live: Awaited<ReturnType<typeof registry>>
-): Promise<MainnetSwapCheckpoint> {
+): Promise<MainnetSwapCheckpoint | undefined> {
   const allowance = remainingMainnetLoopBudget(runId, 'swap', []);
+  const feesUsd = swapValue(holding(live.native), 6n * SWAP_TX_FEE_MULTIPLE * live.baseFee);
   const candidates: Array<{ plan: SwapLoopPlan; offer: SavedSwapHolding; request: SavedSwapHolding }> = [];
-  const reportQuotes = Boolean(process.env.E2E_WALLET_REPORT_INVOCATION);
   const refusals: NonNullable<ReturnType<typeof swapQuoteRefusal>>[] = [];
   let attempts = 0;
+  let excludedByRouteLimits = 0;
   for (const pair of live.pairs) {
     for (const direction of [pair.faucetIds, [...pair.faucetIds].reverse()]) {
       const offer = live.tokens.find(token => token.hex === direction[0]);
@@ -241,16 +247,21 @@ async function prepare(
       if (!amounts.length) console.log(`Swap ${offer.symbol}/${request.symbol} skipped: no search amount fits`);
       for (const amount of amounts) {
         attempts++;
+        // Even an unexpected zero-value fill must fit the remaining allowance.
+        if (swapValue(holding(offer), amount) + feesUsd > allowance) {
+          excludedByRouteLimits++;
+          continue;
+        }
         try {
           const forward = await readLiveSwapLeg(live.service, offer, request, amount);
           const intermediateFees =
             request.faucetId === live.native.faucetId ? 2n * SWAP_TX_FEE_MULTIPLE * live.baseFee : 0n;
-          const reverse = await readLiveSwapLeg(
-            live.service,
-            request,
-            offer,
-            forward.minimumReceive - intermediateFees
-          );
+          const reverseAmount = forward.minimumReceive - intermediateFees;
+          if (reverseAmount < SWAP_MIN_BASE_UNITS || swapValue(holding(request), reverseAmount, false) < 1_000_000n) {
+            excludedByRouteLimits++;
+            continue;
+          }
+          const reverse = await readLiveSwapLeg(live.service, request, offer, reverseAmount);
           const plan = planMainnetSwapLoop({
             forward,
             reverse,
@@ -258,24 +269,20 @@ async function prepare(
             baseFee: live.baseFee,
             recoveryTxs: 2n
           });
-          // Bound even an unexpected zero-value fill, not just the quoted spread.
-          if (
-            plan.worstCaseLossUsdMicros > allowance ||
-            swapValue(holding(offer), amount) +
-              swapValue(holding(live.native), 6n * SWAP_TX_FEE_MULTIPLE * live.baseFee) >
-              allowance
-          ) {
-            console.log(`Swap candidate ${offer.symbol}/${request.symbol} ${amount} skipped: over the allowance`);
+          if (plan.worstCaseLossUsdMicros > allowance) {
+            excludedByRouteLimits++;
             continue;
           }
           candidates.push({ plan, offer, request });
           break;
         } catch (error) {
-          const refusal = reportQuotes ? swapQuoteRefusal(error) : undefined;
+          if (error instanceof SwapRouteOutsideLimits) excludedByRouteLimits++;
+          const refusal = swapQuoteRefusal(error);
           if (refusal) refusals.push(refusal);
           console.log(
             `Swap candidate ${offer.symbol}/${request.symbol} ${amount} refused: ${error instanceof Error ? error.message : String(error)}`
           );
+          if (stopsPairAmountSearch(refusal)) break;
         }
       }
     }
@@ -283,9 +290,8 @@ async function prepare(
   const chosen = chooseMainnetSwapLoop(candidates.map(candidate => candidate.plan));
   const candidate = candidates.find(entry => entry.plan === chosen);
   if (!chosen || !candidate) {
-    // A speculative route refusal is diagnostic only when it explains every evaluated candidate.
-    recordTerminalRouteRefusal(observeSwap('forward'), attempts, refusals);
-    throw new Error('No funded two-way mainnet swap fits both $1 minima, reserves and the $2 safety cap');
+    if (recordTerminalRouteRefusal(observeSwap('forward'), attempts, refusals, excludedByRouteLimits)) return;
+    throw new Error('Could not qualify all mainnet swap candidates or find a safe funded route');
   }
   if (Date.now() - Date.parse(live.prices.pricesUpdatedAt) > 5 * 60_000)
     throw new Error('USD valuations expired during route selection');
@@ -888,6 +894,18 @@ async function submitAuthorizedSwap(
     )
   )
     throw new Error('A new unaccounted order exists; refusing to sign');
+  const authorizationExpiresAt = mainnetSwapRequestExpiresAt(authorized, leg);
+  const reviewRetryDeadline =
+    leg === 'forward' &&
+    canary === undefined &&
+    process.env.MAINNET_SWAP_MODE === 'forward' &&
+    authorized.phase === 'forward-authorized' &&
+    authorized.sourceRunId === process.env.GITHUB_RUN_ID &&
+    authorized.authorizationRunId === authorized.sourceRunId &&
+    authorized.recoveredRunId === undefined &&
+    authorized.forwardRequestAuthority === undefined
+      ? authorizationExpiresAt
+      : undefined;
   return runPreparedSwap(
     async () => {
       const snapshot = await registry(walletB);
@@ -905,7 +923,7 @@ async function submitAuthorizedSwap(
         throw new Error('Balances changed since swap authorization');
       if (snapshot.baseFee > BigInt(authorized.baseFee))
         throw new Error('Native fee increased beyond the authorization');
-      if (leg === 'forward' && Date.now() - Date.parse(authorized.pricedAt) > 5 * 60_000)
+      if (leg === 'forward' && Date.now() >= authorizationExpiresAt)
         throw new Error('Forward authorization USD prices expired');
       const offered = leg === 'forward' ? authorized.offer : authorized.request;
       const requested = leg === 'forward' ? authorized.request : authorized.offer;
@@ -926,6 +944,8 @@ async function submitAuthorizedSwap(
         minimum: nightlyAmount(requested, BigInt(reviewed.minimumReceive))
       });
       canary?.beforeSpend();
+      if (reviewRetryDeadline !== undefined && Date.now() >= reviewRetryDeadline)
+        throw new Error('Forward authorization USD prices expired');
       const handle = await armMainnetSendAuthorization(
         walletB.page,
         {
@@ -935,7 +955,7 @@ async function submitAuthorizedSwap(
           amount: amount.toString(),
           requestedFaucetId: requested.hex,
           requestedAmount: reviewed.minimumReceive,
-          expiresAt: Math.min(mainnetSwapRequestExpiresAt(authorized, leg), canary?.slotEnd ?? Infinity)
+          expiresAt: Math.min(authorizationExpiresAt, canary?.slotEnd ?? Infinity)
         },
         canary !== undefined
       );
@@ -1017,7 +1037,8 @@ async function submitAuthorizedSwap(
         authorized.phase = leg === 'forward' ? 'unspent' : 'forward-settled';
         persist(authorized);
       }
-    }
+    },
+    reviewRetryDeadline
   );
 }
 
@@ -1200,13 +1221,19 @@ test(testTitle, async ({ walletB }) => {
     if (mainnetSwapNextAction(state) !== 'prepare')
       throw new Error('Previous principal is unresolved; refusing a new forward swap');
     const prepareTiming = nightlyDuration();
-    state = await prepare(walletB, runId, await registry(walletB));
-    persist(state);
-    observeSwap('forward', state)(
+    const authorized = await prepare(walletB, runId, await registry(walletB));
+    if (!authorized) {
+      if (process.env.GITHUB_ENV) appendFileSync(process.env.GITHUB_ENV, `MAINNET_SWAP_NO_FIT_RUN_ID=${runId}\n`);
+      test.skip(true, 'No solver round trip met the original quote and spending limits');
+      return;
+    }
+    persist(authorized);
+    if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, 'authorized=true\n');
+    observeSwap('forward', authorized)(
       {
         outcome: 'prepared',
-        offered: nightlyAmount(state.offer, BigInt(state.principal)),
-        minimum: nightlyAmount(state.request, BigInt(state.forwardMinimum))
+        offered: nightlyAmount(authorized.offer, BigInt(authorized.principal)),
+        minimum: nightlyAmount(authorized.request, BigInt(authorized.forwardMinimum))
       },
       { key: 'preparation', origin: 'wallet_assertion', status: 'passed', ...prepareTiming() }
     );
@@ -1245,7 +1272,7 @@ test(testTitle, async ({ walletB }) => {
     if (await closeHeldDust(walletB, state, runId)) return;
     if (process.env.MAINNET_SWAP_PRIOR_FORWARD_UNSPENT === 'true') {
       if (
-        state.sourceRunId !== '45118679621' ||
+        !['45118679621', '48937151251', '49134684242', '49221248529'].includes(state.sourceRunId) ||
         state.authorizationRunId !== state.sourceRunId ||
         state.phase !== 'forward-authorized' ||
         state.paidFees !== '0' ||
@@ -1254,14 +1281,14 @@ test(testTitle, async ({ walletB }) => {
         state.forwardOrderId ||
         state.reverseOrderId
       )
-        throw new Error('Audited cancelled Swap checkpoint no longer matches');
+        throw new Error('Audited Swap checkpoint no longer matches');
       const live = await balances(walletB, state);
       if (
         live.offer !== BigInt(state.offer.balance) ||
         live.request !== BigInt(state.request.balance) ||
         live.native !== BigInt(state.native.balance)
       )
-        throw new Error('Audited cancelled Swap custody changed');
+        throw new Error('Audited Swap custody changed');
       state.phase = 'unspent';
       persist(state);
       return;
@@ -1321,7 +1348,15 @@ test(testTitle, async ({ walletB }) => {
   const leg = mode === 'forward' ? 'forward' : 'reverse';
   if (state.phase !== `${leg}-authorized` || state.authorizationRunId !== runId)
     throw new Error('This run has no authorization to submit that swap leg');
-  const live = await submitAuthorizedSwap(walletB, state, leg);
+  const live = await submitAuthorizedSwap(walletB, state, leg).catch(async (error: unknown) => {
+    if (mode !== 'forward' || !(error instanceof MainnetSwapFloorUnavailable)) throw error;
+    const gate = process.env.MAINNET_SWAP_SDK_GATE;
+    if (!gate) throw new Error('Missing exact SDK swap authorization upload gate');
+    await publishVerifiedForwardUnspent(STATE_PATH, gate, runId);
+    test.skip(true, 'No solver quote held the original minimum');
+    return undefined;
+  });
+  if (!live) return;
   const result = await settle(walletB, state, leg);
   if (leg === 'forward') await authorizeReturn(state, runId, live, result);
   else completeReturn(state, result);

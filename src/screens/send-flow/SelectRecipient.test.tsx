@@ -159,11 +159,16 @@ describe('SelectRecipient', () => {
     expect(addContactAnchorRef.current).toBe(screen.getByRole('button', { name: 'addToContactsPrompt' }));
   });
 
-  it('hides the placeholder while the recipient field is focused, as the other text fields do', () => {
+  it('keeps the prompt while the recipient field is focused, with a blinking caret before it while empty', () => {
     renderRecipient({ onScan: jest.fn() });
     const field = screen.getByTestId('send-recipient-input');
-    expect(field).toHaveClass('focus:placeholder:text-transparent');
+    expect(field).not.toHaveClass('focus:placeholder:text-transparent');
     expect(field).toHaveAttribute('placeholder');
+    // Idle and empty: a decorative caret sits before the prompt.
+    expect(document.querySelector('span[aria-hidden="true"].bg-accent-send')).toBeInTheDocument();
+    // Focused and still empty, it stays: iOS draws no caret over a placeholder.
+    fireEvent.focus(field);
+    expect(document.querySelector('span[aria-hidden="true"].bg-accent-send')).toBeInTheDocument();
   });
 
   it('uses the chain-aware address placeholder and leaves unknown recipients plain', () => {
@@ -173,20 +178,25 @@ describe('SelectRecipient', () => {
     // be English literals held in a `const`, which `lint:i18n` cannot see (it only reads JSX).
     expect(screen.getByTestId('send-recipient-input')).toHaveAttribute('placeholder', 'sendRecipientPlaceholder');
     expect(screen.queryByTestId('send-recipient-avatar')).not.toBeInTheDocument();
-    expect(screen.queryByText('scanQrTitle')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'scanQrTitle' })).not.toBeInTheDocument();
   });
 
   it('shows Scan QR code with extracted icons and compact action pills while the address field is empty', () => {
     renderRecipient({ onScan: jest.fn() });
 
-    expect(screen.getByText('scanQrTitle')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'scanQrTitle' })).toBeInTheDocument();
     expect(screen.getByTestId('send-address-book-icon')).toBeInTheDocument();
-    expect(screen.getByTestId('send-scan-icon')).toBeInTheDocument();
+    expect(screen.getByTestId('send-scan')).toBeInTheDocument();
     // Both pills are the app's shared Pill, so they are the same height, padding and type
     // scale as every other chip (the network chip beside them included).
-    for (const label of ['addressBook', 'scanQrTitle']) {
-      expect(screen.getByText(label).closest('button')).toHaveClass('h-8', 'px-3', 'rounded-full', 'text-pill');
-    }
+    expect(screen.getByText('addressBook').closest('button')).toHaveClass('h-8', 'px-3', 'rounded-full', 'text-pill');
+    // Scan is the same pill with only its QR icon, named for assistive tech by its label.
+    expect(screen.getByRole('button', { name: 'scanQrTitle' })).toHaveClass(
+      'h-8',
+      'aspect-square',
+      'px-0',
+      'rounded-full'
+    );
   });
 
   it('shows the saved contact identity when a recipient name is provided', () => {
@@ -322,10 +332,53 @@ describe('SelectRecipient', () => {
 
 describe('SelectRecipient — recent recipients', () => {
   const RECENTS = [
-    { address: 'mtst1recent_alice', name: 'Alice', chain: 'miden' as const },
-    { address: ETH_ADDRESS, chain: 'ethereum' as const, networkName: 'Sepolia' },
-    { address: '0x1111111111111111111111111111111111111111', chain: 'ethereum' as const }
+    { address: 'mtst1recent_alice', name: 'Alice', chain: 'miden' as const, sendCount: 4 },
+    { address: ETH_ADDRESS, chain: 'ethereum' as const, networkName: 'Sepolia', sendCount: 1 },
+    { address: '0x1111111111111111111111111111111111111111', chain: 'ethereum' as const, sendCount: 0 }
   ];
+
+  it('marks the first row as the last address sent to and counts the sends of each row', () => {
+    renderRecipient({ recents: RECENTS });
+
+    const rows = screen.getAllByTestId('send-recent-recipient');
+    expect(screen.getAllByTestId('send-recent-last-sent')).toHaveLength(1);
+    expect(rows[0]).toContainElement(screen.getByTestId('send-recent-last-sent'));
+    expect(rows[0]).toHaveAttribute(
+      'aria-label',
+      'Alice, recentRecipientLastSent, mtst1recent_alice, recentRecipientSendCountPlural'
+    );
+    // The test `t` returns the key, so the plural label is its key; a row with no counted send has no badge.
+    const countBadges = screen.getAllByTestId('send-recent-send-count');
+    expect(countBadges.map(el => el.textContent)).toEqual([
+      'recentRecipientSendCountPlural',
+      'recentRecipientSendCountOne'
+    ]);
+    // The count pill sits inside a bg-fill card, so it uses bg-page rather than blending into bg-fill.
+    expect(countBadges[0]).toHaveClass('bg-page', 'border-hairline', 'text-muted');
+    expect(rows[2]!.querySelector('[data-testid="send-recent-send-count"]')).toBeNull();
+  });
+
+  it('never marks a failed-only row with sendCount 0 as Last sent', () => {
+    renderRecipient({
+      recents: [
+        { address: '0x1111111111111111111111111111111111111111', chain: 'ethereum', sendCount: 0 },
+        { address: 'mtst1recent_alice', name: 'Alice', chain: 'miden', sendCount: 2 }
+      ]
+    });
+
+    const rows = screen.getAllByTestId('send-recent-recipient');
+    expect(screen.getAllByTestId('send-recent-last-sent')).toHaveLength(1);
+    expect(rows[0]!.querySelector('[data-testid="send-recent-last-sent"]')).toBeNull();
+    expect(rows[1]).toContainElement(screen.getByTestId('send-recent-last-sent'));
+  });
+
+  it('omits Last sent when every recent row has sendCount 0', () => {
+    renderRecipient({
+      recents: [{ address: '0x1111111111111111111111111111111111111111', chain: 'ethereum', sendCount: 0 }]
+    });
+
+    expect(screen.queryByTestId('send-recent-last-sent')).not.toBeInTheDocument();
+  });
 
   it('lists recents with names, a network badge per row and a network fallback, and fills on tap', () => {
     const onSelectRecent = jest.fn();
@@ -354,9 +407,9 @@ describe('SelectRecipient — recent recipients', () => {
   it('names the chain of a Solana, Bitcoin or NEAR recent, with no network badge', () => {
     renderRecipient({
       recents: [
-        { address: SOLANA_ADDRESS, chain: 'solana', networkName: 'Solana (config)' },
-        { address: 'bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq', chain: 'bitcoin' },
-        { address: 'alice.near', chain: 'near' }
+        { address: SOLANA_ADDRESS, chain: 'solana', networkName: 'Solana (config)', sendCount: 1 },
+        { address: 'bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq', chain: 'bitcoin', sendCount: 1 },
+        { address: 'alice.near', chain: 'near', sendCount: 1 }
       ]
     });
 
@@ -673,7 +726,7 @@ describe('SelectRecipient user-visible errors', () => {
         <Owner />
       </MotionConfig>
     );
-    fireEvent.click(screen.getByTestId('send-scan-icon').closest('button')!);
+    fireEvent.click(screen.getByTestId('send-scan'));
     await settleMotion();
     expect(screen.getByText('cameraPermissionDenied')).toBeVisible();
 
@@ -713,5 +766,35 @@ describe('SelectRecipient user-visible errors', () => {
 
     expect(screen.queryByText('invalidMidenAccountId')).not.toBeInTheDocument();
     expect(reportUserVisibleError).not.toHaveBeenCalled();
+  });
+});
+
+// The idle caret blinks on the compositor: one animation for as long as the caret is shown.
+describe('SelectRecipient idle caret', () => {
+  const originalAnimate = HTMLElement.prototype.animate;
+  const cancel = jest.fn();
+  const animate = jest.fn(() => ({ cancel }) as unknown as Animation);
+
+  beforeEach(() => {
+    animate.mockClear();
+    cancel.mockClear();
+    HTMLElement.prototype.animate = animate;
+  });
+  afterEach(() => {
+    HTMLElement.prototype.animate = originalAnimate;
+  });
+
+  it('starts one blink however often the empty field re-renders, and stops it once an address is typed', () => {
+    const props = baseRecipientProps();
+    const { rerender } = render(<SelectRecipient {...props} />);
+    rerender(<SelectRecipient {...props} />);
+    rerender(<SelectRecipient {...props} />);
+    rerender(<SelectRecipient {...props} />);
+
+    expect(animate).toHaveBeenCalledTimes(1);
+    expect(cancel).not.toHaveBeenCalled();
+
+    rerender(<SelectRecipient {...props} address="m" />);
+    expect(cancel).toHaveBeenCalledTimes(1);
   });
 });

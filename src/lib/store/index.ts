@@ -381,6 +381,8 @@ export const useWalletStore = create<WalletStore>()(
         settings: state.settings,
         ownMnemonic: state.ownMnemonic,
         seedPhraseStatus: state.seedPhraseStatus,
+        storageUnavailable: state.storageUnavailable,
+        storageFailure: state.storageFailure,
         isInitialized: true,
         lastSyncedAt: Date.now()
       });
@@ -628,10 +630,11 @@ export const useWalletStore = create<WalletStore>()(
     updateSettings: async newSettings => {
       const { settings } = get();
       const prevSettings = settings;
+      const optimisticSettings = settings ? { ...settings, ...newSettings } : (newSettings as any);
 
       // Optimistic update
       set({
-        settings: settings ? { ...settings, ...newSettings } : (newSettings as any)
+        settings: optimisticSettings
       });
 
       try {
@@ -641,8 +644,29 @@ export const useWalletStore = create<WalletStore>()(
         });
         assertResponse(res.type === WalletMessageType.UpdateSettingsResponse);
       } catch (error) {
-        // Rollback on error
-        set({ settings: prevSettings });
+        // Roll back only keys still holding this call's optimistic value so concurrent updates survive.
+        set(state => {
+          const currentSettings = state.settings;
+          if (!prevSettings) {
+            return currentSettings === optimisticSettings ? { settings: prevSettings } : state;
+          }
+          if (!currentSettings) {
+            return state;
+          }
+          const rolledBack: Record<string, unknown> = { ...currentSettings };
+          for (const key of Object.keys(newSettings)) {
+            if (
+              (currentSettings as Record<string, unknown>)[key] === (optimisticSettings as Record<string, unknown>)[key]
+            ) {
+              if (key in prevSettings) {
+                rolledBack[key] = (prevSettings as Record<string, unknown>)[key];
+              } else {
+                delete rolledBack[key];
+              }
+            }
+          }
+          return { settings: rolledBack as any };
+        });
         throw error;
       }
     },
@@ -723,6 +747,235 @@ export const useWalletStore = create<WalletStore>()(
         operation
       });
       assertResponse(res.type === WalletMessageType.SignEvmResponse);
+      return res.result;
+    },
+
+    signRelay: async (accountPublicKey, relayRequest) => {
+      const res = await request({
+        type: WalletMessageType.SignRelayRequest,
+        accountPublicKey,
+        request: relayRequest
+      });
+      assertResponse(res.type === WalletMessageType.SignRelayResponse);
+      return res.result;
+    },
+
+    perpsListBurners: async accountPublicKey => {
+      const res = await request({
+        type: WalletMessageType.PerpsListBurnersRequest,
+        accountPublicKey
+      });
+      assertResponse(res.type === WalletMessageType.PerpsListBurnersResponse);
+      return res.burners;
+    },
+
+    perpsCreateBurner: async (accountPublicKey, alias) => {
+      const res = await request({
+        type: WalletMessageType.PerpsCreateBurnerRequest,
+        accountPublicKey,
+        alias
+      });
+      assertResponse(res.type === WalletMessageType.PerpsCreateBurnerResponse);
+      return res.burner;
+    },
+
+    perpsRenameBurner: async (accountPublicKey, burnerIndex, alias) => {
+      const res = await request({
+        type: WalletMessageType.PerpsRenameBurnerRequest,
+        accountPublicKey,
+        burnerIndex,
+        alias
+      });
+      assertResponse(res.type === WalletMessageType.PerpsRenameBurnerResponse);
+      return res.burners;
+    },
+
+    perpsRestoreBurners: async (accountPublicKey, discovered) => {
+      const res = await request({
+        type: WalletMessageType.PerpsRestoreBurnersRequest,
+        accountPublicKey,
+        discovered
+      });
+      assertResponse(res.type === WalletMessageType.PerpsRestoreBurnersResponse);
+      return res.burners;
+    },
+
+    perpsPreviewBurnerAddresses: async (accountPublicKey, startIndex, count) => {
+      const res = await request({
+        type: WalletMessageType.PerpsPreviewBurnerAddressesRequest,
+        accountPublicKey,
+        startIndex,
+        count
+      });
+      assertResponse(res.type === WalletMessageType.PerpsPreviewBurnerAddressesResponse);
+      return res.addresses;
+    },
+
+    perpsEnsureAgent: async (accountPublicKey, burnerIndex, opts) => {
+      const res = await request({
+        type: WalletMessageType.PerpsEnsureAgentRequest,
+        accountPublicKey,
+        burnerIndex,
+        forceRotate: opts?.forceRotate
+      });
+      assertResponse(res.type === WalletMessageType.PerpsEnsureAgentResponse);
+      return res.result;
+    },
+
+    perpsMarkAgentApproved: async (accountPublicKey, burnerIndex, agentAddress) => {
+      const res = await request({
+        type: WalletMessageType.PerpsMarkAgentApprovedRequest,
+        accountPublicKey,
+        burnerIndex,
+        agentAddress
+      });
+      assertResponse(res.type === WalletMessageType.PerpsMarkAgentApprovedResponse);
+    },
+
+    perpsSignL1Action: async (accountPublicKey, burnerIndex, action, opts) => {
+      const res = await request({
+        type: WalletMessageType.PerpsSignL1ActionRequest,
+        accountPublicKey,
+        burnerIndex,
+        action,
+        vaultAddress: opts?.vaultAddress,
+        expiresAfter: opts?.expiresAfter
+      });
+      assertResponse(res.type === WalletMessageType.PerpsSignL1ActionResponse);
+      return res.result;
+    },
+
+    perpsSignUserAction: async (accountPublicKey, burnerIndex, action, opts) => {
+      const res = await request({
+        type: WalletMessageType.PerpsSignUserActionRequest,
+        accountPublicKey,
+        burnerIndex,
+        action,
+        credential: opts?.credential,
+        platformCredential: opts?.platformCredential,
+        authPurpose: opts?.authPurpose
+      });
+      assertResponse(res.type === WalletMessageType.PerpsSignUserActionResponse);
+      return res.result;
+    },
+
+    perpsSignBurnerEvmOp: async (accountPublicKey, burnerIndex, evmRequest) => {
+      const res = await request({
+        type: WalletMessageType.PerpsSignBurnerEvmOpRequest,
+        accountPublicKey,
+        burnerIndex,
+        request: evmRequest
+      });
+      assertResponse(res.type === WalletMessageType.PerpsSignBurnerEvmOpResponse);
+      return res.result;
+    },
+
+    predictionsListBurners: async accountPublicKey => {
+      const res = await request({
+        type: WalletMessageType.PredictionsListBurnersRequest,
+        accountPublicKey
+      });
+      assertResponse(res.type === WalletMessageType.PredictionsListBurnersResponse);
+      return res.burners;
+    },
+
+    predictionsCreateBurner: async (accountPublicKey, alias) => {
+      const res = await request({
+        type: WalletMessageType.PredictionsCreateBurnerRequest,
+        accountPublicKey,
+        alias
+      });
+      assertResponse(res.type === WalletMessageType.PredictionsCreateBurnerResponse);
+      return res.burner;
+    },
+
+    predictionsRenameBurner: async (accountPublicKey, burnerIndex, alias) => {
+      const res = await request({
+        type: WalletMessageType.PredictionsRenameBurnerRequest,
+        accountPublicKey,
+        burnerIndex,
+        alias
+      });
+      assertResponse(res.type === WalletMessageType.PredictionsRenameBurnerResponse);
+      return res.burners;
+    },
+
+    predictionsRestoreBurners: async (accountPublicKey, discovered) => {
+      const res = await request({
+        type: WalletMessageType.PredictionsRestoreBurnersRequest,
+        accountPublicKey,
+        discovered
+      });
+      assertResponse(res.type === WalletMessageType.PredictionsRestoreBurnersResponse);
+      return res.burners;
+    },
+
+    predictionsPreviewBurnerAddresses: async (accountPublicKey, startIndex, count) => {
+      const res = await request({
+        type: WalletMessageType.PredictionsPreviewBurnerAddressesRequest,
+        accountPublicKey,
+        startIndex,
+        count
+      });
+      assertResponse(res.type === WalletMessageType.PredictionsPreviewBurnerAddressesResponse);
+      return res.addresses;
+    },
+
+    predictionsEnsureAgent: async (accountPublicKey, burnerIndex, opts) => {
+      const res = await request({
+        type: WalletMessageType.PredictionsEnsureAgentRequest,
+        accountPublicKey,
+        burnerIndex,
+        forceRotate: opts?.forceRotate
+      });
+      assertResponse(res.type === WalletMessageType.PredictionsEnsureAgentResponse);
+      return res.result;
+    },
+
+    predictionsMarkAgentApproved: async (accountPublicKey, burnerIndex, agentAddress) => {
+      const res = await request({
+        type: WalletMessageType.PredictionsMarkAgentApprovedRequest,
+        accountPublicKey,
+        burnerIndex,
+        agentAddress
+      });
+      assertResponse(res.type === WalletMessageType.PredictionsMarkAgentApprovedResponse);
+    },
+
+    predictionsSignL1Action: async (accountPublicKey, burnerIndex, action, opts) => {
+      const res = await request({
+        type: WalletMessageType.PredictionsSignL1ActionRequest,
+        accountPublicKey,
+        burnerIndex,
+        action,
+        vaultAddress: opts?.vaultAddress,
+        expiresAfter: opts?.expiresAfter
+      });
+      assertResponse(res.type === WalletMessageType.PredictionsSignL1ActionResponse);
+      return res.result;
+    },
+
+    predictionsSignUserAction: async (accountPublicKey, burnerIndex, action, opts) => {
+      const res = await request({
+        type: WalletMessageType.PredictionsSignUserActionRequest,
+        accountPublicKey,
+        burnerIndex,
+        action,
+        credential: opts?.credential,
+        platformCredential: opts?.platformCredential
+      });
+      assertResponse(res.type === WalletMessageType.PredictionsSignUserActionResponse);
+      return res.result;
+    },
+
+    predictionsSignBurnerEvmOp: async (accountPublicKey, burnerIndex, evmRequest) => {
+      const res = await request({
+        type: WalletMessageType.PredictionsSignBurnerEvmOpRequest,
+        accountPublicKey,
+        burnerIndex,
+        request: evmRequest
+      });
+      assertResponse(res.type === WalletMessageType.PredictionsSignBurnerEvmOpResponse);
       return res.result;
     },
 
@@ -1069,6 +1322,16 @@ export const useWalletStore = create<WalletStore>()(
           recordUnlandedRead(false);
           return;
         }
+        if (
+          snapshot &&
+          snapshot.accountNonce === undefined &&
+          get().status === WalletStatus.Ready &&
+          get().accounts.some(account => account.publicKey.split('_')[0] === accountAddress.split('_')[0])
+        ) {
+          const { markWalletStorageUnavailable } = await import('lib/miden/storage-health');
+          await markWalletStorageUnavailable();
+          return;
+        }
         set(state => ({
           ...withLandedBalances(state, accountAddress, balances, midenFaucetId, overridden, snapshot),
           balanceReadFailed: { ...state.balanceReadFailed, [accountAddress]: false }
@@ -1363,6 +1626,7 @@ export const isWalletReadyNow = (): boolean => selectIsReady(useWalletStore.getS
 // service worker context where window is undefined.
 if (process.env.MIDEN_E2E_TEST === 'true') {
   Reflect.set(globalThis, '__TEST_BALANCE_READ_STATE__', balanceReadStateForTest);
+  Reflect.set(globalThis, '__TEST_NO_TRANSACTIONS__', process.env.MIDEN_E2E_NO_TRANSACTIONS === 'true');
   (globalThis as any).__TEST_STORE__ = useWalletStore;
   (globalThis as any).__TEST_INTERCOM__ = getIntercom();
   installSwapTestHooks();
@@ -1608,6 +1872,8 @@ if (process.env.MIDEN_E2E_TEST === 'true') {
           {
             threshold: number;
             signerCommitments: string[];
+            signerSchemes?: Array<'ecdsa' | 'falcon' | null>;
+            guardianScheme?: 'ecdsa' | 'falcon' | null;
             procedureThresholds: Record<string, number>;
             guardianCommitment?: string;
           }
@@ -1669,6 +1935,11 @@ if (process.env.MIDEN_E2E_TEST === 'true') {
           return {
             threshold: config.threshold,
             signerCommitments: config.signerCommitments,
+            signerSchemes: config.signerCommitments.map((commitment, index) => {
+              const signer = config.signers?.[index];
+              return signer?.commitment === commitment ? signer.scheme : null;
+            }),
+            guardianScheme: config.guardianScheme,
             procedureThresholds: Object.fromEntries(config.procedureThresholds),
             // Active guardian-operator commitment — a SEPARATE storage slot
             // (`GUARDIAN_SLOT_NAMES.PUBLIC_KEY`) from `signerCommitments` above.

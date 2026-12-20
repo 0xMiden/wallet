@@ -19,18 +19,17 @@ import { amountExceedsTokenDecimals, stringToBigInt, typedAmountExceedsBalance }
 import { hasNoFeeAsset, maxSendableNative } from 'lib/miden/fees/spendable';
 import { useAccount, useAllAccounts, useAllBalances, useAllTokensBaseMetadata } from 'lib/miden/front';
 import { useFilteredContacts } from 'lib/miden/front/use-filtered-contacts.hook';
+import { useSdkWasmReady } from 'lib/miden/front/use-sdk-wasm-ready';
 import { resolveDisplayMetadata } from 'lib/miden/metadata/resolve';
 import { hasKnownScale } from 'lib/miden/metadata/scale';
 import { isMidenNameSupported } from 'lib/miden/name/config';
 import { formatMidenName, looksLikeMidenName, normalizeMidenNameInput } from 'lib/miden/name/encoding';
 import { isMidenNameAbortedError } from 'lib/miden/name/errors';
 import { resolveMidenName } from 'lib/miden/name/resolver';
+import { getMidenNameScope, subscribeMidenNameScope } from 'lib/miden/name/scope';
 import { sameWalletAccountId } from 'lib/miden/sdk/helpers';
-import {
-  getEffectiveNetworkName,
-  getEffectiveRpcUrl,
-  subscribeEffectiveEndpoints
-} from 'lib/miden-chain/effective-endpoints';
+import { buildContactKeyMap, lookupContactByAddress, normalizeMidenAddress } from 'lib/miden/transaction/recipient';
+import { getEffectiveNetworkName, getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
 import { useHideNavbarWhileOpen } from 'lib/mobile/useHideNavbarWhileOpen';
 import { useMobileBackHandler } from 'lib/mobile/useMobileBackHandler';
 import { normalizeNearIntentsAddress } from 'lib/one-click/address';
@@ -165,13 +164,12 @@ interface MidenNameResolution {
 }
 
 const IDLE_NAME_RESOLUTION: MidenNameResolution = { input: '', status: 'idle' };
-const getNameRegistryScope = () => JSON.stringify([getEffectiveNetworkName(), getEffectiveRpcUrl()]);
 
 function isSelfNameResolution(
   name: MidenNameResolution,
   recipientAddress: string | undefined,
   publicKey: string,
-  registryScope = getNameRegistryScope()
+  registryScope = getMidenNameScope()
 ): boolean {
   return (
     name.status === 'resolved' &&
@@ -299,9 +297,11 @@ export const SendManager: React.FC<SendManagerProps> = ({
   useHideNavbarWhileOpen(pastRecipientStep);
   useHideHomeActionsWhileOpen(pastRecipientStep);
 
+  const wasmReady = useSdkWasmReady();
   const allContactsList: Contact[] = useMemo(() => {
+    void wasmReady;
     const walletContacts: Contact[] = allAccounts
-      .filter(c => c.publicKey !== publicKey)
+      .filter(c => !publicKey || !sameWalletAccountId(c.publicKey, publicKey))
       .map(contact => ({
         id: contact.publicKey,
         name: contact.name,
@@ -311,7 +311,11 @@ export const SendManager: React.FC<SendManagerProps> = ({
       }));
 
     const externalContacts: Contact[] = addressBookContacts
-      .filter(c => c.address !== publicKey && !allAccounts.some(acc => acc.publicKey === c.address))
+      .filter(
+        c =>
+          (!publicKey || !sameWalletAccountId(c.address, publicKey)) &&
+          !allAccounts.some(acc => sameWalletAccountId(acc.publicKey, c.address))
+      )
       .map(contact => ({
         id: contact.address,
         name: contact.name,
@@ -321,7 +325,7 @@ export const SendManager: React.FC<SendManagerProps> = ({
       }));
 
     return [...walletContacts, ...externalContacts];
-  }, [allAccounts, addressBookContacts, publicKey]);
+  }, [allAccounts, addressBookContacts, publicKey, wasmReady]);
 
   const onClose = useCallback(() => {
     transitionSendStep('close');
@@ -464,7 +468,7 @@ export const SendManager: React.FC<SendManagerProps> = ({
     if (step) reportSendStep(step);
   }, [currentStep, onSendForm, onSendRoute]);
 
-  const registryScope = useSyncExternalStore(subscribeEffectiveEndpoints, getNameRegistryScope);
+  const registryScope = useSyncExternalStore(subscribeMidenNameScope, getMidenNameScope);
   const draftName = draft?.midenName;
   const restoredName =
     draftName && (draft?.recipientAddress === draftName.input || draft?.recipientAddress === draftName.address)
@@ -575,11 +579,14 @@ export const SendManager: React.FC<SendManagerProps> = ({
   // Epoch, Agglayer and USDCx serve only a network with a bridge and an EVM chain id.
   const bridgeChainId = selectedNetwork?.bridge ? selectedNetwork.chainId : undefined;
   const destinationChainId = bridgeChainId;
-  const selectedContact = useMemo(() => {
-    const normalizedAddress = effectiveRecipientAddress?.trim().toLowerCase();
-    if (!normalizedAddress) return undefined;
-    return allContactsList.find(contact => contact.id.trim().toLowerCase() === normalizedAddress);
-  }, [allContactsList, effectiveRecipientAddress]);
+  const contactByKey = useMemo(() => {
+    void wasmReady;
+    return buildContactKeyMap(allContactsList, contact => contact.id);
+  }, [allContactsList, wasmReady]);
+  const selectedContact = useMemo(
+    () => lookupContactByAddress(contactByKey, effectiveRecipientAddress),
+    [contactByKey, effectiveRecipientAddress]
+  );
   const recipientName = resolvedMidenName ? formatMidenName(resolvedMidenName.label) : selectedContact?.name;
 
   // A Solana, Bitcoin or NEAR address needs NEAR Intents for its chain. Derived on each render, so the message
@@ -619,9 +626,9 @@ export const SendManager: React.FC<SendManagerProps> = ({
     () =>
       recentSendRecipients.map(recipient => ({
         ...recipient,
-        name: allContactsList.find(contact => contact.id.trim().toLowerCase() === recipient.address.toLowerCase())?.name
+        name: lookupContactByAddress(contactByKey, recipient.address)?.name
       })),
-    [recentSendRecipients, allContactsList]
+    [recentSendRecipients, contactByKey]
   );
 
   // Keep the choice through partial input and route availability changes.
@@ -1199,7 +1206,7 @@ export const SendManager: React.FC<SendManagerProps> = ({
       const name = original.midenName;
       if (
         name?.address === original.recipientAddress &&
-        name.registryScope === getNameRegistryScope() &&
+        name.registryScope === getMidenNameScope() &&
         isMidenNameSupported()
       ) {
         params.set('name', formatMidenName(name.label));
@@ -1213,7 +1220,7 @@ export const SendManager: React.FC<SendManagerProps> = ({
       !token ||
       !amount ||
       !recipientAddress ||
-      (looksLikeMidenName(recipientAddress) && resolvedMidenName?.registryScope !== getNameRegistryScope()) ||
+      (looksLikeMidenName(recipientAddress) && resolvedMidenName?.registryScope !== getMidenNameScope()) ||
       (command &&
         (!isValidRecipient ||
           !!errors.amount ||
@@ -1261,7 +1268,8 @@ export const SendManager: React.FC<SendManagerProps> = ({
     }
     // A route the user confirmed is theirs: a later Epoch recovery no longer moves it, as for a restored draft.
     routeMovedOffEpochRef.current = false;
-    const resolvedTo = resolvedMidenName?.address ?? recipientAddress;
+    const rawResolvedTo = resolvedMidenName?.address ?? recipientAddress;
+    const resolvedTo = isBridge ? rawResolvedTo : normalizeMidenAddress(rawResolvedTo);
     const reviewDraft = {
       amount,
       recipientAddress,
@@ -1681,7 +1689,8 @@ export const SendManager: React.FC<SendManagerProps> = ({
     if (next) onSelectNetwork(next.id);
   }, [isBridge, isValidRecipient, selectedNetwork, networkKind, offeredNetworks, onSelectNetwork]);
 
-  // A "Recent" row fills the recipient exactly like picking a contact does.
+  // A "Recent" row fills the recipient exactly like picking a contact does;
+  // `useRecentRecipients` already normalizes uniform-uppercase Miden addresses.
   const onSelectRecent = useCallback(
     (recipient: RecentRecipient) => {
       setRecipientAddress(recipient.address);

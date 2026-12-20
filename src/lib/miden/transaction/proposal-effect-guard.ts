@@ -7,6 +7,7 @@ import {
   type ViewNote
 } from 'app/confirm/decode';
 import { getMessage } from 'lib/i18n/core';
+import { MAX_RED_PACKET_SLOTS } from 'lib/miden/claim-links/note-script-roots';
 import { isSummaryFeeUnknownAtDecode } from 'lib/miden-chain/fee-at-decode';
 import { cacheScope, isVerificationBaseFeeKnownAbsent, refreshVerificationBaseFee } from 'lib/miden-chain/native-asset';
 import { sponsorshipApprovalOf } from 'lib/usdcx/sponsorship';
@@ -56,12 +57,39 @@ const approvedPrebuiltTransfer = (transaction: ITransaction): Allowance => {
   return { ...approvedTransfer(transaction), outputNoteIds: builtNoteIds };
 };
 
+const approvedClaimPacketTransfer = (transaction: ITransaction): Allowance => {
+  const claimPacket = transaction.extraInputs?.claimPacket;
+  if (!claimPacket) {
+    return approvedTransfer(transaction);
+  }
+  const builtNoteIds = transaction.approvedOutputNoteIds;
+  if (
+    !builtNoteIds ||
+    builtNoteIds.length < 1 ||
+    builtNoteIds.length > MAX_RED_PACKET_SLOTS ||
+    builtNoteIds.length !== claimPacket.slotCount
+  ) {
+    throw effectRefusal(transaction, 'the Red Packet transaction output notes do not match slotCount');
+  }
+  const base = approvedTransfer(transaction);
+  const outflow = [...base.outflow];
+  if (claimPacket.feeDustPerSlot && claimPacket.feeDustFaucetId) {
+    const dustTotal = BigInt(claimPacket.feeDustPerSlot) * BigInt(claimPacket.slotCount);
+    if (dustTotal > 0n) {
+      outflow.push({ faucetId: claimPacket.feeDustFaucetId, amount: dustTotal });
+    }
+  }
+  return { ...base, outflow, outputNoteIds: builtNoteIds };
+};
+
 /** The allowance of each checked type. A type with no entry is not checked. */
 const ALLOWED_OUTFLOW: Partial<Record<ITransactionType, (transaction: ITransaction) => Allowance>> = {
-  send: approvedTransfer,
+  send: transaction =>
+    transaction.extraInputs?.claimPacket ? approvedClaimPacketTransfer(transaction) : approvedTransfer(transaction),
   swap: approvedTransfer,
   'earn-deposit': approvedPrebuiltTransfer,
   'register-name': approvedPrebuiltTransfer,
+  'switch-signature-scheme': () => ({ outflow: [], nfts: [], outputNoteIds: [] }),
   'bridged-send': transaction =>
     transaction.extraInputs?.provider === 'near-intents'
       ? approvedTransfer(transaction)
@@ -106,6 +134,19 @@ export function proposalEffectRefusal(transaction: ITransaction, view: TxAssetVi
   const allowedOutflow = ALLOWED_OUTFLOW[transaction.type];
   if (allowedOutflow === undefined) return undefined;
   const allowance = allowedOutflow(transaction);
+  if (transaction.type === 'switch-signature-scheme') {
+    const maxFee = transaction.extraInputs?.maxFee;
+    if (
+      !view.fee ||
+      typeof maxFee !== 'string' ||
+      !/^[1-9][0-9]{0,19}$/.test(maxFee) ||
+      view.fee.amount < 0n ||
+      view.fee.amount > BigInt(maxFee)
+    ) {
+      return 'the network fee exceeds its reviewed maximum or could not be measured';
+    }
+    if (view.inputNotesConsumed !== 0) return 'the signature change consumes an unapproved note';
+  }
   try {
     const approval = sponsorshipApprovalOf(transaction);
     if (approval && view.fee) {

@@ -11,6 +11,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -180,6 +181,51 @@ class ReownPluginSessionDeleteTest {
         assertTrue(call.resolutions.isEmpty())
         assertEquals(0, pendingCount())
         assertEquals(0, observations.observingCount)
+    }
+
+    @Test
+    fun publishesAddChainUrlsWithOrdinarySlashes() {
+        val rpcUrl = "https://rpc.example.invalid/path"
+        val explorerUrl = "https://explorer.example.invalid/path"
+        val chain = JSONObject()
+            .put("rpcUrls", JSONArray().put(rpcUrl))
+            .put("blockExplorerUrls", JSONArray().put(explorerUrl))
+
+        val publishedParams = requestParams(JSONArray().put(chain))
+
+        assertTrue("Publish the raw RPC URL with ordinary slashes", publishedParams.contains("\"$rpcUrl\""))
+        assertTrue("Publish the raw explorer URL with ordinary slashes", publishedParams.contains("\"$explorerUrl\""))
+    }
+
+    @Test
+    fun preservesLiteralBackslashBeforeSlashInStructuredParams() {
+        val chainName = """fixture\/path"""
+        val chain = JSONObject().put("chainName", chainName)
+
+        val publishedParams = requestParams(JSONArray().put(chain))
+
+        assertEquals(chainName, JSONArray(publishedParams).getJSONObject(0).getString("chainName"))
+    }
+
+    @Test
+    fun preservesAlreadySerializedRequestParams() {
+        val params = """[{"rpcUrls":["https:\/\/rpc.example.invalid\/path"]}]"""
+
+        assertEquals(params, requestParams(params))
+    }
+
+    private fun requestParams(params: Any): String {
+        val call = RecordingCall()
+        call.data.put("method", "wallet_addEthereumChain")
+        call.data.put("chainId", 1)
+        call.data.put("params", params)
+        plugin.request(call)
+
+        val publication = publications.single()
+        coinbase(publication)
+        assertEquals(1, call.resolutions.size)
+        assertEquals(0, observations.observingCount)
+        return publication.request.params
     }
 
     private fun assertDeletionBeforePublication(resolvesHash: Boolean) {

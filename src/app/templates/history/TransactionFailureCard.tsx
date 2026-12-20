@@ -27,16 +27,25 @@ export const TransactionFailureCard: FC<{
   isCancelled?: boolean;
   isUnconfirmed?: boolean;
   hintKey?: NotConfirmedHintKey | SubmissionMessageKey;
-}> = ({ errorMessage, rawErrorMessage, isCancelled, isUnconfirmed, hintKey = 'transactionNotConfirmedHint' }) => {
+  /** The text of "Copy error details" (`formatErrorReport`): the error with the ids that support needs. */
+  report?: string;
+}> = ({
+  errorMessage,
+  rawErrorMessage,
+  isCancelled,
+  isUnconfirmed,
+  hintKey = 'transactionNotConfirmedHint',
+  report
+}) => {
   const { t } = useTranslation();
 
   return (
-    <DetailSection title={isUnconfirmed ? t('notConfirmed') : isCancelled ? t('cancelled') : t('error')}>
+    <DetailSection showTitle title={isUnconfirmed ? t('notConfirmed') : isCancelled ? t('cancelled') : t('error')}>
       {/* One child, not two: `DetailCard` draws a hairline between every child it's given
           (`divide-y`), and the message + the disclosure toggle are one body, not two rows. */}
       <div className="px-4 py-3">
         {isUnconfirmed ? (
-          <p data-testid="history-unconfirmed-hint" className="text-sm text-gray-500 wrap-break-word">
+          <p data-testid="history-unconfirmed-hint" className="text-sm text-muted wrap-break-word">
             {t(hintKey)}
           </p>
         ) : (
@@ -44,13 +53,17 @@ export const TransactionFailureCard: FC<{
             data-testid="history-failure-reason"
             className={clsx(
               'text-sm font-medium wrap-break-word select-text',
-              isCancelled ? 'text-gray-500' : 'text-status-negative'
+              isCancelled ? 'text-muted' : 'text-negative-ink'
             )}
           >
             {errorMessage}
           </p>
         )}
-        <ErrorDetails details={isUnconfirmed ? (rawErrorMessage ?? errorMessage) : rawErrorMessage} className="mt-1" />
+        <ErrorDetails
+          details={isUnconfirmed ? (rawErrorMessage ?? errorMessage) : rawErrorMessage}
+          report={report}
+          className="mt-1"
+        />
       </div>
     </DetailSection>
   );

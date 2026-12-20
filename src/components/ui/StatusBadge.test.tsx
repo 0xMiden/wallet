@@ -29,6 +29,7 @@ describe('StatusBadge', () => {
     ['burnConfirmed', 'usdcxBurnConfirmed', 'positive'],
     ['burnDiscarded', 'usdcxBurnDiscarded', 'negative'],
     ['payoutDelayed', 'usdcxPayoutDelayed', 'pending'],
+    ['payoutFailed', 'usdcxPayoutFailed', 'negative'],
     ['stoppedBeforeSource', 'bridgeStoppedBeforeSending', 'neutral'],
     ['depositLocked', 'epochDepositLocked', 'negative'],
     ['depositWithdrawn', 'epochDepositWithdrawn', 'neutral'],
@@ -40,6 +41,7 @@ describe('StatusBadge', () => {
     ['cancelled', 'cancelled', 'neutral'],
     ['unconfirmed', 'notConfirmed', 'pending'],
     ['reclaimed', 'reclaimed', 'neutral'],
+    ['awaitingDeposit', 'oneClickStatusPendingDeposit', 'pending'],
     ['expired', 'statusExpired', 'neutral'],
     ['claimed', 'accepted', 'positive'],
     ['redeeming', 'earnWithdrawStatusRedeeming', 'pending'],
@@ -52,6 +54,7 @@ describe('StatusBadge', () => {
     ['orderReclaimed', 'orderStatusReclaimed', 'neutral'],
     ['reclaiming', 'swapReclaiming', 'pending'],
     ['paybackStuck', 'swapPaybackStuck', 'negative'],
+    ['depositClaimFailed', 'depositClaimFailedStatus', 'pending'],
     ['loading', 'loading', 'neutral'],
     ['unavailable', 'trackingUnavailable', 'neutral'],
     ['guardianSwitchSubmitted', 'guardianSwitchSubmittedChip', 'pending'],
@@ -59,7 +62,10 @@ describe('StatusBadge', () => {
     ['offline', 'guardianOfflineLabel', 'negative'],
     ['needsAttention', 'guardianNeedsAttentionLabel', 'negative'],
     ['checking', 'guardianCheckingLabel', 'pending'],
-    ['notConnected', 'guardianNotConnectedLabel', 'neutral']
+    ['notConnected', 'guardianNotConnectedLabel', 'neutral'],
+    ['liquidated', 'perpsStatusLiquidated', 'negative'],
+    ['rejected', 'perpsStatusRejected', 'negative'],
+    ['triggered', 'perpsStatusTriggered', 'positive']
   ] as const)('%s reads "%s" in the %s tone', (status, labelKey, tone) => {
     render(<StatusBadge status={status} data-testid="badge" />);
     const badge = screen.getByTestId('badge');
@@ -69,7 +75,7 @@ describe('StatusBadge', () => {
   });
 
   it('covers every status in the table above', () => {
-    expect(STATUSES).toHaveLength(40);
+    expect(STATUSES).toHaveLength(46);
   });
 
   it.each(STATUSES)('labels %s with a key that exists in the English catalog', status => {

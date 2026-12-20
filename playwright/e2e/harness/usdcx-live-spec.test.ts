@@ -72,11 +72,13 @@ describe('the burn half the live iOS specs share', () => {
     ).toEqual([]);
   });
 
-  // R20: the payout refills the key the deposit spent, and the gate counts from the leg's read right before the burn.
-  it('burns back to the deposit key and holds the wallet to the snapshot the payout gate counts from', () => {
+  // R20: the payout refills the key the deposit spent.
+  it('burns back to the deposit key and verifies the wallet recorded that destination', () => {
     expect(between(burnHalf, 'settle_grant', 'burn_via_send')).toMatch(/takeKey: \(\) => ctx\.depositKey,/);
     expect(between(burnHalf, 'burn_via_send', 'burn_completed')).toMatch(/destAddress: key\.address,/);
-    expect(between(burnHalf, 'burn_completed', 'burn_consumed')).toMatch(/before: snapshot\.balance\.toString\(\)/);
+    expect(between(burnHalf, 'burn_completed', 'burn_consumed')).toMatch(
+      /provider: 'usdcx',\s*to: key\.address\.toLowerCase\(\),\s*chain: chain\.chainId,\s*domain: chain\.burnDomain/
+    );
   });
 });
 

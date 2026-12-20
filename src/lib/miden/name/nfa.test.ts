@@ -3,11 +3,14 @@ import { getEffectiveNetworkName, getEffectiveRpcUrl } from 'lib/miden-chain/eff
 import { MIDEN_NETWORK_NAME } from 'lib/miden-chain/networks-config';
 
 import { MIDEN_NAME_SLOTS } from './config';
+import { setMidenNameDeployment } from './deployment';
 import { type AccountIdParts, type Felts4, encodeDomainFelts } from './encoding';
 import { MidenNameAbortedError, MidenNameUnsupportedNetworkError, isMidenNameAbortedError } from './errors';
 import { accountHoldsDomainNfa, listOwnedDomainLabels } from './nfa';
 import { type RegistryMapRequest, type RegistryStorageRead, readRegistryStorage } from './reads';
+import { getMidenNameScope } from './scope';
 import { domainCommitment } from './sdk-words';
+import { TESTNET_MIDEN_NAME_DEPLOYMENT } from './test-support/deployment';
 import { Account, AccountId, AssetVault, KNOWN_ACCOUNTS, NonFungibleAsset } from './test-support/fake-sdk';
 
 jest.mock('@miden-sdk/miden-sdk/lazy', () => jest.requireActual('lib/miden/name/test-support/fake-sdk'));
@@ -115,6 +118,10 @@ beforeEach(() => {
   mockRpcUrl.mockReturnValue('https://rpc-a.example');
   mockLock.mockImplementation(async operation => operation(HOLD));
   mockGetAccount.mockResolvedValue(accountWith(nameNfa('alice')));
+});
+
+beforeEach(() => {
+  setMidenNameDeployment('testnet', TESTNET_MIDEN_NAME_DEPLOYMENT);
 });
 
 describe('findDomainNfa', () => {
@@ -251,7 +258,11 @@ describe('listOwnedDomainLabels', () => {
     ]);
     expect(mockRead.mock.calls[0]?.[2]).toBe('midenNameOwnedNames');
     expect(mockRead.mock.calls[0]?.[3]).toEqual({
-      scope: { network: MIDEN_NETWORK_NAME.TESTNET, rpcUrl: 'https://rpc-a.example' }
+      scope: {
+        network: MIDEN_NETWORK_NAME.TESTNET,
+        rpcUrl: 'https://rpc-a.example',
+        registryScope: getMidenNameScope()
+      }
     });
   });
 

@@ -359,6 +359,18 @@ describe.each(['send', 'swap'] as const)('%s approved outflow', type => {
   });
 });
 
+it('allows only the reviewed network fee for a signature scheme switch', () => {
+  const transaction = row({ type: 'switch-signature-scheme', extraInputs: { maxFee: '2' } });
+  const pays = (amount: bigint, inputs: StubNote[] = [], outputs: StubNote[] = []) =>
+    summary({ removed: [fa('usdcx', amount)], inputs, outputs: [...outputs, feeNote(amount)] });
+
+  expect(refusalOf(transaction, pays(2n))).toBeUndefined();
+  expect(refusalOf(transaction, pays(3n))).toMatch(/network fee/);
+  expect(refusalOf(transaction, summary({}))).toMatch(/network fee/);
+  expect(refusalOf(transaction, pays(2n, [note([])]))).toMatch(/consumes/);
+  expect(refusalOf(transaction, pays(2n, [], [note([])]))).toMatch(/creates a note/);
+});
+
 // The one note a bridged send's or Earn deposit's request was built with, as its row records it.
 const BUILT = 'built-note';
 const builtNote = (id: string) => ({ approvedOutputNoteIds: [id] });

@@ -11,6 +11,7 @@ import { BridgeIntentWatcher } from 'lib/miden/activity/BridgeIntentWatcher';
 import { MidenContextProvider, useMidenContext } from 'lib/miden/front/client';
 import { MidenNameWatcher } from 'lib/miden/name/MidenNameWatcher';
 import { prunePortfolioObservations } from 'lib/miden/portfolio-observations';
+import { prepareRecipientHistory } from 'lib/miden/repo';
 import { MidenSharedStorageKey } from 'lib/miden/types';
 import { ensureSdkWasmReady } from 'lib/miden-chain/constants';
 import { loadEndpointOverrides } from 'lib/miden-chain/effective-endpoints';
@@ -20,6 +21,7 @@ import { isExtension } from 'lib/platform';
 import { PriceProvider } from 'lib/prices';
 import { PropsWithChildren } from 'lib/props-with-children';
 import { followEffectiveNetwork } from 'lib/remote-config/runtime';
+import { RewardsEngineManager } from 'lib/rewards/RewardsEngineManager';
 import { mirrorBackgroundSettings } from 'lib/settings/helpers';
 import { WalletStatus } from 'lib/shared/types';
 import { useWalletStore } from 'lib/store';
@@ -35,6 +37,7 @@ import { useBackupForegroundRefresh } from './useBackupForegroundRefresh';
 import { useForegroundRefresh } from './useForegroundRefresh';
 import { useSyncTrigger } from './useSyncTrigger';
 import { getMidenClient } from '../sdk/miden-client';
+import { WALLET_STORAGE_FAILURE_KEY } from '../storage-health';
 
 /**
  * How long MidenProvider holds its first render for the storage preload. A local read takes milliseconds; a native
@@ -56,6 +59,7 @@ const preloadedStorageKeys = () => [
   NETWORK_STORAGE_ID,
   BADGE_STORAGE_KEY,
   BADGE_SEEN_STORAGE_KEY,
+  WALLET_STORAGE_FAILURE_KEY,
   // SeedBackupGate's SEED_BACKUP_REQUIRED_KEY and WALLET_PROMPTS_STORAGE_KEY, read above every local Suspense
   // boundary. Spelled out: the gate's module imports this one through the front barrel.
   'seed_backup_required_v1',
@@ -198,10 +202,15 @@ export const MidenProvider: FC<PropsWithChildren> = ({ children }) => {
  * Previously had 5 nested providers, now simplified to 2 (FiatCurrency still uses constate)
  */
 const ConditionalProviders: FC<PropsWithChildren> = ({ children }) => {
-  const { ready } = useMidenContext();
+  const { ready, storageUnavailable } = useMidenContext();
   const status = useWalletStore(state => state.status);
   const accounts = useWalletStore(state => state.accounts);
   const lastPrunedAccounts = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!ready || status !== WalletStatus.Ready) return;
+    void prepareRecipientHistory().catch(err => console.warn('[recipient-history] preparation failed', err));
+  }, [ready, status]);
 
   useEffect(() => {
     // Setup clears the startup mirror without necessarily remounting this page.
@@ -225,7 +234,7 @@ const ConditionalProviders: FC<PropsWithChildren> = ({ children }) => {
   }, [ready, status, accounts]);
 
   // On extension: send SyncRequest to service worker every 3s (replaces AutoSync)
-  useSyncTrigger();
+  useSyncTrigger(storageUnavailable);
   // On mobile: force an immediate sync + note refresh on app foreground so a note
   // that arrived while backgrounded appears promptly instead of after the poll
   // intervals elapse (#462). No-op off mobile.
@@ -246,6 +255,7 @@ const ConditionalProviders: FC<PropsWithChildren> = ({ children }) => {
             <MidenNameWatcher />
             <BridgeIntentWatcher />
             <BadgeIssuanceManager />
+            <RewardsEngineManager />
             {/* Startup recovery for transactions orphaned by an app kill. No-op on
                 the extension, where the service worker's `setupTransactionProcessor`
                 already does this. */}

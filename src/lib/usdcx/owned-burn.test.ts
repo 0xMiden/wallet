@@ -10,9 +10,12 @@ import * as Repo from 'lib/miden/repo';
 import { getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
 
 import { initiateUsdcxBurn } from './burn';
-import { readUsdcxDestinationSnapshot } from './destination-status';
+import { getUsdcxDestination } from './constant';
 
-const mockMinimumProof = jest.fn(async () => ({ getStorageSlotValue: () => undefined }));
+const faucetProof = (minimum?: bigint) => ({
+  getStorageSlotValue: () => (minimum === undefined ? undefined : { toFelts: () => [{ asInt: () => minimum }] })
+});
+const mockMinimumProof = jest.fn(async () => faucetProof());
 const mockOwnNotes = jest.fn(() => [{ id: () => ({ toString: () => 'burn-note-id' }) }]);
 jest.mock('@miden-sdk/miden-sdk/lazy', () => {
   const felts = { toFelts: () => [] };
@@ -71,7 +74,6 @@ jest.mock('lib/miden-chain/effective-endpoints', () => ({
 jest.mock('lib/remote-config/runtime', () => ({
   getBridgeConfigSnapshot: () => jest.requireActual('lib/bridge/testing/fixtures').referenceSnapshot('testnet')
 }));
-jest.mock('lib/usdcx/destination-status', () => ({ readUsdcxDestinationSnapshot: jest.fn() }));
 
 const fetchMock = jest.fn();
 const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'fetch');
@@ -148,12 +150,11 @@ function input() {
 }
 beforeEach(async () => {
   jest.clearAllMocks();
-  mockMinimumProof.mockReset().mockResolvedValue({ getStorageSlotValue: () => undefined });
+  mockMinimumProof.mockReset().mockResolvedValue(faucetProof());
   jest.spyOn(Date, 'now').mockReturnValue(now);
   jest.mocked(getEffectiveRpcUrl).mockReturnValue('https://wallet-rpc.example/private');
-  jest.mocked(readUsdcxDestinationSnapshot).mockResolvedValue({ balance: '0', blockNumber: '100' });
   changeIntent = () => undefined;
-  fetchMock.mockImplementation(async () => {
+  fetchMock.mockReset().mockImplementation(async () => {
     const intent = payoutIntent();
     changeIntent(intent);
     const body = { batches: [{ burnIntents: [intent] }] };
@@ -163,14 +164,14 @@ beforeEach(async () => {
 });
 afterEach(() => jest.restoreAllMocks());
 
-it('queues the exact burn through real admission with note-bound native source and payout snapshot', async () => {
+it('queues the exact burn through real admission with note-bound native source and network', async () => {
   const id = await initiateUsdcxBurn(input());
   const row = await Repo.transactions.get(id);
   expect(row?.type).toBe('bridged-send');
   expect(row?.amount).toBe(6000000n);
   expect(row?.approvedOutputNoteIds).toEqual(['burn-note-id']);
   expect(row?.extraInputs.usdcxBurn?.phase).toBe('pending');
-  expect(row?.extraInputs.usdcxBurn?.destinationBalanceBefore).toEqual({ balance: '0', blockNumber: '100' });
+  expect(row?.extraInputs.usdcxBurn?.sourceNetwork).toBe('testnet');
 });
 it('prepares the exact read-only Circle payout before native admission', async () => {
   await initiateUsdcxBurn(input());
@@ -180,6 +181,64 @@ it('prepares the exact read-only Circle payout before native admission', async (
   );
   expect(await Repo.transactions.count()).toBe(1);
 });
+
+function smallStandardBurn(destinationChainId: number, maxFee = '11099', payout = '988901') {
+  const request = input();
+  const destination = getUsdcxDestination(destinationChainId);
+  mockMinimumProof.mockResolvedValue(faucetProof(1_000_000n));
+  changeIntent = intent => {
+    intent.maxFee = maxFee;
+    intent.spec.value = payout;
+    intent.spec.destinationDomain = destination.domain;
+    intent.spec.destinationToken = padHex(destination.usdc, { size: 32 });
+  };
+  return { ...request, amount: 1_000_000n, destinationChainId, operation: undefined, checks: undefined };
+}
+
+it.each([
+  { chain: 'Base', chainId: 84532, domain: 6 },
+  { chain: 'Arbitrum', chainId: 421614, domain: 3 }
+])('requires a positive live payout for a small Standard Send to $chain', async ({ chainId, domain }) => {
+  const request = smallStandardBurn(chainId);
+  const id = await initiateUsdcxBurn(request);
+
+  expect(fetchMock).toHaveBeenCalledWith(
+    expect.stringContaining('/v1/prepare-withdrawal'),
+    expect.objectContaining({
+      body: expect.stringContaining(`"finalDestinationDomain":${domain}`),
+      method: 'POST'
+    })
+  );
+  expect(fetchMock.mock.calls[0]?.[1]?.body).toContain('"valueIncludingFees":"1"');
+  expect((await Repo.transactions.get(id))?.amount).toBe(1_000_000n);
+});
+
+it('keeps the previous Standard Send path for a 5 USDCx burn to Base', async () => {
+  const request = smallStandardBurn(84532);
+
+  await initiateUsdcxBurn({ ...request, amount: 5_000_000n });
+
+  expect(fetchMock).not.toHaveBeenCalled();
+  expect(await Repo.transactions.count()).toBe(1);
+});
+
+it('refuses a small Standard Send when Circle returns a zero payout', async () => {
+  const request = smallStandardBurn(84532, '1000000', '0');
+
+  await expect(initiateUsdcxBurn(request)).rejects.toThrow('usdcxPayoutQuoteUnavailable');
+  expect(mockOwnNotes).not.toHaveBeenCalled();
+  expect(await Repo.transactions.count()).toBe(0);
+});
+
+it('refuses a small Standard Send when Circle cannot return a quote', async () => {
+  const request = smallStandardBurn(421614);
+  fetchMock.mockResolvedValueOnce({ ok: false, status: 503 });
+
+  await expect(initiateUsdcxBurn(request)).rejects.toThrow('usdcxPayoutQuoteUnavailable');
+  expect(mockOwnNotes).not.toHaveBeenCalled();
+  expect(await Repo.transactions.count()).toBe(0);
+});
+
 it.each([
   'domain',
   'recipient',
@@ -230,19 +289,17 @@ it('coalesces an original reviewed burn instead of admitting a second native sou
   const row = await Repo.transactions.get(first);
   expect(bridgeOperationOf(row!)?.operationId).toBe('circle-native');
 });
-it('refuses RPC departure during the final payout snapshot read, not adopting a new native scope', async () => {
-  jest.mocked(readUsdcxDestinationSnapshot).mockImplementationOnce(async () => {
+it('refuses RPC departure during the Circle quote check', async () => {
+  changeIntent = () => {
     jest.mocked(getEffectiveRpcUrl).mockReturnValue('https://other.example/private');
-    return { balance: '0', blockNumber: '100' };
-  });
+  };
   await expect(initiateUsdcxBurn(input())).rejects.toThrow();
   expect(await Repo.transactions.count()).toBe(0);
 });
-it('refuses live reviewed amount departure during the payout snapshot read', async () => {
-  jest.mocked(readUsdcxDestinationSnapshot).mockImplementationOnce(async () => {
+it('refuses live reviewed amount departure during the Circle quote check', async () => {
+  changeIntent = () => {
     live.amount = '7';
-    return { balance: '0', blockNumber: '100' };
-  });
+  };
   await expect(initiateUsdcxBurn(input())).rejects.toThrow();
   expect(await Repo.transactions.count()).toBe(0);
 });
@@ -260,12 +317,11 @@ it('forwards only the explicitly reviewed native fee cap through the original pr
   expect(await Repo.transactions.count()).toBe(1);
 });
 
-it('refuses a changed live native fee cap during the final payout read', async () => {
-  jest.mocked(readUsdcxDestinationSnapshot).mockImplementationOnce(async () => {
+it('refuses a changed live native fee cap during the Circle quote check', async () => {
+  changeIntent = () => {
     if (!live.networkFeeBudget) throw new Error('Missing measured fee fixture');
     live.networkFeeBudget.maxAmount = '900';
-    return { balance: '0', blockNumber: '100' };
-  });
+  };
   await expect(initiateUsdcxBurn(input())).rejects.toThrow();
   expect(await Repo.transactions.count()).toBe(0);
 });
@@ -308,4 +364,74 @@ it('preserves minimum-read fallback without disclosing native RPC error payloads
   expect(warning).toHaveBeenCalled();
   const diagnostics = warning.mock.calls.flat().map(value => (value instanceof Error ? value.message : String(value)));
   expect(diagnostics.join(' ')).not.toContain('private-native-minimum-rpc-placeholder');
+});
+
+it('aborts pending operation recovery, live review reads, and payout quotes cleanly without submitting', async () => {
+  // 1. Stalled operation lookup aborts immediately before reading current review.
+  const opController = new AbortController();
+  const readCurrentSpy = jest.fn(async () => live);
+  jest.spyOn(Repo.transactions, 'filter').mockReturnValueOnce({
+    toArray: () => new Promise<never>(() => undefined)
+  } as never);
+  const opReq = input();
+  opReq.checks.readCurrent = readCurrentSpy;
+  const pendingOp = initiateUsdcxBurn({ ...opReq, signal: opController.signal });
+  opController.abort(new Error('op lookup abort'));
+  await expect(pendingOp).rejects.toThrow('op lookup abort');
+  expect(readCurrentSpy).not.toHaveBeenCalled();
+
+  // 2. Stalled live review readCurrent aborts immediately before minimum proof or fetch.
+  const reviewController = new AbortController();
+  const reviewReq = input();
+  let markReviewEntered!: () => void;
+  const reviewEntered = new Promise<void>(resolve => {
+    markReviewEntered = resolve;
+  });
+  reviewReq.checks.readCurrent = () => {
+    markReviewEntered();
+    return new Promise<never>(() => undefined);
+  };
+  const pendingReview = initiateUsdcxBurn({ ...reviewReq, signal: reviewController.signal });
+  await reviewEntered;
+  reviewController.abort(new Error('review read abort'));
+  await expect(pendingReview).rejects.toThrow('review read abort');
+  expect(fetchMock).not.toHaveBeenCalled();
+
+  // 3. Stalled quoteXReserveWithdrawal on operation path aborts immediately.
+  const opQuoteController = new AbortController();
+  let markOpFetchEntered!: () => void;
+  const opFetchEntered = new Promise<void>(resolve => {
+    markOpFetchEntered = resolve;
+  });
+  fetchMock.mockImplementationOnce(() => {
+    markOpFetchEntered();
+    return new Promise<never>(() => undefined);
+  });
+  const pendingOpQuote = initiateUsdcxBurn({ ...input(), signal: opQuoteController.signal });
+  await opFetchEntered;
+  opQuoteController.abort(new Error('op quote abort'));
+  await expect(pendingOpQuote).rejects.toThrow('op quote abort');
+
+  // 4. Stalled readXReserveWithdrawalQuote on non-operation small burn (<5 USDCx, Arbitrum) preserves abort error.
+  mockMinimumProof.mockResolvedValueOnce(faucetProof(1_000_000n));
+  const smallQuoteController = new AbortController();
+  let markSmallFetchEntered!: () => void;
+  const smallFetchEntered = new Promise<void>(resolve => {
+    markSmallFetchEntered = resolve;
+  });
+  fetchMock.mockImplementationOnce(() => {
+    markSmallFetchEntered();
+    return new Promise<never>(() => undefined);
+  });
+  const { operation: _op, checks: _checks, ...smallReq } = input();
+  const pendingSmallQuote = initiateUsdcxBurn({
+    ...smallReq,
+    amount: 2_000_000n,
+    destinationChainId: 421614,
+    signal: smallQuoteController.signal
+  });
+  await smallFetchEntered;
+  smallQuoteController.abort(new Error('small quote abort'));
+  await expect(pendingSmallQuote).rejects.toThrow('small quote abort');
+  expect(await Repo.transactions.count()).toBe(0);
 });

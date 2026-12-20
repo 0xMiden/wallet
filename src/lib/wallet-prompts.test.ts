@@ -72,11 +72,11 @@ afterAll(() => _setSwapTokensForTest(undefined));
 // The bridged price entries the testnet config names (the manual mock beside the module).
 jest.mock('lib/miden/swap/bridge-price-allowlist');
 const mockPollUsdcxBurn = jest.fn();
-const mockPollUsdcxDestination = jest.fn(async (..._args: unknown[]) => ({ more: false }));
+const mockPollUsdcxDestination = jest.fn(async (_tx: ITransaction) => {});
 jest.mock('lib/usdcx/burn-status', () => ({ pollUsdcxBurn: (...args: unknown[]) => mockPollUsdcxBurn(...args) }));
 jest.mock('lib/usdcx/destination-status', () => ({
   ...jest.requireActual<typeof import('lib/usdcx/destination-status')>('lib/usdcx/destination-status'),
-  pollUsdcxDestination: (...args: unknown[]) => mockPollUsdcxDestination(...args)
+  pollUsdcxDestination: (tx: ITransaction) => mockPollUsdcxDestination(tx)
 }));
 jest.mock('lib/platform', () => ({
   isMobile: () => false,
@@ -2009,10 +2009,10 @@ describe('bridge prompts', () => {
         extraInputs: {
           provider: 'usdcx',
           usdcxBurn: {
-            noteId: 'note',
+            noteId: '0x' + 'ab'.repeat(32),
             destinationDomain: 26,
             phase: 'confirmed',
-            destinationBalanceBefore: { balance: '0', blockNumber: '100' }
+            sourceNetwork: 'testnet'
           }
         }
       });
@@ -2027,31 +2027,28 @@ describe('bridge prompts', () => {
       expect(mockPollUsdcxBurn).toHaveBeenCalledTimes(1);
     });
 
-    // A scan that stopped at its chunk cap is behind the head, so the back-off would only delay its catch-up.
-    it('checks a two-day-old row again at once when its scan stopped below the head', async () => {
-      bridgeRows.push(awaitingPayout('usdcx-catching-up', nowSec() - 2 * 24 * 60 * 60));
-      mockPollUsdcxDestination.mockResolvedValueOnce({ more: true });
-
-      await reconcileBridgedSends();
-      await reconcileBridgedSends();
-      await reconcileBridgedSends();
-
-      expect(mockPollUsdcxDestination).toHaveBeenCalledTimes(2);
-    });
-
-    it('checks a row completed a minute ago on every pass', async () => {
+    it('spaces out public lookups for a recent burn', async () => {
       bridgeRows.push(awaitingPayout('usdcx-fresh', nowSec() - 60));
+      const now = Date.now();
+      const clock = jest.spyOn(Date, 'now').mockReturnValue(now);
+      try {
+        await reconcileBridgedSends();
+        clock.mockReturnValue(now + 8_000);
+        await reconcileBridgedSends();
+        expect(mockPollUsdcxDestination).toHaveBeenCalledTimes(1);
 
-      await reconcileBridgedSends();
-      await reconcileBridgedSends();
-
-      expect(mockPollUsdcxDestination).toHaveBeenCalledTimes(2);
+        clock.mockReturnValue(now + 16_000);
+        await reconcileBridgedSends();
+        expect(mockPollUsdcxDestination).toHaveBeenCalledTimes(2);
+      } finally {
+        clock.mockRestore();
+      }
     });
   });
 
-  it('keeps a burned USDCx withdrawal active until its destination balance is confirmed', async () => {
+  it('keeps an unpaid USDCx burn active with or without a legacy snapshot', async () => {
     const burn = {
-      noteId: 'note',
+      noteId: '0x' + 'ab'.repeat(32),
       destinationDomain: 26,
       phase: 'confirmed',
       destinationBalanceBefore: { balance: '0', blockNumber: '100' }
@@ -2070,7 +2067,7 @@ describe('bridge prompts', () => {
         extraInputs: { provider: 'usdcx', usdcxBurn: { ...burn, destinationBalanceBefore: undefined } }
       })
     );
-    expect((await fetchActiveBridgePrompts('acct-1')).map(tx => tx.id)).toEqual(['awaiting-payout']);
+    expect((await fetchActiveBridgePrompts('acct-1')).map(tx => tx.id)).toEqual(['awaiting-payout', 'legacy-burn']);
   });
 
   it('returns unsettled bridged-sends for the account, newest first', async () => {

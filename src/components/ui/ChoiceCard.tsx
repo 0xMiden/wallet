@@ -108,7 +108,10 @@ const FLOW_BORDER: Record<FlowAccent, string> = {
   receive: 'before:border-accent-receive',
   send: 'before:border-accent-send',
   earn: 'before:border-accent-earn',
-  swap: 'before:border-accent-swap'
+  swap: 'before:border-accent-swap',
+  perps: 'before:border-accent-perps',
+  predictions: 'before:border-accent-predictions',
+  packet: 'before:border-accent-packet'
 };
 
 interface OptionProps<T extends string> {

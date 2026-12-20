@@ -217,7 +217,7 @@ export async function fetchBasketPrices(
         const composition = values && basketComposition(source, values);
         if (price !== undefined) {
           const move = composition ? basketChange24h(composition, prices) : undefined;
-          const percentageChange24h = move ?? 0;
+          const percentageChange24h = move ?? NaN;
           quotes[source.priceSymbol] = {
             price,
             change24h: price - price / (1 + percentageChange24h / 100),

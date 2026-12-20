@@ -1,6 +1,6 @@
 import React, { FC, ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 
-import { motion, useReducedMotion } from 'framer-motion';
+import { useReducedMotion } from 'framer-motion';
 
 import { raisedBubbleClassName } from 'components/ui/animate/raised-bubble';
 import { UnreadDot } from 'components/ui/UnreadDot';
@@ -10,8 +10,7 @@ import {
   playSpring,
   tabBarMotion,
   useCompositorPress,
-  useCompositorTabIconPop,
-  usePreset
+  useCompositorTabIconPop
 } from 'lib/animation';
 import { cn } from 'lib/ui/util';
 
@@ -21,9 +20,8 @@ export interface BottomNavItem {
   icon: ReactNode;
   iconActive?: ReactNode;
   /**
-   * Marks the tab unread: the design system's `UnreadDot` on the icon's corner, and the icon
-   * breathing under it. `label` is what assistive tech hears after the tab's own name, so the tab
-   * is announced as unread rather than looking identical to a read one.
+   * Shows the design system's `UnreadDot` on the icon's corner. `label` is announced after
+   * the tab's own name.
    */
   unread?: { label: string };
 }
@@ -70,8 +68,11 @@ const BAR_GLASS_CLASS_NAME = [
 
 const BAR_CLASS_NAME = cn('relative flex items-center justify-center rounded-full', BAR_GLASS_CLASS_NAME);
 
-/** The bubble sits this far inside its tab: 56 x 40 in a 64 x 48 tab. */
-const BUBBLE_INSET_PX = 4;
+/**
+ * The bubble fills its tab (64 x 48), so its ends are concentric with the bar's and the label sits inside
+ * it. Inset by 4 it was a 56 x 40 pill whose bottom edge ran through the label.
+ */
+const BUBBLE_INSET_PX = 0;
 /** On-screen and layout sizes differ by rounding; a smaller difference is no resize. */
 const SIZE_TOLERANCE_PX = 1;
 
@@ -84,17 +85,17 @@ interface BubblePress {
 interface BottomNavTabProps {
   item: BottomNavItem;
   active: boolean;
+  compact: boolean;
   onSelect: (id: string) => void;
   bubble: BubblePress;
   registerTab: (id: string, el: HTMLButtonElement | null) => void;
-  presentation?: BottomNavProps['presentation'];
 }
 
 /**
- * One tab: a 64 x 48 hit area over the bubble, with a 24px icon that pops when the tab becomes
- * active. A pressed tab dips, and the bubble dips with it while the tab is the active one.
+ * One tab: a 64 x 48 hit area over the bubble (compact 60 / 56px at 5+ tabs), with a 24px icon that
+ * pops when the tab becomes active. A pressed tab dips, and the bubble dips with it while the tab is the active one.
  */
-const BottomNavTab: FC<BottomNavTabProps> = ({ item, active, onSelect, bubble, registerTab, presentation }) => {
+const BottomNavTab: FC<BottomNavTabProps> = ({ item, active, compact, onSelect, bubble, registerTab }) => {
   const reduceMotion = useReducedMotion();
   const buttonRef = useRef<HTMLButtonElement | null>(null);
   const iconRef = useRef<HTMLSpanElement>(null);
@@ -104,7 +105,6 @@ const BottomNavTab: FC<BottomNavTabProps> = ({ item, active, onSelect, bubble, r
     enabled: !reduceMotion
   });
   useCompositorTabIconPop(iconRef, active);
-  const pulse = usePreset('pulse');
   const icon = active && item.iconActive ? item.iconActive : item.icon;
   // The button's own `aria-label` wins over anything inside it, so the dot's text has to be
   // composed in here rather than left to sit in the content.
@@ -156,50 +156,22 @@ const BottomNavTab: FC<BottomNavTabProps> = ({ item, active, onSelect, bubble, r
       onClick={() => onSelect(item.id)}
       {...handlers}
       className={cn(
-        'relative flex h-12 w-16 items-center justify-center rounded-full p-1 transition-colors',
+        'relative flex h-12 items-center justify-center rounded-full p-1 transition-colors',
+        compact ? 'w-15 max-[359px]:w-14' : 'w-16',
         'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent-primary/30',
         active ? 'text-accent-primary' : 'text-muted'
       )}
     >
-      <span
-        ref={iconRef}
-        className={cn(
-          'relative flex size-6 items-center justify-center [&>svg]:size-6',
-          presentation && 'motion-safe:transition-transform motion-safe:duration-150',
-          presentation === 'expanded' && '-translate-y-1.5'
-        )}
-      >
-        {/* The icon itself breathes while the tab is unread, the pulse Brian asked for, at a
-            third of a pixel, and gone entirely under reduced motion (`presets.pulse`). It
-            stops because the element stops being rendered with `unread`, not because a flag
-            was flipped: nothing is left looping behind a hidden badge. */}
-        <motion.span
-          className="flex size-6 items-center justify-center [&>svg]:size-6"
-          animate={item.unread ? pulse.animate : undefined}
-          transition={item.unread ? pulse.transition : undefined}
-        >
-          {icon}
-        </motion.span>
+      <span ref={iconRef} className="relative flex size-6 items-center justify-center [&>svg]:size-6">
+        <span className="flex size-6 items-center justify-center [&>svg]:size-6">{icon}</span>
         <UnreadDot
           unread={Boolean(item.unread)}
           placement="badge"
           label={item.unread?.label ?? ''}
           data-testid="bottom-nav-unread"
+          className="ring-0"
         />
       </span>
-      {presentation && (
-        <span
-          aria-hidden
-          className={cn(
-            'pointer-events-none absolute inset-x-1 bottom-1 truncate',
-            'text-center text-tag font-semibold',
-            'motion-safe:transition-opacity motion-safe:duration-150',
-            presentation === 'condensed' && 'opacity-0'
-          )}
-        >
-          {item.label}
-        </span>
-      )}
     </button>
   );
 };
@@ -232,6 +204,7 @@ function slideFrame(first: DOMRect, last: { x: number; y: number; width: number;
 export const BottomNav: FC<BottomNavProps> = ({ items, activeId, onChange, className, presentation }) => {
   const reduceMotion = useReducedMotion();
   const tabs = useRef(new Map<string, HTMLButtonElement>());
+  const navRowRef = useRef<HTMLDivElement>(null);
   // The slot is placed at the active tab and dips with it; the bubble inside it slides. Two
   // elements, because a dip played on the sliding element would cancel the slide.
   const slotRef = useRef<HTMLSpanElement>(null);
@@ -311,6 +284,25 @@ export const BottomNav: FC<BottomNavProps> = ({ items, activeId, onChange, class
   }, [activeId, itemsKey, reduceMotion]);
 
   useEffect(() => {
+    const row = navRowRef.current;
+    if (!row || typeof ResizeObserver === 'undefined') return undefined;
+    const syncSlot = () => {
+      const slot = slotRef.current;
+      const tab = tabs.current.get(activeId);
+      if (!slot || !tab) return;
+      slot.style.left = `${tab.offsetLeft + BUBBLE_INSET_PX}px`;
+      slot.style.top = `${tab.offsetTop + BUBBLE_INSET_PX}px`;
+      slot.style.width = `${tab.offsetWidth - 2 * BUBBLE_INSET_PX}px`;
+      slot.style.height = `${tab.offsetHeight - 2 * BUBBLE_INSET_PX}px`;
+    };
+    const observer = new ResizeObserver(syncSlot);
+    observer.observe(row);
+    const activeTab = tabs.current.get(activeId);
+    if (activeTab) observer.observe(activeTab);
+    return () => observer.disconnect();
+  }, [activeId, itemsKey]);
+
+  useEffect(() => {
     const el = bubbleRef.current;
     return () => {
       if (el) cancelSpring(el);
@@ -327,7 +319,7 @@ export const BottomNav: FC<BottomNavProps> = ({ items, activeId, onChange, class
         className
       )}
     >
-      <div className="relative flex items-center justify-center gap-1">
+      <div ref={navRowRef} className="relative flex items-center justify-center gap-1">
         {/* One bubble for every tab, placed at the active one and sliding over when `activeId`
             changes. Click-free: the owner decides whether a tap navigates (and buzzes). */}
         <span ref={slotRef} aria-hidden className="pointer-events-none absolute">
@@ -344,10 +336,10 @@ export const BottomNav: FC<BottomNavProps> = ({ items, activeId, onChange, class
             key={item.id}
             item={item}
             active={item.id === activeId}
+            compact={items.length >= 5}
             onSelect={onChange}
             bubble={bubble}
             registerTab={registerTab}
-            presentation={presentation}
           />
         ))}
       </div>

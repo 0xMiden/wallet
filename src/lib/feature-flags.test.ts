@@ -1,4 +1,10 @@
-import { isSwapEnabled, isUpdateNotificationsEnabled } from './feature-flags';
+import { isRewardsUiEnabled, isSwapEnabled, isUpdateNotificationsEnabled } from './feature-flags';
+
+describe('feature-flags - isRewardsUiEnabled', () => {
+  it('disables Rewards UI visuals and user-facing alerts by default', () => {
+    expect(isRewardsUiEnabled()).toBe(false);
+  });
+});
 
 describe('feature-flags — isSwapEnabled', () => {
   it('enables swap on every platform (including iOS)', () => {

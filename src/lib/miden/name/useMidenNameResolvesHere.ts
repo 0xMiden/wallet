@@ -5,17 +5,11 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 
 import { compareAccountIds } from 'lib/miden/activity/utils';
-import {
-  getEffectiveNetworkName,
-  getEffectiveRpcUrl,
-  subscribeEffectiveEndpoints
-} from 'lib/miden-chain/effective-endpoints';
 
 import { isMidenNameSupported } from './config';
 import { MidenNameAbortedError } from './errors';
 import { fetchDomainRecordAccount } from './resolver';
-
-const getRegistryScope = () => JSON.stringify([getEffectiveNetworkName(), getEffectiveRpcUrl()]);
+import { getMidenNameScope, subscribeMidenNameScope } from './scope';
 
 interface ResolvesSnapshot {
   accountId: string | undefined;
@@ -48,8 +42,8 @@ function sameQuery(
  * or label cancels the previous check.
  */
 export function useMidenNameResolvesHere(accountId: string | undefined, label: string | undefined): boolean {
-  const scope = useSyncExternalStore(subscribeEffectiveEndpoints, getRegistryScope, getRegistryScope);
-  const supported = useSyncExternalStore(subscribeEffectiveEndpoints, isMidenNameSupported, isMidenNameSupported);
+  const scope = useSyncExternalStore(subscribeMidenNameScope, getMidenNameScope, getMidenNameScope);
+  const supported = useSyncExternalStore(subscribeMidenNameScope, isMidenNameSupported, isMidenNameSupported);
   const [snapshot, setSnapshot] = useState<ResolvesSnapshot>(() => ({
     accountId,
     label,

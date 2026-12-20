@@ -30,11 +30,12 @@ import {
   SELF_CLAIM_ATTEMPTS,
   shouldBroadcastClaim
 } from '../../helpers/mainnet-bridge-evm';
-import { agglayerShortfall, bridgeLoops, midenFeeReserve } from '../../helpers/mainnet-bridge-plan';
+import { agglayerShortfall, midenFeeReserve } from '../../helpers/mainnet-bridge-plan';
+import { readAgglayerIndexerWithRetry } from '../../helpers/mainnet-bridge-read';
 import {
   AGGLAYER_BRIDGE,
   AGGLAYER_INDEXER,
-  loadMainnetDocument,
+  isMainnetAgglayerConfigured,
   mainnetEvmKey,
   midenFeeProblem,
   openPlainAccount,
@@ -51,6 +52,7 @@ test.skip(!process.env.E2E_MAINNET_EVM_KEY, 'E2E_MAINNET_EVM_KEY is unset');
 
 /** The deposit lands on Miden after the L1 bridge's finality: about 18 minutes on 2026-10-24. */
 const LANDING_MS = 1_500_000;
+const BRIDGE_OUT_MS = 3 * 60_000;
 const POLL_MS = 30_000;
 /** The claim on Miden and the bridge-out. */
 const MIDEN_TXS = 2n;
@@ -67,6 +69,25 @@ const VERIFY_MS = 5 * 60_000;
 const OUTPUT_DIR = process.env.E2E_PLAYWRIGHT_OUTPUT_DIR ?? 'test-results';
 
 const night: AgglayerNight = {};
+
+type AgglayerDepositOutcome =
+  | { kind: 'history-before-wallet' | 'deadline-before-submit' }
+  | { kind: 'finalized-revert'; hash: Hex; feeWei: string };
+
+function writeAgglayerDepositOutcome(outcome: AgglayerDepositOutcome): void {
+  const receipt = process.env.MAINNET_AGGLAYER_DEPOSIT_RECEIPT;
+  if (!receipt) return;
+  writeFileSync(
+    receipt,
+    JSON.stringify({
+      run: process.env.GITHUB_RUN_ID,
+      attempt: process.env.GITHUB_RUN_ATTEMPT,
+      source: process.env.GITHUB_SHA,
+      ...outcome
+    }),
+    { flag: 'wx', mode: 0o600 }
+  );
+}
 
 /** Each step is written as it happens, so a run that times out still says how far it got. */
 function record(patch: Partial<AgglayerNight>): void {
@@ -95,12 +116,15 @@ async function retried<T>(read: () => Promise<T>): Promise<T> {
 test('loops ETH from Ethereum to Miden and back over AggLayer', async ({ walletA }) => {
   const started = Date.now();
   test.setTimeout(TEST_MS);
-  const doc = await loadMainnetDocument();
-  const listed = bridgeLoops(Object.values(doc.supportedEvmChains)).some(loop => loop.kind === 'agglayer');
-  test.skip(!listed, 'the mainnet config lists no AggLayer bridge on Ethereum');
+  test.skip(!(await isMainnetAgglayerConfigured()), 'the mainnet config lists no AggLayer bridge on Ethereum');
   const signer = mainnetEvmKey();
   const evm = privateKeyToAccount(signer);
   const chain = mainnetChain(1);
+  // The setup probe checks one page. Read the full history before opening the wallet.
+  await fetchIndexedDeposits(AGGLAYER_INDEXER, evm.address, readAgglayerIndexerWithRetry).catch((error: unknown) => {
+    writeAgglayerDepositOutcome({ kind: 'history-before-wallet' });
+    throw error;
+  });
   const { address } = await openPlainAccount(walletA);
 
   const problems: string[] = [];
@@ -114,7 +138,6 @@ test('loops ETH from Ethereum to Miden and back over AggLayer', async ({ walletA
     throw new Error(`refusing to bridge:\n${problems.join('\n')}`);
   }
 
-  // An indexer that cannot be read now could not settle tonight's exit either, so nothing is sent.
   const provider = 'AggLayer';
   const deposit = observeNightly(test.info(), {
     key: 'agglayer-deposit',
@@ -133,7 +156,6 @@ test('loops ETH from Ethereum to Miden and back over AggLayer', async ({ walletA
     destinationNetwork: 'Ethereum'
   });
   const target = { rollupId: CEDAR_ROLLUP_ID, address: evm.address };
-  await fetchIndexedDeposits(AGGLAYER_INDEXER, evm.address);
   const ethBefore = await vaultBalance(walletA.page, 'ETH');
   await observedStage(
     deposit,
@@ -147,7 +169,12 @@ test('loops ETH from Ethereum to Miden and back over AggLayer', async ({ walletA
         rollupId: CEDAR_ROLLUP_ID,
         midenAddress: address,
         wei: AGGLAYER_LOOP_WEI,
-        onMined: depositTx => record({ depositTx, depositAt: iso() })
+        latestDepositAtMs: started + TEST_MS - LANDING_MS - BRIDGE_OUT_MS - EXIT_WAIT_MS - VERIFY_MS,
+        onDepositDeadlineExpired: () => writeAgglayerDepositOutcome({ kind: 'deadline-before-submit' }),
+        onMined: depositTx => record({ depositTx, depositAt: iso() }),
+        verifiedRevertDeadlineAtMs: Math.min(started + TEST_MS - VERIFY_MS, Date.now() + 20 * 60_000),
+        onVerifiedRevert: ({ hash, feeWei }) =>
+          writeAgglayerDepositOutcome({ kind: 'finalized-revert', hash, feeWei: feeWei.toString() })
       })
   );
   // Sync and claim until the balance rises above what the account held before this night's deposit.

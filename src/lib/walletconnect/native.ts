@@ -163,6 +163,8 @@ export function isNativeReownAvailable(): boolean {
   return isIOS() || isAndroid();
 }
 
+const INVALID_CHAIN_ADD_PARAMS = new WeakSet<NativeSessionChainNotApprovedError>();
+
 /**
  * The connected WalletConnect session did not approve the chain of a request. The Sign SDK
  * refuses such a request with the opaque "Invalid permissions for call.", so the wallet refuses
@@ -179,6 +181,10 @@ export class NativeSessionChainNotApprovedError extends Error {
     this.chainId = chainId;
     this.networkName = networkName;
     walletRaised(this);
+  }
+
+  get addInvalidParams(): boolean {
+    return INVALID_CHAIN_ADD_PARAMS.has(this);
   }
 }
 
@@ -361,7 +367,12 @@ async function requestSessionChain(
   state: ReownState,
   chainId: number,
   watch: SessionWatch
-): Promise<{ state: ReownState; native?: ReownNativeFailure; recovery: NativeSessionPrecheckRecovery }> {
+): Promise<{
+  state: ReownState;
+  native?: ReownNativeFailure;
+  recovery: NativeSessionPrecheckRecovery;
+  addInvalidParams?: boolean;
+}> {
   const approved = state.chainIds;
   if (!Array.isArray(approved) || approved.includes(chainId)) return { state, recovery: 'not_attempted' };
   const chain = getChain(chainId);
@@ -375,6 +386,7 @@ async function requestSessionChain(
   // A session event during either request is already on the watch before this catch samples a
   // generation for the reread, so the reread's generation check does not see it.
   const generationBeforeRequest = watch.generation;
+  let addingChain = true;
   try {
     await NativeReown.request({
       topic: state.topic,
@@ -390,6 +402,7 @@ async function requestSessionChain(
         }
       ]
     });
+    addingChain = false;
     await NativeReown.request({
       topic: state.topic,
       chainId: requestChainId,
@@ -430,10 +443,12 @@ async function requestSessionChain(
     ) {
       observed = reread.state;
     }
+    const native = readReownNativeFailure(err);
     return {
       state: observed,
-      native: readReownNativeFailure(err),
-      recovery: reread.unread ? 'rejected_unread' : 'rejected'
+      native,
+      recovery: reread.unread ? 'rejected_unread' : 'rejected',
+      addInvalidParams: addingChain && observed.topic === state.topic && native?.walletResponseCode === 'invalid_params'
     };
   }
   const waited = await waitForSessionChain(state, chainId, watch);
@@ -475,13 +490,17 @@ export async function prepareNativeSessionChain(chainId: number): Promise<void> 
     // After the merge: an event from before `started` is not after this read.
     watch.recordedGeneration = watch.generation;
     watch.snapshotIsEvent = newer !== undefined;
-    const { state, native, recovery } = await requestSessionChain(current, chainId, watch);
+    const { state, native, recovery, addInvalidParams } = await requestSessionChain(current, chainId, watch);
     try {
       assertNativeSessionChain(state, chainId, nativeChainName(chainId));
     } catch (refusal) {
       // Only the refused add or switch request's closed values travel; its text and the rejection stay behind.
       if (native !== undefined && refusal instanceof Error) markReownNativeFailure(refusal, native);
-      rememberSessionPrecheck(refusal, sessionPrecheckFailure(state), recovery);
+      const failure = sessionPrecheckFailure(state);
+      if (addInvalidParams && failure === 'chain_unapproved' && refusal instanceof NativeSessionChainNotApprovedError) {
+        INVALID_CHAIN_ADD_PARAMS.add(refusal);
+      }
+      rememberSessionPrecheck(refusal, failure, recovery);
       throw refusal;
     }
   } finally {
@@ -498,6 +517,8 @@ export interface NativeReownProviderOptions {
    * (`eth_call`, `eth_estimateGas`, receipts, …) must hit a node directly.
    */
   rpcUrl: string;
+  /** Observes a marked expiry from this provider's transaction send. */
+  onNativeSendFailure?: (failure: ReownNativeFailure) => void;
 }
 
 // Methods the external wallet must sign - routed over the WalletConnect relay.
@@ -561,7 +582,12 @@ async function rpcRead(rpcUrl: string, method: string, params: unknown): Promise
  * through to `rpcUrl`. Mirrors how wagmi's WalletConnect provider splits
  * wallet vs. RPC traffic on web.
  */
-export function buildNativeReownProvider({ chainId, address, rpcUrl }: NativeReownProviderOptions) {
+export function buildNativeReownProvider({
+  chainId,
+  address,
+  rpcUrl,
+  onNativeSendFailure
+}: NativeReownProviderOptions) {
   let selectedChainId = chainId;
   let selectedRpcUrl = rpcUrl;
   const request = async ({ method, params }: { method: string; params?: unknown }): Promise<unknown> => {
@@ -592,7 +618,7 @@ export function buildNativeReownProvider({ chainId, address, rpcUrl }: NativeReo
         // also checks before it starts the Fast deposit, so that it can show the localized message
         // before the Epoch SDK starts; this check is the backstop for every provider caller.
         await prepareNativeSessionChain(selectedChainId);
-        const { hash } = await NativeReown.sendTransaction({
+        const sendOptions: ReownSendTransactionOptions = {
           chainId: selectedChainId,
           from: txField(tx, 'from') ?? address,
           to: txField(tx, 'to') ?? '',
@@ -606,6 +632,17 @@ export function buildNativeReownProvider({ chainId, address, rpcUrl }: NativeReo
           ...(txField(tx, 'gasPrice') || txField(tx, 'maxFeePerGas') || txField(tx, 'maxPriorityFeePerGas')
             ? { maxFeePerGas: txField(tx, 'maxFeePerGas'), maxPriorityFeePerGas: txField(tx, 'maxPriorityFeePerGas') }
             : await readNativeFeeFields(selectedChainId))
+        };
+        const { hash } = await NativeReown.sendTransaction(sendOptions).catch((err: unknown) => {
+          const failure = readReownNativeFailure(err);
+          if (onNativeSendFailure && failure?.nativeOrigin === 'request_expired') {
+            try {
+              onNativeSendFailure(failure);
+            } catch {
+              // The observer must preserve the wallet's original rejection.
+            }
+          }
+          throw err;
         });
         return unwrapNativeResult(hash);
       }

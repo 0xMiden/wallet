@@ -47,6 +47,11 @@ export interface PromptCardProps {
   icon?: IconName;
   /** The icon on a solid accent bubble in white, for a card that carries a brand mark. */
   solidIcon?: boolean;
+  /**
+   * `outline` (default), or `chunky`: the card stands on a solid edge and sinks onto it when pressed,
+   * like Home's Deposit and Withdraw keys.
+   */
+  surface?: 'outline' | 'chunky';
   hero?: PromptCardHero;
   /**
    * The card action. Keyboard focus stays in the card when this swaps in a hero only
@@ -88,7 +93,7 @@ const ICON_BUBBLE_TONE: Record<PromptIconTone, string> = {
   accent: 'bg-accent-primary/15 text-accent-primary',
   solid: 'bg-accent-primary text-pure-white',
   positive: 'bg-status-positive/15 text-status-positive',
-  negative: 'bg-status-negative/15 text-status-negative',
+  negative: 'bg-status-negative/15 text-negative-ink',
   // On the Receive tint a tint bubble would vanish, so it is the solid Receive colour with its
   // on-colour glyph: the one solid bubble, for money waiting.
   receive: 'bg-accent-receive text-accent-receive-on',
@@ -119,7 +124,7 @@ const DEFAULT_VARIANT_STYLE: PromptCardVariantStyle = {
   glyph: undefined,
   title: undefined,
   body: 'text-muted',
-  dismiss: 'text-text-tertiary-token',
+  dismiss: 'text-muted',
   chevron: 'dark:stroke-pure-white'
 };
 
@@ -137,7 +142,7 @@ export const PROMPT_CARD_VARIANT_STYLE: Record<PromptCardVariant, PromptCardVari
     title: 'font-extrabold',
     // In Nunito semibold: `face-heading` points the caption's own face there.
     body: 'face-heading font-semibold text-accent-receive-ink',
-    dismiss: 'text-text-tertiary-token',
+    dismiss: 'text-muted',
     // The chevron's stroke is set on its path, so the colour has to reach the path.
     chevron: '[&_path]:stroke-accent-receive-ink'
   },
@@ -201,6 +206,7 @@ export const PromptCard: FC<PromptCardProps> = ({
   bodyValue,
   icon,
   solidIcon = false,
+  surface = 'outline',
   variant = 'default',
   hero,
   onClick,
@@ -317,7 +323,7 @@ export const PromptCard: FC<PromptCardProps> = ({
   return (
     // `outline`, like Activity's rows: a single actionable card that has to separate itself where it
     // sits on the page, not a grey block on the home page.
-    <Card asChild surface="outline" padding="none" className={look.card}>
+    <Card asChild surface={surface} padding="none" className={look.card}>
       <div
         ref={containerRef}
         data-testid={testId}
@@ -338,7 +344,10 @@ export const PromptCard: FC<PromptCardProps> = ({
           'relative overflow-hidden w-full h-[72px]',
           'flex items-center gap-3 px-4',
           // Tappable cards press in like the app's buttons do.
-          onClick && 'transition-transform active:scale-[0.98]',
+          onClick &&
+            (reduceMotion
+              ? 'transition-[box-shadow,background-color] duration-150 ease-hover'
+              : 'transition-[scale,box-shadow,background-color] duration-150 ease-hover active:scale-[0.98]'),
           className
         )}
       >
@@ -399,7 +408,7 @@ export const PromptCard: FC<PromptCardProps> = ({
               </PromptIconBubble>
               <span className="text-title-page text-ink">{hero.label}</span>
             </div>
-            {hero.subLabel && <span className="text-caption text-text-tertiary-token">{hero.subLabel}</span>}
+            {hero.subLabel && <span className="text-caption text-muted">{hero.subLabel}</span>}
           </motion.div>
         ) : (
           <Lockup className="flex flex-col gap-0.5 min-w-0 flex-1 text-left text-ink">

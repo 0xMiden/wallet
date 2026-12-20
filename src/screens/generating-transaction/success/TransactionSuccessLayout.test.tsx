@@ -17,6 +17,11 @@ import { ReceiptRows, SuccessSummaryPill, TransactionSuccessLayout } from './Tra
  * that the layout honours them — the ordering there was that suite's own stub.
  */
 
+jest.mock('components/TokenLogo', () => ({
+  TokenLogo: ({ faucetId }: { faucetId: string | undefined }) => (
+    <span data-testid="receipt-token-logo" data-faucet-id={faucetId} />
+  )
+}));
 jest.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key })
 }));
@@ -93,30 +98,25 @@ it('leaves the summary-to-card gap to the caller, with one margin class on the c
   expect(card.className.match(/\bmt-\d+\b/g)).toEqual(['mt-6']);
 });
 
-it('draws the outline receipt on the page with a hairline edge, in the heading face', () => {
-  const { container } = render(<ReceiptRows rows={[{ label: 'Network fee', value: '1 MDN' }]} surface="outline" />);
-
-  const card = container.firstElementChild!;
-  expect(card).toHaveClass('bg-page', 'border', 'border-hairline', 'face-heading');
-  expect(card).not.toHaveClass('bg-fill');
-});
-
-it('draws the receipt as an outlined card in the heading face, with every row stacked, when no surface is given', () => {
+it('draws the receipt as flat rows under the rule in the heading face, every row stacked', () => {
   const { container } = render(<ReceiptRows rows={[{ label: 'Network fee', value: '1 MDN' }]} />);
 
-  const card = container.firstElementChild!;
-  expect(card).toHaveClass('border-hairline');
-  expect(card).toHaveClass('face-heading');
-  expect(card).not.toHaveClass('bg-fill');
+  const wrapper = container.firstElementChild!;
+  expect(wrapper).toHaveClass('face-heading');
+  const [rule, list] = Array.from(wrapper.children);
+  expect(rule).toHaveClass('h-1', 'bg-fill');
+  // The stagger class stays on the rows' own parent.
+  expect(list).toHaveClass('tx-stage-list', 'divide-y');
+  expect(list).not.toHaveClass('rounded-2xl', 'bg-fill');
   // Label above value: the row is a column, and the value sits on the left edge.
-  expect(card.firstElementChild).toHaveClass('flex-col');
+  expect(list?.firstElementChild).toHaveClass('flex-col');
   expect(screen.getByText('1 MDN')).toHaveClass('font-extrabold');
 });
 
-it('keeps the fill card for a caller that asks for it', () => {
-  const { container } = render(<ReceiptRows surface="fill" rows={[{ label: 'Network fee', value: '1 MDN' }]} />);
+it('draws the token logo before an amount row', () => {
+  render(<ReceiptRows rows={[{ label: 'Network fee', value: '1 MDN', token: { faucetId: 'faucet-a' } }]} />);
 
-  expect(container.firstElementChild).toHaveClass('bg-fill');
+  expect(screen.getByTestId('receipt-token-logo')).toHaveAttribute('data-faucet-id', 'faucet-a');
 });
 
 it('takes focus on mount so the outcome is announced', () => {

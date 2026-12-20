@@ -1,6 +1,10 @@
 import React from 'react';
 
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+
+import { SubPageHeaderProvider } from 'components/ui/SubPageLayout';
+import { usePauseParentEdgeSwipe } from 'lib/mobile/useEdgeSwipeBack';
+import { useMobileBackHandler } from 'lib/mobile/useMobileBackHandler';
 
 import DeviceSettings from './DeviceSettings';
 
@@ -32,6 +36,7 @@ jest.mock('components/StrictActionAuthentication', () => ({
     );
   }
 }));
+jest.mock('lib/mobile/useEdgeSwipeBack', () => ({ usePauseParentEdgeSwipe: jest.fn() }));
 jest.mock('lib/mobile/useMobileBackHandler', () => ({ useMobileBackHandler: jest.fn() }));
 jest.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 jest.mock('lib/store', () => ({
@@ -66,6 +71,20 @@ it('marks this device and offers revocation only for the other signer', () => {
   expect(screen.getByText('deviceRecoveryStored')).toBeInTheDocument();
 });
 
+// The E2E drivers identify a device by the element under this test id, so it holds the full commitment and
+// nothing else on every row; the other devices' shortened form is display only, beside it.
+it('tags exactly the full commitment of each device, with the short form shown outside the tag', () => {
+  render(<DeviceSettings />);
+
+  const tagged = screen.getAllByTestId('device-signer-commitment');
+  expect(tagged.map(element => element.textContent)).toEqual([`0x${'1'.repeat(64)}`, otherDeviceCommitment]);
+  // The other device's key as drawn: its first 10 and last 6 characters, hidden from screen readers, which
+  // read the full key in the tag instead.
+  const shown = within(screen.getAllByTestId('device-signer-row')[1]!).getByText(`0x22222222…222222`);
+  expect(shown).toHaveAttribute('aria-hidden', 'true');
+  expect(shown.contains(tagged[1]!)).toBe(false);
+});
+
 it('explains the phrase prompt when the phrase is absent and queues the selected commitment', async () => {
   mockState.seedPhraseStatus = 'removed';
   render(<DeviceSettings />);
@@ -93,4 +112,66 @@ it('does not queue a revocation when authentication is cancelled', async () => {
   fireEvent.click(await screen.findByRole('button', { name: 'Cancel authentication' }));
   expect(mockInitiate).not.toHaveBeenCalled();
   expect(mockNavigate).not.toHaveBeenCalled();
+});
+
+it('pauses parent edge swipe and guards back while busy or authenticating', async () => {
+  let resolveConfirm!: (accepted: boolean) => void;
+  mockConfirm.mockImplementation(
+    () =>
+      new Promise<boolean>(resolve => {
+        resolveConfirm = resolve;
+      })
+  );
+
+  render(<DeviceSettings />);
+  const mockUsePause = jest.mocked(usePauseParentEdgeSwipe);
+  const mockUseBack = jest.mocked(useMobileBackHandler);
+
+  expect(mockUsePause).toHaveBeenLastCalledWith(false);
+  expect(mockUseBack.mock.calls.at(-1)?.[0]('edge_swipe')).toBe(false);
+
+  // While confirmation is pending (`busy === true`, `pending.current === true`), parent swipe is paused and back is consumed.
+  fireEvent.click(screen.getByRole('button', { name: 'revokeDevice' }));
+  expect(mockUsePause).toHaveBeenLastCalledWith(true);
+  expect(mockUseBack.mock.calls.at(-1)?.[1]).toEqual([null, true]);
+  expect(mockUseBack.mock.calls.at(-1)?.[0]('edge_swipe')).toBe(true);
+
+  resolveConfirm(true);
+  await screen.findByRole('button', { name: 'Authenticate' });
+  expect(mockUsePause).toHaveBeenLastCalledWith(true);
+  // Pressing back on auth view clears authTarget instead of dropping to parent Settings.
+  act(() => {
+    expect(mockUseBack.mock.calls.at(-1)?.[0]('edge_swipe')).toBe(true);
+  });
+  await waitFor(() => expect(screen.queryByRole('button', { name: 'Authenticate' })).not.toBeInTheDocument());
+  expect(mockUsePause).toHaveBeenLastCalledWith(false);
+});
+
+it('disables the inherited header back button while confirmation is pending', async () => {
+  let resolveConfirm!: (accepted: boolean) => void;
+  mockConfirm.mockImplementation(
+    () =>
+      new Promise<boolean>(resolve => {
+        resolveConfirm = resolve;
+      })
+  );
+  const parentBack = jest.fn();
+
+  render(
+    <SubPageHeaderProvider value={{ title: 'devices', onBack: parentBack }}>
+      <DeviceSettings />
+    </SubPageHeaderProvider>
+  );
+
+  fireEvent.click(screen.getByRole('button', { name: 'revokeDevice' }));
+  expect(screen.getByTestId('page-back')).toBeDisabled();
+  fireEvent.click(screen.getByTestId('page-back'));
+  expect(parentBack).not.toHaveBeenCalled();
+
+  await act(async () => {
+    resolveConfirm(false);
+  });
+  await waitFor(() => expect(screen.getByTestId('page-back')).toBeEnabled());
+  fireEvent.click(screen.getByTestId('page-back'));
+  expect(parentBack).toHaveBeenCalledTimes(1);
 });

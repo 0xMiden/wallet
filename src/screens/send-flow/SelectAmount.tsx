@@ -47,6 +47,10 @@ export interface SelectAmountProps {
   confirmTitle?: string;
   showNetworkPill?: boolean;
   showBalanceHelper?: boolean;
+  /** The USD value of the available balance, under the Available line. Defaults to true. */
+  showBalanceFiat?: boolean;
+  /** See `TokenAmountInput`: the amount's USD line in the helper's heading type, zero when empty. */
+  prominentEstimate?: boolean;
   /** Show spendable-balance shortcuts on amount-entry fields that support them. */
   showAmountShortcuts?: boolean;
   children?: React.ReactNode;
@@ -120,6 +124,8 @@ export const SelectAmount: React.FC<SelectAmountProps> = ({
   confirmTitle,
   showNetworkPill = true,
   showBalanceHelper = true,
+  showBalanceFiat = true,
+  prominentEstimate = false,
   showAmountShortcuts = false,
   children,
   onAmountChange,
@@ -235,10 +241,10 @@ export const SelectAmount: React.FC<SelectAmountProps> = ({
           color={PRIMARY_HEX}
         />
         <div className="flex flex-col">
-          <span className="font-heading text-2xl font-bold text-gray flex items-center gap-1">
+          <span className="font-heading text-2xl font-bold text-muted flex items-center gap-1">
             {network ? (
               <>
-                <span className="text-gray">{t('network')}</span>
+                <span className="text-muted">{t('network')}</span>
                 <span>{network.name}</span>
               </>
             ) : (
@@ -247,7 +253,7 @@ export const SelectAmount: React.FC<SelectAmountProps> = ({
             <Icon name={IconName.ChevronRightLucide} size="sm" className={accentClasses.text} />
           </span>
           {network && (
-            <span className="text-xs text-text-muted">
+            <span className="text-xs text-muted">
               {t('receiveOnArrivesAs', { network: network.name, symbol: outputSymbol })}
             </span>
           )}
@@ -264,7 +270,7 @@ export const SelectAmount: React.FC<SelectAmountProps> = ({
     // Built once per render, not per frame: `token` is only known here, inside the branch.
     helper = (
       <>
-        <span className="font-heading text-gray text-base font-bold">
+        <span className="font-heading text-muted text-base font-bold">
           {/* Same guessed scale as the amount above — quoting a spendable
               balance from it would be inviting the user to act on a number the
               wallet cannot stand behind. */}
@@ -288,10 +294,10 @@ export const SelectAmount: React.FC<SelectAmountProps> = ({
         </span>
         {/* Only show the fiat approximation when we actually have a price — swap
             DEX tokens carry no fiatPrice, so a "$0.00" line would be misleading. */}
-        {scaleIsKnown && price !== undefined && (
+        {showBalanceFiat && scaleIsKnown && price !== undefined && (
           <UsdAmount
             key={token.id}
-            className="font-heading text-gray text-base font-bold"
+            className="font-heading text-muted text-base font-bold"
             amount={availableFiat}
             placeholder={null}
             grouping={false}
@@ -312,6 +318,7 @@ export const SelectAmount: React.FC<SelectAmountProps> = ({
       label={label ?? (title ? undefined : t('selectAmount'))}
       value={amount}
       tokenIntentKey={shortcutSelection}
+      prominentEstimate={prominentEstimate}
       unfocusedDisplayValue={amountDisplayValue}
       decimalsLimit={amountDecimalsLimit ?? (token ? token.decimals : 6)}
       maxLength={amountMaxLength}

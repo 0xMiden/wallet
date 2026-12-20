@@ -5,7 +5,7 @@ import { getNativeAssetIdSync } from 'lib/miden-chain/native-asset';
 import { featureAvailability } from 'lib/remote-config/availability';
 import { getBridgeConfigSnapshot } from 'lib/remote-config/runtime';
 
-import { USDCX_DECIMALS, USDCX_MIN_BURN, usdcxDestinations } from './constant';
+import { USDCX_DECIMALS, USDCX_MIN_BURN, usdcxDestinations, usdcxPayoutFeeShortfall } from './constant';
 
 export class UsdcxBurnError extends Error {
   /** `values` fills the copy's placeholders, such as the fee allowance a burn must exceed. */
@@ -85,6 +85,25 @@ export function usdcxMinimumBurnShortfall(amount: bigint, minimum = USDCX_MIN_BU
   return { amount: formatUnits(requiredMinimum, USDCX_DECIMALS) };
 }
 
+export function usdcxBurnAmountIssue(
+  amount: bigint | undefined,
+  minimum: bigint,
+  destinationChainId?: number
+):
+  | {
+      key: 'usdcxInvalidAmount' | 'usdcxBelowMinimumBurn' | 'usdcxSendMoreThanPayoutFee';
+      values?: Record<string, string>;
+    }
+  | undefined {
+  if (amount === undefined || amount <= 0n) return { key: 'usdcxInvalidAmount' };
+  const shortfall = usdcxMinimumBurnShortfall(amount, minimum);
+  if (shortfall) return { key: 'usdcxBelowMinimumBurn', values: shortfall };
+  if (destinationChainId === undefined) return;
+  const fee = usdcxPayoutFeeShortfall(destinationChainId, amount);
+  if (fee) return { key: 'usdcxSendMoreThanPayoutFee', values: fee };
+  return undefined;
+}
+
 export function validateUsdcxWithdrawal(
   faucetId: string,
   destinationChainId: number,
@@ -93,7 +112,6 @@ export function validateUsdcxWithdrawal(
 ): void {
   if (!isUsdcxWithdrawalAvailable(faucetId)) throw new UsdcxBurnError('usdcxUnsupportedFaucet');
   if (!isUsdcxDestinationChain(destinationChainId)) throw new UsdcxBurnError('usdcxInvalidDestination');
-  if (amount <= 0n) throw new UsdcxBurnError('usdcxInvalidAmount');
-  const minimumShortfall = usdcxMinimumBurnShortfall(amount, minimum);
-  if (minimumShortfall) throw new UsdcxBurnError('usdcxBelowMinimumBurn', minimumShortfall);
+  const issue = usdcxBurnAmountIssue(amount, minimum, destinationChainId);
+  if (issue) throw new UsdcxBurnError(issue.key, issue.values);
 }

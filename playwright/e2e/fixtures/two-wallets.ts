@@ -25,7 +25,8 @@ import {
   SW_FETCH_LOG_PREFIX,
   attachNetworkCapture,
   attachPageWorkersCapture,
-  attachServiceWorkerFetchCapture
+  attachServiceWorkerFetchCapture,
+  createReownRpcCounter
 } from '../harness/network-capture';
 import {
   installNetworkFaults,
@@ -267,6 +268,7 @@ export function buildChromeSnapshotCaps(page: Page, context: BrowserContext, ext
  * -- since `exposeFunction` is scoped to the current page instance.
  */
 export async function installScreenCapture(page: Page, label: string, outputDir: string): Promise<void> {
+  if (process.env.E2E_NETWORK === 'mainnet') return;
   const screensDir = path.join(outputDir, 'screens');
   const handler = async (key: string, seq: number) => {
     // Bail before issuing any Playwright call once a caller has begun tearing
@@ -340,11 +342,14 @@ async function waitForExtensionServiceWorker(context: BrowserContext) {
 //
 // Deliberately lighter than launchWalletInstance: it re-installs guardian fault
 // injection (so armGuardianFault()/clearFaults() keep targeting the live
-// context) and opens the extension page, but SKIPS the console/network
-// observability re-attach (diagnostic-only, and this is a rare recovery path)
-// and the fresh-onboarding wait -- reopen()'s own tail waits for the
-// unlock/explore surface of the already-onboarded profile instead.
-async function relaunchContext(userDataDir: string, extensionPath: string) {
+// context), resumes Reown counts, and opens the extension page. The other
+// console/network observers and fresh-onboarding wait are skipped. Reopen()
+// waits for the unlock/explore surface of the already-onboarded profile.
+async function relaunchContext(
+  userDataDir: string,
+  extensionPath: string,
+  attachReownCounts: (context: BrowserContext) => void
+) {
   // A hard browser crash can leave Chromium's profile singleton lock behind,
   // which makes a relaunch on the same dir fail with "profile appears to be in
   // use". Clear the stale locks first.
@@ -353,7 +358,13 @@ async function relaunchContext(userDataDir: string, extensionPath: string) {
       fs.rmSync(path.join(userDataDir, lock), { force: true });
     } catch {}
   }
-  const context = await chromium.launchPersistentContext(userDataDir, browserLaunchOptions(extensionPath));
+  const context = await chromium.launchPersistentContext(userDataDir, {
+    ...browserLaunchOptions(extensionPath),
+    ...(process.env.E2E_RECORD_VIDEO_DIR
+      ? { recordVideo: { dir: process.env.E2E_RECORD_VIDEO_DIR, size: { width: 1280, height: 720 } } }
+      : {})
+  });
+  attachReownCounts(context);
   const serviceWorker = await waitForExtensionServiceWorker(context);
   const extensionId = new URL(serviceWorker.url()).host;
   const fullpageUrl = `chrome-extension://${extensionId}/fullpage.html`;
@@ -379,11 +390,18 @@ export async function launchWalletInstance(
   const suppliedProfile = process.env[`E2E_WALLET_${label}_PROFILE`];
   const ownsProfile = suppliedProfile === undefined;
   const userDataDir = suppliedProfile ?? fs.mkdtempSync(path.join(os.tmpdir(), `miden-wallet-${label}-`));
+  const attachReownCounts = createReownRpcCounter(path.join(outputDir, `reown-rpc-counts-${label}.json`));
 
   // `let` (not `const`): reopen()'s relaunch swaps these in place after a
   // browser crash so teardown closes the LIVE context and the fault methods
   // target it.
-  let context = await chromium.launchPersistentContext(userDataDir, browserLaunchOptions(extensionPath));
+  let context = await chromium.launchPersistentContext(userDataDir, {
+    ...browserLaunchOptions(extensionPath),
+    ...(process.env.E2E_RECORD_VIDEO_DIR
+      ? { recordVideo: { dir: process.env.E2E_RECORD_VIDEO_DIR, size: { width: 1280, height: 720 } } }
+      : {})
+  });
+  attachReownCounts(context);
 
   let serviceWorker: Worker;
   try {
@@ -672,7 +690,7 @@ export async function launchWalletInstance(
       message: `Wallet ${label} browser process died mid-test; relaunching from on-disk profile to resume`,
       data: { userDataDir }
     });
-    const next = await relaunchContext(userDataDir, extensionPath);
+    const next = await relaunchContext(userDataDir, extensionPath, attachReownCounts);
     context = next.context;
     page = next.page;
     faults = next.faults;

@@ -3,8 +3,9 @@ import { createElement, type ReactNode } from 'react';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { SWRConfig } from 'swr';
 
-import { fetchFromStorage } from 'lib/miden/front/storage';
+import { fetchFromStorage, putToStorage, rereadStorageCache } from 'lib/miden/front/storage';
 import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
+import { MIDEN_NETWORK_NAME } from 'lib/miden-chain/networks-config';
 
 import type { TokenPriceInfo } from './binance';
 import {
@@ -13,9 +14,15 @@ import {
   selectDisplayQuotes,
   useCachedDisplayQuotes
 } from './display-cache';
-import { _resetDisplayFeedForTest, peekPriceListKey } from './display-feed';
+import { _resetDisplayFeedForTest, peekPriceListKey, writeDisplayFeed } from './display-feed';
 
-jest.mock('lib/miden/front/storage', () => ({ fetchFromStorage: jest.fn() }));
+jest.mock('lib/miden/front/storage', () => ({
+  fetchFromStorage: jest.fn(),
+  inStorageTurn: jest.requireActual('lib/miden/front/storage').inStorageTurn,
+  putToStorage: jest.fn(),
+  registerStorageReread: jest.requireActual('lib/miden/front/storage').registerStorageReread,
+  rereadStorageCache: jest.requireActual('lib/miden/front/storage').rereadStorageCache
+}));
 // The network and list revision a mounted reader subscribes to.
 let mockNetwork = 'mainnet';
 let mockListKey: string | undefined = '';
@@ -41,6 +48,7 @@ beforeEach(() => {
   mockNetwork = 'mainnet';
   mockListKey = '';
   _resetDisplayFeedForTest();
+  jest.mocked(putToStorage).mockReset().mockResolvedValue(undefined);
 });
 
 it('returns cached market prices up to a day old without inventing a daily change', async () => {
@@ -125,8 +133,24 @@ it('keeps the newer of a stored basket quote and a market-cache entry', async ()
   });
 });
 
+it('prefers persisted display movement to an equally recent spend-cache price', async () => {
+  const seconds = 1_000_000;
+  const observedAt = seconds * 1000;
+  const eth = quote(100, observedAt, 'market', -5);
+  const stored = new Map<string, unknown>([
+    ['usd_price_cache', { ETH: { priceMicro: '100000000', fetchedAt: seconds } }]
+  ]);
+  jest.mocked(fetchFromStorage).mockImplementation(async key => stored.get(key) ?? null);
+  jest.mocked(putToStorage).mockImplementation(async (key, value) => {
+    stored.set(key, value);
+  });
+  await writeDisplayFeed('mainnet', { ETH: eth }, [], 'list-a', observedAt);
+
+  _resetDisplayFeedForTest();
+  expect((await readCachedDisplayQuotes(seconds, MIDEN_NETWORK_NAME.MAINNET, 'list-a')).ETH).toEqual(eth);
+});
+
 it('serves the basket stored for the subscribed network and list', async () => {
-  // Seconds old: the reader compares against whole seconds.
   const fetchedAt = Date.now() - 5_000;
   const feeds: Record<string, unknown> = {
     'display_feed_v1:mainnet': { fetchedAt, baskets: { BLUEDW: 2 }, unquoted: [], listKey: 'list-a' },
@@ -200,4 +224,53 @@ it('primes the key a mounted reader reads, so its first frame has the stored quo
   jest.mocked(fetchFromStorage).mockImplementation(() => new Promise(() => {}));
   const { result } = renderHook(() => useCachedDisplayQuotes());
   expect(result.current?.BLUEDW?.price).toBe(3);
+});
+
+it('refreshes mounted market quotes immediately after a storage clear', async () => {
+  const listKey = 'wallet-cache-clear';
+  mockListKey = listKey;
+  const storage = new Map<string, unknown>();
+  jest.mocked(fetchFromStorage).mockImplementation(async key => storage.get(key) ?? null);
+  jest.mocked(putToStorage).mockImplementation(async (key, value) => {
+    storage.set(key, value);
+  });
+  const now = Date.now();
+  await writeDisplayFeed('mainnet', { ETH: quote(20, now, 'market') }, [], listKey, now);
+  const { result } = renderHook(() => useCachedDisplayQuotes());
+  await waitFor(() => expect(result.current?.ETH?.price).toBe(20));
+
+  storage.clear();
+  await act(async () => {
+    await rereadStorageCache();
+  });
+
+  expect(result.current).toEqual({});
+});
+
+it('refreshes an already mounted empty cache as soon as its first display feed succeeds', async () => {
+  const listKey = 'startup-feed-write-through';
+  mockListKey = listKey;
+  const stored = new Map<string, unknown>();
+  jest.mocked(fetchFromStorage).mockImplementation(async key => stored.get(key) ?? null);
+  jest.mocked(putToStorage).mockImplementation(async (key, value) => {
+    stored.set(key, value);
+  });
+  const { result } = renderHook(() => useCachedDisplayQuotes());
+  await waitFor(() => expect(result.current).toEqual({}));
+
+  const now = Date.now();
+  const current = quote(2, now, 'basket', -0.25);
+  await act(async () => {
+    await writeDisplayFeed('testnet', { BLUEDW: quote(9, now, 'basket') }, [], listKey, now);
+  });
+  expect(result.current).toEqual({});
+  await act(async () => {
+    await writeDisplayFeed('mainnet', { BLUEDW: quote(7, now, 'basket') }, [], 'another-list', now);
+  });
+  expect(result.current).toEqual({});
+
+  await act(async () => {
+    await writeDisplayFeed('mainnet', { BLUEDW: current }, [], listKey, now);
+  });
+  expect(result.current?.BLUEDW).toEqual(current);
 });

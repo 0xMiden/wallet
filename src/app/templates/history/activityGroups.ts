@@ -12,6 +12,8 @@ import type { ITransactionType } from 'lib/miden/db/types';
 import { canonicalWalletAccountId } from 'lib/miden/sdk/helpers';
 import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
 import { getNativeAssetIdSync } from 'lib/miden-chain/native-asset';
+import { normalizeNearIntentsAddress } from 'lib/one-click/address';
+import { detectAddressChain } from 'utils/miden';
 
 import { HistoryEntryType, IHistoryEntry } from './IHistoryEntry';
 import type { PendingActivityItem } from './PendingActivityCard';
@@ -45,6 +47,7 @@ export function activityCategoryOf(entry: { txType: ITransactionType }): Activit
     case 'execute':
     case 'switch-guardian':
     case 'replace-hot-key':
+    case 'switch-signature-scheme':
     case 'update-procedure-threshold':
     case 'register-name':
       return 'others';
@@ -125,22 +128,41 @@ export type ActivityKeyMemory = Map<string, string>;
 
 const MIDEN_ACCOUNT_HEX = /^0x[0-9a-f]{30}$/i;
 
+function classifyCounterparty(trimmed: string): { fallback: string; isMiden: boolean } {
+  if (!trimmed) return { fallback: '', isMiden: false };
+  if (trimmed.startsWith('0x') || trimmed.startsWith('0X')) {
+    const lower = trimmed.toLowerCase();
+    const suffix = lower.indexOf('_');
+    const isMiden = suffix >= 0 && MIDEN_ACCOUNT_HEX.test(lower.slice(0, suffix));
+    return { fallback: lower, isMiden };
+  }
+  const chain = detectAddressChain(trimmed);
+  switch (chain) {
+    case 'ethereum':
+    case 'miden':
+      return { fallback: trimmed.toLowerCase(), isMiden: chain === 'miden' };
+    case 'bitcoin':
+      return { fallback: normalizeNearIntentsAddress('bitcoin', trimmed), isMiden: false };
+    case 'solana':
+    case 'near':
+      return { fallback: trimmed, isMiden: false };
+  }
+}
+
 function activityCounterpartyText(address: string): string {
-  return address.trim().toLowerCase();
+  return classifyCounterparty(address.trim()).fallback;
 }
 
 function activityCounterpartyKey(address: string, activityKeys?: ActivityKeyMemory, seen?: Set<string>): string {
-  const fallback = activityCounterpartyText(address);
+  const { fallback, isMiden } = classifyCounterparty(address.trim());
+  if (!fallback) return '';
   seen?.add(fallback);
-  const suffix = fallback.indexOf('_');
-  if (fallback.startsWith('0x') && (suffix < 0 || !MIDEN_ACCOUNT_HEX.test(fallback.slice(0, suffix)))) {
-    return fallback;
-  }
+  if (!isMiden) return fallback;
   const remembered = activityKeys?.get(fallback);
   if (remembered !== undefined) return remembered;
   const canonical = canonicalWalletAccountId(fallback);
-  // The SDK helper can fall back to a tag-stripped string when parsing fails.
-  if (!MIDEN_ACCOUNT_HEX.test(canonical)) return fallback;
+  // The SDK helper can fall back to a tag-stripped string when parsing fails; never cache that pre-WASM fallback.
+  if (!MIDEN_ACCOUNT_HEX.test(canonical)) return canonical ? canonical.toLowerCase() : fallback;
   const key = canonical.toLowerCase();
   activityKeys?.set(fallback, key);
   return key;
@@ -167,7 +189,7 @@ export function activityCounterpartyNames(
     const name = contact.name?.trim();
     if (!name) continue;
     const key = activityCounterpartyKey(contact.address);
-    if (!names.has(key)) names.set(key, name);
+    if (key && !names.has(key)) names.set(key, name);
   }
   return (address, knownKey) => names.get(knownKey ?? activityCounterpartyKey(address, activityKeys));
 }
@@ -196,7 +218,11 @@ export function usableTimestamp(timestamp = -Infinity): number {
  */
 export function activityGroupKeyOf(entry: IHistoryEntry): ActivityGroupKey {
   if (entry.initiatingDappOrigin) return { kind: 'dapp', id: entry.initiatingDappOrigin };
-  if (entry.txType === 'switch-guardian' || entry.txType === 'replace-hot-key') {
+  if (
+    entry.txType === 'switch-guardian' ||
+    entry.txType === 'replace-hot-key' ||
+    entry.txType === 'switch-signature-scheme'
+  ) {
     return { kind: 'guardian', id: 'guardian' };
   }
   if (entry.txType === 'swap') return { kind: 'swap', id: 'swap' };

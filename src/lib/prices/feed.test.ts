@@ -1,5 +1,12 @@
 import * as binance from './binance';
-import { fetchKlineData, fetchKlineSeries, fetchTokenPrices, hasNoUsdMarket, usdMarketPending } from './feed';
+import {
+  fetchKlineData,
+  fetchKlineSeries,
+  fetchSourcedKlineSeries,
+  fetchTokenPrices,
+  hasNoUsdMarket,
+  usdMarketPending
+} from './feed';
 import * as kraken from './kraken';
 
 jest.mock('./binance');
@@ -89,6 +96,18 @@ it('uses Kraken direct USD history when Binance has no market', async () => {
   fallback.fetchKrakenKlineData.mockResolvedValueOnce([{ time: 1, value: 0.9999 }]);
   expect(await fetchKlineData('HISTORY', '1D')).toEqual([{ time: 1, value: 0.9999 }]);
   expect(fallback.fetchKrakenKlineData).toHaveBeenCalledWith('HISTORYUSD', '1D');
+});
+
+it('reads the quoted exchange without applying market priority to its history', async () => {
+  fallback.findKrakenUsdMarket.mockResolvedValueOnce('QUOTEDUSD');
+  fallback.krakenCandleMs.mockReturnValue(60_000);
+  fallback.fetchKrakenKlineData.mockResolvedValueOnce([{ time: 1, value: 8 }]);
+
+  expect(await fetchSourcedKlineSeries('QUOTED', '1D', 'kraken')).toEqual({
+    series: { points: [{ time: 1, value: 8 }], stepMs: 60_000 },
+    provider: 'kraken'
+  });
+  expect(primary.fetchKlineSeries).not.toHaveBeenCalled();
 });
 
 it('gives the candle length of the provider that served the history', async () => {

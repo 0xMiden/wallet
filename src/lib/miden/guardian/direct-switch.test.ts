@@ -2,6 +2,7 @@ import { OperationAbortedError } from 'lib/miden/back/offscreen-codec';
 import { accountRefToSdk } from 'lib/miden/sdk/helpers';
 import { WASM_LOCK_SYNC_WATCHDOG_MS, WasmClientPoisonedError } from 'lib/miden/sdk/wasm-client-poison';
 import { ensureSdkWasmReady, getRpcEndpoint } from 'lib/miden-chain/constants';
+import { setDocumentGuardians } from 'lib/miden-chain/guardian-registry';
 import type { WalletAccount } from 'lib/shared/types';
 
 import {
@@ -136,12 +137,12 @@ jest.mock('./operator-map', () => ({
 // a different device's key derives a different commitment. This device's two
 // keys derive the commitments the on-chain signer set holds (case aside).
 const DEVICE_KEY_COMMITMENTS: Record<string, string> = { '0xhotpk': 'HOTCOMMITMENT', '0xcoldpk': 'COLDCOMMITMENT' };
-const deviceKeyCommitment = async (publicKeyHex: string) =>
+const deviceKeyCommitment = async (publicKeyHex: string, _scheme?: string) =>
   DEVICE_KEY_COMMITMENTS[publicKeyHex] ?? `commitment-of-${publicKeyHex}`;
 const mockCommitmentFromPublicKeyHex = jest.fn(deviceKeyCommitment);
 jest.mock('lib/secure-hot-key/commitment', () => ({
   ...jest.requireActual('lib/secure-hot-key/commitment'),
-  commitmentFromPublicKeyHex: (...args: [string]) => mockCommitmentFromPublicKeyHex(...args)
+  commitmentFromPublicKeyHex: (...args: [string, string?]) => mockCommitmentFromPublicKeyHex(...args)
 }));
 
 // Zero backoff so the retry loop runs at test speed — but through a spy, not a
@@ -167,6 +168,7 @@ jest.mock('./serialize', () => ({
 // still green.
 const walletSignerArgs: unknown[][] = [];
 jest.mock('./signer', () => ({
+  ...jest.requireActual('./signer'),
   WalletSigner: class {
     constructor(...args: unknown[]) {
       walletSignerArgs.push(args);
@@ -268,6 +270,31 @@ jest.mock('@openzeppelin/miden-multisig-client', () => {
 
 const mockedMultisigClient = jest.requireMock('@openzeppelin/miden-multisig-client');
 const mockedSdk = jest.requireMock('@miden-sdk/miden-sdk/lazy');
+
+const FALCON_HOT_KEY = `0x${'a7'.repeat(897)}`;
+const FALCON_COLD_KEY = `0x${'a8'.repeat(897)}`;
+const FALCON_HOT_COMMITMENT = `0x${'17'.repeat(32)}`;
+const FALCON_COLD_COMMITMENT = `0x${'18'.repeat(32)}`;
+const FALCON_SIGNERS = [
+  { commitment: FALCON_HOT_COMMITMENT, scheme: 'falcon' },
+  { commitment: FALCON_COLD_COMMITMENT, scheme: 'falcon' }
+];
+
+function setupFalconAccount() {
+  const commitments = FALCON_SIGNERS.map(signer => signer.commitment);
+  mockGetSignerCommitments.mockReturnValue(commitments);
+  mockedMultisigClient.AccountInspector.fromAccount.mockReturnValue({
+    numSigners: commitments.length,
+    signerCommitments: commitments,
+    signers: FALCON_SIGNERS,
+    guardianScheme: 'ecdsa'
+  });
+  mockCommitmentFromPublicKeyHex.mockImplementation(async (key, scheme) => {
+    if (scheme !== 'falcon') throw new Error('unexpected public key length');
+    return key === FALCON_HOT_KEY ? FALCON_HOT_COMMITMENT : FALCON_COLD_COMMITMENT;
+  });
+  return walletAccount({ hotPublicKey: FALCON_HOT_KEY, coldPublicKey: FALCON_COLD_KEY });
+}
 
 // An `AccountInspector.fromAccount` read as multisig-client 0.19 reports it: every signer read ECDSA, as is the guardian.
 const ecdsaRead = (signerCommitments: string[], numSigners = signerCommitments.length) => ({
@@ -630,6 +657,50 @@ describe('createDirectSwitchGuardianRequest', () => {
       0xe5,
       0xf6
     ]);
+  });
+
+  it('uses both Falcon Wallet signatures while installing an ECDSA Guardian', async () => {
+    const account = setupFalconAccount();
+    const signFalcon = jest.fn(async (key: string) =>
+      key === FALCON_HOT_KEY.slice(2) ? HOT_SIGNATURE : COLD_SIGNATURE
+    );
+
+    setDocumentGuardians('devnet', [
+      {
+        id: 'test-guardian',
+        name: 'Test Guardian',
+        operatedBy: 'Test operator',
+        location: 'Test location',
+        endpoint: 'https://new.guardian.test',
+        falconWalletKeyAckCommitment: NEW_GUARDIAN_COMMITMENT
+      }
+    ]);
+    try {
+      await createDirectSwitchGuardianRequest(account, 'https://new.guardian.test', signFalcon);
+    } finally {
+      setDocumentGuardians('devnet', undefined);
+    }
+
+    const entries = submittedAdviceEntries();
+    expect(entries.get(expectedAdviceKey(FALCON_HOT_COMMITMENT, '0xtxcommitment'))).toEqual([2, 0xa1, 0xb2, 0xc3]);
+    expect(entries.get(expectedAdviceKey(FALCON_COLD_COMMITMENT, '0xtxcommitment'))).toEqual([2, 0xd4, 0xe5, 0xf6]);
+    expect(mockGuardianGetPubkey).toHaveBeenCalledWith('ecdsa');
+    expect(
+      mockedMultisigClient.buildUpdateGuardianTransactionRequest.mock.calls.map((call: unknown[]) => call[2])
+    ).toEqual([
+      expect.objectContaining({ signatureScheme: 'ecdsa' }),
+      expect.objectContaining({ signatureScheme: 'ecdsa' })
+    ]);
+  });
+
+  it('refuses an unqualified destination before preparing Falcon recovery effects', async () => {
+    const account = setupFalconAccount();
+
+    await expect(createDirectSwitchGuardianRequest(account, 'https://new.guardian.test', signWord)).rejects.toThrow(
+      /support Falcon|qualified/i
+    );
+    expect(mockedMultisigClient.buildUpdateGuardianTransactionRequest).not.toHaveBeenCalled();
+    expect(signWord).not.toHaveBeenCalled();
   });
 
   // `getPubkey()` with no argument omits the `?scheme=` query entirely, and the
@@ -1354,6 +1425,25 @@ describe('finalizeDirectGuardianSwitch', () => {
     });
   });
 
+  it('registers the landed Falcon Wallet approvers with the same ECDSA Guardian policy', async () => {
+    const account = setupFalconAccount();
+    const guardianProvider = {
+      ...provider(),
+      getAccounts: jest.fn(async () => [account]),
+      getPublicKeyForCommitment: jest.fn(async () => FALCON_HOT_KEY)
+    };
+    mockGuardianConfigure.mockResolvedValue({ success: true });
+
+    await finalizeDirectGuardianSwitch('0xacct', 'https://new.guardian.test', guardianProvider);
+
+    expect(walletSignerArgs[0]?.slice(0, 2)).toEqual([FALCON_HOT_KEY, FALCON_HOT_COMMITMENT]);
+    expect(mockGuardianConfigure).toHaveBeenCalledWith({
+      accountId: '0xacct-id',
+      auth: { Miden: { cosigners: FALCON_SIGNERS, guardian_scheme: 'ecdsa' } },
+      initialState: { data: expect.any(String), accountId: '0xacct-id' }
+    });
+  });
+
   // The commitment the membership guard CHECKED has to be the commitment the
   // request authenticates as. Verifying one value and signing with another
   // leaves the guard true and the `/configure` still unauthorized — a fault the
@@ -1467,19 +1557,8 @@ describe('finalizeDirectGuardianSwitch', () => {
     expect(onBeforeRegister).toHaveBeenCalledTimes(1);
   });
 
-  // `/configure` always sends a `MidenEcdsa` policy, so a signer or guardian read under another scheme is no policy to
-  // install. Refused as preflight, so the caller refunds it.
   it.each([
-    [
-      'a non-ECDSA signer',
-      {
-        ...ecdsaRead(['0xhotcommitment', '0xcoldcommitment']),
-        signers: [
-          { commitment: '0xhotcommitment', scheme: 'ecdsa' },
-          { commitment: '0xcoldcommitment', scheme: 'falcon' }
-        ]
-      }
-    ],
+    ['a Falcon Guardian scheme', { ...ecdsaRead(['0xhotcommitment', '0xcoldcommitment']), guardianScheme: 'falcon' }],
     ['an unread guardian scheme', { ...ecdsaRead(['0xhotcommitment', '0xcoldcommitment']), guardianScheme: null }]
   ])('refuses a direct switch whose read has %s before any /configure', async (_label, read) => {
     mockedMultisigClient.AccountInspector.fromAccount.mockReturnValue(read);

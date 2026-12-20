@@ -1517,14 +1517,14 @@
     ethers "^6.0.0"
     viem "2.42.0"
 
-"@epoch-protocol/epoch-intents-sdk@2.0.1":
-  version "2.0.1"
-  resolved "https://registry.yarnpkg.com/@epoch-protocol/epoch-intents-sdk/-/epoch-intents-sdk-2.0.1.tgz#f9b7b432253e883bb833973387566d42ba65b77a"
-  integrity sha512-KOeuhBKthiLgz4W2Kvb56xVGZCarRNHPgDwV+ONX3UOePe0K1pq9r8j7q64z2jigiOxZgzLKI2b2NlqKvrpISg==
+"@epoch-protocol/epoch-intents-sdk@2.3.0":
+  version "2.3.0"
+  resolved "https://registry.yarnpkg.com/@epoch-protocol/epoch-intents-sdk/-/epoch-intents-sdk-2.3.0.tgz#e61e6d2575a87d352c364444ea3b892b23136e70"
+  integrity sha512-d4/Il0VfEj72x8SY1/AvgrYDdVin9eASr9p02G+eyo+Jv1rC/C52f7YtY8ekjaAcirOzz9RRl4b8TaMulhVjwQ==
   dependencies:
     "@epoch-protocol/epoch-commons-sdk" "^2.1.0"
     "@metamask/smart-accounts-kit" "^1.6.0"
-    "@miden-sdk/miden-sdk" "0.17.4"
+    "@miden-sdk/miden-sdk" "0.19.0"
     viem "^2.56.3"
 
 "@esbuild/aix-ppc64@0.25.12":
@@ -2609,72 +2609,72 @@
   version "0.0.0"
   uid ""
 
-"@miden-sdk/miden-sdk@0.17.4", "@miden-sdk/miden-sdk@0.17.8", "@miden-sdk/miden-sdk@0.18.2":
-  version "0.18.2"
-  resolved "https://registry.yarnpkg.com/@miden-sdk/miden-sdk/-/miden-sdk-0.18.2.tgz#add767c27ef8c557d6c8e0ee4f4db6d167975d3d"
-  integrity sha512-1w6sqnZ16H9okVyXnXAKYk+hIEEoqozrswnTvCjb5mfTqNbdpgkjVpE6JzQuKk5VQeG7HRncYrAVYu/v4vQNRw==
+"@miden-sdk/miden-sdk@0.17.8", "@miden-sdk/miden-sdk@0.19.0", "@miden-sdk/miden-sdk@0.19.2":
+  version "0.19.2"
+  resolved "https://registry.yarnpkg.com/@miden-sdk/miden-sdk/-/miden-sdk-0.19.2.tgz#7dbf408719145fe1d02069213b9e717296938f36"
+  integrity sha512-puVBKo1whSC47aFG/GIUFMPgUe7InqWubxFhEdKNfwnqp4fZf4yVtTYATEt1oYlJZRKaSn0EAZWXrAPHS74dPA==
   dependencies:
     dexie "^4.0.1"
     glob "^11.0.0"
   optionalDependencies:
-    "@miden-sdk/node-darwin-arm64" "0.18.2"
-    "@miden-sdk/node-darwin-x64" "0.18.2"
-    "@miden-sdk/node-linux-x64-gnu" "0.18.2"
-    "@miden-sdk/node-linux-x64-musl" "0.18.2"
+    "@miden-sdk/node-darwin-arm64" "0.19.2"
+    "@miden-sdk/node-darwin-x64" "0.19.2"
+    "@miden-sdk/node-linux-x64-gnu" "0.19.2"
+    "@miden-sdk/node-linux-x64-musl" "0.19.2"
 
-"@miden-sdk/miden-wallet-adapter-base@0.18.2":
-  version "0.18.2"
-  resolved "https://registry.yarnpkg.com/@miden-sdk/miden-wallet-adapter-base/-/miden-wallet-adapter-base-0.18.2.tgz#40ca1e4df66a029e64e008fea16c1e1cb59909e8"
-  integrity sha512-MQKoEr4gvSJD5bSsW+qcJ6wyvN5/aCajMjnjPqyhdj9inMg9O0RrX1Bw3alUFsCV4mLMiiKbbDCt3RJ1IS7zCA==
+"@miden-sdk/miden-wallet-adapter-base@0.19.2":
+  version "0.19.2"
+  resolved "https://registry.yarnpkg.com/@miden-sdk/miden-wallet-adapter-base/-/miden-wallet-adapter-base-0.19.2.tgz#decadaba60b832b7b5b2fb800b4ed96007a4359c"
+  integrity sha512-zFn+/+5b5fN71IIdovEnrOZFTCxSwZ4n9eREaj3V4lGbp3016xpaiLKWffHHIUtQwdYuwEcviYxsBkUL6oQYMQ==
   dependencies:
     eventemitter3 "^5.0.1"
 
-"@miden-sdk/miden-wallet-adapter-miden@0.18.2":
-  version "0.18.2"
-  resolved "https://registry.yarnpkg.com/@miden-sdk/miden-wallet-adapter-miden/-/miden-wallet-adapter-miden-0.18.2.tgz#196ef7e8e1e0e432e4463d6649919316ec2f2e82"
-  integrity sha512-I2M5svPMZKOTmRV1FYz4msS8DkDI4rxEbe0AUPdOl1j9mf/KA1/KOUl5pPsnEdZsMMOoVwcaovWerawXMn0zbw==
+"@miden-sdk/miden-wallet-adapter-miden@0.19.2":
+  version "0.19.2"
+  resolved "https://registry.yarnpkg.com/@miden-sdk/miden-wallet-adapter-miden/-/miden-wallet-adapter-miden-0.19.2.tgz#d7fc8ccb424c2c26e813d3250d6b176d675986e8"
+  integrity sha512-d6P2J7aT+O6gqw+yN9hTnKy159ZS688Qw05DcQ1qPjSqzEVss4Fjdis2UD8tKLRFEzsxpEyPAUlQ5ToMIKgkeQ==
   dependencies:
-    "@miden-sdk/miden-wallet-adapter-base" "0.18.2"
+    "@miden-sdk/miden-wallet-adapter-base" "0.19.2"
 
-"@miden-sdk/miden-wallet-adapter-react@0.18.2":
-  version "0.18.2"
-  resolved "https://registry.yarnpkg.com/@miden-sdk/miden-wallet-adapter-react/-/miden-wallet-adapter-react-0.18.2.tgz#798182969b16cf74406f158a02f0cb8c3de763fb"
-  integrity sha512-+9HK0kykzArCX+5f9lwswfDv55vKs5/S/ToZmoa0608XpsWDoEwa6DxFWwU+fOvPkLrnDh2+ArpVDinJ1hHOqw==
+"@miden-sdk/miden-wallet-adapter-react@0.19.2":
+  version "0.19.2"
+  resolved "https://registry.yarnpkg.com/@miden-sdk/miden-wallet-adapter-react/-/miden-wallet-adapter-react-0.19.2.tgz#27026b5df46c69a38ad1446aecab88cd826fcb15"
+  integrity sha512-40IFhimee/OaupBA/WAksE1rWY4fP8/+nXxOWxp19G2cpaVvxjRBvSwI7I0w0UX1imY6XZy5DLJUq6P87NkjCQ==
   dependencies:
-    "@miden-sdk/miden-wallet-adapter-base" "0.18.2"
-    "@miden-sdk/miden-wallet-adapter-miden" "0.18.2"
+    "@miden-sdk/miden-wallet-adapter-base" "0.19.2"
+    "@miden-sdk/miden-wallet-adapter-miden" "0.19.2"
 
-"@miden-sdk/node-darwin-arm64@0.18.2":
-  version "0.18.2"
-  resolved "https://registry.yarnpkg.com/@miden-sdk/node-darwin-arm64/-/node-darwin-arm64-0.18.2.tgz#8f27ea0603fa3d33075e0d4ede5b8fa05058a20e"
-  integrity sha512-jmu/ebCe7KpLgwv/8i9VuPn28jxmCP2WYbzvw0fXopzIFZIxb3T0VvXRaqtBTJxj2I94fisu/X871+iVOvK6FQ==
+"@miden-sdk/node-darwin-arm64@0.19.2":
+  version "0.19.2"
+  resolved "https://registry.yarnpkg.com/@miden-sdk/node-darwin-arm64/-/node-darwin-arm64-0.19.2.tgz#1b69ddeb425e2bf4859af23006dbfda0057fe288"
+  integrity sha512-rSF8wxcY14aSXvrSxn6RJRQ1AIJiwT/gETuOxudHB+fekKdrT3Q3E06UY5r3riAvL2xqs23MRtiEdmsirxLjqA==
 
-"@miden-sdk/node-darwin-x64@0.18.2":
-  version "0.18.2"
-  resolved "https://registry.yarnpkg.com/@miden-sdk/node-darwin-x64/-/node-darwin-x64-0.18.2.tgz#0100a6779222a7d669ad7ca236a59bd101d2f427"
-  integrity sha512-5mS+0PIINQ6IAkMyLMobIZIiIIwyArt0b7Ldv1AUfw2XiK3GpTLuxdYyLMYfXxdO3ogCsMrccSvMe/MLmNViAg==
+"@miden-sdk/node-darwin-x64@0.19.2":
+  version "0.19.2"
+  resolved "https://registry.yarnpkg.com/@miden-sdk/node-darwin-x64/-/node-darwin-x64-0.19.2.tgz#07d4ce24929d9cb41958b20029cfa9f968aace66"
+  integrity sha512-YVT1E15w8bAzZtxSmkOOcvqRHPbCKVBZKRNkT8Ca//T1ZZAoyllGcqfnYGYzgu0LCpUG/EJwE04MsvtuLoxtVQ==
 
-"@miden-sdk/node-linux-x64-gnu@0.18.2":
-  version "0.18.2"
-  resolved "https://registry.yarnpkg.com/@miden-sdk/node-linux-x64-gnu/-/node-linux-x64-gnu-0.18.2.tgz#7dc847656253f6bb9080397ef37c27034d22ed22"
-  integrity sha512-XX+NJDMrSK7XFQzQCA3eWyM8FY719ZA+WkWT2GQvlIuVyVI6gyDXfkRFO8pEoY0QYaX7FjKPKKhfqLb0ASmuzQ==
+"@miden-sdk/node-linux-x64-gnu@0.19.2":
+  version "0.19.2"
+  resolved "https://registry.yarnpkg.com/@miden-sdk/node-linux-x64-gnu/-/node-linux-x64-gnu-0.19.2.tgz#f3346c36ff54ffa0a101fc645645e8bc549b8ff7"
+  integrity sha512-4w/+TTLN6pSPTTfCz+OYglTUw6y40COMcuHhFcGpK4P6fTktuPYIAvuB8bBG9pC3bLbOwTEvKDf8RDFgTZ/ulA==
 
-"@miden-sdk/node-linux-x64-musl@0.18.2":
-  version "0.18.2"
-  resolved "https://registry.yarnpkg.com/@miden-sdk/node-linux-x64-musl/-/node-linux-x64-musl-0.18.2.tgz#d8a6a92425d10872b96ec339a109e3809e9fc961"
-  integrity sha512-yDmOQUld5AAWS3le4ZdViR6l1q/M7nxZyBDX3WVSFneKQyz2qeG8CsyvRpxKAKgZOIwnZwSn/VfvpyYkcSvOsw==
+"@miden-sdk/node-linux-x64-musl@0.19.2":
+  version "0.19.2"
+  resolved "https://registry.yarnpkg.com/@miden-sdk/node-linux-x64-musl/-/node-linux-x64-musl-0.19.2.tgz#2ab8f472f84d0e35fa5bf09258d4bf6de31d657f"
+  integrity sha512-+jjlbqhmYix39jp5oHFfP1L/RXkfkg7YOLu2Z+wKswOlH8V/CryJsEr51w2rzKRJPcanTUtHvStyhZsRptF1tA==
 
-"@miden-sdk/react@0.18.2":
-  version "0.18.2"
-  resolved "https://registry.yarnpkg.com/@miden-sdk/react/-/react-0.18.2.tgz#f6a434870b6998962ef9b1f1d14d6ecf2afc2162"
-  integrity sha512-xR3erGLG99P+qYS2Udq6OHtrTkMg4T5R8QbpsG8XSpU0J6JnL8E2H8mYY2XzMc5/nPrLs5UmR/cDp8I14SwdeQ==
+"@miden-sdk/react@0.19.2":
+  version "0.19.2"
+  resolved "https://registry.yarnpkg.com/@miden-sdk/react/-/react-0.19.2.tgz#d15a13ef4e1336b3941ecc19c3facd47ce040325"
+  integrity sha512-WfruwZo2bsQs54RHDB9IZdZ2cix5HAV3n7ZUfcCqs3PZZWzuQV1/r+EXcgF+bZHjhE+DyE2WxSLPn0QUyCbJVw==
   dependencies:
     zustand "^5.0.0"
 
-"@miden-sdk/vite-plugin@0.18.2":
-  version "0.18.2"
-  resolved "https://registry.yarnpkg.com/@miden-sdk/vite-plugin/-/vite-plugin-0.18.2.tgz#91f4e9daa9b83e21811b33ce5247ddc2bee142b1"
-  integrity sha512-LC3tmb9QjAuwZUfSNJr1c9YBmPk9iMoWpvfdOCDP0xHn4o4kUdI1ZbM66VRMpdqvuExAzQaX2s45a/0jalPnDA==
+"@miden-sdk/vite-plugin@0.19.2":
+  version "0.19.2"
+  resolved "https://registry.yarnpkg.com/@miden-sdk/vite-plugin/-/vite-plugin-0.19.2.tgz#6ef343347c8b8488334d9077cfc240787c9347b9"
+  integrity sha512-0r4N+rwhKFI8N6aOnQIKK35GlxgcfxbM2OI2dgvBnbQ7Z3vhuw7a7vB4BpLg8m5cdBM8lHmF2HzG7FVkV9yYCA==
 
 "@miden/dapp-browser@link:./packages/dapp-browser":
   version "0.0.0"
@@ -2806,20 +2806,20 @@
   resolved "https://registry.yarnpkg.com/@nolyfill/is-core-module/-/is-core-module-1.0.39.tgz#3dc35ba0f1e66b403c00b39344f870298ebb1c8e"
   integrity sha512-nn5ozdjYQpUCZlWGuxcJY/KpxkWQs4DcbMCmKojjyrYDEAGy4Ce19NN4v5MduafTwJlbKc99UA8YhSVqq9yPZA==
 
-"@openzeppelin/guardian-client@0.19.1", "@openzeppelin/guardian-client@^0.19.1":
-  version "0.19.1"
-  resolved "https://registry.yarnpkg.com/@openzeppelin/guardian-client/-/guardian-client-0.19.1.tgz#0f3b60be92309c4080309a23942923c860a8f62f"
-  integrity sha512-iTkJYwwbF9RXvkML+i88lBAHQFvj+b7MJIh5n26S6oLz/x/EDCExirwUXf6YeZpTdO9kLdGLTsU11Bh1ZzLmuw==
+"@openzeppelin/guardian-client@0.20.0", "@openzeppelin/guardian-client@^0.20.0":
+  version "0.20.0"
+  resolved "https://registry.yarnpkg.com/@openzeppelin/guardian-client/-/guardian-client-0.20.0.tgz#171c518d21825b75623b14d691cda3c9fd14ee7d"
+  integrity sha512-CUZ9TQPL4xbC6nZi1sVJLmXF3SGR6eROpftKvi4TOXc0tqvJFb2Wuhl9Hv84ZURkJMAe2X9cYX3Fzf5/4Lcjzg==
 
-"@openzeppelin/miden-multisig-client@0.19.1":
-  version "0.19.1"
-  resolved "https://registry.yarnpkg.com/@openzeppelin/miden-multisig-client/-/miden-multisig-client-0.19.1.tgz#c1aa7e65872c4d64889b6bafdf59833cf87dfd5c"
-  integrity sha512-oYuKbUiJKsf7cHjc5leCi12tHjWxEneyDTB+dvEAC/pJx+HPRb7FfIAuLy4/v+Fo4VZuateL3wDuGzUQZDkaCQ==
+"@openzeppelin/miden-multisig-client@0.20.0":
+  version "0.20.0"
+  resolved "https://registry.yarnpkg.com/@openzeppelin/miden-multisig-client/-/miden-multisig-client-0.20.0.tgz#4c620f8a1fdf0b709ae6b05667f0524986517965"
+  integrity sha512-bdyVycKs7hNCIXw6Hwx4W/OPKJlG278uFllthf6OBgyMn54gJZCGRlGedb6fqPzLESz452Ga5Q0DBJ7boGfchA==
   dependencies:
     "@miden-sdk/miden-sdk" "0.17.8"
     "@noble/curves" "^1.9.7"
     "@noble/hashes" "^2.0.1"
-    "@openzeppelin/guardian-client" "^0.19.1"
+    "@openzeppelin/guardian-client" "^0.20.0"
 
 "@oxc-project/types@=0.139.0":
   version "0.139.0"
@@ -2941,15 +2941,36 @@
   resolved "https://registry.yarnpkg.com/@radix-ui/primitive/-/primitive-1.1.4.tgz#47ef0f6cff4a1a1c09ebbf6d79159b7f01b967cf"
   integrity sha512-7AdCK9PQyiljKoBDbN8OuctCbd/esdwZPQ8RtOE3SsyQtUpiPb+ND75q0jEhC1m1ecBI0MFNeLJvwIh9iKHRcQ==
 
+"@radix-ui/react-collection@1.2.2":
+  version "1.2.2"
+  resolved "https://registry.yarnpkg.com/@radix-ui/react-collection/-/react-collection-1.2.2.tgz#070a74cc30d5e52a8abd344f0c420cfc911edd95"
+  integrity sha512-HC6V+7tyvdaW6G/jIMNgFIiFS3t7JPFGnwm0bw4sLGY18DnCAjtOIwQPYRlVxu2lF4tYzOV6CYAQHJciOLP84Q==
+  dependencies:
+    "@radix-ui/react-compose-refs" "1.1.6"
+    "@radix-ui/react-context" "1.3.1"
+    "@radix-ui/react-primitive" "2.2.2"
+    "@radix-ui/react-slot" "1.5.2"
+    "@radix-ui/react-use-layout-effect" "1.1.5"
+
 "@radix-ui/react-compose-refs@1.1.3":
   version "1.1.3"
   resolved "https://registry.yarnpkg.com/@radix-ui/react-compose-refs/-/react-compose-refs-1.1.3.tgz#5f1e61e1a5f52800d31e7f8affa6d046e38f50d1"
   integrity sha512-rYOP8OMnuuPMQF1uhPVlGNcCDlkokKqGFE3JcxFViIkAXP7EvFWUliJAstrapypaBLJNHbZL6jGhbVDGTwmVhA==
 
+"@radix-ui/react-compose-refs@1.1.6":
+  version "1.1.6"
+  resolved "https://registry.yarnpkg.com/@radix-ui/react-compose-refs/-/react-compose-refs-1.1.6.tgz#dbeca1a039acc18f488a9495cfd23c5f21dcdc0c"
+  integrity sha512-FtYCMA62EkojLYUyZ8NbSNbnsCrcv5S65KAFSLEcl+5Np+dOgeaDzd3IeYPpl4VOEy88sLLj+uOi6gJnYBsp1Q==
+
 "@radix-ui/react-context@1.1.4":
   version "1.1.4"
   resolved "https://registry.yarnpkg.com/@radix-ui/react-context/-/react-context-1.1.4.tgz#5e39f26ebbefed27836e46e763e8f71e09999ccd"
   integrity sha512-QwH4PO5urrbO+FaGd5Aglg+YJgWTyyuZ3g/6mKvsqraLkglDdckw9JafgL5McL5VEJ6EPNduPaT3ZE9BttDAqg==
+
+"@radix-ui/react-context@1.3.1":
+  version "1.3.1"
+  resolved "https://registry.yarnpkg.com/@radix-ui/react-context/-/react-context-1.3.1.tgz#f222a89e8978b1b4e7ebd9d31c71c605296b53f8"
+  integrity sha512-sl8so9aSh5OLy7C+v4OBAtAb4L1ZdFdGelEY4e3QwOF6zCIwioe+cS8Lbr/jU5dMTmItwXe/HQuoZl+PJvK6QA==
 
 "@radix-ui/react-dialog@1.1.17", "@radix-ui/react-dialog@^1.1.1":
   version "1.1.17"
@@ -2970,6 +2991,11 @@
     "@radix-ui/react-use-controllable-state" "1.2.3"
     aria-hidden "^1.2.4"
     react-remove-scroll "^2.7.2"
+
+"@radix-ui/react-direction@1.2.1":
+  version "1.2.1"
+  resolved "https://registry.yarnpkg.com/@radix-ui/react-direction/-/react-direction-1.2.1.tgz#7f70f38caccd70dfc4552e904bf29398c7606ac6"
+  integrity sha512-H4gUbUTFrZPVXgW1zUG3XasYO3L4gdyD5dgwARsinuo8kVUPOna6G8aGZBdfwJl4sq64Ncfans0PP69muLg5JQ==
 
 "@radix-ui/react-dismissable-layer@1.1.13":
   version "1.1.13"
@@ -3025,12 +3051,55 @@
   dependencies:
     "@radix-ui/react-slot" "1.3.0"
 
+"@radix-ui/react-primitive@2.2.2":
+  version "2.2.2"
+  resolved "https://registry.yarnpkg.com/@radix-ui/react-primitive/-/react-primitive-2.2.2.tgz#b02bc1b15a34f7af95bbe899eda8671f974cf866"
+  integrity sha512-cSlHfZXwJXqhY1PuZaJ6zWr9jHKyPhJS4BFSa8NCb4DIQ2pYnRE/WZvJs2ujPadvo+wX64GjxoabkV3OCktsbg==
+  dependencies:
+    "@radix-ui/react-slot" "1.5.2"
+
+"@radix-ui/react-slider@^1.6.3":
+  version "1.6.3"
+  resolved "https://registry.yarnpkg.com/@radix-ui/react-slider/-/react-slider-1.6.3.tgz#da6c14ff91843d27d2d1a310fc2aff0f8b89847a"
+  integrity sha512-FNQdm/mJeG8DKzqPElUTfbnfKHqcxDpsombzdrspF6CrqSu8NzHGmuvpY+oacf3ov8LDtc2WaS233GPbRrECug==
+  dependencies:
+    "@radix-ui/react-collection" "1.2.2"
+    "@radix-ui/react-compose-refs" "1.1.6"
+    "@radix-ui/react-context" "1.3.1"
+    "@radix-ui/react-direction" "1.2.1"
+    "@radix-ui/react-primitive" "2.2.2"
+    "@radix-ui/react-use-controllable-state" "1.3.2"
+    "@radix-ui/react-use-layout-effect" "1.1.5"
+    "@radix-ui/react-use-size" "1.1.6"
+    "@radix-ui/utils" "0.0.4"
+
 "@radix-ui/react-slot@1.3.0", "@radix-ui/react-slot@^1.2.3":
   version "1.3.0"
   resolved "https://registry.yarnpkg.com/@radix-ui/react-slot/-/react-slot-1.3.0.tgz#e311c7a6c8d65b1af9e69af8e3318c6c7105a212"
   integrity sha512-MojKku4U/miO8Av4Dkb+ctMAQx7JmY96LmtDQlAarCRtd7rN52QCSzBF+XAvr5S6coSVj9HEPBgHAHKEJVk/WA==
   dependencies:
     "@radix-ui/react-compose-refs" "1.1.3"
+
+"@radix-ui/react-slot@1.5.2":
+  version "1.5.2"
+  resolved "https://registry.yarnpkg.com/@radix-ui/react-slot/-/react-slot-1.5.2.tgz#b9e1931b821d659eb212d721b1539f04061fa549"
+  integrity sha512-gBL7E+q9hMP/LxZSvBmyqrMhH+vc+GlDoRBfXLtUp2epYm3Tg55GKiYdEMlMzlVYJuw9KZIf0ywhyHXGg3h5/w==
+  dependencies:
+    "@radix-ui/react-compose-refs" "1.1.6"
+    "@radix-ui/utils" "0.0.4"
+
+"@radix-ui/react-switch@^1.4.3":
+  version "1.4.3"
+  resolved "https://registry.yarnpkg.com/@radix-ui/react-switch/-/react-switch-1.4.3.tgz#37789c7f6325eaad0792f6f160ec40804421248c"
+  integrity sha512-L3MUYWCp21yOjMd0idY2B1Tk5fjHwyw5TrhXNIdm8LtynDzh9kvuI9bdICRV+UtEQQyo41V5UxkDHXELJO0uDw==
+  dependencies:
+    "@radix-ui/react-compose-refs" "1.1.6"
+    "@radix-ui/react-context" "1.3.1"
+    "@radix-ui/react-primitive" "2.2.2"
+    "@radix-ui/react-use-controllable-state" "1.3.2"
+    "@radix-ui/react-use-is-hydrated" "0.1.4"
+    "@radix-ui/react-use-size" "1.1.6"
+    "@radix-ui/utils" "0.0.4"
 
 "@radix-ui/react-use-callback-ref@1.1.2":
   version "1.1.2"
@@ -3045,12 +3114,28 @@
     "@radix-ui/react-use-effect-event" "0.0.3"
     "@radix-ui/react-use-layout-effect" "1.1.2"
 
+"@radix-ui/react-use-controllable-state@1.3.2":
+  version "1.3.2"
+  resolved "https://registry.yarnpkg.com/@radix-ui/react-use-controllable-state/-/react-use-controllable-state-1.3.2.tgz#68b7f716d9be071171b837d6ef6d9cfb2e0b5567"
+  integrity sha512-VkUzH7jRJzzsyKfWF8YIUIAs33IAJZSt4HsgBzbuHaMwmNF2WUvBG+sepQ9G42XmeESGMRveuJWZvCGZjEd1dg==
+  dependencies:
+    "@radix-ui/react-use-effect-event" "0.0.6"
+    "@radix-ui/react-use-layout-effect" "1.1.5"
+    "@radix-ui/utils" "0.0.4"
+
 "@radix-ui/react-use-effect-event@0.0.3":
   version "0.0.3"
   resolved "https://registry.yarnpkg.com/@radix-ui/react-use-effect-event/-/react-use-effect-event-0.0.3.tgz#e8f45e8e6ef64ce5bea7b5a9effc373f067e3530"
   integrity sha512-6c8ZqvPTWILEKnyVkP53EGRCcpnJiKTC21sS/6R1GF5xKyHJJWQEPfkqlcgUkdRQivd6tb23abUwe4ngWmY0JA==
   dependencies:
     "@radix-ui/react-use-layout-effect" "1.1.2"
+
+"@radix-ui/react-use-effect-event@0.0.6":
+  version "0.0.6"
+  resolved "https://registry.yarnpkg.com/@radix-ui/react-use-effect-event/-/react-use-effect-event-0.0.6.tgz#86d1ddd19570e731c27b4f8ccd6a041623b7bf5c"
+  integrity sha512-gPMwQFi5Nt+CawSORQ+wTDHl36dGpy7LHcts/FS7xSbFcDPBPoFRWduHtIVngydVAerxo4xeqtu2d05kDrDFng==
+  dependencies:
+    "@radix-ui/react-use-layout-effect" "1.1.5"
 
 "@radix-ui/react-use-escape-keydown@1.1.2":
   version "1.1.2"
@@ -3059,10 +3144,32 @@
   dependencies:
     "@radix-ui/react-use-callback-ref" "1.1.2"
 
+"@radix-ui/react-use-is-hydrated@0.1.4":
+  version "0.1.4"
+  resolved "https://registry.yarnpkg.com/@radix-ui/react-use-is-hydrated/-/react-use-is-hydrated-0.1.4.tgz#65ea1f955117a082d4e146d220928d5827f109c3"
+  integrity sha512-/YBw+N3MGOcnlLQaAaSdGd0WDGpWStwm8IXgY6TUBcm/oKR5zOzSrr5KPGQFfUZsRmylkdrOvLBpbw44wFbt8g==
+
 "@radix-ui/react-use-layout-effect@1.1.2":
   version "1.1.2"
   resolved "https://registry.yarnpkg.com/@radix-ui/react-use-layout-effect/-/react-use-layout-effect-1.1.2.tgz#c882e66497174d061f250e65251974b699c65b65"
   integrity sha512-jrBWOxZITuGcnjRCM2t2U5ZPkCLxD+Ym6DjfssS5haTj2iiak/DOb64JeN6OdLfLgptb6/e2kKR+ZuTrGoZTPA==
+
+"@radix-ui/react-use-layout-effect@1.1.5":
+  version "1.1.5"
+  resolved "https://registry.yarnpkg.com/@radix-ui/react-use-layout-effect/-/react-use-layout-effect-1.1.5.tgz#d039d06fa33dc8baa4bb1a6abe7e9b2f745896ce"
+  integrity sha512-pcceu8i4sVNC6Ajc2b6WEAIFmKtD00oDiwqIuUyA0q3veVUMDUJs1UzPUkBklaK1ecR8Nbnb6QJNEPZFDjMJFA==
+
+"@radix-ui/react-use-size@1.1.6":
+  version "1.1.6"
+  resolved "https://registry.yarnpkg.com/@radix-ui/react-use-size/-/react-use-size-1.1.6.tgz#c3543719de772fb5d5de5fef0a3ed8021f8a9230"
+  integrity sha512-wNSAEiqF3HzUQdzWKdU3dKLjEaaOfWZF1eKzmHlSum4P2+E4ZyZW1hOItfEZ9igUiTSP7UsrZ8AniouP/52iPg==
+  dependencies:
+    "@radix-ui/react-use-layout-effect" "1.1.5"
+
+"@radix-ui/utils@0.0.4":
+  version "0.0.4"
+  resolved "https://registry.yarnpkg.com/@radix-ui/utils/-/utils-0.0.4.tgz#a82b77d37be7a91c7c4abd569938c0363d700a45"
+  integrity sha512-7HQ7oiaZAZqdJ5BHBNDW2Zv2lT7HA92I09Eb1bEgMEuQznLJYj8uSZobs+QLDzibFSQBfa9qN2/wFHUPq95HxQ==
 
 "@reduxjs/toolkit@^1.9.0 || 2.x.x":
   version "2.12.0"
@@ -9070,6 +9177,11 @@ fake-indexeddb@^4.0.1:
   dependencies:
     realistic-structured-clone "^3.0.0"
 
+fancy-canvas@2.1.0:
+  version "2.1.0"
+  resolved "https://registry.yarnpkg.com/fancy-canvas/-/fancy-canvas-2.1.0.tgz#44b40e40419ad8ef8304df365e4276767e918552"
+  integrity sha512-nifxXJ95JNLFR2NgRV4/MxVP45G9909wJTEKz5fg/TZS20JJZA6hfgRVh/bC9bwl2zBtBNcYPjiBE4njQHVBwQ==
+
 fast-check@4.10.2:
   version "4.10.2"
   resolved "https://registry.yarnpkg.com/fast-check/-/fast-check-4.10.2.tgz#f668c9f2ccf52eefcdc2bc9a295588d82a029f49"
@@ -11209,6 +11321,13 @@ lightningcss@1.32.0, lightningcss@^1.32.0:
     lightningcss-linux-x64-musl "1.32.0"
     lightningcss-win32-arm64-msvc "1.32.0"
     lightningcss-win32-x64-msvc "1.32.0"
+
+lightweight-charts@^5.3.0:
+  version "5.3.0"
+  resolved "https://registry.yarnpkg.com/lightweight-charts/-/lightweight-charts-5.3.0.tgz#f4a90dca971cf0727f9bbaceb1e5090cb3b5b4c9"
+  integrity sha512-w16fu2/FteUkIJdgc9G2tOCKs1fwFSqnqF8+kMgHGv0uGIfcfpEJhziSaQbML1yrkbeg4nQXV3msjmhBzhLNhw==
+  dependencies:
+    fancy-canvas "2.1.0"
 
 lines-and-columns@^1.1.6:
   version "1.2.4"

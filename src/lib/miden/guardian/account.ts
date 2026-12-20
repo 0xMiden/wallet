@@ -24,6 +24,7 @@ import { GuardianProbeTimeoutError, isGuardianAccountAlreadyRegistered, withTime
 import { isGuardianKeyCommitment } from './key-commitment';
 import { withGuardianProbe } from './native-http';
 import { guardianRegisterBackoffMs, withGuardianRateLimitRetry } from './serialize';
+import { walletSignerScheme } from './signer';
 import type { AssertLive } from '../sdk/miden-client-interface';
 import { rethrowTrapOrKill } from '../sdk/sdk-error-code';
 import { isWasmClientPoisonedError } from '../sdk/wasm-client-poison';
@@ -203,7 +204,8 @@ export async function getSignerDetailsFromAccount(account: Account, getCold = fa
   let commitments: string[];
   try {
     commitments = AccountInspector.getSignerPublicKeyCommitments(account);
-  } catch {
+  } catch (error) {
+    rethrowTrapOrKill(error);
     throw noSigner;
   }
 
@@ -249,7 +251,10 @@ export async function findOwnSignerCommitment(account: Account, publicKeyHex: st
   if (onChain.length === 0) return undefined;
   let own: string;
   try {
-    own = await commitmentFromPublicKeyHex(publicKeyHex);
+    own =
+      walletSignerScheme(publicKeyHex) === 'falcon'
+        ? await commitmentFromPublicKeyHex(publicKeyHex, 'falcon')
+        : await commitmentFromPublicKeyHex(publicKeyHex);
   } catch (error) {
     rethrowTrapOrKill(error);
     return undefined;
@@ -272,6 +277,7 @@ export function hasSignerCommitment(account: Account, commitmentHex: string): bo
  * Read the on-chain guardian operator key commitment — a SEPARATE storage slot
  * from the multisig signer keys read by `getSignerDetailsFromAccount`.
  * Returns unprefixed hex, or undefined if absent / the empty (all-zero) word.
+ * WASM traps and pipeline kills are rethrown rather than hidden as `undefined`.
  *
  * The type check is not redundant with the `catch`. The declared return type is
  * the library's promise, not a guarantee; a slot read that yields no string
@@ -285,7 +291,8 @@ export function getGuardianCommitmentFromAccount(account: Account): string | und
   let raw: unknown;
   try {
     raw = AccountInspector.getGuardianPublicKeyCommitment(account);
-  } catch {
+  } catch (error) {
+    rethrowTrapOrKill(error);
     return undefined;
   }
   if (typeof raw !== 'string') return undefined;
@@ -522,7 +529,7 @@ export async function createGuardianAccount(
     const registration: GuardianRegistration = {
       accountIdHex: multisig.account.id().toString(),
       stateBase64: u8ToB64(multisig.account.serialize()),
-      signerCommitments
+      signers: signerCommitments.map(commitment => ({ commitment, scheme: 'ecdsa' }))
     };
 
     assertLive('before the sync');

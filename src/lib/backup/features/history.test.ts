@@ -338,6 +338,72 @@ describe('history projection', () => {
     expect(restoredDeposit.extraInputs).not.toHaveProperty('epochLockedDeposit.intentData');
   });
 
+  it.each([
+    { name: 'Circle confirmation with a payout hash', payout: { transactionHash: `0x${'a'.repeat(64)}` } },
+    { name: 'Circle confirmation before the hash arrives', payout: {} },
+    { name: 'older record with payout details', payout: { transactionHash: '0xabc', blockNumber: '4', value: '90' } },
+    { name: 'burn awaiting Circle confirmation', payout: undefined }
+  ])('preserves a USDCx $name across backup and restore', ({ payout }) => {
+    const original = row('burn', {
+      type: 'bridged-send',
+      extraInputs: {
+        provider: 'usdcx',
+        destinationNetwork: 8453,
+        usdcxBurn: { noteId: 'burn-note', destinationDomain: 6, phase: 'confirmed', payout }
+      }
+    });
+    const [stored] = parseHistoryChunk(JSON.stringify([projectTransaction(original)]));
+    if (!stored) throw new Error('The backup receipt must parse');
+
+    const restored = restoreTransaction(stored);
+    expect(restored.restoredFromBackup).toBe(true);
+    expect(restored.extraInputs?.usdcxBurn?.phase).toBe('confirmed');
+    expect(restored.extraInputs?.usdcxBurn?.payout).toEqual(payout);
+  });
+
+  it('restores a failed Epoch bridge reply receipt without the raw provider error', () => {
+    const error = 'opaque provider fixture';
+    const errorId = 'bridgeWalletReplyUnconfirmed';
+    const original = row('epoch-receive', {
+      type: 'bridged-receive',
+      status: ITransactionStatus.Failed,
+      transactionId: undefined,
+      extraInputs: { provider: 'epoch', phase: 'failed', error, errorId }
+    });
+    const bytes = JSON.stringify([projectTransaction(original)]);
+    expect(bytes).not.toContain(error);
+    const [stored] = parseHistoryChunk(bytes);
+    if (!stored) throw new Error('The backup receipt must parse');
+
+    const restored = restoreTransaction(stored);
+    expect(restored.restoredFromBackup).toBe(true);
+    expect(restored.extraInputs).toMatchObject({ provider: 'epoch', phase: 'failed', errorId });
+    expect(restored.extraInputs).not.toHaveProperty('error');
+  });
+
+  it('preserves a terminal USDCx payout failure without Circle correlation fields', () => {
+    const original = row('burn', {
+      type: 'bridged-send',
+      extraInputs: {
+        provider: 'usdcx',
+        destinationNetwork: 8453,
+        usdcxBurn: {
+          noteId: 'burn-note',
+          destinationDomain: 6,
+          phase: 'confirmed',
+          withdrawal: { id: '166c8fa7-a020-45ac-90ec-739b0a647fa6', revision: 257, status: 'failed' }
+        }
+      }
+    });
+    const [stored] = parseHistoryChunk(JSON.stringify([projectTransaction(original)]));
+    if (!stored) throw new Error('The backup receipt must parse');
+
+    const restored = restoreTransaction(stored);
+    expect(restored.restoredFromBackup).toBe(true);
+    expect(restored.extraInputs?.usdcxBurn).toMatchObject({ phase: 'confirmed' });
+    expect(restored.extraInputs?.usdcxBurn?.withdrawal).toEqual({ status: 'failed' });
+  });
+
   it('keeps NEAR Intents receipt fields without provider credentials or signed request data', () => {
     const asset = { blockchain: 'sol', symbol: 'USDC', decimals: 6 };
     const original = row('near', {
@@ -401,6 +467,40 @@ describe('history projection', () => {
       requestedAmount: 9n,
       reclaimedAt: 1
     });
+  });
+
+  it('carries the note of a private swap order, and restores it as bytes', () => {
+    const orderNoteBytes = new Uint8Array([1, 2, 3, 250]);
+    const swap = row('s', {
+      type: 'swap',
+      noteType: NoteTypeEnum.Private,
+      extraInputs: { requestedFaucetId: 'f2', requestedAmount: 9n, orderNoteBytes }
+    });
+    const projected = projectTransaction(swap);
+    expect(projected.x?.ob).toBe('AQID+g==');
+    const parsed = parseHistoryRow(JSON.parse(JSON.stringify(projected)));
+    if (parsed === null) throw new Error('The projected row does not parse');
+    const restored = restoreTransaction(parsed);
+    expect(restored.extraInputs).toMatchObject({ orderNoteBytes });
+  });
+
+  it('does not carry the note of a public swap order', () => {
+    const swap = row('s', {
+      type: 'swap',
+      noteType: NoteTypeEnum.Public,
+      extraInputs: { requestedFaucetId: 'f2', requestedAmount: 9n, orderNoteBytes: new Uint8Array([1, 2, 3]) }
+    });
+    expect(projectTransaction(swap).x?.ob).toBeUndefined();
+  });
+
+  it.each([
+    ['not base64', '%%%'],
+    ['empty', ''],
+    ['longer than the solver takes', 'A'.repeat(8192)]
+  ])('restores no order note from an ob that is %s', (_label, ob) => {
+    const projected = projectTransaction(row('s', { type: 'swap', noteType: NoteTypeEnum.Private }));
+    const restored = restoreTransaction({ ...projected, x: { ...projected.x, ob } });
+    expect(restored.extraInputs).not.toHaveProperty('orderNoteBytes', expect.anything());
   });
 
   it.each([
@@ -1004,5 +1104,132 @@ describe('history sync', () => {
     expect(completedCursorOpens).toBeGreaterThanOrEqual(8);
     expect(writeDone).toBe(true);
     expect(completedCursorsAfterWrite).toBeGreaterThanOrEqual(2);
+  });
+
+  it('preserves only the packet identity for a recovered recipient claim', async () => {
+    const packId = 'ab'.repeat(16);
+    const noteId = `0x${'cd'.repeat(32)}`;
+    const recoveredClaim = row('recovered-packet-claim', {
+      type: 'consume',
+      status: ITransactionStatus.Completed,
+      displayMessage: 'Received',
+      inputNoteIds: [noteId],
+      noteIds: [noteId],
+      extraInputs: {
+        claimPacketClaim: {
+          packId,
+          slotIndex: 0,
+          noteId,
+          faucetId: '0x22',
+          amount: '100',
+          senderAccountId: '0x11',
+          serialHex: '0x33',
+          digestHex: '0x44',
+          tag: 1,
+          createdAtBlock: 20,
+          reclaimHeight: 0,
+          isReclaim: false
+        }
+      }
+    });
+
+    const projected = parseHistoryRow(JSON.parse(JSON.stringify(projectTransaction(recoveredClaim))));
+    expect(projected?.r).toEqual({ claimPacketClaimedPackId: packId });
+    expect(restoreTransaction(projected!).extraInputs).toEqual({ claimPacketClaimedPackId: packId });
+
+    await Repo.transactions.add({
+      ...recoveredClaim,
+      id: 'guardian-recovered-packet',
+      extraInputs: undefined,
+      recovered: true,
+      restoredFromBackup: true
+    });
+    expect(await applyHistoryRows([projected!])).toBe(1);
+    expect((await Repo.transactions.get(recoveredClaim.id))?.extraInputs).toEqual({ claimPacketClaimedPackId: packId });
+  });
+
+  it('round-trips non-secret claimPacketReclaimMeta and claimPacketReclaimSlots and strips invalid entries', () => {
+    const validRow = row('rp-backup-1', {
+      type: 'send',
+      extraInputs: {
+        claimPacket: {
+          packId: 'pack-b-1',
+          mode: 'group',
+          faucetId: '0xfaucet',
+          totalAmount: '500',
+          slotCount: 1,
+          reclaimHeight: 300,
+          memo: 'Hi'
+        },
+        claimPacketReclaimMeta: {
+          network: 'testnet',
+          senderAccountId: '0xsender',
+          createdAtBlock: 50,
+          feeDustFaucetId: '0xdust',
+          feeDustPerSlot: '100'
+        },
+        claimPacketReclaimSlots: [
+          {
+            index: 0,
+            noteId: '0xnote0',
+            nullifier: '0xnull0',
+            serialHex: '0x1',
+            digestHex: '0x2',
+            tag: 1,
+            amount: '500',
+            feeDustAmount: '100',
+            status: 'unclaimed'
+          }
+        ]
+      }
+    });
+
+    const projected = projectTransaction(validRow);
+    expect(projected?.x).toBeUndefined();
+    const reparsed = parseHistoryRow(JSON.parse(JSON.stringify(projected)));
+    expect(reparsed).toBeTruthy();
+    const restored = restoreTransaction(reparsed!);
+    expect(restored.extraInputs?.claimPacket).toEqual({
+      packId: 'pack-b-1',
+      mode: 'group',
+      faucetId: '0xfaucet',
+      totalAmount: '500',
+      slotCount: 1,
+      reclaimHeight: 300,
+      memo: 'Hi'
+    });
+    expect(restored.extraInputs?.claimPacketReclaimMeta).toEqual(validRow.extraInputs?.claimPacketReclaimMeta);
+    expect(restored.extraInputs?.claimPacketReclaimSlots).toEqual([
+      {
+        index: 0,
+        noteId: '0xnote0',
+        nullifier: '0xnull0',
+        serialHex: '0x1',
+        digestHex: '0x2',
+        tag: 1,
+        amount: '500',
+        feeDustAmount: '100'
+      }
+    ]);
+
+    const badRow = row('rp-backup-bad', {
+      type: 'send',
+      extraInputs: {
+        claimPacketReclaimMeta: {
+          network: 'testnet'
+        } as unknown as NonNullable<ITransaction['extraInputs']>['claimPacketReclaimMeta'],
+        claimPacketReclaimSlots: [
+          { index: 'bad' } as unknown as NonNullable<
+            ITransaction['extraInputs']
+          >['claimPacketReclaimSlots'] extends Array<infer T>
+            ? T
+            : never
+        ]
+      }
+    });
+    const projectedBad = projectTransaction(badRow);
+    const restoredBad = restoreTransaction(parseHistoryRow(JSON.parse(JSON.stringify(projectedBad)))!);
+    expect(restoredBad.extraInputs?.claimPacketReclaimMeta).toBeUndefined();
+    expect(restoredBad.extraInputs?.claimPacketReclaimSlots ?? []).toEqual([]);
   });
 });

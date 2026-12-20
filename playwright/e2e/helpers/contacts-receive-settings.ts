@@ -28,7 +28,7 @@
  *     destructured it and only ever passed it to `trackEvent`, never to the
  *     DOM): grep finds it, the DOM does not have it. Every
  *     `General Settings/*Toggle` string was one of these, which is why
- *     `ToggleSwitch` now emits its `testID` as a data-testid too. This module
+ *     `SettingToggle` now puts its `testID` on the switch as a data-testid. This module
  *     drives raw data-testids only.
  *
  *  3. Contact identity is ADDRESS-KEYED and self-healing:
@@ -837,11 +837,11 @@ export async function waitForMirroredSetting(
 }
 
 /**
- * Click a ToggleSwitch in the OPEN general-settings drawer and confirm it flipped.
+ * Click a setting's switch in the OPEN general-settings drawer and confirm it flipped.
  *
  * `testID` is the `GeneralSettingsSelectors` value (e.g.
- * `'General Settings/AutoConsumeToggle'`), which `ToggleSwitch` now emits as a
- * data-testid on its invisible `<input>`.
+ * `'General Settings/AutoConsumeToggle'`), which `SettingToggle` puts on the Radix
+ * `Toggle` (`role="switch"`) as its data-testid.
  *
  * @returns the checked state after the click.
  */
@@ -868,8 +868,9 @@ export async function clickSettingToggle(
   try {
     await wallet.page.waitForFunction(
       ({ id, want }) => {
-        const el = document.querySelector<HTMLInputElement>(`[data-testid="${id}"]`);
-        return !!el && el.checked === want;
+        // The setting's switch is the Radix `Toggle`: a `role="switch"` button whose state is `aria-checked`.
+        const el = document.querySelector(`[data-testid="${id}"]`);
+        return !!el && el.getAttribute('aria-checked') === String(want);
       },
       { id: testID, want: !before },
       { timeout: timeoutMs }
@@ -877,7 +878,7 @@ export async function clickSettingToggle(
   } catch {
     throw new Error(
       `clickSettingToggle("${testID}"): clicked the toggle but its checked state stayed ${before} ` +
-        `after ${timeoutMs}ms — the click did not reach the input.`
+        `after ${timeoutMs}ms — the click did not reach the switch.`
     );
   }
   return !before;
@@ -908,6 +909,12 @@ export async function selectTheme(
   timeoutMs = 15_000
 ): Promise<void> {
   const tab = wallet.page.getByTestId(`theme-${theme}`);
+  if (!(await tab.isVisible().catch(() => false))) {
+    const toggle = wallet.page.getByTestId('General Settings/ThemeSelector-toggle');
+    if (await toggle.isVisible({ timeout: 2_000 }).catch(() => false)) {
+      await toggle.click({ timeout: timeoutMs });
+    }
+  }
   try {
     await tab.waitFor({ state: 'visible', timeout: timeoutMs });
   } catch {

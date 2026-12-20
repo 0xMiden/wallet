@@ -130,7 +130,7 @@ describe('basketNav', () => {
 });
 
 describe('fetchBasketPrices', () => {
-  it('quotes a basket at its net asset value under its price asset, with no move', async () => {
+  it('quotes a basket at its net asset value under its price asset, with a measured zero move', async () => {
     const read = jest.fn(async () => VAULT);
     await expect(fetchBasketPrices([SOURCE], PRICES, read, () => 42)).resolves.toEqual({
       BSK: {
@@ -147,6 +147,12 @@ describe('fetchBasketPrices', () => {
       }
     });
     expect(read).toHaveBeenCalledWith(SOURCE);
+  });
+
+  it('keeps the basket price without a 24-hour move when a constituent move is unavailable', async () => {
+    const incomplete = { ...PRICES, ETH: quote(4_000, { change24h: NaN, percentageChange24h: NaN }) };
+    const quotes = await fetchBasketPrices([SOURCE], incomplete, async () => VAULT);
+    expect(quotes.BSK).toMatchObject({ price: 1.5, change24h: NaN, percentageChange24h: NaN });
   });
 
   it('carries the move its tokens give it, so every price surface reads the same move', async () => {

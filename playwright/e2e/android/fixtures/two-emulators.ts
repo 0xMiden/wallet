@@ -45,6 +45,7 @@ type TwoEmulatorFixtures = {
   timeline: TimelineRecorder;
   steps: TestStepRunner;
   envConfig: EnvironmentConfig;
+  captureWalletDiagnostics: boolean;
   _emuPair: {
     instanceA: EmuWalletInstance;
     instanceB: EmuWalletInstance;
@@ -77,7 +78,8 @@ async function launchEmuWalletInstance(
   envConfig: EnvironmentConfig,
   timeline: TimelineRecorder,
   label: 'A' | 'B',
-  hostPort: number
+  hostPort: number,
+  captureWalletDiagnostics: boolean
 ): Promise<EmuWalletInstance> {
   const phaseStart = (): number => Date.now();
   const ms = (s: number): number => Date.now() - s;
@@ -140,10 +142,12 @@ async function launchEmuWalletInstance(
   });
   const cdpConnectMs = ms(tCdp);
 
-  cdp.onConsoleLog(entry => {
-    // eslint-disable-next-line no-console
-    console.log(`[wallet ${label} ${entry.level}] ${entry.text}`);
-  });
+  if (captureWalletDiagnostics) {
+    cdp.onConsoleLog(entry => {
+      // eslint-disable-next-line no-console
+      console.log(`[wallet ${label} ${entry.level}] ${entry.text}`);
+    });
+  }
 
   const walletPage = new AndroidWalletPage({ cdp, emulator: emu, serial, packageName: PACKAGE_NAME });
 
@@ -212,6 +216,8 @@ async function devicePair(): Promise<{ serialA: string; serialB: string }> {
 }
 
 export const test = base.extend<TwoEmulatorFixtures>({
+  captureWalletDiagnostics: [true, { option: true }],
+
   envConfig: async ({}, use) => {
     await use(getEnvironmentConfig());
   },
@@ -263,7 +269,7 @@ export const test = base.extend<TwoEmulatorFixtures>({
     await cli.cleanup();
   },
 
-  _emuPair: async ({ envConfig, timeline, steps }, use) => {
+  _emuPair: async ({ envConfig, timeline, steps, captureWalletDiagnostics }, use) => {
     const { serialA, serialB } = await devicePair();
     const emuA = new EmulatorControl();
     const emuB = new EmulatorControl();
@@ -272,20 +278,36 @@ export const test = base.extend<TwoEmulatorFixtures>({
     // emulators can race on the shared adb server (observed flaky
     // "device not found" errors on cold runners). Wipe-only path is fast
     // enough that the parallelism savings aren't worth the flakiness.
-    const instanceA = await launchEmuWalletInstance(emuA, serialA, envConfig, timeline, 'A', HOST_PORT_A);
-    const instanceB = await launchEmuWalletInstance(emuB, serialB, envConfig, timeline, 'B', HOST_PORT_B);
-    steps.registerSnapshotCaps('A', buildAndroidSnapshotCaps(instanceA.walletPage, ''));
-    steps.registerSnapshotCaps('B', buildAndroidSnapshotCaps(instanceB.walletPage, ''));
+    const instanceA = await launchEmuWalletInstance(
+      emuA,
+      serialA,
+      envConfig,
+      timeline,
+      'A',
+      HOST_PORT_A,
+      captureWalletDiagnostics
+    );
+    const instanceB = await launchEmuWalletInstance(
+      emuB,
+      serialB,
+      envConfig,
+      timeline,
+      'B',
+      HOST_PORT_B,
+      captureWalletDiagnostics
+    );
+    if (captureWalletDiagnostics) {
+      steps.registerSnapshotCaps('A', buildAndroidSnapshotCaps(instanceA.walletPage, ''));
+      steps.registerSnapshotCaps('B', buildAndroidSnapshotCaps(instanceB.walletPage, ''));
+    }
 
     // Android has a real CDP connection to the WebView (unlike iOS's RWI
     // bridge), so reads use AndroidWalletPage.evaluate directly — it goes
     // through CdpSession.evaluate with returnByValue: true, so the plain
     // object comes back as-is (no JSON.stringify round-trip needed).
     const screensDir = path.join(steps.outputDir, 'screens');
-    const screenPolls = [
-      { label: 'A', walletPage: instanceA.walletPage },
-      { label: 'B', walletPage: instanceB.walletPage }
-    ].map(({ label, walletPage }) =>
+    const captureTargets = captureWalletDiagnostics ? [instanceA, instanceB] : [];
+    const screenPolls = captureTargets.map(({ walletPage }, index) =>
       startScreenPoll({
         intervalMs: 250,
         read: () =>
@@ -300,7 +322,7 @@ export const test = base.extend<TwoEmulatorFixtures>({
           ),
         grab: p => walletPage.screenshot({ path: p }),
         dir: screensDir,
-        label
+        label: index === 0 ? 'A' : 'B'
       })
     );
 
@@ -338,7 +360,7 @@ export const test = base.extend<TwoEmulatorFixtures>({
     });
   },
 
-  walletB: async ({ _emuPair, timeline, steps, midenCli: _midenCli }, use, testInfo) => {
+  walletB: async ({ _emuPair, timeline, steps, midenCli: _midenCli, captureWalletDiagnostics }, use, testInfo) => {
     const instance = _emuPair.instanceB;
     await use(instance.walletPage);
 
@@ -357,7 +379,7 @@ export const test = base.extend<TwoEmulatorFixtures>({
       data: statsB
     });
 
-    if (testInfo.status !== 'passed' && testInfo.error) {
+    if (captureWalletDiagnostics && testInfo.status !== 'passed' && testInfo.error) {
       try {
         const reportDir = timeline.getOutputDir();
         const capsA = steps.walletCaps.A;

@@ -82,6 +82,34 @@ function runAction(input: ReturnType<typeof fixture>, extra: NodeJS.ProcessEnv =
   });
   return { ...result, output };
 }
+
+function runActionWithReadyMarkerDuringExit(
+  input: ReturnType<typeof fixture>,
+  readyMarker: string,
+  alternativeGates = ''
+) {
+  rmSync(`${input.gate}.ready`);
+  const shellFixture = join(directory, 'probe-exit.bash');
+  writeFileSync(
+    shellFixture,
+    `kill() {
+  [[ "$1" == -0 && "$2" == "$FIXTURE_RUNNER_PID" ]] || return 2
+  printf '%s\\n' "$FIXTURE_READY_DIGEST" > "$FIXTURE_READY_MARKER"
+  return 1
+}
+`
+  );
+  const result = runAction(input, {
+    ALTERNATIVE_GATES: alternativeGates,
+    BASH_ENV: shellFixture,
+    FIXTURE_RUNNER_PID: String(process.pid),
+    FIXTURE_READY_DIGEST: createHash('sha256').update(readFileSync(input.checkpoint)).digest('hex'),
+    FIXTURE_READY_MARKER: readyMarker
+  });
+  expect(existsSync(readyMarker)).toBe(true);
+  return result;
+}
+
 it('executes the real composite snapshot script against the held request', () => {
   const input = fixture();
   const bytes = Buffer.from('{"transactions":[{"kind":"deposit"}]}');
@@ -115,6 +143,24 @@ it('skips an unused recovery branch when its other exact gate is ready', () => {
   expect(readFileSync(result.output, 'utf8')).toBe(`skipped=true\nalternative_gate=${alternate}\n`);
   expect(existsSync(input.gate)).toBe(false);
 });
+it('snapshots the exact primary gate when its ready marker appears as the process exits', () => {
+  const input = fixture();
+  const result = runActionWithReadyMarkerDuringExit(input, `${input.gate}.ready`);
+
+  expect(result.status).toBe(0);
+  expect(readFileSync(join(directory, 'action-snapshot/roundtrip.json'))).toEqual(readFileSync(input.checkpoint));
+  expect(existsSync(input.gate)).toBe(false);
+});
+it('skips the unused recovery path when its alternative ready marker appears as the process exits', () => {
+  const input = fixture();
+  const alternative = join(directory, 'recover.done');
+  const result = runActionWithReadyMarkerDuringExit(input, `${alternative}.ready`, alternative);
+
+  expect(result.status).toBe(0);
+  expect(readFileSync(result.output, 'utf8')).toBe(`skipped=true\nalternative_gate=${alternative}\n`);
+  expect(existsSync(join(directory, 'action-snapshot'))).toBe(false);
+  expect(existsSync(input.gate)).toBe(false);
+});
 it('does not wait or release when the held request process is already gone', () => {
   const input = fixture();
   rmSync(`${input.gate}.ready`);
@@ -124,6 +170,74 @@ it('does not wait or release when the held request process is already gone', () 
   expect(result.status).not.toBe(0);
   expect(existsSync(input.gate)).toBe(false);
 });
+
+function runSwapForwardWait(extra: NodeJS.ProcessEnv = {}) {
+  const workflow: unknown = YAML.parse(
+    readFileSync(join(process.cwd(), '.github/workflows/e2e-mainnet-nightly.yml'), 'utf8')
+  );
+  const jobs = isRecord(workflow) ? workflow.jobs : undefined;
+  const job = isRecord(jobs) ? jobs['mainnet-nightly'] : undefined;
+  const steps = isRecord(job) ? job.steps : undefined;
+  const wait = Array.isArray(steps)
+    ? steps.find(step => isRecord(step) && step.id === 'wallet-wait-swap-forward')
+    : undefined;
+  if (!isRecord(wait) || typeof wait.run !== 'string') throw new Error('Missing swap forward wait step');
+  writeFileSync(join(directory, 'swap-forward.pid'), '2147483647\n');
+  return spawnSync('bash', ['-e', '-c', wait.run], {
+    encoding: 'utf8',
+    timeout: 10_000,
+    env: { ...process.env, RUNNER_TEMP: directory, ...extra }
+  });
+}
+
+it('accepts a success receipt published as the process exits', () => {
+  const receipt = join(directory, 'swap-forward.exit');
+  const shellFixture = join(directory, 'probe-exit.bash');
+  writeFileSync(shellFixture, 'kill() { printf "0\\n" > "$FIXTURE_EXIT_RECEIPT"; return 1; }\n');
+
+  const result = runSwapForwardWait({ BASH_ENV: shellFixture, FIXTURE_EXIT_RECEIPT: receipt });
+
+  expect(readFileSync(receipt, 'utf8')).toBe('0\n');
+  expect(result.status).toBe(0);
+});
+
+it.each([
+  ['missing', undefined],
+  ['empty', ''],
+  ['multiple-status', '0\n1\n'],
+  ['nonzero', '17\n']
+])('blocks the next stage with a %s receipt', (_, receipt) => {
+  if (receipt !== undefined) writeFileSync(join(directory, 'swap-forward.exit'), receipt);
+
+  const result = runSwapForwardWait();
+
+  expect(result.status).toBe(1);
+});
+
+it.each([0, 17])('publishes complete exit code %i after the expected readiness state', code => {
+  const command = `
+    source scripts/mainnet-loop-process.sh
+    mv() {
+      [[ ! -e "$3" && $(cat "$2") == "$FIXTURE_CODE" ]] || return 1
+      if [[ "$FIXTURE_CODE" == 0 ]]; then
+        [[ -f "$RUNNER_TEMP/synthetic.ready" ]] || return 1
+      fi
+      command mv "$@"
+    }
+    start_mainnet_loop "$RUNNER_TEMP/synthetic" "$RUNNER_TEMP/synthetic.ready" bash -c 'exit "$FIXTURE_CODE"'
+    wait_mainnet_loop "$RUNNER_TEMP/synthetic"
+  `;
+  const result = spawnSync('bash', ['-e', '-c', command], {
+    encoding: 'utf8',
+    timeout: 10_000,
+    env: { ...process.env, RUNNER_TEMP: directory, FIXTURE_CODE: String(code) }
+  });
+
+  expect(result.status).toBe(code === 0 ? 0 : 1);
+  expect(readFileSync(join(directory, 'synthetic.exit'), 'utf8')).toBe(`${code}\n`);
+  expect(existsSync(join(directory, 'synthetic.ready'))).toBe(code === 0);
+});
+
 it('names the exited process and prints a sanitized log tail before failing', () => {
   const input = fixture();
   rmSync(`${input.gate}.ready`);

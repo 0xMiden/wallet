@@ -114,7 +114,7 @@ let mockEpochQuote: {
   symbol: 'USDC'
 };
 let mockEpochQuoteArgs: { amount?: bigint } = {};
-let mockBurnMinimum = 5_000_000n;
+let mockBurnMinimum = 1_000_000n;
 let mockUseRealBurnMinimum = false;
 const REVIEWED_BURN_FEE: BurnFeeReserve = {
   status: 'measured',
@@ -338,6 +338,7 @@ jest.mock('components/ui/DetailCard', () => ({
   DetailRow: ({
     label,
     children,
+    token,
     action,
     sub,
     badge,
@@ -350,6 +351,7 @@ jest.mock('components/ui/DetailCard', () => ({
       <span data-testid="row-label">{label}</span>
       {badge !== undefined && <span data-testid="row-badge">{badge}</span>}
       {children !== undefined && <span data-testid="row-children">{children}</span>}
+      {token !== undefined && <span data-testid="row-token-logo" data-faucet-id={token.faucetId} />}
       {action && (
         <button
           type="button"
@@ -490,9 +492,25 @@ jest.mock('lib/miden/sdk/helpers', () => ({
 
 // USDCx is the chain's native asset, so the faucet the review accepts is the discovered one.
 const USDCX_FAUCET_ID_BECH32 = 'mtst1usdcxnative';
+let mockNativeAssetSyncId: string | null = USDCX_FAUCET_ID_BECH32;
+let mockNetworkFeeDetailsOverride:
+  | ReturnType<typeof import('app/hooks/useNetworkFeeEstimate').useNetworkFeeEstimateDetails>
+  | undefined;
+jest.mock('app/hooks/useNetworkFeeEstimate', () => {
+  const actual = jest.requireActual<typeof import('app/hooks/useNetworkFeeEstimate')>(
+    'app/hooks/useNetworkFeeEstimate'
+  );
+  return {
+    ...actual,
+    useNetworkFeeEstimateDetails: () =>
+      mockNetworkFeeDetailsOverride !== undefined
+        ? mockNetworkFeeDetailsOverride
+        : actual.useNetworkFeeEstimateDetails()
+  };
+});
 jest.mock('lib/miden-chain/native-asset', () => ({
   ...jest.requireActual<typeof import('lib/miden-chain/native-asset')>('lib/miden-chain/native-asset'),
-  getNativeAssetIdSync: () => 'mtst1usdcxnative',
+  getNativeAssetIdSync: () => mockNativeAssetSyncId,
   getSdkSyncedNativeAssetIdSync: () => (mockNativeVerified ? 'mtst1usdcxnative' : null),
   cacheScope: () => 'rpc-a|testnet',
   getNativeAssetMetadataSync: () => mockNativeMetadata
@@ -826,7 +844,7 @@ beforeEach(() => {
   actualSendDraft.clearSendDraft();
   jest.mocked(clearSendDraft).mockImplementation(actualSendDraft.clearSendDraft);
   jest.mocked(useFeatureAvailability).mockImplementation(() => mockBridgeAvailability);
-  mockBurnMinimum = 5_000_000n;
+  mockBurnMinimum = 1_000_000n;
   jest.mocked(initiateUsdcxBurn).mockResolvedValue('burn-tx');
   mockAuthorizationAccountOverride = undefined;
 
@@ -876,6 +894,8 @@ beforeEach(() => {
   mockEpochQuoteArgs = {};
   mockNativeMetadata = null;
   mockNameSupported = false;
+  mockNativeAssetSyncId = USDCX_FAUCET_ID_BECH32;
+  mockNetworkFeeDetailsOverride = undefined;
   mockNativeVerified = true;
   mockBurnFeeReserve = { ...REVIEWED_BURN_FEE };
   jest.mocked(useBurnFeeReserve).mockImplementation(() => mockBurnFeeReserve);
@@ -1845,7 +1865,7 @@ describe('USDCx burn review', () => {
   it('submits the exact base-unit burn and shows Circle fee as varying, with no payout bound', async () => {
     render(<ReviewTransaction />);
     await flush();
-    expect(screen.getByText('usdcxWithdrawalNotice')).toBeInTheDocument();
+    expect(screen.getByText('usdcxCircleWithdrawalNotice')).toBeInTheDocument();
     expect(screen.getByText('networkFeeMax')).toBeInTheDocument();
     expect(screen.getByText('0.000298 USDCX')).toBeInTheDocument();
     expect(useBurnFeeReserve).toHaveBeenCalledWith({ accountPublicKey: 'pubkey-1', destinationChainId: 5042002 });
@@ -1954,21 +1974,30 @@ describe('USDCx burn review', () => {
   });
 
   it('disables submission below the minimum burn, naming it', async () => {
-    mockBurnMinimum = 5_000_000n;
-    mockSearch = mockSearch.replace('amount=5.000001', 'amount=4.999999');
+    mockBurnMinimum = 1_000_000n;
+    mockSearch = mockSearch.replace('amount=5.000001', 'amount=0.999999');
     render(<ReviewTransaction />);
     await flush();
-    expect(screen.getByText('5 USDCx')).toBeInTheDocument();
+    expect(screen.getByText('1 USDCx')).toBeInTheDocument();
     expect(screen.getByTestId('send-review-submit')).toBeDisabled();
-    expect(screen.getByTestId('review-error')).toHaveTextContent('usdcxBelowMinimumBurn|5');
+    expect(screen.getByTestId('review-error')).toHaveTextContent('usdcxBelowMinimumBurn|1');
   });
 
   it('accepts a burn at the minimum', async () => {
-    mockBurnMinimum = 5_000_000n;
-    mockSearch = mockSearch.replace('amount=5.000001', 'amount=5');
+    mockBurnMinimum = 1_000_000n;
+    mockSearch = mockSearch.replace('amount=5.000001', 'amount=1');
     render(<ReviewTransaction />);
     await flush();
     expect(screen.getByTestId('send-review-submit')).toBeEnabled();
+  });
+
+  it('disables a 1 USDCx burn to Ethereum Sepolia because of the payout fee', async () => {
+    mockSearch = mockSearch.replace('amount=5.000001', 'amount=1').replace('network=arc-testnet', 'network=sepolia');
+    render(<ReviewTransaction />);
+    await flush();
+
+    expect(screen.getByTestId('review-error')).toHaveTextContent('usdcxSendMoreThanPayoutFee|1.5|Sepolia');
+    expect(screen.getByTestId('send-review-submit')).toBeDisabled();
   });
 
   it('rejects precision that would otherwise silently round', async () => {
@@ -1982,7 +2011,7 @@ describe('USDCx burn review', () => {
   it('marks the withdrawal notice for the e2e harness', async () => {
     render(<ReviewTransaction />);
     await flush();
-    expect(screen.getByTestId('usdcx-burn-notice')).toHaveTextContent('usdcxWithdrawalNotice');
+    expect(screen.getByTestId('usdcx-burn-notice')).toHaveTextContent('usdcxCircleWithdrawalNotice');
   });
 
   it('names the native fee asset in the burn fee row, never MIDEN', async () => {
@@ -2163,8 +2192,9 @@ describe('ReviewTransaction — rendering', () => {
     expect(hero.getByText('5 MDN')).toBeInTheDocument();
     expect(screen.getByTestId('token-logo')).toHaveAttribute('data-faucet-id', VALID_TOKEN.tokenId);
     expect(hero.queryByText('approxFiatValue')).not.toBeInTheDocument();
-    // Recipient row value.
-    expect(screen.getByTestId('review-row-to')).toHaveTextContent('0xrecipient');
+    // Recipient row value shows the full address directly with no truncation or masking button label.
+    const recipientRow = screen.getByTestId('review-row-to');
+    expect(recipientRow).toHaveTextContent('0xrecipient');
 
     // Seeding effect ran -> recallDate seeded -> capitalized relative
     // label + reclaim note both present.
@@ -2181,6 +2211,17 @@ describe('ReviewTransaction — rendering', () => {
     expect(screen.getByTestId('row-open')).toBeInTheDocument();
     // Relative blocks-until-recall — no block height involved (#308).
     expect(dateTimeToRecallBlocksMock).toHaveBeenCalledWith(expect.any(Date));
+  });
+
+  it('shows the full recipient address directly for addresses longer than 12 characters', async () => {
+    const longRecipient = 'mtst1qp0abcdefghijklmnopqrstuvwxyz0123456789';
+    setValidRoute();
+    mockSearch = `amount=5&to=${longRecipient}&tokenId=${VALID_TOKEN.tokenId}`;
+    render(<ReviewTransaction />);
+    await flush();
+    const addr = screen.getByTestId('review-recipient-address');
+    expect(addr).toHaveTextContent(longRecipient);
+    expect(addr.closest('button')).toBeNull();
   });
 
   it('renders with an undefined token when balances have not loaded (hero symbol empty)', async () => {
@@ -4713,7 +4754,7 @@ describe('ReviewTransaction user-visible errors', () => {
   beforeEach(() => {
     jest.useFakeTimers();
     mockUseRealBurnMinimum = true;
-    jest.mocked(readUsdcxMinimumBurn).mockResolvedValue(5_000_000n);
+    jest.mocked(readUsdcxMinimumBurn).mockResolvedValue(1_000_000n);
     jest.spyOn(console, 'error').mockImplementation(() => {});
   });
 
@@ -4917,13 +4958,13 @@ describe('ReviewTransaction user-visible errors', () => {
     jest.mocked(readUsdcxMinimumBurn).mockReturnValueOnce(minimum.promise);
     render(<ReviewTransaction />);
     await flush();
-    expect(screen.getByText('5 USDCx')).toBeVisible();
+    expect(screen.getByText('1 USDCx')).toBeVisible();
     expect(screen.queryByTestId('review-error')).not.toBeInTheDocument();
     expect(screen.getByTestId('send-review-submit')).toBeEnabled();
     await act(async () => jest.advanceTimersByTimeAsync(2000));
     expect(reportUserVisibleError).not.toHaveBeenCalled();
 
-    await act(async () => minimum.resolve(5_000_000n));
+    await act(async () => minimum.resolve(1_000_000n));
     await act(async () => jest.advanceTimersByTimeAsync(1000));
     expect(screen.queryByTestId('review-error')).not.toBeInTheDocument();
     expect(screen.getByTestId('send-review-submit')).toBeEnabled();
@@ -5018,7 +5059,7 @@ describe('ReviewTransaction user-visible errors', () => {
   it.each([
     { amount: '5.0000001', minimum: 5_000_000n, id: 'usdcxInvalidAmount', text: 'usdcxInvalidAmount' },
     { amount: '5.000001', minimum: 6_000_000n, id: 'usdcxBelowMinimumBurn', text: 'usdcxBelowMinimumBurn|6' },
-    { amount: '4.999999', minimum: 5_000_000n, id: 'usdcxBelowMinimumBurn', text: 'usdcxBelowMinimumBurn|5' }
+    { amount: '0.999999', minimum: 1_000_000n, id: 'usdcxBelowMinimumBurn', text: 'usdcxBelowMinimumBurn|1' }
   ])('reports the displayed $id burn validation refusal after 1000 ms', async ({ amount, minimum, id, text }) => {
     setBurnRoute(amount);
     jest.mocked(readUsdcxMinimumBurn).mockResolvedValueOnce(minimum);
@@ -5562,5 +5603,32 @@ describe('ReviewTransaction — NEAR Intents', () => {
       expect(screen.getByTestId('redirect')).toHaveTextContent('/generating-transaction-full/near-admitted-tx')
     );
     expect(navigateMock).not.toHaveBeenCalled();
+  });
+
+  it('omits TokenLogo on standard networkFeeMax row until fee faucet ID resolves', async () => {
+    mockNativeAssetSyncId = null;
+    mockNetworkFeeDetailsOverride = {
+      amount: 1230n,
+      decimals: 6,
+      faucetId: null as unknown as string,
+      symbol: 'MIDEN'
+    };
+    setValidRoute();
+    const { rerender } = render(<ReviewTransaction />);
+    await flush();
+
+    const feeRow = screen.getByText('networkFeeMax').closest('[data-testid="review-row"]') as HTMLElement;
+    expect(feeRow).toHaveTextContent('0.0013 MIDEN');
+    expect(within(feeRow).queryByTestId('row-token-logo')).toBeNull();
+
+    mockNativeAssetSyncId = 'fee-faucet';
+    mockNetworkFeeDetailsOverride = {
+      amount: 1230n,
+      decimals: 6,
+      faucetId: 'fee-faucet',
+      symbol: 'MIDEN'
+    };
+    rerender(<ReviewTransaction />);
+    expect(within(feeRow).getByTestId('row-token-logo')).toHaveAttribute('data-faucet-id', 'fee-faucet');
   });
 });

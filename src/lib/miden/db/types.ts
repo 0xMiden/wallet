@@ -3,6 +3,12 @@ import { v4 as uuid } from 'uuid';
 
 import type { BridgeOperationSnapshot } from 'lib/bridge/operation';
 import type { EpochReviewedOutput } from 'lib/epoch/types';
+import type { RelayJobRef } from 'lib/evm-relay/types';
+import type {
+  IClaimPacketBackupHeader,
+  IClaimPacketSlotRecord,
+  IConsumeClaimPacketLink
+} from 'lib/miden/claim-links/types';
 import type { ClaimFeeNote } from 'lib/miden/fees/spendable';
 import type {
   NearIntentsConfig,
@@ -13,6 +19,7 @@ import type {
   OneClickStatusResponse
 } from 'lib/one-click/types';
 import type { AgglayerRecoveryConfig } from 'lib/remote-config/schema';
+import type { GuardianSignatureSwitchTerms } from 'lib/shared/types';
 import type {
   ClaimFeeAdmission,
   ConsumeDeferralCause,
@@ -21,7 +28,6 @@ import type {
 } from 'lib/telemetry/transaction-failure';
 import type { UserErrorId } from 'lib/telemetry/user-visible-error-contract';
 import type { UsdcxSourceChain } from 'lib/usdcx/constant';
-import type { UsdcxPayout } from 'lib/usdcx/payout-proof';
 
 import type { GuardianHistoryRecovery } from '../guardian/history';
 import { ConsumableNote, NoteType, NoteTypeEnum } from '../types';
@@ -134,7 +140,14 @@ export type SubmitEvidenceFields = Pick<
   | 'expirationBlock'
   | 'orderId'
   | 'orderNoteId'
->;
+> & {
+  /**
+   * A single-key swap attempt's order note, `Note.serialize()` in base64, read off the request before the execute.
+   * It is not an evidence field: the crossing write moves it onto the row as `extraInputs.orderNoteBytes`, before the
+   * submit, and never keeps it in the evidence entry.
+   */
+  orderNoteB64?: string;
+};
 
 /**
  * What a stage stamp carries besides its stage (#1081): `reliable: false` for a stamp replayed from the offscreen
@@ -156,6 +169,7 @@ export type ITransactionType =
   | 'earn-withdraw'
   | 'switch-guardian'
   | 'replace-hot-key'
+  | 'switch-signature-scheme'
   | 'swap'
   | 'update-procedure-threshold'
   | 'register-name';
@@ -171,6 +185,7 @@ export const ICON_BY_TYPE: Readonly<Record<ITransactionType, ITransactionIcon>> 
   'earn-withdraw': 'DEFAULT',
   'switch-guardian': 'DEFAULT',
   'replace-hot-key': 'DEFAULT',
+  'switch-signature-scheme': 'DEFAULT',
   swap: 'SWAP',
   'update-procedure-threshold': 'DEFAULT',
   'register-name': 'SEND'
@@ -183,6 +198,7 @@ export const ICON_BY_TYPE: Readonly<Record<ITransactionType, ITransactionIcon>> 
 export const STRUCTURAL_GUARDIAN_TYPES: readonly ITransactionType[] = [
   'switch-guardian',
   'replace-hot-key',
+  'switch-signature-scheme',
   'update-procedure-threshold'
 ];
 
@@ -238,6 +254,17 @@ export interface ISendExtraInputs {
   calendarRecallTarget?: string;
   /** Written only by older builds: a NEAR Intents send is now a `bridged-send` row with `provider: 'near-intents'`. */
   oneClick?: IOneClickTrackingData;
+  /** Non-secret bounded Red Packet summary header (<160B). Secrets NEVER live here. */
+  claimPacket?: IClaimPacketBackupHeader;
+  /** Non-secret Red Packet sender note descriptors for post-wipe permissionless reclaim. */
+  claimPacketReclaimMeta?: {
+    network: string;
+    senderAccountId: string;
+    createdAtBlock: number;
+    feeDustFaucetId?: string;
+    feeDustPerSlot?: string;
+  };
+  claimPacketReclaimSlots?: IClaimPacketSlotRecord[];
 }
 
 /**
@@ -391,6 +418,8 @@ export interface IUsdcxCctpLeg {
   messageTransmitter?: string;
   /** Destination wallet invocation ownership; hashless uncertainty never grants another gas prompt. */
   executeAttempt?: { id: string; phase: 'uncertain' | 'known'; hash?: string };
+  /** The Arc relay job, committed before submission. */
+  executeRelayJob?: RelayJobRef;
   /** The attested CCTP message and Circle's signature, kept once Iris reports them. */
   message?: string;
   attestation?: string;
@@ -454,6 +483,12 @@ export interface IBridgedReceiveExtraInputs {
   outputAmount?: string;
   outputSymbol?: string;
   evmTxHash?: string;
+  /**
+   * A deposit from a relay source: the relay job of the deposit batch. agglayer: the deposit screen writes it before the
+   * relay POST, so a lost answer leaves a job that the reconciler reads (`check`). epoch: the Epoch store writes it when
+   * a relay send ended with its outcome not known. Absent on a deposit from an external wallet.
+   */
+  relayJob?: RelayJobRef;
   intentNonce?: string;
   midenNoteId?: string;
   /** usdcx: the CCTP leg of an executor-route deposit; absent on a direct xReserve deposit. */
@@ -576,21 +611,44 @@ export interface IUsdcxBurn {
   noteId: string;
   destinationDomain: number;
   destinationUsdc?: `0x${string}`;
+  /** The Miden network where the wallet created the burn. */
+  sourceNetwork?: string;
+  /** The latest withdrawal attempt. Backups keep terminal failure without the mapping. */
+  withdrawal?:
+    | { id: string | null; revision: number; status?: 'finalized' | 'expired' | 'failed'; hasFinalizedHash?: boolean }
+    | { status: 'failed'; id?: never; revision?: never };
+  /** Saved by older wallets for their destination transaction lookup. */
   payoutFeeAllowance?: string;
   phase: 'pending' | 'consuming' | 'confirmed' | 'discarded';
-  /** USDC balance saved before the burn is queued, in six-decimal base units. */
+  /** Destination balance and block saved by older wallets before the burn. */
   destinationBalanceBefore?: { balance: string; blockNumber: string };
   /** Destination balance that met the expected increase after burn confirmation. */
   destinationBalanceConfirmed?: { balance: string; blockNumber: string };
-  /** The GatewayMinter mint that paid this burn, found by its note id. */
-  payout?: UsdcxPayout;
-  /** Destination block the next payout check resumes after: the last one scanned less 128, never moved back. */
-  payoutScannedBlock?: string;
+  /** Circle reported the payout as confirmed. Older rows can also have the on-chain amount and block. */
+  payout?: { transactionHash?: `0x${string}`; blockNumber?: string; value?: string };
   /** When the burn first read confirmed, in ms. */
   confirmedAt?: number;
   attemptCount?: number;
   lastAttemptBlockNum?: number;
   lastError?: string;
+}
+
+export type MarketDepositVenue = 'perps' | 'predictions';
+
+/**
+ * Metadata attached to a `BridgedSendTransaction` (`bridged-send`) that funds a Perps or
+ * Predictions Hyperliquid burner account, letting the transaction progress screen track the
+ * full proving -> bridging -> HyperCore credit lifecycle and return cleanly.
+ */
+export interface IMarketDepositExtraInputs {
+  venue: MarketDepositVenue;
+  transferId: string;
+  burnerIndex: number;
+  burnerAddress: string;
+  rail: 'near-intents' | 'usdcx-cctp';
+  amountUsd: string;
+  expectedNetUsd?: string;
+  returnPath?: string;
 }
 
 /** `extraInputs` shape for a `BridgedSendTransaction`. */
@@ -603,6 +661,7 @@ export interface IBridgedSendExtraInputs {
   epochAllocatorUrl?: string;
   provider: IBridgeProvider;
   usdcxBurn?: IUsdcxBurn;
+  marketDeposit?: IMarketDepositExtraInputs;
   /**
    * The recipient on the destination chain. A 0x EVM address on the agglayer, epoch and usdcx routes. On the
    * near-intents route it is the address that the user typed on any configured chain (EVM, Solana, Bitcoin or NEAR),
@@ -955,10 +1014,21 @@ export interface IConsumeGcPurchaseExtraInputs {
   };
 }
 
+export interface IConsumeClaimPacketExtraInputs {
+  claimPacketClaim?: IConsumeClaimPacketLink;
+  /** Recipient claim identity retained in encrypted history. */
+  claimPacketClaimedPackId?: string;
+  /** Batch sender reclaim of multiple unclaimed expired Red Packet slots. */
+  claimPacketReclaimSlots?: IConsumeClaimPacketLink[];
+  /** Reclaim inputs confirmed by the executed transaction, carried in encrypted history. */
+  claimPacketReclaimSettlement?: { packId: string; noteIds: string[] };
+}
+
 export type IConsumeExtraInputs = Partial<IConsumeBridgeInExtraInputs> &
   Partial<IConsumeSwapSettleExtraInputs> &
   Partial<IConsumeGcPurchaseExtraInputs> &
-  Partial<IConsumeMidenNameExtraInputs>;
+  Partial<IConsumeMidenNameExtraInputs> &
+  Partial<IConsumeClaimPacketExtraInputs>;
 
 /**
  * Sub-phase of a transaction while `status === GeneratingTransaction` (or
@@ -1068,6 +1138,51 @@ export interface IRequeueStreak {
   count: number;
 }
 
+const FAILED_ONE_CLICK_PHASES: ReadonlySet<string> = new Set(['refunded', 'failed', 'expired']);
+const FAILED_ONE_CLICK_PROVIDER_STATUSES: ReadonlySet<string> = new Set(['REFUNDED', 'FAILED']);
+
+/**
+ * True when a send row failed on chain or entered a terminal delivery or bridge failure state.
+ * Shared by Recents (to suppress sendCount and Last sent while keeping the attempt) and recipient evidence.
+ */
+export function isSendFailure(row: { type?: unknown; status?: unknown; extraInputs?: unknown }): boolean {
+  if (row.status === ITransactionStatus.Failed) return true;
+  if (row.type !== 'send' && row.type !== 'bridged-send') return false;
+  const extra =
+    row.extraInputs && typeof row.extraInputs === 'object' ? (row.extraInputs as Record<string, unknown>) : undefined;
+  const oneClick =
+    nearIntentsSendTrackingOf(row as Pick<ITransaction, 'type' | 'extraInputs'>) ??
+    (extra?.oneClick && typeof extra.oneClick === 'object'
+      ? (extra.oneClick as Partial<IOneClickTrackingData>)
+      : undefined);
+  if (oneClick) {
+    if (typeof oneClick.phase === 'string' && FAILED_ONE_CLICK_PHASES.has(oneClick.phase.toLowerCase())) {
+      return true;
+    }
+    const providerStatus = oneClick.providerStatus ?? oneClick.statusResponse?.status;
+    if (typeof providerStatus === 'string' && FAILED_ONE_CLICK_PROVIDER_STATUSES.has(providerStatus.toUpperCase())) {
+      return true;
+    }
+  }
+  if (row.type !== 'bridged-send' || !extra) return false;
+  if (extra.epochStatus === 'failed' || extra.claimStatus === 'failed') return true;
+  const usdcxBurn =
+    extra.usdcxBurn && typeof extra.usdcxBurn === 'object' ? (extra.usdcxBurn as Partial<IUsdcxBurn>) : undefined;
+  if (!usdcxBurn) return false;
+  return (
+    usdcxBurn.phase === 'discarded' || (usdcxBurn.phase === 'confirmed' && usdcxBurn.withdrawal?.status === 'failed')
+  );
+}
+
+export function canSupplyRecipientEvidence(row: {
+  type?: unknown;
+  status?: unknown;
+  restoredFromBackup?: unknown;
+  extraInputs?: unknown;
+}): boolean {
+  return (row.type === 'send' || row.type === 'bridged-send') && !row.restoredFromBackup && !isSendFailure(row);
+}
+
 export interface ITransaction {
   /** Display-only recipient name verified when this send was created. */
   recipientName?: string;
@@ -1077,6 +1192,8 @@ export interface ITransaction {
   recoveredBadgeNetwork?: string;
   /** Local revision used to detect changed badge evidence; backups cannot supply it. */
   badgeEvidenceRevision?: string;
+  recipientEvidence?: [sender: string, recipient: string];
+  recipientEvidencePending?: 1;
   /**
    * Set on a row rebuilt from a Guardian operator's retained history, and the
    * only field that means so; `recovery` is the data such a row, or a local row
@@ -1201,6 +1318,8 @@ export interface ITransaction {
   recoverySeedRequestedAt?: number;
   status: ITransactionStatus;
   initiatedAt: number;
+  /** Time this row was first queued, in seconds; retries preserve this while re-stamping `initiatedAt`. */
+  firstInitiatedAt?: number;
   /**
    * Monotonic enqueue sequence, in milliseconds, used ONLY to break `initiatedAt`
    * ties when the processing loop picks the next queued row.
@@ -1272,6 +1391,7 @@ export interface ITransaction {
    * `Failed`; this flag is what keeps them there.
    */
   restoredFromBackup?: boolean;
+  retainedRecoverySpend?: boolean;
   /** Bridge details from a peer for a claim this device already recorded. */
   backupBridgeReceipt?: { bridgeIn: IBridgeInInfo; displayMessage?: string };
   /**
@@ -1593,6 +1713,8 @@ export class SendTransaction implements ITransaction {
   secondaryAccountId: string;
   faucetId: string;
   noteType: NoteType;
+  requestBytes?: Uint8Array;
+  approvedOutputNoteIds?: string[];
   transactionId?: string;
   status: ITransactionStatus;
   initiatedAt: number;
@@ -1837,6 +1959,41 @@ export interface ISwapExtraInputs {
    * replay resends the same bytes. Absent on single-key rows, which save no request, and on older rows.
    */
   requestOrder?: ISwapRequestOrder;
+  /**
+   * The standard serialization of the order note (`Note.serialize()`), read off the request before the submit. A
+   * Guardian swap writes it with its request bytes. A single-key swap writes it with the submit crossing of the
+   * attempt that submits it. For a private order this is the only copy of the note body outside the SDK store: the
+   * solver gets the order only from these bytes (`swap/solver-orders.ts`), and a cancel uses them when the store has
+   * no record of the note.
+   */
+  orderNoteBytes?: Uint8Array;
+  /**
+   * The state of the order's post to the solver's Wallet Orders API. The queue does not set it. Absent: the wallet
+   * did not post this order yet. The post tick writes `pending` when it first posts an open order that has
+   * `orderNoteBytes`. A row with no bytes (an older row) and an order restored from a backup are never posted, and
+   * the tick posts nothing while the document names no solver. This state does not change the transaction status.
+   */
+  solverPost?: ISwapSolverPost;
+}
+
+/** The answers of the solver's Wallet Orders API that the wallet keeps on the order (`swap/solver-orders.ts`). */
+export type SwapSolverPostState = 'pending' | 'live' | 'settling' | 'done' | 'rejected';
+
+export interface ISwapSolverPost {
+  /**
+   * `pending`: the solver did not accept the order yet. `live`, `settling`, `done`: the solver's last answer.
+   * `rejected`: the solver refused the order bytes for good. The wallet cancels a private order only when it can
+   * reclaim it (automatic settlement, not restored from a backup). A public order stays open on chain.
+   */
+  state: SwapSolverPostState;
+  /** The refusal reason for `rejected`, or the last temporary failure while the order waits for the solver. */
+  reason?: string;
+  /** The first post attempt, in unix seconds. */
+  firstAttemptAt?: number;
+  /** The earliest time for the next post, in unix seconds. */
+  nextAttemptAt?: number;
+  /** The number of temporary failures in sequence. An answer from the solver sets it to zero. */
+  failures?: number;
 }
 
 export interface ISwapRequestOrder {
@@ -1890,6 +2047,11 @@ export class SwapTransaction implements ITransaction {
   displayIcon: ITransactionIcon;
   extraInputs: ISwapExtraInputs;
   delegateTransaction?: boolean;
+  /**
+   * The note type of the ORDER note and of its payback notes. Absent means public (every order before private
+   * orders). Orders placed before private paybacks have a public payback for a private order.
+   */
+  noteType?: NoteType;
   /**
    * Serialized PSWAP-create `TransactionRequest`, populated lazily by the
    * Guardian path (`generateGuardianTransaction`) the first time the swap is
@@ -2044,6 +2206,25 @@ export const nearIntentsSendTrackingOf = (
       return undefined;
   }
 };
+
+const nonemptyAddress = (value: unknown): string | undefined =>
+  typeof value === 'string' ? value.trim() || undefined : undefined;
+
+/** The chosen recipient, which can differ from the on-chain payment address for a bridge. */
+export function storedSendRecipientAddress(row: ITransaction): string | undefined {
+  const oneClick = nearIntentsSendTrackingOf(row);
+  if (oneClick) {
+    if (oneClick.direction !== 'miden-to-evm') return undefined;
+    const recipient = nonemptyAddress(oneClick.request?.recipient);
+    if (row.type === 'bridged-send' && nonemptyAddress(row.extraInputs?.destinationAddress) !== recipient) {
+      return undefined;
+    }
+    return recipient;
+  }
+  if (row.type === 'send') return nonemptyAddress(row.secondaryAccountId);
+  if (row.type === 'bridged-send') return nonemptyAddress(row.extraInputs?.destinationAddress);
+  return undefined;
+}
 
 /**
  * Open an Epoch lending position: a recallable P2IDE note to the solver's allocator
@@ -2428,6 +2609,28 @@ export class ReplaceHotKeyTransaction implements ITransaction {
   }
 }
 
+export class SwitchSignatureSchemeTransaction implements ITransaction {
+  id = uuid();
+  type = 'switch-signature-scheme' as const;
+  status = ITransactionStatus.Queued;
+  initiatedAt = Math.floor(Date.now() / 1000);
+  queuedSeq = nextQueuedSeq();
+  displayIcon = 'DEFAULT' as const;
+  displayMessage = 'Switching signature scheme';
+
+  constructor(
+    public accountId: string,
+    public extraInputs: GuardianSignatureSwitchTerms & {
+      newHotPublicKey?: string;
+      newColdPublicKey?: string;
+      proposalNonce?: number;
+      proposalId?: string;
+      nodeDiscarded?: boolean;
+    },
+    public delegateTransaction?: boolean
+  ) {}
+}
+
 /**
  * Sets an on-chain procedure threshold on a Guardian account (cold-signed).
  * Used to bring migrated legacy accounts up to the same hardening a freshly
@@ -2470,6 +2673,79 @@ export class UpdateProcedureThresholdTransaction implements ITransaction {
     this.extraInputs = { procedure, threshold };
     this.delegateTransaction = delegateTransaction;
   }
+}
+
+export type PerpsTransferDirection = 'deposit' | 'withdraw';
+export type PerpsTransferRail = 'near-intents' | 'usdcx-cctp';
+export type PerpsTransferStatus =
+  | 'pending'
+  | 'submitted'
+  | 'settling'
+  | 'completed'
+  | 'failed'
+  | 'refunded'
+  | 'restored';
+
+export type PerpsTransferSubstage = 'awaiting-hypercore-credit';
+
+export interface IPerpsTransfer {
+  id: string;
+  accountId: string;
+  burnerIndex: number;
+  burnerAddress: string;
+  direction: PerpsTransferDirection;
+  rail: PerpsTransferRail;
+  status: PerpsTransferStatus;
+  substage?: PerpsTransferSubstage;
+  sweepPendingSince?: number;
+  amountUsd: string;
+  feeUsd?: string;
+  expectedNetUsd?: string;
+  midenTxId?: string;
+  externalId?: string;
+  depositAddress?: string;
+  txHash?: string;
+  errorMessage?: string;
+  quoteDeadline?: number;
+  createdAt: number;
+  updatedAt: number;
+  restoredFromBackup?: boolean;
+}
+
+export type PredictionsTransferDirection = 'deposit' | 'withdraw';
+export type PredictionsTransferRail = 'near-intents' | 'usdcx-cctp';
+export type PredictionsTransferStatus =
+  | 'pending'
+  | 'submitted'
+  | 'settling'
+  | 'completed'
+  | 'failed'
+  | 'refunded'
+  | 'restored';
+export type PredictionsTransferSubstage = 'awaiting-hypercore-sweep';
+
+export interface IPredictionsTransfer {
+  id: string;
+  accountId: string;
+  burnerIndex: number;
+  burnerAddress: string;
+  direction: PredictionsTransferDirection;
+  rail: PredictionsTransferRail;
+  status: PredictionsTransferStatus;
+  substage?: PredictionsTransferSubstage;
+  sweepPendingSince?: number;
+  amountUsd: string;
+  feeUsd?: string;
+  expectedNetUsd?: string;
+  midenTxId?: string;
+  externalId?: string;
+  depositAddress?: string;
+  txHash?: string;
+  errorMessage?: string;
+  quoteDeadline?: number;
+  createdAt: number;
+  updatedAt: number;
+  restoredFromBackup?: boolean;
 }
 
 export function formatTransactionStatus(status: ITransactionStatus): string {

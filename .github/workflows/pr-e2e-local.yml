@@ -4,6 +4,7 @@ name: Local E2E (Chrome)
 # running the suite.
 on:
   pull_request:
+    branches: [main, next]
   workflow_dispatch: {}
   workflow_call: {}
 concurrency:
@@ -15,10 +16,11 @@ permissions:
   # The linked-PR injections list a dispatched branch's open pull request and read its description.
   pull-requests: read
 jobs:
-  # The name keeps the FULL ternary (#1071), so a stacked pull request's skipped job never reports the required
-  # name. A by-hand workflow_dispatch run is built against the linked PRs that the branch's open pull request names.
+  # The name is literal text, because it is the required check name. GitHub does not evaluate the name expression
+  # of a job that its `if` skips: it reports the expression text as the check name, and the required name stays
+  # missing. The branch filter keeps this check off stacked pull requests.
   chrome-local:
-    name: ${{ (github.event_name != 'pull_request' || github.event.pull_request.base.ref == 'main' || github.event.pull_request.base.ref == 'next') && 'local-e2e (chrome)' || 'local-e2e (chrome) (stacked)' }}
+    name: local-e2e (chrome)
     if: github.event_name != 'pull_request'
     # The full suite imports the published Linux napi module, which has no ARM64
     # build. 8 vCPU, not 2: on x64-2x this job was still past 40m with specs
@@ -55,7 +57,9 @@ jobs:
       # Pinned exact (NOT @stable): a required gate must not drift with upstream
       # rustc — a newer stable can reject the pinned older CLI/transport crates and
       # go red on unrelated PRs. Bump this deliberately (and the cache key below).
-      - uses: dtolnay/rust-toolchain@18f0487477426dce244608110aa2660c2893deb7 # 1.98.1
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: 1.100.1
       # The cargo cache is SHARED by every E2E workflow and warmed on main
       # (.github/workflows/warm-e2e-cargo-cache.yml), so a PR restores it instead
       # of spending ~12 min rebuilding binaries that are byte-identical across
@@ -75,7 +79,7 @@ jobs:
           else
             namespace=miden-e2e-cargo-v3-${{ runner.arch }}
           fi
-          echo "key=$namespace-rust1.98.1-cli-$pins" >> "$GITHUB_OUTPUT"
+          echo "key=$namespace-rust1.100.1-cli-$pins" >> "$GITHUB_OUTPUT"
       - name: Cache cargo (cli)
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:

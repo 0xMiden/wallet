@@ -11,7 +11,6 @@ import { FlowPresentationProvider } from 'components/flow/FlowPresentation';
 import { stepFooterCushionClass } from 'components/flow/footer-cushion';
 import { reducedMotionTransition, tabBarMotion } from 'lib/animation';
 import { hapticLight } from 'lib/mobile/haptics';
-import type { NearIntentsConfig } from 'lib/one-click/types';
 import type { FeatureAvailability } from 'lib/remote-config/availability';
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import type { BridgeConfig } from 'lib/remote-config/schema';
@@ -216,7 +215,8 @@ const mockIsMobile = jest.fn(() => false);
 const mockIsExtension = jest.fn(() => false);
 jest.mock('lib/platform', () => ({
   isMobile: () => mockIsMobile(),
-  isExtension: () => mockIsExtension()
+  isExtension: () => mockIsExtension(),
+  hasExtensionRuntime: () => mockIsExtension()
 }));
 
 let mockUsdcxDepositAvailable = false;
@@ -269,24 +269,6 @@ jest.mock('lib/mobile/haptics', () => ({
   hapticSelection: jest.fn()
 }));
 
-// No NEAR Intents config by default: the page is the address alone, as before the tab existed.
-let mockNearIntentsConfig: NearIntentsConfig | null = null;
-jest.mock('lib/one-click/config', () => ({
-  useNearIntentsConfig: () => mockNearIntentsConfig
-}));
-
-// The tab itself has its own suite (screens/near-intents-flow); here it only has to show the tabs it gets.
-jest.mock('screens/near-intents-flow/NearIntentsTab', () => ({
-  __esModule: true,
-  default: ({ tabs }: { tabs?: React.ReactNode }) => <div data-testid="near-intents-tab">{tabs}</div>
-}));
-
-const NEAR_INTENTS_CONFIG: NearIntentsConfig = {
-  serviceUrl: 'https://1click.example',
-  chains: [],
-  midenAssets: []
-};
-
 jest.mock('lib/walletconnect/useEvmWalletConnection', () => ({
   useEvmWalletConnection: () => ({ address: undefined, connected: false })
 }));
@@ -310,7 +292,6 @@ jest.mock('utils/string', () => ({
 beforeEach(() => {
   mockPathname = '/receive';
   mockIsExtension.mockReturnValue(false);
-  mockNearIntentsConfig = null;
 });
 
 describe('Receive - Address', () => {
@@ -618,18 +599,26 @@ describe('Receive - Address', () => {
     }
   });
 
-  it('renders Share and Cross-chain as two outlined tiles side by side, with one haptic per tap', async () => {
+  it('renders Share and Cross-chain as two chunky tiles side by side, with one haptic per tap', async () => {
     const container = await renderReceive();
 
     const actions = container.querySelector('[data-testid="receive-actions"]')!;
-    // Two equal choices in a row, each its own outlined tile.
-    expect(actions).toHaveClass('flex', 'gap-2.5');
+    // Two equal choices in a row, each its own chunky tile, with room under them for the edge.
+    expect(actions).toHaveClass('flex', 'gap-3', 'pb-1.5');
     const share = actions.querySelector('[data-testid="receive-share"]')!;
     const crossChain = actions.querySelector('[data-testid="receive-cross-chain"]')!;
     expect(share.tagName).toBe('BUTTON');
     expect(crossChain.tagName).toBe('BUTTON');
     for (const tile of [share, crossChain]) {
-      expect(tile).toHaveClass('flex-1', 'flex-col', 'items-center', 'text-center', 'border-hairline');
+      expect(tile).toHaveClass(
+        'flex-1',
+        'flex-col',
+        'items-center',
+        'text-center',
+        'shadow-chunky',
+        'focus-visible:ring-2',
+        'disabled:hover:bg-page'
+      );
       expect(tile).not.toHaveClass('bg-fill');
     }
     expect(share.querySelector('[data-slot="title"]')?.textContent).toBe('share');
@@ -1571,48 +1560,6 @@ describe('Receive - receive_share telemetry', () => {
     expect(beginFlowMock.mock.calls.length).toBeGreaterThan(0);
     expect(telemetryPayload()).not.toContain('test-account-123');
   });
-
-  describe('with the Near Intents tab', () => {
-    const chooseTab = async (id: 'miden' | 'near-intents') => {
-      const tab = testContainer!.querySelector(`[data-testid="receive-tab-${id}"]`);
-      if (!tab) throw new Error(`no ${id} tab`);
-      await act(async () => {
-        fireEvent.click(tab);
-      });
-    };
-
-    beforeEach(() => {
-      mockNearIntentsConfig = NEAR_INTENTS_CONFIG;
-    });
-
-    it('does not complete the share while the Near Intents tab hides the address', async () => {
-      await mount();
-      await chooseTab('near-intents');
-      await dwell();
-
-      expect(beginFlowMock).toHaveBeenCalledWith('receive_share');
-      expect(handleAt(0).complete).not.toHaveBeenCalled();
-    });
-
-    it('completes the share once the user goes back to the Miden tab', async () => {
-      await mount();
-      await chooseTab('near-intents');
-      await dwell();
-      await chooseTab('miden');
-
-      expect(handleAt(0).complete).toHaveBeenCalledTimes(1);
-    });
-
-    it('cancels the share when the user leaves from the Near Intents tab', async () => {
-      await mount();
-      await chooseTab('near-intents');
-      await dwell();
-      await unmountReceive();
-
-      expect(handleAt(0).complete).not.toHaveBeenCalled();
-      expect(handleAt(0).cancel).toHaveBeenCalledTimes(1);
-    });
-  });
 });
 
 describe('Receive - tabs', () => {
@@ -1647,49 +1594,17 @@ describe('Receive - tabs', () => {
     return testContainer;
   };
 
-  it('draws no tabs without a Near Intents config, so the page is the address alone', async () => {
+  it('draws no tabs: the page is the Miden address alone, with the Cross-chain tile into the Deposit flow', async () => {
     const container = await renderReceive();
 
     expect(container.querySelector('[data-testid="receive-tabs"]')).toBeNull();
+    expect(container.querySelector('[data-testid="receive-tab-near-intents"]')).toBeNull();
     expect(container.querySelector('[data-testid="receive-page"]')).not.toBeNull();
-  });
-
-  it('draws the Miden and Near Intents tabs over the address, and switches to the Near Intents tab', async () => {
-    mockNearIntentsConfig = NEAR_INTENTS_CONFIG;
-    const container = await renderReceive();
-
-    expect(container.querySelector('[data-testid="receive-page"] [data-testid="receive-tabs"]')).not.toBeNull();
-    expect(container.querySelector('[data-testid="receive-tab-miden"]')?.textContent).toBe('miden');
-    // The Near Intents tab has the rainbow ring and the beta badge on the edge of its pill, beside the button.
-    const nearIntentsTab = container.querySelector('[data-testid="receive-tab-near-intents"]');
-    expect(nearIntentsTab?.textContent).toBe('nearIntentsTab');
-    const decoration = nearIntentsTab?.parentElement;
-    expect(decoration?.querySelector('[data-testid="segmented-control-rainbow-ring"]')).not.toBeNull();
-    expect(decoration?.querySelector('[data-testid="segmented-control-badge"]')?.textContent).toBe('nearIntentsBeta');
-    expect(container.querySelectorAll('[data-testid="segmented-control-rainbow-ring"]')).toHaveLength(1);
-
-    const nearIntents = container.querySelector('[data-testid="receive-tab-near-intents"]');
+    const { navigate } = jest.requireMock<typeof import('lib/woozie')>('lib/woozie');
+    jest.mocked(navigate).mockClear();
     await act(async () => {
-      fireEvent.click(nearIntents!);
+      container.querySelector<HTMLButtonElement>('[data-testid="receive-cross-chain"]')!.click();
     });
-    await waitFor(() => expect(container.querySelector('[data-testid="near-intents-tab"]')).not.toBeNull());
-    expect(container.querySelector('[data-testid="receive-page"]')).toBeNull();
-    expect(container.querySelector('[data-testid="near-intents-tab"] [data-testid="receive-tabs"]')).not.toBeNull();
-  });
-
-  it('shows the address again when the config goes away', async () => {
-    mockNearIntentsConfig = NEAR_INTENTS_CONFIG;
-    const container = await renderReceive();
-    await act(async () => {
-      fireEvent.click(container.querySelector('[data-testid="receive-tab-near-intents"]')!);
-    });
-
-    mockNearIntentsConfig = null;
-    await act(async () => {
-      testRoot!.render(<Receive />);
-    });
-
-    expect(container.querySelector('[data-testid="receive-page"]')).not.toBeNull();
-    expect(container.querySelector('[data-testid="receive-tabs"]')).toBeNull();
+    expect(navigate).toHaveBeenCalledWith('/bridge/deposit');
   });
 });

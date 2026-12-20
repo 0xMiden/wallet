@@ -355,15 +355,27 @@ describe('nightly workflow report wiring', () => {
     return Object.fromEntries(Object.entries(value));
   }
 
-  it('assigns one stable id per existing call and leaves each exit-file protocol in place', () => {
+  it('keeps invocation ids stable and gives every background stage one launcher and waiter', () => {
     const calls = Array.from(
       source.matchAll(/scripts\/wallet-e2e\/run\.sh ([a-z-]+) xvfb-run -a yarn playwright test/g)
     );
     expect(calls.map(call => call[1]).sort()).toEqual(Array.from(INVOCATIONS.keys()).sort());
-    for (const id of ['swap-recover', 'swap-forward', 'swap-reverse', 'epoch-recover', 'near-recover']) {
-      expect(source).toContain('> "$RUNNER_TEMP/' + id + '.exit"');
-      expect(source).toMatch(new RegExp('read -r code < "\\$RUNNER_TEMP/' + id + '\\.exit"'));
-    }
+    const stages = [
+      'epoch-forward',
+      'epoch-recover',
+      'epoch-reverse',
+      'near-forward',
+      'near-recover',
+      'near-reverse',
+      'swap-forward',
+      'swap-recover',
+      'swap-recovered-return',
+      'swap-reverse'
+    ];
+    const launched = Array.from(source.matchAll(/start_mainnet_loop "\$RUNNER_TEMP\/([a-z-]+)"/g), call => call[1]);
+    const waited = Array.from(source.matchAll(/wait_mainnet_loop "\$RUNNER_TEMP\/([a-z-]+)"/g), call => call[1]);
+    expect(launched.sort()).toEqual(stages);
+    expect(waited.sort()).toEqual(stages);
   });
 
   it('projects the original provider recovery steps into the report without changing their verdicts', () => {

@@ -1,6 +1,15 @@
 import { Runtime } from 'webextension-polyfill';
 
 import { ensurePlatformUnlockStartup, getPlatformUnlockAvailability } from 'lib/extension/platform-unlock-startup';
+import {
+  hiddenTokenStorageKey,
+  registerSidebarHomeCache,
+  SIDEBAR_HOME_PORT,
+  SIDEBAR_SYNC_VAULT_KEY,
+  sidebarVaultProof,
+  sidebarVisibilityKey
+} from 'lib/extension/sidebar-home-cache';
+import { WALLET_AUTOLOCK_TIME, WALLET_LAST_PAGE_CLOSURE_KEY } from 'lib/fixed-times';
 import { isExtensionPagePort } from 'lib/intercom/extension-page';
 import { isOffscreenDocumentSender } from 'lib/intercom/sender';
 import { queueNoteImport } from 'lib/miden/activity';
@@ -13,14 +22,16 @@ import {
 } from 'lib/miden/activity/connectivity-state';
 import * as Actions from 'lib/miden/back/actions';
 import { APPROVAL_CONFIRMATION_TYPES } from 'lib/miden/back/approval-confirmation';
-import { intercom } from 'lib/miden/back/defaults';
+import { intercom, PublicError } from 'lib/miden/back/defaults';
 import {
+  getOpRecoveryVault,
   handleOffscreenSignRequest,
   handleOffscreenStageEvent,
   handleOffscreenSubmitGate,
   markOpStarted,
   midenClientProxy,
-  reloadOffscreenEndpointOverrides
+  reloadOffscreenEndpointOverrides,
+  setRecoveryVaultReader
 } from 'lib/miden/back/miden-client-proxy';
 import {
   OFFSCREEN_CONNECTIVITY_EVENT,
@@ -41,13 +52,25 @@ import { store, toFront } from 'lib/miden/back/store';
 import { doSync, resetSyncBackoffForEndpointChange } from 'lib/miden/back/sync-manager';
 import { startTransactionProcessing, swSignCallback } from 'lib/miden/back/transaction-processor';
 import { clearSyncFuseForEndpointChange } from 'lib/miden/front/sync-fuse';
-import { pipelineKillIn } from 'lib/miden/sdk/sdk-error-code';
+import { pipelineKillIn, someInCauseChain } from 'lib/miden/sdk/sdk-error-code';
+import { OFFSCREEN_RETAIN_RECOVERY_NOTES, OFFSCREEN_STORAGE_FAILURE } from 'lib/miden/sdk/storage-recovery-bridge';
 import { parseSubmitEvidence } from 'lib/miden/sdk/submit-evidence';
 import { handleTestAuthorizationStorage } from 'lib/miden/sdk/test-authorization-storage';
 import { WasmClientPoisonedError } from 'lib/miden/sdk/wasm-client-poison';
-import { beginStartupProbe } from 'lib/miden/storage-health';
+import {
+  assertWalletStorageAvailable,
+  beginStartupProbe,
+  getWalletStorageFailure,
+  markWalletStorageUnavailable,
+  onWalletStorageChanged,
+  WalletStorageUnavailableError
+} from 'lib/miden/storage-health';
 import { retireGuardianWritesForEndpointChange } from 'lib/miden/sync-backoff';
-import { loadEndpointOverrides } from 'lib/miden-chain/effective-endpoints';
+import {
+  getEffectiveNetworkName,
+  loadEndpointOverrides,
+  subscribeEffectiveEndpoints
+} from 'lib/miden-chain/effective-endpoints';
 import {
   cacheScope,
   captureNativeAssetSnapshot,
@@ -55,9 +78,18 @@ import {
   recordSyncedFeeFaucetId
 } from 'lib/miden-chain/native-asset';
 import { isExtension } from 'lib/platform';
-import { parsePlatformUnlockCommand } from 'lib/platform-auth/protocol';
-import { initBridgeConfig } from 'lib/remote-config/runtime';
-import { ReportTelemetryEventRequest, WalletMessageType, WalletRequest, WalletResponse } from 'lib/shared/types';
+import { parsePlatformAuthCredential, parsePlatformUnlockCommand } from 'lib/platform-auth/protocol';
+import { PLATFORM_RESET_STORAGE_KEY, type PlatformAuthCredential } from 'lib/platform-auth/types';
+import { getBridgeConfigSnapshot, initBridgeConfig, subscribeBridgeConfig } from 'lib/remote-config/runtime';
+import {
+  ReportTelemetryEventRequest,
+  type SyncData,
+  WalletMessageType,
+  WalletRequest,
+  WalletResponse,
+  WalletStatus
+} from 'lib/shared/types';
+import { evaluateHardUpdateBreakpoint, getCurrentWalletVersion } from 'lib/update/hard-breakpoint';
 import { logger } from 'shared/logger';
 
 import { TRANSACTION_STAGES, type ITransactionStage } from '../db/types';
@@ -78,6 +110,283 @@ let frontStore: ReturnType<typeof store.map> | null = null;
 // Settles once start() has hydrated the endpoint override and the bridge config, which handlers read synchronously.
 let startupHydration: Promise<void> = Promise.resolve();
 let startupHydrated = false;
+let sidebarHomeInvalidation: ((revokePublishers?: boolean) => void) | undefined;
+let sidebarReadCacheClear: (() => void) | undefined;
+let locksPending = 0;
+
+function parseStoredVaultProof(value: unknown): ReturnType<typeof sidebarVaultProof> {
+  if (!value || typeof value !== 'object') return null;
+  const candidate = value as {
+    accountId?: unknown;
+    rpcUrl?: unknown;
+    effectiveNetwork?: unknown;
+    vaultKey?: unknown;
+  };
+  if (
+    typeof candidate.accountId !== 'string' ||
+    typeof candidate.rpcUrl !== 'string' ||
+    typeof candidate.effectiveNetwork !== 'string' ||
+    typeof candidate.vaultKey !== 'string'
+  ) {
+    return null;
+  }
+  return {
+    accountId: candidate.accountId,
+    rpcUrl: candidate.rpcUrl,
+    effectiveNetwork: candidate.effectiveNetwork,
+    vaultKey: candidate.vaultKey
+  };
+}
+
+function createSidebarCanReadStorage(
+  getActiveHiddenKey: () => string | null,
+  onHiddenTokenChange: () => void,
+  onStorageCleared: () => void
+) {
+  type BatchOutcome = 'ok' | 'raced' | 'cleared' | 'error';
+  const BASE_TRACKED_KEYS = [WALLET_LAST_PAGE_CLOSURE_KEY, SIDEBAR_SYNC_VAULT_KEY, PLATFORM_RESET_STORAGE_KEY] as const;
+  const trackedKeys = new Set<string>(BASE_TRACKED_KEYS);
+  const cache = new Map<string, unknown>();
+  const pending = new Map<string, Promise<BatchOutcome>>();
+  const keyVersions = new Map<string, number>();
+  const inFlightCounts = new Map<string, number>();
+  let clearVersion = 0;
+
+  const canCache =
+    typeof chrome !== 'undefined' &&
+    typeof chrome.storage?.onChanged?.addListener === 'function' &&
+    typeof chrome.storage?.local?.get === 'function';
+
+  const evictMidenSyncData = () => {
+    trackedKeys.delete('miden_sync_data');
+    cache.delete('miden_sync_data');
+  };
+
+  const pruneStaleHiddenKeys = (activeHiddenKey: string | null) => {
+    for (const key of trackedKeys) {
+      if (key.startsWith('hidden-tokens:v1:') && key !== activeHiddenKey) {
+        trackedKeys.delete(key);
+      }
+    }
+    for (const key of cache.keys()) {
+      if (key.startsWith('hidden-tokens:v1:') && key !== activeHiddenKey) {
+        cache.delete(key);
+      }
+    }
+  };
+
+  const shouldSkipCaching = (key: string) =>
+    (key === 'miden_sync_data' && cache.get(SIDEBAR_SYNC_VAULT_KEY) !== undefined) ||
+    (key.startsWith('hidden-tokens:v1:') && key !== getActiveHiddenKey());
+
+  const clear = () => {
+    cache.clear();
+    pending.clear();
+    trackedKeys.clear();
+    for (const key of BASE_TRACKED_KEYS) trackedKeys.add(key);
+    clearVersion++;
+  };
+
+  if (canCache) {
+    chrome.storage.onChanged.addListener((changes, area) => {
+      if (area !== 'local' || !changes || typeof changes !== 'object') return;
+      const changedKeys = Object.keys(changes);
+      if (changedKeys.length === 0) {
+        clear();
+        onStorageCleared();
+        return;
+      }
+      const vaultChange = Object.prototype.hasOwnProperty.call(changes, SIDEBAR_SYNC_VAULT_KEY)
+        ? Reflect.get(changes, SIDEBAR_SYNC_VAULT_KEY)
+        : undefined;
+      if (
+        vaultChange &&
+        typeof vaultChange === 'object' &&
+        'newValue' in vaultChange &&
+        Reflect.get(vaultChange, 'newValue') !== undefined
+      ) {
+        evictMidenSyncData();
+      }
+      const activeHiddenKey = getActiveHiddenKey();
+      pruneStaleHiddenKeys(activeHiddenKey);
+      let hiddenChanged = false;
+      for (const key of changedKeys) {
+        if (key === activeHiddenKey) hiddenChanged = true;
+        if (inFlightCounts.has(key)) {
+          keyVersions.set(key, (keyVersions.get(key) ?? 0) + 1);
+        }
+        if (trackedKeys.has(key) || cache.has(key) || key === activeHiddenKey) {
+          trackedKeys.add(key);
+          const change = Reflect.get(changes, key);
+          if (change && typeof change === 'object' && 'newValue' in change) {
+            cache.set(key, Reflect.get(change, 'newValue'));
+          } else {
+            // Removals omit newValue; store undefined so absent stays distinct from uncached.
+            cache.set(key, undefined);
+          }
+        }
+      }
+      if (hiddenChanged) {
+        onHiddenTokenChange();
+      }
+    });
+  }
+
+  const pickRawKeys = (raw: unknown, keys: readonly string[]): Record<string, unknown> | null => {
+    if (!raw || typeof raw !== 'object') return null;
+    const out: Record<string, unknown> = {};
+    for (const key of keys) {
+      out[key] = Object.prototype.hasOwnProperty.call(raw, key) ? Reflect.get(raw, key) : undefined;
+    }
+    return out;
+  };
+
+  const readFromCache = (keys: readonly string[]): Record<string, unknown> => {
+    const out: Record<string, unknown> = {};
+    for (const key of keys) out[key] = cache.get(key);
+    return out;
+  };
+
+  const readUncachedDirect = async (
+    directKeys: readonly string[],
+    startClearVersion: number
+  ): Promise<Record<string, unknown> | null> => {
+    try {
+      const picked = pickRawKeys(await chrome.storage.local.get([...directKeys]), directKeys);
+      if (!picked || clearVersion !== startClearVersion) return null;
+      return picked;
+    } catch {
+      return null;
+    }
+  };
+
+  const fetchBatch = (keys: string[], batchClearVersion: number): Promise<BatchOutcome> => {
+    const batchKeyVersions = new Map<string, number>();
+    for (const key of keys) {
+      batchKeyVersions.set(key, keyVersions.get(key) ?? 0);
+      inFlightCounts.set(key, (inFlightCounts.get(key) ?? 0) + 1);
+    }
+    let promise!: Promise<BatchOutcome>;
+    let settled = false;
+    promise = (async () => {
+      try {
+        const picked = pickRawKeys(await chrome.storage.local.get(keys), keys);
+        if (!picked) return 'error';
+        if (clearVersion !== batchClearVersion) return 'cleared';
+        let hasUncachedRace = false;
+        for (const key of keys) {
+          if (shouldSkipCaching(key)) {
+            trackedKeys.delete(key);
+            cache.delete(key);
+            continue;
+          }
+          if ((keyVersions.get(key) ?? 0) !== batchKeyVersions.get(key)) {
+            if (!cache.has(key)) {
+              hasUncachedRace = true;
+            }
+            continue;
+          }
+          cache.set(key, picked[key]);
+        }
+        return hasUncachedRace ? 'raced' : 'ok';
+      } catch {
+        return 'error';
+      } finally {
+        settled = true;
+        for (const key of keys) {
+          const remaining = (inFlightCounts.get(key) ?? 1) - 1;
+          if (remaining > 0) {
+            inFlightCounts.set(key, remaining);
+          } else {
+            inFlightCounts.delete(key);
+            keyVersions.delete(key);
+          }
+          if (pending.get(key) === promise) {
+            pending.delete(key);
+          }
+        }
+      }
+    })();
+    if (!settled && clearVersion === batchClearVersion) {
+      for (const key of keys) {
+        pending.set(key, promise);
+      }
+    }
+    return promise;
+  };
+
+  const read = async (keys: readonly string[]): Promise<Record<string, unknown> | null> => {
+    if (!canCache) {
+      if (typeof chrome === 'undefined' || typeof chrome.storage?.local?.get !== 'function') return null;
+      try {
+        return pickRawKeys(await chrome.storage.local.get([...keys]), keys);
+      } catch {
+        return null;
+      }
+    }
+
+    const startClearVersion = clearVersion;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const cacheableKeys: string[] = [];
+      for (const key of keys) {
+        if (!shouldSkipCaching(key)) {
+          trackedKeys.add(key);
+          cacheableKeys.push(key);
+        }
+      }
+
+      const waitBatches = new Set<Promise<BatchOutcome>>();
+      for (const key of cacheableKeys) {
+        if (!cache.has(key)) {
+          const inflight = pending.get(key);
+          if (inflight) waitBatches.add(inflight);
+        }
+      }
+      if (waitBatches.size > 0) {
+        const outcomes = await Promise.all(waitBatches);
+        if (clearVersion !== startClearVersion || outcomes.includes('cleared') || outcomes.includes('error')) {
+          return null;
+        }
+      }
+
+      const missing: string[] = [];
+      for (const key of keys) {
+        if (shouldSkipCaching(key)) {
+          trackedKeys.delete(key);
+        } else if (!cache.has(key)) {
+          missing.push(key);
+        }
+      }
+      if (missing.length > 0) {
+        const outcome = await fetchBatch(missing, startClearVersion);
+        if (clearVersion !== startClearVersion || outcome === 'cleared' || outcome === 'error') {
+          return null;
+        }
+        if (outcome === 'raced') {
+          continue;
+        }
+      }
+
+      const cachedKeys = keys.filter(key => cache.has(key));
+      const uncachedKeys = keys.filter(key => !cache.has(key));
+      const result = readFromCache(cachedKeys);
+      if (uncachedKeys.length > 0) {
+        const direct = await readUncachedDirect(uncachedKeys, startClearVersion);
+        if (!direct) return null;
+        Object.assign(result, direct);
+      }
+      return result;
+    }
+    return null;
+  };
+
+  const prime = (keys: readonly string[]) => {
+    if (!canCache) return;
+    void read(keys);
+  };
+
+  return { read, prime, clear };
+}
 
 function afterInitialStartup(action: () => void) {
   if (startupHydrated) action();
@@ -103,6 +412,7 @@ export async function start() {
   intercom.onRequest(dispatchWhenHydrated);
   intercom.onNotFound(confirmationRequestNotFound);
   registerOffscreenSignHandler();
+  onWalletStorageChanged(() => intercom.broadcast({ type: WalletMessageType.StateUpdated }));
   try {
     await ensurePlatformUnlockStartup();
   } catch (error) {
@@ -179,6 +489,132 @@ export async function start() {
   // the first balance / metadata consumer after SW start already has it cached.
   // Cheap (one RPC round-trip on cache miss, no-op on hit).
   primeNativeAssetId();
+
+  sidebarHomeInvalidation = undefined;
+  sidebarReadCacheClear = undefined;
+  if (typeof chrome !== 'undefined' && typeof chrome.runtime?.onConnect?.addListener === 'function') {
+    let storageUnavailableForSidebar = false;
+    let notifyInvalidate: (revokePublishers?: boolean) => void = () => undefined;
+    const syncSidebarStorageHealth = () => {
+      void getWalletStorageFailure()
+        .then(failure => {
+          const unavailable = Boolean(failure);
+          if (unavailable === storageUnavailableForSidebar) return;
+          storageUnavailableForSidebar = unavailable;
+          if (unavailable) notifyInvalidate(true);
+        })
+        .catch(() => {
+          if (storageUnavailableForSidebar) return;
+          storageUnavailableForSidebar = true;
+          notifyInvalidate(true);
+        });
+    };
+    syncSidebarStorageHealth();
+    onWalletStorageChanged(syncSidebarStorageHealth);
+    const getSidebarScope = () => {
+      const state = store.getState();
+      const config = getBridgeConfigSnapshot();
+      if (
+        locksPending ||
+        storageUnavailableForSidebar ||
+        state.status !== WalletStatus.Ready ||
+        !state.vault ||
+        !state.currentAccount ||
+        !config.hydrated ||
+        !config.config ||
+        (config.geo?.state === 'ready' && !config.geo.allowed.wallet) ||
+        evaluateHardUpdateBreakpoint(getCurrentWalletVersion(), config.config.updates?.hardBreakpoints)
+      ) {
+        return null;
+      }
+      return {
+        accountId: state.currentAccount.publicKey,
+        session: state.vault,
+        network: cacheScope(),
+        networkName: getEffectiveNetworkName()
+      };
+    };
+
+    const sidebarStorage = createSidebarCanReadStorage(
+      () => {
+        const accountId = store.getState().currentAccount?.publicKey;
+        return accountId ? hiddenTokenStorageKey(getEffectiveNetworkName(), accountId) : null;
+      },
+      () => notifyInvalidate(false),
+      () => notifyInvalidate(true)
+    );
+    sidebarReadCacheClear = sidebarStorage.clear;
+
+    const handleSidebarHomeConnect = registerSidebarHomeCache(
+      getSidebarScope,
+      invalidate => {
+        notifyInvalidate = invalidate;
+        const handleInvalidate = (revokePublishers = true) => {
+          if (revokePublishers) sidebarStorage.clear();
+          invalidate(revokePublishers);
+        };
+        sidebarHomeInvalidation = handleInvalidate;
+        store.watch(() => {
+          const state = store.getState();
+          if (state.status !== WalletStatus.Ready || !state.vault) {
+            sidebarStorage.clear();
+          }
+          invalidate(false);
+        });
+        subscribeEffectiveEndpoints(() => handleInvalidate(true));
+        subscribeBridgeConfig(() => invalidate(false));
+      },
+      async (accountId, vaultKey, visibilityKey) => {
+        const hiddenKey = hiddenTokenStorageKey(getEffectiveNetworkName(), accountId);
+        const stored = await sidebarStorage.read([
+          WALLET_LAST_PAGE_CLOSURE_KEY,
+          SIDEBAR_SYNC_VAULT_KEY,
+          PLATFORM_RESET_STORAGE_KEY,
+          hiddenKey
+        ]);
+        if (!stored || stored[PLATFORM_RESET_STORAGE_KEY] !== undefined) return false;
+        // Older stores have no compact proof until the next successful sync write.
+        let proof = parseStoredVaultProof(stored[SIDEBAR_SYNC_VAULT_KEY]);
+        if (stored[SIDEBAR_SYNC_VAULT_KEY] === undefined) {
+          const fallback = await sidebarStorage.read(['miden_sync_data']);
+          if (!fallback) return false;
+          proof = sidebarVaultProof(fallback.miden_sync_data as SyncData | undefined);
+        }
+        const age = Date.now() - Number(stored[WALLET_LAST_PAGE_CLOSURE_KEY]);
+        return (
+          Number.isFinite(age) &&
+          age >= 0 &&
+          age < WALLET_AUTOLOCK_TIME &&
+          proof?.accountId === accountId &&
+          `${proof.rpcUrl}|${proof.effectiveNetwork}` === cacheScope() &&
+          proof.vaultKey === vaultKey &&
+          sidebarVisibilityKey(stored[hiddenKey]) === visibilityKey
+        );
+      }
+    );
+
+    const connectSidebarHome = (port: chrome.runtime.Port) => {
+      const connectResult = handleSidebarHomeConnect(port);
+      if (
+        port.name === SIDEBAR_HOME_PORT &&
+        chrome.runtime.id &&
+        port.sender?.id === chrome.runtime.id &&
+        port.sender.url?.split(/[?#]/, 1)[0] === chrome.runtime.getURL('sidepanel.html')
+      ) {
+        const scope = getSidebarScope();
+        if (scope) {
+          sidebarStorage.prime([
+            WALLET_LAST_PAGE_CLOSURE_KEY,
+            SIDEBAR_SYNC_VAULT_KEY,
+            PLATFORM_RESET_STORAGE_KEY,
+            hiddenTokenStorageKey(scope.networkName, scope.accountId)
+          ]);
+        }
+      }
+      return connectResult;
+    };
+    Reflect.set(globalThis, '__midenSidebarHomeConnect', connectSidebarHome);
+  }
 
   frontStore = store.map(toFront);
   frontStore.watch(() => {
@@ -277,6 +713,8 @@ function appendOffscreenProveMarker(ts: number, line: string): void {
     .catch(() => {});
 }
 
+setRecoveryVaultReader(() => store.getState().vault);
+
 function registerOffscreenSignHandler(): void {
   if (offscreenSignHandlerRegistered) return;
   if (typeof chrome === 'undefined' || !chrome.runtime?.onMessage?.addListener) return;
@@ -302,6 +740,7 @@ function registerOffscreenSignHandler(): void {
           line?: string;
           id?: unknown;
           scope?: unknown;
+          notes?: unknown;
         }
       | undefined;
     if (m?.target !== SW_TARGET) return false;
@@ -320,6 +759,34 @@ function registerOffscreenSignHandler(): void {
     // whose default is to allow is one that stops working the moment something
     // upstream changes shape.
     if (!isOffscreenDocumentSender(sender, chrome.runtime.id, chrome.runtime.getURL(OFFSCREEN_URL))) return false;
+    if (m.type === OFFSCREEN_STORAGE_FAILURE) {
+      void markWalletStorageUnavailable().then(() => sendResponse(true));
+      return true;
+    }
+    if (m.type === OFFSCREEN_RETAIN_RECOVERY_NOTES) {
+      const { notes, scope, op_id } = m;
+      if (
+        typeof op_id !== 'string' ||
+        typeof scope !== 'string' ||
+        !Array.isArray(notes) ||
+        notes.length > 32 ||
+        notes.some(note => typeof note !== 'string' || note.length > 1024 * 1024)
+      )
+        return false;
+      const expectedVault = getOpRecoveryVault(op_id);
+      if (!expectedVault) {
+        sendResponse(false);
+        return true;
+      }
+      void startupHydration
+        .then(() => import('./storage-recovery'))
+        .then(({ retainWalletNotes }) => retainWalletNotes(notes, scope, expectedVault))
+        .then(
+          () => sendResponse(true),
+          () => sendResponse(false)
+        );
+      return true;
+    }
     if (m.type === OFFSCREEN_TEST_AUTHORIZATION_STORAGE) {
       if (process.env.MIDEN_E2E_TEST !== 'true' || sender.url !== chrome.runtime.getURL(OFFSCREEN_URL)) return false;
       void handleTestAuthorizationStorage(msg).then(sendResponse, () => sendResponse({ ok: false }));
@@ -426,6 +893,7 @@ function registerOffscreenSignHandler(): void {
       }
       const evidence = parseSubmitEvidence(m.evidence);
       startupHydration
+        .then(assertWalletStorageAvailable)
         .then(() =>
           handleOffscreenSubmitGate({
             target: SW_TARGET,
@@ -494,13 +962,26 @@ async function dispatchWhenHydrated(req: WalletRequest, port: Runtime.Port): Pro
   return processRequest(req, port);
 }
 
+async function resolveAuthorizedPlatformCredential(raw: unknown): Promise<PlatformAuthCredential | undefined> {
+  if (raw === undefined) return undefined;
+  const parsed = parsePlatformAuthCredential(raw);
+  if (parsed === null) throw new Error('Invalid platform credential');
+  const available = await getPlatformUnlockAvailability();
+  if (!available) throw new Error('Platform authentication unavailable');
+  return parsed;
+}
+
 async function processRequest(req: WalletRequest, _port: Runtime.Port): Promise<WalletResponse | void> {
   if (
     req?.type === WalletMessageType.NewWalletRequest ||
     req?.type === WalletMessageType.NewWalletFromHotKeyRequest ||
     req?.type === WalletMessageType.ImportFromClientRequest ||
     req?.type === WalletMessageType.PlatformUnlockRequest ||
-    req?.type === WalletMessageType.PlatformResetRequest
+    req?.type === WalletMessageType.RebuildWalletStorageRequest ||
+    req?.type === WalletMessageType.PlatformResetRequest ||
+    ((req?.type === WalletMessageType.PerpsSignUserActionRequest ||
+      req?.type === WalletMessageType.PredictionsSignUserActionRequest) &&
+      req.platformCredential !== undefined)
   ) {
     if (!isExtension()) throw new Error('Extension page required');
     const browser = (await import('webextension-polyfill')).default;
@@ -509,9 +990,27 @@ async function processRequest(req: WalletRequest, _port: Runtime.Port): Promise<
     }
   }
   switch (req?.type) {
+    case WalletMessageType.RebuildWalletStorageRequest: {
+      const { rebuildWalletStorage } = await import('./storage-recovery');
+      const result = await rebuildWalletStorage();
+      void doSync(true).catch(error => console.warn('[SyncManager] Post-recovery sync failed:', error));
+      return { type: WalletMessageType.RebuildWalletStorageResponse, result };
+    }
     case WalletMessageType.PlatformResetRequest: {
       const { performAuthorizedExtensionReset } = await import('lib/miden/platform-reset');
-      await performAuthorizedExtensionReset(req.nonce);
+      let resetStarted = false;
+      try {
+        await performAuthorizedExtensionReset(req.nonce, () => {
+          resetStarted = true;
+          locksPending++;
+          sidebarHomeInvalidation?.();
+        });
+      } finally {
+        if (resetStarted) {
+          locksPending--;
+          sidebarReadCacheClear?.();
+        }
+      }
       if (!intercom.isConnected(_port)) (await import('webextension-polyfill')).default.runtime.reload();
       return { type: WalletMessageType.PlatformResetResponse };
     }
@@ -632,7 +1131,11 @@ async function processRequest(req: WalletRequest, _port: Runtime.Port): Promise<
         // and dropped the bytes from the one mechanism built to preserve them, which
         // for a private note can be the only copy of the funds it carries. Matches
         // the queue's own classifier (`notes.ts`, `transient`).
-        if (isLikelyNetworkError(e) || pipelineKillIn(e) !== undefined) {
+        if (
+          isLikelyNetworkError(e) ||
+          pipelineKillIn(e) !== undefined ||
+          someInCauseChain(e, link => link instanceof WalletStorageUnavailableError)
+        ) {
           // Logged rather than swallowed: the throw below reports the IMPORT
           // failure, which says nothing about whether the background retry was
           // actually armed. Losing both silently is what made this look like a
@@ -709,8 +1212,15 @@ async function processRequest(req: WalletRequest, _port: Runtime.Port): Promise<
       startTransactionProcessing().catch(err => console.error('[TransactionProcessor] Error:', err));
       return { type: WalletMessageType.UnlockResponse };
     case WalletMessageType.LockRequest:
-      await Actions.lock();
-      return { type: WalletMessageType.LockResponse };
+      locksPending++;
+      sidebarHomeInvalidation?.();
+      try {
+        await Actions.lock();
+        return { type: WalletMessageType.LockResponse };
+      } finally {
+        locksPending--;
+        sidebarReadCacheClear?.();
+      }
     case WalletMessageType.CreateAccountRequest:
       await Actions.createHDAccount(req.walletType, req.name);
       return { type: WalletMessageType.CreateAccountResponse };
@@ -758,6 +1268,16 @@ async function processRequest(req: WalletRequest, _port: Runtime.Port): Promise<
     case WalletMessageType.ProvideRecoverySeedRequest:
       await Actions.provideRecoverySeed(req.transactionId, req.mnemonic, req.action);
       return { type: WalletMessageType.ProvideRecoverySeedResponse };
+    case WalletMessageType.GuardianSignatureSchemeStatusRequest:
+      return {
+        type: WalletMessageType.GuardianSignatureSchemeStatusResponse,
+        status: await Actions.getGuardianSignatureSchemeStatus(req.accountPublicKey)
+      };
+    case WalletMessageType.SwitchGuardianSignatureSchemeRequest: {
+      const transactionId = await Actions.switchGuardianSignatureScheme(req.accountPublicKey, req.reviewToken);
+      startTransactionProcessing().catch(err => console.error('[TransactionProcessor] Error:', err));
+      return { type: WalletMessageType.SwitchGuardianSignatureSchemeResponse, transactionId };
+    }
     case WalletMessageType.PrepareRecoveryRequest:
       return {
         type: WalletMessageType.PrepareRecoveryResponse,
@@ -857,6 +1377,133 @@ async function processRequest(req: WalletRequest, _port: Runtime.Port): Promise<
         type: WalletMessageType.SignEvmResponse,
         result: evmSignResult
       };
+    case WalletMessageType.SignRelayRequest:
+      const relaySignResult = await Actions.signRelay(req.accountPublicKey, req.request);
+      return {
+        type: WalletMessageType.SignRelayResponse,
+        result: relaySignResult
+      };
+    case WalletMessageType.PerpsListBurnersRequest:
+      return {
+        type: WalletMessageType.PerpsListBurnersResponse,
+        burners: await Actions.perpsListBurners(req.accountPublicKey)
+      };
+    case WalletMessageType.PerpsCreateBurnerRequest:
+      return {
+        type: WalletMessageType.PerpsCreateBurnerResponse,
+        burner: await Actions.perpsCreateBurner(req.accountPublicKey, req.alias)
+      };
+    case WalletMessageType.PerpsRenameBurnerRequest:
+      return {
+        type: WalletMessageType.PerpsRenameBurnerResponse,
+        burners: await Actions.perpsRenameBurner(req.accountPublicKey, req.burnerIndex, req.alias)
+      };
+    case WalletMessageType.PerpsRestoreBurnersRequest:
+      return {
+        type: WalletMessageType.PerpsRestoreBurnersResponse,
+        burners: await Actions.perpsRestoreBurners(req.accountPublicKey, req.discovered)
+      };
+    case WalletMessageType.PerpsPreviewBurnerAddressesRequest:
+      return {
+        type: WalletMessageType.PerpsPreviewBurnerAddressesResponse,
+        addresses: await Actions.perpsPreviewBurnerAddresses(req.accountPublicKey, req.startIndex, req.count)
+      };
+    case WalletMessageType.PerpsEnsureAgentRequest:
+      return {
+        type: WalletMessageType.PerpsEnsureAgentResponse,
+        result: await Actions.perpsEnsureAgent(req.accountPublicKey, req.burnerIndex, {
+          forceRotate: req.forceRotate
+        })
+      };
+    case WalletMessageType.PerpsMarkAgentApprovedRequest:
+      await Actions.perpsMarkAgentApproved(req.accountPublicKey, req.burnerIndex, req.agentAddress);
+      return {
+        type: WalletMessageType.PerpsMarkAgentApprovedResponse
+      };
+    case WalletMessageType.PerpsSignL1ActionRequest:
+      return {
+        type: WalletMessageType.PerpsSignL1ActionResponse,
+        result: await Actions.perpsSignL1Action(req.accountPublicKey, req.burnerIndex, req.action, {
+          vaultAddress: req.vaultAddress,
+          expiresAfter: req.expiresAfter
+        })
+      };
+    case WalletMessageType.PerpsSignUserActionRequest: {
+      const platformCredential = await resolveAuthorizedPlatformCredential(req.platformCredential);
+      return {
+        type: WalletMessageType.PerpsSignUserActionResponse,
+        result: await Actions.perpsSignUserAction(req.accountPublicKey, req.burnerIndex, req.action, {
+          credential: req.credential,
+          ...(platformCredential !== undefined ? { platformCredential } : {}),
+          authPurpose: req.authPurpose
+        })
+      };
+    }
+    case WalletMessageType.PerpsSignBurnerEvmOpRequest:
+      return {
+        type: WalletMessageType.PerpsSignBurnerEvmOpResponse,
+        result: await Actions.perpsSignBurnerEvmOp(req.accountPublicKey, req.burnerIndex, req.request)
+      };
+    case WalletMessageType.PredictionsListBurnersRequest:
+      return {
+        type: WalletMessageType.PredictionsListBurnersResponse,
+        burners: await Actions.predictionsListBurners(req.accountPublicKey)
+      };
+    case WalletMessageType.PredictionsCreateBurnerRequest:
+      return {
+        type: WalletMessageType.PredictionsCreateBurnerResponse,
+        burner: await Actions.predictionsCreateBurner(req.accountPublicKey, req.alias)
+      };
+    case WalletMessageType.PredictionsRenameBurnerRequest:
+      return {
+        type: WalletMessageType.PredictionsRenameBurnerResponse,
+        burners: await Actions.predictionsRenameBurner(req.accountPublicKey, req.burnerIndex, req.alias)
+      };
+    case WalletMessageType.PredictionsRestoreBurnersRequest:
+      return {
+        type: WalletMessageType.PredictionsRestoreBurnersResponse,
+        burners: await Actions.predictionsRestoreBurners(req.accountPublicKey, req.discovered)
+      };
+    case WalletMessageType.PredictionsPreviewBurnerAddressesRequest:
+      return {
+        type: WalletMessageType.PredictionsPreviewBurnerAddressesResponse,
+        addresses: await Actions.predictionsPreviewBurnerAddresses(req.accountPublicKey, req.startIndex, req.count)
+      };
+    case WalletMessageType.PredictionsEnsureAgentRequest:
+      return {
+        type: WalletMessageType.PredictionsEnsureAgentResponse,
+        result: await Actions.predictionsEnsureAgent(req.accountPublicKey, req.burnerIndex, {
+          forceRotate: req.forceRotate
+        })
+      };
+    case WalletMessageType.PredictionsMarkAgentApprovedRequest:
+      await Actions.predictionsMarkAgentApproved(req.accountPublicKey, req.burnerIndex, req.agentAddress);
+      return {
+        type: WalletMessageType.PredictionsMarkAgentApprovedResponse
+      };
+    case WalletMessageType.PredictionsSignL1ActionRequest:
+      return {
+        type: WalletMessageType.PredictionsSignL1ActionResponse,
+        result: await Actions.predictionsSignL1Action(req.accountPublicKey, req.burnerIndex, req.action, {
+          vaultAddress: req.vaultAddress,
+          expiresAfter: req.expiresAfter
+        })
+      };
+    case WalletMessageType.PredictionsSignUserActionRequest: {
+      const platformCredential = await resolveAuthorizedPlatformCredential(req.platformCredential);
+      return {
+        type: WalletMessageType.PredictionsSignUserActionResponse,
+        result: await Actions.predictionsSignUserAction(req.accountPublicKey, req.burnerIndex, req.action, {
+          credential: req.credential,
+          ...(platformCredential !== undefined ? { platformCredential } : {})
+        })
+      };
+    }
+    case WalletMessageType.PredictionsSignBurnerEvmOpRequest:
+      return {
+        type: WalletMessageType.PredictionsSignBurnerEvmOpResponse,
+        result: await Actions.predictionsSignBurnerEvmOp(req.accountPublicKey, req.burnerIndex, req.request)
+      };
     case WalletMessageType.PersistNewHotKeyRequest:
       await Actions.persistNewHotKey(req.newHotPubKey, req.newHotCiphertext);
       return {
@@ -945,6 +1592,54 @@ async function processRequest(req: WalletRequest, _port: Runtime.Port): Promise<
       return {
         type: WalletMessageType.GetAuthSecretKeyResponse,
         key
+      };
+    case WalletMessageType.GetAlertsPublicKeyRequest:
+      return {
+        type: WalletMessageType.GetAlertsPublicKeyResponse,
+        publicKey: await Actions.getAlertsPublicKey()
+      };
+    case WalletMessageType.SignAlertsLoginRequest:
+      return {
+        type: WalletMessageType.SignAlertsLoginResponse,
+        signatureHex: await Actions.signAlertsLogin(req.message)
+      };
+    case WalletMessageType.GetAlertsE2eePublicKeyRequest:
+      return {
+        type: WalletMessageType.GetAlertsE2eePublicKeyResponse,
+        publicKeyB64Url: await Actions.getAlertsE2eePublicKey()
+      };
+    case WalletMessageType.DecryptAlertEnvelopeRequest:
+      return {
+        type: WalletMessageType.DecryptAlertEnvelopeResponse,
+        payload: await Actions.decryptAlertEnvelope(req.envelopeB64Url, req.context)
+      };
+    case WalletMessageType.GetClaimPacketSecretRequest:
+      return {
+        type: WalletMessageType.GetClaimPacketSecretResponse,
+        bundle: await Actions.getClaimPacketSecret(req.packId)
+      };
+    case WalletMessageType.StageEphemeralClaimSecretRequest:
+      await Actions.stageEphemeralClaimSecret(req.txId, req.secretBase64, req.fallbackCandidates);
+      return {
+        type: WalletMessageType.StageEphemeralClaimSecretResponse
+      };
+    case WalletMessageType.DeleteEphemeralClaimSecretRequest:
+      await Actions.deleteEphemeralClaimSecretByTxId(req.txId);
+      return {
+        type: WalletMessageType.DeleteEphemeralClaimSecretResponse
+      };
+    case WalletMessageType.QueueClaimPacketCreateRequest:
+      return {
+        type: WalletMessageType.QueueClaimPacketCreateResponse,
+        result: await Actions.buildClaimPacketCreate(req.input, req.options, () => {
+          if (!intercom.isConnected(_port))
+            throw new PublicError('Wallet connection closed before the packet was queued');
+        })
+      };
+    case WalletMessageType.GetClaimPacketSyncHeightRequest:
+      return {
+        type: WalletMessageType.GetClaimPacketSyncHeightResponse,
+        syncHeight: await Actions.getClaimPacketSyncHeight()
       };
     case MidenMessageType.DAppGetAllSessionsRequest:
       const allSessions = await Actions.getAllDAppSessions();

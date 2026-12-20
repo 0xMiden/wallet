@@ -23,8 +23,8 @@ import { assertReviewedBridge } from 'lib/bridge/core/review';
 import { configKey } from 'lib/bridge/core/routes';
 import type { SubmissionChecks } from 'lib/bridge/core/submission';
 import { captureBridgeWalletScope, findAdmittedBridgeOperation, type BridgeOperationInput } from 'lib/bridge/operation';
-import { quoteXReserveWithdrawal } from 'lib/bridge/providers/xreserve/withdrawal-quote';
-import type { IUsdcxNetworkFeeBudget } from 'lib/miden/db/types';
+import { quoteXReserveWithdrawal, readXReserveWithdrawalQuote } from 'lib/bridge/providers/xreserve/withdrawal-quote';
+import type { IMarketDepositExtraInputs, IUsdcxNetworkFeeBudget } from 'lib/miden/db/types';
 import {
   accountRefToSdk,
   getBech32AddressFromAccountId,
@@ -37,6 +37,7 @@ import { initiateBridgedSendTransaction } from 'lib/miden/transaction/initiate';
 import { getNativeAssetId } from 'lib/miden-chain/native-asset';
 import { withRpcTimeout } from 'lib/miden-chain/rpc-timeout';
 import { getBridgeConfigSnapshot } from 'lib/remote-config/runtime';
+import { awaitWithAbort, throwIfAborted } from 'lib/shared/abort';
 
 import {
   getUsdcxDestination,
@@ -45,28 +46,36 @@ import {
   USDCX_MIN_BURN,
   USDCX_MIN_BURN_SLOT
 } from './constant';
-import { readUsdcxDestinationSnapshot } from './destination-status';
 import { readWithOwnRpcClient } from './rpc-client';
 import { isCurrentUsdcxFeeBudget } from './sponsorship';
-import { encodeBurnWithdrawal, requireUsdcxFaucetId, UsdcxBurnError, validateUsdcxWithdrawal } from './withdrawal';
+import {
+  encodeBurnWithdrawal,
+  isUsdcxDestinationChain,
+  requireUsdcxFaucetId,
+  UsdcxBurnError,
+  validateUsdcxWithdrawal
+} from './withdrawal';
+
+const USDCX_BURN_CHECK_THRESHOLD = 5_000_000n;
+const ARBITRUM_CIRCLE_DOMAIN = 3;
+const BASE_CIRCLE_DOMAIN = 6;
 
 /**
- * The minimum burn: the faucet's `min_burn_amount` when it is larger than `USDCX_MIN_BURN`, else `USDCX_MIN_BURN`.
- * The read asks for an account proof, not the full account: the faucet's nonce map has grown past what the node
- * serves through `getAccountDetails`. A failed read gives `USDCX_MIN_BURN`, so it never blocks a burn.
+ * Read the faucet minimum from its account proof. Review can display the wallet minimum during a failed read.
  */
-export async function readUsdcxMinimumBurn(): Promise<bigint> {
+export async function readUsdcxMinimumBurn({ requireProof = false }: { requireProof?: boolean } = {}): Promise<bigint> {
+  let onChain: bigint | undefined;
   try {
     const proof = await withRpcTimeout(
       () => readWithOwnRpcClient(rpc => rpc.getAccountProof(accountRefToSdk(requireUsdcxFaucetId()))),
       'usdcx minimum burn'
     );
-    const onChain = proof.getStorageSlotValue(USDCX_MIN_BURN_SLOT)?.toFelts()[0]?.asInt();
-    return onChain !== undefined && onChain > USDCX_MIN_BURN ? onChain : USDCX_MIN_BURN;
+    onChain = proof.getStorageSlotValue(USDCX_MIN_BURN_SLOT)?.toFelts()[0]?.asInt();
   } catch {
-    console.warn('USDCx minimum burn read failed, using the wallet minimum');
-    return USDCX_MIN_BURN;
+    console.warn('USDCx minimum burn read failed');
   }
+  if (requireProof && onChain === undefined) throw new UsdcxBurnError('usdcxBurnMinimumUnavailable');
+  return onChain !== undefined && onChain > USDCX_MIN_BURN ? onChain : USDCX_MIN_BURN;
 }
 
 /** Build a burn request from local SDK objects, following the `XReserveBurnNote` factory of miden-usdcx 0.17.1. */
@@ -108,9 +117,19 @@ export async function initiateUsdcxBurn(args: {
   spendingLimitAuthorization?: SpendingLimitAuthorization;
   operation?: BridgeOperationInput;
   checks?: Pick<SubmissionChecks, 'readCurrent' | 'now'>;
+  signal?: AbortSignal;
+  marketDeposit?: IMarketDepositExtraInputs;
 }): Promise<string> {
-  const { senderPublicKey, faucetId, amount, destinationAddress, destinationChainId, spendingLimitAuthorization } =
-    args;
+  const {
+    senderPublicKey,
+    faucetId,
+    amount,
+    destinationAddress,
+    destinationChainId,
+    spendingLimitAuthorization,
+    signal
+  } = args;
+  throwIfAborted(signal);
   const reviewed = args.networkFeeBudget;
   const networkFeeBudget = reviewed && {
     faucetId: reviewed.faucetId,
@@ -120,13 +139,13 @@ export async function initiateUsdcxBurn(args: {
   const operation = args.operation && structuredClone(args.operation);
   const originalScope = captureBridgeWalletScope();
   if (operation) {
-    const existing = await findAdmittedBridgeOperation(operation);
+    const existing = await awaitWithAbort(findAdmittedBridgeOperation(operation), signal);
     if (existing) return existing.id;
   }
   const assertCurrent = async () => {
     if (!operation) return;
     if (!args.checks) throw new Error('Circle live review unavailable');
-    const live = await args.checks.readCurrent();
+    const live = await awaitWithAbort(args.checks.readCurrent(), signal);
     const { route } = operation.review;
     const current = getBridgeConfigSnapshot();
     const chain = route.recovery.config.supportedEvmChains[route.destination.network];
@@ -151,34 +170,51 @@ export async function initiateUsdcxBurn(args: {
   await assertCurrent();
   const destination = getUsdcxDestination(destinationChainId);
   // Resolve the native asset so the checks below read a known faucet id.
-  await getNativeAssetId();
+  await awaitWithAbort(getNativeAssetId(), signal);
   if (!isCurrentUsdcxFeeBudget(networkFeeBudget)) throw new UsdcxBurnError('usdcxBurnFeeUnavailable');
-  validateUsdcxWithdrawal(faucetId, destinationChainId, amount, await readUsdcxMinimumBurn());
-  await assertCurrent();
   const { domain } = destination;
-  const built = {
-    ...buildUsdcxBurnRequest(senderPublicKey, amount, destinationAddress, domain),
-    destinationDomain: domain,
-    faucetBech32: getBech32AddressFromAccountId(accountRefToSdk(requireUsdcxFaucetId()))
-  };
-  const destinationBalanceBefore = await readUsdcxDestinationSnapshot(
-    destinationChainId,
-    destinationAddress,
-    undefined,
-    destination.usdc
-  );
+  const smallBurn = amount < USDCX_BURN_CHECK_THRESHOLD;
+  const minimum = await awaitWithAbort(readUsdcxMinimumBurn({ requireProof: smallBurn }), signal);
+  validateUsdcxWithdrawal(faucetId, destinationChainId, amount, minimum);
+  await assertCurrent();
   if (operation) {
     const { review } = operation;
-    const fresh = await quoteXReserveWithdrawal({ route: review.route, amount: review.amount, ...review.accounts });
+    const fresh = await awaitWithAbort(
+      quoteXReserveWithdrawal({ route: review.route, amount: review.amount, ...review.accounts }),
+      signal
+    );
     if (!review.quote || fresh.received !== review.quote.received || fresh.fee !== review.quote.fee)
       throw new Error('Circle withdrawal estimate changed');
+  } else if (smallBurn && (domain === ARBITRUM_CIRCLE_DOMAIN || domain === BASE_CIRCLE_DOMAIN)) {
+    try {
+      await awaitWithAbort(
+        readXReserveWithdrawalQuote({
+          amount,
+          faucetId,
+          midenAccount: senderPublicKey,
+          evmAddress: destinationAddress,
+          destination
+        }),
+        signal
+      );
+    } catch (err) {
+      throwIfAborted(signal);
+      if (err instanceof Error && err.name === 'AbortError') throw err;
+      throw new UsdcxBurnError('usdcxPayoutQuoteUnavailable');
+    }
+    const current = getUsdcxDestination(destinationChainId);
+    if (!isUsdcxDestinationChain(destinationChainId) || current.domain !== domain || current.usdc !== destination.usdc)
+      throw new UsdcxBurnError('usdcxInvalidDestination');
   }
   await assertCurrent();
   if (!isCurrentUsdcxFeeBudget(networkFeeBudget)) throw new UsdcxBurnError('usdcxBurnFeeUnavailable');
-  return initiateBridgedSendTransaction(
+  const built = buildUsdcxBurnRequest(senderPublicKey, amount, destinationAddress, domain);
+  const faucetBech32 = getBech32AddressFromAccountId(accountRefToSdk(requireUsdcxFaucetId()));
+  throwIfAborted(signal);
+  const argsToInitiate = [
     senderPublicKey,
     amount,
-    built.faucetBech32,
+    faucetBech32,
     destinationAddress,
     destinationChainId,
     'usdcx',
@@ -190,15 +226,17 @@ export async function initiateUsdcxBurn(args: {
     undefined,
     {
       noteId: built.burnNoteId,
-      destinationDomain: built.destinationDomain,
-      phase: 'pending',
+      destinationDomain: domain,
+      phase: 'pending' as const,
       networkFeeBudget,
-      destinationBalanceBefore,
-      destinationUsdc: destination.usdc,
-      payoutFeeAllowance: destination.payoutFeeAllowance.toString()
+      sourceNetwork: originalScope.network
     },
     undefined,
     undefined,
     operation
-  );
+  ] as const;
+  if (args.marketDeposit !== undefined) {
+    return initiateBridgedSendTransaction(...argsToInitiate, undefined, args.marketDeposit);
+  }
+  return initiateBridgedSendTransaction(...argsToInitiate);
 }
