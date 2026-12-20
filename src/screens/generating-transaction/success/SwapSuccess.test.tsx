@@ -1,6 +1,6 @@
 import React from 'react';
 
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 
 import { SwapTransaction } from 'lib/miden/db/types';
 import { TEST_SWAP_TOKENS, TEST_TOKEN_IETH, TEST_TOKEN_IMIDEN } from 'lib/miden/swap/testing/registry';
@@ -111,5 +111,33 @@ describe('SwapSuccess', () => {
     render(<SwapSuccess transaction={swapTx(TEST_TOKEN_IMIDEN.faucetId)} onDoneClick={jest.fn()} />);
 
     expect(screen.getByTestId('swap-success-order-type')).toHaveTextContent('public');
+  });
+
+  it('renders plain truncated txHash without a button when onViewExplorer is undefined', () => {
+    render(
+      <SwapSuccess
+        transaction={swapTx(TEST_TOKEN_IMIDEN.faucetId)}
+        txHash="0x1234567890abcdef"
+        onDoneClick={jest.fn()}
+      />
+    );
+
+    expect(screen.getByTestId('swap-success-transaction-id')).toHaveTextContent('0x1234…cdef');
+    expect(screen.queryByRole('button', { name: 'viewOnMidenscan' })).toBeNull();
+  });
+
+  it('renders an explorer button when onViewExplorer is provided', () => {
+    const onViewExplorer = jest.fn();
+    render(
+      <SwapSuccess
+        transaction={swapTx(TEST_TOKEN_IMIDEN.faucetId)}
+        txHash="0x1234567890abcdef"
+        onDoneClick={jest.fn()}
+        onViewExplorer={onViewExplorer}
+      />
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'viewOnMidenscan' }));
+    expect(onViewExplorer).toHaveBeenCalledTimes(1);
   });
 });

@@ -181,15 +181,19 @@ export const SwapSuccess: FC<TransactionSuccessProps> = ({ transaction, txHash, 
                 label={t('sourceTx', { defaultValue: 'Transaction ID' })}
                 data-testid="swap-success-transaction-id"
               >
-                {/* Still opens the explorer, without the row's chevron. */}
-                <button
-                  type="button"
-                  onClick={onViewExplorer}
-                  aria-label={t('viewOnMidenscan')}
-                  className="bg-transparent p-0 tabular-nums"
-                >
-                  {truncateHash(txHash, 6, 4)}
-                </button>
+                {/* Still opens the explorer when available, without the row's chevron. */}
+                {onViewExplorer ? (
+                  <button
+                    type="button"
+                    onClick={onViewExplorer}
+                    aria-label={t('viewOnMidenscan')}
+                    className="bg-transparent p-0 tabular-nums"
+                  >
+                    {truncateHash(txHash, 6, 4)}
+                  </button>
+                ) : (
+                  <span className="tabular-nums">{truncateHash(txHash, 6, 4)}</span>
+                )}
               </DetailRow>
             )}
           </DetailSection>
