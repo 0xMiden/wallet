@@ -242,15 +242,25 @@ describe('ensureTokenPriceAssets', () => {
     expect(peekTokenPriceAssets('devnet')).toEqual(new Map([['coin', 'ETH']]));
   });
 
-  it('returns unavailable when no cached or bundled list exists and the fetch fails, then recovers on retry', async () => {
+  it('returns unavailable when no cached or bundled list exists and the fetch fails, backs off, then recovers on retry', async () => {
+    let now = 1_000;
+    _resetTokenListForTest({ storage, fetch: fetchMock, now: () => now });
     fetchMock.mockRejectedValueOnce(new Error('offline'));
     await expect(ensureTokenPriceAssets('mainnet')).resolves.toBe('unavailable');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
 
+    // Inside the 60s backoff window, repeated calls must not re-fetch.
+    await expect(ensureTokenPriceAssets('mainnet')).resolves.toBe('unavailable');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    // After the backoff window elapses, retry runs and recovers.
+    now += 60_000;
     const body = doc(['coin'], 'mainnet');
     fetchMock.mockResolvedValueOnce(
       response({ ...body, tokens: body.tokens.map(token => ({ ...token, binanceAsset: 'BTC' })) })
     );
     await expect(ensureTokenPriceAssets('mainnet')).resolves.toBe('ready');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(peekTokenPriceAssets('mainnet')).toEqual(new Map([['coin', 'BTC']]));
   });
 

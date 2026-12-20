@@ -2549,4 +2549,27 @@ describe('ensureBridgeConfigForNetwork', () => {
       config: expect.objectContaining({ version: 6 })
     });
   });
+
+  it('backs off repeated failing on-demand refreshes including HTTP 200 with errored agglayer probes', async () => {
+    mockNetwork = 'testnet';
+    seed(5, { network: 'testnet' });
+    const bad = derivedFor(config(5, 'testnet'), NOW);
+    bad.chains[11155111]!.agglayer.tokens = { state: 'error', message: 'down' };
+    mockStorage.set(DERIVED, bad);
+    mockFetch.mockResolvedValue(storeEntry('testnet', 5));
+    mockDerive.mockResolvedValue(bad);
+    const isComplete = (s: BridgeConfigSnapshot) =>
+      s.derived?.chains[11155111]?.agglayer.tokens.state === 'ok' ||
+      s.derived?.chains[11155111]?.agglayer.tokens.state === 'absent';
+
+    await ensureBridgeConfigForNetwork('testnet', isComplete);
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+
+    await ensureBridgeConfigForNetwork('testnet', isComplete);
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+
+    jest.advanceTimersByTime(60_000);
+    await ensureBridgeConfigForNetwork('testnet', isComplete);
+    expect(mockFetch).toHaveBeenCalledTimes(2);
+  });
 });

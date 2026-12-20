@@ -83,6 +83,9 @@ interface NetworkState {
   checkedAt: number;
   // Consecutive failed fetches.
   failures: number;
+  // Consecutive failed on-demand readiness checks and when the last one settled (separate from cold startup fetches).
+  onDemandFailures: number;
+  onDemandFailedAt: number;
   // The unavailable reason last logged per feature, so each change is logged once.
   logged: Partial<Record<BridgeFeature, string>>;
   subscriptions: StorageChangeSubscription[];
@@ -142,6 +145,8 @@ function stateFor(network: string): NetworkState {
     attempted: false,
     checkedAt: 0,
     failures: 0,
+    onDemandFailures: 0,
+    onDemandFailedAt: 0,
     logged: {},
     subscriptions: [],
     snapshot: {
@@ -580,7 +585,28 @@ export async function ensureBridgeConfigForNetwork(
     return state.snapshot;
   }
   if (!isReady(state.snapshot) && getEffectiveNetworkName() === network) {
-    await startRefresh(state);
+    if (state.refreshing) {
+      await state.refreshing;
+    } else if (
+      state.onDemandFailures > 0 &&
+      !isCheckDue(state.onDemandFailedAt, backoffDelay(state.onDemandFailures))
+    ) {
+      return state.snapshot;
+    } else {
+      await startRefresh(state);
+    }
+    if (getEffectiveNetworkName() === network) {
+      if (isReady(state.snapshot)) {
+        state.onDemandFailures = 0;
+        state.onDemandFailedAt = 0;
+      } else {
+        state.onDemandFailures += 1;
+        state.onDemandFailedAt = Date.now();
+      }
+    }
+  } else if (isReady(state.snapshot)) {
+    state.onDemandFailures = 0;
+    state.onDemandFailedAt = 0;
   }
   ensureScheduler();
   return state.snapshot;

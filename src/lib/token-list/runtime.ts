@@ -1,6 +1,7 @@
 import { MIDEN_NETWORK_NAME } from 'lib/miden-chain/networks-config';
 import { getStorageProvider, type StorageProvider } from 'lib/platform/storage-adapter';
 import { fetchBoundedJson, readTimestampedEntry } from 'lib/remote-json';
+import { backoffDelay, isCheckDue } from 'lib/versioned-document';
 
 import { parseTokenList } from './parse';
 import { bundledTokenList } from './snapshot';
@@ -45,6 +46,8 @@ const settled = new Map<string, LoadedList>();
 // Each app launch or popup realm checks each network once.
 const attempted = new Set<string>();
 const refreshing = new Map<string, Promise<void>>();
+// On-demand readiness backoff, kept separate from cold startup background fetches so one immediate retry remains.
+const onDemandBackoff = new Map<string, { failures: number; failedAt: number }>();
 const listeners = new Set<(network: string) => void>();
 
 /** Test-only: swap the storage, fetch and clock, and clear the loaded lists, refresh attempts and listeners. */
@@ -62,6 +65,7 @@ export function _resetTokenListForTest(
   settled.clear();
   attempted.clear();
   refreshing.clear();
+  onDemandBackoff.clear();
   listeners.clear();
 }
 
@@ -125,6 +129,7 @@ async function refresh(network: string): Promise<void> {
   }
   // Forgotten before the notice, so the loads it sets off read what was just stored.
   loaded.delete(network);
+  onDemandBackoff.delete(network);
   listeners.forEach(listener => listener(network));
 }
 
@@ -224,11 +229,29 @@ export async function ensureTokenPriceAssets(network: string): Promise<TokenPric
   if (network === MIDEN_NETWORK_NAME.LOCALNET) return 'none';
   await dropNullLoaded(network);
   let priceAssets = (await load(network)).priceAssets;
-  if (priceAssets !== null) return 'ready';
-  await runRefresh(network);
+  if (priceAssets !== null) {
+    onDemandBackoff.delete(network);
+    return 'ready';
+  }
+  const inFlight = refreshing.get(network);
+  if (inFlight) {
+    await inFlight;
+  } else {
+    const backoff = onDemandBackoff.get(network);
+    if (backoff && !isCheckDue(backoff.failedAt, backoffDelay(backoff.failures), deps.now())) {
+      return 'unavailable';
+    }
+    await runRefresh(network);
+  }
   await dropNullLoaded(network);
   priceAssets = (await load(network)).priceAssets;
-  return priceAssets !== null ? 'ready' : 'unavailable';
+  if (priceAssets !== null) {
+    onDemandBackoff.delete(network);
+    return 'ready';
+  }
+  const previous = onDemandBackoff.get(network)?.failures ?? 0;
+  onDemandBackoff.set(network, { failures: previous + 1, failedAt: deps.now() });
+  return 'unavailable';
 }
 
 /** The faucet id the verified list gives each symbol on `network` (`TokenList.faucetsBySymbol`), as the list spells it. */
