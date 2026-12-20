@@ -36,6 +36,11 @@ import {
   snapshotProposalCreateDiagnostics,
   type ProposalCreateDiagnostics
 } from './proposal-create-diagnostics';
+import {
+  annotatePurchaseBuild,
+  snapshotPurchaseBuild,
+  type PurchaseBuildDiagnostics
+} from './purchase-build-diagnostics';
 import { snapshotTerminalReport, type TerminalReportDiagnostics } from './terminal-report-diagnostics';
 import {
   annotateTransactionExecution,
@@ -197,6 +202,7 @@ export type CrashDiagnostics = Partial<
   ProposalCreateDiagnostics &
     GuardianProvingDiagnostics &
     OffscreenDeadlineDiagnostics &
+    PurchaseBuildDiagnostics &
     TerminalReportDiagnostics & { proofWaitAvailability: ProofWaitAvailability }
 > &
   Partial<TransactionExecutionDiagnostics> &
@@ -387,6 +393,11 @@ function annotateCrashAtBoundary(
         suppliedCompletionStep !== undefined)
     )
       clearProposalCreateDiagnostics(error);
+    if (
+      !preserveInner &&
+      ((suppliedStep !== undefined && suppliedStep !== 'purchase_build') || suppliedCompletionStep !== undefined)
+    )
+      annotatePurchaseBuild(error, undefined);
     if (operation === 'intercom_request' || operation === 'confirm_payload' || operation === 'sdk_initialize') {
       safe.operation = operation;
     }
@@ -738,6 +749,7 @@ export function snapshotCrashDiagnostics(error: unknown): CrashDiagnostics {
     'proofWaitAvailability',
     'proposalCreateApi',
     'proposalCreateFamily',
+    'purchaseBuildReason',
     'guardianProvingSubstep',
     'offscreenDeadlineMethod',
     'offscreenDeadlineStage',
@@ -753,6 +765,8 @@ export function snapshotCrashDiagnostics(error: unknown): CrashDiagnostics {
   ] as const)
     delete snapshot[key];
   if (snapshot.proposalStep === 'proposal_create') Object.assign(snapshot, snapshotProposalCreateDiagnostics(error));
+  if (snapshot.proposalStep === undefined || snapshot.proposalStep === 'purchase_build')
+    Object.assign(snapshot, snapshotPurchaseBuild(error));
   Object.assign(snapshot, snapshotGuardianProving(error));
   Object.assign(snapshot, snapshotOffscreenDeadlineForCrash(error));
   Object.assign(snapshot, snapshotTerminalReport(error));

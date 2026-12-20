@@ -467,6 +467,9 @@ function resetControl() {
     clientBuildPswapCancelRequest: jest.fn(
       async (_accountId: string, _noteId: string) => new Uint8Array([20, 14, 7, 6])
     ),
+    clientBuildPswapConsumeRequest: jest.fn(
+      async (_accountId: string, _inputs: unknown) => new Uint8Array([21, 15, 8, 7])
+    ),
     clientBuildClaimPacketConsumeRequest: jest.fn(
       async (_accountId: string, _slots: unknown, secretBytes?: Uint8Array) =>
         new Uint8Array(secretBytes ? [secretBytes[0] ?? 0, 9, 8] : [9, 8])
@@ -642,6 +645,7 @@ function resetControl() {
         getGuardianDriftCommitment: (...args: unknown[]) => G.__off.clientGetGuardianDriftCommitment(...args),
         getBalanceVaultSnapshot: (...args: unknown[]) => G.__off.clientGetBalanceVaultSnapshot(...args),
         buildPswapCancelRequest: (...a: any[]) => (globalThis as any).__off.clientBuildPswapCancelRequest(...a),
+        buildPswapConsumeRequest: (...a: any[]) => (globalThis as any).__off.clientBuildPswapConsumeRequest(...a),
         buildClaimPacketConsumeRequest: (...a: any[]) =>
           (globalThis as any).__off.clientBuildClaimPacketConsumeRequest(...a),
         buildClaimPacketCreateRequest: (...a: any[]) =>
@@ -2758,6 +2762,46 @@ describe('offscreen/main — OFFSCREEN_CALL dispatch (issue #260)', () => {
       { allowNodeNote: false, orderNoteBytes: new Uint8Array([1, 2, 3]) }
     );
     expect(sendResponse.mock.calls[0][0].ok).toBe(true);
+  });
+
+  it('forwards closed errorPurchaseBuildReason for buildPswapConsumeRequest failures only', async () => {
+    await loadModule();
+    const { annotatePurchaseBuild } = await import('lib/telemetry/purchase-build-diagnostics');
+    const failure = new Error('GameCoin sale note 0xdeadbeef is unavailable');
+    annotatePurchaseBuild(failure, { purchaseBuildReason: 'sale_note_absent' });
+    G.__off.clientBuildPswapConsumeRequest.mockRejectedValueOnce(failure);
+    const sendResponse = jest.fn();
+    capturedListener!(
+      callReq({
+        op_id: 'purchase-fail-op',
+        method: 'buildPswapConsumeRequest',
+        argsB64: [encodeArg('mtst1buyer'), encodeArg('0xdeadbeef'), encodeArg('1000'), encodeArg('mtst1seller')]
+      }),
+      {},
+      sendResponse
+    );
+    await flush();
+    expect(sendResponse.mock.calls[0]?.[0]).toMatchObject({
+      ok: false,
+      op_id: 'purchase-fail-op',
+      errorPurchaseBuildReason: 'sale_note_absent'
+    });
+
+    const otherFailure = new Error('cancel failed');
+    annotatePurchaseBuild(otherFailure, { purchaseBuildReason: 'sale_note_absent' });
+    G.__off.clientBuildPswapCancelRequest.mockRejectedValueOnce(otherFailure);
+    const cancelResponse = jest.fn();
+    capturedListener!(
+      callReq({
+        op_id: 'cancel-fail-op',
+        method: 'buildPswapCancelRequest',
+        argsB64: [encodeArg('mtst1buyer'), encodeArg('0xdeadbeef'), encodeArg(false)]
+      }),
+      {},
+      cancelResponse
+    );
+    await flush();
+    expect(cancelResponse.mock.calls[0]?.[0]?.errorPurchaseBuildReason).toBeUndefined();
   });
 
   it('dispatches buildClaimPacketCreateRequest → encodes wire payload with requestBytesB64', async () => {

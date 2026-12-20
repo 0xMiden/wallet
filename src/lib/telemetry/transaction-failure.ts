@@ -36,6 +36,7 @@ import { transferOffscreenDeadline } from './offscreen-deadline-diagnostics';
 import { annotateProofWaitAvailability, snapshotProofWaitAvailability } from './proof-wait-availability-diagnostics';
 import { transferProposalCreateDiagnostics } from './proposal-create-diagnostics';
 import assertions from './protocol-assertions.json';
+import { transferPurchaseBuildDiagnostics } from './purchase-build-diagnostics';
 import type { ReapStartRelation } from './reap-start-diagnostics';
 import {
   annotateTerminalReport,
@@ -1180,6 +1181,8 @@ export function reportTransactionFailure(failure: TransactionFailure): void {
     if (point === 'node_verdict' && reason === 'never_committed' && reportedNeverCommittedRule === 'expired')
       annotateProofWaitAvailability(report, snapshotProofWaitAvailability(failure));
     if (inherited.proposalStep === 'proposal_create') transferProposalCreateDiagnostics(failure.error, report);
+    if (inherited.proposalStep === undefined || inherited.proposalStep === 'purchase_build')
+      transferPurchaseBuildDiagnostics(failure.error, report);
     annotateGuardianProving(report, snapshotGuardianProving(failure.error));
     if (identity.startsWith('offscreen_aborted_deadline;')) transferOffscreenDeadline(failure.error, report);
     // An unknown outcome's message names these two. A refusal's cannot, or each answer would split its Sentry issue.

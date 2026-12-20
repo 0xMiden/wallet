@@ -21,6 +21,7 @@ import {
   withCompletionStep,
   withProposalStep
 } from './crash-diagnostics';
+import { annotatePurchaseBuild } from './purchase-build-diagnostics';
 import { USER_ERROR_SURFACES } from './user-visible-error';
 
 describe('source-bound crash diagnostics', () => {
@@ -1199,3 +1200,27 @@ it.each(['walletAccessUnavailableBody', 'usdcxFaucetUnavailable'])(
     expect(snapshotCrashDiagnostics(outer)).not.toHaveProperty('startupEligibilityRequestFailure');
   }
 );
+
+it('retains purchaseBuildReason only on undefined or purchase_build step and ignores forged annotateCrash fields', () => {
+  const error = new Error('GameCoin sale note 0xabcdef is unavailable');
+  annotatePurchaseBuild(error, { purchaseBuildReason: 'sale_note_spent' });
+  expect(snapshotCrashDiagnostics(error)).toEqual({ purchaseBuildReason: 'sale_note_spent' });
+
+  annotateCrash(error, { proposalStep: 'purchase_build' });
+  expect(snapshotCrashDiagnostics(error)).toEqual({
+    proposalStep: 'purchase_build',
+    purchaseBuildReason: 'sale_note_spent'
+  });
+
+  const wrapped = new Error('wrapper', { cause: error });
+  expect(snapshotCrashDiagnostics(wrapped)).not.toHaveProperty('purchaseBuildReason');
+
+  const otherStep = new Error('proposal create failed');
+  annotatePurchaseBuild(otherStep, { purchaseBuildReason: 'sale_note_spent' });
+  annotateCrash(otherStep, { proposalStep: 'proposal_create' });
+  expect(snapshotCrashDiagnostics(otherStep)).toEqual({ proposalStep: 'proposal_create' });
+
+  const forged = new Error('forged');
+  annotateCrash(forged, { proposalStep: 'purchase_build', purchaseBuildReason: 'own_sale' });
+  expect(snapshotCrashDiagnostics(forged)).toEqual({ proposalStep: 'purchase_build' });
+});

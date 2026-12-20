@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.19.7 (TBD)
+
+- [FIX][all] Attach closed-enum failure reasons when an Arcade GameCoin purchase request build fails (including across the extension offscreen boundary), without sending note IDs, addresses, amounts, or error text.
+
 ## 1.19.6 (2026-12-20)
 
 - [FIX][all] Skip full account reads during Guardian sync when the account is unchanged (#2556).

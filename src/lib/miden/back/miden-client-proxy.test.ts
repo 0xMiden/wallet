@@ -199,6 +199,7 @@ function resetControl() {
     inlineGetDetailsCommitmentMatches: jest.fn(async () => [{ notes: [{ __inlineDetail: true }], uncommitted: 1 }]),
     inlineGetConsumableNoteDtos: jest.fn(async () => [{ __inlineConsumable: true }]),
     inlineBuildPswapCancelRequest: jest.fn(async () => new Uint8Array([20, 14, 7, 6])),
+    inlineBuildPswapConsumeRequest: jest.fn(async () => new Uint8Array([21, 15, 8, 7])),
     inlineBuildClaimPacketConsumeRequest: jest.fn(async () => new Uint8Array([15, 16, 17])),
     inlineBuildClaimPacketCreateRequest: jest.fn(async () => ({
       requestBytes: new Uint8Array([1, 2, 3]),
@@ -287,6 +288,7 @@ function resetControl() {
       getGuardianDriftCommitment: (...args: unknown[]) => G.__px.inlineGetGuardianDriftCommitment(...args),
       getBalanceVaultSnapshot: (...args: unknown[]) => G.__px.inlineGetBalanceVaultSnapshot(...args),
       buildPswapCancelRequest: (...a: any[]) => G.__px.inlineBuildPswapCancelRequest(...a),
+      buildPswapConsumeRequest: (...a: any[]) => G.__px.inlineBuildPswapConsumeRequest(...a),
       buildClaimPacketConsumeRequest: (...a: any[]) => G.__px.inlineBuildClaimPacketConsumeRequest(...a),
       buildClaimPacketCreateRequest: (...a: any[]) => G.__px.inlineBuildClaimPacketCreateRequest(...a),
       consumeNoteId: (...a: any[]) => G.__px.inlineConsumeNoteId(...a),
@@ -5821,6 +5823,123 @@ it('ignores otherwise valid execution metadata for an unrelated response method'
   expect(error).toMatchObject({ message: "Offscreen call 'sendTransaction' failed: original send rejection" });
   const { snapshotCrashDiagnostics } = await import('lib/telemetry/crash-diagnostics');
   expect(snapshotCrashDiagnostics(error)).toEqual({});
+});
+
+describe('buildPswapConsumeRequest purchase-build diagnostics', () => {
+  const inputs = { noteId: '0xnote', fillAmount: 1_000n, creatorAccountId: 'mtst1seller' };
+
+  it('preserves a valid closed purchaseBuildReason across the offscreen reply, including WasmClientPoisonedError', async () => {
+    const { midenClientProxy } = await loadProxy(true);
+    const { snapshotPurchaseBuild } = await import('lib/telemetry/purchase-build-diagnostics');
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => ({
+      ok: false,
+      op_id: env.op_id,
+      error: 'GameCoin sale note 0xnote is unavailable',
+      errorPurchaseBuildReason: 'sale_note_spent'
+    }));
+    const spent = midenClientProxy.buildPswapConsumeRequest('mtst1buyer', inputs).catch(err => err);
+    await flush();
+    fireReady();
+    expect(snapshotPurchaseBuild(await spent)).toEqual({ purchaseBuildReason: 'sale_note_spent' });
+
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => ({
+      ok: false,
+      op_id: env.op_id,
+      errorName: 'WasmClientPoisonedError',
+      errorReason: 'watchdog',
+      error: 'operation abandoned after the node note read',
+      errorPurchaseBuildReason: 'hold_evicted_note_read'
+    }));
+    const evicted = midenClientProxy.buildPswapConsumeRequest('mtst1buyer', inputs).catch(err => err);
+    await flush();
+    fireReady();
+    expect(snapshotPurchaseBuild(await evicted)).toEqual({ purchaseBuildReason: 'hold_evicted_note_read' });
+  });
+
+  it('classifies empty bytes and non-deadline offscreen failures, and skips deadline aborts', async () => {
+    const { midenClientProxy, __test } = await loadProxy(true);
+    const { snapshotPurchaseBuild } = await import('lib/telemetry/purchase-build-diagnostics');
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => ({
+      ok: true,
+      op_id: env.op_id,
+      resultB64: null,
+      durationMs: 1
+    }));
+    const empty = midenClientProxy.buildPswapConsumeRequest('mtst1buyer', inputs).catch(err => err);
+    await flush();
+    fireReady();
+    const emptyErr = await empty;
+    expect(emptyErr).toBeInstanceOf(Error);
+    expect((emptyErr as Error).message).toContain('returned no request bytes');
+    expect(snapshotPurchaseBuild(emptyErr)).toEqual({ purchaseBuildReason: 'offscreen_empty_bytes' });
+
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => ({
+      ok: false,
+      op_id: env.op_id,
+      error: 'unlisted reason payload 0xdeadbeef',
+      errorPurchaseBuildReason: 'not_a_closed_reason'
+    }));
+    const unlisted = midenClientProxy.buildPswapConsumeRequest('mtst1buyer', inputs).catch(err => err);
+    await flush();
+    fireReady();
+    expect(snapshotPurchaseBuild(await unlisted)).toEqual({ purchaseBuildReason: 'offscreen_call_failed' });
+
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(async () => {
+      throw new Error('Could not establish connection. Receiving end does not exist.');
+    });
+    const transport = midenClientProxy.buildPswapConsumeRequest('mtst1buyer', inputs).catch(err => err);
+    await flush();
+    fireReady();
+    expect(snapshotPurchaseBuild(await transport)).toEqual({ purchaseBuildReason: 'offscreen_call_failed' });
+
+    const { OperationAbortedError } = await import('./offscreen-codec');
+    const deadlineErr = new OperationAbortedError('op-deadline', 'deadline', { started: true });
+    jest.spyOn(midenClientProxy, 'call').mockRejectedValueOnce(deadlineErr);
+    const deadline = await midenClientProxy.buildPswapConsumeRequest('mtst1buyer', inputs).catch(err => err);
+    expect(deadline).toBe(deadlineErr);
+    expect(snapshotPurchaseBuild(deadline)).toBeUndefined();
+
+    // Unrelated method ignores errorPurchaseBuildReason.
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => ({
+      ok: false,
+      op_id: env.op_id,
+      error: 'send failed',
+      errorPurchaseBuildReason: 'sale_note_spent'
+    }));
+    const unrelated = __test.dispatchCritical('sendTransaction', [{}], null).promise.catch((err: unknown) => err);
+    await flush();
+    fireReady();
+    expect(snapshotPurchaseBuild(await unrelated)).toBeUndefined();
+  });
+
+  it('ignores errorPurchaseBuildReason on a mismatched op_id or throwing getter', async () => {
+    const { midenClientProxy } = await loadProxy(true);
+    const { snapshotPurchaseBuild } = await import('lib/telemetry/purchase-build-diagnostics');
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(async () => ({
+      ok: false,
+      op_id: 'stale-op',
+      error: 'stale',
+      errorPurchaseBuildReason: 'sale_note_spent'
+    }));
+    const mismatched = midenClientProxy.buildPswapConsumeRequest('mtst1buyer', inputs).catch(err => err);
+    await flush();
+    fireReady();
+    expect(snapshotPurchaseBuild(await mismatched)).toEqual({ purchaseBuildReason: 'offscreen_call_failed' });
+
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => {
+      const response = { ok: false, op_id: env.op_id, error: 'hostile' };
+      Object.defineProperty(response, 'errorPurchaseBuildReason', {
+        get: () => {
+          throw new Error('getter');
+        }
+      });
+      return response;
+    });
+    const hostile = midenClientProxy.buildPswapConsumeRequest('mtst1buyer', inputs).catch(err => err);
+    await flush();
+    fireReady();
+    expect(snapshotPurchaseBuild(await hostile)).toEqual({ purchaseBuildReason: 'offscreen_call_failed' });
+  });
 });
 
 it('a deadline and late valid execution payload cannot decorate the abort or its successor', async () => {

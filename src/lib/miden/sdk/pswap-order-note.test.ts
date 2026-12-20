@@ -10,6 +10,7 @@ import {
 
 import {
   GC_SALE_SCRIPT_ROOT,
+  isPswapReadUnsettledError,
   readChainTip,
   readPublicPswapNote,
   readPswapOrderLineage,
@@ -850,8 +851,13 @@ describe('overlapping public sale note reads', () => {
       mockGetNotesById.mockImplementationOnce(() => new Promise(() => undefined));
       const parked = readPublicPswapNote('hung-public-sale').catch((error: unknown) => error);
       await jest.advanceTimersByTimeAsync(5_000);
-      expect(await parked).toBeInstanceOf(Error);
-      await expect(readPublicPswapNote('hung-public-sale')).rejects.toThrow('previous node read has not settled');
+      const timeoutError = await parked;
+      expect(timeoutError).toBeInstanceOf(Error);
+      expect(isPswapReadUnsettledError(timeoutError)).toBe(false);
+      const unsettledError = await readPublicPswapNote('hung-public-sale').catch((error: unknown) => error);
+      expect(unsettledError).toBeInstanceOf(Error);
+      expect((unsettledError as Error).message).toContain('previous node read has not settled');
+      expect(isPswapReadUnsettledError(unsettledError)).toBe(true);
       expect(mockGetNotesById).toHaveBeenCalledTimes(1);
       expect(RpcClient).toHaveBeenCalledTimes(1);
       mockRpcUrl = 'https://node-b';
