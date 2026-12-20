@@ -65,7 +65,7 @@ const server = createServer((req, res) => {
       : {
           network: eligibilityPolicy.network,
           version: eligibilityPolicy.version,
-          allowed: { wallet: true, earn: true, swap: true }
+          allowed: { wallet: true, earn: true, swap: true, perps: false, predictions: false }
         };
     res.writeHead(200, { 'content-type': 'application/json' });
     res.end(JSON.stringify(body));
@@ -309,10 +309,13 @@ try {
   await page.getByTestId('explore-search-toggle').click();
   await page.getByTestId('dapp-hero-search').fill('no matching game');
   await page.getByRole('button', { name: 'Home', exact: true }).click();
-  await page.getByTestId('home-arcade-banner').click();
+  await expect(page.getByTestId('home-arcade-banner')).toHaveCount(0);
+  await page.evaluate(() => {
+    window.history.pushState(null, '', '#/browser?category=arcade');
+  });
   await expect(page.getByTestId('arcade-landing')).toBeVisible();
   await expect(page.getByTestId('dapp-hero-search')).toHaveCount(0);
-  check('Home banner clears retained search and reveals the native Arcade landing');
+  check('Home omits the Arcade banner and pushing the Arcade route clears retained search');
 
   const destination = `${base}/game/one?source=config#start`;
   const launched = context.waitForEvent('page');

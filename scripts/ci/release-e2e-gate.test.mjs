@@ -5,6 +5,7 @@ import {
   NIGHTLY_SUITE,
   RELEASE_SUITES,
   evaluateResults,
+  findReusableGreenRun,
   formatSummaryMarkdown,
   runReleaseE2eGate,
   selectSuitesForEvent
@@ -12,6 +13,108 @@ import {
 
 const TARGET_SHA = '1234567890abcdef1234567890abcdef12345678';
 const OTHER_SHA = 'abcdef1234567890abcdef1234567890abcdef12';
+
+test('requires live mobile notifications in Release E2E', () => {
+  for (const event of ['schedule', 'workflow_dispatch', 'release']) {
+    const push = selectSuitesForEvent(event, 'release-e2e 42-1').find(suite => suite.file === 'e2e-live-push.yml');
+    assert.equal(push?.run, true, `live push proof is required for ${event}`);
+  }
+});
+
+test('manual feature branch builds keep existing suites without protected push credentials', () => {
+  const files = [...RELEASE_SUITES, NIGHTLY_SUITE].map(suite => suite.file);
+  for (const [ref, isTag] of [
+    ['feature/push', false],
+    ['v1.20.0', false],
+    ['v1.20.0-rc.1', false],
+    ['v1.20.0', true],
+    ['v1.20.0-rc.1', true]
+  ]) {
+    const selection = selectSuitesForEvent('workflow_dispatch', 'release-e2e 42-1', RELEASE_SUITES, { ref, isTag });
+    const expected = files.map(file =>
+      !isTag && file === 'e2e-live-push.yml'
+        ? { file, run: false, skippedReason: 'requires main or a Wallet release tag' }
+        : { file, run: true, skippedReason: undefined }
+    );
+    assert.deepEqual(
+      selection.map(({ file, run, skippedReason }) => ({ file, run, skippedReason })),
+      expected,
+      ref
+    );
+  }
+});
+
+test('dispatches a release tag to the protected main workflow and binds its receipt to the tag commit', async t => {
+  const suite = RELEASE_SUITES.find(candidate => candidate.file === 'e2e-live-push.yml');
+  assert.ok(suite);
+  const workflowSha = 'e'.repeat(40);
+  for (const [headBranch, testedSha, passed] of [
+    ['main', TARGET_SHA, true],
+    ['main', OTHER_SHA, false],
+    ['feature/push', TARGET_SHA, false]
+  ]) {
+    await t.test(`${headBranch}: ${passed ? 'matching receipt' : 'rejected receipt'}`, async () => {
+      const result = await runReleaseE2eGate({
+        repo: '0xMiden/wallet',
+        ref: 'v1.20.0',
+        event: 'release',
+        request: 'release-e2e 42-1',
+        suites: [suite],
+        dispatchDelayMs: 0,
+        pollIntervalMs: 0,
+        warn: () => {},
+        log: () => {},
+        gh: async args => {
+          if (args[1]?.includes('/commits/')) return { stdout: TARGET_SHA };
+          if (args[1]?.includes('/git/ref/tags/')) throw new Error('HTTP 502');
+          if (args[1]?.includes('/e2e-live-push.yml/dispatches')) {
+            assert.ok(args.includes('ref=main'));
+            assert.ok(args.includes('inputs[source_ref]=v1.20.0'));
+            assert.ok(args.includes(`inputs[source_sha]=${TARGET_SHA}`));
+            return { stdout: '{"workflow_run_id":301}' };
+          }
+          if (args[1]?.includes('/nightly-e2e.yml/dispatches')) {
+            return { stdout: '{"workflow_run_id":302}' };
+          }
+          assert.equal(args[0], 'run');
+          return {
+            stdout: JSON.stringify({
+              status: 'completed',
+              conclusion: 'success',
+              ...(args[2] === '301'
+                ? { headBranch, displayTitle: `Live Android push ${testedSha}`, headSha: workflowSha }
+                : { headSha: TARGET_SHA })
+            })
+          };
+        }
+      });
+      assert.equal(result.passed, passed);
+      const testedCommit = headBranch === 'main' ? `\`${testedSha.slice(0, 9)}\`` : '-';
+      const commitCell = passed ? testedCommit : `${testedCommit} (expected \`${TARGET_SHA.slice(0, 9)}\`)`;
+      const pushRow = result.summary.split('\n').find(line => line.startsWith('| [e2e-live-push.yml]'));
+      assert.ok(pushRow?.includes(`| ${commitCell} |`), `live push summary must show tested source ${commitCell}`);
+    });
+  }
+});
+
+test('does not skip live push when a manual release tag lookup fails ambiguously', async () => {
+  await assert.rejects(
+    runReleaseE2eGate({
+      repo: '0xMiden/wallet',
+      ref: 'v1.20.0',
+      event: 'workflow_dispatch',
+      request: 'release-e2e 42-1',
+      log: () => {},
+      warn: () => {},
+      gh: async args => {
+        if (args[1]?.includes('/commits/')) return { stdout: TARGET_SHA };
+        assert.match(args[1], /\/git\/ref\/tags\//);
+        throw new Error('HTTP 502');
+      }
+    }),
+    /could not verify the Wallet release tag/
+  );
+});
 
 test('requires the Falcon rotation journey on Chrome and iOS', () => {
   const suites = selectSuitesForEvent('workflow_dispatch', 'release-e2e 42-1');
@@ -28,7 +131,7 @@ test('requires the Falcon rotation journey on Chrome and iOS', () => {
   assert.equal(suites.find(candidate => candidate.file === 'pr-e2e-guardian-lifecycle.yml')?.run, true);
 });
 
-test('selectSuitesForEvent skips cron-owned suites only on schedule and includes all 21 on dispatch/release', () => {
+test('selectSuitesForEvent skips cron-owned suites only on schedule and includes every suite on dispatch/release', () => {
   const scheduled = selectSuitesForEvent('schedule', 'release-e2e 1-1');
   const skippedFiles = scheduled.filter(item => !item.run).map(item => item.file);
   assert.deepEqual(skippedFiles, ['e2e-resilience.yml', 'e2e-stress.yml', 'e2e-usdcx-live.yml', 'nightly-e2e.yml']);
@@ -38,6 +141,7 @@ test('selectSuitesForEvent skips cron-owned suites only on schedule and includes
     const selected = selectSuitesForEvent(event, 'release-e2e 42-1');
     assert.equal(selected.length, RELEASE_SUITES.length + 1);
     assert.equal(selected.filter(item => item.run).length, RELEASE_SUITES.length + 1);
+    assert.ok(selected.some(item => item.file === 'e2e-red-packets.yml' && item.run));
     assert.ok(selected.some(item => item.file === 'e2e-stress.yml' && item.run));
     const nightly = selected.find(item => item.file === NIGHTLY_SUITE.file);
     assert.deepEqual(nightly?.inputs, { request: 'release-e2e 42-1' });
@@ -685,4 +789,480 @@ test('runReleaseE2eGate classifies pre-invocation dispatch deadline expiration w
   assert.equal(result.failures[0]?.status, 'not dispatched (deadline expired)');
   assert.equal(result.failures[0]?.detail, 'gate deadline expired before dispatch');
   assert.equal(warnings.some(w => w.includes('could not dispatch')), false);
+});
+
+test('runReleaseE2eGate reuses recent green bot-dispatched and cronOwned schedule runs on the exact SHA', async () => {
+  const repo = '0xMiden/wallet';
+  const nowMs = Date.UTC(2026, 11, 15, 12, 0, 0);
+  const freshUpdatedAt = new Date(nowMs - 2 * 60 * 60_000).toISOString();
+  const staleUpdatedAt = new Date(nowMs - 26 * 60 * 60_000).toISOString();
+  const dispatched = [];
+
+  const result = await runReleaseE2eGate({
+    repo,
+    ref: 'main',
+    event: 'workflow_dispatch',
+    request: 'release-e2e reuse-1',
+    suites: [
+      { file: 'e2e-dapp.yml', inputs: { network: 'testnet' } },
+      { file: 'e2e-stress.yml', inputs: {}, cronOwned: true },
+      { file: 'e2e-bridge.yml', inputs: {} },
+      { file: 'e2e-blockchain.yml', inputs: { network: 'testnet' } },
+      { file: 'e2e-upgrade.yml', inputs: {} },
+      { file: 'e2e-live-push.yml', inputs: {}, trustedReleaseRefOnly: true }
+    ],
+    nowWall: () => nowMs,
+    gh: async args => {
+      if (args[1] === `repos/${repo}/commits/main`) return { stdout: TARGET_SHA };
+      if (args[1] === `repos/${repo}/git/ref/tags/main`) throw new Error('HTTP 404');
+      if (args[0] === 'api' && args[1]?.includes('/runs?')) {
+        if (args[1].includes('e2e-dapp.yml')) {
+          return {
+            stdout: JSON.stringify({
+              workflow_runs: [
+                {
+                  id: 901,
+                  status: 'completed',
+                  conclusion: 'success',
+                  event: 'workflow_dispatch',
+                  head_branch: 'main',
+                  head_sha: TARGET_SHA,
+                  actor: { login: 'github-actions[bot]' },
+                  triggering_actor: { login: 'github-actions[bot]' },
+                  updated_at: freshUpdatedAt,
+                  html_url: 'https://github.com/0xMiden/wallet/actions/runs/901'
+                }
+              ]
+            })
+          };
+        }
+        if (args[1].includes('e2e-stress.yml')) {
+          return {
+            stdout: JSON.stringify({
+              workflow_runs: [
+                {
+                  id: 902,
+                  status: 'completed',
+                  conclusion: 'success',
+                  event: 'schedule',
+                  head_branch: 'main',
+                  head_sha: TARGET_SHA,
+                  updated_at: freshUpdatedAt
+                }
+              ]
+            })
+          };
+        }
+        if (args[1].includes('e2e-bridge.yml')) {
+          return {
+            stdout: JSON.stringify({
+              workflow_runs: [
+                {
+                  id: 903,
+                  status: 'completed',
+                  conclusion: 'success',
+                  event: 'workflow_dispatch',
+                  head_branch: 'main',
+                  head_sha: TARGET_SHA,
+                  actor: { login: 'human-dev' },
+                  updated_at: freshUpdatedAt
+                },
+                {
+                  id: 904,
+                  status: 'completed',
+                  conclusion: 'success',
+                  event: 'schedule',
+                  head_branch: 'main',
+                  head_sha: TARGET_SHA,
+                  updated_at: freshUpdatedAt
+                },
+                {
+                  id: 905,
+                  status: 'completed',
+                  conclusion: 'success',
+                  event: 'workflow_dispatch',
+                  head_branch: 'main',
+                  head_sha: TARGET_SHA,
+                  actor: { login: 'github-actions[bot]' },
+                  updated_at: staleUpdatedAt
+                }
+              ]
+            })
+          };
+        }
+        if (args[1].includes('e2e-blockchain.yml')) {
+          return {
+            stdout: JSON.stringify({
+              workflow_runs: [
+                {
+                  id: 906,
+                  status: 'completed',
+                  conclusion: 'success',
+                  event: 'workflow_dispatch',
+                  head_branch: 'next',
+                  head_sha: TARGET_SHA,
+                  actor: { login: 'github-actions[bot]' },
+                  updated_at: freshUpdatedAt
+                }
+              ]
+            })
+          };
+        }
+        if (args[1].includes('e2e-upgrade.yml')) {
+          throw new Error('HTTP 502 Bad Gateway');
+        }
+        if (args[1].includes('e2e-live-push.yml')) {
+          return {
+            stdout: JSON.stringify({
+              workflow_runs: [
+                {
+                  id: 907,
+                  status: 'completed',
+                  conclusion: 'success',
+                  event: 'workflow_dispatch',
+                  head_branch: 'main',
+                  head_sha: OTHER_SHA,
+                  display_title: `Live Android push ${TARGET_SHA}`,
+                  actor: { login: 'github-actions[bot]' },
+                  updated_at: freshUpdatedAt
+                }
+              ]
+            })
+          };
+        }
+      }
+      if (args[0] === 'api' && args[1]?.endsWith('/dispatches')) {
+        const wf = args[1].split('/workflows/')[1].split('/')[0];
+        dispatched.push(wf);
+        const runId = 1000 + dispatched.length;
+        return { stdout: JSON.stringify({ workflow_run_id: runId }) };
+      }
+      if (args[0] === 'run' && args[1] === 'view') {
+        return { stdout: JSON.stringify({ status: 'completed', conclusion: 'success', headSha: TARGET_SHA }) };
+      }
+      throw new Error(`unexpected command ${args.join(' ')}`);
+    },
+    log: () => {},
+    warn: () => {},
+    dispatchDelayMs: 0,
+    pollIntervalMs: 1
+  });
+
+  assert.equal(result.passed, true);
+  assert.deepEqual(dispatched, ['e2e-bridge.yml', 'e2e-blockchain.yml', 'e2e-upgrade.yml', 'nightly-e2e.yml']);
+  assert.match(
+    result.summary,
+    /\| \[e2e-dapp\.yml\]\(https:\/\/github\.com\/0xMiden\/wallet\/actions\/runs\/901\) \| `123456789` \| reused \(success\) \|/
+  );
+  assert.match(
+    result.summary,
+    /\| \[e2e-stress\.yml\]\(https:\/\/github\.com\/0xMiden\/wallet\/actions\/runs\/902\) \| `123456789` \| reused \(success\) \|/
+  );
+  assert.match(
+    result.summary,
+    /\| \[e2e-live-push\.yml\]\(https:\/\/github\.com\/0xMiden\/wallet\/actions\/runs\/907\) \| `123456789` \| reused \(success\) \|/
+  );
+  assert.match(result.summary, /\| \[e2e-bridge\.yml\].*\| success \|/);
+});
+
+test('findReusableGreenRun and runReleaseE2eGate restrict reuse to trusted refs and main/verified-tag branches', async t => {
+  const repo = '0xMiden/wallet';
+  const nowMs = Date.UTC(2026, 11, 15, 12, 0, 0);
+  const freshUpdatedAt = new Date(nowMs - 2 * 60 * 60_000).toISOString();
+
+  const makeRun = (id, overrides = {}) => ({
+    id,
+    status: 'completed',
+    conclusion: 'success',
+    event: 'workflow_dispatch',
+    head_branch: 'main',
+    head_sha: TARGET_SHA,
+    actor: { login: 'github-actions[bot]' },
+    triggering_actor: { login: 'github-actions[bot]' },
+    updated_at: freshUpdatedAt,
+    ...overrides
+  });
+
+  // 1. Direct findReusableGreenRun guard checks
+  const directCases = [
+    {
+      name: 'untrusted feature branch ref cannot reuse main green run',
+      ref: 'feat/branch',
+      isTag: false,
+      entry: { file: 'e2e-dapp.yml', inputs: {}, cronOwned: false },
+      runs: [makeRun(101, { head_branch: 'main' })]
+    },
+    {
+      name: 'next ref cannot reuse cronOwned schedule run on head_branch next',
+      ref: 'next',
+      isTag: false,
+      entry: { file: 'e2e-stress.yml', inputs: {}, cronOwned: true },
+      runs: [makeRun(102, { event: 'schedule', head_branch: 'next', actor: undefined, triggering_actor: undefined })]
+    },
+    {
+      name: 'main ref cannot reuse cronOwned schedule run from non-main branch feat/other',
+      ref: 'main',
+      isTag: false,
+      entry: { file: 'e2e-stress.yml', inputs: {}, cronOwned: true },
+      runs: [
+        makeRun(103, { event: 'schedule', head_branch: 'feat/other', actor: undefined, triggering_actor: undefined })
+      ]
+    },
+    {
+      name: 'main ref cannot reuse bot-dispatched run from feat/other or tag branch',
+      ref: 'main',
+      isTag: false,
+      entry: { file: 'e2e-dapp.yml', inputs: {}, cronOwned: false },
+      runs: [makeRun(104, { head_branch: 'feat/other' }), makeRun(105, { head_branch: 'v1.19.5' })]
+    },
+    {
+      name: 'unverified tag-like branch ref cannot reuse main run when isTag is false',
+      ref: 'v1.19.5',
+      isTag: false,
+      entry: { file: 'e2e-dapp.yml', inputs: {}, cronOwned: false },
+      runs: [makeRun(106, { head_branch: 'main' })]
+    }
+  ];
+
+  for (const tc of directCases) {
+    await t.test(tc.name, async () => {
+      const found = await findReusableGreenRun({
+        runGh: async () => ({ stdout: JSON.stringify({ workflow_runs: tc.runs }) }),
+        repo,
+        ref: tc.ref,
+        isTag: tc.isTag,
+        entry: tc.entry,
+        targetSha: TARGET_SHA,
+        serverUrl: 'https://github.com',
+        nowWall: () => nowMs,
+        reuseMaxAgeMs: 24 * 60 * 60_000,
+        usedRunIds: new Set()
+      });
+      assert.equal(found, null, tc.name);
+    });
+  }
+
+  await t.test('verified release tag rejects feat/other and allows main or matching tag head_branch', async () => {
+    const tagRejectFeat = await findReusableGreenRun({
+      runGh: async () => ({ stdout: JSON.stringify({ workflow_runs: [makeRun(201, { head_branch: 'feat/other' })] }) }),
+      repo,
+      ref: 'v1.19.5',
+      isTag: true,
+      entry: { file: 'e2e-dapp.yml', inputs: {}, cronOwned: false },
+      targetSha: TARGET_SHA,
+      serverUrl: 'https://github.com',
+      nowWall: () => nowMs,
+      reuseMaxAgeMs: 24 * 60 * 60_000,
+      usedRunIds: new Set()
+    });
+    assert.equal(tagRejectFeat, null, 'verified release tag must reject feat/other bot run');
+
+    const tagAllowOwnHead = await findReusableGreenRun({
+      runGh: async () => ({ stdout: JSON.stringify({ workflow_runs: [makeRun(202, { head_branch: 'v1.19.5' })] }) }),
+      repo,
+      ref: 'v1.19.5',
+      isTag: true,
+      entry: { file: 'e2e-dapp.yml', inputs: {}, cronOwned: false },
+      targetSha: TARGET_SHA,
+      serverUrl: 'https://github.com',
+      nowWall: () => nowMs,
+      reuseMaxAgeMs: 24 * 60 * 60_000,
+      usedRunIds: new Set()
+    });
+    assert.equal(tagAllowOwnHead?.databaseId, 202, 'verified release tag may reuse green bot run from matching tag');
+
+    const releaseEventAllowMain = await findReusableGreenRun({
+      runGh: async () => ({ stdout: JSON.stringify({ workflow_runs: [makeRun(203, { head_branch: 'main' })] }) }),
+      repo,
+      ref: 'v1.19.5',
+      event: 'release',
+      isTag: false,
+      entry: { file: 'e2e-dapp.yml', inputs: {}, cronOwned: false },
+      targetSha: TARGET_SHA,
+      serverUrl: 'https://github.com',
+      nowWall: () => nowMs,
+      reuseMaxAgeMs: 24 * 60 * 60_000,
+      usedRunIds: new Set()
+    });
+    assert.equal(releaseEventAllowMain?.databaseId, 203, 'release event may reuse green bot run from main');
+  });
+
+  // 2. End-to-end runReleaseE2eGate rejects reuse on untrusted refs even when main green runs share TARGET_SHA
+  for (const untrustedRef of ['feat/branch', 'v1.19.5']) {
+    await t.test(`untrusted ref ${untrustedRef} dispatches fresh instead of reusing main`, async () => {
+      const dispatched = [];
+      const reuseQueries = [];
+      const result = await runReleaseE2eGate({
+        repo,
+        ref: untrustedRef,
+        event: 'workflow_dispatch',
+        request: 'release-e2e untrusted-1',
+        suites: [
+          { file: 'e2e-dapp.yml', inputs: {} },
+          { file: 'e2e-stress.yml', inputs: {}, cronOwned: true }
+        ],
+        nowWall: () => nowMs,
+        gh: async args => {
+          if (args[0] === 'api' && args[1] === `repos/${repo}/commits/${untrustedRef}`) {
+            return { stdout: TARGET_SHA };
+          }
+          if (args[0] === 'api' && args[1] === `repos/${repo}/git/ref/tags/${untrustedRef}`) {
+            throw new Error('HTTP 404: Not Found');
+          }
+          if (args[0] === 'api' && args[1]?.includes('/runs?')) {
+            reuseQueries.push(args[1]);
+            return {
+              stdout: JSON.stringify({
+                workflow_runs: [
+                  makeRun(301, { head_branch: 'main' }),
+                  makeRun(302, {
+                    event: 'schedule',
+                    head_branch: 'main',
+                    actor: undefined,
+                    triggering_actor: undefined
+                  })
+                ]
+              })
+            };
+          }
+          if (args[0] === 'api' && args[1]?.endsWith('/dispatches')) {
+            const wf = args[1].split('/workflows/')[1].split('/')[0];
+            dispatched.push(wf);
+            return { stdout: JSON.stringify({ workflow_run_id: 2000 + dispatched.length }) };
+          }
+          if (args[0] === 'run' && args[1] === 'view') {
+            return { stdout: JSON.stringify({ status: 'completed', conclusion: 'success', headSha: TARGET_SHA }) };
+          }
+          throw new Error(`unexpected command ${args.join(' ')}`);
+        },
+        log: () => {},
+        warn: () => {},
+        dispatchDelayMs: 0,
+        pollIntervalMs: 1
+      });
+      assert.equal(result.passed, true);
+      assert.deepEqual(reuseQueries, [], `${untrustedRef} should not even query reusable runs`);
+      assert.deepEqual(
+        dispatched,
+        ['e2e-dapp.yml', 'e2e-stress.yml', 'nightly-e2e.yml'],
+        `${untrustedRef} must dispatch fresh instead of reusing main`
+      );
+    });
+  }
+
+  // 3. End-to-end verified release tag v1.19.5 reuses main (including trustedReleaseRefOnly) and rejects feat/other
+  await t.test('verified release tag v1.19.5 reuses main and rejects feat/other', async () => {
+    const tagDispatched = [];
+    const tagResult = await runReleaseE2eGate({
+      repo,
+      ref: 'v1.19.5',
+      event: 'workflow_dispatch',
+      request: 'release-e2e tag-1',
+      suites: [
+        { file: 'e2e-dapp.yml', inputs: {} },
+        { file: 'e2e-bridge.yml', inputs: {} },
+        { file: 'e2e-live-push.yml', inputs: {}, trustedReleaseRefOnly: true }
+      ],
+      nowWall: () => nowMs,
+      gh: async args => {
+        if (args[0] === 'api' && args[1] === `repos/${repo}/commits/v1.19.5`) {
+          return { stdout: TARGET_SHA };
+        }
+        if (args[0] === 'api' && args[1] === `repos/${repo}/git/ref/tags/v1.19.5`) {
+          return { stdout: '' };
+        }
+        if (args[0] === 'api' && args[1]?.includes('/workflows/e2e-dapp.yml/runs?')) {
+          return { stdout: JSON.stringify({ workflow_runs: [makeRun(401, { head_branch: 'main' })] }) };
+        }
+        if (args[0] === 'api' && args[1]?.includes('/workflows/e2e-bridge.yml/runs?')) {
+          return { stdout: JSON.stringify({ workflow_runs: [makeRun(402, { head_branch: 'feat/other' })] }) };
+        }
+        if (args[0] === 'api' && args[1]?.includes('/workflows/e2e-live-push.yml/runs?')) {
+          return {
+            stdout: JSON.stringify({
+              workflow_runs: [
+                makeRun(403, {
+                  head_branch: 'main',
+                  head_sha: OTHER_SHA,
+                  display_title: `Live Android push ${TARGET_SHA}`
+                })
+              ]
+            })
+          };
+        }
+        if (args[0] === 'api' && args[1]?.endsWith('/dispatches')) {
+          const wf = args[1].split('/workflows/')[1].split('/')[0];
+          tagDispatched.push(wf);
+          return { stdout: JSON.stringify({ workflow_run_id: 3000 + tagDispatched.length }) };
+        }
+        if (args[0] === 'run' && args[1] === 'view') {
+          return {
+            stdout: JSON.stringify({
+              status: 'completed',
+              conclusion: 'success',
+              headSha: TARGET_SHA,
+              headBranch: 'main',
+              displayTitle: `Live Android push ${TARGET_SHA}`
+            })
+          };
+        }
+        throw new Error(`unexpected command ${args.join(' ')}`);
+      },
+      log: () => {},
+      warn: () => {},
+      dispatchDelayMs: 0,
+      pollIntervalMs: 1
+    });
+    assert.equal(tagResult.passed, true);
+    assert.deepEqual(tagDispatched, ['e2e-bridge.yml', 'nightly-e2e.yml']);
+    assert.match(tagResult.summary, /\/runs\/401\).*reused \(success\)/);
+    assert.match(tagResult.summary, /\/runs\/403\).*reused \(success\)/);
+  });
+});
+
+test('runReleaseE2eGate never reuses runs when forceRerun is true or on schedule', async () => {
+  const repo = '0xMiden/wallet';
+  for (const scenario of [
+    {
+      event: 'workflow_dispatch',
+      forceRerun: true,
+      request: 'release-e2e force-1',
+      expected: ['e2e-dapp.yml', 'nightly-e2e.yml']
+    },
+    { event: 'schedule', forceRerun: false, request: '', expected: ['e2e-dapp.yml'] }
+  ]) {
+    let runLookups = 0;
+    const dispatched = [];
+    const result = await runReleaseE2eGate({
+      repo,
+      ref: 'main',
+      event: scenario.event,
+      request: scenario.request,
+      forceRerun: scenario.forceRerun,
+      suites: [{ file: 'e2e-dapp.yml', inputs: { network: 'testnet' } }],
+      gh: async args => {
+        if (args[1] === `repos/${repo}/commits/main`) return { stdout: TARGET_SHA };
+        if (args[1] === `repos/${repo}/git/ref/tags/main`) throw new Error('HTTP 404');
+        if (args[0] === 'api' && args[1]?.includes('/runs?')) {
+          runLookups += 1;
+          return { stdout: JSON.stringify({ workflow_runs: [] }) };
+        }
+        if (args[0] === 'api' && args[1]?.endsWith('/dispatches')) {
+          dispatched.push(args[1].split('/workflows/')[1].split('/')[0]);
+          return { stdout: JSON.stringify({ workflow_run_id: 2000 + dispatched.length }) };
+        }
+        if (args[0] === 'run' && args[1] === 'view') {
+          return { stdout: JSON.stringify({ status: 'completed', conclusion: 'success', headSha: TARGET_SHA }) };
+        }
+        throw new Error(`unexpected command ${args.join(' ')}`);
+      },
+      log: () => {},
+      warn: () => {},
+      dispatchDelayMs: 0,
+      pollIntervalMs: 1
+    });
+    assert.equal(result.passed, true);
+    assert.equal(runLookups, 0);
+    assert.deepEqual(dispatched, scenario.expected);
+  }
 });

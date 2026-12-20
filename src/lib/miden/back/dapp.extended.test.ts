@@ -2334,8 +2334,10 @@ describe('requestPermission (mobile) picks the signer by membership, never by sl
   it('does not fall back to the signer order on a WebAssembly trap', async () => {
     const trap = new WebAssembly.RuntimeError('unreachable');
     mockCommitmentFromPublicKeyHex.mockRejectedValue(trap);
+    approveThenDeny();
 
-    await expect(connect('https://multi-device-trap.xyz')).rejects.toBeDefined();
+    await expect(connect('https://multi-device-trap.xyz')).rejects.toThrow(MidenDAppErrorType.NotGranted);
+    expectAskedAgainWith('unreachable');
     expect(storageState[STORAGE_KEY]?.['https://multi-device-trap.xyz' as never]).toBeUndefined();
   });
 

@@ -18,7 +18,9 @@ import { EmptyState } from 'components/ui/EmptyState';
 import { TextAction } from 'components/ui/TextAction';
 import { UnreadDot } from 'components/ui/UnreadDot';
 import { useFilteredContacts } from 'lib/miden/front/use-filtered-contacts.hook';
+import { useSdkWasmReady } from 'lib/miden/front/use-sdk-wasm-ready';
 import { isUnconfirmedRotation } from 'lib/miden/guardian/rotation-verdict';
+import { buildContactKeyMap, lookupContactByAddress } from 'lib/miden/transaction/recipient';
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availability';
 import { markActivityRead, useActivityReadState } from 'lib/settings/activity-read';
@@ -552,6 +554,11 @@ const HistoryView = memo<HistoryViewProps>(
   }) => {
     const { t } = useTranslation();
     const { allContacts } = useFilteredContacts();
+    const wasmReady = useSdkWasmReady();
+    const contactByKey = useMemo(() => {
+      void wasmReady;
+      return buildContactKeyMap(allContacts, contact => contact.address);
+    }, [allContacts, wasmReady]);
     // Same transition as the rows, so a date group and the rows inside it move
     // together when a filter empties part of the list.
     const layoutTransition = useSettleLayoutTransition();
@@ -721,9 +728,7 @@ const HistoryView = memo<HistoryViewProps>(
                     </motion.div>
                   );
                 }
-                const contact = allContacts.find(
-                  contact => contact.address.toLowerCase() === entry.secondaryAddress?.toLowerCase()
-                );
+                const contact = lookupContactByAddress(contactByKey, entry.secondaryAddress);
                 const props = buildRowProps(
                   bridgeConfig,
                   { ...entry, recipientName: entry.recipientName || contact?.name },

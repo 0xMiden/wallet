@@ -252,7 +252,7 @@ const PositionDetails: FC<{ position: EarnPosition }> = ({ position }) => {
   // One outline card of label/value rows with hairlines between them, in Nunito as on the deposit
   // review and its receipt, in place of the 4px rule and five hand-built rows.
   return (
-    <DetailCard surface="outline" className="face-heading">
+    <DetailCard className="face-heading">
       {rows.map(row => (
         <DetailRow key={row.label} label={row.label}>
           {row.value}

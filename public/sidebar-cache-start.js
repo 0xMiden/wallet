@@ -13,7 +13,11 @@ if (location.pathname === '/sidepanel.html' && (!location.hash || location.hash 
     };
     const timeout = window.setTimeout(() => {
       finish(null);
-      port.disconnect();
+      try {
+        port.disconnect?.();
+      } catch {
+        // Ignore already-closed ports.
+      }
     }, 100);
     let firstReply = true;
     port.onMessage.addListener(model => {

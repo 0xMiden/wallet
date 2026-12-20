@@ -49,7 +49,8 @@ const mockHistoryBack = jest.fn();
 let mockHistoryPosition = 0;
 
 const useMobileBackHandlerMock = jest.fn();
-let capturedBackHandler: (() => boolean | void) | null = null;
+const usePauseParentEdgeSwipeMock = jest.fn();
+let capturedBackHandler: ((source?: 'edge_swipe') => boolean | void) | null = null;
 
 // react-hook-form surface.
 const registerMock = jest.fn();
@@ -88,8 +89,13 @@ jest.mock('lib/woozie', () => ({
   HistoryAction: { Replace: 'replace' }
 }));
 
+jest.mock('lib/mobile/useEdgeSwipeBack', () => ({
+  usePauseParentEdgeSwipe: (paused: boolean) => usePauseParentEdgeSwipeMock(paused)
+}));
+
 jest.mock('lib/mobile/useMobileBackHandler', () => ({
-  useMobileBackHandler: (cb: () => boolean | void, deps: unknown[]) => useMobileBackHandlerMock(cb, deps)
+  useMobileBackHandler: (cb: (source?: 'edge_swipe') => boolean | void, deps: unknown[]) =>
+    useMobileBackHandlerMock(cb, deps)
 }));
 
 jest.mock('react-hook-form', () => ({
@@ -208,7 +214,7 @@ beforeEach(() => {
   mockWatch = { fileName: '', filePassword: '', walletPassword: '' };
   clearErrorsMock.mockImplementation(() => undefined);
   capturedBackHandler = null;
-  useMobileBackHandlerMock.mockImplementation((cb: () => boolean | void) => {
+  useMobileBackHandlerMock.mockImplementation((cb: (source?: 'edge_swipe') => boolean | void) => {
     capturedBackHandler = cb;
   });
 });
@@ -403,6 +409,9 @@ describe('mobile back handler', () => {
     mockCardStack = [{ name: EncryptedFileStep.WalletPassword }];
     renderFlow();
 
+    expect(useMobileBackHandlerMock).toHaveBeenCalledTimes(1);
+    expect(usePauseParentEdgeSwipeMock).toHaveBeenLastCalledWith(false);
+
     let result!: boolean | void;
     act(() => {
       result = capturedBackHandler!();
@@ -410,6 +419,29 @@ describe('mobile back handler', () => {
     expect(result).toBe(true);
     expect(goBackMock).not.toHaveBeenCalled();
     expect(navigateMock).toHaveBeenCalledWith('/me', 'replace');
+  });
+
+  it('delegates idle first-step edge_swipe to parent and pauses/consumes while nested or submitting', () => {
+    mockCardStack = [{ name: EncryptedFileStep.WalletPassword }];
+    renderFlow();
+    expect(usePauseParentEdgeSwipeMock).toHaveBeenLastCalledWith(false);
+    expect(capturedBackHandler!('edge_swipe')).toBe(false);
+    expect(goBackMock).not.toHaveBeenCalled();
+    expect(navigateMock).not.toHaveBeenCalled();
+
+    mockCardStack = [{ name: EncryptedFileStep.WalletPassword }, { name: EncryptedFileStep.ExportFilePassword }];
+    renderFlow();
+    expect(usePauseParentEdgeSwipeMock).toHaveBeenLastCalledWith(true);
+    expect(capturedBackHandler!('edge_swipe')).toBe(true);
+    expect(goBackMock).toHaveBeenCalledTimes(1);
+
+    goBackMock.mockClear();
+    mockFormState = { isSubmitting: true };
+    renderFlow();
+    expect(usePauseParentEdgeSwipeMock).toHaveBeenLastCalledWith(true);
+    expect(capturedBackHandler!('edge_swipe')).toBe(true);
+    expect(goBackMock).not.toHaveBeenCalled();
+    expect(navigateMock).not.toHaveBeenCalled();
   });
 });
 

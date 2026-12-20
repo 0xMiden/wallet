@@ -12,6 +12,7 @@ import React, { type FC, useState } from 'react';
 
 import { AnimatePresence, motion } from 'framer-motion';
 
+import { ReactComponent as BreadLogo } from 'app/icons/brand/new-bread.svg';
 import { Icon, IconName } from 'app/icons/v2';
 import { EmptyState } from 'components/ui/EmptyState';
 import { ListGroup } from 'components/ui/ListGroup';
@@ -180,9 +181,7 @@ const ExploreComingSoon: FC<{ title: string; description?: string }> = ({ title,
       </span>
       <span className="absolute left-18 top-2 flex size-22 items-center justify-center rounded-[27px] bg-page text-accent-primary shadow-raised">
         <span className="absolute inset-2.5 rounded-[19px] border-2 border-dashed border-hairline" />
-        <svg width="30" height="30" viewBox="0 0 24 24" fill="none">
-          <path d="M12 5v14M5 12h14" stroke="currentColor" strokeWidth="3" strokeLinecap="round" />
-        </svg>
+        <BreadLogo className="relative h-auto w-10" />
       </span>
     </div>
     <h3 className="relative mt-3.5 text-hero-name text-ink">{title}</h3>

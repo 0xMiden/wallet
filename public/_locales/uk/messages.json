@@ -1274,6 +1274,26 @@
       }
     }
   },
+  "earnDepositYouReceive": {
+    "message": "Ви отримуєте",
+    "englishSource": "You receive"
+  },
+  "earnDepositRouteFee": {
+    "message": "Комісія за маршрутизацію",
+    "englishSource": "Route fee"
+  },
+  "earnDepositRouteFeeIncluded": {
+    "message": "Включено до суми, яку ви отримуєте",
+    "englishSource": "Included in the amount you receive"
+  },
+  "earnDepositQuoteUnavailable": {
+    "message": "Котирування депозиту для цієї суми недоступне. Спробуйте ще раз або оновіть сторінку.",
+    "englishSource": "A deposit quote is unavailable for this amount. Try again or refresh."
+  },
+  "earnDepositRefresh": {
+    "message": "Котирування змінилося. Перегляньте нову суму та підтвердьте ще раз.",
+    "englishSource": "The quote changed. Review the new amount and confirm again."
+  },
   "earnEstimatedTime": {
     "message": "Орієнтовний час",
     "englishSource": "Estimated time"
@@ -1643,6 +1663,30 @@
     "message": "Колір картки",
     "englishSource": "Card Color"
   },
+  "cardDesign": {
+    "message": "Дизайн картки",
+    "englishSource": "Card Design"
+  },
+  "cardDesignBlank": {
+    "message": "Без візерунка",
+    "englishSource": "Blank"
+  },
+  "cardDesignEtched": {
+    "message": "Гравіювання",
+    "englishSource": "Etched"
+  },
+  "cardDesignBrushed": {
+    "message": "Шліфування",
+    "englishSource": "Brushed"
+  },
+  "cardDesignFrosted": {
+    "message": "Матова",
+    "englishSource": "Frosted"
+  },
+  "cardDesignLogo": {
+    "message": "Логотип",
+    "englishSource": "Logo"
+  },
   "lock": {
     "message": "Замок",
     "englishSource": "Lock"
@@ -1784,6 +1828,48 @@
   "hideFullError": {
     "message": "Приховати повний текст повідомлення про помилку",
     "englishSource": "Hide full error"
+  },
+  "copyErrorDetails": {
+    "message": "Копіювати деталі помилки",
+    "englishSource": "Copy error details"
+  },
+  "copyErrorDetailsFailed": {
+    "message": "Не вдалося скопіювати",
+    "englishSource": "Could not copy"
+  },
+  "claimFailedNextAttempt": {
+    "message": "Гаманець спробує ще раз після $time$. Ви також можете спробувати ще раз зараз.",
+    "englishSource": "The wallet tries again after $time$. You can also retry now.",
+    "placeholders": {
+      "time": {
+        "content": "$1"
+      }
+    }
+  },
+  "claimFailedNextAttemptSoon": {
+    "message": "Гаманець незабаром спробує ще раз. Ви також можете спробувати ще раз зараз.",
+    "englishSource": "The wallet will try again soon. You can also retry now."
+  },
+  "depositClaimFailedTitle": {
+    "message": "Переказано через міст, але ще не на балансі",
+    "englishSource": "Bridged, not in your balance yet"
+  },
+  "depositClaimFailedDescription": {
+    "message": "Переказ через міст завершено, і ваші $symbol$ вже на Miden. Гаманець не зміг додати їх на ваш баланс. Ваші кошти в безпеці.",
+    "englishSource": "The bridge completed and your $symbol$ is on Miden. The wallet could not add it to your balance. Your funds are safe.",
+    "placeholders": {
+      "symbol": {
+        "content": "$1"
+      }
+    }
+  },
+  "depositClaimFailedStatus": {
+    "message": "Не додано на баланс",
+    "englishSource": "Not added to balance"
+  },
+  "depositClaimRetryFailed": {
+    "message": "Не вдалося запустити повторну спробу. Спробуйте ще раз.",
+    "englishSource": "Could not start the retry. Try again."
   },
   "noteDeliveryPendingTitle": {
     "message": "Доставка не підтверджена",
@@ -2619,6 +2705,10 @@
     "message": "Активи",
     "englishSource": "Assets"
   },
+  "assetsAndTransfers": {
+    "message": "Активи та перекази",
+    "englishSource": "Assets & transfers"
+  },
   "tokens": {
     "message": "Дізнайтеся більше про токени",
     "englishSource": "Explore tokens"
@@ -2993,6 +3083,50 @@
     "message": "Автоприйняття",
     "englishSource": "Auto accept"
   },
+  "swapOrderType": {
+    "message": "Тип ордера",
+    "englishSource": "Order type"
+  },
+  "swapOrderTypePrivateHelp": {
+    "message": "Цей ордер бачите лише ви та система виконання ордерів.",
+    "englishSource": "Only you and the solver see this order."
+  },
+  "swapOrderTypePublicHelp": {
+    "message": "Цей ордер може побачити будь-хто в блокчейні.",
+    "englishSource": "Anyone can see this order on chain."
+  },
+  "swapsPaused": {
+    "message": "Обміни призупинено. Спробуйте ще раз за кілька хвилин.",
+    "englishSource": "Swaps are paused. Try again shortly."
+  },
+  "swapSolverStatus": {
+    "message": "Система виконання ордерів",
+    "englishSource": "Solver"
+  },
+  "swapSolverPostPending": {
+    "message": "Надсилання до системи виконання ордерів",
+    "englishSource": "Sending to solver"
+  },
+  "swapSolverPostSlow": {
+    "message": "Ордер ще не надійшов до системи виконання",
+    "englishSource": "Not yet with the solver"
+  },
+  "swapSolverPostLive": {
+    "message": "Очікування зустрічного ордера",
+    "englishSource": "Waiting for a match"
+  },
+  "swapSolverPostSettling": {
+    "message": "Ордер виконується",
+    "englishSource": "Filling"
+  },
+  "swapSolverPostRejected": {
+    "message": "Система виконання не прийняла ордер. Кошти повертаються.",
+    "englishSource": "Not accepted by the solver. Returning funds."
+  },
+  "swapSolverPostRejectedOpen": {
+    "message": "Система виконання не прийняла ордер. Він залишиться відкритим, доки не спливе строк його дії або ви його не скасуєте.",
+    "englishSource": "Not accepted by the solver. The order stays open until it expires or you cancel it."
+  },
   "swapSameToken": {
     "message": "Виберіть два різних жетони для обміну.",
     "englishSource": "Pick two different tokens to swap."
@@ -3100,6 +3234,23 @@
   "recent": {
     "message": "Останні",
     "englishSource": "Recent"
+  },
+  "recentRecipientLastSent": {
+    "message": "Останнє надсилання",
+    "englishSource": "Last sent"
+  },
+  "recentRecipientSendCountOne": {
+    "message": "1 попереднє надсилання",
+    "englishSource": "1 previous send"
+  },
+  "recentRecipientSendCountPlural": {
+    "message": "Попередніх надсилань: $sends$",
+    "englishSource": "$sends$ previous sends",
+    "placeholders": {
+      "sends": {
+        "content": "$1"
+      }
+    }
   },
   "contactWithTheSameAddressAlreadyExists": {
     "message": "Контакт із такою самою адресою вже існує",
@@ -3460,6 +3611,18 @@
   "enterYourPassword": {
     "message": "Введіть свій пароль",
     "englishSource": "Enter your password"
+  },
+  "unlockWelcomeBack": {
+    "message": "З поверненням!",
+    "englishSource": "Welcome back!"
+  },
+  "showPassword": {
+    "message": "Показати пароль",
+    "englishSource": "Show password"
+  },
+  "hidePassword": {
+    "message": "Сховати пароль",
+    "englishSource": "Hide password"
   },
   "incorrectPassword": {
     "message": "Неправильний пароль. Спробуйте ще раз.",
@@ -4038,18 +4201,6 @@
       }
     }
   },
-  "commandHideBalances": {
-    "message": "Приховати залишки",
-    "englishSource": "Hide balances"
-  },
-  "commandShowBalances": {
-    "message": "Показати залишки",
-    "englishSource": "Show balances"
-  },
-  "commandMaskedBalance": {
-    "message": "Приховано",
-    "englishSource": "Hidden"
-  },
   "commandBalanceUnavailable": {
     "message": "Баланс недоступний",
     "englishSource": "Balance unavailable"
@@ -4333,6 +4484,10 @@
   "signatureSchemeSettingsDescription": {
     "message": "Керуйте тим, як ключі вашого гаманця підписують транзакції Miden.",
     "englishSource": "Manage how your Wallet keys sign Miden transactions."
+  },
+  "signatureSchemeExplainer": {
+    "message": "Схема підпису — це математика, за допомогою якої ключі вашого Wallet підписують транзакції. Вона доводить, що транзакцію надіслали ви і ніхто її не змінив.",
+    "englishSource": "A signature scheme is the math your Wallet keys use to sign transactions. It proves a transaction came from you and that no one changed it."
   },
   "signatureSchemePickerDescription": {
     "message": "Виберіть, як ключі вашого гаманця підписують транзакції Miden.",
@@ -5279,6 +5434,18 @@
   "swapReviewHeadline": {
     "message": "Обміняти $offer$ приблизно на $request$",
     "englishSource": "Swap $offer$ for about $request$",
+    "placeholders": {
+      "offer": {
+        "content": "$1"
+      },
+      "request": {
+        "content": "$2"
+      }
+    }
+  },
+  "swapReviewHeadlinePrivate": {
+    "message": "Обміняти $offer$ приблизно на $request$ приватно",
+    "englishSource": "Swap Privately $offer$ for about $request$",
     "placeholders": {
       "offer": {
         "content": "$1"
@@ -7389,6 +7556,10 @@
     "message": "Виконується…",
     "englishSource": "Executing…"
   },
+  "usdcxRelayExecuteNeedsSponsorship": {
+    "message": "Щоб завершити цей депозит Circle, спонсор має оплатити комісію за газ. Зараз спонсорування недоступне.",
+    "englishSource": "Finishing this Circle deposit requires sponsored gas. Sponsorship is currently unavailable."
+  },
   "usdcxExecuteSubmitted": {
     "message": "Переказ було здійснено в мережі $network$. Очікуємо, поки Circle підтвердить депозит, перш ніж USDCx буде випущено на Miden.",
     "englishSource": "The transfer was executed on $network$. Waiting for Circle to attest the deposit before USDCx is minted on Miden.",
@@ -7740,6 +7911,14 @@
   "devShowFullscreenButton": {
     "message": "Кнопка «Показати на весь екран»",
     "englishSource": "Show fullscreen button"
+  },
+  "depositWithoutConnectingWallet": {
+    "message": "Поповнення рахунку без підключення гаманця",
+    "englishSource": "Deposit without connecting a wallet"
+  },
+  "depositWithoutConnectingWalletDescription": {
+    "message": "Натомість надсилайте кошти на адресу депозиту",
+    "englishSource": "Send funds to a deposit address instead"
   },
   "devNominalUnquotedPrice": {
     "message": "Вартість токенів без лапок — 1 долар (лише для тестових мереж)",
@@ -8999,6 +9178,14 @@
   "bridgeConnectTestWalletBody": {
     "message": "Ніколи не підключайте гаманець, на якому зберігаються реальні кошти.",
     "englishSource": "Never connect a wallet holding real funds."
+  },
+  "bridgeConnectOtherChainAction": {
+    "message": "Депозит з іншої ланцюга",
+    "englishSource": "Deposit from another chain"
+  },
+  "bridgeConnectOtherChainHint": {
+    "message": "Через NEAR Intents, без необхідності підключення гаманця.",
+    "englishSource": "Through NEAR Intents, with no wallet to connect."
   },
   "bridgeChooseRoute": {
     "message": "Оберіть маршрут",
@@ -11366,6 +11553,332 @@
     "message": "Скільки USDCx я надіслав цього місяця?",
     "englishSource": "How much USDCx did I send this month?"
   },
+  "depositFlowTitle": {
+    "message": "Депозит",
+    "englishSource": "Deposit"
+  },
+  "depositFlowReviewTitle": {
+    "message": "Переглянути депозит",
+    "englishSource": "Review deposit"
+  },
+  "depositFlowDetailsTitle": {
+    "message": "Деталі депозиту",
+    "englishSource": "Deposit details"
+  },
+  "depositFlowDepositTokenTitle": {
+    "message": "Внести $token$",
+    "englishSource": "Deposit $token$",
+    "placeholders": {
+      "token": {
+        "content": "$1"
+      }
+    }
+  },
+  "depositFlowDepositAmount": {
+    "message": "Сума депозиту",
+    "englishSource": "Deposit amount"
+  },
+  "depositFlowUsdEstimate": {
+    "message": "≈ $value$ USD",
+    "englishSource": "≈ $value$ USD",
+    "placeholders": {
+      "value": {
+        "content": "$1"
+      }
+    }
+  },
+  "depositFlowTokenOnNetwork": {
+    "message": "$token$ на $network$",
+    "englishSource": "$token$ on $network$",
+    "placeholders": {
+      "token": {
+        "content": "$1"
+      },
+      "network": {
+        "content": "$2"
+      }
+    }
+  },
+  "depositFlowTokenOnNetworkChange": {
+    "message": "$token$ у мережі $network$, зміна",
+    "englishSource": "$token$ on $network$, change",
+    "placeholders": {
+      "token": {
+        "content": "$1"
+      },
+      "network": {
+        "content": "$2"
+      }
+    }
+  },
+  "depositFlowBridgeFee": {
+    "message": "Комісія за міст",
+    "englishSource": "Bridge fee"
+  },
+  "depositFlowFundedMinusReceived": {
+    "message": "Поповнено мінус отримано",
+    "englishSource": "Funded minus received"
+  },
+  "depositFlowChange": {
+    "message": "Зміна",
+    "englishSource": "Change"
+  },
+  "depositFlowArrivesIn": {
+    "message": "Надходить у",
+    "englishSource": "Arrives in"
+  },
+  "depositFlowNetworkGas": {
+    "message": "Мережевий газ",
+    "englishSource": "Network gas"
+  },
+  "depositFlowPaidByBread": {
+    "message": "Оплачено Bread",
+    "englishSource": "Paid by Bread"
+  },
+  "depositFlowYouReceive": {
+    "message": "Ви отримуєте",
+    "englishSource": "You receive"
+  },
+  "depositFlowYouSend": {
+    "message": "Ви надсилаєте",
+    "englishSource": "You send"
+  },
+  "depositFlowOverCapTitle": {
+    "message": "Щодо ліміту депозиту",
+    "englishSource": "Over the deposit cap"
+  },
+  "depositFlowOverCapBody": {
+    "message": "Мережа Partner Mainnet обмежує баланс вашого гаманця сумою приблизно $cap$ після внесення депозиту.",
+    "englishSource": "Partner Mainnet caps your wallet balance at about $cap$ after a deposit.",
+    "placeholders": {
+      "cap": {
+        "content": "$1"
+      }
+    }
+  },
+  "depositFlowShowAddress": {
+    "message": "Показати адресу для депозиту",
+    "englishSource": "Show deposit address"
+  },
+  "depositFlowSlideToShowAddress": {
+    "message": "Проведіть пальцем, щоб показати адресу для депозиту",
+    "englishSource": "Slide to show deposit address"
+  },
+  "depositFlowYouSendFrom": {
+    "message": "Ви надсилаєте <b>$amount$</b> з $network$",
+    "englishSource": "You send <b>$amount$</b> from $network$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      },
+      "network": {
+        "content": "$2"
+      }
+    }
+  },
+  "depositFlowHighFeeTitle": {
+    "message": "Комісія становить $percent$ % від цього депозиту",
+    "englishSource": "The fee is $percent$% of this deposit",
+    "placeholders": {
+      "percent": {
+        "content": "$1"
+      }
+    }
+  },
+  "depositFlowHighFeeBody": {
+    "message": "Чим більший депозит, тим менша частка втрачається.",
+    "englishSource": "Larger deposits lose a smaller share."
+  },
+  "depositFlowAmountCopied": {
+    "message": "Скопійована сума",
+    "englishSource": "Amount copied"
+  },
+  "depositFlowCopyAmount": {
+    "message": "Скопіювати суму",
+    "englishSource": "Copy amount"
+  },
+  "depositFlowToThisAddress": {
+    "message": "На цю адресу",
+    "englishSource": "To this address"
+  },
+  "depositFlowCopyAddress": {
+    "message": "Скопіювати адресу",
+    "englishSource": "Copy address"
+  },
+  "depositFlowQrCode": {
+    "message": "QR-код",
+    "englishSource": "QR code"
+  },
+  "depositFlowYourEvmAddress": {
+    "message": "Ваша адреса Bread EVM",
+    "englishSource": "Your Bread EVM address"
+  },
+  "depositFlowWaitingTitle": {
+    "message": "Очікування вашого депозиту",
+    "englishSource": "Waiting for your deposit"
+  },
+  "depositFlowWaitingBody": {
+    "message": "Ви можете залишити Bread. Ми повідомимо вас про це.",
+    "englishSource": "You can leave Bread. We'll notify you."
+  },
+  "depositFlowWaitingNote": {
+    "message": "Чекаємо на ваш депозит. Ми продовжимо роботу, щойно його побачимо.",
+    "englishSource": "Waiting for your deposit. We'll move on as soon as we see it."
+  },
+  "depositFlowStartingTitle": {
+    "message": "Виявлено депозит",
+    "englishSource": "Deposit detected"
+  },
+  "depositFlowStartingBody": {
+    "message": "Перехід до Miden. Залишайте Bread відкритим.",
+    "englishSource": "Bridging to Miden. Keep Bread open."
+  },
+  "depositFlowStartingNote": {
+    "message": "Виявлено депозит. Здійснюється перехід до Miden.",
+    "englishSource": "Deposit detected. Bridging to Miden."
+  },
+  "depositFlowFailedTitle": {
+    "message": "Ми не можемо використовувати цей депозит",
+    "englishSource": "We can't use this deposit"
+  },
+  "depositFlowFailedBody": {
+    "message": "Токен або мережа не відповідали цій адресі.",
+    "englishSource": "The token or network didn't match this address."
+  },
+  "depositFlowPartialTitle": {
+    "message": "Отримано $received$ з $expected$",
+    "englishSource": "Received $received$ of $expected$",
+    "placeholders": {
+      "received": {
+        "content": "$1"
+      },
+      "expected": {
+        "content": "$2"
+      }
+    }
+  },
+  "depositFlowPartialBody": {
+    "message": "Надішліть решту на цю адресу або внесіть на депозит те, що надійшло.",
+    "englishSource": "Send the rest to this address, or deposit what arrived."
+  },
+  "depositFlowPartialAction": {
+    "message": "Замість цього внесіть $amount$",
+    "englishSource": "Deposit $amount$ instead",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "depositFlowScanToSend": {
+    "message": "Відскануйте, щоб надіслати",
+    "englishSource": "Scan to send"
+  },
+  "depositFlowScanNote": {
+    "message": "Відскануйте за допомогою гаманця на іншому вашому пристрої.",
+    "englishSource": "Scan with the wallet on your other device."
+  },
+  "depositFlowOpenIn": {
+    "message": "Відкрити в",
+    "englishSource": "Open in"
+  },
+  "depositFlowOpenInNote": {
+    "message": "Адреса та сума заповнюються автоматично. Ви підтверджуєте операцію в цьому додатку.",
+    "englishSource": "The address and amount are filled in for you. You confirm in that app."
+  },
+  "depositFlowChooseRoute": {
+    "message": "Оберіть маршрут",
+    "englishSource": "Choose a route"
+  },
+  "depositFlowRouteFee": {
+    "message": "Комісія $fee$",
+    "englishSource": "$fee$ fee",
+    "placeholders": {
+      "fee": {
+        "content": "$1"
+      }
+    }
+  },
+  "depositFlowNoFee": {
+    "message": "Без комісії",
+    "englishSource": "No fee"
+  },
+  "depositFlowMostReceived": {
+    "message": "Найпопулярніші",
+    "englishSource": "Most received"
+  },
+  "depositFlowFastest": {
+    "message": "Найшвидше",
+    "englishSource": "Fastest"
+  },
+  "depositFlowRouteLess": {
+    "message": "$amount$ менше",
+    "englishSource": "$amount$ less",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "depositFlowPendingReceived": {
+    "message": "Депозит отримано. Натисніть, щоб завершити.",
+    "englishSource": "Deposit received. Tap to finish."
+  },
+  "depositFlowPendingFrom": {
+    "message": "$amount$ з $network$",
+    "englishSource": "$amount$ from $network$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      },
+      "network": {
+        "content": "$2"
+      }
+    }
+  },
+  "depositFlowArrivalNotice": {
+    "message": "Ми бачимо ваш депозит. Натисніть, щоб стежити за ним.",
+    "englishSource": "We see your deposit. Tap to follow it."
+  },
+  "depositFlowAddressExpiresIn": {
+    "message": "Адреса втрачає чинність через",
+    "englishSource": "Address expires in"
+  },
+  "depositFlowExpiringBody": {
+    "message": "Термін дії адреси закінчується через $countdown$. Ви можете залишити Bread. Ми повідомимо вас.",
+    "englishSource": "Address expires in $countdown$. You can leave Bread. We'll notify you.",
+    "placeholders": {
+      "countdown": {
+        "content": "$1"
+      }
+    }
+  },
+  "depositFlowPartialUnknownTitle": {
+    "message": "Надходження менше, ніж $expected$",
+    "englishSource": "Less than $expected$ arrived",
+    "placeholders": {
+      "expected": {
+        "content": "$1"
+      }
+    }
+  },
+  "depositFlowPartialRestBody": {
+    "message": "Решту надішліть на цю адресу.",
+    "englishSource": "Send the rest to this address."
+  },
+  "depositFlowNearExpiredBody": {
+    "message": "Створіть новий депозит, щоб отримати нову адресу депозиту.",
+    "englishSource": "Start a new deposit to get a new deposit address."
+  },
+  "depositFlowNearRefunded": {
+    "message": "NEAR Intents не змогла виконати цей депозит і повернула кошти на адресу $address$.",
+    "englishSource": "NEAR Intents could not complete this deposit and refunded it to $address$.",
+    "placeholders": {
+      "address": {
+        "content": "$1"
+      }
+    }
+  },
   "midenNameUnsupportedNetwork": {
     "message": "Посереднє ім’я у цій мережі недоступне.",
     "englishSource": "Miden Name is not available on this network."
@@ -11794,5 +12307,5684 @@
   "depositFlowRelayExpired": {
     "message": "Депозит не було надіслано до закінчення встановленого терміну. Ваші кошти все ще знаходяться на вашій депозитній адресі. Спробуйте ще раз.",
     "englishSource": "The deposit was not sent before its time limit. Your funds are still at your deposit address. Try again."
+  },
+  "depositFlowRelayRefused": {
+    "message": "Релей не надіслав депозит. Ваші кошти все ще знаходяться на вашій депозитній адресі. Спробуйте ще раз пізніше.",
+    "englishSource": "The relay did not send the deposit. Your funds are still at your deposit address. Try again later."
+  },
+  "depositFlowRelayAgain": {
+    "message": "Спробуйте ще раз",
+    "englishSource": "Try again"
+  },
+  "depositFlowRelayFeeUnavailable": {
+    "message": "Комісія за ретрансляцію наразі недоступна для цього токена. Спробуйте пізніше.",
+    "englishSource": "The relay fee is not available for this token now. Try again later."
+  },
+  "depositFlowFundsShort": {
+    "message": "На вашій адресі для поповнення знаходиться сума, менша за цей депозит, тому нічого не було надіслано. Можливо, ці кошти були використані під час попереднього поповнення. Перегляньте розділ «Активність», перш ніж надсилати ще кошти.",
+    "englishSource": "Your deposit address holds less than this deposit, so nothing was sent. An earlier deposit possibly used the funds. Look in Activity before you send more."
+  },
+  "depositFlowRelayerUnfunded": {
+    "message": "Наразі в цій мережі неможливо здійснювати депозити на адресу. Спробуйте пізніше.",
+    "englishSource": "Deposits to an address are not available on this network now. Try again later."
+  },
+  "depositFlowRelayMismatch": {
+    "message": "Внесення коштів на адресу наразі недоступне. Послуга внесення коштів не відповідає конфігурації цього гаманця.",
+    "englishSource": "Deposits to an address are not available now. The deposit service does not match the configuration of this wallet."
+  },
+  "depositFlowRelayFeeAboveReserve": {
+    "message": "Комісія за ретрансляцію зараз перевищує комісію, зазначену у вашому огляді, тому нічого не було надіслано. Ваші кошти все ще знаходяться на вашій депозитній адресі. Спробуйте ще раз пізніше.",
+    "englishSource": "The relay fee is now more than the fee in your review, so nothing was sent. Your funds are still at your deposit address. Try again later."
+  },
+  "depositFlowRelayFeeTokenNotAccepted": {
+    "message": "Релей не бере комісію в цьому токені, тому нічого не було надіслано. Ваші кошти все ще знаходяться на вашій депозитній адресі.",
+    "englishSource": "The relay does not take its fee in this token, so nothing was sent. Your funds are still at your deposit address."
+  },
+  "depositFlowRelayGasIncluded": {
+    "message": "Включено у комісію",
+    "englishSource": "Included in fee"
+  },
+  "depositFlowRelayFee": {
+    "message": "Комісія за ретрансляцію",
+    "englishSource": "Relay fee"
+  },
+  "depositFlowRelayFeeEstimate": {
+    "message": "Орієнтовна комісія за ретрансляцію",
+    "englishSource": "Estimated relay fee"
+  },
+  "depositFlowRelayFeeLimit": {
+    "message": "Максимальна комісія за ретрансляцію",
+    "englishSource": "Maximum relay fee"
+  },
+  "depositFlowTokenGroupInBread": {
+    "message": "Депозит у Bread",
+    "englishSource": "Deposit in Bread"
+  },
+  "depositFlowTokenGroupPortal": {
+    "message": "На порталі Bridge",
+    "englishSource": "On the bridge portal"
+  },
+  "depositFlowTokenGroupNotYet": {
+    "message": "Поки що недоступно",
+    "englishSource": "Not available yet"
+  },
+  "depositFlowTokenArrivesAs": {
+    "message": "Надходить як $token$",
+    "englishSource": "Arrives as $token$",
+    "placeholders": {
+      "token": {
+        "content": "$1"
+      }
+    }
+  },
+  "depositFlowTokenOpensPortal": {
+    "message": "Відкриває bridge.miden.xyz",
+    "englishSource": "Opens bridge.miden.xyz"
+  },
+  "depositFlowTokenNoRoute": {
+    "message": "Відсутність маршруту в режимі реального часу",
+    "englishSource": "No live route"
+  },
+  "depositFlowTokenPortalTag": {
+    "message": "Портал",
+    "englishSource": "Portal"
+  },
+  "depositFlowTokenOnNetworkArrivesAs": {
+    "message": "У мережі $network$ надходить як $token$",
+    "englishSource": "On $network$, arrives as $token$",
+    "placeholders": {
+      "network": {
+        "content": "$1"
+      },
+      "token": {
+        "content": "$2"
+      }
+    }
+  },
+  "depositFlowTokenNoMatch": {
+    "message": "Жоден токен чи мережа не відповідає запиту «$query$».",
+    "englishSource": "No token or network matches \"$query$\".",
+    "placeholders": {
+      "query": {
+        "content": "$1"
+      }
+    }
+  },
+  "depositFlowRouteAgglayer": {
+    "message": "Agglayer",
+    "englishSource": "Agglayer"
+  },
+  "depositFlowRouteEpoch": {
+    "message": "Епоха",
+    "englishSource": "Epoch"
+  },
+  "depositFlowRouteCircle": {
+    "message": "Circle xReserve",
+    "englishSource": "Circle xReserve"
+  },
+  "depositFlowNearRoute": {
+    "message": "NEAR Intents",
+    "englishSource": "NEAR Intents"
+  },
+  "depositFlowNearArrives": {
+    "message": "2–3 хвилини",
+    "englishSource": "2 to 3 minutes"
+  },
+  "depositFlowNearGasIncluded": {
+    "message": "Включено у комісію",
+    "englishSource": "Included in fee"
+  },
+  "depositFlowUnavailableTitle": {
+    "message": "Депозит недоступний",
+    "englishSource": "Deposit isn't available"
+  },
+  "depositFlowUnavailableOff": {
+    "message": "Депозити з інших мереж у цій мережі поки що недоступні.",
+    "englishSource": "Deposits from other networks aren't available on this network yet."
+  },
+  "depositFlowUnavailableNoAddress": {
+    "message": "Цей рахунок не має адреси для депозитів, тому поки що не може приймати депозити з інших мереж.",
+    "englishSource": "This account has no deposit address, so it can't receive deposits from other networks yet."
+  },
+  "depositFlowUnavailableDeduct": {
+    "message": "Внесення цього токена з цієї мережі поки що не підтримується.",
+    "englishSource": "Deposits of this token from this network aren't supported yet."
+  },
+  "depositFlowUnavailableUnreachable": {
+    "message": "Не вдається підключитися до сервісу поповнення рахунку. Спробуйте пізніше.",
+    "englishSource": "The deposit service can't be reached. Try again later."
+  },
+  "depositFlowAmountBelowFee": {
+    "message": "Комісія за переказ перевищує цю суму. Введіть більшу суму.",
+    "englishSource": "The bridge fee is more than this amount. Enter a larger amount."
+  },
+  "depositFlowTermsChanged": {
+    "message": "Комісія за переказ через міст зросла після вашої перевірки, тому ви отримаєте менше, ніж зазначено у вашій перевірці. Ваші кошти все ще знаходяться на вашій адресі депозиту. Поверніться та перевірте депозит ще раз.",
+    "englishSource": "The bridge fee went up after your review, so you would receive less than you reviewed. Your funds are still at your deposit address. Go back and review the deposit again."
+  },
+  "depositFlowChainNotServed": {
+    "message": "Послуга депозиту наразі не обслуговує $network$, тому цей депозит не може бути ініційований. Ваші кошти все ще знаходяться на вашій депозитній адресі.",
+    "englishSource": "The deposit service doesn't serve $network$ now, so this deposit can't start. Your funds are still at your deposit address.",
+    "placeholders": {
+      "network": {
+        "content": "$1"
+      }
+    }
+  },
+  "depositFlowArrivesAgglayer": {
+    "message": "Приблизно 30 хвилин",
+    "englishSource": "About 30 minutes"
+  },
+  "depositFlowArrivesEpoch": {
+    "message": "Приблизно 2 хвилини",
+    "englishSource": "About 2 minutes"
+  },
+  "depositFlowStartFailedTitle": {
+    "message": "Міст не запустився",
+    "englishSource": "The bridge did not start"
+  },
+  "depositFlowStartFailedBody": {
+    "message": "Ваші кошти все ще знаходяться на вашій депозитній адресі. Поверніться і спробуйте ще раз.",
+    "englishSource": "Your funds are still at your deposit address. Go back and try again."
+  },
+  "depositFlowStepDetected": {
+    "message": "Виявлено депозит",
+    "englishSource": "Deposit detected"
+  },
+  "depositFlowBridgingToMiden": {
+    "message": "Перехід на Miden",
+    "englishSource": "Bridging to Miden"
+  },
+  "depositFlowStepArrived": {
+    "message": "Прибуло в Bread",
+    "englishSource": "Arrived in Bread"
+  },
+  "depositFlowProcessingNote": {
+    "message": "Ви можете закрити це. Ми повідомимо вас, коли все буде готово.",
+    "englishSource": "You can close this. We'll notify you when it's done."
+  },
+  "depositFlowProcessingSlowNote": {
+    "message": "Цей процес займає приблизно 30 хвилин. Ви можете закрити це вікно. Ми повідомимо вас, коли все буде готово.",
+    "englishSource": "This route takes about 30 minutes. You can close this. We'll notify you when it's done."
+  },
+  "depositFlowArrivedTitle": {
+    "message": "Депозит надійшов",
+    "englishSource": "Deposit arrived"
+  },
+  "depositFlowDepositAgain": {
+    "message": "Знову внести депозит",
+    "englishSource": "Deposit again"
+  },
+  "authReasonPerpsWithdraw": {
+    "message": "Підтвердити вивід Perps",
+    "englishSource": "Confirm Perpetuals withdrawal"
+  },
+  "authReasonPerpsSpotSend": {
+    "message": "Підтвердити спот-переказ Perps",
+    "englishSource": "Confirm Perpetuals spot transfer"
+  },
+  "perps": {
+    "message": "Perps",
+    "englishSource": "Perps"
+  },
+  "perpsPositionsCount": {
+    "message": "$count$ відкр.",
+    "englishSource": "$count$ open",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsOpenPerps": {
+    "message": "Відкрити Perps",
+    "englishSource": "Open Perpetuals"
+  },
+  "perpsOnboardingTitle": {
+    "message": "Торгівля Perps",
+    "englishSource": "Trade Perpetuals"
+  },
+  "perpsOnboardingSubtitle": {
+    "message": "Плече до $maxLeverage$x на 100+ ринках на базі Hyperliquid L1.",
+    "englishSource": "Up to $maxLeverage$x leverage across 100+ markets powered by Hyperliquid L1.",
+    "placeholders": {
+      "maxleverage": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsOnboardingShieldedTitle": {
+    "message": "Приватне поповнення та окрема адреса",
+    "englishSource": "Shielded funding & unlinkable trading address"
+  },
+  "perpsOnboardingShieldedBody": {
+    "message": "Поповнюйте з Miden приватним USDCx на виділену торгову адресу, ізольовану від вашого Miden ID.",
+    "englishSource": "Fund from Miden with shielded USDCx into a dedicated trading address isolated from your Miden identity."
+  },
+  "perpsOnboardingActivationTitle": {
+    "message": "Разова комісія активації 1,00 $ USDC",
+    "englishSource": "One-time $1.00 USDC activation fee"
+  },
+  "perpsOnboardingActivationBody": {
+    "message": "HyperCore одноразово списує 1,00 $ USDC при першому поповненні маржі новою адресою.",
+    "englishSource": "HyperCore deducts a one-time $1.00 USDC fee the first time each trading address receives margin."
+  },
+  "perpsOnboardingRiskTitle": {
+    "message": "Високий ризик плеча",
+    "englishSource": "High leverage risk"
+  },
+  "perpsOnboardingRiskBody": {
+    "message": "Позиції з плечем можуть бути швидко ліквідовані при русі ринку проти вашої маржі.",
+    "englishSource": "Leveraged positions can be liquidated rapidly if the market moves against your margin."
+  },
+  "perpsOnboardingAcceptLabel": {
+    "message": "Я розумію ризики та разову комісію 1,00 $ за кожну нову торгову адресу.",
+    "englishSource": "I understand the risks and the $1.00 activation fee per new trading address."
+  },
+  "perpsOnboardingContinue": {
+    "message": "Почати торгівлю",
+    "englishSource": "Start Trading"
+  },
+  "perpsCloseOnlyTitle": {
+    "message": "Режим Тільки Закриття",
+    "englishSource": "Close-Only Safe Mode"
+  },
+  "perpsCloseOnlyBody": {
+    "message": "Нові угоди та депозити призупинені. Ви можете скасовувати ордери, закривати позиції та виводити кошти.",
+    "englishSource": "New trades and deposits are paused in your region or by configuration. You can cancel open orders, close positions, and withdraw funds."
+  },
+  "perpsTotalEquity": {
+    "message": "Загальний капітал",
+    "englishSource": "Total Equity"
+  },
+  "perpsMarginUsed": {
+    "message": "Викор. маржа",
+    "englishSource": "Margin Used"
+  },
+  "perpsWithdrawable": {
+    "message": "Доступно до виводу",
+    "englishSource": "Withdrawable"
+  },
+  "perpsSpotUsdc": {
+    "message": "Спот USDC",
+    "englishSource": "Spot USDC"
+  },
+  "perpsDeposit": {
+    "message": "Внести",
+    "englishSource": "Deposit"
+  },
+  "perpsWithdraw": {
+    "message": "Вивести",
+    "englishSource": "Withdraw"
+  },
+  "perpsHistory": {
+    "message": "Історія",
+    "englishSource": "History"
+  },
+  "perpsOpenPositions": {
+    "message": "Відкриті позиції",
+    "englishSource": "Open Positions"
+  },
+  "perpsOpenOrders": {
+    "message": "Активні ордери",
+    "englishSource": "Open Orders"
+  },
+  "perpsOpenOrdersCount": {
+    "message": "$count$ активних ордерів",
+    "englishSource": "$count$ Open Orders",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsNoOpenOrders": {
+    "message": "Немає активних ордерів",
+    "englishSource": "No open orders"
+  },
+  "perpsCancelOrder": {
+    "message": "Скасувати",
+    "englishSource": "Cancel"
+  },
+  "perpsCancelOrderFailed": {
+    "message": "Не вдалося скасувати ордер",
+    "englishSource": "Could not cancel order"
+  },
+  "perpsReduceOnlyTag": {
+    "message": "Тільки зменшення",
+    "englishSource": "Reduce-Only"
+  },
+  "perpsMarkets": {
+    "message": "Ринки",
+    "englishSource": "Markets"
+  },
+  "perpsMarketFilterAll": {
+    "message": "Усі",
+    "englishSource": "All"
+  },
+  "perpsMarketFilterVolume": {
+    "message": "Обсяг",
+    "englishSource": "Volume"
+  },
+  "perpsMarketFilterFunding": {
+    "message": "Фандинг",
+    "englishSource": "Funding"
+  },
+  "perpsSearchMarkets": {
+    "message": "Пошук ринків",
+    "englishSource": "Search markets"
+  },
+  "perpsNoMarketsMatch": {
+    "message": "Відповідні ринки не знайдено.",
+    "englishSource": "No markets match your search."
+  },
+  "perpsStaleFeedBanner": {
+    "message": "Ціни застаріли. Нові позиції призупинено.",
+    "englishSource": "Live price feed is delayed. New position opens are paused."
+  },
+  "perpsLong": {
+    "message": "Лонг",
+    "englishSource": "Long"
+  },
+  "perpsShort": {
+    "message": "Шорт",
+    "englishSource": "Short"
+  },
+  "perpsDistanceToLiq": {
+    "message": "$pct$% до лікв.",
+    "englishSource": "$pct$% to liq",
+    "placeholders": {
+      "pct": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsNoLiqRisk": {
+    "message": "Без риз. лікв.",
+    "englishSource": "No liq risk"
+  },
+  "perpsHealthAriaLabel": {
+    "message": "Стан маржі позиції",
+    "englishSource": "Position liquidation health"
+  },
+  "perpsSettingsTitle": {
+    "message": "Налаштування Perps",
+    "englishSource": "Perps Settings"
+  },
+  "perpsSettingsButton": {
+    "message": "Налаштування Perps",
+    "englishSource": "Perps settings"
+  },
+  "perpsProModeLabel": {
+    "message": "Про-режим",
+    "englishSource": "Pro Mode"
+  },
+  "perpsProModeDescription": {
+    "message": "Свічки, книга ордерів L2, ліміт/стоп-ордери та TIF.",
+    "englishSource": "Show candlesticks, L2 order book, limit/stop orders, and TIF controls."
+  },
+  "perpsSlippageLabel": {
+    "message": "Макс. проковзування",
+    "englishSource": "Default Max Slippage"
+  },
+  "perpsBuilderFeeLabel": {
+    "message": "Комісія Builder гаманця",
+    "englishSource": "Wallet Builder Fee"
+  },
+  "perpsBuilderFeeValue": {
+    "message": "$bps$ bps",
+    "englishSource": "$bps$ bps",
+    "placeholders": {
+      "bps": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsRecoveryLinkTitle": {
+    "message": "Відновлення адрес",
+    "englishSource": "Address Recovery"
+  },
+  "perpsRecoveryLinkSubtitle": {
+    "message": "Сканувати детерміновані адреси на наявність коштів.",
+    "englishSource": "Scan deterministic trading addresses for existing funds."
+  },
+  "perpsTradingAddressTitle": {
+    "message": "Торгові адреси",
+    "englishSource": "Trading Addresses"
+  },
+  "perpsSwitchAddressLabel": {
+    "message": "Змінити торгову адресу",
+    "englishSource": "Switch trading address"
+  },
+  "perpsDefaultAddressName": {
+    "message": "Торгова адреса #$num$",
+    "englishSource": "Trading Address #$num$",
+    "placeholders": {
+      "num": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsActivatedBadge": {
+    "message": "Активна",
+    "englishSource": "Activated"
+  },
+  "perpsUnactivatedBadge": {
+    "message": "Нова · 1 $",
+    "englishSource": "New · $1 init fee"
+  },
+  "perpsRenameAddress": {
+    "message": "Переймен.",
+    "englishSource": "Rename"
+  },
+  "perpsSaveAlias": {
+    "message": "Зберегти",
+    "englishSource": "Save"
+  },
+  "perpsAliasPlaceholder": {
+    "message": "Назва адреси",
+    "englishSource": "Address nickname"
+  },
+  "perpsCreateAddress": {
+    "message": "Створити адресу",
+    "englishSource": "Create New Address"
+  },
+  "perpsCreateAddressCapReached": {
+    "message": "Вже 5 порожніх адрес поспіль. Поповніть одну перед створенням.",
+    "englishSource": "You already have 5 consecutive unfunded addresses. Fund one before creating more."
+  },
+  "perpsCreateWarningTitle": {
+    "message": "Комісія активації HyperCore 1,00 $",
+    "englishSource": "HyperCore $1.00 Activation Fee"
+  },
+  "perpsCreateWarningBody": {
+    "message": "Нова адреса розділяє позиції в мережі, але HyperCore бере разово 1,00 $ USDC при першому депозиті. Активовані адреси мають 0 $ комісії.",
+    "englishSource": "A new trading address keeps positions unlinkable on-chain, but HyperCore charges a one-time 1.00 USDC fee on its first deposit. Already-activated addresses have no init fee."
+  },
+  "perpsCreateWarningConfirm": {
+    "message": "Створити (1,00 $ при 1-му вводі)",
+    "englishSource": "Create ($1.00 first deposit)"
+  },
+  "perpsCancel": {
+    "message": "Скасувати",
+    "englishSource": "Cancel"
+  },
+  "perpsStatusLiquidated": {
+    "message": "Ліквідовано",
+    "englishSource": "Liquidated"
+  },
+  "perpsStatusRejected": {
+    "message": "Відхилено",
+    "englishSource": "Rejected"
+  },
+  "perpsStatusTriggered": {
+    "message": "Спрацювало",
+    "englishSource": "Triggered"
+  },
+  "perpsFundingQuoteFailed": {
+    "message": "Не вдалося отримати котирування.",
+    "englishSource": "Could not fetch a funding quote. Try again."
+  },
+  "perpsFundingSubmitFailed": {
+    "message": "Не вдалося надіслати поповнення.",
+    "englishSource": "Funding transfer could not be submitted."
+  },
+  "perpsOrderSubmitFailed": {
+    "message": "Не вдалося надіслати ордер. Перевірте маржу.",
+    "englishSource": "Could not submit order. Check margin and try again."
+  },
+  "perpsOrderValidationError": {
+    "message": "Перевірте параметри ордера.",
+    "englishSource": "Check your order parameters before submitting."
+  },
+  "perpsPositionActionFailed": {
+    "message": "Не вдалося оновити позицію.",
+    "englishSource": "Could not update position. Try again."
+  },
+  "perpsRecoveryFailed": {
+    "message": "Помилка сканування адрес.",
+    "englishSource": "Address scan failed. Try again."
+  },
+  "perpsWithdrawFailed": {
+    "message": "Помилка виводу. Спробуйте знову.",
+    "englishSource": "Withdrawal failed. Try again."
+  },
+  "perpsErrorInvalidTakeProfit": {
+    "message": "Take Profit має бути додатним.",
+    "englishSource": "Take Profit must be a positive price."
+  },
+  "perpsErrorTpAboveEntryRequired": {
+    "message": "Для Лонга Take Profit має перевищувати ціну входу.",
+    "englishSource": "Take Profit must be above entry price for a Long."
+  },
+  "perpsErrorTpBelowEntryRequired": {
+    "message": "Для Шорта Take Profit має бути нижчим за вхід.",
+    "englishSource": "Take Profit must be below entry price for a Short."
+  },
+  "perpsErrorInvalidStopLoss": {
+    "message": "Stop Loss має бути додатним.",
+    "englishSource": "Stop Loss must be a positive price."
+  },
+  "perpsErrorSlBelowEntryRequired": {
+    "message": "Для Лонга Stop Loss має бути нижчим за вхід.",
+    "englishSource": "Stop Loss must be below entry price for a Long."
+  },
+  "perpsErrorSlAboveEntryRequired": {
+    "message": "Для Шорта Stop Loss має перевищувати вхід.",
+    "englishSource": "Stop Loss must be above entry price for a Short."
+  },
+  "perpsErrorSlPastLiquidation": {
+    "message": "Увага: Stop Loss за ціною ліквідації може не спрацювати вчасно.",
+    "englishSource": "Warning: Stop Loss is past your estimated liquidation price and may not trigger before liquidation."
+  },
+  "perpsMarketTitle": {
+    "message": "$coin$-USD",
+    "englishSource": "$coin$-USD",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsMarkPrice": {
+    "message": "Марк.",
+    "englishSource": "Mark"
+  },
+  "perps24hChange": {
+    "message": "Зміна 24г",
+    "englishSource": "24h Change"
+  },
+  "perpsFundingRate": {
+    "message": "Фандинг / год",
+    "englishSource": "Funding / hr"
+  },
+  "perpsOpenInterest": {
+    "message": "Відкр. інтерес",
+    "englishSource": "Open Interest"
+  },
+  "perpsChartTab": {
+    "message": "Графік",
+    "englishSource": "Chart"
+  },
+  "perpsOrderBookTab": {
+    "message": "Книга L2",
+    "englishSource": "Order Book"
+  },
+  "perpsPriceColumn": {
+    "message": "Ціна",
+    "englishSource": "Price"
+  },
+  "perpsSizeColumn": {
+    "message": "Розмір",
+    "englishSource": "Size"
+  },
+  "perpsSpreadLabel": {
+    "message": "Спред",
+    "englishSource": "Spread"
+  },
+  "perpsOrderBookEmpty": {
+    "message": "Немає даних книги ордерів.",
+    "englishSource": "No order book depth available."
+  },
+  "perpsChartEmpty": {
+    "message": "Немає історії цін.",
+    "englishSource": "No price history available."
+  },
+  "perpsChartLoading": {
+    "message": "Завантаження…",
+    "englishSource": "Loading chart…"
+  },
+  "perpsEntryLineLabel": {
+    "message": "Вхід",
+    "englishSource": "Entry"
+  },
+  "perpsLiqLineLabel": {
+    "message": "Лікв",
+    "englishSource": "Liq"
+  },
+  "perpsOpenLongCta": {
+    "message": "Лонг $coin$",
+    "englishSource": "Long $coin$",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsOpenShortCta": {
+    "message": "Шорт $coin$",
+    "englishSource": "Short $coin$",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsIntervalLabel": {
+    "message": "Інтервал",
+    "englishSource": "Chart interval"
+  },
+  "perpsInterval15m": {
+    "message": "15хв",
+    "englishSource": "15m"
+  },
+  "perpsInterval1h": {
+    "message": "1г",
+    "englishSource": "1h"
+  },
+  "perpsInterval4h": {
+    "message": "4г",
+    "englishSource": "4h"
+  },
+  "perpsInterval1d": {
+    "message": "1д",
+    "englishSource": "1d"
+  },
+  "perpsTradeTitle": {
+    "message": "Угода $coin$",
+    "englishSource": "Trade $coin$",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsOrderTypeMarket": {
+    "message": "Ринок",
+    "englishSource": "Market"
+  },
+  "perpsOrderTypeLimit": {
+    "message": "Ліміт",
+    "englishSource": "Limit"
+  },
+  "perpsOrderTypeStopMarket": {
+    "message": "Стоп-Рин",
+    "englishSource": "Stop Mkt"
+  },
+  "perpsOrderTypeStopLimit": {
+    "message": "Стоп-Лім",
+    "englishSource": "Stop Lmt"
+  },
+  "perpsMarginCross": {
+    "message": "Крос",
+    "englishSource": "Cross"
+  },
+  "perpsMarginIsolated": {
+    "message": "Ізольов.",
+    "englishSource": "Isolated"
+  },
+  "perpsOnlyIsolatedNotice": {
+    "message": "Цей ринок підтримує лише ізольовану маржу.",
+    "englishSource": "This market supports Isolated margin only."
+  },
+  "perpsLeverageLabel": {
+    "message": "Плече",
+    "englishSource": "Leverage"
+  },
+  "perpsLimitPriceLabel": {
+    "message": "Ліміт. ціна",
+    "englishSource": "Limit price"
+  },
+  "perpsTriggerPriceLabel": {
+    "message": "Тригер-ціна",
+    "englishSource": "Trigger price"
+  },
+  "perpsSizeLabel": {
+    "message": "Розмір ($coin$)",
+    "englishSource": "Size ($coin$)",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsSizePlaceholder": {
+    "message": "0.00",
+    "englishSource": "0.00"
+  },
+  "perpsTifLabel": {
+    "message": "Строк дії (TIF)",
+    "englishSource": "Time in force"
+  },
+  "perpsTifGtc": {
+    "message": "GTC",
+    "englishSource": "GTC"
+  },
+  "perpsTifIoc": {
+    "message": "IOC",
+    "englishSource": "IOC"
+  },
+  "perpsTifAlo": {
+    "message": "ALO",
+    "englishSource": "ALO"
+  },
+  "perpsReduceOnlyLabel": {
+    "message": "Тільки зменшення",
+    "englishSource": "Reduce-Only"
+  },
+  "perpsTpLabel": {
+    "message": "Take Profit (опц.)",
+    "englishSource": "Take Profit (optional)"
+  },
+  "perpsSlLabel": {
+    "message": "Stop Loss (опц.)",
+    "englishSource": "Stop Loss (optional)"
+  },
+  "perpsPricePlaceholder": {
+    "message": "0.00",
+    "englishSource": "0.00"
+  },
+  "perpsAvailableMargin": {
+    "message": "Доступно: $amount$",
+    "englishSource": "Available: $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsMinNotionalError": {
+    "message": "Мін. обсяг ордера — $min$ USDC.",
+    "englishSource": "Minimum order notional is $min$ USDC.",
+    "placeholders": {
+      "min": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsInsufficientMarginTitle": {
+    "message": "Недостатньо маржі",
+    "englishSource": "Not enough margin"
+  },
+  "perpsInsufficientMarginBody": {
+    "message": "Потрібно $required$ USDC маржі.",
+    "englishSource": "This order requires $required$ USDC in margin.",
+    "placeholders": {
+      "required": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsQuickFundCta": {
+    "message": "Поповнити з Miden",
+    "englishSource": "Fund from Miden"
+  },
+  "perpsUnactivatedFeeNotice": {
+    "message": "Перший депозит на цю адресу списує 1,00 $ USDC активації HyperCore.",
+    "englishSource": "First deposit to this trading address deducts a $1.00 USDC HyperCore activation fee."
+  },
+  "perpsUnactivatedActivationShort": {
+    "message": "Включає -1,00 $ активації",
+    "englishSource": "Includes -$1.00 activation fee"
+  },
+  "perpsOneWayPreviewLabel": {
+    "message": "Підсумкова позиція",
+    "englishSource": "Net position after fill"
+  },
+  "perpsOneWayEffectOpen": {
+    "message": "Відкриє $side$ $size$ $coin$",
+    "englishSource": "Opens $side$ $size$ $coin$",
+    "placeholders": {
+      "side": {
+        "content": "$1"
+      },
+      "size": {
+        "content": "$2"
+      },
+      "coin": {
+        "content": "$3"
+      }
+    }
+  },
+  "perpsOneWayEffectIncrease": {
+    "message": "Збільшить $side$ до $size$ $coin$",
+    "englishSource": "Increases $side$ to $size$ $coin$",
+    "placeholders": {
+      "side": {
+        "content": "$1"
+      },
+      "size": {
+        "content": "$2"
+      },
+      "coin": {
+        "content": "$3"
+      }
+    }
+  },
+  "perpsOneWayEffectReduce": {
+    "message": "Зменшить до $size$ $coin$",
+    "englishSource": "Reduces position to $size$ $coin$",
+    "placeholders": {
+      "size": {
+        "content": "$1"
+      },
+      "coin": {
+        "content": "$2"
+      }
+    }
+  },
+  "perpsOneWayEffectClose": {
+    "message": "Повністю закриє позицію",
+    "englishSource": "Closes position completely"
+  },
+  "perpsOneWayEffectFlip": {
+    "message": "Розверне в $side$ $size$ $coin$",
+    "englishSource": "Flips to $side$ $size$ $coin$",
+    "placeholders": {
+      "side": {
+        "content": "$1"
+      },
+      "size": {
+        "content": "$2"
+      },
+      "coin": {
+        "content": "$3"
+      }
+    }
+  },
+  "perpsEstEntry": {
+    "message": "Розр. вхід",
+    "englishSource": "Est. Entry"
+  },
+  "perpsEstLiqPrice": {
+    "message": "Розр. лікв.",
+    "englishSource": "Est. Liq"
+  },
+  "perpsReqMargin": {
+    "message": "Потр. маржа",
+    "englishSource": "Req. Margin"
+  },
+  "perpsEstFee": {
+    "message": "Розр. ком.",
+    "englishSource": "Est. Fee"
+  },
+  "perpsSwipeLong": {
+    "message": "Свайп для Лонга",
+    "englishSource": "Swipe to Long"
+  },
+  "perpsSwipeShort": {
+    "message": "Свайп для Шорта",
+    "englishSource": "Swipe to Short"
+  },
+  "perpsSwipeSubmitting": {
+    "message": "Надсилання…",
+    "englishSource": "Submitting order…"
+  },
+  "perpsStaleOpenBlocked": {
+    "message": "Ціни застаріли. Нові угоди на паузі; зменшення доступне.",
+    "englishSource": "Price feed is delayed. New opens are paused; Reduce-Only closes remain active."
+  },
+  "perpsOrderPlaced": {
+    "message": "Ордер надіслано",
+    "englishSource": "Order submitted"
+  },
+  "perpsQuickFundTitle": {
+    "message": "Поповнити адресу",
+    "englishSource": "Fund Trading Address"
+  },
+  "perpsFundingRailNear": {
+    "message": "Miden USDCx -> HyperCore (NEAR 1Click)",
+    "englishSource": "Miden USDCx -> HyperCore (NEAR 1Click)"
+  },
+  "perpsFundingRailCctp": {
+    "message": "Miden USDCx -> Arbitrum (Circle CCTP)",
+    "englishSource": "Miden USDCx -> Arbitrum (Circle CCTP)"
+  },
+  "perpsFundingRailUnavailable": {
+    "message": "Маршрут не налаштовано.",
+    "englishSource": "No funding route is currently configured."
+  },
+  "perpsFundingAmountLabel": {
+    "message": "Сума (USDC)",
+    "englishSource": "Amount (USDC)"
+  },
+  "perpsFundingFeeRow": {
+    "message": "Комісія моста",
+    "englishSource": "Bridge fee"
+  },
+  "perpsFundingInitFeeRow": {
+    "message": "Комісія активації HyperCore",
+    "englishSource": "HyperCore activation fee"
+  },
+  "perpsFundingNetRow": {
+    "message": "Орієнт. маржа",
+    "englishSource": "Estimated trading margin"
+  },
+  "perpsFundingEtaRow": {
+    "message": "Очікуваний час",
+    "englishSource": "Estimated arrival"
+  },
+  "perpsFundingEtaSeconds": {
+    "message": "~$seconds$с",
+    "englishSource": "~$seconds$s",
+    "placeholders": {
+      "seconds": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsFundingConfirmCta": {
+    "message": "Внести $amount$ USDC",
+    "englishSource": "Deposit $amount$ USDC",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsFundingGoFullDeposit": {
+    "message": "Відкрити повний екран",
+    "englishSource": "Open full Deposit screen"
+  },
+  "perpsPositionTitle": {
+    "message": "Позиція $coin$",
+    "englishSource": "$coin$ Position",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsPositionSizeLabel": {
+    "message": "Розмір",
+    "englishSource": "Size"
+  },
+  "perpsEntryPriceLabel": {
+    "message": "Ціна входу",
+    "englishSource": "Entry price"
+  },
+  "perpsUnrealizedPnlLabel": {
+    "message": "Нереал. PnL",
+    "englishSource": "Unrealized PnL"
+  },
+  "perpsMarginLabel": {
+    "message": "Маржа",
+    "englishSource": "Margin"
+  },
+  "perpsFundingSinceOpen": {
+    "message": "Фандинг з відкриття",
+    "englishSource": "Funding since open"
+  },
+  "perpsSharePnlCta": {
+    "message": "Поділитися",
+    "englishSource": "Share PnL"
+  },
+  "perpsClosePositionCta": {
+    "message": "Закрити",
+    "englishSource": "Close Position"
+  },
+  "perpsReversePositionCta": {
+    "message": "Розвернути",
+    "englishSource": "Reverse"
+  },
+  "perpsEditTpSlCta": {
+    "message": "TP / SL",
+    "englishSource": "TP / SL"
+  },
+  "perpsAddRemoveMarginCta": {
+    "message": "Маржа",
+    "englishSource": "Margin"
+  },
+  "perpsPositionNotFound": {
+    "message": "Немає активної позиції по $coin$.",
+    "englishSource": "No active position for $coin$.",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsCloseDrawerTitle": {
+    "message": "Закрити $coin$",
+    "englishSource": "Close $coin$",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsCloseConfirmCta": {
+    "message": "Закрити $pct$% ($size$ $coin$)",
+    "englishSource": "Close $pct$% ($size$ $coin$)",
+    "placeholders": {
+      "pct": {
+        "content": "$1"
+      },
+      "size": {
+        "content": "$2"
+      },
+      "coin": {
+        "content": "$3"
+      }
+    }
+  },
+  "perpsMarginDrawerTitle": {
+    "message": "Маржа ($coin$)",
+    "englishSource": "Adjust Margin ($coin$)",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsMarginAddTab": {
+    "message": "Додати",
+    "englishSource": "Add"
+  },
+  "perpsMarginRemoveTab": {
+    "message": "Зняти",
+    "englishSource": "Remove"
+  },
+  "perpsMarginAmountLabel": {
+    "message": "Сума маржі (USDC)",
+    "englishSource": "Margin amount (USDC)"
+  },
+  "perpsMarginConfirmCta": {
+    "message": "Оновити маржу",
+    "englishSource": "Update Margin"
+  },
+  "perpsReverseDrawerTitle": {
+    "message": "Розвернути $coin$",
+    "englishSource": "Reverse $coin$ Position",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsReverseDescription": {
+    "message": "Закриває $size$ $coin$ та відкриває $size$ $coin$ у зворотному напрямку одним ордером.",
+    "englishSource": "Closes your $size$ $coin$ position and opens $size$ $coin$ in the opposite direction via one market order.",
+    "placeholders": {
+      "size": {
+        "content": "$3"
+      },
+      "coin": {
+        "content": "$4"
+      }
+    }
+  },
+  "perpsReverseBlockedCloseOnly": {
+    "message": "Розворот вимкнено в режимі Тільки Закриття.",
+    "englishSource": "Reversing positions is disabled in Close-Only Safe Mode."
+  },
+  "perpsReverseConfirmCta": {
+    "message": "Розвернути в $side$",
+    "englishSource": "Reverse to $side$",
+    "placeholders": {
+      "side": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsTpSlDrawerTitle": {
+    "message": "Змін. TP / SL ($coin$)",
+    "englishSource": "Edit TP / SL ($coin$)",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsTpSlConfirmCta": {
+    "message": "Зберегти TP / SL",
+    "englishSource": "Save TP / SL"
+  },
+  "perpsShareModalTitle": {
+    "message": "Картка PnL",
+    "englishSource": "Share Position PnL"
+  },
+  "perpsShareShowDollarLabel": {
+    "message": "Показати суму PnL у $",
+    "englishSource": "Show $ PnL amount"
+  },
+  "perpsShareDownloadCta": {
+    "message": "Завантажити PNG",
+    "englishSource": "Download PNG"
+  },
+  "perpsShareCopyCta": {
+    "message": "Копіювати",
+    "englishSource": "Copy Image"
+  },
+  "perpsShareCopied": {
+    "message": "Скопійовано",
+    "englishSource": "Copied image"
+  },
+  "perpsShareRoiLabel": {
+    "message": "ROE",
+    "englishSource": "ROE"
+  },
+  "perpsDepositTitle": {
+    "message": "Внести USDC",
+    "englishSource": "Deposit USDC"
+  },
+  "perpsDepositSelectAddress": {
+    "message": "Цільова торгова адреса",
+    "englishSource": "Destination trading address"
+  },
+  "perpsDepositConfirmCta": {
+    "message": "Надіслати депозит",
+    "englishSource": "Submit Deposit"
+  },
+  "perpsDepositSubmitted": {
+    "message": "Депозит надіслано",
+    "englishSource": "Deposit submitted"
+  },
+  "perpsWithdrawTitle": {
+    "message": "Вивести USDC",
+    "englishSource": "Withdraw USDC"
+  },
+  "perpsWithdrawAmountLabel": {
+    "message": "Сума виводу (USDC)",
+    "englishSource": "Withdraw amount (USDC)"
+  },
+  "perpsWithdrawMinError": {
+    "message": "Мін. вивід — $min$ USDC.",
+    "englishSource": "Minimum withdrawal is $min$ USDC.",
+    "placeholders": {
+      "min": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsWithdrawFeeNotice": {
+    "message": "HyperCore утримує фіксовану комісію 1,00 $ USDC в Arbitrum за вивід.",
+    "englishSource": "HyperCore charges a flat $1.00 USDC Arbitrum bridge fee per withdrawal."
+  },
+  "perpsWithdrawNetRow": {
+    "message": "Очікується (USDC)",
+    "englishSource": "Estimated arrival (USDC)"
+  },
+  "perpsWithdrawConfirmCta": {
+    "message": "Вивести $amount$ USDC",
+    "englishSource": "Withdraw $amount$ USDC",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsWithdrawSubmitted": {
+    "message": "Вивід надіслано",
+    "englishSource": "Withdrawal submitted"
+  },
+  "perpsTransferPerpSpotTitle": {
+    "message": "Переказ Perp <-> Спот",
+    "englishSource": "Transfer Perp <-> Spot"
+  },
+  "perpsTransferToSpotCta": {
+    "message": "На Спот ($amount$)",
+    "englishSource": "Move to Spot ($amount$)",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsTransferToPerpCta": {
+    "message": "Спот -> Perp ($amount$)",
+    "englishSource": "Move Spot -> Perp ($amount$)",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsSpotAvailableLabel": {
+    "message": "Спот USDC: $amount$",
+    "englishSource": "Spot USDC: $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsHistoryTitle": {
+    "message": "Історія Perps",
+    "englishSource": "Perps History"
+  },
+  "perpsHistoryTabFills": {
+    "message": "Угоди",
+    "englishSource": "Fills"
+  },
+  "perpsHistoryTabFunding": {
+    "message": "Фандинг",
+    "englishSource": "Funding"
+  },
+  "perpsHistoryTabOrders": {
+    "message": "Ордери",
+    "englishSource": "Orders"
+  },
+  "perpsHistoryTabTransfers": {
+    "message": "Перекази",
+    "englishSource": "Transfers"
+  },
+  "perpsHistoryEmpty": {
+    "message": "Активності ще немає.",
+    "englishSource": "No activity recorded yet."
+  },
+  "perpsHistoryFillFee": {
+    "message": "Ком.: $fee$",
+    "englishSource": "Fee: $fee$",
+    "placeholders": {
+      "fee": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsHistoryClosedPnl": {
+    "message": "Реаліз.: $pnl$",
+    "englishSource": "Realized: $pnl$",
+    "placeholders": {
+      "pnl": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsRecoveryTitle": {
+    "message": "Відновлення адрес",
+    "englishSource": "Trading Address Recovery"
+  },
+  "perpsRecoveryDescription": {
+    "message": "Сканує детерміновані адреси з лімітом розриву 5 на баланси HyperCore.",
+    "englishSource": "Scans deterministic addresses derived from your wallet key up to gap limit 5 for HyperCore balances or activation."
+  },
+  "perpsRecoveryRunScan": {
+    "message": "Запустити скан",
+    "englishSource": "Run Gap-Limit Scan"
+  },
+  "perpsRecoveryScanNext": {
+    "message": "Наступні 10",
+    "englishSource": "Scan next 10"
+  },
+  "perpsRecoveryScanning": {
+    "message": "Сканування…",
+    "englishSource": "Scanning addresses…"
+  },
+  "perpsRecoveryFoundCount": {
+    "message": "Знайдено активних адрес: $count$",
+    "englishSource": "Discovered $count$ activated addresses",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsRecoveryNoneFound": {
+    "message": "Активних адрес у цьому діапазоні не знайдено.",
+    "englishSource": "No activated trading addresses found in scanned range."
+  },
+  "perpsRecoveryScannedRange": {
+    "message": "Перевірено індекси 0 – $highest$",
+    "englishSource": "Scanned indices 0 – $highest$",
+    "placeholders": {
+      "highest": {
+        "content": "$1"
+      }
+    }
+  },
+  "perpsAlertUrgentTitle": {
+    "message": "Термінове сповіщення про позицію",
+    "englishSource": "Urgent position alert"
+  },
+  "perpsAlertCautionTitle": {
+    "message": "Попередження про стан позиції",
+    "englishSource": "Position health warning"
+  },
+  "perpsAlertMarginBody": {
+    "message": "Відкрийте Miden Wallet, щоб перевірити рівень маржі.",
+    "englishSource": "Open Miden Wallet to review margin health."
+  },
+  "perpsAlertFillTitle": {
+    "message": "Ордер виконано",
+    "englishSource": "Order executed"
+  },
+  "perpsAlertFillBody": {
+    "message": "Відкрийте Miden Wallet, щоб переглянути оновлену активність.",
+    "englishSource": "Open Miden Wallet to view updated activity."
+  },
+  "perpsNotificationChannelName": {
+    "message": "Сповіщення Perps",
+    "englishSource": "Perps Alerts"
+  },
+  "perpsNotificationChannelDescription": {
+    "message": "Приватні сповіщення про маржу та виконання ордерів",
+    "englishSource": "Privacy-preserving margin and order execution alerts"
+  },
+  "perpsUnavailableNoEvmKey": {
+    "message": "Perps недоступні для цього акаунта, оскільки він не має EVM-ключа.",
+    "englishSource": "Perps are unavailable for this account because it has no EVM key."
+  },
+  "perpsBurnerLoadFailed": {
+    "message": "Не вдалося завантажити торгові адреси Perps. Спробуйте ще раз.",
+    "englishSource": "Unable to load Perps trading addresses. Please try again."
+  },
+  "authReasonPredictionsSpotSend": {
+    "message": "Підтвердити Spot-переказ прогнозів",
+    "englishSource": "Confirm Predictions spot transfer"
+  },
+  "authReasonPredictionsWithdraw": {
+    "message": "Підтвердити виведення прогнозів",
+    "englishSource": "Confirm Predictions withdrawal"
+  },
+  "commandPredictions": {
+    "message": "Прогнози",
+    "englishSource": "Predict"
+  },
+  "predictions": {
+    "message": "Прогнози",
+    "englishSource": "Predictions"
+  },
+  "predictionsActivatedBadge": {
+    "message": "Активний",
+    "englishSource": "Active"
+  },
+  "predictionsActivationFeeRow": {
+    "message": "Комісія активації",
+    "englishSource": "Account activation fee"
+  },
+  "predictionsActiveAddressBadge": {
+    "message": "Active",
+    "englishSource": "Active"
+  },
+  "predictionsAlertFillBody": {
+    "message": "Відкрийте Miden Wallet для перегляду деталей.",
+    "englishSource": "Open Miden Wallet to review your outcome activity."
+  },
+  "predictionsAlertFillTitle": {
+    "message": "Ордер прогнозу оновлено",
+    "englishSource": "Prediction order updated"
+  },
+  "predictionsAlertSettledBody": {
+    "message": "Відкрийте Miden Wallet, щоб перевірити результат.",
+    "englishSource": "Open Miden Wallet to check your settled outcome."
+  },
+  "predictionsAlertSettledTitle": {
+    "message": "Ринок прогнозів розраховано",
+    "englishSource": "Prediction market settled"
+  },
+  "predictionsAllOutcomes": {
+    "message": "Усі результати",
+    "englishSource": "All outcomes"
+  },
+  "predictionsAvgEntry": {
+    "message": "Серед. вхід",
+    "englishSource": "Avg entry"
+  },
+  "predictionsAwaitingSweep": {
+    "message": "Завершення розрахунку...",
+    "englishSource": "Finalizing settlement..."
+  },
+  "predictionsBackToMarkets": {
+    "message": "Ринки",
+    "englishSource": "Markets"
+  },
+  "predictionsBelowMinNotionalError": {
+    "message": "Мінімальна сума ордера — $min$.",
+    "englishSource": "Minimum order value is $min$.",
+    "placeholders": {
+      "min": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsBookEmpty": {
+    "message": "Немає ліквідності в книзі",
+    "englishSource": "No order book liquidity yet"
+  },
+  "predictionsBookPrice": {
+    "message": "Ціна",
+    "englishSource": "Price"
+  },
+  "predictionsBookShares": {
+    "message": "Частки",
+    "englishSource": "Shares"
+  },
+  "predictionsBookSpread": {
+    "message": "Спред",
+    "englishSource": "Spread"
+  },
+  "predictionsBurnerLoadErrorBody": {
+    "message": "Не вдалося отримати акаунти прогнозів. Розблокуйте гаманець ще раз.",
+    "englishSource": "Could not derive isolated prediction trading accounts. Unlock again or use your recovery phrase."
+  },
+  "predictionsBurnerLoadErrorTitle": {
+    "message": "Рахунок недоступний",
+    "englishSource": "Trading account unavailable"
+  },
+  "predictionsBuy": {
+    "message": "Купити",
+    "englishSource": "Buy"
+  },
+  "predictionsBuyMoreCta": {
+    "message": "Докупити",
+    "englishSource": "Buy more"
+  },
+  "predictionsBuySide": {
+    "message": "Купити $side$",
+    "englishSource": "Buy $side$",
+    "placeholders": {
+      "side": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsCancelOrder": {
+    "message": "Скасувати",
+    "englishSource": "Cancel"
+  },
+  "predictionsCancelOrderFailed": {
+    "message": "Не вдалося скасувати ордер.",
+    "englishSource": "Could not cancel order."
+  },
+  "predictionsCashAvailableLabel": {
+    "message": "Доступно USDC",
+    "englishSource": "USDC balance ready to trade"
+  },
+  "predictionsCashAvailableWithAmount": {
+    "message": "Доступно $amount$",
+    "englishSource": "Available $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsCategoriesAria": {
+    "message": "Категорії ринків",
+    "englishSource": "Market categories"
+  },
+  "predictionsCategoryAll": {
+    "message": "Усі",
+    "englishSource": "All"
+  },
+  "predictionsCategoryCrypto": {
+    "message": "Крипто",
+    "englishSource": "Crypto"
+  },
+  "predictionsCategoryMacro": {
+    "message": "Макро",
+    "englishSource": "Macro"
+  },
+  "predictionsCategoryOther": {
+    "message": "Інше",
+    "englishSource": "Other"
+  },
+  "predictionsCategorySports": {
+    "message": "Спорт",
+    "englishSource": "Sports"
+  },
+  "predictionsCategoryWatchlist": {
+    "message": "Обране",
+    "englishSource": "Watchlist"
+  },
+  "predictionsChartEmpty": {
+    "message": "Ще немає історії цін",
+    "englishSource": "No price history yet"
+  },
+  "predictionsChartInsufficientHistory": {
+    "message": "Ще недостатньо інтервалів для побудови свічок",
+    "englishSource": "Not enough trading intervals to plot candlesticks yet"
+  },
+  "predictionsChartLoading": {
+    "message": "Завантаження графіка...",
+    "englishSource": "Loading chart..."
+  },
+  "predictionsCloseOnlyBadge": {
+    "message": "Лише закриття",
+    "englishSource": "Close-Only"
+  },
+  "predictionsCloseOnlyBannerBody": {
+    "message": "Нові депозити й покупки вимкнені у вашому регіоні. Продаж і виведення USDC доступні.",
+    "englishSource": "New deposits and buys are disabled in your region. You can sell positions and withdraw USDC anytime."
+  },
+  "predictionsCloseOnlyBannerTitle": {
+    "message": "Безпечний режим лише закриття",
+    "englishSource": "Close-Only Safe Mode"
+  },
+  "predictionsCloseOnlySellOnlyHint": {
+    "message": "Дозволено лише продаж наявних часток і виведення USDC.",
+    "englishSource": "Only selling existing outcome shares and withdrawing USDC are permitted."
+  },
+  "predictionsCostBasisLabel": {
+    "message": "Cost basis",
+    "englishSource": "Cost basis"
+  },
+  "predictionsCreateAddressButton": {
+    "message": "Створити нову адресу",
+    "englishSource": "Create fresh trading address"
+  },
+  "predictionsCreateAddressConfirmBody": {
+    "message": "Створює нову ізольовану торгову адресу для прогнозів.",
+    "englishSource": "Creates a new isolated prediction trading address derived from your wallet. No on-chain fee until funded."
+  },
+  "predictionsCreateAddressConfirmCta": {
+    "message": "Створити",
+    "englishSource": "Create"
+  },
+  "predictionsCreateAddressConfirmTitle": {
+    "message": "Нова торгова адреса?",
+    "englishSource": "New trading address?"
+  },
+  "predictionsCurrentValue": {
+    "message": "Поточна вартість",
+    "englishSource": "Current value"
+  },
+  "predictionsDefaultAddressName": {
+    "message": "Адреса №$num$",
+    "englishSource": "Address #$num$",
+    "placeholders": {
+      "num": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsDefaultResolutionDescription": {
+    "message": "Частки розраховуються в USDC за офіційними правилами Hyperliquid HIP-4.",
+    "englishSource": "Outcome shares settle in USDC based on official event resolution criteria on Hyperliquid HIP-4."
+  },
+  "predictionsDeposit": {
+    "message": "Поповнити",
+    "englishSource": "Deposit"
+  },
+  "predictionsDepositAmountLabel": {
+    "message": "Сума (USDC)",
+    "englishSource": "Amount (USDC)"
+  },
+  "predictionsDepositSpotFirstHint": {
+    "message": "Кошти зараховуються безпосередньо на спотовий баланс USDC.",
+    "englishSource": "Funds credit directly to your Spot USDC balance for immediate outcome share trading."
+  },
+  "predictionsDepositTitle": {
+    "message": "Поповнити USDC",
+    "englishSource": "Deposit USDC"
+  },
+  "predictionsDestinationAddress": {
+    "message": "Адреса призначення",
+    "englishSource": "Trading address"
+  },
+  "predictionsEmptyBookBody": {
+    "message": "Switch to Limit or try another outcome while the order book replenishes.",
+    "englishSource": "Switch to Limit or try another outcome while the order book replenishes."
+  },
+  "predictionsEmptyBookTitle": {
+    "message": "No liquidity available",
+    "englishSource": "No liquidity available"
+  },
+  "predictionsEstCost": {
+    "message": "Оцін. витрати",
+    "englishSource": "Est. cost"
+  },
+  "predictionsEstFillPrice": {
+    "message": "Оцін. ціна виконання",
+    "englishSource": "Est. fill price"
+  },
+  "predictionsEstProceeds": {
+    "message": "Оцін. надходження",
+    "englishSource": "Est. proceeds"
+  },
+  "predictionsEstUsdValue": {
+    "message": "≈ $amount$",
+    "englishSource": "≈ $amount$",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsEstimatedSpotCredit": {
+    "message": "Зарахування Spot USDC",
+    "englishSource": "Spot USDC credit"
+  },
+  "predictionsEventDetailTitle": {
+    "message": "Ринок",
+    "englishSource": "Market"
+  },
+  "predictionsExploreBadge": {
+    "message": "HIP-4",
+    "englishSource": "HIP-4"
+  },
+  "predictionsExploreLiveBadge": {
+    "message": "Наживо",
+    "englishSource": "Live"
+  },
+  "predictionsExploreLiveMarketsSubtitle": {
+    "message": "$count$ активних ринків",
+    "englishSource": "$count$ live outcome markets ready to trade",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsExploreOpenCta": {
+    "message": "Відкрити",
+    "englishSource": "Open"
+  },
+  "predictionsExploreSubtitle": {
+    "message": "Контракти подій і ймовірності",
+    "englishSource": "Event contracts & live probabilities"
+  },
+  "predictionsExploreSubtitleShort": {
+    "message": "Торгуйте подіями наживо",
+    "englishSource": "Trade live event odds"
+  },
+  "predictionsFeedStaleBody": {
+    "message": "Оновлення цін призупинено. Триває перепідключення.",
+    "englishSource": "Live price updates paused. Reconnecting automatically before allowing new trades."
+  },
+  "predictionsFeedStaleTitle": {
+    "message": "Перепідключення потоку",
+    "englishSource": "Reconnecting live odds"
+  },
+  "predictionsFinalSettlementPrice": {
+    "message": "Фінальна ціна розрахунку",
+    "englishSource": "Final settlement price"
+  },
+  "predictionsFundingFeeRow": {
+    "message": "Оціночна комісія",
+    "englishSource": "Estimated fee"
+  },
+  "predictionsFundingQuoteFailed": {
+    "message": "Не вдалося отримати оцінку переказу.",
+    "englishSource": "Could not fetch a funding quote. Try again."
+  },
+  "predictionsFundingRailCctp": {
+    "message": "Міст USDC Arbitrum",
+    "englishSource": "Arbitrum USDC Bridge"
+  },
+  "predictionsFundingRailLabel": {
+    "message": "Канал переказу",
+    "englishSource": "Funding rail"
+  },
+  "predictionsFundingRailNear": {
+    "message": "Миттєвий Spot USDC",
+    "englishSource": "Instant Spot USDC (NEAR)"
+  },
+  "predictionsFundingSubmitFailed": {
+    "message": "Не вдалося надіслати переказ.",
+    "englishSource": "Funding transfer could not be submitted."
+  },
+  "predictionsHighSlippageBody": {
+    "message": "Відхилення від середньої ціни становить $pct$%.",
+    "englishSource": "Estimated fill deviates by $pct$% from mid price. Consider a limit order.",
+    "placeholders": {
+      "pct": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsHighSlippageTitle": {
+    "message": "Попередження про прослизання",
+    "englishSource": "Price impact notice"
+  },
+  "predictionsHistoryEmpty": {
+    "message": "Поки немає операцій",
+    "englishSource": "No prediction activity yet"
+  },
+  "predictionsHistoryTabTrades": {
+    "message": "Угоди",
+    "englishSource": "Trades"
+  },
+  "predictionsHistoryTabTransfers": {
+    "message": "Перекази",
+    "englishSource": "Transfers"
+  },
+  "predictionsHistoryTitle": {
+    "message": "Історія",
+    "englishSource": "History"
+  },
+  "predictionsHoldingBannerTitle": {
+    "message": "У вас $shares$ часток $side$",
+    "englishSource": "You hold $shares$ $side$ shares",
+    "placeholders": {
+      "shares": {
+        "content": "$1"
+      },
+      "side": {
+        "content": "$2"
+      }
+    }
+  },
+  "predictionsImpliedValue": {
+    "message": "Імпліцитне значення",
+    "englishSource": "Implied value"
+  },
+  "predictionsInsufficientSharesError": {
+    "message": "Перевищує доступні частки.",
+    "englishSource": "Exceeds available shares."
+  },
+  "predictionsInsufficientSpotBody": {
+    "message": "Потрібно $needed$, доступно на споті $available$.",
+    "englishSource": "Order requires $needed$, Spot USDC balance is $available$.",
+    "placeholders": {
+      "needed": {
+        "content": "$1"
+      },
+      "available": {
+        "content": "$2"
+      }
+    }
+  },
+  "predictionsInsufficientSpotTitle": {
+    "message": "Недостатньо Spot USDC",
+    "englishSource": "Insufficient Spot USDC"
+  },
+  "predictionsInsufficientWalletUsdc": {
+    "message": "Exceeds available wallet USDC balance.",
+    "englishSource": "Exceeds available wallet USDC balance."
+  },
+  "predictionsInvalidLimitPrice": {
+    "message": "Введіть лімітну ціну від $min$ до $max$.",
+    "englishSource": "Enter a limit price between $min$ and $max$.",
+    "placeholders": {
+      "min": {
+        "content": "$1"
+      },
+      "max": {
+        "content": "$2"
+      }
+    }
+  },
+  "predictionsLimitPriceCents": {
+    "message": "Лімітна ціна (¢)",
+    "englishSource": "Limit price (cents)"
+  },
+  "predictionsLowDepthBody": {
+    "message": "У книзі ордерів видно лише $filled$ часток.",
+    "englishSource": "Only $filled$ shares visible at top book levels. Remainder may wait or cancel.",
+    "placeholders": {
+      "filled": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsLowDepthTitle": {
+    "message": "Низька глибина книги",
+    "englishSource": "Thin order book depth"
+  },
+  "predictionsManagePosition": {
+    "message": "Керувати позицією",
+    "englishSource": "Manage position"
+  },
+  "predictionsMarkPrice": {
+    "message": "Ринкова ціна",
+    "englishSource": "Mark price"
+  },
+  "predictionsMarketsEmpty": {
+    "message": "Ринків не знайдено",
+    "englishSource": "No matching markets"
+  },
+  "predictionsMarketsHeading": {
+    "message": "Ринки ($count$)",
+    "englishSource": "Markets ($count$)",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsMarketsLoadErrorBody": {
+    "message": "Не вдалося завантажити котирування ринків.",
+    "englishSource": "Could not reach market quotes right now."
+  },
+  "predictionsMarketsLoadErrorTitle": {
+    "message": "Помилка завантаження ринків",
+    "englishSource": "Unable to load markets"
+  },
+  "predictionsMaxPayout": {
+    "message": "Макс. виплата",
+    "englishSource": "Max payout"
+  },
+  "predictionsMaxReservation": {
+    "message": "Макс. резерв",
+    "englishSource": "Max reservation"
+  },
+  "predictionsMaxReservationHint": {
+    "message": "Includes $pct$% slippage buffer and any fee reserve; unused funds stay in Spot USDC.",
+    "englishSource": "Includes $pct$% slippage buffer and any fee reserve; unused funds stay in Spot USDC.",
+    "placeholders": {
+      "pct": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsMoreOutcomes": {
+    "message": "+$count$ інших результатів",
+    "englishSource": "+$count$ more outcomes",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsMoreOutcomesOne": {
+    "message": "Ще 1 результат",
+    "englishSource": "+1 more outcome"
+  },
+  "predictionsNo": {
+    "message": "Ні",
+    "englishSource": "No"
+  },
+  "predictionsNoActivePosition": {
+    "message": "Немає активних часток",
+    "englishSource": "No active shares"
+  },
+  "predictionsNoOpenOrders": {
+    "message": "Немає відкритих ордерів",
+    "englishSource": "No open orders"
+  },
+  "predictionsNotificationChannelDescription": {
+    "message": "Приватні сповіщення про ордери та розрахунки",
+    "englishSource": "Privacy-preserving outcome settlement and order alerts"
+  },
+  "predictionsNotificationChannelName": {
+    "message": "Сповіщення прогнозів",
+    "englishSource": "Prediction Alerts"
+  },
+  "predictionsOnboardingAcceptLabel": {
+    "message": "Я розумію ризики та правила розрахунку прогнозів",
+    "englishSource": "I understand prediction outcome risks and settlement rules"
+  },
+  "predictionsOnboardingContinue": {
+    "message": "Погодитись і продовжити",
+    "englishSource": "Agree & continue"
+  },
+  "predictionsOnboardingIsolatedBody": {
+    "message": "Угоди виконуються через ізольовану адресу для збереження приватності.",
+    "englishSource": "Trades route through a separate, wallet-derived trading address so your main Miden account remains unlinked."
+  },
+  "predictionsOnboardingIsolatedTitle": {
+    "message": "Приватний ізольований рахунок",
+    "englishSource": "Private isolated trading account"
+  },
+  "predictionsOnboardingRequiredBody": {
+    "message": "Підтвердіть ознайомлення з ризиками перед першою покупкою.",
+    "englishSource": "Review and accept the short predictions risk notice once before placing a buy order."
+  },
+  "predictionsOnboardingRequiredTitle": {
+    "message": "Потрібне підтвердження ризиків",
+    "englishSource": "Risk acceptance required"
+  },
+  "predictionsOnboardingRiskBody": {
+    "message": "Акції подій приносять від 0,00 до 1,00 USDC під час розрахунку, і ви можете втратити всю суму покупки.",
+    "englishSource": "Event shares pay 0.00 to 1.00 USDC at resolution and you can lose your entire purchase amount."
+  },
+  "predictionsOnboardingRiskTitle": {
+    "message": "Повідомлення про ризики",
+    "englishSource": "Outcome risk disclosure"
+  },
+  "predictionsOnboardingSettlementBody": {
+    "message": "На ринках торгують цілими частками від 0,01 до 0,99 USDC, а розрахунки здійснюються автоматично в Spot USDC.",
+    "englishSource": "Markets trade in integer shares from 0.01 to 0.99 USDC and settle automatically in Spot USDC."
+  },
+  "predictionsOnboardingSettlementTitle": {
+    "message": "Розрахунок у Spot USDC",
+    "englishSource": "Spot USDC settlement"
+  },
+  "predictionsOnboardingSubtitle": {
+    "message": "Підтвердьте один раз перед поповненням чи покупкою.",
+    "englishSource": "Confirm once before depositing USDC or placing your first buy."
+  },
+  "predictionsOnboardingTitle": {
+    "message": "Enable predictions",
+    "englishSource": "Enable predictions"
+  },
+  "predictionsOpenBurnerCta": {
+    "message": "Обрати",
+    "englishSource": "Use"
+  },
+  "predictionsOpenOrdersChip": {
+    "message": "$count$ відкр.",
+    "englishSource": "$count$ open",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsOpenOrdersTitle": {
+    "message": "Відкриті ордери",
+    "englishSource": "Open orders"
+  },
+  "predictionsOrderBookTab": {
+    "message": "Книга ордерів",
+    "englishSource": "Order book"
+  },
+  "predictionsOrderLimit": {
+    "message": "Ліміт",
+    "englishSource": "Limit"
+  },
+  "predictionsOrderMarket": {
+    "message": "Ринок",
+    "englishSource": "Market"
+  },
+  "predictionsOrderSubmitFailed": {
+    "message": "Не вдалося надіслати ордер. Перевірте баланс.",
+    "englishSource": "Could not submit order. Check balance and try again."
+  },
+  "predictionsOrderTitle": {
+    "message": "Створити ордер",
+    "englishSource": "Place order"
+  },
+  "predictionsOrderValidationError": {
+    "message": "Перевірте деталі ордера перед відправкою.",
+    "englishSource": "Check your order details before submitting."
+  },
+  "predictionsOutcomeFallbackTitle": {
+    "message": "Результат №$id$",
+    "englishSource": "Outcome #$id$",
+    "placeholders": {
+      "id": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsOutcomeNotFound": {
+    "message": "Контракт не знайдено",
+    "englishSource": "Outcome contract not found"
+  },
+  "predictionsOutcomeResolved": {
+    "message": "Розраховано",
+    "englishSource": "Resolved"
+  },
+  "predictionsOutcomeWon": {
+    "message": "Виграш",
+    "englishSource": "Won"
+  },
+  "predictionsOutcomesCount": {
+    "message": "$count$ результатів",
+    "englishSource": "$count$ outcomes",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsOutcomesCountOne": {
+    "message": "1 результат",
+    "englishSource": "1 outcome"
+  },
+  "predictionsPayoutOnWin": {
+    "message": "Виплата за виграшу",
+    "englishSource": "Payout if right"
+  },
+  "predictionsPendingTransfers": {
+    "message": "Активні перекази",
+    "englishSource": "Active transfers"
+  },
+  "predictionsPortfolioValue": {
+    "message": "Баланс прогнозів",
+    "englishSource": "Predictions balance"
+  },
+  "predictionsPositionActionFailed": {
+    "message": "Не вдалося оновити частки.",
+    "englishSource": "Could not update shares. Try again."
+  },
+  "predictionsPositionDetailTitle": {
+    "message": "Позиція",
+    "englishSource": "Position"
+  },
+  "predictionsPositionsCount": {
+    "message": "$count$ позицій",
+    "englishSource": "$count$ positions",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsPositionsCountOne": {
+    "message": "1 позиція",
+    "englishSource": "1 position"
+  },
+  "predictionsRealizedPnlLabel": {
+    "message": "Net P&L",
+    "englishSource": "Net P&L"
+  },
+  "predictionsRecoveryDescription": {
+    "message": "Сканує похідні адреси для пошуку USDC і часток.",
+    "englishSource": "Scan wallet-derived isolated prediction addresses for USDC or outcome shares."
+  },
+  "predictionsRecoveryFailed": {
+    "message": "Не вдалося просканувати адреси.",
+    "englishSource": "Address scan failed. Try again."
+  },
+  "predictionsRecoveryLinkTitle": {
+    "message": "Сканувати баланси прогнозів",
+    "englishSource": "Scan predictions balances"
+  },
+  "predictionsRecoveryNoneFound": {
+    "message": "Адрес із коштами не знайдено",
+    "englishSource": "No funded prediction addresses found in this range"
+  },
+  "predictionsRecoveryScanButton": {
+    "message": "Сканувати адреси",
+    "englishSource": "Scan addresses"
+  },
+  "predictionsRecoveryScanMore": {
+    "message": "Сканувати далі",
+    "englishSource": "Scan next batch"
+  },
+  "predictionsRecoveryScannedRange": {
+    "message": "Scanned addresses #1–$count$",
+    "englishSource": "Scanned addresses #1–$count$",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsRecoveryTitle": {
+    "message": "Відновлення прогнозів",
+    "englishSource": "Predictions recovery"
+  },
+  "predictionsRenameAddressAria": {
+    "message": "Перейменувати адресу",
+    "englishSource": "Rename trading address"
+  },
+  "predictionsResolutionRulesTitle": {
+    "message": "Правила розрахунку",
+    "englishSource": "Resolution rules"
+  },
+  "predictionsReviewTermsCta": {
+    "message": "Прийняти",
+    "englishSource": "Accept"
+  },
+  "predictionsRulesTab": {
+    "message": "Правила",
+    "englishSource": "Rules"
+  },
+  "predictionsScalarBreakeven": {
+    "message": "Скалярний рівень",
+    "englishSource": "Implied scalar level"
+  },
+  "predictionsScalarChartUnitHint": {
+    "message": "0–100¢ · $low$–$high$",
+    "englishSource": "0–100¢ · $low$–$high$",
+    "placeholders": {
+      "low": {
+        "content": "$1"
+      },
+      "high": {
+        "content": "$2"
+      }
+    }
+  },
+  "predictionsScalarFormulaNote": {
+    "message": "Скалярна частка: (Фінал - $low$) / ($high$ - $low$).",
+    "englishSource": "Scalar payout fraction equals clamped (Final - $low$) / ($high$ - $low$).",
+    "placeholders": {
+      "low": {
+        "content": "$3"
+      },
+      "high": {
+        "content": "$2"
+      }
+    }
+  },
+  "predictionsScalarRangeLabel": {
+    "message": "Скалярний діапазон: від $low$ до $high$",
+    "englishSource": "Scalar bounds: $low$ to $high$",
+    "placeholders": {
+      "low": {
+        "content": "$1"
+      },
+      "high": {
+        "content": "$2"
+      }
+    }
+  },
+  "predictionsScalarRangeSubtitle": {
+    "message": "Діапазон $low$ – $high$ · $pct$ шкали",
+    "englishSource": "Range $low$ – $high$ · $pct$ of range",
+    "placeholders": {
+      "low": {
+        "content": "$1"
+      },
+      "high": {
+        "content": "$2"
+      },
+      "pct": {
+        "content": "$3"
+      }
+    }
+  },
+  "predictionsScalarSettleSplit": {
+    "message": "Коефіцієнт розрахунку",
+    "englishSource": "Scalar settlement factor"
+  },
+  "predictionsSearchMarkets": {
+    "message": "Пошук ринків",
+    "englishSource": "Search markets"
+  },
+  "predictionsSell": {
+    "message": "Продати",
+    "englishSource": "Sell"
+  },
+  "predictionsSellCloseCta": {
+    "message": "Продати позицію",
+    "englishSource": "Sell position"
+  },
+  "predictionsSellSide": {
+    "message": "Продати $side$",
+    "englishSource": "Sell $side$",
+    "placeholders": {
+      "side": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsSettledAtLabel": {
+    "message": "Розраховано",
+    "englishSource": "Settled"
+  },
+  "predictionsSettledAutoUsdcNote": {
+    "message": "Виграшні частки автоматично зараховуються на баланс Spot USDC.",
+    "englishSource": "Winning outcome shares automatically settle into your Spot USDC balance."
+  },
+  "predictionsSettledBadge": {
+    "message": "Розраховано",
+    "englishSource": "Settled"
+  },
+  "predictionsSettledPayoutLabel": {
+    "message": "Payout credited",
+    "englishSource": "Payout credited"
+  },
+  "predictionsSettledReceiptTitle": {
+    "message": "Квитанція розрахунку",
+    "englishSource": "Settlement receipt"
+  },
+  "predictionsSettledSharesLabel": {
+    "message": "Shares settled",
+    "englishSource": "Shares settled"
+  },
+  "predictionsSharesAvailableLabel": {
+    "message": "Доступно $count$ часток",
+    "englishSource": "$count$ shares held",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsSharesAvailableLabelOne": {
+    "message": "1 частка",
+    "englishSource": "1 share held"
+  },
+  "predictionsSharesLabel": {
+    "message": "Частки",
+    "englishSource": "Shares"
+  },
+  "predictionsSharesUnit": {
+    "message": "шт.",
+    "englishSource": "sh"
+  },
+  "predictionsSortEndingSoon": {
+    "message": "Скоро завершення",
+    "englishSource": "Ending soon"
+  },
+  "predictionsSortVolume": {
+    "message": "Обсяг",
+    "englishSource": "Volume"
+  },
+  "predictionsSweepPerpBody": {
+    "message": "Move $amount$ from linked subaccount into Spot USDC before withdrawing.",
+    "englishSource": "Move $amount$ from linked subaccount into Spot USDC before withdrawing.",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsSweepPerpCta": {
+    "message": "Переказати в Spot",
+    "englishSource": "Move to Spot"
+  },
+  "predictionsSweepPerpTitle": {
+    "message": "Баланс субрахунку USDC",
+    "englishSource": "Subaccount USDC balance"
+  },
+  "predictionsSwipeToBuy": {
+    "message": "Свайп: купити $side$",
+    "englishSource": "Slide to buy $side$",
+    "placeholders": {
+      "side": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsSwipeToDeposit": {
+    "message": "Свайп для поповнення",
+    "englishSource": "Slide to deposit"
+  },
+  "predictionsSwipeToSell": {
+    "message": "Свайп: продати $side$",
+    "englishSource": "Slide to sell $side$",
+    "placeholders": {
+      "side": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsSwipeToWithdraw": {
+    "message": "Свайп для виведення",
+    "englishSource": "Slide to withdraw"
+  },
+  "predictionsTradingAddressTitle": {
+    "message": "Торгові адреси",
+    "englishSource": "Trading addresses"
+  },
+  "predictionsUnactivatedBadge": {
+    "message": "Неактивний",
+    "englishSource": "Unused"
+  },
+  "predictionsUnfundedCapReached": {
+    "message": "Поповніть порожню адресу перед створенням нової.",
+    "englishSource": "Fund an existing empty address before creating another."
+  },
+  "predictionsUnrealizedPnl": {
+    "message": "Нереаліз. P&L",
+    "englishSource": "Unrealized P&L"
+  },
+  "predictionsUnwatchAria": {
+    "message": "Видалити з обраного",
+    "englishSource": "Remove from saved markets"
+  },
+  "predictionsVenueDisclosureNote": {
+    "message": "Ринки працюють на контрактах Hyperliquid HIP-4 в USDC.",
+    "englishSource": "Markets run on Hyperliquid HIP-4 outcome contracts settled onchain in USDC."
+  },
+  "predictionsVolume24h": {
+    "message": "Обсяг",
+    "englishSource": "Vol"
+  },
+  "predictionsWatchAria": {
+    "message": "Зберегти ринок",
+    "englishSource": "Save market"
+  },
+  "predictionsWatchlistEmpty": {
+    "message": "Додайте ринки до обраного, щоб відстежувати їх тут",
+    "englishSource": "Star any market to keep track of it here"
+  },
+  "predictionsWithdraw": {
+    "message": "Вивести",
+    "englishSource": "Withdraw"
+  },
+  "predictionsWithdrawAmountLabel": {
+    "message": "Сума виведення (USDC)",
+    "englishSource": "Withdraw amount (USDC)"
+  },
+  "predictionsWithdrawFailed": {
+    "message": "Помилка виведення. Спробуйте ще раз.",
+    "englishSource": "Withdrawal failed. Try again."
+  },
+  "predictionsWithdrawFeeNotice": {
+    "message": "Мінімальне виведення $min$ USDC. Баланси звіряються автоматично.",
+    "englishSource": "Minimum withdrawal $min$ USDC. Withdrawals reconcile Spot and linked subaccount USDC automatically.",
+    "placeholders": {
+      "min": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsWithdrawInFlightBody": {
+    "message": "Wait for the active withdrawal to finish in History before starting another.",
+    "englishSource": "Wait for the active withdrawal to finish in History before starting another."
+  },
+  "predictionsWithdrawInFlightTitle": {
+    "message": "Withdrawal in progress",
+    "englishSource": "Withdrawal in progress"
+  },
+  "predictionsWithdrawMinError": {
+    "message": "Введіть щонайменше $min$ USDC",
+    "englishSource": "Enter at least $min$ USDC",
+    "placeholders": {
+      "min": {
+        "content": "$1"
+      }
+    }
+  },
+  "predictionsWithdrawNetRow": {
+    "message": "Оцінка отримання",
+    "englishSource": "Estimated received"
+  },
+  "predictionsWithdrawTitle": {
+    "message": "Вивести USDC",
+    "englishSource": "Withdraw USDC"
+  },
+  "predictionsYes": {
+    "message": "Так",
+    "englishSource": "Yes"
+  },
+  "predictionsYourPositions": {
+    "message": "Ваші позиції",
+    "englishSource": "Your positions"
+  },
+  "markets": {
+    "message": "Ринки",
+    "englishSource": "Markets"
+  },
+  "marketsBuildStarterWatchlist": {
+    "message": "Зібрати список",
+    "englishSource": "Build starter watchlist"
+  },
+  "marketsClearSearch": {
+    "message": "Очистити пошук",
+    "englishSource": "Clear search"
+  },
+  "marketsFeaturedPredictionTitle": {
+    "message": "Головний прогноз",
+    "englishSource": "Featured prediction"
+  },
+  "marketsFilterAll": {
+    "message": "Усі",
+    "englishSource": "All"
+  },
+  "marketsJumpPerpsSubtitle": {
+    "message": "Безстрокові контракти",
+    "englishSource": "Trade perpetuals"
+  },
+  "marketsJumpPredictionsSubtitle": {
+    "message": "Ринки подій",
+    "englishSource": "Event contracts"
+  },
+  "marketsJumpSpotSubtitle": {
+    "message": "Токени Miden",
+    "englishSource": "Miden tokens"
+  },
+  "marketsLensPulse": {
+    "message": "Пульс",
+    "englishSource": "Pulse"
+  },
+  "marketsLensSwitcherAria": {
+    "message": "Розділи ринків",
+    "englishSource": "Markets views"
+  },
+  "marketsNoMoversYet": {
+    "message": "Лідери руху з’являться після отримання котирувань.",
+    "englishSource": "Live movers will appear once quotes arrive."
+  },
+  "marketsRecentSearches": {
+    "message": "Останні пошуки",
+    "englishSource": "Recent searches"
+  },
+  "marketsRelatedTitle": {
+    "message": "Пов’язані ринки",
+    "englishSource": "Related markets"
+  },
+  "marketsSearchNoResultsSubtitle": {
+    "message": "Спробуйте знайти тікер, токен або подію.",
+    "englishSource": "Try searching a ticker, token, or event."
+  },
+  "marketsSearchNoResultsTitle": {
+    "message": "Ринки не знайдено",
+    "englishSource": "No markets found"
+  },
+  "marketsSearchPlaceholder": {
+    "message": "Пошук ринків",
+    "englishSource": "Search markets"
+  },
+  "marketsSeeAll": {
+    "message": "Усі",
+    "englishSource": "See all"
+  },
+  "marketsShowAllTokens": {
+    "message": "Показати всі токени",
+    "englishSource": "Show all tokens"
+  },
+  "marketsSpotEmptyFilter": {
+    "message": "Немає токенів за цим фільтром.",
+    "englishSource": "No tokens match this filter right now."
+  },
+  "marketsSpotEmptyHeld": {
+    "message": "Ваші наявні токени з’являться тут.",
+    "englishSource": "Tokens you hold will appear here."
+  },
+  "marketsSpotEmptyWatchlist": {
+    "message": "Позначте токен зірочкою, щоб стежити.",
+    "englishSource": "Star any token to track it here."
+  },
+  "marketsSpotFilterGainers": {
+    "message": "Зростання",
+    "englishSource": "Gainers"
+  },
+  "marketsSpotFilterHeld": {
+    "message": "У гаманці",
+    "englishSource": "Held"
+  },
+  "marketsSpotFilterLosers": {
+    "message": "Падіння",
+    "englishSource": "Losers"
+  },
+  "marketsSpotFiltersAria": {
+    "message": "Фільтри спот-токенів",
+    "englishSource": "Spot token filters"
+  },
+  "marketsTopMoversTitle": {
+    "message": "Лідери руху",
+    "englishSource": "Top movers"
+  },
+  "marketsUnwatchAria": {
+    "message": "Прибрати $name$ з обраного",
+    "englishSource": "Remove $name$ from watchlist",
+    "placeholders": {
+      "name": {
+        "content": "$1"
+      }
+    }
+  },
+  "marketsVenuePerp": {
+    "message": "Перп",
+    "englishSource": "Perp"
+  },
+  "marketsVenuePredict": {
+    "message": "Прогнози",
+    "englishSource": "Predict"
+  },
+  "marketsVenueSpot": {
+    "message": "Спот",
+    "englishSource": "Spot"
+  },
+  "marketsVenuesTitle": {
+    "message": "Усі розділи",
+    "englishSource": "Explore venues"
+  },
+  "marketsWatchAria": {
+    "message": "Додати $name$ до обраного",
+    "englishSource": "Add $name$ to watchlist",
+    "placeholders": {
+      "name": {
+        "content": "$1"
+      }
+    }
+  },
+  "marketsWatchlistEmptySubtitle": {
+    "message": "Стежте за Спот, Перпами та Прогнозами в одному місці.",
+    "englishSource": "Track Spot tokens, Perpetuals, and Predictions in one place."
+  },
+  "marketsWatchlistEmptyTitle": {
+    "message": "Список обраного порожній",
+    "englishSource": "Your watchlist is empty"
+  },
+  "marketsWatchlistTitle": {
+    "message": "Обране",
+    "englishSource": "Watchlist"
+  },
+  "perpsEnableCta": {
+    "message": "Увімкнути перпи",
+    "englishSource": "Enable Perpetuals"
+  },
+  "perpsOiShort": {
+    "message": "OI",
+    "englishSource": "OI"
+  },
+  "tokenDetailMarketPrice": {
+    "message": "Ринкова ціна",
+    "englishSource": "Market price"
+  },
+  "marketsColBalance": {
+    "message": "Баланс",
+    "englishSource": "Balance"
+  },
+  "marketsColChange24h": {
+    "message": "24г",
+    "englishSource": "24h"
+  },
+  "marketsColFunding": {
+    "message": "Фандинг",
+    "englishSource": "Funding"
+  },
+  "marketsColMarket": {
+    "message": "Ринок",
+    "englishSource": "Market"
+  },
+  "marketsColOi": {
+    "message": "OI",
+    "englishSource": "OI"
+  },
+  "marketsColPrice": {
+    "message": "Ціна",
+    "englishSource": "Price"
+  },
+  "marketsColTrend": {
+    "message": "Тренд 24г",
+    "englishSource": "24h trend"
+  },
+  "marketsLiveStatus": {
+    "message": "Наживо",
+    "englishSource": "Live"
+  },
+  "marketsMaxLeverageBadge": {
+    "message": "$leverage$x",
+    "englishSource": "$leverage$x",
+    "placeholders": {
+      "leverage": {
+        "content": "$1"
+      }
+    }
+  },
+  "marketsPerpTicker": {
+    "message": "$coin$-PERP",
+    "englishSource": "$coin$-PERP",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      }
+    }
+  },
+  "marketsQuickSwap": {
+    "message": "Обмін",
+    "englishSource": "Swap"
+  },
+  "marketsQuickTrade": {
+    "message": "Торг",
+    "englishSource": "Trade"
+  },
+  "marketsRelatedSpotSwap": {
+    "message": "Спот • Обмін",
+    "englishSource": "Spot • Swap"
+  },
+  "marketsRelatedUpToLev": {
+    "message": "До $leverage$x",
+    "englishSource": "Up to $leverage$x",
+    "placeholders": {
+      "leverage": {
+        "content": "$1"
+      }
+    }
+  },
+  "marketsShowAll": {
+    "message": "Усі ($count$)",
+    "englishSource": "Show all ($count$)",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "marketsShowLess": {
+    "message": "Згорнути",
+    "englishSource": "Show less"
+  },
+  "marketsSpotNavBadge": {
+    "message": "ВЧА",
+    "englishSource": "NAV"
+  },
+  "marketsTelemetryCount": {
+    "message": "$count$ актив.",
+    "englishSource": "$count$ live",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "marketsTrendingHeading": {
+    "message": "Тренди",
+    "englishSource": "Trending"
+  },
+  "perpsMarketsLoadErrorBody": {
+    "message": "Не вдалося отримати котирування безстрокових контрактів.",
+    "englishSource": "Could not reach Perpetuals quotes right now."
+  },
+  "perpsMarketsLoadErrorTitle": {
+    "message": "Не вдалося завантажити ринки",
+    "englishSource": "Unable to load markets"
+  },
+  "predictionsNoCents": {
+    "message": "$label$ $cents$¢",
+    "englishSource": "$label$ $cents$¢",
+    "placeholders": {
+      "label": {
+        "content": "$1"
+      },
+      "cents": {
+        "content": "$2"
+      }
+    }
+  },
+  "predictionsYesCents": {
+    "message": "$label$ $cents$¢",
+    "englishSource": "$label$ $cents$¢",
+    "placeholders": {
+      "label": {
+        "content": "$1"
+      },
+      "cents": {
+        "content": "$2"
+      }
+    }
+  },
+  "perps24hVolume": {
+    "message": "Обсяг 24г",
+    "englishSource": "24h vol"
+  },
+  "perpsOpenOrdersCountOne": {
+    "message": "1 відкритий ордер",
+    "englishSource": "1 Open Order"
+  },
+  "marketsSearchAllVenues": {
+    "message": "Шукати на всіх ринках ($count$)",
+    "englishSource": "Search all venues ($count$)",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "redPacketsActiveCount": {
+    "message": "$count$ активн.",
+    "englishSource": "$count$ active",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "redPacketsAmountPlaceholder": {
+    "message": "0.00",
+    "englishSource": "0.00"
+  },
+  "redPacketsAmountTooSmallError": {
+    "message": "Загальна сума має забезпечувати щонайменше 1 базову одиницю на отримувача",
+    "englishSource": "Total amount must provide at least 1 base unit per recipient"
+  },
+  "redPacketsBackToList": {
+    "message": "Назад до червоних конвертів",
+    "englishSource": "Back to Red Packets"
+  },
+  "redPacketsClaimCta": {
+    "message": "Отримати за посиланням",
+    "englishSource": "Claim Link"
+  },
+  "redPacketsClaimFailed": {
+    "message": "Не вдалося отримати червоний конверт",
+    "englishSource": "Failed to claim Red Packet"
+  },
+  "redPacketsClaimPlaceholder": {
+    "message": "https://bread.miden.xyz/claim#v=1&p=...",
+    "englishSource": "https://bread.miden.xyz/claim#v=1&p=..."
+  },
+  "redPacketsClaimQueuedBody": {
+    "message": "Bread створить доказ отримання на цьому пристрої.",
+    "englishSource": "Bread will generate your claim proof on this device."
+  },
+  "redPacketsClaimQueuedTitle": {
+    "message": "Отримання в локальній черзі",
+    "englishSource": "Claim queued locally"
+  },
+  "redPacketsClaimTitle": {
+    "message": "Отримати червоний конверт",
+    "englishSource": "Claim Red Packet"
+  },
+  "redPacketsCreateCta": {
+    "message": "Створити",
+    "englishSource": "Create"
+  },
+  "redPacketsCreateFailed": {
+    "message": "Не вдалося створити червоний конверт",
+    "englishSource": "Failed to create Red Packet"
+  },
+  "redPacketsCreateSubmit": {
+    "message": "Створити й поділитися конвертом",
+    "englishSource": "Create & Share Red Packet"
+  },
+  "redPacketsCreateTitle": {
+    "message": "Новий червоний конверт",
+    "englishSource": "New Red Packet"
+  },
+  "redPacketsEmptyReceived": {
+    "message": "Ще немає отриманих червоних конвертів",
+    "englishSource": "No claimed Red Packets yet"
+  },
+  "redPacketsEmptySent": {
+    "message": "Ще немає надісланих червоних конвертів",
+    "englishSource": "No sent Red Packets yet"
+  },
+  "redPacketsErrorAllClaimed": {
+    "message": "Усі подарунки в цьому червоному конверті вже отримано.",
+    "englishSource": "All gifts in this Red Packet have already been claimed."
+  },
+  "redPacketsErrorAlreadyClaimed": {
+    "message": "Ви вже отримали подарунок із цього червоного конверта.",
+    "englishSource": "You already claimed a gift from this Red Packet."
+  },
+  "redPacketsErrorExpired": {
+    "message": "Термін дії цього червоного конверта минув, і відправник повернув кошти.",
+    "englishSource": "This Red Packet expired and was reclaimed by its sender."
+  },
+  "redPacketsInsufficientBalanceError": {
+    "message": "Недостатньо коштів $symbol$ для цього червоного конверта.",
+    "englishSource": "Insufficient $symbol$ balance for this Red Packet.",
+    "placeholders": {
+      "symbol": {
+        "content": "$1"
+      }
+    }
+  },
+  "redPacketsExpiryHours": {
+    "message": "$hours$ год",
+    "englishSource": "$hours$h",
+    "placeholders": {
+      "hours": {
+        "content": "$1"
+      }
+    }
+  },
+  "redPacketsExpiryLabel": {
+    "message": "Повернення доступне після",
+    "englishSource": "Reclaim available after"
+  },
+  "redPacketsFeeDustHint": {
+    "message": "Додати трохи нативного MIDEN на комісію, щоб отримувачі з нульовим балансом могли забрати подарунок",
+    "englishSource": "Include small native MIDEN claim-fee dust so recipients with a zero balance can claim"
+  },
+  "redPacketsGiftNumber": {
+    "message": "Подарунок #$index$",
+    "englishSource": "Gift #$index$",
+    "placeholders": {
+      "index": {
+        "content": "$1"
+      }
+    }
+  },
+  "redPacketsGroupSlotsSummary": {
+    "message": "Груповий конверт ($count$ подарунків)",
+    "englishSource": "Group packet ($count$ gifts)",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "redPacketsHomeHint": {
+    "message": "Приватні подарункові посилання та конверти",
+    "englishSource": "Private claimable gift links & envelopes"
+  },
+  "redPacketsIncludesFeeDust": {
+    "message": "Містить комісію отримання",
+    "englishSource": "Includes claim fee dust"
+  },
+  "redPacketsInvalidAmountError": {
+    "message": "Введіть дійсну суму",
+    "englishSource": "Enter a valid amount"
+  },
+  "redPacketsInvalidClaimLink": {
+    "message": "Введіть дійсне посилання червоного конверта Bread",
+    "englishSource": "Enter a valid Bread Red Packet link"
+  },
+  "redPacketsInvalidSlotsError": {
+    "message": "Кількість отримувачів має бути від 1 до $max$",
+    "englishSource": "Recipients must be between 1 and $max$",
+    "placeholders": {
+      "max": {
+        "content": "$1"
+      }
+    }
+  },
+  "redPacketsLinkCopied": {
+    "message": "Посилання скопійовано",
+    "englishSource": "Claim link copied"
+  },
+  "redPacketsLinkModeLabel": {
+    "message": "Тип посилання",
+    "englishSource": "Link type"
+  },
+  "redPacketsLoadError": {
+    "message": "Не вдалося завантажити червоні конверти",
+    "englishSource": "Unable to load Red Packets"
+  },
+  "redPacketsMemoLabel": {
+    "message": "Повідомлення (необов’язково)",
+    "englishSource": "Message (optional)"
+  },
+  "redPacketsMemoPlaceholder": {
+    "message": "Найкращі побажання!",
+    "englishSource": "Best wishes!"
+  },
+  "redPacketsMemoTooLongError": {
+    "message": "Повідомлення має вміщуватися в $max$ байтів",
+    "englishSource": "Message must fit within $max$ bytes",
+    "placeholders": {
+      "max": {
+        "content": "$1"
+      }
+    }
+  },
+  "redPacketsModeGroup": {
+    "message": "Одне спільне посилання",
+    "englishSource": "One shared link"
+  },
+  "redPacketsModeIndividual": {
+    "message": "Окреме посилання для кожного подарунка",
+    "englishSource": "One link per gift"
+  },
+  "redPacketsNetworkMismatch": {
+    "message": "Це посилання для мережі $network$. Перемкніть мережу перед отриманням.",
+    "englishSource": "This link is for $network$. Switch networks before claiming.",
+    "placeholders": {
+      "network": {
+        "content": "$1"
+      }
+    }
+  },
+  "redPacketsOpenGiftButton": {
+    "message": "Відкрити червоний конверт",
+    "englishSource": "Open Red Packet"
+  },
+  "redPacketsPasteLinkLabel": {
+    "message": "Посилання червоного конверта",
+    "englishSource": "Red Packet link"
+  },
+  "redPacketsProgressSummary": {
+    "message": "Отримано $claimed$ з $total$",
+    "englishSource": "$claimed$ of $total$ claimed",
+    "placeholders": {
+      "claimed": {
+        "content": "$1"
+      },
+      "total": {
+        "content": "$2"
+      }
+    }
+  },
+  "redPacketsQrHint": {
+    "message": "Відскануйте у Bread або будь-якою камерою, щоб отримати",
+    "englishSource": "Scan in Bread or any camera to claim"
+  },
+  "redPacketsReclaimButton": {
+    "message": "Повернути незатребуване",
+    "englishSource": "Reclaim unclaimed"
+  },
+  "redPacketsReclaimFailed": {
+    "message": "Не вдалося повернути незатребувані notes",
+    "englishSource": "Failed to reclaim unclaimed notes"
+  },
+  "redPacketsReclaimLockedUntil": {
+    "message": "Заблоковано до блоку #$block$ (~$duration$)",
+    "englishSource": "Locked until Block #$block$ (~$duration$)",
+    "placeholders": {
+      "block": {
+        "content": "$1"
+      },
+      "duration": {
+        "content": "$2"
+      }
+    }
+  },
+  "redPacketsReclaimSubmitted": {
+    "message": "Транзакцію повернення додано в чергу",
+    "englishSource": "Reclaim transaction queued"
+  },
+  "redPacketsRecipientsLabel": {
+    "message": "Отримувачі",
+    "englishSource": "Recipients"
+  },
+  "redPacketsSealedBadge": {
+    "message": "Запечатаний червоний конверт",
+    "englishSource": "Sealed Red Packet"
+  },
+  "redPacketsSealedEnvelopeAria": {
+    "message": "Очікуваний червоний конверт Bread",
+    "englishSource": "Pending Bread Red Packet"
+  },
+  "redPacketsSealedGiftFallback": {
+    "message": "Запечатаний подарунок Miden",
+    "englishSource": "Sealed Miden Gift"
+  },
+  "redPacketsSealedOnboardingHint": {
+    "message": "Створіть або імпортуйте гаманець, щоб відкрити подарунок — він чекає тут.",
+    "englishSource": "Create or import a wallet to open your gift — it stays waiting here."
+  },
+  "redPacketsSealedUnlockHint": {
+    "message": "Розблокуйте гаманець, щоб відкрити очікуваний подарунок.",
+    "englishSource": "Unlock your wallet to open your waiting gift."
+  },
+  "redPacketsSecretUnavailable": {
+    "message": "Секрет конверта недоступний у цій сесії",
+    "englishSource": "Envelope secret is unavailable in this session"
+  },
+  "redPacketsSelectGiftLink": {
+    "message": "Виберіть посилання отримувача для поширення",
+    "englishSource": "Choose a recipient link to share"
+  },
+  "redPacketsCopyFailed": {
+    "message": "Не вдалося скопіювати посилання для отримання.",
+    "englishSource": "Could not copy the claim link."
+  },
+  "redPacketsCreateFunding": {
+    "message": "Поповнення червоного конверта",
+    "englishSource": "Funding Red Packet"
+  },
+  "redPacketsCreateFundingUnverified": {
+    "message": "Bread не вдалося перевірити, чи готові подарунки до надсилання.",
+    "englishSource": "Bread could not verify that the gifts are ready to share."
+  },
+  "redPacketsPacketTotal": {
+    "message": "Загальна сума в конверті",
+    "englishSource": "Packet total"
+  },
+  "redPacketsPreviewGift": {
+    "message": "Деталі подарунка",
+    "englishSource": "Gift details"
+  },
+  "redPacketsShareUnavailable": {
+    "message": "Bread не вдалося перевірити подарунок для надсилання. Спробуйте ще раз.",
+    "englishSource": "Bread could not verify a gift to share. Try again."
+  },
+  "redPacketsViewClaim": {
+    "message": "Переглянути стан отримання",
+    "englishSource": "View claim status"
+  },
+  "redPacketsStageIMessageCard": {
+    "message": "Підготувати картку iMessage",
+    "englishSource": "Prepare iMessage Card"
+  },
+  "redPacketsSendIMessageLink": {
+    "message": "Надіслати посилання в Повідомленнях",
+    "englishSource": "Send Link in Messages"
+  },
+  "redPacketsIMessageCardReady": {
+    "message": "Картка готова. Відкрийте розмову в Повідомленнях, торкніться +, а потім Bread Red Packet. Виберіть подарунок, щоб додати його до чернетки.",
+    "englishSource": "Card prepared. In Messages, open a conversation, tap +, then Bread Red Packet. Pick the gift to add it to the draft."
+  },
+  "redPacketsIMessageCardFailed": {
+    "message": "Не вдалося підготувати картку. Ви все ще можете поділитися посиланням для отримання.",
+    "englishSource": "Could not prepare the card. You can still share the claim link."
+  },
+  "redPacketsSelectTokenError": {
+    "message": "Спочатку виберіть токен",
+    "englishSource": "Select a token first"
+  },
+  "redPacketsShareButton": {
+    "message": "Поділитися",
+    "englishSource": "Share"
+  },
+  "redPacketsShareCopy": {
+    "message": "Копіювати посилання",
+    "englishSource": "Copy Link"
+  },
+  "redPacketsShareFailed": {
+    "message": "Не вдалося відкрити ціль поширення",
+    "englishSource": "Unable to open share target"
+  },
+  "redPacketsShareIMessage": {
+    "message": "iMessage",
+    "englishSource": "iMessage"
+  },
+  "redPacketsMessengerOpened": {
+    "message": "Відкрито надсилання повідомлення",
+    "englishSource": "Messaging opened"
+  },
+  "redPacketsShareOpened": {
+    "message": "Меню поширення відкрито",
+    "englishSource": "Share sheet opened"
+  },
+  "redPacketsShareQr": {
+    "message": "QR-код",
+    "englishSource": "QR Code"
+  },
+  "redPacketsShareSignal": {
+    "message": "Signal",
+    "englishSource": "Signal"
+  },
+  "redPacketsShareSystem": {
+    "message": "Ще",
+    "englishSource": "More"
+  },
+  "redPacketsShareTelegram": {
+    "message": "Telegram",
+    "englishSource": "Telegram"
+  },
+  "redPacketsShareTitle": {
+    "message": "Поділитися червоним конвертом",
+    "englishSource": "Share Red Packet"
+  },
+  "redPacketsShareWhatsApp": {
+    "message": "WhatsApp",
+    "englishSource": "WhatsApp"
+  },
+  "redPacketsSingleRecipient": {
+    "message": "Подарункове посилання для одного отримувача",
+    "englishSource": "Single-recipient gift link"
+  },
+  "redPacketsSlotsRemaining": {
+    "message": "Залишилось $remaining$ з $total$",
+    "englishSource": "$remaining$ of $total$ left",
+    "placeholders": {
+      "remaining": {
+        "content": "$1"
+      },
+      "total": {
+        "content": "$2"
+      }
+    }
+  },
+  "redPacketsSplitEqual": {
+    "message": "Порівну",
+    "englishSource": "Equal Split"
+  },
+  "redPacketsSplitLucky": {
+    "message": "Випадковий розподіл",
+    "englishSource": "Lucky Random"
+  },
+  "redPacketsSplitModeLabel": {
+    "message": "Розподіл суми",
+    "englishSource": "Amount distribution"
+  },
+  "redPacketsTabReceived": {
+    "message": "Отримані",
+    "englishSource": "Received"
+  },
+  "redPacketsTabSent": {
+    "message": "Надіслані",
+    "englishSource": "Sent"
+  },
+  "redPacketsTapToUnwrap": {
+    "message": "Торкніться, щоб відкрити конверт",
+    "englishSource": "Tap to Unwrap Envelope"
+  },
+  "redPacketsTitle": {
+    "message": "Червоні конверти",
+    "englishSource": "Red Packets"
+  },
+  "redPacketsTokenLabel": {
+    "message": "Токен",
+    "englishSource": "Token"
+  },
+  "redPacketsUnknownToken": {
+    "message": "Токени",
+    "englishSource": "Tokens"
+  },
+  "redPacketsUnwrappedBadge": {
+    "message": "Конверт відкрито",
+    "englishSource": "Envelope Unwrapped"
+  },
+  "alertsActionAddMargin": {
+    "message": "Додати маржу",
+    "englishSource": "Add Margin"
+  },
+  "alertsActionReview": {
+    "message": "Переглянути деталі",
+    "englishSource": "View Details"
+  },
+  "alertsActionTrade": {
+    "message": "Торгувати",
+    "englishSource": "Trade"
+  },
+  "alertsActionViewMarket": {
+    "message": "Переглянути ринок",
+    "englishSource": "View Market"
+  },
+  "alertsAddRuleCta": {
+    "message": "Додати сповіщення",
+    "englishSource": "Add Alert"
+  },
+  "alertsBellMutedAria": {
+    "message": "Сповіщення (без звуку)",
+    "englishSource": "Alerts (Muted)"
+  },
+  "alertsBellUnreadAria": {
+    "message": "Сповіщення (непрочитаних: $count$)",
+    "englishSource": "Alerts ($count$ unread)",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "alertsBridgeSettlementRuleTitle": {
+    "message": "Оновлення розрахунку за переказом між мережами",
+    "englishSource": "Bridge Settlement Update"
+  },
+  "alertsBurnerWatchDesc": {
+    "message": "Відстежуйте відкриті позиції за безстроковими контрактами й на ринках прогнозів, коли застосунок закрито.",
+    "englishSource": "Monitor open perps and prediction positions when the app is closed."
+  },
+  "alertsBurnerWatchTitle": {
+    "message": "Відстежувати торгові рахунки",
+    "englishSource": "Watch Trading Accounts"
+  },
+  "alertsCategoriesSectionTitle": {
+    "message": "Категорії сповіщень",
+    "englishSource": "Alert Categories"
+  },
+  "alertsCategoryPerps": {
+    "message": "Perps",
+    "englishSource": "Perps"
+  },
+  "alertsCategoryPredictions": {
+    "message": "Прогнози",
+    "englishSource": "Predictions"
+  },
+  "alertsCategoryPrices": {
+    "message": "Ціни",
+    "englishSource": "Prices"
+  },
+  "alertsCategoryWallet": {
+    "message": "Гаманець",
+    "englishSource": "Wallet"
+  },
+  "alertsChartTargetTag": {
+    "message": "Попередження",
+    "englishSource": "Alert"
+  },
+  "alertsClearInbox": {
+    "message": "Очистити все",
+    "englishSource": "Clear all"
+  },
+  "alertsCreateCta": {
+    "message": "Створити сповіщення",
+    "englishSource": "Create Alert"
+  },
+  "alertsCreateRuleCta": {
+    "message": "Створити сповіщення",
+    "englishSource": "Create Alert"
+  },
+  "alertsCrossMarginCloseCta": {
+    "message": "Зменшити або закрити позицію",
+    "englishSource": "Reduce or Close Position"
+  },
+  "alertsCrossMarginDepositCta": {
+    "message": "Внести забезпечення",
+    "englishSource": "Deposit Collateral"
+  },
+  "alertsCrossMarginRescueBody": {
+    "message": "Для позиції $coin$-USD використовується крос-маржа зі спільним забезпеченням рахунку. Внесіть забезпечення або зменште позицію.",
+    "englishSource": "Your $coin$-USD position uses Cross Margin, which shares your account collateral. Deposit collateral or reduce exposure instead.",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      }
+    }
+  },
+  "alertsCrossMarginRescueNoticeTitle": {
+    "message": "Захист крос-маржі",
+    "englishSource": "Cross-Margin Protection"
+  },
+  "alertsCrossMarginRescueTitle": {
+    "message": "Захист маржі позиції $coin$-USD",
+    "englishSource": "$coin$-USD Margin Rescue",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      }
+    }
+  },
+  "alertsCrossMarginTpSlCta": {
+    "message": "Редагувати Take Profit / Stop Loss",
+    "englishSource": "Edit Take Profit / Stop Loss"
+  },
+  "alertsCurrentOddsLabel": {
+    "message": "Поточна ймовірність результату $side$",
+    "englishSource": "Current $side$ probability",
+    "placeholders": {
+      "side": {
+        "content": "$1"
+      }
+    }
+  },
+  "alertsCurrentPriceLabel": {
+    "message": "Поточна ціна",
+    "englishSource": "Current price"
+  },
+  "alertsDelete": {
+    "message": "Видалити",
+    "englishSource": "Delete"
+  },
+  "alertsDeleteRuleAria": {
+    "message": "Видалити правило сповіщення",
+    "englishSource": "Delete alert rule"
+  },
+  "alertsDetailBellActiveAria": {
+    "message": "Керувати сповіщеннями (активних: $count$)",
+    "englishSource": "Manage alerts ($count$ active)",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "alertsDetailBellAria": {
+    "message": "Налаштувати сповіщення",
+    "englishSource": "Set alert"
+  },
+  "alertsDirectionAbove": {
+    "message": "Перетинає поріг угору",
+    "englishSource": "Crosses above"
+  },
+  "alertsDirectionAboveShort": {
+    "message": "вище",
+    "englishSource": "above"
+  },
+  "alertsDirectionAria": {
+    "message": "Напрямок спрацювання",
+    "englishSource": "Trigger direction"
+  },
+  "alertsDirectionBelow": {
+    "message": "Перетинає поріг униз",
+    "englishSource": "Crosses below"
+  },
+  "alertsDirectionBelowShort": {
+    "message": "нижче",
+    "englishSource": "below"
+  },
+  "alertsDismiss": {
+    "message": "Закрити",
+    "englishSource": "Dismiss"
+  },
+  "alertsDone": {
+    "message": "Готово",
+    "englishSource": "Done"
+  },
+  "alertsEnableOsNotifications": {
+    "message": "Увімкнути сповіщення",
+    "englishSource": "Enable Notifications"
+  },
+  "alertsExistingForTarget": {
+    "message": "Сповіщення для цього активу",
+    "englishSource": "Alerts on this asset"
+  },
+  "alertsFilterAll": {
+    "message": "Усі",
+    "englishSource": "All"
+  },
+  "alertsFocus1h": {
+    "message": "1г",
+    "englishSource": "1h"
+  },
+  "alertsFocus24h": {
+    "message": "24 год",
+    "englishSource": "24h"
+  },
+  "alertsFocus4h": {
+    "message": "4г",
+    "englishSource": "4h"
+  },
+  "alertsFocus8h": {
+    "message": "8 год",
+    "englishSource": "8h"
+  },
+  "alertsFocusMuteLabel": {
+    "message": "Зосередження без сповіщень",
+    "englishSource": "Focus Mute"
+  },
+  "alertsFocusMutedBannerBody": {
+    "message": "Звук і банери сповіщень призупинено.",
+    "englishSource": "Alert sound and banner notifications are paused."
+  },
+  "alertsFocusMutedBannerTitle": {
+    "message": "Увімкнено режим зосередження",
+    "englishSource": "Focus Mute active"
+  },
+  "alertsFocusOff": {
+    "message": "Вимкнено",
+    "englishSource": "Off"
+  },
+  "alertsInboxAllRead": {
+    "message": "Усе прочитано",
+    "englishSource": "All caught up"
+  },
+  "alertsInboxEmptyDesc": {
+    "message": "Тут з’являтимуться цільові ціни, попередження про маржу й оновлення гаманця.",
+    "englishSource": "Price targets, margin warnings, and wallet updates will appear here."
+  },
+  "alertsInboxEmptyTitle": {
+    "message": "Сповіщень поки немає",
+    "englishSource": "No alerts yet"
+  },
+  "alertsInboxUnreadCount": {
+    "message": "Непрочитаних: $count$",
+    "englishSource": "$count$ unread",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "alertsMarginGuardrailTitle": {
+    "message": "Захист маржі (попередження нижче $caution$%, терміново нижче $urgent$%)",
+    "englishSource": "Margin guardrail (< $caution$% caution, < $urgent$% urgent)",
+    "placeholders": {
+      "caution": {
+        "content": "$1"
+      },
+      "urgent": {
+        "content": "$2"
+      }
+    }
+  },
+  "alertsMarkAllRead": {
+    "message": "Позначити все як прочитане",
+    "englishSource": "Mark all read"
+  },
+  "alertsMasterToggleDesc": {
+    "message": "Перевіряйте правила для цін, позицій і гаманця.",
+    "englishSource": "Evaluate price, position, and wallet rules."
+  },
+  "alertsMasterToggleTitle": {
+    "message": "Увімкнути сповіщення про події",
+    "englishSource": "Enable Alerts"
+  },
+  "alertsMismatchBody": {
+    "message": "Це сповіщення стосується рахунку $account$. Перемкніть рахунок, щоб переглянути всі деталі.",
+    "englishSource": "This notification was triggered for $account$. Switch accounts to view its full details.",
+    "placeholders": {
+      "account": {
+        "content": "$1"
+      }
+    }
+  },
+  "alertsMismatchTitle": {
+    "message": "Сповіщення для рахунку $account$",
+    "englishSource": "Alert belongs to $account$",
+    "placeholders": {
+      "account": {
+        "content": "$1"
+      }
+    }
+  },
+  "alertsModePctMove": {
+    "message": "Зміна у % за 24 год",
+    "englishSource": "24h % Move"
+  },
+  "alertsModePriceTarget": {
+    "message": "Цільова ціна",
+    "englishSource": "Price Target"
+  },
+  "alertsNoteTagWakeupDesc": {
+    "message": "Приватні сповіщення про вхідні Notes із 14-бітним префіксом.",
+    "englishSource": "Privacy-preserving incoming note wakeups (14-bit prefix)."
+  },
+  "alertsNoteTagWakeupTitle": {
+    "message": "Push-сповіщення про Notes",
+    "englishSource": "Note Wakeup Push"
+  },
+  "alertsNoteWakeupRuleTitle": {
+    "message": "Пробудження за вхідним Note",
+    "englishSource": "Incoming Note Wakeup"
+  },
+  "alertsOsPermissionLabel": {
+    "message": "Дозвіл системи",
+    "englishSource": "System permission"
+  },
+  "alertsPctDirectionDown": {
+    "message": "Падіння",
+    "englishSource": "Drop"
+  },
+  "alertsPctDirectionEither": {
+    "message": "В обидва боки",
+    "englishSource": "Either way"
+  },
+  "alertsPctDirectionUp": {
+    "message": "Зростання",
+    "englishSource": "Surge"
+  },
+  "alertsPctDownLabel": {
+    "message": "падіння на $pct$% (24 год)",
+    "englishSource": "down $pct$% (24h)",
+    "placeholders": {
+      "pct": {
+        "content": "$1"
+      }
+    }
+  },
+  "alertsPctEitherLabel": {
+    "message": "зміна на $pct$% (24 год)",
+    "englishSource": "moves $pct$% (24h)",
+    "placeholders": {
+      "pct": {
+        "content": "$1"
+      }
+    }
+  },
+  "alertsPctThresholdLabel": {
+    "message": "Поріг зміни за 24 год (%)",
+    "englishSource": "24h change threshold (%)"
+  },
+  "alertsPctThresholdPlaceholder": {
+    "message": "напр. 5",
+    "englishSource": "e.g. 5"
+  },
+  "alertsPctUpLabel": {
+    "message": "зростання на $pct$% (24 год)",
+    "englishSource": "up $pct$% (24h)",
+    "placeholders": {
+      "pct": {
+        "content": "$1"
+      }
+    }
+  },
+  "alertsPermDenied": {
+    "message": "Заблоковано",
+    "englishSource": "Blocked"
+  },
+  "alertsPermGranted": {
+    "message": "Дозволено",
+    "englishSource": "Allowed"
+  },
+  "alertsPermissionDeniedInlineBody": {
+    "message": "Системні сповіщення заблоковано. Ваше правило все одно спрацює, а сповіщення з’явиться у вхідних застосунку.",
+    "englishSource": "System notifications are blocked. Your rule will still trigger in the in-app Alerts Inbox."
+  },
+  "alertsPermissionDeniedSettingsBody": {
+    "message": "Увімкніть сповіщення Bread у налаштуваннях пристрою або браузера, щоб отримувати їх на екрані блокування.",
+    "englishSource": "Enable notifications for Bread in your device or browser settings to receive lockscreen alerts."
+  },
+  "alertsPermissionDeniedTitle": {
+    "message": "Системні сповіщення заблоковано",
+    "englishSource": "OS Notifications Blocked"
+  },
+  "alertsPermissionPrimerBody": {
+    "message": "Дозвольте системні сповіщення, щоб Bread міг сповіщати вас навіть у згорнутому стані або коли пристрій заблоковано.",
+    "englishSource": "Allow system notifications so Bread can alert you even when minimized or locked."
+  },
+  "alertsPermPrompt": {
+    "message": "Не запитано",
+    "englishSource": "Not asked"
+  },
+  "alertsPermUnsupported": {
+    "message": "Лише в застосунку",
+    "englishSource": "In-app only"
+  },
+  "alertsPerpsFillsRuleTitle": {
+    "message": "Виконання ордерів на безстрокові контракти",
+    "englishSource": "Perps Order Fills"
+  },
+  "alertsPickAssetEmpty": {
+    "message": "Відповідних токенів або ринків не знайдено.",
+    "englishSource": "No matching tokens or markets found."
+  },
+  "alertsPickAssetSearchPlaceholder": {
+    "message": "Шукайте токени, безстрокові контракти або ринки прогнозів",
+    "englishSource": "Search tokens, perps, or predictions"
+  },
+  "alertsPickAssetTitle": {
+    "message": "Вибрати актив",
+    "englishSource": "Choose Asset"
+  },
+  "alertsPredictionFillsRuleTitle": {
+    "message": "Виконання ордерів на ринках прогнозів",
+    "englishSource": "Prediction Order Fills"
+  },
+  "alertsPredictionSettlementRuleTitle": {
+    "message": "Розрахунки ринків прогнозів",
+    "englishSource": "Prediction Settlements"
+  },
+  "alertsPreviewLockscreenBadge": {
+    "message": "Попередній перегляд екрана блокування",
+    "englishSource": "Lockscreen Preview"
+  },
+  "alertsPreviewRedactedBody": {
+    "message": "Відкрийте Bread, щоб безпечно переглянути деталі.",
+    "englishSource": "Open Bread to review details privately."
+  },
+  "alertsPreviewRedactedTitle": {
+    "message": "Сповіщення гаманця Bread",
+    "englishSource": "Bread Wallet Alert"
+  },
+  "alertsPreviewRichBody": {
+    "message": "Сповіщення про публічну ціну. Баланси й позиції захищено наскрізним шифруванням.",
+    "englishSource": "Public price alert — balances and positions stay end-to-end encrypted."
+  },
+  "alertsPreviewRichTitle": {
+    "message": "BTC досяг цільової ціни",
+    "englishSource": "BTC crossed target price"
+  },
+  "alertsPreviewTimestampNow": {
+    "message": "зараз",
+    "englishSource": "now"
+  },
+  "alertsPrivacyPrivateDesc": {
+    "message": "Приховувати суми, позиції та назви ринків на екрані блокування.",
+    "englishSource": "Hide amounts, positions, and market names on the lock screen."
+  },
+  "alertsPrivacyPrivateTitle": {
+    "message": "Приватне",
+    "englishSource": "Private"
+  },
+  "alertsPrivacyRichDesc": {
+    "message": "Показувати публічні ціни активів на екрані блокування. Баланси, позиції та Notes залишаються приватними й захищеними наскрізним шифруванням.",
+    "englishSource": "Show public ticker prices on the lock screen. Balances, positions, and notes stay private and E2EE."
+  },
+  "alertsPrivacyRichTitle": {
+    "message": "Докладний перегляд",
+    "englishSource": "Rich Preview"
+  },
+  "alertsPrivacySectionSubtitle": {
+    "message": "Виберіть, як сповіщення відображатимуться на заблокованому пристрої",
+    "englishSource": "Control how alerts appear while your device is locked"
+  },
+  "alertsPrivacySectionTitle": {
+    "message": "Конфіденційність на екрані блокування",
+    "englishSource": "Lockscreen Privacy"
+  },
+  "alertsQuickTitleOdds": {
+    "message": "Сповістити, коли $side$ досягне цілі",
+    "englishSource": "Alert when $side$ hits",
+    "placeholders": {
+      "side": {
+        "content": "$1"
+      }
+    }
+  },
+  "alertsQuickTitlePrice": {
+    "message": "Сповіщення про ціну $asset$",
+    "englishSource": "$asset$ Price Alert",
+    "placeholders": {
+      "asset": {
+        "content": "$1"
+      }
+    }
+  },
+  "alertsQuietAllowUrgentDesc": {
+    "message": "Сповіщення про ризик ліквідації надходитимуть навіть у тихі години.",
+    "englishSource": "Liquidation risk alerts still break through during quiet hours."
+  },
+  "alertsQuietAllowUrgentTitle": {
+    "message": "Дозволити термінові сповіщення",
+    "englishSource": "Allow Urgent Alerts"
+  },
+  "alertsQuietEndLabel": {
+    "message": "Закінчення",
+    "englishSource": "End"
+  },
+  "alertsQuietHoursSectionTitle": {
+    "message": "Тихі години",
+    "englishSource": "Quiet Hours"
+  },
+  "alertsQuietHoursToggleDesc": {
+    "message": "Вимкніть звук нетермінових сповіщень у визначений час.",
+    "englishSource": "Silence non-urgent alerts during scheduled hours."
+  },
+  "alertsQuietHoursToggleTitle": {
+    "message": "Увімкнути тихі години",
+    "englishSource": "Enable Quiet Hours"
+  },
+  "alertsQuietStartLabel": {
+    "message": "Почати",
+    "englishSource": "Start"
+  },
+  "alertsRemoteBadge": {
+    "message": "Push",
+    "englishSource": "Push"
+  },
+  "alertsRemotePushSectionSubtitle": {
+    "message": "Дані не надсилаються без вашої явної згоди",
+    "englishSource": "Zero-egress unless explicitly opted in"
+  },
+  "alertsRemotePushSectionTitle": {
+    "message": "Фонові push-сповіщення",
+    "englishSource": "Background Push Relay"
+  },
+  "alertsRemotePushToggleDesc": {
+    "message": "Синхронізуйте цінові правила й отримуйте наскрізно зашифровані push-сповіщення для пробудження.",
+    "englishSource": "Sync price rules and receive end-to-end encrypted wakeup pushes."
+  },
+  "alertsRemotePushToggleTitle": {
+    "message": "Увімкнути наскрізно зашифровані push-сповіщення",
+    "englishSource": "Enable E2EE Push Notifications"
+  },
+  "alertsRemotePushUnavailableDesc": {
+    "message": "У цій версії службу push-сповіщень не налаштовано. Локальні сповіщення залишаються активними.",
+    "englishSource": "Push relay service is not configured for this build. Local alerts remain active."
+  },
+  "alertsRepeatHint": {
+    "message": "Автоматично відновити правило після зворотного перетину цілі на 0,5%.",
+    "englishSource": "Re-arm automatically after a 0.5% move back across target."
+  },
+  "alertsRepeatLabel": {
+    "message": "Повторювати сповіщення",
+    "englishSource": "Repeat Alert"
+  },
+  "alertsResumeAlerts": {
+    "message": "Відновити",
+    "englishSource": "Resume"
+  },
+  "alertsRulesActiveSummary": {
+    "message": "Активних: $active$ із $total$",
+    "englishSource": "$active$ active of $total$",
+    "placeholders": {
+      "active": {
+        "content": "$1"
+      },
+      "total": {
+        "content": "$2"
+      }
+    }
+  },
+  "alertsRuleSavedTitle": {
+    "message": "Сповіщення створено",
+    "englishSource": "Alert Created"
+  },
+  "alertsRulesEmptyDesc": {
+    "message": "Установлюйте цілі для будь-якого токена, безстрокового контракту або результату на ринку прогнозів.",
+    "englishSource": "Set targets on any token, perp market, or prediction outcome."
+  },
+  "alertsRulesEmptyTitle": {
+    "message": "Немає активних правил",
+    "englishSource": "No active rules"
+  },
+  "alertsRuleTypeAria": {
+    "message": "Тип правила сповіщення",
+    "englishSource": "Alert rule type"
+  },
+  "alertsSendTestCta": {
+    "message": "Надіслати тестове сповіщення",
+    "englishSource": "Send Test Notification"
+  },
+  "alertsSettingsTitle": {
+    "message": "Сповіщення",
+    "englishSource": "Notifications"
+  },
+  "alertsSeverityCaution": {
+    "message": "Попередження",
+    "englishSource": "Caution"
+  },
+  "alertsSeverityUrgent": {
+    "message": "Термінове",
+    "englishSource": "Urgent"
+  },
+  "alertsSnooze24h": {
+    "message": "Відкласти на 24 год",
+    "englishSource": "Snooze 24h"
+  },
+  "alertsStatusActive": {
+    "message": "Активне",
+    "englishSource": "Active"
+  },
+  "alertsStatusExpired": {
+    "message": "Термін дії закінчився",
+    "englishSource": "Expired"
+  },
+  "alertsStatusPaused": {
+    "message": "Призупинено",
+    "englishSource": "Paused"
+  },
+  "alertsStatusSnoozed": {
+    "message": "Відкладено",
+    "englishSource": "Snoozed"
+  },
+  "alertsStatusTriggered": {
+    "message": "Спрацювало",
+    "englishSource": "Triggered"
+  },
+  "alertsSwitchAccount": {
+    "message": "Перемкнути рахунок",
+    "englishSource": "Switch Account"
+  },
+  "alertsTabInbox": {
+    "message": "Вхідні",
+    "englishSource": "Inbox"
+  },
+  "alertsTabRules": {
+    "message": "Правила",
+    "englishSource": "Rules"
+  },
+  "alertsTabsAria": {
+    "message": "Розділи сповіщень",
+    "englishSource": "Alerts sections"
+  },
+  "alertsTabSettings": {
+    "message": "Налаштування",
+    "englishSource": "Settings"
+  },
+  "alertsTargetPriceLabel": {
+    "message": "Цільова ціна (USD)",
+    "englishSource": "Target price (USD)"
+  },
+  "alertsTargetPricePlaceholder": {
+    "message": "напр. 100000",
+    "englishSource": "e.g. 100000"
+  },
+  "alertsTargetProbabilityLabel": {
+    "message": "Цільова ймовірність (%)",
+    "englishSource": "Target probability (%)"
+  },
+  "alertsTargetProbabilityPlaceholder": {
+    "message": "напр. 65",
+    "englishSource": "e.g. 65"
+  },
+  "alertsTestDetailedBody": {
+    "message": "Це локальне тестове сповіщення.",
+    "englishSource": "This is a local test alert."
+  },
+  "alertsTestDetailedTitle": {
+    "message": "Тестове сповіщення Bread",
+    "englishSource": "Bread Test Notification"
+  },
+  "alertsTestFeedbackSent": {
+    "message": "Тестове сповіщення додано до вхідних.",
+    "englishSource": "Test alert added to your inbox."
+  },
+  "alertsTestFeedbackSuppressed": {
+    "message": "Сповіщення наразі призупинено або вимкнено їхній звук.",
+    "englishSource": "Alerts are currently paused or muted."
+  },
+  "alertsTestRedactedBody": {
+    "message": "Відкрийте Bread, щоб перевірити налаштування сповіщень.",
+    "englishSource": "Open Bread to verify notification settings."
+  },
+  "alertsTestRedactedTitle": {
+    "message": "Сповіщення гаманця Bread",
+    "englishSource": "Bread Wallet Alert"
+  },
+  "alertsTimeDaysAgo": {
+    "message": "$count$ дн. тому",
+    "englishSource": "$count$d ago",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "alertsTimeHoursAgo": {
+    "message": "$count$ год тому",
+    "englishSource": "$count$h ago",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "alertsTimeJustNow": {
+    "message": "зараз",
+    "englishSource": "now"
+  },
+  "alertsTimeMinutesAgo": {
+    "message": "$count$ хв тому",
+    "englishSource": "$count$m ago",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "alertsTitle": {
+    "message": "Сповіщення про події",
+    "englishSource": "Alerts"
+  },
+  "alertsToggleRuleAria": {
+    "message": "Увімкнути або вимкнути правило сповіщення",
+    "englishSource": "Toggle alert rule"
+  },
+  "alertsUnreadDotAria": {
+    "message": "Непрочитане сповіщення",
+    "englishSource": "Unread alert"
+  },
+  "alertsUnreadLabel": {
+    "message": "Непрочитаних сповіщень: $count$",
+    "englishSource": "$count$ unread alerts",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "alertsValidationInvalidOdds": {
+    "message": "Введіть імовірність від 1% до 99%.",
+    "englishSource": "Enter a probability between 1% and 99%."
+  },
+  "alertsValidationInvalidPct": {
+    "message": "Введіть відсоток від 0,5% до 500%.",
+    "englishSource": "Enter a percentage between 0.5% and 500%."
+  },
+  "alertsValidationInvalidPrice": {
+    "message": "Введіть дійсну додатну ціну.",
+    "englishSource": "Enter a valid positive price."
+  },
+  "alertsCancel": {
+    "message": "Скасувати",
+    "englishSource": "Cancel"
+  },
+  "alertsCategoriesPausedByMaster": {
+    "message": "Призупинено, доки сповіщення вимкнено.",
+    "englishSource": "Paused while Alerts are turned off."
+  },
+  "alertsClearConfirmBody": {
+    "message": "Усі сповіщення буде видалено з історії вхідних.",
+    "englishSource": "This removes every alert from your inbox history."
+  },
+  "alertsClearConfirmCta": {
+    "message": "Очистити вхідні",
+    "englishSource": "Clear Inbox"
+  },
+  "alertsClearConfirmTitle": {
+    "message": "Очистити всі сповіщення?",
+    "englishSource": "Clear all alerts?"
+  },
+  "alertsDeltaPctHint": {
+    "message": "$pct$ від поточної ціни",
+    "englishSource": "$pct$ from current price",
+    "placeholders": {
+      "pct": {
+        "content": "$1"
+      }
+    }
+  },
+  "alertsDeltaPtsHint": {
+    "message": "$pts$ в. п. від поточної ймовірності",
+    "englishSource": "$pts$ pts from current probability",
+    "placeholders": {
+      "pts": {
+        "content": "$1"
+      }
+    }
+  },
+  "alertsEditRule": {
+    "message": "Редагувати",
+    "englishSource": "Edit"
+  },
+  "alertsEngineCautionPositionDetailedBody": {
+    "message": "Маркувальна ціна $coin$ наблизилася до ціни ліквідації менш ніж на $threshold$% (залишилося $distance$%).",
+    "englishSource": "$coin$ mark price moved within $threshold$% of liquidation ($distance$% away).",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      },
+      "threshold": {
+        "content": "$2"
+      },
+      "distance": {
+        "content": "$3"
+      }
+    }
+  },
+  "alertsEngineCautionPositionDetailedTitle": {
+    "message": "Попередження про маржу позиції $coin$ (до ліквідації $distance$%)",
+    "englishSource": "$coin$ position margin caution ($distance$% away)",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      },
+      "distance": {
+        "content": "$2"
+      }
+    }
+  },
+  "alertsEngineCautionPositionRedactedBody": {
+    "message": "Позиція з кредитним плечем наближається до порогу маржі.",
+    "englishSource": "A leveraged position is approaching its margin threshold."
+  },
+  "alertsEngineCautionPositionTitle": {
+    "message": "Сповіщення про стан позиції",
+    "englishSource": "Position health alert"
+  },
+  "alertsEngineFillBatchRedactedBody": {
+    "message": "Виконано кілька ордерів.",
+    "englishSource": "Multiple orders filled."
+  },
+  "alertsEngineFillRedactedTitle": {
+    "message": "Bread",
+    "englishSource": "Bread"
+  },
+  "alertsEngineFillSingleDetailedTitle": {
+    "message": "Виконано ордер на $asset$",
+    "englishSource": "$asset$ order filled",
+    "placeholders": {
+      "asset": {
+        "content": "$1"
+      }
+    }
+  },
+  "alertsEngineFillSingleRedactedBody": {
+    "message": "Виконано ордер.",
+    "englishSource": "An order was filled."
+  },
+  "alertsEnginePctMoveBody": {
+    "message": "Ціна $symbol$ становить $current$ USD ($pct$ за 24 год).",
+    "englishSource": "$symbol$ is at $current$ USD ($pct$ 24h).",
+    "placeholders": {
+      "symbol": {
+        "content": "$1"
+      },
+      "current": {
+        "content": "$2"
+      },
+      "pct": {
+        "content": "$3"
+      }
+    }
+  },
+  "alertsEnginePctMoveTitle": {
+    "message": "Ціна $symbol$ змінилася на $pct$ за 24 год",
+    "englishSource": "$symbol$ moved $pct$ in 24h",
+    "placeholders": {
+      "symbol": {
+        "content": "$1"
+      },
+      "pct": {
+        "content": "$2"
+      }
+    }
+  },
+  "alertsEnginePerpsAboveTitle": {
+    "message": "Ціна $coin$-PERP перевищила $target$",
+    "englishSource": "$coin$-PERP crossed above $target$",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      },
+      "target": {
+        "content": "$2"
+      }
+    }
+  },
+  "alertsEnginePerpsBatchFillTitle": {
+    "message": "Виконано ордерів на безстрокові контракти: $count$",
+    "englishSource": "$count$ Perps orders filled",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "alertsEnginePerpsBelowTitle": {
+    "message": "Ціна $coin$-PERP впала нижче $target$",
+    "englishSource": "$coin$-PERP dropped below $target$",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      },
+      "target": {
+        "content": "$2"
+      }
+    }
+  },
+  "alertsEnginePerpsPctBody": {
+    "message": "Ціна $coin$-PERP становить близько $price$ USD ($pct$).",
+    "englishSource": "$coin$-PERP is trading around $price$ USD ($pct$).",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      },
+      "price": {
+        "content": "$2"
+      },
+      "pct": {
+        "content": "$3"
+      }
+    }
+  },
+  "alertsEnginePerpsPctTitle": {
+    "message": "Ціна $coin$-PERP змінилася на $pct$ за 24 год",
+    "englishSource": "$coin$-PERP moved $pct$ in 24h",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      },
+      "pct": {
+        "content": "$2"
+      }
+    }
+  },
+  "alertsEnginePerpsPriceBody": {
+    "message": "Маркувальна ціна $coin$-PERP становить $price$ USD.",
+    "englishSource": "$coin$-PERP mark price is $price$ USD.",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      },
+      "price": {
+        "content": "$2"
+      }
+    }
+  },
+  "alertsEnginePredictionBody": {
+    "message": "$label$: імовірність результату $side$ тепер становить $pct$%.",
+    "englishSource": "$label$: $side$ is now $pct$%.",
+    "placeholders": {
+      "label": {
+        "content": "$1"
+      },
+      "side": {
+        "content": "$2"
+      },
+      "pct": {
+        "content": "$3"
+      }
+    }
+  },
+  "alertsEnginePredictionTitle": {
+    "message": "Імовірність результату $side$ перетнула поріг $pct$%",
+    "englishSource": "$side$ odds crossed $pct$%",
+    "placeholders": {
+      "side": {
+        "content": "$1"
+      },
+      "pct": {
+        "content": "$2"
+      }
+    }
+  },
+  "alertsEnginePredictionsBatchFillTitle": {
+    "message": "Виконано ордерів на ринках прогнозів: $count$",
+    "englishSource": "$count$ Prediction orders filled",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "alertsEnginePriceAboveTitle": {
+    "message": "Ціна $symbol$ перевищила $target$",
+    "englishSource": "$symbol$ crossed above $target$",
+    "placeholders": {
+      "symbol": {
+        "content": "$1"
+      },
+      "target": {
+        "content": "$2"
+      }
+    }
+  },
+  "alertsEnginePriceBelowTitle": {
+    "message": "Ціна $symbol$ впала нижче $target$",
+    "englishSource": "$symbol$ dropped below $target$",
+    "placeholders": {
+      "symbol": {
+        "content": "$1"
+      },
+      "target": {
+        "content": "$2"
+      }
+    }
+  },
+  "alertsEnginePriceBody": {
+    "message": "Ціна $symbol$ тепер становить $current$ (ціль: $target$ USD).",
+    "englishSource": "$symbol$ is now $current$ (target $target$ USD).",
+    "placeholders": {
+      "symbol": {
+        "content": "$1"
+      },
+      "current": {
+        "content": "$2"
+      },
+      "target": {
+        "content": "$3"
+      }
+    }
+  },
+  "alertsEngineRedactedMarketBody": {
+    "message": "Спрацювало сповіщення про ринкову ціну.",
+    "englishSource": "A market price alert triggered."
+  },
+  "alertsEngineRedactedMoveBody": {
+    "message": "Спрацювало сповіщення про зміну ціни за 24 год.",
+    "englishSource": "A 24h market move alert triggered."
+  },
+  "alertsEngineRedactedPredictionBody": {
+    "message": "Спрацювало сповіщення про ймовірність на ринку прогнозів.",
+    "englishSource": "A prediction market odds alert triggered."
+  },
+  "alertsEngineRedactedPriceBody": {
+    "message": "Щойно спрацювало налаштоване вами сповіщення про ціну.",
+    "englishSource": "A price alert you set just triggered."
+  },
+  "alertsEngineRedactedTitle": {
+    "message": "Сповіщення Bread",
+    "englishSource": "Bread Alert"
+  },
+  "alertsEngineRedactedVolBody": {
+    "message": "Спрацювало сповіщення про волатильність ринку.",
+    "englishSource": "A market volatility alert triggered."
+  },
+  "alertsEngineSettledDetailedBody": {
+    "message": "Торкніться, щоб перевірити стан розрахунку.",
+    "englishSource": "Tap to review settlement status."
+  },
+  "alertsEngineSettledDetailedTitle": {
+    "message": "Результат №$id$ розраховано",
+    "englishSource": "Outcome #$id$ settled",
+    "placeholders": {
+      "id": {
+        "content": "$1"
+      }
+    }
+  },
+  "alertsEngineSettledRedactedBody": {
+    "message": "Відкрийте Bread, щоб перевірити розрахований результат.",
+    "englishSource": "Open Bread to check your settled outcome."
+  },
+  "alertsEngineSettledRedactedTitle": {
+    "message": "Ринок прогнозів розраховано",
+    "englishSource": "Prediction market settled"
+  },
+  "alertsEngineUrgentPositionDetailedBody": {
+    "message": "Маркувальна ціна $coin$ за $distance$% від ліквідації (поріг: $threshold$%). Додайте маржу або зменште позицію.",
+    "englishSource": "$coin$ mark price is $distance$% from liquidation (threshold $threshold$%). Add margin or reduce exposure.",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      },
+      "distance": {
+        "content": "$2"
+      },
+      "threshold": {
+        "content": "$3"
+      }
+    }
+  },
+  "alertsEngineUrgentPositionDetailedTitle": {
+    "message": "Ризик ліквідації позиції $coin$ (залишилося $distance$%)",
+    "englishSource": "$coin$ liquidation danger ($distance$% away)",
+    "placeholders": {
+      "coin": {
+        "content": "$1"
+      },
+      "distance": {
+        "content": "$2"
+      }
+    }
+  },
+  "alertsEngineUrgentPositionRedactedBody": {
+    "message": "Позиція з кредитним плечем потребує термінової перевірки маржі.",
+    "englishSource": "A leveraged position needs immediate margin review."
+  },
+  "alertsEngineUrgentPositionTitle": {
+    "message": "Термінове сповіщення про позицію",
+    "englishSource": "Urgent position alert"
+  },
+  "alertsInboxFilteredEmptyDesc": {
+    "message": "Виберіть іншу категорію або перегляньте всі сповіщення.",
+    "englishSource": "Try switching categories or view all alerts."
+  },
+  "alertsInboxFilteredEmptyTitle": {
+    "message": "Відповідних сповіщень немає",
+    "englishSource": "No matching alerts"
+  },
+  "alertsPredictionSideAria": {
+    "message": "Сторона результату прогнозу",
+    "englishSource": "Prediction outcome side"
+  },
+  "alertsPresetMinusPts": {
+    "message": "-$pts$ в. п.",
+    "englishSource": "-$pts$ pts",
+    "placeholders": {
+      "pts": {
+        "content": "$1"
+      }
+    }
+  },
+  "alertsPresetPlusPts": {
+    "message": "+$pts$ в. п.",
+    "englishSource": "+$pts$ pts",
+    "placeholders": {
+      "pts": {
+        "content": "$1"
+      }
+    }
+  },
+  "alertsShowAllFilter": {
+    "message": "Показати все",
+    "englishSource": "Show all"
+  },
+  "alertsUnsnooze": {
+    "message": "Скасувати відкладення",
+    "englishSource": "Unsnooze"
+  },
+  "alertsSaveChangesCta": {
+    "message": "Зберегти зміни",
+    "englishSource": "Save Changes"
+  },
+  "alertsTestPushAccepted": {
+    "message": "Постачальник push-сповіщень прийняв тестове сповіщення.",
+    "englishSource": "The push provider accepted the test alert."
+  },
+  "alertsTestPushFailed": {
+    "message": "Постачальник push-сповіщень не зміг прийняти тестове сповіщення.",
+    "englishSource": "The push provider could not accept the test alert."
+  },
+  "rewardsActiveDaysFraction": {
+    "message": "Активних днів: $count$/7",
+    "englishSource": "$count$/7 days active",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsActiveFeeTierSummary": {
+    "message": "Діє тариф «$tier$»",
+    "englishSource": "$tier$ fee schedule active",
+    "placeholders": {
+      "tier": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsAllTiersHeading": {
+    "message": "Усі рівні",
+    "englishSource": "All tiers"
+  },
+  "rewardsArcadeQuestHint": {
+    "message": "Виконайте в Arcade, щоб отримати бали",
+    "englishSource": "Complete in Arcade to earn points"
+  },
+  "rewardsArcadeQuestReady": {
+    "message": "Готово до отримання",
+    "englishSource": "Ready to claim"
+  },
+  "rewardsCarryoverBody": {
+    "message": "На початку нового сезону учасники протягом перших 14 днів зберігають рівень на один крок нижче попереднього, доки накопичують новий сезонний прогрес.",
+    "englishSource": "When a new season begins, participants keep a one-step tier grace window for the first 14 days while building new seasonal progress."
+  },
+  "rewardsCarryoverGraceActive": {
+    "message": "Перенесення рівня: $tier$",
+    "englishSource": "Carryover active: $tier$",
+    "placeholders": {
+      "tier": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsCarryoverTitle": {
+    "message": "Пільгове перенесення рівня",
+    "englishSource": "Season carryover grace"
+  },
+  "rewardsClaim": {
+    "message": "Отримати",
+    "englishSource": "Claim"
+  },
+  "rewardsClaimableNotice": {
+    "message": "Винагорода за квест готова до отримання",
+    "englishSource": "Rewards quest ready to claim"
+  },
+  "rewardsCommandAria": {
+    "message": "Сезонні винагороди й бали",
+    "englishSource": "Seasonal rewards and points"
+  },
+  "rewardsCountdownDaysHours": {
+    "message": "$days$д $hours$г",
+    "englishSource": "$days$d $hours$h",
+    "placeholders": {
+      "days": {
+        "content": "$1"
+      },
+      "hours": {
+        "content": "$2"
+      }
+    }
+  },
+  "rewardsCountdownHoursMins": {
+    "message": "$hours$г $minutes$хв",
+    "englishSource": "$hours$h $minutes$m",
+    "placeholders": {
+      "hours": {
+        "content": "$1"
+      },
+      "minutes": {
+        "content": "$2"
+      }
+    }
+  },
+  "rewardsCurrentTierLabel": {
+    "message": "Поточний рівень",
+    "englishSource": "Current tier"
+  },
+  "rewardsEmptyQuestsDesc": {
+    "message": "Тут з'являться відповідна активність і квести в основній мережі Miden.",
+    "englishSource": "Eligible activity and quests on Miden mainnet appear here."
+  },
+  "rewardsEmptyQuestsTitle": {
+    "message": "Квестів поки що немає",
+    "englishSource": "No quests available yet"
+  },
+  "rewardsEmptyReceiptsDesc": {
+    "message": "Тут з'являться ваші підтверджені обміни, перекази, депозити в Earn, перекази через міст та угоди.",
+    "englishSource": "Your verified swaps, sends, Earn deposits, bridges, and trades will appear here."
+  },
+  "rewardsEmptyReceiptsTitle": {
+    "message": "Бали ще не нараховано",
+    "englishSource": "No points earned yet"
+  },
+  "rewardsEstFeesSavedLabel": {
+    "message": "Орієнтовна економія на комісіях",
+    "englishSource": "Estimated fee savings"
+  },
+  "rewardsFeaturedQuestsHeading": {
+    "message": "Активні квести",
+    "englishSource": "Active quests"
+  },
+  "rewardsHomeStripClaimable": {
+    "message": "Квестів до отримання: $count$",
+    "englishSource": "$count$ quest ready to claim",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsHomeStripClaimableOne": {
+    "message": "1 квест готовий до отримання",
+    "englishSource": "1 quest ready to claim"
+  },
+  "rewardsHomeStripClaimablePlural": {
+    "message": "Квестів до отримання: $count$",
+    "englishSource": "$count$ quests ready to claim",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsHomeStripDefault": {
+    "message": "Відстежуйте бали, квести та рівні",
+    "englishSource": "Track points, quests, and tiers"
+  },
+  "rewardsHomeStripStreak": {
+    "message": "Активна серія: $weeks$ тиж.",
+    "englishSource": "$weeks$ week streak active",
+    "placeholders": {
+      "weeks": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsMainnetNotice": {
+    "message": "Сезонні винагороди відстежують активність в основній мережі Miden.",
+    "englishSource": "Seasonal rewards track Miden mainnet activity."
+  },
+  "rewardsMaxTierReached": {
+    "message": "Досягнуто макс. рівня",
+    "englishSource": "Top tier reached"
+  },
+  "rewardsMultiplierLabel": {
+    "message": "Множник балів",
+    "englishSource": "Points multiplier"
+  },
+  "rewardsNextTierHint": {
+    "message": "$points$ б. до «$tier$»",
+    "englishSource": "$points$ pts to $tier$",
+    "placeholders": {
+      "points": {
+        "content": "$1"
+      },
+      "tier": {
+        "content": "$2"
+      }
+    }
+  },
+  "rewardsNotifRecapBody": {
+    "message": "Наближається новий сезон Bread. Відкрийте «Винагороди», щоб перевірити свій прогрес.",
+    "englishSource": "A new Bread season is approaching. Open Rewards to check your progress."
+  },
+  "rewardsNotifRecapTitle": {
+    "message": "Останній тиждень сезону",
+    "englishSource": "Season entering final week"
+  },
+  "rewardsNotifStreakAtRiskBody": {
+    "message": "Виконайте відповідну дію в гаманці цього тижня, щоб зберегти тижневу серію.",
+    "englishSource": "Complete a qualifying wallet action this week to keep your weekly streak alive."
+  },
+  "rewardsNotifStreakAtRiskTitle": {
+    "message": "Тижнева серія під загрозою",
+    "englishSource": "Weekly streak at risk"
+  },
+  "rewardsNotifTierUpBody": {
+    "message": "Ви відкрили вищий сезонний рівень Bread із підвищеним множником балів і щитами серії.",
+    "englishSource": "You unlocked a higher Bread seasonal tier with boosted point multipliers and streak shields."
+  },
+  "rewardsNotifTierUpTitle": {
+    "message": "Сезонний рівень підвищено",
+    "englishSource": "Seasonal tier upgraded"
+  },
+  "rewardsNotifToggleSubtitle": {
+    "message": "Локальні нагадування про серію, рівень та фінальний тиждень на цьому пристрої",
+    "englishSource": "Local streak, tier, and final-week reminders on this device"
+  },
+  "rewardsNotifToggleTitle": {
+    "message": "Сезонні сповіщення",
+    "englishSource": "Seasonal notifications"
+  },
+  "rewardsNotificationChannelDescription": {
+    "message": "Локальні сповіщення про підвищення сезонного рівня Bread і тижневі серії",
+    "englishSource": "Local alerts for Bread seasonal tier upgrades and weekly streaks"
+  },
+  "rewardsNotificationChannelName": {
+    "message": "Сезонні винагороди",
+    "englishSource": "Seasonal Rewards"
+  },
+  "rewardsOpenAction": {
+    "message": "Почати",
+    "englishSource": "Start"
+  },
+  "rewardsPendingBadge": {
+    "message": "В очікуванні",
+    "englishSource": "Pending"
+  },
+  "rewardsPendingBridgeIn": {
+    "message": "Зарахування через міст",
+    "englishSource": "Bridge deposit settling"
+  },
+  "rewardsPendingEarn": {
+    "message": "Підтвердження операції Earn",
+    "englishSource": "Earn transaction settling"
+  },
+  "rewardsPendingHeading": {
+    "message": "Очікує перевірки",
+    "englishSource": "Pending verification"
+  },
+  "rewardsPendingName": {
+    "message": "Реєстрація імені",
+    "englishSource": "Name registration settling"
+  },
+  "rewardsPendingSend": {
+    "message": "Підтвердження переказу",
+    "englishSource": "Transfer settling"
+  },
+  "rewardsPendingSwap": {
+    "message": "Виконання обміну",
+    "englishSource": "Swap order settling"
+  },
+  "rewardsPendingVerifying": {
+    "message": "Перевірка ончейн-квитанції",
+    "englishSource": "Verifying on-chain receipt"
+  },
+  "rewardsPercent": {
+    "message": "$pct$%",
+    "englishSource": "$pct$%",
+    "placeholders": {
+      "pct": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsQuestCategoryEcosystem": {
+    "message": "Екосистема",
+    "englishSource": "Ecosystem"
+  },
+  "rewardsQuestCategoryPioneer": {
+    "message": "Першопроходець",
+    "englishSource": "Pioneer"
+  },
+  "rewardsQuestCategorySeasonal": {
+    "message": "Віхи сезону",
+    "englishSource": "Season milestones"
+  },
+  "rewardsQuestCategoryWeekly": {
+    "message": "Тижневі квести",
+    "englishSource": "Weekly quests"
+  },
+  "rewardsQuestClaimAnnouncement": {
+    "message": "Квест отримано. Плюс $pts$ б.",
+    "englishSource": "Quest claimed. Plus $pts$ points.",
+    "placeholders": {
+      "pts": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsQuestClaimFailed": {
+    "message": "Поки не вдалося отримати винагороду за квест. Оновіть сторінку та спробуйте знову.",
+    "englishSource": "Could not claim quest yet. Refresh and try again."
+  },
+  "rewardsQuestClaimSuccess": {
+    "message": "Винагороду за квест отримано й додано до сезонних балів.",
+    "englishSource": "Quest reward claimed and added to seasonal points."
+  },
+  "rewardsQuestClaimed": {
+    "message": "Отримано",
+    "englishSource": "Claimed"
+  },
+  "rewardsQuestCtaArcade": {
+    "message": "Відкрити Arcade",
+    "englishSource": "Open Arcade"
+  },
+  "rewardsQuestCtaBridge": {
+    "message": "Внести / Міст",
+    "englishSource": "Deposit / Bridge"
+  },
+  "rewardsQuestCtaEarn": {
+    "message": "Відкрити Earn",
+    "englishSource": "Open Earn"
+  },
+  "rewardsQuestCtaExplore": {
+    "message": "До винагород",
+    "englishSource": "View Rewards"
+  },
+  "rewardsQuestCtaName": {
+    "message": "Отримати ім'я",
+    "englishSource": "Claim Name"
+  },
+  "rewardsQuestCtaPerps": {
+    "message": "Торгівля Perps",
+    "englishSource": "Trade Perps"
+  },
+  "rewardsQuestCtaPredictions": {
+    "message": "Відкрити прогнози",
+    "englishSource": "Trade Predictions"
+  },
+  "rewardsQuestCtaSend": {
+    "message": "Надіслати",
+    "englishSource": "Send"
+  },
+  "rewardsQuestCtaSwap": {
+    "message": "Обміняти",
+    "englishSource": "Swap"
+  },
+  "rewardsQuestEcosystemArcadeDesc": {
+    "message": "Зіграйте в гру або зберіть картку в Bread Arcade.",
+    "englishSource": "Play a game or collect a card in Bread Arcade."
+  },
+  "rewardsQuestEcosystemArcadeTitle": {
+    "message": "Відкрийте Bread Arcade",
+    "englishSource": "Explore Bread Arcade"
+  },
+  "rewardsQuestEcosystemNameDesc": {
+    "message": "Зареєструйте ім'я .miden в основній мережі.",
+    "englishSource": "Register a .miden name on mainnet."
+  },
+  "rewardsQuestEcosystemNameTitle": {
+    "message": "Отримайте ім'я Miden",
+    "englishSource": "Claim your Miden name"
+  },
+  "rewardsQuestPioneerBridgeDesc": {
+    "message": "Перекажіть щонайменше $10 у Miden через міст.",
+    "englishSource": "Bridge at least $10 onto Miden."
+  },
+  "rewardsQuestPioneerBridgeTitle": {
+    "message": "Перший переказ через міст",
+    "englishSource": "First bridge in"
+  },
+  "rewardsQuestPioneerEarnDesc": {
+    "message": "Здійсніть перший депозит у сховище Earn.",
+    "englishSource": "Complete your first Earn vault deposit."
+  },
+  "rewardsQuestPioneerEarnTitle": {
+    "message": "Перший депозит в Earn",
+    "englishSource": "First Earn deposit"
+  },
+  "rewardsQuestPioneerPerpsDesc": {
+    "message": "Здійсніть угоду на суму щонайменше $10 у безстрокових ф'ючерсах.",
+    "englishSource": "Trade at least $10 in Perpetual Futures."
+  },
+  "rewardsQuestPioneerPerpsTitle": {
+    "message": "Перша угода в Perps",
+    "englishSource": "First Perps trade"
+  },
+  "rewardsQuestPioneerPredDesc": {
+    "message": "Здійсніть угоду на суму щонайменше $5 на ринках прогнозів.",
+    "englishSource": "Trade at least $5 in Prediction Markets."
+  },
+  "rewardsQuestPioneerPredTitle": {
+    "message": "Перший прогноз",
+    "englishSource": "First prediction trade"
+  },
+  "rewardsQuestPioneerSendDesc": {
+    "message": "Надішліть зовнішній переказ у мережі Miden.",
+    "englishSource": "Send an external transfer on Miden."
+  },
+  "rewardsQuestPioneerSendTitle": {
+    "message": "Перший зовнішній переказ",
+    "englishSource": "First external send"
+  },
+  "rewardsQuestPioneerSendTwoDesc": {
+    "message": "Виконайте 2 зовнішні перекази цього сезону.",
+    "englishSource": "Complete 2 external sends this season."
+  },
+  "rewardsQuestPioneerSendTwoTitle": {
+    "message": "Два перекази",
+    "englishSource": "Two sends"
+  },
+  "rewardsQuestPioneerSwapDesc": {
+    "message": "Обміняйте щонайменше $5 у Miden.",
+    "englishSource": "Swap at least $5 on Miden."
+  },
+  "rewardsQuestPioneerSwapTitle": {
+    "message": "Перший обмін у Miden",
+    "englishSource": "First Miden swap"
+  },
+  "rewardsQuestPioneerTwoDaysDesc": {
+    "message": "Залишайтеся активними протягом 2 різних днів цього сезону.",
+    "englishSource": "Stay active across 2 distinct days this season."
+  },
+  "rewardsQuestPioneerTwoDaysTitle": {
+    "message": "Два активні дні",
+    "englishSource": "Two active days"
+  },
+  "rewardsQuestPioneerTwoMovesDesc": {
+    "message": "Виконайте 2 відповідні дії в основній мережі цього сезону.",
+    "englishSource": "Complete 2 qualifying mainnet actions this season."
+  },
+  "rewardsQuestPioneerTwoMovesTitle": {
+    "message": "Два перші кроки",
+    "englishSource": "Two starter moves"
+  },
+  "rewardsQuestProgressFraction": {
+    "message": "$current$ / $target$",
+    "englishSource": "$current$ / $target$",
+    "placeholders": {
+      "current": {
+        "content": "$1"
+      },
+      "target": {
+        "content": "$2"
+      }
+    }
+  },
+  "rewardsQuestProgressLabel": {
+    "message": "Прогрес",
+    "englishSource": "Progress"
+  },
+  "rewardsQuestRewardPts": {
+    "message": "+$pts$ б.",
+    "englishSource": "+$pts$ pts",
+    "placeholders": {
+      "pts": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsQuestSeasonalActionsDesc": {
+    "message": "Виконайте 10 відповідних дій в основній мережі цього сезону.",
+    "englishSource": "Complete 10 qualifying mainnet actions this season."
+  },
+  "rewardsQuestSeasonalActionsTitle": {
+    "message": "10 дій за сезон",
+    "englishSource": "10 seasonal actions"
+  },
+  "rewardsQuestSeasonalDaysDesc": {
+    "message": "Будьте активними протягом 14 різних днів цього сезону.",
+    "englishSource": "Be active across 14 distinct days this season."
+  },
+  "rewardsQuestSeasonalDaysTitle": {
+    "message": "14 активних днів",
+    "englishSource": "14 active days"
+  },
+  "rewardsQuestSeasonalPillarsDesc": {
+    "message": "Скористайтеся різними функціями гаманця Bread ($count$) у цьому сезоні.",
+    "englishSource": "Use $count$ distinct Bread wallet pillars this season.",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsQuestSeasonalPillarsTitle": {
+    "message": "Функції гаманця ($count$)",
+    "englishSource": "Explore $count$ wallet pillars",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsQuestSeasonalStreakDesc": {
+    "message": "Досягніть 4-тижневої серії активності протягом сезону.",
+    "englishSource": "Reach a 4-week active streak during the season."
+  },
+  "rewardsQuestSeasonalStreakTitle": {
+    "message": "Серія 4 тижні",
+    "englishSource": "4-week streak"
+  },
+  "rewardsQuestWkActive2dDesc": {
+    "message": "Виконайте відповідні дії у 2 дні цього тижня.",
+    "englishSource": "Complete qualifying actions on 2 days this week."
+  },
+  "rewardsQuestWkActive2dTitle": {
+    "message": "2 активні дні цього тижня",
+    "englishSource": "2 active days this week"
+  },
+  "rewardsQuestWkActive3dDesc": {
+    "message": "Виконайте відповідні дії у 3 дні цього тижня.",
+    "englishSource": "Complete qualifying actions on 3 days this week."
+  },
+  "rewardsQuestWkActive3dTitle": {
+    "message": "3 активні дні цього тижня",
+    "englishSource": "3 active days this week"
+  },
+  "rewardsQuestWkBridge25Desc": {
+    "message": "Перекажіть $25 чистим припливом у Miden через міст цього тижня.",
+    "englishSource": "Bridge $25 net into Miden this week."
+  },
+  "rewardsQuestWkBridge25Title": {
+    "message": "Міст на $25 за тиждень",
+    "englishSource": "Bridge $25 this week"
+  },
+  "rewardsQuestWkBridge50Desc": {
+    "message": "Перекажіть $50 чистим припливом у Miden через міст цього тижня.",
+    "englishSource": "Bridge $50 net into Miden this week."
+  },
+  "rewardsQuestWkBridge50Title": {
+    "message": "Міст на $50 за тиждень",
+    "englishSource": "Bridge $50 this week"
+  },
+  "rewardsQuestWkEarn25Desc": {
+    "message": "Внесіть $25 у сховища Earn цього тижня.",
+    "englishSource": "Deposit $25 into Earn vaults this week."
+  },
+  "rewardsQuestWkEarn25Title": {
+    "message": "Внести $25 в Earn",
+    "englishSource": "Deposit $25 to Earn"
+  },
+  "rewardsQuestWkEarn50Desc": {
+    "message": "Внесіть $50 у сховища Earn цього тижня.",
+    "englishSource": "Deposit $50 into Earn vaults this week."
+  },
+  "rewardsQuestWkEarn50Title": {
+    "message": "Внести $50 в Earn",
+    "englishSource": "Deposit $50 to Earn"
+  },
+  "rewardsQuestWkMultiPillarDesc": {
+    "message": "Використайте різні функції гаманця ($count$) цього тижня.",
+    "englishSource": "Use $count$ different wallet pillars this week.",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsQuestWkMultiPillarTitle": {
+    "message": "Різні функції ($count$)",
+    "englishSource": "$count$ pillars this week",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsQuestWkPerps50Desc": {
+    "message": "Наберіть $50 обсягу в Perps цього тижня.",
+    "englishSource": "Trade $50 in Perps volume this week."
+  },
+  "rewardsQuestWkPerps50Title": {
+    "message": "Оборот $50 у Perps",
+    "englishSource": "Trade $50 Perps"
+  },
+  "rewardsQuestWkPred25Desc": {
+    "message": "Здійсніть угоди на $25 на ринках прогнозів цього тижня.",
+    "englishSource": "Trade $25 in Prediction Markets this week."
+  },
+  "rewardsQuestWkPred25Title": {
+    "message": "Оборот $25 у прогнозах",
+    "englishSource": "Trade $25 Predictions"
+  },
+  "rewardsQuestWkSend1Desc": {
+    "message": "Надішліть 1 зовнішній переказ Miden цього тижня.",
+    "englishSource": "Send 1 external Miden transfer this week."
+  },
+  "rewardsQuestWkSend1Title": {
+    "message": "Надіслати 1 переказ",
+    "englishSource": "Send a transfer"
+  },
+  "rewardsQuestWkSend2Desc": {
+    "message": "Надішліть 2 зовнішні перекази Miden цього тижня.",
+    "englishSource": "Send 2 external Miden transfers this week."
+  },
+  "rewardsQuestWkSend2Title": {
+    "message": "Надіслати 2 перекази",
+    "englishSource": "Send 2 transfers"
+  },
+  "rewardsQuestWkSwap25Desc": {
+    "message": "Обміняйте $25 у Miden цього тижня.",
+    "englishSource": "Swap $25 on Miden this week."
+  },
+  "rewardsQuestWkSwap25Title": {
+    "message": "Обмін $25 за тиждень",
+    "englishSource": "Swap $25 this week"
+  },
+  "rewardsQuestWkSweepDesc": {
+    "message": "Виконайте всі 3 тижневі квести, щоб отримати бонус.",
+    "englishSource": "Finish all 3 weekly quests for a bonus."
+  },
+  "rewardsQuestWkSweepTitle": {
+    "message": "Усі квести тижня",
+    "englishSource": "Weekly sweep"
+  },
+  "rewardsReasonBelowFloor": {
+    "message": "Нижче мінімуму в USD",
+    "englishSource": "Below minimum USD floor"
+  },
+  "rewardsReasonBridgeOutZero": {
+    "message": "Виведення через міст дає 0 б.",
+    "englishSource": "Bridge-out carries 0 points"
+  },
+  "rewardsReasonCredited": {
+    "message": "Перевірено й нараховано",
+    "englishSource": "Verified & credited"
+  },
+  "rewardsReasonDailyCap": {
+    "message": "Обмежено денним лімітом",
+    "englishSource": "Capped by daily limit"
+  },
+  "rewardsReasonDuplicateOutcome": {
+    "message": "Ліміт на повторний результат",
+    "englishSource": "Duplicate outcome capped"
+  },
+  "rewardsReasonNetFlowZero": {
+    "message": "Потрібен чистий приплив",
+    "englishSource": "Net inflow required"
+  },
+  "rewardsReasonRoiBelow": {
+    "message": "Нижче порогу бонусу ROI",
+    "englishSource": "Below ROI bonus threshold"
+  },
+  "rewardsReasonUnpriced": {
+    "message": "Актив без ціни пропущено",
+    "englishSource": "Unpriced asset skipped"
+  },
+  "rewardsReasonWashPenalty": {
+    "message": "Зменшено захистом від накрутки",
+    "englishSource": "Reduced by anti-wash check"
+  },
+  "rewardsReasonWeeklyCap": {
+    "message": "Обмежено тижневим лімітом",
+    "englishSource": "Capped by weekly limit"
+  },
+  "rewardsRecapDismissBtn": {
+    "message": "Продовжити",
+    "englishSource": "Continue"
+  },
+  "rewardsRecapLongestStreak": {
+    "message": "Найкраща серія",
+    "englishSource": "Longest streak"
+  },
+  "rewardsRecapPeakTier": {
+    "message": "Макс. досягнутий рівень",
+    "englishSource": "Peak tier reached"
+  },
+  "rewardsRecapSubtitle": {
+    "message": "Ваші підтверджені підсумки завершеного сезону.",
+    "englishSource": "Your verified summary from the completed season."
+  },
+  "rewardsRecapTitle": {
+    "message": "Підсумки сезону $number$",
+    "englishSource": "Season $number$ Recap",
+    "placeholders": {
+      "number": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsRecapTotalPoints": {
+    "message": "Балів за сезон",
+    "englishSource": "Season points earned"
+  },
+  "rewardsReceiptBaseLabel": {
+    "message": "Базові бали",
+    "englishSource": "Base points"
+  },
+  "rewardsReceiptCreditedLabel": {
+    "message": "Нараховано балів",
+    "englishSource": "Credited points"
+  },
+  "rewardsReceiptDateLabel": {
+    "message": "Дата розрахунку (UTC)",
+    "englishSource": "Settled date (UTC)"
+  },
+  "rewardsReceiptFactorLabel": {
+    "message": "Коефіцієнт",
+    "englishSource": "Adjustment factor"
+  },
+  "rewardsReceiptPlusPts": {
+    "message": "+$pts$ б.",
+    "englishSource": "+$pts$ pts",
+    "placeholders": {
+      "pts": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsReceiptPtsCount": {
+    "message": "$pts$ б.",
+    "englishSource": "$pts$ pts",
+    "placeholders": {
+      "pts": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsReceiptStatusLabel": {
+    "message": "Перевірка",
+    "englishSource": "Verification"
+  },
+  "rewardsReceiptTitle": {
+    "message": "Квитанція про бали",
+    "englishSource": "Points receipt"
+  },
+  "rewardsReceiptToday": {
+    "message": "Сьогодні ($day$)",
+    "englishSource": "Today ($day$)",
+    "placeholders": {
+      "day": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsReceiptTxIdLabel": {
+    "message": "ID транзакції",
+    "englishSource": "Transaction ID"
+  },
+  "rewardsReceiptVerifiedDesc": {
+    "message": "Обчислено локально на основі квитанцій розрахунків на пристрої.",
+    "englishSource": "Computed locally from on-device settlement receipts."
+  },
+  "rewardsReceiptWeekLabel": {
+    "message": "Тиждень",
+    "englishSource": "Week window"
+  },
+  "rewardsReceiptZeroPts": {
+    "message": "0 б.",
+    "englishSource": "0 pts"
+  },
+  "rewardsRulesDisclaimerBody": {
+    "message": "Сезонні бали, серії, квести та рівні вимірюють участь гаманця на пристрої протягом сезону. Вони не мають грошової вартості й не є зобов'язанням чи обіцянкою майбутніх винагород або токенів.",
+    "englishSource": "Seasonal points, streaks, quests, and tiers measure on-device wallet participation during a season. They carry no monetary value and represent no commitment or promise of future rewards or tokens."
+  },
+  "rewardsRulesDisclaimerTitle": {
+    "message": "Умови програми",
+    "englishSource": "Program notice"
+  },
+  "rewardsRulesFeePerpsLine": {
+    "message": "Ліміт комісії Perps — $bps$ bps (рівневі знижки застосовуються у формі ордера).",
+    "englishSource": "Perps venue cap $bps$ bps (tiered discounts apply inside Order Entry).",
+    "placeholders": {
+      "bps": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsRulesFeePredictionsLine": {
+    "message": "Ліміт комісії ринків прогнозів — $bps$ bps (рівневі знижки застосовуються у формі ордера).",
+    "englishSource": "Prediction Markets venue cap $bps$ bps (tiered discounts apply inside Order Entry).",
+    "placeholders": {
+      "bps": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsRulesFeeTitle": {
+    "message": "Рівні торгових комісій",
+    "englishSource": "Trading fee tiers"
+  },
+  "rewardsRulesSafeguardsBody": {
+    "message": "Денні та тижневі ліміти за категоріями, перевірки затримки між угодами туди-назад та облік чистого припливу гарантують, що бали відображають реальне використання, а не самоперекази чи накрутку.",
+    "englishSource": "Daily and weekly category limits, round-trip cooldown checks, and net inflow accounting ensure points reflect real usage rather than self-transfers or rapid wash cycles."
+  },
+  "rewardsRulesSafeguardsTitle": {
+    "message": "Захист чесної гри",
+    "englishSource": "Fair-play safeguards"
+  },
+  "rewardsRulesStreaksBody": {
+    "message": "Активність протягом послідовних тижнів (ISO) збільшує множник серії до 1.15x. Відкриття рівнів від Бронзового до Обсидіанового надає щити серії, які автоматично захищають один пропущений тиждень.",
+    "englishSource": "Staying active in consecutive ISO weeks builds up to a 1.15x streak multiplier. Unlocking Bronze through Obsidian grants Streak Shields that protect one missed week automatically."
+  },
+  "rewardsRulesStreaksTitle": {
+    "message": "Тижневі серії та щити",
+    "englishSource": "Weekly streaks & shields"
+  },
+  "rewardsRulesSubtitle": {
+    "message": "Як працюють сезонні бали, серії та рівні в Bread Wallet.",
+    "englishSource": "How seasonal points, streaks, and tiers work in Bread Wallet."
+  },
+  "rewardsRulesTitle": {
+    "message": "Правила винагород",
+    "englishSource": "Rewards rules"
+  },
+  "rewardsRulesVerifiedBody": {
+    "message": "Бали розраховуються локально на основі підтверджених транзакцій в основній мережі Miden, позицій Earn, обмінів, переказів через міст і підписаних виконань ордерів — чернетки не враховуються.",
+    "englishSource": "Points are derived locally from settled Miden mainnet transactions, Earn positions, swaps, bridges, and signed venue fills — never from pending drafts."
+  },
+  "rewardsRulesVerifiedTitle": {
+    "message": "Підтверджені квитанції",
+    "englishSource": "Verified receipts"
+  },
+  "rewardsSeasonNumber": {
+    "message": "Сезон $number$",
+    "englishSource": "Season $number$",
+    "placeholders": {
+      "number": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsSeasonPointsLabel": {
+    "message": "Бали за сезон",
+    "englishSource": "Season points"
+  },
+  "rewardsShareActionFailed": {
+    "message": "Зараз не вдалося поділитися або скопіювати.",
+    "englishSource": "Could not share or copy right now."
+  },
+  "rewardsShareCardAria": {
+    "message": "Картка підсумків сезонних винагород Bread",
+    "englishSource": "Bread seasonal rewards summary card"
+  },
+  "rewardsShareCopyBtn": {
+    "message": "Копіювати підсумок",
+    "englishSource": "Copy summary"
+  },
+  "rewardsShareCopySummaryDone": {
+    "message": "Підсумок скопійовано в буфер",
+    "englishSource": "Summary copied to clipboard"
+  },
+  "rewardsShareDownloadBtn": {
+    "message": "Зберегти PNG",
+    "englishSource": "Save PNG"
+  },
+  "rewardsShareDownloaded": {
+    "message": "Картку PNG збережено",
+    "englishSource": "Share card PNG saved"
+  },
+  "rewardsShareFooter": {
+    "message": "Bread Wallet · Перевірено на пристрої",
+    "englishSource": "Bread Wallet · On-device verified activity"
+  },
+  "rewardsShareSeasonSubtitle": {
+    "message": "Сезон $number$ · залиш. $days$д",
+    "englishSource": "Season $number$ · $days$d remaining",
+    "placeholders": {
+      "number": {
+        "content": "$1"
+      },
+      "days": {
+        "content": "$2"
+      }
+    }
+  },
+  "rewardsShareSubtitle": {
+    "message": "Показує ваш рівень і сезонну серію без балансів та адрес гаманця.",
+    "englishSource": "Shares your tier and seasonal streak without wallet balances or addresses."
+  },
+  "rewardsShareSummaryText": {
+    "message": "Bread Wallet · Сезон $season$ · Рівень «$tier$» · $points$ б. · серія $weeks$ тиж.",
+    "englishSource": "Bread Wallet Season $season$ · $tier$ tier · $points$ pts · $weeks$w streak",
+    "placeholders": {
+      "season": {
+        "content": "$1"
+      },
+      "tier": {
+        "content": "$2"
+      },
+      "points": {
+        "content": "$3"
+      },
+      "weeks": {
+        "content": "$4"
+      }
+    }
+  },
+  "rewardsShareTitle": {
+    "message": "Поділитися карткою сезону",
+    "englishSource": "Share season card"
+  },
+  "rewardsShieldProtectionActive": {
+    "message": "Активних щитів серії: $count$",
+    "englishSource": "$count$ streak shield active",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsShieldProtectionActiveOne": {
+    "message": "Активний 1 щит серії",
+    "englishSource": "1 streak shield active"
+  },
+  "rewardsShieldProtectionActivePlural": {
+    "message": "Активних щитів серії: $count$",
+    "englishSource": "$count$ streak shields active",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsShieldsLabel": {
+    "message": "Щити серії",
+    "englishSource": "Streak shields"
+  },
+  "rewardsShowAll": {
+    "message": "Показати всі",
+    "englishSource": "Show all"
+  },
+  "rewardsShowLess": {
+    "message": "Згорнути",
+    "englishSource": "Show less"
+  },
+  "rewardsStreakAtRiskPill": {
+    "message": "Серія під загрозою",
+    "englishSource": "Streak at risk"
+  },
+  "rewardsStreakEarnShieldHint": {
+    "message": "Досягніть Бронзового рівня, щоб отримати перший щит серії",
+    "englishSource": "Reach Bronze to earn your first streak shield"
+  },
+  "rewardsStreakLabel": {
+    "message": "Тижнева серія",
+    "englishSource": "Weekly streak"
+  },
+  "rewardsStreakWeeksSummary": {
+    "message": "Серія $current$ тиж. (макс. $longest$ тиж.)",
+    "englishSource": "$current$w streak (best $longest$w)",
+    "placeholders": {
+      "current": {
+        "content": "$1"
+      },
+      "longest": {
+        "content": "$2"
+      }
+    }
+  },
+  "rewardsTabBadges": {
+    "message": "Значки",
+    "englishSource": "Badges"
+  },
+  "rewardsTabOverview": {
+    "message": "Огляд",
+    "englishSource": "Overview"
+  },
+  "rewardsTabQuests": {
+    "message": "Квести",
+    "englishSource": "Quests"
+  },
+  "rewardsTabTiers": {
+    "message": "Рівні",
+    "englishSource": "Tiers"
+  },
+  "rewardsTabsAria": {
+    "message": "Розділи сезонних винагород",
+    "englishSource": "Seasonal rewards sections"
+  },
+  "rewardsTierBronze": {
+    "message": "Бронзовий",
+    "englishSource": "Bronze"
+  },
+  "rewardsTierCurrentTag": {
+    "message": "Поточний",
+    "englishSource": "Current"
+  },
+  "rewardsTierGold": {
+    "message": "Золотий",
+    "englishSource": "Gold"
+  },
+  "rewardsTierObsidian": {
+    "message": "Обсидіановий",
+    "englishSource": "Obsidian"
+  },
+  "rewardsTierPerkMultiplier": {
+    "message": "$bonus$ до балів",
+    "englishSource": "$bonus$ points boost",
+    "placeholders": {
+      "bonus": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsTierPerkShield": {
+    "message": "Щити серії: +$count$",
+    "englishSource": "+$count$ Streak Shield",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsTierPerpsBase": {
+    "message": "Perps: база $bps$ bps",
+    "englishSource": "Perps $bps$ bps base",
+    "placeholders": {
+      "bps": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsTierPerpsDiscount": {
+    "message": "Perps -$pct$% ($bps$ bps)",
+    "englishSource": "Perps -$pct$% ($bps$ bps)",
+    "placeholders": {
+      "pct": {
+        "content": "$1"
+      },
+      "bps": {
+        "content": "$2"
+      }
+    }
+  },
+  "rewardsTierPredictionsBase": {
+    "message": "Прогнози: база $bps$ bps",
+    "englishSource": "Predictions $bps$ bps base",
+    "placeholders": {
+      "bps": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsTierPredictionsDiscount": {
+    "message": "Прогнози -$pct$% ($bps$ bps)",
+    "englishSource": "Predictions -$pct$% ($bps$ bps)",
+    "placeholders": {
+      "pct": {
+        "content": "$1"
+      },
+      "bps": {
+        "content": "$2"
+      }
+    }
+  },
+  "rewardsTierProgressAria": {
+    "message": "Прогрес до наступного рівня винагород",
+    "englishSource": "Progress to next rewards tier"
+  },
+  "rewardsTierSilver": {
+    "message": "Срібний",
+    "englishSource": "Silver"
+  },
+  "rewardsTierStarter": {
+    "message": "Стартовий",
+    "englishSource": "Starter"
+  },
+  "rewardsTierThresholdPts": {
+    "message": "$pts$+ б.",
+    "englishSource": "$pts$+ pts",
+    "placeholders": {
+      "pts": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsTierTotalPts": {
+    "message": "Підтверджено сезонних балів: $pts$",
+    "englishSource": "$pts$ verified seasonal points",
+    "placeholders": {
+      "pts": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsTierUpAnnouncement": {
+    "message": "Винагороду за квест отримано. Плюс $pts$ б. Відкрито рівень «$tier$».",
+    "englishSource": "Quest claimed. Plus $pts$ points. $tier$ Tier unlocked.",
+    "placeholders": {
+      "pts": {
+        "content": "$1"
+      },
+      "tier": {
+        "content": "$2"
+      }
+    }
+  },
+  "rewardsTierUpDismissAria": {
+    "message": "Закрити сповіщення про рівень",
+    "englishSource": "Dismiss tier upgrade"
+  },
+  "rewardsTierUpFeeDiscount": {
+    "message": "Знижка $pct$% на торгові комісії",
+    "englishSource": "$pct$% trading fee discount",
+    "placeholders": {
+      "pct": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsTierUpMultiplier": {
+    "message": "Множник балів: $addon$",
+    "englishSource": "$addon$ points multiplier",
+    "placeholders": {
+      "addon": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsTierUpShareCta": {
+    "message": "Поділитися",
+    "englishSource": "Share"
+  },
+  "rewardsTierUpShieldOne": {
+    "message": "+1 щит серії",
+    "englishSource": "+1 Streak Shield"
+  },
+  "rewardsTierUpShieldPlural": {
+    "message": "Щитів серії: +$count$",
+    "englishSource": "+$count$ Streak Shields",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsTierUpTitle": {
+    "message": "Відкрито рівень «$tier$»",
+    "englishSource": "$tier$ Tier Unlocked",
+    "placeholders": {
+      "tier": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsTitle": {
+    "message": "Винагороди",
+    "englishSource": "Rewards"
+  },
+  "rewardsVerifiedActivityHeading": {
+    "message": "Підтверджена активність",
+    "englishSource": "Verified activity"
+  },
+  "rewardsVerticalArcadeGc": {
+    "message": "Bread Arcade GC",
+    "englishSource": "Bread Arcade GC"
+  },
+  "rewardsVerticalBridgeIn": {
+    "message": "Поповнення через міст",
+    "englishSource": "Bridge deposit"
+  },
+  "rewardsVerticalBridgeOut": {
+    "message": "Виведення через міст",
+    "englishSource": "Bridge withdrawal"
+  },
+  "rewardsVerticalEarnDeposit": {
+    "message": "Депозит в Earn",
+    "englishSource": "Earn deposit"
+  },
+  "rewardsVerticalEarnHold": {
+    "message": "Бонус за утримання в Earn",
+    "englishSource": "Earn hold bonus"
+  },
+  "rewardsVerticalLegacyBadge": {
+    "message": "Бонус за значок",
+    "englishSource": "Badge bonus"
+  },
+  "rewardsVerticalMidenName": {
+    "message": "Ім'я Miden",
+    "englishSource": "Miden Name"
+  },
+  "rewardsVerticalPerps": {
+    "message": "Угода в Perps",
+    "englishSource": "Perps trade"
+  },
+  "rewardsVerticalPredWin": {
+    "message": "Бонус за точний прогноз",
+    "englishSource": "Prediction win bonus"
+  },
+  "rewardsVerticalPredictions": {
+    "message": "Угода в прогнозах",
+    "englishSource": "Prediction trade"
+  },
+  "rewardsVerticalSend": {
+    "message": "Зовнішній переказ",
+    "englishSource": "External send"
+  },
+  "rewardsVerticalSwap": {
+    "message": "Обмін у Miden",
+    "englishSource": "Miden swap"
+  },
+  "rewardsViewAllQuests": {
+    "message": "Усі квести",
+    "englishSource": "View all"
+  },
+  "rewardsWeekResetIn": {
+    "message": "Скидання: $time$",
+    "englishSource": "Resets $time$",
+    "placeholders": {
+      "time": {
+        "content": "$1"
+      }
+    }
+  },
+  "rewardsWeeklyStreakHeading": {
+    "message": "Тижнева серія",
+    "englishSource": "Weekly streak"
+  },
+  "rewardsWeeksShort": {
+    "message": "$count$ тиж.",
+    "englishSource": "$count$w",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "transactionTitlePerpsDeposit": {
+    "message": "Поповнення Perps",
+    "englishSource": "Depositing to Perps"
+  },
+  "transactionTitlePredictionsDeposit": {
+    "message": "Поповнення Predictions",
+    "englishSource": "Depositing to Predictions"
+  },
+  "transactionStepMarketDepositBridging": {
+    "message": "Переказ через міст у Hyperliquid",
+    "englishSource": "Bridging to Hyperliquid"
+  },
+  "transactionStepMarketDepositCrediting": {
+    "message": "Зарахування балансу Hyperliquid",
+    "englishSource": "Crediting Hyperliquid balance"
+  },
+  "transactionStageMarketDepositBridgingDescription": {
+    "message": "Переказ вашого депозиту в Hyperliquid.",
+    "englishSource": "Bridging your deposit to Hyperliquid."
+  },
+  "transactionStageMarketDepositCreditingDescription": {
+    "message": "Зарахування коштів на ваш баланс Hyperliquid.",
+    "englishSource": "Crediting your Hyperliquid balance."
+  },
+  "marketDepositSuccessTitle": {
+    "message": "Депозит виконано!",
+    "englishSource": "Deposit Complete!"
+  },
+  "marketDepositAvailableDescription": {
+    "message": "Ваші кошти вже доступні на Hyperliquid.",
+    "englishSource": "Your funds are now available on Hyperliquid."
+  },
+  "marketDepositFailedTitle": {
+    "message": "Помилка депозиту",
+    "englishSource": "Deposit Failed"
+  },
+  "marketDepositStartNew": {
+    "message": "Почати новий депозит",
+    "englishSource": "Start a new deposit"
+  },
+  "marketDepositDestinationLabel": {
+    "message": "Призначення",
+    "englishSource": "Destination"
+  },
+  "marketDepositDepositedLabel": {
+    "message": "Внесено",
+    "englishSource": "Deposited"
+  },
+  "marketDepositEstimatedCreditLabel": {
+    "message": "Зараховано на Hyperliquid",
+    "englishSource": "Credited to Hyperliquid"
+  },
+  "dappGuardianAuthRequest": {
+    "message": "Цей додаток вимагає, щоб ваш обліковий запис підтвердив запит Guardian",
+    "englishSource": "This app wants your account to authenticate a Guardian request"
+  },
+  "dappMultisigProposalApprovalRequest": {
+    "message": "Цей додаток вимагає, щоб ваш обліковий запис співпідписав пропозицію з багатопідписом",
+    "englishSource": "This app wants your account to cosign a multisig proposal"
+  },
+  "confirmGuardianAuth": {
+    "message": "Підтвердити запит Guardian",
+    "englishSource": "Confirm Guardian request"
+  },
+  "confirmMultisigProposal": {
+    "message": "Схвалити пропозицію щодо мультипідпису",
+    "englishSource": "Approve multisig proposal"
+  },
+  "guardianAuthSessionGrantTitle": {
+    "message": "Делегувати сесію Guardian",
+    "englishSource": "Delegate Guardian session"
+  },
+  "guardianAuthRevokeAllTitle": {
+    "message": "Скасувати всі сесії Guardian",
+    "englishSource": "Revoke all Guardian sessions"
+  },
+  "guardianAuthLookupTitle": {
+    "message": "Переглянути рахунок Guardian",
+    "englishSource": "Look up Guardian account"
+  },
+  "guardianAuthAccountRequestTitle": {
+    "message": "Авторизувати запит Guardian",
+    "englishSource": "Authorize Guardian request"
+  },
+  "guardianAuthSessionGrantDescription": {
+    "message": "Це створює тимчасовий сесійний ключ на $guardian$, який може діяти для кожного рахунку, на якому є співпідпис цього підписанта, до закінчення терміну його дії.",
+    "englishSource": "This creates a temporary session key on $guardian$ that can act for every account cosigned by this signer until it expires.",
+    "placeholders": {
+      "guardian": {
+        "content": "$1"
+      }
+    }
+  },
+  "guardianAuthSessionGrantDescriptionNoEndpoint": {
+    "message": "Це створює тимчасовий сесійний ключ, який може діяти для кожного рахунку, на якому є співпідпис цього підписанта, до закінчення терміну його дії.",
+    "englishSource": "This creates a temporary session key that can act for every account cosigned by this signer until it expires."
+  },
+  "guardianAuthRevokeAllDescription": {
+    "message": "Це скасовує всі активні сесії Guardian, пов’язані з вашим ключем підпису на $guardian$.",
+    "englishSource": "This revokes every active Guardian session associated with your signing key on $guardian$.",
+    "placeholders": {
+      "guardian": {
+        "content": "$1"
+      }
+    }
+  },
+  "guardianAuthRevokeAllDescriptionNoEndpoint": {
+    "message": "Це скасовує всі активні сесії Guardian, пов’язані з вашим ключем підпису.",
+    "englishSource": "This revokes every active Guardian session associated with your signing key."
+  },
+  "guardianAuthLookupDescription": {
+    "message": "Це підтверджує запит на пошук вашого зобов’язання щодо ключа на $guardian$.",
+    "englishSource": "This authenticates a lookup query for your key commitment on $guardian$.",
+    "placeholders": {
+      "guardian": {
+        "content": "$1"
+      }
+    }
+  },
+  "guardianAuthLookupDescriptionNoEndpoint": {
+    "message": "Це підтверджує автентичність запиту на перевірку вашого ключового зобов’язання.",
+    "englishSource": "This authenticates a lookup query for your key commitment."
+  },
+  "guardianAuthAccountRequestDescription": {
+    "message": "Це підтверджує запит на рахунок з багатопідписом $account$ на $guardian$.",
+    "englishSource": "This authenticates a request for multisig account $account$ on $guardian$.",
+    "placeholders": {
+      "account": {
+        "content": "$1"
+      },
+      "guardian": {
+        "content": "$2"
+      }
+    }
+  },
+  "guardianAuthAccountRequestDescriptionNoEndpoint": {
+    "message": "Це підтверджує запит на рахунок з багатопідписом $account$.",
+    "englishSource": "This authenticates a request for multisig account $account$.",
+    "placeholders": {
+      "account": {
+        "content": "$1"
+      }
+    }
+  },
+  "signerCommitmentLabel": {
+    "message": "Зобов’язання підписувача",
+    "englishSource": "Signer commitment"
+  },
+  "sessionKeyLabel": {
+    "message": "Сесійний ключ",
+    "englishSource": "Session key"
+  },
+  "validFromLabel": {
+    "message": "Дійсно з",
+    "englishSource": "Valid from"
+  },
+  "expiresLabel": {
+    "message": "Термін дії",
+    "englishSource": "Expires"
+  },
+  "scopeLabel": {
+    "message": "Сфера застосування",
+    "englishSource": "Scope"
+  },
+  "guardianKeyLabel": {
+    "message": "Ключ Guardian",
+    "englishSource": "Guardian key"
+  },
+  "actionLabel": {
+    "message": "Дія",
+    "englishSource": "Action"
+  },
+  "targetAccountLabel": {
+    "message": "Цільовий рахунок",
+    "englishSource": "Target account"
+  },
+  "timestampLabel": {
+    "message": "Часовий штамп",
+    "englishSource": "Timestamp"
+  },
+  "payloadLabel": {
+    "message": "Корисне навантаження",
+    "englishSource": "Payload"
+  },
+  "digestLabel": {
+    "message": "Короткий виклад",
+    "englishSource": "Digest"
+  },
+  "formatLabel": {
+    "message": "Формат",
+    "englishSource": "Format"
+  },
+  "guardianAuthLegacyFormat": {
+    "message": "Часовий штамп рахунку",
+    "englishSource": "Account timestamp"
+  },
+  "guardianAuthRevokeAllAction": {
+    "message": "Скасувати всі сесії",
+    "englishSource": "Revoke all sessions"
+  },
+  "guardianAuthLookupAction": {
+    "message": "Пошук рахунку",
+    "englishSource": "Account lookup"
+  },
+  "guardianAuthDefaultAction": {
+    "message": "Запит щодо рахунку",
+    "englishSource": "Account request"
+  },
+  "multisigProposalTitle": {
+    "message": "Пропозиція щодо співпідпису з багатопідписом",
+    "englishSource": "Cosign multisig proposal"
+  },
+  "multisigProposalDescription": {
+    "message": "Ви співпідписуєте пропозицію транзакції для мультисигнатурного рахунку $account$.",
+    "englishSource": "You are cosigning a transaction proposal for multisig account $account$.",
+    "placeholders": {
+      "account": {
+        "content": "$1"
+      }
+    }
+  },
+  "multisigAccountLabel": {
+    "message": "Рахунок з багатопідписом",
+    "englishSource": "Multisig account"
+  },
+  "proposalCommitmentLabel": {
+    "message": "Зобов’язання щодо пропозиції",
+    "englishSource": "Proposal commitment"
+  },
+  "peerSwapPaybackHoldNotice": {
+    "message": "Доступно для отримання в цьому профілі після $time$",
+    "englishSource": "Claimable in this profile after $time$",
+    "placeholders": {
+      "time": {
+        "content": "$1"
+      }
+    }
+  },
+  "peerSwapPaybackHoldDescription": {
+    "message": "Ця виплата за свопом очікує, щоб пристрій або профіль, який розмістив заявку, міг отримати її першим.",
+    "englishSource": "This swap payout is waiting so the device or profile that placed the order can claim it first."
+  },
+  "peerSwapPaybackHoldHint": {
+    "message": "Ця виплата за свопом очікує, щоб пристрій або профіль, який розмістив заявку, міг отримати її першим. Доступно для отримання в цьому профілі після $time$.",
+    "englishSource": "This swap payout is waiting so the device or profile that placed the order can claim it first. Claimable in this profile after $time$.",
+    "placeholders": {
+      "time": {
+        "content": "$1"
+      }
+    }
   }
 }

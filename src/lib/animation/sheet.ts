@@ -1,13 +1,13 @@
 /**
- * Bottom-sheet motion: the tab-bar springs, expressed as CSS so vaul can run them.
+ * Bottom-sheet motion, expressed as CSS so vaul can run it.
  *
- * Every sheet in the app should open and close with the same feel as switching nav tabs - bouncy
- * on the way in, snappy on the way out - rather than vaul's stock half-second tween. vaul drives
- * the sheet with a CSS `animation` (open/close) and an inline `transition` (the drag-release
- * snap-back), so the spring cannot be a framer transition here: it has to be CSS.
+ * Every sheet in the app opens on a spring that decelerates into place without passing its
+ * resting edge, and closes on a quick ease-out tween. vaul drives the sheet with a CSS `animation`
+ * (open/close) and an inline `transition` (the drag-release snap-back), so the motion cannot be a
+ * framer transition here: it has to be CSS.
  *
- * The open and close run as `@keyframes` sampled from the spring (`springKeyframeStops`) with
- * `linear` timing between stops. Measured on an iPhone 17 Pro Max (#1841), WebKit runs the same
+ * The open runs as `@keyframes` sampled from its spring (`springKeyframeStops`) with `linear`
+ * timing between stops; the close is two keyframes under its cubic-bezier. Measured on an iPhone 17 Pro Max (#1841), WebKit runs the same
  * spring as a `linear()` timing function at 60 fps, while sampled keyframes run at 117-120 fps, so
  * `linear()` does NOT hand the curve to the compositor there. `springToLinearEasing` still supplies
  * the `--sheet-*-easing` vars, which the overlay fade and vaul's drag-release snap-back read.
@@ -30,6 +30,14 @@ const SHEET_TRAVEL_PX = 420;
 /** vaul's own stock curve, kept as the fallback the CSS variables declare. */
 const FALLBACK = { durationMs: 500, easing: 'cubic-bezier(0.32, 0.72, 0, 1)' };
 
+/**
+ * The close is a tween, not a spring. A spring starts from rest, so a sheet leaving on one gathers
+ * speed on its way out, which reads as an accelerating fall. An exit should start at speed and
+ * ease off evenly: a gentle quadratic ease-out over 440ms, not the iOS curve, which snaps most of the way in its first third. A cubic-bezier is a
+ * plain timing function, so WebKit hands it to the compositor, unlike a long `linear()`.
+ */
+const SHEET_CLOSE = { durationMs: 440, easing: 'cubic-bezier(0.25, 0.46, 0.45, 0.94)' };
+
 export interface SheetCurve {
   /** The sampled spring's duration, which the keyframes span. */
   durationMs: number;
@@ -49,16 +57,14 @@ function curve(transition: Spring): SheetCurve {
 }
 
 /**
- * Both curves come from the tab bar, so a sheet feels like switching tabs, at 1.25 times the
- * duration because a sheet travels farther. `open` is the highlight spring's shape (`sheetOpen`):
- * ~440ms with one visible 7% overshoot past the resting edge, which vaul's `::after` skirt covers.
- * `close` is the icon-pop spring's shape (`sheetClose`): ~280ms and effectively flat, so dismissing
- * is quick and does not wobble on its way out. The drag-release snap-back uses `open`, since that is
- * the sheet returning to rest.
+ * `open` (`sheetOpen`) is critically damped: the sheet rises fast and decelerates into place
+ * without passing its resting edge, like an iOS sheet. `close` is an ease-out tween (see
+ * `SHEET_CLOSE`): it leaves at speed and eases off, so dismissing never gathers speed on its way
+ * out. The drag-release snap-back uses `open`, since that is the sheet returning to rest.
  */
 export const sheetMotion = {
   open: curve(springs.sheetOpen),
-  close: curve(springs.sheetClose)
+  close: SHEET_CLOSE
 };
 
 /**
@@ -85,25 +91,33 @@ const round = (value: number) => Number(value.toFixed(4));
  * close starts where the finger left the sheet. Nothing is left on `translate` once it ends (vaul sets
  * no fill mode, and the sheet unmounts).
  */
-function keyframes(name: string, transition: Spring, closing: boolean): string {
+function keyframes(name: string, transition: Spring): string {
   const sampled = springKeyframeStops(transition, { distance: SHEET_TRAVEL_PX });
   if (!sampled) return '';
   const body = sampled.stops
     .map(({ offset, progress }) => {
-      const factor = round(closing ? progress : 1 - progress);
+      const factor = round(1 - progress);
       const y = `calc(var(--initial-transform, 100%) * ${factor})`;
-      return `  ${round(offset * 100)}% { ${closing ? `translate: 0 ${y}` : `transform: translate3d(0, ${y}, 0)`}; }`;
+      return `  ${round(offset * 100)}% { transform: translate3d(0, ${y}, 0); }`;
     })
     .join('\n');
   return `@keyframes ${name} {\n${body}\n}`;
 }
 
+/**
+ * The close's two keyframes: the sheet's own timing function (`--sheet-close-easing`, set in
+ * `main.css`) runs between them, so the curve stays one cubic-bezier.
+ */
+const CLOSE_KEYFRAMES = [
+  '@keyframes miden-sheet-close {',
+  '  0% { translate: 0 0; }',
+  '  100% { translate: 0 var(--initial-transform, 100%); }',
+  '}'
+].join('\n');
+
 /** The open and close keyframes `main.css` points a bottom sheet at. */
 export function sheetKeyframesCss(): string {
-  return [
-    keyframes('miden-sheet-open', springs.sheetOpen, false),
-    keyframes('miden-sheet-close', springs.sheetClose, true)
-  ].join('\n');
+  return [keyframes('miden-sheet-open', springs.sheetOpen), CLOSE_KEYFRAMES].join('\n');
 }
 
 /** Idempotent, so every sheet may call it; the keyframes are global CSS. */

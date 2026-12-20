@@ -3,9 +3,11 @@ import { canonicalWalletAccountId } from 'lib/miden/sdk/helpers';
 
 import {
   ActivityCategory,
+  ActivityKeyMemory,
   activityCategoryOf,
   activityClaimGroupKeyOf,
   activityClaimMatcher,
+  activityCounterpartyNames,
   activityGroupKeyOf,
   activityGroupMatcher,
   activityGroupPath,
@@ -336,6 +338,92 @@ describe('activityGroupMatcher', () => {
 
     expect(matches(entry({ txType: 'switch-guardian' }))).toBe(true);
     expect(matches(entry({ txType: 'replace-hot-key' }))).toBe(true);
+  });
+
+  it('keeps case-distinct valid Base58 Solana counterparties separate', () => {
+    const solLowerJ = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
+    const solUpperJ = 'EPJFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
+    const nameOf = activityCounterpartyNames([
+      { address: solLowerJ, name: 'Sol One' },
+      { address: solUpperJ, name: 'Sol Two' }
+    ]);
+    const activityKeys: ActivityKeyMemory = new Map();
+    const groups = groupActivityEntries(
+      [entry({ timestamp: 900, secondaryAddress: solLowerJ }), entry({ timestamp: 800, secondaryAddress: solUpperJ })],
+      nameOf,
+      [],
+      activityKeys
+    );
+
+    expect(groups.map(g => [g.id, g.count, g.name])).toEqual([
+      [solLowerJ, 1, 'Sol One'],
+      [solUpperJ, 1, 'Sol Two']
+    ]);
+    expect(
+      [entry({ secondaryAddress: solLowerJ }), entry({ secondaryAddress: solUpperJ })].filter(
+        activityGroupMatcher('address', solLowerJ, activityKeys)
+      )
+    ).toHaveLength(1);
+  });
+
+  it('merges tagged and bare Miden counterparties on pre-WASM fallback without caching non-hex keys', () => {
+    const parseHex = jest.mocked(canonicalWalletAccountId);
+    const tagged = 'mtst1aplqzwh6s4gvcyzsvx726y6xvsgt5qv5_qruqqypuyph';
+    const bare = 'mtst1aplqzwh6s4gvcyzsvx726y6xvsgt5qv5';
+    const hexKey = '0x' + 'ab'.repeat(15);
+    const activityKeys: ActivityKeyMemory = new Map();
+
+    try {
+      parseHex.mockImplementation(id => id.split('_')[0] ?? id);
+      const nameOfPreWasm = activityCounterpartyNames([{ address: tagged, name: 'Alice' }]);
+      const preWasmGroups = groupActivityEntries(
+        [entry({ timestamp: 900, secondaryAddress: tagged }), entry({ timestamp: 800, secondaryAddress: bare })],
+        nameOfPreWasm,
+        [],
+        activityKeys
+      );
+
+      expect(preWasmGroups).toHaveLength(1);
+      expect(preWasmGroups[0]?.count).toBe(2);
+      expect(preWasmGroups[0]?.name).toBe('Alice');
+      expect(activityKeys.size).toBe(0);
+
+      parseHex.mockImplementation(() => hexKey);
+      const nameOfReady = activityCounterpartyNames([{ address: tagged, name: 'Alice' }]);
+      const readyGroups = groupActivityEntries(
+        [entry({ timestamp: 900, secondaryAddress: tagged })],
+        nameOfReady,
+        [],
+        activityKeys
+      );
+
+      expect(readyGroups[0]?.name).toBe('Alice');
+      expect(activityKeys.get(tagged)).toBe(hexKey);
+    } finally {
+      const actual = jest.requireActual<typeof import('lib/miden/sdk/helpers')>('lib/miden/sdk/helpers');
+      parseHex.mockImplementation(actual.canonicalWalletAccountId);
+    }
+  });
+
+  it('keeps distinct tag-only addresses in separate groups and avoids mislabeling across tags', () => {
+    const nameOf = activityCounterpartyNames([
+      { address: '_tag1', name: 'TagOne' },
+      { address: '   ', name: 'BlankName' }
+    ]);
+    const groups = groupActivityEntries(
+      [entry({ timestamp: 900, secondaryAddress: '_tag1' }), entry({ timestamp: 800, secondaryAddress: '_tag2' })],
+      nameOf
+    );
+
+    expect(groups.map(g => [g.id, g.count, g.name])).toEqual([
+      ['_tag1', 1, 'TagOne'],
+      ['_tag2', 1, undefined]
+    ]);
+    expect(
+      [entry({ secondaryAddress: '_tag1' }), entry({ secondaryAddress: '_tag2' })].filter(
+        activityGroupMatcher('address', '_tag1')
+      )
+    ).toHaveLength(1);
   });
 
   it('matches nothing when an address group is asked for without an address', () => {

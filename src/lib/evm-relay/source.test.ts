@@ -101,6 +101,12 @@ describe('buildRelayProvider', () => {
     });
   });
 
+  it('passes checkCalls to the provider, so each send is checked before it is signed', () => {
+    const checkCalls = jest.fn();
+    buildRelayProvider(SOURCE, sepolia.id, { checkCalls });
+    expect(mockCreateProvider).toHaveBeenCalledWith(expect.objectContaining({ checkCalls }));
+  });
+
   it('passes feeFor to the provider, so each send asks for its own fee', () => {
     const feeFor = jest.fn();
     buildRelayProvider(SOURCE, sepolia.id, { feeFor });

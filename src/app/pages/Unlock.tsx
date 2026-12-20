@@ -7,11 +7,13 @@ import { usePlatformUnlock } from 'app/hooks/usePlatformUnlock';
 import { ReactComponent as BreadLogo } from 'app/icons/brand/new-bread.svg';
 import { Icon, IconName } from 'app/icons/v2';
 import SimplePageLayout from 'app/layouts/SimplePageLayout';
+import unlockArt from 'app/misc/unlock-art.webp';
 import { armHomeReveal } from 'app/pages/home-reveal';
 import { Button, ButtonVariant } from 'components/Button';
-import { Input } from 'components/Input';
 import { PasscodeScreen } from 'components/PasscodeScreen';
 import { ErrorLine } from 'components/ui/ErrorLine';
+import { TextField, type TextFieldElement } from 'components/ui/TextField';
+import { consumePendingAlertDeepLink } from 'lib/alerts/pending-deep-link';
 import type { BiometricAvailability } from 'lib/biometric';
 import { readLocalStorage, useLocalStorage, useMidenContext, writeLocalStorage } from 'lib/miden/front';
 import { MidenSharedStorageKey } from 'lib/miden/types';
@@ -30,6 +32,37 @@ const BrandIcon = () => {
     </div>
   );
 };
+
+async function isWalletLocked(): Promise<boolean> {
+  const [{ useWalletStore }, { WalletStatus }] = await Promise.all([import('lib/store'), import('lib/shared/types')]);
+  return useWalletStore.getState().status === WalletStatus.Locked;
+}
+
+async function consumeAndBuildPostUnlockRoute(skipPendingAlert = false): Promise<string> {
+  if (skipPendingAlert) return '/';
+  const pendingLink = await consumePendingAlertDeepLink().catch(() => null);
+  if (!pendingLink?.route || pendingLink.route === '/') return '/';
+  if (pendingLink.accountPublicKey) {
+    try {
+      const { useWalletStore } = await import('lib/store');
+      const currentPub = useWalletStore.getState().currentAccount?.publicKey;
+      if (currentPub && pendingLink.accountPublicKey !== currentPub) {
+        const { useAlertsStore, flushAlertsPersistence } = await import('lib/alerts/store');
+        const store = useAlertsStore.getState();
+        if (!store.hydrated) {
+          await store.hydrate();
+        }
+        useAlertsStore.getState().setPendingMismatchAccount(pendingLink.accountPublicKey);
+        if (isExtension()) {
+          await flushAlertsPersistence();
+        }
+      }
+    } catch {
+      // Ignore in standalone visual fixtures without full wallet stores
+    }
+  }
+  return pendingLink.route;
+}
 
 const PASSCODE_LENGTH = 6;
 const LOCK_TIME = 60_000;
@@ -169,6 +202,13 @@ const Unlock: FC<UnlockProps> = ({ openForgotPasswordInFullPage = false }) => {
   // which is a one-shot latch against Strict Mode double-running the mount effect and is never
   // released - reusing it here would make every later attempt a no-op.
   const unlockInFlightRef = useRef(false);
+  // One native Locked-to-Ready navigation. A second success cannot replace an alert route with Home.
+  const nativeUnlockRoutedRef = useRef(false);
+  const routeNativeUnlock = useCallback(async () => {
+    if (nativeUnlockRoutedRef.current) return;
+    nativeUnlockRoutedRef.current = true;
+    navigate(await consumeAndBuildPostUnlockRoute(confirmWindow));
+  }, [confirmWindow]);
   // The passcode path's share of the guard: the tick leaves a guess to its own catch or success, while a
   // hardware attempt in flight leaves the tick as it was.
   const guessInFlightRef = useRef(false);
@@ -214,10 +254,13 @@ const Unlock: FC<UnlockProps> = ({ openForgotPasswordInFullPage = false }) => {
 
           if (hasKey) {
             console.log('[Unlock] Attempting desktop hardware unlock (Touch ID)...');
+            const wasLocked = await isWalletLocked();
             await unlock();
             setAttempt(1);
-            navigate('/');
-            navigated = true;
+            if (wasLocked) {
+              await routeNativeUnlock();
+              navigated = true;
+            }
             return;
           }
         } else if (isMobile()) {
@@ -237,10 +280,13 @@ const Unlock: FC<UnlockProps> = ({ openForgotPasswordInFullPage = false }) => {
 
           if (hasKey) {
             console.log('[Unlock] Attempting mobile hardware unlock (biometric)...');
+            const wasLocked = await isWalletLocked();
             await unlock();
             setAttempt(1);
-            navigate('/');
-            navigated = true;
+            if (wasLocked) {
+              await routeNativeUnlock();
+              navigated = true;
+            }
             return;
           }
         }
@@ -265,7 +311,7 @@ const Unlock: FC<UnlockProps> = ({ openForgotPasswordInFullPage = false }) => {
     };
 
     tryHardwareUnlock();
-  }, [hardwareUnlockAttempted, unlock, setAttempt, beginUnlock, endUnlock]);
+  }, [hardwareUnlockAttempted, confirmWindow, unlock, setAttempt, beginUnlock, endUnlock, routeNativeUnlock]);
 
   const [timeleft, setTimeleft] = useState(getTimeLeft(timelock, lockLevel));
 
@@ -354,16 +400,26 @@ const Unlock: FC<UnlockProps> = ({ openForgotPasswordInFullPage = false }) => {
           recordLockout(floorRef.current, 'timelock', provisionalStamp);
         }
 
+        const extension = isExtension();
+        const wasLocked = !extension && (await isWalletLocked());
         await unlock(passcode);
 
         floorRef.current = { attempt: 0, timelock: 0 };
         setAttempt(1);
-
         // On mobile/desktop, don't reload - the backend state is already updated in-process.
-        // On extension, reload to sync with background worker.
-        if (!isExtension()) {
-          navigate('/');
+        // On extension, preserve any pending alert deep-link across reload without letting background observers race-consume it.
+        // Home is only this Locked-to-Ready claim; an already-Ready startup keeps its current URL.
+        if (!extension) {
+          if (wasLocked) {
+            await routeNativeUnlock();
+          } else {
+            setIsSubmitting(false);
+          }
         } else {
+          const postUnlockRoute = await consumeAndBuildPostUnlockRoute(confirmWindow);
+          if (!confirmWindow && postUnlockRoute !== '/') {
+            window.location.hash = `#${postUnlockRoute}`;
+          }
           window.location.reload();
         }
       } catch (err) {
@@ -386,7 +442,7 @@ const Unlock: FC<UnlockProps> = ({ openForgotPasswordInFullPage = false }) => {
         endUnlock();
       }
     },
-    [isSubmitting, unlock, setAttempt, beginUnlock, endUnlock, adoptLockout]
+    [isSubmitting, unlock, setAttempt, beginUnlock, endUnlock, adoptLockout, confirmWindow, routeNativeUnlock]
   );
 
   useEffect(() => {
@@ -438,7 +494,7 @@ const Unlock: FC<UnlockProps> = ({ openForgotPasswordInFullPage = false }) => {
   );
 
   const onPasswordChange = useCallback(
-    (e: React.ChangeEvent<HTMLInputElement>) => {
+    (e: React.ChangeEvent<TextFieldElement>) => {
       if (isError) setIsError(false);
       setPassword(e.target.value);
     },
@@ -461,6 +517,10 @@ const Unlock: FC<UnlockProps> = ({ openForgotPasswordInFullPage = false }) => {
       if (mounted.current) {
         retireLockoutRecord();
         setAttempt(1);
+        const postUnlockRoute = await consumeAndBuildPostUnlockRoute(confirmWindow);
+        if (isExtension() && !confirmWindow && postUnlockRoute !== '/') {
+          window.location.hash = `#${postUnlockRoute}`;
+        }
         // Keep the current route, including a confirmation window's request ID.
         window.location.reload();
       }
@@ -477,7 +537,7 @@ const Unlock: FC<UnlockProps> = ({ openForgotPasswordInFullPage = false }) => {
       endUnlock();
       if (mounted.current) setIsSubmitting(false);
     }
-  }, [platformState.credential, canUsePlatform, beginUnlock, endUnlock, platformUnlock, setAttempt]);
+  }, [platformState.credential, canUsePlatform, beginUnlock, endUnlock, platformUnlock, setAttempt, confirmWindow]);
 
   const onRetryHardwareUnlock = useCallback(async () => {
     if (!beginUnlock()) return;
@@ -487,10 +547,13 @@ const Unlock: FC<UnlockProps> = ({ openForgotPasswordInFullPage = false }) => {
     setBiometricError(false);
     let navigated = false;
     try {
+      const wasLocked = await isWalletLocked();
       await unlock();
       setAttempt(1);
-      navigate('/');
-      navigated = true;
+      if (wasLocked) {
+        await routeNativeUnlock();
+        navigated = true;
+      }
     } catch (err) {
       console.log('[Unlock] Hardware unlock retry failed:', err);
       // A cancelled prompt lands here too. Say so on screen: the key is tappable on every unlock
@@ -503,7 +566,7 @@ const Unlock: FC<UnlockProps> = ({ openForgotPasswordInFullPage = false }) => {
       endUnlock();
       if (!navigated) setIsSubmitting(false);
     }
-  }, [unlock, setAttempt, beginUnlock, endUnlock]);
+  }, [unlock, setAttempt, beginUnlock, endUnlock, routeNativeUnlock]);
 
   useEffect(() => {
     const interval = setInterval(() => {
@@ -605,41 +668,50 @@ const Unlock: FC<UnlockProps> = ({ openForgotPasswordInFullPage = false }) => {
 
     return (
       <div className="bg-app-bg h-full overflow-y-auto" data-testid="unlock-password">
-        <div className="min-h-full flex flex-col items-center px-6 pb-8">
-          <div className="flex flex-col items-center w-full mt-10 shrink-0">
-            <BrandIcon />
-            <h1 className="text-3xl font-semibold font-heading text-ink text-center leading-[100%] tracking-tight mt-8">
-              {t('enterYourPassword')}
+        <div className="min-h-full flex flex-col items-center px-6 pt-7 pb-8">
+          <div className="flex flex-col items-center w-full shrink-0">
+            <img src={unlockArt} alt="" draggable={false} className="w-63 h-auto select-none" />
+            <h1 className="mt-1 max-w-full text-center text-hero-value text-[40px] leading-11 font-bold tracking-[-0.8px] text-balance break-words text-title-ink">
+              {t('unlockWelcomeBack')}
             </h1>
-            <p
-              data-testid="unlock-error"
-              className={`h-6 text-base text-center mt-3 ${passwordSubtitle ? 'text-red-500' : ''}`}
-            >
-              {passwordSubtitle}
-            </p>
           </div>
 
-          <form className="w-full max-w-92.5 flex flex-col gap-6 mt-4" onSubmit={onPasswordSubmit}>
-            <Input
+          <form className="w-full max-w-92.5 flex flex-col mt-8" onSubmit={onPasswordSubmit}>
+            <TextField
               id="unlock-password"
               enterKeyHint="go"
               type={isPasswordVisible ? 'text' : 'password'}
-              label={t('password')}
+              aria-label={t('password')}
               value={password}
               placeholder={t('enterPassword')}
               autoFocus
               disabled={isDisabled}
-              icon={
-                <button type="button" className="flex-1" onClick={() => setIsPasswordVisible(prev => !prev)}>
+              className="font-heading font-bold"
+              containerClassName="[&>div:focus-within]:bg-surface-solid [&>div]:pl-5 [&>div]:pr-3.5 [&>div:focus-within]:ring-[1.5px] [&>div:focus-within]:[--tw-ring-color:var(--color-border)]!"
+              trailing={
+                <button
+                  type="button"
+                  aria-label={t(isPasswordVisible ? 'hidePassword' : 'showPassword')}
+                  className="flex size-9 items-center justify-center text-muted"
+                  onClick={() => setIsPasswordVisible(prev => !prev)}
+                >
                   <Icon name={isPasswordVisible ? IconName.EyeOff : IconName.Eye} fill="currentColor" />
                 </button>
               }
               onChange={onPasswordChange}
             />
+            <p
+              data-testid="unlock-error"
+              aria-live="polite"
+              className="my-1 min-h-4 text-caption leading-4 text-negative-ink"
+            >
+              {passwordSubtitle}
+            </p>
             <Button
               type="submit"
               title={t('unlock')}
-              className="self-center"
+              chunky
+              className="w-full max-w-none"
               isLoading={isSubmitting}
               disabled={!password || isDisabled || isSubmitting}
             />
@@ -662,7 +734,7 @@ const Unlock: FC<UnlockProps> = ({ openForgotPasswordInFullPage = false }) => {
             id="forgot-password"
             type="button"
             onClick={onForgotPasswordClick}
-            className="mt-6 text-ink text-base font-medium"
+            className="mt-7 font-heading text-base font-semibold text-muted"
           >
             {t('forgotPassword')}
           </button>

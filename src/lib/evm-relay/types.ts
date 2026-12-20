@@ -40,6 +40,12 @@ export interface RelayAccount {
   allowedTargets: Address[] | null;
   /** One entry for each distinct token that the read asked for, in the order of the request. */
   balances: RelayTokenBalance[];
+  /**
+   * `sponsor` mode: false when the relayer balance is below the reserve of the service, so the wallet must start no
+   * new deposit. Null when the service does not say: `deduct` mode (the estimate and the quote say it there), or a
+   * service that does not have the field.
+   */
+  relayerFunded: boolean | null;
 }
 
 /**
@@ -62,8 +68,35 @@ export interface RelayFeeQuoteProof {
   sequence: bigint;
   /** Time of quote expiry in Unix seconds. */
   validUntil: number;
+  /** Optional OP-Stack / rollup L1 data fee in wei (omitted when 0). */
+  l1Fee?: bigint;
   /** The relayer's signature of the quote terms. */
   signature: Hex;
+}
+
+export interface RelaySimulatedAssetChange {
+  token: Address;
+  amount: bigint;
+  direction: 'in' | 'out';
+  tokenType: 'native' | 'erc20' | 'erc721' | 'erc1155';
+  tokenId?: string;
+}
+
+export interface RelaySimulatedApprovalChange {
+  token: Address;
+  spender: Address;
+  amount: bigint;
+  unlimited: boolean;
+  standard: 'erc20' | 'permit2' | 'nft-all';
+}
+
+export interface RelaySimulationResult {
+  ok: boolean;
+  gasEstimate: bigint | null;
+  limitedSimulation: boolean;
+  assetChanges: RelaySimulatedAssetChange[];
+  approvalChanges: RelaySimulatedApprovalChange[];
+  revertReason?: string;
 }
 
 /** The checked fee terms from `POST /v1/quote`. */

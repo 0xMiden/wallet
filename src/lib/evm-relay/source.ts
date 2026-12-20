@@ -96,6 +96,7 @@ function providerFor(source: RelaySource, parts: RelayChainParts, hooks: RelaySe
     sign: signerOf(source),
     beforeSign: hooks.beforeSign,
     onJob: hooks.onJob,
+    checkCalls: hooks.checkCalls,
     fee: hooks.fee,
     feeFor: hooks.feeFor
   });

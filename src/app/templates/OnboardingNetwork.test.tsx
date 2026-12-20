@@ -334,6 +334,21 @@ it('keeps general Testnet onboarding after launch when Developer Settings chose 
   expect(mockRequest).not.toHaveBeenCalled();
 });
 
+it.each(['true', 'false'])('pins the explicit Testnet fixture only in an E2E build (%s)', async e2e => {
+  const env = jest.replaceProperty(process, 'env', {
+    ...process.env,
+    MIDEN_E2E_TEST: e2e,
+    MIDEN_E2E_PIN_TESTNET: 'true'
+  });
+  try {
+    render(page());
+    expect(await screen.findByTestId('flow')).toHaveTextContent(e2e === 'true' ? 'false' : 'true');
+    expect(mockApply).toHaveBeenCalledTimes(e2e === 'true' ? 0 : 1);
+  } finally {
+    env.restore();
+  }
+});
+
 it('still prepares mainnet on the seven-tap unlock under a Developer Settings choice', async () => {
   mockDeveloperChoice = true;
   const onSubmit = jest.fn();

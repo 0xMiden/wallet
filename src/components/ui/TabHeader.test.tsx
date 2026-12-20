@@ -419,3 +419,19 @@ describe('TabHeader divider', () => {
     expect(container.querySelector('header')).toHaveClass('h-14', 'shrink-0');
   });
 });
+
+describe('TabHeader — optional back button and mount focus', () => {
+  it('renders a back button before the title when onBack is provided and focuses heading on mount when requested', () => {
+    const onBack = jest.fn();
+    render(<TabHeader title="Activity" onBack={onBack} backTestId="activity-back" focusTitleOnMount />);
+
+    const backBtn = screen.getByTestId('activity-back');
+    expect(backBtn).toHaveAttribute('aria-label', 'back');
+    fireEvent.click(backBtn);
+    expect(onBack).toHaveBeenCalledTimes(1);
+
+    const heading = screen.getByTestId('tab-header-title');
+    expect(heading).toHaveAttribute('tabindex', '-1');
+    expect(document.activeElement).toBe(heading);
+  });
+});

@@ -317,6 +317,10 @@ export function useDappBrowser(): DappBrowserContextValue {
   return ctx;
 }
 
+export function useOptionalDappBrowser(): DappBrowserContextValue | null {
+  return useContext(DappBrowserContext);
+}
+
 /**
  * While `open`, hide the foreground dApp's native window (it sits above the
  * host WebView and would cover a host overlay) and move parked-dApp bubbles

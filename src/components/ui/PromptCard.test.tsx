@@ -591,3 +591,20 @@ describe('user-visible error reporting', () => {
     expect(reportUserVisibleError).not.toHaveBeenCalled();
   });
 });
+
+describe('chunky press transition and reduced motion', () => {
+  it('preserves shadow transitions on chunky clickable cards and drops scale under reduced motion', () => {
+    mockReduceMotion = false;
+    const { container, rerender } = render(
+      <PromptCard surface="chunky" title="Arcade" body="Play" onClick={() => undefined} />
+    );
+    const card = container.firstChild as HTMLElement;
+    expect(card).toHaveClass('transition-[scale,box-shadow,background-color]', 'active:scale-[0.98]');
+    expect(card).not.toHaveClass('transition-transform');
+
+    mockReduceMotion = true;
+    rerender(<PromptCard surface="chunky" title="Arcade" body="Play" onClick={() => undefined} />);
+    expect(card).toHaveClass('transition-[box-shadow,background-color]');
+    expect(card).not.toHaveClass('active:scale-[0.98]', 'transition-transform');
+  });
+});

@@ -200,6 +200,20 @@ export const NEAR_INTENTS_SEND_STEP: TransactionStepLabel = {
   defaultLabel: 'Sending to deposit address'
 };
 
+/** Cross-chain bridge / relay step after the Miden transaction settles for a Perps or Predictions deposit. */
+export const MARKET_DEPOSIT_BRIDGING_STEP: TransactionStepLabel = {
+  id: 'market-deposit-bridging',
+  labelKey: 'transactionStepMarketDepositBridging',
+  defaultLabel: 'Bridging to Hyperliquid'
+};
+
+/** Final settlement / HyperCore sweep and balance sync step before funds are ready to trade. */
+export const MARKET_DEPOSIT_CREDITING_STEP: TransactionStepLabel = {
+  id: 'market-deposit-crediting',
+  labelKey: 'transactionStepMarketDepositCrediting',
+  defaultLabel: 'Crediting Hyperliquid balance'
+};
+
 /** Backwards-compatible alias: the full (Guardian) step tuple. */
 export const TRANSACTION_STEPS = GUARDIAN_TRANSACTION_STEPS;
 

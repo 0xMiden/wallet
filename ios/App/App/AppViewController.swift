@@ -32,12 +32,18 @@ class AppViewController: CAPBridgeViewController, UIGestureRecognizerDelegate {
         bridge?.registerPluginInstance(HighRefreshRatePlugin())
         bridge?.registerPluginInstance(UpdateAvailabilityPlugin())
         bridge?.registerPluginInstance(BreadConnectOpenerPlugin())
+        bridge?.registerPluginInstance(MessengerSharePlugin())
+        bridge?.registerPluginInstance(RedPacketBridgePlugin())
         bridge?.registerPluginInstance(WalletPaymentsPlugin())
         bridge?.registerPluginInstance(BackgroundExecutionPlugin())
+        bridge?.registerPluginInstance(PushAlertsPlugin())
 
         let backGesture = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(handleBackGesture(_:)))
         backGesture.edges = .left
         backGesture.delegate = self
+        // Let the web view keep the touch: a page with its own drag back (useEdgeSwipeBack) moves with
+        // the finger. Cancelling it here took the touch away as soon as this recognised the swipe.
+        backGesture.cancelsTouchesInView = false
         webView?.addGestureRecognizer(backGesture)
     }
 

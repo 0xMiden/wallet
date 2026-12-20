@@ -14,6 +14,8 @@ export interface PageHeaderProps {
   subtitle?: React.ReactNode;
   /** Back button, left. */
   onBack?: () => void;
+  /** Disable the back button while an action on the page cannot be abandoned. */
+  backDisabled?: boolean;
   /** Close button, right. */
   onClose?: () => void;
   /** Right side before Close, e.g. an Edit pill or a network chip. */
@@ -41,6 +43,7 @@ export const PageHeader: React.FC<PageHeaderProps> = ({
   title,
   subtitle,
   onBack,
+  backDisabled = false,
   onClose,
   actions,
   focusTitleOnMount = false,
@@ -64,7 +67,8 @@ export const PageHeader: React.FC<PageHeaderProps> = ({
             icon={IconName.ArrowLeft}
             appearance="back"
             label={t('back')}
-            onClick={onBack}
+            disabled={backDisabled}
+            onClick={backDisabled ? undefined : onBack}
             data-testid={backTestId}
           />
         )}
@@ -90,17 +94,25 @@ export const PageHeader: React.FC<PageHeaderProps> = ({
           <span className="flex-1" />
         )}
         {actions}
-        {onClose && <IconButton icon={IconName.Close} label={t('close')} onClick={onClose} data-testid={closeTestId} />}
+        {onClose && (
+          <IconButton
+            icon={IconName.Close}
+            appearance="bare"
+            label={t('close')}
+            onClick={onClose}
+            data-testid={closeTestId}
+          />
+        )}
       </header>
       {/*
-        The 8px under the rule is the header's, not the page's: it is the same rule `TabRootHeader`
-        draws and the same `mb-2` it puts under it, so the first line of content sits at one
+        The 12px under the rule is the header's, not the page's: it is the same rule `TabRootHeader`
+        draws and the same `mb-3` it puts under it, so the first line of content sits at one
         height whether the page is a tab root or pushed. Every page that used to set its own
         `pt-*` here started its body somewhere else (2, 3, 4, 6 and 8 all shipped), which is
         what made the encrypted-wallet-file page's first label sit against the rule while its
         siblings had air. A caller adds no top padding of its own.
       */}
-      <HeaderRule className="mb-2" />
+      <HeaderRule className="mb-3" />
     </div>
   );
 };

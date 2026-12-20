@@ -62,14 +62,15 @@ export default {
   //   not referenced by the `./index` barrel, not imported anywhere. It has no
   //   runtime surface to test; when real staking logic lands, remove it from
   //   this list so the gate demands proper tests.
-  // - `lib/telemetry/types.ts` — pure types and interfaces, no enums; TypeScript
-  //   erases the whole file at compile time, so it has no runtime surface to
-  //   execute or cover, ever.
+  // - `lib/telemetry/types.ts` & `lib/alerts/types.ts` — pure types and interfaces,
+  //   no enums; TypeScript erases the whole file at compile time, so it has no
+  //   runtime surface to execute or cover, ever.
   coveragePathIgnorePatterns: [
     '/node_modules/',
     '/src/lib/lock-up/run-checks\\.ts$',
     '/src/lib/miden/assets/stake\\.ts$',
     '/src/lib/telemetry/types\\.ts$',
+    '/src/lib/alerts/types\\.ts$',
     '/src/app/pages/Browser/',
     '/src/app/pages/Pending\\.tsx$',
     '/src/app/pages/PendingNotes\\.tsx$',
@@ -191,6 +192,8 @@ export default {
     '<rootDir>/ios/App/build/',
     '<rootDir>/.worktrees/',
     '<rootDir>/.claude/',
+    // Shared test-only E2EE helper imported by alert tests (not a test suite).
+    '<rootDir>/src/lib/alerts/__tests__/e2ee-test-helper\\.ts$',
     // Opt-in: seven 1,214-record recoveries take about 12 minutes, and their fake-clock budgets include real
     // IndexedDB latency, which a shared shard's load inflates (first persisted 210 against 200, the overlap test past
     // its 90 s limit). Run it with GUARDIAN_HISTORY_BENCHMARK=1, as the Red-before workflow does.

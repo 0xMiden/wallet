@@ -1,5 +1,5 @@
 {
-  "sdk": "0.19.0",
+  "sdk": "0.19.2",
   "crates": {
     "miden-agglayer": "0.19.0",
     "miden-core-lib": "0.36.3",
@@ -7,5 +7,5 @@
     "miden-standards": "0.19.0",
     "miden-usdcx": "0.19.0"
   },
-  "sha256": "412b5912add1be70f13661c1478868b368db322f5ff4fc4e019c4748c947a86a"
+  "sha256": "b93da78873ce90d4246d614857f4a372e06f6dd62dece22542bd4755c6c8aaa8"
 }

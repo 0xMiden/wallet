@@ -1,5 +1,6 @@
 import React from 'react';
 
+import { Address, MidenClient } from '@miden-sdk/miden-sdk/lazy';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 import {
@@ -8,6 +9,7 @@ import {
   TEST_MIDEN_USDC_FAUCET as MIDEN_USDC_FAUCET
 } from 'lib/epoch/testing/bridge-config';
 import type { GuardianNoteRecoveryProgress } from 'lib/guardian-note-recovery-progress';
+import { _resetCanonicalWalletAccountIdsForTest } from 'lib/miden/sdk/helpers';
 import { TEST_TOKEN_IUSDT } from 'lib/miden/swap/testing/registry';
 import { _setSwapTokensForTest } from 'lib/miden/swap/tokens';
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
@@ -15,6 +17,11 @@ import { resetActivityReadState } from 'lib/settings/activity-read';
 import { ACTIVITY_READ_STORAGE_KEY } from 'lib/settings/constants';
 
 import type { ActivityCounterpartyName } from './activityGroups';
+import {
+  ACTIVITY_COUNTERPARTY_HEX,
+  ACTIVITY_COUNTERPARTY_PUBLIC_KEY,
+  mockActivityCounterpartyDecode
+} from './activityGroupTestFixtures';
 import { ActivityPendingHistory } from './ActivityPendingHistory';
 import type { ActivityFilter } from './History';
 import type { PendingActivityItem } from './PendingActivityCard';
@@ -926,5 +933,108 @@ describe('user-visible pending-history errors', () => {
       jest.advanceTimersByTime(2000);
     });
     expect(mockReportUserVisibleError.mock.calls).toEqual([]);
+  });
+
+  it('rebuilds counterpartyNameOf with canonical hex keys after SDK WASM becomes ready', async () => {
+    const decode = jest.mocked(Address.fromBech32);
+    const restoreDecoder = mockActivityCounterpartyDecode(Address.fromBech32);
+    const originalDecode = decode.getMockImplementation()!;
+    let wasmReady = false;
+    let resolveReady!: () => void;
+    const readyPromise = new Promise<void>(r => {
+      resolveReady = r;
+    });
+    decode.mockImplementation(((addr: string) => {
+      if (!wasmReady) throw new Error('WASM not ready');
+      return originalDecode(addr);
+    }) as typeof Address.fromBech32);
+    const readySpy = jest.spyOn(MidenClient, 'ready').mockImplementation(() => readyPromise);
+    try {
+      _resetCanonicalWalletAccountIdsForTest();
+      mockContacts.push({ address: ACTIVITY_COUNTERPARTY_PUBLIC_KEY, name: 'Alice' });
+      render(<ActivityPendingHistory search="" filter="pending" />);
+      expect(mockHistoryRenders.at(-1)?.counterpartyNameOf?.(ACTIVITY_COUNTERPARTY_HEX)).toBeUndefined();
+
+      await act(async () => {
+        wasmReady = true;
+        resolveReady();
+        await readyPromise;
+      });
+
+      await waitFor(() =>
+        expect(mockHistoryRenders.at(-1)?.counterpartyNameOf?.(ACTIVITY_COUNTERPARTY_HEX)).toBe('Alice')
+      );
+    } finally {
+      mockContacts.length = 0;
+      readySpy.mockRestore();
+      restoreDecoder();
+      _resetCanonicalWalletAccountIdsForTest();
+    }
+  });
+});
+
+describe('peer swap payback hold in Pending Activity (#2665)', () => {
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  it('lists the held peer swap payback with disabled Accept and excludes it from Accept All', () => {
+    jest.useFakeTimers();
+    jest.setSystemTime(1_800_000_000_000);
+    const peerPaybackHoldUntil = Math.floor(Date.now() / 1000) + 300;
+    const [heldPeer, claimable] = mockItems;
+    if (!heldPeer || !claimable) throw new Error('Missing note fixtures');
+
+    mockState.items = [{ ...heldPeer, peerPaybackHoldUntil }, claimable];
+
+    render(<ActivityPendingHistory search="" filter="pending" />);
+
+    const card = screen.getByTestId('timeline').querySelector('[data-pending-note-id="first"]');
+    if (!(card instanceof HTMLElement)) throw new Error('Missing held peer payback card');
+    expect(within(card).getByTestId('pending-activity-peer-payback-hold')).toBeInTheDocument();
+    expect(within(card).getByRole('button', { name: 'activityAcceptTransfer' })).toBeDisabled();
+    expect(screen.getByText('activityPendingWaiting:1')).toBeInTheDocument();
+    expect(screen.getByTestId('pending-row-total')).toHaveTextContent('$2.00');
+
+    fireEvent.click(screen.getByRole('button', { name: 'acceptAll' }));
+    expect(mockAcceptMany.mock.calls[0]?.[0].map((note: { id: string }) => note.id)).toEqual(['second']);
+  });
+
+  it('hides Accept All while every waiting transfer is on a peer swap payback hold', () => {
+    jest.useFakeTimers();
+    jest.setSystemTime(1_800_000_000_000);
+    const peerPaybackHoldUntil = Math.floor(Date.now() / 1000) + 300;
+    const [heldPeer] = mockItems;
+    if (!heldPeer) throw new Error('Missing note fixture');
+
+    mockState.items = [{ ...heldPeer, peerPaybackHoldUntil }];
+
+    render(<ActivityPendingHistory search="" filter="pending" />);
+
+    const card = screen.getByTestId('timeline').querySelector('[data-pending-note-id="first"]');
+    if (!(card instanceof HTMLElement)) throw new Error('Missing held peer payback card');
+    expect(within(card).getByTestId('pending-activity-peer-payback-hold')).toBeInTheDocument();
+    expect(within(card).getByRole('button', { name: 'activityAcceptTransfer' })).toBeDisabled();
+    expect(screen.queryByRole('button', { name: 'acceptAll' })).toBeNull();
+  });
+
+  it('keeps Guardian-held transfers counted in waiting summary while excluding peer swap payback holds', () => {
+    jest.useFakeTimers();
+    jest.setSystemTime(1_800_000_000_000);
+    const holdUntil = Math.floor(Date.now() / 1000) + 300;
+    const [heldPeer, guardianHeld, hiddenNote] = mockItems;
+    if (!heldPeer || !guardianHeld || !hiddenNote) throw new Error('Missing note fixtures');
+
+    mockHidden.ids = new Set([hiddenNote.note.id]);
+    mockState.items = [
+      { ...heldPeer, peerPaybackHoldUntil: holdUntil },
+      { ...guardianHeld, status: 'failed', holdUntil },
+      hiddenNote
+    ];
+
+    render(<ActivityPendingHistory search="" filter="pending" />);
+
+    expect(screen.getByText('activityPendingWaitingHidden:1:1')).toBeInTheDocument();
+    expect(screen.getByTestId('pending-row-total')).toHaveTextContent('$2.00');
   });
 });

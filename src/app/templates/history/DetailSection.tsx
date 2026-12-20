@@ -22,7 +22,7 @@ export const DetailSection: FC<{
       </SectionHeader>
     )}
     {/* `plain`: the rows sit on the page in Nunito, with semibold labels, under the section divider. */}
-    <DetailCard surface={plain ? 'plain' : 'outline'} face={plain ? 'heading' : 'sans'} className={className}>
+    <DetailCard face={plain ? 'heading' : 'sans'} rule={false} className={className}>
       {children}
     </DetailCard>
   </section>

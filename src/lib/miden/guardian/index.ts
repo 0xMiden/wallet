@@ -15,6 +15,7 @@ import {
 } from '@openzeppelin/miden-multisig-client';
 
 import { signalGuardianStateAdopted } from 'lib/backup/adopt-signal';
+import type { IConsumeClaimPacketLink } from 'lib/miden/claim-links/types';
 import { getEffectiveDefaultGuardianEndpoint, getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
 import { sameCommitment } from 'lib/secure-hot-key/commitment';
 import { sameGuardianEndpoint } from 'lib/settings/helpers';
@@ -368,6 +369,7 @@ export class MultisigService {
   // awaiting prior ticks, and the cached service instance is shared, so two ticks
   // could otherwise drive `syncState()` concurrently and clobber `syncRetryCount`.
   private syncInFlight: Promise<void> | null = null;
+  private syncPostSubmit = false;
   private switchProposalId?: string;
   /**
    * The Guardian client this account registers on: the one `load` signed, until `finalizeGuardianSwitch` moves it to
@@ -935,7 +937,9 @@ export class MultisigService {
   async createRebasedCustomProposal(
     requestBytes: Uint8Array,
     proposalType: string,
-    approvalExpirationDelta?: number
+    approvalExpirationDelta?: number,
+    /** A swap whose order note is private: its order is read off the private PSWAP note too. */
+    { privateOrder = false }: { privateOrder?: boolean } = {}
   ): Promise<{ proposal: Proposal; requestBytes: Uint8Array; order?: RequestOrder }> {
     return await this.withChainSyncedHold('rebased custom proposal', async (hold, client) => {
       const { notes, builder } = await this.proposalStep('rebase_build', async () => ({
@@ -949,7 +953,10 @@ export class MultisigService {
         // have moved into its NoteArray by value.
         return {
           rebased: request.serialize(),
-          order: proposalType === 'swap' ? requestOrderOf(() => request.expectedOutputOwnNotes()) : undefined
+          order:
+            proposalType === 'swap'
+              ? requestOrderOf(() => request.expectedOutputOwnNotes(), { includePrivate: privateOrder })
+              : undefined
         };
       });
       assertWasmHoldCurrent(hold, 'rebased custom proposal: after the rebuild');
@@ -979,7 +986,7 @@ export class MultisigService {
   async createPswapCancelProposal(
     noteId: string,
     persistRequest: (requestBytes: Uint8Array) => Promise<void>,
-    { allowNodeNote = false }: PswapCancelRequestOptions = {}
+    { allowNodeNote = false, orderNoteBytes }: PswapCancelRequestOptions = {}
   ): Promise<Proposal> {
     return await this.withChainSyncedHold('PSWAP cancel proposal', async (hold, client) => {
       const requestBytes = await this.proposalStep('reclaim_build', () =>
@@ -987,7 +994,7 @@ export class MultisigService {
           this.accountId,
           noteId,
           step => assertWasmHoldCurrent(hold, 'PSWAP cancel proposal: inside the cancel-request build', step),
-          { allowNodeNote }
+          { allowNodeNote, ...(orderNoteBytes === undefined ? {} : { orderNoteBytes }) }
         )
       );
       assertWasmHoldCurrent(hold, 'PSWAP cancel proposal: after the cancel-request build');
@@ -1031,6 +1038,29 @@ export class MultisigService {
         'custom_transaction',
         'PSWAP consume proposal'
       );
+    });
+  }
+
+  /**
+   * Build and propose a Red Packet consume or reclaim request using `buildClaimPacketConsumeRequest`.
+   * Keeps the built bytes strictly in memory (`onBuiltInMemory`) so claim secrets never hit Dexie.
+   */
+  async createClaimPacketConsumeProposal(
+    slots: readonly IConsumeClaimPacketLink[],
+    secretWordBytes32?: Uint8Array,
+    onBuiltInMemory?: (requestBytes: Uint8Array) => void
+  ): Promise<Proposal> {
+    const isReclaim = slots.every(slot => slot.isReclaim === true);
+    const label = isReclaim ? 'Red Packet reclaim proposal' : 'Red Packet consume proposal';
+    return await this.withChainSyncedHold(label, async (hold, client) => {
+      const requestBytes = await this.proposalStep(isReclaim ? 'reclaim_build' : 'custom_request_build', () =>
+        midenClientProxy.buildClaimPacketConsumeRequest(this.accountId, slots, secretWordBytes32, step =>
+          assertWasmHoldCurrent(hold, `${label}: ${step ?? 'building claim packet request'}`, step)
+        )
+      );
+      assertWasmHoldCurrent(hold, `${label}: after the claim packet request build`);
+      onBuiltInMemory?.(requestBytes);
+      return this.proposeCheckedCustomRequest(hold, client, requestBytes, 'custom_transaction', label);
     });
   }
 
@@ -1330,7 +1360,8 @@ export class MultisigService {
     if (adopted) signalGuardianStateAdopted();
   }
 
-  sync(): Promise<void> {
+  sync({ postSubmit = false }: { postSubmit?: boolean } = {}): Promise<void> {
+    this.syncPostSubmit ||= postSubmit;
     // Coalesce overlapping ticks onto a single in-flight run so the retry
     // counter and `syncState` aren't driven concurrently. Not `async`: return
     // the cached promise itself so concurrent callers share one identity.
@@ -1339,6 +1370,7 @@ export class MultisigService {
     }
     this.syncInFlight = this.runSync().finally(() => {
       this.syncInFlight = null;
+      this.syncPostSubmit = false;
     });
     return this.syncInFlight;
   }
@@ -1373,7 +1405,11 @@ export class MultisigService {
             const after = localAccountCommitment(this.multisig);
             return after !== null && after !== before;
           },
-          { watchdogMs: WASM_LOCK_SYNC_WATCHDOG_MS, label: 'guardian-sync' }
+          {
+            watchdogMs: WASM_LOCK_SYNC_WATCHDOG_MS,
+            label: 'guardian-sync',
+            queueKind: () => (this.syncPostSubmit ? 'guardian-post-submit' : undefined)
+          }
         );
         this.syncRetryCount = 0; // Reset retry count on successful sync
         // Outside the hold: a newer state from the Guardian means another device made a

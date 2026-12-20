@@ -1,11 +1,14 @@
 // GET /v1/account: the values that the wallet needs to sign a batch, and the balances of the tokens it asks for.
-import { ChainIntegrityError, RpcUnavailableError, type AccountState } from '../chain';
+import { ChainIntegrityError, maxFeeOf, RpcUnavailableError, type AccountState, type RelayerFunds } from '../chain';
 import { routeConfig, type ChainConfig, type Hex, type RelayConfig } from '../config';
 import { ApiError, invalidRequest, notConfigured } from '../errors';
 import { json } from '../http';
+import { optionalNonceKey } from '../parse';
 import { limitReadAddress } from '../rate-limit';
 import { relayerAddress } from '../secrets';
 import type { AccountResponse, RequestContext } from '../types';
+import { parsed } from './relay';
+import { RELAY_NONCE_KEY } from '../../../../src/lib/evm-relay/batch';
 
 const CHAIN_ID = /^[1-9][0-9]{0,15}$/;
 const ADDRESS = /^0x[0-9a-fA-F]{40}$/;
@@ -15,6 +18,17 @@ const MAX_TOKENS = 16;
 const CACHE_CONTROL = 'private, max-age=5';
 /** The zero address: the native coin. */
 const NATIVE_TOKEN: Hex = `0x${'0'.repeat(40)}`;
+/**
+ * The gas that the relayer must be able to pay in `sponsor` mode before the wallet starts a new deposit. An Epoch
+ * deposit batch on Arbitrum One uses about 250,000 gas, so the reserve is the gas of about four batches: the relays of
+ * other addresses, and the fee replacements of the Sender, can use the balance between this read and the relay of the
+ * deposit.
+ */
+export const SPONSOR_RESERVE_GAS = 1_000_000n;
+/** The time between two log lines of a low sponsor reserve on one chain, for each isolate. The wallet polls the route. */
+const LOW_RESERVE_LOG_MS = 5 * 60_000;
+/** The time of the last log line of each chain. */
+const LOW_RESERVE_LOGGED_AT = new Map<number, number>();
 
 /** The chain of a `chainId` query value. GET /v1/relay/{id} uses it too. */
 export function chainOf(config: RelayConfig, value: string | null): ChainConfig {
@@ -54,14 +68,36 @@ function tokensOf(values: string[]): Hex[] {
   return tokens;
 }
 
+/**
+ * True when the relayer can pay the sponsor reserve at the relay's `maxFeePerGas`. The relay route keeps its own exact
+ * check with the gas of the batch; this one tells the wallet before the user sends funds to the deposit address.
+ */
+function relayerFundedOf(chain: ChainConfig, funds: RelayerFunds | null): boolean {
+  if (funds === null) throw new Error('The reader returned no relayer funds.');
+  const funded = funds.balance >= SPONSOR_RESERVE_GAS * maxFeeOf(funds);
+  if (funded) return true;
+  const now = Date.now();
+  const last = LOW_RESERVE_LOGGED_AT.get(chain.chainId);
+  if (last === undefined || now - last >= LOW_RESERVE_LOG_MS) {
+    LOW_RESERVE_LOGGED_AT.set(chain.chainId, now);
+    // A fixed text and the chain id only.
+    console.error(`evm-relay: the relayer balance is below the sponsor reserve on chain ${chain.chainId}.`);
+  }
+  return false;
+}
+
 async function readState(
   context: RequestContext,
   chain: ChainConfig,
   address: Hex,
-  tokens: readonly Hex[]
+  tokens: readonly Hex[],
+  relayer: Hex | undefined,
+  nonceKey: bigint | undefined
 ): Promise<AccountState> {
   try {
-    return await context.reader.readAccount(chain, address, tokens);
+    return nonceKey === undefined
+      ? await context.reader.readAccount(chain, address, tokens, relayer)
+      : await context.reader.readAccount(chain, address, tokens, relayer, nonceKey);
   } catch (error) {
     if (error instanceof RpcUnavailableError) {
       throw new ApiError(502, 'rpc_unavailable', 'The chain RPC does not answer.');
@@ -83,11 +119,20 @@ export async function account(context: RequestContext): Promise<Response> {
   if (executor === null) throw notConfigured();
   const address = addressOf(searchParams.get('address'), executor);
   const tokens = tokensOf(searchParams.getAll('tokens'));
+  const rawNonceKey = searchParams.get('nonceKey');
+  const nonceKey = parsed(() => optionalNonceKey(rawNonceKey === null ? undefined : rawNonceKey, 'nonceKey'));
   await limitReadAddress(context, address);
-  const state = await readState(context, chain, address, tokens);
-
-  // In sponsor mode the relayer pays the gas, so no token fee applies whatever the config holds.
+  // In sponsor mode the relayer pays the gas, so no token fee applies whatever the config holds. No estimate and no
+  // quote exist there, so this read also says if the relayer can pay.
   const sponsored = config.gasMode === 'sponsor';
+  const state = await readState(
+    context,
+    chain,
+    address,
+    tokens,
+    sponsored ? executor : undefined,
+    nonceKey !== RELAY_NONCE_KEY ? nonceKey : undefined
+  );
   const body: AccountResponse = {
     chainId: chain.chainId,
     address,
@@ -105,7 +150,8 @@ export async function account(context: RequestContext): Promise<Response> {
       const balance = state.balances[index];
       if (balance === undefined) throw new Error('The reader returned fewer balances than tokens.');
       return { token, balance: balance.toString() };
-    })
+    }),
+    relayerFunded: sponsored ? relayerFundedOf(chain, state.relayer) : null
   };
   return json(body, 200, { 'Cache-Control': CACHE_CONTROL });
 }

@@ -11,7 +11,7 @@ import { holdsNotes } from '../transaction/verdict-rules';
 import type { SwapOrderNoteMetadata } from '../types';
 import { normalizedFaucetId } from './faucet-ids';
 import { lineageFilledAmount, paybacksCoverFill } from './payback-fill';
-import { isRecoveredReturnOrder } from './recovered-order';
+import { isRecoveredReturnOrder, isRecoveredSwapOrder } from './recovered-order';
 
 export const SWAP_ORDER_EXPIRY_SECONDS = 120;
 
@@ -61,11 +61,18 @@ function isPaybackShaped(
 const isSwapOrder = (tx: SwapTransaction): tx is SwapOrder => tx.extraInputs?.orderId != null;
 
 /**
- * Whether settlement claims this order's notes unattended. A recovered order this wallet's Cancel stamped is let
- * through: recovery, not the user, wrote its Auto accept off.
+ * Whether settlement claims this order's paybacks unattended, which is all that Auto accept decides. A recovered order
+ * this wallet's Cancel stamped is let through: recovery, not the user, wrote its Auto accept off.
  */
 export const settlesUnattended = (order: SwapOrder): boolean =>
   order.extraInputs.autoConsume !== false || isRecoveredReturnOrder(order);
+
+/**
+ * Whether settlement takes back the unfilled offer of this order once it expires. Auto accept has no part in it: the
+ * user set the expiry, and that is the permission (#2635). A recovered order needs this wallet's Cancel first.
+ */
+export const returnsUnfilledAtExpiry = (order: SwapOrder): boolean =>
+  !isRecoveredSwapOrder(order) || isRecoveredReturnOrder(order);
 
 export async function localSwapOrders(accountId: string): Promise<SwapOrder[]> {
   const matches = (tx: ITransaction): boolean =>
@@ -124,6 +131,31 @@ export const isHeldBackPeerSwapPayback = (
   note.peerSwapPayback === true &&
   note.receivedAt !== undefined &&
   nowSeconds - note.receivedAt < PEER_SWAP_PAYBACK_HOLD_SECONDS;
+
+/** Unix second when a peer swap payback's hold expires, or `undefined` when it is not currently held. */
+export const peerSwapPaybackHoldUntil = (
+  note: { peerSwapPayback?: boolean; receivedAt?: number },
+  nowSeconds: number = Math.floor(Date.now() / 1000)
+): number | undefined =>
+  note.receivedAt !== undefined && isHeldBackPeerSwapPayback(note, nowSeconds)
+    ? note.receivedAt + PEER_SWAP_PAYBACK_HOLD_SECONDS
+    : undefined;
+
+/** Soonest peer swap payback hold deadline across `notes` in epoch milliseconds, or `null` when none are held. */
+export const soonestPeerSwapPaybackHoldMs = (
+  notes: readonly { peerSwapPayback?: boolean; receivedAt?: number }[] | undefined,
+  nowSeconds: number = Math.floor(Date.now() / 1000)
+): number | null => {
+  if (!notes) return null;
+  let soonestSec: number | null = null;
+  for (const note of notes) {
+    const until = peerSwapPaybackHoldUntil(note, nowSeconds);
+    if (until !== undefined && (soonestSec === null || until < soonestSec)) {
+      soonestSec = until;
+    }
+  }
+  return soonestSec === null ? null : soonestSec * 1000;
+};
 
 /**
  * Classify notes belonging to this wallet's orders using one synced lineage snapshot.
@@ -234,6 +266,10 @@ export async function classifySwapOrderSnapshot(
 
     const currentTipNoteId = lineage.currentTipNoteId;
     const currentDepth = lineage.currentDepth;
+    // For a private order (`isPrivateSwapOrder`) the SDK rebuilds each remainder from its stored order note and the
+    // attachment words on chain. Its `filled` or `reclaimed` state can be early when the remainder attachment and the
+    // payback arrive in different syncs, so a reader must not close a private order on that state alone. This
+    // classifier only labels notes that are still consumable, so a payback of such an order is still claimed.
     const state = lineageState(lineage.state);
     // A reclaim is a round of its own that pays nothing, so a reclaimed order's last payback is one round back.
     const lastPaidDepth = state === 'reclaimed' ? currentDepth - 1 : currentDepth;
@@ -263,7 +299,7 @@ export async function classifySwapOrderSnapshot(
         lineageState: state,
         expiresAt,
         expiryTriggeredAt: order.extraInputs.expiryTriggeredAt,
-        autoConsume: order.extraInputs.autoConsume ?? true
+        autoConsume: role === 'tip' ? returnsUnfilledAtExpiry(order) : (order.extraInputs.autoConsume ?? true)
       });
     }
   }

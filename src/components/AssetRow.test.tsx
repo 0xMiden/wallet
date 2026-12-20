@@ -505,8 +505,10 @@ describe('AssetRow', () => {
       expect(screen.getByTestId('row-amount').textContent).toBe(asset.metadata.symbol);
     });
 
-    it('omits the fiat value, which is derived from the same wrong balance', () => {
-      render(<AssetRow asset={unknownAsset()} tokenPrices={tokenPrices} data-testid="row" />);
+    it('omits the fiat value at unknown scale', () => {
+      const asset = unknownAsset();
+      render(<AssetRow asset={asset} tokenPrices={tokenPrices} data-testid="row" />);
+      expect(screen.getByTestId('row-amount').textContent).toBe(asset.metadata.symbol);
 
       // The beforeEach BTC quote is what makes the row quoted, so the unknown scale is the only
       // thing that can withhold the figure.

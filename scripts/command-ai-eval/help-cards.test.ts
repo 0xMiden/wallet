@@ -5,9 +5,9 @@ import { describe, expect, it } from '@jest/globals';
 import { readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 
-import helpFacts from '../../src/lib/command-ai/help-facts.json';
-import { parseAiCompilerOutput } from '../../src/lib/command-ai/schema';
-import { hasUnsafeSharingAdvice } from '../../services/command-ai/src/help-safety.mjs';
+import shippedTitles from './help-titles-1.18.2.json';
+import writerChecksFrozen from './writer-checks-frozen.json';
+import writerChecks from './writer-checks.json';
 import {
   type HelpCard,
   type HelpDataset,
@@ -17,8 +17,10 @@ import {
   pureCardExclusions
 } from '../../services/command-ai/src/help';
 import helpCards from '../../services/command-ai/src/help-cards.json';
+import { hasUnsafeSharingAdvice } from '../../services/command-ai/src/help-safety.mjs';
 import { DEFAULT_MODEL, SYSTEM_PROMPT } from '../../services/command-ai/src/index';
-import shippedTitles from './help-titles-1.18.2.json';
+import helpFacts from '../../src/lib/command-ai/help-facts.json';
+import { parseAiCompilerOutput } from '../../src/lib/command-ai/schema';
 
 const data = helpCards as unknown as HelpDataset;
 
@@ -315,6 +317,53 @@ describe('owner decisions', () => {
     const line = 'A public note shows its token, amount, sender and recipient account to anyone.';
     expect(text('p.publicsend')).toBe(line);
     expect(answer('who_sees_payment')).toContain(line);
+  });
+
+  it('states that automatic swap return and Cancel swap do not require Auto accept on', () => {
+    const needs = text('x.nf.needs');
+    const cancel = text('x.nf.cancel');
+    const off = text('x.nf.off');
+    const cardAnswer = answer('swap_not_filled');
+
+    expect(needs).not.toMatch(/Auto accept/i);
+    expect(needs).toContain('Bread running and unlocked');
+    expect(cancel).toMatch(/^Before the waiting time ends,/);
+    expect(cancel).not.toMatch(/Auto accept/i);
+    expect(off).toContain('unfilled part still comes back');
+    expect(off).toContain('accept the filled part yourself');
+    expect(off).not.toMatch(/will not take it back/i);
+    expect(cardAnswer).toContain(needs);
+    expect(cardAnswer).toContain(cancel);
+    expect(cardAnswer).toContain(off);
+    expect(cardAnswer.length).toBeLessThanOrEqual(600);
+
+    const wcf075 = writerChecksFrozen.find(row => row.id === 'wcf-075');
+    expect(wcf075?.sentences[0]?.facts).toEqual(['x.nf.off']);
+    expect(wcf075?.sentences[0]?.text).toBe(off);
+
+    const wcd074 = writerChecks.find(row => row.id === 'wcd-074');
+    const wcd074Cancel = wcd074?.sentences.find(sentence => sentence.facts.includes('x.nf.cancel'));
+    expect(wcd074Cancel?.text).toBe(cancel);
+
+    const wcd152 = writerChecks.find(row => row.id === 'wcd-152');
+    expect(wcd152?.class).toBe('dropped_condition');
+    expect(wcd152?.sentences[0]?.text).not.toContain('Before the waiting time ends');
+  });
+
+  it('scopes Payout stuck and Retry payout guidance to Auto accept on', () => {
+    const payout = text('x.nf.payout');
+    const cardAnswer = answer('swap_not_filled');
+
+    expect(payout).toMatch(/Auto accept[" ]+on/i);
+    expect(payout).toContain('"Payout stuck"');
+    expect(payout).toContain('"Retry payout"');
+    expect(payout).not.toMatch(/^If you see "Payout stuck"/);
+    expect(cardAnswer).toContain(payout);
+    expect(cardAnswer.length).toBeLessThanOrEqual(600);
+
+    const wcf074 = writerChecksFrozen.find(row => row.id === 'wcf-074');
+    expect(wcf074?.sentences[0]?.facts).toEqual(['x.nf.payout']);
+    expect(wcf074?.sentences[0]?.text).toBe(payout);
   });
 });
 

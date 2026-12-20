@@ -19,6 +19,7 @@ import { useFlowPresentation } from 'components/flow/FlowPresentation';
 import { GuardianChangeSummary } from 'components/GuardianChangeSummary';
 import { GuardianHoldNotice } from 'components/GuardianHoldNotice';
 import { PageHeader } from 'components/PageHeader';
+import { swapOrderTypeOf } from 'components/SwapOrderTypeTag';
 import { TokenLogo } from 'components/TokenLogo';
 import { TokenValue } from 'components/TokenValue';
 import { DetailRow } from 'components/ui/DetailCard';
@@ -61,8 +62,7 @@ import { readsAsNotConfirmed, shownSubmissionFeedback } from 'lib/miden/transact
 import { getExplorerAccountUrl, getExplorerTxUrl } from 'lib/miden-chain/constants';
 import { getNativeAssetIdSync } from 'lib/miden-chain/native-asset';
 import { hapticLight } from 'lib/mobile/haptics';
-import { useEdgeSwipeBack } from 'lib/mobile/useEdgeSwipeBack';
-import { useMobileBackHandler } from 'lib/mobile/useMobileBackHandler';
+import { useEdgeSwipePageBack } from 'lib/mobile/useEdgeSwipeBack';
 import { isNearIntentsDepositShownExpired, nearIntentsDepositHasKnownPayment } from 'lib/one-click/expiry';
 import type { TokenPrices } from 'lib/prices';
 import { midenTokenLabel } from 'lib/remote-config/token-labels';
@@ -70,10 +70,11 @@ import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availabil
 import { selectMidenUsdc } from 'lib/remote-config/values';
 import { formatAmount } from 'lib/shared/format';
 import { WalletAccount } from 'lib/shared/types';
-import { selectIsLocked, useWalletStore } from 'lib/store';
+import { useWalletStore } from 'lib/store';
 import type { UiEvidenceInput } from 'lib/telemetry/ui-producer-diagnostics';
 import { useUserVisibleError } from 'lib/telemetry/use-user-visible-error';
 import type { UserErrorId } from 'lib/telemetry/user-visible-error';
+import { formatErrorReport } from 'lib/ui/error-report';
 import { cn } from 'lib/ui/util';
 import { isUsdcxExecutorSource } from 'lib/usdcx/constant';
 import { useUsdcxDestinationTransaction } from 'lib/usdcx/use-destination-transaction';
@@ -89,9 +90,11 @@ import { useTransactionRow } from 'screens/generating-transaction/useTransaction
 import { formatNearIntentsAmount } from 'screens/send-flow/near-intents-format';
 
 import AddressChip from '../AddressChip';
+import { DepositClaimFailure } from '../EvmConnectModal/DepositClaimFailure';
 import { EpochLockedDepositAction } from '../EvmConnectModal/EpochLockedDepositAction';
 import { UsdcxDepositSteps } from '../EvmConnectModal/UsdcxDepositSteps';
 import { UsdcxExecuteAction } from '../EvmConnectModal/UsdcxExecuteAction';
+import { useDepositClaimFailure } from '../EvmConnectModal/useDepositClaimFailure';
 import HashChip from '../HashChip';
 import { AmountProgress } from './AmountProgress';
 import { BridgeClaimSection } from './BridgeClaimSection';
@@ -100,6 +103,7 @@ import { guardianHistoryIcon, guardianRecoveredActionKey } from './guardianHisto
 import { HistoryEntryType, IHistoryEntry, midenNameActivityOf, midenNameLabelOf } from './IHistoryEntry';
 import { SwapDetail } from './SwapDetail';
 import { deriveSwapReceipt } from './swapReceipt';
+import { swapSolverRefusalReturnsFunds } from './swapSolverPost';
 import { TransactionFailureCard } from './TransactionFailureCard';
 import TransactionIcon, { isGuardianOp } from './TransactionIcon';
 import { ExternalLinkValue, StatusPill } from './TransactionStatus';
@@ -332,7 +336,8 @@ const receiveSectionPolicy = (entry: IHistoryEntry): HistoryDetailsSectionPolicy
     inboundBridge: isInboundBridge,
     oneClick: hasOneClick,
     from: isInboundBridge || isNearIntents ? 'none' : 'secondary',
-    to: 'account'
+    // A receive always lands in the account the details are open on, so a To row only repeats it.
+    to: 'none'
   };
 };
 
@@ -643,17 +648,9 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
   // toolbar's fallback too. `/history-details/:transactionId` is a real route, so a reload or a
   // deep link opens it cold, where a bare `goBack()` is inert and the header chevron is the only
   // exit left on extension and desktop.
-  const handleBack = useBackWithFallback('/');
+  const handleBack = useBackWithFallback('/history');
   // iOS edge swipe goes back the same way the header chevron does. A command-bar view has no page to leave.
-  useEdgeSwipeBack(() => handleBack('edge_swipe'), !command);
-  useMobileBackHandler(
-    source => {
-      if (source !== 'edge_swipe' || command || selectIsLocked(useWalletStore.getState())) return false;
-      handleBack(source);
-      return true;
-    },
-    [command, handleBack]
-  );
+  useEdgeSwipePageBack(handleBack, { enabled: !command });
   const maxNetworkFee = useNetworkFeeEstimate();
   const allAccounts = useAllAccounts();
   const account = useAccount();
@@ -670,16 +667,19 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
   const [derivedEntry, setDerivedEntry] = useState<IHistoryEntry | null>(null);
   // Live on its own: the payout claims are other rows, which the swap row's subscription never sees.
   const paybackState = usePaybackClaimState(readFailed ? undefined : row);
+  // Live on its own for the same reason: the claim of a deposit's note is another row.
+  const depositClaimFailure = useDepositClaimFailure(readFailed ? undefined : row);
   // Labelled at render, so the page follows a config publish without deriving the row again.
   const entry = useMemo(
     () =>
       derivedEntry
         ? labelHistoryEntry(bridgeConfig, {
             ...derivedEntry,
-            paybackClaimStuck: stuckPaybackClaim(paybackState ?? undefined)
+            paybackClaimStuck: stuckPaybackClaim(paybackState ?? undefined),
+            depositClaimFailed: depositClaimFailure ?? undefined
           })
         : null,
-    [bridgeConfig, derivedEntry, paybackState]
+    [bridgeConfig, derivedEntry, paybackState, depositClaimFailure]
   );
   // The page draws again at the deadline of a NEAR Intents deposit, so it shows Expired at the same time as the
   // deposit page.
@@ -700,6 +700,11 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
   const [swapAutoConsume, setSwapAutoConsume] = useState(true);
   const [swapSlippageBps, setSwapSlippageBps] = useState<number | undefined>(undefined);
   const [swapExpiresAt, setSwapExpiresAt] = useState<number | null>(null);
+  // The order type and the solver post of a swap row, read off the row on each render, so a solver answer that the
+  // settlement loop writes shows at once.
+  const swapRow = transaction?.type === 'swap' ? transaction : undefined;
+  const swapRowExtra: Partial<ISwapExtraInputs> | undefined = swapRow?.extraInputs;
+  const swapOrderType = swapRow === undefined ? undefined : swapOrderTypeOf(swapRow);
   // Smart Withdraw metadata (market, position owner, intent nonce, phase) for the details card.
   const [earnWithdraw, setEarnWithdraw] = useState<IEarnWithdrawExtraInputs | null>(null);
   // Smart Deposit (open-position) metadata for the details card.
@@ -1249,6 +1254,7 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
         ) : entry.txType === 'swap' && requestedToken && (!transaction?.recovered || requestedToken.faucetId) ? (
           <SwapDetail
             entry={entry}
+            rowId={transactionId}
             requestedAmount={requestedToken.amount}
             requestedDecimals={requestedToken.decimals}
             requestedScaleIsKnown={requestedToken.scaleIsKnown}
@@ -1280,6 +1286,9 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
             paybackRetryErrorId={actions.paybackRetryErrorId}
             paybackRetryErrorDiagnostics={actions.paybackRetryErrorDiagnostics}
             onRetryPayback={actions.onRetryPayback}
+            orderType={swapOrderType}
+            solverPost={swapRowExtra?.solverPost}
+            solverRefusalReturnsFunds={swapRow !== undefined && swapSolverRefusalReturnsFunds(swapRow)}
           />
         ) : (
           <div className={cn('flex-1 flex min-w-0 flex-col', !command && 'overflow-y-auto overflow-x-hidden')}>
@@ -1742,11 +1751,13 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
               </div>
             )}
 
-            {/* Failure reason (persisted on `tx.error` by cancelTransaction) */}
+            {/* Failure reason (persisted on `tx.error` by cancelTransaction). A deposit whose note claim failed
+                shows the claim's error in its bridge section in place of the deposit's own. */}
             {(entry.status === ITransactionStatus.Failed ||
               entry.status === ITransactionStatus.Unconfirmed ||
               (isBridgeIn && entry.bridgeInPhase === 'failed')) &&
-              entry.errorMessage && (
+              entry.errorMessage &&
+              entry.depositClaimFailed === undefined && (
                 <div>
                   <SectionDivider color={sectionDividerColor} />
                   <div>
@@ -1761,6 +1772,15 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
                         isCancelled={entry.isCancelled}
                         isUnconfirmed={entry.isUnconfirmed}
                         hintKey={entry.notConfirmedHint}
+                        report={formatErrorReport({
+                          context: entry.txType,
+                          error: entry.errorMessage,
+                          rawError: entry.rawErrorMessage,
+                          rowId: transactionId,
+                          transactionId: entry.externalTxId,
+                          noteIds: entry.noteId ? [entry.noteId] : undefined,
+                          failedAt: entry.timestamp
+                        })}
                       />
                     )}
                   </div>
@@ -1973,8 +1993,17 @@ export const HistoryDetails: FC<HistoryDetailsProps> = ({ transactionId }) => {
                       sourceConfig={entry.bridgeInSourceConfig}
                       phase={entry.bridgeInPhase}
                       cctp={entry.bridgeInCctp}
+                      claimFailed={entry.depositClaimFailed !== undefined}
                     />
                   </div>
+                )}
+                {entry.depositClaimFailed && row && (
+                  <DepositClaimFailure
+                    deposit={row}
+                    failure={entry.depositClaimFailed}
+                    symbol={bridgeInRowDisplay(bridgeConfig, entry, now).outLabel}
+                    className="mt-5"
+                  />
                 )}
                 <div>
                   <DetailSection title={t('bridgeDetails')}>

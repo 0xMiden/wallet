@@ -143,7 +143,7 @@ describe('pending note provenance reads', () => {
     const document = {
       querySelectorAll: activityPane.querySelectorAll,
       querySelector: (selector: string) =>
-        selector === '[data-tab-pane="activity"]:not([inert])' ? activityPane : null
+        selector === '[data-page-layer="/history"]:not([inert])' ? activityPane : null
     };
     const unused = async (): Promise<never> => {
       throw new Error('unused pending-list action');

@@ -15,8 +15,13 @@ const TRACE_TAG = 'WalletPresentationE2E';
 
 export async function readWebViewScreenBounds(serial: string, packageName: string): Promise<ScreenRect> {
   const remoteXml = `/sdcard/window-hierarchy-${process.pid}.xml`;
-  await adb(serial, ['shell', 'uiautomator', 'dump', remoteXml]);
+  const dump = () => adb(serial, ['shell', 'uiautomator', 'dump', remoteXml]);
   try {
+    // UiAutomation can crash during its read. Discard any partial output before retrying once.
+    await dump().catch(async () => {
+      await adb(serial, ['shell', 'rm', '-f', remoteXml]);
+      await dump();
+    });
     const { stdout } = await adb(serial, ['shell', 'cat', remoteXml]);
     return parseWebViewScreenBounds(stdout, packageName);
   } finally {

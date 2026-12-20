@@ -76,6 +76,8 @@ export type RecentRecipient = {
   chain: AddressChain;
   /** Destination network display name for a cross-chain recipient. */
   networkName?: string;
+  /** The number of sends from this account to the address that did not fail. */
+  sendCount: number;
 };
 
 export enum UIFeeType {

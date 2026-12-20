@@ -18,6 +18,7 @@ import {
 import { useMidenContext } from 'lib/miden/front';
 import { zustandProvider } from 'lib/miden/front/guardian-sync';
 import { useDeviceSigners } from 'lib/miden/front/useDeviceSigners';
+import { usePauseParentEdgeSwipe } from 'lib/mobile/useEdgeSwipeBack';
 import { useMobileBackHandler } from 'lib/mobile/useMobileBackHandler';
 import { isExtension } from 'lib/platform';
 import { useCardColor } from 'lib/settings/card-color';
@@ -59,11 +60,13 @@ const DeviceSettings: React.FC = () => {
   useEffect(() => {
     setAuthTarget(null);
   }, [account?.publicKey]);
+  usePauseParentEdgeSwipe(Boolean(authTarget) || busy);
   useMobileBackHandler(() => {
+    if (pending.current || busy) return true;
     if (!authTarget) return false;
     setAuthTarget(null);
     return true;
-  }, [authTarget]);
+  }, [authTarget, busy]);
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
@@ -149,6 +152,7 @@ const DeviceSettings: React.FC = () => {
   return (
     <SubPageLayout
       data-testid="device-settings"
+      backDisabled={busy}
       headerActions={
         <IconButton
           icon={IconName.Refresh}

@@ -4,7 +4,11 @@ import useNativeFeeFaucetId from 'app/hooks/useNativeFeeFaucetId';
 import { useClaimFloorBaseFee } from 'app/hooks/useVerificationBaseFee';
 import HomePrompts from 'app/templates/HomePrompts';
 import { useAccount, useAllBalances, useAllTokensBaseMetadata } from 'lib/miden/front';
-import { excludeAutoManagedNotes } from 'lib/miden/front/auto-managed-notes';
+import {
+  excludeAutoManagedNotes,
+  useFailedClaimNoteIds,
+  usePeerSwapPaybackNowSec
+} from 'lib/miden/front/auto-managed-notes';
 import {
   isCurrentClaimableNotesRead,
   useClaimableNotes,
@@ -13,11 +17,8 @@ import {
 import { isAutoConsumeEnabled } from 'lib/settings/helpers';
 import { useWalletStore } from 'lib/store';
 
-import { useCommandPrivacy } from './useCommandPrivacy';
-
 /** This remains Command's single balance-polling owner and keeps the real Home notice lifecycle. */
 export function CommandHomePrompts({ sharedRead }: { sharedRead?: ScopedClaimableNotesRead }): React.ReactElement {
-  const [maskMonetaryValues] = useCommandPrivacy();
   const account = useAccount();
   const metadata = useAllTokensBaseMetadata();
   const { data: balances = [], isLoading: balancesLoading } = useAllBalances(account.publicKey, metadata);
@@ -28,9 +29,19 @@ export function CommandHomePrompts({ sharedRead }: { sharedRead?: ScopedClaimabl
   const claimFloorBaseFee = useClaimFloorBaseFee();
   const shouldAutoConsume = isAutoConsumeEnabled();
   const tokenPrices = useWalletStore(state => state.tokenPrices);
+  const peerHoldNowSec = usePeerSwapPaybackNowSec(claimableNotes);
+  const failedClaimNoteIds = useFailedClaimNoteIds(account.publicKey, claimableNotes);
   const manuallyClaimableNotes = useMemo(
-    () => excludeAutoManagedNotes(claimableNotes, feeFaucetId, shouldAutoConsume, claimFloorBaseFee),
-    [claimableNotes, feeFaucetId, shouldAutoConsume, claimFloorBaseFee]
+    () =>
+      excludeAutoManagedNotes(
+        claimableNotes,
+        feeFaucetId,
+        shouldAutoConsume,
+        claimFloorBaseFee,
+        failedClaimNoteIds,
+        peerHoldNowSec
+      ),
+    [claimableNotes, feeFaucetId, shouldAutoConsume, claimFloorBaseFee, failedClaimNoteIds, peerHoldNowSec]
   );
 
   return (
@@ -41,7 +52,6 @@ export function CommandHomePrompts({ sharedRead }: { sharedRead?: ScopedClaimabl
       claimableNotes={manuallyClaimableNotes}
       fundingNotes={claimableNotesAreCached ? undefined : claimableNotes}
       tokenPrices={tokenPrices}
-      maskMonetaryValues={maskMonetaryValues}
       requireReadableHiddenNotes
     />
   );
