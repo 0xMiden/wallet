@@ -1846,6 +1846,33 @@ describe('MidenClientInterface', () => {
     expect(freeExecuted).toHaveBeenCalledTimes(1);
   });
 
+  it('rejects staged newTransaction with WasmClientPoisonedError when evicted during executeRequest before checking ignored input notes', async () => {
+    const ignoresInvalidInputNotes = jest.fn(() => true);
+    const executedTransaction = jest.fn();
+    let client!: MidenClientInterfaceType;
+    const executeRequest = jest.fn(async () => {
+      client.markPoisoned();
+      return { id: 'tx-id', result: { executedTransaction }, prove: jest.fn() };
+    });
+    const fakeMidenClient = buildFakeMidenClient({ transactions: { executeRequest } });
+    jest.doMock('@miden-sdk/miden-sdk/lazy', () => ({
+      NoteType: { Private: 0, Public: 1 },
+      TransactionProver: { newLocalProver: jest.fn(() => 'local') },
+      TransactionRequest: { deserialize: jest.fn(() => ({ ignoresInvalidInputNotes })) }
+    }));
+
+    const { MidenClientInterface } = await import('./miden-client-interface');
+    client = MidenClientInterface.fromClient(fakeMidenClient as any, 'testnet');
+
+    await expect(client.newTransaction('acc-id', new Uint8Array([1, 2]), true)).rejects.toMatchObject({
+      name: 'WasmClientPoisonedError'
+    });
+
+    expect(executeRequest).toHaveBeenCalledTimes(1);
+    expect(ignoresInvalidInputNotes).not.toHaveBeenCalled();
+    expect(executedTransaction).not.toHaveBeenCalled();
+  });
+
   it('reports a newTransaction whose apply fails after its submit as submitted, with the store error as its cause (#1233)', async () => {
     const storeAbort = new Error('IndexedDB transaction aborted while applying the transaction update');
     const executeRequest = jest.fn(async () => ({
@@ -5359,6 +5386,41 @@ describe('MidenClientInterface', () => {
       expect(inner.submitProvenTransaction).not.toHaveBeenCalled();
       expect(freeNotes).toHaveBeenCalledTimes(1);
       expect(freeExecuted).toHaveBeenCalledTimes(1);
+    });
+
+    it('newTransaction offscreen path: rejects with WasmClientPoisonedError when evicted during executeTransaction before checking ignored input notes', async () => {
+      const fakeWasm = buildWasmStub();
+      const ignoresInvalidInputNotes = jest.fn(() => true);
+      const executedTransaction = jest.fn();
+      let client!: MidenClientInterfaceType;
+      const inner = {
+        executeTransaction: jest.fn(async () => {
+          client.markPoisoned();
+          return { ...fakeTransactionResult, executedTransaction };
+        }),
+        submitProvenTransaction: jest.fn(async () => 100),
+        applyTransaction: jest.fn(async () => undefined)
+      };
+      const stubs = buildOffscreenStubs({});
+      const fakeMidenClient = buildClientWithInner(inner, fakeWasm);
+      jest.doMock('@miden-sdk/miden-sdk/lazy', () => ({
+        ...fakeWasm,
+        TransactionProver: { newLocalProver: jest.fn(() => ({ serialize: () => 'local' })) },
+        TransactionRequest: { deserialize: jest.fn(() => ({ ignoresInvalidInputNotes })) },
+        getWasmOrThrow: async () => fakeWasm
+      }));
+
+      const { MidenClientInterface } = await import('./miden-client-interface');
+      client = MidenClientInterface.fromClient(fakeMidenClient as any, 'testnet');
+
+      await expect(client.newTransaction('mtst1acc', new Uint8Array([0xde, 0xad]))).rejects.toMatchObject({
+        name: 'WasmClientPoisonedError'
+      });
+
+      expect(inner.executeTransaction).toHaveBeenCalledTimes(1);
+      expect(ignoresInvalidInputNotes).not.toHaveBeenCalled();
+      expect(executedTransaction).not.toHaveBeenCalled();
+      expect(stubs.proveViaOffscreen).not.toHaveBeenCalled();
     });
 
     it('rethrows a trap from the prover descriptor instead of proving on the trapped client', async () => {

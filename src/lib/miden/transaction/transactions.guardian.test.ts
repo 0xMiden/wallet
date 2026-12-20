@@ -18977,6 +18977,59 @@ describe('generateTransaction - Guardian routing', () => {
       });
     });
 
+    it('checks hold ownership after executeRequest before reading ignoresInvalidInputNotes on inline Guardian requests', async () => {
+      const ignoresInvalidInputNotes = jest.fn(() => false);
+      const executedTransaction = jest.fn();
+      const api = makeTransactionsApi({ executedTransaction, serialize: () => new Uint8Array([1]) } as never);
+      api.executeRequest.mockImplementationOnce(async () => {
+        revokeHold();
+        return {
+          id: { toHex: () => 'evicted-exec' },
+          result: { executedTransaction, serialize: () => new Uint8Array([1]) },
+          prove: api.prove
+        } as never;
+      });
+      const row = consumeRow('guardian-evict-after-execute-inline');
+      txStore.push({ ...row, status: ITransactionStatus.Queued, initiatedAt: Math.floor(Date.now() / 1000) });
+      const service = {
+        ...consumeProposal(),
+        signAndCreateTransactionRequest: jest.fn(async () => ({
+          serialize: () => new Uint8Array([1]),
+          authArg: () => undefined,
+          ignoresInvalidInputNotes
+        })),
+        abandonCandidate: jest.fn(async () => {}),
+        sync: jest.fn(async () => {})
+      };
+      mockGetOrCreateMultisigService.mockResolvedValue(service);
+      mockGetMidenClient.mockResolvedValue({
+        getAccount: jest.fn(async () => undefined),
+        syncState: jest.fn(async () => {}),
+        waitForTransactionCommit: jest.fn(async () => {}),
+        client: Object.assign(makeClientApi({ executedTransaction, serialize: () => new Uint8Array([1]) } as never), {
+          transactions: api,
+          sync: jest.fn(async () => ({ blockNum: () => 100 }))
+        })
+      });
+
+      await generateTransaction(
+        { delegateTransaction: false, ...row } as never,
+        jest.fn(async () => new Uint8Array([2])),
+        false,
+        makeGuardianProvider(true)
+      );
+
+      expect(api.executeRequest).toHaveBeenCalledTimes(1);
+      expect(ignoresInvalidInputNotes).not.toHaveBeenCalled();
+      expect(executedTransaction).not.toHaveBeenCalled();
+      expect(api.prove).not.toHaveBeenCalled();
+      expect(service.abandonCandidate).toHaveBeenCalledTimes(1);
+      expect(txStore.find(r => r.id === row.id)).toMatchObject({
+        status: ITransactionStatus.Failed,
+        error: expect.stringContaining('recover its transaction engine')
+      });
+    });
+
     // A landed row's delivery records come from what its tail read before its waits, and an applied leaf leaves its
     // notes in the store under the ids its landing stamp named, so a note still owed after a failed read is the sweep's.
     describe('a delivery record survives a failed result read', () => {

@@ -3506,10 +3506,8 @@ const runGuardianPipeline = async (
       assertStillHoldingLock(hold, 'after exact Guardian authorization verification');
       execution = observeTransactionExecutionRequest(tr, 'guardian_signed_request');
       const executed = await midenClient.client.transactions.executeRequest(accountId, tr);
-      if (tr.ignoresInvalidInputNotes?.() === true) {
-        assertStillHoldingLock(hold, 'before checking ignored input notes');
-        assertIgnoredInputNotesConsumed(tr, () => executed.result.executedTransaction());
-      }
+      assertStillHoldingLock(hold, 'after executing at the tip');
+      assertIgnoredInputNotesConsumed(tr, () => executed.result.executedTransaction());
       return { executed, canarySubmitDeadline };
     };
     const executeAndProve = async ({ reexecuting, proveLocally, delegatedProveFailed }: ProofPass) => {

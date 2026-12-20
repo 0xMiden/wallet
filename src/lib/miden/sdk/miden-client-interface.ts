@@ -2940,6 +2940,7 @@ export class MidenClientInterface {
           const request = TransactionRequest.deserialize(requestBytes);
           execution = observeTransactionExecutionRequest(request, 'ordinary_new_transaction');
           const executed = await this.client.transactions.executeRequest(accountId, request);
+          if (attempt.evicted()) throw evictedPoisonError('operation abandoned after newTransaction executeRequest');
           assertIgnoredInputNotesConsumed(request, () => executed.result.executedTransaction());
           recordProveTiming('newTransaction staged: executeRequest returned; proving');
           if (attempt.provesInWorker()) return await this.submitWorkerProof(executed, attempt, onStage);
@@ -3150,6 +3151,7 @@ export class MidenClientInterface {
         recordProveTiming(
           `proveLocallyViaOffscreen executeTransaction returned in ${(performance.now() - tExec).toFixed(0)}ms`
         );
+        if (attempt.evicted()) throw evictedPoisonError('operation abandoned after offscreen executeTransaction');
         assertIgnoredInputNotesConsumed(request, () => r.executedTransaction());
         return r;
       });
