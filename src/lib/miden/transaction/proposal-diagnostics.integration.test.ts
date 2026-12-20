@@ -232,7 +232,10 @@ jest.mock('../back/offscreen-prover', () => ({
   ...jest.requireActual('../back/offscreen-prover'),
   isOffscreenAvailable: () => true
 }));
-jest.mock('../guardian/tip-execution', () => ({ prepareGuardianTipExecution: async () => {} }));
+jest.mock('../guardian/tip-execution', () => ({
+  ...jest.requireActual('../guardian/tip-execution'),
+  prepareGuardianTipExecution: async () => {}
+}));
 jest.mock('../back/background-notification', () => ({
   notifyBackgroundTransactionFailed: async () => {},
   notifyBackgroundTransactionNotConfirmed: async () => {}

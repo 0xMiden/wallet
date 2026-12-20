@@ -36,7 +36,7 @@ import * as s from 'screens/deposit-flow/styles';
 import type { DepositAmountValue, DepositLayout } from 'screens/deposit-flow/types';
 import { resolveSelection } from 'screens/near-intents-flow/chains';
 import { isPreviewRefundAddress } from 'screens/near-intents-flow/preview-refund';
-import { nearIntentsQuoteExpired } from 'screens/near-intents-flow/useNearIntentsQuote';
+import { nearIntentsQuoteExpired, quoteFailureCategory } from 'screens/near-intents-flow/useNearIntentsQuote';
 import { approxFiatAmount } from 'screens/send-flow/amount-format';
 
 import { useBridgeInBalanceCap } from './bridge-in-balance-cap';
@@ -183,7 +183,15 @@ export const NearDepositFlow: React.FC<NearDepositFlowProps> = ({
   });
   const capHold = capVerdict.state !== 'none' && capVerdict.state !== 'clear';
   const quoteFailed = request !== undefined && quoteState.error !== undefined && !quoteState.loading;
-  useUserVisibleError(quoteFailed && step === 'amount' ? 'oneClickQuoteUnavailable' : null, 'notice');
+  const quoteNoticeError = quoteFailed && step === 'amount' ? quoteState.error : undefined;
+  useUserVisibleError(
+    quoteNoticeError !== undefined ? 'oneClickQuoteUnavailable' : null,
+    'notice',
+    undefined,
+    quoteNoticeError !== undefined
+      ? { kind: 'one_click_quote', oneClickQuoteFailure: quoteFailureCategory(quoteNoticeError) }
+      : undefined
+  );
   useUserVisibleError(submitFailed ? 'oneClickSubmitFailed' : null, 'notice');
 
   const quoteUsable = quote !== undefined && !nearIntentsQuoteExpired(quote);

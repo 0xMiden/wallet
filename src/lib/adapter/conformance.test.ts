@@ -74,7 +74,7 @@ const conformance = loadConformance();
  */
 const KNOWN_GAPS: Record<string, string[]> = {
   'mobile (dApp browser injection script)': [],
-  'desktop (Tauri injection script)': ['requestGuardianInfo', 'createAccount']
+  'desktop (Tauri injection script)': []
 };
 
 /**
