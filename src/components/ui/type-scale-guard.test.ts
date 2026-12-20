@@ -26,6 +26,17 @@ const ALLOWED_TOKENS: Record<string, readonly string[]> = {
   'screens/onboarding/common/OnboardingStepLayout.tsx': ['tracking-[-0.5px]', 'leading-[21px]']
 };
 
+const escapeRegExp = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const standaloneTokenPattern = (token: string): RegExp =>
+  new RegExp(`(^|[\\s'"\`])${escapeRegExp(token)}(?=$|[\\s'"\`])`, 'g');
+const isCommentLine = (line: string): boolean =>
+  line.startsWith('//') || line.startsWith('*') || line.startsWith('/*');
+const stripAllowedTokens = (line: string, tokens: readonly string[]): string => {
+  let stripped = line;
+  for (const token of tokens) stripped = stripped.replace(standaloneTokenPattern(token), '$1');
+  return stripped;
+};
+
 const SRC = path.join(__dirname, '../..');
 const FILES = [
   ...fs
@@ -69,13 +80,9 @@ describe('type scale guard', () => {
     const allowedTokens = ALLOWED_TOKENS[file] ?? [];
     const offenders = source
       .split('\n')
-      .map((line, i) => {
-        let stripped = line.trim();
-        for (const token of allowedTokens) stripped = stripped.split(token).join('');
-        return { line: i + 1, text: stripped };
-      })
+      .map((line, i) => ({ line: i + 1, text: stripAllowedTokens(line.trim(), allowedTokens) }))
       // Comments may name the classes they replaced.
-      .filter(({ text }) => !text.startsWith('//') && !text.startsWith('*') && !text.startsWith('/*'))
+      .filter(({ text }) => !isCommentLine(text))
       .filter(({ text }) => AD_HOC.some(pattern => pattern.test(text)));
     expect(offenders).toEqual([]);
   });
@@ -107,8 +114,26 @@ describe('type scale guard', () => {
       const fullPath = path.join(SRC, file);
       expect(fs.existsSync(fullPath)).toBe(true);
       expect(FILES).toContain(file);
-      const source = fs.readFileSync(fullPath, 'utf8');
-      for (const token of tokens) expect(source).toContain(token);
+      const codeLines = fs
+        .readFileSync(fullPath, 'utf8')
+        .split('\n')
+        .map(line => line.trim())
+        .filter(line => !isCommentLine(line));
+      for (const token of tokens) {
+        const pattern = standaloneTokenPattern(token);
+        expect(codeLines.some(line => pattern.test(line))).toBe(true);
+      }
     }
+  });
+
+  it('only strips standalone allowed tokens and ignores comment-only mentions', () => {
+    const allowed = ['tracking-[-0.5px]', 'leading-[21px]'];
+    const flagged = (line: string) => AD_HOC.some(pattern => pattern.test(stripAllowedTokens(line, allowed)));
+    expect(flagged('className="tracking-[-0.5px] leading-[21px]"')).toBe(false);
+    expect(flagged('className="sm:tracking-[-0.5px]"')).toBe(true);
+    expect(flagged('className="hover:leading-[21px]"')).toBe(true);
+    expect(flagged('className="leading-[21px]0"')).toBe(true);
+    const commentOnly = ['// tracking-[-0.5px] leading-[21px]'].filter(line => !isCommentLine(line));
+    expect(commentOnly.some(line => standaloneTokenPattern('tracking-[-0.5px]').test(line))).toBe(false);
   });
 });
