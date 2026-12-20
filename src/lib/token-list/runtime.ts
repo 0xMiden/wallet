@@ -2,7 +2,7 @@ import isEqual from 'fast-deep-equal';
 
 import { onStorageChanged, registerStorageReread, type StorageChangeSubscription } from 'lib/miden/front/storage';
 import { MIDEN_NETWORK_NAME } from 'lib/miden-chain/networks-config';
-import { isExtension } from 'lib/platform';
+import { hasExtensionRuntime, isExtension } from 'lib/platform';
 import { getStorageProvider, type StorageProvider } from 'lib/platform/storage-adapter';
 import { fetchBoundedJson, readTimestampedEntry } from 'lib/remote-json';
 
@@ -12,6 +12,8 @@ import { bundledTokenList } from './snapshot';
 
 const REQUEST_TIMEOUT_MS = 10_000;
 const MAX_BYTES = 256 * 1_024;
+const MAX_ATTACH_RETRIES = 3;
+const MAX_REREAD_RETRIES = 3;
 
 const tokenListUrl = (network: string) => `https://raw.githubusercontent.com/0xMiden/token-list/main/${network}.json`;
 // Read the old cache only when the current cache is not valid.
@@ -68,6 +70,8 @@ const issuedReadSeq = new Map<string, number>();
 const subscriptions = new Map<string, TrackedSubscription>();
 const needsResubscribe = new Set<string>();
 const needsReread = new Set<string>();
+const attachFailures = new Map<string, number>();
+const rereadFailures = new Map<string, number>();
 const runningReads = new WeakSet<Promise<ReadResult>>();
 const listeners = new Set<(network: string) => void>();
 let nextReadSeq = 0;
@@ -95,6 +99,7 @@ function markCacheRemoved(network: string): void {
   attempted.delete(network);
   refreshing.delete(network);
   needsReread.delete(network);
+  rereadFailures.delete(network);
   invalidateLoaded(network);
   bumpWriteGeneration(network);
   settled.delete(network);
@@ -162,9 +167,16 @@ function ensureRereadRegistered(): void {
 
 function ensureSubscribed(network: string): Promise<boolean> | undefined {
   ensureRereadRegistered();
-  if (!isExtension()) return undefined;
+  if (!isExtension() || !hasExtensionRuntime()) {
+    needsResubscribe.delete(network);
+    return undefined;
+  }
   const existing = subscriptions.get(network);
   if (existing) return existing.attached;
+  if ((attachFailures.get(network) ?? 0) >= MAX_ATTACH_RETRIES) {
+    needsResubscribe.delete(network);
+    return undefined;
+  }
   if (typeof onStorageChanged !== 'function') return undefined;
   needsResubscribe.delete(network);
   const subscription = onStorageChanged<unknown>(tokenListCacheKey(network), newValue => {
@@ -172,25 +184,39 @@ function ensureSubscribed(network: string): Promise<boolean> | undefined {
   });
   if (typeof subscription !== 'function') return undefined;
   const entry: TrackedSubscription = { unsubscribe: subscription, attached: undefined };
+  const handleAttachFailure = () => {
+    if (subscriptions.get(network) !== entry) return;
+    entry.unsubscribe();
+    subscriptions.delete(network);
+    if (!hasExtensionRuntime()) {
+      needsResubscribe.delete(network);
+      return;
+    }
+    const failures = (attachFailures.get(network) ?? 0) + 1;
+    attachFailures.set(network, failures);
+    if (failures < MAX_ATTACH_RETRIES) {
+      needsResubscribe.add(network);
+    } else {
+      needsResubscribe.delete(network);
+    }
+  };
   if (subscription.attached) {
     entry.attached = subscription.attached.then(
       ok => {
-        if (!ok && subscriptions.get(network) === entry) {
-          entry.unsubscribe();
-          subscriptions.delete(network);
-          needsResubscribe.add(network);
+        if (ok) {
+          if (subscriptions.get(network) === entry) attachFailures.delete(network);
+        } else {
+          handleAttachFailure();
         }
         return ok;
       },
       () => {
-        if (subscriptions.get(network) === entry) {
-          entry.unsubscribe();
-          subscriptions.delete(network);
-          needsResubscribe.add(network);
-        }
+        handleAttachFailure();
         return false;
       }
     );
+  } else {
+    attachFailures.delete(network);
   }
   subscriptions.set(network, entry);
   return entry.attached;
@@ -220,6 +246,8 @@ export function _resetTokenListForTest(
   issuedReadSeq.clear();
   needsResubscribe.clear();
   needsReread.clear();
+  attachFailures.clear();
+  rereadFailures.clear();
   nextReadSeq = 0;
   listeners.clear();
 }
@@ -251,8 +279,11 @@ async function readList(network: string): Promise<ReadResult> {
   const startedGeneration = generationOf(network);
   const readSeq = ++nextReadSeq;
   issuedReadSeq.set(network, readSeq);
-  const wasUnsubscribed = needsResubscribe.has(network);
-  if (wasUnsubscribed) needsReread.add(network);
+  const wasUnsubscribed = hasExtensionRuntime() && needsResubscribe.has(network);
+  const wasRereading = needsReread.has(network);
+  if (wasUnsubscribed && (rereadFailures.get(network) ?? 0) < MAX_REREAD_RETRIES) {
+    needsReread.add(network);
+  }
   const attached = ensureSubscribed(network);
   if (attached) await attached;
   if (generationOf(network) !== startedGeneration || readSeq < (issuedReadSeq.get(network) ?? 0)) {
@@ -280,7 +311,15 @@ async function readList(network: string): Promise<ReadResult> {
     };
   }
   if (readFailed) {
-    if (wasUnsubscribed || needsResubscribe.has(network)) needsReread.add(network);
+    if (wasUnsubscribed || (hasExtensionRuntime() && needsResubscribe.has(network)) || wasRereading) {
+      const failures = (rereadFailures.get(network) ?? 0) + 1;
+      rereadFailures.set(network, failures);
+      if (failures < MAX_REREAD_RETRIES) {
+        needsReread.add(network);
+      } else {
+        needsReread.delete(network);
+      }
+    }
     return {
       list: settled.get(network) ?? fallbackList(network, stored[legacyCacheKey(network)]),
       removed: false,
@@ -289,6 +328,7 @@ async function readList(network: string): Promise<ReadResult> {
     };
   }
   needsReread.delete(network);
+  rereadFailures.delete(network);
   const previousEntry = storedEntries.get(network);
   const rawEntry = stored[tokenListCacheKey(network)];
   const cached = readTimestampedEntry(rawEntry);
@@ -331,6 +371,7 @@ async function fetchAndStore(network: string, startedWriteGeneration: number): P
   if (writeGenerationOf(network) !== startedWriteGeneration) return null;
   const entry = { fetchedAt: deps.now(), body };
   const previousStored = storedEntries.get(network);
+  const previousSettled = settled.get(network);
   lastWritten.set(network, entry);
   try {
     await deps.storage().set({ [tokenListCacheKey(network)]: entry });
@@ -343,7 +384,11 @@ async function fetchAndStore(network: string, startedWriteGeneration: number): P
     ) {
       if (previousStored === undefined) {
         storedEntries.delete(network);
-        settled.delete(network);
+        if (previousSettled) {
+          settled.set(network, previousSettled);
+        } else {
+          settled.delete(network);
+        }
       } else {
         storedEntries.set(network, previousStored);
         const prevCached = readTimestampedEntry(previousStored);
@@ -406,7 +451,8 @@ function readListOnce(network: string): Promise<ReadResult> {
   const isRetry = Boolean(
     existing &&
     isExtension() &&
-    (needsResubscribe.has(network) || (needsReread.has(network) && !runningReads.has(existing)))
+    ((hasExtensionRuntime() && needsResubscribe.has(network)) ||
+      (needsReread.has(network) && !runningReads.has(existing)))
   );
   if (existing && !isRetry) return existing;
   const startedGeneration = isRetry ? generationOf(network) : undefined;

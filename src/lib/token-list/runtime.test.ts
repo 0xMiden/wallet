@@ -1,7 +1,7 @@
 import browser from 'webextension-polyfill';
 
 import { onStorageChanged, rereadStorageCache } from 'lib/miden/front/storage';
-import { isExtension } from 'lib/platform';
+import { hasExtensionRuntime, isExtension } from 'lib/platform';
 import { storageCleared } from 'lib/storage-cleared';
 
 import {
@@ -21,7 +21,8 @@ jest.mock('lib/platform', () => {
   const actual = jest.requireActual<typeof import('lib/platform')>('lib/platform');
   return {
     ...actual,
-    isExtension: jest.fn(() => actual.isExtension())
+    isExtension: jest.fn(() => actual.isExtension()),
+    hasExtensionRuntime: jest.fn(() => actual.hasExtensionRuntime())
   };
 });
 
@@ -34,6 +35,7 @@ jest.mock('lib/miden/front/storage', () => {
 });
 
 const realIsExtension = jest.requireActual<typeof import('lib/platform')>('lib/platform').isExtension;
+const realHasExtensionRuntime = jest.requireActual<typeof import('lib/platform')>('lib/platform').hasExtensionRuntime;
 const realOnStorageChanged =
   jest.requireActual<typeof import('lib/miden/front/storage')>('lib/miden/front/storage').onStorageChanged;
 
@@ -92,6 +94,7 @@ const setup = () => {
 };
 beforeEach(() => {
   jest.mocked(isExtension).mockImplementation(() => realIsExtension());
+  jest.mocked(hasExtensionRuntime).mockImplementation(() => realHasExtensionRuntime());
   jest.mocked(onStorageChanged).mockImplementation((...args) => realOnStorageChanged(...args));
   jest.mocked(onStorageChanged).mockClear();
   setup();
@@ -286,7 +289,7 @@ describe('cross-realm and same-realm cache invalidation', () => {
     } else {
       (globalThis as { chrome?: unknown }).chrome = prevChrome;
     }
-    await browser.storage.local.remove([mainnetKey, 'token_list_cache_v1:mainnet']);
+    await browser.storage.local.remove([mainnetKey, 'token_list_cache_v1:mainnet', KEY]);
   });
 
   it('re-fetches in an open extension page when another realm removes token_list_cache_v2:mainnet via storage.onChanged', async () => {
@@ -1278,5 +1281,123 @@ describe('cross-realm and same-realm cache invalidation', () => {
     await loadTokenPriceAssets('mainnet');
     await flush();
     expect(peekTokenPriceAssets('mainnet')).toEqual(new Map([['e1', 'T']]));
+  });
+
+  it('restores bundled and legacy v1 settled lists when storage.set() rejects after an echo over empty v2 storage', async () => {
+    (globalThis as { chrome?: unknown }).chrome = { runtime: { id: 'test-runtime-id' } };
+    const legacyKey = 'token_list_cache_v1:mainnet';
+    const echoRejectStorage = {
+      get: jest.fn((keys: string[]) => browser.storage.local.get(keys)),
+      set: jest.fn(async (items: Record<string, unknown>) => {
+        await browser.storage.local.set(items);
+        throw new Error('post-echo reject');
+      }),
+      remove: jest.fn((keys: string[]) => browser.storage.local.remove(keys))
+    };
+
+    // Case 1: bundled testnet list (empty v2 storage, no reload listener).
+    _resetTokenListForTest({ storage: echoRejectStorage, fetch: fetchMock, now: () => NOW + 1 });
+    fetchMock.mockResolvedValueOnce(response(doc(['new-t'], 'testnet')));
+    await loadTokenPriceAssets('testnet');
+    await flush();
+    expect(peekTokenPriceAssets('testnet')?.get('mtst1arcf9xpxfrc7wygpv744ytgr6cw2df6h')).toBe('IETH');
+
+    // Case 2: valid legacy v1 cache on mainnet (empty v2 storage, no reload listener).
+    await browser.storage.local.set({ [legacyKey]: { fetchedAt: NOW, body: doc(['legacy-m'], 'mainnet') } });
+    _resetTokenListForTest({ storage: echoRejectStorage, fetch: fetchMock, now: () => NOW + 2 });
+    fetchMock.mockResolvedValueOnce(response(doc(['new-m'], 'mainnet')));
+    await loadTokenPriceAssets('mainnet');
+    await flush();
+    expect(peekTokenPriceAssets('mainnet')).toEqual(new Map([['legacy-m', 'T']]));
+  });
+
+  it('skips extension subscriptions when !hasExtensionRuntime() and caps repeated attach and readFailed retries at 3', async () => {
+    // 1. Orphaned extension page: isExtension() is true while hasExtensionRuntime() is false.
+    jest.mocked(isExtension).mockReturnValue(true);
+    jest.mocked(hasExtensionRuntime).mockReturnValue(false);
+    const onChangedSpy = jest.mocked(onStorageChanged);
+    fetchMock.mockRejectedValue(new TypeError('offline'));
+    await loadTokenPriceAssets('mainnet');
+    await flush();
+    await rereadStorageCache();
+    await loadTokenPriceAssets('mainnet');
+    await flush();
+    expect(onChangedSpy).not.toHaveBeenCalled();
+
+    // 2. Pending attach resolving false after runtime is lost must not promote needsResubscribe into needsReread.
+    jest.mocked(hasExtensionRuntime).mockReturnValue(true);
+    const pendingAttach = deferred<boolean>();
+    onChangedSpy.mockImplementationOnce(() => Object.assign(jest.fn(), { attached: pendingAttach.promise }));
+    let failGet = false;
+    const orphanStorage = {
+      get: jest.fn(async (keys: string[]) => {
+        if (failGet) throw new Error('get failed');
+        return browser.storage.local.get(keys);
+      }),
+      set: jest.fn((items: Record<string, unknown>) => browser.storage.local.set(items)),
+      remove: jest.fn((keys: string[]) => browser.storage.local.remove(keys))
+    };
+    _resetTokenListForTest({ storage: orphanStorage, fetch: fetchMock, now: () => NOW });
+    const firstLoad = loadTokenPriceAssets('mainnet');
+    await flush();
+    // Resolve attach false while runtime is still live so needsResubscribe is set, then lose runtime.
+    pendingAttach.resolve(false);
+    await firstLoad;
+    await flush();
+    jest.mocked(hasExtensionRuntime).mockReturnValue(false);
+    failGet = true;
+    const getsAfterOrphan = orphanStorage.get.mock.calls.length;
+    await rereadStorageCache();
+    await loadTokenPriceAssets('mainnet');
+    await flush();
+    expect(onChangedSpy).toHaveBeenCalledTimes(1);
+    expect(orphanStorage.get).toHaveBeenCalledTimes(getsAfterOrphan + 1);
+
+    // 3. Live extension runtime caps consecutive attach failures at 3 even across rereadStorageCache().
+    jest.mocked(hasExtensionRuntime).mockReturnValue(true);
+    (globalThis as { chrome?: unknown }).chrome = { runtime: { id: 'test-runtime-id' } };
+    onChangedSpy.mockReset();
+    onChangedSpy.mockImplementation(() => Object.assign(jest.fn(), { attached: Promise.resolve(false) }));
+    _resetTokenListForTest({ storage: browser.storage.local, fetch: fetchMock, now: () => NOW });
+    await loadTokenPriceAssets('mainnet');
+    await flush();
+    await loadTokenPriceAssets('mainnet');
+    await flush();
+    await loadTokenPriceAssets('mainnet');
+    await flush();
+    await loadTokenPriceAssets('mainnet');
+    await rereadStorageCache();
+    await flush();
+    expect(onChangedSpy).toHaveBeenCalledTimes(3);
+
+    // 4. Live extension runtime caps consecutive readFailed recovery reads at 3 attempts.
+    onChangedSpy.mockReset();
+    onChangedSpy
+      .mockImplementationOnce(() => Object.assign(jest.fn(), { attached: Promise.resolve(false) }))
+      .mockImplementationOnce(() => Object.assign(jest.fn()));
+    let getCount = 0;
+    const flakyStorage = {
+      get: jest.fn(async (keys: string[]) => {
+        getCount += 1;
+        if (getCount === 1) return browser.storage.local.get(keys);
+        throw new Error('persistent read failure');
+      }),
+      set: jest.fn((items: Record<string, unknown>) => browser.storage.local.set(items)),
+      remove: jest.fn((keys: string[]) => browser.storage.local.remove(keys))
+    };
+    _resetTokenListForTest({ storage: flakyStorage, fetch: fetchMock, now: () => NOW });
+    await loadTokenPriceAssets('mainnet');
+    await flush();
+    // 3 failed recovery reads (getCount 2, 3, 4), then 4th external load stops retrying.
+    await loadTokenPriceAssets('mainnet');
+    await flush();
+    await loadTokenPriceAssets('mainnet');
+    await flush();
+    await loadTokenPriceAssets('mainnet');
+    await flush();
+    expect(flakyStorage.get).toHaveBeenCalledTimes(4);
+    await loadTokenPriceAssets('mainnet');
+    await flush();
+    expect(flakyStorage.get).toHaveBeenCalledTimes(4);
   });
 });
