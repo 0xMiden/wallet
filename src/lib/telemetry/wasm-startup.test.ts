@@ -104,7 +104,7 @@ describe('wasmStartupEvidence', () => {
       [{ initial: 1, maximum: 65536 }],
       [{ initial: 1, maximum: 256, shared: true }]
     ]);
-    expect(grow).toHaveBeenCalledTimes(3);
+    expect(grow.mock.calls).toEqual([[1], [1], [1]]);
   });
 
   it('reports refused independently for each memory shape', () => {
