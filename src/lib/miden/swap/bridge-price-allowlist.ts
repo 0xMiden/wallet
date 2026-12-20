@@ -11,12 +11,7 @@ export interface PricedFaucet {
   priceSymbol: string;
 }
 
-export type BridgePriceAllowlistStatus = 'ready' | 'none' | 'loading' | 'unavailable';
-
-export interface BridgePriceAllowlistState {
-  status: BridgePriceAllowlistStatus;
-  entries: PricedFaucet[];
-}
+export type BridgePriceAllowlistStatus = 'ready' | 'none' | 'unavailable';
 
 function entriesForSnapshot(snapshot: BridgeConfigSnapshot): PricedFaucet[] {
   const entries = [
@@ -37,41 +32,31 @@ function agglayerRegistryReady(snapshot: BridgeConfigSnapshot): boolean {
   return true;
 }
 
-function stateFromSnapshot(snapshot: BridgeConfigSnapshot): BridgePriceAllowlistState {
-  const entries = entriesForSnapshot(snapshot);
+function statusFromSnapshot(snapshot: BridgeConfigSnapshot): BridgePriceAllowlistStatus {
   if (snapshot.config === null && !hasPublishedBridgeConfig(snapshot.network)) {
-    if (snapshot.status === 'ready' || snapshot.hydrated === true) {
-      return { status: 'none', entries };
-    }
-    return { status: 'loading', entries };
+    return snapshot.status === 'ready' || snapshot.hydrated === true ? 'none' : 'unavailable';
   }
-  if (snapshot.status !== 'ready') return { status: 'loading', entries };
-  if (snapshot.config === null) return { status: 'unavailable', entries };
-  return { status: agglayerRegistryReady(snapshot) ? 'ready' : 'unavailable', entries };
+  if (snapshot.status !== 'ready' || snapshot.config === null) return 'unavailable';
+  return agglayerRegistryReady(snapshot) ? 'ready' : 'unavailable';
 }
 
 function isBridgeAllowlistComplete(snapshot: BridgeConfigSnapshot): boolean {
-  const { status } = stateFromSnapshot(snapshot);
+  const status = statusFromSnapshot(snapshot);
   return status === 'ready' || status === 'none';
 }
 
 /**
  * The bridged faucets the wallet prices, from the bridge config this realm has loaded: the Earn collateral at USDC
  * and every AggLayer chain's native-ETH faucet at ETH. Before the first load, or for a value the config cannot name,
- * an entry is missing and that faucet is unpriced like any unknown token; callers that require complete coverage read
- * `bridgePriceAllowlistState` or await `ensureBridgePriceAllowlist`.
+ * an entry is missing and that faucet is unpriced like any unknown token; callers that require complete coverage await
+ * `ensureBridgePriceAllowlist`.
  */
 export function bridgePriceAllowlist(network?: string): PricedFaucet[] {
   return entriesForSnapshot(getBridgeConfigSnapshot(network));
 }
 
-/** Synchronous entries paired with whether the loaded config and AggLayer derivations are complete for `network`. */
-export function bridgePriceAllowlistState(network?: string): BridgePriceAllowlistState {
-  return stateFromSnapshot(getBridgeConfigSnapshot(network));
-}
-
 /** Hydrate `network`'s bridge config and await any needed fetch or derivation before reporting allowlist readiness. */
-export async function ensureBridgePriceAllowlist(network?: string): Promise<BridgePriceAllowlistState> {
+export async function ensureBridgePriceAllowlist(network?: string): Promise<BridgePriceAllowlistStatus> {
   const snapshot = await ensureBridgeConfigForNetwork(network, isBridgeAllowlistComplete);
-  return stateFromSnapshot(snapshot);
+  return statusFromSnapshot(snapshot);
 }

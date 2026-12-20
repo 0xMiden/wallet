@@ -2,7 +2,7 @@ import {
   TEST_MIDEN_USDC_FAUCET as MIDEN_USDC_FAUCET,
   TEST_NATIVE_ETH_FAUCET as MIDEN_AGGLAYER_FAUCET_ID
 } from 'lib/epoch/testing/bridge-config';
-import { bridgePriceAllowlist, ensureBridgePriceAllowlist } from 'lib/miden/swap/bridge-price-allowlist';
+import { ensureBridgePriceAllowlist } from 'lib/miden/swap/bridge-price-allowlist';
 import {
   TEST_SWAP_TOKENS,
   TEST_TOKEN_IBTC,
@@ -27,13 +27,7 @@ import { fetchTokenMetadata } from '../metadata';
 import { SpendingLimitPriceUnavailableError } from './types';
 import { resolveSpendsUsd, usdMicroFromAmount } from './valuation';
 jest.mock('lib/token-list/runtime', () => ({
-  ensureTokenPriceAssets: jest.fn(async () => ({
-    status: 'ready',
-    priceAssets: new Map([
-      ['mtst1azhcg3xy5lqfzy2xv6km5fw96qqklx5k', 'BTC'],
-      ['mtst1ar3nfx83zanxz5ftttzdakrwcuw5fcz0', 'ETH']
-    ])
-  })),
+  ensureTokenPriceAssets: jest.fn(async () => 'ready'),
   peekTokenBaskets: jest.fn(() => null),
   peekTokenPriceAssets: jest.fn(
     () =>
@@ -143,11 +137,7 @@ describe('resolveSpendsUsd', () => {
     jest.mocked(ensureBridgePriceAllowlist).mockImplementationOnce(
       () =>
         new Promise(resolve => {
-          hydrated = () =>
-            resolve({
-              status: 'ready',
-              entries: bridgePriceAllowlist()
-            });
+          hydrated = () => resolve('ready');
         })
     );
     mockedMetadata.mockResolvedValue(base('USDC', 6));
@@ -420,7 +410,7 @@ describe('resolveSpendsUsd', () => {
   });
 
   it('refuses unpriced assets when the token list reports unavailable', async () => {
-    jest.mocked(ensureTokenPriceAssets).mockResolvedValueOnce({ status: 'unavailable', priceAssets: null });
+    jest.mocked(ensureTokenPriceAssets).mockResolvedValueOnce('unavailable');
     mockedMetadata.mockResolvedValue(base('MIDEN', 6));
 
     await expect(resolveSpendsUsd([{ faucetId: 'f1', amount: 1_000_000n }], 10)).rejects.toBeInstanceOf(
@@ -429,8 +419,8 @@ describe('resolveSpendsUsd', () => {
     expect(mockedPrice).not.toHaveBeenCalled();
   });
 
-  it('refuses unpriced assets when the bridge allowlist reports unavailable or loading', async () => {
-    jest.mocked(ensureBridgePriceAllowlist).mockResolvedValueOnce({ status: 'unavailable', entries: [] });
+  it('refuses unpriced assets when the bridge allowlist reports unavailable', async () => {
+    jest.mocked(ensureBridgePriceAllowlist).mockResolvedValueOnce('unavailable');
     mockedMetadata.mockResolvedValue(base('ETH', 18));
 
     await expect(resolveSpendsUsd([{ faucetId: 'f1', amount: 1_000_000n }], 10)).rejects.toBeInstanceOf(
@@ -460,8 +450,8 @@ describe('resolveSpendsUsd', () => {
   });
 
   it('allows unpriced custom assets on localnet when both allowlist sources report none', async () => {
-    jest.mocked(ensureTokenPriceAssets).mockResolvedValueOnce({ status: 'none', priceAssets: null });
-    jest.mocked(ensureBridgePriceAllowlist).mockResolvedValueOnce({ status: 'none', entries: [] });
+    jest.mocked(ensureTokenPriceAssets).mockResolvedValueOnce('none');
+    jest.mocked(ensureBridgePriceAllowlist).mockResolvedValueOnce('none');
     mockedMetadata.mockResolvedValue(base('LOCAL', 6));
 
     await expect(resolveSpendsUsd([{ faucetId: 'local-custom', amount: 1_000_000n }], 10)).resolves.toBe(0n);

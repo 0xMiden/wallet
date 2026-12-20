@@ -213,7 +213,7 @@ it('loads the baskets and decimals with the price assets', async () => {
 
 describe('ensureTokenPriceAssets', () => {
   it('returns none on localnet without reading storage or fetching', async () => {
-    await expect(ensureTokenPriceAssets('localnet')).resolves.toEqual({ status: 'none', priceAssets: null });
+    await expect(ensureTokenPriceAssets('localnet')).resolves.toBe('none');
     expect(storage.get).not.toHaveBeenCalled();
     expect(fetchMock).not.toHaveBeenCalled();
   });
@@ -233,27 +233,25 @@ describe('ensureTokenPriceAssets', () => {
 
     const body = doc(['coin'], 'devnet');
     release(response({ ...body, tokens: body.tokens.map(token => ({ ...token, binanceAsset: 'ETH' })) }));
-    await expect(ensured).resolves.toEqual({ status: 'ready', priceAssets: new Map([['coin', 'ETH']]) });
+    await expect(ensured).resolves.toBe('ready');
+    expect(peekTokenPriceAssets('devnet')).toEqual(new Map([['coin', 'ETH']]));
   });
 
   it('returns unavailable when no cached or bundled list exists and the fetch fails, then recovers on retry', async () => {
     fetchMock.mockRejectedValueOnce(new Error('offline'));
-    await expect(ensureTokenPriceAssets('mainnet')).resolves.toEqual({ status: 'unavailable', priceAssets: null });
+    await expect(ensureTokenPriceAssets('mainnet')).resolves.toBe('unavailable');
 
     const body = doc(['coin'], 'mainnet');
     fetchMock.mockResolvedValueOnce(
       response({ ...body, tokens: body.tokens.map(token => ({ ...token, binanceAsset: 'BTC' })) })
     );
-    await expect(ensureTokenPriceAssets('mainnet')).resolves.toEqual({
-      status: 'ready',
-      priceAssets: new Map([['coin', 'BTC']])
-    });
+    await expect(ensureTokenPriceAssets('mainnet')).resolves.toBe('ready');
+    expect(peekTokenPriceAssets('mainnet')).toEqual(new Map([['coin', 'BTC']]));
   });
 
   it('uses the bundled testnet list offline without blocking on network', async () => {
     fetchMock.mockRejectedValue(new Error('offline'));
-    const result = await ensureTokenPriceAssets('testnet');
-    expect(result.status).toBe('ready');
-    expect(result.priceAssets?.get('mtst1arcf9xpxfrc7wygpv744ytgr6cw2df6h')).toBe('IETH');
+    await expect(ensureTokenPriceAssets('testnet')).resolves.toBe('ready');
+    expect(peekTokenPriceAssets('testnet')?.get('mtst1arcf9xpxfrc7wygpv744ytgr6cw2df6h')).toBe('IETH');
   });
 });

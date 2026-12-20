@@ -52,10 +52,9 @@ export const loadValuationContext = async (label: string): Promise<ValuationCont
     ensureTokenPriceAssets(network)
   ]);
   const bridgeReady =
-    bridgeResult.status === 'fulfilled' &&
-    (bridgeResult.value.status === 'ready' || bridgeResult.value.status === 'none');
+    bridgeResult.status === 'fulfilled' && (bridgeResult.value === 'ready' || bridgeResult.value === 'none');
   const tokenReady =
-    tokenResult.status === 'fulfilled' && (tokenResult.value.status === 'ready' || tokenResult.value.status === 'none');
+    tokenResult.status === 'fulfilled' && (tokenResult.value === 'ready' || tokenResult.value === 'none');
   const allowlistReady = bridgeReady && tokenReady;
   const allowlistCause =
     bridgeResult.status === 'rejected'

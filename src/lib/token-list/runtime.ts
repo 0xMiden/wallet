@@ -198,11 +198,6 @@ export function peekTokenLogos(network: string): Map<string, string> | null | un
 
 export type TokenPriceAssetsReadiness = 'ready' | 'none' | 'unavailable';
 
-export interface TokenPriceAssetsResult {
-  status: TokenPriceAssetsReadiness;
-  priceAssets: Map<string, string> | null;
-}
-
 /** The price asset for each faucet in the verified list. Symbols keep their full prefix. */
 export async function loadTokenPriceAssets(network: string): Promise<Map<string, string> | null> {
   if (network === MIDEN_NETWORK_NAME.LOCALNET) return null;
@@ -213,13 +208,13 @@ export async function loadTokenPriceAssets(network: string): Promise<Map<string,
  * Load verified price assets for `network`, waiting on a network fetch when no cached or bundled list exists yet, so
  * callers can tell a localnet opt-out (`none`) apart from missing list data (`unavailable`).
  */
-export async function ensureTokenPriceAssets(network: string): Promise<TokenPriceAssetsResult> {
-  if (network === MIDEN_NETWORK_NAME.LOCALNET) return { status: 'none', priceAssets: null };
+export async function ensureTokenPriceAssets(network: string): Promise<TokenPriceAssetsReadiness> {
+  if (network === MIDEN_NETWORK_NAME.LOCALNET) return 'none';
   let priceAssets = (await load(network)).priceAssets;
-  if (priceAssets !== null) return { status: 'ready', priceAssets };
+  if (priceAssets !== null) return 'ready';
   await runRefresh(network);
   priceAssets = (await load(network)).priceAssets;
-  return priceAssets !== null ? { status: 'ready', priceAssets } : { status: 'unavailable', priceAssets: null };
+  return priceAssets !== null ? 'ready' : 'unavailable';
 }
 
 /** The faucet id the verified list gives each symbol on `network` (`TokenList.faucetsBySymbol`), as the list spells it. */
