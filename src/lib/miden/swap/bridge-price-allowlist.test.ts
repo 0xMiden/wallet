@@ -6,11 +6,9 @@ import type { BridgeConfig } from 'lib/remote-config/schema';
 import { bridgePriceAllowlist, ensureBridgePriceAllowlist } from './bridge-price-allowlist';
 
 let mockSnapshot: BridgeConfigSnapshot;
-let capturedPredicate: ((snapshot: BridgeConfigSnapshot) => boolean) | undefined;
-const mockEnsure = jest.fn(async (_network: string, isReady: (snapshot: BridgeConfigSnapshot) => boolean) => {
-  capturedPredicate = isReady;
-  return mockSnapshot;
-});
+const mockEnsure = jest.fn(
+  async (_network: string, _isReady: (snapshot: BridgeConfigSnapshot) => boolean) => mockSnapshot
+);
 jest.mock('lib/remote-config/runtime', () => ({
   getBridgeConfigSnapshot: jest.fn(() => mockSnapshot),
   ensureBridgeConfigForNetwork: (network: string, isReady: (snapshot: BridgeConfigSnapshot) => boolean) =>
@@ -173,40 +171,40 @@ it("prices every AggLayer chain's native-ETH faucet at ETH", () => {
 describe('ensureBridgePriceAllowlist', () => {
   it('returns collapsed ready/none/unavailable status and passes isBridgeAllowlistComplete predicate', async () => {
     const runtimeMock = jest.requireMock('lib/remote-config/runtime');
-    capturedPredicate = undefined;
+    const lastPredicate = () => mockEnsure.mock.calls.at(-1)?.[1];
 
     mockSnapshot = { network: 'testnet', status: 'loading', config: null, derived: null, lastFetch: null };
     await expect(ensureBridgePriceAllowlist('testnet')).resolves.toBe('unavailable');
-    expect(capturedPredicate).toBeDefined();
-    expect(capturedPredicate?.(mockSnapshot)).toBe(false);
+    expect(lastPredicate()).toBeDefined();
+    expect(lastPredicate()?.(mockSnapshot)).toBe(false);
 
     mockSnapshot = snapshot(null, null);
     await expect(ensureBridgePriceAllowlist('testnet')).resolves.toBe('unavailable');
-    expect(capturedPredicate?.(mockSnapshot)).toBe(false);
+    expect(lastPredicate()?.(mockSnapshot)).toBe(false);
 
     mockSnapshot = snapshot(config(USDC_FAUCET), null);
     await expect(ensureBridgePriceAllowlist('testnet')).resolves.toBe('unavailable');
-    expect(capturedPredicate?.(mockSnapshot)).toBe(false);
+    expect(lastPredicate()?.(mockSnapshot)).toBe(false);
 
     mockSnapshot = snapshot(config(USDC_FAUCET), derived({ state: 'error', message: 'down' }));
     await expect(ensureBridgePriceAllowlist('testnet')).resolves.toBe('unavailable');
-    expect(capturedPredicate?.(mockSnapshot)).toBe(false);
+    expect(lastPredicate()?.(mockSnapshot)).toBe(false);
 
     mockSnapshot = snapshot(config(USDC_FAUCET), derived({ state: 'skipped' }));
     await expect(ensureBridgePriceAllowlist('testnet')).resolves.toBe('unavailable');
-    expect(capturedPredicate?.(mockSnapshot)).toBe(false);
+    expect(lastPredicate()?.(mockSnapshot)).toBe(false);
 
     mockSnapshot = snapshot(config(USDC_FAUCET), { ...registry, version: 99 });
     await expect(ensureBridgePriceAllowlist('testnet')).resolves.toBe('unavailable');
-    expect(capturedPredicate?.(mockSnapshot)).toBe(false);
+    expect(lastPredicate()?.(mockSnapshot)).toBe(false);
 
     mockSnapshot = snapshot(config(USDC_FAUCET), derived({ state: 'absent' }));
     await expect(ensureBridgePriceAllowlist('testnet')).resolves.toBe('ready');
-    expect(capturedPredicate?.(mockSnapshot)).toBe(true);
+    expect(lastPredicate()?.(mockSnapshot)).toBe(true);
 
     mockSnapshot = snapshot(config(USDC_FAUCET), registry);
     await expect(ensureBridgePriceAllowlist('mainnet')).resolves.toBe('ready');
-    expect(capturedPredicate?.(mockSnapshot)).toBe(true);
+    expect(lastPredicate()?.(mockSnapshot)).toBe(true);
     expect(mockEnsure).toHaveBeenLastCalledWith('mainnet', expect.any(Function));
 
     mockSnapshot = {
@@ -218,7 +216,7 @@ describe('ensureBridgePriceAllowlist', () => {
       lastFetch: null
     };
     await expect(ensureBridgePriceAllowlist('localnet')).resolves.toBe('none');
-    expect(capturedPredicate?.(mockSnapshot)).toBe(true);
+    expect(lastPredicate()?.(mockSnapshot)).toBe(true);
 
     mockSnapshot = {
       network: 'localnet',
@@ -229,7 +227,7 @@ describe('ensureBridgePriceAllowlist', () => {
       lastFetch: null
     };
     await expect(ensureBridgePriceAllowlist('localnet')).resolves.toBe('unavailable');
-    expect(capturedPredicate?.(mockSnapshot)).toBe(false);
+    expect(lastPredicate()?.(mockSnapshot)).toBe(false);
 
     bridgePriceAllowlist('mainnet');
     expect(runtimeMock.getBridgeConfigSnapshot).toHaveBeenCalledWith('mainnet');
