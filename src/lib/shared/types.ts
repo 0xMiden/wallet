@@ -1551,6 +1551,8 @@ export interface ShieldBurnerPatch {
   dirtyApprovals?: boolean;
   activeApprovals?: IShieldBurner['activeApprovals'];
   lastActiveAt?: number;
+  expectedEpoch?: number;
+  expectedAddress?: `0x${string}`;
 }
 
 export interface ShieldSignedMessageResult {

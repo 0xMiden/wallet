@@ -2,6 +2,7 @@
 
 ## 1.19.7 (TBD)
 
+- [FEAT][all] Add Burner Shield execution engine: vault burner management, EIP-1193 provider, ERC-7821 multicall, bridged funding, sweep, idle alerts, and recovery scanner (#2658).
 - [FIX][all] Attach closed-enum failure reasons when an Arcade GameCoin purchase request build fails (including across the extension offscreen boundary), without sending note IDs, addresses, amounts, or error text.
 - [FIX][all] Stop classifying unverified consume-note authentication failures as storage errors in telemetry.
 - [CHORE][extension] Record non-shared and smaller shared memory grow probes, the current extension view, and whether the offscreen view is open on WebAssembly startup traps, and recognize RuntimeError values reconstructed across the SDK worker boundary during client creation.
