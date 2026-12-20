@@ -34,13 +34,7 @@ import { isSyncFused, noteProbeFailure, noteSyncSuccess } from './sync-fuse';
 import type { ConsumableNoteDto } from '../sdk/consumable-notes';
 import { assertWasmHoldCurrent, runWhenClientIdle, withWasmClientLock } from '../sdk/miden-client';
 import { WASM_LOCK_SYNC_WATCHDOG_MS } from '../sdk/wasm-client-poison';
-import {
-  classifySwapOrderNotes,
-  isHeldBackPeerSwapPayback,
-  isPeerSwapPayback,
-  localSwapOrders,
-  swapOrderIdsOf
-} from '../swap/classification';
+import { classifySwapOrderNotes, isPeerSwapPayback, localSwapOrders, swapOrderIdsOf } from '../swap/classification';
 import { ConsumableNote, NoteTypeEnum, SwapOrderNoteMetadata } from '../types';
 import { useTokensMetadata } from './assets';
 import { isTestSyncPaused } from './test-sync-pause';
@@ -317,17 +311,9 @@ function attachMetadataToNotes(
  */
 const isListedClaimableNote = (note: {
   swapOrder?: { role?: 'tip' | 'payback'; autoConsume?: boolean; coverageShort?: true };
-  peerSwapPayback?: boolean;
-  receivedAt?: number;
-}): boolean => {
-  // A payback of a swap that another device of the account placed: that device claims it, so this one holds it back
-  // for a time and does not ask the user to accept it (multi-device).
-  if (isHeldBackPeerSwapPayback(note)) return false;
-  return (
-    !note.swapOrder ||
-    (note.swapOrder.role !== 'tip' && (note.swapOrder.autoConsume === false || note.swapOrder.coverageShort === true))
-  );
-};
+}): boolean =>
+  !note.swapOrder ||
+  (note.swapOrder.role !== 'tip' && (note.swapOrder.autoConsume === false || note.swapOrder.coverageShort === true));
 
 // -------------------- Side-effect helpers --------------------
 

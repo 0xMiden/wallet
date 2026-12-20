@@ -17964,5 +17964,27 @@
   "proposalCommitmentLabel": {
     "message": "Teklif taahhüdü",
     "englishSource": "Proposal commitment"
+  },
+  "peerSwapPaybackHoldNotice": {
+    "message": "$time$ sonrasında bu profilde talep edilebilir",
+    "englishSource": "Claimable in this profile after $time$",
+    "placeholders": {
+      "time": {
+        "content": "$1"
+      }
+    }
+  },
+  "peerSwapPaybackHoldDescription": {
+    "message": "Bu takas ödemesi, emri veren cihaz veya profilin ödemeyi ilk olarak talep edebilmesi için bekliyor.",
+    "englishSource": "This swap payout is waiting so the device or profile that placed the order can claim it first."
+  },
+  "peerSwapPaybackHoldHint": {
+    "message": "Bu takas ödemesi, emri veren cihaz veya profilin ödemeyi ilk olarak talep edebilmesi için bekliyor. $time$ sonrasında bu profilde talep edilebilir.",
+    "englishSource": "This swap payout is waiting so the device or profile that placed the order can claim it first. Claimable in this profile after $time$.",
+    "placeholders": {
+      "time": {
+        "content": "$1"
+      }
+    }
   }
 }

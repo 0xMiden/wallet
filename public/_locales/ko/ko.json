@@ -3766,5 +3766,8 @@
   "multisigProposalTitle": "다중 서명(멀티시그) 제안에 공동 서명하기",
   "multisigProposalDescription": "귀하는 다중 서명 계정 $account$에 대한 거래 제안서에 공동 서명하고 있습니다.",
   "multisigAccountLabel": "다중 서명(Multisig) 계정",
-  "proposalCommitmentLabel": "제안서 이행 약속"
+  "proposalCommitmentLabel": "제안서 이행 약속",
+  "peerSwapPaybackHoldNotice": "$time$ 이후 이 프로필에서 수령 가능",
+  "peerSwapPaybackHoldDescription": "이 스왑 지급금은 주문을 생성한 기기 또는 프로필이 먼저 수령할 수 있도록 대기 중입니다.",
+  "peerSwapPaybackHoldHint": "이 스왑 지급금은 주문을 생성한 기기 또는 프로필이 먼저 수령할 수 있도록 대기 중입니다. $time$ 이후 이 프로필에서 수령할 수 있습니다."
 }

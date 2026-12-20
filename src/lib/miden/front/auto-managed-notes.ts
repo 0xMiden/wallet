@@ -1,9 +1,11 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 
 import useNativeFeeFaucetId from 'app/hooks/useNativeFeeFaucetId';
 import { useClaimFloorBaseFee } from 'app/hooks/useVerificationBaseFee';
 import { isWorthClaiming, noteUnknownClaimFloor, totalClaimableAmount } from 'lib/miden/fees/spendable';
+import { isHeldBackPeerSwapPayback, soonestPeerSwapPaybackHoldMs } from 'lib/miden/swap/classification';
 import { isAutoConsumeEnabled } from 'lib/settings/helpers';
+import { useDeadlineExpiredTick } from 'lib/ui/deadline-ticker';
 
 import { useClaimableNotes } from './claimable-notes';
 import { useFailedNoteClaims } from './useFailedNoteClaims';
@@ -11,7 +13,15 @@ import type { ConsumableNote } from '../types';
 
 type AutoConsumeNoteShape = Pick<
   ConsumableNote,
-  'id' | 'faucetId' | 'swapOrder' | 'isBeingClaimed' | 'amount' | 'fromCache' | 'standardPayment' | 'peerSwapPayback'
+  | 'id'
+  | 'faucetId'
+  | 'swapOrder'
+  | 'isBeingClaimed'
+  | 'amount'
+  | 'fromCache'
+  | 'standardPayment'
+  | 'peerSwapPayback'
+  | 'receivedAt'
 >;
 
 const NO_NOTE_IDS: ReadonlySet<string> = new Set();
@@ -108,12 +118,14 @@ export function excludeAutoManagedNotes<T extends AutoConsumeNoteShape>(
   nativeFaucetId: string | null,
   autoConsumeEnabled: boolean,
   verificationBaseFee: number | null,
-  failedNoteIds: ReadonlySet<string> = NO_NOTE_IDS
+  failedNoteIds: ReadonlySet<string> = NO_NOTE_IDS,
+  nowSeconds: number = Math.floor(Date.now() / 1000)
 ): T[] | undefined {
   if (!notes) return undefined;
   const autoConsumed = autoConsumedNoteIds(notes, nativeFaucetId, autoConsumeEnabled, verificationBaseFee);
   return notes.filter(
     note =>
+      !isHeldBackPeerSwapPayback(note, nowSeconds) &&
       (!autoConsumed.has(note.id) || failedNoteIds.has(note.id)) &&
       !(note.isBeingClaimed && isNativeNonSwapNote(note, nativeFaucetId))
   );
@@ -157,17 +169,58 @@ export function useFailedClaimNoteIds(
  * `allNotes`, to record every listed note as seen, and `isFallback`, so it never takes
  * the persisted list for what exists at load.
  */
+type PeerSwapPaybackNoteShape = { peerSwapPayback?: boolean; receivedAt?: number };
+
+/**
+ * Tracks the Unix second used to evaluate peer swap payback holds across `notes`.
+ * Refreshes only when `notes` changes or the soonest hold deadline expires, so an
+ * unrelated re-render after expiry cannot cancel the deadline timer before it wakes.
+ */
+export function usePeerSwapPaybackNowSec(notes: readonly PeerSwapPaybackNoteShape[] | undefined): number {
+  const [snapshot, setSnapshot] = useState(() => ({
+    notes,
+    nowSec: Math.floor(Date.now() / 1000),
+    tick: 0
+  }));
+  const nextSoonest = soonestPeerSwapPaybackHoldMs(notes, snapshot.nowSec);
+  const tick = useDeadlineExpiredTick(nextSoonest);
+  const notesMayHaveHold =
+    snapshot.notes !== notes &&
+    (nextSoonest !== null || soonestPeerSwapPaybackHoldMs(snapshot.notes, snapshot.nowSec) !== null);
+  if (notesMayHaveHold || snapshot.tick !== tick) {
+    const next = { notes, nowSec: Math.floor(Date.now() / 1000), tick };
+    setSnapshot(next);
+    return next.nowSec;
+  }
+  return snapshot.nowSec;
+}
+
 export function useManuallyClaimableNotes(publicAddress: string, enabled: boolean = true) {
   const { data: allNotes, isFallback } = useClaimableNotes(publicAddress, enabled);
   const nativeFaucetId = useNativeFeeFaucetId();
   const claimFloorBaseFee = useClaimFloorBaseFee();
   const autoConsumeEnabled = isAutoConsumeEnabled();
+  const peerHoldNowSec = usePeerSwapPaybackNowSec(allNotes);
+
+  const announcedNotes = useMemo(
+    () => allNotes?.filter(note => !isHeldBackPeerSwapPayback(note, peerHoldNowSec)),
+    [allNotes, peerHoldNowSec]
+  );
+
   const failedNoteIds = useFailedClaimNoteIds(enabled ? publicAddress : undefined, allNotes);
 
   const data = useMemo(
-    () => excludeAutoManagedNotes(allNotes, nativeFaucetId, autoConsumeEnabled, claimFloorBaseFee, failedNoteIds),
-    [allNotes, nativeFaucetId, autoConsumeEnabled, claimFloorBaseFee, failedNoteIds]
+    () =>
+      excludeAutoManagedNotes(
+        announcedNotes,
+        nativeFaucetId,
+        autoConsumeEnabled,
+        claimFloorBaseFee,
+        failedNoteIds,
+        peerHoldNowSec
+      ),
+    [announcedNotes, nativeFaucetId, autoConsumeEnabled, claimFloorBaseFee, failedNoteIds, peerHoldNowSec]
   );
 
-  return { data, allNotes, isFallback };
+  return { data, allNotes: announcedNotes, isFallback };
 }

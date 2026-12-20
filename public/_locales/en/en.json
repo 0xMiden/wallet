@@ -3766,5 +3766,8 @@
   "multisigProposalTitle": "Cosign multisig proposal",
   "multisigProposalDescription": "You are cosigning a transaction proposal for multisig account $account$.",
   "multisigAccountLabel": "Multisig account",
-  "proposalCommitmentLabel": "Proposal commitment"
+  "proposalCommitmentLabel": "Proposal commitment",
+  "peerSwapPaybackHoldNotice": "Claimable in this profile after $time$",
+  "peerSwapPaybackHoldDescription": "This swap payout is waiting so the device or profile that placed the order can claim it first.",
+  "peerSwapPaybackHoldHint": "This swap payout is waiting so the device or profile that placed the order can claim it first. Claimable in this profile after $time$."
 }

@@ -17964,5 +17964,27 @@
   "proposalCommitmentLabel": {
     "message": "Зобов’язання щодо пропозиції",
     "englishSource": "Proposal commitment"
+  },
+  "peerSwapPaybackHoldNotice": {
+    "message": "Доступно для отримання в цьому профілі після $time$",
+    "englishSource": "Claimable in this profile after $time$",
+    "placeholders": {
+      "time": {
+        "content": "$1"
+      }
+    }
+  },
+  "peerSwapPaybackHoldDescription": {
+    "message": "Ця виплата за свопом очікує, щоб пристрій або профіль, який розмістив заявку, міг отримати її першим.",
+    "englishSource": "This swap payout is waiting so the device or profile that placed the order can claim it first."
+  },
+  "peerSwapPaybackHoldHint": {
+    "message": "Ця виплата за свопом очікує, щоб пристрій або профіль, який розмістив заявку, міг отримати її першим. Доступно для отримання в цьому профілі після $time$.",
+    "englishSource": "This swap payout is waiting so the device or profile that placed the order can claim it first. Claimable in this profile after $time$.",
+    "placeholders": {
+      "time": {
+        "content": "$1"
+      }
+    }
   }
 }

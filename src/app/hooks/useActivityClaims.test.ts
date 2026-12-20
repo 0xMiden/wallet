@@ -10,6 +10,7 @@ import type { ISubmitEvidence, ITransaction } from 'lib/miden/db/types';
 import { claimFeeShortfalls } from 'lib/miden/fees/spendable';
 import type { TokenBalanceData } from 'lib/miden/front/balance';
 import type { ClaimableNoteWithMetadata } from 'lib/miden/front/claimable-notes';
+import { PEER_SWAP_PAYBACK_HOLD_SECONDS } from 'lib/miden/swap/classification';
 import { ClaimFeeRefusedError } from 'lib/miden/transaction/claim-fee';
 import type { FailedNoteClaim } from 'lib/miden/transaction/failed-claims';
 import { GuardianHoldRetryError } from 'lib/miden/transaction/retry-refusal';
@@ -3010,6 +3011,158 @@ describe('Guardian wait on Activity claims (#1666)', () => {
     expect(mockRequeue).not.toHaveBeenCalled();
     expect(container.textContent).toContain('guardianBusyStep');
     expect(screen.getByText('guardianBusyStep')).toBeVisible();
+  });
+});
+
+describe('peer swap payback hold (#2665)', () => {
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  it('surfaces a held peer swap payback with peerPaybackHoldUntil, blocks claims while held, and unlocks at expiry', async () => {
+    jest.useFakeTimers();
+    jest.setSystemTime(1_800_000_000_000);
+    const currentSec = Math.floor(Date.now() / 1000);
+    const receivedAt = currentSec - (PEER_SWAP_PAYBACK_HOLD_SECONDS - 15);
+    const heldNote: ClaimableNoteWithMetadata = {
+      ...note,
+      id: 'peer-payback-note',
+      peerSwapPayback: true,
+      receivedAt
+    };
+    mockClaim.safeClaimableNotes = [heldNote];
+
+    const { result } = renderHook(() => useActivityClaims());
+
+    expect(result.current.items[0]).toMatchObject({
+      status: 'pending',
+      peerPaybackHoldUntil: receivedAt + PEER_SWAP_PAYBACK_HOLD_SECONDS
+    });
+
+    await act(async () => {
+      await result.current.accept(heldNote);
+      await result.current.acceptMany([heldNote]);
+    });
+    expect(mockQueue).not.toHaveBeenCalled();
+    expect(mockQueueMany).not.toHaveBeenCalled();
+
+    act(() => {
+      jest.advanceTimersByTime(14_000);
+    });
+    expect(result.current.items[0]?.peerPaybackHoldUntil).toBe(receivedAt + PEER_SWAP_PAYBACK_HOLD_SECONDS);
+
+    act(() => {
+      jest.advanceTimersByTime(1_000);
+    });
+    expect(result.current.items[0]?.peerPaybackHoldUntil).toBeUndefined();
+
+    await act(async () => {
+      await result.current.accept(heldNote);
+    });
+    expect(mockQueue).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not attach a peer hold when receivedAt is unknown', () => {
+    mockClaim.safeClaimableNotes = [{ ...note, id: 'peer-undated', peerSwapPayback: true }];
+    const { result } = renderHook(() => useActivityClaims());
+    expect(result.current.items[0]?.peerPaybackHoldUntil).toBeUndefined();
+  });
+
+  it('keeps peerPaybackHoldUntil when a held peer swap payback is failed', () => {
+    jest.useFakeTimers();
+    jest.setSystemTime(1_800_000_000_000);
+    const currentSec = Math.floor(Date.now() / 1000);
+    const receivedAt = currentSec - (PEER_SWAP_PAYBACK_HOLD_SECONDS - 60);
+    const heldNote: ClaimableNoteWithMetadata = {
+      ...note,
+      id: 'peer-payback-failed',
+      peerSwapPayback: true,
+      receivedAt
+    };
+    mockClaim.safeClaimableNotes = [heldNote];
+    mockClaim.retriableNoteIds = new Set([heldNote.id]);
+    mockClaim.retriableTxIds = new Map([[heldNote.id, 'tx-failed']]);
+
+    const { result } = renderHook(() => useActivityClaims());
+
+    expect(result.current.items[0]).toMatchObject({
+      status: 'failed',
+      peerPaybackHoldUntil: receivedAt + PEER_SWAP_PAYBACK_HOLD_SECONDS
+    });
+  });
+
+  it('checks item.note in accept and acceptMany when caller passes a different note object', async () => {
+    jest.useFakeTimers();
+    jest.setSystemTime(1_800_000_000_000);
+    const currentSec = Math.floor(Date.now() / 1000);
+    const receivedAt = currentSec - (PEER_SWAP_PAYBACK_HOLD_SECONDS - 60);
+    const heldNote: ClaimableNoteWithMetadata = {
+      ...note,
+      id: 'peer-payback-item-note',
+      peerSwapPayback: true,
+      receivedAt
+    };
+    // Simulate a caller passing an unflagged copy while the item holds the flagged note.
+    const unflaggedCallerCopy: ClaimableNoteWithMetadata = {
+      ...note,
+      id: 'peer-payback-item-note'
+    };
+    mockClaim.safeClaimableNotes = [heldNote];
+
+    const { result } = renderHook(() => useActivityClaims());
+
+    await act(async () => {
+      await result.current.accept(unflaggedCallerCopy);
+      await result.current.acceptMany([unflaggedCallerCopy]);
+    });
+    expect(mockQueue).not.toHaveBeenCalled();
+    expect(mockQueueMany).not.toHaveBeenCalled();
+  });
+
+  it('preserves peerPaybackHoldUntil from current.note on a failed attempts overlay', async () => {
+    jest.useFakeTimers();
+    jest.setSystemTime(1_800_000_000_000);
+    const currentSec = Math.floor(Date.now() / 1000);
+    const receivedAt = currentSec - (PEER_SWAP_PAYBACK_HOLD_SECONDS - 60);
+    const unflaggedNote: ClaimableNoteWithMetadata = {
+      ...note,
+      id: 'peer-payback-overlay'
+    };
+    const heldLiveNote: ClaimableNoteWithMetadata = {
+      ...unflaggedNote,
+      peerSwapPayback: true,
+      receivedAt
+    };
+    const log = jest.spyOn(console, 'error').mockImplementation(() => {});
+    mockClaim.safeClaimableNotes = [unflaggedNote];
+    mockQueue.mockRejectedValueOnce(new Error('Queue failed'));
+
+    try {
+      const { result, rerender } = renderHook(() => useActivityClaims());
+
+      await act(async () => {
+        await result.current.accept(unflaggedNote);
+      });
+      expect(result.current.items[0]).toMatchObject({ status: 'failed' });
+      expect(result.current.items[0]?.peerPaybackHoldUntil).toBeUndefined();
+
+      mockClaim.safeClaimableNotes = [heldLiveNote];
+      rerender();
+
+      expect(result.current.items[0]).toMatchObject({
+        status: 'failed',
+        note: heldLiveNote,
+        peerPaybackHoldUntil: receivedAt + PEER_SWAP_PAYBACK_HOLD_SECONDS
+      });
+
+      act(() => {
+        jest.advanceTimersByTime(60_000);
+      });
+      expect(result.current.items[0]).toMatchObject({ status: 'failed' });
+      expect(result.current.items[0]?.peerPaybackHoldUntil).toBeUndefined();
+    } finally {
+      log.mockRestore();
+    }
   });
 });
 

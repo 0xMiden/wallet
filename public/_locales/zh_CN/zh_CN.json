@@ -3766,5 +3766,8 @@
   "multisigProposalTitle": "多签名联合签署提案",
   "multisigProposalDescription": "您正在为多签账户 $account$ 的交易提案进行联署。",
   "multisigAccountLabel": "多签名账户",
-  "proposalCommitmentLabel": "提案承诺"
+  "proposalCommitmentLabel": "提案承诺",
+  "peerSwapPaybackHoldNotice": "$time$ 之后可在此个人资料中领取",
+  "peerSwapPaybackHoldDescription": "此掉期付款正在等待，以便下单的设备或个人资料可以优先领取。",
+  "peerSwapPaybackHoldHint": "此掉期付款正在等待，以便下单的设备或个人资料可以优先领取。$time$ 之后可在此个人资料中领取。"
 }

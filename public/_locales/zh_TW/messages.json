@@ -17962,5 +17962,27 @@
   "proposalCommitmentLabel": {
     "message": "提案承諾",
     "englishSource": "Proposal commitment"
+  },
+  "peerSwapPaybackHoldNotice": {
+    "message": "$time$ 後可在此個人資料中領取",
+    "englishSource": "Claimable in this profile after $time$",
+    "placeholders": {
+      "time": {
+        "content": "$1"
+      }
+    }
+  },
+  "peerSwapPaybackHoldDescription": {
+    "message": "此筆交換付款正在等待中，以便下單的裝置或個人資料可以優先領取。",
+    "englishSource": "This swap payout is waiting so the device or profile that placed the order can claim it first."
+  },
+  "peerSwapPaybackHoldHint": {
+    "message": "此筆交換付款正在等待中，以便下單的裝置或個人資料可以優先領取。$time$ 後可在此個人資料中領取。",
+    "englishSource": "This swap payout is waiting so the device or profile that placed the order can claim it first. Claimable in this profile after $time$.",
+    "placeholders": {
+      "time": {
+        "content": "$1"
+      }
+    }
   }
 }
