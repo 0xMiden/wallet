@@ -600,7 +600,7 @@ describe('app/App', () => {
 
     it('awaits Allo without Inter weight 300 on startup', async () => {
       mockAwaitFontsProps.mockClear();
-      await renderApp();
+      await renderApp({ windowType: WindowType.FullPage, confirmWindow: false });
       expect(mockAwaitFontsProps).toHaveBeenCalledWith(
         expect.objectContaining({ name: 'Allo', weights: [400, 500, 600, 700] })
       );
