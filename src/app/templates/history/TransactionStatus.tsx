@@ -29,12 +29,7 @@ export const ExternalLinkValue: FC<{
     <div className={cn('flex min-w-0 max-w-full items-center gap-1', !plain && 'text-sm text-ink font-medium')}>
       {displayValue}
       {onClick ? (
-        <button
-          type="button"
-          onClick={onClick}
-          aria-label={ariaLabel}
-          className="shrink-0 bg-transparent p-0"
-        >
+        <button type="button" onClick={onClick} aria-label={ariaLabel} className="shrink-0 bg-transparent p-0">
           <Icon name={IconName.ArrowRightUp} size="xs" fill="currentColor" className="text-tx-other" />
         </button>
       ) : (

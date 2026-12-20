@@ -10,10 +10,10 @@ import type {
   OneClickQuoteRequest,
   OneClickQuoteResponse
 } from 'lib/one-click/types';
-import type { TokenPriceInfo } from 'lib/prices/binance';
 import { USD_QUOTE_MAX_AGE_MS } from 'lib/prices/amount';
-import { useWalletStore } from 'lib/store';
+import type { TokenPriceInfo } from 'lib/prices/binance';
 import type { WalletAccount } from 'lib/shared/types';
+import { useWalletStore } from 'lib/store';
 import { reportUserVisibleError } from 'lib/telemetry/user-visible-error';
 import { navigate } from 'lib/woozie';
 import type { DepositAmountViewProps } from 'screens/deposit-flow/DepositAmountView';

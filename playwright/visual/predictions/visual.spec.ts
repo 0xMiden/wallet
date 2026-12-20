@@ -11,10 +11,10 @@ test('standalone Predictions fixture retains outcome 101 in its watchlist', asyn
   const unsavedMarket = page.getByTestId('predictions-market-card-103');
   await expect(page.getByTestId('predictions-market-card-101')).toBeVisible();
   await expect(unsavedMarket).toBeVisible();
-  await expect(page.getByTestId('predictions-watchlist-toggle-101'), 'fixture outcome 101 starts saved').toHaveAttribute(
-    'aria-pressed',
-    'true'
-  );
+  await expect(
+    page.getByTestId('predictions-watchlist-toggle-101'),
+    'fixture outcome 101 starts saved'
+  ).toHaveAttribute('aria-pressed', 'true');
   await page.getByTestId('predictions-cat-watchlist').click();
   await expect(page.getByTestId('predictions-market-card-101')).toBeVisible();
   await expect(unsavedMarket, 'watchlist excludes unsaved outcome 103').toHaveCount(0);

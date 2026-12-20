@@ -62,7 +62,7 @@ export const MarketsRoot: FC<MarketsRootProps> = ({ initialLens, routePath }) =>
 
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
-  const [scrollResetCount, setScrollResetCount] = useState(0);
+  const [scrollResetCount] = useState(0);
   const searchActive = searchOpen || searchQuery.trim().length > 0;
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 

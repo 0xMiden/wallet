@@ -16,8 +16,8 @@ import { BADGE_SEEN_STORAGE_KEY, readEarnedBadges, type BadgeId } from 'lib/badg
 import { useWalletBadges } from 'lib/badges/useWalletBadges';
 import { useMidenContext } from 'lib/miden/front';
 import { useStorage } from 'lib/miden/front/storage';
-import { useWalletStore } from 'lib/store';
 import { onStorageCleared } from 'lib/storage-cleared';
+import { useWalletStore } from 'lib/store';
 import { Drawer, DrawerContent, DrawerDescription, DrawerTitle } from 'lib/ui/drawer';
 import { cn } from 'lib/ui/util';
 import { navigate, useLocation } from 'lib/woozie';

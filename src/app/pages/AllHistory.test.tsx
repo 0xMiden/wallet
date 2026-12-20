@@ -220,14 +220,14 @@ jest.mock('lib/platform', () => ({
 }));
 
 const mockBackHandler = { fn: undefined as ((source?: 'edge_swipe') => boolean | void) | undefined };
-const mockOverlayBackHandler = { fn: undefined as ((source?: 'edge_swipe') => boolean | void) | undefined };
+const mockOverlayBackHandlers: Array<(source?: 'edge_swipe') => boolean | void> = [];
 jest.mock('lib/mobile/useMobileBackHandler', () => ({
   useMobileBackHandler: (
     handler: (source?: 'edge_swipe') => boolean | void,
     _deps: unknown[],
     options?: { overlay?: boolean }
   ) => {
-    if (options?.overlay) mockOverlayBackHandler.fn = handler;
+    if (options?.overlay) mockOverlayBackHandlers.push(handler);
     else mockBackHandler.fn = handler;
   }
 }));
@@ -1198,6 +1198,7 @@ describe('AllHistory - shipped SHOW_VIEW_SWITCHER = false', () => {
   });
 
   it('closes open search and clears query on mobile back', () => {
+    mockOverlayBackHandlers.length = 0;
     render(<AllHistory />);
     fireEvent.click(screen.getByRole('button', { name: 'activitySearch' }));
     const input = screen.getByTestId('search-input');
@@ -1205,7 +1206,9 @@ describe('AllHistory - shipped SHOW_VIEW_SWITCHER = false', () => {
     expect(screen.getByTestId('history')).toHaveAttribute('data-search-query', 'usdc');
 
     act(() => {
-      mockOverlayBackHandler.fn?.();
+      for (const h of [...mockOverlayBackHandlers].reverse()) {
+        if (h()) break;
+      }
     });
 
     expect(screen.queryByTestId('search-input')).not.toBeInTheDocument();

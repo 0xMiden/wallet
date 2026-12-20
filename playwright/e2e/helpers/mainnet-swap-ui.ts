@@ -508,7 +508,11 @@ export async function prepareMainnetSwapReview(
       return tag?.textContent?.trim().toLowerCase() === 'public';
     });
   }
-  if (await autoConsume.evaluate(node => node.getAttribute('aria-checked') === 'true' || node.getAttribute('data-state') === 'checked')) {
+  if (
+    await autoConsume.evaluate(
+      node => node.getAttribute('aria-checked') === 'true' || node.getAttribute('data-state') === 'checked'
+    )
+  ) {
     await autoConsume.click();
   }
   await page.waitForFunction(() => {
