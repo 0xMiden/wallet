@@ -280,20 +280,27 @@ describe('command-ai standalone Worker', () => {
     const { env } = makeEnv();
 
     // (a) Combined json_validate_failed on typed reply 'public' retries snapshot-only and returns patch_slots.
+    const typedTraces: string[] = [];
     const typedUnshapedFetch = jest
       .fn<typeof fetch>()
       .mockResolvedValueOnce(Response.json({ error: { code: 'json_validate_failed' } }, { status: 400 }))
       .mockResolvedValueOnce(Response.json({ choices: [{ message: { content: JSON.stringify(patch) } }] }));
-    const typedUnshapedRes = await send(createService({ fetchImpl: typedUnshapedFetch }), env, '/v1/compile', {
-      method: 'POST',
-      body: {
-        redactedText: 'public',
-        helpContext: null,
-        snapshot: { missingSlot: 'note_type', draft: { action: 'send', note_type: null } }
+    const typedUnshapedRes = await send(
+      createService({ fetchImpl: typedUnshapedFetch, onTrace: t => typedTraces.push(t.path) }),
+      env,
+      '/v1/compile',
+      {
+        method: 'POST',
+        body: {
+          redactedText: 'public',
+          helpContext: null,
+          snapshot: { missingSlot: 'note_type', draft: { action: 'send', note_type: null } }
+        }
       }
-    });
+    );
     expect(typedUnshapedRes.status).toBe(200);
     await expect(typedUnshapedRes.json()).resolves.toEqual({ output: patch });
+    expect(typedTraces).toEqual(['command']);
     expect(typedUnshapedFetch).toHaveBeenCalledTimes(2);
     const retryBody = JSON.parse(String((typedUnshapedFetch.mock.calls[1] as [string, RequestInit])[1].body));
     expect(JSON.stringify(retryBody.response_format)).not.toContain('"help"');
@@ -440,6 +447,7 @@ describe('command-ai standalone Worker', () => {
         }
       }
     };
+    const epochTraces: string[] = [];
     const epochCombinedFetch = jest
       .fn<typeof fetch>()
       .mockResolvedValueOnce(
@@ -448,16 +456,22 @@ describe('command-ai standalone Worker', () => {
         })
       )
       .mockResolvedValueOnce(Response.json({ choices: [{ message: { content: JSON.stringify(epochPatch) } }] }));
-    const epochCombinedRes = await send(createService({ fetchImpl: epochCombinedFetch }), env, '/v1/compile', {
-      method: 'POST',
-      body: {
-        redactedText: 'epoch',
-        helpContext: null,
-        snapshot: { missingSlot: 'provider', draft: { action: 'bridge', asset: 'USDC', provider: null } }
+    const epochCombinedRes = await send(
+      createService({ fetchImpl: epochCombinedFetch, onTrace: t => epochTraces.push(t.path) }),
+      env,
+      '/v1/compile',
+      {
+        method: 'POST',
+        body: {
+          redactedText: 'epoch',
+          helpContext: null,
+          snapshot: { missingSlot: 'provider', draft: { action: 'bridge', asset: 'USDC', provider: null } }
+        }
       }
-    });
+    );
     expect(epochCombinedRes.status).toBe(200);
     await expect(epochCombinedRes.json()).resolves.toEqual({ output: epochPatch });
+    expect(epochTraces).toEqual(['command']);
     expect(epochCombinedFetch).toHaveBeenCalledTimes(2);
 
     // (g) Combined router unsupported for declarative safety card rescues via bread_help_select.
@@ -495,6 +509,187 @@ describe('command-ai standalone Worker', () => {
     });
     expect(safetyRes.status).toBe(200);
     await expect(safetyRes.json()).resolves.toEqual({ output: answerFor('secrets_scams') });
+  });
+
+  it('retries snapshot-only when bread_help_select classifies a combined non-vocabulary reply as action and drops unknown on routed help', async () => {
+    const { env } = makeEnv();
+    const providerPatch = {
+      result: {
+        op: 'patch_slots',
+        patch: {
+          action: null,
+          amount: null,
+          asset: null,
+          to_asset: null,
+          from_chain: null,
+          to_chain: null,
+          recipient_ref: null,
+          provider: 'epoch',
+          note_type: null,
+          earn_op: null
+        }
+      }
+    };
+    const snapshot = { missingSlot: 'provider', draft: { action: 'bridge', asset: 'USDC', provider: null } };
+
+    // json_validate_failed on 'the work one' with selector returning action retries compileSnapshotOnly.
+    const refusedActionTraces: string[] = [];
+    const refusedActionFetch = jest.fn<typeof fetch>(async (_url, init) => {
+      const body = String(init?.body);
+      if (body.includes('"bread_help_select"')) {
+        return Response.json({
+          choices: [{ finish_reason: 'stop', message: { content: '{"kind":"action","cards":[]}' } }]
+        });
+      }
+      if (!body.includes('"help"')) {
+        return Response.json({ choices: [{ message: { content: JSON.stringify(providerPatch) } }] });
+      }
+      return Response.json({ error: { code: 'json_validate_failed' } }, { status: 400 });
+    });
+    const refusedActionRes = await send(
+      createService({ fetchImpl: refusedActionFetch, onTrace: t => refusedActionTraces.push(t.path) }),
+      env,
+      '/v1/compile',
+      { method: 'POST', body: { redactedText: 'the work one', helpContext: null, snapshot } }
+    );
+    expect(refusedActionRes.status).toBe(200);
+    await expect(refusedActionRes.json()).resolves.toEqual({ output: providerPatch });
+    expect(refusedActionTraces).toEqual(['command']);
+    expect(refusedActionFetch).toHaveBeenCalledTimes(3);
+
+    // routed.op === 'help' on 'the work one' with selector returning action retries compileSnapshotOnly.
+    const helpActionTraces: string[] = [];
+    const helpActionFetch = jest.fn<typeof fetch>(async (_url, init) => {
+      const body = String(init?.body);
+      if (body.includes('"bread_help_select"')) {
+        return Response.json({
+          choices: [{ finish_reason: 'stop', message: { content: '{"kind":"action","cards":[]}' } }]
+        });
+      }
+      if (!body.includes('"help"')) {
+        return Response.json({ choices: [{ message: { content: JSON.stringify(providerPatch) } }] });
+      }
+      return Response.json({
+        choices: [{ message: { content: JSON.stringify({ result: { op: 'help', cards: ['bridge_what'] } }) } }]
+      });
+    });
+    const helpActionRes = await send(
+      createService({ fetchImpl: helpActionFetch, onTrace: t => helpActionTraces.push(t.path) }),
+      env,
+      '/v1/compile',
+      { method: 'POST', body: { redactedText: 'the work one', helpContext: null, snapshot } }
+    );
+    expect(helpActionRes.status).toBe(200);
+    await expect(helpActionRes.json()).resolves.toEqual({ output: providerPatch });
+    expect(helpActionTraces).toEqual(['command']);
+    expect(helpActionFetch).toHaveBeenCalledTimes(3);
+
+    // routed.op === 'help' on 'purple elephant' with selector returning not_covered returns unsupported instead of serving help.
+    const helpUnknownFetch = jest.fn<typeof fetch>(async (_url, init) =>
+      String(init?.body).includes('"bread_help_select"')
+        ? Response.json({
+            choices: [{ finish_reason: 'stop', message: { content: '{"kind":"card","cards":["not_covered"]}' } }]
+          })
+        : Response.json({
+            choices: [{ message: { content: JSON.stringify({ result: { op: 'help', cards: ['bridge_what'] } }) } }]
+          })
+    );
+    const helpUnknownRes = await send(createService({ fetchImpl: helpUnknownFetch }), env, '/v1/compile', {
+      method: 'POST',
+      body: { redactedText: 'purple elephant', helpContext: null, snapshot }
+    });
+    expect(helpUnknownRes.status).toBe(200);
+    await expect(helpUnknownRes.json()).resolves.toEqual({
+      output: { op: 'unsupported', reason: '', suggested_route: null }
+    });
+    expect(helpUnknownFetch).toHaveBeenCalledTimes(2);
+  });
+
+  it('clamps and skips bread_help_select and bread_help_answers against remaining COMMAND_AI_TIMEOUT_MS', async () => {
+    const { env } = makeEnv();
+    const timers = jest.spyOn(globalThis, 'setTimeout');
+    try {
+      // Elapsed time >= 15s after router call skips bread_help_select completely.
+      let tick = 0;
+      const skipSelectClock = () => (tick++ === 0 ? 0 : 15_000);
+      const skipSelectFetch = jest.fn<typeof fetch>(async () =>
+        Response.json({
+          choices: [{ message: { content: JSON.stringify({ result: { op: 'help', cards: ['privacy_overview'] } }) } }]
+        })
+      );
+      const skipSelectRes = await send(
+        createService({ fetchImpl: skipSelectFetch, now: skipSelectClock }),
+        env,
+        '/v1/compile',
+        { method: 'POST', body: { redactedText: 'How private is a payment?', helpContext: null } }
+      );
+      expect(skipSelectRes.status).toBe(200);
+      expect(skipSelectFetch).toHaveBeenCalledTimes(1);
+
+      // Elapsed time 12s leaves 3s for selector; elapsed 15s after selector skips bread_help_answers.
+      timers.mockClear();
+      const times = [0, 12_000, 15_000];
+      let idx = 0;
+      const clampClock = () => times[Math.min(idx++, times.length - 1)]!;
+      const clampFetch = jest.fn<typeof fetch>(async (_url, init) =>
+        String(init?.body).includes('"bread_help_select"')
+          ? Response.json({
+              choices: [{ finish_reason: 'stop', message: { content: '{"kind":"card","cards":["privacy_overview"]}' } }]
+            })
+          : Response.json({
+              choices: [
+                { message: { content: JSON.stringify({ result: { op: 'help', cards: ['privacy_overview'] } }) } }
+              ]
+            })
+      );
+      const clampRes = await send(createService({ fetchImpl: clampFetch, now: clampClock }), env, '/v1/compile', {
+        method: 'POST',
+        body: { redactedText: 'How private is a payment?', helpContext: null }
+      });
+      expect(clampRes.status).toBe(200);
+      await expect(clampRes.json()).resolves.toEqual({ output: answerFor('privacy_overview') });
+      expect(clampFetch).toHaveBeenCalledTimes(2);
+      expect(timers.mock.calls.map(call => call[1]).filter(ms => Number(ms) >= 1000)).toEqual([15_000, 3_000]);
+
+      // Elapsed time 13s after selector clamps bread_help_answers to 2s instead of 8s.
+      timers.mockClear();
+      const answerTimes = [0, 12_000, 13_000];
+      let answerIdx = 0;
+      const answerClampClock = () => answerTimes[Math.min(answerIdx++, answerTimes.length - 1)]!;
+      const answerClampFetch = jest.fn<typeof fetch>(async (_url, init) => {
+        const body = String(init?.body);
+        if (body.includes('"bread_help_select"')) {
+          return Response.json({
+            choices: [{ finish_reason: 'stop', message: { content: '{"kind":"card","cards":["privacy_overview"]}' } }]
+          });
+        }
+        if (body.includes('"bread_help_answers"')) {
+          const answer = HELP_DATA.cards.find(card => card.id === 'privacy_overview')!.answer;
+          return Response.json({
+            choices: [
+              {
+                finish_reason: 'stop',
+                message: { content: JSON.stringify({ answers: true, quote: answer.slice(0, 24) }) }
+              }
+            ]
+          });
+        }
+        return Response.json({
+          choices: [{ message: { content: JSON.stringify({ result: { op: 'help', cards: ['privacy_overview'] } }) } }]
+        });
+      });
+      const answerClampRes = await send(
+        createService({ fetchImpl: answerClampFetch, now: answerClampClock }),
+        env,
+        '/v1/compile',
+        { method: 'POST', body: { redactedText: 'How private is a payment?', helpContext: null } }
+      );
+      expect(answerClampRes.status).toBe(200);
+      expect(answerClampFetch).toHaveBeenCalledTimes(3);
+      expect(timers.mock.calls.map(call => call[1]).filter(ms => Number(ms) >= 1000)).toEqual([15_000, 3_000, 2_000]);
+    } finally {
+      timers.mockRestore();
+    }
   });
 
   it('offers the performance answer only to an app that says it can show one', async () => {

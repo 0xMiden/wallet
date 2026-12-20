@@ -620,38 +620,38 @@ describe('written answers', () => {
   const hung: Step = async () => ({ ok: true, status: 200, json: () => new Promise(() => {}) }) as Response;
 
   it('gives up on a writer whose body never arrives', async () => {
-    const result = await run([router('guardian_what'), hung], { now: clock(0, 7000) });
+    const result = await run([router('guardian_what'), hung], { now: clock(0, 0, 7000) });
     expectCard(result, 'guardian_what', 'writer_technical', 2);
   });
 
   it('gives up on a checker whose body never arrives', async () => {
-    const result = await run([router('guardian_what'), says(draft), hung], { now: clock(0, 0, 8000) });
+    const result = await run([router('guardian_what'), says(draft), hung], { now: clock(0, 0, 0, 8000) });
     expectCard(result, 'guardian_what', 'checker_technical', 3);
   });
 
   it('aborts the call it gives up on', async () => {
-    const result = await run([router('guardian_what'), hung], { now: clock(0, 7000) });
+    const result = await run([router('guardian_what'), hung], { now: clock(0, 0, 7000) });
     expect(result.calls).toBe(2);
     expect((result.fetchMock.mock.calls[1]![1] as RequestInit).signal?.aborted).toBe(true);
   });
 
   it('skips the writer with under 2 seconds left', async () => {
-    const result = await run([router('guardian_what')], { now: clock(0, 7001) });
+    const result = await run([router('guardian_what')], { now: clock(0, 0, 7001) });
     expectCard(result, 'guardian_what', 'writer_technical', 1);
   });
 
   it('skips the checker with under 1 second left', async () => {
-    const result = await run([router('guardian_what'), says(draft)], { now: clock(0, 0, 8001) });
+    const result = await run([router('guardian_what'), says(draft)], { now: clock(0, 0, 0, 8001) });
     expectCard(result, 'guardian_what', 'checker_technical', 2);
   });
 
   it.each<[number[], number[]]>([
     [
-      [0, 0, 0],
+      [0, 0, 0, 0],
       [15000, 8000, 4000, 3000]
     ],
     [
-      [0, 6500, 7500],
+      [0, 0, 6500, 7500],
       [15000, 8000, 1500, 1500]
     ]
   ])('times the calls from the start of the request at %j', async (times, expected) => {

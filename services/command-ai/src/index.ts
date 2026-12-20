@@ -752,6 +752,7 @@ async function handleCompile(
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), COMMAND_AI_TIMEOUT_MS);
+  const remainingMs = () => COMMAND_AI_TIMEOUT_MS - (now() - started);
 
   const compileSnapshotOnly = async (targetSnapshot: Record<string, unknown>): Promise<Response> => {
     const retryRes = await fetchImpl(GROQ_ENDPOINT, {
@@ -793,6 +794,7 @@ async function handleCompile(
     }
     const retryOutput = await readCompiledObject(retryRes);
     if (keepsStaleId(retryOutput, targetSnapshot, redactedText)) return noCommand('declined');
+    onTrace?.({ path: 'command', picked: [], unknownIds: [], served: null });
     return compiled(retryOutput, model);
   };
 
@@ -881,6 +883,7 @@ async function handleCompile(
           ? { result: { op: 'help', cards: takeBack } }
           : output;
     let selector: HelpTrace['selector'];
+    let actionSelected = false;
     // The router picks from one-line card names beside every command rule; a second call with only the cards picks
     // between neighbours and says when none fits. Its failure leaves the router's reply.
     if (
@@ -890,21 +893,29 @@ async function handleCompile(
       !isTypedReply(redactedText) &&
       needsSelection(routed.op, redactedText)
     ) {
-      const reply = await askModel({
-        fetchImpl,
-        apiKey,
-        model,
-        system: buildSelectPrompt(dataset),
-        user: helpPayload,
-        name: 'bread_help_select',
-        schema: SELECT_SCHEMA,
-        maxTokens: 1500,
-        timeoutMs: SELECT_TIMEOUT_MS,
-        effort: 'medium'
-      });
+      const left = remainingMs();
+      const reply =
+        left <= 0
+          ? undefined
+          : await askModel({
+              fetchImpl,
+              apiKey,
+              model,
+              system: buildSelectPrompt(dataset),
+              user: helpPayload,
+              name: 'bread_help_select',
+              schema: SELECT_SCHEMA,
+              maxTokens: 1500,
+              timeoutMs: Math.min(SELECT_TIMEOUT_MS, left),
+              effort: 'medium'
+            });
       const ids = selectorPick(reply, dataset);
+      actionSelected = ids === null;
       const filteredIds =
-        snapshot && routed.op === 'unsupported' && !isQuestionOrProblem(redactedText) && Array.isArray(ids)
+        snapshot &&
+        (routed.op === 'unsupported' || routed.op === 'help') &&
+        !isQuestionOrProblem(redactedText) &&
+        Array.isArray(ids)
           ? ids.filter(id => !UNKNOWN.has(id))
           : ids;
       const droppedUnknown = Array.isArray(ids) && Array.isArray(filteredIds) && filteredIds.length === 0;
@@ -923,6 +934,10 @@ async function handleCompile(
             ? ['not_covered']
             : effectiveIds;
       if (cards) picked = { result: { op: 'help', cards } };
+      else if (droppedUnknown && routed.op === 'help') picked = NO_COMMAND;
+    }
+    if (snapshot && actionSelected && (refused || (routed.op === 'help' && !isQuestionOrProblem(redactedText)))) {
+      return await compileSnapshotOnly(snapshot);
     }
     if (refused && selector !== 'card') return noCommand('refused');
     let help = answerHelp(picked, redactedText, dataset);
@@ -937,6 +952,8 @@ async function handleCompile(
     if ((selector === 'card' || selector === 'failed') && served && help.trace.path === 'card') {
       const verdicts = await Promise.all(
         help.selected.map(async candidate => {
+          const left = remainingMs();
+          if (left <= 0) return undefined;
           const verdict = await askModel({
             fetchImpl,
             apiKey,
@@ -946,7 +963,7 @@ async function handleCompile(
             name: 'bread_help_answers',
             schema: ANSWERS_SCHEMA,
             maxTokens: 1500,
-            timeoutMs: SELECT_TIMEOUT_MS,
+            timeoutMs: Math.min(SELECT_TIMEOUT_MS, left),
             effort: 'medium'
           });
           return verifyAnswerVerdict(verdict, candidate);
