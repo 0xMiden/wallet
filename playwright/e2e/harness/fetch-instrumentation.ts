@@ -14,7 +14,7 @@ export const installFetchInstrumentation = (prefix: string): void => {
   // Mirrors network-capture's classification; serialized functions cannot import it.
   function classify(url: string): string {
     if (
-      /\/miden\.note_transport\.v1\.NoteTransportService\/|transport\.(?:mainnet\.)?miden\.io|(localhost|127\.0\.0\.1):57292/.test(
+      /\/miden\.note_transport\.v1\.NoteTransportService\/|transport\.(?:(?:mainnet|devnet)\.)?miden\.io|(localhost|127\.0\.0\.1):57292/.test(
         url
       )
     )

@@ -27,7 +27,7 @@ import type { NetworkCategory, WalletLabel } from './types';
  */
 const ENDPOINT_PATTERNS: Record<NetworkCategory, RegExp> = {
   transport:
-    /\/miden\.note_transport\.v1\.NoteTransportService\/|transport\.(?:mainnet\.)?miden\.io|(localhost|127\.0\.0\.1):57292/,
+    /\/miden\.note_transport\.v1\.NoteTransportService\/|transport\.(?:(?:mainnet|devnet)\.)?miden\.io|(localhost|127\.0\.0\.1):57292/,
   rpc: /rpc\.(testnet|devnet|mainnet)\.miden\.io|(localhost|127\.0\.0\.1):57291/,
   prover: /tx-prover\.(testnet|devnet|mainnet)\.miden\.io|(localhost|127\.0\.0\.1):5005[12]/,
   other: /.*/

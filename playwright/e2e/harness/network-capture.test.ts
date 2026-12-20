@@ -80,6 +80,7 @@ describe('classifyUrl — other categories keep working', () => {
     ['https://tx-prover.mainnet.miden.io/miden.remote_prover.v1.ProverService/Prove', 'prover'],
     ['https://transport.mainnet.miden.io/', 'transport'],
     ['https://transport.miden.io/', 'transport'],
+    ['https://transport.devnet.miden.io/', 'transport'],
     ['http://localhost:50052/prove', 'prover'],
     ['http://127.0.0.1:50052/prove', 'prover']
   ])('classifies %s as %s', (url, expected) => {
