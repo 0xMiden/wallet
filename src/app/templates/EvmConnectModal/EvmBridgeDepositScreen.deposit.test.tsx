@@ -1225,13 +1225,9 @@ describe('EvmBridgeDepositScreen deposit reporting', () => {
   });
 
   it('clears a ready market Fast USD fee automatically when USD_QUOTE_MAX_AGE_MS elapses', async () => {
-    const { view } = await openSharedReceiveRoute(sharedNativeEpoch, FUNDED);
-    jest.useFakeTimers();
+    jest.useFakeTimers({ advanceTimers: true });
     try {
-      mockTokenPrices = {
-        ETH: { price: 2, change24h: 0, percentageChange24h: 0, kind: 'market', observedAt: Date.now() }
-      };
-      view.rerender(depositScreen());
+      await openSharedReceiveRoute(sharedNativeEpoch, FUNDED);
       expect(screen.getByTestId('receive-fast-fee')).not.toBeEmptyDOMElement();
 
       act(() => {
