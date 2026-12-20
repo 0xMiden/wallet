@@ -714,15 +714,16 @@ async function handleCompile(
       return compiled(explainReply(card), model);
     }
   }
+  const helpPayload = helpContext
+    ? JSON.stringify({ utterance: redactedText, previousHelpTopic: helpContext })
+    : redactedText;
   const userPayload = snapshot
     ? JSON.stringify({
         snapshot,
         utterance: redactedText,
         ...(helpContext ? { previousHelpTopic: helpContext } : {})
       })
-    : helpContext
-      ? JSON.stringify({ utterance: redactedText, previousHelpTopic: helpContext })
-      : redactedText;
+    : helpPayload;
 
   // "No command found", for a reply the app must not get. The app shows it as an error and applies nothing.
   const noCommand = (path: 'refused' | 'declined') => {
@@ -847,7 +848,7 @@ async function handleCompile(
         apiKey,
         model,
         system: buildSelectPrompt(dataset),
-        user: userPayload,
+        user: helpPayload,
         name: 'bread_help_select',
         schema: SELECT_SCHEMA,
         maxTokens: 1500,
