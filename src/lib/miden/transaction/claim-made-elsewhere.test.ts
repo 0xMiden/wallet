@@ -5,6 +5,7 @@ import { CONSUME_ENTRY_POINTS, type ConsumeEntryPoint } from 'lib/telemetry/tran
 
 import {
   claimNoteIdsOf,
+  isClaimRowEligibleForElsewhere,
   isRemovableClaim,
   notesConsumedOutsideClient,
   removeClaimMadeElsewhere
@@ -270,5 +271,18 @@ describe('removeClaimMadeElsewhere', () => {
 
   it('answers false for a row that is not there', async () => {
     await expect(removeClaimMadeElsewhere('missing', 'attempt-1')).resolves.toBe(false);
+  });
+});
+
+describe('isClaimRowEligibleForElsewhere', () => {
+  it('requires a live removable row with a defined matching attemptId and no unresolved submit evidence', () => {
+    expect(isClaimRowEligibleForElsewhere(claim(), 'attempt-1')).toBe(true);
+    expect(isClaimRowEligibleForElsewhere(undefined, 'attempt-1')).toBe(false);
+    expect(isClaimRowEligibleForElsewhere(claim({ attemptId: undefined }), undefined)).toBe(false);
+    expect(isClaimRowEligibleForElsewhere(claim({ attemptId: 'attempt-2' }), 'attempt-1')).toBe(false);
+    expect(isClaimRowEligibleForElsewhere(claim({ status: ITransactionStatus.Queued }), 'attempt-1')).toBe(false);
+    expect(isClaimRowEligibleForElsewhere(claim({ mayHaveSubmitted: true }), 'attempt-1')).toBe(false);
+    expect(isClaimRowEligibleForElsewhere(claim({ submitEvidence: [evidence('attempt-0')] }), 'attempt-1')).toBe(false);
+    expect(isClaimRowEligibleForElsewhere(claim({ dappOrigins: ['https://dapp.example'] }), 'attempt-1')).toBe(false);
   });
 });

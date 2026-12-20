@@ -113,6 +113,22 @@ export async function notesConsumedOutsideClient(noteIds: readonly string[]): Pr
   return details.filter(note => note.state === InputNoteState.ConsumedExternal).map(note => note.noteId);
 }
 
+/** True when `row` is still a live removable claim under a defined matching `attemptId` with no unresolved submit evidence. */
+export function isClaimRowEligibleForElsewhere(
+  row: ITransaction | undefined,
+  attemptId: string | undefined
+): row is ITransaction {
+  return (
+    row !== undefined &&
+    attemptId !== undefined &&
+    isRemovableClaim(row) &&
+    row.status === ITransactionStatus.GeneratingTransaction &&
+    row.attemptId === attemptId &&
+    row.mayHaveSubmitted !== true &&
+    !(row.submitEvidence ?? []).some(isUnresolvedEntry)
+  );
+}
+
 /**
  * Remove the claim row `id` while attempt `attemptId` is still the one that runs it. Returns true when the row was
  * removed.
@@ -123,14 +139,7 @@ export async function notesConsumedOutsideClient(noteIds: readonly string[]): Pr
 export async function removeClaimMadeElsewhere(id: string, attemptId: string | undefined): Promise<boolean> {
   return Repo.db.transaction('rw', Repo.transactions, async () => {
     const row = await Repo.transactions.get(id);
-    if (
-      row === undefined ||
-      !isRemovableClaim(row) ||
-      row.status !== ITransactionStatus.GeneratingTransaction ||
-      row.attemptId !== attemptId ||
-      row.mayHaveSubmitted === true ||
-      (row.submitEvidence ?? []).some(isUnresolvedEntry)
-    ) {
+    if (!isClaimRowEligibleForElsewhere(row, attemptId)) {
       return false;
     }
     await Repo.transactions.delete(id);

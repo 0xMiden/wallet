@@ -133,6 +133,7 @@ import {
 import {
   CLAIMED_ELSEWHERE_CHECK_SEC,
   claimNoteIdsOf,
+  isClaimRowEligibleForElsewhere,
   isRemovableClaim,
   notesConsumedOutsideClient,
   removeClaimMadeElsewhere
@@ -2517,7 +2518,7 @@ const generateTransactionWithProvider = async (
       // (a failed 'submitting' stamp leaves 'proving'), which breaks every arm's pre-submit premise (#1081). So does a
       // crossing on record, since the SDK promotes only a submit request's own lost answer: a failed connection or
       // an unreadable answer stays a plain RPC error, and the node may hold the write (#2060).
-      const abandonedWrite =
+      let abandonedWrite =
         isKilledPipeline(error) ||
         isIndefiniteSubmitOutcomeError(error) ||
         attemptMayHaveCrossed(currentRow, transaction.attemptId);
@@ -2525,12 +2526,12 @@ const generateTransactionWithProvider = async (
       const failedAtProposal = currentRow?.stage === 'creating-proposal' || currentRow?.stage === 'signing-proposal';
       // Another device of the account has this claim (multi-device): the row is removed with no failure, or waits for
       // the Guardian's history to name its notes. Before the arms below, each of which would requeue or fail the row.
-      if (
-        !abandonedWrite &&
-        failedAtProposal &&
-        (await settleClaimMadeElsewhere(transaction, error, currentRow, signCallback, guardianProvider))
-      ) {
-        return;
+      if (!abandonedWrite && failedAtProposal) {
+        if (await settleClaimMadeElsewhere(transaction, error, currentRow, signCallback, guardianProvider)) {
+          return;
+        }
+        const refreshedRow = await Repo.transactions.where({ id: transaction.id }).first();
+        abandonedWrite = attemptMayHaveCrossed(refreshedRow, transaction.attemptId);
       }
       if (!abandonedWrite && REQUEUEABLE_ON_PENDING_CONFLICT.has(transaction.type) && isGuardianBackpressure(error)) {
         const requeueStreak = nextRequeueStreak(currentRow, 'guardian-pending-conflict');
@@ -4705,7 +4706,7 @@ const settleClaimMadeElsewhere = async (
   signCallback: (publicKey: string, signingInputs: string) => Promise<Uint8Array>,
   guardianProvider: GuardianAccountProvider
 ): Promise<boolean> => {
-  if (!isRemovableClaim(transaction)) return false;
+  if (!isClaimRowEligibleForElsewhere(currentRow, transaction.attemptId)) return false;
   if (error instanceof ClaimStartedElsewhereError) {
     const removed = await removeClaimMadeElsewhere(transaction.id, transaction.attemptId);
     if (removed) console.warn(`[Guardian] removed claim ${transaction.id}: another device started it`);
@@ -4716,7 +4717,7 @@ const settleClaimMadeElsewhere = async (
   }
   let evidence: 'none' | 'claimed' | 'not-named-yet' = 'none';
   try {
-    const consumed = await notesConsumedOutsideClient(claimNoteIdsOf(transaction));
+    const consumed = await notesConsumedOutsideClient(claimNoteIdsOf(currentRow));
     if (consumed.length > 0) {
       const service = await getOrCreateMultisigService(transaction.accountId, guardianProvider);
       const claimed = await service.notesClaimedByAccount();
@@ -4737,22 +4738,32 @@ const settleClaimMadeElsewhere = async (
       return removed;
     }
     case 'not-named-yet': {
-      const nowSec = Math.floor(Date.now() / 1000);
-      const deadline = currentRow?.claimedElsewhereCheckUntil ?? nowSec + CLAIMED_ELSEWHERE_CHECK_SEC;
-      // Room for the next attempt to run before the deadline, as the unauthorized arm requires.
-      if (nowSec + PENDING_CONFLICT_REQUEUE_COOLDOWN_SEC >= deadline) return false;
-      console.warn(
-        `[Guardian] the notes of claim ${transaction.id} are consumed and the Guardian's history does not name ` +
-          `them yet - asking again in ${PENDING_CONFLICT_REQUEUE_COOLDOWN_SEC}s`
-      );
-      await requeueWithWake(
+      const requeued = await Repo.db.transaction('rw', Repo.transactions, async () => {
+        const latest = await Repo.transactions.get(transaction.id);
+        if (!isClaimRowEligibleForElsewhere(latest, transaction.attemptId)) return undefined;
+        const nowSec = Math.floor(Date.now() / 1000);
+        const deadline = latest.claimedElsewhereCheckUntil ?? nowSec + CLAIMED_ELSEWHERE_CHECK_SEC;
+        // Room for the next attempt to run before the deadline, as the unauthorized arm requires.
+        if (nowSec + PENDING_CONFLICT_REQUEUE_COOLDOWN_SEC >= deadline) return undefined;
+        console.warn(
+          `[Guardian] the notes of claim ${transaction.id} are consumed and the Guardian's history does not name ` +
+            `them yet - asking again in ${PENDING_CONFLICT_REQUEUE_COOLDOWN_SEC}s`
+        );
+        return requeueTransactionForRetry(
+          transaction.id,
+          transaction.type,
+          'creating-proposal',
+          PENDING_CONFLICT_REQUEUE_COOLDOWN_SEC,
+          'guardian_backpressure',
+          { claimedElsewhereCheckUntil: deadline, guardianBusy: true }
+        );
+      });
+      if (requeued === undefined) return false;
+      scheduleRequeueWake(
         transaction.id,
-        transaction.type,
-        PENDING_CONFLICT_REQUEUE_COOLDOWN_SEC,
+        requeueWakeDelayMs(requeued, Date.now() + MAX_REQUEUE_WAKE_LIFETIME_MS),
         signCallback,
-        guardianProvider,
-        'guardian_backpressure',
-        { claimedElsewhereCheckUntil: deadline, guardianBusy: true }
+        guardianProvider
       );
       return true;
     }
@@ -5171,7 +5182,10 @@ const generateGuardianTransaction = async (
         await assertPriorCandidateSettled(transaction, service);
         // A claim that may be removed asks the Guardian first whether another device of the account already has it
         // (multi-device). The loop's catch removes the row on the gate's refusal (`settleClaimMadeElsewhere`).
-        proposalResult = isRemovableClaim(transaction)
+        const liveRow = isRemovableClaim(transaction)
+          ? await Repo.transactions.where({ id: transaction.id }).first()
+          : undefined;
+        proposalResult = isClaimRowEligibleForElsewhere(liveRow, transaction.attemptId)
           ? await service.createConsumeNotesProposal(consumeNoteIds, { stopIfStartedElsewhere: true })
           : await service.createConsumeNotesProposal(consumeNoteIds);
       }

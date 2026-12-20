@@ -53,9 +53,10 @@ const mockService = {
   abandonCandidate: jest.fn(async () => {}),
   sync: jest.fn(async () => {})
 };
+const mockGetOrCreateMultisigService = jest.fn(async () => mockService);
 jest.mock('lib/miden/front/guardian-manager', () => ({
   isGuardianAccount: async () => true,
-  getOrCreateMultisigService: async () => mockService,
+  getOrCreateMultisigService: () => mockGetOrCreateMultisigService(),
   clearGuardianServiceFor: jest.fn()
 }));
 jest.mock('../activity/notes', () => ({ importAllNotes: jest.fn(), queueNoteImport: jest.fn() }));
@@ -366,5 +367,123 @@ describe('request_note_consumed during proposal creation', () => {
     expect(mockCreatePswapCancelProposal).toHaveBeenCalledTimes(1);
     expect(mockGetInputNoteDetails).not.toHaveBeenCalled();
     expect(mockNotesClaimedByAccount).not.toHaveBeenCalled();
+  });
+
+  it('skips stopIfStartedElsewhere when the stored row becomes non-removable before createConsumeNotesProposal', async () => {
+    mockGetOrCreateMultisigService.mockImplementationOnce(async () => {
+      await Repo.transactions.where({ id: 'claim' }).modify(t => {
+        t.dappOrigins = ['https://dapp.example'];
+      });
+      return mockService;
+    });
+    mockCreateConsumeNotesProposal.mockRejectedValue(requestNoteConsumed());
+
+    const row = await run(claim({ consumeEntryPoint: 'auto_consume' }));
+
+    expect(mockCreateConsumeNotesProposal).toHaveBeenCalledWith(['0xNOTE']);
+    expect(row?.status).toBe(ITransactionStatus.Failed);
+    expect(mockGetInputNoteDetails).not.toHaveBeenCalled();
+  });
+
+  it.each<[string, (row: ITransaction) => void]>([
+    [
+      'dappOrigins',
+      t => {
+        t.dappOrigins = ['https://dapp.example'];
+      }
+    ],
+    [
+      'midenNameClaim',
+      t => {
+        t.extraInputs = { midenNameClaim: { label: 'alice', registerTxId: 'reg-1' } };
+      }
+    ],
+    [
+      'mayHaveSubmitted',
+      t => {
+        t.mayHaveSubmitted = true;
+      }
+    ]
+  ])('fails immediately without reading notes when %s lands mid-proposal', async (_label, mutate) => {
+    mockNotesClaimedByAccount.mockResolvedValue(new Set(['another-note']));
+    mockCreateConsumeNotesProposal.mockImplementationOnce(async () => {
+      await Repo.transactions.where({ id: 'claim' }).modify(mutate);
+      throw requestNoteConsumed();
+    });
+
+    const row = await run(claim({ consumeEntryPoint: 'auto_consume' }));
+
+    expect(row?.status).toBe(ITransactionStatus.Failed);
+    expect(row?.guardianBusy).toBeUndefined();
+    expect(row?.claimedElsewhereCheckUntil).toBeUndefined();
+    expect(mockGetInputNoteDetails).not.toHaveBeenCalled();
+    expect(mockNotesClaimedByAccount).not.toHaveBeenCalled();
+  });
+
+  it.each<[string, (row: ITransaction) => void]>([
+    [
+      'dappOrigins',
+      t => {
+        t.dappOrigins = ['https://dapp.example'];
+      }
+    ],
+    [
+      'midenNameClaim',
+      t => {
+        t.extraInputs = { midenNameClaim: { label: 'alice', registerTxId: 'reg-1' } };
+      }
+    ],
+    [
+      'mayHaveSubmitted',
+      t => {
+        t.mayHaveSubmitted = true;
+      }
+    ],
+    [
+      'unresolved submitEvidence',
+      t => {
+        t.submitEvidence = [{ attemptId: 'prior-attempt', capturedAt: NOW - 10, source: 'stage' }];
+      }
+    ],
+    [
+      'attemptId mismatch',
+      t => {
+        t.attemptId = 'other-attempt';
+      }
+    ],
+    [
+      'status change',
+      t => {
+        t.status = ITransactionStatus.Queued;
+      }
+    ]
+  ])('declines requeue when %s lands during notesClaimedByAccount', async (_label, mutate) => {
+    mockCreateConsumeNotesProposal.mockRejectedValue(requestNoteConsumed());
+    mockNotesClaimedByAccount.mockImplementationOnce(async () => {
+      await Repo.transactions.where({ id: 'claim' }).modify(mutate);
+      return new Set(['another-note']);
+    });
+
+    const row = await run(claim({ consumeEntryPoint: 'auto_consume' }));
+
+    expect(row?.lastDeferral).toBeUndefined();
+    expect(row?.guardianBusy).toBeUndefined();
+    expect(row?.claimedElsewhereCheckUntil).toBeUndefined();
+  });
+
+  it('respects a claimedElsewhereCheckUntil update landing during notesClaimedByAccount', async () => {
+    mockCreateConsumeNotesProposal.mockRejectedValue(requestNoteConsumed());
+    mockNotesClaimedByAccount.mockImplementationOnce(async () => {
+      await Repo.transactions.where({ id: 'claim' }).modify(t => {
+        t.claimedElsewhereCheckUntil = NOW + 5;
+      });
+      return new Set(['another-note']);
+    });
+
+    const row = await run(claim({ consumeEntryPoint: 'auto_consume' }));
+
+    expect(row?.status).toBe(ITransactionStatus.Failed);
+    expect(row?.lastDeferral).toBeUndefined();
+    expect(row?.guardianBusy).toBeUndefined();
   });
 });
