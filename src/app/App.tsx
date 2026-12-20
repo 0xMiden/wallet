@@ -66,7 +66,7 @@ const RELAY_SURFACE: Record<WindowType, RelaySurface> = {
   [WindowType.SidePanel]: 'sidepanel'
 };
 
-const APP_FONT = { name: 'Inter', weights: [300, 400, 500, 600], className: 'antialiased font-inter' };
+const APP_FONT = { name: 'Allo', weights: [400, 500, 600, 700], className: 'antialiased font-inter' };
 
 export function preloadAppPresentation() {
   return Promise.all([preloadI18N(), preloadFonts(APP_FONT)]);

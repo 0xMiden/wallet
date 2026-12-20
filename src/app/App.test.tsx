@@ -149,9 +149,14 @@ jest.mock('lib/miden/front', () => ({
   useMidenContext: () => ({ ready: true })
 }));
 
+const mockAwaitFontsProps = jest.fn();
 jest.mock('app/a11y/AwaitFonts', () => ({
   __esModule: true,
-  default: ({ children }: { children?: React.ReactNode }) => <>{children}</>
+  preloadFonts: jest.fn(),
+  default: ({ children, ...props }: { children?: React.ReactNode; name?: string; weights?: number[] }) => {
+    mockAwaitFontsProps(props);
+    return <>{children}</>;
+  }
 }));
 
 jest.mock('app/a11y/BootAnimation', () => ({
@@ -591,6 +596,14 @@ describe('app/App', () => {
       await renderApp({ windowType: WindowType.Popup, confirmWindow: true });
 
       expect(jest.mocked(initFeatureEligibility)).toHaveBeenCalledTimes(2);
+    });
+
+    it('awaits Allo without Inter weight 300 on startup', async () => {
+      mockAwaitFontsProps.mockClear();
+      await renderApp();
+      expect(mockAwaitFontsProps).toHaveBeenCalledWith(
+        expect.objectContaining({ name: 'Allo', weights: [400, 500, 600, 700] })
+      );
     });
   });
 

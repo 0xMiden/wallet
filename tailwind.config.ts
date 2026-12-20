@@ -295,8 +295,6 @@ export default {
       return baseColors;
     })(),
 
-    // Every family resolves to Inter, whose `@font-face` rules live in
-    // src/main.css. Nunito is reached through `--font-heading` there, not here.
     fontFamily: {
       // The whole app is set in Allo; Nunito covers the scripts Allo lacks, Inter last.
       sans: ['Allo', 'Nunito', 'Inter'],

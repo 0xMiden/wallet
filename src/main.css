@@ -323,8 +323,8 @@ button:disabled,
 /**
  * Type scale. One utility per text role, each setting family, size, line-height and weight
  * together, so a role is one class and never a hand-assembled `font-heading text-[15px] font-bold`.
- * Colour stays separate (`text-ink`, `text-muted`, ...). Nunito (`--font-heading`) carries titles,
- * values and button labels; Inter (`--font-sans`) carries body copy, labels and captions. See
+ * Colour stays separate (`text-ink`, `text-muted`, ...). Allo (`--font-sans` / `--font-heading`)
+ * carries text throughout the app, with Nunito and Inter as fallbacks. See
  * skills/miden-wallet-frontend/references/design-system.md (Foundations, Type).
  *
  * Weight, line-height and tracking read Tailwind's own `--tw-*` variables first, the way its
@@ -479,23 +479,12 @@ button:disabled,
   font-family: var(--font-heading);
 }
 
-/* Force Inter as the inherited default. Tailwind v4's preflight should set this
- * via --default-font-family, but the @config + JS-theme path doesn't reliably
- * populate it, so pin it explicitly here. */
+/* Pin the inherited default to --font-sans (Allo with fallbacks) so unlayered rules agree with
+ * the theme stack before utility classes apply. */
 html,
 body {
   background-color: var(--color-app-bg);
-  font-family:
-    'Inter',
-    system-ui,
-    -apple-system,
-    BlinkMacSystemFont,
-    'Segoe UI',
-    Roboto,
-    'Helvetica Neue',
-    Arial,
-    'Noto Sans',
-    sans-serif;
+  font-family: var(--font-sans);
 }
 
 #root {
