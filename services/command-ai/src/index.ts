@@ -621,6 +621,13 @@ async function isUnshapedReply(res: Response): Promise<boolean> {
   return isRecord(data) && isRecord(data.error) && data.error.code === 'json_validate_failed';
 }
 
+function normalizePerformanceWindow(output: Record<string, unknown>, text: string): void {
+  const reply = isRecord(output.result) ? output.result : output;
+  if (reply.op === 'query_ledger' && reply.query === 'performance') {
+    reply.window = statedPeriod(text) ?? reply.window;
+  }
+}
+
 async function readCompiledObject(res: Response): Promise<Record<string, unknown>> {
   const data: unknown = await res.json();
   const content =
@@ -754,7 +761,14 @@ async function handleCompile(
   const timer = setTimeout(() => controller.abort(), COMMAND_AI_TIMEOUT_MS);
   const remainingMs = () => COMMAND_AI_TIMEOUT_MS - (now() - started);
 
-  const compileSnapshotOnly = async (targetSnapshot: Record<string, unknown>): Promise<Response> => {
+  const compileSnapshotOnly = async (
+    targetSnapshot: Record<string, unknown>,
+    fromRefused = false
+  ): Promise<Response> => {
+    if (remainingMs() <= 0) {
+      if (fromRefused) return noCommand('refused');
+      throw new HttpError(504, 'service_unavailable', 'Compilation timed out.');
+    }
     const retryRes = await fetchImpl(GROQ_ENDPOINT, {
       method: 'POST',
       headers: {
@@ -794,6 +808,7 @@ async function handleCompile(
     }
     const retryOutput = await readCompiledObject(retryRes);
     if (keepsStaleId(retryOutput, targetSnapshot, redactedText)) return noCommand('declined');
+    if (performance) normalizePerformanceWindow(retryOutput, redactedText);
     onTrace?.({ path: 'command', picked: [], unknownIds: [], served: null });
     return compiled(retryOutput, model);
   };
@@ -850,7 +865,7 @@ async function handleCompile(
       if (!(snapshot && helpContext === undefined) && (await isUnshapedReply(res))) {
         if (helpContext === undefined) return noCommand('refused');
         if (isTypedReply(redactedText)) {
-          return snapshot ? await compileSnapshotOnly(snapshot) : noCommand('refused');
+          return snapshot ? await compileSnapshotOnly(snapshot, true) : noCommand('refused');
         }
         if (!needsSelection('unsupported', redactedText)) return noCommand('refused');
         refused = true;
@@ -861,6 +876,7 @@ async function handleCompile(
 
     const output: Record<string, unknown> = refused ? { result: NO_COMMAND } : await readCompiledObject(res);
     if (snapshot && keepsStaleId(output, snapshot, redactedText)) return noCommand('declined');
+    if (performance) normalizePerformanceWindow(output, redactedText);
     if (helpContext === undefined) return compiled(output, model);
 
     // The router sent "cancel my last payment" to cancel and "my money back from <CONTACT_1>" to a send of
@@ -868,7 +884,6 @@ async function handleCompile(
     const reply = isRecord(output.result) ? output.result : output;
     // A performance question is routed apart from a balance or history one: "lost" and "down" are no problem report.
     const isPerformance = reply.op === 'query_ledger' && reply.query === 'performance';
-    if (isPerformance) reply.window = statedPeriod(redactedText) ?? reply.window;
     const routed = isPerformance ? { op: 'query_performance' } : reply;
     const unsupportedHelp = routed.op === 'help' && isUnsupportedCommand(redactedText);
     const bareAction = routed.op === 'help' || routed.op === 'unsupported' ? bareActionIntent(redactedText) : undefined;
@@ -882,8 +897,16 @@ async function handleCompile(
         : takeBack
           ? { result: { op: 'help', cards: takeBack } }
           : output;
+    const suppressUnknown = Boolean(snapshot) && !isQuestionOrProblem(redactedText);
+    const rejectUnknown = (trace: HelpTrace): Response => {
+      if (refused) return noCommand('refused');
+      onTrace?.({ ...trace, path: 'unknown', served: null });
+      return compiled(routed.op === 'help' ? NO_COMMAND : output, model);
+    };
     let selector: HelpTrace['selector'];
     let actionSelected = false;
+    let droppedUnknown = false;
+    let selectorPickedIds: string[] = [];
     // The router picks from one-line card names beside every command rule; a second call with only the cards picks
     // between neighbours and says when none fits. Its failure leaves the router's reply.
     if (
@@ -911,16 +934,11 @@ async function handleCompile(
             });
       const ids = selectorPick(reply, dataset);
       actionSelected = ids === null;
-      const filteredIds =
-        snapshot &&
-        (routed.op === 'unsupported' || routed.op === 'help') &&
-        !isQuestionOrProblem(redactedText) &&
-        Array.isArray(ids)
-          ? ids.filter(id => !UNKNOWN.has(id))
-          : ids;
-      const droppedUnknown = Array.isArray(ids) && Array.isArray(filteredIds) && filteredIds.length === 0;
+      selector = ids === undefined ? 'failed' : ids === null ? 'action' : 'card';
+      const filteredIds = suppressUnknown && Array.isArray(ids) ? ids.filter(id => !UNKNOWN.has(id)) : ids;
+      droppedUnknown = Array.isArray(ids) && Array.isArray(filteredIds) && filteredIds.length === 0;
+      if (droppedUnknown && Array.isArray(ids)) selectorPickedIds = ids;
       const effectiveIds = droppedUnknown ? null : filteredIds;
-      selector = effectiveIds === undefined ? 'failed' : effectiveIds === null ? 'action' : 'card';
       // "my balance is zero" is no request for the balance: say what to do, not what it shows.
       // A non-command unsupported reply that the selector left empty still falls back to not_covered,
       // except on non-question/non-problem combined requests where it stays unsupported.
@@ -934,17 +952,25 @@ async function handleCompile(
             ? ['not_covered']
             : effectiveIds;
       if (cards) picked = { result: { op: 'help', cards } };
-      else if (droppedUnknown && routed.op === 'help') picked = NO_COMMAND;
     }
-    if (snapshot && actionSelected && (refused || (routed.op === 'help' && !isQuestionOrProblem(redactedText)))) {
-      return await compileSnapshotOnly(snapshot);
+    if (
+      snapshot &&
+      actionSelected &&
+      (refused || ((routed.op === 'help' || routed.op === 'unsupported') && !isQuestionOrProblem(redactedText)))
+    ) {
+      return await compileSnapshotOnly(snapshot, refused);
     }
-    if (refused && selector !== 'card') return noCommand('refused');
+    if (refused && (selector !== 'card' || droppedUnknown)) return noCommand('refused');
+    if (droppedUnknown) {
+      onTrace?.({ path: 'unknown', picked: selectorPickedIds, unknownIds: [], served: null, selector: 'card' });
+      return compiled(routed.op === 'help' ? NO_COMMAND : output, model);
+    }
     let help = answerHelp(picked, redactedText, dataset);
     if (snapshot && help.trace.path === 'placeholder') {
-      return await compileSnapshotOnly(snapshot);
+      return await compileSnapshotOnly(snapshot, false);
     }
     if (selector) help = { ...help, trace: { ...help.trace, selector } };
+    if (suppressUnknown && help.trace.path === 'unknown') return rejectUnknown(help.trace);
     // The selector picks by card lines; this reads the exact text the user would get. A failed check serves the card.
     const served = help.selected[0];
     // A refused card falls back to cannot_diagnose for a problem card (do not reset, support) or not_covered (support),
@@ -987,6 +1013,7 @@ async function handleCompile(
       } else {
         help = { ...help, trace: { ...help.trace, checked: 'failed' } };
       }
+      if (suppressUnknown && help.trace.path === 'unknown') return rejectUnknown(help.trace);
     }
     // Writing spends another model's quota only: on the router's own, it would starve every command.
     const cards = [dataset.writing.writer, dataset.writing.checker].includes(model)
@@ -1011,6 +1038,7 @@ async function handleCompile(
         return askModel(call);
       }
     });
+    if (suppressUnknown && written.trace.path === 'unknown') return rejectUnknown(written.trace);
     onTrace?.(written.trace);
     return compiled(written.output, model);
   } catch (error) {

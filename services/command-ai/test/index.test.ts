@@ -234,17 +234,21 @@ describe('command-ai standalone Worker', () => {
   it('keeps unsupported clarification follow-ups as unsupported when selector returns not_covered, cannot_diagnose, or fails', async () => {
     const unsupported = { result: { op: 'unsupported', reason: 'Unclear reply', suggested_route: null } };
     const { env } = makeEnv();
-    for (const selectorReply of [
-      { kind: 'card', cards: ['not_covered'] },
-      { kind: 'card', cards: ['cannot_diagnose'] },
-      { op: 'unsupported', reason: 'invalid selector shape' }
-    ]) {
+    for (const [selectorReply, expectedSelector, expectedPath, expectedPicked] of [
+      [{ kind: 'card', cards: ['not_covered'] }, 'card', 'unknown', ['not_covered']],
+      [{ kind: 'card', cards: ['cannot_diagnose'] }, 'card', 'unknown', ['cannot_diagnose']],
+      [{ op: 'unsupported', reason: 'invalid selector shape' }, 'failed', 'command', []]
+    ] as const) {
+      const seenTraces: { path: string; selector?: string | undefined; picked: string[] }[] = [];
       const fetchMock = jest.fn<typeof fetch>(async (_url, init) =>
         String(init?.body).includes('"bread_help_select"')
           ? Response.json({ choices: [{ finish_reason: 'stop', message: { content: JSON.stringify(selectorReply) } }] })
           : Response.json({ choices: [{ message: { content: JSON.stringify(unsupported) } }] })
       );
-      const service = createService({ fetchImpl: fetchMock });
+      const service = createService({
+        fetchImpl: fetchMock,
+        onTrace: trace => seenTraces.push({ path: trace.path, selector: trace.selector, picked: trace.picked })
+      });
       const response = await send(service, env, '/v1/compile', {
         method: 'POST',
         body: {
@@ -255,6 +259,7 @@ describe('command-ai standalone Worker', () => {
       });
       expect(response.status).toBe(200);
       await expect(response.json()).resolves.toEqual({ output: unsupported });
+      expect(seenTraces[0]).toEqual({ path: expectedPath, selector: expectedSelector, picked: expectedPicked });
       expect(fetchMock).toHaveBeenCalledTimes(2);
     }
   });
@@ -690,6 +695,272 @@ describe('command-ai standalone Worker', () => {
     } finally {
       timers.mockRestore();
     }
+  });
+
+  it('handles negated choices, suppresses unknown on all post-router paths, normalizes retried performance windows, and skips expired retries', async () => {
+    const { env } = makeEnv();
+    const snapshot = { missingSlot: 'provider', draft: { action: 'bridge', asset: 'USDC', provider: null } };
+    const providerPatch = {
+      result: {
+        op: 'patch_slots',
+        patch: {
+          action: null,
+          amount: null,
+          asset: null,
+          to_asset: null,
+          from_chain: null,
+          to_chain: null,
+          recipient_ref: null,
+          provider: 'cctp',
+          note_type: null,
+          earn_op: null
+        }
+      }
+    };
+
+    // Negated clarification replies ('not epoch', 'not that one', 'wrong one') retry snapshot-only on action.
+    for (const phrase of ['not epoch', 'not that one', 'wrong one']) {
+      const fetchMock = jest.fn<typeof fetch>(async (_url, init) => {
+        const body = String(init?.body);
+        if (body.includes('"bread_help_select"')) {
+          return Response.json({
+            choices: [{ finish_reason: 'stop', message: { content: '{"kind":"action","cards":[]}' } }]
+          });
+        }
+        if (!body.includes('"help"')) {
+          return Response.json({ choices: [{ message: { content: JSON.stringify(providerPatch) } }] });
+        }
+        return Response.json({
+          choices: [{ message: { content: JSON.stringify({ result: { op: 'help', cards: ['bridge_what'] } }) } }]
+        });
+      });
+      const res = await send(createService({ fetchImpl: fetchMock }), env, '/v1/compile', {
+        method: 'POST',
+        body: { redactedText: phrase, helpContext: null, snapshot }
+      });
+      expect(res.status).toBe(200);
+      await expect(res.json()).resolves.toEqual({ output: providerPatch });
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+    }
+
+    // Non-refused routed unsupported with selector returning action retries compileSnapshotOnly.
+    const unsupportedActionFetch = jest.fn<typeof fetch>(async (_url, init) => {
+      const body = String(init?.body);
+      if (body.includes('"bread_help_select"')) {
+        return Response.json({
+          choices: [{ finish_reason: 'stop', message: { content: '{"kind":"action","cards":[]}' } }]
+        });
+      }
+      if (!body.includes('"help"')) {
+        return Response.json({ choices: [{ message: { content: JSON.stringify(providerPatch) } }] });
+      }
+      return Response.json({
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({ result: { op: 'unsupported', reason: 'Unclear', suggested_route: null } })
+            }
+          }
+        ]
+      });
+    });
+    const unsupportedActionRes = await send(createService({ fetchImpl: unsupportedActionFetch }), env, '/v1/compile', {
+      method: 'POST',
+      body: { redactedText: 'the work one', helpContext: null, snapshot }
+    });
+    expect(unsupportedActionRes.status).toBe(200);
+    await expect(unsupportedActionRes.json()).resolves.toEqual({ output: providerPatch });
+    expect(unsupportedActionFetch).toHaveBeenCalledTimes(3);
+
+    // Query ledger on negated choice with selector returning action keeps the ledger query instead of cannot_diagnose.
+    const ledger = {
+      result: {
+        op: 'query_ledger',
+        query: 'balance',
+        asset: null,
+        counterparty_ref: null,
+        direction: 'all',
+        window: 'all_time'
+      }
+    };
+    const ledgerFetch = groqOkFetch(ledger);
+    const ledgerRes = await send(createService({ fetchImpl: ledgerFetch }), env, '/v1/compile', {
+      method: 'POST',
+      body: { redactedText: 'not epoch', helpContext: null, snapshot }
+    });
+    expect(ledgerRes.status).toBe(200);
+    await expect(ledgerRes.json()).resolves.toEqual({ output: ledger });
+    expect(ledgerFetch).toHaveBeenCalledTimes(1);
+
+    // bread_help_answers refusal on combined non-question/non-problem reply returns unsupported.
+    const answersRefusedFetch = jest.fn<typeof fetch>(async (_url, init) => {
+      const body = String(init?.body);
+      if (body.includes('"bread_help_select"')) {
+        return Response.json({
+          choices: [{ finish_reason: 'stop', message: { content: '{"kind":"card","cards":["bridge_what"]}' } }]
+        });
+      }
+      if (body.includes('"bread_help_answers"')) {
+        return Response.json({
+          choices: [{ finish_reason: 'stop', message: { content: '{"answers":false,"quote":""}' } }]
+        });
+      }
+      return Response.json({
+        choices: [{ message: { content: JSON.stringify({ result: { op: 'help', cards: ['bridge_what'] } }) } }]
+      });
+    });
+    const answersRefusedRes = await send(createService({ fetchImpl: answersRefusedFetch }), env, '/v1/compile', {
+      method: 'POST',
+      body: { redactedText: 'purple elephant', helpContext: null, snapshot }
+    });
+    expect(answersRefusedRes.status).toBe(200);
+    await expect(answersRefusedRes.json()).resolves.toEqual({
+      output: { op: 'unsupported', reason: '', suggested_route: null }
+    });
+
+    // Failed selector over router UNKNOWN pick preserves selector: 'failed' and suppresses unknown card.
+    const failedTraces: { path: string; selector?: string | undefined }[] = [];
+    const failedOverUnknownFetch = jest.fn<typeof fetch>(async (_url, init) =>
+      String(init?.body).includes('"bread_help_select"')
+        ? Response.json({ error: { message: 'bad selector' } }, { status: 500 })
+        : Response.json({
+            choices: [{ message: { content: JSON.stringify({ result: { op: 'help', cards: ['not_covered'] } }) } }]
+          })
+    );
+    const failedOverUnknownRes = await send(
+      createService({ fetchImpl: failedOverUnknownFetch, onTrace: t => failedTraces.push(t) }),
+      env,
+      '/v1/compile',
+      { method: 'POST', body: { redactedText: 'purple elephant', helpContext: null, snapshot } }
+    );
+    expect(failedOverUnknownRes.status).toBe(200);
+    await expect(failedOverUnknownRes.json()).resolves.toEqual({
+      output: { op: 'unsupported', reason: '', suggested_route: null }
+    });
+    expect(failedTraces).toEqual([expect.objectContaining({ path: 'unknown', selector: 'failed', served: null })]);
+
+    // writeAnswer unknown fallback is suppressed on combined non-question/non-problem replies.
+    const customDataset: HelpDataset = {
+      ...HELP_DATA,
+      writing: { writer: 'writer-model', checker: 'checker-model', cards: ['privacy_overview'] },
+      cards: HELP_DATA.cards.map(card => (card.id === 'privacy_overview' ? { ...card, mode: 'write' } : card))
+    };
+    const writeUnknownFetch = jest.fn<typeof fetch>(async (_url, init) => {
+      const body = String(init?.body);
+      if (body.includes('"bread_help_select"')) {
+        return Response.json({
+          choices: [{ finish_reason: 'stop', message: { content: '{"kind":"card","cards":["privacy_overview"]}' } }]
+        });
+      }
+      if (body.includes('"bread_help_answers"')) {
+        const answer = HELP_DATA.cards.find(card => card.id === 'privacy_overview')!.answer;
+        return Response.json({
+          choices: [
+            {
+              finish_reason: 'stop',
+              message: { content: JSON.stringify({ answers: true, quote: answer.slice(0, 24) }) }
+            }
+          ]
+        });
+      }
+      if (body.includes('"writer-model"')) {
+        return Response.json({
+          choices: [{ finish_reason: 'stop', message: { content: '{"answerable":false,"sentences":[]}' } }]
+        });
+      }
+      return Response.json({
+        choices: [{ message: { content: JSON.stringify({ result: { op: 'help', cards: ['privacy_overview'] } }) } }]
+      });
+    });
+    const writeUnknownRes = await send(
+      createService({ fetchImpl: writeUnknownFetch, dataset: customDataset }),
+      env,
+      '/v1/compile',
+      { method: 'POST', body: { redactedText: 'purple elephant', helpContext: null, snapshot } }
+    );
+    expect(writeUnknownRes.status).toBe(200);
+    await expect(writeUnknownRes.json()).resolves.toEqual({
+      output: { op: 'unsupported', reason: '', suggested_route: null }
+    });
+
+    // statedPeriod normalizes both command-only (helpContext omitted) and compileSnapshotOnly performance responses.
+    const defaultPerf = {
+      result: {
+        op: 'query_ledger',
+        query: 'performance',
+        asset: null,
+        counterparty_ref: null,
+        direction: 'all',
+        window: 'last_30d'
+      }
+    };
+    const cmdPerfRes = await send(createService({ fetchImpl: groqOkFetch(defaultPerf) }), env, '/v1/compile', {
+      method: 'POST',
+      body: { redactedText: 'my portfolio performance this week', answers: ['performance'] }
+    });
+    expect(cmdPerfRes.status).toBe(200);
+    await expect(cmdPerfRes.json()).resolves.toEqual({
+      output: { result: { ...defaultPerf.result, window: 'this_week' } }
+    });
+
+    const retryPerfFetch = jest.fn<typeof fetch>(async (_url, init) => {
+      const body = String(init?.body);
+      if (body.includes('"bread_help_select"')) {
+        return Response.json({
+          choices: [{ finish_reason: 'stop', message: { content: '{"kind":"action","cards":[]}' } }]
+        });
+      }
+      if (!body.includes('"help"')) {
+        return Response.json({ choices: [{ message: { content: JSON.stringify(defaultPerf) } }] });
+      }
+      return Response.json({ error: { code: 'json_validate_failed' } }, { status: 400 });
+    });
+    const retryPerfRes = await send(createService({ fetchImpl: retryPerfFetch }), env, '/v1/compile', {
+      method: 'POST',
+      body: {
+        redactedText: 'my portfolio performance this week',
+        helpContext: null,
+        answers: ['performance'],
+        snapshot
+      }
+    });
+    expect(retryPerfRes.status).toBe(200);
+    await expect(retryPerfRes.json()).resolves.toEqual({
+      output: { result: { ...defaultPerf.result, window: 'this_week' } }
+    });
+
+    // compileSnapshotOnly skips fetchImpl when remainingMs() <= 0 (refused on refusal, 504 on non-refused).
+    const { env: expiredEnv } = makeEnv();
+    let t1 = 0;
+    const refusedExpiredFetch = jest
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({ error: { code: 'json_validate_failed' } }, { status: 400 }));
+    const refusedExpiredRes = await send(
+      createService({ fetchImpl: refusedExpiredFetch, now: () => (t1++ === 0 ? 0 : 15_000) }),
+      expiredEnv,
+      '/v1/compile',
+      { method: 'POST', body: { redactedText: 'public', helpContext: null, snapshot } }
+    );
+    expect(refusedExpiredRes.status).toBe(200);
+    await expect(refusedExpiredRes.json()).resolves.toEqual({
+      output: { op: 'unsupported', reason: '', suggested_route: null }
+    });
+    expect(refusedExpiredFetch).toHaveBeenCalledTimes(1);
+
+    let t2 = 0;
+    const placeholderExpiredFetch = jest.fn<typeof fetch>().mockResolvedValueOnce(
+      Response.json({
+        choices: [{ message: { content: JSON.stringify({ result: { op: 'help', cards: ['bridge_what'] } }) } }]
+      })
+    );
+    const placeholderExpiredRes = await send(
+      createService({ fetchImpl: placeholderExpiredFetch, now: () => (t2++ === 0 ? 0 : 15_000) }),
+      expiredEnv,
+      '/v1/compile',
+      { method: 'POST', body: { redactedText: 'epoch', helpContext: null, snapshot } }
+    );
+    expect(placeholderExpiredRes.status).toBe(504);
+    expect(placeholderExpiredFetch).toHaveBeenCalledTimes(1);
   });
 
   it('offers the performance answer only to an app that says it can show one', async () => {

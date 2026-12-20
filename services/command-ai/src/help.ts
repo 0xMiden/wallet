@@ -267,7 +267,13 @@ const QUESTION =
   /\?|^\W*(?:(?:ok|okay|and|so|but|wait|hey|hi|then|also|well)[,\s]\W*)*(?:how|what|why|where|when|who|which|can|could|is|are|am|do|does|did|will|would|should|may|if|(?:what|how|who|where|when|why)s|(?:can|don|isn|aren|doesn|didn|won|shouldn|couldn|wouldn)t)\b|^\W*r\s+(?:my|u|you|your|they|these|those|this)\b/i;
 const PROBLEM =
   /\b(?:can'?t|cannot|won'?t|doesn'?t|didn'?t|isn'?t|not(?!\s+<(?:ADDR|CONTACT|AMT|FIAT_AMT|TOKEN)_\d+>)|nothing|stuck|fail\w*|error|missing|disappear\w*|gone|lost|zero|nol|cero|z[eé]ro|empty|wrong|help|restor\w*)\b|--|\bwhere(?:'s| is| did)?\s+my\s+(?:money|funds?|balance|tokens?|coins?|payment)\b|\b(?:balance|wallet|account)\s+(?:is\s+)?(?:way\s+)?(?:lower|less|smaller|dropped|shrunk)\b|\bshows?\s+<AMT_\d+>\s+balance\b|\bbalance\s+shows?\s+<AMT_\d+>/i;
-export const isQuestionOrProblem = (text: string): boolean => QUESTION.test(text) || PROBLEM.test(text);
+const NEGATED_VALUE = `(?:the\\s+)?(?:${[...CHOICES, 'that', 'this', 'it'].join('|')}|<(?:ADDR|CONTACT|AMT|FIAT_AMT|TOKEN)_\\d+>)(?:\\s+one)?`;
+const NEGATED_CHOICE = new RegExp(
+  `^\\W*(?:actually\\s+|no[,\\s]+)?(?:not\\s+${NEGATED_VALUE}|wrong\\s+one)(?:[,\\s]+(?:use|make\\s+it|change\\s+to)\\s+${NEGATED_VALUE})?\\W*$`,
+  'i'
+);
+const isProblem = (text: string): boolean => PROBLEM.test(text) && !NEGATED_CHOICE.test(text);
+export const isQuestionOrProblem = (text: string): boolean => QUESTION.test(text) || isProblem(text);
 // "lost", "down" or "not doing well" describe a performance question; only these report a problem with one.
 const STRONG_PROBLEM =
   /\b(?:error\w*|stuck|fail\w*|missing|disappear\w*|gone|wrong|broken|(?:can'?t|cannot|won'?t|doesn'?t|isn'?t|not) (?:load|show|open|update)\w*)\b|--/i;
@@ -327,17 +333,17 @@ export function needsSelection(op: unknown, text: string): boolean {
   if (op === 'unsupported') return !isUnsupportedCommand(text);
   // A balance or history request stays a query unless it reports a problem, such as a balance of zero.
   if (op === 'query_ledger') {
-    return PROBLEM.test(text) || ASSISTANT_CAPABILITY_Q.test(text) || BREAD_CAPABILITY_Q.test(text);
+    return isProblem(text) || ASSISTANT_CAPABILITY_Q.test(text) || BREAD_CAPABILITY_Q.test(text);
   }
   if (op === 'query_performance') return STRONG_PROBLEM.test(text) || HELP_MIXED.test(text);
   if (op === 'cancel') return QUESTION.test(text);
   // Any other command becomes help only when it is worded as a question or a problem report.
-  return ASKED_OPS.has(op) && (QUESTION.test(text) || PROBLEM.test(text));
+  return ASKED_OPS.has(op) && isQuestionOrProblem(text);
 }
 
 /** Whether a ledger query reads as a report of a problem, which a balance figure does not answer. */
 export const isLedgerProblem = (op: unknown, text: string): boolean =>
-  (op === 'query_ledger' && !QUESTION.test(text) && PROBLEM.test(text)) ||
+  (op === 'query_ledger' && !QUESTION.test(text) && isProblem(text)) ||
   (op === 'query_performance' && STRONG_PROBLEM.test(text));
 
 /** The selector's card ids, `null` to keep the router's action, or `undefined` for a reply it did not shape. */
