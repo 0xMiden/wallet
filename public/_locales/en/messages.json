@@ -1523,6 +1523,10 @@
     "message": "Coming soon",
     "englishSource": "Coming soon"
   },
+  "badgesStatSoon": {
+    "message": "Soon",
+    "englishSource": "Soon"
+  },
   "badgesEarnedFraction": {
     "message": "$earned$/$total$",
     "englishSource": "$earned$/$total$",
@@ -1559,6 +1563,14 @@
         "content": "$1"
       }
     }
+  },
+  "newBadge": {
+    "message": "New badge",
+    "englishSource": "New badge"
+  },
+  "viewMyBadges": {
+    "message": "View my badges",
+    "englishSource": "View my badges"
   },
   "badgeLockedLabel": {
     "message": "$badge$, locked",
@@ -2278,6 +2290,36 @@
   "youReceived": {
     "message": "You received",
     "englishSource": "You received"
+  },
+  "youSent": {
+    "message": "You sent",
+    "englishSource": "You sent"
+  },
+  "youBridged": {
+    "message": "You bridged",
+    "englishSource": "You bridged"
+  },
+  "bridgedToNetwork": {
+    "message": "to $network$",
+    "englishSource": "to $network$",
+    "placeholders": {
+      "network": {
+        "content": "$1"
+      }
+    }
+  },
+  "bridgeTrackedInActivity": {
+    "message": "Your funds have left Miden. Activity tracks them until they arrive on $network$.",
+    "englishSource": "Your funds have left Miden. Activity tracks them until they arrive on $network$.",
+    "placeholders": {
+      "network": {
+        "content": "$1"
+      }
+    }
+  },
+  "bridgeTrackedInActivityNoNetwork": {
+    "message": "Your funds have left Miden. Activity tracks them until they arrive.",
+    "englishSource": "Your funds have left Miden. Activity tracks them until they arrive."
   },
   "privateKey": {
     "message": "Private Key",
@@ -3529,8 +3571,8 @@
     "englishSource": "to"
   },
   "breadWalletDescription": {
-    "message": "Bread Wallet is a simple and secure way to manage your digital money privately.",
-    "englishSource": "Bread Wallet is a simple and secure way to manage your digital money privately."
+    "message": "Bread Wallet by Miden is a simple and secure way to manage your digital money privately.",
+    "englishSource": "Bread Wallet by Miden is a simple and secure way to manage your digital money privately."
   },
   "recoverYourAccount": {
     "message": "Recover your account",
@@ -9116,6 +9158,14 @@
   "bridgeInTitle": {
     "message": "Bridge in",
     "englishSource": "Bridge in"
+  },
+  "bridgeInBannerTitle": {
+    "message": "Bring your crypto to Miden",
+    "englishSource": "Bring your crypto to Miden"
+  },
+  "bridgeInBannerBody": {
+    "message": "From Ethereum, Bitcoin and more.",
+    "englishSource": "From Ethereum, Bitcoin and more."
   },
   "bridgeDepositTokensUnavailable": {
     "message": "The bridge's token list could not be loaded, so some tokens may be missing. Try again later.",

@@ -1523,6 +1523,10 @@
     "message": "Yakında",
     "englishSource": "Coming soon"
   },
+  "badgesStatSoon": {
+    "message": "Yakında",
+    "englishSource": "Soon"
+  },
   "badgesEarnedFraction": {
     "message": "$earned$/$total$",
     "englishSource": "$earned$/$total$",
@@ -1559,6 +1563,14 @@
         "content": "$1"
       }
     }
+  },
+  "newBadge": {
+    "message": "Yeni rozet",
+    "englishSource": "New badge"
+  },
+  "viewMyBadges": {
+    "message": "Rozetlerimi görüntüle",
+    "englishSource": "View my badges"
   },
   "badgeLockedLabel": {
     "message": "$badge$, kilitli",
@@ -2278,6 +2290,36 @@
   "youReceived": {
     "message": "Aldınız",
     "englishSource": "You received"
+  },
+  "youSent": {
+    "message": "Gönderdiniz",
+    "englishSource": "You sent"
+  },
+  "youBridged": {
+    "message": "Köprüyle aktardınız",
+    "englishSource": "You bridged"
+  },
+  "bridgedToNetwork": {
+    "message": "$network$ ağına",
+    "englishSource": "to $network$",
+    "placeholders": {
+      "network": {
+        "content": "$1"
+      }
+    }
+  },
+  "bridgeTrackedInActivity": {
+    "message": "Varlıklarınız Miden'den ayrıldı. Etkinlik, $network$ ağına ulaşana kadar onları takip eder.",
+    "englishSource": "Your funds have left Miden. Activity tracks them until they arrive on $network$.",
+    "placeholders": {
+      "network": {
+        "content": "$1"
+      }
+    }
+  },
+  "bridgeTrackedInActivityNoNetwork": {
+    "message": "Varlıklarınız Miden'den ayrıldı. Etkinlik, ulaşana kadar onları takip eder.",
+    "englishSource": "Your funds have left Miden. Activity tracks them until they arrive."
   },
   "privateKey": {
     "message": "Özel Anahtar",
@@ -3529,8 +3571,8 @@
     "englishSource": "to"
   },
   "breadWalletDescription": {
-    "message": "Bread Wallet, dijital paranızı gizlilik içinde yönetmenin basit ve güvenli bir yoludur.",
-    "englishSource": "Bread Wallet is a simple and secure way to manage your digital money privately."
+    "message": "Miden tarafından sunulan Bread Wallet, dijital paranızı gizlilik içinde yönetmenin basit ve güvenli bir yoludur.",
+    "englishSource": "Bread Wallet by Miden is a simple and secure way to manage your digital money privately."
   },
   "recoverYourAccount": {
     "message": "Hesabınızı geri alın",
@@ -9117,6 +9159,14 @@
   "bridgeInTitle": {
     "message": "Köprü",
     "englishSource": "Bridge in"
+  },
+  "bridgeInBannerTitle": {
+    "message": "Kripto varlıklarınızı Miden'e taşıyın",
+    "englishSource": "Bring your crypto to Miden"
+  },
+  "bridgeInBannerBody": {
+    "message": "Ethereum, Bitcoin ve daha fazlasından.",
+    "englishSource": "From Ethereum, Bitcoin and more."
   },
   "bridgeDepositTokensUnavailable": {
     "message": "Köprünün token listesi yüklenemedi, bu nedenle bazı tokenlar eksik olabilir. Daha sonra tekrar deneyin.",

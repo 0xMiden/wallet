@@ -1523,6 +1523,10 @@
     "message": "即将推出",
     "englishSource": "Coming soon"
   },
+  "badgesStatSoon": {
+    "message": "即将",
+    "englishSource": "Soon"
+  },
   "badgesEarnedFraction": {
     "message": "$earned$/$total$",
     "englishSource": "$earned$/$total$",
@@ -1559,6 +1563,14 @@
         "content": "$1"
       }
     }
+  },
+  "newBadge": {
+    "message": "新徽章",
+    "englishSource": "New badge"
+  },
+  "viewMyBadges": {
+    "message": "查看我的徽章",
+    "englishSource": "View my badges"
   },
   "badgeLockedLabel": {
     "message": "$badge$，未解锁",
@@ -2278,6 +2290,36 @@
   "youReceived": {
     "message": "您收到",
     "englishSource": "You received"
+  },
+  "youSent": {
+    "message": "您已发送",
+    "englishSource": "You sent"
+  },
+  "youBridged": {
+    "message": "您已跨链",
+    "englishSource": "You bridged"
+  },
+  "bridgedToNetwork": {
+    "message": "至 $network$",
+    "englishSource": "to $network$",
+    "placeholders": {
+      "network": {
+        "content": "$1"
+      }
+    }
+  },
+  "bridgeTrackedInActivity": {
+    "message": "您的资金已离开 Miden。活动会一直跟踪，直至抵达 $network$。",
+    "englishSource": "Your funds have left Miden. Activity tracks them until they arrive on $network$.",
+    "placeholders": {
+      "network": {
+        "content": "$1"
+      }
+    }
+  },
+  "bridgeTrackedInActivityNoNetwork": {
+    "message": "您的资金已离开 Miden。活动会一直跟踪，直至抵达。",
+    "englishSource": "Your funds have left Miden. Activity tracks them until they arrive."
   },
   "privateKey": {
     "message": "私钥",
@@ -3529,8 +3571,8 @@
     "englishSource": "to"
   },
   "breadWalletDescription": {
-    "message": "Bread Wallet 是一种简单且安全的方式，可让您私下管理您的数字货币。",
-    "englishSource": "Bread Wallet is a simple and secure way to manage your digital money privately."
+    "message": "Miden 推出的 Bread Wallet 是一种简单且安全的方式，可让您私下管理您的数字货币。",
+    "englishSource": "Bread Wallet by Miden is a simple and secure way to manage your digital money privately."
   },
   "recoverYourAccount": {
     "message": "找回您的账户",
@@ -9116,6 +9158,14 @@
   "bridgeInTitle": {
     "message": "桥接",
     "englishSource": "Bridge in"
+  },
+  "bridgeInBannerTitle": {
+    "message": "将您的加密资产转入 Miden",
+    "englishSource": "Bring your crypto to Miden"
+  },
+  "bridgeInBannerBody": {
+    "message": "支持 Ethereum、Bitcoin 等。",
+    "englishSource": "From Ethereum, Bitcoin and more."
   },
   "bridgeDepositTokensUnavailable": {
     "message": "无法加载桥接器的代币列表，因此可能存在部分代币缺失。请稍后重试。",
