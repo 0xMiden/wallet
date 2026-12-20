@@ -22,8 +22,10 @@ import {
   actsAloneCards,
   bareActionIntent,
   isLedgerProblem,
+  isQuestionOrProblem,
   isUnsupportedCommand,
   takeBackCards,
+  UNKNOWN,
   verifyAnswerVerdict
 } from './help';
 import {
@@ -619,6 +621,22 @@ async function isUnshapedReply(res: Response): Promise<boolean> {
   return isRecord(data) && isRecord(data.error) && data.error.code === 'json_validate_failed';
 }
 
+async function readCompiledObject(res: Response): Promise<Record<string, unknown>> {
+  const data: unknown = await res.json();
+  const content =
+    isRecord(data) && Array.isArray(data.choices) && isRecord(data.choices[0]) && isRecord(data.choices[0].message)
+      ? data.choices[0].message.content
+      : undefined;
+  if (typeof content !== 'string') {
+    throw compilationFailed();
+  }
+  const parsed: unknown = JSON.parse(content);
+  if (!isRecord(parsed)) {
+    throw compilationFailed();
+  }
+  return parsed;
+}
+
 function firstChoice(data: unknown): { content: unknown; finish_reason: unknown } | undefined {
   const choice = isRecord(data) && Array.isArray(data.choices) ? data.choices[0] : undefined;
   return isRecord(choice) && isRecord(choice.message)
@@ -735,6 +753,49 @@ async function handleCompile(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), COMMAND_AI_TIMEOUT_MS);
 
+  const compileSnapshotOnly = async (targetSnapshot: Record<string, unknown>): Promise<Response> => {
+    const retryRes = await fetchImpl(GROQ_ENDPOINT, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${apiKey}`
+      },
+      body: JSON.stringify({
+        model,
+        messages: [
+          { role: 'system', content: `${commandPrompt}\n\n${SNAPSHOT_RULES}` },
+          { role: 'user', content: JSON.stringify({ snapshot: targetSnapshot, utterance: redactedText }) }
+        ],
+        temperature: 0.1,
+        reasoning_effort: reasoningEffort,
+        include_reasoning: false,
+        max_completion_tokens: 512,
+        stream: false,
+        response_format: {
+          type: 'json_schema',
+          json_schema: {
+            name: 'bread_command_intent',
+            strict: true,
+            schema: performance ? withPerformance(COMMAND_AI_JSON_SCHEMA) : COMMAND_AI_JSON_SCHEMA
+          }
+        }
+      }),
+      signal: controller.signal
+    });
+    if (retryRes.status === 429) {
+      throw new HttpError(429, 'rate_limited', 'Too many requests. Try again later.', {
+        'Retry-After': RATE_LIMIT_RETRY_S
+      });
+    }
+    if (!retryRes.ok) {
+      if (await isUnshapedReply(retryRes)) return noCommand('refused');
+      throw compilationFailed();
+    }
+    const retryOutput = await readCompiledObject(retryRes);
+    if (keepsStaleId(retryOutput, targetSnapshot, redactedText)) return noCommand('declined');
+    return compiled(retryOutput, model);
+  };
+
   try {
     const res = await fetchImpl(GROQ_ENDPOINT, {
       method: 'POST',
@@ -779,37 +840,24 @@ async function handleCompile(
         'Retry-After': RATE_LIMIT_RETRY_S
       });
     }
-    // The app sends a typed clarification reply without its snapshot first, and sends the snapshot only after a
-    // reply. A short one like "public" can be impossible to shape, so that request says it found no command. A help
-    // question the router could not shape asks the card selector first.
+    // A snapshot-only request still fails with 502 if the provider cannot shape its reply. On a combined request,
+    // typed replies retry once on the snapshot-only command schema, imperative unsupported commands return refused
+    // immediately, and other replies fall back to the card selector.
     let refused = false;
     if (!res.ok) {
-      if (!snapshot && (await isUnshapedReply(res))) {
-        if (helpContext === undefined || isTypedReply(redactedText) || !needsSelection('unsupported', redactedText)) {
-          return noCommand('refused');
+      if (!(snapshot && helpContext === undefined) && (await isUnshapedReply(res))) {
+        if (helpContext === undefined) return noCommand('refused');
+        if (isTypedReply(redactedText)) {
+          return snapshot ? await compileSnapshotOnly(snapshot) : noCommand('refused');
         }
+        if (!needsSelection('unsupported', redactedText)) return noCommand('refused');
         refused = true;
       } else {
         throw compilationFailed();
       }
     }
 
-    let output: Record<string, unknown> = { result: NO_COMMAND };
-    if (!refused) {
-      const data: unknown = await res.json();
-      const content =
-        isRecord(data) && Array.isArray(data.choices) && isRecord(data.choices[0]) && isRecord(data.choices[0].message)
-          ? data.choices[0].message.content
-          : undefined;
-      if (typeof content !== 'string') {
-        throw compilationFailed();
-      }
-      const parsed: unknown = JSON.parse(content);
-      if (!isRecord(parsed)) {
-        throw compilationFailed();
-      }
-      output = parsed;
-    }
+    const output: Record<string, unknown> = refused ? { result: NO_COMMAND } : await readCompiledObject(res);
     if (snapshot && keepsStaleId(output, snapshot, redactedText)) return noCommand('declined');
     if (helpContext === undefined) return compiled(output, model);
 
@@ -839,7 +887,6 @@ async function handleCompile(
       !bareAction &&
       !unsupportedHelp &&
       !takeBack &&
-      !(snapshot && routed.op === 'unsupported') &&
       !isTypedReply(redactedText) &&
       needsSelection(routed.op, redactedText)
     ) {
@@ -856,19 +903,32 @@ async function handleCompile(
         effort: 'medium'
       });
       const ids = selectorPick(reply, dataset);
-      selector = ids === undefined ? 'failed' : ids === null ? 'action' : 'card';
+      const filteredIds =
+        snapshot && routed.op === 'unsupported' && !isQuestionOrProblem(redactedText) && Array.isArray(ids)
+          ? ids.filter(id => !UNKNOWN.has(id))
+          : ids;
+      const droppedUnknown = Array.isArray(ids) && Array.isArray(filteredIds) && filteredIds.length === 0;
+      const effectiveIds = droppedUnknown ? null : filteredIds;
+      selector = effectiveIds === undefined ? 'failed' : effectiveIds === null ? 'action' : 'card';
       // "my balance is zero" is no request for the balance: say what to do, not what it shows.
-      // A non-command unsupported reply that the selector left empty still falls back to not_covered.
+      // A non-command unsupported reply that the selector left empty still falls back to not_covered,
+      // except on non-question/non-problem combined requests where it stays unsupported.
       const cards =
         ids === null && isLedgerProblem(routed.op, redactedText)
           ? ['cannot_diagnose']
-          : !refused && ids === undefined && routed.op === 'unsupported'
+          : !refused &&
+              effectiveIds === undefined &&
+              routed.op === 'unsupported' &&
+              !(snapshot && !isQuestionOrProblem(redactedText))
             ? ['not_covered']
-            : ids;
+            : effectiveIds;
       if (cards) picked = { result: { op: 'help', cards } };
     }
     if (refused && selector !== 'card') return noCommand('refused');
     let help = answerHelp(picked, redactedText, dataset);
+    if (snapshot && help.trace.path === 'placeholder') {
+      return await compileSnapshotOnly(snapshot);
+    }
     if (selector) help = { ...help, trace: { ...help.trace, selector } };
     // The selector picks by card lines; this reads the exact text the user would get. A failed check serves the card.
     const served = help.selected[0];
