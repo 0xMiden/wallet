@@ -1,3 +1,5 @@
+import { isBurnerShieldEnabled } from 'lib/remote-config/values';
+
 export type ExtensionZone = 'private' | 'public';
 
 interface BadgeApi {
@@ -47,6 +49,7 @@ export class BadgeArbiter {
   }
 
   setTabZone(tabId: number | null, zone: ExtensionZone, makeActive = true): void {
+    if (!isBurnerShieldEnabled()) return;
     if (tabId === null || !Number.isSafeInteger(tabId) || tabId < 0) return;
     this.tabZones.set(tabId, zone);
     if (makeActive) this.activeTabId = tabId;
@@ -91,7 +94,8 @@ export class BadgeArbiter {
         return;
       }
 
-      const activeIsPublic = this.activeTabId !== null && this.tabZones.get(this.activeTabId) === 'public';
+      const activeIsPublic =
+        isBurnerShieldEnabled() && this.activeTabId !== null && this.tabZones.get(this.activeTabId) === 'public';
       if (activeIsPublic) {
         void primary.setBadgeText({ text: SHIELD_PUBLIC_BADGE_TEXT });
         void primary.setBadgeBackgroundColor?.({ color: SHIELD_PUBLIC_ZONE_COLOR });

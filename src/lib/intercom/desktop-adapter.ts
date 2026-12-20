@@ -12,6 +12,7 @@ import * as Actions from 'lib/miden/back/actions';
 import { shieldBackRouter } from 'lib/miden/back/shield-router';
 import { store, toFront } from 'lib/miden/back/store';
 import { onWalletStorageChanged } from 'lib/miden/storage-health';
+import { isBurnerShieldEnabled } from 'lib/remote-config/values';
 import { WalletMessageType, WalletRequest, WalletResponse } from 'lib/shared/types';
 
 import { processInProcessRequest } from './in-process-request-handler';
@@ -40,6 +41,7 @@ export class DesktopIntercomAdapter {
     store.map(toFront).watch(notifyStateUpdated);
     onWalletStorageChanged(notifyStateUpdated);
     shieldBackRouter.setBroadcast(state => {
+      if (!isBurnerShieldEnabled()) return;
       this.notifySubscribers({ type: WalletMessageType.ShieldTabStateUpdated, state });
     });
 

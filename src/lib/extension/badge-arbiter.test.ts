@@ -1,3 +1,8 @@
+const mockIsBurnerShieldEnabled = jest.fn(() => true);
+jest.mock('lib/remote-config/values', () => ({
+  isBurnerShieldEnabled: () => mockIsBurnerShieldEnabled()
+}));
+
 import { BadgeArbiter } from './badge-arbiter';
 
 describe('BadgeArbiter', () => {
@@ -7,6 +12,7 @@ describe('BadgeArbiter', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    mockIsBurnerShieldEnabled.mockReturnValue(true);
     (globalThis as any).chrome = {
       action: {
         setBadgeText: mockSetText,
@@ -91,5 +97,37 @@ describe('BadgeArbiter', () => {
     arbiter.setTabZone(10, 'private', false);
     arbiter.updateAlerts(0, false);
     expect(effectiveText(10)).toBe('');
+  });
+
+  it('never renders a Shield Public Zone indicator when features.burnerShield is disabled while preserving alerts', () => {
+    mockIsBurnerShieldEnabled.mockReturnValue(false);
+    const arbiter = new BadgeArbiter();
+    arbiter.setTabZone(42, 'public', true);
+    expect(mockSetText).not.toHaveBeenCalled();
+    expect(mockSetBg).not.toHaveBeenCalled();
+    expect(arbiter.getActiveZone()).toBe('private');
+
+    arbiter.updateAlerts(2, true);
+    expect(mockSetText).toHaveBeenCalledWith({ text: '2' });
+    expect(mockSetBg).toHaveBeenCalledWith({ color: '#DC2626' });
+
+    mockSetText.mockClear();
+    mockSetBg.mockClear();
+    arbiter.updateAlerts(0, false);
+    expect(mockSetText).toHaveBeenCalledWith({ text: '' });
+    expect(mockSetBg).not.toHaveBeenCalledWith({ color: '#4F46E5' });
+  });
+
+  it('stops drawing a previously recorded Public Zone badge if the flag flips to false', () => {
+    const arbiter = new BadgeArbiter();
+    arbiter.setTabZone(42, 'public', true);
+    expect(mockSetBg).toHaveBeenCalledWith({ color: '#4F46E5' });
+
+    mockSetText.mockClear();
+    mockSetBg.mockClear();
+    mockIsBurnerShieldEnabled.mockReturnValue(false);
+    arbiter.updateAlerts(0, false);
+    expect(mockSetText).toHaveBeenCalledWith({ text: '' });
+    expect(mockSetBg).not.toHaveBeenCalledWith({ color: '#4F46E5' });
   });
 });

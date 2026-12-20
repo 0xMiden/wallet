@@ -558,69 +558,156 @@ export const INJECTION_SCRIPT = `
   } catch (e) {
     window.midenWallet = midenWallet;
   }
+})();
+`;
 
+export const SHIELD_INJECTION_SCRIPT = `
+(function() {
   // Expose Burner Shield EIP-6963 EVM provider without touching window.ethereum.
-  if (!window.__breadShieldInjected) {
-    window.__breadShieldInjected = true;
-    const shieldInfo = Object.freeze({
-      uuid: '4c4f6b29-5f8d-490b-98c6-16f61f84d692',
-      name: 'Bread (Burner Shield)',
-      icon: 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="16" fill="%234F46E5"/><path d="M32 14L48 21V33C48 43 41 50 32 53C23 50 16 43 16 33V21L32 14Z" fill="%23FFFFFF"/></svg>',
-      rdns: 'io.miden.bread.shield'
-    });
-    const shieldEvents = new EventEmitter();
-    const shieldProvider = Object.freeze({
-      on: function(event, listener) {
-        return shieldEvents.on(event, listener);
-      },
-      removeListener: function(event, listener) {
-        shieldEvents.off(event, listener);
-      },
-      off: function(event, listener) {
-        shieldEvents.off(event, listener);
-      },
-      request: async function(args) {
-        const method = args && args.method;
-        if (typeof method !== 'string' || !method) {
-          throw new Error('Burner Shield request requires a method');
-        }
-        const res = await request({
-          __shield: true,
-          kind: 'rpc',
-          method: method,
-          params: args ? args.params : undefined
-        });
-        if (res && res.error) {
-          const err = new Error(res.error.message || 'Burner Shield error');
-          err.code = typeof res.error.code === 'number' ? res.error.code : 4900;
-          if (res.error.data !== undefined) err.data = res.error.data;
-          throw err;
-        }
-        return res ? res.result : undefined;
-      }
-    });
-    const announceShield = function() {
-      try {
-        if (typeof window.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
-          window.dispatchEvent(
-            new CustomEvent('eip6963:announceProvider', {
-              detail: Object.freeze({ info: shieldInfo, provider: shieldProvider })
-            })
-          );
-        }
-      } catch (e) {
-        // Ignore CustomEvent failure in restricted contexts
-      }
-    };
-    if (typeof window.addEventListener === 'function') {
-      window.addEventListener('eip6963:requestProvider', announceShield);
+  if (window.__breadShieldInjected) return;
+  window.__breadShieldInjected = true;
+
+  class ShieldEventEmitter {
+    constructor() {
+      this._events = {};
     }
-    window.__breadShieldDispatchEvent = function(event, args) {
-      if (typeof event === 'string') {
-        shieldEvents.emit.apply(shieldEvents, [event].concat(Array.isArray(args) ? args : []));
-      }
-    };
-    announceShield();
+    on(event, listener) {
+      if (!this._events[event]) this._events[event] = [];
+      this._events[event].push(listener);
+      return () => this.off(event, listener);
+    }
+    off(event, listener) {
+      if (!this._events[event]) return;
+      this._events[event] = this._events[event].filter(l => l !== listener);
+    }
+    emit(event, ...args) {
+      if (!this._events[event]) return;
+      this._events[event].slice().forEach(listener => {
+        try {
+          listener(...args);
+        } catch (e) {
+          console.error('[BreadShield] Error in ' + event + ' listener:', e);
+        }
+      });
+    }
   }
+
+  const shieldPending = new Map();
+  const shieldPrefix =
+    'sh_req_' +
+    Array.from(crypto.getRandomValues(new Uint8Array(8)), b => b.toString(16).padStart(2, '0')).join('') +
+    '_';
+  let shieldRequestId = 0;
+
+  function sendShieldToNative(type, payload, reqId) {
+    const message = { type, payload, reqId };
+    if (window.mobileApp && window.mobileApp.postMessage) {
+      window.mobileApp.postMessage(message);
+      return;
+    }
+    window.postMessage({ __midenNative: true, ...message }, '*');
+  }
+
+  const prevResponseHandler = window.__midenWalletResponse;
+  window.__midenWalletResponse = function(responseStr) {
+    try {
+      const response = typeof responseStr === 'string' ? JSON.parse(responseStr) : responseStr;
+      if (response && typeof response === 'object' && typeof response.reqId === 'string') {
+        const pending = shieldPending.get(response.reqId);
+        if (pending) {
+          shieldPending.delete(response.reqId);
+          if (response.type === 'MIDEN_PAGE_ERROR_RESPONSE' || response.error) {
+            const rawErr = response.error || response.payload || 'Burner Shield error';
+            const msg = typeof rawErr === 'string' ? rawErr : (rawErr && rawErr.message) || 'Burner Shield error';
+            const err = new Error(msg);
+            if (rawErr && typeof rawErr.code === 'number') err.code = rawErr.code;
+            pending.reject(err);
+          } else {
+            pending.resolve(response.payload);
+          }
+          return;
+        }
+      }
+    } catch (e) {
+      // Fall through to previous handler for non-shield or malformed payloads.
+    }
+    if (typeof prevResponseHandler === 'function') {
+      prevResponseHandler(responseStr);
+    }
+  };
+
+  function request(payload) {
+    return new Promise((resolve, reject) => {
+      const reqId = shieldPrefix + (++shieldRequestId);
+      shieldPending.set(reqId, { resolve, reject });
+      sendShieldToNative('MIDEN_PAGE_REQUEST', payload, reqId);
+      setTimeout(() => {
+        if (shieldPending.has(reqId)) {
+          shieldPending.delete(reqId);
+          reject(new Error('Request timeout'));
+        }
+      }, 300000);
+    });
+  }
+
+  const shieldInfo = Object.freeze({
+    uuid: '4c4f6b29-5f8d-490b-98c6-16f61f84d692',
+    name: 'Bread (Burner Shield)',
+    icon: 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="16" fill="%234F46E5"/><path d="M32 14L48 21V33C48 43 41 50 32 53C23 50 16 43 16 33V21L32 14Z" fill="%23FFFFFF"/></svg>',
+    rdns: 'io.miden.bread.shield'
+  });
+  const shieldEvents = new ShieldEventEmitter();
+  const shieldProvider = Object.freeze({
+    on: function(event, listener) {
+      return shieldEvents.on(event, listener);
+    },
+    removeListener: function(event, listener) {
+      shieldEvents.off(event, listener);
+    },
+    off: function(event, listener) {
+      shieldEvents.off(event, listener);
+    },
+    request: async function(args) {
+      const method = args && args.method;
+      if (typeof method !== 'string' || !method) {
+        throw new Error('Burner Shield request requires a method');
+      }
+      const res = await request({
+        __shield: true,
+        kind: 'rpc',
+        method: method,
+        params: args ? args.params : undefined
+      });
+      if (res && res.error) {
+        const err = new Error(res.error.message || 'Burner Shield error');
+        err.code = typeof res.error.code === 'number' ? res.error.code : 4900;
+        if (res.error.data !== undefined) err.data = res.error.data;
+        throw err;
+      }
+      return res ? res.result : undefined;
+    }
+  });
+  const announceShield = function() {
+    try {
+      if (typeof window.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
+        window.dispatchEvent(
+          new CustomEvent('eip6963:announceProvider', {
+            detail: Object.freeze({ info: shieldInfo, provider: shieldProvider })
+          })
+        );
+      }
+    } catch (e) {
+      // Ignore CustomEvent failure in restricted contexts
+    }
+  };
+  if (typeof window.addEventListener === 'function') {
+    window.addEventListener('eip6963:requestProvider', announceShield);
+  }
+  window.__breadShieldDispatchEvent = function(event, args) {
+    if (typeof event === 'string') {
+      shieldEvents.emit.apply(shieldEvents, [event].concat(Array.isArray(args) ? args : []));
+    }
+  };
+  announceShield();
 })();
 `;

@@ -39,6 +39,7 @@ async function waitForPendingConfirm(router: ShieldBackRouter) {
 
 jest.mock('lib/remote-config/values', () => ({
   ...jest.requireActual('lib/remote-config/values'),
+  isBurnerShieldEnabled: jest.fn(() => true),
   getRelayChain: jest.fn((chainId: number) => ({
     key: chainId === 42161 ? 'arbitrum' : 'base',
     chainId,
@@ -1968,6 +1969,119 @@ describe('ShieldBackRouter', () => {
     } finally {
       mobileMock.mockReturnValue(false);
       router.resetForTests();
+    }
+  });
+
+  it('fails closed with zero badge, storage, tab message, or broadcast side effects when disabled', async () => {
+    const broadcasts: ShieldTabStateSnapshot[] = [];
+    const sendTabMessage = jest.fn(async () => undefined);
+    const readRpc = jest.fn(async () => '0x1');
+    const storageGet = jest.fn(async () => ({}));
+    const storageSet = jest.fn(async () => undefined);
+    const storageRemove = jest.fn(async () => undefined);
+    const prevStorage = (browser as any).storage;
+    (browser as any).storage = {
+      session: { get: storageGet, set: storageSet, remove: storageRemove }
+    };
+    const setTabZoneSpy = jest.spyOn(extensionBadgeArbiter, 'setTabZone');
+    const removeTabSpy = jest.spyOn(extensionBadgeArbiter, 'removeTab');
+
+    const disabledRouter = new ShieldBackRouter({
+      isEnabled: () => false,
+      isUnlocked: () => true,
+      getActiveAccountPublicKey: () => 'pk-1',
+      readRpc,
+      broadcastState: s => broadcasts.push(s),
+      sendTabMessage
+    });
+
+    try {
+      await disabledRouter.ensureSessionHydrated();
+      disabledRouter.setSidePanelOpen(true);
+      disabledRouter.onTabActivated(42);
+      disabledRouter.onTabRemoved(42);
+      disabledRouter.resetSession();
+
+      expect(
+        await disabledRouter.handlePageRequest(
+          'https://app.uniswap.org',
+          { __shield: true, kind: 'rpc', method: 'eth_chainId' },
+          makePort(42, 0)
+        )
+      ).toEqual({ error: { code: 4100, message: 'Burner Shield is disabled' } });
+
+      await expect(disabledRouter.connectTabFromPanel('pk-1', 'https://app.uniswap.org', 8453)).rejects.toThrow(
+        'Burner Shield is disabled'
+      );
+      await expect(disabledRouter.switchChainFromPanel('pk-1', 'https://app.uniswap.org', 42161)).rejects.toThrow(
+        'Burner Shield is disabled'
+      );
+      await expect(disabledRouter.setModeFromPanel('pk-1', 'https://app.uniswap.org', 'oneshot')).rejects.toThrow(
+        'Burner Shield is disabled'
+      );
+      await expect(disabledRouter.submitInternalBatch('pk-1', 'https://app.uniswap.org', 8453, [])).rejects.toThrow(
+        'Burner Shield is disabled'
+      );
+      expect(disabledRouter.getActiveTabState()).toMatchObject({ origin: null, zone: 'private', pendingConfirm: null });
+      expect(setTabZoneSpy).not.toHaveBeenCalled();
+      expect(removeTabSpy).not.toHaveBeenCalled();
+      expect(sendTabMessage).not.toHaveBeenCalled();
+      expect(storageGet).not.toHaveBeenCalled();
+      expect(storageSet).not.toHaveBeenCalled();
+      expect(storageRemove).not.toHaveBeenCalled();
+      expect(broadcasts).toEqual([]);
+      expect(readRpc).not.toHaveBeenCalled();
+    } finally {
+      setTabZoneSpy.mockRestore();
+      removeTabSpy.mockRestore();
+      (browser as any).storage = prevStorage;
+      disabledRouter.resetForTests();
+    }
+  });
+
+  it('clears active state and removes session storage on true-to-false transition resetSession', async () => {
+    let enabled = true;
+    const sendTabMessage = jest.fn(async () => undefined);
+    const storageRemove = jest.fn(async () => undefined);
+    const prevStorage = (browser as any).storage;
+    (browser as any).storage = {
+      session: {
+        get: jest.fn(async () => ({})),
+        set: jest.fn(async () => undefined),
+        remove: storageRemove
+      }
+    };
+    const removeTabSpy = jest.spyOn(extensionBadgeArbiter, 'removeTab');
+
+    const toggleRouter = new ShieldBackRouter({
+      isEnabled: () => enabled,
+      isUnlocked: () => true,
+      getActiveAccountPublicKey: () => 'pk-1',
+      getOrCreateBurner: async (_pk, _orig, chainId) => makeBurner({ chainId }),
+      updateBurner: async (_pk, _orig, patch) => makeBurner(patch),
+      listBurners: async () => [],
+      sendTabMessage
+    });
+
+    try {
+      await toggleRouter.handlePageRequest(
+        'https://app.uniswap.org',
+        { __shield: true, kind: 'tab-active', title: 'Uniswap' },
+        makePort(77, 0)
+      );
+      await toggleRouter.connectTabFromPanel('pk-1', 'https://app.uniswap.org', 8453, 'sticky');
+      sendTabMessage.mockClear();
+
+      enabled = false;
+      toggleRouter.resetSession();
+
+      expect(removeTabSpy).toHaveBeenCalledWith(77);
+      expect(sendTabMessage).toHaveBeenCalledWith(77, { __shieldEvent: true, event: 'accountsChanged', args: [[]] });
+      expect(storageRemove).toHaveBeenCalledWith('shield_connected_origins_v1');
+    } finally {
+      removeTabSpy.mockRestore();
+      (browser as any).storage = prevStorage;
+      toggleRouter.resetForTests();
     }
   });
 });

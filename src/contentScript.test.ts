@@ -26,6 +26,7 @@ import { MidenMessageType } from 'lib/miden/types';
 const mockGetURL = jest.fn((path: string) => `chrome-extension://test/${path}`);
 const mockSendMessage = jest.fn();
 const mockGetManifest = jest.fn();
+const mockOnMessageAddListener = jest.fn();
 // Mutated per-test to flip the MV2/MV3 branch; read lazily by getManifest().
 let mockManifestVersion = 3;
 
@@ -33,7 +34,10 @@ jest.mock('webextension-polyfill', () => {
   const runtime = {
     getURL: mockGetURL,
     getManifest: mockGetManifest,
-    sendMessage: mockSendMessage
+    sendMessage: mockSendMessage,
+    onMessage: {
+      addListener: mockOnMessageAddListener
+    }
   };
   return { __esModule: true, default: { runtime }, runtime };
 });
@@ -66,7 +70,9 @@ jest.mock('lib/miden/types', () => ({
   __esModule: true,
   MidenMessageType: {
     PageRequest: 'MIDEN_PAGE_REQUEST',
-    PageResponse: 'MIDEN_PAGE_RESPONSE'
+    PageResponse: 'MIDEN_PAGE_RESPONSE',
+    ShieldEnabledRequest: 'MIDEN_SHIELD_ENABLED_REQUEST',
+    ShieldEnabledResponse: 'MIDEN_SHIELD_ENABLED_RESPONSE'
   }
 }));
 
@@ -112,7 +118,13 @@ beforeEach(() => {
   mockGetURL.mockReset().mockImplementation((path: string) => `chrome-extension://test/${path}`);
   mockGetManifest.mockReset().mockImplementation(() => ({ manifest_version: mockManifestVersion }));
   mockSendMessage.mockReset().mockResolvedValue(undefined);
-  mockRequest.mockReset().mockResolvedValue(undefined);
+  mockOnMessageAddListener.mockReset();
+  mockRequest.mockReset().mockImplementation(async (req: any) => {
+    if (req?.type === MidenMessageType.ShieldEnabledRequest) {
+      return { type: MidenMessageType.ShieldEnabledResponse, enabled: false };
+    }
+    return undefined;
+  });
   mockIntercomInstances.length = 0;
   MockIntercomClient.mockReset().mockImplementation(() => {
     const inst = { request: mockRequest };
@@ -231,11 +243,13 @@ describe('service-worker keep-alive loop', () => {
   it('logs and reschedules when the wakeup message itself rejects', async () => {
     mockSendMessage.mockRejectedValue(new Error('no sw'));
     load();
+    await flush();
+    MockIntercomClient.mockClear();
 
     await jest.advanceTimersByTimeAsync(10_000);
 
     expect(mockSendMessage).toHaveBeenCalledWith('wakeup');
-    // Failure happened before the ping, so intercom was never constructed.
+    // Failure happened before the ping, so intercom was never constructed on the wakeup tick.
     expect(MockIntercomClient).not.toHaveBeenCalled();
     expect(debugSpy).toHaveBeenCalledWith('Intercom connection corrupted', expect.any(Error));
     expect(jest.getTimerCount()).toBe(1);
@@ -246,16 +260,19 @@ describe('service-worker keep-alive loop', () => {
 describe('message listener filtering', () => {
   it('ignores messages whose source is not the current window', async () => {
     load();
+    await flush();
+    mockRequest.mockClear();
     handler()({ source: {}, data: { type: MidenPageMessageType.Request, payload: {}, reqId: '1' } });
     await flush();
 
-    expect(MockIntercomClient).not.toHaveBeenCalled();
     expect(mockRequest).not.toHaveBeenCalled();
     expect(postSpy).not.toHaveBeenCalled();
   });
 
   it('ignores same-window messages with no data', async () => {
     load();
+    await flush();
+    mockRequest.mockClear();
     handler()({ source: window, data: undefined, origin: 'https://dapp.example' });
     await flush();
 
@@ -265,6 +282,8 @@ describe('message listener filtering', () => {
 
   it('ignores same-window messages that are not page requests', async () => {
     load();
+    await flush();
+    mockRequest.mockClear();
     handler()({ source: window, data: { type: 'SOMETHING_ELSE' }, origin: 'https://dapp.example' });
     await flush();
 
@@ -331,6 +350,8 @@ describe('page request proxying', () => {
   it('reuses a single intercom client across multiple requests', async () => {
     mockRequest.mockResolvedValue({ type: MidenMessageType.PageResponse, payload: 1 });
     load();
+    await flush();
+    mockRequest.mockClear();
 
     handler()(requestEvent({ reqId: 'a' }));
     handler()(requestEvent({ reqId: 'b' }));
@@ -376,10 +397,80 @@ describe('response target-origin guarding', () => {
   });
 });
 
-describe('__shield non-RPC page payload filtering', () => {
-  it('rejects page-posted non-RPC __shield payloads with ErrorResponse without calling intercom', async () => {
-    load();
+describe('__shield fail-closed gating and page payload filtering', () => {
+  it('injects nothing, attaches no Shield listeners, and ignores __shield requests when disabled', async () => {
+    const winAddSpy = window.addEventListener as jest.Mock;
+    const docAddSpy = jest.spyOn(document, 'addEventListener');
+    mockRequest.mockImplementation(async (req: any) => {
+      if (req?.type === MidenMessageType.ShieldEnabledRequest) {
+        return { type: MidenMessageType.ShieldEnabledResponse, enabled: false };
+      }
+      return undefined;
+    });
 
+    load();
+    await flush();
+    mockRequest.mockClear();
+
+    expect(mockGetURL).not.toHaveBeenCalledWith('addShieldToWindow.js');
+    expect(document.querySelectorAll('script[src*="addShieldToWindow.js"]')).toHaveLength(0);
+    expect(mockOnMessageAddListener).not.toHaveBeenCalled();
+    expect(winAddSpy.mock.calls.some(([type]) => ['pageshow', 'popstate', 'focus'].includes(type))).toBe(false);
+    expect(docAddSpy.mock.calls.some(([type]) => ['DOMContentLoaded', 'visibilitychange'].includes(type))).toBe(false);
+
+    handler()(
+      requestEvent({
+        reqId: 'shield-rpc-off',
+        origin: 'https://dapp.example',
+        payload: { __shield: true, kind: 'rpc', method: 'eth_chainId' }
+      })
+    );
+    await flush();
+
+    expect(mockRequest).not.toHaveBeenCalled();
+    expect(postSpy).not.toHaveBeenCalled();
+  });
+
+  it('fails closed when the enabled probe errors or returns a non-boolean', async () => {
+    mockRequest.mockRejectedValueOnce(new Error('sw unavailable'));
+    load();
+    await flush();
+    expect(mockGetURL).not.toHaveBeenCalledWith('addShieldToWindow.js');
+    expect(mockOnMessageAddListener).not.toHaveBeenCalled();
+
+    mockGetURL.mockClear();
+    mockRequest.mockResolvedValueOnce({ type: MidenMessageType.ShieldEnabledResponse, enabled: 'true' });
+    load();
+    await flush();
+    expect(mockGetURL).not.toHaveBeenCalledWith('addShieldToWindow.js');
+    expect(mockOnMessageAddListener).not.toHaveBeenCalled();
+  });
+
+  it('injects addShieldToWindow.js, attaches listeners, and rejects non-RPC __shield payloads when enabled', async () => {
+    const winAddSpy = window.addEventListener as jest.Mock;
+    const docAddSpy = jest.spyOn(document, 'addEventListener');
+    mockRequest.mockImplementation(async (req: any) => {
+      if (req?.type === MidenMessageType.ShieldEnabledRequest) {
+        return { type: MidenMessageType.ShieldEnabledResponse, enabled: true };
+      }
+      return undefined;
+    });
+
+    load();
+    await flush();
+
+    expect(mockGetURL).toHaveBeenCalledWith('addShieldToWindow.js');
+    expect(mockOnMessageAddListener).toHaveBeenCalledTimes(1);
+    expect(winAddSpy.mock.calls.some(([type]) => type === 'pageshow')).toBe(true);
+    expect(docAddSpy.mock.calls.some(([type]) => type === 'DOMContentLoaded')).toBe(true);
+    expect(mockRequest).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: MidenMessageType.PageRequest,
+        payload: expect.objectContaining({ __shield: true, kind: 'tab-active' })
+      })
+    );
+
+    mockRequest.mockClear();
     handler()(
       requestEvent({
         reqId: 'spoof-tab-active',
@@ -399,9 +490,15 @@ describe('__shield non-RPC page payload filtering', () => {
     );
   });
 
-  it('posts ErrorResponse for __shield RPC non-PageResponse while keeping non-shield quiet and suppressing null origin', async () => {
-    mockRequest.mockResolvedValue(undefined);
+  it('posts ErrorResponse for __shield RPC non-PageResponse while keeping non-shield quiet and suppressing null origin when enabled', async () => {
+    mockRequest.mockImplementation(async (req: any) => {
+      if (req?.type === MidenMessageType.ShieldEnabledRequest) {
+        return { type: MidenMessageType.ShieldEnabledResponse, enabled: true };
+      }
+      return undefined;
+    });
     load();
+    await flush();
 
     handler()(
       requestEvent({

@@ -4,6 +4,7 @@
 
 - [FIX][all] Send command assistant clarification follow-ups in a single combined request with fallback and safety-card protections (#2507).
 - [FEAT][all] Add fail-closed `features.burnerShield` remote-config switch, disabled by default (#2658).
+- [FEAT][all] Add Burner Shield background router, isolated page and WebView bridge providers, extension badge arbiter, and frontend tab hooks gated behind `features.burnerShield` (#2670).
 - [FIX][all] Report the existing closed `oneClickQuoteFailure` category on Deposit NEAR Intents `oneClickQuoteUnavailable` notices to match the Receive inline quote warning.
 - [FIX][all] Refuse to propose, prove, or submit a Red Packet reclaim when every input note was already spent or invalid instead of submitting an empty transaction and paying its fee.
 - [FEAT][all] Add Burner Shield execution engine: vault burner management, EIP-1193 provider, ERC-7821 multicall, bridged funding, sweep, idle alerts, and recovery scanner (#2658).

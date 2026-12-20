@@ -5,6 +5,11 @@
  * store wrapper then dereferences (the exact drift this module exists to end).
  */
 
+const mockIsBurnerShieldEnabled = jest.fn(() => true);
+jest.mock('lib/remote-config/values', () => ({
+  isBurnerShieldEnabled: () => mockIsBurnerShieldEnabled()
+}));
+
 import { shieldBackRouter } from 'lib/miden/back/shield-router';
 import type { ClaimPacketSecretBundle } from 'lib/miden/claim-links/types';
 import {
@@ -240,6 +245,7 @@ jest.mock('lib/miden/back/transaction-processor', () => ({
 describe('processInProcessRequest', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockIsBurnerShieldEnabled.mockReturnValue(true);
   });
 
   it.each(['MobileIntercomAdapter', 'DesktopIntercomAdapter'])(
@@ -1097,5 +1103,121 @@ describe('processInProcessRequest', () => {
       retSpy.mockRestore();
       updSpy.mockRestore();
     }
+  });
+
+  it('fails closed on every Shield*Request when features.burnerShield is disabled', async () => {
+    mockIsBurnerShieldEnabled.mockReturnValue(false);
+    const shieldReqs: WalletRequest[] = [
+      {
+        type: WalletMessageType.ShieldGetOrCreateBurnerRequest,
+        accountPublicKey: 'pk1',
+        origin: 'https://app.uniswap.org',
+        chainId: 8453
+      },
+      {
+        type: WalletMessageType.ShieldRotateBurnerRequest,
+        accountPublicKey: 'pk1',
+        origin: 'https://app.uniswap.org',
+        chainId: 8453
+      },
+      {
+        type: WalletMessageType.ShieldRetireBurnerRequest,
+        accountPublicKey: 'pk1',
+        origin: 'https://app.uniswap.org'
+      },
+      { type: WalletMessageType.ShieldListBurnersRequest, accountPublicKey: 'pk1' },
+      {
+        type: WalletMessageType.ShieldUpdateBurnerRequest,
+        accountPublicKey: 'pk1',
+        origin: 'https://app.uniswap.org',
+        patch: { dirtyApprovals: true }
+      },
+      {
+        type: WalletMessageType.ShieldDerivePreviewRequest,
+        accountPublicKey: 'pk1',
+        startSiteIndex: 0,
+        siteCount: 1,
+        epochsPerSite: 1
+      },
+      {
+        type: WalletMessageType.ShieldSignEvmOpRequest,
+        accountPublicKey: 'pk1',
+        origin: 'https://app.uniswap.org',
+        chainId: 8453,
+        request: { op: 'authorization', chainId: 8453, nonce: 0 }
+      },
+      {
+        type: WalletMessageType.ShieldSignPersonalMessageRequest,
+        accountPublicKey: 'pk1',
+        origin: 'https://app.uniswap.org',
+        message: '0x1234'
+      },
+      {
+        type: WalletMessageType.ShieldSignTypedDataRequest,
+        accountPublicKey: 'pk1',
+        origin: 'https://app.uniswap.org',
+        chainId: 8453,
+        typedData: {}
+      },
+      { type: WalletMessageType.ShieldGetTransitRingStatusRequest, accountPublicKey: 'pk1' },
+      { type: WalletMessageType.ShieldEnsureTransitRingRequest, accountPublicKey: 'pk1' },
+      { type: WalletMessageType.ShieldResolveConfirmRequest, confirmId: 'c1', approved: true },
+      { type: WalletMessageType.ShieldGetPendingConfirmRequest, confirmId: 'c1' },
+      {
+        type: WalletMessageType.ShieldConnectTabRequest,
+        accountPublicKey: 'pk1',
+        origin: 'https://app.uniswap.org',
+        chainId: 8453
+      },
+      { type: WalletMessageType.ShieldDisconnectTabRequest, origin: 'https://app.uniswap.org' },
+      {
+        type: WalletMessageType.ShieldSwitchChainRequest,
+        accountPublicKey: 'pk1',
+        origin: 'https://app.uniswap.org',
+        chainId: 42161
+      },
+      {
+        type: WalletMessageType.ShieldSetModeRequest,
+        accountPublicKey: 'pk1',
+        origin: 'https://app.uniswap.org',
+        mode: 'oneshot'
+      },
+      {
+        type: WalletMessageType.ShieldSubmitInternalBatchRequest,
+        accountPublicKey: 'pk1',
+        origin: 'https://app.uniswap.org',
+        chainId: 8453,
+        calls: []
+      }
+    ];
+
+    for (const req of shieldReqs) {
+      await expect(processInProcessRequest(req, 'MobileIntercomAdapter')).rejects.toThrow('Burner Shield is disabled');
+    }
+
+    const activeState = await processInProcessRequest(
+      { type: WalletMessageType.ShieldGetActiveTabStateRequest },
+      'MobileIntercomAdapter'
+    );
+    expect(activeState).toEqual({
+      type: WalletMessageType.ShieldGetActiveTabStateResponse,
+      state: {
+        tabId: null,
+        origin: null,
+        zone: 'private',
+        chainId: 8453,
+        burner: null,
+        pendingConfirm: null
+      }
+    });
+
+    const sidePanelRes = await processInProcessRequest(
+      { type: WalletMessageType.ShieldSetSidePanelOpenRequest, open: true },
+      'MobileIntercomAdapter'
+    );
+    expect(sidePanelRes).toEqual({ type: WalletMessageType.ShieldSetSidePanelOpenResponse });
+    expect(mockShieldGetOrCreateBurner).not.toHaveBeenCalled();
+    expect(mockShieldListBurners).not.toHaveBeenCalled();
+    expect(mockShieldSignEvmOp).not.toHaveBeenCalled();
   });
 });

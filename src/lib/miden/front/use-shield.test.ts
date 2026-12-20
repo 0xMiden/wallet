@@ -12,6 +12,11 @@ import {
   useShieldTabState
 } from './use-shield';
 
+const mockUseBurnerShieldEnabled = jest.fn(() => true);
+jest.mock('lib/remote-config/use-feature-availability', () => ({
+  useBurnerShieldEnabled: () => mockUseBurnerShieldEnabled()
+}));
+
 const mockScanInventory = jest.fn();
 jest.mock('lib/shield/sweep', () => ({
   scanBurnerInventory: (...args: unknown[]) => mockScanInventory(...args)
@@ -50,6 +55,7 @@ describe('useShieldTabState', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    mockUseBurnerShieldEnabled.mockReturnValue(true);
     subscribeHandlers.length = 0;
     const baseSnap: ShieldTabStateSnapshot = {
       tabId: 10,
@@ -403,5 +409,64 @@ describe('useShieldTabState', () => {
     rerender({ address: BURNER_B, chainId: 1 });
     expect(result.current.loading).toBe(true);
     expect(result.current.usdcBaseUnits).toBe(0n);
+  });
+
+  it('performs zero intercom calls, subscriptions, or balance scans when features.burnerShield is disabled', async () => {
+    mockUseBurnerShieldEnabled.mockReturnValue(false);
+    const { result, unmount } = renderHook(() => useShieldTabState({ isSidePanel: true }));
+    expect(result.current.isReady).toBe(false);
+    expect(result.current.state.zone).toBe('private');
+    expect(result.current.state.origin).toBeNull();
+    expect(storeActions.shieldGetActiveTabState).not.toHaveBeenCalled();
+    expect(storeActions.shieldSetSidePanelOpen).not.toHaveBeenCalled();
+    expect(getIntercom).not.toHaveBeenCalled();
+
+    await expect(result.current.actions.connectTab('https://app.uniswap.org', 8453)).rejects.toThrow(
+      'Burner Shield is disabled'
+    );
+    await expect(result.current.actions.disconnectTab('https://app.uniswap.org')).rejects.toThrow(
+      'Burner Shield is disabled'
+    );
+    await expect(result.current.actions.switchChain('https://app.uniswap.org', 42161)).rejects.toThrow(
+      'Burner Shield is disabled'
+    );
+    await expect(result.current.actions.setMode('https://app.uniswap.org', 'oneshot')).rejects.toThrow(
+      'Burner Shield is disabled'
+    );
+    await expect(result.current.actions.rotateBurner('https://app.uniswap.org')).rejects.toThrow(
+      'Burner Shield is disabled'
+    );
+    await expect(result.current.actions.retireBurner('https://app.uniswap.org')).rejects.toThrow(
+      'Burner Shield is disabled'
+    );
+    await expect(result.current.actions.updateBurner('https://app.uniswap.org', { dirtyApprovals: true })).rejects.toThrow(
+      'Burner Shield is disabled'
+    );
+    await expect(result.current.actions.listBurners()).rejects.toThrow('Burner Shield is disabled');
+    await expect(result.current.actions.resolveConfirm('id-1', true)).rejects.toThrow('Burner Shield is disabled');
+    await expect(result.current.actions.getPendingConfirm('id-1')).rejects.toThrow('Burner Shield is disabled');
+    await expect(result.current.actions.previewAddresses(0, 1, 1)).rejects.toThrow('Burner Shield is disabled');
+    await expect(result.current.actions.getTransitRingStatus()).rejects.toThrow('Burner Shield is disabled');
+    await expect(result.current.actions.ensureTransitRing()).rejects.toThrow('Burner Shield is disabled');
+    await expect(result.current.actions.submitInternalBatch('https://app.uniswap.org', 8453, [])).rejects.toThrow(
+      'Burner Shield is disabled'
+    );
+    await act(async () => {
+      await result.current.actions.refreshState();
+    });
+
+    expect(storeActions.shieldConnectTab).not.toHaveBeenCalled();
+    expect(storeActions.shieldDisconnectTab).not.toHaveBeenCalled();
+    expect(storeActions.shieldGetActiveTabState).not.toHaveBeenCalled();
+    expect(storeActions.shieldSetSidePanelOpen).not.toHaveBeenCalled();
+    unmount();
+    expect(storeActions.shieldSetSidePanelOpen).not.toHaveBeenCalled();
+
+    const { result: balResult } = renderHook(() => useShieldBurnerBalances(BURNER_ADDR, 8453));
+    expect(balResult.current.loading).toBe(false);
+    expect(balResult.current.usdcBaseUnits).toBe(0n);
+    expect(balResult.current.nativeWei).toBe(0n);
+    act(() => balResult.current.refresh());
+    expect(mockScanInventory).not.toHaveBeenCalled();
   });
 });

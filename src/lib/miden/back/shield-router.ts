@@ -9,6 +9,7 @@ import { store } from 'lib/miden/back/store';
 import type { IShieldBurner, ShieldBurnerMode } from 'lib/miden/db/types';
 import { normalizeShieldOrigin } from 'lib/miden/shield-key/derive';
 import { isMobile } from 'lib/platform';
+import { isBurnerShieldEnabled } from 'lib/remote-config/values';
 import { WalletStatus, type RelaySignRequest } from 'lib/shared/types';
 import {
   isShieldPagePayload,
@@ -66,6 +67,7 @@ interface PendingConfirmEntry {
 }
 
 export interface ShieldRouterDeps {
+  isEnabled: () => boolean;
   isUnlocked: () => boolean;
   getActiveAccountPublicKey: () => string | null;
   getOrCreateBurner: typeof Actions.shieldGetOrCreateBurner;
@@ -83,6 +85,17 @@ export interface ShieldRouterDeps {
   sendTabMessage: (tabId: number, envelope: ShieldPushEventEnvelope) => Promise<void>;
   openFallbackConfirmWindow: (confirmId: string) => Promise<void>;
   hasActiveSidePanel: () => boolean;
+}
+
+export function createDisabledShieldSnapshot(): ShieldTabStateSnapshot {
+  return {
+    tabId: null,
+    origin: null,
+    zone: 'private',
+    chainId: SHIELD_DEFAULT_CHAIN_ID,
+    burner: null,
+    pendingConfirm: null
+  };
 }
 
 const CONFIRM_TIMEOUT_MS = 5 * 60_000;
@@ -263,6 +276,7 @@ export class ShieldBackRouter {
   }
 
   setActiveMobileSession(sessionId: string | null): void {
+    if (!this.deps().isEnabled()) return;
     this.activeMobileSessionId = sessionId;
     this.emitSnapshot(this.buildSnapshot());
   }
@@ -272,6 +286,7 @@ export class ShieldBackRouter {
   }
 
   ensureSessionHydrated(): Promise<void> {
+    if (!this.deps().isEnabled()) return Promise.resolve();
     return this.loadConnectedOrigins();
   }
 
@@ -327,6 +342,7 @@ export class ShieldBackRouter {
   }
 
   private persistConnectedOrigins(): void {
+    if (!this.deps().isEnabled()) return;
     try {
       const sess = (
         browser as unknown as {
@@ -361,6 +377,7 @@ export class ShieldBackRouter {
 
   private deps(): ShieldRouterDeps {
     return {
+      isEnabled: isBurnerShieldEnabled,
       isUnlocked: () => store.getState().status === WalletStatus.Ready,
       getActiveAccountPublicKey: () => store.getState().currentAccount?.publicKey ?? null,
       getOrCreateBurner: Actions.shieldGetOrCreateBurner,
@@ -438,6 +455,7 @@ export class ShieldBackRouter {
   }
 
   setSidePanelOpen(open: boolean, port?: Runtime.Port): void {
+    if (!this.deps().isEnabled()) return;
     if (port) {
       if (open) {
         this.sidePanelPorts.add(port);
@@ -456,6 +474,7 @@ export class ShieldBackRouter {
   }
 
   onTabActivated(tabId: number): void {
+    if (!this.deps().isEnabled()) return;
     if (!Number.isSafeInteger(tabId) || tabId < 0) return;
     this.lastTabActivationSeq += 1;
     this.activeTabId = tabId;
@@ -465,6 +484,7 @@ export class ShieldBackRouter {
   }
 
   onTabRemoved(tabId: number): void {
+    if (!this.deps().isEnabled()) return;
     this.bumpTabSeq(tabId);
     this.lastTabActivationSeq += 1;
     const removed = this.tabsById.get(tabId);
@@ -483,6 +503,7 @@ export class ShieldBackRouter {
   }
 
   onMobileSessionClosed(sessionId: string): void {
+    if (!this.deps().isEnabled()) return;
     const mKey = this.resolveMobileKey(sessionId);
     this.bumpMobileSeq(mKey);
     this.lastMobileActivationSeq += 1;
@@ -502,10 +523,12 @@ export class ShieldBackRouter {
   }
 
   getActiveTabState(): ShieldTabStateSnapshot {
+    if (!this.deps().isEnabled()) return createDisabledShieldSnapshot();
     return this.buildSnapshot();
   }
 
   getPendingConfirm(confirmId: string): ShieldPendingConfirmView | null {
+    if (!this.deps().isEnabled()) return null;
     return this.pendingConfirms.get(confirmId)?.view ?? null;
   }
 
@@ -514,6 +537,7 @@ export class ShieldBackRouter {
     approved: boolean,
     clampedCalls?: Array<{ to: Address; value: string; data: Hex }>
   ): boolean {
+    if (!this.deps().isEnabled()) return false;
     const pending = this.pendingConfirms.get(confirmId);
     if (!pending) return false;
     const parsedClamped: BatchCall[] | undefined = clampedCalls?.map(c => ({
@@ -529,8 +553,10 @@ export class ShieldBackRouter {
   }
 
   private emitSnapshot(snap: ShieldTabStateSnapshot): void {
+    const d = this.deps();
+    if (!d.isEnabled()) return;
     try {
-      this.deps().broadcastState(snap);
+      d.broadcastState(snap);
     } catch {
       // Non-fatal
     }
@@ -795,6 +821,9 @@ export class ShieldBackRouter {
     mode: ShieldBurnerMode = 'sticky'
   ): Promise<ShieldTabStateSnapshot> {
     const d = this.deps();
+    if (!d.isEnabled()) {
+      throw new ShieldProviderRpcError(4100, 'Burner Shield is disabled');
+    }
     const activePk = this.getActiveUnlockedAccount(d);
     if (!activePk || activePk !== accountPublicKey) {
       throw new ShieldProviderRpcError(4100, 'Burner Shield account is locked or inactive');
@@ -847,6 +876,9 @@ export class ShieldBackRouter {
   }
 
   async disconnectTabFromPanel(rawOrigin: string): Promise<ShieldTabStateSnapshot> {
+    if (!this.deps().isEnabled()) {
+      return createDisabledShieldSnapshot();
+    }
     const origin = normalizeShieldOrigin(rawOrigin);
     await this.loadConnectedOrigins();
     const d = this.deps();
@@ -909,6 +941,9 @@ export class ShieldBackRouter {
     chainId: number
   ): Promise<ShieldTabStateSnapshot> {
     const d = this.deps();
+    if (!d.isEnabled()) {
+      throw new ShieldProviderRpcError(4100, 'Burner Shield is disabled');
+    }
     const activePk = this.getActiveUnlockedAccount(d);
     if (!activePk || activePk !== accountPublicKey) {
       throw new ShieldProviderRpcError(4100, 'Burner Shield account is locked or inactive');
@@ -936,6 +971,9 @@ export class ShieldBackRouter {
     mode: ShieldBurnerMode
   ): Promise<ShieldTabStateSnapshot> {
     const d = this.deps();
+    if (!d.isEnabled()) {
+      throw new ShieldProviderRpcError(4100, 'Burner Shield is disabled');
+    }
     const activePk = this.getActiveUnlockedAccount(d);
     if (!activePk || activePk !== accountPublicKey) {
       throw new ShieldProviderRpcError(4100, 'Burner Shield account is locked or inactive');
@@ -960,6 +998,7 @@ export class ShieldBackRouter {
   }
 
   onBurnerRotated(accountPublicKey: string, rawOrigin: string, burner: IShieldBurner): void | Promise<void> {
+    if (!this.deps().isEnabled()) return;
     if (!this.sessionHydrated) {
       return this.loadConnectedOrigins().then(() => this.applyBurnerRotated(accountPublicKey, rawOrigin, burner));
     }
@@ -990,6 +1029,7 @@ export class ShieldBackRouter {
   }
 
   onBurnerUpdated(accountPublicKey: string, rawOrigin: string, burner: IShieldBurner): void | Promise<void> {
+    if (!this.deps().isEnabled()) return;
     if (!this.sessionHydrated) {
       return this.loadConnectedOrigins().then(() => this.applyBurnerUpdated(accountPublicKey, rawOrigin, burner));
     }
@@ -1038,6 +1078,7 @@ export class ShieldBackRouter {
   }
 
   onBurnerRetired(accountPublicKey: string, rawOrigin: string): void | Promise<void> {
+    if (!this.deps().isEnabled()) return;
     if (!this.sessionHydrated) {
       return this.loadConnectedOrigins().then(() => this.applyBurnerRetired(accountPublicKey, rawOrigin));
     }
@@ -1075,6 +1116,10 @@ export class ShieldBackRouter {
     calls: Array<{ to: Address; value: string; data: Hex }>,
     target?: { siteIndex: number; epoch: number }
   ): Promise<{ jobId: Hex; txHash: Hex }> {
+    const d = this.deps();
+    if (!d.isEnabled()) {
+      throw new ShieldProviderRpcError(4100, 'Burner Shield is disabled');
+    }
     const origin = target && rawOrigin.startsWith('recovered://') ? rawOrigin : normalizeShieldOrigin(rawOrigin);
     if (!isShieldSupportedChain(chainId)) {
       throw new ShieldProviderRpcError(4902, `Unsupported Shield chain ${chainId}`);
@@ -1084,7 +1129,6 @@ export class ShieldBackRouter {
       value: BigInt(c.value || '0'),
       data: c.data
     }));
-    const d = this.deps();
     if (target) {
       const previews = await d.previewAddresses(accountPublicKey, target.siteIndex, 1, 1, target.epoch);
       const derivedSlot = previews.find(p => p.siteIndex === target.siteIndex && p.epoch === target.epoch);
@@ -1171,11 +1215,14 @@ export class ShieldBackRouter {
     port?: Runtime.Port,
     _sessionId?: string
   ): Promise<unknown> {
+    const d = this.deps();
+    if (!d.isEnabled()) {
+      return { error: { code: 4100, message: 'Burner Shield is disabled' } };
+    }
     const tabId = port?.sender?.tab?.id ?? null;
     const isTopFrame = port?.sender?.frameId === undefined || port.sender.frameId === 0;
     const isMobileSessionCtx = tabId === null && (isMobile() || Boolean(_sessionId));
     const mKey = this.resolveMobileKey(_sessionId);
-    const d = this.deps();
 
     let origin: string;
     try {
@@ -1448,13 +1495,29 @@ export class ShieldBackRouter {
 
   resetSession(): void {
     const d = this.deps();
+    const enabled = d.isEnabled();
+    const hasTrackedState =
+      this.tabsById.size > 0 ||
+      this.mobileSessions.size > 0 ||
+      this.providers.size > 0 ||
+      this.connectedOrigins.size > 0 ||
+      this.pendingConfirms.size > 0 ||
+      this.sessionHydrated ||
+      this.pendingOriginDeltas.length > 0;
+    if (!enabled && !hasTrackedState) {
+      return;
+    }
     const publicMobileOrigins = new Set<string>();
     for (const tab of this.tabsById.values()) {
       const wasPublic = tab.zone === 'public';
       tab.zone = 'private';
       tab.burner = null;
       tab.chainId = SHIELD_DEFAULT_CHAIN_ID;
-      extensionBadgeArbiter.setTabZone(tab.tabId, 'private', tab.tabId === this.activeTabId);
+      if (enabled) {
+        extensionBadgeArbiter.setTabZone(tab.tabId, 'private', tab.tabId === this.activeTabId);
+      } else {
+        extensionBadgeArbiter.removeTab(tab.tabId);
+      }
       if (wasPublic) {
         void d.sendTabMessage(tab.tabId, { __shieldEvent: true, event: 'accountsChanged', args: [[]] });
       }
@@ -1487,11 +1550,46 @@ export class ShieldBackRouter {
       }
     }
     this.providers.clear();
+    const hadConnectedOrigins = this.connectedOrigins.size > 0;
     this.connectedOrigins.clear();
-    if (!this.sessionHydrated) {
-      this.pendingOriginDeltas.push({ type: 'reset' });
+    if (!enabled) {
+      this.tabsById.clear();
+      this.mobileSessions.clear();
+      this.activeTabId = null;
+      this.activeMobileSessionId = null;
+      this.sidePanelOpen = false;
+      this.sidePanelPorts.clear();
+      this.sessionHydrated = false;
+      this.sessionHydrationPromise = null;
+      this.sessionHydrationEpoch += 1;
+      this.pendingOriginDeltas = [];
+      if (hadConnectedOrigins) {
+        try {
+          const sess = (
+            browser as unknown as {
+              storage?: {
+                session?: {
+                  remove?(keys: string | string[]): Promise<void>;
+                  set?(items: Record<string, unknown>): Promise<void>;
+                };
+              };
+            }
+          )?.storage?.session;
+          if (sess && typeof sess.remove === 'function') {
+            void sess.remove(SESSION_CONNECTED_KEY).catch(() => undefined);
+          } else if (sess && typeof sess.set === 'function') {
+            void sess.set({ [SESSION_CONNECTED_KEY]: [] }).catch(() => undefined);
+          }
+        } catch {
+          // Optional in mobile/test runtimes.
+        }
+      }
+    } else {
+      if (!this.sessionHydrated) {
+        this.pendingOriginDeltas.push({ type: 'reset' });
+      }
+      this.persistConnectedOrigins();
     }
-    this.persistConnectedOrigins();
     for (const p of this.pendingConfirms.values()) {
       clearTimeout(p.timer);
       p.resolve({ approved: false });

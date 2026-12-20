@@ -111,14 +111,17 @@ jest.mock('lib/remote-config/runtime', () => ({
   ensurePerpsBackendEligibility: jest.fn(async () => ({ allowed: true }))
 }));
 
+const mockIsBurnerShieldEnabled = jest.fn(() => true);
 jest.mock('lib/remote-config/values', () => ({
   ...jest.requireActual('lib/remote-config/values'),
-  getRelayChain: jest.fn((chainId: number) => (chainId === 8453 ? mockRelayChain : null))
+  getRelayChain: jest.fn((chainId: number) => (chainId === 8453 ? mockRelayChain : null)),
+  isBurnerShieldEnabled: () => mockIsBurnerShieldEnabled()
 }));
 
 describe('Shield actions expected burner guards', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockIsBurnerShieldEnabled.mockReturnValue(true);
   });
 
   it('forwards expectedEpoch and expectedAddress in shieldSignEvmOp', async () => {
@@ -170,5 +173,35 @@ describe('Shield actions expected burner guards', () => {
       signed
     );
     expect(mockVault.signShieldTypedData).toHaveBeenCalledWith(TEST_ACC_PUB, TEST_ORIGIN, 8453, typedData, expected);
+  });
+
+  it('fails closed on every shield* action when features.burnerShield is disabled', async () => {
+    mockIsBurnerShieldEnabled.mockReturnValue(false);
+    const req: RelaySignRequest = { op: 'authorization', chainId: 8453, nonce: 0 };
+
+    expect(() => Actions.shieldGetOrCreateBurner(TEST_ACC_PUB, TEST_ORIGIN, 8453)).toThrow('Burner Shield is disabled');
+    expect(() => Actions.shieldRotateBurner(TEST_ACC_PUB, TEST_ORIGIN, 8453)).toThrow('Burner Shield is disabled');
+    expect(() => Actions.shieldRetireBurner(TEST_ACC_PUB, TEST_ORIGIN)).toThrow('Burner Shield is disabled');
+    expect(() => Actions.shieldListBurners(TEST_ACC_PUB)).toThrow('Burner Shield is disabled');
+    expect(() => Actions.shieldUpdateBurner(TEST_ACC_PUB, TEST_ORIGIN, { dirtyApprovals: true })).toThrow(
+      'Burner Shield is disabled'
+    );
+    expect(() => Actions.shieldPreviewAddresses(TEST_ACC_PUB, 0, 1, 1)).toThrow('Burner Shield is disabled');
+    await expect(Actions.shieldSignEvmOp(TEST_ACC_PUB, TEST_ORIGIN, 8453, req)).rejects.toThrow(
+      'Burner Shield is disabled'
+    );
+    await expect(Actions.shieldSignSlotEvmOp(TEST_ACC_PUB, 0, 0, 8453, req)).rejects.toThrow(
+      'Burner Shield is disabled'
+    );
+    expect(() => Actions.shieldSignPersonalMessage(TEST_ACC_PUB, TEST_ORIGIN, '0x48656c6c6f')).toThrow(
+      'Burner Shield is disabled'
+    );
+    expect(() => Actions.shieldSignTypedData(TEST_ACC_PUB, TEST_ORIGIN, 8453, {})).toThrow('Burner Shield is disabled');
+    expect(() => Actions.shieldGetTransitRingStatus(TEST_ACC_PUB)).toThrow('Burner Shield is disabled');
+    expect(() => Actions.shieldEnsureTransitRing(TEST_ACC_PUB)).toThrow('Burner Shield is disabled');
+
+    expect(mockVault.signShieldEvmOp).not.toHaveBeenCalled();
+    expect(mockVault.signShieldPersonalMessage).not.toHaveBeenCalled();
+    expect(mockVault.signShieldTypedData).not.toHaveBeenCalled();
   });
 });

@@ -30,7 +30,7 @@ import {
   NotGrantedMidenWalletError
 } from 'lib/adapter/client';
 
-import { INJECTION_SCRIPT } from './injection-script';
+import { INJECTION_SCRIPT, SHIELD_INJECTION_SCRIPT } from './injection-script';
 
 const REFUSALS: [string, { error?: unknown; payload?: unknown }, string, string][] = [
   ['NOT_GRANTED', { error: 'NOT_GRANTED' }, new NotGrantedMidenWalletError().name, 'NOT_GRANTED'],
@@ -118,6 +118,11 @@ function makeWindow(opts: { withMobileApp?: boolean; hostname?: string } = {}): 
 function inject(win: FakeWindow, doc: unknown = noopDoc()): void {
   // eslint-disable-next-line no-new-func
   new Function('window', 'document', INJECTION_SCRIPT)(win, doc);
+}
+
+function injectShield(win: FakeWindow, doc: unknown = noopDoc()): void {
+  // eslint-disable-next-line no-new-func
+  new Function('window', 'document', SHIELD_INJECTION_SCRIPT)(win, doc);
 }
 
 // The channel the script actually used for the most recent request.
@@ -1643,7 +1648,28 @@ describe('native presentation padding policy', () => {
 });
 
 describe('Burner Shield EIP-6963 announcer', () => {
-  it('announces Bread (Burner Shield) without touching window.ethereum and routes RPC via MIDEN_PAGE_REQUEST', async () => {
+  it('leaves INJECTION_SCRIPT free of Burner Shield and EIP-6963 code', () => {
+    expect(INJECTION_SCRIPT).not.toContain('eip6963');
+    expect(INJECTION_SCRIPT).not.toContain('__breadShield');
+    expect(INJECTION_SCRIPT).not.toContain('Bread (Burner Shield)');
+    expect(INJECTION_SCRIPT).not.toContain('__shield');
+
+    const win = makeWindow();
+    const announced: unknown[] = [];
+    win.addEventListener = (type: string, cb: (evt: any) => void) => {
+      if (type === 'eip6963:announceProvider') announced.push(cb);
+    };
+    win.dispatchEvent = (evt: any) => {
+      if (evt.type === 'eip6963:announceProvider') announced.push(evt.detail);
+      return true;
+    };
+    inject(win);
+    expect(announced).toHaveLength(0);
+    expect(win.__breadShieldInjected).toBeUndefined();
+    expect(win.__breadShieldDispatchEvent).toBeUndefined();
+  });
+
+  it('announces Bread (Burner Shield) via SHIELD_INJECTION_SCRIPT without touching window.ethereum and routes RPC via MIDEN_PAGE_REQUEST', async () => {
     const win = makeWindow();
     const listeners = new Map<string, Array<(evt: any) => void>>();
     const addListener = (type: string, cb: (evt: any) => void) => {
@@ -1662,6 +1688,7 @@ describe('Burner Shield EIP-6963 announcer', () => {
     });
 
     inject(win);
+    injectShield(win);
     expect(win.ethereum).toBeUndefined();
     expect(announced).toHaveLength(1);
     expect(announced[0]!.info.rdns).toBe('io.miden.bread.shield');

@@ -22,6 +22,8 @@ _g.__mainTest = {
   resetMidenClient: jest.fn(),
   loadEndpointOverrides: jest.fn(),
   initBridgeConfig: jest.fn(async () => undefined),
+  burnerShieldEnabled: true,
+  bridgeConfigListeners: [] as Array<() => void>,
   swSignCallback: jest.fn(async () => new Uint8Array([0xab, 0xcd])),
   client: {
     importNoteBytes: jest.fn(),
@@ -32,6 +34,7 @@ _g.__mainTest = {
 };
 
 jest.mock('lib/miden/back/defaults', () => ({
+  PublicError: jest.requireActual('lib/miden/back/public-error').PublicError,
   intercom: {
     onRequest: (cb: any) => (globalThis as any).__mainTest.onRequest(cb),
     onNotFound: (cb: any) => (globalThis as any).__mainTest.onNotFound(cb),
@@ -172,9 +175,21 @@ jest.mock('@miden-sdk/miden-sdk/lazy', () => ({
   NoteFile: { deserialize: () => ({ noteType: () => 'NoteDetails', noteId: () => undefined, free: () => {} }) }
 }));
 
-jest.mock('lib/remote-config/runtime', () => ({
-  ...jest.requireActual('lib/remote-config/runtime'),
-  initBridgeConfig: async () => (globalThis as any).__mainTest.initBridgeConfig()
+jest.mock('lib/remote-config/runtime', () => {
+  const actual = jest.requireActual('lib/remote-config/runtime');
+  return {
+    ...actual,
+    initBridgeConfig: async () => (globalThis as any).__mainTest.initBridgeConfig(),
+    subscribeBridgeConfig: (listener: () => void) => {
+      (globalThis as any).__mainTest.bridgeConfigListeners.push(listener);
+      return actual.subscribeBridgeConfig(listener);
+    }
+  };
+});
+
+jest.mock('lib/remote-config/values', () => ({
+  ...jest.requireActual('lib/remote-config/values'),
+  isBurnerShieldEnabled: () => (globalThis as any).__mainTest.burnerShieldEnabled
 }));
 
 const mockOnRequest = _g.__mainTest.onRequest;
@@ -330,6 +345,8 @@ beforeEach(async () => {
   mockPlatformStartup.mockReset().mockResolvedValue(undefined);
   _g.__mainTest.nativeScope = 'rpc|devnet';
   _g.__mainTest.nativeRevision = 0;
+  _g.__mainTest.burnerShieldEnabled = true;
+  _g.__mainTest.bridgeConfigListeners = [];
   for (const k of Object.keys(_g.__mainConnStore)) delete _g.__mainConnStore[k];
   // `current` in connectivity-state is module state that nothing else here resets, and
   // the real mutators run in this suite. Reset it from the HARNESS, not as a side
@@ -1897,6 +1914,160 @@ describe('processRequest', () => {
       rotSpy.mockRestore();
       retSpy.mockRestore();
       updSpy.mockRestore();
+    }
+  });
+
+  it('answers ShieldEnabledRequest, fails closed when disabled, drops broadcasts, and resets on true-to-false toggle', async () => {
+    expect(await dispatch({ type: MidenMessageType.ShieldEnabledRequest })).toEqual({
+      type: MidenMessageType.ShieldEnabledResponse,
+      enabled: true
+    });
+
+    const resetSpy = jest.spyOn(shieldBackRouter, 'resetSession').mockImplementation(() => undefined);
+    const setPanelSpy = jest.spyOn(shieldBackRouter, 'setSidePanelOpen');
+    const handlePageSpy = jest.spyOn(shieldBackRouter, 'handlePageRequest');
+
+    try {
+      _g.__mainTest.burnerShieldEnabled = false;
+      for (const listener of _g.__mainTest.bridgeConfigListeners) listener();
+      expect(resetSpy).toHaveBeenCalledTimes(1);
+
+      expect(await dispatch({ type: MidenMessageType.ShieldEnabledRequest })).toEqual({
+        type: MidenMessageType.ShieldEnabledResponse,
+        enabled: false
+      });
+
+      mockBroadcast.mockClear();
+      (shieldBackRouter as any).broadcastFn?.({
+        tabId: 1,
+        origin: 'https://app.uniswap.org',
+        zone: 'public',
+        chainId: 8453,
+        burner: null,
+        pendingConfirm: null
+      });
+      expect(mockBroadcast).not.toHaveBeenCalled();
+
+      Actions.isDAppEnabled.mockClear();
+      const pageRes = await dispatch(
+        {
+          type: MidenMessageType.PageRequest,
+          origin: 'https://app.uniswap.org',
+          payload: { __shield: true, kind: 'rpc', method: 'eth_chainId' }
+        },
+        { sender: { id: 'ext-1', url: 'https://app.uniswap.org/swap' } }
+      );
+      expect(pageRes).toEqual({
+        type: MidenMessageType.PageResponse,
+        payload: { error: { code: 4100, message: 'Burner Shield is disabled' } }
+      });
+      expect(Actions.isDAppEnabled).not.toHaveBeenCalled();
+      expect(handlePageSpy).not.toHaveBeenCalled();
+
+      const reqs = [
+        {
+          type: WalletMessageType.ShieldGetOrCreateBurnerRequest,
+          accountPublicKey: 'pk',
+          origin: 'https://app.uniswap.org',
+          chainId: 8453
+        },
+        {
+          type: WalletMessageType.ShieldRotateBurnerRequest,
+          accountPublicKey: 'pk',
+          origin: 'https://app.uniswap.org',
+          chainId: 8453
+        },
+        { type: WalletMessageType.ShieldRetireBurnerRequest, accountPublicKey: 'pk', origin: 'https://app.uniswap.org' },
+        { type: WalletMessageType.ShieldListBurnersRequest, accountPublicKey: 'pk' },
+        {
+          type: WalletMessageType.ShieldUpdateBurnerRequest,
+          accountPublicKey: 'pk',
+          origin: 'https://app.uniswap.org',
+          patch: { dirtyApprovals: true }
+        },
+        {
+          type: WalletMessageType.ShieldDerivePreviewRequest,
+          accountPublicKey: 'pk',
+          startSiteIndex: 0,
+          siteCount: 1,
+          epochsPerSite: 1
+        },
+        {
+          type: WalletMessageType.ShieldSignEvmOpRequest,
+          accountPublicKey: 'pk',
+          origin: 'https://app.uniswap.org',
+          chainId: 8453,
+          request: { op: 'authorization', chainId: 8453, nonce: 0 }
+        },
+        {
+          type: WalletMessageType.ShieldSignPersonalMessageRequest,
+          accountPublicKey: 'pk',
+          origin: 'https://app.uniswap.org',
+          message: '0x1234'
+        },
+        {
+          type: WalletMessageType.ShieldSignTypedDataRequest,
+          accountPublicKey: 'pk',
+          origin: 'https://app.uniswap.org',
+          chainId: 8453,
+          typedData: {}
+        },
+        { type: WalletMessageType.ShieldGetTransitRingStatusRequest, accountPublicKey: 'pk' },
+        { type: WalletMessageType.ShieldEnsureTransitRingRequest, accountPublicKey: 'pk' },
+        { type: WalletMessageType.ShieldResolveConfirmRequest, confirmId: 'c1', approved: true },
+        { type: WalletMessageType.ShieldGetPendingConfirmRequest, confirmId: 'c1' },
+        {
+          type: WalletMessageType.ShieldConnectTabRequest,
+          accountPublicKey: 'pk',
+          origin: 'https://app.uniswap.org',
+          chainId: 8453
+        },
+        { type: WalletMessageType.ShieldDisconnectTabRequest, origin: 'https://app.uniswap.org' },
+        {
+          type: WalletMessageType.ShieldSwitchChainRequest,
+          accountPublicKey: 'pk',
+          origin: 'https://app.uniswap.org',
+          chainId: 42161
+        },
+        {
+          type: WalletMessageType.ShieldSetModeRequest,
+          accountPublicKey: 'pk',
+          origin: 'https://app.uniswap.org',
+          mode: 'oneshot'
+        },
+        {
+          type: WalletMessageType.ShieldSubmitInternalBatchRequest,
+          accountPublicKey: 'pk',
+          origin: 'https://app.uniswap.org',
+          chainId: 8453,
+          calls: []
+        }
+      ];
+      for (const r of reqs) {
+        await expect(dispatch(r)).rejects.toThrow('Burner Shield is disabled');
+      }
+
+      expect(await dispatch({ type: WalletMessageType.ShieldGetActiveTabStateRequest })).toEqual({
+        type: WalletMessageType.ShieldGetActiveTabStateResponse,
+        state: {
+          tabId: null,
+          origin: null,
+          zone: 'private',
+          chainId: 8453,
+          burner: null,
+          pendingConfirm: null
+        }
+      });
+
+      setPanelSpy.mockClear();
+      expect(await dispatch({ type: WalletMessageType.ShieldSetSidePanelOpenRequest, open: true })).toEqual({
+        type: WalletMessageType.ShieldSetSidePanelOpenResponse
+      });
+      expect(setPanelSpy).not.toHaveBeenCalled();
+    } finally {
+      resetSpy.mockRestore();
+      setPanelSpy.mockRestore();
+      handlePageSpy.mockRestore();
     }
   });
 

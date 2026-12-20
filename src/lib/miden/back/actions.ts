@@ -109,6 +109,7 @@ import {
 import type { PerpsCctpFundingConfig, PerpsPlatform, RelayConfig } from 'lib/remote-config/schema';
 import {
   getRelayChain,
+  isBurnerShieldEnabled,
   selectPerpsConfig,
   selectPerpsRelayConfig,
   selectPredictionsConfig,
@@ -1681,24 +1682,34 @@ export function predictionsSignBurnerEvmOp(
   return hyperCoreSignBurnerEvmOp('predictions', accountPublicKey, burnerIndex, request);
 }
 
+function assertBurnerShieldEnabled(): void {
+  if (!isBurnerShieldEnabled()) {
+    throw new PublicError('Burner Shield is disabled');
+  }
+}
+
 export function shieldGetOrCreateBurner(
   accountPublicKey: string,
   origin: string,
   chainId: number,
   mode?: IShieldBurner['mode']
 ): Promise<IShieldBurner> {
+  assertBurnerShieldEnabled();
   return withPerpsVault(vault => vault.getOrCreateShieldBurner(accountPublicKey, origin, chainId, mode));
 }
 
 export function shieldRotateBurner(accountPublicKey: string, origin: string, chainId: number): Promise<IShieldBurner> {
+  assertBurnerShieldEnabled();
   return withPerpsVault(vault => vault.rotateShieldBurner(accountPublicKey, origin, chainId));
 }
 
 export function shieldRetireBurner(accountPublicKey: string, origin: string): Promise<IShieldBurner> {
+  assertBurnerShieldEnabled();
   return withPerpsVault(vault => vault.retireShieldBurner(accountPublicKey, origin));
 }
 
 export function shieldListBurners(accountPublicKey: string, includeRetired?: boolean): Promise<IShieldBurner[]> {
+  assertBurnerShieldEnabled();
   return withPerpsVault(vault => vault.listShieldBurners(accountPublicKey, includeRetired));
 }
 
@@ -1707,6 +1718,7 @@ export function shieldUpdateBurner(
   origin: string,
   patch: ShieldBurnerPatch
 ): Promise<IShieldBurner> {
+  assertBurnerShieldEnabled();
   return withPerpsVault(vault => vault.updateShieldBurner(accountPublicKey, origin, patch));
 }
 
@@ -1717,6 +1729,7 @@ export function shieldPreviewAddresses(
   epochsPerSite: number,
   startEpoch?: number
 ): Promise<Array<{ siteIndex: number; epoch: number; address: Address }>> {
+  assertBurnerShieldEnabled();
   return withPerpsVault(vault =>
     vault.previewShieldAddresses(accountPublicKey, startSiteIndex, siteCount, epochsPerSite, startEpoch)
   );
@@ -1730,6 +1743,7 @@ export async function shieldSignEvmOp(
   expected?: { expectedEpoch?: number; expectedAddress?: Address }
 ): Promise<RelaySignResult> {
   await initBridgeConfig();
+  assertBurnerShieldEnabled();
   const chain = getRelayChain(chainId);
   if (!chain) throw new PublicError('The relay does not serve this chain');
   return withPerpsVault(vault => vault.signShieldEvmOp(accountPublicKey, origin, chain, request, expected));
@@ -1743,6 +1757,7 @@ export async function shieldSignSlotEvmOp(
   request: RelaySignRequest
 ): Promise<RelaySignResult> {
   await initBridgeConfig();
+  assertBurnerShieldEnabled();
   const chain = getRelayChain(chainId);
   if (!chain) throw new PublicError('The relay does not serve this chain');
   return withPerpsVault(vault => vault.signShieldSlotEvmOp(accountPublicKey, siteIndex, epoch, chain, request));
@@ -1754,6 +1769,7 @@ export function shieldSignPersonalMessage(
   message: string,
   expected?: { expectedEpoch?: number; expectedAddress?: Address }
 ): Promise<ShieldSignedMessageResult> {
+  assertBurnerShieldEnabled();
   return withPerpsVault(vault => vault.signShieldPersonalMessage(accountPublicKey, origin, message, expected));
 }
 
@@ -1764,14 +1780,17 @@ export function shieldSignTypedData(
   typedData: unknown,
   expected?: { expectedEpoch?: number; expectedAddress?: Address }
 ): Promise<ShieldSignedMessageResult> {
+  assertBurnerShieldEnabled();
   return withPerpsVault(vault => vault.signShieldTypedData(accountPublicKey, origin, chainId, typedData, expected));
 }
 
 export function shieldGetTransitRingStatus(accountPublicKey: string): Promise<ShieldTransitRingStatus> {
+  assertBurnerShieldEnabled();
   return withUnlocked(({ vault }) => vault.getShieldTransitRingStatus(accountPublicKey, isInviteOnlyNetwork()));
 }
 
 export function shieldEnsureTransitRing(accountPublicKey: string): Promise<ShieldTransitRingStatus> {
+  assertBurnerShieldEnabled();
   return withUnlocked(async ({ vault }) => {
     await ensureSdkWasmReady();
     return vault.ensureShieldTransitRing(accountPublicKey, isInviteOnlyNetwork());

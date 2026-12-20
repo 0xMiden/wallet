@@ -34,6 +34,9 @@ async function testIntercomConnection() {
   }
 }
 
+let shieldEnabled = false;
+let shieldActivated = false;
+
 let script = document.createElement('script');
 script.src = browser.runtime.getURL('addToWindow.js');
 (document.head || document.documentElement).appendChild(script);
@@ -77,16 +80,19 @@ function midenRequest(evt: MessageEvent) {
   const isRawShield =
     typeof payload === 'object' && payload !== null && '__shield' in payload && payload.__shield === true;
   const isShieldRequest = isShieldPagePayload(payload) || isRawShield;
-  if (isShieldRequest && !isShieldPageRpcPayload(payload)) {
-    send(
-      {
-        type: MidenPageMessageType.ErrorResponse,
-        payload: serializeErrorForPage(new Error('Unsupported Shield page payload')),
-        reqId
-      },
-      evt.origin
-    );
-    return;
+  if (isShieldRequest) {
+    if (!shieldEnabled) return;
+    if (!isShieldPageRpcPayload(payload)) {
+      send(
+        {
+          type: MidenPageMessageType.ErrorResponse,
+          payload: serializeErrorForPage(new Error('Unsupported Shield page payload')),
+          reqId
+        },
+        evt.origin
+      );
+      return;
+    }
   }
 
   getIntercom()
@@ -176,34 +182,61 @@ function notifyShieldTabActive() {
   }
 }
 
-try {
-  if (typeof window !== 'undefined' && window === window.top) {
-    if (typeof document !== 'undefined') {
-      document.addEventListener?.('DOMContentLoaded', notifyShieldTabActive, { once: true });
-      document.addEventListener?.('visibilitychange', () => {
-        if (document.visibilityState === 'visible') notifyShieldTabActive();
-      });
+function enableBurnerShield() {
+  if (shieldActivated) return;
+  shieldActivated = true;
+  shieldEnabled = true;
+
+  const shieldScript = document.createElement('script');
+  shieldScript.src = browser.runtime.getURL('addShieldToWindow.js');
+  (document.head || document.documentElement).appendChild(shieldScript);
+
+  notifyShieldTabActive();
+
+  try {
+    if (typeof window !== 'undefined' && window === window.top) {
+      if (typeof document !== 'undefined') {
+        document.addEventListener?.('DOMContentLoaded', notifyShieldTabActive, { once: true });
+        document.addEventListener?.('visibilitychange', () => {
+          if (document.visibilityState === 'visible') notifyShieldTabActive();
+        });
+      }
+      window.addEventListener?.('pageshow', notifyShieldTabActive);
+      window.addEventListener?.('popstate', notifyShieldTabActive);
+      window.addEventListener?.('focus', notifyShieldTabActive);
     }
-    window.addEventListener?.('pageshow', notifyShieldTabActive);
-    window.addEventListener?.('popstate', notifyShieldTabActive);
-    window.addEventListener?.('focus', notifyShieldTabActive);
+  } catch {
+    // Non-fatal in non-browser unit harnesses
   }
-} catch {
-  // Non-fatal in non-browser unit harnesses
+
+  try {
+    browser.runtime?.onMessage?.addListener?.((message: unknown) => {
+      if (typeof window === 'undefined' || window !== window.top) return;
+      if (!message || typeof message !== 'object') return;
+      const msg = message as Record<string, unknown>;
+      if (msg.__shieldEvent === true && typeof msg.event === 'string' && Array.isArray(msg.args)) {
+        const origin = window.location?.origin ?? '';
+        if (origin && origin !== 'null') {
+          window.postMessage({ type: 'MIDEN_SHIELD_EVENT', event: msg.event, args: msg.args }, origin);
+        }
+      }
+    });
+  } catch {
+    // Ignore when runtime.onMessage is mocked out in isolated unit tests
+  }
 }
 
-try {
-  browser.runtime?.onMessage?.addListener?.((message: unknown) => {
-    if (typeof window === 'undefined' || window !== window.top) return;
-    if (!message || typeof message !== 'object') return;
-    const msg = message as Record<string, unknown>;
-    if (msg.__shieldEvent === true && typeof msg.event === 'string' && Array.isArray(msg.args)) {
-      const origin = window.location?.origin ?? '';
-      if (origin && origin !== 'null') {
-        window.postMessage({ type: 'MIDEN_SHIELD_EVENT', event: msg.event, args: msg.args }, origin);
-      }
+async function probeBurnerShieldEnabled() {
+  try {
+    const res: MidenResponse | undefined = await getIntercom().request({
+      type: MidenMessageType.ShieldEnabledRequest
+    });
+    if (res?.type === MidenMessageType.ShieldEnabledResponse && res.enabled === true) {
+      enableBurnerShield();
     }
-  });
-} catch {
-  // Ignore when runtime.onMessage is mocked out in isolated unit tests
+  } catch {
+    // Fail closed when config is loading, unavailable, or background errors.
+  }
 }
+
+void probeBurnerShieldEnabled();

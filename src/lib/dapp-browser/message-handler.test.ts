@@ -26,6 +26,11 @@ jest.mock('lib/miden/back/shield-router', () => ({
   }
 }));
 
+const mockIsBurnerShieldEnabled = jest.fn(() => true);
+jest.mock('lib/remote-config/values', () => ({
+  isBurnerShieldEnabled: () => mockIsBurnerShieldEnabled()
+}));
+
 import { MidenDAppErrorType, MidenDAppMessageType } from 'lib/adapter/types';
 
 import type { WebViewMessage } from './message-handler';
@@ -36,6 +41,7 @@ beforeEach(() => {
   mockProcessDApp.mockReset();
   mockHandleShieldPage.mockReset();
   mockIsDAppEnabled.mockReset().mockResolvedValue(true);
+  mockIsBurnerShieldEnabled.mockReset().mockReturnValue(true);
 });
 
 const ORIGIN = 'https://miden.xyz';
@@ -226,6 +232,23 @@ describe('Burner Shield WebView fast-path', () => {
       type: 'MIDEN_PAGE_RESPONSE',
       payload: { result: '0x2105' },
       reqId: 'sh-1'
+    });
+  });
+
+  it('rejects __shield requests with 4100 before checking dApp settings when Burner Shield is disabled', async () => {
+    mockIsBurnerShieldEnabled.mockReturnValueOnce(false);
+    const payload = { __shield: true as const, kind: 'rpc' as const, method: 'eth_requestAccounts' };
+    const res = await handleWebViewMessage(
+      { type: 'MIDEN_PAGE_REQUEST', payload: payload as never, reqId: 'sh-flag-off' },
+      ORIGIN,
+      'sess-1'
+    );
+    expect(mockIsDAppEnabled).not.toHaveBeenCalled();
+    expect(mockHandleShieldPage).not.toHaveBeenCalled();
+    expect(res).toEqual({
+      type: 'MIDEN_PAGE_RESPONSE',
+      payload: { error: { code: 4100, message: 'Burner Shield is disabled' } },
+      reqId: 'sh-flag-off'
     });
   });
 

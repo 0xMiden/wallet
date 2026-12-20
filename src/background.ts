@@ -19,6 +19,7 @@ import { ensurePlatformUnlockStartup } from 'lib/extension/platform-unlock-start
 import { isRewardsUiEnabled } from 'lib/feature-flags';
 import { start } from 'lib/miden/back/main';
 import { shieldBackRouter } from 'lib/miden/back/shield-router';
+import { isBurnerShieldEnabled } from 'lib/remote-config/values';
 import { doSync, setupSyncManager } from 'lib/miden/back/sync-manager';
 import { setupTransactionProcessor } from 'lib/miden/back/transaction-processor';
 import { failInterruptedTransactions } from 'lib/miden/transaction';
@@ -70,11 +71,13 @@ browser.alarms.onAlarm.addListener(alarm => {
 
 // Active-tab tracking for Burner Shield indicator without requiring `"tabs"` manifest permission.
 browser.tabs?.onActivated?.addListener?.(info => {
+  if (!isBurnerShieldEnabled()) return;
   if (typeof info?.tabId === 'number') {
     shieldBackRouter.onTabActivated(info.tabId);
   }
 });
 browser.tabs?.onRemoved?.addListener?.(tabId => {
+  if (!isBurnerShieldEnabled()) return;
   if (typeof tabId === 'number') {
     shieldBackRouter.onTabRemoved(tabId);
   }

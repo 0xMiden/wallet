@@ -5,6 +5,7 @@ import { formatUnits, type Address, type Hex } from 'viem';
 import { evmRpcChain } from 'lib/evm/rpc-chain';
 import { formatAmountDisplay } from 'lib/i18n/amount-display';
 import type { IShieldBurner, ShieldBurnerMode } from 'lib/miden/db/types';
+import { useBurnerShieldEnabled } from 'lib/remote-config/use-feature-availability';
 import type { ShieldBurnerPatch, ShieldTransitRingStatus } from 'lib/shared/types';
 import { WalletMessageType, WalletStatus } from 'lib/shared/types';
 import type { ShieldPendingConfirmView, ShieldTabStateSnapshot } from 'lib/shield/bridge-types';
@@ -113,9 +114,10 @@ export interface ShieldActions {
 
 export function useShieldTabState(options?: { isSidePanel?: boolean }) {
   const isSidePanel = options?.isSidePanel === true;
+  const enabled = useBurnerShieldEnabled();
   const status = useWalletStore(s => s.status);
   const currentAccountPublicKey = useWalletStore(s => s.currentAccount?.publicKey ?? null);
-  const isReady = status === WalletStatus.Ready && Boolean(currentAccountPublicKey);
+  const isReady = enabled && status === WalletStatus.Ready && Boolean(currentAccountPublicKey);
 
   const [state, setState] = useState<ShieldTabStateSnapshot>(DEFAULT_SNAPSHOT);
   const mountedRef = useRef(true);
@@ -225,12 +227,19 @@ export function useShieldTabState(options?: { isSidePanel?: boolean }) {
     };
   }, [isReady, currentAccountPublicKey, isSidePanel, applySnapshotIfCurrent]);
 
+  const requireEnabled = useCallback(() => {
+    if (!enabled) {
+      throw new Error('Burner Shield is disabled');
+    }
+  }, [enabled]);
+
   const requireAccount = useCallback(() => {
+    requireEnabled();
     if (!currentAccountPublicKey) {
       throw new Error('No active Bread account selected.');
     }
     return currentAccountPublicKey;
-  }, [currentAccountPublicKey]);
+  }, [requireEnabled, currentAccountPublicKey]);
 
   const connectTab = useCallback(
     async (origin: string, chainId?: number, mode?: ShieldBurnerMode) => {
@@ -245,13 +254,14 @@ export function useShieldTabState(options?: { isSidePanel?: boolean }) {
 
   const disconnectTab = useCallback(
     async (origin: string) => {
+      requireEnabled();
       const ctxEpoch = contextEpochRef.current;
       const reqSeq = ++requestSeqRef.current;
       const snap = await useWalletStore.getState().shieldDisconnectTab(origin);
       applySnapshotIfCurrent(snap, ctxEpoch, reqSeq);
       return snap;
     },
-    [applySnapshotIfCurrent]
+    [requireEnabled, applySnapshotIfCurrent]
   );
 
   const switchChain = useCallback(
@@ -309,16 +319,20 @@ export function useShieldTabState(options?: { isSidePanel?: boolean }) {
 
   const resolveConfirm = useCallback(
     async (confirmId: string, approved: boolean, clampedCalls?: Array<{ to: Address; value: string; data: Hex }>) => {
+      requireEnabled();
       const ok = await useWalletStore.getState().shieldResolveConfirm(confirmId, approved, clampedCalls);
       await refreshState();
       return ok;
     },
-    [refreshState]
+    [requireEnabled, refreshState]
   );
 
   const getPendingConfirm = useCallback(
-    async (confirmId: string) => useWalletStore.getState().shieldGetPendingConfirm(confirmId),
-    []
+    async (confirmId: string) => {
+      requireEnabled();
+      return useWalletStore.getState().shieldGetPendingConfirm(confirmId);
+    },
+    [requireEnabled]
   );
 
   const previewAddresses = useCallback(
@@ -395,16 +409,18 @@ export function useShieldTabState(options?: { isSidePanel?: boolean }) {
 }
 
 export function useShieldBurnerBalances(address?: Address | null, chainId?: number) {
+  const enabled = useBurnerShieldEnabled();
   const [balance, setBalance] = useState<ShieldBurnerBalanceSnapshot>(EMPTY_BALANCE);
   const [tick, setTick] = useState(0);
   const prevTargetKeyRef = useRef<string | null>(null);
 
   const refresh = useCallback(() => {
+    if (!enabled) return;
     setTick(t => t + 1);
-  }, []);
+  }, [enabled]);
 
   useEffect(() => {
-    if (!address || !chainId) {
+    if (!enabled || !address || !chainId) {
       prevTargetKeyRef.current = null;
       setBalance(EMPTY_BALANCE);
       return;
@@ -445,7 +461,7 @@ export function useShieldBurnerBalances(address?: Address | null, chainId?: numb
     return () => {
       cancelled = true;
     };
-  }, [address, chainId, tick]);
+  }, [enabled, address, chainId, tick]);
 
-  return { ...balance, refresh };
+  return { ...(enabled ? balance : EMPTY_BALANCE), refresh };
 }

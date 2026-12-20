@@ -11,7 +11,9 @@ export function getIntercom() {
   if (!_intercom) {
     // eslint-disable-next-line @typescript-eslint/no-var-requires
     const { IntercomServer } = require('lib/intercom/server');
-    _intercom = new IntercomServer({ contentScriptRequestTypes: new Set([MidenMessageType.PageRequest]) });
+    _intercom = new IntercomServer({
+      contentScriptRequestTypes: new Set([MidenMessageType.PageRequest, MidenMessageType.ShieldEnabledRequest])
+    });
   }
   return _intercom;
 }

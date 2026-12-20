@@ -48,7 +48,7 @@ import {
   type OffscreenSignRequest,
   type OffscreenTelemetryEvent
 } from 'lib/miden/back/offscreen-codec';
-import { isShieldPagePayload, shieldBackRouter } from 'lib/miden/back/shield-router';
+import { isShieldPagePayload, shieldBackRouter, createDisabledShieldSnapshot } from 'lib/miden/back/shield-router';
 import { store, toFront } from 'lib/miden/back/store';
 import { doSync, resetSyncBackoffForEndpointChange } from 'lib/miden/back/sync-manager';
 import { startTransactionProcessing, swSignCallback } from 'lib/miden/back/transaction-processor';
@@ -82,6 +82,7 @@ import { isExtension } from 'lib/platform';
 import { parsePlatformAuthCredential, parsePlatformUnlockCommand } from 'lib/platform-auth/protocol';
 import { PLATFORM_RESET_STORAGE_KEY, type PlatformAuthCredential } from 'lib/platform-auth/types';
 import { getBridgeConfigSnapshot, initBridgeConfig, subscribeBridgeConfig } from 'lib/remote-config/runtime';
+import { isBurnerShieldEnabled } from 'lib/remote-config/values';
 import {
   ReportTelemetryEventRequest,
   type SyncData,
@@ -115,6 +116,8 @@ let sidebarHomeInvalidation: ((revokePublishers?: boolean) => void) | undefined;
 let sidebarReadCacheClear: (() => void) | undefined;
 let locksPending = 0;
 const wiredSidePanelDisconnectPorts = new WeakSet<Runtime.Port>();
+let shieldConfigUnsubscribe: (() => void) | null = null;
+let lastShieldEnabled = false;
 
 function parseStoredVaultProof(value: unknown): ReturnType<typeof sidebarVaultProof> {
   if (!value || typeof value !== 'object') return null;
@@ -411,7 +414,10 @@ export async function start() {
   });
   void startupHydration.catch(() => undefined);
   // Registered first so no message is missed; it dispatches only once startupHydration settles.
-  shieldBackRouter.setBroadcast(state => intercom.broadcast({ type: WalletMessageType.ShieldTabStateUpdated, state }));
+  shieldBackRouter.setBroadcast(state => {
+    if (!isBurnerShieldEnabled()) return;
+    intercom.broadcast({ type: WalletMessageType.ShieldTabStateUpdated, state });
+  });
   intercom.onRequest(dispatchWhenHydrated);
   intercom.onNotFound(confirmationRequestNotFound);
   registerOffscreenSignHandler();
@@ -459,6 +465,15 @@ export async function start() {
   try {
     await loadEndpointOverrides();
     await initBridgeConfig();
+    lastShieldEnabled = isBurnerShieldEnabled();
+    shieldConfigUnsubscribe?.();
+    shieldConfigUnsubscribe = subscribeBridgeConfig(() => {
+      const nextEnabled = isBurnerShieldEnabled();
+      if (lastShieldEnabled && !nextEnabled) {
+        shieldBackRouter.resetSession();
+      }
+      lastShieldEnabled = nextEnabled;
+    });
   } finally {
     hydrated();
   }
@@ -1507,12 +1522,19 @@ async function processRequest(req: WalletRequest, _port: Runtime.Port): Promise<
         type: WalletMessageType.PredictionsSignBurnerEvmOpResponse,
         result: await Actions.predictionsSignBurnerEvmOp(req.accountPublicKey, req.burnerIndex, req.request)
       };
+    case MidenMessageType.ShieldEnabledRequest:
+      return {
+        type: MidenMessageType.ShieldEnabledResponse,
+        enabled: isBurnerShieldEnabled()
+      };
     case WalletMessageType.ShieldGetOrCreateBurnerRequest:
+      if (!isBurnerShieldEnabled()) throw new PublicError('Burner Shield is disabled');
       return {
         type: WalletMessageType.ShieldGetOrCreateBurnerResponse,
         burner: await Actions.shieldGetOrCreateBurner(req.accountPublicKey, req.origin, req.chainId, req.mode)
       };
     case WalletMessageType.ShieldRotateBurnerRequest: {
+      if (!isBurnerShieldEnabled()) throw new PublicError('Burner Shield is disabled');
       const rotated = await Actions.shieldRotateBurner(req.accountPublicKey, req.origin, req.chainId);
       await shieldBackRouter.onBurnerRotated(req.accountPublicKey, req.origin, rotated);
       return {
@@ -1521,6 +1543,7 @@ async function processRequest(req: WalletRequest, _port: Runtime.Port): Promise<
       };
     }
     case WalletMessageType.ShieldRetireBurnerRequest: {
+      if (!isBurnerShieldEnabled()) throw new PublicError('Burner Shield is disabled');
       const retired = await Actions.shieldRetireBurner(req.accountPublicKey, req.origin);
       await shieldBackRouter.onBurnerRetired(req.accountPublicKey, req.origin);
       return {
@@ -1529,11 +1552,13 @@ async function processRequest(req: WalletRequest, _port: Runtime.Port): Promise<
       };
     }
     case WalletMessageType.ShieldListBurnersRequest:
+      if (!isBurnerShieldEnabled()) throw new PublicError('Burner Shield is disabled');
       return {
         type: WalletMessageType.ShieldListBurnersResponse,
         burners: await Actions.shieldListBurners(req.accountPublicKey, req.includeRetired)
       };
     case WalletMessageType.ShieldUpdateBurnerRequest: {
+      if (!isBurnerShieldEnabled()) throw new PublicError('Burner Shield is disabled');
       const burner = await Actions.shieldUpdateBurner(req.accountPublicKey, req.origin, req.patch);
       await shieldBackRouter.onBurnerUpdated(req.accountPublicKey, req.origin, burner);
       return {
@@ -1542,6 +1567,7 @@ async function processRequest(req: WalletRequest, _port: Runtime.Port): Promise<
       };
     }
     case WalletMessageType.ShieldDerivePreviewRequest:
+      if (!isBurnerShieldEnabled()) throw new PublicError('Burner Shield is disabled');
       return {
         type: WalletMessageType.ShieldDerivePreviewResponse,
         addresses: await Actions.shieldPreviewAddresses(
@@ -1553,37 +1579,53 @@ async function processRequest(req: WalletRequest, _port: Runtime.Port): Promise<
         )
       };
     case WalletMessageType.ShieldSignEvmOpRequest:
+      if (!isBurnerShieldEnabled()) throw new PublicError('Burner Shield is disabled');
       return {
         type: WalletMessageType.ShieldSignEvmOpResponse,
         result: await Actions.shieldSignEvmOp(req.accountPublicKey, req.origin, req.chainId, req.request)
       };
     case WalletMessageType.ShieldSignPersonalMessageRequest:
+      if (!isBurnerShieldEnabled()) throw new PublicError('Burner Shield is disabled');
       return {
         type: WalletMessageType.ShieldSignPersonalMessageResponse,
         result: await Actions.shieldSignPersonalMessage(req.accountPublicKey, req.origin, req.message)
       };
     case WalletMessageType.ShieldSignTypedDataRequest:
+      if (!isBurnerShieldEnabled()) throw new PublicError('Burner Shield is disabled');
       return {
         type: WalletMessageType.ShieldSignTypedDataResponse,
         result: await Actions.shieldSignTypedData(req.accountPublicKey, req.origin, req.chainId, req.typedData)
       };
     case WalletMessageType.ShieldGetTransitRingStatusRequest:
+      if (!isBurnerShieldEnabled()) throw new PublicError('Burner Shield is disabled');
       return {
         type: WalletMessageType.ShieldGetTransitRingStatusResponse,
         status: await Actions.shieldGetTransitRingStatus(req.accountPublicKey)
       };
     case WalletMessageType.ShieldEnsureTransitRingRequest:
+      if (!isBurnerShieldEnabled()) throw new PublicError('Burner Shield is disabled');
       return {
         type: WalletMessageType.ShieldEnsureTransitRingResponse,
         status: await Actions.shieldEnsureTransitRing(req.accountPublicKey)
       };
     case WalletMessageType.ShieldGetActiveTabStateRequest:
+      if (!isBurnerShieldEnabled()) {
+        return {
+          type: WalletMessageType.ShieldGetActiveTabStateResponse,
+          state: createDisabledShieldSnapshot()
+        };
+      }
       await shieldBackRouter.ensureSessionHydrated();
       return {
         type: WalletMessageType.ShieldGetActiveTabStateResponse,
         state: shieldBackRouter.getActiveTabState()
       };
     case WalletMessageType.ShieldSetSidePanelOpenRequest: {
+      if (!isBurnerShieldEnabled()) {
+        return {
+          type: WalletMessageType.ShieldSetSidePanelOpenResponse
+        };
+      }
       if (_port && typeof intercom.onDisconnect === 'function' && !wiredSidePanelDisconnectPorts.has(_port)) {
         wiredSidePanelDisconnectPorts.add(_port);
         intercom.onDisconnect(_port, () => {
@@ -1596,36 +1638,43 @@ async function processRequest(req: WalletRequest, _port: Runtime.Port): Promise<
       };
     }
     case WalletMessageType.ShieldResolveConfirmRequest:
+      if (!isBurnerShieldEnabled()) throw new PublicError('Burner Shield is disabled');
       return {
         type: WalletMessageType.ShieldResolveConfirmResponse,
         resolved: shieldBackRouter.resolveConfirm(req.confirmId, req.approved, req.clampedCalls)
       };
     case WalletMessageType.ShieldGetPendingConfirmRequest:
+      if (!isBurnerShieldEnabled()) throw new PublicError('Burner Shield is disabled');
       return {
         type: WalletMessageType.ShieldGetPendingConfirmResponse,
         confirm: shieldBackRouter.getPendingConfirm(req.confirmId)
       };
     case WalletMessageType.ShieldConnectTabRequest:
+      if (!isBurnerShieldEnabled()) throw new PublicError('Burner Shield is disabled');
       return {
         type: WalletMessageType.ShieldConnectTabResponse,
         state: await shieldBackRouter.connectTabFromPanel(req.accountPublicKey, req.origin, req.chainId, req.mode)
       };
     case WalletMessageType.ShieldDisconnectTabRequest:
+      if (!isBurnerShieldEnabled()) throw new PublicError('Burner Shield is disabled');
       return {
         type: WalletMessageType.ShieldDisconnectTabResponse,
         state: await shieldBackRouter.disconnectTabFromPanel(req.origin)
       };
     case WalletMessageType.ShieldSwitchChainRequest:
+      if (!isBurnerShieldEnabled()) throw new PublicError('Burner Shield is disabled');
       return {
         type: WalletMessageType.ShieldSwitchChainResponse,
         state: await shieldBackRouter.switchChainFromPanel(req.accountPublicKey, req.origin, req.chainId)
       };
     case WalletMessageType.ShieldSetModeRequest:
+      if (!isBurnerShieldEnabled()) throw new PublicError('Burner Shield is disabled');
       return {
         type: WalletMessageType.ShieldSetModeResponse,
         state: await shieldBackRouter.setModeFromPanel(req.accountPublicKey, req.origin, req.mode)
       };
     case WalletMessageType.ShieldSubmitInternalBatchRequest:
+      if (!isBurnerShieldEnabled()) throw new PublicError('Burner Shield is disabled');
       return {
         type: WalletMessageType.ShieldSubmitInternalBatchResponse,
         ...(await shieldBackRouter.submitInternalBatch(
@@ -1786,9 +1835,15 @@ async function processRequest(req: WalletRequest, _port: Runtime.Port): Promise<
         sessions
       };
     case MidenMessageType.PageRequest:
-      const dAppEnabled = await Actions.isDAppEnabled();
       if (isShieldPagePayload(req.payload)) {
-        if (!dAppEnabled) {
+        if (!isBurnerShieldEnabled()) {
+          return {
+            type: MidenMessageType.PageResponse,
+            payload: { error: { code: 4100, message: 'Burner Shield is disabled' } }
+          };
+        }
+        const dAppEnabledForShield = await Actions.isDAppEnabled();
+        if (!dAppEnabledForShield) {
           return {
             type: MidenMessageType.PageResponse,
             payload: { error: { code: 4100, message: 'dApp connections are disabled in settings' } }
@@ -1831,6 +1886,7 @@ async function processRequest(req: WalletRequest, _port: Runtime.Port): Promise<
           };
         }
       }
+      const dAppEnabled = await Actions.isDAppEnabled();
       if (dAppEnabled) {
         if (req.payload === 'PING') {
           return {
