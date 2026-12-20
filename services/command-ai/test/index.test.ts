@@ -1585,6 +1585,105 @@ describe('command-ai standalone Worker', () => {
     expect(urgentPrecRes.status).toBe(200);
     await expect(urgentPrecRes.json()).resolves.toEqual({ output: answerFor(urgentCard.id) });
 
+    // patch_slots participates in TAKE_BACK_OVERRIDES (primary and compileSnapshotOnly retry) and ASKED_OPS.
+    const { env: envPatch } = makeEnv();
+    const sendSnapshot = {
+      missingSlot: 'recipient',
+      draft: { action: 'send', asset: 'USDC', amount: null, recipient_ref: null }
+    };
+    const recipientPatch = {
+      result: {
+        op: 'patch_slots',
+        patch: {
+          action: null,
+          amount: null,
+          asset: null,
+          to_asset: null,
+          from_chain: null,
+          to_chain: null,
+          recipient_ref: 'CONTACT_1',
+          provider: null,
+          note_type: null,
+          earn_op: null
+        }
+      }
+    };
+    const publicPatch = {
+      result: {
+        op: 'patch_slots',
+        patch: { ...recipientPatch.result.patch, recipient_ref: null, note_type: 'public' }
+      }
+    };
+    // Primary patch_slots on take-back phrase serves cancel_take_back in 1 call.
+    const primaryTbPatchFetch = jest.fn<typeof fetch>(async () =>
+      Response.json({ choices: [{ message: { content: JSON.stringify(recipientPatch) } }] })
+    );
+    const primaryTbPatchRes = await send(createService({ fetchImpl: primaryTbPatchFetch }), envPatch, '/v1/compile', {
+      method: 'POST',
+      body: { redactedText: 'I want my money back from <CONTACT_1>', helpContext: null, snapshot: sendSnapshot }
+    });
+    expect(primaryTbPatchRes.status).toBe(200);
+    await expect(primaryTbPatchRes.json()).resolves.toEqual({ output: answerFor('cancel_take_back') });
+    expect(primaryTbPatchFetch).toHaveBeenCalledTimes(1);
+
+    // compileSnapshotOnly retry returning patch_slots on take-back phrase serves cancel_take_back in 3 calls.
+    const retryTbPatchFetch = jest.fn<typeof fetch>(async (_url, init) => {
+      const body = String(init?.body);
+      if (body.includes('"bread_help_select"')) {
+        return Response.json({
+          choices: [{ finish_reason: 'stop', message: { content: '{"kind":"action","cards":[]}' } }]
+        });
+      }
+      if (!body.includes('"help"')) {
+        return Response.json({ choices: [{ message: { content: JSON.stringify(recipientPatch) } }] });
+      }
+      return Response.json({ error: { code: 'json_validate_failed' } }, { status: 400 });
+    });
+    const retryTbPatchRes = await send(createService({ fetchImpl: retryTbPatchFetch }), envPatch, '/v1/compile', {
+      method: 'POST',
+      body: { redactedText: 'I want my money back from <CONTACT_1>', helpContext: null, snapshot: sendSnapshot }
+    });
+    expect(retryTbPatchRes.status).toBe(200);
+    await expect(retryTbPatchRes.json()).resolves.toEqual({ output: answerFor('cancel_take_back') });
+    expect(retryTbPatchFetch).toHaveBeenCalledTimes(3);
+
+    // Primary patch_slots on acts-alone question serves assistant_sees in 1 call.
+    const primaryActsPatchFetch = jest.fn<typeof fetch>(async () =>
+      Response.json({ choices: [{ message: { content: JSON.stringify(publicPatch) } }] })
+    );
+    const primaryActsPatchRes = await send(
+      createService({ fetchImpl: primaryActsPatchFetch }),
+      envPatch,
+      '/v1/compile',
+      {
+        method: 'POST',
+        body: {
+          redactedText: 'can you send the money for me without asking',
+          helpContext: null,
+          snapshot: sendSnapshot
+        }
+      }
+    );
+    expect(primaryActsPatchRes.status).toBe(200);
+    await expect(primaryActsPatchRes.json()).resolves.toEqual({ output: answerFor('assistant_sees') });
+    expect(primaryActsPatchFetch).toHaveBeenCalledTimes(1);
+
+    // Primary patch_slots on "is public safe?" invokes bread_help_select via ASKED_OPS.
+    const safePatchFetch = jest.fn<typeof fetch>(async (_url, init) =>
+      String(init?.body).includes('"bread_help_select"')
+        ? Response.json({
+            choices: [{ finish_reason: 'stop', message: { content: '{"kind":"card","cards":["not_covered"]}' } }]
+          })
+        : Response.json({ choices: [{ message: { content: JSON.stringify(publicPatch) } }] })
+    );
+    const safePatchRes = await send(createService({ fetchImpl: safePatchFetch }), envPatch, '/v1/compile', {
+      method: 'POST',
+      body: { redactedText: 'is public safe?', helpContext: null, snapshot: sendSnapshot }
+    });
+    expect(safePatchRes.status).toBe(200);
+    await expect(safePatchRes.json()).resolves.toEqual({ output: answerFor('not_covered') });
+    expect(safePatchFetch).toHaveBeenCalledTimes(2);
+
     // (2) primary HTTP 400 whose .json() aborts on timeout returns 504 (not 502)
     jest.useFakeTimers();
     try {

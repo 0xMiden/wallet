@@ -320,7 +320,7 @@ const SNAPSHOT_RULES = `Always reply as {"result": <command>}, never the bare co
 const SLOT_RULES = `A set_intent or set_plan step lists all of these keys, each unset one set to null, and its action is never null: ${INTENT_SLOT_REQUIRED.join(', ')}. A patch_slots patch holds its keys inside patch.`;
 
 const NO_COMMAND = { op: 'unsupported', reason: '', suggested_route: null };
-const TAKE_BACK_OVERRIDES = new Set<unknown>(['cancel', 'set_intent', 'set_plan']);
+const TAKE_BACK_OVERRIDES = new Set<unknown>(['cancel', 'set_intent', 'set_plan', 'patch_slots']);
 
 const HELP_DATA = helpCards as unknown as HelpDataset;
 const HELP_TOPICS = Object.keys(helpFacts.topics);
@@ -826,7 +826,9 @@ async function handleCompile(
     }
     if (keepsStaleId(retryOutput, targetSnapshot, redactedText)) return noCommand('declined', selectorExtra);
     const retryReply = isRecord(retryOutput.result) ? retryOutput.result : retryOutput;
-    const retryTakeBack = TAKE_BACK_OVERRIDES.has(retryReply.op) ? takeBackCards(redactedText) : undefined;
+    const retryTakeBack = TAKE_BACK_OVERRIDES.has(retryReply.op)
+      ? (takeBackCards(redactedText) ?? actsAloneCards(redactedText))
+      : undefined;
     if (retryTakeBack) {
       const [card] = selectCards(retryTakeBack, dataset);
       onTrace?.({

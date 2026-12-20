@@ -343,6 +343,8 @@ export function needsSelection(op: unknown, text: string): boolean {
   }
   if (op === 'query_performance') return isStrongProblem(text) || isCapabilityOrHelpMixed(text);
   if (op === 'cancel') return QUESTION.test(text);
+  // A follow-up patch keeps slot questions ("what about <AMT_1>?") unless it reports a problem or asks about safety/capabilities.
+  if (op === 'patch_slots') return isProblem(text) || isCapabilityOrHelpMixed(text);
   // Any other command becomes help only when it is worded as a question or a problem report.
   return ASKED_OPS.has(op) && isQuestionOrProblem(text);
 }
