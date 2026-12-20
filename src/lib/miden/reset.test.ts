@@ -15,6 +15,8 @@ const mockPerpsTransfersClear = jest.fn();
 const mockPredictionsTransfersClear = jest.fn();
 const mockRewardsReceiptsClear = jest.fn();
 const mockClaimPacketsClear = jest.fn();
+const mockShieldBurnersClear = jest.fn();
+const mockShieldRelayJobsClear = jest.fn();
 const mockClearMobileAlertsForWalletReset = jest.fn(async () => true);
 jest.mock('lib/mobile/native-notifications', () => ({
   clearMobileAlertsForWalletReset: () => mockClearMobileAlertsForWalletReset()
@@ -46,6 +48,12 @@ jest.mock('lib/miden/repo', () => ({
   },
   claimPackets: {
     clear: () => mockClaimPacketsClear()
+  },
+  shieldBurners: {
+    clear: () => mockShieldBurnersClear()
+  },
+  shieldRelayJobs: {
+    clear: () => mockShieldRelayJobsClear()
   }
 }));
 
@@ -239,6 +247,8 @@ beforeEach(() => {
     mockPredictionsTransfersClear,
     mockRewardsReceiptsClear,
     mockClaimPacketsClear,
+    mockShieldBurnersClear,
+    mockShieldRelayJobsClear,
     mockBrowserStorageRemove,
     mockForgetDeveloperNetworkChoice,
     _g.__resetTest.prefStub.remove
@@ -353,6 +363,8 @@ describe('clearStorage', () => {
     expect(mockPerpsTransfersClear).toHaveBeenCalledTimes(1);
     expect(mockPredictionsTransfersClear).toHaveBeenCalledTimes(1);
     expect(mockClaimPacketsClear).toHaveBeenCalledTimes(1);
+    expect(mockShieldBurnersClear).toHaveBeenCalledTimes(1);
+    expect(mockShieldRelayJobsClear).toHaveBeenCalledTimes(1);
   });
   it('clears the transactions table by default and never deletes the DB', async () => {
     await clearStorage();
@@ -364,6 +376,8 @@ describe('clearStorage', () => {
     expect(mockPerpsTransfersClear).toHaveBeenCalled();
     expect(mockPredictionsTransfersClear).toHaveBeenCalled();
     expect(mockClaimPacketsClear).toHaveBeenCalled();
+    expect(mockShieldBurnersClear).toHaveBeenCalled();
+    expect(mockShieldRelayJobsClear).toHaveBeenCalled();
     // db.delete() would force every other open handle closed and leave the
     // page Dexie connection unrecoverable — see commit message.
     expect(mockDbDelete).not.toHaveBeenCalled();
@@ -401,6 +415,8 @@ describe('clearStorage', () => {
     expect(mockReplaceTransactionHistory).not.toHaveBeenCalled();
     expect(mockSpendingLimitsClear).not.toHaveBeenCalled();
     expect(mockPerpsTransfersClear).not.toHaveBeenCalled();
+    expect(mockShieldBurnersClear).not.toHaveBeenCalled();
+    expect(mockShieldRelayJobsClear).not.toHaveBeenCalled();
     expect(mockDbDelete).not.toHaveBeenCalled();
   });
 
@@ -892,6 +908,8 @@ describe('resetStorageDestructive', () => {
     expect(mockPredictionsTransfersClear).toHaveBeenCalledTimes(1);
     expect(mockRewardsReceiptsClear).toHaveBeenCalledTimes(1);
     expect(mockClaimPacketsClear).toHaveBeenCalledTimes(1);
+    expect(mockShieldBurnersClear).toHaveBeenCalledTimes(1);
+    expect(mockShieldRelayJobsClear).toHaveBeenCalledTimes(1);
   });
 
   it('still drops the developer network choice, and rejects with the delete error, when the delete rejects', async () => {
@@ -1010,6 +1028,8 @@ describe('clearClientStorage', () => {
     expect(mockPerpsTransfersClear).toHaveBeenCalledTimes(1);
     expect(mockPredictionsTransfersClear).toHaveBeenCalledTimes(1);
     expect(mockClaimPacketsClear).toHaveBeenCalledTimes(1);
+    expect(mockShieldBurnersClear).toHaveBeenCalledTimes(1);
+    expect(mockShieldRelayJobsClear).toHaveBeenCalledTimes(1);
 
     expect(Object.keys(localStorage)).toEqual(['miden_wallet_endpoint_overrides']);
     expect(sessionStorage.getItem('open-link:taken')).toBe(
@@ -1168,6 +1188,8 @@ describe('clearClientStorageAfterRestore', () => {
 
     expect(mockPositionEventsClear).toHaveBeenCalledTimes(1);
     expect(mockRewardsReceiptsClear).toHaveBeenCalledTimes(1);
+    expect(mockShieldBurnersClear).toHaveBeenCalledTimes(1);
+    expect(mockShieldRelayJobsClear).toHaveBeenCalledTimes(1);
     expect(mockPerpsTransfersClear).not.toHaveBeenCalled();
     expect(Object.keys(localStorage).sort()).toEqual([
       'miden_wallet_accounts',

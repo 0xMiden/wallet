@@ -3,6 +3,7 @@
 ## 1.19.7 (TBD)
 
 - [FIX][all] Stop classifying unverified consume-note authentication failures as storage errors in telemetry.
+- [FEAT][all] Add Burner Shield key derivation, IndexedDB v5.3 stores, shared bridge/tab types, and explore/badge schema support (#2658).
 
 ## 1.19.6 (2026-12-20)
 
