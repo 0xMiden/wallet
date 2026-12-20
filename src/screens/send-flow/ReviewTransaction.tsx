@@ -430,7 +430,7 @@ export const ReviewTransaction: React.FC = () => {
   const isBridge = !!to && detectAddressChain(to) !== 'miden';
   const isNearIntents = isBridge && route === 'near-intents';
   const isNewRecipient = useIsNewRecipient(publicKey, to);
-  const recipientAddressHint = to ? (
+  const recipientAddress = to ? (
     <span className="block break-all text-right font-semibold text-ink" data-testid="review-recipient-address">
       {to}
     </span>
@@ -1909,9 +1909,8 @@ export const ReviewTransaction: React.FC = () => {
           />
 
           <DetailCard face="heading" className="mt-6" listClassName="tx-stage-list">
-            {/* The address is shortened to one line; a tap pops the full address in a bubble, so the last
-              look before funds move can still check every character. A first-time recipient carries a tag
-              beside the label. */}
+            {/* The full address is shown inline so the last look before funds move can verify every
+              character. A first-time recipient carries a tag beside the label. */}
             <DetailRow
               label={t('to')}
               className="[&>span:first-child]:min-w-0"
@@ -1931,10 +1930,10 @@ export const ReviewTransaction: React.FC = () => {
                   <span data-testid="review-recipient-name" className="block font-semibold text-ink">
                     {verifiedName}
                   </span>
-                  {recipientAddressHint}
+                  {recipientAddress}
                 </div>
               ) : (
-                recipientAddressHint
+                recipientAddress
               )}
             </DetailRow>
             {/* A plain value with the network's mark, like every other row: a chip here read as a button. */}
