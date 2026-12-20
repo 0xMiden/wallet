@@ -221,16 +221,32 @@ jest.mock('lib/platform', () => ({
 
 const mockBackHandler = { fn: undefined as ((source?: 'edge_swipe') => boolean | void) | undefined };
 const mockOverlayBackHandlers: Array<(source?: 'edge_swipe') => boolean | void> = [];
-jest.mock('lib/mobile/useMobileBackHandler', () => ({
-  useMobileBackHandler: (
-    handler: (source?: 'edge_swipe') => boolean | void,
-    _deps: unknown[],
-    options?: { overlay?: boolean }
-  ) => {
-    if (options?.overlay) mockOverlayBackHandlers.push(handler);
-    else mockBackHandler.fn = handler;
-  }
-}));
+jest.mock('lib/mobile/useMobileBackHandler', () => {
+  const ReactActual = jest.requireActual<typeof import('react')>('react');
+  return {
+    useMobileBackHandler: (
+      handler: (source?: 'edge_swipe') => boolean | void,
+      deps: unknown[],
+      options?: { overlay?: boolean }
+    ) => {
+      const overlay = options?.overlay === true;
+      ReactActual.useEffect(() => {
+        if (overlay) {
+          mockOverlayBackHandlers.push(handler);
+          return () => {
+            const idx = mockOverlayBackHandlers.indexOf(handler);
+            if (idx >= 0) mockOverlayBackHandlers.splice(idx, 1);
+          };
+        }
+        mockBackHandler.fn = handler;
+        return () => {
+          if (mockBackHandler.fn === handler) mockBackHandler.fn = undefined;
+        };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+      }, [...deps, overlay]);
+    }
+  };
+});
 
 const mockEdgeSwipePageBack = jest.fn();
 jest.mock('lib/mobile/useEdgeSwipeBack', () => {
@@ -1198,7 +1214,6 @@ describe('AllHistory - shipped SHOW_VIEW_SWITCHER = false', () => {
   });
 
   it('closes open search and clears query on mobile back', () => {
-    mockOverlayBackHandlers.length = 0;
     render(<AllHistory />);
     fireEvent.click(screen.getByRole('button', { name: 'activitySearch' }));
     const input = screen.getByTestId('search-input');
@@ -1213,5 +1228,25 @@ describe('AllHistory - shipped SHOW_VIEW_SWITCHER = false', () => {
 
     expect(screen.queryByTestId('search-input')).not.toBeInTheDocument();
     expect(screen.getByTestId('history')).toHaveAttribute('data-search-query', '');
+  });
+
+  it('unregisters search overlay handler when search is closed via toggle', () => {
+    render(<AllHistory />);
+    fireEvent.click(screen.getByRole('button', { name: 'activitySearch' }));
+    expect(screen.getByTestId('search-input')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'activitySearch' }));
+    expect(screen.queryByTestId('search-input')).not.toBeInTheDocument();
+
+    let handled = false;
+    act(() => {
+      for (const h of [...mockOverlayBackHandlers].reverse()) {
+        if (h()) {
+          handled = true;
+          break;
+        }
+      }
+    });
+    expect(handled).toBe(false);
   });
 });
