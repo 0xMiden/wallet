@@ -65,7 +65,7 @@ export const CapsuleBar = forwardRef<HTMLElement, CapsuleBarProps>(function Caps
   ref
 ) {
   const { t } = useTranslation();
-  const [faviconBroken, setFaviconBroken] = useState(false);
+  const [brokenFavicon, setBrokenFavicon] = useState<string | null>(null);
 
   const handleClose = () => {
     hapticLight();
@@ -80,6 +80,7 @@ export const CapsuleBar = forwardRef<HTMLElement, CapsuleBarProps>(function Caps
   const fallbackColor = getFallbackColor(session.origin);
   const fallbackLetter = getFallbackLetter(session.origin);
   const faviconUrl = session.favicon ?? getFaviconUrl(session.origin);
+  const faviconBroken = Boolean(faviconUrl) && brokenFavicon === faviconUrl;
 
   // Prefer a hostname-only presentation so the tabs badge, minimize,
   // reload, and close buttons fit without truncating the URL. When
@@ -130,7 +131,7 @@ export const CapsuleBar = forwardRef<HTMLElement, CapsuleBarProps>(function Caps
               src={faviconUrl}
               alt=""
               className="h-full w-full object-contain"
-              onError={() => setFaviconBroken(true)}
+              onError={() => setBrokenFavicon(faviconUrl ?? null)}
             />
           )}
         </div>
