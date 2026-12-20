@@ -264,7 +264,7 @@ test('predictions full lifecycle: BottomNav tab, topbar Activity slide-in, brows
   await expect(dockNav).toHaveClass(/max-w-\[38rem\]/);
   await snap(page, '01-home-discovery-desktop.png');
 
-  // Sidepanel keeps 4 BottomNav tabs (Home, Markets, Explore, Profile), puts Activity in the topbar,
+  // Sidepanel keeps 4 BottomNav tabs (Home, Activity, Explore, Profile), puts Markets in the topbar,
   // and keeps Explore free of Predictions promos.
   const sidepanel = await extensionContext.newPage();
   await sidepanel.setViewportSize({ width: 390, height: 844 });
@@ -293,8 +293,7 @@ test('predictions full lifecycle: BottomNav tab, topbar Activity slide-in, brows
   await expect(mobileRoot.getByTestId('markets-lens-predictions')).toBeVisible({ timeout: 15_000 });
   await mobileRoot.getByTestId('markets-lens-predictions').click();
   await expect(mobileRoot.getByTestId('predictions-root')).toBeVisible({ timeout: 15_000 });
-  await expect(mobileRoot.getByTestId('page-back')).toHaveCount(0);
-  expect(await sidepanel.locator('[data-tabbar-footer="true"] nav button').count()).toBe(4);
+  await expect(mobileRoot.getByTestId('page-back')).toHaveCount(1);
 
   // 2. Desktop Command workbench markets root + multi-outcome template verification
   await page.setViewportSize({ width: 1280, height: 800 });

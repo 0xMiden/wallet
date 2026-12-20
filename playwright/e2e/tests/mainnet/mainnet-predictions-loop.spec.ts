@@ -49,7 +49,7 @@ function navButton(page: Page, name: string) {
 }
 
 async function openPredictionsTab(page: Page): Promise<void> {
-  await navButton(page, 'Markets').click();
+  await page.getByTestId('topbar-markets-button').click();
   const predictionsLens = page.getByTestId('markets-lens-predictions');
   await expect(predictionsLens).toBeVisible({ timeout: 30_000 });
   if ((await predictionsLens.getAttribute('aria-checked')) !== 'true') {

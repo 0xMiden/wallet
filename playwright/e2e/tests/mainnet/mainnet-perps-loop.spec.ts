@@ -49,7 +49,7 @@ function navButton(page: Page, name: string) {
 }
 
 async function openPerpsTab(page: Page): Promise<void> {
-  const marketsBtn = navButton(page, 'Markets');
+  const marketsBtn = page.getByTestId('topbar-markets-button');
   await expect(marketsBtn).toBeVisible({ timeout: 30_000 });
   await marketsBtn.click();
   const perpsLens = page.getByTestId('markets-lens-perps');
