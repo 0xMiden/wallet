@@ -54,7 +54,12 @@ jest.mock('lib/mobile/useMobileBackHandler', () => ({
     mockBackHandler = handler;
   }
 }));
-jest.mock('lib/one-click/client', () => ({ requestOneClickQuote: jest.fn() }));
+const { OneClickHttpError } = jest.requireActual<typeof import('lib/one-click/client')>('lib/one-click/client');
+jest.mock('lib/one-click/client', () => ({
+  OneClickHttpError:
+    jest.requireActual<typeof import('lib/one-click/client')>('lib/one-click/client').OneClickHttpError,
+  requestOneClickQuote: jest.fn()
+}));
 jest.mock('lib/one-click/tracking', () => ({ persistNearIntentsDeposit: jest.fn() }));
 let mockMobile = false;
 jest.mock('lib/platform', () => ({ isExtension: () => false, isMobile: () => mockMobile }));
@@ -451,7 +456,10 @@ describe('NearDepositFlow amount step', () => {
       await act(async () => {
         await jest.advanceTimersByTimeAsync(1000);
       });
-      expect(reportUserVisibleError).toHaveBeenCalledWith('oneClickQuoteUnavailable', 'notice');
+      expect(reportUserVisibleError).toHaveBeenCalledWith('oneClickQuoteUnavailable', 'notice', {
+        kind: 'one_click_quote',
+        oneClickQuoteFailure: 'other'
+      });
 
       mockQuote = {
         loading: false,
@@ -464,6 +472,33 @@ describe('NearDepositFlow amount step', () => {
       jest.useRealTimers();
     }
   });
+
+  it.each([
+    ['no_liquidity HTTP error', new OneClickHttpError(400, 'no_liquidity'), 'no_liquidity'],
+    ['invalid_recipient HTTP error', new OneClickHttpError(400, 'invalid_recipient'), 'invalid_recipient'],
+    ['429 HTTP error', new OneClickHttpError(429), 'http_refused'],
+    ['503 HTTP error', new OneClickHttpError(503), 'upstream'],
+    ['generic Error', new Error('boom'), 'other'],
+    ['non-HTTP error with code', Object.assign(new Error('none'), { code: 'no_liquidity' }), 'other']
+  ] as const)(
+    'reports closed 1Click quote failure category for %s on the notice warning',
+    async (_label, error, category) => {
+      jest.useFakeTimers();
+      try {
+        mockQuote = { loading: false, request: request(SOL_REFUND), error };
+        render(<NearDepositFlow {...props()} />);
+        await act(async () => {
+          await jest.advanceTimersByTimeAsync(1000);
+        });
+        expect(reportUserVisibleError).toHaveBeenCalledWith('oneClickQuoteUnavailable', 'notice', {
+          kind: 'one_click_quote',
+          oneClickQuoteFailure: category
+        });
+      } finally {
+        jest.useRealTimers();
+      }
+    }
+  );
 
   it('shows the cap notice and holds Review over the cap', () => {
     mockQuote = { loading: false, request: request(SOL_REFUND), quote: quote(SOL_REFUND), amountUnits: 1n };

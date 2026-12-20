@@ -2,6 +2,7 @@
 
 ## 1.19.7 (TBD)
 
+- [FIX][all] Report the existing closed `oneClickQuoteFailure` category on Deposit NEAR Intents `oneClickQuoteUnavailable` notices to match the Receive inline quote warning.
 - [FIX][all] Stop classifying unverified consume-note authentication failures as storage errors in telemetry.
 - [CHORE][extension] Record non-shared and smaller shared memory grow probes, the current extension view, and whether the offscreen view is open on WebAssembly startup traps, and recognize RuntimeError values reconstructed across the SDK worker boundary during client creation.
 - [FIX][desktop] Give the desktop dApp provider `requestGuardianInfo` and the `createAccount` refusal the extension and mobile providers have, so a dApp calling either no longer fails with `TypeError: ... is not a function`.
