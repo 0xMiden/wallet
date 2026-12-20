@@ -14,9 +14,17 @@ afterEach(() => {
   delete window.sidebarHomeRequest;
   delete window.sidebarHomeReady;
   delete window.sidebarWarmStrips;
+  delete window.sidebarWarmLogos;
   globalThis.chrome = savedChrome;
   document.body.replaceChildren();
 });
+
+const warmLogos = {
+  mtst1aaa: {
+    uri: 'https://raw.githubusercontent.com/0xMiden/token-list/main/logos/mtst1aaa/logo.png',
+    dataUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUg=='
+  }
+};
 
 it.each(['worker invalidation', 'a hash change'])(
   'releases the cache reader when %s removes cached Home',
@@ -41,7 +49,8 @@ it.each(['worker invalidation', 'a hash change'])(
       port,
       model: {
         ...model,
-        strips: { perps: { totalExposureUsd: 4.65, positionCount: 0, totalUnrealizedPnl: 0 } }
+        strips: { perps: { totalExposureUsd: 4.65, positionCount: 0, totalUnrealizedPnl: 0 } },
+        logos: warmLogos
       }
     });
     await jest.isolateModulesAsync(async () => {
@@ -51,6 +60,7 @@ it.each(['worker invalidation', 'a hash change'])(
 
     expect(document.querySelector('[data-sidebar-cached-home]')?.textContent).toBe('Settled Home');
     expect(window.sidebarWarmStrips?.strips.perps?.totalExposureUsd).toBe(4.65);
+    expect(window.sidebarWarmLogos?.logos).toEqual(warmLogos);
     expect(root.hidden).toBe(true);
     expect(disconnect).not.toHaveBeenCalled();
 
@@ -61,6 +71,7 @@ it.each(['worker invalidation', 'a hash change'])(
     expect(root.hidden).toBe(false);
     expect(disconnect).toHaveBeenCalledTimes(1);
     expect(window.sidebarWarmStrips).toBeUndefined();
+    expect(window.sidebarWarmLogos).toBeUndefined();
   }
 );
 
@@ -81,7 +92,8 @@ it('preserves warm strips across normal cached-to-live handoff', async () => {
     port,
     model: {
       ...model,
-      strips: { perps: { totalExposureUsd: 4.65, positionCount: 0, totalUnrealizedPnl: 0 } }
+      strips: { perps: { totalExposureUsd: 4.65, positionCount: 0, totalUnrealizedPnl: 0 } },
+      logos: warmLogos
     }
   });
   await jest.isolateModulesAsync(async () => {
@@ -98,6 +110,7 @@ it('preserves warm strips across normal cached-to-live handoff', async () => {
 
   expect(document.querySelector('[data-sidebar-cached-home]')).toBeNull();
   expect(window.sidebarWarmStrips?.strips.perps?.totalExposureUsd).toBe(4.65);
+  expect(window.sidebarWarmLogos?.logos).toEqual(warmLogos);
 });
 
 it.each(['worker invalidation', 'port disconnect'])(
@@ -142,6 +155,7 @@ it.each(['worker invalidation', 'port disconnect'])(
 
       expect(document.querySelector('[data-sidebar-cached-home]')).toBeNull();
       expect(window.sidebarWarmStrips).toBeUndefined();
+      expect(window.sidebarWarmLogos).toBeUndefined();
       expect(disconnect).toHaveBeenCalledTimes(1);
     } finally {
       if (savedReadyState) Object.defineProperty(document, 'readyState', savedReadyState);

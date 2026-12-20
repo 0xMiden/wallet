@@ -1,4 +1,9 @@
-import { readSidebarHomeModel, type SidebarHomeModel, type SidebarHomeStrips } from 'lib/extension/sidebar-home-cache';
+import {
+  readSidebarHomeModel,
+  type SidebarHomeLogos,
+  type SidebarHomeModel,
+  type SidebarHomeStrips
+} from 'lib/extension/sidebar-home-cache';
 import { renderSidebarVisual } from 'lib/extension/sidebar-home-visual';
 import { markSidebarStartup } from 'lib/telemetry/sidebar-startup';
 
@@ -41,6 +46,13 @@ function paintCachedHome(root: HTMLElement, model: SidebarHomeModel, port: chrom
       strips: model.strips
     };
   }
+  if (model.logos) {
+    window.sidebarWarmLogos = {
+      accountId: model.accountId,
+      networkName: model.networkName,
+      logos: model.logos
+    };
+  }
 
   const page = document.createElement('main');
   page.className = 'h-full bg-app-bg font-inter';
@@ -55,6 +67,7 @@ function paintCachedHome(root: HTMLElement, model: SidebarHomeModel, port: chrom
     life.markFinished();
     if (clearWarm) {
       delete window.sidebarWarmStrips;
+      delete window.sidebarWarmLogos;
     }
     life.cleanupListeners();
     observer.disconnect();
@@ -102,6 +115,11 @@ declare global {
       networkName?: string;
       strips: SidebarHomeStrips;
     };
+    sidebarWarmLogos?: {
+      accountId: string;
+      networkName?: string;
+      logos: SidebarHomeLogos;
+    };
   }
 }
 
@@ -140,6 +158,7 @@ async function prefetchHome() {
     }
     finished = true;
     delete window.sidebarWarmStrips;
+    delete window.sidebarWarmLogos;
   };
   const onPortMessage = (message: unknown) => {
     if (message === null) handleInvalidation();

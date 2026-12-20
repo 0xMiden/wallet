@@ -33,6 +33,7 @@ import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import { useRewardsStore } from 'lib/rewards/store';
 import { HIDE_DUST_TOKENS_STORAGE_KEY } from 'lib/settings/constants';
 import { setHideDustTokensSetting } from 'lib/settings/dust';
+import { resetTokenLogoDataCache, warmTokenLogoDataUrl } from 'lib/token-list/logo-data-cache';
 
 // utils/miden.isHexAddress is a pure `startsWith('0x')` helper with no imports —
 // used for real so the redirect branch reflects production behaviour.
@@ -628,6 +629,45 @@ describe('Explore', () => {
       await advance(150);
       expect(postMessage).toHaveBeenCalledTimes(1);
       expect(JSON.stringify(postMessage.mock.calls[0][0])).toContain('103 USD');
+    });
+
+    it('republishes with resolved PNG data URLs and logos when a token logo finishes caching', async () => {
+      const uri = 'https://raw.githubusercontent.com/0xMiden/token-list/main/logos/mtst1cached/logo.png';
+      const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d]);
+      const originalFetch = global.fetch;
+      global.fetch = jest.fn().mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: new Headers({ 'content-type': 'image/png' }),
+        arrayBuffer: async () => pngBytes.buffer.slice(pngBytes.byteOffset, pngBytes.byteOffset + pngBytes.byteLength)
+      }) as unknown as typeof fetch;
+
+      const img = document.createElement('img');
+      img.setAttribute('src', uri);
+      view.firstElementChild?.appendChild(img);
+      await advance(150);
+      postMessage.mockClear();
+
+      try {
+        await act(async () => {
+          await warmTokenLogoDataUrl(getEffectiveNetworkName(), 'mtst1cached', uri);
+        });
+        expect(postMessage).not.toHaveBeenCalled();
+        await advance(150);
+        expect(postMessage).toHaveBeenCalledTimes(1);
+        const payload = postMessage.mock.calls[0][0] as {
+          visual: unknown;
+          logos?: Record<string, { uri: string; dataUrl: string }>;
+        };
+        const expectedDataUrl = payload.logos?.mtst1cached?.dataUrl;
+        expect(expectedDataUrl).toMatch(/^data:image\/png;base64,iVBORw0KGgo/);
+        expect(payload.logos?.mtst1cached?.uri).toBe(uri);
+        expect(JSON.stringify(payload.visual)).toContain(expectedDataUrl!);
+      } finally {
+        img.remove();
+        global.fetch = originalFetch;
+        resetTokenLogoDataCache();
+      }
     });
 
     it('drops settled zero-exposure strips instead of republishing stale warm strips', async () => {

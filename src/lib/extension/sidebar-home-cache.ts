@@ -1,6 +1,15 @@
 import type { SyncData } from 'lib/shared/types';
 
+import {
+  isPngDataUrl,
+  isVerifiedTokenLogoUrl,
+  MAX_CACHED_SIDEBAR_LOGOS,
+  MAX_TOTAL_LOGO_DATA_URL_CHARS,
+  type SidebarHomeLogos
+} from './sidebar-home-logos';
 import type { SidebarVisual } from './sidebar-home-visual';
+
+export type { SidebarCachedLogo, SidebarHomeLogos } from './sidebar-home-logos';
 
 export const SIDEBAR_HOME_PORT = 'sidebar-home';
 export const SIDEBAR_HOME_REFRESH = 'refresh';
@@ -31,6 +40,7 @@ export interface SidebarHomeModel {
   visual: SidebarVisual;
   networkName?: string;
   strips?: SidebarHomeStrips;
+  logos?: SidebarHomeLogos;
 }
 
 interface SidebarHomeScope {
@@ -100,6 +110,33 @@ function readSidebarHomeStrips(value: unknown): SidebarHomeStrips | undefined {
   };
 }
 
+const NORMALIZED_FAUCET_ID_RE = /^(?!__proto__$|constructor$|prototype$)[A-Za-z0-9_-]{1,128}$/;
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+function readSidebarHomeLogos(value: unknown): SidebarHomeLogos | undefined {
+  if (!isPlainObject(value)) return undefined;
+  const logos: SidebarHomeLogos = {};
+  let count = 0;
+  let totalChars = 0;
+  for (const [faucetId, entry] of Object.entries(value)) {
+    if (count >= MAX_CACHED_SIDEBAR_LOGOS) break;
+    if (!NORMALIZED_FAUCET_ID_RE.test(faucetId) || !isPlainObject(entry)) continue;
+    const { uri, dataUrl } = entry;
+    if (typeof uri !== 'string' || typeof dataUrl !== 'string') continue;
+    if (!isVerifiedTokenLogoUrl(uri) || !isPngDataUrl(dataUrl)) continue;
+    if (totalChars + dataUrl.length > MAX_TOTAL_LOGO_DATA_URL_CHARS) continue;
+    logos[faucetId] = { uri, dataUrl };
+    count += 1;
+    totalChars += dataUrl.length;
+  }
+  return count > 0 ? logos : undefined;
+}
+
 export function readSidebarHomeModel(value: unknown): SidebarHomeModel | null {
   if (!value || typeof value !== 'object') return null;
   const model = value as Record<keyof SidebarHomeModel, unknown>;
@@ -108,13 +145,15 @@ export function readSidebarHomeModel(value: unknown): SidebarHomeModel | null {
     return null;
   }
   const strips = readSidebarHomeStrips(model.strips);
+  const logos = readSidebarHomeLogos(model.logos);
   return {
     accountId,
     visual: visual as SidebarVisual,
     ...(typeof model.networkName === 'string' && /^(mainnet|testnet|devnet|localnet)$/.test(model.networkName)
       ? { networkName: model.networkName }
       : {}),
-    ...(strips ? { strips } : {})
+    ...(strips ? { strips } : {}),
+    ...(logos ? { logos } : {})
   };
 }
 

@@ -2,6 +2,7 @@
 
 ## 1.19.6 (2026-12-20)
 
+- [FIX][extension] Cache verified token logos as PNG data URLs across Chrome sidebar closes and reopens (#2691).
 - [FIX][all] Skip full account reads during Guardian sync when the account is unchanged (#2556).
 - [CHANGE][ui] Design polish: Allo app-wide; new onboarding illustrations and design-matched onboarding steps; Activity in the tab bar with Markets in the top bar; Activity-style success receipts for send, receive, swap and bridge; one grey, one red, shared empty states, 16px radii, one toggle and dark-mode fixes; a badge-earned celebration sheet, status seals on My badges with tap-to-earn and tap-to-spin, the full recipient address shown inline on send review, and the Activity send detail in the receipt layout.
 - [CHANGE][ui] Bridge-in polish: a banner Bridge in page, line-row deposit details with token logos, "You send" as Review's first row, a smaller token picker, a price-feed USD estimate before the quote, and sheets that no longer drag the page behind them on iOS.

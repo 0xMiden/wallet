@@ -3,6 +3,9 @@ import React, { FC, useEffect, useState } from 'react';
 import clsx from 'clsx';
 
 import { Avatar, AvatarSize } from 'components/ui/Avatar';
+import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
+import { evictCachedLogoDataUrl, peekWarmTokenLogo, warmTokenLogoDataUrl } from 'lib/token-list/logo-data-cache';
+import { peekTokenLogos } from 'lib/token-list/runtime';
 import { useTokenLogoUri } from 'lib/token-list/useTokenLogoUri';
 
 type TokenLogoSize = 'sm' | 'md' | 'lg' | 'xl' | '2xl';
@@ -40,7 +43,10 @@ interface TokenLogoProps {
  * A token's mark: the verified list's logo for the faucet, else a generic default. A thin wrapper over `Avatar`.
  */
 export const TokenLogo: FC<TokenLogoProps> = ({ faucetId, size = 'md', badge, className }) => {
+  const network = getEffectiveNetworkName();
   const listedLogo = useTokenLogoUri(faucetId);
+  const tokenListSettled = faucetId !== undefined && peekTokenLogos(network) !== undefined;
+  const cachedLogo = peekWarmTokenLogo(network, faucetId, listedLogo, tokenListSettled);
   // Remembered per URL: a TokenLogo the token pickers reuse tries the next token's logo afresh.
   const [failedLogo, setFailedLogo] = useState<string>();
   // Home stays mounted for the app's life, so a launch offline would pin the default mark until
@@ -58,14 +64,29 @@ export const TokenLogo: FC<TokenLogoProps> = ({ faucetId, size = 'md', badge, cl
       document.removeEventListener('visibilitychange', onVisible);
     };
   }, [failedLogo]);
-  const avatarSize = AVATAR_SIZES[size];
 
-  if (listedLogo !== undefined && listedLogo !== failedLogo) {
+  useEffect(() => {
+    if (!faucetId || !listedLogo) return;
+    void warmTokenLogoDataUrl(network, faucetId, listedLogo);
+  }, [network, faucetId, listedLogo]);
+
+  const avatarSize = AVATAR_SIZES[size];
+  const displayLogo =
+    cachedLogo !== undefined && cachedLogo !== failedLogo
+      ? cachedLogo
+      : listedLogo !== undefined && listedLogo !== failedLogo
+        ? listedLogo
+        : undefined;
+
+  if (displayLogo !== undefined) {
     return (
       <Avatar
         size={avatarSize}
-        image={listedLogo}
-        onImageError={() => setFailedLogo(listedLogo)}
+        image={displayLogo}
+        onImageError={() => {
+          if (displayLogo === cachedLogo) evictCachedLogoDataUrl(displayLogo);
+          setFailedLogo(displayLogo);
+        }}
         badge={badge}
         className={clsx('bg-fill', className)}
       />

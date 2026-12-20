@@ -69,6 +69,7 @@ import { useHideDustTokens } from 'lib/settings/dust';
 import { isAutoConsumeEnabled, isDelegateProofEnabled } from 'lib/settings/helpers';
 import { WalletAccount } from 'lib/shared/types';
 import { isWalletReadyNow, useWalletStore } from 'lib/store';
+import { onTokenLogoCached, resolveCachedLogoDataUrl, snapshotSidebarLogos } from 'lib/token-list/logo-data-cache';
 import type { PendingNoteValue } from 'lib/wallet-prompts';
 import { navigate } from 'lib/woozie';
 import { PendingDepositHomeRow } from 'screens/deposit-flow/PendingDepositHomeRow';
@@ -580,9 +581,10 @@ function SidebarHomePublisher({
       ) {
         return;
       }
-      const visual = captureSidebarVisual(view, chrome.runtime.getURL(''));
+      const visual = captureSidebarVisual(view, chrome.runtime.getURL(''), resolveCachedLogoDataUrl);
       if (visual) {
         const networkName = getEffectiveNetworkName();
+        const logos = snapshotSidebarLogos(networkName);
         const perpsState = typeof usePerpsStore?.getState === 'function' ? usePerpsStore.getState() : undefined;
         const predState =
           typeof usePredictionsStore?.getState === 'function' ? usePredictionsStore.getState() : undefined;
@@ -610,7 +612,14 @@ function SidebarHomePublisher({
               }
             : undefined;
         try {
-          port.postMessage({ accountId, visual, vaultKey, visibilityKey, ...(strips ? { strips } : {}) });
+          port.postMessage({
+            accountId,
+            visual,
+            vaultKey,
+            visibilityKey,
+            ...(strips ? { strips } : {}),
+            ...(logos ? { logos } : {})
+          });
           published = true;
         } catch {
           handleDisconnect(port, true);
@@ -663,7 +672,7 @@ function SidebarHomePublisher({
       schedulePublish();
     };
 
-    const observer = new MutationObserver(() => {
+    const queuePublish = () => {
       if (disposed || !activePort) return;
       if (!published) {
         schedulePublish();
@@ -671,7 +680,9 @@ function SidebarHomePublisher({
       }
       clearTimeout(captureTimer);
       captureTimer = window.setTimeout(schedulePublish, SIDEBAR_CAPTURE_QUIET_MS);
-    });
+    };
+
+    const observer = new MutationObserver(queuePublish);
     observer.observe(view, {
       childList: true,
       subtree: true,
@@ -679,6 +690,8 @@ function SidebarHomePublisher({
       attributeFilter: ['data-sidebar-home-view', 'aria-hidden', 'inert']
     });
     observer.observe(root, { attributeFilter: ['hidden'] });
+
+    const unsubscribeLogos = typeof onTokenLogoCached === 'function' ? onTokenLogoCached(queuePublish) : undefined;
 
     const unsubscribeEndpoints =
       typeof subscribeEffectiveEndpoints === 'function'
@@ -693,6 +706,7 @@ function SidebarHomePublisher({
 
     return () => {
       disposed = true;
+      unsubscribeLogos?.();
       unsubscribeEndpoints?.();
       observer.disconnect();
       clearTimeout(reconnectTimer);

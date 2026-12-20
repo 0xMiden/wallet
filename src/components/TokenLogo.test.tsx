@@ -5,14 +5,43 @@ import { act, fireEvent, render } from '@testing-library/react';
 import { TokenLogo } from './TokenLogo';
 
 let mockLogo: string | undefined;
+let mockCachedLogo: string | undefined;
+let mockSettledLogos: Map<string, string> | undefined;
 const mockUseTokenLogoUri = jest.fn((_faucetId?: string) => mockLogo);
+const mockPeekWarmTokenLogo = jest.fn(
+  (_network: string, _faucetId: string | undefined, _listedLogo: string | undefined, _settled: boolean) =>
+    mockCachedLogo
+);
+const mockWarmTokenLogoDataUrl = jest.fn();
+const mockEvictCachedLogoDataUrl = jest.fn((_dataUrl: string) => {
+  mockCachedLogo = undefined;
+});
 jest.mock('lib/token-list/useTokenLogoUri', () => ({
   useTokenLogoUri: (faucetId?: string) => mockUseTokenLogoUri(faucetId)
+}));
+jest.mock('lib/token-list/runtime', () => ({
+  peekTokenLogos: () => mockSettledLogos
+}));
+jest.mock('lib/token-list/logo-data-cache', () => ({
+  peekWarmTokenLogo: (
+    network: string,
+    faucetId: string | undefined,
+    listedLogo: string | undefined,
+    settled: boolean
+  ) => mockPeekWarmTokenLogo(network, faucetId, listedLogo, settled),
+  warmTokenLogoDataUrl: (network: string, faucetId: string, uri: string) =>
+    mockWarmTokenLogoDataUrl(network, faucetId, uri),
+  evictCachedLogoDataUrl: (dataUrl: string) => mockEvictCachedLogoDataUrl(dataUrl)
 }));
 
 beforeEach(() => {
   mockLogo = undefined;
+  mockCachedLogo = undefined;
+  mockSettledLogos = undefined;
   mockUseTokenLogoUri.mockClear();
+  mockPeekWarmTokenLogo.mockClear();
+  mockWarmTokenLogoDataUrl.mockClear();
+  mockEvictCachedLogoDataUrl.mockClear();
 });
 
 // TokenLogo has two branches, both through the canonical `Avatar` (components/ui/Avatar):
@@ -161,6 +190,53 @@ describe('TokenLogo', () => {
       const { getByTestId } = render(<TokenLogo faucetId="0xfaucet" badge={<i data-testid="badge" />} />);
 
       expect(getByTestId('badge')).toBeInTheDocument();
+    });
+  });
+
+  describe('warm cached PNG logo', () => {
+    const cachedPng = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUg==';
+
+    it('prefers the warm cached PNG logo before the token list settles', () => {
+      mockCachedLogo = cachedPng;
+      const { container } = render(<TokenLogo faucetId="mtst1aaa" />);
+
+      expect(getImg(container)?.getAttribute('src')).toBe(cachedPng);
+      expect(mockPeekWarmTokenLogo).toHaveBeenCalledWith(expect.any(String), 'mtst1aaa', undefined, false);
+      expect(mockWarmTokenLogoDataUrl).not.toHaveBeenCalled();
+    });
+
+    it('warms the listed logo when faucetId and listedLogo exist and reports tokenListSettled', () => {
+      mockLogo = 'https://raw.githubusercontent.com/0xMiden/token-list/main/logos/mtst1aaa/logo.png';
+      mockSettledLogos = new Map([['mtst1aaa', mockLogo]]);
+      render(<TokenLogo faucetId="mtst1aaa" />);
+
+      expect(mockPeekWarmTokenLogo).toHaveBeenCalledWith(expect.any(String), 'mtst1aaa', mockLogo, true);
+      expect(mockWarmTokenLogoDataUrl).toHaveBeenCalledWith(expect.any(String), 'mtst1aaa', mockLogo);
+    });
+
+    it('evicts a broken cached PNG logo and falls back to listedLogo, then default mark', () => {
+      mockLogo = 'https://raw.githubusercontent.com/0xMiden/token-list/main/logos/mtst1aaa/logo.png';
+      mockCachedLogo = cachedPng;
+      const { container } = render(<TokenLogo faucetId="mtst1aaa" />);
+
+      const cachedImg = getImg(container)!;
+      expect(cachedImg.getAttribute('src')).toBe(cachedPng);
+      fireEvent.error(cachedImg);
+
+      expect(mockEvictCachedLogoDataUrl).toHaveBeenCalledWith(cachedPng);
+      expect(getImg(container)?.getAttribute('src')).toBe(mockLogo);
+
+      fireEvent.error(getImg(container)!);
+      expect(getImg(container)?.getAttribute('src')).toBe(DEFAULT_LOGO);
+    });
+
+    it('evicts a broken cached PNG logo and falls back to default mark when no listedLogo is ready', () => {
+      mockCachedLogo = cachedPng;
+      const { container } = render(<TokenLogo faucetId="mtst1aaa" />);
+
+      fireEvent.error(getImg(container)!);
+      expect(mockEvictCachedLogoDataUrl).toHaveBeenCalledWith(cachedPng);
+      expect(getImg(container)?.getAttribute('src')).toBe(DEFAULT_LOGO);
     });
   });
 });
