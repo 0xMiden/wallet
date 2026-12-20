@@ -780,6 +780,37 @@ describe('1Click durable tracking', () => {
     );
   });
 
+  it('forwards shieldFunding: true and keeps delegateTransaction forwarding intact when shieldFunding is undefined', async () => {
+    const authorization = {
+      kind: 'unpriced' as const,
+      id: 'authorization',
+      accountId: 'miden-account-id',
+      spendsDigest: 'digest',
+      revision: '1',
+      issuedAt: 0,
+      expiresAt: Number.MAX_SAFE_INTEGER
+    };
+
+    await initiateOneClickMidenDeposit({ ...input, shieldFunding: true }, authorization, false);
+    expect(initiateSend).toHaveBeenLastCalledWith(
+      expect.objectContaining({ depositAddress: 'miden-deposit-address', amount: 1000000n }),
+      expect.objectContaining({ direction: 'miden-to-evm', phase: 'depositing' }),
+      authorization,
+      false,
+      undefined,
+      true
+    );
+
+    await initiateOneClickMidenDeposit(input, authorization, true);
+    expect(initiateSend).toHaveBeenLastCalledWith(
+      expect.objectContaining({ depositAddress: 'miden-deposit-address', amount: 1000000n }),
+      expect.objectContaining({ direction: 'miden-to-evm', phase: 'depositing' }),
+      authorization,
+      true
+    );
+    expect(initiateSend.mock.calls[1]).toHaveLength(4);
+  });
+
   it('refuses funding when the signed request cutoff has passed even if provider expiry remains live', async () => {
     const expiredDeadline = new Date(Date.now() - 1_000).toISOString();
     const liveProviderExpiry = new Date(Date.now() + 60_000).toISOString();

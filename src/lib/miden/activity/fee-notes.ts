@@ -6,6 +6,7 @@ import { getNativeAssetIdSync, getVerificationBaseFeeSync } from 'lib/miden-chai
 import { getBech32AddressFromAccountId } from '../sdk/helpers';
 import { retireLandedTrap } from '../sdk/landed-trap-retirement';
 import { rethrowTrapOrKill } from '../sdk/sdk-error-code';
+import { readWasmHandle } from '../sdk/wasm-handle';
 
 /**
  * Fee-note identification, kept in a LEAF module on purpose.
@@ -249,8 +250,8 @@ function partitionNotes(
 }
 
 type ExecutedOutputs = {
-  outputNotes: () => { notes: () => OutputNote[] };
-  blockHeader?: () => { verificationBaseFee: () => number };
+  outputNotes: () => { notes: () => OutputNote[]; free?: () => void };
+  blockHeader?: () => { verificationBaseFee: () => number; free?: () => void };
 };
 
 /**
@@ -314,7 +315,7 @@ export function splitLandedOutputNotes(
 /** Read before any fee check, so a split that answers a trap still has the notes. */
 function readOutputNotes(executed: ExecutedOutputs): OutputNote[] {
   // eslint-disable-next-line no-restricted-syntax -- sanctioned outputNotes() read
-  return executed.outputNotes().notes();
+  return readWasmHandle(executed.outputNotes(), outputNotes => outputNotes.notes());
 }
 
 /** The kernel charged against the reference block's rate, which the realm cache can lag behind. */
@@ -325,11 +326,11 @@ function executedBaseFee(executed: ExecutedOutputs, traps?: WebAssembly.RuntimeE
 }
 
 function headerBaseFee(
-  read: () => { verificationBaseFee: () => number },
+  read: () => { verificationBaseFee: () => number; free?: () => void },
   traps?: WebAssembly.RuntimeError[]
 ): number | null {
   try {
-    return read().verificationBaseFee();
+    return readWasmHandle(read(), header => header.verificationBaseFee());
   } catch (err) {
     // Landed: a header trap is an unknown fee, so no note is the fee.
     answerLandedTrap(err, traps);

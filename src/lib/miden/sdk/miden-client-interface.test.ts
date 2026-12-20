@@ -315,7 +315,7 @@ describe('MidenClientInterface', () => {
         clientRole: 'primary'
       });
     }
-    // A trap adds its memory evidence; outside an isolated extension page both read as unavailable.
+    // A trap adds its memory evidence; outside an isolated extension page shared probes and views read as unavailable.
     const trap = new WebAssembly.RuntimeError('unreachable');
     createMock.mockRejectedValueOnce(trap);
     await expect(MidenClientInterface.create({ useWorker: true })).rejects.toBe(trap);
@@ -325,7 +325,47 @@ describe('MidenClientInterface', () => {
       workerMode: 'enabled',
       clientRole: 'primary',
       sharedMemoryProbe: 'unavailable',
-      extensionViews: 'unavailable'
+      nonSharedMemoryProbe: 'grew',
+      sharedSmallMemoryProbe: 'unavailable',
+      extensionViews: 'unavailable',
+      currentExtensionView: 'unavailable',
+      offscreenViewOpen: 'unavailable'
+    });
+    // Worker-deserialized RuntimeError (plain Error with name "RuntimeError") gets startup evidence only when useWorker is true.
+    const workerTrap = new Error('unreachable');
+    workerTrap.name = 'RuntimeError';
+    createMock.mockRejectedValueOnce(workerTrap);
+    await expect(MidenClientInterface.create({ useWorker: true })).rejects.toBe(workerTrap);
+    expect(snapshotCrashDiagnostics(workerTrap)).toEqual({
+      operation: 'sdk_initialize',
+      stage: 'client_create',
+      workerMode: 'enabled',
+      clientRole: 'primary',
+      sharedMemoryProbe: 'unavailable',
+      nonSharedMemoryProbe: 'grew',
+      sharedSmallMemoryProbe: 'unavailable',
+      extensionViews: 'unavailable',
+      currentExtensionView: 'unavailable',
+      offscreenViewOpen: 'unavailable'
+    });
+    const nonWorkerSpoof = new Error('unreachable');
+    nonWorkerSpoof.name = 'RuntimeError';
+    createMock.mockRejectedValueOnce(nonWorkerSpoof);
+    await expect(MidenClientInterface.create({ useWorker: false })).rejects.toBe(nonWorkerSpoof);
+    expect(snapshotCrashDiagnostics(nonWorkerSpoof)).toEqual({
+      operation: 'sdk_initialize',
+      stage: 'client_create',
+      workerMode: 'disabled',
+      clientRole: 'primary'
+    });
+    const workerPlainError = new Error('unreachable');
+    createMock.mockRejectedValueOnce(workerPlainError);
+    await expect(MidenClientInterface.create({ useWorker: true })).rejects.toBe(workerPlainError);
+    expect(snapshotCrashDiagnostics(workerPlainError)).toEqual({
+      operation: 'sdk_initialize',
+      stage: 'client_create',
+      workerMode: 'enabled',
+      clientRole: 'primary'
     });
     createMock.mockClear();
     const insertKeyCallback = jest.fn();
@@ -1805,6 +1845,129 @@ describe('MidenClientInterface', () => {
     await expect(client.newTransaction('acc-id', new Uint8Array([1, 2]), true)).rejects.toBe(submitErr);
 
     expect(executeRequest).toHaveBeenCalledTimes(1);
+  });
+
+  it('refuses newTransaction without local fallback when ignoresInvalidInputNotes drops every input note', async () => {
+    const freeNotes = jest.fn();
+    const freeExecuted = jest.fn();
+    const prove = jest.fn();
+    const executeRequest = jest.fn(async () => ({
+      id: 'tx-id',
+      result: {
+        executedTransaction: () => ({
+          inputNotes: () => ({ isEmpty: () => true, free: freeNotes }),
+          free: freeExecuted
+        })
+      },
+      prove
+    }));
+    const fakeMidenClient = buildFakeMidenClient({ transactions: { executeRequest } });
+    jest.doMock('@miden-sdk/miden-sdk/lazy', () => ({
+      NoteType: { Private: 0, Public: 1 },
+      TransactionProver: { newLocalProver: jest.fn(() => 'local') },
+      TransactionRequest: {
+        deserialize: jest.fn(() => ({
+          ignoresInvalidInputNotes: () => true,
+          expectedOutputOwnNotes: () => []
+        }))
+      }
+    }));
+
+    const { MidenClientInterface } = await import('./miden-client-interface');
+    const client = MidenClientInterface.fromClient(fakeMidenClient as any, 'testnet');
+
+    await expect(client.newTransaction('acc-id', new Uint8Array([1, 2]), true)).rejects.toMatchObject({
+      name: 'EmptyIgnoredInputNotesError'
+    });
+
+    expect(executeRequest).toHaveBeenCalledTimes(1);
+    expect(prove).not.toHaveBeenCalled();
+    expect(freeNotes).toHaveBeenCalledTimes(1);
+    expect(freeExecuted).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects staged newTransaction with WasmClientPoisonedError when evicted during executeRequest before checking ignored input notes', async () => {
+    const ignoresInvalidInputNotes = jest.fn(() => true);
+    const executedTransaction = jest.fn();
+    let client!: MidenClientInterfaceType;
+    const executeRequest = jest.fn(async () => {
+      client.markPoisoned();
+      return { id: 'tx-id', result: { executedTransaction }, prove: jest.fn() };
+    });
+    const fakeMidenClient = buildFakeMidenClient({ transactions: { executeRequest } });
+    jest.doMock('@miden-sdk/miden-sdk/lazy', () => ({
+      NoteType: { Private: 0, Public: 1 },
+      TransactionProver: { newLocalProver: jest.fn(() => 'local') },
+      TransactionRequest: { deserialize: jest.fn(() => ({ ignoresInvalidInputNotes })) }
+    }));
+
+    const { MidenClientInterface } = await import('./miden-client-interface');
+    client = MidenClientInterface.fromClient(fakeMidenClient as any, 'testnet');
+
+    await expect(client.newTransaction('acc-id', new Uint8Array([1, 2]), true)).rejects.toMatchObject({
+      name: 'WasmClientPoisonedError'
+    });
+
+    expect(executeRequest).toHaveBeenCalledTimes(1);
+    expect(ignoresInvalidInputNotes).not.toHaveBeenCalled();
+    expect(executedTransaction).not.toHaveBeenCalled();
+  });
+
+  it('short-circuits EmptyIgnoredInputNotesError during local fallback without reporting prove_fallback or overwriting cause', async () => {
+    const remoteErr = new Error('remote prover deadline exceeded');
+    const freeNotes = jest.fn();
+    const freeExecuted = jest.fn();
+    const reportProve = jest.fn();
+    const executeRequest = jest
+      .fn()
+      .mockResolvedValueOnce({
+        id: 'tx-id-1',
+        result: {
+          executedTransaction: () => ({
+            inputNotes: () => ({ isEmpty: () => false, free: freeNotes }),
+            free: freeExecuted
+          })
+        },
+        prove: jest.fn(async () => {
+          throw remoteErr;
+        })
+      })
+      .mockResolvedValueOnce({
+        id: 'tx-id-2',
+        result: {
+          executedTransaction: () => ({
+            inputNotes: () => ({ isEmpty: () => true, free: freeNotes }),
+            free: freeExecuted
+          })
+        },
+        prove: jest.fn()
+      });
+    const fakeMidenClient = buildFakeMidenClient({ transactions: { executeRequest } });
+    jest.doMock('lib/telemetry/report-operation', () => ({ reportProve }));
+    jest.doMock('@miden-sdk/miden-sdk/lazy', () => ({
+      NoteType: { Private: 0, Public: 1 },
+      TransactionProver: { newLocalProver: jest.fn(() => 'local') },
+      TransactionRequest: {
+        deserialize: jest.fn(() => ({
+          ignoresInvalidInputNotes: () => true,
+          expectedOutputOwnNotes: () => []
+        }))
+      }
+    }));
+
+    const { MidenClientInterface } = await import('./miden-client-interface');
+    const { hasErrorBeforeSubmit } = await import('./sdk-error-code');
+    const client = MidenClientInterface.fromClient(fakeMidenClient as any, 'testnet');
+
+    const error = await client.newTransaction('acc-id', new Uint8Array([1, 2]), true).catch((e: unknown) => e);
+
+    expect(executeRequest).toHaveBeenCalledTimes(2);
+    expect(error).toMatchObject({ name: 'EmptyIgnoredInputNotesError' });
+    expect((error as Error).cause).toBeUndefined();
+    expect(hasErrorBeforeSubmit(error)).toBe(true);
+    expect(reportProve).not.toHaveBeenCalledWith(expect.objectContaining({ step: 'prove_fallback' }));
+    expect(freeNotes).toHaveBeenCalledTimes(2);
+    expect(freeExecuted).toHaveBeenCalledTimes(2);
   });
 
   it('reports a newTransaction whose apply fails after its submit as submitted, with the store error as its cause (#1233)', async () => {
@@ -4991,17 +5154,21 @@ describe('MidenClientInterface', () => {
 
       const { MidenClientInterface } = await import('./miden-client-interface');
       const client = MidenClientInterface.fromClient(fakeMidenClient as any, 'testnet');
-      client.free();
 
       const err = await client
-        .sendTransaction({
-          accountId: 'sender',
-          secondaryAccountId: 'recip',
-          faucetId: 'faucet',
-          noteType: 'public' as any,
-          amount: BigInt(100),
-          extraInputs: {}
-        } as any)
+        .sendTransaction(
+          {
+            accountId: 'sender',
+            secondaryAccountId: 'recip',
+            faucetId: 'faucet',
+            noteType: 'public' as any,
+            amount: BigInt(100),
+            extraInputs: {}
+          } as any,
+          async stage => {
+            if (stage === 'proving') client.free();
+          }
+        )
         .catch((caught: unknown) => caught);
 
       expect(err).toMatchObject({ name: 'WasmClientPoisonedError' });
@@ -5278,6 +5445,83 @@ describe('MidenClientInterface', () => {
       expect(txRequestDeserialize).toHaveBeenCalledTimes(1);
       expect(stubs.proveViaOffscreen).toHaveBeenCalledTimes(1);
       expect(inner.submitProvenTransaction).toHaveBeenCalledTimes(1);
+    });
+
+    it('newTransaction offscreen path: refuses before proving when ignoresInvalidInputNotes drops every input note', async () => {
+      const fakeWasm = buildWasmStub();
+      const freeNotes = jest.fn();
+      const freeExecuted = jest.fn();
+      const inner = {
+        executeTransaction: jest.fn(async () => ({
+          ...fakeTransactionResult,
+          executedTransaction: () => ({
+            inputNotes: () => ({ isEmpty: () => true, free: freeNotes }),
+            free: freeExecuted
+          })
+        })),
+        submitProvenTransaction: jest.fn(async () => 100),
+        applyTransaction: jest.fn(async () => undefined)
+      };
+      const stubs = buildOffscreenStubs({});
+      const fakeMidenClient = buildClientWithInner(inner, fakeWasm);
+      jest.doMock('@miden-sdk/miden-sdk/lazy', () => ({
+        ...fakeWasm,
+        TransactionProver: { newLocalProver: jest.fn(() => ({ serialize: () => 'local' })) },
+        TransactionRequest: {
+          deserialize: jest.fn(() => ({
+            ignoresInvalidInputNotes: () => true,
+            expectedOutputOwnNotes: () => []
+          }))
+        },
+        getWasmOrThrow: async () => fakeWasm
+      }));
+
+      const { MidenClientInterface } = await import('./miden-client-interface');
+      const client = MidenClientInterface.fromClient(fakeMidenClient as any, 'testnet');
+
+      await expect(client.newTransaction('mtst1acc', new Uint8Array([0xde, 0xad]))).rejects.toMatchObject({
+        name: 'EmptyIgnoredInputNotesError'
+      });
+
+      expect(stubs.proveViaOffscreen).not.toHaveBeenCalled();
+      expect(inner.submitProvenTransaction).not.toHaveBeenCalled();
+      expect(freeNotes).toHaveBeenCalledTimes(1);
+      expect(freeExecuted).toHaveBeenCalledTimes(1);
+    });
+
+    it('newTransaction offscreen path: rejects with WasmClientPoisonedError when evicted during executeTransaction before checking ignored input notes', async () => {
+      const fakeWasm = buildWasmStub();
+      const ignoresInvalidInputNotes = jest.fn(() => true);
+      const executedTransaction = jest.fn();
+      let client!: MidenClientInterfaceType;
+      const inner = {
+        executeTransaction: jest.fn(async () => {
+          client.markPoisoned();
+          return { ...fakeTransactionResult, executedTransaction };
+        }),
+        submitProvenTransaction: jest.fn(async () => 100),
+        applyTransaction: jest.fn(async () => undefined)
+      };
+      const stubs = buildOffscreenStubs({});
+      const fakeMidenClient = buildClientWithInner(inner, fakeWasm);
+      jest.doMock('@miden-sdk/miden-sdk/lazy', () => ({
+        ...fakeWasm,
+        TransactionProver: { newLocalProver: jest.fn(() => ({ serialize: () => 'local' })) },
+        TransactionRequest: { deserialize: jest.fn(() => ({ ignoresInvalidInputNotes })) },
+        getWasmOrThrow: async () => fakeWasm
+      }));
+
+      const { MidenClientInterface } = await import('./miden-client-interface');
+      client = MidenClientInterface.fromClient(fakeMidenClient as any, 'testnet');
+
+      await expect(client.newTransaction('mtst1acc', new Uint8Array([0xde, 0xad]))).rejects.toMatchObject({
+        name: 'WasmClientPoisonedError'
+      });
+
+      expect(inner.executeTransaction).toHaveBeenCalledTimes(1);
+      expect(ignoresInvalidInputNotes).not.toHaveBeenCalled();
+      expect(executedTransaction).not.toHaveBeenCalled();
+      expect(stubs.proveViaOffscreen).not.toHaveBeenCalled();
     });
 
     it('rethrows a trap from the prover descriptor instead of proving on the trapped client', async () => {

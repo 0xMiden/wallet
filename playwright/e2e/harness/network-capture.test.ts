@@ -73,9 +73,18 @@ describe('classifyUrl — transport', () => {
 describe('classifyUrl — other categories keep working', () => {
   it.each([
     ['https://rpc.testnet.miden.io/rpc.Api/SyncState', 'rpc'],
+    ['https://rpc.devnet.miden.io/rpc.Api/SyncState', 'rpc'],
     ['http://localhost:57291/rpc.Api/SyncState', 'rpc'],
     ['http://127.0.0.1:57291/rpc.Api/SyncState', 'rpc'],
     ['https://tx-prover.testnet.miden.io/prove', 'prover'],
+    ['https://tx-prover.devnet.miden.io/prove', 'prover'],
+    ['https://rpc.mainnet.miden.io/miden.node.v1.NodeService/GetAccount', 'rpc'],
+    ['https://tx-prover.mainnet.miden.io/miden.remote_prover.v1.ProverService/Prove', 'prover'],
+    ['https://transport.mainnet.miden.io/', 'transport'],
+    ['https://transport.miden.io/', 'transport'],
+    ['https://transport.devnet.miden.io/', 'transport'],
+    ['http://localhost:57292/', 'transport'],
+    ['http://127.0.0.1:57292/', 'transport'],
     ['http://localhost:50052/prove', 'prover'],
     ['http://127.0.0.1:50052/prove', 'prover']
   ])('classifies %s as %s', (url, expected) => {

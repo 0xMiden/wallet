@@ -54,7 +54,12 @@ jest.mock('lib/mobile/useMobileBackHandler', () => ({
     mockBackHandler = handler;
   }
 }));
-jest.mock('lib/one-click/client', () => ({ requestOneClickQuote: jest.fn() }));
+const { OneClickHttpError } = jest.requireActual<typeof import('lib/one-click/client')>('lib/one-click/client');
+jest.mock('lib/one-click/client', () => ({
+  OneClickHttpError:
+    jest.requireActual<typeof import('lib/one-click/client')>('lib/one-click/client').OneClickHttpError,
+  requestOneClickQuote: jest.fn()
+}));
 jest.mock('lib/one-click/tracking', () => ({ persistNearIntentsDeposit: jest.fn() }));
 let mockMobile = false;
 jest.mock('lib/platform', () => ({ isExtension: () => false, isMobile: () => mockMobile }));
@@ -451,7 +456,10 @@ describe('NearDepositFlow amount step', () => {
       await act(async () => {
         await jest.advanceTimersByTimeAsync(1000);
       });
-      expect(reportUserVisibleError).toHaveBeenCalledWith('oneClickQuoteUnavailable', 'notice');
+      expect(reportUserVisibleError).toHaveBeenCalledWith('oneClickQuoteUnavailable', 'notice', {
+        kind: 'one_click_quote',
+        oneClickQuoteFailure: 'other'
+      });
 
       mockQuote = {
         loading: false,
@@ -460,6 +468,23 @@ describe('NearDepositFlow amount step', () => {
       };
       rerender(<NearDepositFlow {...props()} />);
       expect(screen.getByTestId('near-deposit-quote-failed')).toHaveTextContent('nearIntentsNoLiquidity');
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('forwards the closed 1Click quote failure category for an HTTP error on the notice warning', async () => {
+    jest.useFakeTimers();
+    try {
+      mockQuote = { loading: false, request: request(SOL_REFUND), error: new OneClickHttpError(503) };
+      render(<NearDepositFlow {...props()} />);
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(1000);
+      });
+      expect(reportUserVisibleError).toHaveBeenCalledWith('oneClickQuoteUnavailable', 'notice', {
+        kind: 'one_click_quote',
+        oneClickQuoteFailure: 'upstream'
+      });
     } finally {
       jest.useRealTimers();
     }
