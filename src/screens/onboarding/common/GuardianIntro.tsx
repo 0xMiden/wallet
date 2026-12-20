@@ -28,21 +28,21 @@ export const GUARDIAN_INTRO_POINTS: readonly GuardianIntroPoint[] = [
   {
     id: 'recover',
     icon: IconName.Refresh,
-    tone: 'bg-accent-receive text-pure-white',
+    tone: 'bg-accent-receive text-accent-receive-on',
     titleKey: 'guardianIntroRecoverTitle',
     bodyKey: 'guardianIntroRecoverBody'
   },
   {
     id: 'funds',
     icon: IconName.LockFilled,
-    tone: 'bg-accent-send text-pure-white',
+    tone: 'bg-accent-send text-accent-send-on',
     titleKey: 'guardianIntroFundsTitle',
     bodyKey: 'guardianIntroFundsBody'
   },
   {
     id: 'switch',
     icon: IconName.SwitchArrows,
-    tone: 'bg-accent-swap text-pure-white',
+    tone: 'bg-accent-swap text-accent-swap-on',
     titleKey: 'guardianIntroSwitchTitle',
     bodyKey: 'guardianIntroSwitchBody'
   }

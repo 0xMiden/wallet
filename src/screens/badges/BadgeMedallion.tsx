@@ -81,7 +81,7 @@ export const BadgeMedallion: React.FC<BadgeMedallionProps> = ({
           'absolute flex items-center justify-center rounded-full ring-[3px] ring-page',
           size === 'preview' ? '-bottom-1 -right-1 h-5 w-5' : 'bottom-1 right-1 h-8 w-8',
           earned
-            ? 'bg-status-positive text-pure-white'
+            ? 'bg-positive-tint text-positive-tint-ink'
             : available
               ? 'bg-ink text-page'
               : 'border border-hairline bg-page text-muted'

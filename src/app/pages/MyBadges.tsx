@@ -48,14 +48,7 @@ const BadgeCard: React.FC<{ badge: BadgeDefinition; earned: boolean }> = ({ badg
       {/* Two lines at most: the card's full width is enough for every description. */}
       <p className="mt-1 line-clamp-2 text-caption-heading font-bold text-muted">{t(badge.descriptionI18nKey)}</p>
       <span className="mt-1.5 flex">
-        <Pill
-          size="xs"
-          tone={earned || badge.available ? 'plain' : 'inactive'}
-          // Solid status fills with white text: green for earned, red for locked; coming soon keeps its grey.
-          className={cn(
-            earned ? 'bg-positive-ink text-pure-white' : badge.available && 'bg-negative-ink text-pure-white'
-          )}
-        >
+        <Pill size="xs" tone={earned ? 'positive' : badge.available ? 'negative' : 'inactive'}>
           {t(earned ? 'badgeEarned' : badge.available ? 'locked' : 'badgesStatComingSoon')}
         </Pill>
       </span>

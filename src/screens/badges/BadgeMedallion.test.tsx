@@ -29,6 +29,7 @@ it('draws the illustrated art in place of the glyph when a badge has it, keeping
 it('seals an earned badge with a check and a not-yet-available one with a clock', () => {
   const { rerender } = render(<BadgeMedallion badge={badge} earned />);
   expect(screen.getByTestId('badge-seal')).toHaveAttribute('data-status', 'earned');
+  expect(screen.getByTestId('badge-seal')).toHaveClass('bg-positive-tint', 'text-positive-tint-ink');
   rerender(<BadgeMedallion badge={badge} available={false} />);
   expect(screen.getByTestId('badge-seal')).toHaveAttribute('data-status', 'coming-soon');
 });
