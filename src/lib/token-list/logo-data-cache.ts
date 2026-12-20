@@ -31,8 +31,7 @@ const inFlightControllers = new Map<string, AbortController>();
 const failedUntil = new Map<string, number>();
 let listeners = createListenerSet();
 let hydratedWarmRef: object | null = null;
-let lastObservedNetwork: string | null =
-  typeof getEffectiveNetworkName === 'function' ? getEffectiveNetworkName() : null;
+let lastObservedNetwork: string | null = null;
 let warnLogCount = 0;
 let cacheEpoch = 0;
 
@@ -210,6 +209,7 @@ function storeCachedLogo(
 }
 
 function readWarmWindowLogos(networkName: string): void {
+  if (lastObservedNetwork === null) lastObservedNetwork = networkName;
   if (typeof window === 'undefined') return;
   const entry = window.sidebarWarmLogos;
   if (!entry || !isWarmWindowScopeMatch(entry, networkName)) return;
