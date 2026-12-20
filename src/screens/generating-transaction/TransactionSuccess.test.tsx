@@ -101,6 +101,10 @@ jest.mock('app/icons/v2', () => ({
   Icon: ({ name }: { name: string }) => <span data-testid="v2-icon" data-name={name} />
 }));
 
+jest.mock('components/TokenUsdValue', () => ({
+  TokenUsdValue: () => <span data-testid="token-usd-value" />
+}));
+
 jest.mock('components/TokenLogo', () => ({
   // An absent faucet reads 'none', so a test can still tell it from an empty-string id.
   TokenLogo: ({ faucetId, badge }: { faucetId: string | undefined; badge?: React.ReactNode }) => (
@@ -635,6 +639,20 @@ describe('TransactionSuccess', () => {
     mockState.tokenPrices = {
       AAA: { price: 2, change24h: 0, percentageChange24h: 0, kind: 'fixed' }
     };
+    const singleConsume = baseTransaction({
+      type: 'consume',
+      status: 2,
+      amount: 5_000_000n,
+      faucetId: 'faucet-1',
+      assetTotals: [{ faucetId: 'faucet-1', amount: 5_000_000n }]
+    });
+    const singleView = await renderInto(<TransactionSuccess transaction={singleConsume} onDoneClick={() => {}} />);
+    try {
+      expect(singleView.container.querySelector('[data-testid="token-usd-value"]')).not.toBeNull();
+    } finally {
+      act(() => singleView.root.unmount());
+    }
+
     const multiConsume = baseTransaction({
       type: 'consume',
       status: 2,
