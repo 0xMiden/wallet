@@ -8,7 +8,12 @@ import type { BridgeFeature, FeatureAvailability } from './availability';
 import type { E2eOverrides } from './e2e-overrides';
 import type { BridgeConfigSnapshot } from './runtime';
 import type { FeatureAvailabilityOptions } from './use-feature-availability';
-import { useAnyFeatureAvailability, useBridgeConfigSnapshot, useFeatureAvailability } from './use-feature-availability';
+import {
+  useAnyFeatureAvailability,
+  useBridgeConfigSnapshot,
+  useBurnerShieldEnabled,
+  useFeatureAvailability
+} from './use-feature-availability';
 
 const snapshotOn = (network: string): BridgeConfigSnapshot => ({
   network,
@@ -270,5 +275,37 @@ describe('useAnyFeatureAvailability', () => {
     shouldHold = false;
     rerender();
     expect(mockRelease).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('useBurnerShieldEnabled', () => {
+  const readyWith = (burnerShield?: boolean): BridgeConfigSnapshot => ({
+    network: 'testnet',
+    status: 'ready',
+    config: {
+      network: 'testnet',
+      version: 1,
+      'bridge-providers': { epoch: {}, agglayer: {}, usdcx: {} },
+      supportedEvmChains: {},
+      swap: {},
+      features: { earn: false, nearIntents: false, ...(burnerShield === undefined ? {} : { burnerShield }) }
+    },
+    derived: null,
+    lastFetch: null
+  });
+
+  it('defaults to false and reacts to remote config updates', () => {
+    mockSnapshot = readyWith(undefined);
+    const { result } = renderHook(() => useBurnerShieldEnabled(), { wrapper: Wrapper });
+    expect(result.current).toBe(false);
+
+    publish(readyWith(true));
+    expect(result.current).toBe(true);
+
+    publish(readyWith(false));
+    expect(result.current).toBe(false);
+
+    publish({ ...readyWith(true), status: 'loading' });
+    expect(result.current).toBe(false);
   });
 });

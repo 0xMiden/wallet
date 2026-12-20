@@ -22,6 +22,7 @@ import {
   getAgglayerMidenBridge,
   getAgglayerRollupId,
   getBackupBaseUrl,
+  isBurnerShieldEnabled,
   getDepositModeConfig,
   getEarnMarket,
   getEarnVaults,
@@ -39,6 +40,7 @@ import {
   selectPredictionsConfig,
   selectPredictionsRelayConfig,
   selectBackupBaseUrl,
+  selectBurnerShieldEnabled,
   selectDepositModeConfig,
   selectRelayChain,
   selectRelayConfig,
@@ -937,5 +939,49 @@ describe('getters', () => {
     };
     expect(selectPredictionsRelayConfig(withTopLevelRelay)).toEqual(fallbackRelay);
     expect(selectPredictionsRelayConfig(EMPTY)).toBeNull();
+  });
+});
+
+describe('selectBurnerShieldEnabled and isBurnerShieldEnabled', () => {
+  const readyWith = (features: Partial<BridgeConfig['features']>): BridgeConfigSnapshot => ({
+    network: 'testnet',
+    status: 'ready',
+    config: {
+      network: 'testnet',
+      version: 1,
+      'bridge-providers': { epoch: {}, agglayer: {}, usdcx: {} },
+      supportedEvmChains: {},
+      swap: {},
+      features: { earn: false, nearIntents: false, ...features }
+    },
+    derived: null,
+    lastFetch: null
+  });
+
+  it('fails closed unless status is ready and features.burnerShield is explicitly true', () => {
+    const loading: BridgeConfigSnapshot = { ...readyWith({ burnerShield: true }), status: 'loading' };
+    expect(selectBurnerShieldEnabled(loading)).toBe(false);
+    expect(
+      selectBurnerShieldEnabled({ network: 'testnet', status: 'ready', config: null, derived: null, lastFetch: null })
+    ).toBe(false);
+    expect(selectBurnerShieldEnabled(readyWith({}))).toBe(false);
+    expect(selectBurnerShieldEnabled(readyWith({ burnerShield: false }))).toBe(false);
+    expect(selectBurnerShieldEnabled(readyWith({ burnerShield: true }))).toBe(true);
+  });
+
+  it('reflects the runtime snapshot without throwing while loading', () => {
+    const mocked = getBridgeConfigSnapshot as jest.MockedFunction<typeof getBridgeConfigSnapshot>;
+    const prev = mocked.getMockImplementation();
+    try {
+      mocked.mockReturnValue({ ...readyWith({ burnerShield: true }), status: 'loading' });
+      expect(isBurnerShieldEnabled()).toBe(false);
+      mocked.mockReturnValue(readyWith({ burnerShield: false }));
+      expect(isBurnerShieldEnabled()).toBe(false);
+      mocked.mockReturnValue(readyWith({ burnerShield: true }));
+      expect(isBurnerShieldEnabled()).toBe(true);
+    } finally {
+      if (prev) mocked.mockImplementation(prev);
+      else mocked.mockReset();
+    }
   });
 });
