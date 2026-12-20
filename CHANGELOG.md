@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.19.7 (TBD)
+
+- [FEAT][all] Add Burner Shield key derivation, IndexedDB v5.3 stores, shared bridge/tab types, and explore/badge schema support (#2658).
+
 ## 1.19.6 (2026-12-20)
 
 - [FIX][all] Skip full account reads during Guardian sync when the account is unchanged (#2556).
@@ -18,7 +22,6 @@
 - [FIX][all] Show a failed automatic claim: a bridge-in whose note could not be claimed says that the bridge completed and the funds are not in the balance yet, the claim's error shows on the deposit, the Activity card and the swap page with a "Copy error details" action and the time of the next attempt, a note with a failed claim returns to Home's transfers card, and the first automatic retry waits 15 minutes.
 - [FEAT][all] Add dApp API support for Guardian auth signing (`requestGuardianAuth`) and raw multisig proposal approval (`requestMultisigProposalApproval`) for Guardian cosigner and single-key accounts (#2679).
 
-- [FEAT][all] Add Burner Shield key derivation, IndexedDB v5.3 stores, shared bridge/tab types, and explore/badge schema support (#2658).
 - [FEAT][all] Add Burner Shield Calibur EIP-7702 relay client, simulation trace parser, and $0.50 fee-cap gas quoting (#2658).
 - [CHANGE][all] Hide Seasonal Rewards UI surfaces and notifications behind the Rewards UI feature flag while keeping Badges enabled (#2678).
 - [FIX][ci] Reconcile the mainnet nightly native round trip failure in run 49896058787 after a concurrent external USDCX top-up settled cleanly into Guardian's vault.
