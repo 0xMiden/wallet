@@ -663,11 +663,7 @@ describe('command-ai client', () => {
   it('clears cached combined rejection when help-only retry also returns Invalid help context', async () => {
     const fetchMock = jest
       .fn()
-      .mockResolvedValueOnce({
-        ok: false,
-        status: 400,
-        json: async () => ({ error: 'bad_request', message: 'Invalid help context.' })
-      } as Response)
+      // Prime noCombinedUntil with a combined 400 followed by a 200 help-only reply.
       .mockResolvedValueOnce({
         ok: false,
         status: 400,
@@ -676,9 +672,30 @@ describe('command-ai client', () => {
       .mockResolvedValueOnce({
         ok: true,
         status: 200,
+        text: async () => JSON.stringify({ output: { op: 'explain', topic: 'Privacy', answer: 'Private notes.' } })
+      } as Response)
+      // Cached legacy call whose help-only step returns Invalid help context clears noCombinedUntil.
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 400,
+        json: async () => ({ error: 'bad_request', message: 'Invalid help context.' })
+      } as Response)
+      // Next call re-probes combined payload with snapshot and answers.
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
         text: async () => JSON.stringify({ output: { op: 'cancel' } })
       } as Response);
     global.fetch = fetchMock as unknown as typeof fetch;
+
+    await expect(
+      compileCommandPrompt({
+        redactedText: 'How private is it?',
+        helpContext: 'Privacy',
+        snapshot: sampleSnapshot,
+        endpoint: 'http://127.0.0.1:8787'
+      })
+    ).resolves.toEqual({ op: 'explain', topic: 'Privacy', answer: 'Private notes.' });
 
     await expect(
       compileCommandPrompt({
@@ -697,11 +714,139 @@ describe('command-ai client', () => {
         endpoint: 'http://127.0.0.1:8787'
       })
     ).resolves.toEqual({ op: 'cancel' });
-    expect(JSON.parse(String((fetchMock.mock.calls[2][1] as RequestInit).body))).toEqual({
+    expect(JSON.parse(String((fetchMock.mock.calls[3][1] as RequestInit).body))).toEqual({
       redactedText: 'cancel',
       helpContext: null,
       snapshot: sampleSnapshot,
       answers: ['performance']
     });
+  });
+
+  it('does not cache noCombinedUntil on help-only failures or while the retry is in flight', async () => {
+    let resolveHelp!: (value: Response) => void;
+    let markHelpStarted!: () => void;
+    const helpStarted = new Promise<void>(resolve => {
+      markHelpStarted = resolve;
+    });
+    const inFlightBodies: Record<string, unknown>[] = [];
+    const fetchMock = jest.fn().mockImplementation(async (_url: string, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      inFlightBodies.push(body);
+      if (inFlightBodies.length === 1) {
+        return {
+          ok: false,
+          status: 400,
+          json: async () => ({ error: 'bad_request', message: 'Invalid help context.' })
+        } as Response;
+      }
+      if (inFlightBodies.length === 2) {
+        markHelpStarted();
+        return await new Promise<Response>(resolve => {
+          resolveHelp = resolve;
+        });
+      }
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({ output: { op: 'cancel' } })
+      } as Response;
+    });
+    global.fetch = fetchMock as unknown as typeof fetch;
+
+    const first = compileCommandPrompt({
+      redactedText: 'cancel',
+      helpContext: 'Privacy',
+      snapshot: sampleSnapshot,
+      endpoint: 'http://127.0.0.1:8787'
+    });
+    await helpStarted;
+
+    // Concurrent request while help-only retry is in flight still probes combined.
+    await expect(
+      compileCommandPrompt({
+        redactedText: 'cancel',
+        helpContext: null,
+        snapshot: sampleSnapshot,
+        endpoint: 'http://127.0.0.1:8787'
+      })
+    ).resolves.toEqual({ op: 'cancel' });
+    expect(inFlightBodies[2]).toHaveProperty('snapshot');
+
+    // Step 2 failing with 503 must not cache noCombinedUntil.
+    resolveHelp({ ok: false, status: 503 } as Response);
+    await expect(first).rejects.toMatchObject({ code: 'unavailable' });
+
+    await expect(
+      compileCommandPrompt({
+        redactedText: 'cancel',
+        helpContext: null,
+        snapshot: sampleSnapshot,
+        endpoint: 'http://127.0.0.1:8787'
+      })
+    ).resolves.toEqual({ op: 'cancel' });
+    expect(inFlightBodies[3]).toHaveProperty('snapshot');
+  });
+
+  it('prunes expired capability cache entries before evicting and enforces 32-entry LRU order', async () => {
+    jest.useFakeTimers();
+    try {
+      const legacyStep = (endpoint: string) => `${endpoint}/v1/compile`;
+      const seenBodies = new Map<string, Record<string, unknown>[]>();
+      const rejectedCombined = new Set<string>();
+      global.fetch = jest.fn().mockImplementation(async (url: string, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        const list = seenBodies.get(url) ?? [];
+        list.push(body);
+        seenBodies.set(url, list);
+        if (rejectedCombined.has(url) && 'helpContext' in body && 'snapshot' in body) {
+          return {
+            ok: false,
+            status: 400,
+            json: async () => ({ error: 'bad_request', message: 'Invalid help context.' })
+          } as Response;
+        }
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({ output: { op: 'cancel' } })
+        } as Response;
+      }) as unknown as typeof fetch;
+
+      const ep = (i: number) => `https://worker-${i}.example`;
+      const call = async (i: number) => {
+        rejectedCombined.add(legacyStep(ep(i)));
+        await compileCommandPrompt({
+          redactedText: 'cancel',
+          helpContext: null,
+          snapshot: sampleSnapshot,
+          endpoint: ep(i)
+        });
+      };
+
+      // Insert ep(0) at t=0, then advance 1s and insert ep(1)..ep(31).
+      await call(0);
+      jest.advanceTimersByTime(1_000);
+      for (let i = 1; i < 32; i++) await call(i);
+
+      // Advance past ep(0) TTL (still < ep(1)..ep(31) TTL): inserting ep(32) prunes ep(0) without evicting ep(1).
+      jest.advanceTimersByTime(5 * 60_000 - 500);
+      await call(32);
+      seenBodies.clear();
+      await call(1);
+      expect(seenBodies.get(legacyStep(ep(1)))![0]).not.toHaveProperty('snapshot');
+
+      // Now 32 live entries exist (ep(1)..ep(32), with ep(1) refreshed by the read above); ep(2) is oldest unread.
+      seenBodies.clear();
+      await call(33);
+      // ep(2) was evicted (first POST probes combined); ep(1) was refreshed (first POST skips combined).
+      seenBodies.clear();
+      await call(2);
+      expect(seenBodies.get(legacyStep(ep(2)))![0]).toHaveProperty('snapshot');
+      seenBodies.clear();
+      await call(1);
+      expect(seenBodies.get(legacyStep(ep(1)))![0]).not.toHaveProperty('snapshot');
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });

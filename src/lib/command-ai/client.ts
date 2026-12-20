@@ -255,13 +255,16 @@ export async function compileCommandPrompt(req: CompileCommandRequest): Promise<
     return result;
   };
 
-  const runLegacyTwoStep = async (): Promise<AiCompilerOutput> => {
+  const runLegacyTwoStep = async (fromCombinedFallback: boolean): Promise<AiCompilerOutput> => {
     const helpResult = await sendWithAnswersFallback(true, false);
     if (helpResult.kind === 'bad_request') {
-      if (helpResult.badRequest === 'Invalid help context.') {
+      if (!fromCombinedFallback && helpResult.badRequest === 'Invalid help context.') {
         clearCapabilityUnsupported(endpoint, 'noCombinedUntil');
       }
       return await parseCompileResponse(helpResult.response, true);
+    }
+    if (fromCombinedFallback) {
+      markCapabilityUnsupported(endpoint, 'noCombinedUntil', Date.now());
     }
     if (helpResult.output.op === 'explain' || helpResult.output.op === 'query_performance') {
       return helpResult.output;
@@ -274,14 +277,13 @@ export async function compileCommandPrompt(req: CompileCommandRequest): Promise<
   };
 
   if (wantsCombined && cached.noCombined) {
-    return await runLegacyTwoStep();
+    return await runLegacyTwoStep(false);
   }
 
   const first = await sendWithAnswersFallback(wantsHelp, true);
   if (first.kind === 'ok') return first.output;
   if (wantsCombined && first.badRequest === 'Invalid help context.') {
-    markCapabilityUnsupported(endpoint, 'noCombinedUntil', Date.now());
-    return await runLegacyTwoStep();
+    return await runLegacyTwoStep(true);
   }
   return await parseCompileResponse(first.response, wantsHelp);
 }
