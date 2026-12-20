@@ -8,6 +8,8 @@ import {
 import { splitExecutedOutputNotes } from 'lib/miden/activity/fee-notes';
 import { syncAndRecordFeeFaucet } from 'lib/miden/sdk/sync-and-record-fee-faucet';
 import { isWasmTrap, readWasmHandle } from 'lib/miden/sdk/wasm-handle';
+import { isSummaryFeeUnknownAtDecode } from 'lib/miden-chain/fee-at-decode';
+import { getNativeAssetIdSync } from 'lib/miden-chain/native-asset';
 
 /**
  * Multisig replay-protection slot written on every Guardian transaction, including empty reclaims.
@@ -37,6 +39,20 @@ export class EmptyIgnoredInputNotesError extends Error {
   constructor() {
     super('No valid input notes remain to consume; all input notes were already spent or invalid');
     this.name = 'EmptyIgnoredInputNotesError';
+  }
+}
+
+/**
+ * A `TransactionSummary` for an `ignoreInvalidInputNotes()` request dropped every input note and had no request
+ * intent or non-auth storage change, but the realm's native asset or verification base fee is unknown so the
+ * kernel fee note cannot be separated from a user output note.
+ */
+export class IgnoredInputNotesFeeUnknownError extends Error {
+  readonly errorBeforeSubmit = true;
+
+  constructor() {
+    super('The chain fee is not known yet, so this transaction was not proposed.');
+    this.name = 'IgnoredInputNotesFeeUnknownError';
   }
 }
 
@@ -117,20 +133,28 @@ const hasRequestIntent = (request: IgnoredInputNotesRequest): boolean => {
   return false;
 };
 
-const hasNonFeeOutputNotes = (executed: ExecutedWithInputNotes): boolean => {
-  if (typeof executed.userOutputNotes === 'function') {
-    return hasAnyHandle(executed.userOutputNotes());
+const hasSummaryNonFeeOutputNotes = (
+  executed: ExecutedWithInputNotes,
+  summaryFeeScope: string | undefined
+): boolean => {
+  if (typeof executed.outputNotes !== 'function') return false;
+  if (
+    summaryFeeScope === undefined ||
+    isSummaryFeeUnknownAtDecode(summaryFeeScope) ||
+    getNativeAssetIdSync() === null
+  ) {
+    throw new IgnoredInputNotesFeeUnknownError();
   }
-  if (typeof executed.outputNotes === 'function') {
-    const { feeNote, userNotes } = splitExecutedOutputNotes({
+  const { feeNote, userNotes } = splitExecutedOutputNotes(
+    {
       outputNotes: executed.outputNotes.bind(executed),
       blockHeader: executed.blockHeader?.bind(executed)
-    });
-    const hasNotes = userNotes.length > 0;
-    freeAll(feeNote ? [...userNotes, feeNote] : userNotes);
-    return hasNotes;
-  }
-  return false;
+    },
+    'recorded'
+  );
+  const hasNotes = userNotes.length > 0;
+  freeAll(feeNote ? [...userNotes, feeNote] : userNotes);
+  return hasNotes;
 };
 
 const hasNonAuthSlot = (slots: ReadonlyArray<StorageSlotWithName>): boolean => {
@@ -166,14 +190,19 @@ const hasExecutedStorageEffect = (executed: ExecutedWithInputNotes): boolean => 
 export const assertIgnoredInputNotesConsumed = (
   request: IgnoredInputNotesRequest,
   readExecuted: () => ExecutedWithInputNotes,
-  { ownsExecuted = true }: { ownsExecuted?: boolean } = {}
+  { ownsExecuted = true, summaryFeeScope }: { ownsExecuted?: boolean; summaryFeeScope?: string } = {}
 ): void => {
   if (request.ignoresInvalidInputNotes?.() !== true) return;
   const check = (executed: ExecutedWithInputNotes) => {
     if (!readWasmHandle(executed.inputNotes(), notes => notes.isEmpty())) return;
     if (hasRequestIntent(request)) return;
-    if (hasNonFeeOutputNotes(executed)) return;
-    if (hasExecutedStorageEffect(executed)) return;
+    if (typeof executed.userOutputNotes === 'function') {
+      if (hasAnyHandle(executed.userOutputNotes())) return;
+      if (hasExecutedStorageEffect(executed)) return;
+    } else {
+      if (hasExecutedStorageEffect(executed)) return;
+      if (hasSummaryNonFeeOutputNotes(executed, summaryFeeScope)) return;
+    }
     throw new EmptyIgnoredInputNotesError();
   };
   if (ownsExecuted) readWasmHandle(readExecuted(), check);

@@ -1,11 +1,23 @@
 import { TX_FEE_NOTE_TAG } from 'lib/miden/activity/fee-notes';
 import { hasErrorBeforeSubmit } from 'lib/miden/sdk/sdk-error-code';
+import {
+  cacheScope,
+  getNativeAssetIdSync,
+  getVerificationBaseFeeSync,
+  isVerificationBaseFeeKnownAbsent
+} from 'lib/miden-chain/native-asset';
 
-import { assertIgnoredInputNotesConsumed, EmptyIgnoredInputNotesError } from './tip-execution';
+import {
+  assertIgnoredInputNotesConsumed,
+  EmptyIgnoredInputNotesError,
+  IgnoredInputNotesFeeUnknownError
+} from './tip-execution';
 
 jest.mock('lib/miden-chain/native-asset', () => ({
+  cacheScope: jest.fn(() => 'testnet-scope'),
   getNativeAssetIdSync: jest.fn(() => 'mtst1native'),
-  getVerificationBaseFeeSync: jest.fn(() => 10)
+  getVerificationBaseFeeSync: jest.fn(() => 10),
+  isVerificationBaseFeeKnownAbsent: jest.fn(() => false)
 }));
 
 jest.mock('lib/miden/sdk/helpers', () => ({
@@ -140,16 +152,16 @@ describe('assertIgnoredInputNotesConsumed', () => {
         inputNotes: () => ({ isEmpty: () => true }),
         outputNotes: () => ({ notes: () => [feeNote, userNote] })
       }),
-      { ownsExecuted: false }
+      { ownsExecuted: false, summaryFeeScope: 'testnet-scope' }
     );
     expect(freeFee).toHaveBeenCalledTimes(1);
     expect(freeUser).toHaveBeenCalledTimes(1);
   });
 
-  it('still throws EmptyIgnoredInputNotesError when TransactionSummary emits only the kernel fee note', () => {
+  it('still throws EmptyIgnoredInputNotesError when TransactionSummary emits only the kernel fee note (including above kernel ceiling)', () => {
     const freeFee = jest.fn();
     const freeNotes = jest.fn();
-    const feeNote = makeNote({ tag: TX_FEE_NOTE_TAG, faucetId: 'mtst1native', amount: 10n, free: freeFee });
+    const feeNote = makeNote({ tag: TX_FEE_NOTE_TAG, faucetId: 'mtst1native', amount: 10_000n, free: freeFee });
     expect(() =>
       assertIgnoredInputNotesConsumed(
         { ignoresInvalidInputNotes: () => true, expectedOutputOwnNotes: () => [] },
@@ -157,11 +169,95 @@ describe('assertIgnoredInputNotesConsumed', () => {
           inputNotes: () => ({ isEmpty: () => true, free: freeNotes }),
           outputNotes: () => ({ notes: () => [feeNote] })
         }),
-        { ownsExecuted: false }
+        { ownsExecuted: false, summaryFeeScope: 'testnet-scope' }
       )
     ).toThrow(EmptyIgnoredInputNotesError);
     expect(freeFee).toHaveBeenCalledTimes(1);
     expect(freeNotes).toHaveBeenCalledTimes(1);
+  });
+
+  it('fails closed with IgnoredInputNotesFeeUnknownError on TransactionSummary when fee cache is missing, stale-scope, null, or lacks native asset', () => {
+    const outputNotes = jest.fn(() => ({ notes: () => [] }));
+    const err = new IgnoredInputNotesFeeUnknownError();
+    expect(err.errorBeforeSubmit).toBe(true);
+    expect(hasErrorBeforeSubmit(err)).toBe(true);
+
+    // 1. summaryFeeScope omitted
+    expect(() =>
+      assertIgnoredInputNotesConsumed(
+        { ignoresInvalidInputNotes: () => true, expectedOutputOwnNotes: () => [] },
+        () => ({ inputNotes: () => ({ isEmpty: () => true }), outputNotes }),
+        { ownsExecuted: false }
+      )
+    ).toThrow(IgnoredInputNotesFeeUnknownError);
+
+    // 2. cache scope moved
+    expect(() =>
+      assertIgnoredInputNotesConsumed(
+        { ignoresInvalidInputNotes: () => true, expectedOutputOwnNotes: () => [] },
+        () => ({ inputNotes: () => ({ isEmpty: () => true }), outputNotes }),
+        { ownsExecuted: false, summaryFeeScope: 'other-scope' }
+      )
+    ).toThrow(IgnoredInputNotesFeeUnknownError);
+
+    // 3. verification base fee null and not known-absent
+    jest.mocked(getVerificationBaseFeeSync).mockReturnValueOnce(null);
+    jest.mocked(isVerificationBaseFeeKnownAbsent).mockReturnValueOnce(false);
+    expect(() =>
+      assertIgnoredInputNotesConsumed(
+        { ignoresInvalidInputNotes: () => true, expectedOutputOwnNotes: () => [] },
+        () => ({ inputNotes: () => ({ isEmpty: () => true }), outputNotes }),
+        { ownsExecuted: false, summaryFeeScope: 'testnet-scope' }
+      )
+    ).toThrow(IgnoredInputNotesFeeUnknownError);
+
+    // 4. native asset id null
+    jest.mocked(getNativeAssetIdSync).mockReturnValueOnce(null);
+    expect(() =>
+      assertIgnoredInputNotesConsumed(
+        { ignoresInvalidInputNotes: () => true, expectedOutputOwnNotes: () => [] },
+        () => ({ inputNotes: () => ({ isEmpty: () => true }), outputNotes }),
+        { ownsExecuted: false, summaryFeeScope: 'testnet-scope' }
+      )
+    ).toThrow(IgnoredInputNotesFeeUnknownError);
+
+    expect(outputNotes).not.toHaveBeenCalled();
+    expect(cacheScope).toHaveBeenCalled();
+  });
+
+  it('allows storage-only TransactionSummary requests without reading outputNotes even when fee is unknown', () => {
+    const outputNotes = jest.fn(() => ({ notes: () => [] }));
+    const freeSlot = jest.fn();
+    const freeStorage = jest.fn();
+    const freeDelta = jest.fn();
+    const run = (opts: { ownsExecuted: false; summaryFeeScope?: string }) =>
+      assertIgnoredInputNotesConsumed(
+        { ignoresInvalidInputNotes: () => true, expectedOutputOwnNotes: () => [] },
+        () => ({
+          inputNotes: () => ({ isEmpty: () => true }),
+          outputNotes,
+          accountDelta: () => ({
+            storage: () => ({
+              isEmpty: () => false,
+              valueSlots: () => [{ slotName: 'app::state::counter', free: freeSlot }],
+              mapSlots: () => [],
+              free: freeStorage
+            }),
+            free: freeDelta
+          })
+        }),
+        opts
+      );
+
+    run({ ownsExecuted: false });
+    run({ ownsExecuted: false, summaryFeeScope: 'other-scope' });
+    jest.mocked(getNativeAssetIdSync).mockReturnValueOnce(null);
+    run({ ownsExecuted: false, summaryFeeScope: 'testnet-scope' });
+
+    expect(outputNotes).not.toHaveBeenCalled();
+    expect(freeSlot).toHaveBeenCalledTimes(3);
+    expect(freeStorage).toHaveBeenCalledTimes(3);
+    expect(freeDelta).toHaveBeenCalledTimes(3);
   });
 
   it('allows empty input notes for non-auth value or map storage changes on accountPatch and accountDelta', () => {

@@ -17,6 +17,7 @@ import {
 import { signalGuardianStateAdopted } from 'lib/backup/adopt-signal';
 import type { IConsumeClaimPacketLink } from 'lib/miden/claim-links/types';
 import { getEffectiveDefaultGuardianEndpoint, getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
+import { cacheScope, isVerificationBaseFeeKnownAbsent, refreshVerificationBaseFee } from 'lib/miden-chain/native-asset';
 import { sameCommitment } from 'lib/secure-hot-key/commitment';
 import { sameGuardianEndpoint } from 'lib/settings/helpers';
 import { b64ToU8, u8ToB64 } from 'lib/shared/helpers';
@@ -743,9 +744,15 @@ export class MultisigService {
    * validates as lowercase snake_case (`[a-z0-9_]`) and rejects if it collides
    * with a built-in type - so the default must be snake_case, not `'custom transaction'`.
    */
+  private async refreshSummaryFeeScope(): Promise<string | undefined> {
+    const chainFee = await refreshVerificationBaseFee();
+    return chainFee === null && !isVerificationBaseFeeKnownAbsent() ? undefined : cacheScope();
+  }
+
   async createCustomProposal(requestBytes: Uint8Array, proposalType: string = 'custom_transaction'): Promise<Proposal> {
+    const summaryFeeScope = await this.refreshSummaryFeeScope();
     return await this.withChainSyncedHold('custom proposal', (hold, client) =>
-      this.proposeCheckedCustomRequest(hold, client, requestBytes, proposalType, 'custom proposal')
+      this.proposeCheckedCustomRequest(hold, client, requestBytes, proposalType, 'custom proposal', summaryFeeScope)
     );
   }
 
@@ -779,7 +786,8 @@ export class MultisigService {
     client: MidenClient,
     requestBytes: Uint8Array,
     proposalType: string,
-    label: string
+    label: string,
+    summaryFeeScope?: string
   ): Promise<Proposal> {
     return this.proposalStep('proposal_create', async () => {
       const rawProposalType = proposalType.trim().toLowerCase();
@@ -800,7 +808,8 @@ export class MultisigService {
         hold,
         client,
         requestBytes,
-        label
+        label,
+        summaryFeeScope
       );
       const nonce = await this.nextProposalNonce(hold, client, label);
       assertWasmHoldCurrent(hold, `${label}: before creating the proposal`);
@@ -887,7 +896,8 @@ export class MultisigService {
     hold: WasmLockHold,
     client: MidenClient,
     requestBytes: Uint8Array,
-    label: string
+    label: string,
+    summaryFeeScope?: string
   ): Promise<{ commitmentHex: string; summaryBase64: string; boundBlockNum: number }> {
     const request = TransactionRequest.deserialize(requestBytes);
     let summary: Awaited<ReturnType<typeof executeForSummaryAtTip>> | undefined;
@@ -895,7 +905,7 @@ export class MultisigService {
     try {
       summary = await executeForSummaryAtTip(client, this.accountId, request);
       assertWasmHoldCurrent(hold, `${label}: after the summary execution`);
-      assertIgnoredInputNotesConsumed(request, () => summary!, { ownsExecuted: false });
+      assertIgnoredInputNotesConsumed(request, () => summary!, { ownsExecuted: false, summaryFeeScope });
       const commitmentHex = readWasmHandle(summary.toCommitment(), commitment =>
         normalizeProposalHexWord(commitment.toHex())
       );
@@ -1055,6 +1065,7 @@ export class MultisigService {
   ): Promise<Proposal> {
     const isReclaim = slots.every(slot => slot.isReclaim === true);
     const label = isReclaim ? 'Red Packet reclaim proposal' : 'Red Packet consume proposal';
+    const summaryFeeScope = isReclaim ? await this.refreshSummaryFeeScope() : undefined;
     return await this.withChainSyncedHold(label, async (hold, client) => {
       const requestBytes = await this.proposalStep(isReclaim ? 'reclaim_build' : 'custom_request_build', () =>
         midenClientProxy.buildClaimPacketConsumeRequest(this.accountId, slots, secretWordBytes32, step =>
@@ -1063,7 +1074,7 @@ export class MultisigService {
       );
       assertWasmHoldCurrent(hold, `${label}: after the claim packet request build`);
       onBuiltInMemory?.(requestBytes);
-      return this.proposeCheckedCustomRequest(hold, client, requestBytes, 'custom_transaction', label);
+      return this.proposeCheckedCustomRequest(hold, client, requestBytes, 'custom_transaction', label, summaryFeeScope);
     });
   }
 
