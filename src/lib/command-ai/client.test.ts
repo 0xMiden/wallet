@@ -106,7 +106,7 @@ describe('command-ai client', () => {
       .fn()
       .mockResolvedValueOnce({
         status: 400,
-        json: async () => ({ error: 'bad_request', message: 'Unexpected field: helpContext.' })
+        text: async () => JSON.stringify({ error: 'bad_request', message: 'Unexpected field: helpContext.' })
       })
       .mockResolvedValueOnce({ status: 200, ok: true, text: async () => '{"output":{"op":"cancel"}}' });
     global.fetch = fetchMock as unknown as typeof fetch;
@@ -159,7 +159,7 @@ describe('command-ai client', () => {
       .mockResolvedValueOnce({
         ok: false,
         status: 400,
-        json: async () => ({ error: 'bad_request', message: 'Unexpected field: answers.' })
+        text: async () => JSON.stringify({ error: 'bad_request', message: 'Unexpected field: answers.' })
       })
       .mockResolvedValueOnce({ status: 200, ok: true, text: async () => '{"output":{"op":"cancel"}}' });
     global.fetch = fetchMock as unknown as typeof fetch;
@@ -252,7 +252,7 @@ describe('command-ai client', () => {
       .mockResolvedValueOnce({
         ok: false,
         status: 400,
-        json: async () => ({ error: 'bad_request', message: 'Invalid help context.' })
+        text: async () => JSON.stringify({ error: 'bad_request', message: 'Invalid help context.' })
       })
       .mockResolvedValueOnce({
         ok: true,
@@ -308,12 +308,12 @@ describe('command-ai client', () => {
       .mockResolvedValueOnce({
         ok: false,
         status: 400,
-        json: async () => ({ error: 'bad_request', message: 'Unexpected field: answers.' })
+        text: async () => JSON.stringify({ error: 'bad_request', message: 'Unexpected field: answers.' })
       })
       .mockResolvedValueOnce({
         ok: false,
         status: 400,
-        json: async () => ({ error: 'bad_request', message: 'Invalid help context.' })
+        text: async () => JSON.stringify({ error: 'bad_request', message: 'Invalid help context.' })
       })
       .mockResolvedValueOnce({
         ok: true,
@@ -392,7 +392,7 @@ describe('command-ai client', () => {
           delayed(100, {
             ok: false,
             status: 400,
-            json: async () => ({ error: 'bad_request', message: 'Invalid help context.' })
+            text: async () => JSON.stringify({ error: 'bad_request', message: 'Invalid help context.' })
           })
         )
         .mockImplementationOnce(
@@ -426,7 +426,7 @@ describe('command-ai client', () => {
       global.fetch = jest.fn().mockImplementationOnce(async (_url: string, init?: RequestInit) => ({
         ok: false,
         status: 400,
-        json: () =>
+        text: () =>
           new Promise((_resolve, reject) => {
             init?.signal?.addEventListener('abort', () => reject(new Error('body aborted')), { once: true });
           })
@@ -446,7 +446,7 @@ describe('command-ai client', () => {
       global.fetch = jest.fn().mockImplementationOnce(async (_url: string, init?: RequestInit) => ({
         ok: false,
         status: 400,
-        json: () =>
+        text: () =>
           new Promise((_resolve, reject) => {
             init?.signal?.addEventListener('abort', () => reject(new Error('body timed out')), { once: true });
           })
@@ -474,7 +474,7 @@ describe('command-ai client', () => {
         .mockResolvedValueOnce({
           ok: false,
           status: 400,
-          json: async () => ({ error: 'bad_request', message: 'Invalid help context.' })
+          text: async () => JSON.stringify({ error: 'bad_request', message: 'Invalid help context.' })
         } as Response)
         .mockResolvedValueOnce({
           ok: true,
@@ -490,7 +490,7 @@ describe('command-ai client', () => {
         .mockResolvedValueOnce({
           ok: false,
           status: 400,
-          json: async () => ({ error: 'bad_request', message: 'Unexpected field: answers.' })
+          text: async () => JSON.stringify({ error: 'bad_request', message: 'Unexpected field: answers.' })
         } as Response)
         .mockResolvedValueOnce({
           ok: true,
@@ -566,7 +566,7 @@ describe('command-ai client', () => {
       .mockResolvedValueOnce({
         ok: false,
         status: 400,
-        json: async () => ({ error: 'bad_request', message: 'Invalid help context.' })
+        text: async () => JSON.stringify({ error: 'bad_request', message: 'Invalid help context.' })
       } as Response)
       .mockResolvedValueOnce({
         ok: true,
@@ -590,7 +590,7 @@ describe('command-ai client', () => {
       .mockResolvedValueOnce({
         ok: false,
         status: 400,
-        json: async () => ({ error: 'bad_request', message: 'Invalid help context.' })
+        text: async () => JSON.stringify({ error: 'bad_request', message: 'Invalid help context.' })
       } as Response)
       .mockResolvedValueOnce({
         ok: true,
@@ -638,7 +638,7 @@ describe('command-ai client', () => {
       .mockResolvedValueOnce({
         ok: false,
         status: 400,
-        json: async () => ({ error: 'bad_request', message: 'Invalid help context.' })
+        text: async () => JSON.stringify({ error: 'bad_request', message: 'Invalid help context.' })
       })
       .mockResolvedValueOnce({
         ok: true,
@@ -667,7 +667,7 @@ describe('command-ai client', () => {
       .mockResolvedValueOnce({
         ok: false,
         status: 400,
-        json: async () => ({ error: 'bad_request', message: 'Invalid help context.' })
+        text: async () => JSON.stringify({ error: 'bad_request', message: 'Invalid help context.' })
       } as Response)
       .mockResolvedValueOnce({
         ok: true,
@@ -678,7 +678,7 @@ describe('command-ai client', () => {
       .mockResolvedValueOnce({
         ok: false,
         status: 400,
-        json: async () => ({ error: 'bad_request', message: 'Invalid help context.' })
+        text: async () => JSON.stringify({ error: 'bad_request', message: 'Invalid help context.' })
       } as Response)
       // Next call re-probes combined payload with snapshot and answers.
       .mockResolvedValueOnce({
@@ -736,7 +736,7 @@ describe('command-ai client', () => {
         return {
           ok: false,
           status: 400,
-          json: async () => ({ error: 'bad_request', message: 'Invalid help context.' })
+          text: async () => JSON.stringify({ error: 'bad_request', message: 'Invalid help context.' })
         } as Response;
       }
       if (inFlightBodies.length === 2) {
@@ -802,7 +802,7 @@ describe('command-ai client', () => {
           return {
             ok: false,
             status: 400,
-            json: async () => ({ error: 'bad_request', message: 'Invalid help context.' })
+            text: async () => JSON.stringify({ error: 'bad_request', message: 'Invalid help context.' })
           } as Response;
         }
         return {
@@ -857,5 +857,23 @@ describe('command-ai client', () => {
     } finally {
       jest.useRealTimers();
     }
+  });
+
+  it('ignores HTTP 400 bodies exceeding MAX_RESPONSE_BYTES without parsing JSON', async () => {
+    const oversizedBody = JSON.stringify({ message: 'Invalid help context.', pad: 'x'.repeat(64 * 1024) });
+    const fetchMock = jest
+      .fn()
+      .mockResolvedValue({ ok: false, status: 400, text: async () => oversizedBody }) as unknown as typeof fetch;
+    global.fetch = fetchMock;
+
+    await expect(
+      compileCommandPrompt({
+        redactedText: 'cancel',
+        helpContext: null,
+        snapshot: sampleSnapshot,
+        endpoint: 'https://oversized-400.example/v1/compile'
+      })
+    ).rejects.toMatchObject({ code: 'unavailable' });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });

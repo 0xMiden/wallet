@@ -141,7 +141,9 @@ export function resolveCommandAiEndpoint(override?: string): string | null {
 async function readBadRequestMessage(response: Response, signal: AbortSignal): Promise<string | null> {
   if (response.status !== 400) return null;
   try {
-    const body: unknown = await response.json();
+    const rawText = await response.text();
+    if (rawText.length > MAX_RESPONSE_BYTES) return null;
+    const body: unknown = JSON.parse(rawText);
     return typeof body === 'object' && body !== null && 'message' in body && typeof body.message === 'string'
       ? body.message
       : null;

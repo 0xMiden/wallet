@@ -339,9 +339,9 @@ export function needsSelection(op: unknown, text: string): boolean {
   if (op === 'unsupported') return !isUnsupportedCommand(text);
   // A balance or history request stays a query unless it reports a problem, such as a balance of zero.
   if (op === 'query_ledger') {
-    return isProblem(text) || ASSISTANT_CAPABILITY_Q.test(text) || BREAD_CAPABILITY_Q.test(text);
+    return isProblem(text) || isCapabilityOrHelpMixed(text);
   }
-  if (op === 'query_performance') return isStrongProblem(text) || HELP_MIXED.test(text);
+  if (op === 'query_performance') return isStrongProblem(text) || isCapabilityOrHelpMixed(text);
   if (op === 'cancel') return QUESTION.test(text);
   // Any other command becomes help only when it is worded as a question or a problem report.
   return ASKED_OPS.has(op) && isQuestionOrProblem(text);

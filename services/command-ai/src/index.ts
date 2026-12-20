@@ -919,9 +919,9 @@ async function handleCompile(
       isLedgerProblem(routed.op, redactedText);
     const suppressUnknown = Boolean(snapshot) && !allowUnknown;
     const rejectUnknown = (trace: HelpTrace): Response => {
-      if (refused) return noCommand('refused');
+      if (refused) return noCommand('refused', trace.selector);
       onTrace?.({ ...trace, path: 'unknown', served: null });
-      return compiled(routed.op === 'help' ? NO_COMMAND : output, model);
+      return compiled(routed.op === 'help' || Boolean(takeBack) ? NO_COMMAND : output, model);
     };
     let selector: HelpTrace['selector'];
     let actionSelected = false;
@@ -977,7 +977,9 @@ async function handleCompile(
     ) {
       return await compileSnapshotOnly(snapshot, refused, selector);
     }
-    if (refused && !bareAction && !takeBack && (selector !== 'card' || droppedUnknown)) return noCommand('refused');
+    if (refused && !bareAction && !takeBack && (selector !== 'card' || droppedUnknown)) {
+      return noCommand('refused', selector);
+    }
     if (droppedUnknown) {
       onTrace?.({ path: 'unknown', picked: selectorPickedIds, unknownIds: [], served: null, selector: 'card' });
       return compiled(routed.op === 'help' ? NO_COMMAND : output, model);

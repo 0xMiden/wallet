@@ -1101,10 +1101,10 @@ describe('card selector', () => {
   });
 
   it.each([
-    ['the selector says it is an action', 'can you help with Nonce has already been used', 2],
-    ['the selector says it is an action without a question word', 'Nonce has already been used', 2],
-    ['the message is a typed reply', 'public', 1]
-  ])('still says it has no command when %s', async (_, redactedText, calls) => {
+    ['the selector says it is an action', 'can you help with Nonce has already been used', 2, 'action'],
+    ['the selector says it is an action without a question word', 'Nonce has already been used', 2, 'action'],
+    ['the message is a typed reply', 'public', 1, undefined]
+  ])('still says it has no command when %s', async (_, redactedText, calls, expectedSelector) => {
     const refusal = () => new Response(JSON.stringify({ error: { code: 'json_validate_failed' } }), { status: 400 });
     const fetchMock = jest
       .fn<typeof fetch>()
@@ -1114,7 +1114,15 @@ describe('card selector', () => {
     const service = createService({ fetchImpl: fetchMock, onTrace: trace => traces.push(trace) });
     const { body: reply } = await compile(service, { redactedText, helpContext: null });
     expect(reply).toEqual({ output: { op: 'unsupported', reason: '', suggested_route: null } });
-    expect(traces).toEqual([{ path: 'refused', picked: [], unknownIds: [], served: null }]);
+    expect(traces).toEqual([
+      {
+        path: 'refused',
+        picked: [],
+        unknownIds: [],
+        served: null,
+        ...(expectedSelector ? { selector: expectedSelector } : {})
+      }
+    ]);
     expect(fetchMock).toHaveBeenCalledTimes(calls);
   });
 
@@ -1258,6 +1266,8 @@ describe('card selector', () => {
     );
     expect(needsSelection('query_ledger', 'can bread show my balance')).toBe(false);
     expect(needsSelection('query_ledger', 'does bread show my transactions from last week')).toBe(false);
+    expect(needsSelection('query_performance', 'can bread export a report of my portfolio performance?')).toBe(true);
+    expect(needsSelection('query_ledger', 'my balance, is earn safe?')).toBe(true);
   });
 
   it('sends non-English zero-balance reports misrouted as query_ledger to the selector', () => {
