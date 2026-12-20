@@ -134,7 +134,6 @@ import {
   CLAIMED_ELSEWHERE_CHECK_SEC,
   claimNoteIdsOf,
   isClaimRowEligibleForElsewhere,
-  isLiveUnsubmittedClaimAttempt,
   isRemovableClaim,
   notesConsumedOutsideClient,
   removeClaimMadeElsewhere
@@ -5197,21 +5196,9 @@ const generateGuardianTransaction = async (
         const liveRow = isRemovableClaim(transaction)
           ? await Repo.transactions.where({ id: transaction.id }).first()
           : undefined;
-        if (isClaimRowEligibleForElsewhere(liveRow, transaction.attemptId)) {
-          try {
-            proposalResult = await service.createConsumeNotesProposal(consumeNoteIds, { stopIfStartedElsewhere: true });
-          } catch (proposalError) {
-            if (!(proposalError instanceof ClaimStartedElsewhereError)) throw proposalError;
-            const latestRow = await Repo.transactions.where({ id: transaction.id }).first();
-            // Retry without the gate only when the same live, unsubmitted attempt became non-removable mid-check.
-            if (!isLiveUnsubmittedClaimAttempt(latestRow, transaction.attemptId) || isRemovableClaim(latestRow)) {
-              throw proposalError;
-            }
-            proposalResult = await service.createConsumeNotesProposal(consumeNoteIds);
-          }
-        } else {
-          proposalResult = await service.createConsumeNotesProposal(consumeNoteIds);
-        }
+        proposalResult = isClaimRowEligibleForElsewhere(liveRow, transaction.attemptId)
+          ? await service.createConsumeNotesProposal(consumeNoteIds, { stopIfStartedElsewhere: true })
+          : await service.createConsumeNotesProposal(consumeNoteIds);
       }
       break;
     }
