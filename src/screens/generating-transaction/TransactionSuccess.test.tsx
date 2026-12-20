@@ -506,7 +506,7 @@ describe('TransactionSuccess', () => {
         destinationAddress: '0x1111111111111111111111111111111111111111',
         destinationNetwork: 11155111,
         usdcxBurn: {
-          noteId: 'burn-note',
+          noteId: '0x' + '1'.repeat(64),
           destinationDomain: 0,
           phase: 'confirmed'
         }
