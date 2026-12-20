@@ -390,18 +390,21 @@ describe('a request that must open no sheet', () => {
           if (afterSyncMs) await new Promise(resolve => setTimeout(resolve, afterSyncMs));
           return { height: 13 };
         });
-      const result = expect(
-        expectNoSheet(
-          hostFor(send),
-          async () => {
-            if (requestMs) await new Promise(resolve => setTimeout(resolve, requestMs));
-            return declined;
-          },
-          ctx,
-          { refusal: true }
-        )
-      ).rejects.toThrow('blocks the dApp saw while a refusal before enqueue was pending');
-      await Promise.all([result, jest.advanceTimersByTimeAsync(1_000)]);
+      const outcome = expectNoSheet(
+        hostFor(send),
+        async () => {
+          if (requestMs) await new Promise(resolve => setTimeout(resolve, requestMs));
+          return declined;
+        },
+        ctx,
+        { refusal: true }
+      ).then(
+        () => undefined,
+        (error: unknown) => error
+      );
+      const [thrown] = await Promise.all([outcome, jest.advanceTimersByTimeAsync(1_000)]);
+      expect(thrown).toBeInstanceOf(Error);
+      expect((thrown as Error).message).toContain('blocks the dApp saw while a refusal before enqueue was pending');
 
       expect(ctx.evidence).toMatchObject({
         dappError: declined.error,

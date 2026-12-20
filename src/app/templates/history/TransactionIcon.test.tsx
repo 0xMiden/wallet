@@ -267,7 +267,9 @@ describe('TransactionIcon', () => {
     });
 
     it('reddens a hard failure', () => {
-      expect(getTransactionIconBackgroundColor(makeEntry({ transactionIcon: 'FAILED' }))).toBe('var(--status-negative)');
+      expect(getTransactionIconBackgroundColor(makeEntry({ transactionIcon: 'FAILED' }))).toBe(
+        'var(--status-negative)'
+      );
     });
 
     it.each([

@@ -103,13 +103,7 @@ jest.mock('components/ui/EmptyState', () => ({
     surface?: string;
     size?: string;
   }) => (
-    <div
-      data-testid="empty-state"
-      data-icon={icon}
-      data-classname={className}
-      data-surface={surface}
-      data-size={size}
-    >
+    <div data-testid="empty-state" data-icon={icon} data-classname={className} data-surface={surface} data-size={size}>
       <span data-testid="empty-title">{title}</span>
       <span data-testid="empty-description">{description}</span>
     </div>

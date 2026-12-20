@@ -152,7 +152,10 @@ describe('WelcomeScreen', () => {
     expect(art).toHaveAttribute('alt', '');
     expect(screen.getByRole('heading', { level: 1 })).toHaveClass('font-heading', 'text-ink');
     // 54px on a normal screen, smaller on the narrowest, and a long translated word wraps rather than clips.
-    expect(screen.getByRole('heading', { level: 1 })).toHaveClass('text-[min(54px,14.5vw)]', '[overflow-wrap:anywhere]');
+    expect(screen.getByRole('heading', { level: 1 })).toHaveClass(
+      'text-[min(54px,14.5vw)]',
+      '[overflow-wrap:anywhere]'
+    );
     expect(screen.getByText('breadWalletDescription')).toHaveClass('text-muted');
     // The actions use one column in the footer.
     const footer = screen.getByTestId('btn-getStarted').closest('[data-slot="footer"]');

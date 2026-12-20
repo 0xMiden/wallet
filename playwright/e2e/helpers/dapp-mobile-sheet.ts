@@ -364,7 +364,10 @@ export async function approveSheetIfShown<T>(
 // spans about a block of a 3 s chain on its own; a refusal after enqueue waits on a prove, many blocks.
 const REFUSAL_BLOCKS = 2;
 
-export function assertRefusalBlocks(timing: NonNullable<CellContext['evidence']['refusalTiming']>, ctx: CellContext): void {
+export function assertRefusalBlocks(
+  timing: NonNullable<CellContext['evidence']['refusalTiming']>,
+  ctx: CellContext
+): void {
   ctx.evidence.refusalTiming = timing;
   if (timing.trailingReadFailed) {
     throw new InfrastructureFault('Trailing chain-height read failed; refusal timing could not be measured', {
