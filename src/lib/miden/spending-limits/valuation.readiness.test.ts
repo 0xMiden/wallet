@@ -488,4 +488,22 @@ describe('resolveSpendsUsd pricing readiness integration', () => {
     expect(tokenListFetch).not.toHaveBeenCalled();
     expect(bridgeConfigFetch).not.toHaveBeenCalled();
   });
+
+  it('refuses a spend when the effective network switches while an uncached token-list fetch is in flight', async () => {
+    seedStoredBridgeConfig('mainnet');
+    let releaseList!: (res: ReturnType<typeof okResponse>) => void;
+    tokenListFetch.mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          releaseList = resolve;
+        })
+    );
+
+    const valuation = resolveSpendsUsd([{ faucetId: MAINNET_ETH_FAUCET, amount: 50_000_000n }], 10);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    mockNetwork = 'testnet';
+    releaseList(okResponse(mainnetTokenListDoc()));
+
+    await expect(valuation).rejects.toBeInstanceOf(SpendingLimitPriceUnavailableError);
+  });
 });

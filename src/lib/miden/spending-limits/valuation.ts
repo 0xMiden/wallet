@@ -37,6 +37,12 @@ export interface ValuationContext {
   nativeMetadata: Awaited<ReturnType<typeof getNativeAssetMetadata>> | undefined;
 }
 
+const assertNetworkUnchanged = (expected: string, label: string): void => {
+  if (getEffectiveNetworkName() !== expected) {
+    throw new SpendingLimitPriceUnavailableError(label);
+  }
+};
+
 /** What every valuation reads once before identifying its assets. `label` names the refusal. */
 export const loadValuationContext = async (label: string): Promise<ValuationContext> => {
   // Read before any await: a network change mid-valuation must not swap the verified list it matches.
@@ -46,8 +52,10 @@ export const loadValuationContext = async (label: string): Promise<ValuationCont
   } catch (cause) {
     throw new SpendingLimitPriceUnavailableError(label, { cause });
   }
+  assertNetworkUnchanged(network, label);
   // Storage-only and non-blocking: post-completion position recording runs under a 2s deadline.
   await Promise.allSettled([initBridgeConfig(), loadTokenPriceAssets(network)]);
+  assertNetworkUnchanged(network, label);
   let nativeId: string | undefined;
   let nativeIdentityCause: unknown;
   let nativeMetadata;
@@ -59,12 +67,14 @@ export const loadValuationContext = async (label: string): Promise<ValuationCont
     }
     nativeIdentityCause = cause;
   }
+  assertNetworkUnchanged(network, label);
   if (nativeId !== undefined) {
     try {
       nativeMetadata = await getNativeAssetMetadata();
     } catch (cause) {
       throw new SpendingLimitPriceUnavailableError(label, { cause });
     }
+    assertNetworkUnchanged(network, label);
   }
   return { network, nativeId, nativeIdentityCause, nativeMetadata };
 };
@@ -170,6 +180,7 @@ export const resolveSpendsUsd = async (spends: readonly IConsumedAssetTotal[], n
     ensureBridgePriceAllowlist(context.network),
     ensureTokenPriceAssets(context.network)
   ]);
+  assertNetworkUnchanged(context.network, first.faucetId);
   const bridgeReady =
     bridgeResult.status === 'fulfilled' && (bridgeResult.value === 'ready' || bridgeResult.value === 'none');
   const tokenReady =

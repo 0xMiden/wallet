@@ -385,32 +385,61 @@ describe('resolveSpendsUsd', () => {
     }
   });
 
-  it.each(['SDK readiness', 'metadata'])(
-    'counts a verified spend whose network changes during the %s await',
+  it('counts a verified spend whose network changes during the metadata await', async () => {
+    const defaultAssets = jest.mocked(peekTokenPriceAssets).getMockImplementation();
+    const assets = new Map([['mtst1listed', 'ETH']]);
+    jest.mocked(peekTokenPriceAssets).mockImplementation(network => (network === 'testnet' ? assets : undefined));
+    mockNetwork = 'testnet';
+    try {
+      mockedMetadata.mockImplementation(async () => {
+        mockNetwork = 'devnet';
+        return base('LISTED', 8);
+      });
+      mockedPrice.mockResolvedValue(4_000_000_000n);
+
+      await expect(resolveSpendsUsd([{ faucetId: 'mtst1listed', amount: 100_000_000n }], 10)).resolves.toBe(
+        4_000_000_000n
+      );
+      expect(ensureTokenPriceAssets).toHaveBeenLastCalledWith('testnet');
+    } finally {
+      mockNetwork = undefined;
+      jest.mocked(peekTokenPriceAssets).mockImplementation(defaultAssets);
+    }
+  });
+
+  it.each(['SDK readiness', 'native id', 'native metadata', 'allowlist readiness'] as const)(
+    'refuses a spend when the effective network changes during %s',
     async stage => {
-      const defaultAssets = jest.mocked(peekTokenPriceAssets).getMockImplementation();
-      const assets = new Map([['mtst1listed', 'ETH']]);
-      jest.mocked(peekTokenPriceAssets).mockImplementation(network => (network === 'testnet' ? assets : undefined));
       mockNetwork = 'testnet';
       try {
         if (stage === 'SDK readiness') {
           mockedSdkReady.mockImplementationOnce(async () => {
             mockNetwork = 'devnet';
           });
+        } else if (stage === 'native id') {
+          jest.mocked(getNativeAssetId).mockImplementationOnce(async () => {
+            mockNetwork = 'devnet';
+            return 'native-fee';
+          });
+        } else if (stage === 'native metadata') {
+          jest.mocked(getNativeAssetMetadata).mockImplementationOnce(async () => {
+            mockNetwork = 'devnet';
+            return { symbol: 'MIDEN', decimals: 6 };
+          });
+        } else {
+          jest.mocked(ensureTokenPriceAssets).mockImplementationOnce(async () => {
+            mockNetwork = 'devnet';
+            return 'ready';
+          });
         }
-        mockedMetadata.mockImplementation(async () => {
-          mockNetwork = 'devnet';
-          return base('LISTED', 8);
-        });
+        mockedMetadata.mockResolvedValue(base('LISTED', 8));
         mockedPrice.mockResolvedValue(4_000_000_000n);
 
-        await expect(resolveSpendsUsd([{ faucetId: 'mtst1listed', amount: 100_000_000n }], 10)).resolves.toBe(
-          4_000_000_000n
+        await expect(resolveSpendsUsd([{ faucetId: 'mtst1listed', amount: 100_000_000n }], 10)).rejects.toBeInstanceOf(
+          SpendingLimitPriceUnavailableError
         );
-        expect(ensureTokenPriceAssets).toHaveBeenLastCalledWith('testnet');
       } finally {
         mockNetwork = undefined;
-        jest.mocked(peekTokenPriceAssets).mockImplementation(defaultAssets);
       }
     }
   );
