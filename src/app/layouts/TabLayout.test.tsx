@@ -9,7 +9,7 @@ import { subscribeFooterClearance } from 'app/pages/Browser/peek-footer';
 import { request } from 'lib/miden/front';
 import { hapticSelection } from 'lib/mobile/haptics';
 import { useHideNavbarWhileOpen } from 'lib/mobile/useHideNavbarWhileOpen';
-import { navigate } from 'lib/woozie';
+import { HistoryAction, navigate } from 'lib/woozie';
 
 import {
   PageActiveContext,
@@ -25,19 +25,40 @@ import TabLayout from './TabLayout';
 // test can drive platform / env / route / hook branches without re-mocking.
 // (Prefixed `mock*` so the jest hoister lets the factories close over them.)
 // ---------------------------------------------------------------------------
-const mockLocation = { pathname: '/' };
+const mockLocation = { pathname: '/', search: '' };
 const mockPlatform = { isMobile: false, isDesktop: false, isExtension: false, isIOS: false, isAndroid: false };
 const mockEnv = { fullPage: false, popup: false, sidePanel: false, confirmWindow: false };
 const mockReturning = { value: false };
 const mockHasUnread = { value: false };
 const mockUnreadBadges = { value: false };
+const mockPerpsAvailability = {
+  canOpenPerps: false,
+  closeOnly: false,
+  tradeAvailable: false,
+  recoveryAvailable: false,
+  configResolved: true
+};
+const mockPredictionsAvailability = {
+  canOpenPredictions: false,
+  closeOnly: false,
+  tradeAvailable: false,
+  recoveryAvailable: false,
+  configResolved: true
+};
 jest.mock('lib/badges/useWalletBadges', () => ({ useHasUnreadBadges: () => mockUnreadBadges.value }));
+jest.mock('lib/perps/use-perps-availability', () => ({
+  usePerpsAvailability: () => mockPerpsAvailability
+}));
+jest.mock('lib/predictions/use-predictions-availability', () => ({
+  usePredictionsAvailability: () => mockPredictionsAvailability
+}));
 
 // `lib/woozie` pulls in the full location/history/analytics stack. Stub the two
 // symbols the layout uses: `navigate` (a spy) and `useLocation` (reads state).
 jest.mock('lib/woozie', () => ({
+  HistoryAction: { Pop: 'popstate', Push: 'pushstate', Replace: 'replacestate' },
   navigate: jest.fn(),
-  useLocation: () => ({ pathname: mockLocation.pathname })
+  useLocation: () => ({ pathname: mockLocation.pathname, search: mockLocation.search })
 }));
 
 // Haptics wrap the native Capacitor plugin; a spy lets us assert the selection
@@ -89,9 +110,11 @@ const mockFadePreset = {
   transition: { type: 'tween', duration: 0.42 }
 };
 jest.mock('lib/animation', () => ({
-  springs: { standard: { type: 'spring' } },
+  ...jest.requireActual('lib/animation'),
+  springs: { standard: { type: 'spring' }, snappy: { type: 'spring' } },
   useMotion: (transition: Transition) => transition,
-  usePreset: (name: string) => (name === 'fade' ? mockFadePreset : undefined)
+  usePreset: (name: string) => (name === 'fade' ? mockFadePreset : undefined),
+  useTabBarMotion: () => ({ press: { whileTap: { scale: 0.92 } } })
 }));
 
 // Icons are SVG re-exports; render a stub that carries the name and classes the layout gives it,
@@ -102,6 +125,9 @@ jest.mock('app/icons/v2', () => ({
   ),
   IconName: {
     Home: 'Home',
+    Markets: 'Markets',
+    Perps: 'Perps',
+    Predictions: 'Predictions',
     Explore: 'Explore',
     Activity: 'Activity',
     User: 'User',
@@ -113,9 +139,10 @@ jest.mock('app/icons/v2', () => ({
   }
 }));
 
-// Tab labels are localized; echo the key back so assertions read as keys.
+let mockLocalizedLabels = false;
+let mockRealBottomNav = false;
 jest.mock('react-i18next', () => ({
-  useTranslation: () => ({ t: (key: string) => key })
+  useTranslation: () => ({ t: (key: string) => (mockLocalizedLabels ? `translated:${key}` : key) })
 }));
 
 // The Home pages are E2E territory; a marker div is enough to assert they
@@ -149,6 +176,11 @@ jest.mock('framer-motion', () => ({
       >
         {children}
       </div>
+    )),
+    button: React.forwardRef(({ children, whileTap: _whileTap, ...props }: any, ref: any) => (
+      <button ref={ref} {...props}>
+        {children}
+      </button>
     ))
   }
 }));
@@ -157,24 +189,35 @@ jest.mock('framer-motion', () => ({
 // clickable buttons plus a synthetic "unknown id" button so the layout's
 // route-lookup guard branches are all reachable.
 jest.mock('components/ui', () => ({
-  BottomNav: ({ items, activeId, onChange, className }: any) => (
-    <div data-testid="bottom-nav" data-active={activeId} className={className}>
-      {items.map((it: any) => (
-        <button
-          key={it.id}
-          data-testid={`nav-${it.id}`}
-          data-dot={String(!!it.unread)}
-          data-dot-label={it.unread?.label}
-          onClick={() => onChange(it.id)}
-        >
-          {it.label}
+  BottomNav: (props: any) => {
+    const { items, activeId, onChange, className } = props;
+    if (mockRealBottomNav) {
+      const { BottomNav } = jest.requireActual<typeof import('components/ui/BottomNav')>('components/ui/BottomNav');
+      return (
+        <div data-testid="bottom-nav">
+          <BottomNav {...props} />
+        </div>
+      );
+    }
+    return (
+      <div data-testid="bottom-nav" data-active={activeId} className={className}>
+        {items.map((it: any) => (
+          <button
+            key={it.id}
+            data-testid={`nav-${it.id}`}
+            data-dot={String(!!it.unread)}
+            data-dot-label={it.unread?.label}
+            onClick={() => onChange(it.id)}
+          >
+            {it.label}
+          </button>
+        ))}
+        <button data-testid="nav-unknown" onClick={() => onChange('__nope__')}>
+          unknown
         </button>
-      ))}
-      <button data-testid="nav-unknown" onClick={() => onChange('__nope__')}>
-        unknown
-      </button>
-    </div>
-  ),
+      </div>
+    );
+  },
   SegmentedActionBar: ({ items, activeId, onChange, className }: any) => {
     const tabActive = jest.requireActual('app/layouts/page-active').useTabActive();
     return (
@@ -213,6 +256,7 @@ const getRoot = (container: HTMLElement) => container.firstChild as HTMLElement;
 beforeEach(() => {
   jest.clearAllMocks();
   mockLocation.pathname = '/';
+  mockLocation.search = '';
   mockPlatform.isMobile = false;
   mockPlatform.isDesktop = false;
   mockPlatform.isExtension = false;
@@ -225,6 +269,14 @@ beforeEach(() => {
   mockReturning.value = false;
   mockHasUnread.value = false;
   mockUnreadBadges.value = false;
+  mockPerpsAvailability.canOpenPerps = false;
+  mockPerpsAvailability.closeOnly = false;
+  mockPerpsAvailability.tradeAvailable = false;
+  mockPerpsAvailability.recoveryAvailable = false;
+  mockPredictionsAvailability.canOpenPredictions = false;
+  mockPredictionsAvailability.closeOnly = false;
+  mockPredictionsAvailability.tradeAvailable = false;
+  mockPredictionsAvailability.recoveryAvailable = false;
 });
 
 describe('TabLayout — active tab derivation (activeTabFromPath)', () => {
@@ -240,17 +292,21 @@ describe('TabLayout — active tab derivation (activeTabFromPath)', () => {
     expect(screen.getByTestId('bottom-nav')).toHaveAttribute('data-active', 'explore');
   });
 
-  it('maps /history to the activity tab', () => {
-    mockLocation.pathname = '/history';
+  it.each(['/history', '/history/program-1'])('maps %s to the activity tab', path => {
+    mockLocation.pathname = path;
     renderLayout();
     expect(screen.getByTestId('bottom-nav')).toHaveAttribute('data-active', 'activity');
   });
 
-  it('maps /activity-details to the activity tab', () => {
-    mockLocation.pathname = '/activity-details/note-123';
-    renderLayout();
-    expect(screen.getByTestId('bottom-nav')).toHaveAttribute('data-active', 'activity');
-  });
+  // Markets is a pushed page from the topbar now, not a tab: its routes light no tab of their own.
+  it.each(['/markets', '/markets/spot', '/markets/perps', '/markets/predictions', '/predictions', '/perps'])(
+    'does not treat %s as a tab (falls back to home)',
+    path => {
+      mockLocation.pathname = path;
+      renderLayout();
+      expect(screen.getByTestId('bottom-nav')).toHaveAttribute('data-active', 'home');
+    }
+  );
 
   it('maps /me to the me tab', () => {
     mockLocation.pathname = '/me';
@@ -311,41 +367,43 @@ describe('TabLayout — active action derivation (activeActionFromPath)', () => 
 });
 
 describe('TabLayout — action bar visibility (showActionBar)', () => {
-  it('renders the action bar and HomePanes for home-group routes', () => {
+  it('renders the action bar, topbar Markets button, and HomePanes for home-group routes', () => {
     mockLocation.pathname = '/send';
     renderLayout();
     expect(screen.getByTestId('action-bar')).toBeInTheDocument();
-    // Nothing pads the row down from the top of the pane: the bar's own 4px is the whole gap.
-    expect(screen.getByTestId('action-bar').parentElement!.className).toBe('shrink-0 relative z-10 pb-2');
+    expect(screen.getByTestId('topbar-markets-button')).toBeInTheDocument();
+    const band = screen.getByTestId('action-bar').closest('[data-home-actions="true"]')!;
+    expect(band.className).toBe('shrink-0 relative z-10 pb-2');
     expect(screen.getByTestId('home-panes')).toBeInTheDocument();
     expect(screen.queryByTestId('child-content')).toBeNull();
   });
 
-  it('renders the inset tab header rule below the Home actions', () => {
+  it('draws no rule below the Home actions', () => {
     mockLocation.pathname = '/';
     renderLayout();
 
-    const rule = screen.getByTestId('action-bar').nextElementSibling;
-    expect(rule).toHaveAttribute('aria-hidden', 'true');
-    expect(rule).toHaveClass('mx-4', 'h-1', 'rounded-full', 'bg-fill');
+    const row = screen.getByTestId('action-bar').parentElement!;
+    expect(row.nextElementSibling).toBeNull();
   });
 
   it('gives the action bar its band on mobile only', () => {
     mockLocation.pathname = '/';
     mockPlatform.isMobile = true;
     const { unmount } = renderLayout();
-    expect(screen.getByTestId('action-bar').parentElement).toHaveClass('bg-action-bar');
+    expect(screen.getByTestId('action-bar').closest('[data-home-actions="true"]')).toHaveClass('bg-action-bar');
+    expect(screen.getByTestId('topbar-markets-button')).toHaveClass('size-11', 'bg-fill');
     unmount();
 
     mockPlatform.isMobile = false;
     renderLayout();
-    expect(screen.getByTestId('action-bar').parentElement).not.toHaveClass('bg-action-bar');
+    expect(screen.getByTestId('action-bar').closest('[data-home-actions="true"]')).not.toHaveClass('bg-action-bar');
   });
 
   it('hides the action bar and renders children for non-home routes', () => {
-    mockLocation.pathname = '/history';
+    mockLocation.pathname = '/browser';
     renderLayout();
     expect(screen.queryByTestId('action-bar')).toBeNull();
+    expect(screen.queryByTestId('topbar-markets-button')).toBeNull();
     expect(screen.queryByTestId('home-panes')).toBeNull();
     expect(screen.getByTestId('child-content')).toBeInTheDocument();
   });
@@ -380,43 +438,42 @@ describe('TabLayout — compact fullscreen launcher placement', () => {
 });
 
 describe('TabLayout — tabs list composition', () => {
-  it('includes the Explore tab off-extension (4 tabs)', () => {
+  it('shows Home, Activity, Explore, and Me (4 tabs) even when Perps and Predictions are disabled', () => {
     mockPlatform.isExtension = false;
     renderLayout();
-    expect(screen.getByTestId('nav-home')).toBeInTheDocument();
-    expect(screen.getByTestId('nav-explore')).toBeInTheDocument();
-    expect(screen.getByTestId('nav-activity')).toBeInTheDocument();
-    expect(screen.getByTestId('nav-me')).toBeInTheDocument();
+    const ids = Array.from(screen.getByTestId('bottom-nav').querySelectorAll('[data-testid^="nav-"]')).map(el =>
+      el.getAttribute('data-testid')
+    );
+    expect(ids).toEqual(['nav-home', 'nav-activity', 'nav-explore', 'nav-me', 'nav-unknown']);
+    expect(screen.queryByTestId('nav-markets')).not.toBeInTheDocument();
   });
 
   // Explore opens its dApps in new browser tabs there (BrowserScreen).
-  it('includes the Explore tab on the extension too', () => {
+  it('keeps the same 4-tab order on the extension', () => {
     mockPlatform.isExtension = true;
+    mockPredictionsAvailability.canOpenPredictions = true;
     renderLayout();
     const ids = Array.from(screen.getByTestId('bottom-nav').querySelectorAll('[data-testid^="nav-"]')).map(el =>
       el.getAttribute('data-testid')
     );
-    expect(ids).toEqual(['nav-home', 'nav-explore', 'nav-activity', 'nav-me', 'nav-unknown']);
+    expect(ids).toEqual(['nav-home', 'nav-activity', 'nav-explore', 'nav-me', 'nav-unknown']);
+    expect(screen.getByTestId('bottom-nav').parentElement).toHaveClass('px-4');
   });
 
-  it('orders Me last, after Activity', () => {
+  it('localizes every tab label including activity for BottomNav', () => {
     mockPlatform.isExtension = false;
-    renderLayout();
-    const ids = Array.from(screen.getByTestId('bottom-nav').querySelectorAll('[data-testid^="nav-"]')).map(el =>
-      el.getAttribute('data-testid')
-    );
-    expect(ids).toEqual(['nav-home', 'nav-explore', 'nav-activity', 'nav-me', 'nav-unknown']);
-  });
-
-  it('localizes every tab label', () => {
-    // The `react-i18next` stub echoes the key, so a hardcoded English literal
-    // would show up here as 'Home'/'Me' rather than 'home'/'me'.
-    mockPlatform.isExtension = false;
-    renderLayout();
-    expect(screen.getByTestId('nav-home')).toHaveTextContent('home');
-    expect(screen.getByTestId('nav-explore')).toHaveTextContent('explore');
-    expect(screen.getByTestId('nav-activity')).toHaveTextContent('activity');
-    expect(screen.getByTestId('nav-me')).toHaveTextContent('profile');
+    mockPerpsAvailability.canOpenPerps = true;
+    mockPredictionsAvailability.canOpenPredictions = true;
+    mockLocalizedLabels = true;
+    try {
+      renderLayout();
+      expect(screen.getByTestId('nav-home')).toHaveTextContent('translated:home');
+      expect(screen.getByTestId('nav-activity')).toHaveTextContent('translated:activity');
+      expect(screen.getByTestId('nav-explore')).toHaveTextContent('translated:explore');
+      expect(screen.getByTestId('nav-me')).toHaveTextContent('translated:profile');
+    } finally {
+      mockLocalizedLabels = false;
+    }
   });
 
   it('localizes every action segment label, overview as home', () => {
@@ -429,17 +486,32 @@ describe('TabLayout — tabs list composition', () => {
     expect(screen.getByTestId('action-swap')).toHaveTextContent('swap');
   });
 
-  it('marks the Activity tab unread, and names it, when anything is unread', () => {
+  it('marks the Activity tab unread on every tab, and never the Home tab or the topbar Markets button', () => {
     mockHasUnread.value = true;
-    renderLayout();
+    mockLocation.pathname = '/';
+    const { rerender } = renderLayout();
+    expect(screen.getByTestId('topbar-markets-button')).toHaveAttribute('aria-label', 'markets');
     expect(screen.getByTestId('nav-activity')).toHaveAttribute('data-dot', 'true');
     expect(screen.getByTestId('nav-activity')).toHaveAttribute('data-dot-label', 'activityUnread');
+    expect(screen.getByTestId('nav-home')).toHaveAttribute('data-dot', 'false');
+
+    mockLocation.pathname = '/browser';
+    rerender(<TabLayout>{<div data-testid="child-content" />}</TabLayout>);
+    expect(screen.getByTestId('nav-activity')).toHaveAttribute('data-dot', 'true');
+    expect(screen.getByTestId('nav-home')).toHaveAttribute('data-dot', 'false');
   });
 
-  it('leaves the Activity tab unmarked once nothing is unread', () => {
+  it('leaves the Activity and Home tabs unmarked once nothing is unread', () => {
     mockHasUnread.value = false;
     mockUnreadBadges.value = false;
-    renderLayout();
+    mockLocation.pathname = '/browser';
+    const { rerender } = renderLayout();
+    expect(screen.getByTestId('nav-home')).toHaveAttribute('data-dot', 'false');
+    expect(screen.getByTestId('nav-activity')).toHaveAttribute('data-dot', 'false');
+
+    mockLocation.pathname = '/';
+    rerender(<TabLayout>{<div data-testid="child-content" />}</TabLayout>);
+    expect(screen.getByTestId('topbar-markets-button')).toHaveAttribute('aria-label', 'markets');
     expect(screen.getByTestId('nav-activity')).toHaveAttribute('data-dot', 'false');
   });
 });
@@ -502,7 +574,7 @@ describe('TabLayout — tab change handling (handleTabChange)', () => {
     renderLayout();
     fireEvent.click(screen.getByTestId('nav-explore'));
     expect(mockHaptic).toHaveBeenCalledTimes(1);
-    expect(mockNavigate).toHaveBeenCalledWith('/browser');
+    expect(mockNavigate).toHaveBeenCalledWith('/browser', HistoryAction.Push, 'bottom_nav');
   });
 
   it('is a silent no-op when re-tapping the tab already on-route', () => {
@@ -527,7 +599,23 @@ describe('TabLayout — tab change handling (handleTabChange)', () => {
     renderLayout();
     fireEvent.click(screen.getByTestId('nav-me'));
     expect(mockHaptic).toHaveBeenCalledTimes(1);
-    expect(mockNavigate).toHaveBeenCalledWith('/me');
+    expect(mockNavigate).toHaveBeenCalledWith('/me', HistoryAction.Push, 'bottom_nav');
+  });
+
+  it('pushes /markets with haptic and discovery telemetry when clicking topbar Markets button', () => {
+    mockLocation.pathname = '/';
+    renderLayout();
+    fireEvent.click(screen.getByTestId('topbar-markets-button'));
+    expect(mockHaptic).toHaveBeenCalledTimes(1);
+    expect(mockNavigate).toHaveBeenCalledWith('/markets', HistoryAction.Push, 'home_actions');
+    expect(jest.mocked(request).mock.calls.map(([message]) => 'event' in message && message.event)).toContainEqual(
+      expect.objectContaining({
+        phase: 'discovery',
+        feature: 'markets',
+        entryPoint: 'home_actions',
+        discoveryAction: 'selected'
+      })
+    );
   });
 
   it('is a silent no-op when re-tapping Me while already on /me', () => {
@@ -659,7 +747,7 @@ describe('TabLayout — action change handling (handleActionChange)', () => {
     mockLocation.pathname = '/';
     renderLayout();
     fireEvent.click(screen.getByTestId('action-send'));
-    expect(mockNavigate).toHaveBeenCalledWith('/send');
+    expect(mockNavigate).toHaveBeenCalledWith('/send', HistoryAction.Push, 'home_actions');
   });
 
   it('is a no-op when the tapped action is already the current route', () => {
@@ -764,29 +852,40 @@ describe('TabLayout mobile navbar presentation', () => {
     }
   };
 
-  it('condenses the mobile bar on sustained downward scroll with all four destinations available', () => {
+  it('condenses the mobile bar on sustained downward scroll with all visible destinations available', () => {
     mockPlatform.isMobile = true;
-    mockLocation.pathname = '/history';
-    renderLayout();
-    scrollTo(scrollRegion(), 0, 20, 40, 60, 80);
+    mockPerpsAvailability.canOpenPerps = true;
+    mockPredictionsAvailability.canOpenPredictions = true;
+    mockLocation.pathname = '/browser';
+    mockRealBottomNav = true;
+    try {
+      renderLayout();
+      scrollTo(scrollRegion(), 0, 20, 40, 60, 80);
 
-    expect(bar()).not.toHaveClass(HIDDEN_BAR_CLASS);
-    expect(bar()).toHaveAttribute('data-navbar-presentation', 'condensed');
-    expect(bar()).not.toHaveClass('min-h-[calc(3.5rem+2px)]');
-    expect(bar()).not.toHaveClass('box-content');
-    expect(bar()).toHaveClass('items-end');
-    const navbar = within(screen.getByTestId('bottom-nav'));
-    for (const name of ['home', 'explore', 'activity', 'profile']) {
-      const button = navbar.getByRole('button', { name });
-      expect(button).toBeVisible();
-      expect(button).toBeEnabled();
+      expect(bar()).not.toHaveClass(HIDDEN_BAR_CLASS);
+      expect(bar()).toHaveAttribute('data-navbar-presentation', 'condensed');
+      expect(bar()).not.toHaveClass('min-h-[calc(3.5rem+2px)]');
+      expect(bar()).not.toHaveClass('box-content');
+      expect(bar()).toHaveClass('items-end');
+      const navigation = within(screen.getByTestId('bottom-nav')).getByRole('navigation');
+      expect(navigation).toHaveClass('mt-1', 'p-0.5');
+      const navbar = within(navigation);
+      for (const name of ['home', 'activity', 'explore', 'profile']) {
+        const button = navbar.getByRole('button', { name });
+        expect(button).toBeVisible();
+        expect(button).toBeEnabled();
+      }
+      fireEvent.click(navbar.getByRole('button', { name: 'activity' }));
+      expect(mockNavigate).toHaveBeenCalledWith('/history', HistoryAction.Push, 'bottom_nav');
+    } finally {
+      mockRealBottomNav = false;
     }
   });
 
   it('stays condensed when downward scrolling stops', () => {
     jest.useFakeTimers();
     mockPlatform.isMobile = true;
-    mockLocation.pathname = '/history';
+    mockLocation.pathname = '/browser';
     renderLayout();
     try {
       scrollTo(scrollRegion(), 0, 40);
@@ -823,7 +922,7 @@ describe('TabLayout mobile navbar presentation', () => {
 
   it('ignores small reversals and expands after sustained upward travel', () => {
     mockPlatform.isMobile = true;
-    mockLocation.pathname = '/history';
+    mockLocation.pathname = '/browser';
     renderLayout();
     const region = scrollRegion();
     scrollTo(region, 0, 12, 10, 24, 22);
@@ -836,7 +935,7 @@ describe('TabLayout mobile navbar presentation', () => {
 
   it('ignores elastic overscroll at both ends of the pane', () => {
     mockPlatform.isMobile = true;
-    mockLocation.pathname = '/history';
+    mockLocation.pathname = '/browser';
     renderLayout();
     const region = scrollRegion();
     scrollTo(region, -45, 0, 18);
@@ -845,7 +944,7 @@ describe('TabLayout mobile navbar presentation', () => {
     expect(bar()).toHaveAttribute('data-navbar-presentation', 'condensed');
   });
 
-  it('expands when the tracked scroll region shrinks to fit', () => {
+  it('expands when the tracked scroll region shrinks to fit with horizontal overflow', () => {
     mockPlatform.isMobile = true;
     mockLocation.pathname = '/browser';
     renderLayout();
@@ -853,7 +952,11 @@ describe('TabLayout mobile navbar presentation', () => {
     scrollTo(region, 0, 80);
     expect(bar()).toHaveAttribute('data-navbar-presentation', 'condensed');
 
-    Object.defineProperty(region, 'scrollHeight', { value: region.clientHeight });
+    Object.defineProperties(region, {
+      clientWidth: { value: 400 },
+      scrollWidth: { value: 800 },
+      scrollHeight: { value: region.clientHeight }
+    });
     region.scrollTop = 0;
     fireEvent.scroll(region);
 
@@ -862,7 +965,7 @@ describe('TabLayout mobile navbar presentation', () => {
 
   it('starts a new baseline when a different region scrolls', () => {
     mockPlatform.isMobile = true;
-    mockLocation.pathname = '/history';
+    mockLocation.pathname = '/browser';
     renderLayout(
       <>
         <div data-testid="list" />
@@ -877,7 +980,7 @@ describe('TabLayout mobile navbar presentation', () => {
 
   it('ignores scroll while a drawer holds the navbar hidden', () => {
     mockPlatform.isMobile = true;
-    mockLocation.pathname = '/history';
+    mockLocation.pathname = '/browser';
     renderLayout();
     document.body.setAttribute('data-hide-navbar', '');
     try {
@@ -903,26 +1006,26 @@ describe('TabLayout mobile navbar presentation', () => {
 
   it('expands on a tab tap and resets its baseline when the route changes', () => {
     mockPlatform.isMobile = true;
-    mockLocation.pathname = '/history';
-    const { rerender } = renderLayout(<div data-testid="activity-content" />);
-    const activity = screen.getByTestId('activity-content');
-    scrollTo(activity, 0, 80);
+    mockLocation.pathname = '/browser';
+    const { rerender } = renderLayout(<div data-testid="browser-content" />);
+    const browser = screen.getByTestId('browser-content');
+    scrollTo(browser, 0, 80);
     expect(bar()).toHaveAttribute('data-navbar-presentation', 'condensed');
-    fireEvent.click(screen.getByTestId('nav-activity'));
+    fireEvent.click(screen.getByTestId('nav-explore'));
     expect(bar()).toHaveAttribute('data-navbar-presentation', 'expanded');
     expect(mockNavigate).not.toHaveBeenCalled();
 
-    scrollTo(activity, 80, 120);
+    scrollTo(browser, 80, 120);
     expect(bar()).toHaveAttribute('data-navbar-presentation', 'condensed');
-    mockLocation.pathname = '/browser';
-    rerender(<TabLayout>{<div data-testid="browser-content" />}</TabLayout>);
+    mockLocation.pathname = '/me';
+    rerender(<TabLayout>{<div data-testid="me-content" />}</TabLayout>);
     expect(bar()).toHaveAttribute('data-navbar-presentation', 'expanded');
-    scrollTo(activity, 0, 120);
+    scrollTo(browser, 0, 120);
     expect(bar()).toHaveAttribute('data-navbar-presentation', 'expanded');
   });
 
   it('does not enter the mobile presentation off-mobile', () => {
-    mockLocation.pathname = '/history';
+    mockLocation.pathname = '/browser';
     renderLayout();
     scrollTo(scrollRegion(), 0, 80);
     expect(bar()).not.toHaveAttribute('data-navbar-presentation');
@@ -1045,13 +1148,13 @@ describe('TabLayout - the root declares the tab bar cushion for its own subtree'
     ['off-mobile', false]
   ])('marks its root floating %s', (_, mobile) => {
     mockPlatform.isMobile = mobile;
-    mockLocation.pathname = '/history';
+    mockLocation.pathname = '/browser';
     const { container } = renderLayout();
     expect(getRoot(container)).toHaveAttribute('data-tab-layout', 'floating');
   });
 
   it('renders its page inside the root, so the page inherits the cushion', () => {
-    mockLocation.pathname = '/history';
+    mockLocation.pathname = '/browser';
     const { container } = renderLayout();
     expect(screen.getByTestId('child-content').closest('[data-tab-layout]')).toBe(getRoot(container));
   });
@@ -1075,13 +1178,13 @@ describe('TabLayout — mount fade and tab panes', () => {
   const paneOf = (id: string) => document.querySelector(`[data-tab-pane="${id}"]`);
 
   it('fades the layout in once on mount', () => {
-    mockLocation.pathname = '/history';
+    mockLocation.pathname = '/browser';
     renderLayout();
     expect(initialOf()).toBe(JSON.stringify({ opacity: 0 }));
   });
 
   it('fades on the design system fade preset', () => {
-    mockLocation.pathname = '/history';
+    mockLocation.pathname = '/browser';
     renderLayout();
     const wrapper = screen.getByTestId('motion-div');
     expect(wrapper.getAttribute('data-initial')).toBe(JSON.stringify(mockFadePreset.initial));
@@ -1090,7 +1193,7 @@ describe('TabLayout — mount fade and tab panes', () => {
   });
 
   it('skips the fade when its layer reveals it', () => {
-    mockLocation.pathname = '/history';
+    mockLocation.pathname = '/browser';
     render(
       <PageMountedByReturnContext.Provider value={true}>
         <PageRevealedByLayerContext.Provider value={true}>
@@ -1104,7 +1207,7 @@ describe('TabLayout — mount fade and tab panes', () => {
   });
 
   it('keeps the fade when a return mounted it without a reveal', () => {
-    mockLocation.pathname = '/history';
+    mockLocation.pathname = '/browser';
     render(
       <PageMountedByReturnContext.Provider value={true}>
         <TabLayout>
@@ -1118,7 +1221,7 @@ describe('TabLayout — mount fade and tab panes', () => {
   it('skips the fade when returning from a webview on mobile', () => {
     mockPlatform.isMobile = true;
     mockReturning.value = true;
-    mockLocation.pathname = '/history';
+    mockLocation.pathname = '/browser';
     renderLayout();
     expect(initialOf()).toBe('false');
   });
@@ -1127,7 +1230,7 @@ describe('TabLayout — mount fade and tab panes', () => {
     mockLocation.pathname = '/';
     const { rerender } = renderLayout();
     const wrapper = screen.getByTestId('motion-div');
-    mockLocation.pathname = '/history';
+    mockLocation.pathname = '/browser';
     rerender(<TabLayout>{<div data-testid="child-content" />}</TabLayout>);
     expect(screen.getByTestId('motion-div')).toBe(wrapper);
   });
@@ -1137,7 +1240,7 @@ describe('TabLayout — mount fade and tab panes', () => {
     const { rerender } = renderLayout();
     const homeSwipe = screen.getByTestId('home-panes');
 
-    mockLocation.pathname = '/history';
+    mockLocation.pathname = '/browser';
     rerender(<TabLayout>{<div data-testid="child-content" />}</TabLayout>);
     expect(screen.getByTestId('home-panes')).toBe(homeSwipe);
     const homePane = paneOf('home');
@@ -1145,16 +1248,30 @@ describe('TabLayout — mount fade and tab panes', () => {
     expect(homePane).toHaveStyle({ visibility: 'hidden' });
     expect(homePane).toHaveAttribute('inert');
     expect(homePane).toHaveAttribute('aria-hidden', 'true');
-    const activityPane = paneOf('activity');
-    expect(activityPane).toContainElement(screen.getByTestId('child-content'));
-    expect(activityPane).toHaveStyle({ visibility: 'visible' });
-    expect(activityPane).not.toHaveAttribute('inert');
+    const explorePane = paneOf('explore');
+    expect(explorePane).toContainElement(screen.getByTestId('child-content'));
+    expect(explorePane).toHaveStyle({ visibility: 'visible' });
+    expect(explorePane).not.toHaveAttribute('inert');
 
     mockLocation.pathname = '/';
     rerender(<TabLayout>{<div data-testid="child-content" />}</TabLayout>);
     expect(screen.getByTestId('home-panes')).toBe(homeSwipe);
     expect(paneOf('home')).toHaveStyle({ visibility: 'visible' });
-    expect(paneOf('activity')).toHaveStyle({ visibility: 'hidden' });
+    expect(paneOf('explore')).toHaveStyle({ visibility: 'hidden' });
+  });
+
+  it('puts /history and /history/:programId under the single activity pane, with no markets pane', () => {
+    mockLocation.pathname = '/history';
+    const { rerender } = renderLayout(<div data-testid="history-pane" />);
+    expect(screen.getByTestId('history-pane')).toBeInTheDocument();
+    expect(paneOf('activity')).not.toBeNull();
+    expect(paneOf('history')).toBeNull();
+
+    mockLocation.pathname = '/history/program-1';
+    rerender(<TabLayout>{<div data-testid="program-history-pane" />}</TabLayout>);
+    expect(screen.getByTestId('program-history-pane')).toBeInTheDocument();
+    expect(paneOf('activity')).not.toBeNull();
+    expect(paneOf('markets')).toBeNull();
   });
 
   // Every route PageRouter wraps in TabLayout. A tab that lights up in the nav without a pane shows a
@@ -1165,9 +1282,9 @@ describe('TabLayout — mount fade and tab panes', () => {
     ['/receive', 'home'],
     ['/earn', 'home'],
     ['/swap', 'home'],
-    ['/browser', 'explore'],
     ['/history', 'activity'],
     ['/history/program-1', 'activity'],
+    ['/browser', 'explore'],
     ['/me', 'me']
   ])('renders %s in a visible, interactive %s pane', (pathname, tab) => {
     mockLocation.pathname = pathname;
@@ -1182,13 +1299,13 @@ describe('TabLayout — mount fade and tab panes', () => {
     function Probe({ name }: { name: string }) {
       return <span data-testid={`probe-${name}`}>{usePageActive() ? 'on screen' : 'off screen'}</span>;
     }
-    mockLocation.pathname = '/history';
-    const { rerender } = renderLayout(<Probe name="activity" />);
-    expect(screen.getByTestId('probe-activity')).toHaveTextContent('on screen');
+    mockLocation.pathname = '/browser';
+    const { rerender } = renderLayout(<Probe name="explore" />);
+    expect(screen.getByTestId('probe-explore')).toHaveTextContent('on screen');
 
     mockLocation.pathname = '/me';
     rerender(<TabLayout>{<Probe name="me" />}</TabLayout>);
-    expect(screen.getByTestId('probe-activity')).toHaveTextContent('off screen');
+    expect(screen.getByTestId('probe-explore')).toHaveTextContent('off screen');
     expect(screen.getByTestId('probe-me')).toHaveTextContent('on screen');
 
     rerender(
@@ -1206,7 +1323,7 @@ describe('TabLayout — mount fade and tab panes', () => {
     const { rerender } = renderLayout();
     expect(screen.getByTestId('action-bar')).toHaveAttribute('data-tab-active', 'true');
 
-    mockLocation.pathname = '/history';
+    mockLocation.pathname = '/browser';
     rerender(<TabLayout>{<div />}</TabLayout>);
     expect(screen.getByTestId('action-bar')).toHaveAttribute('data-active', 'send');
     expect(screen.getByTestId('action-bar')).toHaveAttribute('data-tab-active', 'false');
@@ -1239,7 +1356,7 @@ describe('TabLayout — mount fade and tab panes', () => {
   });
 
   it('refreshes the active tab content on every render', () => {
-    mockLocation.pathname = '/history';
+    mockLocation.pathname = '/browser';
     const { rerender } = renderLayout(<div data-testid="child-content">one</div>);
     rerender(
       <TabLayout>
@@ -1260,7 +1377,7 @@ describe('TabLayout — footer scaffolding', () => {
     expect(wrapper).toContainElement(screen.getByTestId('action-bar'));
     expect(wrapper).not.toContainElement(navbar);
 
-    mockLocation.pathname = '/history';
+    mockLocation.pathname = '/browser';
     rerender(
       <TabLayout>
         <div data-testid="child-content" />
@@ -1268,7 +1385,7 @@ describe('TabLayout — footer scaffolding', () => {
     );
     expect(screen.getByTestId('bottom-nav')).toBe(navbar);
     expect(document.querySelector('[data-tab-pane="home"]')).toHaveStyle({ visibility: 'hidden' });
-    expect(document.querySelector('[data-tab-pane="activity"]')).not.toContainElement(screen.getByTestId('action-bar'));
+    expect(document.querySelector('[data-tab-pane="explore"]')).not.toContainElement(screen.getByTestId('action-bar'));
   });
 
   // The wrapper spans the footer's width, so a tap beside the pill must reach the content under it.
@@ -1321,4 +1438,50 @@ it('marks Profile unread independently from Activity', () => {
   expect(screen.getByTestId('nav-me')).toHaveAttribute('data-dot', 'true');
   expect(screen.getByTestId('nav-me')).toHaveAttribute('data-dot-label', 'activityUnread');
   expect(screen.getByTestId('nav-activity')).toHaveAttribute('data-dot', 'false');
+});
+
+describe('TabLayout - Activity tab integration', () => {
+  it('places Activity between Home and Explore with relaxed padding across 4 tabs', () => {
+    mockPerpsAvailability.canOpenPerps = true;
+    mockPredictionsAvailability.canOpenPredictions = true;
+    renderLayout();
+
+    const nav = screen.getByTestId('bottom-nav');
+    const ids = Array.from(nav.querySelectorAll('[data-testid^="nav-"]')).map(el => el.getAttribute('data-testid'));
+    expect(ids).toEqual(['nav-home', 'nav-activity', 'nav-explore', 'nav-me', 'nav-unknown']);
+    expect(nav.parentElement).toHaveClass('px-4');
+    expect(nav.parentElement).not.toHaveClass('px-2.5');
+  });
+
+  it('maps /history routes to the activity tab, navigates there from Home, and re-tap is a silent no-op', () => {
+    mockLocation.pathname = '/';
+    const { rerender } = renderLayout();
+
+    fireEvent.click(screen.getByTestId('nav-activity'));
+    expect(mockHaptic).toHaveBeenCalledTimes(1);
+    expect(mockNavigate).toHaveBeenCalledWith('/history', HistoryAction.Push, 'bottom_nav');
+
+    mockNavigate.mockClear();
+    mockHaptic.mockClear();
+    mockLocation.pathname = '/history';
+    rerender(<TabLayout>{<div data-testid="child-content" />}</TabLayout>);
+    expect(screen.getByTestId('bottom-nav')).toHaveAttribute('data-active', 'activity');
+
+    fireEvent.click(screen.getByTestId('nav-activity'));
+    expect(mockHaptic).not.toHaveBeenCalled();
+    expect(mockNavigate).not.toHaveBeenCalled();
+  });
+
+  it('no longer dispatches markets-tab-reset from the tab bar', () => {
+    mockLocation.pathname = '/history';
+    renderLayout();
+    const resetSpy = jest.fn();
+    window.addEventListener('markets-tab-reset', resetSpy);
+    try {
+      fireEvent.click(screen.getByTestId('nav-activity'));
+      expect(resetSpy).not.toHaveBeenCalled();
+    } finally {
+      window.removeEventListener('markets-tab-reset', resetSpy);
+    }
+  });
 });

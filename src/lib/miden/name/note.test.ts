@@ -1,6 +1,7 @@
 import { getEffectiveNetworkName, getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
 import { MIDEN_NETWORK_NAME } from 'lib/miden-chain/networks-config';
 
+import { setMidenNameDeployment } from './deployment';
 import { encodeDomainFelts, registerNoteInputs, validateMidenLabel } from './encoding';
 import {
   MidenNameAbortedError,
@@ -10,6 +11,8 @@ import {
 } from './errors';
 import { buildRegisterNameRequest, registerNameRowAccounts } from './note';
 import { getChainTip } from './reads';
+import { getMidenNameScope } from './scope';
+import { TESTNET_MIDEN_NAME_DEPLOYMENT } from './test-support/deployment';
 import {
   AccountId,
   KNOWN_ACCOUNTS,
@@ -125,6 +128,10 @@ function builtNote() {
   if (!note) throw new Error('no note was built');
   return { builder, note };
 }
+
+beforeEach(() => {
+  setMidenNameDeployment('testnet', TESTNET_MIDEN_NAME_DEPLOYMENT);
+});
 
 describe('buildRegisterNameRequest', () => {
   it('builds the register note with the storage inputs in the contract order', async () => {
@@ -256,7 +263,11 @@ describe('buildRegisterNameRequest', () => {
     }>('./script').loadRegisterDomainScript;
 
     mockTip.mockImplementationOnce(async scope => {
-      expect(scope).toEqual({ network: MIDEN_NETWORK_NAME.TESTNET, rpcUrl: 'https://rpc-a.example' });
+      expect(scope).toEqual({
+        network: MIDEN_NETWORK_NAME.TESTNET,
+        rpcUrl: 'https://rpc-a.example',
+        registryScope: getMidenNameScope()
+      });
       mockRpcUrl.mockReturnValue('https://rpc-b.example');
       return 1000;
     });

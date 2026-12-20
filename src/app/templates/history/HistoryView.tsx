@@ -18,7 +18,9 @@ import { EmptyState } from 'components/ui/EmptyState';
 import { TextAction } from 'components/ui/TextAction';
 import { UnreadDot } from 'components/ui/UnreadDot';
 import { useFilteredContacts } from 'lib/miden/front/use-filtered-contacts.hook';
+import { useSdkWasmReady } from 'lib/miden/front/use-sdk-wasm-ready';
 import { isUnconfirmedRotation } from 'lib/miden/guardian/rotation-verdict';
+import { buildContactKeyMap, lookupContactByAddress } from 'lib/miden/transaction/recipient';
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availability';
 import { markActivityRead, useActivityReadState } from 'lib/settings/activity-read';
@@ -149,10 +151,10 @@ function buildRowProps(
     const d = bridgeIn ? bridgeInRowDisplay(bridgeConfig, entry, now) : bridgeRowDisplay(bridgeConfig, entry);
     const closed = d.status === 'failed' || d.status === 'expired';
     // An expired deposit got no funds, so nothing failed: the grey of a cancelled row, not the red of a failure.
-    const closedBg = d.status === 'expired' ? 'bg-gray-400' : 'bg-status-negative';
+    const closedBg = d.status === 'expired' ? 'bg-tx-other' : 'bg-status-negative';
     return {
       icon: closed ? <Icon name={IconName.Close} size="sm" fill="currentColor" /> : <SwapIcon className="w-5 h-5" />,
-      iconBg: closed ? closedBg : 'bg-[#777487]',
+      iconBg: closed ? closedBg : 'bg-tx-bridge',
       title:
         entry.bridgeProvider === 'usdcx'
           ? t('usdcxBurnTitle')
@@ -223,14 +225,14 @@ function buildRowProps(
     iconBg = 'bg-status-pending';
   } else if (isCancelled) {
     iconNode = <FailedCrossIcon className="w-3.5 h-3.5" />;
-    iconBg = 'bg-gray-400';
+    iconBg = 'bg-tx-other';
   } else if (faucet) {
     iconNode = <Icon name={IconName.Faucet} size="sm" className="[&_path]:fill-pure-white" fill="currentColor" />;
     iconBg = 'bg-tx-faucet';
     amountDirection = 'positive';
   } else if (isFailed) {
     iconNode = <FailedCrossIcon className="w-3.5 h-3.5" />;
-    iconBg = 'bg-[#CC5D5D]';
+    iconBg = 'bg-status-negative';
   } else if (entry.txType === 'switch-guardian') {
     // A full avatar (ring, cream disc and the Guardian robot), drawn as an image so the row's
     // 16px glyph sizing does not shrink it.
@@ -238,7 +240,7 @@ function buildRowProps(
     iconBg = 'bg-page';
   } else if (isGuardianOp(entry.txType)) {
     iconNode = <Icon name={IconName.Key} size="sm" fill="currentColor" className="text-pure-white" />;
-    iconBg = 'bg-[#777487]';
+    iconBg = 'bg-tx-bridge';
   } else if (entry.txType === 'register-name') {
     // Same glyph and colour as `TransactionIcon`: the row pays for a name.
     iconNode = <Icon name={IconName.User} size="sm" className="[&_path]:fill-pure-white" />;
@@ -270,7 +272,7 @@ function buildRowProps(
     ) : (
       <Icon name={IconName.Earn} size="sm" className="[&_path]:fill-pure-white [&_path]:stroke-pure-white" />
     );
-    iconBg = earnFailed ? 'bg-[#CC5D5D]' : 'bg-tx-earn';
+    iconBg = earnFailed ? 'bg-status-negative' : 'bg-tx-earn';
     amountDirection = 'negative';
   } else {
     iconNode = <Icon name={IconName.More} size="sm" fill="currentColor" className="text-ink" />;
@@ -552,6 +554,11 @@ const HistoryView = memo<HistoryViewProps>(
   }) => {
     const { t } = useTranslation();
     const { allContacts } = useFilteredContacts();
+    const wasmReady = useSdkWasmReady();
+    const contactByKey = useMemo(() => {
+      void wasmReady;
+      return buildContactKeyMap(allContacts, contact => contact.address);
+    }, [allContacts, wasmReady]);
     // Same transition as the rows, so a date group and the rows inside it move
     // together when a filter empties part of the list.
     const layoutTransition = useSettleLayoutTransition();
@@ -721,9 +728,7 @@ const HistoryView = memo<HistoryViewProps>(
                     </motion.div>
                   );
                 }
-                const contact = allContacts.find(
-                  contact => contact.address.toLowerCase() === entry.secondaryAddress?.toLowerCase()
-                );
+                const contact = lookupContactByAddress(contactByKey, entry.secondaryAddress);
                 const props = buildRowProps(
                   bridgeConfig,
                   { ...entry, recipientName: entry.recipientName || contact?.name },

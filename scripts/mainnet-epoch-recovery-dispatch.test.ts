@@ -16,6 +16,7 @@ const summary = jest.fn();
 const save = jest.fn();
 const fundedForward = jest.fn();
 const verifiedUnspent = jest.fn();
+const verifiedReclaimed = jest.fn();
 const head = jest.fn();
 const account = jest.fn();
 const wallet = { getAccountAddress: account };
@@ -42,6 +43,7 @@ const keys = [
   'E2E_MAINNET_EVM_KEY',
   'MAINNET_EPOCH_FORWARD_ATTEMPTED',
   'MAINNET_EPOCH_PREAUTH_UNSPENT',
+  'MAINNET_EPOCH_RECLAIMED_IN_LEGACY',
   'MAINNET_LOOP_RECOVERY_CLEARED',
   'E2E_WALLET_REPORT_INVOCATION'
 ];
@@ -73,6 +75,7 @@ beforeEach(() => {
   delete process.env.E2E_MAINNET_EVM_KEY;
   delete process.env.MAINNET_EPOCH_FORWARD_ATTEMPTED;
   delete process.env.MAINNET_EPOCH_PREAUTH_UNSPENT;
+  delete process.env.MAINNET_EPOCH_RECLAIMED_IN_LEGACY;
   delete process.env.MAINNET_LOOP_RECOVERY_CLEARED;
   delete process.env.E2E_WALLET_REPORT_INVOCATION;
   previous = {
@@ -90,6 +93,7 @@ beforeEach(() => {
   returned.mockResolvedValue(undefined);
   restore.mockResolvedValue(undefined);
   verifiedUnspent.mockResolvedValue(undefined);
+  verifiedReclaimed.mockResolvedValue(undefined);
   jest.doMock(modules[0]!, () => ({ test }));
   jest.doMock(modules[1]!, () => ({ loadMainnetEpochCheckpoint: () => previous, saveMainnetEpochCheckpoint: save }));
   jest.doMock(modules[2]!, () => ({
@@ -98,6 +102,7 @@ beforeEach(() => {
     recoverEpochForward: forward,
     runEpochForward: fundedForward,
     verifyUnstartedEpochForward: verifiedUnspent,
+    verifyReclaimedEpochCollateral: verifiedReclaimed,
     runEpochReverse: reverse
   }));
   jest.doMock(modules[3]!, () => ({
@@ -210,6 +215,72 @@ it('keeps that certified checkpoint unresolved if original live outcomes differ'
   expect(fundedForward).not.toHaveBeenCalled();
   expect(reverse).not.toHaveBeenCalled();
   expect(refund).not.toHaveBeenCalled();
+});
+it('closes pinned reclaimed Epoch 49884307688 collateral only after live on-chain verification', async () => {
+  process.env.E2E_WALLET_REPORT_INVOCATION = 'epoch-recover';
+  previous = {
+    ...previous!,
+    sourceRunId: '49884307688',
+    authorizationRunId: '49884307688',
+    paidMidenFees: '133'
+  };
+  process.env.MAINNET_EPOCH_RECLAIMED_IN_LEGACY = 'true';
+  const original = JSON.stringify(previous);
+  const info: Info = { annotations: [], timeout: 30_000 };
+  await run(info);
+  expect(restore).toHaveBeenCalledWith(wallet, 'existing-fixture-key');
+  expect(verifiedReclaimed).toHaveBeenCalledWith(wallet, expect.objectContaining({ sourceRunId: '49884307688' }));
+  expect(previous).toEqual({
+    ...JSON.parse(original),
+    phase: 'cancelled',
+    returnNoteId: previous.forwardNoteId,
+    paidMidenFees: '266',
+    updatedAt: expect.any(String)
+  });
+  const { parseMainnetEpochCheckpoint } = jest.requireActual(
+    '../playwright/e2e/helpers/mainnet-epoch-checkpoint'
+  ) as typeof import('../playwright/e2e/helpers/mainnet-epoch-checkpoint');
+  expect(() => parseMainnetEpochCheckpoint(previous)).not.toThrow();
+  expect(save).toHaveBeenCalledWith(expect.any(String), previous);
+  expect(summary).toHaveBeenCalledWith(
+    'test-results/mainnet-epoch-recovery.json',
+    `${JSON.stringify({ recoveryOnly: false })}\n`
+  );
+  expect(reported(info)[0]).toMatchObject({ recoveryEffect: 'read_only' });
+  expect(refund).not.toHaveBeenCalled();
+  expect(reverse).not.toHaveBeenCalled();
+  expect(returned).not.toHaveBeenCalled();
+});
+it('keeps reclaimed Epoch 49884307688 unresolved when live verification fails', async () => {
+  previous = {
+    ...previous!,
+    sourceRunId: '49884307688',
+    authorizationRunId: '49884307688',
+    paidMidenFees: '133'
+  };
+  process.env.MAINNET_EPOCH_RECLAIMED_IN_LEGACY = 'true';
+  verifiedReclaimed.mockRejectedValue(new Error('Epoch reclaimed collateral nullifier mismatch'));
+  const original = JSON.stringify(previous);
+  await expect(run()).rejects.toThrow('Epoch reclaimed collateral nullifier mismatch');
+  expect(JSON.stringify(previous)).toBe(original);
+  expect(save).not.toHaveBeenCalled();
+  expect(refund).not.toHaveBeenCalled();
+  expect(reverse).not.toHaveBeenCalled();
+  expect(returned).not.toHaveBeenCalled();
+});
+it('does not use the reclaimed shortcut for other runs or without the provenance flag', async () => {
+  previous = { ...previous!, sourceRunId: '49884307689', authorizationRunId: '49884307689' };
+  process.env.MAINNET_EPOCH_RECLAIMED_IN_LEGACY = 'true';
+  await run();
+  expect(verifiedReclaimed).not.toHaveBeenCalled();
+  expect(refund).toHaveBeenCalledTimes(1);
+
+  jest.clearAllMocks();
+  previous = { ...previous!, sourceRunId: '49884307688', authorizationRunId: '49884307688' };
+  delete process.env.MAINNET_EPOCH_RECLAIMED_IN_LEGACY;
+  await run();
+  expect(verifiedReclaimed).not.toHaveBeenCalled();
+  expect(refund).toHaveBeenCalledTimes(1);
 });
 it('keeps a missing original Epoch collateral fingerprint unresolved when the forward stage was attempted', async () => {
   previous = epochCheckpointFixture();

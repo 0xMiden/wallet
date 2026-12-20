@@ -109,9 +109,18 @@ describe('runLockUpChecks', () => {
 
     await runLockUpChecks();
 
-    expect(mockRequest).toHaveBeenCalledWith({ type: WalletMessageType.LockRequest });
+    expect(mockRequest).toHaveBeenCalledWith({ type: WalletMessageType.LockRequest }, { rejectOnDisconnect: true });
     // A throwing assertResponse reaches only the silenced warn spy, so assert it stayed silent.
     expect(warnSpy).not.toHaveBeenCalled();
+  });
+
+  it('locks an expired wallet when only the sidebar and the offscreen prover are present', async () => {
+    mockGetViews.mockReturnValue([window, { location: { pathname: '/offscreen.html' } }]);
+    mockGet.mockResolvedValue({ [CLOSURE_STORAGE_KEY]: String(NOW - WALLET_AUTOLOCK_TIME) });
+
+    await runLockUpChecks();
+
+    expect(mockRequest).toHaveBeenCalledWith({ type: WalletMessageType.LockRequest }, { rejectOnDisconnect: true });
   });
 
   it('does not lock within the auto-lock time, or with another page open', async () => {
@@ -131,7 +140,7 @@ describe('runLockUpChecks', () => {
     mockGet.mockRejectedValue(new Error('get failed'));
 
     await expect(runLockUpChecks()).resolves.toBeUndefined();
-    expect(mockRequest).toHaveBeenCalledWith({ type: WalletMessageType.LockRequest });
+    expect(mockRequest).toHaveBeenCalledWith({ type: WalletMessageType.LockRequest }, { rejectOnDisconnect: true });
     expect(warnSpy).toHaveBeenCalledWith('[lock-up] Could not read the closure time; locking:', expect.any(Error));
 
     mockGet.mockClear();
@@ -148,7 +157,7 @@ describe('runLockUpChecks', () => {
     mockGet.mockResolvedValue({ [CLOSURE_STORAGE_KEY]: 'garbage' });
 
     await runLockUpChecks();
-    expect(mockRequest).toHaveBeenCalledWith({ type: WalletMessageType.LockRequest });
+    expect(mockRequest).toHaveBeenCalledWith({ type: WalletMessageType.LockRequest }, { rejectOnDisconnect: true });
     expect(warnSpy).toHaveBeenCalledWith('[lock-up] The closure time is not a number; locking:', 'garbage');
 
     mockRequest.mockClear();
@@ -171,17 +180,48 @@ describe('runLockUpChecks', () => {
     expect(warnSpy).not.toHaveBeenCalled();
   });
 
-  it('warns when the lock request fails', async () => {
+  it('leaves the closure timestamp and startup parked while the required lock is pending', async () => {
     mockGet.mockResolvedValue({ [CLOSURE_STORAGE_KEY]: String(NOW - WALLET_AUTOLOCK_TIME) });
-    mockRequest.mockRejectedValue(new Error('lock failed'));
+    let acknowledge!: () => void;
+    mockRequest.mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          acknowledge = () => resolve({ type: WalletMessageType.LockResponse });
+        })
+    );
+    const settled = jest.fn();
+    const startup = runLockUpChecks().then(settled);
+    await jest.advanceTimersByTimeAsync(0);
 
-    await runLockUpChecks();
-    // The lock request is fire-and-forget (`lock().catch(...)`, not awaited by runLockUpChecks), so
-    // flush the microtask queue for its rejection to reach the `.catch` handler.
-    await Promise.resolve();
-    await Promise.resolve();
+    expect(mockRequest).toHaveBeenCalledTimes(1);
+    expect(mockSet).not.toHaveBeenCalled();
+    expect(mockChromeConnect).not.toHaveBeenCalled();
+    expect(settled).not.toHaveBeenCalled();
+
+    acknowledge();
+    await startup;
+    expect(settled).toHaveBeenCalledTimes(1);
+    expect(mockChromeConnect).toHaveBeenCalledWith({ name: 'Popup Connection' });
+    expect(mockSet).toHaveBeenCalledWith({ [CLOSURE_STORAGE_KEY]: String(NOW) });
+  });
+
+  it('keeps the closure timestamp parked after a failed required lock and retries', async () => {
+    mockGet.mockResolvedValue({ [CLOSURE_STORAGE_KEY]: String(NOW - WALLET_AUTOLOCK_TIME) });
+    mockRequest.mockRejectedValueOnce(new Error('lock failed'));
+    const settled = jest.fn();
+    const startup = runLockUpChecks().then(settled);
+    await jest.advanceTimersByTimeAsync(0);
 
     expect(warnSpy).toHaveBeenCalledWith('[lock-up] Auto-lock request failed:', new Error('lock failed'));
+    expect(mockSet).not.toHaveBeenCalled();
+    expect(mockChromeConnect).not.toHaveBeenCalled();
+    expect(settled).not.toHaveBeenCalled();
+
+    await jest.advanceTimersByTimeAsync(CHECK_PAGES_EXIST);
+    await startup;
+    expect(mockRequest).toHaveBeenCalledTimes(2);
+    expect(settled).toHaveBeenCalledTimes(1);
+    expect(mockSet).toHaveBeenCalledTimes(1);
   });
 
   it('writes the closure time at load only while a page is open', async () => {

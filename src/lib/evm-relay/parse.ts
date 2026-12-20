@@ -3,10 +3,23 @@ import type { Address, Hex } from 'viem';
 import { isRecord } from 'lib/update/guards';
 
 import { RELAY_ERROR_CODES, RelayApiError, RelayUnavailableError, type RelayErrorCode } from './errors';
-import type { RelayAccount, RelayGasMode, RelayJob, RelayJobState, RelayTokenBalance, RelayTokenFee } from './types';
+import type {
+  RelayAccount,
+  RelayFeeEstimate,
+  RelayGasMode,
+  RelayJob,
+  RelayJobState,
+  RelayQuote,
+  RelayService,
+  RelaySimulatedApprovalChange,
+  RelaySimulatedAssetChange,
+  RelaySimulationResult,
+  RelayTokenBalance
+} from './types';
 
 const ADDRESS = /^0x[0-9a-fA-F]{40}$/;
 const HASH = /^0x[0-9a-fA-F]{64}$/;
+const SIGNATURE = /^0x[0-9a-fA-F]{130}$/;
 // A non-negative integer in decimal, with no sign and no leading zero.
 const DECIMAL = /^(0|[1-9][0-9]*)$/;
 const UINT64_LIMIT = 1n << 64n;
@@ -93,9 +106,17 @@ function readBalance(value: unknown): RelayTokenBalance {
   };
 }
 
-function readFee(value: unknown): RelayTokenFee {
-  const entry = record(value, 'a fee');
-  return { token: readAddress(entry.token, 'fee token'), fee: readUint(entry.fee, UINT256_LIMIT, 'fee') };
+/** A positive safe integer: a chain id. */
+function readChainId(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value <= 0) throw malformed('chainId');
+  return value;
+}
+
+/** The fee tokens of an account: addresses, each one time (two entries of one token are ambiguous). */
+function readFeeTokens(value: unknown): Address[] {
+  const tokens = readList(value, entry => readAddress(entry, 'a fee token'), 'feeTokens');
+  if (new Set(tokens).size !== tokens.length) throw malformed('feeTokens');
+  return tokens;
 }
 
 function readList<T>(value: unknown, read: (entry: unknown) => T, what: string): T[] {
@@ -106,6 +127,13 @@ function readList<T>(value: unknown, read: (entry: unknown) => T, what: string):
 function readAllowedTargets(value: unknown): Address[] | null {
   if (value === null) return null;
   return readList(value, entry => readAddress(entry, 'an allowed target'), 'allowedTargets');
+}
+
+/** `relayerFunded` of an account: null for a service that does not have the field. */
+function readRelayerFunded(value: unknown): boolean | null {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== 'boolean') throw malformed('relayerFunded');
+  return value;
 }
 
 function sameTokens(entries: { token: Address }[], tokens: readonly Address[]): boolean {
@@ -119,12 +147,9 @@ function sameTokens(entries: { token: Address }[], tokens: readonly Address[]): 
  */
 export function parseRelayAccount(body: unknown, tokens: readonly Address[] = []): RelayAccount {
   const value = record(body, 'the account');
-  const chainId = value.chainId;
-  if (typeof chainId !== 'number' || !Number.isSafeInteger(chainId) || chainId <= 0) throw malformed('chainId');
+  const chainId = readChainId(value.chainId);
   if (typeof value.needsAuthorization !== 'boolean') throw malformed('needsAuthorization');
-  const fees = readList(value.fees, readFee, 'fees');
-  // Two fees of one token make the fee ambiguous.
-  if (new Set(fees.map(entry => entry.token)).size !== fees.length) throw malformed('fees');
+  const feeTokens = readFeeTokens(value.feeTokens);
   const balances = readList(value.balances, readBalance, 'balances');
   if (!sameTokens(balances, tokens)) throw malformed('balances');
   return {
@@ -137,10 +162,142 @@ export function parseRelayAccount(body: unknown, tokens: readonly Address[] = []
     authorizationNonce: readSafeCount(value.authorizationNonce, 'authorizationNonce'),
     salt: readHash(value.salt, 'salt'),
     sequence: readUint(value.sequence, UINT64_LIMIT, 'sequence'),
-    fees,
+    feeTokens,
     allowedTargets: readAllowedTargets(value.allowedTargets),
-    balances
+    balances,
+    relayerFunded: readRelayerFunded(value.relayerFunded)
   };
+}
+
+/** A chain id list: positive safe integers, strictly ascending (so each id is there one time). */
+function readChainIds(value: unknown): number[] {
+  if (!Array.isArray(value)) throw malformed('chains');
+  const chains: number[] = [];
+  for (const entry of value) {
+    if (typeof entry !== 'number' || !Number.isSafeInteger(entry) || entry <= 0) throw malformed('a chain id');
+    const last = chains[chains.length - 1];
+    if (last !== undefined && entry <= last) throw malformed('chains');
+    chains.push(entry);
+  }
+  return chains;
+}
+
+/**
+ * The body of `GET /v1/chains`. Throws `RelayUnavailableError` when the body does not match: a field with a wrong
+ * type, an unknown mode, or a chain list that is not strictly ascending. Unknown fields are ignored.
+ */
+export function parseRelayService(body: unknown): RelayService {
+  const value = record(body, 'the service');
+  return {
+    mode: readMode(value.mode),
+    executor: readAddress(value.executor, 'executor'),
+    chains: readChainIds(value.chains)
+  };
+}
+
+/**
+ * The body of `POST /v1/quote`. Throws `RelayUnavailableError` when it does not match: a field with a wrong type, a
+ * fee or gas that is not a decimal string in range, or a `validUntil` that is not a safe integer of 0 or more. Unknown
+ * fields are ignored. The guard `assertRelayQuoteMatches` decides whether the wallet may use the quote.
+ */
+export function parseRelayQuote(body: unknown): RelayQuote {
+  const value = record(body, 'the quote');
+  const { signature } = value;
+  if (typeof signature !== 'string' || !SIGNATURE.test(signature)) throw malformed('signature');
+  const l1Fee = value.l1Fee !== undefined ? readUint(value.l1Fee, UINT256_LIMIT, 'l1Fee') : undefined;
+  return {
+    ...readFeeTerms(value),
+    sequence: readUint(value.sequence, UINT64_LIMIT, 'sequence'),
+    validUntil: readSafeCount(value.validUntil, 'validUntil'),
+    ...(l1Fee !== undefined ? { l1Fee } : {}),
+    signature: `0x${signature.slice(2).toLowerCase()}`
+  };
+}
+
+function readSimulationDirection(value: unknown): RelaySimulatedAssetChange['direction'] {
+  if (value === 'in' || value === 'out') return value;
+  throw malformed('asset change direction');
+}
+
+function readSimulationTokenType(value: unknown): RelaySimulatedAssetChange['tokenType'] {
+  if (value === 'native' || value === 'erc20' || value === 'erc721' || value === 'erc1155') return value;
+  throw malformed('asset change tokenType');
+}
+
+function readApprovalStandard(value: unknown): RelaySimulatedApprovalChange['standard'] {
+  if (value === 'erc20' || value === 'permit2' || value === 'nft-all') return value;
+  throw malformed('approval change standard');
+}
+
+function readAssetChange(value: unknown): RelaySimulatedAssetChange {
+  const entry = record(value, 'an asset change');
+  const tokenId =
+    entry.tokenId === undefined
+      ? undefined
+      : typeof entry.tokenId === 'string' && DECIMAL.test(entry.tokenId)
+        ? entry.tokenId
+        : (() => {
+            throw malformed('asset change tokenId');
+          })();
+  return {
+    token: readAddress(entry.token, 'asset change token'),
+    amount: readUint(entry.amount, UINT256_LIMIT, 'asset change amount'),
+    direction: readSimulationDirection(entry.direction),
+    tokenType: readSimulationTokenType(entry.tokenType),
+    ...(tokenId !== undefined ? { tokenId } : {})
+  };
+}
+
+function readApprovalChange(value: unknown): RelaySimulatedApprovalChange {
+  const entry = record(value, 'an approval change');
+  if (typeof entry.unlimited !== 'boolean') throw malformed('approval change unlimited');
+  return {
+    token: readAddress(entry.token, 'approval change token'),
+    spender: readAddress(entry.spender, 'approval change spender'),
+    amount: readUint(entry.amount, UINT256_LIMIT, 'approval change amount'),
+    unlimited: entry.unlimited,
+    standard: readApprovalStandard(entry.standard)
+  };
+}
+
+/** The body of `POST /v1/simulate`. */
+export function parseRelaySimulation(body: unknown): RelaySimulationResult {
+  const value = record(body, 'the simulation');
+  if (typeof value.ok !== 'boolean') throw malformed('simulation ok');
+  if (typeof value.limitedSimulation !== 'boolean') throw malformed('limitedSimulation');
+  const gasEstimate = value.gasEstimate === null ? null : readUint(value.gasEstimate, UINT64_LIMIT, 'gasEstimate');
+  const revertReason =
+    typeof value.revertReason === 'string' ? value.revertReason.slice(0, MAX_MESSAGE_LENGTH) : undefined;
+  return {
+    ok: value.ok,
+    gasEstimate,
+    limitedSimulation: value.limitedSimulation,
+    assetChanges: readList(value.assetChanges, readAssetChange, 'assetChanges'),
+    approvalChanges: readList(value.approvalChanges, readApprovalChange, 'approvalChanges'),
+    ...(revertReason !== undefined ? { revertReason } : {})
+  };
+}
+
+/** The fee terms that a quote and an estimate share: the chain, the token, the recipient, the fee and the gas. */
+function readFeeTerms(value: Record<string, unknown>): RelayFeeEstimate {
+  const gas = readUint(value.gas, UINT64_LIMIT, 'gas');
+  if (gas === 0n) throw malformed('gas');
+  return {
+    chainId: readChainId(value.chainId),
+    token: readAddress(value.token, 'token'),
+    recipient: readAddress(value.recipient, 'recipient'),
+    fee: readUint(value.fee, UINT256_LIMIT, 'fee'),
+    gas
+  };
+}
+
+/**
+ * The body of `POST /v1/estimate`. Throws `RelayUnavailableError` when it does not match, with the rules of
+ * `parseRelayQuote` for the fields that they share. Unknown fields are ignored, also a `signature`: an estimate is
+ * never signed. The guard `assertRelayEstimateMatches` decides whether the wallet may show it.
+ */
+export function parseRelayEstimate(body: unknown): RelayFeeEstimate {
+  return readFeeTerms(record(body, 'the estimate'));
 }
 
 /** The body of `POST /v1/relay` and `GET /v1/relay/{id}`. Throws `RelayUnavailableError` when it does not match. */
@@ -164,19 +321,14 @@ function readRetryAfter(value: unknown, header: string | null): number | undefin
 
 /**
  * The error of a response that is not 200. A body without a string `error` field throws `RelayUnavailableError`.
- * A malformed `id` on `busy` is left out.
+ * A malformed `id` on `busy` is left out. Extra fields on an error body are ignored.
  */
 export function parseRelayError(status: number, body: unknown, retryAfterHeader: string | null): RelayApiError {
   const value = record(body, 'the error body');
   if (typeof value.error !== 'string') throw malformed('the error body');
   const code = readErrorCode(value.error);
   const text = typeof value.message === 'string' ? value.message.slice(0, MAX_MESSAGE_LENGTH) : 'request failed';
+  const message = `relay (${status} ${value.error.slice(0, 64)}): ${text}`;
   const id = lowerHash(value.id) ?? undefined;
-  return new RelayApiError(
-    code,
-    status,
-    `relay (${status} ${value.error.slice(0, 64)}): ${text}`,
-    readRetryAfter(value.retryAfter, retryAfterHeader),
-    id
-  );
+  return new RelayApiError(code, status, message, readRetryAfter(value.retryAfter, retryAfterHeader), id);
 }

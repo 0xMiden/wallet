@@ -365,3 +365,73 @@ it('preserves minimum-read fallback without disclosing native RPC error payloads
   const diagnostics = warning.mock.calls.flat().map(value => (value instanceof Error ? value.message : String(value)));
   expect(diagnostics.join(' ')).not.toContain('private-native-minimum-rpc-placeholder');
 });
+
+it('aborts pending operation recovery, live review reads, and payout quotes cleanly without submitting', async () => {
+  // 1. Stalled operation lookup aborts immediately before reading current review.
+  const opController = new AbortController();
+  const readCurrentSpy = jest.fn(async () => live);
+  jest.spyOn(Repo.transactions, 'filter').mockReturnValueOnce({
+    toArray: () => new Promise<never>(() => undefined)
+  } as never);
+  const opReq = input();
+  opReq.checks.readCurrent = readCurrentSpy;
+  const pendingOp = initiateUsdcxBurn({ ...opReq, signal: opController.signal });
+  opController.abort(new Error('op lookup abort'));
+  await expect(pendingOp).rejects.toThrow('op lookup abort');
+  expect(readCurrentSpy).not.toHaveBeenCalled();
+
+  // 2. Stalled live review readCurrent aborts immediately before minimum proof or fetch.
+  const reviewController = new AbortController();
+  const reviewReq = input();
+  let markReviewEntered!: () => void;
+  const reviewEntered = new Promise<void>(resolve => {
+    markReviewEntered = resolve;
+  });
+  reviewReq.checks.readCurrent = () => {
+    markReviewEntered();
+    return new Promise<never>(() => undefined);
+  };
+  const pendingReview = initiateUsdcxBurn({ ...reviewReq, signal: reviewController.signal });
+  await reviewEntered;
+  reviewController.abort(new Error('review read abort'));
+  await expect(pendingReview).rejects.toThrow('review read abort');
+  expect(fetchMock).not.toHaveBeenCalled();
+
+  // 3. Stalled quoteXReserveWithdrawal on operation path aborts immediately.
+  const opQuoteController = new AbortController();
+  let markOpFetchEntered!: () => void;
+  const opFetchEntered = new Promise<void>(resolve => {
+    markOpFetchEntered = resolve;
+  });
+  fetchMock.mockImplementationOnce(() => {
+    markOpFetchEntered();
+    return new Promise<never>(() => undefined);
+  });
+  const pendingOpQuote = initiateUsdcxBurn({ ...input(), signal: opQuoteController.signal });
+  await opFetchEntered;
+  opQuoteController.abort(new Error('op quote abort'));
+  await expect(pendingOpQuote).rejects.toThrow('op quote abort');
+
+  // 4. Stalled readXReserveWithdrawalQuote on non-operation small burn (<5 USDCx, Arbitrum) preserves abort error.
+  mockMinimumProof.mockResolvedValueOnce(faucetProof(1_000_000n));
+  const smallQuoteController = new AbortController();
+  let markSmallFetchEntered!: () => void;
+  const smallFetchEntered = new Promise<void>(resolve => {
+    markSmallFetchEntered = resolve;
+  });
+  fetchMock.mockImplementationOnce(() => {
+    markSmallFetchEntered();
+    return new Promise<never>(() => undefined);
+  });
+  const { operation: _op, checks: _checks, ...smallReq } = input();
+  const pendingSmallQuote = initiateUsdcxBurn({
+    ...smallReq,
+    amount: 2_000_000n,
+    destinationChainId: 421614,
+    signal: smallQuoteController.signal
+  });
+  await smallFetchEntered;
+  smallQuoteController.abort(new Error('small quote abort'));
+  await expect(pendingSmallQuote).rejects.toThrow('small quote abort');
+  expect(await Repo.transactions.count()).toBe(0);
+});

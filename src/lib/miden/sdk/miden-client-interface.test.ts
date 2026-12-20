@@ -3,16 +3,12 @@ import { installHiddenDocument, type HiddenDocument } from 'lib/mobile/testing/h
 
 import { APPLY_RETRY_DELAYS_MS } from './apply-after-submit';
 import { DELEGATED_PROVE_TIMEOUT_MS } from './delegated-prove-timeout';
-import type { WasmLockHold } from './miden-client';
 import type { AccountChainState } from '../guardian/recovery-verification';
 
 type MidenClientInterfaceType = import('./miden-client-interface').MidenClientInterface;
 // The shared native-HTTP recorder (guardian/__mocks__/native-http), the instance the code under test imported.
 const requireProbes = () =>
   jest.requireMock<typeof import('../guardian/__mocks__/native-http')>('../guardian/native-http');
-
-/** Never the mutex owner, so a catch handed it can never retire anything. */
-const NO_HOLD = {} as unknown as WasmLockHold;
 
 jest.mock('lib/miden-chain/native-asset', () => ({
   ...jest.requireActual('lib/miden-chain/native-asset'),
@@ -245,7 +241,7 @@ describe('MidenClientInterface', () => {
 
     jest.doMock('@miden-sdk/miden-sdk/lazy', () => ({
       MidenClient: { create: createMock, createMock: jest.fn() },
-      NoteFile: { deserialize: jest.fn(() => ({})) },
+      NoteFile: { deserialize: jest.fn(() => ({ noteType: () => 'NoteId', free: jest.fn() })) },
       AccountFile: { deserialize: jest.fn(() => ({})) },
       NoteExportFormat: { Id: 'Id', Full: 'Full', Details: 'Details' },
       NoteType: { Private: 'Private', Public: 'Public' },
@@ -306,6 +302,7 @@ describe('MidenClientInterface', () => {
     }));
 
     const { MidenClientInterface } = await import('./miden-client-interface');
+    const { withWasmClientLock } = await import('./miden-client');
     const { snapshotCrashDiagnostics } = await import('lib/telemetry/crash-diagnostics');
     const initializationFailure = new Error('SDK startup failed');
     for (const useWorker of [true, false]) {
@@ -352,7 +349,7 @@ describe('MidenClientInterface', () => {
     // smoke a few methods
     await client.createMidenWallet('on-chain' as any, new Uint8Array([4]));
     await client.importPublicMidenWalletFromSeed(new Uint8Array([5]));
-    await client.importNoteBytes(new Uint8Array([1, 2]), NO_HOLD);
+    await withWasmClientLock(hold => client.importNoteBytes(new Uint8Array([1, 2]), hold));
     await client.getInputNoteDetails();
     await client.getConsumableNotes('id');
     await client.exportNote('note', {} as any);
@@ -396,6 +393,7 @@ describe('MidenClientInterface', () => {
      */
     const CREATE_OPTION_KEYS = [
       'feeFaucetId',
+      'indexedDb',
       'keystore',
       'noteTransportMaxRetries',
       'noteTransportUrl',
@@ -1696,6 +1694,89 @@ describe('MidenClientInterface', () => {
     expect(buildPswapCreateRequest.mock.calls[0][4]).toBe(600);
   });
 
+  it.each([
+    ['a private order', 'private', 0],
+    ['a public order', 'public', 1],
+    ['a row without a type', undefined, 1]
+  ])('builds %s note with a matching payback', async (_label, noteType, orderType) => {
+    const staged = stagedExecuteRequest();
+    // The built request names one readable PSWAP note: a private order is refused before its execute without one.
+    const readableOrderNote = {
+      recipient: () => ({ script: () => ({ root: () => ({ toHex: () => 'pswap-root' }) }) }),
+      serialize: () => new Uint8Array([1, 2, 3])
+    };
+    mockStagedSdk(
+      { NoteScript: { pswap: () => ({ root: () => ({ toHex: () => 'pswap-root' }) }) } },
+      {
+        buildPswapCreateRequest: jest.fn(() => ({
+          kind: 'pswap',
+          serialize: () => new Uint8Array([4]),
+          expectedOutputOwnNotes: () => [readableOrderNote]
+        }))
+      }
+    );
+    const { MidenClientInterface } = await import('./miden-client-interface');
+    const newPswapCreateTransactionRequest = jest.fn(() => ({ serialize: () => new Uint8Array([3]) }));
+    const client = MidenClientInterface.fromClient(
+      buildFakeMidenClient({
+        transactions: { executeRequest: staged.executeRequest },
+        __inner: { newPswapCreateTransactionRequest }
+      }) as any,
+      'testnet'
+    );
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+
+    try {
+      await client.swapTransaction({
+        accountId: 'acc-id',
+        faucetId: 'offered-faucet',
+        amount: 10n,
+        type: 'swap',
+        ...(noteType === undefined ? {} : { noteType }),
+        extraInputs: { requestedFaucetId: 'wanted-faucet', requestedAmount: 20n }
+      } as any);
+    } finally {
+      warn.mockRestore();
+    }
+
+    expect(newPswapCreateTransactionRequest).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      10n,
+      expect.anything(),
+      20n,
+      orderType,
+      orderType
+    );
+  });
+
+  it('refuses a swap row whose note type it cannot read, before any request exists', async () => {
+    const staged = stagedExecuteRequest();
+    mockStagedSdk();
+    const { MidenClientInterface } = await import('./miden-client-interface');
+    const newPswapCreateTransactionRequest = jest.fn();
+    const client = MidenClientInterface.fromClient(
+      buildFakeMidenClient({
+        transactions: { executeRequest: staged.executeRequest },
+        __inner: { newPswapCreateTransactionRequest }
+      }) as any,
+      'testnet'
+    );
+
+    await expect(
+      client.swapTransaction({
+        accountId: 'acc-id',
+        faucetId: 'offered-faucet',
+        amount: 10n,
+        type: 'swap',
+        noteType: 'secret',
+        extraInputs: { requestedFaucetId: 'wanted-faucet', requestedAmount: 20n }
+      } as any)
+    ).rejects.toThrow();
+    expect(newPswapCreateTransactionRequest).not.toHaveBeenCalled();
+    expect(staged.executeRequest).not.toHaveBeenCalled();
+  });
+
   // `newTransaction` (dApp custom transactions + the Agglayer bridged-send) is
   // staged for the same reason the send path is: so a failure at or after submit
   // cannot be retried into a second broadcast of the same request.
@@ -2459,7 +2540,7 @@ describe('MidenClientInterface', () => {
       jest.doMock('@miden-sdk/miden-sdk/lazy', () => ({
         NoteType: { Private: 0, Public: 1 },
         MidenClient: { create: jest.fn(), createMock },
-        NoteFile: { deserialize: jest.fn(() => ({})) },
+        NoteFile: { deserialize: jest.fn(() => ({ noteType: () => 'NoteId', free: jest.fn() })) },
         AccountFile: { deserialize: jest.fn(() => ({})) },
         TransactionRequest: { deserialize: jest.fn(() => ({})) },
         TransactionProver: {
@@ -2514,7 +2595,7 @@ describe('MidenClientInterface', () => {
       jest.doMock('@miden-sdk/miden-sdk/lazy', () => ({
         NoteType: { Private: 0, Public: 1 },
         MidenClient: { create: createReal, createMock: jest.fn() },
-        NoteFile: { deserialize: jest.fn(() => ({})) },
+        NoteFile: { deserialize: jest.fn(() => ({ noteType: () => 'NoteId', free: jest.fn() })) },
         AccountFile: { deserialize: jest.fn(() => ({})) },
         TransactionRequest: { deserialize: jest.fn(() => ({})) },
         TransactionProver: {
@@ -2558,7 +2639,7 @@ describe('MidenClientInterface', () => {
       jest.doMock('@miden-sdk/miden-sdk/lazy', () => ({
         NoteType: { Private: 0, Public: 1 },
         MidenClient: { create: createReal, createMock: jest.fn() },
-        NoteFile: { deserialize: jest.fn(() => ({})) },
+        NoteFile: { deserialize: jest.fn(() => ({ noteType: () => 'NoteId', free: jest.fn() })) },
         AccountFile: { deserialize: jest.fn(() => ({})) },
         TransactionRequest: { deserialize: jest.fn(() => ({})) },
         TransactionProver: {
@@ -4564,6 +4645,81 @@ describe('MidenClientInterface', () => {
       expect(staged.submit).not.toHaveBeenCalled();
     });
 
+    // The solver gets a private order only from its note bytes, so a private order whose bytes cannot be read, or can
+    // never be posted, is refused before the execute.
+    const unreadableOrderNote = () => ({
+      ...builtOrderNote(),
+      serialize: () => {
+        throw new Error('note cannot serialize');
+      }
+    });
+    const orderNoteOfSize = (size: number) => ({ ...builtOrderNote(), serialize: () => new Uint8Array(size) });
+
+    it.each([
+      ['whose order note cannot be read', unreadableOrderNote],
+      ['whose order note is longer than the solver accepts', () => orderNoteOfSize(4097)]
+    ])('a private swap %s is refused before the execute', async (_label, orderNote) => {
+      const staged = stagedExecuteRequest();
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+      const client = await swapClientWithBuiltRequest(
+        staged.executeRequest,
+        jest.fn(() => [orderNote()])
+      );
+      const { hasErrorBeforeSubmit } = await import('./sdk-error-code');
+
+      let rejection: unknown;
+      try {
+        rejection = await client
+          .swapTransaction({ ...swapTx, noteType: 'private' } as any)
+          .catch((caught: unknown) => caught);
+      } finally {
+        warn.mockRestore();
+      }
+      expect(staged.executeRequest).not.toHaveBeenCalled();
+      expect(staged.submit).not.toHaveBeenCalled();
+      expect(rejection).toBeInstanceOf(Error);
+      expect(hasErrorBeforeSubmit(rejection)).toBe(true);
+    });
+
+    // The refusal recurs on every build, so a delegated attempt must not fall back to a local prover and build again.
+    it('a delegated private swap whose order note cannot be read builds once and does not fall back', async () => {
+      const staged = stagedExecuteRequest();
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+      const ownNotes = jest.fn(() => [unreadableOrderNote()]);
+      const client = await swapClientWithBuiltRequest(staged.executeRequest, ownNotes);
+      const { hasErrorBeforeSubmit } = await import('./sdk-error-code');
+
+      let rejection: unknown;
+      try {
+        rejection = await client
+          .swapTransaction({ ...swapTx, noteType: 'private', delegateTransaction: true } as any)
+          .catch((caught: unknown) => caught);
+      } finally {
+        warn.mockRestore();
+      }
+      expect(ownNotes).toHaveBeenCalledTimes(1);
+      expect(staged.executeRequest).not.toHaveBeenCalled();
+      expect(hasErrorBeforeSubmit(rejection)).toBe(true);
+    });
+
+    it('a public swap whose order note cannot be read still executes', async () => {
+      const staged = stagedExecuteRequest();
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+      const client = await swapClientWithBuiltRequest(
+        staged.executeRequest,
+        jest.fn(() => [unreadableOrderNote()])
+      );
+
+      try {
+        await client.swapTransaction({ ...swapTx, noteType: 'public' } as any);
+      } finally {
+        warn.mockRestore();
+      }
+
+      expect(staged.executeRequest).toHaveBeenCalledTimes(1);
+      expect(staged.submit).toHaveBeenCalledTimes(1);
+    });
+
     // A single-key swap saves no request, so the attempt's stamp is where a landing without the result finds its order.
     it('a swap stamps submitting with the order its built request names, before it submits', async () => {
       const staged = stagedExecuteRequest();
@@ -4578,7 +4734,8 @@ describe('MidenClientInterface', () => {
       jest.dontMock('./miden-client');
       const client = await swapClientWithBuiltRequest(
         staged.executeRequest,
-        jest.fn(() => [builtOrderNote()])
+        // A single-key order's note reaches the row only through this stamp, and the solver post reads only the row.
+        jest.fn(() => [{ ...builtOrderNote(), serialize: () => new Uint8Array([1, 2, 3]) }])
       );
       const { withWasmClientLock } = await import('./miden-client');
 
@@ -4588,7 +4745,8 @@ describe('MidenClientInterface', () => {
         evidence: expect.objectContaining({
           transactionId: 'tx-hex',
           orderId: '42',
-          orderNoteId: BUILT_ORDER_NOTE.toLowerCase()
+          orderNoteId: BUILT_ORDER_NOTE.toLowerCase(),
+          orderNoteB64: 'AQID'
         })
       });
       expect(calls.indexOf('stamp:submitting')).toBeLessThan(calls.indexOf('submit'));
@@ -4853,6 +5011,7 @@ describe('MidenClientInterface', () => {
       expect(stubs.proveViaOffscreen).toHaveBeenCalledTimes(1);
       expect(yieldMock).not.toHaveBeenCalled();
       expect(inner.submitProvenTransaction).not.toHaveBeenCalled();
+      expect(inner.applyTransaction).not.toHaveBeenCalled();
     });
 
     it('marks offscreen submit inner-client acquisition eviction as lock-evicted (#2325)', async () => {
@@ -5230,6 +5389,37 @@ describe('MidenClientInterface', () => {
   });
 
   describe('importNoteBytes', () => {
+    const retainIncomingNotes = jest.fn<Promise<void>, [{ notes: Uint8Array[] }, string, string?]>();
+    const quarantineNoteDetailsCommitments = jest.fn<Promise<void>, [Array<{ commitment: string; noteId?: string }>]>();
+    const getEffectiveRpcUrl = jest.fn(() => 'rpc-local');
+    const detailsFile = () => ({
+      noteType: () => 'NoteDetails',
+      noteId: () => undefined,
+      detailsCommitment: () => '0xdetails',
+      serialize: jest.fn(() => Uint8Array.of(3, 4)),
+      free: jest.fn()
+    });
+
+    beforeEach(() => {
+      retainIncomingNotes.mockReset().mockResolvedValue(undefined);
+      quarantineNoteDetailsCommitments.mockReset().mockResolvedValue(undefined);
+      getEffectiveRpcUrl.mockReturnValue('rpc-local');
+      jest.dontMock('./miden-client');
+      jest.doMock('./storage-recovery-bridge', () => ({
+        ...jest.requireActual('./storage-recovery-bridge'),
+        retainIncomingNotes
+      }));
+      jest.doMock('../note-quarantine', () => ({
+        ...jest.requireActual('../note-quarantine'),
+        quarantineNoteDetailsCommitments
+      }));
+    });
+
+    afterEach(() => {
+      jest.dontMock('./storage-recovery-bridge');
+      jest.dontMock('../note-quarantine');
+    });
+
     // Builds a MidenClientInterface with the SDK's note (de)serialization mocked,
     // so we can drive importNoteBytes down each branch. Mirrors the doMock scaffold
     // used by the smoke test above.
@@ -5247,6 +5437,7 @@ describe('MidenClientInterface', () => {
       const fromExpectedNote =
         sdk.fromExpectedNote ??
         jest.fn((details: any, tag: any, afterBlockNum: number) => ({
+          ...detailsFile(),
           kind: 'from-details',
           details,
           tag,
@@ -5272,7 +5463,7 @@ describe('MidenClientInterface', () => {
       }));
       jest.doMock('lib/miden-chain/effective-endpoints', () => ({
         getEffectiveNetworkName: () => 'localnet',
-        getEffectiveRpcUrl: () => 'rpc-local',
+        getEffectiveRpcUrl,
         getEffectiveProverUrl: () => undefined,
         getEffectiveNoteTransportUrl: () => undefined,
         getEffectiveFeeFaucetId: () => '0xfee'
@@ -5298,23 +5489,75 @@ describe('MidenClientInterface', () => {
       }));
 
       const { MidenClientInterface } = await import('./miden-client-interface');
+      const { withWasmClientLock } = await import('./miden-client');
       const client = await MidenClientInterface.create({
         seed: new Uint8Array([1, 2, 3]),
         insertKeyCallback: jest.fn()
       });
-      return { client, importMock, fromExpectedNote, NoteDetailsCtor };
+      const importBytes = (bytes: Uint8Array, options?: { quarantinedSimulation?: boolean; opId?: string }) =>
+        withWasmClientLock(hold => client.importNoteBytes(bytes, hold, options));
+      return { client, importBytes, importMock, fromExpectedNote, NoteDetailsCtor, withWasmClientLock };
     }
 
     it('imports serialized NoteFile bytes directly without touching the Note fallback', async () => {
-      const noteFileDeserialize = jest.fn(() => ({ kind: 'notefile' }));
+      const noteFile = detailsFile();
+      const noteFileDeserialize = jest.fn(() => noteFile);
       const noteDeserialize = jest.fn();
-      const { client, importMock } = await setup({ noteFileDeserialize, noteDeserialize });
+      const { importBytes, importMock } = await setup({ noteFileDeserialize, noteDeserialize });
 
-      await client.importNoteBytes(new Uint8Array([1, 2]), NO_HOLD);
+      await expect(importBytes(Uint8Array.of(1, 2))).resolves.toBe('note');
 
       expect(noteFileDeserialize).toHaveBeenCalled();
       expect(noteDeserialize).not.toHaveBeenCalled();
-      expect(importMock).toHaveBeenCalledWith({ kind: 'notefile' });
+      expect(retainIncomingNotes).toHaveBeenCalledWith({ notes: [Uint8Array.of(3, 4)] }, 'rpc-local', undefined);
+      expect(importMock).toHaveBeenCalledWith(noteFile);
+      expect(noteFile.free).toHaveBeenCalledTimes(1);
+    });
+
+    it('rejects explicit note import when recovery journaling fails and frees the borrowed NoteFile', async () => {
+      const { WalletStorageUnavailableError } = await import('../storage-health');
+      const journalError = new WalletStorageUnavailableError();
+      const noteFile = detailsFile();
+      retainIncomingNotes.mockRejectedValueOnce(journalError);
+      const { importBytes, importMock } = await setup({
+        noteFileDeserialize: jest.fn(() => noteFile),
+        noteDeserialize: jest.fn()
+      });
+
+      await expect(importBytes(Uint8Array.of(1, 2))).rejects.toBe(journalError);
+      expect(importMock).not.toHaveBeenCalled();
+      expect(noteFile.free).toHaveBeenCalledTimes(1);
+    });
+
+    it('classifies an ordinary recovery journal write failure as wallet storage unavailable', async () => {
+      const { WalletStorageUnavailableError } = await import('../storage-health');
+      const journalError = new Error('synthetic recovery journal write failed');
+      const noteFile = detailsFile();
+      retainIncomingNotes.mockRejectedValueOnce(journalError);
+      const { importBytes, importMock } = await setup({
+        noteFileDeserialize: jest.fn(() => noteFile),
+        noteDeserialize: jest.fn()
+      });
+
+      const result = importBytes(Uint8Array.of(1, 2));
+      await expect(result).rejects.toBeInstanceOf(WalletStorageUnavailableError);
+      await expect(result).rejects.toMatchObject({ cause: journalError });
+      expect(importMock).not.toHaveBeenCalled();
+      expect(noteFile.free).toHaveBeenCalledTimes(1);
+    });
+
+    it('quarantines simulation note commitment without journaling it', async () => {
+      const noteFile = detailsFile();
+      const { importBytes, importMock } = await setup({
+        noteFileDeserialize: jest.fn(() => noteFile),
+        noteDeserialize: jest.fn()
+      });
+
+      await expect(importBytes(Uint8Array.of(1, 2), { quarantinedSimulation: true })).resolves.toBe('note');
+      expect(retainIncomingNotes).not.toHaveBeenCalled();
+      expect(quarantineNoteDetailsCommitments).toHaveBeenCalledWith([{ commitment: '0xdetails', noteId: undefined }]);
+      expect(importMock).toHaveBeenCalledWith(noteFile);
+      expect(noteFile.free).toHaveBeenCalledTimes(1);
     });
 
     it('wraps a serialized Note (e.g. note.serialize()) into a NoteFile and imports it', async () => {
@@ -5327,14 +5570,19 @@ describe('MidenClientInterface', () => {
         metadata: jest.fn(() => ({ tag: () => 'note-tag-1241513984' }))
       };
       const noteDeserialize = jest.fn(() => fakeNote);
-      const fromExpectedNote = jest.fn((details: any, tag: any) => ({ kind: 'wrapped', details, tag }));
-      const { client, importMock, NoteDetailsCtor } = await setup({
+      const fromExpectedNote = jest.fn((details: any, tag: any) => ({
+        ...detailsFile(),
+        kind: 'wrapped',
+        details,
+        tag
+      }));
+      const { importBytes, importMock, NoteDetailsCtor } = await setup({
         noteFileDeserialize,
         noteDeserialize,
         fromExpectedNote
       });
 
-      await client.importNoteBytes(new Uint8Array([9, 9, 9]), NO_HOLD);
+      await importBytes(new Uint8Array([9, 9, 9]));
 
       expect(noteDeserialize).toHaveBeenCalled();
       // NoteDetails built from the note's assets + recipient, then wrapped.
@@ -5363,9 +5611,9 @@ describe('MidenClientInterface', () => {
         recipient: jest.fn(() => 'note-recipient'),
         metadata
       }));
-      const { client, importMock, fromExpectedNote } = await setup({ noteFileDeserialize, noteDeserialize });
+      const { importBytes, importMock, fromExpectedNote } = await setup({ noteFileDeserialize, noteDeserialize });
 
-      await client.importNoteBytes(new Uint8Array([9, 9, 9]), NO_HOLD);
+      await importBytes(new Uint8Array([9, 9, 9]));
 
       expect(metadata).toHaveBeenCalled();
       const [, tagArg, afterBlockArg] = fromExpectedNote.mock.calls[0]!;
@@ -5382,9 +5630,9 @@ describe('MidenClientInterface', () => {
       const noteDeserialize = jest.fn(() => {
         throw new Error('note deserialization failed');
       });
-      const { client, importMock } = await setup({ noteFileDeserialize, noteDeserialize });
+      const { importBytes, importMock } = await setup({ noteFileDeserialize, noteDeserialize });
 
-      await expect(client.importNoteBytes(new Uint8Array([0]), NO_HOLD)).rejects.toThrow(
+      await expect(importBytes(new Uint8Array([0]))).rejects.toThrow(
         /neither a serialized NoteFile nor a serialized Note/
       );
       expect(importMock).not.toHaveBeenCalled();
@@ -5400,9 +5648,9 @@ describe('MidenClientInterface', () => {
       };
       const noteFileDeserialize = jest.fn(() => reject('raw-notefile-failure'));
       const noteDeserialize = jest.fn(() => reject('raw-note-failure'));
-      const { client, importMock } = await setup({ noteFileDeserialize, noteDeserialize });
+      const { importBytes, importMock } = await setup({ noteFileDeserialize, noteDeserialize });
 
-      await expect(client.importNoteBytes(new Uint8Array([0]), NO_HOLD)).rejects.toThrow(
+      await expect(importBytes(new Uint8Array([0]))).rejects.toThrow(
         /NoteFile parse error: raw-notefile-failure; Note parse error: raw-note-failure/
       );
       expect(importMock).not.toHaveBeenCalled();
@@ -5461,7 +5709,7 @@ describe('MidenClientInterface', () => {
       markConnectivityIssue: jest.fn(),
       clearConnectivityIssue: jest.fn()
     }));
-    const { MidenClientInterface } = await import('./miden-client-interface');
+    const { MidenClientInterface, useSdkRecoveryStore } = await import('./miden-client-interface');
     const { bumpWasmClientGeneration } = await import('./wasm-client-poison');
     const makeClient = (
       getSyncHeight: jest.Mock = jest.fn(async () => 10),
@@ -5471,7 +5719,7 @@ describe('MidenClientInterface', () => {
         buildFakeMidenClient({ getSyncHeight, ...overrides }),
         'testnet'
       ]);
-    return { makeClient, bumpWasmClientGeneration, clock, log: logSpy, warn };
+    return { makeClient, bumpWasmClientGeneration, useSdkRecoveryStore, clock, log: logSpy, warn };
   }
   const emptyReader = () => ({ getConsumableNotes: jest.fn(async () => []) });
   // Miden 0.17 P2IDE storage: [reclaimer.suffix, reclaimer.prefix, target.suffix, target.prefix, reclaim, timelock].
@@ -5565,6 +5813,26 @@ describe('MidenClientInterface', () => {
       undefined,
       '0xfee'
     );
+  });
+
+  it('rebuilds the reader on the recovery store without terminating the old reader', async () => {
+    let storeName: string | undefined = 'MidenClientDB_mcst';
+    const pinSdkRecoveryStore = jest.fn(() => {
+      storeName = undefined;
+    });
+    readerDoMock('./store-name', () => ({ sdkStoreNameFor: async () => storeName, pinSdkRecoveryStore }));
+    const original = { ...emptyReader(), terminate: jest.fn() };
+    const createClient = jest.fn(async (..._args: unknown[]) => emptyReader()).mockResolvedValueOnce(original);
+    const { makeClient, useSdkRecoveryStore } = await importWithReader(createClient);
+    await makeClient().getConsumableNotes('mtst1account');
+
+    useSdkRecoveryStore('https://rpc.example', false);
+    await makeClient().getConsumableNotes('mtst1account');
+
+    expect(pinSdkRecoveryStore).toHaveBeenCalledWith('https://rpc.example', false);
+    expect(createClient).toHaveBeenCalledTimes(2);
+    expect(createClient.mock.calls.map(args => args[3])).toEqual(['MidenClientDB_mcst', undefined]);
+    expect(original.terminate).not.toHaveBeenCalled();
   });
 
   // The SDK's static P2IDE check reads an absent reclaim height as 0 and answers the reclaimer (usually the sender)
@@ -6223,6 +6491,160 @@ describe('MidenClientInterface', () => {
     expect(jest.isMockFunction(performance.now)).toBe(false);
     expect(jest.isMockFunction(Math.random)).toBe(false);
     expect(jest.isMockFunction(console.warn)).toBe(false);
+  });
+
+  it('buildClaimPacketCreateRequest reads sync height and delegates to buildCreateRedPacketRequest', async () => {
+    const buildCreate = jest.fn(async (params: any) => ({
+      requestBytes: new Uint8Array([9, 8, 7]),
+      approvedOutputNoteIds: ['0xn0'],
+      packetRecord: {
+        packId: 'pack-iface',
+        createdAtBlock: params.createdAtBlock,
+        reclaimHeight: params.reclaimHeight
+      },
+      secretBundle: { packId: 'pack-iface' },
+      shareUrls: ['https://bread.miden.xyz/claim#v=1&p=iface']
+    }));
+
+    await jest.isolateModulesAsync(async () => {
+      jest.doMock('lib/miden/claim-links/lifecycle', () => ({
+        buildConsumeClaimRequestFromLink: jest.fn(),
+        buildCreateRedPacketRequest: buildCreate
+      }));
+      const { MidenClientInterface } = await import('./miden-client-interface');
+      const fake = buildFakeMidenClient({ getSyncHeight: jest.fn(async () => 400) });
+      const client = await MidenClientInterface.fromClient(fake as any, 'testnet');
+      const res = await client.buildClaimPacketCreateRequest({
+        accountId: 'acc-1',
+        faucetId: '0xf1',
+        totalAmount: '500',
+        feeDustFaucetId: '0xdust',
+        feeDustPerSlot: '250',
+        slotCount: 2,
+        distribution: 'equal',
+        mode: 'group',
+        network: 'testnet',
+        blocksUntilExpiry: 120
+      });
+      expect(res.requestBytes).toEqual(new Uint8Array([9, 8, 7]));
+      expect(buildCreate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          createdAtBlock: 400,
+          reclaimHeight: 520,
+          totalAmount: 500n,
+          feeDustPerSlot: 250n
+        })
+      );
+      expect(buildCreate.mock.calls[0]?.[0]).not.toHaveProperty('baseUrl');
+    });
+  });
+
+  it('buildClaimPacketConsumeRequest frees temporary RpcClient on failure and rethrows WASM traps from notes.get', async () => {
+    const freeRpc = jest.fn();
+    await jest.isolateModulesAsync(async () => {
+      jest.doMock('@miden-sdk/miden-sdk/lazy', () => ({
+        ...jest.requireActual('@miden-sdk/miden-sdk/lazy'),
+        RpcClient: jest.fn(() => ({ free: freeRpc })),
+        Endpoint: jest.fn((url: string) => ({ url }))
+      }));
+      jest.doMock('lib/miden/claim-links/transport', () => ({
+        reconstructPacketSlotForReclaim: jest.fn(async () => ({ noteId: '0xn0' })),
+        importReconstructedPacketNote: jest.fn(async () => {
+          throw new Error('rpc import failed');
+        })
+      }));
+      jest.doMock('lib/miden/claim-links/lifecycle', () => ({
+        buildConsumeClaimRequestFromLink: jest.fn(),
+        buildCreateRedPacketRequest: jest.fn()
+      }));
+
+      const { MidenClientInterface } = await import('./miden-client-interface');
+      const fake = buildFakeMidenClient({
+        notes: { get: jest.fn(async () => null) }
+      });
+      const client = await MidenClientInterface.fromClient(fake as any, 'testnet');
+      await expect(
+        client.buildClaimPacketConsumeRequest(
+          'acc-1',
+          [
+            {
+              packId: 'p1',
+              slotIndex: 0,
+              noteId: '0xn0',
+              faucetId: '0xf1',
+              amount: '10',
+              senderAccountId: '0xs1',
+              serialHex: '0x01',
+              digestHex: '0x02',
+              tag: 1,
+              createdAtBlock: 10,
+              reclaimHeight: 100
+            }
+          ],
+          new Uint8Array(32).fill(1)
+        )
+      ).rejects.toThrow('rpc import failed');
+      expect(freeRpc).toHaveBeenCalledTimes(1);
+
+      const trapClient = await MidenClientInterface.fromClient(
+        buildFakeMidenClient({
+          notes: {
+            get: jest.fn(async () => {
+              throw new WebAssembly.RuntimeError('unreachable');
+            })
+          }
+        }) as any,
+        'testnet'
+      );
+      await expect(
+        trapClient.buildClaimPacketConsumeRequest(
+          'acc-1',
+          [
+            {
+              packId: 'p1',
+              slotIndex: 0,
+              noteId: '0xn0',
+              faucetId: '0xf1',
+              amount: '10',
+              senderAccountId: '0xs1',
+              serialHex: '0x01',
+              digestHex: '0x02',
+              tag: 1,
+              createdAtBlock: 10,
+              reclaimHeight: 100
+            }
+          ],
+          new Uint8Array(32).fill(1)
+        )
+      ).rejects.toThrow(WebAssembly.RuntimeError);
+      expect(freeRpc).toHaveBeenCalledTimes(2);
+
+      freeRpc.mockImplementationOnce(() => {
+        throw new Error('rpc free trap');
+      });
+      await expect(
+        trapClient.buildClaimPacketConsumeRequest(
+          'acc-1',
+          [
+            {
+              packId: 'p1',
+              slotIndex: 0,
+              noteId: '0xn0',
+              faucetId: '0xf1',
+              amount: '10',
+              senderAccountId: '0xs1',
+              serialHex: '0x01',
+              digestHex: '0x02',
+              tag: 1,
+              createdAtBlock: 10,
+              reclaimHeight: 100
+            }
+          ],
+          new Uint8Array(32).fill(1)
+        )
+      ).rejects.toThrow(WebAssembly.RuntimeError);
+      expect(freeRpc).toHaveBeenCalledTimes(3);
+    });
   });
 });
 

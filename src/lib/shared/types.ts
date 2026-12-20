@@ -1,13 +1,23 @@
 import type { AuthPurpose } from 'lib/auth/auth-purpose';
 import type { StrictAuthenticationProtectors } from 'lib/auth/strict-action-authentication';
 import type {
+  BuildClaimPacketCreateInput,
+  ClaimPacketCreateOptions,
+  ClaimPacketSecretBundle,
+  IConsumeClaimPacketLink,
+  QueuedClaimPacketCreateResult
+} from 'lib/miden/claim-links/types';
+import type { PerpsBurnerMetadata } from 'lib/miden/perps-key/derive';
+import type { HyperliquidUserActionPayload, HyperliquidWireSignature } from 'lib/miden/perps-key/hyperliquid-digest';
+import type { PredictionsBurnerMetadata } from 'lib/miden/predictions-key/derive';
+import type {
   PersistedSpendingLimit,
   SerializedSpendingLimitAssessment,
   SerializedSpendingLimitDraft
 } from 'lib/miden/spending-limits/types';
 import { MidenMessageType, MidenRequest, MidenResponse } from 'lib/miden/types';
 import { MIDEN_NETWORK_NAME } from 'lib/miden-chain/constants';
-import type { PlatformUnlockCommand, PlatformUnlockResult } from 'lib/platform-auth/types';
+import type { PlatformAuthCredential, PlatformUnlockCommand, PlatformUnlockResult } from 'lib/platform-auth/types';
 import { TelemetryEvent } from 'lib/telemetry/types';
 import type { BurnFeeFailure } from 'lib/usdcx/burn-fee-failure';
 import { WalletType } from 'screens/onboarding/types';
@@ -22,6 +32,8 @@ export enum WalletMessageType {
   // Request-Response pairs
   GetStateRequest = 'GET_STATE_REQUEST',
   GetStateResponse = 'GET_STATE_RESPONSE',
+  RebuildWalletStorageRequest = 'REBUILD_WALLET_STORAGE_REQUEST',
+  RebuildWalletStorageResponse = 'REBUILD_WALLET_STORAGE_RESPONSE',
   NewWalletRequest = 'NEW_WALLET_REQUEST',
   NewWalletResponse = 'NEW_WALLET_RESPONSE',
   NewWalletFromHotKeyRequest = 'NEW_WALLET_FROM_HOT_KEY_REQUEST',
@@ -96,6 +108,56 @@ export enum WalletMessageType {
   SignEvmResponse = 'SIGN_EVM_RESPONSE',
   SignRelayRequest = 'SIGN_RELAY_REQUEST',
   SignRelayResponse = 'SIGN_RELAY_RESPONSE',
+  PerpsListBurnersRequest = 'PERPS_LIST_BURN_REQUEST',
+  PerpsListBurnersResponse = 'PERPS_LIST_BURN_RESPONSE',
+  PerpsCreateBurnerRequest = 'PERPS_CREATE_BURN_REQUEST',
+  PerpsCreateBurnerResponse = 'PERPS_CREATE_BURN_RESPONSE',
+  PerpsRenameBurnerRequest = 'PERPS_RENAME_BURN_REQUEST',
+  PerpsRenameBurnerResponse = 'PERPS_RENAME_BURN_RESPONSE',
+  PerpsRestoreBurnersRequest = 'PERPS_RESTORE_BURN_REQUEST',
+  PerpsRestoreBurnersResponse = 'PERPS_RESTORE_BURN_RESPONSE',
+  PerpsPreviewBurnerAddressesRequest = 'PERPS_PREVIEW_BURN_REQUEST',
+  PerpsPreviewBurnerAddressesResponse = 'PERPS_PREVIEW_BURN_RESPONSE',
+  PerpsEnsureAgentRequest = 'PERPS_ENSURE_AGENT_REQUEST',
+  PerpsEnsureAgentResponse = 'PERPS_ENSURE_AGENT_RESPONSE',
+  PerpsMarkAgentApprovedRequest = 'PERPS_MARK_AGENT_APPROVED_REQUEST',
+  PerpsMarkAgentApprovedResponse = 'PERPS_MARK_AGENT_APPROVED_RESPONSE',
+  PerpsSignL1ActionRequest = 'PERPS_SIGN_L1_ACTION_REQUEST',
+  PerpsSignL1ActionResponse = 'PERPS_SIGN_L1_ACTION_RESPONSE',
+  PerpsSignUserActionRequest = 'PERPS_SIGN_USER_ACTION_REQUEST',
+  PerpsSignUserActionResponse = 'PERPS_SIGN_USER_ACTION_RESPONSE',
+  PerpsSignBurnerEvmOpRequest = 'PERPS_SIGN_BURNER_EVM_OP_REQUEST',
+  PerpsSignBurnerEvmOpResponse = 'PERPS_SIGN_BURNER_EVM_OP_RESPONSE',
+  PredictionsListBurnersRequest = 'PREDICTIONS_LIST_BURN_REQUEST',
+  PredictionsListBurnersResponse = 'PREDICTIONS_LIST_BURN_RESPONSE',
+  PredictionsCreateBurnerRequest = 'PREDICTIONS_CREATE_BURN_REQUEST',
+  PredictionsCreateBurnerResponse = 'PREDICTIONS_CREATE_BURN_RESPONSE',
+  PredictionsRenameBurnerRequest = 'PREDICTIONS_RENAME_BURN_REQUEST',
+  PredictionsRenameBurnerResponse = 'PREDICTIONS_RENAME_BURN_RESPONSE',
+  PredictionsRestoreBurnersRequest = 'PREDICTIONS_RESTORE_BURN_REQUEST',
+  PredictionsRestoreBurnersResponse = 'PREDICTIONS_RESTORE_BURN_RESPONSE',
+  PredictionsPreviewBurnerAddressesRequest = 'PREDICTIONS_PREVIEW_BURN_REQUEST',
+  PredictionsPreviewBurnerAddressesResponse = 'PREDICTIONS_PREVIEW_BURN_RESPONSE',
+  PredictionsEnsureAgentRequest = 'PREDICTIONS_ENSURE_AGENT_REQUEST',
+  PredictionsEnsureAgentResponse = 'PREDICTIONS_ENSURE_AGENT_RESPONSE',
+  PredictionsMarkAgentApprovedRequest = 'PREDICTIONS_MARK_AGENT_APPROVED_REQUEST',
+  PredictionsMarkAgentApprovedResponse = 'PREDICTIONS_MARK_AGENT_APPROVED_RESPONSE',
+  PredictionsSignL1ActionRequest = 'PREDICTIONS_SIGN_L1_ACTION_REQUEST',
+  PredictionsSignL1ActionResponse = 'PREDICTIONS_SIGN_L1_ACTION_RESPONSE',
+  PredictionsSignUserActionRequest = 'PREDICTIONS_SIGN_USER_ACTION_REQUEST',
+  PredictionsSignUserActionResponse = 'PREDICTIONS_SIGN_USER_ACTION_RESPONSE',
+  PredictionsSignBurnerEvmOpRequest = 'PREDICTIONS_SIGN_BURNER_EVM_OP_REQUEST',
+  PredictionsSignBurnerEvmOpResponse = 'PREDICTIONS_SIGN_BURNER_EVM_OP_RESPONSE',
+  GetClaimPacketSecretRequest = 'GET_CLAIM_PACKET_SECRET_REQUEST',
+  GetClaimPacketSecretResponse = 'GET_CLAIM_PACKET_SECRET_RESPONSE',
+  StageEphemeralClaimSecretRequest = 'STAGE_EPHEMERAL_CLAIM_SECRET_REQUEST',
+  StageEphemeralClaimSecretResponse = 'STAGE_EPHEMERAL_CLAIM_SECRET_RESPONSE',
+  DeleteEphemeralClaimSecretRequest = 'DELETE_EPHEMERAL_CLAIM_SECRET_REQUEST',
+  DeleteEphemeralClaimSecretResponse = 'DELETE_EPHEMERAL_CLAIM_SECRET_RESPONSE',
+  QueueClaimPacketCreateRequest = 'QUEUE_CLAIM_PACKET_CREATE_REQUEST',
+  QueueClaimPacketCreateResponse = 'QUEUE_CLAIM_PACKET_CREATE_RESPONSE',
+  GetClaimPacketSyncHeightRequest = 'GET_CLAIM_PACKET_SYNC_HEIGHT_REQUEST',
+  GetClaimPacketSyncHeightResponse = 'GET_CLAIM_PACKET_SYNC_HEIGHT_RESPONSE',
   PersistNewHotKeyRequest = 'PERSIST_NEW_HOT_KEY_REQUEST',
   PersistNewHotKeyResponse = 'PERSIST_NEW_HOT_KEY_RESPONSE',
   SwapHotKeyRequest = 'SWAP_HOT_KEY_REQUEST',
@@ -188,7 +250,16 @@ export enum WalletMessageType {
   ReportTelemetryEventResponse = 'REPORT_TELEMETRY_EVENT_RESPONSE',
   // USDCx burn fee dry run (popup → backend)
   EstimateUsdcxBurnFeeRequest = 'ESTIMATE_USDCX_BURN_FEE_REQUEST',
-  EstimateUsdcxBurnFeeResponse = 'ESTIMATE_USDCX_BURN_FEE_RESPONSE'
+  EstimateUsdcxBurnFeeResponse = 'ESTIMATE_USDCX_BURN_FEE_RESPONSE',
+  // Actionable Push Alerts identity signing
+  GetAlertsPublicKeyRequest = 'GET_ALERTS_PUBLIC_KEY_REQUEST',
+  GetAlertsPublicKeyResponse = 'GET_ALERTS_PUBLIC_KEY_RESPONSE',
+  SignAlertsLoginRequest = 'SIGN_ALERTS_LOGIN_REQUEST',
+  SignAlertsLoginResponse = 'SIGN_ALERTS_LOGIN_RESPONSE',
+  GetAlertsE2eePublicKeyRequest = 'GET_ALERTS_E2EE_PUBLIC_KEY_REQUEST',
+  GetAlertsE2eePublicKeyResponse = 'GET_ALERTS_E2EE_PUBLIC_KEY_RESPONSE',
+  DecryptAlertEnvelopeRequest = 'DECRYPT_ALERT_ENVELOPE_REQUEST',
+  DecryptAlertEnvelopeResponse = 'DECRYPT_ALERT_ENVELOPE_RESPONSE'
 }
 
 export type WalletNotification = StateUpdated | SyncCompleted | NoteClaimStarted;
@@ -226,6 +297,11 @@ export interface SerializedVaultAsset {
     /** See `AssetMetadata.scaleIsUnknown` — dropping it here would launder a guess into a fact. */
     scaleIsUnknown?: boolean;
   };
+}
+
+export interface BalanceVaultSnapshotDto {
+  accountNonce: string;
+  vaultAssets: SerializedVaultAsset[];
 }
 
 export interface SyncData {
@@ -478,6 +554,9 @@ export interface GuardianSignatureSchemeStatus {
 export type SeedPhraseStatus = 'stored' | 'removing' | 'removed' | 'unavailable';
 
 export interface WalletState {
+  storageUnavailable?: boolean;
+  /** Authoritative storage-failure id from `getWalletStorageFailure`, including a volatile id whose disk write failed. */
+  storageFailure?: string;
   seedPhraseStatus?: SeedPhraseStatus;
   status: WalletStatus;
   accounts: WalletAccount[]; // Miden sdk might soon export a type for this
@@ -1138,6 +1217,318 @@ export interface SignRelayResponse extends WalletMessageBase {
   result: RelaySignResult;
 }
 
+export interface PerpsEnsureAgentResult {
+  agentAddress: `0x${string}`;
+  approveAgentAction?: Extract<HyperliquidUserActionPayload, { type: 'approveAgent' }>;
+  signature?: HyperliquidWireSignature;
+  nonce?: number;
+  alreadyApproved: boolean;
+}
+
+export interface PerpsSignL1ActionResult {
+  signature: HyperliquidWireSignature;
+  nonce: number;
+  rawHex: `0x${string}`;
+  agentAddress: `0x${string}`;
+}
+
+export interface PerpsSignUserActionResult {
+  action: HyperliquidUserActionPayload;
+  signature: HyperliquidWireSignature;
+  nonce: number;
+  rawHex: `0x${string}`;
+  burnerAddress: `0x${string}`;
+}
+
+export interface PerpsDiscoveredBurnerInput {
+  index: number;
+  activatedOnHyperCore?: boolean;
+}
+
+export interface PerpsListBurnersRequest extends WalletMessageBase {
+  type: WalletMessageType.PerpsListBurnersRequest;
+  accountPublicKey: string;
+}
+
+export interface PerpsListBurnersResponse extends WalletMessageBase {
+  type: WalletMessageType.PerpsListBurnersResponse;
+  burners: PerpsBurnerMetadata[];
+}
+
+export interface PerpsCreateBurnerRequest extends WalletMessageBase {
+  type: WalletMessageType.PerpsCreateBurnerRequest;
+  accountPublicKey: string;
+  alias?: string;
+}
+
+export interface PerpsCreateBurnerResponse extends WalletMessageBase {
+  type: WalletMessageType.PerpsCreateBurnerResponse;
+  burner: PerpsBurnerMetadata;
+}
+
+export interface PerpsRenameBurnerRequest extends WalletMessageBase {
+  type: WalletMessageType.PerpsRenameBurnerRequest;
+  accountPublicKey: string;
+  burnerIndex: number;
+  alias: string;
+}
+
+export interface PerpsRenameBurnerResponse extends WalletMessageBase {
+  type: WalletMessageType.PerpsRenameBurnerResponse;
+  burners: PerpsBurnerMetadata[];
+}
+
+export interface PerpsRestoreBurnersRequest extends WalletMessageBase {
+  type: WalletMessageType.PerpsRestoreBurnersRequest;
+  accountPublicKey: string;
+  discovered: PerpsDiscoveredBurnerInput[];
+}
+
+export interface PerpsRestoreBurnersResponse extends WalletMessageBase {
+  type: WalletMessageType.PerpsRestoreBurnersResponse;
+  burners: PerpsBurnerMetadata[];
+}
+
+export interface PerpsPreviewBurnerAddressesRequest extends WalletMessageBase {
+  type: WalletMessageType.PerpsPreviewBurnerAddressesRequest;
+  accountPublicKey: string;
+  startIndex: number;
+  count: number;
+}
+
+export interface PerpsPreviewBurnerAddressesResponse extends WalletMessageBase {
+  type: WalletMessageType.PerpsPreviewBurnerAddressesResponse;
+  addresses: Array<{ index: number; address: `0x${string}` }>;
+}
+
+export interface PerpsEnsureAgentRequest extends WalletMessageBase {
+  type: WalletMessageType.PerpsEnsureAgentRequest;
+  accountPublicKey: string;
+  burnerIndex: number;
+  forceRotate?: boolean;
+}
+
+export interface PerpsEnsureAgentResponse extends WalletMessageBase {
+  type: WalletMessageType.PerpsEnsureAgentResponse;
+  result: PerpsEnsureAgentResult;
+}
+
+export interface PerpsMarkAgentApprovedRequest extends WalletMessageBase {
+  type: WalletMessageType.PerpsMarkAgentApprovedRequest;
+  accountPublicKey: string;
+  burnerIndex: number;
+  agentAddress: `0x${string}`;
+}
+
+export interface PerpsMarkAgentApprovedResponse extends WalletMessageBase {
+  type: WalletMessageType.PerpsMarkAgentApprovedResponse;
+}
+
+export interface PerpsSignL1ActionRequest extends WalletMessageBase {
+  type: WalletMessageType.PerpsSignL1ActionRequest;
+  accountPublicKey: string;
+  burnerIndex: number;
+  action: Record<string, unknown>;
+  vaultAddress?: `0x${string}`;
+  expiresAfter?: number;
+}
+
+export interface PerpsSignL1ActionResponse extends WalletMessageBase {
+  type: WalletMessageType.PerpsSignL1ActionResponse;
+  result: PerpsSignL1ActionResult;
+}
+
+export interface PerpsSignUserActionRequest extends WalletMessageBase {
+  type: WalletMessageType.PerpsSignUserActionRequest;
+  accountPublicKey: string;
+  burnerIndex: number;
+  action: HyperliquidUserActionPayload;
+  credential?: string;
+  platformCredential?: PlatformAuthCredential;
+  authPurpose?: AuthPurpose;
+}
+
+export interface PerpsSignUserActionResponse extends WalletMessageBase {
+  type: WalletMessageType.PerpsSignUserActionResponse;
+  result: PerpsSignUserActionResult;
+}
+
+export interface PerpsSignBurnerEvmOpRequest extends WalletMessageBase {
+  type: WalletMessageType.PerpsSignBurnerEvmOpRequest;
+  accountPublicKey: string;
+  burnerIndex: number;
+  request: RelaySignRequest;
+}
+
+export interface PerpsSignBurnerEvmOpResponse extends WalletMessageBase {
+  type: WalletMessageType.PerpsSignBurnerEvmOpResponse;
+  result: RelaySignResult;
+}
+
+export type PredictionsEnsureAgentResult = PerpsEnsureAgentResult;
+export type PredictionsSignL1ActionResult = PerpsSignL1ActionResult;
+export type PredictionsSignUserActionResult = PerpsSignUserActionResult;
+export type PredictionsDiscoveredBurnerInput = PerpsDiscoveredBurnerInput;
+
+export interface PredictionsListBurnersRequest extends WalletMessageBase {
+  type: WalletMessageType.PredictionsListBurnersRequest;
+  accountPublicKey: string;
+}
+
+export interface PredictionsListBurnersResponse extends WalletMessageBase {
+  type: WalletMessageType.PredictionsListBurnersResponse;
+  burners: PredictionsBurnerMetadata[];
+}
+
+export interface PredictionsCreateBurnerRequest extends WalletMessageBase {
+  type: WalletMessageType.PredictionsCreateBurnerRequest;
+  accountPublicKey: string;
+  alias?: string;
+}
+
+export interface PredictionsCreateBurnerResponse extends WalletMessageBase {
+  type: WalletMessageType.PredictionsCreateBurnerResponse;
+  burner: PredictionsBurnerMetadata;
+}
+
+export interface PredictionsRenameBurnerRequest extends WalletMessageBase {
+  type: WalletMessageType.PredictionsRenameBurnerRequest;
+  accountPublicKey: string;
+  burnerIndex: number;
+  alias: string;
+}
+
+export interface PredictionsRenameBurnerResponse extends WalletMessageBase {
+  type: WalletMessageType.PredictionsRenameBurnerResponse;
+  burners: PredictionsBurnerMetadata[];
+}
+
+export interface PredictionsRestoreBurnersRequest extends WalletMessageBase {
+  type: WalletMessageType.PredictionsRestoreBurnersRequest;
+  accountPublicKey: string;
+  discovered: PredictionsDiscoveredBurnerInput[];
+}
+
+export interface PredictionsRestoreBurnersResponse extends WalletMessageBase {
+  type: WalletMessageType.PredictionsRestoreBurnersResponse;
+  burners: PredictionsBurnerMetadata[];
+}
+
+export interface PredictionsPreviewBurnerAddressesRequest extends WalletMessageBase {
+  type: WalletMessageType.PredictionsPreviewBurnerAddressesRequest;
+  accountPublicKey: string;
+  startIndex: number;
+  count: number;
+}
+
+export interface PredictionsPreviewBurnerAddressesResponse extends WalletMessageBase {
+  type: WalletMessageType.PredictionsPreviewBurnerAddressesResponse;
+  addresses: Array<{ index: number; address: `0x${string}` }>;
+}
+
+export interface PredictionsEnsureAgentRequest extends WalletMessageBase {
+  type: WalletMessageType.PredictionsEnsureAgentRequest;
+  accountPublicKey: string;
+  burnerIndex: number;
+  forceRotate?: boolean;
+}
+
+export interface PredictionsEnsureAgentResponse extends WalletMessageBase {
+  type: WalletMessageType.PredictionsEnsureAgentResponse;
+  result: PredictionsEnsureAgentResult;
+}
+
+export interface PredictionsMarkAgentApprovedRequest extends WalletMessageBase {
+  type: WalletMessageType.PredictionsMarkAgentApprovedRequest;
+  accountPublicKey: string;
+  burnerIndex: number;
+  agentAddress: `0x${string}`;
+}
+
+export interface PredictionsMarkAgentApprovedResponse extends WalletMessageBase {
+  type: WalletMessageType.PredictionsMarkAgentApprovedResponse;
+}
+
+export interface PredictionsSignL1ActionRequest extends WalletMessageBase {
+  type: WalletMessageType.PredictionsSignL1ActionRequest;
+  accountPublicKey: string;
+  burnerIndex: number;
+  action: Record<string, unknown>;
+  vaultAddress?: `0x${string}`;
+  expiresAfter?: number;
+}
+
+export interface PredictionsSignL1ActionResponse extends WalletMessageBase {
+  type: WalletMessageType.PredictionsSignL1ActionResponse;
+  result: PredictionsSignL1ActionResult;
+}
+
+export interface PredictionsSignUserActionRequest extends WalletMessageBase {
+  type: WalletMessageType.PredictionsSignUserActionRequest;
+  accountPublicKey: string;
+  burnerIndex: number;
+  action: HyperliquidUserActionPayload;
+  credential?: string;
+  platformCredential?: PlatformAuthCredential;
+}
+
+export interface PredictionsSignUserActionResponse extends WalletMessageBase {
+  type: WalletMessageType.PredictionsSignUserActionResponse;
+  result: PredictionsSignUserActionResult;
+}
+
+export interface PredictionsSignBurnerEvmOpRequest extends WalletMessageBase {
+  type: WalletMessageType.PredictionsSignBurnerEvmOpRequest;
+  accountPublicKey: string;
+  burnerIndex: number;
+  request: RelaySignRequest;
+}
+
+export interface PredictionsSignBurnerEvmOpResponse extends WalletMessageBase {
+  type: WalletMessageType.PredictionsSignBurnerEvmOpResponse;
+  result: RelaySignResult;
+}
+
+export interface StageEphemeralClaimSecretRequest extends WalletMessageBase {
+  type: WalletMessageType.StageEphemeralClaimSecretRequest;
+  txId: string;
+  secretBase64: string;
+  fallbackCandidates?: Array<{ link: IConsumeClaimPacketLink; secretBase64: string }>;
+}
+
+export interface StageEphemeralClaimSecretResponse extends WalletMessageBase {
+  type: WalletMessageType.StageEphemeralClaimSecretResponse;
+}
+
+export interface DeleteEphemeralClaimSecretRequest extends WalletMessageBase {
+  type: WalletMessageType.DeleteEphemeralClaimSecretRequest;
+  txId: string;
+}
+
+export interface DeleteEphemeralClaimSecretResponse extends WalletMessageBase {
+  type: WalletMessageType.DeleteEphemeralClaimSecretResponse;
+}
+
+export interface QueueClaimPacketCreateRequest extends WalletMessageBase {
+  type: WalletMessageType.QueueClaimPacketCreateRequest;
+  input: BuildClaimPacketCreateInput;
+  options?: ClaimPacketCreateOptions;
+}
+
+export interface QueueClaimPacketCreateResponse extends WalletMessageBase {
+  type: WalletMessageType.QueueClaimPacketCreateResponse;
+  result: QueuedClaimPacketCreateResult;
+}
+
+export interface GetClaimPacketSyncHeightRequest extends WalletMessageBase {
+  type: WalletMessageType.GetClaimPacketSyncHeightRequest;
+}
+
+export interface GetClaimPacketSyncHeightResponse extends WalletMessageBase {
+  type: WalletMessageType.GetClaimPacketSyncHeightResponse;
+  syncHeight: number;
+}
+
 export interface PersistNewHotKeyRequest extends WalletMessageBase {
   type: WalletMessageType.PersistNewHotKeyRequest;
   newHotPubKey: string;
@@ -1355,6 +1746,16 @@ export interface GetAuthSecretKeyResponse extends WalletMessageBase {
   key: string;
 }
 
+export interface GetClaimPacketSecretRequest extends WalletMessageBase {
+  type: WalletMessageType.GetClaimPacketSecretRequest;
+  packId: string;
+}
+
+export interface GetClaimPacketSecretResponse extends WalletMessageBase {
+  type: WalletMessageType.GetClaimPacketSecretResponse;
+  bundle: ClaimPacketSecretBundle | null;
+}
+
 export interface ConfirmationRequest extends WalletMessageBase {
   type: WalletMessageType.ConfirmationRequest;
   id: string;
@@ -1517,14 +1918,61 @@ export interface ImportFromClientResponse extends WalletMessageBase {
   type: WalletMessageType.ImportFromClientResponse;
 }
 
+export interface GetAlertsPublicKeyRequest extends WalletMessageBase {
+  type: WalletMessageType.GetAlertsPublicKeyRequest;
+}
+
+export interface GetAlertsPublicKeyResponse extends WalletMessageBase {
+  type: WalletMessageType.GetAlertsPublicKeyResponse;
+  publicKey: string | null;
+}
+
+export interface SignAlertsLoginRequest extends WalletMessageBase {
+  type: WalletMessageType.SignAlertsLoginRequest;
+  message: string;
+}
+
+export interface SignAlertsLoginResponse extends WalletMessageBase {
+  type: WalletMessageType.SignAlertsLoginResponse;
+  signatureHex: string | null;
+}
+
+export interface GetAlertsE2eePublicKeyRequest extends WalletMessageBase {
+  type: WalletMessageType.GetAlertsE2eePublicKeyRequest;
+}
+
+export interface GetAlertsE2eePublicKeyResponse extends WalletMessageBase {
+  type: WalletMessageType.GetAlertsE2eePublicKeyResponse;
+  publicKeyB64Url: string | null;
+}
+
+export interface DecryptAlertEnvelopeRequest extends WalletMessageBase {
+  type: WalletMessageType.DecryptAlertEnvelopeRequest;
+  envelopeB64Url: string;
+  context: { profileId: string; deviceId: string; eventId: string };
+}
+
+export interface DecryptAlertEnvelopeResponse extends WalletMessageBase {
+  type: WalletMessageType.DecryptAlertEnvelopeResponse;
+  payload: Record<string, unknown> | null;
+}
+
 export enum WalletStatus {
   Idle,
   Locked,
   Ready
 }
 
+export interface WalletStorageRecoveryResult {
+  verifiedAccounts: number;
+  expectedAccounts: number;
+  verifiedNotes: number;
+  expectedNotes: number;
+}
+
 export type WalletRequest =
   | MidenRequest
+  | { type: WalletMessageType.RebuildWalletStorageRequest }
   | AcknowledgeRequest
   | GetStateRequest
   | NewWalletRequest
@@ -1564,6 +2012,31 @@ export type WalletRequest =
   | SignWordRequest
   | SignEvmRequest
   | SignRelayRequest
+  | PerpsListBurnersRequest
+  | PerpsCreateBurnerRequest
+  | PerpsRenameBurnerRequest
+  | PerpsRestoreBurnersRequest
+  | PerpsPreviewBurnerAddressesRequest
+  | PerpsEnsureAgentRequest
+  | PerpsMarkAgentApprovedRequest
+  | PerpsSignL1ActionRequest
+  | PerpsSignUserActionRequest
+  | PerpsSignBurnerEvmOpRequest
+  | PredictionsListBurnersRequest
+  | PredictionsCreateBurnerRequest
+  | PredictionsRenameBurnerRequest
+  | PredictionsRestoreBurnersRequest
+  | PredictionsPreviewBurnerAddressesRequest
+  | PredictionsEnsureAgentRequest
+  | PredictionsMarkAgentApprovedRequest
+  | PredictionsSignL1ActionRequest
+  | PredictionsSignUserActionRequest
+  | PredictionsSignBurnerEvmOpRequest
+  | GetClaimPacketSecretRequest
+  | StageEphemeralClaimSecretRequest
+  | DeleteEphemeralClaimSecretRequest
+  | QueueClaimPacketCreateRequest
+  | GetClaimPacketSyncHeightRequest
   | PersistNewHotKeyRequest
   | SwapHotKeyRequest
   | ImportHotKeyPairRequest
@@ -1604,10 +2077,15 @@ export type WalletRequest =
   | ExportNoteRequest
   | GetInputNoteDetailsRequest
   | ReportTelemetryEventRequest
-  | EstimateUsdcxBurnFeeRequest;
+  | EstimateUsdcxBurnFeeRequest
+  | GetAlertsPublicKeyRequest
+  | SignAlertsLoginRequest
+  | GetAlertsE2eePublicKeyRequest
+  | DecryptAlertEnvelopeRequest;
 
 export type WalletResponse =
   | MidenResponse
+  | { type: WalletMessageType.RebuildWalletStorageResponse; result: WalletStorageRecoveryResult }
   | AcknowledgeResponse
   | LoadingResponse
   | GetStateResponse
@@ -1648,6 +2126,31 @@ export type WalletResponse =
   | SignWordResponse
   | SignEvmResponse
   | SignRelayResponse
+  | PerpsListBurnersResponse
+  | PerpsCreateBurnerResponse
+  | PerpsRenameBurnerResponse
+  | PerpsRestoreBurnersResponse
+  | PerpsPreviewBurnerAddressesResponse
+  | PerpsEnsureAgentResponse
+  | PerpsMarkAgentApprovedResponse
+  | PerpsSignL1ActionResponse
+  | PerpsSignUserActionResponse
+  | PerpsSignBurnerEvmOpResponse
+  | PredictionsListBurnersResponse
+  | PredictionsCreateBurnerResponse
+  | PredictionsRenameBurnerResponse
+  | PredictionsRestoreBurnersResponse
+  | PredictionsPreviewBurnerAddressesResponse
+  | PredictionsEnsureAgentResponse
+  | PredictionsMarkAgentApprovedResponse
+  | PredictionsSignL1ActionResponse
+  | PredictionsSignUserActionResponse
+  | PredictionsSignBurnerEvmOpResponse
+  | GetClaimPacketSecretResponse
+  | StageEphemeralClaimSecretResponse
+  | DeleteEphemeralClaimSecretResponse
+  | QueueClaimPacketCreateResponse
+  | GetClaimPacketSyncHeightResponse
   | PersistNewHotKeyResponse
   | SwapHotKeyResponse
   | ImportHotKeyPairResponse
@@ -1688,4 +2191,8 @@ export type WalletResponse =
   | ExportNoteResponse
   | GetInputNoteDetailsResponse
   | ReportTelemetryEventResponse
-  | EstimateUsdcxBurnFeeResponse;
+  | EstimateUsdcxBurnFeeResponse
+  | GetAlertsPublicKeyResponse
+  | SignAlertsLoginResponse
+  | GetAlertsE2eePublicKeyResponse
+  | DecryptAlertEnvelopeResponse;

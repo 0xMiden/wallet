@@ -1,12 +1,14 @@
-import React, { FC, PropsWithChildren, useEffect, useState } from 'react';
+import React, { FC, PropsWithChildren, useEffect, useState, useSyncExternalStore } from 'react';
 
 import { useTranslation } from 'react-i18next';
 
 import { Button, ButtonVariant } from 'components/ui/Button';
-import { loadEndpointOverrides } from 'lib/miden-chain/effective-endpoints';
+import { getEffectiveNetworkName, loadEndpointOverrides } from 'lib/miden-chain/effective-endpoints';
 import type { GeoLookup, StartupEligibilityDiagnostics } from 'lib/remote-config/geo';
-import { initFeatureEligibility } from 'lib/remote-config/runtime';
+import { getBridgeConfigSnapshot, initFeatureEligibility, subscribeBridgeConfig } from 'lib/remote-config/runtime';
+import { markSidebarStartup } from 'lib/telemetry/sidebar-startup';
 import { useUserVisibleError } from 'lib/telemetry/use-user-visible-error';
+import { preloadTokenList } from 'lib/token-list/runtime';
 
 const OVERRIDE_LOAD_FAILED: StartupEligibilityDiagnostics = {
   startupEligibilityStage: 'endpoint_overrides',
@@ -23,10 +25,17 @@ const INITIALIZATION_FAILED: GeoLookup = {
   }
 };
 
-export const WalletAccessGate: FC<PropsWithChildren> = ({ children }) => {
+const getPublishedGeo = () => getBridgeConfigSnapshot().geo;
+
+export const WalletAccessGate: FC<PropsWithChildren<{ preloadDisplayMetadata?: boolean }>> = ({
+  children,
+  preloadDisplayMetadata = false
+}) => {
   const { t } = useTranslation();
   const [endpointsReady, setEndpointsReady] = useState(false);
-  const [geo, setGeo] = useState<GeoLookup>({ state: 'loading' });
+  const [initialGeo, setInitialGeo] = useState<GeoLookup>({ state: 'loading' });
+  const publishedGeo = useSyncExternalStore(subscribeBridgeConfig, getPublishedGeo);
+  const geo = publishedGeo?.state === 'ready' ? publishedGeo : initialGeo;
   useUserVisibleError(
     geo.state === 'failed' ? 'walletAccessUnavailableBody' : null,
     'startup',
@@ -36,12 +45,19 @@ export const WalletAccessGate: FC<PropsWithChildren> = ({ children }) => {
 
   useEffect(() => {
     let mounted = true;
+    markSidebarStartup('access-overrides-start');
     void loadEndpointOverrides()
       .then(
         () => undefined,
         () => OVERRIDE_LOAD_FAILED
       )
       .then(overrideFailure => {
+        markSidebarStartup('access-overrides-end');
+        if (mounted && !overrideFailure && preloadDisplayMetadata) {
+          markSidebarStartup('token-list-cache-start');
+          preloadTokenList(getEffectiveNetworkName());
+        }
+        markSidebarStartup('eligibility-start');
         // The executor runs now, so the lookup starts before the wallet mounts; a synchronous throw still settles.
         const decision = new Promise<GeoLookup>(resolve => resolve(initFeatureEligibility())).catch(
           () => INITIALIZATION_FAILED
@@ -53,12 +69,13 @@ export const WalletAccessGate: FC<PropsWithChildren> = ({ children }) => {
         );
       })
       .then(result => {
-        if (mounted) setGeo(result);
+        markSidebarStartup('eligibility-end');
+        if (mounted) setInitialGeo(result);
       });
     return () => {
       mounted = false;
     };
-  }, []);
+  }, [preloadDisplayMetadata]);
 
   if (!endpointsReady) return null;
   if (geo.state !== 'ready' || geo.allowed.wallet) return <>{children}</>;

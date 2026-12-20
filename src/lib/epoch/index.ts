@@ -17,9 +17,18 @@ export {
   buildEarnTaskDataParams,
   getEarnQuote,
   buildEarnIntent,
-  earnCollateralFaucetId
+  earnCollateralFaucetId,
+  quoteEarnDeposit,
+  EarnDepositReviewChangedError
 } from './earn';
-export type { OpenEarnPositionArgs, EarnIntentParams, EarnQuote, EarnIntentOutcome, EpochLegStatus } from './earn';
+export type {
+  OpenEarnPositionArgs,
+  EarnIntentParams,
+  EarnQuote,
+  EarnIntentOutcome,
+  EpochLegStatus,
+  EarnDepositReview
+} from './earn';
 export {
   buildEarnWithdrawTaskDataParams,
   gaslessEarnWithdrawalToMiden,
@@ -44,6 +53,7 @@ export {
   formatQuoteTokenIn,
   getCrossChainQuote,
   getEVMToMidenQuote,
+  getEVMToMidenSendQuote,
   normalizeMidenIdToHex
 } from './bridge';
 export type { CrossChainQuote, EVMToMidenQuote } from './bridge';
@@ -52,6 +62,7 @@ export type {
   EpochReviewedQuote,
   EpochReviewedOutput,
   EVMToMidenIntentParams,
+  EVMToMidenSendParams,
   IntentResult,
   MidenAccount,
   MidenFaucetInfo,

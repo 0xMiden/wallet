@@ -3,6 +3,7 @@ import React, { FC, useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { useNetworkFeeEstimate } from 'app/hooks/useNetworkFeeEstimate';
+import { TokenValue } from 'components/TokenValue';
 import { Button } from 'components/ui/Button';
 import { DetailRow } from 'components/ui/DetailCard';
 import { StatusBadge } from 'components/ui/StatusBadge';
@@ -381,7 +382,7 @@ export const BridgeClaimSection: FC<BridgeClaimSectionProps> = ({
   }, [reclaimNoteId, reclaimAccountSelected, entry.address, t]);
 
   return (
-    <div className="mt-6 mb-4">
+    <div className="mb-4">
       <DetailSection title={t('bridgeDetails')}>
         <DetailRow label={t('route')}>
           {isUsdcx ? t('usdcxRouteLabel') : isEpoch ? t('fastRouteLabel') : t('slowRouteLabel')}
@@ -422,24 +423,29 @@ export const BridgeClaimSection: FC<BridgeClaimSectionProps> = ({
         </DetailRow>
         {isUsdcx && entry.usdcxBurn && (
           <>
-            {(payoutFailed || isUsdcxPayoutConfirmed(entry.usdcxBurn)) && (
-              <DetailRow label={t('usdcxBurnTitle')}>{t('usdcxBurnConfirmed')}</DetailRow>
-            )}
+            {entry.usdcxBurn.phase === 'confirmed' &&
+              (nodeReturnStatus !== undefined || bridgeBadgeStatusOf(entry) !== 'burnConfirmed') && (
+                <DetailRow label={t('usdcxBurnTitle')}>{t('usdcxBurnConfirmed')}</DetailRow>
+              )}
             {payoutValue && (
               <DetailRow label={t('usdcxPayoutReceived')}>
-                {t('usdcxPayoutAmount', {
-                  amount: formatAmountDisplay(BigInt(payoutValue), { decimals: USDCX_DECIMALS, rounding: 'down' })
-                })}
+                <TokenValue faucetId={entry.faucetId}>
+                  {t('usdcxPayoutAmount', {
+                    amount: formatAmountDisplay(BigInt(payoutValue), { decimals: USDCX_DECIMALS, rounding: 'down' })
+                  })}
+                </TokenValue>
               </DetailRow>
             )}
             {payoutValue && sentAmount !== undefined && sentAmount > BigInt(payoutValue) && (
               <DetailRow label={t('usdcxCircleFee')}>
-                {t('usdcxPayoutAmount', {
-                  amount: formatAmountDisplay(sentAmount - BigInt(payoutValue), {
-                    decimals: USDCX_DECIMALS,
-                    rounding: 'up'
-                  })
-                })}
+                <TokenValue faucetId={entry.faucetId}>
+                  {t('usdcxPayoutAmount', {
+                    amount: formatAmountDisplay(sentAmount - BigInt(payoutValue), {
+                      decimals: USDCX_DECIMALS,
+                      rounding: 'up'
+                    })
+                  })}
+                </TokenValue>
               </DetailRow>
             )}
             <DetailRow label={t('usdcxBurnNoteId')}>
@@ -491,7 +497,7 @@ export const BridgeClaimSection: FC<BridgeClaimSectionProps> = ({
           !!exitTxHash && (
             <div className="mt-3 flex flex-col gap-2">
               {error && (
-                <p className="text-red-500 text-xs" role="alert">
+                <p className="text-negative-ink text-xs" role="alert">
                   {error}
                 </p>
               )}
@@ -500,7 +506,7 @@ export const BridgeClaimSection: FC<BridgeClaimSectionProps> = ({
                   {t('connectEvmWallet')}
                 </Button>
               ) : !connectedMatchesDestination ? (
-                <p className="text-xs text-ink/60">{t('connectDestinationWalletToClaim')}</p>
+                <p className="text-xs text-muted">{t('connectDestinationWalletToClaim')}</p>
               ) : (
                 <Button size="sm" onClick={handleClaim} disabled={!claimable || claimInFlight}>
                   {claimInFlight ? t('claiming') : !claimable ? t('claimPending') : t('claimAsset')}
@@ -520,7 +526,7 @@ export const BridgeClaimSection: FC<BridgeClaimSectionProps> = ({
       {showReclaimBlock && (
         <div className="mt-3 flex flex-col gap-2">
           {reclaimError && (
-            <p className="text-red-500 text-xs" role="alert">
+            <p className="text-negative-ink text-xs" role="alert">
               {reclaimError}
             </p>
           )}
@@ -539,7 +545,7 @@ export const BridgeClaimSection: FC<BridgeClaimSectionProps> = ({
             </>
           ) : (
             !nodeReturnStatus && (
-              <p className="text-xs text-ink/60">
+              <p className="text-xs text-muted">
                 {t('reclaimableAfterBlock')} {reclaimHeight}
               </p>
             )

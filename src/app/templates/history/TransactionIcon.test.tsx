@@ -30,7 +30,7 @@ jest.mock('./transactionUtils', () => ({
   // Faithful to the real one-liner (`entry.earnDepositStatus ?? 'pending'`) so the
   // failed-lending-leg branch is exercised, not stubbed away.
   earnDepositSettlementOf: (entry: { earnDepositStatus?: string }) => entry.earnDepositStatus ?? 'pending',
-  TRANSACTION_COLORS: { send: '#7697B2', receive: '#839A7D', faucet: '#BA839F', bridge: '#777487' }
+  TRANSACTION_COLORS: jest.requireActual('./transactionUtils').TRANSACTION_COLORS
 }));
 
 const NATIVE_FAUCET = 'miden-native-faucet';
@@ -72,7 +72,7 @@ describe('TransactionIcon', () => {
         <TransactionIcon entry={makeEntry({ txType: 'earn-deposit', transactionIcon: 'RECEIVE' })} size="lg" />
       );
 
-      expect(root(container)).toHaveClass('w-18', 'h-18', 'rounded-10', 'bg-tx-earn');
+      expect(root(container)).toHaveClass('w-18', 'h-18', 'rounded-full', 'bg-tx-earn');
       expect(getByTestId('v2-icon')).toHaveAttribute('data-name', 'earn');
       expect(getByTestId('v2-icon')).toHaveAttribute('data-size', 'lg');
     });
@@ -90,7 +90,7 @@ describe('TransactionIcon', () => {
       expect(getTransactionIconBackgroundColor(makeEntry({ txType: 'earn-deposit' }))).toBe('var(--tx-earn)');
       expect(
         getTransactionIconBackgroundColor(makeEntry({ txType: 'earn-withdraw', earnWithdrawPhase: 'failed' }))
-      ).toBe('#CC5D5D');
+      ).toBe('var(--status-negative)');
     });
 
     it('reddens a deposit whose lending leg settled failed (agrees with the Failed chip)', () => {
@@ -99,7 +99,7 @@ describe('TransactionIcon', () => {
       // they do not contradict the red "Failed" status chip the activity list renders.
       expect(
         getTransactionIconBackgroundColor(makeEntry({ txType: 'earn-deposit', earnDepositStatus: 'failed' }))
-      ).toBe('#CC5D5D');
+      ).toBe('var(--status-negative)');
       const { container } = render(
         <TransactionIcon entry={makeEntry({ txType: 'earn-deposit', earnDepositStatus: 'failed' })} />
       );
@@ -125,9 +125,10 @@ describe('TransactionIcon', () => {
       <TransactionIcon entry={makeEntry({ txType: 'bridged-receive', bridgeInProvider: 'near-intents' })} />
     );
 
-    expect(root(container)).toHaveClass('bg-gray-400');
+    expect(root(container)).toHaveClass('bg-tx-other');
     expect(root(container)).not.toHaveClass('bg-status-negative');
     expect(getByTestId('v2-icon')).toHaveAttribute('data-name', 'close');
+    expect(getByTestId('v2-icon')).toHaveClass('text-pure-white');
   });
 
   describe('bridge branch', () => {
@@ -141,8 +142,8 @@ describe('TransactionIcon', () => {
       const { container } = render(<TransactionIcon entry={makeEntry(overrides)} />);
 
       const wrapper = root(container);
-      expect(wrapper).toHaveClass('rounded-10');
-      expect(wrapper).toHaveStyle({ backgroundColor: '#777487' });
+      expect(wrapper).toHaveClass('rounded-full');
+      expect(wrapper).toHaveStyle({ backgroundColor: 'var(--tx-bridge)' });
       expect(wrapper.querySelector('svg')).toHaveClass('w-4.5', 'h-4.5');
     });
 
@@ -151,6 +152,7 @@ describe('TransactionIcon', () => {
       const { getByTestId } = render(<TransactionIcon entry={makeEntry({ txType: 'bridged-send' })} size="lg" />);
 
       expect(getByTestId('v2-icon')).toHaveAttribute('data-size', 'lg');
+      expect(getByTestId('v2-icon')).toHaveClass('text-pure-white');
     });
   });
 
@@ -166,8 +168,8 @@ describe('TransactionIcon', () => {
       );
 
       const wrapper = root(container);
-      expect(wrapper).toHaveClass('w-18', 'h-18', 'rounded-10');
-      expect(wrapper).toHaveStyle({ backgroundColor: '#777487' });
+      expect(wrapper).toHaveClass('w-18', 'h-18', 'rounded-full');
+      expect(wrapper).toHaveStyle({ backgroundColor: 'var(--tx-bridge)' });
       expect(wrapper).not.toHaveStyle({ backgroundColor: TRANSACTION_COLORS.receive });
       expect(wrapper.querySelector('svg')).toBeNull();
       const icon = within(wrapper).getByTestId('v2-icon');
@@ -190,8 +192,8 @@ describe('TransactionIcon', () => {
       );
 
       const wrapper = root(container);
-      expect(wrapper).toHaveClass('bg-[#CC5D5D]', 'rounded-10');
-      expect(wrapper).not.toHaveStyle({ backgroundColor: '#777487' });
+      expect(wrapper).toHaveClass('bg-status-negative', 'rounded-full');
+      expect(wrapper).not.toHaveStyle({ backgroundColor: 'var(--tx-bridge)' });
       expect(wrapper.querySelector('svg')).toHaveClass('w-8', 'h-8');
     });
   });
@@ -202,14 +204,14 @@ describe('TransactionIcon', () => {
         <TransactionIcon entry={makeEntry({ isCancelled: true, txType: 'bridged-send', transactionIcon: 'FAILED' })} />
       );
 
-      expect(root(container)).toHaveClass('bg-gray-400', 'rounded-10');
+      expect(root(container)).toHaveClass('bg-tx-other', 'rounded-full');
       expect(mockBridgeStatusOf).not.toHaveBeenCalled();
     });
 
     it('renders the FAILED square for a hard transaction failure', () => {
       const { container } = render(<TransactionIcon entry={makeEntry({ transactionIcon: 'FAILED' })} />);
 
-      expect(root(container)).toHaveClass('bg-[#CC5D5D]', 'rounded-10');
+      expect(root(container)).toHaveClass('bg-status-negative', 'rounded-full');
     });
 
     it('keeps the earn failure cross when the Miden side itself failed', () => {
@@ -234,8 +236,8 @@ describe('TransactionIcon', () => {
         />
       );
 
-      expect(root(container)).toHaveClass('bg-status-pending', 'rounded-10');
-      expect(root(container)).not.toHaveClass('bg-gray-400');
+      expect(root(container)).toHaveClass('bg-status-pending', 'rounded-full');
+      expect(root(container)).not.toHaveClass('bg-tx-other');
       expect(mockBridgeStatusOf).not.toHaveBeenCalled();
       expect(root(container).querySelector('svg')).toHaveClass('text-pure-white', '[&_path]:fill-pure-white');
     });
@@ -252,7 +254,7 @@ describe('TransactionIcon', () => {
   describe('getTransactionIconBackgroundColor', () => {
     it('greys out a cancelled row ahead of anything else', () => {
       expect(getTransactionIconBackgroundColor(makeEntry({ isCancelled: true, transactionIcon: 'FAILED' }))).toBe(
-        '#9E9E9E'
+        'var(--tx-other)'
       );
     });
 
@@ -265,33 +267,35 @@ describe('TransactionIcon', () => {
     });
 
     it('reddens a hard failure', () => {
-      expect(getTransactionIconBackgroundColor(makeEntry({ transactionIcon: 'FAILED' }))).toBe('#CC5D5D');
+      expect(getTransactionIconBackgroundColor(makeEntry({ transactionIcon: 'FAILED' }))).toBe(
+        'var(--status-negative)'
+      );
     });
 
     it.each([
       ['bridged-send', { txType: 'bridged-send' as const }],
       ['a provider-stamped row', { bridgeInProvider: 'epoch' as const }]
     ])('uses the slate bridge accent for %s', (_label, overrides) => {
-      expect(getTransactionIconBackgroundColor(makeEntry(overrides))).toBe('#777487');
+      expect(getTransactionIconBackgroundColor(makeEntry(overrides))).toBe('var(--tx-bridge)');
     });
 
     it.each([['switch-guardian' as const], ['replace-hot-key' as const], ['update-procedure-threshold' as const]])(
       'gives %s the same slate the activity row paints, not the receive green',
       txType => {
-        expect(getTransactionIconBackgroundColor(makeEntry({ txType }))).toBe('#777487');
+        expect(getTransactionIconBackgroundColor(makeEntry({ txType }))).toBe('var(--tx-bridge)');
       }
     );
 
     it('reddens a failed bridge', () => {
       mockBridgeStatusOf.mockReturnValue('failed');
-      expect(getTransactionIconBackgroundColor(makeEntry({ txType: 'bridged-send' }))).toBe('#CC5D5D');
+      expect(getTransactionIconBackgroundColor(makeEntry({ txType: 'bridged-send' }))).toBe('var(--status-negative)');
     });
 
     it('greys an expired NEAR Intents deposit', () => {
       mockBridgeStatusOf.mockReturnValue('expired');
       expect(
         getTransactionIconBackgroundColor(makeEntry({ txType: 'bridged-receive', bridgeInProvider: 'near-intents' }))
-      ).toBe('#9E9E9E');
+      ).toBe('var(--tx-other)');
     });
 
     it('uses the faucet accent for a faucet request', () => {
@@ -414,7 +418,7 @@ describe('TransactionIcon', () => {
       expect(wrapper).toHaveClass(
         'w-8.5',
         'h-8.5',
-        'rounded-10',
+        'rounded-full',
         'flex',
         'items-center',
         'justify-center',

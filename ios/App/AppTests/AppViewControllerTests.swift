@@ -32,8 +32,12 @@ final class AppViewControllerTests: XCTestCase {
         let webView = try XCTUnwrap(controller.webView)
         let appPlugin = try XCTUnwrap(controller.bridge?.plugin(withName: "App"))
         var notifications: [Bool?] = []
+        var sources: [String?] = []
         let listener = try XCTUnwrap(CAPPluginCall(callbackId: UUID().uuidString, methodName: "addListener", options: [:],
-            success: { result, _ in notifications.append(result?.data?["canGoBack"] as? Bool) },
+            success: { result, _ in
+                notifications.append(result?.data?["canGoBack"] as? Bool)
+                sources.append(result?.data?["source"] as? String)
+            },
             error: { _ in XCTFail("The backButton listener must succeed") }))
         appPlugin.addEventListener("backButton", listener: listener)
         defer { appPlugin.removeEventListener("backButton", listener: listener) }
@@ -59,6 +63,7 @@ final class AppViewControllerTests: XCTestCase {
 
         deliverGesture(endingIn: .ended)
         XCTAssertEqual(notifications, [webView.canGoBack])
+        XCTAssertEqual(sources, ["edge_swipe"])
     }
 
     // capacitor.config.ts names the WebView error page for Android's outdated System WebView. Capacitor's iOS delegate

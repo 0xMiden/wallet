@@ -110,10 +110,11 @@ const EmbeddedBrowserScreen: FC<BrowserScreenProps> = props => {
       if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
     }
   }, [launcherVisible, onScreen]);
+  const launcherCommitted = mode !== 'active' && onScreen;
   useLayoutEffect(() => {
-    reportLauncherCommit?.(mode !== 'active' && onScreen);
+    reportLauncherCommit?.(launcherCommitted);
     return () => reportLauncherCommit?.(false);
-  });
+  }, [launcherCommitted, reportLauncherCommit]);
 
   return (
     <>

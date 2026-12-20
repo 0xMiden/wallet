@@ -22,6 +22,8 @@ export type TelemetryFlow =
   | 'send'
   | 'swap'
   | 'earn'
+  | 'perps'
+  | 'predictions'
   | 'dapp_connect'
   | 'dapp_tx'
   | 'guardian_rotate'
@@ -52,6 +54,10 @@ export type TelemetryOperation =
   | 'tx_guardian'
   | 'tx_dapp'
   | 'tx_other'
+  // Hyperliquid Perpetuals order submission (resting, market/trigger fill, or errored).
+  | 'perps_order'
+  // Prediction Markets order submission (resting, filled, or errored).
+  | 'predictions_order'
   // Not a transaction: one prove attempt, whose outcome says whether the
   // delegated prover is healthy and whether the user paid for a fallback.
   | 'prove'
@@ -62,7 +68,13 @@ export type TelemetryOperation =
   // saw the end of still reports that it started.
   | 'service_prover'
   | 'service_node'
-  | 'service_network';
+  | 'service_network'
+  // Not transactions: the move of a device-wrapped key to the current wrap
+  // format, which the wallet does by itself at unlock. `completed` is one key
+  // kind that moved; `errored` is one attempt that failed and left the old wrap
+  // in use. The key kind is in the name, as for the services above.
+  | 'rewrap_vault_key'
+  | 'rewrap_hot_key';
 
 export type TelemetryResult = 'completed' | 'cancelled' | 'errored';
 
@@ -87,7 +99,6 @@ export type TelemetryStep =
   | 'select_route'
   // send / swap / earn / bridge shared terminal step
   | 'review'
-  | 'connect_wallet'
   | 'status'
   | 'submitting'
   // swap
@@ -247,6 +258,9 @@ export const TELEMETRY_SCREENS = [
   'funding',
   'swap',
   'earn',
+  'markets',
+  'perps',
+  'predictions',
   'explore',
   'activity',
   'me',
@@ -256,11 +270,17 @@ export const TELEMETRY_SCREENS = [
 
 export type TelemetryScreen = (typeof TELEMETRY_SCREENS)[number];
 
-/**
- * How the visit was reached, as far as the router can tell. `push` covers a tab tap, a Home action and an internal
- * link alike: the router does not distinguish them, and none is guessed.
- */
-export const TELEMETRY_NAV_SOURCES = ['initial', 'push', 'back', 'replace', 'resume'] as const;
+/** How the visit was reached. Explicit labels describe a known route change. */
+export const TELEMETRY_NAV_SOURCES = [
+  'initial',
+  'push',
+  'back',
+  'replace',
+  'resume',
+  'bottom_nav',
+  'home_actions',
+  'edge_swipe'
+] as const;
 
 export type TelemetryNavSource = (typeof TELEMETRY_NAV_SOURCES)[number];
 
@@ -289,8 +309,8 @@ export interface ScreenVisitEvent {
 }
 
 export const TELEMETRY_DISCOVERY_FEATURES = {
-  bottom_nav: ['overview', 'explore', 'activity', 'me'],
-  home_actions: ['overview', 'send', 'receive', 'earn', 'swap'],
+  bottom_nav: ['overview', 'activity', 'explore', 'me'],
+  home_actions: ['overview', 'send', 'receive', 'earn', 'swap', 'markets'],
   receive_tile: ['funding']
 } as const;
 
@@ -326,7 +346,7 @@ export type TelemetryProgressionFlow = (typeof TELEMETRY_PROGRESSION_FLOWS)[numb
 
 export const TELEMETRY_PROGRESSION_STEPS: Readonly<Record<TelemetryProgressionFlow, readonly TelemetryStep[]>> = {
   send: ['select_recipient', 'select_amount', 'select_route', 'review', 'submitting'],
-  fund: ['connect_wallet', 'select_amount', 'select_route', 'review', 'submitting', 'status']
+  fund: ['select_amount', 'select_route', 'review', 'submitting', 'status']
 };
 
 export function isProgressionStep(flow: TelemetryFlow | undefined, step: TelemetryStep | undefined): boolean {

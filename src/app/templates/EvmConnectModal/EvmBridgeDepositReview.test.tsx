@@ -64,6 +64,14 @@ const baseProps = (overrides: Partial<EvmBridgeDepositReviewProps> = {}): EvmBri
 });
 
 describe('EvmBridgeDepositReview', () => {
+  it('shows no wallet prompt guide for a source that no external wallet signs for', () => {
+    const view = render(<EvmBridgeDepositReview {...baseProps()} />);
+    expect(screen.getByTestId('bridge-wallet-prompt-guide')).toBeInTheDocument();
+
+    view.rerender(<EvmBridgeDepositReview {...baseProps({ walletPromptGuide: false })} />);
+    expect(screen.queryByTestId('bridge-wallet-prompt-guide')).not.toBeInTheDocument();
+  });
+
   it('keys the hero logo by the arriving faucet and marks the To row with the Miden logo (#2093)', () => {
     render(
       <EvmBridgeDepositReview
@@ -71,7 +79,10 @@ describe('EvmBridgeDepositReview', () => {
       />
     );
 
-    expect(screen.getByTestId('token-logo')).toHaveAttribute('data-faucet-id', 'mm1azjm2663ak76y52vwyfcthr0xyuy7ll6');
+    expect(screen.getAllByTestId('token-logo')[0]).toHaveAttribute(
+      'data-faucet-id',
+      'mm1azjm2663ak76y52vwyfcthr0xyuy7ll6'
+    );
     expect(screen.getByText('miden').querySelector('[data-testid="miden-logo"]')).not.toBeNull();
   });
 
@@ -170,7 +181,7 @@ describe('EvmBridgeDepositReview', () => {
       );
 
       expect(screen.getByText('youAreDepositing')).toBeInTheDocument();
-      expect(screen.getByTestId('token-logo')).toHaveAttribute('data-faucet-id', 'faucet-usdc');
+      expect(screen.getAllByTestId('token-logo')[0]).toHaveAttribute('data-faucet-id', 'faucet-usdc');
       // Rendered twice by design: once as the Hero value, once as the Amount detail row.
       expect(screen.getAllByText('10 USDC')).toHaveLength(2);
     });
@@ -217,7 +228,7 @@ describe('EvmBridgeDepositReview', () => {
       />
     );
 
-    expect(screen.getByTestId('token-logo')).toHaveAttribute('data-faucet-id', 'faucet-usdc');
+    expect(screen.getAllByTestId('token-logo')[0]).toHaveAttribute('data-faucet-id', 'faucet-usdc');
     expect(screen.getAllByText('10 Test Epoch USDC')).toHaveLength(2);
     expect(screen.getByText('≈ 9.5 Test Epoch USDC')).toBeInTheDocument();
   });

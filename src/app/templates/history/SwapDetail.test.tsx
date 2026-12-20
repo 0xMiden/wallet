@@ -104,9 +104,27 @@ jest.mock('./TransactionIcon', () => ({
 }));
 
 jest.mock('./TransactionFailureCard', () => ({
-  TransactionFailureCard: ({ isUnconfirmed, hintKey }: { isUnconfirmed?: boolean; hintKey?: string }) => (
-    <div data-testid="failure-card" data-unconfirmed={String(Boolean(isUnconfirmed))} data-hint-key={hintKey} />
+  TransactionFailureCard: ({
+    isUnconfirmed,
+    hintKey,
+    report
+  }: {
+    isUnconfirmed?: boolean;
+    hintKey?: string;
+    report?: string;
+  }) => (
+    <div
+      data-testid="failure-card"
+      data-unconfirmed={String(Boolean(isUnconfirmed))}
+      data-hint-key={hintKey}
+      data-report={report}
+    />
   )
+}));
+
+const mockClipboardWrite = jest.fn<Promise<void>, [{ string: string }]>();
+jest.mock('@capacitor/clipboard', () => ({
+  Clipboard: { write: (options: { string: string }) => mockClipboardWrite(options) }
 }));
 
 jest.mock('./transactionUtils', () => ({
@@ -527,6 +545,27 @@ describe('SwapDetail failure card', () => {
     const card = screen.getByTestId('failure-card');
     expect(card).toHaveAttribute('data-unconfirmed', 'true');
     expect(card).toHaveAttribute('data-hint-key', 'transactionUndeterminedHint');
+  });
+
+  it("gives the card a report with the swap's error, row and transaction", () => {
+    renderDetail({
+      rowId: 'swap-row-1',
+      entry: {
+        ...entry,
+        status: ITransactionStatus.Failed,
+        errorMessage: 'Swap failed',
+        rawErrorMessage: 'Error: kernel refused',
+        externalTxId: '0xswaptx'
+      }
+    });
+
+    const report = screen.getByTestId('failure-card').getAttribute('data-report') ?? '';
+    expect(report).toContain('What: swap');
+    expect(report).toContain('Error: Swap failed');
+    expect(report).toContain('Full error: Error: kernel refused');
+    expect(report).toContain('Wallet row: swap-row-1');
+    expect(report).toContain('Transaction: 0xswaptx');
+    expect(report).toContain(`Failed at: ${new Date(1_700_000_000 * 1000).toISOString()}`);
   });
 });
 
@@ -957,6 +996,112 @@ describe('SwapDetail stuck payout claim (#1644)', () => {
     render(<LiveStuckPayback swapEntry={entry} />);
 
     expect(screen.queryByTestId('swap-payback-stuck')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('swap-payback-stuck-error')).not.toBeInTheDocument();
     expect(screen.queryByTestId('swap-retry-payback-button')).not.toBeInTheDocument();
+  });
+
+  const erroredEntry = {
+    ...entry,
+    paybackClaimStuck: {
+      failedClaimId: 'payback-claim-1',
+      reason: 'other',
+      error: 'Transaction failed',
+      rawError: 'note script failed 0xdeadbeef',
+      failedAt: 1_700_000_500,
+      noteIds: ['0xnote1', '0xnote2']
+    }
+  } as unknown as IHistoryEntry;
+
+  it("shows the failed claim's own error under the notice, with its raw error behind the toggle", () => {
+    render(<LiveStuckPayback swapEntry={erroredEntry} />);
+
+    expect(screen.getByTestId('swap-payback-stuck')).toHaveTextContent('swapPaybackStuckOther');
+    expect(screen.getByTestId('swap-payback-stuck-error-message')).toHaveTextContent('Transaction failed');
+    expect(screen.queryByText('note script failed 0xdeadbeef')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByText('showFullError'));
+    expect(screen.getByText('note script failed 0xdeadbeef')).toBeInTheDocument();
+    expect(screen.getByTestId('swap-retry-payback-button')).toBeInTheDocument();
+  });
+
+  it('copies a report that names the claim, its notes and its failure time', async () => {
+    mockClipboardWrite.mockReset().mockResolvedValue(undefined);
+    render(<LiveStuckPayback swapEntry={erroredEntry} />);
+
+    fireEvent.click(within(screen.getByTestId('swap-payback-stuck-error')).getByTestId('error-details-copy'));
+    await settle();
+
+    expect(mockClipboardWrite).toHaveBeenCalledTimes(1);
+    const report = mockClipboardWrite.mock.calls[0]?.[0].string ?? '';
+    expect(report).toContain('What: Swap payout claim');
+    expect(report).toContain('Error: Transaction failed');
+    expect(report).toContain('Full error: note script failed 0xdeadbeef');
+    expect(report).toContain('Wallet row: payback-claim-1');
+    expect(report).toContain('Notes: 0xnote1, 0xnote2');
+    expect(report).toContain(`Failed at: ${new Date(1_700_000_500 * 1000).toISOString()}`);
+  });
+
+  it('offers the copy action with no error text for a claim that recorded no error', () => {
+    render(<LiveStuckPayback />);
+
+    expect(screen.queryByTestId('swap-payback-stuck-error-message')).not.toBeInTheDocument();
+    expect(screen.queryByText('showFullError')).not.toBeInTheDocument();
+    expect(
+      within(screen.getByTestId('swap-payback-stuck-error')).getByTestId('error-details-copy')
+    ).toBeInTheDocument();
+  });
+});
+
+describe('SwapDetail order type and solver post', () => {
+  it('shows no order type and no solver line when the caller passes neither', () => {
+    renderDetail();
+    expect(rowByLabel('swapOrderType')).toBeUndefined();
+    expect(rowByLabel('swapSolverStatus')).toBeUndefined();
+    expect(screen.queryByTestId('swap-order-private-tag')).not.toBeInTheDocument();
+  });
+
+  it('marks a private order in the hero and in its Order type row', () => {
+    renderDetail({ orderType: 'private' });
+    expect(screen.getByTestId('swap-order-private-tag')).toHaveTextContent('private');
+    expect(rowByLabel('swapOrderType')).toHaveTextContent('private');
+  });
+
+  it('names a public order in its row, with no hero tag', () => {
+    renderDetail({ orderType: 'public' });
+    expect(screen.queryByTestId('swap-order-private-tag')).not.toBeInTheDocument();
+    expect(rowByLabel('swapOrderType')).toHaveTextContent('public');
+  });
+
+  it.each([
+    ['live', 'swapSolverPostLive'],
+    ['settling', 'swapSolverPostSettling'],
+    ['rejected', 'swapSolverPostRejectedOpen']
+  ] as const)('shows the solver line for a %s post, on a public order too', (state, label) => {
+    renderDetail({ orderType: 'public', solverPost: { state } });
+    expect(rowByLabel('swapSolverStatus')).toHaveTextContent(label);
+  });
+
+  it('says funds return for a refused order that the wallet cancels', () => {
+    renderDetail({ orderType: 'private', solverPost: { state: 'rejected' }, solverRefusalReturnsFunds: true });
+    expect(rowByLabel('swapSolverStatus')).toHaveTextContent('swapSolverPostRejected');
+    expect(rowByLabel('swapSolverStatus')).not.toHaveTextContent('swapSolverPostRejectedOpen');
+  });
+
+  it('says the order stays open for a refused order that the wallet does not cancel', () => {
+    renderDetail({ orderType: 'private', solverPost: { state: 'rejected' }, solverRefusalReturnsFunds: false });
+    expect(rowByLabel('swapSolverStatus')).toHaveTextContent('swapSolverPostRejectedOpen');
+  });
+
+  it('reads a pending post by its age', () => {
+    const now = Math.floor(Date.now() / 1000);
+    const fresh = renderDetail({ orderType: 'private', solverPost: { state: 'pending', firstAttemptAt: now } });
+    expect(rowByLabel('swapSolverStatus')).toHaveTextContent('swapSolverPostPending');
+    fresh.unmount();
+    renderDetail({ orderType: 'private', solverPost: { state: 'pending', firstAttemptAt: now - 10 * 60 } });
+    expect(rowByLabel('swapSolverStatus')).toHaveTextContent('swapSolverPostSlow');
+  });
+
+  it('shows no solver line once the solver is done', () => {
+    renderDetail({ orderType: 'private', solverPost: { state: 'done' } });
+    expect(rowByLabel('swapSolverStatus')).toBeUndefined();
   });
 });

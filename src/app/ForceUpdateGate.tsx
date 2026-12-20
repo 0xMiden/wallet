@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { Icon, IconName } from 'app/icons/v2';
 import { Button, ButtonVariant } from 'components/ui/Button';
 import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availability';
+import { markSidebarStartup } from 'lib/telemetry/sidebar-startup';
 import { useForceUpdateAction } from 'lib/update/force-update-action';
 import {
   evaluateHardUpdateBreakpoint,
@@ -30,6 +31,7 @@ export const ForceUpdateGate: FC<PropsWithChildren> = ({ children }) => {
   const liveRequiredVersion = liveRequirement?.requiredVersion ?? null;
 
   useEffect(() => {
+    markSidebarStartup(hydrated ? 'update-config-hydrated' : 'update-config-waiting');
     if (!hydrated) return;
     setSettledGate(
       liveCurrentVersion !== null && liveRequiredVersion !== null
@@ -72,7 +74,7 @@ export const ForceUpdateGate: FC<PropsWithChildren> = ({ children }) => {
             requiredVersion: requirement.requiredVersion
           })}
         </p>
-        {isFailure && <p className="text-xs font-medium text-status-negative">{t('updateNotificationActionFailed')}</p>}
+        {isFailure && <p className="text-xs font-medium text-negative-ink">{t('updateNotificationActionFailed')}</p>}
         {resolvedAction && (
           <Button
             variant={ButtonVariant.Primary}

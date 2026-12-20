@@ -52,17 +52,17 @@ export const UpdateNotificationCard: FC<UpdateNotificationCardProps> = ({ notice
         </span>
         <div className="min-w-0 flex-1">
           <h2 className="font-heading text-base font-bold text-text-primary-token">{t('updateNotificationTitle')}</h2>
-          <p className="mt-0.5 text-xs font-semibold text-text-secondary-token">
+          <p className="mt-0.5 text-xs font-semibold text-muted">
             {t('updateNotificationVersion', { version: notice.availableVersion })}
           </p>
-          <p className="mt-2 text-sm text-text-secondary-token">
+          <p className="mt-2 text-sm text-muted">
             {/* React text interpolation keeps manifest summaries inert. */}
             {notice.summary
               ? t('updateNotificationReleaseNotes', { summary: notice.summary })
               : t('updateNotificationGenericSummary')}
           </p>
           {isFailure && (
-            <p className="mt-2 text-xs font-medium text-status-negative">{t('updateNotificationActionFailed')}</p>
+            <p className="mt-2 text-xs font-medium text-negative-ink">{t('updateNotificationActionFailed')}</p>
           )}
           <button
             type="button"
@@ -81,7 +81,7 @@ export const UpdateNotificationCard: FC<UpdateNotificationCardProps> = ({ notice
           data-testid="update-notification-dismiss"
           aria-label={t('updateNotificationDismiss')}
           onClick={onDismiss}
-          className="flex size-8 shrink-0 items-center justify-center rounded-full text-text-tertiary-token hover:bg-fill focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary"
+          className="flex size-8 shrink-0 items-center justify-center rounded-full text-muted hover:bg-fill focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-primary"
         >
           <Icon name={IconName.Close} size="xs" fill="currentColor" />
         </button>

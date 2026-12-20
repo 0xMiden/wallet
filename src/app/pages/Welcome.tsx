@@ -3,7 +3,6 @@ import React, { FC, useCallback, useEffect, useLayoutEffect, useMemo, useRef, us
 import { useTranslation } from 'react-i18next';
 
 import { englishWordlist as wordslist, generateMnemonic } from '@miden/hd-key';
-import AwaitFonts from 'app/a11y/AwaitFonts';
 import { formatMnemonic } from 'app/defaults';
 import { markOnboardingFinishing, navigateOnFromOnboarding } from 'app/onboarding-finish';
 import { setOnboardingRegistrationActive } from 'app/templates/onboarding-registration';
@@ -1377,42 +1376,40 @@ const Welcome: FC<{ inviteOnly: boolean; onUnlockInviteOnly: () => void }> = ({ 
   }, [step, canLeaveConfirmation, onAction]);
 
   return (
-    <AwaitFonts name="Nunito" weights={[500, 600, 700]}>
-      <div data-onboarding-root="true" className="h-full w-full bg-app-bg">
-        <OnboardingFlow
-          inviteOnly={inviteOnly}
-          onUnlockInviteOnly={onUnlockInviteOnly}
-          mainnetAccessRejected={accessCodeRejected}
-          wordslist={wordslist}
-          seedPhrase={seedPhrase}
-          onboardingType={onboardingType}
-          step={step}
-          password={password}
-          isLoading={isLoading}
-          useBiometric={useBiometric}
-          isHardwareSecurityAvailable={isHardwareSecurityAvailable === true}
-          skipProtectionChoice={isMobile() && isHardwareSecurityAvailable === false}
-          biometricAttempts={biometricAttempts}
-          biometricError={biometricError}
-          guardianLookupFailure={guardianLookupFailure}
-          guardianLookupFailureId={guardianLookupFailureId}
-          failedGuardianEndpoint={
-            guardianLookupFailureId === 'guardianAccountNotFound' || guardianLookupFailureId === 'importHotKeyNoAccount'
-              ? guardianEndpoint
-              : undefined
-          }
-          recoveryError={registrationError}
-          recoveryErrorId={registrationErrorId}
-          guardianProbe={guardianProbeState}
-          confirmCreating={confirmPhase === 'creating' || (autoRegisterDue && confirmPhase === 'idle')}
-          importViaKey={Boolean(keyPairPayload)}
-          canCreateWithPhrase={!inviteOnly && Boolean(seedPhrase) && !keyPairPayload && !walletFilePayload}
-          canGoBack={canLeaveConfirmation}
-          onBiometricChange={setUseBiometric}
-          onAction={onAction}
-        />
-      </div>
-    </AwaitFonts>
+    <div data-onboarding-root="true" className="h-full w-full bg-app-bg">
+      <OnboardingFlow
+        inviteOnly={inviteOnly}
+        onUnlockInviteOnly={onUnlockInviteOnly}
+        mainnetAccessRejected={accessCodeRejected}
+        wordslist={wordslist}
+        seedPhrase={seedPhrase}
+        onboardingType={onboardingType}
+        step={step}
+        password={password}
+        isLoading={isLoading}
+        useBiometric={useBiometric}
+        isHardwareSecurityAvailable={isHardwareSecurityAvailable === true}
+        skipProtectionChoice={isMobile() && isHardwareSecurityAvailable === false}
+        biometricAttempts={biometricAttempts}
+        biometricError={biometricError}
+        guardianLookupFailure={guardianLookupFailure}
+        guardianLookupFailureId={guardianLookupFailureId}
+        failedGuardianEndpoint={
+          guardianLookupFailureId === 'guardianAccountNotFound' || guardianLookupFailureId === 'importHotKeyNoAccount'
+            ? guardianEndpoint
+            : undefined
+        }
+        recoveryError={registrationError}
+        recoveryErrorId={registrationErrorId}
+        guardianProbe={guardianProbeState}
+        confirmCreating={confirmPhase === 'creating' || (autoRegisterDue && confirmPhase === 'idle')}
+        importViaKey={Boolean(keyPairPayload)}
+        canCreateWithPhrase={!inviteOnly && Boolean(seedPhrase) && !keyPairPayload && !walletFilePayload}
+        canGoBack={canLeaveConfirmation}
+        onBiometricChange={setUseBiometric}
+        onAction={onAction}
+      />
+    </div>
   );
 };
 

@@ -1,4 +1,4 @@
-import { HistoryAction, createUrl, changeState } from 'lib/woozie/history';
+import { HistoryAction, NavigationSource, createUrl, changeState } from 'lib/woozie/history';
 import { To, createLocationState, createLocationUpdates } from 'lib/woozie/location';
 import * as Router from 'lib/woozie/router';
 
@@ -10,7 +10,7 @@ export { default as Link } from 'lib/woozie/Link';
 export { default as Redirect } from 'lib/woozie/Redirect';
 export { Router };
 
-export function navigate(to: To, action?: HistoryAction.Push | HistoryAction.Replace) {
+export function navigate(to: To, action?: HistoryAction.Push | HistoryAction.Replace, source?: NavigationSource) {
   const lctn = createLocationState();
   const lctnUpdates = createLocationUpdates(to, lctn);
 
@@ -21,5 +21,5 @@ export function navigate(to: To, action?: HistoryAction.Push | HistoryAction.Rep
     action = url === createUrl(lctn.pathname, lctn.search, lctn.hash) ? HistoryAction.Replace : HistoryAction.Push;
   }
 
-  changeState(action, state, url);
+  changeState(action, state, url, source);
 }

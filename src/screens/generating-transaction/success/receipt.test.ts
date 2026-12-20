@@ -9,6 +9,14 @@ describe('buildReceiptRows', () => {
     const rows = buildReceiptRows(t, { amountText: '5 TKN', feeText: '0.17 MIDEN' });
     const fee = rows.find(row => row.label === 'networkFee');
     expect(fee?.value).toBe('0.17 MIDEN');
+    expect(fee?.token).toBeUndefined();
+
+    const feeWithToken = buildReceiptRows(t, {
+      amountText: '5 TKN',
+      feeText: '0.17 MIDEN',
+      feeFaucetId: 'faucet-fee'
+    }).find(row => row.label === 'networkFee');
+    expect(feeWithToken?.token).toEqual({ faucetId: 'faucet-fee' });
   });
 
   it('omits the fee row when the transaction paid none', () => {

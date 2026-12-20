@@ -8,6 +8,7 @@ import {
   NATIVE_ASSET_SYNCED_ID_CACHE
 } from '../../src/lib/miden-chain/native-asset-cache-keys';
 import { TEST_TOKEN_IETH } from '../../src/lib/miden/swap/testing/registry';
+import { SIDEBAR_SYNC_VAULT_KEY, sidebarVaultProof } from '../../src/lib/extension/sidebar-home-cache';
 import type { SyncData } from '../../src/lib/shared/types';
 
 /**
@@ -69,7 +70,7 @@ async function openPopup(
     }, snapshot);
   }
   await page.goto(`chrome-extension://${extensionId}/${surface}.html`, { waitUntil: 'domcontentloaded' });
-  const card = page.getByTestId('balance-card-label');
+  const card = page.getByTestId('balance-card-label').filter({ visible: true });
   const unlock = page.getByTestId('unlock-password');
   await card.or(unlock).first().waitFor({ timeout: 30_000 });
   if (await unlock.isVisible().catch(() => false)) {
@@ -137,7 +138,10 @@ test.describe('Home network naming', () => {
     const metadata = { symbol, name: 'Ether', decimals };
     const network = snapshot.balanceSnapshot?.effectiveNetwork;
     expect(network).toBe('testnet');
+    const fixture = { ...snapshot, vaultAssets: [{ faucetId, amountBaseUnits: '725000000', metadata }] };
     await worker.evaluate(values => chrome.storage.local.set(values), {
+      miden_sync_data: fixture,
+      [SIDEBAR_SYNC_VAULT_KEY]: sidebarVaultProof(fixture),
       [`token_list_cache_v2:${network}`]: {
         fetchedAt: Date.now(),
         body: {
@@ -146,12 +150,11 @@ test.describe('Home network naming', () => {
       },
       usd_price_cache: { ETH: { priceMicro: '2000000', fetchedAt: Math.floor(Date.now() / 1000) } }
     });
-    const fixture = { ...snapshot, vaultAssets: [{ faucetId, amountBaseUnits: '725000000', metadata }] };
     const sidebar = await openPopup(extensionContext, extensionId, 'en', fixture, 'sidepanel');
     await expect(sidebar.locator('html'))
       .toHaveAttribute('data-first-balance', /^14\.5(?:0)?$/)
       .catch(async error => {
-        const amount = sidebar.getByTestId('balance-card-currency');
+        const amount = sidebar.getByTestId('balance-card-currency').filter({ visible: true });
         const current = await amount.evaluate(node => node.previousElementSibling?.textContent).catch(() => null);
         const assetVisible = await sidebar.getByText(metadata.name, { exact: true }).first().isVisible();
         throw new Error(

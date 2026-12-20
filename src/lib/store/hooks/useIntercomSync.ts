@@ -149,6 +149,9 @@ export function useIntercomSync() {
     const initialRevision = updateRevision.current;
 
     (async () => {
+      if (typeof document !== 'undefined' && document.documentElement.hasAttribute('data-sidebar-startup-probe')) {
+        performance.mark('sidebar-startup:intercom-state-requested');
+      }
       const state = await retryFetchState(() => cancelled || initialRevision !== updateRevision.current);
       const isCurrent = () => !cancelled && initialRevision === updateRevision.current;
       if (state && isCurrent()) await publishState(state, isCurrent, syncFromBackend);

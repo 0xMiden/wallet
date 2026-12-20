@@ -159,7 +159,7 @@ jobs:
             --release-file "$RUNNER_TEMP/wallet-release.json" --tag-sha "$TAG_SHA" \
             --checkout-sha "$CHECKED_OUT_SHA" --package-file source/package.json \
             --manifest-file source/public/manifest.json
-      - name: Check exact source eligibility endpoint for every target origin
+      - name: Check current eligibility for every verified source origin
         id: eligibility
         working-directory: source
         env:
@@ -175,7 +175,7 @@ jobs:
           NODE
           while IFS= read -r wallet_origin; do
             FEATURE_ELIGIBILITY_ALLOWED_ORIGINS=$(node -e 'console.log(JSON.stringify([process.argv[1]]))' "$wallet_origin") \
-              node services/feature-eligibility/check-deployment.mjs
+              node ../automation/services/feature-eligibility/check-deployment.mjs
           done < "$RUNNER_TEMP/wallet-required-origins.txt"
 
   chrome:
@@ -307,6 +307,19 @@ jobs:
         run: |
           node automation/scripts/store-publishing/create-receipt.mjs android-signing \
             --android-dir source/android --key-file "$RUNNER_TEMP/wallet-upload.keystore"
+      - name: Configure Firebase for Android push
+        env:
+          ANDROID_FIREBASE_CONFIG_BASE64: ${{ secrets.ANDROID_FIREBASE_CONFIG_BASE64 }}
+        shell: bash
+        run: |
+          if [[ -d source/android/app/src/fcm ]]; then
+            : "${ANDROID_FIREBASE_CONFIG_BASE64:?Configure the Android Firebase client settings}"
+            firebase=source/android/app/google-services.json
+            test ! -e "$firebase"
+            umask 077
+            printf '%s' "$ANDROID_FIREBASE_CONFIG_BASE64" | base64 --decode > "$firebase"
+            jq -e '.project_info.project_id == "miden-wallet-push" and any(.client[]; .client_info.android_client_info.package_name == "com.miden.wallet")' "$firebase" >/dev/null
+          fi
       - name: Build signed production Android bundle
         working-directory: source/android
         run: |
@@ -319,7 +332,7 @@ jobs:
           grep -q 'jar verified\.' "$RUNNER_TEMP/android-signature.log"
       - name: Remove Android signing material
         if: ${{ always() }}
-        run: rm -f source/android/keystore.properties "$RUNNER_TEMP/wallet-upload.keystore"
+        run: rm -f source/android/keystore.properties "$RUNNER_TEMP/wallet-upload.keystore" source/android/app/google-services.json
       - name: Package and verify Android artifact receipt
         run: |
           mkdir release-output
@@ -340,13 +353,11 @@ jobs:
   ios:
     needs: prepare
     if: ${{ needs.prepare.outputs.build_ios == 'true' }}
-    # Xcode 26.6 is the last verified store-signing toolchain. Restore Xcode 27
-    # before App Store Connect requires the iOS 27 SDK in April 2027.
-    runs-on: macos-26
+    runs-on: xcode-27
     environment: wallet-store-signing
     timeout-minutes: 120
     env:
-      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
       VERSION: ${{ needs.prepare.outputs.version }}
       SOURCE_SHA: ${{ needs.prepare.outputs.source_sha }}
       MIDEN_NETWORK: ${{ inputs.network }}
@@ -396,11 +407,20 @@ jobs:
           APPLE_CERTIFICATE_P12_BASE64: ${{ secrets.APPLE_CERTIFICATE_P12_BASE64 }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
           APPLE_PROVISIONING_PROFILE_BASE64: ${{ secrets.APPLE_PROVISIONING_PROFILE_BASE64 }}
+          APPLE_MESSAGES_PROVISIONING_PROFILE_BASE64: ${{ secrets.APPLE_MESSAGES_PROVISIONING_PROFILE_BASE64 }}
           APP_STORE_CONNECT_KEY_P8: ${{ secrets.APP_STORE_CONNECT_KEY_P8 }}
           APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
           APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
         run: |
           umask 077
+          if [[ -f source/ios/App/BreadMessagesExtension/BreadMessagesExtension.entitlements ]]; then
+            if [[ -z "${APPLE_MESSAGES_PROVISIONING_PROFILE_BASE64:-}" ]]; then
+              echo 'The approved iOS source requires a Messages extension provisioning profile' >&2
+              exit 1
+            fi
+          else
+            unset APPLE_MESSAGES_PROVISIONING_PROFILE_BASE64
+          fi
           export KEYCHAIN_PATH="$RUNNER_TEMP/wallet-store-signing.keychain-db"
           node automation/scripts/store-publishing/create-receipt.mjs apple-signing-files --directory "$RUNNER_TEMP/wallet-store-signing"
           security list-keychains -d user > "$RUNNER_TEMP/wallet-store-signing/original-keychains.txt"
@@ -423,13 +443,24 @@ jobs:
           python3 automation/scripts/store-publishing/apple-profile.py install \
             --directory "$RUNNER_TEMP/wallet-store-signing" \
             --profiles-directory "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"
+          python3 automation/scripts/store-publishing/apple-profile.py export-options \
+            --directory "$RUNNER_TEMP/wallet-store-signing" > "$RUNNER_TEMP/wallet-store-export.plist"
       - name: Archive and export a signed device IPA without store upload
         working-directory: source
+        shell: bash
         env:
           APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
           APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
         run: |
           KEY_PATH="$RUNNER_TEMP/wallet-store-signing/AuthKey_$APP_STORE_CONNECT_KEY_ID.p8"
+          entitlements=ios/App/App/App.entitlements
+          if [[ -f ios/App/App/PushAlertsPlugin.swift && -f ios/App/App/AppStore.entitlements ]]; then
+            entitlements=ios/App/App/AppStore.entitlements
+          elif [[ -f ios/App/App/PushAlertsPlugin.swift ]]; then
+            /usr/libexec/PlistBuddy -c 'Set :aps-environment production' "$entitlements" 2>/dev/null ||
+              /usr/libexec/PlistBuddy -c 'Add :aps-environment string production' "$entitlements"
+          fi
+          xcode_errors='^[[:space:]]*(fatal[[:space:]]+)?error:|^.+:[0-9]+(:[0-9]+)?:[[:space:]]*(fatal[[:space:]]+)?error:|^(xcodebuild|clang|swiftc|ld|codesign|ibtool|actool):[[:space:]]*(fatal[[:space:]]+)?error:'
           # The intermediate archive uses ad-hoc signatures; export must use the verified Store identity.
           xcodebuild archive -project ios/App/App.xcodeproj -scheme App -configuration Release \
             -destination 'generic/platform=iOS' -jobs 2 -archivePath "$RUNNER_TEMP/Wallet.xcarchive" \
@@ -437,31 +468,26 @@ jobs:
             CODE_SIGN_IDENTITY=- AD_HOC_CODE_SIGNING_ALLOWED=YES \
             MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
             2>&1 | tee "$RUNNER_TEMP/ios-archive.log"
-          if grep -Eiq '(^|[[:space:]])error(:|[[:space:]])|compiled with [1-9][0-9]* errors?' "$RUNNER_TEMP/ios-archive.log"; then
+          if grep -Eiq "$xcode_errors" "$RUNNER_TEMP/ios-archive.log"; then
             echo 'iOS archive log contains errors' >&2; exit 1
           fi
           test -s "$RUNNER_TEMP/Wallet.xcarchive/Info.plist"
-          python3 <<'PY'
-          import os, plistlib
-          from pathlib import Path
-          # The installed Store profile is Xcode-managed and must use automatic export signing.
-          options = {'method': 'app-store-connect', 'destination': 'export', 'teamID': 'LHU7B7J5WL',
-                     'signingStyle': 'automatic',
-                     'manageAppVersionAndBuildNumber': False}
-          with Path(os.environ['RUNNER_TEMP'], 'wallet-store-export.plist').open('wb') as target:
-              plistlib.dump(options, target)
-          PY
           xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/Wallet.xcarchive" \
             -exportOptionsPlist "$RUNNER_TEMP/wallet-store-export.plist" -exportPath "$RUNNER_TEMP/wallet-ipa" \
             -allowProvisioningUpdates -authenticationKeyPath "$KEY_PATH" \
             -authenticationKeyID "$APP_STORE_CONNECT_KEY_ID" -authenticationKeyIssuerID "$APP_STORE_CONNECT_ISSUER_ID" \
             2>&1 | tee "$RUNNER_TEMP/ios-export.log"
-          if grep -Eiq '(^|[[:space:]])error(:|[[:space:]])|compiled with [1-9][0-9]* errors?' "$RUNNER_TEMP/ios-export.log"; then
+          if grep -Eiq "$xcode_errors" "$RUNNER_TEMP/ios-export.log"; then
             echo 'iOS export log contains errors' >&2; exit 1
+          fi
+          verify_args=(--entitlements "$entitlements")
+          extension_entitlements=ios/App/BreadMessagesExtension/BreadMessagesExtension.entitlements
+          if [[ -f "$extension_entitlements" ]]; then
+            verify_args+=(--extension-entitlements "$extension_entitlements")
           fi
           python3 ../automation/scripts/store-publishing/apple-profile.py verify-ipa \
             --directory "$RUNNER_TEMP/wallet-store-signing" --ipa-dir "$RUNNER_TEMP/wallet-ipa" \
-            --entitlements ios/App/App/App.entitlements
+            "${verify_args[@]}"
       - name: Remove Apple signing material and restore keychain search list
         if: ${{ always() }}
         run: |
@@ -496,7 +522,7 @@ jobs:
               raise SystemExit('Expected exactly one nonempty signed IPA')
           shutil.copyfile(packages[0], os.environ['ARTIFACT'])
           PY
-          python3 automation/scripts/store-publishing/inspect-artifact.py ios "$ARTIFACT" > "$RUNNER_TEMP/ios-inspection.json"
+          python3 automation/scripts/store-publishing/inspect-artifact.py ios "$ARTIFACT" --minimum-ios-sdk-major 27 > "$RUNNER_TEMP/ios-inspection.json"
           node automation/scripts/store-publishing/create-receipt.mjs receipt \
             --platform ios --version "$VERSION" --network "$NETWORK" --source-sha "$SOURCE_SHA" --build-number "$BUILD_NUMBER" \
             --artifact "$ARTIFACT" --inspection "$RUNNER_TEMP/ios-inspection.json" --output "$ARTIFACT.receipt.json"

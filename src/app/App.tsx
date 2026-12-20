@@ -4,8 +4,8 @@ import { MotionConfig } from 'framer-motion';
 
 // Lock-up checks are extension-only - skip on mobile
 
-import AwaitFonts from 'app/a11y/AwaitFonts';
-import AwaitI18N from 'app/a11y/AwaitI18N';
+import AwaitFonts, { preloadFonts } from 'app/a11y/AwaitFonts';
+import AwaitI18N, { preloadI18N } from 'app/a11y/AwaitI18N';
 import BootAnimation from 'app/a11y/BootAnimation';
 import DisableOutlinesForClick from 'app/a11y/DisableOutlinesForClick';
 import RootSuspenseFallback from 'app/a11y/RootSuspenseFallback';
@@ -16,6 +16,7 @@ import { ExternalPageFailedNotice } from 'app/ExternalPageFailedNotice';
 import Dialogs from 'app/layouts/Dialogs';
 import { MobileBackBridge } from 'app/MobileBackBridge';
 import PageRouter from 'app/PageRouter';
+import { WalletSurfaceGate } from 'app/pages/WalletStorageRecovery';
 import { DappBrowserProvider } from 'app/providers/DappBrowserProvider';
 import { GuardianRecoveryProvider } from 'app/providers/GuardianRecoveryProvider';
 import { UpdateNotificationProvider } from 'app/providers/UpdateNotificationProvider';
@@ -26,7 +27,6 @@ import { OpenLinkPrompt } from 'app/templates/OpenLinkPrompt';
 import { PinExtensionPrompt } from 'app/templates/PinExtensionPrompt';
 import { RecoveryPhraseKeepPrompt } from 'app/templates/RecoveryPhraseKeepPrompt';
 import { ScreenKeyPublisher } from 'app/templates/ScreenKeyPublisher';
-import { SeedBackupGate } from 'app/templates/SeedBackupGate';
 import { ExtensionMessageListener } from 'components/ConnectivityIssueBanner';
 import { MidenProvider, request } from 'lib/miden/front';
 import { isDesktop as checkIsDesktop, isExtension, isMobile as checkIsMobile } from 'lib/platform';
@@ -41,6 +41,9 @@ import { setOperationTransport } from 'lib/telemetry/report-operation';
 import { DialogsProvider } from 'lib/ui/dialog';
 import { AppKitProvider } from 'lib/walletconnect/appkit';
 import * as Woozie from 'lib/woozie';
+import { BadgeEarnedSheet } from 'screens/badges/BadgeEarnedSheet';
+import { PendingDepositArrivalWatcher } from 'screens/deposit-flow/PendingDepositArrivalWatcher';
+import { RedPacketClaimPrompt } from 'screens/red-packets/RedPacketClaimPrompt';
 import '../i18n';
 
 import ConfirmPage from './ConfirmPage';
@@ -62,6 +65,12 @@ const RELAY_SURFACE: Record<WindowType, RelaySurface> = {
   [WindowType.FullPage]: 'fullpage',
   [WindowType.SidePanel]: 'sidepanel'
 };
+
+const APP_FONT = { name: 'Allo', weights: [400, 500, 600, 700], className: 'antialiased font-inter' };
+
+export function preloadAppPresentation() {
+  return Promise.all([preloadI18N(), preloadFonts(APP_FONT)]);
+}
 
 const App: FC<AppProps> = ({ env }) => {
   useEffect(() => {
@@ -93,12 +102,12 @@ const App: FC<AppProps> = ({ env }) => {
           <Suspense fallback={<RootSuspenseFallback />}>
             <AwaitI18N />
             <RuntimeSupportGate>
-              <WalletAccessGate>
+              <WalletAccessGate preloadDisplayMetadata={env.windowType === WindowType.SidePanel && !env.confirmWindow}>
                 <ForceUpdateGate>
                   <AppProvider env={env}>
                     <DisableOutlinesForClick />
 
-                    <AwaitFonts name="Inter" weights={[300, 400, 500, 600]} className="antialiased font-inter">
+                    <AwaitFonts {...APP_FONT}>
                       <BootAnimation>
                         {/* Vaul's shouldScaleBackground scales the element carrying
                         data-vaul-drawer-wrapper while a bottom sheet is open
@@ -106,7 +115,7 @@ const App: FC<AppProps> = ({ env }) => {
                         by vaul). Must wrap the whole app surface. */}
                         <div data-vaul-drawer-wrapper="" className="h-full bg-app-bg">
                           <BackgroundLockCover />
-                          <SeedBackupGate>
+                          <WalletSurfaceGate>
                             <Dialogs />
                             {isExtension() && <PinExtensionPrompt />}
                             {checkIsDesktop() && (
@@ -127,8 +136,13 @@ const App: FC<AppProps> = ({ env }) => {
                                   <HotKeyRotatedOutGate />
                                   <RecoveryPhraseKeepPrompt />
                                   <GuardianRecoveryProvider />
+                                  <PendingDepositArrivalWatcher />
                                   <OpenLinkPrompt />
                                   <BreadConnectPrompt />
+                                  <RedPacketClaimPrompt />
+                                  <Suspense fallback={null}>
+                                    <BadgeEarnedSheet />
+                                  </Suspense>
                                   <PageRouter />
                                 </UpdateNotificationProvider>
                               </DappBrowserProvider>
@@ -138,10 +152,15 @@ const App: FC<AppProps> = ({ env }) => {
                                 <HotKeyRotatedOutGate />
                                 <RecoveryPhraseKeepPrompt />
                                 <GuardianRecoveryProvider />
+                                <PendingDepositArrivalWatcher />
+                                <RedPacketClaimPrompt />
+                                <Suspense fallback={null}>
+                                  <BadgeEarnedSheet />
+                                </Suspense>
                                 <PageRouter />
                               </UpdateNotificationProvider>
                             )}
-                          </SeedBackupGate>
+                          </WalletSurfaceGate>
                         </div>
                       </BootAnimation>
                     </AwaitFonts>

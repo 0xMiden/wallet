@@ -65,7 +65,7 @@ jest.mock('lib/ui/drawer', () => ({
 // the one enum member AccountsList references.
 jest.mock('app/icons/v2', () => ({
   Icon: () => null,
-  IconName: { Users: 'Users', Search: 'Search', CloseCircleFill: 'CloseCircleFill' }
+  IconName: { Users: 'Users', Search: 'Search', CloseCircleFill: 'CloseCircleFill', ContactsBook: 'ContactsBook' }
 }));
 
 jest.mock('lib/mobile/haptics', () => ({ hapticLight: jest.fn() }));
@@ -92,14 +92,18 @@ jest.mock('components/ui/EmptyState', () => ({
     icon,
     title,
     description,
-    className
+    className,
+    surface,
+    size
   }: {
     icon: string;
     title: string;
-    description: string;
+    description?: string;
     className?: string;
+    surface?: string;
+    size?: string;
   }) => (
-    <div data-testid="empty-state" data-icon={icon} data-classname={className}>
+    <div data-testid="empty-state" data-icon={icon} data-classname={className} data-surface={surface} data-size={size}>
       <span data-testid="empty-title">{title}</span>
       <span data-testid="empty-description">{description}</span>
     </div>
@@ -193,7 +197,8 @@ describe('AccountsListDrawer', () => {
 
       const empty = await screen.findByTestId('empty-state');
       expect(empty).toHaveAttribute('data-icon', 'Users');
-      expect(empty).toHaveAttribute('data-classname', 'flex-1');
+      expect(empty).toHaveAttribute('data-surface', 'dashed');
+      expect(empty).toHaveAttribute('data-classname', 'face-heading');
       expect(screen.getByTestId('empty-title')).toHaveTextContent('noOtherAccounts');
       expect(screen.getByTestId('empty-description')).toHaveTextContent('noOtherAccountsDescription');
       expect(screen.getByTestId('send-contacts-list')).toContainElement(empty);
@@ -289,8 +294,11 @@ describe('AccountsListDrawer', () => {
 
       fireEvent.change(search, { target: { value: 'nobody' } });
       expect(screen.queryAllByTestId(/^send-contact-/)).toHaveLength(0);
-      expect(screen.getByText('noContactsFound')).toBeInTheDocument();
-      expect(screen.queryByTestId('empty-state')).not.toBeInTheDocument();
+      // No match reads as the shared compact empty state, not the full no-one-to-pick one.
+      const empty = screen.getByTestId('empty-state');
+      expect(empty).toHaveAttribute('data-size', 'compact');
+      expect(empty).toHaveAttribute('data-icon', 'ContactsBook');
+      expect(screen.getByTestId('empty-title')).toHaveTextContent('noContactsFound');
     });
 
     it('starts over empty each time the sheet opens', () => {

@@ -232,13 +232,15 @@ describe('back-handler', () => {
 });
 
 describe('back-handler overlay tier', () => {
-  async function setup(android = false) {
+  type BackPayload = { canGoBack: boolean; source?: unknown };
+
+  async function setup(android = false, ios = !android) {
     jest.resetModules();
-    let backButtonCallback: (() => void) | null = null;
+    let backButtonCallback: ((payload?: BackPayload) => void) | null = null;
     const minimizeApp = jest.fn();
     jest.doMock('@capacitor/app', () => ({
       App: {
-        addListener: jest.fn().mockImplementation((event: string, callback: () => void) => {
+        addListener: jest.fn().mockImplementation((event: string, callback: (payload?: BackPayload) => void) => {
           if (event === 'backButton') {
             backButtonCallback = callback;
           }
@@ -249,12 +251,35 @@ describe('back-handler overlay tier', () => {
     }));
     jest.doMock('lib/platform', () => ({
       isMobile: jest.fn().mockReturnValue(true),
-      isAndroid: jest.fn().mockReturnValue(android)
+      isAndroid: jest.fn().mockReturnValue(android),
+      isIOS: jest.fn().mockReturnValue(ios)
     }));
     const { initMobileBackHandler, registerMobileBackHandler } = await import('./back-handler');
     await initMobileBackHandler();
-    return { register: registerMobileBackHandler, back: () => backButtonCallback!(), minimizeApp };
+    return {
+      register: registerMobileBackHandler,
+      back: (payload?: BackPayload) => backButtonCallback!(payload),
+      minimizeApp
+    };
   }
+
+  it.each([
+    { android: false, ios: true, source: 'edge_swipe', expected: ['edge_swipe'] },
+    { android: false, ios: true, source: 'unknown', expected: [] },
+    { android: true, ios: false, source: 'edge_swipe', expected: [] },
+    { android: false, ios: false, source: 'edge_swipe', expected: [] }
+  ])('passes closed iOS source to page handlers only (%j)', async ({ android, ios, source, expected }) => {
+    const { register, back } = await setup(android, ios);
+    const overlay = jest.fn(() => false);
+    const page = jest.fn(() => true);
+    register(overlay, { overlay: true });
+    register(page);
+
+    back({ canGoBack: true, source });
+
+    expect(overlay.mock.calls).toEqual([[]]);
+    expect(page.mock.calls).toEqual([expected]);
+  });
 
   it('consumes iOS back before dispatch while the background lock cover is pending', async () => {
     const { register, back, minimizeApp } = await setup();
@@ -359,5 +384,172 @@ describe('back-handler overlay tier', () => {
     back();
 
     expect(minimizeApp).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('back-handler tiers (overlay -> page -> pageFallback -> root)', () => {
+  type BackPayload = { canGoBack: boolean; source?: unknown };
+
+  async function setupTiers(android = false, ios = !android) {
+    jest.resetModules();
+    let backButtonCallback: ((payload?: BackPayload) => void) | null = null;
+    jest.doMock('@capacitor/app', () => ({
+      App: {
+        addListener: jest.fn().mockImplementation((event: string, callback: (payload?: BackPayload) => void) => {
+          if (event === 'backButton') {
+            backButtonCallback = callback;
+          }
+          return Promise.resolve({ remove: jest.fn() });
+        }),
+        minimizeApp: jest.fn()
+      }
+    }));
+    jest.doMock('lib/platform', () => ({
+      isMobile: jest.fn().mockReturnValue(true),
+      isAndroid: jest.fn().mockReturnValue(android),
+      isIOS: jest.fn().mockReturnValue(ios)
+    }));
+    const { initMobileBackHandler, registerMobileBackHandler } = await import('./back-handler');
+    await initMobileBackHandler();
+    return {
+      register: registerMobileBackHandler,
+      back: (payload?: BackPayload) => backButtonCallback!(payload)
+    };
+  }
+
+  it('invokes overlay -> page -> pageFallback -> root in tier order regardless of registration order', async () => {
+    const { register, back } = await setupTiers();
+    const order: string[] = [];
+
+    // Register in reverse-priority order (root, pageFallback, page, overlay), mimicking parent/child effects.
+    register(
+      source => {
+        order.push(`root:${String(source)}`);
+        return false;
+      },
+      { tier: 'root' }
+    );
+    register(
+      source => {
+        order.push(`pageFallback:${String(source)}`);
+        return false;
+      },
+      { tier: 'pageFallback' }
+    );
+    register(
+      source => {
+        order.push(`page:${String(source)}`);
+        return false;
+      },
+      { tier: 'page' }
+    );
+    register(
+      source => {
+        order.push(`overlay:${String(source)}`);
+        return false;
+      },
+      { tier: 'overlay' }
+    );
+
+    back({ canGoBack: true, source: 'edge_swipe' });
+
+    expect(order).toEqual(['overlay:undefined', 'page:edge_swipe', 'pageFallback:edge_swipe', 'root:edge_swipe']);
+  });
+
+  it('keeps LIFO order within pageFallback and root and unregisters from the matching tier', async () => {
+    const { register, back } = await setupTiers();
+    const order: string[] = [];
+
+    register(
+      () => {
+        order.push('fallback-1');
+        return false;
+      },
+      { tier: 'pageFallback' }
+    );
+    const unregisterFallback2 = register(
+      () => {
+        order.push('fallback-2');
+        return false;
+      },
+      { tier: 'pageFallback' }
+    );
+    register(
+      () => {
+        order.push('root-1');
+        return false;
+      },
+      { tier: 'root' }
+    );
+    register(
+      () => {
+        order.push('root-2');
+        return true;
+      },
+      { tier: 'root' }
+    );
+
+    back();
+    expect(order).toEqual(['fallback-2', 'fallback-1', 'root-2']);
+
+    order.length = 0;
+    unregisterFallback2();
+    back();
+    expect(order).toEqual(['fallback-1', 'root-2']);
+  });
+
+  it('drops iOS edge_swipe after overlay handlers while edgeSwipeOwnsGesture is true', async () => {
+    const { register, back } = await setupTiers();
+    const { holdEdgeSwipe, releaseEdgeSwipe, edgeSwipeOwnsGesture, _resetEdgeSwipeOwnershipForTest } =
+      await import('./back-handler');
+    _resetEdgeSwipeOwnershipForTest();
+
+    const order: string[] = [];
+    register(
+      () => {
+        order.push('overlay');
+        return false;
+      },
+      { tier: 'overlay' }
+    );
+    register(
+      () => {
+        order.push('page');
+        return true;
+      },
+      { tier: 'page' }
+    );
+    register(
+      () => {
+        order.push('pageFallback');
+        return true;
+      },
+      { tier: 'pageFallback' }
+    );
+    register(
+      () => {
+        order.push('root');
+        return true;
+      },
+      { tier: 'root' }
+    );
+
+    holdEdgeSwipe();
+    expect(edgeSwipeOwnsGesture()).toBe(true);
+    back({ canGoBack: true, source: 'edge_swipe' });
+    expect(order).toEqual(['overlay']);
+
+    order.length = 0;
+    back({ canGoBack: true });
+    expect(order).toEqual(['overlay', 'page']);
+
+    releaseEdgeSwipe();
+    expect(edgeSwipeOwnsGesture()).toBe(true);
+    _resetEdgeSwipeOwnershipForTest();
+    expect(edgeSwipeOwnsGesture()).toBe(false);
+
+    order.length = 0;
+    back({ canGoBack: true, source: 'edge_swipe' });
+    expect(order).toEqual(['overlay', 'page']);
   });
 });

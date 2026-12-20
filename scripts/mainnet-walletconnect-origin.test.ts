@@ -83,3 +83,40 @@ it('still refuses a missing dedicated project for the existing OneClick build', 
     manifest({ MIDEN_E2E_MAINNET_NIGHTLY: 'false', MIDEN_E2E_ONE_CLICK_TESTNET: 'true', WALLETCONNECT_PROJECT_ID: '' })
   ).toThrow('dedicated WALLETCONNECT_PROJECT_ID');
 });
+
+it.each(['chrome', 'firefox', 'safari'])('ships the Home painter only for Chrome (%s)', async target => {
+  const root = fs.mkdtempSync(join(tmpdir(), 'sidebar-painter-target-'));
+  directory.push(root);
+  fs.mkdirSync(join(root, 'public'));
+  const outDir = join(root, 'out');
+  fs.mkdirSync(outDir);
+  fs.writeFileSync(join(root, 'public', 'manifest.json'), JSON.stringify({ version: '1.0.0', name: 'Bread' }));
+  const globals = 'window.process = {};\n';
+  const painter = 'window.sidebarPainterFixture = true;';
+  fs.writeFileSync(join(root, 'public', 'globals.js'), globals);
+  const invocation = config.match(/^\s*(copyPublicAssets\(resolve\(__dirname, OUTPUT_DIR\).*\))$/m)?.[1];
+  expect(invocation).toBeDefined();
+  const build = jest.fn().mockResolvedValue({ output: [{ type: 'chunk', code: painter }] });
+  await runInNewContext(`${writer}\n${invocation}.closeBundle();`, {
+    ...fs,
+    build,
+    join,
+    resolve,
+    __dirname: root,
+    OUTPUT_DIR: 'out',
+    process: { env: {} },
+    pkg: { version: '1.0.0' },
+    TARGET_BROWSER: target,
+    MANIFEST_FILE: 'manifest.json',
+    MIDEN_NETWORK: 'testnet'
+  });
+  const emitted = fs.readFileSync(join(outDir, 'globals.js'), 'utf8');
+
+  if (target === 'chrome') {
+    expect(emitted).toContain(painter);
+    expect(build).toHaveBeenCalledTimes(1);
+  } else {
+    expect(emitted).toBe(globals);
+    expect(build).not.toHaveBeenCalled();
+  }
+});

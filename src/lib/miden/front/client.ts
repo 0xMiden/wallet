@@ -3,7 +3,7 @@ import { useCallback, useMemo } from 'react';
 import { AllowedPrivateData, PrivateDataPermission } from '@miden-sdk/miden-wallet-adapter-base';
 import constate from 'constate';
 
-import { createIntercomClient, IIntercomClient } from 'lib/intercom/client';
+import { createIntercomClient, IIntercomClient, type IntercomRequestOptions } from 'lib/intercom/client';
 import {
   GuardianSignatureSchemeStatus,
   GuardianSyncStatus,
@@ -20,6 +20,8 @@ import {
 import { useWalletStore } from 'lib/store';
 import { WalletType } from 'screens/onboarding/types';
 
+import { useStorage } from './storage';
+import { WALLET_STORAGE_FAILURE_KEY } from '../storage-health';
 import { MidenState } from '../types';
 
 let intercom: IIntercomClient | null;
@@ -51,6 +53,14 @@ export const [MidenContextProvider, useMidenContext] = constate(() => {
   const settings = useWalletStore(s => s.settings);
   const ownMnemonic = useWalletStore(s => s.ownMnemonic);
   const confirmation = useWalletStore(s => s.confirmation);
+  const [storedStorageFailure] = useStorage<string | null>(WALLET_STORAGE_FAILURE_KEY, null);
+  const backendStorageUnavailable = useWalletStore(s => s.storageUnavailable);
+  const backendStorageFailure = useWalletStore(s => s.storageFailure);
+  const rebuildWalletStorage = useCallback(async () => {
+    const response = await request({ type: WalletMessageType.RebuildWalletStorageRequest });
+    assertResponse(response.type === WalletMessageType.RebuildWalletStorageResponse);
+    return response.result;
+  }, []);
 
   // Get actions from Zustand store
   const storeRegisterWallet = useWalletStore(s => s.registerWallet);
@@ -416,6 +426,9 @@ export const [MidenContextProvider, useMidenContext] = constate(() => {
     locked,
     ready,
     hydrated: isInitialized,
+    storageUnavailable: Boolean(storedStorageFailure || backendStorageUnavailable),
+    storageFailure: backendStorageFailure || storedStorageFailure || undefined,
+    rebuildWalletStorage,
 
     // Misc
     confirmation,
@@ -496,8 +509,8 @@ export async function switchGuardianSignatureScheme(accountPublicKey: string, re
   return response.transactionId;
 }
 
-export async function request<T extends WalletRequest>(req: T) {
-  const res = await getIntercom().request(req);
+export async function request<T extends WalletRequest>(req: T, options?: IntercomRequestOptions) {
+  const res = await getIntercom().request(req, options);
   assertResponse('type' in res);
   return res as WalletResponse;
 }

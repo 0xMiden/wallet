@@ -4,7 +4,12 @@ import {
   putToStorage,
   type StorageChangeSubscription
 } from 'lib/miden/front/storage';
-import { getEffectiveNetworkName, getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
+import { setMidenNameDeployment } from 'lib/miden/name/deployment';
+import {
+  getEffectiveNetworkName,
+  getEffectiveRpcUrl,
+  subscribeEffectiveEndpoints
+} from 'lib/miden-chain/effective-endpoints';
 import { setDocumentGuardians } from 'lib/miden-chain/guardian-registry';
 import type { BoundedJsonFailure } from 'lib/remote-json';
 import { backoffDelay, foregroundThreshold, isCheckDue } from 'lib/versioned-document';
@@ -31,6 +36,7 @@ import type { BridgeConfig } from './schema';
 import {
   bridgeConfigCacheKey,
   fetchAndStoreBridgeConfig,
+  hasPublishedBridgeConfig,
   readStoredBridgeConfig,
   type StoredBridgeConfig
 } from './source';
@@ -65,9 +71,11 @@ interface NetworkState {
   network: string;
   hydration: Promise<void> | null;
   hydrated: boolean;
-  refreshing: Promise<void> | null;
+  refreshing: Promise<boolean> | null;
   stored: StoredBridgeConfig | null;
   derived: DerivedBridgeConfig | null;
+  // Newest raw document version whose name section this realm applied.
+  publishedNameVersion: number | null;
   lastFetch: BridgeConfigSnapshot['lastFetch'];
   // A refresh has settled, so a missing document is an answer rather than a wait.
   attempted: boolean;
@@ -75,6 +83,10 @@ interface NetworkState {
   checkedAt: number;
   // Consecutive failed fetches.
   failures: number;
+  // Consecutive failed on-demand readiness checks and when the last one settled (separate from cold startup fetches).
+  onDemandFailures: number;
+  onDemandFailedAt: number;
+  lastFailedRefresh: Promise<boolean> | null;
   // The unavailable reason last logged per feature, so each change is logged once.
   logged: Partial<Record<BridgeFeature, string>>;
   subscriptions: StorageChangeSubscription[];
@@ -91,6 +103,31 @@ let timer: ReturnType<typeof setTimeout> | undefined;
 let schedulerInstalled = false;
 let startupGeo: GeoLookup | undefined;
 let startupEligibility: Promise<GeoLookup> | undefined;
+let stopStartupRecovery: (() => void) | undefined;
+
+const BACKEND_ELIGIBILITY_TTL_MS = 5 * 60_000;
+export interface PerpsBackendEligibilityResult {
+  allowed: boolean;
+  decision?: FeatureEligibility;
+  reason?: string;
+}
+
+type RawBackendEligibilityResult = { ok: true; decision: FeatureEligibility } | { ok: false; reason: string };
+
+const backendEligibilityCache = new Map<
+  string,
+  {
+    version: number;
+    fetchedAt: number;
+    result: RawBackendEligibilityResult;
+  }
+>();
+const backendEligibilityInFlight = new Map<
+  string,
+  { token: number; version: number | undefined; promise: Promise<RawBackendEligibilityResult> }
+>();
+let backendEligibilityRequestToken = 0;
+const backendEligibilityLatestTokenByNetwork = new Map<string, number>();
 
 const errorMessage = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
@@ -104,10 +141,14 @@ function stateFor(network: string): NetworkState {
     refreshing: null,
     stored: null,
     derived: null,
+    publishedNameVersion: null,
     lastFetch: null,
     attempted: false,
     checkedAt: 0,
     failures: 0,
+    onDemandFailures: 0,
+    onDemandFailedAt: 0,
+    lastFailedRefresh: null,
     logged: {},
     subscriptions: [],
     snapshot: {
@@ -137,6 +178,14 @@ function logUnavailable(state: NetworkState): void {
   }
 }
 
+// The newest raw document's name section, disabled or omitted included. A version below the one already applied
+// leaves that section in place. Any other version is recorded and then applied, so the same version may reapply it.
+function publishName(state: NetworkState, version: number, section: BridgeConfig['midenName']): void {
+  if (state.publishedNameVersion !== null && version < state.publishedNameVersion) return;
+  state.publishedNameVersion = version;
+  setMidenNameDeployment(state.network, section);
+}
+
 function publish(state: NetworkState): void {
   state.snapshot = {
     network: state.network,
@@ -150,14 +199,16 @@ function publish(state: NetworkState): void {
   // The Guardian operators follow the accepted document. With no document there is nothing to follow, so a list this
   // realm already took stays.
   if (state.stored) setDocumentGuardians(state.network, state.stored.config.guardians);
+  // The name section follows the newest raw document. With no document, a name whose high-water is set stays.
+  if (state.stored) publishName(state, state.stored.config.version, state.stored.config.midenName);
   logUnavailable(state);
   listeners.forEach(listener => listener());
   arm();
 }
 
-/** The current network's snapshot: the same object until something changes, as useSyncExternalStore needs. */
-export function getBridgeConfigSnapshot(): BridgeConfigSnapshot {
-  return stateFor(getEffectiveNetworkName()).snapshot;
+/** The network's snapshot: the same object until something changes, as useSyncExternalStore needs. */
+export function getBridgeConfigSnapshot(network: string = getEffectiveNetworkName()): BridgeConfigSnapshot {
+  return stateFor(network).snapshot;
 }
 
 export function subscribeBridgeConfig(listener: () => void): () => void {
@@ -183,7 +234,10 @@ async function readPair(network: string): Promise<Pick<NetworkState, 'stored' | 
 }
 
 function forgetAll(): void {
-  states.forEach(state => state.subscriptions.forEach(unsubscribe => unsubscribe()));
+  states.forEach(state => {
+    state.subscriptions.forEach(unsubscribe => unsubscribe());
+    setMidenNameDeployment(state.network, undefined);
+  });
   states.clear();
   clearTimer();
   listeners.forEach(listener => listener());
@@ -210,13 +264,15 @@ function hydrate(state: NetworkState): Promise<void> {
   return state.hydration;
 }
 
-// Another realm's commit. Its document is taken only together with its own derivation, and only when it is newer
+// Another realm's commit. The name section follows the newest raw document before derivation arrives and the bridge
+// snapshot still waits. Its document is taken only together with its own derivation, and only when it is newer
 // than this realm's; a document whose derivation has not landed yet waits for it. Values this realm read for the same
 // version are kept as a re-derivation here keeps them. A removal is ignored: the document is network configuration,
 // not wallet data, and the copy in memory stays valid until a newer version replaces it.
 async function rehydrate(state: NetworkState): Promise<void> {
   await state.hydration;
   const { stored, derived } = await readPair(state.network);
+  if (stored) publishName(state, stored.config.version, stored.config.midenName);
   if (!stored || !derived) return;
   const current = state.stored;
   if (current && stored.config.version < current.config.version) return;
@@ -329,7 +385,7 @@ function keepValuesRead(
   };
 }
 
-async function refresh(state: NetworkState): Promise<void> {
+async function refresh(state: NetworkState): Promise<boolean> {
   // The RPC of the network this refresh is for: a switch while the fetch is out must not point its reads elsewhere.
   const midenRpcUrl = getEffectiveRpcUrl();
   let fetched: StoredBridgeConfig | null = null;
@@ -349,13 +405,16 @@ async function refresh(state: NetworkState): Promise<void> {
   const target = fetched
     ? newer(fetched, state.stored)
     : newer(await readStoredBridgeConfig(state.network), state.stored);
+  if (target && states.get(state.network) === state) {
+    publishName(state, target.config.version, target.config.midenName);
+  }
   const result = target ? await derive(target.config, midenRpcUrl) : null;
   // What another realm read for this version and stored counts as read here, so storing this run never loses it.
   const storedDerived = target && result ? await readDerived(state.network, target.config.version) : null;
   // Across a switch the captured RPC need not be this network's, so the derivation is dropped, not trusted. The
   // fetched document stays stored, and this network's next check derives it: from its own fetch, or read from storage
   // when that fetch fails.
-  if (getEffectiveNetworkName() !== state.network) return;
+  if (getEffectiveNetworkName() !== state.network) return false;
   // A newer document adopted from another realm while this ran stays; the run still counts as a check.
   const superseded = state.stored !== null && target !== null && state.stored.config.version > target.config.version;
   // storedDerived is the target's own version, so only the outer call can cross a version.
@@ -381,15 +440,19 @@ async function refresh(state: NetworkState): Promise<void> {
       console.warn(`[remote-config] could not store the derived snapshot for ${state.network}:`, error)
     );
   }
+  return true;
 }
 
-function startRefresh(state: NetworkState): Promise<void> {
+function startRefresh(state: NetworkState): Promise<boolean> {
   if (!state.refreshing) {
     clearTimer();
-    state.refreshing = refresh(state).finally(() => {
-      state.refreshing = null;
-      arm();
+    const pending: Promise<boolean> = refresh(state).finally(() => {
+      if (state.refreshing === pending) {
+        state.refreshing = null;
+        arm();
+      }
     });
+    state.refreshing = pending;
   }
   return state.refreshing;
 }
@@ -400,7 +463,7 @@ function unavailableReasons(snapshot: BridgeConfigSnapshot): UnavailableReason[]
   const reasons = BRIDGE_FEATURES.flatMap(feature => {
     const availability = featureAvailability(feature, snapshot, overrides);
     if (availability.state !== 'unavailable' || availability.reason === 'pending') return [];
-    // The startup decision is made once per page and lands on its own lookup, so no document poll can change it.
+    // Eligibility has its own startup lookup and recovery, independent of document polling.
     const fromStartupDecision =
       feature === 'earnDeposit' && earnGate?.state === 'unavailable' && earnGate.reason === availability.reason;
     return fromStartupDecision ? [] : [availability.reason];
@@ -439,6 +502,14 @@ function fire(): void {
   void check('timer');
 }
 
+function settleUnconfigured(state: NetworkState): BridgeConfigSnapshot {
+  if (!state.attempted) {
+    state.attempted = true;
+    publish(state);
+  }
+  return state.snapshot;
+}
+
 // One timer per realm, for the network current when it is set; none while the document is hidden.
 function arm(): void {
   clearTimer();
@@ -450,12 +521,17 @@ function arm(): void {
     return;
   }
   if (!state.hydrated || state.refreshing) return;
+  if (!hasPublishedBridgeConfig(state.network) && !state.stored && state.attempted) return;
   timer = setTimeout(fire, Math.max(0, state.checkedAt + pollInterval(state) - Date.now()));
 }
 
 async function check(kind: 'timer' | 'foreground'): Promise<void> {
   const state = await hydrateCurrent();
   if (document.visibilityState === 'hidden') return;
+  if (!hasPublishedBridgeConfig(state.network) && !state.stored) {
+    settleUnconfigured(state);
+    return;
+  }
   const interval = pollInterval(state);
   // On open and on a return to the foreground, a healthy copy counts as stale after 15 minutes, not 60.
   const threshold = kind === 'foreground' ? foregroundThreshold(interval) : interval;
@@ -476,11 +552,18 @@ function ensureScheduler(): void {
   void check('foreground');
 }
 
-async function hydrateCurrent(): Promise<NetworkState> {
+async function hydrateNetwork(network: string): Promise<NetworkState> {
   for (;;) {
-    const state = stateFor(getEffectiveNetworkName());
+    const state = stateFor(network);
     await hydrate(state);
     // The network can change, and a test reset can forget the entry, while the read is out.
+    if (states.get(network) === state) return state;
+  }
+}
+
+async function hydrateCurrent(): Promise<NetworkState> {
+  for (;;) {
+    const state = await hydrateNetwork(getEffectiveNetworkName());
     if (state.network === getEffectiveNetworkName() && states.get(state.network) === state) return state;
   }
 }
@@ -492,6 +575,7 @@ async function hydrateCurrent(): Promise<NetworkState> {
  */
 export async function initBridgeConfig(): Promise<BridgeConfigSnapshot> {
   const state = await hydrateCurrent();
+  if (!hasPublishedBridgeConfig(state.network) && !state.stored) return settleUnconfigured(state);
   // Every realm refreshes an hour-old copy on use; the service worker, which has no scheduler, depends on it.
   if (isDue(state, state.failures > 0 ? backoffDelay(state.failures) : HEALTHY_POLL_MS)) void startRefresh(state);
   ensureScheduler();
@@ -502,6 +586,7 @@ export async function initBridgeConfig(): Promise<BridgeConfigSnapshot> {
 export async function ensureBridgeConfig(): Promise<BridgeConfigSnapshot> {
   for (;;) {
     const state = await hydrateCurrent();
+    if (!hasPublishedBridgeConfig(state.network) && !state.stored) return settleUnconfigured(state);
     if (!state.stored) await startRefresh(state);
     if (getEffectiveNetworkName() !== state.network) continue;
     ensureScheduler();
@@ -509,10 +594,84 @@ export async function ensureBridgeConfig(): Promise<BridgeConfigSnapshot> {
   }
 }
 
-/** One eligibility decision for this page lifetime. Ordinary document refreshes never repeat it. */
+/**
+ * Hydrate `network`'s stored bridge config and await a refresh when `isReady` reports missing or incomplete data.
+ * Skips the network check on networks without a published config unless a document is already stored.
+ */
+export async function ensureBridgeConfigForNetwork(
+  network: string,
+  isReady: (snapshot: BridgeConfigSnapshot) => boolean
+): Promise<BridgeConfigSnapshot> {
+  const state = await hydrateNetwork(network);
+  if (!hasPublishedBridgeConfig(network) && !state.stored) {
+    return settleUnconfigured(state);
+  }
+  if (getEffectiveNetworkName() === network) {
+    if (!isReady(state.snapshot)) {
+      let pending = state.refreshing;
+      if (!pending) {
+        if (state.onDemandFailures > 0 && !isCheckDue(state.onDemandFailedAt, backoffDelay(state.onDemandFailures))) {
+          return state.snapshot;
+        }
+        pending = startRefresh(state);
+      }
+      const completed = await pending;
+      if (completed && getEffectiveNetworkName() === network && states.get(network) === state) {
+        if (isReady(state.snapshot)) {
+          state.onDemandFailures = 0;
+          state.onDemandFailedAt = 0;
+          state.lastFailedRefresh = null;
+        } else if (state.lastFailedRefresh !== pending) {
+          state.lastFailedRefresh = pending;
+          state.onDemandFailures += 1;
+          state.onDemandFailedAt = Date.now();
+        }
+      }
+    } else {
+      state.onDemandFailures = 0;
+      state.onDemandFailedAt = 0;
+      state.lastFailedRefresh = null;
+      // Preserve initBridgeConfig's on-use staleness refresh for documentless realms (the service worker).
+      if (isDue(state, state.failures > 0 ? backoffDelay(state.failures) : HEALTHY_POLL_MS)) {
+        void startRefresh(state);
+      }
+    }
+    ensureScheduler();
+  }
+  return state.snapshot;
+}
+
+/** Keep a valid decision for the page lifetime. A failed startup may recover once when connectivity returns. */
 export function initFeatureEligibility(): Promise<GeoLookup> {
   if (startupEligibility) return startupEligibility;
+  const startupNetwork = getEffectiveNetworkName();
+  let canRecover = false;
   startupGeo = { state: 'loading' };
+
+  const recover = () => {
+    if (!navigator.onLine) return;
+    const initial = startupEligibility;
+    // A reconnect can arrive before startup finishes recording the failure.
+    void initial?.then(failed => {
+      if (startupEligibility !== initial || !canRecover || failed.state !== 'failed' || !navigator.onLine) return;
+      stopStartupRecovery?.();
+      if (getEffectiveNetworkName() !== startupNetwork) return;
+      startupEligibility = recoverStartupEligibility(startupNetwork, failed);
+    });
+  };
+
+  if (typeof window !== 'undefined') {
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') recover();
+    };
+    window.addEventListener('online', recover);
+    document.addEventListener('visibilitychange', onVisible);
+    stopStartupRecovery = () => {
+      window.removeEventListener('online', recover);
+      document.removeEventListener('visibilitychange', onVisible);
+      stopStartupRecovery = undefined;
+    };
+  }
   startupEligibility = (async (): Promise<GeoLookup> => {
     let geo: GeoLookup;
     const diagnostics: StartupEligibilityDiagnostics = {
@@ -522,6 +681,9 @@ export function initFeatureEligibility(): Promise<GeoLookup> {
     };
     const onFailure = (reason: StartupEligibilityReason, requestFailure?: BoundedJsonFailure) => {
       diagnostics.startupEligibilityReason = reason;
+      canRecover =
+        reason === 'request_failed' &&
+        (requestFailure === 'transport_error' || requestFailure === 'timeout' || requestFailure === 'body_read_error');
       const startupEligibilityRequestFailure = retainedStartupRequestFailure(reason, requestFailure);
       if (startupEligibilityRequestFailure)
         diagnostics.startupEligibilityRequestFailure = startupEligibilityRequestFailure;
@@ -535,6 +697,7 @@ export function initFeatureEligibility(): Promise<GeoLookup> {
         diagnostics.startupEligibilityReason = 'unexpected';
         decision = await lookupFeatureEligibility(snapshot.network, snapshot.config.version, { onFailure });
       }
+      if (!snapshot.config && snapshot.lastFetch?.ok === false) canRecover = true;
       if (!decision && snapshot.config) {
         const state = states.get(snapshot.network);
         if (state) {
@@ -544,17 +707,21 @@ export function initFeatureEligibility(): Promise<GeoLookup> {
             diagnostics.startupEligibilityStage = 'eligibility_retry';
             diagnostics.startupEligibilityReason = 'unexpected';
             diagnostics.startupEligibilityRetry = 'retry_failed';
+            canRecover = false;
             decision = await lookupFeatureEligibility(refreshed.network, refreshed.config.version, { onFailure });
           } else if (refreshed.lastFetch?.ok === false) {
-            diagnostics.startupEligibilityStage = 'config_refresh';
-            diagnostics.startupEligibilityReason = 'config_unavailable';
             diagnostics.startupEligibilityRetry = 'refresh_failed';
-            delete diagnostics.startupEligibilityRequestFailure;
+            if (!canRecover) {
+              diagnostics.startupEligibilityStage = 'config_refresh';
+              diagnostics.startupEligibilityReason = 'config_unavailable';
+              delete diagnostics.startupEligibilityRequestFailure;
+            }
           } else {
             diagnostics.startupEligibilityRetry = 'config_not_advanced';
           }
         }
       }
+      if (snapshot.network !== startupNetwork) canRecover = false;
       geo = decision ? { state: 'ready', ...decision } : { state: 'failed', diagnostics: { ...diagnostics } };
     } catch {
       diagnostics.startupEligibilityReason =
@@ -562,12 +729,52 @@ export function initFeatureEligibility(): Promise<GeoLookup> {
       delete diagnostics.startupEligibilityRequestFailure;
       geo = { state: 'failed', diagnostics: { ...diagnostics } };
     }
+    if (geo.state === 'ready' || !canRecover) stopStartupRecovery?.();
     startupGeo = geo;
     states.forEach(state => publish(state));
     return geo;
   })();
   states.forEach(state => publish(state));
   return startupEligibility;
+}
+
+async function recoverStartupEligibility(
+  network: string,
+  failed: Extract<GeoLookup, { state: 'failed' }>
+): Promise<GeoLookup> {
+  let networkChanged = false;
+  const stopWatchingNetwork = subscribeEffectiveEndpoints(() => {
+    if (getEffectiveNetworkName() !== network) networkChanged = true;
+  });
+  const isCurrent = () => !networkChanged && getEffectiveNetworkName() === network && startupGeo === failed;
+
+  try {
+    const state = await hydrateCurrent();
+    if (state.network !== network || !isCurrent()) return failed;
+    const pendingRefresh = state.refreshing;
+    const refreshed =
+      pendingRefresh &&
+      (await pendingRefresh.then(
+        () => state.lastFetch?.ok,
+        () => false
+      ));
+    if (!isCurrent()) return failed;
+    if (!refreshed) await startRefresh(state).catch(() => undefined);
+
+    const config = state.snapshot.config;
+    if (!config || !isCurrent()) return failed;
+    const decision = await lookupFeatureEligibility(network, config.version);
+    if (!decision || !isCurrent()) return failed;
+
+    const geo: GeoLookup = { state: 'ready', ...decision };
+    startupGeo = geo;
+    states.forEach(state => publish(state));
+    return geo;
+  } catch {
+    return failed;
+  } finally {
+    stopWatchingNetwork();
+  }
 }
 
 /** Test-only: fetches and re-derives now, awaited. */
@@ -602,6 +809,147 @@ export function _resetBridgeConfigRuntimeForTest(): void {
   holds = 0;
   if (schedulerInstalled) document.removeEventListener('visibilitychange', onVisibilityChange);
   schedulerInstalled = false;
+  stopStartupRecovery?.();
   startupGeo = undefined;
   startupEligibility = undefined;
+  backendEligibilityCache.clear();
+  backendEligibilityInFlight.clear();
+  backendEligibilityRequestToken = 0;
+  backendEligibilityLatestTokenByNetwork.clear();
+}
+
+function projectBackendEligibility(
+  raw: RawBackendEligibilityResult,
+  feature: 'perps' | 'predictions'
+): PerpsBackendEligibilityResult {
+  if (!raw.ok) return { allowed: false, reason: raw.reason };
+  const allowed = raw.decision.allowed.wallet === true && raw.decision.allowed[feature] === true;
+  return {
+    allowed,
+    decision: raw.decision,
+    ...(allowed ? {} : { reason: 'restricted' })
+  };
+}
+
+async function resolveSharedBackendEligibility(
+  options: { forceRefresh?: boolean } = {}
+): Promise<RawBackendEligibilityResult> {
+  const network = getEffectiveNetworkName();
+  const currentVersion = states.get(network)?.snapshot.config?.version;
+  const cached = backendEligibilityCache.get(network);
+  const now = Date.now();
+  if (
+    !options.forceRefresh &&
+    cached &&
+    currentVersion !== undefined &&
+    cached.version === currentVersion &&
+    now - cached.fetchedAt < BACKEND_ELIGIBILITY_TTL_MS
+  ) {
+    return cached.result;
+  }
+
+  const existing = !options.forceRefresh ? backendEligibilityInFlight.get(network) : undefined;
+  if (existing && existing.version === currentVersion) return existing.promise;
+
+  const token = ++backendEligibilityRequestToken;
+  backendEligibilityLatestTokenByNetwork.set(network, token);
+  const updateInFlightVersion = (version: number) => {
+    const entry = backendEligibilityInFlight.get(network);
+    if (entry?.token === token) {
+      entry.version = version;
+    }
+  };
+
+  let run: Promise<RawBackendEligibilityResult> | undefined;
+  run = (async (): Promise<RawBackendEligibilityResult> => {
+    try {
+      const snapshot = await ensureBridgeConfig();
+      if (snapshot.network !== network) {
+        return { ok: false, reason: 'network_mismatch' };
+      }
+      if (!snapshot.config) {
+        return { ok: false, reason: 'config_unavailable' };
+      }
+      let activeVersion = snapshot.config.version;
+      updateInFlightVersion(activeVersion);
+      let failureReason: StartupEligibilityReason | undefined;
+      let decision = await lookupFeatureEligibility(snapshot.network, activeVersion, {
+        onFailure: reason => {
+          failureReason = reason;
+        }
+      });
+      if (!decision && failureReason === 'version_mismatch') {
+        const state = states.get(snapshot.network);
+        if (state) {
+          await startRefresh(state);
+          const refreshed = state.snapshot;
+          if (refreshed.config && refreshed.config.version > activeVersion) {
+            activeVersion = refreshed.config.version;
+            updateInFlightVersion(activeVersion);
+            failureReason = undefined;
+            decision = await lookupFeatureEligibility(refreshed.network, activeVersion, {
+              onFailure: reason => {
+                failureReason = reason;
+              }
+            });
+          }
+        }
+      }
+      const latestVersion = states.get(network)?.snapshot.config?.version;
+      if (latestVersion !== undefined && latestVersion > activeVersion) {
+        activeVersion = latestVersion;
+        updateInFlightVersion(activeVersion);
+        failureReason = undefined;
+        decision = await lookupFeatureEligibility(network, activeVersion, {
+          onFailure: reason => {
+            failureReason = reason;
+          }
+        });
+      }
+      if (!decision) {
+        return { ok: false, reason: failureReason ?? 'eligibility_unavailable' };
+      }
+      const raw: RawBackendEligibilityResult = { ok: true, decision };
+      if (
+        token >= (backendEligibilityLatestTokenByNetwork.get(snapshot.network) ?? 0) &&
+        getEffectiveNetworkName() === snapshot.network
+      ) {
+        backendEligibilityCache.set(snapshot.network, {
+          version: activeVersion,
+          fetchedAt: Date.now(),
+          result: raw
+        });
+      }
+      return raw;
+    } catch {
+      return { ok: false, reason: 'unexpected' };
+    } finally {
+      if (backendEligibilityInFlight.get(network)?.token === token) {
+        backendEligibilityInFlight.delete(network);
+      }
+    }
+  })();
+
+  backendEligibilityInFlight.set(network, { token, version: currentVersion, promise: run });
+  return run;
+}
+
+/**
+ * Lazy fail-closed Service Worker eligibility check for Perps backend signing calls.
+ * Shares the 5-minute cached feature decision per network + config version with Predictions.
+ */
+export async function ensurePerpsBackendEligibility(
+  options: { forceRefresh?: boolean } = {}
+): Promise<PerpsBackendEligibilityResult> {
+  return projectBackendEligibility(await resolveSharedBackendEligibility(options), 'perps');
+}
+
+/**
+ * Lazy fail-closed Service Worker eligibility check for Predictions backend signing calls.
+ * Shares the 5-minute cached feature decision per network + config version with Perps.
+ */
+export async function ensurePredictionsBackendEligibility(
+  options: { forceRefresh?: boolean } = {}
+): Promise<PerpsBackendEligibilityResult> {
+  return projectBackendEligibility(await resolveSharedBackendEligibility(options), 'predictions');
 }

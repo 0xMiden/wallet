@@ -392,7 +392,7 @@ test.describe('Usage analytics egress', () => {
       }
     });
 
-    await test.step('visible features and explicit selections reach the sink with closed labels', async () => {
+    await test.step('feature exposure, selections and visit sources reach the sink with closed labels', async () => {
       const sidePanel = await extensionContext.newPage();
       await sidePanel.setViewportSize({ width: 360, height: 640 });
       await sidePanel.bringToFront();
@@ -415,6 +415,7 @@ test.describe('Usage analytics egress', () => {
         })
       );
       const beforeSelection = discovery().length;
+      const beforeNavigation = sink.requests.length;
       await send.click();
       await expect(sidePanel).toHaveURL(/#\/send$/);
       await expect
@@ -429,6 +430,42 @@ test.describe('Usage analytics egress', () => {
             })
           })
         );
+
+      const bottomHome = sidePanel.getByRole('navigation').getByRole('button', { name: 'Home', exact: true });
+      await sidePanel.waitForTimeout(ROUTE_DWELL_MS * 2);
+      await bottomHome.click();
+      await expect(sidePanel).toHaveURL(/#\/$/);
+
+      await sidePanel.waitForTimeout(ROUTE_DWELL_MS * 2);
+      await sidePanel.evaluate(() => window.history.back());
+      await expect(sidePanel).toHaveURL(/#\/send$/);
+
+      await sidePanel.waitForTimeout(ROUTE_DWELL_MS * 2);
+      await sidePanel.evaluate(() => window.history.pushState(null, '', '#/me'));
+      await expect(sidePanel).toHaveURL(/#\/me$/);
+
+      await sidePanel.waitForTimeout(ROUTE_DWELL_MS * 2);
+      await bottomHome.click();
+      await expect(sidePanel).toHaveURL(/#\/$/);
+
+      const visitSources = () =>
+        sink.requests
+          .slice(beforeNavigation)
+          .map(request => JSON.parse(request.body) as Record<string, unknown>)
+          .filter(envelope => String(envelope.eventName).endsWith('_visit'))
+          .map(envelope => envelope.props as Record<string, unknown>)
+          .filter(props => props.surface === 'side_panel')
+          .map(props => [props.screen, props.navSource]);
+
+      await expect.poll(visitSources).toEqual(
+        expect.arrayContaining([
+          ['send', 'home_actions'],
+          ['overview', 'bottom_nav'],
+          ['send', 'back'],
+          ['me', 'push']
+        ])
+      );
+
       await sidePanel.close();
       for (const request of received()) assertEnvelopeShape(request);
     });
@@ -536,6 +573,9 @@ const VISIT_SCREENS = [
   'funding',
   'swap',
   'earn',
+  'markets',
+  'perps',
+  'predictions',
   'explore',
   'activity',
   'me',
@@ -584,7 +624,9 @@ function assertEnvelopeShape(request: SinkRequest): void {
   const visitProps = envelope.props as Record<string, unknown>;
   expect(VISIT_SCREENS).toContain(isVisit ? visitProps.screen : VISIT_SCREENS[0]);
   expect(isVisit ? visitProps.screen : 'x').toBe(isVisit ? String(envelope.eventName).replace(/_visit$/, '') : 'x');
-  expect(['initial', 'push', 'back', 'replace', 'resume']).toContain(isVisit ? visitProps.navSource : 'initial');
+  expect(['initial', 'push', 'back', 'replace', 'resume', 'bottom_nav', 'home_actions']).toContain(
+    isVisit ? visitProps.navSource : 'initial'
+  );
   expect(['popup', 'side_panel', 'full_page', 'app']).toContain(isVisit || isDiscovery ? visitProps.surface : 'popup');
   if (isDiscovery) assertFeatureDiscoveryProps(visitProps);
   if (String(envelope.eventName).endsWith('_step')) assertTaskStepProps(String(envelope.eventName), visitProps);
@@ -596,7 +638,7 @@ function assertEnvelopeShape(request: SinkRequest): void {
 function assertTaskStepProps(eventName: string, props: Record<string, unknown>): void {
   const stepsByEvent = {
     send_step: ['select_recipient', 'select_amount', 'select_route', 'review', 'submitting'],
-    fund_step: ['connect_wallet', 'select_amount', 'select_route', 'review', 'submitting', 'status']
+    fund_step: ['select_amount', 'select_route', 'review', 'submitting', 'status']
   };
   expect(Object.keys(stepsByEvent)).toContain(eventName);
   expect(Object.keys(props).sort()).toEqual([
@@ -619,8 +661,8 @@ function assertTaskStepProps(eventName: string, props: Record<string, unknown>):
 
 function assertFeatureDiscoveryProps(visitProps: Record<string, unknown>): void {
   const featuresByEntry = {
-    bottom_nav: ['overview', 'explore', 'activity', 'me'],
-    home_actions: ['overview', 'send', 'receive', 'earn', 'swap'],
+    bottom_nav: ['overview', 'activity', 'explore', 'me'],
+    home_actions: ['overview', 'send', 'receive', 'earn', 'swap', 'markets'],
     receive_tile: ['funding']
   };
   expect(Object.keys(visitProps).sort()).toEqual(['discoveryAction', 'entryPoint', 'feature', 'network', 'surface']);

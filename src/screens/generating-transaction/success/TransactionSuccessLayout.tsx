@@ -20,6 +20,7 @@ import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availabil
 import { useWalletStore } from 'lib/store';
 
 import { TransactionHeroIcon } from '../components';
+import type { MarketDepositTransferLike } from '../helper';
 import { ArrowFill, formatConsumeAssetParts, TransactionSummaryBadge } from '../TransactionSummaryBadge';
 
 /**
@@ -40,6 +41,7 @@ export interface TransactionSuccessProps {
   txHash?: string | null;
   onDoneClick: () => void;
   onViewExplorer?: () => void;
+  marketDepositTransfer?: MarketDepositTransferLike;
 }
 
 export interface SuccessAction {
@@ -47,6 +49,7 @@ export interface SuccessAction {
   onClick: () => void;
   /** Defaults to `Primary`. */
   variant?: ButtonVariant;
+  testId?: string;
 }
 
 export interface ReceiptRow {
@@ -60,6 +63,8 @@ export interface ReceiptRow {
   actionLabel?: string;
   /** Type override for the value, for one that must be set smaller than the row's `text-value`. */
   valueClassName?: string;
+  /** The token an amount row is in: its logo is drawn before the value (`DetailRow`'s `token`). */
+  token?: { faucetId: string | undefined };
 }
 
 /**
@@ -134,7 +139,7 @@ export const SuccessAmountBlock: FC<{ amountText?: ReactNode; subline?: ReactNod
 
   return (
     <div className="mt-4 flex w-full flex-col items-center">
-      <div className="font-heading text-center text-3xl font-bold leading-none text-pure-black">{amountText}</div>
+      <div className="font-heading text-center text-3xl font-bold leading-none text-ink">{amountText}</div>
       {subline}
     </div>
   );
@@ -163,30 +168,23 @@ export const SuccessSummaryPill: FC<{
   <TransactionSummaryBadge lhs={lhs} rhs={rhs} separator={separator} fillForArrow={fillForArrow} className="mt-1" />
 );
 
-/** Key/value receipt rows, as the shared compact details card. Renders nothing when there are no rows.
- *  `surface="outline"` draws it on the page with a hairline edge, set in Nunito (the earn flow's). */
 /**
- * A receipt's rows: an outlined card with every row stacked, its label above its value on the left
+ * A receipt's rows, flat on the page with a hairline under each, every row stacked, its label above its value on the left
  * edge, so a full address and a short amount line up the same way. Labels are Nunito semibold and
  * values extrabold.
  */
 export const ReceiptRows: FC<{
   rows: ReceiptRow[];
-  surface?: 'fill' | 'outline';
   /** `heading` sets the labels in Nunito semibold, as the review card before it does. */
   face?: 'sans' | 'heading';
   className?: string;
-}> = ({ rows, surface = 'outline', face = 'heading', className }) => {
+}> = ({ rows, face = 'heading', className }) => {
   if (rows.length === 0) return null;
 
   return (
-    <DetailCard
-      surface={surface}
-      face={face}
-      className={classNames('tx-stage-list w-full', surface === 'outline' && 'face-heading', className)}
-    >
+    <DetailCard face={face} className={classNames('w-full face-heading', className)} listClassName="tx-stage-list">
       {rows.map(row => (
-        <DetailRow key={row.label} label={row.label} sub={row.subValue} stacked>
+        <DetailRow key={row.label} label={row.label} sub={row.subValue} token={row.token} stacked>
           {row.onClick ? (
             <button
               type="button"
@@ -216,17 +214,36 @@ const FooterAction: FC<{ action: SuccessAction; accent: FlowAccent }> = ({ actio
     accent={accent}
     title={action.label}
     onClick={action.onClick}
+    data-testid={action.testId}
     className="w-full max-w-none"
   />
 );
 
+export interface SuccessSummary {
+  visual: ReactNode;
+  eyebrow: string;
+  amount: ReactNode;
+  caption?: ReactNode;
+}
+
+// The Activity detail's receive hero type scale (HistoryDetails), so a receipt and its Activity page match.
+const SUMMARY_EYEBROW_CLASS = 'mt-2 text-center font-heading text-[20px] font-extrabold leading-tight text-muted';
+const SUMMARY_HEADLINE_CLASS = 'max-w-full truncate text-center text-hero-value leading-tight text-ink';
+
 export interface TransactionSuccessLayoutProps {
+  /** Optional `data-testid` on the outer layout container. */
+  testId?: string;
   /** Header-bar title (e.g. "Success!"). */
   headerTitle: string;
   /** Large centered title (e.g. "Transaction Complete!"). */
   title: string;
   /** Custom hero artwork; defaults to the green check circle. */
   hero?: ReactNode;
+  /**
+   * The Activity detail's hero in place of the check and title: the token with its direction mark, a grey
+   * line ("You received"), the amount and its USD line, then the same rule the detail page draws.
+   */
+  summary?: SuccessSummary;
   /**
    * The flow this receipt closes, so its CTA matches the pages that led here
    * (design-system.md, "Action colours"). Derive it with `accentForTransactionType`.
@@ -249,9 +266,11 @@ export interface TransactionSuccessLayoutProps {
 }
 
 export const TransactionSuccessLayout: FC<TransactionSuccessLayoutProps> = ({
+  testId,
   headerTitle,
   title,
   hero,
+  summary,
   accent = 'brand',
   children,
   footerDescription,
@@ -289,7 +308,7 @@ export const TransactionSuccessLayout: FC<TransactionSuccessLayoutProps> = ({
   const actions = ordered.map(action => <FooterAction key={action.label} action={action} accent={accent} />);
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-app-bg text-ink">
+    <div data-testid={testId} className="flex min-h-0 flex-1 flex-col overflow-hidden bg-app-bg text-ink">
       {/* The receipt replaces Processing in place, so it keeps the same frame: close top right, a
           title where Processing's was, the hero and heading below, the CTAs pinned to the bottom.
           Only the body scrolls on a short popup, so the CTAs stay reachable (#463). */}
@@ -300,7 +319,7 @@ export const TransactionSuccessLayout: FC<TransactionSuccessLayoutProps> = ({
         footer={
           <div className="flex w-full flex-col items-center gap-3">
             {footerDescription && (
-              <p className="text-center font-heading text-sm font-semibold text-gray">{footerDescription}</p>
+              <p className="text-center font-heading text-sm font-semibold text-muted">{footerDescription}</p>
             )}
             {actions}
           </div>
@@ -309,7 +328,19 @@ export const TransactionSuccessLayout: FC<TransactionSuccessLayoutProps> = ({
         <section className="tx-stage-rise flex w-full flex-col items-center pt-6">
           {/* The moment's heading and the focus target on the view change, so the outcome is
               announced. `tabIndex={-1}` makes it focusable without joining the tab order. */}
-          <Hero visual={hero ?? <SuccessHero />} name={title} nameRef={titleRef} nameProps={{ tabIndex: -1 }} />
+          {summary ? (
+            <div className="flex w-full flex-col items-center" data-testid="success-summary">
+              {summary.visual}
+              <h2 ref={titleRef} tabIndex={-1} className="flex max-w-full flex-col items-center outline-none">
+                <span className={SUMMARY_EYEBROW_CLASS}>{summary.eyebrow}</span>
+                <span className={SUMMARY_HEADLINE_CLASS}>{summary.amount}</span>
+              </h2>
+              {summary.caption && <div className="-mt-0.5">{summary.caption}</div>}
+              <div className="mt-5 h-1 w-full shrink-0 rounded-full bg-fill" />
+            </div>
+          ) : (
+            <Hero visual={hero ?? <SuccessHero />} name={title} nameRef={titleRef} nameProps={{ tabIndex: -1 }} />
+          )}
 
           {children}
         </section>

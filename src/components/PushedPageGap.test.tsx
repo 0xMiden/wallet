@@ -64,7 +64,7 @@ it('opens a sub-page and a flow page the same distance under the rule', () => {
   );
 
   // The header owns the whole gap, and nothing between it and the content adds to it.
-  expect(subPageGap.ruleBottom).toEqual(['mb-2']);
+  expect(subPageGap.ruleBottom).toEqual(['mb-3']);
   expect(subPageGap.added).toEqual([]);
   expect(gapUnderRule(flowPage, 'content')).toEqual(subPageGap);
 });

@@ -12,7 +12,7 @@ const mockJsDeleteHotKey = jest.fn();
 const mockJsRevealHotKey = jest.fn();
 jest.mock('./jsFallback', () => ({
   generateHotKey: (...args: unknown[]) => mockJsGenerateHotKey(...args),
-  signHotDigest: (ciphertext: string, wordHex: string) => mockJsSignHotDigest(ciphertext, wordHex),
+  signHotDigest: (...args: unknown[]) => mockJsSignHotDigest(...args),
   deleteHotKey: (ciphertext: string) => mockJsDeleteHotKey(ciphertext),
   revealHotKey: (ciphertext: string) => mockJsRevealHotKey(ciphertext)
 }));
@@ -23,7 +23,7 @@ const mockNativeDeleteHotKey = jest.fn();
 const mockNativeRevealHotKey = jest.fn();
 jest.mock('./nativePlugin', () => ({
   generateHotKey: (...args: unknown[]) => mockNativeGenerateHotKey(...args),
-  signHotDigest: (ciphertext: string, wordHex: string) => mockNativeSignHotDigest(ciphertext, wordHex),
+  signHotDigest: (...args: unknown[]) => mockNativeSignHotDigest(...args),
   deleteHotKey: (ciphertext: string) => mockNativeDeleteHotKey(ciphertext),
   revealHotKey: (ciphertext: string) => mockNativeRevealHotKey(ciphertext)
 }));
@@ -273,5 +273,80 @@ describe('secure-hot-key facade', () => {
     await expect(secureHotKey.signHotDigest('js-ciphertext', '0xword')).rejects.toBe(error);
 
     expect(mockReportHotKeyHardwareFailure).not.toHaveBeenCalled();
+  });
+
+  it('applies wrapJs only to jsFallback signing (never nativePlugin or failure reporting) and forwards wrapWasm on generateHotKey', async () => {
+    const events: string[] = [];
+    const wrapJs = jest.fn(async <T>(op: () => Promise<T>) => {
+      events.push('wrapJs:enter');
+      try {
+        return await op();
+      } finally {
+        events.push('wrapJs:exit');
+      }
+    });
+    const wrapWasm = jest.fn(async <T>(op: () => Promise<T>) => {
+      events.push('wrapWasm:enter');
+      try {
+        return await op();
+      } finally {
+        events.push('wrapWasm:exit');
+      }
+    });
+
+    mockIsMobile.mockReturnValue(true);
+    mockNativeSignHotDigest.mockImplementationOnce(async () => {
+      events.push('native:sign');
+      return '0xnative-sig';
+    });
+    await expect(Reflect.apply(secureHotKey.signHotDigest, undefined, ['se:blob', '0xword', wrapJs])).resolves.toBe(
+      '0xnative-sig'
+    );
+    expect(wrapJs).not.toHaveBeenCalled();
+    expect(events).toEqual(['native:sign']);
+
+    events.length = 0;
+    mockJsSignHotDigest.mockImplementationOnce(async () => {
+      events.push('js:sign');
+      return '0xjs-sig';
+    });
+    await expect(Reflect.apply(secureHotKey.signHotDigest, undefined, ['010203', '0xword', wrapJs])).resolves.toBe(
+      '0xjs-sig'
+    );
+    expect(wrapJs).toHaveBeenCalledTimes(1);
+    expect(events).toEqual(['wrapJs:enter', 'js:sign', 'wrapJs:exit']);
+
+    // Native failure reporting runs outside wrapJs when nativePlugin rejects, and generateHotKey forwards wrapWasm.
+    events.length = 0;
+    mockNativeSignHotDigest.mockRejectedValueOnce(new Error('native boom'));
+    mockReportHotKeyHardwareFailure.mockImplementationOnce(async () => {
+      events.push('report');
+    });
+    await expect(Reflect.apply(secureHotKey.signHotDigest, undefined, ['se:blob', '0xword', wrapJs])).rejects.toThrow(
+      'native boom'
+    );
+    expect(wrapJs).toHaveBeenCalledTimes(1);
+    expect(events).toEqual(['report']);
+
+    mockIsMobile.mockReturnValue(false);
+    mockJsGenerateHotKey.mockResolvedValueOnce({ ciphertext: 'js', publicKeyHex: 'pub', commitmentHex: 'comm' });
+    await Reflect.apply(secureHotKey.generateHotKey, undefined, ['ecdsa', wrapWasm]);
+    expect(wrapWasm).toHaveBeenCalledTimes(1);
+
+    mockIsMobile.mockReturnValue(true);
+    mockNativeGenerateHotKey.mockResolvedValueOnce({
+      ciphertext: 'se:blob',
+      publicKeyHex: 'pub',
+      commitmentHex: 'comm'
+    });
+    await Reflect.apply(secureHotKey.generateHotKey, undefined, ['ecdsa', wrapWasm]);
+    expect(mockNativeGenerateHotKey).toHaveBeenLastCalledWith('ecdsa', wrapWasm);
+
+    mockNativeGenerateHotKey.mockRejectedValueOnce(
+      Object.assign(new Error('Secure hardware unavailable'), { code: 'HARDWARE_UNAVAILABLE' })
+    );
+    mockJsGenerateHotKey.mockResolvedValueOnce({ ciphertext: 'js-fb', publicKeyHex: 'pub', commitmentHex: 'comm' });
+    await Reflect.apply(secureHotKey.generateHotKey, undefined, ['ecdsa', wrapWasm]);
+    expect(wrapWasm).toHaveBeenCalledTimes(2);
   });
 });

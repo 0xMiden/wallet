@@ -114,8 +114,8 @@ beforeEach(() => {
       // The slot's own dip scales the bubble about the slot's centre.
       const slot = this.parentElement?.style;
       const scale = Number(/scale\(([^)]+)\)/.exec(slot?.transform ?? '')?.[1] ?? 1);
-      const centre = ROW_LEFT + parseFloat(slot?.left ?? '0') + 28 + bubbleShift;
-      return rect(centre - 28 * scale, 24 - 20 * scale, 56 * scale, 40 * scale);
+      const centre = ROW_LEFT + parseFloat(slot?.left ?? '0') + 32 + bubbleShift;
+      return rect(centre - 32 * scale, 24 - 24 * scale, 64 * scale, 48 * scale);
     }
     return rect(0, 0, 0, 0);
   });
@@ -205,7 +205,7 @@ describe('BottomNav — exports & structure', () => {
 });
 
 describe('BottomNav — sizing shared with the action bar', () => {
-  it('draws a 64 x 48 tab (a 56 x 40 highlight plus 4px) with a 24px icon', () => {
+  it('draws a 64 x 48 tab with a 24px icon', () => {
     renderNav();
 
     for (const label of ['Home', 'Activity', 'Settings']) {
@@ -214,7 +214,7 @@ describe('BottomNav — sizing shared with the action bar', () => {
     }
   });
 
-  it('draws one raised bubble in the tab row, at the active tab inset by 4px, under the icons', () => {
+  it('draws one raised bubble in the tab row, filling the active tab, under the icons', () => {
     const { container } = renderNav({ activeId: 'activity' });
 
     const bubble = bubbleOf(container)!;
@@ -227,7 +227,7 @@ describe('BottomNav — sizing shared with the action bar', () => {
     expect(slot).toHaveClass('absolute', 'pointer-events-none');
     expect(slot.parentElement).toHaveClass('relative');
     expect(getTab('Activity')).toHaveClass('relative');
-    expect(slot.style).toMatchObject({ left: `${TAB_STEP + 4}px`, top: '4px', width: '56px', height: '40px' });
+    expect(slot.style).toMatchObject({ left: `${TAB_STEP}px`, top: '0px', width: '64px', height: '48px' });
   });
 
   it('sinks the bubble while the active tab is held, and only the active tab', () => {
@@ -287,7 +287,7 @@ describe('BottomNav — motion', () => {
     const slides = playedOn(bubble);
     expect(slides).toHaveLength(1);
     // Placed at the new tab, then drawn back over the old one: home's left minus settings' left.
-    expect(bubble.parentElement!.style.left).toBe(`${2 * TAB_STEP + 4}px`);
+    expect(bubble.parentElement!.style.left).toBe(`${2 * TAB_STEP}px`);
     expect(slides[0]!.keyframes[0]).toMatchObject({ transform: `translate(${-2 * TAB_STEP}px, 0px)`, offset: 0 });
     expect(slides[0]!.keyframes.at(-1)).toMatchObject({ transform: 'none', offset: 1 });
     expect(slides[0]!.options).toEqual({
@@ -311,7 +311,7 @@ describe('BottomNav — motion', () => {
     expect(playedOn(bubble)).toEqual([slide]);
     expect(slide!.cancel).not.toHaveBeenCalled();
     expect(playedOn(bubble.parentElement)).toHaveLength(0);
-    expect(bubble.parentElement!.style.left).toBe(`${2 * TAB_STEP + 4}px`);
+    expect(bubble.parentElement!.style.left).toBe(`${2 * TAB_STEP}px`);
   });
 
   it('catches a running slide where it is drawn and goes on from there', () => {
@@ -471,7 +471,7 @@ describe('BottomNav — motion', () => {
     fireEvent.pointerUp(getTab('Settings'));
 
     expect(played).toHaveLength(0);
-    expect(bubbleOf(container)!.parentElement!.style.left).toBe(`${2 * TAB_STEP + 4}px`);
+    expect(bubbleOf(container)!.parentElement!.style.left).toBe(`${2 * TAB_STEP}px`);
   });
 
   it('cancels its running animations on unmount', () => {
@@ -577,27 +577,25 @@ describe('BottomNav — four destinations', () => {
     expect(buttons.filter(b => b.hasAttribute('aria-current'))).toEqual([getTab('Settings')]);
   });
 
-  it('fades mobile labels without changing the buttons or the active highlight', () => {
+  it('draws no labels in any presentation and keeps the buttons and the active highlight', () => {
     const onChange = jest.fn();
     const { container, rerender } = render(
       <BottomNav items={fourItems} activeId="activity" onChange={onChange} presentation="expanded" />
     );
     const activity = getTab('Activity');
     const highlight = bubbleOf(container);
-    expect(screen.getByText('Activity')).not.toHaveClass('opacity-0');
+    expect(screen.queryByText('Activity')).toBeNull();
     const nav = screen.getByRole('navigation');
     const opaqueFallback = ['contrast-more:bg-app-bg', '[@media(prefers-reduced-transparency:reduce)]:bg-app-bg'];
     expect(nav).toHaveClass('p-1', ...opaqueFallback);
     expect(nav).not.toHaveClass('p-0.5');
     expect(nav).not.toHaveClass('mt-1');
-    expect(iconOf(activity)).toHaveClass('-translate-y-1.5');
 
     rerender(<BottomNav items={fourItems} activeId="activity" onChange={onChange} presentation="condensed" />);
 
     expect(nav).toHaveClass('p-0.5', 'mt-1', ...opaqueFallback);
     for (const className of ['p-1', 'mb-1', 'my-1']) expect(nav).not.toHaveClass(className);
-    expect(iconOf(activity)).not.toHaveClass('-translate-y-1.5');
-    expect(screen.getByText('Activity')).toHaveClass('opacity-0');
+    expect(screen.queryByText('Activity')).toBeNull();
     expect(getTab('Activity')).toBe(activity);
     expect(activity).toHaveClass('h-12', 'w-16');
     expect(activity).toHaveAttribute('aria-current', 'page');
@@ -611,7 +609,6 @@ describe('BottomNav — four destinations', () => {
       expect(nav).not.toHaveClass(className);
     }
     expect(iconOf(getTab('Activity'))).not.toHaveClass('-translate-y-1.5');
-    expect(iconOf(getTab('Activity'))).not.toHaveClass('motion-safe:transition-transform');
     expect(screen.queryByText('Activity')).toBeNull();
   });
 });
@@ -641,7 +638,7 @@ describe('BottomNav — selection behaviour', () => {
 
     fireEvent.click(getTab('Settings'));
 
-    expect(bubbleOf(container)!.parentElement!.style.left).toBe('4px');
+    expect(bubbleOf(container)!.parentElement!.style.left).toBe('0px');
     expect(playedOn(bubbleOf(container))).toHaveLength(0);
   });
 
@@ -651,5 +648,53 @@ describe('BottomNav — selection behaviour', () => {
     fireEvent.click(getTab('Settings'));
 
     expect(hapticSelection).not.toHaveBeenCalled();
+  });
+});
+
+describe('BottomNav — 5-tab layout & ResizeObserver alignment', () => {
+  const fiveItems: BottomNavItem[] = [
+    { id: 'home', label: 'Home', icon: <svg /> },
+    { id: 'perps', label: 'Perps', icon: <svg data-testid="perps-icon" /> },
+    { id: 'explore', label: 'Explore', icon: <svg /> },
+    { id: 'activity', label: 'Activity', icon: <svg /> },
+    { id: 'settings', label: 'Settings', icon: <svg /> }
+  ];
+
+  it('shrinks tab width responsively to fit 5 tabs comfortably on 360px and narrower frames', () => {
+    render(<BottomNav items={fiveItems} activeId="perps" onChange={jest.fn()} />);
+
+    const perps = getTab('Perps');
+    expect(perps).toHaveClass('h-12', 'w-15', 'max-[359px]:w-14');
+    expect(perps).not.toHaveClass('w-16');
+  });
+
+  it('observes container resizes and disconnects ResizeObserver on unmount', () => {
+    const observe = jest.fn();
+    const disconnect = jest.fn();
+    let triggerResize: (() => void) | undefined;
+    const prevResizeObserver = globalThis.ResizeObserver;
+    globalThis.ResizeObserver = jest.fn(cb => {
+      triggerResize = () => cb([], {} as ResizeObserver);
+      return { observe, disconnect };
+    }) as unknown as typeof ResizeObserver;
+
+    try {
+      const { container, unmount } = render(<BottomNav items={fiveItems} activeId="home" onChange={jest.fn()} />);
+      expect(observe).toHaveBeenCalled();
+      const slot = bubbleOf(container)!.parentElement!;
+      expect(slot.style.left).toBe('0px');
+
+      const homeTab = getTab('Home');
+      Object.defineProperty(homeTab, 'offsetLeft', { configurable: true, value: 12 });
+      Object.defineProperty(homeTab, 'offsetWidth', { configurable: true, value: 60 });
+      triggerResize?.();
+      expect(slot.style.left).toBe('12px');
+      expect(slot.style.width).toBe('60px');
+
+      unmount();
+      expect(disconnect).toHaveBeenCalled();
+    } finally {
+      globalThis.ResizeObserver = prevResizeObserver;
+    }
   });
 });

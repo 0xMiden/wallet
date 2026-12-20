@@ -92,6 +92,8 @@ import { WasmClientPoisonedError } from '../sdk/wasm-client-poison';
 // `advice_map.write_into(target)`, so the extended advice map holding the hot/cold/
 // guardian co-signatures survives serialize; verified end-to-end at the WASM level in
 // the flag-flip guardian E2E, structurally here).
+jest.mock('../back/storage-recovery', () => ({ retainWalletTransfer: jest.fn(async () => {}) }));
+
 jest.mock('../sdk/test-guardian-authorization', () => ({
   authorizeTestGuardianRequest: jest.fn(async () => undefined),
   assertTestGuardianRequestAuthorization: jest.fn(async () => undefined)
@@ -814,6 +816,32 @@ describe('Guardian name registration routing', () => {
 });
 
 describe('actual Guardian request authorization boundary', () => {
+  it.each([false, true])('blocks Guardian writes in a read-only E2E build (offscreen=%s)', async offscreen => {
+    const environment = jest.replaceProperty(process, 'env', {
+      ...process.env,
+      MIDEN_E2E_TEST: 'true',
+      MIDEN_E2E_NO_TRANSACTIONS: 'true',
+      MIDEN_USE_OFFSCREEN_CLIENT: String(offscreen)
+    });
+    try {
+      const row = { type: 'send', secondaryAccountId: 'r', faucetId: 'f', amount: '1' };
+      const { inline } = arrange('read-only-guardian', row);
+      const result = await generateTransaction(
+        buildTx('read-only-guardian', row) as never,
+        signCallback,
+        false,
+        provider as never
+      ).catch(error => error);
+
+      expect(inline.__executeRequest).not.toHaveBeenCalled();
+      expect(inline.__submit).not.toHaveBeenCalled();
+      expect(mockDispatchGuardianPipeline).not.toHaveBeenCalled();
+      expect(result).toEqual(new Error('Transactions are disabled in this E2E build'));
+    } finally {
+      environment.restore();
+    }
+  });
+
   const nativeCases = [
     ...valueMovingCases().filter(item => item.type !== 'execute'),
     {

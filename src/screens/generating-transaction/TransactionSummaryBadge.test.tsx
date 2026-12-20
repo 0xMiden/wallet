@@ -199,7 +199,7 @@ describe('TransactionSummaryBadge component', () => {
   it.each<[ArrowFill, string]>([
     ['#BA839F', '#191919'],
     ['var(--action-swap)', 'var(--accent-swap-on)'],
-    ['#777487', '#ffffff']
+    ['var(--tx-bridge)', '#ffffff']
   ])('strokes the arrow on a %s fill in the ink derived from it', async (fillForArrow, ink) => {
     const { container, root } = await renderInto(
       <TransactionSummaryBadge lhs="a" rhs="b" fillForArrow={fillForArrow} />
@@ -269,6 +269,77 @@ describe('useTransactionSummaryBadgeContent', () => {
     });
     return { container, root };
   };
+
+  it('prefers Perps and Predictions deposit summaries over the NEAR Intents 1Click pill', async () => {
+    const perps = await renderProbe(
+      baseTransaction({
+        type: 'bridged-send',
+        amount: 50_000_000n,
+        extraInputs: {
+          provider: 'near-intents',
+          oneClick: nearIntentsTracking,
+          marketDeposit: {
+            venue: 'perps',
+            transferId: 'perps-1',
+            burnerIndex: 0,
+            burnerAddress: '0x1111111111111111111111111111111111111111',
+            rail: 'near-intents',
+            amountUsd: '50'
+          }
+        }
+      })
+    );
+    expect(perps.container.querySelector('[data-testid="lhs"]')?.textContent).toBe('50 USDCx');
+    expect(perps.container.textContent).toContain('Perps');
+    expect(perps.container.textContent).not.toContain('1600 USDC');
+    expect(perps.container.querySelector('rect')?.style.fill).toBe('var(--accent-perps)');
+    act(() => perps.root.unmount());
+
+    const preds = await renderProbe(
+      baseTransaction({
+        type: 'bridged-send',
+        amount: 25_000_000n,
+        extraInputs: {
+          provider: 'usdcx',
+          oneClick: nearIntentsTracking,
+          marketDeposit: {
+            venue: 'predictions',
+            transferId: 'pred-1',
+            burnerIndex: 0,
+            burnerAddress: '0x2222222222222222222222222222222222222222',
+            rail: 'usdcx-cctp',
+            amountUsd: '25'
+          }
+        }
+      })
+    );
+    expect(preds.container.querySelector('[data-testid="lhs"]')?.textContent).toBe('25 USDCx');
+    expect(preds.container.textContent).toContain('Predictions');
+    expect(preds.container.querySelector('rect')?.style.fill).toBe('var(--accent-predictions)');
+    act(() => preds.root.unmount());
+
+    mockFormatAmount.mockClear();
+    const grouped = await renderProbe(
+      baseTransaction({
+        type: 'bridged-send',
+        amount: 1_000_500_000n,
+        extraInputs: {
+          provider: 'near-intents',
+          marketDeposit: {
+            venue: 'perps',
+            transferId: 'perps-grouped',
+            burnerIndex: 0,
+            burnerAddress: '0x1111111111111111111111111111111111111111',
+            rail: 'near-intents',
+            amountUsd: '1000.5'
+          }
+        }
+      })
+    );
+    expect(grouped.container.querySelector('[data-testid="lhs"]')?.textContent).toBe('1,000.5 USDCx');
+    expect(mockFormatAmount).toHaveBeenCalledWith('1000.5', expect.objectContaining({ formatting: 'exact' }));
+    act(() => grouped.root.unmount());
+  });
 
   it('returns undefined when there is no transaction', async () => {
     const { container, root } = await renderProbe(undefined);
@@ -368,7 +439,7 @@ describe('useTransactionSummaryBadgeContent', () => {
         extraInputs: { bridgeIn: { provider: 'agglayer' } }
       })
     );
-    expect(container.querySelector('rect')?.style.fill).toBe('#777487');
+    expect(container.querySelector('rect')?.style.fill).toBe('var(--tx-bridge)');
     act(() => root.unmount());
   });
 
@@ -534,7 +605,7 @@ describe('useTransactionSummaryBadgeContent', () => {
     expect(container.textContent).toContain('1600 USDC');
     expect(container.textContent).not.toContain('Unknown');
     expect(container.textContent).not.toContain('mm1deposit');
-    expect(container.querySelector('rect')?.style.fill).toBe('#777487');
+    expect(container.querySelector('rect')?.style.fill).toBe('var(--tx-bridge)');
     act(() => root.unmount());
   });
 
@@ -836,7 +907,7 @@ describe('the badge paints no activity hue of its own', () => {
   });
 
   it('keeps only the allowed fill spellings and inks in the arrow-ink table', () => {
-    expect([...new Set(hexIn(table))].sort()).toEqual(['#191919', '#777487', '#BA839F', '#ba839f', '#ffffff'].sort());
+    expect([...new Set(hexIn(table))].sort()).toEqual(['#191919', '#BA839F', '#ba839f', '#ffffff'].sort());
   });
 });
 

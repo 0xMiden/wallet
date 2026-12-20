@@ -1,18 +1,76 @@
 import React, { useState } from 'react';
 
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { App } from '@capacitor/app';
+import { act, createEvent, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
-import { pageSlideCovered, pageSlideDim, presets, reducedMotionTransition } from 'lib/animation';
+import { handOffSwipeBack } from 'app/layouts/swipe-back-handoff';
+import { easings, pageSlideCovered, pageSlideDim, presets, reducedMotionTransition } from 'lib/animation';
+import {
+  _resetEdgeSwipeOwnershipForTest,
+  EdgeSwipePauseProvider,
+  edgeSwipeOwnsGesture,
+  useEdgeSwipeBack,
+  useEdgeSwipePageBack,
+  useEdgeSwipePauseHost,
+  useEdgeSwipePaused,
+  usePauseParentEdgeSwipe
+} from 'lib/mobile/useEdgeSwipeBack';
 import { useHideNavbarWhileOpen } from 'lib/mobile/useHideNavbarWhileOpen';
 import { setReturningFromWebview } from 'lib/mobile/webview-state';
+import { isMobile } from 'lib/platform';
+import { WalletStatus } from 'lib/shared/types';
+import { useWalletStore } from 'lib/store';
 import { HistoryAction } from 'lib/woozie/history';
 import { LocationState, useLocation } from 'lib/woozie/location';
 
 import FullScreenPage from './FullScreenPage';
 import MobilePageLayers from './MobilePageLayers';
-import { usePageActive, usePageMountedByReturn, usePageOnScreen } from './page-active';
+import { PageActiveContext, usePageActive, usePageMountedByReturn, usePageOnScreen } from './page-active';
 
 const mockMotion: { reduce: boolean; layers: Record<string, any> } = { reduce: false, layers: {} };
+
+const mockPlatform = { ios: false };
+
+jest.mock('@capacitor/app', () => ({
+  App: {
+    addListener: jest.fn().mockResolvedValue({ remove: jest.fn() }),
+    minimizeApp: jest.fn()
+  }
+}));
+
+jest.mock('lib/platform', () => ({
+  ...jest.requireActual('lib/platform'),
+  isIOS: () => mockPlatform.ios,
+  isMobile: jest.fn(() => false),
+  isAndroid: () => false
+}));
+
+jest.mock('app/layouts/swipe-back-handoff', () => ({
+  ...jest.requireActual('app/layouts/swipe-back-handoff'),
+  handOffSwipeBack: jest.fn()
+}));
+
+const capturedBackHandlers: Array<(source?: 'edge_swipe') => boolean | void> = [];
+let lastRegisteredBackHandler: ((source?: 'edge_swipe') => boolean | void) | null = null;
+jest.mock('lib/mobile/back-handler', () => {
+  const actual = jest.requireActual<typeof import('lib/mobile/back-handler')>('lib/mobile/back-handler');
+  return {
+    ...actual,
+    registerMobileBackHandler: (
+      handler: (source?: 'edge_swipe') => boolean | void,
+      options?: import('lib/mobile/back-handler').BackHandlerOptions
+    ) => {
+      capturedBackHandlers.push(handler);
+      lastRegisteredBackHandler = handler;
+      const unregister = actual.registerMobileBackHandler(handler, options);
+      return () => {
+        const idx = capturedBackHandlers.indexOf(handler);
+        if (idx !== -1) capturedBackHandlers.splice(idx, 1);
+        unregister();
+      };
+    }
+  };
+});
 
 // A short page slide, so settle() waits a fraction of a second rather than the real 0.34 s tween.
 jest.mock('lib/animation/page-appearance', () => ({
@@ -710,4 +768,631 @@ it('keeps a slide page above a covered TabLayout root as a sibling layer, never 
   // ... but the slide page's footer is a sibling PageLayer, not a descendant of that root, so it never
   // inherits the cushion main.css declares on `[data-tab-layout]`.
   expect(container.querySelector('[data-flow-footer]')?.closest('[data-tab-layout]')).toBeNull();
+});
+
+describe('useEdgeSwipeBack', () => {
+  const WIDTH = 400;
+  const originalAnimate = HTMLElement.prototype.animate;
+  let animations: { finish: () => void; cancel: jest.Mock }[] = [];
+
+  beforeEach(() => {
+    _resetEdgeSwipeOwnershipForTest();
+    mockPlatform.ios = true;
+    animations = [];
+    jest.mocked(handOffSwipeBack).mockClear();
+    HTMLElement.prototype.animate = jest.fn(() => {
+      let finish = () => {};
+      const finished = new Promise<void>(resolve => {
+        finish = resolve;
+      });
+      const animation = { finished, finish, cancel: jest.fn() };
+      animations.push(animation);
+      return animation as unknown as Animation;
+    });
+  });
+
+  afterEach(() => {
+    _resetEdgeSwipeOwnershipForTest();
+    mockPlatform.ios = false;
+    HTMLElement.prototype.animate = originalAnimate;
+  });
+
+  function Swipeable({ onBack }: { onBack: () => void }) {
+    useEdgeSwipeBack(onBack);
+    return <div data-testid="content" />;
+  }
+
+  function tree(onBack: () => void, active: boolean) {
+    return (
+      <>
+        <div data-page-layer="/under" aria-hidden="true" />
+        <div data-page-layer="/over">
+          <PageActiveContext.Provider value={active}>
+            <Swipeable onBack={onBack} />
+          </PageActiveContext.Provider>
+        </div>
+        <div data-testid="overlay" />
+      </>
+    );
+  }
+
+  function setup() {
+    const onBack = jest.fn();
+    const view = render(tree(onBack, true));
+    const page = view.container.querySelector<HTMLElement>('[data-page-layer="/over"]')!;
+    page.getBoundingClientRect = () => ({ width: WIDTH }) as DOMRect;
+    return { ...view, onBack, page, content: screen.getByTestId('content') };
+  }
+
+  const finger = (clientX: number, identifier = 1) => ({ identifier, clientX, clientY: 100 });
+
+  type TouchKind = 'touchStart' | 'touchMove' | 'touchEnd' | 'touchCancel';
+
+  function touch(
+    kind: TouchKind,
+    target: Element,
+    timeStamp: number,
+    changed: ReturnType<typeof finger>,
+    touches = kind === 'touchEnd' || kind === 'touchCancel' ? [] : [changed]
+  ) {
+    const event = createEvent[kind](target, { touches, changedTouches: [changed] });
+    Object.defineProperty(event, 'timeStamp', { value: timeStamp });
+    fireEvent(target, event);
+  }
+
+  /** A drag from the edge to `x`, slow enough that only the distance decides. */
+  function drag(target: Element, x: number) {
+    touch('touchStart', target, 0, finger(5));
+    touch('touchMove', target, 1000, finger(x));
+  }
+
+  const finishSettle = () =>
+    act(async () => {
+      animations.forEach(animation => animation.finish());
+    });
+
+  it('goes back once for a swipe released past half the width', async () => {
+    const { content, onBack } = setup();
+    drag(content, 300);
+    touch('touchEnd', content, 1010, finger(300));
+    await finishSettle();
+    expect(onBack).toHaveBeenCalledTimes(1);
+    expect(handOffSwipeBack).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not count a flick whose speed is stale at release', async () => {
+    const { content, onBack } = setup();
+    touch('touchStart', content, 0, finger(5));
+    touch('touchMove', content, 10, finger(45));
+    touch('touchMove', content, 50, finger(155));
+    touch('touchEnd', content, 600, finger(155));
+    await finishSettle();
+    expect(onBack).not.toHaveBeenCalled();
+  });
+
+  it('glides back when the touch is cancelled past half the width', async () => {
+    const { content, onBack, page } = setup();
+    drag(content, 300);
+    touch('touchCancel', content, 1010, finger(300));
+    await finishSettle();
+    expect(onBack).not.toHaveBeenCalled();
+    expect(page.style.transform).toBe('');
+  });
+
+  it('ignores a touch that starts outside every page layer', () => {
+    const { onBack } = setup();
+    const overlay = screen.getByTestId('overlay');
+    drag(overlay, 100);
+    touch('touchEnd', overlay, 1010, finger(100));
+    expect(onBack).not.toHaveBeenCalled();
+  });
+
+  it('keeps following the first finger when a second one lands and lifts', async () => {
+    const { content, onBack, page } = setup();
+    drag(content, 100);
+    touch('touchStart', content, 1010, finger(200, 2), [finger(100), finger(200, 2)]);
+    touch('touchEnd', content, 1020, finger(200, 2), [finger(100)]);
+    expect(animations).toHaveLength(0);
+    // The other finger is listed first: the move is still read from the one that started the swipe.
+    touch('touchMove', content, 2000, finger(300), [finger(20, 2), finger(300)]);
+    expect(page.style.transform).toBe('translateX(295px)');
+    touch('touchEnd', content, 2010, finger(300));
+    await finishSettle();
+    expect(onBack).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['unmounts', 'goes off screen'])('does not go back when the page %s during the settle', async how => {
+    const { content, onBack, page, rerender, unmount } = setup();
+    drag(content, 300);
+    touch('touchEnd', content, 1010, finger(300));
+    const settling = [...animations];
+    if (how === 'unmounts') unmount();
+    else rerender(tree(onBack, false));
+    await finishSettle();
+    expect(onBack).not.toHaveBeenCalled();
+    expect(handOffSwipeBack).not.toHaveBeenCalled();
+    settling.forEach(animation => expect(animation.cancel).toHaveBeenCalled());
+    expect(page.style.transform).toBe('');
+  });
+
+  describe('with no page beneath to drag (a cold open)', () => {
+    function coldSetup() {
+      const onBack = jest.fn();
+      render(
+        <div data-page-layer="/over">
+          <PageActiveContext.Provider value>
+            <Swipeable onBack={onBack} />
+          </PageActiveContext.Provider>
+        </div>
+      );
+      return { onBack, content: screen.getByTestId('content') };
+    }
+
+    it('goes back once, on release, after the swipe travels far enough', () => {
+      const { content, onBack } = coldSetup();
+      drag(content, 100);
+      expect(onBack).not.toHaveBeenCalled();
+      touch('touchEnd', content, 1010, finger(100));
+      expect(onBack).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not go back when the system cancels the touch after it travelled far enough', () => {
+      const { content, onBack } = coldSetup();
+      drag(content, 100);
+      touch('touchCancel', content, 1010, finger(100));
+      expect(onBack).not.toHaveBeenCalled();
+    });
+
+    it('releases swipe ownership when a cold-open page unmounts mid-swipe', () => {
+      let now = 1000;
+      const nowSpy = jest.spyOn(performance, 'now').mockImplementation(() => now);
+      try {
+        const onBack = jest.fn();
+        const { unmount } = render(
+          <div data-page-layer="/over">
+            <PageActiveContext.Provider value>
+              <Swipeable onBack={onBack} />
+            </PageActiveContext.Provider>
+          </div>
+        );
+        const content = screen.getByTestId('content');
+        drag(content, 100);
+        expect(edgeSwipeOwnsGesture()).toBe(true);
+        unmount();
+        now += 600;
+        expect(edgeSwipeOwnsGesture()).toBe(false);
+        expect(onBack).not.toHaveBeenCalled();
+      } finally {
+        nowSpy.mockRestore();
+      }
+    });
+  });
+
+  it('gives the pages their own styles back when the page goes off screen mid-drag', () => {
+    const { content, onBack, page, rerender } = setup();
+    drag(content, 300);
+    expect(page.style.transform).toBe('translateX(295px)');
+    rerender(tree(onBack, false));
+    expect(page.style.transform).toBe('');
+  });
+});
+
+describe('swipe-back handoff (MobilePageLayers)', () => {
+  const realSwipeBackHandoff = jest.requireActual<typeof import('app/layouts/swipe-back-handoff')>(
+    'app/layouts/swipe-back-handoff'
+  );
+  const HANDOFF_A = {
+    leavingX: 180,
+    leavingEndX: 400,
+    coveredX: -48,
+    dim: 0.1,
+    duration: 0.18
+  };
+  const HANDOFF_B = {
+    leavingX: 250,
+    leavingEndX: 400,
+    coveredX: -24,
+    dim: 0.04,
+    duration: 0.12
+  };
+  let now = 1000;
+  let nowSpy: jest.SpyInstance<number, []>;
+
+  const dimPropsOf = (pathname: string) => {
+    const children = React.Children.toArray(mockMotion.layers[pathname]?.children) as React.ReactElement[];
+    return children[1]?.props as { animate?: { opacity?: unknown }; transition?: unknown } | undefined;
+  };
+
+  beforeEach(() => {
+    now = 1000;
+    nowSpy = jest.spyOn(performance, 'now').mockImplementation(() => now);
+  });
+
+  afterEach(() => {
+    now += 1000;
+    realSwipeBackHandoff.peekSwipeBackHandoff();
+    nowSpy.mockRestore();
+  });
+
+  it('captures the pending handoff for both layers on return start and applies sheet transition and dim', async () => {
+    const { rerender } = render(view('/history'));
+    rerender(view('/history-details/one', true));
+    await settle();
+
+    realSwipeBackHandoff.handOffSwipeBack(HANDOFF_A);
+    rerender(view('/history', false, '/history', HistoryAction.Pop));
+
+    const expectedTransition = { type: 'tween', duration: HANDOFF_A.duration, ease: easings.sheet };
+    expect(mockMotion.layers['/history-details/one'].animate).toEqual({
+      transform: ['translateX(180px)', 'translateX(400px)']
+    });
+    expect(mockMotion.layers['/history-details/one'].transition).toEqual(expectedTransition);
+    expect(mockMotion.layers['/history'].animate).toEqual({
+      transform: ['translateX(-48px)', 'translateX(0px)'],
+      transitionEnd: { transform: 'none' }
+    });
+    expect(mockMotion.layers['/history'].transition).toEqual(expectedTransition);
+    expect(dimPropsOf('/history')?.animate).toEqual({ opacity: [HANDOFF_A.dim, 0] });
+    expect(dimPropsOf('/history')?.transition).toEqual(expectedTransition);
+  });
+
+  it('keeps the captured handoff stable across mid-return re-renders even after TTL expiry or a newer handoff', async () => {
+    const { rerender } = render(view('/history'));
+    rerender(view('/history-details/one', true));
+    await settle();
+
+    realSwipeBackHandoff.handOffSwipeBack(HANDOFF_A);
+    rerender(view('/history', false, '/history', HistoryAction.Pop));
+
+    // Expire HANDOFF_A and publish HANDOFF_B while both layers are still mid-return.
+    now += 1000;
+    expect(realSwipeBackHandoff.peekSwipeBackHandoff()).toBeNull();
+    realSwipeBackHandoff.handOffSwipeBack(HANDOFF_B);
+    rerender(view('/history', false, '/history', HistoryAction.Pop));
+
+    const expectedTransition = { type: 'tween', duration: HANDOFF_A.duration, ease: easings.sheet };
+    expect(mockMotion.layers['/history-details/one'].animate).toEqual({
+      transform: ['translateX(180px)', 'translateX(400px)']
+    });
+    expect(mockMotion.layers['/history-details/one'].transition).toEqual(expectedTransition);
+    expect(mockMotion.layers['/history'].animate).toEqual({
+      transform: ['translateX(-48px)', 'translateX(0px)'],
+      transitionEnd: { transform: 'none' }
+    });
+    expect(mockMotion.layers['/history'].transition).toEqual(expectedTransition);
+    expect(dimPropsOf('/history')?.animate).toEqual({ opacity: [HANDOFF_A.dim, 0] });
+  });
+
+  it('does not adopt a handoff mid-return when the return started without one', async () => {
+    const { rerender } = render(view('/history'));
+    rerender(view('/history-details/one', true));
+    await settle();
+
+    rerender(view('/history', false, '/history', HistoryAction.Pop));
+    realSwipeBackHandoff.handOffSwipeBack(HANDOFF_B);
+    rerender(view('/history', false, '/history', HistoryAction.Pop));
+
+    expect(mockMotion.layers['/history-details/one'].animate).toEqual(presets.page.exit);
+    expect(mockMotion.layers['/history-details/one'].transition).toBe(presets.page.transition);
+    expect(mockMotion.layers['/history'].animate).toEqual(presets.page.animate);
+    expect(mockMotion.layers['/history'].transition).toBe(presets.page.transition);
+    expect(dimPropsOf('/history')?.animate).toEqual({ opacity: 0 });
+  });
+
+  it('clears the captured handoff once settled so a subsequent return captures a fresh handoff', async () => {
+    const { rerender } = render(view('/history'));
+    rerender(view('/history-details/one', true));
+    await settle();
+
+    realSwipeBackHandoff.handOffSwipeBack(HANDOFF_A);
+    rerender(view('/history', false, '/history', HistoryAction.Pop));
+    await settle();
+
+    rerender(view('/history-details/two', true));
+    await settle();
+
+    realSwipeBackHandoff.handOffSwipeBack(HANDOFF_B);
+    rerender(view('/history', false, '/history', HistoryAction.Pop));
+
+    const expectedTransition = { type: 'tween', duration: HANDOFF_B.duration, ease: easings.sheet };
+    expect(mockMotion.layers['/history-details/two'].animate).toEqual({
+      transform: ['translateX(250px)', 'translateX(400px)']
+    });
+    expect(mockMotion.layers['/history'].animate).toEqual({
+      transform: ['translateX(-24px)', 'translateX(0px)'],
+      transitionEnd: { transform: 'none' }
+    });
+    expect(mockMotion.layers['/history'].transition).toEqual(expectedTransition);
+    expect(dimPropsOf('/history')?.animate).toEqual({ opacity: [HANDOFF_B.dim, 0] });
+  });
+
+  it('ignores a pending handoff when stack animations are disabled (reduced motion or webview return)', async () => {
+    const { rerender } = render(view('/history'));
+    rerender(view('/history-details/one', true));
+    await settle();
+
+    setReturningFromWebview(true);
+    realSwipeBackHandoff.handOffSwipeBack(HANDOFF_A);
+    rerender(view('/history', false, '/history', HistoryAction.Pop));
+
+    expect(mockMotion.layers['/history'].transition).toEqual(reducedMotionTransition);
+    expect(mockMotion.layers['/history'].animate).toEqual(presets.page.animate);
+    expect(dimPropsOf('/history')?.animate).toEqual({ opacity: 0 });
+  });
+
+  it('expires an unread handoff after 500ms while letting both layers read it before expiry', () => {
+    realSwipeBackHandoff.handOffSwipeBack(HANDOFF_A);
+    expect(realSwipeBackHandoff.peekSwipeBackHandoff()).toEqual(HANDOFF_A);
+    now += 400;
+    expect(realSwipeBackHandoff.peekSwipeBackHandoff()).toEqual(HANDOFF_A);
+    now += 101;
+    expect(realSwipeBackHandoff.peekSwipeBackHandoff()).toBeNull();
+  });
+});
+
+describe('EdgeSwipePauseProvider and usePauseParentEdgeSwipe', () => {
+  it('ref-counts multiple children pausing parent edge swipe and is a no-op standalone', () => {
+    function StandaloneChild() {
+      usePauseParentEdgeSwipe(true);
+      return <span data-testid="standalone" />;
+    }
+    expect(() => render(<StandaloneChild />)).not.toThrow();
+
+    function PauseChild({ pause }: { pause: boolean }) {
+      usePauseParentEdgeSwipe(pause);
+      return null;
+    }
+    function Host({ first, second }: { first: boolean; second: boolean }) {
+      const { paused, EdgeSwipePauseProvider: HostProvider } = useEdgeSwipePauseHost();
+      return (
+        <div data-testid="host" data-paused={String(paused)}>
+          <HostProvider>
+            <PauseChild pause={first} />
+            <PauseChild pause={second} />
+            <PauseStateObserver />
+          </HostProvider>
+        </div>
+      );
+    }
+    function PauseStateObserver() {
+      const paused = useEdgeSwipePaused();
+      return <span data-testid="inner-paused" data-paused={String(paused)} />;
+    }
+
+    const { rerender } = render(<Host first={false} second={false} />);
+    expect(screen.getByTestId('host')).toHaveAttribute('data-paused', 'false');
+    expect(screen.getByTestId('inner-paused')).toHaveAttribute('data-paused', 'false');
+
+    rerender(<Host first second={false} />);
+    expect(screen.getByTestId('host')).toHaveAttribute('data-paused', 'true');
+    expect(screen.getByTestId('inner-paused')).toHaveAttribute('data-paused', 'true');
+
+    rerender(<Host first second />);
+    expect(screen.getByTestId('host')).toHaveAttribute('data-paused', 'true');
+
+    rerender(<Host first={false} second />);
+    expect(screen.getByTestId('host')).toHaveAttribute('data-paused', 'true');
+
+    rerender(<Host first={false} second={false} />);
+    expect(screen.getByTestId('host')).toHaveAttribute('data-paused', 'false');
+    expect(screen.getByTestId('inner-paused')).toHaveAttribute('data-paused', 'false');
+  });
+
+  it('provides pause context through standalone EdgeSwipePauseProvider', () => {
+    mockPlatform.ios = true;
+    const onBack = jest.fn();
+    function Inner() {
+      useEdgeSwipePageBack(onBack);
+      usePauseParentEdgeSwipe(true);
+      return <div data-testid="paused-target" />;
+    }
+    render(
+      <EdgeSwipePauseProvider>
+        <div data-page-layer="/paused">
+          <PageActiveContext.Provider value>
+            <Inner />
+          </PageActiveContext.Provider>
+        </div>
+      </EdgeSwipePauseProvider>
+    );
+    const target = screen.getByTestId('paused-target');
+    fireEvent.touchStart(target, { touches: [{ identifier: 1, clientX: 5, clientY: 100 }] });
+    fireEvent.touchMove(target, { touches: [{ identifier: 1, clientX: 100, clientY: 100 }] });
+    fireEvent.touchEnd(target, { changedTouches: [{ identifier: 1, clientX: 100, clientY: 100 }] });
+    expect(onBack).not.toHaveBeenCalled();
+  });
+});
+
+describe('useEdgeSwipePageBack preconditions', () => {
+  beforeEach(() => {
+    jest.mocked(isMobile).mockReturnValue(true);
+    mockPlatform.ios = true;
+    capturedBackHandlers.length = 0;
+    lastRegisteredBackHandler = null;
+  });
+
+  afterEach(() => {
+    _resetEdgeSwipeOwnershipForTest();
+    jest.mocked(isMobile).mockReturnValue(false);
+    mockPlatform.ios = false;
+    capturedBackHandlers.length = 0;
+    lastRegisteredBackHandler = null;
+  });
+
+  function renderPageBack({
+    active = true,
+    paused = false,
+    beforeEdgeSwipe,
+    onBack
+  }: {
+    active?: boolean;
+    paused?: boolean;
+    beforeEdgeSwipe: jest.Mock<boolean, []>;
+    onBack: jest.Mock<void, [source?: 'edge_swipe']>;
+  }) {
+    function Inner() {
+      useEdgeSwipePageBack(onBack, { beforeEdgeSwipe });
+      usePauseParentEdgeSwipe(paused);
+      return <div data-testid="page-back-target" />;
+    }
+    const build = (isActive: boolean) => (
+      <EdgeSwipePauseProvider>
+        <div data-page-layer="/page">
+          <PageActiveContext.Provider value={isActive}>
+            <Inner />
+          </PageActiveContext.Provider>
+        </div>
+      </EdgeSwipePauseProvider>
+    );
+    const view = render(build(active));
+    return {
+      ...view,
+      setActive: (nextActive: boolean) => view.rerender(build(nextActive))
+    };
+  }
+
+  it('returns false before beforeEdgeSwipe when covered (PageActiveContext false)', () => {
+    const beforeEdgeSwipe = jest.fn(() => true);
+    const onBack = jest.fn();
+    const { setActive } = renderPageBack({ active: true, beforeEdgeSwipe, onBack });
+    const latest = lastRegisteredBackHandler!;
+    setActive(false);
+
+    expect(latest()).toBe(false);
+    expect(latest('edge_swipe')).toBe(false);
+    expect(beforeEdgeSwipe).not.toHaveBeenCalled();
+    expect(onBack).not.toHaveBeenCalled();
+  });
+
+  it('returns false before beforeEdgeSwipe when parent edge swipe is paused', () => {
+    const beforeEdgeSwipe = jest.fn(() => true);
+    const onBack = jest.fn();
+    renderPageBack({ active: true, paused: true, beforeEdgeSwipe, onBack });
+    const latest = capturedBackHandlers[capturedBackHandlers.length - 1]!;
+
+    expect(latest()).toBe(false);
+    expect(latest('edge_swipe')).toBe(false);
+    expect(beforeEdgeSwipe).not.toHaveBeenCalled();
+    expect(onBack).not.toHaveBeenCalled();
+  });
+
+  it('returns false before beforeEdgeSwipe when wallet is locked', () => {
+    const prevStatus = useWalletStore.getState().status;
+    useWalletStore.setState({ status: WalletStatus.Locked });
+    try {
+      const beforeEdgeSwipe = jest.fn(() => true);
+      const onBack = jest.fn();
+      renderPageBack({ active: true, paused: false, beforeEdgeSwipe, onBack });
+      const latest = capturedBackHandlers[capturedBackHandlers.length - 1]!;
+
+      expect(latest()).toBe(false);
+      expect(latest('edge_swipe')).toBe(false);
+      expect(beforeEdgeSwipe).not.toHaveBeenCalled();
+      expect(onBack).not.toHaveBeenCalled();
+    } finally {
+      useWalletStore.setState({ status: prevStatus });
+    }
+  });
+
+  it('consumes edge_swipe without invoking beforeEdgeSwipe or onBack while edgeSwipeOwnsGesture is true', () => {
+    function SwipeOwner() {
+      useEdgeSwipeBack(jest.fn());
+      return <div data-testid="other-swipe-owner" />;
+    }
+    const { unmount: unmountOwner } = render(
+      <div data-page-layer="/closing">
+        <SwipeOwner />
+      </div>
+    );
+    const owner = screen.getByTestId('other-swipe-owner');
+    fireEvent.touchStart(owner, { touches: [{ identifier: 1, clientX: 5, clientY: 100 }] });
+    fireEvent.touchMove(owner, { touches: [{ identifier: 1, clientX: 40, clientY: 100 }] });
+    unmountOwner();
+
+    const beforeEdgeSwipe = jest.fn(() => true);
+    const onBack = jest.fn();
+    renderPageBack({ active: true, paused: false, beforeEdgeSwipe, onBack });
+    const latest = capturedBackHandlers[capturedBackHandlers.length - 1]!;
+
+    expect(latest('edge_swipe')).toBe(true);
+    expect(beforeEdgeSwipe).not.toHaveBeenCalled();
+    expect(onBack).not.toHaveBeenCalled();
+  });
+
+  it('drops late iOS edge_swipe in back-handler dispatch after overlayHandlers while edgeSwipeOwnsGesture is true', async () => {
+    const { initMobileBackHandler, registerMobileBackHandler } =
+      jest.requireActual<typeof import('lib/mobile/back-handler')>('lib/mobile/back-handler');
+    await initMobileBackHandler();
+
+    let now = 1000;
+    const nowSpy = jest.spyOn(performance, 'now').mockImplementation(() => now);
+    const unregisters: Array<() => void> = [];
+    try {
+      function SwipeOwner() {
+        useEdgeSwipeBack(jest.fn());
+        return <div data-testid="dispatch-swipe-owner" />;
+      }
+      const { unmount } = render(
+        <div data-page-layer="/closing">
+          <SwipeOwner />
+        </div>
+      );
+      const owner = screen.getByTestId('dispatch-swipe-owner');
+      fireEvent.touchStart(owner, { touches: [{ identifier: 1, clientX: 5, clientY: 100 }] });
+      fireEvent.touchMove(owner, { touches: [{ identifier: 1, clientX: 40, clientY: 100 }] });
+      unmount();
+
+      const calls: string[] = [];
+      unregisters.push(
+        registerMobileBackHandler(
+          () => {
+            calls.push('overlay');
+            return false;
+          },
+          { tier: 'overlay' }
+        ),
+        registerMobileBackHandler(
+          () => {
+            calls.push('page');
+            return true;
+          },
+          { tier: 'page' }
+        ),
+        registerMobileBackHandler(
+          () => {
+            calls.push('pageFallback');
+            return true;
+          },
+          { tier: 'pageFallback' }
+        ),
+        registerMobileBackHandler(
+          () => {
+            calls.push('root');
+            return true;
+          },
+          { tier: 'root' }
+        )
+      );
+
+      // Late iOS edge_swipe within 500ms release grace checks overlays then stops before page/pageFallback/root.
+      const backCall = jest.mocked(App.addListener).mock.calls.find(([ev]) => ev === 'backButton');
+      const appBackButtonCallback = backCall?.[1] as (payload?: { canGoBack?: boolean; source?: string }) => void;
+      appBackButtonCallback({ canGoBack: true, source: 'edge_swipe' });
+      expect(calls).toEqual(['overlay']);
+
+      // Non-edge_swipe back dispatches normally.
+      calls.length = 0;
+      appBackButtonCallback({ canGoBack: true });
+      expect(calls).toEqual(['overlay', 'page']);
+
+      // After grace window expires, edge_swipe dispatches normally.
+      calls.length = 0;
+      now += 600;
+      appBackButtonCallback({ canGoBack: true, source: 'edge_swipe' });
+      expect(calls).toEqual(['overlay', 'page']);
+    } finally {
+      unregisters.forEach(fn => fn());
+      nowSpy.mockRestore();
+    }
+  });
 });

@@ -22,8 +22,15 @@ jest.mock('lib/badges/useWalletBadges', () => ({
   useWalletBadges: () => mockEarned,
   useMarkWalletBadgesViewed: jest.fn()
 }));
+let mockSwapEnabled = true;
+jest.mock('lib/feature-flags', () => ({
+  ...jest.requireActual<typeof import('lib/feature-flags')>('lib/feature-flags'),
+  isSwapEnabled: () => mockSwapEnabled
+}));
 jest.mock('lib/miden/front', () => ({ useNetwork: () => ({ id: mockNetworkId }) }));
 jest.mock('lib/mobile/haptics', () => ({ hapticLight: jest.fn() }));
+const mockNavigate = jest.fn();
+jest.mock('lib/woozie', () => ({ navigate: (path: string) => mockNavigate(path) }));
 jest.mock('app/hooks/useBackWithFallback', () => ({ useBackWithFallback: () => mockBack }));
 jest.mock('app/icons/v2', () => ({
   Icon: () => null,
@@ -51,6 +58,7 @@ jest.mock('components/ui', () => ({
 afterEach(() => {
   mockNetworkId = 'testnet';
   mockEarned = [];
+  mockSwapEnabled = true;
   jest.clearAllMocks();
 });
 
@@ -83,22 +91,16 @@ it('splits the set into earned, earnable and not-yet-available counts', () => {
   render(<MyBadges />);
   expect(screen.getByTestId('badges-stat-earned')).toHaveTextContent('0badgesStatEarned');
   expect(screen.getByTestId('badges-stat-locked')).toHaveTextContent('3badgesStatLocked');
-  expect(screen.getByTestId('badges-stat-coming-soon')).toHaveTextContent('3badgesStatComingSoon');
+  expect(screen.getByTestId('badges-stat-coming-soon')).toHaveTextContent('3badgesStatSoon');
   expect(screen.queryByText('mainnetOnly')).not.toBeInTheDocument();
 });
 
-it('shows the earned fraction beside the All badges header', () => {
-  render(<MyBadges />);
-  expect(screen.getByTestId('badges-collection-count')).toHaveTextContent('badgesEarnedFraction(earned=0,total=6)');
-});
-
-it('counts an earned badge in the tiles and the fraction', () => {
+it('counts an earned badge in the tiles', () => {
   mockEarned = ['first-deposit'];
   render(<MyBadges />);
   expect(screen.getByTestId('badges-stat-earned')).toHaveTextContent('1badgesStatEarned');
   expect(screen.getByTestId('badges-stat-locked')).toHaveTextContent('2badgesStatLocked');
-  expect(screen.getByTestId('badges-stat-coming-soon')).toHaveTextContent('3badgesStatComingSoon');
-  expect(screen.getByTestId('badges-collection-count')).toHaveTextContent('badgesEarnedFraction(earned=1,total=6)');
+  expect(screen.getByTestId('badges-stat-coming-soon')).toHaveTextContent('3badgesStatSoon');
 });
 
 it('lists available badges first in the shared product order, independent of earned state', () => {
@@ -119,4 +121,33 @@ it('lists available badges first in the shared product order, independent of ear
     expect(within(card).getByRole('img')).toHaveAttribute('data-earned', 'false');
   }
   expect(screen.getByTestId('badges-stat-earned')).toHaveTextContent('1badgesStatEarned');
+});
+
+it('takes an unearned, available badge to the page that earns it', () => {
+  mockEarned = ['first-send'];
+  render(<MyBadges />);
+  fireEvent.click(screen.getByTestId('badge-action-first-deposit'));
+  expect(mockNavigate).toHaveBeenCalledWith('/bridge/deposit');
+  fireEvent.click(screen.getByTestId('badge-action-first-swap'));
+  expect(mockNavigate).toHaveBeenCalledWith('/swap');
+  expect(screen.queryByTestId('badge-action-first-send')).toBeNull();
+  expect(screen.getByTestId('badge-spin-first-send')).toBeInTheDocument();
+  expect(within(screen.getByTestId('badge-card-first-send')).getByText('badgeEarned').parentElement).toHaveClass(
+    'bg-positive-tint',
+    'text-positive-tint-ink'
+  );
+  expect(within(screen.getByTestId('badge-card-first-deposit')).getByText('locked').parentElement).toHaveClass(
+    'bg-negative-tint',
+    'text-negative-tint-ink'
+  );
+});
+
+it('hides the first-swap action button and marks it coming soon when swap is disabled', () => {
+  mockSwapEnabled = false;
+  render(<MyBadges />);
+  expect(screen.getByTestId('badge-card-first-swap')).toBeInTheDocument();
+  expect(screen.queryByTestId('badge-action-first-swap')).toBeNull();
+  expect(within(screen.getByTestId('badge-card-first-swap')).getByText('badgesStatComingSoon')).toBeInTheDocument();
+  expect(screen.getByTestId('badges-stat-locked')).toHaveTextContent('2');
+  expect(screen.getByTestId('badge-action-first-send')).toBeInTheDocument();
 });

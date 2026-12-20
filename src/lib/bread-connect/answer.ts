@@ -52,6 +52,8 @@ const METHODS = new Set<string>([
   MidenDAppMessageType.SignRequest,
   MidenDAppMessageType.LoginKeyRequest,
   MidenDAppMessageType.LoginSignRequest,
+  MidenDAppMessageType.GuardianAuthRequest,
+  MidenDAppMessageType.MultisigProposalApprovalRequest,
   MidenDAppMessageType.TransactionRequest,
   MidenDAppMessageType.SendTransactionRequest,
   MidenDAppMessageType.ConsumeRequest,

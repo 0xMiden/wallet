@@ -7,7 +7,15 @@ import { privateKeyToAccount } from 'viem/accounts';
 import { planRelaySignature } from 'lib/miden/relay-key/sign-rules';
 import type { RelaySignRequest, RelaySignResult } from 'lib/shared/types';
 
-import { batchDigest, batchNonceOf, buildFeeCall, recoverBatchSigner, type BatchCall } from './batch';
+import {
+  RELAY_NONCE_KEY,
+  STANDARD_NONCE_KEY,
+  batchDigest,
+  batchNonceOf,
+  buildFeeCall,
+  recoverBatchSigner,
+  type BatchCall
+} from './batch';
 import type { RelayAccountQuery, RelayJobQuery } from './client';
 import {
   RelayApiError,
@@ -19,9 +27,12 @@ import {
   RelayStillPendingError,
   RelayUnavailableError,
   RelayUnknownOutcomeError,
-  relayErrorAction
+  relayErrorAction,
+  type RelayErrorCode
 } from './errors';
 import type { RelayReviewedFee } from './guards';
+import { watchOpenRelayJobs } from './open-jobs';
+import { parseRelayError } from './parse';
 import {
   MAX_RELAY_BATCH_CALLS,
   RELAY_DEADLINE_SECONDS,
@@ -34,7 +45,18 @@ import {
   type RelaySubmitter,
   type RelaySubmitterOptions
 } from './submit';
-import { CHAIN, EXECUTOR, FEE_RECIPIENT, NATIVE, SALT, USDC, upperHex } from './testing';
+import {
+  CHAIN,
+  EXECUTOR,
+  FEE_RECIPIENT,
+  NATIVE,
+  NATIVE_VALUE,
+  QUOTE_PROOF,
+  SALT,
+  USDC,
+  USDC_VALUE,
+  upperHex
+} from './testing';
 import type { RelayAccount, RelayJob, RelayJobState, RelaySubmission } from './types';
 
 // Any key works: the relay key is the key of the relay address, so the signatures recover to RELAY.
@@ -46,7 +68,7 @@ const START_MS = 1_800_000_000_000;
 const START_SECONDS = START_MS / 1000;
 const DEADLINE = START_SECONDS + RELAY_DEADLINE_SECONDS;
 const hashOf = (byte: string): Hash => `0x${byte.repeat(32)}`;
-const USDC_FEE: RelayReviewedFee = { token: USDC, amount: 1000n };
+const USDC_FEE: RelayReviewedFee = { token: USDC, amount: 1000n, tokenValue: USDC_VALUE, quote: QUOTE_PROOF };
 
 function relayAccount(overrides: Partial<RelayAccount> = {}): RelayAccount {
   return {
@@ -59,15 +81,17 @@ function relayAccount(overrides: Partial<RelayAccount> = {}): RelayAccount {
     authorizationNonce: 0,
     salt: SALT,
     sequence: 3n,
-    fees: [],
+    feeTokens: [],
     allowedTargets: null,
     balances: [],
+    relayerFunded: null,
     ...overrides
   };
 }
 
-function deductAccount(fee: bigint, overrides: Partial<RelayAccount> = {}): RelayAccount {
-  return relayAccount({ mode: 'deduct', feeRecipient: FEE_RECIPIENT, fees: [{ token: USDC, fee }], ...overrides });
+/** A `deduct` account that takes a fee in the native coin and in USDC. */
+function deductAccount(overrides: Partial<RelayAccount> = {}): RelayAccount {
+  return relayAccount({ mode: 'deduct', feeRecipient: FEE_RECIPIENT, feeTokens: [NATIVE, USDC], ...overrides });
 }
 
 /** The digest of a submission, as the relay computes the job id. */
@@ -335,10 +359,10 @@ describe('submit', () => {
     expect(h.accountQueries).toHaveLength(0);
   });
 
-  it('takes 8 calls in sponsor mode', async () => {
+  it('takes 8 calls in sponsor mode under relay-key limit', async () => {
     const h = harness();
-    await h.submitter.submit(Array.from({ length: MAX_RELAY_BATCH_CALLS }, () => CALL));
-    expect(submitted(h).calls).toHaveLength(MAX_RELAY_BATCH_CALLS);
+    await h.submitter.submit(Array.from({ length: 8 }, () => CALL));
+    expect(submitted(h).calls).toHaveLength(8);
   });
 
   it.each(['succeeds', 'fails'])(
@@ -384,23 +408,27 @@ describe('submit', () => {
 });
 
 describe('deduct mode', () => {
-  it('pays the reviewed fee last, to the configured fee recipient', async () => {
+  it('pays exactly the reviewed fee last, to the configured fee recipient', async () => {
     const h = harness();
-    h.accounts = [deductAccount(1000n)];
-    await h.submitter.submit([CALL], { fee: { token: upperHex(USDC), amount: 1200n } });
+    h.accounts = [deductAccount()];
+    await h.submitter.submit([CALL], {
+      fee: { token: upperHex(USDC), amount: 1200n, tokenValue: USDC_VALUE, quote: QUOTE_PROOF }
+    });
     expect(submitted(h).calls).toEqual([CALL, buildFeeCall({ token: USDC, recipient: FEE_RECIPIENT, amount: 1200n })]);
   });
 
   it('pays a native fee with a plain transfer', async () => {
-    const h = harness({ chain: { ...CHAIN, maxFee: { [NATIVE]: '100' } } });
-    h.accounts = [deductAccount(0n, { fees: [{ token: NATIVE, fee: 100n }] })];
-    await h.submitter.submit([CALL], { fee: { token: NATIVE, amount: 100n } });
+    const h = harness();
+    h.accounts = [deductAccount({ feeTokens: [NATIVE] })];
+    await h.submitter.submit([CALL], {
+      fee: { token: NATIVE, amount: 100n, tokenValue: NATIVE_VALUE, quote: QUOTE_PROOF }
+    });
     expect(submitted(h).calls[1]).toEqual({ to: FEE_RECIPIENT, value: 100n, data: '0x' });
   });
 
-  it('refuses 8 calls, since the fee call needs a place', async () => {
+  it('refuses MAX_RELAY_BATCH_CALLS calls in deduct mode, since the fee call needs a place', async () => {
     const h = harness();
-    h.accounts = [deductAccount(1000n)];
+    h.accounts = [deductAccount()];
     const calls = Array.from({ length: MAX_RELAY_BATCH_CALLS }, () => CALL);
     const error = await failure(h.submitter.submit(calls, { fee: USDC_FEE }));
     expect(error).toMatchObject({ name: 'RelayRefusedError', reason: 'too-many-calls' });
@@ -408,15 +436,30 @@ describe('deduct mode', () => {
   });
 
   it.each<[string, RelayAccount, RelayReviewedFee | undefined, string]>([
-    ['no reviewed fee', deductAccount(1000n), undefined, 'no-reviewed-fee'],
-    ['a fee token with no relay fee', deductAccount(1000n), { token: NATIVE, amount: 1000n }, 'no-fee'],
-    ['a relay fee above the reviewed fee', deductAccount(1001n), USDC_FEE, 'fee-changed'],
-    ['a reviewed fee above the config cap', deductAccount(1000n), { token: USDC, amount: 50_001n }, 'fee-not-accepted'],
-    ['a reviewed fee of 0', deductAccount(0n), { token: USDC, amount: 0n }, 'fee-not-accepted'],
+    ['no reviewed fee', deductAccount(), undefined, 'no-reviewed-fee'],
     [
-      'a fee token without a config cap',
-      deductAccount(0n, { fees: [{ token: NATIVE, fee: 1n }] }),
-      { token: NATIVE, amount: 1n },
+      'a fee token that the relay does not take',
+      deductAccount({ feeTokens: [USDC] }),
+      { token: NATIVE, amount: 1000n, tokenValue: NATIVE_VALUE, quote: QUOTE_PROOF },
+      'no-fee'
+    ],
+    [
+      'a reviewed fee above the fee limit',
+      deductAccount(),
+      { token: USDC, amount: 50_001n, tokenValue: USDC_VALUE, quote: QUOTE_PROOF },
+      'fee-not-accepted'
+    ],
+    [
+      'a reviewed fee of 0',
+      deductAccount(),
+      { token: USDC, amount: 0n, tokenValue: USDC_VALUE, quote: QUOTE_PROOF },
+      'fee-not-accepted'
+    ],
+    [
+      // 0.05 USD at 2,000 USD for each coin is 25,000 gwei.
+      'a reviewed native fee above the fee limit',
+      deductAccount(),
+      { token: NATIVE, amount: 25_000_000_000_001n, tokenValue: NATIVE_VALUE, quote: QUOTE_PROOF },
       'fee-not-accepted'
     ]
   ])('refuses %s and signs nothing', async (_name, account, fee, reason) => {
@@ -437,32 +480,158 @@ describe('deduct mode', () => {
 
   it('refuses a reviewed fee token that is not an address before any read', async () => {
     const h = harness();
-    expect(await failure(h.submitter.submit([CALL], { fee: { token: '0x12', amount: 1n } }))).toBeInstanceOf(TypeError);
+    expect(
+      await failure(
+        h.submitter.submit([CALL], { fee: { token: '0x12', amount: 1n, tokenValue: USDC_VALUE, quote: QUOTE_PROOF } })
+      )
+    ).toBeInstanceOf(TypeError);
     expect(h.accountQueries).toHaveLength(0);
   });
 
   it('refuses an account that names another fee recipient', async () => {
     const h = harness();
-    h.accounts = [deductAccount(1000n, { feeRecipient: TARGET })];
+    h.accounts = [deductAccount({ feeRecipient: TARGET })];
     expect(await failure(h.submitter.submit([CALL], { fee: USDC_FEE }))).toBeInstanceOf(RelayMismatchError);
     expect(h.signRequests).toHaveLength(0);
   });
 
-  it('refuses deduct mode on a chain without a configured fee recipient', async () => {
+  it('pays the fee to the executor on a chain without a configured fee recipient', async () => {
     const h = harness({ chain: { ...CHAIN, feeRecipient: undefined } });
-    h.accounts = [deductAccount(1000n)];
+    h.accounts = [deductAccount({ feeRecipient: EXECUTOR })];
+    await h.submitter.submit([CALL], {
+      fee: { token: USDC, amount: 1200n, tokenValue: USDC_VALUE, quote: QUOTE_PROOF }
+    });
+    expect(submitted(h).calls).toEqual([CALL, buildFeeCall({ token: USDC, recipient: EXECUTOR, amount: 1200n })]);
+  });
+
+  it('refuses an account that names another recipient than the executor on such a chain', async () => {
+    const h = harness({ chain: { ...CHAIN, feeRecipient: undefined } });
+    h.accounts = [deductAccount()];
     expect(await failure(h.submitter.submit([CALL], { fee: USDC_FEE }))).toMatchObject({
       name: 'RelayMismatchError',
-      message: 'relay: the chain does not take deduct mode'
+      message: 'relay: the fee recipient is not the configured fee recipient'
     });
     expect(h.signRequests).toHaveLength(0);
+  });
+
+  // A refusal of the fee or its quote is definite: the relay stored nothing, so the submitter reads no job.
+  it.each<[RelayErrorCode, ReturnType<typeof relayErrorAction>]>([
+    ['fee_too_low', 'review-again'],
+    ['invalid_fee_quote', 'review-again'],
+    ['fee_not_needed', 'review-again'],
+    ['fee_token_not_accepted', 'stop']
+  ])('passes on %s without reading the job', async (code, action) => {
+    const h = harness();
+    h.accounts = [deductAccount()];
+    // Parsed from the wire body, so a code that the client does not know (unknown_error) would fail this case.
+    const refusal = parseRelayError(400, { error: code, message: 'refused' }, null);
+    h.posts = [refusal];
+    const error = await failure(h.submitter.submit([CALL], { fee: USDC_FEE }));
+    expect(error).toBe(refusal);
+    expect(relayErrorAction(error)).toBe(action);
+    expect(h.signRequests).toHaveLength(1);
+    expect(h.submissions).toHaveLength(1);
+    expect(h.jobQueries).toHaveLength(0);
+    expect(submitted(h).calls[1]).toEqual(buildFeeCall({ token: USDC, recipient: FEE_RECIPIENT, amount: 1000n }));
+  });
+
+  it('refuses a quote that expired during review, before it signs', async () => {
+    const h = harness();
+    h.accounts = [deductAccount()];
+    const fee = { ...USDC_FEE, quote: { ...QUOTE_PROOF, validUntil: START_SECONDS } };
+    const error = await failure(h.submitter.submit([CALL], { fee }));
+    expect(error).toMatchObject({ reason: 'quote-expired' });
+    expect(h.signRequests).toHaveLength(0);
+  });
+
+  it.each<['stale_request' | 'simulation_failed']>([['stale_request'], ['simulation_failed']])(
+    'asks for a new quote after %s changes the sequence',
+    async code => {
+      const h = harness();
+      h.accounts = [deductAccount({ sequence: 3n }), deductAccount({ sequence: 4n })];
+      h.posts = [new RelayApiError(code, 409, 'The batch cannot execute')];
+      const error = await failure(h.submitter.submit([CALL], { fee: USDC_FEE }));
+      expect(error).toMatchObject({ reason: 'quote-expired' });
+      expect(relayErrorAction(error)).toBe('review-again');
+      expect(h.signRequests).toHaveLength(1);
+      expect(h.submissions).toHaveLength(1);
+    }
+  );
+
+  it('reuses the reviewed fee after a busy job when the sequence still matches', async () => {
+    const h = harness();
+    h.accounts = [deductAccount()];
+    h.posts = [new RelayApiError('busy', 409, 'busy', undefined, OTHER_JOB), 'succeeded'];
+    h.jobs = ['succeeded'];
+    expect((await h.submitter.submit([CALL], { fee: USDC_FEE })).hash).toBe(hashOf('a1'));
+    expect(h.submissions).toHaveLength(2);
+    expect(h.submissions.map(submission => submission.quote)).toEqual([QUOTE_PROOF, QUOTE_PROOF]);
+    expect(h.submissions[1]?.calls).toEqual(h.submissions[0]?.calls);
+  });
+
+  it('defaults to the $0.50 cap for STANDARD_NONCE_KEY, preserves $0.05 for RELAY_NONCE_KEY, and honors maxFeeMicroUsd', async () => {
+    // Burner Shield signs with STANDARD_NONCE_KEY (0n), which relay-key sign-rules rejects, so stub the signer directly.
+    let shieldSignCalls = 0;
+    const shieldSign = async (request: RelaySignRequest): Promise<RelaySignResult> => {
+      shieldSignCalls += 1;
+      if (request.op !== 'batch') throw new Error('unexpected sign op');
+      const digest = batchDigest(
+        CHAIN.calibur,
+        {
+          chainId: request.chainId,
+          evmAddress: RELAY,
+          executor: EXECUTOR,
+          batchNonce: BigInt(request.batchNonce),
+          salt: request.salt,
+          deadline: BigInt(request.deadline)
+        },
+        request.calls.map(c => ({ to: c.to as Address, value: BigInt(c.value), data: c.data }))
+      );
+      return { op: 'batch', digest, signature: await relayKey.sign({ hash: digest }) };
+    };
+
+    const shieldOk = harness({ nonceKey: STANDARD_NONCE_KEY, sign: shieldSign });
+    shieldOk.accounts = [deductAccount()];
+    await shieldOk.submitter.submit([CALL], { fee: { ...USDC_FEE, amount: 500_000n } });
+    expect(submitted(shieldOk).calls[1]).toEqual(
+      buildFeeCall({ token: USDC, recipient: FEE_RECIPIENT, amount: 500_000n })
+    );
+    expect(shieldSignCalls).toBe(1);
+
+    const shieldTooHigh = harness({ nonceKey: STANDARD_NONCE_KEY, sign: shieldSign });
+    shieldTooHigh.accounts = [deductAccount()];
+    expect(
+      await failure(shieldTooHigh.submitter.submit([CALL], { fee: { ...USDC_FEE, amount: 500_001n } }))
+    ).toMatchObject({ name: 'RelayRefusedError', reason: 'fee-not-accepted' });
+    expect(shieldSignCalls).toBe(1);
+
+    const bridgeTooHigh = harness({ nonceKey: RELAY_NONCE_KEY });
+    bridgeTooHigh.accounts = [deductAccount()];
+    expect(
+      await failure(bridgeTooHigh.submitter.submit([CALL], { fee: { ...USDC_FEE, amount: 50_001n } }))
+    ).toMatchObject({ name: 'RelayRefusedError', reason: 'fee-not-accepted' });
+    expect(bridgeTooHigh.signRequests).toHaveLength(0);
+
+    const raisedBridge = harness({ maxFeeMicroUsd: 200_000n });
+    raisedBridge.accounts = [deductAccount()];
+    await raisedBridge.submitter.submit([CALL], { fee: { ...USDC_FEE, amount: 200_000n } });
+    expect(submitted(raisedBridge).calls[1]).toEqual(
+      buildFeeCall({ token: USDC, recipient: FEE_RECIPIENT, amount: 200_000n })
+    );
+
+    const loweredShield = harness({ nonceKey: STANDARD_NONCE_KEY, maxFeeMicroUsd: 20_000n, sign: shieldSign });
+    loweredShield.accounts = [deductAccount()];
+    expect(
+      await failure(loweredShield.submitter.submit([CALL], { fee: { ...USDC_FEE, amount: 20_001n } }))
+    ).toMatchObject({ name: 'RelayRefusedError', reason: 'fee-not-accepted' });
+    expect(shieldSignCalls).toBe(1);
   });
 });
 
 describe('allowed targets', () => {
   it('relays calls to allowed targets, the fee call excepted', async () => {
     const h = harness();
-    h.accounts = [deductAccount(1000n, { allowedTargets: [TARGET] })];
+    h.accounts = [deductAccount({ allowedTargets: [TARGET] })];
     await h.submitter.submit([CALL], { fee: USDC_FEE });
     expect(submitted(h).calls).toHaveLength(2);
   });
@@ -645,17 +814,24 @@ describe('the final states', () => {
   });
 });
 
+/** The waits of a whole backoff series: 5 s doubling to 60 s, 9 retries after the first try. */
+const BACKOFF_MS = [5_000, 10_000, 20_000, 40_000, 60_000, 60_000, 60_000, 60_000, 60_000];
+
 describe('a POST whose outcome is not known', () => {
-  const unknown: [string, Error][] = [
+  /** Failures that can pass with time: the submitter POSTs the same batch again. */
+  const passingUnknown: [string, Error][] = [
     ['a network failure', new RelayUnavailableError('network', 'down')],
     ['a timeout', new RelayUnavailableError('timeout', 'slow')],
     ['an answer that does not parse', new RelayUnavailableError('bad_response', 'garbage')],
     ['internal_error', new RelayApiError('internal_error', 500, 'boom')],
     ['service_unavailable', new RelayApiError('service_unavailable', 503, 'broken')],
-    ['rpc_unavailable', new RelayApiError('rpc_unavailable', 502, 'rpc')],
+    ['rpc_unavailable', new RelayApiError('rpc_unavailable', 502, 'rpc')]
+  ];
+  const otherUnknown: [string, Error][] = [
     ['a code this build does not know', new RelayApiError('unknown_error', 400, 'new')],
     ['an error of another kind', new Error('plain')]
   ];
+  const unknown = [...passingUnknown, ...otherUnknown];
 
   it.each(unknown)('reads the job after %s and follows it when the relay has it', async (_name, error) => {
     const h = harness();
@@ -668,7 +844,7 @@ describe('a POST whose outcome is not known', () => {
     expect(h.submissions).toHaveLength(1);
   });
 
-  it.each(unknown)('signs nothing more after %s when the relay does not have the job', async (_name, error) => {
+  it.each(otherUnknown)('signs nothing more after %s when the relay does not have the job', async (_name, error) => {
     const h = harness();
     h.posts = [error];
     h.jobs = [new RelayApiError('not_found', 404, 'no')];
@@ -679,12 +855,51 @@ describe('a POST whose outcome is not known', () => {
     expect(h.submissions).toHaveLength(1);
   });
 
+  it.each(passingUnknown)(
+    'posts the same signed batch again after %s with the backoff, and signs nothing more',
+    async (_name, error) => {
+      const h = harness();
+      h.posts = [error];
+      h.jobs = [new RelayApiError('not_found', 404, 'no')];
+      const options = hooks(h);
+      const result = await failure(h.submitter.submit([CALL], options));
+      expect(result).toBeInstanceOf(RelayUnknownOutcomeError);
+      expect(result).toMatchObject({ job: refOf(h), id: digestOf(submitted(h)), cause: error });
+      expect(h.signRequests).toHaveLength(1);
+      expect(options.refs).toHaveLength(1);
+      expect(h.submissions).toHaveLength(10);
+      expect(h.submissions.every(submission => submission === submitted(h))).toBe(true);
+      expect(h.sleeps).toEqual(BACKOFF_MS);
+    }
+  );
+
+  it('follows the job when a later POST of the same batch gets an answer', async () => {
+    const h = harness();
+    const down = new RelayUnavailableError('network', 'down');
+    h.posts = [down, down, 'succeeded'];
+    h.jobs = [new RelayApiError('not_found', 404, 'no')];
+    expect(await h.submitter.submit([CALL])).toEqual({ id: digestOf(submitted(h)), hash: hashOf('a1') });
+    expect(h.signRequests).toHaveLength(1);
+    expect(h.submissions).toEqual([submitted(h), submitted(h), submitted(h)]);
+    expect(h.sleeps).toEqual([5_000, 10_000]);
+  });
+
+  it('signs nothing more when a later POST of the same batch is refused: that proves nothing', async () => {
+    const h = harness();
+    h.posts = [new RelayUnavailableError('timeout', 'slow'), new RelayApiError('stale_request', 409, 'deadline')];
+    h.jobs = [new RelayApiError('not_found', 404, 'no')];
+    expect(await failure(h.submitter.submit([CALL]))).toBeInstanceOf(RelayUnknownOutcomeError);
+    expect(h.signRequests).toHaveLength(1);
+    expect(h.submissions).toHaveLength(2);
+  });
+
   it('gives the job back as not known when the read fails too', async () => {
     const h = harness();
     h.posts = [new RelayUnavailableError('timeout', 'slow')];
     h.jobs = [new RelayUnavailableError('network', 'down')];
     expect(await failure(h.submitter.submit([CALL]))).toBeInstanceOf(RelayUnknownOutcomeError);
-    expect(h.submissions).toHaveLength(1);
+    expect(h.signRequests).toHaveLength(1);
+    expect(h.submissions).toHaveLength(10);
   });
 
   it('reads its own job when the answer names another job', async () => {
@@ -708,8 +923,7 @@ describe('a POST whose outcome is not known', () => {
     new RelayApiError('fee_too_low', 400, 'low'),
     new RelayApiError('target_not_allowed', 400, 'no'),
     new RelayApiError('bad_signature', 400, 'no'),
-    new RelayApiError('relayer_unfunded', 503, 'empty'),
-    new RelayApiError('rate_limited', 429, 'slow', 60)
+    new RelayApiError('origin_not_allowed', 403, 'no')
   ])('passes on the refusal %p without a read or a retry', async error => {
     const h = harness();
     h.posts = [error];
@@ -844,20 +1058,22 @@ describe('retries', () => {
     expect(h.signRequests).toHaveLength(1);
   });
 
-  it('gives up on a second busy', async () => {
+  it('tries again with the backoff after a second busy, and then passes it on', async () => {
     const h = harness();
     h.posts = [busy];
     h.jobs = ['succeeded'];
     expect(await failure(h.submitter.submit([CALL]))).toBe(busy);
-    expect(h.submissions).toHaveLength(2);
+    // The wait for the open job is not a try of the series: 1 POST before it, then the 10 tries of the series.
+    expect(h.submissions).toHaveLength(11);
+    expect(h.sleeps.slice(-BACKOFF_MS.length)).toEqual(BACKOFF_MS);
   });
 
-  it('gives up on a busy without the id of the open job', async () => {
+  it('tries again with the backoff after a busy without the id of the open job', async () => {
     const h = harness();
     const anonymous = new RelayApiError('busy', 409, 'busy');
     h.posts = [anonymous];
     expect(await failure(h.submitter.submit([CALL]))).toBe(anonymous);
-    expect(h.submissions).toHaveLength(1);
+    expect(h.submissions).toHaveLength(10);
     expect(h.jobQueries).toHaveLength(0);
   });
 
@@ -871,6 +1087,231 @@ describe('retries', () => {
     expect(error).toMatchObject({ job: refOf(h), cause: stale });
     expect(relayErrorAction(error)).toBe('wait');
     expect(h.signRequests).toHaveLength(1);
+  });
+});
+
+describe('the backoff after a passing refusal', () => {
+  const unfunded = new RelayApiError('relayer_unfunded', 503, 'The relayer cannot pay the gas now.');
+
+  it('reads, checks the review, signs and records a new job after relayer_unfunded, with the backoff', async () => {
+    const h = harness();
+    h.posts = [unfunded, unfunded, 'succeeded'];
+    const options = hooks(h);
+    expect((await h.submitter.submit([CALL], options)).hash).toBe(hashOf('a1'));
+    const attempt = ['account', 'beforeSign', 'sign:batch', 'onJob', 'post'];
+    expect(h.events).toEqual([...attempt, ...attempt, ...attempt]);
+    expect(h.sleeps).toEqual([5_000, 10_000]);
+    expect(h.jobQueries).toHaveLength(0);
+    expect(new Set(options.refs.map(ref => ref.id)).size).toBe(3);
+  });
+
+  it('passes on relayer_unfunded after 10 tries and about 6 minutes', async () => {
+    const h = harness();
+    h.posts = [unfunded];
+    expect(await failure(h.submitter.submit([CALL]))).toBe(unfunded);
+    expect(h.submissions).toHaveLength(10);
+    expect(h.signRequests).toHaveLength(10);
+    expect(h.sleeps).toEqual(BACKOFF_MS);
+    expect(h.clock.ms - START_MS).toBe(375_000);
+  });
+
+  it('never tries again sooner than the retryAfter of the relay', async () => {
+    const h = harness();
+    h.posts = [new RelayApiError('rate_limited', 429, 'slow', 20), 'succeeded'];
+    expect((await h.submitter.submit([CALL])).hash).toBe(hashOf('a1'));
+    expect(h.sleeps).toEqual([20_000]);
+  });
+
+  it('passes on at once a retryAfter longer than 5 minutes', async () => {
+    const h = harness();
+    const slow = new RelayApiError('rate_limited', 429, 'slow', 600);
+    h.posts = [slow];
+    expect(await failure(h.submitter.submit([CALL]))).toBe(slow);
+    expect(h.submissions).toHaveLength(1);
+    expect(h.sleeps).toEqual([]);
+  });
+
+  it('stops when the review no longer holds on a retry, and signs nothing more', async () => {
+    const h = harness();
+    h.posts = [unfunded];
+    let reviews = 0;
+    const outdated = new Error('the funds left the address');
+    const beforeSign = async () => {
+      reviews += 1;
+      if (reviews > 1) throw outdated;
+    };
+    expect(await failure(h.submitter.submit([CALL], { beforeSign }))).toBe(outdated);
+    expect(h.signRequests).toHaveLength(1);
+  });
+
+  it('reads the account again after a passing failure of the read', async () => {
+    const h = harness();
+    h.accounts = [new RelayUnavailableError('network', 'down'), relayAccount()];
+    expect((await h.submitter.submit([CALL])).hash).toBe(hashOf('a1'));
+    expect(h.accountQueries).toHaveLength(2);
+    expect(h.sleeps).toEqual([5_000]);
+  });
+
+  it('passes on at once an account read that cannot pass with time', async () => {
+    const h = harness();
+    const refused = new RelayApiError('origin_not_allowed', 403, 'no');
+    h.accounts = [refused];
+    expect(await failure(h.submitter.submit([CALL]))).toBe(refused);
+    expect(h.accountQueries).toHaveLength(1);
+    expect(h.signRequests).toHaveLength(0);
+  });
+
+  it('shares one series between the account reads and the POSTs', async () => {
+    const h = harness();
+    const down = new RelayUnavailableError('network', 'down');
+    h.accounts = [down, down, relayAccount()];
+    h.posts = [unfunded];
+    expect(await failure(h.submitter.submit([CALL]))).toBe(unfunded);
+    expect(h.sleeps).toEqual(BACKOFF_MS);
+    expect(h.submissions).toHaveLength(8);
+  });
+
+  describe('deduct mode', () => {
+    const SOON = { ...USDC_FEE, quote: { ...QUOTE_PROOF, validUntil: START_SECONDS + 32 } };
+    const RENEWED: RelayReviewedFee = {
+      ...USDC_FEE,
+      amount: 900n,
+      quote: { ...QUOTE_PROOF, validUntil: START_SECONDS + 300 }
+    };
+
+    it('signs the renewed fee when the quote of the reviewed fee ends before the retry', async () => {
+      const h = harness();
+      h.accounts = [deductAccount()];
+      h.posts = [unfunded, 'succeeded'];
+      const renewFee = jest.fn(async () => RENEWED);
+      expect((await h.submitter.submit([CALL], { fee: SOON, renewFee })).hash).toBe(hashOf('a1'));
+      expect(renewFee).toHaveBeenCalledTimes(1);
+      expect(submitted(h, 0).calls[1]).toEqual(buildFeeCall({ token: USDC, recipient: FEE_RECIPIENT, amount: 1000n }));
+      expect(submitted(h, 1).calls[1]).toEqual(buildFeeCall({ token: USDC, recipient: FEE_RECIPIENT, amount: 900n }));
+      expect(submitted(h, 1).quote).toEqual(RENEWED.quote);
+    });
+
+    it('keeps the reviewed fee while its quote holds', async () => {
+      const h = harness();
+      h.accounts = [deductAccount()];
+      h.posts = [unfunded, 'succeeded'];
+      const renewFee = jest.fn(async () => RENEWED);
+      await h.submitter.submit([CALL], { fee: USDC_FEE, renewFee });
+      expect(renewFee).not.toHaveBeenCalled();
+      expect(h.submissions.map(submission => submission.quote)).toEqual([QUOTE_PROOF, QUOTE_PROOF]);
+    });
+
+    it('refuses an ended quote without renewFee before it signs again', async () => {
+      const h = harness();
+      h.accounts = [deductAccount()];
+      h.posts = [unfunded];
+      const fee = { ...USDC_FEE, quote: { ...QUOTE_PROOF, validUntil: START_SECONDS + 3 } };
+      expect(await failure(h.submitter.submit([CALL], { fee }))).toMatchObject({ reason: 'quote-expired' });
+      expect(h.signRequests).toHaveLength(1);
+    });
+
+    it('signs nothing more when the renewal fails', async () => {
+      const h = harness();
+      h.accounts = [deductAccount()];
+      h.posts = [unfunded];
+      const above = new Error('the new fee is above the reserve');
+      const renewFee = jest.fn(async (): Promise<RelayReviewedFee> => {
+        throw above;
+      });
+      expect(await failure(h.submitter.submit([CALL], { fee: SOON, renewFee }))).toBe(above);
+      expect(h.signRequests).toHaveLength(1);
+    });
+
+    it('renews a fee whose quote ended while the first account read waited', async () => {
+      const h = harness();
+      h.accounts = [new RelayUnavailableError('network', 'down'), deductAccount()];
+      const ended = { ...USDC_FEE, quote: { ...QUOTE_PROOF, validUntil: START_SECONDS + 3 } };
+      const renewFee = jest.fn(async () => RENEWED);
+      expect((await h.submitter.submit([CALL], { fee: ended, renewFee })).hash).toBe(hashOf('a1'));
+      expect(h.sleeps).toEqual([5_000]);
+      expect(renewFee).toHaveBeenCalledTimes(1);
+      expect(h.signRequests).toHaveLength(1);
+      expect(submitted(h, 0).calls[1]).toEqual(buildFeeCall({ token: USDC, recipient: FEE_RECIPIENT, amount: 900n }));
+      expect(submitted(h, 0).quote).toEqual(RENEWED.quote);
+    });
+
+    it('keeps a fee that still holds after the first account read waited', async () => {
+      const h = harness();
+      h.accounts = [new RelayUnavailableError('network', 'down'), deductAccount()];
+      const renewFee = jest.fn(async () => RENEWED);
+      await h.submitter.submit([CALL], { fee: USDC_FEE, renewFee });
+      expect(renewFee).not.toHaveBeenCalled();
+      expect(submitted(h, 0).quote).toEqual(QUOTE_PROOF);
+    });
+
+    it('asks for no new fee before a first attempt that no wait precedes', async () => {
+      const h = harness();
+      h.accounts = [deductAccount()];
+      const ended = { ...USDC_FEE, quote: { ...QUOTE_PROOF, validUntil: START_SECONDS - 1 } };
+      const renewFee = jest.fn(async () => RENEWED);
+      expect(await failure(h.submitter.submit([CALL], { fee: ended, renewFee }))).toMatchObject({
+        reason: 'quote-expired'
+      });
+      expect(renewFee).not.toHaveBeenCalled();
+      expect(h.signRequests).toHaveLength(0);
+    });
+
+    it('waits in the series and asks again when the renewal fails with a passing failure', async () => {
+      const h = harness();
+      h.accounts = [deductAccount()];
+      h.posts = [unfunded, 'succeeded'];
+      const renewFee = jest.fn(async () => RENEWED).mockRejectedValueOnce(unfunded);
+      expect((await h.submitter.submit([CALL], { fee: SOON, renewFee })).hash).toBe(hashOf('a1'));
+      expect(renewFee).toHaveBeenCalledTimes(2);
+      expect(h.sleeps).toEqual([5_000, 10_000]);
+      expect(h.signRequests).toHaveLength(2);
+      expect(submitted(h, 1).quote).toEqual(RENEWED.quote);
+    });
+
+    it('reads the account again after a wait for the renewal, and signs for the sequence it shows', async () => {
+      const h = harness();
+      // Another batch of the address lands while the renewal waits: the third read shows the next sequence.
+      h.accounts = [deductAccount({ sequence: 3n }), deductAccount({ sequence: 3n }), deductAccount({ sequence: 4n })];
+      h.posts = [unfunded, 'succeeded'];
+      const next: RelayReviewedFee = { ...RENEWED, quote: { ...RENEWED.quote, sequence: 4n } };
+      const renewFee = jest.fn(async () => next).mockRejectedValueOnce(unfunded);
+      expect((await h.submitter.submit([CALL], { fee: SOON, renewFee })).hash).toBe(hashOf('a1'));
+      expect(h.accountQueries).toHaveLength(3);
+      expect(renewFee).toHaveBeenCalledTimes(2);
+      expect(h.sleeps).toEqual([5_000, 10_000]);
+      expect(submitted(h, 1).quote).toEqual(next.quote);
+    });
+
+    it('keeps a fee that holds for the account it reads after a wait for the renewal', async () => {
+      const h = harness();
+      // The reviewed quote is for sequence 4. The first read waited and shows 3; the read after the renewal wait shows 4.
+      h.accounts = [
+        new RelayUnavailableError('network', 'down'),
+        deductAccount({ sequence: 3n }),
+        deductAccount({ sequence: 4n })
+      ];
+      const reviewed = { ...USDC_FEE, quote: { ...QUOTE_PROOF, sequence: 4n } };
+      const renewFee = jest.fn(async (): Promise<RelayReviewedFee> => {
+        throw unfunded;
+      });
+      expect((await h.submitter.submit([CALL], { fee: reviewed, renewFee })).hash).toBe(hashOf('a1'));
+      expect(renewFee).toHaveBeenCalledTimes(1);
+      expect(h.accountQueries).toHaveLength(3);
+      expect(submitted(h, 0).quote).toEqual(reviewed.quote);
+    });
+
+    it('ends with the failure of the renewal when the series ends, and signs nothing more', async () => {
+      const h = harness();
+      h.accounts = [deductAccount()];
+      h.posts = [unfunded];
+      const renewFee = jest.fn(async (): Promise<RelayReviewedFee> => {
+        throw unfunded;
+      });
+      expect(await failure(h.submitter.submit([CALL], { fee: SOON, renewFee }))).toBe(unfunded);
+      expect(h.sleeps).toEqual(BACKOFF_MS);
+      expect(renewFee).toHaveBeenCalledTimes(9);
+      expect(h.signRequests).toHaveLength(1);
+    });
   });
 });
 
@@ -980,5 +1421,109 @@ describe('resume', () => {
     h.jobs = ['succeeded'];
     expect(await h.submitter.resume(recorded)).toEqual({ id: recorded.id, hash: hashOf('f1') });
     expect(recorded).toEqual({ chainId: CHAIN.chainId, id: digestOf(submitted(h)), deadline: DEADLINE });
+  });
+});
+
+describe('check', () => {
+  const JOB: RelayJobRef = { chainId: CHAIN.chainId, id: OTHER_JOB, deadline: START_SECONDS - 60 };
+  const notFound = new RelayApiError('not_found', 404, 'no');
+
+  it.each<RelayJobState>(['succeeded', 'reverted', 'expired', 'pending'])(
+    'gives a %s job with its hash after one read, with no wait and no signature',
+    async state => {
+      const h = harness();
+      h.jobs = [state];
+      expect(await h.submitter.check({ ...JOB, id: upperHex(OTHER_JOB) })).toEqual({ state, hash: hashOf('f1') });
+      expect(h.jobQueries).toEqual([{ id: OTHER_JOB, chainId: CHAIN.chainId }]);
+      expect(h.sleeps).toHaveLength(0);
+      expect(h.signRequests).toHaveLength(0);
+    }
+  );
+
+  it.each([
+    ['before the deadline', START_SECONDS + 600],
+    ['at the end of the grace time', START_SECONDS - RELAY_RESUME_GRACE_SECONDS]
+  ])('keeps a job that the relay does not know unknown %s', async (_name, deadline) => {
+    const h = harness();
+    h.jobs = [notFound];
+    expect(await h.submitter.check({ ...JOB, deadline })).toEqual({ state: 'unknown', cause: notFound });
+  });
+
+  it('reports a job that the relay does not know as not submitted one second after the grace time', async () => {
+    const h = harness();
+    h.jobs = [notFound];
+    const deadline = START_SECONDS - RELAY_RESUME_GRACE_SECONDS - 1;
+    expect(await h.submitter.check({ ...JOB, deadline })).toEqual({ state: 'not-submitted' });
+  });
+
+  it.each<[string, JobAnswer]>([
+    ['a failed read', new RelayUnavailableError('network', 'down')],
+    ['an answer for another job id', { id: hashOf('0c'), state: 'succeeded', txHash: hashOf('f1') }]
+  ])('keeps the job unknown after %s, also long after the deadline', async (_name, answer) => {
+    const h = harness();
+    h.jobs = [answer];
+    const checked = await h.submitter.check({ ...JOB, deadline: 0 });
+    expect(checked.state).toBe('unknown');
+  });
+
+  it('gives the guard error of an answer for another job as the cause', async () => {
+    const h = harness();
+    h.jobs = [{ id: hashOf('0c'), state: 'succeeded', txHash: hashOf('f1') }];
+    expect(await h.submitter.check(JOB)).toEqual({ state: 'unknown', cause: expect.any(RelayMismatchError) });
+  });
+
+  it.each<[string, RelayJobRef]>([
+    ['another chain', { ...JOB, chainId: 1 }],
+    ['an id that is not a hash', { ...JOB, id: '0x12' }],
+    ['a deadline that is not an integer', { ...JOB, deadline: 1.5 }]
+  ])('refuses a job with %s and reads nothing', async (_name, job) => {
+    const h = harness();
+    expect(await failure(h.submitter.check(job))).toBeInstanceOf(TypeError);
+    expect(h.jobQueries).toHaveLength(0);
+  });
+});
+
+describe('the open jobs of a submit', () => {
+  it('reports a job whose outcome is not known to a watch of its chain and address only', async () => {
+    const h = harness();
+    h.posts = [new RelayUnavailableError('timeout', 'slow')];
+    h.jobs = [new RelayApiError('not_found', 404, 'no')];
+    const own = watchOpenRelayJobs(CHAIN.chainId, upperHex(RELAY));
+    const otherChain = watchOpenRelayJobs(1, RELAY);
+    const otherAddress = watchOpenRelayJobs(CHAIN.chainId, TARGET);
+    expect(await failure(h.submitter.submit([CALL]))).toBeInstanceOf(RelayUnknownOutcomeError);
+    expect(own.jobs()).toEqual([refOf(h)]);
+    expect(otherChain.jobs()).toEqual([]);
+    expect(otherAddress.jobs()).toEqual([]);
+    [own, otherChain, otherAddress].forEach(watch => watch.stop());
+  });
+
+  it('reports a job that is still pending after the wait limit', async () => {
+    const h = harness();
+    h.posts = ['pending'];
+    h.jobs = ['pending'];
+    const watch = watchOpenRelayJobs(CHAIN.chainId, RELAY);
+    expect(await failure(h.submitter.submit([CALL]))).toBeInstanceOf(RelayStillPendingError);
+    expect(watch.jobs()).toEqual([refOf(h)]);
+    watch.stop();
+  });
+
+  it('reports no final job and no refusal, and nothing after the watch stops', async () => {
+    const h = harness();
+    h.posts = ['reverted'];
+    const watch = watchOpenRelayJobs(CHAIN.chainId, RELAY);
+    expect(await failure(h.submitter.submit([CALL]))).toBeInstanceOf(RelayRevertedError);
+    h.posts = [new RelayApiError('bad_signature', 400, 'no')];
+    expect(await failure(h.submitter.submit([CALL]))).toMatchObject({ code: 'bad_signature' });
+    expect(watch.jobs()).toEqual([]);
+    watch.stop();
+    h.posts = [new RelayUnavailableError('timeout', 'slow')];
+    h.jobs = [new RelayApiError('not_found', 404, 'no')];
+    expect(await failure(h.submitter.submit([CALL]))).toBeInstanceOf(RelayUnknownOutcomeError);
+    expect(watch.jobs()).toEqual([]);
+  });
+
+  it('refuses a watch of an address that is not valid', () => {
+    expect(() => watchOpenRelayJobs(CHAIN.chainId, '0x12')).toThrow(TypeError);
   });
 });

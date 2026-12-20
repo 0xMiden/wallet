@@ -242,6 +242,66 @@ describe('SubPageLayout', () => {
     expect(screen.queryByRole('banner')).toBeNull();
   });
 
+  it('disables inherited header back and clears Command back when backDisabled is true without sprouting a header', () => {
+    const onBack = jest.fn();
+    const { rerender } = render(
+      <SubPageLayout data-testid="page" backDisabled>
+        <p>content</p>
+      </SubPageLayout>
+    );
+    expect(screen.queryByRole('banner')).toBeNull();
+
+    rerender(
+      <SubPageHeaderProvider value={{ title: 'From route', onBack }}>
+        <SubPageLayout backDisabled>
+          <p>content</p>
+        </SubPageLayout>
+      </SubPageHeaderProvider>
+    );
+
+    expect(screen.getByTestId('page-back')).toBeDisabled();
+    fireEvent.click(screen.getByTestId('page-back'));
+    expect(onBack).not.toHaveBeenCalled();
+
+    rerender(
+      <SubPageHeaderProvider value={{ title: 'From route', onBack }}>
+        <SubPageLayout backDisabled={false}>
+          <p>content</p>
+        </SubPageLayout>
+      </SubPageHeaderProvider>
+    );
+    expect(screen.getByTestId('page-back')).toBeEnabled();
+    fireEvent.click(screen.getByTestId('page-back'));
+    expect(onBack).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <FlowPresentationProvider value="command">
+        <CommandFlowBackProvider>
+          <CommandBack>
+            <SubPageLayout title="From route" onBack={onBack} backDisabled>
+              <p>content</p>
+            </SubPageLayout>
+          </CommandBack>
+        </CommandFlowBackProvider>
+      </FlowPresentationProvider>
+    );
+    expect(screen.queryByRole('button', { name: 'back' })).not.toBeInTheDocument();
+
+    rerender(
+      <FlowPresentationProvider value="command">
+        <CommandFlowBackProvider>
+          <CommandBack>
+            <SubPageLayout title="From route" onBack={onBack} backDisabled={false}>
+              <p>content</p>
+            </SubPageLayout>
+          </CommandBack>
+        </CommandFlowBackProvider>
+      </FlowPresentationProvider>
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'back' }));
+    expect(onBack).toHaveBeenCalledTimes(2);
+  });
+
   it('does not typecheck with both bodyRef and onSubmit - the body is a div or a form, not both', () => {
     // @ts-expect-error bodyRef and onSubmit are mutually exclusive at the type level.
     const element = <SubPageLayout bodyRef={{ current: null }} onSubmit={() => {}} />;

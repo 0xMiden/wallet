@@ -104,11 +104,14 @@ describe('cancelSwapOrder', () => {
     expect(modify).not.toHaveBeenCalled();
   });
 
-  it('refuses an order the user asked to settle by hand', async () => {
-    // `reconcileSwapOrderNotes` skips it before it reads the expiry at all.
-    storedRow = swapRow({ extraInputs: { orderId: 42n, autoConsume: false, expiresAt: NOW + 120 } });
-    await expect(cancelSwapOrder('tx-1', NOW)).rejects.toThrow('settles manually');
-    expect(modify).not.toHaveBeenCalled();
+  it('cancels an order with Auto accept off as any other (#2635)', async () => {
+    const extraInputs = { orderId: 42n, autoConsume: false, expiresAt: NOW + 120 };
+    storedRow = swapRow({ extraInputs });
+    await cancelSwapOrder('tx-1', NOW);
+
+    const row = swapRow({ extraInputs });
+    applyModify(row);
+    expect(row.extraInputs).toEqual({ orderId: 42n, autoConsume: false, expiresAt: NOW, expiryTriggeredAt: NOW });
   });
 
   it('refuses a transaction that is not there', async () => {

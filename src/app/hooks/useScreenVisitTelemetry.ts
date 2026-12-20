@@ -6,7 +6,7 @@ import { reportTelemetryEvent } from 'lib/telemetry/report-flow';
 import { touchRun } from 'lib/telemetry/run';
 import { createVisitTracker, screenForPath, VisitTracker } from 'lib/telemetry/screen-visits';
 import { TelemetryNavSource, TelemetrySurface } from 'lib/telemetry/types';
-import { HistoryAction } from 'lib/woozie';
+import { HistoryAction, NavigationSource } from 'lib/woozie';
 
 const SOURCE_OF: Record<string, TelemetryNavSource> = {
   [HistoryAction.Push]: 'push',
@@ -19,7 +19,12 @@ const SOURCE_OF: Record<string, TelemetryNavSource> = {
  * and during onboarding, so those report nothing, and a wallet that unlocks later starts again at `initial`.
  * Sharing is gated in the background, as for every other event.
  */
-export function useScreenVisitTelemetry(usable: boolean, pathname: string, trigger: HistoryAction | null): void {
+export function useScreenVisitTelemetry(
+  usable: boolean,
+  pathname: string,
+  trigger: HistoryAction | null,
+  navigationSource?: NavigationSource
+): void {
   const { popup, sidePanel } = useAppEnv();
   const surface: TelemetrySurface = isMobile() ? 'app' : popup ? 'popup' : sidePanel ? 'side_panel' : 'full_page';
   const trackerRef = useRef<VisitTracker | null>(null);
@@ -49,8 +54,8 @@ export function useScreenVisitTelemetry(usable: boolean, pathname: string, trigg
   }, [surface]);
 
   useEffect(() => {
-    const source = wasUsable.current ? (trigger && SOURCE_OF[trigger]) || 'push' : 'initial';
+    const source = wasUsable.current ? (navigationSource ?? ((trigger && SOURCE_OF[trigger]) || 'push')) : 'initial';
     trackerRef.current?.route(usable ? screenForPath(pathname) : null, source);
     wasUsable.current = usable;
-  }, [usable, pathname, trigger]);
+  }, [usable, pathname, trigger, navigationSource]);
 }

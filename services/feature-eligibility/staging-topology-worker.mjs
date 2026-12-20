@@ -14,8 +14,9 @@ import topology, {
 const policy = {
   network: 'testnet',
   version: 13,
-  features: { earn: true },
+  features: { earn: true, perps: true },
   swap: { etaUrl: 'https://solver.example' },
+  perps: { apiUrl: 'https://api.hyperliquid.xyz', wsBaseUrl: 'wss://api.hyperliquid.xyz/ws' },
   geo: { wallet: {}, earn: { 'block NY state': 'yes', 'block UK': 'yes' } }
 };
 

@@ -8,6 +8,7 @@ import {
   TEST_MIDEN_USDC_FAUCET as MIDEN_USDC_FAUCET,
   publishMockBridgeSnapshot
 } from 'lib/epoch/testing/bridge-config';
+import { type ITransaction, ITransactionStatus } from 'lib/miden/db/types';
 import { TEST_SWAP_TOKENS, TEST_TOKEN_IBTC, TEST_TOKEN_IETH } from 'lib/miden/swap/testing/registry';
 import { _setSwapTokensForTest } from 'lib/miden/swap/tokens';
 import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
@@ -125,7 +126,6 @@ let mockBalancesLoading = false;
 let mockHiddenTokensLoaded = true;
 let mockHiddenTokenIds = new Set<string>();
 let mockRpcUrl = 'https://testnet.example';
-const mockEndpointListeners = new Set<() => void>();
 const nameRegistryScope = () => JSON.stringify([getEffectiveNetworkName(), mockRpcUrl]);
 const useAllTokensBaseMetadataMock = jest.fn(() => ({}) as any);
 const useFilteredContactsMock = jest.fn(() => ({ contacts: [] as any[] }));
@@ -577,14 +577,18 @@ jest.mock('lib/miden/front/claimable-notes', () => ({
 jest.mock('app/hooks/useHiddenTokens', () => ({
   useHiddenTokens: () => ({ loaded: mockHiddenTokensLoaded, isHidden: (id: string) => mockHiddenTokenIds.has(id) })
 }));
-jest.mock('lib/miden-chain/effective-endpoints', () => ({
-  ...jest.requireActual('lib/miden-chain/effective-endpoints'),
-  getEffectiveRpcUrl: () => mockRpcUrl,
-  subscribeEffectiveEndpoints: (listener: () => void) => {
-    mockEndpointListeners.add(listener);
-    return () => mockEndpointListeners.delete(listener);
-  }
-}));
+jest.mock('lib/miden-chain/effective-endpoints', () => {
+  const listeners = new Set<() => void>();
+  return {
+    ...jest.requireActual('lib/miden-chain/effective-endpoints'),
+    getEffectiveRpcUrl: () => mockRpcUrl,
+    subscribeEffectiveEndpoints: (listener: () => void) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    emitEffectiveEndpointsChange: () => listeners.forEach(listener => listener())
+  };
+});
 let mockBaseFee: number | null = 0;
 jest.mock('app/hooks/useVerificationBaseFee', () => ({
   __esModule: true,
@@ -600,12 +604,15 @@ jest.mock('app/hooks/useNativeFeeFaucetId', () => ({
   __esModule: true,
   default: () => mockNativeId
 }));
+jest.mock('app/hooks/useHasUnreadActivity', () => ({
+  useHasUnreadActivity: () => false
+}));
 jest.mock('lib/miden/front/use-filtered-contacts.hook', () => ({
   useFilteredContacts: () => useFilteredContactsMock()
 }));
 jest.mock('lib/miden/sdk/helpers', () => ({
-  accountIdStringToSdk: (id: string) => ({ toString: () => id }),
-  sameWalletAccountId: (a: string, b: string) => a === b
+  ...jest.requireActual('lib/miden/sdk/helpers'),
+  accountIdStringToSdk: (id: string) => ({ toString: () => id })
 }));
 jest.mock('lib/mobile/useHideNavbarWhileOpen', () => ({
   useHideNavbarWhileOpen: (...a: any[]) => useHideNavbarWhileOpenMock(...a)
@@ -631,25 +638,36 @@ jest.mock('lib/woozie', () => ({
   useLocation: () => ({ pathname: mockPathname, search: mockSearch })
 }));
 jest.mock('utils/miden', () => {
-  class MidenAddressError extends Error {
-    reason: 'invalid' | 'wrong-network';
-
-    constructor(reason: 'invalid' | 'wrong-network') {
-      super(reason);
-      this.reason = reason;
-    }
-  }
+  const actual = jest.requireActual<typeof import('utils/miden')>('utils/miden');
   return {
-    MidenAddressError,
+    MidenAddressError: actual.MidenAddressError,
     isValidMidenAddress: (a: string) => {
-      if (!isValidMidenAddressMock(a)) throw new MidenAddressError('invalid');
+      if (!isValidMidenAddressMock(a)) throw new actual.MidenAddressError('invalid');
       return true;
     },
     isValidEthereumAddress: (a: string) => a.startsWith('0x') && a.length > 2,
     // A Solana address passes by its format alone, as the real check does.
-    isValidRecipientAddress: (a: string) => a.trim() === MOCK_SOLANA_ADDRESS || isValidMidenAddressMock(a),
-    detectAddressChain: (a: string) =>
-      a.startsWith('0x') ? 'ethereum' : a.trim() === MOCK_SOLANA_ADDRESS ? 'solana' : 'miden'
+    isValidRecipientAddress: (a: string) => {
+      if (a.trim() === MOCK_SOLANA_ADDRESS) return true;
+      try {
+        return Boolean(isValidMidenAddressMock(a));
+      } catch {
+        return false;
+      }
+    },
+    detectAddressChain: (a: string) => {
+      const trimmed = a.trim();
+      if (a.startsWith('0x')) return 'ethereum';
+      if (
+        trimmed === MOCK_SOLANA_ADDRESS ||
+        jest
+          .requireActual<typeof import('lib/one-click/address')>('lib/one-click/address')
+          .detectNearIntentsAddressKind(trimmed) === 'solana'
+      ) {
+        return 'solana';
+      }
+      return 'miden';
+    }
   };
 });
 const MOCK_SOLANA_ADDRESS = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
@@ -841,6 +859,33 @@ describe('contact list assembly', () => {
       { id: 'guard-1', name: 'Guard', isOwned: true, contactType: 'private', isGuardian: true },
       { id: '0xext', name: 'External', isOwned: false, contactType: 'external' }
     ]);
+  });
+
+  it('excludes bare, uniform-uppercase, and re-tagged Miden address-book duplicates of active and owned accounts', () => {
+    useAccountMock.mockReturnValue({ publicKey: 'mtst1alice_1' });
+    useAllAccountsMock.mockReturnValue([
+      { publicKey: 'mtst1alice_0', name: 'Alice', isPublic: true, type: WalletType.OnChain },
+      { publicKey: 'mtst1bob_0', name: 'Bob', isPublic: false, type: WalletType.OffChain }
+    ]);
+    useFilteredContactsMock.mockReturnValue({
+      contacts: [
+        { address: 'mtst1alice', name: 'SelfBare' },
+        { address: 'MTST1ALICE', name: 'SelfUpper' },
+        { address: 'mtst1bob', name: 'DupBobBare' },
+        { address: 'MTST1BOB_1', name: 'DupBobRetagged' },
+        { address: '0xext', name: 'External' }
+      ]
+    });
+
+    renderFlow();
+    const accounts = JSON.parse(screen.getByTestId('ad-accounts').textContent || '[]');
+    expect(accounts).toEqual([
+      { id: 'mtst1bob_0', name: 'Bob', isOwned: true, contactType: 'private', isGuardian: false },
+      { id: '0xext', name: 'External', isOwned: false, contactType: 'external' }
+    ]);
+
+    fireEvent.change(screen.getByTestId('sr-input'), { target: { value: 'mtst1alice_1' } });
+    expect(screen.getByTestId('sr-name')).toHaveTextContent('');
   });
 });
 
@@ -1336,6 +1381,21 @@ describe('Command Send uses the real SendManager form', () => {
     expect(navigateMock).not.toHaveBeenCalled();
   });
 
+  it('refuses uniform-uppercase Miden self-send against a tagged wallet account', () => {
+    useAccountMock.mockReturnValue({ publicKey: 'mtst1alice_0' });
+    render(
+      <CommandShell
+        scope={{ accountId: 'mtst1alice_0', network: 'devnet', rpcUrl: 'https://testnet.example' }}
+        route={{ kind: 'flow', action: 'send' }}
+      >
+        <SendFlow isLoading={false} />
+      </CommandShell>
+    );
+    fireEvent.change(screen.getByTestId('sr-input'), { target: { value: 'MTST1ALICE' } });
+    expect(screen.getByTestId('sr-error')).toHaveTextContent('cannotSendToSelf');
+    expect(screen.getByTestId('command-send-review')).toBeDisabled();
+  });
+
   it('refuses an unknown-scale token and keeps the amount literal for correction', () => {
     mockSelectedToken = { id: 'T1', name: 'Unknown', decimals: 6, scaleIsKnown: false, balance: 500, fiatPrice: 0 };
     render(
@@ -1605,8 +1665,8 @@ describe('recent recipients', () => {
       { publicKey: 'me', name: 'Me', isPublic: true, type: 'standard' }
     ]);
     useRecentRecipientsMock.mockReturnValue([
-      { address: '0xAlice', chain: 'ethereum', networkName: 'Sepolia' },
-      { address: '0xstranger', chain: 'ethereum' }
+      { address: '0xAlice', chain: 'ethereum', networkName: 'Sepolia', sendCount: 2 },
+      { address: '0xstranger', chain: 'ethereum', sendCount: 1 }
     ]);
     renderFlow();
 
@@ -1622,9 +1682,129 @@ describe('recent recipients', () => {
     expect(screen.getByTestId('sr-address')).toHaveTextContent('0xAlice');
   });
 
+  it('keeps Solana contact matching case-sensitive', () => {
+    useFilteredContactsMock.mockReturnValue({
+      contacts: [{ address: '9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM', name: 'Treasury' }]
+    });
+    useRecentRecipientsMock.mockReturnValue([
+      { address: '9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM', chain: 'solana', networkName: 'Solana', sendCount: 2 },
+      { address: '9wzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM', chain: 'solana', networkName: 'Solana', sendCount: 1 }
+    ]);
+    renderFlow();
+
+    const recents = JSON.parse(screen.getByTestId('sr-recents').textContent!);
+    expect(recents[0].name).toBe('Treasury');
+    expect(recents[1].name).toBeUndefined();
+  });
+
+  it('keeps the matched contact name and suppresses add-to-contacts when tapping a bare Miden recent for a tagged contact', () => {
+    isValidMidenAddressMock.mockImplementation((addr: string) => addr.startsWith('mtst1'));
+    useFilteredContactsMock.mockReturnValue({
+      contacts: [{ address: 'mtst1alice_0', name: 'Alice' }]
+    });
+    useRecentRecipientsMock.mockReturnValue([
+      { address: 'mtst1alice', chain: 'miden', sendCount: 2, isLastSent: true }
+    ]);
+    renderFlow();
+
+    const recents = JSON.parse(screen.getByTestId('sr-recents').textContent!);
+    expect(recents[0].name).toBe('Alice');
+
+    act(() => {
+      fireEvent.click(screen.getByTestId('sr-selectrecent'));
+    });
+
+    expect(screen.getByTestId('sr-address')).toHaveTextContent('mtst1alice');
+    expect(screen.getByTestId('sr-valid')).toHaveTextContent('true');
+    expect(screen.getByTestId('sr-name')).toHaveTextContent('Alice');
+    expect(screen.getByTestId('sr-canadd')).toHaveTextContent('false');
+  });
+
+  it('normalizes uppercase bare Miden recents via selectRecentRecipients, matches tagged wallet accounts, and selects', () => {
+    isValidMidenAddressMock.mockImplementation((addr: string) => addr.startsWith('mtst1'));
+    useAllAccountsMock.mockReturnValue([
+      { publicKey: 'mtst1alice_0', name: 'Alice Account', isPublic: true, type: 'standard' },
+      { publicKey: 'me-pk', name: 'Me', isPublic: true, type: 'standard' }
+    ]);
+    const { selectRecentRecipients } =
+      jest.requireActual<typeof import('./useRecentRecipients')>('./useRecentRecipients');
+    const uppercaseSend: ITransaction = {
+      id: 'tx-uppercase-miden',
+      type: 'send',
+      accountId: 'me-pk',
+      secondaryAccountId: 'MTST1ALICE',
+      initiatedAt: 100,
+      completedAt: 200,
+      status: ITransactionStatus.Completed,
+      displayIcon: 'SEND'
+    };
+    useRecentRecipientsMock.mockReturnValue(selectRecentRecipients([uppercaseSend], 'me-pk'));
+    renderFlow();
+
+    const recents = JSON.parse(screen.getByTestId('sr-recents').textContent!);
+    expect(recents[0].address).toBe('mtst1alice');
+    expect(recents[0].name).toBe('Alice Account');
+
+    act(() => {
+      fireEvent.click(screen.getByTestId('sr-selectrecent'));
+    });
+
+    expect(screen.getByTestId('sr-address')).toHaveTextContent('mtst1alice');
+    expect(screen.getByTestId('sr-valid')).toHaveTextContent('true');
+    expect(screen.getByTestId('sr-name')).toHaveTextContent('Alice Account');
+    expect(screen.getByTestId('sr-canadd')).toHaveTextContent('false');
+
+    act(() => {
+      fireEvent.change(screen.getByTestId('sr-input'), { target: { value: 'MTST1ALICE' } });
+    });
+    expect(screen.getByTestId('sr-name')).toHaveTextContent('Alice Account');
+  });
+
+  it('does not coerce mixed-case Miden recents to lowercase on select', () => {
+    isValidMidenAddressMock.mockImplementation((addr: string) => addr.startsWith('mtst1'));
+    useRecentRecipientsMock.mockReturnValue([{ address: 'Mtst1Alice', chain: 'miden', sendCount: 1 }]);
+    renderFlow();
+
+    act(() => {
+      fireEvent.click(screen.getByTestId('sr-selectrecent'));
+    });
+
+    expect(screen.getByTestId('sr-address')).toHaveTextContent('Mtst1Alice');
+    expect(screen.getByTestId('sr-valid')).toHaveTextContent('false');
+  });
+
+  it('preserves uppercase casing when selecting a non-Miden recent', () => {
+    const solUpper = '9WZDXWBBMKG8ZTBNMQUXVQRAYRZZDSGYDLVL9ZYTAWWM';
+    useRecentRecipientsMock.mockReturnValue([{ address: solUpper, chain: 'solana', sendCount: 1 }]);
+    renderFlow();
+
+    act(() => {
+      fireEvent.click(screen.getByTestId('sr-selectrecent'));
+    });
+
+    expect(screen.getByTestId('sr-address')).toHaveTextContent(solUpper);
+  });
+
   it('queries recents for the active account', () => {
     renderFlow();
     expect(useRecentRecipientsMock).toHaveBeenCalledWith('me-pk');
+  });
+
+  it('ignores tag-only contacts and recipients with empty recipientKey', () => {
+    useFilteredContactsMock.mockReturnValue({
+      contacts: [{ address: '_tag', name: 'Bad' }]
+    });
+    useRecentRecipientsMock.mockReturnValue([{ address: '_other', chain: 'miden', sendCount: 1 }]);
+    renderFlow();
+
+    const recents = JSON.parse(screen.getByTestId('sr-recents').textContent!);
+    expect(recents[0].name).toBeUndefined();
+
+    act(() => {
+      fireEvent.change(screen.getByTestId('sr-input'), { target: { value: '_other' } });
+    });
+
+    expect(screen.getByTestId('sr-name')).toHaveTextContent('');
   });
 });
 
@@ -1669,6 +1849,75 @@ describe('adding an unknown recipient to contacts', () => {
     });
 
     expect(screen.getByTestId('sr-canadd')).toHaveTextContent('false');
+  });
+
+  const withWasmInit = async (addrs: string[], hex: string, fn: (resolve: () => void) => Promise<void>) => {
+    const sdk = require('@miden-sdk/miden-sdk/lazy');
+    const { _resetCanonicalWalletAccountIdsForTest } = require('lib/miden/sdk/helpers');
+    let ready = false;
+    let resolve!: () => void;
+    const readyPromise = new Promise<void>(r => {
+      resolve = r;
+    });
+    const bech32Spy = jest.spyOn(sdk.Address, 'fromBech32').mockImplementation(((a: string) => {
+      if (!ready) throw new Error('WASM not ready');
+      if (addrs.includes(a)) return { accountId: () => ({ toString: () => hex }) };
+      throw new Error(`unexpected bech32: ${a}`);
+    }) as never);
+    const readySpy = jest.spyOn(sdk.MidenClient, 'ready').mockImplementation(() => readyPromise);
+    try {
+      _resetCanonicalWalletAccountIdsForTest();
+      await fn(async () => {
+        await act(async () => {
+          ready = true;
+          resolve();
+          await readyPromise;
+        });
+      });
+    } finally {
+      bech32Spy.mockRestore();
+      readySpy.mockRestore();
+      _resetCanonicalWalletAccountIdsForTest();
+    }
+  };
+
+  it('recomputes allContactsList after SDK WASM readiness so owned-account self-exclusion updates', async () => {
+    const selfAlias = 'mtst1selfalias';
+    useAllAccountsMock.mockReturnValue([
+      { publicKey: 'me-pk', name: 'Me', isPublic: true, type: 'standard' },
+      { publicKey: selfAlias, name: 'SelfAlias', isPublic: true, type: 'standard' }
+    ]);
+    await withWasmInit([selfAlias, 'me-pk'], '0x000000000000000000000000000002', async finishWasm => {
+      renderFlow();
+      expect(JSON.parse(screen.getByTestId('ad-accounts').textContent!)).toEqual(
+        expect.arrayContaining([expect.objectContaining({ id: selfAlias, name: 'SelfAlias' })])
+      );
+      await finishWasm();
+      await waitFor(() =>
+        expect(JSON.parse(screen.getByTestId('ad-accounts').textContent!)).not.toEqual(
+          expect.arrayContaining([expect.objectContaining({ id: selfAlias })])
+        )
+      );
+    });
+  });
+
+  it('recomputes contactByKey after SDK WASM readiness while allContactsList remains unchanged', async () => {
+    const b32 = 'mtst1alice';
+    const alias = 'mtst1alicealias';
+    isValidMidenAddressMock.mockImplementation(addr => addr.startsWith('mtst1'));
+    useAllAccountsMock.mockReturnValue([{ publicKey: 'me-pk', name: 'Me', isPublic: true, type: 'standard' }]);
+    useFilteredContactsMock.mockReturnValue({ contacts: [{ address: b32, name: 'Alice' }] });
+    await withWasmInit([b32, alias], '0x000000000000000000000000000001', async finishWasm => {
+      renderFlow();
+      act(() => {
+        fireEvent.change(screen.getByTestId('sr-input'), { target: { value: alias } });
+      });
+      expect(screen.getByTestId('sr-name')).toHaveTextContent('');
+      expect(screen.getByTestId('sr-canadd')).toHaveTextContent('true');
+      await finishWasm();
+      await waitFor(() => expect(screen.getByTestId('sr-name')).toHaveTextContent('Alice'));
+      expect(screen.getByTestId('sr-canadd')).toHaveTextContent('false');
+    });
   });
 });
 
@@ -1793,6 +2042,67 @@ describe('recipient address entry', () => {
     stopTyping();
 
     expect(screen.getByTestId('sr-error')).toHaveTextContent('invalidEthereumAddress');
+  });
+
+  it('validates uniform-uppercase Miden addresses with canonical contact lookup while rejecting mixed-case and wrong-network', () => {
+    const actualUtilsMiden = jest.requireActual<typeof import('utils/miden')>('utils/miden');
+    const bare = 'mtst1ap2autzy2mgkuqt6hx3qscrkd5hsxefv';
+    const tagged = `${bare}_qr7qqq9wr6w`;
+    isValidMidenAddressMock.mockImplementation(address => actualUtilsMiden.isValidMidenAddress(address));
+    useFilteredContactsMock.mockReturnValue({
+      contacts: [{ address: tagged, name: 'Alice' }]
+    });
+    renderFlow();
+
+    type(bare.toUpperCase());
+    stopTyping();
+    expect(screen.getByTestId('sr-valid')).toHaveTextContent('true');
+    expect(screen.getByTestId('sr-error')).toHaveTextContent('');
+    expect(screen.getByTestId('sr-name')).toHaveTextContent('Alice');
+
+    type(tagged.toUpperCase());
+    stopTyping();
+    expect(screen.getByTestId('sr-valid')).toHaveTextContent('true');
+    expect(screen.getByTestId('sr-error')).toHaveTextContent('');
+    expect(screen.getByTestId('sr-name')).toHaveTextContent('Alice');
+
+    type('Mtst1ap2autzy2mgkuqt6hx3qscrkd5hsxefv');
+    stopTyping();
+    expect(screen.getByTestId('sr-valid')).toHaveTextContent('false');
+    expect(screen.getByTestId('sr-error')).toHaveTextContent('invalidMidenAccountId');
+    expect(screen.getByTestId('sr-name')).toHaveTextContent('');
+
+    type('MM1QPZRY9X8GF2TVDW0S3JN54KHCE6MUA7L');
+    stopTyping();
+    expect(screen.getByTestId('sr-valid')).toHaveTextContent('false');
+    expect(screen.getByTestId('sr-error')).toHaveTextContent('midenAddressWrongNetwork');
+  });
+
+  it('normalizes a valid uniform-uppercase Miden address when handing off to review', () => {
+    const actualUtilsMiden = jest.requireActual<typeof import('utils/miden')>('utils/miden');
+    const upperAddress = 'MTST1APLQZWH6S4GVCYZSVX726Y6XVSGT5QV5QRUQQYPUYPH';
+    isValidMidenAddressMock.mockImplementation(address => actualUtilsMiden.isValidMidenAddress(address));
+    mockSelectedToken = { id: 'T1', name: 'TKN', decimals: 2, balance: 1e9, fiatPrice: 1 };
+    const view = renderFlow();
+
+    type(upperAddress);
+    stopTyping();
+    expect(screen.getByTestId('sr-valid')).toHaveTextContent('true');
+
+    mockCardStack = [{ name: SendFlowStep.SelectRecipient }, { name: SendFlowStep.SelectAmount }];
+    view.rerender(<SendFlow isLoading={false} />);
+    act(() => {
+      fireEvent.click(screen.getByTestId('td-select'));
+      fireEvent.change(screen.getByTestId('sa-input'), { target: { value: '5' } });
+    });
+    act(() => {
+      fireEvent.click(screen.getByTestId('sa-confirm'));
+    });
+
+    expect(navigateMock).toHaveBeenCalledTimes(1);
+    const url = String(navigateMock.mock.calls[0][0]);
+    const params = new URLSearchParams(url.slice(url.indexOf('?') + 1));
+    expect(params.get('to')).toBe(upperAddress.toLowerCase());
   });
 
   it('advances to the amount step when confirming the recipient', () => {
@@ -3628,7 +3938,9 @@ describe('Miden Name recipient', () => {
     resolveMidenNameMock.mockResolvedValueOnce('mtst1alternate');
     act(() => {
       mockRpcUrl = 'https://another-rpc.example';
-      mockEndpointListeners.forEach(listener => listener());
+      jest
+        .requireMock<{ emitEffectiveEndpointsChange: () => void }>('lib/miden-chain/effective-endpoints')
+        .emitEffectiveEndpointsChange();
     });
     expect(screen.getByTestId('sr-valid')).toHaveTextContent('false');
     expect(screen.getByTestId('sr-name')).toBeEmptyDOMElement();

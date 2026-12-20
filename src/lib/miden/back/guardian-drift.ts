@@ -1,4 +1,4 @@
-import { getGuardianCommitmentFromAccount, resolveChosenGuardianEndpoint } from 'lib/miden/guardian/account';
+import { resolveChosenGuardianEndpoint } from 'lib/miden/guardian/account';
 import {
   checkEndpointCommitment,
   identifyGuardianOperator,
@@ -375,6 +375,16 @@ interface GuardianDriftVault {
  * The WASM account read is lock-guarded; the built-in-operator HTTP probe
  * runs outside the lock.
  */
+function readOnChainGuardianCommitment(accountPublicKey: string): Promise<string | null> {
+  return withWasmClientLock(async hold => {
+    const commitment = await midenClientProxy.getGuardianDriftCommitment(accountPublicKey, step =>
+      assertWasmHoldCurrent(hold, 'guardian drift', step)
+    );
+    assertWasmHoldCurrent(hold, 'guardian drift, after the account read');
+    return commitment;
+  }, GUARDIAN_DRIFT_LOCK_OPTIONS);
+}
+
 async function runGuardianDriftPass(
   vault: GuardianDriftVault,
   accountPublicKey: string
@@ -393,16 +403,7 @@ async function runGuardianDriftPass(
       stored => stored !== undefined && (stored.guardianEpoch ?? 0) === snapshotEpoch
     );
 
-  const onChain = await withWasmClientLock(async hold => {
-    const sdkAccount = await midenClientProxy.getAccount(accountPublicKey);
-    // The account handle is a BORROW of the client it came from, not a snapshot,
-    // so reading its storage below is a WASM call on a client an eviction may
-    // already have handed to a successor. It fails silently too:
-    // `getGuardianCommitmentFromAccount` catches and answers `undefined`, which
-    // this path cannot tell from "no guardian on chain".
-    assertWasmHoldCurrent(hold, 'guardian drift, after the account read');
-    return sdkAccount ? getGuardianCommitmentFromAccount(sdkAccount) : undefined;
-  }, GUARDIAN_DRIFT_LOCK_OPTIONS);
+  const onChain = await readOnChainGuardianCommitment(accountPublicKey);
   if (!onChain) return { status: 'in-sync', changed: false };
 
   if (account.guardianOperatorCommitment && normalizedEqual(onChain, account.guardianOperatorCommitment)) {
@@ -805,16 +806,7 @@ export async function applyUserGuardianEndpoint(
   if (!account) return 'stale';
   const snapshotEpoch = account.guardianEpoch ?? 0;
 
-  const onChain = await withWasmClientLock(async hold => {
-    const sdkAccount = await midenClientProxy.getAccount(accountPublicKey);
-    // The account handle is a BORROW of the client it came from, not a snapshot,
-    // so reading its storage below is a WASM call on a client an eviction may
-    // already have handed to a successor. It fails silently too:
-    // `getGuardianCommitmentFromAccount` catches and answers `undefined`, which
-    // this path cannot tell from "no guardian on chain".
-    assertWasmHoldCurrent(hold, 'guardian drift, after the account read');
-    return sdkAccount ? getGuardianCommitmentFromAccount(sdkAccount) : undefined;
-  }, GUARDIAN_DRIFT_LOCK_OPTIONS);
+  const onChain = await readOnChainGuardianCommitment(accountPublicKey);
   if (!onChain) return 'no-onchain-guardian';
 
   const verdict = await verifyEndpointMatchesCommitment(endpoint, onChain);
@@ -948,16 +940,7 @@ export async function revertGuardianEndpointAfterDiscard(
 
   const bindingMovedOn = !sameGuardianEndpoint(boundEndpoint, discardedEndpoint);
 
-  const onChain = await withWasmClientLock(async hold => {
-    const sdkAccount = await midenClientProxy.getAccount(accountPublicKey);
-    // The account handle is a BORROW of the client it came from, not a snapshot,
-    // so reading its storage below is a WASM call on a client an eviction may
-    // already have handed to a successor. It fails silently too:
-    // `getGuardianCommitmentFromAccount` catches and answers `undefined`, which
-    // this path cannot tell from "no guardian on chain".
-    assertWasmHoldCurrent(hold, 'guardian drift, after the account read');
-    return sdkAccount ? getGuardianCommitmentFromAccount(sdkAccount) : undefined;
-  }, GUARDIAN_DRIFT_LOCK_OPTIONS);
+  const onChain = await readOnChainGuardianCommitment(accountPublicKey);
   // An account with no on-chain guardian at all cannot have authorized the bound
   // endpoint either - but it also cannot corroborate the rollback target, and a
   // read that came back empty is as likely to be a cold local client as a real

@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { useActivityClaims } from 'app/hooks/useActivityClaims';
 import { useActivityHiddenNotes } from 'app/hooks/useActivityHiddenNotes';
 import type { ClaimableNoteWithMetadata, ScopedClaimableNotesRead } from 'lib/miden/front/claimable-notes';
+import { peerSwapPaybackHoldUntil } from 'lib/miden/swap/classification';
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import { midenTokenLabel } from 'lib/remote-config/token-labels';
 import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availability';
@@ -117,6 +118,13 @@ export function useActivityClaimList(
   const declinedIds = declinedItems.map(item => item.note.id);
 
   const reject = async (note: ClaimableNoteWithMetadata) => {
+    const initial = currentItems.current.find(item => item.note.id === note.id);
+    if (
+      initial?.peerPaybackHoldUntil !== undefined ||
+      peerSwapPaybackHoldUntil(initial?.note ?? note, Math.floor(Date.now() / 1000)) !== undefined
+    ) {
+      return;
+    }
     const accepted = await confirm({
       title: t('activityRejectTransfer'),
       children: t('activityRejectExplanation'),
@@ -126,6 +134,12 @@ export function useActivityClaimList(
     if (!accepted) return;
     const latest = currentItems.current.find(item => item.note.id === note.id);
     if (!latest || (latest.status !== 'pending' && latest.status !== 'failed')) return;
+    if (
+      latest.peerPaybackHoldUntil !== undefined ||
+      peerSwapPaybackHoldUntil(latest.note, Math.floor(Date.now() / 1000)) !== undefined
+    ) {
+      return;
+    }
     // Declining settles the transfer as surely as accepting it does. Only once the hide is stored,
     // not at the tap: a decline the user backed out of, or one whose write was rolled back, is no
     // decision at all.
