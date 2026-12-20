@@ -68,7 +68,7 @@ export const SendSuccess: FC<TransactionSuccessProps> = ({ transaction, txHash, 
             feeText,
             txHash,
             onViewExplorer,
-            amountFaucetId: transaction?.faucetId,
+            amountFaucetId: spansMultipleAssets ? undefined : transaction?.faucetId,
             feeFaucetId: transaction?.feeFaucetId ?? nativeFaucetId ?? undefined
           }),
     [
@@ -80,6 +80,7 @@ export const SendSuccess: FC<TransactionSuccessProps> = ({ transaction, txHash, 
       nativeFaucetId,
       noteIds,
       onViewExplorer,
+      spansMultipleAssets,
       t,
       transaction,
       txHash

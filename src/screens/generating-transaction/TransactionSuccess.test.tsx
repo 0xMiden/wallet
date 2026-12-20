@@ -654,6 +654,7 @@ describe('TransactionSuccess', () => {
       expect(container.textContent).not.toContain('youReceived');
       expect(container.textContent).not.toContain('$10');
       expect(container.querySelector('[data-testid="token-usd-value"]')).toBeNull();
+      expect(container.querySelector('[data-testid="receipt-token-logo"]')).toBeNull();
     } finally {
       act(() => root.unmount());
     }
