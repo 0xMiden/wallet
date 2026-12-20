@@ -62,8 +62,29 @@ async function clickHeaderBack(page: Page): Promise<void> {
 }
 
 async function goHome(page: Page): Promise<void> {
-  await navButton(page, 'Home').click();
-  await expect(page.locator('[data-tab-pane="home"]').getByTestId('asset-list')).toBeVisible({ timeout: 15_000 });
+  const homeAssetList = page.locator('[data-tab-pane="home"]').getByTestId('asset-list');
+  const homeNav = navButton(page, 'Home');
+  for (let i = 0; i < 4; i++) {
+    if (await homeAssetList.isVisible().catch(() => false)) return;
+    const canClickHome = await homeNav
+      .evaluate(el => {
+        const style = window.getComputedStyle(el);
+        return (
+          style.visibility !== 'hidden' &&
+          style.pointerEvents !== 'none' &&
+          !el.closest('[inert], [aria-hidden="true"]')
+        );
+      })
+      .catch(() => false);
+    if (canClickHome) {
+      await homeNav.click();
+      await expect(homeAssetList).toBeVisible({ timeout: 15_000 });
+      return;
+    }
+    await clickHeaderBack(page);
+    await page.waitForTimeout(300);
+  }
+  await expect(homeAssetList).toBeVisible({ timeout: 15_000 });
 }
 
 async function revealPredictionsPositionRow(page: Page, row: Locator): Promise<void> {
