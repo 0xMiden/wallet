@@ -113,20 +113,27 @@ export async function notesConsumedOutsideClient(noteIds: readonly string[]): Pr
   return details.filter(note => note.state === InputNoteState.ConsumedExternal).map(note => note.noteId);
 }
 
-/** True when `row` is still a live removable claim under a defined matching `attemptId` with no unresolved submit evidence. */
-export function isClaimRowEligibleForElsewhere(
+/** True when `row` is still the same live, unsubmitted attempt (`attemptId` defined and matching). */
+export function isLiveUnsubmittedClaimAttempt(
   row: ITransaction | undefined,
   attemptId: string | undefined
 ): row is ITransaction {
   return (
     row !== undefined &&
     attemptId !== undefined &&
-    isRemovableClaim(row) &&
     row.status === ITransactionStatus.GeneratingTransaction &&
     row.attemptId === attemptId &&
     row.mayHaveSubmitted !== true &&
     !(row.submitEvidence ?? []).some(isUnresolvedEntry)
   );
+}
+
+/** True when `row` is still a live removable claim under a defined matching `attemptId` with no unresolved submit evidence. */
+export function isClaimRowEligibleForElsewhere(
+  row: ITransaction | undefined,
+  attemptId: string | undefined
+): row is ITransaction {
+  return isLiveUnsubmittedClaimAttempt(row, attemptId) && isRemovableClaim(row);
 }
 
 /**

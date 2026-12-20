@@ -557,4 +557,95 @@ describe('request_note_consumed during proposal creation', () => {
       expect(row?.lastDeferral).toBeUndefined();
     }
   );
+
+  it.each<[string, (row: ITransaction) => void]>([
+    [
+      'dappOrigins',
+      t => {
+        t.dappOrigins = ['https://dapp.example'];
+      }
+    ],
+    [
+      'midenNameClaim',
+      t => {
+        t.extraInputs = { midenNameClaim: { label: 'alice', registerTxId: 'reg-1' } };
+      }
+    ]
+  ])(
+    'retries createConsumeNotesProposal without stopIfStartedElsewhere when %s lands during the gate check',
+    async (_label, mutate) => {
+      mockCreateConsumeNotesProposal
+        .mockImplementationOnce(async () => {
+          await Repo.transactions.where({ id: 'claim' }).modify(mutate);
+          throw new ClaimStartedElsewhereError(['0xNOTE']);
+        })
+        .mockRejectedValueOnce(new Error('failed to build transaction request: boom'));
+
+      const row = await run(claim({ consumeEntryPoint: 'auto_consume' }));
+
+      expect(mockCreateConsumeNotesProposal).toHaveBeenCalledTimes(2);
+      expect(mockCreateConsumeNotesProposal).toHaveBeenNthCalledWith(1, ['0xNOTE'], { stopIfStartedElsewhere: true });
+      expect(mockCreateConsumeNotesProposal).toHaveBeenNthCalledWith(2, ['0xNOTE']);
+      expect(row?.status).toBe(ITransactionStatus.Failed);
+      expect(`${row?.error} ${row?.rawError}`).toContain('boom');
+    }
+  );
+
+  it.each<[string, () => Promise<void>]>([
+    [
+      'deleted row',
+      async () => {
+        await Repo.transactions.delete('claim');
+      }
+    ],
+    [
+      'status Failed',
+      async () => {
+        await Repo.transactions.where({ id: 'claim' }).modify(t => {
+          t.status = ITransactionStatus.Failed;
+        });
+      }
+    ],
+    [
+      'status Queued',
+      async () => {
+        await Repo.transactions.where({ id: 'claim' }).modify(t => {
+          t.status = ITransactionStatus.Queued;
+        });
+      }
+    ],
+    [
+      'attemptId mismatch',
+      async () => {
+        await Repo.transactions.where({ id: 'claim' }).modify(t => {
+          t.attemptId = 'other-attempt';
+        });
+      }
+    ],
+    [
+      'mayHaveSubmitted true',
+      async () => {
+        await Repo.transactions.where({ id: 'claim' }).modify(t => {
+          t.mayHaveSubmitted = true;
+        });
+      }
+    ],
+    [
+      'unresolved submitEvidence',
+      async () => {
+        await Repo.transactions.where({ id: 'claim' }).modify(t => {
+          t.submitEvidence = [{ attemptId: 'prior', capturedAt: NOW - 5, source: 'stage' }];
+        });
+      }
+    ]
+  ])('does not retry after ClaimStartedElsewhereError on %s', async (_label, mutate) => {
+    mockCreateConsumeNotesProposal.mockImplementationOnce(async () => {
+      await mutate();
+      throw new ClaimStartedElsewhereError(['0xNOTE']);
+    });
+
+    await run(claim({ consumeEntryPoint: 'auto_consume' }));
+
+    expect(mockCreateConsumeNotesProposal).toHaveBeenCalledTimes(1);
+  });
 });
