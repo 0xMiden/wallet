@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.19.7 (TBD)
+
+- [CHORE][extension] Record non-shared and smaller shared memory grow probes, the current extension view, and whether the offscreen view is open on WebAssembly startup traps, and recognize RuntimeError values reconstructed across the SDK worker boundary during client creation.
+
 ## 1.19.6 (2026-12-20)
 
 - [FIX][all] Skip full account reads during Guardian sync when the account is unchanged (#2556).

@@ -1,3 +1,6 @@
+/**
+ * @jest-environment node
+ */
 import { wasmStartupEvidence } from './wasm-startup';
 
 // Each replaced global goes back as it was, whether it was an own property or not.
@@ -16,6 +19,11 @@ afterEach(() => {
 });
 
 const trap = () => new WebAssembly.RuntimeError('unreachable');
+const workerTrap = (message = 'unreachable') => {
+  const error = new Error(message);
+  error.name = 'RuntimeError';
+  return error;
+};
 const growingMemory = () => jest.fn(() => ({ grow: () => 1 }));
 
 function isolated(memory: unknown): void {
@@ -23,8 +31,15 @@ function isolated(memory: unknown): void {
   replace(WebAssembly, 'Memory', memory);
 }
 
-function views(count: number): void {
-  replace(chrome.extension, 'getViews', () => Array.from({ length: count }, () => globalThis));
+function views(count: number, pathnames?: string[]): void {
+  const list = Array.from({ length: count }, (_, index) => ({
+    location: { pathname: pathnames?.[index] ?? '/popup.html' }
+  }));
+  replace(globalThis, 'chrome', { extension: { getViews: () => list } });
+}
+
+function locationPath(pathname: unknown): void {
+  replace(globalThis, 'location', { pathname });
 }
 
 describe('wasmStartupEvidence', () => {
@@ -32,9 +47,12 @@ describe('wasmStartupEvidence', () => {
     const memory = growingMemory();
     isolated(memory);
     views(1);
+    locationPath('/popup.html');
     for (const failure of [
       new Error('unreachable'),
       new RangeError('Maximum memory size exceeded'),
+      workerTrap(),
+      { name: 'RuntimeError', message: 'unreachable' },
       'unreachable',
       null
     ]) {
@@ -43,59 +61,137 @@ describe('wasmStartupEvidence', () => {
     expect(memory).not.toHaveBeenCalled();
   });
 
-  it("grows a fresh shared memory of the SDK's maximum by one page", () => {
+  it('recognizes worker-deserialized RuntimeError only when fromWorker is enabled', () => {
+    const memory = growingMemory();
+    isolated(memory);
+    views(2, ['/sidepanel.html', '/offscreen.html']);
+    locationPath('/sidepanel.html');
+
+    expect(wasmStartupEvidence(workerTrap(), { fromWorker: false })).toEqual({});
+    expect(wasmStartupEvidence(new Error('unreachable'), { fromWorker: true })).toEqual({});
+    expect(wasmStartupEvidence({ name: 'RuntimeError', message: 'unreachable' }, { fromWorker: true })).toEqual({});
+    expect(memory).not.toHaveBeenCalled();
+
+    const error = workerTrap();
+    expect(wasmStartupEvidence(error, { fromWorker: true })).toEqual({
+      sharedMemoryProbe: 'grew',
+      nonSharedMemoryProbe: 'grew',
+      sharedSmallMemoryProbe: 'grew',
+      extensionViews: '2-3',
+      currentExtensionView: 'sidepanel',
+      offscreenViewOpen: 'yes'
+    });
+    expect(wasmStartupEvidence(error, { fromWorker: true })).toEqual({});
+    expect(memory).toHaveBeenCalledTimes(3);
+  });
+
+  it('probes shared, non-shared, and smaller shared memories in order', () => {
     const grow = jest.fn(() => 1);
     const memory = jest.fn(() => ({ grow }));
     isolated(memory);
     views(1);
-    expect(wasmStartupEvidence(trap())).toEqual({ sharedMemoryProbe: 'grew', extensionViews: '1' });
-    expect(memory).toHaveBeenCalledWith({ initial: 1, maximum: 65536, shared: true });
-    expect(grow).toHaveBeenCalledWith(1);
+    locationPath('/popup.html');
+    expect(wasmStartupEvidence(trap())).toEqual({
+      sharedMemoryProbe: 'grew',
+      nonSharedMemoryProbe: 'grew',
+      sharedSmallMemoryProbe: 'grew',
+      extensionViews: '1',
+      currentExtensionView: 'popup',
+      offscreenViewOpen: 'no'
+    });
+    expect(memory.mock.calls).toEqual([
+      [{ initial: 1, maximum: 65536, shared: true }],
+      [{ initial: 1, maximum: 65536 }],
+      [{ initial: 1, maximum: 256, shared: true }]
+    ]);
+    expect(grow).toHaveBeenCalledTimes(3);
   });
 
-  it('reports refused when a fresh shared memory builds but cannot grow', () => {
+  it('reports refused independently for each memory shape', () => {
     isolated(
-      jest.fn(() => ({
+      jest.fn((descriptor: WebAssembly.MemoryDescriptor) => ({
         grow: () => {
-          throw new RangeError('WebAssembly.Memory.grow(): Maximum memory size exceeded');
+          if (descriptor.shared && descriptor.maximum === 65536) {
+            throw new RangeError('WebAssembly.Memory.grow(): Maximum memory size exceeded');
+          }
+          return 1;
         }
       }))
     );
     views(1);
-    expect(wasmStartupEvidence(trap()).sharedMemoryProbe).toBe('refused');
+    locationPath('/popup.html');
+    expect(wasmStartupEvidence(trap())).toMatchObject({
+      sharedMemoryProbe: 'refused',
+      nonSharedMemoryProbe: 'grew',
+      sharedSmallMemoryProbe: 'grew'
+    });
+
+    isolated(
+      jest.fn((descriptor: WebAssembly.MemoryDescriptor) => ({
+        grow: () => {
+          if (!descriptor.shared) {
+            throw new RangeError('non-shared refused');
+          }
+          if (descriptor.maximum === 256) {
+            throw new RangeError('small shared refused');
+          }
+          return 1;
+        }
+      }))
+    );
+    expect(wasmStartupEvidence(trap())).toMatchObject({
+      sharedMemoryProbe: 'grew',
+      nonSharedMemoryProbe: 'refused',
+      sharedSmallMemoryProbe: 'refused'
+    });
   });
 
-  it('reports unavailable in an isolated realm without SharedArrayBuffer, never building a memory', () => {
+  it('reports shared probes unavailable without SharedArrayBuffer while still probing non-shared memory', () => {
     const memory = growingMemory();
     isolated(memory);
     views(1);
+    locationPath('/popup.html');
     replace(globalThis, 'SharedArrayBuffer', undefined);
-    expect(wasmStartupEvidence(trap()).sharedMemoryProbe).toBe('unavailable');
-    expect(memory).not.toHaveBeenCalled();
+    expect(wasmStartupEvidence(trap())).toMatchObject({
+      sharedMemoryProbe: 'unavailable',
+      nonSharedMemoryProbe: 'grew',
+      sharedSmallMemoryProbe: 'unavailable'
+    });
+    expect(memory.mock.calls).toEqual([[{ initial: 1, maximum: 65536 }]]);
   });
 
   it.each([
     new TypeError('WebAssembly.Memory(): shared memory is not supported'),
     new RangeError('WebAssembly.Memory(): could not allocate memory')
-  ])('reports unavailable when a shared memory cannot be built at all: %s', failure => {
+  ])('reports all memory probes unavailable when memory cannot be built at all: %s', failure => {
     isolated(
       jest.fn(() => {
         throw failure;
       })
     );
     views(1);
-    expect(wasmStartupEvidence(trap()).sharedMemoryProbe).toBe('unavailable');
+    locationPath('/popup.html');
+    expect(wasmStartupEvidence(trap())).toMatchObject({
+      sharedMemoryProbe: 'unavailable',
+      nonSharedMemoryProbe: 'unavailable',
+      sharedSmallMemoryProbe: 'unavailable'
+    });
   });
 
-  it('does not probe outside a cross-origin isolated realm', () => {
+  it('does not probe shared memories outside a cross-origin isolated realm', () => {
     const memory = growingMemory();
     replace(WebAssembly, 'Memory', memory);
     views(1);
+    locationPath('/popup.html');
     for (const isolation of [false, undefined]) {
       replace(globalThis, 'crossOriginIsolated', isolation);
-      expect(wasmStartupEvidence(trap()).sharedMemoryProbe).toBe('unavailable');
+      expect(wasmStartupEvidence(trap())).toMatchObject({
+        sharedMemoryProbe: 'unavailable',
+        nonSharedMemoryProbe: 'grew',
+        sharedSmallMemoryProbe: 'unavailable'
+      });
     }
-    expect(memory).not.toHaveBeenCalled();
+    expect(memory.mock.calls).toEqual([[{ initial: 1, maximum: 65536 }], [{ initial: 1, maximum: 65536 }]]);
   });
 
   it.each([
@@ -108,31 +204,128 @@ describe('wasmStartupEvidence', () => {
   ])('buckets %i extension views as %s', (count, bucket) => {
     isolated(growingMemory());
     views(count);
+    locationPath('/popup.html');
     expect(wasmStartupEvidence(trap()).extensionViews).toBe(bucket);
+  });
+
+  it.each([
+    ['/popup.html', 'popup'],
+    ['/sidepanel.html', 'sidepanel'],
+    ['/fullpage.html', 'fullpage'],
+    ['/confirm.html', 'confirm'],
+    ['/options.html', 'options'],
+    ['/offscreen.html', 'offscreen'],
+    ['/other.html', 'other'],
+    ['/__proto__', 'other'],
+    ['', 'unavailable'],
+    [undefined, 'unavailable']
+  ])('maps current extension pathname %s to %s', (pathname, expected) => {
+    isolated(growingMemory());
+    views(1);
+    locationPath(pathname);
+    expect(wasmStartupEvidence(trap()).currentExtensionView).toBe(expected);
+  });
+
+  it('reports whether the offscreen view is open without leaking pathnames', () => {
+    isolated(growingMemory());
+    locationPath('/popup.html');
+
+    views(2, ['/popup.html', '/offscreen.html']);
+    expect(wasmStartupEvidence(trap()).offscreenViewOpen).toBe('yes');
+
+    views(2, ['/popup.html', '/sidepanel.html']);
+    expect(wasmStartupEvidence(trap()).offscreenViewOpen).toBe('no');
+
+    views(0);
+    expect(wasmStartupEvidence(trap()).offscreenViewOpen).toBe('unavailable');
+
+    const throwingView = {
+      get location() {
+        throw new Error('cross-origin view');
+      }
+    };
+    replace(globalThis, 'chrome', {
+      extension: { getViews: () => [throwingView, { location: { pathname: '/offscreen.html' } }] }
+    });
+    expect(wasmStartupEvidence(trap()).offscreenViewOpen).toBe('yes');
+
+    replace(globalThis, 'chrome', {
+      extension: { getViews: () => [throwingView, { location: { pathname: '/popup.html' } }] }
+    });
+    expect(wasmStartupEvidence(trap()).offscreenViewOpen).toBe('unavailable');
+
+    replace(globalThis, 'chrome', { extension: { getViews: () => [{ location: {} }] } });
+    expect(wasmStartupEvidence(trap()).offscreenViewOpen).toBe('unavailable');
   });
 
   it('reports the views as unavailable without the extension API, or when it throws', () => {
     isolated(growingMemory());
-    replace(chrome.extension, 'getViews', () => {
-      throw new Error('getViews is not available in this context');
+    locationPath('/popup.html');
+    replace(globalThis, 'chrome', {
+      extension: {
+        getViews: () => {
+          throw new Error('getViews is not available in this context');
+        }
+      }
     });
-    expect(wasmStartupEvidence(trap()).extensionViews).toBe('unavailable');
-    replace(chrome.extension, 'getViews', undefined);
-    expect(wasmStartupEvidence(trap()).extensionViews).toBe('unavailable');
-    replace(chrome, 'extension', undefined);
-    expect(wasmStartupEvidence(trap()).extensionViews).toBe('unavailable');
+    expect(wasmStartupEvidence(trap())).toMatchObject({
+      extensionViews: 'unavailable',
+      currentExtensionView: 'popup',
+      offscreenViewOpen: 'unavailable'
+    });
+    replace(globalThis, 'chrome', { extension: { getViews: undefined } });
+    expect(wasmStartupEvidence(trap())).toMatchObject({
+      extensionViews: 'unavailable',
+      currentExtensionView: 'unavailable',
+      offscreenViewOpen: 'unavailable'
+    });
+    replace(globalThis, 'chrome', { extension: undefined });
+    expect(wasmStartupEvidence(trap())).toMatchObject({
+      extensionViews: 'unavailable',
+      currentExtensionView: 'unavailable',
+      offscreenViewOpen: 'unavailable'
+    });
     replace(globalThis, 'chrome', undefined);
-    expect(wasmStartupEvidence(trap())).toEqual({ sharedMemoryProbe: 'grew', extensionViews: 'unavailable' });
+    expect(wasmStartupEvidence(trap())).toEqual({
+      sharedMemoryProbe: 'grew',
+      nonSharedMemoryProbe: 'grew',
+      sharedSmallMemoryProbe: 'grew',
+      extensionViews: 'unavailable',
+      currentExtensionView: 'unavailable',
+      offscreenViewOpen: 'unavailable'
+    });
+  });
+
+  it('still emits memory and view evidence when worker RuntimeError is checked without WebAssembly global', () => {
+    views(1, ['/confirm.html']);
+    locationPath('/confirm.html');
+    replace(globalThis, 'WebAssembly', undefined);
+    expect(wasmStartupEvidence(workerTrap(), { fromWorker: true })).toEqual({
+      sharedMemoryProbe: 'unavailable',
+      nonSharedMemoryProbe: 'unavailable',
+      sharedSmallMemoryProbe: 'unavailable',
+      extensionViews: '1',
+      currentExtensionView: 'confirm',
+      offscreenViewOpen: 'no'
+    });
   });
 
   it('probes once per failure, since the SDK hands every caller the same rejected start', () => {
     const memory = growingMemory();
     isolated(memory);
-    views(2);
+    views(2, ['/popup.html', '/sidepanel.html']);
+    locationPath('/popup.html');
     const failure = trap();
-    expect(wasmStartupEvidence(failure)).toEqual({ sharedMemoryProbe: 'grew', extensionViews: '2-3' });
+    expect(wasmStartupEvidence(failure)).toEqual({
+      sharedMemoryProbe: 'grew',
+      nonSharedMemoryProbe: 'grew',
+      sharedSmallMemoryProbe: 'grew',
+      extensionViews: '2-3',
+      currentExtensionView: 'popup',
+      offscreenViewOpen: 'no'
+    });
     expect(wasmStartupEvidence(failure)).toEqual({});
-    expect(memory).toHaveBeenCalledTimes(1);
+    expect(memory).toHaveBeenCalledTimes(3);
   });
 
   it('cannot throw for a failure that rejects instanceof checks', () => {

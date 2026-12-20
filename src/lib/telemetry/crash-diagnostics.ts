@@ -55,7 +55,15 @@ import {
   type UserErrorId,
   type UserErrorSurface
 } from './user-visible-error-contract';
-import { EXTENSION_VIEW_COUNTS, SHARED_MEMORY_PROBES, type WasmStartupEvidence } from './wasm-startup';
+import {
+  EXTENSION_VIEW_COUNTS,
+  EXTENSION_VIEW_NAMES,
+  NON_SHARED_MEMORY_PROBES,
+  OFFSCREEN_VIEW_STATES,
+  SHARED_MEMORY_PROBES,
+  SHARED_SMALL_MEMORY_PROBES,
+  type WasmStartupEvidence
+} from './wasm-startup';
 
 /** The background's state for a dApp approval no handler answered; its Not Found code is `confirmation_<state>`. */
 export const CONFIRMATION_HANDLER_STATES = [
@@ -355,7 +363,11 @@ function annotateCrashAtBoundary(
       workerMode,
       clientRole: suppliedClientRole,
       sharedMemoryProbe: suppliedProbe,
+      nonSharedMemoryProbe: suppliedNonSharedProbe,
+      sharedSmallMemoryProbe: suppliedSmallSharedProbe,
       extensionViews: suppliedViews,
+      currentExtensionView: suppliedCurrentView,
+      offscreenViewOpen: suppliedOffscreenOpen,
       confirmationHandler: suppliedCode,
       pageNavigation: suppliedNavigation,
       consumeVerdict: suppliedConsumeVerdict,
@@ -404,8 +416,16 @@ function annotateCrashAtBoundary(
       safe.clientRole = suppliedClientRole;
     const sharedMemoryProbe = SHARED_MEMORY_PROBES.find(value => value === suppliedProbe);
     if (sharedMemoryProbe !== undefined) safe.sharedMemoryProbe = sharedMemoryProbe;
+    const nonSharedMemoryProbe = NON_SHARED_MEMORY_PROBES.find(value => value === suppliedNonSharedProbe);
+    if (nonSharedMemoryProbe !== undefined) safe.nonSharedMemoryProbe = nonSharedMemoryProbe;
+    const sharedSmallMemoryProbe = SHARED_SMALL_MEMORY_PROBES.find(value => value === suppliedSmallSharedProbe);
+    if (sharedSmallMemoryProbe !== undefined) safe.sharedSmallMemoryProbe = sharedSmallMemoryProbe;
     const extensionViews = EXTENSION_VIEW_COUNTS.find(value => value === suppliedViews);
     if (extensionViews !== undefined) safe.extensionViews = extensionViews;
+    const currentExtensionView = EXTENSION_VIEW_NAMES.find(value => value === suppliedCurrentView);
+    if (currentExtensionView !== undefined) safe.currentExtensionView = currentExtensionView;
+    const offscreenViewOpen = OFFSCREEN_VIEW_STATES.find(value => value === suppliedOffscreenOpen);
+    if (offscreenViewOpen !== undefined) safe.offscreenViewOpen = offscreenViewOpen;
     Object.assign(safe, readConfirmationCode(suppliedCode));
     const pageNavigation = PAGE_NAVIGATIONS.find(value => value === suppliedNavigation);
     if (pageNavigation !== undefined) safe.pageNavigation = pageNavigation;

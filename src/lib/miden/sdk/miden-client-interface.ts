@@ -897,7 +897,7 @@ export class MidenClientInterface {
         stage,
         workerMode: useWorker ? 'enabled' : 'disabled',
         ...(stage === 'client_create' ? { clientRole: 'primary' } : {}),
-        ...wasmStartupEvidence(error)
+        ...wasmStartupEvidence(error, { fromWorker: useWorker && stage === 'client_create' })
       });
       throw error;
     }
