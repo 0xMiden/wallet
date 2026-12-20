@@ -3261,6 +3261,21 @@ describe('HistoryDetails', () => {
 
       expect(screen.queryByText('youReceived')).not.toBeInTheDocument();
     });
+
+    it('does not show the single-token "You received" hero on a multi-asset consume', async () => {
+      setMockRow(
+        receiveTx({
+          status: 2,
+          assetTotals: [
+            { faucetId: 'faucet-1', amount: 5_000_000n },
+            { faucetId: 'faucet-2', amount: 3_000_000n }
+          ]
+        })
+      );
+      await renderAndLoad();
+
+      expect(screen.queryByText('youReceived')).not.toBeInTheDocument();
+    });
   });
 
   // A batch claim consumes INPUT notes, so its Notes card lists what it claimed
