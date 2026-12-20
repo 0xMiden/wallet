@@ -1163,6 +1163,7 @@ describe('the background service worker never imports the telemetry barrel', () 
       'src/lib/telemetry/proof-wait-availability-diagnostics.ts',
       'src/lib/telemetry/proposal-create-diagnostics.ts',
       'src/lib/telemetry/protocol-assertions.json',
+      'src/lib/telemetry/purchase-build-diagnostics.ts',
       'src/lib/telemetry/reap-start-diagnostics.ts',
       'src/lib/telemetry/redact.ts',
       // Imports nothing: `crash.ts` classifies relay failures with it, and the pages feed it without the crash client.
