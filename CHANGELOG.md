@@ -3,6 +3,7 @@
 ## 1.19.7 (TBD)
 
 - [CHORE][extension] Record non-shared and smaller shared memory grow probes, the current extension view, and whether the offscreen view is open on WebAssembly startup traps, and recognize RuntimeError values reconstructed across the SDK worker boundary during client creation.
+- [FIX][e2e] Record mainnet node and prover requests in the E2E network timeline; the capture recognised only testnet and devnet hosts.
 - [FEAT][all] Add Burner Shield key derivation, IndexedDB v5.3 stores, shared bridge/tab types, and explore/badge schema support (#2658).
 
 ## 1.19.6 (2026-12-20)
