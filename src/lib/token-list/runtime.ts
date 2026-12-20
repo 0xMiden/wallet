@@ -53,7 +53,8 @@ const attempted = new Set<string>();
 const refreshing = new Map<string, Promise<void>>();
 // On-demand readiness backoff, kept separate from cold startup background fetches so one immediate retry remains.
 const onDemandBackoff = new Map<string, { failures: number; failedAt: number }>();
-const countedFailedRefreshes = new WeakSet<Promise<void>>();
+const onDemandNetworks = new Set<string>();
+const completedRefreshes = new Map<string, number>();
 const listeners = new Set<(network: string) => void>();
 const storageSubscriptions = new Map<string, StorageChangeSubscription>();
 const rereadVersions = new Map<string, number>();
@@ -85,6 +86,8 @@ export function _resetTokenListForTest(
   attempted.clear();
   refreshing.clear();
   onDemandBackoff.clear();
+  onDemandNetworks.clear();
+  completedRefreshes.clear();
   listeners.clear();
 }
 
@@ -144,8 +147,15 @@ async function refresh(network: string): Promise<void> {
     await fetchAndStore(network);
   } catch (error) {
     console.warn(`[token-list] refresh failed for ${network}:`, error);
+    // Record on-demand backoff synchronously before runRefresh's finally clears refreshing.
+    if (onDemandNetworks.delete(network)) {
+      const previous = onDemandBackoff.get(network)?.failures ?? 0;
+      onDemandBackoff.set(network, { failures: previous + 1, failedAt: deps.now() });
+    }
     return;
   }
+  onDemandNetworks.delete(network);
+  completedRefreshes.set(network, (completedRefreshes.get(network) ?? 0) + 1);
   // Forgotten before the notice, so the loads it sets off read what was just stored.
   loaded.delete(network);
   onDemandBackoff.delete(network);
@@ -193,10 +203,21 @@ function ensureStorageSubscription(network: string): StorageChangeSubscription |
   const existing = storageSubscriptions.get(network);
   if (existing) return existing;
   if (typeof deps.onStorageChanged !== 'function') return undefined;
+  const generation = resetGeneration;
   const sub = deps.onStorageChanged(cacheKey(network), () => {
     void rereadFromStorage(network);
   });
   storageSubscriptions.set(network, sub);
+  if (sub.attached) {
+    void sub.attached
+      .catch(() => false)
+      .then(attached => {
+        if (!attached && resetGeneration === generation && storageSubscriptions.get(network) === sub) {
+          sub();
+          storageSubscriptions.delete(network);
+        }
+      });
+  }
   return sub;
 }
 
@@ -286,11 +307,20 @@ async function dropNullLoaded(network: string): Promise<void> {
  */
 export async function ensureTokenPriceAssets(network: string): Promise<TokenPriceAssetsReadiness> {
   if (network === MIDEN_NETWORK_NAME.LOCALNET) return 'none';
+  const beforeRefresh = completedRefreshes.get(network) ?? 0;
   await dropNullLoaded(network);
   let priceAssets = (await load(network)).priceAssets;
   if (priceAssets !== null) {
     onDemandBackoff.delete(network);
     return 'ready';
+  }
+  if (!refreshing.get(network) && (completedRefreshes.get(network) ?? 0) !== beforeRefresh) {
+    await dropNullLoaded(network);
+    priceAssets = (await load(network)).priceAssets;
+    if (priceAssets !== null) {
+      onDemandBackoff.delete(network);
+      return 'ready';
+    }
   }
   let pending = refreshing.get(network);
   if (!pending) {
@@ -298,7 +328,10 @@ export async function ensureTokenPriceAssets(network: string): Promise<TokenPric
     if (backoff && !isCheckDue(backoff.failedAt, backoffDelay(backoff.failures), deps.now())) {
       return 'unavailable';
     }
+    onDemandNetworks.add(network);
     pending = runRefresh(network);
+  } else {
+    onDemandNetworks.add(network);
   }
   await pending;
   await dropNullLoaded(network);
@@ -306,11 +339,6 @@ export async function ensureTokenPriceAssets(network: string): Promise<TokenPric
   if (priceAssets !== null) {
     onDemandBackoff.delete(network);
     return 'ready';
-  }
-  if (!countedFailedRefreshes.has(pending)) {
-    countedFailedRefreshes.add(pending);
-    const previous = onDemandBackoff.get(network)?.failures ?? 0;
-    onDemandBackoff.set(network, { failures: previous + 1, failedAt: deps.now() });
   }
   return 'unavailable';
 }

@@ -404,4 +404,77 @@ describe('ensureTokenPriceAssets', () => {
     expect(unsubscribeSpies.length).toBeGreaterThan(0);
     unsubscribeSpies.forEach(spy => expect(spy).toHaveBeenCalledTimes(1));
   });
+
+  it('retries storage subscription when initial attached resolves to false', async () => {
+    const handlers = new Map<string, Set<() => void>>();
+    let attempts = 0;
+    const onStorageChangedMock = (key: string, cb: () => void) => {
+      attempts += 1;
+      const attached = Promise.resolve(attempts > 1);
+      const set = handlers.get(key) ?? new Set<() => void>();
+      if (attempts > 1) set.add(cb);
+      handlers.set(key, set);
+      return Object.assign(
+        () => {
+          set.delete(cb);
+        },
+        { attached }
+      );
+    };
+    _resetTokenListForTest({ storage, fetch: fetchMock, now: () => NOW, onStorageChanged: onStorageChangedMock });
+    fetchMock.mockRejectedValue(new Error('offline'));
+
+    await expect(ensureTokenPriceAssets('mainnet')).resolves.toBe('unavailable');
+    // The initial read's unattached listener is dropped and retried on the post-refresh read.
+    expect(attempts).toBe(2);
+    await flush();
+
+    // Once attached resolves to true, subsequent reads keep the subscription and observe updates.
+    const body = doc(['new'], 'mainnet');
+    storage.data['token_list_cache_v2:mainnet'] = {
+      fetchedAt: NOW,
+      body: { ...body, tokens: body.tokens.map(token => ({ ...token, binanceAsset: 'BTC' })) }
+    };
+    await expect(ensureTokenPriceAssets('mainnet')).resolves.toBe('ready');
+    expect(attempts).toBe(2);
+    expect(peekTokenPriceAssets('mainnet')).toEqual(new Map([['new', 'BTC']]));
+  });
+
+  it('re-reads storage instead of refetching when an in-flight refresh completes during an empty initial load', async () => {
+    const body = doc(['coin'], 'mainnet');
+    const valid = { ...body, tokens: body.tokens.map(token => ({ ...token, binanceAsset: 'ETH' })) };
+    let releaseFetch!: (value: unknown) => void;
+    fetchMock.mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          releaseFetch = resolve;
+        })
+    );
+
+    // 1) Initial load reads empty storage, settles null, and leaves refresh #1 in flight.
+    await expect(loadVerifiedFaucetIds('mainnet')).resolves.toBeNull();
+    await flush();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    // 2) ensureTokenPriceAssets drops the null cache and holds read #2 open.
+    let releaseRead!: (value: Record<string, unknown>) => void;
+    storage.get.mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          releaseRead = resolve;
+        })
+    );
+    const ensured = ensureTokenPriceAssets('mainnet');
+    await flush();
+
+    // 3) Refresh #1 succeeds, stores the valid list, deletes loaded, and clears refreshing.
+    releaseFetch(response(valid));
+    await flush();
+
+    // 4) Stale empty read #2 finishes: F22 re-reads storage instead of firing fetch #2.
+    releaseRead({});
+    await expect(ensured).resolves.toBe('ready');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(peekTokenPriceAssets('mainnet')).toEqual(new Map([['coin', 'ETH']]));
+  });
 });
