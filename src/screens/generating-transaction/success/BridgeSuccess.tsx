@@ -79,6 +79,11 @@ export const BridgeSuccess: FC<BridgeSuccessProps> = ({
     ? t('usdcxRouteLabel')
     : `${bridgeSpeedLabel(t, bridgedInputs.provider)} · ${bridgeRouteValue(t, bridgedInputs.provider)}`;
   const timestamp = transaction?.completedAt ?? transaction?.initiatedAt;
+  const bridgeStatus = bridgeStatusOf(
+    bridgedInputs,
+    timestamp !== undefined ? timestamp * 1000 : undefined,
+    transaction?.restoredFromBackup === true
+  );
 
   // A bridged send is drawn in the bridge slate everywhere it is listed, so its mark is too.
   const bridgeMark = (
@@ -118,16 +123,11 @@ export const BridgeSuccess: FC<BridgeSuccessProps> = ({
       <div className="w-full">
         <DetailSection title={t('transferDetails')}>
           <DetailRow label={t('status')}>
-            <StatusBadge
-              status={bridgeStatusOf(
-                bridgedInputs,
-                timestamp !== undefined ? timestamp * 1000 : undefined,
-                transaction?.restoredFromBackup === true
-              )}
-              size="md"
-              live
-            />
+            <StatusBadge status={bridgeStatus} size="md" live />
           </DetailRow>
+          {isUsdcx && bridgedInputs.usdcxBurn?.phase === 'confirmed' && bridgeStatus !== 'burnConfirmed' && (
+            <DetailRow label={t('usdcxBurnTitle')}>{t('usdcxBurnConfirmed')}</DetailRow>
+          )}
           {timestamp !== undefined && <DetailRow label={t('date')}>{formatDate(timestamp)}</DetailRow>}
           {networkName && <DetailRow label={t('destinationNetwork')}>{networkName}</DetailRow>}
           {destinationAddress && (

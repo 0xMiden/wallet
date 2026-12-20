@@ -425,7 +425,8 @@ describe('TransactionSuccess', () => {
     );
     try {
       expect(container.textContent).toContain('confirmed');
-      expect(container.textContent).not.toContain('usdcxBurnConfirmed');
+      expect(container.textContent).toContain('usdcxBurnTitle');
+      expect(container.textContent).toContain('usdcxBurnConfirmed');
     } finally {
       act(() => root.unmount());
     }
@@ -461,7 +462,8 @@ describe('TransactionSuccess', () => {
         root.render(<TransactionSuccess transaction={transaction} onDoneClick={() => {}} />);
       });
       expect(container.textContent).toContain('confirmed');
-      expect(container.textContent).not.toContain('usdcxBurnConfirmed');
+      expect(container.textContent).toContain('usdcxBurnTitle');
+      expect(container.textContent).toContain('usdcxBurnConfirmed');
     } finally {
       act(() => root.unmount());
     }
@@ -488,6 +490,8 @@ describe('TransactionSuccess', () => {
       <TransactionSuccess transaction={transaction} onDoneClick={() => {}} />
     );
     try {
+      expect(container.textContent).toContain('usdcxBurnTitle');
+      expect(container.textContent).toContain('usdcxBurnConfirmed');
       expect(container.textContent).toContain('usdcxPayoutFailed');
       expect(container.textContent).not.toContain('usdcxCircleWithdrawalNotice');
     } finally {
@@ -516,6 +520,8 @@ describe('TransactionSuccess', () => {
       <TransactionSuccess transaction={transaction} onDoneClick={() => {}} />
     );
     try {
+      expect(container.textContent).toContain('usdcxBurnTitle');
+      expect(container.textContent).toContain('usdcxBurnConfirmed');
       expect(container.textContent).toContain('usdcxPayoutDelayed');
     } finally {
       act(() => root.unmount());
