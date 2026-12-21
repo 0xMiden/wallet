@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 
 import { useTranslation } from 'react-i18next';
 import { formatUnits } from 'viem';
@@ -32,6 +32,7 @@ export const SidePanelShieldBar: React.FC = () => {
   const [idleBalancesByAddr, setIdleBalancesByAddr] = useState<Record<string, number>>({});
   const [idleDismissTick, setIdleDismissTick] = useState(0);
   const [idleRefreshTick, setIdleRefreshTick] = useState(0);
+  const modeSeqRef = useRef(0);
 
   const isPublic = state.zone === 'public' && Boolean(state.burner);
   const activeMode: ShieldBurnerMode = state.burner?.mode ?? selectedMode;
@@ -52,9 +53,16 @@ export const SidePanelShieldBar: React.FC = () => {
   }, [state.pendingConfirm]);
 
   useEffect(() => {
+    modeSeqRef.current += 1;
     setIdleSweepBurner(null);
     setDrawer('none');
+    setIdleAlertBurners([]);
+    setIdleBalancesByAddr({});
   }, [accountPublicKey, isReady]);
+
+  useEffect(() => {
+    setDrawer('none');
+  }, [state.origin, state.tabId]);
 
   useEffect(() => {
     if (!isReady || !accountPublicKey) {
@@ -117,13 +125,16 @@ export const SidePanelShieldBar: React.FC = () => {
 
   const idleAlerts = useMemo(() => {
     void idleDismissTick;
+    if (!accountPublicKey) return [];
+    const scopedBurners = idleAlertBurners.filter(b => b.accountPublicKey === accountPublicKey);
     const balancesMap: Record<string, number> = { ...idleBalancesByAddr };
-    if (state.burner && !balances.loading && !balances.error) {
+    if (state.burner && state.burner.accountPublicKey === accountPublicKey && !balances.loading && !balances.error) {
       balancesMap[state.burner.address.toLowerCase()] = balances.usdEstimate;
     }
     if (Object.keys(balancesMap).length === 0) return [];
-    return findIdleShieldBurners(idleAlertBurners, balancesMap);
+    return findIdleShieldBurners(scopedBurners, balancesMap);
   }, [
+    accountPublicKey,
     idleAlertBurners,
     idleBalancesByAddr,
     state.burner,
@@ -170,11 +181,14 @@ export const SidePanelShieldBar: React.FC = () => {
 
   const handleModeChange = async (mode: ShieldBurnerMode) => {
     const prev = selectedMode;
+    const seq = (modeSeqRef.current += 1);
     setSelectedMode(mode);
     if (isPublic && webOrigin) {
       await actions.setMode(webOrigin, mode).catch(err => {
         console.warn('[shield] setMode failed', err);
-        setSelectedMode(prev);
+        if (modeSeqRef.current === seq) {
+          setSelectedMode(curr => (curr === mode ? prev : curr));
+        }
       });
     }
   };

@@ -39,11 +39,16 @@ export const PublicBurnerSubBar: React.FC<PublicBurnerSubBarProps> = ({ session,
   }, [drawerVisible, onDrawerOpenChange]);
 
   useEffect(() => {
+    setModal('none');
+    setControlsOpen(false);
+  }, [accountPublicKey, sessionOrigin]);
+
+  useEffect(() => {
     if (!burner || !accountPublicKey) {
       setModal('none');
       setControlsOpen(false);
     }
-  }, [burner, accountPublicKey, sessionOrigin]);
+  }, [burner, accountPublicKey]);
 
   useEffect(() => {
     if (!isReady || !accountPublicKey) {
@@ -58,6 +63,7 @@ export const PublicBurnerSubBar: React.FC<PublicBurnerSubBarProps> = ({ session,
       setBurner(null);
       return;
     }
+    setBurner(null);
     let cancelled = false;
     void actions
       .listBurners(false)

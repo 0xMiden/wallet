@@ -118,4 +118,48 @@ describe('PublicBurnerSubBar', () => {
     expect(screen.queryByTestId('mobile-shield-controls-tray')).toBeNull();
     return waitFor(() => expect(onDrawerOpenChange).toHaveBeenLastCalledWith(false));
   });
+
+  it('clears burner and closes controls immediately when switching directly between two public origins', async () => {
+    const { fireEvent, waitFor } = require('@testing-library/react');
+    const onDrawerOpenChange = jest.fn();
+    let resolveList: (v: unknown[]) => void = () => {};
+    const listBurners = jest.fn(
+      () =>
+        new Promise(res => {
+          resolveList = res;
+        })
+    );
+    (useShieldTabState as jest.Mock).mockReturnValue({
+      isReady: true,
+      accountPublicKey: 'pk-1',
+      state: {
+        origin: 'https://app.uniswap.org',
+        zone: 'public',
+        burner: {
+          origin: 'https://app.uniswap.org',
+          address: '0x1111111111111111111111111111111111111111',
+          chainId: 8453,
+          mode: 'sticky'
+        }
+      },
+      actions: {
+        listBurners,
+        switchChain: jest.fn().mockResolvedValue({}),
+        setMode: jest.fn().mockResolvedValue({}),
+        disconnectTab: jest.fn().mockResolvedValue({})
+      }
+    });
+
+    const { rerender } = render(<PublicBurnerSubBar session={SESSION} onDrawerOpenChange={onDrawerOpenChange} />);
+    fireEvent.click(screen.getByTestId('mobile-shield-toggle-controls'));
+    expect(screen.getByTestId('mobile-shield-controls-tray')).toBeInTheDocument();
+
+    const otherSession: any = { id: 's-2', url: 'https://aave.example/app', origin: 'https://aave.example' };
+    rerender(<PublicBurnerSubBar session={otherSession} onDrawerOpenChange={onDrawerOpenChange} />);
+    expect(screen.queryByTestId('public-burner-subbar')).toBeNull();
+    expect(screen.queryByTestId('mobile-shield-controls-tray')).toBeNull();
+    await waitFor(() => expect(onDrawerOpenChange).toHaveBeenLastCalledWith(false));
+
+    resolveList([]);
+  });
 });

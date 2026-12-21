@@ -332,6 +332,60 @@ describe('SidePanelShieldBar', () => {
     });
     rerender(<SidePanelShieldBar />);
     await waitFor(() => expect(screen.queryByTestId('shield-burn-sweep-modal')).toBeNull());
+    expect(screen.queryByTestId('shield-idle-alert')).toBeNull();
+  });
+
+  it('guards optimistic selectedMode rollback against stale rejections and restores cleanly in Private Zone', async () => {
+    const burner = {
+      origin: 'https://app.uniswap.org',
+      accountPublicKey: 'pk-1',
+      siteIndex: 0,
+      epoch: 0,
+      retry: 0,
+      address: BURNER_ADDR,
+      mode: 'sticky' as const,
+      chainId: 8453,
+      dirtyApprovals: false,
+      activeApprovals: [],
+      createdAt: Date.now(),
+      lastActiveAt: Date.now()
+    };
+    const publicState: ShieldTabStateSnapshot = {
+      tabId: 12,
+      origin: 'https://app.uniswap.org',
+      zone: 'public',
+      chainId: 8453,
+      burner,
+      pendingConfirm: null
+    };
+    let rejectFirst: (e: Error) => void = () => {};
+    actions.setMode.mockImplementationOnce(
+      () =>
+        new Promise((_res, rej) => {
+          rejectFirst = rej;
+        })
+    );
+    (useShieldTabState as jest.Mock).mockReturnValue({
+      isReady: true,
+      accountPublicKey: 'pk-1',
+      state: publicState,
+      actions
+    });
+    const { rerender } = render(<SidePanelShieldBar />);
+    fireEvent.click(screen.getByTestId('shield-mode-oneshot'));
+
+    // Disconnect to Private Zone where selectedMode drives activeMode
+    (useShieldTabState as jest.Mock).mockReturnValue({
+      isReady: true,
+      accountPublicKey: 'pk-1',
+      state: { ...publicState, zone: 'private', burner: null },
+      actions
+    });
+    rerender(<SidePanelShieldBar />);
+    expect(screen.getByTestId('shield-mode-oneshot').className).toContain('bg-[#4F46E5]');
+
+    rejectFirst(new Error('late failure'));
+    await waitFor(() => expect(screen.getByTestId('shield-mode-sticky').className).toContain('bg-[#4F46E5]'));
   });
 
   it('resets ShieldConfirmSheet state across queued confirms and rolls back selectedMode when setMode rejects', async () => {
