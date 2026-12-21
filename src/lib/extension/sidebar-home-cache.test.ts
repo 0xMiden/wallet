@@ -678,3 +678,11 @@ it('rejects uppercase, mixed-case, and suffixed reserved prototype keys in canon
   }
   expect(canonicalLogoFaucetKey('mtst1Valid_suffix')).toBe('mtst1valid');
 });
+
+it('matches suffixed token-list logo path segments against bare and suffixed faucet IDs', () => {
+  const { isVerifiedTokenLogoUrlForFaucet } = require('./sidebar-home-logos') as typeof import('./sidebar-home-logos');
+  const suffixedUrl = 'https://raw.githubusercontent.com/0xMiden/token-list/main/logos/mm1arnfum9_qr7qqq9wr6w/logo.png';
+  expect(isVerifiedTokenLogoUrlForFaucet('mm1arnfum9', suffixedUrl)).toBe(true);
+  expect(isVerifiedTokenLogoUrlForFaucet('mm1arnfum9_qruqqypuyph', suffixedUrl)).toBe(true);
+  expect(isVerifiedTokenLogoUrlForFaucet('mm1other', suffixedUrl)).toBe(false);
+});

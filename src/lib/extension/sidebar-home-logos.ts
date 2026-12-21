@@ -36,7 +36,7 @@ export function isVerifiedTokenLogoUrlForFaucet(faucetId: string, uri: string): 
   const key = canonicalLogoFaucetKey(faucetId);
   if (!key) return false;
   const match = VERIFIED_TOKEN_LOGO_URL_RE.exec(uri);
-  return Boolean(match && match[1]?.toLowerCase() === key);
+  return Boolean(match && canonicalLogoFaucetKey(match[1] ?? '') === key);
 }
 
 export function isPlainObject(value: unknown): value is Record<string, unknown> {
