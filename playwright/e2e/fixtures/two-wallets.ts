@@ -400,6 +400,7 @@ export async function launchWalletInstance(
   // target it.
   let capture: NativeFileCaptureSession | undefined;
   let launchedContext: BrowserContext | undefined;
+  let activePage: Page | undefined;
   try {
     capture =
       process.env.STRESS_NATIVE_FILE_TRACE === '1'
@@ -553,6 +554,7 @@ export async function launchWalletInstance(
     // narrowing an inline `return` would, so the variable itself must be `Page`.
     const existingPage = context.pages().find(p => p.url().includes(extensionId));
     let page: Page = existingPage ?? (await context.newPage());
+    activePage = page;
 
     // Close any other pages (about:blank, etc.)
     for (const p of context.pages()) {
@@ -768,24 +770,36 @@ export async function launchWalletInstance(
         });
       return captureFinalization;
     };
-    const findOrWakeServiceWorker = async (): Promise<Worker | undefined> => {
+    const findOrWakeServiceWorker = async (targetPage: Page): Promise<Worker | undefined> => {
       const live = context.serviceWorkers().find(item => new URL(item.url()).host === extensionId);
-      if (live || page.isClosed()) return live;
+      if (live || targetPage.isClosed()) return live;
+      let wakeTimer: NodeJS.Timeout | undefined;
       const waitPromise = context
         .waitForEvent('serviceworker', {
           predicate: item => new URL(item.url()).host === extensionId,
           timeout: 5_000
         })
         .catch(() => undefined);
-      await page
+      void targetPage
         .evaluate(() => {
           const runtime = (
             globalThis as { chrome?: { runtime?: { sendMessage?: (msg: unknown) => Promise<unknown> } } }
           ).chrome?.runtime;
-          return runtime?.sendMessage?.({ type: 'ping' }).catch(() => undefined);
+          void runtime?.sendMessage?.({ type: 'ping' })?.catch(() => undefined);
         })
         .catch(() => undefined);
-      return (await waitPromise) ?? context.serviceWorkers().find(item => new URL(item.url()).host === extensionId);
+      const deadlinePromise = new Promise<undefined>(resolve => {
+        wakeTimer = setTimeout(() => resolve(undefined), 5_000);
+        wakeTimer.unref();
+      });
+      try {
+        return (
+          (await Promise.race([waitPromise, deadlinePromise])) ??
+          context.serviceWorkers().find(item => new URL(item.url()).host === extensionId)
+        );
+      } finally {
+        if (wakeTimer) clearTimeout(wakeTimer);
+      }
     };
     const finishNativeCapture = (): Promise<void> => {
       if (!capture) return Promise.resolve();
@@ -794,15 +808,18 @@ export async function launchWalletInstance(
         let finalized = false;
         let closeReason: string | undefined;
         try {
-          if (page.isClosed()) {
-            closeReason = 'Wallet page closed before capture teardown';
-          } else {
-            const worker = await findOrWakeServiceWorker();
-            if (worker) {
-              await activeCapture.end(page, worker);
-              finalized = true;
+          if (!activeCapture.interrupted) {
+            const targetPage = walletPage.page;
+            if (targetPage.isClosed()) {
+              closeReason = 'Wallet page closed before capture teardown';
             } else {
-              closeReason = 'Extension service worker remained unavailable at teardown';
+              const worker = await findOrWakeServiceWorker(targetPage);
+              if (worker) {
+                await activeCapture.end(targetPage, worker);
+                finalized = true;
+              } else {
+                closeReason = 'Extension service worker remained unavailable at teardown';
+              }
             }
           }
         } finally {
@@ -831,7 +848,6 @@ export async function launchWalletInstance(
       }
     };
   } catch (error) {
-    await launchedContext?.close().catch(() => {});
     if (capture) {
       await capture.finish(false, 'Wallet launch failed before initialization completed').catch(cleanupError => {
         timeline.emit({
@@ -843,6 +859,10 @@ export async function launchWalletInstance(
           }`
         });
       });
+    }
+    if (launchedContext) {
+      if (activePage) await closeContextQuietly(launchedContext, activePage);
+      else await launchedContext.close().catch(() => {});
     }
     if (ownsProfile && process.env.E2E_RETAIN_PROFILE !== 'true') {
       try {
