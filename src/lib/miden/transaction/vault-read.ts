@@ -2,7 +2,7 @@ import { midenClientProxy } from '../back/miden-client-proxy';
 import { isSyncFused, noteProbeFailure, noteSyncSuccess } from '../front/sync-fuse';
 import { getBech32AddressFromAccountId } from '../sdk/helpers';
 import { assertWasmHoldCurrent, tryWithWasmClientLock } from '../sdk/miden-client';
-import { WASM_LOCK_SYNC_WATCHDOG_MS } from '../sdk/wasm-client-poison';
+import { isWasmClientPoisonedError, WASM_LOCK_SYNC_WATCHDOG_MS } from '../sdk/wasm-client-poison';
 
 export type VaultReadUnavailableReason = 'sync_fused' | 'lock_busy' | 'account_missing' | 'vault_read_failed';
 
@@ -52,9 +52,9 @@ export async function readVaultHoldings(
     if (read.value === null) return null;
     noteSyncSuccess('balances');
     return read.value;
-  } catch {
+  } catch (error) {
     // A trap must reach the lock's retirement path before it becomes an unknown holding.
-    onUnavailable?.('vault_read_failed');
+    onUnavailable?.(isWasmClientPoisonedError(error) ? 'lock_busy' : 'vault_read_failed');
     return null;
   }
 }

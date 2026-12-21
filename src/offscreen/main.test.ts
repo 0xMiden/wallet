@@ -2932,7 +2932,12 @@ describe('offscreen/main — OFFSCREEN_CALL dispatch (issue #260)', () => {
       callReq({
         op_id: 'vault-shortfall-newtx-op',
         method: 'newTransaction',
-        feeConfig: { nativeAssetId: 'mtst1qfee', verificationBaseFee: 7 },
+        feeConfig: {
+          scope: 'offscreen-rpc|devnet',
+          feeFaucetId: null,
+          nativeAssetId: 'mtst1qfee',
+          verificationBaseFee: 7
+        },
         argsB64: [encodeArg('mtst1sender'), encodeArg(new Uint8Array([1])), encodeArg(false)]
       }),
       {},
@@ -2943,6 +2948,91 @@ describe('offscreen/main — OFFSCREEN_CALL dispatch (issue #260)', () => {
       ok: false,
       op_id: 'vault-shortfall-newtx-op',
       errorVaultShortfall: { ...expected, consumeNoteCount: 'unavailable' }
+    });
+
+    // Zero verificationBaseFee is valid on zero-fee chains (classifies sufficient_reserve instead of fee_config_unknown).
+    G.__off.clientAccountsGet.mockResolvedValueOnce({
+      vault: () => ({
+        fungibleAssets: () => [
+          { faucetId: () => ({ canonical: 'mtst1qfee' }), amount: () => 10n },
+          { faucetId: () => ({ canonical: 'mtst1faucet' }), amount: () => 50n }
+        ]
+      })
+    });
+    G.__off.clientSendTransaction.mockRejectedValueOnce(
+      new Error('assertion failed with error code: 644413868907058392')
+    );
+    const zeroFeeResponse = jest.fn();
+    capturedListener!(
+      callReq({
+        op_id: 'vault-shortfall-zero-fee-op',
+        method: 'sendTransaction',
+        feeConfig: {
+          scope: 'offscreen-rpc|devnet',
+          feeFaucetId: null,
+          nativeAssetId: 'mtst1qfee',
+          verificationBaseFee: 0
+        },
+        argsB64: [
+          encodeArg({
+            accountId: 'mtst1sender',
+            secondaryAccountId: 'mtst1recipient',
+            faucetId: 'mtst1faucet',
+            amount: '100',
+            noteType: 'private'
+          })
+        ]
+      }),
+      {},
+      zeroFeeResponse
+    );
+    await flush();
+    expect(zeroFeeResponse.mock.calls[0]?.[0]).toMatchObject({
+      ok: false,
+      op_id: 'vault-shortfall-zero-fee-op',
+      errorVaultShortfall: {
+        vaultShortfallKind: 'stale_or_unknown',
+        vaultBalanceState: 'sufficient_reserve',
+        hasPendingSend: 'unavailable',
+        consumeNoteCount: 'not_applicable'
+      }
+    });
+
+    // Mismatched feeConfig.scope is ignored instead of classifying with another endpoint's fee config.
+    G.__off.clientAccountsGet.mockResolvedValueOnce({
+      vault: () => ({
+        fungibleAssets: () => [{ faucetId: () => ({ canonical: 'mtst1qfee' }), amount: () => 10n }]
+      })
+    });
+    G.__off.clientNewTransaction.mockRejectedValueOnce(
+      new Error('assertion failed with error code: 644413868907058392')
+    );
+    const staleScopeResponse = jest.fn();
+    capturedListener!(
+      callReq({
+        op_id: 'vault-shortfall-stale-scope-op',
+        method: 'newTransaction',
+        feeConfig: {
+          scope: 'other-rpc|devnet',
+          feeFaucetId: null,
+          nativeAssetId: 'mtst1qfee',
+          verificationBaseFee: 7
+        },
+        argsB64: [encodeArg('mtst1sender'), encodeArg(new Uint8Array([1])), encodeArg(false)]
+      }),
+      {},
+      staleScopeResponse
+    );
+    await flush();
+    expect(staleScopeResponse.mock.calls[0]?.[0]).toMatchObject({
+      ok: false,
+      op_id: 'vault-shortfall-stale-scope-op',
+      errorVaultShortfall: {
+        vaultShortfallKind: 'stale_or_unknown',
+        vaultBalanceState: 'fee_config_unknown',
+        hasPendingSend: 'unavailable',
+        consumeNoteCount: 'unavailable'
+      }
     });
 
     const nonShortfall = new Error('unrelated send failure');

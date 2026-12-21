@@ -12,6 +12,7 @@ import {
 import { accountRefToSdk, getBech32AddressFromAccountId } from './helpers';
 import { getCurrentWasmLockHold, retireWasmClientForCaughtTrap, type WasmLockHold } from './miden-client';
 import { isWasmTrap } from './sdk-error-code';
+import { isWasmClientPoisonedError } from './wasm-client-poison';
 
 export interface ObserveVaultShortfallInHoldInput {
   error: unknown;
@@ -49,7 +50,7 @@ export async function observeVaultShortfallInHold(input: ObserveVaultShortfallIn
   };
   let trapped = false;
   try {
-    if (!isVaultShortfallErrorValue(error)) return;
+    if (typeof error !== 'object' || error === null || !isVaultShortfallErrorValue(error)) return;
     let vault:
       | { ok: true; assets: { faucetId: string; amount: bigint }[] }
       | { ok: false; reason: 'lock_busy' | 'account_missing' | 'vault_read_failed' };
@@ -75,8 +76,10 @@ export async function observeVaultShortfallInHold(input: ObserveVaultShortfallIn
           vault = { ok: true, assets };
         }
       } catch (readError) {
-        if (retireIfTrap(hold, readError)) trapped = true;
-        vault = { ok: false, reason: 'vault_read_failed' };
+        const trappedRead = retireIfTrap(hold, readError);
+        if (trappedRead) trapped = true;
+        const evicted = !trappedRead && (getCurrentWasmLockHold() !== hold || isWasmClientPoisonedError(readError));
+        vault = { ok: false, reason: evicted ? 'lock_busy' : 'vault_read_failed' };
       }
     }
     let outgoing: { faucetId: string; amount: bigint } | undefined;
@@ -91,12 +94,13 @@ export async function observeVaultShortfallInHold(input: ObserveVaultShortfallIn
         outgoing = undefined;
       }
     }
+    const hasCallerPair = input.nativeAssetId !== undefined || input.verificationBaseFee !== undefined;
     annotateVaultShortfall(
       error,
       classifyVaultShortfallSnapshot({
         vault,
-        nativeAssetId: input.nativeAssetId ?? getNativeAssetIdSync(),
-        verificationBaseFee: input.verificationBaseFee ?? getVerificationBaseFeeSync(),
+        nativeAssetId: hasCallerPair ? (input.nativeAssetId ?? null) : getNativeAssetIdSync(),
+        verificationBaseFee: hasCallerPair ? (input.verificationBaseFee ?? null) : getVerificationBaseFeeSync(),
         feeReserveMultiple: FEE_RESERVE_MULTIPLE,
         outgoing,
         consumeNoteCount: input.consumeNoteCount

@@ -70,7 +70,12 @@ import {
 } from 'lib/miden/storage-health';
 import { readSwapFeeContext, type SwapFeeContext } from 'lib/miden/swap/fee-context';
 import { tagLockedSignReason } from 'lib/miden/transaction/sign-callback';
-import { getEffectiveRpcUrl, getEndpointState, whenEndpointOverridesLoaded } from 'lib/miden-chain/effective-endpoints';
+import {
+  getEffectiveFeeFaucetId,
+  getEffectiveRpcUrl,
+  getEndpointState,
+  whenEndpointOverridesLoaded
+} from 'lib/miden-chain/effective-endpoints';
 import { cacheScope, getNativeAssetIdSync, getVerificationBaseFeeSync } from 'lib/miden-chain/native-asset';
 import type { BalanceVaultSnapshotDto, SerializedInputNoteDetail } from 'lib/shared/types';
 import { safeOwnDiagnosticData } from 'lib/telemetry/closed-root-diagnostics';
@@ -882,6 +887,8 @@ async function dispatchOp(
       ...(isVaultShortfallOffscreenMethod(method)
         ? {
             feeConfig: {
+              scope: cacheScope(),
+              feeFaucetId: getEffectiveFeeFaucetId() ?? null,
               nativeAssetId: getNativeAssetIdSync(),
               verificationBaseFee: getVerificationBaseFeeSync()
             }

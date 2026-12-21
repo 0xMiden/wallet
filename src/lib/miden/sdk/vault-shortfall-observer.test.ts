@@ -229,3 +229,53 @@ it('skips outgoing WASM normalization after eviction or trapped read and retires
   });
   expect(freeOrder).toEqual(['outgoing', 'faucet', 'asset', 'vault', 'account']);
 });
+
+it('skips primitive string errors, maps non-trap eviction rejections to lock_busy, and falls back fee config atomically', async () => {
+  const readAccount = jest.fn();
+  await observeVaultShortfallInHold({
+    error: `assertion failed with error code: ${VAULT_SHORTFALL_CODE}`,
+    hold,
+    readAccount
+  });
+  expect(readAccount).not.toHaveBeenCalled();
+
+  const evictedRejectErr = new Error(`assertion failed with error code: ${VAULT_SHORTFALL_CODE}`);
+  await observeVaultShortfallInHold({
+    error: evictedRejectErr,
+    hold,
+    readAccount: async () => {
+      mockHold.mockReturnValue(otherHold);
+      throw new Error('client terminated');
+    },
+    consumeNoteCount: 'one'
+  });
+  expect(snapshotVaultShortfall(evictedRejectErr)).toEqual({
+    vaultShortfallKind: 'unavailable',
+    vaultBalanceState: 'lock_busy',
+    hasPendingSend: 'unavailable',
+    consumeNoteCount: 'one'
+  });
+
+  mockHold.mockReturnValue(hold);
+  jest.mocked(getVerificationBaseFeeSync).mockReturnValue(100);
+  const partialPairErr = new Error(`assertion failed with error code: ${VAULT_SHORTFALL_CODE}`);
+  await observeVaultShortfallInHold({
+    error: partialPairErr,
+    hold,
+    nativeAssetId: 'mtst1native',
+    verificationBaseFee: null,
+    readAccount: async () =>
+      ({
+        vault: () => ({
+          fungibleAssets: () => [{ faucetId: () => 'mtst1native', amount: () => 50n }]
+        })
+      }) as never,
+    consumeNoteCount: 'one'
+  });
+  expect(snapshotVaultShortfall(partialPairErr)).toEqual({
+    vaultShortfallKind: 'stale_or_unknown',
+    vaultBalanceState: 'fee_config_unknown',
+    hasPendingSend: 'unavailable',
+    consumeNoteCount: 'one'
+  });
+});

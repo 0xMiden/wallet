@@ -6006,7 +6006,12 @@ describe('the errorBeforeSubmit tag across the bus (#1081)', () => {
     await flush();
     fireReady();
     await envPromise;
-    expect(sentEnvelope).toHaveProperty('feeConfig');
+    expect(sentEnvelope?.feeConfig).toEqual({
+      scope: expect.any(String),
+      feeFaucetId: null,
+      nativeAssetId: null,
+      verificationBaseFee: null
+    });
 
     const rejectedCases: Array<{ method: string; build: (op_id: string) => Record<string, unknown> }> = [
       {

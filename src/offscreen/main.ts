@@ -137,11 +137,12 @@ import {
 import { assertSwapFeeContextMatches, readSwapFeeContext, type SwapFeeContext } from 'lib/miden/swap/balance';
 import {
   adoptEndpointState,
+  getEffectiveFeeFaucetId,
   getEffectiveRpcUrl,
   sameEndpointState,
   type EndpointState
 } from 'lib/miden-chain/effective-endpoints';
-import { setNativeAssetPublisher } from 'lib/miden-chain/native-asset';
+import { cacheScope, setNativeAssetPublisher } from 'lib/miden-chain/native-asset';
 import { withRpcTimeout } from 'lib/miden-chain/rpc-timeout';
 import { assertOneClickDeadline } from 'lib/one-click/deadline';
 import { safeOwnDiagnosticData } from 'lib/telemetry/closed-root-diagnostics';
@@ -642,6 +643,9 @@ type DispatchContext = {
   readonly submitGated: boolean;
   /** Optional fee-config snapshot sent by the SW for vault-shortfall classification in this storage-less realm. */
   readonly feeConfig?: OffscreenFeeConfig;
+  /** Endpoint scope and fee-faucet override captured alongside the client inside the lock. */
+  readonly feeScope?: string;
+  readonly feeFaucetId?: string | null;
   /** Set by `handleCall` when the dispatch settles; see `postStageEvent`. */
   settled: boolean;
   /** Set by `handleCall` catch before `sendResponse` so abandoned dispatches cannot open or retract gates after reply. */
@@ -702,18 +706,27 @@ function serializeLandedResult(context: DispatchContext, result: { serialize(): 
   }
 }
 
+const MAX_PLAUSIBLE_BASE_FEE = 1e7;
+
 function validateOffscreenFeeConfig(value: unknown): OffscreenFeeConfig | undefined {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined;
   const proto = Object.getPrototypeOf(value);
   if (proto !== Object.prototype && proto !== null) return undefined;
+  const scope = safeOwnDiagnosticData(value, 'scope');
+  const feeFaucetId = safeOwnDiagnosticData(value, 'feeFaucetId');
   const nativeAssetId = safeOwnDiagnosticData(value, 'nativeAssetId');
   const verificationBaseFee = safeOwnDiagnosticData(value, 'verificationBaseFee');
+  const validScope = typeof scope === 'string' && scope.length > 0;
+  const validFeeFaucet = feeFaucetId === null || (typeof feeFaucetId === 'string' && feeFaucetId.length > 0);
   const validNative = nativeAssetId === null || (typeof nativeAssetId === 'string' && nativeAssetId.length > 0);
   const validBaseFee =
     verificationBaseFee === null ||
-    (typeof verificationBaseFee === 'number' && Number.isFinite(verificationBaseFee) && verificationBaseFee > 0);
-  if (!validNative || !validBaseFee) return undefined;
-  return { nativeAssetId, verificationBaseFee };
+    (typeof verificationBaseFee === 'number' &&
+      Number.isFinite(verificationBaseFee) &&
+      verificationBaseFee >= 0 &&
+      verificationBaseFee <= MAX_PLAUSIBLE_BASE_FEE);
+  if (!validScope || !validFeeFaucet || !validNative || !validBaseFee) return undefined;
+  return { scope, feeFaucetId, nativeAssetId, verificationBaseFee };
 }
 
 async function observeOffscreenVaultShortfall(
@@ -728,13 +741,27 @@ async function observeOffscreenVaultShortfall(
     consumeNoteCount?: VaultShortfallNoteCount;
   }
 ): Promise<void> {
+  const hasExplicitPair = options?.nativeAssetId !== undefined || options?.verificationBaseFee !== undefined;
+  const feeConfig = context.feeConfig;
+  const matchesClient =
+    feeConfig !== undefined &&
+    feeConfig.scope === context.feeScope &&
+    feeConfig.feeFaucetId === (context.feeFaucetId ?? null);
   await observeVaultShortfallInHold({
     error,
     hold: context.hold,
     readAccount: () => client.client.accounts.get(accountId),
     ...options,
-    nativeAssetId: options?.nativeAssetId ?? context.feeConfig?.nativeAssetId,
-    verificationBaseFee: options?.verificationBaseFee ?? context.feeConfig?.verificationBaseFee
+    nativeAssetId: hasExplicitPair
+      ? (options?.nativeAssetId ?? null)
+      : matchesClient
+        ? feeConfig.nativeAssetId
+        : undefined,
+    verificationBaseFee: hasExplicitPair
+      ? (options?.verificationBaseFee ?? null)
+      : matchesClient
+        ? feeConfig.verificationBaseFee
+        : undefined
   });
 }
 
@@ -1887,6 +1914,8 @@ async function handleCall(msg: OffscreenCallRequest, sendResponse: (r?: unknown)
       // ambient op_id below: what matters is the state at EXECUTION start.
       recordProveTiming(`call '${msg.method}' won WASM mutex; getting client`);
       const client = await stepBeforeSubmit(getOrCreateClient);
+      const clientFeeScope = cacheScope();
+      const clientFeeFaucetId = getEffectiveFeeFaucetId() ?? null;
       // The client build is a parking await inside the hold — its eager genesis fetch
       // goes to the very node a `syncState` dispatch is now bounded against (above),
       // so an eviction here is reachable rather than theoretical. An eviction abandons
@@ -1933,6 +1962,8 @@ async function handleCall(msg: OffscreenCallRequest, sendResponse: (r?: unknown)
         feeConfig: isVaultShortfallOffscreenMethod(msg.method)
           ? validateOffscreenFeeConfig(safeOwnDiagnosticData(msg, 'feeConfig'))
           : undefined,
+        feeScope: clientFeeScope,
+        feeFaucetId: clientFeeFaucetId,
         settled: false
       };
       activeContext = context;

@@ -181,6 +181,8 @@ export const OFFSCREEN_PROVE_MARKER = 'OFFSCREEN_PROVE_MARKER' as const;
  * single-key write then asks for its 'submitting' stamp (#1081).
  */
 export interface OffscreenFeeConfig {
+  scope: string;
+  feeFaucetId: string | null;
   nativeAssetId: string | null;
   verificationBaseFee: number | null;
 }

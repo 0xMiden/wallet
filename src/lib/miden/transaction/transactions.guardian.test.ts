@@ -24244,7 +24244,23 @@ describe('Guardian proposal effect check', () => {
           vaultShortfallKind: 'stale_or_unknown',
           vaultBalanceState: 'below_fee_reserve',
           hasPendingSend: 'no',
-          consumeNoteCount: 'one'
+          consumeNoteCount: 'not_applicable'
+        });
+
+        // Outgoing gcPurchase split_slot keeps consumeNoteCount: 'not_applicable' instead of being wiped.
+        const gcSplitErr = new Error('assertion failed with error code: 644413868907058392');
+        annotateVaultShortfall(gcSplitErr, {
+          vaultShortfallKind: 'split_slot',
+          vaultBalanceState: 'sufficient_reserve',
+          hasPendingSend: 'unavailable',
+          consumeNoteCount: 'not_applicable'
+        });
+        await enrichVaultShortfallBeforeCancel(gcRow as never, gcSplitErr);
+        expect(snapshotVaultShortfall(gcSplitErr)).toEqual({
+          vaultShortfallKind: 'split_slot',
+          vaultBalanceState: 'sufficient_reserve',
+          hasPendingSend: 'no',
+          consumeNoteCount: 'not_applicable'
         });
         const otherErr = new Error('assertion failed with error code: 644413868907058392');
         await enrichVaultShortfallBeforeCancel(
@@ -24348,6 +24364,79 @@ describe('Guardian proposal effect check', () => {
           dappErr
         );
         expect(snapshotVaultShortfall(dappErr)?.vaultShortfallKind).toBe('stale_or_unknown');
+
+        // 5. Legacy dApp provenance (initiatingDappOrigin without consumeEntryPoint), dappOrigins, rotationFunding,
+        //    midenNameClaim, and mixed [nonNative, empty feeAssets] batches all stay stale_or_unknown.
+        const nonPlainNotes = [
+          {
+            id: 'n1',
+            senderAddress: 's',
+            faucetId: 'mtst1token',
+            amount: 5n,
+            carriesMoreAssets: false,
+            feeAssets: [{ faucetId: 'mtst1token', amount: 5n }]
+          }
+        ];
+        const stayUnknownRows = [
+          {
+            id: 'legacy-dapp',
+            accountId: 'acct-enrich',
+            type: 'consume',
+            initiatingDappOrigin: 'https://dapp.example',
+            noteId: 'n1',
+            noteIds: ['n1'],
+            consumedNotes: nonPlainNotes
+          },
+          {
+            id: 'dapp-origins',
+            accountId: 'acct-enrich',
+            type: 'consume',
+            dappOrigins: ['https://dapp.example'],
+            noteId: 'n1',
+            noteIds: ['n1'],
+            consumedNotes: nonPlainNotes
+          },
+          {
+            id: 'rot-fund',
+            accountId: 'acct-enrich',
+            type: 'consume',
+            rotationFunding: true,
+            noteId: 'n1',
+            noteIds: ['n1'],
+            consumedNotes: nonPlainNotes
+          },
+          {
+            id: 'name-claim',
+            accountId: 'acct-enrich',
+            type: 'consume',
+            noteId: 'n1',
+            noteIds: ['n1'],
+            extraInputs: { midenNameClaim: { name: 'alice' } },
+            consumedNotes: nonPlainNotes
+          },
+          {
+            id: 'mixed-empty',
+            accountId: 'acct-enrich',
+            type: 'consume',
+            noteId: 'n1',
+            noteIds: ['n1', 'n2'],
+            consumedNotes: [
+              ...nonPlainNotes,
+              { id: 'n2', senderAddress: 's', faucetId: 'mtst1token', carriesMoreAssets: false, feeAssets: [] }
+            ]
+          }
+        ];
+        for (const row of stayUnknownRows) {
+          const err = new Error('assertion failed with error code: 644413868907058392');
+          annotateVaultShortfall(err, {
+            vaultShortfallKind: 'stale_or_unknown',
+            vaultBalanceState: 'below_fee_reserve',
+            hasPendingSend: 'unavailable',
+            consumeNoteCount: 'unavailable'
+          });
+          await enrichVaultShortfallBeforeCancel(row as never, err);
+          expect(snapshotVaultShortfall(err)?.vaultShortfallKind).toBe('stale_or_unknown');
+        }
       } finally {
         if (prevNative) nativeAsset.getNativeAssetIdSync.mockImplementation(prevNative);
         if (prevFee) nativeAsset.getVerificationBaseFeeSync.mockImplementation(prevFee);

@@ -155,6 +155,7 @@ import { persistedClaimFeeNotes } from './claim-fee';
 import {
   CLAIMED_ELSEWHERE_CHECK_SEC,
   claimNoteIdsOf,
+  hasNonRemovableExtraInputs,
   isClaimRowEligibleForElsewhere,
   isRemovableClaim,
   notesConsumedOutsideClient,
@@ -2329,12 +2330,23 @@ function isOutgoingSpendRow(row: Pick<ITransaction, 'type' | 'extraInputs'>): bo
 function isPlainIncomingClaim(consumeTx: ConsumeTransaction): boolean {
   return (
     consumeTx.consumeEntryPoint !== 'dapp' &&
-    !consumeTx.extraInputs?.gcPurchase &&
-    !consumeTx.extraInputs?.claimPacketClaim &&
-    !consumeTx.extraInputs?.claimPacketReclaimSlots &&
+    !consumeTx.initiatingDappOrigin &&
+    !consumeTx.dappOrigins?.length &&
+    !consumeTx.rotationFunding &&
+    !hasNonRemovableExtraInputs(consumeTx.extraInputs) &&
     !consumeTx.extraInputs?.swapOrderTxId &&
     !consumeTx.extraInputs?.swapSettleKind
   );
+}
+
+function allConsumeNotesPopulated(consumeTx: ConsumeTransaction): boolean {
+  const ids = new Set([...(consumeTx.noteIds ?? []), ...(consumeTx.noteId !== undefined ? [consumeTx.noteId] : [])]);
+  if (ids.size === 0) return false;
+  const records = new Map(consumeTx.consumedNotes?.map(note => [note.id, note]));
+  return Array.from(ids).every(id => {
+    const note = records.get(id);
+    return Boolean(id.trim() && note && (note.feeAssets === undefined || note.feeAssets.length > 0));
+  });
 }
 
 function gcPurchaseShortfallTarget(consumeTx: ConsumeTransaction | undefined): RebasedShortfallTarget | undefined {
@@ -2363,13 +2375,15 @@ export async function enrichVaultShortfallBeforeCancel(transaction: Transaction,
     } catch {
       hasPendingSend = 'unavailable';
     }
+    const isOutgoing = isOutgoingSpendRow(transaction);
     const consumeTx = transaction.type === 'consume' ? (transaction as ConsumeTransaction) : undefined;
-    const consumeNoteCount: VaultShortfallNoteCount = consumeTx ? consumeNoteCountOf(consumeTx) : 'not_applicable';
+    const consumeNoteCount: VaultShortfallNoteCount =
+      consumeTx && !isOutgoing ? consumeNoteCountOf(consumeTx) : 'not_applicable';
 
     let vaultShortfallKind: VaultShortfallKind = existing?.vaultShortfallKind ?? 'unavailable';
     let vaultBalanceState: VaultShortfallBalanceState = existing?.vaultBalanceState ?? 'unavailable';
 
-    if (consumeTx) {
+    if (consumeTx && !isOutgoing) {
       const fallback = applyConsumeUnavailableFallback(
         { vaultShortfallKind, vaultBalanceState, hasPendingSend, consumeNoteCount },
         consumeTx.type,
@@ -2399,6 +2413,7 @@ export async function enrichVaultShortfallBeforeCancel(transaction: Transaction,
       ) {
         const notes = persistedClaimFeeNotes(consumeTx);
         const notesAllKnown =
+          allConsumeNotesPopulated(consumeTx) &&
           notes.length > 0 &&
           notes.every(
             note =>
