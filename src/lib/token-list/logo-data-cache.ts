@@ -40,6 +40,7 @@ const inFlight = new Map<string, Promise<string | undefined>>();
 const inFlightControllers = new Map<string, AbortController>();
 const inFlightNetworks = new Map<string, Set<string>>();
 const failedUntil = new Map<string, number>();
+const evictedFailedUntil = new Map<string, number>();
 const persistTimers = new Map<string, ReturnType<typeof setTimeout>>();
 const pendingPersistNetworks = new Set<string>();
 const persistedHydrateInFlight = new Map<string, Promise<void>>();
@@ -141,14 +142,22 @@ function schedulePersist(networkName: string): void {
   persistTimers.set(networkName, timer);
 }
 
-function isFailed(uri: string): boolean {
-  const until = failedUntil.get(uri);
+function isFailedIn(map: Map<string, number>, uri: string): boolean {
+  const until = map.get(uri);
   if (until === undefined) return false;
   if (until <= Date.now()) {
-    failedUntil.delete(uri);
+    map.delete(uri);
     return false;
   }
   return true;
+}
+
+function isFailed(uri: string): boolean {
+  return isFailedIn(failedUntil, uri);
+}
+
+function isEvictedFailed(uri: string): boolean {
+  return isFailedIn(evictedFailedUntil, uri);
 }
 
 function isSidepanelContext(): boolean {
@@ -174,13 +183,22 @@ function abortInFlightUri(uri: string): void {
   controller?.abort();
 }
 
-function recordFailedUntil(uri: string): void {
-  failedUntil.delete(uri);
-  if (failedUntil.size >= MAX_CACHED_SIDEBAR_LOGOS) {
-    const oldest = failedUntil.keys().next().value;
-    if (oldest !== undefined) failedUntil.delete(oldest);
+function recordFailedUntil(uri: string, evicted = false): void {
+  const target = evicted ? evictedFailedUntil : failedUntil;
+  target.delete(uri);
+  if (target.size >= MAX_CACHED_SIDEBAR_LOGOS) {
+    const oldest = target.keys().next().value;
+    if (oldest !== undefined) target.delete(oldest);
   }
-  failedUntil.set(uri, Date.now() + FAILED_COOLDOWN_MS);
+  target.set(uri, Date.now() + FAILED_COOLDOWN_MS);
+  if (evicted) {
+    failedUntil.delete(uri);
+    if (failedUntil.size >= MAX_CACHED_SIDEBAR_LOGOS) {
+      const oldest = failedUntil.keys().next().value;
+      if (oldest !== undefined) failedUntil.delete(oldest);
+    }
+    failedUntil.set(uri, Date.now() + FAILED_COOLDOWN_MS);
+  }
 }
 
 function warnLogoFailure(uri: string, error: unknown): void {
@@ -336,7 +354,7 @@ function readWarmWindowLogos(networkName: string): void {
     if (!validated) return;
     for (const [key, logo] of Object.entries(validated)) {
       if (
-        isFailed(logo.uri) ||
+        isEvictedFailed(logo.uri) ||
         faucetLogosByNetwork.get(networkName)?.has(key) ||
         isKeyMutatedInEpoch(networkName, key)
       ) {
@@ -371,19 +389,52 @@ export function hydratePersistedTokenLogos(networkName: string): Promise<void> {
       let changed = false;
       if (validated) {
         for (const [key, logo] of Object.entries(validated)) {
-          if (isFailed(logo.uri) || isKeyMutatedInEpoch(networkName, key)) continue;
+          if (isEvictedFailed(logo.uri) || isKeyMutatedInEpoch(networkName, key)) continue;
           // Skip entries already populated by a fresher fetch in this realm.
           if (uriToDataUrl.has(logo.uri) && !warmHydratedUris.has(logo.uri)) {
             if (setFaucetLogo(networkName, key, logo.uri)) changed = true;
             continue;
           }
-          const replaceWarm = warmHydratedUris.has(logo.uri) && uriToDataUrl.get(logo.uri) !== logo.dataUrl;
+          const existingWarm = uriToDataUrl.get(logo.uri);
+          const replaceWarm = warmHydratedUris.has(logo.uri) && existingWarm !== logo.dataUrl;
+          // Free unpromoted warm-only slots before inserting a persisted entry, never evicting promoted entries.
+          if (!uriToDataUrl.has(logo.uri) || replaceWarm) {
+            const neededDelta =
+              existingWarm !== undefined ? logo.dataUrl.length - existingWarm.length : logo.dataUrl.length;
+            while (
+              (!uriToDataUrl.has(logo.uri) && uriToDataUrl.size >= MAX_CACHED_SIDEBAR_LOGOS) ||
+              totalDataUrlChars + neededDelta > MAX_TOTAL_LOGO_DATA_URL_CHARS
+            ) {
+              const victim = warmHydratedUris.values().next().value;
+              if (victim === undefined) break;
+              if (victim === logo.uri) {
+                warmHydratedUris.delete(victim);
+                const victimBytes = uriToDataUrl.get(victim);
+                if (victimBytes !== undefined) {
+                  uriToDataUrl.delete(victim);
+                  totalDataUrlChars -= victimBytes.length;
+                }
+                continue;
+              }
+              deleteCachedUri(victim, false);
+            }
+            if (replaceWarm && existingWarm !== undefined) {
+              const postReplaceChars = totalDataUrlChars - (uriToDataUrl.has(logo.uri) ? existingWarm.length : 0);
+              if (postReplaceChars + logo.dataUrl.length <= MAX_TOTAL_LOGO_DATA_URL_CHARS) {
+                uriToDataUrl.delete(logo.uri);
+                warmHydratedUris.delete(logo.uri);
+                totalDataUrlChars = postReplaceChars;
+              } else {
+                continue;
+              }
+            }
+          }
           const { stored: ok, changed: entryChanged } = storeCachedLogo(
             networkName,
             key,
             logo.uri,
             logo.dataUrl,
-            replaceWarm,
+            false,
             true
           );
           if (ok && entryChanged) changed = true;
@@ -441,7 +492,7 @@ export function evictCachedLogoDataUrl(dataUrl: string): void {
     abortInFlightUri(uri);
     const result = deleteCachedUri(uri);
     for (const net of result.affectedNetworks) affectedNetworks.add(net);
-    recordFailedUntil(uri);
+    recordFailedUntil(uri, true);
   }
   if (
     typeof window !== 'undefined' &&
@@ -462,7 +513,7 @@ export function evictCachedLogoDataUrl(dataUrl: string): void {
         delete logos[faucetId];
       } else if (entry.dataUrl === dataUrl) {
         abortInFlightUri(entry.uri);
-        recordFailedUntil(entry.uri);
+        recordFailedUntil(entry.uri, true);
         delete logos[faucetId];
         markKeyMutated(activeNetwork, key);
         affectedNetworks.add(activeNetwork);
@@ -651,6 +702,31 @@ export function snapshotSidebarLogos(
         hydratedWarmRef = null;
       }
     }
+    const removedUris = new Set<string>();
+    let pruned = false;
+    if (entries && entries.size > 0) {
+      for (const [faucetId, uri] of entries) {
+        const key = canonicalLogoFaucetKey(faucetId);
+        if (normalizedSettled.get(key) !== uri) {
+          entries.delete(faucetId);
+          markKeyMutated(networkName, key);
+          removedUris.add(uri);
+          pruned = true;
+        }
+      }
+      if (entries.size === 0) faucetLogosByNetwork.delete(networkName);
+      for (const uri of removedUris) {
+        if (!isUriReferenced(uri)) {
+          const existing = uriToDataUrl.get(uri);
+          if (existing !== undefined) {
+            uriToDataUrl.delete(uri);
+            warmHydratedUris.delete(uri);
+            totalDataUrlChars -= existing.length;
+          }
+        }
+      }
+      if (pruned) schedulePersist(networkName);
+    }
     for (const [uri, waiters] of [...inFlightNetworks.entries()]) {
       if (!waiters.has(networkName)) continue;
       const match = VERIFIED_TOKEN_LOGO_URL_RE.exec(uri);
@@ -661,30 +737,6 @@ export function snapshotSidebarLogos(
       }
     }
     if (!entries || entries.size === 0) return undefined;
-    const removedUris = new Set<string>();
-    let pruned = false;
-    for (const [faucetId, uri] of entries) {
-      const key = canonicalLogoFaucetKey(faucetId);
-      if (normalizedSettled.get(key) !== uri) {
-        entries.delete(faucetId);
-        markKeyMutated(networkName, key);
-        removedUris.add(uri);
-        pruned = true;
-      }
-    }
-    if (entries.size === 0) faucetLogosByNetwork.delete(networkName);
-    for (const uri of removedUris) {
-      if (!isUriReferenced(uri)) {
-        const existing = uriToDataUrl.get(uri);
-        if (existing !== undefined) {
-          uriToDataUrl.delete(uri);
-          warmHydratedUris.delete(uri);
-          totalDataUrlChars -= existing.length;
-        }
-      }
-    }
-    if (pruned) schedulePersist(networkName);
-    if (entries.size === 0) return undefined;
   } else if (!entries || entries.size === 0) {
     return undefined;
   }
@@ -760,6 +812,7 @@ export function clearWarmSidebarLogos(): void {
   totalDataUrlChars = 0;
   faucetLogosByNetwork.clear();
   failedUntil.clear();
+  evictedFailedUntil.clear();
   persistedHydratedNetworks.clear();
   persistedHydrateInFlight.clear();
   hydratedWarmRef = null;
@@ -784,6 +837,7 @@ export function resetTokenLogoDataCache(): void {
 if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
   window.addEventListener('online', () => {
     failedUntil.clear();
+    evictedFailedUntil.clear();
   });
   window.addEventListener('sidebar-warm-logos-cleared', () => {
     let removed = false;

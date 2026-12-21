@@ -1284,7 +1284,7 @@ describe('logo-data-cache', () => {
       'sidebar_token_logos_v1:mainnet': { mm1promote: { uri: logoUri('MM1PROMOTE'), dataUrl: dataPruned } }
     });
     await staleHydrate;
-    expect(peekWarmTokenLogo(MIDEN_NETWORK_NAME.MAINNET, 'mm1promote', freshUri, true)).toBe(dataFresh);
+    expect(peekWarmTokenLogo(MIDEN_NETWORK_NAME.MAINNET, 'mm1promote', undefined, false)).toBe(dataFresh);
   });
 
   it('promotes warm-only URI on joiner path when leader network is invalidated', async () => {
@@ -1381,16 +1381,41 @@ describe('logo-data-cache', () => {
     await oldHydrate;
     expect(peekWarmTokenLogo(MIDEN_NETWORK_NAME.MAINNET, 'mm1divergent', undefined, false)).toBeUndefined();
 
-    // F-024: snapshotSidebarLogos prunes in-flight fetches not present in settledLogos.
+    // F-024: snapshotSidebarLogos aborts pruned in-flight fetches even when a warm entry was already held.
     clearWarmSidebarLogos();
     const prunedUri = logoUri('mm1inflightprune');
+    let aborted = false;
     let resolvePruned!: (res: Response) => void;
-    fetchMock.mockReturnValueOnce(new Promise<Response>(resolve => (resolvePruned = resolve)));
+    fetchMock.mockImplementationOnce((_url: string, init?: RequestInit) => {
+      init?.signal?.addEventListener('abort', () => (aborted = true));
+      return new Promise<Response>(resolve => (resolvePruned = resolve));
+    });
+    window.sidebarWarmLogos = {
+      accountId: 'acct-1',
+      networkName: MIDEN_NETWORK_NAME.MAINNET,
+      logos: { mm1inflightprune: { uri: prunedUri, dataUrl: dataPersisted } }
+    };
+    expect(peekWarmTokenLogo(MIDEN_NETWORK_NAME.MAINNET, 'mm1inflightprune', prunedUri, true)).toBe(dataPersisted);
     const prunedWarm = warmTokenLogoDataUrl(MIDEN_NETWORK_NAME.MAINNET, 'mm1inflightprune', prunedUri);
     snapshotSidebarLogos(MIDEN_NETWORK_NAME.MAINNET, new Map());
+    expect(aborted).toBe(true);
     resolvePruned(pngResponse(makePngBytes(24)));
     await expect(prunedWarm).resolves.toBeUndefined();
     expect(peekWarmTokenLogo(MIDEN_NETWORK_NAME.MAINNET, 'mm1inflightprune', undefined, false)).toBeUndefined();
+
+    // F-031: transient HTTP failure in warmTokenLogoDataUrl does not block hydratePersistedTokenLogos from restoring valid persisted PNGs.
+    clearWarmSidebarLogos();
+    const offlineUri = logoUri('mm1offlineok');
+    mockStorageMap['sidebar_token_logos_v1:mainnet'] = { mm1offlineok: { uri: offlineUri, dataUrl: dataPersisted } };
+    fetchMock.mockResolvedValueOnce({
+      ok: false,
+      status: 500,
+      headers: new Headers(),
+      body: null
+    } as unknown as Response);
+    await expect(warmTokenLogoDataUrl(MIDEN_NETWORK_NAME.MAINNET, 'mm1offlineok', offlineUri)).resolves.toBeUndefined();
+    await hydratePersistedTokenLogos(MIDEN_NETWORK_NAME.MAINNET);
+    expect(peekWarmTokenLogo(MIDEN_NETWORK_NAME.MAINNET, 'mm1offlineok', offlineUri, true)).toBe(dataPersisted);
 
     // F-026: warm-window joiner persists on its own network even when leader (not cleared) already promoted global warmHydratedUris.
     clearWarmSidebarLogos();
