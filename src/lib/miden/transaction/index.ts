@@ -6858,14 +6858,10 @@ export const generateTransactionsLoop = async (
   const canFinalizeSignatureSwitch = guardianProvider.finalizeSignatureSwitch !== undefined;
   await cancelStuckTransactions();
   let admissionMembers: readonly QueueAdmissionMember[] = [];
-  await cancelStaleQueuedTransactions(
-    rows => {
-      admissionMembers = rows;
-      pruneQueueAdmission(rows);
-    },
-    canFinalizeSignatureSwitch,
-    lastLapOutcome
-  );
+  await cancelStaleQueuedTransactions(rows => {
+    admissionMembers = rows;
+    pruneQueueAdmission(rows);
+  }, lastLapOutcome);
 
   // Import any notes needed for queued transactions.
   //

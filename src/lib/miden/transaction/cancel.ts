@@ -87,9 +87,7 @@ import {
   updateTransactionStatus
 } from './helper';
 import {
-  compareQueuedOrder,
   consumeQueueAdmission,
-  isQueuedRowEligible,
   peekQueueLoopIdleReason,
   queueSightingFor,
   type QueueAdmissionMember
@@ -1192,7 +1190,6 @@ export const resolveExpiredInProgressBlocker = async (
  */
 export const cancelStaleQueuedTransactions = async (
   onQueuedSnapshot?: (rows: readonly QueueAdmissionMember[]) => void,
-  canFinalizeSignatureSwitch?: boolean,
   loopIdleReason: QueueLoopIdleReason = peekQueueLoopIdleReason()
 ): Promise<void> => {
   const queued = await readTransactionIndexChunks(
@@ -1205,8 +1202,6 @@ export const cancelStaleQueuedTransactions = async (
   const stale = queued.filter(tx => !tx.awaitingRecoverySeed && nowSec - tx.initiatedAt > MAX_QUEUED_AGE);
   let liveInProgressBlocker: HeadOfLineSnapshot | undefined;
   let inProgressReadFailed = false;
-  let headQueuedRow: ITransaction | undefined;
-  let headQueuedBlocker: HeadOfLineSnapshot | undefined;
   const staleWithSighting = stale.map(tx => ({ tx, sighting: queueSightingFor(tx) }));
   const staleNeedsHeadOfLine = staleWithSighting.some(
     ({ sighting }) => sighting === 'not_reached' || sighting === 'in_progress_gate'
@@ -1215,26 +1210,11 @@ export const cancelStaleQueuedTransactions = async (
     const inProgressResult = await resolveExpiredInProgressBlocker(nowMs);
     liveInProgressBlocker = inProgressResult.liveHeadOfLine;
     inProgressReadFailed = inProgressResult.inProgressReadFailed === true;
-    if (!inProgressReadFailed && liveInProgressBlocker === undefined) {
-      const staleSet = new Set(stale);
-      const survivingOrdered = queued.filter(tx => !staleSet.has(tx)).sort(compareQueuedOrder);
-      headQueuedRow = survivingOrdered.find(candidate =>
-        isQueuedRowEligible(candidate, nowSec, canFinalizeSignatureSwitch)
-      );
-      if (headQueuedRow) {
-        headQueuedBlocker = headOfLineSnapshotOf(headQueuedRow, nowMs);
-      }
-    }
   }
   await Promise.all(
-    staleWithSighting.map(({ tx, sighting }) => {
+    staleWithSighting.map(({ tx }) => {
       const capturedInitiatedAt = tx.initiatedAt;
       const capturedQueuedSeq = tx.queuedSeq ?? null;
-      const liveHeadOfLine =
-        liveInProgressBlocker ??
-        (sighting === 'not_reached' && headQueuedRow && compareQueuedOrder(headQueuedRow, tx) < 0
-          ? headQueuedBlocker
-          : undefined);
       return cancelTransaction(
         tx,
         TRANSACTION_EXPIRED_ERROR,
@@ -1250,7 +1230,7 @@ export const cancelStaleQueuedTransactions = async (
           Math.floor(Date.now() / 1000) - dbTx.initiatedAt > MAX_QUEUED_AGE,
         undefined,
         {
-          ...(liveHeadOfLine !== undefined ? { liveHeadOfLine } : {}),
+          ...(liveInProgressBlocker !== undefined ? { liveHeadOfLine: liveInProgressBlocker } : {}),
           ...(inProgressReadFailed ? { inProgressReadFailed: true } : {}),
           loopIdleReason
         }

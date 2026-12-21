@@ -1366,16 +1366,8 @@ it('does not treat a row expiring in the same sweep as a live head-of-line block
   }
 });
 
-it('keeps cached head-of-line blockers when an in_progress_gate blocker cleared or an older queued row is cooling down', async () => {
+it('keeps cached head-of-line blockers when no live in-progress blocker remains', async () => {
   const now = Math.floor(Date.now() / 1000);
-  const coolingQueued = row({
-    id: 'hol-cooling-queued',
-    type: 'swap',
-    status: ITransactionStatus.Queued,
-    initiatedAt: now - 95_000,
-    queuedSeq: 1,
-    nextEligibleAt: now + 60
-  });
   const notReachedWithCached = row({
     id: 'hol-not-reached-cached',
     type: 'execute',
@@ -1402,7 +1394,7 @@ it('keeps cached head-of-line blockers when an in_progress_gate blocker cleared 
     headOfLineStatus: 'generating',
     headOfLineStage: 'proving'
   });
-  await Repo.transactions.bulkPut([coolingQueued, gatedWithCached, notReachedWithCached]);
+  await Repo.transactions.bulkPut([gatedWithCached, notReachedWithCached]);
   const clock = jest.spyOn(Date, 'now').mockReturnValue(now * 1000);
   try {
     await cancelStaleQueuedTransactions();
@@ -1506,17 +1498,17 @@ it('does not mutate a row cancelled without Retry during importAllNotes', async 
   expect(cancelled?.headOfLineType).toBeUndefined();
 });
 
-it('skips switch-signature-scheme as a live head-of-line blocker when canFinalizeSignatureSwitch is false', async () => {
+it('does not let a queued row with a corrupt NaN initiatedAt override a cached head-of-line blocker', async () => {
   const now = Math.floor(Date.now() / 1000);
-  const switchRow = row({
-    id: 'hol-switch-ineligible',
+  const corruptRow = row({
+    id: 'hol-corrupt-nan',
     type: 'switch-signature-scheme',
     status: ITransactionStatus.Queued,
-    initiatedAt: now - 95_000,
-    queuedSeq: 1
+    initiatedAt: Number.NaN,
+    queuedSeq: 0
   });
   const starved = row({
-    id: 'hol-starved-behind-switch',
+    id: 'hol-starved-beside-nan',
     type: 'send',
     status: ITransactionStatus.Queued,
     initiatedAt: now - 90_000,
@@ -1528,10 +1520,10 @@ it('skips switch-signature-scheme as a live head-of-line blocker when canFinaliz
     headOfLineStatus: 'generating',
     headOfLineStage: 'proving'
   });
-  await Repo.transactions.bulkPut([switchRow, starved]);
+  await Repo.transactions.bulkPut([corruptRow, starved]);
   const clock = jest.spyOn(Date, 'now').mockReturnValue(now * 1000);
   try {
-    await cancelStaleQueuedTransactions(undefined, false);
+    await cancelStaleQueuedTransactions();
     const starvedReport = report.mock.calls.find(([arg]) => arg.type === 'send')?.[0];
     expect(starvedReport?.headOfLine).toEqual({
       type: 'tx_swap',
