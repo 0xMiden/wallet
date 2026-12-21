@@ -1469,19 +1469,12 @@ export const midenClientProxy = {
 
   async importPublicAccountBytes(accountId: string, assertLive: () => void = () => {}): Promise<string> {
     const expectedRpcUrl = getEffectiveRpcUrl();
-    if (runsWasmInThisRealm()) {
-      await getWasmOrThrow();
-      assertLive();
-      return fetchPublicAccountStateB64(expectedRpcUrl, accountId, assertLive);
-    }
+    await getWasmOrThrow();
     assertLive();
-    const resultB64 = await this.call('importPublicAccountBytes', [accountId, expectedRpcUrl], {
-      deadlineMs: SYNC_DEADLINE_MS
-    });
+    const stateB64 = await fetchPublicAccountStateB64(expectedRpcUrl, accountId, assertLive);
     assertLive();
     if (getEffectiveRpcUrl() !== expectedRpcUrl) throw new WalletStorageUnavailableError();
-    if (!resultB64) throw new Error('importPublicAccountBytes: offscreen document returned no account bytes');
-    return resultB64;
+    return stateB64;
   },
 
   async restoreVerifiedRecoveryStore(

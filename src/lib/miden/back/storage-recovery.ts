@@ -343,20 +343,13 @@ function matchesChain(state: Account, accountId: string, chain: AccountChainStat
 
 async function fetchCurrentAccountState(account: WalletAccount, vault: Vault, assertCurrent: () => void) {
   if (account.type === WalletType.OnChain && account.isPublic) {
-    return withInlineWasmLock(async assertHold => {
-      assertCurrent();
-      assertHold('reading public account recovery data');
-      const stateB64 = await midenClientProxy.importPublicAccountBytes(
-        canonicalWalletAccountId(account.publicKey),
-        () => {
-          assertCurrent();
-          assertHold('reading public account recovery data');
-        }
-      );
-      assertCurrent();
-      assertHold('reading public account recovery data');
-      return stateB64;
-    });
+    assertCurrent();
+    const stateB64 = await midenClientProxy.importPublicAccountBytes(
+      canonicalWalletAccountId(account.publicKey),
+      assertCurrent
+    );
+    assertCurrent();
+    return stateB64;
   }
   const key = account.coldPublicKey ?? account.hotPublicKey;
   if (!key) throw new WalletStorageUnavailableError();

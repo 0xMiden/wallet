@@ -352,7 +352,6 @@ jest.mock('lib/miden/sdk/custom-request', () => ({
 
 jest.mock('lib/miden/sdk/storage-recovery-ops', () => ({
   readRecoveryNoteFilesPage: (...a: any[]) => (globalThis as any).__off.readRecoveryNoteFilesPage(...a),
-  fetchPublicAccountStateB64: (...a: any[]) => (globalThis as any).__off.fetchPublicAccountStateB64(...a),
   restoreVerifiedRecoveryStoreInClient: (...a: any[]) =>
     (globalThis as any).__off.restoreVerifiedRecoveryStoreInClient(...a)
 }));
@@ -8568,7 +8567,6 @@ describe('actual execution producer through offscreen encoder, proxy, cancellati
     const expectedRpcUrl = 'https://rpc.testnet.miden.io';
     const page = { files: ['AQID'], consumed: [['0xnote', '0xnull']], nextCursor: '0xnext' };
     G.__off.readRecoveryNoteFilesPage = jest.fn(async () => page);
-    G.__off.fetchPublicAccountStateB64 = jest.fn(async () => 'AQID');
     G.__off.restoreVerifiedRecoveryStoreInClient = jest.fn(async () => ({ verifiedAccounts: 1, verifiedNotes: 2 }));
     G.__off.useSdkRecoveryStore = jest.fn();
     await loadModule();
@@ -8653,33 +8651,15 @@ describe('actual execution producer through offscreen encoder, proxy, cancellati
     );
     expect(JSON.parse(Buffer.from(String(okListPageReply.resultB64), 'base64').toString('utf8'))).toEqual(page);
 
-    const badImportReply = await dispatchAndAwait(
-      'importPublicAccountBytes',
-      [encodeArg(''), encodeArg(expectedRpcUrl)],
-      'op-rec-bad-import'
-    );
-    expect(badImportReply.ok).toBe(false);
-    expect(badImportReply.error).toContain('malformed arguments');
-
-    const mismatchImportReply = await dispatchAndAwait(
-      'importPublicAccountBytes',
-      [encodeArg('mtst1public'), encodeArg('https://other-endpoint.invalid')],
-      'op-rec-mismatch-import'
-    );
-    expect(mismatchImportReply).toMatchObject({ ok: false, errorName: 'WalletStorageUnavailableError' });
-    expect(G.__off.fetchPublicAccountStateB64).not.toHaveBeenCalled();
-
-    const okImportReply = await dispatchAndAwait(
+    const removedImportReply = await dispatchAndAwait(
       'importPublicAccountBytes',
       [encodeArg('mtst1public'), encodeArg(expectedRpcUrl)],
-      'op-rec-ok-import'
+      'op-rec-removed-import'
     );
-    expect(okImportReply).toMatchObject({ ok: true, resultB64: 'AQID' });
-    expect(G.__off.fetchPublicAccountStateB64).toHaveBeenCalledWith(
-      expectedRpcUrl,
-      'mtst1public',
-      expect.any(Function)
-    );
+    expect(removedImportReply).toMatchObject({
+      ok: false,
+      error: "Unknown offscreen method 'importPublicAccountBytes'"
+    });
 
     const badRestoreReply = await dispatchAndAwait(
       'restoreVerifiedRecoveryStore',

@@ -7127,33 +7127,6 @@ describe('MidenClientProxy - a deadline re-armed or blocked while its close wait
 
     fakeChrome.runtime.sendMessage.mockImplementationOnce(
       async (env: { op_id: string; method: string; argsB64: string[] }) => {
-        expect(env.method).toBe('importPublicAccountBytes');
-        expect(env.argsB64).toEqual([encodeArg('mtst1public'), encodeArg(expectedRpcUrl)]);
-        return { ok: true, op_id: env.op_id, resultB64: 'AQID', durationMs: 1 };
-      }
-    );
-    const importPromise = midenClientProxy.importPublicAccountBytes('mtst1public');
-    await flush();
-    fireReady();
-    await expect(importPromise).resolves.toBe('AQID');
-
-    // If assertLive throws after IPC returns, the proxy rejects instead of returning stale bytes.
-    let live = true;
-    fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => {
-      live = false;
-      return { ok: true, op_id: env.op_id, resultB64: 'AQID', durationMs: 1 };
-    });
-    const stalePromise = midenClientProxy
-      .importPublicAccountBytes('mtst1public', () => {
-        if (!live) throw new Error('stale after ipc');
-      })
-      .catch((error: unknown) => error);
-    await flush();
-    fireReady();
-    expect((await stalePromise) as Error).toMatchObject({ message: 'stale after ipc' });
-
-    fakeChrome.runtime.sendMessage.mockImplementationOnce(
-      async (env: { op_id: string; method: string; argsB64: string[] }) => {
         expect(env.method).toBe('restoreVerifiedRecoveryStore');
         expect(env.argsB64).toEqual([encodeArg(['AQID']), encodeArg(['BAU=', 'Bgc=']), encodeArg(expectedRpcUrl)]);
         return {
@@ -7187,5 +7160,36 @@ describe('MidenClientProxy - a deadline re-armed or blocked while its close wait
     await flush();
     fireReady();
     expect(await mismatchPromise).toBeInstanceOf(WalletStorageUnavailableError);
+  });
+
+  it('runs importPublicAccountBytes directly in the caller realm without offscreen IPC', async () => {
+    const fetchMock = jest.fn();
+    jest.doMock('lib/miden/sdk/storage-recovery-ops', () => ({
+      ...jest.requireActual('lib/miden/sdk/storage-recovery-ops'),
+      fetchPublicAccountStateB64: (...args: unknown[]) => fetchMock(...args)
+    }));
+    try {
+      const { midenClientProxy } = await loadProxy(true);
+      const { getEffectiveRpcUrl } = await import('lib/miden-chain/effective-endpoints');
+      const expectedRpcUrl = getEffectiveRpcUrl();
+      fetchMock.mockResolvedValueOnce('AQID');
+      await expect(midenClientProxy.importPublicAccountBytes('mtst1public')).resolves.toBe('AQID');
+      expect(fetchMock).toHaveBeenCalledWith(expectedRpcUrl, 'mtst1public', expect.any(Function));
+      expect(fakeChrome.runtime.sendMessage).not.toHaveBeenCalled();
+
+      let live = true;
+      fetchMock.mockImplementationOnce(async () => {
+        live = false;
+        return 'AQID';
+      });
+      await expect(
+        midenClientProxy.importPublicAccountBytes('mtst1public', () => {
+          if (!live) throw new Error('stale after fetch');
+        })
+      ).rejects.toMatchObject({ message: 'stale after fetch' });
+      expect(fakeChrome.runtime.sendMessage).not.toHaveBeenCalled();
+    } finally {
+      jest.dontMock('lib/miden/sdk/storage-recovery-ops');
+    }
   });
 });

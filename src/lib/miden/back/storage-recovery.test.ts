@@ -977,6 +977,8 @@ describe('rebuildWalletStorage when no prior journal exists', () => {
 
     expect(mockGetAccountDetails).toHaveBeenCalledWith(accountId);
     expect(mockClient.accounts.import).not.toHaveBeenCalled();
+    expect(mockProxyImportPublicAccountBytes).toHaveBeenCalledWith(accountId, expect.any(Function));
+    expect(mockWithWasmClientLock).toHaveBeenCalledTimes(2);
     expect(mockRpcClientFree).toHaveBeenCalledTimes(1);
     expect(fetchedFree).toHaveBeenCalledTimes(1);
     expect(mockClient.accounts.insert).toHaveBeenCalledWith({ account: accountState, overwrite: true });

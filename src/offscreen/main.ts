@@ -126,11 +126,7 @@ import {
   type LandedTransaction,
   ApplyAfterSubmitError
 } from 'lib/miden/sdk/sdk-error-code';
-import {
-  fetchPublicAccountStateB64,
-  readRecoveryNoteFilesPage,
-  restoreVerifiedRecoveryStoreInClient
-} from 'lib/miden/sdk/storage-recovery-ops';
+import { readRecoveryNoteFilesPage, restoreVerifiedRecoveryStoreInClient } from 'lib/miden/sdk/storage-recovery-ops';
 import { readSubmitEvidence } from 'lib/miden/sdk/submit-evidence';
 import { syncAndRecordFeeFaucet } from 'lib/miden/sdk/sync-and-record-fee-faucet';
 import { observeTransactionExecutionRequest } from 'lib/miden/sdk/transaction-execution-diagnostics';
@@ -1081,22 +1077,6 @@ const DISPATCH: Record<string, DispatchFn> = {
       () => assertWasmHoldCurrent(context.hold, 'in offscreen listRecoveryNoteFilesPage')
     );
     return new TextEncoder().encode(JSON.stringify(page));
-  },
-
-  importPublicAccountBytes: async (context, _client, accountId: unknown, expectedRpcUrl: unknown) => {
-    if (
-      typeof accountId !== 'string' ||
-      accountId.length === 0 ||
-      typeof expectedRpcUrl !== 'string' ||
-      expectedRpcUrl.length === 0
-    ) {
-      throw new Error('importPublicAccountBytes: malformed arguments');
-    }
-    if (getEffectiveRpcUrl() !== expectedRpcUrl) throw new WalletStorageUnavailableError();
-    const stateB64 = await fetchPublicAccountStateB64(expectedRpcUrl, accountId, () =>
-      assertWasmHoldCurrent(context.hold, 'in offscreen importPublicAccountBytes')
-    );
-    return b64ToBytes(stateB64);
   },
 
   restoreVerifiedRecoveryStore: async (
