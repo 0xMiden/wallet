@@ -72,8 +72,10 @@ jobs:
       - name: Install native action and capture tools
         run: sudo apt-get update && sudo apt-get install -y xvfb xdotool imagemagick at-spi2-core python3-pyatspi python3-pil dbus-x11 gsettings-desktop-schemas ffmpeg
 
-      - name: Test native toolbar locator
-        run: /usr/bin/python3 -m unittest -v playwright/toolbar/native_bread_button_test.py
+      - name: Test native toolbar locator and logo frame analyzer
+        run: |
+          /usr/bin/python3 -m unittest -v playwright/toolbar/native_bread_button_test.py
+          /usr/bin/python3 -m unittest -v playwright/toolbar/native_sidebar_frames_test.py
 
       - name: Install Playwright Browsers
         timeout-minutes: 12

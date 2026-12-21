@@ -96,6 +96,28 @@ function inspect() {
     rootEmpty: !document.getElementById('root')?.childElementCount && !cachedHome,
     documentBackground: getComputedStyle(document.documentElement).backgroundColor,
     bodyBackground: document.body ? getComputedStyle(document.body).backgroundColor : null,
+    logos: Array.from(
+      document.querySelectorAll('[data-testid="asset-list"] img, [data-testid="home-watchlist-strip"] img')
+    )
+      .filter(img => img.checkVisibility({ opacityProperty: true }))
+      .map(img => {
+      const src = img.getAttribute('src') || '';
+      const srcKind = !src
+        ? 'missing'
+        : src.startsWith('data:image/png;base64,')
+          ? 'png-data-url'
+          : src.includes('default.svg')
+            ? 'default-svg'
+            : src.startsWith('https://')
+              ? 'remote-https'
+              : 'other';
+      return {
+        srcKind,
+        complete: img.complete,
+        naturalWidth: img.naturalWidth,
+        decoding: img.getAttribute('decoding') || ''
+      };
+    }),
     unlock: visible('#unlock-password, [data-testid="unlock-passcode"]'),
     wallet: visible('[data-testid="explore-page"], [data-testid="command-dashboard"]')
   };

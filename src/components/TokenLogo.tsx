@@ -4,7 +4,12 @@ import clsx from 'clsx';
 
 import { Avatar, AvatarSize } from 'components/ui/Avatar';
 import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
-import { evictCachedLogoDataUrl, peekWarmTokenLogo, warmTokenLogoDataUrl } from 'lib/token-list/logo-data-cache';
+import {
+  evictCachedLogoDataUrl,
+  onTokenLogoCached,
+  peekWarmTokenLogo,
+  warmTokenLogoDataUrl
+} from 'lib/token-list/logo-data-cache';
 import { peekTokenLogos } from 'lib/token-list/runtime';
 import { useTokenLogoUri } from 'lib/token-list/useTokenLogoUri';
 
@@ -50,7 +55,13 @@ export const TokenLogo: FC<TokenLogoProps> = ({ faucetId, size = 'md', badge, cl
   const network = getEffectiveNetworkName();
   const listedLogo = useTokenLogoUri(faucetId);
   const tokenListSettled = faucetId !== undefined && peekTokenLogos(network) !== undefined;
+  const [, setLogoCacheRevision] = useState(0);
   const cachedLogo = peekWarmTokenLogo(network, faucetId, listedLogo, tokenListSettled);
+  useEffect(() => {
+    if (!faucetId) return;
+    if (typeof onTokenLogoCached !== 'function') return;
+    return onTokenLogoCached(() => setLogoCacheRevision(rev => rev + 1));
+  }, [faucetId]);
   // Remembered per URL: a TokenLogo the token pickers reuse tries the next token's logo afresh.
   const [failedLogo, setFailedLogo] = useState<string>();
   // Home stays mounted for the app's life, so a launch offline would pin the default mark until

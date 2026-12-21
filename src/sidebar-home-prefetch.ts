@@ -36,7 +36,8 @@ function paintCachedHome(root: HTMLElement, model: SidebarHomeModel, port: chrom
     return;
   }
 
-  const visual = renderSidebarVisual(model.visual, chrome.runtime.getURL(''));
+  const origin = chrome.runtime.getURL('');
+  const visual = renderSidebarVisual(model.visual, origin);
   if (!visual) {
     life.markFinished();
     life.cleanupListeners();
@@ -51,7 +52,38 @@ function paintCachedHome(root: HTMLElement, model: SidebarHomeModel, port: chrom
   page.appendChild(visual);
 
   let timer: number | undefined;
+  let decodeTimer: number | undefined;
+  let handoffPending = false;
   const onHashChange = () => remove(true);
+  const handoffWhenDecoded = () => {
+    if (handoffPending || life.isFinished()) return;
+    const pendingImages = Array.from(root.querySelectorAll<HTMLImageElement>('img[src]')).filter(img => {
+      const src = img.getAttribute('src') ?? '';
+      const isLocalOrInline =
+        src.startsWith('data:') || src.startsWith('/') || (Boolean(origin) && src.startsWith(origin));
+      return isLocalOrInline && !(img.complete && img.naturalWidth > 0) && typeof img.decode === 'function';
+    });
+    if (pendingImages.length === 0) {
+      remove(false);
+      return;
+    }
+    handoffPending = true;
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      remove(false);
+    };
+    decodeTimer = window.setTimeout(finish, 150);
+    const safeDecode = (img: HTMLImageElement) => {
+      try {
+        return Promise.resolve(img.decode());
+      } catch (error) {
+        return Promise.reject(error);
+      }
+    };
+    void Promise.allSettled(pendingImages.map(safeDecode)).then(finish);
+  };
   const observer = new MutationObserver(() => {
     const balance = root.querySelector('[data-testid="balance-card-currency"]');
     const blocked = root.querySelector(
@@ -64,7 +96,7 @@ function paintCachedHome(root: HTMLElement, model: SidebarHomeModel, port: chrom
     }
     const promptsReady = root.querySelector('[data-sidebar-home-prompts-ready]');
     const cardsPending = root.querySelector('[data-sidebar-home-card-pending]');
-    if (balance && promptsReady && !cardsPending) remove(false);
+    if (balance && promptsReady && !cardsPending) handoffWhenDecoded();
   });
   const remove = (clearWarm: boolean) => {
     if (life.isFinished()) return;
@@ -76,6 +108,7 @@ function paintCachedHome(root: HTMLElement, model: SidebarHomeModel, port: chrom
     life.cleanupListeners();
     observer.disconnect();
     if (timer !== undefined) clearTimeout(timer);
+    if (decodeTimer !== undefined) clearTimeout(decodeTimer);
     window.removeEventListener('hashchange', onHashChange);
     if (page.isConnected) page.remove();
     root.hidden = false;

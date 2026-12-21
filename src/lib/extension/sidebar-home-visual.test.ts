@@ -69,6 +69,20 @@ it('captures and renders validated PNG data URLs above MAX_TEXT on img[src] only
     '/misc/token-logos/default.svg'
   ]);
   expect(rendered.querySelector('use')?.getAttribute('href')).toBeNull();
+  expect(Array.from(rendered.querySelectorAll('img')).map(img => img.getAttribute('decoding'))).toEqual([
+    'sync',
+    'sync',
+    null,
+    'sync'
+  ]);
+});
+
+it('captures multi-asset home snapshots above the previous 420-element limit', () => {
+  const root = document.createElement('div');
+  root.innerHTML = Array.from({ length: 500 }, () => '<span>x</span>').join('');
+  const visual = captureSidebarVisual(root, origin);
+  expect(visual).not.toBeNull();
+  expect(renderSidebarVisual(visual!, origin)).not.toBeNull();
 });
 
 it('enforces single-logo and total PNG data URL budgets during capture and render', () => {

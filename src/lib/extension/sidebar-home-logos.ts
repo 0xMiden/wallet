@@ -21,11 +21,22 @@ export function isVerifiedTokenLogoUrl(value: string): boolean {
   return typeof value === 'string' && value.length <= 256 && VERIFIED_TOKEN_LOGO_URL_RE.test(value);
 }
 
+export function canonicalLogoFaucetKey(faucetId: string): string {
+  if (typeof faucetId !== 'string') return '';
+  const trimmed = faucetId.trim();
+  if (!NORMALIZED_FAUCET_ID_RE.test(trimmed)) return '';
+  const sep = trimmed.indexOf('_');
+  const bare = sep === -1 ? trimmed : trimmed.slice(0, sep);
+  if (!NORMALIZED_FAUCET_ID_RE.test(bare)) return '';
+  return bare.toLowerCase();
+}
+
 export function isVerifiedTokenLogoUrlForFaucet(faucetId: string, uri: string): boolean {
-  if (typeof faucetId !== 'string' || typeof uri !== 'string' || uri.length > 256) return false;
-  if (!NORMALIZED_FAUCET_ID_RE.test(faucetId)) return false;
+  if (typeof uri !== 'string' || uri.length > 256) return false;
+  const key = canonicalLogoFaucetKey(faucetId);
+  if (!key) return false;
   const match = VERIFIED_TOKEN_LOGO_URL_RE.exec(uri);
-  return Boolean(match && match[1]?.toLowerCase() === faucetId.toLowerCase());
+  return Boolean(match && match[1]?.toLowerCase() === key);
 }
 
 export function isPngDataUrl(value: string): boolean {

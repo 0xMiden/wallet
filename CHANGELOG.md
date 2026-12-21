@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- [FIX][extension] Fix sidebar token logo caching for suffixed faucet IDs, persist verified PNG logos per network across service-worker invalidations, decode cached and handoff images synchronously, settle preloaded token lists before first render, and raise the sidebar snapshot element limit (#2691).
+
 ## 1.19.7 (2026-12-21)
 
 - [FIX][all] Unblock wallet storage recovery when upgrading without a prior journal snapshot by verifying and capturing live accounts and notes or fetching verified state, route extension recovery WASM operations through the offscreen document, extend mainnet store-listing timeout to 5 seconds, and add closed-enum storage-failure and recovery diagnostics (#2715).

@@ -365,3 +365,103 @@ it('absorbs port.disconnect throws across invalidation, early exits, and paintCa
     jest.dontMock('lib/telemetry/sidebar-startup');
   }
 });
+
+it('waits briefly for pending live images to decode before removing cached Home', async () => {
+  jest.useFakeTimers();
+  globalThis.chrome = {
+    runtime: { getURL: () => origin }
+  } as unknown as typeof chrome;
+  const root = document.createElement('div');
+  root.id = 'root';
+  document.body.append(root);
+  let resolveDecode!: () => void;
+  const img = document.createElement('img');
+  img.setAttribute('src', 'data:image/png;base64,AAAA');
+  Object.defineProperty(img, 'complete', { value: false, configurable: true });
+  Object.defineProperty(img, 'naturalWidth', { value: 0, configurable: true });
+  img.decode = jest.fn(() => new Promise<void>(r => (resolveDecode = r)));
+
+  const port = {
+    disconnect: jest.fn(),
+    onDisconnect: { addListener: jest.fn(), removeListener: jest.fn() },
+    onMessage: { addListener: jest.fn(), removeListener: jest.fn() }
+  } as unknown as chrome.runtime.Port;
+  window.sidebarHomeRequest = Promise.resolve({
+    port,
+    model: { accountId: 'acct-1', visual: { tag: 'div', attributes: {}, children: ['cached'] } }
+  });
+  try {
+    await jest.isolateModulesAsync(async () => {
+      await import('./sidebar-home-prefetch');
+      await window.sidebarHomeReady;
+    });
+    expect(document.querySelector('[data-sidebar-cached-home]')).not.toBeNull();
+    expect(root.hidden).toBe(true);
+
+    const balance = document.createElement('div');
+    balance.dataset.testid = 'balance-card-currency';
+    const ready = document.createElement('span');
+    ready.setAttribute('data-sidebar-home-prompts-ready', '');
+    root.append(balance, ready, img);
+    await Promise.resolve();
+
+    // Cached layer remains visible until img.decode() settles.
+    expect(document.querySelector('[data-sidebar-cached-home]')).not.toBeNull();
+    expect(root.hidden).toBe(true);
+
+    resolveDecode();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(document.querySelector('[data-sidebar-cached-home]')).toBeNull();
+    expect(root.hidden).toBe(false);
+  } finally {
+    jest.useRealTimers();
+    document.body.replaceChildren();
+    delete window.sidebarHomeReady;
+  }
+});
+
+it('does not delay handoff for undecoded remote https images', async () => {
+  jest.useFakeTimers();
+  globalThis.chrome = {
+    runtime: { getURL: () => origin }
+  } as unknown as typeof chrome;
+  const root = document.createElement('div');
+  root.id = 'root';
+  document.body.append(root);
+  const remoteImg = document.createElement('img');
+  remoteImg.setAttribute('src', 'https://example.com/icon.png');
+  Object.defineProperty(remoteImg, 'complete', { value: false, configurable: true });
+  Object.defineProperty(remoteImg, 'naturalWidth', { value: 0, configurable: true });
+  remoteImg.decode = jest.fn(() => new Promise<void>(() => {}));
+
+  const port = {
+    disconnect: jest.fn(),
+    onDisconnect: { addListener: jest.fn(), removeListener: jest.fn() },
+    onMessage: { addListener: jest.fn(), removeListener: jest.fn() }
+  } as unknown as chrome.runtime.Port;
+  window.sidebarHomeRequest = Promise.resolve({
+    port,
+    model: { accountId: 'acct-1', visual: { tag: 'div', attributes: {}, children: ['cached'] } }
+  });
+  try {
+    await jest.isolateModulesAsync(async () => {
+      await import('./sidebar-home-prefetch');
+      await window.sidebarHomeReady;
+    });
+    const balance = document.createElement('div');
+    balance.dataset.testid = 'balance-card-currency';
+    const ready = document.createElement('span');
+    ready.setAttribute('data-sidebar-home-prompts-ready', '');
+    root.append(balance, ready, remoteImg);
+    await Promise.resolve();
+
+    expect(remoteImg.decode).not.toHaveBeenCalled();
+    expect(document.querySelector('[data-sidebar-cached-home]')).toBeNull();
+    expect(root.hidden).toBe(false);
+  } finally {
+    jest.useRealTimers();
+    document.body.replaceChildren();
+    delete window.sidebarHomeReady;
+  }
+});

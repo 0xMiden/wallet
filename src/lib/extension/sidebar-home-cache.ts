@@ -1,11 +1,11 @@
 import type { SyncData } from 'lib/shared/types';
 
 import {
+  canonicalLogoFaucetKey,
   isPngDataUrl,
   isVerifiedTokenLogoUrlForFaucet,
   MAX_CACHED_SIDEBAR_LOGOS,
   MAX_TOTAL_LOGO_DATA_URL_CHARS,
-  NORMALIZED_FAUCET_ID_RE,
   type SidebarHomeLogos
 } from './sidebar-home-logos';
 import type { SidebarVisual } from './sidebar-home-visual';
@@ -124,12 +124,13 @@ function readSidebarHomeLogos(value: unknown): SidebarHomeLogos | undefined {
   let totalChars = 0;
   for (const [faucetId, entry] of Object.entries(value)) {
     if (count >= MAX_CACHED_SIDEBAR_LOGOS) break;
-    if (!NORMALIZED_FAUCET_ID_RE.test(faucetId) || !isPlainObject(entry)) continue;
+    const key = canonicalLogoFaucetKey(faucetId);
+    if (!key || !isPlainObject(entry) || Object.prototype.hasOwnProperty.call(logos, key)) continue;
     const { uri, dataUrl } = entry;
     if (typeof uri !== 'string' || typeof dataUrl !== 'string') continue;
-    if (!isVerifiedTokenLogoUrlForFaucet(faucetId, uri) || !isPngDataUrl(dataUrl)) continue;
+    if (!isVerifiedTokenLogoUrlForFaucet(key, uri) || !isPngDataUrl(dataUrl)) continue;
     if (totalChars + dataUrl.length > MAX_TOTAL_LOGO_DATA_URL_CHARS) continue;
-    logos[faucetId] = { uri, dataUrl };
+    logos[key] = { uri, dataUrl };
     count += 1;
     totalChars += dataUrl.length;
   }

@@ -23,6 +23,21 @@ import {
   warmTokenLogoDataUrl
 } from './logo-data-cache';
 
+const mockStorageMap: Record<string, unknown> = {};
+const mockStorageProvider = {
+  get: jest.fn(async (keys: string[]) =>
+    Object.fromEntries(keys.filter(k => k in mockStorageMap).map(k => [k, mockStorageMap[k]]))
+  ),
+  set: jest.fn(async (items: Record<string, unknown>) => {
+    Object.assign(mockStorageMap, items);
+  }),
+  remove: jest.fn(async (keys: string[]) => {
+    for (const k of keys) delete mockStorageMap[k];
+  })
+};
+jest.mock('lib/platform/storage-adapter', () => ({
+  getStorageProvider: () => mockStorageProvider
+}));
 jest.mock('lib/platform', () => ({
   ...jest.requireActual('lib/platform'),
   isExtension: jest.fn(() => true)
@@ -63,6 +78,10 @@ describe('logo-data-cache', () => {
 
   beforeEach(() => {
     jest.useFakeTimers();
+    for (const key of Object.keys(mockStorageMap)) delete mockStorageMap[key];
+    mockStorageProvider.get.mockClear();
+    mockStorageProvider.set.mockClear();
+    mockStorageProvider.remove.mockClear();
     window.history.replaceState(null, '', '/sidepanel.html');
     mockIsExtension.mockReturnValue(true);
     fetchMock = jest.fn();
@@ -878,6 +897,117 @@ describe('logo-data-cache', () => {
       await expect(pendPromise).resolves.toMatch(/^data:image\/png;base64,/);
     } finally {
       warnSpy.mockRestore();
+    }
+  });
+
+  it('matches suffixed faucet ids against bare verified logo URIs and persists validated logos per network', async () => {
+    const bareId = 'mm1arnfum9xuwwlrvgvrefejwvlavn3vk24';
+    const suffixedId = `${bareId}_qruqqypuyph`;
+    const uri = logoUri(bareId);
+    const bytes = makePngBytes(28);
+    for (const key of Object.keys(mockStorageMap)) delete mockStorageMap[key];
+    jest.useFakeTimers();
+    try {
+      const fetchMock = global.fetch as jest.Mock;
+      fetchMock.mockResolvedValueOnce(pngResponse(bytes));
+      const dataUrl = await warmTokenLogoDataUrl(MIDEN_NETWORK_NAME.MAINNET, suffixedId, uri);
+      expect(dataUrl).toMatch(/^data:image\/png;base64,/);
+      expect(peekWarmTokenLogo(MIDEN_NETWORK_NAME.MAINNET, suffixedId, uri, true)).toBe(dataUrl);
+      expect(peekWarmTokenLogo(MIDEN_NETWORK_NAME.MAINNET, bareId, undefined, false)).toBe(dataUrl);
+
+      await jest.advanceTimersByTimeAsync(100);
+      expect(mockStorageMap['sidebar_token_logos_v1:mainnet']).toEqual({ [bareId]: { uri, dataUrl } });
+
+      // Simulate cold sidepanel realm: clear memory only, hydrate from persisted storage, and verify no network re-fetch.
+      clearWarmSidebarLogos();
+      expect(peekWarmTokenLogo(MIDEN_NETWORK_NAME.MAINNET, bareId, undefined, false)).toBeUndefined();
+      await (await import('./logo-data-cache')).hydratePersistedTokenLogos(MIDEN_NETWORK_NAME.MAINNET);
+      expect(peekWarmTokenLogo(MIDEN_NETWORK_NAME.MAINNET, suffixedId, undefined, false)).toBe(dataUrl);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      await expect(warmTokenLogoDataUrl(MIDEN_NETWORK_NAME.MAINNET, suffixedId, uri)).resolves.toBe(dataUrl);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+
+      // Corrupt/mismatched entries are rejected on hydrate.
+      clearWarmSidebarLogos();
+      mockStorageMap['sidebar_token_logos_v1:mainnet'] = {
+        [bareId]: { uri: logoUri('other'), dataUrl },
+        constructor: { uri, dataUrl },
+        mtst1bad: { uri: logoUri('mtst1bad'), dataUrl: 'data:image/svg+xml;base64,PHN2Zz4=' }
+      };
+      await (await import('./logo-data-cache')).hydratePersistedTokenLogos(MIDEN_NETWORK_NAME.MAINNET);
+      expect(snapshotSidebarLogos(MIDEN_NETWORK_NAME.MAINNET)).toBeUndefined();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('scopes chrome.storage.onChanged removal to the removed network without wiping cooldowns or other networks', async () => {
+    type StorageChangeListener = (changes: Record<string, { newValue?: unknown }>, areaName: string) => void;
+    let onChangedListener: StorageChangeListener | undefined;
+    const prevChrome = (globalThis as { chrome?: unknown }).chrome;
+    (globalThis as { chrome?: unknown }).chrome = {
+      ...(typeof prevChrome === 'object' && prevChrome ? prevChrome : {}),
+      storage: {
+        onChanged: {
+          addListener: jest.fn((fn: StorageChangeListener) => {
+            onChangedListener = fn;
+          })
+        }
+      }
+    };
+    try {
+      await jest.isolateModulesAsync(async () => {
+        const mod = await import('./logo-data-cache');
+        const mainUri = logoUri('mm1main');
+        const testUri = logoUri('mtst1keepnet');
+        fetchMock.mockResolvedValueOnce(pngResponse(makePngBytes(24)));
+        fetchMock.mockResolvedValueOnce(pngResponse(makePngBytes(28)));
+        const mainData = await mod.warmTokenLogoDataUrl(MIDEN_NETWORK_NAME.MAINNET, 'mm1main', mainUri);
+        const testData = await mod.warmTokenLogoDataUrl(MIDEN_NETWORK_NAME.TESTNET, 'mtst1keepnet', testUri);
+        expect(mainData).toBeDefined();
+        expect(testData).toBeDefined();
+        await jest.advanceTimersByTimeAsync(100);
+        expect(mockStorageMap['sidebar_token_logos_v1:mainnet']).toBeDefined();
+        expect(mockStorageMap['sidebar_token_logos_v1:testnet']).toBeDefined();
+
+        // Evicting the last mainnet logo removes its storage key and records cooldown.
+        const listener = jest.fn();
+        mod.onTokenLogoCached(listener);
+        mod.evictCachedLogoDataUrl(mainData!);
+        await jest.advanceTimersByTimeAsync(100);
+        expect(mockStorageProvider.remove).toHaveBeenCalledWith(['sidebar_token_logos_v1:mainnet']);
+        listener.mockClear();
+
+        // Re-seed mainnet window.sidebarWarmLogos and trigger removal event for mainnet.
+        window.sidebarWarmLogos = {
+          accountId: 'acct-1',
+          networkName: MIDEN_NETWORK_NAME.MAINNET,
+          logos: { mm1main: { uri: mainUri, dataUrl: mainData! } }
+        };
+        expect(onChangedListener).toBeDefined();
+        onChangedListener!({ 'sidebar_token_logos_v1:mainnet': { newValue: undefined } }, 'local');
+
+        // Mainnet warm logos cleared & listener notified once; testnet & mainnet cooldown intact.
+        expect(window.sidebarWarmLogos).toBeUndefined();
+        expect(listener).toHaveBeenCalledTimes(1);
+        expect(mod.resolveCachedLogoDataUrl(testUri)).toBe(testData);
+        fetchMock.mockClear();
+        await expect(mod.warmTokenLogoDataUrl(MIDEN_NETWORK_NAME.MAINNET, 'mm1main', mainUri)).resolves.toBeUndefined();
+        expect(fetchMock).not.toHaveBeenCalled();
+
+        // External removal clears mainnet RAM entry too without touching testnet.
+        fetchMock.mockResolvedValueOnce(pngResponse(makePngBytes(24)));
+        jest.advanceTimersByTime(30_000);
+        const rewarmed = await mod.warmTokenLogoDataUrl(MIDEN_NETWORK_NAME.MAINNET, 'mm1main', mainUri);
+        expect(rewarmed).toBeDefined();
+        listener.mockClear();
+        onChangedListener!({ 'sidebar_token_logos_v1:mainnet': { newValue: undefined } }, 'local');
+        expect(mod.resolveCachedLogoDataUrl(mainUri)).toBeUndefined();
+        expect(mod.resolveCachedLogoDataUrl(testUri)).toBe(testData);
+        expect(listener).toHaveBeenCalledTimes(1);
+      });
+    } finally {
+      (globalThis as { chrome?: unknown }).chrome = prevChrome;
     }
   });
 });

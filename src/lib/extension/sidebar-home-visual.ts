@@ -16,7 +16,7 @@ const ATTRIBUTES = new Set(
   )
 );
 const STYLES = ['height', 'width', 'font-size', 'display', 'transform', 'opacity', 'max-width'];
-const MAX_ELEMENTS = 420;
+const MAX_ELEMENTS = 1200;
 const MAX_DEPTH = 30;
 const MAX_TEXT = 4096;
 
@@ -124,9 +124,11 @@ export function renderSidebarVisual(visual: SidebarVisual, origin: string): Node
       if (name === 'src' && source.tag === 'img') {
         if (value.length <= MAX_TEXT && isLocalImage(value, origin)) {
           node.setAttribute(name, value);
+          node.setAttribute('decoding', 'sync');
         } else if (seenDataUrls.has(value)) {
           if (serializedDataUrlChars + value.length <= MAX_SERIALIZED_LOGO_DATA_URL_CHARS) {
             node.setAttribute(name, value);
+            node.setAttribute('decoding', 'sync');
             serializedDataUrlChars += value.length;
           }
         } else if (
@@ -136,6 +138,7 @@ export function renderSidebarVisual(visual: SidebarVisual, origin: string): Node
           serializedDataUrlChars + value.length <= MAX_SERIALIZED_LOGO_DATA_URL_CHARS
         ) {
           node.setAttribute(name, value);
+          node.setAttribute('decoding', 'sync');
           seenDataUrls.add(value);
           totalDataUrlChars += value.length;
           serializedDataUrlChars += value.length;

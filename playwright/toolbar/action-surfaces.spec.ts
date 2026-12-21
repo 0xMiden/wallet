@@ -84,6 +84,7 @@ for (const theme of ['light', 'dark'] as const) {
       rootEmpty: boolean;
       documentBackground: string;
       bodyBackground: string | null;
+      logos?: { srcKind: string; complete: boolean; naturalWidth: number; decoding: string }[];
       unlock: boolean;
       wallet: boolean;
     };
@@ -293,6 +294,21 @@ for (const theme of ['light', 'dark'] as const) {
       expect(
         frames.slice(firstAppFrame).filter(frame => !frame.wallet),
         'warm reopen keeps wallet content visible from the first rendered app frame'
+      ).toEqual([]);
+      expect(
+        frames.slice(firstAppFrame).flatMap((frame, offset) =>
+          (frame.logos ?? [])
+            .filter(
+              logo =>
+                logo.srcKind === 'missing' ||
+                logo.srcKind === 'remote-https' ||
+                !logo.complete ||
+                logo.naturalWidth <= 0 ||
+                ((logo.srcKind === 'png-data-url' || logo.srcKind === 'default-svg') && logo.decoding !== 'sync')
+            )
+            .map(logo => ({ frame: firstAppFrame + offset, cachedHome: frame.cachedHome, ...logo }))
+        ),
+        'warm reopen keeps Home token logos synchronously decoded with no missing or remote-fallback frames'
       ).toEqual([]);
       expect.soft(frames[firstAppFrame], 'first Home frame includes the full layout, settled account and balance').toMatchObject({
         account: settled.account,
