@@ -97,7 +97,9 @@ function inspect() {
     documentBackground: getComputedStyle(document.documentElement).backgroundColor,
     bodyBackground: document.body ? getComputedStyle(document.body).backgroundColor : null,
     logos: Array.from(
-      document.querySelectorAll('[data-testid="asset-list"] img, [data-testid="home-watchlist-strip"] img')
+      (cachedHome ? document.querySelector('[data-sidebar-cached-home]') : document.getElementById('root'))?.querySelectorAll(
+        '[data-testid="asset-list"] img, [data-testid="home-watchlist-strip"] img'
+      ) ?? []
     ).map(img => {
       const src = img.getAttribute('src') || '';
       const lowerSrc = src.toLowerCase();
