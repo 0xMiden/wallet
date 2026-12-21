@@ -65,6 +65,7 @@ import {
   SUBMIT_HIDDEN_ANSWERS,
   SUBMIT_LEG_BUCKETS,
   SUBMIT_NODE_ERRORS,
+  submitRejectedNodeError,
   SUBMIT_UNKNOWN_OUTCOME_STATUSES,
   type TransactionFailure
 } from './transaction-failure';
@@ -2657,4 +2658,173 @@ it('carriesIOSPerCallBridgeDiagnosticWithoutPrivateFields', () => {
     reownPublished: 'unobserved'
   });
   expect(JSON.stringify(snapshotCrashDiagnostics(report))).not.toContain('private-topic');
+});
+
+describe('state-conflict, authentication_failed, preflight_sync_failed, and tx_guardian subtype diagnostics', () => {
+  const refused = (endpoint: string, kind: string) =>
+    new Error(`failed to submit proven transaction: grpc request failed for ${endpoint}: ${kind}`);
+
+  it('classifies stateConflictKind strictly from fixed node wording and preserves the Sentry message', async () => {
+    const cases: Array<[string, string]> = [
+      [
+        `invalid request parameters (transaction conflicts with current state: initial account commitment 0x${'aa'.repeat(32)} does not match the current commitment 0x${'bb'.repeat(32)} for account ${ACCOUNT})`,
+        'account_state'
+      ],
+      [
+        `invalid request parameters (transaction conflicts with current state: note with nullifier 0x${'cc'.repeat(32)} is already spent)`,
+        'note_nullifier'
+      ],
+      [
+        `invalid request parameters (transaction conflicts with current state: uncategorized node detail for ${ACCOUNT})`,
+        'unknown'
+      ]
+    ];
+    for (const [kind, expected] of cases) {
+      jest.mocked(captureCrash).mockClear();
+      reportTransactionFailure({
+        type: 'consume',
+        stage: 'submitting',
+        entryPoint: 'arcade_gc_purchase',
+        concurrentActiveTx: 'same_note',
+        recentStateConflict: 'same_note',
+        error: refused('submit_proven_transaction', kind)
+      });
+      const report = jest.mocked(captureCrash).mock.calls.at(-1)?.[0] as Error;
+      expect(report.message).toContain(
+        '; point pipeline; submit_rejected; endpoint submit_proven_transaction; grpc invalid_argument; node state_conflict. authentication'
+      );
+      expect(snapshotCrashDiagnostics(report)).toEqual({
+        stateConflictKind: expected,
+        concurrentActiveTx: 'same_note',
+        recentStateConflict: 'same_note',
+        submitHidden: 'unavailable',
+        submitLeg: 'unavailable'
+      });
+      expectNoTransactionData(report.message);
+      expectNoTransactionData(JSON.stringify(snapshotCrashDiagnostics(report)));
+    }
+  });
+
+  it('attaches concurrentActiveTx and recentStateConflict without stateConflictKind on authentication_failed', () => {
+    reportTransactionFailure({
+      type: 'consume',
+      stage: 'submitting',
+      entryPoint: 'arcade_gc_purchase',
+      concurrentActiveTx: 'other_account_tx',
+      recentStateConflict: 'same_account',
+      error: refused(
+        'submit_proven_transaction',
+        `invalid request parameters (failed to authenticate transaction: signature over ${TX_ID} rejected)`
+      )
+    });
+    const report = jest.mocked(captureCrash).mock.calls.at(-1)?.[0] as Error;
+    expect(report.message).toContain('node authentication_failed');
+    expect(snapshotCrashDiagnostics(report)).toEqual({
+      concurrentActiveTx: 'other_account_tx',
+      recentStateConflict: 'same_account',
+      submitHidden: 'unavailable',
+      submitLeg: 'unavailable'
+    });
+  });
+
+  it('ignores stateConflictKind, concurrentActiveTx, and recentStateConflict on unrelated failures', () => {
+    reportTransactionFailure({
+      type: 'send',
+      stage: 'submitting',
+      concurrentActiveTx: 'same_note',
+      recentStateConflict: 'same_note',
+      error: refused('submit_proven_transaction', 'invalid request parameters (transaction expired)')
+    });
+    const report = jest.mocked(captureCrash).mock.calls.at(-1)?.[0] as Error;
+    expect(snapshotCrashDiagnostics(report)).toEqual({
+      submitHidden: 'unavailable',
+      submitLeg: 'unavailable'
+    });
+  });
+
+  it('emits tx_guardian securityChange outside proposal_create without splitting the message', () => {
+    const error = refused(
+      'submit_proven_transaction',
+      `invalid request parameters (transaction conflicts with current state: note with nullifier 0x${'dd'.repeat(32)} already consumed)`
+    );
+    for (const guardianType of [
+      'switch-guardian',
+      'replace-hot-key',
+      'switch-signature-scheme',
+      'update-procedure-threshold'
+    ] as const) {
+      reportTransactionFailure({
+        type: guardianType,
+        stage: 'submitting',
+        concurrentActiveTx: 'none',
+        recentStateConflict: 'none',
+        error
+      });
+      const report = jest.mocked(captureCrash).mock.calls.at(-1)?.[0] as Error;
+      expect(report.message).toContain('Transaction failed: tx_guardian; stage submitting;');
+      expect(snapshotCrashDiagnostics(report)).toEqual({
+        stateConflictKind: 'note_nullifier',
+        concurrentActiveTx: 'none',
+        recentStateConflict: 'none',
+        securityChange: guardianType,
+        submitHidden: 'unavailable',
+        submitLeg: 'unavailable'
+      });
+    }
+  });
+
+  it('emits preflightSyncErrorClass only when queued_expired and preflightSync === threw', () => {
+    reportTransactionFailure({
+      type: 'switch-guardian',
+      stage: 'syncing',
+      reason: 'queued_expired',
+      lastDeferral: 'preflight_sync_failed',
+      preflightSync: 'threw',
+      preflightSyncErrorClass: 'grpc'
+    });
+    const threwReport = jest.mocked(captureCrash).mock.calls.at(-1)?.[0] as Error;
+    expect(snapshotCrashDiagnostics(threwReport)).toEqual({
+      preflightSync: 'threw',
+      preflightSyncErrorClass: 'grpc',
+      securityChange: 'switch-guardian'
+    });
+
+    reportTransactionFailure({
+      type: 'send',
+      stage: 'syncing',
+      reason: 'queued_expired',
+      lastDeferral: 'preflight_sync_failed',
+      preflightSync: 'entered',
+      preflightSyncErrorClass: 'grpc'
+    });
+    const enteredReport = jest.mocked(captureCrash).mock.calls.at(-1)?.[0] as Error;
+    expect(snapshotCrashDiagnostics(enteredReport)).toEqual({
+      preflightSync: 'entered'
+    });
+  });
+
+  it('keeps submitRejectedNodeError aligned with failureIdentity precedence', () => {
+    const rawRefusal = refused(
+      'submit_proven_transaction',
+      `invalid request parameters (transaction conflicts with current state: note with nullifier 0x${'ee'.repeat(32)} already spent)`
+    );
+    expect(submitRejectedNodeError(rawRefusal)).toBe('state_conflict');
+
+    const guardianRefusal = Object.assign(new Error(rawRefusal.message), {
+      name: 'GuardianHttpError',
+      status: 409,
+      code: 'conflict_pending_proposal'
+    });
+    expect(submitRejectedNodeError(guardianRefusal)).toBeUndefined();
+
+    const killedRefusal = new Error(rawRefusal.message, {
+      cause: new OperationAbortedError('op-kill', 'deadline')
+    });
+    expect(submitRejectedNodeError(killedRefusal)).toBeUndefined();
+
+    const indefiniteRefusal = new Error(
+      `submission of transaction tx-1 came back without a definite outcome: ${rawRefusal.message}`
+    );
+    expect(submitRejectedNodeError(indefiniteRefusal)).toBeUndefined();
+  });
 });

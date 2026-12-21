@@ -112,6 +112,7 @@ import {
 } from 'lib/telemetry/diagnostic-log';
 import { annotateGuardianProving, type GuardianProvingSubstep } from 'lib/telemetry/guardian-proving-diagnostics';
 import { reportProve } from 'lib/telemetry/report-operation';
+import type { PreflightSyncIpcErrorClass } from 'lib/telemetry/state-conflict-diagnostics';
 import {
   annotateTransactionExecution,
   unobservedTransactionExecution
@@ -300,6 +301,7 @@ import {
 } from '../sdk/miden-client';
 import { getRealmReaderClient, proveDelegated, type PswapConsumeRequestInputs } from '../sdk/miden-client-interface';
 import { buildNativeProverCallback } from '../sdk/native-prover-mobile';
+import { classifyPreflightSyncError } from '../sdk/preflight-sync-error';
 import { isPswapReadUnsettledError, readChainTip } from '../sdk/pswap-order-note';
 import {
   carriesIndefiniteSubmitOutcome,
@@ -953,15 +955,19 @@ const persistQueueSighting = (
 /** Latest pre-send sync step for this queued incarnation. A failed write does not stop the sync. */
 const rememberPreflightSync = async (
   row: Pick<ITransaction, 'id' | 'initiatedAt' | 'queuedSeq'>,
-  step: 'entered' | 'returned' | 'threw'
+  step: 'entered' | 'returned' | 'threw',
+  errorClass?: PreflightSyncIpcErrorClass
 ): Promise<void> => {
   if (!row.id) return;
   const initiatedAt = row.initiatedAt;
   const queuedSeq = row.queuedSeq ?? null;
   await Repo.transactions.where({ id: row.id }).modify(stored => {
+    if (stored.initiatedAt !== initiatedAt || (stored.queuedSeq ?? null) !== queuedSeq) return false;
     stored.preflightSync = step;
     stored.preflightSyncAt = initiatedAt;
     stored.preflightSyncSeq = queuedSeq;
+    stored.preflightSyncErrorClass = step === 'threw' ? errorClass : undefined;
+    return undefined;
   });
 };
 
@@ -2393,7 +2399,7 @@ const generateTransactionWithProvider = async (
   try {
     await syncUnderBoundedLock();
   } catch (error) {
-    await rememberPreflightSync(transaction, 'threw').catch(() => undefined);
+    await rememberPreflightSync(transaction, 'threw', classifyPreflightSyncError(error)).catch(() => undefined);
     throw error;
   }
   await rememberPreflightSync(transaction, 'returned').catch(() => undefined);

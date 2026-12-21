@@ -1336,7 +1336,11 @@ it('keeps proof-freshness diagnostics on the root error only and ignores forged 
   const forged = new Error('forged');
   annotateCrash(forged, {
     proofFreshnessReason: 'timeout_silent',
-    staleProofReason: 'max_reexecutions'
+    staleProofReason: 'max_reexecutions',
+    stateConflictKind: 'account_state',
+    concurrentActiveTx: 'same_note',
+    recentStateConflict: 'same_note',
+    preflightSyncErrorClass: 'network'
   });
   expect(snapshotCrashDiagnostics(forged)).toEqual({});
 });

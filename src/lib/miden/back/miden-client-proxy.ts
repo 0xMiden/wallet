@@ -89,6 +89,7 @@ import {
   snapshotPurchaseBuild,
   validatePurchaseBuildDiagnostics
 } from 'lib/telemetry/purchase-build-diagnostics';
+import { annotatePreflightSyncError, validatePreflightSyncErrorClass } from 'lib/telemetry/state-conflict-diagnostics';
 import {
   annotateTransactionExecution,
   validateTransactionExecutionDiagnostics
@@ -567,6 +568,12 @@ function finishOp(op_id: string, resp: OffscreenCallResponse | undefined): void 
               const stale = validateStaleProofDiagnostics(safeOwnDiagnosticData(resp, 'errorStaleProof'));
               if (stale) annotateStaleProof(error, stale);
             }
+          }
+          if (op.method === 'syncState') {
+            const preflightSyncErrorClass = validatePreflightSyncErrorClass(
+              safeOwnDiagnosticData(resp, 'errorPreflightSyncErrorClass')
+            );
+            if (preflightSyncErrorClass) annotatePreflightSyncError(error, preflightSyncErrorClass);
           }
         }
       } catch {

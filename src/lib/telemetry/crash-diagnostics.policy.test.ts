@@ -65,6 +65,12 @@ import {
   RELAY_VISIBILITY
 } from './relay-diagnostics';
 import {
+  CONCURRENT_ACTIVE_TX_STATES,
+  PREFLIGHT_SYNC_ERROR_CLASSES,
+  RECENT_STATE_CONFLICT_STATES,
+  STATE_CONFLICT_KINDS
+} from './state-conflict-diagnostics';
+import {
   PROOF_WINDOW_BUCKETS,
   QUEUE_HIDDEN_BUCKETS,
   SUBMIT_HIDDEN_ANSWERS,
@@ -151,6 +157,7 @@ const FIELDS: ReadonlyArray<readonly [string, readonly string[]]> = [
   ['the stale-proof gate phase', STALE_PROOF_PHASES],
   ['the stale-proof re-executions', STALE_PROOF_REEXECUTIONS],
   ['the stale-proof prove pace', STALE_PROOF_PACES],
+  ['the preflight-sync error class', PREFLIGHT_SYNC_ERROR_CLASSES],
   ['which check refused it', PROPOSAL_GUARDS],
   ['which security change failed', SECURITY_CHANGE_ACTIONS],
   ['two fixed events', DIAGNOSTIC_LOG_EVENTS],
@@ -263,7 +270,10 @@ it.each<[string, readonly string[]]>([
   ['submitApproachHidden', QUEUE_HIDDEN_BUCKETS],
   ['proofWindow', PROOF_WINDOW_BUCKETS],
   ['submitHidden', SUBMIT_HIDDEN_ANSWERS],
-  ['submitLeg', SUBMIT_LEG_BUCKETS]
+  ['submitLeg', SUBMIT_LEG_BUCKETS],
+  ['stateConflictKind', STATE_CONFLICT_KINDS],
+  ['concurrentActiveTx', CONCURRENT_ACTIVE_TX_STATES],
+  ['recentStateConflict', RECENT_STATE_CONFLICT_STATES]
 ])('documents the exact closed submit report values for %s', (field, values) => {
   expect(new Set(listedAfter(crashReportPolicy(), field))).toEqual(new Set(values));
 });
@@ -276,10 +286,18 @@ it('sends the closed submit report under names and values the default scrub leav
     'proofWindow',
     'submitHidden',
     'submitLeg',
+    'stateConflictKind',
+    'concurrentActiveTx',
+    'recentStateConflict',
+    'preflightSyncErrorClass',
     ...QUEUE_HIDDEN_BUCKETS,
     ...PROOF_WINDOW_BUCKETS,
     ...SUBMIT_HIDDEN_ANSWERS,
-    ...SUBMIT_LEG_BUCKETS
+    ...SUBMIT_LEG_BUCKETS,
+    ...STATE_CONFLICT_KINDS,
+    ...CONCURRENT_ACTIVE_TX_STATES,
+    ...RECENT_STATE_CONFLICT_STATES,
+    ...PREFLIGHT_SYNC_ERROR_CLASSES
   ];
   expect(sent.filter(text => sensitive.test(text))).toEqual([]);
 });
