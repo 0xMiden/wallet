@@ -100,9 +100,10 @@ function inspect() {
       document.querySelectorAll('[data-testid="asset-list"] img, [data-testid="home-watchlist-strip"] img')
     ).map(img => {
       const src = img.getAttribute('src') || '';
-      const isRemote = src.startsWith('https://') || src.startsWith('http://');
+      const lowerSrc = src.toLowerCase();
+      const isRemote = lowerSrc.startsWith('https://') || lowerSrc.startsWith('http://') || src.startsWith('//');
       let isDefaultSvg = false;
-      if (src && !isRemote && !src.startsWith('data:')) {
+      if (src && !isRemote && !lowerSrc.startsWith('data:')) {
         try {
           const parsed = new URL(src, location.href);
           isDefaultSvg = parsed.origin === location.origin && parsed.pathname.endsWith('/default.svg');
@@ -112,7 +113,7 @@ function inspect() {
       }
       const srcKind = !src
         ? 'missing'
-        : src.startsWith('data:image/png;base64,')
+        : lowerSrc.startsWith('data:image/png;base64,')
           ? 'png-data-url'
           : isRemote
             ? 'remote-https'
@@ -120,6 +121,7 @@ function inspect() {
               ? 'default-svg'
               : 'other';
       return {
+        group: img.closest('[data-testid="home-watchlist-strip"]') ? 'watchlist' : 'asset',
         srcKind,
         visible: img.checkVisibility({ opacityProperty: true }),
         complete: img.complete,
