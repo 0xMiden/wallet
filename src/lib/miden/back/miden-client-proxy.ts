@@ -50,6 +50,7 @@ import type {
   PswapCancelRequestOptions,
   PswapConsumeRequestInputs,
   RecoveryRangeResult,
+  SwapNoteVerification,
   TransactionCommitState
 } from 'lib/miden/sdk/miden-client-interface';
 import type { PswapLineageDto } from 'lib/miden/sdk/pswap-lineage';
@@ -2171,6 +2172,28 @@ export const midenClientProxy = {
       throw new Error('importNoteBytes: offscreen document returned no note id');
     }
     return new TextDecoder().decode(b64ToBytes(resultB64));
+  },
+
+  /**
+   * Import the Unverified swap notes of `orderIds` again with their inclusion proofs, so that they become Committed and
+   * settlement can claim them (`verifyUnverifiedSwapNotes` in the client interface). This is a store write, so under
+   * the flag it runs in the offscreen realm, which syncs and consumes. Each import reads the node (nullifier heights
+   * and one block header), so the deadline is the note-recovery chunk's.
+   */
+  async verifyUnverifiedSwapNotes(
+    orderIds: readonly string[],
+    limit: number,
+    hold: WasmLockHold
+  ): Promise<SwapNoteVerification[]> {
+    if (!USE_OFFSCREEN_CLIENT || !isOffscreenAvailable()) {
+      return (await getMidenClient()).verifyUnverifiedSwapNotes(orderIds, limit, hold);
+    }
+    const resultB64 = await this.call('verifyUnverifiedSwapNotes', [[...orderIds], limit], {
+      deadlineMs: NOTE_RECOVERY_CHUNK_DEADLINE_MS
+    });
+    if (resultB64 == null) throw new Error('verifyUnverifiedSwapNotes: offscreen document returned no result');
+    const results: SwapNoteVerification[] = JSON.parse(new TextDecoder().decode(b64ToBytes(resultB64)));
+    return results;
   },
 
   /** Pending-note recovery chunk: drain the private-note transport backlog. */

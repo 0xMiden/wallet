@@ -94,6 +94,9 @@ interface SwapDetailProps {
   paybackRetryErrorId?: UserErrorId | null;
   paybackRetryErrorDiagnostics?: Extract<UiEvidenceInput, { kind: 'history_payback_retry' }>;
   onRetryPayback?: () => void;
+  /** Retry for the payout notes' verification (`entry.paybackVerification`) once its automatic retry stopped. */
+  isRetryingPaybackVerification?: boolean;
+  onRetryPaybackVerification?: () => void;
   /** The type of the order note. Absent: the receipt shows no order type (a caller that does not know it). */
   orderType?: SwapOrderType;
   /** The order's post to the solver (`extraInputs.solverPost`). Absent: the receipt shows no solver line. */
@@ -298,6 +301,8 @@ export const SwapDetail: FC<SwapDetailProps> = ({
   paybackRetryErrorId = null,
   paybackRetryErrorDiagnostics,
   onRetryPayback,
+  isRetryingPaybackVerification = false,
+  onRetryPaybackVerification,
   orderType,
   solverPost,
   solverRefusalReturnsFunds = false,
@@ -342,8 +347,14 @@ export const SwapDetail: FC<SwapDetailProps> = ({
   // be open once its place-order transaction has COMPLETED, so the two bars are
   // never both filled.
   const paybackStuck = entry.paybackClaimStuck;
+  const paybackVerification = entry.paybackVerification;
   const showFooter =
-    showClaimRoute || offerCancelOrder || reclaiming || cancelOrderError !== null || paybackStuck !== undefined;
+    showClaimRoute ||
+    offerCancelOrder ||
+    reclaiming ||
+    cancelOrderError !== null ||
+    paybackStuck !== undefined ||
+    paybackVerification !== undefined;
   const consumeTransactions = [...settledTransactions, ...reclaimedTransactions];
   const hasSettlementRows = settledTransactions.length > 0 || reclaimedTransactions.length > 0;
 
@@ -605,6 +616,17 @@ export const SwapDetail: FC<SwapDetailProps> = ({
               />
             </div>
           )}
+          {/* The order is filled, but its payout note is stored unverified, so it cannot be claimed yet. A warning
+              while the automatic retry runs; an error with Retry once it stopped. */}
+          {paybackVerification && (
+            <Notice
+              tone={paybackVerification.exhausted ? 'negative' : 'warning'}
+              role={paybackVerification.exhausted ? 'alert' : 'status'}
+              data-testid="swap-payback-unverified"
+            >
+              {t(paybackVerification.exhausted ? 'swapPaybackUnverifiedStopped' : 'swapPaybackUnverifiedRetrying')}
+            </Notice>
+          )}
           {paybackRetryError && (
             <Notice
               tone="negative"
@@ -624,6 +646,17 @@ export const SwapDetail: FC<SwapDetailProps> = ({
               isLoading={isRetryingPayback}
               disabled={isRetryingPayback}
               onClick={onRetryPayback}
+              className="max-w-none"
+            />
+          )}
+          {paybackVerification?.exhausted && onRetryPaybackVerification && (
+            <Button
+              data-testid="swap-retry-payback-verification-button"
+              variant={ButtonVariant.Primary}
+              title={t('swapRetryPayback')}
+              isLoading={isRetryingPaybackVerification}
+              disabled={isRetryingPaybackVerification}
+              onClick={onRetryPaybackVerification}
               className="max-w-none"
             />
           )}

@@ -40,6 +40,8 @@ export type SyncFuseKey =
   | 'note-delivery-receipt'
   | 'swap-order-tracking'
   | 'swap-zero-fill-build'
+  // The import that verifies an Unverified swap payback or remainder: a block-header read the note poll never makes.
+  | 'swap-note-verify'
   // Shared by the badge issuer's commit and swap verdict holds: one client asking one node.
   | 'badge-verdict'
   // Rewards engine on-chain verification hold.

@@ -42,6 +42,7 @@ import {
 } from './recovered-order';
 import { trackRecoveredSwapOrders } from './recovered-order-tracking';
 import { startSolverOrderPosts } from './solver-order-posts';
+import { verifyStuckSwapNotes } from './unverified-swap-notes';
 
 export { classifySwapOrderNotes } from './classification';
 
@@ -714,5 +715,8 @@ export async function settleSwapOrders(
   );
   // The hold is released: its node reads are bounded, and no WASM call waits behind them.
   await checkRefusedRecoveredOrders(settlementSnapshot.refusedRecoveredOrders);
+  // A private payback or remainder the SDK stored as Unverified is never consumable until it is verified. The pass
+  // takes its own short hold, throttles itself and never rejects, so this tick does not wait for it.
+  verifyStuckSwapNotes(orders);
   return result;
 }

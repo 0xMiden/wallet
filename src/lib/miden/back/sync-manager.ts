@@ -58,6 +58,7 @@ import {
   reconcileSwapOrderNotes
 } from '../swap/settlement';
 import { startSolverOrderPosts } from '../swap/solver-order-posts';
+import { verifyStuckSwapNotes } from '../swap/unverified-swap-notes';
 import { ClaimFeeRefusedError } from '../transaction/claim-fee';
 import { chunkAutoConsumeBatch } from '../transaction/constants';
 import { getNoteHoldingTransactions } from '../transaction/get';
@@ -647,6 +648,9 @@ async function runSync(force: boolean): Promise<void> {
       // as well as on a page: only an open page closed a spent one, so this realm rebuilt its cancel every lap (#1487).
       // Fired and forgotten like the delivery sweep: bounded node reads the lap need not wait for.
       void checkRefusedRecoveredOrders(refusedRecoveredOrders);
+      // A private payback or remainder the SDK stored as Unverified is never consumable until it is verified. The pass
+      // takes a short hold of its own after this one, throttles itself and never rejects.
+      verifyStuckSwapNotes(swapOrderRows);
 
       // Receive dates from the notes' inclusion blocks, read alongside the metadata below (RPC, outside lock).
       const blockTimesRead = getBlockTimestamps([...noteBlocks.values()], notesScope);

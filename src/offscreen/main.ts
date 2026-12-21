@@ -1133,6 +1133,13 @@ const DISPATCH: Record<string, DispatchFn> = {
     return new TextEncoder().encode(JSON.stringify(result));
   },
 
+  // Import the Unverified swap notes of the given orders again with their inclusion proofs (a store WRITE, in the
+  // realm that syncs and consumes). The results cross as JSON.
+  verifyUnverifiedSwapNotes: async (context, client, orderIds: string[], limit: number) => {
+    const results = await client.verifyUnverifiedSwapNotes(orderIds, limit, context.hold);
+    return new TextEncoder().encode(JSON.stringify(results));
+  },
+
   // Pending-note recovery chunks (guardian seed recovery). Each is a short op
   // so the SW can interleave syncs/reads between chunks and report progress.
   drainPrivateNoteTransport: async (_context, client) => {

@@ -15,7 +15,7 @@ import {
 } from 'lib/miden/activity';
 import { ITransaction } from 'lib/miden/db/types';
 import { cancelSwapOrder } from 'lib/miden/swap/cancel-order';
-import { getPaybackClaimState } from 'lib/miden/swap/payback-claim';
+import { getPaybackClaimState, retrySwapPaybackVerification } from 'lib/miden/swap/payback-claim';
 import { ClaimFeeRefusedError } from 'lib/miden/transaction/claim-fee';
 import { retryRefusalText } from 'lib/miden/transaction/retry-refusal';
 import { snapshotPendingRetry, type UiEvidenceInput } from 'lib/telemetry/ui-producer-diagnostics';
@@ -69,6 +69,10 @@ export interface TransactionActions {
   paybackRetryErrorId: UserErrorId | null;
   paybackRetryErrorDiagnostics: Extract<UiEvidenceInput, { kind: 'history_payback_retry' }> | undefined;
   onRetryPayback: () => void;
+
+  /** Start the verification of a filled swap's payout notes again after its automatic retry stopped. */
+  isRetryingPaybackVerification: boolean;
+  onRetryPaybackVerification: () => void;
 }
 
 export const useTransactionActions = (
@@ -100,6 +104,7 @@ export const useTransactionActions = (
     transactionId: string;
     diagnostics?: Extract<UiEvidenceInput, { kind: 'history_payback_retry' }>;
   } | null>(null);
+  const [isRetryingPaybackVerification, setIsRetryingPaybackVerification] = useState(false);
 
   const handleCancel = useCallback(async () => {
     setIsCancelling(true);
@@ -214,6 +219,22 @@ export const useTransactionActions = (
     }
   }, [failedPaybackClaimId, t, transaction, transactionId]);
 
+  // The row's live subscription clears the notice once the next pass verifies the notes, so this only resets the count.
+  const handleRetryPaybackVerification = useCallback(async () => {
+    setIsRetryingPaybackVerification(true);
+    setPaybackRetryError(null);
+    setPaybackRetryErrorId(null);
+    try {
+      await retrySwapPaybackVerification(transactionId);
+    } catch (error) {
+      console.error('[HistoryDetails] Failed to retry the payout verification:', error);
+      setPaybackRetryError(t('smthWentWrong'));
+      setPaybackRetryErrorId({ id: 'smthWentWrong', transactionId });
+    } finally {
+      setIsRetryingPaybackVerification(false);
+    }
+  }, [t, transactionId]);
+
   /**
    * Cancelling a live order gives up a place in the order book that cannot be
    * taken back, so it goes through the app's destructive confirmation sheet
@@ -298,6 +319,10 @@ export const useTransactionActions = (
     paybackRetryErrorId: paybackRetryErrorId?.transactionId === transactionId ? paybackRetryErrorId.id : null,
     paybackRetryErrorDiagnostics:
       paybackRetryErrorId?.transactionId === transactionId ? paybackRetryErrorId.diagnostics : undefined,
-    onRetryPayback: () => void handleRetryPayback()
+    onRetryPayback: () => void handleRetryPayback(),
+    isRetryingPaybackVerification,
+    onRetryPaybackVerification: () => {
+      handleRetryPaybackVerification();
+    }
   };
 };

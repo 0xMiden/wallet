@@ -1555,6 +1555,8 @@
   "swapPaybackStuckNetwork": "The payout from this swap keeps failing because the network couldn't be reached. The wallet tries again once a day, or you can retry now.",
   "swapPaybackStuckOther": "The payout from this swap keeps failing. The wallet tries again once a day, or you can retry now.",
   "swapRetryPayback": "Retry payout",
+  "swapPaybackUnverifiedRetrying": "This order is filled, but the wallet has not received the payout yet. It cannot verify the payout on the network. The wallet tries again automatically.",
+  "swapPaybackUnverifiedStopped": "This order is filled, but the wallet could not receive the payout. It could not verify the payout on the network, and the automatic retries stopped. Retry to try again.",
   "swapReturnedAt": "Returned · $time$",
   "swapPlacedAt": "Placed $time$",
   "swapOfferedAmount": "Offered $amount$",

@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.19.8 (TBD)
+
+- [FIX][swap] Claim the payout of a filled private swap that the SDK stored as an unverified note: the wallet imports the note again with its inclusion proof, retries with a backoff, and shows the state on the swap receipt with a Retry once the automatic retries stop.
+
 ## 1.19.7 (2026-12-21)
 
 - [FIX][all] Unblock wallet storage recovery when upgrading without a prior journal snapshot by verifying and capturing live accounts and notes or fetching verified state, route extension recovery WASM operations through the offscreen document, extend mainnet store-listing timeout to 5 seconds, and add closed-enum storage-failure and recovery diagnostics (#2715).

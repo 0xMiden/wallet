@@ -88,7 +88,12 @@ import { WalletType } from 'screens/onboarding/types';
 
 import { applyAfterSubmit, orderNoteBytesOf, requestOrderOf, type RequestOrder } from './apply-after-submit';
 import { COMMIT_WAIT_POLL_INTERVAL_MS, NoteExportType } from './constants';
-import { type ConsumableNoteDto, isStandardPayment, reduceConsumableNoteRecords } from './consumable-notes';
+import {
+  attachmentOrderAndDepth,
+  type ConsumableNoteDto,
+  isStandardPayment,
+  reduceConsumableNoteRecords
+} from './consumable-notes';
 import { DELEGATED_PROVE_TIMEOUT_MS } from './delegated-prove-timeout';
 import { deriveGuardianColdKey, type DeriveGuardianColdSeed } from './derive-seed';
 import { assertE2eTransactionsAllowed } from './e2e-write-policy';
@@ -438,6 +443,17 @@ export interface PswapConsumeRequestInputs {
   fillAmount: bigint;
   /** The account the note's storage must name as creator; any other note is refused. */
   creatorAccountId: string;
+}
+
+/** The result of one import of an Unverified swap note (`verifyUnverifiedSwapNotes`). */
+export interface SwapNoteVerification {
+  noteId: string;
+  /** The order id that the note's PSWAP attachment names. */
+  orderId: string;
+  /** True when the note is now Committed (it can be consumed) or consumed. */
+  verified: boolean;
+  /** The message of an import that failed. */
+  error?: string;
 }
 
 export interface PswapCancelRequestOptions {
@@ -1749,6 +1765,56 @@ export class MidenClientInterface {
     // only a note the transport never STORED; one it holds is acknowledged as a
     // duplicate and keeps its original position below the cursor.
     await this.client.notes.fetchPrivate();
+  }
+
+  /**
+   * Verify the swap notes that the SDK stored as Unverified. The SDK rebuilds a private PSWAP payback or remainder
+   * from the order note and the attachment on chain (`discover_pswap_rounds`), and stores it as Unverified when the
+   * sync window holds no header of its block. Nothing promotes an Unverified note later, and `getConsumableNotes`
+   * reads only Committed notes, so settlement never claims it. An import of the note with its inclusion proof fetches
+   * and authenticates that header and stores the note as Committed, or as consumed when the node has its nullifier.
+   *
+   * Only a note whose PSWAP attachment names one of `orderIds` is imported, and at most `limit` notes per call. A trap
+   * retires the client through this hold and leaves as itself.
+   */
+  async verifyUnverifiedSwapNotes(
+    orderIds: readonly string[],
+    limit: number,
+    hold: WasmLockHold
+  ): Promise<SwapNoteVerification[]> {
+    const wanted = new Set(orderIds);
+    const results: SwapNoteVerification[] = [];
+    try {
+      const records = await this.client.notes.list({ status: 'unverified' });
+      assertWasmHoldCurrent(hold, 'after the unverified-note listing');
+      for (const record of records) {
+        if (results.length >= limit) break;
+        const noteId = record.id()?.toString();
+        if (!noteId) continue;
+        const attached = attachmentOrderAndDepth(record);
+        if (!attached || !wanted.has(attached.orderId)) continue;
+        try {
+          await this.client.notes.import(NoteFile.fromInputNote(record.toInputNote()));
+          assertWasmHoldCurrent(hold, 'after the unverified swap note import');
+          const [after] = await this.client.notes.list({ ids: [noteId] });
+          assertWasmHoldCurrent(hold, 'after the verified swap note read');
+          const verified = after !== undefined && (after.isAuthenticated() || after.isConsumed());
+          results.push({ noteId, orderId: attached.orderId, verified });
+        } catch (error) {
+          rethrowTrapOrKill(error);
+          results.push({
+            noteId,
+            orderId: attached.orderId,
+            verified: false,
+            error: error instanceof Error ? error.message : String(error)
+          });
+        }
+      }
+    } catch (error) {
+      if (error instanceof WebAssembly.RuntimeError) retireWasmClientForCaughtTrap(hold, error);
+      throw error;
+    }
+    return results;
   }
 
   /**

@@ -1984,6 +1984,27 @@ export interface ISwapExtraInputs {
    * the tick posts nothing while the document names no solver. This state does not change the transaction status.
    */
   solverPost?: ISwapSolverPost;
+  /**
+   * The state of the retry that verifies the order's stored payback or remainder notes (`swap/unverified-swap-notes.ts`).
+   * Absent: no stored note of the order waits for verification. The SDK rebuilds a private payback from the order note
+   * and the attachment on chain and can store it as Unverified, which settlement cannot claim. The retry imports such
+   * a note again with its inclusion proof. This state does not change the transaction status.
+   */
+  paybackVerification?: ISwapPaybackVerification;
+}
+
+/** The retry of an order whose stored payback or remainder notes are not verified yet. */
+export interface ISwapPaybackVerification {
+  /** The imports that did not verify the notes, since the first one or since the last manual retry. */
+  attempts: number;
+  /** The earliest time for the next automatic import, in unix milliseconds. */
+  nextAttemptAtMs: number;
+  /** The time the automatic retries stopped, in unix milliseconds. A manual retry clears it. */
+  exhaustedAtMs?: number;
+  /** The notes that are not verified yet. */
+  noteIds: string[];
+  /** The message of the last import that failed. */
+  lastError?: string;
 }
 
 /** The answers of the solver's Wallet Orders API that the wallet keeps on the order (`swap/solver-orders.ts`). */

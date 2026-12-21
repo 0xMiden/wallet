@@ -156,6 +156,11 @@ export interface IHistoryEntry {
    * are not in the balance yet (`lib/miden/activity/bridge-in-claim`).
    */
   depositClaimFailed?: FailedNoteClaim;
+  /**
+   * Swap only: the order's stored payout notes are not verified yet, so settlement cannot claim them
+   * (`extraInputs.paybackVerification`). `exhausted` is true when the automatic retry stopped.
+   */
+  paybackVerification?: { exhausted: boolean };
   secondaryAddress?: string;
   recipientName?: string;
   cancel?: () => Promise<void>;

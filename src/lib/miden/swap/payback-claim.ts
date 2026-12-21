@@ -5,6 +5,8 @@ import * as Repo from 'lib/miden/repo';
 import { isUserCancelledTransaction } from 'lib/miden/transaction/constants';
 import { holdsNotes } from 'lib/miden/transaction/verdict-rules';
 
+import { isSwapTransaction } from './classification';
+
 /** Why a swap's payback claim keeps failing, as the swap row and its detail page name it. */
 export type PaybackClaimStuckReason = 'fee' | 'guardian' | 'network' | 'other';
 
@@ -174,3 +176,38 @@ export const samePaybackClaimStuck = (a: PaybackClaimStuck | undefined, b: Payba
     a.rawError === b.rawError &&
     a.failedAt === b.failedAt &&
     sameNoteIds(a.noteIds, b.noteIds));
+
+/**
+ * The history entry's field for a completed swap whose stored payout notes are not verified yet
+ * (`extraInputs.paybackVerification`, `swap/unverified-swap-notes.ts`), else nothing. A restored row is never
+ * retried here, so it shows nothing.
+ */
+export const paybackVerificationOf = (row: ITransaction | undefined): { exhausted: boolean } | undefined => {
+  if (!row || row.restoredFromBackup || row.status !== ITransactionStatus.Completed || !isSwapTransaction(row)) {
+    return undefined;
+  }
+  const state = row.extraInputs?.paybackVerification;
+  return state === undefined ? undefined : { exhausted: state.exhaustedAtMs !== undefined };
+};
+
+/**
+ * The receipt's Retry after the automatic retry of the payout notes' verification stopped. The next pass of the realm
+ * that runs settlement imports the notes again, with a new count of attempts (`swap/unverified-swap-notes.ts`).
+ * Returns false when the row has no verification to retry.
+ */
+export async function retrySwapPaybackVerification(txId: string): Promise<boolean> {
+  let applied = false;
+  await Repo.transactions.where({ id: txId }).modify(tx => {
+    // `false`, not a bare return: Dexie writes the clone again for any other value.
+    if (!isSwapTransaction(tx)) return false;
+    const previous = tx.extraInputs.paybackVerification;
+    if (previous === undefined) return false;
+    tx.extraInputs = {
+      ...tx.extraInputs,
+      paybackVerification: { noteIds: previous.noteIds, attempts: 0, nextAttemptAtMs: 0 }
+    };
+    applied = true;
+    return undefined;
+  });
+  return applied;
+}
