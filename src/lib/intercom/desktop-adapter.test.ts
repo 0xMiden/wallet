@@ -1,4 +1,5 @@
 import * as Actions from 'lib/miden/back/actions';
+import { shieldBackRouter } from 'lib/miden/back/shield-router';
 import { store } from 'lib/miden/back/store';
 import { putToStorage } from 'lib/miden/front/storage';
 import {
@@ -89,11 +90,31 @@ jest.mock('lib/miden/back/store', () => {
   };
 });
 
+const mockBridgeConfigListeners = new Set<() => void>();
+let mockBurnerShieldEnabled = false;
+
+jest.mock('lib/remote-config/runtime', () => ({
+  ...jest.requireActual('lib/remote-config/runtime'),
+  subscribeBridgeConfig: jest.fn((listener: () => void) => {
+    mockBridgeConfigListeners.add(listener);
+    return () => {
+      mockBridgeConfigListeners.delete(listener);
+    };
+  })
+}));
+
+jest.mock('lib/remote-config/values', () => ({
+  ...jest.requireActual('lib/remote-config/values'),
+  isBurnerShieldEnabled: jest.fn(() => mockBurnerShieldEnabled)
+}));
+
 describe('DesktopIntercomAdapter', () => {
   let adapter: DesktopIntercomAdapter;
 
   beforeEach(() => {
     jest.clearAllMocks();
+    mockBridgeConfigListeners.clear();
+    mockBurnerShieldEnabled = false;
     // Fresh adapter per test so `initialized` state never leaks between cases.
     adapter = new DesktopIntercomAdapter();
   });
@@ -110,6 +131,33 @@ describe('DesktopIntercomAdapter', () => {
       await adapter.init();
 
       expect(Actions.init).toHaveBeenCalledTimes(1);
+    });
+
+    it('resets shieldBackRouter with clearPersistedSession only on true-to-false toggle', async () => {
+      const resetSpy = jest.spyOn(shieldBackRouter, 'resetSession').mockImplementation(() => undefined);
+      try {
+        mockBurnerShieldEnabled = true;
+        await adapter.init();
+        expect(resetSpy).not.toHaveBeenCalled();
+
+        mockBurnerShieldEnabled = false;
+        for (const listener of mockBridgeConfigListeners) listener();
+        expect(resetSpy).toHaveBeenCalledTimes(1);
+        expect(resetSpy).toHaveBeenCalledWith({ clearPersistedSession: true });
+
+        resetSpy.mockClear();
+        for (const listener of mockBridgeConfigListeners) listener();
+        mockBurnerShieldEnabled = true;
+        for (const listener of mockBridgeConfigListeners) listener();
+        expect(resetSpy).not.toHaveBeenCalled();
+
+        mockBurnerShieldEnabled = false;
+        for (const listener of mockBridgeConfigListeners) listener();
+        expect(resetSpy).toHaveBeenCalledTimes(1);
+        expect(resetSpy).toHaveBeenCalledWith({ clearPersistedSession: true });
+      } finally {
+        resetSpy.mockRestore();
+      }
     });
   });
 

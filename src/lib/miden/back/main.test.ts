@@ -1931,6 +1931,7 @@ describe('processRequest', () => {
       _g.__mainTest.burnerShieldEnabled = false;
       for (const listener of _g.__mainTest.bridgeConfigListeners) listener();
       expect(resetSpy).toHaveBeenCalledTimes(1);
+      expect(resetSpy).toHaveBeenCalledWith({ clearPersistedSession: true });
 
       expect(await dispatch({ type: MidenMessageType.ShieldEnabledRequest })).toEqual({
         type: MidenMessageType.ShieldEnabledResponse,
@@ -1977,7 +1978,11 @@ describe('processRequest', () => {
           origin: 'https://app.uniswap.org',
           chainId: 8453
         },
-        { type: WalletMessageType.ShieldRetireBurnerRequest, accountPublicKey: 'pk', origin: 'https://app.uniswap.org' },
+        {
+          type: WalletMessageType.ShieldRetireBurnerRequest,
+          accountPublicKey: 'pk',
+          origin: 'https://app.uniswap.org'
+        },
         { type: WalletMessageType.ShieldListBurnersRequest, accountPublicKey: 'pk' },
         {
           type: WalletMessageType.ShieldUpdateBurnerRequest,

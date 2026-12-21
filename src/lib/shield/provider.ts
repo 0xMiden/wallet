@@ -624,6 +624,7 @@ export interface ShieldEip1193Provider {
   getChainId(): number;
   getConnectedBurner(): IShieldBurner | null;
   hydrateConnectedBurner(burner: IShieldBurner): void;
+  revoke(): void;
   submitInternalBatch(calls: readonly BatchCall[]): Promise<{ jobId: Hex; txHash: Hex }>;
   request<T = unknown>(args: { method: string; params?: unknown }): Promise<T>;
   on(event: string, listener: (...args: unknown[]) => void): void;
@@ -1921,6 +1922,13 @@ export function createShieldEip1193Provider(deps: ShieldProviderDeps): ShieldEip
     hydrateConnectedBurner(burner) {
       connectedBurner = burner;
       currentChainId = burner.chainId;
+    },
+    revoke() {
+      const hadBurner = connectedBurner !== null;
+      connectedBurner = null;
+      if (hadBurner) {
+        emit('accountsChanged', []);
+      }
     },
     async submitInternalBatch(calls) {
       return opQueue(async () => {

@@ -4163,6 +4163,42 @@ describe('Shield EIP-1193 + EIP-5792 Provider', () => {
       deleteSpy.mockRestore();
     }
   });
+
+  it('revoke clears connectedBurner synchronously and aborts in-flight confirmed ops', async () => {
+    let confirmStarted!: () => void;
+    const started = new Promise<void>(resolve => {
+      confirmStarted = resolve;
+    });
+    let resolveConfirm!: (decision: ShieldConfirmDecision) => void;
+    const signSpy = jest.fn();
+    const h = harness({
+      confirmAction: async () => {
+        confirmStarted();
+        return new Promise<ShieldConfirmDecision>(resolve => {
+          resolveConfirm = resolve;
+        });
+      },
+      signPersonalMessage: async (...args) => {
+        signSpy(...args);
+        return { signature: `0x${'11'.repeat(65)}`, erc1271Signature: `0x${'11'.repeat(65)}`, address: BURNER_ADDR };
+      }
+    });
+    const events: unknown[] = [];
+    h.provider.on('accountsChanged', accts => events.push(accts));
+
+    await h.provider.request({ method: 'eth_requestAccounts' });
+    expect(h.provider.getConnectedBurner()?.address).toBe(BURNER_ADDR);
+
+    const pendingSign = h.provider.request({ method: 'personal_sign', params: ['hello', BURNER_ADDR] });
+    await started;
+    h.provider.revoke();
+    expect(h.provider.getConnectedBurner()).toBeNull();
+    expect(events.at(-1)).toEqual([]);
+
+    resolveConfirm({ approved: true });
+    await expect(pendingSign).rejects.toMatchObject({ code: 4100 });
+    expect(signSpy).not.toHaveBeenCalled();
+  });
 });
 
 function summarizeBurnerApprovals(burner: IShieldBurner) {

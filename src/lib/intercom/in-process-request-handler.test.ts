@@ -5,11 +5,6 @@
  * store wrapper then dereferences (the exact drift this module exists to end).
  */
 
-const mockIsBurnerShieldEnabled = jest.fn(() => true);
-jest.mock('lib/remote-config/values', () => ({
-  isBurnerShieldEnabled: () => mockIsBurnerShieldEnabled()
-}));
-
 import { shieldBackRouter } from 'lib/miden/back/shield-router';
 import type { ClaimPacketSecretBundle } from 'lib/miden/claim-links/types';
 import {
@@ -28,6 +23,11 @@ import {
 } from 'lib/shared/types';
 
 import { processInProcessRequest } from './in-process-request-handler';
+
+const mockIsBurnerShieldEnabled = jest.fn(() => true);
+jest.mock('lib/remote-config/values', () => ({
+  isBurnerShieldEnabled: () => mockIsBurnerShieldEnabled()
+}));
 
 const RELAY_RESULT: RelaySignResult = { op: 'batch', digest: `0x${'11'.repeat(32)}`, signature: '0x22' };
 
