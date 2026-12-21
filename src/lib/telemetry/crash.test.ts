@@ -1602,3 +1602,90 @@ it('emits only closed vault-shortfall diagnostics and applies feeBalanceUnknownR
   expect(wire).not.toContain('99999');
   expect(wire).not.toContain('forged-');
 });
+
+it('retains vault-shortfall diagnostics on wording-only, identity-only, bare-code, and unannotated consume reports', async () => {
+  initCrashReporting();
+  const wording = new Error('the amount of the asset in the vault is less than the amount to remove');
+  annotateVaultShortfall(wording, {
+    vaultShortfallKind: 'send_asset',
+    vaultBalanceState: 'sufficient_reserve',
+    hasPendingSend: 'yes',
+    consumeNoteCount: 'not_applicable'
+  });
+  reportTransactionFailure({ type: 'send', stage: 'creating-proposal', error: wording });
+
+  const bareCode = new Error('code 644413868907058392');
+  annotateVaultShortfall(bareCode, {
+    vaultShortfallKind: 'fee_asset',
+    vaultBalanceState: 'below_base_fee',
+    hasPendingSend: 'no',
+    consumeNoteCount: 'not_applicable'
+  });
+  reportTransactionFailure({ type: 'swap', stage: 'creating-proposal', error: bareCode });
+
+  const identityOnly = new Error('ERR_VAULT_FUNGIBLE_ASSET_AMOUNT_LESS_THAN_AMOUNT_TO_WITHDRAW');
+  annotateVaultShortfall(identityOnly, {
+    vaultShortfallKind: 'split_slot',
+    vaultBalanceState: 'sufficient_reserve',
+    hasPendingSend: 'no',
+    consumeNoteCount: 'not_applicable'
+  });
+  reportTransactionFailure({ type: 'send', stage: 'creating-proposal', error: identityOnly });
+
+  const unannotatedConsume = new Error('assertion failed with error code: 644413868907058392');
+  reportTransactionFailure({
+    type: 'consume',
+    stage: 'creating-proposal',
+    entryPoint: 'swap_settlement',
+    feeAdmission: 'balance_unknown',
+    feeBalanceUnknownReason: 'lock_busy',
+    error: unannotatedConsume
+  });
+
+  const staleReasonConsume = new Error('assertion failed with error code: 644413868907058392');
+  reportTransactionFailure({
+    type: 'consume',
+    stage: 'creating-proposal',
+    entryPoint: 'swap_settlement',
+    feeAdmission: 'known_sufficient',
+    feeBalanceUnknownReason: 'lock_busy',
+    error: staleReasonConsume
+  });
+
+  await flushMicrotasks();
+  expect(captured).toHaveLength(5);
+
+  const scrub = (err: Error) => {
+    const ev: Record<string, unknown> = {
+      exception: { values: [{ type: err.name, value: err.message }] },
+      extra: { walletDiagnostics: {} }
+    };
+    scrubEvent(ev, { originalException: err });
+    return (ev.extra as { walletDiagnostics: Record<string, unknown> }).walletDiagnostics;
+  };
+  expect(scrub(captured[0] as Error)).toMatchObject({
+    vaultShortfallKind: 'send_asset',
+    vaultBalanceState: 'sufficient_reserve',
+    hasPendingSend: 'yes',
+    consumeNoteCount: 'not_applicable'
+  });
+  expect(scrub(captured[1] as Error)).toMatchObject({
+    vaultShortfallKind: 'fee_asset',
+    vaultBalanceState: 'below_base_fee',
+    hasPendingSend: 'no',
+    consumeNoteCount: 'not_applicable'
+  });
+  expect(scrub(captured[2] as Error)).toMatchObject({
+    vaultShortfallKind: 'split_slot',
+    vaultBalanceState: 'sufficient_reserve',
+    hasPendingSend: 'no',
+    consumeNoteCount: 'not_applicable'
+  });
+  expect(scrub(captured[3] as Error)).toMatchObject({
+    vaultShortfallKind: 'unavailable',
+    vaultBalanceState: 'lock_busy',
+    hasPendingSend: 'unavailable',
+    consumeNoteCount: 'unavailable'
+  });
+  expect(scrub(captured[4] as Error)).not.toHaveProperty('vaultBalanceState');
+});

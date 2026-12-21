@@ -16,15 +16,8 @@ import {
 
 import { signalGuardianStateAdopted } from 'lib/backup/adopt-signal';
 import type { IConsumeClaimPacketLink } from 'lib/miden/claim-links/types';
-import { FEE_RESERVE_MULTIPLE } from 'lib/miden/fees/spendable';
 import { getEffectiveDefaultGuardianEndpoint, getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
-import {
-  cacheScope,
-  getNativeAssetIdSync,
-  getVerificationBaseFeeSync,
-  isVerificationBaseFeeKnownAbsent,
-  refreshVerificationBaseFee
-} from 'lib/miden-chain/native-asset';
+import { cacheScope, isVerificationBaseFeeKnownAbsent, refreshVerificationBaseFee } from 'lib/miden-chain/native-asset';
 import { sameCommitment } from 'lib/secure-hot-key/commitment';
 import { sameGuardianEndpoint } from 'lib/settings/helpers';
 import { b64ToU8, u8ToB64 } from 'lib/shared/helpers';
@@ -42,12 +35,7 @@ import {
   proposalCreateApiOfType,
   type ProposalCreateApi
 } from 'lib/telemetry/proposal-create-diagnostics';
-import {
-  annotateVaultShortfall,
-  classifyVaultShortfallSnapshot,
-  isVaultShortfallErrorValue,
-  type VaultShortfallNoteCount
-} from 'lib/telemetry/vault-shortfall-diagnostics';
+import { isVaultShortfallErrorValue, type VaultShortfallNoteCount } from 'lib/telemetry/vault-shortfall-diagnostics';
 
 import {
   assertGuardianKeyCommitment,
@@ -70,7 +58,7 @@ import {
 } from './discover';
 import { abandonCandidateByNonce, guardianPredatesProposalAbandon, legacyAbandonStatus } from './legacy-abandon';
 import { registerGuardianOrigin, withGuardianProbe } from './native-http';
-import { getRebasedShortfallTarget, type RebasedShortfallTarget } from './rebased-proposal';
+import { type RebasedShortfallTarget } from './rebased-proposal';
 import {
   GUARDIAN_RETRY_MAX_ATTEMPTS,
   guardianRegisterBackoffMs,
@@ -85,7 +73,7 @@ import { readGuardianSyncAccount } from './sync-account-read';
 import { assertIgnoredInputNotesConsumed, requireRequestBoundBlockNum } from './tip-execution';
 import { midenClientProxy } from '../back/miden-client-proxy';
 import { requestOrderOf, type RequestOrder } from '../sdk/apply-after-submit';
-import { accountRefToSdk, feeAwareRequestBuilder, getBech32AddressFromAccountId, randomFeeSalt } from '../sdk/helpers';
+import { accountRefToSdk, feeAwareRequestBuilder, randomFeeSalt } from '../sdk/helpers';
 import {
   assertWasmHoldCurrent,
   getCurrentWasmLockHold,
@@ -107,6 +95,7 @@ import {
   someInCauseChain
 } from '../sdk/sdk-error-code';
 import { syncAndRecordFeeFaucet } from '../sdk/sync-and-record-fee-faucet';
+import { observeVaultShortfallInHold } from '../sdk/vault-shortfall-observer';
 import { WASM_LOCK_SYNC_WATCHDOG_MS, isWasmClientPoisonedError } from '../sdk/wasm-client-poison';
 import { monotonicNowMs } from '../sync-backoff';
 import { syncUnderBoundedLock } from '../sync-lock';
@@ -682,58 +671,15 @@ export class MultisigService {
       consumeNoteCount?: VaultShortfallNoteCount;
     }
   ): Promise<void> {
-    try {
-      if (!isVaultShortfallErrorValue(error)) return;
-      observeProposalCreateRejection(error, api);
-      let vault:
-        | { ok: true; assets: { faucetId: string; amount: bigint }[] }
-        | { ok: false; reason: 'lock_busy' | 'account_missing' | 'vault_read_failed' };
-      if (isWasmTrap(error) || getCurrentWasmLockHold() !== hold) {
-        vault = { ok: false, reason: 'lock_busy' };
-      } else {
-        try {
-          const account = await client.accounts.get(this.accountId);
-          if (!account) {
-            vault = { ok: false, reason: 'account_missing' };
-          } else {
-            const assets = account
-              .vault()
-              .fungibleAssets()
-              .map(asset => ({
-                faucetId: getBech32AddressFromAccountId(asset.faucetId()),
-                amount: asset.amount()
-              }));
-            vault = { ok: true, assets };
-          }
-        } catch {
-          vault = { ok: false, reason: 'vault_read_failed' };
-        }
-      }
-      let outgoing: { faucetId: string; amount: bigint } | undefined;
-      if (options?.outgoing) {
-        try {
-          outgoing = {
-            faucetId: getBech32AddressFromAccountId(accountRefToSdk(options.outgoing.faucetId)),
-            amount: options.outgoing.amount
-          };
-        } catch {
-          outgoing = undefined;
-        }
-      }
-      annotateVaultShortfall(
-        error,
-        classifyVaultShortfallSnapshot({
-          vault,
-          nativeAssetId: getNativeAssetIdSync(),
-          verificationBaseFee: getVerificationBaseFeeSync(),
-          feeReserveMultiple: FEE_RESERVE_MULTIPLE,
-          outgoing,
-          consumeNoteCount: options?.consumeNoteCount
-        })
-      );
-    } catch {
-      /* Observation cannot replace the original rejection. */
-    }
+    if (!isVaultShortfallErrorValue(error)) return;
+    observeProposalCreateRejection(error, api);
+    await observeVaultShortfallInHold({
+      error,
+      hold,
+      readAccount: () => client.accounts.get(this.accountId),
+      outgoing: options?.outgoing,
+      consumeNoteCount: options?.consumeNoteCount
+    });
   }
 
   async createSendProposal(
@@ -1058,7 +1004,7 @@ export class MultisigService {
     proposalType: string,
     approvalExpirationDelta?: number,
     /** A swap whose order note is private: its order is read off the private PSWAP note too. */
-    { privateOrder = false }: { privateOrder?: boolean } = {}
+    { privateOrder = false, shortfallTarget }: { privateOrder?: boolean; shortfallTarget?: RebasedShortfallTarget } = {}
   ): Promise<{ proposal: Proposal; requestBytes: Uint8Array; order?: RequestOrder }> {
     return await this.withChainSyncedHold('rebased custom proposal', async (hold, client) => {
       const { notes, builder } = await this.proposalStep('rebase_build', async () => ({
@@ -1087,7 +1033,7 @@ export class MultisigService {
         proposalType,
         'rebased custom proposal',
         undefined,
-        getRebasedShortfallTarget(requestBytes)
+        shortfallTarget
       );
       return { proposal, requestBytes: rebased, ...(order === undefined ? {} : { order }) };
     });

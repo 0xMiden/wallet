@@ -236,6 +236,17 @@ export type OffscreenCallResponse =
       errorTransactionExecution?: TransactionExecutionDiagnostics;
     };
 
+export const VAULT_SHORTFALL_OFFSCREEN_METHODS = [
+  'consumeNoteId',
+  'sendTransaction',
+  'swapTransaction',
+  'guardianPipeline'
+] as const;
+
+export function isVaultShortfallOffscreenMethod(method: unknown): boolean {
+  return typeof method === 'string' && (VAULT_SHORTFALL_OFFSCREEN_METHODS as readonly string[]).includes(method);
+}
+
 /**
  * SW → offscreen endpoint reload request. The offscreen realm cannot read
  * extension storage, so every reload carries the SW's endpoint state: the realm

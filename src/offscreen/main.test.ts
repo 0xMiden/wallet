@@ -2808,7 +2808,7 @@ describe('offscreen/main — OFFSCREEN_CALL dispatch (issue #260)', () => {
     expect(cancelResponse.mock.calls[0]?.[0]?.errorPurchaseBuildReason).toBeUndefined();
   });
 
-  it('forwards closed errorVaultShortfall for vault-shortfall errors on sendTransaction only', async () => {
+  it('forwards closed errorVaultShortfall for vault-shortfall errors on all four allowed methods only', async () => {
     await loadModule();
     const { annotateVaultShortfall } = await import('lib/telemetry/vault-shortfall-diagnostics');
     const shortfall = new Error('assertion failed with error code: 644413868907058392');
@@ -2842,6 +2842,85 @@ describe('offscreen/main — OFFSCREEN_CALL dispatch (issue #260)', () => {
       ok: false,
       op_id: 'vault-shortfall-send-op',
       errorVaultShortfall: expected
+    });
+
+    G.__off.clientConsumeNoteId.mockRejectedValueOnce(
+      new Error('assertion failed with error code: 644413868907058392')
+    );
+    const consumeResponse = jest.fn();
+    capturedListener!(
+      callReq({
+        op_id: 'vault-shortfall-consume-op',
+        method: 'consumeNoteId',
+        argsB64: [encodeArg({ accountId: 'mtst1sender', noteId: '0xn1', noteIds: ['0xn1', '0xn2'] })]
+      }),
+      {},
+      consumeResponse
+    );
+    await flush();
+    expect(consumeResponse.mock.calls[0]?.[0]).toMatchObject({
+      ok: false,
+      op_id: 'vault-shortfall-consume-op',
+      errorVaultShortfall: { ...expected, consumeNoteCount: 'multiple' }
+    });
+
+    G.__off.clientSwapTransaction.mockRejectedValueOnce(
+      new Error('assertion failed with error code: 644413868907058392')
+    );
+    const swapResponse = jest.fn();
+    capturedListener!(
+      callReq({
+        op_id: 'vault-shortfall-swap-op',
+        method: 'swapTransaction',
+        argsB64: [
+          encodeArg({
+            accountId: 'mtst1sender',
+            faucetId: 'mtst1faucet',
+            amount: '100',
+            noteType: 'public',
+            extraInputs: {
+              requestedFaucetId: 'mtst1req',
+              requestedAmount: '50',
+              balanceScope: 'testnet|queued-endpoint'
+            },
+            swapFeeContext: {
+              scope: 'testnet|queued-endpoint',
+              nativeAssetId: 'mtst1qfee',
+              feeFaucetId: null,
+              baseFee: '7'
+            }
+          })
+        ]
+      }),
+      {},
+      swapResponse
+    );
+    await flush();
+    expect(swapResponse.mock.calls[0]?.[0]).toMatchObject({
+      ok: false,
+      op_id: 'vault-shortfall-swap-op',
+      errorVaultShortfall: expected
+    });
+
+    const gpShortfall = new Error('assertion failed with error code: 644413868907058392');
+    G.__off.deserializeTxRequest.mockImplementationOnce(() => {
+      throw gpShortfall;
+    });
+    const gpResponse = jest.fn();
+    capturedListener!(
+      callReq({
+        op_id: 'vault-shortfall-gp-op',
+        method: 'guardianPipeline',
+        argsB64: [encodeArg('mtst1sender'), encodeArg(new Uint8Array([1])), encodeArg(true), encodeArg(null)]
+      }),
+      {},
+      gpResponse
+    );
+    await flush();
+    expect(gpResponse.mock.calls[0]?.[0]).toMatchObject({
+      ok: false,
+      op_id: 'vault-shortfall-gp-op',
+      errorVaultShortfall: { ...expected, consumeNoteCount: 'unavailable' }
     });
 
     const nonShortfall = new Error('unrelated send failure');

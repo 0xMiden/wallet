@@ -61,7 +61,7 @@ import {
   type ProofPass,
   withFreshProof
 } from 'lib/miden/guardian/proof-freshness';
-import { proposeRebased, withRequestOrder } from 'lib/miden/guardian/rebased-proposal';
+import { OUTGOING_SPEND_TYPES, proposeRebased, withRequestOrder } from 'lib/miden/guardian/rebased-proposal';
 import {
   clearGuardianCandidate,
   getGuardianCandidate,
@@ -122,6 +122,7 @@ import {
 import { type ConsumeDeferralCause, reportTransactionFailure } from 'lib/telemetry/transaction-failure';
 import {
   annotateVaultShortfall,
+  applyConsumeUnavailableFallback,
   isFeeShortBalanceState,
   isVaultShortfallErrorValue,
   snapshotVaultShortfall,
@@ -2314,8 +2315,6 @@ function ownedBridgeStageStamp(
   };
 }
 
-const OUTGOING_SPEND_TYPES = new Set(['send', 'swap', 'bridged-send', 'earn-deposit']);
-
 async function enrichVaultShortfallBeforeCancel(transaction: Transaction, error: unknown): Promise<void> {
   try {
     if (!isVaultShortfallErrorValue(error)) return;
@@ -2348,13 +2347,17 @@ async function enrichVaultShortfallBeforeCancel(transaction: Transaction, error:
     let vaultShortfallKind: VaultShortfallKind = existing?.vaultShortfallKind ?? 'unavailable';
     let vaultBalanceState: VaultShortfallBalanceState = existing?.vaultBalanceState ?? 'unavailable';
 
-    if (
-      consumeTx &&
-      vaultBalanceState === 'unavailable' &&
-      consumeTx.feeAdmission === 'balance_unknown' &&
-      consumeTx.feeBalanceUnknownReason
-    ) {
-      vaultBalanceState = consumeTx.feeBalanceUnknownReason;
+    if (consumeTx) {
+      const fallback = applyConsumeUnavailableFallback(
+        { vaultShortfallKind, vaultBalanceState, hasPendingSend, consumeNoteCount },
+        consumeTx.type,
+        consumeTx.feeAdmission,
+        consumeTx.feeBalanceUnknownReason
+      );
+      if (fallback) {
+        vaultShortfallKind = fallback.vaultShortfallKind;
+        vaultBalanceState = fallback.vaultBalanceState;
+      }
     }
 
     if (consumeTx && vaultShortfallKind === 'stale_or_unknown' && isFeeShortBalanceState(vaultBalanceState)) {

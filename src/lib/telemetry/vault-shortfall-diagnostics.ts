@@ -1,10 +1,10 @@
 import { closedDiagnosticPair, rootDiagnosticStore, safeOwnDiagnosticData } from './closed-root-diagnostics';
 
 export const VAULT_SHORTFALL_CODE = '644413868907058392';
+export const VAULT_SHORTFALL_TEXT_LIMIT = 4096;
+export const VAULT_SHORTFALL_IDENTITY = 'ERR_VAULT_FUNGIBLE_ASSET_AMOUNT_LESS_THAN_AMOUNT_TO_WITHDRAW';
 
-const VAULT_SHORTFALL_TEXT_LIMIT = 4096;
 const VAULT_SHORTFALL_MESSAGE = /amount of the asset in the vault is less than the amount to remove/i;
-const VAULT_SHORTFALL_IDENTITY = 'ERR_VAULT_FUNGIBLE_ASSET_AMOUNT_LESS_THAN_AMOUNT_TO_WITHDRAW';
 
 export const VAULT_BALANCE_UNAVAILABLE_REASONS = [
   'account_missing',
@@ -56,8 +56,8 @@ const FEE_SHORT_STATES: ReadonlySet<VaultShortfallBalanceState> = new Set([
 
 const UNAVAILABLE_STATES: ReadonlySet<VaultShortfallBalanceState> = new Set(VAULT_BALANCE_UNAVAILABLE_REASONS);
 
-export function isVaultShortfallMessage(raw: string): boolean {
-  const bounded = raw.slice(0, VAULT_SHORTFALL_TEXT_LIMIT);
+export function isVaultShortfallMessage(raw: string, maxLength: number = VAULT_SHORTFALL_TEXT_LIMIT): boolean {
+  const bounded = Number.isFinite(maxLength) ? raw.slice(0, maxLength) : raw;
   return (
     VAULT_SHORTFALL_MESSAGE.test(bounded) ||
     bounded.includes(VAULT_SHORTFALL_CODE) ||
@@ -112,7 +112,6 @@ export interface VaultShortfallSnapshotInput {
   verificationBaseFee: number | null;
   feeReserveMultiple: number;
   outgoing?: { readonly faucetId: string; readonly amount: bigint };
-  consumeNoteFeeCoversGap?: 'yes' | 'no' | 'unknown';
   hasPendingSend?: VaultShortfallPendingSend;
   consumeNoteCount?: VaultShortfallNoteCount;
 }
@@ -233,24 +232,37 @@ export function classifyVaultShortfallSnapshot(input: VaultShortfallSnapshotInpu
             ? 'below_fee_reserve'
             : 'sufficient_reserve';
 
-  const vaultShortfallKind: VaultShortfallKind =
-    FEE_SHORT_STATES.has(vaultBalanceState) && input.consumeNoteFeeCoversGap === 'no'
-      ? 'fee_asset'
-      : 'stale_or_unknown';
-
-  return { vaultShortfallKind, vaultBalanceState, hasPendingSend, consumeNoteCount };
+  return { vaultShortfallKind: 'stale_or_unknown', vaultBalanceState, hasPendingSend, consumeNoteCount };
 }
 
 export function isFeeShortBalanceState(state: VaultShortfallBalanceState): boolean {
   return FEE_SHORT_STATES.has(state);
 }
 
+export function applyConsumeUnavailableFallback(
+  existing: VaultShortfallDiagnostics | undefined,
+  type: string,
+  feeAdmission: unknown,
+  feeBalanceUnknownReason: unknown
+): VaultShortfallDiagnostics | undefined {
+  if (
+    type !== 'consume' ||
+    feeAdmission !== 'balance_unknown' ||
+    (existing !== undefined &&
+      (existing.vaultShortfallKind !== 'unavailable' || existing.vaultBalanceState !== 'unavailable'))
+  ) {
+    return existing;
+  }
+  const reason = VAULT_BALANCE_UNAVAILABLE_REASONS.find(item => item === feeBalanceUnknownReason);
+  if (!reason) return existing;
+  return {
+    vaultShortfallKind: 'unavailable',
+    vaultBalanceState: reason,
+    hasPendingSend: existing?.hasPendingSend ?? 'unavailable',
+    consumeNoteCount: existing?.consumeNoteCount ?? 'unavailable'
+  };
+}
+
 const store = rootDiagnosticStore(validateVaultShortfallDiagnostics);
 export const annotateVaultShortfall = store.annotate;
 export const snapshotVaultShortfall = store.snapshot;
-export function clearVaultShortfall(error: unknown): void {
-  store.annotate(error, undefined);
-}
-export function transferVaultShortfall(source: unknown, target: unknown): void {
-  store.annotate(target, store.snapshot(source));
-}

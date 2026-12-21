@@ -48,6 +48,7 @@ import {
   type ConnectivityCategory
 } from 'lib/miden/activity/connectivity-state';
 import {
+  isVaultShortfallOffscreenMethod,
   OFFSCREEN_CALL,
   OFFSCREEN_CONNECTIVITY_EVENT,
   OFFSCREEN_OP_STARTED,
@@ -82,13 +83,11 @@ import type {
   SubmitEvidenceFields,
   SwapTransaction
 } from 'lib/miden/db/types';
-import { FEE_RESERVE_MULTIPLE } from 'lib/miden/fees/spendable';
 import { OFFSCREEN_PROOF_BUDGET_MS, type ProofPass, withFreshProof } from 'lib/miden/guardian/proof-freshness';
 import { assertIgnoredInputNotesConsumed, prepareGuardianTipExecution } from 'lib/miden/guardian/tip-execution';
 import { applyAfterSubmit } from 'lib/miden/sdk/apply-after-submit';
 import { COMMIT_WAIT_POLL_INTERVAL_MS } from 'lib/miden/sdk/constants';
 import { dryRunRequest } from 'lib/miden/sdk/dry-run-request';
-import { accountRefToSdk, getBech32AddressFromAccountId } from 'lib/miden/sdk/helpers';
 import { collectInputNoteDetails } from 'lib/miden/sdk/input-note-detail';
 import { reduceInputNoteSummary } from 'lib/miden/sdk/input-note-summary';
 import {
@@ -119,7 +118,6 @@ import {
   extractLanded,
   extractSdkErrorCode,
   hasErrorBeforeSubmit,
-  isWasmTrap,
   markErrorBeforeSubmit,
   SubmitCrossingUnrecordedError,
   type LandedTransaction,
@@ -128,6 +126,7 @@ import {
 import { readSubmitEvidence } from 'lib/miden/sdk/submit-evidence';
 import { syncAndRecordFeeFaucet } from 'lib/miden/sdk/sync-and-record-fee-faucet';
 import { observeTransactionExecutionRequest } from 'lib/miden/sdk/transaction-execution-diagnostics';
+import { observeVaultShortfallInHold } from 'lib/miden/sdk/vault-shortfall-observer';
 import {
   poisonReasonOf,
   WASM_LOCK_SYNC_WATCHDOG_MS,
@@ -141,11 +140,7 @@ import {
   sameEndpointState,
   type EndpointState
 } from 'lib/miden-chain/effective-endpoints';
-import {
-  getNativeAssetIdSync,
-  getVerificationBaseFeeSync,
-  setNativeAssetPublisher
-} from 'lib/miden-chain/native-asset';
+import { setNativeAssetPublisher } from 'lib/miden-chain/native-asset';
 import { withRpcTimeout } from 'lib/miden-chain/rpc-timeout';
 import { assertOneClickDeadline } from 'lib/one-click/deadline';
 import { snapshotProofFreshnessUnknown, snapshotStaleProof } from 'lib/telemetry/proof-freshness-diagnostics';
@@ -157,8 +152,6 @@ import {
   unobservedTransactionExecution
 } from 'lib/telemetry/transaction-execution-diagnostics';
 import {
-  annotateVaultShortfall,
-  classifyVaultShortfallSnapshot,
   isVaultShortfallErrorValue,
   snapshotVaultShortfall,
   type VaultShortfallNoteCount
@@ -717,57 +710,12 @@ async function observeOffscreenVaultShortfall(
     consumeNoteCount?: VaultShortfallNoteCount;
   }
 ): Promise<void> {
-  try {
-    if (!isVaultShortfallErrorValue(error)) return;
-    let vault:
-      | { ok: true; assets: { faucetId: string; amount: bigint }[] }
-      | { ok: false; reason: 'lock_busy' | 'account_missing' | 'vault_read_failed' };
-    if (isWasmTrap(error) || getCurrentWasmLockHold() !== context.hold) {
-      vault = { ok: false, reason: 'lock_busy' };
-    } else {
-      try {
-        const account = await client.client.accounts.get(accountId);
-        if (!account) {
-          vault = { ok: false, reason: 'account_missing' };
-        } else {
-          const assets = account
-            .vault()
-            .fungibleAssets()
-            .map(asset => ({
-              faucetId: getBech32AddressFromAccountId(asset.faucetId()),
-              amount: asset.amount()
-            }));
-          vault = { ok: true, assets };
-        }
-      } catch {
-        vault = { ok: false, reason: 'vault_read_failed' };
-      }
-    }
-    let outgoing: { faucetId: string; amount: bigint } | undefined;
-    if (options?.outgoing) {
-      try {
-        outgoing = {
-          faucetId: getBech32AddressFromAccountId(accountRefToSdk(options.outgoing.faucetId)),
-          amount: options.outgoing.amount
-        };
-      } catch {
-        outgoing = undefined;
-      }
-    }
-    annotateVaultShortfall(
-      error,
-      classifyVaultShortfallSnapshot({
-        vault,
-        nativeAssetId: options?.nativeAssetId ?? getNativeAssetIdSync(),
-        verificationBaseFee: options?.verificationBaseFee ?? getVerificationBaseFeeSync(),
-        feeReserveMultiple: FEE_RESERVE_MULTIPLE,
-        outgoing,
-        consumeNoteCount: options?.consumeNoteCount
-      })
-    );
-  } catch {
-    /* Observation cannot replace the original rejection. */
-  }
+  await observeVaultShortfallInHold({
+    error,
+    hold: context.hold,
+    readAccount: () => client.client.accounts.get(accountId),
+    ...options
+  });
 }
 
 const DISPATCH: Record<string, DispatchFn> = {
@@ -2077,11 +2025,7 @@ async function handleCall(msg: OffscreenCallRequest, sendResponse: (r?: unknown)
       errorStaleProof:
         msg?.method === 'guardianPipeline' && errorName === 'StaleProofError' ? snapshotStaleProof(err) : undefined,
       errorVaultShortfall:
-        (msg?.method === 'consumeNoteId' ||
-          msg?.method === 'sendTransaction' ||
-          msg?.method === 'swapTransaction' ||
-          msg?.method === 'guardianPipeline') &&
-        isVaultShortfallErrorValue(err)
+        isVaultShortfallOffscreenMethod(msg?.method) && isVaultShortfallErrorValue(err)
           ? snapshotVaultShortfall(err)
           : undefined,
       errorTransactionExecution: snapshotTransactionExecution(err),

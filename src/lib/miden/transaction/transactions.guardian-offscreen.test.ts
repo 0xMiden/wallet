@@ -3147,7 +3147,8 @@ describe('guardian custom proposals preserve the prepared request through signin
       expect(service.createRebasedCustomProposal).toHaveBeenCalledWith(
         row.requestBytes,
         proposalType,
-        approvalExpirationDelta
+        approvalExpirationDelta,
+        { shortfallTarget: { faucetId: row.faucetId, amount: BigInt(row.amount as string) } }
       );
       expect(service.createCustomProposal).not.toHaveBeenCalled();
       expect(service.signAndCreateTransactionRequest).toHaveBeenCalledWith('prop', new Uint8Array(REBASED_BYTES));

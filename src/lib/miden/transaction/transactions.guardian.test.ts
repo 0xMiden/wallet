@@ -3351,7 +3351,9 @@ describe('generateTransaction - Guardian routing', () => {
       // The built bytes are proposed re-bound to the current sync height, and the bytes the
       // proposal was made from are what signing replays and what the row keeps.
       expect(multisigService.createRebasedCustomProposal.mock.calls).toEqual(
-        refused ? [] : [[requestBytes, 'recallable_send', 180]]
+        refused
+          ? []
+          : [[requestBytes, 'recallable_send', 180, { shortfallTarget: { faucetId: 'faucet', amount: 1000n } }]]
       );
       expect(multisigService.createCustomProposal).not.toHaveBeenCalled();
       expect(multisigService.createSendProposal).not.toHaveBeenCalled();
@@ -3535,7 +3537,9 @@ describe('generateTransaction - Guardian routing', () => {
     // proposal rebases them onto the current sync height, and the rebased bytes replace
     // the frozen ones, since those are what signAndCreateTransactionRequest replays.
     expect(frozenAtPropose).toBe(rebuiltBytes);
-    expect(multisigService.createRebasedCustomProposal).toHaveBeenCalledWith(rebuiltBytes, 'swap', 180);
+    expect(multisigService.createRebasedCustomProposal).toHaveBeenCalledWith(rebuiltBytes, 'swap', 180, {
+      shortfallTarget: { faucetId: '0xoffer', amount: 1000n }
+    });
     expect(multisigService.createCustomProposal).not.toHaveBeenCalled();
     expect(txStore.find(row => row.id === txId)?.requestBytes).toBe(rebasedBytes);
     expect(multisigService.signAndCreateTransactionRequest).toHaveBeenCalledWith('swap-proposal', rebasedBytes);
@@ -3605,7 +3609,9 @@ describe('generateTransaction - Guardian routing', () => {
     // made from are what get persisted and replayed for signing. Those two must match: the
     // commitment carries a fresh salt and `prepareCustomExecution` re-derives it from whatever
     // bytes it is given, so a mismatch is rejected at execution.
-    expect(multisigService.createRebasedCustomProposal).toHaveBeenCalledWith(existingBytes, 'swap', 180);
+    expect(multisigService.createRebasedCustomProposal).toHaveBeenCalledWith(existingBytes, 'swap', 180, {
+      shortfallTarget: { faucetId: 'offered-faucet', amount: 1000n }
+    });
     expect(multisigService.createCustomProposal).not.toHaveBeenCalled();
     expect(txStore.find(row => row.id === txId)?.requestBytes).toBe(rebasedBytes);
     expect(multisigService.signAndCreateTransactionRequest).toHaveBeenCalledWith('swap-proposal', rebasedBytes);
@@ -4213,7 +4219,8 @@ describe('generateTransaction - Guardian routing', () => {
       expect(multisigService.createRebasedCustomProposal).toHaveBeenLastCalledWith(
         requestBytes,
         'agglayer_bridged_send',
-        180
+        180,
+        { shortfallTarget: { faucetId: 'faucet', amount: 1000n } }
       );
       expect(txStore.find(row => row.id === txId)?.status).toBe(ITransactionStatus.Completed);
     } finally {
@@ -4325,7 +4332,9 @@ describe('generateTransaction - Guardian routing', () => {
     );
 
     expect(mockBuildSendTransactionRequest).not.toHaveBeenCalled();
-    expect(multisigService.createRebasedCustomProposal).toHaveBeenCalledWith(requestBytes, 'earn_deposit', undefined);
+    expect(multisigService.createRebasedCustomProposal).toHaveBeenCalledWith(requestBytes, 'earn_deposit', undefined, {
+      shortfallTarget: { faucetId: 'faucet', amount: 1000n }
+    });
     expect(multisigService.createCustomProposal).not.toHaveBeenCalled();
     expect(multisigService.createSendProposal).not.toHaveBeenCalled();
     expect(multisigService.signAndCreateTransactionRequest).toHaveBeenCalledWith('earn-proposal', rebasedBytes);
@@ -4443,7 +4452,9 @@ describe('generateTransaction - Guardian routing', () => {
     // is built), and signing replays the rebased bytes the proposal was made from.
     expect(mockCreateWasmWebClient).not.toHaveBeenCalled();
     expect(mockBuildSendTransactionRequest).not.toHaveBeenCalled();
-    expect(multisigService.createRebasedCustomProposal).toHaveBeenCalledWith(requestBytes, 'earn_deposit', undefined);
+    expect(multisigService.createRebasedCustomProposal).toHaveBeenCalledWith(requestBytes, 'earn_deposit', undefined, {
+      shortfallTarget: { faucetId: 'faucet', amount: 1000n }
+    });
     expect(multisigService.createCustomProposal).not.toHaveBeenCalled();
     expect(multisigService.signAndCreateTransactionRequest).toHaveBeenCalledWith('earn-retry-proposal', rebasedBytes);
     expect(txStore.find(row => row.id === txId)?.requestBytes).toBe(rebasedBytes);
@@ -4663,7 +4674,9 @@ describe('generateTransaction - Guardian routing', () => {
       const row = txStore.find(r => r.id === txId) as Record<string, unknown>;
       expectBusyRequeue(row, { cooldownSec: 15, streak: 1 });
       expect(row.requestBytes).toBe(seeded);
-      expect(multisigService.createRebasedCustomProposal).toHaveBeenCalledWith(seeded, 'earn_deposit', undefined);
+      expect(multisigService.createRebasedCustomProposal).toHaveBeenCalledWith(seeded, 'earn_deposit', undefined, {
+        shortfallTarget: { faucetId: 'faucet', amount: 1000n }
+      });
       expect(multisigService.createRebasedCustomProposal).toHaveBeenCalledTimes(1);
       expect(mockBuildSendTransactionRequest).not.toHaveBeenCalled();
       expect(multisigService.signAndCreateTransactionRequest).not.toHaveBeenCalled();
@@ -5568,7 +5581,8 @@ describe('generateTransaction - Guardian routing', () => {
     expect(multisigService.createRebasedCustomProposal).toHaveBeenCalledWith(
       requestBytes,
       'agglayer_bridged_send',
-      180
+      180,
+      { shortfallTarget: { faucetId: 'faucet', amount: 1000n } }
     );
     expect(multisigService.createCustomProposal).not.toHaveBeenCalled();
     expect(multisigService.signAndCreateTransactionRequest).toHaveBeenCalledWith(
@@ -5647,13 +5661,15 @@ describe('generateTransaction - Guardian routing', () => {
         1,
         requestBytes,
         'agglayer_bridged_send',
-        180
+        180,
+        { shortfallTarget: { faucetId: 'faucet', amount: 1000n } }
       );
       expect(multisigService.createRebasedCustomProposal).toHaveBeenNthCalledWith(
         2,
         requestBytes,
         'agglayer_bridged_send',
-        180
+        180,
+        { shortfallTarget: { faucetId: 'faucet', amount: 1000n } }
       );
       expect(multisigService.createCustomProposal).not.toHaveBeenCalled();
       expect(multisigService.signAndCreateTransactionRequest).toHaveBeenCalledWith(
@@ -5792,7 +5808,9 @@ describe('generateTransaction - Guardian routing', () => {
     // rebased bytes are what signing replays and what the row keeps.
     expect(mockCreateWasmWebClient).not.toHaveBeenCalled();
     expect(mockBuildSendTransactionRequest).not.toHaveBeenCalled();
-    expect(multisigService.createRebasedCustomProposal).toHaveBeenCalledWith(requestBytes, 'recallable_send', 180);
+    expect(multisigService.createRebasedCustomProposal).toHaveBeenCalledWith(requestBytes, 'recallable_send', 180, {
+      shortfallTarget: { faucetId: 'faucet', amount: 1000n }
+    });
     expect(multisigService.createCustomProposal).not.toHaveBeenCalled();
     expect(multisigService.signAndCreateTransactionRequest).toHaveBeenCalledWith('retry-proposal', rebasedBytes);
     expect(txStore.find(row => row.id === txId)?.requestBytes).toBe(rebasedBytes);
@@ -23972,7 +23990,8 @@ describe('Guardian proposal effect check', () => {
       expect(service.createRebasedCustomProposal).toHaveBeenCalledWith(
         new Uint8Array([91, 92, 93]),
         'bridged_send',
-        180
+        180,
+        { shortfallTarget: { faucetId: 'faucet', amount: 1000n } }
       );
       expect(service.signAndCreateTransactionRequest).toHaveBeenCalledWith('prop-bridge-18', rebasedBytes);
       expect(service.abandonCandidate).not.toHaveBeenCalled();

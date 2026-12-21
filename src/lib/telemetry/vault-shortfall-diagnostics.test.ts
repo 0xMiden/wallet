@@ -1,14 +1,14 @@
 import {
   annotateVaultShortfall,
+  applyConsumeUnavailableFallback,
   classifyVaultShortfallSnapshot,
-  clearVaultShortfall,
   isVaultShortfallErrorValue,
   isVaultShortfallMessage,
   snapshotVaultShortfall,
-  transferVaultShortfall,
   VAULT_BALANCE_UNAVAILABLE_REASONS,
   VAULT_SHORTFALL_BALANCE_STATES,
   VAULT_SHORTFALL_CODE,
+  VAULT_SHORTFALL_IDENTITY,
   VAULT_SHORTFALL_KINDS,
   VAULT_SHORTFALL_NOTE_COUNTS,
   VAULT_SHORTFALL_PENDING_SENDS,
@@ -24,7 +24,9 @@ describe('vault shortfall matching', () => {
   it('matches the numeric code, kernel wording, and closed identity without invoking accessors', () => {
     expect(isVaultShortfallMessage(`assertion failed with error code: ${VAULT_SHORTFALL_CODE}`)).toBe(true);
     expect(isVaultShortfallMessage('amount of the asset in the vault is less than the amount to remove')).toBe(true);
-    expect(isVaultShortfallMessage('ERR_VAULT_FUNGIBLE_ASSET_AMOUNT_LESS_THAN_AMOUNT_TO_WITHDRAW')).toBe(true);
+    expect(isVaultShortfallMessage(VAULT_SHORTFALL_IDENTITY)).toBe(true);
+    expect(isVaultShortfallMessage('x'.repeat(5000) + VAULT_SHORTFALL_CODE)).toBe(false);
+    expect(isVaultShortfallMessage('x'.repeat(5000) + VAULT_SHORTFALL_CODE, Infinity)).toBe(true);
     expect(isVaultShortfallMessage('assertion failed with error code: 9876543210')).toBe(false);
 
     expect(isVaultShortfallErrorValue(new Error(`code ${VAULT_SHORTFALL_CODE}`))).toBe(true);
@@ -309,7 +311,7 @@ describe('classifyVaultShortfallSnapshot', () => {
     });
   });
 
-  it('never blames fee_asset on consume_notes unless notes are known not to cover the gap', () => {
+  it('never blames fee_asset on consume_notes', () => {
     expect(
       classifyVaultShortfallSnapshot({
         vault: { ok: true, assets: [] },
@@ -324,27 +326,39 @@ describe('classifyVaultShortfallSnapshot', () => {
       hasPendingSend: 'unavailable',
       consumeNoteCount: 'one'
     });
-
-    expect(
-      classifyVaultShortfallSnapshot({
-        vault: { ok: true, assets: [] },
-        nativeAssetId: NATIVE,
-        verificationBaseFee: 100,
-        feeReserveMultiple: RESERVE,
-        consumeNoteFeeCoversGap: 'no',
-        consumeNoteCount: 'multiple'
-      })
-    ).toEqual({
-      vaultShortfallKind: 'fee_asset',
-      vaultBalanceState: 'no_native_slot',
-      hasPendingSend: 'unavailable',
-      consumeNoteCount: 'multiple'
-    });
   });
 
-  it('stores root-only diagnostics and supports transfer and clear', () => {
+  it('applies consume balance_unknown fallback consistently and rejects stale non-balance_unknown rows', () => {
+    expect(applyConsumeUnavailableFallback(undefined, 'consume', 'balance_unknown', 'lock_busy')).toEqual({
+      vaultShortfallKind: 'unavailable',
+      vaultBalanceState: 'lock_busy',
+      hasPendingSend: 'unavailable',
+      consumeNoteCount: 'unavailable'
+    });
+    expect(
+      applyConsumeUnavailableFallback(
+        {
+          vaultShortfallKind: 'unavailable',
+          vaultBalanceState: 'unavailable',
+          hasPendingSend: 'no',
+          consumeNoteCount: 'one'
+        },
+        'consume',
+        'balance_unknown',
+        'sync_fused'
+      )
+    ).toEqual({
+      vaultShortfallKind: 'unavailable',
+      vaultBalanceState: 'sync_fused',
+      hasPendingSend: 'no',
+      consumeNoteCount: 'one'
+    });
+    expect(applyConsumeUnavailableFallback(undefined, 'consume', 'known_sufficient', 'lock_busy')).toBeUndefined();
+    expect(applyConsumeUnavailableFallback(undefined, 'send', 'balance_unknown', 'lock_busy')).toBeUndefined();
+  });
+
+  it('stores root-only diagnostics', () => {
     const source = new Error(VAULT_SHORTFALL_CODE);
-    const target = new Error(VAULT_SHORTFALL_CODE);
     const sample: VaultShortfallDiagnostics = {
       vaultShortfallKind: 'fee_asset',
       vaultBalanceState: 'below_base_fee',
@@ -354,9 +368,5 @@ describe('classifyVaultShortfallSnapshot', () => {
     annotateVaultShortfall(source, sample);
     expect(snapshotVaultShortfall(source)).toEqual(sample);
     expect(snapshotVaultShortfall(new Error('wrapper', { cause: source }))).toBeUndefined();
-    transferVaultShortfall(source, target);
-    expect(snapshotVaultShortfall(target)).toEqual(sample);
-    clearVaultShortfall(source);
-    expect(snapshotVaultShortfall(source)).toBeUndefined();
   });
 });

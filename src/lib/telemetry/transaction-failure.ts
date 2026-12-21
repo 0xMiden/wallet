@@ -72,9 +72,9 @@ import { TELEMETRY_ERROR_KINDS } from './types';
 import { SUBMIT_ENDPOINTS, SUBMIT_GRPC_STATUSES } from './ui-producer-diagnostics';
 import {
   annotateVaultShortfall,
+  applyConsumeUnavailableFallback,
   isVaultShortfallErrorValue,
   snapshotVaultShortfall,
-  VAULT_BALANCE_UNAVAILABLE_REASONS,
   type VaultBalanceUnavailableReason
 } from './vault-shortfall-diagnostics';
 import packageJson from '../../../package.json';
@@ -1197,18 +1197,14 @@ export function reportTransactionFailure(failure: TransactionFailure): void {
       annotateProofWaitAvailability(report, snapshotProofWaitAvailability(failure));
     if (inherited.proposalStep === 'proposal_create') transferProposalCreateDiagnostics(failure.error, report);
     if (isVaultShortfallErrorValue(failure.error)) {
-      const shortfall = snapshotVaultShortfall(failure.error);
-      const fallbackReason =
-        shortfall?.vaultShortfallKind === 'unavailable' &&
-        shortfall.vaultBalanceState === 'unavailable' &&
-        type === 'consume'
-          ? VAULT_BALANCE_UNAVAILABLE_REASONS.find(
-              item => item === safeOwnDiagnosticData(failure, 'feeBalanceUnknownReason')
-            )
-          : undefined;
       annotateVaultShortfall(
         report,
-        shortfall && fallbackReason ? { ...shortfall, vaultBalanceState: fallbackReason } : shortfall
+        applyConsumeUnavailableFallback(
+          snapshotVaultShortfall(failure.error),
+          type,
+          failure.feeAdmission,
+          safeOwnDiagnosticData(failure, 'feeBalanceUnknownReason')
+        )
       );
     }
     if (

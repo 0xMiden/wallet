@@ -1342,7 +1342,7 @@ it('keeps proof-freshness diagnostics on the root error only and ignores forged 
   expect(snapshotCrashDiagnostics(forged)).toEqual({});
 });
 
-it('keeps vault-shortfall diagnostics root-only, gated on shortfall message and absent completionStep', () => {
+it('keeps vault-shortfall diagnostics root-only, clears on completionStep, and ignores forged annotateCrash fields', () => {
   const shortfall = new Error('assertion failed with error code: 644413868907058392');
   const diag = {
     vaultShortfallKind: 'send_asset',
@@ -1355,10 +1355,6 @@ it('keeps vault-shortfall diagnostics root-only, gated on shortfall message and 
   expect(snapshotCrashDiagnostics(new Error('wrapper 644413868907058392', { cause: shortfall }))).not.toHaveProperty(
     'vaultShortfallKind'
   );
-
-  const nonShortfall = new Error('other failure');
-  annotateVaultShortfall(nonShortfall, diag);
-  expect(snapshotCrashDiagnostics(nonShortfall)).toEqual({});
 
   const completed = new Error('assertion failed with error code: 644413868907058392');
   annotateVaultShortfall(completed, diag);

@@ -108,6 +108,7 @@ import {
   bytesToB64,
   encodeArg,
   isOperationAbortedError,
+  isVaultShortfallOffscreenMethod,
   type GuardianPipelineArgs,
   type OffscreenDeadlineTimer,
   type OffscreenTransportReason,
@@ -573,13 +574,7 @@ function finishOp(op_id: string, resp: OffscreenCallResponse | undefined): void 
               if (stale) annotateStaleProof(error, stale);
             }
           }
-          if (
-            (op.method === 'consumeNoteId' ||
-              op.method === 'sendTransaction' ||
-              op.method === 'swapTransaction' ||
-              op.method === 'guardianPipeline') &&
-            isVaultShortfallErrorValue(error)
-          ) {
+          if (isVaultShortfallOffscreenMethod(op.method) && isVaultShortfallErrorValue(error)) {
             const shortfall = validateVaultShortfallDiagnostics(safeOwnDiagnosticData(resp, 'errorVaultShortfall'));
             if (shortfall) annotateVaultShortfall(error, shortfall);
           }
