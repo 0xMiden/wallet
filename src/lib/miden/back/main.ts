@@ -791,7 +791,7 @@ function registerOffscreenSignHandler(): void {
     // upstream changes shape.
     if (!isOffscreenDocumentSender(sender, chrome.runtime.id, chrome.runtime.getURL(OFFSCREEN_URL))) return false;
     if (m.type === OFFSCREEN_STORAGE_FAILURE) {
-      void markWalletStorageUnavailable().then(() => sendResponse(true));
+      void markWalletStorageUnavailable('sdk_indexeddb_failure').then(() => sendResponse(true));
       return true;
     }
     if (m.type === OFFSCREEN_RETAIN_RECOVERY_NOTES) {

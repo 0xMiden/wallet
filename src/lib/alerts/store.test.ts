@@ -4,11 +4,19 @@ import { inStorageTurn } from 'lib/miden/front/storage';
 import { ALERTS_STORE_STORAGE_KEY, MAX_ALERT_RULES_PER_SCOPE, MAX_INBOX_EVENTS_PER_SCOPE } from './constants';
 import {
   buildAlertScopeKey,
+  captureDurableAlertsSnapshot,
+  claimLocalAlertDelivery,
   ensureAlertsStorageListener,
   finishOsSnoozeClaim,
   flushAlertsPersistence,
+  inCurrentAlertsStorageTurn,
+  persistAlertsInboxForAcknowledgement,
+  persistRemoteInboxEntries,
+  recordRemoteInboxEntry,
   selectUnreadAlertCount,
   selectUrgentUnreadCount,
+  severityRank,
+  splitAlertScopeKey,
   syncOsSnoozes,
   type AddAlertRuleInput,
   useAlertsStore
@@ -946,6 +954,263 @@ describe('alerts persisted store', () => {
     await useAlertsStore.getState().hydrate();
     const rehydrated = useAlertsStore.getState().rulesByScope[scope]!.find(r => r.id === rule.id)!;
     expect(rehydrated.reactivatedAt).toBe(2001);
+  });
+
+  it('covers normalization, settlement dedup keys, remote inbox merges, and store edge branches', async () => {
+    const scope = buildAlertScopeKey('pk_edge', 'mainnet');
+    const now = Date.now();
+
+    // severityRank fallback and splitAlertScopeKey without separator
+    expect(severityRank('unknown' as never)).toBe(0);
+    expect(splitAlertScopeKey('mainnet')).toEqual({ accountPublicKey: 'anon', network: 'mainnet' });
+    expect(splitAlertScopeKey('')).toEqual({ accountPublicKey: 'anon', network: 'testnet' });
+
+    // generateRuleId fallback without crypto.randomUUID
+    const origRandomUUID = crypto.randomUUID;
+    Object.defineProperty(crypto, 'randomUUID', { configurable: true, value: undefined });
+    let expiresRule;
+    try {
+      expiresRule = useAlertsStore.getState().addRule(
+        {
+          kind: 'spot_price_target',
+          category: 'prices',
+          network: 'mainnet',
+          accountPublicKey: 'pk_edge',
+          params: { symbol: 'BTC', direction: 'above', targetPrice: '100' },
+          expiresAt: now + 60_000
+        },
+        now
+      );
+    } finally {
+      Object.defineProperty(crypto, 'randomUUID', { configurable: true, value: origRandomUUID });
+    }
+    expect(expiresRule.id).toMatch(/^rule_/);
+    expect(expiresRule.expiresAt).toBe(now + 60_000);
+
+    // updateRule changing expiresAt, snoozeInboxRule missing/remoteApplied/legacy, setRearmed missing
+    useAlertsStore.getState().updateRule(scope, expiresRule.id, { expiresAt: now + 120_000 });
+    expect(useAlertsStore.getState().rulesByScope[scope]![0]!.expiresAt).toBe(now + 120_000);
+    useAlertsStore.getState().setRearmed('nonexistent_rule', false);
+    useAlertsStore.getState().snoozeInboxRule(scope, { ruleId: undefined, createdAt: now });
+    useAlertsStore
+      .getState()
+      .snoozeInboxRule(scope, { ruleId: expiresRule.id, ruleArmRev: expiresRule.armRevision, createdAt: now }, 60_000, {
+        remoteApplied: true
+      });
+    await flushAlertsPersistence();
+
+    // Hydrate corrupt/legacy payload covering preferences, dedup keys, retiredDevices, armRevision backfill, osSnoozeIntents
+    mockStorage.set(ALERTS_STORE_STORAGE_KEY, {
+      version: 1,
+      preferences: {
+        enabled: 'yes',
+        quietHours: { startMin: 9999, endMin: -1 },
+        categories: { prices: 'no' }
+      },
+      rulesByScope: {
+        [scope]: [
+          {
+            id: 'legacy_rev',
+            kind: 'spot_price_target',
+            category: 'prices',
+            network: 'mainnet',
+            accountPublicKey: 'pk_edge',
+            status: 'active',
+            clientRevision: 7,
+            params: { symbol: 'BTC', direction: 'above', targetPrice: '50' },
+            cooldownSec: 300,
+            triggerCount: 0,
+            editedAt: 1000,
+            createdAt: 1000,
+            updatedAt: 1000
+          }
+        ]
+      },
+      dedupLedger: {
+        bad_ts: { timestamp: Number.NaN, severity: 'normal' },
+        'predictions_settled:1': { timestamp: now, severity: 'normal' },
+        '["s","predictions_settled:2"]': { timestamp: now, severity: 'normal', expiresAt: now + 10_000 },
+        '["s","predictions_settled:3"': { timestamp: now, severity: 'normal' },
+        '["s","predictions_settled:4",1]': { timestamp: now, severity: 'normal' }
+      },
+      remoteSyncState: {
+        profileRegistered: true,
+        registeredEndpoint: 'not-a-url',
+        retiredDevices: [
+          null,
+          { id: 'd1', endpoint: 'http://evil.example', deviceId: 'dev', vaultPublicKey: 'pk' },
+          { id: 'd2', endpoint: 'https://alerts.example', deviceId: 'dev', vaultPublicKey: 'pk', registrationId: 'r1' }
+        ]
+      },
+      osSnoozeIntents: {
+        bad_obj: null,
+        fallback_id: { tappedAt: now },
+        bad_ts: { eventId: 'bad_ts', tappedAt: 0 },
+        expired: { eventId: 'expired', tappedAt: 1 }
+      }
+    });
+    await useAlertsStore.getState().hydrate();
+    const hydrated = useAlertsStore.getState();
+    expect(hydrated.preferences.enabled).toBe(true);
+    expect(hydrated.preferences.quietHours.startMin).toBeGreaterThanOrEqual(0);
+    expect(hydrated.preferences.quietHours.startMin).toBeLessThan(1440);
+    expect(hydrated.rulesByScope[scope]![0]!.armRevision).toBe(7);
+    expect(hydrated.remoteSyncState.registeredEndpoint).toBeUndefined();
+    expect(hydrated.remoteSyncState.retiredDevices).toHaveLength(1);
+    expect(hydrated.dedupLedger['predictions_settled:1']?.expiresAt).toBeDefined();
+    expect(hydrated.dedupLedger['["s","predictions_settled:2"]']?.expiresAt).toBe(now + 10_000);
+    expect(hydrated.osSnoozeIntents.fallback_id?.eventId).toBe('fallback_id');
+    expect(hydrated.osSnoozeIntents.expired).toBeUndefined();
+
+    // Legacy snooze rule missing armRevision + event created before rule.editedAt
+    useAlertsStore.getState().snoozeInboxRule(scope, { ruleId: 'legacy_rev', createdAt: 500 });
+    expect(useAlertsStore.getState().rulesByScope[scope]![0]!.snoozedUntilMs).toBeUndefined();
+
+    // recordRemoteInboxEntry: unknown event time replaced by verified time + one-shot rule with stale createdAt
+    const baseRemote: AlertInboxItem = {
+      id: 'rem_1',
+      notificationId: 50,
+      dedupKey: 'rem_1',
+      ruleId: 'legacy_rev',
+      kind: 'price_target',
+      category: 'prices',
+      severity: 'normal',
+      network: 'mainnet',
+      accountPublicKey: 'pk_edge',
+      redactedTitle: 'Alert',
+      redactedBody: 'Open',
+      detailedTitle: 'Detail',
+      detailedBody: 'Body',
+      route: '/alerts',
+      createdAt: 500,
+      remoteEventTimeUnknown: true
+    };
+    recordRemoteInboxEntry({ scope, item: baseRemote, decrypted: true });
+    recordRemoteInboxEntry({
+      scope,
+      item: { ...baseRemote, createdAt: 900, remoteEventTimeUnknown: undefined },
+      decrypted: false
+    });
+    expect(useAlertsStore.getState().inboxByScope[scope]![0]!.remoteEventTimeUnknown).toBeUndefined();
+    expect(useAlertsStore.getState().inboxByScope[scope]![0]!.createdAt).toBe(900);
+    expect(useAlertsStore.getState().rulesByScope[scope]![0]!.status).toBe('active');
+    await flushAlertsPersistence();
+
+    // OS snooze edge cases: blank eventId, merge missing scope/ruleId, conflict, paused local rule, expired finishOsSnoozeClaim
+    await syncOsSnoozes({ eventId: '   ' }, now);
+    await syncOsSnoozes({ eventId: 'merge_evt', tappedAt: now }, now);
+    await syncOsSnoozes({ eventId: 'merge_evt', scope, ruleId: 'r_x', tappedAt: now }, now);
+    expect(useAlertsStore.getState().osSnoozeIntents.merge_evt).toMatchObject({ scope, ruleId: 'r_x' });
+    await syncOsSnoozes({ eventId: 'merge_evt', scope, ruleId: 'r_y', tappedAt: now }, now);
+    expect(useAlertsStore.getState().osSnoozeIntents.merge_evt?.ruleId).toBe('r_x');
+
+    // Conflicting item.ruleId drops intent
+    useAlertsStore
+      .getState()
+      .recordInboxItem(scope, { ...baseRemote, id: 'rem_1', ruleId: 'other_rule', createdAt: 2000 });
+    await flushAlertsPersistence();
+    await syncOsSnoozes({ eventId: 'rem_1', scope, ruleId: 'different_rule', tappedAt: now }, now);
+    expect(useAlertsStore.getState().osSnoozeIntents.rem_1).toBeUndefined();
+
+    // Paused local rule causes withInboxSnooze to return undefined and drop intent
+    useAlertsStore.getState().toggleRuleStatus(scope, 'legacy_rev', 2000);
+    useAlertsStore.getState().recordInboxItem(scope, {
+      ...baseRemote,
+      id: 'rem_paused',
+      ruleId: 'legacy_rev',
+      createdAt: 3000,
+      remoteEventTimeUnknown: undefined
+    });
+    await flushAlertsPersistence();
+    await syncOsSnoozes({ eventId: 'rem_paused', scope, ruleId: 'legacy_rev', tappedAt: now }, now);
+    expect(useAlertsStore.getState().osSnoozeIntents.rem_paused).toBeUndefined();
+
+    // finishOsSnoozeClaim with unknown token and with expired tappedAt
+    useAlertsStore.setState(state => ({
+      osSnoozeIntents: {
+        ...state.osSnoozeIntents,
+        exp_claim: { eventId: 'exp_claim', tappedAt: 1, claimToken: 'tok-exp', claimUntil: now + 60_000 }
+      }
+    }));
+    await flushAlertsPersistence();
+    mockStorage.set(ALERTS_STORE_STORAGE_KEY, {
+      ...(mockStorage.get(ALERTS_STORE_STORAGE_KEY) as Record<string, unknown>),
+      osSnoozeIntents: {
+        exp_claim: { eventId: 'exp_claim', tappedAt: now - 10_000, claimToken: 'tok-exp', claimUntil: now + 60_000 }
+      }
+    });
+    await finishOsSnoozeClaim('exp_claim', 'wrong-tok', 'applied', now);
+    await finishOsSnoozeClaim('exp_claim', 'tok-exp', 'applied', now + 24 * 60 * 60 * 1000);
+    expect(useAlertsStore.getState().osSnoozeIntents.exp_claim).toBeUndefined();
+
+    // claimLocalAlertDelivery invalid item and canCommit false
+    expect(await claimLocalAlertDelivery(scope, { id: 123 } as never, 1000, false)).toEqual({
+      status: 'suppressed_unavailable'
+    });
+    expect(await claimLocalAlertDelivery(scope, baseRemote, 1000, false, { canCommit: () => false })).toEqual({
+      status: 'suppressed_unavailable'
+    });
+
+    // persistRemoteInboxEntries canCommit false and normal notification path
+    expect(await persistRemoteInboxEntries([{ scope, item: baseRemote, decrypted: true }], () => false, false)).toEqual(
+      []
+    );
+    const remoteAccepted = await persistRemoteInboxEntries(
+      [
+        {
+          scope,
+          item: { ...baseRemote, id: 'rem_new', createdAt: now, remoteEventTimeUnknown: undefined },
+          decrypted: true
+        }
+      ],
+      () => true,
+      true
+    );
+    expect(remoteAccepted).toHaveLength(1);
+    expect(remoteAccepted[0]?.notify).toBe(true);
+
+    // captureDurableAlertsSnapshot + inCurrentAlertsStorageTurn
+    const snap = await captureDurableAlertsSnapshot();
+    expect(snap.snapshotRevision).toBeGreaterThan(0);
+    expect(await inCurrentAlertsStorageTurn(async () => 'ok')).toBe('ok');
+
+    // persistAlertsInboxForAcknowledgement failure catch
+    const adapter = require('lib/platform/storage-adapter') as typeof import('lib/platform/storage-adapter');
+    const getProviderSpy = jest.spyOn(adapter, 'getStorageProvider').mockReturnValue({
+      get: async () => {
+        throw new Error('readback failed');
+      },
+      set: async () => {
+        throw new Error('write failed');
+      },
+      remove: async () => {}
+    });
+    try {
+      expect(await persistAlertsInboxForAcknowledgement([{ scope, expected: baseRemote }])).toEqual([]);
+    } finally {
+      getProviderSpy.mockRestore();
+    }
+
+    // ensureAlertsStorageListener catch when addListener throws
+    await jest.isolateModulesAsync(async () => {
+      const origChrome = (globalThis as { chrome?: unknown }).chrome;
+      (globalThis as { chrome?: unknown }).chrome = {
+        storage: {
+          onChanged: {
+            addListener: () => {
+              throw new Error('listener boom');
+            }
+          }
+        }
+      };
+      try {
+        const isoStore = require('./store') as typeof import('./store');
+        expect(() => isoStore.ensureAlertsStorageListener()).not.toThrow();
+      } finally {
+        if (origChrome !== undefined) (globalThis as { chrome?: unknown }).chrome = origChrome;
+        else delete (globalThis as { chrome?: unknown }).chrome;
+      }
+    });
   });
 });
 

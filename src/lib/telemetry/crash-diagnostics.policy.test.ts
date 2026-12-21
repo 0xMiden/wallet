@@ -72,6 +72,7 @@ import {
   RECENT_STATE_CONFLICT_STATES,
   STATE_CONFLICT_KINDS
 } from './state-conflict-diagnostics';
+import { WALLET_STORAGE_FAILURE_REASONS, WALLET_STORAGE_RECOVERY_STAGES } from './storage-recovery-contract';
 import {
   BACKPRESSURE_REASONS,
   DEFERRAL_COUNT_BUCKETS,
@@ -303,7 +304,10 @@ it.each<[string, readonly string[]]>([
   ['headOfLineAgeBucket', HEAD_OF_LINE_AGE_BUCKETS],
   ['queueLoopIdleReason', QUEUE_LOOP_IDLE_REASONS],
   ['kernelProgramSubcause', KERNEL_PROGRAM_SUBCAUSES],
-  ['kernelProgramEvent', KERNEL_PROGRAM_EVENTS]
+  ['kernelProgramEvent', KERNEL_PROGRAM_EVENTS],
+  ['storageFailureReason', WALLET_STORAGE_FAILURE_REASONS],
+  ['storageRecoveryStage', WALLET_STORAGE_RECOVERY_STAGES],
+  ['storageRecoveryHasJournal', ['true', 'false']]
 ])('documents the exact closed submit report values for %s', (field, values) => {
   expect(new Set(listedAfter(crashReportPolicy(), field))).toEqual(new Set(values));
 });
@@ -329,6 +333,9 @@ it('sends the closed submit report under names and values the default scrub leav
     'queueLoopIdleReason',
     'kernelProgramSubcause',
     'kernelProgramEvent',
+    'storageFailureReason',
+    'storageRecoveryStage',
+    'storageRecoveryHasJournal',
     ...QUEUE_HIDDEN_BUCKETS,
     ...PROOF_WINDOW_BUCKETS,
     ...SUBMIT_HIDDEN_ANSWERS,
@@ -345,7 +352,9 @@ it('sends the closed submit report under names and values the default scrub leav
     ...HEAD_OF_LINE_AGE_BUCKETS,
     ...QUEUE_LOOP_IDLE_REASONS,
     ...KERNEL_PROGRAM_SUBCAUSES,
-    ...KERNEL_PROGRAM_EVENTS
+    ...KERNEL_PROGRAM_EVENTS,
+    ...WALLET_STORAGE_FAILURE_REASONS,
+    ...WALLET_STORAGE_RECOVERY_STAGES
   ];
   expect(sent.filter(text => sensitive.test(text))).toEqual([]);
 });

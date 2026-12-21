@@ -408,9 +408,8 @@ function wordValuesFromWord(word: Word): bigint[] {
 }
 
 function hashFeltValuesToWord(values: readonly bigint[]): Word {
-  return readWasmHandle(new FeltArray(values.map(value => new Felt(value))), feltArray =>
-    Rpo256.hashElements(feltArray)
-  );
+  // `hashElements` takes ownership of the array, so it is not freed here: freeing a consumed handle throws.
+  return Rpo256.hashElements(new FeltArray(values.map(value => new Felt(value))));
 }
 
 function hashFeltValuesToBigInts(values: readonly bigint[]): bigint[] {

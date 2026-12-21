@@ -42,6 +42,11 @@ import { beginFlow, classifyError } from './report-flow';
 import { __resetRunForTest } from './run';
 import { WIRE_KEYS } from './serialize';
 import { sendEvent } from './sink';
+import {
+  _resetStorageRecoveryTelemetryForTest,
+  reportWalletStorageRecoveryFailed,
+  reportWalletStorageUnavailable
+} from './storage-recovery-diagnostics';
 import { annotateTransactionExecution } from './transaction-execution-diagnostics';
 import { reportTransactionFailure, type TransactionFailure } from './transaction-failure';
 import {
@@ -3799,5 +3804,53 @@ it('sends only closed queued-expired backpressure, head-of-line, and loop-idle d
   expect(wireText()).not.toContain(privateHex);
   expect(wireText()).not.toContain(privateAddress);
   expect(wireText()).not.toContain('count 7');
+  expect(leaksIn(wireText())).toEqual([]);
+});
+
+it('sends only closed storage failure and recovery diagnostics through the Sentry envelope', async () => {
+  consentOn();
+  _resetUserVisibleErrorLimitsForTest();
+  _resetStorageRecoveryTelemetryForTest();
+  reportWalletStorageUnavailable('generation_mismatch');
+  reportWalletStorageRecoveryFailed('account_verify', false);
+  reportUserVisibleError('storageRecoveryFailed', 'status_screen');
+  await flushEgress();
+
+  const events = sentryEvents();
+  expect(events).toHaveLength(3);
+  const [unavailable, recovery, userVisible] = events;
+  if (!unavailable || !recovery || !userVisible) throw new Error('Expected three Sentry events');
+  expect(objectAt(objectAt(unavailable, 'extra'), 'walletDiagnostics')).toEqual(
+    expect.objectContaining({
+      storageFailureReason: 'generation_mismatch',
+      platform: expect.stringMatching(/^(extension|ios|android)$/)
+    })
+  );
+  expect(objectAt(unavailable, 'tags')).toEqual(
+    expect.objectContaining({ storage_failure_reason: 'generation_mismatch' })
+  );
+  expect(unavailable.fingerprint).toEqual(['WalletStorageDiagnostic', 'unavailable', 'generation_mismatch']);
+  expect(objectAt(objectAt(recovery, 'extra'), 'walletDiagnostics')).toEqual(
+    expect.objectContaining({
+      storageRecoveryStage: 'account_verify',
+      storageRecoveryHasJournal: false,
+      platform: expect.stringMatching(/^(extension|ios|android)$/)
+    })
+  );
+  expect(objectAt(recovery, 'tags')).toEqual(
+    expect.objectContaining({
+      storage_recovery_stage: 'account_verify',
+      storage_recovery_has_journal: 'false'
+    })
+  );
+  expect(recovery.fingerprint).toEqual(['WalletStorageDiagnostic', 'recovery_failed', 'account_verify', 'false']);
+  expect(objectAt(objectAt(userVisible, 'extra'), 'walletDiagnostics')).toEqual(
+    expect.objectContaining({
+      userErrorId: 'storageRecoveryFailed',
+      userErrorSurface: 'status_screen'
+    })
+  );
+  const eventTexts = events.map(event => JSON.stringify(objectAt(event, 'exception')));
+  expect(eventTexts.every(text => !text.includes('[redacted]'))).toBe(true);
   expect(leaksIn(wireText())).toEqual([]);
 });

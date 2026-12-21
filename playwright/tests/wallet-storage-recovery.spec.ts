@@ -129,6 +129,26 @@ test('blocks balances and send review after the disposable wallet loses IndexedD
         .toBuffer()
     );
     await info.attach('Wallet storage recovery', { path: file, contentType: 'image/png' });
+
+    await page.goto(fullPage, { waitUntil: 'domcontentloaded' });
+    await expect(recovery).toBeVisible({ timeout: 30_000 });
+    await expect(rebuild).toBeEnabled();
+    await rebuild.click();
+
+    const recovered = page.getByRole('heading', { name: 'Wallet storage recovered' });
+    await expect(recovered).toBeVisible({ timeout: 30_000 });
+    await page.getByRole('button', { name: 'Continue' }).click();
+
+    await expect(balance).toBeVisible({ timeout: 30_000 });
+    await expect(unlock).toHaveCount(0);
+    await expect(recovery).toHaveCount(0);
+    await expect.poll(() => rowCount(protocol, origin, 'mock_client_db', 'latestAccountHeaders')).toBe(1);
+    await expect.poll(() => rowCount(protocol, origin, 'TridentMain', 'recovery')).toBe(1);
+
+    await syncWallet(page);
+    await expect(balance).toBeVisible({ timeout: 30_000 });
+    await expect(unlock).toHaveCount(0);
+    await expect(recovery).toHaveCount(0);
   } finally {
     await protocol.detach();
   }
