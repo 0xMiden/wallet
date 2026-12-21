@@ -3792,6 +3792,7 @@
   "shieldBurnerEpochLabel": "Slot de identidade",
   "shieldBurnerRetired": "Aposentado",
   "shieldChainSelectAria": "Selecionar rede EVM",
+  "shieldClampAmountRequired": "Insira um valor exato positivo para confirmar a aprovação.",
   "shieldClampDecimalsUnavailable": "Decimais do token indisponíveis; limite desativado para esta aprovação.",
   "shieldClampInputPlaceholder": "Limite exato",
   "shieldClampToExact": "Limitar ao valor exato",
@@ -3874,5 +3875,7 @@
   "shieldUnlimitedApprovalTitle": "Aviso: aprovação ilimitada",
   "shieldZonePrivateShort": "Privada",
   "shieldZonePublicLabel": "Burner público",
-  "shieldZonePublicShort": "Pública"
+  "shieldZonePublicShort": "Pública",
+  "shieldSweepNativeDesc": "Detectado um saldo diferente de zero em $symbol$. Faça a troca antes da limpeza ou confirme a substituição do arquivo para deixá-lo para trás.",
+  "shieldSweepPendingSettlement": "Realize a varredura das transações enviadas e com liquidação pendente. O “burner” permanecerá ativo até que a liquidação seja concluída."
 }

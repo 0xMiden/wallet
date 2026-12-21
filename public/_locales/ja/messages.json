@@ -18142,8 +18142,8 @@
     "englishSource": "Select EVM chain"
   },
   "shieldClampAmountRequired": {
-    "message": "Enter a positive exact amount to clamp approval.",
-    "englishSource": "(untranslated)"
+    "message": "承認を確定させるには、正の正確な金額を入力してください。",
+    "englishSource": "Enter a positive exact amount to clamp approval."
   },
   "shieldClampDecimalsUnavailable": {
     "message": "トークン桁数を取得できないため、この承認の上限変更は無効です。",
@@ -18581,8 +18581,8 @@
     "englishSource": "Public"
   },
   "shieldSweepNativeDesc": {
-    "message": "Detected a non-zero $symbol$ balance. Swap it before sweeping or confirm the archive override to leave it behind.",
-    "englishSource": "(untranslated)",
+    "message": "$symbol$の残高がゼロ以外であることが検出されました。スイープを行う前にスワップするか、アーカイブのオーバーライドを確認して残高を残してください。",
+    "englishSource": "Detected a non-zero $symbol$ balance. Swap it before sweeping or confirm the archive override to leave it behind.",
     "placeholders": {
       "symbol": {
         "content": "$1"
@@ -18590,7 +18590,7 @@
     }
   },
   "shieldSweepPendingSettlement": {
-    "message": "Sweep submitted and pending settlement. The burner will stay active until settlement completes.",
-    "englishSource": "(untranslated)"
+    "message": "決済済みおよび決済待ちの注文を一括処理します。バーナーは決済が完了するまでアクティブな状態を維持します。",
+    "englishSource": "Sweep submitted and pending settlement. The burner will stay active until settlement completes."
   }
 }

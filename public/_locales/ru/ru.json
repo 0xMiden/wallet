@@ -3795,6 +3795,7 @@
   "shieldBurnerEpochLabel": "Слот идентичности",
   "shieldBurnerRetired": "Архивирован",
   "shieldChainSelectAria": "Выбрать сеть EVM",
+  "shieldClampAmountRequired": "Введите точное положительное количество, чтобы зафиксировать одобрение.",
   "shieldClampDecimalsUnavailable": "Десятичные знаки токена недоступны; ограничение отключено.",
   "shieldClampInputPlaceholder": "Точный лимит",
   "shieldClampToExact": "Ограничить точной суммой",
@@ -3877,5 +3878,7 @@
   "shieldUnlimitedApprovalTitle": "Предупреждение: безлимитное разрешение",
   "shieldZonePrivateShort": "Приват",
   "shieldZonePublicLabel": "Публичный burner",
-  "shieldZonePublicShort": "Публичн."
+  "shieldZonePublicShort": "Публичн.",
+  "shieldSweepNativeDesc": "Обнаружен ненулевой баланс $symbol$. Обменяйте его перед очисткой или подтвердите переопределение архива, чтобы оставить его.",
+  "shieldSweepPendingSettlement": "Очистить отправленные и ожидающие расчета транзакции. «Бернер» останется активным до завершения расчета."
 }

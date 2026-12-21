@@ -18147,8 +18147,8 @@
     "englishSource": "Select EVM chain"
   },
   "shieldClampAmountRequired": {
-    "message": "Enter a positive exact amount to clamp approval.",
-    "englishSource": "(untranslated)"
+    "message": "Wprowadź dokładną kwotę dodatnią, aby zatwierdzić transakcję.",
+    "englishSource": "Enter a positive exact amount to clamp approval."
   },
   "shieldClampDecimalsUnavailable": {
     "message": "Brak miejsc dziesiętnych tokena; ograniczenie wyłączone.",
@@ -18586,8 +18586,8 @@
     "englishSource": "Public"
   },
   "shieldSweepNativeDesc": {
-    "message": "Detected a non-zero $symbol$ balance. Swap it before sweeping or confirm the archive override to leave it behind.",
-    "englishSource": "(untranslated)",
+    "message": "Wykryto saldo $symbol$ niezerowe. Należy dokonać wymiany przed czyszczeniem konta lub potwierdzić nadpisanie archiwum, aby je pozostawić.",
+    "englishSource": "Detected a non-zero $symbol$ balance. Swap it before sweeping or confirm the archive override to leave it behind.",
     "placeholders": {
       "symbol": {
         "content": "$1"
@@ -18595,7 +18595,7 @@
     }
   },
   "shieldSweepPendingSettlement": {
-    "message": "Sweep submitted and pending settlement. The burner will stay active until settlement completes.",
-    "englishSource": "(untranslated)"
+    "message": "Przeprowadź zlecenie typu „sweep” dla zleceń złożonych i oczekujących na rozliczenie. Urządzenie do niszczenia tokenów pozostanie aktywne do momentu zakończenia rozliczenia.",
+    "englishSource": "Sweep submitted and pending settlement. The burner will stay active until settlement completes."
   }
 }

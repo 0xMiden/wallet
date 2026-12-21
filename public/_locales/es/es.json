@@ -3793,6 +3793,7 @@
   "shieldBurnerEpochLabel": "Ranura de identidad",
   "shieldBurnerRetired": "Retirado",
   "shieldChainSelectAria": "Seleccionar red EVM",
+  "shieldClampAmountRequired": "Introduce una cantidad exacta positiva para bloquear la aprobación.",
   "shieldClampDecimalsUnavailable": "Decimales del token no disponibles; límite desactivado para esta aprobación.",
   "shieldClampInputPlaceholder": "Límite exacto",
   "shieldClampToExact": "Limitar a monto exacto",
@@ -3875,5 +3876,7 @@
   "shieldUnlimitedApprovalTitle": "Advertencia de aprobación ilimitada",
   "shieldZonePrivateShort": "Privada",
   "shieldZonePublicLabel": "Burner público",
-  "shieldZonePublicShort": "Pública"
+  "shieldZonePublicShort": "Pública",
+  "shieldSweepNativeDesc": "Se ha detectado un saldo distinto de cero en $symbol$. Realiza el intercambio antes de la limpieza o confirma la anulación del archivo para dejarlo atrás.",
+  "shieldSweepPendingSettlement": "Recoger las operaciones enviadas y pendientes de liquidación. El «burner» permanecerá activo hasta que se complete la liquidación."
 }
