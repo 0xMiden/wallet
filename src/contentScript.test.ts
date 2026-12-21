@@ -540,4 +540,67 @@ describe('__shield fail-closed gating and page payload filtering', () => {
     await flush();
     expect(postSpy).not.toHaveBeenCalled();
   });
+
+  it('skips probing and injecting Burner Shield in subframes', async () => {
+    const fs = require('fs') as typeof import('fs');
+    const path = require('path') as typeof import('path');
+    const ts = require('typescript') as typeof import('typescript');
+    const source = fs.readFileSync(path.join(__dirname, 'contentScript.ts'), 'utf8');
+    const { outputText } = ts.transpileModule(source, {
+      compilerOptions: {
+        module: ts.ModuleKind.CommonJS,
+        target: ts.ScriptTarget.ES2020
+      }
+    });
+    mockRequest.mockImplementation(async (req: any) => {
+      if (req?.type === MidenMessageType.ShieldEnabledRequest) {
+        return { type: MidenMessageType.ShieldEnabledResponse, enabled: true };
+      }
+      return undefined;
+    });
+    const subframeWindow: any = {
+      top: {},
+      location: { origin: 'https://iframe.example', href: 'https://iframe.example/embed' },
+      addEventListener: jest.fn(),
+      removeEventListener: jest.fn(),
+      postMessage: jest.fn()
+    };
+    const fakeExports: Record<string, unknown> = {};
+    const fakeModule = { exports: fakeExports };
+    const fakeRequire = (id: string) => {
+      if (id === 'webextension-polyfill') {
+        return {
+          __esModule: true,
+          default: {
+            runtime: {
+              getURL: mockGetURL,
+              getManifest: mockGetManifest,
+              sendMessage: mockSendMessage,
+              onMessage: { addListener: mockOnMessageAddListener }
+            }
+          }
+        };
+      }
+      if (id === 'lib/intercom/client') return { IntercomClient: MockIntercomClient };
+      if (id === 'lib/adapter/types') return { MidenPageMessageType };
+      if (id === 'lib/miden/types') return { MidenMessageType };
+      return require(id);
+    };
+    // eslint-disable-next-line no-new-func
+    new Function('exports', 'require', 'module', 'window', 'document', outputText)(
+      fakeExports,
+      fakeRequire,
+      fakeModule,
+      subframeWindow,
+      document
+    );
+    await flush();
+
+    expect(MockIntercomClient).not.toHaveBeenCalled();
+    expect(mockRequest).not.toHaveBeenCalledWith(
+      expect.objectContaining({ type: MidenMessageType.ShieldEnabledRequest })
+    );
+    expect(mockGetURL).not.toHaveBeenCalledWith('addShieldToWindow.js');
+    expect(mockOnMessageAddListener).not.toHaveBeenCalled();
+  });
 });

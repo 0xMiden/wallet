@@ -164,9 +164,17 @@ function readTopFrameTabMetadata() {
   };
 }
 
+function isTopFrame(): boolean {
+  try {
+    return typeof window !== 'undefined' && window === window.top;
+  } catch {
+    return false;
+  }
+}
+
 function notifyShieldTabActive() {
   try {
-    if (typeof window === 'undefined' || window !== window.top) return;
+    if (!isTopFrame()) return;
     if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
     const origin = window.location?.origin;
     if (!origin || origin === 'null') return;
@@ -183,7 +191,7 @@ function notifyShieldTabActive() {
 }
 
 function enableBurnerShield() {
-  if (shieldActivated) return;
+  if (shieldActivated || !isTopFrame()) return;
   shieldActivated = true;
   shieldEnabled = true;
 
@@ -194,7 +202,7 @@ function enableBurnerShield() {
   notifyShieldTabActive();
 
   try {
-    if (typeof window !== 'undefined' && window === window.top) {
+    if (isTopFrame()) {
       if (typeof document !== 'undefined') {
         document.addEventListener?.('DOMContentLoaded', notifyShieldTabActive, { once: true });
         document.addEventListener?.('visibilitychange', () => {
@@ -211,7 +219,7 @@ function enableBurnerShield() {
 
   try {
     browser.runtime?.onMessage?.addListener?.((message: unknown) => {
-      if (typeof window === 'undefined' || window !== window.top) return;
+      if (!isTopFrame()) return;
       if (!message || typeof message !== 'object') return;
       const msg = message as Record<string, unknown>;
       if (msg.__shieldEvent === true && typeof msg.event === 'string' && Array.isArray(msg.args)) {
@@ -227,6 +235,7 @@ function enableBurnerShield() {
 }
 
 async function probeBurnerShieldEnabled() {
+  if (!isTopFrame()) return;
   try {
     const res: MidenResponse | undefined = await getIntercom().request({
       type: MidenMessageType.ShieldEnabledRequest
