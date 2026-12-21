@@ -31,6 +31,7 @@ export const SidePanelShieldBar: React.FC = () => {
   const [idleAlertBurners, setIdleAlertBurners] = useState<IShieldBurner[]>([]);
   const [idleBalancesByAddr, setIdleBalancesByAddr] = useState<Record<string, number>>({});
   const [idleDismissTick, setIdleDismissTick] = useState(0);
+  const [idleRefreshTick, setIdleRefreshTick] = useState(0);
 
   const isPublic = state.zone === 'public' && Boolean(state.burner);
   const activeMode: ShieldBurnerMode = state.burner?.mode ?? selectedMode;
@@ -51,6 +52,11 @@ export const SidePanelShieldBar: React.FC = () => {
   }, [state.pendingConfirm]);
 
   useEffect(() => {
+    setIdleSweepBurner(null);
+    setDrawer('none');
+  }, [accountPublicKey, isReady]);
+
+  useEffect(() => {
     if (!isReady || !accountPublicKey) {
       setIdleAlertBurners([]);
       return;
@@ -65,7 +71,7 @@ export const SidePanelShieldBar: React.FC = () => {
     return () => {
       cancelled = true;
     };
-  }, [isReady, accountPublicKey, actions, state.zone, state.burner?.epoch]);
+  }, [isReady, accountPublicKey, actions, state.zone, state.burner?.epoch, idleRefreshTick]);
 
   useEffect(() => {
     const activeBurners = idleAlertBurners.filter(b => !b.retiredAt && Date.now() - b.lastActiveAt >= 24 * 3600_000);
@@ -462,6 +468,7 @@ export const SidePanelShieldBar: React.FC = () => {
               onClose={() => setDrawer('none')}
               onCompleted={() => {
                 balances.refresh();
+                setIdleRefreshTick(n => n + 1);
                 setDrawer('none');
               }}
             />
@@ -479,6 +486,7 @@ export const SidePanelShieldBar: React.FC = () => {
             onClose={() => setIdleSweepBurner(null)}
             onCompleted={() => {
               balances.refresh();
+              setIdleRefreshTick(n => n + 1);
               setIdleSweepBurner(null);
             }}
           />

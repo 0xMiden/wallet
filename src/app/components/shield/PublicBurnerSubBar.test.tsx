@@ -76,4 +76,46 @@ describe('PublicBurnerSubBar', () => {
     expect(screen.getByTestId('mobile-shield-disconnect-btn')).toBeInTheDocument();
     expect(onDrawerOpenChange).toHaveBeenCalledWith(true);
   });
+
+  it('resets controlsOpen/modal and calls onDrawerOpenChange(false) when burner becomes null', () => {
+    const { fireEvent, waitFor } = require('@testing-library/react');
+    const onDrawerOpenChange = jest.fn();
+    const publicReturn = {
+      isReady: true,
+      accountPublicKey: 'pk-1',
+      state: {
+        origin: 'https://app.uniswap.org',
+        zone: 'public',
+        burner: {
+          origin: 'https://app.uniswap.org',
+          address: '0x1111111111111111111111111111111111111111',
+          chainId: 8453,
+          mode: 'sticky'
+        }
+      },
+      actions: {
+        listBurners: jest.fn().mockResolvedValue([]),
+        switchChain: jest.fn().mockResolvedValue({}),
+        setMode: jest.fn().mockResolvedValue({}),
+        disconnectTab: jest.fn().mockResolvedValue({})
+      }
+    };
+    (useShieldTabState as jest.Mock).mockReturnValue(publicReturn);
+    const { rerender } = render(<PublicBurnerSubBar session={SESSION} onDrawerOpenChange={onDrawerOpenChange} />);
+
+    fireEvent.click(screen.getByTestId('mobile-shield-toggle-controls'));
+    expect(onDrawerOpenChange).toHaveBeenLastCalledWith(true);
+
+    (useShieldTabState as jest.Mock).mockReturnValue({
+      ...publicReturn,
+      state: { origin: 'https://app.uniswap.org', zone: 'private', burner: null }
+    });
+    rerender(<PublicBurnerSubBar session={SESSION} onDrawerOpenChange={onDrawerOpenChange} />);
+    expect(onDrawerOpenChange).toHaveBeenLastCalledWith(false);
+
+    (useShieldTabState as jest.Mock).mockReturnValue(publicReturn);
+    rerender(<PublicBurnerSubBar session={SESSION} onDrawerOpenChange={onDrawerOpenChange} />);
+    expect(screen.queryByTestId('mobile-shield-controls-tray')).toBeNull();
+    return waitFor(() => expect(onDrawerOpenChange).toHaveBeenLastCalledWith(false));
+  });
 });

@@ -279,4 +279,58 @@ describe('SidePanelShieldBar', () => {
     const { container } = render(<SidePanelShieldBar />);
     expect(container.firstChild).toBeNull();
   });
+
+  it('refreshes idle alert burners after idle sweep completes and closes idleSweepBurner on account switch', async () => {
+    const staleAt = Date.now() - 30 * 3600_000;
+    const idleBurner = {
+      origin: 'https://idle.example',
+      accountPublicKey: 'pk-1',
+      siteIndex: 1,
+      epoch: 0,
+      retry: 0,
+      address: BURNER_ADDR,
+      mode: 'sticky' as const,
+      chainId: 8453,
+      dirtyApprovals: false,
+      activeApprovals: [],
+      createdAt: staleAt,
+      lastActiveAt: staleAt
+    };
+    const activeBurner = {
+      ...idleBurner,
+      origin: 'https://app.uniswap.org',
+      siteIndex: 0,
+      createdAt: Date.now(),
+      lastActiveAt: Date.now()
+    };
+    actions.listBurners.mockResolvedValue([activeBurner, idleBurner]);
+    const baseState: ShieldTabStateSnapshot = {
+      tabId: 12,
+      origin: 'https://app.uniswap.org',
+      zone: 'public',
+      chainId: 8453,
+      burner: activeBurner,
+      pendingConfirm: null
+    };
+    (useShieldTabState as jest.Mock).mockReturnValue({
+      isReady: true,
+      accountPublicKey: 'pk-1',
+      state: baseState,
+      actions
+    });
+
+    const { rerender } = render(<SidePanelShieldBar />);
+    await waitFor(() => expect(screen.getByTestId('shield-idle-alert')).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId('shield-idle-sweep-btn'));
+    expect(screen.getByTestId('shield-burn-sweep-modal')).toBeInTheDocument();
+
+    (useShieldTabState as jest.Mock).mockReturnValue({
+      isReady: true,
+      accountPublicKey: 'pk-2',
+      state: { ...baseState, burner: null, zone: 'private', origin: 'chrome://newtab' },
+      actions
+    });
+    rerender(<SidePanelShieldBar />);
+    await waitFor(() => expect(screen.queryByTestId('shield-burn-sweep-modal')).toBeNull());
+  });
 });

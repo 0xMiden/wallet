@@ -29,13 +29,21 @@ export const PublicBurnerSubBar: React.FC<PublicBurnerSubBarProps> = ({ session,
   const [busyControl, setBusyControl] = useState(false);
 
   const sessionOrigin = session.origin;
+  const drawerVisible = Boolean(burner && accountPublicKey) && (modal !== 'none' || controlsOpen);
 
   useEffect(() => {
-    onDrawerOpenChange?.(modal !== 'none' || controlsOpen);
+    onDrawerOpenChange?.(drawerVisible);
     return () => {
       onDrawerOpenChange?.(false);
     };
-  }, [modal, controlsOpen, onDrawerOpenChange]);
+  }, [drawerVisible, onDrawerOpenChange]);
+
+  useEffect(() => {
+    if (!burner || !accountPublicKey) {
+      setModal('none');
+      setControlsOpen(false);
+    }
+  }, [burner, accountPublicKey, sessionOrigin]);
 
   useEffect(() => {
     if (!isReady || !accountPublicKey) {
