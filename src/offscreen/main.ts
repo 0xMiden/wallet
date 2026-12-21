@@ -1998,9 +1998,9 @@ async function handleCall(msg: OffscreenCallRequest, sendResponse: (r?: unknown)
         ) {
           adoptedRecoveryStorePin = { rpcUrl, usesCedarStore: msg.recoveryUsesCedarStore };
           clientPromise = null;
+          // eslint-disable-next-line react-hooks/rules-of-hooks -- SDK store selector, not a React hook
+          useSdkRecoveryStore(rpcUrl, msg.recoveryUsesCedarStore);
         }
-        // eslint-disable-next-line react-hooks/rules-of-hooks -- SDK store selector, not a React hook
-        useSdkRecoveryStore(rpcUrl, msg.recoveryUsesCedarStore);
       }
       const client = await stepBeforeSubmit(getOrCreateClient);
       const clientFeeScope = cacheScope();
@@ -2264,8 +2264,13 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         adoptEndpoints(request.endpoints);
         if (typeof request.recoveryUsesCedarStore === 'boolean') {
           const rpcUrl = getEffectiveRpcUrl();
-          adoptedRecoveryStorePin = { rpcUrl, usesCedarStore: request.recoveryUsesCedarStore };
-          useSdkRecoveryStore(rpcUrl, request.recoveryUsesCedarStore);
+          if (
+            adoptedRecoveryStorePin?.rpcUrl !== rpcUrl ||
+            adoptedRecoveryStorePin.usesCedarStore !== request.recoveryUsesCedarStore
+          ) {
+            adoptedRecoveryStorePin = { rpcUrl, usesCedarStore: request.recoveryUsesCedarStore };
+            useSdkRecoveryStore(rpcUrl, request.recoveryUsesCedarStore);
+          }
         }
         // Dropped even when the state did not change: seed removal sends this only to discard the client.
         clientPromise = null;

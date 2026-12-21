@@ -8605,7 +8605,42 @@ describe('actual execution producer through offscreen encoder, proxy, cancellati
       { recoveryUsesCedarStore: true }
     );
     expect(okListPageReply.ok).toBe(true);
+    expect(G.__off.useSdkRecoveryStore).toHaveBeenCalledTimes(1);
     expect(G.__off.useSdkRecoveryStore).toHaveBeenCalledWith(expectedRpcUrl, true);
+
+    const repeatListPageReply = await dispatchAndAwait(
+      'listRecoveryNoteFilesPage',
+      [encodeArg('0xcursor'), encodeArg(['0xret']), encodeArg(['0xqid']), encodeArg(['0xqcom'])],
+      'op-rec-repeat-list',
+      { recoveryUsesCedarStore: true }
+    );
+    expect(repeatListPageReply.ok).toBe(true);
+    expect(G.__off.useSdkRecoveryStore).toHaveBeenCalledTimes(1);
+
+    const sameReloadReply = await new Promise<Record<string, unknown>>(resolve => {
+      capturedListener!(
+        {
+          target: 'offscreen',
+          type: 'OFFSCREEN_RELOAD_ENDPOINTS',
+          endpoints: SW_ENDPOINTS,
+          recoveryUsesCedarStore: true
+        },
+        {},
+        resp => resolve(resp as Record<string, unknown>)
+      );
+    });
+    expect(sameReloadReply.ok).toBe(true);
+    expect(G.__off.useSdkRecoveryStore).toHaveBeenCalledTimes(1);
+
+    const changedListPageReply = await dispatchAndAwait(
+      'listRecoveryNoteFilesPage',
+      [encodeArg('0xcursor'), encodeArg(['0xret']), encodeArg(['0xqid']), encodeArg(['0xqcom'])],
+      'op-rec-changed-list',
+      { recoveryUsesCedarStore: false }
+    );
+    expect(changedListPageReply.ok).toBe(true);
+    expect(G.__off.useSdkRecoveryStore).toHaveBeenCalledTimes(2);
+    expect(G.__off.useSdkRecoveryStore).toHaveBeenLastCalledWith(expectedRpcUrl, false);
     expect(G.__off.readRecoveryNoteFilesPage).toHaveBeenCalledWith(
       expect.anything(),
       {
