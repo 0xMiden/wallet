@@ -9,6 +9,7 @@ import {
   settlesUnattended,
   type SwapOrder
 } from './classification';
+import { recoverPrivateSwapPaybacks } from './recovered-private-paybacks';
 import { midenClientProxy } from '../back/miden-client-proxy';
 import { isRotationPendingAccount } from '../back/rotation-pending';
 import {
@@ -623,6 +624,9 @@ export async function settleSwapOrders(
   // touch the WASM client (lock acquisition + full consumable-notes read)
   // for wallets with no completed swap orders. The orders list is threaded
   // into classify + reconcile so the full-table scan runs once per tick.
+  // Restored private orders are not this install's, so they are not in `orders` below: their paybacks are searched
+  // before the gate. The pass reads Dexie first, throttles itself and never rejects, so the tick does not wait for it.
+  recoverPrivateSwapPaybacks(accountId);
   const orders = await localSwapOrders(accountId);
   if (orders.length === 0) {
     return { queuedTransactionIds: [], managedNoteIds: new Set() };

@@ -157,10 +157,11 @@ export interface IHistoryEntry {
    */
   depositClaimFailed?: FailedNoteClaim;
   /**
-   * Swap only: the order's stored payout notes are not verified yet, so settlement cannot claim them
-   * (`extraInputs.paybackVerification`). `exhausted` is true when the automatic retry stopped.
+   * Swap only: this install does not hold the order's payout yet (`paybackVerificationOf`). `verify`: its stored payout
+   * notes are not verified, so settlement cannot claim them. `restore`: a private order restored from the encrypted
+   * backup whose payouts the wallet searches for on the network. `exhausted` is true when the automatic retry stopped.
    */
-  paybackVerification?: { exhausted: boolean };
+  paybackVerification?: { kind: 'verify' | 'restore'; exhausted: boolean };
   secondaryAddress?: string;
   recipientName?: string;
   cancel?: () => Promise<void>;

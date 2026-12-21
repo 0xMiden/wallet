@@ -2,7 +2,7 @@
 
 ## 1.19.8 (TBD)
 
-- [FIX][swap] Claim the payout of a filled private swap that the SDK stored as an unverified note: the wallet imports the note again with its inclusion proof, retries with a backoff, and shows the state on the swap receipt with a Retry once the automatic retries stop.
+- [FIX][swap] Claim the payout of a filled private swap that the SDK stored as an unverified note: the wallet imports the note again with its inclusion proof, retries with a backoff, and shows the state on the swap receipt with a Retry once the automatic retries stop. After a restore from the encrypted backup, the wallet rebuilds the payouts of a private order from the backed-up order note and the attachments on the network, and imports them so they can be accepted.
 
 ## 1.19.7 (2026-12-21)
 

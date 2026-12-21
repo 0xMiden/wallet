@@ -1991,6 +1991,28 @@ export interface ISwapExtraInputs {
    * a note again with its inclusion proof. This state does not change the transaction status.
    */
   paybackVerification?: ISwapPaybackVerification;
+  /**
+   * The state of the search for the paybacks of a private order restored from the encrypted backup
+   * (`swap/recovered-private-paybacks.ts`). Absent: no search ran yet. The restored row keeps the order note bytes;
+   * the search rebuilds each payback from them and the attachment on chain, and imports it so it can be accepted.
+   */
+  recoveredPaybacks?: ISwapRecoveredPaybacks;
+}
+
+/** The search for the paybacks of a private order restored from the encrypted backup. */
+export interface ISwapRecoveredPaybacks {
+  /** The paybacks already imported into the store. */
+  importedNoteIds: string[];
+  /** The searches since the first one or since the last manual retry. */
+  attempts: number;
+  /** The earliest time for the next search, in unix milliseconds. */
+  nextAttemptAtMs: number;
+  /** The time the paybacks reached the requested amount and the search stopped, in unix milliseconds. */
+  finishedAtMs?: number;
+  /** The time the automatic searches stopped without that, in unix milliseconds. A manual retry clears it. */
+  exhaustedAtMs?: number;
+  /** The message of the last search that failed. */
+  lastError?: string;
 }
 
 /** The retry of an order whose stored payback or remainder notes are not verified yet. */

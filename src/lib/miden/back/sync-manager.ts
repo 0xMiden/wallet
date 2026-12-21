@@ -50,6 +50,7 @@ import { getCurrentWasmLockHold, getMidenClient, withWasmClientLock, type WasmLo
 import { isSyncWatchdogEviction, WASM_LOCK_SYNC_WATCHDOG_MS, WasmClientPoisonedError } from '../sdk/wasm-client-poison';
 import { isHeldBackPeerSwapPayback, isPeerSwapPayback, localSwapOrders, swapOrderIdsOf } from '../swap/classification';
 import type { RecoveredSwapOrderRef } from '../swap/recovered-order';
+import { recoverPrivateSwapPaybacks } from '../swap/recovered-private-paybacks';
 import {
   checkRefusedRecoveredOrders,
   classifySwapSettlementSnapshot,
@@ -651,6 +652,9 @@ async function runSync(force: boolean): Promise<void> {
       // A private payback or remainder the SDK stored as Unverified is never consumable until it is verified. The pass
       // takes a short hold of its own after this one, throttles itself and never rejects.
       verifyStuckSwapNotes(swapOrderRows);
+      // A private order restored from the encrypted backup has no SDK lineage here: its paybacks are rebuilt from the
+      // backed-up order note and the node. The pass throttles itself and never rejects.
+      recoverPrivateSwapPaybacks(accountPubKey);
 
       // Receive dates from the notes' inclusion blocks, read alongside the metadata below (RPC, outside lock).
       const blockTimesRead = getBlockTimestamps([...noteBlocks.values()], notesScope);

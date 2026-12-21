@@ -128,6 +128,23 @@ const PAYBACK_STUCK_REASON_KEYS: Record<PaybackClaimStuckReason, string> = {
   other: 'swapPaybackStuckOther'
 };
 
+type PaybackRecovery = NonNullable<IHistoryEntry['paybackVerification']>;
+
+const PAYBACK_RECOVERY_TEST_IDS: Record<PaybackRecovery['kind'], string> = {
+  verify: 'swap-payback-unverified',
+  restore: 'swap-payback-restore'
+};
+
+/** The notice text for the payout this install does not hold yet. */
+function paybackRecoveryKey({ kind, exhausted }: PaybackRecovery): string {
+  switch (kind) {
+    case 'verify':
+      return exhausted ? 'swapPaybackUnverifiedStopped' : 'swapPaybackUnverifiedRetrying';
+    case 'restore':
+      return exhausted ? 'swapPaybackRestoreStopped' : 'swapPaybackRestoreSearching';
+  }
+}
+
 // Constructing an Intl formatter is the expensive part; a receipt with many
 // fills was building one per row per render.
 let timeFormatter: Intl.DateTimeFormat | undefined;
@@ -616,15 +633,16 @@ export const SwapDetail: FC<SwapDetailProps> = ({
               />
             </div>
           )}
-          {/* The order is filled, but its payout note is stored unverified, so it cannot be claimed yet. A warning
-              while the automatic retry runs; an error with Retry once it stopped. */}
+          {/* This install does not hold the payout yet: a stored payout note is not verified, or the payouts of a
+              restored private order are not found yet. A warning while the automatic retry runs; an error with Retry
+              once it stopped. */}
           {paybackVerification && (
             <Notice
               tone={paybackVerification.exhausted ? 'negative' : 'warning'}
               role={paybackVerification.exhausted ? 'alert' : 'status'}
-              data-testid="swap-payback-unverified"
+              data-testid={PAYBACK_RECOVERY_TEST_IDS[paybackVerification.kind]}
             >
-              {t(paybackVerification.exhausted ? 'swapPaybackUnverifiedStopped' : 'swapPaybackUnverifiedRetrying')}
+              {t(paybackRecoveryKey(paybackVerification))}
             </Notice>
           )}
           {paybackRetryError && (

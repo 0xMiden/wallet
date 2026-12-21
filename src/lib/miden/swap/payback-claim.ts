@@ -1,6 +1,6 @@
 import { isLikelyNetworkError } from 'lib/miden/activity/connectivity-classify';
 import { compareAccountIds } from 'lib/miden/activity/utils';
-import { type ITransaction, ITransactionStatus } from 'lib/miden/db/types';
+import { type ITransaction, ITransactionStatus, type SwapTransaction } from 'lib/miden/db/types';
 import * as Repo from 'lib/miden/repo';
 import { isUserCancelledTransaction } from 'lib/miden/transaction/constants';
 import { holdsNotes } from 'lib/miden/transaction/verdict-rules';
@@ -177,18 +177,39 @@ export const samePaybackClaimStuck = (a: PaybackClaimStuck | undefined, b: Payba
     a.failedAt === b.failedAt &&
     sameNoteIds(a.noteIds, b.noteIds));
 
+/** True for a row restored from the encrypted backup, which this install did not make. */
+const isRestoredRow = (row: ITransaction): boolean => row.restoredFromBackup === true;
+
 /**
- * The history entry's field for a completed swap whose stored payout notes are not verified yet
- * (`extraInputs.paybackVerification`, `swap/unverified-swap-notes.ts`), else nothing. A restored row is never
- * retried here, so it shows nothing.
+ * The history entry's field for a completed swap whose payout this install does not hold yet, else nothing: the
+ * verification of a stored payout note (`extraInputs.paybackVerification`) on a row this install made, the search
+ * for the payouts of a restored private order (`extraInputs.recoveredPaybacks`) on a restored row.
  */
-export const paybackVerificationOf = (row: ITransaction | undefined): { exhausted: boolean } | undefined => {
-  if (!row || row.restoredFromBackup || row.status !== ITransactionStatus.Completed || !isSwapTransaction(row)) {
-    return undefined;
-  }
+export const paybackVerificationOf = (row: ITransaction | undefined): PaybackRecoveryEntry | undefined => {
+  if (!row || row.status !== ITransactionStatus.Completed) return undefined;
+  const restored = isRestoredRow(row);
+  if (!isSwapTransaction(row)) return undefined;
+  if (restored) return recoveredPaybacksOf(row);
   const state = row.extraInputs?.paybackVerification;
-  return state === undefined ? undefined : { exhausted: state.exhaustedAtMs !== undefined };
+  return state === undefined ? undefined : { kind: 'verify', exhausted: state.exhaustedAtMs !== undefined };
 };
+
+/**
+ * The receipt's state of a payout that this install does not hold yet: `verify` for a stored payout note that is
+ * not verified (`swap/unverified-swap-notes.ts`), `restore` for a private order restored from the encrypted backup
+ * whose payouts the wallet searches for on the network (`swap/recovered-private-paybacks.ts`).
+ */
+export interface PaybackRecoveryEntry {
+  kind: 'verify' | 'restore';
+  exhausted: boolean;
+}
+
+/** A restored row's entry: shown only after a search that did not finish, so a new restore shows no notice. */
+function recoveredPaybacksOf(row: SwapTransaction): PaybackRecoveryEntry | undefined {
+  const state = row.extraInputs?.recoveredPaybacks;
+  if (state === undefined || state.finishedAtMs !== undefined || state.attempts === 0) return undefined;
+  return { kind: 'restore', exhausted: state.exhaustedAtMs !== undefined };
+}
 
 /**
  * The receipt's Retry after the automatic retry of the payout notes' verification stopped. The next pass of the realm
@@ -199,13 +220,24 @@ export async function retrySwapPaybackVerification(txId: string): Promise<boolea
   let applied = false;
   await Repo.transactions.where({ id: txId }).modify(tx => {
     // `false`, not a bare return: Dexie writes the clone again for any other value.
+    const restored = isRestoredRow(tx);
     if (!isSwapTransaction(tx)) return false;
-    const previous = tx.extraInputs.paybackVerification;
-    if (previous === undefined) return false;
-    tx.extraInputs = {
-      ...tx.extraInputs,
-      paybackVerification: { noteIds: previous.noteIds, attempts: 0, nextAttemptAtMs: 0 }
-    };
+    const verification = tx.extraInputs.paybackVerification;
+    const recovered = tx.extraInputs.recoveredPaybacks;
+    if (restored) {
+      if (recovered === undefined) return false;
+      // The next pass of `swap/recovered-private-paybacks.ts` searches again, with a new count of searches.
+      tx.extraInputs = {
+        ...tx.extraInputs,
+        recoveredPaybacks: { importedNoteIds: recovered.importedNoteIds, attempts: 0, nextAttemptAtMs: 0 }
+      };
+    } else {
+      if (verification === undefined) return false;
+      tx.extraInputs = {
+        ...tx.extraInputs,
+        paybackVerification: { noteIds: verification.noteIds, attempts: 0, nextAttemptAtMs: 0 }
+      };
+    }
     applied = true;
     return undefined;
   });

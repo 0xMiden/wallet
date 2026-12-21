@@ -42,6 +42,8 @@ export type SyncFuseKey =
   | 'swap-zero-fill-build'
   // The import that verifies an Unverified swap payback or remainder: a block-header read the note poll never makes.
   | 'swap-note-verify'
+  // The import of the paybacks rebuilt for a private order restored from the encrypted backup.
+  | 'swap-payback-recover'
   // Shared by the badge issuer's commit and swap verdict holds: one client asking one node.
   | 'badge-verdict'
   // Rewards engine on-chain verification hold.

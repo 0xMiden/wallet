@@ -1,16 +1,28 @@
 import {
   AccountId,
+  Felt,
+  FeltArray,
+  FungibleAsset,
+  InputNote,
   Note,
+  NoteAssets,
   NoteAttachment,
   NoteAttachmentScheme,
+  NoteFile,
   NoteId,
+  NoteMetadata,
+  NoteRecipient,
   NoteScript,
+  NoteStorage,
   NoteTag,
+  NoteType,
+  Word,
   type FetchedNote,
   type NoteInclusionProof,
   type RpcClient
 } from '@miden-sdk/miden-sdk/lazy';
 
+import { ensureSdkWasmReady } from 'lib/miden-chain/constants';
 import { getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
 import { withRpcTimeout } from 'lib/miden-chain/rpc-timeout';
 import { readWithOwnRpcClient } from 'lib/usdcx/rpc-client';
@@ -574,4 +586,167 @@ export async function readPswapOrderLineage(
     if (!next) return { kind: 'finished' };
     tip = next;
   }
+}
+
+// The Goldilocks prime: a note serial is four field elements, and the payback serial adds to two of them.
+const FIELD_MODULUS = 0xffff_ffff_0000_0001n;
+// The note ids one node read asks for when it looks for the paybacks of a private order.
+const PRIVATE_PAYBACK_ID_CHUNK = 50;
+
+/** One payback of a private order, rebuilt from the order note and the attachment on chain. */
+export interface RebuiltPrivatePayback {
+  noteId: string;
+  /** The requested-asset amount the round paid, from the attachment. */
+  fill: bigint;
+  depth: number;
+  /** The note with its inclusion proof as `NoteFile` bytes, which an import stores as a Committed note. */
+  noteFileBytes: Uint8Array;
+}
+
+export type PrivatePaybackRead =
+  /** The bytes are not a private PSWAP order note of this account, or the node has no such note. */
+  | { kind: 'absent' }
+  /** The order note is not spent: no fill yet. */
+  | { kind: 'open' }
+  | {
+      kind: 'paybacks';
+      paybacks: RebuiltPrivatePayback[];
+      /** The requested amount of the order, the most its paybacks pay together. */
+      requestedAmount: bigint;
+      /** False when the listing after the first fill block was cut, so a later read can find more paybacks. */
+      listingComplete: boolean;
+    };
+
+/** The PSWAP attachment word `[fill, order id, depth, 0]` of `fetched` for `orderId`, and its position, if any. */
+function pswapAttachmentOf(
+  fetched: FetchedNote,
+  orderId: bigint
+): { index: number; word: Word; fill: bigint; depth: number } | undefined {
+  for (const [index, attachment] of fetched.attachments.entries()) {
+    const [word, ...otherWords] = attachment.toWords();
+    if (!word || otherWords.length > 0) continue;
+    const [fill, wordOrderId, depth, last] = [...word.toU64s()];
+    if (fill === undefined || depth === undefined || wordOrderId !== orderId || last !== 0n) continue;
+    if (depth < 1n || depth > BigInt(Number.MAX_SAFE_INTEGER)) continue;
+    return { index, word, fill, depth: Number(depth) };
+  }
+  return undefined;
+}
+
+/**
+ * The payback of round `depth` of the order `order`, as `PswapNote::payback_note` (miden-standards 0.19) builds it
+ * from the depth-0 order note: a P2ID note to the creator with zero salt, the order serial with its first element
+ * plus 1 and its last element plus `depth - 1`, one fungible asset of the requested faucet, and the metadata and
+ * attachments the node holds, the PSWAP one under scheme 3. Undefined unless the rebuilt id is `noteId`.
+ */
+function rebuildPayback(
+  order: PswapFields,
+  fetched: FetchedNote,
+  attachment: { index: number; word: Word; fill: bigint; depth: number }
+): Note | undefined {
+  const [s0, s1, s2, s3] = order.serial;
+  const [creatorSuffix, creatorPrefix] = [order.storage[5], order.storage[6]];
+  if (s0 === undefined || s1 === undefined || s2 === undefined || s3 === undefined) return undefined;
+  if (creatorSuffix === undefined || creatorPrefix === undefined || attachment.fill <= 0n) return undefined;
+  const serial = new Word([(s0 + 1n) % FIELD_MODULUS, s1, s2, (s3 + BigInt(attachment.depth - 1)) % FIELD_MODULUS]);
+  const storage = new NoteStorage(
+    new FeltArray([new Felt(creatorSuffix), new Felt(creatorPrefix), new Felt(0n), new Felt(0n)])
+  );
+  const recipient = new NoteRecipient(serial, NoteScript.p2id(), storage);
+  const assets = new NoteAssets([new FungibleAsset(AccountId.fromHex(order.requestedFaucet), attachment.fill)]);
+  const metadata = new NoteMetadata(fetched.metadata.sender(), fetched.metadata.noteType(), fetched.metadata.tag());
+  const attachments = [...fetched.attachments];
+  attachments[attachment.index] = NoteAttachment.fromWord(
+    new NoteAttachmentScheme(PSWAP_ATTACHMENT_SCHEME),
+    attachment.word
+  );
+  const note = Note.withAttachments(assets, metadata, recipient, attachments);
+  return note.id().toString() === fetched.noteId.toString() ? note : undefined;
+}
+
+/**
+ * The paybacks of a private PSWAP order this account placed, rebuilt from `orderNoteBytes` (the order note a swap row
+ * and the encrypted backup keep) and the node. The node holds no body of a private note, but it holds each note's
+ * metadata, attachments and inclusion proof. A payback is under the creator's account tag and carries the PSWAP
+ * attachment with the order id; this read rebuilds it and keeps it only when its id is the id on chain, so a note it
+ * returns is the genuine payback.
+ *
+ * The first payback is in the block that spent the order note. Later rounds spend remainders, which this read cannot
+ * rebuild, so it lists the creator's tag from that block to the chain tip. A listing cut by its bound is reported as
+ * incomplete, and the paybacks of the first block are returned all the same. It reads on RpcClients of its own and
+ * takes no WASM client lock. A failed read rejects.
+ */
+export async function readPrivateOrderPaybacks(
+  orderNoteBytes: Uint8Array,
+  creatorAccountId: string
+): Promise<PrivatePaybackRead> {
+  // This read can run in a realm that built no client yet, and every SDK object below needs the module's WASM.
+  await ensureSdkWasmReady();
+  let note: Note;
+  try {
+    note = Note.deserialize(orderNoteBytes);
+  } catch {
+    return { kind: 'absent' };
+  }
+  const orderNoteId = note.id().toString();
+  const fields = ownPswapFields(note, orderNoteId, creatorAccountId);
+  const orderId = fields?.serial[1];
+  if (!fields || orderId === undefined || note.metadata().noteType() !== NoteType.Private) return { kind: 'absent' };
+
+  const key = `private-order:${orderNoteId}`;
+  const fetchedOrder = await read(key, 'private PSWAP order note', rpc =>
+    rpc.getNotesById([NoteId.fromHex(orderNoteId)])
+  );
+  const orderEntry = fetchedEntry(fetchedOrder, orderNoteId);
+  if (!orderEntry) return { kind: 'absent' };
+  const spentAt = await spendOf(
+    key,
+    note,
+    orderEntry.inclusionProof.location().blockNum(),
+    'private PSWAP order spend'
+  );
+  if (spentAt === undefined) return { kind: 'open' };
+
+  const tag = NoteTag.withAccountTarget(walletAccountIdToSdk(creatorAccountId)).asU32();
+  const candidates = new Set((await listCommittedNoteIdsByTag(tag, spentAt, spentAt)).map(entry => entry.noteId));
+  let listingComplete = true;
+  try {
+    const tip = await readChainTip();
+    if (tip > spentAt) {
+      for (const entry of await listCommittedNoteIdsByTag(tag, spentAt + 1, tip)) candidates.add(entry.noteId);
+    }
+  } catch (error) {
+    listingComplete = false;
+    console.warn('[Swap] Could not list the later paybacks of a private order; only its first fill block is read', {
+      orderNoteId,
+      error
+    });
+  }
+
+  const byDepth = new Map<number, RebuiltPrivatePayback>();
+  const ids = [...candidates];
+  for (let start = 0; start < ids.length; start += PRIVATE_PAYBACK_ID_CHUNK) {
+    const chunk = ids.slice(start, start + PRIVATE_PAYBACK_ID_CHUNK);
+    const fetched = await read(key, 'private PSWAP paybacks', rpc =>
+      rpc.getNotesById(chunk.map(noteId => NoteId.fromHex(noteId)))
+    );
+    for (const entry of fetched) {
+      const attachment = pswapAttachmentOf(entry, orderId);
+      if (!attachment || byDepth.has(attachment.depth)) continue;
+      const payback = rebuildPayback(fields, entry, attachment);
+      if (!payback) continue;
+      byDepth.set(attachment.depth, {
+        noteId: entry.noteId.toString(),
+        fill: attachment.fill,
+        depth: attachment.depth,
+        noteFileBytes: NoteFile.fromInputNote(InputNote.authenticated(payback, entry.inclusionProof)).serialize()
+      });
+    }
+  }
+  return {
+    kind: 'paybacks',
+    paybacks: [...byDepth.values()].sort((a, b) => a.depth - b.depth),
+    requestedAmount: fields.storage[2] ?? 0n,
+    listingComplete
+  };
 }
