@@ -1711,6 +1711,21 @@ export const midenClientProxy = {
   },
 
   /**
+   * Relay an authenticated private note from serialized `NoteFile` bytes on the
+   * SW client, mirroring {@link relayPrivateNoteById} so localnet transport
+   * fetches avoid offscreen CORS blocks.
+   */
+  async relayPrivateNoteFileBytes(noteFileBytes: Uint8Array, recipientAccountId: string): Promise<void> {
+    await withWasmClientLock(
+      async () => {
+        const midenClient = await getMidenClient();
+        await midenClient.relayPrivateNoteFileBytes(noteFileBytes, recipientAccountId);
+      },
+      { watchdogMs: WASM_LOCK_SYNC_WATCHDOG_MS, label: 'note-delivery-push' }
+    );
+  },
+
+  /**
    * Whether one of this client's own output notes is consumed on chain — the
    * sweep's delivery receipt (see `MidenClientInterface.isOutputNoteConsumed`).
    *

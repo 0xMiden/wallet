@@ -2493,6 +2493,79 @@ describe('generateTransaction - Guardian routing', () => {
     expect(multisigService.sync).toHaveBeenCalled();
   });
 
+  it('Guardian delegated private P2ID send relays NoteFile bytes via exportP2idNoteToBytes and relayPrivateNoteFileBytes', async () => {
+    const txId = 'send-guardian-delegated-private';
+    const noteFileBytes = new Uint8Array([7, 8, 9]);
+    const relayPrivateNoteFileBytes = jest.fn(async () => {});
+    const relayPrivateNoteById = jest.fn(async () => {});
+    txStore.push({
+      id: txId,
+      type: 'send',
+      accountId: 'guardian-acc',
+      status: ITransactionStatus.Queued,
+      displayMessage: 'Queued',
+      displayIcon: 'DEFAULT',
+      secondaryAccountId: 'recipient',
+      faucetId: 'faucet',
+      amount: '1000',
+      noteType: 'private',
+      delegateTransaction: false,
+      initiatedAt: Math.floor(Date.now() / 1000)
+    });
+
+    const proposal = { id: 'prop-priv', nonce: 3, txSummary: '' };
+    const multisigService = {
+      createSendProposal: jest.fn(async () => proposal),
+      canExecuteViaGuardian: jest.fn(() => true),
+      executeViaGuardian: jest.fn(async () => ({
+        execution: { state: 'committed', attempt: 1 },
+        pendingTransactionId: '0xtxpriv',
+        outputNoteIds: ['0xnote1'],
+        feeAmount: 250n,
+        feeFaucetId: 'mlcl1fee'
+      })),
+      exportP2idNoteToBytes: jest.fn(async () => noteFileBytes),
+      sync: jest.fn(async () => {})
+    };
+    mockGetOrCreateMultisigService.mockResolvedValue(multisigService);
+    mockGetMidenClient.mockResolvedValue({
+      getAccount: jest.fn(async () => undefined),
+      syncState: jest.fn(async () => {}),
+      relayPrivateNoteFileBytes,
+      relayPrivateNoteById,
+      client: makeClientApi(makeResult())
+    });
+
+    await generateTransaction(
+      {
+        id: txId,
+        type: 'send',
+        accountId: 'guardian-acc',
+        secondaryAccountId: 'recipient',
+        faucetId: 'faucet',
+        amount: '1000',
+        noteType: 'private',
+        delegateTransaction: false
+      } as never,
+      jest.fn(async () => new Uint8Array([2])),
+      false,
+      makeGuardianProvider(true)
+    );
+
+    expect(multisigService.exportP2idNoteToBytes).toHaveBeenCalledWith(proposal);
+    expect(relayPrivateNoteFileBytes).toHaveBeenCalledWith(noteFileBytes, 'recipient');
+    expect(relayPrivateNoteById).not.toHaveBeenCalled();
+    expect(txStore.find(t => t.id === txId)).toMatchObject({
+      status: ITransactionStatus.Completed,
+      displayMessage: 'Sent',
+      transactionId: '0xtxpriv',
+      outputNoteIds: ['0xnote1'],
+      noteDelivery: 'relayed',
+      feeAmount: 250n,
+      feeFaucetId: 'mlcl1fee'
+    });
+  });
+
   // The Guardian send above, with the client handed in, so a test can make its leaf or its result trap.
   const runGuardianSend = async (txId: string, client: ReturnType<typeof makeClientApi>) => {
     txStore.push({

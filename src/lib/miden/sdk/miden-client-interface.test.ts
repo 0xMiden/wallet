@@ -1017,6 +1017,62 @@ describe('MidenClientInterface', () => {
     });
   });
 
+  it('relays private note from authenticated NoteFile bytes and frees handles', async () => {
+    const fakeMidenClient = buildFakeMidenClient();
+    const acct = { kind: 'acct' };
+    const noteFree = jest.fn();
+    const proofFree = jest.fn();
+    const fileFree = jest.fn();
+    const note = { id: () => 'note-id', free: noteFree };
+    const inclusionProof = { kind: 'proof', free: proofFree };
+    const noteFile = { note: () => note, inclusionProof: () => inclusionProof, free: fileFree };
+
+    jest.doMock('@miden-sdk/miden-sdk/lazy', () => ({
+      NoteFile: { deserialize: jest.fn(() => noteFile) }
+    }));
+    jest.doMock('./helpers', () => ({
+      ...jest.requireActual('./helpers'),
+      accountRefToSdk: jest.fn(() => acct)
+    }));
+
+    const { MidenClientInterface } = await import('./miden-client-interface');
+    const client = MidenClientInterface.fromClient(fakeMidenClient as any, 'testnet');
+
+    const bytes = new Uint8Array([1, 2, 3]);
+    await client.relayPrivateNoteFileBytes(bytes, 'recipient-bech32');
+
+    expect(fakeMidenClient.notes.sendPrivate).toHaveBeenCalledWith({
+      note,
+      to: acct,
+      inclusionProof
+    });
+    expect(proofFree).toHaveBeenCalledTimes(1);
+    expect(noteFree).toHaveBeenCalledTimes(1);
+    expect(fileFree).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects NoteFile bytes missing an inclusion proof and frees handles', async () => {
+    const fakeMidenClient = buildFakeMidenClient();
+    const noteFree = jest.fn();
+    const fileFree = jest.fn();
+    const note = { id: () => 'note-id', free: noteFree };
+    const noteFile = { note: () => note, inclusionProof: () => undefined, free: fileFree };
+
+    jest.doMock('@miden-sdk/miden-sdk/lazy', () => ({
+      NoteFile: { deserialize: jest.fn(() => noteFile) }
+    }));
+
+    const { MidenClientInterface } = await import('./miden-client-interface');
+    const client = MidenClientInterface.fromClient(fakeMidenClient as any, 'testnet');
+
+    await expect(client.relayPrivateNoteFileBytes(new Uint8Array([9]), 'recipient-bech32')).rejects.toThrow(
+      'missing an inclusion proof'
+    );
+    expect(fakeMidenClient.notes.sendPrivate).not.toHaveBeenCalled();
+    expect(noteFree).toHaveBeenCalledTimes(1);
+    expect(fileFree).toHaveBeenCalledTimes(1);
+  });
+
   it('executes new transaction and returns TransactionResult', async () => {
     const fakeMidenClient = buildFakeMidenClient();
 

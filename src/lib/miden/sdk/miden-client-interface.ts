@@ -122,8 +122,10 @@ import {
   errorMessageParts,
   isAccountNotFoundOnChainError,
   isApplyAfterSubmitError,
+  isKilledPipeline,
   isPipelineKillLink,
   isSubmitCrossingUnrecorded,
+  isWasmTrap,
   markErrorBeforeSubmit,
   markLockEvictedError,
   readWasmHandle,
@@ -2350,6 +2352,45 @@ export class MidenClientInterface {
    */
   async relayPrivateNoteById(noteId: string, to: string): Promise<void> {
     await this.client.notes.sendPrivateOutput({ noteId, to: accountRefToSdk(to) });
+  }
+
+  /**
+   * Relay an authenticated private note from serialized `NoteFile` bytes.
+   *
+   * Used after Guardian-delegated execution, where the transaction was proven
+   * and submitted remotely so the note is absent from this client's local
+   * `output_notes` store. `notes.sendPrivate` borrows all three handles, so
+   * they are freed in `finally` unless the call trapped or was killed.
+   */
+  async relayPrivateNoteFileBytes(noteFileBytes: Uint8Array, to: string): Promise<void> {
+    const noteFile = NoteFile.deserialize(noteFileBytes);
+    let note: Note | undefined;
+    let inclusionProof: NoteInclusionProof | undefined;
+    let skipFree = false;
+    try {
+      note = noteFile.note();
+      if (!note) {
+        throw new Error('Cannot relay private note: NoteFile is missing full note data');
+      }
+      inclusionProof = noteFile.inclusionProof();
+      if (!inclusionProof) {
+        throw new Error('Cannot relay private note: NoteFile is missing an inclusion proof');
+      }
+      await this.client.notes.sendPrivate({
+        note,
+        to: accountRefToSdk(to),
+        inclusionProof
+      });
+    } catch (error) {
+      skipFree = isWasmTrap(error) || isKilledPipeline(error);
+      throw error;
+    } finally {
+      if (!skipFree) {
+        inclusionProof?.free?.();
+        note?.free?.();
+        noteFile.free?.();
+      }
+    }
   }
 
   /**

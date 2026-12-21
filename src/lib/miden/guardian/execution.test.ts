@@ -24,9 +24,11 @@ import { yieldWasmClientLock, type WasmLockHold } from '../sdk/miden-client';
 const mockSyncChain = jest.fn(async () => ({}));
 const mockSyncAndRecordFeeFaucet = jest.fn(async (_client: unknown, sync: () => Promise<unknown>) => sync());
 const mockTransactionSummaryDeserialize = jest.fn();
+const mockNoteFileDeserialize = jest.fn();
 
 jest.mock('@miden-sdk/miden-sdk/lazy', () => ({
   ...jest.requireActual('@miden-sdk/miden-sdk/lazy'),
+  NoteFile: { deserialize: (...args: unknown[]) => mockNoteFileDeserialize(...args) },
   TransactionSummary: { deserialize: (...args: unknown[]) => mockTransactionSummaryDeserialize(...args) }
 }));
 
@@ -366,5 +368,35 @@ describe('MultisigService.executeViaGuardian', () => {
       'syncState:lock=true',
       'extractSummaryOutputInfo'
     ]);
+  });
+
+  it('retries exportP2idNoteToBytes until NoteFile carries an inclusion proof and frees temporary handles', async () => {
+    const firstFileFree = jest.fn();
+    const secondProofFree = jest.fn();
+    const secondFileFree = jest.fn();
+    mockNoteFileDeserialize
+      .mockReturnValueOnce({ inclusionProof: () => undefined, free: firstFileFree })
+      .mockReturnValueOnce({ inclusionProof: () => ({ free: secondProofFree }), free: secondFileFree });
+
+    const exportP2idNoteToBytes = jest
+      .fn()
+      .mockResolvedValueOnce(new Uint8Array([1]))
+      .mockResolvedValueOnce(new Uint8Array([2]));
+    const { service } = makeService({ exportP2idNoteToBytes });
+
+    jest.useFakeTimers();
+    try {
+      const pending = service.exportP2idNoteToBytes(makeProposal('p2id'));
+      await Promise.resolve();
+      await jest.advanceTimersByTimeAsync(500);
+      const bytes = await pending;
+      expect(bytes).toEqual(new Uint8Array([2]));
+    } finally {
+      jest.useRealTimers();
+    }
+    expect(exportP2idNoteToBytes).toHaveBeenCalledTimes(2);
+    expect(firstFileFree).toHaveBeenCalledTimes(1);
+    expect(secondProofFree).toHaveBeenCalledTimes(1);
+    expect(secondFileFree).toHaveBeenCalledTimes(1);
   });
 });

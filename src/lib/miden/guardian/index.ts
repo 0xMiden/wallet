@@ -1,4 +1,4 @@
-import { Account, MidenClient, NoteArray, NoteType, TransactionRequest } from '@miden-sdk/miden-sdk/lazy';
+import { Account, MidenClient, NoteArray, NoteFile, NoteType, TransactionRequest } from '@miden-sdk/miden-sdk/lazy';
 import type { AbandonStatus } from '@openzeppelin/guardian-client';
 import {
   AccountInspector,
@@ -1556,6 +1556,44 @@ export class MultisigService {
       outputNoteIds,
       ...(feeAmount !== undefined && feeFaucetId !== undefined ? { feeAmount, feeFaucetId } : {})
     };
+  }
+
+  /**
+   * Export a P2ID proposal's output note as serialized `NoteFile` bytes.
+   * Retries briefly when RPC note indexing lags just behind Guardian reporting
+   * `committed`, so callers receive an authenticated `NoteFile` carrying an
+   * inclusion proof whenever available.
+   */
+  async exportP2idNoteToBytes(proposal: Proposal): Promise<Uint8Array> {
+    const maxRetries = 4;
+    const retryDelayMs = 500;
+    let lastBytes: Uint8Array = new Uint8Array();
+    for (let attempt = 0; attempt <= maxRetries; attempt++) {
+      const bytes = await this.multisig.exportP2idNoteToBytes(proposal);
+      lastBytes = bytes;
+      let noteFile: NoteFile | undefined;
+      let proof: ReturnType<NoteFile['inclusionProof']>;
+      let skipFree = false;
+      try {
+        noteFile = NoteFile.deserialize(bytes);
+        proof = noteFile.inclusionProof();
+        if (proof !== undefined) {
+          return bytes;
+        }
+      } catch (error) {
+        skipFree = isWasmTrap(error);
+        throw error;
+      } finally {
+        if (!skipFree) {
+          proof?.free?.();
+          noteFile?.free?.();
+        }
+      }
+      if (attempt < maxRetries) {
+        await delay(retryDelayMs);
+      }
+    }
+    return lastBytes;
   }
 
   async signAndCreateTransactionRequest(

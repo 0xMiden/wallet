@@ -6142,7 +6142,15 @@ const generateGuardianTransaction = async (
               console.warn('Could not record pending Guardian note delivery', { txId: sendTx.id, noteId, error });
             }
             try {
-              await midenClientProxy.relayPrivateNoteById(noteId, sendTx.secondaryAccountId);
+              if (
+                typeof service.exportP2idNoteToBytes === 'function' &&
+                typeof midenClientProxy.relayPrivateNoteFileBytes === 'function'
+              ) {
+                const noteFileBytes = await service.exportP2idNoteToBytes(proposalResult);
+                await midenClientProxy.relayPrivateNoteFileBytes(noteFileBytes, sendTx.secondaryAccountId);
+              } else {
+                await midenClientProxy.relayPrivateNoteById(noteId, sendTx.secondaryAccountId);
+              }
               noteDelivery = 'relayed';
             } catch (error) {
               console.error('Private-note relay failed after Guardian execution; note may be undelivered', {
