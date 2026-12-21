@@ -31,20 +31,21 @@ def _compositor_frame(
     doc_rgb: tuple[int, int, int] = (255, 255, 255),
     stripe_offset: int = 0,
 ) -> bytes:
-    width, height = 664, 900
+    width, height = 1400, 1000
+    crop_x, crop_y = 760, 96
     buf = bytearray((20, 20, 20) * (width * height))
     if with_badge:
-        for y in range(2, 36):
-            for x in range(220, 260):
+        for y in range(crop_y + 2, crop_y + 36):
+            for x in range(crop_x + 220, crop_x + 260):
                 off = (y * width + x) * 3
                 buf[off:off + 3] = b'\xd2\x64\x28'
     if with_body:
-        for y in range(36, height):
-            for x in range(220, width):
+        for y in range(crop_y + 36, height):
+            for x in range(crop_x + 220, width):
                 off = (y * width + x) * 3
                 buf[off:off + 3] = bytes(doc_rgb)
-        for y in range(60, 820, 6):
-            for x in range(280 + stripe_offset, 580 + stripe_offset, 8):
+        for y in range(crop_y + 60, crop_y + 820, 6):
+            for x in range(crop_x + 280 + stripe_offset, crop_x + 580 + stripe_offset, 8):
                 for dx in range(2):
                     off = (y * width + x + dx) * 3
                     buf[off:off + 3] = b'\x18\x48\x88'
@@ -59,8 +60,8 @@ class NativeSidebarFramesAnalyzeTest(unittest.TestCase):
         frames = [initial] * 2 + [closed] * 14 + [settled] * 3
         with tempfile.TemporaryDirectory() as directory:
             video = Path(directory) / 'reopen.mp4'
-            _encode_rgb_frames(video, 664, 900, frames)
-            report = FRAMES.analyze(video, capture_left=760)
+            _encode_rgb_frames(video, 1400, 1000, frames)
+            report = FRAMES.analyze(video, capture_left=0)
         self.assertEqual(report['firstOpenFrame'], 16)
         self.assertEqual(report['firstBadgeFrame'], 16)
         self.assertEqual(report['firstContentFrame'], 16)
@@ -72,22 +73,22 @@ class NativeSidebarFramesAnalyzeTest(unittest.TestCase):
         visible = _compositor_frame(with_badge=True, with_body=True)
         with tempfile.TemporaryDirectory() as directory:
             video = Path(directory) / 'no-close.mp4'
-            _encode_rgb_frames(video, 664, 900, [visible] * 4)
+            _encode_rgb_frames(video, 1400, 1000, [visible] * 4)
             with self.assertRaises(ValueError):
-                FRAMES.analyze(video, capture_left=760)
+                FRAMES.analyze(video, capture_left=0)
 
     def test_analyze_rejects_missing_initial_or_final_content(self):
         closed = _compositor_frame(with_badge=False, with_body=False)
         visible = _compositor_frame(with_badge=True, with_body=True)
         with tempfile.TemporaryDirectory() as directory:
             no_initial = Path(directory) / 'no-initial.mp4'
-            _encode_rgb_frames(no_initial, 664, 900, [closed] * 14 + [visible] * 2)
+            _encode_rgb_frames(no_initial, 1400, 1000, [closed] * 14 + [visible] * 2)
             with self.assertRaises(ValueError):
-                FRAMES.analyze(no_initial, capture_left=760)
+                FRAMES.analyze(no_initial, capture_left=0)
             no_final = Path(directory) / 'no-final.mp4'
-            _encode_rgb_frames(no_final, 664, 900, [visible] * 2 + [closed] * 14)
+            _encode_rgb_frames(no_final, 1400, 1000, [visible] * 2 + [closed] * 14)
             with self.assertRaises(ValueError):
-                FRAMES.analyze(no_final, capture_left=760)
+                FRAMES.analyze(no_final, capture_left=0)
 
 
 if __name__ == '__main__':
