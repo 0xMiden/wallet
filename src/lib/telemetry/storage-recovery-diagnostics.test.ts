@@ -11,14 +11,31 @@ import {
   reportWalletStorageRecoveryFailed,
   reportWalletStorageUnavailable
 } from './storage-recovery-diagnostics';
+import { _resetUserVisibleErrorLimitsForTest, reportUserVisibleError } from './user-visible-error';
 
+let throwNextAnnotation = false;
+jest.mock('./crash-diagnostics', () => {
+  const actual = jest.requireActual('./crash-diagnostics');
+  return {
+    ...actual,
+    annotateCrash: (...args: unknown[]) => {
+      if (throwNextAnnotation) {
+        throwNextAnnotation = false;
+        throw new Error('annotation boom');
+      }
+      return actual.annotateCrash(...args);
+    }
+  };
+});
 jest.mock('./crash', () => ({ captureCrash: jest.fn() }));
 
 beforeEach(() => {
   jest.clearAllMocks();
+  throwNextAnnotation = false;
   jest.useFakeTimers();
   jest.setSystemTime(0);
   _resetStorageRecoveryTelemetryForTest();
+  _resetUserVisibleErrorLimitsForTest();
 });
 
 afterEach(() => {
@@ -104,6 +121,26 @@ describe('storage-recovery diagnostics', () => {
     expect(captureCrash).toHaveBeenCalledTimes(30);
     jest.advanceTimersByTime(600_000);
     reportWalletStorageUnavailable('unknown');
+    expect(captureCrash).toHaveBeenCalledTimes(31);
+  });
+
+  it('does not consume a rate-limit slot when annotation throws and keeps reporter budgets independent', () => {
+    throwNextAnnotation = true;
+    reportWalletStorageUnavailable('journal_read_failed');
+    expect(captureCrash).not.toHaveBeenCalled();
+
+    reportWalletStorageUnavailable('journal_read_failed');
+    expect(captureCrash).toHaveBeenCalledTimes(1);
+
+    for (let minute = 0; minute < 5; minute++) {
+      if (minute > 0) jest.advanceTimersByTime(60_000);
+      for (const reason of WALLET_STORAGE_FAILURE_REASONS) {
+        reportWalletStorageUnavailable(reason);
+      }
+    }
+    expect(captureCrash).toHaveBeenCalledTimes(30);
+
+    reportUserVisibleError('storageRecoveryFailed', 'status_screen');
     expect(captureCrash).toHaveBeenCalledTimes(31);
   });
 });
