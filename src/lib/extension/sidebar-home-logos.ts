@@ -39,6 +39,32 @@ export function isVerifiedTokenLogoUrlForFaucet(faucetId: string, uri: string): 
   return Boolean(match && match[1]?.toLowerCase() === key);
 }
 
+export function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+export function readSidebarHomeLogos(value: unknown): SidebarHomeLogos | undefined {
+  if (!isPlainObject(value)) return undefined;
+  const logos: SidebarHomeLogos = {};
+  let count = 0;
+  let totalChars = 0;
+  for (const [faucetId, entry] of Object.entries(value)) {
+    if (count >= MAX_CACHED_SIDEBAR_LOGOS) break;
+    const key = canonicalLogoFaucetKey(faucetId);
+    if (!key || !isPlainObject(entry) || Object.prototype.hasOwnProperty.call(logos, key)) continue;
+    const { uri, dataUrl } = entry;
+    if (typeof uri !== 'string' || typeof dataUrl !== 'string') continue;
+    if (!isVerifiedTokenLogoUrlForFaucet(key, uri) || !isPngDataUrl(dataUrl)) continue;
+    if (totalChars + dataUrl.length > MAX_TOTAL_LOGO_DATA_URL_CHARS) continue;
+    logos[key] = { uri, dataUrl };
+    count += 1;
+    totalChars += dataUrl.length;
+  }
+  return count > 0 ? logos : undefined;
+}
+
 export function isPngDataUrl(value: string): boolean {
   return (
     typeof value === 'string' &&
