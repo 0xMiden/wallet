@@ -6109,7 +6109,9 @@ const generateGuardianTransaction = async (
   }
 
   const canDelegateToGuardian =
-    (transaction.type === 'send' || transaction.type === 'consume') && service.canExecuteViaGuardian(proposalResult);
+    (transaction.type === 'send' || transaction.type === 'consume') &&
+    typeof service.canExecuteViaGuardian === 'function' &&
+    service.canExecuteViaGuardian(proposalResult);
   if (canDelegateToGuardian) {
     try {
       await assertOwnedNativeBridgeSource(transaction);
