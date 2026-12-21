@@ -4163,6 +4163,135 @@ describe('Shield EIP-1193 + EIP-5792 Provider', () => {
       deleteSpy.mockRestore();
     }
   });
+
+  it('revoke clears connectedBurner synchronously and aborts in-flight confirmed ops', async () => {
+    let confirmStarted!: () => void;
+    const started = new Promise<void>(resolve => {
+      confirmStarted = resolve;
+    });
+    let resolveConfirm!: (decision: ShieldConfirmDecision) => void;
+    const signSpy = jest.fn();
+    const h = harness({
+      confirmAction: async () => {
+        confirmStarted();
+        return new Promise<ShieldConfirmDecision>(resolve => {
+          resolveConfirm = resolve;
+        });
+      },
+      signPersonalMessage: async (...args) => {
+        signSpy(...args);
+        return { signature: `0x${'11'.repeat(65)}`, erc1271Signature: `0x${'11'.repeat(65)}`, address: BURNER_ADDR };
+      }
+    });
+    const events: unknown[] = [];
+    h.provider.on('accountsChanged', accts => events.push(accts));
+
+    await h.provider.request({ method: 'eth_requestAccounts' });
+    expect(h.provider.getConnectedBurner()?.address).toBe(BURNER_ADDR);
+
+    const pendingSign = h.provider.request({ method: 'personal_sign', params: ['hello', BURNER_ADDR] });
+    await started;
+    h.provider.revoke();
+    expect(h.provider.getConnectedBurner()).toBeNull();
+    expect(events.at(-1)).toEqual([]);
+
+    resolveConfirm({ approved: true });
+    await expect(pendingSign).rejects.toMatchObject({ code: 4100 });
+    expect(signSpy).not.toHaveBeenCalled();
+  });
+
+  it('aborts executeAtomicBatch with 4100 when revoke fires during authorization or batch signing', async () => {
+    // 1. Revoke while authorization signature is in flight.
+    let authStarted!: () => void;
+    const authStartedP = new Promise<void>(resolve => {
+      authStarted = resolve;
+    });
+    let resolveAuth!: (v: any) => void;
+    const submitSpyAuth = jest.fn();
+    const batchSignSpy = jest.fn();
+    const hAuth = harness({
+      fetchRelayAccount: async q => ({
+        chainId: q.chainId,
+        address: BURNER_ADDR,
+        mode: 'deduct',
+        executor: EXECUTOR,
+        feeRecipient: FEE_RECIPIENT,
+        needsAuthorization: true,
+        authorizationNonce: 0,
+        salt: SALT,
+        sequence: 2n,
+        feeTokens: [USDC],
+        allowedTargets: null,
+        balances: [],
+        relayerFunded: true
+      }),
+      signEvmOp: async (_pk, _orig, _cid, req: any) => {
+        if (req.op === 'authorization') {
+          authStarted();
+          return new Promise(resolve => {
+            resolveAuth = resolve;
+          });
+        }
+        batchSignSpy(req);
+        throw new Error('batch sign must not run after revoke');
+      },
+      submitRelay: async sub => {
+        submitSpyAuth(sub);
+        throw new Error('submitRelay must not run after revoke');
+      }
+    });
+    await hAuth.provider.request({ method: 'eth_requestAccounts' });
+    const pendingAuthTx = hAuth.provider.request({
+      method: 'eth_sendTransaction',
+      params: [{ to: TARGET, data: '0x1234' }]
+    });
+    await authStartedP;
+    hAuth.provider.revoke();
+    resolveAuth({
+      op: 'authorization',
+      authorization: {
+        chainId: 8453,
+        address: CALIBUR_PIN_ADDRESS,
+        nonce: 0,
+        yParity: 0,
+        r: `0x${'01'.repeat(32)}`,
+        s: `0x${'02'.repeat(32)}`
+      }
+    });
+    await expect(pendingAuthTx).rejects.toMatchObject({ code: 4100 });
+    expect(batchSignSpy).not.toHaveBeenCalled();
+    expect(submitSpyAuth).not.toHaveBeenCalled();
+
+    // 2. Revoke while batch signature is in flight.
+    let signStarted!: () => void;
+    const signStartedP = new Promise<void>(resolve => {
+      signStarted = resolve;
+    });
+    let resolveSign!: (v: any) => void;
+    const submitSpySign = jest.fn();
+    const hSign = harness({
+      signEvmOp: async () => {
+        signStarted();
+        return new Promise(resolve => {
+          resolveSign = resolve;
+        });
+      },
+      submitRelay: async sub => {
+        submitSpySign(sub);
+        throw new Error('submitRelay must not run after revoke');
+      }
+    });
+    await hSign.provider.request({ method: 'eth_requestAccounts' });
+    const pendingSignTx = hSign.provider.request({
+      method: 'eth_sendTransaction',
+      params: [{ to: TARGET, data: '0x1234' }]
+    });
+    await signStartedP;
+    hSign.provider.revoke();
+    resolveSign({ op: 'batch', digest: `0x${'00'.repeat(32)}`, signature: `0x${'cd'.repeat(65)}` });
+    await expect(pendingSignTx).rejects.toMatchObject({ code: 4100 });
+    expect(submitSpySign).not.toHaveBeenCalled();
+  });
 });
 
 function summarizeBurnerApprovals(burner: IShieldBurner) {

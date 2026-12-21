@@ -624,6 +624,7 @@ export interface ShieldEip1193Provider {
   getChainId(): number;
   getConnectedBurner(): IShieldBurner | null;
   hydrateConnectedBurner(burner: IShieldBurner): void;
+  revoke(): void;
   submitInternalBatch(calls: readonly BatchCall[]): Promise<{ jobId: Hex; txHash: Hex }>;
   request<T = unknown>(args: { method: string; params?: unknown }): Promise<T>;
   on(event: string, listener: (...args: unknown[]) => void): void;
@@ -1430,6 +1431,7 @@ export function createShieldEip1193Provider(deps: ShieldProviderDeps): ShieldEip
       if (authSig.op !== 'authorization') {
         throw new ShieldProviderRpcError(-32603, 'Unexpected authorization sign result');
       }
+      assertActiveContext(burnerSnapshot, opChainId);
       authorization = authSig.authorization;
     }
 
@@ -1440,6 +1442,7 @@ export function createShieldEip1193Provider(deps: ShieldProviderDeps): ShieldEip
         expectedAddress: burnerSnapshot.address
       })
     );
+    assertActiveContext(burnerSnapshot, opChainId);
     if (signedBatch.op !== 'batch' || !sameHex(signedBatch.digest, expectedDigest)) {
       throw new ShieldProviderRpcError(-32603, 'Signed digest mismatch');
     }
@@ -1921,6 +1924,13 @@ export function createShieldEip1193Provider(deps: ShieldProviderDeps): ShieldEip
     hydrateConnectedBurner(burner) {
       connectedBurner = burner;
       currentChainId = burner.chainId;
+    },
+    revoke() {
+      const hadBurner = connectedBurner !== null;
+      connectedBurner = null;
+      if (hadBurner) {
+        emit('accountsChanged', []);
+      }
     },
     async submitInternalBatch(calls) {
       return opQueue(async () => {
