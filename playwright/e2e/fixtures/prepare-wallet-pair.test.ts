@@ -1,5 +1,5 @@
 /** @jest-environment node */
-import { mkdtemp, rm, symlink } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -75,6 +75,20 @@ describe('canonicalizeProfilePath', () => {
       const target = join(root, 'missing-target');
       await symlink(target, dangling);
       expect(canonicalizeProfilePath(dangling)).toBe(canonicalizeProfilePath(target));
+
+      await mkdir(join(root, 'a', 'b'), { recursive: true });
+      const subLink = join(root, 'sub-link');
+      await symlink(join(root, 'a', 'b'), subLink);
+      expect(canonicalizeProfilePath(`${subLink}/../shared`)).toBe(canonicalizeProfilePath(join(root, 'a', 'shared')));
+
+      await mkdir(join(root, 'deep', 'real-parent'), { recursive: true });
+      const deepLink = join(root, 'deep-link');
+      await symlink(join(root, 'deep', 'real-parent'), deepLink);
+      const relativeDangling = join(root, 'deep', 'real-parent', 'rel-dangling');
+      await symlink(join('..', 'missing'), relativeDangling);
+      expect(canonicalizeProfilePath(join(deepLink, 'rel-dangling', 'child'))).toBe(
+        canonicalizeProfilePath(join(root, 'deep', 'missing', 'child'))
+      );
     } finally {
       await rm(root, { recursive: true, force: true });
     }

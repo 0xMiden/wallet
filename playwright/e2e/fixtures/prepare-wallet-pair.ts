@@ -26,37 +26,42 @@ export async function prepareWalletPair<T>(
 }
 
 export function canonicalizeProfilePath(profile: string): string {
-  let current = path.resolve(profile);
-  const trailing: string[] = [];
   const maxSymlinkHops = 16;
   let hops = 0;
+  const input = path.isAbsolute(profile) ? profile : path.join(process.cwd(), profile);
+  const parsedRoot = path.parse(input).root;
+  let resolved = parsedRoot;
+  const queue = input.slice(parsedRoot.length).split(path.sep).filter(Boolean);
 
-  while (true) {
+  while (queue.length > 0) {
+    const segment = queue.shift();
+    if (segment === undefined || segment === '.') continue;
+    if (segment === '..') {
+      resolved = path.dirname(resolved);
+      continue;
+    }
+    const candidate = path.join(resolved, segment);
     try {
-      const lstat = fs.lstatSync(current);
-      if (lstat.isSymbolicLink() && !fs.existsSync(current)) {
+      const lstat = fs.lstatSync(candidate);
+      if (lstat.isSymbolicLink()) {
         if (++hops > maxSymlinkHops) {
           throw new Error(`Too many symlink hops while resolving profile path: ${profile}`);
         }
-        const target = fs.readlinkSync(current);
-        current = path.resolve(path.dirname(current), target);
+        const target = fs.readlinkSync(candidate);
+        const targetParts = target.split(path.sep).filter(Boolean);
+        if (path.isAbsolute(target)) {
+          resolved = path.parse(target).root;
+        }
+        queue.unshift(...targetParts);
         continue;
-      }
-      if (fs.existsSync(current)) {
-        const real = fs.realpathSync(current);
-        return trailing.length ? path.join(real, ...trailing.reverse()) : real;
       }
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code;
       if (code !== 'ENOENT' && code !== 'ENOTDIR') throw error;
     }
-    const parent = path.dirname(current);
-    if (parent === current) {
-      return trailing.length ? path.join(current, ...trailing.reverse()) : current;
-    }
-    trailing.push(path.basename(current));
-    current = parent;
+    resolved = candidate;
   }
+  return resolved;
 }
 
 export async function settleUnusedWallets<T>(
