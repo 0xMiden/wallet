@@ -137,7 +137,7 @@ test('blocks a deploy that refuses any shape of clarification follow-up', async 
   for (const { id } of followUps) assert.ok(gate.failures.includes(`${id}: control failed`), id);
 });
 
-// The app sends a typed clarification reply without its snapshot first, and drops the follow-up if that request fails.
+// The worker retries typed clarification replies on the snapshot-only schema; older apps send a second request without helpContext.
 const refuseJson = async () => Response.json({ error: { code: 'json_validate_failed' } }, { status: 400 });
 
 test('passes a deploy whose first-request replies the provider refuses to shape', async context => {
@@ -395,15 +395,20 @@ test('sends every command case through the Worker and counts passing runs', asyn
   const summary = await runEval({ offlineOnly: false, commandsViaWorker: true, runs: 2 });
   assert.equal(sent.length, cases.length * 2);
   const branches = body => body.response_format.json_schema.schema.properties.result.anyOf.length;
-  const commandBranches = branches(sent[cases.findIndex(item => item.snapshot) * 2]);
+  const helpBranches = branches(sent[0]);
   cases.forEach((item, index) => {
     const body = sent[index * 2];
     const user = body.messages[1].content;
     if (item.snapshot) {
-      assert.equal(branches(body), commandBranches, item.id);
+      assert.equal(branches(body), item.legacyApp ? helpBranches - 1 : helpBranches, item.id);
       assert.deepEqual(JSON.parse(user).snapshot, item.snapshot, item.id);
+      if (!item.legacyApp) {
+        assert.match(body.messages[0].content, /Always reply as \{"result": <command>\}/, item.id);
+        assert.match(body.messages[0].content, /A set_intent or set_plan step lists all of these keys/, item.id);
+        assert.match(body.messages[0].content, /"performance"/, item.id);
+      }
     } else {
-      assert.equal(branches(body), commandBranches + 1, item.id);
+      assert.equal(branches(body), helpBranches, item.id);
       assert.equal(
         user,
         item.helpContext
@@ -752,6 +757,30 @@ test('forwards shards through createEvalWorker, selectionWorker, and --selection
   assert.equal(callTimes.length, 2);
   const cliGapMs = callTimes[1] - callTimes[0];
   assert.ok(cliGapMs >= 150, `Expected CLI --selection gap >= 150ms for shard 1/4, got ${cliGapMs}`);
+});
+
+test('reserves 4x router tokens when pacing combined helpContext and snapshot requests', async context => {
+  mockProviderKey(context);
+  const headers = bucketHeaders(18900, 20000);
+  fakeFetch(context, async () =>
+    Response.json(
+      {
+        choices: [{ finish_reason: 'stop', message: { content: JSON.stringify({ result: { op: 'cancel' } }) } }],
+        usage: { prompt_tokens: 4000, completion_tokens: 0 }
+      },
+      { headers }
+    )
+  );
+  const worker = evaluation.createEvalWorker();
+  const snapshot = { missingSlot: 'provider', draft: { action: 'bridge' } };
+  await worker.compile({ redactedText: 'cancel', snapshot });
+  const snapshotOnly = await worker.compile({ redactedText: 'cancel', snapshot });
+  assert.equal(snapshotOnly.waitedMs, 0);
+  const combined = await worker.compile({ redactedText: 'cancel', helpContext: null, snapshot });
+  assert.ok(
+    combined.waitedMs >= 150 && combined.waitedMs < 2000,
+    `Expected combined request to pace 4x router estimate (~300ms), got ${combined.waitedMs}`
+  );
 });
 
 test('reads the wait of a provider 429 instead of the Worker fixed minute', async context => {

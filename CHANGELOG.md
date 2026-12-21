@@ -3,6 +3,12 @@
 ## 1.19.7 (TBD)
 
 - [FIX][all] Attach closed-enum diagnostics when a transaction stops before submit for an unreadable chain tip (`proof_freshness_unknown`) or a stale proof (`stale_proof`), including across the extension offscreen boundary, without sending raw error text, block numbers, exact durations, or identifiers.
+- [FEAT][all] Add fail-closed `features.burnerShield` remote-config switch, disabled by default (#2658).
+- [FIX][extension] Cache verified token logos as PNG data URLs across Chrome sidebar closes and reopens (#2691).
+- [FIX][all] Send command assistant clarification follow-ups in a single combined request with fallback and safety-card protections (#2507).
+- [FIX][all] Report the existing closed `oneClickQuoteFailure` category on Deposit NEAR Intents `oneClickQuoteUnavailable` notices to match the Receive inline quote warning.
+- [FIX][all] Refuse to propose, prove, or submit a Red Packet reclaim when every input note was already spent or invalid instead of submitting an empty transaction and paying its fee.
+- [FEAT][all] Add Burner Shield execution engine: vault burner management, EIP-1193 provider, ERC-7821 multicall, bridged funding, sweep, idle alerts, and recovery scanner (#2658).
 - [FIX][all] Attach closed-enum failure reasons when an Arcade GameCoin purchase request build fails (including across the extension offscreen boundary), without sending note IDs, addresses, amounts, or error text.
 - [FIX][all] Stop classifying unverified consume-note authentication failures as storage errors in telemetry.
 - [CHORE][extension] Record non-shared and smaller shared memory grow probes, the current extension view, and whether the offscreen view is open on WebAssembly startup traps, and recognize RuntimeError values reconstructed across the SDK worker boundary during client creation.

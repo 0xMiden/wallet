@@ -33,6 +33,7 @@ import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import { useRewardsStore } from 'lib/rewards/store';
 import { HIDE_DUST_TOKENS_STORAGE_KEY } from 'lib/settings/constants';
 import { setHideDustTokensSetting } from 'lib/settings/dust';
+import { evictCachedLogoDataUrl, resetTokenLogoDataCache, warmTokenLogoDataUrl } from 'lib/token-list/logo-data-cache';
 
 // utils/miden.isHexAddress is a pure `startsWith('0x')` helper with no imports —
 // used for real so the redirect branch reflects production behaviour.
@@ -50,16 +51,32 @@ jest.mock('lib/miden/swap/bridge-price-allowlist');
 // Set verified price assets directly. Swap metadata does not set price assets.
 const mockVerifiedPriceAssets = new Map<string, string>();
 let mockTokenBaskets: Map<string, string[]> | undefined;
+let mockTokenLogos: Map<string, string> | null | undefined;
+let mockPeekTokenLogos: ((network: string) => Map<string, string> | null | undefined) | undefined;
+let mockLoadTokenLogos: ((network: string) => Promise<Map<string, string> | null>) | undefined;
+const mockTokenListListeners = new Set<(network: string) => void>();
 jest.mock('lib/token-list/runtime', () => ({
   ...jest.requireActual<typeof import('lib/token-list/runtime')>('lib/token-list/runtime'),
   peekTokenPriceAssets: () => mockVerifiedPriceAssets,
-  peekTokenBaskets: () => mockTokenBaskets
+  peekTokenBaskets: () => mockTokenBaskets,
+  peekTokenLogos: (network: string) => (mockPeekTokenLogos ? mockPeekTokenLogos(network) : mockTokenLogos),
+  loadTokenLogos: (network: string) => (mockLoadTokenLogos ? mockLoadTokenLogos(network) : Promise.resolve(null)),
+  onTokenListUpdated: (listener: (network: string) => void) => {
+    mockTokenListListeners.add(listener);
+    return () => {
+      mockTokenListListeners.delete(listener);
+    };
+  }
 }));
 beforeEach(() => {
   mockVerifiedPriceAssets.clear();
   mockVerifiedPriceAssets.set(TEST_TOKEN_IETH.faucetId, 'ETH');
   mockVerifiedPriceAssets.set(TEST_TOKEN_IBTC.faucetId, 'BTC');
   mockTokenBaskets = undefined;
+  mockTokenLogos = undefined;
+  mockPeekTokenLogos = undefined;
+  mockLoadTokenLogos = undefined;
+  mockTokenListListeners.clear();
   mockNumberSymbols = { group: ',', decimal: '.' };
 });
 
@@ -628,6 +645,210 @@ describe('Explore', () => {
       await advance(150);
       expect(postMessage).toHaveBeenCalledTimes(1);
       expect(JSON.stringify(postMessage.mock.calls[0][0])).toContain('103 USD');
+    });
+
+    it('republishes with resolved PNG data URLs and logos when a token logo finishes caching', async () => {
+      const uri = 'https://raw.githubusercontent.com/0xMiden/token-list/main/logos/mtst1cached/logo.png';
+      const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d]);
+      const originalFetch = global.fetch;
+      global.fetch = jest.fn().mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: new Headers({ 'content-type': 'image/png' }),
+        arrayBuffer: async () => pngBytes.buffer.slice(pngBytes.byteOffset, pngBytes.byteOffset + pngBytes.byteLength)
+      }) as unknown as typeof fetch;
+
+      const img = document.createElement('img');
+      img.setAttribute('src', uri);
+      view.firstElementChild?.appendChild(img);
+
+      try {
+        await advance(150);
+        postMessage.mockClear();
+        const expectedDataUrl = `data:image/png;base64,${Buffer.from(pngBytes).toString('base64')}`;
+
+        await act(async () => {
+          await warmTokenLogoDataUrl(getEffectiveNetworkName(), 'mtst1cached', uri);
+        });
+        expect(postMessage).not.toHaveBeenCalled();
+        await advance(50);
+        expect(postMessage).not.toHaveBeenCalled();
+        await advance(100);
+        expect(postMessage).toHaveBeenCalledTimes(1);
+        const payload = postMessage.mock.calls[0][0] as {
+          visual: unknown;
+          logos?: Record<string, { uri: string; dataUrl: string }>;
+        };
+        expect(payload.logos?.mtst1cached).toEqual({ uri, dataUrl: expectedDataUrl });
+        expect(JSON.stringify(payload.visual)).toContain(expectedDataUrl);
+
+        // Evicting a cached logo triggers a debounced republish omitting the evicted data URL.
+        postMessage.mockClear();
+        act(() => {
+          evictCachedLogoDataUrl(expectedDataUrl);
+        });
+        await advance(150);
+        expect(postMessage).toHaveBeenCalledTimes(1);
+        const evictedPayload = postMessage.mock.calls[0][0] as {
+          visual: unknown;
+          logos?: Record<string, { uri: string; dataUrl: string }>;
+        };
+        expect(evictedPayload.logos).toBeUndefined();
+        expect(JSON.stringify(evictedPayload.visual)).not.toContain(expectedDataUrl);
+
+        // Mutating img.src in place also triggers a debounced republish.
+        postMessage.mockClear();
+        act(() => {
+          img.setAttribute('src', '/misc/token-logos/default.svg');
+        });
+        await advance(150);
+        expect(postMessage).toHaveBeenCalledTimes(1);
+        expect(JSON.stringify(postMessage.mock.calls[0][0].visual)).toContain('/misc/token-logos/default.svg');
+
+        // Unhydrated window.sidebarWarmLogos hydrates before captureSidebarVisual runs.
+        const warmUri = 'https://raw.githubusercontent.com/0xMiden/token-list/main/logos/mtst1warmpub/logo.png';
+        const warmDataUrl = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUg==';
+        window.sidebarWarmLogos = {
+          accountId: 'mtst1account',
+          networkName: getEffectiveNetworkName(),
+          logos: { mtst1warmpub: { uri: warmUri, dataUrl: warmDataUrl } }
+        };
+        postMessage.mockClear();
+        act(() => {
+          img.setAttribute('src', warmUri);
+        });
+        await advance(150);
+        expect(postMessage).toHaveBeenCalledTimes(1);
+        expect(JSON.stringify(postMessage.mock.calls[0][0].visual)).toContain(warmDataUrl);
+        expect(postMessage.mock.calls[0][0].logos?.mtst1warmpub).toEqual({ uri: warmUri, dataUrl: warmDataUrl });
+
+        // onTokenListUpdated for another network is ignored; active network prunes without DOM src change.
+        mockTokenLogos = new Map();
+        postMessage.mockClear();
+        act(() => {
+          for (const listener of mockTokenListListeners) listener('other-network');
+        });
+        await advance(150);
+        expect(postMessage).not.toHaveBeenCalled();
+        act(() => {
+          for (const listener of mockTokenListListeners) listener(getEffectiveNetworkName());
+        });
+        await advance(150);
+        expect(postMessage).toHaveBeenCalledTimes(1);
+        expect(postMessage.mock.calls[0][0].logos).toBeUndefined();
+        expect(JSON.stringify(postMessage.mock.calls[0][0].visual)).not.toContain(warmDataUrl);
+
+        // Settled token list dropping the faucet omits it from both logos and visual (for URI and inline data URL).
+        window.sidebarWarmLogos = {
+          accountId: 'mtst1account',
+          networkName: getEffectiveNetworkName(),
+          logos: { mtst1warmpub: { uri: warmUri, dataUrl: warmDataUrl } }
+        };
+        mockTokenLogos = new Map();
+        postMessage.mockClear();
+        act(() => {
+          img.setAttribute('src', warmUri);
+          img.setAttribute('alt', 'stale-uri');
+        });
+        await advance(150);
+        expect(postMessage).toHaveBeenCalledTimes(1);
+        expect(postMessage.mock.calls[0][0].logos).toBeUndefined();
+        expect(JSON.stringify(postMessage.mock.calls[0][0].visual)).not.toContain(warmDataUrl);
+
+        postMessage.mockClear();
+        act(() => {
+          img.setAttribute('src', warmDataUrl);
+        });
+        await advance(150);
+        expect(postMessage).toHaveBeenCalledTimes(1);
+        expect(postMessage.mock.calls[0][0].logos).toBeUndefined();
+        expect(JSON.stringify(postMessage.mock.calls[0][0].visual)).not.toContain(warmDataUrl);
+      } finally {
+        img.remove();
+        delete window.sidebarWarmLogos;
+        mockTokenLogos = undefined;
+        global.fetch = originalFetch;
+        resetTokenLogoDataCache();
+      }
+    });
+
+    it('watches initial loadTokenLogos settlement for the active network and ignores stale/rejected loads', async () => {
+      const prevEndpoint = getEndpointState();
+      const resolvers: Array<(val: Map<string, string> | null) => void> = [];
+      const rejectors: Array<(err: Error) => void> = [];
+      const requestedNetworks: string[] = [];
+      mockLoadTokenLogos = jest.fn(network => {
+        requestedNetworks.push(network);
+        return new Promise<Map<string, string> | null>((res, rej) => {
+          resolvers.push(res);
+          rejectors.push(rej);
+        });
+      });
+      mockPeekTokenLogos = () => undefined;
+
+      try {
+        // Trigger subscribeEffectiveEndpoints so watchTokenList runs with our mock.
+        act(() => {
+          adoptEndpointState({
+            override: buildDefaultOverrideFor(MIDEN_NETWORK_NAME.MAINNET),
+            feeFaucetId: prevEndpoint.feeFaucetId
+          });
+        });
+        await advance(150);
+        postMessage.mockClear();
+
+        resolvers[0]!(new Map());
+        await advance(150);
+        expect(requestedNetworks[0]).toBe(MIDEN_NETWORK_NAME.MAINNET);
+        expect(postMessage).toHaveBeenCalledTimes(1);
+
+        // Stale load from a previous network resolving after switching away does not publish.
+        act(() => {
+          adoptEndpointState({
+            override: buildDefaultOverrideFor(MIDEN_NETWORK_NAME.TESTNET),
+            feeFaucetId: prevEndpoint.feeFaucetId
+          });
+        });
+        await advance(150);
+        act(() => {
+          adoptEndpointState({
+            override: buildDefaultOverrideFor(MIDEN_NETWORK_NAME.MAINNET),
+            feeFaucetId: prevEndpoint.feeFaucetId
+          });
+        });
+        await advance(150);
+        postMessage.mockClear();
+        resolvers[1]!(new Map());
+        await advance(150);
+        expect(postMessage).not.toHaveBeenCalled();
+
+        // Rejection does not throw unhandled or publish.
+        postMessage.mockClear();
+        rejectors[2]!(new Error('offline'));
+        await advance(150);
+        expect(postMessage).not.toHaveBeenCalled();
+
+        // Pending load resolving after unmount does not publish.
+        act(() => {
+          adoptEndpointState({
+            override: buildDefaultOverrideFor(MIDEN_NETWORK_NAME.TESTNET),
+            feeFaucetId: prevEndpoint.feeFaucetId
+          });
+        });
+        await advance(150);
+        postMessage.mockClear();
+        act(() => {
+          unmount?.();
+          unmount = undefined;
+        });
+        resolvers[3]!(new Map());
+        await advance(150);
+        expect(postMessage).not.toHaveBeenCalled();
+      } finally {
+        act(() => {
+          adoptEndpointState(prevEndpoint);
+        });
+      }
     });
 
     it('drops settled zero-exposure strips instead of republishing stale warm strips', async () => {
