@@ -79,6 +79,12 @@ import {
   type OffscreenDeadlineStage
 } from 'lib/telemetry/offscreen-deadline-diagnostics';
 import {
+  annotateProofFreshnessUnknown,
+  annotateStaleProof,
+  validateProofFreshnessUnknownDiagnostics,
+  validateStaleProofDiagnostics
+} from 'lib/telemetry/proof-freshness-diagnostics';
+import {
   annotatePurchaseBuild,
   snapshotPurchaseBuild,
   validatePurchaseBuildDiagnostics
@@ -549,6 +555,17 @@ function finishOp(op_id: string, resp: OffscreenCallResponse | undefined): void 
             });
             if (purchaseBuild) {
               annotatePurchaseBuild(error, purchaseBuild);
+            }
+          }
+          if (op.method === 'guardianPipeline') {
+            if (error instanceof ProofFreshnessUnknownError) {
+              const unknown = validateProofFreshnessUnknownDiagnostics(
+                safeOwnDiagnosticData(resp, 'errorProofFreshnessUnknown')
+              );
+              if (unknown) annotateProofFreshnessUnknown(error, unknown);
+            } else if (error instanceof StaleProofError) {
+              const stale = validateStaleProofDiagnostics(safeOwnDiagnosticData(resp, 'errorStaleProof'));
+              if (stale) annotateStaleProof(error, stale);
             }
           }
         }

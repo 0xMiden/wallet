@@ -1284,6 +1284,7 @@ describe('transactions utilities', () => {
       const rowRef: Record<string, unknown> = {
         nextEligibleAt: Math.floor(Date.now() / 1000) + 300,
         unauthorizedRetryUntil: Math.floor(Date.now() / 1000) - 60,
+        claimedElsewhereCheckUntil: Math.floor(Date.now() / 1000) - 30,
         requeueStreak: { arm: 'guardian-rate-limited', count: 2 }
       };
       const backedOff = {
@@ -1308,8 +1309,36 @@ describe('transactions utilities', () => {
       // while it sat here would otherwise get no automatic attempt at all on the
       // retry the user just asked for.
       expect(rowRef.unauthorizedRetryUntil).toBeUndefined();
+      expect(rowRef.claimedElsewhereCheckUntil).toBeUndefined();
       // Or the guardian backoff, so the tapped row's next requeue waits its arm's base cooldown (#1223).
       expect(rowRef.requeueStreak).toBeUndefined();
+    });
+
+    it('clears claimedElsewhereCheckUntil on manual retry even when nextEligibleAt is unset', async () => {
+      const modify = jest.fn(async (cb: (t: Record<string, unknown>) => void) => {
+        cb(rowRef);
+      });
+      const rowRef: Record<string, unknown> = {
+        claimedElsewhereCheckUntil: Math.floor(Date.now() / 1000) + 30,
+        unauthorizedRetryUntil: Math.floor(Date.now() / 1000) + 30
+      };
+      const queued = {
+        id: 'queued-tx',
+        type: 'consume',
+        noteId: 'note-123',
+        accountId: 'account-1',
+        status: ITransactionStatus.Queued,
+        claimedElsewhereCheckUntil: Math.floor(Date.now() / 1000) + 30,
+        initiatedAt: 100
+      };
+      mockDedupQuery([queued]);
+      mockTransactionsWhere.mockReturnValue({ modify, first: jest.fn().mockResolvedValue(queued) });
+
+      await initiateConsumeTransaction('account-1', note, undefined, true);
+
+      expect(modify).toHaveBeenCalled();
+      expect(rowRef.claimedElsewhereCheckUntil).toBeUndefined();
+      expect(rowRef.unauthorizedRetryUntil).toBeUndefined();
     });
 
     it('grows the backoff with each failure: a gap that clears one failure still blocks after several', async () => {

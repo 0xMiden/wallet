@@ -5,6 +5,7 @@ import { CONSUME_ENTRY_POINTS, type ConsumeEntryPoint } from 'lib/telemetry/tran
 
 import {
   claimNoteIdsOf,
+  isClaimRowEligibleForElsewhere,
   isRemovableClaim,
   notesConsumedOutsideClient,
   removeClaimMadeElsewhere
@@ -78,6 +79,75 @@ describe('isRemovableClaim', () => {
     expect(isRemovableClaim(claim({ rotationFunding: true }))).toBe(false);
     expect(isRemovableClaim(claim({ restoredFromBackup: true }))).toBe(false);
   });
+
+  it('refuses Red Packet, Miden Name, Arcade GC purchase, PSWAP reclaim and dApp-origin rows', () => {
+    const packetLink = {
+      packId: 'pack-1',
+      slotIndex: 0,
+      noteId: 'note-1',
+      nullifierHex: '0xnull',
+      serialHex: '0xserial',
+      digestHex: '0xdigest',
+      amount: '5',
+      faucetId: 'native-faucet',
+      senderAccountId: 'sender',
+      secretWordHex: '0xsecret'
+    };
+    const nameLink = { label: 'alice', registerTxId: 'reg-1' };
+    const gcPurchase = {
+      saleNoteId: 'sale-1',
+      sellerAccountId: 'seller',
+      payFaucetId: 'pay',
+      fillAmount: '1',
+      gcFaucetId: 'gc',
+      expectedAmount: '1'
+    };
+
+    expect(
+      isRemovableClaim(claim({ consumeEntryPoint: undefined, extraInputs: { claimPacketClaim: packetLink } }))
+    ).toBe(false);
+    expect(
+      isRemovableClaim(claim({ consumeEntryPoint: undefined, extraInputs: { claimPacketReclaimSlots: [packetLink] } }))
+    ).toBe(false);
+    expect(isRemovableClaim(claim({ consumeEntryPoint: undefined, extraInputs: { midenNameClaim: nameLink } }))).toBe(
+      false
+    );
+    expect(
+      isRemovableClaim(
+        claim({ consumeEntryPoint: undefined, extraInputs: { midenNameClaims: { 'note-1': nameLink } } })
+      )
+    ).toBe(false);
+    expect(isRemovableClaim(claim({ consumeEntryPoint: undefined, extraInputs: { gcPurchase } }))).toBe(false);
+    expect(
+      isRemovableClaim(
+        claim({
+          consumeEntryPoint: 'swap_settlement',
+          extraInputs: { swapOrderTxId: 'swap-1', swapSettleKind: 'reclaim' }
+        })
+      )
+    ).toBe(false);
+    expect(isRemovableClaim(claim({ consumeEntryPoint: 'auto_consume', dappOrigins: ['https://dapp.example'] }))).toBe(
+      false
+    );
+    expect(
+      isRemovableClaim(claim({ consumeEntryPoint: undefined, initiatingDappOrigin: 'https://dapp.example' }))
+    ).toBe(false);
+
+    // Empty / absent discriminants and swap settlement paybacks remain removable.
+    expect(
+      isRemovableClaim(claim({ consumeEntryPoint: undefined, extraInputs: { claimPacketReclaimSlots: [] } }))
+    ).toBe(true);
+    expect(isRemovableClaim(claim({ consumeEntryPoint: undefined, extraInputs: { midenNameClaims: {} } }))).toBe(true);
+    expect(isRemovableClaim(claim({ consumeEntryPoint: 'auto_consume', dappOrigins: [] }))).toBe(true);
+    expect(
+      isRemovableClaim(
+        claim({
+          consumeEntryPoint: 'swap_settlement',
+          extraInputs: { swapOrderTxId: 'swap-1', swapSettleKind: 'settle' }
+        })
+      )
+    ).toBe(true);
+  });
 });
 
 describe('claimNoteIdsOf', () => {
@@ -121,7 +191,63 @@ describe('removeClaimMadeElsewhere', () => {
     ['the row already ended', { status: ITransactionStatus.Completed }],
     ['the row may have submitted', { mayHaveSubmitted: true }],
     ['an earlier attempt of the row is not proven dead', { submitEvidence: [evidence('attempt-0')] }],
-    ['a dApp waits for the row', { consumeEntryPoint: 'dapp' }]
+    ['a dApp waits for the row', { consumeEntryPoint: 'dapp' }],
+    ['a dApp origin was granted on an auto_consume row', { dappOrigins: ['https://dapp.example'] }],
+    ['a dApp initiated the row', { consumeEntryPoint: undefined, initiatingDappOrigin: 'https://dapp.example' }],
+    [
+      'the row is a Red Packet claim',
+      {
+        consumeEntryPoint: undefined,
+        extraInputs: {
+          claimPacketClaim: {
+            packId: 'pack-1',
+            slotIndex: 0,
+            noteId: 'note-1',
+            nullifierHex: '0xnull',
+            serialHex: '0xserial',
+            digestHex: '0xdigest',
+            amount: '5',
+            faucetId: 'native-faucet',
+            senderAccountId: 'sender',
+            secretWordHex: '0xsecret'
+          }
+        }
+      }
+    ],
+    [
+      'the row is a Red Packet reclaim batch',
+      {
+        consumeEntryPoint: undefined,
+        extraInputs: {
+          claimPacketReclaimSlots: [
+            {
+              packId: 'pack-1',
+              slotIndex: 0,
+              noteId: 'note-1',
+              nullifierHex: '0xnull',
+              serialHex: '0xserial',
+              digestHex: '0xdigest',
+              amount: '5',
+              faucetId: 'native-faucet',
+              senderAccountId: 'sender',
+              secretWordHex: '0xsecret',
+              isReclaim: true
+            }
+          ]
+        }
+      }
+    ],
+    [
+      'the row is a Miden Name delivery claim',
+      { consumeEntryPoint: undefined, extraInputs: { midenNameClaim: { label: 'alice', registerTxId: 'reg-1' } } }
+    ],
+    [
+      'the row is a PSWAP tip reclaim',
+      {
+        consumeEntryPoint: 'swap_settlement',
+        extraInputs: { swapOrderTxId: 'swap-1', swapSettleKind: 'reclaim' }
+      }
+    ]
   ])('keeps the row when %s', async (_name, overrides) => {
     const row = claim(overrides);
     await Repo.transactions.add(row);
@@ -145,5 +271,18 @@ describe('removeClaimMadeElsewhere', () => {
 
   it('answers false for a row that is not there', async () => {
     await expect(removeClaimMadeElsewhere('missing', 'attempt-1')).resolves.toBe(false);
+  });
+});
+
+describe('isClaimRowEligibleForElsewhere', () => {
+  it('requires a live removable row with a defined matching attemptId and no unresolved submit evidence', () => {
+    expect(isClaimRowEligibleForElsewhere(claim(), 'attempt-1')).toBe(true);
+    expect(isClaimRowEligibleForElsewhere(undefined, 'attempt-1')).toBe(false);
+    expect(isClaimRowEligibleForElsewhere(claim({ attemptId: undefined }), undefined)).toBe(false);
+    expect(isClaimRowEligibleForElsewhere(claim({ attemptId: 'attempt-2' }), 'attempt-1')).toBe(false);
+    expect(isClaimRowEligibleForElsewhere(claim({ status: ITransactionStatus.Queued }), 'attempt-1')).toBe(false);
+    expect(isClaimRowEligibleForElsewhere(claim({ mayHaveSubmitted: true }), 'attempt-1')).toBe(false);
+    expect(isClaimRowEligibleForElsewhere(claim({ submitEvidence: [evidence('attempt-0')] }), 'attempt-1')).toBe(false);
+    expect(isClaimRowEligibleForElsewhere(claim({ dappOrigins: ['https://dapp.example'] }), 'attempt-1')).toBe(false);
   });
 });

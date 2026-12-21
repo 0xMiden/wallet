@@ -2,8 +2,11 @@
 
 ## 1.19.7 (TBD)
 
-- [FIX][all] Send command assistant clarification follow-ups in a single combined request with fallback and safety-card protections (#2507).
+- [FIX][all] Check Guardian history when a removable claim (including swap settlement) fails proposal creation because its note was already consumed, removing the row only when another device of the account claimed it.
+- [FIX][all] Attach closed-enum diagnostics when a transaction stops before submit for an unreadable chain tip (`proof_freshness_unknown`) or a stale proof (`stale_proof`), including across the extension offscreen boundary, without sending raw error text, block numbers, exact durations, or identifiers.
 - [FEAT][all] Add fail-closed `features.burnerShield` remote-config switch, disabled by default (#2658).
+- [FIX][extension] Cache verified token logos as PNG data URLs across Chrome sidebar closes and reopens (#2691).
+- [FIX][all] Send command assistant clarification follow-ups in a single combined request with fallback and safety-card protections (#2507).
 - [FEAT][all] Add Burner Shield background router, isolated page and WebView bridge providers, extension badge arbiter, and frontend tab hooks gated behind `features.burnerShield` (#2670).
 - [FIX][all] Report the existing closed `oneClickQuoteFailure` category on Deposit NEAR Intents `oneClickQuoteUnavailable` notices to match the Receive inline quote warning.
 - [FIX][all] Refuse to propose, prove, or submit a Red Packet reclaim when every input note was already spent or invalid instead of submitting an empty transaction and paying its fee.
@@ -14,6 +17,7 @@
 - [FIX][desktop] Give the desktop dApp provider `requestGuardianInfo` and the `createAccount` refusal the extension and mobile providers have, so a dApp calling either no longer fails with `TypeError: ... is not a function`.
 - [FIX][e2e] Record mainnet node and prover requests in the E2E network timeline; the capture recognised only testnet and devnet hosts.
 - [FEAT][all] Add Burner Shield key derivation, IndexedDB v5.3 stores, shared bridge/tab types, and explore/badge schema support (#2658).
+- [FEAT][all] Sync Mainnet badge progress, viewed state, and Vault-encrypted evidence references privately across devices through the encrypted backup (#2663).
 
 ## 1.19.6 (2026-12-20)
 

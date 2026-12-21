@@ -2267,6 +2267,16 @@ describe('processRequest', () => {
     expect(Actions.refreshBackup).toHaveBeenCalledWith('transaction-completed');
     expect(Actions.deleteBackup).not.toHaveBeenCalled();
     expect(res).toEqual({ type: WalletMessageType.BackupRefreshResponse, outcome: 'updated' });
+
+    const badgeWitnesses = { 'first-send': { transactionIds: ['a'.repeat(64)], verifiedAt: 1 } };
+    Actions.refreshBackup.mockResolvedValueOnce('unchanged');
+    const badgeRes = await dispatch({
+      type: WalletMessageType.BackupRefreshRequest,
+      reason: 'badges-changed',
+      badgeWitnesses
+    });
+    expect(Actions.refreshBackup).toHaveBeenLastCalledWith('badges-changed', badgeWitnesses);
+    expect(badgeRes).toEqual({ type: WalletMessageType.BackupRefreshResponse, outcome: 'unchanged' });
   });
 
   it('BackupDeleteProfileRequest deletes the backup profile and answers its outcome', async () => {

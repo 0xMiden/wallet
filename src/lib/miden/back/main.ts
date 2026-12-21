@@ -1604,7 +1604,10 @@ async function processRequest(req: WalletRequest, _port: Runtime.Port): Promise<
     case WalletMessageType.BackupRefreshRequest:
       return {
         type: WalletMessageType.BackupRefreshResponse,
-        outcome: await Actions.refreshBackup(req.reason)
+        outcome:
+          req.badgeWitnesses !== undefined
+            ? await Actions.refreshBackup(req.reason, req.badgeWitnesses)
+            : await Actions.refreshBackup(req.reason)
       };
     case WalletMessageType.BackupDeleteProfileRequest:
       return {

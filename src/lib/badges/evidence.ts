@@ -3,13 +3,31 @@ import type { BalanceRequirement } from 'lib/miden/balance-snapshot';
 import { ITransactionStatus, type IConsumedNote, type ITransaction, type ITransactionType } from 'lib/miden/db/types';
 import { isUsdcxPayoutConfirmed } from 'lib/usdcx/destination-status';
 
-import { BADGE_IDS, type BadgeId } from './types';
+import {
+  BADGE_BRIDGE_PROVIDERS,
+  BADGE_IDS,
+  normalizeWitnessTxIds,
+  type BadgeBridgeProvider,
+  type BadgeId,
+  type BadgeWitness
+} from './types';
 
 export interface BadgeCandidate {
   badge: BadgeId;
   transactionIds: string[];
   balances?: BalanceRequirement[];
   swap?: { orderId: string; offeredFaucetId: string; requestedFaucetId: string };
+  bridgeProvider?: BadgeBridgeProvider;
+}
+
+export function witnessFromCandidate(candidate: BadgeCandidate, verifiedAt: number = Date.now()): BadgeWitness | null {
+  const transactionIds = normalizeWitnessTxIds(candidate.transactionIds);
+  if (!transactionIds.length) return null;
+  const witness: BadgeWitness = { transactionIds };
+  if (candidate.swap) witness.swap = { ...candidate.swap };
+  if (candidate.bridgeProvider) witness.bridgeProvider = candidate.bridgeProvider;
+  if (Number.isSafeInteger(verifiedAt) && verifiedAt > 0) witness.verifiedAt = verifiedAt;
+  return witness;
 }
 
 /** The row types each badge's evidence is built from; a badge with none has no reliable signal yet and never issues. */
@@ -176,10 +194,9 @@ export function badgeCandidates(
     ) {
       const deposited = row.amount;
       const noteId: unknown = row.extraInputs.midenNoteId;
-      const provider: unknown = row.extraInputs.provider;
+      const provider = BADGE_BRIDGE_PROVIDERS.find(item => item === row.extraInputs?.provider);
       const faucetId = row.faucetId;
-      if (typeof noteId !== 'string' || !faucetId || !['epoch', 'agglayer', 'usdcx'].includes(String(provider)))
-        continue;
+      if (typeof noteId !== 'string' || !faucetId || !provider) continue;
       const depositNote = noteKey(noteId);
       const claim = claimsByTransaction.get(transactionId)?.find(
         other =>
@@ -190,7 +207,14 @@ export function badgeCandidates(
             ?.some(note => compareAccountIds(note.faucetId, faucetId) && note.amount === row.amount)
       );
       const balance = claim ? consumedBalance(claim, faucetId) : undefined;
-      if (balance) result.push({ badge: 'first-deposit', transactionIds: [transactionId], balances: [balance] });
+      if (balance) {
+        result.push({
+          badge: 'first-deposit',
+          transactionIds: [transactionId],
+          balances: [balance],
+          bridgeProvider: provider
+        });
+      }
     }
     if (badges.includes('miniapp-explorer') && hasDeliveredShieldFunding(row)) {
       result.push({ badge: 'miniapp-explorer', transactionIds: [transactionId] });

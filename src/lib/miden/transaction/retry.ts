@@ -743,6 +743,8 @@ const writeRequeue = async (txId: string, plan: RequeuePlan, feeContext?: ClaimF
       // unauthorized failure, so a row that had exhausted its budget would behave
       // worse under Retry than an identical send the user initiated from scratch.
       dbTx.unauthorizedRetryUntil = undefined;
+      // And a fresh Guardian-history check window for a multi-device claim retry.
+      dbTx.claimedElsewhereCheckUntil = undefined;
       // And a fresh guardian backoff: the retry's first requeue waits its arm's base cooldown, not one the failed
       // attempts had doubled (#1223).
       dbTx.requeueStreak = undefined;
