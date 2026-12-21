@@ -2,7 +2,7 @@ import { signalBadgesChanged } from 'lib/backup/adopt-signal';
 import { isStored } from 'lib/miden/back/safe-storage';
 import { fetchFromStorage, inStorageTurn, putToStorage } from 'lib/miden/front/storage';
 
-import { ISSUABLE_BADGES } from './evidence';
+import { getIssuableBadges } from './evidence';
 import {
   BADGE_SEEN_STORAGE_KEY,
   BADGE_STORAGE_KEY,
@@ -16,7 +16,8 @@ import {
 export function hasUnreadBadges(awards: unknown, seen: unknown): boolean {
   if (!Array.isArray(seen)) return false;
   const viewed = readEarnedBadges(seen);
-  return readEarnedBadges(awards).some(id => ISSUABLE_BADGES.includes(id) && !viewed.includes(id));
+  const issuable = getIssuableBadges();
+  return readEarnedBadges(awards).some(id => issuable.includes(id) && !viewed.includes(id));
 }
 
 // An extension reset wipes storage in the service worker under this same turn and the page hears of it only
@@ -73,7 +74,8 @@ export async function markBadgesViewed(
     const rawSeen = await fetchFromStorage(BADGE_SEEN_STORAGE_KEY);
     if (!current()) return;
     const seen = readEarnedBadges(rawSeen);
-    const additions = visible.filter(id => ISSUABLE_BADGES.includes(id) && stored.includes(id));
+    const issuable = getIssuableBadges();
+    const additions = visible.filter(id => issuable.includes(id) && stored.includes(id));
     const merged = readEarnedBadges([...seen, ...additions]);
     if (Array.isArray(rawSeen) && merged.length === seen.length) return;
     if (!(await walletStillStored()) || !current()) return;

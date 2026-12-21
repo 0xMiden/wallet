@@ -18080,5 +18080,508 @@
         "content": "$4"
       }
     }
+  },
+  "burnerShieldSettings": {
+    "message": "Burner Shield 설정",
+    "englishSource": "Burner Shields"
+  },
+  "dismiss": {
+    "message": "닫기",
+    "englishSource": "Dismiss"
+  },
+  "reject": {
+    "message": "거부",
+    "englishSource": "Reject"
+  },
+  "shieldAllBurnersTitle": {
+    "message": "버너 ID 목록",
+    "englishSource": "Burner identities"
+  },
+  "shieldBurnAndRetire": {
+    "message": "회수 및 폐기",
+    "englishSource": "Burn & Retire"
+  },
+  "shieldBurnSweepButton": {
+    "message": "전액 회수",
+    "englishSource": "Burn & Sweep"
+  },
+  "shieldBurnSweepSubtitle": {
+    "message": "$site$ ($address$) 자산을 비공개 Miden으로 회수합니다",
+    "englishSource": "Sweep $site$ ($address$) back to private Miden",
+    "placeholders": {
+      "site": {
+        "content": "$1"
+      },
+      "address": {
+        "content": "$2"
+      }
+    }
+  },
+  "shieldBurnSweepTitle": {
+    "message": "Miden으로 회수 및 폐기",
+    "englishSource": "Burn & Sweep to Miden"
+  },
+  "shieldBurnerActive": {
+    "message": "활성",
+    "englishSource": "Active"
+  },
+  "shieldBurnerAddressLabel": {
+    "message": "EVM 주소",
+    "englishSource": "EVM Address"
+  },
+  "shieldBurnerEpochLabel": {
+    "message": "신원 슬롯",
+    "englishSource": "Identity slot"
+  },
+  "shieldBurnerRetired": {
+    "message": "폐기됨",
+    "englishSource": "Retired"
+  },
+  "shieldChainSelectAria": {
+    "message": "EVM 체인 선택",
+    "englishSource": "Select EVM chain"
+  },
+  "shieldClampAmountRequired": {
+    "message": "승인을 제한하려면 정확한 양수 USDC 수량을 입력하세요.",
+    "englishSource": "Enter a positive exact USDC amount to clamp approval."
+  },
+  "shieldClampDecimalsUnavailable": {
+    "message": "토큰 소수점 정보를 불러올 수 없어 한도 제한을 사용할 수 없습니다.",
+    "englishSource": "Token decimals unavailable; clamp disabled for this approval."
+  },
+  "shieldClampInputPlaceholder": {
+    "message": "정확한 한도",
+    "englishSource": "Exact limit"
+  },
+  "shieldClampToExact": {
+    "message": "정확한 수량으로 제한",
+    "englishSource": "Clamp to exact"
+  },
+  "shieldClampedBadge": {
+    "message": "제한됨",
+    "englishSource": "Clamped"
+  },
+  "shieldConfirmExpired": {
+    "message": "이 Burner Shield 확인 요청이 만료되었거나 이미 처리되었습니다.",
+    "englishSource": "This Burner Shield confirmation expired or was already resolved."
+  },
+  "shieldConfirmKindMessage": {
+    "message": "메시지 서명",
+    "englishSource": "Sign message"
+  },
+  "shieldConfirmKindTx": {
+    "message": "트랜잭션",
+    "englishSource": "Transaction"
+  },
+  "shieldConfirmKindTypedData": {
+    "message": "구조화 데이터 서명",
+    "englishSource": "Sign typed data"
+  },
+  "shieldConnectAction": {
+    "message": "Burner Shield",
+    "englishSource": "Burner Shield"
+  },
+  "shieldConnectZeroFeeCta": {
+    "message": "$0 · Shield 연결",
+    "englishSource": "$0 · Connect Shield"
+  },
+  "shieldDirtyApprovalsDescription": {
+    "message": "이 버너에 이전 세션의 활성 토큰 승인 $count$건이 남아 있습니다. 새 버너로 교체하거나 먼저 철회하세요.",
+    "englishSource": "This burner has $count$ active token approvals from past sessions. Rotate to a fresh burner or revoke existing approvals first.",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "shieldDirtyApprovalsTitle": {
+    "message": "활성 토큰 승인 감지됨",
+    "englishSource": "Active approvals detected"
+  },
+  "shieldDisconnectAction": {
+    "message": "Shield 종료",
+    "englishSource": "Exit Shield"
+  },
+  "shieldExploreZonePublic": {
+    "message": "공개 EVM",
+    "englishSource": "Public EVM"
+  },
+  "shieldFeeGuarantee": {
+    "message": "예상 수수료 $fee$ (최대 $cap$)",
+    "englishSource": "Est. fee $fee$ (max $cap$ cap)",
+    "placeholders": {
+      "fee": {
+        "content": "$1"
+      },
+      "cap": {
+        "content": "$2"
+      }
+    }
+  },
+  "shieldFeeZeroOnRevert": {
+    "message": "트랜잭션 실패 시 수수료 없음",
+    "englishSource": "Zero fee charged if transaction reverts"
+  },
+  "shieldFundAmountLabel": {
+    "message": "충전할 금액",
+    "englishSource": "Amount to fund"
+  },
+  "shieldFundAmountPlaceholder": {
+    "message": "0.00",
+    "englishSource": "0.00"
+  },
+  "shieldFundAvailableUncapped": {
+    "message": "사용 가능: $amount$ USDC",
+    "englishSource": "Available: $amount$ USDC",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      }
+    }
+  },
+  "shieldFundButton": {
+    "message": "충전",
+    "englishSource": "Fund"
+  },
+  "shieldFundFailed": {
+    "message": "충전에 실패했습니다",
+    "englishSource": "Funding failed"
+  },
+  "shieldFundFeeUnavailable": {
+    "message": "실시간 네트워크 수수료 추정을 불러오지 못했습니다.",
+    "englishSource": "Could not load live network fee estimate."
+  },
+  "shieldFundFirstButton": {
+    "message": "먼저 충전",
+    "englishSource": "Fund First"
+  },
+  "shieldFundGaslessNote": {
+    "message": "가스리스 릴레이 활성화됨: 네이티브 ETH 없이 버너 USDC로 EVM 수수료를 지불합니다.",
+    "englishSource": "Gasless relay enabled: EVM transaction fees are paid from burner USDC without needing native ETH gas."
+  },
+  "shieldFundInsufficientBalance": {
+    "message": "이 금액을 충전할 사용 가능한 Miden 잔액이 부족합니다.",
+    "englishSource": "Insufficient available Miden balance for this funding amount."
+  },
+  "shieldFundNoMidenUsdc": {
+    "message": "이 계정에서 사용 가능한 Miden USDCx 잔액을 찾을 수 없습니다.",
+    "englishSource": "No available Miden USDCx balance found for this account."
+  },
+  "shieldFundRouteUnavailable": {
+    "message": "대상 체인으로 연결된 활성 충전 경로가 없습니다.",
+    "englishSource": "No active funding route available for this destination chain."
+  },
+  "shieldFundSubmit": {
+    "message": "버너 충전하기",
+    "englishSource": "Fund Burner"
+  },
+  "shieldFundSubmitted": {
+    "message": "Miden Transit으로 충전 요청을 전송했습니다",
+    "englishSource": "Funding submitted to Miden Transit"
+  },
+  "shieldFundSubmitting": {
+    "message": "브릿징 중...",
+    "englishSource": "Bridging..."
+  },
+  "shieldFundSubtitle": {
+    "message": "비공개 Miden 자금을 $chain$ ($address$)로 전송",
+    "englishSource": "Send private Miden funds to $chain$ ($address$)",
+    "placeholders": {
+      "chain": {
+        "content": "$1"
+      },
+      "address": {
+        "content": "$2"
+      }
+    }
+  },
+  "shieldFundTitle": {
+    "message": "Burner Shield 충전",
+    "englishSource": "Fund Burner Shield"
+  },
+  "shieldIdleAlertText": {
+    "message": "$site$에 $amount$ USDC가 24시간 이상 미사용 상태입니다",
+    "englishSource": "$amount$ USDC idle on $site$ (24h+)",
+    "placeholders": {
+      "amount": {
+        "content": "$1"
+      },
+      "site": {
+        "content": "$2"
+      }
+    }
+  },
+  "shieldInventoryChain": {
+    "message": "체인",
+    "englishSource": "Chain"
+  },
+  "shieldLimitedSimulationWarning": {
+    "message": "제한된 시뮬레이션: 이 호출의 전체 상태 변경 내역을 확인할 수 없습니다.",
+    "englishSource": "Limited simulation: full state diff unavailable for this call."
+  },
+  "shieldMessagePreviewLabel": {
+    "message": "서명할 메시지",
+    "englishSource": "Message to sign"
+  },
+  "shieldModeGroupLabel": {
+    "message": "버너 ID 모드",
+    "englishSource": "Burner identity mode"
+  },
+  "shieldModeOneShot": {
+    "message": "일회성",
+    "englishSource": "One-Shot"
+  },
+  "shieldModeSticky": {
+    "message": "고정",
+    "englishSource": "Sticky"
+  },
+  "shieldNftAllApprovalDesc": {
+    "message": "$spender$에게 $token$ 컬렉션의 모든 NFT를 전송할 권한을 부여합니다.",
+    "englishSource": "Grants $spender$ permission to transfer all NFTs in collection $token$.",
+    "placeholders": {
+      "spender": {
+        "content": "$1"
+      },
+      "token": {
+        "content": "$2"
+      }
+    }
+  },
+  "shieldNftAllApprovalTitle": {
+    "message": "주의: 컬렉션 전체 NFT 승인",
+    "englishSource": "Collection-wide NFT approval warning"
+  },
+  "shieldNoBurnersDescription": {
+    "message": "일회용 Burner Shield로 사이트별 활동을 격리해 어떤 EVM dApp에도 연결하세요.",
+    "englishSource": "Connect to any EVM dApp with a disposable Burner Shield to isolate activity per site."
+  },
+  "shieldNoBurnersTitle": {
+    "message": "Burner Shield가 아직 없습니다",
+    "englishSource": "No Burner Shields yet"
+  },
+  "shieldPermit2ApprovalDesc": {
+    "message": "Permit2는 $spender$가 오프체인 서명이나 허용을 통해 $token$을 사용하도록 승인합니다.",
+    "englishSource": "Permit2 authorizes $spender$ to spend $token$ via off-chain allowance or signature.",
+    "placeholders": {
+      "spender": {
+        "content": "$1"
+      },
+      "token": {
+        "content": "$2"
+      }
+    }
+  },
+  "shieldPermit2ApprovalTitle": {
+    "message": "주의: Permit2 승인",
+    "englishSource": "Permit2 approval warning"
+  },
+  "shieldPrivateTabHint": {
+    "message": "보호됨 · $0 즉시 EVM 버너",
+    "englishSource": "Shielded · $0 instant EVM burner"
+  },
+  "shieldRecoveryBatchHint": {
+    "message": "$chain$에서 $sites$ × $epochs$ 슬롯 스캔",
+    "englishSource": "Scan $sites$ x $epochs$ slots on $chain$",
+    "placeholders": {
+      "sites": {
+        "content": "$1"
+      },
+      "epochs": {
+        "content": "$2"
+      },
+      "chain": {
+        "content": "$3"
+      }
+    }
+  },
+  "shieldRecoveryDescription": {
+    "message": "복구 문구에서 결정론적으로 파생된 사이트별 EVM 버너 슬롯을 스캔합니다.",
+    "englishSource": "Deterministically scan derived per-site EVM burner slots from your recovery phrase."
+  },
+  "shieldRecoveryScanButton": {
+    "message": "복구 스캔",
+    "englishSource": "Scan Recovery"
+  },
+  "shieldRecoveryScanFailed": {
+    "message": "파생 슬롯을 스캔하지 못했습니다. RPC 연결을 확인하고 다시 시도하세요.",
+    "englishSource": "Could not scan derived slots. Check RPC connection and retry."
+  },
+  "shieldRecoveryScanMore": {
+    "message": "다음 $count$개 스캔",
+    "englishSource": "Scan Next $count$",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "shieldRecoveryScannedSummary": {
+    "message": "$scanned$개 슬롯 스캔 완료, $found$개 잔액 보유/활성 슬롯 발견",
+    "englishSource": "Scanned $scanned$ slots, found $found$ funded/active",
+    "placeholders": {
+      "scanned": {
+        "content": "$1"
+      },
+      "found": {
+        "content": "$2"
+      }
+    }
+  },
+  "shieldRecoveryScanning": {
+    "message": "스캔 중...",
+    "englishSource": "Scanning..."
+  },
+  "shieldRecoveryTitle": {
+    "message": "Burner Shield 복구",
+    "englishSource": "Recover Burner Shields"
+  },
+  "shieldRetiredButton": {
+    "message": "Burner Shields",
+    "englishSource": "Burner Shields"
+  },
+  "shieldRetryScan": {
+    "message": "스캔 재시도",
+    "englishSource": "Retry scan"
+  },
+  "shieldRevokeAndFund": {
+    "message": "철회 후 충전",
+    "englishSource": "Revoke & Fund"
+  },
+  "shieldRotateButton": {
+    "message": "교체",
+    "englishSource": "Rotate"
+  },
+  "shieldRotateToCleanBurner": {
+    "message": "새 버너로 교체",
+    "englishSource": "Rotate to clean burner"
+  },
+  "shieldScanningInventory": {
+    "message": "버너 잔액 스캔 중...",
+    "englishSource": "Scanning burner balances..."
+  },
+  "shieldSidePanelBarAria": {
+    "message": "활성 탭 Burner Shield 제어",
+    "englishSource": "Burner Shield active tab control"
+  },
+  "shieldSimulationFailed": {
+    "message": "실패 가능성",
+    "englishSource": "May revert"
+  },
+  "shieldSimulationNoBalanceChange": {
+    "message": "토큰 잔액 변동이 감지되지 않았습니다",
+    "englishSource": "No token balance changes detected"
+  },
+  "shieldSimulationSuccess": {
+    "message": "시뮬레이션 성공",
+    "englishSource": "Simulation OK"
+  },
+  "shieldSimulationTitle": {
+    "message": "트랜잭션 시뮬레이션",
+    "englishSource": "Transaction simulation"
+  },
+  "shieldSimulationUnavailable": {
+    "message": "시뮬레이션 추적을 사용할 수 없습니다",
+    "englishSource": "Simulation trace unavailable"
+  },
+  "shieldSimulationUnavailableShort": {
+    "message": "사용 불가",
+    "englishSource": "Unavailable"
+  },
+  "shieldSiteEpochLabel": {
+    "message": "사이트 $site$ · 에포크 $epoch$",
+    "englishSource": "Site $site$ · Epoch $epoch$",
+    "placeholders": {
+      "site": {
+        "content": "$1"
+      },
+      "epoch": {
+        "content": "$2"
+      }
+    }
+  },
+  "shieldSweepAction": {
+    "message": "회수",
+    "englishSource": "Sweep"
+  },
+  "shieldSweepAndRotate": {
+    "message": "회수 후 교체",
+    "englishSource": "Sweep & Rotate"
+  },
+  "shieldSweepIlliquidBlocked": {
+    "message": "폐기하기 전에 NFT/LP 자산을 이동하거나 보관 예외를 확인하세요.",
+    "englishSource": "Transfer NFT/LP assets or confirm the archive override before retiring."
+  },
+  "shieldSweepIlliquidConfirmCheck": {
+    "message": "이 버너를 폐기된 Shield로 이동 (나중에 복구 가능)",
+    "englishSource": "Move this burner to Retired Shields anyway (I can recover these later)"
+  },
+  "shieldSweepIlliquidDesc": {
+    "message": "USDC로 자동 스왑할 수 없는 NFT $nfts$개와 LP 포지션 $lps$개가 감지되었습니다.",
+    "englishSource": "Detected $nfts$ NFT(s) and $lps$ LP position(s) that cannot auto-swap to USDC.",
+    "placeholders": {
+      "nfts": {
+        "content": "$1"
+      },
+      "lps": {
+        "content": "$2"
+      }
+    }
+  },
+  "shieldSweepIlliquidTitle": {
+    "message": "NFT / LP 안전 확인",
+    "englishSource": "NFT / LP safety gate"
+  },
+  "shieldSweepScanFailed": {
+    "message": "버너 잔액을 스캔하지 못했습니다. 연결을 확인하고 다시 시도하세요.",
+    "englishSource": "Could not scan burner balances. Check connection and retry."
+  },
+  "shieldSweepToMiden": {
+    "message": "Miden으로 회수",
+    "englishSource": "Sweep to Miden"
+  },
+  "shieldSweepUnswappedDesc": {
+    "message": "스왑되지 않은 ERC-20 토큰 잔액 $tokens$건이 감지되었습니다. 직접 전송하거나 예외 확인 후 USDC를 회수하세요.",
+    "englishSource": "Detected $tokens$ unswapped ERC-20 token balance(s). Transfer manually or confirm archive override to sweep USDC.",
+    "placeholders": {
+      "tokens": {
+        "content": "$1"
+      }
+    }
+  },
+  "shieldTypedDataPreviewLabel": {
+    "message": "구조화 데이터 페이로드",
+    "englishSource": "Typed data payload"
+  },
+  "shieldUnlimitedApprovalDesc": {
+    "message": "토큰 $token$이 $spender$에게 무제한 사용 권한을 부여합니다. 정확한 수량으로 제한하세요.",
+    "englishSource": "Token $token$ grants unlimited spend to $spender$. Clamp to an exact amount.",
+    "placeholders": {
+      "token": {
+        "content": "$1"
+      },
+      "spender": {
+        "content": "$2"
+      }
+    }
+  },
+  "shieldUnlimitedApprovalTitle": {
+    "message": "주의: 무제한 토큰 승인",
+    "englishSource": "Unlimited approval warning"
+  },
+  "shieldZonePrivateLabel": {
+    "message": "비공개 구역",
+    "englishSource": "Private Zone"
+  },
+  "shieldZonePrivateShort": {
+    "message": "비공개",
+    "englishSource": "Private"
+  },
+  "shieldZonePublicLabel": {
+    "message": "공개 버너",
+    "englishSource": "Public Burner"
+  },
+  "shieldZonePublicShort": {
+    "message": "공개",
+    "englishSource": "Public"
   }
 }

@@ -92,6 +92,15 @@ jest.mock('lib/swr', () => ({
   useRetryableSWR: jest.fn()
 }));
 
+let mockBurnerShieldEnabled = false;
+jest.mock('lib/remote-config/use-feature-availability', () => ({
+  useBurnerShieldEnabled: () => mockBurnerShieldEnabled
+}));
+jest.mock('app/components/shield/ShieldConfirmSheet', () => ({
+  ShieldConfirmStandalone: ({ confirmId }: { confirmId: string }) => (
+    <div data-testid="shield-confirm-standalone">{confirmId}</div>
+  )
+}));
 jest.mock('lib/woozie', () => ({
   useLocation: jest.fn()
 }));
@@ -1953,5 +1962,22 @@ describe('ConfirmPage opaque signature', () => {
     // The Alert mock (top of file) renders its `description`; `t` echoes keys.
     expect(screen.getByText('opaqueSignatureWarning')).toBeInTheDocument();
     expect(screen.getByText('opaqueSignatureNotATransaction')).toBeInTheDocument();
+  });
+
+  it('ignores shieldConfirm query param when burnerShield is disabled and renders standalone sheet when enabled', () => {
+    mockBurnerShieldEnabled = false;
+    (useLocation as jest.Mock).mockReturnValue({ search: '?id=req-1&shieldConfirm=cfm-1' });
+    setPayload({ type: 'sign', kind: 'word', payload: b64('w'), ...baseFields() });
+    const { rerender } = render(<ConfirmPage />);
+    expect(screen.queryByTestId('shield-confirm-standalone')).toBeNull();
+    expect(screen.getByText('opaqueSignatureWarning')).toBeInTheDocument();
+
+    mockBurnerShieldEnabled = true;
+    try {
+      rerender(<ConfirmPage />);
+      expect(screen.getByTestId('shield-confirm-standalone')).toHaveTextContent('cfm-1');
+    } finally {
+      mockBurnerShieldEnabled = false;
+    }
   });
 });

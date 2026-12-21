@@ -6,6 +6,7 @@ import { PrivateDataPermission } from '@miden-sdk/miden-wallet-adapter-base';
 import classNames from 'clsx';
 import { useTranslation } from 'react-i18next';
 
+import { ShieldConfirmStandalone } from 'app/components/shield/ShieldConfirmSheet';
 import ErrorBoundary from 'app/ErrorBoundary';
 import { useApprovalPrompt } from 'app/hooks/useDappApprovalTelemetry';
 import ContentContainer from 'app/layouts/ContentContainer';
@@ -20,6 +21,7 @@ import { Spinner } from 'components/ui/Spinner';
 import { useAccount, useMidenContext } from 'lib/miden/front';
 import { parseSerializedSpendingLimitAssessment } from 'lib/miden/spending-limits/types';
 import { MidenDAppPayload } from 'lib/miden/types';
+import { useBurnerShieldEnabled } from 'lib/remote-config/use-feature-availability';
 import { isDelegateProofEnabled } from 'lib/settings/helpers';
 import { WalletAccount } from 'lib/shared/types';
 import { useRetryableSWR } from 'lib/swr';
@@ -48,6 +50,19 @@ import {
 import { ConfirmPageSelectors } from './ConfirmPage.selectors';
 import { IconName } from './icons/v2';
 
+const ConfirmRouteBody: FC = () => {
+  const loc = useLocation();
+  const burnerShieldEnabled = useBurnerShieldEnabled();
+  const shieldConfirmId = useMemo(
+    () => (burnerShieldEnabled ? new URLSearchParams(loc.search).get('shieldConfirm') : null),
+    [burnerShieldEnabled, loc.search]
+  );
+  if (burnerShieldEnabled && shieldConfirmId) {
+    return <ShieldConfirmStandalone confirmId={shieldConfirmId} />;
+  }
+  return <ConfirmDAppForm />;
+};
+
 const ConfirmPage: FC = () => {
   const { t } = useTranslation();
   const { ready } = useMidenContext();
@@ -68,7 +83,7 @@ const ConfirmPage: FC = () => {
                 </div>
               }
             >
-              <ConfirmDAppForm />
+              <ConfirmRouteBody />
             </Suspense>
           </ErrorBoundary>
         </ContentContainer>

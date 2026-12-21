@@ -1,7 +1,7 @@
 import type { BalanceRequirement } from 'lib/miden/balance-snapshot';
 import type { ITransaction } from 'lib/miden/db/types';
 
-import { badgeCandidates, ISSUABLE_BADGES, witnessFromCandidate, type BadgeCandidate } from './evidence';
+import { badgeCandidates, getIssuableBadges, witnessFromCandidate, type BadgeCandidate } from './evidence';
 import { hasAnyBadgeWitness, readEarnedBadges, type BadgeId, type BadgeWitness } from './types';
 
 export interface BadgeIssuanceSource {
@@ -78,7 +78,7 @@ export function createBadgeIssuer(source: BadgeIssuanceSource) {
         const current = () => isCurrent(fingerprint);
         if (!current() || !source.canVerify()) continue;
         const earned = readEarnedBadges(await source.readAwards());
-        const wanted = ISSUABLE_BADGES.filter(badge => !earned.includes(badge));
+        const wanted = getIssuableBadges().filter(badge => !earned.includes(badge));
         if (!wanted.length) {
           awaitingBalance = false;
           continue;

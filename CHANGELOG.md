@@ -2,6 +2,7 @@
 
 ## 1.19.7 (TBD)
 
+- [FEAT][all] Add Burner Shield UI components, Side Panel bar, inline confirmations, Settings view, locale strings, and Playwright E2E coverage, strictly gated with zero UI trace unless `features.burnerShield` is `true` (#2658).
 - [FIX][all] Check Guardian history when a removable claim (including swap settlement) fails proposal creation because its note was already consumed, removing the row only when another device of the account claimed it.
 - [FIX][all] Attach closed-enum diagnostics when a transaction stops before submit for an unreadable chain tip (`proof_freshness_unknown`) or a stale proof (`stale_proof`), including across the extension offscreen boundary, without sending raw error text, block numbers, exact durations, or identifiers.
 - [FEAT][all] Add fail-closed `features.burnerShield` remote-config switch, disabled by default (#2658).

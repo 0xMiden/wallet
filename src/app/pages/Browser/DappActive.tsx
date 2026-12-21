@@ -18,10 +18,13 @@ import React, { type FC, type Ref, useCallback, useEffect, useLayoutEffect, useM
 import { useTranslation } from 'react-i18next';
 
 import { InAppBrowser } from '@miden/dapp-browser';
+import { PublicBurnerSubBar } from 'app/components/shield/PublicBurnerSubBar';
 import { useDappBrowser, useHideForegroundDappWhileOpen } from 'app/providers/DappBrowserProvider';
 import { createDappSession } from 'lib/dapp-browser';
 import { getSnapshot } from 'lib/dapp-browser/snapshot-store';
+import { useShieldTabState } from 'lib/miden/front/use-shield';
 import { useMobileBackHandler } from 'lib/mobile/useMobileBackHandler';
+import { useBurnerShieldEnabled } from 'lib/remote-config/use-feature-availability';
 import { useUserVisibleError } from 'lib/telemetry/use-user-visible-error';
 
 import { CapsuleBar } from './CapsuleBar';
@@ -58,6 +61,8 @@ export const DappActive: FC<DappActiveProps> = ({ capsuleRef }) => {
   const { t } = useTranslation();
   const slotRef = useRef<HTMLDivElement>(null);
   const [actionsOpen, setActionsOpen] = useState(false);
+  const [shieldDrawerOpen, setShieldDrawerOpen] = useState(false);
+  const burnerShieldEnabled = useBurnerShieldEnabled();
 
   // PR-6: read this session's full state so we can surface error and
   // cold-load overlays.
@@ -67,6 +72,9 @@ export const DappActive: FC<DappActiveProps> = ({ capsuleRef }) => {
   );
   const hiddenHost = sessionState?.policyResolved === false || sessionState?.presentation === 'fullscreen';
   const surfaceRef = useRef<HTMLDivElement>(null);
+  const { actions: shieldActions, state: shieldState } = useShieldTabState({ isSidePanel: false });
+  const isPublicZone =
+    burnerShieldEnabled && Boolean(session && shieldState.origin === session.origin && shieldState.zone === 'public');
   useLayoutEffect(() => {
     const surface = surfaceRef.current;
     if (!surface) return;
@@ -113,7 +121,7 @@ export const DappActive: FC<DappActiveProps> = ({ capsuleRef }) => {
     });
   }, [session, close, open]);
 
-  useHideForegroundDappWhileOpen(actionsOpen);
+  useHideForegroundDappWhileOpen(actionsOpen || (burnerShieldEnabled && shieldDrawerOpen));
 
   // Drive the provider's slotRect via a ResizeObserver on the slot div.
   //
@@ -275,19 +283,52 @@ export const DappActive: FC<DappActiveProps> = ({ capsuleRef }) => {
       aria-hidden={hiddenHost || undefined}
       style={hiddenHost ? { position: 'absolute', inset: 0, visibility: 'hidden', pointerEvents: 'none' } : undefined}
     >
-      <CapsuleBar
-        ref={capsuleRef}
-        session={session}
-        onClose={() => void close()}
-        onReload={handleReload}
-        onMinimize={() => void park()}
-        // PR-5: card switcher access from the capsule.
-        onOpenSwitcher={openSwitcher}
-        tabsCount={sessionStates.length}
-        onOpenActions={() => setActionsOpen(true)}
-      />
+      {burnerShieldEnabled ? (
+        <div ref={capsuleRef as React.Ref<HTMLDivElement>} className="shrink-0">
+          <CapsuleBar
+            session={session}
+            onClose={() => void close()}
+            onReload={handleReload}
+            onMinimize={() => void park()}
+            // PR-5: card switcher access from the capsule.
+            onOpenSwitcher={openSwitcher}
+            tabsCount={sessionStates.length}
+            onOpenActions={() => setActionsOpen(true)}
+          />
+          <PublicBurnerSubBar session={session} onDrawerOpenChange={setShieldDrawerOpen} />
+        </div>
+      ) : (
+        <CapsuleBar
+          ref={capsuleRef}
+          session={session}
+          onClose={() => void close()}
+          onReload={handleReload}
+          onMinimize={() => void park()}
+          // PR-5: card switcher access from the capsule.
+          onOpenSwitcher={openSwitcher}
+          tabsCount={sessionStates.length}
+          onOpenActions={() => setActionsOpen(true)}
+        />
+      )}
 
-      <DappActionsSheet session={session} open={actionsOpen} onOpenChange={setActionsOpen} onReopen={handleReopen} />
+      <DappActionsSheet
+        session={session}
+        open={actionsOpen}
+        onOpenChange={setActionsOpen}
+        onReopen={handleReopen}
+        shieldActive={isPublicZone}
+        onToggleShield={
+          burnerShieldEnabled
+            ? () => {
+                if (isPublicZone) {
+                  void shieldActions.disconnectTab(session.origin);
+                } else {
+                  void shieldActions.connectTab(session.origin);
+                }
+              }
+            : undefined
+        }
+      />
 
       {/* No spacer needed — the CapsuleBar above renders in flow (it is
           not position:fixed), so the slot below starts right under it. */}

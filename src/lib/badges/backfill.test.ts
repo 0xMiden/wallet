@@ -4,6 +4,12 @@ import { backfillWalletBadges, badgesFromHistory, type BadgeBackfillSource } fro
 import { ISSUABLE_BADGES } from './evidence';
 import type { BadgeId } from './types';
 
+let mockBurnerShieldEnabled = true;
+jest.mock('lib/remote-config/values', () => ({
+  ...jest.requireActual<typeof import('lib/remote-config/values')>('lib/remote-config/values'),
+  isBurnerShieldEnabled: () => mockBurnerShieldEnabled
+}));
+
 const CANONICAL_FAUCETS = [
   {
     hex: '0x817edea77acc5d71616e493afecea3',
@@ -285,6 +291,7 @@ function source(earned: BadgeId[] = []): BadgeBackfillSource {
 }
 
 it('reads saved awards before history and queries only missing tasks', async () => {
+  mockBurnerShieldEnabled = true;
   const testSource = source(['first-deposit']);
   testSource.readTransactions = jest.fn(async wanted => {
     expect(testSource.readAwards).toHaveBeenCalledTimes(1);
@@ -293,6 +300,32 @@ it('reads saved awards before history and queries only missing tasks', async () 
   });
   await backfillWalletBadges(testSource);
   expect(testSource.mergeAwards).toHaveBeenCalledWith(['first-send'], testSource.isCurrent);
+});
+
+it('omits miniapp-explorer from backfill when burnerShield is disabled', async () => {
+  mockBurnerShieldEnabled = false;
+  try {
+    expect(
+      badgesFromHistory(
+        [
+          row({
+            type: 'bridged-send',
+            extraInputs: { provider: 'near-intents', shieldFunding: true, oneClick: { phase: 'delivered' } }
+          })
+        ],
+        ['account-a'],
+        ['miniapp-explorer']
+      )
+    ).toEqual([]);
+    const testSource = source(['first-deposit']);
+    testSource.readTransactions = jest.fn(async wanted => {
+      expect(wanted).toEqual(['first-send', 'first-swap']);
+      return [row()];
+    });
+    await backfillWalletBadges(testSource);
+  } finally {
+    mockBurnerShieldEnabled = true;
+  }
 });
 
 it('does not scan history when all available awards are saved', async () => {

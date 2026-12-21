@@ -15,10 +15,12 @@ import React, { type FC, useState } from 'react';
 import { motion } from 'framer-motion';
 import { useTranslation } from 'react-i18next';
 
+import { SHIELD_ZONE_THEME } from 'app/components/shield/ShieldZoneStyles';
 import { useExploreMotion } from 'lib/animation';
 import { type ExploreItem } from 'lib/dapp-browser';
 import { EXPLORE_FILTERS, getExploreCategoryGroup } from 'lib/dapp-browser/explore-catalog';
 import { hapticLight } from 'lib/mobile/haptics';
+import { useBurnerShieldEnabled } from 'lib/remote-config/use-feature-availability';
 import { cn } from 'lib/ui/util';
 
 import { AppIcon, AppName, appTint, isRemoteIconUrl } from './AppIcon';
@@ -67,6 +69,8 @@ export const FeaturedCard: FC<FeaturedCardProps> = ({ item, headline, onOpen, lo
   const brand = item.brandColor ?? appTint(item.url);
   const group = getExploreCategoryGroup(item.category);
   const categoryKey = EXPLORE_FILTERS.find(filter => filter.id === group)?.labelKey;
+  const burnerShieldEnabled = useBurnerShieldEnabled();
+  const showPublicZoneBadge = burnerShieldEnabled && item.zone === 'public';
 
   if (look === 'store') {
     return (
@@ -103,7 +107,14 @@ export const FeaturedCard: FC<FeaturedCardProps> = ({ item, headline, onOpen, lo
               className="absolute -top-6.5 -right-5.5 size-42.5 -rotate-12 rounded-[28px] object-cover shadow-raised"
             />
           )}
-          {categoryKey && <CategoryPill className="absolute top-3 left-3">{t(categoryKey)}</CategoryPill>}
+          {showPublicZoneBadge ? (
+            <span className="absolute top-3 left-3 flex items-center gap-1.5">
+              {categoryKey && <CategoryPill>{t(categoryKey)}</CategoryPill>}
+              <span className={SHIELD_ZONE_THEME.public.badgeClass}>{t('shieldExploreZonePublic')}</span>
+            </span>
+          ) : (
+            categoryKey && <CategoryPill className="absolute top-3 left-3">{t(categoryKey)}</CategoryPill>
+          )}
         </span>
         <span className="flex flex-1 flex-col px-4 pt-3.5 pb-4.5">
           <span className="flex items-center gap-2">
@@ -155,7 +166,14 @@ export const FeaturedCard: FC<FeaturedCardProps> = ({ item, headline, onOpen, lo
       {/* A scrim from the top of the art, so the headline reads over the logo on any brand color. */}
       <span aria-hidden="true" className="absolute inset-0 bg-linear-to-b from-pure-black/50 to-transparent to-55%" />
       <span className="relative px-4.5 pt-4.5">
-        {categoryKey && <CategoryPill>{t(categoryKey)}</CategoryPill>}
+        {showPublicZoneBadge ? (
+          <span className="flex items-center gap-1.5">
+            {categoryKey && <CategoryPill>{t(categoryKey)}</CategoryPill>}
+            <span className={SHIELD_ZONE_THEME.public.badgeClass}>{t('shieldExploreZonePublic')}</span>
+          </span>
+        ) : (
+          categoryKey && <CategoryPill>{t(categoryKey)}</CategoryPill>
+        )}
         <span className="mt-2.5 line-clamp-4 block max-w-65 text-hero-name font-extrabold text-balance">
           {headline ?? item.tagline}
         </span>

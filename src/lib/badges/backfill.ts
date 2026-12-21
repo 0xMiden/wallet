@@ -1,7 +1,8 @@
 import { compareAccountIds } from 'lib/miden/activity/utils';
 import { ITransactionStatus, type ITransaction } from 'lib/miden/db/types';
+import { isBurnerShieldEnabled } from 'lib/remote-config/values';
 
-import { BADGE_EVIDENCE_TYPES, hasDeliveredShieldFunding, ISSUABLE_BADGES } from './evidence';
+import { BADGE_EVIDENCE_TYPES, getIssuableBadges, hasDeliveredShieldFunding } from './evidence';
 import {
   BADGE_BRIDGE_PROVIDERS,
   hasAnyBadgeWitness,
@@ -124,7 +125,7 @@ function evaluateRowForBadge(
       return { qualified: true, witness };
     }
     case 'miniapp-explorer': {
-      if (!hasDeliveredShieldFunding(row)) return { qualified: false };
+      if (!isBurnerShieldEnabled() || !hasDeliveredShieldFunding(row)) return { qualified: false };
       if (!buildWitness) return { qualified: true, witness: null };
       const txId = normalizeBadgeTxId(row.transactionId);
       return { qualified: true, witness: txId ? { transactionIds: [txId], verifiedAt: now } : null };
@@ -187,7 +188,7 @@ export interface BadgeBackfillSource {
 /** Read the saved awards first. Read history only for badges that are still missing. */
 export async function backfillWalletBadges(source: BadgeBackfillSource): Promise<void> {
   const earned = readEarnedBadges(await source.readAwards());
-  const wanted = ISSUABLE_BADGES.filter(badge => !earned.includes(badge));
+  const wanted = getIssuableBadges().filter(badge => !earned.includes(badge));
   if (!wanted.length || !source.isCurrent()) return;
   const rows = await source.readTransactions(wanted);
   if (!source.isCurrent()) return;

@@ -10,6 +10,7 @@ import BootAnimation from 'app/a11y/BootAnimation';
 import DisableOutlinesForClick from 'app/a11y/DisableOutlinesForClick';
 import RootSuspenseFallback from 'app/a11y/RootSuspenseFallback';
 import { BackgroundLockCover } from 'app/BackgroundLockCover';
+import { SidePanelShieldBar } from 'app/components/shield/SidePanelShieldBar';
 import { AppEnvProvider, WindowType } from 'app/env';
 import ErrorBoundary from 'app/ErrorBoundary';
 import { ExternalPageFailedNotice } from 'app/ExternalPageFailedNotice';
@@ -31,6 +32,7 @@ import { ExtensionMessageListener } from 'components/ConnectivityIssueBanner';
 import { MidenProvider, request } from 'lib/miden/front';
 import { isDesktop as checkIsDesktop, isExtension, isMobile as checkIsMobile } from 'lib/platform';
 import { PropsWithChildren } from 'lib/props-with-children';
+import { useBurnerShieldEnabled } from 'lib/remote-config/use-feature-availability';
 import { WalletMessageType } from 'lib/shared/types';
 import { clearLegacyAnalyticsStorage } from 'lib/telemetry';
 // Deep import: the barrel deliberately does not re-export `crash`, so that
@@ -157,7 +159,13 @@ const App: FC<AppProps> = ({ env }) => {
                                 <Suspense fallback={null}>
                                   <BadgeEarnedSheet />
                                 </Suspense>
-                                <PageRouter />
+                                {env.windowType === WindowType.SidePanel ? (
+                                  <SidePanelShell>
+                                    <PageRouter />
+                                  </SidePanelShell>
+                                ) : (
+                                  <PageRouter />
+                                )}
                               </UpdateNotificationProvider>
                             )}
                           </WalletSurfaceGate>
@@ -182,6 +190,17 @@ const DesktopDappHandler = React.lazy(() => import('lib/desktop/DesktopDappHandl
 const DesktopDappConfirmationModal = React.lazy(() =>
   import('lib/desktop/DesktopDappConfirmationModal').then(m => ({ default: m.DesktopDappConfirmationModal }))
 );
+
+const SidePanelShell: FC<PropsWithChildren> = ({ children }) => {
+  const burnerShieldEnabled = useBurnerShieldEnabled();
+  if (!burnerShieldEnabled) return <>{children}</>;
+  return (
+    <div className="flex h-full min-h-0 flex-col">
+      <SidePanelShieldBar />
+      <div className="relative min-h-0 flex-1 overflow-hidden">{children}</div>
+    </div>
+  );
+};
 
 const AppProvider: FC<AppProps> = ({ children, env }) => {
   console.log('[AppProvider] Rendering, isMobile:', checkIsMobile(), 'isDesktop:', checkIsDesktop());

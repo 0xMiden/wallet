@@ -6,6 +6,7 @@ import firstSwapArt from 'app/misc/badges/first-swap.png';
 import miniappExplorerArt from 'app/misc/badges/miniapp-explorer.png';
 import recoveryCheckedArt from 'app/misc/badges/recovery-checked.png';
 import type { BadgeId } from 'lib/badges/types';
+import { isBurnerShieldEnabled } from 'lib/remote-config/values';
 
 export interface BadgeDefinition {
   id: BadgeId;
@@ -49,7 +50,7 @@ export const BADGE_CATALOG: readonly BadgeDefinition[] = [
   },
   {
     id: 'miniapp-explorer',
-    available: true,
+    available: false,
     titleI18nKey: 'badgeMiniappExplorer',
     descriptionI18nKey: 'badgeMiniappExplorerDescription',
     icon: IconName.ProfileApps,
@@ -72,3 +73,10 @@ export const BADGE_CATALOG: readonly BadgeDefinition[] = [
     art: recoveryCheckedArt
   }
 ] as const;
+
+/** Return the badge catalog with feature-gated availability applied dynamically. */
+export function getBadgeCatalog(burnerShieldEnabled: boolean = isBurnerShieldEnabled()): readonly BadgeDefinition[] {
+  return BADGE_CATALOG.map(badge =>
+    badge.id === 'miniapp-explorer' ? { ...badge, available: burnerShieldEnabled } : badge
+  );
+}

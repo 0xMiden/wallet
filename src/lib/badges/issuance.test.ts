@@ -5,6 +5,12 @@ import { badgeCandidates } from './evidence';
 import { createBadgeIssuer, type BadgeIssuanceSource } from './issuance';
 import { readEarnedBadges, type BadgeId } from './types';
 
+let mockBurnerShieldEnabled = true;
+jest.mock('lib/remote-config/values', () => ({
+  ...jest.requireActual<typeof import('lib/remote-config/values')>('lib/remote-config/values'),
+  isBurnerShieldEnabled: () => mockBurnerShieldEnabled
+}));
+
 const CANONICAL_FAUCETS = [
   {
     hex: '0x817edea77acc5d71616e493afecea3',
@@ -637,10 +643,17 @@ describe('fully settled swap evidence', () => {
   });
 
   it('awards miniapp-explorer only for committed Mainnet shield funding rows with confirmed bridge delivery', async () => {
+    mockBurnerShieldEnabled = false;
     const deliveredNearIntents = base({
       type: 'bridged-send',
       extraInputs: { provider: 'near-intents', shieldFunding: true, oneClick: { phase: 'delivered' } }
     });
+    const disabled = harness([deliveredNearIntents]);
+    await disabled.issuer.refresh();
+    expect(disabled.awards()).toEqual([]);
+    expect(badgeCandidates([deliveredNearIntents], ['account-a'], ['miniapp-explorer'])).toEqual([]);
+
+    mockBurnerShieldEnabled = true;
     const uncommitted = harness([deliveredNearIntents]);
     jest.mocked(uncommitted.source.isCommitted).mockResolvedValue(false);
     await uncommitted.issuer.refresh();
