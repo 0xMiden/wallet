@@ -2538,6 +2538,7 @@ const generateTransactionWithProvider = async (
   // Separate lock acquisition to avoid holding lock during network call
   // Errors propagate to the loop, which requeues ordinary transient failures
   // while preserving the terminal handling for abandoned operations.
+  const syncingStartedAt = Date.now();
   await setTransactionStage(transaction.id, 'syncing');
   await rememberPreflightSync(transaction, 'entered').catch(() => undefined);
   try {
@@ -2557,6 +2558,7 @@ const generateTransactionWithProvider = async (
   await updateTransactionStatus(transaction.id, ITransactionStatus.GeneratingTransaction, {
     processingStartedAt: Math.floor(Date.now() / 1000), // seconds
     stage: 'sending',
+    stageTimestamps: { syncing: syncingStartedAt },
     // Running again, so the transaction screen stops saying the Guardian is busy (#312).
     guardianBusy: undefined,
     failureDiagnostics: undefined,
