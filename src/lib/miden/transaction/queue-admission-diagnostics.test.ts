@@ -1,10 +1,15 @@
 import {
+  clearHeadOfLineBlockerKey,
+  compareQueuedOrder,
   consumeQueueAdmission,
+  isQueuedRowEligible,
   noteQueueSighting,
+  peekHeadOfLineBlockerKey,
   peekQueueLoopIdleReason,
   peekQueueSighting,
   pruneQueueAdmission,
   queueSightingFor,
+  recordHeadOfLineBlockerKey,
   recordQueueAdmission,
   recordQueueLoopIdleReason,
   retainQueueSightings
@@ -112,4 +117,23 @@ it('tracks only closed loop idle reasons and ignores unlisted values', () => {
   recordQueueLoopIdleReason('storage_unavailable');
   Reflect.apply(recordQueueLoopIdleReason, undefined, ['unlisted_raw_value']);
   expect(peekQueueLoopIdleReason()).toBe('storage_unavailable');
+});
+
+it('orders queued rows, filters switch-signature-scheme when disallowed, and scopes local blocker keys', () => {
+  expect(compareQueuedOrder({ initiatedAt: 10, queuedSeq: 2 }, { initiatedAt: 10, queuedSeq: 1 })).toBeGreaterThan(0);
+  expect(compareQueuedOrder({ initiatedAt: 9, queuedSeq: 9 }, { initiatedAt: 10, queuedSeq: 1 })).toBeLessThan(0);
+  const switchRow = { status: 0 as const, type: 'switch-signature-scheme' as const };
+  expect(isQueuedRowEligible(switchRow, 100, false)).toBe(false);
+  expect(isQueuedRowEligible(switchRow, 100, true)).toBe(true);
+  expect(isQueuedRowEligible(switchRow, 100)).toBe(true);
+  const member = row('waiting', 5, 1);
+  recordHeadOfLineBlockerKey(member, 'in_progress_gate', 'blocker-a:1:1');
+  expect(peekHeadOfLineBlockerKey(member, 'in_progress_gate')).toBe('blocker-a:1:1');
+  expect(peekHeadOfLineBlockerKey(member, 'not_reached')).toBeUndefined();
+  expect(peekHeadOfLineBlockerKey(row('waiting', 5, 2), 'in_progress_gate')).toBeUndefined();
+  retainQueueSightings([row('waiting', 5, 2)]);
+  expect(peekHeadOfLineBlockerKey(member, 'in_progress_gate')).toBeUndefined();
+  recordHeadOfLineBlockerKey(member, 'not_reached', 'blocker-b:2:1');
+  clearHeadOfLineBlockerKey(member);
+  expect(peekHeadOfLineBlockerKey(member, 'not_reached')).toBeUndefined();
 });

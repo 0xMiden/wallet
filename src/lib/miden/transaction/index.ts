@@ -236,12 +236,15 @@ import { keptLandedTransactionId, readLandedResultFields } from './landed-result
 import { recordPositionEvents } from './position-recorder';
 import { assertProposalEffectApproved } from './proposal-effect-guard';
 import {
+  clearHeadOfLineBlockerKey,
   compareQueuedOrder,
   isQueuedRowEligible,
   noteQueueSighting,
+  peekHeadOfLineBlockerKey,
   peekQueueLoopIdleReason,
   pruneQueueAdmission,
   queueSightingFor,
+  recordHeadOfLineBlockerKey,
   recordQueueAdmission,
   recordQueueLoopIdleReason,
   retainQueueSightings,
@@ -968,12 +971,14 @@ type HeadOfLineBlockerSummary = {
   type: HeadOfLineType;
   status: HeadOfLineStatus;
   stage: HeadOfLineStage;
+  key: string;
 };
 
 const headOfLineBlockerOf = (row: ITransaction): HeadOfLineBlockerSummary => ({
   type: operationOfType(row.type),
   status: row.status === ITransactionStatus.GeneratingTransaction ? 'generating' : 'queued',
-  stage: headOfLineStageOf(row.stage)
+  stage: headOfLineStageOf(row.stage),
+  key: `${row.id}:${row.initiatedAt}:${row.queuedSeq ?? ''}`
 });
 
 type QueueSightingRow = QueueAdmissionMember & {
@@ -1009,10 +1014,18 @@ const persistQueueSightings = (updates: readonly QueueSightingUpdate[]): void =>
       blocker !== undefined &&
       sameIncarnation &&
       current === observation &&
-      (row.headOfLineType !== blocker.type || row.headOfLineStatus !== blocker.status);
+      (row.headOfLineType !== blocker.type ||
+        row.headOfLineStatus !== blocker.status ||
+        peekHeadOfLineBlockerKey(row, observation) !== blocker.key);
     return upgraded !== undefined || sameRankBlockerChanged;
   });
   if (pending.length === 0) return;
+  const committedKeys: Array<{
+    row: QueueSightingRow;
+    observation: 'not_reached' | 'in_progress_gate' | 'row_ineligible' | 'selected';
+    key?: string;
+    clear?: boolean;
+  }> = [];
   const applyAll = async (): Promise<void> => {
     for (const { row, observation, blocker } of pending) {
       const isBlockedLook = observation === 'not_reached' || observation === 'in_progress_gate';
@@ -1036,7 +1049,9 @@ const persistQueueSightings = (updates: readonly QueueSightingUpdate[]): void =>
           (next !== undefined ||
             (storedSameIncarnation &&
               storedCurrent === observation &&
-              (stored.headOfLineType !== blocker.type || stored.headOfLineStatus !== blocker.status)));
+              (stored.headOfLineType !== blocker.type ||
+                stored.headOfLineStatus !== blocker.status ||
+                peekHeadOfLineBlockerKey(stored, observation) !== blocker.key)));
         if (!next && !updateBlocker) return false;
         if (next) {
           stored.queueSighting = next;
@@ -1047,16 +1062,31 @@ const persistQueueSightings = (updates: readonly QueueSightingUpdate[]): void =>
           stored.headOfLineType = blocker.type;
           stored.headOfLineStatus = blocker.status;
           stored.headOfLineStage = blocker.stage;
+          committedKeys.push({ row, observation, key: blocker.key });
         } else if (next === 'row_ineligible' || next === 'selected') {
           stored.headOfLineType = undefined;
           stored.headOfLineStatus = undefined;
           stored.headOfLineStage = undefined;
+          committedKeys.push({ row, observation, clear: true });
         }
         return undefined;
       });
     }
   };
-  void Repo.db.transaction('rw', Repo.transactions, applyAll).catch(() => undefined);
+  void Repo.db
+    .transaction('rw', Repo.transactions, applyAll)
+    .then(() => {
+      for (const entry of committedKeys) {
+        if (entry.clear) clearHeadOfLineBlockerKey(entry.row);
+        else if (
+          entry.key !== undefined &&
+          (entry.observation === 'not_reached' || entry.observation === 'in_progress_gate')
+        ) {
+          recordHeadOfLineBlockerKey(entry.row, entry.observation, entry.key);
+        }
+      }
+    })
+    .catch(() => undefined);
 };
 
 /** Latest pre-send sync step for this queued incarnation. A failed write does not stop the sync. */
@@ -1245,6 +1275,8 @@ function scheduleRequeueWake(
             // `GeneratingTransaction` between this read and the write. Failing
             // that row would report a failure for a pipeline still running, and
             // one that can still submit.
+            const capturedInitiatedAt = stranded.initiatedAt;
+            const capturedQueuedSeq = stranded.queuedSeq ?? null;
             const strandedSighting = queueSightingFor(stranded);
             const resolvedBlocker =
               strandedSighting === 'not_reached' || strandedSighting === 'in_progress_gate'
@@ -1265,7 +1297,17 @@ function scheduleRequeueWake(
               undefined,
               undefined,
               undefined,
-              undefined,
+              dbTx => {
+                if (
+                  !Object.is(dbTx.initiatedAt, capturedInitiatedAt) ||
+                  (dbTx.queuedSeq ?? null) !== capturedQueuedSeq
+                ) {
+                  return false;
+                }
+                if (!Number.isFinite(dbTx.initiatedAt)) return true;
+                const currentAgeSec = Math.floor(Date.now() / 1000) - dbTx.initiatedAt;
+                return currentAgeSec > MAX_QUEUED_AGE || currentAgeSec < -MAX_QUEUED_AGE;
+              },
               undefined,
               expiredContext
             );
@@ -6802,9 +6844,9 @@ const generateGuardianTransaction = async (
   clearInMemoryClaimPacketSecretIfNeeded(transaction);
 };
 
-let activeLoopOutcome: QueueLoopIdleReason = 'no_prior_lap';
-const recordActiveLoopOutcome = (reason: QueueLoopIdleReason): void => {
-  activeLoopOutcome = reason;
+let lastLapOutcome: QueueLoopIdleReason = 'no_prior_lap';
+const recordLastLapOutcome = (reason: QueueLoopIdleReason): void => {
+  lastLapOutcome = reason;
   recordQueueLoopIdleReason(reason);
 };
 
@@ -6816,10 +6858,14 @@ export const generateTransactionsLoop = async (
   const canFinalizeSignatureSwitch = guardianProvider.finalizeSignatureSwitch !== undefined;
   await cancelStuckTransactions();
   let admissionMembers: readonly QueueAdmissionMember[] = [];
-  await cancelStaleQueuedTransactions(rows => {
-    admissionMembers = rows;
-    pruneQueueAdmission(rows);
-  }, canFinalizeSignatureSwitch);
+  await cancelStaleQueuedTransactions(
+    rows => {
+      admissionMembers = rows;
+      pruneQueueAdmission(rows);
+    },
+    canFinalizeSignatureSwitch,
+    lastLapOutcome
+  );
 
   // Import any notes needed for queued transactions.
   //
@@ -6861,7 +6907,7 @@ export const generateTransactionsLoop = async (
     }
     persistQueueSightings(sightingUpdates);
     retainQueueSightings(admissionMembers);
-    recordActiveLoopOutcome('in_progress_gate');
+    recordLastLapOutcome('in_progress_gate');
     return;
   }
 
@@ -6881,7 +6927,7 @@ export const generateTransactionsLoop = async (
   queuedTransactions.sort(compareQueuedOrder);
   if (queuedTransactions.length === 0) {
     pruneQueueAdmission([]);
-    recordActiveLoopOutcome('queue_empty');
+    recordLastLapOutcome('queue_empty');
     return;
   }
 
@@ -6914,10 +6960,10 @@ export const generateTransactionsLoop = async (
   persistQueueSightings(sightingUpdates);
   retainQueueSightings(queuedTransactions);
   if (!nextTransaction) {
-    recordActiveLoopOutcome('no_eligible_row');
+    recordLastLapOutcome('no_eligible_row');
     return;
   }
-  recordActiveLoopOutcome('lap_selected');
+  recordLastLapOutcome('lap_selected');
 
   // Call safely to cancel transaction and unlock records if something goes wrong
   beginAttemptInThisRealm(nextTransaction.id);
@@ -7111,18 +7157,18 @@ export const safeGenerateTransactionsLoop = async (
       }
       const { getWalletStorageFailure } = await import('../storage-health');
       if (await getWalletStorageFailure()) {
-        recordQueueLoopIdleReason('storage_unavailable');
+        recordLastLapOutcome('storage_unavailable');
         return 'idle';
       }
 
       const result = await generateTransactionsLoop(signCallback, useWorker, guardianProvider);
-      if (peekQueueLoopIdleReason() === 'lock_held') recordQueueLoopIdleReason(activeLoopOutcome);
+      if (peekQueueLoopIdleReason() === 'lock_held') recordQueueLoopIdleReason(lastLapOutcome);
       if (result === true) return 'processed';
       if (result === 'requeued') return 'requeued';
       return result === false ? 'failed' : 'idle';
     })
     .catch((e): TransactionsLoopOutcome => {
-      recordQueueLoopIdleReason('loop_error');
+      recordLastLapOutcome('loop_error');
       logger.error('Error in safe generate transactions loop', e);
       return 'failed';
     });

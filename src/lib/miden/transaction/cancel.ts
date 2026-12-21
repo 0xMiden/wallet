@@ -282,8 +282,17 @@ const reportedDeferralCount = (row: ITransaction): DeferralCountBucket | undefin
   return 'unavailable';
 };
 
-const cachedHeadOfLineFor = (row: ITransaction): HeadOfLineSnapshot | undefined => {
-  if (row.queueSightingAt !== row.initiatedAt || row.queueSightingSeq !== (row.queuedSeq ?? null)) return undefined;
+const cachedHeadOfLineFor = (
+  row: ITransaction,
+  queueSighting: 'not_reached' | 'in_progress_gate'
+): HeadOfLineSnapshot | undefined => {
+  if (
+    row.queueSighting !== queueSighting ||
+    row.queueSightingAt !== row.initiatedAt ||
+    row.queueSightingSeq !== (row.queuedSeq ?? null)
+  ) {
+    return undefined;
+  }
   const type = HEAD_OF_LINE_TYPES.find(value => value === row.headOfLineType);
   const status = HEAD_OF_LINE_STATUSES.find(value => value === row.headOfLineStatus);
   const stage = HEAD_OF_LINE_STAGES.find(value => value === row.headOfLineStage);
@@ -426,7 +435,7 @@ export const cancelTransaction = async (
     const headOfLine =
       failureReason === 'queued_expired' && (queueSighting === 'not_reached' || queueSighting === 'in_progress_gate')
         ? (expiredContext?.liveHeadOfLine ??
-          cachedHeadOfLineFor(committed) ??
+          cachedHeadOfLineFor(committed, queueSighting) ??
           (expiredContext?.inProgressReadFailed
             ? UNAVAILABLE_HEAD_OF_LINE
             : expiredContext !== undefined
@@ -1183,9 +1192,9 @@ export const resolveExpiredInProgressBlocker = async (
  */
 export const cancelStaleQueuedTransactions = async (
   onQueuedSnapshot?: (rows: readonly QueueAdmissionMember[]) => void,
-  canFinalizeSignatureSwitch?: boolean
+  canFinalizeSignatureSwitch?: boolean,
+  loopIdleReason: QueueLoopIdleReason = peekQueueLoopIdleReason()
 ): Promise<void> => {
-  const loopIdleReason = peekQueueLoopIdleReason();
   const queued = await readTransactionIndexChunks(
     Repo.transactions,
     statusIndexSpecs([ITransactionStatus.Queued]),
@@ -1196,9 +1205,8 @@ export const cancelStaleQueuedTransactions = async (
   const stale = queued.filter(tx => !tx.awaitingRecoverySeed && nowSec - tx.initiatedAt > MAX_QUEUED_AGE);
   let liveInProgressBlocker: HeadOfLineSnapshot | undefined;
   let inProgressReadFailed = false;
-  let headQueuedIndex = -1;
+  let headQueuedRow: ITransaction | undefined;
   let headQueuedBlocker: HeadOfLineSnapshot | undefined;
-  let queuedIndexByRow = new Map<ITransaction, number>();
   const staleWithSighting = stale.map(tx => ({ tx, sighting: queueSightingFor(tx) }));
   const staleNeedsHeadOfLine = staleWithSighting.some(
     ({ sighting }) => sighting === 'not_reached' || sighting === 'in_progress_gate'
@@ -1208,12 +1216,11 @@ export const cancelStaleQueuedTransactions = async (
     liveInProgressBlocker = inProgressResult.liveHeadOfLine;
     inProgressReadFailed = inProgressResult.inProgressReadFailed === true;
     if (!inProgressReadFailed && liveInProgressBlocker === undefined) {
-      const orderedQueued = [...queued].sort(compareQueuedOrder);
-      queuedIndexByRow = new Map(orderedQueued.map((row, index) => [row, index]));
-      headQueuedIndex = orderedQueued.findIndex(candidate =>
+      const staleSet = new Set(stale);
+      const survivingOrdered = queued.filter(tx => !staleSet.has(tx)).sort(compareQueuedOrder);
+      headQueuedRow = survivingOrdered.find(candidate =>
         isQueuedRowEligible(candidate, nowSec, canFinalizeSignatureSwitch)
       );
-      const headQueuedRow = headQueuedIndex === -1 ? undefined : orderedQueued[headQueuedIndex];
       if (headQueuedRow) {
         headQueuedBlocker = headOfLineSnapshotOf(headQueuedRow, nowMs);
       }
@@ -1221,21 +1228,26 @@ export const cancelStaleQueuedTransactions = async (
   }
   await Promise.all(
     staleWithSighting.map(({ tx, sighting }) => {
-      const txIndex = headQueuedIndex === -1 ? -1 : (queuedIndexByRow.get(tx) ?? -1);
+      const capturedInitiatedAt = tx.initiatedAt;
+      const capturedQueuedSeq = tx.queuedSeq ?? null;
       const liveHeadOfLine =
         liveInProgressBlocker ??
-        (sighting === 'not_reached' && headQueuedIndex !== -1 && txIndex > headQueuedIndex
+        (sighting === 'not_reached' && headQueuedRow && compareQueuedOrder(headQueuedRow, tx) < 0
           ? headQueuedBlocker
           : undefined);
       return cancelTransaction(
         tx,
         TRANSACTION_EXPIRED_ERROR,
         undefined,
+        ITransactionStatus.Queued,
         undefined,
         undefined,
         undefined,
-        undefined,
-        undefined,
+        dbTx =>
+          !dbTx.awaitingRecoverySeed &&
+          Object.is(dbTx.initiatedAt, capturedInitiatedAt) &&
+          (dbTx.queuedSeq ?? null) === capturedQueuedSeq &&
+          Math.floor(Date.now() / 1000) - dbTx.initiatedAt > MAX_QUEUED_AGE,
         undefined,
         {
           ...(liveHeadOfLine !== undefined ? { liveHeadOfLine } : {}),
