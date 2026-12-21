@@ -366,21 +366,16 @@ it('absorbs port.disconnect throws across invalidation, early exits, and paintCa
   }
 });
 
-it('waits briefly for pending live images to decode before removing cached Home', async () => {
-  jest.useFakeTimers();
+async function mountCachedHomeForDecodeTest(
+  img: HTMLImageElement,
+  withWarmGlobals = false
+): Promise<{ root: HTMLDivElement; cleanup: () => void }> {
   globalThis.chrome = {
     runtime: { getURL: () => origin }
   } as unknown as typeof chrome;
   const root = document.createElement('div');
   root.id = 'root';
   document.body.append(root);
-  let resolveDecode!: () => void;
-  const img = document.createElement('img');
-  img.setAttribute('src', 'data:image/png;base64,AAAA');
-  Object.defineProperty(img, 'complete', { value: false, configurable: true });
-  Object.defineProperty(img, 'naturalWidth', { value: 0, configurable: true });
-  img.decode = jest.fn(() => new Promise<void>(r => (resolveDecode = r)));
-
   const port = {
     disconnect: jest.fn(),
     onDisconnect: { addListener: jest.fn(), removeListener: jest.fn() },
@@ -388,24 +383,67 @@ it('waits briefly for pending live images to decode before removing cached Home'
   } as unknown as chrome.runtime.Port;
   window.sidebarHomeRequest = Promise.resolve({
     port,
-    model: { accountId: 'acct-1', visual: { tag: 'div', attributes: {}, children: ['cached'] } }
+    model: {
+      accountId: 'acct-1',
+      visual: { tag: 'div', attributes: {}, children: ['cached'] },
+      ...(withWarmGlobals
+        ? {
+            strips: { perps: { totalExposureUsd: 100, positionCount: 1, totalUnrealizedPnl: 5 } },
+            logos: {
+              mtst1aaa: {
+                uri: 'https://raw.githubusercontent.com/0xMiden/token-list/main/logos/mtst1aaa/logo.png',
+                dataUrl: 'data:image/png;base64,AAAA'
+              }
+            }
+          }
+        : {})
+    }
   });
+  await jest.isolateModulesAsync(async () => {
+    await import('./sidebar-home-prefetch');
+    await window.sidebarHomeReady;
+  });
+  return {
+    root,
+    cleanup: () => {
+      document.body.replaceChildren();
+      delete window.sidebarHomeReady;
+      delete window.sidebarWarmStrips;
+      delete window.sidebarWarmLogos;
+    }
+  };
+}
+
+function appendReadyHome(root: HTMLDivElement, img: HTMLImageElement) {
+  const balance = document.createElement('div');
+  balance.dataset.testid = 'balance-card-currency';
+  const ready = document.createElement('span');
+  ready.setAttribute('data-sidebar-home-prompts-ready', '');
+  root.append(balance, ready, img);
+}
+
+function makePendingImage(src: string, decodeImpl: () => Promise<void>) {
+  const img = document.createElement('img');
+  img.setAttribute('src', src);
+  Object.defineProperty(img, 'complete', { value: false, configurable: true });
+  Object.defineProperty(img, 'naturalWidth', { value: 0, configurable: true });
+  img.decode = jest.fn(decodeImpl);
+  return img;
+}
+
+it('waits briefly for pending live images to decode before removing cached Home', async () => {
+  jest.useFakeTimers();
+  let resolveDecode!: () => void;
+  const img = makePendingImage('data:image/png;base64,AAAA', () => new Promise<void>(r => (resolveDecode = r)));
+  const { root, cleanup } = await mountCachedHomeForDecodeTest(img);
   try {
-    await jest.isolateModulesAsync(async () => {
-      await import('./sidebar-home-prefetch');
-      await window.sidebarHomeReady;
-    });
     expect(document.querySelector('[data-sidebar-cached-home]')).not.toBeNull();
     expect(root.hidden).toBe(true);
 
-    const balance = document.createElement('div');
-    balance.dataset.testid = 'balance-card-currency';
-    const ready = document.createElement('span');
-    ready.setAttribute('data-sidebar-home-prompts-ready', '');
-    root.append(balance, ready, img);
+    appendReadyHome(root, img);
     await Promise.resolve();
 
-    // Cached layer remains visible until img.decode() settles.
+    expect(img.decode).toHaveBeenCalledTimes(1);
     expect(document.querySelector('[data-sidebar-cached-home]')).not.toBeNull();
     expect(root.hidden).toBe(true);
 
@@ -415,53 +453,106 @@ it('waits briefly for pending live images to decode before removing cached Home'
     expect(document.querySelector('[data-sidebar-cached-home]')).toBeNull();
     expect(root.hidden).toBe(false);
   } finally {
+    cleanup();
     jest.useRealTimers();
-    document.body.replaceChildren();
-    delete window.sidebarHomeReady;
+  }
+});
+
+it('hands off at 150ms when a pending local image never resolves decode', async () => {
+  jest.useFakeTimers();
+  const img = makePendingImage('data:image/png;base64,AAAA', () => new Promise<void>(() => {}));
+  const { root, cleanup } = await mountCachedHomeForDecodeTest(img, true);
+  try {
+    appendReadyHome(root, img);
+    await Promise.resolve();
+    jest.advanceTimersByTime(149);
+    expect(document.querySelector('[data-sidebar-cached-home]')).not.toBeNull();
+    jest.advanceTimersByTime(1);
+    expect(document.querySelector('[data-sidebar-cached-home]')).toBeNull();
+    expect(root.hidden).toBe(false);
+    expect(window.sidebarWarmStrips).toBeDefined();
+    expect(window.sidebarWarmLogos).toBeDefined();
+  } finally {
+    cleanup();
+    jest.useRealTimers();
+  }
+});
+
+it('hands off cleanly when img.decode rejects or throws synchronously', async () => {
+  jest.useFakeTimers();
+  const rejecting = makePendingImage('/misc/token-logos/default.svg', () => Promise.reject(new Error('bad img')));
+  const first = await mountCachedHomeForDecodeTest(rejecting);
+  try {
+    appendReadyHome(first.root, rejecting);
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(rejecting.decode).toHaveBeenCalledTimes(1);
+    expect(document.querySelector('[data-sidebar-cached-home]')).toBeNull();
+    expect(first.root.hidden).toBe(false);
+  } finally {
+    first.cleanup();
+  }
+
+  const throwing = makePendingImage(`${origin}misc/token-logos/default.svg`, () => {
+    throw new Error('sync decode failure');
+  });
+  const second = await mountCachedHomeForDecodeTest(throwing);
+  try {
+    appendReadyHome(second.root, throwing);
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(throwing.decode).toHaveBeenCalledTimes(1);
+    expect(document.querySelector('[data-sidebar-cached-home]')).toBeNull();
+    expect(second.root.hidden).toBe(false);
+  } finally {
+    second.cleanup();
+    jest.useRealTimers();
+  }
+});
+
+it('cancels the 3000ms failsafe timer when decode handoff starts near timeout', async () => {
+  jest.useFakeTimers();
+  const img = makePendingImage('data:image/png;base64,AAAA', () => new Promise<void>(() => {}));
+  const { root, cleanup } = await mountCachedHomeForDecodeTest(img, true);
+  try {
+    jest.advanceTimersByTime(2950);
+    appendReadyHome(root, img);
+    await Promise.resolve();
+    expect(document.querySelector('[data-sidebar-cached-home]')).not.toBeNull();
+    expect(window.sidebarWarmStrips).toBeDefined();
+    expect(window.sidebarWarmLogos).toBeDefined();
+
+    jest.advanceTimersByTime(50);
+    expect(document.querySelector('[data-sidebar-cached-home]')).not.toBeNull();
+    expect(window.sidebarWarmStrips).toBeDefined();
+    expect(window.sidebarWarmLogos).toBeDefined();
+
+    jest.advanceTimersByTime(100);
+    expect(document.querySelector('[data-sidebar-cached-home]')).toBeNull();
+    expect(root.hidden).toBe(false);
+    expect(window.sidebarWarmStrips).toBeDefined();
+    expect(window.sidebarWarmLogos).toBeDefined();
+  } finally {
+    cleanup();
+    jest.useRealTimers();
   }
 });
 
 it('does not delay handoff for undecoded remote https images', async () => {
   jest.useFakeTimers();
-  globalThis.chrome = {
-    runtime: { getURL: () => origin }
-  } as unknown as typeof chrome;
-  const root = document.createElement('div');
-  root.id = 'root';
-  document.body.append(root);
-  const remoteImg = document.createElement('img');
-  remoteImg.setAttribute('src', 'https://example.com/icon.png');
-  Object.defineProperty(remoteImg, 'complete', { value: false, configurable: true });
-  Object.defineProperty(remoteImg, 'naturalWidth', { value: 0, configurable: true });
-  remoteImg.decode = jest.fn(() => new Promise<void>(() => {}));
-
-  const port = {
-    disconnect: jest.fn(),
-    onDisconnect: { addListener: jest.fn(), removeListener: jest.fn() },
-    onMessage: { addListener: jest.fn(), removeListener: jest.fn() }
-  } as unknown as chrome.runtime.Port;
-  window.sidebarHomeRequest = Promise.resolve({
-    port,
-    model: { accountId: 'acct-1', visual: { tag: 'div', attributes: {}, children: ['cached'] } }
-  });
+  const remoteImg = makePendingImage('https://example.com/icon.png', () => new Promise<void>(() => {}));
+  const { root, cleanup } = await mountCachedHomeForDecodeTest(remoteImg);
   try {
-    await jest.isolateModulesAsync(async () => {
-      await import('./sidebar-home-prefetch');
-      await window.sidebarHomeReady;
-    });
-    const balance = document.createElement('div');
-    balance.dataset.testid = 'balance-card-currency';
-    const ready = document.createElement('span');
-    ready.setAttribute('data-sidebar-home-prompts-ready', '');
-    root.append(balance, ready, remoteImg);
+    appendReadyHome(root, remoteImg);
     await Promise.resolve();
 
     expect(remoteImg.decode).not.toHaveBeenCalled();
     expect(document.querySelector('[data-sidebar-cached-home]')).toBeNull();
     expect(root.hidden).toBe(false);
   } finally {
+    cleanup();
     jest.useRealTimers();
-    document.body.replaceChildren();
-    delete window.sidebarHomeReady;
   }
 });

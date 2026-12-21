@@ -68,6 +68,10 @@ function paintCachedHome(root: HTMLElement, model: SidebarHomeModel, port: chrom
       return;
     }
     handoffPending = true;
+    if (timer !== undefined) {
+      clearTimeout(timer);
+      timer = undefined;
+    }
     let settled = false;
     const finish = () => {
       if (settled) return;
