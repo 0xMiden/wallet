@@ -367,7 +367,6 @@ it('absorbs port.disconnect throws across invalidation, early exits, and paintCa
 });
 
 async function mountCachedHomeForDecodeTest(
-  img: HTMLImageElement,
   withWarmGlobals = false
 ): Promise<{ root: HTMLDivElement; cleanup: () => void }> {
   globalThis.chrome = {
@@ -435,7 +434,7 @@ it('waits briefly for pending live images to decode before removing cached Home'
   jest.useFakeTimers();
   let resolveDecode!: () => void;
   const img = makePendingImage('data:image/png;base64,AAAA', () => new Promise<void>(r => (resolveDecode = r)));
-  const { root, cleanup } = await mountCachedHomeForDecodeTest(img);
+  const { root, cleanup } = await mountCachedHomeForDecodeTest();
   try {
     expect(document.querySelector('[data-sidebar-cached-home]')).not.toBeNull();
     expect(root.hidden).toBe(true);
@@ -461,7 +460,7 @@ it('waits briefly for pending live images to decode before removing cached Home'
 it('hands off at 150ms when a pending local image never resolves decode', async () => {
   jest.useFakeTimers();
   const img = makePendingImage('data:image/png;base64,AAAA', () => new Promise<void>(() => {}));
-  const { root, cleanup } = await mountCachedHomeForDecodeTest(img, true);
+  const { root, cleanup } = await mountCachedHomeForDecodeTest(true);
   try {
     appendReadyHome(root, img);
     await Promise.resolve();
@@ -481,7 +480,7 @@ it('hands off at 150ms when a pending local image never resolves decode', async 
 it('hands off cleanly when img.decode rejects or throws synchronously', async () => {
   jest.useFakeTimers();
   const rejecting = makePendingImage('/misc/token-logos/default.svg', () => Promise.reject(new Error('bad img')));
-  const first = await mountCachedHomeForDecodeTest(rejecting);
+  const first = await mountCachedHomeForDecodeTest();
   try {
     appendReadyHome(first.root, rejecting);
     await Promise.resolve();
@@ -497,7 +496,7 @@ it('hands off cleanly when img.decode rejects or throws synchronously', async ()
   const throwing = makePendingImage(`${origin}misc/token-logos/default.svg`, () => {
     throw new Error('sync decode failure');
   });
-  const second = await mountCachedHomeForDecodeTest(throwing);
+  const second = await mountCachedHomeForDecodeTest();
   try {
     appendReadyHome(second.root, throwing);
     await Promise.resolve();
@@ -515,7 +514,7 @@ it('hands off cleanly when img.decode rejects or throws synchronously', async ()
 it('cancels the 3000ms failsafe timer when decode handoff starts near timeout', async () => {
   jest.useFakeTimers();
   const img = makePendingImage('data:image/png;base64,AAAA', () => new Promise<void>(() => {}));
-  const { root, cleanup } = await mountCachedHomeForDecodeTest(img, true);
+  const { root, cleanup } = await mountCachedHomeForDecodeTest(true);
   try {
     jest.advanceTimersByTime(2950);
     appendReadyHome(root, img);
@@ -543,7 +542,7 @@ it('cancels the 3000ms failsafe timer when decode handoff starts near timeout', 
 it('does not delay handoff for undecoded remote https images', async () => {
   jest.useFakeTimers();
   const remoteImg = makePendingImage('https://example.com/icon.png', () => new Promise<void>(() => {}));
-  const { root, cleanup } = await mountCachedHomeForDecodeTest(remoteImg);
+  const { root, cleanup } = await mountCachedHomeForDecodeTest();
   try {
     appendReadyHome(root, remoteImg);
     await Promise.resolve();
