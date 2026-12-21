@@ -765,9 +765,18 @@ function rejectDeadlineNoKill(op_id: string, op: InFlightOp): void {
   );
 }
 
+const RESTORE_NOTE_CHUNK_SIZE = 32;
+
 function shouldDowngradeReadDeadline(op: InFlightOp): boolean {
   if (op.critical) return false;
   if (isCriticalOpInFlight()) return true;
+  if (
+    op.method !== 'restoreVerifiedRecoveryStore' &&
+    op.method !== 'listRecoveryNoteFilesPage' &&
+    Array.from(inFlight.values()).some(active => active.method === 'restoreVerifiedRecoveryStore')
+  ) {
+    return true;
+  }
   return (
     !op.started &&
     op.method === 'isOutputNoteConsumed' &&
@@ -1503,21 +1512,30 @@ export const midenClientProxy = {
       if (getEffectiveRpcUrl() !== expectedRpcUrl) throw new WalletStorageUnavailableError();
       return restoreVerifiedRecoveryStoreInClient(client, input, assertLive);
     }
-    assertLive();
-    const resultB64 = await this.call(
-      'restoreVerifiedRecoveryStore',
-      [[...input.accountStatesB64], [...input.noteFilesB64], expectedRpcUrl],
-      { deadlineMs: NOTE_RECOVERY_CHUNK_DEADLINE_MS }
-    );
-    assertLive();
-    if (getEffectiveRpcUrl() !== expectedRpcUrl) throw new WalletStorageUnavailableError();
-    const parsed = restoreVerifiedRecoveryStoreSchema.parse(
-      parseRecoveryResult('restoreVerifiedRecoveryStore', resultB64)
-    );
-    if (parsed.verifiedAccounts !== input.accountStatesB64.length) {
-      throw new WalletStorageUnavailableError();
+    const chunks: string[][] = [];
+    for (let i = 0; i < input.noteFilesB64.length; i += RESTORE_NOTE_CHUNK_SIZE) {
+      chunks.push(input.noteFilesB64.slice(i, i + RESTORE_NOTE_CHUNK_SIZE));
     }
-    return parsed;
+    if (!chunks.length) chunks.push([]);
+    let verifiedNotes = 0;
+    for (let i = 0; i < chunks.length; i++) {
+      assertLive();
+      if (getEffectiveRpcUrl() !== expectedRpcUrl) throw new WalletStorageUnavailableError();
+      const accountBatch = i === 0 ? [...input.accountStatesB64] : [];
+      const resultB64 = await this.call('restoreVerifiedRecoveryStore', [accountBatch, chunks[i]!, expectedRpcUrl], {
+        deadlineMs: NOTE_RECOVERY_CHUNK_DEADLINE_MS
+      });
+      assertLive();
+      if (getEffectiveRpcUrl() !== expectedRpcUrl) throw new WalletStorageUnavailableError();
+      const parsed = restoreVerifiedRecoveryStoreSchema.parse(
+        parseRecoveryResult('restoreVerifiedRecoveryStore', resultB64)
+      );
+      if (parsed.verifiedAccounts !== accountBatch.length) {
+        throw new WalletStorageUnavailableError();
+      }
+      verifiedNotes += parsed.verifiedNotes;
+    }
+    return { verifiedAccounts: input.accountStatesB64.length, verifiedNotes };
   },
 
   async getGuardianDriftCommitment(accountId: string, assertLive: AssertLive): Promise<string | null> {

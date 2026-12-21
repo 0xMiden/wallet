@@ -7199,4 +7199,72 @@ describe('MidenClientProxy - a deadline re-armed or blocked while its close wait
       jest.dontMock('lib/miden/sdk/storage-recovery-ops');
     }
   });
+
+  it('chunks large note restores across bounded calls and downgrades concurrent reads during restore', async () => {
+    const { midenClientProxy } = await loadProxy(true);
+    const { encodeArg } = await import('./offscreen-codec');
+    const { getEffectiveRpcUrl } = await import('lib/miden-chain/effective-endpoints');
+    const expectedRpcUrl = getEffectiveRpcUrl();
+    const notes = Array.from({ length: 35 }, (_, i) => `n-${i}`);
+    const sent: Array<{ method: string; argsB64: string[] }> = [];
+    let releaseFirstChunk!: () => void;
+    let firstChunkInFlight = false;
+
+    fakeChrome.runtime.sendMessage.mockImplementation(
+      async (env: { op_id: string; method: string; argsB64: string[] }) => {
+        if (env.method === 'exportNote') return new Promise(() => {});
+        sent.push({ method: env.method, argsB64: env.argsB64 });
+        if (sent.length === 1) {
+          firstChunkInFlight = true;
+          await new Promise<void>(resolve => {
+            releaseFirstChunk = resolve;
+          });
+          firstChunkInFlight = false;
+          return {
+            ok: true,
+            op_id: env.op_id,
+            resultB64: Buffer.from(JSON.stringify({ verifiedAccounts: 1, verifiedNotes: 32 })).toString('base64'),
+            durationMs: 1
+          };
+        }
+        return {
+          ok: true,
+          op_id: env.op_id,
+          resultB64: Buffer.from(JSON.stringify({ verifiedAccounts: 0, verifiedNotes: 3 })).toString('base64'),
+          durationMs: 1
+        };
+      }
+    );
+
+    const restorePromise = midenClientProxy.restoreVerifiedRecoveryStore({
+      accountStatesB64: ['AQID'],
+      noteFilesB64: notes
+    });
+    await flush();
+    fireReady();
+    await flush();
+    expect(firstChunkInFlight).toBe(true);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.argsB64).toEqual([encodeArg(['AQID']), encodeArg(notes.slice(0, 32)), encodeArg(expectedRpcUrl)]);
+
+    // A concurrent read whose deadline expires while restoreVerifiedRecoveryStore is active must not kill offscreen.
+    jest.useFakeTimers();
+    const readPromise = midenClientProxy.exportNote('note-1').catch((error: unknown) => error);
+    await Promise.resolve();
+    await jest.advanceTimersByTimeAsync(20_000);
+    const readError = (await readPromise) as Error;
+    expect(readError.message).toMatch(/deadline-no-kill|aborted/i);
+    expect(fakeChrome.offscreen.closeDocument).not.toHaveBeenCalled();
+    jest.useRealTimers();
+
+    releaseFirstChunk();
+    await flush();
+    await expect(restorePromise).resolves.toEqual({ verifiedAccounts: 1, verifiedNotes: 35 });
+    expect(sent.filter(call => call.method === 'restoreVerifiedRecoveryStore')).toHaveLength(2);
+    expect(sent.filter(call => call.method === 'restoreVerifiedRecoveryStore')[1]!.argsB64).toEqual([
+      encodeArg([]),
+      encodeArg(notes.slice(32)),
+      encodeArg(expectedRpcUrl)
+    ]);
+  });
 });
