@@ -2,6 +2,8 @@ import { signalBadgesChanged } from 'lib/backup/adopt-signal';
 import { isStored } from 'lib/miden/back/safe-storage';
 import { fetchFromStorage, inStorageTurn, putToStorage } from 'lib/miden/front/storage';
 
+import { isBurnerShieldEnabled } from 'lib/remote-config/values';
+
 import { getIssuableBadges } from './evidence';
 import {
   BADGE_SEEN_STORAGE_KEY,
@@ -13,10 +15,14 @@ import {
 } from './types';
 
 /** The same wallet-wide Mainnet scope as awards; an absent baseline means legacy progress, not unread. */
-export function hasUnreadBadges(awards: unknown, seen: unknown): boolean {
+export function hasUnreadBadges(
+  awards: unknown,
+  seen: unknown,
+  burnerShieldEnabled: boolean = isBurnerShieldEnabled()
+): boolean {
   if (!Array.isArray(seen)) return false;
   const viewed = readEarnedBadges(seen);
-  const issuable = getIssuableBadges();
+  const issuable = getIssuableBadges(burnerShieldEnabled);
   return readEarnedBadges(awards).some(id => issuable.includes(id) && !viewed.includes(id));
 }
 
@@ -66,7 +72,8 @@ export async function mergeBadgeAwards(
 /** Acknowledge the rendered snapshot only; an award arriving while this queues must still be viewed. */
 export async function markBadgesViewed(
   visible: readonly BadgeId[],
-  current: () => boolean = () => true
+  current: () => boolean = () => true,
+  burnerShieldEnabled: boolean = isBurnerShieldEnabled()
 ): Promise<void> {
   let wroteSeen = false;
   await inStorageTurn(BADGE_STORAGE_KEY, async () => {
@@ -74,7 +81,7 @@ export async function markBadgesViewed(
     const rawSeen = await fetchFromStorage(BADGE_SEEN_STORAGE_KEY);
     if (!current()) return;
     const seen = readEarnedBadges(rawSeen);
-    const issuable = getIssuableBadges();
+    const issuable = getIssuableBadges(burnerShieldEnabled);
     const additions = visible.filter(id => issuable.includes(id) && stored.includes(id));
     const merged = readEarnedBadges([...seen, ...additions]);
     if (Array.isArray(rawSeen) && merged.length === seen.length) return;

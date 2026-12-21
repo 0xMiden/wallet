@@ -1,5 +1,6 @@
 import type { BalanceRequirement } from 'lib/miden/balance-snapshot';
 import type { ITransaction } from 'lib/miden/db/types';
+import { isBurnerShieldEnabled } from 'lib/remote-config/values';
 
 import { badgeCandidates, getIssuableBadges, witnessFromCandidate, type BadgeCandidate } from './evidence';
 import { hasAnyBadgeWitness, readEarnedBadges, type BadgeId, type BadgeWitness } from './types';
@@ -152,8 +153,12 @@ export function createBadgeIssuer(source: BadgeIssuanceSource) {
               verifiedCandidates.has(candidateKey(candidate)) &&
               reflected(candidate)
           );
-          // Storage locking can await another context: recheck the *displayed* snapshots there too.
-          const ready = () => current() && stillEligible.every(reflected);
+          // Storage locking can await another context: recheck the *displayed* snapshots and flag state there too.
+          const badges = stillEligible.map(candidate => candidate.badge);
+          const ready = () =>
+            current() &&
+            stillEligible.every(reflected) &&
+            (!badges.includes('miniapp-explorer') || isBurnerShieldEnabled());
           if (ready() && stillEligible.length) {
             const witnesses: Partial<Record<BadgeId, BadgeWitness>> = {};
             const now = Date.now();
@@ -161,7 +166,6 @@ export function createBadgeIssuer(source: BadgeIssuanceSource) {
               const witness = witnessFromCandidate(candidate, now);
               if (witness) witnesses[candidate.badge] = witness;
             }
-            const badges = stillEligible.map(candidate => candidate.badge);
             if (hasAnyBadgeWitness(witnesses)) {
               await source.mergeAwards(badges, ready, witnesses);
             } else {

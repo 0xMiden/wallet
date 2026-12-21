@@ -323,6 +323,28 @@ it('omits miniapp-explorer from backfill when burnerShield is disabled', async (
       return [row()];
     });
     await backfillWalletBadges(testSource);
+    expect(testSource.readTransactions).toHaveBeenCalledTimes(1);
+  } finally {
+    mockBurnerShieldEnabled = true;
+  }
+});
+
+it('guards mergeAwards predicate when burnerShield flips off before commit for miniapp-explorer', async () => {
+  mockBurnerShieldEnabled = true;
+  const testSource = source(['first-send', 'first-deposit', 'first-swap']);
+  testSource.readTransactions = jest.fn(async () => [
+    row({
+      type: 'bridged-send',
+      extraInputs: { provider: 'near-intents', shieldFunding: true, oneClick: { phase: 'delivered' } }
+    })
+  ]);
+  await backfillWalletBadges(testSource);
+  expect(testSource.mergeAwards).toHaveBeenCalledTimes(1);
+  const [, predicate] = jest.mocked(testSource.mergeAwards).mock.calls[0]!;
+  expect(predicate()).toBe(true);
+  try {
+    mockBurnerShieldEnabled = false;
+    expect(predicate()).toBe(false);
   } finally {
     mockBurnerShieldEnabled = true;
   }
