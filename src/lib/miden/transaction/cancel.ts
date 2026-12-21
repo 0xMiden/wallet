@@ -339,8 +339,8 @@ export const cancelTransaction = async (
       failureReason === 'queued_expired' ? reportedPreflightSyncErrorClass(committed, preflightSync) : undefined;
     const submitNodeError = failureReason === undefined ? submitRejectedNodeError(error) : undefined;
     const trackSubmitConflict = submitNodeError === 'state_conflict' || submitNodeError === 'authentication_failed';
-    const conflictNowMono = trackSubmitConflict ? monotonicNowMs() : 0;
     const concurrentActiveTx = trackSubmitConflict ? await observeConcurrentActiveTx(committed) : undefined;
+    const conflictNowMono = trackSubmitConflict ? monotonicNowMs() : 0;
     const recentStateConflict = trackSubmitConflict ? readRecentStateConflict(committed, conflictNowMono) : undefined;
     if (submitNodeError === 'state_conflict') recordRecentStateConflict(committed, conflictNowMono);
     reportTransactionFailure({
@@ -502,7 +502,7 @@ const reportedPreflightSyncErrorClass = (
 const RECENT_STATE_CONFLICT_WINDOW_MS = 15_000;
 const MAX_RECENT_STATE_CONFLICT_ACCOUNTS = 32;
 const MAX_RECENT_STATE_CONFLICT_NOTES = 32;
-const recentStateConflicts = new Map<string, { atMono: number; noteIds: Set<string> }>();
+const recentStateConflicts = new Map<string, { accountAtMono: number; notes: Map<string, number> }>();
 
 const accountKeyOf = (accountId: unknown): string | undefined => {
   if (typeof accountId !== 'string' || accountId.length === 0) return undefined;
@@ -521,19 +521,35 @@ const noteIdsOf = (row: ITransaction): string[] => {
       if (typeof id === 'string' && id.length > 0) ids.push(id);
     }
   }
+  if (Array.isArray(row.heldNoteIds)) {
+    for (const id of row.heldNoteIds) {
+      if (typeof id === 'string' && id.length > 0) ids.push(id);
+    }
+  }
   if (row.type === 'consume') {
-    const gcNoteId = row.extraInputs?.gcPurchase?.noteId;
+    const gcPurchase: unknown = row.extraInputs?.gcPurchase;
+    const gcNoteId =
+      typeof gcPurchase === 'object' && gcPurchase !== null ? Reflect.get(gcPurchase, 'saleNoteId') : undefined;
     if (typeof gcNoteId === 'string' && gcNoteId.length > 0) ids.push(gcNoteId);
   }
   return ids;
 };
 
+const isWithinConflictWindow = (atMono: number, nowMono: number): boolean =>
+  nowMono >= atMono && nowMono - atMono <= RECENT_STATE_CONFLICT_WINDOW_MS;
+
 const pruneRecentStateConflicts = (nowMono: number): void => {
+  if (!Number.isFinite(nowMono)) return;
   for (const [key, entry] of recentStateConflicts) {
+    for (const [noteId, noteAtMono] of entry.notes) {
+      if (nowMono >= noteAtMono && nowMono - noteAtMono > RECENT_STATE_CONFLICT_WINDOW_MS) {
+        entry.notes.delete(noteId);
+      }
+    }
     if (
-      !Number.isFinite(nowMono) ||
-      nowMono < entry.atMono ||
-      nowMono - entry.atMono > RECENT_STATE_CONFLICT_WINDOW_MS
+      nowMono >= entry.accountAtMono &&
+      nowMono - entry.accountAtMono > RECENT_STATE_CONFLICT_WINDOW_MS &&
+      entry.notes.size === 0
     ) {
       recentStateConflicts.delete(key);
     }
@@ -541,13 +557,22 @@ const pruneRecentStateConflicts = (nowMono: number): void => {
 };
 
 const readRecentStateConflict = (row: ITransaction, nowMono: number): RecentStateConflictState => {
+  if (!Number.isFinite(nowMono)) return 'none';
   pruneRecentStateConflicts(nowMono);
   const key = accountKeyOf(row.accountId);
   if (key === undefined) return 'none';
   const entry = recentStateConflicts.get(key);
   if (entry === undefined) return 'none';
   const rowNotes = noteIdsOf(row);
-  return rowNotes.some(noteId => entry.noteIds.has(noteId)) ? 'same_note' : 'same_account';
+  if (
+    rowNotes.some(noteId => {
+      const noteAtMono = entry.notes.get(noteId);
+      return noteAtMono !== undefined && isWithinConflictWindow(noteAtMono, nowMono);
+    })
+  ) {
+    return 'same_note';
+  }
+  return isWithinConflictWindow(entry.accountAtMono, nowMono) ? 'same_account' : 'none';
 };
 
 const recordRecentStateConflict = (row: ITransaction, nowMono: number): void => {
@@ -555,9 +580,20 @@ const recordRecentStateConflict = (row: ITransaction, nowMono: number): void => 
   pruneRecentStateConflicts(nowMono);
   const key = accountKeyOf(row.accountId);
   if (key === undefined) return;
-  const noteIds = new Set(noteIdsOf(row).slice(0, MAX_RECENT_STATE_CONFLICT_NOTES));
+  const existing = recentStateConflicts.get(key);
+  const notes = existing?.notes ?? new Map<string, number>();
+  for (const noteId of noteIdsOf(row)) {
+    notes.delete(noteId);
+    notes.set(noteId, nowMono);
+  }
+  while (notes.size > MAX_RECENT_STATE_CONFLICT_NOTES) {
+    const oldestNote = notes.keys().next().value;
+    if (oldestNote === undefined) break;
+    notes.delete(oldestNote);
+  }
+  const accountAtMono = existing === undefined ? nowMono : Math.max(existing.accountAtMono, nowMono);
   recentStateConflicts.delete(key);
-  recentStateConflicts.set(key, { atMono: nowMono, noteIds });
+  recentStateConflicts.set(key, { accountAtMono, notes });
   while (recentStateConflicts.size > MAX_RECENT_STATE_CONFLICT_ACCOUNTS) {
     const oldest = recentStateConflicts.keys().next().value;
     if (oldest === undefined) break;

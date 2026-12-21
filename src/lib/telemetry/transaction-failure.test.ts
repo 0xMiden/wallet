@@ -2746,23 +2746,30 @@ describe('state-conflict, authentication_failed, preflight_sync_failed, and tx_g
       'submit_proven_transaction',
       `invalid request parameters (transaction conflicts with current state: note with nullifier 0x${'dd'.repeat(32)} already consumed)`
     );
-    reportTransactionFailure({
-      type: 'replace-hot-key',
-      stage: 'submitting',
-      concurrentActiveTx: 'none',
-      recentStateConflict: 'none',
-      error
-    });
-    const report = jest.mocked(captureCrash).mock.calls.at(-1)?.[0] as Error;
-    expect(report.message).toContain('Transaction failed: tx_guardian; stage submitting;');
-    expect(snapshotCrashDiagnostics(report)).toEqual({
-      stateConflictKind: 'note_nullifier',
-      concurrentActiveTx: 'none',
-      recentStateConflict: 'none',
-      securityChange: 'replace-hot-key',
-      submitHidden: 'unavailable',
-      submitLeg: 'unavailable'
-    });
+    for (const guardianType of [
+      'switch-guardian',
+      'replace-hot-key',
+      'switch-signature-scheme',
+      'update-procedure-threshold'
+    ] as const) {
+      reportTransactionFailure({
+        type: guardianType,
+        stage: 'submitting',
+        concurrentActiveTx: 'none',
+        recentStateConflict: 'none',
+        error
+      });
+      const report = jest.mocked(captureCrash).mock.calls.at(-1)?.[0] as Error;
+      expect(report.message).toContain('Transaction failed: tx_guardian; stage submitting;');
+      expect(snapshotCrashDiagnostics(report)).toEqual({
+        stateConflictKind: 'note_nullifier',
+        concurrentActiveTx: 'none',
+        recentStateConflict: 'none',
+        securityChange: guardianType,
+        submitHidden: 'unavailable',
+        submitLeg: 'unavailable'
+      });
+    }
   });
 
   it('emits preflightSyncErrorClass only when queued_expired and preflightSync === threw', () => {

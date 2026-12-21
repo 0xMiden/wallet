@@ -44,7 +44,10 @@ export function classifyPreflightSyncError(error: unknown): PreflightSyncIpcErro
     for (const link of chain) {
       try {
         if (isWasmClientPoisonedError(link)) {
-          return poisonReasonOf(link) === 'watchdog' ? 'lock_watchdog' : 'lock_realm_error';
+          const reason = poisonReasonOf(link);
+          if (reason === 'watchdog') return 'lock_watchdog';
+          if (reason === 'realm-error') return 'lock_realm_error';
+          return 'other';
         }
         if (isOperationAbortedError(link)) {
           const reason = safeReason(link);

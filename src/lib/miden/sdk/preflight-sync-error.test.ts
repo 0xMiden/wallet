@@ -10,6 +10,20 @@ describe('classifyPreflightSyncError', () => {
     const inner = new Error('request timed out');
     expect(classifyPreflightSyncError(new WasmClientPoisonedError('watchdog', inner))).toBe('lock_watchdog');
     expect(classifyPreflightSyncError(new WasmClientPoisonedError('realm-error', inner))).toBe('lock_realm_error');
+    const missingReasonPoison = Object.assign(new Error('poison'), { name: 'WasmClientPoisonedError' });
+    expect(classifyPreflightSyncError(missingReasonPoison)).toBe('other');
+    const unknownReasonPoison = Object.assign(new Error('poison'), {
+      name: 'WasmClientPoisonedError',
+      reason: 'unknown'
+    });
+    expect(classifyPreflightSyncError(unknownReasonPoison)).toBe('other');
+    const throwingReasonPoison = Object.assign(new Error('poison'), { name: 'WasmClientPoisonedError' });
+    Object.defineProperty(throwingReasonPoison, 'reason', {
+      get: () => {
+        throw new Error('boom');
+      }
+    });
+    expect(classifyPreflightSyncError(throwingReasonPoison)).toBe('other');
     expect(classifyPreflightSyncError(new OperationAbortedError('op-1', 'deadline'))).toBe('offscreen_deadline');
     expect(classifyPreflightSyncError(new OperationAbortedError('op-2', 'deadline-no-kill'))).toBe(
       'offscreen_deadline'

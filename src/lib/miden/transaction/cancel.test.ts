@@ -46,6 +46,7 @@ const mockRows = new Map<string, Record<string, unknown>>();
 let mockRaceRow: { id: string; row: Record<string, unknown> } | undefined;
 jest.mock('lib/miden/repo', () => ({
   transactions: {
+    toArray: async () => Array.from(mockRows.values()),
     where: ({ id }: { id: string }) => ({
       first: async () => {
         const row = mockRows.get(id);
@@ -577,7 +578,7 @@ describe('cancelTransaction state-conflict and preflight-sync diagnostics', () =
       status: ITransactionStatus.GeneratingTransaction,
       stage: 'submitting',
       initiatedAt: Math.floor(Date.now() / 1000) - 5,
-      extraInputs: { gcPurchase: { noteId: '0xsale-1' } }
+      extraInputs: { gcPurchase: { saleNoteId: '0xsale-1' } }
     } as unknown as Transaction;
     const second = {
       id: 'gc-2',
@@ -586,7 +587,7 @@ describe('cancelTransaction state-conflict and preflight-sync diagnostics', () =
       status: ITransactionStatus.GeneratingTransaction,
       stage: 'submitting',
       initiatedAt: Math.floor(Date.now() / 1000) - 2,
-      extraInputs: { gcPurchase: { noteId: '0xsale-1' } }
+      extraInputs: { gcPurchase: { saleNoteId: '0xsale-1' } }
     } as unknown as Transaction;
     mockRows.set(first.id, first as unknown as Record<string, unknown>);
     mockRows.set(second.id, second as unknown as Record<string, unknown>);
@@ -595,7 +596,7 @@ describe('cancelTransaction state-conflict and preflight-sync diagnostics', () =
     const { reportTransactionFailure } = jest.requireMock('lib/telemetry/transaction-failure');
     expect(reportTransactionFailure).toHaveBeenLastCalledWith(
       expect.objectContaining({
-        concurrentActiveTx: 'none',
+        concurrentActiveTx: 'same_note',
         recentStateConflict: 'none'
       })
     );

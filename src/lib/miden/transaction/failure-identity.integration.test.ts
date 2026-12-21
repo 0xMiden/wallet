@@ -1093,8 +1093,30 @@ describe('state-conflict overlap and recent-conflict diagnostics over Repo.trans
     const perf = jest.spyOn(performance, 'now');
     try {
       perf.mockReturnValue(1_000_000);
-      const gcTarget = row('gc-target', { extraInputs: { gcPurchase: { noteId: NOTE } } } as Partial<ITransaction>);
-      const gcOther = row('gc-other', { extraInputs: { gcPurchase: { noteId: NOTE } } } as Partial<ITransaction>);
+      const gcTarget = row('gc-target', {
+        extraInputs: {
+          gcPurchase: {
+            saleNoteId: NOTE,
+            sellerAccountId: ACCOUNT,
+            payFaucetId: 'faucet-pay',
+            fillAmount: '1',
+            gcFaucetId: 'faucet-gc',
+            expectedAmount: '1'
+          }
+        }
+      });
+      const gcOther = row('gc-other', {
+        extraInputs: {
+          gcPurchase: {
+            saleNoteId: NOTE,
+            sellerAccountId: ACCOUNT,
+            payFaucetId: 'faucet-pay',
+            fillAmount: '1',
+            gcFaucetId: 'faucet-gc',
+            expectedAmount: '1'
+          }
+        }
+      });
       await Repo.transactions.bulkPut([gcTarget, gcOther]);
       await cancelTransaction(gcTarget, conflictError());
       expect(snapshotCrashDiagnostics(jest.mocked(captureCrash).mock.calls.at(-1)?.[0])).toEqual({
@@ -1106,7 +1128,39 @@ describe('state-conflict overlap and recent-conflict diagnostics over Repo.trans
       });
 
       await Repo.transactions.clear();
+      perf.mockReturnValue(1_018_000);
+      const heldTarget = row('held-target', { type: 'execute', accountId: 'acct-held', heldNoteIds: [NOTE] });
+      const heldOther = row('held-other', { type: 'execute', accountId: 'acct-held', heldNoteIds: [NOTE] });
+      await Repo.transactions.bulkPut([heldTarget, heldOther]);
+      await cancelTransaction(heldTarget, conflictError());
+      expect(snapshotCrashDiagnostics(jest.mocked(captureCrash).mock.calls.at(-1)?.[0])).toEqual({
+        stateConflictKind: 'account_state',
+        concurrentActiveTx: 'same_note',
+        recentStateConflict: 'none',
+        submitHidden: 'unavailable',
+        submitLeg: 'unavailable'
+      });
+
+      await Repo.transactions.clear();
       perf.mockReturnValue(1_020_000);
+      const noteA = row('merge-a', { accountId: 'acct-merge', noteId: NOTE });
+      const noteB = row('merge-b', { accountId: 'acct-merge', noteId: OTHER });
+      const followA = row('merge-follow-a', { accountId: 'acct-merge', noteId: NOTE });
+      await Repo.transactions.bulkPut([noteA, noteB, followA]);
+      await cancelTransaction(noteA, conflictError());
+      perf.mockReturnValue(1_025_000);
+      await cancelTransaction(noteB, conflictError());
+      perf.mockReturnValue(1_030_000);
+      await cancelTransaction(followA, authError());
+      expect(snapshotCrashDiagnostics(jest.mocked(captureCrash).mock.calls.at(-1)?.[0])).toEqual({
+        concurrentActiveTx: 'none',
+        recentStateConflict: 'same_note',
+        submitHidden: 'unavailable',
+        submitLeg: 'unavailable'
+      });
+
+      await Repo.transactions.clear();
+      perf.mockReturnValue(1_050_000);
       const sameAcctTarget = row('acct-target', { accountId: 'acct-1', noteId: NOTE });
       const sameAcctOther = row('acct-other', {
         accountId: 'acct-1',
@@ -1124,7 +1178,7 @@ describe('state-conflict overlap and recent-conflict diagnostics over Repo.trans
       });
 
       await Repo.transactions.clear();
-      perf.mockReturnValue(1_040_000);
+      perf.mockReturnValue(1_070_000);
       const otherAcctTarget = row('other-target', { accountId: 'acct-2', noteId: NOTE });
       const otherAcctActive = row('other-active', { accountId: 'acct-3', noteId: OTHER });
       await Repo.transactions.bulkPut([otherAcctTarget, otherAcctActive]);
@@ -1138,7 +1192,7 @@ describe('state-conflict overlap and recent-conflict diagnostics over Repo.trans
       });
 
       await Repo.transactions.clear();
-      perf.mockReturnValue(1_045_000);
+      perf.mockReturnValue(1_075_000);
       const authFollow = row('auth-follow', { accountId: 'acct-2', noteId: NOTE });
       await Repo.transactions.put(authFollow);
       await cancelTransaction(authFollow, authError());
@@ -1150,13 +1204,33 @@ describe('state-conflict overlap and recent-conflict diagnostics over Repo.trans
       });
 
       await Repo.transactions.clear();
-      perf.mockReturnValue(1_060_000);
+      perf.mockReturnValue(1_090_000);
       const authExpired = row('auth-expired', { accountId: 'acct-2', noteId: NOTE });
       await Repo.transactions.put(authExpired);
       await cancelTransaction(authExpired, authError());
       expect(snapshotCrashDiagnostics(jest.mocked(captureCrash).mock.calls.at(-1)?.[0])).toEqual({
         concurrentActiveTx: 'none',
         recentStateConflict: 'none',
+        submitHidden: 'unavailable',
+        submitLeg: 'unavailable'
+      });
+
+      await Repo.transactions.clear();
+      const firstSlow = row('overlap-1', { accountId: 'acct-overlap-1', noteId: NOTE });
+      const secondFast = row('overlap-2', { accountId: 'acct-overlap-2', noteId: OTHER });
+      const followFast = row('overlap-follow', { accountId: 'acct-overlap-2', noteId: OTHER });
+      await Repo.transactions.bulkPut([firstSlow, secondFast, followFast]);
+      // Capture post-await monotonic timestamps: even if firstSlow resumes later with an earlier stamp,
+      // secondFast's entry must survive pruning.
+      perf.mockReturnValue(1_120_000);
+      await cancelTransaction(secondFast, conflictError());
+      perf.mockReturnValue(1_118_000);
+      await cancelTransaction(firstSlow, conflictError());
+      perf.mockReturnValue(1_122_000);
+      await cancelTransaction(followFast, authError());
+      expect(snapshotCrashDiagnostics(jest.mocked(captureCrash).mock.calls.at(-1)?.[0])).toEqual({
+        concurrentActiveTx: 'none',
+        recentStateConflict: 'same_note',
         submitHidden: 'unavailable',
         submitLeg: 'unavailable'
       });

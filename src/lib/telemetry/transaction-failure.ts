@@ -1135,9 +1135,7 @@ export function reportTransactionFailure(failure: TransactionFailure): void {
         'bridged-receive',
         'earn-deposit',
         'earn-withdraw',
-        'switch-guardian',
-        'replace-hot-key',
-        'update-procedure-threshold'
+        ...TX_GUARDIAN_ACTIONS
       ] as const,
       'execute'
     );

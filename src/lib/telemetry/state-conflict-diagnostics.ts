@@ -1,4 +1,4 @@
-import { ownDiagnosticData, rootDiagnosticStore, safeOwnDiagnosticData } from './closed-root-diagnostics';
+import { ownDiagnosticData, rootDiagnosticStore } from './closed-root-diagnostics';
 
 export const TX_GUARDIAN_ACTIONS = [
   'switch-guardian',
@@ -115,7 +115,3 @@ export const snapshotStateConflictReport = reportStore.snapshot;
 const preflightErrorStore = rootDiagnosticStore<PreflightSyncIpcErrorClass>(validatePreflightSyncErrorClass);
 export const annotatePreflightSyncError = preflightErrorStore.annotate;
 export const snapshotPreflightSyncError = preflightErrorStore.snapshot;
-
-export function safePreflightSyncErrorClassField(value: unknown, key: string): PreflightSyncErrorClass | undefined {
-  return validateStoredPreflightSyncErrorClass(safeOwnDiagnosticData(value, key));
-}

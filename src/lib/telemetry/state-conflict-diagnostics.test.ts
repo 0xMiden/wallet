@@ -5,7 +5,6 @@ import {
   PREFLIGHT_SYNC_ERROR_CLASSES,
   PREFLIGHT_SYNC_IPC_ERROR_CLASSES,
   RECENT_STATE_CONFLICT_STATES,
-  safePreflightSyncErrorClassField,
   snapshotPreflightSyncError,
   snapshotStateConflictReport,
   STATE_CONFLICT_KINDS,
@@ -99,16 +98,6 @@ describe('state-conflict-diagnostics', () => {
     expect(validatePreflightSyncErrorClass('unavailable')).toBeUndefined();
     expect(validateStoredPreflightSyncErrorClass('unavailable')).toBe('unavailable');
     expect(PREFLIGHT_SYNC_ERROR_CLASSES).toContain('unavailable');
-    expect(safePreflightSyncErrorClassField({ preflightSyncErrorClass: 'timeout' }, 'preflightSyncErrorClass')).toBe(
-      'timeout'
-    );
-    const getterHostile = {};
-    Object.defineProperty(getterHostile, 'preflightSyncErrorClass', {
-      get: () => {
-        throw new Error('boom');
-      }
-    });
-    expect(safePreflightSyncErrorClassField(getterHostile, 'preflightSyncErrorClass')).toBeUndefined();
   });
 
   it('enforces the terminal-report invariant that preflightSyncErrorClass requires preflightSync === threw', () => {
