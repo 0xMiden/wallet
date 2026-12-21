@@ -3799,7 +3799,6 @@
   "shieldBurnerEpochLabel": "Kimlik yuvası",
   "shieldBurnerRetired": "Emekli",
   "shieldChainSelectAria": "EVM ağı seç",
-  "shieldClampAmountRequired": "Onayı sınırlandırmak için pozitif tam USDC tutarı girin.",
   "shieldClampDecimalsUnavailable": "Token ondalık basamağı alınamadı; sınırlandırma devre dışı.",
   "shieldClampInputPlaceholder": "Tam sınır",
   "shieldClampToExact": "Tam tutarla sınırla",
@@ -3880,7 +3879,6 @@
   "shieldTypedDataPreviewLabel": "Yapılandırılmış veri yükü",
   "shieldUnlimitedApprovalDesc": "$token$ tokeni $spender$ adresine sınırsız harcama izni veriyor. Tam tutarla sınırlandırın.",
   "shieldUnlimitedApprovalTitle": "Uyarı: sınırsız onay",
-  "shieldZonePrivateLabel": "Gizli Bölge",
   "shieldZonePrivateShort": "Gizli",
   "shieldZonePublicLabel": "Açık Burner",
   "shieldZonePublicShort": "Açık"

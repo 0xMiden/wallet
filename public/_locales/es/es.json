@@ -3793,7 +3793,6 @@
   "shieldBurnerEpochLabel": "Ranura de identidad",
   "shieldBurnerRetired": "Retirado",
   "shieldChainSelectAria": "Seleccionar red EVM",
-  "shieldClampAmountRequired": "Ingresa un monto exacto positivo de USDC para limitar la aprobación.",
   "shieldClampDecimalsUnavailable": "Decimales del token no disponibles; límite desactivado para esta aprobación.",
   "shieldClampInputPlaceholder": "Límite exacto",
   "shieldClampToExact": "Limitar a monto exacto",
@@ -3874,7 +3873,6 @@
   "shieldTypedDataPreviewLabel": "Datos tipados",
   "shieldUnlimitedApprovalDesc": "El token $token$ otorga gasto ilimitado a $spender$. Limita a un monto exacto.",
   "shieldUnlimitedApprovalTitle": "Advertencia de aprobación ilimitada",
-  "shieldZonePrivateLabel": "Zona privada",
   "shieldZonePrivateShort": "Privada",
   "shieldZonePublicLabel": "Burner público",
   "shieldZonePublicShort": "Pública"

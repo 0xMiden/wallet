@@ -18148,8 +18148,8 @@
     "englishSource": "Select EVM chain"
   },
   "shieldClampAmountRequired": {
-    "message": "Введите положительную точную сумму USDC для ограничения разрешения.",
-    "englishSource": "Enter a positive exact USDC amount to clamp approval."
+    "message": "Enter a positive exact amount to clamp approval.",
+    "englishSource": "(untranslated)"
   },
   "shieldClampDecimalsUnavailable": {
     "message": "Десятичные знаки токена недоступны; ограничение отключено.",
@@ -18573,10 +18573,6 @@
   "shieldUnlimitedApprovalTitle": {
     "message": "Предупреждение: безлимитное разрешение",
     "englishSource": "Unlimited approval warning"
-  },
-  "shieldZonePrivateLabel": {
-    "message": "Приватная зона",
-    "englishSource": "Private Zone"
   },
   "shieldZonePrivateShort": {
     "message": "Приват",

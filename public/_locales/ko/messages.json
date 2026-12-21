@@ -18142,8 +18142,8 @@
     "englishSource": "Select EVM chain"
   },
   "shieldClampAmountRequired": {
-    "message": "승인을 제한하려면 정확한 양수 USDC 수량을 입력하세요.",
-    "englishSource": "Enter a positive exact USDC amount to clamp approval."
+    "message": "Enter a positive exact amount to clamp approval.",
+    "englishSource": "(untranslated)"
   },
   "shieldClampDecimalsUnavailable": {
     "message": "토큰 소수점 정보를 불러올 수 없어 한도 제한을 사용할 수 없습니다.",
@@ -18567,10 +18567,6 @@
   "shieldUnlimitedApprovalTitle": {
     "message": "주의: 무제한 토큰 승인",
     "englishSource": "Unlimited approval warning"
-  },
-  "shieldZonePrivateLabel": {
-    "message": "비공개 구역",
-    "englishSource": "Private Zone"
   },
   "shieldZonePrivateShort": {
     "message": "비공개",

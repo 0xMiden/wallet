@@ -18148,8 +18148,8 @@
     "englishSource": "Select EVM chain"
   },
   "shieldClampAmountRequired": {
-    "message": "Saisissez un montant exact positif en USDC pour plafonner l’autorisation.",
-    "englishSource": "Enter a positive exact USDC amount to clamp approval."
+    "message": "Enter a positive exact amount to clamp approval.",
+    "englishSource": "(untranslated)"
   },
   "shieldClampDecimalsUnavailable": {
     "message": "Décimales du jeton indisponibles ; plafonnement désactivé.",
@@ -18573,10 +18573,6 @@
   "shieldUnlimitedApprovalTitle": {
     "message": "Avertissement : autorisation illimitée",
     "englishSource": "Unlimited approval warning"
-  },
-  "shieldZonePrivateLabel": {
-    "message": "Zone privée",
-    "englishSource": "Private Zone"
   },
   "shieldZonePrivateShort": {
     "message": "Privée",

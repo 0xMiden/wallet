@@ -18142,8 +18142,8 @@
     "englishSource": "Select EVM chain"
   },
   "shieldClampAmountRequired": {
-    "message": "承認を制限するには正の正確な USDC 数量を入力してください。",
-    "englishSource": "Enter a positive exact USDC amount to clamp approval."
+    "message": "Enter a positive exact amount to clamp approval.",
+    "englishSource": "(untranslated)"
   },
   "shieldClampDecimalsUnavailable": {
     "message": "トークン桁数を取得できないため、この承認の上限変更は無効です。",
@@ -18567,10 +18567,6 @@
   "shieldUnlimitedApprovalTitle": {
     "message": "警告: 無制限のトークン承認",
     "englishSource": "Unlimited approval warning"
-  },
-  "shieldZonePrivateLabel": {
-    "message": "プライベートゾーン",
-    "englishSource": "Private Zone"
   },
   "shieldZonePrivateShort": {
     "message": "プライベート",

@@ -18142,8 +18142,8 @@
     "englishSource": "Select EVM chain"
   },
   "shieldClampAmountRequired": {
-    "message": "请输入大于零的精确 USDC 额度以限制授权。",
-    "englishSource": "Enter a positive exact USDC amount to clamp approval."
+    "message": "Enter a positive exact amount to clamp approval.",
+    "englishSource": "(untranslated)"
   },
   "shieldClampDecimalsUnavailable": {
     "message": "无法获取代币小数位数，已禁用此授权的限额修改。",
@@ -18567,10 +18567,6 @@
   "shieldUnlimitedApprovalTitle": {
     "message": "警告：无限额授权",
     "englishSource": "Unlimited approval warning"
-  },
-  "shieldZonePrivateLabel": {
-    "message": "隐私区域",
-    "englishSource": "Private Zone"
   },
   "shieldZonePrivateShort": {
     "message": "隐私",

@@ -3801,7 +3801,6 @@
   "shieldBurnerEpochLabel": "신원 슬롯",
   "shieldBurnerRetired": "폐기됨",
   "shieldChainSelectAria": "EVM 체인 선택",
-  "shieldClampAmountRequired": "승인을 제한하려면 정확한 양수 USDC 수량을 입력하세요.",
   "shieldClampDecimalsUnavailable": "토큰 소수점 정보를 불러올 수 없어 한도 제한을 사용할 수 없습니다.",
   "shieldClampInputPlaceholder": "정확한 한도",
   "shieldClampToExact": "정확한 수량으로 제한",
@@ -3882,7 +3881,6 @@
   "shieldTypedDataPreviewLabel": "구조화 데이터 페이로드",
   "shieldUnlimitedApprovalDesc": "토큰 $token$이 $spender$에게 무제한 사용 권한을 부여합니다. 정확한 수량으로 제한하세요.",
   "shieldUnlimitedApprovalTitle": "주의: 무제한 토큰 승인",
-  "shieldZonePrivateLabel": "비공개 구역",
   "shieldZonePrivateShort": "비공개",
   "shieldZonePublicLabel": "공개 버너",
   "shieldZonePublicShort": "공개"

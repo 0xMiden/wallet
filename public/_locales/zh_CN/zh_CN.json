@@ -3801,7 +3801,6 @@
   "shieldBurnerEpochLabel": "身份槽位",
   "shieldBurnerRetired": "已停用",
   "shieldChainSelectAria": "选择 EVM 网络",
-  "shieldClampAmountRequired": "请输入大于零的精确 USDC 额度以限制授权。",
   "shieldClampDecimalsUnavailable": "无法获取代币小数位数，已禁用此授权的限额修改。",
   "shieldClampInputPlaceholder": "精确限额",
   "shieldClampToExact": "限制为精确数量",
@@ -3882,7 +3881,6 @@
   "shieldTypedDataPreviewLabel": "结构化数据内容",
   "shieldUnlimitedApprovalDesc": "代币 $token$ 向 $spender$ 授予了无限额度，建议限制为精确数量。",
   "shieldUnlimitedApprovalTitle": "警告：无限额授权",
-  "shieldZonePrivateLabel": "隐私区域",
   "shieldZonePrivateShort": "隐私",
   "shieldZonePublicLabel": "公共 Burner",
   "shieldZonePublicShort": "公共"

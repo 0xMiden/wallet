@@ -3801,7 +3801,6 @@
   "shieldBurnerEpochLabel": "ID スロット",
   "shieldBurnerRetired": "退役済み",
   "shieldChainSelectAria": "EVM チェーンを選択",
-  "shieldClampAmountRequired": "承認を制限するには正の正確な USDC 数量を入力してください。",
   "shieldClampDecimalsUnavailable": "トークン桁数を取得できないため、この承認の上限変更は無効です。",
   "shieldClampInputPlaceholder": "正確な上限",
   "shieldClampToExact": "正確な数量に制限",
@@ -3882,7 +3881,6 @@
   "shieldTypedDataPreviewLabel": "型付きデータペイロード",
   "shieldUnlimitedApprovalDesc": "トークン $token$ が $spender$ に無制限の使用権限を付与しています。正確な数量に制限してください。",
   "shieldUnlimitedApprovalTitle": "警告: 無制限のトークン承認",
-  "shieldZonePrivateLabel": "プライベートゾーン",
   "shieldZonePrivateShort": "プライベート",
   "shieldZonePublicLabel": "公開バーナー",
   "shieldZonePublicShort": "公開"

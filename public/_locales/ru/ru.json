@@ -3795,7 +3795,6 @@
   "shieldBurnerEpochLabel": "Слот идентичности",
   "shieldBurnerRetired": "Архивирован",
   "shieldChainSelectAria": "Выбрать сеть EVM",
-  "shieldClampAmountRequired": "Введите положительную точную сумму USDC для ограничения разрешения.",
   "shieldClampDecimalsUnavailable": "Десятичные знаки токена недоступны; ограничение отключено.",
   "shieldClampInputPlaceholder": "Точный лимит",
   "shieldClampToExact": "Ограничить точной суммой",
@@ -3876,7 +3875,6 @@
   "shieldTypedDataPreviewLabel": "Структурированные данные",
   "shieldUnlimitedApprovalDesc": "Токен $token$ даёт $spender$ безлимитный доступ. Ограничьте точной суммой.",
   "shieldUnlimitedApprovalTitle": "Предупреждение: безлимитное разрешение",
-  "shieldZonePrivateLabel": "Приватная зона",
   "shieldZonePrivateShort": "Приват",
   "shieldZonePublicLabel": "Публичный burner",
   "shieldZonePublicShort": "Публичн."

@@ -3796,7 +3796,6 @@
   "shieldBurnerEpochLabel": "Slot tożsamości",
   "shieldBurnerRetired": "Wygaszony",
   "shieldChainSelectAria": "Wybierz sieć EVM",
-  "shieldClampAmountRequired": "Wpisz dodatnią dokładną kwotę USDC, aby ograniczyć zgodę.",
   "shieldClampDecimalsUnavailable": "Brak miejsc dziesiętnych tokena; ograniczenie wyłączone.",
   "shieldClampInputPlaceholder": "Dokładny limit",
   "shieldClampToExact": "Ogranicz do dokładnej kwoty",
@@ -3877,7 +3876,6 @@
   "shieldTypedDataPreviewLabel": "Dane strukturalne",
   "shieldUnlimitedApprovalDesc": "Token $token$ daje $spender$ nielimitowane wydawanie. Ogranicz do dokładnej kwoty.",
   "shieldUnlimitedApprovalTitle": "Ostrzeżenie: nielimitowana zgoda",
-  "shieldZonePrivateLabel": "Strefa prywatna",
   "shieldZonePrivateShort": "Prywatna",
   "shieldZonePublicLabel": "Publiczny burner",
   "shieldZonePublicShort": "Publiczna"

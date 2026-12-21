@@ -3795,7 +3795,6 @@
   "shieldBurnerEpochLabel": "Emplacement d'identité",
   "shieldBurnerRetired": "Retiré",
   "shieldChainSelectAria": "Sélectionner une chaîne EVM",
-  "shieldClampAmountRequired": "Saisissez un montant exact positif en USDC pour plafonner l’autorisation.",
   "shieldClampDecimalsUnavailable": "Décimales du jeton indisponibles ; plafonnement désactivé.",
   "shieldClampInputPlaceholder": "Limite exacte",
   "shieldClampToExact": "Plafonner au montant exact",
@@ -3876,7 +3875,6 @@
   "shieldTypedDataPreviewLabel": "Données typées",
   "shieldUnlimitedApprovalDesc": "Le jeton $token$ accorde une dépense illimitée à $spender$. Plafonnez au montant exact.",
   "shieldUnlimitedApprovalTitle": "Avertissement : autorisation illimitée",
-  "shieldZonePrivateLabel": "Zone privée",
   "shieldZonePrivateShort": "Privée",
   "shieldZonePublicLabel": "Burner public",
   "shieldZonePublicShort": "Publique"

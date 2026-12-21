@@ -3799,7 +3799,6 @@
   "shieldBurnerEpochLabel": "Слот ідентичності",
   "shieldBurnerRetired": "Архівований",
   "shieldChainSelectAria": "Обрати мережу EVM",
-  "shieldClampAmountRequired": "Введіть додатну точну суму USDC для обмеження дозволу.",
   "shieldClampDecimalsUnavailable": "Десяткові розряди токена недоступні; обмеження вимкнено.",
   "shieldClampInputPlaceholder": "Точний ліміт",
   "shieldClampToExact": "Обмежити точною сумою",
@@ -3880,7 +3879,6 @@
   "shieldTypedDataPreviewLabel": "Структуровані дані",
   "shieldUnlimitedApprovalDesc": "Токен $token$ надає $spender$ безлімітний доступ. Обмежте точною сумою.",
   "shieldUnlimitedApprovalTitle": "Увага: безлімітний дозвіл",
-  "shieldZonePrivateLabel": "Приватна зона",
   "shieldZonePrivateShort": "Приват",
   "shieldZonePublicLabel": "Публічний burner",
   "shieldZonePublicShort": "Публічн."

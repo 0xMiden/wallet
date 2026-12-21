@@ -3791,7 +3791,6 @@
   "shieldBurnerEpochLabel": "Identitäts-Slot",
   "shieldBurnerRetired": "Archiviert",
   "shieldChainSelectAria": "EVM-Chain auswählen",
-  "shieldClampAmountRequired": "Gib einen positiven genauen USDC-Betrag zum Begrenzen ein.",
   "shieldClampDecimalsUnavailable": "Token-Dezimalstellen nicht verfügbar; Begrenzung deaktiviert.",
   "shieldClampInputPlaceholder": "Genaues Limit",
   "shieldClampToExact": "Auf genauen Betrag begrenzen",
@@ -3872,7 +3871,6 @@
   "shieldTypedDataPreviewLabel": "Strukturierte Daten",
   "shieldUnlimitedApprovalDesc": "Token $token$ gewährt $spender$ unbegrenzten Zugriff. Auf einen genauen Betrag begrenzen.",
   "shieldUnlimitedApprovalTitle": "Warnung: Unbegrenzte Freigabe",
-  "shieldZonePrivateLabel": "Private Zone",
   "shieldZonePrivateShort": "Privat",
   "shieldZonePublicLabel": "Öffentlicher Burner",
   "shieldZonePublicShort": "Öffentlich"
