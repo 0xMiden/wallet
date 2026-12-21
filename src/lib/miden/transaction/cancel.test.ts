@@ -1005,7 +1005,6 @@ describe('cancelTransaction state-conflict and preflight-sync diagnostics', () =
       undefined,
       undefined,
       undefined,
-      undefined,
       {
         liveHeadOfLine: {
           type: 'tx_swap',
@@ -1047,7 +1046,6 @@ describe('cancelTransaction state-conflict and preflight-sync diagnostics', () =
       undefined,
       undefined,
       undefined,
-      undefined,
       { inProgressLookup: 'none', loopIdleReason: 'in_progress_gate' }
     );
     expect(reportTransactionFailure).toHaveBeenLastCalledWith(
@@ -1072,7 +1070,6 @@ describe('cancelTransaction state-conflict and preflight-sync diagnostics', () =
       undefined,
       undefined,
       undefined,
-      undefined,
       { inProgressLookup: 'failed' }
     );
     expect(reportTransactionFailure).toHaveBeenLastCalledWith(
@@ -1094,7 +1091,6 @@ describe('cancelTransaction state-conflict and preflight-sync diagnostics', () =
       'Failed',
       undefined,
       'queued_expired',
-      undefined,
       undefined,
       undefined,
       undefined,

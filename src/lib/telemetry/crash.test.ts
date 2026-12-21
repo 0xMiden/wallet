@@ -1192,6 +1192,17 @@ it('restores only root producer evidence after SDK and native-style enrichment b
     }
   };
   scrubEvent(event, { originalException: reportable });
+  const firstWire = JSON.stringify(event);
+  expect(firstWire).not.toContain('private-canary');
+  expect(firstWire).not.toContain(ADDRESS);
+  expect(firstWire).not.toContain('guardianProvingSubstep');
+  expect(firstWire).not.toContain('offscreenDeadlineMethod');
+  expect(firstWire).not.toContain('reapStartRelation');
+  expect(firstWire).not.toContain('reapTrigger');
+  expect(firstWire).not.toContain('reapAgeBucket');
+  expect(firstWire).not.toContain('reapFurthestStage');
+  expect(firstWire).not.toContain('reapGuardianCandidate');
+  expect(firstWire).not.toContain('reapMayHaveSubmitted');
   expect(event.extra).toEqual({
     walletDiagnostics: expect.objectContaining({
       proposalCreateApi: 'consume_notes',

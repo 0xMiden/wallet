@@ -1673,7 +1673,6 @@ it('ignores a lower-ranked stored head-of-line blocker when memory holds a stron
     undefined,
     undefined,
     undefined,
-    undefined,
     { inProgressLookup: 'none', loopIdleReason: 'in_progress_gate' }
   );
   expect(report).toHaveBeenCalledWith(
@@ -1703,7 +1702,6 @@ it('ignores a lower-ranked stored head-of-line blocker when memory holds a stron
   await cancelTransaction(
     unprobed,
     TRANSACTION_EXPIRED_ERROR,
-    undefined,
     undefined,
     undefined,
     undefined,

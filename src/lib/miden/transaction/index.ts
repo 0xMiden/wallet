@@ -1329,7 +1329,6 @@ function scheduleRequeueWake(
                 const currentAgeSec = Math.floor(Date.now() / 1000) - dbTx.initiatedAt;
                 return currentAgeSec > MAX_QUEUED_AGE || currentAgeSec < -MAX_QUEUED_AGE;
               },
-              undefined,
               expiredContext
             );
             // Reported from the return value rather than asserted, because the
