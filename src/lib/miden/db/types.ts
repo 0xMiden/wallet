@@ -1246,19 +1246,19 @@ export interface ITransaction {
   /** Most recent automatic requeue cause. Survives pickups; explicit Retry clears it. Not indexed. */
   lastDeferral?: ConsumeDeferralCause;
   /**
-   * Closed subcause when `lastDeferral === 'guardian_backpressure'`. Bound to `backpressureReasonAt` /
-   * `backpressureReasonSeq`, which are not reported. Not indexed.
+   * Closed subcause when `lastDeferral === 'guardian_backpressure'`. Bound to `deferralAt` / `deferralSeq`,
+   * which are not reported. Not indexed.
    */
   backpressureReason?: BackpressureReason;
-  backpressureReasonAt?: number;
-  backpressureReasonSeq?: number | null;
   /**
    * Automatic requeue count for this queued incarnation, capped at `DEFERRAL_COUNT_MAX_STORED` and reported only as a
-   * bucket. Bound to `deferralCountAt` / `deferralCountSeq`, which are not reported. Not indexed.
+   * bucket. Bound to `deferralAt` / `deferralSeq`, which are not reported. Not indexed.
    */
   deferralCount?: number;
-  deferralCountAt?: number;
-  deferralCountSeq?: number | null;
+  /** `initiatedAt` the deferral diagnostics were recorded for. Not reported. */
+  deferralAt?: number;
+  /** `queuedSeq` the deferral diagnostics were recorded for, or null when the row had none. Not reported. */
+  deferralSeq?: number | null;
   /**
    * Strongest way the processing loop has looked at this queued incarnation. Survives a restart.
    * Bound to `queueSightingAt` / `queueSightingSeq`, which are not reported. Not indexed.

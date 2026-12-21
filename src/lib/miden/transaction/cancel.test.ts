@@ -85,7 +85,7 @@ jest.mock('lib/mobile/background-time', () => ({
   ...jest.requireActual('lib/mobile/background-time'),
   hiddenSecondsSince: jest.fn(() => 0)
 }));
-jest.mock('./get', () => ({ getTransactionsInProgress: jest.fn() }));
+jest.mock('./get', () => ({ getTransactionsInProgress: jest.fn(async () => []) }));
 jest.mock('./helper', () => ({
   updateTransactionStatus: jest.fn(),
   markMayHaveSubmitted: jest.fn(),
@@ -853,11 +853,9 @@ describe('cancelTransaction state-conflict and preflight-sync diagnostics', () =
       queuedSeq: 2,
       lastDeferral: 'guardian_backpressure',
       backpressureReason: 'conflict_pending_delta',
-      backpressureReasonAt: nowSec - 7200,
-      backpressureReasonSeq: 2,
       deferralCount: 5,
-      deferralCountAt: nowSec - 7200,
-      deferralCountSeq: 2,
+      deferralAt: nowSec - 7200,
+      deferralSeq: 2,
       queueSighting: 'selected',
       queueSightingAt: nowSec - 7200,
       queueSightingSeq: 2
@@ -879,7 +877,7 @@ describe('cancelTransaction state-conflict and preflight-sync diagnostics', () =
       ...bpRow,
       id: 'bp-legacy',
       backpressureReason: undefined,
-      deferralCountSeq: 1
+      deferralSeq: 1
     } as unknown as Transaction;
     mockRows.set(bpLegacy.id, bpLegacy as unknown as Record<string, unknown>);
     await cancelTransaction(bpLegacy, 'expired', 'Failed', undefined, 'queued_expired');
@@ -899,11 +897,9 @@ describe('cancelTransaction state-conflict and preflight-sync diagnostics', () =
       queuedSeq: 9,
       lastDeferral: 'wallet_locked',
       backpressureReason: 'conflict_pending_delta',
-      backpressureReasonAt: nowSec - 7200,
-      backpressureReasonSeq: 9,
       deferralCount: 10,
-      deferralCountAt: nowSec - 7200,
-      deferralCountSeq: 9
+      deferralAt: nowSec - 7200,
+      deferralSeq: 9
     } as unknown as Transaction;
     mockRows.set(lockedRow.id, lockedRow as unknown as Record<string, unknown>);
     await cancelTransaction(lockedRow, 'expired', 'Failed', undefined, 'queued_expired');
@@ -1005,6 +1001,56 @@ describe('cancelTransaction state-conflict and preflight-sync diagnostics', () =
           status: 'none',
           stage: 'none',
           ageBucket: 'none'
+        }
+      })
+    );
+
+    const readFailCached = { ...starvedRow, id: 'starved-read-fail-cached' } as unknown as Transaction;
+    mockRows.set(readFailCached.id, readFailCached as unknown as Record<string, unknown>);
+    await cancelTransaction(
+      readFailCached,
+      'expired',
+      'Failed',
+      undefined,
+      'queued_expired',
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      { inProgressReadFailed: true }
+    );
+    expect(reportTransactionFailure).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        headOfLine: {
+          type: 'tx_receive',
+          status: 'generating',
+          stage: 'creating_proposal',
+          ageBucket: 'unavailable'
+        }
+      })
+    );
+
+    const readFailUncached = { ...noCachedBlocker, id: 'starved-read-fail-uncached' } as unknown as Transaction;
+    mockRows.set(readFailUncached.id, readFailUncached as unknown as Record<string, unknown>);
+    await cancelTransaction(
+      readFailUncached,
+      'expired',
+      'Failed',
+      undefined,
+      'queued_expired',
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      { inProgressReadFailed: true }
+    );
+    expect(reportTransactionFailure).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        headOfLine: {
+          type: 'unavailable',
+          status: 'unavailable',
+          stage: 'unavailable',
+          ageBucket: 'unavailable'
         }
       })
     );

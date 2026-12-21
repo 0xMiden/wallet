@@ -81,7 +81,7 @@ const getTransactionsInStatuses = async (statuses: ITransactionStatus[], account
 
 export const getTransactionsInProgress = async (): Promise<Transaction[]> => {
   const txs = await readByStatusIndex([ITransactionStatus.GeneratingTransaction]);
-  txs.sort((tx1, tx2) => tx1.initiatedAt - tx2.initiatedAt);
+  txs.sort((tx1, tx2) => tx1.initiatedAt - tx2.initiatedAt || (tx1.queuedSeq ?? 0) - (tx2.queuedSeq ?? 0));
   return txs;
 };
 

@@ -266,7 +266,7 @@ const UNAVAILABLE_HEAD_OF_LINE: HeadOfLineSnapshot = {
 
 const reportedBackpressureReason = (row: ITransaction): BackpressureReason | undefined => {
   if (row.lastDeferral !== 'guardian_backpressure') return undefined;
-  if (row.backpressureReasonAt === row.initiatedAt && row.backpressureReasonSeq === (row.queuedSeq ?? null)) {
+  if (row.deferralAt === row.initiatedAt && row.deferralSeq === (row.queuedSeq ?? null)) {
     return validateBackpressureReason(row.backpressureReason) ?? 'unavailable';
   }
   return 'unavailable';
@@ -274,7 +274,7 @@ const reportedBackpressureReason = (row: ITransaction): BackpressureReason | und
 
 const reportedDeferralCount = (row: ITransaction): DeferralCountBucket | undefined => {
   if (row.lastDeferral === undefined) return undefined;
-  if (row.deferralCountAt === row.initiatedAt && row.deferralCountSeq === (row.queuedSeq ?? null)) {
+  if (row.deferralAt === row.initiatedAt && row.deferralSeq === (row.queuedSeq ?? null)) {
     return bucketDeferralCount(row.deferralCount);
   }
   return 'unavailable';
@@ -423,11 +423,13 @@ export const cancelTransaction = async (
     const deferralCount = failureReason === 'queued_expired' ? reportedDeferralCount(committed) : undefined;
     const headOfLine =
       failureReason === 'queued_expired' && (queueSighting === 'not_reached' || queueSighting === 'in_progress_gate')
-        ? expiredContext?.inProgressReadFailed
-          ? UNAVAILABLE_HEAD_OF_LINE
-          : (expiredContext?.liveHeadOfLine ??
-            cachedHeadOfLineFor(committed) ??
-            (expiredContext !== undefined ? NONE_HEAD_OF_LINE : UNAVAILABLE_HEAD_OF_LINE))
+        ? (expiredContext?.liveHeadOfLine ??
+          cachedHeadOfLineFor(committed) ??
+          (expiredContext?.inProgressReadFailed
+            ? UNAVAILABLE_HEAD_OF_LINE
+            : expiredContext !== undefined
+              ? NONE_HEAD_OF_LINE
+              : UNAVAILABLE_HEAD_OF_LINE))
         : undefined;
     const queueLoopIdleReason =
       failureReason === 'queued_expired' && queueSighting === 'never'
@@ -1179,20 +1181,14 @@ export const cancelStaleQueuedTransactions = async (
   let orderedQueued: ITransaction[] = [];
   let headQueuedIndex = -1;
   let headQueuedBlocker: HeadOfLineSnapshot | undefined;
-  const staleNeedsHeadOfLine = stale.some(tx => {
-    const sighting = queueSightingFor(tx);
-    return sighting === 'not_reached' || sighting === 'in_progress_gate';
-  });
+  const staleWithSighting = stale.map(tx => ({ tx, sighting: queueSightingFor(tx) }));
+  const staleNeedsHeadOfLine = staleWithSighting.some(
+    ({ sighting }) => sighting === 'not_reached' || sighting === 'in_progress_gate'
+  );
   if (staleNeedsHeadOfLine) {
     try {
-      const rawInProgress = await getTransactionsInProgress();
-      const inProgress = Array.isArray(rawInProgress) ? rawInProgress : [];
-      if (inProgress.length > 0) {
-        const orderedInProgress = [...inProgress].sort(
-          (tx1, tx2) => tx1.initiatedAt - tx2.initiatedAt || (tx1.queuedSeq ?? 0) - (tx2.queuedSeq ?? 0)
-        );
-        if (orderedInProgress[0]) liveInProgressBlocker = headOfLineSnapshotOf(orderedInProgress[0], nowMs);
-      }
+      const inProgress = await getTransactionsInProgress();
+      if (inProgress[0]) liveInProgressBlocker = headOfLineSnapshotOf(inProgress[0], nowMs);
     } catch {
       inProgressReadFailed = true;
     }
@@ -1200,7 +1196,11 @@ export const cancelStaleQueuedTransactions = async (
       orderedQueued = [...queued].sort(
         (tx1, tx2) => tx1.initiatedAt - tx2.initiatedAt || (tx1.queuedSeq ?? 0) - (tx2.queuedSeq ?? 0)
       );
-      headQueuedIndex = orderedQueued.findIndex(candidate => !candidate.awaitingRecoverySeed);
+      headQueuedIndex = orderedQueued.findIndex(
+        candidate =>
+          !candidate.awaitingRecoverySeed &&
+          (candidate.nextEligibleAt === undefined || candidate.nextEligibleAt <= nowSec)
+      );
       const headQueuedRow = headQueuedIndex === -1 ? undefined : orderedQueued[headQueuedIndex];
       if (headQueuedRow) {
         headQueuedBlocker = headOfLineSnapshotOf(headQueuedRow, nowMs);
@@ -1208,10 +1208,13 @@ export const cancelStaleQueuedTransactions = async (
     }
   }
   await Promise.all(
-    stale.map(tx => {
+    staleWithSighting.map(({ tx, sighting }) => {
       const txIndex = headQueuedIndex === -1 ? -1 : orderedQueued.indexOf(tx);
       const liveHeadOfLine =
-        liveInProgressBlocker ?? (headQueuedIndex !== -1 && txIndex > headQueuedIndex ? headQueuedBlocker : undefined);
+        liveInProgressBlocker ??
+        (sighting === 'not_reached' && headQueuedIndex !== -1 && txIndex > headQueuedIndex
+          ? headQueuedBlocker
+          : undefined);
       return cancelTransaction(
         tx,
         TRANSACTION_EXPIRED_ERROR,

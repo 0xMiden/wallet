@@ -18,23 +18,12 @@ export const QUEUE_LOOP_IDLE_REASONS = [
   'queue_empty',
   'no_eligible_row',
   'lap_selected',
-  'loop_error',
-  'unavailable'
+  'loop_error'
 ] as const;
 export type QueueLoopIdleReason = (typeof QUEUE_LOOP_IDLE_REASONS)[number];
-type RecordedQueueLoopIdleReason = Exclude<QueueLoopIdleReason, 'unavailable'>;
 let lastLoopIdleReason: QueueLoopIdleReason = 'no_prior_lap';
-export function recordQueueLoopIdleReason(reason: RecordedQueueLoopIdleReason): void {
-  if (
-    reason === 'no_prior_lap' ||
-    reason === 'lock_held' ||
-    reason === 'storage_unavailable' ||
-    reason === 'in_progress_gate' ||
-    reason === 'queue_empty' ||
-    reason === 'no_eligible_row' ||
-    reason === 'lap_selected' ||
-    reason === 'loop_error'
-  ) {
+export function recordQueueLoopIdleReason(reason: QueueLoopIdleReason): void {
+  if (QUEUE_LOOP_IDLE_REASONS.includes(reason)) {
     lastLoopIdleReason = reason;
   }
 }

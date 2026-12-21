@@ -1,3 +1,4 @@
+import type { ITransactionStage } from 'lib/miden/db/types';
 import {
   QUEUE_ADMISSION_OBSERVATIONS,
   QUEUE_LOOP_IDLE_REASONS,
@@ -31,25 +32,29 @@ export const HEAD_OF_LINE_TYPES = [...TRANSACTION_OPERATIONS, 'none', 'unavailab
 export type HeadOfLineType = (typeof HEAD_OF_LINE_TYPES)[number];
 export const HEAD_OF_LINE_STATUSES = ['queued', 'generating', 'none', 'unavailable'] as const;
 export type HeadOfLineStatus = (typeof HEAD_OF_LINE_STATUSES)[number];
-export const HEAD_OF_LINE_STAGES = [
-  'syncing',
-  'sending',
-  'creating_proposal',
-  'signing_proposal',
-  'signing_locally',
-  'executing',
-  'proving',
-  'submitting',
-  'confirming',
-  'registering_guardian',
-  'delivering',
-  'guardian_syncing',
-  'guardian_synced',
-  'complete',
+const HEAD_OF_LINE_STAGE_RECORD = {
+  syncing: 'syncing',
+  sending: 'sending',
+  'creating-proposal': 'creating_proposal',
+  'signing-proposal': 'signing_proposal',
+  'signing-locally': 'signing_locally',
+  executing: 'executing',
+  proving: 'proving',
+  submitting: 'submitting',
+  confirming: 'confirming',
+  'registering-guardian': 'registering_guardian',
+  delivering: 'delivering',
+  'guardian-syncing': 'guardian_syncing',
+  'guardian-synced': 'guardian_synced',
+  complete: 'complete'
+} as const satisfies Record<ITransactionStage, string>;
+type MappedHeadOfLineStage = (typeof HEAD_OF_LINE_STAGE_RECORD)[ITransactionStage];
+export const HEAD_OF_LINE_STAGES: readonly (MappedHeadOfLineStage | 'none' | 'unknown' | 'unavailable')[] = [
+  ...new Set(Object.values(HEAD_OF_LINE_STAGE_RECORD)),
   'none',
   'unknown',
   'unavailable'
-] as const;
+];
 export type HeadOfLineStage = (typeof HEAD_OF_LINE_STAGES)[number];
 export const HEAD_OF_LINE_AGE_BUCKETS = [
   'under_30m',
@@ -67,22 +72,7 @@ export interface HeadOfLineSnapshot {
   stage: HeadOfLineStage;
   ageBucket: HeadOfLineAgeBucket;
 }
-const HEAD_OF_LINE_STAGE_BY_RAW = new Map<unknown, HeadOfLineStage>([
-  ['syncing', 'syncing'],
-  ['sending', 'sending'],
-  ['creating-proposal', 'creating_proposal'],
-  ['signing-proposal', 'signing_proposal'],
-  ['signing-locally', 'signing_locally'],
-  ['executing', 'executing'],
-  ['proving', 'proving'],
-  ['submitting', 'submitting'],
-  ['confirming', 'confirming'],
-  ['registering-guardian', 'registering_guardian'],
-  ['delivering', 'delivering'],
-  ['guardian-syncing', 'guardian_syncing'],
-  ['guardian-synced', 'guardian_synced'],
-  ['complete', 'complete']
-]);
+const HEAD_OF_LINE_STAGE_BY_RAW = new Map<unknown, HeadOfLineStage>(Object.entries(HEAD_OF_LINE_STAGE_RECORD));
 export function headOfLineStageOf(stage: unknown): HeadOfLineStage {
   if (stage === undefined) return 'unknown';
   return HEAD_OF_LINE_STAGE_BY_RAW.get(stage) ?? 'unavailable';

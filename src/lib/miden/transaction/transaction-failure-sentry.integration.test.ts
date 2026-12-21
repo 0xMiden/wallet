@@ -1334,3 +1334,118 @@ it('reports the live head-of-line blocker for starved stale queued rows without 
     clock.mockRestore();
   }
 });
+
+it('keeps cached head-of-line blockers when an in_progress_gate blocker cleared or an older queued row is cooling down', async () => {
+  const now = Math.floor(Date.now() / 1000);
+  const coolingQueued = row({
+    id: 'hol-cooling-queued',
+    type: 'swap',
+    status: ITransactionStatus.Queued,
+    initiatedAt: now - 95_000,
+    queuedSeq: 1,
+    nextEligibleAt: now + 60
+  });
+  const notReachedWithCached = row({
+    id: 'hol-not-reached-cached',
+    type: 'execute',
+    status: ITransactionStatus.Queued,
+    initiatedAt: now - 90_000,
+    queuedSeq: 2,
+    queueSighting: 'not_reached',
+    queueSightingAt: now - 90_000,
+    queueSightingSeq: 2,
+    headOfLineType: 'tx_guardian',
+    headOfLineStatus: 'queued',
+    headOfLineStage: 'creating_proposal'
+  });
+  const gatedWithCached = row({
+    id: 'hol-gated-cached',
+    type: 'send',
+    status: ITransactionStatus.Queued,
+    initiatedAt: now - 89_000,
+    queuedSeq: 3,
+    queueSighting: 'in_progress_gate',
+    queueSightingAt: now - 89_000,
+    queueSightingSeq: 3,
+    headOfLineType: 'tx_receive',
+    headOfLineStatus: 'generating',
+    headOfLineStage: 'proving'
+  });
+  await Repo.transactions.bulkPut([coolingQueued, gatedWithCached, notReachedWithCached]);
+  const clock = jest.spyOn(Date, 'now').mockReturnValue(now * 1000);
+  try {
+    await cancelStaleQueuedTransactions();
+    const gatedReport = report.mock.calls.find(([arg]) => arg.type === 'send')?.[0];
+    const notReachedReport = report.mock.calls.find(([arg]) => arg.type === 'execute')?.[0];
+    expect(gatedReport?.headOfLine).toEqual({
+      type: 'tx_receive',
+      status: 'generating',
+      stage: 'proving',
+      ageBucket: 'unavailable'
+    });
+    expect(notReachedReport?.headOfLine).toEqual({
+      type: 'tx_guardian',
+      status: 'queued',
+      stage: 'creating_proposal',
+      ageBucket: 'unavailable'
+    });
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+it('falls back to cached or unavailable head-of-line blocker when the live in-progress read throws', async () => {
+  const now = Math.floor(Date.now() / 1000);
+  const cached = row({
+    id: 'hol-throw-cached',
+    type: 'send',
+    status: ITransactionStatus.Queued,
+    initiatedAt: now - 90_000,
+    queuedSeq: 1,
+    queueSighting: 'not_reached',
+    queueSightingAt: now - 90_000,
+    queueSightingSeq: 1,
+    headOfLineType: 'tx_swap',
+    headOfLineStatus: 'generating',
+    headOfLineStage: 'submitting'
+  });
+  const uncached = row({
+    id: 'hol-throw-uncached',
+    type: 'execute',
+    status: ITransactionStatus.Queued,
+    initiatedAt: now - 89_000,
+    queuedSeq: 2,
+    queueSighting: 'in_progress_gate',
+    queueSightingAt: now - 89_000,
+    queueSightingSeq: 2
+  });
+  await Repo.transactions.bulkPut([cached, uncached]);
+  const origOpenCursor = Repo.transactions.core.openCursor.bind(Repo.transactions.core);
+  const cursorSpy = jest.spyOn(Repo.transactions.core, 'openCursor').mockImplementation(req => {
+    if (req.query.index.name === 'status' && req.query.range.lower === ITransactionStatus.GeneratingTransaction) {
+      return Promise.reject(new Error('idb read failed'));
+    }
+    return origOpenCursor(req);
+  });
+  const clock = jest.spyOn(Date, 'now').mockReturnValue(now * 1000);
+  try {
+    await cancelStaleQueuedTransactions();
+    const cachedReport = report.mock.calls.find(([arg]) => arg.type === 'send')?.[0];
+    const uncachedReport = report.mock.calls.find(([arg]) => arg.type === 'execute')?.[0];
+    expect(cachedReport?.headOfLine).toEqual({
+      type: 'tx_swap',
+      status: 'generating',
+      stage: 'submitting',
+      ageBucket: 'unavailable'
+    });
+    expect(uncachedReport?.headOfLine).toEqual({
+      type: 'unavailable',
+      status: 'unavailable',
+      stage: 'unavailable',
+      ageBucket: 'unavailable'
+    });
+  } finally {
+    cursorSpy.mockRestore();
+    clock.mockRestore();
+  }
+});

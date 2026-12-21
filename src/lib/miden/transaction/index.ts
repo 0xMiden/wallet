@@ -970,17 +970,6 @@ const headOfLineBlockerOf = (row: ITransaction): HeadOfLineBlockerSummary => ({
   stage: headOfLineStageOf(row.stage)
 });
 
-const queueSightingRank = (value: unknown): number =>
-  value === 'not_reached'
-    ? 1
-    : value === 'in_progress_gate'
-      ? 2
-      : value === 'row_ineligible'
-        ? 3
-        : value === 'selected'
-          ? 4
-          : 0;
-
 /**
  * Remember the strongest way this lap looked at `row`, plus the last head-of-line blocker seen for
  * `not_reached` or `in_progress_gate`. The write is skipped when the row already records an equal or stronger
@@ -1007,7 +996,7 @@ const persistQueueSighting = (
     isBlockedLook &&
     blocker !== undefined &&
     sameIncarnation &&
-    queueSightingRank(current) === queueSightingRank(observation) &&
+    current === observation &&
     (row.headOfLineType !== blocker.type ||
       row.headOfLineStatus !== blocker.status ||
       row.headOfLineStage !== blocker.stage);
@@ -1027,7 +1016,7 @@ const persistQueueSighting = (
         blocker !== undefined &&
         (next !== undefined ||
           (storedSameIncarnation &&
-            queueSightingRank(storedCurrent) === queueSightingRank(observation) &&
+            storedCurrent === observation &&
             (stored.headOfLineType !== blocker.type ||
               stored.headOfLineStatus !== blocker.status ||
               stored.headOfLineStage !== blocker.stage)));
@@ -1440,8 +1429,8 @@ async function requeueTransactionForRetry(
   const rowQueuedSeq = row?.queuedSeq ?? null;
   const priorDeferralCount =
     rowInitiatedAt !== undefined &&
-    row?.deferralCountAt === rowInitiatedAt &&
-    row.deferralCountSeq === rowQueuedSeq &&
+    row?.deferralAt === rowInitiatedAt &&
+    row.deferralSeq === rowQueuedSeq &&
     typeof row.deferralCount === 'number' &&
     Number.isInteger(row.deferralCount) &&
     row.deferralCount >= 0
@@ -1458,11 +1447,9 @@ async function requeueTransactionForRetry(
       cause === 'guardian_backpressure' && rowInitiatedAt !== undefined
         ? (backpressureReason ?? 'unavailable')
         : undefined,
-    backpressureReasonAt: cause === 'guardian_backpressure' ? rowInitiatedAt : undefined,
-    backpressureReasonSeq: cause === 'guardian_backpressure' && rowInitiatedAt !== undefined ? rowQueuedSeq : undefined,
     deferralCount: rowInitiatedAt !== undefined ? deferralCount : undefined,
-    deferralCountAt: rowInitiatedAt,
-    deferralCountSeq: rowInitiatedAt !== undefined ? rowQueuedSeq : undefined,
+    deferralAt: rowInitiatedAt,
+    deferralSeq: rowInitiatedAt !== undefined ? rowQueuedSeq : undefined,
     // Reset the per-stage timing stamps: the row re-enters at `stage`, and the
     // stamps are first-entry-wins, so a stale original would make that step span
     // the whole cooldown plus every failed attempt in the generating-transaction
@@ -6825,10 +6812,7 @@ export const generateTransactionsLoop = async (
   // Wait for other in progress transactions
   const inProgressTransactions = await getTransactionsInProgress();
   if (inProgressTransactions.length > 0) {
-    const orderedInProgress = [...inProgressTransactions].sort(
-      (tx1, tx2) => tx1.initiatedAt - tx2.initiatedAt || (tx1.queuedSeq ?? 0) - (tx2.queuedSeq ?? 0)
-    );
-    const blocker = orderedInProgress[0] ? headOfLineBlockerOf(orderedInProgress[0]) : undefined;
+    const blocker = inProgressTransactions[0] ? headOfLineBlockerOf(inProgressTransactions[0]) : undefined;
     for (const member of admissionMembers) {
       recordQueueAdmission(member, 'in_progress_gate');
       persistQueueSighting(member, 'in_progress_gate', blocker);
