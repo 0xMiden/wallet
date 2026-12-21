@@ -818,15 +818,25 @@ export const db = buildTridentDb('TridentMain');
 const recovery = db.table<{ id: string; generation: string }, string>(Table.Recovery);
 
 export async function readWalletStoreGeneration(): Promise<string | undefined> {
-  return (await recovery.get('wallet'))?.generation;
+  try {
+    return (await recovery.get('wallet'))?.generation;
+  } catch (error) {
+    observeWalletStorageError(error, 'dexie_storage_error');
+    throw error;
+  }
 }
 
 export async function writeWalletStoreGeneration(generation: string): Promise<void> {
-  await db.transaction('rw', recovery, async () => {
-    const active = await readWalletStoreGeneration();
-    if (active && active !== generation) throw new Error('Wallet storage generation changed');
-    if (!active) await recovery.add({ id: 'wallet', generation });
-  });
+  try {
+    await db.transaction('rw', recovery, async () => {
+      const active = await readWalletStoreGeneration();
+      if (active && active !== generation) throw new Error('Wallet storage generation changed');
+      if (!active) await recovery.add({ id: 'wallet', generation });
+    });
+  } catch (error) {
+    observeWalletStorageError(error, 'dexie_storage_error');
+    throw error;
+  }
 }
 
 export const transactions = db.table<ITransaction, string>(Table.Transactions);

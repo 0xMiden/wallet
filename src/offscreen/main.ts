@@ -127,7 +127,7 @@ import {
   ApplyAfterSubmitError
 } from 'lib/miden/sdk/sdk-error-code';
 import {
-  importPublicAccountStateB64,
+  fetchPublicAccountStateB64,
   readRecoveryNoteFilesPage,
   restoreVerifiedRecoveryStoreInClient
 } from 'lib/miden/sdk/storage-recovery-ops';
@@ -141,6 +141,7 @@ import {
   wasmClientGeneration,
   WasmClientPoisonedError
 } from 'lib/miden/sdk/wasm-client-poison';
+import { WalletStorageUnavailableError } from 'lib/miden/storage-health';
 import { assertSwapFeeContextMatches, readSwapFeeContext, type SwapFeeContext } from 'lib/miden/swap/balance';
 import {
   adoptEndpointState,
@@ -294,6 +295,7 @@ setNativeAssetPublisher(async (id, scope) => {
 // `adoptEndpoints` installs it, and a call that carries none is refused rather than
 // run on the build's network.
 let adoptedEndpoints: EndpointState | undefined;
+let adoptedRecoveryStorePin: { rpcUrl: string; usesCedarStore: boolean } | undefined;
 
 // Telemetry reported from THIS realm has to be forwarded, and nothing else would
 // do it. `report-operation.ts` sends directly when it is the worker and uses an
@@ -716,6 +718,10 @@ function serializeLandedResult(context: DispatchContext, result: { serialize(): 
 
 const MAX_PLAUSIBLE_BASE_FEE = 1e7;
 
+function isStringArray(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every(entry => typeof entry === 'string');
+}
+
 function validateOffscreenFeeConfig(value: unknown): OffscreenFeeConfig | undefined {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined;
   const proto = Object.getPrototypeOf(value);
@@ -1057,19 +1063,12 @@ const DISPATCH: Record<string, DispatchFn> = {
     context,
     client,
     after: string | null,
-    limit: number,
     retainedIdentities: unknown,
     quarantinedIds: unknown,
     quarantinedCommitments: unknown
   ) => {
-    const isStringArray = (value: unknown): value is string[] =>
-      Array.isArray(value) && value.every(entry => typeof entry === 'string');
     if (
       (after !== null && after !== undefined && typeof after !== 'string') ||
-      typeof limit !== 'number' ||
-      !Number.isInteger(limit) ||
-      limit < 1 ||
-      limit > 256 ||
       !isStringArray(retainedIdentities) ||
       !isStringArray(quarantinedIds) ||
       !isStringArray(quarantinedCommitments)
@@ -1078,42 +1077,46 @@ const DISPATCH: Record<string, DispatchFn> = {
     }
     const page = await readRecoveryNoteFilesPage(
       client.client,
-      { after: after ?? null, limit, retainedIdentities, quarantinedIds, quarantinedCommitments },
+      { after: after ?? null, retainedIdentities, quarantinedIds, quarantinedCommitments },
       () => assertWasmHoldCurrent(context.hold, 'in offscreen listRecoveryNoteFilesPage')
     );
     return new TextEncoder().encode(JSON.stringify(page));
   },
 
-  importPublicAccountBytes: async (context, client, accountId: string) => {
-    if (typeof accountId !== 'string' || accountId.length === 0) {
-      throw new Error('importPublicAccountBytes: malformed accountId');
+  importPublicAccountBytes: async (context, _client, accountId: unknown, expectedRpcUrl: unknown) => {
+    if (
+      typeof accountId !== 'string' ||
+      accountId.length === 0 ||
+      typeof expectedRpcUrl !== 'string' ||
+      expectedRpcUrl.length === 0
+    ) {
+      throw new Error('importPublicAccountBytes: malformed arguments');
     }
-    const stateB64 = await importPublicAccountStateB64(client.client, accountId, () =>
+    if (getEffectiveRpcUrl() !== expectedRpcUrl) throw new WalletStorageUnavailableError();
+    const stateB64 = await fetchPublicAccountStateB64(expectedRpcUrl, accountId, () =>
       assertWasmHoldCurrent(context.hold, 'in offscreen importPublicAccountBytes')
     );
     return b64ToBytes(stateB64);
   },
 
-  restoreVerifiedRecoveryStore: async (context, client, payloadJson: string) => {
-    if (typeof payloadJson !== 'string') throw new Error('restoreVerifiedRecoveryStore: malformed payload');
-    const parsed: unknown = JSON.parse(payloadJson);
-    const isStringArray = (value: unknown): value is string[] =>
-      Array.isArray(value) && value.every(entry => typeof entry === 'string');
+  restoreVerifiedRecoveryStore: async (
+    context,
+    client,
+    accountStatesB64: unknown,
+    noteFilesB64: unknown,
+    expectedRpcUrl: unknown
+  ) => {
     if (
-      !parsed ||
-      typeof parsed !== 'object' ||
-      !isStringArray(Reflect.get(parsed, 'accountStatesB64')) ||
-      !isStringArray(Reflect.get(parsed, 'noteFilesB64'))
+      !isStringArray(accountStatesB64) ||
+      !isStringArray(noteFilesB64) ||
+      typeof expectedRpcUrl !== 'string' ||
+      expectedRpcUrl.length === 0
     ) {
       throw new Error('restoreVerifiedRecoveryStore: malformed payload');
     }
-    const result = await restoreVerifiedRecoveryStoreInClient(
-      client.client,
-      {
-        accountStatesB64: Reflect.get(parsed, 'accountStatesB64') as string[],
-        noteFilesB64: Reflect.get(parsed, 'noteFilesB64') as string[]
-      },
-      () => assertWasmHoldCurrent(context.hold, 'in offscreen restoreVerifiedRecoveryStore')
+    if (getEffectiveRpcUrl() !== expectedRpcUrl) throw new WalletStorageUnavailableError();
+    const result = await restoreVerifiedRecoveryStoreInClient(client.client, { accountStatesB64, noteFilesB64 }, () =>
+      assertWasmHoldCurrent(context.hold, 'in offscreen restoreVerifiedRecoveryStore')
     );
     return new TextEncoder().encode(JSON.stringify(result));
   },
@@ -1987,6 +1990,18 @@ async function handleCall(msg: OffscreenCallRequest, sendResponse: (r?: unknown)
       // the poison hook had already dropped (issue #775). Same reasoning as the
       // ambient op_id below: what matters is the state at EXECUTION start.
       recordProveTiming(`call '${msg.method}' won WASM mutex; getting client`);
+      if (typeof msg.recoveryUsesCedarStore === 'boolean') {
+        const rpcUrl = getEffectiveRpcUrl();
+        if (
+          adoptedRecoveryStorePin?.rpcUrl !== rpcUrl ||
+          adoptedRecoveryStorePin.usesCedarStore !== msg.recoveryUsesCedarStore
+        ) {
+          adoptedRecoveryStorePin = { rpcUrl, usesCedarStore: msg.recoveryUsesCedarStore };
+          clientPromise = null;
+        }
+        // eslint-disable-next-line react-hooks/rules-of-hooks -- SDK store selector, not a React hook
+        useSdkRecoveryStore(rpcUrl, msg.recoveryUsesCedarStore);
+      }
       const client = await stepBeforeSubmit(getOrCreateClient);
       const clientFeeScope = cacheScope();
       const clientFeeFaucetId = getEffectiveFeeFaucetId() ?? null;
@@ -2248,7 +2263,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         }
         adoptEndpoints(request.endpoints);
         if (typeof request.recoveryUsesCedarStore === 'boolean') {
-          useSdkRecoveryStore(getEffectiveRpcUrl(), request.recoveryUsesCedarStore);
+          const rpcUrl = getEffectiveRpcUrl();
+          adoptedRecoveryStorePin = { rpcUrl, usesCedarStore: request.recoveryUsesCedarStore };
+          useSdkRecoveryStore(rpcUrl, request.recoveryUsesCedarStore);
         }
         // Dropped even when the state did not change: seed removal sends this only to discard the client.
         clientPromise = null;

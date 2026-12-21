@@ -63,7 +63,17 @@ it('refuses a failed save and preserves the last verified generation', async () 
 
   expect(await journal.read()).toMatchObject({ generation: 1, notes: ['first'] });
   expect(markWalletStorageUnavailable).toHaveBeenCalledTimes(1);
-  expect(markWalletStorageUnavailable).toHaveBeenCalledWith('journal_write_failed');
+  expect(markWalletStorageUnavailable).toHaveBeenCalledWith('journal_write_failed', expect.any(Error));
+});
+
+it('does not misreport a change callback error as journal_write_failed', async () => {
+  await expect(
+    journal.retain(() => {
+      throw new Error('dexie read failed');
+    }, noop)
+  ).rejects.toThrow('dexie read failed');
+
+  expect(markWalletStorageUnavailable).not.toHaveBeenCalled();
 });
 
 it.each(['wallet lock', 'RPC change'])('keeps healthy storage on %s during head readback', async transition => {

@@ -33,6 +33,7 @@ import {
   clearVerifiedStorageFailure,
   getWalletStorageFailure,
   markWalletStorageUnavailable,
+  observeWalletStorageError,
   WalletStorageUnavailableError
 } from '../storage-health';
 import { isPrivateSwapOrder } from '../swap/order-note-type';
@@ -88,7 +89,6 @@ async function readExistingNoteFiles(
     const page = await midenClientProxy.listRecoveryNoteFilesPage(
       {
         after: after ?? null,
-        limit: 64,
         retainedIdentities,
         quarantinedIds: quarantinedIdList,
         quarantinedCommitments: quarantinedCommitmentList
@@ -213,18 +213,14 @@ async function retainCapturedSnapshot(
   capturedAccounts: RecoveryAccount[],
   capturedNotes: readonly string[],
   confirmedConsumed: ReadonlySet<string>,
-  assertCurrent: () => void,
-  requireGenerationMatch: boolean
+  assertCurrent: () => void
 ): Promise<number> {
   const accountIds = new Set(capturedAccounts.map(entry => entry.id));
   const spentSince = Math.floor(Date.now() / 1000) - MAX_WINDOW_SECONDS;
   let savedNoteCount = 0;
   await vault.storageJournal.retain(async (previous: RecoveryData) => {
-    if (
-      requireGenerationMatch &&
-      previous.walletStoreGeneration &&
-      previous.walletStoreGeneration !== walletStoreGeneration
-    ) {
+    if (previous.walletStoreGeneration && previous.walletStoreGeneration !== walletStoreGeneration) {
+      await markWalletStorageUnavailable('generation_mismatch');
       throw new WalletStorageUnavailableError();
     }
     const [recent, spending, limits] = await Promise.all([
@@ -265,6 +261,20 @@ async function retainCapturedSnapshot(
   return savedNoteCount;
 }
 
+async function readQuarantinedNoteSets(): Promise<{
+  quarantinedIds: Set<string>;
+  quarantinedCommitments: ReadonlySet<string>;
+}> {
+  const [rawQuarantinedIds, quarantinedCommitments] = await Promise.all([
+    getQuarantinedNoteIds(),
+    getQuarantinedNoteCommitments()
+  ]);
+  return {
+    quarantinedIds: new Set([...rawQuarantinedIds].map(id => id.toLowerCase())),
+    quarantinedCommitments
+  };
+}
+
 export async function captureWalletAccounts(
   vault: Vault,
   accounts: readonly WalletAccount[],
@@ -278,30 +288,33 @@ export async function captureWalletAccounts(
     await markWalletStorageUnavailable('generation_mismatch');
     return;
   }
+  await getWasmOrThrow();
+  assertCurrent();
   const states = await withInlineWasmLock(async assertHold => {
-    const entries: RecoveryAccount[] = [];
-    for (const account of accounts) {
-      assertCurrent();
-      const state = await midenClientProxy.getAccount(account.publicKey);
-      assertHold('reading account recovery data');
-      if (!state) return undefined;
-      try {
-        entries.push({ id: canonicalWalletAccountId(account.publicKey), state: u8ToB64(state.serialize()) });
-      } finally {
-        state.free();
+    try {
+      const entries: RecoveryAccount[] = [];
+      for (const account of accounts) {
+        assertCurrent();
+        const state = await midenClientProxy.getAccount(account.publicKey);
+        assertHold('reading account recovery data');
+        if (!state) return undefined;
+        try {
+          entries.push({ id: canonicalWalletAccountId(account.publicKey), state: u8ToB64(state.serialize()) });
+        } finally {
+          state.free();
+        }
       }
+      const { quarantinedIds, quarantinedCommitments } = await readQuarantinedNoteSets();
+      const retainedNotes = new Set(retained?.notes.map(recoveryNoteIdentity));
+      const notes = await readExistingNoteFiles(retainedNotes, quarantinedIds, quarantinedCommitments, () => {
+        assertCurrent();
+        assertHold('reading note recovery data');
+      });
+      return { accounts: entries, notes };
+    } catch (error) {
+      observeWalletStorageError(error, 'sdk_indexeddb_failure');
+      throw error;
     }
-    const [rawQuarantinedIds, quarantinedCommitments] = await Promise.all([
-      getQuarantinedNoteIds(),
-      getQuarantinedNoteCommitments()
-    ]);
-    const quarantinedIds = new Set([...rawQuarantinedIds].map(id => id.toLowerCase()));
-    const retainedNotes = new Set(retained?.notes.map(recoveryNoteIdentity));
-    const notes = await readExistingNoteFiles(retainedNotes, quarantinedIds, quarantinedCommitments, () => {
-      assertCurrent();
-      assertHold('reading note recovery data');
-    });
-    return { accounts: entries, notes };
   });
   assertCurrent();
   if (!states) {
@@ -312,15 +325,13 @@ export async function captureWalletAccounts(
   assertCurrent();
   const walletStoreGeneration = storedGeneration ?? crypto.randomUUID();
   await Repo.writeWalletStoreGeneration(walletStoreGeneration);
-  if (states.notes.files.length > 0 || (retained?.notes.length ?? 0) > 0) await getWasmOrThrow();
   await retainCapturedSnapshot(
     vault,
     walletStoreGeneration,
     states.accounts,
     states.notes.files,
     confirmedConsumed,
-    assertCurrent,
-    true
+    assertCurrent
   );
 }
 
@@ -362,6 +373,25 @@ async function fetchCurrentAccountState(account: WalletAccount, vault: Vault, as
   const response = await guardian.getState(canonicalWalletAccountId(account.publicKey));
   assertCurrent();
   return response.stateJson.data;
+}
+
+async function fetchAndVerifyAccount(
+  account: WalletAccount,
+  id: string,
+  floor: AccountChainState,
+  vault: Vault,
+  assertCurrent: () => void,
+  setStage: (stage: WalletStorageRecoveryStage) => void
+): Promise<string> {
+  setStage('account_fetch');
+  const data = await fetchCurrentAccountState(account, vault, assertCurrent);
+  assertCurrent();
+  setStage('account_verify');
+  const decoded = Account.deserialize(b64ToU8(data));
+  return readWasmHandle(decoded, accountState => {
+    if (!matchesChain(accountState, id, floor, false)) throw new WalletStorageUnavailableError();
+    return data;
+  });
 }
 
 async function verifyRetainedTransfers(
@@ -406,6 +436,7 @@ async function verifyRetainedTransfers(
       if ((await node.blockCommitment(entry.refBlock)) !== entry.refBlockCommitment) {
         throw new WalletStorageUnavailableError();
       }
+      assertCurrent();
     }
     if (landed) {
       row.status = ITransactionStatus.Completed;
@@ -425,17 +456,22 @@ export async function rebuildWalletStorage(): Promise<WalletStorageRecoveryResul
   return inStorageTurn('miden-wallet-storage-rebuild', async () => {
     let stage: WalletStorageRecoveryStage = 'precheck';
     let hasRetainedJournal = false;
+    let reportFailure = true;
     try {
       return await withUnlocked(async ({ vault, accounts }) => {
         const rpc = getEffectiveRpcUrl();
         const assertCurrent = () => {
           if (store.getState().vault !== vault || getEffectiveRpcUrl() !== rpc) {
+            reportFailure = false;
             throw new WalletStorageUnavailableError();
           }
         };
         const failure = await getWalletStorageFailure();
         assertCurrent();
-        if (!failure) throw new WalletStorageUnavailableError();
+        if (!failure) {
+          reportFailure = false;
+          throw new WalletStorageUnavailableError();
+        }
 
         stage = 'journal_read';
         const observedGeneration = await Repo.readWalletStoreGeneration();
@@ -488,117 +524,108 @@ export async function rebuildWalletStorage(): Promise<WalletStorageRecoveryResul
         assertCurrent();
         stage = 'chain_read';
         const chain = await readAccountChainStates(expected);
+        assertCurrent();
+
+        const floors = expected.map(id => {
+          const floor = chain.get(id);
+          if (floor === undefined || floor.kind === 'unknown') {
+            stage = 'account_verify';
+            throw new WalletStorageUnavailableError();
+          }
+          return floor;
+        });
+
+        // MV3 service workers run normal ops offscreen, so WASM may not be initialized before deserialize calls.
+        await getWasmOrThrow();
+        assertCurrent();
+
+        const setStage = (next: WalletStorageRecoveryStage) => {
+          stage = next;
+        };
 
         if (!retained) {
-          for (const id of expected) {
-            const floor = chain.get(id);
-            if (floor === undefined || floor.kind === 'unknown') {
-              stage = 'account_verify';
-              throw new WalletStorageUnavailableError();
-            }
-          }
-
           stage = 'live_store_check';
-          const liveSnapshot = await withInlineWasmLock(async assertHold => {
-            const liveAccounts: RecoveryAccount[] = [];
+          const liveScan = await withInlineWasmLock(async assertHold => {
+            const liveByIndex: Array<RecoveryAccount | undefined> = [];
             for (const [index, account] of accounts.entries()) {
               assertCurrent();
               const id = expected[index]!;
-              const floor = chain.get(id);
               const state = await midenClientProxy.getAccount(account.publicKey);
               assertHold('verifying live account recovery data');
-              if (!state) return undefined;
-              try {
-                if (!matchesChain(state, id, floor, true)) return undefined;
-                liveAccounts.push({ id, state: u8ToB64(state.serialize()) });
-              } finally {
-                state.free();
+              if (!state) {
+                liveByIndex.push(undefined);
+                continue;
               }
+              const verified = readWasmHandle(state, liveState =>
+                matchesChain(liveState, id, floors[index], true) ? u8ToB64(liveState.serialize()) : undefined
+              );
+              liveByIndex.push(verified === undefined ? undefined : { id, state: verified });
             }
-            const [rawQuarantinedIds, quarantinedCommitments] = await Promise.all([
-              getQuarantinedNoteIds(),
-              getQuarantinedNoteCommitments()
-            ]);
-            const quarantinedIds = new Set([...rawQuarantinedIds].map(id => id.toLowerCase()));
+            const { quarantinedIds, quarantinedCommitments } = await readQuarantinedNoteSets();
             const notes = await readExistingNoteFiles(new Set(), quarantinedIds, quarantinedCommitments, () => {
               assertCurrent();
               assertHold('reading live note recovery data');
             });
-            return { accounts: liveAccounts, notes: notes.files };
+            return { liveByIndex, notes: notes.files };
           });
           assertCurrent();
 
-          if (liveSnapshot) {
-            stage = 'transfer_restore';
-            if ((await Repo.readWalletStoreGeneration()) !== observedGeneration) {
-              throw new WalletStorageUnavailableError();
-            }
-            await Repo.writeWalletStoreGeneration(generation);
-            stage = 'journal_write';
-            if (liveSnapshot.notes.length > 0) await getWasmOrThrow();
-            const savedNoteCount = await retainCapturedSnapshot(
-              vault,
-              generation,
-              liveSnapshot.accounts,
-              liveSnapshot.notes,
-              new Set(),
-              assertCurrent,
-              true
-            );
-            assertCurrent();
-            stage = 'clear_failure';
-            await clearVerifiedStorageFailure(failure, assertCurrent);
-            return {
-              verifiedAccounts: liveSnapshot.accounts.length,
-              expectedAccounts: accounts.length,
-              verifiedNotes: savedNoteCount,
-              expectedNotes: savedNoteCount
-            };
-          }
-
-          const fetchedStates: RecoveryAccount[] = [];
+          const resolvedAccounts: RecoveryAccount[] = [];
+          const fetchedOnly: string[] = [];
           for (const [index, account] of accounts.entries()) {
-            assertCurrent();
-            const id = expected[index]!;
-            const floor = chain.get(id);
-            stage = 'account_fetch';
-            const data = await fetchCurrentAccountState(account, vault, assertCurrent);
-            stage = 'account_verify';
-            const decoded = Account.deserialize(b64ToU8(data));
-            try {
-              if (!matchesChain(decoded, id, floor, false)) throw new WalletStorageUnavailableError();
-            } finally {
-              decoded.free();
+            const live = liveScan.liveByIndex[index];
+            if (live) {
+              resolvedAccounts.push(live);
+              continue;
             }
-            fetchedStates.push({ id, state: data });
+            const data = await fetchAndVerifyAccount(
+              account,
+              expected[index]!,
+              floors[index]!,
+              vault,
+              assertCurrent,
+              setStage
+            );
+            fetchedOnly.push(data);
+            resolvedAccounts.push({ id: expected[index]!, state: data });
           }
 
-          stage = 'store_restore';
-          await withInlineWasmLock(async assertHold => {
-            await midenClientProxy.restoreVerifiedRecoveryStore(
-              { accountStatesB64: fetchedStates.map(entry => entry.state), noteFilesB64: [] },
-              () => {
-                assertCurrent();
-                assertHold('restoring verified account data');
-              }
-            );
-          });
+          if (fetchedOnly.length > 0) {
+            assertCurrent();
+            stage = 'store_restore';
+            await withInlineWasmLock(async assertHold => {
+              await midenClientProxy.restoreVerifiedRecoveryStore(
+                { accountStatesB64: fetchedOnly, noteFilesB64: [] },
+                () => {
+                  assertCurrent();
+                  assertHold('restoring verified account data');
+                }
+              );
+            });
+          }
           assertCurrent();
-          stage = 'transfer_restore';
+          stage = 'compatibility_check';
           if ((await Repo.readWalletStoreGeneration()) !== observedGeneration) {
             throw new WalletStorageUnavailableError();
           }
           await Repo.writeWalletStoreGeneration(generation);
           stage = 'journal_write';
-          await retainCapturedSnapshot(vault, generation, fetchedStates, [], new Set(), assertCurrent, true);
+          const savedNoteCount = await retainCapturedSnapshot(
+            vault,
+            generation,
+            resolvedAccounts,
+            liveScan.notes,
+            new Set(),
+            assertCurrent
+          );
           assertCurrent();
           stage = 'clear_failure';
           await clearVerifiedStorageFailure(failure, assertCurrent);
           return {
-            verifiedAccounts: fetchedStates.length,
+            verifiedAccounts: resolvedAccounts.length,
             expectedAccounts: accounts.length,
-            verifiedNotes: 0,
-            expectedNotes: 0
+            verifiedNotes: savedNoteCount,
+            expectedNotes: savedNoteCount
           };
         }
 
@@ -607,34 +634,23 @@ export async function rebuildWalletStorage(): Promise<WalletStorageRecoveryResul
           assertCurrent();
           stage = 'account_verify';
           const id = expected[index]!;
+          const floor = floors[index]!;
           const saved = retained.accounts.find(entry => entry.id === id);
-          const floor = chain.get(id);
-          if (floor === undefined || floor.kind === 'unknown') throw new WalletStorageUnavailableError();
           let data = saved?.state;
           if (data) {
             const decoded = Account.deserialize(b64ToU8(data));
-            try {
-              if (!matchesChain(decoded, id, floor, true)) data = undefined;
-            } finally {
-              decoded.free();
-            }
+            const matches = readWasmHandle(decoded, accountState => matchesChain(accountState, id, floor, true));
+            if (!matches) data = undefined;
           }
           if (data === undefined) {
-            stage = 'account_fetch';
-            data = await fetchCurrentAccountState(account, vault, assertCurrent);
-            stage = 'account_verify';
-            const decoded = Account.deserialize(b64ToU8(data));
-            try {
-              if (!matchesChain(decoded, id, floor, false)) throw new WalletStorageUnavailableError();
-            } finally {
-              decoded.free();
-            }
+            data = await fetchAndVerifyAccount(account, id, floor, vault, assertCurrent, setStage);
           }
           states.push(data);
         }
 
         stage = 'transfer_verify';
         const verifiedTransfers = await verifyRetainedTransfers(transfers, assertCurrent);
+        assertCurrent();
         stage = 'store_restore';
         const { verifiedNotes } = await withInlineWasmLock(async assertHold => {
           return midenClientProxy.restoreVerifiedRecoveryStore(
@@ -672,7 +688,7 @@ export async function rebuildWalletStorage(): Promise<WalletStorageRecoveryResul
         };
       });
     } catch (error) {
-      reportWalletStorageRecoveryFailed(stage, hasRetainedJournal);
+      if (reportFailure) reportWalletStorageRecoveryFailed(stage, hasRetainedJournal);
       throw error;
     }
   });

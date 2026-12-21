@@ -100,7 +100,7 @@ export class StorageJournal {
     try {
       return await inStorageTurn(TURN, () => this.current(network, headFor(network), slotsFor(network)));
     } catch (error) {
-      await markWalletStorageUnavailable('journal_read_failed');
+      await markWalletStorageUnavailable('journal_read_failed', error);
       throw error;
     }
   }
@@ -127,7 +127,9 @@ export class StorageJournal {
         const slots = slotsFor(network);
         const previous = await this.current(network, head, slots);
         const empty: RecoveryData = { accounts: [], notes: [], transfers: {}, limits: [] };
+        markUnavailable = false;
         const data = await change(previous ?? empty);
+        markUnavailable = true;
         assertSession();
         const snapshot = validate(
           {
@@ -159,7 +161,7 @@ export class StorageJournal {
         assertSession();
       });
     } catch (error) {
-      if (markUnavailable) await markWalletStorageUnavailable('journal_write_failed');
+      if (markUnavailable) await markWalletStorageUnavailable('journal_write_failed', error);
       throw error;
     }
   }

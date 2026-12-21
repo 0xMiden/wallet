@@ -352,7 +352,7 @@ jest.mock('lib/miden/sdk/custom-request', () => ({
 
 jest.mock('lib/miden/sdk/storage-recovery-ops', () => ({
   readRecoveryNoteFilesPage: (...a: any[]) => (globalThis as any).__off.readRecoveryNoteFilesPage(...a),
-  importPublicAccountStateB64: (...a: any[]) => (globalThis as any).__off.importPublicAccountStateB64(...a),
+  fetchPublicAccountStateB64: (...a: any[]) => (globalThis as any).__off.fetchPublicAccountStateB64(...a),
   restoreVerifiedRecoveryStoreInClient: (...a: any[]) =>
     (globalThis as any).__off.restoreVerifiedRecoveryStoreInClient(...a)
 }));
@@ -8564,13 +8564,15 @@ describe('actual execution producer through offscreen encoder, proxy, cancellati
     }
   });
 
-  it('dispatches storage-recovery ops through storage-recovery-ops and validates malformed arguments', async () => {
-    const page = { files: ['AQID'], consumed: [['0xnote', '0xnull']], nextCursor: null };
+  it('dispatches storage-recovery ops with exact decoded arguments, endpoint pinning, and cedar pin adoption', async () => {
+    const expectedRpcUrl = 'https://rpc.testnet.miden.io';
+    const page = { files: ['AQID'], consumed: [['0xnote', '0xnull']], nextCursor: '0xnext' };
     G.__off.readRecoveryNoteFilesPage = jest.fn(async () => page);
-    G.__off.importPublicAccountStateB64 = jest.fn(async () => 'AQID');
+    G.__off.fetchPublicAccountStateB64 = jest.fn(async () => 'AQID');
     G.__off.restoreVerifiedRecoveryStoreInClient = jest.fn(async () => ({ verifiedAccounts: 1, verifiedNotes: 2 }));
+    G.__off.useSdkRecoveryStore = jest.fn();
     await loadModule();
-    const dispatchAndAwait = (method: string, argsB64: string[], op_id: string) =>
+    const dispatchAndAwait = (method: string, argsB64: string[], op_id: string, extra: Record<string, unknown> = {}) =>
       new Promise<Record<string, unknown>>(resolve => {
         capturedListener!(
           {
@@ -8580,54 +8582,97 @@ describe('actual execution producer through offscreen encoder, proxy, cancellati
             method,
             argsB64,
             deadline_ms: 1000,
-            endpoints: SW_ENDPOINTS
+            endpoints: SW_ENDPOINTS,
+            ...extra
           },
           {},
           resp => resolve(resp as Record<string, unknown>)
         );
       });
 
-    const listPageReply = await dispatchAndAwait(
+    const badListReply = await dispatchAndAwait(
       'listRecoveryNoteFilesPage',
-      [encodeArg(null), encodeArg(0), encodeArg([]), encodeArg([]), encodeArg([])],
-      'op-rec-bad-limit'
+      [encodeArg(null), encodeArg([123]), encodeArg([]), encodeArg([])],
+      'op-rec-bad-list'
     );
-    expect(listPageReply.ok).toBe(false);
-    expect(listPageReply.error).toContain('malformed arguments');
+    expect(badListReply.ok).toBe(false);
+    expect(badListReply.error).toContain('malformed arguments');
 
     const okListPageReply = await dispatchAndAwait(
       'listRecoveryNoteFilesPage',
-      [encodeArg(null), encodeArg(64), encodeArg(['0xret']), encodeArg([]), encodeArg([])],
-      'op-rec-ok-list'
+      [encodeArg('0xcursor'), encodeArg(['0xret']), encodeArg(['0xqid']), encodeArg(['0xqcom'])],
+      'op-rec-ok-list',
+      { recoveryUsesCedarStore: true }
     );
     expect(okListPageReply.ok).toBe(true);
+    expect(G.__off.useSdkRecoveryStore).toHaveBeenCalledWith(expectedRpcUrl, true);
+    expect(G.__off.readRecoveryNoteFilesPage).toHaveBeenCalledWith(
+      expect.anything(),
+      {
+        after: '0xcursor',
+        retainedIdentities: ['0xret'],
+        quarantinedIds: ['0xqid'],
+        quarantinedCommitments: ['0xqcom']
+      },
+      expect.any(Function)
+    );
     expect(JSON.parse(Buffer.from(String(okListPageReply.resultB64), 'base64').toString('utf8'))).toEqual(page);
 
-    const badImportReply = await dispatchAndAwait('importPublicAccountBytes', [encodeArg('')], 'op-rec-bad-import');
+    const badImportReply = await dispatchAndAwait(
+      'importPublicAccountBytes',
+      [encodeArg(''), encodeArg(expectedRpcUrl)],
+      'op-rec-bad-import'
+    );
     expect(badImportReply.ok).toBe(false);
-    expect(badImportReply.error).toContain('malformed accountId');
+    expect(badImportReply.error).toContain('malformed arguments');
+
+    const mismatchImportReply = await dispatchAndAwait(
+      'importPublicAccountBytes',
+      [encodeArg('mtst1public'), encodeArg('https://other-endpoint.invalid')],
+      'op-rec-mismatch-import'
+    );
+    expect(mismatchImportReply).toMatchObject({ ok: false, errorName: 'WalletStorageUnavailableError' });
+    expect(G.__off.fetchPublicAccountStateB64).not.toHaveBeenCalled();
 
     const okImportReply = await dispatchAndAwait(
       'importPublicAccountBytes',
-      [encodeArg('mtst1public')],
+      [encodeArg('mtst1public'), encodeArg(expectedRpcUrl)],
       'op-rec-ok-import'
     );
     expect(okImportReply).toMatchObject({ ok: true, resultB64: 'AQID' });
+    expect(G.__off.fetchPublicAccountStateB64).toHaveBeenCalledWith(
+      expectedRpcUrl,
+      'mtst1public',
+      expect.any(Function)
+    );
 
     const badRestoreReply = await dispatchAndAwait(
       'restoreVerifiedRecoveryStore',
-      [encodeArg(JSON.stringify({ accountStatesB64: [123], noteFilesB64: [] }))],
+      [encodeArg([123]), encodeArg([]), encodeArg(expectedRpcUrl)],
       'op-rec-bad-restore'
     );
     expect(badRestoreReply.ok).toBe(false);
     expect(badRestoreReply.error).toContain('malformed payload');
 
+    const mismatchRestoreReply = await dispatchAndAwait(
+      'restoreVerifiedRecoveryStore',
+      [encodeArg(['AQID']), encodeArg(['BAU=']), encodeArg('https://other-endpoint.invalid')],
+      'op-rec-mismatch-restore'
+    );
+    expect(mismatchRestoreReply).toMatchObject({ ok: false, errorName: 'WalletStorageUnavailableError' });
+    expect(G.__off.restoreVerifiedRecoveryStoreInClient).not.toHaveBeenCalled();
+
     const okRestoreReply = await dispatchAndAwait(
       'restoreVerifiedRecoveryStore',
-      [encodeArg(JSON.stringify({ accountStatesB64: ['AQID'], noteFilesB64: ['BAU=', 'Bgc='] }))],
+      [encodeArg(['AQID']), encodeArg(['BAU=', 'Bgc=']), encodeArg(expectedRpcUrl)],
       'op-rec-ok-restore'
     );
     expect(okRestoreReply.ok).toBe(true);
+    expect(G.__off.restoreVerifiedRecoveryStoreInClient).toHaveBeenCalledWith(
+      expect.anything(),
+      { accountStatesB64: ['AQID'], noteFilesB64: ['BAU=', 'Bgc='] },
+      expect.any(Function)
+    );
     expect(JSON.parse(Buffer.from(String(okRestoreReply.resultB64), 'base64').toString('utf8'))).toEqual({
       verifiedAccounts: 1,
       verifiedNotes: 2

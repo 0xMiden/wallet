@@ -197,6 +197,7 @@ export interface OffscreenCallRequest {
   argsB64: string[];
   deadline_ms: number | null;
   endpoints: EndpointState;
+  recoveryUsesCedarStore?: boolean;
   feeConfig?: OffscreenFeeConfig;
   submitGated?: true;
 }

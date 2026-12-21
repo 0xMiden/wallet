@@ -56,7 +56,7 @@ import type { PswapLineageDto } from 'lib/miden/sdk/pswap-lineage';
 import { reducePswapLineage } from 'lib/miden/sdk/pswap-lineage';
 import { markErrorBeforeSubmit, markLockEvictedError } from 'lib/miden/sdk/sdk-error-code';
 import {
-  importPublicAccountStateB64,
+  fetchPublicAccountStateB64,
   readRecoveryNoteFilesPage,
   restoreVerifiedRecoveryStoreInClient,
   type RecoveryNoteFilesPage,
@@ -484,6 +484,7 @@ type StageCallback = (stage: ITransactionStage, detail?: StageDetail) => Promise
 const opSignCallbacks = new Map<string, RawSignCallback>();
 const opRecoveryVaults = new Map<string, Vault>();
 let recoveryVaultReader: (() => Vault | null) | undefined;
+let pinnedRecoveryStore: SdkRecoveryStore | undefined;
 
 /** Installs the SW vault reader so offscreen ops bind recovery writes to their initiating vault without a store cycle. */
 export function setRecoveryVaultReader(reader: () => Vault | null): void {
@@ -917,6 +918,7 @@ async function dispatchOp(
       lastObservedStage: 'not_observed'
     });
 
+    const endpoints = getEndpointState();
     const envelope: OffscreenCallRequest = {
       target: OFFSCREEN_TARGET,
       type: OFFSCREEN_CALL,
@@ -924,7 +926,10 @@ async function dispatchOp(
       method,
       argsB64,
       deadline_ms: deadlineMs,
-      endpoints: getEndpointState(),
+      endpoints,
+      ...(pinnedRecoveryStore && pinnedRecoveryStore.rpcUrl === getEffectiveRpcUrl()
+        ? { recoveryUsesCedarStore: pinnedRecoveryStore.usesCedarStore }
+        : {}),
       ...(isVaultShortfallOffscreenMethod(method)
         ? {
             feeConfig: {
@@ -1155,6 +1160,11 @@ export async function handleOffscreenSubmitGate(msg: OffscreenSubmitGateRequest)
  * existing realm to acknowledge the selected store, or to have gone away.
  */
 export async function reloadOffscreenEndpointOverrides(recoveryStore?: SdkRecoveryStore): Promise<boolean> {
+  if (recoveryStore) {
+    pinnedRecoveryStore = { rpcUrl: recoveryStore.rpcUrl, usesCedarStore: recoveryStore.usesCedarStore };
+  } else {
+    pinnedRecoveryStore = undefined;
+  }
   if (!USE_OFFSCREEN_CLIENT || !isOffscreenAvailable()) return false;
   if (!(await hasOffscreenDocument())) return false;
   await whenEndpointOverridesLoaded();
@@ -1444,27 +1454,34 @@ export const midenClientProxy = {
       assertLive();
       return readRecoveryNoteFilesPage(client, query, assertLive);
     }
+    assertLive();
     const resultB64 = await this.call(
       'listRecoveryNoteFilesPage',
       [
         query.after ?? null,
-        query.limit ?? 64,
         [...query.retainedIdentities],
         [...query.quarantinedIds],
         [...query.quarantinedCommitments]
       ],
       { deadlineMs: READ_DEADLINE_MS }
     );
+    assertLive();
     return recoveryNoteFilesPageSchema.parse(parseRecoveryResult('listRecoveryNoteFilesPage', resultB64));
   },
 
   async importPublicAccountBytes(accountId: string, assertLive: () => void = () => {}): Promise<string> {
+    const expectedRpcUrl = getEffectiveRpcUrl();
     if (runsWasmInThisRealm()) {
-      const { client } = await getMidenClient();
+      await getWasmOrThrow();
       assertLive();
-      return importPublicAccountStateB64(client, accountId, assertLive);
+      return fetchPublicAccountStateB64(expectedRpcUrl, accountId, assertLive);
     }
-    const resultB64 = await this.call('importPublicAccountBytes', [accountId], { deadlineMs: SYNC_DEADLINE_MS });
+    assertLive();
+    const resultB64 = await this.call('importPublicAccountBytes', [accountId, expectedRpcUrl], {
+      deadlineMs: SYNC_DEADLINE_MS
+    });
+    assertLive();
+    if (getEffectiveRpcUrl() !== expectedRpcUrl) throw new WalletStorageUnavailableError();
     if (!resultB64) throw new Error('importPublicAccountBytes: offscreen document returned no account bytes');
     return resultB64;
   },
@@ -1473,14 +1490,21 @@ export const midenClientProxy = {
     input: RestoreVerifiedRecoveryStoreInput,
     assertLive: () => void = () => {}
   ): Promise<RestoreVerifiedRecoveryStoreResult> {
+    const expectedRpcUrl = getEffectiveRpcUrl();
     if (runsWasmInThisRealm()) {
       const { client } = await getMidenClient();
       assertLive();
+      if (getEffectiveRpcUrl() !== expectedRpcUrl) throw new WalletStorageUnavailableError();
       return restoreVerifiedRecoveryStoreInClient(client, input, assertLive);
     }
-    const resultB64 = await this.call('restoreVerifiedRecoveryStore', [JSON.stringify(input)], {
-      deadlineMs: NOTE_RECOVERY_CHUNK_DEADLINE_MS
-    });
+    assertLive();
+    const resultB64 = await this.call(
+      'restoreVerifiedRecoveryStore',
+      [[...input.accountStatesB64], [...input.noteFilesB64], expectedRpcUrl],
+      { deadlineMs: NOTE_RECOVERY_CHUNK_DEADLINE_MS }
+    );
+    assertLive();
+    if (getEffectiveRpcUrl() !== expectedRpcUrl) throw new WalletStorageUnavailableError();
     const parsed = restoreVerifiedRecoveryStoreSchema.parse(
       parseRecoveryResult('restoreVerifiedRecoveryStore', resultB64)
     );

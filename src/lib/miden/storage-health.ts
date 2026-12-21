@@ -29,7 +29,14 @@ export async function getWalletStorageFailure(): Promise<string | undefined> {
   return typeof stored === 'string' ? stored : undefined;
 }
 
-export async function markWalletStorageUnavailable(reason: WalletStorageFailureReason = 'unknown'): Promise<void> {
+export async function markWalletStorageUnavailable(
+  reason: WalletStorageFailureReason = 'unknown',
+  sourceError?: unknown
+): Promise<void> {
+  if (typeof sourceError === 'object' && sourceError !== null) {
+    if (reportedStorageErrors.has(sourceError)) return;
+    reportedStorageErrors.add(sourceError);
+  }
   const safeReason: WalletStorageFailureReason = isWalletStorageFailureReason(reason) ? reason : 'unknown';
   const failure = crypto.randomUUID();
   pendingFailure = failure;
@@ -60,7 +67,10 @@ export async function assertWalletStorageAvailable(): Promise<void> {
   if (await getWalletStorageFailure()) throw new WalletStorageUnavailableError();
 }
 
+const reportedStorageErrors = new WeakSet<object>();
+
 export function observeWalletStorageError(error: unknown, reason: WalletStorageFailureReason = 'unknown'): void {
+  if (typeof error === 'object' && error !== null && reportedStorageErrors.has(error)) return;
   for (let cause = error, depth = 0; typeof cause === 'object' && cause !== null && depth < 5; depth++) {
     const {
       name,
@@ -78,6 +88,8 @@ export function observeWalletStorageError(error: unknown, reason: WalletStorageF
       (name === 'UnknownError' &&
         /backing[ -]store|I\/?O error|FILE_ERROR_NO_SPACE|database.*corrupt/i.test(message ?? ''))
     ) {
+      if (typeof error === 'object' && error !== null) reportedStorageErrors.add(error);
+      reportedStorageErrors.add(cause);
       void markWalletStorageUnavailable(reason);
       return;
     }

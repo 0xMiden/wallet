@@ -1,8 +1,18 @@
-import { Account, NoteFile, type InputNoteRecord, type MidenClient } from '@miden-sdk/miden-sdk/lazy';
+import {
+  Account,
+  Endpoint,
+  NoteFile,
+  RpcClient,
+  type InputNoteRecord,
+  type MidenClient
+} from '@miden-sdk/miden-sdk/lazy';
 
+import { getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
+import { withRpcTimeout } from 'lib/miden-chain/rpc-timeout';
 import { sameCommitment } from 'lib/secure-hot-key/commitment';
 import { b64ToU8, u8ToB64 } from 'lib/shared/helpers';
 
+import { walletAccountIdToSdk } from './helpers';
 import { isWasmTrap, readWasmHandle } from './wasm-handle';
 import { WalletStorageUnavailableError } from '../storage-health';
 
@@ -16,10 +26,10 @@ type RecoveryNotes = MidenClient['notes'] & {
 };
 
 export const ID_ONLY_NOTE_TYPE = 'NoteId';
+export const RECOVERY_NOTE_PAGE_LIMIT = 64;
 
 export interface RecoveryNoteFilesPageQuery {
   after?: string | null;
-  limit?: number;
   retainedIdentities: readonly string[];
   quarantinedIds: readonly string[];
   quarantinedCommitments: readonly string[];
@@ -39,6 +49,20 @@ export interface RestoreVerifiedRecoveryStoreInput {
 export interface RestoreVerifiedRecoveryStoreResult {
   verifiedAccounts: number;
   verifiedNotes: number;
+}
+
+function freeHandles(handles: ReadonlyArray<{ free?: () => void } | null | undefined>, primaryError: unknown): void {
+  if (isWasmTrap(primaryError)) return;
+  let firstCleanupError: unknown;
+  for (const handle of handles) {
+    if (!handle?.free) continue;
+    try {
+      handle.free();
+    } catch (cleanupError) {
+      if (firstCleanupError === undefined) firstCleanupError = cleanupError;
+    }
+  }
+  if (primaryError === undefined && firstCleanupError !== undefined) throw firstCleanupError;
 }
 
 function readDetailsCommitment(record: { detailsCommitment(): SdkTextHandle }): string {
@@ -64,15 +88,14 @@ export async function readRecoveryNoteFilesPage(
   const notes: RecoveryNotes = client.notes;
   if (!notes.listPage) throw new WalletStorageUnavailableError();
   const after = query.after ?? undefined;
-  const limit = query.limit ?? 64;
-  if (!Number.isInteger(limit) || limit < 1 || limit > 256) throw new WalletStorageUnavailableError();
   const retained = new Set(query.retainedIdentities);
   const quarantinedIds = new Set(query.quarantinedIds.map(id => id.toLowerCase()));
   const quarantinedCommitments = new Set(query.quarantinedCommitments.map(commitment => commitment.toLowerCase()));
   const files: string[] = [];
   const consumed: Array<[string, string]> = [];
   assertLive();
-  const records = await notes.listPage({ after, limit });
+  const records = await notes.listPage({ after, limit: RECOVERY_NOTE_PAGE_LIMIT });
+  let primaryError: unknown;
   try {
     for (const record of records) {
       assertLive();
@@ -91,33 +114,58 @@ export async function readRecoveryNoteFilesPage(
       }
       const file = record.recoveryNoteFile();
       if (!file) continue;
+      let fileError: unknown;
       try {
         files.push(u8ToB64(file.serialize()));
+      } catch (error) {
+        fileError = error;
+        throw error;
       } finally {
-        file.free();
+        freeHandles([file], fileError);
       }
     }
-    if (records.length < limit) return { files, consumed, nextCursor: null };
+    if (records.length < RECOVERY_NOTE_PAGE_LIMIT) return { files, consumed, nextCursor: null };
     const next = readDetailsCommitment(records.at(-1)!);
     if (after !== undefined && next <= after) throw new WalletStorageUnavailableError();
     return { files, consumed, nextCursor: next };
+  } catch (error) {
+    primaryError = error;
+    throw error;
   } finally {
-    records.forEach(record => record.free());
+    freeHandles(records, primaryError);
   }
 }
 
-export async function importPublicAccountStateB64(
-  client: MidenClient,
+export async function fetchPublicAccountStateB64(
+  expectedRpcUrl: string,
   accountId: string,
   assertLive: () => void
 ): Promise<string> {
+  if (!expectedRpcUrl || getEffectiveRpcUrl() !== expectedRpcUrl) throw new WalletStorageUnavailableError();
   assertLive();
-  const state = await client.accounts.import(accountId);
+  const rpc = new RpcClient(new Endpoint(expectedRpcUrl));
+  let fetched: Awaited<ReturnType<RpcClient['getAccountDetails']>> | undefined;
+  let account: Account | undefined;
+  let primaryError: unknown;
   try {
+    fetched = await withRpcTimeout(
+      () => rpc.getAccountDetails(walletAccountIdToSdk(accountId)),
+      'recoveryPublicAccount',
+      {
+        retries: 0
+      }
+    );
+    if (getEffectiveRpcUrl() !== expectedRpcUrl) throw new WalletStorageUnavailableError();
     assertLive();
-    return u8ToB64(state.serialize());
+    if (!fetched.isPublic()) throw new WalletStorageUnavailableError();
+    account = fetched.account();
+    if (!account) throw new WalletStorageUnavailableError();
+    return u8ToB64(account.serialize());
+  } catch (error) {
+    primaryError = error;
+    throw error;
   } finally {
-    state.free();
+    freeHandles([account, fetched, rpc], primaryError);
   }
 }
 
@@ -137,21 +185,21 @@ export async function restoreVerifiedRecoveryStoreInClient(
     const file = NoteFile.deserialize(b64ToU8(bytes));
     let imported: string;
     let noteId: string | undefined;
+    let noteError: unknown;
     try {
       if (file.noteType() === ID_ONLY_NOTE_TYPE) continue;
       noteId = file.noteId()?.toString();
       imported = await client.notes.import(file);
+    } catch (error) {
+      noteError = error;
+      throw error;
     } finally {
-      try {
-        file.free();
-      } catch (cleanupError) {
-        if (isWasmTrap(cleanupError)) throw cleanupError;
-      }
+      freeHandles([file], noteError);
     }
     assertLive();
     const query = noteId ? { ids: [noteId] } : { detailsCommitments: [imported] };
     const records = await client.notes.list(query as Parameters<MidenClient['notes']['list']>[0]);
-    records.forEach(record => record.free());
+    freeHandles(records, undefined);
     if (!records.length) throw new WalletStorageUnavailableError();
     verifiedNotes++;
   }
@@ -160,14 +208,17 @@ export async function restoreVerifiedRecoveryStoreInClient(
     assertLive();
     const desired = Account.deserialize(b64ToU8(bytes));
     let actual: Account | null = null;
+    let verifyError: unknown;
     try {
       actual = await client.accounts.get(desired.id());
       if (!actual || !sameCommitment(actual.to_commitment().toHex(), desired.to_commitment().toHex())) {
         throw new WalletStorageUnavailableError();
       }
+    } catch (error) {
+      verifyError = error;
+      throw error;
     } finally {
-      desired.free();
-      actual?.free();
+      freeHandles([actual, desired], verifyError);
     }
   }
   return { verifiedAccounts: input.accountStatesB64.length, verifiedNotes };

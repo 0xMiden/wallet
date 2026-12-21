@@ -7039,16 +7039,34 @@ describe('MidenClientProxy - a deadline re-armed or blocked while its close wait
   });
 
   it('routes storage-recovery note paging, public account import, and verified store restore over offscreen IPC', async () => {
-    const { midenClientProxy } = await loadProxy(true);
+    const { midenClientProxy, reloadOffscreenEndpointOverrides } = await loadProxy(true);
     const { encodeArg } = await import('./offscreen-codec');
+    const { getEffectiveRpcUrl } = await import('lib/miden-chain/effective-endpoints');
     const { WalletStorageUnavailableError } = await import('../storage-health');
+    const expectedRpcUrl = getEffectiveRpcUrl();
     const page = { files: ['AQID'], consumed: [['0xnote', '0xnull']], nextCursor: '0xnext' };
+
+    // Pin recovery store while offscreen document is absent; next OFFSCREEN_CALL must carry it.
+    fakeChrome.offscreen.hasDocument.mockResolvedValueOnce(false);
+    await expect(reloadOffscreenEndpointOverrides({ rpcUrl: expectedRpcUrl, usesCedarStore: true })).resolves.toBe(
+      false
+    );
+
+    // If assertLive throws before dispatch, no IPC call is sent.
+    const abortBefore = new Error('aborted before dispatch');
+    await expect(
+      midenClientProxy.restoreVerifiedRecoveryStore({ accountStatesB64: ['AQID'], noteFilesB64: ['BAU='] }, () => {
+        throw abortBefore;
+      })
+    ).rejects.toBe(abortBefore);
+    expect(fakeChrome.runtime.sendMessage).not.toHaveBeenCalled();
+
     fakeChrome.runtime.sendMessage.mockImplementationOnce(
-      async (env: { op_id: string; method: string; argsB64: string[] }) => {
+      async (env: { op_id: string; method: string; argsB64: string[]; recoveryUsesCedarStore?: boolean }) => {
         expect(env.method).toBe('listRecoveryNoteFilesPage');
+        expect(env.recoveryUsesCedarStore).toBe(true);
         expect(env.argsB64).toEqual([
           encodeArg(null),
-          encodeArg(64),
           encodeArg(['0xret']),
           encodeArg(['0xqid']),
           encodeArg(['0xqcom'])
@@ -7063,7 +7081,6 @@ describe('MidenClientProxy - a deadline re-armed or blocked while its close wait
     );
     const pagePromise = midenClientProxy.listRecoveryNoteFilesPage({
       after: null,
-      limit: 64,
       retainedIdentities: ['0xret'],
       quarantinedIds: ['0xqid'],
       quarantinedCommitments: ['0xqcom']
@@ -7075,7 +7092,7 @@ describe('MidenClientProxy - a deadline re-armed or blocked while its close wait
     fakeChrome.runtime.sendMessage.mockImplementationOnce(
       async (env: { op_id: string; method: string; argsB64: string[] }) => {
         expect(env.method).toBe('importPublicAccountBytes');
-        expect(env.argsB64).toEqual([encodeArg('mtst1public')]);
+        expect(env.argsB64).toEqual([encodeArg('mtst1public'), encodeArg(expectedRpcUrl)]);
         return { ok: true, op_id: env.op_id, resultB64: 'AQID', durationMs: 1 };
       }
     );
@@ -7084,15 +7101,33 @@ describe('MidenClientProxy - a deadline re-armed or blocked while its close wait
     fireReady();
     await expect(importPromise).resolves.toBe('AQID');
 
-    fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string; method: string }) => {
-      expect(env.method).toBe('restoreVerifiedRecoveryStore');
-      return {
-        ok: true,
-        op_id: env.op_id,
-        resultB64: Buffer.from(JSON.stringify({ verifiedAccounts: 1, verifiedNotes: 2 })).toString('base64'),
-        durationMs: 1
-      };
+    // If assertLive throws after IPC returns, the proxy rejects instead of returning stale bytes.
+    let live = true;
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => {
+      live = false;
+      return { ok: true, op_id: env.op_id, resultB64: 'AQID', durationMs: 1 };
     });
+    const stalePromise = midenClientProxy
+      .importPublicAccountBytes('mtst1public', () => {
+        if (!live) throw new Error('stale after ipc');
+      })
+      .catch((error: unknown) => error);
+    await flush();
+    fireReady();
+    expect((await stalePromise) as Error).toMatchObject({ message: 'stale after ipc' });
+
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(
+      async (env: { op_id: string; method: string; argsB64: string[] }) => {
+        expect(env.method).toBe('restoreVerifiedRecoveryStore');
+        expect(env.argsB64).toEqual([encodeArg(['AQID']), encodeArg(['BAU=', 'Bgc=']), encodeArg(expectedRpcUrl)]);
+        return {
+          ok: true,
+          op_id: env.op_id,
+          resultB64: Buffer.from(JSON.stringify({ verifiedAccounts: 1, verifiedNotes: 2 })).toString('base64'),
+          durationMs: 1
+        };
+      }
+    );
     const restorePromise = midenClientProxy.restoreVerifiedRecoveryStore({
       accountStatesB64: ['AQID'],
       noteFilesB64: ['BAU=', 'Bgc=']
