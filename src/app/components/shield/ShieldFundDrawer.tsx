@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next';
 import type { IShieldBurner, IUsdcxNetworkFeeBudget } from 'lib/miden/db/types';
 import { formatShieldUsdcBalance, type ShieldActions } from 'lib/miden/front/use-shield';
 import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
+import { getNearIntentsConfig } from 'lib/one-click/config';
 import { getBridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import { resolveOneClickUsdcPair, shieldChainById } from 'lib/shield/constants';
 import {
@@ -119,6 +120,7 @@ export const ShieldFundDrawer: React.FC<ShieldFundDrawerProps> = ({
 
       let networkFeeBudget: IUsdcxNetworkFeeBudget | undefined;
       let pair: ReturnType<typeof resolveOneClickUsdcPair> = null;
+      const nearIntentsConfig = rail === 'one-click' ? getNearIntentsConfig(bridgeSnap) : null;
       if (rail === 'xreserve') {
         const est = await useWalletStore.getState().estimateUsdcxBurnFee(accountPublicKey, chainId);
         if (est.outcome !== 'measured') {
@@ -126,8 +128,8 @@ export const ShieldFundDrawer: React.FC<ShieldFundDrawerProps> = ({
         }
         networkFeeBudget = { faucetId: est.faucetId, maxAmount: est.reserve.toString(), scope: est.scope };
       } else {
-        pair = resolveOneClickUsdcPair(bridgeSnap.config?.nearIntents, chainId);
-        if (!pair || !bridgeSnap.config?.nearIntents) {
+        pair = resolveOneClickUsdcPair(nearIntentsConfig, chainId);
+        if (!pair || !nearIntentsConfig) {
           throw new Error(t('shieldFundRouteUnavailable'));
         }
       }
@@ -143,11 +145,12 @@ export const ShieldFundDrawer: React.FC<ShieldFundDrawerProps> = ({
         dirtyAction,
         rail,
         networkFeeBudget,
-        nearIntentsConfig: bridgeSnap.config?.nearIntents,
+        nearIntentsConfig: nearIntentsConfig ?? undefined,
         midenAsset: pair?.midenAsset,
         evmUsdcAsset: pair?.evmUsdcAsset,
         preferTransitRing: true,
         deps: {
+          accountAddress: accountPublicKey,
           rotateBurner: (_pk, orig, cid) => actions.rotateBurner(orig, cid),
           revokeDirtyApprovals: async (target, calls) => {
             await actions.submitInternalBatch(
