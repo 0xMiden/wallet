@@ -753,6 +753,7 @@ const writeRequeue = async (txId: string, plan: RequeuePlan, feeContext?: ClaimF
       dbTx.queueSightingAt = undefined;
       dbTx.queueSightingSeq = undefined;
       dbTx.preflightSync = undefined;
+      dbTx.preflightSyncErrorClass = undefined;
       dbTx.preflightSyncAt = undefined;
       dbTx.preflightSyncSeq = undefined;
       // And the Guardian-busy mark, so the retried row does not open on a wait it is not in (#312).

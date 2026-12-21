@@ -291,7 +291,8 @@ jest.mock('./proposal-effect-guard', () => ({
 }));
 jest.mock('lib/telemetry/transaction-failure', () => ({
   reportTransactionFailure: jest.fn(),
-  captureSubmitContext: jest.fn(() => undefined)
+  captureSubmitContext: jest.fn(() => undefined),
+  submitRejectedNodeError: jest.requireActual('lib/telemetry/transaction-failure').submitRejectedNodeError
 }));
 
 const mockIsGuardianAccount = jest.fn();

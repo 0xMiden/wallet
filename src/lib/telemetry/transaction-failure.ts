@@ -50,6 +50,16 @@ import assertions from './protocol-assertions.json';
 import { annotatePurchaseBuild, snapshotPurchaseBuild } from './purchase-build-diagnostics';
 import type { ReapStartRelation } from './reap-start-diagnostics';
 import {
+  annotateStateConflictReport,
+  CONCURRENT_ACTIVE_TX_STATES,
+  RECENT_STATE_CONFLICT_STATES,
+  TX_GUARDIAN_ACTIONS,
+  type ConcurrentActiveTxState,
+  type PreflightSyncErrorClass,
+  type RecentStateConflictState,
+  type StateConflictKind
+} from './state-conflict-diagnostics';
+import {
   annotateTerminalReport,
   PREFLIGHT_SYNC_REPORTS,
   QUEUE_HIDDEN_BUCKETS,
@@ -421,6 +431,12 @@ export interface TransactionFailure {
   queueSighting?: QueueSighting;
   /** Latest pre-send sync step recorded for this queued wait. */
   preflightSync?: PreflightSyncReport;
+  /** Closed error class when `preflightSync === 'threw'`. */
+  preflightSyncErrorClass?: PreflightSyncErrorClass;
+  /** Closed overlap state for another active local row when a submit hits `state_conflict` or `authentication_failed`. */
+  concurrentActiveTx?: ConcurrentActiveTxState;
+  /** Whether a recent `state_conflict` occurred on the same note or account before this submit refusal. */
+  recentStateConflict?: RecentStateConflictState;
   /** Hidden time this process recorded while the row waited. */
   queueHidden?: QueueHiddenBucket;
   /** Hidden share of the way from the proposal to the submit stamp; absent on a row that never reached a submit. */
@@ -890,18 +906,71 @@ function proofWaitBucket(
   return used < 0.5 ? 'under_half_window' : used <= 1 ? 'over_half_window' : 'past_window';
 }
 
-function submitRefusalIdentity(refusal: { endpoint: string; kind: string }, failure: TransactionFailure): string {
+const STATE_CONFLICT_DETAIL_LIMIT = 512;
+const ACCOUNT_STATE_CONFLICT = /initial account commitment[\s\S]{0,256}does not match the current commitment/i;
+const NOTE_NULLIFIER_CONFLICT =
+  /\bnullifiers?\b[\s\S]{0,160}\b(?:already (?:spent|consumed|exists?)|conflicts?)\b|\b(?:input )?note\b[\s\S]{0,160}\balready (?:spent|consumed)\b/i;
+
+function stateConflictKindOf(detail: string): StateConflictKind {
+  const text = detail.slice(0, STATE_CONFLICT_DETAIL_LIMIT);
+  const accountState = ACCOUNT_STATE_CONFLICT.test(text);
+  const noteNullifier = NOTE_NULLIFIER_CONFLICT.test(text);
+  if (accountState && !noteNullifier) return 'account_state';
+  if (noteNullifier && !accountState) return 'note_nullifier';
+  return 'unknown';
+}
+
+interface ParsedSubmitRefusal {
+  endpoint: (typeof SUBMIT_ENDPOINTS)[number];
+  status: (typeof SUBMIT_GRPC_STATUSES)[number];
+  node: (typeof SUBMIT_NODE_ERRORS)[number];
+  stateConflictKind?: StateConflictKind;
+}
+
+function parseSubmitRefusal(refusal: { endpoint: string; kind: string }): ParsedSubmitRefusal {
   const endpoint = SUBMIT_ENDPOINT_BY_NAME.get(refusal.endpoint) ?? 'other';
   const status = grpcStatusOf(refusal.kind);
   let node: (typeof SUBMIT_NODE_ERRORS)[number] = 'none';
+  let stateConflictKind: StateConflictKind | undefined;
   // `unknown` ends in the node's free text, so where a node error would start cannot be told.
   if (status !== undefined && status[0] !== 'unknown') {
     const after = refusal.kind.slice(status[1].length);
-    if (after.startsWith(' (')) node = SUBMIT_NODE_TEXT.find(([, text]) => after.startsWith(text, 2))?.[0] ?? 'other';
+    if (after.startsWith(' (')) {
+      const matched = SUBMIT_NODE_TEXT.find(([, text]) => after.startsWith(text, 2));
+      node = matched?.[0] ?? 'other';
+      if (node === 'state_conflict' && matched !== undefined) {
+        stateConflictKind = stateConflictKindOf(after.slice(2 + matched[1].length));
+      }
+    }
   }
-  const identity = `${coined('submit_rejected')}; endpoint ${endpoint}; grpc ${status?.[0] ?? 'other'}; node ${node}`;
+  return {
+    endpoint,
+    status: status?.[0] ?? 'other',
+    node,
+    ...(stateConflictKind !== undefined ? { stateConflictKind } : {})
+  };
+}
+
+/**
+ * The closed node error code for a definite `submit_rejected` failure, matching `failureIdentity` precedence so
+ * callers never inspect a rejection or kill chain as a node refusal.
+ */
+export function submitRejectedNodeError(error: unknown): (typeof SUBMIT_NODE_ERRORS)[number] | undefined {
+  const protocol = errorMessageParts(error)
+    .map(protocolIdentity)
+    .find(identity => identity !== undefined);
+  if (rejectionIdentity(error, protocol) !== undefined) return undefined;
+  if (killIdentity(error) !== undefined) return undefined;
+  if (isIndefiniteSubmitOutcomeError(error)) return undefined;
+  const refusal = submitRequestFailure(error);
+  return refusal === undefined ? undefined : parseSubmitRefusal(refusal).node;
+}
+
+function submitRefusalIdentity(refusal: { endpoint: string; kind: string }, failure: TransactionFailure): string {
+  const parsed = parseSubmitRefusal(refusal);
+  const identity = `${coined('submit_rejected')}; endpoint ${parsed.endpoint}; grpc ${parsed.status}; node ${parsed.node}`;
   // Only an expiry has a window to measure the wait against.
-  return node === 'expired'
+  return parsed.node === 'expired'
     ? `${identity}; proof wait ${proofWaitBucket(failure.proofWaitBlocks, failure.expiryWindowBlocks)}`
     : identity;
 }
@@ -1200,11 +1269,49 @@ export function reportTransactionFailure(failure: TransactionFailure): void {
     if (identity.startsWith('offscreen_aborted_deadline;')) transferOffscreenDeadline(failure.error, report);
     // An unknown outcome's message names these two. A refusal's cannot, or each answer would split its Sentry issue.
     const refused = identity.startsWith(`${coined('submit_rejected')};`);
+    const parsedRefusal =
+      reason === undefined && refused
+        ? (() => {
+            const refusal = submitRequestFailure(failure.error);
+            return refusal === undefined ? undefined : parseSubmitRefusal(refusal);
+          })()
+        : undefined;
+    const txGuardianAction =
+      operation === 'tx_guardian' && inherited.proposalStep !== 'proposal_create'
+        ? TX_GUARDIAN_ACTIONS.find(action => action === type)
+        : undefined;
+    const stateConflictNode = parsedRefusal?.node === 'state_conflict';
+    const authFailedNode = parsedRefusal?.node === 'authentication_failed';
+    const concurrentActiveTx =
+      stateConflictNode || authFailedNode
+        ? CONCURRENT_ACTIVE_TX_STATES.find(value => value === safeOwnDiagnosticData(failure, 'concurrentActiveTx'))
+        : undefined;
+    const recentStateConflict =
+      stateConflictNode || authFailedNode
+        ? RECENT_STATE_CONFLICT_STATES.find(value => value === safeOwnDiagnosticData(failure, 'recentStateConflict'))
+        : undefined;
+    if (
+      parsedRefusal?.stateConflictKind !== undefined ||
+      concurrentActiveTx !== undefined ||
+      recentStateConflict !== undefined ||
+      txGuardianAction !== undefined
+    ) {
+      annotateStateConflictReport(report, {
+        ...(parsedRefusal?.stateConflictKind !== undefined
+          ? { stateConflictKind: parsedRefusal.stateConflictKind }
+          : {}),
+        ...(concurrentActiveTx !== undefined ? { concurrentActiveTx } : {}),
+        ...(recentStateConflict !== undefined ? { recentStateConflict } : {}),
+        ...(txGuardianAction !== undefined ? { securityChange: txGuardianAction } : {})
+      });
+    }
     annotateTerminalReport(report, {
       queueAdmissionObservation:
         reason === 'queued_expired' ? safeOwnDiagnosticData(failure, 'queueAdmissionObservation') : undefined,
       queueSighting: reason === 'queued_expired' ? safeOwnDiagnosticData(failure, 'queueSighting') : undefined,
       preflightSync: reason === 'queued_expired' ? safeOwnDiagnosticData(failure, 'preflightSync') : undefined,
+      preflightSyncErrorClass:
+        reason === 'queued_expired' ? safeOwnDiagnosticData(failure, 'preflightSyncErrorClass') : undefined,
       queueHidden: reason === 'queued_expired' ? safeOwnDiagnosticData(failure, 'queueHidden') : undefined,
       reapStartRelation:
         reason === 'stuck_reaped'

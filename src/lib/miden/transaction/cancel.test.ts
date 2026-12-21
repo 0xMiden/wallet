@@ -74,7 +74,10 @@ jest.mock('../back/background-notification', () => ({
   notifyBackgroundTransactionNotConfirmed: jest.fn(),
   showBackgroundNotification: jest.fn()
 }));
-jest.mock('lib/telemetry/transaction-failure', () => ({ reportTransactionFailure: jest.fn() }));
+jest.mock('lib/telemetry/transaction-failure', () => ({
+  reportTransactionFailure: jest.fn(),
+  submitRejectedNodeError: jest.requireActual('lib/telemetry/transaction-failure').submitRejectedNodeError
+}));
 jest.mock('lib/telemetry/report-operation', () => ({ reportOperation: jest.fn() }));
 jest.mock('lib/platform', () => ({ ...jest.requireActual('lib/platform'), isMobile: jest.fn(() => true) }));
 jest.mock('lib/mobile/background-time', () => ({
@@ -548,5 +551,115 @@ describe('queueHiddenBucket', () => {
     hidden.mockReturnValue(1_800);
     expect(queueHiddenBucket(row, nowMs)).toBe('half_or_more');
     expect(queueHiddenBucket({ initiatedAt: Number.NaN } as ITransaction, nowMs)).toBe('unavailable');
+  });
+});
+
+describe('cancelTransaction state-conflict and preflight-sync diagnostics', () => {
+  const conflictError = () =>
+    new Error(
+      'failed to submit proven transaction: grpc request failed for submit_proven_transaction: invalid request parameters (transaction conflicts with current state: note with nullifier 0xaa already spent)'
+    );
+  const authError = () =>
+    new Error(
+      'failed to submit proven transaction: grpc request failed for submit_proven_transaction: invalid request parameters (failed to authenticate transaction: rejected)'
+    );
+
+  beforeEach(() => {
+    mockRows.clear();
+    jest.mocked(jest.requireMock('lib/telemetry/transaction-failure').reportTransactionFailure).mockClear();
+  });
+
+  it('reports concurrentActiveTx and recentStateConflict for state_conflict followed by authentication_failed', async () => {
+    const first = {
+      id: 'gc-1',
+      type: 'consume',
+      accountId: 'mtst1qacct-a',
+      status: ITransactionStatus.GeneratingTransaction,
+      stage: 'submitting',
+      initiatedAt: Math.floor(Date.now() / 1000) - 5,
+      extraInputs: { gcPurchase: { noteId: '0xsale-1' } }
+    } as unknown as Transaction;
+    const second = {
+      id: 'gc-2',
+      type: 'consume',
+      accountId: 'mtst1qacct-a',
+      status: ITransactionStatus.GeneratingTransaction,
+      stage: 'submitting',
+      initiatedAt: Math.floor(Date.now() / 1000) - 2,
+      extraInputs: { gcPurchase: { noteId: '0xsale-1' } }
+    } as unknown as Transaction;
+    mockRows.set(first.id, first as unknown as Record<string, unknown>);
+    mockRows.set(second.id, second as unknown as Record<string, unknown>);
+
+    await cancelTransaction(first, conflictError());
+    const { reportTransactionFailure } = jest.requireMock('lib/telemetry/transaction-failure');
+    expect(reportTransactionFailure).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        concurrentActiveTx: 'none',
+        recentStateConflict: 'none'
+      })
+    );
+
+    await cancelTransaction(second, authError());
+    expect(reportTransactionFailure).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        concurrentActiveTx: 'none',
+        recentStateConflict: 'same_note'
+      })
+    );
+  });
+
+  it('reports preflightSyncErrorClass only when preflightSync === threw on the matching incarnation, falling back to unavailable', async () => {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const expired = {
+      id: 'sync-1',
+      type: 'send',
+      accountId: 'mtst1qacct-sync',
+      status: ITransactionStatus.Queued,
+      stage: 'syncing',
+      initiatedAt: nowSec - 3600,
+      queuedSeq: 4,
+      preflightSync: 'threw',
+      preflightSyncErrorClass: 'grpc',
+      preflightSyncAt: nowSec - 3600,
+      preflightSyncSeq: 4
+    } as unknown as Transaction;
+    mockRows.set(expired.id, expired as unknown as Record<string, unknown>);
+
+    await cancelTransaction(expired, 'expired', 'Failed', undefined, 'queued_expired');
+    const { reportTransactionFailure } = jest.requireMock('lib/telemetry/transaction-failure');
+    expect(reportTransactionFailure).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        reason: 'queued_expired',
+        preflightSync: 'threw',
+        preflightSyncErrorClass: 'grpc'
+      })
+    );
+
+    const legacy = {
+      ...expired,
+      id: 'sync-legacy',
+      preflightSyncErrorClass: undefined
+    } as unknown as Transaction;
+    mockRows.set(legacy.id, legacy as unknown as Record<string, unknown>);
+    await cancelTransaction(legacy, 'expired', 'Failed', undefined, 'queued_expired');
+    expect(reportTransactionFailure).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        reason: 'queued_expired',
+        preflightSync: 'threw',
+        preflightSyncErrorClass: 'unavailable'
+      })
+    );
+
+    const stale = {
+      ...expired,
+      id: 'sync-stale',
+      preflightSyncSeq: 3
+    } as unknown as Transaction;
+    mockRows.set(stale.id, stale as unknown as Record<string, unknown>);
+    await cancelTransaction(stale, 'expired', 'Failed', undefined, 'queued_expired');
+    const staleCall = reportTransactionFailure.mock.calls.at(-1)?.[0];
+    expect(staleCall.preflightSync).toBe('not_entered');
+    expect(staleCall).not.toHaveProperty('preflightSyncErrorClass');
   });
 });

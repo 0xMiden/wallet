@@ -1066,3 +1066,102 @@ describe('a submit the node refused as expired', () => {
     expect(captured()[0]?.message).toContain('node expired; proof wait unavailable. authentication');
   });
 });
+
+describe('state-conflict overlap and recent-conflict diagnostics over Repo.transactions', () => {
+  const conflictError = () =>
+    new Error(
+      'failed to submit proven transaction: grpc request failed for submit_proven_transaction: invalid request parameters ' +
+        `(transaction conflicts with current state: initial account commitment ${INITIAL} does not match the current commitment ${OTHER} for account ${ACCOUNT})`
+    );
+  const authError = () =>
+    new Error(
+      'failed to submit proven transaction: grpc request failed for submit_proven_transaction: invalid request parameters ' +
+        `(failed to authenticate transaction: signature over ${TRANSACTION} rejected)`
+    );
+  const row = (id: string, overrides: Partial<ITransaction> = {}): ITransaction => ({
+    id,
+    type: 'consume',
+    accountId: `${ACCOUNT}_s`,
+    status: ITransactionStatus.GeneratingTransaction,
+    stage: 'submitting',
+    initiatedAt: NOW,
+    displayIcon: 'RECEIVE',
+    ...overrides
+  });
+
+  it('classifies concurrentActiveTx across same_note, other_account_tx, other_tx, and none', async () => {
+    const perf = jest.spyOn(performance, 'now');
+    try {
+      perf.mockReturnValue(1_000_000);
+      const gcTarget = row('gc-target', { extraInputs: { gcPurchase: { noteId: NOTE } } } as Partial<ITransaction>);
+      const gcOther = row('gc-other', { extraInputs: { gcPurchase: { noteId: NOTE } } } as Partial<ITransaction>);
+      await Repo.transactions.bulkPut([gcTarget, gcOther]);
+      await cancelTransaction(gcTarget, conflictError());
+      expect(snapshotCrashDiagnostics(jest.mocked(captureCrash).mock.calls.at(-1)?.[0])).toEqual({
+        stateConflictKind: 'account_state',
+        concurrentActiveTx: 'same_note',
+        recentStateConflict: 'none',
+        submitHidden: 'unavailable',
+        submitLeg: 'unavailable'
+      });
+
+      await Repo.transactions.clear();
+      perf.mockReturnValue(1_020_000);
+      const sameAcctTarget = row('acct-target', { accountId: 'acct-1', noteId: NOTE });
+      const sameAcctOther = row('acct-other', {
+        accountId: 'acct-1',
+        noteId: OTHER,
+        status: ITransactionStatus.Unconfirmed
+      });
+      await Repo.transactions.bulkPut([sameAcctTarget, sameAcctOther]);
+      await cancelTransaction(sameAcctTarget, conflictError());
+      expect(snapshotCrashDiagnostics(jest.mocked(captureCrash).mock.calls.at(-1)?.[0])).toEqual({
+        stateConflictKind: 'account_state',
+        concurrentActiveTx: 'other_account_tx',
+        recentStateConflict: 'none',
+        submitHidden: 'unavailable',
+        submitLeg: 'unavailable'
+      });
+
+      await Repo.transactions.clear();
+      perf.mockReturnValue(1_040_000);
+      const otherAcctTarget = row('other-target', { accountId: 'acct-2', noteId: NOTE });
+      const otherAcctActive = row('other-active', { accountId: 'acct-3', noteId: OTHER });
+      await Repo.transactions.bulkPut([otherAcctTarget, otherAcctActive]);
+      await cancelTransaction(otherAcctTarget, conflictError());
+      expect(snapshotCrashDiagnostics(jest.mocked(captureCrash).mock.calls.at(-1)?.[0])).toEqual({
+        stateConflictKind: 'account_state',
+        concurrentActiveTx: 'other_tx',
+        recentStateConflict: 'none',
+        submitHidden: 'unavailable',
+        submitLeg: 'unavailable'
+      });
+
+      await Repo.transactions.clear();
+      perf.mockReturnValue(1_045_000);
+      const authFollow = row('auth-follow', { accountId: 'acct-2', noteId: NOTE });
+      await Repo.transactions.put(authFollow);
+      await cancelTransaction(authFollow, authError());
+      expect(snapshotCrashDiagnostics(jest.mocked(captureCrash).mock.calls.at(-1)?.[0])).toEqual({
+        concurrentActiveTx: 'none',
+        recentStateConflict: 'same_note',
+        submitHidden: 'unavailable',
+        submitLeg: 'unavailable'
+      });
+
+      await Repo.transactions.clear();
+      perf.mockReturnValue(1_060_000);
+      const authExpired = row('auth-expired', { accountId: 'acct-2', noteId: NOTE });
+      await Repo.transactions.put(authExpired);
+      await cancelTransaction(authExpired, authError());
+      expect(snapshotCrashDiagnostics(jest.mocked(captureCrash).mock.calls.at(-1)?.[0])).toEqual({
+        concurrentActiveTx: 'none',
+        recentStateConflict: 'none',
+        submitHidden: 'unavailable',
+        submitLeg: 'unavailable'
+      });
+    } finally {
+      perf.mockRestore();
+    }
+  });
+});

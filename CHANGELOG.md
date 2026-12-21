@@ -2,6 +2,7 @@
 
 ## 1.19.7 (TBD)
 
+- [FIX][all] Attach closed-enum diagnostics for `state_conflict` and `authentication_failed` submit refusals (`stateConflictKind`, `concurrentActiveTx`, `recentStateConflict`), `tx_guardian` security-change subtypes outside `proposal_create`, and failed preflight sync error classes (`preflightSyncErrorClass`, including across the extension offscreen boundary) without sending raw error text or identifiers.
 - [FIX][all] Check Guardian history when a removable claim (including swap settlement) fails proposal creation because its note was already consumed, removing the row only when another device of the account claimed it.
 - [FIX][all] Attach closed-enum diagnostics when a transaction stops before submit for an unreadable chain tip (`proof_freshness_unknown`) or a stale proof (`stale_proof`), including across the extension offscreen boundary, without sending raw error text, block numbers, exact durations, or identifiers.
 - [FEAT][all] Add fail-closed `features.burnerShield` remote-config switch, disabled by default (#2658).

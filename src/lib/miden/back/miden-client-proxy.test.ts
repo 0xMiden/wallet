@@ -6595,4 +6595,71 @@ describe('MidenClientProxy - a deadline re-armed or blocked while its close wait
     sent.get(otherId)!.resolve({ ok: true, op_id: otherId, resultB64: null, durationMs: 0 });
     expect(await pOther).toBeNull();
   });
+
+  it('propagates closed errorPreflightSyncErrorClass only for matching syncState rejections', async () => {
+    const { midenClientProxy } = await loadProxy(true);
+    const { snapshotPreflightSyncError } = await import('lib/telemetry/state-conflict-diagnostics');
+
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => ({
+      ok: false,
+      op_id: env.op_id,
+      error: 'memory access out of bounds',
+      errorName: 'RuntimeError',
+      errorPreflightSyncErrorClass: 'wasm_trap'
+    }));
+    const valid = midenClientProxy.call('syncState', [], { deadlineMs: 1000 }).catch((e: unknown) => e);
+    await flush();
+    fireReady();
+    expect(snapshotPreflightSyncError(await valid)).toBe('wasm_trap');
+
+    const rejectedCases: Array<{ method: string; build: (op_id: string) => Record<string, unknown> }> = [
+      {
+        method: 'getAccount',
+        build: op_id => ({ ok: false, op_id, error: 'trap', errorPreflightSyncErrorClass: 'wasm_trap' })
+      },
+      {
+        method: 'syncState',
+        build: () => ({ ok: false, op_id: 'other-op', error: 'trap', errorPreflightSyncErrorClass: 'wasm_trap' })
+      },
+      {
+        method: 'syncState',
+        build: op_id => ({ ok: false, op_id, error: 'raw', errorPreflightSyncErrorClass: 'unavailable' })
+      },
+      {
+        method: 'syncState',
+        build: op_id => ({ ok: false, op_id, error: 'raw', errorPreflightSyncErrorClass: 'unlisted-error' })
+      },
+      {
+        method: 'syncState',
+        build: op_id =>
+          Object.assign(Object.create({ errorPreflightSyncErrorClass: 'wasm_trap' }), {
+            ok: false,
+            op_id,
+            error: 'trap'
+          })
+      },
+      {
+        method: 'syncState',
+        build: op_id => {
+          const response = { ok: false, op_id, error: 'trap' };
+          Object.defineProperty(response, 'errorPreflightSyncErrorClass', {
+            enumerable: true,
+            get: () => {
+              throw new Error('getter boom');
+            }
+          });
+          return response;
+        }
+      }
+    ];
+    for (const { method, build } of rejectedCases) {
+      fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => build(env.op_id));
+      const p = midenClientProxy
+        .call(method, method === 'getAccount' ? ['acc'] : [], { deadlineMs: 1000 })
+        .catch((e: unknown) => e);
+      await flush();
+      fireReady();
+      expect(snapshotPreflightSyncError(await p)).toBeUndefined();
+    }
+  });
 });
