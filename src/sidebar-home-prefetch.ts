@@ -60,7 +60,9 @@ function paintCachedHome(root: HTMLElement, model: SidebarHomeModel, port: chrom
     const pendingImages = Array.from(root.querySelectorAll<HTMLImageElement>('img[src]')).filter(img => {
       const src = img.getAttribute('src') ?? '';
       const isLocalOrInline =
-        src.startsWith('data:') || src.startsWith('/') || (Boolean(origin) && src.startsWith(origin));
+        src.startsWith('data:') ||
+        (src.startsWith('/') && !src.startsWith('//')) ||
+        (Boolean(origin) && src.startsWith(origin));
       return isLocalOrInline && !(img.complete && img.naturalWidth > 0) && typeof img.decode === 'function';
     });
     if (pendingImages.length === 0) {

@@ -539,15 +539,18 @@ it('cancels the 3000ms failsafe timer when decode handoff starts near timeout', 
   }
 });
 
-it('does not delay handoff for undecoded remote https images', async () => {
+it('does not delay handoff for undecoded remote https or protocol-relative images', async () => {
   jest.useFakeTimers();
   const remoteImg = makePendingImage('https://example.com/icon.png', () => new Promise<void>(() => {}));
+  const protoRelImg = makePendingImage('//cdn.example.com/icon.png', () => new Promise<void>(() => {}));
   const { root, cleanup } = await mountCachedHomeForDecodeTest();
   try {
     appendReadyHome(root, remoteImg);
+    root.append(protoRelImg);
     await Promise.resolve();
 
     expect(remoteImg.decode).not.toHaveBeenCalled();
+    expect(protoRelImg.decode).not.toHaveBeenCalled();
     expect(document.querySelector('[data-sidebar-cached-home]')).toBeNull();
     expect(root.hidden).toBe(false);
   } finally {

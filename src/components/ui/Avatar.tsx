@@ -89,7 +89,9 @@ export const Avatar: React.FC<AvatarProps> = ({
           <img
             src={image}
             alt={alt ?? ''}
-            decoding={image.startsWith('data:') || image.startsWith('/') ? 'sync' : undefined}
+            decoding={
+              image.startsWith('data:') || (image.startsWith('/') && !image.startsWith('//')) ? 'sync' : undefined
+            }
             onError={onImageError}
             className="h-full w-full object-cover"
           />

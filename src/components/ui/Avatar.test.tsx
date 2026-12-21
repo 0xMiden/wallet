@@ -62,6 +62,8 @@ it('decodes data URLs and local image paths synchronously', () => {
   expect(container.querySelector('img')).toHaveAttribute('decoding', 'sync');
   rerender(<Avatar image="https://example.com/pic.png" />);
   expect(container.querySelector('img')).not.toHaveAttribute('decoding');
+  rerender(<Avatar image="//cdn.example.com/pic.png" />);
+  expect(container.querySelector('img')).not.toHaveAttribute('decoding');
 });
 
 it('sizes the box for each step of the scale', () => {
