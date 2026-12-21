@@ -64,13 +64,20 @@ jest.mock('@miden-sdk/miden-sdk/lazy', () => {
       return makeFelt(value);
     },
     FeltArray: function FeltArray(elements: Array<{ asInt: () => bigint }>) {
-      return {
+      const array = {
         elements,
-        free: () => mockFreeTracker('feltArray')
+        consumed: false,
+        free: () => {
+          if (array.consumed) throw new Error('null pointer passed to rust');
+          mockFreeTracker('feltArray');
+        }
       };
+      return array;
     },
     Rpo256: {
-      hashElements: (feltArray: { elements: Array<{ asInt: () => bigint }> }) => {
+      // As the SDK's WASM glue does, the hash takes ownership of the array: a later `free()` on it throws.
+      hashElements: (feltArray: { elements: Array<{ asInt: () => bigint }>; consumed: boolean }) => {
+        feltArray.consumed = true;
         const nums = feltArray.elements.map(e => e.asInt());
         mockHashElements(nums);
         let acc = BigInt(nums.length);
@@ -577,7 +584,7 @@ describe('guardian-auth/digest helpers', () => {
 
     expect(mockFreeTracker).toHaveBeenCalledWith('accountId');
     expect(mockFreeTracker).toHaveBeenCalledWith('word');
-    expect(mockFreeTracker).toHaveBeenCalledWith('feltArray');
+    expect(mockFreeTracker).not.toHaveBeenCalledWith('feltArray');
   });
 
   it('skips handle free on WebAssembly traps and avoids redundant atob passes across validate, digest, and preview', () => {
