@@ -158,6 +158,28 @@ describe('classifyKernelProgramDiagnostics', () => {
     expect(
       classifyKernelProgramDiagnostics(
         new Error(
+          'failed to execute transaction: failed to execute transaction kernel program:\n  x assertion failed with error message: data store error: bad balance'
+        )
+      )
+    ).toEqual({ kernelProgramSubcause: 'assertion_with_message', kernelProgramEvent: 'none' });
+    expect(
+      classifyKernelProgramDiagnostics(
+        new Error(
+          'failed to execute transaction kernel program:\n  x u32 assertion failed: u32assert2 requires both stack values to be valid 32-bit unsigned integers; error message: storage error: bad balance'
+        )
+      )
+    ).toEqual({ kernelProgramSubcause: 'u32_assertion_with_message', kernelProgramEvent: 'none' });
+    expect(
+      classifyKernelProgramDiagnostics(
+        new Error('failed to execute transaction kernel program:\n  x failed to read from memory: RPC error: bad host')
+      )
+    ).toEqual({ kernelProgramSubcause: 'memory_error', kernelProgramEvent: 'none' });
+    expect(
+      classifyKernelProgramDiagnostics(new Error('data store error: assertion failed with error message: bad balance'))
+    ).toBeUndefined();
+    expect(
+      classifyKernelProgramDiagnostics(
+        new Error(
           "failed to execute transaction kernel program:\n  x error during processing of event 'miden::protocol::account::vault_before_add_asset' (ID: 99)\n  `-> data store error: failed to add asset to note"
         )
       )

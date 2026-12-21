@@ -125,7 +125,7 @@ function kernelSafePart(part: string): string {
   const sharedOpaqueAt = opaqueErrorBoundary(clean);
   const mietteOpaque = MIETTE_OPAQUE_BOUNDARY.exec(clean);
   const opaqueAt = mietteOpaque === null ? sharedOpaqueAt : Math.min(sharedOpaqueAt, mietteOpaque.index);
-  const withoutOpaque = clean.slice(0, opaqueAt);
+  const withoutOpaque = clean.slice(0, opaqueAt + (clean[opaqueAt] === ':' ? 1 : 0));
   const assertionHeader = ASSERTION_MESSAGE_HEADERS.exec(withoutOpaque);
   if (assertionHeader === null) return withoutOpaque;
   return withoutOpaque.slice(0, assertionHeader.index + assertionHeader[0].length);
