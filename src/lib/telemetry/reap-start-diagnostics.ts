@@ -1,4 +1,4 @@
-import { TRANSACTION_STAGES, type ITransactionStage } from 'lib/miden/db/types';
+import type { ITransactionStage } from 'lib/miden/db/types';
 
 import { ownDiagnosticData } from './closed-root-diagnostics';
 
@@ -61,11 +61,27 @@ const REAP_STAGE_RANK: Record<ITransactionStage, number> = {
   complete: 14
 };
 
+// Compile-time exhaustive without importing db/types at runtime (partial jest mocks omit TRANSACTION_STAGES).
+const REAP_STAGE_NAMES: Record<ITransactionStage, ITransactionStage> = {
+  syncing: 'syncing',
+  sending: 'sending',
+  'creating-proposal': 'creating-proposal',
+  'signing-proposal': 'signing-proposal',
+  'signing-locally': 'signing-locally',
+  executing: 'executing',
+  proving: 'proving',
+  submitting: 'submitting',
+  confirming: 'confirming',
+  'registering-guardian': 'registering-guardian',
+  delivering: 'delivering',
+  'guardian-syncing': 'guardian-syncing',
+  'guardian-synced': 'guardian-synced',
+  complete: 'complete'
+};
+const REAP_STAGE_VALUES: readonly ITransactionStage[] = Object.values(REAP_STAGE_NAMES);
+
 export type ReapFurthestStage = 'none' | ITransactionStage | 'unavailable';
-// Read TRANSACTION_STAGES lazily so partial jest mocks of lib/miden/db/types do not crash on import.
-export function getReapFurthestStages(): readonly ReapFurthestStage[] {
-  return ['none', ...TRANSACTION_STAGES, 'unavailable'];
-}
+export const REAP_FURTHEST_STAGES: readonly ReapFurthestStage[] = ['none', ...REAP_STAGE_VALUES, 'unavailable'];
 
 export function classifyReapFurthestStage(stageTimestamps: unknown): ReapFurthestStage {
   if (stageTimestamps === undefined) return 'none';
@@ -75,7 +91,7 @@ export function classifyReapFurthestStage(stageTimestamps: unknown): ReapFurthes
     let bestStage: ITransactionStage | undefined;
     let bestRank = 0;
     for (const key of Reflect.ownKeys(stageTimestamps)) {
-      const stage = TRANSACTION_STAGES.find(item => item === key);
+      const stage = REAP_STAGE_VALUES.find(item => item === key);
       if (stage === undefined) return 'unavailable';
       const value = ownDiagnosticData(stageTimestamps, stage);
       if (value === undefined) continue;

@@ -60,11 +60,11 @@ import { PROPOSAL_CREATE_APIS, PROPOSAL_CREATE_WIRE_FAMILIES } from './proposal-
 import { PURCHASE_BUILD_REASONS } from './purchase-build-diagnostics';
 import {
   REAP_AGE_BUCKETS,
+  REAP_FURTHEST_STAGES,
   REAP_GUARDIAN_CANDIDATES,
   REAP_MAY_HAVE_SUBMITTED,
   REAP_START_RELATIONS,
-  REAP_TRIGGERS,
-  getReapFurthestStages
+  REAP_TRIGGERS
 } from './reap-start-diagnostics';
 import {
   RELAY_CONNECTIVITY,
@@ -420,7 +420,7 @@ it.each<[string, readonly string[]]>([
   ['reapStartRelation', REAP_START_RELATIONS],
   ['reapTrigger', REAP_TRIGGERS],
   ['reapAgeBucket', REAP_AGE_BUCKETS],
-  ['reapFurthestStage', getReapFurthestStages()],
+  ['reapFurthestStage', REAP_FURTHEST_STAGES],
   ['reapGuardianCandidate', REAP_GUARDIAN_CANDIDATES],
   ['reapMayHaveSubmitted', REAP_MAY_HAVE_SUBMITTED]
 ])('documents the exact closed stuck-reap values for %s', (field, values) => {
@@ -439,7 +439,7 @@ it('keeps closed stuck-reap names and values clear of Sentry default scrub patte
     ...REAP_START_RELATIONS,
     ...REAP_TRIGGERS,
     ...REAP_AGE_BUCKETS,
-    ...getReapFurthestStages(),
+    ...REAP_FURTHEST_STAGES,
     ...REAP_GUARDIAN_CANDIDATES,
     ...REAP_MAY_HAVE_SUBMITTED
   ];

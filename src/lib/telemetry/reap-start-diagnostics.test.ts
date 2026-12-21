@@ -1,13 +1,13 @@
 import { TRANSACTION_STAGES } from 'lib/miden/db/types';
 
 import {
+  REAP_FURTHEST_STAGES,
   classifyReapAgeBucket,
   classifyReapFurthestStage,
   classifyReapGuardianCandidate,
   classifyReapMayHaveSubmitted,
   classifyReapStartRelation,
-  classifyReapTrigger,
-  getReapFurthestStages
+  classifyReapTrigger
 } from './reap-start-diagnostics';
 it.each([
   [9, 10, 'before_realm_cutoff'],
@@ -94,7 +94,7 @@ it('classifies furthest stamped stage without invoking getters', () => {
   expect(classifyReapFurthestStage({ confirming: 10, 'registering-guardian': 20 })).toBe('registering-guardian');
   expect(classifyReapFurthestStage({ 'guardian-syncing': 10, 'guardian-synced': 20 })).toBe('guardian-synced');
   expect(classifyReapFurthestStage({ toString: 10 })).toBe('unavailable');
-  expect(getReapFurthestStages()).toEqual(['none', ...TRANSACTION_STAGES, 'unavailable']);
+  expect(REAP_FURTHEST_STAGES).toEqual(['none', ...TRANSACTION_STAGES, 'unavailable']);
   expect(classifyReapFurthestStage(null)).toBe('unavailable');
   expect(classifyReapFurthestStage([])).toBe('unavailable');
   expect(classifyReapFurthestStage({ syncing: 'bad' })).toBe('unavailable');
@@ -125,4 +125,26 @@ it('classifies mayHaveSubmitted strictly', () => {
   expect(classifyReapMayHaveSubmitted(undefined)).toBe('no');
   expect(classifyReapMayHaveSubmitted('true')).toBe('unavailable');
   expect(classifyReapMayHaveSubmitted(1)).toBe('unavailable');
+});
+
+it('works under a partial lib/miden/db/types mock that omits TRANSACTION_STAGES', () => {
+  try {
+    jest.isolateModules(() => {
+      jest.doMock('lib/miden/db/types', () => ({}));
+      const reap: typeof import('./reap-start-diagnostics') = require('./reap-start-diagnostics');
+      const terminal: typeof import('./terminal-report-diagnostics') = require('./terminal-report-diagnostics');
+      expect(reap.REAP_FURTHEST_STAGES).toEqual(['none', ...TRANSACTION_STAGES, 'unavailable']);
+      expect(reap.classifyReapFurthestStage({ syncing: 10 })).toBe('syncing');
+      const err = new Error('test');
+      terminal.annotateTerminalReport(err, { queueSighting: 'selected', reapFurthestStage: 'proving' });
+      expect(terminal.snapshotTerminalReport(err)).toEqual({
+        queueSighting: 'selected',
+        reapFurthestStage: 'proving'
+      });
+      terminal.annotateTerminalReport(err, undefined);
+      expect(terminal.snapshotTerminalReport(err)).toBeUndefined();
+    });
+  } finally {
+    jest.dontMock('lib/miden/db/types');
+  }
 });
