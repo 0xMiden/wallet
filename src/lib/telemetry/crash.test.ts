@@ -1181,7 +1181,12 @@ it('restores only root producer evidence after SDK and native-style enrichment b
         proposalCreateFamily: 'private-canary',
         guardianProvingSubstep: 'private-canary',
         offscreenDeadlineMethod: ADDRESS,
-        reapStartRelation: ADDRESS
+        reapStartRelation: ADDRESS,
+        reapTrigger: ADDRESS,
+        reapAgeBucket: ADDRESS,
+        reapFurthestStage: ADDRESS,
+        reapGuardianCandidate: ADDRESS,
+        reapMayHaveSubmitted: ADDRESS
       },
       account: ADDRESS
     }
@@ -1206,6 +1211,11 @@ it('restores only root producer evidence after SDK and native-style enrichment b
   expect(wire).not.toContain('guardianProvingSubstep');
   expect(wire).not.toContain('offscreenDeadlineMethod');
   expect(wire).not.toContain('reapStartRelation');
+  expect(wire).not.toContain('reapTrigger');
+  expect(wire).not.toContain('reapAgeBucket');
+  expect(wire).not.toContain('reapFurthestStage');
+  expect(wire).not.toContain('reapGuardianCandidate');
+  expect(wire).not.toContain('reapMayHaveSubmitted');
 });
 
 it.each([

@@ -6,7 +6,20 @@ import {
 } from 'lib/miden/transaction/queue-admission-diagnostics';
 
 import { rootDiagnosticStore, safeOwnDiagnosticData } from './closed-root-diagnostics';
-import { REAP_START_RELATIONS, type ReapStartRelation } from './reap-start-diagnostics';
+import {
+  REAP_AGE_BUCKETS,
+  REAP_FURTHEST_STAGES,
+  REAP_GUARDIAN_CANDIDATES,
+  REAP_MAY_HAVE_SUBMITTED,
+  REAP_START_RELATIONS,
+  REAP_TRIGGERS,
+  type ReapAgeBucket,
+  type ReapFurthestStage,
+  type ReapGuardianCandidate,
+  type ReapMayHaveSubmitted,
+  type ReapStartRelation,
+  type ReapTrigger
+} from './reap-start-diagnostics';
 import { PREFLIGHT_SYNC_ERROR_CLASSES, type PreflightSyncErrorClass } from './state-conflict-diagnostics';
 export const PREFLIGHT_SYNC_REPORTS = ['not_entered', 'entered', 'returned', 'threw'] as const;
 export type PreflightSyncReport = (typeof PREFLIGHT_SYNC_REPORTS)[number];
@@ -37,6 +50,11 @@ export interface TerminalReportDiagnostics {
   preflightSyncErrorClass?: PreflightSyncErrorClass;
   queueHidden?: QueueHiddenBucket;
   reapStartRelation?: ReapStartRelation;
+  reapTrigger?: ReapTrigger;
+  reapAgeBucket?: ReapAgeBucket;
+  reapFurthestStage?: ReapFurthestStage;
+  reapGuardianCandidate?: ReapGuardianCandidate;
+  reapMayHaveSubmitted?: ReapMayHaveSubmitted;
   submitApproachHidden?: QueueHiddenBucket;
   proofWindow?: ProofWindowBucket;
   submitHidden?: SubmitHiddenAnswer;
@@ -54,6 +72,11 @@ const store = rootDiagnosticStore<TerminalReportDiagnostics>(value => {
       : undefined;
   const hidden = listed(safeOwnDiagnosticData(value, 'queueHidden'), QUEUE_HIDDEN_BUCKETS);
   const reap = listed(safeOwnDiagnosticData(value, 'reapStartRelation'), REAP_START_RELATIONS);
+  const reapTrigger = listed(safeOwnDiagnosticData(value, 'reapTrigger'), REAP_TRIGGERS);
+  const reapAgeBucket = listed(safeOwnDiagnosticData(value, 'reapAgeBucket'), REAP_AGE_BUCKETS);
+  const reapFurthestStage = listed(safeOwnDiagnosticData(value, 'reapFurthestStage'), REAP_FURTHEST_STAGES);
+  const reapGuardianCandidate = listed(safeOwnDiagnosticData(value, 'reapGuardianCandidate'), REAP_GUARDIAN_CANDIDATES);
+  const reapMayHaveSubmitted = listed(safeOwnDiagnosticData(value, 'reapMayHaveSubmitted'), REAP_MAY_HAVE_SUBMITTED);
   const approach = listed(safeOwnDiagnosticData(value, 'submitApproachHidden'), QUEUE_HIDDEN_BUCKETS);
   const proofWindow = listed(safeOwnDiagnosticData(value, 'proofWindow'), PROOF_WINDOW_BUCKETS);
   const submitHidden = listed(safeOwnDiagnosticData(value, 'submitHidden'), SUBMIT_HIDDEN_ANSWERS);
@@ -64,6 +87,11 @@ const store = rootDiagnosticStore<TerminalReportDiagnostics>(value => {
     syncErrorClass ||
     hidden ||
     reap ||
+    reapTrigger ||
+    reapAgeBucket ||
+    reapFurthestStage ||
+    reapGuardianCandidate ||
+    reapMayHaveSubmitted ||
     approach ||
     proofWindow ||
     submitHidden ||
@@ -75,6 +103,11 @@ const store = rootDiagnosticStore<TerminalReportDiagnostics>(value => {
         ...(syncErrorClass ? { preflightSyncErrorClass: syncErrorClass } : {}),
         ...(hidden ? { queueHidden: hidden } : {}),
         ...(reap ? { reapStartRelation: reap } : {}),
+        ...(reapTrigger ? { reapTrigger } : {}),
+        ...(reapAgeBucket ? { reapAgeBucket } : {}),
+        ...(reapFurthestStage ? { reapFurthestStage } : {}),
+        ...(reapGuardianCandidate ? { reapGuardianCandidate } : {}),
+        ...(reapMayHaveSubmitted ? { reapMayHaveSubmitted } : {}),
         ...(approach ? { submitApproachHidden: approach } : {}),
         ...(proofWindow ? { proofWindow } : {}),
         ...(submitHidden ? { submitHidden } : {}),

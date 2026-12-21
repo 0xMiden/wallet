@@ -2,6 +2,7 @@
 
 ## 1.19.7 (TBD)
 
+- [FIX][all] Attach closed-enum stuck-reap diagnostics (`reapTrigger`, `reapAgeBucket`, `reapFurthestStage`, `reapGuardianCandidate`, `reapMayHaveSubmitted`) on `stuck_reaped` reports without changing Sentry message grouping or sending raw timestamps, durations, endpoints, nonces, or attempt identifiers.
 - [FIX][all] Attach closed-enum `kernelProgramSubcause` and `kernelProgramEvent` diagnostics on `transaction_execution_failed; cause kernel_program` reports across `tx_dapp`, `tx_send`, `tx_receive`, and `creating_proposal` (including across the extension offscreen boundary) without sending raw error text, assertion messages, digests, note IDs, or identifiers.
 - [FIX][all] Attach closed-enum diagnostics on vault shortfall failures (`ERR_VAULT_FUNGIBLE_ASSET_AMOUNT_LESS_THAN_AMOUNT_TO_WITHDRAW`) across send, swap, and consume proposal creation and offscreen execution (including `balance_unknown` reasons), without sending raw error text, amounts, balances, block numbers, exact durations, or identifiers.
 - [FIX][all] Attach closed-enum diagnostics for `state_conflict` and `authentication_failed` submit refusals (`stateConflictKind`, `concurrentActiveTx`, `recentStateConflict`), `tx_guardian` security-change subtypes outside `proposal_create`, and failed preflight sync error classes (`preflightSyncErrorClass`, including across the extension offscreen boundary) without sending raw error text or identifiers.

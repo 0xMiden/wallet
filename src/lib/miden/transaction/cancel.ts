@@ -19,9 +19,17 @@ import {
 } from 'lib/mobile/background-time';
 import { isMobile } from 'lib/platform';
 import { classifyError } from 'lib/telemetry/classify';
-import { ownDiagnosticData } from 'lib/telemetry/closed-root-diagnostics';
+import { ownDiagnosticData, safeOwnDiagnosticData } from 'lib/telemetry/closed-root-diagnostics';
 import { logOperationEnd, type DiagnosticEndOutcome } from 'lib/telemetry/diagnostic-log';
-import { classifyReapStartRelation } from 'lib/telemetry/reap-start-diagnostics';
+import {
+  classifyReapAgeBucket,
+  classifyReapFurthestStage,
+  classifyReapGuardianCandidate,
+  classifyReapMayHaveSubmitted,
+  classifyReapStartRelation,
+  classifyReapTrigger,
+  type ReapTrigger
+} from 'lib/telemetry/reap-start-diagnostics';
 import { reportOperation } from 'lib/telemetry/report-operation';
 import {
   validateStoredPreflightSyncErrorClass,
@@ -208,22 +216,35 @@ const describeFailure = (
 interface ReapSelection {
   id: unknown;
   start: unknown;
+  attemptId: unknown;
   valid: boolean;
 }
 function reapSelectionFor(row: unknown): ReapSelection {
   try {
     const id = ownDiagnosticData(row, 'id'),
-      start = ownDiagnosticData(row, 'processingStartedAt');
-    if (typeof id !== 'string' || !id || (start !== undefined && typeof start !== 'number'))
-      return { id: undefined, start: undefined, valid: false };
-    return { id, start, valid: true };
+      start = ownDiagnosticData(row, 'processingStartedAt'),
+      attemptId = ownDiagnosticData(row, 'attemptId');
+    if (
+      typeof id !== 'string' ||
+      !id ||
+      (start !== undefined && typeof start !== 'number') ||
+      (attemptId !== undefined && typeof attemptId !== 'string')
+    )
+      return { id: undefined, start: undefined, attemptId: undefined, valid: false };
+    return { id, start, attemptId, valid: true };
   } catch {
-    return { id: undefined, start: undefined, valid: false };
+    return { id: undefined, start: undefined, attemptId: undefined, valid: false };
   }
 }
 function matchesReapSelection(row: unknown, selection: ReapSelection): boolean {
   const current = reapSelectionFor(row);
-  return selection.valid && current.valid && current.id === selection.id && current.start === selection.start;
+  return (
+    selection.valid &&
+    current.valid &&
+    current.id === selection.id &&
+    current.start === selection.start &&
+    current.attemptId === selection.attemptId
+  );
 }
 
 export const cancelTransaction = async (
@@ -371,10 +392,24 @@ export const cancelTransaction = async (
       reap:
         reapSelection === undefined
           ? reap
-          : {
-              ...reap!,
-              startRelation: matchesReapSelection(committed, reapSelection) ? reap?.startRelation : 'unavailable'
-            },
+          : matchesReapSelection(committed, reapSelection)
+            ? {
+                ...reap!,
+                furthestStage: classifyReapFurthestStage(safeOwnDiagnosticData(committed, 'stageTimestamps')),
+                guardianCandidate: classifyReapGuardianCandidate(
+                  safeOwnDiagnosticData(committed, 'guardianCandidate'),
+                  safeOwnDiagnosticData(committed, 'attemptId')
+                ),
+                mayHaveSubmitted: classifyReapMayHaveSubmitted(safeOwnDiagnosticData(committed, 'mayHaveSubmitted'))
+              }
+            : {
+                ...reap!,
+                startRelation: 'unavailable',
+                ageBucket: 'unavailable',
+                furthestStage: 'unavailable',
+                guardianCandidate: 'unavailable',
+                mayHaveSubmitted: 'unavailable'
+              },
       startup,
       error,
       hiddenDuringSubmit: hiddenDuringSubmit(committed, returnedAtMs),
@@ -1022,7 +1057,8 @@ export function isTransactionStuck(
  * here until the clock steps back past the threshold and catches back up to it. The clock is read
  * after the table read, as the sweep reads it.
  */
-export const cancelStuckTransactions = async () => {
+export const cancelStuckTransactions = async (trigger: ReapTrigger = 'unavailable') => {
+  const safeTrigger = classifyReapTrigger(trigger);
   const transactions = await getTransactionsInProgress();
   const nowSeconds = Math.floor(Date.now() / 1000);
   const cancelTransactionUpdates = transactions
@@ -1051,6 +1087,14 @@ export const cancelStuckTransactions = async () => {
       const selection = reapSelectionFor(tx);
       const reap: ReapSnapshot = {
         startRelation: classifyReapStartRelation(selection.start, SESSION_STARTED_AT),
+        trigger: safeTrigger,
+        ageBucket: tx.processingStartedAt ? classifyReapAgeBucket(selection.start, nowSeconds) : 'unavailable',
+        furthestStage: classifyReapFurthestStage(safeOwnDiagnosticData(tx, 'stageTimestamps')),
+        guardianCandidate: classifyReapGuardianCandidate(
+          safeOwnDiagnosticData(tx, 'guardianCandidate'),
+          selection.attemptId
+        ),
+        mayHaveSubmitted: classifyReapMayHaveSubmitted(safeOwnDiagnosticData(tx, 'mayHaveSubmitted')),
         age: tx.processingStartedAt ? 'past_limit' : 'missing_start',
         attempt: startedInThisRealm.has(tx.id) ? 'started_here' : 'not_started_here'
       };

@@ -6676,7 +6676,7 @@ export const generateTransactionsLoop = async (
   useWorker: boolean = true,
   guardianProvider: GuardianAccountProvider
 ): Promise<boolean | 'requeued' | void> => {
-  await cancelStuckTransactions();
+  await cancelStuckTransactions('tx_loop');
   let admissionMembers: readonly QueueAdmissionMember[] = [];
   await cancelStaleQueuedTransactions(rows => {
     admissionMembers = rows;

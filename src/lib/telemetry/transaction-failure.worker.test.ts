@@ -289,7 +289,16 @@ it('serializes only independent closed deadline queue and reap evidence without 
     type: 'execute',
     stage: 'proving',
     reason: 'stuck_reaped',
-    reap: { age: 'past_limit', attempt: 'not_started_here', startRelation: 'before_realm_cutoff' },
+    reap: {
+      age: 'past_limit',
+      attempt: 'not_started_here',
+      startRelation: 'before_realm_cutoff',
+      trigger: 'alarm_heal',
+      ageBucket: '30m_to_1h',
+      furthestStage: 'executing',
+      guardianCandidate: 'same_attempt',
+      mayHaveSubmitted: 'no'
+    },
     error: new Error(privateValue)
   });
   await settle();
@@ -308,6 +317,15 @@ it('serializes only independent closed deadline queue and reap evidence without 
   expect(wire).toContain('queue hidden under_half');
   expect(wire).toContain('reapStartRelation');
   expect(wire).toContain('before_realm_cutoff');
+  expect(wire).toContain('reapTrigger');
+  expect(wire).toContain('alarm_heal');
+  expect(wire).toContain('reapAgeBucket');
+  expect(wire).toContain('30m_to_1h');
+  expect(wire).toContain('reapFurthestStage');
+  expect(wire).toContain('executing');
+  expect(wire).toContain('reapGuardianCandidate');
+  expect(wire).toContain('same_attempt');
+  expect(wire).toContain('reapMayHaveSubmitted');
   expect(wire).not.toContain(privateValue);
 });
 

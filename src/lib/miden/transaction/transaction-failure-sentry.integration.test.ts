@@ -1103,7 +1103,16 @@ describe('closed queue facts without failure text', () => {
         expect.objectContaining({
           type: 'consume',
           reason: 'stuck_reaped',
-          reap: { age: 'past_limit', attempt: 'started_here', startRelation: 'at_or_after_realm_cutoff' },
+          reap: {
+            age: 'past_limit',
+            attempt: 'started_here',
+            startRelation: 'at_or_after_realm_cutoff',
+            trigger: 'unavailable',
+            ageBucket: '30m_to_1h',
+            furthestStage: 'none',
+            guardianCandidate: 'absent',
+            mayHaveSubmitted: 'no'
+          },
           error: TRANSACTION_STUCK_ERROR
         })
       );
@@ -1121,6 +1130,47 @@ describe('closed queue facts without failure text', () => {
     } finally {
       clock.mockRestore();
     }
+  });
+
+  it('sends closed stuck-reap diagnostics on the Sentry event without leaking attempt ids or endpoints', async () => {
+    useRealReporterWithPrivateError();
+    const attemptId = `attempt-${'ab'.repeat(16)}`;
+    const endpoint = 'https://guardian.private.invalid';
+    const claim = row({
+      type: 'consume',
+      accountId,
+      attemptId,
+      stage: 'sending',
+      processingStartedAt: SESSION_STARTED_AT - 4000,
+      stageTimestamps: { syncing: 1, 'creating-proposal': 2, 'signing-proposal': 3, sending: 4, proving: 5 },
+      guardianCandidate: { endpoint, nonce: 11, proposedAt: 2, attemptId },
+      mayHaveSubmitted: true
+    });
+    await Repo.transactions.put(claim);
+    const clock = jest.spyOn(Date, 'now').mockReturnValue((SESSION_STARTED_AT + 100) * 1000);
+    try {
+      await cancelStuckTransactions('alarm_heal');
+    } finally {
+      clock.mockRestore();
+    }
+    expect(captureCrash).toHaveBeenCalledTimes(1);
+    const reportable = jest.mocked(captureCrash).mock.calls[0]?.[0];
+    const serialized = JSON.stringify(reportable);
+    expect(serialized).not.toContain(attemptId);
+    expect(serialized).not.toContain(endpoint);
+    const { snapshotCrashDiagnostics } = jest.requireActual<typeof import('lib/telemetry/crash-diagnostics')>(
+      'lib/telemetry/crash-diagnostics'
+    );
+    expect(snapshotCrashDiagnostics(reportable)).toEqual(
+      expect.objectContaining({
+        reapStartRelation: 'before_realm_cutoff',
+        reapTrigger: 'alarm_heal',
+        reapAgeBucket: '1h_to_6h',
+        reapFurthestStage: 'proving',
+        reapGuardianCandidate: 'same_attempt',
+        reapMayHaveSubmitted: 'yes'
+      })
+    );
   });
 });
 
