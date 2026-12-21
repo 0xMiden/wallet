@@ -72,7 +72,7 @@ import { tagLockedSignReason } from 'lib/miden/transaction/sign-callback';
 import { getEffectiveRpcUrl, getEndpointState, whenEndpointOverridesLoaded } from 'lib/miden-chain/effective-endpoints';
 import { cacheScope } from 'lib/miden-chain/native-asset';
 import type { BalanceVaultSnapshotDto, SerializedInputNoteDetail } from 'lib/shared/types';
-import { safeOwnDiagnosticData } from 'lib/telemetry/closed-root-diagnostics';
+import { ownDiagnosticData, safeOwnDiagnosticData } from 'lib/telemetry/closed-root-diagnostics';
 import {
   annotateKernelProgram,
   isKernelProgramOffscreenMethod,
@@ -580,7 +580,12 @@ function finishOp(op_id: string, resp: OffscreenCallResponse | undefined): void 
             );
             if (preflightSyncErrorClass) annotatePreflightSyncError(error, preflightSyncErrorClass);
           }
-          if (isKernelProgramOffscreenMethod(op.method) && error.name === 'Error') {
+          if (
+            isKernelProgramOffscreenMethod(op.method) &&
+            (Object.prototype.hasOwnProperty.call(resp, 'errorName') || !('errorName' in resp)) &&
+            ownDiagnosticData(resp, 'errorName') === undefined &&
+            error.name === 'Error'
+          ) {
             const kernelProgram = validateKernelProgramDiagnostics(safeOwnDiagnosticData(resp, 'errorKernelProgram'));
             if (kernelProgram) annotateKernelProgram(error, kernelProgram);
           }

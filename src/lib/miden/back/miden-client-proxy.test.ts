@@ -6718,6 +6718,26 @@ describe('MidenClientProxy - a deadline re-armed or blocked while its close wait
         })
       },
       {
+        method: 'guardianPipeline',
+        build: op_id => ({
+          ok: false,
+          op_id,
+          error: 'custom named error',
+          errorName: 'CustomKernelError',
+          errorKernelProgram: validPayload
+        })
+      },
+      {
+        method: 'guardianPipeline',
+        build: op_id =>
+          Object.assign(Object.create({ errorName: 'InheritedError' }), {
+            ok: false,
+            op_id,
+            error: 'kernel',
+            errorKernelProgram: validPayload
+          })
+      },
+      {
         method: 'newTransaction',
         build: op_id => ({
           ok: false,
@@ -6767,5 +6787,25 @@ describe('MidenClientProxy - a deadline re-armed or blocked while its close wait
       fireReady();
       expect(snapshotKernelProgram(await p)).toBeUndefined();
     }
+
+    let getterCalls = 0;
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => {
+      const response = { ok: false, op_id: env.op_id, error: 'kernel' };
+      Object.defineProperty(response, 'errorKernelProgram', {
+        enumerable: true,
+        get: () => {
+          getterCalls += 1;
+          return validPayload;
+        }
+      });
+      return response;
+    });
+    const getterPromise = midenClientProxy.call('swapTransaction', [], { deadlineMs: 1000 }).catch((e: unknown) => e);
+    await flush();
+    fireReady();
+    const getterError = (await getterPromise) as Error;
+    expect(getterCalls).toBe(0);
+    expect(getterError.message).toContain("Offscreen call 'swapTransaction' failed: kernel");
+    expect(snapshotKernelProgram(getterError)).toBeUndefined();
   });
 });

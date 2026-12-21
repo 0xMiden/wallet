@@ -8270,6 +8270,17 @@ describe('actual execution producer through offscreen encoder, proxy, cancellati
         'op-consume-kill'
       );
       expect(killReply.errorKernelProgram).toBeUndefined();
+
+      G.__off.clientConsumeNoteId = jest.fn(async () => {
+        throw Object.assign(kernelError(), { name: 'CustomKernelError' });
+      });
+      const namedReply = await dispatchAndAwait(
+        'consumeNoteId',
+        [encodeArg({ accountId: 'acc', noteId: 'n', noteIds: ['n'] })],
+        'op-consume-named'
+      );
+      expect(namedReply.errorName).toBe('CustomKernelError');
+      expect(namedReply.errorKernelProgram).toBeUndefined();
     } finally {
       G.__off.clientConsumeNoteId = previousConsume;
       G.__off.clientGetAccount = previousGetAccount;
