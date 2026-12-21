@@ -40,11 +40,52 @@ const REMOVABLE_ENTRY_POINT: Readonly<Record<ConsumeEntryPoint, boolean>> = {
   arcade_gc_purchase: false
 };
 
-/** True for a claim row that may be removed. A row with no entry point is a claim, as the queue treats it. */
+/** True when `extraInputs` marks a consume row owned by a caller outside the generic claim list. */
+function hasNonRemovableExtraInputs(extraInputs: unknown): boolean {
+  if (typeof extraInputs !== 'object' || extraInputs === null) return false;
+  if ('claimPacketClaim' in extraInputs && Boolean(extraInputs.claimPacketClaim)) return true;
+  if (
+    'claimPacketReclaimSlots' in extraInputs &&
+    Array.isArray(extraInputs.claimPacketReclaimSlots) &&
+    extraInputs.claimPacketReclaimSlots.length > 0
+  ) {
+    return true;
+  }
+  if ('midenNameClaim' in extraInputs && Boolean(extraInputs.midenNameClaim)) return true;
+  if (
+    'midenNameClaims' in extraInputs &&
+    typeof extraInputs.midenNameClaims === 'object' &&
+    extraInputs.midenNameClaims !== null &&
+    Object.keys(extraInputs.midenNameClaims).length > 0
+  ) {
+    return true;
+  }
+  if ('gcPurchase' in extraInputs && Boolean(extraInputs.gcPurchase)) return true;
+  if ('swapSettleKind' in extraInputs && extraInputs.swapSettleKind === 'reclaim') return true;
+  return false;
+}
+
+/**
+ * True for a claim row that may be removed. A row with no entry point is a claim, as the queue treats it, unless
+ * it is granted to or initiated by a dApp, or its `extraInputs` mark a caller-owned flow (Red Packet, Miden Name,
+ * Arcade GC purchase, or PSWAP tip reclaim).
+ */
 export function isRemovableClaim(
-  row: Pick<ITransaction, 'type' | 'consumeEntryPoint' | 'rotationFunding' | 'restoredFromBackup'>
+  row: Pick<
+    ITransaction,
+    'type' | 'consumeEntryPoint' | 'rotationFunding' | 'restoredFromBackup' | 'dappOrigins' | 'initiatingDappOrigin'
+  > & { extraInputs?: unknown }
 ): boolean {
-  if (row.type !== 'consume' || row.rotationFunding === true || row.restoredFromBackup === true) return false;
+  if (
+    row.type !== 'consume' ||
+    row.rotationFunding === true ||
+    row.restoredFromBackup === true ||
+    (row.dappOrigins?.length ?? 0) > 0 ||
+    row.initiatingDappOrigin !== undefined ||
+    hasNonRemovableExtraInputs(row.extraInputs)
+  ) {
+    return false;
+  }
   return row.consumeEntryPoint === undefined || REMOVABLE_ENTRY_POINT[row.consumeEntryPoint];
 }
 
@@ -72,6 +113,22 @@ export async function notesConsumedOutsideClient(noteIds: readonly string[]): Pr
   return details.filter(note => note.state === InputNoteState.ConsumedExternal).map(note => note.noteId);
 }
 
+/** True when `row` is still a live removable claim under a defined matching `attemptId` with no unresolved submit evidence. */
+export function isClaimRowEligibleForElsewhere(
+  row: ITransaction | undefined,
+  attemptId: string | undefined
+): row is ITransaction {
+  return (
+    row !== undefined &&
+    attemptId !== undefined &&
+    isRemovableClaim(row) &&
+    row.status === ITransactionStatus.GeneratingTransaction &&
+    row.attemptId === attemptId &&
+    row.mayHaveSubmitted !== true &&
+    !(row.submitEvidence ?? []).some(isUnresolvedEntry)
+  );
+}
+
 /**
  * Remove the claim row `id` while attempt `attemptId` is still the one that runs it. Returns true when the row was
  * removed.
@@ -82,14 +139,7 @@ export async function notesConsumedOutsideClient(noteIds: readonly string[]): Pr
 export async function removeClaimMadeElsewhere(id: string, attemptId: string | undefined): Promise<boolean> {
   return Repo.db.transaction('rw', Repo.transactions, async () => {
     const row = await Repo.transactions.get(id);
-    if (
-      row === undefined ||
-      !isRemovableClaim(row) ||
-      row.status !== ITransactionStatus.GeneratingTransaction ||
-      row.attemptId !== attemptId ||
-      row.mayHaveSubmitted === true ||
-      (row.submitEvidence ?? []).some(isUnresolvedEntry)
-    ) {
+    if (!isClaimRowEligibleForElsewhere(row, attemptId)) {
       return false;
     }
     await Repo.transactions.delete(id);

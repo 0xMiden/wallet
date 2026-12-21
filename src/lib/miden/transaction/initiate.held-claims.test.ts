@@ -1,6 +1,7 @@
 // Real Dexie: the dedup lives in a rw transaction over the noteId/noteIds indexes.
 import * as Repo from 'lib/miden/repo';
 
+import { removeClaimMadeElsewhere } from './claim-made-elsewhere';
 import { ConsumeTransaction, ISubmitEvidence, ITransactionStatus, Transaction } from '../db/types';
 import { assessOutgoingSpendingLimitDetails } from '../spending-limits/queue';
 import { SpendingLimitAuthorizationRequiredError, spendsDigest } from '../spending-limits/types';
@@ -288,6 +289,45 @@ describe('the origins a dApp consume request lets wait on its answer (#1416)', (
     const batch = await initiateConsumeNotesTransaction(ACCOUNT, [note('n2')], false, true);
     expect(await origins(fromId)).toBeUndefined();
     expect(await origins(batch)).toBeUndefined();
+  });
+
+  it('grants dappOrigin atomically inside the single rw transaction when adopting an in-flight claim', async () => {
+    const row = new ConsumeTransaction(ACCOUNT, [note('n1')], false);
+    await Repo.transactions.put({
+      ...row,
+      status: ITransactionStatus.GeneratingTransaction,
+      attemptId: 'attempt-1',
+      consumeEntryPoint: 'auto_consume'
+    });
+    const txSpy = jest.spyOn(Repo.db, 'transaction');
+
+    expect(await initiateConsumeTransactionFromId(ACCOUNT, 'n1', false, true, ORIGIN, 'dapp')).toBe(row.id);
+
+    const rwCalls = txSpy.mock.calls.filter(call => call[0] === 'rw');
+    txSpy.mockRestore();
+    expect(rwCalls).toHaveLength(1);
+    expect(await origins(row.id)).toEqual([ORIGIN]);
+    expect(await removeClaimMadeElsewhere(row.id, 'attempt-1')).toBe(false);
+    expect(await Repo.transactions.get(row.id)).toBeDefined();
+  });
+
+  it('rejects a live consume row with heldNoteIds without mutating dappOrigins or manualRetry backoff', async () => {
+    const row = new ConsumeTransaction(ACCOUNT, [note('n1')], false);
+    const nextEligibleAt = Math.floor(Date.now() / 1000) + 300;
+    await Repo.transactions.put({
+      ...row,
+      status: ITransactionStatus.Queued,
+      heldNoteIds: ['n1'],
+      nextEligibleAt
+    });
+
+    await expect(initiateConsumeTransactionFromId(ACCOUNT, 'n1', false, true, ORIGIN, 'dapp')).rejects.toThrow(
+      'This note is being consumed by another transaction'
+    );
+
+    const stored = await Repo.transactions.get(row.id);
+    expect(stored?.dappOrigins).toBeUndefined();
+    expect(stored?.nextEligibleAt).toBe(nextEligibleAt);
   });
 });
 

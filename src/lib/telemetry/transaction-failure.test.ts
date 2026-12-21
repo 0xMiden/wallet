@@ -1924,6 +1924,19 @@ describe('an SDK execution failure with no assertion code', () => {
     });
     expect(await reportedMessage()).toContain('; transaction_execution_failed; cause block_after_reference. ');
   });
+
+  it('still names request_note_consumed carried by a later link under an RPC error wrapper', async () => {
+    reportTransactionFailure({
+      type: 'consume',
+      stage: 'creating-proposal',
+      error: new Error("Offscreen call 'guardianPipeline' failed: failed to execute transaction: RPC error", {
+        cause: new Error(
+          `failed to execute transaction: invalid transaction request: note with details commitment ${NOTE_COMMITMENT} has already been consumed`
+        )
+      })
+    });
+    expect(await reportedMessage()).toContain('; transaction_execution_failed; cause request_note_consumed. ');
+  });
 });
 
 // BREAD-WALLET-T: a dApp transaction failed a check whose code was public, but the table held only the protocol and

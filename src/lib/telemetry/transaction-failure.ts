@@ -2,9 +2,14 @@ import { isOperationAbortedError, OFFSCREEN_TRANSPORT_REASONS } from 'lib/miden/
 import type { ITransactionStage, ITransactionType } from 'lib/miden/db/types';
 import {
   causeChain,
+  DATA_STORE_ERROR_TEXT,
   errorMessageParts,
   isClientTerminatedError,
-  isIndefiniteSubmitOutcomeError
+  isIndefiniteSubmitOutcomeError,
+  opaqueErrorBoundary,
+  REQUEST_NOTE_CONSUMED_TEXT,
+  RPC_ERROR_TEXT,
+  STORAGE_ERROR_TEXT
 } from 'lib/miden/sdk/sdk-error-code';
 import { isWasmClientPoisonedError } from 'lib/miden/sdk/wasm-client-poison';
 import {
@@ -576,10 +581,13 @@ function protocolIdentity(message: string): string | undefined {
   return coined(u32 ? 'kernel_u32_assertion_outside_shipped_sources' : 'kernel_assertion_outside_shipped_sources');
 }
 
+const asGlobal = (pattern: RegExp): RegExp =>
+  new RegExp(pattern.source, pattern.global ? pattern.flags : `${pattern.flags}g`);
+
 // The pinned SDK's own Display text (miden-client 0.17.3, miden-tx 0.17.1) under web-sdk 0.17.3's "failed to execute
 // transaction" chain, matching only its fixed words. A generic wrapper's name must start a chain link.
 const EXECUTION_CAUSE_TEXT: ReadonlyArray<readonly [Exclude<ExecutionCause, 'other'>, RegExp]> = [
-  ['request_note_consumed', /note with details commitment \S+ has already been consumed/g],
+  ['request_note_consumed', asGlobal(REQUEST_NOTE_CONSUMED_TEXT)],
   ['request_note_processing', /note with details commitment \S+ is being consumed by pending transaction/g],
   ['request_note_unauthenticated', /note \S+ cannot be used as an authenticated input/g],
   ['request_duplicate_note', /duplicate input note: note \S+ was added more than once/g],
@@ -593,9 +601,9 @@ const EXECUTION_CAUSE_TEXT: ReadonlyArray<readonly [Exclude<ExecutionCause, 'oth
   ['account_locked', /account \S+ is locked because the local state may be out of date with the network/g],
   ['account_data_not_found', /account data wasn't found for account id/g],
   ['output_mismatch', /(?:^|: )transaction output mismatch: expected output notes with recipient digests/g],
-  ['data_store', /(?:^|: )data store error(?=:|$)/g],
-  ['store', /(?:^|: )storage error(?=:|$)/g],
-  ['rpc', /(?:^|: )RPC error(?=:|$)/g],
+  ['data_store', asGlobal(DATA_STORE_ERROR_TEXT)],
+  ['store', asGlobal(STORAGE_ERROR_TEXT)],
+  ['rpc', asGlobal(RPC_ERROR_TEXT)],
   ['fetch_inputs', /failed to fetch transaction inputs from the data store/g],
   ['partial_blockchain_build', /(?:^|: )error creating PartialBlockchain from internal data(?=:|$)/g],
   ['block_after_reference', /requested block \d+ is after transaction reference block \d+/g],
@@ -618,19 +626,12 @@ const EXECUTION_CAUSE_TEXT: ReadonlyArray<readonly [Exclude<ExecutionCause, 'oth
   ['executor_other', /(?:^|: )transaction execution failed(?=:|$)/g]
 ];
 
-// What follows these variants in their link is their payload, a node's or a store's own words, never an SDK cause.
-const OPAQUE_CAUSE_TEXT = EXECUTION_CAUSE_TEXT.filter(([cause]) => ['rpc', 'store', 'data_store'].includes(cause)).map(
-  ([, pattern]) => pattern
-);
-
 // The deepest match names the cause: each chain link is the reason for the one before it.
 function executionCause(error: unknown): ExecutionCause {
   let found: { cause: ExecutionCause; part: number; at: number } | undefined;
   for (const [index, part] of errorMessageParts(error).entries()) {
-    const opaqueAt = Math.min(
-      part.length,
-      ...OPAQUE_CAUSE_TEXT.map(pattern => part.search(pattern)).filter(at => at !== -1)
-    );
+    // What follows an opaque variant in its link is a node's or a store's own words, never an SDK cause.
+    const opaqueAt = opaqueErrorBoundary(part);
     for (const [cause, pattern] of EXECUTION_CAUSE_TEXT) {
       for (const match of part.matchAll(pattern)) {
         if (match.index > opaqueAt) break;
