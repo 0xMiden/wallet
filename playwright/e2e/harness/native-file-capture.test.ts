@@ -1,5 +1,5 @@
 /** @jest-environment node */
-import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -124,7 +124,7 @@ describe('auditNativeFileCapture', () => {
     });
   });
 
-  it('rejects non-private files', async () => {
+  it('rejects non-private files and symlinks', async () => {
     await withTempTrace(
       encodeValidTrace(),
       async file => {
@@ -132,6 +132,17 @@ describe('auditNativeFileCapture', () => {
       },
       0o644
     );
+    const root = await mkdtemp(join(tmpdir(), 'wallet-trace-symlink-'));
+    try {
+      const target = join(root, 'target.pftrace');
+      const link = join(root, 'link.pftrace');
+      await writeFile(target, encodeValidTrace(), { mode: 0o600 });
+      await chmod(target, 0o600);
+      await symlink(target, link);
+      await expect(auditNativeFileCapture(link, 'wallet.capture.run.A.')).rejects.toThrow();
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
   });
 
   it('flags repeated previousPacketDropped on explicit sequence 0 and repeated firstOnSequence', async () => {

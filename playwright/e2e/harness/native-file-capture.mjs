@@ -1,5 +1,5 @@
-import { createReadStream } from 'node:fs';
-import { stat } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { open } from 'node:fs/promises';
 
 export const NATIVE_CAPTURE_BUFFER_SIZE_KB = 65536;
 export const NATIVE_CAPTURE_FILE_WRITE_PERIOD_MS = 1000;
@@ -81,9 +81,9 @@ function scanMessage(bytes, wanted, visit) {
   }
 }
 
-async function* tracePackets(file) {
+async function* tracePackets(stream) {
   let carry = Buffer.alloc(0);
-  for await (const chunk of createReadStream(file, { highWaterMark: 1024 * 1024 })) {
+  for await (const chunk of stream) {
     const bytes = carry.length ? Buffer.concat([carry, chunk]) : chunk;
     let cursor = 0;
     while (cursor < bytes.length) {
@@ -243,8 +243,19 @@ function processPacket(packet, state) {
 }
 
 export async function auditNativeFileCapture(file, markerPrefix) {
-  const fileStat = await stat(file);
-  if (!fileStat.isFile() || (fileStat.mode & 0o077) !== 0) throw new Error('Native trace file is not private');
+  const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW);
+  let fileStat;
+  let stream;
+  try {
+    fileStat = await handle.stat();
+    if (!fileStat.isFile() || (fileStat.mode & 0o077) !== 0) {
+      throw new Error('Native trace file is not private');
+    }
+    stream = handle.createReadStream({ highWaterMark: 1024 * 1024, autoClose: true });
+  } catch (error) {
+    await handle.close().catch(() => {});
+    throw error;
+  }
   const state = {
     markerPrefix,
     seqs: new Set(),
@@ -259,7 +270,7 @@ export async function auditNativeFileCapture(file, markerPrefix) {
     streamingV2: true
   };
   let packets = 0;
-  for await (const packet of tracePackets(file)) {
+  for await (const packet of tracePackets(stream)) {
     packets++;
     processPacket(packet, state);
   }
