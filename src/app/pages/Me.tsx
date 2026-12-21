@@ -1,4 +1,4 @@
-import React, { useEffect, useSyncExternalStore } from 'react';
+import React, { useEffect, useMemo, useSyncExternalStore } from 'react';
 
 import { useTranslation } from 'react-i18next';
 
@@ -19,12 +19,13 @@ import { MIDEN_NETWORK_NAME } from 'lib/miden-chain/constants';
 import { getActiveOverride, hasCustomEndpointOverride } from 'lib/miden-chain/effective-endpoints';
 import { isMobile } from 'lib/platform';
 import { getBridgeConfigSnapshot, subscribeBridgeConfig } from 'lib/remote-config/runtime';
+import { useBurnerShieldEnabled } from 'lib/remote-config/use-feature-availability';
 import { selectRewardsConfig } from 'lib/remote-config/values';
 import { useRewardsStore } from 'lib/rewards/store';
 import { REWARDS_TIER_BY_ID, formatRewardsTierLabel, nextTierFor, tierForPoints } from 'lib/rewards/tiers';
 import { cn } from 'lib/ui/util';
 import { navigate } from 'lib/woozie';
-import { BADGE_CATALOG } from 'screens/badges/catalog';
+import { getBadgeCatalog } from 'screens/badges/catalog';
 import { TIER_VISUAL_STYLES, formatRewardsPoints } from 'screens/rewards/tier-styles';
 import { truncateAddress } from 'utils/string';
 
@@ -34,7 +35,13 @@ const Me: React.FC = () => {
   const { t } = useTranslation();
   const account = useAccount();
   const network = useNetwork();
-  const earned = useWalletBadges();
+  const burnerShieldEnabled = useBurnerShieldEnabled();
+  const catalog = useMemo(() => getBadgeCatalog(burnerShieldEnabled), [burnerShieldEnabled]);
+  const rawEarned = useWalletBadges();
+  const earned = useMemo(
+    () => (burnerShieldEnabled ? rawEarned : rawEarned.filter(id => id !== 'miniapp-explorer')),
+    [burnerShieldEnabled, rawEarned]
+  );
   const hasUnreadBadges = useHasUnreadBadges();
   const rewardsHydrated = useRewardsStore(s => s.isHydrated);
   const rewardsState = useRewardsStore(s => s.state);
@@ -149,10 +156,10 @@ const Me: React.FC = () => {
             <span className="flex items-baseline justify-between gap-2">
               <span className="text-row-title text-ink">{t('myBadges')}</span>
               <span className="text-value text-muted">
-                {t('badgesEarnedCount', { earned: earned.length, total: BADGE_CATALOG.length })}
+                {t('badgesEarnedCount', { earned: earned.length, total: catalog.length })}
               </span>
             </span>
-            <ProgressMeter value={earned.length} max={BADGE_CATALOG.length} aria-label={t('myBadges')} />
+            <ProgressMeter value={earned.length} max={catalog.length} aria-label={t('myBadges')} />
           </span>
           <Icon name={IconName.ChevronRightLucide} size="sm" aria-hidden="true" className="shrink-0 stroke-muted" />
         </CardButton>

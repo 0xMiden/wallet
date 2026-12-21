@@ -1,6 +1,12 @@
 import { hasUnreadBadges, markBadgesViewed, mergeBadgeAwards } from './progress';
 import { BADGE_SEEN_STORAGE_KEY, BADGE_STORAGE_KEY } from './types';
 
+let mockBurnerShieldEnabled = true;
+jest.mock('lib/remote-config/values', () => ({
+  ...jest.requireActual<typeof import('lib/remote-config/values')>('lib/remote-config/values'),
+  isBurnerShieldEnabled: () => mockBurnerShieldEnabled
+}));
+
 const mockValues = new Map<string, unknown>();
 const mockWrites = jest.fn();
 const mockIsStored = jest.fn();
@@ -42,6 +48,12 @@ it('does not flag legacy awards until there is an initialized seen baseline, and
   expect(hasUnreadBadges(['first-send'], [])).toBe(true);
   expect(hasUnreadBadges(['first-send'], ['first-send'])).toBe(false);
   expect(hasUnreadBadges(['first-receive', 'recovery-checked'], [])).toBe(false);
+  mockBurnerShieldEnabled = false;
+  try {
+    expect(hasUnreadBadges(['miniapp-explorer'], [])).toBe(false);
+  } finally {
+    mockBurnerShieldEnabled = true;
+  }
 });
 
 it('migrates existing awards as seen before writing a newly issued award', async () => {
@@ -95,10 +107,15 @@ it('abandons stale award and view writes while waiting on the storage turn', asy
 });
 
 it('never acknowledges an unearned or unavailable identifier', async () => {
-  mockValues.set(BADGE_STORAGE_KEY, ['first-receive']);
-  await markBadgesViewed(['first-send', 'first-receive']);
-  expect(mockValues.get(BADGE_SEEN_STORAGE_KEY)).toEqual([]);
-  expect(mockValues.get(BADGE_STORAGE_KEY)).toEqual(['first-receive']);
+  mockValues.set(BADGE_STORAGE_KEY, ['first-receive', 'miniapp-explorer']);
+  mockBurnerShieldEnabled = false;
+  try {
+    await markBadgesViewed(['first-send', 'first-receive', 'miniapp-explorer']);
+    expect(mockValues.get(BADGE_SEEN_STORAGE_KEY)).toEqual([]);
+    expect(mockValues.get(BADGE_STORAGE_KEY)).toEqual(['first-receive', 'miniapp-explorer']);
+  } finally {
+    mockBurnerShieldEnabled = true;
+  }
 });
 
 it('merges a first award while the vault check is present and drops queued writes once it is absent', async () => {
@@ -248,4 +265,34 @@ it('persists witnesses before writing BADGE_STORAGE_KEY and aborts without commi
   await expect(mergeBadgeAwards(['first-deposit'], () => active)).resolves.toBe(false);
   expect(mockValues.get(BADGE_STORAGE_KEY)).toEqual(['first-send']);
   expect(mockSignalBadgesChanged).not.toHaveBeenCalled();
+});
+
+it('drops miniapp-explorer and its witness from mixed batches when burnerShield turns off before or during signalBadgesChanged', async () => {
+  const witnesses = {
+    'first-send': { transactionIds: ['a'.repeat(64)], verifiedAt: 100 },
+    'miniapp-explorer': { transactionIds: ['b'.repeat(64)], verifiedAt: 100 }
+  };
+  mockBurnerShieldEnabled = false;
+  try {
+    await expect(mergeBadgeAwards(['first-send', 'miniapp-explorer'], () => true, witnesses)).resolves.toBe(true);
+    expect(mockValues.get(BADGE_STORAGE_KEY)).toEqual(['first-send']);
+    expect(mockSignalBadgesChanged).toHaveBeenCalledWith({
+      'first-send': { transactionIds: ['a'.repeat(64)], verifiedAt: 100 }
+    });
+  } finally {
+    mockBurnerShieldEnabled = true;
+  }
+
+  mockValues.clear();
+  mockSignalBadgesChanged.mockClear();
+  mockSignalBadgesChanged.mockImplementationOnce(async () => {
+    mockBurnerShieldEnabled = false;
+    return 'unchanged';
+  });
+  try {
+    await expect(mergeBadgeAwards(['first-send', 'miniapp-explorer'], () => true, witnesses)).resolves.toBe(true);
+    expect(mockValues.get(BADGE_STORAGE_KEY)).toEqual(['first-send']);
+  } finally {
+    mockBurnerShieldEnabled = true;
+  }
 });

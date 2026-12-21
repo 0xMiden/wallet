@@ -45,6 +45,10 @@ jest.mock('lib/store', () => ({
     selector({ currentAccount: null })
 }));
 let mockEarned = ['first-send'];
+let mockBurnerShieldEnabled = false;
+jest.mock('lib/remote-config/use-feature-availability', () => ({
+  useBurnerShieldEnabled: () => mockBurnerShieldEnabled
+}));
 jest.mock('lib/badges/useWalletBadges', () => ({ useWalletBadges: () => mockEarned }));
 let mockSeen: unknown = [];
 let mockPendingStorage = false;
@@ -83,6 +87,7 @@ describe('BadgeEarnedSheet', () => {
     mockPathname = '/';
     mockLocked = false;
     mockEarned = ['first-send'];
+    mockBurnerShieldEnabled = false;
     mockSeen = [];
     mockPendingStorage = false;
     mockOnOpenChange = undefined;
@@ -238,5 +243,16 @@ describe('BadgeEarnedSheet', () => {
       entry => Array.isArray(entry.animate?.scale) && entry.animate.scale.length === 3
     );
     expect(scalePop?.transition?.times).toHaveLength(3);
+  });
+
+  it('suppresses miniapp-explorer celebration while burnerShield is disabled and shows it when enabled', () => {
+    mockEarned = ['miniapp-explorer'];
+    mockBurnerShieldEnabled = false;
+    const { rerender } = render(<BadgeEarnedSheet />);
+    expect(screen.queryByTestId('drawer-open')).toBeNull();
+
+    mockBurnerShieldEnabled = true;
+    rerender(<BadgeEarnedSheet />);
+    expect(screen.getByTestId('drawer-open')).toBeInTheDocument();
   });
 });

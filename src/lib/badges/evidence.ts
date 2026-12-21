@@ -1,6 +1,7 @@
 import { compareAccountIds } from 'lib/miden/activity/utils';
 import type { BalanceRequirement } from 'lib/miden/balance-snapshot';
 import { ITransactionStatus, type IConsumedNote, type ITransaction, type ITransactionType } from 'lib/miden/db/types';
+import { isBurnerShieldEnabled } from 'lib/remote-config/values';
 import { isUsdcxPayoutConfirmed } from 'lib/usdcx/destination-status';
 
 import {
@@ -40,6 +41,9 @@ export const BADGE_EVIDENCE_TYPES: Readonly<Record<BadgeId, readonly ITransactio
   'miniapp-explorer': ['bridged-send']
 };
 export const ISSUABLE_BADGES: readonly BadgeId[] = BADGE_IDS.filter(badge => BADGE_EVIDENCE_TYPES[badge].length > 0);
+export function getIssuableBadges(burnerShieldEnabled: boolean = isBurnerShieldEnabled()): readonly BadgeId[] {
+  return burnerShieldEnabled ? ISSUABLE_BADGES : ISSUABLE_BADGES.filter(badge => badge !== 'miniapp-explorer');
+}
 export const evidenceTypes = (badges: readonly BadgeId[]): ITransactionType[] => [
   ...new Set(badges.flatMap(badge => BADGE_EVIDENCE_TYPES[badge]))
 ];
@@ -149,7 +153,7 @@ export function hasDeliveredShieldFunding(row: ITransaction): boolean {
 export function badgeCandidates(
   rows: readonly ITransaction[],
   accounts: readonly string[],
-  badges: readonly BadgeId[] = ISSUABLE_BADGES
+  badges: readonly BadgeId[] = getIssuableBadges()
 ): BadgeCandidate[] {
   const eligible = rows.filter(
     row =>
@@ -216,7 +220,7 @@ export function badgeCandidates(
         });
       }
     }
-    if (badges.includes('miniapp-explorer') && hasDeliveredShieldFunding(row)) {
+    if (badges.includes('miniapp-explorer') && isBurnerShieldEnabled() && hasDeliveredShieldFunding(row)) {
       result.push({ badge: 'miniapp-explorer', transactionIds: [transactionId] });
     }
     if (!badges.includes('first-swap') || row.type !== 'swap' || !positive(row.amount) || !row.faucetId) continue;
