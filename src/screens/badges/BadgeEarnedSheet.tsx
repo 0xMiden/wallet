@@ -10,12 +10,13 @@ import { resolveRootView } from 'app/root-view';
 import { Button, ButtonVariant } from 'components/ui/Button';
 import { Pill } from 'components/ui/Pill';
 import { easings } from 'lib/animation';
-import { ISSUABLE_BADGES } from 'lib/badges/evidence';
+import { getIssuableBadges } from 'lib/badges/evidence';
 import { markBadgesViewed } from 'lib/badges/progress';
 import { BADGE_SEEN_STORAGE_KEY, readEarnedBadges, type BadgeId } from 'lib/badges/types';
 import { useWalletBadges } from 'lib/badges/useWalletBadges';
 import { useMidenContext } from 'lib/miden/front';
 import { useStorage } from 'lib/miden/front/storage';
+import { useBurnerShieldEnabled } from 'lib/remote-config/use-feature-availability';
 import { onStorageCleared } from 'lib/storage-cleared';
 import { useWalletStore } from 'lib/store';
 import { Drawer, DrawerContent, DrawerDescription, DrawerTitle } from 'lib/ui/drawer';
@@ -23,7 +24,7 @@ import { cn } from 'lib/ui/util';
 import { navigate, useLocation } from 'lib/woozie';
 import { QUEST_BURST_PARTICLES, type BurstParticleSpec } from 'screens/rewards/QuestCelebration';
 
-import { BADGE_CATALOG, type BadgeDefinition } from './catalog';
+import { getBadgeCatalog, type BadgeDefinition } from './catalog';
 
 const BADGES_PATH = '/me/badges';
 
@@ -208,12 +209,15 @@ export const BadgeEarnedSheet: FC = () => {
     pathname !== BADGES_PATH;
 
   // An absent seen set is a wallet from before badges were tracked: nothing in it is new.
+  const burnerShieldEnabled = useBurnerShieldEnabled();
+  const issuableBadges = getIssuableBadges(burnerShieldEnabled);
+  const catalog = getBadgeCatalog(burnerShieldEnabled);
   const viewed = Array.isArray(seen) ? readEarnedBadges(seen) : null;
   const next = viewed
-    ? BADGE_CATALOG.find(
+    ? catalog.find(
         badge =>
           earned.includes(badge.id) &&
-          ISSUABLE_BADGES.includes(badge.id) &&
+          issuableBadges.includes(badge.id) &&
           !viewed.includes(badge.id) &&
           !closedThisSession.has(badge.id)
       )

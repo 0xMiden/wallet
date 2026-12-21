@@ -1,7 +1,8 @@
 import type { BalanceRequirement } from 'lib/miden/balance-snapshot';
 import type { ITransaction } from 'lib/miden/db/types';
+import { isBurnerShieldEnabled } from 'lib/remote-config/values';
 
-import { badgeCandidates, ISSUABLE_BADGES, witnessFromCandidate, type BadgeCandidate } from './evidence';
+import { badgeCandidates, getIssuableBadges, witnessFromCandidate, type BadgeCandidate } from './evidence';
 import { hasAnyBadgeWitness, readEarnedBadges, type BadgeId, type BadgeWitness } from './types';
 
 export interface BadgeIssuanceSource {
@@ -78,7 +79,7 @@ export function createBadgeIssuer(source: BadgeIssuanceSource) {
         const current = () => isCurrent(fingerprint);
         if (!current() || !source.canVerify()) continue;
         const earned = readEarnedBadges(await source.readAwards());
-        const wanted = ISSUABLE_BADGES.filter(badge => !earned.includes(badge));
+        const wanted = getIssuableBadges().filter(badge => !earned.includes(badge));
         if (!wanted.length) {
           awaitingBalance = false;
           continue;
@@ -152,8 +153,10 @@ export function createBadgeIssuer(source: BadgeIssuanceSource) {
               verifiedCandidates.has(candidateKey(candidate)) &&
               reflected(candidate)
           );
-          // Storage locking can await another context: recheck the *displayed* snapshots there too.
-          const ready = () => current() && stillEligible.every(reflected);
+          // Storage locking can await another context: recheck the *displayed* snapshots and flag state there too.
+          const badges = stillEligible.map(candidate => candidate.badge);
+          const onlyMiniapp = badges.length === 1 && badges[0] === 'miniapp-explorer';
+          const ready = () => current() && stillEligible.every(reflected) && (!onlyMiniapp || isBurnerShieldEnabled());
           if (ready() && stillEligible.length) {
             const witnesses: Partial<Record<BadgeId, BadgeWitness>> = {};
             const now = Date.now();
@@ -161,7 +164,6 @@ export function createBadgeIssuer(source: BadgeIssuanceSource) {
               const witness = witnessFromCandidate(candidate, now);
               if (witness) witnesses[candidate.badge] = witness;
             }
-            const badges = stillEligible.map(candidate => candidate.badge);
             if (hasAnyBadgeWitness(witnesses)) {
               await source.mergeAwards(badges, ready, witnesses);
             } else {

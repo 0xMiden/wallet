@@ -3,6 +3,7 @@
 ## 1.19.7 (TBD)
 
 - [FIX][e2e] Stream native IndexedDB traces during wallet tests and keep the partial trace when the browser stops responding.
+- [FEAT][all] Add Burner Shield UI components, Side Panel bar, inline confirmations, Settings view, locale strings, and Playwright E2E coverage, strictly gated with zero UI trace unless `features.burnerShield` is `true` (#2658).
 - [FIX][all] Attach closed-enum `kernelProgramSubcause` and `kernelProgramEvent` diagnostics on `transaction_execution_failed; cause kernel_program` reports across `tx_dapp`, `tx_send`, `tx_receive`, and `creating_proposal` (including across the extension offscreen boundary) without sending raw error text, assertion messages, digests, note IDs, or identifiers.
 - [FIX][all] Attach closed-enum diagnostics on vault shortfall failures (`ERR_VAULT_FUNGIBLE_ASSET_AMOUNT_LESS_THAN_AMOUNT_TO_WITHDRAW`) across send, swap, and consume proposal creation and offscreen execution (including `balance_unknown` reasons), without sending raw error text, amounts, balances, block numbers, exact durations, or identifiers.
 - [FIX][all] Attach closed-enum diagnostics for `state_conflict` and `authentication_failed` submit refusals (`stateConflictKind`, `concurrentActiveTx`, `recentStateConflict`), `tx_guardian` security-change subtypes outside `proposal_create`, and failed preflight sync error classes (`preflightSyncErrorClass`, including across the extension offscreen boundary) without sending raw error text or identifiers.

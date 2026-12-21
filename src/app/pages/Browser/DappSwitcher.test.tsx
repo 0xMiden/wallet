@@ -19,6 +19,10 @@ jest.mock('app/providers/DappBrowserProvider', () => ({
 }));
 jest.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 jest.mock('lib/dapp-browser/snapshot-store', () => ({ getSnapshot: () => undefined }));
+let mockBurnerShieldEnabled = false;
+jest.mock('lib/remote-config/use-feature-availability', () => ({
+  useBurnerShieldEnabled: () => mockBurnerShieldEnabled
+}));
 jest.mock('lib/mobile/haptics', () => ({ hapticLight: jest.fn(), hapticMedium: jest.fn() }));
 const mockPrepareMorph = jest.fn();
 jest.mock('lib/dapp-browser/morph-boost', () => ({ prepareMorph: (...args: unknown[]) => mockPrepareMorph(...args) }));
@@ -99,5 +103,17 @@ describe('DappSwitcher', () => {
       (el.getAttribute('class') ?? '').split(/\s+/).filter(cls => cls.startsWith('bg-black/'))
     );
     expect(themeBlack).toEqual([]);
+  });
+
+  it('hides the public zone badge when burnerShield is disabled even when publicOrigins matches', () => {
+    const origins = new Set(['https://app.example']);
+    mockBurnerShieldEnabled = false;
+    const { rerender } = render(<DappSwitcher open onClose={jest.fn()} publicOrigins={origins} />);
+    expect(screen.queryByTestId('dapp-switcher-public-badge')).toBeNull();
+
+    mockBurnerShieldEnabled = true;
+    rerender(<DappSwitcher open onClose={jest.fn()} publicOrigins={origins} />);
+    expect(screen.getByTestId('dapp-switcher-public-badge')).toHaveTextContent('shieldExploreZonePublic');
+    mockBurnerShieldEnabled = false;
   });
 });

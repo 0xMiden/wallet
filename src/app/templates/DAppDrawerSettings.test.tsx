@@ -67,6 +67,10 @@ jest.mock('lib/swr', () => ({
   useRetryableSWR: jest.fn()
 }));
 
+let mockBurnerShieldEnabled = false;
+jest.mock('lib/remote-config/use-feature-availability', () => ({
+  useBurnerShieldEnabled: () => mockBurnerShieldEnabled
+}));
 jest.mock('lib/woozie', () => ({
   navigate: jest.fn(),
   Link: () => null
@@ -106,6 +110,7 @@ const setStorage = (value: boolean) => {
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockBurnerShieldEnabled = false;
   setDAppEnabled.mockResolvedValue(undefined);
   mockUseMidenContext.mockReturnValue({ getAllDAppSessions });
   mockUseAccount.mockReturnValue({ publicKey: ACCOUNT_ID });
@@ -252,5 +257,19 @@ describe('DAppDrawerSettings', () => {
     await waitFor(() => expect(setDAppEnabled).toHaveBeenCalledWith(false));
     // Flush the rejection microtask so the catch handler executes.
     await Promise.resolve();
+  });
+
+  it('hides burner shields row when burnerShield is disabled and navigates when enabled', () => {
+    mockBurnerShieldEnabled = false;
+    const { rerender } = render(<DAppDrawerSettings />);
+    expect(screen.queryByTestId('dapp-burner-shields')).toBeNull();
+    expect(screen.queryByText('burnerShieldSettings')).toBeNull();
+
+    mockBurnerShieldEnabled = true;
+    rerender(<DAppDrawerSettings />);
+    const row = screen.getByTestId('dapp-burner-shields');
+    expect(row).toBeInTheDocument();
+    fireEvent.click(row);
+    expect(mockNavigate).toHaveBeenCalledWith('/settings/burner-shields');
   });
 });

@@ -23,9 +23,13 @@ jest.mock('lib/badges/useWalletBadges', () => ({
   useMarkWalletBadgesViewed: jest.fn()
 }));
 let mockSwapEnabled = true;
+let mockBurnerShieldEnabled = true;
 jest.mock('lib/feature-flags', () => ({
   ...jest.requireActual<typeof import('lib/feature-flags')>('lib/feature-flags'),
   isSwapEnabled: () => mockSwapEnabled
+}));
+jest.mock('lib/remote-config/use-feature-availability', () => ({
+  useBurnerShieldEnabled: () => mockBurnerShieldEnabled
 }));
 jest.mock('lib/miden/front', () => ({ useNetwork: () => ({ id: mockNetworkId }) }));
 jest.mock('lib/mobile/haptics', () => ({ hapticLight: jest.fn() }));
@@ -59,6 +63,7 @@ afterEach(() => {
   mockNetworkId = 'testnet';
   mockEarned = [];
   mockSwapEnabled = true;
+  mockBurnerShieldEnabled = true;
   jest.clearAllMocks();
 });
 
@@ -150,4 +155,17 @@ it('hides the first-swap action button and marks it coming soon when swap is dis
   expect(within(screen.getByTestId('badge-card-first-swap')).getByText('badgesStatComingSoon')).toBeInTheDocument();
   expect(screen.getByTestId('badges-stat-locked')).toHaveTextContent('3');
   expect(screen.getByTestId('badge-action-first-send')).toBeInTheDocument();
+});
+
+it('marks miniapp-explorer as coming soon and hides earned state when burnerShield is disabled', () => {
+  mockBurnerShieldEnabled = false;
+  mockEarned = ['miniapp-explorer'];
+  render(<MyBadges />);
+  const card = screen.getByTestId('badge-card-miniapp-explorer');
+  expect(within(card).getByText('badgesStatComingSoon')).toBeInTheDocument();
+  expect(within(card).queryByRole('button')).toBeNull();
+  expect(within(card).getByRole('img')).toHaveAttribute('data-earned', 'false');
+  expect(screen.getByTestId('badges-stat-earned')).toHaveTextContent('0badgesStatEarned');
+  expect(screen.getByTestId('badges-stat-locked')).toHaveTextContent('3badgesStatLocked');
+  expect(screen.getByTestId('badges-stat-coming-soon')).toHaveTextContent('3badgesStatSoon');
 });

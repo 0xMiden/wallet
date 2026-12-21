@@ -11,6 +11,7 @@ import {
   getEffectiveNetworkName,
   hasCustomEndpointOverride
 } from 'lib/miden-chain/effective-endpoints';
+import { useBurnerShieldEnabled } from 'lib/remote-config/use-feature-availability';
 import { onStorageCleared } from 'lib/storage-cleared';
 
 import { backfillWalletBadges } from './backfill';
@@ -71,6 +72,7 @@ async function readIndexedRows(wanted: readonly BadgeId[]) {
 
 export function useBadgeBackfill(networkId: string): void {
   const { accounts, refreshBackup } = useMidenContext();
+  const burnerShieldEnabled = useBurnerShieldEnabled();
   useEffect(() => {
     refreshBackup?.('badges-open')?.catch(error => console.warn('[badges] backup badge refresh failed', error));
   }, [refreshBackup]);
@@ -92,7 +94,13 @@ export function useBadgeBackfill(networkId: string): void {
       readAwards: async () => readEarnedBadges(await fetchFromStorage(BADGE_STORAGE_KEY)),
       readTransactions: async wanted => {
         const indexed = await readIndexedRows(wanted);
-        signatureToCommit = JSON.stringify({ accountKey, networkId, wanted, rows: indexed.signatureRows });
+        signatureToCommit = JSON.stringify({
+          accountKey,
+          networkId,
+          burnerShieldEnabled,
+          wanted,
+          rows: indexed.signatureRows
+        });
         if (signatureToCommit === completedScanSignature) return [];
         return indexed.materialize();
       },
@@ -111,5 +119,5 @@ export function useBadgeBackfill(networkId: string): void {
       active = false;
       stopReset();
     };
-  }, [accountKey, networkId]);
+  }, [accountKey, networkId, burnerShieldEnabled]);
 }
