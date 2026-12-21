@@ -610,6 +610,145 @@ describe('cancelTransaction state-conflict and preflight-sync diagnostics', () =
     );
   });
 
+  it('excludes backup-restored active rows from concurrentActiveTx', async () => {
+    const perf = jest.spyOn(performance, 'now').mockReturnValue(2_000_000);
+    try {
+      const target = {
+        id: 'gc-live',
+        type: 'consume',
+        accountId: 'mtst1qacct-restored-test',
+        status: ITransactionStatus.GeneratingTransaction,
+        stage: 'submitting',
+        initiatedAt: Math.floor(Date.now() / 1000) - 5,
+        extraInputs: { gcPurchase: { saleNoteId: '0xsale-restored' } }
+      } as unknown as Transaction;
+      const restored = {
+        id: 'gc-restored',
+        type: 'consume',
+        accountId: 'mtst1qacct-restored-test',
+        status: ITransactionStatus.Unconfirmed,
+        stage: 'submitting',
+        restoredFromBackup: true,
+        initiatedAt: Math.floor(Date.now() / 1000) - 10,
+        extraInputs: { gcPurchase: { saleNoteId: '0xsale-restored' } }
+      } as unknown as Transaction;
+      mockRows.set(target.id, target as unknown as Record<string, unknown>);
+      mockRows.set(restored.id, restored as unknown as Record<string, unknown>);
+
+      await cancelTransaction(target, conflictError());
+      const { reportTransactionFailure } = jest.requireMock('lib/telemetry/transaction-failure');
+      expect(reportTransactionFailure).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          concurrentActiveTx: 'none',
+          recentStateConflict: 'none'
+        })
+      );
+    } finally {
+      perf.mockRestore();
+    }
+  });
+
+  it('tracks recent state conflicts across accounts by note and keeps newest note timestamps', async () => {
+    const perf = jest.spyOn(performance, 'now');
+    try {
+      const { reportTransactionFailure } = jest.requireMock('lib/telemetry/transaction-failure');
+      const acctA = {
+        id: 'xacct-a',
+        type: 'consume',
+        accountId: 'mtst1qacct-cross-a',
+        status: ITransactionStatus.GeneratingTransaction,
+        stage: 'submitting',
+        initiatedAt: Math.floor(Date.now() / 1000) - 5,
+        extraInputs: { gcPurchase: { saleNoteId: '0xsale-cross' } }
+      } as unknown as Transaction;
+      const acctBSameNote = {
+        id: 'xacct-b-same',
+        type: 'consume',
+        accountId: 'mtst1qacct-cross-b',
+        status: ITransactionStatus.GeneratingTransaction,
+        stage: 'submitting',
+        initiatedAt: Math.floor(Date.now() / 1000) - 4,
+        extraInputs: { gcPurchase: { saleNoteId: '0xsale-cross' } }
+      } as unknown as Transaction;
+      const acctBOtherNote = {
+        id: 'xacct-b-other',
+        type: 'consume',
+        accountId: 'mtst1qacct-cross-b',
+        status: ITransactionStatus.GeneratingTransaction,
+        stage: 'submitting',
+        initiatedAt: Math.floor(Date.now() / 1000) - 3,
+        extraInputs: { gcPurchase: { saleNoteId: '0xsale-other' } }
+      } as unknown as Transaction;
+      mockRows.set(acctA.id, acctA as unknown as Record<string, unknown>);
+      perf.mockReturnValue(2_050_000);
+      await cancelTransaction(acctA, conflictError());
+
+      mockRows.clear();
+      mockRows.set(acctBSameNote.id, acctBSameNote as unknown as Record<string, unknown>);
+      perf.mockReturnValue(2_054_000);
+      await cancelTransaction(acctBSameNote, authError());
+      expect(reportTransactionFailure).toHaveBeenLastCalledWith(
+        expect.objectContaining({ recentStateConflict: 'same_note' })
+      );
+
+      mockRows.clear();
+      mockRows.set(acctBOtherNote.id, acctBOtherNote as unknown as Record<string, unknown>);
+      perf.mockReturnValue(2_055_000);
+      await cancelTransaction(acctBOtherNote, authError());
+      expect(reportTransactionFailure).toHaveBeenLastCalledWith(
+        expect.objectContaining({ recentStateConflict: 'none' })
+      );
+
+      const noteKeep = {
+        id: 'mono-keep',
+        type: 'consume',
+        accountId: 'mtst1qacct-mono-keep',
+        status: ITransactionStatus.GeneratingTransaction,
+        stage: 'submitting',
+        initiatedAt: Math.floor(Date.now() / 1000) - 5,
+        extraInputs: { gcPurchase: { saleNoteId: '0xsale-mono' } }
+      } as unknown as Transaction;
+      const noteRegress = {
+        id: 'mono-regress',
+        type: 'consume',
+        accountId: 'mtst1qacct-mono-keep',
+        status: ITransactionStatus.GeneratingTransaction,
+        stage: 'submitting',
+        initiatedAt: Math.floor(Date.now() / 1000) - 4,
+        extraInputs: { gcPurchase: { saleNoteId: '0xsale-mono' } }
+      } as unknown as Transaction;
+      const noteFollow = {
+        id: 'mono-follow',
+        type: 'consume',
+        accountId: 'mtst1qacct-mono-keep',
+        status: ITransactionStatus.GeneratingTransaction,
+        stage: 'submitting',
+        initiatedAt: Math.floor(Date.now() / 1000) - 3,
+        extraInputs: { gcPurchase: { saleNoteId: '0xsale-mono' } }
+      } as unknown as Transaction;
+      mockRows.clear();
+      mockRows.set(noteKeep.id, noteKeep as unknown as Record<string, unknown>);
+      perf.mockReturnValue(2_120_000);
+      await cancelTransaction(noteKeep, conflictError());
+
+      mockRows.clear();
+      mockRows.set(noteRegress.id, noteRegress as unknown as Record<string, unknown>);
+      perf.mockReturnValue(2_100_000);
+      await cancelTransaction(noteRegress, conflictError());
+
+      // 12s after 2_120_000 (still inside the 15s window), even though >15s after 2_100_000.
+      mockRows.clear();
+      mockRows.set(noteFollow.id, noteFollow as unknown as Record<string, unknown>);
+      perf.mockReturnValue(2_132_000);
+      await cancelTransaction(noteFollow, authError());
+      expect(reportTransactionFailure).toHaveBeenLastCalledWith(
+        expect.objectContaining({ recentStateConflict: 'same_note' })
+      );
+    } finally {
+      perf.mockRestore();
+    }
+  });
+
   it('reports preflightSyncErrorClass only when preflightSync === threw on the matching incarnation, falling back to unavailable', async () => {
     const nowSec = Math.floor(Date.now() / 1000);
     const expired = {

@@ -502,7 +502,8 @@ const reportedPreflightSyncErrorClass = (
 const RECENT_STATE_CONFLICT_WINDOW_MS = 15_000;
 const MAX_RECENT_STATE_CONFLICT_ACCOUNTS = 32;
 const MAX_RECENT_STATE_CONFLICT_NOTES = 32;
-const recentStateConflicts = new Map<string, { accountAtMono: number; notes: Map<string, number> }>();
+const recentAccountStateConflicts = new Map<string, number>();
+const recentNoteStateConflicts = new Map<string, number>();
 
 const accountKeyOf = (accountId: unknown): string | undefined => {
   if (typeof accountId !== 'string' || accountId.length === 0) return undefined;
@@ -538,66 +539,65 @@ const noteIdsOf = (row: ITransaction): string[] => {
 const isWithinConflictWindow = (atMono: number, nowMono: number): boolean =>
   nowMono >= atMono && nowMono - atMono <= RECENT_STATE_CONFLICT_WINDOW_MS;
 
-const pruneRecentStateConflicts = (nowMono: number): void => {
+const pruneRecentMap = (map: Map<string, number>, nowMono: number): void => {
   if (!Number.isFinite(nowMono)) return;
-  for (const [key, entry] of recentStateConflicts) {
-    for (const [noteId, noteAtMono] of entry.notes) {
-      if (nowMono >= noteAtMono && nowMono - noteAtMono > RECENT_STATE_CONFLICT_WINDOW_MS) {
-        entry.notes.delete(noteId);
+  for (const [key, atMono] of map) {
+    if (nowMono >= atMono && nowMono - atMono > RECENT_STATE_CONFLICT_WINDOW_MS) {
+      map.delete(key);
+    }
+  }
+};
+
+const pruneRecentStateConflicts = (nowMono: number): void => {
+  pruneRecentMap(recentAccountStateConflicts, nowMono);
+  pruneRecentMap(recentNoteStateConflicts, nowMono);
+};
+
+const touchRecentConflict = (map: Map<string, number>, key: string, nowMono: number, maxSize: number): void => {
+  const existing = map.get(key);
+  if (existing !== undefined && nowMono < existing) return;
+  map.delete(key);
+  map.set(key, nowMono);
+  while (map.size > maxSize) {
+    let oldestKey: string | undefined;
+    let oldestAt = Infinity;
+    for (const [entryKey, entryAt] of map) {
+      if (entryAt < oldestAt) {
+        oldestAt = entryAt;
+        oldestKey = entryKey;
       }
     }
-    if (
-      nowMono >= entry.accountAtMono &&
-      nowMono - entry.accountAtMono > RECENT_STATE_CONFLICT_WINDOW_MS &&
-      entry.notes.size === 0
-    ) {
-      recentStateConflicts.delete(key);
-    }
+    if (oldestKey === undefined) break;
+    map.delete(oldestKey);
   }
 };
 
 const readRecentStateConflict = (row: ITransaction, nowMono: number): RecentStateConflictState => {
   if (!Number.isFinite(nowMono)) return 'none';
   pruneRecentStateConflicts(nowMono);
-  const key = accountKeyOf(row.accountId);
-  if (key === undefined) return 'none';
-  const entry = recentStateConflicts.get(key);
-  if (entry === undefined) return 'none';
-  const rowNotes = noteIdsOf(row);
   if (
-    rowNotes.some(noteId => {
-      const noteAtMono = entry.notes.get(noteId);
+    noteIdsOf(row).some(noteId => {
+      const noteAtMono = recentNoteStateConflicts.get(noteId);
       return noteAtMono !== undefined && isWithinConflictWindow(noteAtMono, nowMono);
     })
   ) {
     return 'same_note';
   }
-  return isWithinConflictWindow(entry.accountAtMono, nowMono) ? 'same_account' : 'none';
+  const key = accountKeyOf(row.accountId);
+  if (key === undefined) return 'none';
+  const accountAtMono = recentAccountStateConflicts.get(key);
+  return accountAtMono !== undefined && isWithinConflictWindow(accountAtMono, nowMono) ? 'same_account' : 'none';
 };
 
 const recordRecentStateConflict = (row: ITransaction, nowMono: number): void => {
   if (!Number.isFinite(nowMono)) return;
   pruneRecentStateConflicts(nowMono);
   const key = accountKeyOf(row.accountId);
-  if (key === undefined) return;
-  const existing = recentStateConflicts.get(key);
-  const notes = existing?.notes ?? new Map<string, number>();
+  if (key !== undefined) {
+    touchRecentConflict(recentAccountStateConflicts, key, nowMono, MAX_RECENT_STATE_CONFLICT_ACCOUNTS);
+  }
   for (const noteId of noteIdsOf(row)) {
-    notes.delete(noteId);
-    notes.set(noteId, nowMono);
-  }
-  while (notes.size > MAX_RECENT_STATE_CONFLICT_NOTES) {
-    const oldestNote = notes.keys().next().value;
-    if (oldestNote === undefined) break;
-    notes.delete(oldestNote);
-  }
-  const accountAtMono = existing === undefined ? nowMono : Math.max(existing.accountAtMono, nowMono);
-  recentStateConflicts.delete(key);
-  recentStateConflicts.set(key, { accountAtMono, notes });
-  while (recentStateConflicts.size > MAX_RECENT_STATE_CONFLICT_ACCOUNTS) {
-    const oldest = recentStateConflicts.keys().next().value;
-    if (oldest === undefined) break;
-    recentStateConflicts.delete(oldest);
+    touchRecentConflict(recentNoteStateConflicts, noteId, nowMono, MAX_RECENT_STATE_CONFLICT_NOTES);
   }
 };
 
@@ -606,7 +606,7 @@ const observeConcurrentActiveTx = async (row: ITransaction): Promise<ConcurrentA
     const activeRows = await readTransactionIndexChunks(
       Repo.transactions,
       statusIndexSpecs([ITransactionStatus.GeneratingTransaction, ITransactionStatus.Unconfirmed]),
-      other => other.id !== row.id
+      other => other.id !== row.id && other.restoredFromBackup !== true
     );
     if (activeRows.length === 0) return 'none';
     const rowNotes = new Set(noteIdsOf(row));
