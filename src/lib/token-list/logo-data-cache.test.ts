@@ -1121,7 +1121,9 @@ describe('logo-data-cache', () => {
     const bareId = 'mm1dupkey';
     const dataFirst = `data:image/png;base64,${Buffer.from(makePngBytes(20)).toString('base64')}`;
     const dataSecond = `data:image/png;base64,${Buffer.from(makePngBytes(24)).toString('base64')}`;
-    const protoObj = Object.create({ [bareId]: { uri: logoUri(bareId), dataUrl: dataFirst } });
+    const protoObj = Object.assign(Object.create({}), {
+      [bareId]: { uri: logoUri(bareId), dataUrl: dataFirst }
+    });
     mockStorageMap['sidebar_token_logos_v1:mainnet'] = protoObj;
     await hydratePersistedTokenLogos(MIDEN_NETWORK_NAME.MAINNET);
     expect(snapshotSidebarLogos(MIDEN_NETWORK_NAME.MAINNET)).toBeUndefined();
@@ -1330,5 +1332,92 @@ describe('logo-data-cache', () => {
     } finally {
       (globalThis as { chrome?: unknown }).chrome = prevChrome;
     }
+  });
+
+  it('guards warm-window precedence, snapshot-prune in-flight aborts, network-switch inflight hydrates, divergent warm bytes, and joiner promotion', async () => {
+    // F-027: readWarmWindowLogos must not overwrite an already-hydrated persisted mapping.
+    const persistedUri = logoUri('mm1precedence');
+    const staleWarmUri = logoUri('MM1PRECEDENCE');
+    const dataPersisted = `data:image/png;base64,${Buffer.from(makePngBytes(22)).toString('base64')}`;
+    const dataStaleWarm = `data:image/png;base64,${Buffer.from(makePngBytes(28)).toString('base64')}`;
+    mockStorageMap['sidebar_token_logos_v1:mainnet'] = { mm1precedence: { uri: persistedUri, dataUrl: dataPersisted } };
+    await hydratePersistedTokenLogos(MIDEN_NETWORK_NAME.MAINNET);
+    window.sidebarWarmLogos = {
+      accountId: 'acct-1',
+      networkName: MIDEN_NETWORK_NAME.MAINNET,
+      logos: { mm1precedence: { uri: staleWarmUri, dataUrl: dataStaleWarm } }
+    };
+    expect(peekWarmTokenLogo(MIDEN_NETWORK_NAME.MAINNET, 'mm1precedence', undefined, false)).toBe(dataPersisted);
+
+    // F-025: hydratePersistedTokenLogos replaces divergent warm-only bytes with persisted bytes.
+    clearWarmSidebarLogos();
+    const sharedUri = logoUri('mm1divergent');
+    mockStorageMap['sidebar_token_logos_v1:mainnet'] = { mm1divergent: { uri: sharedUri, dataUrl: dataPersisted } };
+    window.sidebarWarmLogos = {
+      accountId: 'acct-1',
+      networkName: MIDEN_NETWORK_NAME.MAINNET,
+      logos: { mm1divergent: { uri: sharedUri, dataUrl: dataStaleWarm } }
+    };
+    expect(peekWarmTokenLogo(MIDEN_NETWORK_NAME.MAINNET, 'mm1divergent', sharedUri, true)).toBe(dataStaleWarm);
+    await hydratePersistedTokenLogos(MIDEN_NETWORK_NAME.MAINNET);
+    expect(peekWarmTokenLogo(MIDEN_NETWORK_NAME.MAINNET, 'mm1divergent', sharedUri, true)).toBe(dataPersisted);
+
+    // F-023: switching networks while hydratePersistedTokenLogos is pending discards the old network's read.
+    clearWarmSidebarLogos();
+    adoptEndpointState({
+      override: buildNetworkChoiceOverride(MIDEN_NETWORK_NAME.MAINNET),
+      feeFaucetId: prevEndpointState.feeFaucetId
+    });
+    let resolveOldNet!: (val: Record<string, unknown>) => void;
+    mockStorageProvider.get.mockImplementationOnce(
+      () => new Promise<Record<string, unknown>>(resolve => (resolveOldNet = resolve))
+    );
+    const oldHydrate = hydratePersistedTokenLogos(MIDEN_NETWORK_NAME.MAINNET);
+    adoptEndpointState({
+      override: buildNetworkChoiceOverride(MIDEN_NETWORK_NAME.TESTNET),
+      feeFaucetId: prevEndpointState.feeFaucetId
+    });
+    resolveOldNet({ 'sidebar_token_logos_v1:mainnet': { mm1divergent: { uri: sharedUri, dataUrl: dataPersisted } } });
+    await oldHydrate;
+    expect(peekWarmTokenLogo(MIDEN_NETWORK_NAME.MAINNET, 'mm1divergent', undefined, false)).toBeUndefined();
+
+    // F-024: snapshotSidebarLogos prunes in-flight fetches not present in settledLogos.
+    clearWarmSidebarLogos();
+    const prunedUri = logoUri('mm1inflightprune');
+    let resolvePruned!: (res: Response) => void;
+    fetchMock.mockReturnValueOnce(new Promise<Response>(resolve => (resolvePruned = resolve)));
+    const prunedWarm = warmTokenLogoDataUrl(MIDEN_NETWORK_NAME.MAINNET, 'mm1inflightprune', prunedUri);
+    snapshotSidebarLogos(MIDEN_NETWORK_NAME.MAINNET, new Map());
+    resolvePruned(pngResponse(makePngBytes(24)));
+    await expect(prunedWarm).resolves.toBeUndefined();
+    expect(peekWarmTokenLogo(MIDEN_NETWORK_NAME.MAINNET, 'mm1inflightprune', undefined, false)).toBeUndefined();
+
+    // F-026: warm-window joiner persists on its own network even when leader (not cleared) already promoted global warmHydratedUris.
+    clearWarmSidebarLogos();
+    const joinUri = logoUri('mm1crosswarm');
+    const joinBytes = makePngBytes(26);
+    const joinData = `data:image/png;base64,${Buffer.from(joinBytes).toString('base64')}`;
+    mockStorageMap['sidebar_token_logos_v1:mainnet'] = {};
+    mockStorageMap['sidebar_token_logos_v1:testnet'] = {};
+    window.sidebarWarmLogos = {
+      accountId: 'acct-1',
+      networkName: MIDEN_NETWORK_NAME.TESTNET,
+      logos: { mm1crosswarm: { uri: joinUri, dataUrl: joinData } }
+    };
+    expect(peekWarmTokenLogo(MIDEN_NETWORK_NAME.TESTNET, 'mm1crosswarm', joinUri, true)).toBe(joinData);
+    let resolveShared!: (res: Response) => void;
+    fetchMock.mockReturnValueOnce(new Promise<Response>(resolve => (resolveShared = resolve)));
+    const leaderMain = warmTokenLogoDataUrl(MIDEN_NETWORK_NAME.MAINNET, 'mm1crosswarm', joinUri);
+    const joinerTest = warmTokenLogoDataUrl(MIDEN_NETWORK_NAME.TESTNET, 'mm1crosswarm', joinUri);
+    resolveShared(pngResponse(joinBytes));
+    await expect(leaderMain).resolves.toBe(joinData);
+    await expect(joinerTest).resolves.toBe(joinData);
+    await jest.advanceTimersByTimeAsync(100);
+    expect(mockStorageMap['sidebar_token_logos_v1:mainnet']).toEqual({
+      mm1crosswarm: { uri: joinUri, dataUrl: joinData }
+    });
+    expect(mockStorageMap['sidebar_token_logos_v1:testnet']).toEqual({
+      mm1crosswarm: { uri: joinUri, dataUrl: joinData }
+    });
   });
 });

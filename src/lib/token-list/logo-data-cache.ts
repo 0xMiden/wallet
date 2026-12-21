@@ -7,7 +7,8 @@ import {
   MAX_LOGO_PNG_BYTES,
   MAX_TOTAL_LOGO_DATA_URL_CHARS,
   readSidebarHomeLogos,
-  type SidebarHomeLogos
+  type SidebarHomeLogos,
+  VERIFIED_TOKEN_LOGO_URL_RE
 } from 'lib/extension/sidebar-home-logos';
 import { createListenerSet } from 'lib/listener-set';
 import { normalizedFaucetId } from 'lib/miden/swap/tokens';
@@ -334,7 +335,13 @@ function readWarmWindowLogos(networkName: string): void {
     const validated = readSidebarHomeLogos(entry.logos);
     if (!validated) return;
     for (const [key, logo] of Object.entries(validated)) {
-      if (isFailed(logo.uri)) continue;
+      if (
+        isFailed(logo.uri) ||
+        faucetLogosByNetwork.get(networkName)?.has(key) ||
+        isKeyMutatedInEpoch(networkName, key)
+      ) {
+        continue;
+      }
       const wasPresent = uriToDataUrl.has(logo.uri);
       const { stored } = storeCachedLogo(networkName, key, logo.uri, logo.dataUrl, false, false);
       if (stored && !wasPresent) warmHydratedUris.add(logo.uri);
@@ -370,12 +377,13 @@ export function hydratePersistedTokenLogos(networkName: string): Promise<void> {
             if (setFaucetLogo(networkName, key, logo.uri)) changed = true;
             continue;
           }
+          const replaceWarm = warmHydratedUris.has(logo.uri) && uriToDataUrl.get(logo.uri) !== logo.dataUrl;
           const { stored: ok, changed: entryChanged } = storeCachedLogo(
             networkName,
             key,
             logo.uri,
             logo.dataUrl,
-            false,
+            replaceWarm,
             true
           );
           if (ok && entryChanged) changed = true;
@@ -489,25 +497,28 @@ export function warmTokenLogoDataUrl(networkName: string, faucetId: string, uri:
   if (pending) {
     const startedEpoch = cacheEpoch;
     const startedNetEpoch = networkHydrateEpoch.get(networkName) ?? 0;
+    const wasWarmOnly = warmHydratedUris.has(uri);
     let waiters = inFlightNetworks.get(uri);
     if (!waiters) {
       waiters = new Set();
       inFlightNetworks.set(uri, waiters);
     }
     waiters.add(networkName);
+    const activeWaiters = waiters;
     return pending.then(dataUrl => {
       if (
         !(
           dataUrl &&
           startedEpoch === cacheEpoch &&
           startedNetEpoch === (networkHydrateEpoch.get(networkName) ?? 0) &&
+          activeWaiters.has(networkName) &&
           !isFailed(uri)
         )
       ) {
         return undefined;
       }
       if (uriToDataUrl.get(uri) === dataUrl) {
-        const promoted = warmHydratedUris.delete(uri);
+        const promoted = warmHydratedUris.delete(uri) || wasWarmOnly;
         if (promoted) markKeyMutated(networkName, key);
         const mappingChanged = setFaucetLogo(networkName, key, uri);
         if (mappingChanged || promoted) schedulePersist(networkName);
@@ -515,7 +526,7 @@ export function warmTokenLogoDataUrl(networkName: string, faucetId: string, uri:
         return dataUrl;
       }
       const { stored, changed, promoted } = storeCachedLogo(networkName, key, uri, dataUrl, true, true);
-      if (stored && (changed || promoted)) schedulePersist(networkName);
+      if (stored && (changed || promoted || wasWarmOnly)) schedulePersist(networkName);
       if (stored && changed) listeners.notify();
       return stored ? dataUrl : undefined;
     });
@@ -528,8 +539,9 @@ export function warmTokenLogoDataUrl(networkName: string, faucetId: string, uri:
     () => controller.abort(new DOMException(`Request timed out after ${LOGO_FETCH_TIMEOUT_MS} ms`, 'TimeoutError')),
     LOGO_FETCH_TIMEOUT_MS
   );
+  const leaderWaiters = new Set([networkName]);
   inFlightControllers.set(uri, controller);
-  inFlightNetworks.set(uri, new Set([networkName]));
+  inFlightNetworks.set(uri, leaderWaiters);
   let settled = false;
   const task = (async (): Promise<string | undefined> => {
     let result: string | undefined;
@@ -567,7 +579,8 @@ export function warmTokenLogoDataUrl(networkName: string, faucetId: string, uri:
       }
       const dataUrl = `data:image/png;base64,${u8ToB64(bytes)}`;
       if (startedEpoch !== cacheEpoch || inFlightControllers.get(uri) !== controller || isFailed(uri)) return undefined;
-      const leaderStillValid = startedNetEpoch === (networkHydrateEpoch.get(networkName) ?? 0);
+      const leaderStillValid =
+        startedNetEpoch === (networkHydrateEpoch.get(networkName) ?? 0) && leaderWaiters.has(networkName);
       if (!leaderStillValid) {
         // Keep returning dataUrl for any surviving cross-network joiner without repopulating the cleared network.
         result = dataUrl;
@@ -598,7 +611,11 @@ export function warmTokenLogoDataUrl(networkName: string, faucetId: string, uri:
 
   if (!settled) inFlight.set(uri, task);
   return task.then(dataUrl =>
-    startedEpoch === cacheEpoch && startedNetEpoch === (networkHydrateEpoch.get(networkName) ?? 0) ? dataUrl : undefined
+    startedEpoch === cacheEpoch &&
+    startedNetEpoch === (networkHydrateEpoch.get(networkName) ?? 0) &&
+    leaderWaiters.has(networkName)
+      ? dataUrl
+      : undefined
   );
 }
 
@@ -632,6 +649,15 @@ export function snapshotSidebarLogos(
       if (Object.keys(logos).length === 0) {
         delete window.sidebarWarmLogos;
         hydratedWarmRef = null;
+      }
+    }
+    for (const [uri, waiters] of [...inFlightNetworks.entries()]) {
+      if (!waiters.has(networkName)) continue;
+      const match = VERIFIED_TOKEN_LOGO_URL_RE.exec(uri);
+      const key = match ? canonicalLogoFaucetKey(match[1] ?? '') : '';
+      if (!key || normalizedSettled.get(key) !== uri) {
+        waiters.delete(networkName);
+        if (waiters.size === 0 && !isUriReferenced(uri)) abortInFlightUri(uri);
       }
     }
     if (!entries || entries.size === 0) return undefined;
@@ -791,7 +817,12 @@ if (typeof subscribeEffectiveEndpoints === 'function') {
     const networkChanged = lastObservedNetwork !== null && activeNetwork !== lastObservedNetwork;
     lastObservedNetwork = activeNetwork;
     const hasState =
-      uriToDataUrl.size > 0 || faucetLogosByNetwork.size > 0 || inFlight.size > 0 || failedUntil.size > 0;
+      uriToDataUrl.size > 0 ||
+      faucetLogosByNetwork.size > 0 ||
+      inFlight.size > 0 ||
+      failedUntil.size > 0 ||
+      persistedHydrateInFlight.size > 0 ||
+      persistedHydratedNetworks.size > 0;
     if ((warmNetwork && activeNetwork !== warmNetwork) || hasOtherNetwork || (networkChanged && hasState)) {
       clearWarmSidebarLogos();
       hydrateIfReadySidepanel();
