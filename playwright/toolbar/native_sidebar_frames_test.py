@@ -25,49 +25,69 @@ def _encode_rgb_frames(video_path: Path, width: int, height: int, frames: list[b
     )
 
 
-def _solid_frame(width: int, height: int, bg: tuple[int, int, int], box=None, fill=None) -> bytes:
-    buf = bytearray(bg * (width * height))
-    if box is not None and fill is not None:
-        bx, by, bw, bh = box
-        for y in range(by, by + bh):
-            for x in range(bx, bx + bw):
+def _compositor_frame(
+    with_badge: bool,
+    with_body: bool,
+    doc_rgb: tuple[int, int, int] = (255, 255, 255),
+    stripe_offset: int = 0,
+) -> bytes:
+    width, height = 664, 900
+    buf = bytearray((20, 20, 20) * (width * height))
+    if with_badge:
+        for y in range(2, 36):
+            for x in range(220, 260):
                 off = (y * width + x) * 3
-                buf[off:off + 3] = bytes(fill)
+                buf[off:off + 3] = b'\xd2\x64\x28'
+    if with_body:
+        for y in range(36, height):
+            for x in range(220, width):
+                off = (y * width + x) * 3
+                buf[off:off + 3] = bytes(doc_rgb)
+        for y in range(60, 820, 6):
+            for x in range(280 + stripe_offset, 580 + stripe_offset, 8):
+                for dx in range(2):
+                    off = (y * width + x + dx) * 3
+                    buf[off:off + 3] = b'\x18\x48\x88'
     return bytes(buf)
 
 
-class NativeSidebarLogoFramesTest(unittest.TestCase):
-    def test_steady_logo_reports_zero_flash_frames(self):
-        box = (10, 10, 20, 20)
-        steady = _solid_frame(64, 64, (255, 255, 255), box, (40, 120, 220))
+class NativeSidebarFramesAnalyzeTest(unittest.TestCase):
+    def test_analyze_reports_close_and_reopen_without_blank_frames(self):
+        initial = _compositor_frame(with_badge=True, with_body=True, doc_rgb=(250, 250, 250), stripe_offset=0)
+        closed = _compositor_frame(with_badge=False, with_body=False)
+        settled = _compositor_frame(with_badge=True, with_body=True, doc_rgb=(255, 255, 255), stripe_offset=12)
+        frames = [initial] * 2 + [closed] * 14 + [settled] * 3
         with tempfile.TemporaryDirectory() as directory:
-            video = Path(directory) / 'steady.mp4'
-            _encode_rgb_frames(video, 64, 64, [steady] * 6)
-            report = FRAMES.analyze_logo_boxes(video, [box], start_frame=0)
-        self.assertEqual(report['frameCount'], 6)
-        self.assertEqual(report['boxes'][0]['flashFrames'], [])
+            video = Path(directory) / 'reopen.mp4'
+            _encode_rgb_frames(video, 664, 900, frames)
+            report = FRAMES.analyze(video, capture_left=760)
+        self.assertEqual(report['firstOpenFrame'], 16)
+        self.assertEqual(report['firstBadgeFrame'], 16)
+        self.assertEqual(report['firstContentFrame'], 16)
+        self.assertEqual(report['blankFrames'], [])
+        self.assertEqual(report['firstDocumentBackground']['frame'], 16)
+        self.assertGreater(report['firstDocumentBackground']['rgb'][0], 240)
 
-    def test_blank_circle_flash_is_detected_frame_by_frame(self):
-        box = (10, 10, 20, 20)
-        blank = _solid_frame(64, 64, (255, 255, 255), box, (238, 236, 234))
-        settled = _solid_frame(64, 64, (255, 255, 255), box, (40, 120, 220))
+    def test_analyze_rejects_recording_without_close(self):
+        visible = _compositor_frame(with_badge=True, with_body=True)
         with tempfile.TemporaryDirectory() as directory:
-            video = Path(directory) / 'flash.mp4'
-            _encode_rgb_frames(video, 64, 64, [settled, blank, blank, settled, settled])
-            report = FRAMES.analyze_logo_boxes(video, [box], start_frame=0)
-        self.assertEqual(report['boxes'][0]['flashFrames'], [1, 2])
+            video = Path(directory) / 'no-close.mp4'
+            _encode_rgb_frames(video, 664, 900, [visible] * 4)
+            with self.assertRaises(ValueError):
+                FRAMES.analyze(video, capture_left=760)
 
-    def test_out_of_bounds_box_and_start_frame_are_rejected(self):
-        steady = _solid_frame(64, 64, (255, 255, 255), (10, 10, 20, 20), (40, 120, 220))
+    def test_analyze_rejects_missing_initial_or_final_content(self):
+        closed = _compositor_frame(with_badge=False, with_body=False)
+        visible = _compositor_frame(with_badge=True, with_body=True)
         with tempfile.TemporaryDirectory() as directory:
-            video = Path(directory) / 'bounds.mp4'
-            _encode_rgb_frames(video, 64, 64, [steady] * 3)
+            no_initial = Path(directory) / 'no-initial.mp4'
+            _encode_rgb_frames(no_initial, 664, 900, [closed] * 14 + [visible] * 2)
             with self.assertRaises(ValueError):
-                FRAMES.analyze_logo_boxes(video, [(100, 100, 10, 10)], start_frame=0)
+                FRAMES.analyze(no_initial, capture_left=760)
+            no_final = Path(directory) / 'no-final.mp4'
+            _encode_rgb_frames(no_final, 664, 900, [visible] * 2 + [closed] * 14)
             with self.assertRaises(ValueError):
-                FRAMES.analyze_logo_boxes(video, [(10, 10, 20, 20)], start_frame=3)
-            with self.assertRaises(ValueError):
-                FRAMES.analyze_logo_boxes(video, [(10, 10, 20, 20)], start_frame=-1)
+                FRAMES.analyze(no_final, capture_left=760)
 
 
 if __name__ == '__main__':
