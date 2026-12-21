@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.19.8 (TBD)
 
 - [FIX][extension] Fix sidebar token logo caching for suffixed faucet IDs, persist verified PNG logos per network across service-worker invalidations, decode cached and handoff images synchronously, settle preloaded token lists before first render, and raise the sidebar snapshot element limit (#2691).
 
