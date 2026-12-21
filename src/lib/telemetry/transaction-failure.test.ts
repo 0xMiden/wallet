@@ -65,6 +65,7 @@ import {
   SUBMIT_HIDDEN_ANSWERS,
   SUBMIT_LEG_BUCKETS,
   SUBMIT_NODE_ERRORS,
+  submitRejectedNodeError,
   SUBMIT_UNKNOWN_OUTCOME_STATUSES,
   type TransactionFailure
 } from './transaction-failure';
@@ -2800,5 +2801,30 @@ describe('state-conflict, authentication_failed, preflight_sync_failed, and tx_g
     expect(snapshotCrashDiagnostics(enteredReport)).toEqual({
       preflightSync: 'entered'
     });
+  });
+
+  it('keeps submitRejectedNodeError aligned with failureIdentity precedence', () => {
+    const rawRefusal = refused(
+      'submit_proven_transaction',
+      `invalid request parameters (transaction conflicts with current state: note with nullifier 0x${'ee'.repeat(32)} already spent)`
+    );
+    expect(submitRejectedNodeError(rawRefusal)).toBe('state_conflict');
+
+    const guardianRefusal = Object.assign(new Error(rawRefusal.message), {
+      name: 'GuardianHttpError',
+      status: 409,
+      code: 'conflict_pending_proposal'
+    });
+    expect(submitRejectedNodeError(guardianRefusal)).toBeUndefined();
+
+    const killedRefusal = new Error(rawRefusal.message, {
+      cause: new OperationAbortedError('op-kill', 'deadline')
+    });
+    expect(submitRejectedNodeError(killedRefusal)).toBeUndefined();
+
+    const indefiniteRefusal = new Error(
+      `submission of transaction tx-1 came back without a definite outcome: ${rawRefusal.message}`
+    );
+    expect(submitRejectedNodeError(indefiniteRefusal)).toBeUndefined();
   });
 });

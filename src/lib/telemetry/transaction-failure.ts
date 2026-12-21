@@ -951,23 +951,38 @@ function parseSubmitRefusal(refusal: { endpoint: string; kind: string }): Parsed
   };
 }
 
+type IdentityPrefix =
+  | { kind: 'identity'; identity: string }
+  | { kind: 'indefinite_submit' }
+  | { kind: 'submit_refusal'; parsed: ParsedSubmitRefusal }
+  | { kind: 'none'; protocol: string | undefined };
+
+function resolveIdentityPrefix(error: unknown): IdentityPrefix {
+  // Outer link first, so a wrapper's own code keeps precedence over the one its cause carries.
+  const protocol = errorMessageParts(error)
+    .map(protocolIdentity)
+    .find(identity => identity !== undefined);
+  // Ahead of the text arms: a Guardian refusal's message carries the server's own text, which can read as any of them.
+  const rejection = rejectionIdentity(error, protocol);
+  if (rejection !== undefined) return { kind: 'identity', identity: rejection };
+  const kill = killIdentity(error);
+  if (kill !== undefined) return { kind: 'identity', identity: kill };
+  if (isIndefiniteSubmitOutcomeError(error)) return { kind: 'indefinite_submit' };
+  const refusal = submitRequestFailure(error);
+  if (refusal !== undefined) return { kind: 'submit_refusal', parsed: parseSubmitRefusal(refusal) };
+  return { kind: 'none', protocol };
+}
+
 /**
  * The closed node error code for a definite `submit_rejected` failure, matching `failureIdentity` precedence so
  * callers never inspect a rejection or kill chain as a node refusal.
  */
 export function submitRejectedNodeError(error: unknown): (typeof SUBMIT_NODE_ERRORS)[number] | undefined {
-  const protocol = errorMessageParts(error)
-    .map(protocolIdentity)
-    .find(identity => identity !== undefined);
-  if (rejectionIdentity(error, protocol) !== undefined) return undefined;
-  if (killIdentity(error) !== undefined) return undefined;
-  if (isIndefiniteSubmitOutcomeError(error)) return undefined;
-  const refusal = submitRequestFailure(error);
-  return refusal === undefined ? undefined : parseSubmitRefusal(refusal).node;
+  const prefix = resolveIdentityPrefix(error);
+  return prefix.kind === 'submit_refusal' ? prefix.parsed.node : undefined;
 }
 
-function submitRefusalIdentity(refusal: { endpoint: string; kind: string }, failure: TransactionFailure): string {
-  const parsed = parseSubmitRefusal(refusal);
+function submitRefusalIdentity(parsed: ParsedSubmitRefusal, failure: TransactionFailure): string {
   const identity = `${coined('submit_rejected')}; endpoint ${parsed.endpoint}; grpc ${parsed.status}; node ${parsed.node}`;
   // Only an expiry has a window to measure the wait against.
   return parsed.node === 'expired'
@@ -1001,37 +1016,41 @@ function priorIdentity(failure: TransactionFailure): string {
   return failureIdentity({ type: failure.type, stage: failure.stage, error: failure.priorError });
 }
 
-function failureIdentity(failure: TransactionFailure): string {
+function resolveFailureIdentity(failure: TransactionFailure): {
+  identity: string;
+  parsedRefusal?: ParsedSubmitRefusal;
+} {
   const { error } = failure;
-  const message = typeof error === 'string' ? error : error instanceof Error ? error.message : '';
-  // Outer link first, so a wrapper's own code keeps precedence over the one its cause carries.
-  const protocol = errorMessageParts(error)
-    .map(protocolIdentity)
-    .find(identity => identity !== undefined);
-  // Ahead of the text arms: a Guardian refusal's message carries the server's own text, which can read as any of them.
-  const rejection = rejectionIdentity(error, protocol);
-  if (rejection !== undefined) return rejection;
-  const kill = killIdentity(error);
-  if (kill !== undefined) return kill;
-  if (isIndefiniteSubmitOutcomeError(error)) {
-    return submitOutcomeIdentity(error, failure.hiddenDuringSubmit, failure.submitLegMs);
+  const prefix = resolveIdentityPrefix(error);
+  if (prefix.kind === 'identity') return { identity: prefix.identity };
+  if (prefix.kind === 'indefinite_submit') {
+    return { identity: submitOutcomeIdentity(error, failure.hiddenDuringSubmit, failure.submitLegMs) };
   }
-  const refusal = submitRequestFailure(error);
-  if (refusal !== undefined) return submitRefusalIdentity(refusal, failure);
-  if (protocol !== undefined) return protocol;
-  if (/advice stack read failed/i.test(message)) return coined('advice_stack_read_failed');
+  if (prefix.kind === 'submit_refusal') {
+    return { identity: submitRefusalIdentity(prefix.parsed, failure), parsedRefusal: prefix.parsed };
+  }
+  if (prefix.protocol !== undefined) return { identity: prefix.protocol };
+  const message = typeof error === 'string' ? error : error instanceof Error ? error.message : '';
+  if (/advice stack read failed/i.test(message)) return { identity: coined('advice_stack_read_failed') };
   if ([...reportedCauseChain(error)].some(isClientTerminatedError) || /WebClient terminated/.test(message)) {
-    return coined('client_terminated');
+    return { identity: coined('client_terminated') };
   }
   if (/failed to execute transaction/i.test(message)) {
-    return `${coined('transaction_execution_failed')}; cause ${executionCause(error)}`;
+    return { identity: `${coined('transaction_execution_failed')}; cause ${executionCause(error)}` };
   }
   const category = classifyError(error);
-  if (category !== 'unknown') return category;
+  if (category !== 'unknown') return { identity: category };
   const identity = `unknown; thrown ${thrownClass(error)}`;
-  return failure.stage === 'submitting'
-    ? `${identity}; ${submitContextIdentity(failure.hiddenDuringSubmit, failure.submitLegMs)}`
-    : identity;
+  return {
+    identity:
+      failure.stage === 'submitting'
+        ? `${identity}; ${submitContextIdentity(failure.hiddenDuringSubmit, failure.submitLegMs)}`
+        : identity
+  };
+}
+
+function failureIdentity(failure: TransactionFailure): string {
+  return resolveFailureIdentity(failure).identity;
 }
 
 // Every value the report's text interpolates, each of which crash scrubbing reads as one non-wordlist word where it
@@ -1222,18 +1241,24 @@ export function reportTransactionFailure(failure: TransactionFailure): void {
         ? ''
         : `; submit crossing ${diagnostic<string>(failure.submitCrossing, SUBMIT_CROSSINGS, 'unavailable')}`;
     let reportedNeverCommittedRule: string | undefined;
-    const identity =
-      reason === undefined
-        ? failureIdentity(failure)
-        : reason === 'never_committed' && failure.neverCommittedRule !== undefined
-          ? `${reason}; rule ${(reportedNeverCommittedRule = diagnostic<string>(failure.neverCommittedRule, NEVER_COMMITTED_RULES, 'other'))}` +
-            (failure.neverCommittedRule !== 'expired' || failure.priorError === undefined
-              ? ''
-              : `; prior ${priorIdentity(failure)}`) +
-            (failure.neverCommittedRule === 'expired'
-              ? `; proof wait ${proofWaitBucket(failure.proofWaitBlocks, failure.expiryWindowBlocks)}`
-              : '')
-          : reason;
+    let parsedRefusal: ParsedSubmitRefusal | undefined;
+    let identity: string;
+    if (reason === undefined) {
+      const resolved = resolveFailureIdentity(failure);
+      identity = resolved.identity;
+      parsedRefusal = resolved.parsedRefusal;
+    } else if (reason === 'never_committed' && failure.neverCommittedRule !== undefined) {
+      identity =
+        `${reason}; rule ${(reportedNeverCommittedRule = diagnostic<string>(failure.neverCommittedRule, NEVER_COMMITTED_RULES, 'other'))}` +
+        (failure.neverCommittedRule !== 'expired' || failure.priorError === undefined
+          ? ''
+          : `; prior ${priorIdentity(failure)}`) +
+        (failure.neverCommittedRule === 'expired'
+          ? `; proof wait ${proofWaitBucket(failure.proofWaitBlocks, failure.expiryWindowBlocks)}`
+          : '');
+    } else {
+      identity = reason;
+    }
     const report = new Error(
       [
         `Transaction ${outcome}: ${operation}; stage ${stage}${signingStep === undefined ? '' : `; signing step ${signingStep}`}; realm ${realm}; proving preference ${proving}; platform ${platform}${claim}${reap}${startup}${queueAge}${queueSighting}${preflightSync}${queueHidden}${submitCrossing}; point ${point}; ${identity}${bridge}`,
@@ -1266,14 +1291,7 @@ export function reportTransactionFailure(failure: TransactionFailure): void {
     annotateGuardianProving(report, snapshotGuardianProving(failure.error));
     if (identity.startsWith('offscreen_aborted_deadline;')) transferOffscreenDeadline(failure.error, report);
     // An unknown outcome's message names these two. A refusal's cannot, or each answer would split its Sentry issue.
-    const refused = identity.startsWith(`${coined('submit_rejected')};`);
-    const parsedRefusal =
-      reason === undefined && refused
-        ? (() => {
-            const refusal = submitRequestFailure(failure.error);
-            return refusal === undefined ? undefined : parseSubmitRefusal(refusal);
-          })()
-        : undefined;
+    const refused = parsedRefusal !== undefined;
     const txGuardianAction =
       operation === 'tx_guardian' && inherited.proposalStep !== 'proposal_create'
         ? TX_GUARDIAN_ACTIONS.find(action => action === type)
