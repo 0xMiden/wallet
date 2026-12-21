@@ -198,6 +198,7 @@ export interface OffscreenCallRequest {
   deadline_ms: number | null;
   endpoints: EndpointState;
   recoveryUsesCedarStore?: boolean;
+  recoveryPinEpoch?: number;
   feeConfig?: OffscreenFeeConfig;
   submitGated?: true;
 }
@@ -271,7 +272,8 @@ export interface OffscreenReloadEndpointsRequest {
   target: typeof OFFSCREEN_TARGET;
   type: typeof OFFSCREEN_RELOAD_ENDPOINTS;
   endpoints: EndpointState;
-  recoveryUsesCedarStore?: boolean;
+  recoveryUsesCedarStore?: boolean | null;
+  recoveryPinEpoch?: number;
 }
 
 /**

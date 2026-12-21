@@ -5442,7 +5442,9 @@ describe('MidenClientProxy - the endpoint state on every offscreen message (#148
     expect(fakeChrome.runtime.sendMessage).toHaveBeenCalledWith({
       target: 'offscreen',
       type: 'OFFSCREEN_RELOAD_ENDPOINTS',
-      endpoints: { override: stored, feeFaucetId: '0xfee' }
+      endpoints: { override: stored, feeFaucetId: '0xfee' },
+      recoveryUsesCedarStore: null,
+      recoveryPinEpoch: 1
     });
   });
 
@@ -5458,7 +5460,9 @@ describe('MidenClientProxy - the endpoint state on every offscreen message (#148
     expect(fakeChrome.runtime.sendMessage).toHaveBeenCalledWith({
       target: 'offscreen',
       type: 'OFFSCREEN_RELOAD_ENDPOINTS',
-      endpoints: { override, feeFaucetId: '0xfee' }
+      endpoints: { override, feeFaucetId: '0xfee' },
+      recoveryUsesCedarStore: null,
+      recoveryPinEpoch: 1
     });
   });
 });
@@ -5499,7 +5503,9 @@ describe('MidenClientProxy — reloadOffscreenEndpointOverrides', () => {
     expect(fakeChrome.runtime.sendMessage).toHaveBeenCalledWith({
       target: 'offscreen',
       type: 'OFFSCREEN_RELOAD_ENDPOINTS',
-      endpoints: { override: null, feeFaucetId: undefined }
+      endpoints: { override: null, feeFaucetId: undefined },
+      recoveryUsesCedarStore: null,
+      recoveryPinEpoch: 1
     });
     // Reuses the document it found — never respawns the realm.
     expect(fakeChrome.offscreen.createDocument).not.toHaveBeenCalled();
@@ -5527,7 +5533,8 @@ describe('MidenClientProxy — reloadOffscreenEndpointOverrides', () => {
       target: 'offscreen',
       type: 'OFFSCREEN_RELOAD_ENDPOINTS',
       endpoints: { override: null, feeFaucetId: undefined },
-      recoveryUsesCedarStore: false
+      recoveryUsesCedarStore: false,
+      recoveryPinEpoch: 1
     });
   });
 

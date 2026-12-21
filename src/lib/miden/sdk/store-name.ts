@@ -105,6 +105,10 @@ export function pinSdkRecoveryStore(rpcUrl: string, usesCedarStore: boolean): vo
   }
 }
 
+export function clearSdkRecoveryStorePin(): void {
+  resolved = undefined;
+}
+
 export function resetSdkStoreNameForTest(): void {
   resolved = undefined;
 }

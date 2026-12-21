@@ -109,6 +109,7 @@ import {
   yieldWasmClientLock
 } from 'lib/miden/sdk/miden-client';
 import {
+  clearSdkRecoveryStorePin,
   MidenClientInterface,
   remoteProver,
   useSdkRecoveryStore,
@@ -291,7 +292,30 @@ setNativeAssetPublisher(async (id, scope) => {
 // `adoptEndpoints` installs it, and a call that carries none is refused rather than
 // run on the build's network.
 let adoptedEndpoints: EndpointState | undefined;
-let adoptedRecoveryStorePin: { rpcUrl: string; usesCedarStore: boolean } | undefined;
+let adoptedRecoveryStorePin: { rpcUrl: string; usesCedarStore: boolean | null; epoch: number } | undefined;
+
+function applyRecoveryStorePin(rpcUrl: string, pin: boolean | null | undefined, epoch: number | undefined): void {
+  if (pin !== true && pin !== false && pin !== null) return;
+  if (epoch !== undefined && adoptedRecoveryStorePin) {
+    if (epoch < adoptedRecoveryStorePin.epoch) return;
+    if (epoch === adoptedRecoveryStorePin.epoch) return;
+  }
+  if (adoptedRecoveryStorePin?.rpcUrl === rpcUrl && adoptedRecoveryStorePin.usesCedarStore === pin) {
+    if (epoch !== undefined) adoptedRecoveryStorePin.epoch = epoch;
+    return;
+  }
+  adoptedRecoveryStorePin = {
+    rpcUrl,
+    usesCedarStore: pin,
+    epoch: epoch ?? adoptedRecoveryStorePin?.epoch ?? 0
+  };
+  if (pin === null) clearSdkRecoveryStorePin();
+  else {
+    // eslint-disable-next-line react-hooks/rules-of-hooks -- SDK store selector, not a React hook
+    useSdkRecoveryStore(rpcUrl, pin);
+  }
+  clientPromise = null;
+}
 
 // Telemetry reported from THIS realm has to be forwarded, and nothing else would
 // do it. `report-operation.ts` sends directly when it is the worker and uses an
@@ -1911,6 +1935,7 @@ async function handleCall(msg: OffscreenCallRequest, sendResponse: (r?: unknown)
       return;
     }
     adoptEndpoints(msg.endpoints);
+    applyRecoveryStorePin(getEffectiveRpcUrl(), msg.recoveryUsesCedarStore, msg.recoveryPinEpoch);
     await stepBeforeSubmit(ensureInit);
     const dispatch = DISPATCH[msg.method];
     if (!dispatch) {
@@ -1970,19 +1995,14 @@ async function handleCall(msg: OffscreenCallRequest, sendResponse: (r?: unknown)
       // the poison hook had already dropped (issue #775). Same reasoning as the
       // ambient op_id below: what matters is the state at EXECUTION start.
       recordProveTiming(`call '${msg.method}' won WASM mutex; getting client`);
-      if (typeof msg.recoveryUsesCedarStore === 'boolean') {
-        const rpcUrl = getEffectiveRpcUrl();
-        if (
-          adoptedRecoveryStorePin?.rpcUrl !== rpcUrl ||
-          adoptedRecoveryStorePin.usesCedarStore !== msg.recoveryUsesCedarStore
-        ) {
-          adoptedRecoveryStorePin = { rpcUrl, usesCedarStore: msg.recoveryUsesCedarStore };
-          clientPromise = null;
-          // eslint-disable-next-line react-hooks/rules-of-hooks -- SDK store selector, not a React hook
-          useSdkRecoveryStore(rpcUrl, msg.recoveryUsesCedarStore);
-        }
-      }
+      const pinBeforeCreate = adoptedRecoveryStorePin;
       const client = await stepBeforeSubmit(getOrCreateClient);
+      if (adoptedRecoveryStorePin !== pinBeforeCreate) {
+        throw new WasmClientPoisonedError(
+          'watchdog',
+          new Error(`recovery store pin changed during client build for ${msg.op_id}`)
+        );
+      }
       const clientFeeScope = cacheScope();
       const clientFeeFaucetId = getEffectiveFeeFaucetId() ?? null;
       // The client build is a parking await inside the hold — its eager genesis fetch
@@ -2242,16 +2262,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           return;
         }
         adoptEndpoints(request.endpoints);
-        if (typeof request.recoveryUsesCedarStore === 'boolean') {
-          const rpcUrl = getEffectiveRpcUrl();
-          if (
-            adoptedRecoveryStorePin?.rpcUrl !== rpcUrl ||
-            adoptedRecoveryStorePin.usesCedarStore !== request.recoveryUsesCedarStore
-          ) {
-            adoptedRecoveryStorePin = { rpcUrl, usesCedarStore: request.recoveryUsesCedarStore };
-            useSdkRecoveryStore(rpcUrl, request.recoveryUsesCedarStore);
-          }
-        }
+        applyRecoveryStorePin(getEffectiveRpcUrl(), request.recoveryUsesCedarStore, request.recoveryPinEpoch);
         // Dropped even when the state did not change: seed removal sends this only to discard the client.
         clientPromise = null;
         const response: OffscreenReloadEndpointsResponse = { ok: true };

@@ -484,7 +484,8 @@ type StageCallback = (stage: ITransactionStage, detail?: StageDetail) => Promise
 const opSignCallbacks = new Map<string, RawSignCallback>();
 const opRecoveryVaults = new Map<string, Vault>();
 let recoveryVaultReader: (() => Vault | null) | undefined;
-let pinnedRecoveryStore: SdkRecoveryStore | undefined;
+let recoveryPinEpoch = 0;
+let pinnedRecoveryStore: { rpcUrl: string; usesCedarStore: boolean; epoch: number } | undefined;
 
 /** Installs the SW vault reader so offscreen ops bind recovery writes to their initiating vault without a store cycle. */
 export function setRecoveryVaultReader(reader: () => Vault | null): void {
@@ -928,7 +929,10 @@ async function dispatchOp(
       deadline_ms: deadlineMs,
       endpoints,
       ...(pinnedRecoveryStore && pinnedRecoveryStore.rpcUrl === getEffectiveRpcUrl()
-        ? { recoveryUsesCedarStore: pinnedRecoveryStore.usesCedarStore }
+        ? {
+            recoveryUsesCedarStore: pinnedRecoveryStore.usesCedarStore,
+            recoveryPinEpoch: pinnedRecoveryStore.epoch
+          }
         : {}),
       ...(isVaultShortfallOffscreenMethod(method)
         ? {
@@ -1162,24 +1166,35 @@ export async function handleOffscreenSubmitGate(msg: OffscreenSubmitGateRequest)
 export async function reloadOffscreenEndpointOverrides(recoveryStore?: SdkRecoveryStore): Promise<boolean> {
   if (!USE_OFFSCREEN_CLIENT || !isOffscreenAvailable()) return false;
   await whenEndpointOverridesLoaded();
-  if (recoveryStore && recoveryStore.rpcUrl !== getEffectiveRpcUrl()) throw new WalletStorageUnavailableError();
-  pinnedRecoveryStore = recoveryStore
-    ? { rpcUrl: recoveryStore.rpcUrl, usesCedarStore: recoveryStore.usesCedarStore }
-    : undefined;
-  if (!(await hasOffscreenDocument())) return false;
+  const rpcUrl = getEffectiveRpcUrl();
+  if (recoveryStore && recoveryStore.rpcUrl !== rpcUrl) throw new WalletStorageUnavailableError();
+  const myEpoch = ++recoveryPinEpoch;
+  const nextPin = recoveryStore ? { rpcUrl, usesCedarStore: recoveryStore.usesCedarStore, epoch: myEpoch } : undefined;
+  if (!(await hasOffscreenDocument())) {
+    if (myEpoch === recoveryPinEpoch) pinnedRecoveryStore = nextPin;
+    return false;
+  }
   const envelope: OffscreenReloadEndpointsRequest = {
     target: OFFSCREEN_TARGET,
     type: OFFSCREEN_RELOAD_ENDPOINTS,
     endpoints: getEndpointState(),
-    ...(recoveryStore ? { recoveryUsesCedarStore: recoveryStore.usesCedarStore } : {})
+    recoveryUsesCedarStore: recoveryStore ? recoveryStore.usesCedarStore : null,
+    recoveryPinEpoch: myEpoch
   };
   try {
     const resp = (await chrome.runtime.sendMessage(envelope)) as OffscreenReloadEndpointsResponse | undefined;
-    if (resp?.ok === true) return true;
+    if (resp?.ok === true) {
+      if (myEpoch === recoveryPinEpoch) pinnedRecoveryStore = nextPin;
+      return true;
+    }
   } catch {
     // Chrome can reap the document between the existence check and the message.
   }
-  if (recoveryStore && (await hasOffscreenDocument())) {
+  if (!(await hasOffscreenDocument())) {
+    if (myEpoch === recoveryPinEpoch) pinnedRecoveryStore = nextPin;
+    return false;
+  }
+  if (recoveryStore) {
     throw new Error('Offscreen SDK did not adopt the wallet recovery store');
   }
   return false;

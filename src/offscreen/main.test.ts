@@ -326,6 +326,7 @@ jest.mock('lib/miden/sdk/miden-client-interface', () => {
       }
     },
     useSdkRecoveryStore: (...args: unknown[]) => g.__off.useSdkRecoveryStore(...args),
+    clearSdkRecoveryStorePin: (...args: unknown[]) => g.__off.clearSdkRecoveryStorePin?.(...args),
     remoteProver: (...a: any[]) => g.__off.remoteProver(...a),
     // Pass-through: the wrapper's own timeout behaviour is covered in
     // miden-client-interface.test.ts. What matters here is only that the pipeline
@@ -8692,5 +8693,68 @@ describe('actual execution producer through offscreen encoder, proxy, cancellati
       verifiedAccounts: 1,
       verifiedNotes: 2
     });
+  });
+
+  it('ignores stale recoveryPinEpoch calls and clears the pin on unpinned reload', async () => {
+    const expectedRpcUrl = 'https://rpc.testnet.miden.io';
+    G.__off.readRecoveryNoteFilesPage = jest.fn(async () => ({ files: [], consumed: [], nextCursor: null }));
+    G.__off.useSdkRecoveryStore = jest.fn();
+    G.__off.clearSdkRecoveryStorePin = jest.fn();
+    await loadModule();
+    const dispatchAndAwait = (method: string, argsB64: string[], op_id: string, extra: Record<string, unknown> = {}) =>
+      new Promise<Record<string, unknown>>(resolve => {
+        capturedListener!(
+          {
+            target: 'offscreen',
+            type: 'OFFSCREEN_CALL',
+            op_id,
+            method,
+            argsB64,
+            deadline_ms: 1000,
+            endpoints: SW_ENDPOINTS,
+            ...extra
+          },
+          {},
+          resp => resolve(resp as Record<string, unknown>)
+        );
+      });
+    const sendReload = (extra: Record<string, unknown>) =>
+      new Promise<Record<string, unknown>>(resolve => {
+        capturedListener!(
+          {
+            target: 'offscreen',
+            type: 'OFFSCREEN_RELOAD_ENDPOINTS',
+            endpoints: SW_ENDPOINTS,
+            ...extra
+          },
+          {},
+          resp => resolve(resp as Record<string, unknown>)
+        );
+      });
+
+    await sendReload({ recoveryUsesCedarStore: true, recoveryPinEpoch: 2 });
+    expect(G.__off.useSdkRecoveryStore).toHaveBeenCalledTimes(1);
+    expect(G.__off.useSdkRecoveryStore).toHaveBeenLastCalledWith(expectedRpcUrl, true);
+
+    const staleCall = await dispatchAndAwait(
+      'listRecoveryNoteFilesPage',
+      [encodeArg(null), encodeArg([]), encodeArg([]), encodeArg([])],
+      'op-stale-epoch',
+      { recoveryUsesCedarStore: false, recoveryPinEpoch: 1 }
+    );
+    expect(staleCall.ok).toBe(true);
+    expect(G.__off.useSdkRecoveryStore).toHaveBeenCalledTimes(1);
+
+    await sendReload({ recoveryUsesCedarStore: null, recoveryPinEpoch: 3 });
+    expect(G.__off.clearSdkRecoveryStorePin).toHaveBeenCalledTimes(1);
+
+    const staleAfterUnpin = await dispatchAndAwait(
+      'listRecoveryNoteFilesPage',
+      [encodeArg(null), encodeArg([]), encodeArg([]), encodeArg([])],
+      'op-stale-after-unpin',
+      { recoveryUsesCedarStore: true, recoveryPinEpoch: 2 }
+    );
+    expect(staleAfterUnpin.ok).toBe(true);
+    expect(G.__off.useSdkRecoveryStore).toHaveBeenCalledTimes(1);
   });
 });

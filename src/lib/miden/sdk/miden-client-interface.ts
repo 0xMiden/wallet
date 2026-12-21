@@ -129,7 +129,7 @@ import {
   readWasmHandle,
   rethrowTrapOrKill
 } from './sdk-error-code';
-import { pinSdkRecoveryStore, sdkStoreNameFor } from './store-name';
+import { clearSdkRecoveryStorePin as clearMainnetStorePin, pinSdkRecoveryStore, sdkStoreNameFor } from './store-name';
 import { readSubmitEvidence } from './submit-evidence';
 import { bindFeeFaucetClientScope, syncAndRecordFeeFaucet } from './sync-and-record-fee-faucet';
 import { awaitTestConsumeAuthorization } from './test-consume-authorization';
@@ -625,6 +625,11 @@ let realmReader: RealmReader | undefined;
 export function useSdkRecoveryStore(rpcUrl: string, usesCedarStore: boolean): void {
   pinSdkRecoveryStore(rpcUrl, usesCedarStore);
   // An in-flight operation can still own the displaced reader.
+  realmReader = undefined;
+}
+
+export function clearSdkRecoveryStorePin(): void {
+  clearMainnetStorePin();
   realmReader = undefined;
 }
 
