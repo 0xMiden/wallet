@@ -264,7 +264,9 @@ export enum MidenMessageType {
   DAppSimulateTransactionRequest = 'MIDEN_DAPP_SIMULATE_TRANSACTION_REQUEST',
   DAppSimulateTransactionResponse = 'MIDEN_DAPP_SIMULATE_TRANSACTION_RESPONSE',
   DAppUnlockConfirmationRequest = 'MIDEN_DAPP_UNLOCK_CONFIRMATION_REQUEST',
-  DAppUnlockConfirmationResponse = 'MIDEN_DAPP_UNLOCK_CONFIRMATION_RESPONSE'
+  DAppUnlockConfirmationResponse = 'MIDEN_DAPP_UNLOCK_CONFIRMATION_RESPONSE',
+  ShieldEnabledRequest = 'MIDEN_SHIELD_ENABLED_REQUEST',
+  ShieldEnabledResponse = 'MIDEN_SHIELD_ENABLED_RESPONSE'
 }
 
 export type MidenRequest =
@@ -281,7 +283,8 @@ export type MidenRequest =
   | MidenDAppImportPrivateNoteConfirmationRequest
   | MidenDAppConsumableNotesConfirmationRequest
   | MidenDAppSimulateTransactionRequest
-  | MidenDAppUnlockConfirmationRequest;
+  | MidenDAppUnlockConfirmationRequest
+  | MidenShieldEnabledRequest;
 
 export type MidenResponse =
   | MidenPageResponse
@@ -297,7 +300,17 @@ export type MidenResponse =
   | MidenDAppImportPrivateNoteConfirmationResponse
   | MidenDAppConsumableNotesConfirmationResponse
   | MidenDAppSimulateTransactionResponse
-  | MidenDAppUnlockConfirmationResponse;
+  | MidenDAppUnlockConfirmationResponse
+  | MidenShieldEnabledResponse;
+
+export interface MidenShieldEnabledRequest extends WalletMessageBase {
+  type: MidenMessageType.ShieldEnabledRequest;
+}
+
+export interface MidenShieldEnabledResponse extends WalletMessageBase {
+  type: MidenMessageType.ShieldEnabledResponse;
+  enabled: boolean;
+}
 
 export interface MidenPageRequest extends WalletMessageBase {
   type: MidenMessageType.PageRequest;

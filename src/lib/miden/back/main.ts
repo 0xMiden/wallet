@@ -48,6 +48,7 @@ import {
   type OffscreenSignRequest,
   type OffscreenTelemetryEvent
 } from 'lib/miden/back/offscreen-codec';
+import { handleShieldWalletRequest, isShieldPagePayload, shieldBackRouter } from 'lib/miden/back/shield-router';
 import { store, toFront } from 'lib/miden/back/store';
 import { doSync, resetSyncBackoffForEndpointChange } from 'lib/miden/back/sync-manager';
 import { startTransactionProcessing, swSignCallback } from 'lib/miden/back/transaction-processor';
@@ -81,6 +82,7 @@ import { isExtension } from 'lib/platform';
 import { parsePlatformAuthCredential, parsePlatformUnlockCommand } from 'lib/platform-auth/protocol';
 import { PLATFORM_RESET_STORAGE_KEY, type PlatformAuthCredential } from 'lib/platform-auth/types';
 import { getBridgeConfigSnapshot, initBridgeConfig, subscribeBridgeConfig } from 'lib/remote-config/runtime';
+import { isBurnerShieldEnabled } from 'lib/remote-config/values';
 import {
   ReportTelemetryEventRequest,
   type SyncData,
@@ -113,6 +115,9 @@ let startupHydrated = false;
 let sidebarHomeInvalidation: ((revokePublishers?: boolean) => void) | undefined;
 let sidebarReadCacheClear: (() => void) | undefined;
 let locksPending = 0;
+const wiredSidePanelDisconnectPorts = new WeakSet<Runtime.Port>();
+let shieldConfigUnsubscribe: (() => void) | null = null;
+let lastShieldEnabled = false;
 
 function parseStoredVaultProof(value: unknown): ReturnType<typeof sidebarVaultProof> {
   if (!value || typeof value !== 'object') return null;
@@ -409,6 +414,10 @@ export async function start() {
   });
   void startupHydration.catch(() => undefined);
   // Registered first so no message is missed; it dispatches only once startupHydration settles.
+  shieldBackRouter.setBroadcast(state => {
+    if (!isBurnerShieldEnabled()) return;
+    intercom.broadcast({ type: WalletMessageType.ShieldTabStateUpdated, state });
+  });
   intercom.onRequest(dispatchWhenHydrated);
   intercom.onNotFound(confirmationRequestNotFound);
   registerOffscreenSignHandler();
@@ -455,7 +464,29 @@ export async function start() {
   // for both through dispatchWhenHydrated; both read storage only and never wait for the network.
   try {
     await loadEndpointOverrides();
-    await initBridgeConfig();
+    const bridgeSnap = await initBridgeConfig();
+    lastShieldEnabled = isBurnerShieldEnabled();
+    if (bridgeSnap?.status === 'ready' && !lastShieldEnabled) {
+      const browser = (await import('webextension-polyfill')).default;
+      const sess = (
+        browser as unknown as { storage?: { session?: { get?(k: string): Promise<Record<string, unknown>> } } }
+      )?.storage?.session;
+      if (sess && typeof sess.get === 'function') {
+        const stored = await sess.get('shield_connected_origins_v1').catch(() => undefined);
+        const list = stored?.shield_connected_origins_v1;
+        if (Array.isArray(list) && list.length > 0) {
+          shieldBackRouter.resetSession({ clearPersistedSession: true });
+        }
+      }
+    }
+    shieldConfigUnsubscribe?.();
+    shieldConfigUnsubscribe = subscribeBridgeConfig(() => {
+      const nextEnabled = isBurnerShieldEnabled();
+      if (lastShieldEnabled && !nextEnabled) {
+        shieldBackRouter.resetSession({ clearPersistedSession: true });
+      }
+      lastShieldEnabled = nextEnabled;
+    });
   } finally {
     hydrated();
   }
@@ -989,6 +1020,18 @@ async function processRequest(req: WalletRequest, _port: Runtime.Port): Promise<
       throw new Error('Untrusted extension page');
     }
   }
+  const shieldRes = await handleShieldWalletRequest(req, {
+    port: _port,
+    onSidePanelOpen: () => {
+      if (_port && typeof intercom.onDisconnect === 'function' && !wiredSidePanelDisconnectPorts.has(_port)) {
+        wiredSidePanelDisconnectPorts.add(_port);
+        intercom.onDisconnect(_port, () => {
+          shieldBackRouter.setSidePanelOpen(false, _port);
+        });
+      }
+    }
+  });
+  if (shieldRes) return shieldRes;
   switch (req?.type) {
     case WalletMessageType.RebuildWalletStorageRequest: {
       const { rebuildWalletStorage } = await import('./storage-recovery');
@@ -1504,6 +1547,11 @@ async function processRequest(req: WalletRequest, _port: Runtime.Port): Promise<
         type: WalletMessageType.PredictionsSignBurnerEvmOpResponse,
         result: await Actions.predictionsSignBurnerEvmOp(req.accountPublicKey, req.burnerIndex, req.request)
       };
+    case MidenMessageType.ShieldEnabledRequest:
+      return {
+        type: MidenMessageType.ShieldEnabledResponse,
+        enabled: isBurnerShieldEnabled()
+      };
     case WalletMessageType.PersistNewHotKeyRequest:
       await Actions.persistNewHotKey(req.newHotPubKey, req.newHotCiphertext);
       return {
@@ -1657,6 +1705,57 @@ async function processRequest(req: WalletRequest, _port: Runtime.Port): Promise<
         sessions
       };
     case MidenMessageType.PageRequest:
+      if (isShieldPagePayload(req.payload)) {
+        if (!isBurnerShieldEnabled()) {
+          return {
+            type: MidenMessageType.PageResponse,
+            payload: { error: { code: 4100, message: 'Burner Shield is disabled' } }
+          };
+        }
+        const dAppEnabledForShield = await Actions.isDAppEnabled();
+        if (!dAppEnabledForShield) {
+          return {
+            type: MidenMessageType.PageResponse,
+            payload: { error: { code: 4100, message: 'dApp connections are disabled in settings' } }
+          };
+        }
+        const senderUrl = _port?.sender?.url ?? (_port?.sender as { origin?: string } | undefined)?.origin;
+        if (!senderUrl) {
+          return {
+            type: MidenMessageType.PageResponse,
+            payload: { error: { code: 4100, message: 'Missing sender origin' } }
+          };
+        }
+        let senderOrigin: string;
+        try {
+          const parsedSenderOrigin = new URL(senderUrl).origin.toLowerCase();
+          if (req.origin && new URL(req.origin).origin.toLowerCase() !== parsedSenderOrigin) {
+            return {
+              type: MidenMessageType.PageResponse,
+              payload: { error: { code: 4100, message: 'Sender origin mismatch' } }
+            };
+          }
+          senderOrigin = parsedSenderOrigin;
+        } catch {
+          return {
+            type: MidenMessageType.PageResponse,
+            payload: { error: { code: 4100, message: 'Invalid sender origin' } }
+          };
+        }
+        try {
+          const resPayload = await shieldBackRouter.handlePageRequest(senderOrigin, req.payload, _port);
+          return {
+            type: MidenMessageType.PageResponse,
+            payload: resPayload ?? null
+          };
+        } catch (err) {
+          const message = err instanceof Error ? err.message : 'Burner Shield request failed';
+          return {
+            type: MidenMessageType.PageResponse,
+            payload: { error: { code: 4900, message } }
+          };
+        }
+      }
       const dAppEnabled = await Actions.isDAppEnabled();
       if (dAppEnabled) {
         if (req.payload === 'PING') {

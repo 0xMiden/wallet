@@ -1704,3 +1704,59 @@ it('retains vault-shortfall diagnostics on wording-only, identity-only, bare-cod
     consumeNoteCount: 'unavailable'
   });
 });
+
+it('emits closed state-conflict, preflight-sync, and tx_guardian subtype fields at the wire boundary', async () => {
+  initCrashReporting();
+  const rawSecret = '0x' + 'ab'.repeat(32);
+  reportTransactionFailure({
+    type: 'replace-hot-key',
+    stage: 'submitting',
+    concurrentActiveTx: 'same_note',
+    recentStateConflict: 'same_account',
+    error: new Error(
+      `failed to submit proven transaction: grpc request failed for submit_proven_transaction: invalid request parameters (transaction conflicts with current state: initial account commitment ${rawSecret} does not match the current commitment ${rawSecret} for account ${ADDRESS})`
+    )
+  });
+  reportTransactionFailure({
+    type: 'switch-guardian',
+    stage: 'syncing',
+    reason: 'queued_expired',
+    lastDeferral: 'preflight_sync_failed',
+    preflightSync: 'threw',
+    preflightSyncErrorClass: 'timeout'
+  });
+  await flushMicrotasks();
+  expect(captured).toHaveLength(2);
+
+  const conflictEvent: Record<string, unknown> = {
+    exception: { values: [{ type: (captured[0] as Error).name, value: (captured[0] as Error).message }] },
+    extra: { walletDiagnostics: { stateConflictKind: `forged-${rawSecret}` } }
+  };
+  scrubEvent(conflictEvent, { originalException: captured[0] });
+  expect(conflictEvent.extra).toEqual({
+    walletDiagnostics: expect.objectContaining({
+      stateConflictKind: 'account_state',
+      concurrentActiveTx: 'same_note',
+      recentStateConflict: 'same_account',
+      securityChange: 'replace-hot-key'
+    })
+  });
+  const conflictWire = JSON.stringify(conflictEvent);
+  expect(conflictWire).not.toContain(rawSecret);
+  expect(conflictWire).not.toContain(ADDRESS);
+  expect(conflictWire).not.toContain('forged-');
+
+  const syncEvent: Record<string, unknown> = {
+    exception: { values: [{ type: (captured[1] as Error).name, value: (captured[1] as Error).message }] },
+    extra: { walletDiagnostics: { preflightSyncErrorClass: `forged-${rawSecret}` } }
+  };
+  scrubEvent(syncEvent, { originalException: captured[1] });
+  expect(syncEvent.extra).toEqual({
+    walletDiagnostics: expect.objectContaining({
+      preflightSync: 'threw',
+      preflightSyncErrorClass: 'timeout',
+      securityChange: 'switch-guardian'
+    })
+  });
+  expect(JSON.stringify(syncEvent)).not.toContain('forged-');
+});

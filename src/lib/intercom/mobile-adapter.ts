@@ -1,6 +1,9 @@
 import * as Actions from 'lib/miden/back/actions';
+import { shieldBackRouter } from 'lib/miden/back/shield-router';
 import { store, toFront } from 'lib/miden/back/store';
 import { onWalletStorageChanged } from 'lib/miden/storage-health';
+import { subscribeBridgeConfig } from 'lib/remote-config/runtime';
+import { isBurnerShieldEnabled } from 'lib/remote-config/values';
 import { WalletMessageType, WalletRequest, WalletResponse } from 'lib/shared/types';
 
 import { processInProcessRequest } from './in-process-request-handler';
@@ -14,6 +17,7 @@ type SubscriptionCallback = (data: any) => void;
 export class MobileIntercomAdapter {
   private initialized = false;
   private subscribers: Set<SubscriptionCallback> = new Set();
+  private shieldConfigUnsubscribe: (() => void) | null = null;
 
   /**
    * Initialize the mobile backend
@@ -38,6 +42,19 @@ export class MobileIntercomAdapter {
     const notifyStateUpdated = () => this.notifySubscribers({ type: WalletMessageType.StateUpdated });
     store.map(toFront).watch(notifyStateUpdated);
     onWalletStorageChanged(notifyStateUpdated);
+    shieldBackRouter.setBroadcast(state => {
+      if (!isBurnerShieldEnabled()) return;
+      this.notifySubscribers({ type: WalletMessageType.ShieldTabStateUpdated, state });
+    });
+    let lastShieldEnabled = isBurnerShieldEnabled();
+    this.shieldConfigUnsubscribe?.();
+    this.shieldConfigUnsubscribe = subscribeBridgeConfig(() => {
+      const nextEnabled = isBurnerShieldEnabled();
+      if (lastShieldEnabled && !nextEnabled) {
+        shieldBackRouter.resetSession({ clearPersistedSession: true });
+      }
+      lastShieldEnabled = nextEnabled;
+    });
 
     this.initialized = true;
     console.log('MobileIntercomAdapter: Backend initialized');

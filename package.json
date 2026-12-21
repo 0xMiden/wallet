@@ -37,7 +37,7 @@
     "store:publish": "node scripts/store-publishing/release-plan.mjs",
     "build:bg": "vite build --config vite.background.config.ts",
     "build:ext": "vite build --config vite.extension.config.ts",
-    "build:cs": "cross-env CS_ENTRY=contentScript vite build --config vite.contentScripts.config.ts && cross-env CS_ENTRY=addToWindow vite build --config vite.contentScripts.config.ts",
+    "build:cs": "cross-env CS_ENTRY=contentScript vite build --config vite.contentScripts.config.ts && cross-env CS_ENTRY=addToWindow vite build --config vite.contentScripts.config.ts && cross-env CS_ENTRY=addShieldToWindow vite build --config vite.contentScripts.config.ts",
     "build:chrome": "rimraf dist/chrome_unpacked && cross-env TARGET_BROWSER=chrome yarn build:bg && cross-env TARGET_BROWSER=chrome yarn build:cs && cross-env TARGET_BROWSER=chrome MANIFEST_VERSION=3 yarn build:ext && node scripts/check-single-sdk-wasm.mjs dist/chrome_unpacked && TARGET_BROWSER=chrome yarn zip",
     "build:firefox": "cross-env TARGET_BROWSER=firefox yarn build:bg && cross-env TARGET_BROWSER=firefox yarn build:cs && cross-env TARGET_BROWSER=firefox MANIFEST_VERSION=2 yarn build:ext && TARGET_BROWSER=firefox yarn zip",
     "build:safari": "cross-env TARGET_BROWSER=safari yarn build:bg && cross-env TARGET_BROWSER=safari yarn build:cs && cross-env TARGET_BROWSER=safari MANIFEST_VERSION=2 yarn build:ext && TARGET_BROWSER=safari yarn zip",

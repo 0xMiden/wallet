@@ -19,6 +19,7 @@ import type {
   StaleProofDiagnostics
 } from 'lib/telemetry/proof-freshness-diagnostics';
 import type { PurchaseBuildReason } from 'lib/telemetry/purchase-build-diagnostics';
+import type { PreflightSyncIpcErrorClass } from 'lib/telemetry/state-conflict-diagnostics';
 import type { TransactionExecutionDiagnostics } from 'lib/telemetry/transaction-execution-diagnostics';
 import type { VaultShortfallDiagnostics } from 'lib/telemetry/vault-shortfall-diagnostics';
 
@@ -241,6 +242,7 @@ export type OffscreenCallResponse =
       errorProofFreshnessUnknown?: ProofFreshnessUnknownDiagnostics;
       errorStaleProof?: StaleProofDiagnostics;
       errorVaultShortfall?: VaultShortfallDiagnostics;
+      errorPreflightSyncErrorClass?: PreflightSyncIpcErrorClass;
       errorTransactionExecution?: TransactionExecutionDiagnostics;
     };
 

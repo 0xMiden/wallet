@@ -1,4 +1,5 @@
 import * as Actions from 'lib/miden/back/actions';
+import { handleShieldWalletRequest } from 'lib/miden/back/shield-router';
 import { startTransactionProcessing } from 'lib/miden/back/transaction-processor';
 import { MidenMessageType } from 'lib/miden/types';
 import { WalletMessageType, WalletRequest, WalletResponse } from 'lib/shared/types';
@@ -611,7 +612,10 @@ export async function processInProcessRequest(req: WalletRequest, label: string)
         syncHeight: await Actions.getClaimPacketSyncHeight()
       };
 
-    default:
+    default: {
+      const shieldRes = await handleShieldWalletRequest(req);
+      if (shieldRes) return shieldRes;
       console.warn(`${label}: Unknown request type`, req?.type);
+    }
   }
 }

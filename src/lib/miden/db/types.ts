@@ -20,6 +20,7 @@ import type {
 } from 'lib/one-click/types';
 import type { AgglayerRecoveryConfig } from 'lib/remote-config/schema';
 import type { GuardianSignatureSwitchTerms } from 'lib/shared/types';
+import type { PreflightSyncErrorClass } from 'lib/telemetry/state-conflict-diagnostics';
 import type {
   ClaimFeeAdmission,
   ConsumeDeferralCause,
@@ -1252,6 +1253,8 @@ export interface ITransaction {
    * which are not reported. Not indexed.
    */
   preflightSync?: 'entered' | 'returned' | 'threw';
+  /** Closed error class when `preflightSync === 'threw'`. Bound to `preflightSyncAt` / `preflightSyncSeq`. Not indexed. */
+  preflightSyncErrorClass?: PreflightSyncErrorClass;
   /** `initiatedAt` the sync step was recorded for. Not reported. */
   preflightSyncAt?: number;
   /** `queuedSeq` the sync step was recorded for, or null when the row had none. Not reported. */

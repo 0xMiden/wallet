@@ -113,6 +113,7 @@ import {
   useSdkRecoveryStore,
   withDelegatedProveTimeout
 } from 'lib/miden/sdk/miden-client-interface';
+import { classifyPreflightSyncError } from 'lib/miden/sdk/preflight-sync-error';
 import { reducePswapLineage } from 'lib/miden/sdk/pswap-lineage';
 import { isPswapReadUnsettledError, readChainTip } from 'lib/miden/sdk/pswap-order-note';
 import {
@@ -1849,7 +1850,8 @@ async function handleCall(msg: OffscreenCallRequest, sendResponse: (r?: unknown)
         ok: false,
         op_id: msg.op_id,
         error: `offscreen call '${msg.method}' carries no network state from the service worker`,
-        errorBeforeSubmit: true
+        errorBeforeSubmit: true,
+        errorPreflightSyncErrorClass: msg.method === 'syncState' ? 'other' : undefined
       });
       return;
     }
@@ -2090,6 +2092,7 @@ async function handleCall(msg: OffscreenCallRequest, sendResponse: (r?: unknown)
         isVaultShortfallOffscreenMethod(msg?.method) && isVaultShortfallErrorValue(err)
           ? snapshotVaultShortfall(err)
           : undefined,
+      errorPreflightSyncErrorClass: msg?.method === 'syncState' ? classifyPreflightSyncError(err) : undefined,
       errorTransactionExecution: snapshotTransactionExecution(err),
       // The error CLASS, for the classifications that key off it rather than off
       // a code — today `WasmClientPoisonedError` from this realm's own lock

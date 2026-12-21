@@ -74,6 +74,17 @@ describe('addToWindow entry module', () => {
     expect(errorSpy).not.toHaveBeenCalled();
   });
 
+  it('does not announce Burner Shield EIP-6963 provider in the default page script', () => {
+    const announceSpy = jest.fn();
+    window.addEventListener('eip6963:announceProvider', announceSpy);
+    try {
+      load();
+      expect(announceSpy).not.toHaveBeenCalled();
+    } finally {
+      window.removeEventListener('eip6963:announceProvider', announceSpy);
+    }
+  });
+
   it('defines midenWallet as a writable property', () => {
     load();
 

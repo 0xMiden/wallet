@@ -8419,4 +8419,63 @@ describe('actual execution producer through offscreen encoder, proxy, cancellati
       }
     }
   );
+
+  it('emits closed errorPreflightSyncErrorClass on syncState failures and omits it on other methods', async () => {
+    await loadModule();
+    const request = (method: string, argsB64: string[], op_id: string) => ({
+      target: 'offscreen',
+      type: 'OFFSCREEN_CALL',
+      op_id,
+      method,
+      argsB64,
+      deadline_ms: 1000,
+      endpoints: SW_ENDPOINTS
+    });
+    const previousSync = G.__off.clientSyncState;
+    const previousGetAccount = G.__off.clientGetAccount;
+    G.__off.clientSyncState = jest.fn(async () => {
+      throw new WebAssembly.RuntimeError('unreachable');
+    });
+    G.__off.clientGetAccount = jest.fn(async () => {
+      throw new WebAssembly.RuntimeError('unreachable');
+    });
+    try {
+      const dispatchAndAwait = (method: string, argsB64: string[], op_id: string) =>
+        new Promise<Record<string, unknown>>(resolve => {
+          capturedListener!(request(method, argsB64, op_id), {}, resp => resolve(resp as Record<string, unknown>));
+        });
+      const syncReply = await dispatchAndAwait('syncState', [], 'op-sync-trap');
+      expect(syncReply).toMatchObject({
+        ok: false,
+        errorName: 'RuntimeError',
+        errorPreflightSyncErrorClass: 'wasm_trap'
+      });
+
+      const readReply = await dispatchAndAwait('getAccount', [encodeArg('acct')], 'op-read-trap');
+      expect(readReply.errorPreflightSyncErrorClass).toBeUndefined();
+
+      const missingEndpointsSync = await new Promise<Record<string, unknown>>(resolve => {
+        capturedListener!(
+          {
+            target: 'offscreen',
+            type: 'OFFSCREEN_CALL',
+            op_id: 'op-sync-no-endpoints',
+            method: 'syncState',
+            argsB64: [],
+            deadline_ms: 1000
+          },
+          {},
+          resp => resolve(resp as Record<string, unknown>)
+        );
+      });
+      expect(missingEndpointsSync).toMatchObject({
+        ok: false,
+        errorBeforeSubmit: true,
+        errorPreflightSyncErrorClass: 'other'
+      });
+    } finally {
+      G.__off.clientSyncState = previousSync;
+      G.__off.clientGetAccount = previousGetAccount;
+    }
+  });
 });
