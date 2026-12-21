@@ -274,6 +274,7 @@ export const updateTransactionStatus = async <K extends keyof ITransaction>(
       entryPoint: failed.consumeEntryPoint,
       lastDeferral: failed.lastDeferral,
       feeAdmission: failed.feeAdmission,
+      feeBalanceUnknownReason: failed.feeBalanceUnknownReason,
       error: failureTextOf(otherValues) ?? failed.rawError ?? failed.error
     });
   }

@@ -44,6 +44,7 @@ import {
   DIAGNOSTIC_STEP_OUTCOMES,
   DIAGNOSTIC_STEPS
 } from './diagnostic-log-contract';
+import { KERNEL_PROGRAM_EVENTS, KERNEL_PROGRAM_SUBCAUSES } from './kernel-program-diagnostics';
 import {
   PROOF_FRESHNESS_ATTEMPTS,
   PROOF_FRESHNESS_ERROR_CLASSES,
@@ -55,6 +56,7 @@ import {
   STALE_PROOF_REEXECUTIONS
 } from './proof-freshness-diagnostics';
 import { PROOF_WAIT_AVAILABILITIES } from './proof-wait-availability-diagnostics';
+import { PROPOSAL_CREATE_APIS, PROPOSAL_CREATE_WIRE_FAMILIES } from './proposal-create-diagnostics';
 import { PURCHASE_BUILD_REASONS } from './purchase-build-diagnostics';
 import {
   RELAY_CONNECTIVITY,
@@ -95,6 +97,12 @@ import {
   GUARDIAN_OUTAGE_REASONS
 } from './ui-producer-diagnostics';
 import { USER_ERROR_IDS, USER_ERROR_SURFACES } from './user-visible-error';
+import {
+  VAULT_SHORTFALL_BALANCE_STATES,
+  VAULT_SHORTFALL_KINDS,
+  VAULT_SHORTFALL_NOTE_COUNTS,
+  VAULT_SHORTFALL_PENDING_SENDS
+} from './vault-shortfall-diagnostics';
 import {
   EXTENSION_VIEW_COUNTS,
   EXTENSION_VIEW_NAMES,
@@ -157,6 +165,12 @@ const FIELDS: ReadonlyArray<readonly [string, readonly string[]]> = [
   ['the stale-proof gate phase', STALE_PROOF_PHASES],
   ['the stale-proof re-executions', STALE_PROOF_REEXECUTIONS],
   ['the stale-proof prove pace', STALE_PROOF_PACES],
+  ['the proposal-creation API', PROPOSAL_CREATE_APIS],
+  ['the proposal-creation error family', PROPOSAL_CREATE_WIRE_FAMILIES],
+  ['the vault-shortfall kind', VAULT_SHORTFALL_KINDS],
+  ['the vault balance state', VAULT_SHORTFALL_BALANCE_STATES],
+  ['whether another unfinished outgoing transaction was queued or in progress', VAULT_SHORTFALL_PENDING_SENDS],
+  ['the consumed note count category', VAULT_SHORTFALL_NOTE_COUNTS],
   ['the preflight-sync error class', PREFLIGHT_SYNC_ERROR_CLASSES],
   ['which check refused it', PROPOSAL_GUARDS],
   ['which security change failed', SECURITY_CHANGE_ACTIONS],
@@ -273,7 +287,9 @@ it.each<[string, readonly string[]]>([
   ['submitLeg', SUBMIT_LEG_BUCKETS],
   ['stateConflictKind', STATE_CONFLICT_KINDS],
   ['concurrentActiveTx', CONCURRENT_ACTIVE_TX_STATES],
-  ['recentStateConflict', RECENT_STATE_CONFLICT_STATES]
+  ['recentStateConflict', RECENT_STATE_CONFLICT_STATES],
+  ['kernelProgramSubcause', KERNEL_PROGRAM_SUBCAUSES],
+  ['kernelProgramEvent', KERNEL_PROGRAM_EVENTS]
 ])('documents the exact closed submit report values for %s', (field, values) => {
   expect(new Set(listedAfter(crashReportPolicy(), field))).toEqual(new Set(values));
 });
@@ -290,6 +306,8 @@ it('sends the closed submit report under names and values the default scrub leav
     'concurrentActiveTx',
     'recentStateConflict',
     'preflightSyncErrorClass',
+    'kernelProgramSubcause',
+    'kernelProgramEvent',
     ...QUEUE_HIDDEN_BUCKETS,
     ...PROOF_WINDOW_BUCKETS,
     ...SUBMIT_HIDDEN_ANSWERS,
@@ -297,7 +315,9 @@ it('sends the closed submit report under names and values the default scrub leav
     ...STATE_CONFLICT_KINDS,
     ...CONCURRENT_ACTIVE_TX_STATES,
     ...RECENT_STATE_CONFLICT_STATES,
-    ...PREFLIGHT_SYNC_ERROR_CLASSES
+    ...PREFLIGHT_SYNC_ERROR_CLASSES,
+    ...KERNEL_PROGRAM_SUBCAUSES,
+    ...KERNEL_PROGRAM_EVENTS
   ];
   expect(sent.filter(text => sensitive.test(text))).toEqual([]);
 });

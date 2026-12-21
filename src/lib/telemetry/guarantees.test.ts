@@ -1159,6 +1159,7 @@ describe('the background service worker never imports the telemetry barrel', () 
       'src/lib/telemetry/diagnostic-log-contract.ts',
       'src/lib/telemetry/diagnostic-log.ts',
       'src/lib/telemetry/guardian-proving-diagnostics.ts',
+      'src/lib/telemetry/kernel-program-diagnostics.ts',
       'src/lib/telemetry/offscreen-deadline-diagnostics.ts',
       'src/lib/telemetry/proof-freshness-diagnostics.ts',
       'src/lib/telemetry/proof-wait-availability-diagnostics.ts',
@@ -1183,6 +1184,7 @@ describe('the background service worker never imports the telemetry barrel', () 
       'src/lib/telemetry/ui-producer-diagnostics.ts',
       'src/lib/telemetry/user-visible-error-contract.ts',
       'src/lib/telemetry/user-visible-error.ts',
+      'src/lib/telemetry/vault-shortfall-diagnostics.ts',
       'src/lib/telemetry/wasm-startup.ts'
     ]);
   });

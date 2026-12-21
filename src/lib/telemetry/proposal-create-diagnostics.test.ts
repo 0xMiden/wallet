@@ -1,5 +1,7 @@
 import {
   observeProposalCreateRejection,
+  PROPOSAL_CREATE_APIS,
+  proposalCreateApiOfType,
   snapshotProposalCreateDiagnostics,
   validateProposalCreateDiagnostics
 } from './proposal-create-diagnostics';
@@ -46,11 +48,42 @@ it.each([
   'sdk_latest_block_header_read',
   'sdk_protocol_config_read',
   'sdk_request_build',
+  'vault_shortfall',
   'unmatched',
   'unreadable'
 ])('accepts the closed wire category %s', family => {
   const pair = { proposalCreateApi: 'consume_notes', proposalCreateFamily: family };
   expect(validateProposalCreateDiagnostics(pair)).toEqual(pair);
+});
+
+it('accepts all closed proposalCreateApi values and maps custom proposal types strictly', () => {
+  expect(PROPOSAL_CREATE_APIS).toEqual([
+    'consume_notes',
+    'send_p2id',
+    'recallable_send',
+    'claim_packet_send',
+    'swap',
+    'custom_proposal'
+  ]);
+  for (const api of PROPOSAL_CREATE_APIS) {
+    expect(
+      validateProposalCreateDiagnostics({ proposalCreateApi: api, proposalCreateFamily: 'vault_shortfall' })
+    ).toEqual({
+      proposalCreateApi: api,
+      proposalCreateFamily: 'vault_shortfall'
+    });
+  }
+  expect(proposalCreateApiOfType('recallable_send')).toBe('recallable_send');
+  expect(proposalCreateApiOfType('claim_packet_send')).toBe('claim_packet_send');
+  expect(proposalCreateApiOfType(' swap ')).toBe('swap');
+  expect(proposalCreateApiOfType('register_name')).toBe('custom_proposal');
+  expect(proposalCreateApiOfType('constructor')).toBe('custom_proposal');
+  const shortfall = new Error('assertion failed with error code: 644413868907058392');
+  observeProposalCreateRejection(shortfall, 'send_p2id');
+  expect(snapshotProposalCreateDiagnostics(shortfall)).toEqual({
+    proposalCreateApi: 'send_p2id',
+    proposalCreateFamily: 'vault_shortfall'
+  });
 });
 
 it('replaces reused root evidence, rejects structural/cause injection and requires the complete closed pair', () => {

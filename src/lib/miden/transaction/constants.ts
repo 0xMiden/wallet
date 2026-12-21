@@ -13,6 +13,7 @@ import { IgnoredInputNotesFeeUnknownError } from 'lib/miden/guardian/tip-executi
 import { CalendarRecallReviewRequiredError } from 'lib/miden/helpers';
 import { safeOwnDiagnosticData } from 'lib/telemetry/closed-root-diagnostics';
 import { snapshotOffscreenDeadline } from 'lib/telemetry/offscreen-deadline-diagnostics';
+import { isVaultShortfallMessage, VAULT_SHORTFALL_CODE } from 'lib/telemetry/vault-shortfall-diagnostics';
 
 import { canAwaitVerdict, isUnresolvedEntry } from './verdict-rules';
 import {
@@ -539,7 +540,7 @@ export function isFeeConversionCommitmentMismatchError(raw: string): boolean {
  * conversion-info code above: the first 8 bytes, little-endian, of blake3 of the
  * message, so matching the code is matching the message.
  */
-export const ERR_VAULT_FUNGIBLE_ASSET_AMOUNT_LESS_THAN_AMOUNT_TO_WITHDRAW_CODE = '644413868907058392';
+export const ERR_VAULT_FUNGIBLE_ASSET_AMOUNT_LESS_THAN_AMOUNT_TO_WITHDRAW_CODE = VAULT_SHORTFALL_CODE;
 
 /**
  * The kernel's generic remove-asset assertion, which says a vault held less of some
@@ -554,10 +555,7 @@ export const ERR_VAULT_FUNGIBLE_ASSET_AMOUNT_LESS_THAN_AMOUNT_TO_WITHDRAW_CODE =
  * — which talked them out of the resync/retry that fixes the stale-state case.
  */
 export function isVaultShortfallError(raw: string): boolean {
-  return (
-    /amount of the asset in the vault is less than the amount to remove/i.test(raw) ||
-    raw.includes(ERR_VAULT_FUNGIBLE_ASSET_AMOUNT_LESS_THAN_AMOUNT_TO_WITHDRAW_CODE)
-  );
+  return isVaultShortfallMessage(raw, Infinity);
 }
 
 /**

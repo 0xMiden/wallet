@@ -21,6 +21,7 @@ import {
 import { resolveTelemetryContext } from './context';
 import { captureCrash } from './crash';
 import { annotateCrash, snapshotCrashDiagnostics } from './crash-diagnostics';
+import { annotateKernelProgram } from './kernel-program-diagnostics';
 import assertions from './protocol-assertions.json';
 import {
   ACCOUNT_AUTH_CODES,
@@ -2826,5 +2827,100 @@ describe('state-conflict, authentication_failed, preflight_sync_failed, and tx_g
       `submission of transaction tx-1 came back without a definite outcome: ${rawRefusal.message}`
     );
     expect(submitRejectedNodeError(indefiniteRefusal)).toBeUndefined();
+  });
+});
+
+describe('kernel-program subcause diagnostics', () => {
+  it.each([
+    [
+      'tx_dapp offscreen',
+      {
+        type: 'execute' as const,
+        stage: 'sending' as const,
+        error: new Error(
+          "Offscreen call 'guardianPipeline' failed: failed to execute transaction: transaction execution failed: failed to execute transaction kernel program:\n  x assertion failed with error message: private dapp secret"
+        )
+      },
+      'tx_dapp',
+      { kernelProgramSubcause: 'assertion_with_message', kernelProgramEvent: 'none' }
+    ],
+    [
+      'tx_send inline',
+      {
+        type: 'send' as const,
+        stage: 'executing' as const,
+        error: new Error(
+          'failed to execute transaction: transaction execution failed: failed to execute transaction kernel program:\n  x operand stack depth 32 exceeds the maximum of 16'
+        )
+      },
+      'tx_send',
+      { kernelProgramSubcause: 'stack_depth_limit', kernelProgramEvent: 'none' }
+    ],
+    [
+      'tx_dapp creating_proposal',
+      {
+        type: 'execute' as const,
+        stage: 'creating-proposal' as const,
+        error: new Error(
+          "failed to execute transaction: transaction execution failed: failed to execute transaction kernel program:\n  x error during processing of event 'miden::protocol::auth::request' (ID: 42)\n  `-> failed to construct transaction summary"
+        )
+      },
+      'tx_dapp',
+      { kernelProgramSubcause: 'event_summary_build', kernelProgramEvent: 'signer_request' }
+    ],
+    [
+      'tx_receive offscreen',
+      {
+        type: 'consume' as const,
+        stage: 'sending' as const,
+        error: new Error(
+          "Offscreen call 'guardianPipeline' failed: failed to execute transaction: transaction execution failed: failed to execute transaction kernel program:\n  x error during processing of event 'miden::protocol::account::before_foreign_load' (ID: 77)\n  `-> failed to get inputs for foreign account 0xdeadbeef from data store at reference block 5"
+        )
+      },
+      'tx_receive',
+      { kernelProgramSubcause: 'event_foreign_account_inputs', kernelProgramEvent: 'account_before_foreign_load' }
+    ]
+  ])(
+    'attaches closed kernel-program diagnostics for %s without mutating the message',
+    (_label, failure, operation, expected) => {
+      jest.mocked(captureCrash).mockClear();
+      reportTransactionFailure(failure);
+      const report = jest.mocked(captureCrash).mock.calls[0]?.[0] as Error;
+      expect(report.message).toContain(`${operation};`);
+      expect(report.message).toContain(
+        '; point pipeline; transaction_execution_failed; cause kernel_program. authentication'
+      );
+      expect(report.message).not.toContain('private dapp secret');
+      expect(report.message).not.toContain('0xdeadbeef');
+      expect(snapshotCrashDiagnostics(report)).toEqual(expected);
+    }
+  );
+
+  it('prefers the root IPC kernel-program annotation and drops forged annotations outside kernel_program', () => {
+    const ipcError = new Error('failed to execute transaction: failed to execute transaction kernel program: unknown');
+    annotateKernelProgram(ipcError, {
+      kernelProgramSubcause: 'event_note_advice',
+      kernelProgramEvent: 'note_before_created'
+    });
+    jest.mocked(captureCrash).mockClear();
+    reportTransactionFailure({ type: 'consume', stage: 'sending', error: ipcError });
+    expect(snapshotCrashDiagnostics(jest.mocked(captureCrash).mock.calls[0]?.[0])).toEqual({
+      kernelProgramSubcause: 'event_note_advice',
+      kernelProgramEvent: 'note_before_created'
+    });
+
+    const nonKernel = new Error('failed to execute transaction: invalid transaction request');
+    annotateKernelProgram(nonKernel, { kernelProgramSubcause: 'divide_by_zero', kernelProgramEvent: 'none' });
+    jest.mocked(captureCrash).mockClear();
+    reportTransactionFailure({ type: 'send', stage: 'executing', error: nonKernel });
+    expect(snapshotCrashDiagnostics(jest.mocked(captureCrash).mock.calls[0]?.[0])).not.toHaveProperty(
+      'kernelProgramSubcause'
+    );
+
+    jest.mocked(captureCrash).mockClear();
+    reportTransactionFailure({ type: 'send', stage: 'executing', reason: 'user_cancelled', error: ipcError });
+    expect(snapshotCrashDiagnostics(jest.mocked(captureCrash).mock.calls[0]?.[0])).not.toHaveProperty(
+      'kernelProgramSubcause'
+    );
   });
 });
