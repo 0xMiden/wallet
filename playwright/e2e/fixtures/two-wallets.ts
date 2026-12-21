@@ -688,6 +688,8 @@ export async function launchWalletInstance(
       () => context
     );
 
+    let captureFinalization: Promise<void> | undefined;
+    let captureError: Error | undefined;
     // Passed to ChromeWalletPage.reopen(): when the browser PROCESS has died (not
     // just the page), relaunch a fresh context on this same userDataDir and swap
     // it in, so the wallet resumes from its on-disk profile. Reassigning the
@@ -701,7 +703,23 @@ export async function launchWalletInstance(
         message: `Wallet ${label} browser process died mid-test; relaunching from on-disk profile to resume`,
         data: { userDataDir }
       });
-      capture?.interrupt('Browser process crashed and relaunched mid-test');
+      if (capture) {
+        const activeCapture = capture;
+        activeCapture.interrupt('Browser process crashed and relaunched mid-test');
+        captureFinalization ??= activeCapture
+          .finish(false)
+          .then(complete => {
+            if (!complete) {
+              captureError = new Error(
+                `Wallet ${label} native trace is incomplete. See browser-latency/${label}/summary.json.`
+              );
+            }
+          })
+          .catch(error => {
+            captureError = error instanceof Error ? error : new Error(String(error));
+          });
+        await captureFinalization;
+      }
       const next = await relaunchContext(userDataDir, extensionPath, attachReownCounts);
       context = next.context;
       launchedContext = next.context;
@@ -753,7 +771,6 @@ export async function launchWalletInstance(
       }
     );
 
-    let captureFinalization: Promise<void> | undefined;
     const abortNativeCapture = (): Promise<void> => {
       if (!capture) return Promise.resolve();
       const activeCapture = capture;
@@ -801,10 +818,15 @@ export async function launchWalletInstance(
         if (wakeTimer) clearTimeout(wakeTimer);
       }
     };
-    const finishNativeCapture = (): Promise<void> => {
-      if (!capture) return Promise.resolve();
+    const finishNativeCapture = async (): Promise<void> => {
+      if (!capture) return;
+      if (captureFinalization) {
+        await captureFinalization;
+        if (captureError) throw captureError;
+        return;
+      }
       const activeCapture = capture;
-      captureFinalization ??= (async () => {
+      captureFinalization = (async () => {
         let finalized = false;
         let closeReason: string | undefined;
         try {
@@ -824,11 +846,15 @@ export async function launchWalletInstance(
           }
         } finally {
           if (!(await activeCapture.finish(finalized, closeReason))) {
-            throw new Error(`Wallet ${label} native trace is incomplete. See browser-latency/${label}/summary.json.`);
+            captureError = new Error(
+              `Wallet ${label} native trace is incomplete. See browser-latency/${label}/summary.json.`
+            );
+            throw captureError;
           }
         }
       })();
-      return captureFinalization;
+      await captureFinalization;
+      if (captureError) throw captureError;
     };
 
     // context/page via getters: relaunch reassigns them, and teardown
@@ -1208,7 +1234,7 @@ export const test = base.extend<TwoWalletFixtures>({
       });
     } else {
       await closeContextQuietly(instance.context, instance.walletPage.page);
-      if (instance.ownsProfile && process.env.E2E_RETAIN_PROFILE !== 'true') {
+      if (!nativeCaptureError && instance.ownsProfile && process.env.E2E_RETAIN_PROFILE !== 'true') {
         fs.rmSync(instance.userDataDir, { recursive: true, force: true });
       }
     }
@@ -1305,7 +1331,7 @@ export const test = base.extend<TwoWalletFixtures>({
       });
     } else {
       await closeContextQuietly(instance.context, instance.walletPage.page);
-      if (instance.ownsProfile && process.env.E2E_RETAIN_PROFILE !== 'true') {
+      if (!nativeCaptureError && instance.ownsProfile && process.env.E2E_RETAIN_PROFILE !== 'true') {
         fs.rmSync(instance.userDataDir, { recursive: true, force: true });
       }
     }

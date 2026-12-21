@@ -188,7 +188,7 @@ export const test = base.extend<MultiDeviceTestFixtures, MultiDeviceWorkerFixtur
       });
     } else {
       await closeContextQuietly(instance.context, instance.walletPage.page);
-      if (instance.ownsProfile && process.env.E2E_RETAIN_PROFILE !== 'true') {
+      if (!nativeCaptureError && instance.ownsProfile && process.env.E2E_RETAIN_PROFILE !== 'true') {
         fs.rmSync(instance.userDataDir, { recursive: true, force: true });
       }
     }
