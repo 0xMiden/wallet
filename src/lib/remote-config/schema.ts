@@ -1,4 +1,6 @@
-import { isRecord } from 'lib/update/guards';
+import type { MidenNameDeployment } from 'lib/miden/name/deployment';
+import type { RewardsRemoteConfig, RewardsRemoteSeasonOverride } from 'lib/rewards/types';
+import { isRecord, isStrictVersion } from 'lib/update/guards';
 import { SUPPORTED_CHAINS } from 'lib/walletconnect/config';
 
 import { evmChainSlug } from './chains';
@@ -51,6 +53,7 @@ export interface GuardianConfig {
   location: string;
   /** The Guardian base URL, without a trailing slash; unique in the list. */
   endpoint: string;
+  falconWalletKeyAckCommitment?: string;
   /** Who runs the operator, in one English sentence: the guardian step shows it under the operator's name. */
   about?: string;
   /** What kind of company runs the operator, in a short English line: the Change provider sheet shows it. */
@@ -205,6 +208,7 @@ export interface BridgeProviders {
 export interface BridgeConfig {
   network: string;
   version: number;
+  midenName?: MidenNameDeployment;
   'bridge-providers': BridgeProviders;
   supportedEvmChains: Record<string, SupportedEvmChainConfig>;
   features: {
@@ -215,7 +219,24 @@ export interface BridgeConfig {
     bridgeOut?: boolean;
     /** Buying Game Coins in Arcade; only there when the document sets it, and `arcade` exists exactly when true. */
     arcadeGcPurchase?: boolean;
+    /**
+     * The encrypted multi-device backup; only there when the document sets it, absent means off, and `backup` exists
+     * exactly when true.
+     */
+    encryptedBackup?: boolean;
+    /** The deposit-address relay; only there when the document sets it, absent means off, and `relay` exists exactly when true. */
+    relayDeposit?: boolean;
     openFullscreen?: boolean;
+    /** Hyperliquid Perps trading enable switch; Close-Only Safe Mode ignores when `perps` endpoints exist. */
+    perps?: boolean;
+    /** Prediction Markets trading enable switch; Close-Only Safe Mode ignores when `predictions` endpoints exist. */
+    predictions?: boolean;
+    /** Actionable Remote Push & Price/Position Alerts service switch; absent means off. */
+    alertsPush?: boolean;
+    /** Private claimable Bread Links / Red Packets toggle. */
+    redPackets?: boolean;
+    /** Browser Burner Shield enable switch; disabled (false) by default when omitted. */
+    burnerShield?: boolean;
   };
   /**
    * Places where a feature must not start. Only the "yes" answers are kept. Absent means no place
@@ -254,9 +275,200 @@ export interface BridgeConfig {
    * exactly when `features.arcadeGcPurchase` is true (`lib/miden/arcade/gc-sale.ts`).
    */
   arcade?: { sale: { seller: string } };
+  /**
+   * The encrypted backup service (`services/wallet-api`). Present exactly when `features.encryptedBackup` is true
+   * (`lib/backup/api-client.ts`).
+   */
+  backup?: BackupConfig;
+  /**
+   * The deposit-address relay. Present exactly when `features.relayDeposit` is true. Read it through
+   * `selectRelayConfig` / `getRelayConfig` (`values.ts`).
+   */
+  relay?: RelayConfig;
+  /**
+   * The Deposit UI that the wallet shows, and whether the user can change it. Only there when the document sets the
+   * section. Read it through `selectDepositModeConfig` / `getDepositModeConfig` (`values.ts`), which give
+   * `DEFAULT_DEPOSIT_MODE_CONFIG` without it.
+   */
+  deposit?: DepositModeConfig;
+  perps?: PerpsConfig;
+  predictions?: PredictionsConfig;
+  /** Actionable Remote Push service (`services/alerts-push`). Active when `features.alertsPush` is true. */
+  alerts?: AlertsPushConfig;
+  updates?: UpdatesConfig;
+  rewards?: RewardsRemoteConfig;
+}
+
+export interface AlertsPushConfig {
+  serviceUrl: string;
+  platforms: Record<PerpsPlatform, boolean>;
+}
+
+export type PerpsPlatform = 'ios' | 'android' | 'extension' | 'desktop';
+export const PERPS_PLATFORMS: readonly PerpsPlatform[] = ['ios', 'android', 'extension', 'desktop'];
+
+export const PREDICTION_VENUES = ['hyperliquid-hip4'] as const;
+export type PredictionVenueId = (typeof PREDICTION_VENUES)[number];
+
+export interface PerpsNearIntentsFundingConfig extends NearIntentsConfig {
+  spotUsdcTokenId?: string;
+}
+
+export interface PredictionsNearIntentsFundingConfig extends NearIntentsConfig {
+  spotUsdcTokenId: string;
+}
+
+export interface PerpsCctpFundingConfig {
+  chainId: number;
+  usdc: EvmAddress;
+  tokenMessengerWithFees: EvmAddress;
+  cctpForwarder: EvmAddress;
+  bridge2: EvmAddress;
+  hyperEvmDomain: number;
+  relay?: RelayConfig;
+}
+
+interface HyperCoreFundingConfig<TNearIntents extends PerpsNearIntentsFundingConfig = PerpsNearIntentsFundingConfig> {
+  nearIntents?: TNearIntents;
+  cctp?: PerpsCctpFundingConfig;
+}
+
+export type PerpsFundingConfig = HyperCoreFundingConfig;
+export type PredictionsFundingConfig = HyperCoreFundingConfig<PredictionsNearIntentsFundingConfig>;
+
+interface HyperCoreConfigBase<TFunding = PerpsFundingConfig> {
+  apiUrl: string;
+  wsBaseUrl: string;
+  isTestnet: boolean;
+  platforms: Record<PerpsPlatform, boolean>;
+  maxBuilderFeeBps: number;
+  builderAddress?: EvmAddress;
+  termsVersion: string;
+  funding?: TFunding;
+}
+
+export interface PerpsConfig extends HyperCoreConfigBase {
+  maxLeverage: number;
+}
+
+export interface PredictionsConfig extends HyperCoreConfigBase<PredictionsFundingConfig> {
+  venue: PredictionVenueId;
+  minOrderNotionalUsd: number;
+}
+
+export const MAX_HARD_UPDATE_BREAKPOINTS = 64;
+
+export interface UpdatesConfig {
+  /**
+   * Strict `major.minor.patch` versions that require a forced upgrade.
+   * Any build strictly behind any listed version is blocked until upgraded.
+   */
+  hardBreakpoints: string[];
+}
+
+/**
+ * The two Deposit UIs: `connect-wallet` connects an external EVM wallet, and `deposit-address` shows a relay deposit
+ * address with no wallet connection.
+ */
+export type DepositMode = 'connect-wallet' | 'deposit-address';
+export const DEPOSIT_MODES: readonly DepositMode[] = ['connect-wallet', 'deposit-address'];
+
+/** The `deposit` section of the document. */
+export interface DepositModeConfig {
+  /** The Deposit UI for a user who did not select one. */
+  defaultMode: DepositMode;
+  /** Whether Advanced Settings shows the setting, and whether the user's choice applies. */
+  userSelectable: boolean;
+}
+
+/** The value of a document with no `deposit` section. */
+export const DEFAULT_DEPOSIT_MODE_CONFIG: DepositModeConfig = Object.freeze({
+  defaultMode: 'connect-wallet',
+  userSelectable: false
+});
+
+export interface BackupConfig {
+  /** The service's base URL: absolute `https:`, without credentials, query, fragment or trailing slash. */
+  baseUrl: string;
+}
+
+/** A 32-byte hash, lowercase. */
+export type Bytes32 = `0x${string}`;
+
+/** The longest EIP-712 domain name and version of the relay's Calibur contract. */
+export const MAX_RELAY_DOMAIN_NAME_LENGTH = 32;
+export const MAX_RELAY_DOMAIN_VERSION_LENGTH = 16;
+
+/** The Calibur contract that a deposit address delegates to under EIP-7702. The wallet signs each batch for it. */
+export interface RelayCaliburConfig {
+  /** The implementation the deposit address delegates to. Never the zero address. */
+  address: EvmAddress;
+  /** The keccak256 of the deployed runtime bytecode. */
+  runtimeHash: Bytes32;
+  /** The EIP-712 domain name and version of the batch signature. */
+  domainName: string;
+  domainVersion: string;
+}
+
+/**
+ * The highest relay fee that the wallet accepts for one batch in `deduct` mode, in micro-dollars (1 USD is 1,000,000).
+ * `l1` applies to the chains of `RELAY_L1_CHAIN_IDS`, and `l2` to every other chain. The limit is a USD value, so it
+ * is the same for every fee token.
+ */
+export interface RelayMaxFee {
+  l1: number;
+  l2: number;
+}
+
+/** The chains that take the `l1` fee limit: Ethereum and its Sepolia testnet. Every other chain takes `l2`. */
+export const RELAY_L1_CHAIN_IDS: ReadonlySet<number> = new Set([1, 11155111]);
+
+/** The fee limits of a document that gives none: 0.50 USD on an L1 chain and 0.05 USD on every other chain. */
+export const DEFAULT_RELAY_MAX_FEE: RelayMaxFee = { l1: 500_000, l2: 50_000 };
+
+/**
+ * The deposit-address relay service (`services/evm-relay`). One set of values applies to every chain of the
+ * document's `supportedEvmChains`: the document names no chain list for the relay. The service tells at run time
+ * whether it serves a chain (`unsupported_chain`).
+ */
+export interface RelayConfig {
+  /** The service's base URL: absolute `https:`, without credentials, query, fragment or trailing slash. */
+  baseUrl: string;
+  /** The account that executes the signed batches, the same on every chain. Never the zero address. */
+  executor: EvmAddress;
+  /** The Calibur contract that the deposit address delegates to, the same on every chain. */
+  calibur: RelayCaliburConfig;
+  /**
+   * The fee limits in micro-dollars. The document gives `maxFee.l1` and `maxFee.l2` as USD decimal strings; a limit
+   * that it does not give is the one of `DEFAULT_RELAY_MAX_FEE`.
+   */
+  maxFee: RelayMaxFee;
+  /**
+   * The fee recipient that the wallet pays in `deduct` mode. Never the zero address. Without it the wallet pays the
+   * `executor`.
+   */
+  feeRecipient?: EvmAddress;
+}
+
+/** The relay values for one EVM chain of the document's `supportedEvmChains` (`selectRelayChain`). */
+export interface RelayChainConfig {
+  /** The key of the chain in the document's `supportedEvmChains`. */
+  key: string;
+  chainId: number;
+  /** The account that executes the signed batches. Never the zero address. */
+  executor: EvmAddress;
+  calibur: RelayCaliburConfig;
+  /** The fee limit of this chain in micro-dollars: `RelayConfig.maxFee.l1` or `RelayConfig.maxFee.l2`. */
+  maxFeeMicroUsd: number;
+  /** `RelayConfig.feeRecipient`. */
+  feeRecipient?: EvmAddress;
 }
 
 const EVM_ADDRESS = /^0x[0-9a-fA-F]{40}$/;
+const BYTES32 = /^0x[0-9a-fA-F]{64}$/;
+const ZERO_EVM_ADDRESS = '0x0000000000000000000000000000000000000000';
+// A USD amount in decimal: at most 6 digits before the point and at most 6 after it, with no sign and no leading zero.
+const USD_AMOUNT = /^(?:0|[1-9][0-9]{0,5})(?:\.[0-9]{1,6})?$/;
 const MIDEN_ACCOUNT_ID = /^0x[0-9a-fA-F]{30}$/;
 // An ERC-20 symbol as an AggLayer or Epoch route keys it: 1 to 11 upper-case ASCII letters or digits. The same rule
 // as the config repo's validator (scripts/validate.mjs).
@@ -277,6 +489,7 @@ const LOCAL_HTTP_HOSTS = ['127.0.0.1', 'localhost'];
 // The `nearIntents` key rules: a Miden asset id, and an origin chain as the 1Click API names its blockchain.
 const NEAR_INTENTS_MIDEN_ASSET_KEY = /^[a-z][a-z0-9-]*$/;
 const NEAR_INTENTS_CHAIN_KEY = /^[a-z][a-z0-9-]{0,31}$/;
+const PLAIN_SEMVER = /^\d+\.\d+\.\d+$/;
 
 // Each check throws on a violation and parseBridgeConfig catches once: one bad known field rejects the document.
 // What this build does not know or cannot complete (a newer chain, route, token or output) is left out instead, so
@@ -323,6 +536,21 @@ function baseUrl(value: unknown, allowLocalHttp: boolean): string {
     return invalid();
   }
   return `${url.origin}${url.pathname.replace(/\/+$/, '')}`;
+}
+
+function wsUrl(value: unknown, allowLocalHttp: boolean): string {
+  if (typeof value !== 'string') return invalid();
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return invalid();
+  }
+  const localWs = allowLocalHttp && url.protocol === 'ws:' && LOCAL_HTTP_HOSTS.includes(url.hostname);
+  if ((url.protocol !== 'wss:' && !localWs) || url.username || url.password || url.search || url.hash) {
+    return invalid();
+  }
+  return `${url.protocol}//${url.host}${url.pathname.replace(/\/+$/, '')}`;
 }
 
 function record(value: unknown): Record<string, unknown> {
@@ -415,7 +643,8 @@ function nearIntents(
   const localE2E = network === 'localnet' && allowOneClickLocalE2E;
   if (network !== 'mainnet' && !localE2E) return undefined;
   const config = record(value);
-  const serviceUrl = baseUrl(config.serviceUrl, localE2E && allowLocalHttp);
+  const allowDevelopmentHttp = process.env.MODE_ENV === 'development' && process.env.MIDEN_E2E_TEST === 'true';
+  const serviceUrl = baseUrl(config.serviceUrl, allowLocalHttp && (localE2E || allowDevelopmentHttp));
   if (localE2E && !LOCAL_HTTP_HOSTS.includes(new URL(serviceUrl).hostname)) return invalid();
   // A document that still names `appFees` is accepted and the list is not read: NEAR sets the fees up on the
   // partner key.
@@ -481,6 +710,285 @@ function readArcade(value: ConfigValue, enabled: boolean): { sale: { seller: str
     typeof candidate === 'string' && MIDEN_ACCOUNT_ID.test(candidate) ? candidate.toLowerCase() : invalid()
   );
   return seller === undefined ? invalid() : { sale: { seller } };
+}
+
+// The backup service's base URL as the config repo's validator accepts it: an absolute https URL with a host and no
+// credentials, query, fragment or trailing slash. The wallet appends its `/v1/...` routes to it.
+function backupBaseUrl(value: ConfigValue): string {
+  if (typeof value !== 'string' || value.endsWith('/') || value.includes('?') || value.includes('#')) return invalid();
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return invalid();
+  }
+  if (url.protocol !== 'https:' || url.hostname === '' || url.username || url.password || url.search || url.hash) {
+    return invalid();
+  }
+  return `${url.origin}${url.pathname === '/' ? '' : url.pathname}`;
+}
+
+/**
+ * The encrypted backup service (the config repo's `readBackup`): the section exists exactly while
+ * `features.encryptedBackup` is on, so a stale URL cannot linger behind a switched-off feature, and names the
+ * service's base URL. A bad section rejects the document.
+ */
+function readBackup(value: ConfigValue, enabled: boolean): BackupConfig | undefined {
+  if (value === undefined) return enabled ? invalid() : undefined;
+  if (!enabled) return invalid();
+  const baseUrl = read(section(value), 'baseUrl', backupBaseUrl);
+  return baseUrl === undefined ? invalid() : { baseUrl };
+}
+
+function bytes32(value: unknown): Bytes32 {
+  if (typeof value !== 'string' || !BYTES32.test(value)) return invalid();
+  return `0x${value.slice(2).toLowerCase()}`;
+}
+
+// An address that receives authority (the executor, the delegation target), so the zero address is refused.
+function nonZeroEvmAddress(value: unknown): EvmAddress {
+  const address = evmAddress(value);
+  return address === ZERO_EVM_ADDRESS ? invalid() : address;
+}
+
+// A USD amount above zero as a decimal string, in micro-dollars: at most 6 digits before the point and at most 6
+// after it, with no sign and no leading zero. A JSON number is refused, as for every other amount of the document.
+function usdMicro(value: unknown): number {
+  if (typeof value !== 'string' || !USD_AMOUNT.test(value)) return invalid();
+  const [whole, fraction = ''] = value.split('.');
+  const micro = Number(whole) * 1_000_000 + Number(fraction.padEnd(6, '0'));
+  return micro > 0 ? micro : invalid();
+}
+
+// The fee limits in USD by chain class. A limit that the section does not give is the default one. Unknown keys are
+// ignored; this includes the token addresses of an older document shape.
+function relayMaxFee(value: unknown): RelayMaxFee {
+  const maxFee = record(value);
+  return {
+    l1: maxFee.l1 === undefined ? DEFAULT_RELAY_MAX_FEE.l1 : usdMicro(maxFee.l1),
+    l2: maxFee.l2 === undefined ? DEFAULT_RELAY_MAX_FEE.l2 : usdMicro(maxFee.l2)
+  };
+}
+
+function relayCalibur(value: unknown): RelayCaliburConfig {
+  const calibur = record(value);
+  return {
+    address: nonZeroEvmAddress(calibur.address),
+    runtimeHash: bytes32(calibur.runtimeHash),
+    domainName: guardianLabel(calibur.domainName, MAX_RELAY_DOMAIN_NAME_LENGTH),
+    domainVersion: guardianLabel(calibur.domainVersion, MAX_RELAY_DOMAIN_VERSION_LENGTH)
+  };
+}
+
+/**
+ * The deposit-address relay (`services/evm-relay`): the section exists exactly while `features.relayDeposit` is on,
+ * so a stale executor or Calibur pin cannot linger behind a switched-off feature. A bad section rejects the document.
+ * One set of values applies to every chain of `supportedEvmChains`. Unknown keys are ignored, as in the other
+ * sections; this includes `chains`, the per-chain list of an older document shape.
+ */
+function parseRelayFields(value: unknown): RelayConfig {
+  const relay = record(value);
+  return {
+    baseUrl: backupBaseUrl(relay.baseUrl),
+    executor: nonZeroEvmAddress(relay.executor),
+    calibur: relayCalibur(relay.calibur),
+    maxFee: relay.maxFee === undefined ? { ...DEFAULT_RELAY_MAX_FEE } : relayMaxFee(relay.maxFee),
+    // The fee recipient receives funds, so the zero address is refused.
+    ...(relay.feeRecipient === undefined ? {} : { feeRecipient: nonZeroEvmAddress(relay.feeRecipient) })
+  };
+}
+
+function depositMode(value: ConfigValue): DepositMode {
+  return DEPOSIT_MODES.find(mode => mode === value) ?? invalid();
+}
+
+/**
+ * The Deposit UI (`deposit`): optional, and both fields are required when the section is there. `userSelectable` is
+ * a strict boolean. Unknown keys are ignored, as in the other sections. A bad section rejects the document.
+ */
+function readDeposit(value: ConfigValue): DepositModeConfig | undefined {
+  if (value === undefined) return undefined;
+  const deposit = record(value);
+  return { defaultMode: depositMode(deposit.defaultMode), userSelectable: requiredBoolean(deposit.userSelectable) };
+}
+
+function readRelay(value: ConfigValue, enabled: boolean): RelayConfig | undefined {
+  if (value === undefined) return enabled ? invalid() : undefined;
+  if (!enabled) return invalid();
+  return parseRelayFields(value);
+}
+
+function readPerpsPlatforms(value: unknown): Record<PerpsPlatform, boolean> {
+  if (value === undefined) return { ios: true, android: true, extension: true, desktop: true };
+  const input = record(value);
+  return {
+    ios: input.ios === undefined ? true : requiredBoolean(input.ios),
+    android: input.android === undefined ? true : requiredBoolean(input.android),
+    extension: input.extension === undefined ? true : requiredBoolean(input.extension),
+    desktop: input.desktop === undefined ? true : requiredBoolean(input.desktop)
+  };
+}
+
+/**
+ * The actionable push-alerts service (`services/alerts-push`): parsed whenever present so ops can flip
+ * `features.alertsPush` off as a kill switch without failing document validation; required when `alertsPush` is true.
+ */
+function readAlerts(value: ConfigValue, enabled: boolean, allowLocalHttp: boolean): AlertsPushConfig | undefined {
+  if (value === undefined) return enabled ? invalid() : undefined;
+  const input = record(value);
+  return {
+    serviceUrl: baseUrl(input.serviceUrl, allowLocalHttp),
+    platforms: readPerpsPlatforms(input.platforms)
+  };
+}
+
+const SPOT_USDC_TOKEN_ID = /^0x[0-9a-fA-F]{32}$/;
+
+function spotUsdcTokenIdHex(value: unknown, required: boolean): string | undefined {
+  if (value === undefined) return required ? invalid() : undefined;
+  if (typeof value !== 'string' || !SPOT_USDC_TOKEN_ID.test(value)) return invalid();
+  return value.toLowerCase();
+}
+
+function readHyperCoreNearIntents(
+  value: unknown,
+  network: string,
+  allowLocalHttp: boolean,
+  allowOneClickLocalE2E: boolean,
+  requireSpotUsdcTokenId: boolean
+): PerpsNearIntentsFundingConfig | undefined {
+  if (value === undefined) return undefined;
+  const localE2E = (network === 'localnet' || network === 'testnet') && allowOneClickLocalE2E;
+  if (network !== 'mainnet' && !localE2E) return undefined;
+  const config = record(value);
+  const serviceUrl = baseUrl(config.serviceUrl, localE2E && allowLocalHttp);
+  if (localE2E && !LOCAL_HTTP_HOSTS.includes(new URL(serviceUrl).hostname)) return invalid();
+  const midenAssets = nearIntentsMidenAssets(config.midenAssets);
+  const chains = nearIntentsChains(config.chains, midenAssets);
+  const spotUsdcTokenId = spotUsdcTokenIdHex(config.spotUsdcTokenId, requireSpotUsdcTokenId);
+  return {
+    serviceUrl,
+    chains,
+    midenAssets,
+    ...(spotUsdcTokenId === undefined ? {} : { spotUsdcTokenId })
+  };
+}
+
+function readPerpsCctp(value: unknown): PerpsCctpFundingConfig | undefined {
+  if (value === undefined) return undefined;
+  const cctp = record(value);
+  if (!isPositiveSafeInteger(cctp.chainId)) return invalid();
+  const relay = cctp.relay === undefined ? undefined : parseRelayFields(cctp.relay);
+  return {
+    chainId: cctp.chainId,
+    usdc: nonZeroEvmAddress(cctp.usdc),
+    tokenMessengerWithFees: nonZeroEvmAddress(cctp.tokenMessengerWithFees),
+    cctpForwarder: nonZeroEvmAddress(cctp.cctpForwarder),
+    bridge2: nonZeroEvmAddress(cctp.bridge2),
+    hyperEvmDomain: domain(cctp.hyperEvmDomain),
+    ...(relay === undefined ? {} : { relay })
+  };
+}
+
+function readHyperCoreBase(
+  input: Record<string, unknown>,
+  allowLocalHttp: boolean
+): Omit<HyperCoreConfigBase, 'funding'> {
+  const maxBuilderFeeBps = input.maxBuilderFeeBps === undefined ? 0 : input.maxBuilderFeeBps;
+  if (!isSafeIntegerInRange(maxBuilderFeeBps, 0, 100)) return invalid();
+  const builderAddress = read(input, 'builderAddress', nonZeroEvmAddress);
+  if (maxBuilderFeeBps > 0 && builderAddress === undefined) return invalid();
+  const termsVersion = plainText(input.termsVersion, 32);
+  return {
+    apiUrl: baseUrl(input.apiUrl, allowLocalHttp),
+    wsBaseUrl: wsUrl(input.wsBaseUrl, allowLocalHttp),
+    isTestnet: input.isTestnet === undefined ? false : requiredBoolean(input.isTestnet),
+    platforms: readPerpsPlatforms(input.platforms),
+    maxBuilderFeeBps,
+    ...(builderAddress === undefined ? {} : { builderAddress }),
+    termsVersion
+  };
+}
+
+function readHyperCoreFunding(
+  value: ConfigValue,
+  network: string,
+  allowLocalHttp: boolean,
+  allowOneClickLocalE2E: boolean,
+  requireSpotUsdcTokenId: boolean
+): PerpsFundingConfig | undefined {
+  if (value === undefined) return undefined;
+  const fundingInput = record(value);
+  const ni = readHyperCoreNearIntents(
+    fundingInput.nearIntents,
+    network,
+    allowLocalHttp,
+    allowOneClickLocalE2E,
+    requireSpotUsdcTokenId
+  );
+  const cctp = readPerpsCctp(fundingInput.cctp);
+  if (ni === undefined && cctp === undefined) return undefined;
+  return {
+    ...(ni === undefined ? {} : { nearIntents: ni }),
+    ...(cctp === undefined ? {} : { cctp })
+  };
+}
+
+function readPerps(
+  value: ConfigValue,
+  enabled: boolean,
+  network: string,
+  allowLocalHttp: boolean,
+  allowOneClickLocalE2E: boolean
+): PerpsConfig | undefined {
+  if (value === undefined) return enabled ? invalid() : undefined;
+  const perps = record(value);
+  const base = readHyperCoreBase(perps, allowLocalHttp);
+  const maxLeverage = perps.maxLeverage === undefined ? 40 : perps.maxLeverage;
+  if (!isSafeIntegerInRange(maxLeverage, 1, 100)) return invalid();
+  const funding = readHyperCoreFunding(perps.funding, network, allowLocalHttp, allowOneClickLocalE2E, false);
+  return {
+    ...base,
+    maxLeverage,
+    ...(funding === undefined ? {} : { funding })
+  };
+}
+
+function readPredictions(
+  value: ConfigValue,
+  enabled: boolean,
+  network: string,
+  allowLocalHttp: boolean,
+  allowOneClickLocalE2E: boolean
+): PredictionsConfig | undefined {
+  if (value === undefined) return enabled ? invalid() : undefined;
+  const predictions = record(value);
+  const base = readHyperCoreBase(predictions, allowLocalHttp);
+  const venue = predictions.venue === undefined ? 'hyperliquid-hip4' : oneOf(PREDICTION_VENUES, predictions.venue);
+  const rawMin = predictions.minOrderNotionalUsd === undefined ? 10 : predictions.minOrderNotionalUsd;
+  if (typeof rawMin !== 'number' || !Number.isFinite(rawMin) || rawMin < 1 || rawMin > 1000) return invalid();
+  const rawFunding = readHyperCoreFunding(predictions.funding, network, allowLocalHttp, allowOneClickLocalE2E, true);
+  let funding: PredictionsFundingConfig | undefined;
+  if (rawFunding !== undefined) {
+    let nearIntents: PredictionsNearIntentsFundingConfig | undefined;
+    if (rawFunding.nearIntents !== undefined) {
+      if (rawFunding.nearIntents.spotUsdcTokenId === undefined) return invalid();
+      nearIntents = {
+        ...rawFunding.nearIntents,
+        spotUsdcTokenId: rawFunding.nearIntents.spotUsdcTokenId
+      };
+    }
+    funding = {
+      ...(nearIntents === undefined ? {} : { nearIntents }),
+      ...(rawFunding.cctp === undefined ? {} : { cctp: rawFunding.cctp })
+    };
+  }
+  return {
+    ...base,
+    venue,
+    minOrderNotionalUsd: rawMin,
+    ...(funding === undefined ? {} : { funding })
+  };
 }
 
 function requiredBoolean(value: ConfigValue): boolean {
@@ -663,6 +1171,13 @@ function guardianLabel(value: unknown, maxLength = MAX_GUARDIAN_LABEL_LENGTH): s
 
 function readGuardian(value: unknown, url: (value: unknown) => string): GuardianConfig {
   if (!isRecord(value)) return invalid();
+  const { falconWalletKeyAckCommitment } = value;
+  if (
+    falconWalletKeyAckCommitment !== undefined &&
+    (typeof falconWalletKeyAckCommitment !== 'string' || !/^0x[0-9a-f]{64}$/.test(falconWalletKeyAckCommitment))
+  ) {
+    return invalid();
+  }
   // Optional: without them the wallet shows its bundled words for the id, else `operatedBy`.
   const about = value.about === undefined ? undefined : guardianLabel(value.about, MAX_GUARDIAN_ABOUT_LENGTH);
   const kind = value.kind === undefined ? undefined : guardianLabel(value.kind, MAX_GUARDIAN_KIND_LENGTH);
@@ -672,6 +1187,7 @@ function readGuardian(value: unknown, url: (value: unknown) => string): Guardian
     operatedBy: guardianLabel(value.operatedBy),
     location: guardianLabel(value.location),
     endpoint: url(value.endpoint),
+    ...(falconWalletKeyAckCommitment === undefined ? {} : { falconWalletKeyAckCommitment }),
     ...(about === undefined ? {} : { about }),
     ...(kind === undefined ? {} : { kind })
   };
@@ -763,6 +1279,57 @@ function readEarn(value: unknown, earnEnabled: boolean, chains: unknown): { vaul
   return { vaults };
 }
 
+function readUpdates(value: unknown): UpdatesConfig | undefined {
+  if (value === undefined) return undefined;
+  if (!isRecord(value)) return invalid();
+  if (value.hardBreakpoints === undefined) return undefined;
+  if (!Array.isArray(value.hardBreakpoints) || value.hardBreakpoints.length > MAX_HARD_UPDATE_BREAKPOINTS) {
+    return invalid();
+  }
+  const hardBreakpoints = value.hardBreakpoints.map(item =>
+    typeof item === 'string' && PLAIN_SEMVER.test(item) && isStrictVersion(item) ? item : invalid()
+  );
+  return { hardBreakpoints: Array.from(new Set(hardBreakpoints)) };
+}
+
+/** Fail-safe parser for optional Seasonal Rewards config; never throws or invalidates BridgeConfig. */
+export function readRewards(value: unknown): RewardsRemoteConfig | undefined {
+  if (!isRecord(value) || typeof value.enabled !== 'boolean') return undefined;
+  const disabledConfig = value.enabled ? undefined : { enabled: false };
+  let season: RewardsRemoteSeasonOverride | undefined;
+  if (value.season !== undefined) {
+    if (!isRecord(value.season)) return disabledConfig;
+    const { id, number: num, startsAt, endsAt } = value.season;
+    if (
+      typeof id !== 'string' ||
+      !id.trim() ||
+      typeof num !== 'number' ||
+      !Number.isInteger(num) ||
+      num < 1 ||
+      typeof startsAt !== 'number' ||
+      !Number.isSafeInteger(startsAt) ||
+      typeof endsAt !== 'number' ||
+      !Number.isSafeInteger(endsAt) ||
+      endsAt <= startsAt
+    ) {
+      return disabledConfig;
+    }
+    season = { id: id.trim(), number: num, startsAt, endsAt };
+  }
+  const obsidianOmitsBuilder =
+    value.obsidianOmitsBuilder === undefined
+      ? undefined
+      : typeof value.obsidianOmitsBuilder === 'boolean'
+        ? value.obsidianOmitsBuilder
+        : undefined;
+  if (value.obsidianOmitsBuilder !== undefined && obsidianOmitsBuilder === undefined) return disabledConfig;
+  return {
+    enabled: value.enabled,
+    ...(season === undefined ? {} : { season }),
+    ...(obsidianOmitsBuilder === undefined ? {} : { obsidianOmitsBuilder })
+  };
+}
+
 function readConfig(
   body: unknown,
   network: string,
@@ -813,6 +1380,32 @@ function readConfig(
   const earnEnabled = featureSwitch(features, 'earn');
   const earn = readEarn(body.earn, earnEnabled, body.supportedEvmChains);
   const arcade = readArcade(body.arcade, featureSwitch(features, 'arcadeGcPurchase'));
+  const backup = readBackup(body.backup, featureSwitch(features, 'encryptedBackup'));
+  const relay = readRelay(body.relay, featureSwitch(features, 'relayDeposit'));
+  const deposit = readDeposit(body.deposit);
+  const perpsEnabled = featureSwitch(features, 'perps');
+  const perps = readPerps(body.perps, perpsEnabled, network, allowLocalHttp, allowOneClickLocalE2E);
+  const predictionsEnabled = featureSwitch(features, 'predictions');
+  const predictions = readPredictions(
+    body.predictions,
+    predictionsEnabled,
+    network,
+    allowLocalHttp,
+    allowOneClickLocalE2E
+  );
+  const alerts = readAlerts(body.alerts, featureSwitch(features, 'alertsPush'), allowLocalHttp);
+  const midenName = read(body, 'midenName', value => {
+    const input = record(value);
+    if (!isSafeIntegerInRange(input.registryCreationBlock, 0, 0xffff_ffff)) return invalid();
+    return {
+      enabled: requiredBoolean(input.enabled),
+      registryAccountIdHex: midenAccountId(input.registryAccountIdHex),
+      paymentFaucetIdHex: midenAccountId(input.paymentFaucetIdHex),
+      registryCreationBlock: input.registryCreationBlock
+    };
+  });
+  const updates = readUpdates(body.updates);
+  const rewards = readRewards(body.rewards);
   return {
     network,
     version,
@@ -834,7 +1427,20 @@ function readConfig(
       earn: earnEnabled,
       nearIntents: featureSwitch(features, 'nearIntents'),
       ...Object.fromEntries(
-        ['fastBridge', 'bridgeIn', 'bridgeOut', 'arcadeGcPurchase', 'openFullscreen']
+        [
+          'fastBridge',
+          'bridgeIn',
+          'bridgeOut',
+          'arcadeGcPurchase',
+          'encryptedBackup',
+          'relayDeposit',
+          'openFullscreen',
+          'perps',
+          'predictions',
+          'alertsPush',
+          'redPackets',
+          'burnerShield'
+        ]
           .filter(name => features[name] !== undefined)
           .map(name => [name, featureSwitch(features, name)])
       )
@@ -846,7 +1452,16 @@ function readConfig(
     ...(guardians === undefined ? {} : { guardians }),
     ...(earn === undefined ? {} : { earn }),
     ...(arcade === undefined ? {} : { arcade }),
-    ...(geo === undefined ? {} : { geo })
+    ...(backup === undefined ? {} : { backup }),
+    ...(relay === undefined ? {} : { relay }),
+    ...(deposit === undefined ? {} : { deposit }),
+    ...(perps === undefined ? {} : { perps }),
+    ...(predictions === undefined ? {} : { predictions }),
+    ...(alerts === undefined ? {} : { alerts }),
+    ...(midenName === undefined ? {} : { midenName }),
+    ...(geo === undefined ? {} : { geo }),
+    ...(updates === undefined ? {} : { updates }),
+    ...(rewards === undefined ? {} : { rewards })
   };
 }
 

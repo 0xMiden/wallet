@@ -81,6 +81,45 @@ export function subscribeOnboardingFinishing(listener: () => void): () => void {
 export const useOnboardingFinishing = () =>
   useSyncExternalStore(subscribeOnboardingFinishing, isOnboardingFinishing, isOnboardingFinishing);
 
+const PASSKEY_HANDOFF_BUDGET_MS = 3 * 60_000;
+const passkeyListeners = new Set<() => void>();
+let passkeyHandoff: { password: string; expiresAt: number; timer: ReturnType<typeof setTimeout> } | undefined;
+
+function subscribeOnboardingPasskey(listener: () => void) {
+  passkeyListeners.add(listener);
+  return () => passkeyListeners.delete(listener);
+}
+
+const hasOnboardingPasskeyPassword = () => passkeyHandoff !== undefined;
+
+export const useOnboardingPasskeyAvailable = () =>
+  useSyncExternalStore(subscribeOnboardingPasskey, hasOnboardingPasskeyPassword, () => false);
+
+export function clearOnboardingPasskeyPassword() {
+  if (!passkeyHandoff) return;
+  clearTimeout(passkeyHandoff.timer);
+  passkeyHandoff = undefined;
+  window.removeEventListener('pagehide', clearOnboardingPasskeyPassword);
+  passkeyListeners.forEach(listener => listener());
+}
+
+export function takeOnboardingPasskeyPassword() {
+  const pending = passkeyHandoff;
+  clearOnboardingPasskeyPassword();
+  return pending && Date.now() < pending.expiresAt ? pending.password : undefined;
+}
+
+function stageOnboardingPasskeyPassword(password: string) {
+  clearOnboardingPasskeyPassword();
+  passkeyHandoff = {
+    password,
+    expiresAt: Date.now() + PASSKEY_HANDOFF_BUDGET_MS,
+    timer: setTimeout(clearOnboardingPasskeyPassword, PASSKEY_HANDOFF_BUDGET_MS)
+  };
+  window.addEventListener('pagehide', clearOnboardingPasskeyPassword);
+  passkeyListeners.forEach(listener => listener());
+}
+
 /**
  * How a holder navigates on, called before it releases its mark. The release notifies a useSyncExternalStore
  * subscription, a sync-lane update, while woozie's location update is default-lane, so when both fire in one task React
@@ -89,6 +128,13 @@ export const useOnboardingFinishing = () =>
  * passes one of Welcome's hash steps: Welcome's in-flight hash guard leaves the attempt's own navigation alone only
  * because every target leaves Welcome's route.
  */
-export function navigateOnFromOnboarding(to: string): void {
-  flushSync(() => navigate(to));
+export function navigateOnFromOnboarding(to: string, passkeyPassword?: string): void {
+  flushSync(() => {
+    navigate(to);
+    if (passkeyPassword && (to === '/finish-side-panel' || to === '/help-improve-wallet')) {
+      stageOnboardingPasskeyPassword(passkeyPassword);
+    } else {
+      clearOnboardingPasskeyPassword();
+    }
+  });
 }

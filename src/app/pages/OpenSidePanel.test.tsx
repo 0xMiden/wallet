@@ -6,6 +6,7 @@ import { act } from 'react-dom/test-utils';
 import { I18nextProvider, initReactI18next } from 'react-i18next';
 
 import { closeOnboardingTab, openSidePanelToWallet } from 'lib/extension/side-panel-handoff';
+import { createPlatformCredential } from 'lib/platform-auth/webauthn';
 import { navigate } from 'lib/woozie';
 
 import OpenSidePanel from './OpenSidePanel';
@@ -26,8 +27,25 @@ import en from '../../../public/_locales/en/en.json';
 // `mock`-prefixed so jest's hoisted mock factory may reference it.
 let mockReady = true;
 let mockPasskeyAvailable = false;
+let mockStagedPassword: string | undefined;
+const mockPlatformUnlock = jest.fn();
+const mockRefresh = jest.fn();
 jest.mock('app/hooks/usePlatformUnlock', () => ({
-  usePlatformUnlock: () => ({ state: { available: mockPasskeyAvailable, hasPassword: true, credential: null } })
+  usePlatformUnlock: () => ({
+    state: { available: mockPasskeyAvailable, hasPassword: true, credential: null },
+    refresh: mockRefresh
+  })
+}));
+jest.mock('app/onboarding-finish', () => ({
+  useOnboardingPasskeyAvailable: () => Boolean(mockStagedPassword),
+  takeOnboardingPasskeyPassword: () => {
+    const password = mockStagedPassword;
+    mockStagedPassword = undefined;
+    return password;
+  },
+  clearOnboardingPasskeyPassword: () => {
+    mockStagedPassword = undefined;
+  }
 }));
 jest.mock('app/templates/PasskeyUnlockSettings', () => ({
   __esModule: true,
@@ -45,8 +63,8 @@ jest.mock('app/icons/v2', () => ({
 
 jest.mock('components/Button', () => ({
   ButtonVariant: { Secondary: 'secondary' },
-  Button: ({ title, onClick }: { title: string; onClick?: () => void }) => (
-    <button type="button" onClick={onClick}>
+  Button: ({ title, onClick, className }: { title: string; onClick?: () => void; className?: string }) => (
+    <button type="button" onClick={onClick} className={className}>
       {title}
     </button>
   )
@@ -58,8 +76,10 @@ jest.mock('lib/extension/side-panel-handoff', () => ({
 }));
 
 jest.mock('lib/miden/front', () => ({
-  useMidenContext: () => ({ ready: mockReady })
+  useMidenContext: () => ({ ready: mockReady, platformUnlock: mockPlatformUnlock })
 }));
+
+jest.mock('lib/platform-auth/webauthn', () => ({ createPlatformCredential: jest.fn() }));
 
 jest.mock('lib/woozie', () => ({
   navigate: jest.fn()
@@ -68,6 +88,7 @@ jest.mock('lib/woozie', () => ({
 const mockOpenSidePanel = openSidePanelToWallet as jest.Mock;
 const mockCloseTab = closeOnboardingTab as jest.Mock;
 const mockNavigate = navigate as jest.Mock;
+const mockCreate = jest.mocked(createPlatformCredential);
 
 describe('OpenSidePanel', () => {
   let testRoot: ReturnType<typeof createRoot> | null = null;
@@ -85,9 +106,13 @@ describe('OpenSidePanel', () => {
   beforeEach(async () => {
     mockReady = true;
     mockPasskeyAvailable = false;
+    mockStagedPassword = undefined;
     mockOpenSidePanel.mockReset();
     mockCloseTab.mockReset();
     mockNavigate.mockReset();
+    mockCreate.mockReset();
+    mockPlatformUnlock.mockReset();
+    mockRefresh.mockReset().mockResolvedValue(undefined);
 
     testI18n = i18n.createInstance();
     await testI18n.use(initReactI18next).init({
@@ -98,14 +123,81 @@ describe('OpenSidePanel', () => {
     });
   });
 
-  it('offers optional passkey enrollment on the ready onboarding screen', async () => {
+  it('enrolls directly from the wallet-ready button using the staged password and native PRF', async () => {
     mockPasskeyAvailable = true;
+    const password = 'fixture onboarding password';
+    mockStagedPassword = password;
+    const enrollmentId = 'A'.repeat(43);
+    const credential = { credentialId: 'BQYHCA', prfSalt: 'B'.repeat(43), backupEligible: true };
+    const prfSecret = 'C'.repeat(43);
+    mockPlatformUnlock
+      .mockResolvedValueOnce({ action: 'begin', enrollmentId })
+      .mockResolvedValueOnce({ action: 'track' })
+      .mockResolvedValueOnce({ action: 'commit' });
+    mockCreate.mockImplementation(async onCreated => {
+      await onCreated(credential.credentialId, credential.prfSalt, credential.backupEligible);
+      return { credentialId: credential.credentialId, prfSecret };
+    });
+
     await render();
-    const button = Array.from(testContainer!.querySelectorAll('button')).find(b => b.textContent === en.passkeyEnable);
+    expect(mockCreate).not.toHaveBeenCalled();
+    const button = buttonWithTitle(en.passkeyEnable);
     expect(button).toBeDefined();
     await act(async () => button?.click());
-    expect(testContainer!.querySelector('[data-testid="passkey-setup-form"]')).not.toBeNull();
+
+    expect(mockCreate).toHaveBeenCalledTimes(1);
+    expect(mockPlatformUnlock.mock.calls).toEqual([
+      [{ action: 'begin', expectedCredentialId: null }],
+      [{ action: 'track', enrollmentId, credential }],
+      [{ action: 'commit', enrollmentId, password, prfSecret }]
+    ]);
+    expect(testContainer!.querySelector('[data-testid="passkey-setup-form"], input[type="password"]')).toBeNull();
     expect(mockOpenSidePanel).not.toHaveBeenCalled();
+  });
+
+  it('gives Open wallet and Enable passkey unlock the same full-width class', async () => {
+    mockPasskeyAvailable = true;
+    mockStagedPassword = 'fixture onboarding password';
+    await render();
+
+    expect(buttonWithTitle(en.openWallet)).toHaveClass('max-w-none');
+    expect(buttonWithTitle(en.passkeyEnable)).toHaveClass('max-w-none');
+  });
+
+  it('omits passkey enrollment when there is no staged onboarding password', async () => {
+    mockPasskeyAvailable = true;
+    await render();
+
+    expect(buttonWithTitle(en.openWallet)).toBeDefined();
+    expect(buttonWithTitle(en.passkeyEnable)).toBeUndefined();
+  });
+
+  it('abandons enrollment if the onboarding password expires during the native prompt', async () => {
+    mockPasskeyAvailable = true;
+    mockStagedPassword = 'fixture onboarding password';
+    const enrollmentId = 'A'.repeat(43);
+    mockPlatformUnlock
+      .mockResolvedValueOnce({ action: 'begin', enrollmentId })
+      .mockResolvedValueOnce({ action: 'track' })
+      .mockResolvedValueOnce({ action: 'abandon' });
+    let approve = () => {};
+    const nativePrompt = new Promise<void>(resolve => {
+      approve = resolve;
+    });
+    mockCreate.mockImplementation(async onCreated => {
+      await nativePrompt;
+      await onCreated('BQYHCA', 'B'.repeat(43), true);
+      return { credentialId: 'BQYHCA', prfSecret: 'C'.repeat(43) };
+    });
+
+    await render();
+    await act(async () => buttonWithTitle(en.passkeyEnable)?.click());
+    expect(mockCreate).toHaveBeenCalledTimes(1);
+    mockStagedPassword = undefined;
+    await act(async () => approve());
+
+    expect(mockPlatformUnlock.mock.calls.map(([request]) => request.action)).toEqual(['begin', 'track', 'abandon']);
+    expect(testContainer!.textContent).toContain(en.passkeyOnboardingSetupFailed);
   });
 
   afterEach(async () => {
@@ -132,6 +224,9 @@ describe('OpenSidePanel', () => {
       );
     });
   };
+
+  const buttonWithTitle = (title: string) =>
+    Array.from(testContainer!.querySelectorAll('button')).find(button => button.textContent === title);
 
   const clickOpenWallet = async () => {
     const button = testContainer!.querySelector('button');

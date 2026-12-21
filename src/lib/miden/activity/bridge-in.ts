@@ -1,12 +1,14 @@
 import { isHash } from 'viem';
 
 import { AGGLAYER_BRIDGE_NOTE_SOURCE_SYMBOL } from 'lib/agglayer/constant';
+import { signalTransactionCompleted } from 'lib/backup/adopt-signal';
 import { routeMatchesRecovery } from 'lib/bridge/core/routes';
 import { bridgeOperationOf, findAdmittedBridgeOperation, hasBridgeOperation } from 'lib/bridge/operation';
 import { effectiveWithdrawAttemptId, intentKey, matchesEarnWithdrawIntent } from 'lib/epoch/intent-key';
 import { readEpochIntentStatus } from 'lib/epoch/intent-status';
 import * as Repo from 'lib/miden/repo';
 import { accountRefToSdk, sameWalletAccountId } from 'lib/miden/sdk/helpers';
+import { normalizedCommitment } from 'lib/miden/sdk/note-details-commitment';
 import { getNativeAssetId } from 'lib/miden-chain/native-asset';
 import type { BridgeToken } from 'lib/remote-config/derive';
 import { type BridgeConfigSnapshot, getBridgeConfigSnapshot, initBridgeConfig } from 'lib/remote-config/runtime';
@@ -18,7 +20,7 @@ import {
 } from 'lib/remote-config/values';
 import { DEFAULT_CHAIN_ID } from 'lib/walletconnect/config';
 
-import { withinDeliveryWindow } from './bridge-receive-window';
+import { isAttestedReady, withinDeliveryWindow } from './bridge-receive-window';
 import { compareAccountIds } from './utils';
 import {
   IBridgeInInfo,
@@ -123,12 +125,17 @@ export async function applyBridgeInToConsumeRow(consumeId: string, info: IBridge
   await Repo.transactions.where({ id: consumeId }).modify(tx => {
     if (tx.type !== 'consume' || tx.status !== ITransactionStatus.Completed || tx.restoredFromBackup) return;
     tx.extraInputs = { ...(tx.extraInputs ?? {}), bridgeIn: info };
+    delete tx.backupBridgeReceipt;
     tx.displayMessage = 'Bridged from EVM';
     delivered = { amount: tx.amount, faucetId: tx.faucetId, transactionId: tx.transactionId };
     applied = true;
   });
   if (!applied) throw new Error('Bridge receipt requires a completed local consume');
-  await settleLinkedRows(info, delivered);
+  try {
+    await settleLinkedRows(info, delivered);
+  } finally {
+    signalTransactionCompleted();
+  }
 }
 
 /**
@@ -507,8 +514,37 @@ export async function takeAgglayerBridgeInInfo(args: {
 }
 
 /** A tracker the reconciler timed out after Circle attested its deposit, so its mint can still come. */
-function isAttestedTimeout(inputs: IBridgedReceiveExtraInputs): boolean {
+export function isAttestedTimeout(inputs: IBridgedReceiveExtraInputs): boolean {
   return inputs.phase === 'failed' && inputs.readyAt !== undefined && inputs.error === BRIDGE_DELIVERY_TIMED_OUT;
+}
+
+/**
+ * Whether a USDCx deposit can take a mint of `amount`, for `cutoffSec` the earliest start an open week can have. The
+ * one filter of the mint pairing (`takeUsdcxBridgeInInfo`) and of a deposit's claim failure (`bridge-in-claim.ts`).
+ */
+export function isUsdcxMintCandidate(tx: ITransaction, accountId: string, amount: bigint, cutoffSec: number): boolean {
+  if (tx.type !== 'bridged-receive' || !compareAccountIds(tx.accountId, accountId)) return false;
+  // A restored tracker must not adopt a genuine incoming note, as for an AggLayer delivery.
+  if (tx.restoredFromBackup) return false;
+  const inputs: IBridgedReceiveExtraInputs | undefined = tx.extraInputs;
+  if (inputs?.provider !== 'usdcx' || inputs.evmTxHash === undefined || tx.amount !== amount) return false;
+  // A deposit with a recorded attestation takes its mint at any age. The reconciler keeps such a `ready` row open
+  // past its window while its minted note remains assigned to it, so a retry that succeeds later must still find
+  // the row.
+  if (isAttestedTimeout(inputs) || isAttestedReady(inputs)) return true;
+  return inputs.phase !== 'received' && inputs.phase !== 'failed' && withinDeliveryWindow(tx, inputs, cutoffSec);
+}
+
+/** The order in which `takeUsdcxBridgeInInfo` assigns a mint: attested, delivering, then timed out. */
+export function usdcxMintRank(tx: ITransaction): number {
+  switch (tx.extraInputs?.phase) {
+    case 'ready':
+      return 0;
+    case 'failed':
+      return 2;
+    default:
+      return 1;
+  }
 }
 
 /**
@@ -518,46 +554,58 @@ function isAttestedTimeout(inputs: IBridgedReceiveExtraInputs): boolean {
  * of the same account and the same amount, which xReserve mints 1:1. The rows are read
  * first, so a consume with no open USDCx deposit never waits for the native asset id.
  * An open row is one the reconciler still tracks, which a deposit attested or executed
- * after its first week still is. A row that timed out after Circle attested it still takes
- * a late mint, at any age, but only after every open row: its deposit was proven, so its
- * mint can still come.
+ * after its first week still is. A `ready` row with its attestation time on record takes
+ * its mint at any age (`isAttestedReady`): the reconciler keeps it open past its window
+ * while the claim of its note fails. A row that
+ * timed out after Circle attested it still takes a late mint, at any age, but only after
+ * every open row: its deposit was proven, so its mint can still come.
+ * A consume's adoption passes its note and consume ids, so the note takes the deposit that the failure display
+ * assigns it, never the deposit of another note whose claim still fails.
  */
 export async function takeUsdcxBridgeInInfo(args: {
   accountId: string;
   senderAccountId: string;
   faucetId: string;
   amount: bigint;
+  noteId?: string;
+  consumeId?: string;
 }): Promise<IBridgeInInfo | undefined> {
   const cutoffSec = Math.floor((Date.now() - BRIDGE_RECEIVE_MAX_AGE_MS) / 1000);
   const matches = await Repo.transactions
     .where('type')
     .equals('bridged-receive')
-    .filter(tx => {
-      if (tx.type !== 'bridged-receive' || !compareAccountIds(tx.accountId, args.accountId)) return false;
-      // A restored tracker must not adopt a genuine incoming note, as for an AggLayer delivery.
-      if (tx.restoredFromBackup) return false;
-      const inputs: IBridgedReceiveExtraInputs | undefined = tx.extraInputs;
-      if (inputs?.provider !== 'usdcx' || inputs.evmTxHash === undefined || tx.amount !== args.amount) return false;
-      if (isAttestedTimeout(inputs)) return true;
-      return inputs.phase !== 'received' && inputs.phase !== 'failed' && withinDeliveryWindow(tx, inputs, cutoffSec);
-    })
+    .filter(tx => isUsdcxMintCandidate(tx, args.accountId, args.amount, cutoffSec))
     .toArray();
   // The mint follows Circle's attestation of the deposit, so a row whose deposit is attested (`ready`) is the
   // one this note belongs to; a row still `delivering` is a fallback for a mint the watcher has not caught up
   // with. Among equals the oldest wins. Age alone paired a note with an older deposit that was never executed
   // and left the attested one at "Pending".
-  const rank = (tx: ITransaction): number => {
-    if (tx.extraInputs?.phase === 'ready') return 0;
-    return tx.extraInputs?.phase === 'failed' ? 2 : 1;
-  };
-  matches.sort((a, b) => rank(a) - rank(b) || a.initiatedAt - b.initiatedAt);
-  const match = matches[0];
-  if (!match) return undefined;
-
+  matches.sort((a, b) => usdcxMintRank(a) - usdcxMintRank(b) || a.initiatedAt - b.initiatedAt);
+  if (matches.length === 0) return undefined;
   const usdcxFaucetId = await getNativeAssetId();
   if (!sameWalletAccountId(args.senderAccountId, usdcxFaucetId) || !sameWalletAccountId(args.faucetId, usdcxFaucetId)) {
     return undefined;
   }
+  let match = matches[0];
+  // The failure display assigns each note whose claim failed or runs again to one deposit (`assignUsdcxMintNotes`).
+  // A completed note takes its own deposit; a note with no assignment takes the first deposit no other note is
+  // assigned to, so a mint never lands in the deposit of a note whose claim still fails. With every deposit assigned,
+  // it takes the first, as before.
+  if (args.noteId !== undefined && args.consumeId !== undefined) {
+    const { readUsdcxMintAssignment } = await import('./bridge-in-claim');
+    const assignment = await readUsdcxMintAssignment(args.accountId, args.amount, args.consumeId);
+    const assignedToNote = assignment.get(args.noteId);
+    if (assignedToNote && matches.some(row => row.id === assignedToNote.id)) {
+      match = assignedToNote;
+    } else {
+      const assignedToOther = new Set(
+        [...assignment].filter(([noteId]) => noteId !== args.noteId).map(([, row]) => row.id)
+      );
+      match = matches.find(row => !assignedToOther.has(row.id)) ?? matches[0];
+    }
+  }
+  if (!match) return undefined;
+
   const inputs: IBridgedReceiveExtraInputs = match.extraInputs;
   return {
     provider: 'usdcx',
@@ -596,13 +644,24 @@ function claimedSeveral(noteIds: readonly string[] | undefined, notes: readonly 
   return notes === undefined || notes.length > 1 || (noteIds?.length ?? notes.length) > 1;
 }
 
-async function takeDeliveryInfo(accountId: string, note: AdoptableNote): Promise<IBridgeInInfo | undefined> {
+async function takeDeliveryInfo(
+  accountId: string,
+  consumeId: string,
+  note: AdoptableNote
+): Promise<IBridgeInInfo | undefined> {
   const { senderAddress, faucetId, amount } = note;
   // A note missing a pairing fact can only be a registry delivery, which the registry pass pairs by id.
   if (!senderAddress || !faucetId || amount === undefined) return undefined;
   return (
     (await takeAgglayerBridgeInInfo({ accountId, senderAccountId: senderAddress, amount })) ??
-    (await takeUsdcxBridgeInInfo({ accountId, senderAccountId: senderAddress, faucetId, amount }))
+    (await takeUsdcxBridgeInInfo({
+      accountId,
+      senderAccountId: senderAddress,
+      faucetId,
+      amount,
+      noteId: note.id,
+      consumeId
+    }))
   );
 }
 
@@ -681,7 +740,7 @@ export async function adoptBridgeDeliveries(consumeId: string, notes: readonly A
       );
       if (registry || !single) return;
       // A note the USDCx faucet minted for an xReserve deposit is otherwise an ordinary faucet receive.
-      const info = await takeDeliveryInfo(consume.accountId, single);
+      const info = await takeDeliveryInfo(consume.accountId, consumeId, single);
       if (info) await applyBridgeInToConsumeRow(consumeId, { ...info, midenNoteId: single.id });
       return;
     }
@@ -694,7 +753,7 @@ export async function adoptBridgeDeliveries(consumeId: string, notes: readonly A
     // A batch's per-faucet total is no single delivery's amount, and native USDCx mints are auto-claimed together.
     for (const note of open) {
       if (tried.has(noteIdKey(note.id))) continue;
-      const info = await takeDeliveryInfo(consume.accountId, note);
+      const info = await takeDeliveryInfo(consume.accountId, consumeId, note);
       if (!info?.bridgeReceiveTxId || note.amount === undefined) continue;
       const { updateBridgedReceivePhase } = await import('../transaction/complete');
       await updateBridgedReceivePhase(
@@ -848,29 +907,73 @@ export async function findPendingBridgeInByEarnWithdrawTxId(
   return intent ? { intentNonce: intent.intentNonce, userAddress: intent.userAddress } : undefined;
 }
 
+async function restoredDeliveryConsumeIds(transactions: ITransaction[]): Promise<Set<string>> {
+  const consumes = transactions.flatMap(tx => {
+    if (
+      tx.type !== 'consume' ||
+      tx.status !== ITransactionStatus.Completed ||
+      (!tx.restoredFromBackup && !tx.backupBridgeReceipt)
+    )
+      return [];
+    const notes = new Set(
+      [...(tx.noteIds ?? []), ...(tx.inputNoteIds ?? []), tx.noteId]
+        .filter((id): id is string => Boolean(id))
+        .map(normalizedCommitment)
+    );
+    const [noteId] = notes;
+    return notes.size === 1 && noteId ? [{ tx, noteId }] : [];
+  });
+  if (consumes.length === 0) return new Set();
+
+  const deliveries = await Promise.all(
+    ['earn-withdraw', 'bridged-receive'].map(type =>
+      Repo.transactions
+        .where('type')
+        .equals(type)
+        .filter(row => row.status === ITransactionStatus.Completed && row.extraInputs?.phase === 'received')
+        .toArray()
+    )
+  );
+  const suppressed = new Set<string>();
+  for (const row of deliveries.flat()) {
+    const deliveryId = row.extraInputs?.midenNoteId;
+    if (typeof deliveryId !== 'string' || !deliveryId) continue;
+    const deliveryNote = normalizedCommitment(deliveryId);
+    for (const { tx, noteId } of consumes) {
+      if (deliveryNote === noteId && sameWalletAccountId(row.accountId, tx.accountId)) suppressed.add(tx.id);
+    }
+  }
+  return suppressed;
+}
+
 /** Return consumes represented by a current linked primary, retaining prior-attempt receipts in history. */
 export async function suppressedLinkedConsumeIds(transactions: ITransaction[]): Promise<Set<string>> {
   const linked = transactions.flatMap(tx => {
     if (tx.type !== 'consume') return [];
-    const id: string | undefined =
-      tx.extraInputs?.swapOrderTxId ??
-      tx.extraInputs?.bridgeIn?.earnWithdrawTxId ??
-      tx.extraInputs?.bridgeIn?.bridgeReceiveTxId;
+    const info: IBridgeInInfo | undefined = tx.extraInputs?.bridgeIn ?? tx.backupBridgeReceipt?.bridgeIn;
+    const id: string | undefined = tx.extraInputs?.swapOrderTxId ?? info?.earnWithdrawTxId ?? info?.bridgeReceiveTxId;
     return id ? [{ tx, id }] : [];
   });
-  if (linked.length === 0) return new Set();
-  const rows = await Repo.transactions
-    .where('id')
-    .anyOf([...new Set(linked.map(({ id }) => id))])
-    .toArray();
+  const [suppressed, rows] = await Promise.all([
+    restoredDeliveryConsumeIds(transactions),
+    linked.length
+      ? Repo.transactions
+          .where('id')
+          .anyOf([...new Set(linked.map(({ id }) => id))])
+          .toArray()
+      : []
+  ]);
   const primaries = new Map(rows.map(row => [row.id, row]));
-  const suppressed = new Set<string>();
   for (const { tx, id } of linked) {
     const row = primaries.get(id);
-    if (!row) continue;
+    if (
+      !row ||
+      ((tx.restoredFromBackup || tx.backupBridgeReceipt) && !sameWalletAccountId(row.accountId, tx.accountId))
+    )
+      continue;
     if (row.type === 'earn-withdraw') {
       const inputs: IEarnWithdrawExtraInputs | undefined = row.extraInputs;
-      const info: IBridgeInInfo | undefined = tx.extraInputs?.bridgeIn;
+      const info: IBridgeInInfo | undefined = tx.extraInputs?.bridgeIn ?? tx.backupBridgeReceipt?.bridgeIn;
       const owner = info?.intentOwner ?? inputs?.evmOwner;
       if (
         inputs?.phase === 'failed' ||

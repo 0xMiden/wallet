@@ -1,5 +1,6 @@
 import React from 'react';
 
+import { Address, MidenClient } from '@miden-sdk/miden-sdk/lazy';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 import {
@@ -8,12 +9,19 @@ import {
   TEST_MIDEN_USDC_FAUCET as MIDEN_USDC_FAUCET
 } from 'lib/epoch/testing/bridge-config';
 import type { GuardianNoteRecoveryProgress } from 'lib/guardian-note-recovery-progress';
+import { _resetCanonicalWalletAccountIdsForTest } from 'lib/miden/sdk/helpers';
 import { TEST_TOKEN_IUSDT } from 'lib/miden/swap/testing/registry';
 import { _setSwapTokensForTest } from 'lib/miden/swap/tokens';
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import { resetActivityReadState } from 'lib/settings/activity-read';
 import { ACTIVITY_READ_STORAGE_KEY } from 'lib/settings/constants';
 
+import type { ActivityCounterpartyName } from './activityGroups';
+import {
+  ACTIVITY_COUNTERPARTY_HEX,
+  ACTIVITY_COUNTERPARTY_PUBLIC_KEY,
+  mockActivityCounterpartyDecode
+} from './activityGroupTestFixtures';
 import { ActivityPendingHistory } from './ActivityPendingHistory';
 import type { ActivityFilter } from './History';
 import type { PendingActivityItem } from './PendingActivityCard';
@@ -144,9 +152,12 @@ jest.mock('lib/i18n/numbers', () => ({
 // Every fixture note is 1 TOK (1000000 at 6 decimals) from the Earn collateral faucet, priced under
 // USDC at $2, so the row's total is $2 per LISTED transfer - the arithmetic the assertions below count on.
 const mockTokenPrices = { USDC: { price: 2, priceChange24h: 0 }, ETH: { price: 1, priceChange24h: 0 } };
+const mockContacts: Array<{ address: string; name: string }> = [];
+const mockWalletState = { tokenPrices: mockTokenPrices, settings: { contacts: mockContacts }, accounts: [] };
 jest.mock('lib/store', () => ({
-  useWalletStore: (select: (state: { tokenPrices: unknown }) => unknown) => select({ tokenPrices: mockTokenPrices })
+  useWalletStore: (select: (state: typeof mockWalletState) => unknown) => select(mockWalletState)
 }));
+jest.unmock('utils/string');
 const mockHistoryRenders: Array<{
   pendingItems: PendingActivityItem[];
   drawnPendingItems?: PendingActivityItem[];
@@ -154,6 +165,7 @@ const mockHistoryRenders: Array<{
   filter?: string;
   hideLoadingSpinner?: boolean;
   deferInitialLoad?: boolean;
+  counterpartyNameOf?: ActivityCounterpartyName;
 }> = [];
 jest.mock('./History', () => ({
   __esModule: true,
@@ -164,7 +176,8 @@ jest.mock('./History', () => ({
     filter,
     onLoadingChange,
     hideLoadingSpinner,
-    deferInitialLoad
+    deferInitialLoad,
+    counterpartyNameOf
   }: {
     pendingItems: PendingActivityItem[];
     drawnPendingItems?: PendingActivityItem[];
@@ -173,6 +186,7 @@ jest.mock('./History', () => ({
     filter?: string;
     hideLoadingSpinner?: boolean;
     deferInitialLoad?: boolean;
+    counterpartyNameOf?: ActivityCounterpartyName;
   }) => {
     jest.requireActual<typeof import('react')>('react').useEffect(() => {
       onLoadingChange(mockState.isLoadingHistory);
@@ -183,7 +197,8 @@ jest.mock('./History', () => ({
       renderPendingItem,
       filter,
       hideLoadingSpinner,
-      deferInitialLoad
+      deferInitialLoad,
+      counterpartyNameOf
     });
     return (
       <div data-testid="timeline">
@@ -222,6 +237,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   mockCannotPayFee.mockReturnValue(false);
   mockPathname = '/history';
+  mockContacts.length = 0;
   mockItems.forEach(item => {
     item.status = 'pending';
   });
@@ -415,6 +431,40 @@ it('does not hide a transfer claimed while the decline dialog was open', async (
   rerender(<ActivityPendingHistory search="" filter="all" />);
   await act(async () => answer(true));
   expect(mockHide).not.toHaveBeenCalled();
+});
+
+it('supplies saved contact names to ordinary Activity history rows', () => {
+  const address = 'mtst1qqqqqqqqqqqqqqqqqqqqqqqqqqqqaaaa';
+  mockContacts.push({ address, name: 'Saved Alice' });
+
+  render(<ActivityPendingHistory search="Saved Alice" filter="all" />);
+
+  expect(mockHistoryRenders.at(-1)?.counterpartyNameOf?.(address)).toBe('Saved Alice');
+});
+
+it('shows the saved sender name on a verified dApp claim in Pending Activity', () => {
+  const senderAddress = 'mtst1qqqqqqqqqqqqqqqqqqqqqqqqqqqqaaaa';
+  mockContacts.push({ address: senderAddress, name: 'Saved Alice' });
+  const [first] = mockItems;
+  if (!first) throw new Error('Missing note fixture');
+  const claim: PendingActivityItem = {
+    ...first,
+    note: { ...first.note, senderAddress, isBeingClaimed: true },
+    status: 'claiming',
+    txId: 'claim-tx',
+    initiatingDappOrigin: 'https://verified.example'
+  };
+  mockState.items = [claim];
+
+  const { rerender } = render(<ActivityPendingHistory search="" filter="pending" />);
+  expect(screen.getByTestId('pending-activity-row-subtitle')).toHaveTextContent('from: Saved Alice');
+
+  rerender(<ActivityPendingHistory search="Saved Alice" filter="pending" />);
+  expect(screen.getByTestId('pending-activity-row-subtitle')).toHaveTextContent('from: Saved Alice');
+
+  mockState.items = [{ ...claim, initiatingDappOrigin: undefined }];
+  rerender(<ActivityPendingHistory search="" filter="pending" />);
+  expect(screen.getByTestId('pending-activity-row-subtitle')).toHaveTextContent('from: mtst1qqq…aaaa');
 });
 
 it('hands History a claiming note a search hides, so its consume row stays hidden, without drawing its card', () => {
@@ -883,5 +933,108 @@ describe('user-visible pending-history errors', () => {
       jest.advanceTimersByTime(2000);
     });
     expect(mockReportUserVisibleError.mock.calls).toEqual([]);
+  });
+
+  it('rebuilds counterpartyNameOf with canonical hex keys after SDK WASM becomes ready', async () => {
+    const decode = jest.mocked(Address.fromBech32);
+    const restoreDecoder = mockActivityCounterpartyDecode(Address.fromBech32);
+    const originalDecode = decode.getMockImplementation()!;
+    let wasmReady = false;
+    let resolveReady!: () => void;
+    const readyPromise = new Promise<void>(r => {
+      resolveReady = r;
+    });
+    decode.mockImplementation(((addr: string) => {
+      if (!wasmReady) throw new Error('WASM not ready');
+      return originalDecode(addr);
+    }) as typeof Address.fromBech32);
+    const readySpy = jest.spyOn(MidenClient, 'ready').mockImplementation(() => readyPromise);
+    try {
+      _resetCanonicalWalletAccountIdsForTest();
+      mockContacts.push({ address: ACTIVITY_COUNTERPARTY_PUBLIC_KEY, name: 'Alice' });
+      render(<ActivityPendingHistory search="" filter="pending" />);
+      expect(mockHistoryRenders.at(-1)?.counterpartyNameOf?.(ACTIVITY_COUNTERPARTY_HEX)).toBeUndefined();
+
+      await act(async () => {
+        wasmReady = true;
+        resolveReady();
+        await readyPromise;
+      });
+
+      await waitFor(() =>
+        expect(mockHistoryRenders.at(-1)?.counterpartyNameOf?.(ACTIVITY_COUNTERPARTY_HEX)).toBe('Alice')
+      );
+    } finally {
+      mockContacts.length = 0;
+      readySpy.mockRestore();
+      restoreDecoder();
+      _resetCanonicalWalletAccountIdsForTest();
+    }
+  });
+});
+
+describe('peer swap payback hold in Pending Activity (#2665)', () => {
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  it('lists the held peer swap payback with disabled Accept and excludes it from Accept All', () => {
+    jest.useFakeTimers();
+    jest.setSystemTime(1_800_000_000_000);
+    const peerPaybackHoldUntil = Math.floor(Date.now() / 1000) + 300;
+    const [heldPeer, claimable] = mockItems;
+    if (!heldPeer || !claimable) throw new Error('Missing note fixtures');
+
+    mockState.items = [{ ...heldPeer, peerPaybackHoldUntil }, claimable];
+
+    render(<ActivityPendingHistory search="" filter="pending" />);
+
+    const card = screen.getByTestId('timeline').querySelector('[data-pending-note-id="first"]');
+    if (!(card instanceof HTMLElement)) throw new Error('Missing held peer payback card');
+    expect(within(card).getByTestId('pending-activity-peer-payback-hold')).toBeInTheDocument();
+    expect(within(card).getByRole('button', { name: 'activityAcceptTransfer' })).toBeDisabled();
+    expect(screen.getByText('activityPendingWaiting:1')).toBeInTheDocument();
+    expect(screen.getByTestId('pending-row-total')).toHaveTextContent('$2.00');
+
+    fireEvent.click(screen.getByRole('button', { name: 'acceptAll' }));
+    expect(mockAcceptMany.mock.calls[0]?.[0].map((note: { id: string }) => note.id)).toEqual(['second']);
+  });
+
+  it('hides Accept All while every waiting transfer is on a peer swap payback hold', () => {
+    jest.useFakeTimers();
+    jest.setSystemTime(1_800_000_000_000);
+    const peerPaybackHoldUntil = Math.floor(Date.now() / 1000) + 300;
+    const [heldPeer] = mockItems;
+    if (!heldPeer) throw new Error('Missing note fixture');
+
+    mockState.items = [{ ...heldPeer, peerPaybackHoldUntil }];
+
+    render(<ActivityPendingHistory search="" filter="pending" />);
+
+    const card = screen.getByTestId('timeline').querySelector('[data-pending-note-id="first"]');
+    if (!(card instanceof HTMLElement)) throw new Error('Missing held peer payback card');
+    expect(within(card).getByTestId('pending-activity-peer-payback-hold')).toBeInTheDocument();
+    expect(within(card).getByRole('button', { name: 'activityAcceptTransfer' })).toBeDisabled();
+    expect(screen.queryByRole('button', { name: 'acceptAll' })).toBeNull();
+  });
+
+  it('keeps Guardian-held transfers counted in waiting summary while excluding peer swap payback holds', () => {
+    jest.useFakeTimers();
+    jest.setSystemTime(1_800_000_000_000);
+    const holdUntil = Math.floor(Date.now() / 1000) + 300;
+    const [heldPeer, guardianHeld, hiddenNote] = mockItems;
+    if (!heldPeer || !guardianHeld || !hiddenNote) throw new Error('Missing note fixtures');
+
+    mockHidden.ids = new Set([hiddenNote.note.id]);
+    mockState.items = [
+      { ...heldPeer, peerPaybackHoldUntil: holdUntil },
+      { ...guardianHeld, status: 'failed', holdUntil },
+      hiddenNote
+    ];
+
+    render(<ActivityPendingHistory search="" filter="pending" />);
+
+    expect(screen.getByText('activityPendingWaitingHidden:1:1')).toBeInTheDocument();
+    expect(screen.getByTestId('pending-row-total')).toHaveTextContent('$2.00');
   });
 });

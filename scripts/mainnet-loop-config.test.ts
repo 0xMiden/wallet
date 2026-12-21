@@ -2,6 +2,11 @@
 import { canonicalMainnetLoopFaucet, qualifyMainnetLoopConfig } from '../playwright/e2e/helpers/mainnet-loop-config';
 import { parseBridgeConfig } from '../src/lib/remote-config/schema';
 
+const HYPERCORE_SPOT_USDC_TOKEN_ID = '0x6d1e7cde53ba9467b783cb7c530ce054';
+const HYPERCORE_SPOT_USDC_ASSET_ID = `1cs_v1:hypercore:hip1:${HYPERCORE_SPOT_USDC_TOKEN_ID}`;
+const HYPERLIQUID_MAINNET_API_URL = 'https://api.hyperliquid.xyz';
+const HYPERLIQUID_MAINNET_WS_URL = 'wss://api.hyperliquid.xyz/ws';
+
 const native = 'mm1arnfum9xuwwlrvgvrefejwvlavn3vk24';
 const hex = '0xe69e6ca6e39df1b10c1e5399399feb';
 const usdc = '0xaf88d065e77c8cc2239327c5edb3a432268e5831';
@@ -82,14 +87,15 @@ describe('nightly-only mainnet NEAR configuration', () => {
       expect(() => qualifyMainnetLoopConfig(unsafe, catalog(), tokens())).toThrow();
     }
   );
-  it('keeps a published HTTPS provider and ignores the retired swap.oneClick section', () => {
+  it('keeps the nightly on the direct provider when the published wallet uses a browser proxy', () => {
     const published = {
       ...document(),
       swap: { etaUrl: 'https://solver.example', oneClick: { serviceUrl: 'http://insecure.example' } },
       nearIntents: { serviceUrl: 'https://proxy.example' }
     };
     const snapshot = parseBridgeConfig(qualifyMainnetLoopConfig(published, catalog(), tokens()), 'mainnet');
-    expect(snapshot?.nearIntents?.serviceUrl).toBe('https://proxy.example');
+    expect(snapshot?.nearIntents?.serviceUrl).toBe('https://1click.chaindefuser.com');
+    expect(published.nearIntents.serviceUrl).toBe('https://proxy.example');
   });
   it('writes no fee fields: fees are set up on the partner key', () => {
     const snapshot = qualifyMainnetLoopConfig(document(), catalog(), tokens());
@@ -198,5 +204,50 @@ describe('nightly-only mainnet NEAR configuration', () => {
     expect(() =>
       qualifyMainnetLoopConfig(document(), [catalog()[0], { ...catalog()[1], decimals: 18 }], tokens())
     ).toThrow();
+  });
+  const hyperCoreCatalog = () => [
+    ...catalog(),
+    {
+      assetId: HYPERCORE_SPOT_USDC_ASSET_ID,
+      blockchain: 'hypercore',
+      symbol: 'USDC',
+      decimals: 8,
+      contractAddress: HYPERCORE_SPOT_USDC_TOKEN_ID
+    }
+  ];
+
+  it('preserves published Markets routes and policy in the nightly snapshot', () => {
+    const funding = {
+      nearIntents: { serviceUrl: 'https://published-proxy.example', spotUsdcTokenId: HYPERCORE_SPOT_USDC_TOKEN_ID }
+    };
+    const venue = {
+      apiUrl: HYPERLIQUID_MAINNET_API_URL,
+      wsBaseUrl: HYPERLIQUID_MAINNET_WS_URL,
+      isTestnet: false,
+      platforms: { extension: true, ios: false },
+      termsVersion: '7',
+      funding
+    };
+    const published = {
+      ...document(),
+      features: { bridgeIn: true, perps: true, predictions: false },
+      perps: { ...venue, maxLeverage: 25 },
+      predictions: { ...venue, venue: 'hyperliquid-hip4', minOrderNotionalUsd: 11 },
+      geo: { perps: { restrictedCountries: ['US'] }, predictions: { restrictedCountries: ['CA'] } }
+    };
+    const snapshot = qualifyMainnetLoopConfig(published, hyperCoreCatalog(), tokens());
+    expect(snapshot).toEqual({
+      ...published,
+      features: { ...published.features, nearIntents: true },
+      nearIntents: expect.anything()
+    });
+  });
+
+  it('preserves published Markets omissions even with HyperCore USDC in the catalog', () => {
+    const snapshot = qualifyMainnetLoopConfig(document(), hyperCoreCatalog(), tokens());
+    expect(snapshot).not.toHaveProperty('perps');
+    expect(snapshot).not.toHaveProperty('predictions');
+    expect(snapshot).not.toHaveProperty('features.perps');
+    expect(snapshot).not.toHaveProperty('features.predictions');
   });
 });

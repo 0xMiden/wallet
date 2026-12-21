@@ -19,7 +19,7 @@ import { Pill } from 'components/ui/Pill';
 import { TextField } from 'components/ui/TextField';
 import { amountExceedsTokenDecimals, stringToBigInt } from 'lib/i18n/numbers';
 import { useAccount } from 'lib/miden/front';
-import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
+import { getEffectiveNetworkName, getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
 import { isValidNearIntentsRefundAddress } from 'lib/one-click/address';
 import { requestOneClickQuote } from 'lib/one-click/client';
 import { persistNearIntentsDeposit } from 'lib/one-click/tracking';
@@ -38,7 +38,7 @@ import { arrivalMinutes, formatQuoteUsd, formatRate } from './format';
 import { isPreviewRefundAddress, previewRefundAddress } from './preview-refund';
 import { ReceiveTokenDrawer } from './ReceiveTokenDrawer';
 import { SendTokenDrawer } from './SendTokenDrawer';
-import { nearIntentsQuoteExpired, useNearIntentsQuote } from './useNearIntentsQuote';
+import { nearIntentsQuoteExpired, quoteFailureCategory, useNearIntentsQuote } from './useNearIntentsQuote';
 
 /** The life of a quote request: the deadline that the wallet asks 1Click for. */
 export const QUOTE_LIFETIME_MS = 5 * 60_000;
@@ -89,8 +89,31 @@ export const NearIntentsForm: React.FC<NearIntentsFormProps> = ({ config, catalo
   const [submitting, setSubmitting] = useState(false);
   const [submitFailed, setSubmitFailed] = useState(false);
   const [previewDeadline, setPreviewDeadline] = useState(deadlineFromNow);
+  const activeAccount = useRef(publicKey);
+  activeAccount.current = publicKey;
+  const networkName = getEffectiveNetworkName();
+  const rpcUrl = getEffectiveRpcUrl();
   const submittingRef = useRef(false);
   const mountedRef = useRef(true);
+  const submissionGenRef = useRef(0);
+  const submissionAbort = useRef<AbortController | undefined>(undefined);
+  const beginSubmission = useCallback(() => {
+    const gen = ++submissionGenRef.current;
+    submissionAbort.current?.abort();
+    const controller = new AbortController();
+    submissionAbort.current = controller;
+    return {
+      signal: controller.signal,
+      networkName,
+      isCurrent: () =>
+        mountedRef.current &&
+        submissionGenRef.current === gen &&
+        !controller.signal.aborted &&
+        activeAccount.current === publicKey &&
+        getEffectiveNetworkName() === networkName &&
+        getEffectiveRpcUrl() === rpcUrl
+    };
+  }, [publicKey, networkName, rpcUrl]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -98,6 +121,20 @@ export const NearIntentsForm: React.FC<NearIntentsFormProps> = ({ config, catalo
       mountedRef.current = false;
     };
   }, []);
+
+  useEffect(() => {
+    submissionGenRef.current += 1;
+    submissionAbort.current?.abort();
+    submissionAbort.current = undefined;
+    submittingRef.current = false;
+    setSubmitting(false);
+    setSubmitFailed(false);
+    return () => {
+      submissionGenRef.current += 1;
+      submissionAbort.current?.abort();
+      submissionAbort.current = undefined;
+    };
+  }, [publicKey, networkName, rpcUrl]);
 
   const resolved = resolveSelection(catalog, selection);
   const chain = resolved?.chain;
@@ -167,7 +204,8 @@ export const NearIntentsForm: React.FC<NearIntentsFormProps> = ({ config, catalo
   previewRequestRef.current = previewRequest;
 
   const queryPreview = useCallback(
-    (request: OneClickQuoteRequest) => requestOneClickQuote(config, request, true),
+    (request: OneClickQuoteRequest, signal: AbortSignal) =>
+      requestOneClickQuote(config, request, true, undefined, signal),
     [config]
   );
   const preview = useNearIntentsQuote(previewRequest, queryPreview, active);
@@ -186,36 +224,41 @@ export const NearIntentsForm: React.FC<NearIntentsFormProps> = ({ config, catalo
     // A deposit quote must carry the refund address of the user, never a preview placeholder.
     if (isPreviewRefundAddress(current.refundTo)) return;
     const faucetId = output.faucetId;
+    const submission = beginSubmission();
     submittingRef.current = true;
     setSubmitting(true);
     setSubmitFailed(false);
     const request: OneClickQuoteRequest = { ...current, deadline: deadlineFromNow() };
     try {
       if (!faucetId) throw new Error('The Miden output token has no faucet id');
-      const depositQuote = await requestOneClickQuote(config, request, false);
-      // The user changed the route while the quote was on its way: do not save a row for the old one.
+      const depositQuote = await requestOneClickQuote(config, request, false, undefined, submission.signal);
+      // The user changed the route, switched account/network/RPC, or left the form while the quote
+      // was on its way: do not save an orphan row for the old context.
       const latest = previewRequestRef.current;
-      if (!latest || routeKey(latest) !== routeKey(request)) return;
+      if (!submission.isCurrent() || !latest || routeKey(latest) !== routeKey(request)) return;
       const rowId = await persistNearIntentsDeposit({
         request,
         quote: depositQuote,
         config,
-        network: getEffectiveNetworkName(),
+        network: submission.networkName,
         accountId: publicKey,
         accountAddress: publicKey,
         originAsset: token.asset,
         destinationAsset: output,
         faucetId
       });
-      if (mountedRef.current) navigate(`/receive/near-intents/${encodeURIComponent(rowId)}`);
+      if (submission.isCurrent()) navigate(`/receive/near-intents/${encodeURIComponent(rowId)}`);
     } catch (error) {
+      if (!submission.isCurrent()) return;
       console.warn('[NearIntents] the deposit address request failed', error);
-      if (mountedRef.current) setSubmitFailed(true);
+      setSubmitFailed(true);
     } finally {
-      submittingRef.current = false;
-      if (mountedRef.current) setSubmitting(false);
+      if (submission.isCurrent()) {
+        submittingRef.current = false;
+        setSubmitting(false);
+      }
     }
-  }, [config, token, output, publicKey]);
+  }, [beginSubmission, config, token, output, publicKey]);
 
   // Paste reads the native clipboard on mobile only, as the send flow does: in a WebView the
   // web clipboard read shows the platform callout, and the extension has no clipboard read
@@ -268,8 +311,8 @@ export const NearIntentsForm: React.FC<NearIntentsFormProps> = ({ config, catalo
             <Card surface="fill" padding="row" data-testid="near-intents-send-card">
               <span className="text-label text-muted">{t('nearIntentsYouSend')}</span>
               <div className="flex items-center gap-3">
-                {/* An origin-chain token has no Miden faucet, so it draws the default mark (#2097). */}
-                <TokenLogo faucetId={undefined} size="lg" badge={originBadge} />
+                {/* The source mark is this origin asset's own faucet. A missing id draws the neutral mark. */}
+                <TokenLogo faucetId={token.asset.faucetId} size="lg" badge={originBadge} />
                 <AmountInput
                   className="min-w-0 flex-1"
                   size="compact"
@@ -410,7 +453,11 @@ export const NearIntentsForm: React.FC<NearIntentsFormProps> = ({ config, catalo
           )}
 
           {previewRequest !== undefined && preview.error !== undefined && !preview.loading && (
-            <ErrorLine errorId="oneClickQuoteUnavailable" data-testid="near-intents-quote-error">
+            <ErrorLine
+              errorId="oneClickQuoteUnavailable"
+              errorDiagnostics={{ kind: 'one_click_quote', oneClickQuoteFailure: quoteFailureCategory(preview.error) }}
+              data-testid="near-intents-quote-error"
+            >
               {isNoLiquidityError(preview.error) ? t('nearIntentsNoLiquidity') : t('oneClickQuoteUnavailable')}
             </ErrorLine>
           )}

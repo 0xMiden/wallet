@@ -7,9 +7,15 @@ on:
   # The translations job commits DeepL output to a stacked branch too, and each such push
   # re-runs its checks: merge the parent (or main) in before relying on its locale files.
   pull_request:
+  # The full unit suite, coverage and mock-e2e run once a night on main through nightly-e2e.yml, which
+  # calls this file, and on a pull request's branch by hand through workflow_dispatch. A pull request
+  # runs only the fast checks and the Jest suites related to its changed files.
+  workflow_dispatch: {}
+  workflow_call: {}
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  # One group per commit off pull requests, so one dispatch never cancels another commit's suite.
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || format('{0}-{1}', github.event_name, github.sha) }}
   cancel-in-progress: true
 
 permissions:
@@ -34,7 +40,7 @@ jobs:
         with:
           node-version: 22
       - name: Verify CLI kernel pin preparation
-        run: node --test scripts/install-pinned-miden-cli.test.cjs packages/native-prover/scripts/build-scripts.test.mjs packages/native-prover/scripts/verify-release-lock.test.mjs
+        run: node --test scripts/install-pinned-miden-cli.test.cjs packages/native-prover/scripts/build-scripts.test.mjs packages/native-prover/scripts/verify-release-lock.test.mjs scripts/ci-funds/build-data.test.mjs scripts/ci-funds/collect-runs.test.mjs scripts/ci-funds/fetch-published.test.mjs tools/ci-funds/static/app.test.mjs
       - name: Check native-prover miden-client pin
         run: |
           node scripts/check-native-prover-pin.mjs --self-test
@@ -155,9 +161,10 @@ jobs:
           echo "committed=true" >> "$GITHUB_OUTPUT"
 
   unit:
+    # A pull request runs only the suites related to its changed files; main runs them all.
     name: Unit tests
     needs: translations
-    runs-on: ubuntu-latest
+    runs-on: warp-ubuntu-2404-x64-16x
     steps:
       - name: Check Out Code
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -179,11 +186,24 @@ jobs:
         timeout-minutes: 1
         run: node --test .github/scripts/run-dapp-presentation-gesture-api36.test.mjs
 
+      - name: Check UI smoothness harness
+        timeout-minutes: 1
+        run: node --test scripts/home-swipe-score.test.mjs scripts/home-swipe-onboarding.test.mjs scripts/ui-smoothness-artifact.test.mjs .github/scripts/render-ui-smoothness-comment.test.mjs
+
+      - name: Check Release E2E gate orchestrator
+        timeout-minutes: 1
+        run: node --test scripts/ci/release-e2e-gate.test.mjs
+
+      - name: Test nightly swap report publication
+        run: node --test scripts/wallet-e2e/*swap-feed*.test.mjs
+
       # comment=false (default): translations is the designated
       # comment-poster - see its `Inject` step for rationale. Other
       # jobs just need the package.json mutation, not the comment.
       - name: Inject linked web-sdk PR
         uses: ./.github/actions/inject-linked-web-sdk-pr
+        with:
+          build-node-module: 'true'
       - name: Inject linked guardian PR
         uses: ./.github/actions/inject-linked-guardian-pr
 
@@ -193,6 +213,14 @@ jobs:
       - name: Check mainnet harness
         run: |
           yarn jest scripts/mainnet-*.test.ts playwright/e2e/config/mainnet-nightly.test.ts playwright/e2e/harness/spec-selection.test.ts --maxWorkers=2 --watch=false
+          yarn esbuild playwright/e2e/helpers/mainnet-swap-claim.ts --bundle --platform=node --format=esm --alias:@miden-sdk/miden-sdk/lazy=@miden-sdk/miden-sdk --external:@miden-sdk/miden-sdk --outfile=node_modules/.cache/nightly-swap-claim.mjs
+          set -o pipefail
+          {
+            node --test scripts/mainnet-swap-claim.test.mjs
+          } | tee "$RUNNER_TEMP/wallet-swap-claim.tap"
+          grep -Eq '^# tests [1-9][0-9]*$' "$RUNNER_TEMP/wallet-swap-claim.tap"
+          node --experimental-strip-types --test playwright/e2e/helpers/mainnet-markets-recording.test.mjs
+          node --test scripts/ci-funds/snapshot.test.mjs
           yarn lint:e2e
           E2E_NETWORK=mainnet yarn playwright test --config playwright.mainnet.config.ts --list --reporter list
 
@@ -203,6 +231,8 @@ jobs:
 
       - name: Run TypeScript Check
         uses: borales/actions-yarn@97ba8bebfe5b549bb7999261698a52a81fd62f1b # v4
+        env:
+          NODE_OPTIONS: '--max-old-space-size=6144'
         with:
           cmd: ts
 
@@ -212,9 +242,18 @@ jobs:
           cmd: test:oneclick-service
 
       - name: Run Unit Tests
-        uses: borales/actions-yarn@97ba8bebfe5b549bb7999261698a52a81fd62f1b # v4
-        with:
-          cmd: test
+        if: github.event_name != 'pull_request'
+        run: bash scripts/ci/run-unit-tests.sh
+
+      - name: Check related unit test selection
+        run: bash scripts/ci/run-related-unit-tests.test.sh
+
+      - name: Run Unit Tests related to the changed files
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_FILES: repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files
+        run: gh api --paginate "$PR_FILES" --jq '.[] | .filename, (.previous_filename // empty)' | bash scripts/ci/run-related-unit-tests.sh
 
       # The catalog is served live to every client from main, so its shape is
       # checked before it can merge. It never gates a release build: a missing
@@ -227,6 +266,7 @@ jobs:
   mock-e2e:
     name: mock-e2e
     needs: translations
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     steps:
       - name: Check Out Code
@@ -309,6 +349,19 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
+      - name: Check Markets visual & mechanical audit
+        timeout-minutes: 5
+        run: yarn test:markets-visual
+
+      - name: Upload Markets visual screenshots
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: markets-visual
+          path: test-results/markets-visual/
+          retention-days: 7
+          if-no-files-found: error
+
       - name: Run Playwright E2E
         run: xvfb-run -a yarn test:e2e
 
@@ -338,6 +391,24 @@ jobs:
           path: test-results/**/profile-settings-*.png
           retention-days: 7
           if-no-files-found: error
+
+      - name: Upload Predictions visual screenshots
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: predictions-visual
+          path: test-results/predictions-visual/
+          retention-days: 7
+          if-no-files-found: warn
+
+      - name: Upload Home tab switch frames
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: home-tab-switch-frames
+          path: test-results/**/home-tab-switch-*.png
+          retention-days: 7
+          if-no-files-found: warn
 
       - name: Upload posture screenshots
         if: always()
@@ -383,6 +454,19 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
+      - name: Run Command performance answer visual check
+        timeout-minutes: 5
+        run: yarn playwright test --config playwright.command-performance-visual.config.ts
+
+      - name: Upload Command performance answer screenshots
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: command-performance-visual
+          path: test-results/command-performance-visual/
+          if-no-files-found: warn
+          retention-days: 7
+
       - name: Run 1Click visual acceptance
         timeout-minutes: 5
         run: yarn playwright test --config playwright.one-click-visual.config.ts
@@ -423,7 +507,7 @@ jobs:
           "$GITHUB_WORKSPACE/node_modules/.bin/playwright" test --config playwright.token-detail-visual.config.ts
 
       - name: Capture TokenDetail candidate
-        if: github.event_name == 'pull_request' && (github.head_ref == 'issue/2027-token-detail-layout' || contains(github.event.pull_request.body, '#2027'))
+        if: github.event_name == 'pull_request' && (contains(fromJSON('["issue/2027-token-detail-layout","issue/2028-token-detail-phase2","issue/2029-position-cost-basis"]'), github.head_ref) || contains(github.event.pull_request.body, '#2027'))
         timeout-minutes: 5
         env:
           TOKEN_DETAIL_CAPTURE: after
@@ -432,7 +516,7 @@ jobs:
           yarn playwright test --config playwright.token-detail-visual.config.ts
 
       - name: Upload TokenDetail visual acceptance
-        if: always() && github.event_name == 'pull_request' && (github.head_ref == 'issue/2027-token-detail-layout' || contains(github.event.pull_request.body, '#2027'))
+        if: always() && github.event_name == 'pull_request' && (contains(fromJSON('["issue/2027-token-detail-layout","issue/2028-token-detail-phase2","issue/2029-position-cost-basis"]'), github.head_ref) || contains(github.event.pull_request.body, '#2027'))
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: token-detail-visual
@@ -444,6 +528,53 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
+  markets-visual:
+    name: markets-visual
+    needs: translations
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check Out Code
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: ${{ github.event.pull_request.head.repo.full_name }}
+          ref: ${{ github.head_ref }}
+
+      - name: Use Node 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+
+      - name: Inject linked web-sdk PR
+        uses: ./.github/actions/inject-linked-web-sdk-pr
+      - name: Inject linked guardian PR
+        uses: ./.github/actions/inject-linked-guardian-pr
+
+      - name: Run Install
+        uses: ./.github/actions/yarn-install
+
+      - name: Drop apt repositories this repo never installs from
+        uses: ./.github/actions/apt-drop-unused-repos
+
+      - name: Install Playwright Browsers
+        timeout-minutes: 12
+        run: npx playwright install --with-deps chromium
+
+      - name: Check Markets visual & mechanical audit
+        timeout-minutes: 5
+        run: yarn test:markets-visual
+
+      - name: Upload Markets visual screenshots
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: markets-visual
+          path: test-results/markets-visual/
+          retention-days: 7
+          if-no-files-found: error
+
+  # Runs on pull requests, dispatches, and nightly-e2e calls; native-toolbar.yml separates
+  # PR head checkouts from non-PR checkouts so CodeQL sees no untrusted ref on dispatch/schedule.
   native-toolbar:
     needs: translations
     uses: ./.github/workflows/native-toolbar.yml
@@ -451,36 +582,45 @@ jobs:
 
   # Required-check name `Test`. Lint/unit and mock Playwright used to run in this
   # one job (~42m sequential). They now run in parallel; this gate keeps the
-  # required name and fails if any job failed or was skipped.
+  # required name and fails if any job failed or was skipped, except mock-e2e,
+  # which a pull request skips.
   ci:
     name: Test
-    needs: [unit, mock-e2e, native-toolbar]
+    needs: [unit, mock-e2e, markets-visual, native-toolbar]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-slim
     steps:
       - run: |
           if [ "${{ needs.unit.result }}" != "success" ]; then
             echo "unit ${{ needs.unit.result }}"; exit 1; fi
-          if [ "${{ needs.mock-e2e.result }}" != "success" ]; then
-            echo "mock-e2e ${{ needs.mock-e2e.result }}"; exit 1; fi
+          mock_expected=success
+          markets_visual_expected=skipped
+          if [ "${{ github.event_name }}" = pull_request ]; then
+            mock_expected=skipped
+            markets_visual_expected=success
+          fi
+          if [ "${{ needs.mock-e2e.result }}" != "$mock_expected" ]; then
+            echo "mock-e2e ${{ needs.mock-e2e.result }}, expected $mock_expected"; exit 1; fi
+          if [ "${{ needs.markets-visual.result }}" != "$markets_visual_expected" ]; then
+            echo "markets-visual ${{ needs.markets-visual.result }}, expected $markets_visual_expected"; exit 1; fi
           if [ "${{ needs.native-toolbar.result }}" != "success" ]; then
-            echo "native-toolbar ${{ needs.native-toolbar.result }}"; exit 1; fi
-          echo "unit, mock-e2e and native-toolbar ok"
+            echo "native-toolbar ${{ needs.native-toolbar.result }}, expected success"; exit 1; fi
+          echo "unit, mock-e2e, markets-visual and native-toolbar ok"
 
-  # Same 710 suites as Unit tests, but `--coverage` is ~6x slower (7m vs 44m on
-  # one ubuntu-latest). Three shards keep billed minutes about the same and cut
-  # wall clock under 25m. The required-check name stays on the merge gate.
+  # Run the unit suite under coverage in independent processes and merge their maps.
+  # The required-check name stays on the merge gate, which a pull request skips.
   # The shard count is the matrix length: steps and the name read it as
   # strategy.job-total, and coverage-gate's COVERAGE_SHARDS must match it
   # (Actions cannot feed an env value into a matrix).
   coverage:
     name: Coverage shard ${{ matrix.shard }}/${{ strategy.job-total }}
     needs: translations
+    if: github.event_name != 'pull_request'
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
-    runs-on: ubuntu-latest
+        shard: [1, 2, 3, 4, 5, 6, 7]
+    runs-on: warp-ubuntu-2404-x64-16x
     env:
       JEST_COVERAGE_SHARD: '1'
     steps:
@@ -513,6 +653,7 @@ jobs:
         env:
           SHARD: ${{ matrix.shard }}
           SHARDS: ${{ strategy.job-total }}
+          NODE_OPTIONS: --max-old-space-size=8192
         run: |
           set -euo pipefail
           node scripts/ci/coverage-resource-sampler.mjs "$SHARD" &
@@ -525,7 +666,10 @@ jobs:
           trap stop_sampler EXIT
           trap 'exit 130' INT
           trap 'exit 143' TERM
-          yarn test:coverage --maxWorkers=2 --shard="$SHARD/$SHARDS" --coverageReporters=json --coverageReporters=text-summary --json --outputFile=coverage/jest-results.json
+          jest_execution=--maxWorkers=6
+          if [[ "$SHARD" == "$SHARDS" ]]; then jest_execution=--runInBand; fi
+          bash scripts/ci/run-jest-shard.sh "$SHARD" "$SHARDS" "$jest_execution" --coverage --coverageReporters=json --coverageReporters=text-summary --json --outputFile=coverage/jest-results.json
+          node scripts/ci/assert-jest-complete.mjs coverage/jest-results.json
 
       # Badge bookkeeping never fails the gate, and this job runs the PR head's scripts, which may predate this one.
       # A missing count only makes the gate's record step skip the badge artifact.
@@ -544,11 +688,11 @@ jobs:
   coverage-gate:
     name: Coverage Check (95% minimum)
     needs: coverage
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && github.event_name != 'pull_request' }}
     runs-on: ubuntu-slim
     env:
       # Must equal the length of the coverage job's matrix.
-      COVERAGE_SHARDS: 3
+      COVERAGE_SHARDS: 7
     steps:
       - name: Check shards
         env:
@@ -575,9 +719,17 @@ jobs:
       - name: Merge shards and enforce 95%
         env:
           NODE_PATH: ${{ runner.temp }}/covtools/node_modules
-        run: node scripts/merge-jest-coverage.mjs coverage-shards/coverage-shard-1/coverage-final.json coverage-shards/coverage-shard-2/coverage-final.json coverage-shards/coverage-shard-3/coverage-final.json
-      # The main-branch Badges workflow reads this instead of rerunning the whole suite unsharded (which
-      # outgrew one runner): the merged line coverage and the summed test count of this PR head. Badge
+        run: |
+          node scripts/merge-jest-coverage.mjs \
+            coverage-shards/coverage-shard-1/coverage-final.json \
+            coverage-shards/coverage-shard-2/coverage-final.json \
+            coverage-shards/coverage-shard-3/coverage-final.json \
+            coverage-shards/coverage-shard-4/coverage-final.json \
+            coverage-shards/coverage-shard-5/coverage-final.json \
+            coverage-shards/coverage-shard-6/coverage-final.json \
+            coverage-shards/coverage-shard-7/coverage-final.json
+      # The Badges workflow reads this from a nightly-e2e run on main instead of rerunning the whole suite unsharded
+      # (which outgrew one runner): the merged line coverage and the summed test count of that commit. Badge
       # bookkeeping never fails the gate; a missing artifact only leaves the badges as they were.
       # The record goes to the runner temp directory and is uploaded only when this step succeeded, so the
       # artifact never carries a file the step did not write.
@@ -626,24 +778,8 @@ jobs:
       - name: Inject linked guardian PR
         uses: ./.github/actions/inject-linked-guardian-pr
 
-      - name: Install dependencies
-        # When an inject action has rewritten package.json, --frozen-lockfile
-        # would fail because yarn.lock no longer matches the new file: deps.
-        # Skip the frozen flag conditionally: if either action patched, fall
-        # back to a normal install which will update yarn.lock in-place.
-        # BOTH injections have to be tested here. The guardian one rewrites
-        # @openzeppelin/guardian-client and @openzeppelin/miden-multisig-client
-        # to file: deps exactly as the web-sdk one does, and was only ever
-        # tolerated because a Web SDK PR marker happened to sit alongside it.
-        # Dropping that marker while keeping Guardian PR: sent this branch
-        # straight into --frozen-lockfile.
-        run: |
-          if [ -f .linked-web-sdk-pr.json ] \
-             || grep -qE '"(@miden-sdk/(miden-sdk|react)|@openzeppelin/(guardian-client|miden-multisig-client))":[[:space:]]*"file:' package.json; then
-            yarn install
-          else
-            yarn install --frozen-lockfile
-          fi
+      - name: Run Install
+        uses: ./.github/actions/yarn-install
 
       - name: Check i18n compliance
         run: yarn lint:i18n

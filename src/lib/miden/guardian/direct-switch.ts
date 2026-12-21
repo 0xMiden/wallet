@@ -5,6 +5,7 @@ import {
   RpcClient,
   Signature,
   Word,
+  type Account,
   type Felt,
   type TransactionRequest
 } from '@miden-sdk/miden-sdk/lazy';
@@ -20,10 +21,15 @@ import { ensureSdkWasmReady, getRpcEndpoint } from 'lib/miden-chain/constants';
 import { withRpcTimeout } from 'lib/miden-chain/rpc-timeout';
 import { commitmentFromPublicKeyHex, sameCommitment } from 'lib/secure-hot-key/commitment';
 import { u8ToB64 } from 'lib/shared/helpers';
-import type { WalletAccount } from 'lib/shared/types';
+import type { AuthScheme, WalletAccount } from 'lib/shared/types';
 
-import { assertGuardianKeyCommitment, getGuardianCommitmentFromAccount, getSignerDetailsFromAccount } from './account';
-import { configureGuardianAccount, ecdsaCosigners } from './configure';
+import {
+  assertGuardianKeyCommitment,
+  getGuardianCommitmentFromAccount,
+  getSignerCommitmentsFromAccount,
+  getSignerDetailsFromAccount
+} from './account';
+import { configureGuardianAccount, guardianCosigners } from './configure';
 import { isGuardianAccountAlreadyRegistered, withTimeout } from './discover';
 import { registerGuardianOrigin, withGuardianProbe } from './native-http';
 import { checkEndpointCommitment, type EndpointCommitmentCheck } from './operator-map';
@@ -34,7 +40,8 @@ import {
   isNewGuardianAnswer,
   NEW_GUARDIAN_PUBKEY_TIMEOUT_MS
 } from './serialize';
-import { WalletSigner, type SignWordFunction } from './signer';
+import { isQualifiedFalconGuardian } from './signature-switch';
+import { WalletSigner, walletSignerScheme, type SignWordFunction } from './signer';
 import { requireRequestBoundBlockNum } from './tip-execution';
 import { midenClientProxy } from '../back/miden-client-proxy';
 import type { GuardianAccountProvider } from '../front/guardian-manager';
@@ -45,7 +52,7 @@ import {
   withWasmClientLock,
   type WasmClientLockOptions
 } from '../sdk/miden-client';
-import { isKilledPipeline } from '../sdk/sdk-error-code';
+import { isKilledPipeline, rethrowTrapOrKill } from '../sdk/sdk-error-code';
 import { isWasmClientPoisonedError } from '../sdk/wasm-client-poison';
 import { monotonicNowMs } from '../sync-backoff';
 import { syncBeforeVerdict } from '../sync-lock';
@@ -53,10 +60,12 @@ import { syncBeforeVerdict } from '../sync-lock';
 export const HOT_KEY_ROTATED_OUT = 'HotKeyRotatedOutError';
 
 /**
- * The direct switch's refusal to sign with a hot key the chain no longer names
- * in signer slot 0: another device rotated the key. Carries what the persisted
- * verdict needs (`HotKeyRotatedOutVerdict`), so the pipeline that catches it
- * can record the finding instead of failing the row with an opaque error.
+ * The direct switch's refusal to sign with a hot key that no on-chain signer
+ * slot holds any more: another device rotated the key out. The check is by
+ * membership, since the signer set can hold more than one hot key. Carries what
+ * the persisted verdict needs (`HotKeyRotatedOutVerdict`), so the pipeline that
+ * catches it can record the finding instead of failing the row with an opaque
+ * error.
  */
 export class HotKeyRotatedOutError extends Error {
   readonly hotPublicKey: string;
@@ -64,7 +73,7 @@ export class HotKeyRotatedOutError extends Error {
 
   constructor(accountPublicKey: string, hotPublicKey: string, onChainHotCommitment: string) {
     super(
-      `Guardian account ${accountPublicKey} names a different hot signer on chain than this device holds; ` +
+      `Guardian account ${accountPublicKey} holds no on-chain signer for this device's hot key; ` +
         'another device has rotated the hot key, so this device cannot sign a direct guardian switch'
     );
     this.name = HOT_KEY_ROTATED_OUT;
@@ -335,38 +344,71 @@ const hexToBytes = (hex: string): Uint8Array => {
   return bytes;
 };
 
-// The multisig client's auth-scheme prefix byte for ECDSA signatures
-// (`ECDSA_AUTH_SCHEME_ID` in its utils/signature.ts) — `Signature.deserialize`
-// dispatches on it.
-const ECDSA_AUTH_SCHEME_ID = 1;
+// Vault.signWord returns the signature bytes without the SDK's serialization tag.
+const SIGNATURE_TAG: Record<AuthScheme, number> = { ecdsa: 1, falcon: 2 };
 
-/**
- * Build one ECDSA signature advice-map entry. Local copy of the unexported
- * `buildSignatureAdviceEntry` from @openzeppelin/miden-multisig-client
- * `utils/signature.ts` (0.17 line):
- *   key    = Poseidon2(signerCommitment ‖ txCommitment)
- *   values = Signature.toPreparedSignature(txCommitment)
- * `toPreparedSignature` is the SDK binding for the Rust
- * `Signature::to_encoded_signature` — for ECDSA it emits
- * `QX[8] ‖ QY[8] ‖ SIG_R[8] ‖ SIG_S[8]`, recovering the public key from the
- * message, so the vault's signature hex must carry its recovery byte (it does:
- * the proposal flow feeds the identical `signWord` output through this same
- * SDK path).
- */
-const ecdsaSignatureAdviceEntry = (
+const signatureAdviceEntry = (
   signerCommitmentHex: string,
   txCommitmentHex: string,
-  signatureHex: string
+  signatureHex: string,
+  scheme: AuthScheme
 ): { key: Word; values: Felt[] } => {
   const signerCommitment = Word.fromHex(ensureHexPrefix(signerCommitmentHex));
   const txCommitment = Word.fromHex(ensureHexPrefix(txCommitmentHex));
   const key = Poseidon2.hashElements(new FeltArray([...signerCommitment.toFelts(), ...txCommitment.toFelts()]));
   const sigBytes = hexToBytes(signatureHex);
   const withPrefix = new Uint8Array(sigBytes.length + 1);
-  withPrefix[0] = ECDSA_AUTH_SCHEME_ID;
+  withPrefix[0] = SIGNATURE_TAG[scheme];
   withPrefix.set(sigBytes, 1);
   const signature = Signature.deserialize(withPrefix);
   return { key, values: signature.toPreparedSignature(txCommitment) };
+};
+
+/**
+ * The commitment of one of this device's keys, or undefined when the key does
+ * not derive for an older ECDSA account. The caller can still use the legacy slot convention for that pair.
+ */
+const deriveDeviceCommitment = (
+  publicKeyHex: string,
+  role: 'hot' | 'cold',
+  scheme: AuthScheme
+): Promise<string | undefined> =>
+  commitmentFromPublicKeyHex(publicKeyHex, scheme).catch(deriveError => {
+    rethrowTrapOrKill(deriveError);
+    if (scheme === 'falcon') throw deriveError;
+    console.warn(
+      `Could not derive a commitment from this device's ${role} key; continuing on the account's own signer read:`,
+      deriveError
+    );
+    return undefined;
+  });
+
+/**
+ * This device's own on-chain signer commitment (unprefixed hex): the slot whose
+ * commitment matches the derived device commitment, in ANY position, else
+ * undefined. Only when the device key did not derive does this read the slot by
+ * the creation convention (`[hot, cold]`), which breaks after a membership
+ * change and is kept only as that fallback for a two-signer set.
+ */
+const ownSignerOf = async (
+  account: Account,
+  signers: readonly string[],
+  deviceCommitment: string | undefined,
+  cold: boolean
+): Promise<string | undefined> => {
+  if (deviceCommitment === undefined) {
+    // The convention holds only for the creation pair. With another device's key in
+    // the set, slot 0 can be that device's, so refuse rather than sign under it.
+    if (signers.length > 2) {
+      throw new Error(
+        `This device's ${cold ? 'cold' : 'hot'} key does not derive, so it cannot tell which on-chain signer ` +
+          'is its own in a set that holds more than one device'
+      );
+    }
+    return (await getSignerDetailsFromAccount(account, cold)).commitment;
+  }
+  const own = signers.find(signer => sameCommitment(signer, deviceCommitment));
+  return own === undefined ? undefined : stripHexPrefix(own);
 };
 
 /**
@@ -446,6 +488,26 @@ export const createDirectSwitchGuardianRequest = async (
     }
   }
 
+  const hotScheme = walletSignerScheme(hotPublicKey);
+  const coldScheme = walletSignerScheme(coldPublicKey);
+  if (
+    (hotScheme === 'falcon' || coldScheme === 'falcon') &&
+    !isQualifiedFalconGuardian(newGuardianEndpoint, newGuardianPubkey)
+  ) {
+    throw new Error('The new Guardian must support Falcon Wallet keys to recover this account');
+  }
+
+  // This device's own hot and cold commitments, derived from the keys it holds.
+  // The request files each signature under the on-chain signer that its key
+  // commits to, found by MEMBERSHIP: the set can hold more than one hot key, and
+  // a membership change moves the slots, so no slot is this device's by position.
+  //
+  // Only a DERIVED disagreement refuses: a helper that cannot parse this device's
+  // own key says nothing about whether the pairing is right, and this is the
+  // last exit from a dead operator. Legacy ECDSA keys keep the creation slot fallback.
+  const deviceHotCommitment = await deriveDeviceCommitment(hotPublicKey, 'hot', hotScheme);
+  const deviceColdCommitment = await deriveDeviceCommitment(coldPublicKey, 'cold', coldScheme);
+
   // Build the unsigned request and execute it for its summary in ONE lock
   // scope (same rule as createReplaceHotKeyProposal): the WASM client is
   // single-threaded, and splitting resolve/build/summary across lock windows
@@ -475,9 +537,27 @@ export const createDirectSwitchGuardianRequest = async (
     }
     assertWasmHoldCurrent(hold, 'direct-request: after the account read');
     const accountIdHex = account.id().toString();
-    const { commitment: hotCommitment } = await getSignerDetailsFromAccount(account, false);
-    const { commitment: coldCommitment } = await getSignerDetailsFromAccount(account, true);
+    const signers = getSignerCommitmentsFromAccount(account);
+    const hotCommitment = await ownSignerOf(account, signers, deviceHotCommitment, false);
+    const coldCommitment = await ownSignerOf(account, signers, deviceColdCommitment, true);
     assertWasmHoldCurrent(hold, 'direct-request: after the signer reads');
+    // The advice entry pairs the chain's signer commitment with a signature from
+    // this device's wallet record. If no slot holds the record's hot key, another
+    // device rotated it out: refuse here, before the build, the proving and the
+    // two vault prompts. Without this, the entry would be filed under a
+    // commitment the key does not recover to, and the threshold-2
+    // `update_guardian` would refuse as unauthorized on chain, with
+    // `switch-guardian` in no requeue set and no user Retry.
+    // `finalizeDirectGuardianSwitch` makes the same comparison for the mirror-image reason.
+    if (hotCommitment === undefined) {
+      throw new HotKeyRotatedOutError(walletAccount.publicKey, hotPublicKey, stripHexPrefix(signers[0] ?? ''));
+    }
+    if (coldCommitment === undefined) {
+      throw new Error(
+        `Guardian account ${walletAccount.publicKey} holds no on-chain signer for this device's cold key; ` +
+          'a direct guardian switch needs both device keys to sign'
+      );
+    }
     const webClient = midenClient.client;
     // `accountId` is what the builder commits the multisig auth args for; left
     // unset, `boundBlockNum` binds the sync height, which the signed rebuild
@@ -502,7 +582,7 @@ export const createDirectSwitchGuardianRequest = async (
     };
   });
 
-  // Hot and cold must be DISTINCT on-chain signers: if index 0 and index 1 ever
+  // Hot and cold must be DISTINCT on-chain signers: if the two keys ever
   // resolve to the same commitment, the two advice entries would collide on one
   // Poseidon2 key (it is derived from the signer commitment), the map would hold
   // ONE signature, and the threshold-2 `update_guardian` would fail on-chain as
@@ -512,39 +592,6 @@ export const createDirectSwitchGuardianRequest = async (
       `Guardian account ${walletAccount.publicKey} resolves the same on-chain signer commitment for hot and cold; ` +
         'a direct guardian switch needs two distinct signers to meet the update_guardian threshold'
     );
-  }
-
-  // And the KEY this device is about to sign hot with has to be the key the
-  // on-chain slot it will be filed under actually names.
-  //
-  // The advice entry pairs `built.hotCommitment` — read from the account, i.e.
-  // the chain's view — with a signature produced by `hotPublicKey`, read from
-  // this device's wallet record. Those are two different sources, and they
-  // diverge for real: if another device rotated the hot key, this record is
-  // stale. Nothing downstream notices. The entry is filed under the chain's
-  // commitment, on-chain ECDSA recovery yields a different public key, and the
-  // threshold-2 `update_guardian` refuses as unauthorized — after the build, the
-  // proving and the two vault prompts, with `switch-guardian` in no requeue set
-  // and no user Retry, so the only diagnostic the user ever gets is an opaque
-  // authorization failure on the recovery path they reached because their
-  // guardian was already down.
-  //
-  // `finalizeDirectGuardianSwitch` already makes exactly this comparison, with
-  // the same helper in the same realm, for the mirror-image reason. Deriving is
-  // free and precedes every signature, so the divergence is worth naming here
-  // rather than discovering on chain. Only a DERIVED disagreement refuses, as
-  // there: a helper that cannot parse this device's own key says nothing about
-  // whether the pairing is right, and this is the last exit from a dead
-  // operator.
-  const deviceHotCommitment = await commitmentFromPublicKeyHex(hotPublicKey).catch(deriveError => {
-    console.warn(
-      `Could not derive a commitment from this device's hot key; continuing on the account's own signer read:`,
-      deriveError
-    );
-    return undefined;
-  });
-  if (deviceHotCommitment !== undefined && !sameCommitment(deviceHotCommitment, built.hotCommitment)) {
-    throw new HotKeyRotatedOutError(walletAccount.publicKey, hotPublicKey, built.hotCommitment);
   }
 
   // Sign OUTSIDE the lock — vault signing doesn't touch the WASM client, and
@@ -569,8 +616,8 @@ export const createDirectSwitchGuardianRequest = async (
     const webClient = (await getMidenClient()).client;
     assertWasmHoldCurrent(hold, 'direct-request: after the rebuild client build');
     const signatureAdviceMap = new AdviceMap();
-    const hotEntry = ecdsaSignatureAdviceEntry(built.hotCommitment, built.txCommitmentHex, hotSignature);
-    const coldEntry = ecdsaSignatureAdviceEntry(built.coldCommitment, built.txCommitmentHex, coldSignature);
+    const hotEntry = signatureAdviceEntry(built.hotCommitment, built.txCommitmentHex, hotSignature, hotScheme);
+    const coldEntry = signatureAdviceEntry(built.coldCommitment, built.txCommitmentHex, coldSignature, coldScheme);
     signatureAdviceMap.insert(hotEntry.key, new FeltArray(hotEntry.values));
     signatureAdviceMap.insert(coldEntry.key, new FeltArray(coldEntry.values));
     // The rebuild must reproduce the SAME auth args or the summary will not match
@@ -947,8 +994,8 @@ export const finalizeDirectGuardianSwitch = async (
   }
   const hotPublicKey = walletAccount.hotPublicKey;
 
-  const { accountIdHex, stateBase64, stateCommitment, firstState, signerCommitments, guardianCommitment } =
-    await asPreflight(() =>
+  const { accountIdHex, stateBase64, stateCommitment, firstState, signers, guardianCommitment } = await asPreflight(
+    () =>
       withWasmClientLock(async hold => {
         await midenClientProxy.syncState();
         // Same parking-await rule as `readDirectSwitchCommitState`, and this is
@@ -980,28 +1027,27 @@ export const finalizeDirectGuardianSwitch = async (
         // A partial read of a 2-of-3 account (the hot key alone, cold's slot
         // unreadable) would install an allowlist without the COLD key, the key every
         // recovery path signs with, on the path whose premise is that the previous
-        // operator is gone. `ecdsaCosigners` refuses a read shorter than the count
-        // storage declares, and any signer or guardian not read as ECDSA, the only
-        // policy `/configure` sends; `asPreflight` makes that refusal a refunded one.
-        const signerCommitments = ecdsaCosigners(AccountInspector.fromAccount(account));
+        // operator is gone. `guardianCosigners` refuses a read shorter than the count
+        // storage declares or an unsupported scheme; `asPreflight` makes that refusal a refunded one.
+        const signers = guardianCosigners(AccountInspector.fromAccount(account));
         return {
           accountIdHex: account.id().toString(),
           stateBase64: u8ToB64(account.serialize()),
           // The commitment of these bytes, which the node has to hold before a 0.19 Guardian stores them.
           stateCommitment: account.to_commitment().toHex(),
           firstState: account.nonce().asInt() === 0n,
-          signerCommitments,
+          signers,
           // Read from the SAME account as the bytes below, because the check it
           // feeds is about those bytes.
           guardianCommitment: getGuardianCommitmentFromAccount(account)
         };
       }, lockOptions)
-    );
+  );
 
   // And THIS DEVICE has to be in the policy it is installing.
   //
   // Note what the comparison is between. Deriving the left-hand side from the
-  // same account read as the allowlist proves nothing — that read's own slot 0 is
+  // same account read as the allowlist proves nothing — any signer of that read is
   // a member of that read by construction, and the check is a tautology. The
   // question is whether the WALLET RECORD's hot key — the key `setSigner` below
   // authenticates `/configure` with, and the only one this device can actually
@@ -1016,8 +1062,18 @@ export const finalizeDirectGuardianSwitch = async (
   // commitment and authenticating with another would leave the guard true and the
   // request still unauthorized. `deviceHotCommitment` and `hotPublicKey` are a
   // derived pair, so they cannot disagree.
-  const deviceHotCommitment = await asPreflight(() => commitmentFromPublicKeyHex(hotPublicKey));
-  if (!signerCommitments.some(commitment => sameCommitment(commitment, deviceHotCommitment))) {
+  // A record naming the recovery key as hot has no everyday key to prove this device is still a signer.
+  if (
+    walletAccount.coldPublicKey !== undefined &&
+    stripHexPrefix(hotPublicKey).toLowerCase() === stripHexPrefix(walletAccount.coldPublicKey).toLowerCase()
+  ) {
+    throw new GuardianRegistrationPreflightError(
+      'Refusing to register on the new guardian: this device holds only the recovery key, not an everyday key'
+    );
+  }
+  const hotScheme = walletSignerScheme(hotPublicKey);
+  const deviceHotCommitment = await asPreflight(() => commitmentFromPublicKeyHex(hotPublicKey, hotScheme));
+  if (!signers.some(signer => signer.scheme === hotScheme && sameCommitment(signer.commitment, deviceHotCommitment))) {
     throw new GuardianRegistrationPreflightError(
       "Refusing to register on the new guardian with an allowlist that omits this device's hot signer commitment"
     );
@@ -1089,7 +1145,12 @@ export const finalizeDirectGuardianSwitch = async (
   registerGuardianOrigin(newGuardianEndpoint);
   const guardian = new GuardianHttpClient(newGuardianEndpoint);
   guardian.setSigner(
-    new WalletSigner(ensureHexPrefix(hotPublicKey), ensureHexPrefix(deviceHotCommitment), guardianProvider.signWord)
+    new WalletSigner(
+      ensureHexPrefix(hotPublicKey),
+      ensureHexPrefix(deviceHotCommitment),
+      guardianProvider.signWord,
+      hotScheme
+    )
   );
 
   // THE BOUNDARY. Everything above is preflight - local reads, the allowlist and
@@ -1114,7 +1175,7 @@ export const finalizeDirectGuardianSwitch = async (
       // never reaches the thrown error (`configureGuardianAccount`): past the commit
       // it is persisted on the row and rendered as wallet copy.
       await withTimeout(
-        configureGuardianAccount(guardian, { accountIdHex, stateBase64, signerCommitments }),
+        configureGuardianAccount(guardian, { accountIdHex, stateBase64, signers }),
         DIRECT_REGISTER_TIMEOUT_MS,
         `New guardian ${newGuardianEndpoint} registration`
       );

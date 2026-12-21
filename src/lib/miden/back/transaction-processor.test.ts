@@ -40,6 +40,9 @@ const mockPolyfill = {
 };
 
 jest.mock('webextension-polyfill', () => mockPolyfill);
+jest.mock('lib/platform/storage-adapter', () => ({
+  getStorageProvider: () => mockPolyfill.storage.local
+}));
 
 const mockSafeGenerateTransactionsLoop = jest.fn();
 const mockGetAllUncompletedTransactions = jest.fn();
@@ -74,6 +77,13 @@ jest.mock('lib/miden/transaction', () => ({
 const mockReconcileUnconfirmedTransactions = jest.fn();
 jest.mock('lib/miden/transaction/reconcile-unconfirmed', () => ({
   reconcileUnconfirmedTransactions: (...args: unknown[]) => mockReconcileUnconfirmedTransactions(...args)
+}));
+
+const mockReconcileSignatureSwitches = jest.fn();
+const mockHasPendingSignatureSwitch = jest.fn();
+jest.mock('lib/miden/transaction/signature-switch', () => ({
+  reconcileSignatureSwitches: (...args: unknown[]) => mockReconcileSignatureSwitches(...args),
+  hasPendingSignatureSwitch: (...args: unknown[]) => mockHasPendingSignatureSwitch(...args)
 }));
 
 const mockDbOpen = jest.fn();
@@ -129,6 +139,8 @@ beforeEach(() => {
   // resolves non-null (the default polyfill mock doesn't throw) and drive the service worker's own behavior.
   mockIsExtension.mockReturnValue(true);
   mockDbOpen.mockResolvedValue(undefined);
+  mockReconcileSignatureSwitches.mockResolvedValue(false);
+  mockHasPendingSignatureSwitch.mockResolvedValue(false);
   mockStorageGet.mockResolvedValue({});
   mockStorageSet.mockResolvedValue(undefined);
   mockStorageRemove.mockResolvedValue(undefined);
@@ -142,6 +154,13 @@ async function flushAsync() {
 }
 
 describe('startTransactionProcessing — happy path', () => {
+  it('keeps processing the queue if pending signature reconciliation fails', async () => {
+    mockReconcileSignatureSwitches.mockRejectedValueOnce(new Error('pending signature read failed'));
+    const mod = await import('./transaction-processor');
+    await mod.startTransactionProcessing();
+    expect(mockSafeGenerateTransactionsLoop).toHaveBeenCalledTimes(1);
+  });
+
   it('creates the keepalive alarm, runs the loop, clears the alarm, and resets isProcessing', async () => {
     const mod = await import('./transaction-processor');
     await mod.startTransactionProcessing();
@@ -464,6 +483,16 @@ describe('setupTransactionProcessor', () => {
 });
 
 describe('vaultGuardianProvider — locked-vault guard (#313)', () => {
+  it('refuses both offscreen and Guardian signing while storage is unavailable', async () => {
+    mockStorageGet.mockResolvedValue({ miden_wallet_storage_failure_v1: 'unverified-store' });
+    const { swSignCallback, vaultGuardianProvider } = await import('./transaction-processor');
+
+    await expect(swSignCallback('pubkey-hex', 'signing-inputs-hex')).rejects.toThrow('Wallet storage unavailable');
+    await expect(vaultGuardianProvider.signWord('pubkey-hex', 'word-hex')).rejects.toThrow(
+      'Wallet storage unavailable'
+    );
+    expect(mockWithUnlocked).not.toHaveBeenCalled();
+  });
   it('getAccounts throws a locked-classified error (not a raw null-deref) when the vault is locked', async () => {
     // A LOCKED wallet: `inited === true` but `vault === null`. `assertUnlocked`
     // rejects that state outright — the exact situation a background Guardian

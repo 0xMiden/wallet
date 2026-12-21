@@ -527,12 +527,17 @@ describe('no App Tracking Transparency, and no advertising identifier', () => {
     ).toEqual([]);
   });
 
-  it('asks for no Android permission beyond internet access and vibration', () => {
+  it('asks for no Android permission beyond internet access, vibration, and local notifications', () => {
     const requested = captured(fileText(ANDROID_MANIFEST), /<uses-permission[^>]*android:name="([^"]+)"/g);
     expect(requested.length).toBeGreaterThan(0);
     expect(
       requested
-        .filter(name => name !== 'android.permission.INTERNET' && name !== 'android.permission.VIBRATE')
+        .filter(
+          name =>
+            name !== 'android.permission.INTERNET' &&
+            name !== 'android.permission.VIBRATE' &&
+            name !== 'android.permission.POST_NOTIFICATIONS'
+        )
         .map(
           name =>
             `${ANDROID_MANIFEST} requests ${name}. Widen this list only after confirming the permission is not a tracking permission — com.google.android.gms.permission.AD_ID, QUERY_ALL_PACKAGES, READ_PHONE_STATE and the location permissions all are.`
@@ -551,6 +556,7 @@ describe('no App Tracking Transparency, and no advertising identifier', () => {
       'com.okinc.okex.gp',
       'com.uniswap.mobile',
       'com.wallet.crypto.trustapp',
+      'com.whatsapp',
       'io.metamask',
       'io.safe.global',
       'io.zerion.android',
@@ -558,12 +564,17 @@ describe('no App Tracking Transparency, and no advertising identifier', () => {
       'me.rainbow',
       'metamask',
       'okx',
+      'org.telegram.messenger',
+      'org.thoughtcrime.securesms',
       'org.toshi',
       'phantom',
       'rainbow',
       'safe',
+      'sms',
+      'tg',
       'trust',
       'uniswap',
+      'whatsapp',
       'zerion'
     ];
 
@@ -1149,9 +1160,11 @@ describe('the background service worker never imports the telemetry barrel', () 
       'src/lib/telemetry/diagnostic-log.ts',
       'src/lib/telemetry/guardian-proving-diagnostics.ts',
       'src/lib/telemetry/offscreen-deadline-diagnostics.ts',
+      'src/lib/telemetry/proof-freshness-diagnostics.ts',
       'src/lib/telemetry/proof-wait-availability-diagnostics.ts',
       'src/lib/telemetry/proposal-create-diagnostics.ts',
       'src/lib/telemetry/protocol-assertions.json',
+      'src/lib/telemetry/purchase-build-diagnostics.ts',
       'src/lib/telemetry/reap-start-diagnostics.ts',
       'src/lib/telemetry/redact.ts',
       // Imports nothing: `crash.ts` classifies relay failures with it, and the pages feed it without the crash client.
@@ -1161,6 +1174,7 @@ describe('the background service worker never imports the telemetry barrel', () 
       'src/lib/telemetry/sdk-observer.ts',
       'src/lib/telemetry/serialize.ts',
       'src/lib/telemetry/sink.ts',
+      'src/lib/telemetry/state-conflict-diagnostics.ts',
       'src/lib/telemetry/terminal-report-diagnostics.ts',
       'src/lib/telemetry/transaction-execution-diagnostics.ts',
       'src/lib/telemetry/transaction-failure.ts',

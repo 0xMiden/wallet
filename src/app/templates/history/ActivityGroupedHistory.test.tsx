@@ -1,11 +1,12 @@
 import React from 'react';
 
-import { Address } from '@miden-sdk/miden-sdk/lazy';
+import { Address, MidenClient } from '@miden-sdk/miden-sdk/lazy';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 import { HISTORY_PAGE_SIZE } from 'app/defaults';
 import { getUncompletedTransactions, supersededFailedConsumeIds, suppressedLinkedConsumeIds } from 'lib/miden/activity';
 import { ITransactionStatus } from 'lib/miden/db/types';
+import { _resetCanonicalWalletAccountIdsForTest } from 'lib/miden/sdk/helpers';
 import type { CompletedTransactionsPageRequest } from 'lib/miden/transaction/get';
 import { markActivityRead } from 'lib/settings/activity-read';
 
@@ -81,25 +82,29 @@ jest.mock('./ActivityGroupList', () => ({
   }
 }));
 
+let lastGroupListNameOf: ((address: string) => string | undefined) | undefined;
 const MockGroupList = (props: {
   entries: IHistoryEntry[];
   nameOf: (address: string) => string | undefined;
   hasMore: boolean;
   searchQuery?: string;
   accountAddress?: string;
-}) => (
-  <div
-    data-testid="group-list"
-    data-count={String(props.entries.length)}
-    data-has-more={String(props.hasMore)}
-    data-keys={props.entries.map(e => e.key).join(',')}
-    data-search={props.searchQuery ?? ''}
-    data-account-address={props.accountAddress}
-    data-alice={props.nameOf('MTST1ALICE') ?? ''}
-    data-stranger={props.nameOf('mtst1stranger') ?? ''}
-    data-blank={String(props.nameOf('mtst1blank'))}
-  />
-);
+}) => {
+  lastGroupListNameOf = props.nameOf;
+  return (
+    <div
+      data-testid="group-list"
+      data-count={String(props.entries.length)}
+      data-has-more={String(props.hasMore)}
+      data-keys={props.entries.map(e => e.key).join(',')}
+      data-search={props.searchQuery ?? ''}
+      data-account-address={props.accountAddress}
+      data-alice={props.nameOf('MTST1ALICE') ?? ''}
+      data-stranger={props.nameOf('mtst1stranger') ?? ''}
+      data-blank={String(props.nameOf('mtst1blank'))}
+    />
+  );
+};
 
 const contacts = {
   value: [
@@ -320,6 +325,7 @@ describe('ActivityGroupedHistory', () => {
     mockRunFetcher = false;
     mockRealGroupList = false;
     mockRealContacts = false;
+    lastGroupListNameOf = undefined;
     mockScroller.props = undefined;
     for (const key of Object.keys(mockReads)) delete mockReads[key];
     mockClaims.items = [];
@@ -328,6 +334,21 @@ describe('ActivityGroupedHistory', () => {
     mockHidden.ids = new Set();
     mockHidden.loaded = true;
     mockConfirm.mockResolvedValue(true);
+  });
+
+  it('finds the represented dApp claim card by its saved sender name', () => {
+    const item = claim('note-dapp', 'claiming');
+    mockClaims.items = [{ ...item, txId: 'tx-dapp', initiatingDappOrigin: 'https://dapp.test' }];
+    contacts.value.push({ address: item.note.senderAddress, name: 'Alicia' });
+
+    try {
+      render(<ActivityGroupedHistory search="Alicia" onReturnToList={jest.fn()} />);
+
+      const claims = screen.getByTestId('activity-group-claims');
+      expect(within(claims).getByText('from: Alicia')).toBeInTheDocument();
+    } finally {
+      contacts.value.pop();
+    }
   });
 
   it('draws an incoming transfer above the groups, with Accept and Decline', async () => {
@@ -784,5 +805,44 @@ describe('ActivityGroupedHistory', () => {
     fireEvent.click(within(card).getByTestId('history-load-retry'));
     expect(mockRead('latest-transactions').mutate).toHaveBeenCalledTimes(1);
     expect(mockRead('latest-pending-transactions').mutate).toHaveBeenCalledTimes(1);
+  });
+
+  it('rebuilds nameOf with canonical hex keys when SDK WASM settles after mount', async () => {
+    const savedContacts = contacts.value;
+    const decode = jest.mocked(Address.fromBech32);
+    const restoreDecoder = mockActivityCounterpartyDecode(Address.fromBech32);
+    const originalDecode = decode.getMockImplementation()!;
+    let wasmReady = false;
+    let resolveReady!: () => void;
+    const readyPromise = new Promise<void>(r => {
+      resolveReady = r;
+    });
+    decode.mockImplementation(((addr: string) => {
+      if (!wasmReady) throw new Error('WASM not ready');
+      return originalDecode(addr);
+    }) as typeof Address.fromBech32);
+    const readySpy = jest.spyOn(MidenClient, 'ready').mockImplementation(() => readyPromise);
+    try {
+      _resetCanonicalWalletAccountIdsForTest();
+      mockRealContacts = true;
+      contacts.value = [{ address: ACTIVITY_COUNTERPARTY_PUBLIC_KEY, name: 'Alice' }];
+
+      render(<ActivityGroupedHistory onReturnToList={jest.fn()} search="" />);
+      expect(lastGroupListNameOf?.(ACTIVITY_COUNTERPARTY_HEX)).toBeUndefined();
+
+      await act(async () => {
+        wasmReady = true;
+        resolveReady();
+        await readyPromise;
+      });
+
+      await waitFor(() => expect(lastGroupListNameOf?.(ACTIVITY_COUNTERPARTY_HEX)).toBe('Alice'));
+      expect(mockUpdateSettings).not.toHaveBeenCalled();
+    } finally {
+      contacts.value = savedContacts;
+      readySpy.mockRestore();
+      restoreDecoder();
+      _resetCanonicalWalletAccountIdsForTest();
+    }
   });
 });

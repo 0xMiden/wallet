@@ -1,18 +1,49 @@
+import type { Hex } from 'viem';
+import { privateKeyToAccount } from 'viem/accounts';
+import { hashAuthorization, recoverAuthorizationAddress } from 'viem/utils';
 import type { Runtime } from 'webextension-polyfill';
 
 import { MidenDAppMessageType, type MidenDAppRequest } from 'lib/adapter/types';
+import { ALERTS_STORE_STORAGE_KEY } from 'lib/alerts/constants';
+import type { BackupSignalReason } from 'lib/backup/adopt-signal';
+import { onBackupStorageCleared } from 'lib/backup/state';
+import { BADGE_STORAGE_KEY, type BadgeId, type BadgeWitness } from 'lib/badges/types';
+import { batchNonceOf, buildFeeCall, type BatchCall } from 'lib/evm-relay/batch';
+import {
+  SEPOLIA_CALIBUR_PIN,
+  TEST_ERC20,
+  TEST_EXECUTOR,
+  TEST_FEE_RECIPIENT,
+  TEST_TARGET
+} from 'lib/evm-relay/batch/testing';
 import { getMessage } from 'lib/i18n';
 import { getAccountsWriteQueue } from 'lib/miden/back/accounts-write-queue';
 import { PublicError } from 'lib/miden/back/defaults';
-import { SendTransaction } from 'lib/miden/db/types';
-import { spendingLimits, transactions } from 'lib/miden/repo';
+import { buildShareUrlsForSecretBundle } from 'lib/miden/claim-links/lifecycle';
+import type { BuildClaimPacketCreateInput } from 'lib/miden/claim-links/types';
+import { ITransactionStatus, SendTransaction } from 'lib/miden/db/types';
+import { planRelaySignature } from 'lib/miden/relay-key/sign-rules';
+import { claimPackets, spendingLimits, transactions } from 'lib/miden/repo';
 import { clearStorage, PENDING_ADMISSION_STORAGE_KEY, SETUP_WIPE_KEPT_KEYS } from 'lib/miden/reset';
-import { SpendingLimitPriceUnavailableError } from 'lib/miden/spending-limits/types';
+import { createSpendingLimitAuthorization } from 'lib/miden/spending-limits/authorization';
+import {
+  SpendingLimitAuthorizationRequiredError,
+  SpendingLimitPriceUnavailableError
+} from 'lib/miden/spending-limits/types';
 import { resolveSpendsUsd } from 'lib/miden/spending-limits/valuation';
+import {
+  clearVerifiedStorageFailure,
+  getWalletStorageFailure,
+  markWalletStorageUnavailable
+} from 'lib/miden/storage-health';
 import { NoteTypeEnum } from 'lib/miden/types';
 import { MIDEN_NETWORK_NAME } from 'lib/miden-chain/networks-config';
 import { getStorageProvider } from 'lib/platform/storage-adapter';
+import type { RelayChainConfig } from 'lib/remote-config/schema';
 import {
+  type BackupRefreshOutcome,
+  type BackupRefreshReason,
+  type RelaySignRequest,
   EstimateUsdcxBurnFeeRequest,
   type UsdcxBurnFeeEstimate,
   WalletMessageType,
@@ -29,6 +60,8 @@ import {
   platformUnlock,
   provideRecoverySeed,
   registerNewWallet,
+  registerPerpsLockListener,
+  registerShieldResetListener,
   registerWalletFromHotKey,
   removeSeedPhrase,
   registerImportedWallet,
@@ -36,6 +69,7 @@ import {
   editAccount,
   updateSettings,
   signTransaction,
+  signRelay,
   getAuthSecretKey,
   setGuardianOperatorCommitment,
   setGuardianSyncStatus,
@@ -56,6 +90,7 @@ import {
   exportAccountFile,
   revealViewKey,
   revealPrivateKey,
+  revealHotKey,
   revealPublicKey,
   removeAccount,
   importAccount,
@@ -70,9 +105,24 @@ import {
   getStrictAuthenticationProtectors,
   verifyStrictActionAuthentication,
   swapHotKey,
-  importHotKeyPair
+  importHotKeyPair,
+  refreshBackup,
+  deleteBackup,
+  getAlertsPublicKey,
+  signAlertsLogin,
+  getAlertsE2eePublicKey,
+  decryptAlertEnvelope,
+  stageEphemeralClaimSecret,
+  buildClaimPacketCreate,
+  getClaimPacketSyncHeight
 } from './actions';
+import { midenClientProxy } from './miden-client-proxy';
 import packageJson from '../../../../package.json';
+import {
+  clearEphemeralClaimSecrets,
+  peekEphemeralClaimSecret,
+  popNextEphemeralClaimCandidate
+} from '../claim-links/ephemeral-secrets';
 
 jest.mock('lib/miden/spending-limits/valuation', () => ({ resolveSpendsUsd: jest.fn() }));
 
@@ -80,6 +130,24 @@ const mockEstimateUsdcxBurnFeeReserve = jest.fn<Promise<UsdcxBurnFeeEstimate>, [
 jest.mock('lib/usdcx/burn-fee', () => ({
   estimateUsdcxBurnFeeReserve: (accountPublicKey: string, destinationChainId: number) =>
     mockEstimateUsdcxBurnFeeReserve(accountPublicKey, destinationChainId)
+}));
+
+// The relay sign action reads its config through these. A test sets them; the default is "no relay".
+const mockInitBridgeConfig = jest.fn();
+const mockGetRelayChain = jest.fn<RelayChainConfig | null, [number]>(() => null);
+jest.mock('lib/remote-config/runtime', () => {
+  const actual = jest.requireActual('lib/remote-config/runtime');
+  return {
+    ...actual,
+    initBridgeConfig: async () => {
+      mockInitBridgeConfig();
+      return actual.getBridgeConfigSnapshot();
+    }
+  };
+});
+jest.mock('lib/remote-config/values', () => ({
+  ...jest.requireActual('lib/remote-config/values'),
+  getRelayChain: (chainId: number) => mockGetRelayChain(chainId)
 }));
 
 const mockedResolve = jest.mocked(resolveSpendsUsd);
@@ -115,6 +183,7 @@ jest.mock('lib/miden-chain/effective-endpoints', () => {
 });
 
 const mockVault = {
+  storageJournal: { read: jest.fn(), retain: jest.fn().mockResolvedValue(undefined) },
   fetchSeedPhraseStatus: jest.fn().mockResolvedValue('stored'),
   provideRecoverySeed: jest.fn(),
   fetchAccounts: jest.fn(),
@@ -134,8 +203,20 @@ const mockVault = {
   updateGuardianBinding: jest.fn(),
   swapHotKey: jest.fn(),
   importHotKeyPair: jest.fn(),
+  signRelayDigest: jest.fn(),
   retire: jest.fn(),
-  insertKeySink: jest.fn()
+  insertKeySink: jest.fn(),
+  alertsPublicKey: jest.fn(),
+  signWithAlertsKey: jest.fn(),
+  alertsE2eePublicKey: jest.fn(),
+  decryptAlertEnvelope: jest.fn(),
+  saveClaimPacketSecret: jest.fn(async () => undefined),
+  getClaimPacketSecret: jest.fn(),
+  discardUnqueuedClaimPacketSecret: jest.fn(async () => undefined),
+  mergeBadgeSyncPrivateRecord: jest.fn(async () => ({
+    record: { v: 1, witnesses: {}, credentials: {} },
+    changed: true
+  }))
 };
 
 // A spawned vault whose first read fails, so the action never publishes it.
@@ -177,7 +258,23 @@ const mockHold = {};
 const mockExportAccountFile = jest.fn();
 const mockGetMidenClient = jest.fn();
 const mockAssertWasmHoldCurrent = jest.fn();
+let mockRunsWasmInThisRealm = true;
+jest.mock('./miden-client-proxy', () =>
+  Object.defineProperties(
+    {},
+    {
+      ...Object.getOwnPropertyDescriptors(jest.requireActual('./miden-client-proxy')),
+      runsWasmInThisRealm: { value: () => mockRunsWasmInThisRealm }
+    }
+  )
+);
+
 const mockWithWasmClientLock = jest.fn();
+const mockClearStagedIMessagePackets = jest.fn<Promise<void>, []>().mockResolvedValue(undefined);
+jest.mock('lib/miden/claim-links/share', () => ({
+  clearStagedIMessagePackets: () => mockClearStagedIMessagePackets()
+}));
+
 let mockRealmGetKey: ((key: Uint8Array) => Promise<Uint8Array | null | undefined>) | null = null;
 const mockInstallRealmKeystore = jest.fn();
 const mockUninstallRealmKeystore = jest.fn();
@@ -199,6 +296,42 @@ jest.mock('lib/miden/back/guardian-drift', () => ({
 jest.mock('lib/miden/back/guardian-recovery', () => ({
   maybeStartGuardianRecovery: jest.fn(),
   releaseGuardianRecoveriesOnLock: jest.fn()
+}));
+
+// The encrypted backup is the network boundary of these actions: each action only names the event.
+const mockRunBackupRefresh = jest.fn<Promise<BackupRefreshOutcome>, [BackupRefreshReason, unknown?]>();
+const mockDeleteBackupProfile = jest.fn<Promise<BackupRefreshOutcome>, []>();
+const mockOnBackupLock = jest.fn<void, []>();
+jest.mock('lib/backup/refresh', () => ({
+  runBackupRefresh: (reason: BackupRefreshReason, badgeSyncToken?: unknown) =>
+    badgeSyncToken === undefined ? mockRunBackupRefresh(reason) : mockRunBackupRefresh(reason, badgeSyncToken),
+  deleteBackupProfile: () => mockDeleteBackupProfile(),
+  onBackupLock: () => mockOnBackupLock(),
+  captureBadgeSyncToken: () => {
+    const { backupStorageEpoch } = jest.requireActual<typeof import('lib/backup/state')>('lib/backup/state');
+    return { generation: 0, storageEpoch: backupStorageEpoch() };
+  }
+}));
+
+const mockInstallBackupSignalHandler = jest.fn<
+  void,
+  [
+    | ((
+        reason: BackupSignalReason,
+        badgeWitnesses?: Partial<Record<BadgeId, BadgeWitness>>
+      ) => Promise<BackupRefreshOutcome> | BackupRefreshOutcome | void)
+    | null
+  ]
+>();
+jest.mock('lib/backup/adopt-signal', () => ({
+  installBackupSignalHandler: (
+    next:
+      | ((
+          reason: BackupSignalReason,
+          badgeWitnesses?: Partial<Record<BadgeId, BadgeWitness>>
+        ) => Promise<BackupRefreshOutcome> | BackupRefreshOutcome | void)
+      | null
+  ) => mockInstallBackupSignalHandler(next)
 }));
 
 const mockVaultGetKey = jest.fn();
@@ -227,20 +360,30 @@ jest.mock('lib/miden/back/vault', () => ({
 
 const mockUnlocked = jest.fn();
 
-jest.mock('./store', () => ({
-  store: {
-    getState: jest.fn(() => mockStoreState)
-  },
-  toFront: jest.fn(state => state),
-  inited: jest.fn((...args: any[]) => mockInited(...args)),
-  locked: jest.fn((...args: any[]) => mockLocked(...args)),
-  unlocked: jest.fn((...args: any[]) => mockUnlocked(...args)),
-  accountsUpdated: jest.fn((...args: any[]) => mockAccountsUpdated(...args)),
-  settingsUpdated: jest.fn((...args: any[]) => mockSettingsUpdated(...args)),
-  currentAccountUpdated: jest.fn((...args: any[]) => mockCurrentAccountUpdated(...args)),
-  withInited: jest.fn(async fn => fn()),
-  withUnlocked: jest.fn(async fn => fn({ vault: mockVault }))
+const mockDiscardRevealApproval = jest.fn(async (..._args: unknown[]) => {});
+jest.mock('lib/biometric', () => ({
+  discardRevealApproval: (...args: unknown[]) => mockDiscardRevealApproval(...args)
 }));
+
+jest.mock('./store', () => {
+  const actual = jest.requireActual<typeof import('./store')>('./store');
+  return {
+    store: {
+      getState: jest.fn(() => mockStoreState)
+    },
+    isUnlocked: jest.fn(actual.isUnlocked),
+    toFront: jest.fn(state => state),
+    inited: jest.fn((...args: any[]) => mockInited(...args)),
+    locked: jest.fn((...args: any[]) => mockLocked(...args)),
+    unlocked: jest.fn((...args: any[]) => mockUnlocked(...args)),
+    accountsUpdated: jest.fn((...args: any[]) => mockAccountsUpdated(...args)),
+    settingsUpdated: jest.fn((...args: any[]) => mockSettingsUpdated(...args)),
+    currentAccountUpdated: jest.fn((...args: any[]) => mockCurrentAccountUpdated(...args)),
+    seedPhraseStatusUpdated: jest.fn(),
+    withInited: jest.fn(async fn => fn()),
+    withUnlocked: jest.fn(async fn => fn({ vault: mockVault }))
+  };
+});
 
 jest.mock('./dapp', () => ({
   dappDebug: jest.fn(),
@@ -258,6 +401,8 @@ jest.mock('./dapp', () => ({
   requestImportPrivateNote: jest.fn(),
   requestConsumableNotes: jest.fn(),
   requestGuardianInfo: jest.fn(),
+  requestGuardianAuth: jest.fn(),
+  requestMultisigProposalApproval: jest.fn(),
   requestLoginKey: jest.fn(),
   requestLoginSign: jest.fn(),
   waitForTransaction: jest.fn()
@@ -289,13 +434,19 @@ jest.mock('webextension-polyfill', () => {
 // so attach `.locks` to whatever object it already is. `lockResult` null models
 // the loop already holding it. A request without options (the reset's badge
 // storage turn) waits for its lock, so it is always granted one.
+let nextLockGate: (() => Promise<void>) | null = null;
+let mockLocksRequest: jest.Mock;
 const installNavigatorLocksMock = (lockResult: unknown = {}) => {
   const nav = (globalThis as unknown as { navigator?: object }).navigator || {};
+  mockLocksRequest = jest.fn(async (_name: string, optsOrCb: unknown, cb?: (l: unknown) => unknown) => {
+    const gate = nextLockGate;
+    nextLockGate = null;
+    if (gate) await gate();
+    return typeof optsOrCb === 'function' ? optsOrCb({}) : cb?.(lockResult);
+  });
   Object.defineProperty(nav, 'locks', {
     value: {
-      request: jest.fn(async (_name: string, optsOrCb: unknown, cb?: (l: unknown) => unknown) =>
-        typeof optsOrCb === 'function' ? optsOrCb({}) : cb?.(lockResult)
-      )
+      request: mockLocksRequest
     },
     writable: true,
     configurable: true
@@ -320,6 +471,10 @@ describe('actions', () => {
     mockStorageRemove.mockReset().mockResolvedValue(undefined);
     mockStorageSet.mockReset().mockResolvedValue(undefined);
     mockAdmitted.mockReset();
+    mockRunBackupRefresh.mockReset().mockResolvedValue('unchanged');
+    mockDeleteBackupProfile.mockReset().mockResolvedValue('updated');
+    mockOnBackupLock.mockReset();
+    mockInstallBackupSignalHandler.mockReset();
     mockEndpointOverride = null;
     mockInited.mockClear();
     mockOwnerConnected = true;
@@ -328,7 +483,11 @@ describe('actions', () => {
     mockAccountsUpdated.mockClear();
     mockSettingsUpdated.mockClear();
     mockCurrentAccountUpdated.mockClear();
-    Object.values(mockVault).forEach((mock: jest.Mock) => mock.mockClear());
+    Object.values(mockVault).forEach(mock => {
+      if (typeof mock === 'function') mock.mockClear();
+    });
+    mockVault.storageJournal.read.mockClear();
+    mockVault.storageJournal.retain.mockClear();
     mockRealmGetKey = null;
     mockExportAccountFile.mockReset().mockImplementation(async (_account, assertLive) => {
       assertLive('after account export');
@@ -412,6 +571,19 @@ describe('actions', () => {
       expect(mockInited).toHaveBeenCalledWith(true);
     });
 
+    it('preserves an existing vault when its pending admission marker cannot be read', async () => {
+      const { Vault } = jest.requireMock('lib/miden/back/vault');
+      const { get } = jest.requireMock('webextension-polyfill').default.storage.local;
+      Vault.isExist.mockResolvedValueOnce(true);
+      get.mockRejectedValueOnce(new Error('storage temporarily unavailable'));
+
+      await init();
+
+      expect(mockInited).toHaveBeenCalledWith(true);
+      expect(mockAdmitted).not.toHaveBeenCalled();
+      expect(mockStorageRemove).not.toHaveBeenCalled();
+    });
+
     it('passes false to inited when vault does not exist', async () => {
       const { Vault } = jest.requireMock('lib/miden/back/vault');
       Vault.isExist.mockResolvedValueOnce(false);
@@ -419,6 +591,32 @@ describe('actions', () => {
       await init();
 
       expect(mockInited).toHaveBeenCalledWith(false);
+    });
+
+    // The backup keys live in this realm, so a signal raised here runs the refresh directly.
+    it('installs the backup signal handler, which runs the refresh of the signalled event', async () => {
+      Object.assign(mockStoreState, { vault: mockVault });
+      await init();
+
+      expect(mockInstallBackupSignalHandler).toHaveBeenCalledTimes(1);
+      const handler = mockInstallBackupSignalHandler.mock.calls[0]![0];
+      expect(handler).not.toBeNull();
+      mockRunBackupRefresh
+        .mockResolvedValueOnce('unchanged')
+        .mockResolvedValueOnce('updated')
+        .mockResolvedValueOnce('unchanged');
+      await expect(handler?.('guardian-adopt')).resolves.toBe('unchanged');
+      await expect(handler?.('transaction-completed')).resolves.toBe('updated');
+      const witnesses = { 'first-send': { transactionIds: ['a'.repeat(64)], verifiedAt: 100 } };
+      await expect(handler?.('badges-changed', witnesses)).resolves.toBe('unchanged');
+      expect(mockVault.mergeBadgeSyncPrivateRecord).toHaveBeenCalledWith({
+        witnesses: { 'first-send': { transactionIds: ['a'.repeat(64)], verifiedAt: 100 } }
+      });
+      expect(mockRunBackupRefresh.mock.calls).toEqual([
+        ['guardian-adopt'],
+        ['transaction-completed'],
+        ['badges-changed', expect.objectContaining({ generation: 0 })]
+      ]);
     });
   });
 
@@ -495,6 +693,24 @@ describe('actions', () => {
       }
     );
 
+    it('exposes the active failure ID even when the disk refuses the marker', async () => {
+      mockStoreState.inited = true;
+      mockStoreState.status = WalletStatus.Ready;
+      mockStorageSet.mockRejectedValueOnce(new DOMException('No space left', 'QuotaExceededError'));
+
+      await markWalletStorageUnavailable();
+      const failure = await getWalletStorageFailure();
+      try {
+        expect(failure).toEqual(expect.any(String));
+        await expect(getFrontState()).resolves.toMatchObject({
+          storageFailure: failure,
+          storageUnavailable: true
+        });
+      } finally {
+        if (failure) await clearVerifiedStorageFailure(failure);
+      }
+    });
+
     it('returns pending Idle when inited is false', async () => {
       mockStoreState.inited = false;
 
@@ -524,10 +740,90 @@ describe('actions', () => {
   });
 
   describe('lock', () => {
+    it('waits for Messages shelf invalidation without holding the WASM lock', async () => {
+      let acknowledge!: () => void;
+      const acknowledgement = new Promise<void>(resolve => {
+        acknowledge = resolve;
+      });
+      mockClearStagedIMessagePackets.mockReturnValueOnce(acknowledgement);
+      let released = false;
+      mockWithWasmClientLock.mockImplementationOnce(async operation => {
+        await operation(mockHold);
+        released = true;
+      });
+
+      let completed = false;
+      const locking = lock().then(() => {
+        completed = true;
+      });
+      try {
+        await new Promise(resolve => setTimeout(resolve, 0));
+        expect(released).toBe(true);
+        expect(completed).toBe(false);
+      } finally {
+        acknowledge();
+        await locking;
+      }
+    });
+
+    it('drops every reveal approval and closes open prompts', async () => {
+      mockDiscardRevealApproval.mockClear();
+
+      await lock();
+      await new Promise(resolve => setTimeout(resolve, 0));
+
+      expect(mockDiscardRevealApproval.mock.calls).toEqual([[]]);
+    });
+
+    it('continues locking and notifies the remaining Perps listener after a listener fails', async () => {
+      const error = new Error('listener teardown failed');
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const next = jest.fn();
+      const unsubscribeBad = registerPerpsLockListener(() => {
+        throw error;
+      });
+      const unsubscribeNext = registerPerpsLockListener(next);
+      try {
+        await lock();
+
+        expect(warn).toHaveBeenCalledWith('[lock] Perps lock listener failed:', error);
+        expect(next).toHaveBeenCalledTimes(1);
+        expect(mockLocked).toHaveBeenCalledTimes(1);
+      } finally {
+        unsubscribeBad();
+        unsubscribeNext();
+        warn.mockRestore();
+      }
+    });
+
     it('calls locked', async () => {
       await lock();
 
       expect(mockLocked).toHaveBeenCalled();
+    });
+
+    it('invokes shield reset listener only after locked updates store state', async () => {
+      const order: string[] = [];
+      mockLocked.mockImplementationOnce(() => {
+        order.push('locked');
+      });
+      const unsub = registerShieldResetListener(() => {
+        order.push('shieldReset');
+      });
+      try {
+        await lock();
+        expect(order).toEqual(['locked', 'shieldReset']);
+      } finally {
+        unsub();
+      }
+    });
+
+    // The backup's storage key and AES key live for one unlock only.
+    it('drops the backup session keys once, before locked', async () => {
+      await lock();
+
+      expect(mockOnBackupLock).toHaveBeenCalledTimes(1);
+      expect(mockOnBackupLock.mock.invocationCallOrder[0]).toBeLessThan(mockLocked.mock.invocationCallOrder[0]!);
     });
 
     it('releases the Guardian recoveries a failed source kept, once, under the WASM lock before locked', async () => {
@@ -596,6 +892,8 @@ describe('actions', () => {
       fetchSettings: jest.fn().mockResolvedValue({}),
       getCurrentAccount: jest.fn().mockResolvedValue(null),
       isOwnMnemonic: jest.fn().mockResolvedValue(true),
+      backfillRelayEvmAddresses: jest.fn().mockResolvedValue(undefined),
+      rewrapHotKeys: jest.fn().mockResolvedValue(undefined),
       insertKeySink: jest.fn()
     });
 
@@ -706,7 +1004,9 @@ describe('actions', () => {
         fetchAccounts: jest.fn().mockResolvedValue([]),
         fetchSettings: jest.fn().mockResolvedValue({}),
         getCurrentAccount: jest.fn().mockResolvedValue(null),
-        isOwnMnemonic: jest.fn().mockResolvedValue(true)
+        isOwnMnemonic: jest.fn().mockResolvedValue(true),
+        backfillRelayEvmAddresses: jest.fn().mockResolvedValue(undefined),
+        rewrapHotKeys: jest.fn().mockResolvedValue(undefined)
       };
       Vault.setup.mockResolvedValueOnce(mockVaultInstance);
 
@@ -738,6 +1038,54 @@ describe('actions', () => {
       expect(migrations.backfillGuardianEndpoints).not.toHaveBeenCalled();
     });
 
+    it('stamps relay addresses before it reads the accounts it publishes', async () => {
+      const { Vault } = jest.requireMock('lib/miden/back/vault');
+      const vault = unlockableVault();
+      Vault.setup.mockResolvedValueOnce(vault);
+
+      await unlock('pw');
+
+      expect(vault.backfillRelayEvmAddresses).toHaveBeenCalledTimes(1);
+      expect(vault.backfillRelayEvmAddresses.mock.invocationCallOrder[0]).toBeLessThan(
+        vault.fetchAccounts.mock.invocationCallOrder[0]!
+      );
+      expect(mockUnlocked).toHaveBeenCalled();
+    });
+
+    it('still unlocks when the relay address backfill fails', async () => {
+      const { Vault } = jest.requireMock('lib/miden/back/vault');
+      const vault = unlockableVault();
+      vault.backfillRelayEvmAddresses.mockRejectedValueOnce(new Error('backfill failed'));
+      Vault.setup.mockResolvedValueOnce(vault);
+
+      await expect(unlock('pw')).resolves.toBeUndefined();
+      expect(mockUnlocked).toHaveBeenCalled();
+    });
+
+    it('rewraps the hot keys before it reads the accounts it publishes', async () => {
+      const { Vault } = jest.requireMock('lib/miden/back/vault');
+      const vault = unlockableVault();
+      Vault.setup.mockResolvedValueOnce(vault);
+
+      await unlock('pw');
+
+      expect(vault.rewrapHotKeys).toHaveBeenCalledTimes(1);
+      expect(vault.rewrapHotKeys.mock.invocationCallOrder[0]).toBeLessThan(
+        vault.fetchAccounts.mock.invocationCallOrder[0]!
+      );
+      expect(mockUnlocked).toHaveBeenCalled();
+    });
+
+    it('still unlocks when the hot key rewrap fails', async () => {
+      const { Vault } = jest.requireMock('lib/miden/back/vault');
+      const vault = unlockableVault();
+      vault.rewrapHotKeys.mockRejectedValueOnce(new Error('rewrap failed'));
+      Vault.setup.mockResolvedValueOnce(vault);
+
+      await expect(unlock('pw')).resolves.toBeUndefined();
+      expect(mockUnlocked).toHaveBeenCalled();
+    });
+
     it('still unlocks when the resumed seed removal fails, leaving the status at removing', async () => {
       const { Vault } = jest.requireMock('lib/miden/back/vault');
       // removeSeedPhrase throws seedRemovalFailed by design, and reaches the
@@ -750,7 +1098,9 @@ describe('actions', () => {
         fetchAccounts: jest.fn().mockResolvedValue([]),
         fetchSettings: jest.fn().mockResolvedValue({}),
         getCurrentAccount: jest.fn().mockResolvedValue(null),
-        isOwnMnemonic: jest.fn().mockResolvedValue(true)
+        isOwnMnemonic: jest.fn().mockResolvedValue(true),
+        backfillRelayEvmAddresses: jest.fn().mockResolvedValue(undefined),
+        rewrapHotKeys: jest.fn().mockResolvedValue(undefined)
       };
       Vault.setup.mockResolvedValueOnce(mockVaultInstance);
 
@@ -773,7 +1123,9 @@ describe('actions', () => {
         fetchAccounts: jest.fn().mockResolvedValue([]),
         fetchSettings: jest.fn().mockResolvedValue({}),
         getCurrentAccount: jest.fn().mockResolvedValue(null),
-        isOwnMnemonic: jest.fn().mockResolvedValue(true)
+        isOwnMnemonic: jest.fn().mockResolvedValue(true),
+        backfillRelayEvmAddresses: jest.fn().mockResolvedValue(undefined),
+        rewrapHotKeys: jest.fn().mockResolvedValue(undefined)
       };
       Vault.setup.mockResolvedValueOnce(mockVaultInstance);
       installNavigatorLocksMock(null); // the loop holds it
@@ -795,6 +1147,40 @@ describe('actions', () => {
       Object.assign(mockStoreState, { vault: mockVault });
       await expect(removeSeedPhrase('pw')).rejects.toThrow('authentication failed');
       expect(mockInstallRealmKeystore).toHaveBeenLastCalledWith({ insertKey: mockVault.insertKeySink });
+    });
+
+    // The prompt after a recovery passes no credential: the unlocked vault removes the phrase, and a passcode
+    // wallet (no hardware protector) is never asked for a credential-free unlock it cannot do.
+    it('removes the phrase with the unlocked vault when no password is given', async () => {
+      const { Vault } = jest.requireMock('lib/miden/back/vault');
+      // `withUnlocked` is mocked to hand out `mockVault`, so the removal lands on it.
+      const removeOnUnlocked = jest.fn().mockResolvedValue(undefined);
+      Object.assign(mockVault, { removeSeedPhrase: removeOnUnlocked });
+      try {
+        await expect(removeSeedPhrase()).resolves.toBeUndefined();
+        expect(Vault.setup).not.toHaveBeenCalled();
+        expect(removeOnUnlocked).toHaveBeenCalledTimes(1);
+      } finally {
+        // The shared mock's `beforeEach` clears every value as a mock, so the property must go, not stay undefined.
+        Reflect.deleteProperty(mockVault, 'removeSeedPhrase');
+      }
+    });
+
+    it('leaves the recovery phrase untouched when the writer lock is busy after authentication', async () => {
+      const { Vault } = jest.requireMock('lib/miden/back/vault');
+      const remove = jest.fn();
+      Vault.setup.mockResolvedValueOnce({ removeSeedPhrase: remove });
+      Object.assign(mockStoreState, { vault: mockVault });
+      installNavigatorLocksMock(null);
+      try {
+        await expect(removeSeedPhrase('fixture')).rejects.toThrow(PublicError);
+
+        expect(Vault.setup).toHaveBeenCalledWith('fixture');
+        expect(remove).not.toHaveBeenCalled();
+        expect(mockInstallRealmKeystore).toHaveBeenLastCalledWith({ insertKey: mockVault.insertKeySink });
+      } finally {
+        installNavigatorLocksMock();
+      }
     });
 
     it('installs the imported wallet callback after key import', async () => {
@@ -879,11 +1265,19 @@ describe('actions', () => {
         get.mockReset().mockResolvedValue({ DAppEnabled: true });
       });
     };
-    // A spawn as the real ones run: it wipes through the real clearStorage with the keep list they pass, saves its
-    // vault, and returns it once `returns` settles. One that never settles is a realm that stopped inside the spawn.
+    // A spawn as the real ones run: it commits through `onBeforeCommit`, wipes
+    // through the real clearStorage with the keep list they pass, saves its
+    // vault, and returns it once `returns` settles. One that never settles is a
+    // realm that stopped inside the spawn.
     const wipingSpawn =
       (vault: unknown, returns: Promise<unknown> = Promise.resolve()) =>
-      async () => {
+      async (...args: unknown[]) => {
+        const opts = args.find(arg => arg && typeof arg === 'object' && 'onBeforeCommit' in arg) as
+          | {
+              onBeforeCommit?: () => Promise<void>;
+            }
+          | undefined;
+        await opts?.onBeforeCommit?.();
         await clearStorage(false, SETUP_WIPE_KEPT_KEYS);
         await getStorageProvider().set({ [SAVED_VAULT_KEY]: 'vault' });
         await returns;
@@ -939,7 +1333,11 @@ describe('actions', () => {
           // A mainnet setup whose realm stopped inside its spawn, before the profile moved off mainnet.
           stored[PENDING_ADMISSION_STORAGE_KEY] = [];
           let markedAtSpawn: unknown;
-          Vault[spawnMethod].mockImplementationOnce(async () => {
+          Vault[spawnMethod].mockImplementationOnce(async (...args: unknown[]) => {
+            const opts = args.find(arg => arg && typeof arg === 'object' && 'onBeforeCommit' in arg) as
+              | { onBeforeCommit?: () => Promise<void> }
+              | undefined;
+            await opts?.onBeforeCommit?.();
             markedAtSpawn = stored[PENDING_ADMISSION_STORAGE_KEY];
             return wipingSpawn(spawnedFor('testnet-account'))();
           });
@@ -969,6 +1367,39 @@ describe('actions', () => {
 
       afterEach(() => {
         mockRedeemAccess.mockReset();
+      });
+
+      it.each([
+        ['seed import', 'spawn', () => registerNewWallet(WalletType.Guardian, 'pw', 'words', true)],
+        ['hot-key import', 'spawnFromHotKey', () => registerWalletFromHotKey('pw', 'hot:evm')]
+      ] as const)('checks only newly found accounts after %s preflight', async (_name, spawnMethod, invoke) => {
+        const { Vault } = jest.requireMock('lib/miden/back/vault');
+        const checked = 'prechecked-account';
+        const discovered = 'subsequent-account';
+        Vault[spawnMethod].mockImplementationOnce(async (...args: unknown[]) => {
+          const hooks = args[args.length - 1] as {
+            checkAccountsAdmitted(accountIds: string[]): Promise<void>;
+          };
+          await hooks.checkAccountsAdmitted([checked]);
+          return spawnedFor(checked, discovered);
+        });
+
+        await invoke();
+
+        expect(mockAdmitted.mock.calls).toEqual([[checked], [discovered]]);
+        expect(mockUnlocked).toHaveBeenCalledTimes(1);
+      });
+
+      it('retires a spawned vault without publishing when its admission marker cannot be written', async () => {
+        const { Vault } = jest.requireMock('lib/miden/back/vault');
+        const candidate = spawnedFor('provisional-account');
+        Vault.spawnFromHotKey.mockResolvedValueOnce(candidate);
+        mockStorageSet.mockRejectedValueOnce(new Error('marker write failed'));
+
+        await expect(registerWalletFromHotKey('pw', 'hot:evm')).rejects.toThrow('marker write failed');
+
+        expect(candidate.retire).toHaveBeenCalledTimes(1);
+        expect(mockUnlocked).not.toHaveBeenCalled();
       });
 
       it('undoes a create at once when the node refuses its code, so a new code spawns afresh', async () => {
@@ -1033,7 +1464,8 @@ describe('actions', () => {
             registerNewWallet(WalletType.Guardian, password, 'words', false, undefined, 'secretCode12')
           ).rejects.toThrow('Node unavailable');
           expect(stored[PENDING_ADMISSION_STORAGE_KEY]).toEqual(['final-account']);
-          const storedKeys = Object.keys(stored);
+          const storedKeys = Object.keys(stored).filter(key => key !== ALERTS_STORE_STORAGE_KEY);
+          const previousAlertsFence = stored[ALERTS_STORE_STORAGE_KEY];
           if (admitted === undefined) mockAdmitted.mockRejectedValueOnce(new Error('Node unavailable'));
           else mockAdmitted.mockResolvedValueOnce(admitted);
 
@@ -1049,6 +1481,12 @@ describe('actions', () => {
           expect(removed).toEqual(
             admitted === false ? everyStoredKey : admitted ? [PENDING_ADMISSION_STORAGE_KEY] : []
           );
+          const resetFence = {
+            version: 1,
+            storageEpoch: expect.stringMatching(/^[a-f0-9]{32}$/),
+            pendingMismatchAccount: null
+          };
+          expect(stored[ALERTS_STORE_STORAGE_KEY]).toEqual(admitted === false ? resetFence : previousAlertsFence);
         }
       );
 
@@ -1137,9 +1575,29 @@ describe('actions', () => {
           let markedAtSpawn: unknown;
           let markedAtFirstCheck: unknown;
           let markedAtPublish: unknown;
-          Vault[spawnMethod].mockImplementationOnce(async () => {
-            markedAtSpawn = stored[PENDING_ADMISSION_STORAGE_KEY];
-            return wipingSpawn(spawnedFor('admitted-account', 'second-account'))();
+          Vault[spawnMethod].mockImplementationOnce(async (...args: unknown[]) => {
+            const opts = args.find(arg => arg && typeof arg === 'object' && 'onBeforeCommit' in arg) as
+              | { onBeforeCommit?: () => Promise<void> }
+              | undefined;
+            if (!opts?.onBeforeCommit) {
+              markedAtSpawn = stored[PENDING_ADMISSION_STORAGE_KEY];
+              return wipingSpawn(spawnedFor('admitted-account', 'second-account'))(...args);
+            }
+            // Pre-commit phase must NOT write PENDING_ADMISSION_STORAGE_KEY before onBeforeCommit.
+            expect(stored[PENDING_ADMISSION_STORAGE_KEY]).toBeUndefined();
+            return wipingSpawn(spawnedFor('admitted-account', 'second-account'))(
+              ...args.map(arg =>
+                arg === opts
+                  ? {
+                      ...opts,
+                      onBeforeCommit: async () => {
+                        await opts.onBeforeCommit!();
+                        markedAtSpawn = stored[PENDING_ADMISSION_STORAGE_KEY];
+                      }
+                    }
+                  : arg
+              )
+            );
           });
           mockRedeemAccess.mockResolvedValueOnce('granted');
           mockAdmitted.mockImplementation(async () => {
@@ -1208,6 +1666,97 @@ describe('actions', () => {
         expect(mockAdmitted).toHaveBeenCalledWith('unadmitted-account');
         expect(outcome).toBeInstanceOf(Error);
       });
+
+      it.each([
+        ['seed recovery', 'spawn', () => registerNewWallet(WalletType.Guardian, 'pw', 'words', true)],
+        ['OnChain seed restore', 'spawn', () => registerNewWallet(WalletType.OnChain, 'pw', 'words', true)],
+        ['OffChain seed restore', 'spawn', () => registerNewWallet(WalletType.OffChain, 'pw', 'words', true)],
+        ['hot-key recovery', 'spawnFromHotKey', () => registerWalletFromHotKey('pw', 'hot:evm')]
+      ] as const)(
+        'pre-commit %s failure does not leave PENDING_ADMISSION_STORAGE_KEY=[] or call undoFailedSetup, keeping existing wallet on next init()',
+        async (_name, spawnMethod, invoke) => {
+          const { Vault } = jest.requireMock('lib/miden/back/vault');
+          stored[SAVED_VAULT_KEY] = 'existing-wallet-vault';
+          stored[PENDING_ADMISSION_STORAGE_KEY] = ['existing-account'];
+          Vault[spawnMethod].mockRejectedValueOnce(new Error('guardian lookup failed'));
+
+          await expect(invoke()).rejects.toThrow('guardian lookup failed');
+
+          expect(stored[SAVED_VAULT_KEY]).toBe('existing-wallet-vault');
+          expect(stored[PENDING_ADMISSION_STORAGE_KEY]).toEqual(['existing-account']);
+          expect(mockStorageRemove).not.toHaveBeenCalled();
+          expect(mockUnlocked).not.toHaveBeenCalled();
+
+          // Existing wallet remains intact (not wiped on restart) when admitted on mainnet.
+          mockAdmitted.mockResolvedValueOnce(true);
+          await restartOver();
+          expect(mockInited).toHaveBeenLastCalledWith(true);
+        }
+      );
+
+      it.each([
+        [
+          'seed recovery without pre-existing marker',
+          'spawn',
+          () => registerNewWallet(WalletType.Guardian, 'pw', 'words', true)
+        ],
+        [
+          'hot-key recovery without pre-existing marker',
+          'spawnFromHotKey',
+          () => registerWalletFromHotKey('pw', 'hot:evm')
+        ]
+      ] as const)(
+        'pre-commit %s failure never writes PENDING_ADMISSION_STORAGE_KEY=[]',
+        async (_name, spawnMethod, invoke) => {
+          const { Vault } = jest.requireMock('lib/miden/back/vault');
+          stored[SAVED_VAULT_KEY] = 'existing-wallet-vault';
+          delete stored[PENDING_ADMISSION_STORAGE_KEY];
+          Vault[spawnMethod].mockRejectedValueOnce(new Error('no guardian account'));
+
+          await expect(invoke()).rejects.toThrow('no guardian account');
+
+          expect(stored).not.toHaveProperty(PENDING_ADMISSION_STORAGE_KEY);
+          expect(mockStorageRemove).not.toHaveBeenCalled();
+        }
+      );
+
+      it.each([
+        ['seed recovery', 'spawn', () => registerNewWallet(WalletType.Guardian, 'pw', 'words', true)],
+        ['OnChain seed restore', 'spawn', () => registerNewWallet(WalletType.OnChain, 'pw', 'words', true)],
+        ['OffChain seed restore', 'spawn', () => registerNewWallet(WalletType.OffChain, 'pw', 'words', true)],
+        ['hot-key recovery', 'spawnFromHotKey', () => registerWalletFromHotKey('pw', 'hot:evm')]
+      ] as const)(
+        'unadmitted recovered account in %s aborts via checkAccountsAdmitted BEFORE onBeforeCommit / wipe',
+        async (_name, spawnMethod, invoke) => {
+          const { Vault } = jest.requireMock('lib/miden/back/vault');
+          stored[SAVED_VAULT_KEY] = 'existing-wallet-vault';
+          mockAdmitted.mockResolvedValueOnce(false);
+          let ranBeforeCommit = false;
+
+          Vault[spawnMethod].mockImplementationOnce(async (...args: unknown[]) => {
+            const opts = args.find(arg => arg && typeof arg === 'object' && 'checkAccountsAdmitted' in arg) as
+              | {
+                  onBeforeCommit?: () => Promise<void>;
+                  checkAccountsAdmitted?: (accountIds: string[]) => Promise<void>;
+                }
+              | undefined;
+            if (!opts?.checkAccountsAdmitted || !opts?.onBeforeCommit) {
+              throw new Error('Expected checkAccountsAdmitted and onBeforeCommit options');
+            }
+            await opts.checkAccountsAdmitted(['unadmitted-recovered-account']);
+            ranBeforeCommit = true;
+            await opts.onBeforeCommit();
+            await clearStorage(false, SETUP_WIPE_KEPT_KEYS);
+            return spawnedFor('unadmitted-recovered-account');
+          });
+
+          await expect(invoke()).rejects.toBeInstanceOf(PublicError);
+          expect(ranBeforeCommit).toBe(false);
+          expect(stored[SAVED_VAULT_KEY]).toBe('existing-wallet-vault');
+          expect(stored).not.toHaveProperty(PENDING_ADMISSION_STORAGE_KEY);
+          expect(mockStorageRemove).not.toHaveBeenCalled();
+        }
+      );
     });
 
     it('reads no admission for an import on a network that is not invite-only', async () => {
@@ -1305,7 +1854,11 @@ describe('actions', () => {
         'password123',
         'mnemonic words',
         true,
-        'https://guardian.example'
+        'https://guardian.example',
+        expect.objectContaining({
+          onBeforeCommit: expect.any(Function),
+          checkAccountsAdmitted: expect.any(Function)
+        })
       );
       expect(mockVaultInstance.fetchAccounts).toHaveBeenCalled();
       expect(mockUnlocked).toHaveBeenCalled();
@@ -1362,6 +1915,15 @@ describe('actions', () => {
   );
 
   describe('registerWalletFromHotKey', () => {
+    it('rejects a missing hot-key import payload without spawning a vault', async () => {
+      const { Vault } = jest.requireMock('lib/miden/back/vault');
+
+      await expect(registerWalletFromHotKey('pw')).rejects.toThrow(PublicError);
+
+      expect(Vault.spawnFromHotKey).not.toHaveBeenCalled();
+      expect(mockStorageRemove).not.toHaveBeenCalled();
+    });
+
     it('undoes an imported wallet when its setup fails after the spawn resolved (#946)', async () => {
       const { Vault } = jest.requireMock('lib/miden/back/vault');
       const provisionalVault = unpublishableVault();
@@ -1399,7 +1961,17 @@ describe('actions', () => {
 
       await registerNewWallet(WalletType.Guardian, undefined, 'mnemonic words', true);
 
-      expect(Vault.spawn).toHaveBeenCalledWith(WalletType.Guardian, '', 'mnemonic words', true, undefined);
+      expect(Vault.spawn).toHaveBeenCalledWith(
+        WalletType.Guardian,
+        '',
+        'mnemonic words',
+        true,
+        undefined,
+        expect.objectContaining({
+          onBeforeCommit: expect.any(Function),
+          checkAccountsAdmitted: expect.any(Function)
+        })
+      );
     });
   });
 
@@ -1520,16 +2092,38 @@ describe('actions', () => {
       expect(mockVault.setCurrentAccount).toHaveBeenCalledWith('pk1');
       expect(mockCurrentAccountUpdated).toHaveBeenCalledWith(newAccount);
     });
+
+    it('invokes shield reset listener only after currentAccountUpdated updates store state', async () => {
+      const order: string[] = [];
+      mockCurrentAccountUpdated.mockImplementationOnce(() => {
+        order.push('currentAccountUpdated');
+      });
+      const unsub = registerShieldResetListener(() => {
+        order.push('shieldReset');
+      });
+      try {
+        mockVault.setCurrentAccount.mockResolvedValueOnce({ publicKey: 'pk2', name: 'Account 2' });
+        await updateCurrentAccount('pk2');
+        expect(order).toEqual(['currentAccountUpdated', 'shieldReset']);
+      } finally {
+        unsub();
+      }
+    });
   });
 
   describe('editAccount', () => {
-    it('trims name and updates accounts', async () => {
+    it('trims name and updates accounts, with the time of the rename', async () => {
       const updatedAccounts = { accounts: [{ publicKey: 'pk1', name: 'Trimmed' }] };
       mockVault.editAccountName.mockResolvedValueOnce(updatedAccounts);
+      const renamedAt = 1_800_000_000_000;
+      const now = jest.spyOn(Date, 'now').mockReturnValue(renamedAt);
+      try {
+        await editAccount('pk1', '  Trimmed  ');
+      } finally {
+        now.mockRestore();
+      }
 
-      await editAccount('pk1', '  Trimmed  ');
-
-      expect(mockVault.editAccountName).toHaveBeenCalledWith('pk1', 'Trimmed');
+      expect(mockVault.editAccountName).toHaveBeenCalledWith('pk1', 'Trimmed', renamedAt);
       expect(mockAccountsUpdated).toHaveBeenCalledWith(updatedAccounts);
     });
 
@@ -1537,6 +2131,29 @@ describe('actions', () => {
       const longName = 'a'.repeat(20); // > 16 chars
 
       await expect(editAccount('pk1', longName)).rejects.toThrow('Invalid name');
+    });
+
+    // A rename goes to the encrypted backup at once, after the write and outside the accounts queue.
+    it('runs the accounts backup refresh after the rename, and does not wait for it', async () => {
+      const updatedAccounts = { accounts: [{ publicKey: 'pk1', name: 'Savings' }] };
+      mockVault.editAccountName.mockResolvedValueOnce(updatedAccounts);
+      mockRunBackupRefresh.mockReturnValueOnce(new Promise<BackupRefreshOutcome>(() => {}));
+
+      await editAccount('pk1', 'Savings');
+
+      expect(mockRunBackupRefresh).toHaveBeenCalledTimes(1);
+      expect(mockRunBackupRefresh).toHaveBeenCalledWith('account-renamed');
+      expect(mockRunBackupRefresh.mock.invocationCallOrder[0]).toBeGreaterThan(
+        mockAccountsUpdated.mock.invocationCallOrder[0]!
+      );
+    });
+
+    it('does not refresh the backup when the rename fails', async () => {
+      await expect(editAccount('pk1', 'a'.repeat(20))).rejects.toThrow('Invalid name');
+      mockVault.editAccountName.mockRejectedValueOnce(new Error('Account with same name already exist'));
+      await expect(editAccount('pk1', 'Taken')).rejects.toThrow('same name');
+
+      expect(mockRunBackupRefresh).not.toHaveBeenCalled();
     });
   });
 
@@ -1549,6 +2166,181 @@ describe('actions', () => {
 
       expect(mockVault.updateSettings).toHaveBeenCalledWith({ contacts: [] });
       expect(mockSettingsUpdated).toHaveBeenCalledWith(newSettings);
+    });
+
+    // A changed contacts list goes to the encrypted backup at once, after the vault write.
+    it('runs the contacts backup refresh after the write when the settings carry contacts', async () => {
+      const contacts = [{ address: 'mtst1friend', name: 'Friend' }];
+      mockVault.updateSettings.mockResolvedValueOnce({ contacts });
+
+      await updateSettings({ contacts });
+
+      expect(mockRunBackupRefresh).toHaveBeenCalledTimes(1);
+      expect(mockRunBackupRefresh).toHaveBeenCalledWith('contacts-changed');
+      expect(mockRunBackupRefresh.mock.invocationCallOrder[0]).toBeGreaterThan(
+        mockSettingsUpdated.mock.invocationCallOrder[0]!
+      );
+    });
+
+    it('runs the contacts backup refresh for an emptied contacts list too', async () => {
+      mockVault.updateSettings.mockResolvedValueOnce({ contacts: [] });
+
+      await updateSettings({ contacts: [] });
+
+      expect(mockRunBackupRefresh).toHaveBeenCalledWith('contacts-changed');
+    });
+
+    it('leaves wallet state and backup unchanged for an empty settings update', async () => {
+      await updateSettings({});
+
+      expect(mockVault.updateSettings).not.toHaveBeenCalled();
+      expect(mockSettingsUpdated).not.toHaveBeenCalled();
+      expect(mockRunBackupRefresh).not.toHaveBeenCalled();
+    });
+
+    it('does not refresh the backup when the vault write fails', async () => {
+      mockVault.updateSettings.mockRejectedValueOnce(new Error('write failed'));
+
+      await expect(updateSettings({ contacts: [] })).rejects.toThrow('write failed');
+
+      expect(mockRunBackupRefresh).not.toHaveBeenCalled();
+    });
+
+    it('does not wait for the backup refresh before it resolves', async () => {
+      mockVault.updateSettings.mockResolvedValueOnce({ contacts: [] });
+      mockRunBackupRefresh.mockReturnValueOnce(new Promise<BackupRefreshOutcome>(() => {}));
+
+      await expect(updateSettings({ contacts: [] })).resolves.toBeUndefined();
+      expect(mockRunBackupRefresh).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('encrypted backup', () => {
+    it('refreshBackup runs the refresh of the named event and returns its outcome', async () => {
+      mockRunBackupRefresh.mockResolvedValueOnce('updated');
+
+      await expect(refreshBackup('activity-open')).resolves.toBe('updated');
+      expect(mockRunBackupRefresh).toHaveBeenCalledWith('activity-open');
+    });
+
+    it('refreshBackup merges sanitized badge witnesses inside the badge storage turn and aborts on lock, wipe, or vault replacement', async () => {
+      const witnesses = {
+        'first-send': { transactionIds: [`0x${'A'.repeat(64)}`, 'bad-tx'], verifiedAt: 123 }
+      };
+      const sanitizedWitnesses = {
+        'first-send': { transactionIds: ['a'.repeat(64)], verifiedAt: 123 }
+      };
+
+      // Locked at entry: returns 'locked' without writing witnesses or scheduling sync.
+      mockStoreState.status = WalletStatus.Locked;
+      await expect(refreshBackup('badges-changed', witnesses)).resolves.toBe('locked');
+      expect(mockVault.mergeBadgeSyncPrivateRecord).not.toHaveBeenCalled();
+      expect(mockRunBackupRefresh).not.toHaveBeenCalled();
+
+      // Unlocked: saves sanitized witnesses inside BADGE_STORAGE_KEY turn and forwards token.
+      mockStoreState.status = WalletStatus.Ready;
+      Object.assign(mockStoreState, { vault: mockVault });
+      mockRunBackupRefresh.mockResolvedValueOnce('unchanged');
+      mockLocksRequest.mockClear();
+      await expect(refreshBackup('badges-changed', witnesses)).resolves.toBe('unchanged');
+      expect(mockLocksRequest).toHaveBeenCalledWith(BADGE_STORAGE_KEY, expect.any(Function));
+      expect(mockVault.mergeBadgeSyncPrivateRecord).toHaveBeenCalledWith({ witnesses: sanitizedWitnesses });
+      expect(mockRunBackupRefresh).toHaveBeenCalledWith(
+        'badges-changed',
+        expect.objectContaining({ generation: 0, storageEpoch: expect.any(Number) })
+      );
+
+      // Vault replaced while waiting for BADGE_STORAGE_KEY turn: aborts cleanly without merging into stale vault.
+      mockVault.mergeBadgeSyncPrivateRecord.mockClear();
+      mockRunBackupRefresh.mockClear();
+      let releaseTurn: () => void = () => {};
+      const turnGate = new Promise<void>(resolve => {
+        releaseTurn = resolve;
+      });
+      let enteredTurn = false;
+      nextLockGate = async () => {
+        enteredTurn = true;
+        await turnGate;
+      };
+      const replacementPending = refreshBackup('badges-changed', witnesses);
+      while (!enteredTurn) await new Promise(resolve => setTimeout(resolve, 0));
+      Object.assign(mockStoreState, { vault: { ...mockVault } });
+      releaseTurn();
+      await expect(replacementPending).resolves.toBe('locked');
+      expect(mockVault.mergeBadgeSyncPrivateRecord).not.toHaveBeenCalled();
+      expect(mockRunBackupRefresh).not.toHaveBeenCalled();
+
+      // Storage wiped while waiting for BADGE_STORAGE_KEY turn: aborts cleanly without merging or scheduling sync.
+      Object.assign(mockStoreState, { vault: mockVault });
+      let releaseWipeTurn: () => void = () => {};
+      const wipeTurnGate = new Promise<void>(resolve => {
+        releaseWipeTurn = resolve;
+      });
+      let enteredWipeTurn = false;
+      nextLockGate = async () => {
+        enteredWipeTurn = true;
+        await wipeTurnGate;
+      };
+      const wipePending = refreshBackup('badges-changed', witnesses);
+      while (!enteredWipeTurn) await new Promise(resolve => setTimeout(resolve, 0));
+      onBackupStorageCleared();
+      releaseWipeTurn();
+      await expect(wipePending).resolves.toBe('locked');
+      expect(mockVault.mergeBadgeSyncPrivateRecord).not.toHaveBeenCalled();
+      expect(mockRunBackupRefresh).not.toHaveBeenCalled();
+
+      // Locked during vault.mergeBadgeSyncPrivateRecord: returns 'locked' without calling runBackupRefresh.
+      Object.assign(mockStoreState, { vault: mockVault });
+      mockVault.mergeBadgeSyncPrivateRecord.mockImplementationOnce(async () => {
+        mockStoreState.status = WalletStatus.Locked;
+        return { record: { v: 1, witnesses: {}, credentials: {} }, changed: true };
+      });
+      await expect(refreshBackup('badges-changed', witnesses)).resolves.toBe('locked');
+      expect(mockRunBackupRefresh).not.toHaveBeenCalled();
+
+      // Vault write error during mergeBadgeSyncPrivateRecord: returns 'failed' without calling runBackupRefresh.
+      mockStoreState.status = WalletStatus.Ready;
+      Object.assign(mockStoreState, { vault: mockVault });
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+      mockVault.mergeBadgeSyncPrivateRecord.mockRejectedValueOnce(new Error('vault write failed'));
+      try {
+        await expect(refreshBackup('badges-changed', witnesses)).resolves.toBe('failed');
+        expect(mockRunBackupRefresh).not.toHaveBeenCalled();
+      } finally {
+        warn.mockRestore();
+      }
+    });
+
+    it('deleteBackup deletes the backup profile and returns its outcome', async () => {
+      mockDeleteBackupProfile.mockResolvedValueOnce('disabled');
+
+      await expect(deleteBackup()).resolves.toBe('disabled');
+      expect(mockDeleteBackupProfile).toHaveBeenCalledTimes(1);
+      expect(mockRunBackupRefresh).not.toHaveBeenCalled();
+    });
+
+    it('getAlertsPublicKey and signAlertsLogin delegate to vault and enforce strict login grammar & pubkey match', async () => {
+      const pub66 = `02${'a'.repeat(64)}`;
+      mockVault.alertsPublicKey.mockResolvedValue(pub66);
+      await expect(getAlertsPublicKey()).resolves.toBe(pub66);
+
+      const validChallenge = `miden-alerts:login:nonce_abcdef123456:${pub66}`;
+      mockVault.signWithAlertsKey.mockResolvedValueOnce('deadbeef');
+      await expect(signAlertsLogin(validChallenge)).resolves.toBe('deadbeef');
+      expect(mockVault.signWithAlertsKey).toHaveBeenCalledWith(validChallenge);
+
+      expect(() => signAlertsLogin('arbitrary-non-login-payload')).toThrow('Invalid alerts login challenge');
+      await expect(signAlertsLogin(`miden-alerts:login:nonce_abcdef123456:02${'b'.repeat(64)}`)).rejects.toThrow(
+        'Alerts login challenge public key mismatch'
+      );
+
+      mockVault.alertsE2eePublicKey.mockResolvedValueOnce('e2ee_pub_b64url');
+      await expect(getAlertsE2eePublicKey()).resolves.toBe('e2ee_pub_b64url');
+
+      mockVault.decryptAlertEnvelope.mockResolvedValueOnce({ detailedTitle: 'Margin urgent' });
+      const ctx = { profileId: 'p1', deviceId: 'd1', eventId: 'e1' };
+      await expect(decryptAlertEnvelope('env_b64url', ctx)).resolves.toEqual({ detailedTitle: 'Margin urgent' });
+      expect(mockVault.decryptAlertEnvelope).toHaveBeenCalledWith('env_b64url', ctx);
     });
   });
 
@@ -1649,8 +2441,8 @@ describe('actions', () => {
       const { Vault: MockVault } = jest.requireMock('lib/miden/back/vault');
       MockVault.verifyProtector.mockResolvedValueOnce(undefined);
 
-      await expect(verifyStrictActionAuthentication('secret')).resolves.toBeUndefined();
-      expect(MockVault.verifyProtector).toHaveBeenCalledWith('secret');
+      await expect(verifyStrictActionAuthentication('secret', 'remove-device')).resolves.toBeUndefined();
+      expect(MockVault.verifyProtector).toHaveBeenCalledWith('secret', 'remove-device');
     });
   });
 
@@ -1662,6 +2454,130 @@ describe('actions', () => {
 
       expect(mockVault.signTransaction).toHaveBeenCalledWith('pk1', 'inputs');
       expect(result).toBe('signature');
+    });
+  });
+
+  describe('signRelay', () => {
+    const CHAIN_ID = 11155111;
+    // The pinned v1 relay key of Hardhat key #0 (lib/miden/relay-key/derive.test.ts) and its address.
+    const relayKey = privateKeyToAccount('0x1772fe91fd5a0e606a5fed77763cffebdf7d0a44f86be481c60319286db10e6f');
+    const RELAY_ADDRESS = '0x69ee74A6F96658C72fb4Db3bDE950972cc865bfA';
+    const CHAIN: RelayChainConfig = {
+      key: 'sepolia',
+      chainId: CHAIN_ID,
+      executor: TEST_EXECUTOR,
+      calibur: SEPOLIA_CALIBUR_PIN,
+      maxFeeMicroUsd: 500_000
+    };
+    const salt: Hex = `0x${'0'.repeat(24)}${SEPOLIA_CALIBUR_PIN.address.slice(2).toLowerCase()}`;
+    const calls: BatchCall[] = [
+      { to: TEST_TARGET, value: 0n, data: '0xcafe0001' },
+      buildFeeCall({ token: TEST_ERC20, recipient: TEST_FEE_RECIPIENT, amount: 1000n })
+    ];
+    const batchRequest = (deadline: number): RelaySignRequest => ({
+      op: 'batch',
+      chainId: CHAIN_ID,
+      calls: calls.map(call => ({ to: call.to, value: call.value.toString(), data: call.data })),
+      batchNonce: batchNonceOf(2n).toString(),
+      salt,
+      deadline
+    });
+
+    beforeEach(() => {
+      jest.useFakeTimers({ now: 1_800_000_000_000, doNotFake: ['nextTick', 'setImmediate'] });
+      mockInitBridgeConfig.mockClear();
+      mockGetRelayChain.mockReset().mockReturnValue(CHAIN);
+      mockVault.fetchAccounts.mockResolvedValue([{ publicKey: 'pk1_suffix', relayEvmAddress: RELAY_ADDRESS }]);
+      mockVault.signRelayDigest
+        .mockReset()
+        .mockImplementation(async (_pk: string, digest: Hex) => relayKey.sign({ hash: digest }));
+    });
+
+    afterEach(() => {
+      jest.useRealTimers();
+    });
+
+    it('signs an authorization to the pinned Calibur and returns it split', async () => {
+      const result = await signRelay('pk1_suffix', { op: 'authorization', chainId: CHAIN_ID, nonce: 5 });
+
+      const unsigned = { address: SEPOLIA_CALIBUR_PIN.address, chainId: CHAIN_ID, nonce: 5 };
+      expect(mockInitBridgeConfig).toHaveBeenCalledTimes(1);
+      expect(mockGetRelayChain).toHaveBeenCalledWith(CHAIN_ID);
+      expect(mockVault.signRelayDigest).toHaveBeenCalledWith('pk1_suffix', hashAuthorization(unsigned));
+      if (result.op !== 'authorization') throw new Error('expected an authorization');
+      expect(result.authorization).toEqual(expect.objectContaining(unsigned));
+      expect([0, 1]).toContain(result.authorization.yParity);
+      expect(await recoverAuthorizationAddress({ authorization: result.authorization })).toBe(RELAY_ADDRESS);
+    });
+
+    it("signs a batch of the request's calls with the config executor and the account's relay address", async () => {
+      const request = batchRequest(1_800_000_600);
+      const result = await signRelay('pk1_suffix', request);
+
+      const expected = planRelaySignature(request, {
+        relayAddress: RELAY_ADDRESS,
+        chain: CHAIN,
+        nowSeconds: 1_800_000_000
+      });
+      expect(mockVault.signRelayDigest).toHaveBeenCalledWith('pk1_suffix', expected.digest);
+      expect(result).toEqual({
+        op: 'batch',
+        digest: expected.digest,
+        signature: await relayKey.sign({ hash: expected.digest })
+      });
+    });
+
+    it('refuses a batch whose deadline is past 24 hours from the clock', async () => {
+      await expect(signRelay('pk1_suffix', batchRequest(1_800_000_000 + 86_401))).rejects.toThrow(
+        new PublicError('Relay signature refused: deadline')
+      );
+      expect(mockVault.signRelayDigest).not.toHaveBeenCalled();
+    });
+
+    it('refuses while the relay does not serve the chain', async () => {
+      mockGetRelayChain.mockReturnValue(null);
+      await expect(signRelay('pk1_suffix', { op: 'authorization', chainId: CHAIN_ID, nonce: 0 })).rejects.toThrow(
+        PublicError
+      );
+      expect(mockVault.signRelayDigest).not.toHaveBeenCalled();
+    });
+
+    it('refuses a batch with a call to the relay address itself', async () => {
+      const request = batchRequest(1_800_000_600);
+      if (request.op !== 'batch') throw new Error('expected a batch');
+      const selfCall: RelaySignRequest = { ...request, calls: [{ to: RELAY_ADDRESS, value: '0', data: '0x' }] };
+      await expect(signRelay('pk1_suffix', selfCall)).rejects.toThrow('Relay signature refused: call-to');
+      expect(mockVault.signRelayDigest).not.toHaveBeenCalled();
+    });
+
+    it('passes on an error that is not a rule refusal', async () => {
+      mockVault.signRelayDigest.mockRejectedValueOnce(new PublicError('Failed to sign relay payload'));
+      await expect(signRelay('pk1_suffix', batchRequest(1_800_000_600))).rejects.toThrow(
+        'Failed to sign relay payload'
+      );
+    });
+
+    it('refuses a caller-supplied digest', async () => {
+      const base: RelaySignRequest = { op: 'authorization', chainId: CHAIN_ID, nonce: 0 };
+      // A port can deliver any shape; this one passes the type but asks for a raw digest.
+      const hostile = Object.assign({}, base, { op: 'typed-data', digest: `0x${'11'.repeat(32)}` });
+      await expect(signRelay('pk1_suffix', hostile)).rejects.toThrow('Relay signature refused: op');
+      expect(mockVault.signRelayDigest).not.toHaveBeenCalled();
+    });
+
+    it('refuses an account with no relay address', async () => {
+      mockVault.fetchAccounts.mockResolvedValue([{ publicKey: 'pk1_suffix' }]);
+      await expect(signRelay('pk1_suffix', { op: 'authorization', chainId: CHAIN_ID, nonce: 0 })).rejects.toThrow(
+        'Account has no relay key'
+      );
+      expect(mockVault.signRelayDigest).not.toHaveBeenCalled();
+    });
+
+    it('refuses a request with no chain before it reads the config', async () => {
+      const base: RelaySignRequest = { op: 'authorization', chainId: CHAIN_ID, nonce: 0 };
+      const hostile = Object.assign({}, base, { chainId: 0 });
+      await expect(signRelay('pk1_suffix', hostile)).rejects.toThrow('Relay signature refused: chain-id');
+      expect(mockInitBridgeConfig).not.toHaveBeenCalled();
     });
   });
 
@@ -2545,6 +3461,76 @@ describe('actions', () => {
       expect(requestLoginSign).toHaveBeenCalledTimes(1);
     });
 
+    it('routes GuardianAuthRequest and MultisigProposalApprovalRequest sequentially with sessionId and DAppEnabled gate', async () => {
+      const { requestDisconnect, requestSign, requestGuardianAuth, requestMultisigProposalApproval } =
+        jest.requireMock('./dapp');
+      const authReq = {
+        type: MidenDAppMessageType.GuardianAuthRequest,
+        version: 1,
+        sourceAccountId: 'acc',
+        sourcePublicKey: 'pk',
+        operation: {
+          version: 1,
+          kind: 'lookup',
+          guardianEndpoint: 'https://guardian.testnet.miden.io',
+          signerCommitment: `0x${'11'.repeat(32)}`,
+          keyCommitment: `0x${'11'.repeat(32)}`,
+          timestampMs: 1_700_000_000_000
+        }
+      };
+      const propReq = {
+        type: MidenDAppMessageType.MultisigProposalApprovalRequest,
+        version: 1,
+        sourceAccountId: 'acc',
+        sourcePublicKey: 'pk',
+        txSummary: 'AQID',
+        multisigAccountId: 'mtst1ms'
+      };
+      requestGuardianAuth
+        .mockReset()
+        .mockResolvedValue({ type: MidenDAppMessageType.GuardianAuthResponse, signature: 'sig1' });
+      requestMultisigProposalApproval
+        .mockReset()
+        .mockResolvedValue({ type: MidenDAppMessageType.MultisigProposalApprovalResponse, signature: 'sig2' });
+
+      let releaseQueue = () => {};
+      requestDisconnect.mockReset();
+      requestSign.mockReset().mockImplementationOnce(
+        () =>
+          new Promise<void>(resolve => {
+            releaseQueue = resolve;
+          })
+      );
+
+      const held = processDApp('https://example.com', { type: MidenDAppMessageType.SignRequest } as any);
+      await new Promise(r => setTimeout(r, 0));
+      const pAuth = processDApp('https://example.com', authReq as any, 'sess-1');
+      const pProp = processDApp('https://example.com', propReq as any, 'sess-2');
+      try {
+        await new Promise(r => setTimeout(r, 0));
+        expect(requestGuardianAuth).not.toHaveBeenCalled();
+        expect(requestMultisigProposalApproval).not.toHaveBeenCalled();
+      } finally {
+        releaseQueue();
+      }
+      await expect(pAuth).resolves.toEqual({ type: MidenDAppMessageType.GuardianAuthResponse, signature: 'sig1' });
+      await expect(pProp).resolves.toEqual({
+        type: MidenDAppMessageType.MultisigProposalApprovalResponse,
+        signature: 'sig2'
+      });
+      await held;
+      expect(requestGuardianAuth).toHaveBeenCalledWith('https://example.com', authReq, 'sess-1');
+      expect(requestMultisigProposalApproval).toHaveBeenCalledWith('https://example.com', propReq, 'sess-2');
+
+      const browser = jest.requireMock('webextension-polyfill');
+      for (const req of [authReq, propReq]) {
+        browser.storage.local.get.mockResolvedValueOnce({ DAppEnabled: false });
+        await expect(processDApp('https://example.com', req as any)).rejects.toThrow('NOT_GRANTED');
+      }
+      expect(requestGuardianAuth).toHaveBeenCalledTimes(1);
+      expect(requestMultisigProposalApproval).toHaveBeenCalledTimes(1);
+    });
+
     it("leaves a login signature's word out of the debug dump", async () => {
       const { dappDebug, requestLoginSign } = jest.requireMock('./dapp');
       dappDebug.mockClear();
@@ -2624,6 +3610,18 @@ describe('actions', () => {
 
     it('importWatchOnlyAccount is a no-op stub', () => {
       expect(() => importWatchOnlyAccount('vk')).not.toThrow();
+    });
+  });
+
+  describe('revealHotKey', () => {
+    it('gives the vault the stored hot public key, so one approval can be bound to it', async () => {
+      const { Vault } = jest.requireMock('lib/miden/back/vault');
+      Vault.revealHotKey = jest.fn().mockResolvedValue('PAIR');
+      (mockStoreState as { accounts?: unknown[] }).accounts = [{ publicKey: 'acc-1', hotPublicKey: '02ab' }];
+
+      await expect(revealHotKey('acc-1', undefined)).resolves.toBe('PAIR');
+
+      expect(Vault.revealHotKey).toHaveBeenCalledWith('acc-1', undefined, '02ab');
     });
   });
 
@@ -2873,5 +3871,331 @@ describe('handleReportTelemetryEvent', () => {
       platform: expect.any(String),
       network: expect.any(String)
     });
+  });
+});
+
+describe('Red Packets claim-link backend actions', () => {
+  const createInput: BuildClaimPacketCreateInput = {
+    accountId: `0x${'11'.repeat(15)}`,
+    faucetId: `0x${'22'.repeat(15)}`,
+    totalAmount: '100',
+    slotCount: 1,
+    distribution: 'equal',
+    mode: 'group',
+    network: 'testnet',
+    blocksUntilExpiry: 0
+  };
+  const buildFixture = (packId: string): Awaited<ReturnType<typeof midenClientProxy.buildClaimPacketCreateRequest>> => {
+    const noteId = `0x${'33'.repeat(32)}`;
+    const createdAt = 1_000;
+    return {
+      requestBytes: new Uint8Array([1, 2, 3]),
+      approvedOutputNoteIds: [noteId],
+      packetRecord: {
+        packId,
+        role: 'sent',
+        mode: createInput.mode,
+        network: createInput.network,
+        senderAccountId: createInput.accountId,
+        faucetId: createInput.faucetId,
+        totalAmount: createInput.totalAmount,
+        slotCount: createInput.slotCount,
+        createdAtBlock: 10,
+        reclaimHeight: 0,
+        createdAt,
+        updatedAt: createdAt,
+        slots: [
+          {
+            index: 0,
+            noteId,
+            nullifier: `0x${'44'.repeat(32)}`,
+            serialHex: `0x${'55'.repeat(32)}`,
+            digestHex: `0x${'66'.repeat(32)}`,
+            tag: 1,
+            amount: createInput.totalAmount,
+            status: 'pending'
+          }
+        ]
+      },
+      secretBundle: {
+        packId,
+        mode: createInput.mode,
+        network: createInput.network,
+        senderAccountIdHex: createInput.accountId,
+        faucetIdHex: createInput.faucetId,
+        amounts: [createInput.totalAmount],
+        slotKeysHex: ['77'.repeat(32)],
+        createdAtBlock: 10,
+        reclaimHeight: 0,
+        createdAt
+      },
+      shareUrls: ['https://bread.miden.xyz/claim#v=1&p=synthetic-fixture']
+    };
+  };
+
+  beforeEach(() => {
+    mockRunsWasmInThisRealm = true;
+    mockAssertWasmHoldCurrent.mockClear();
+    mockVault.saveClaimPacketSecret.mockReset().mockResolvedValue(undefined);
+    mockVault.discardUnqueuedClaimPacketSecret.mockReset().mockResolvedValue(undefined);
+    mockWithWasmClientLock.mockReset().mockImplementation(async operation => operation(mockHold));
+    const storeMock = jest.requireMock('lib/miden/back/store') as { withUnlocked: jest.Mock };
+    storeMock.withUnlocked.mockImplementation((fn: (arg: { vault: unknown }) => unknown) => fn({ vault: mockVault }));
+  });
+
+  afterEach(async () => {
+    clearEphemeralClaimSecrets();
+    jest.restoreAllMocks();
+    mockedResolve.mockReset();
+    await Promise.all([
+      spendingLimits.delete(createInput.accountId),
+      claimPackets.where('senderAccountId').equals(createInput.accountId).delete(),
+      transactions.where('accountId').equals(createInput.accountId).delete()
+    ]);
+  });
+
+  it('requires spending authorization before saving a Red Packet secret', async () => {
+    const built = buildFixture('denied-create');
+    jest.spyOn(midenClientProxy, 'buildClaimPacketCreateRequest').mockResolvedValueOnce(built);
+    mockedResolve.mockResolvedValueOnce(100n);
+    await spendingLimits.put({
+      accountId: createInput.accountId,
+      limit: '20',
+      revision: 'denied-create',
+      createdAt: 1,
+      updatedAt: 1
+    });
+
+    try {
+      const outcome = await buildClaimPacketCreate(createInput).then(
+        () => 'accepted',
+        (error: unknown) => error
+      );
+
+      expect({
+        outcome,
+        vaultWrites: mockVault.saveClaimPacketSecret.mock.calls.length,
+        packet: await claimPackets.get(built.packetRecord.packId),
+        transactionCount: await transactions.where('accountId').equals(createInput.accountId).count()
+      }).toEqual({
+        outcome: expect.any(SpendingLimitAuthorizationRequiredError),
+        vaultWrites: 0,
+        packet: undefined,
+        transactionCount: 0
+      });
+    } finally {
+      mockedResolve.mockReset();
+      await spendingLimits.delete(createInput.accountId);
+    }
+  });
+
+  it('retains only the admitted Red Packet secret after a spending challenge', async () => {
+    const refused = buildFixture('challenge-create');
+    const admitted = buildFixture('authorized-create');
+    jest
+      .spyOn(midenClientProxy, 'buildClaimPacketCreateRequest')
+      .mockResolvedValueOnce(refused)
+      .mockResolvedValueOnce(admitted);
+    mockedResolve.mockResolvedValue(100n);
+    await spendingLimits.put({
+      accountId: createInput.accountId,
+      limit: '20',
+      revision: 'authorized-create',
+      createdAt: 1,
+      updatedAt: 1
+    });
+
+    const refusal = await buildClaimPacketCreate(createInput).catch((error: unknown) => error);
+    if (!(refusal instanceof SpendingLimitAuthorizationRequiredError)) throw new Error('Expected spending challenge');
+    const authorization = createSpendingLimitAuthorization(refusal.assessment, [
+      { faucetId: createInput.faucetId, amount: BigInt(createInput.totalAmount) }
+    ]);
+    if (authorization.kind !== 'usd') throw new Error('Expected priced authorization');
+    const result = await buildClaimPacketCreate(createInput, {
+      spendingLimitAuthorization: { ...authorization, usdAmount: authorization.usdAmount.toString() }
+    });
+    const { txId } = result;
+
+    expect(result).toEqual({
+      txId,
+      packetRecord: { ...admitted.packetRecord, txId },
+      shareUrls: admitted.shareUrls
+    });
+    expect(mockVault.saveClaimPacketSecret).toHaveBeenCalledTimes(1);
+    expect(mockVault.saveClaimPacketSecret).toHaveBeenCalledWith(admitted.secretBundle);
+    expect(mockVault.discardUnqueuedClaimPacketSecret).not.toHaveBeenCalled();
+    expect(await claimPackets.get(refused.packetRecord.packId)).toBeUndefined();
+    expect(await claimPackets.get(admitted.packetRecord.packId)).toEqual(result.packetRecord);
+    expect(await transactions.get(txId)).toMatchObject({ spendingLimitAuthorizationId: authorization.id });
+    expect(await transactions.where('accountId').equals(createInput.accountId).count()).toBe(1);
+  });
+
+  it('discards the newly saved bundle if its requester disconnects before commit', async () => {
+    const built = buildFixture('abandoned-create');
+    jest.spyOn(midenClientProxy, 'buildClaimPacketCreateRequest').mockResolvedValueOnce(built);
+    const assertConnected = jest
+      .fn()
+      .mockImplementationOnce(() => {})
+      .mockImplementationOnce(() => {
+        throw new Error('Connection closed before commit');
+      });
+
+    await expect(buildClaimPacketCreate(createInput, {}, assertConnected)).rejects.toThrow(
+      'Connection closed before commit'
+    );
+    expect(mockVault.saveClaimPacketSecret).toHaveBeenCalledWith(built.secretBundle);
+    expect(mockVault.discardUnqueuedClaimPacketSecret).toHaveBeenCalledWith(built.packetRecord.packId);
+    expect(await claimPackets.get(built.packetRecord.packId)).toBeUndefined();
+    expect(await transactions.where('accountId').equals(createInput.accountId).count()).toBe(0);
+  });
+
+  it('returns the same admitted Red Packet when its request is repeated', async () => {
+    const built = buildFixture('replayed-create');
+    built.secretBundle.slotKeysHex = ['77'.repeat(16)];
+    built.shareUrls = buildShareUrlsForSecretBundle(built.secretBundle);
+    mockVault.getClaimPacketSecret.mockResolvedValueOnce(built.secretBundle);
+    const build = jest
+      .spyOn(midenClientProxy, 'buildClaimPacketCreateRequest')
+      .mockResolvedValueOnce(built)
+      .mockResolvedValueOnce(buildFixture('unexpected-replay'));
+    const options = { txId: '03333333-3333-4333-8333-333333333333', delegateTransaction: true };
+
+    const first = await buildClaimPacketCreate(createInput, options);
+    const replay = await buildClaimPacketCreate(createInput, options);
+
+    expect(replay).toEqual(first);
+    expect(first.txId).toBe(options.txId);
+    expect(build).toHaveBeenCalledTimes(1);
+    expect(mockVault.saveClaimPacketSecret).toHaveBeenCalledTimes(1);
+    expect(await transactions.where('accountId').equals(createInput.accountId).count()).toBe(1);
+  });
+
+  it('recovers an admitted Red Packet after the send has completed', async () => {
+    const built = buildFixture('replayed-completed-create');
+    built.secretBundle.slotKeysHex = ['77'.repeat(16)];
+    built.shareUrls = buildShareUrlsForSecretBundle(built.secretBundle);
+    mockVault.getClaimPacketSecret.mockResolvedValueOnce(built.secretBundle);
+    const build = jest.spyOn(midenClientProxy, 'buildClaimPacketCreateRequest').mockResolvedValueOnce(built);
+    const txId = '03333333-3333-4333-8333-333333333333';
+    const transactionId = `0x${'88'.repeat(32)}`;
+
+    await buildClaimPacketCreate(createInput, { txId });
+    await transactions.update(txId, { status: ITransactionStatus.Completed, transactionId });
+    await claimPackets.update(built.packetRecord.packId, { txId: transactionId });
+
+    await expect(buildClaimPacketCreate(createInput, { txId })).resolves.toMatchObject({
+      txId,
+      packetRecord: { packId: built.packetRecord.packId },
+      shareUrls: built.shareUrls
+    });
+    expect(build).toHaveBeenCalledTimes(1);
+    expect(mockVault.saveClaimPacketSecret).toHaveBeenCalledTimes(1);
+  });
+
+  it('validates & stages ephemeral claim secrets including fallback candidates', async () => {
+    const validB64 = Buffer.alloc(32, 0x11).toString('base64');
+    const fbB64 = Buffer.alloc(32, 0x22).toString('base64');
+    const badB64 = Buffer.alloc(16, 0x33).toString('base64');
+    const link = {
+      packId: 'p1',
+      slotIndex: 1,
+      noteId: '0xn1',
+      faucetId: '0xf1',
+      amount: '10',
+      senderAccountId: '0xs1',
+      serialHex: '0x01',
+      digestHex: '0x02',
+      tag: 1,
+      createdAtBlock: 10,
+      reclaimHeight: 100
+    };
+
+    await expect(stageEphemeralClaimSecret('', validB64)).rejects.toThrow(PublicError);
+    await expect(stageEphemeralClaimSecret('tx-bad', badB64)).rejects.toThrow(PublicError);
+    await expect(stageEphemeralClaimSecret('tx-bad-fb', validB64, [{ link, secretBase64: badB64 }])).rejects.toThrow(
+      PublicError
+    );
+
+    await stageEphemeralClaimSecret('tx-ok', validB64, [{ link, secretBase64: fbB64 }]);
+    expect(peekEphemeralClaimSecret('tx-ok')).toEqual(new Uint8Array(32).fill(0x11));
+    expect(popNextEphemeralClaimCandidate('tx-ok')?.link.slotIndex).toBe(1);
+    expect(peekEphemeralClaimSecret('tx-ok')).toEqual(new Uint8Array(32).fill(0x22));
+  });
+
+  it('forwards offscreen Red Packet requests without taking the local WASM lock', async () => {
+    mockRunsWasmInThisRealm = false;
+    const built = buildFixture('offscreen-create');
+    jest.spyOn(midenClientProxy, 'buildClaimPacketCreateRequest').mockResolvedValueOnce(built);
+    jest.spyOn(midenClientProxy, 'getSyncHeight').mockResolvedValueOnce(512);
+
+    const created = await buildClaimPacketCreate(createInput);
+    expect(created).toEqual({
+      txId: expect.any(String),
+      packetRecord: { ...built.packetRecord, txId: created.txId },
+      shareUrls: built.shareUrls
+    });
+    expect(await transactions.get(created.txId)).toMatchObject({
+      requestBytes: built.requestBytes,
+      approvedOutputNoteIds: built.approvedOutputNoteIds
+    });
+    expect((jest.requireActual('./actions') as Record<string, unknown>).saveClaimPacketSecret).toBeUndefined();
+    expect(mockVault.saveClaimPacketSecret).toHaveBeenCalledWith(built.secretBundle);
+    expect(await getClaimPacketSyncHeight()).toBe(512);
+    expect(mockWithWasmClientLock).not.toHaveBeenCalled();
+  });
+
+  it('rolls back the queued Red Packet when saving its Vault secret fails', async () => {
+    const built = buildFixture('vault-write-failed-create');
+    jest.spyOn(midenClientProxy, 'buildClaimPacketCreateRequest').mockResolvedValueOnce(built);
+    mockVault.saveClaimPacketSecret.mockRejectedValueOnce(new Error('vault write failed'));
+
+    await expect(buildClaimPacketCreate(createInput)).rejects.toThrow('vault write failed');
+    expect(await claimPackets.get(built.packetRecord.packId)).toBeUndefined();
+    expect(await transactions.where('accountId').equals(createInput.accountId).count()).toBe(0);
+    expect(mockVault.discardUnqueuedClaimPacketSecret).not.toHaveBeenCalled();
+  });
+
+  it('acquires withWasmClientLock for buildClaimPacketCreate and getClaimPacketSyncHeight when inline', async () => {
+    jest.spyOn(midenClientProxy, 'buildClaimPacketCreateRequest').mockResolvedValueOnce(buildFixture('inline-create'));
+    jest.spyOn(midenClientProxy, 'getSyncHeight').mockResolvedValueOnce(512);
+
+    await buildClaimPacketCreate(createInput);
+    expect(mockWithWasmClientLock).toHaveBeenCalledTimes(1);
+
+    await getClaimPacketSyncHeight();
+    expect(mockWithWasmClientLock).toHaveBeenCalledTimes(2);
+  });
+
+  it('serializes buildClaimPacketCreate behind an active withWasmClientLock holder', async () => {
+    let releaseLock = () => {};
+    let lockHeld = true;
+    const gate = new Promise<void>(resolve => {
+      releaseLock = () => {
+        lockHeld = false;
+        resolve();
+      };
+    });
+    mockWithWasmClientLock.mockImplementationOnce(async (fn: (h: unknown) => Promise<unknown>) => {
+      await gate;
+      return fn(mockHold);
+    });
+    const proxyBuildSpy = jest
+      .spyOn(midenClientProxy, 'buildClaimPacketCreateRequest')
+      .mockImplementationOnce(async (_input, assertLive) => {
+        expect(lockHeld).toBe(false);
+        assertLive?.('after building the fixture packet');
+        return buildFixture('locked-create');
+      });
+    const pendingCreate = buildClaimPacketCreate(createInput);
+    await Promise.resolve();
+    expect(proxyBuildSpy).not.toHaveBeenCalled();
+    releaseLock();
+    await pendingCreate;
+    expect(proxyBuildSpy).toHaveBeenCalledTimes(1);
+    expect(mockAssertWasmHoldCurrent).toHaveBeenCalledWith(
+      mockHold,
+      'in buildClaimPacketCreate',
+      'after building the fixture packet'
+    );
   });
 });

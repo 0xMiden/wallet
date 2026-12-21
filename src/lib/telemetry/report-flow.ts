@@ -4,9 +4,11 @@ import { request } from 'lib/miden/front';
 import { WalletMessageType } from 'lib/shared/types';
 
 import { touchRun } from './run';
-import { TelemetryErrorKind, TelemetryEvent, TelemetryFlow, TelemetryStep } from './types';
+import { TelemetryErrorKind, TelemetryEvent, TelemetryFlow, TelemetryRunId, TelemetryStep } from './types';
 
 export interface FlowHandle {
+  readonly flowId: string;
+  readonly runId: TelemetryRunId;
   complete(): void;
   cancel(): void;
   fail(kind: TelemetryErrorKind): void;
@@ -22,7 +24,7 @@ export interface FlowHandle {
   step(step: TelemetryStep): void;
 }
 
-function report(event: TelemetryEvent): void {
+export function reportTelemetryEvent(event: TelemetryEvent): void {
   void (async () => {
     try {
       await request({ type: WalletMessageType.ReportTelemetryEventRequest, event });
@@ -56,7 +58,7 @@ export function beginFlow(flow: TelemetryFlow): FlowHandle {
   let settled = false;
   let furthestStep: TelemetryStep | undefined;
 
-  report({ phase: 'started', flow, flowId, runId: flowRunId });
+  reportTelemetryEvent({ phase: 'started', flow, flowId, runId: flowRunId });
 
   const end = (result: 'completed' | 'cancelled' | 'errored', errorKind?: TelemetryErrorKind): void => {
     if (settled) return;
@@ -66,7 +68,7 @@ export function beginFlow(flow: TelemetryFlow): FlowHandle {
     // the start, so this cannot split a pair — but if the flow sat open past the
     // idle window, the rotation inside leaves the NEXT flow starting fresh.
     touchRun();
-    report({
+    reportTelemetryEvent({
       phase: 'ended',
       flow,
       flowId,
@@ -79,6 +81,8 @@ export function beginFlow(flow: TelemetryFlow): FlowHandle {
   };
 
   return {
+    flowId,
+    runId: flowRunId,
     complete: () => end('completed'),
     cancel: () => end('cancelled'),
     fail: (kind: TelemetryErrorKind) => end('errored', kind),

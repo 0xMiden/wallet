@@ -22,9 +22,21 @@ import {
 } from '@miden-sdk/miden-sdk';
 import { inspectTestMainnetSwapRequest, type TestMainnetSwapScope } from '../../../src/lib/miden/sdk/test-send-request';
 import { withRpcTimeout } from '../../../src/lib/miden-chain/rpc-timeout';
+import { TxStatus, type TransactionRowSnapshot } from './history';
 import { verifyMainnetMidenNoteInclusion } from './mainnet-miden-read';
-import { minimumFirstSwapRecoveryReturn, type MainnetSwapCheckpoint } from './mainnet-swap-checkpoint';
-import { realizedSwapLoss, SWAP_LOSS_CAP, SWAP_TX_FEE_MULTIPLE } from './mainnet-swap-plan';
+import {
+  minimumFirstSwapRecoveryReturn,
+  SWAP_RECOVERY_WALLET_SHORTFALL_MICROS,
+  type MainnetSwapClaimAuthority,
+  type MainnetSwapCheckpoint
+} from './mainnet-swap-checkpoint';
+import {
+  realizedSwapLoss,
+  SWAP_LOSS_CAP,
+  SWAP_TX_FEE_MULTIPLE,
+  swapValue,
+  type SwapHolding
+} from './mainnet-swap-plan';
 import { isRecord } from '../../../src/lib/update/guards';
 
 export interface MainnetSwapPaybackScope extends TestMainnetSwapScope {
@@ -33,6 +45,15 @@ export interface MainnetSwapPaybackScope extends TestMainnetSwapScope {
 }
 
 export function inspectMainnetSwapPayback(original: Note, payback: Note, scope: MainnetSwapPaybackScope): bigint {
+  return inspectFirstSwapPayback(original, payback, scope, false);
+}
+
+function inspectFirstSwapPayback(
+  original: Note,
+  payback: Note,
+  scope: MainnetSwapPaybackScope,
+  partial: boolean
+): bigint {
   if (original.id().toString() !== scope.noteId) throw new Error('Original PSWAP identity changed');
   const request = new TransactionRequestBuilder()
     .withOwnOutputNotes(new NoteArray([original]))
@@ -46,7 +67,8 @@ export function inspectMainnetSwapPayback(original: Note, payback: Note, scope: 
     assets.length !== 1 ||
     payback.assets().assets().length !== 1 ||
     assets[0]?.faucetId().toString() !== scope.requestedFaucetId ||
-    assets[0].amount() < BigInt(scope.requestedAmount) ||
+    assets[0].amount() <= 0n ||
+    assets[0].amount() < BigInt(scope.requestedAmount) !== partial ||
     payback.metadata().sender().toString() === scope.accountId
   )
     throw new Error('Payback asset, minimum or maker differs from the original scope');
@@ -65,7 +87,7 @@ export function inspectMainnetSwapPayback(original: Note, payback: Note, scope: 
     [NoteAttachment.fromWord(new NoteAttachmentScheme(3), new Word(new BigUint64Array([amount, orderId, 1n, 0n])))]
   );
   if (expected.id().toString() !== payback.id().toString())
-    throw new Error('Payback differs from the exact original full-fill protocol note');
+    throw new Error('Payback differs from the exact original protocol note');
   return amount;
 }
 
@@ -86,13 +108,47 @@ export interface MainnetSwapBalances {
   native: bigint;
 }
 
+export function requireRecoveredCanaryClaimRow(
+  claim: MainnetSwapClaimAuthority,
+  payback: Pick<MainnetSwapPaybackEvidence, 'noteId' | 'amount' | 'claimedAtBlock'>,
+  walletAddresses: readonly string[],
+  rows: readonly TransactionRowSnapshot[]
+): TransactionRowSnapshot {
+  const [receipt] = rows;
+  if (
+    payback.claimedAtBlock === undefined ||
+    claim.noteId !== payback.noteId ||
+    BigInt(claim.amount) !== payback.amount ||
+    rows.length !== 1 ||
+    !claim.walletRowId ||
+    receipt?.id !== claim.walletRowId ||
+    receipt.type !== 'consume' ||
+    !receipt.accountId ||
+    !walletAddresses.includes(receipt.accountId) ||
+    receipt.noteIds?.length !== 1 ||
+    receipt.noteIds[0] !== payback.noteId
+  ) {
+    throw new Error('Original canary claim outcome is unresolved');
+  }
+  if (receipt.status !== TxStatus.Completed)
+    throw new Error('Missing exact recovered consume receipt or authorized native fee');
+  return receipt;
+}
+
+// The wallet UI refuses to offer under 1 USD at the live price; refuse here, before a one-shot grant is spent on it.
+export function assertRecoveryOfferMeetsWalletMinimum(offered: SwapHolding, amount: bigint): void {
+  if (swapValue(offered, amount, false) < 1_000_000n)
+    throw new Error('Recovery return offered amount is below the wallet minimum at the live price');
+}
+
 export function authorizeMainnetSwapRecoveryReturn(
   state: MainnetSwapCheckpoint,
   evidence: MainnetSwapPaybackEvidence,
   balances: MainnetSwapBalances,
   runId: string,
   authorizedAt: string,
-  reviewedMinimum = BigInt(state.reverseMinimum)
+  reviewedMinimum = BigInt(state.reverseMinimum),
+  walletShortfall = SWAP_RECOVERY_WALLET_SHORTFALL_MICROS
 ): MainnetSwapCheckpoint {
   const original = state.forwardRequestAuthority;
   // A pre-submission failure can retain the unsigned plan without retaining a return authority.
@@ -164,7 +220,7 @@ export function authorizeMainnetSwapRecoveryReturn(
     ((loss > 0n ? loss : 0n) * price + unit - 1n) / unit + (BigInt(state.feeBudget) * price + unit - 1n) / unit;
   if (
     projected > BigInt(state.lossBudgetUsdMicros ?? SWAP_LOSS_CAP) ||
-    (recoveryMinimum * price) / unit < 1_000_000n
+    (recoveryMinimum * price) / unit < 1_000_000n - walletShortfall
   )
     throw new Error('Original recovery price envelope exceeds the loss budget or wallet minimum');
   return {
@@ -250,7 +306,9 @@ export function authorizeMainnetSwapReturnReplacement(
     evidence,
     balances,
     runId,
-    authorizedAt
+    authorizedAt,
+    undefined,
+    0n
   );
   return {
     ...prepared,
@@ -464,7 +522,8 @@ export function prepareMainnetSwapClaimRecovery(
 export async function readMainnetSwapPayback(
   rpcUrl: string,
   scope: MainnetSwapPaybackScope,
-  onOriginalIncluded?: () => void
+  onOriginalIncluded?: () => void,
+  observeCanary?: { originalConsumed: () => void; partialFill: () => void }
 ): Promise<MainnetSwapPaybackEvidence | undefined> {
   const url = new URL(rpcUrl);
   if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash)
@@ -504,6 +563,7 @@ export async function readMainnetSwapPayback(
   if (consumedHeight === undefined) return undefined;
   if (!Number.isSafeInteger(consumedHeight) || consumedHeight < originalHeight)
     throw new Error('Invalid original PSWAP consumption block');
+  observeCanary?.originalConsumed();
   const notes = await withRpcTimeout(
     () =>
       rpc.syncNotes(consumedHeight, consumedHeight, [NoteTag.withAccountTarget(AccountId.fromHex(scope.accountId))]),
@@ -534,11 +594,17 @@ export async function readMainnetSwapPayback(
   const candidateNote = candidate.note;
   if (candidateNote.id().toString() !== candidate.noteId.toString())
     throw new Error('Public payback body differs from its committed identity');
-  const amount = inspectMainnetSwapPayback(originalNote, candidateNote, exactScope);
+  const candidateAmount = candidateNote.assets().fungibleAssets()[0]?.amount();
+  const partial = !!observeCanary && candidateAmount !== undefined && candidateAmount < BigInt(scope.requestedAmount);
+  const amount = inspectFirstSwapPayback(originalNote, candidateNote, exactScope, partial);
   if (candidate.inclusionProof.location().blockNum() !== consumedHeight)
     throw new Error('Payback does not share the original consumption block');
   const noteId = candidate.noteId.toString();
   await verifyMainnetMidenNoteInclusion(rpcUrl, noteId, consumedHeight, candidate.metadata.sender().toString());
+  if (partial) {
+    observeCanary?.partialFill();
+    return undefined;
+  }
   const claimedAtBlock = await readMainnetSwapCommitHeight(rpc, candidateNote, consumedHeight);
   const serialZeroOrderId = originalNote.recipient().serialNum().toU64s()[0]?.toString();
   if (serialZeroOrderId === undefined) throw new Error('Missing original serial identity');

@@ -86,18 +86,14 @@ it('waits for explicit submission, tracks the returned ID and enables the existi
   await screen.findByText('passkeyUnlockEnabled');
   expect(mockSend.mock.calls.map(([command]) => command.action)).toEqual(['begin', 'track', 'commit']);
   expect(mockSend).toHaveBeenCalledWith({ action: 'track', enrollmentId: 'A'.repeat(43), credential: created });
+  expect(mockSend).toHaveBeenCalledWith({
+    action: 'commit',
+    enrollmentId: 'A'.repeat(43),
+    password: 'fixture password',
+    prfSecret: 'A'.repeat(43)
+  });
   expect(mockRefresh).toHaveBeenCalled();
   expect(screen.getByText('passkeySyncCapable')).toBeInTheDocument();
-});
-
-it('returns to onboarding after the side panel successfully enrolls a passkey', async () => {
-  const returnToOnboarding = jest.fn();
-  render(<PasskeyUnlockSettings returnToOnboarding={returnToOnboarding} />);
-  submit();
-  await screen.findByText('passkeyUnlockEnabled');
-  fireEvent.click(screen.getByRole('button', { name: 'continue' }));
-  expect(returnToOnboarding).toHaveBeenCalledTimes(1);
-  expect(mockSend.mock.calls.map(([command]) => command.action)).toEqual(['begin', 'track', 'commit']);
 });
 
 it.each(['wrong password', 'Platform enrollment expired'])(

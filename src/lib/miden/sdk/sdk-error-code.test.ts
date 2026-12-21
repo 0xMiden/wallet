@@ -1,6 +1,7 @@
 import {
   ApplyAfterSubmitError,
   carriesIndefiniteSubmitOutcome,
+  DATA_STORE_ERROR_TEXT,
   extractLanded,
   extractSdkErrorCode,
   hasErrorBeforeSubmit,
@@ -8,21 +9,34 @@ import {
   isAccountNotFoundOnChainError,
   isApplyAfterSubmitError,
   isClientTerminatedError,
+  isClientTerminatedKill,
   isGuardianCanonicalizationError,
   isIndefiniteSubmitOutcomeError,
+  isInsideSubmitLeaf,
+  isKilledBeforeSubmit,
   isKilledPipeline,
+  isLockEvictedError,
   isPipelineKillLink,
   isPoisonedPipeline,
   isRealmIntactAbort,
+  isRequestNoteConsumedError,
   isRunningPipelineKill,
   isStaleInitialCommitmentError,
   isTransactionDiscardedError,
   markErrorBeforeSubmit,
+  markInsideSubmitLeaf,
+  markKilledBeforeSubmit,
+  markLockEvictedError,
+  opaqueErrorBoundary,
   pipelineKillIn,
   readWasmHandle,
+  REQUEST_NOTE_CONSUMED_TEXT,
   rethrowTrapOrKill,
-  someInCauseChain
+  RPC_ERROR_TEXT,
+  someInCauseChain,
+  STORAGE_ERROR_TEXT
 } from './sdk-error-code';
+import { OperationAbortedError } from '../back/offscreen-codec';
 
 /**
  * The verbatim `Display` text miden-client produces for
@@ -85,6 +99,18 @@ describe('isApplyAfterSubmitError', () => {
   it('matches when the offscreen bus has re-wrapped the SDK message', () => {
     const err = new Error(`Offscreen call 'newSendTransaction' failed: ${REAL_APPLY_AFTER_SUBMIT_MESSAGES[0]}`);
     expect(isApplyAfterSubmitError(err)).toBe(true);
+  });
+
+  it("matches web-sdk's `applyTransaction` context strings, which follow a successful submit", () => {
+    // Verbatim from a guardian publish whose registry note the note screener
+    // refused during the local apply (the NFA was still in the pre-apply vault).
+    const screener =
+      "Offscreen call 'guardianPipeline' failed: failed to build transaction update: note screener error: " +
+      'note consumption check failed: transaction execution prologue failed: failed to execute transaction ' +
+      'kernel program: assertion failed with error message: failed to add non-fungible asset that already ' +
+      'exists in the vault';
+    expect(isApplyAfterSubmitError(new Error(screener))).toBe(true);
+    expect(isApplyAfterSubmitError(new Error('failed to apply transaction result: storage error'))).toBe(true);
   });
 
   it('matches through a `cause` chain', () => {
@@ -930,5 +956,105 @@ describe('the errorBeforeSubmit tag (#1081)', () => {
       }
     );
     expect(hasErrorBeforeSubmit(hostile)).toBe(false);
+  });
+});
+
+describe('pre-submit kill, lock-eviction, and inside-submit-leaf WeakSet tags (#2325)', () => {
+  const { WasmClientPoisonedError } = require('./wasm-client-poison');
+
+  it('tracks markKilledBeforeSubmit across cause chains only when isKilledPipeline holds', () => {
+    const poison = new WasmClientPoisonedError('watchdog', new Error('evicted'));
+    markKilledBeforeSubmit(poison);
+    expect(isKilledBeforeSubmit(poison)).toBe(true);
+    expect(isKilledBeforeSubmit(new Error('wrapper', { cause: poison }))).toBe(true);
+
+    const aborted = new OperationAbortedError('op-1', 'deadline');
+    markKilledBeforeSubmit(aborted);
+    expect(isKilledBeforeSubmit(aborted)).toBe(true);
+
+    const ordinary = new Error('not a kill');
+    markKilledBeforeSubmit(ordinary);
+    expect(isKilledBeforeSubmit(ordinary)).toBe(false);
+    expect(isKilledBeforeSubmit(null)).toBe(false);
+    expect(isKilledBeforeSubmit('str')).toBe(false);
+  });
+
+  it('tracks markLockEvictedError and markInsideSubmitLeaf across cause chains without mutating objects', () => {
+    const evicted = Object.freeze(new WasmClientPoisonedError('watchdog', new Error('frozen')));
+    markLockEvictedError(evicted);
+    expect(isLockEvictedError(evicted)).toBe(true);
+    expect(isLockEvictedError(new Error('wrapped', { cause: evicted }))).toBe(true);
+    expect(isLockEvictedError(new WasmClientPoisonedError('watchdog', new Error('plain')))).toBe(false);
+
+    const leafErr = Object.freeze(new Error('leaf boom'));
+    markInsideSubmitLeaf(leafErr);
+    expect(isInsideSubmitLeaf(leafErr)).toBe(true);
+    expect(isInsideSubmitLeaf(new Error('outer', { cause: leafErr }))).toBe(true);
+    expect(isInsideSubmitLeaf(new Error('other'))).toBe(false);
+  });
+
+  it('recognizes isClientTerminatedKill outside ApplyAfterSubmitError with isKilledPipeline parity (#2325)', () => {
+    const direct = new Error('WebClient terminated');
+    const wrapped = new Error('execute failed', { cause: new Error('Client terminated') });
+    const afterSubmit = new Error(REAL_APPLY_AFTER_SUBMIT_MESSAGES[0]!, { cause: new Error('Client terminated') });
+    const wrappedAfterSubmit = new Error('Client terminated', { cause: afterSubmit });
+
+    expect(isClientTerminatedKill(direct)).toBe(true);
+    expect(isClientTerminatedKill(wrapped)).toBe(true);
+    expect(isClientTerminatedKill(afterSubmit)).toBe(false);
+    expect(isClientTerminatedKill(wrappedAfterSubmit)).toBe(false);
+    expect(isClientTerminatedKill(new Error('network blip'))).toBe(false);
+    expect(isClientTerminatedKill(null)).toBe(false);
+
+    expect(isKilledPipeline(direct)).toBe(isRunningPipelineKill(direct) || isClientTerminatedKill(direct));
+    expect(isKilledPipeline(wrapped)).toBe(isRunningPipelineKill(wrapped) || isClientTerminatedKill(wrapped));
+    expect(isKilledPipeline(wrappedAfterSubmit)).toBe(false);
+  });
+});
+
+describe('isRequestNoteConsumedError', () => {
+  const message =
+    'failed to execute transaction: invalid transaction request: note with details commitment 0xdeadbeef has already been consumed';
+
+  it('uses a stateless non-global pattern', () => {
+    expect(REQUEST_NOTE_CONSUMED_TEXT.global).toBe(false);
+    expect(DATA_STORE_ERROR_TEXT.global).toBe(false);
+    expect(STORAGE_ERROR_TEXT.global).toBe(false);
+    expect(RPC_ERROR_TEXT.global).toBe(false);
+  });
+
+  it('ignores matches after opaque RPC, storage, or data store boundaries in the same link', () => {
+    expect(opaqueErrorBoundary('plain message')).toBe('plain message'.length);
+    for (const opaque of ['RPC error', 'storage error', 'data store error']) {
+      expect(
+        isRequestNoteConsumedError(
+          new Error(
+            `failed to execute transaction: ${opaque}: note with details commitment 0xdeadbeef has already been consumed`
+          )
+        )
+      ).toBe(false);
+    }
+    expect(
+      isRequestNoteConsumedError(new Error('failed to execute transaction: RPC error', { cause: new Error(message) }))
+    ).toBe(true);
+  });
+
+  it('matches the SDK message directly and in a cause chain', () => {
+    expect(isRequestNoteConsumedError(new Error(message))).toBe(true);
+    expect(isRequestNoteConsumedError(new Error('wrapper', { cause: new Error(message) }))).toBe(true);
+  });
+
+  it('ignores poisoned pipelines, unrelated errors and throwing accessors', () => {
+    expect(isRequestNoteConsumedError(underWrappedEviction(message))).toBe(false);
+    expect(isRequestNoteConsumedError(new Error('failed to build transaction request: boom'))).toBe(false);
+    expect(isRequestNoteConsumedError(new Error('note 0xdead has already been consumed'))).toBe(false);
+    expect(isRequestNoteConsumedError(null)).toBe(false);
+    const throwing = {};
+    Object.defineProperty(throwing, 'message', {
+      get() {
+        throw new Error(message);
+      }
+    });
+    expect(isRequestNoteConsumedError(throwing)).toBe(false);
   });
 });

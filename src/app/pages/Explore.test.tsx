@@ -4,6 +4,7 @@ import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@te
 import BigNumber from 'bignumber.js';
 
 import { resetHiddenTokens, useHiddenTokens } from 'app/hooks/useHiddenTokens';
+import { homeReveal } from 'lib/animation';
 import {
   TEST_BRIDGE_CONFIG_SNAPSHOT,
   TEST_MIDEN_USDC_FAUCET as MIDEN_USDC_FAUCET,
@@ -12,19 +13,32 @@ import {
 import { deferred } from 'lib/epoch/testing/earn-locks';
 import { tagBalanceSnapshot } from 'lib/miden/balance-snapshot';
 import { fetchFromStorage, putToStorage } from 'lib/miden/front/storage';
-import { TEST_SWAP_TOKENS, TEST_TOKEN_IBTC, TEST_TOKEN_IETH } from 'lib/miden/swap/testing/registry';
+import { TEST_SWAP_TOKENS, TEST_TOKEN_IBTC, TEST_TOKEN_IETH, TEST_TOKEN_IUSDT } from 'lib/miden/swap/testing/registry';
 import { _setSwapTokensForTest } from 'lib/miden/swap/tokens';
-import { getEffectiveNetworkName, getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
+import { MIDEN_NETWORK_NAME } from 'lib/miden-chain/constants';
+import {
+  adoptEndpointState,
+  buildDefaultOverrideFor,
+  getEffectiveNetworkName,
+  getEffectiveRpcUrl,
+  getEndpointState
+} from 'lib/miden-chain/effective-endpoints';
 import { hapticLight } from 'lib/mobile/haptics';
+import { usePerpsStore } from 'lib/perps/store';
+import { usePredictionsStore } from 'lib/predictions/store';
 import type { TokenPrices } from 'lib/prices';
+import { _resetDisplayFeedForTest, readDisplayFeed, writeDisplayFeed } from 'lib/prices/display-feed';
 import { hasUnquotedDefaultPrice } from 'lib/prices/unquoted-default';
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
+import { useRewardsStore } from 'lib/rewards/store';
 import { HIDE_DUST_TOKENS_STORAGE_KEY } from 'lib/settings/constants';
 import { setHideDustTokensSetting } from 'lib/settings/dust';
+import { evictCachedLogoDataUrl, resetTokenLogoDataCache, warmTokenLogoDataUrl } from 'lib/token-list/logo-data-cache';
 
 // utils/miden.isHexAddress is a pure `startsWith('0x')` helper with no imports —
 // used for real so the redirect branch reflects production behaviour.
 import Explore from './Explore';
+import { armHomeReveal, takeHomeReveal } from './home-reveal';
 
 // The testnet document's swap registry (IETH priced at ETH), in place of the one the wallet used to compile in.
 beforeAll(() => _setSwapTokensForTest(TEST_SWAP_TOKENS));
@@ -36,14 +50,33 @@ afterAll(() => _setSwapTokensForTest(undefined));
 jest.mock('lib/miden/swap/bridge-price-allowlist');
 // Set verified price assets directly. Swap metadata does not set price assets.
 const mockVerifiedPriceAssets = new Map<string, string>();
+let mockTokenBaskets: Map<string, string[]> | undefined;
+let mockTokenLogos: Map<string, string> | null | undefined;
+let mockPeekTokenLogos: ((network: string) => Map<string, string> | null | undefined) | undefined;
+let mockLoadTokenLogos: ((network: string) => Promise<Map<string, string> | null>) | undefined;
+const mockTokenListListeners = new Set<(network: string) => void>();
 jest.mock('lib/token-list/runtime', () => ({
   ...jest.requireActual<typeof import('lib/token-list/runtime')>('lib/token-list/runtime'),
-  peekTokenPriceAssets: () => mockVerifiedPriceAssets
+  peekTokenPriceAssets: () => mockVerifiedPriceAssets,
+  peekTokenBaskets: () => mockTokenBaskets,
+  peekTokenLogos: (network: string) => (mockPeekTokenLogos ? mockPeekTokenLogos(network) : mockTokenLogos),
+  loadTokenLogos: (network: string) => (mockLoadTokenLogos ? mockLoadTokenLogos(network) : Promise.resolve(null)),
+  onTokenListUpdated: (listener: (network: string) => void) => {
+    mockTokenListListeners.add(listener);
+    return () => {
+      mockTokenListListeners.delete(listener);
+    };
+  }
 }));
 beforeEach(() => {
   mockVerifiedPriceAssets.clear();
   mockVerifiedPriceAssets.set(TEST_TOKEN_IETH.faucetId, 'ETH');
   mockVerifiedPriceAssets.set(TEST_TOKEN_IBTC.faucetId, 'BTC');
+  mockTokenBaskets = undefined;
+  mockTokenLogos = undefined;
+  mockPeekTokenLogos = undefined;
+  mockLoadTokenLogos = undefined;
+  mockTokenListListeners.clear();
   mockNumberSymbols = { group: ',', decimal: '.' };
 });
 
@@ -57,6 +90,11 @@ jest.mock('lib/remote-config/runtime', () =>
 afterEach(() => {
   mockBridgeSnapshot = undefined;
 });
+let mockRewardsUiEnabled = false;
+jest.mock('lib/feature-flags', () => ({
+  ...jest.requireActual<typeof import('lib/feature-flags')>('lib/feature-flags'),
+  isRewardsUiEnabled: () => mockRewardsUiEnabled
+}));
 jest.mock('lib/prices/unquoted-default', () => ({ hasUnquotedDefaultPrice: jest.fn(() => false) }));
 const mockedHasUnquotedDefaultPrice = jest.mocked(hasUnquotedDefaultPrice);
 
@@ -102,6 +140,12 @@ const mockRequestSWTransactionProcessing = jest.fn();
 const mockStartBackgroundTransactionProcessing = jest.fn();
 const mockNavigate = jest.fn();
 const mockClearNoteReceivedNotification = jest.fn();
+
+const mockReducedMotion = { value: false };
+jest.mock('framer-motion', () => ({
+  ...jest.requireActual('framer-motion'),
+  useReducedMotion: () => mockReducedMotion.value
+}));
 
 jest.mock('react-i18next', () => ({
   // Interpolations are appended to the key, so a test can read the count or name a label was given.
@@ -177,6 +221,12 @@ jest.mock('app/templates/HomePrompts', () => ({
   )
 }));
 
+jest.mock('screens/deposit-flow/PendingDepositHomeRow', () => ({
+  PendingDepositHomeRow: ({ accountPublicKey }: { accountPublicKey: string }) => (
+    <div data-testid="pending-deposit-home-row">{accountPublicKey}</div>
+  )
+}));
+
 jest.mock('components/AssetRow', () => ({
   AssetRow: ({ asset, onClick, sparkline }: { asset: any; onClick: () => void; sparkline?: boolean }) => (
     <button
@@ -204,6 +254,7 @@ jest.mock('components/ui', () => ({
   BalanceCard: ({
     accountNumber,
     accountId,
+    accountAlias,
     amount,
     onMore,
     state,
@@ -211,16 +262,24 @@ jest.mock('components/ui', () => ({
   }: {
     accountNumber: string;
     accountId: string;
+    accountAlias?: string;
     amount: React.ReactNode;
     onMore: () => void;
     state?: string;
     // Surfaced so a test can see what Home passes: a stub that drops it makes the call site
     // unobservable, which is how a fabricated change pill shipped.
-    delta?: unknown;
+    delta?: { absolute: string; percentage: string };
   }) => (
-    <div data-testid="balance-card" data-state={state} data-delta={delta === undefined ? 'none' : 'passed'}>
+    <div
+      data-testid="balance-card"
+      data-state={state}
+      data-delta={delta === undefined ? 'none' : 'passed'}
+      data-delta-absolute={delta?.absolute}
+      data-delta-percentage={delta?.percentage}
+    >
       <span data-testid="balance-account-number">{accountNumber}</span>
       <span data-testid="balance-account-id">{accountId}</span>
+      <span data-testid="balance-account-alias">{accountAlias ?? 'none'}</span>
       <span data-testid="balance-amount">{amount}</span>
       <button data-testid="balance-more" onClick={onMore}>
         more
@@ -251,6 +310,11 @@ jest.mock('components/ui', () => ({
         {children}
       </p>
     ) : null,
+  Pill: ({ children }: { children?: React.ReactNode }) => <span>{children}</span>,
+  Skeleton: ({ className }: { className?: string }) => <div className={className} />,
+  UsdAmount: ({ amount, className }: { amount?: number | string | null; className?: string }) => (
+    <span className={className}>{`$${Number(amount ?? 0).toFixed(2)}`}</span>
+  ),
   SearchInput: ({
     value,
     onChange,
@@ -288,11 +352,15 @@ jest.mock('lib/epoch', () => ({
   reconcileEarnWithdrawals: jest.fn().mockResolvedValue(undefined)
 }));
 
+let mockNetworkId: string | undefined;
 jest.mock('lib/miden/front', () => ({
   useAccount: () => mockAccount,
   useAllBalances: () => ({ data: mockAllBalances, mutate: mockMutateBalances, isLoading: mockBalancesLoading }),
   useAllTokensBaseMetadata: () => ({}),
-  useMidenContext: () => ({ signTransaction: mockSignTransaction })
+  useMidenContext: () => ({ signTransaction: mockSignTransaction }),
+  useNetwork: () => ({
+    id: mockNetworkId ?? jest.requireActual('lib/miden-chain/effective-endpoints').getEffectiveNetworkName()
+  })
 }));
 
 jest.mock('lib/miden/front/claimable-notes', () => ({
@@ -307,6 +375,12 @@ jest.mock('lib/miden/front/guardian-sync', () => ({
   zustandProvider: { name: 'zustand-provider' }
 }));
 
+// The owned Miden Name reads Dexie; a test sets the label directly.
+let mockOwnedMidenName: string | undefined;
+jest.mock('lib/miden/name/registrations', () => ({
+  useOwnedMidenName: () => mockOwnedMidenName
+}));
+
 // `lib/settings/helpers` is mocked without the haptic setting, so the real haptics would throw.
 jest.mock('lib/mobile/haptics', () => ({ hapticLight: jest.fn() }));
 const mockHapticLight = jest.mocked(hapticLight);
@@ -314,9 +388,9 @@ const mockHapticLight = jest.mocked(hapticLight);
 // The hidden-token set is the real module store (`useHiddenTokens`); only its storage is stubbed.
 let mockStoredHiddenTokens: string[] | null = null;
 jest.mock('lib/miden/front/storage', () => ({
+  ...jest.requireActual('lib/miden/front/storage'),
   fetchFromStorage: jest.fn(),
   putToStorage: jest.fn(),
-  inStorageTurn: jest.requireActual('lib/miden/front/storage').inStorageTurn,
   onStorageChanged: jest.fn(() => () => {}),
   registerStorageReread: jest.fn()
 }));
@@ -340,7 +414,13 @@ jest.mock('lib/settings/helpers', () => ({
 let mockWalletReady = true;
 jest.mock('lib/store', () => ({
   isWalletReadyNow: () => mockWalletReady,
-  useWalletStore: (selector: (s: any) => unknown) => selector({ tokenPrices: mockTokenPrices })
+  // The feed reports 'ready' in the commit that lands its quotes, and 'loading' until then.
+  useWalletStore: (selector: (s: any) => unknown) =>
+    selector({
+      currentAccount: mockAccount,
+      tokenPrices: mockTokenPrices,
+      tokenPricesStatus: Object.keys(mockTokenPrices).length > 0 ? 'ready' : 'loading'
+    })
 }));
 
 jest.mock('lib/woozie', () => ({
@@ -386,6 +466,8 @@ describe('Explore', () => {
     document.documentElement.classList.remove('dark');
     mockFaucetId = 'faucet-native';
     mockAccount = { publicKey: 'mtst1account' };
+    mockNetworkId = undefined;
+    mockOwnedMidenName = undefined;
     mockAllBalances = [];
     mockPortfolioTotal = new BigNumber(0);
     mockBalanceChange = null;
@@ -423,6 +505,757 @@ describe('Explore', () => {
 
   afterEach(() => {
     consoleErrorSpy.mockRestore();
+  });
+
+  describe('sidebar Home publisher', () => {
+    const extensionOrigin = 'chrome-extension://wallet/';
+    const postMessage = jest.fn();
+    let receive!: (message: unknown) => void;
+    let connectSpy!: jest.Mock;
+    let ports: Array<{
+      postMessage: jest.Mock;
+      disconnect: jest.Mock;
+      triggerDisconnect: () => void;
+    }>;
+    let root: HTMLDivElement;
+    let view: HTMLDivElement;
+    let amount: HTMLSpanElement;
+    let mount: HTMLDivElement;
+    let unmount: (() => void) | undefined;
+    let originalPath: string;
+    let originalChrome: typeof chrome;
+    let visibility: PropertyDescriptor | undefined;
+
+    const advance = (ms: number) =>
+      act(async () => {
+        await jest.advanceTimersByTimeAsync(ms);
+      });
+
+    beforeEach(async () => {
+      jest.useFakeTimers();
+      ports = [];
+      connectSpy = jest.fn(() => {
+        let onDisconnectListener: (() => void) | undefined;
+        const disconnect = jest.fn();
+        const entry = {
+          postMessage,
+          disconnect,
+          triggerDisconnect: () => {
+            onDisconnectListener?.();
+          }
+        };
+        ports.push(entry);
+        return {
+          postMessage,
+          disconnect,
+          onDisconnect: {
+            addListener: (listener: () => void) => {
+              onDisconnectListener = listener;
+            }
+          },
+          onMessage: { addListener: (listener: typeof receive) => (receive = listener) }
+        };
+      });
+      mockPlatform.isMobile = false;
+      originalPath = window.location.href;
+      window.history.replaceState(null, '', '/sidepanel.html');
+      originalChrome = globalThis.chrome;
+      globalThis.chrome = {
+        runtime: {
+          id: 'wallet',
+          getURL: () => extensionOrigin,
+          connect: connectSpy
+        }
+      } as unknown as typeof chrome;
+      visibility = Object.getOwnPropertyDescriptor(Element.prototype, 'checkVisibility');
+      Object.defineProperty(Element.prototype, 'checkVisibility', { value: () => true, configurable: true });
+
+      root = document.createElement('div');
+      root.id = 'root';
+      view = document.createElement('div');
+      view.dataset.sidebarHomeView = '';
+      const home = document.createElement('div');
+      home.dataset.pageLayer = '/';
+      const ready = document.createElement('span');
+      ready.dataset.sidebarHomePromptsReady = '';
+      ready.hidden = true;
+      amount = document.createElement('span');
+      amount.textContent = '100 USD';
+      mount = document.createElement('div');
+      home.append(ready, amount, mount);
+      view.appendChild(home);
+      root.appendChild(view);
+      document.body.appendChild(root);
+      await act(async () => {
+        ({ unmount } = render(<Explore />, { container: mount }));
+      });
+      await advance(200);
+    });
+
+    afterEach(() => {
+      unmount?.();
+      unmount = undefined;
+      root.remove();
+      if (visibility) Object.defineProperty(Element.prototype, 'checkVisibility', visibility);
+      else Reflect.deleteProperty(Element.prototype, 'checkVisibility');
+      globalThis.chrome = originalChrome;
+      window.history.replaceState(null, '', originalPath);
+      jest.useRealTimers();
+    });
+
+    it('publishes only after the departing slide is gone from the Home capture', async () => {
+      expect(postMessage).toHaveBeenCalled();
+      postMessage.mockClear();
+      const slide = document.createElement('section');
+      slide.dataset.pageLayer = '/activity/group/category';
+      slide.textContent = 'Outgoing route';
+      act(() => {
+        delete view.dataset.sidebarHomeView;
+        view.appendChild(slide);
+        receive('refresh');
+      });
+      await advance(150);
+      expect(postMessage).not.toHaveBeenCalled();
+
+      act(() => {
+        view.dataset.sidebarHomeView = '';
+        receive('refresh');
+      });
+      await advance(150);
+      expect(postMessage).not.toHaveBeenCalled();
+
+      act(() => slide.remove());
+      await advance(150);
+      expect(postMessage).toHaveBeenCalledTimes(1);
+      expect(JSON.stringify(postMessage.mock.calls[0][0])).not.toContain('Outgoing route');
+    });
+
+    it('publishes the settled amount once instead of publishing each animated text update', async () => {
+      expect(postMessage).toHaveBeenCalled();
+      postMessage.mockClear();
+      const balance = amount;
+      for (const text of ['101 USD', '102 USD', '103 USD']) {
+        act(() => {
+          balance.textContent = text;
+        });
+        await advance(17);
+      }
+
+      expect(postMessage).not.toHaveBeenCalled();
+      await advance(150);
+      expect(postMessage).toHaveBeenCalledTimes(1);
+      expect(JSON.stringify(postMessage.mock.calls[0][0])).toContain('103 USD');
+    });
+
+    it('republishes with resolved PNG data URLs and logos when a token logo finishes caching', async () => {
+      const uri = 'https://raw.githubusercontent.com/0xMiden/token-list/main/logos/mtst1cached/logo.png';
+      const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d]);
+      const originalFetch = global.fetch;
+      global.fetch = jest.fn().mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: new Headers({ 'content-type': 'image/png' }),
+        arrayBuffer: async () => pngBytes.buffer.slice(pngBytes.byteOffset, pngBytes.byteOffset + pngBytes.byteLength)
+      }) as unknown as typeof fetch;
+
+      const img = document.createElement('img');
+      img.setAttribute('src', uri);
+      view.firstElementChild?.appendChild(img);
+
+      try {
+        await advance(150);
+        postMessage.mockClear();
+        const expectedDataUrl = `data:image/png;base64,${Buffer.from(pngBytes).toString('base64')}`;
+
+        await act(async () => {
+          await warmTokenLogoDataUrl(getEffectiveNetworkName(), 'mtst1cached', uri);
+        });
+        expect(postMessage).not.toHaveBeenCalled();
+        await advance(50);
+        expect(postMessage).not.toHaveBeenCalled();
+        await advance(100);
+        expect(postMessage).toHaveBeenCalledTimes(1);
+        const payload = postMessage.mock.calls[0][0] as {
+          visual: unknown;
+          logos?: Record<string, { uri: string; dataUrl: string }>;
+        };
+        expect(payload.logos?.mtst1cached).toEqual({ uri, dataUrl: expectedDataUrl });
+        expect(JSON.stringify(payload.visual)).toContain(expectedDataUrl);
+
+        // Evicting a cached logo triggers a debounced republish omitting the evicted data URL.
+        postMessage.mockClear();
+        act(() => {
+          evictCachedLogoDataUrl(expectedDataUrl);
+        });
+        await advance(150);
+        expect(postMessage).toHaveBeenCalledTimes(1);
+        const evictedPayload = postMessage.mock.calls[0][0] as {
+          visual: unknown;
+          logos?: Record<string, { uri: string; dataUrl: string }>;
+        };
+        expect(evictedPayload.logos).toBeUndefined();
+        expect(JSON.stringify(evictedPayload.visual)).not.toContain(expectedDataUrl);
+
+        // Mutating img.src in place also triggers a debounced republish.
+        postMessage.mockClear();
+        act(() => {
+          img.setAttribute('src', '/misc/token-logos/default.svg');
+        });
+        await advance(150);
+        expect(postMessage).toHaveBeenCalledTimes(1);
+        expect(JSON.stringify(postMessage.mock.calls[0][0].visual)).toContain('/misc/token-logos/default.svg');
+
+        // Unhydrated window.sidebarWarmLogos hydrates before captureSidebarVisual runs.
+        const warmUri = 'https://raw.githubusercontent.com/0xMiden/token-list/main/logos/mtst1warmpub/logo.png';
+        const warmDataUrl = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUg==';
+        window.sidebarWarmLogos = {
+          accountId: 'mtst1account',
+          networkName: getEffectiveNetworkName(),
+          logos: { mtst1warmpub: { uri: warmUri, dataUrl: warmDataUrl } }
+        };
+        postMessage.mockClear();
+        act(() => {
+          img.setAttribute('src', warmUri);
+        });
+        await advance(150);
+        expect(postMessage).toHaveBeenCalledTimes(1);
+        expect(JSON.stringify(postMessage.mock.calls[0][0].visual)).toContain(warmDataUrl);
+        expect(postMessage.mock.calls[0][0].logos?.mtst1warmpub).toEqual({ uri: warmUri, dataUrl: warmDataUrl });
+
+        // onTokenListUpdated for another network is ignored; active network prunes without DOM src change.
+        mockTokenLogos = new Map();
+        postMessage.mockClear();
+        act(() => {
+          for (const listener of mockTokenListListeners) listener('other-network');
+        });
+        await advance(150);
+        expect(postMessage).not.toHaveBeenCalled();
+        act(() => {
+          for (const listener of mockTokenListListeners) listener(getEffectiveNetworkName());
+        });
+        await advance(150);
+        expect(postMessage).toHaveBeenCalledTimes(1);
+        expect(postMessage.mock.calls[0][0].logos).toBeUndefined();
+        expect(JSON.stringify(postMessage.mock.calls[0][0].visual)).not.toContain(warmDataUrl);
+
+        // Settled token list dropping the faucet omits it from both logos and visual (for URI and inline data URL).
+        window.sidebarWarmLogos = {
+          accountId: 'mtst1account',
+          networkName: getEffectiveNetworkName(),
+          logos: { mtst1warmpub: { uri: warmUri, dataUrl: warmDataUrl } }
+        };
+        mockTokenLogos = new Map();
+        postMessage.mockClear();
+        act(() => {
+          img.setAttribute('src', warmUri);
+          img.setAttribute('alt', 'stale-uri');
+        });
+        await advance(150);
+        expect(postMessage).toHaveBeenCalledTimes(1);
+        expect(postMessage.mock.calls[0][0].logos).toBeUndefined();
+        expect(JSON.stringify(postMessage.mock.calls[0][0].visual)).not.toContain(warmDataUrl);
+
+        postMessage.mockClear();
+        act(() => {
+          img.setAttribute('src', warmDataUrl);
+        });
+        await advance(150);
+        expect(postMessage).toHaveBeenCalledTimes(1);
+        expect(postMessage.mock.calls[0][0].logos).toBeUndefined();
+        expect(JSON.stringify(postMessage.mock.calls[0][0].visual)).not.toContain(warmDataUrl);
+      } finally {
+        img.remove();
+        delete window.sidebarWarmLogos;
+        mockTokenLogos = undefined;
+        global.fetch = originalFetch;
+        resetTokenLogoDataCache();
+      }
+    });
+
+    it('watches initial loadTokenLogos settlement for the active network and ignores stale/rejected loads', async () => {
+      const prevEndpoint = getEndpointState();
+      const resolvers: Array<(val: Map<string, string> | null) => void> = [];
+      const rejectors: Array<(err: Error) => void> = [];
+      const requestedNetworks: string[] = [];
+      mockLoadTokenLogos = jest.fn(network => {
+        requestedNetworks.push(network);
+        return new Promise<Map<string, string> | null>((res, rej) => {
+          resolvers.push(res);
+          rejectors.push(rej);
+        });
+      });
+      mockPeekTokenLogos = () => undefined;
+
+      try {
+        // Trigger subscribeEffectiveEndpoints so watchTokenList runs with our mock.
+        act(() => {
+          adoptEndpointState({
+            override: buildDefaultOverrideFor(MIDEN_NETWORK_NAME.MAINNET),
+            feeFaucetId: prevEndpoint.feeFaucetId
+          });
+        });
+        await advance(150);
+        postMessage.mockClear();
+
+        resolvers[0]!(new Map());
+        await advance(150);
+        expect(requestedNetworks[0]).toBe(MIDEN_NETWORK_NAME.MAINNET);
+        expect(postMessage).toHaveBeenCalledTimes(1);
+
+        // Stale load from a previous network resolving after switching away does not publish.
+        act(() => {
+          adoptEndpointState({
+            override: buildDefaultOverrideFor(MIDEN_NETWORK_NAME.TESTNET),
+            feeFaucetId: prevEndpoint.feeFaucetId
+          });
+        });
+        await advance(150);
+        act(() => {
+          adoptEndpointState({
+            override: buildDefaultOverrideFor(MIDEN_NETWORK_NAME.MAINNET),
+            feeFaucetId: prevEndpoint.feeFaucetId
+          });
+        });
+        await advance(150);
+        postMessage.mockClear();
+        resolvers[1]!(new Map());
+        await advance(150);
+        expect(postMessage).not.toHaveBeenCalled();
+
+        // Rejection does not throw unhandled or publish.
+        postMessage.mockClear();
+        rejectors[2]!(new Error('offline'));
+        await advance(150);
+        expect(postMessage).not.toHaveBeenCalled();
+
+        // Pending load resolving after unmount does not publish.
+        act(() => {
+          adoptEndpointState({
+            override: buildDefaultOverrideFor(MIDEN_NETWORK_NAME.TESTNET),
+            feeFaucetId: prevEndpoint.feeFaucetId
+          });
+        });
+        await advance(150);
+        postMessage.mockClear();
+        act(() => {
+          unmount?.();
+          unmount = undefined;
+        });
+        resolvers[3]!(new Map());
+        await advance(150);
+        expect(postMessage).not.toHaveBeenCalled();
+      } finally {
+        act(() => {
+          adoptEndpointState(prevEndpoint);
+        });
+      }
+    });
+
+    it('drops settled zero-exposure strips instead of republishing stale warm strips', async () => {
+      const prevPerps = usePerpsStore.getState();
+      const prevPred = usePredictionsStore.getState();
+      window.sidebarWarmStrips = {
+        accountId: 'mtst1account',
+        networkName: getEffectiveNetworkName(),
+        strips: {
+          perps: { totalExposureUsd: 4.65, positionCount: 0, totalUnrealizedPnl: 0 },
+          predictions: {
+            totalExposureUsd: 75.5,
+            positionCount: 1,
+            totalUnrealizedPnl: 10.5,
+            hasCostBasis: true,
+            closeOnly: false
+          }
+        }
+      };
+      act(() => {
+        usePerpsStore.setState({ loaded: true, exposureChecking: false, hasAnyExposure: false, burnerSnapshots: {} });
+        usePredictionsStore.setState({
+          loaded: true,
+          exposureChecking: false,
+          hasAnyExposure: false,
+          burnerSnapshots: {}
+        });
+      });
+      try {
+        postMessage.mockClear();
+        act(() => receive('refresh'));
+        await advance(150);
+        expect(postMessage).toHaveBeenCalledTimes(1);
+        expect(postMessage.mock.calls[0][0].strips).toBeUndefined();
+      } finally {
+        delete window.sidebarWarmStrips;
+        act(() => {
+          usePerpsStore.setState(prevPerps);
+          usePredictionsStore.setState(prevPred);
+        });
+      }
+    });
+
+    it('publishes warm strips instead of partial multi-burner snapshots while exposure checking is unsettled', async () => {
+      const prevPerps = usePerpsStore.getState();
+      const prevPred = usePredictionsStore.getState();
+      const warmStrips = {
+        perps: { totalExposureUsd: 4.65, positionCount: 1, totalUnrealizedPnl: 0.25 },
+        predictions: {
+          totalExposureUsd: 75.5,
+          positionCount: 1,
+          totalUnrealizedPnl: 10.5,
+          hasCostBasis: true,
+          closeOnly: false
+        }
+      };
+      window.sidebarWarmStrips = {
+        accountId: 'mtst1account',
+        networkName: getEffectiveNetworkName(),
+        strips: warmStrips
+      };
+      act(() => {
+        usePerpsStore.setState({
+          loaded: true,
+          exposureChecking: true,
+          hasAnyExposure: true,
+          totalExposureUsd: 540.25,
+          burners: [{ index: 0, address: '0x11' } as never, { index: 1, address: '0x22' } as never],
+          burnerSnapshots: {
+            0: {
+              burnerIndex: 0,
+              address: '0x11',
+              userRole: 'user',
+              activated: true,
+              accountValueUsd: '540.25',
+              withdrawableUsd: '300.00',
+              spotUsdcUsd: '0',
+              clearinghouse: {
+                marginSummary: {
+                  accountValue: '540.25',
+                  totalNtlPos: '1000',
+                  totalRawUsd: '500',
+                  totalMarginUsed: '240.25'
+                },
+                crossMarginSummary: {
+                  accountValue: '540.25',
+                  totalNtlPos: '1000',
+                  totalRawUsd: '500',
+                  totalMarginUsed: '240.25'
+                },
+                crossMaintenanceMarginUsed: '25',
+                withdrawable: '300',
+                assetPositions: [
+                  {
+                    type: 'oneWay',
+                    position: {
+                      coin: 'BTC',
+                      szi: '0.01',
+                      leverage: { type: 'cross', value: 10 },
+                      entryPx: '95000',
+                      positionValue: '980',
+                      unrealizedPnl: '30.5',
+                      returnOnEquity: '0.3',
+                      liquidationPx: '70000',
+                      marginUsed: '98',
+                      maxLeverage: 40
+                    }
+                  }
+                ],
+                time: 1_700_000_000_000
+              },
+              openOrders: [],
+              updatedAt: 1_700_000_000_000
+            }
+          }
+        });
+        usePredictionsStore.setState({
+          loaded: true,
+          exposureChecking: true,
+          hasAnyExposure: true,
+          totalExposureUsd: 120,
+          burners: [{ index: 0, address: '0x11' } as never, { index: 1, address: '0x22' } as never],
+          burnerSnapshots: {
+            0: {
+              burnerIndex: 0,
+              address: '0x11',
+              userRole: 'user',
+              activated: true,
+              spotUsdcUsd: '20',
+              perpWithdrawableUsd: '0',
+              perpAccountValueUsd: '0',
+              outcomeSharesValueUsd: '100',
+              clearinghouse: null,
+              spotBalances: [],
+              openOrders: [],
+              holdings: [
+                {
+                  outcomeId: 1,
+                  marketId: 1,
+                  question: 'Test market',
+                  side: 'yes',
+                  shares: '10',
+                  priceUsd: '1',
+                  marketValueUsd: '100',
+                  entryNtlUsd: '90'
+                } as never
+              ],
+              updatedAt: 1
+            }
+          }
+        });
+      });
+      try {
+        await advance(200);
+        postMessage.mockClear();
+        act(() => receive('refresh'));
+        await advance(150);
+        expect(postMessage).toHaveBeenCalledTimes(1);
+        expect(postMessage.mock.calls[0][0].strips).toEqual(warmStrips);
+
+        act(() => {
+          usePerpsStore.setState({ exposureChecking: false });
+          usePredictionsStore.setState({ exposureChecking: false });
+        });
+        await advance(200);
+        postMessage.mockClear();
+        act(() => receive('refresh'));
+        await advance(150);
+        expect(postMessage).toHaveBeenCalledTimes(1);
+        expect(postMessage.mock.calls[0][0].strips).toEqual({
+          perps: { totalExposureUsd: 540.25, positionCount: 1, totalUnrealizedPnl: 30.5 },
+          predictions: {
+            totalExposureUsd: 120,
+            positionCount: 1,
+            totalUnrealizedPnl: 10,
+            hasCostBasis: true,
+            closeOnly: false
+          }
+        });
+      } finally {
+        delete window.sidebarWarmStrips;
+        act(() => {
+          usePerpsStore.setState(prevPerps);
+          usePredictionsStore.setState(prevPred);
+        });
+      }
+    });
+
+    it('reconnects with backoff after onDisconnect and resumes DOM mutation publishing', async () => {
+      expect(connectSpy).toHaveBeenCalledTimes(1);
+      postMessage.mockClear();
+
+      act(() => {
+        ports[0]!.triggerDisconnect();
+      });
+      await advance(200);
+      expect(connectSpy).toHaveBeenCalledTimes(1);
+
+      await advance(100);
+      expect(connectSpy).toHaveBeenCalledTimes(2);
+      expect(postMessage).toHaveBeenCalledTimes(1);
+
+      postMessage.mockClear();
+      act(() => {
+        amount.textContent = '105 USD';
+      });
+      await advance(150);
+      expect(postMessage).toHaveBeenCalledTimes(1);
+      expect(JSON.stringify(postMessage.mock.calls[0][0])).toContain('105 USD');
+
+      await advance(1_000);
+      postMessage.mockImplementationOnce(() => {
+        throw new Error('disconnected pipe');
+      });
+      act(() => {
+        receive('refresh');
+      });
+      await advance(50);
+      expect(ports[1]!.disconnect).toHaveBeenCalledTimes(1);
+      await advance(250);
+      expect(connectSpy).toHaveBeenCalledTimes(3);
+    });
+
+    it('backs off exponentially across repeated disconnects, resets after stability, stops after cap despite DOM mutations, and cancels timers on unmount', async () => {
+      expect(connectSpy).toHaveBeenCalledTimes(1);
+
+      act(() => {
+        ports[0]!.triggerDisconnect();
+      });
+      await advance(250);
+      expect(connectSpy).toHaveBeenCalledTimes(2);
+
+      act(() => {
+        ports[1]!.triggerDisconnect();
+      });
+      await advance(450);
+      expect(connectSpy).toHaveBeenCalledTimes(2);
+      await advance(50);
+      expect(connectSpy).toHaveBeenCalledTimes(3);
+
+      // Staying open past the stability window resets backoff delay back to 250ms.
+      await advance(1_000);
+      act(() => {
+        ports[2]!.triggerDisconnect();
+      });
+      await advance(250);
+      expect(connectSpy).toHaveBeenCalledTimes(4);
+
+      // Exhaust the remaining 5 retries of the 6-attempt budget: 500, 1000, 2000, 4000, 5000ms.
+      for (const delay of [500, 1_000, 2_000, 4_000, 5_000]) {
+        const lastPort = ports[ports.length - 1]!;
+        act(() => {
+          lastPort.triggerDisconnect();
+        });
+        await advance(delay);
+      }
+      expect(connectSpy).toHaveBeenCalledTimes(9);
+
+      // A 7th immediate disconnect stops scheduling retries while idle.
+      act(() => {
+        ports[8]!.triggerDisconnect();
+      });
+      await advance(10_000);
+      expect(connectSpy).toHaveBeenCalledTimes(9);
+
+      // A subsequent DOM mutation while disconnected respects the 6-attempt cap.
+      postMessage.mockClear();
+      act(() => {
+        amount.textContent = '106 USD';
+      });
+      await advance(150);
+      expect(connectSpy).toHaveBeenCalledTimes(9);
+      expect(postMessage).not.toHaveBeenCalled();
+
+      // Explicit endpoint recovery still reconnects after the cap and cancels pending timers on unmount.
+      const prevEndpointState = getEndpointState();
+      try {
+        act(() => {
+          adoptEndpointState({
+            override: {
+              ...buildDefaultOverrideFor(MIDEN_NETWORK_NAME.MAINNET),
+              rpcUrl: 'https://rpc-cap-recovery.example'
+            },
+            feeFaucetId: prevEndpointState.feeFaucetId
+          });
+        });
+        expect(connectSpy).toHaveBeenCalledTimes(10);
+        await advance(50);
+        expect(JSON.stringify(postMessage.mock.calls[0]?.[0])).toContain('106 USD');
+
+        act(() => {
+          ports[9]!.triggerDisconnect();
+        });
+        unmount?.();
+        unmount = undefined;
+        await advance(5_000);
+        expect(connectSpy).toHaveBeenCalledTimes(10);
+      } finally {
+        act(() => {
+          adoptEndpointState(prevEndpointState);
+        });
+      }
+    });
+
+    it('reconnects immediately on effective endpoint updates with unchanged account, vault, and visibility', async () => {
+      expect(connectSpy).toHaveBeenCalledTimes(1);
+      postMessage.mockClear();
+      const prevEndpointState = getEndpointState();
+
+      try {
+        act(() => {
+          adoptEndpointState({
+            override: {
+              ...buildDefaultOverrideFor(MIDEN_NETWORK_NAME.MAINNET),
+              rpcUrl: 'https://rpc-reconnected.example'
+            },
+            feeFaucetId: prevEndpointState.feeFaucetId
+          });
+        });
+        expect(ports[0]!.disconnect).toHaveBeenCalledTimes(1);
+        expect(connectSpy).toHaveBeenCalledTimes(2);
+        await advance(50);
+        expect(postMessage).toHaveBeenCalledTimes(1);
+      } finally {
+        act(() => {
+          adoptEndpointState(prevEndpointState);
+        });
+      }
+    });
+
+    it('preserves exponential backoff and 6-attempt cap when DOM mutations happen inside stability window', async () => {
+      expect(connectSpy).toHaveBeenCalledTimes(1);
+
+      act(() => {
+        ports[0]!.triggerDisconnect();
+      });
+      await advance(250);
+      expect(connectSpy).toHaveBeenCalledTimes(2);
+
+      // Mutate DOM while activePort is connected and before the 1000ms stability window completes.
+      act(() => {
+        amount.textContent = '107 USD';
+      });
+      await advance(50);
+
+      act(() => {
+        ports[1]!.triggerDisconnect();
+      });
+      await advance(450);
+      expect(connectSpy).toHaveBeenCalledTimes(2);
+      await advance(50);
+      expect(connectSpy).toHaveBeenCalledTimes(3);
+
+      // Repeated disconnects accompanied by DOM mutations still reach the 6-attempt cap (5000ms).
+      const observedAmount = amount;
+      for (const [index, delay] of [1_000, 2_000, 4_000, 5_000].entries()) {
+        const currentPort = ports[ports.length - 1]!;
+        act(() => {
+          observedAmount.textContent = `${108 + index} USD`;
+        });
+        await advance(50);
+        act(() => {
+          currentPort.triggerDisconnect();
+        });
+        await advance(delay);
+      }
+      expect(connectSpy).toHaveBeenCalledTimes(7);
+
+      const cappedPort = ports[6]!;
+      act(() => {
+        cappedPort.triggerDisconnect();
+      });
+      await advance(10_000);
+      expect(connectSpy).toHaveBeenCalledTimes(7);
+
+      // DOM mutations while capped after 6 failed attempts do not bypass the cap.
+      act(() => {
+        amount.textContent = '120 USD';
+      });
+      await advance(50);
+      expect(connectSpy).toHaveBeenCalledTimes(7);
+
+      // Explicit recovery via effective endpoint updates resets backoff and resumes 250ms retries after stability.
+      const prevEndpointState = getEndpointState();
+      try {
+        act(() => {
+          adoptEndpointState({
+            override: {
+              ...buildDefaultOverrideFor(MIDEN_NETWORK_NAME.MAINNET),
+              rpcUrl: 'https://rpc-cap-recovery-2.example'
+            },
+            feeFaucetId: prevEndpointState.feeFaucetId
+          });
+        });
+        expect(connectSpy).toHaveBeenCalledTimes(8);
+        await advance(1_000);
+        act(() => {
+          ports[7]!.triggerDisconnect();
+        });
+        await advance(250);
+        expect(connectSpy).toHaveBeenCalledTimes(9);
+      } finally {
+        act(() => {
+          adoptEndpointState(prevEndpointState);
+        });
+      }
+    });
   });
 
   describe('dust tokens', () => {
@@ -488,6 +1321,45 @@ describe('Explore', () => {
       }
     });
 
+    // A source failed without ruling ETH out: the run reports ready, but IETH's quote can still change the total.
+    it('keeps the dash when the feed is ready and a held market is still pending', async () => {
+      _resetDisplayFeedForTest();
+      mockAllBalances = [
+        makeToken('faucet-native', 'MIDEN', 'Miden', 1),
+        makeToken(TEST_TOKEN_IETH.faucetId, TEST_TOKEN_IETH.symbol, 'Ether', 1)
+      ];
+      mockTokenPrices = { MIDEN: { price: 1, change24h: 0, percentageChange24h: 0 } };
+      mockPortfolioTotal = new BigNumber(100);
+      mockBalanceChange = { absolute: 1, percentage: 1 };
+      await renderExplore();
+      expect(screen.getByTestId('balance-amount')).toHaveTextContent(/^\u2014$/);
+      expect(screen.getByTestId('balance-card')).toHaveAttribute('data-delta', 'none');
+    });
+
+    it('shows the total when the feed is ready while an unmapped holding still waits on bridge config', async () => {
+      _resetDisplayFeedForTest();
+      mockVerifiedPriceAssets.set('faucet-usdcx', 'USDCX');
+      mockAllBalances = [
+        makeToken('faucet-mico', 'MICO', 'Mico', 1),
+        makeToken('faucet-usdcx', 'USDCX', 'USD Coin', 1)
+      ];
+      mockTokenPrices = { USDCX: { price: 1, change24h: 0, percentageChange24h: 0 } };
+      mockPortfolioTotal = new BigNumber(7.25);
+      await renderExplore();
+      expect(screen.getByTestId('balance-amount')).toHaveTextContent(/^7\.25$/);
+    });
+
+    it('shows the total when the feed is ready while a basket value is still absent', async () => {
+      _resetDisplayFeedForTest();
+      mockTokenBaskets = new Map([['mtst1basket', ['BLUEDW']]]);
+      mockVerifiedPriceAssets.set('mtst1basket', 'BLUEDW');
+      mockAllBalances = [makeToken('mtst1basket', 'BASKET', 'Basket', 1)];
+      mockTokenPrices = { ETH: { price: 1, change24h: 0, percentageChange24h: 0 } };
+      mockPortfolioTotal = new BigNumber(100);
+      await renderExplore();
+      expect(screen.getByTestId('balance-amount')).toHaveTextContent(/^100\.00$/);
+    });
+
     it('updates price readiness on a verified price asset change with an unchanged empty feed', async () => {
       _setSwapTokensForTest(undefined);
       mockedHasUnquotedDefaultPrice.mockReturnValue(true);
@@ -521,6 +1393,7 @@ describe('Explore', () => {
 
       expect(screen.getByTestId('explore-page')).toBeInTheDocument();
       expect(screen.getByTestId('connectivity-banner')).toBeInTheDocument();
+      expect(screen.queryByTestId('home-arcade-banner')).not.toBeInTheDocument();
       expect(screen.getByTestId('balance-card')).toBeInTheDocument();
       // amount is `toLocalFormat(balance)` with no symbol (the card's unit says USD), and account
       // fields flow through.
@@ -533,6 +1406,68 @@ describe('Explore', () => {
       const rows = screen.getAllByTestId('asset-row');
       expect(rows).toHaveLength(3);
       expect(rows[0]).toHaveAttribute('data-token', 'faucet-native');
+      // No owned Miden Name: the card shows the address alone.
+      expect(screen.getByTestId('balance-account-alias')).toHaveTextContent('none');
+    });
+
+    it('passes the owned Miden Name to the balance card as the account alias', async () => {
+      mockOwnedMidenName = 'alice';
+      await renderExplore();
+
+      expect(screen.getByTestId('balance-account-alias')).toHaveTextContent('alice.miden');
+      // The copy target stays the full address.
+      expect(screen.getByTestId('balance-account-id')).toHaveTextContent('mtst1account');
+    });
+
+    it('puts the pending deposit row of the account under the Deposit and Withdraw tiles, above Assets', async () => {
+      await renderExplore();
+
+      const row = screen.getByTestId('pending-deposit-home-row');
+      expect(row).toHaveTextContent('mtst1account');
+      const tiles = screen.getByTestId('home-move-actions');
+      const assets = screen.getByTestId('asset-list');
+      expect(tiles.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(
+        Node.DOCUMENT_POSITION_FOLLOWING
+      );
+      expect(row.compareDocumentPosition(screen.getByTestId('home-prompts')) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(
+        Node.DOCUMENT_POSITION_FOLLOWING
+      );
+      expect(row.compareDocumentPosition(assets) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(
+        Node.DOCUMENT_POSITION_FOLLOWING
+      );
+    });
+
+    it('places Red Packets and Rewards right below Deposit/Withdraw with uniform column spacing', async () => {
+      mockRewardsUiEnabled = true;
+      const prevRewards = useRewardsStore.getState();
+      mockNetworkId = MIDEN_NETWORK_NAME.MAINNET;
+      useRewardsStore.setState({ isHydrated: true });
+      try {
+        await renderExplore();
+
+        const moveActions = screen.getByTestId('home-move-actions');
+        const redPackets = screen.getByTestId('red-packets-home-strip');
+        const rewards = screen.getByTestId('rewards-home-strip');
+        const pendingDeposit = screen.getByTestId('pending-deposit-home-row');
+
+        expect(moveActions).not.toHaveClass('pb-1.5');
+        expect(moveActions.parentElement).not.toHaveClass('gap-2');
+        expect(moveActions.parentElement).not.toContainElement(redPackets);
+        expect(redPackets.compareDocumentPosition(rewards) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(
+          Node.DOCUMENT_POSITION_FOLLOWING
+        );
+        expect(rewards.compareDocumentPosition(pendingDeposit) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(
+          Node.DOCUMENT_POSITION_FOLLOWING
+        );
+      } finally {
+        mockRewardsUiEnabled = false;
+        mockNetworkId = undefined;
+        useRewardsStore.setState({
+          isHydrated: prevRewards.isHydrated,
+          state: prevRewards.state,
+          quests: prevRewards.quests
+        });
+      }
     });
 
     it("formats the balance card with the active locale's number symbols", async () => {
@@ -644,7 +1579,7 @@ describe('Explore', () => {
       );
     };
 
-    it('shows the cached total when live prices have not loaded and the balance snapshot is in scope', async () => {
+    it('shows the cached total and movement when live prices have not loaded and the balance snapshot is in scope', async () => {
       mockRealBalance = true;
       mockCachedQuotes = cachedEth(0.5);
       mockAllBalances = [makeToken(TEST_TOKEN_IETH.faucetId, 'IETH', 'IETH', 7.25)];
@@ -664,11 +1599,61 @@ describe('Explore', () => {
       scopeSnapshot('https://other.example/rpc');
       view.rerender(<Explore />);
       expect(screen.getByTestId('balance-amount')).toHaveTextContent(/^—$/);
+      expect(screen.getByTestId('balance-card')).toHaveAttribute('data-delta', 'none');
 
       scopeSnapshot();
       view.rerender(<Explore />);
       expect(screen.getByTestId('balance-amount')).toHaveTextContent(/^14\.50$/);
+      expect(screen.getByTestId('balance-card')).toHaveAttribute('data-delta-absolute', '+$3.63');
+      expect(screen.getByTestId('balance-card')).toHaveAttribute('data-delta-percentage', '+33.33%');
+    });
+
+    it('keeps the movement when a browser resume clears live quotes until refresh succeeds', async () => {
+      mockRealBalance = true;
+      mockCachedQuotes = cachedEth(-0.5);
+      mockTokenPrices = mockCachedQuotes;
+      mockAllBalances = [makeToken(TEST_TOKEN_IETH.faucetId, 'IETH', 'IETH', 8)];
+      scopeSnapshot();
+
+      const { rerender } = await renderExplore();
+      const card = screen.getByTestId('balance-card');
+      expect(card).toHaveAttribute('data-delta-absolute', '-$4.00');
+      expect(card).toHaveAttribute('data-delta-percentage', '-20.00%');
+
+      mockTokenPrices = {};
+      rerender(<Explore />);
+      expect(card).toHaveAttribute('data-delta-absolute', '-$4.00');
+      expect(card).toHaveAttribute('data-delta-percentage', '-20.00%');
+
+      mockTokenPrices = cachedEth(0.25);
+      rerender(<Explore />);
+      expect(card).toHaveAttribute('data-delta-absolute', '+$2.00');
+      expect(card).toHaveAttribute('data-delta-percentage', '+14.29%');
+    });
+
+    it('keeps the cached total but waits for a pending holding before showing its movement', async () => {
+      mockRealBalance = true;
+      mockCachedQuotes = cachedEth(0.5);
+      mockTokenPrices = {};
+      mockAllBalances = [
+        makeToken(TEST_TOKEN_IETH.faucetId, 'IETH', 'Ether', 8),
+        makeToken(TEST_TOKEN_IBTC.faucetId, 'IBTC', 'Bitcoin', 1)
+      ];
+      scopeSnapshot();
+
+      const { rerender } = await renderExplore();
+
+      expect(screen.getByTestId('balance-amount')).toHaveTextContent(/^16\.00$/);
       expect(screen.getByTestId('balance-card')).toHaveAttribute('data-delta', 'none');
+
+      mockTokenPrices = {
+        ...mockCachedQuotes,
+        BTC: { kind: 'market', price: 8, change24h: 0, percentageChange24h: 0, observedAt: Date.now() }
+      };
+      rerender(<Explore />);
+      expect(screen.getByTestId('balance-amount')).toHaveTextContent(/^24\.00$/);
+      expect(screen.getByTestId('balance-card')).toHaveAttribute('data-delta-absolute', '+$4.00');
+      expect(screen.getByTestId('balance-card')).toHaveAttribute('data-delta-percentage', '+20.00%');
     });
 
     it('keeps a cache-only total as a dash until hidden tokens have loaded', async () => {
@@ -685,12 +1670,13 @@ describe('Explore', () => {
 
       await renderExplore();
       expect(screen.getByTestId('balance-amount')).toHaveTextContent(/^—$/);
+      expect(screen.getByTestId('balance-card')).toHaveAttribute('data-delta', 'none');
 
       await act(async () => {
         resolveHidden(null);
       });
       expect(screen.getByTestId('balance-amount')).toHaveTextContent(/^14\.50$/);
-      expect(screen.getByTestId('balance-card')).toHaveAttribute('data-delta', 'none');
+      expect(screen.getByTestId('balance-card')).toHaveAttribute('data-delta', 'passed');
     });
 
     it('keeps the dash when a cached quote still cannot value the holding', async () => {
@@ -735,6 +1721,44 @@ describe('Explore', () => {
       expect(screen.getByTestId('balance-card')).toHaveAttribute('data-delta', 'none');
     });
 
+    it('shows a cached total from a quote and a balance proof older than the spend windows', async () => {
+      mockRealBalance = true;
+      const hourAgo = Date.now() - 60 * 60_000;
+      mockCachedQuotes = {
+        ETH: { price: 2, observedAt: hourAgo, kind: 'market', change24h: Number.NaN, percentageChange24h: Number.NaN }
+      };
+      mockAllBalances = [makeToken(TEST_TOKEN_IETH.faucetId, 'IETH', 'IETH', 7.25)];
+      mockTokenPrices = {};
+      tagBalanceSnapshot(
+        mockAllBalances,
+        {
+          network: getEffectiveNetworkName(),
+          effectiveNetwork: getEffectiveNetworkName(),
+          rpcUrl: getEffectiveRpcUrl(),
+          accountNonce: '1',
+          capturedAt: Date.now() - 2 * 60 * 60_000
+        },
+        mockAccount.publicKey
+      );
+
+      await renderExplore();
+
+      expect(screen.getByTestId('balance-amount')).toHaveTextContent(/^14\.50$/);
+      expect(screen.getByTestId('balance-card')).toHaveAttribute('data-delta', 'none');
+    });
+
+    it('keeps the dash once a cached quote is more than a day old', async () => {
+      mockRealBalance = true;
+      mockCachedQuotes = { ETH: { ...cachedEth(0).ETH!, observedAt: Date.now() - 25 * 60 * 60_000 } };
+      mockAllBalances = [makeToken(TEST_TOKEN_IETH.faucetId, 'IETH', 'IETH', 7.25)];
+      mockTokenPrices = {};
+      scopeSnapshot();
+
+      await renderExplore();
+
+      expect(screen.getByTestId('balance-amount')).toHaveTextContent(/^\u2014$/);
+    });
+
     it('shows the dash placeholder when the account holds tokens and none of them has a price', async () => {
       mockTokenPrices = { ETH: { price: 3000, change24h: 0, percentageChange24h: 0 } };
       mockPortfolioTotal = null;
@@ -742,6 +1766,73 @@ describe('Explore', () => {
       await renderExplore();
 
       expect(screen.getByTestId('balance-amount')).toHaveTextContent(/^\u2014$/);
+    });
+
+    // The installed 1.18.2 wallet: USDCx (fixed $1) beside a token no list prices (MICO on mainnet).
+    const holdUsdcxAndUnlisted = () => {
+      mockRealBalance = true;
+      mockVerifiedPriceAssets.set(TEST_TOKEN_IUSDT.faucetId, 'USDCX');
+      mockAllBalances = [
+        makeToken('mtst1unlisted', 'MICO', 'Mico', 12.5),
+        makeToken(TEST_TOKEN_IUSDT.faucetId, 'USDCX', 'USDCx', 7.25)
+      ];
+      mockTokenPrices = {};
+    };
+
+    it('shows the total before any price loads when a held token has no price asset to wait for', async () => {
+      mockBridgeSnapshot = TEST_BRIDGE_CONFIG_SNAPSHOT;
+      holdUsdcxAndUnlisted();
+
+      await renderExplore();
+
+      expect(screen.getByTestId('balance-amount')).toHaveTextContent(/^7\.25$/);
+    });
+
+    it('keeps the dash while the bridge config that could still price that token is loading', async () => {
+      holdUsdcxAndUnlisted();
+
+      await renderExplore();
+
+      expect(screen.getByTestId('balance-amount')).toHaveTextContent(/^\u2014$/);
+    });
+
+    // Gamecoin on mainnet: listed, but no exchange quotes it. A fresh document cannot know that until its own feed run.
+    it('waits for a listed token until the feed rules it out, then waits again if the verdict is deleted', async () => {
+      mockBridgeSnapshot = TEST_BRIDGE_CONFIG_SNAPSHOT;
+      mockRealBalance = true;
+      mockVerifiedPriceAssets.set(TEST_TOKEN_IUSDT.faucetId, 'USDCX');
+      mockVerifiedPriceAssets.set('mtst1gamecoin', 'GC');
+      mockAllBalances = [
+        makeToken('mtst1gamecoin', 'GC', 'Gamecoin', 40),
+        makeToken(TEST_TOKEN_IUSDT.faucetId, 'USDCX', 'USDCx', 7.25)
+      ];
+      mockTokenPrices = {};
+      const view = await renderExplore();
+      expect(screen.getByTestId('balance-amount')).toHaveTextContent(/^\u2014$/);
+
+      const network = getEffectiveNetworkName();
+      await writeDisplayFeed(network, {}, ['GC']);
+      try {
+        view.rerender(<Explore />);
+        expect(screen.getByTestId('balance-amount')).toHaveTextContent(/^7\.25$/);
+
+        mockReadStorage.mockResolvedValueOnce(null);
+        await readDisplayFeed(network, Date.now(), '');
+        view.rerender(<Explore />);
+        expect(screen.getByTestId('balance-amount')).toHaveTextContent(/^\u2014$/);
+      } finally {
+        _resetDisplayFeedForTest();
+      }
+    });
+
+    it('shows an empty wallet as 0.00 before any price loads', async () => {
+      mockRealBalance = true;
+      mockAllBalances = [];
+      mockTokenPrices = {};
+
+      await renderExplore();
+
+      expect(screen.getByTestId('balance-amount')).toHaveTextContent(/^0\.00$/);
     });
 
     it('shows the total off mainnet before any price has loaded when no held token is one the feed lists', async () => {
@@ -1788,6 +2879,35 @@ describe('Explore', () => {
       expect(new Set(queued).size).toBe(20);
       expect(mockInitiateConsumeTransaction).not.toHaveBeenCalled();
     });
+
+    it('passes unfiltered live claimableNotes as fundingNotes even while a peer swap payback is held', async () => {
+      jest.useFakeTimers();
+      try {
+        const startMs = 1_800_000_000_000;
+        jest.setSystemTime(startMs);
+        const nowSec = Math.floor(startMs / 1000);
+        const heldPeer = {
+          ...makeNote('peer-held', 'faucet-native'),
+          peerSwapPayback: true,
+          receivedAt: nowSec - (600 - 10)
+        };
+        mockClaimableNotes = [heldPeer, makeNote('faucet-mint', 'faucet-native')];
+
+        await act(async () => {
+          render(<Explore />);
+        });
+
+        expect(screen.getByTestId('home-prompts')).toHaveAttribute('data-funding-notes', '2');
+
+        await act(async () => {
+          jest.advanceTimersByTime(10_500);
+        });
+
+        expect(screen.getByTestId('home-prompts')).toHaveAttribute('data-funding-notes', '2');
+      } finally {
+        jest.useRealTimers();
+      }
+    });
   });
 
   // AnimatedNumber renders its first value as-is and counts only on a change, so a figure keyed by
@@ -1869,6 +2989,97 @@ describe('Explore', () => {
       });
 
       expect(screen.getByTestId('accounts-drawer')).toBeInTheDocument();
+    });
+  });
+
+  describe('Home load-in reveal', () => {
+    let originalAnimate: typeof HTMLElement.prototype.animate;
+    let animateMock: jest.Mock;
+    let cancelMocks: jest.Mock[];
+
+    beforeEach(() => {
+      originalAnimate = HTMLElement.prototype.animate;
+      cancelMocks = [];
+      animateMock = jest.fn(() => {
+        const cancel = jest.fn();
+        cancelMocks.push(cancel);
+        return { cancel } as unknown as Animation;
+      });
+      HTMLElement.prototype.animate = animateMock;
+      mockReducedMotion.value = false;
+      takeHomeReveal();
+    });
+
+    afterEach(() => {
+      HTMLElement.prototype.animate = originalAnimate;
+      mockReducedMotion.value = false;
+      takeHomeReveal();
+    });
+
+    it('plays once when armed, never replays on re-render or Back remount, and plays again after re-arming', async () => {
+      armHomeReveal();
+      const first = await renderExplore();
+
+      expect(animateMock).toHaveBeenCalledTimes(5);
+      const delays = animateMock.mock.calls.map(call => (call[1] as KeyframeAnimationOptions).delay);
+      expect(delays).toEqual([0, 1, 2, 3, 4].map(i => i * homeReveal.staggerMs));
+
+      // Same mount re-render must not replay.
+      act(() => {
+        first.rerender(<Explore />);
+      });
+      expect(animateMock).toHaveBeenCalledTimes(5);
+
+      // Navigating away cancels in-flight animations; a Back remount without Unlock must not replay.
+      first.unmount();
+      cancelMocks.forEach(cancel => expect(cancel).toHaveBeenCalledTimes(1));
+      animateMock.mockClear();
+
+      const backMount = await renderExplore();
+      expect(animateMock).not.toHaveBeenCalled();
+      backMount.unmount();
+
+      // Re-arming (next Unlock mount) reveals once on the next Home mount.
+      armHomeReveal();
+      const afterUnlock = await renderExplore();
+      expect(animateMock).toHaveBeenCalledTimes(5);
+      afterUnlock.unmount();
+    });
+
+    it('skips animating under reduced motion and consumes the armed reveal so turning it off later does not replay', async () => {
+      mockReducedMotion.value = true;
+      armHomeReveal();
+      const first = await renderExplore();
+      expect(animateMock).not.toHaveBeenCalled();
+      first.unmount();
+
+      mockReducedMotion.value = false;
+      const backMount = await renderExplore();
+      expect(animateMock).not.toHaveBeenCalled();
+      backMount.unmount();
+    });
+
+    it('skips animating when cached Home is already painted and consumes the armed reveal', async () => {
+      const cachedHome = document.createElement('main');
+      cachedHome.dataset.sidebarCachedHome = '';
+      document.body.appendChild(cachedHome);
+      try {
+        armHomeReveal();
+        const first = await renderExplore();
+        expect(animateMock).not.toHaveBeenCalled();
+        first.unmount();
+      } finally {
+        cachedHome.remove();
+      }
+
+      const backMount = await renderExplore();
+      expect(animateMock).not.toHaveBeenCalled();
+      backMount.unmount();
+
+      armHomeReveal();
+      const afterUnlock = await renderExplore();
+      expect(animateMock).toHaveBeenCalledTimes(5);
+      afterUnlock.unmount();
     });
   });
 });

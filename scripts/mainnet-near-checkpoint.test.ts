@@ -325,3 +325,25 @@ it.each(incomplete)('never calls %s a completed round trip', (_name, change) => 
   change(state);
   expect(() => parseMainnetNearCheckpoint(state)).toThrow();
 });
+
+describe('EVM nonce recorded at prepare', () => {
+  const withNonce = (nonce: unknown) => {
+    const state = nativeNearNoFeeFixture();
+    Object.assign(state.evm, { nonce });
+    return state;
+  };
+  it.each([0, 112])('keeps a recorded nonce of %s', nonce => {
+    expect(parseMainnetNearCheckpoint(withNonce(nonce)).evm).toMatchObject({ nonce });
+  });
+  it('still parses an older checkpoint without a recorded nonce', () => {
+    expect(parseMainnetNearCheckpoint(nativeNearNoFeeFixture()).evm).not.toHaveProperty('nonce');
+  });
+  it.each([-1, 1.5, '112', Number.MAX_SAFE_INTEGER + 1, null])('rejects a recorded nonce of %p', nonce => {
+    expect(() => parseMainnetNearCheckpoint(withNonce(nonce))).toThrow();
+  });
+  it('rejects an unknown EVM key', () => {
+    const state = withNonce(112);
+    Object.assign(state.evm, { pendingNonce: 112 });
+    expect(() => parseMainnetNearCheckpoint(state)).toThrow();
+  });
+});

@@ -55,6 +55,26 @@ describe('Miden and Ethereum address utilities', () => {
     expect(jest.mocked(Address.fromBech32).mock.calls.length - calls).toBe(3);
   });
 
+  it('accepts uniform-uppercase Miden addresses while rejecting mixed-case and preserving wrong-network classification', () => {
+    expect(isValidMidenAddress(TESTNET_ADDRESS.toUpperCase())).toBe(true);
+    expect(isValidMidenAddress(TESTNET_ADDRESS_WITH_ROUTING.toUpperCase())).toBe(true);
+    expect(isValidMidenAddress(`  ${TESTNET_ADDRESS.toUpperCase()}  `)).toBe(true);
+    expect(isValidMidenAddress('MTST1AP2AUTZY2MGKUQT6HX3QSCRKD5HSXEFV_qr7qqq9wr6w')).toBe(true);
+    expect(isValidMidenAddress('mtst1ap2autzy2mgkuqt6hx3qscrkd5hsxefv_QR7QQQ9WR6W')).toBe(true);
+    expect(isValidRecipientAddress(TESTNET_ADDRESS.toUpperCase())).toBe(true);
+
+    expect(reasonOf(MAINNET_ADDRESS.toUpperCase())).toBe('wrong-network');
+    expect(reasonOf(DEVNET_ADDRESS.toUpperCase())).toBe('wrong-network');
+    expect(reasonOf(LOCALNET_ADDRESS.toUpperCase())).toBe('wrong-network');
+    expect(isValidRecipientAddress(MAINNET_ADDRESS.toUpperCase())).toBe(false);
+
+    expect(reasonOf('Mtst1aplqzwh6s4gvcyzsvx726y6xvsgt5qv5qruqqypuyph')).toBe('invalid');
+    expect(reasonOf('mtst1Aplqzwh6s4gvcyzsvx726y6xvsgt5qv5qruqqypuyph')).toBe('invalid');
+    expect(reasonOf('MTST1AP2AUTZY2MGKUQT6HX3QSCRKD5HSXEFV_Qr7qqq9wr6w')).toBe('invalid');
+    expect(isValidRecipientAddress('Mtst1aplqzwh6s4gvcyzsvx726y6xvsgt5qv5qruqqypuyph')).toBe(false);
+    expect(isValidRecipientAddress('mtst1Aplqzwh6s4gvcyzsvx726y6xvsgt5qv5qruqqypuyph')).toBe(false);
+  });
+
   it('throws wrong-network for a well-formed address of another Miden network', () => {
     expect(reasonOf(MAINNET_ADDRESS)).toBe('wrong-network');
     expect(reasonOf(DEVNET_ADDRESS)).toBe('wrong-network');
@@ -116,6 +136,16 @@ describe('Miden and Ethereum address utilities', () => {
     expect(detectAddressChain('mtst1abc')).toBe('miden');
   });
 
+  const SOLANA_ADDRESS = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
+  const BITCOIN_ADDRESS = 'bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq';
+  const NEAR_ADDRESS = 'alice.near';
+
+  it('detects Solana, Bitcoin and NEAR recipients from a full address', () => {
+    expect(detectAddressChain(`  ${SOLANA_ADDRESS} `)).toBe('solana');
+    expect(detectAddressChain(BITCOIN_ADDRESS)).toBe('bitcoin');
+    expect(detectAddressChain(NEAR_ADDRESS)).toBe('near');
+  });
+
   it('reads a partial or Miden-prefixed input as Miden', () => {
     for (const value of ['m', 'mt', 'mtst', 'mm', 'mdev', 'mlcl', 'abc', 'alice', TESTNET_ADDRESS_WITH_ROUTING]) {
       expect(detectAddressChain(value)).toBe('miden');
@@ -124,13 +154,31 @@ describe('Miden and Ethereum address utilities', () => {
     expect(detectAddressChain('0x')).toBe('ethereum');
   });
 
-  it.each(['EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v', 'bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq', 'alice.near'])(
-    'keeps external-chain input %s on the Miden path until routing is wired',
-    address => {
-      expect(detectAddressChain(address)).toBe('miden');
-      expect(isValidRecipientAddress(address)).toBe(false);
-    }
-  );
+  it('classifies Miden-prefixed NEAR accounts and on-curve Solana keys before Miden prefix matching', () => {
+    const solanaMm1 = 'mm11111111111111111111111111111111111111111';
+    const solanaMtst1 = 'mtst111111111111111111111111111111111111112';
+
+    expect(detectAddressChain('mm1.near')).toBe('near');
+    expect(detectAddressChain('mtst1.near')).toBe('near');
+    expect(detectAddressChain(solanaMm1)).toBe('solana');
+    expect(detectAddressChain(solanaMtst1)).toBe('solana');
+    expect(isValidRecipientAddress('mm1.near')).toBe(true);
+    expect(isValidRecipientAddress('mtst1.near')).toBe(true);
+    expect(isValidRecipientAddress(solanaMm1)).toBe(true);
+  });
+
+  it('accepts a Solana, Bitcoin or NEAR address as a recipient by its format', () => {
+    expect(isValidRecipientAddress(SOLANA_ADDRESS)).toBe(true);
+    expect(isValidRecipientAddress(BITCOIN_ADDRESS)).toBe(true);
+    expect(isValidRecipientAddress(NEAR_ADDRESS)).toBe(true);
+    expect(isValidRecipientAddress('alice')).toBe(false);
+  });
+
+  it('reads a .miden name as Miden rather than NEAR and rejects it as a raw address', () => {
+    expect(detectAddressChain('alice.miden')).toBe('miden');
+    expect(detectAddressChain('Alice.MIDEN')).toBe('miden');
+    expect(isValidRecipientAddress('alice.miden')).toBe(false);
+  });
 });
 
 it.each([

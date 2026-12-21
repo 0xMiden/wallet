@@ -7,6 +7,7 @@ import {
 
 import { rootDiagnosticStore, safeOwnDiagnosticData } from './closed-root-diagnostics';
 import { REAP_START_RELATIONS, type ReapStartRelation } from './reap-start-diagnostics';
+import { PREFLIGHT_SYNC_ERROR_CLASSES, type PreflightSyncErrorClass } from './state-conflict-diagnostics';
 export const PREFLIGHT_SYNC_REPORTS = ['not_entered', 'entered', 'returned', 'threw'] as const;
 export type PreflightSyncReport = (typeof PREFLIGHT_SYNC_REPORTS)[number];
 export const QUEUE_HIDDEN_BUCKETS = [
@@ -33,6 +34,7 @@ export interface TerminalReportDiagnostics {
   queueAdmissionObservation?: QueueAdmissionObservation;
   queueSighting?: QueueSighting;
   preflightSync?: PreflightSyncReport;
+  preflightSyncErrorClass?: PreflightSyncErrorClass;
   queueHidden?: QueueHiddenBucket;
   reapStartRelation?: ReapStartRelation;
   submitApproachHidden?: QueueHiddenBucket;
@@ -46,17 +48,31 @@ const store = rootDiagnosticStore<TerminalReportDiagnostics>(value => {
   const queue = listed(safeOwnDiagnosticData(value, 'queueAdmissionObservation'), QUEUE_ADMISSION_OBSERVATIONS);
   const sighting = listed(safeOwnDiagnosticData(value, 'queueSighting'), QUEUE_SIGHTINGS);
   const sync = listed(safeOwnDiagnosticData(value, 'preflightSync'), PREFLIGHT_SYNC_REPORTS);
+  const syncErrorClass =
+    sync === 'threw'
+      ? listed(safeOwnDiagnosticData(value, 'preflightSyncErrorClass'), PREFLIGHT_SYNC_ERROR_CLASSES)
+      : undefined;
   const hidden = listed(safeOwnDiagnosticData(value, 'queueHidden'), QUEUE_HIDDEN_BUCKETS);
   const reap = listed(safeOwnDiagnosticData(value, 'reapStartRelation'), REAP_START_RELATIONS);
   const approach = listed(safeOwnDiagnosticData(value, 'submitApproachHidden'), QUEUE_HIDDEN_BUCKETS);
   const proofWindow = listed(safeOwnDiagnosticData(value, 'proofWindow'), PROOF_WINDOW_BUCKETS);
   const submitHidden = listed(safeOwnDiagnosticData(value, 'submitHidden'), SUBMIT_HIDDEN_ANSWERS);
   const submitLeg = listed(safeOwnDiagnosticData(value, 'submitLeg'), SUBMIT_LEG_BUCKETS);
-  return queue || sighting || sync || hidden || reap || approach || proofWindow || submitHidden || submitLeg
+  return queue ||
+    sighting ||
+    sync ||
+    syncErrorClass ||
+    hidden ||
+    reap ||
+    approach ||
+    proofWindow ||
+    submitHidden ||
+    submitLeg
     ? {
         ...(queue ? { queueAdmissionObservation: queue } : {}),
         ...(sighting ? { queueSighting: sighting } : {}),
         ...(sync ? { preflightSync: sync } : {}),
+        ...(syncErrorClass ? { preflightSyncErrorClass: syncErrorClass } : {}),
         ...(hidden ? { queueHidden: hidden } : {}),
         ...(reap ? { reapStartRelation: reap } : {}),
         ...(approach ? { submitApproachHidden: approach } : {}),

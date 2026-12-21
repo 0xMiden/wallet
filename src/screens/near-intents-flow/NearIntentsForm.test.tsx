@@ -1,6 +1,6 @@
 import React from 'react';
 
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 
 import { FlowPresentationProvider } from 'components/flow/FlowPresentation';
 import type {
@@ -10,6 +10,7 @@ import type {
   OneClickQuoteRequest,
   OneClickQuoteResponse
 } from 'lib/one-click/types';
+import { useUserVisibleError } from 'lib/telemetry/use-user-visible-error';
 
 import { NearIntentsForm } from './NearIntentsForm';
 import { previewRefundAddress } from './preview-refund';
@@ -31,22 +32,40 @@ jest.mock('lib/mobile/haptics', () => ({
 }));
 jest.mock('@capacitor/clipboard', () => ({ Clipboard: { read: jest.fn(), write: jest.fn() } }));
 jest.mock('components/TokenLogo', () => ({
-  TokenLogo: ({ symbol }: { symbol: string }) => <span data-testid={`token-logo-${symbol}`} />
+  TokenLogo: ({ faucetId }: { faucetId: string | undefined }) => (
+    <span data-testid="token-logo" data-faucet-id={faucetId} />
+  )
 }));
 
-const mockRequestQuote = jest.fn<Promise<OneClickQuoteResponse>, [NearIntentsConfig, OneClickQuoteRequest, boolean]>();
+const mockRequestQuote = jest.fn<
+  Promise<OneClickQuoteResponse>,
+  [NearIntentsConfig, OneClickQuoteRequest, boolean, typeof fetch | undefined, AbortSignal | undefined]
+>();
 const { OneClickHttpError } = jest.requireActual<typeof import('lib/one-click/client')>('lib/one-click/client');
 jest.mock('lib/one-click/client', () => ({
-  requestOneClickQuote: (config: NearIntentsConfig, request: OneClickQuoteRequest, dry: boolean) =>
-    mockRequestQuote(config, request, dry)
+  OneClickHttpError:
+    jest.requireActual<typeof import('lib/one-click/client')>('lib/one-click/client').OneClickHttpError,
+  requestOneClickQuote: (
+    config: NearIntentsConfig,
+    request: OneClickQuoteRequest,
+    dry: boolean,
+    fetcher?: typeof fetch,
+    signal?: AbortSignal
+  ) => mockRequestQuote(config, request, dry, fetcher, signal)
 }));
 jest.mock('lib/one-click/address', () => jest.requireActual('lib/one-click/address'));
 const mockPersist = jest.fn<Promise<string>, [unknown]>();
 jest.mock('lib/one-click/tracking', () => ({
   persistNearIntentsDeposit: (input: unknown) => mockPersist(input)
 }));
-jest.mock('lib/miden/front', () => ({ useAccount: () => ({ publicKey: 'mm1account' }) }));
-jest.mock('lib/miden-chain/effective-endpoints', () => ({ getEffectiveNetworkName: () => 'mainnet' }));
+let mockPublicKey = 'mm1account';
+let mockNetworkName = 'mainnet';
+let mockRpcUrl = 'https://rpc.mainnet.example';
+jest.mock('lib/miden/front', () => ({ useAccount: () => ({ publicKey: mockPublicKey }) }));
+jest.mock('lib/miden-chain/effective-endpoints', () => ({
+  getEffectiveNetworkName: () => mockNetworkName,
+  getEffectiveRpcUrl: () => mockRpcUrl
+}));
 const mockNavigate = jest.fn();
 jest.mock('lib/woozie', () => ({
   ...jest.requireActual('lib/woozie'),
@@ -152,6 +171,9 @@ const flushQuote = async () => {
 };
 
 beforeEach(() => {
+  mockPublicKey = 'mm1account';
+  mockNetworkName = 'mainnet';
+  mockRpcUrl = 'https://rpc.mainnet.example';
   jest.useFakeTimers();
   mockRequestQuote.mockReset();
   mockRequestQuote.mockImplementation(async (_config, request, dry) => quoteFor(request, dry));
@@ -209,17 +231,58 @@ describe('NearIntentsForm', () => {
     expect(screen.getByTestId('near-intents-receive-token-pill')).toHaveTextContent('USDCx');
   });
 
+  it('keeps the send logo tied to the origin token', () => {
+    const originFaucetId = 'mm1originusdc';
+    const originCatalog: NearIntentsCatalog = {
+      chains: catalog.chains.map(chain => ({
+        ...chain,
+        tokens: chain.tokens.map(token =>
+          token.asset.assetId === usdc.assetId ? { ...token, asset: { ...usdc, faucetId: originFaucetId } } : token
+        )
+      }))
+    };
+    render(<NearIntentsForm config={config} catalog={originCatalog} />);
+    const sendLogo = () => within(screen.getByTestId('near-intents-send-card')).getByTestId('token-logo');
+    const receiveLogo = () => within(screen.getByTestId('near-intents-receive-card')).getByTestId('token-logo');
+    expect(sendLogo()).toHaveAttribute('data-faucet-id', originFaucetId);
+
+    fireEvent.click(screen.getByTestId('near-intents-receive-token-pill'));
+    fireEvent.click(screen.getByTestId('near-intents-output-miden:other'));
+    expect(sendLogo()).toHaveAttribute('data-faucet-id', originFaucetId);
+    expect(receiveLogo()).toHaveAttribute('data-faucet-id', 'mm1faucetmiden');
+
+    fireEvent.click(screen.getByTestId('near-intents-send-token-pill'));
+    const usdcRow = screen.getByTestId('near-intents-token-nep141:eth-usdc');
+    const usdtRow = screen.getByTestId('near-intents-token-nep141:eth-usdt');
+    expect(within(usdcRow).getByTestId('token-logo')).toHaveAttribute('data-faucet-id', originFaucetId);
+    expect(within(usdtRow).getByTestId('token-logo')).not.toHaveAttribute('data-faucet-id');
+
+    fireEvent.click(screen.getByTestId('near-intents-network-filter'));
+    fireEvent.click(screen.getByTestId('near-intents-network-sol'));
+    fireEvent.click(screen.getByTestId('near-intents-token-nep141:sol'));
+    expect(sendLogo()).not.toHaveAttribute('data-faucet-id');
+    expect(receiveLogo()).toHaveAttribute('data-faucet-id', 'mm1faucetmiden');
+  });
+
   it('names a missing-liquidity refusal and shows the general text for any other quote failure', async () => {
     mockRequestQuote.mockRejectedValue(new OneClickHttpError(400, 'no_liquidity'));
     renderForm();
     typeAmount('46');
     await flushQuote();
     expect(screen.getByTestId('near-intents-quote-error')).toHaveTextContent('nearIntentsNoLiquidity');
+    expect(useUserVisibleError).toHaveBeenCalledWith('oneClickQuoteUnavailable', 'inline', undefined, {
+      kind: 'one_click_quote',
+      oneClickQuoteFailure: 'no_liquidity'
+    });
 
     mockRequestQuote.mockRejectedValue(new Error('1Click request failed (400)'));
     typeAmount('47');
     await flushQuote();
     expect(screen.getByTestId('near-intents-quote-error')).toHaveTextContent('oneClickQuoteUnavailable');
+    expect(useUserVisibleError).toHaveBeenCalledWith('oneClickQuoteUnavailable', 'inline', undefined, {
+      kind: 'one_click_quote',
+      oneClickQuoteFailure: 'other'
+    });
   });
 
   it('shows a dry quote from the amount alone with a placeholder refund address, and keeps the button disabled', async () => {
@@ -231,8 +294,9 @@ describe('NearIntentsForm', () => {
     typeAmount('46');
     await flushQuote();
     expect(mockRequestQuote).toHaveBeenCalledTimes(1);
-    const [, request, dry] = mockRequestQuote.mock.calls[0]!;
+    const [, request, dry, , signal] = mockRequestQuote.mock.calls[0]!;
     expect(dry).toBe(true);
+    expect(signal).toBeInstanceOf(AbortSignal);
     expect(request.refundTo).toBe(previewRefundAddress('evm'));
     expect(button).toBeDisabled();
 
@@ -311,17 +375,19 @@ describe('NearIntentsForm', () => {
     expect(mockNavigate).toHaveBeenCalledWith('/receive/near-intents/row-1');
   });
 
-  it('saves the row and does not open the deposit page when the form unmounts before the quote resolves', async () => {
+  it('aborts the deposit quote and does not persist or navigate when the form unmounts before the quote resolves', async () => {
     const view = renderForm();
     typeAmount('46');
     typeRefund(REFUND);
     await flushQuote();
 
     let wetRequest: OneClickQuoteRequest | undefined;
+    let wetSignal: AbortSignal | undefined;
     let resolveWet: ((quote: OneClickQuoteResponse) => void) | undefined;
-    mockRequestQuote.mockImplementation((_config, request, dry) => {
+    mockRequestQuote.mockImplementation((_config, request, dry, _fetcher, signal) => {
       if (dry) return Promise.resolve(quoteFor(request, dry));
       wetRequest = request;
+      wetSignal = signal;
       return new Promise(resolve => {
         resolveWet = resolve;
       });
@@ -330,7 +396,11 @@ describe('NearIntentsForm', () => {
     await act(async () => {
       fireEvent.click(screen.getByTestId('near-intents-get-deposit-address'));
     });
+    expect(wetSignal).toBeInstanceOf(AbortSignal);
+    expect(wetSignal?.aborted).toBe(false);
+
     view.unmount();
+    expect(wetSignal?.aborted).toBe(true);
 
     const request = wetRequest;
     const resolveQuote = resolveWet;
@@ -342,8 +412,133 @@ describe('NearIntentsForm', () => {
       await Promise.resolve();
     });
 
-    expect(mockPersist).toHaveBeenCalledTimes(1);
+    expect(mockPersist).not.toHaveBeenCalled();
     expect(mockNavigate).not.toHaveBeenCalled();
+  });
+
+  it('aborts stale deposit quotes on account switch (including A -> B -> A) and ignores stale settlement', async () => {
+    const { rerender } = renderForm();
+    typeAmount('46');
+    typeRefund(REFUND);
+    await flushQuote();
+
+    const wetRequests: OneClickQuoteRequest[] = [];
+    const wetSignals: Array<AbortSignal | undefined> = [];
+    const resolves: Array<(quote: OneClickQuoteResponse) => void> = [];
+    mockRequestQuote.mockImplementation((_config, request, dry, _fetcher, signal) => {
+      if (dry) return Promise.resolve(quoteFor(request, dry));
+      wetRequests.push(request);
+      wetSignals.push(signal);
+      return new Promise(resolve => {
+        resolves.push(resolve);
+      });
+    });
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('near-intents-get-deposit-address'));
+    });
+    expect(wetSignals[0]?.aborted).toBe(false);
+    expect(screen.getByTestId('near-intents-get-deposit-address')).toBeDisabled();
+
+    // Switch A -> B: first submission aborts and button is immediately re-enabled once dry quote is ready.
+    mockPublicKey = 'mm1account2';
+    rerender(<NearIntentsForm config={config} catalog={catalog} />);
+    await flushQuote();
+    expect(wetSignals[0]?.aborted).toBe(true);
+    expect(screen.getByTestId('near-intents-get-deposit-address')).toBeEnabled();
+
+    // Switch back B -> A and start a second submission on account A.
+    mockPublicKey = 'mm1account';
+    rerender(<NearIntentsForm config={config} catalog={catalog} />);
+    await flushQuote();
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('near-intents-get-deposit-address'));
+    });
+    expect(wetSignals[1]?.aborted).toBe(false);
+    expect(screen.getByTestId('near-intents-get-deposit-address')).toBeDisabled();
+
+    // Settle submission 1 after returning to A: must NOT persist, navigate, or unlock submission 2.
+    const wetCountBeforeStale = wetRequests.length;
+    await act(async () => {
+      resolves[0]!(quoteFor(wetRequests[0]!, false));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(mockPersist).not.toHaveBeenCalled();
+    expect(mockNavigate).not.toHaveBeenCalled();
+    expect(screen.getByTestId('near-intents-get-deposit-address')).toBeDisabled();
+    // Advancing timers/clicks while submission 2 is pending proves `submitting` and `submittingRef` stayed locked.
+    await flushQuote();
+    expect(screen.getByTestId('near-intents-get-deposit-address')).toBeDisabled();
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('near-intents-get-deposit-address'));
+    });
+    expect(wetRequests.length).toBe(wetCountBeforeStale);
+
+    // Only submission 2 persists and navigates.
+    await act(async () => {
+      resolves[1]!(quoteFor(wetRequests[1]!, false));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(mockPersist).toHaveBeenCalledTimes(1);
+    expect(mockNavigate).toHaveBeenCalledWith('/receive/near-intents/row-1');
+  });
+
+  it('ignores stale persist resolution and aborted rejections across effective network/RPC switches', async () => {
+    const { rerender } = renderForm();
+    typeAmount('46');
+    typeRefund(REFUND);
+    await flushQuote();
+
+    let resolvePersist: ((rowId: string) => void) | undefined;
+    mockPersist.mockImplementation(
+      () =>
+        new Promise(resolve => {
+          resolvePersist = resolve;
+        })
+    );
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('near-intents-get-deposit-address'));
+      await Promise.resolve();
+    });
+    expect(resolvePersist).toBeDefined();
+
+    // Network switches mainnet -> testnet -> mainnet while persistNearIntentsDeposit is awaiting.
+    mockNetworkName = 'testnet';
+    rerender(<NearIntentsForm config={config} catalog={catalog} />);
+    mockNetworkName = 'mainnet';
+    rerender(<NearIntentsForm config={config} catalog={catalog} />);
+    await flushQuote();
+
+    await act(async () => {
+      resolvePersist!('row-stale');
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(mockNavigate).not.toHaveBeenCalled();
+
+    // Next check: silent RPC switch mid-quote blocks persist and aborted error stays hidden.
+    mockPersist.mockResolvedValue('row-2');
+    let rejectWet: ((err: unknown) => void) | undefined;
+    mockRequestQuote.mockImplementation((_config, request, dry) => {
+      if (dry) return Promise.resolve(quoteFor(request, dry));
+      return new Promise((_resolve, reject) => {
+        rejectWet = reject;
+      });
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('near-intents-get-deposit-address'));
+    });
+    expect(rejectWet).toBeDefined();
+    mockRpcUrl = 'https://rpc.other.example';
+    rerender(<NearIntentsForm config={config} catalog={catalog} />);
+    await act(async () => {
+      rejectWet!(new DOMException('Aborted', 'AbortError'));
+      await Promise.resolve();
+    });
+    expect(screen.queryByTestId('near-intents-submit-error')).not.toBeInTheDocument();
   });
 
   it('shows an inline error and stays on the form when the deposit quote fails', async () => {
@@ -366,6 +561,27 @@ describe('NearIntentsForm', () => {
     expect(screen.getByTestId('near-intents-submit-error')).toBeInTheDocument();
     expect(mockPersist).not.toHaveBeenCalled();
     expect(mockNavigate).not.toHaveBeenCalled();
+  });
+
+  it('reports a closed 1Click dry quote failure category', async () => {
+    const failures = [
+      ['46', new OneClickHttpError(503), 'upstream'],
+      ['47', new OneClickHttpError(429), 'http_refused'],
+      ['48', new OneClickHttpError(400, 'invalid_recipient'), 'invalid_recipient']
+    ] as const;
+    renderForm();
+
+    for (const [amount, error, category] of failures) {
+      mockRequestQuote.mockRejectedValue(error);
+      typeAmount(amount);
+      await flushQuote();
+
+      expect(screen.getByTestId('near-intents-quote-error')).toHaveTextContent('oneClickQuoteUnavailable');
+      expect(useUserVisibleError).toHaveBeenCalledWith('oneClickQuoteUnavailable', 'inline', undefined, {
+        kind: 'one_click_quote',
+        oneClickQuoteFailure: category
+      });
+    }
   });
 
   it('reports an unavailable quote inline', async () => {

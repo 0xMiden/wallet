@@ -34,7 +34,8 @@ jest.mock('app/hooks/useMidenFaucetId', () => ({
 jest.mock('app/hooks/useNativeFeeFaucetId', () => ({ __esModule: true, default: () => 'MIDEN-ID' }));
 jest.mock('app/hooks/useBackWithFallback', () => ({ useBackWithFallback: () => jest.fn() }));
 jest.mock('lib/woozie', () => ({
-  navigate: jest.fn()
+  navigate: jest.fn(),
+  useLocation: () => ({ pathname: '/earn/vaults/vault/deposit' })
 }));
 
 // i18n: assert on keys, not English copy.
@@ -812,7 +813,9 @@ describe('user-visible deposit amount reports', () => {
     act(() => jest.advanceTimersByTime(999));
     expect(reportUserVisibleError).not.toHaveBeenCalled();
     act(() => jest.advanceTimersByTime(1));
-    expect(jest.mocked(reportUserVisibleError).mock.calls).toEqual([['unknownTokenScale', 'inline']]);
+    expect(jest.mocked(reportUserVisibleError).mock.calls).toEqual([
+      ['unknownTokenScale', 'inline', { kind: 'token_scale', tokenScaleProducer: 'select_amount' }]
+    ]);
     act(() => jest.advanceTimersByTime(1000));
     expect(reportUserVisibleError).toHaveBeenCalledTimes(1);
   });

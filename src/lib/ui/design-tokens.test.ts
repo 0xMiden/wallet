@@ -4,6 +4,7 @@ import path from 'path';
 import { TRANSACTION_COLORS } from 'app/templates/history/transactionUtils';
 import { CARD_COLORS } from 'lib/settings/constants';
 import { ARROW_INK, arrowInkFor } from 'screens/generating-transaction/TransactionSummaryBadge';
+import { ACCENT_HEX, PRIMARY_HEX } from 'utils/brand-colors';
 
 import { escapeForRegExp, RETIRED_TOKEN_CSS_VARS } from './retired-tokens';
 
@@ -13,7 +14,7 @@ const tabLayout = fs.readFileSync(path.join(__dirname, '../../app/layouts/TabLay
 const swapIconClass = tabLayout.match(/IconName\.Convert} className="([^"]+)"/)?.[1];
 
 /** The custom properties declared in one top-level block of `@layer base`. */
-function themeVars(selector: ':root' | '.dark'): Record<string, string> {
+function themeVars(selector: string): Record<string, string> {
   const layer = css.slice(css.indexOf('@layer base {'));
   const start = layer.indexOf(`  ${selector} {`);
   const end = layer.indexOf('\n  }', start);
@@ -67,7 +68,10 @@ const TOKENS = [
   'negative-tint',
   'positive-tint-ink',
   'pending-tint-ink',
-  'negative-tint-ink'
+  'negative-tint-ink',
+  'well',
+  'lens-raised',
+  'lens-muted'
 ];
 
 describe.each([':root', '.dark'] as const)('design tokens in %s', selector => {
@@ -102,7 +106,10 @@ describe.each([':root', '.dark'] as const)('design tokens in %s', selector => {
     ['positive-tint-ink', 'page'],
     ['negative-tint-ink', 'page'],
     // StatusBadge's neutral tone (cancelled, reclaimed, unavailable, not connected).
-    ['ink', 'fill-pressed']
+    ['ink', 'fill-pressed'],
+    // MarketsLensRail well & raised pill contrast parity.
+    ['lens-muted', 'well'],
+    ['ink', 'lens-raised']
   ])('%s on %s reads at 4.5:1 or better', (text, surface) => {
     expect(contrast(vRequired(text), vRequired(surface))).toBeGreaterThanOrEqual(4.5);
   });
@@ -322,6 +329,62 @@ const ACTION_CARD = [
   ['swap', 'purple']
 ] as const;
 const FLOWS = ['send', 'receive', 'earn', 'swap'] as const;
+const PERPS_THEME_COLORS = {
+  ':root': {
+    perps: '#477c82',
+    tint: '#e9eff0',
+    ink: '#3a696e',
+    on: '#ffffff',
+    tx: '#477c82'
+  },
+  '.dark': {
+    perps: '#94c4ca',
+    tint: '#282e2e',
+    ink: '#94c4ca',
+    on: '#191919',
+    tx: '#6d989d'
+  }
+} as const;
+const PREDICTIONS_THEME_COLORS = {
+  ':root': {
+    predictions: '#5b5bd6',
+    tint: '#ebebfa',
+    ink: '#4747b8',
+    on: '#ffffff',
+    tx: '#5b5bd6',
+    yesBg: '#2f7236',
+    yesOn: '#ffffff',
+    noBg: '#b83227',
+    noOn: '#ffffff'
+  },
+  '.dark': {
+    predictions: '#9ea2ff',
+    tint: '#292935',
+    ink: '#9ea2ff',
+    on: '#191919',
+    tx: '#6266d6',
+    yesBg: '#82c48c',
+    yesOn: '#191919',
+    noBg: '#f27469',
+    noOn: '#191919'
+  }
+} as const;
+const PACKET_THEME_COLORS = {
+  ':root': {
+    packet: '#b53528',
+    tint: '#f6e7e5',
+    ink: '#9c2b20',
+    on: '#ffffff',
+    tx: '#b53528'
+  },
+  '.dark': {
+    packet: '#f08a78',
+    tint: '#332724',
+    ink: '#f08a78',
+    on: '#191919',
+    tx: '#c94436'
+  }
+} as const;
 
 describe('action colours', () => {
   const root = themeVars(':root');
@@ -362,11 +425,11 @@ describe('action colours', () => {
     expect(themeVars('.dark')[`tx-${row}`]).toMatch(/^#[0-9a-f]{6}$/);
   });
 
-  it('leaves the dark theme no flow accent of its own to drift', () => {
+  it('keeps dark flow accents tied to their action tokens', () => {
     const dark = themeVars('.dark');
     for (const flow of FLOWS) {
       expect(dark[`accent-${flow}`]).toBeUndefined();
-      expect(dark[`accent-${flow}-tint`]).toBeUndefined();
+      expect(dark[`accent-${flow}-tint`]).toBe(flow === 'send' ? 'var(--action-send-tint)' : undefined);
       expect(dark[`accent-${flow}-ink`]).toBeUndefined();
     }
   });
@@ -441,7 +504,9 @@ const FLOW_FILLS = [
   ['send', 'accent-send'],
   ['receive', 'accent-receive'],
   ['earn', 'accent-earn'],
-  ['swap', 'accent-swap']
+  ['swap', 'accent-swap'],
+  ['perps', 'accent-perps'],
+  ['predictions', 'accent-predictions']
 ] as const;
 
 describe.each([':root', '.dark'] as const)('flow on-colours in %s', selector => {
@@ -501,7 +566,13 @@ const BADGE_FILL_ALIASES = [
   'var(--accent-earn)',
   'var(--tx-faucet)',
   '#ba839f',
-  '#777487'
+  'var(--tx-bridge)',
+  'var(--action-perps)',
+  'var(--tx-perps)',
+  'var(--accent-perps)',
+  'var(--action-predictions)',
+  'var(--tx-predictions)',
+  'var(--accent-predictions)'
 ] as const;
 
 it.each(BADGE_FILL_ALIASES)('%s is an explicit ARROW_INK entry', fill => {
@@ -517,4 +588,361 @@ describe.each([':root', '.dark'] as const)('summary badge arrow in %s', selector
       expect(contrast(color(arrowInkFor(fill)), color(fill))).toBeGreaterThanOrEqual(3);
     }
   );
+});
+
+// On testnet the primary accent is blue, so the network reads at a glance (#1874). The overrides sit on
+// the root element beside `.dark`, so each theme carries its own pair.
+describe.each([':root', '.dark'] as const)('testnet accent in %s', selector => {
+  const testnet = themeVars(`${selector}[data-network='testnet']`);
+  const need = (name: string) => {
+    const value = testnet[name];
+    if (!value) throw new Error(`--${name} not overridden for testnet in ${selector}`);
+    return value;
+  };
+
+  it('turns the primary accent blue', () => {
+    for (const name of ['accent-primary', 'accent-primary-hover', 'ds-accent-tint', 'ds-accent-tint-ink']) {
+      const h = hue(need(name));
+      expect(h).toBeGreaterThanOrEqual(200);
+      expect(h).toBeLessThanOrEqual(240);
+    }
+  });
+
+  it('keeps white CTA labels at 3:1 on the blue and its hover', () => {
+    expect(contrast('#FFFFFF', need('accent-primary'))).toBeGreaterThanOrEqual(3);
+    expect(contrast('#FFFFFF', need('accent-primary-hover'))).toBeGreaterThanOrEqual(3);
+  });
+
+  it('keeps the banner ink at 4.5:1 on its tint', () => {
+    expect(contrast(need('ds-accent-tint-ink'), need('ds-accent-tint'))).toBeGreaterThanOrEqual(4.5);
+  });
+});
+
+describe('testnet accent reaches the dApp load retry button', () => {
+  it('uses the primary ramp, which follows the network, not the fixed orange ramp', () => {
+    const dappActive = fs.readFileSync(path.join(__dirname, '../../app/pages/Browser/DappActive.tsx'), 'utf8');
+    const retry = dappActive.match(/className="([^"]+)"\s*>\s*\{t\('retry'\)\}/)?.[1];
+    expect(retry).toContain('bg-primary-500');
+    expect(retry).not.toMatch(/orange/);
+  });
+
+  it('gives the dApp confirmation deny button the shared Secondary button, never the fixed orange ramp', () => {
+    const modal = fs.readFileSync(path.join(__dirname, '../../app/pages/Browser/DappConfirmationModal.tsx'), 'utf8');
+    // Each deny is a `<Button ... data-testid="dapp-confirmation-deny">`: take the props from the tag's opening.
+    const denies = [...modal.matchAll(/<Button\b((?:(?!<Button\b)[^>])*?)data-testid="dapp-confirmation-deny"/gs)].map(
+      m => m[1]
+    );
+    expect(denies.length).toBeGreaterThan(0);
+    for (const deny of denies) {
+      expect(deny).toContain('variant={ButtonVariant.Secondary}');
+      expect(deny).not.toMatch(/orange/);
+    }
+  });
+});
+
+describe('testnet recolors the Tailwind primary ramp', () => {
+  const rampNames = [
+    'primary-50',
+    'primary-500',
+    'primary-600',
+    'primary-disabled',
+    'primary-orange',
+    'primary-orange-light',
+    'primary-orange-dark',
+    'primary-orange-lighter',
+    'primary-orange-darker'
+  ];
+
+  it('turns every ramp variable blue on the light root', () => {
+    const testnet = themeVars(":root[data-network='testnet']");
+    for (const name of rampNames) {
+      expect(testnet[name]).toBeDefined();
+      const h = hue(testnet[name]!);
+      expect(h).toBeGreaterThanOrEqual(200);
+      expect(h).toBeLessThanOrEqual(240);
+    }
+  });
+
+  it('keeps primary text readable at 4.5:1 on the dark surface', () => {
+    const dark = themeVars(".dark[data-network='testnet']");
+    const surface = themeVars('.dark')['color-surface-solid']!;
+    expect(contrast(dark['primary-500']!, surface)).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(dark['primary-orange']!, surface)).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it('turns the dark disabled fill blue', () => {
+    const h = hue(themeVars(".dark[data-network='testnet']")['primary-disabled-dark']!);
+    expect(h).toBeGreaterThanOrEqual(200);
+    expect(h).toBeLessThanOrEqual(240);
+  });
+
+  it('keeps the orange default in the stylesheet', () => {
+    expect(themeVars(':root')['primary-500']).toBe('#e77537');
+  });
+
+  // Tailwind resolves the config at build time: outside a devnet build the ramp must read the variables above.
+  const tailwindColors = (network: string | undefined) => {
+    const previous = process.env.MIDEN_NETWORK;
+    if (network === undefined) delete process.env.MIDEN_NETWORK;
+    else process.env.MIDEN_NETWORK = network;
+    try {
+      let colors: Record<string, any> = {};
+      jest.isolateModules(() => {
+        colors = require('../../../tailwind.config').default.theme.colors;
+      });
+      return colors;
+    } finally {
+      if (previous === undefined) delete process.env.MIDEN_NETWORK;
+      else process.env.MIDEN_NETWORK = previous;
+    }
+  };
+
+  it.each([undefined, 'testnet', 'mainnet'])('reads every ramp color from a variable in a %s build', network => {
+    const colors = tailwindColors(network);
+    expect(colors.primary).toEqual({
+      50: 'var(--primary-50)',
+      500: 'var(--primary-500)',
+      600: 'var(--primary-600)'
+    });
+    expect(colors['primary-orange']).toBe('var(--primary-orange)');
+    expect(colors['primary-orange-dark']).toBe('var(--primary-orange-dark)');
+    expect(colors['primary-disabled']).toEqual({
+      DEFAULT: 'var(--primary-disabled)',
+      dark: 'var(--primary-disabled-dark)'
+    });
+  });
+
+  it('keeps the fixed slate ramp in a devnet build', () => {
+    const colors = tailwindColors('devnet');
+    expect(colors.primary[500]).toBe('#7286A0');
+    expect(colors['primary-orange']).toBe('#8A9DB5');
+    expect(colors['primary-disabled'].DEFAULT).toBe('#C4CCD7');
+  });
+
+  it('hands inline-style consumers the live accent variable outside a devnet build', () => {
+    expect(PRIMARY_HEX).toBe('var(--accent-primary)');
+    expect(ACCENT_HEX).toBe('var(--accent-primary)');
+  });
+});
+
+describe('perps flow colours', () => {
+  const root = themeVars(':root');
+  const dark = themeVars('.dark');
+
+  it('draws the perps tab glyph in currentColor without hardcoded hexes', () => {
+    const svg = fs.readFileSync(path.join(__dirname, '../../app/icons/v2/perps.svg'), 'utf8');
+    expect(svg).toContain('currentColor');
+    expect(svg.replace(/xmlns="[^"]*"/, '')).not.toMatch(/#[0-9a-f]{3,8}\b/i);
+  });
+
+  it('wires action-perps, accent-perps, and tx-perps CSS vars and Tailwind tokens', () => {
+    for (const token of [
+      'action-perps',
+      'action-perps-tint',
+      'action-perps-ink',
+      'accent-perps',
+      'accent-perps-tint',
+      'accent-perps-ink',
+      'accent-perps-on',
+      'tx-perps'
+    ]) {
+      expect(config).toContain(`'${token}': 'var(--${token})'`);
+    }
+
+    expect(root['accent-perps']).toBe('var(--action-perps)');
+    expect(root['accent-perps-tint']).toBe('var(--action-perps-tint)');
+    expect(root['accent-perps-ink']).toBe('var(--action-perps-ink)');
+    expect(root['tx-perps']).toBe('var(--action-perps)');
+
+    expect(dark['accent-perps']).toBeUndefined();
+    expect(dark['accent-perps-tint']).toBeUndefined();
+    expect(dark['accent-perps-ink']).toBeUndefined();
+    expect(dark['action-perps-ink']).toBe('var(--action-perps)');
+    expect(dark['tx-perps']).toMatch(/^#[0-9a-f]{6}$/);
+  });
+
+  it.each([':root', '.dark'] as const)('holds exact Perps palette and WCAG AA contrast in %s', selector => {
+    const value = (name: string) => resolved(selector, name);
+    const expected = PERPS_THEME_COLORS[selector];
+
+    expect(value('action-perps').toLowerCase()).toBe(expected.perps);
+    expect(value('action-perps-ink').toLowerCase()).toBe(expected.ink);
+    expect(value('accent-perps-on').toLowerCase()).toBe(expected.on);
+    expect(value('tx-perps').toLowerCase()).toBe(expected.tx);
+
+    const [r, g, b] = rgba(value('action-perps'));
+    expect(value('action-perps-tint')).toBe(over(`rgba(${r}, ${g}, ${b}, 0.12)`, value('ds-page')));
+
+    for (const surface of ['ds-page', 'ds-raised', 'ds-action-bar', 'ds-fill', 'action-perps-tint']) {
+      expect(contrast(value('action-perps'), value(surface))).toBeGreaterThanOrEqual(3);
+    }
+
+    for (const surface of ['ds-page', 'ds-fill', 'action-perps-tint']) {
+      expect(contrast(value('action-perps-ink'), value(surface))).toBeGreaterThanOrEqual(4.5);
+    }
+
+    expect(contrast('#FFFFFF', value('tx-perps'))).toBeGreaterThanOrEqual(3);
+  });
+});
+
+describe('predictions flow colours', () => {
+  const root = themeVars(':root');
+  const dark = themeVars('.dark');
+
+  it('draws the predictions glyph in currentColor without hardcoded hexes', () => {
+    const svg = fs.readFileSync(path.join(__dirname, '../../app/icons/v2/predictions.svg'), 'utf8');
+    expect(svg).toContain('currentColor');
+    expect(svg.replace(/xmlns="[^"]*"/, '')).not.toMatch(/#[0-9a-f]{3,8}\b/i);
+  });
+
+  it('wires action-predictions, accent-predictions, tx-predictions, and outcome tokens', () => {
+    for (const token of [
+      'action-predictions',
+      'action-predictions-tint',
+      'action-predictions-ink',
+      'accent-predictions',
+      'accent-predictions-tint',
+      'accent-predictions-ink',
+      'accent-predictions-on',
+      'tx-predictions',
+      'predictions-yes-bg',
+      'predictions-yes-on',
+      'predictions-no-bg',
+      'predictions-no-on'
+    ]) {
+      expect(config).toContain(`'${token}': 'var(--${token})'`);
+    }
+
+    expect(root['accent-predictions']).toBe('var(--action-predictions)');
+    expect(root['accent-predictions-tint']).toBe('var(--action-predictions-tint)');
+    expect(root['accent-predictions-ink']).toBe('var(--action-predictions-ink)');
+    expect(root['tx-predictions']).toBe('var(--action-predictions)');
+
+    expect(dark['accent-predictions']).toBeUndefined();
+    expect(dark['accent-predictions-tint']).toBeUndefined();
+    expect(dark['accent-predictions-ink']).toBeUndefined();
+    expect(dark['action-predictions-ink']).toBe('var(--action-predictions)');
+    expect(dark['tx-predictions']).toMatch(/^#[0-9a-f]{6}$/);
+  });
+
+  it.each([':root', '.dark'] as const)('holds exact Predictions palette and WCAG AA contrast in %s', selector => {
+    const value = (name: string) => resolved(selector, name);
+    const expected = PREDICTIONS_THEME_COLORS[selector];
+
+    expect(value('action-predictions').toLowerCase()).toBe(expected.predictions);
+    expect(value('action-predictions-ink').toLowerCase()).toBe(expected.ink);
+    expect(value('accent-predictions-on').toLowerCase()).toBe(expected.on);
+    expect(value('tx-predictions').toLowerCase()).toBe(expected.tx);
+    expect(value('predictions-yes-bg').toLowerCase()).toBe(expected.yesBg);
+    expect(value('predictions-yes-on').toLowerCase()).toBe(expected.yesOn);
+    expect(value('predictions-no-bg').toLowerCase()).toBe(expected.noBg);
+    expect(value('predictions-no-on').toLowerCase()).toBe(expected.noOn);
+
+    const [r, g, b] = rgba(value('action-predictions'));
+    expect(value('action-predictions-tint')).toBe(over(`rgba(${r}, ${g}, ${b}, 0.12)`, value('ds-page')));
+
+    for (const surface of ['ds-page', 'ds-raised', 'ds-action-bar', 'ds-fill', 'action-predictions-tint']) {
+      expect(contrast(value('action-predictions'), value(surface))).toBeGreaterThanOrEqual(3);
+    }
+
+    for (const surface of ['ds-page', 'ds-fill', 'action-predictions-tint']) {
+      expect(contrast(value('action-predictions-ink'), value(surface))).toBeGreaterThanOrEqual(4.5);
+    }
+
+    expect(contrast(value('predictions-yes-on'), value('predictions-yes-bg'))).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(value('predictions-no-on'), value('predictions-no-bg'))).toBeGreaterThanOrEqual(4.5);
+    expect(contrast('#FFFFFF', value('tx-predictions'))).toBeGreaterThanOrEqual(3);
+  });
+});
+
+describe('seasonal rewards tier & streak tokens', () => {
+  it.each([':root', '.dark'] as const)('passes WCAG AA >= 4.5:1 contrast in %s', selector => {
+    const value = (name: string) => resolved(selector, name);
+    const page = value('ds-page');
+    const fill = value('ds-fill');
+
+    for (const tier of ['starter', 'bronze', 'silver', 'gold', 'obsidian'] as const) {
+      const ink = value(`tier-${tier}-ink`);
+      const tint = value(`tier-${tier}-tint`);
+      const accent = value(`tier-${tier}-accent`);
+      expect(contrast(ink, tint)).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(ink, page)).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(ink, fill)).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(accent, page)).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(accent, fill)).toBeGreaterThanOrEqual(4.5);
+    }
+
+    const streakInk = value('rewards-streak-ink');
+    const streakTint = value('rewards-streak-tint');
+    expect(contrast(streakInk, streakTint)).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(streakInk, page)).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(streakInk, fill)).toBeGreaterThanOrEqual(4.5);
+  });
+});
+
+describe('packet flow colours', () => {
+  const root = themeVars(':root');
+  const dark = themeVars('.dark');
+
+  it('wires action-packet, accent-packet, and tx-packet CSS vars and Tailwind tokens', () => {
+    for (const token of [
+      'action-packet',
+      'action-packet-tint',
+      'action-packet-ink',
+      'accent-packet',
+      'accent-packet-tint',
+      'accent-packet-ink',
+      'accent-packet-on',
+      'tx-packet'
+    ]) {
+      expect(config).toContain(`'${token}': 'var(--${token})'`);
+    }
+
+    expect(root['accent-packet']).toBe('var(--action-packet)');
+    expect(root['accent-packet-tint']).toBe('var(--action-packet-tint)');
+    expect(root['accent-packet-ink']).toBe('var(--action-packet-ink)');
+    expect(root['tx-packet']).toBe('var(--action-packet)');
+
+    expect(dark['accent-packet']).toBeUndefined();
+    expect(dark['accent-packet-tint']).toBeUndefined();
+    expect(dark['accent-packet-ink']).toBeUndefined();
+    expect(dark['action-packet-ink']).toBe('var(--action-packet)');
+    expect(dark['tx-packet']).toMatch(/^#[0-9a-f]{6}$/);
+  });
+
+  it.each([':root', '.dark'] as const)('holds exact Packet palette and WCAG AA contrast in %s', selector => {
+    const value = (name: string) => resolved(selector, name);
+    const expected = PACKET_THEME_COLORS[selector];
+
+    expect(value('action-packet').toLowerCase()).toBe(expected.packet);
+    expect(value('action-packet-ink').toLowerCase()).toBe(expected.ink);
+    expect(value('accent-packet-on').toLowerCase()).toBe(expected.on);
+    expect(value('tx-packet').toLowerCase()).toBe(expected.tx);
+
+    const [r, g, b] = rgba(value('action-packet'));
+    expect(value('action-packet-tint')).toBe(over(`rgba(${r}, ${g}, ${b}, 0.12)`, value('ds-page')));
+
+    for (const surface of ['ds-page', 'ds-raised', 'ds-action-bar', 'ds-fill', 'action-packet-tint']) {
+      expect(contrast(value('action-packet'), value(surface))).toBeGreaterThanOrEqual(3);
+    }
+
+    for (const surface of ['ds-page', 'ds-fill', 'action-packet-tint']) {
+      expect(contrast(value('action-packet-ink'), value(surface))).toBeGreaterThanOrEqual(4.5);
+    }
+
+    expect(contrast('#FFFFFF', value('tx-packet'))).toBeGreaterThanOrEqual(3);
+  });
+
+  it('pins light-invariant paper CTA ink and packet QR knob tokens and removes legacy .lens-sheen-packet CSS', () => {
+    expect(root['packet-paper-ink']?.toLowerCase()).toBe('#8f2018');
+    expect(dark['packet-paper-ink']).toBeUndefined();
+    expect(config).toContain("'packet-paper-ink': 'var(--packet-paper-ink)'");
+    expect(contrast(root['packet-paper-ink']!, '#FFFFFF')).toBeGreaterThanOrEqual(4.5);
+
+    expect(root['qr-packet']?.toLowerCase()).toBe('#b53528');
+    expect(dark['qr-packet']).toBeUndefined();
+    expect(contrast(root['qr-packet']!, '#FFFFFF')).toBeGreaterThanOrEqual(3);
+
+    expect(css).not.toContain('.lens-sheen-packet');
+  });
 });

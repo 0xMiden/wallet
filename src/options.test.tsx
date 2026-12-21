@@ -37,11 +37,13 @@ jest.mock('./i18n', () => ({}));
 jest.mock('app/a11y/AwaitI18N', () => ({ __esModule: true, default: () => null }));
 jest.mock('lib/miden-chain/effective-endpoints', () => ({ loadEndpointOverrides: async () => undefined }));
 jest.mock('lib/remote-config/runtime', () => ({
+  getBridgeConfigSnapshot: () => ({ geo: undefined }),
+  subscribeBridgeConfig: () => () => undefined,
   initFeatureEligibility: async () => ({
     state: 'ready',
     network: 'testnet',
     version: 1,
-    allowed: { wallet: true, earn: true, swap: true }
+    allowed: { wallet: true, earn: true, swap: true, perps: false, predictions: false }
   })
 }));
 
@@ -132,7 +134,7 @@ describe('src/options.tsx', () => {
   });
   it('mounts the Options page into #root with heading + reset button', () => {
     // OptionsWrapper -> Options JSX executed by the real createRoot render.
-    expect(screen.getByRole('heading', { name: 'leoWalletOptions' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'options' })).toBeInTheDocument();
     expect(getResetButton()).toBeInTheDocument();
     // Dialogs child (mocked) is mounted alongside Options.
     expect(screen.getByTestId('dialogs')).toBeInTheDocument();

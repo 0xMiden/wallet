@@ -1,4 +1,4 @@
-import React, { FC, useEffect, useMemo, useState } from 'react';
+import React, { FC, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import classNames from 'clsx';
 import { useTranslation } from 'react-i18next';
@@ -17,7 +17,15 @@ import { Notice } from 'components/ui/Notice';
 import { Spinner } from 'components/ui/Spinner';
 import { TokenAmount } from 'components/ui/TokenAmount';
 import { confirmSensitiveAction } from 'lib/biometric';
-import { earnCollateralFaucetId, earnMarketForVault, earnVaultTakesDeposits, openEarnPosition } from 'lib/epoch';
+import {
+  type EarnDepositReview as EarnDepositQuote,
+  EarnDepositReviewChangedError,
+  earnCollateralFaucetId,
+  earnMarketForVault,
+  earnVaultTakesDeposits,
+  openEarnPosition,
+  quoteEarnDeposit
+} from 'lib/epoch';
 import { formatUsdDisplay } from 'lib/i18n/amount-display';
 import { amountExceedsTokenDecimals, stringToBigInt } from 'lib/i18n/numbers';
 import { probeHardwareProtector } from 'lib/miden/back/protector-probe';
@@ -30,6 +38,8 @@ import {
   spendingLimitAssessmentFromError
 } from 'lib/miden/spending-limits/types';
 import { normalizedFaucetId } from 'lib/miden/swap/faucet-ids';
+import { useMobileBackHandler } from 'lib/mobile/useMobileBackHandler';
+import { throwIfAborted } from 'lib/shared/abort';
 import { useWalletStore } from 'lib/store';
 import { classifyError } from 'lib/telemetry';
 import { enterRouteFlow, reportRouteFlowStep, settleRouteFlow } from 'lib/telemetry/route-flow';
@@ -45,7 +55,7 @@ import {
   earnSubjectTitle,
   EarnVaultClosedNotice
 } from './components';
-import { placeholderVault } from './earn-mapping';
+import { EARN_PLACEHOLDER, placeholderVault } from './earn-mapping';
 import { EarnCollateralNotice } from './EarnCollateralNotice';
 import { EarnLoadError } from './EarnLoadError';
 import { EarnLoading } from './EarnLoading';
@@ -63,9 +73,150 @@ const projectionPeriods = [
 
 const parseAmount = (value: string): number => Number(value.replace(/,/g, '')) || 0;
 
+/** A token bridged to Miden ("USDCx") and its source token ("USDC") have the same value. */
+const sameValueToken = (a: string, b: string) =>
+  a.toUpperCase().replace(/X$/, '') === b.toUpperCase().replace(/X$/, '');
+
+/** The quote's route fee in the underlying token's base units, only when the collateral and the credit can be compared. */
+function earnDepositRouteFee(
+  amount: bigint,
+  collateral: { symbol: string; decimals: number },
+  underlyingSymbol: string,
+  quote: EarnDepositQuote
+): bigint | undefined {
+  if (!sameValueToken(collateral.symbol, underlyingSymbol)) return undefined;
+  const shift = quote.outputDecimals - collateral.decimals;
+  const deposited = shift >= 0 ? amount * 10n ** BigInt(shift) : amount / 10n ** BigInt(-shift);
+  const fee = deposited - BigInt(quote.expectedAtomic);
+  return fee > 0n ? fee : 0n;
+}
+
+/** The deposit quote, with its error key. The quote is asked again when it expires or when `refresh` changes. */
+function useEarnDepositQuote(args: {
+  amount: bigint | undefined;
+  collateral: ReturnType<typeof useEarnCollateralState>['collateral'];
+  collateralMatches: boolean;
+  vault: EarnVault | undefined;
+  evmAddress: string | undefined;
+  senderPublicKey: string;
+  refresh: number;
+  paused: boolean;
+  onQuoteError?: () => void;
+}) {
+  const { amount, collateral, collateralMatches, vault, evmAddress, senderPublicKey, refresh, paused, onQuoteError } =
+    args;
+  const vaultInfo = vault?.info;
+  const [quoteState, setQuoteState] = useState<{
+    key: string;
+    quote?: EarnDepositQuote;
+    error?: UserErrorId;
+  }>();
+  const [expired, setExpired] = useState(0);
+  const target =
+    amount !== undefined &&
+    amount > 0n &&
+    collateral !== null &&
+    collateralMatches &&
+    vaultInfo !== undefined &&
+    earnVaultTakesDeposits(vaultInfo) &&
+    evmAddress
+      ? {
+          amount,
+          collateral,
+          market: earnMarketForVault(vaultInfo),
+          outputDecimals: vaultInfo.underlying.decimals,
+          evmAddress,
+          senderPublicKey
+        }
+      : undefined;
+  // Every read rebuilds the collateral and the vault, so the quote follows only the values it is asked for.
+  const targetKey =
+    target &&
+    JSON.stringify([
+      target.amount.toString(),
+      target.collateral.faucetId,
+      target.collateral.decimals,
+      target.market,
+      target.outputDecimals,
+      target.evmAddress,
+      target.senderPublicKey
+    ]);
+  const targetRef = useRef(target);
+  targetRef.current = target;
+  const pausedRef = useRef(paused);
+  pausedRef.current = paused;
+  const quoteStateRef = useRef(quoteState);
+  quoteStateRef.current = quoteState;
+  const onQuoteErrorRef = useRef(onQuoteError);
+  onQuoteErrorRef.current = onQuoteError;
+  const canQuote = targetKey !== undefined;
+  // A quote that only expired keeps the same requestKey, so it stays on screen until its successor lands.
+  const requestKey = `${targetKey}|${refresh}`;
+  useEffect(() => {
+    let active = true;
+    const current = targetRef.current;
+    if (!current) {
+      setQuoteState(undefined);
+      return;
+    }
+    const controller = new AbortController();
+    setQuoteState(prev => (prev?.key === requestKey ? prev : undefined));
+    const isFrozenExpiry = () =>
+      pausedRef.current && quoteStateRef.current?.key === requestKey && quoteStateRef.current.quote !== undefined;
+    quoteEarnDeposit(current, controller.signal)
+      .then(next => {
+        if (!active || isFrozenExpiry()) return;
+        setQuoteState({ key: requestKey, quote: next });
+      })
+      .catch((error: unknown) => {
+        if (!active || controller.signal.aborted) return;
+        console.warn('[earn] deposit quote failed', error);
+        if (isFrozenExpiry()) return;
+        setQuoteState({ key: requestKey, error: 'earnDepositQuoteUnavailable' });
+        onQuoteErrorRef.current?.();
+      });
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [requestKey, expired]);
+  const current = quoteState?.key === requestKey ? quoteState : undefined;
+  const quote = current?.quote;
+  const quoteError = current?.error;
+  useEffect(() => {
+    if (!quote || paused) return;
+    // An old quote is asked again while the review is idle, so the credit on the screen stays current.
+    const timer = setTimeout(() => setExpired(n => n + 1), Math.max(0, quote.expiresAt - Date.now()));
+    return () => clearTimeout(timer);
+  }, [quote, paused]);
+  return { quote, quoteError, quotePending: canQuote && !quote && !quoteError, canQuote, targetKey };
+}
+
 interface EarnDepositReviewProps {
   vaultId: string;
 }
+
+interface ReviewSnapshot {
+  reviewedQuote: EarnDepositQuote;
+  amountBaseUnits: bigint;
+  collateral: NonNullable<ReturnType<typeof useEarnCollateralState>['collateral']>;
+  faucetId: string;
+  market: ReturnType<typeof earnMarketForVault>;
+  protocol: NonNullable<EarnVault['info']>['listing']['protocol'];
+  senderPublicKey: string;
+  evmAddress: string;
+  targetKey: string;
+}
+
+interface ReviewAttempt {
+  controller: AbortController;
+  rowCommitting: boolean;
+  rowCommitted: boolean;
+}
+
+type ChallengeState = Pick<SpendingLimitChallengeProps, 'assessment' | 'spends' | 'unpriced'> & {
+  snapshot: ReviewSnapshot;
+};
 
 const EarnDepositReview: FC<EarnDepositReviewProps> = ({ vaultId }) => {
   const { search } = useLocation();
@@ -81,10 +232,17 @@ const EarnDepositReview: FC<EarnDepositReviewProps> = ({ vaultId }) => {
   const account = useAccount();
   const { signTransaction } = useMidenContext();
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [submitError, setSubmitError] = useState<string | null>(null);
-  const [submitErrorId, setSubmitErrorId] = useState<UserErrorId | null>(null);
-  const [spendingLimitChallenge, setSpendingLimitChallenge] =
-    useState<Pick<SpendingLimitChallengeProps, 'assessment' | 'spends' | 'unpriced'>>();
+  const submittingRef = useRef(false);
+  const mountedRef = useRef(false);
+  const activeAttemptRef = useRef<ReviewAttempt | null>(null);
+  const [submitError, setSubmitError] = useState<{
+    message: string;
+    id: UserErrorId;
+    origin?: 'preflight' | 'open_position';
+  } | null>(null);
+  const [spendingLimitChallenge, setSpendingLimitChallenge] = useState<ChallengeState>();
+  const spendingLimitChallengeRef = useRef(spendingLimitChallenge);
+  spendingLimitChallengeRef.current = spendingLimitChallenge;
   const assessSpendingLimit = useWalletStore(state => state.assessSpendingLimit);
   const readSpendingLimit = useWalletStore(state => state.readSpendingLimit);
   // Testnet uses discovered native USDCx (an E2E fixture override first); missing metadata blocks deposits.
@@ -112,176 +270,392 @@ const EarnDepositReview: FC<EarnDepositReviewProps> = ({ vaultId }) => {
     }
   }, [amount, collateralDecimals]);
   const faucetId = collateral ? earnCollateralFaucetId(collateral) : '';
+  const [quoteRefresh, setQuoteRefresh] = useState(0);
+  const { quote, quoteError, quotePending, canQuote, targetKey } = useEarnDepositQuote({
+    amount: amountBaseUnits,
+    collateral,
+    collateralMatches,
+    vault: found,
+    evmAddress: account.evmAddress,
+    senderPublicKey: account.publicKey,
+    refresh: quoteRefresh,
+    paused: isSubmitting || spendingLimitChallenge !== undefined,
+    onQuoteError: () => setSubmitError(null)
+  });
+  const liveContextRef = useRef({
+    account,
+    amountBaseUnits,
+    collateral,
+    collateralMatches,
+    found,
+    targetKey,
+    quote
+  });
+  liveContextRef.current = {
+    account,
+    amountBaseUnits,
+    collateral,
+    collateralMatches,
+    found,
+    targetKey,
+    quote
+  };
+
+  const cancelActiveAttempt = useCallback(() => {
+    const active = activeAttemptRef.current;
+    if (!active || active.rowCommitted || active.rowCommitting) return;
+    activeAttemptRef.current = null;
+    active.controller.abort();
+    submittingRef.current = false;
+    if (mountedRef.current) {
+      setIsSubmitting(false);
+    }
+  }, []);
+
+  const isAttemptActive = (attempt: { controller: AbortController; rowCommitted: boolean }): boolean =>
+    mountedRef.current &&
+    activeAttemptRef.current === attempt &&
+    !attempt.controller.signal.aborted &&
+    !attempt.rowCommitted;
+
+  const beginAttempt = (): ReviewAttempt => {
+    const attempt: ReviewAttempt = {
+      controller: new AbortController(),
+      rowCommitting: false,
+      rowCommitted: false
+    };
+    activeAttemptRef.current = attempt;
+    submittingRef.current = true;
+    setIsSubmitting(true);
+    setSubmitError(null);
+    return attempt;
+  };
+
+  const finishAttempt = (attempt: { controller: AbortController; rowCommitted: boolean }) => {
+    if (activeAttemptRef.current !== attempt) return;
+    activeAttemptRef.current = null;
+    submittingRef.current = false;
+    if (mountedRef.current) {
+      setIsSubmitting(false);
+    }
+  };
 
   // Reaching review, and owning the terminal outcome. The amount screen began
   // this flow and deliberately does not settle it on handoff, so every exit from
   // here settles: leaving is abandonment at review, and the submit below reports
   // its own outcome and clears the handle first.
   useEffect(() => {
+    mountedRef.current = true;
     enterRouteFlow('earn');
     reportRouteFlowStep('earn', 'review');
-    return () => settleRouteFlow('earn', flow => flow.cancel());
-  }, []);
+    return () => {
+      mountedRef.current = false;
+      const rowCommitting = activeAttemptRef.current?.rowCommitting ?? false;
+      cancelActiveAttempt();
+      if (!rowCommitting) {
+        settleRouteFlow('earn', flow => flow.cancel());
+      }
+    };
+  }, [cancelActiveAttempt]);
+
+  const matchesLiveIdentityAndTarget = (snapshot: ReviewSnapshot): boolean => {
+    const live = liveContextRef.current;
+    const liveVaultInfo = live.found?.info;
+    return (
+      live.account.publicKey === snapshot.senderPublicKey &&
+      live.account.evmAddress === snapshot.evmAddress &&
+      live.collateral !== null &&
+      live.collateralMatches &&
+      live.amountBaseUnits === snapshot.amountBaseUnits &&
+      liveVaultInfo !== undefined &&
+      earnVaultTakesDeposits(liveVaultInfo) &&
+      liveVaultInfo.listing.protocol === snapshot.protocol &&
+      live.targetKey === snapshot.targetKey
+    );
+  };
+
+  const matchesLiveSnapshot = (snapshot: ReviewSnapshot): boolean =>
+    matchesLiveIdentityAndTarget(snapshot) && liveContextRef.current.quote === snapshot.reviewedQuote;
+
+  const abortIfSnapshotStale = (snapshot: ReviewSnapshot): boolean => {
+    if (matchesLiveSnapshot(snapshot)) return false;
+    if (matchesLiveIdentityAndTarget(snapshot) && liveContextRef.current.quote !== snapshot.reviewedQuote) {
+      setSubmitError({ message: t('earnDepositRefresh'), id: 'earnDepositRefresh' });
+    }
+    return true;
+  };
 
   // The account's spending-limit revision never crosses the intercom port - `serializeInternalError`
   // / `deserializeInternalError` (`lib/intercom/helpers.ts`) carry only `code` and, for this error, `symbol`
   // - so the unpriced challenge reads the account's current revision fresh, the same value
   // `authorizationMatches` re-reads server-side at redemption.
-  const openUnpricedChallenge = async (depositAmount: bigint): Promise<boolean> => {
-    const configuration = await readSpendingLimit(account.publicKey);
-    if (configuration === undefined) return false;
+  const openUnpricedChallenge = async (
+    snapshot: ReviewSnapshot,
+    attempt: { controller: AbortController; rowCommitted: boolean }
+  ): Promise<boolean> => {
+    const configuration = await readSpendingLimit(snapshot.senderPublicKey);
+    if (!isAttemptActive(attempt) || configuration === undefined || !matchesLiveSnapshot(snapshot)) return false;
     setSpendingLimitChallenge({
       unpriced: {
-        accountId: account.publicKey,
-        spends: [{ faucetId, amount: depositAmount }],
+        accountId: snapshot.senderPublicKey,
+        spends: [{ faucetId: snapshot.faucetId, amount: snapshot.amountBaseUnits }],
         revision: configuration.revision
-      }
+      },
+      snapshot
     });
     return true;
   };
 
-  const runOpenPosition = async (authorization?: SpendingLimitAuthorization) => {
-    // The deposit goes to the market of the vault on this page, never to another configured market.
-    const vaultInfo = found?.info;
-    if (
-      amountBaseUnits === undefined ||
-      !collateral ||
-      !collateralMatches ||
-      !vaultInfo ||
-      !earnVaultTakesDeposits(vaultInfo)
-    ) {
+  const handleAttemptError = async (
+    error: unknown,
+    snapshot: ReviewSnapshot,
+    attempt: ReviewAttempt,
+    origin: 'preflight' | 'open_position'
+  ): Promise<void> => {
+    if (!isAttemptActive(attempt)) return;
+    if (!matchesLiveIdentityAndTarget(snapshot)) {
+      if (origin === 'open_position') {
+        settleRouteFlow('earn', flow => flow.fail(classifyError(error)));
+      }
       return;
     }
-    if (authorization !== undefined && authorization.accountId !== account.publicKey) {
-      setSpendingLimitChallenge(undefined);
-      return;
-    }
-    if (!account.evmAddress) {
-      setSubmitError(t('earnNoEvmAddress'));
-      setSubmitErrorId('earnNoEvmAddress');
-      return;
-    }
-    setIsSubmitting(true);
-    setSubmitError(null);
-    // A previous attempt that failed settled its flow errored and the user is
-    // still on this screen, so a retry needs a flow of its own. Otherwise the
-    // second attempt reports nothing at all and a deposit that failed once and
-    // then succeeded is recorded only as the failure. Same contract as
-    // `enterSendFlow` and the swap retry path.
-    enterRouteFlow('earn');
-    reportRouteFlowStep('earn', 'submitting');
+    // `openUnpricedChallenge` reads spending-limit config and can itself throw. The outer
+    // `finally` already releases `isSubmitting` either way, but without this it does so
+    // silently, with no error shown for what actually failed.
     try {
-      await openEarnPosition({
-        amount: amountBaseUnits,
-        collateral,
-        market: earnMarketForVault(vaultInfo),
-        protocol: vaultInfo.listing.protocol,
-        evmAddress: account.evmAddress,
-        senderPublicKey: account.publicKey,
-        deps: { signTransaction, guardianProvider: zustandProvider },
-        onRowCreated: txId => {
-          // A position row exists, which is what "the user deposited" means
-          // here. Settled before navigating, since that unmounts this screen.
-          settleRouteFlow('earn', flow => flow.complete());
-          navigate(`/generating-transaction-full/${encodeURIComponent(txId)}`);
-        },
-        spendingLimitAuthorization: authorization
-      });
-    } catch (e) {
-      const assessment = spendingLimitAssessmentFromError(e);
-      if (assessment !== undefined) {
-        // An assessment for another account can never authorize this deposit. Opening it and
-        // letting the effect below close it paints the drawer for one commit.
-        if (assessment.accountId === account.publicKey) {
-          setSpendingLimitChallenge({ assessment, spends: [{ faucetId, amount: amountBaseUnits }] });
-        }
+      if (isSpendingLimitPriceUnavailable(error) && (await openUnpricedChallenge(snapshot, attempt))) {
         return;
       }
-      // `openUnpricedChallenge` reads spending-limit config and can itself throw. The outer
-      // `finally` already releases `isSubmitting` either way, but without this it does so
-      // silently, with no error shown for what actually failed.
+    } catch (challengeError) {
+      console.error(challengeError);
+    }
+    if (!isAttemptActive(attempt)) return;
+    if (origin === 'open_position') {
+      settleRouteFlow('earn', flow => flow.fail(classifyError(error)));
+    }
+    if (!matchesLiveIdentityAndTarget(snapshot)) return;
+    setSubmitError(
+      error instanceof Error && !isSpendingLimitPriceUnavailable(error)
+        ? { message: error.message, id: 'raw_earn_deposit_submit_failed', origin }
+        : { message: t('earnFailedToOpenPosition'), id: 'earnFailedToOpenPosition' }
+    );
+  };
+
+  const runOpenPosition = async (
+    snapshot: ReviewSnapshot,
+    authorization?: SpendingLimitAuthorization,
+    existingAttempt?: ReviewAttempt
+  ) => {
+    let attempt: ReviewAttempt | undefined = existingAttempt;
+    try {
+      if (!mountedRef.current || (attempt !== undefined && !isAttemptActive(attempt))) return;
+      if (abortIfSnapshotStale(snapshot)) return;
+      if (authorization !== undefined && authorization.accountId !== snapshot.senderPublicKey) {
+        settleRouteFlow('earn', flow => flow.fail('auth'));
+        setSubmitError({ message: t('earnFailedToOpenPosition'), id: 'earnFailedToOpenPosition' });
+        return;
+      }
+      const activeAttempt = attempt ?? beginAttempt();
+      attempt = activeAttempt;
+      // A previous attempt that failed settled its flow errored and the user is
+      // still on this screen, so a retry needs a flow of its own. Otherwise the
+      // second attempt reports nothing at all and a deposit that failed once and
+      // then succeeded is recorded only as the failure. Same contract as
+      // `enterSendFlow` and the swap retry path.
+      enterRouteFlow('earn');
+      reportRouteFlowStep('earn', 'submitting');
       try {
-        if (isSpendingLimitPriceUnavailable(e) && (await openUnpricedChallenge(amountBaseUnits))) {
+        await openEarnPosition({
+          amount: snapshot.amountBaseUnits,
+          collateral: snapshot.collateral,
+          market: snapshot.market,
+          protocol: snapshot.protocol,
+          evmAddress: snapshot.evmAddress,
+          senderPublicKey: snapshot.senderPublicKey,
+          deps: { signTransaction, guardianProvider: zustandProvider },
+          beforeCommit: () => {
+            if (!isAttemptActive(activeAttempt)) {
+              throwIfAborted(activeAttempt.controller.signal);
+              throw new EarnDepositReviewChangedError();
+            }
+            if (!matchesLiveIdentityAndTarget(snapshot)) {
+              throw new EarnDepositReviewChangedError();
+            }
+          },
+          onRowCommitting: () => {
+            if (activeAttemptRef.current === activeAttempt && !activeAttempt.controller.signal.aborted) {
+              activeAttempt.rowCommitting = true;
+            }
+          },
+          onRowCreated: txId => {
+            if (activeAttemptRef.current !== activeAttempt || activeAttempt.controller.signal.aborted) return;
+            activeAttempt.rowCommitted = true;
+            activeAttempt.rowCommitting = false;
+            // A position row exists, which is what "the user deposited" means
+            // here. Settled before navigating, since that unmounts this screen.
+            settleRouteFlow('earn', flow => flow.complete());
+            if (mountedRef.current) {
+              navigate(`/generating-transaction-full/${encodeURIComponent(txId)}`);
+            }
+          },
+          spendingLimitAuthorization: authorization,
+          review: snapshot.reviewedQuote,
+          signal: activeAttempt.controller.signal
+        });
+      } catch (e) {
+        if (!isAttemptActive(activeAttempt)) return;
+        if (e instanceof EarnDepositReviewChangedError) {
+          // Nothing was submitted. A new quote replaces the one the user reviewed, and they confirm again.
+          settleRouteFlow('earn', flow => flow.fail(classifyError(e)));
+          if (matchesLiveIdentityAndTarget(snapshot)) {
+            setSubmitError({ message: t('earnDepositRefresh'), id: 'earnDepositRefresh' });
+            setQuoteRefresh(n => n + 1);
+          }
           return;
         }
-      } catch (challengeError) {
-        console.error(challengeError);
+        if (matchesLiveIdentityAndTarget(snapshot)) {
+          const assessment = spendingLimitAssessmentFromError(e);
+          // Quote expiry is paused while an attempt or challenge is active, and entry already
+          // verified `abortIfSnapshotStale(snapshot)`, so only `accountId` can diverge here.
+          if (assessment !== undefined) {
+            if (assessment.accountId === snapshot.senderPublicKey) {
+              setSpendingLimitChallenge({
+                assessment,
+                spends: [{ faucetId: snapshot.faucetId, amount: snapshot.amountBaseUnits }],
+                snapshot
+              });
+              return;
+            }
+            settleRouteFlow('earn', flow => flow.fail(classifyError(e)));
+            setSubmitError({ message: t('earnFailedToOpenPosition'), id: 'earnFailedToOpenPosition' });
+            return;
+          }
+        }
+        await handleAttemptError(e, snapshot, activeAttempt, 'open_position');
+      } finally {
+        activeAttempt.rowCommitting = false;
+        if (activeAttemptRef.current === activeAttempt && !mountedRef.current && !activeAttempt.rowCommitted) {
+          settleRouteFlow('earn', flow => flow.cancel());
+        }
       }
-      settleRouteFlow('earn', flow => flow.fail(classifyError(e)));
-      setSubmitError(e instanceof Error ? e.message : t('earnFailedToOpenPosition'));
-      setSubmitErrorId(e instanceof Error ? 'raw_earn_deposit_submit_failed' : 'earnFailedToOpenPosition');
     } finally {
-      setIsSubmitting(false);
+      if (attempt !== undefined) {
+        finishAttempt(attempt);
+      }
     }
   };
+  const runOpenPositionRef = useRef(runOpenPosition);
+  runOpenPositionRef.current = runOpenPosition;
+
+  const handleBack = useCallback(() => {
+    if (activeAttemptRef.current?.rowCommitting) return;
+    cancelActiveAttempt();
+    setSpendingLimitChallenge(undefined);
+    goBack();
+  }, [cancelActiveAttempt]);
+
+  useMobileBackHandler(() => {
+    if (spendingLimitChallenge !== undefined) return false;
+    handleBack();
+    return true;
+  }, [handleBack, spendingLimitChallenge]);
 
   // `Button` fires the tap haptic itself; calling it here too would buzz twice.
   const handleOpenPosition = async () => {
-    if (isSubmitting) return;
+    if (submittingRef.current || isSubmitting) return;
     if (!account.evmAddress) {
-      setSubmitError(t('earnNoEvmAddress'));
-      setSubmitErrorId('earnNoEvmAddress');
+      setSubmitError({ message: t('earnNoEvmAddress'), id: 'earnNoEvmAddress' });
       return;
     }
     if (
       amountValue <= 0 ||
       amountBaseUnits === undefined ||
+      !collateral ||
       !collateralMatches ||
       !found?.info ||
       !earnVaultTakesDeposits(found.info)
     ) {
-      setSubmitError(t('earnFailedToOpenPosition'));
-      setSubmitErrorId('earnFailedToOpenPosition');
+      setSubmitError({ message: t('earnFailedToOpenPosition'), id: 'earnFailedToOpenPosition' });
       return;
     }
-    setIsSubmitting(true);
-    setSubmitError(null);
+    // The user confirms only a deposit whose credit is on the screen.
+    if (!quote || targetKey === undefined) return;
+    const snapshot: ReviewSnapshot = {
+      reviewedQuote: quote,
+      amountBaseUnits,
+      collateral,
+      faucetId,
+      market: earnMarketForVault(found.info),
+      protocol: found.info.listing.protocol,
+      senderPublicKey: account.publicKey,
+      evmAddress: account.evmAddress,
+      targetKey
+    };
+    const attempt = beginAttempt();
+    let handedOff = false;
     try {
-      const spends = [{ faucetId, amount: amountBaseUnits }];
-      const assessment = await assessSpendingLimit(account.publicKey, spends);
+      const spends = [{ faucetId: snapshot.faucetId, amount: snapshot.amountBaseUnits }];
+      const assessment = await assessSpendingLimit(snapshot.senderPublicKey, spends);
+      if (!isAttemptActive(attempt) || abortIfSnapshotStale(snapshot)) return;
       if (assessment !== undefined && assessment.breach !== undefined) {
         // Same as the submit catch: a mismatched assessment is not this deposit's challenge.
-        if (assessment.accountId === account.publicKey) {
-          setSpendingLimitChallenge({ assessment, spends });
+        if (assessment.accountId === snapshot.senderPublicKey) {
+          setSpendingLimitChallenge({ assessment, spends, snapshot });
+          return;
         }
-        setIsSubmitting(false);
+        setSubmitError({ message: t('earnFailedToOpenPosition'), id: 'earnFailedToOpenPosition' });
         return;
       }
-      if (!(await confirmSensitiveAction(t('confirmEarnDepositReason'), probeHardwareProtector))) {
-        setIsSubmitting(false);
+      const confirmed = await confirmSensitiveAction(t('confirmEarnDepositReason'), probeHardwareProtector);
+      if (!confirmed || !isAttemptActive(attempt)) {
         return;
       }
-      await runOpenPosition();
+      if (abortIfSnapshotStale(snapshot)) return;
+      handedOff = true;
+      await runOpenPositionRef.current(snapshot, undefined, attempt);
     } catch (error) {
-      // See `runOpenPosition`: guard against `openUnpricedChallenge` itself throwing, or a
-      // storage read failure here leaves the CTA disabled forever with no visible error.
-      let opened = false;
-      try {
-        opened = isSpendingLimitPriceUnavailable(error) && (await openUnpricedChallenge(amountBaseUnits));
-      } catch (challengeError) {
-        console.error(challengeError);
+      await handleAttemptError(error, snapshot, attempt, 'preflight');
+    } finally {
+      if (!handedOff) {
+        finishAttempt(attempt);
       }
-      if (opened) {
-        setIsSubmitting(false);
-        return;
-      }
-      setSubmitError(error instanceof Error ? error.message : t('earnFailedToOpenPosition'));
-      setSubmitErrorId(error instanceof Error ? 'raw_earn_deposit_submit_failed' : 'earnFailedToOpenPosition');
-      setIsSubmitting(false);
     }
   };
 
-  // The account is the only identity both the `assessment` and `unpriced` challenge shapes carry
-  // (usd/spends amounts don't survive as comparable fields on the domain types any more), so this
-  // guard closes the drawer if the active account changes while it's open; a stale credential for
-  // any other reason is still caught by the backend's own authorization re-check at redemption.
+  // Cancel uncommitted attempts whenever live identity or deposit target drifts.
+  const liveVaultTakesDeposits = found?.info !== undefined && earnVaultTakesDeposits(found.info);
+  const liveProtocol = found?.info?.listing.protocol;
+  useEffect(() => {
+    const active = activeAttemptRef.current;
+    if (active && !active.rowCommitted) {
+      cancelActiveAttempt();
+    }
+  }, [
+    account.publicKey,
+    account.evmAddress,
+    targetKey,
+    collateralMatches,
+    amountBaseUnits,
+    liveVaultTakesDeposits,
+    liveProtocol,
+    cancelActiveAttempt
+  ]);
+
+  // Close the drawer if the active account, EVM address, deposit target, or reviewed quote changes.
   useEffect(() => {
     if (spendingLimitChallenge === undefined) return;
     const accountId = spendingLimitChallenge.assessment?.accountId ?? spendingLimitChallenge.unpriced?.accountId;
-    if (accountId !== account.publicKey) {
+    const { snapshot } = spendingLimitChallenge;
+    if (
+      accountId !== account.publicKey ||
+      snapshot.senderPublicKey !== account.publicKey ||
+      snapshot.evmAddress !== account.evmAddress ||
+      snapshot.targetKey !== targetKey ||
+      quote !== snapshot.reviewedQuote
+    ) {
       setSpendingLimitChallenge(undefined);
     }
-  }, [account.publicKey, spendingLimitChallenge]);
+  }, [account.publicKey, account.evmAddress, targetKey, quote, spendingLimitChallenge]);
 
   if (!reviewedFaucet) return <Redirect to={`/earn/vaults/${vaultId}/deposit`} />;
 
@@ -296,7 +670,7 @@ const EarnDepositReview: FC<EarnDepositReviewProps> = ({ vaultId }) => {
         showCommandSubject
         title={found ? earnSubjectTitle(found) : t('earnDeposit')}
         subtitle={found && <EarnSubjectSubtitle subject={found} />}
-        onBack={goBack}
+        onBack={handleBack}
         formId="earn-deposit-review-form"
         onSubmit={event => {
           event.preventDefault();
@@ -323,9 +697,19 @@ const EarnDepositReview: FC<EarnDepositReviewProps> = ({ vaultId }) => {
               ) : (
                 <EarnCollateralNotice reason={collateralReason} />
               )}
-              {submitError && (
-                <Notice errorId={submitErrorId} tone="negative" role="alert" data-testid="earn-deposit-review-error">
-                  {submitError}
+              {submitError?.message && (
+                <Notice
+                  errorId={submitError.id}
+                  errorDiagnostics={
+                    submitError.origin
+                      ? { kind: 'earn_deposit_submit', earnDepositSubmitOrigin: submitError.origin }
+                      : undefined
+                  }
+                  tone="negative"
+                  role="alert"
+                  data-testid="earn-deposit-review-error"
+                >
+                  {submitError.message}
                 </Notice>
               )}
               <Button
@@ -333,12 +717,18 @@ const EarnDepositReview: FC<EarnDepositReviewProps> = ({ vaultId }) => {
                 type="submit"
                 form="earn-deposit-review-form"
                 title={t('earnOpenPosition')}
-                aria-busy={isSubmitting}
-                iconLeft={isSubmitting && <Spinner size="sm" />}
+                aria-busy={isSubmitting || quotePending}
+                iconLeft={(isSubmitting || quotePending) && <Spinner size="sm" />}
                 variant={ButtonVariant.Primary}
                 accent="earn"
                 disabled={
-                  isSubmitting || amountValue <= 0 || !vault.info || vault.canOpen === false || !collateralMatches
+                  isSubmitting ||
+                  amountValue <= 0 ||
+                  !vault.info ||
+                  vault.canOpen === false ||
+                  !collateralMatches ||
+                  // A deposit that cannot be quoted stays tappable, so the tap says why it cannot open.
+                  (canQuote && !quote)
                 }
                 className="w-full max-w-none"
               />
@@ -390,7 +780,36 @@ const EarnDepositReview: FC<EarnDepositReviewProps> = ({ vaultId }) => {
               }
             />
 
-            <DepositProjection vault={vault} amount={amountValue} />
+            {quoteError && (
+              <>
+                <Notice errorId={quoteError} tone="negative" role="alert" data-testid="earn-deposit-quote-error">
+                  {t(quoteError)}
+                </Notice>
+                <Button
+                  title={t('earnWithdrawRefreshQuote')}
+                  variant={ButtonVariant.Secondary}
+                  disabled={isSubmitting}
+                  onClick={() => {
+                    setSubmitError(null);
+                    setQuoteRefresh(n => n + 1);
+                  }}
+                />
+              </>
+            )}
+
+            <DepositProjection
+              vault={vault}
+              amount={amountValue}
+              receipt={
+                quote && collateral && amountBaseUnits !== undefined && found?.info
+                  ? {
+                      quote,
+                      symbol: found.info.underlying.symbol,
+                      fee: earnDepositRouteFee(amountBaseUnits, collateral, found.info.underlying.symbol, quote)
+                    }
+                  : undefined
+              }
+            />
           </>
         )}
       </EarnPageLayout>
@@ -401,8 +820,12 @@ const EarnDepositReview: FC<EarnDepositReviewProps> = ({ vaultId }) => {
           spends={spendingLimitChallenge.spends}
           unpriced={spendingLimitChallenge.unpriced}
           onResult={authorization => {
+            if (submittingRef.current) return;
+            const challenge = spendingLimitChallengeRef.current;
             setSpendingLimitChallenge(undefined);
-            if (authorization !== undefined) void runOpenPosition(authorization);
+            if (authorization !== undefined && challenge !== undefined) {
+              void runOpenPositionRef.current(challenge.snapshot, authorization);
+            }
           }}
         />
       )}
@@ -410,7 +833,19 @@ const EarnDepositReview: FC<EarnDepositReviewProps> = ({ vaultId }) => {
   );
 };
 
-const DepositProjection: FC<{ vault: EarnVault; amount: number }> = ({ vault, amount }) => {
+interface DepositReceipt {
+  quote: EarnDepositQuote;
+  /** The market's underlying token, the unit the position is credited in. */
+  symbol: string;
+  /** The route fee in the underlying token's base units, when the collateral and the credit can be compared. */
+  fee: bigint | undefined;
+}
+
+const DepositProjection: FC<{ vault: EarnVault; amount: number; receipt: DepositReceipt | undefined }> = ({
+  vault,
+  amount,
+  receipt
+}) => {
   const { t } = useTranslation();
   const networkFeeDetails = useNetworkFeeEstimateDetails();
   const networkFee = formatNetworkFeeEstimate(networkFeeDetails);
@@ -508,8 +943,46 @@ const DepositProjection: FC<{ vault: EarnVault; amount: number }> = ({ vault, am
         </div>
       </Card>
 
-      {/* The shared detail card on its outline surface, matching the projection above it. */}
-      <DetailCard surface="outline">
+      <DetailCard>
+        {/* The market credits less than the deposit: Epoch's route fee comes off the amount. */}
+        <DetailRow label={t('earnDepositYouReceive')} data-testid="earn-deposit-receipt">
+          {receipt ? (
+            <TokenAmount
+              amount={BigInt(receipt.quote.expectedAtomic)}
+              decimals={receipt.quote.outputDecimals}
+              symbol={receipt.symbol}
+              rounding="down"
+            />
+          ) : (
+            EARN_PLACEHOLDER
+          )}
+        </DetailRow>
+        <DetailRow label={t('earnWithdrawMinimumReceipt')} data-testid="earn-deposit-minimum">
+          {receipt ? (
+            <TokenAmount
+              amount={BigInt(receipt.quote.minimumAtomic)}
+              decimals={receipt.quote.outputDecimals}
+              symbol={receipt.symbol}
+              rounding="down"
+            />
+          ) : (
+            EARN_PLACEHOLDER
+          )}
+        </DetailRow>
+        <DetailRow label={t('earnDepositRouteFee')} data-testid="earn-deposit-route-fee">
+          {!receipt ? (
+            EARN_PLACEHOLDER
+          ) : receipt.fee === undefined ? (
+            t('earnDepositRouteFeeIncluded')
+          ) : (
+            <TokenAmount
+              amount={receipt.fee}
+              decimals={receipt.quote.outputDecimals}
+              symbol={receipt.symbol}
+              rounding="up"
+            />
+          )}
+        </DetailRow>
         <DetailRow label={t('earnCollateralLabel')}>{t('earnCollateralValue')}</DetailRow>
         <DetailRow label={t('route')}>
           {t('earnDepositRoute', { protocol: vault.protocol, network: vault.network })}
@@ -520,6 +993,7 @@ const DepositProjection: FC<{ vault: EarnVault; amount: number }> = ({ vault, am
         {networkFee && (
           <DetailRow
             label={t('networkFeeMax')}
+            token={networkFeeDetails?.faucetId ? { faucetId: networkFeeDetails.faucetId } : undefined}
             sub={
               networkFeeDetails && (
                 <TokenUsdValue {...networkFeeDetails} faucetId={networkFeeDetails.faucetId ?? undefined} />

@@ -1,9 +1,14 @@
 import React from 'react';
 
-import { act, render, renderHook } from '@testing-library/react';
+import { act, render, renderHook, waitFor } from '@testing-library/react';
+import { SWRConfig } from 'swr';
+
+import { fetchFromStorage, putToStorage } from 'lib/miden/front/storage';
 
 import { fetchBasketPrices } from './basket-nav';
-import { fetchKlineSeries, fetchTokenPrices, hasNoUsdMarket } from './feed';
+import type { KlineSeries, Timeframe } from './binance';
+import { writeDisplayFeed } from './display-feed';
+import { fetchKlineData, fetchKlineSeries, fetchTokenPrices, hasNoUsdMarket } from './feed';
 import { PriceProvider, useBasketSparkline, useTokenSparkline } from './index';
 import { writeUsdPriceCache } from './usd';
 
@@ -52,10 +57,19 @@ jest.mock('lib/miden/swap/tokens', () => ({
   normalizedFaucetId: (id: string) => id
 }));
 jest.mock('lib/miden/front', () => ({ useMidenContext: () => mockWallet }));
+jest.mock('lib/miden/front/storage', () => ({
+  fetchFromStorage: jest.fn(async () => null),
+  putToStorage: jest.fn(async () => undefined),
+  inStorageTurn: jest.requireActual('lib/miden/front/storage').inStorageTurn
+}));
 jest.mock('./feed', () => ({
   fetchTokenPrices: jest.fn(async () => ({})),
   fetchKlineData: jest.fn(),
   fetchKlineSeries: jest.fn(),
+  fetchSourcedKlineSeries: async (symbol: string, timeframe: Timeframe) => ({
+    series: await fetchKlineSeries(symbol, timeframe),
+    provider: 'binance'
+  }),
   hasNoUsdMarket: jest.fn(() => false)
 }));
 jest.mock('./basket-nav', () => ({
@@ -63,6 +77,10 @@ jest.mock('./basket-nav', () => ({
   fetchBasketPrices: jest.fn(async () => ({}))
 }));
 jest.mock('./usd', () => ({ writeUsdPriceCache: jest.fn(async () => undefined) }));
+jest.mock('./display-feed', () => ({
+  ...jest.requireActual('./display-feed'),
+  writeDisplayFeed: jest.fn(async () => undefined)
+}));
 
 // The list key while no list has loaded (`peekPriceListKey` with every peek null).
 const NO_LIST_KEY = JSON.stringify([null, null, null, null]);
@@ -91,14 +109,17 @@ beforeEach(() => {
   mockDecimals = null;
   mockSymbols = null;
   jest.mocked(hasNoUsdMarket).mockReturnValue(false);
+  jest.mocked(fetchKlineData).mockReset();
   jest.mocked(fetchKlineSeries).mockReset();
+  jest.mocked(fetchFromStorage).mockReset().mockResolvedValue(null);
+  jest.mocked(putToStorage).mockReset().mockResolvedValue(undefined);
   jest.mocked(fetchTokenPrices).mockClear();
   jest.mocked(fetchBasketPrices).mockClear();
   jest.mocked(writeUsdPriceCache).mockClear();
   mockWallet.locked = false;
   mockWallet.ready = true;
-  setTokenPrices.mockClear();
-  mockSetPriceState.mockClear();
+  setTokenPrices.mockReset();
+  mockSetPriceState.mockReset();
   mockUseRetryableSWR.mockReset();
   mockUseRetryableSWR.mockReturnValue({
     data: {
@@ -135,6 +156,14 @@ describe('PriceProvider', () => {
     expect(mockUseRetryableSWR.mock.calls[0]![0]).toBeNull();
   });
 
+  it('reports prices as loading until a wallet exists, never ready before the feed has run', () => {
+    mockWallet.ready = false;
+    mockUseRetryableSWR.mockReturnValue({ isLoading: false });
+    render(<PriceProvider />);
+    expect(mockSetPriceState).toHaveBeenCalledWith({ tokenPricesStatus: 'loading' });
+    expect(mockSetPriceState).not.toHaveBeenCalledWith({ tokenPricesStatus: 'ready' });
+  });
+
   it.each([
     ['locked', { locked: true, ready: false }],
     ['ready', { locked: false, ready: true }]
@@ -156,7 +185,8 @@ describe('PriceProvider', () => {
       assetKey: key[2],
       listKey: key[3],
       prices: {},
-      basketPrices: {}
+      basketPrices: {},
+      unquoted: []
     });
     expect(fetchTokenPrices).toHaveBeenLastCalledWith(['ARB', 'ETH']);
   });
@@ -350,6 +380,43 @@ describe('PriceProvider', () => {
     );
   });
 
+  it('remembers what every market ruled out for the next document, but never a basket its vault can price', async () => {
+    mockAssets = new Map([
+      ['verified', 'ARB'],
+      ['bridge', 'ETH'],
+      ['gamecoin', 'GC']
+    ]);
+    mockBaskets = new Map([['verified', ['bridge']]]);
+    mockDecimals = new Map([['bridge', 8]]);
+    jest.mocked(hasNoUsdMarket).mockImplementation(symbol => symbol === 'ARB' || symbol === 'GC');
+    render(<PriceProvider />);
+    await expect(mockUseRetryableSWR.mock.lastCall?.[1]()).resolves.toMatchObject({ unquoted: ['GC'] });
+  });
+
+  it('writes the run for display and lands its prices before it reports ready', () => {
+    const order: string[] = [];
+    setTokenPrices.mockImplementation(() => order.push('prices'));
+    mockSetPriceState.mockImplementation(() => order.push('status'));
+    const exchange = { ETH: { price: 3000, change24h: 10, percentageChange24h: 0.1, kind: 'market' as const } };
+    mockUseRetryableSWR.mockReturnValue({
+      data: {
+        network: 'testnet',
+        listKey: NO_LIST_KEY,
+        assetKey: JSON.stringify([
+          ['bridge', 'ETH'],
+          ['verified', 'ARB']
+        ]),
+        prices: exchange,
+        basketPrices: {},
+        unquoted: ['GC']
+      }
+    });
+    render(<PriceProvider />);
+    expect(writeDisplayFeed).toHaveBeenCalledWith('testnet', exchange, ['GC'], NO_LIST_KEY);
+    // The first prices write is the key-change clear; the run's prices come before the status.
+    expect(order.slice(-2)).toEqual(['prices', 'status']);
+  });
+
   it('shows basket quotes under exchange quotes and never writes them to the spending-limit cache', () => {
     const exchange = { ETH: { price: 3000, change24h: 10, percentageChange24h: 0.1, kind: 'market' as const } };
     mockUseRetryableSWR.mockReturnValue({
@@ -381,20 +448,44 @@ describe('PriceProvider', () => {
   });
 });
 
+function openPriceHook<Result>(hook: () => Result) {
+  const { useRetryableSWR } = jest.requireActual<typeof import('lib/swr')>('lib/swr');
+  mockUseRetryableSWR.mockImplementation(useRetryableSWR);
+  const realm = new Map();
+  return renderHook(hook, {
+    wrapper: ({ children }) => <SWRConfig value={{ provider: () => realm }}>{children}</SWRConfig>
+  });
+}
+
+function withObservationTimes(candles: Iterable<[string, KlineSeries]>) {
+  const now = Date.now();
+  return new Map(Array.from(candles, ([symbol, series]) => [symbol, { requestedAt: now, fetchedAt: now, series }]));
+}
+
 describe('useTokenSparkline', () => {
+  const openSparkline = (symbol: string, timeframe: Timeframe) =>
+    openPriceHook(() => useTokenSparkline(symbol, timeframe));
   it('returns close values from fetched kline data', () => {
     mockUseRetryableSWR.mockReturnValue({
-      data: [
-        { time: 1, value: 10 },
-        { time: 2, value: 12.5 }
-      ]
+      data: withObservationTimes([
+        [
+          'MIDEN',
+          {
+            stepMs: 1,
+            points: [
+              { time: 1, value: 10 },
+              { time: 2, value: 12.5 }
+            ]
+          }
+        ]
+      ])
     });
 
     const { result } = renderHook(() => useTokenSparkline('MIDEN', '1W'));
 
     expect(result.current).toEqual([10, 12.5]);
     expect(mockUseRetryableSWR).toHaveBeenCalledWith(
-      ['kline', 'MIDEN', '1W'],
+      ['display-klines', '1W', null, 'MIDEN'],
       expect.any(Function),
       expect.objectContaining({ refreshInterval: 300000, dedupingInterval: 60000 })
     );
@@ -411,6 +502,201 @@ describe('useTokenSparkline', () => {
       expect.any(Function),
       expect.objectContaining({ refreshInterval: 300000, dedupingInterval: 60000 })
     );
+  });
+
+  it('restores matching candles after reopen while fresh data is still pending', async () => {
+    const storage = new Map<string, unknown>();
+    jest.mocked(fetchFromStorage).mockImplementation(async key => storage.get(key) ?? null);
+    jest.mocked(putToStorage).mockImplementation(async (key, value) => {
+      storage.set(key, value);
+    });
+    const stepMs = 3_600_000;
+    const warm: KlineSeries = {
+      stepMs,
+      points: [
+        { time: Date.now() - stepMs, value: 10 },
+        { time: Date.now(), value: 12 }
+      ]
+    };
+    const fresh: KlineSeries = {
+      stepMs,
+      points: [
+        { time: warm.points[0]!.time, value: 15 },
+        { time: warm.points[1]!.time, value: 17 }
+      ]
+    };
+    let resolveLive: (value: KlineSeries) => void = () => undefined;
+    const delayedLive = new Promise<KlineSeries>(resolve => {
+      resolveLive = resolve;
+    });
+    const readLive = jest.fn().mockResolvedValueOnce(warm).mockReturnValue(delayedLive);
+    jest.mocked(fetchKlineSeries).mockImplementation(readLive);
+    jest
+      .mocked(fetchKlineData)
+      .mockImplementation(async (symbol, timeframe) => (await readLive(symbol, timeframe)).points);
+
+    const first = openSparkline('BTC', '1W');
+    await waitFor(() => expect(first.result.current).toEqual([10, 12]));
+    first.unmount();
+
+    const reopened = openSparkline('BTC', '1W');
+    const anotherSymbol = openSparkline('ETH', '1W');
+    const anotherRange = openSparkline('BTC', '1D');
+    await waitFor(() => expect(readLive).toHaveBeenCalledTimes(4));
+    await waitFor(() => expect(reopened.result.current).toEqual([10, 12]));
+    expect(anotherSymbol.result.current).toEqual([]);
+    expect(anotherRange.result.current).toEqual([]);
+
+    await act(async () => {
+      resolveLive(fresh);
+    });
+    await waitFor(() => expect(reopened.result.current).toEqual([15, 17]));
+    reopened.unmount();
+
+    readLive.mockResolvedValue({ points: [], stepMs: NaN });
+    const afterFailedRefresh = openSparkline('BTC', '1W');
+    await waitFor(() => expect(readLive).toHaveBeenCalledTimes(5));
+    await waitFor(() => expect(afterFailedRefresh.result.current).toEqual([15, 17]));
+  });
+
+  it.each([
+    ['future timestamp', 1_000, { stepMs: 1, points: [{ time: 1, value: 10 }] }],
+    ['expired timestamp', -86_400_001, { stepMs: 1, points: [{ time: 1, value: 10 }] }],
+    ['invalid step', 0, { stepMs: 0, points: [{ time: 1, value: 10 }] }],
+    [
+      'duplicate timestamp',
+      0,
+      {
+        stepMs: 1,
+        points: [
+          { time: 1, value: 10 },
+          { time: 1, value: 12 }
+        ]
+      }
+    ],
+    ['invalid price', 0, { stepMs: 1, points: [{ time: 1, value: -5 }] }],
+    ['oversized series', 0, { stepMs: 1, points: Array.from({ length: 1_001 }, (_, time) => ({ time, value: 10 })) }]
+  ])('ignores a persisted candle record with %s', async (_label, age, series) => {
+    const read = jest.mocked(fetchFromStorage).mockResolvedValue({ 'BTC:1W': { fetchedAt: Date.now() + age, series } });
+    jest.mocked(fetchKlineSeries).mockRejectedValue(new Error('offline'));
+
+    const chart = openSparkline('BTC', '1W');
+    await waitFor(() => expect(read).toHaveBeenCalledWith('display_klines_v1'));
+    expect(chart.result.current).toEqual([]);
+    expect(putToStorage).not.toHaveBeenCalled();
+  });
+
+  it('bounds durable candle storage across markets and restores the latest chart offline', async () => {
+    const storage = new Map<string, unknown>();
+    jest.mocked(fetchFromStorage).mockImplementation(async key => storage.get(key) ?? null);
+    jest.mocked(putToStorage).mockImplementation(async (key, value) => {
+      storage.set(key, value);
+    });
+    const now = Date.now();
+    const stepMs = 86_400_000;
+    const points = Array.from({ length: 366 }, (_, index) => ({
+      time: now - (365 - index) * stepMs,
+      value: 100 + index / 100
+    }));
+    jest.mocked(fetchKlineSeries).mockResolvedValue({ stepMs, points });
+
+    for (let index = 0; index < 48; index += 1) {
+      const chart = openSparkline(`MARKET${index}`, '1Y');
+      await waitFor(() => expect(chart.result.current).toHaveLength(points.length));
+      chart.unmount();
+    }
+
+    const storedLength = Array.from(storage).reduce(
+      (sum, [key, value]) => sum + key.length + JSON.stringify(value).length,
+      0
+    );
+    expect(storedLength).toBeLessThanOrEqual(512 * 1024);
+    jest.mocked(fetchKlineSeries).mockRejectedValue(new Error('offline'));
+    const reopened = openSparkline('MARKET47', '1Y');
+    await waitFor(() => expect(reopened.result.current).toEqual(points.map(point => point.value)));
+  });
+
+  it('keeps earlier candles when the exchange clock is ahead of the device', async () => {
+    const storage = new Map<string, unknown>();
+    jest.mocked(fetchFromStorage).mockImplementation(async key => storage.get(key) ?? null);
+    jest.mocked(putToStorage).mockImplementation(async (key, value) => {
+      storage.set(key, value);
+    });
+    const now = Date.now();
+    const stepMs = 60_000;
+    jest.mocked(fetchKlineSeries).mockResolvedValue({
+      stepMs,
+      points: [
+        { time: now - stepMs, value: 10 },
+        { time: now, value: 12 },
+        { time: now + stepMs, value: 20 }
+      ]
+    });
+
+    const live = openSparkline('BTC', '1H');
+    await waitFor(() => expect(live.result.current).toEqual([10, 12]));
+    live.unmount();
+
+    jest.mocked(fetchKlineSeries).mockRejectedValue(new Error('offline'));
+    const reopened = openSparkline('BTC', '1H');
+    await waitFor(() => expect(reopened.result.current).toEqual([10, 12]));
+  });
+
+  it('keeps a delayed chart refresh out of the newly selected range', async () => {
+    const stepMs = 300_000;
+    const now = Date.now();
+    let finish: (series: KlineSeries) => void = () => undefined;
+    const pending = new Promise<KlineSeries>(resolve => {
+      finish = resolve;
+    });
+    jest
+      .mocked(fetchKlineSeries)
+      .mockImplementation((_symbol, timeframe) =>
+        timeframe === '1D' ? pending : Promise.reject(new Error('offline'))
+      );
+
+    let range: Timeframe = '1D';
+    const chart = openPriceHook(() => useTokenSparkline('BTC', range));
+    await waitFor(() => expect(fetchKlineSeries).toHaveBeenCalledWith('BTC', '1D'));
+    range = '1W';
+    chart.rerender();
+    await waitFor(() => expect(fetchKlineSeries).toHaveBeenCalledWith('BTC', '1W'));
+
+    await act(async () => {
+      finish({
+        stepMs,
+        points: [
+          { time: now - stepMs, value: 10 },
+          { time: now, value: 12 }
+        ]
+      });
+    });
+    await waitFor(() => expect(putToStorage).toHaveBeenCalledTimes(1));
+    expect(chart.result.current).toEqual([]);
+  });
+
+  it('expires the open sparkline when refresh keeps failing past the display window', async () => {
+    jest.useFakeTimers();
+    const now = Date.now();
+    jest.mocked(fetchFromStorage).mockResolvedValue({
+      'BTC:1W': {
+        fetchedAt: now - 86_400_000 + 500,
+        series: { stepMs: 1, points: [{ time: 1, value: 10 }] }
+      }
+    });
+    jest.mocked(fetchKlineSeries).mockRejectedValue(new Error('offline'));
+
+    const chart = openSparkline('BTC', '1W');
+    try {
+      await waitFor(() => expect(chart.result.current).toEqual([10]));
+      await act(async () => {
+        jest.advanceTimersByTime(1_000);
+      });
+      expect(chart.result.current).toEqual([]);
+    } finally {
+      chart.unmount();
+      jest.useRealTimers();
+    }
   });
 });
 
@@ -439,12 +725,98 @@ describe('useBasketSparkline', () => {
     ]
   };
 
+  it('keeps the later terminal candle when overlapping requests start together', async () => {
+    const storage = new Map<string, unknown>();
+    jest.mocked(fetchFromStorage).mockImplementation(async key => storage.get(key) ?? null);
+    jest.mocked(putToStorage).mockImplementation(async (key, value) => {
+      storage.set(key, value);
+    });
+    const laterEth = { ...eth, points: [eth.points[0]!, { time: 20, value: 65 }] };
+    let release: (series: KlineSeries) => void = () => undefined;
+    const delayed = new Promise<KlineSeries>(resolve => {
+      release = resolve;
+    });
+    let ethCalls = 0;
+    jest.mocked(fetchKlineSeries).mockImplementation(async symbol => {
+      if (symbol === 'BTC') return btc;
+      return ++ethCalls === 1 ? delayed : laterEth;
+    });
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(Date.now());
+    try {
+      const basket = openPriceHook(() => useBasketSparkline(basketQuote, livePrices));
+      await waitFor(() => expect(fetchKlineSeries).toHaveBeenCalledWith('ETH', '1D'));
+      const single = openPriceHook(() => useTokenSparkline('ETH'));
+      await waitFor(() => expect(single.result.current).toEqual([50, 65]));
+
+      await act(async () => {
+        release(eth);
+      });
+      await waitFor(() => expect(basket.result.current).not.toEqual([]));
+      expect(storage.get('display_klines_v1')).toEqual(
+        expect.objectContaining({ 'ETH:1D:binance': expect.objectContaining({ series: laterEth }) })
+      );
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it.each(['BTC', 'ETH'])(
+    'keeps the newer ETH candles when an older basket request was delayed on %s',
+    async delayedSymbol => {
+      const storage = new Map<string, unknown>();
+      jest.mocked(fetchFromStorage).mockImplementation(async key => storage.get(key) ?? null);
+      jest.mocked(putToStorage).mockImplementation(async (key, value) => {
+        storage.set(key, value);
+      });
+      const laterEth: KlineSeries = {
+        ...eth,
+        points: [
+          { time: 0, value: 60 },
+          { time: 10, value: 65 }
+        ]
+      };
+      let release: (series: KlineSeries) => void = () => undefined;
+      const delayed = new Promise<KlineSeries>(resolve => {
+        release = resolve;
+      });
+      let ethCalls = 0;
+      jest.mocked(fetchKlineSeries).mockImplementation(async symbol => {
+        if (symbol === 'BTC') return delayedSymbol === 'BTC' ? delayed : btc;
+        if (++ethCalls === 1) return delayedSymbol === 'ETH' ? delayed : eth;
+        return laterEth;
+      });
+      let now = Date.now();
+      const clock = jest.spyOn(Date, 'now').mockImplementation(() => now);
+      try {
+        const basket = openPriceHook(() => useBasketSparkline(basketQuote, livePrices));
+        await waitFor(() => expect(fetchKlineSeries).toHaveBeenCalledWith('ETH', '1D'));
+        now += 1_000;
+        const single = openPriceHook(() => useTokenSparkline('ETH'));
+        await waitFor(() => expect(single.result.current).toEqual([60, 65]));
+        now += 1_000;
+        await act(async () => {
+          release(delayedSymbol === 'BTC' ? btc : eth);
+        });
+        await waitFor(() => expect(basket.result.current).toEqual([expect.closeTo(1.96, 8), expect.closeTo(2.14, 8)]));
+
+        expect(storage.get('display_klines_v1')).toEqual(
+          expect.objectContaining({ 'ETH:1D:binance': expect.objectContaining({ series: laterEth }) })
+        );
+      } finally {
+        clock.mockRestore();
+      }
+    }
+  );
+
   it("draws the basket's line from its tokens' candles, fetched once per mix and re-anchored locally", async () => {
     const candles = new Map([
       ['BTC', btc],
       ['ETH', eth]
     ]);
-    mockUseRetryableSWR.mockReturnValue({ data: candles });
+    mockUseRetryableSWR.mockReturnValue({
+      data: withObservationTimes(candles),
+      mutate: jest.fn(async () => undefined)
+    });
 
     const { result, rerender } = renderHook(
       ({ quote, prices }: { quote: typeof basketQuote; prices: typeof livePrices }) =>
@@ -455,10 +827,11 @@ describe('useBasketSparkline', () => {
     expect(result.current).toEqual([1.8, 1.74]);
     const [key, fetcher, options] = mockUseRetryableSWR.mock.calls.at(-1)!;
     // The key has no price in it: a new net asset value re-anchors the line without another fetch.
-    expect(key).toEqual(['basket-candles', 'BTC', 'ETH', '1D']);
+    expect(key).toEqual(['display-klines', '1D', null, 'BTC', 'ETH']);
     expect(options).toEqual(expect.objectContaining({ refreshInterval: 300000, dedupingInterval: 60000 }));
     jest.mocked(fetchKlineSeries).mockResolvedValueOnce(btc).mockResolvedValueOnce(eth);
-    await expect(fetcher()).resolves.toEqual(candles);
+    const fetched: Map<string, { series: KlineSeries }> = await fetcher();
+    expect(Array.from(fetched.values(), record => record.series)).toEqual([...candles.values()]);
     expect(fetchKlineSeries).toHaveBeenCalledTimes(2);
     expect(fetchKlineSeries).toHaveBeenCalledWith('BTC', '1D');
     expect(fetchKlineSeries).toHaveBeenCalledWith('ETH', '1D');
@@ -467,7 +840,7 @@ describe('useBasketSparkline', () => {
     const updatedQuote = { ...basketQuote, price: 4 };
     rerender({ quote: updatedQuote, prices: livePrices });
     expect(result.current).toEqual([3.6, 3.48]);
-    expect(mockUseRetryableSWR.mock.calls.at(-1)![0]).toEqual(['basket-candles', 'BTC', 'ETH', '1D']);
+    expect(mockUseRetryableSWR.mock.calls.at(-1)![0]).toEqual(['display-klines', '1D', null, 'BTC', 'ETH']);
     expect(fetchKlineSeries).not.toHaveBeenCalled();
 
     const updatedPrices = {
@@ -478,7 +851,7 @@ describe('useBasketSparkline', () => {
     expect(result.current).toHaveLength(2);
     expect(result.current[0]).toBeCloseTo(2.6, 10);
     expect(result.current[1]).toBeCloseTo(2.56, 10);
-    expect(mockUseRetryableSWR.mock.calls.at(-1)![0]).toEqual(['basket-candles', 'BTC', 'ETH', '1D']);
+    expect(mockUseRetryableSWR.mock.calls.at(-1)![0]).toEqual(['display-klines', '1D', null, 'BTC', 'ETH']);
     expect(fetchKlineSeries).not.toHaveBeenCalled();
   });
 
@@ -488,7 +861,7 @@ describe('useBasketSparkline', () => {
       { faucetId: 'f-btc', symbol: 'WBTC', priceSymbol: 'BTC', weight: 0.6 }
     ];
     mockUseRetryableSWR.mockReturnValue({
-      data: new Map([
+      data: withObservationTimes([
         ['BTC', btc],
         ['ETH', eth]
       ])
@@ -496,7 +869,7 @@ describe('useBasketSparkline', () => {
 
     const { result } = renderHook(() => useBasketSparkline({ ...basketQuote, composition: reordered }, livePrices));
 
-    expect(mockUseRetryableSWR.mock.calls.at(-1)![0]).toEqual(['basket-candles', 'BTC', 'ETH', '1D']);
+    expect(mockUseRetryableSWR.mock.calls.at(-1)![0]).toEqual(['display-klines', '1D', null, 'BTC', 'ETH']);
     expect(result.current).toEqual([1.8, 1.74]);
   });
 
@@ -510,14 +883,18 @@ describe('useBasketSparkline', () => {
       ['BTC', btc],
       ['ETH', eth]
     ]);
-    mockUseRetryableSWR.mockReturnValue({ data: candles });
+    mockUseRetryableSWR.mockReturnValue({
+      data: withObservationTimes(candles),
+      mutate: jest.fn(async () => undefined)
+    });
 
     const { result } = renderHook(() => useBasketSparkline({ ...basketQuote, composition: repeated }, livePrices));
 
     const [key, fetcher] = mockUseRetryableSWR.mock.calls.at(-1)!;
-    expect(key).toEqual(['basket-candles', 'BTC', 'ETH', '1D']);
+    expect(key).toEqual(['display-klines', '1D', null, 'BTC', 'ETH']);
     jest.mocked(fetchKlineSeries).mockResolvedValueOnce(btc).mockResolvedValueOnce(eth);
-    await expect(fetcher()).resolves.toEqual(candles);
+    const fetched: Map<string, { series: KlineSeries }> = await fetcher();
+    expect(Array.from(fetched.values(), record => record.series)).toEqual([...candles.values()]);
     expect(fetchKlineSeries).toHaveBeenCalledTimes(2);
     expect(fetchKlineSeries).toHaveBeenCalledWith('BTC', '1D');
     expect(fetchKlineSeries).toHaveBeenCalledWith('ETH', '1D');
@@ -541,7 +918,7 @@ describe('useBasketSparkline', () => {
 
   it('fetches nothing and returns an empty line for a market quote carrying a composition', () => {
     mockUseRetryableSWR.mockReturnValue({
-      data: new Map([
+      data: withObservationTimes([
         ['BTC', btc],
         ['ETH', eth]
       ])

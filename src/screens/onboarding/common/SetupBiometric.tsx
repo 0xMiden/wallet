@@ -14,7 +14,9 @@ import { useUserVisibleError } from 'lib/telemetry/use-user-visible-error';
 import { UserErrorId } from 'lib/telemetry/user-visible-error-contract';
 import { cn } from 'lib/ui/util';
 
-type Phase = 'prompt' | 'success';
+import { ONBOARDING_TITLE_CLASS } from './OnboardingStepLayout';
+
+type Phase = 'prompt' | 'ready' | 'success';
 
 export interface SetupBiometricScreenProps {
   onSwitchToPasscode?: () => void;
@@ -123,6 +125,11 @@ export const SetupBiometricScreen: React.FC<SetupBiometricScreenProps> = ({ onSw
         setBlocked(setup);
         return;
       }
+      // iOS asks once, when wallet creation makes the Secure Enclave key; a prompt here would be a second one.
+      if (isIOS()) {
+        setPhase('ready');
+        return;
+      }
       const ok = await authenticate(t('biometricSetupReason'));
       if (ok) {
         setPhase('success');
@@ -165,15 +172,20 @@ export const SetupBiometricScreen: React.FC<SetupBiometricScreenProps> = ({ onSw
     <div className="bg-app-bg h-full overflow-y-auto" data-testid="onboarding-setup-biometric">
       <div className="min-h-full flex flex-col items-center px-6 pb-[calc(1.5rem+var(--wallet-control-safe-bottom,0px))]">
         <div className="flex-1 flex flex-col items-center justify-center w-full">
-          {phase === 'prompt' ? (
+          {phase !== 'success' ? (
             <>
-              <button type="button" aria-label={promptTitle} onClick={handleRetry} className="outline-none">
+              <button
+                type="button"
+                aria-label={promptTitle}
+                onClick={phase === 'ready' ? onContinue : handleRetry}
+                className="outline-none"
+              >
                 <ScanFrame color="primary">
                   <InnerIcon className="w-16 h-16 text-ink" />
                 </ScanFrame>
               </button>
-              <h1 className="text-2xl font-semibold font-heading text-ink text-center mt-8">{promptTitle}</h1>
-              {error && <p className="text-sm text-status-negative text-center mt-3 px-4">{error.message}</p>}
+              <h1 className={cn(ONBOARDING_TITLE_CLASS, 'mt-8 text-center')}>{promptTitle}</h1>
+              {error && <p className="text-sm text-negative-ink text-center mt-3 px-4">{error.message}</p>}
             </>
           ) : (
             <>
@@ -184,17 +196,18 @@ export const SetupBiometricScreen: React.FC<SetupBiometricScreenProps> = ({ onSw
                   </div>
                 </div>
               </ScanFrame>
-              <h1 className="text-2xl font-semibold font-heading text-ink text-center mt-8">
-                {t('biometricConfirmed')}
-              </h1>
-              <p className="text-base text-text-tertiary-token text-center mt-2">{t('onlyOneMoreStep')}</p>
+              <h1 className={cn(ONBOARDING_TITLE_CLASS, 'mt-8 text-center')}>{t('biometricConfirmed')}</h1>
+              <p className="text-explainer font-semibold text-muted text-center mt-2 face-heading">
+                {t('onlyOneMoreStep')}
+              </p>
             </>
           )}
         </div>
 
         <div className="w-full flex flex-col items-center gap-2 shrink-0">
-          {phase === 'prompt' ? (
+          {phase !== 'success' ? (
             <>
+              {phase === 'ready' && <Button title={t('continue')} onClick={onContinue} />}
               {showOpenSettings && <Button title={t('openSettings')} onClick={() => void openBiometricSettings()} />}
               <Button title={t('usePasscodeInstead')} variant={ButtonVariant.Ghost} onClick={onSwitchToPasscode} />
             </>

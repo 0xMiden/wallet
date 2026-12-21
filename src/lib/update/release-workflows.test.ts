@@ -15,6 +15,9 @@ describe('native logic test gates', () => {
 });
 
 describe('pull request gate triggers', () => {
+  // Includes the trigger and its options up to the next two-space key.
+  const pullRequestTrigger = (file: string) =>
+    workflow(file).match(/^ {2}pull_request:.*\n(?:(?: {4}.*|[ \t]*#.*|[ \t]*)\n)*/m)?.[0];
   // A base filter on any of these skipped every stacked PR's gates while the command checks above stayed green.
   const gates = fs
     .readdirSync(path.join(ROOT, '.github/workflows'))
@@ -24,10 +27,12 @@ describe('pull request gate triggers', () => {
     expect(gates).toEqual(expect.arrayContaining(['pr.yml', 'pr-compile-surfaces.yml']));
   });
 
-  it.each(gates)('%s runs on a pull request to any base', file => {
-    // The trigger line and everything under it up to the next two-space key, blank and comment lines included.
-    const trigger = workflow(file).match(/^ {2}pull_request:.*\n(?:(?: {4}.*|[ \t]*#.*|[ \t]*)\n)*/m);
-    expect(trigger?.[0]).not.toMatch(/branches(-ignore)?:/);
+  it.each(gates.filter(file => file !== 'pr-e2e-local.yml'))('%s runs on a pull request to any base', file => {
+    expect(pullRequestTrigger(file)).not.toMatch(/branches(-ignore)?:/);
+  });
+
+  it('reports the skipped Local E2E check only on protected PR bases', () => {
+    expect(pullRequestTrigger('pr-e2e-local.yml')?.trim()).toBe('pull_request:\n    branches: [main, next]');
   });
 });
 

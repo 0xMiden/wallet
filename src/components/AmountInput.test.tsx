@@ -118,7 +118,7 @@ describe('AmountInput', () => {
     it('keeps a cleared invalid input red and accessible without an error row', () => {
       render(<AmountInput value="" invalid helper="Available 200 USDC" data-testid={TESTID} />);
 
-      expect(getInput()).toHaveClass('text-red-500', 'placeholder-red-500');
+      expect(getInput()).toHaveClass('text-negative-ink', 'placeholder-red-500');
       expect(getInput()).toHaveAttribute('aria-invalid', 'true');
       expect(screen.queryByTestId('icon')).not.toBeInTheDocument();
       expect(screen.getByText('Available 200 USDC')).toBeInTheDocument();
@@ -127,7 +127,7 @@ describe('AmountInput', () => {
     it('renders red text/placeholder classes when there is an error', () => {
       render(<AmountInput value="10" error="Too much" data-testid={TESTID} />);
       const input = getInput();
-      expect(input).toHaveClass('text-red-500', 'placeholder-red-500');
+      expect(input).toHaveClass('text-negative-ink', 'placeholder-red-500');
       expect(input).not.toHaveClass('text-ink');
     });
 
@@ -135,7 +135,7 @@ describe('AmountInput', () => {
       render(<AmountInput value="10" data-testid={TESTID} />);
       const input = getInput();
       expect(input).toHaveClass('text-ink');
-      expect(input).not.toHaveClass('text-red-500');
+      expect(input).not.toHaveClass('text-negative-ink');
     });
 
     it('renders grey text/placeholder when there is neither value nor error', () => {
@@ -156,7 +156,7 @@ describe('AmountInput', () => {
       render(<AmountInput label="Select Amount" data-testid={TESTID} />);
       const label = screen.getByText('Select Amount');
       expect(label.tagName).toBe('SPAN');
-      expect(label).toHaveClass('font-heading', 'text-2xl', 'font-bold', 'text-gray');
+      expect(label).toHaveClass('font-heading', 'text-2xl', 'font-bold', 'text-muted');
     });
 
     it('renders a ReactNode label as-is (not wrapped in a heading span)', () => {
@@ -176,10 +176,10 @@ describe('AmountInput', () => {
       const icon = screen.getByTestId('icon');
       expect(icon).toHaveAttribute('data-name', 'InformationFill');
       expect(icon).toHaveAttribute('data-size', 'xs');
-      expect(icon).toHaveClass('text-red-500');
+      expect(icon).toHaveClass('text-negative-ink');
 
       const message = screen.getByText('Insufficient balance');
-      expect(message).toHaveClass('text-red-500', 'text-sm');
+      expect(message).toHaveClass('text-negative-ink', 'text-sm');
     });
 
     it('renders the helper row when a helper is provided and there is no error', () => {

@@ -40,7 +40,7 @@ const amount: SendAmountProps = {
 };
 
 it('presents a direct recipient and one editable amount, using the controller review callback once', () => {
-  const onRecipientChange = jest.fn();
+  const onRecipientChange = jest.fn((event: React.ChangeEvent<HTMLTextAreaElement>) => event.target.value);
   const onReview = jest.fn();
   render(
     <CommandSendComposer
@@ -53,7 +53,8 @@ it('presents a direct recipient and one editable amount, using the controller re
   );
   expect(screen.getAllByRole('textbox')).toHaveLength(2);
   fireEvent.change(screen.getByRole('textbox', { name: 'Recipient' }), { target: { value: '0xnew' } });
-  expect(onRecipientChange).toHaveBeenCalledWith('0xnew');
+  expect(onRecipientChange).toHaveBeenCalledTimes(1);
+  expect(onRecipientChange).toHaveReturnedWith('0xnew');
   fireEvent.change(screen.getByRole('textbox', { name: 'Amount' }), { target: { value: '7.123456' } });
   expect(amount.onAmountChange).toHaveBeenCalledWith('7.123456');
   fireEvent.click(screen.getByTestId('command-send-review'));

@@ -30,6 +30,7 @@ import {
   PAGE_NAVIGATIONS,
   PAGE_VISIBILITY,
   PROPOSAL_GUARDS,
+  PROPOSAL_SERVICE_LOAD_PHASES,
   PROPOSAL_STEPS,
   SECURITY_CHANGE_ACTIONS,
   STORAGE_OPERATIONS,
@@ -43,7 +44,18 @@ import {
   DIAGNOSTIC_STEP_OUTCOMES,
   DIAGNOSTIC_STEPS
 } from './diagnostic-log-contract';
+import {
+  PROOF_FRESHNESS_ATTEMPTS,
+  PROOF_FRESHNESS_ERROR_CLASSES,
+  PROOF_FRESHNESS_PHASES,
+  PROOF_FRESHNESS_REASONS,
+  STALE_PROOF_PACES,
+  STALE_PROOF_PHASES,
+  STALE_PROOF_REASONS,
+  STALE_PROOF_REEXECUTIONS
+} from './proof-freshness-diagnostics';
 import { PROOF_WAIT_AVAILABILITIES } from './proof-wait-availability-diagnostics';
+import { PURCHASE_BUILD_REASONS } from './purchase-build-diagnostics';
 import {
   RELAY_CONNECTIVITY,
   RELAY_FAILURE_BUCKETS,
@@ -52,6 +64,12 @@ import {
   RELAY_TRIGGERS,
   RELAY_VISIBILITY
 } from './relay-diagnostics';
+import {
+  CONCURRENT_ACTIVE_TX_STATES,
+  PREFLIGHT_SYNC_ERROR_CLASSES,
+  RECENT_STATE_CONFLICT_STATES,
+  STATE_CONFLICT_KINDS
+} from './state-conflict-diagnostics';
 import {
   PROOF_WINDOW_BUCKETS,
   QUEUE_HIDDEN_BUCKETS,
@@ -63,13 +81,26 @@ import { SUBMIT_ENDPOINTS, SUBMIT_GRPC_STATUSES } from './transaction-failure';
 import {
   FEATURE_UNAVAILABLE_FEATURES,
   FEATURE_UNAVAILABLE_REASONS,
+  CONFIRM_APPROVAL_FAILURE_ORIGINS,
+  EARN_DEPOSIT_SUBMIT_ORIGINS,
+  SWAP_SUBMIT_FAILURE_ORIGINS,
+  FAUCET_FAILURE_PHASES,
   SUBMISSION_FEEDBACK_BRANCHES,
   PENDING_RETRY_REASONS,
   RECIPIENT_VALIDATION_STAGES,
-  BACKUP_NETWORK_FAILURE_STAGES
+  TOKEN_SCALE_PRODUCERS,
+  INVALID_AMOUNT_PRODUCERS,
+  BACKUP_EXPORT_FAILURE_STAGES,
+  BACKUP_NETWORK_FAILURE_STAGES,
+  GUARDIAN_OUTAGE_REASONS
 } from './ui-producer-diagnostics';
 import { USER_ERROR_IDS, USER_ERROR_SURFACES } from './user-visible-error';
-import { EXTENSION_VIEW_COUNTS, SHARED_MEMORY_PROBES } from './wasm-startup';
+import {
+  EXTENSION_VIEW_COUNTS,
+  EXTENSION_VIEW_NAMES,
+  OFFSCREEN_VIEW_STATES,
+  SHARED_MEMORY_PROBES
+} from './wasm-startup';
 
 const crashReportPolicy = (): string => {
   const policy = readFileSync(join(__dirname, '..', '..', '..', 'docs/privacy/index.md'), 'utf8');
@@ -104,7 +135,11 @@ const FIELDS: ReadonlyArray<readonly [string, readonly string[]]> = [
   ['which message it was', USER_ERROR_IDS],
   ['which kind of display showed it', USER_ERROR_SURFACES],
   ['shared memory could still grow', SHARED_MEMORY_PROBES],
+  ['non-shared memory could still grow', SHARED_MEMORY_PROBES],
+  ['smaller shared memory could still grow', SHARED_MEMORY_PROBES],
   ["the App's own pages", EXTENSION_VIEW_COUNTS],
+  ['which extension page was open', EXTENSION_VIEW_NAMES],
+  ['hidden offscreen page was open', OFFSCREEN_VIEW_STATES],
   ['the state the background held for that approval', CONFIRMATION_HANDLER_STATES],
   ['the shape of the id the request carried', CONFIRMATION_REQUEST_SHAPES],
   ['what the background still remembered of recent approvals', CONFIRMATION_REGISTRY_STATES],
@@ -112,6 +147,17 @@ const FIELDS: ReadonlyArray<readonly [string, readonly string[]]> = [
   ['how the approval window was last loaded', PAGE_NAVIGATIONS],
   ['reconnected to the background', ['true', 'false']],
   ['the preparation step that failed', PROPOSAL_STEPS],
+  ['the service-load phase that failed', PROPOSAL_SERVICE_LOAD_PHASES],
+  ['the GameCoin purchase build failure reason', PURCHASE_BUILD_REASONS],
+  ['the proof-freshness check outcome', PROOF_FRESHNESS_REASONS],
+  ['the proof-freshness gate phase', PROOF_FRESHNESS_PHASES],
+  ['the proof-freshness read attempts', PROOF_FRESHNESS_ATTEMPTS],
+  ['the tip-read error class', PROOF_FRESHNESS_ERROR_CLASSES],
+  ['the stale-proof stop reason', STALE_PROOF_REASONS],
+  ['the stale-proof gate phase', STALE_PROOF_PHASES],
+  ['the stale-proof re-executions', STALE_PROOF_REEXECUTIONS],
+  ['the stale-proof prove pace', STALE_PROOF_PACES],
+  ['the preflight-sync error class', PREFLIGHT_SYNC_ERROR_CLASSES],
   ['which check refused it', PROPOSAL_GUARDS],
   ['which security change failed', SECURITY_CHANGE_ACTIONS],
   ['two fixed events', DIAGNOSTIC_LOG_EVENTS],
@@ -202,12 +248,20 @@ it('states the retention of the diagnostic records once, apart from the 90 days 
 it.each([
   ['featureUnavailableFeature', FEATURE_UNAVAILABLE_FEATURES],
   ['featureUnavailableReason', FEATURE_UNAVAILABLE_REASONS],
+  ['confirmApprovalFailureOrigin', CONFIRM_APPROVAL_FAILURE_ORIGINS],
+  ['earnDepositSubmitOrigin', EARN_DEPOSIT_SUBMIT_ORIGINS],
+  ['swapSubmitFailureOrigin', SWAP_SUBMIT_FAILURE_ORIGINS],
+  ['faucetFailurePhase', FAUCET_FAILURE_PHASES],
   ['submissionFeedbackBranch', SUBMISSION_FEEDBACK_BRANCHES],
   ['submissionRejectedEndpoint', SUBMIT_ENDPOINTS],
   ['submissionRejectedStatus', SUBMIT_GRPC_STATUSES],
   ['pendingRetryReason', PENDING_RETRY_REASONS],
   ['recipientValidationStage', RECIPIENT_VALIDATION_STAGES],
-  ['backupNetworkFailureStage', BACKUP_NETWORK_FAILURE_STAGES]
+  ['tokenScaleProducer', TOKEN_SCALE_PRODUCERS],
+  ['invalidAmountProducer', INVALID_AMOUNT_PRODUCERS],
+  ['backupExportFailureStage', BACKUP_EXPORT_FAILURE_STAGES],
+  ['backupNetworkFailureStage', BACKUP_NETWORK_FAILURE_STAGES],
+  ['guardianOutageReason', GUARDIAN_OUTAGE_REASONS]
 ] as const)('documents the exact closed UI producer values for %s', (field, values) => {
   expect(new Set(listedAfter(crashReportPolicy(), field))).toEqual(new Set(values));
 });
@@ -216,7 +270,10 @@ it.each<[string, readonly string[]]>([
   ['submitApproachHidden', QUEUE_HIDDEN_BUCKETS],
   ['proofWindow', PROOF_WINDOW_BUCKETS],
   ['submitHidden', SUBMIT_HIDDEN_ANSWERS],
-  ['submitLeg', SUBMIT_LEG_BUCKETS]
+  ['submitLeg', SUBMIT_LEG_BUCKETS],
+  ['stateConflictKind', STATE_CONFLICT_KINDS],
+  ['concurrentActiveTx', CONCURRENT_ACTIVE_TX_STATES],
+  ['recentStateConflict', RECENT_STATE_CONFLICT_STATES]
 ])('documents the exact closed submit report values for %s', (field, values) => {
   expect(new Set(listedAfter(crashReportPolicy(), field))).toEqual(new Set(values));
 });
@@ -229,10 +286,18 @@ it('sends the closed submit report under names and values the default scrub leav
     'proofWindow',
     'submitHidden',
     'submitLeg',
+    'stateConflictKind',
+    'concurrentActiveTx',
+    'recentStateConflict',
+    'preflightSyncErrorClass',
     ...QUEUE_HIDDEN_BUCKETS,
     ...PROOF_WINDOW_BUCKETS,
     ...SUBMIT_HIDDEN_ANSWERS,
-    ...SUBMIT_LEG_BUCKETS
+    ...SUBMIT_LEG_BUCKETS,
+    ...STATE_CONFLICT_KINDS,
+    ...CONCURRENT_ACTIVE_TX_STATES,
+    ...RECENT_STATE_CONFLICT_STATES,
+    ...PREFLIGHT_SYNC_ERROR_CLASSES
   ];
   expect(sent.filter(text => sensitive.test(text))).toEqual([]);
 });
@@ -254,6 +319,7 @@ it('documents every closed burnFeeFailure value', () => {
       'native_asset_failed',
       'request_build_failed',
       'dry_run_failed',
+      'dry_run_interrupted',
       'result_decode_failed',
       'probe_mismatch',
       'busy_exhausted',

@@ -4,8 +4,17 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { defineChain, encodeAbiParameters, getAddress, isHex, toEventSelector, type Hex } from 'viem';
+import {
+  defineChain,
+  encodeAbiParameters,
+  encodeFunctionData,
+  getAddress,
+  isHex,
+  toEventSelector,
+  type Hex
+} from 'viem';
 
+import { AGGLAYER_BRIDGE_ABI } from '../../../src/lib/agglayer/constant';
 import type { AgglayerDeposit } from '../../../src/lib/agglayer/status';
 import {
   agglayerNightMarkdown,
@@ -22,19 +31,34 @@ import {
 import {
   AgglayerClaimNotSentError,
   AgglayerClaimPendingError,
+  bridgeEthToMiden,
   claimAgglayerOnEthereum,
   SELF_CLAIM_ATTEMPTS,
   shouldBroadcastClaim
 } from './mainnet-bridge-evm';
 
+const mockEstimateContractGas = jest.fn();
 const mockWriteContract = jest.fn();
 const mockWaitForReceipt = jest.fn();
+const mockGetBlock = jest.fn();
+const mockGetChainId = jest.fn();
+const mockGetTransaction = jest.fn();
+const mockGetTransactionCount = jest.fn();
+const mockGetTransactionReceipt = jest.fn();
 
 jest.mock('viem', () => {
   const actual = jest.requireActual<typeof import('viem')>('viem');
   return {
     ...actual,
-    createPublicClient: () => ({ waitForTransactionReceipt: mockWaitForReceipt }),
+    createPublicClient: () => ({
+      estimateContractGas: mockEstimateContractGas,
+      getBlock: mockGetBlock,
+      getChainId: mockGetChainId,
+      getTransaction: mockGetTransaction,
+      getTransactionCount: mockGetTransactionCount,
+      getTransactionReceipt: mockGetTransactionReceipt,
+      waitForTransactionReceipt: mockWaitForReceipt
+    }),
     createWalletClient: () => ({ writeContract: mockWriteContract })
   };
 });
@@ -440,9 +464,9 @@ describe('a broadcast claim whose receipt wait rejects', () => {
   beforeEach(() => {
     mockWriteContract.mockReset();
     mockWaitForReceipt.mockReset();
-    jest.spyOn(globalThis, 'fetch').mockImplementation(
-      async () => new Response(JSON.stringify({ proof: merkleProof() }), { status: 200 })
-    );
+    jest
+      .spyOn(globalThis, 'fetch')
+      .mockImplementation(async () => new Response(JSON.stringify({ proof: merkleProof() }), { status: 200 }));
   });
 
   afterEach(() => {
@@ -502,5 +526,437 @@ describe('a broadcast claim whose receipt wait rejects', () => {
     await expect(claim()).rejects.toBeInstanceOf(AgglayerClaimNotSentError);
     await expect(claim()).rejects.toBeInstanceOf(AgglayerClaimNotSentError);
     expect(mockWriteContract).not.toHaveBeenCalled();
+  });
+});
+
+describe('AggLayer nightly deposit', () => {
+  const zero = '0x0000000000000000000000000000000000000000';
+  const sender = '0x19E7E376E7C213B7E7e7e46cc70A5dD086DAff2A';
+  const wei = 1_000_000_000_000n;
+  const recordMined = jest.fn();
+  const recordDeadlineExpired = jest.fn<void, []>();
+  const chain = defineChain({
+    id: 1,
+    name: 'Ethereum',
+    nativeCurrency: { name: 'Ether', symbol: 'ETH', decimals: 18 },
+    rpcUrls: { default: { http: ['http://127.0.0.1:8545'] } }
+  });
+
+  const deposit = (
+    onVerifiedRevert?: ReturnType<typeof jest.fn>,
+    verifiedRevertDeadlineAtMs?: number,
+    latestDepositAtMs = Date.now() + 60_000
+  ) => {
+    const options = {
+      key: `0x${'11'.repeat(32)}` as const,
+      chain,
+      rpcUrl: 'http://127.0.0.1:8545',
+      bridge: getAddress(BRIDGE),
+      rollupId: 30,
+      midenAddress: 'fixture',
+      wei,
+      latestDepositAtMs,
+      verifiedRevertDeadlineAtMs,
+      onMined: recordMined,
+      onDepositDeadlineExpired: recordDeadlineExpired,
+      ...(onVerifiedRevert && { onVerifiedRevert })
+    };
+    return bridgeEthToMiden(options);
+  };
+
+  const blockHash = `0x${'12'.repeat(32)}` as const;
+  const blockNumber = 22_000_000n;
+  const canonicalBlock = { number: blockNumber, hash: blockHash, transactions: [CLAIM] };
+  const parentBlock = { number: blockNumber + 1n, hash: `0x${'34'.repeat(32)}` as const, parentHash: blockHash };
+  const finalizedBlock = {
+    number: blockNumber + 2n,
+    hash: `0x${'56'.repeat(32)}` as const,
+    parentHash: parentBlock.hash
+  };
+  const originalDeposit = {
+    hash: CLAIM,
+    blockHash,
+    blockNumber,
+    transactionIndex: 0,
+    from: sender,
+    to: getAddress(BRIDGE),
+    chainId: 1,
+    nonce: 42,
+    type: 'eip1559',
+    gas: 236_737n,
+    maxFeePerGas: 2_000_000_000n,
+    maxPriorityFeePerGas: 100_000_000n,
+    value: wei,
+    input: encodeFunctionData({
+      abi: AGGLAYER_BRIDGE_ABI,
+      functionName: 'bridgeAsset',
+      args: [30, zero, wei, zero, true, '0x']
+    })
+  };
+  const revertedReceipt = {
+    status: 'reverted',
+    transactionHash: CLAIM,
+    blockHash,
+    blockNumber,
+    transactionIndex: 0,
+    from: sender,
+    to: getAddress(BRIDGE),
+    gasUsed: 211_000n,
+    effectiveGasPrice: 1_000_000_000n,
+    logs: []
+  };
+
+  function returnedRevert(receipt = revertedReceipt) {
+    mockWaitForReceipt.mockResolvedValue(receipt);
+    mockGetTransactionReceipt.mockResolvedValue(receipt);
+  }
+
+  beforeEach(() => {
+    mockEstimateContractGas.mockReset().mockResolvedValue(189_389n);
+    mockWriteContract.mockReset().mockResolvedValue(CLAIM);
+    mockWaitForReceipt.mockReset().mockResolvedValue({ transactionHash: CLAIM, status: 'success' });
+    mockGetChainId.mockReset().mockResolvedValue(1);
+    mockGetTransactionCount.mockReset().mockResolvedValue(originalDeposit.nonce);
+    mockGetTransaction.mockReset().mockResolvedValue(originalDeposit);
+    mockGetTransactionReceipt.mockReset().mockResolvedValue(revertedReceipt);
+    mockGetBlock
+      .mockReset()
+      .mockImplementation(async ({ blockTag, blockHash: requestedHash }) =>
+        blockTag === 'finalized' ? finalizedBlock : requestedHash === parentBlock.hash ? parentBlock : canonicalBlock
+      );
+    recordMined.mockReset();
+    recordDeadlineExpired.mockReset();
+  });
+
+  it('estimates the exact deposit and sends it with rounded-up gas headroom', async () => {
+    const onVerifiedRevert = jest.fn();
+    await expect(deposit(onVerifiedRevert)).resolves.toBe(CLAIM);
+    expect(mockEstimateContractGas).toHaveBeenCalledTimes(1);
+    const request = mockEstimateContractGas.mock.calls[0]?.[0];
+    expect(request).toMatchObject({
+      account: expect.objectContaining({ address: sender }),
+      address: getAddress(BRIDGE),
+      functionName: 'bridgeAsset',
+      args: [30, zero, wei, zero, true, '0x'],
+      value: wei
+    });
+    expect(mockWriteContract).toHaveBeenCalledTimes(1);
+    expect(mockWriteContract).toHaveBeenCalledWith({ ...request, gas: 236_737n });
+    expect(mockWaitForReceipt).toHaveBeenCalledWith({ hash: CLAIM });
+    expect(recordMined.mock.calls).toEqual([[CLAIM]]);
+    expect(onVerifiedRevert).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { timing: 'the deadline has already passed', start: 2_001, afterEstimate: 2_001 },
+    { timing: 'gas estimation reaches the deadline', start: 1_999, afterEstimate: 2_000 }
+  ])('sends no AggLayer deposit when $timing', async ({ start, afterEstimate }) => {
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(start);
+    try {
+      mockEstimateContractGas.mockImplementationOnce(async () => {
+        clock.mockReturnValue(afterEstimate);
+        return 189_389n;
+      });
+      const result = await deposit(undefined, undefined, 2_000).catch((error: unknown) => error);
+      expect(mockWriteContract.mock.calls).toHaveLength(0);
+      expect(mockWaitForReceipt).not.toHaveBeenCalled();
+      expect(recordMined).not.toHaveBeenCalled();
+      expect(result).toBeInstanceOf(Error);
+      expect(recordDeadlineExpired).toHaveBeenCalledTimes(1);
+      expect(mockEstimateContractGas).toHaveBeenCalledTimes(1);
+      expect(recordDeadlineExpired.mock.invocationCallOrder[0]).toBeGreaterThan(
+        mockEstimateContractGas.mock.invocationCallOrder[0] ?? Infinity
+      );
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it('sends one AggLayer deposit while the deadline is still open', async () => {
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(1_999);
+    try {
+      await expect(deposit(undefined, undefined, 2_000)).resolves.toBe(CLAIM);
+      expect(mockWriteContract).toHaveBeenCalledTimes(1);
+      expect(recordDeadlineExpired).not.toHaveBeenCalled();
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it('does not record an expired deadline when the cutoff itself is invalid', async () => {
+    await expect(deposit(undefined, undefined, Number.NaN)).rejects.toThrow();
+    expect(mockWriteContract).not.toHaveBeenCalled();
+    expect(recordDeadlineExpired).not.toHaveBeenCalled();
+  });
+
+  it('accepts a padded gas limit equal to the reserved gas', async () => {
+    mockEstimateContractGas.mockResolvedValue(480_000n);
+    await expect(deposit()).resolves.toBe(CLAIM);
+    expect(mockWriteContract).toHaveBeenCalledWith(expect.objectContaining({ gas: 600_000n }));
+  });
+
+  it('refuses a deposit when the padded gas would exceed the reserve', async () => {
+    mockEstimateContractGas.mockResolvedValue(480_001n);
+    await expect(deposit()).rejects.toThrow('AggLayer deposit gas exceeds the nightly reserve');
+    expect(mockWriteContract).not.toHaveBeenCalled();
+    expect(mockWaitForReceipt).not.toHaveBeenCalled();
+  });
+
+  it('refuses a nonpositive estimate', async () => {
+    mockEstimateContractGas.mockResolvedValue(0n);
+    await expect(deposit()).rejects.toThrow('AggLayer deposit gas estimate is invalid');
+    expect(mockWriteContract).not.toHaveBeenCalled();
+  });
+
+  it('refuses a deposit when gas estimation fails and keeps RPC details private', async () => {
+    mockEstimateContractGas.mockRejectedValue(new Error('private RPC details'));
+    await expect(deposit(undefined, undefined, Date.now() - 1)).rejects.toThrow(
+      /^Could not estimate gas for the AggLayer deposit$/
+    );
+    expect(mockWriteContract).not.toHaveBeenCalled();
+    expect(recordDeadlineExpired).not.toHaveBeenCalled();
+  });
+
+  it('rejects a mined revert before returning a deposit hash', async () => {
+    mockWaitForReceipt.mockResolvedValue({ transactionHash: CLAIM, status: 'reverted' });
+    await expect(deposit()).rejects.toThrow(/^AggLayer deposit reverted on Ethereum$/);
+    expect(mockWaitForReceipt).toHaveBeenCalledWith({ hash: CLAIM });
+  });
+
+  it('keeps RPC details private when the deposit broadcast fails', async () => {
+    mockWriteContract.mockRejectedValue(new Error('private RPC details'));
+    await expect(deposit()).rejects.toThrow(/^Could not submit the AggLayer deposit$/);
+    expect(mockWaitForReceipt).not.toHaveBeenCalled();
+    expect(recordDeadlineExpired).not.toHaveBeenCalled();
+  });
+
+  it('records the original hash for a mined revert before rejecting', async () => {
+    mockWaitForReceipt.mockResolvedValue({ transactionHash: CLAIM, status: 'reverted' });
+    await expect(deposit()).rejects.toThrow(/^AggLayer deposit reverted on Ethereum$/);
+    expect(recordMined).toHaveBeenCalledTimes(1);
+    expect(recordMined).toHaveBeenCalledWith(CLAIM);
+    expect(recordMined.mock.invocationCallOrder[0]).toBeGreaterThan(
+      mockWaitForReceipt.mock.invocationCallOrder[0] ?? 0
+    );
+  });
+
+  it('records a finalized original deposit revert exactly once and still rejects', async () => {
+    returnedRevert();
+    const onVerifiedRevert = jest.fn();
+
+    await expect(deposit(onVerifiedRevert)).rejects.toThrow(/^AggLayer deposit reverted on Ethereum$/);
+
+    expect(onVerifiedRevert).toHaveBeenCalledTimes(1);
+    expect(onVerifiedRevert).toHaveBeenCalledWith({
+      hash: CLAIM,
+      feeWei: revertedReceipt.gasUsed * revertedReceipt.effectiveGasPrice
+    });
+    expect(mockWriteContract).toHaveBeenCalledTimes(1);
+  });
+
+  it('holds a reverted deposit when the finalized head does not descend from its reported block', async () => {
+    const otherBlockHash = `0x${'78'.repeat(32)}` as const;
+    returnedRevert();
+    mockGetBlock.mockImplementation(async ({ blockTag, blockHash: requestedHash }) => {
+      if (blockTag === 'finalized') return finalizedBlock;
+      if (requestedHash === parentBlock.hash) return { ...parentBlock, parentHash: otherBlockHash };
+      if (requestedHash === otherBlockHash) return { ...canonicalBlock, hash: otherBlockHash };
+      return canonicalBlock;
+    });
+    const onVerifiedRevert = jest.fn();
+
+    await expect(deposit(onVerifiedRevert)).rejects.toThrow(/^AggLayer deposit reverted on Ethereum$/);
+
+    expect(onVerifiedRevert).not.toHaveBeenCalled();
+    expect(mockWriteContract).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps a revert unresolved when its block exceeds the finalized ancestry search limit', async () => {
+    returnedRevert();
+    mockGetBlock.mockResolvedValue({ ...finalizedBlock, number: blockNumber + 129n });
+    const onVerifiedRevert = jest.fn();
+
+    await expect(deposit(onVerifiedRevert)).rejects.toThrow(/^AggLayer deposit reverted on Ethereum$/);
+
+    expect(mockGetBlock.mock.calls).toEqual([[{ blockTag: 'finalized' }]]);
+    expect(onVerifiedRevert).not.toHaveBeenCalled();
+    expect(mockWriteContract).toHaveBeenCalledTimes(1);
+  });
+
+  it('waits for finality within the proof deadline without another deposit write', async () => {
+    jest.useFakeTimers();
+    try {
+      returnedRevert();
+      mockGetBlock.mockResolvedValueOnce({ number: blockNumber - 1n });
+      const onVerifiedRevert = jest.fn();
+      const failure = expect(deposit(onVerifiedRevert, Date.now() + 30_000)).rejects.toThrow(
+        /^AggLayer deposit reverted on Ethereum$/
+      );
+
+      await jest.advanceTimersByTimeAsync(1);
+      expect(onVerifiedRevert).not.toHaveBeenCalled();
+      await jest.advanceTimersByTimeAsync(10_000);
+      await failure;
+
+      expect(onVerifiedRevert).toHaveBeenCalledTimes(1);
+      expect(mockWriteContract).toHaveBeenCalledTimes(1);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('retries a failed parent block read from a fresh finalized head without another deposit write', async () => {
+    jest.useFakeTimers();
+    try {
+      returnedRevert();
+      mockGetBlock.mockResolvedValueOnce(finalizedBlock).mockRejectedValueOnce(new Error('temporary RPC failure'));
+      const onVerifiedRevert = jest.fn();
+      const failure = expect(deposit(onVerifiedRevert, Date.now() + 30_000)).rejects.toThrow(
+        /^AggLayer deposit reverted on Ethereum$/
+      );
+
+      await jest.advanceTimersByTimeAsync(0);
+      expect(mockGetBlock.mock.calls).toEqual([[{ blockTag: 'finalized' }], [{ blockHash: parentBlock.hash }]]);
+      expect(onVerifiedRevert).not.toHaveBeenCalled();
+
+      await jest.advanceTimersByTimeAsync(10_000);
+      await failure;
+
+      expect(onVerifiedRevert.mock.calls).toEqual([
+        [{ hash: CLAIM, feeWei: revertedReceipt.gasUsed * revertedReceipt.effectiveGasPrice }]
+      ]);
+      expect(mockGetBlock.mock.calls.slice(2)).toEqual([
+        [{ blockTag: 'finalized' }],
+        [{ blockHash: parentBlock.hash }],
+        [{ blockHash }]
+      ]);
+      expect(mockWriteContract).toHaveBeenCalledTimes(1);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('keeps a deposit revert unresolved when its proof deadline expires', async () => {
+    jest.useFakeTimers();
+    try {
+      returnedRevert();
+      mockGetBlock.mockResolvedValue({ number: blockNumber - 1n });
+      const onVerifiedRevert = jest.fn();
+      const failure = expect(deposit(onVerifiedRevert, Date.now() + 1_000)).rejects.toThrow(
+        /^AggLayer deposit reverted on Ethereum$/
+      );
+
+      await jest.advanceTimersByTimeAsync(1_000);
+      await failure;
+
+      expect(onVerifiedRevert).not.toHaveBeenCalled();
+      expect(mockWriteContract).toHaveBeenCalledTimes(1);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it.each([
+    [
+      'an unfinalized block',
+      () =>
+        mockGetBlock.mockImplementation(async ({ blockTag }) =>
+          blockTag === 'finalized' ? { number: blockNumber - 1n } : canonicalBlock
+        )
+    ],
+    [
+      'a noncanonical block',
+      () =>
+        mockGetBlock.mockImplementation(async ({ blockTag, blockHash: requestedHash }) =>
+          blockTag === 'finalized'
+            ? finalizedBlock
+            : requestedHash === parentBlock.hash
+              ? parentBlock
+              : { ...canonicalBlock, hash: CLAIM }
+        )
+    ],
+    [
+      'a discontinuous finalized block height',
+      () =>
+        mockGetBlock.mockImplementation(async ({ blockTag, blockHash: requestedHash }) =>
+          blockTag === 'finalized'
+            ? finalizedBlock
+            : requestedHash === parentBlock.hash
+              ? { ...parentBlock, number: blockNumber }
+              : canonicalBlock
+        )
+    ],
+    ['an Ethereum chain mismatch', () => mockGetChainId.mockResolvedValue(8453)],
+    [
+      'a wrong sender',
+      () => {
+        mockGetTransaction.mockResolvedValue({ ...originalDeposit, from: ME });
+        returnedRevert({ ...revertedReceipt, from: ME });
+      }
+    ],
+    [
+      'a wrong bridge',
+      () => {
+        mockGetTransaction.mockResolvedValue({ ...originalDeposit, to: ME });
+        returnedRevert({ ...revertedReceipt, to: ME });
+      }
+    ],
+    [
+      'a wrong recipient in the calldata',
+      () =>
+        mockGetTransaction.mockResolvedValue({
+          ...originalDeposit,
+          input: encodeFunctionData({
+            abi: AGGLAYER_BRIDGE_ABI,
+            functionName: 'bridgeAsset',
+            args: [30, ME, wei, zero, true, '0x']
+          })
+        })
+    ],
+    ['a wrong value', () => mockGetTransaction.mockResolvedValue({ ...originalDeposit, value: wei + 1n })],
+    ['an oversized gas charge', () => returnedRevert({ ...revertedReceipt, gasUsed: originalDeposit.gas + 1n })],
+    [
+      'a gas price above the cap',
+      () => returnedRevert({ ...revertedReceipt, effectiveGasPrice: originalDeposit.maxFeePerGas + 1n })
+    ]
+  ])('cannot record a verified revert with %s', async (_reason, invalidateEvidence) => {
+    returnedRevert();
+    invalidateEvidence();
+    const onVerifiedRevert = jest.fn();
+
+    await expect(deposit(onVerifiedRevert)).rejects.toThrow();
+
+    expect(onVerifiedRevert).not.toHaveBeenCalled();
+    expect(mockWriteContract).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['success', 'reverted'])(
+    'rejects a replacement receipt with %s status without recording the submitted hash',
+    async status => {
+      mockWaitForReceipt.mockResolvedValue({ transactionHash: `0x${'22'.repeat(32)}`, status });
+      const onVerifiedRevert = jest.fn();
+      await expect(deposit(onVerifiedRevert)).rejects.toThrow(/^Could not confirm the AggLayer deposit on Ethereum$/);
+      expect(recordMined).not.toHaveBeenCalled();
+      expect(onVerifiedRevert).not.toHaveBeenCalled();
+      expect(mockWriteContract).toHaveBeenCalledTimes(1);
+    }
+  );
+
+  it('keeps RPC details private when the deposit receipt cannot be read', async () => {
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(1_999);
+    try {
+      mockWaitForReceipt.mockImplementationOnce(async () => {
+        clock.mockReturnValue(2_000);
+        throw new Error('private RPC details');
+      });
+      await expect(deposit(undefined, undefined, 2_000)).rejects.toThrow(
+        /^Could not confirm the AggLayer deposit on Ethereum$/
+      );
+      expect(mockWriteContract).toHaveBeenCalledTimes(1);
+      expect(recordMined).not.toHaveBeenCalled();
+      expect(recordDeadlineExpired).not.toHaveBeenCalled();
+    } finally {
+      clock.mockRestore();
+    }
   });
 });

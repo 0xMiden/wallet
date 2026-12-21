@@ -1,8 +1,12 @@
+import { getMessage } from 'lib/i18n/core';
+import type { IConsumeClaimPacketLink } from 'lib/miden/claim-links/types';
+import { paymentTracking } from 'lib/one-click/testing/payment-tracking';
 import { snapshotPendingRetry } from 'lib/telemetry/ui-producer-diagnostics';
 
 import {
   PROOF_FRESHNESS_UNKNOWN_ERROR,
   STALE_PROOF_ERROR,
+  TRANSACTION_ENGINE_RECOVERED_PRE_WRITE_ERROR,
   TRANSACTION_FORCE_CANCELLED_ERROR,
   TRANSACTION_INTERRUPTED_ERROR,
   TRANSACTION_INTERRUPTED_ON_STARTUP,
@@ -10,7 +14,13 @@ import {
   TRANSACTION_STUCK_ERROR,
   USER_CANCELLED_TRANSACTION_REASON
 } from './constants';
-import { noteDeliveryWriteCount } from './helper';
+import {
+  markAttemptPreSubmitEnd,
+  noteDeliveryWriteCount,
+  pinGuardianCrossing,
+  recordSubmitCrossing,
+  retractSubmitCrossing
+} from './helper';
 import { __resetNoteDeliverySweepForTests, MAX_RELAY_ATTEMPTS, sweepNoteDeliveries } from './note-delivery-sweep';
 import {
   RETRY_REFUSAL_COPY,
@@ -124,6 +134,43 @@ beforeEach(() => {
   jest.clearAllMocks();
   // Default: node can't confirm the tx landed, so requeue proceeds as before.
   mockVerifySendLanded.mockResolvedValue('unknown');
+});
+
+describe('Red Packet retry', () => {
+  const claim: IConsumeClaimPacketLink = {
+    packId: 'recorded-packet',
+    slotIndex: 0,
+    noteId: 'recorded-note',
+    faucetId: 'recorded-faucet',
+    amount: '100',
+    senderAccountId: 'recorded-sender',
+    serialHex: '0x01',
+    digestHex: '0x02',
+    tag: 1,
+    createdAtBlock: 10,
+    reclaimHeight: 200
+  };
+
+  it('keeps a failed recipient claim terminal when Retry cannot restore its secret', async () => {
+    const row = failedRow({ type: 'consume', extraInputs: { claimPacketClaim: claim } });
+    wireRow(row);
+
+    await expect(requeueFailedTransaction(row.id)).rejects.toThrow(getMessage('redPacketsSecretUnavailable'));
+    expect(row.status).toBe(ITransactionStatus.Failed);
+    expect(row.queuedSeq).toBe(1);
+  });
+
+  const reclaim = { ...claim, isReclaim: true };
+  it.each([
+    { format: 'single', extraInputs: { claimPacketClaim: reclaim } },
+    { format: 'batch', extraInputs: { claimPacketReclaimSlots: [reclaim] } }
+  ])('still requeues a failed sender reclaim without a recipient secret ($format)', async ({ extraInputs }) => {
+    const row = failedRow({ type: 'consume', extraInputs });
+    wireRow(row);
+
+    await requeueFailedTransaction(row.id);
+    expect(row.status).toBe(ITransactionStatus.Queued);
+  });
 });
 
 /** Retry on a row that may have submitted: refused first, then requeued on the acknowledgement it names. */
@@ -458,6 +505,36 @@ describe('requeueFailedTransaction - ambiguous post-submit failures are not repl
     });
   });
 
+  describe('a send that failed on a confirmed pre-submit kill (#2325)', () => {
+    const killedPreSubmitSend = (overrides: Partial<ITransaction & { preSubmitKill?: true }> = {}) =>
+      failedRow({
+        type: 'send',
+        stage: 'proving',
+        transactionId: undefined,
+        error: TRANSACTION_ENGINE_RECOVERED_PRE_WRITE_ERROR,
+        preSubmitKill: true,
+        ...overrides
+      } as Partial<ITransaction>);
+
+    it('requeues with no acknowledgement and clears preSubmitKill', async () => {
+      const row = killedPreSubmitSend({ requestBytes: new Uint8Array([9, 9]) });
+      wireRow(row);
+      await requeueFailedTransaction('tx-1');
+      expect(row.status).toBe(ITransactionStatus.Queued);
+      expect(row.requestBytes).toBeUndefined();
+      expect((row as ITransaction & { preSubmitKill?: true }).preSubmitKill).toBeUndefined();
+    });
+
+    it('still refuses when an unresolved submitEvidence entry remains alongside preSubmitKill', async () => {
+      const row = killedPreSubmitSend({
+        submitEvidence: [{ attemptId: 'a0', capturedAt: 900, source: 'stage' }]
+      });
+      wireRow(row);
+      await expect(requeueFailedTransaction('tx-1')).rejects.toThrow(UnverifiableSendRetryError);
+      expect(row.status).toBe(ITransactionStatus.Failed);
+    });
+  });
+
   // Where the refusal lives, and why it moved. It used to be the PREDICATE, so
   // the Retry button simply never rendered for one of these rows. That is a dead
   // end: nothing on the row ever changes, so the button never comes back, and a
@@ -600,6 +677,18 @@ describe('requeueFailedTransaction - ambiguous post-submit failures are not repl
     ).toBe(true);
   });
 
+  it('refuses to requeue a legacy send row carrying outbound NEAR Intents tracking', async () => {
+    const legacyNearIntents = failedRow({
+      type: 'send',
+      extraInputs: { oneClick: paymentTracking({ direction: 'miden-to-evm' }) }
+    });
+    wireRow(legacyNearIntents);
+
+    const refusal = await requeueFailedTransaction('tx-1').catch(error => error);
+    expect(refusal).toBeInstanceOf(Error);
+    expect(snapshotPendingRetry(refusal)).toBe('not_retryable');
+  });
+
   it('refuses at the model layer even when a transactionId exists but the node has no record', async () => {
     // The affordance IS shown for a row that carries an id (the node check can
     // still reconcile it to Completed), so the resubmit path needs its own
@@ -690,6 +779,27 @@ describe('requeueFailedTransaction - a pinned-bytes send, swap or bridge send th
     }
   );
 
+  it('clears requestBytes and keeps mayHaveSubmitted unset when an offscreen recallable send ends unsent at sending or submitting (#2325)', async () => {
+    for (const stage of ['sending', 'submitting'] as const) {
+      for (const error of [STALE_PROOF_ERROR, PROOF_FRESHNESS_UNKNOWN_ERROR]) {
+        const row = pinned({
+          type: 'send',
+          stage,
+          error,
+          mayHaveSubmitted: undefined,
+          submitEvidence: [{ attemptId: 'a1', capturedAt: 1000, source: 'pin', raisedFlag: true, preSubmitEnd: true }]
+        });
+        wireRow(row);
+
+        await requeueFailedTransaction('tx-1');
+
+        expect(row.status).toBe(ITransactionStatus.Queued);
+        expect(row.requestBytes).toBeUndefined();
+        expect(row.mayHaveSubmitted).toBeUndefined();
+      }
+    }
+  });
+
   it('a consume and a nullifier-listing execute still requeue with no refusal', async () => {
     const consume = failedRow({ type: 'consume' });
     wireRow(consume);
@@ -772,6 +882,34 @@ describe('isRequeueableTransaction', () => {
     }
   });
 
+  it('excludes a legacy send row carrying outbound NEAR Intents tracking, Failed or Unconfirmed', () => {
+    const oneClick = paymentTracking({ direction: 'miden-to-evm' });
+    for (const status of [ITransactionStatus.Failed, ITransactionStatus.Unconfirmed]) {
+      expect(isRequeueableTransaction({ status, type: 'send', extraInputs: { oneClick } })).toBe(false);
+    }
+  });
+
+  it('excludes a market deposit bridged-send row, Failed or Unconfirmed, even on USDCx CCTP', () => {
+    const marketDeposit = {
+      venue: 'perps' as const,
+      transferId: 'perps-cctp-dep-1',
+      burnerIndex: 0,
+      burnerAddress: '0x1111111111111111111111111111111111111111',
+      rail: 'usdcx-cctp' as const,
+      amountUsd: '50'
+    };
+    for (const status of [ITransactionStatus.Failed, ITransactionStatus.Unconfirmed]) {
+      expect(
+        isRequeueableTransaction({
+          status,
+          type: 'bridged-send',
+          bridgeProvider: 'usdcx',
+          extraInputs: { provider: 'usdcx', marketDeposit }
+        })
+      ).toBe(false);
+    }
+  });
+
   it('keeps an Agglayer (Slow) bridged-send retryable', () => {
     // Agglayer rows carry a pre-built, self-contained B2AGG `requestBytes`, so a
     // replay re-runs the same request and is meaningful.
@@ -812,6 +950,21 @@ describe('requeueFailedTransaction - imported rows', () => {
 });
 
 describe('requeueFailedTransaction', () => {
+  // The queue's order moves to the retry, but the time the row was first queued stays: a claim's first queue time is
+  // when its note was first claimed, which the USDCx deposit pairing orders notes by.
+  it('keeps the first queue time of a row across every retry', async () => {
+    const row = failedRow({ type: 'consume' });
+    wireRow(row);
+
+    await requeueFailedTransaction('tx-1');
+    expect(row.firstInitiatedAt).toBe(1000);
+    expect(row.initiatedAt).toBeGreaterThan(1000);
+
+    Object.assign(row, { status: ITransactionStatus.Failed, initiatedAt: 5000 });
+    await requeueFailedTransaction('tx-1');
+    expect(row.firstInitiatedAt).toBe(1000);
+  });
+
   it('resets the row to Queued and clears every failure/backoff field', async () => {
     // `execute` rather than the default `send`: this asserts the field clearing on
     // a row that DID execute, and only the rebuilt-request types (send/swap) are
@@ -1174,4 +1327,93 @@ it('retains the actual missing-row refusal without replacing its Error or adding
   expect(error).toBeInstanceOf(Error);
   expect(snapshotPendingRetry(error)).toBe('row_missing');
   expect(first).toHaveBeenCalledTimes(1);
+});
+
+describe('requeueFailedTransaction - C-7 raisedFlag ownership across retries (F11)', () => {
+  it('strips stale raisedFlag when proven requeue clears mayHaveSubmitted so a retried attempt can retract pre-submit', async () => {
+    const row = failedRow({
+      id: 'tx-1',
+      type: 'send',
+      stage: 'proving',
+      attemptId: 'a0',
+      error: 'Something broke',
+      mayHaveSubmitted: true,
+      neverCommittedAt: 1000,
+      requestBytes: new Uint8Array([1, 2, 3]),
+      submitEvidence: [
+        {
+          attemptId: 'a0',
+          capturedAt: 950,
+          source: 'pin',
+          guardianProposalNonce: 1,
+          verdict: 'never-committed',
+          raisedFlag: true
+        }
+      ]
+    });
+    wireRow(row);
+
+    await requeueFailedTransaction('tx-1');
+    expect(row.mayHaveSubmitted).toBeUndefined();
+    expect(row.submitEvidence?.[0]).not.toHaveProperty('raisedFlag');
+    expect(row.submitEvidence?.[0]).toMatchObject({ attemptId: 'a0', verdict: 'never-committed' });
+
+    row.status = ITransactionStatus.GeneratingTransaction;
+    row.attemptId = 'a1';
+    await pinGuardianCrossing('tx-1', { attemptId: 'a1', fromExecute: false, guardianProposalNonce: 2 });
+    expect(row.mayHaveSubmitted).toBe(true);
+
+    await markAttemptPreSubmitEnd('tx-1', 'a1');
+    await retractSubmitCrossing('tx-1', 'a1', 'proving');
+    expect(row.mayHaveSubmitted).toBeUndefined();
+
+    row.status = ITransactionStatus.Failed;
+    row.error = STALE_PROOF_ERROR;
+    row.stage = 'proving';
+
+    await expect(requeueFailedTransaction('tx-1')).resolves.toBeUndefined();
+    expect(row.status).toBe(ITransactionStatus.Queued);
+  });
+
+  it('strips stale raisedFlag on acknowledged plain-send requeue while preserving prior evidence fields', async () => {
+    const row = failedRow({
+      id: 'tx-1',
+      type: 'send',
+      stage: 'sending',
+      attemptId: 'a0',
+      error: 'Network timeout',
+      mayHaveSubmitted: true,
+      requestBytes: undefined,
+      submitEvidence: [
+        {
+          attemptId: 'a0',
+          capturedAt: 950,
+          source: 'stage',
+          transactionId: '0x01',
+          endedBy: 'out-of-band',
+          endedAt: 980,
+          raisedFlag: true
+        }
+      ]
+    });
+    wireRow(row);
+
+    await requeueFailedTransaction('tx-1', { acknowledged: { attemptId: 'a0' } });
+    expect(row.mayHaveSubmitted).toBeUndefined();
+    expect(row.submitEvidence?.[0]).not.toHaveProperty('raisedFlag');
+    expect(row.submitEvidence?.[0]).toMatchObject({
+      attemptId: 'a0',
+      transactionId: '0x01',
+      endedBy: 'out-of-band',
+      endedAt: 980
+    });
+
+    row.status = ITransactionStatus.GeneratingTransaction;
+    row.attemptId = 'a1';
+    await recordSubmitCrossing('tx-1', undefined, { attemptId: 'a1', fromExecute: false });
+    expect(row.mayHaveSubmitted).toBe(true);
+
+    await markAttemptPreSubmitEnd('tx-1', 'a1');
+    expect(row.mayHaveSubmitted).toBeUndefined();
+  });
 });

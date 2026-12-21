@@ -1,14 +1,33 @@
 import { compareAccountIds } from 'lib/miden/activity/utils';
 import type { BalanceRequirement } from 'lib/miden/balance-snapshot';
 import { ITransactionStatus, type IConsumedNote, type ITransaction, type ITransactionType } from 'lib/miden/db/types';
+import { isUsdcxPayoutConfirmed } from 'lib/usdcx/destination-status';
 
-import { BADGE_IDS, type BadgeId } from './types';
+import {
+  BADGE_BRIDGE_PROVIDERS,
+  BADGE_IDS,
+  normalizeWitnessTxIds,
+  type BadgeBridgeProvider,
+  type BadgeId,
+  type BadgeWitness
+} from './types';
 
 export interface BadgeCandidate {
   badge: BadgeId;
   transactionIds: string[];
   balances?: BalanceRequirement[];
   swap?: { orderId: string; offeredFaucetId: string; requestedFaucetId: string };
+  bridgeProvider?: BadgeBridgeProvider;
+}
+
+export function witnessFromCandidate(candidate: BadgeCandidate, verifiedAt: number = Date.now()): BadgeWitness | null {
+  const transactionIds = normalizeWitnessTxIds(candidate.transactionIds);
+  if (!transactionIds.length) return null;
+  const witness: BadgeWitness = { transactionIds };
+  if (candidate.swap) witness.swap = { ...candidate.swap };
+  if (candidate.bridgeProvider) witness.bridgeProvider = candidate.bridgeProvider;
+  if (Number.isSafeInteger(verifiedAt) && verifiedAt > 0) witness.verifiedAt = verifiedAt;
+  return witness;
 }
 
 /** The row types each badge's evidence is built from; a badge with none has no reliable signal yet and never issues. */
@@ -18,7 +37,7 @@ export const BADGE_EVIDENCE_TYPES: Readonly<Record<BadgeId, readonly ITransactio
   'first-send': ['send'],
   'first-swap': ['swap', 'consume'],
   'recovery-checked': [],
-  'miniapp-explorer': []
+  'miniapp-explorer': ['bridged-send']
 };
 export const ISSUABLE_BADGES: readonly BadgeId[] = BADGE_IDS.filter(badge => BADGE_EVIDENCE_TYPES[badge].length > 0);
 export const evidenceTypes = (badges: readonly BadgeId[]): ITransactionType[] => [
@@ -103,6 +122,26 @@ function consumedBalance(row: ITransaction, faucetId: string): BalanceRequiremen
   return { accountId: row.accountId, faucetId, minimumNonce: String(BigInt(nonce) + 1n) };
 }
 
+/** Return whether a `bridged-send` Shield funding row has confirmed downstream bridge delivery. */
+export function hasDeliveredShieldFunding(row: ITransaction): boolean {
+  if (row.type !== 'bridged-send' || !positive(row.amount)) return false;
+  const extra = row.extraInputs;
+  if (extra?.shieldFunding !== true) return false;
+  if (extra.claimStatus === 'failed' || extra.epochStatus === 'failed') return false;
+  switch (extra.provider) {
+    case 'near-intents':
+      return extra.oneClick?.phase === 'delivered';
+    case 'usdcx':
+      return isUsdcxPayoutConfirmed(extra.usdcxBurn) && extra.usdcxBurn?.withdrawal?.status !== 'expired';
+    case 'epoch':
+      return extra.epochStatus === 'confirmed';
+    case 'agglayer':
+      return extra.claimStatus === 'claimed';
+    default:
+      return false;
+  }
+}
+
 /**
  * Candidate selection is deliberately weaker than issuance: every named chain transaction must
  * still be confirmed by the synced SDK record. Missing provenance never means Mainnet.
@@ -155,10 +194,9 @@ export function badgeCandidates(
     ) {
       const deposited = row.amount;
       const noteId: unknown = row.extraInputs.midenNoteId;
-      const provider: unknown = row.extraInputs.provider;
+      const provider = BADGE_BRIDGE_PROVIDERS.find(item => item === row.extraInputs?.provider);
       const faucetId = row.faucetId;
-      if (typeof noteId !== 'string' || !faucetId || !['epoch', 'agglayer', 'usdcx'].includes(String(provider)))
-        continue;
+      if (typeof noteId !== 'string' || !faucetId || !provider) continue;
       const depositNote = noteKey(noteId);
       const claim = claimsByTransaction.get(transactionId)?.find(
         other =>
@@ -169,7 +207,17 @@ export function badgeCandidates(
             ?.some(note => compareAccountIds(note.faucetId, faucetId) && note.amount === row.amount)
       );
       const balance = claim ? consumedBalance(claim, faucetId) : undefined;
-      if (balance) result.push({ badge: 'first-deposit', transactionIds: [transactionId], balances: [balance] });
+      if (balance) {
+        result.push({
+          badge: 'first-deposit',
+          transactionIds: [transactionId],
+          balances: [balance],
+          bridgeProvider: provider
+        });
+      }
+    }
+    if (badges.includes('miniapp-explorer') && hasDeliveredShieldFunding(row)) {
+      result.push({ badge: 'miniapp-explorer', transactionIds: [transactionId] });
     }
     if (!badges.includes('first-swap') || row.type !== 'swap' || !positive(row.amount) || !row.faucetId) continue;
     const requested: unknown = row.extraInputs?.requestedAmount;
@@ -213,6 +261,6 @@ export function badgeCandidates(
       });
   }
   // First Receive needs reliable native-payment provenance (a late bridge tag is not its absence).
-  // Recovery and miniapps need reviewed account-recovery / app-completion signals. Fail closed.
+  // Recovery Checked needs a reviewed account-recovery signal; first-receive and recovery-checked fail closed.
   return result;
 }

@@ -1,6 +1,17 @@
 import { expect } from '@playwright/test';
 import { parseQuoteFromPath } from '@epoch-protocol/epoch-commons-sdk';
-import { createPublicClient, erc20Abi, formatUnits, getAddress, http, isHash, type Hex } from 'viem';
+import {
+  BaseError,
+  TransactionNotFoundError,
+  TransactionReceiptNotFoundError,
+  createPublicClient,
+  erc20Abi,
+  formatUnits,
+  getAddress,
+  http,
+  isHash,
+  type Hex
+} from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
 import { Endpoint, NoteId, RpcClient } from '@miden-sdk/miden-sdk';
 import { createHmac, randomBytes } from 'node:crypto';
@@ -21,7 +32,7 @@ import {
   type EpochForwardAuthority
 } from './mainnet-epoch-checkpoint';
 import { epochReadOnlyProvider } from './mainnet-epoch-provider';
-import { observeEpochSolveFailure } from './mainnet-epoch-diagnostics';
+import { observeEpochSolveFailure, unresolvedSubmissionError } from './mainnet-epoch-diagnostics';
 import {
   inspectEpochCollateralRequest,
   inspectEpochForwardQuote,
@@ -60,6 +71,7 @@ import {
   type EpochEvmRecoveryEvidence
 } from './mainnet-epoch-evm';
 import { planEpochRoundTrip } from './mainnet-epoch-ui';
+import { closeEpochUnminedDeposit } from './mainnet-epoch-unmined';
 import { realizedMainnetLoopLoss } from './mainnet-loop-budget';
 import { fetchMainnetOneClickUsdPrices } from './mainnet-one-click-prices';
 import { exportPublicInputNote } from './swap';
@@ -158,6 +170,62 @@ export async function verifyUnstartedEpochForward(
   const status = await provider.sdk.getIntentStatus(provider.config, state.evm.account, state.forwardNonce);
   if (!Array.isArray(status) || status.length !== 0)
     throw new Error('Original Epoch intent is registered or its unused outcome is unknown');
+}
+
+export async function verifyReclaimedEpochCollateral(
+  wallet: GuardianAwareWalletPage,
+  state: MainnetEpochCheckpoint
+): Promise<void> {
+  if (
+    state.sourceRunId !== '49884307688' ||
+    state.authorizationRunId !== '49884307688' ||
+    state.phase !== 'recovery-required' ||
+    state.forwardNoteId !== '0x8b0783d36fb005a1abab9b56ae21b5673f705e4f149f478c926987cebcfca052' ||
+    state.forwardMidenTxId !== '0x8d4dd1ed9cef5f37f22871c1eacaf28a517c1ac5f620ca4f391dbbb9dbba893e' ||
+    state.principal !== '1000421' ||
+    state.forwardAuthority?.reclaimHeight !== 1819577 ||
+    state.forwardReceived ||
+    state.forwardEvmTxHash ||
+    state.reverseNonce !== undefined ||
+    state.reverseAuthority ||
+    state.transactions?.length ||
+    state.consumeAuthority ||
+    state.returnMidenTxId ||
+    state.returnNoteId ||
+    state.reverseReceived ||
+    state.paidMidenFees !== '133' ||
+    state.paidEvmFees !== '0'
+  )
+    throw new Error('Reclaimed Epoch collateral checkpoint does not match pinned run 49884307688');
+  if ((await wallet.getAccountAddress()) !== state.account)
+    throw new Error('Epoch recovery Guardian account changed');
+  const provider = epochReadOnlyProvider(state.allocatorUrl, state.virtualChainId, state.evm.account);
+  const status = await provider.sdk.getIntentStatus(provider.config, state.evm.account, state.forwardNonce);
+  if (!Array.isArray(status) || status.length !== 0)
+    throw new Error('Original Epoch intent is registered or its unused outcome is unknown');
+  const rpc = new RpcClient(new Endpoint(getEnvironmentConfig().rpcUrl));
+  const notes = await withRpcTimeout(
+    () => rpc.getNotesById([NoteId.fromHex(state.forwardNoteId!)]),
+    'Epoch reclaimed collateral note',
+    { retries: 0 }
+  );
+  if (
+    notes.length !== 1 ||
+    notes[0]?.noteId.toString() !== state.forwardNoteId ||
+    notes[0].metadata.sender().toString() !== state.accountHex ||
+    notes[0].inclusionProof.location().blockNum() !== 1813385
+  )
+    throw new Error('Epoch reclaimed collateral note does not match on-chain inclusion evidence');
+  const nullifier = notes[0].asInputNote()?.note().nullifier();
+  if (!nullifier || nullifier.toHex() !== '0x51ef45f13a1ea064042dee328caa137a229204eb157d72a9fc54748f13f15919')
+    throw new Error('Epoch reclaimed collateral nullifier does not match pinned note');
+  const commitHeight = await withRpcTimeout(
+    () => rpc.getNullifierCommitHeight(nullifier, 1813385),
+    'Epoch reclaimed collateral nullifier',
+    { retries: 0 }
+  );
+  if (commitHeight !== 1825549 || commitHeight < state.forwardAuthority.reclaimHeight)
+    throw new Error('Epoch reclaimed collateral nullifier commit height does not match run 49984721311');
 }
 
 /** Runtime adapter; funded entry remains disabled until all recovery/return drivers are complete. */
@@ -641,12 +709,10 @@ export async function runEpochReverse(
           });
         }
         return await sender.send(transaction, activeSignal);
-      } catch {
+      } catch (error) {
         failed = true;
-        // RPC errors can include serialized signed bytes; retain only the public journal for diagnosis.
-        throw new Error(
-          'Epoch EVM submission is unresolved; reconcile the saved signed hashes before any further signing'
-        );
+        // RPC errors can include serialized signed bytes; keep only the sanitized one-line cause and the public journal.
+        throw unresolvedSubmissionError(error);
       }
     }
   });
@@ -892,6 +958,9 @@ async function finishEpochReturn(
   await persist();
 }
 
+const isAbsent = (error: unknown, type: new (...args: never[]) => Error) =>
+  error instanceof BaseError && !!error.walk(inner => inner instanceof type);
+
 /** Reconcile already signed transactions; this path has no EVM signer or broadcast operation. */
 export async function recoverEpochReturn(
   wallet: GuardianAwareWalletPage,
@@ -910,17 +979,67 @@ export async function recoverEpochReturn(
     state.updatedAt = new Date().toISOString();
     saveMainnetEpochCheckpoint(path, state);
   };
+  const closeUnminedDeposit = async (approvals: EpochEvmRecoveryEvidence[], depositHash: Hex): Promise<boolean> => {
+    const journal = state.transactions ?? [];
+    // Approvals must still reconcile against the original authority, exactly as in a normal recovery.
+    const approved = { ...state, transactions: journal.slice(0, -1) };
+    reconcileEpochEvmReceipts(approved, approvals);
+    const account = getAddress(state.evm.account);
+    const provider = epochReadOnlyProvider(state.allocatorUrl, state.virtualChainId, account);
+    await wallet.refreshBalancesLanded(90_000);
+    const tokenBalance = await client.readContract({
+      address: getAddress(state.evm.token),
+      abi: erc20Abi,
+      functionName: 'balanceOf',
+      args: [account]
+    });
+    const nativeBalance = await client.getBalance({ address: account });
+    const nativeVault = await vaultBalanceByFaucetId(wallet.page, state.native.faucetId);
+    const reverseStatus = await provider.sdk.getIntentStatus(provider.config, account, state.reverseNonce ?? '');
+    // Last reads before the decision: a deposit mined during the reads above must be seen here.
+    const depositTransaction = await client.getTransaction({ hash: depositHash }).catch(error => {
+      if (isAbsent(error, TransactionNotFoundError)) return undefined;
+      throw error;
+    });
+    const depositReceipt = await client.getTransactionReceipt({ hash: depositHash }).catch(error => {
+      if (isAbsent(error, TransactionReceiptNotFoundError)) return undefined;
+      throw error;
+    });
+    const latestNonce = await client.getTransactionCount({ address: account, blockTag: 'latest' });
+    const pendingNonce = await client.getTransactionCount({ address: account, blockTag: 'pending' });
+    return closeEpochUnminedDeposit(
+      state,
+      { transactions: approved.transactions, paidEvmFees: approved.paidEvmFees },
+      {
+        depositTransaction,
+        depositReceipt,
+        latestNonce,
+        pendingNonce,
+        tokenBalance,
+        nativeBalance,
+        nativeVault,
+        reverseStatus
+      }
+    );
+  };
   try {
     if ((await client.getChainId()) !== state.evm.chainId) throw new Error('Epoch recovery RPC chain changed');
     const evidence: EpochEvmRecoveryEvidence[] = [];
-    for (const entry of state.transactions) {
+    const last = state.transactions.length - 1;
+    for (const [index, entry] of state.transactions.entries()) {
       if (signal.aborted) throw new Error('Epoch recovery aborted');
       const hash = entry.hash;
       if (!hash || !isHash(hash)) throw new Error('Unknown Epoch submission hash; never retry funding');
-      evidence.push({
-        transaction: await client.getTransaction({ hash }),
-        receipt: await client.getTransactionReceipt({ hash })
-      });
+      let transaction: Awaited<ReturnType<typeof client.getTransaction>>;
+      try {
+        transaction = await client.getTransaction({ hash });
+      } catch (error) {
+        // Only the final journaled deposit may be absent, and only a read-only closure may resolve it.
+        if (index !== last || entry.kind !== 'deposit' || !isAbsent(error, TransactionNotFoundError)) throw error;
+        if (await closeUnminedDeposit(evidence, hash)) return await persist();
+        throw error;
+      }
+      evidence.push({ transaction, receipt: await client.getTransactionReceipt({ hash }) });
     }
     const confirmed = reconcileEpochEvmReceipts(state, evidence);
     await persist();

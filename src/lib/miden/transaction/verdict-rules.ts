@@ -13,15 +13,16 @@ import {
 } from '../db/types';
 
 /**
- * Retry's types (`REQUEUEABLE_TYPES` in retry.ts); a bridged-send only on the Agglayer, USDCx and NEAR Intents
- * routes.
+ * Retry's types (`REQUEUEABLE_TYPES` in retry.ts) plus `register-name`; a bridged-send only on the Agglayer, USDCx
+ * and NEAR Intents routes.
  */
 const VERDICT_TYPES: ReadonlySet<ITransactionType> = new Set<ITransactionType>([
   'send',
   'consume',
   'swap',
   'execute',
-  'bridged-send'
+  'bridged-send',
+  'register-name'
 ]);
 
 /** How long the production Guardian holds a pending candidate: its 600 s grace plus 48 checks 10 s apart (#1644). */
@@ -174,6 +175,20 @@ export const notConfirmedHintKey = (row: VerdictRow, nowSec?: number): NotConfir
 /** Not proven dead and not retired before its submit: this attempt may still have landed. */
 export const isUnresolvedEntry = (entry: ISubmitEvidence): boolean =>
   entry.verdict !== 'never-committed' && entry.preSubmitEnd !== true;
+
+export const isFailedSignatureSwitchBeforeSubmit = (row: ITransaction | undefined): row is ITransaction =>
+  row?.type === 'switch-signature-scheme' &&
+  row.status === ITransactionStatus.Failed &&
+  !row.restoredFromBackup &&
+  row.transactionId === undefined &&
+  row.cancelledInFlightAt === undefined &&
+  !row.mayHaveSubmitted &&
+  !row.submitEvidence?.some(entry => entry.preSubmitEnd !== true) &&
+  typeof row.extraInputs?.newHotPublicKey === 'string' &&
+  row.extraInputs?.previousWalletSigners === undefined &&
+  row.stage !== 'submitting' &&
+  row.stage !== 'confirming' &&
+  row.stage !== 'complete';
 
 /** Block `block` can include this attempt: after its reference block and at or before its expiration, where recorded. */
 export const admitsInclusionAt = (

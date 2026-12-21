@@ -27,8 +27,12 @@ jest.mock('react-i18next', () => ({
 
 // Drawer — passthrough stub so children (video + state copy) sit directly in the
 // DOM without vaul portals. Mirrors RecallCalendarDrawer.test.tsx.
+let mockDrawerAnchor: unknown;
 jest.mock('lib/ui/drawer', () => ({
-  Drawer: ({ children }: { children: React.ReactNode }) => <div data-testid="drawer">{children}</div>,
+  Drawer: ({ children, anchorRef }: { children: React.ReactNode; anchorRef?: unknown }) => {
+    mockDrawerAnchor = anchorRef;
+    return <div data-testid="drawer">{children}</div>;
+  },
   DrawerContent: ({ children }: { children: React.ReactNode }) => <div data-testid="drawer-content">{children}</div>,
   DrawerHeader: ({ children }: { children: React.ReactNode }) => <div data-testid="drawer-header">{children}</div>,
   DrawerTitle: ({ children }: { children: React.ReactNode }) => <div data-testid="drawer-title">{children}</div>
@@ -419,4 +423,10 @@ describe('ScanQrDrawer user-visible errors', () => {
     expect(props.onOpenChange).not.toHaveBeenCalled();
     await expectReport('invalidMidenAddress');
   });
+});
+
+it('hands its anchor to the drawer, so Command opens it as a dropdown under the control', () => {
+  const anchorRef = React.createRef<HTMLElement>();
+  render(<ScanQrDrawer open={false} {...noopProps()} anchorRef={anchorRef} />);
+  expect(mockDrawerAnchor).toBe(anchorRef);
 });

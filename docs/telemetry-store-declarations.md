@@ -22,25 +22,34 @@ If they ever disagree, the code is right and the other two are wrong.
 
 ## What is actually collected
 
-Only while the setting is on. Product events carry exactly eleven fields and no
-free-form text, and no single event carries all eleven — `flow` and `flowId`
+Only while the setting is on. Product events use the closed fields below, with
+no free-form text — `flow` and `flowId`
 belong to the two flow phases, `operation` to `settled`:
 
 | Field | Values |
 |---|---|
-| `phase` | `started`, `ended` (something the user did), `settled` (something the wallet did) |
-| `flow` | One of 16: `open`, `unlock`, `create`, `import`, `recover`, `return`, `fund`, `receive_share`, `send`, `swap`, `earn`, `dapp_connect`, `dapp_tx`, `guardian_rotate`, `note_handle`, `activity_view` |
-| `operation` | One of 12, `settled` only: `tx_send`, `tx_receive`, `tx_swap`, `tx_earn`, `tx_bridge`, `tx_guardian`, `tx_dapp`, `tx_other`, `prove`, `service_prover`, `service_node`, `service_network`. A category of work, never a recipient, amount, asset, dApp, or endpoint |
-| `flowId` | Ephemeral per-flow random id, in memory only, never persisted or reused. Flow phases only |
+| `phase` | `started`, `ended` (flow), `step` (Send/Funding progression), `settled` (wallet operation), `visit` (screen), `discovery` (feature control) |
+| `flow` | One of 18: `open`, `unlock`, `create`, `import`, `recover`, `return`, `fund`, `receive_share`, `send`, `swap`, `earn`, `perps`, `predictions`, `dapp_connect`, `dapp_tx`, `guardian_rotate`, `note_handle`, `activity_view` (`step` uses `send` and `fund`) |
+| `operation` | One of 16, `settled` only: `tx_send`, `tx_receive`, `tx_swap`, `tx_earn`, `tx_bridge`, `tx_guardian`, `tx_dapp`, `tx_other`, `perps_order`, `predictions_order`, `prove`, `service_prover`, `service_node`, `service_network`, `rewrap_vault_key`, `rewrap_hot_key`. A category of work, never a recipient, amount, market symbol, outcome id, size, address, asset, dApp, endpoint, or key |
+| `flowId` | Ephemeral per-flow random id, in memory only, never persisted or reused. Flow phases only (`started`, `ended`, `step`) |
 | `runId` | Ephemeral per-app-run random id, in memory only, never persisted. Groups the flows of one run so a session describes a visit; rotates after 30 minutes idle, and a relaunch mints a new one |
 | `result` | `completed`, `cancelled`, `errored` (`ended` and `settled` only; an operation is never `cancelled`) |
 | `errorKind` | `network`, `rpc`, `proving`, `validation`, `storage`, `auth`, `timeout`, `unknown` (only when it failed). Derived by inspecting an error message and returning one of these eight — the message itself never leaves the device |
 | `durationMs` | Rounded integer milliseconds |
-| `step` | Where it got to, from a closed list of 23 names. For a flow, the furthest screen reached, such as `select_amount` or `review` — never anything the user typed on it. For an operation, the pipeline stage it died in (`proving`, `sending`, `submitting`) or which prover ran (`prove_fallback`) |
+| `step` | Where it got to, from a closed list of 24 names. For `ended` or `step`, closed flow screens (`select_recipient`, `select_amount`, `select_route`, `review`, `status`, `submitting`, etc.) - never anything the user typed on it. For an operation, the pipeline stage it died in (`proving`, `sending`, `submitting`) or which prover ran (`prove_fallback`) |
+| `stepAction` | `step` only: `continue`, `back`, `close`, `submit`, `retry`, `repeat`, or `leave` |
 | `appVersion` | e.g. `1.15.21` |
 | `platform` | `extension`, `ios`, `android` |
+| `screen` | `visit` events only: one of 13 route-derived names (`overview`, `send`, `receive`, `funding`, `swap`, `earn`, `perps`, `predictions`, `explore`, `activity`, `me`, `tx_status`, `other`). Never a path, id or address |
+| `navSource` | `visit` only: `initial`, `push`, `back`, `replace`, `resume`, `bottom_nav`, `home_actions`, `edge_swipe` |
+| `surface` | `visit` and `discovery`: `popup`, `side_panel`, `full_page`, `app` |
+| `order` | `visit` and `step` only: in-memory counter ordering one run's visits or one attempt's step events |
+| `complete` | `visit` and `step` only: false when interrupted by an abrupt close or non-persisted `pagehide` teardown (`true` for normal step exits, retries, and `repeat` events). `durationMs` is then the visible milliseconds |
+| `feature` | `discovery` only: `overview`, `perps`, `predictions`, `explore`, `activity`, `me`, `send`, `receive`, `earn`, `swap`, `funding` |
+| `entryPoint` | `discovery` only: `bottom_nav`, `home_actions`, `receive_tile`, each restricted to its own features |
+| `discoveryAction` | `discovery` only: `exposed` or `selected` |
 
-### How those eleven fields reach Aptabase
+### How these fields reach Aptabase
 
 `buildEnvelope` in `src/lib/telemetry/aptabase.ts` maps them onto Aptabase's
 envelope, each field exactly once, by name — never by spreading, because
@@ -48,9 +57,9 @@ Aptabase's `props` is an open object and the type system stops helping there:
 
 | Envelope field | Holds |
 |---|---|
-| `eventName` | `<flow>_started`, `<flow>_ended`, or `<operation>_settled` — e.g. `send_started`, `tx_send_settled`. 44 possible names, every part a closed union |
-| `sessionId` | `runId`. One run of the app, not a durable session — see below |
-| `props` | `flowId` (flow phases only), `result`, `errorKind`, `durationMs`, `step` |
+| `eventName` | `<flow>_started`, `<flow>_ended`, `<flow>_step` (`send_step`, `fund_step`), `<operation>_settled`, `<screen>_visit`, or `feature_discovery` - every part a closed union |
+| `sessionId` | `runId`. One run of the app, not a durable session - see below |
+| `props` | `flowId` (`started`, `ended`, `step`), `result`, `errorKind`, `durationMs`, `step`, `stepAction`, `order`, `complete`, `network` (plus `visit` / `discovery` props) |
 | `systemProps.osName` | `platform` |
 | `systemProps.appVersion` | `appVersion` |
 | `systemProps.isDebug` | `NODE_ENV !== 'production'` |
@@ -126,7 +135,7 @@ Developer Dashboard → the item → **Privacy practices**.
 
 **On Location.** The eligibility service runs on Cloudflare and sends the
 connection's IP address to MaxMind when a place rule needs it. The App receives
-only wallet, Earn and Swap decisions, network and policy version. There is still no
+only wallet, Earn, Swap, Perpetuals and Prediction Markets decisions, network and policy version. There is still no
 location permission and no GPS. Declare **Yes**. The App stores neither the
 address nor the place. The service stores rotating keyed hashes, request counters
 and decisions that expire after five minutes; it stores no raw address or place.

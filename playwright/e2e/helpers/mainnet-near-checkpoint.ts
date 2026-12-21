@@ -46,6 +46,8 @@ export interface MainnetNearCheckpoint {
     nativeBalance: string;
     tokenUsdMicros: string;
     nativeUsdMicros: string;
+    /** Latest and pending EVM nonce, equal when prepare saved the checkpoint; absent on older checkpoints. */
+    nonce?: number;
   };
   nativeAssetId: string;
   evmAssetId: string;
@@ -227,8 +229,10 @@ function shape(value: unknown): value is MainnetNearCheckpoint {
       'tokenBalance',
       'nativeBalance',
       'tokenUsdMicros',
-      'nativeUsdMicros'
+      'nativeUsdMicros',
+      'nonce'
     ]) ||
+    (value.evm.nonce !== undefined && (!Number.isSafeInteger(value.evm.nonce) || Number(value.evm.nonce) < 0)) ||
     (value.evm.chainId !== 1 && value.evm.chainId !== 42161) ||
     typeof value.evm.account !== 'string' ||
     !/^0x[0-9a-fA-F]{40}$/.test(value.evm.account) ||

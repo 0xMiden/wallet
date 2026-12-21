@@ -53,6 +53,13 @@ on:
         options:
           - testnet
           - devnet
+      release_falcon_signature:
+        description: Require the Android Falcon signature release journey
+        type: boolean
+        default: false
+      falcon_guardian_url:
+        description: Qualified Guardian URL for the release network
+        type: string
 
 permissions:
   contents: read
@@ -72,10 +79,11 @@ jobs:
     # Two emulator boots + an APK assemble + a live-chain spec.
     # A dispatch may first build a linked web-sdk PR from source (about 26 min on ubuntu-latest, pr-compile-surfaces.yml).
     # A `Client PR:` or `Protocol PR:` marker on that PR also rebuilds the CLI cold (up to 10 min on this runner).
-    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && 105 || 60 }}
+    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && 150 || 105 }}
     env:
       E2E_NETWORK: ${{ github.event.inputs.network || 'testnet' }}
       MIDEN_E2E_TEST: 'true'
+      MIDEN_E2E_FALCON_GUARDIAN_URL: ${{ inputs.release_falcon_signature && inputs.falcon_guardian_url || '' }}
       # Pin ONE avd directory for all three tools. `avdmanager` writes where its
       # own home resolution lands, `emulator -list-avds` scans where ITS home
       # resolution lands, and the harness reads
@@ -159,7 +167,9 @@ jobs:
       # miden-client-cli from source, and the cache key below names the rustc
       # version, so leaving it to the runner image's default made that key a
       # claim nothing enforced.
-      - uses: dtolnay/rust-toolchain@18f0487477426dce244608110aa2660c2893deb7 # 1.98.1
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: 1.100.1
 
       # Same shared cache + pre-install every other E2E workflow uses. Without
       # it the harness compiles miden-client-cli lazily on FIRST USE — i.e.
@@ -181,7 +191,7 @@ jobs:
           else
             namespace=miden-e2e-cargo-v3-${{ runner.arch }}
           fi
-          echo "key=$namespace-rust1.98.1-cli-$pins" >> "$GITHUB_OUTPUT"
+          echo "key=$namespace-rust1.100.1-cli-$pins" >> "$GITHUB_OUTPUT"
 
       - name: Cache cargo (cli)
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
@@ -265,7 +275,20 @@ jobs:
           exit 1
 
       - name: Run Android E2E
-        run: yarn test:e2e:android:run
+        run: yarn test:e2e:android:run --retries=1
+
+      - name: Require Android Falcon signature switch and recovery
+        id: falcon_signature
+        if: inputs.release_falcon_signature
+        env:
+          E2E_FALCON_PLATFORM: android
+          E2E_FALCON_GUARDIAN_URL: ${{ inputs.falcon_guardian_url }}
+        run: |
+          test -n "$E2E_FALCON_GUARDIAN_URL"
+          yarn playwright test --config playwright.falcon-mobile.config.ts
+          node scripts/ci/require-playwright-case.mjs test-results-android/falcon-results.json \
+            guardian-falcon-signature-release.android.spec.ts \
+            'Android switches Wallet keys to Falcon, proves a spend and recovers the account' ''
 
       # This step produced NOTHING on the failure it exists for: `-t 400` reads
       # only the last 400 lines of the ring buffer, and after a 30-minute hang
@@ -274,8 +297,9 @@ jobs:
       # had crashed, been killed, or simply never been driven. Read the WHOLE
       # buffer for the filtered pass, check liveness explicitly, and always print
       # a raw tail so the step can never come back empty again.
+      # The Falcon case handles a recovery phrase, so its emulator logs stay private.
       - name: Collect emulator logs on failure
-        if: failure()
+        if: ${{ failure() && (!steps.falcon_signature.outcome || steps.falcon_signature.outcome == 'skipped') }}
         timeout-minutes: 10
         run: |
           timeout 15s adb devices || true

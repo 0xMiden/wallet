@@ -77,7 +77,7 @@ export interface UsdcxDestination {
   chain: Chain;
   /** The domain word of the burn note's withdrawal attachment. */
   domain: number;
-  /** The USDC the recipient's balance is read from, in six-decimal units. */
+  /** The USDC token that the payout must mint. */
   usdc: Address;
   /** The most Circle is expected to deduct from a payout on this chain, in six-decimal USDC units. Only the Send flow's refusal guard. */
   payoutFeeAllowance: bigint;

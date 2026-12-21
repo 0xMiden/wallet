@@ -8,6 +8,53 @@ import { navigate } from 'lib/woozie';
 
 import { ArcadeLanding } from './ArcadeLanding';
 
+let mockArcadeNetworkId = 'mainnet';
+let mockArcadeCustomOverride = false;
+let mockArcadeRewardsEnabled: boolean | null = null;
+let mockRewardsUiEnabled = false;
+
+jest.mock('lib/feature-flags', () => ({
+  ...jest.requireActual<typeof import('lib/feature-flags')>('lib/feature-flags'),
+  isRewardsUiEnabled: () => mockRewardsUiEnabled
+}));
+
+jest.mock('lib/miden-chain/effective-endpoints', () => {
+  const actual = jest.requireActual('lib/miden-chain/effective-endpoints');
+  return {
+    ...actual,
+    getActiveOverride: () =>
+      mockArcadeCustomOverride
+        ? {
+            rpcUrl: 'https://custom.example',
+            proverUrl: '',
+            noteTransportUrl: '',
+            faucetUrl: '',
+            faucetApiUrl: '',
+            explorerUrl: '',
+            guardianUrl: '',
+            allowNoGuardian: false,
+            networkName: 'mainnet',
+            presetName: 'custom'
+          }
+        : null
+  };
+});
+jest.mock('lib/remote-config/values', () => {
+  const actual = jest.requireActual('lib/remote-config/values');
+  return {
+    ...actual,
+    selectRewardsConfig: (snapshot: unknown) =>
+      mockArcadeRewardsEnabled === null ? actual.selectRewardsConfig(snapshot) : { enabled: mockArcadeRewardsEnabled }
+  };
+});
+
+jest.mock('lib/miden/front', () => ({
+  useNetwork: () => ({
+    id: mockArcadeNetworkId,
+    name: mockArcadeNetworkId === 'mainnet' ? 'Mainnet' : 'Testnet'
+  })
+}));
+
 const originalResizeObserver = globalThis.ResizeObserver;
 beforeAll(() => {
   Object.defineProperty(globalThis, 'ResizeObserver', {
@@ -22,7 +69,13 @@ beforeAll(() => {
 afterAll(() =>
   Object.defineProperty(globalThis, 'ResizeObserver', { configurable: true, value: originalResizeObserver })
 );
-beforeEach(() => jest.clearAllMocks());
+beforeEach(() => {
+  mockArcadeNetworkId = 'mainnet';
+  mockArcadeCustomOverride = false;
+  mockArcadeRewardsEnabled = null;
+  mockRewardsUiEnabled = false;
+  jest.clearAllMocks();
+});
 
 jest.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 jest.mock('lib/woozie', () => ({ navigate: jest.fn() }));
@@ -123,4 +176,150 @@ it('removes details when the catalog changes and shows loading before an empty s
   rerender(<ArcadeLanding catalog={{ items: [], sections: [] }} pending={false} onOpen={onOpen} />);
   expect(screen.getByText('arcadeNoGames')).toBeInTheDocument();
   expect(onOpen).not.toHaveBeenCalled();
+});
+
+it('hides ArcadeQuestStrip by default when Rewards UI flag is disabled', () => {
+  const { useRewardsStore } = jest.requireActual('lib/rewards/store');
+  useRewardsStore.setState({
+    isHydrated: true,
+    quests: [
+      {
+        id: 'eco-arcade',
+        category: 'ecosystem',
+        periodKey: 'season-1',
+        titleKey: 'rewardsQuestEcosystemArcadeTitle',
+        descriptionKey: 'rewardsQuestEcosystemArcadeDesc',
+        points: 50,
+        current: 0,
+        target: 1,
+        completed: false,
+        claimed: false,
+        actionTarget: 'arcade',
+        actionRoute: '/arcade'
+      }
+    ]
+  });
+
+  try {
+    render(<ArcadeLanding catalog={catalog} pending={false} onOpen={jest.fn()} />);
+    expect(screen.queryByTestId('arcade-quest-strip')).toBeNull();
+  } finally {
+    useRewardsStore.setState({ isHydrated: false, quests: [] });
+  }
+});
+
+it('appends ArcadeQuestStrip after arcade-game-list strictly when an active Arcade quest exists', () => {
+  mockRewardsUiEnabled = true;
+  const { useRewardsStore } = jest.requireActual('lib/rewards/store');
+  useRewardsStore.setState({
+    isHydrated: true,
+    quests: [
+      {
+        id: 'eco-arcade',
+        category: 'ecosystem',
+        periodKey: 'season-1',
+        titleKey: 'rewardsQuestEcosystemArcadeTitle',
+        descriptionKey: 'rewardsQuestEcosystemArcadeDesc',
+        points: 50,
+        current: 0,
+        target: 1,
+        completed: false,
+        claimed: false,
+        actionTarget: 'arcade',
+        actionRoute: '/arcade'
+      }
+    ]
+  });
+
+  try {
+    const { rerender } = render(<ArcadeLanding catalog={catalog} pending={false} onOpen={jest.fn()} />);
+    const children = screen.getByTestId('arcade-landing').children;
+    expect(children[0]).toHaveAttribute('data-testid', 'arcade-featured');
+    expect(children[1]).toHaveAttribute('data-testid', 'arcade-quick-actions');
+    expect(children[2]).toHaveAttribute('data-testid', 'arcade-game-list');
+    expect(children[3]).toHaveAttribute('data-testid', 'arcade-quest-strip');
+    fireEvent.click(screen.getByTestId('arcade-quest-strip'));
+    expect(navigate).toHaveBeenCalledWith('/rewards/quests');
+
+    mockArcadeNetworkId = 'testnet';
+    rerender(<ArcadeLanding catalog={catalog} pending={false} onOpen={jest.fn()} />);
+    expect(screen.queryByTestId('arcade-quest-strip')).toBeNull();
+
+    mockArcadeNetworkId = 'mainnet';
+    mockArcadeCustomOverride = true;
+    rerender(<ArcadeLanding catalog={catalog} pending={false} onOpen={jest.fn()} />);
+    expect(screen.queryByTestId('arcade-quest-strip')).toBeNull();
+    mockArcadeCustomOverride = false;
+
+    mockArcadeRewardsEnabled = false;
+    rerender(<ArcadeLanding catalog={catalog} pending={false} onOpen={jest.fn()} />);
+    expect(screen.queryByTestId('arcade-quest-strip')).toBeNull();
+    mockArcadeRewardsEnabled = null;
+
+    rerender(<ArcadeLanding catalog={catalog} pending={false} onOpen={jest.fn()} />);
+    expect(screen.getByTestId('arcade-quest-strip')).toBeInTheDocument();
+  } finally {
+    mockRewardsUiEnabled = false;
+    useRewardsStore.setState({ isHydrated: false, quests: [] });
+  }
+});
+
+it('loads remote game icons via img with anonymous CORS and no-referrer instead of CSS backgroundImage', () => {
+  const remoteCatalog: ExploreView = {
+    ...catalog,
+    items: [
+      {
+        ...catalog.items[0]!,
+        icon: 'https://raw.githubusercontent.com/0xMiden/wallet-explore/main/icons/game.png'
+      }
+    ]
+  };
+  const { container } = render(<ArcadeLanding catalog={remoteCatalog} pending={false} onOpen={jest.fn()} />);
+  expect(container.querySelector('[style*="background-image"]')).toBeNull();
+  const imgs = Array.from(container.querySelectorAll('img')).filter(img =>
+    img.getAttribute('src')?.startsWith('https://')
+  );
+  expect(imgs.length).toBeGreaterThanOrEqual(4);
+  for (const img of imgs) {
+    expect(img).toHaveAttribute('crossorigin', 'anonymous');
+    expect(img).toHaveAttribute('referrerpolicy', 'no-referrer');
+  }
+
+  fireEvent.error(imgs[0]!);
+  const remainingImgs = screen.getByTestId('arcade-open-game').querySelectorAll('img');
+  expect(remainingImgs).toHaveLength(2);
+  fireEvent.error(remainingImgs[1]!);
+  expect(screen.getByTestId('arcade-open-game').querySelectorAll('img')).toHaveLength(0);
+  expect(within(screen.getByTestId('arcade-open-game')).getAllByText('A').length).toBeGreaterThanOrEqual(2);
+
+  const recoveredCatalog: ExploreView = {
+    ...catalog,
+    items: [
+      {
+        ...catalog.items[0]!,
+        icon: 'https://raw.githubusercontent.com/0xMiden/wallet-explore/main/icons/game-v2.png'
+      }
+    ]
+  };
+  const { rerender, container: heroContainer } = render(
+    <ArcadeLanding catalog={remoteCatalog} pending={false} onOpen={jest.fn()} />
+  );
+  const heroImgs = Array.from(heroContainer.querySelectorAll('img')).filter(img =>
+    img.getAttribute('src')?.startsWith('https://')
+  );
+  fireEvent.error(heroImgs[1]!);
+  expect(heroImgs[1]).not.toBeInTheDocument();
+  rerender(<ArcadeLanding catalog={recoveredCatalog} pending={false} onOpen={jest.fn()} />);
+  const v2Imgs = Array.from(heroContainer.querySelectorAll('img')).filter(img =>
+    img.getAttribute('src')?.includes('game-v2.png')
+  );
+  expect(v2Imgs).toHaveLength(6);
+  const recoveredHeroImgs = Array.from(within(heroContainer).getByTestId('arcade-open-game').querySelectorAll('img'));
+  expect(recoveredHeroImgs).toHaveLength(4);
+  for (const img of recoveredHeroImgs) {
+    expect(img).toHaveAttribute(
+      'src',
+      'https://raw.githubusercontent.com/0xMiden/wallet-explore/main/icons/game-v2.png'
+    );
+  }
 });

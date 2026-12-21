@@ -83,7 +83,7 @@ import type {
   SwapTransaction
 } from 'lib/miden/db/types';
 import { OFFSCREEN_PROOF_BUDGET_MS, type ProofPass, withFreshProof } from 'lib/miden/guardian/proof-freshness';
-import { prepareGuardianTipExecution } from 'lib/miden/guardian/tip-execution';
+import { assertIgnoredInputNotesConsumed, prepareGuardianTipExecution } from 'lib/miden/guardian/tip-execution';
 import { applyAfterSubmit } from 'lib/miden/sdk/apply-after-submit';
 import { COMMIT_WAIT_POLL_INTERVAL_MS } from 'lib/miden/sdk/constants';
 import { dryRunRequest } from 'lib/miden/sdk/dry-run-request';
@@ -105,9 +105,15 @@ import {
   withWasmClientLock,
   yieldWasmClientLock
 } from 'lib/miden/sdk/miden-client';
-import { MidenClientInterface, remoteProver, withDelegatedProveTimeout } from 'lib/miden/sdk/miden-client-interface';
+import {
+  MidenClientInterface,
+  remoteProver,
+  useSdkRecoveryStore,
+  withDelegatedProveTimeout
+} from 'lib/miden/sdk/miden-client-interface';
+import { classifyPreflightSyncError } from 'lib/miden/sdk/preflight-sync-error';
 import { reducePswapLineage } from 'lib/miden/sdk/pswap-lineage';
-import { readChainTip } from 'lib/miden/sdk/pswap-order-note';
+import { isPswapReadUnsettledError, readChainTip } from 'lib/miden/sdk/pswap-order-note';
 import {
   ApplyAfterSubmitError,
   extractLanded,
@@ -127,10 +133,17 @@ import {
   WasmClientPoisonedError
 } from 'lib/miden/sdk/wasm-client-poison';
 import { assertSwapFeeContextMatches, readSwapFeeContext, type SwapFeeContext } from 'lib/miden/swap/balance';
-import { adoptEndpointState, sameEndpointState, type EndpointState } from 'lib/miden-chain/effective-endpoints';
+import {
+  adoptEndpointState,
+  getEffectiveRpcUrl,
+  sameEndpointState,
+  type EndpointState
+} from 'lib/miden-chain/effective-endpoints';
 import { setNativeAssetPublisher } from 'lib/miden-chain/native-asset';
 import { withRpcTimeout } from 'lib/miden-chain/rpc-timeout';
 import { assertOneClickDeadline } from 'lib/one-click/deadline';
+import { snapshotProofFreshnessUnknown, snapshotStaleProof } from 'lib/telemetry/proof-freshness-diagnostics';
+import { snapshotPurchaseBuild } from 'lib/telemetry/purchase-build-diagnostics';
 import { reportProve, setOperationTransport } from 'lib/telemetry/report-operation';
 import {
   annotateTransactionExecution,
@@ -487,19 +500,43 @@ async function offscreenSignViaSW(publicKey: Uint8Array, signingInputs: Uint8Arr
 // provably never called submit, and the candidate a kill left can be abandoned instead of held for the Guardian's grace.
 // A missing op_id, a settled dispatch, a refusal or no answer at all all mean no submit, failed before it like any other
 // pre-submit step.
-async function passSubmitGate(context: DispatchContext, evidence?: SubmitEvidenceFields): Promise<void> {
-  const { op_id } = context;
-  if (!op_id || context.settled) throw new Error('offscreen submit gate: no live op to submit for');
-  const request: OffscreenSubmitGateRequest = {
-    target: SW_TARGET,
-    type: OFFSCREEN_SUBMIT_GATE,
-    op_id,
-    ...(evidence === undefined ? {} : { evidence })
-  };
+async function sendSubmitGate(request: OffscreenSubmitGateRequest, refusalLabel: string): Promise<void> {
   const resp = (await chrome.runtime.sendMessage(request)) as OffscreenSubmitGateResponse | undefined;
   if (resp?.ok !== true) {
-    throw new Error(`offscreen submit gate refused: ${resp && !resp.ok ? resp.error : 'no response from SW'}`);
+    throw new Error(`${refusalLabel}: ${resp && !resp.ok ? resp.error : 'no response from SW'}`);
   }
+}
+
+async function passSubmitGate(context: DispatchContext, evidence?: SubmitEvidenceFields): Promise<void> {
+  const { op_id } = context;
+  if (!op_id || context.settled || context.gateClosed) {
+    throw new Error('offscreen submit gate: no live op to submit for');
+  }
+  await sendSubmitGate(
+    {
+      target: SW_TARGET,
+      type: OFFSCREEN_SUBMIT_GATE,
+      op_id,
+      ...(evidence === undefined ? {} : { evidence })
+    },
+    'offscreen submit gate refused'
+  );
+}
+
+async function retractSubmitGate(context: DispatchContext): Promise<void> {
+  const { op_id } = context;
+  if (!op_id || context.settled || context.gateClosed) {
+    throw new Error('offscreen submit gate retract: no live op to retract');
+  }
+  await sendSubmitGate(
+    {
+      target: SW_TARGET,
+      type: OFFSCREEN_SUBMIT_GATE,
+      op_id,
+      action: 'retract'
+    },
+    'offscreen submit gate retract refused'
+  );
 }
 
 function postStageEvent(context: DispatchContext, stage: ITransactionStage, evidence?: SubmitEvidenceFields): void {
@@ -533,9 +570,14 @@ function leafStageStamp(
 ): (stage: ITransactionStage, detail?: StageDetail) => Promise<void> | void {
   return (stage, detail) => {
     if (stage !== 'submitting' || !gated) return postStageEvent(context, stage, detail?.evidence);
-    return passSubmitGate(context, detail?.evidence).catch(error => {
-      throw new SubmitCrossingUnrecordedError(context.op_id, error);
-    });
+    return passSubmitGate(context, detail?.evidence)
+      .catch(error => {
+        throw new SubmitCrossingUnrecordedError(context.op_id, error);
+      })
+      .then(() => {
+        if (context.settled) throw new Error('offscreen submit gate: no live op to submit for');
+        assertWasmHoldCurrent(context.hold, 'after the submit gate');
+      });
   };
 }
 
@@ -592,6 +634,12 @@ type DispatchContext = {
   readonly submitGated: boolean;
   /** Set by `handleCall` when the dispatch settles; see `postStageEvent`. */
   settled: boolean;
+  /** Set by `handleCall` catch before `sendResponse` so abandoned dispatches cannot open or retract gates after reply. */
+  gateClosed?: boolean;
+  /** Best-effort pre-submit gate retraction while `guardianPipeline` waits between gate entry and `attempt.submit()`. */
+  retractPreSubmitGate?: () => Promise<void>;
+  /** Shared raw `retractSubmitGate` promise so `handleCall` eviction cleanup awaits an in-flight retract without duplicating IPC. */
+  activeRetract?: Promise<void>;
 };
 
 /** One execute and prove of a guardian leaf, ready for its submit. */
@@ -601,6 +649,7 @@ type GuardianLeafAttempt = {
   // made from.
   submit: () => Promise<sdk.TransactionSubmission>;
   evidence: SubmitEvidenceFields;
+  canarySubmitDeadline?: number;
 };
 
 // A write's arguments decoded before its leaf runs: a failure here is before the submit by construction (#1081).
@@ -744,16 +793,41 @@ const DISPATCH: Record<string, DispatchFn> = {
     return new TextEncoder().encode(JSON.stringify(dtos));
   },
 
+  getGuardianDriftCommitment: async (context, client, accountId: string) => {
+    const commitment = await client.getGuardianDriftCommitment(accountId, step =>
+      assertWasmHoldCurrent(context.hold, 'in offscreen getGuardianDriftCommitment', step)
+    );
+    return new TextEncoder().encode(JSON.stringify(commitment));
+  },
+
+  getBalanceVaultSnapshot: async (context, client, accountId: string) => {
+    const snapshot = await client.getBalanceVaultSnapshot(accountId, step =>
+      assertWasmHoldCurrent(context.hold, 'in offscreen getBalanceVaultSnapshot', step)
+    );
+    return new TextEncoder().encode(JSON.stringify(snapshot));
+  },
+
   // Fee-aware depth-0 PSWAP reclaim request. The full output-note record exists
   // only in the creator's canonical realm; return the serialized request, never
   // a live note or request object. The third argument lets the build read the
-  // note on the node when no record exists, as for a recovered order (#1487).
-  buildPswapCancelRequest: async (context, client, accountId: string, noteId: string, allowNodeNote?: boolean) =>
+  // note on the node when no record exists, as for a recovered order (#1487). The fourth argument is the row's own
+  // copy of the order note in base64 (a private order has no body on the node), or null.
+  buildPswapCancelRequest: async (
+    context,
+    client,
+    accountId: string,
+    noteId: string,
+    allowNodeNote?: boolean,
+    orderNoteB64?: string | null
+  ) =>
     client.buildPswapCancelRequest(
       accountId,
       noteId,
       step => assertWasmHoldCurrent(context.hold, 'in offscreen buildPswapCancelRequest', step),
-      { allowNodeNote: allowNodeNote === true }
+      {
+        allowNodeNote: allowNodeNote === true,
+        ...(typeof orderNoteB64 === 'string' ? { orderNoteBytes: b64ToBytes(orderNoteB64) } : {})
+      }
     ),
 
   // Fee-aware fill of a public PSWAP sale note (an Arcade GC purchase). The note is read on the
@@ -769,6 +843,38 @@ const DISPATCH: Record<string, DispatchFn> = {
     client.buildPswapConsumeRequest(accountId, { noteId, fillAmount: BigInt(fillAmount), creatorAccountId }, step =>
       assertWasmHoldCurrent(context.hold, 'in offscreen buildPswapConsumeRequest', step)
     ),
+
+  buildClaimPacketConsumeRequest: async (context, client, accountId: string, slotsJson: string, secretB64: string) => {
+    const slots = JSON.parse(slotsJson);
+    let secretBytes: Uint8Array | undefined;
+    if (secretB64) {
+      secretBytes = b64ToBytes(secretB64);
+    }
+    try {
+      return await client.buildClaimPacketConsumeRequest(
+        accountId,
+        slots,
+        secretBytes,
+        step => assertWasmHoldCurrent(context.hold, 'in offscreen buildClaimPacketConsumeRequest', step),
+        context.op_id
+      );
+    } finally {
+      secretBytes?.fill(0);
+    }
+  },
+
+  buildClaimPacketCreateRequest: async (context, client, inputJson: string) => {
+    const input = JSON.parse(inputJson);
+    const { requestBytes, ...rest } = await client.buildClaimPacketCreateRequest(input, step =>
+      assertWasmHoldCurrent(context.hold, 'in offscreen buildClaimPacketCreateRequest', step)
+    );
+    return new TextEncoder().encode(
+      JSON.stringify({
+        ...rest,
+        requestBytesB64: bytesToB64(requestBytes)
+      })
+    );
+  },
 
   // Deferred reach-through READS moved offscreen (issue #260, slice 7a). Each reads
   // the OFFSCREEN client's canonical synced state — the whole point, since flag-on
@@ -862,7 +968,7 @@ const DISPATCH: Record<string, DispatchFn> = {
   // WRITE so the offscreen realm (which syncs + consumes) can see the note. Ships the
   // imported note id / details-commitment string back as UTF-8 bytes.
   importNoteBytes: async (context, client, noteBytes: Uint8Array) => {
-    const id = await client.importNoteBytes(noteBytes, context.hold);
+    const id = await client.importNoteBytes(noteBytes, context.hold, { opId: context.op_id });
     return new TextEncoder().encode(id);
   },
 
@@ -877,14 +983,18 @@ const DISPATCH: Record<string, DispatchFn> = {
     return new TextEncoder().encode(JSON.stringify(await client.decodeGuardianHistory(encoded, context.hold)));
   },
   importGuardianHistoryP2ideNotes: async (context, client, encoded: string, accountId: string, noteId: string) => {
-    await client.importGuardianHistoryP2ideNotes(encoded, accountId, noteId, context.hold);
+    await client.importGuardianHistoryP2ideNotes(encoded, accountId, noteId, context.hold, context.op_id);
     return null;
   },
   getGuardianResultCommitment: async (context, client, encoded: string) => {
     return new TextEncoder().encode(await client.getGuardianResultCommitment(b64ToBytes(encoded), context.hold));
   },
   importRecoveryNoteBytes: async (context, client, encodedProposalNotes: string[]) => {
-    const result = await client.importRecoveryNoteBytes(encodedProposalNotes.map(b64ToBytes), context.hold);
+    const result = await client.importRecoveryNoteBytes(
+      encodedProposalNotes.map(b64ToBytes),
+      context.hold,
+      context.op_id
+    );
     return new TextEncoder().encode(JSON.stringify(result));
   },
 
@@ -894,14 +1004,21 @@ const DISPATCH: Record<string, DispatchFn> = {
   },
 
   recoverPublicNotesRange: async (
-    _context,
+    context,
     client,
     accountId: string,
     blockFrom: number,
     blockTo: number,
     noteOffset?: number
   ) => {
-    const result = await client.recoverPublicNotesRange(accountId, blockFrom, blockTo, noteOffset ?? 0);
+    const result = await client.recoverPublicNotesRange(
+      accountId,
+      blockFrom,
+      blockTo,
+      noteOffset ?? 0,
+      context.hold,
+      context.op_id
+    );
     return new TextEncoder().encode(JSON.stringify(result));
   },
 
@@ -934,9 +1051,7 @@ const DISPATCH: Record<string, DispatchFn> = {
       delegateTransaction?: boolean;
     }
   ) => {
-    const result = await client.consumeNoteId(dto as unknown as ConsumeTransaction, (stage, detail) =>
-      postStageEvent(context, stage, detail?.evidence)
-    );
+    const result = await client.consumeNoteId(dto as unknown as ConsumeTransaction, leafStageStamp(context));
     // Deliberately NO hold re-check before the serialize (#788): `consumeNoteId`
     // has submitted (and applied) by the time it returns, on either leg, so the
     // consume may already be broadcast. Completing beats aborting past
@@ -980,6 +1095,7 @@ const DISPATCH: Record<string, DispatchFn> = {
       faucetId: string;
       amount: string;
       delegateTransaction?: boolean;
+      noteType?: string;
       extraInputs: { requestedFaucetId: string; requestedAmount: string; balanceScope?: string };
       swapFeeContext: { scope: string; nativeAssetId: string; feeFaucetId: string | null; baseFee: string };
     },
@@ -992,6 +1108,8 @@ const DISPATCH: Record<string, DispatchFn> = {
           faucetId: dto.faucetId,
           amount: BigInt(dto.amount),
           delegateTransaction: dto.delegateTransaction,
+          // The leaf reads it with `isPrivateNoteType` and refuses a value that is not a note type before the build.
+          noteType: dto.noteType,
           extraInputs: {
             requestedFaucetId: dto.extraInputs.requestedFaucetId,
             requestedAmount: BigInt(dto.extraInputs.requestedAmount),
@@ -1090,7 +1208,11 @@ const DISPATCH: Record<string, DispatchFn> = {
             assertWasmHoldCurrent(hold, 'in the guardian pipeline while preparing tip execution')
           );
           assertWasmHoldCurrent(hold, 'in the guardian pipeline before executing at the tip');
-          await assertTestGuardianRequestAuthorization(accountId, tr, testAuthorizationKind ?? undefined);
+          const canarySubmitDeadline = await assertTestGuardianRequestAuthorization(
+            accountId,
+            tr,
+            testAuthorizationKind ?? undefined
+          );
           assertWasmHoldCurrent(hold, 'after exact Guardian authorization verification');
           recordProveTiming('guardianPipeline calling executeRequest at current tip');
           execution = observeTransactionExecutionRequest(tr, 'guardian_signed_request');
@@ -1104,6 +1226,7 @@ const DISPATCH: Record<string, DispatchFn> = {
           // points that are still provably PRE-SUBMIT, so the throw cannot cost a write
           // that already reached the network.
           assertWasmHoldCurrent(hold, 'in the guardian pipeline before proving');
+          assertIgnoredInputNotesConsumed(tr, () => executedTx.result.executedTransaction());
           // A re-execution stays on 'proving', as the inline pipeline does.
           if (!reexecuting) postStageEvent(context, 'proving');
           const txResult = executedTx.result;
@@ -1208,26 +1331,71 @@ const DISPATCH: Record<string, DispatchFn> = {
           return {
             txResult,
             submit,
+            canarySubmitDeadline,
             evidence: readSubmitEvidence(txResult, proven, () => getCurrentWasmLockHold() === hold)
           };
+        };
+        const startGateRetract = (): Promise<void> => {
+          context.retractPreSubmitGate = undefined;
+          if (context.activeRetract) return context.activeRetract;
+          const pending = retractSubmitGate(context).finally(() => {
+            if (context.activeRetract === pending) context.activeRetract = undefined;
+          });
+          // Suppress spurious unhandledRejection when eviction interrupts the caller awaiting `submitGate.retract()`.
+          void pending.catch(() => {});
+          context.activeRetract = pending;
+          return pending;
+        };
+        const retractGateBestEffort = async (): Promise<void> => {
+          try {
+            await startGateRetract();
+          } catch (retractError) {
+            console.warn(`${TAG} failed to retract submit gate`, retractError);
+          }
         };
         attempt = await withFreshProof({
           executeAndProve,
           expirationBlockOf: proven => proven.evidence.expirationBlock,
           readTip: readChainTip,
+          isUnsettledTipRead: isPswapReadUnsettledError,
           assertLive: () => assertWasmHoldCurrent(hold, 'in the guardian pipeline after reading the chain tip'),
-          budgetMs: OFFSCREEN_PROOF_BUDGET_MS
+          budgetMs: OFFSCREEN_PROOF_BUDGET_MS,
+          submitGate: {
+            commit: async proven => {
+              if (oneClickRequired) assertOneClickDeadline(oneClickDeadline ?? undefined);
+              context.retractPreSubmitGate = retractGateBestEffort;
+              try {
+                // Read under this op's own hold before the gate, so the service worker can record what the attempt was (#1081).
+                await passSubmitGate(context, proven.evidence);
+              } catch (gateError) {
+                context.retractPreSubmitGate = undefined;
+                throw gateError;
+              }
+              // The gate's round trip parks this dispatch, so ownership is asked once more before the submit.
+              try {
+                assertWasmHoldCurrent(hold, 'in the guardian pipeline after its submit gate');
+              } catch (error) {
+                await retractGateBestEffort();
+                throw error;
+              }
+            },
+            retract: () => startGateRetract()
+          }
         });
-        // Read under this op's own hold before the gate, so the service worker can record what the attempt was (#1081).
-        await passSubmitGate(context, attempt.evidence);
-        // The gate's round trip parks this dispatch, so ownership is asked once more before the submit.
-        assertWasmHoldCurrent(hold, 'in the guardian pipeline after its submit gate');
-        if (oneClickRequired) assertOneClickDeadline(oneClickDeadline ?? undefined);
+        try {
+          if (oneClickRequired) assertOneClickDeadline(oneClickDeadline ?? undefined);
+          if (attempt.canarySubmitDeadline !== undefined && Date.now() >= attempt.canarySubmitDeadline)
+            throw new Error('Wallet canary slot expired before submitting the order');
+        } catch (error) {
+          await retractGateBestEffort();
+          throw error;
+        }
       } catch (preSubmitError) {
         // Everything above precedes the submit call, so this attempt provably never crossed (#1081). A kill keeps its
         // own shape: markErrorBeforeSubmit never tags one.
         throw markErrorBeforeSubmit(preSubmitError);
       }
+      context.retractPreSubmitGate = undefined;
       const submittedTx = await attempt.submit();
       recordProveTiming('guardianPipeline submit returned; applying');
       // Same rule and the same retry as the inline pipeline (#1233): once submit resolved the node has
@@ -1558,6 +1726,7 @@ async function handleCall(msg: OffscreenCallRequest, sendResponse: (r?: unknown)
   // apart, because a write's real deadline is armed at execution START and its
   // dispatch-time backstop is a flat 5 minutes either way.
   recordProveTiming(`call '${msg?.method}' op=${msg?.op_id} entered`);
+  let activeContext: DispatchContext | undefined;
   try {
     // On receipt, before any await: a reload that arrives while this call waits on a cold
     // init is newer, and adopting after the await would let this older state win.
@@ -1566,7 +1735,8 @@ async function handleCall(msg: OffscreenCallRequest, sendResponse: (r?: unknown)
         ok: false,
         op_id: msg.op_id,
         error: `offscreen call '${msg.method}' carries no network state from the service worker`,
-        errorBeforeSubmit: true
+        errorBeforeSubmit: true,
+        errorPreflightSyncErrorClass: msg.method === 'syncState' ? 'other' : undefined
       });
       return;
     }
@@ -1617,7 +1787,11 @@ async function handleCall(msg: OffscreenCallRequest, sendResponse: (r?: unknown)
     // discarded the answer four and a half minutes earlier. Only the sync gets it: the
     // writes are legitimately long (they sign and prove) and have their own deadlines.
     const lockOptions =
-      msg.method === 'syncState' ? { watchdogMs: WASM_LOCK_SYNC_WATCHDOG_MS, label: 'offscreen-sync' } : undefined;
+      msg.method === 'syncState'
+        ? { watchdogMs: WASM_LOCK_SYNC_WATCHDOG_MS, label: 'offscreen-sync' }
+        : msg.method === 'getGuardianDriftCommitment'
+          ? { watchdogMs: WASM_LOCK_SYNC_WATCHDOG_MS, label: 'offscreen-guardian-drift-read' }
+          : undefined;
     const execute = async (hold: WasmLockHold) => {
       // Resolved INSIDE the lock, deliberately. Reading the slot before queueing
       // would pin this op to the client that was current when it arrived — and
@@ -1672,6 +1846,7 @@ async function handleCall(msg: OffscreenCallRequest, sendResponse: (r?: unknown)
         submitGated: msg.submitGated === true,
         settled: false
       };
+      activeContext = context;
       try {
         const dispatchArgs = executionFeeContext ? [...args, executionFeeContext] : args;
         return await dispatch(context, client, ...dispatchArgs);
@@ -1743,6 +1918,22 @@ async function handleCall(msg: OffscreenCallRequest, sendResponse: (r?: unknown)
     // requeue → double-spend). `undefined` for a code-less error keeps the reply
     // shape unchanged (mirrors the flag-off path).
     const errorName = errorNameOf(err);
+    if (errorName === 'WasmClientPoisonedError' && activeContext && !activeContext.settled) {
+      if (activeContext.retractPreSubmitGate) {
+        const retract = activeContext.retractPreSubmitGate;
+        activeContext.retractPreSubmitGate = undefined;
+        await retract();
+      } else if (activeContext.activeRetract) {
+        try {
+          await activeContext.activeRetract;
+        } catch (retractError) {
+          console.warn(`${TAG} failed to retract submit gate`, retractError);
+        }
+      }
+    }
+    // Keep `settled` controlled by `execute`'s `finally` so evicted un-gated writes can still post stage evidence (#775),
+    // while `gateClosed` blocks late `OFFSCREEN_SUBMIT_GATE` open/retract messages once the reply tears down SW gates.
+    if (activeContext) activeContext.gateClosed = true;
     // Guarded for the same reason `errorName` is: both reads touch a value of
     // unknown provenance, and `message` can be an accessor that throws just as
     // `name` can. A throw escaping here skips `sendResponse` entirely, which the
@@ -1767,6 +1958,15 @@ async function handleCall(msg: OffscreenCallRequest, sendResponse: (r?: unknown)
       error,
       errorCode,
       errorLanded,
+      errorPurchaseBuildReason:
+        msg?.method === 'buildPswapConsumeRequest' ? snapshotPurchaseBuild(err)?.purchaseBuildReason : undefined,
+      errorProofFreshnessUnknown:
+        msg?.method === 'guardianPipeline' && errorName === 'ProofFreshnessUnknownError'
+          ? snapshotProofFreshnessUnknown(err)
+          : undefined,
+      errorStaleProof:
+        msg?.method === 'guardianPipeline' && errorName === 'StaleProofError' ? snapshotStaleProof(err) : undefined,
+      errorPreflightSyncErrorClass: msg?.method === 'syncState' ? classifyPreflightSyncError(err) : undefined,
       errorTransactionExecution: snapshotTransactionExecution(err),
       // The error CLASS, for the classifications that key off it rather than off
       // a code — today `WasmClientPoisonedError` from this realm's own lock
@@ -1845,6 +2045,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           return;
         }
         adoptEndpoints(request.endpoints);
+        if (typeof request.recoveryUsesCedarStore === 'boolean') {
+          useSdkRecoveryStore(getEffectiveRpcUrl(), request.recoveryUsesCedarStore);
+        }
         // Dropped even when the state did not change: seed removal sends this only to discard the client.
         clientPromise = null;
         const response: OffscreenReloadEndpointsResponse = { ok: true };

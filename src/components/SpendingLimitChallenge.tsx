@@ -84,7 +84,7 @@ export const SpendingLimitChallenge: React.FC<SpendingLimitChallengeProps> = ({
         <div className="flex max-h-[70vh] flex-col gap-4 overflow-y-auto px-4 pb-4 no-scrollbar">
           {breach !== undefined && assessment !== undefined ? (
             <dl className="grid grid-cols-2 gap-x-3 gap-y-1 rounded-xl bg-surface-secondary-token p-3 text-sm">
-              <dt className="text-text-secondary-token">{t('amount')}</dt>
+              <dt className="text-muted">{t('amount')}</dt>
               <dd className="text-right font-medium text-ink">
                 <UsdAmount
                   amount={assessment.usdAmount}
@@ -94,15 +94,15 @@ export const SpendingLimitChallenge: React.FC<SpendingLimitChallengeProps> = ({
                   rounding="up"
                 />
               </dd>
-              <dt className="text-text-secondary-token">{t('spendingLimitCap')}</dt>
+              <dt className="text-muted">{t('spendingLimitCap')}</dt>
               <dd className="text-right text-ink">
                 <UsdAmount amount={breach.limit} decimals={6} formatting="fixed" grouping={false} rounding="up" />
               </dd>
-              <dt className="text-text-secondary-token">{t('spendingLimitOverBy')}</dt>
-              <dd className="text-right text-status-negative">
+              <dt className="text-muted">{t('spendingLimitOverBy')}</dt>
+              <dd className="text-right text-negative-ink">
                 <UsdAmount amount={breach.overBy} decimals={6} formatting="fixed" grouping={false} rounding="up" />
               </dd>
-              <dt className="text-text-secondary-token">{t('spendingLimitResets')}</dt>
+              <dt className="text-muted">{t('spendingLimitResets')}</dt>
               <dd className="text-right text-ink">
                 {breach.resetAt === null
                   ? t('spendingLimitNoAutomaticReset')
@@ -112,9 +112,10 @@ export const SpendingLimitChallenge: React.FC<SpendingLimitChallengeProps> = ({
           ) : (
             <p className="text-sm text-muted">{t('spendingLimitPriceUnavailable')}</p>
           )}
-          <p className="text-sm text-text-secondary-token">{t('spendingLimitChangeInSettings')}</p>
+          <p className="text-sm text-muted">{t('spendingLimitChangeInSettings')}</p>
           <StrictActionAuthentication
             reason={t('spendingLimitTransactionAuthenticationReason')}
+            purpose="over-limit-transaction"
             onResult={handleAuthentication}
           />
         </div>

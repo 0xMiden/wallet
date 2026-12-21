@@ -5,7 +5,7 @@ import { getStorageProvider, type StorageProvider } from 'lib/platform/storage-a
 import { fetchBoundedJson, type JsonFetch, readTimestampedEntry } from 'lib/remote-json';
 
 import { UpdateController } from './controller';
-import { CHROME_UPDATE_AVAILABLE_MESSAGE } from './events';
+import { getE2EUpdateInjection } from './guards';
 import { parseUpdateManifest } from './manifest';
 import { UpdateDismissalStore } from './storage';
 import type {
@@ -17,7 +17,6 @@ import type {
 } from './types';
 
 export const RELEASE_MANIFEST_URL = 'https://raw.githubusercontent.com/0xMiden/wallet/main/updates/manifest.json';
-const E2E_UPDATE_STORAGE_KEY = '__miden_e2e_update__';
 const MANIFEST_CACHE_KEY = 'update_manifest_cache_v1';
 // The extension popup is a new realm on every open, so an in-memory cache would
 // refetch the catalog each time an update is pending. This is the same window
@@ -161,17 +160,6 @@ function getE2EPresentationManifest(): unknown | null {
   };
 }
 
-function getE2EUpdateInjection(): NonNullable<typeof window.__MIDEN_E2E_UPDATE__> | null {
-  if (process.env.MIDEN_E2E_TEST !== 'true') return null;
-  if (window.__MIDEN_E2E_UPDATE__) return window.__MIDEN_E2E_UPDATE__;
-  try {
-    const value = window.sessionStorage.getItem(E2E_UPDATE_STORAGE_KEY);
-    return value ? (JSON.parse(value) as NonNullable<typeof window.__MIDEN_E2E_UPDATE__>) : null;
-  } catch {
-    return null;
-  }
-}
-
 export async function subscribeToRuntimeUpdates(listener: (reason: UpdateRefreshReason) => void): Promise<() => void> {
   const cleanups: Array<() => void> = [];
   let lastForegroundAt = 0;
@@ -214,18 +202,8 @@ export async function subscribeToRuntimeUpdates(listener: (reason: UpdateRefresh
 
   if (isExtension() && process.env.TARGET_BROWSER === 'chrome') {
     try {
-      const browser = await import('webextension-polyfill').then(module => module.default);
-      const onMessage = (message: unknown) => {
-        if (
-          typeof message === 'object' &&
-          message !== null &&
-          (message as { type?: unknown }).type === CHROME_UPDATE_AVAILABLE_MESSAGE
-        ) {
-          listener('platform');
-        }
-      };
-      browser.runtime.onMessage.addListener(onMessage);
-      cleanups.push(() => browser.runtime.onMessage.removeListener(onMessage));
+      const { subscribeChromeUpdateEvents } = await import('./chrome');
+      cleanups.push(subscribeChromeUpdateEvents(() => listener('platform')));
     } catch {
       // A closed extension surface needs no notification listener.
     }

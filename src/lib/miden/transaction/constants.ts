@@ -9,6 +9,7 @@ import {
   isStaleProofError
 } from 'lib/miden/guardian/proof-freshness';
 import { isGuardianRequestTimeout } from 'lib/miden/guardian/serialize';
+import { IgnoredInputNotesFeeUnknownError } from 'lib/miden/guardian/tip-execution';
 import { CalendarRecallReviewRequiredError } from 'lib/miden/helpers';
 import { safeOwnDiagnosticData } from 'lib/telemetry/closed-root-diagnostics';
 import { snapshotOffscreenDeadline } from 'lib/telemetry/offscreen-deadline-diagnostics';
@@ -21,7 +22,13 @@ import {
   ITransactionStatus,
   STRUCTURAL_GUARDIAN_TYPES
 } from '../db/types';
-import { causeChain, isKilledPipeline, isSubmitCrossingUnrecorded, someInCauseChain } from '../sdk/sdk-error-code';
+import {
+  causeChain,
+  isKilledPipeline,
+  isRequestNoteConsumedError,
+  isSubmitCrossingUnrecorded,
+  someInCauseChain
+} from '../sdk/sdk-error-code';
 
 /**
  * User-facing error messages persisted on `ITransaction.error` (surfaced in
@@ -725,11 +732,20 @@ export function isGuardianOutage(error: unknown): boolean {
   // sent (#1313).
   if (isKilledPipeline(error)) return false;
   // After the kill, so a kill that wraps this class stays a kill. Before the transport text, so the class decides.
-  if (someInCauseChain(error, link => link instanceof ProposalFeeUnknownError)) return true;
+  if (
+    someInCauseChain(
+      error,
+      link => link instanceof ProposalFeeUnknownError || link instanceof IgnoredInputNotesFeeUnknownError
+    )
+  ) {
+    return true;
+  }
   // The fetch boundary's cut-off is the Guardian not answering wherever a caller wrapped it, which the message check
   // below cannot see.
   if (isGuardianRequestTimeout(error)) return true;
-  if (!isGuardianUnreachableError(error) || isProverProcedureMismatch(error)) return false;
+  if (!isGuardianUnreachableError(error) || isProverProcedureMismatch(error) || isRequestNoteConsumedError(error)) {
+    return false;
+  }
   const raw = formatRawTransactionError(error);
   return !isFeeConversionInfoMissingError(raw) && !isVaultShortfallError(raw);
 }
@@ -842,6 +858,13 @@ function classifyTransactionError(
   // refused while the row still reads the 'proving' its failed prove left.
   if (error instanceof ProposalFeeUnknownError && stage !== 'creating-proposal' && stage !== 'signing-proposal') {
     return error.displayMessage;
+  }
+  if (
+    error instanceof IgnoredInputNotesFeeUnknownError &&
+    stage !== 'creating-proposal' &&
+    stage !== 'signing-proposal'
+  ) {
+    return getMessage('chainFeeUnknown');
   }
   // Ahead of the prover branches, which would read the stage it left as a failed prove: it stopped before its submit.
   if (isSubmitCrossingUnrecorded(error)) {

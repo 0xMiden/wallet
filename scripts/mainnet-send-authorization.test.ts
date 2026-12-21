@@ -4,6 +4,9 @@ import { isRecord } from '../src/lib/update/guards';
 import { canonicalRequestBytes } from './canonical-request-bytes.mjs';
 const mockInspect = jest.fn();
 const mockInspectSwap = jest.fn();
+jest.mock('../src/lib/miden/sdk/helpers', () => ({
+  walletAccountIdToSdk: (id: string) => ({ toString: () => id })
+}));
 jest.mock('../src/lib/miden/sdk/test-send-request', () => ({
   inspectTestMainnetSendRequest: (...args: unknown[]) => mockInspect(...args),
   inspectTestMainnetSwapRequest: (...args: unknown[]) => mockInspectSwap(...args)
@@ -12,6 +15,7 @@ import {
   awaitTestSendAuthorization,
   TEST_SEND_AUTHORIZATION_KEY as KEY
 } from '../src/lib/miden/sdk/test-send-authorization';
+import { assertTestGuardianRequestAuthorization } from '../src/lib/miden/sdk/test-guardian-authorization';
 
 const account = `0x${'11'.repeat(15)}`;
 const noteId = `0x${'22'.repeat(32)}`;
@@ -107,6 +111,25 @@ it('preserves unarmed legacy E2E sends', async () => {
   await run();
   expect(serialize).not.toHaveBeenCalled();
   expect(set).not.toHaveBeenCalled();
+});
+it('refuses to spend a canary authority through the ordinary send pipeline', async () => {
+  data[`${KEY}_required`] = { nonce: scope.nonce, accountId: account, canary: true };
+  await expect(run()).rejects.toThrow(/requires the Guardian swap pipeline/);
+  expect(serialize).not.toHaveBeenCalled();
+});
+it('passes the final submit deadline only for the exact approved Guardian canary order', async () => {
+  data[KEY] = {
+    ...scope,
+    kind: 'swap',
+    status: 'spent',
+    sha256: digest(bytes),
+    canonicalSha256: digest(canonicalRequestBytes(bytes))
+  };
+  const marker = { nonce: scope.nonce, accountId: scope.accountId };
+  data[`${KEY}_required`] = { ...marker, canary: true };
+  await expect(assertTestGuardianRequestAuthorization(account, { serialize }, 'send')).resolves.toBe(scope.expiresAt);
+  data[`${KEY}_required`] = marker;
+  await expect(assertTestGuardianRequestAuthorization(account, { serialize }, 'send')).resolves.toBeUndefined();
 });
 it('preserves unarmed E2E sends in the real offscreen API shape without chrome.storage', async () => {
   data = {};

@@ -1,8 +1,10 @@
 import React from 'react';
 
-import { render, screen, fireEvent, act, within } from '@testing-library/react';
+import { App } from '@capacitor/app';
+import { render, renderHook, screen, fireEvent, act, within } from '@testing-library/react';
 import { create } from 'zustand';
 
+import { MobileBackBridge } from 'app/MobileBackBridge';
 import { FlowPresentationProvider } from 'components/flow/FlowPresentation';
 import { StatusBadge } from 'components/ui/StatusBadge';
 import { MIDEN_CHAIN_ID_RENUMBERED_AT } from 'lib/agglayer/constant';
@@ -30,19 +32,23 @@ import {
   USER_CANCELLED_TRANSACTION_REASON,
   isUserCancelledTransaction
 } from 'lib/miden/transaction/constants';
+import type { FailedNoteClaim } from 'lib/miden/transaction/failed-claims';
 import { GuardianHoldRetryError } from 'lib/miden/transaction/retry-refusal';
 import { GUARDIAN_PENDING_HOLD_SEC } from 'lib/miden/transaction/verdict-rules';
+import { initMobileBackHandler, registerMobileBackHandler } from 'lib/mobile/back-handler';
+import { _resetEdgeSwipeOwnershipForTest } from 'lib/mobile/useEdgeSwipeBack';
+import { paymentTracking } from 'lib/one-click/testing/payment-tracking';
+import { isMobile } from 'lib/platform';
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import { formatAmount } from 'lib/shared/format';
 import { findUsdcxDestinationTransaction } from 'lib/usdcx/destination-transaction';
 import { NO_EXPLORER_CHAIN } from 'lib/walletconnect/testing/chains';
-import { CommandOperation } from 'screens/command/CommandOperation';
 import { CommandWorkbench } from 'screens/command/CommandWorkbench';
 
 // Imported after the mocks so the module graph is wired to the stubs.
 import { getHistoryDetailsSectionPolicy, HistoryDetails } from './HistoryDetails';
 import { HistoryEntryType, IHistoryEntry } from './IHistoryEntry';
-import { TRANSACTION_COLORS } from './transactionUtils';
+import { useTransactionActions } from './useTransactionActions';
 
 // The bridged price entries the testnet config names (the manual mock beside the module).
 jest.mock('lib/usdcx/destination-transaction', () => ({ findUsdcxDestinationTransaction: jest.fn() }));
@@ -69,11 +75,14 @@ let mockAllAccounts: Array<{ publicKey: string; name: string; guardianEndpoint?:
   { publicKey: 'acct-B', name: 'Other' }
 ];
 interface MetadataStore {
-  tokenPrices: Record<string, { price: number }>;
+  tokenPrices: Record<string, { price: number; kind?: 'market' | 'fixed' | 'nominal'; observedAt?: number }>;
   assetsMetadata: Record<string, AssetMetadata>;
 }
 
-const mockWalletStore = create<MetadataStore>(() => ({ tokenPrices: { USDC: { price: 2 } }, assetsMetadata: {} }));
+const mockWalletStore = create<MetadataStore>(() => ({
+  tokenPrices: { USDC: { price: 2, kind: 'fixed' } },
+  assetsMetadata: {}
+}));
 let mockConfiguredNativeFaucet: string | null = 'configured-native';
 let mockChainNativeFaucet: string | null = 'chain-native';
 let mockNativeChainMetadata: { symbol: string; decimals: number } | null = { symbol: 'MIDEN', decimals: 6 };
@@ -81,7 +90,6 @@ let mockMaxNetworkFee: string | undefined;
 let mockRow: Tx | undefined;
 let mockRowLoaded = true;
 let mockRowReadFailed = false;
-let mockCommandPrivacyHidden = false;
 const mockRowSubscriptionStart = jest.fn();
 let mockSettlementNotes: {
   settled: string[];
@@ -114,6 +122,8 @@ const mockNavigate = jest.fn();
 // useBackWithFallback reads live history at call time, so the position is a knob, not a constant.
 // Defaults to a page reached by navigation; the cold-open case sets it to 0 explicitly.
 let mockHistoryPosition = 1;
+let mockIOS = false;
+let mockWalletLocked = false;
 const mockCancelTransactionById = jest.fn();
 const mockRequeueFailedTransaction = jest.fn();
 const mockRequestSWTransactionProcessing = jest.fn();
@@ -195,8 +205,15 @@ jest.mock('lib/shared/format', () => ({
   formatAmount: jest.fn((amount: bigint | number | string) => String(amount))
 }));
 
+jest.mock('@capacitor/app', () => ({
+  App: { addListener: jest.fn(), minimizeApp: jest.fn() }
+}));
+
 jest.mock('lib/store', () => ({
-  useWalletStore: <T,>(selector: (state: MetadataStore) => T) => mockWalletStore(selector)
+  selectIsLocked: () => mockWalletLocked,
+  useWalletStore: Object.assign(<T,>(selector: (state: MetadataStore) => T) => mockWalletStore(selector), {
+    getState: () => mockWalletStore.getState()
+  })
 }));
 
 jest.mock('app/hooks/useMidenFaucetId', () => ({
@@ -220,8 +237,15 @@ jest.mock('lib/miden-chain/native-asset', () => ({
   getSdkSyncedNativeAssetIdSync: () => mockChainNativeFaucet
 }));
 
+jest.mock('lib/platform', () => ({
+  ...jest.requireActual('lib/platform'),
+  isIOS: () => mockIOS,
+  isMobile: jest.fn(() => false)
+}));
+
 jest.mock('lib/woozie', () => ({
-  goBack: () => mockGoBack(),
+  Link: ({ to, children }: { to: string; children: React.ReactNode }) => <a href={to}>{children}</a>,
+  goBack: (...args: unknown[]) => mockGoBack(...args),
   navigate: (...args: unknown[]) => mockNavigate(...args),
   // useBackWithFallback reads live history at call time, and useOncePerLocation calls listen() in a
   // mount effect, so without these the whole suite throws on render, not just the back-button cases.
@@ -229,6 +253,7 @@ jest.mock('lib/woozie', () => ({
     historyPosition: mockHistoryPosition,
     href: 'http://localhost/#/history-details/tx-1'
   }),
+  useLocation: () => ({ pathname: '/history-details/tx-1', historyPosition: mockHistoryPosition }),
   listen: () => () => undefined,
   // The real values, unlike the two sibling suites that mock 'push'/'replace': asserting a literal
   // production never emits would pin the mock rather than the behaviour.
@@ -243,9 +268,6 @@ jest.mock('screens/generating-transaction/useTransactionRow', () => ({
     return { row: mockRow, loaded: mockRowLoaded, readFailed: mockRowReadFailed };
   }
 }));
-jest.mock('screens/command/useCommandPrivacy', () => ({
-  useCommandPrivacy: () => [mockCommandPrivacyHidden, jest.fn()]
-}));
 
 let mockPaybackState: { stuck: boolean; failedClaimId?: string; reason?: string } | null = null;
 const mockGetPaybackClaimState = jest.fn();
@@ -257,6 +279,20 @@ jest.mock('./usePaybackClaimState', () => ({
   usePaybackClaimState: (row: { type?: string } | undefined) => (row?.type === 'swap' ? mockPaybackState : null)
 }));
 
+// The failed claim of a deposit note: none unless a case sets one. The block retries through the queue; here only its
+// placement and inputs matter.
+let mockDepositClaimFailure: FailedNoteClaim | null = null;
+jest.mock('../EvmConnectModal/useDepositClaimFailure', () => ({
+  useDepositClaimFailure: (row: { type?: string } | undefined) =>
+    row?.type === 'bridged-receive' ? mockDepositClaimFailure : null
+}));
+jest.mock('../EvmConnectModal/DepositClaimFailure', () => ({
+  DepositClaimFailure: ({ failure, symbol }: { failure: FailedNoteClaim; symbol: string }) => (
+    <div data-testid="deposit-claim-failure" data-claim-id={failure.claimId}>
+      {symbol}
+    </div>
+  )
+}));
 jest.mock('./useSwapSettlementNotes', () => ({
   useSwapSettlementNotes: (swapTxId: string | undefined) => (swapTxId ? mockSettlementNotes : null)
 }));
@@ -444,6 +480,9 @@ jest.mock('./transactionUtils', () => ({
   formatDate: (timestamp: number | string) => `formatted:${timestamp}`
 }));
 
+/** The request and quote deadline of the 1Click fixture row (`setOneClickHistoryRow`). */
+const ONE_CLICK_FIXTURE_DEADLINE = Date.parse('2026-10-22T12:00:00.000Z');
+
 // ITransactionStatus.Completed === 2 (see lib/miden/db/types).
 const STATUS_COMPLETED = 2;
 const STATUS_FAILED = 3;
@@ -544,6 +583,9 @@ beforeEach(() => {
   jest.clearAllMocks();
   mockEarnCollateral = null;
   mockHistoryPosition = 1;
+  mockIOS = false;
+  jest.mocked(isMobile).mockReturnValue(false);
+  mockWalletLocked = false;
   // Keep IndexedDB/Dexie's scheduling primitives real so the global database
   // cleanup hook can complete; only timer-based order polling needs faking.
   jest.useFakeTimers({ doNotFake: ['nextTick', 'queueMicrotask', 'setImmediate'] });
@@ -551,14 +593,14 @@ beforeEach(() => {
   mockRow = undefined;
   mockRowLoaded = true;
   mockRowReadFailed = false;
-  mockCommandPrivacyHidden = false;
   mockPaybackState = null;
+  mockDepositClaimFailure = null;
   setMockSettlementNotes(settlementNotes([]));
   trackingStore().useSwapOrderTrackingStore.setState({ entries: {} });
   trackingStore().clearSwapOrderSchedulesForTests();
   mockAccount = { publicKey: 'acct-A', name: 'Mine' };
   mockAllAccounts = [{ publicKey: 'acct-B', name: 'Other' }];
-  mockWalletStore.setState({ tokenPrices: { USDC: { price: 2 } }, assetsMetadata: {} });
+  mockWalletStore.setState({ tokenPrices: { USDC: { price: 2, kind: 'fixed' } }, assetsMetadata: {} });
   mockConfiguredNativeFaucet = 'configured-native';
   mockChainNativeFaucet = 'chain-native';
   mockNativeChainMetadata = { symbol: 'MIDEN', decimals: 6 };
@@ -659,9 +701,10 @@ describe('HistoryDetails', () => {
   it.each<{
     label: string;
     type: ITransactionType;
-    bridgeInProvider?: 'epoch' | 'agglayer' | 'usdcx' | 'near-intents';
     bridgeProvider?: 'epoch' | 'agglayer' | 'usdcx' | 'near-intents';
+    bridgeInProvider?: 'epoch' | 'agglayer' | 'usdcx' | 'near-intents';
     hasOneClick?: boolean;
+    oneClickDirection?: 'evm-to-miden' | 'miden-to-evm';
     isCancelled?: boolean;
     isUnconfirmed?: boolean;
     guardianRecovered?: boolean;
@@ -679,40 +722,51 @@ describe('HistoryDetails', () => {
       expected: { bridgeClaim: false, inboundBridge: false, oneClick: true, from: 'account', to: 'secondary' }
     },
     {
+      label: 'register-name',
+      type: 'register-name',
+      expected: { bridgeClaim: false, inboundBridge: false, oneClick: false, from: 'account', to: 'secondary' }
+    },
+    {
+      label: 'register-name carrying 1Click tracking',
+      type: 'register-name',
+      hasOneClick: true,
+      expected: { bridgeClaim: false, inboundBridge: false, oneClick: false, from: 'account', to: 'secondary' }
+    },
+    {
       label: 'consume (plain receive)',
       type: 'consume',
-      expected: { bridgeClaim: false, inboundBridge: false, oneClick: false, from: 'secondary', to: 'account' }
+      expected: { bridgeClaim: false, inboundBridge: false, oneClick: false, from: 'secondary', to: 'none' }
     },
     {
       label: 'consume (epoch)',
       type: 'consume',
       bridgeInProvider: 'epoch',
-      expected: { bridgeClaim: false, inboundBridge: true, oneClick: false, from: 'none', to: 'account' }
+      expected: { bridgeClaim: false, inboundBridge: true, oneClick: false, from: 'none', to: 'none' }
     },
     {
       label: 'consume (agglayer)',
       type: 'consume',
       bridgeInProvider: 'agglayer',
-      expected: { bridgeClaim: false, inboundBridge: true, oneClick: false, from: 'none', to: 'account' }
+      expected: { bridgeClaim: false, inboundBridge: true, oneClick: false, from: 'none', to: 'none' }
     },
     {
       label: 'consume (usdcx)',
       type: 'consume',
       bridgeInProvider: 'usdcx',
-      expected: { bridgeClaim: false, inboundBridge: true, oneClick: false, from: 'none', to: 'account' }
+      expected: { bridgeClaim: false, inboundBridge: true, oneClick: false, from: 'none', to: 'none' }
     },
     {
       label: 'consume (near-intents with 1Click)',
       type: 'consume',
       bridgeInProvider: 'near-intents',
       hasOneClick: true,
-      expected: { bridgeClaim: false, inboundBridge: false, oneClick: true, from: 'none', to: 'account' }
+      expected: { bridgeClaim: false, inboundBridge: false, oneClick: true, from: 'none', to: 'none' }
     },
     {
       label: 'consume (near-intents without 1Click)',
       type: 'consume',
       bridgeInProvider: 'near-intents',
-      expected: { bridgeClaim: false, inboundBridge: false, oneClick: false, from: 'none', to: 'account' }
+      expected: { bridgeClaim: false, inboundBridge: false, oneClick: false, from: 'none', to: 'none' }
     },
     {
       label: 'execute',
@@ -760,38 +814,38 @@ describe('HistoryDetails', () => {
     {
       label: 'bridged-receive (legacy undefined provider)',
       type: 'bridged-receive',
-      expected: { bridgeClaim: false, inboundBridge: true, oneClick: false, from: 'none', to: 'account' }
+      expected: { bridgeClaim: false, inboundBridge: true, oneClick: false, from: 'none', to: 'none' }
     },
     {
       label: 'bridged-receive (epoch)',
       type: 'bridged-receive',
       bridgeInProvider: 'epoch',
-      expected: { bridgeClaim: false, inboundBridge: true, oneClick: false, from: 'none', to: 'account' }
+      expected: { bridgeClaim: false, inboundBridge: true, oneClick: false, from: 'none', to: 'none' }
     },
     {
       label: 'bridged-receive (agglayer)',
       type: 'bridged-receive',
       bridgeInProvider: 'agglayer',
-      expected: { bridgeClaim: false, inboundBridge: true, oneClick: false, from: 'none', to: 'account' }
+      expected: { bridgeClaim: false, inboundBridge: true, oneClick: false, from: 'none', to: 'none' }
     },
     {
       label: 'bridged-receive (usdcx)',
       type: 'bridged-receive',
       bridgeInProvider: 'usdcx',
-      expected: { bridgeClaim: false, inboundBridge: true, oneClick: false, from: 'none', to: 'account' }
+      expected: { bridgeClaim: false, inboundBridge: true, oneClick: false, from: 'none', to: 'none' }
     },
     {
       label: 'bridged-receive (near-intents with 1Click)',
       type: 'bridged-receive',
       bridgeInProvider: 'near-intents',
       hasOneClick: true,
-      expected: { bridgeClaim: false, inboundBridge: false, oneClick: true, from: 'none', to: 'account' }
+      expected: { bridgeClaim: false, inboundBridge: false, oneClick: true, from: 'none', to: 'none' }
     },
     {
       label: 'bridged-receive (near-intents without 1Click)',
       type: 'bridged-receive',
       bridgeInProvider: 'near-intents',
-      expected: { bridgeClaim: false, inboundBridge: false, oneClick: false, from: 'none', to: 'account' }
+      expected: { bridgeClaim: false, inboundBridge: false, oneClick: false, from: 'none', to: 'none' }
     },
     {
       label: 'earn-deposit',
@@ -854,14 +908,30 @@ describe('HistoryDetails', () => {
       isCancelled: true,
       isUnconfirmed: true,
       expected: { bridgeClaim: false, inboundBridge: false, oneClick: true, from: 'account', to: 'secondary' }
+    },
+    {
+      label: 'send with outbound 1Click tracking',
+      type: 'send',
+      hasOneClick: true,
+      oneClickDirection: 'miden-to-evm',
+      expected: { bridgeClaim: false, inboundBridge: false, oneClick: true, from: 'account', to: 'none' }
+    },
+    {
+      label: 'bridged-send (near-intents with outbound 1Click)',
+      type: 'bridged-send',
+      bridgeProvider: 'near-intents',
+      hasOneClick: true,
+      oneClickDirection: 'miden-to-evm',
+      expected: { bridgeClaim: false, inboundBridge: false, oneClick: true, from: 'account', to: 'none' }
     }
   ])(
     'selects explicit sections and address roles for $label',
     ({
       type,
-      bridgeInProvider,
       bridgeProvider,
+      bridgeInProvider,
       hasOneClick,
+      oneClickDirection,
       isCancelled,
       isUnconfirmed,
       guardianRecovered,
@@ -873,12 +943,16 @@ describe('HistoryDetails', () => {
         timestamp: 0,
         type: HistoryEntryType.CompletedTransaction,
         txType: type,
-        bridgeInProvider,
         bridgeProvider,
+        bridgeInProvider,
         isCancelled,
         isUnconfirmed,
         guardianRecovered,
-        oneClickTracking: hasOneClick ? policyOneClickTracking : undefined
+        oneClickTracking: hasOneClick
+          ? oneClickDirection === 'miden-to-evm'
+            ? { ...policyOneClickTracking, direction: 'miden-to-evm' }
+            : policyOneClickTracking
+          : undefined
       };
 
       expect(getHistoryDetailsSectionPolicy(entry)).toEqual(expected);
@@ -920,22 +994,15 @@ describe('HistoryDetails', () => {
     expect(screen.getByTestId('status-pill')).toHaveAttribute('data-status', String(STATUS_COMPLETED));
   });
 
-  it('opens an original Command receipt with exactly one row subscription after privacy reveal', async () => {
+  it('opens an original Command receipt with exactly one row subscription', async () => {
     setMockRow(baseSendTx);
-    mockCommandPrivacyHidden = true;
-    const commandReceipt = () => (
+    render(
       <FlowPresentationProvider value="command">
         <CommandWorkbench route={{ kind: 'operation', id: 'tx-1' }} container={document.body}>
-          <CommandOperation>
-            <HistoryDetails transactionId="tx-1" />
-          </CommandOperation>
+          <HistoryDetails transactionId="tx-1" />
         </CommandWorkbench>
       </FlowPresentationProvider>
     );
-    const view = render(commandReceipt());
-    expect(mockRowSubscriptionStart).not.toHaveBeenCalled();
-    mockCommandPrivacyHidden = false;
-    view.rerender(commandReceipt());
     await flush();
     expect(screen.getByTestId('status-pill')).toHaveAttribute('data-status', String(STATUS_COMPLETED));
     expect(mockRowSubscriptionStart).toHaveBeenCalledTimes(1);
@@ -947,9 +1014,7 @@ describe('HistoryDetails', () => {
     render(
       <FlowPresentationProvider value="command">
         <CommandWorkbench route={{ kind: 'operation', id: 'missing-id' }} container={document.body}>
-          <CommandOperation>
-            <HistoryDetails transactionId="missing-id" />
-          </CommandOperation>
+          <HistoryDetails transactionId="missing-id" />
         </CommandWorkbench>
       </FlowPresentationProvider>
     );
@@ -964,15 +1029,22 @@ describe('HistoryDetails', () => {
     originBlockchain = 'eth',
     destinationBlockchain = 'miden',
     direction: 'evm-to-miden' | 'miden-to-evm' = 'evm-to-miden',
-    phase: IOneClickPhase = 'arriving'
+    phase: IOneClickPhase = 'arriving',
+    chains?: { id: string; name: string; addressKind: string; tokens: [] }[],
+    bridgedSend = false,
+    overrides: { oneClick?: Record<string, unknown>; extraInputs?: Record<string, unknown> } = {}
   ) => {
     const outbound = direction === 'miden-to-evm';
     const originAssetId = outbound ? 'miden-usdc' : 'usdc';
     const destinationAssetId = outbound ? 'usdc' : 'miden-usdc';
+    const rowType = (() => {
+      if (!outbound) return 'bridged-receive';
+      return bridgedSend ? 'bridged-send' : 'send';
+    })();
     setMockRow({
       ...baseSendTx,
       id: 'one-click-history',
-      type: outbound ? 'send' : 'bridged-receive',
+      type: rowType,
       extraInputs: {
         provider: 'near-intents',
         sourceAddress: '0xrefund-address',
@@ -1023,7 +1095,8 @@ describe('HistoryDetails', () => {
           },
           config: {
             serviceUrl: 'https://service.example',
-            midenAssets: [{ assetId: 'miden-usdc', faucetId: 'faucet', decimals: 6 }]
+            midenAssets: [{ assetId: 'miden-usdc', faucetId: 'faucet', decimals: 6 }],
+            ...(chains === undefined ? {} : { chains })
           },
           network: 'mainnet',
           accountId: 'account',
@@ -1060,11 +1133,66 @@ describe('HistoryDetails', () => {
               originChainTxHashes: [],
               destinationChainTxHashes: []
             }
-          }
-        }
-      }
+          },
+          ...overrides.oneClick
+        },
+        // A new NEAR Intents send is a `bridged-send` row: it names the recipient and pays the deposit address.
+        ...(bridgedSend
+          ? {
+              destinationAddress: '0x0000000000000000000000000000000000000001',
+              destinationNetwork: 1,
+              claimStatus: 'pending'
+            }
+          : {}),
+        ...overrides.extraInputs
+      },
+      ...(bridgedSend ? { secondaryAccountId: 'mm1depositaddress' } : {})
     });
   };
+  it.each([
+    ['KNOWN_DEPOSIT_TX', 'known-deposit-tx', 'oneClickStatusKnownDepositTx'],
+    ['REFUNDED', 'refunded', 'oneClickStatusRefunded'],
+    ['FAILED', 'failed', 'oneClickStatusFailed']
+  ] as const)('shows the saved %s provider outcome for a deposit', async (providerStatus, phase, statusLabel) => {
+    const now = jest.spyOn(Date, 'now').mockReturnValue(ONE_CLICK_FIXTURE_DEADLINE - 1);
+    try {
+      const refundReason = 'Deposit amount did not meet the minimum';
+      setOneClickHistoryRow('eth', 'miden', 'evm-to-miden', phase, undefined, false, {
+        oneClick: {
+          providerStatus,
+          ...(providerStatus === 'REFUNDED'
+            ? {
+                statusResponse: {
+                  correlationId: 'correlation',
+                  status: providerStatus,
+                  swapDetails: {
+                    refundedAmount: '400000',
+                    refundReason,
+                    originChainTxHashes: [],
+                    destinationChainTxHashes: []
+                  }
+                }
+              }
+            : {})
+        }
+      });
+
+      await renderAndLoad({ transactionId: 'one-click-history' });
+
+      expect(rowByLabel('oneClickProviderStatus')).toHaveTextContent(statusLabel);
+      const openDeposit = screen.queryByTestId('history-near-intents-deposit-button');
+      expect(openDeposit !== null).toBe(providerStatus === 'KNOWN_DEPOSIT_TX');
+      expect(rowByLabel('oneClickRefundAmount')?.textContent?.includes('0.4 USDC') ?? false).toBe(
+        providerStatus === 'REFUNDED'
+      );
+      expect(rowByLabel('oneClickFailureReason')?.textContent?.includes(refundReason) ?? false).toBe(
+        providerStatus === 'REFUNDED'
+      );
+    } finally {
+      now.mockRestore();
+    }
+  });
+
   it('formats persisted 1Click amounts with their asset decimals and shows the friendly origin network name', async () => {
     setOneClickHistoryRow();
     (formatAmount as jest.Mock).mockClear();
@@ -1134,14 +1262,163 @@ describe('HistoryDetails', () => {
   it.each<IOneClickPhase>(['pending-deposit', 'known-deposit-tx', 'incomplete-deposit', 'processing'])(
     'opens the deposit page of an inbound 1Click row in the %s phase',
     async phase => {
-      setOneClickHistoryRow('eth', 'miden', 'evm-to-miden', phase);
-      await renderAndLoad({ transactionId: 'one-click-history' });
+      // Before the quote deadline of the fixture: a waiting deposit past it shows as expired.
+      const now = jest.spyOn(Date, 'now').mockReturnValue(ONE_CLICK_FIXTURE_DEADLINE - 60_000);
+      try {
+        setOneClickHistoryRow('eth', 'miden', 'evm-to-miden', phase);
+        await renderAndLoad({ transactionId: 'one-click-history' });
 
-      fireEvent.click(screen.getByTestId('history-near-intents-deposit-button'));
+        fireEvent.click(screen.getByTestId('history-near-intents-deposit-button'));
 
-      expect(mockNavigate).toHaveBeenCalledWith('/receive/near-intents/one-click-history');
+        expect(mockNavigate).toHaveBeenCalledWith('/receive/near-intents/one-click-history');
+      } finally {
+        now.mockRestore();
+      }
     }
   );
+
+  describe('an inbound NEAR Intents deposit and its deadline (#2514)', () => {
+    let now: jest.SpyInstance<number, []> | undefined;
+    afterEach(() => now?.mockRestore());
+
+    const setDeposit = (phase: IOneClickPhase, depositedAmount?: string, originTransactionHash?: string) =>
+      setOneClickHistoryRow('eth', 'miden', 'evm-to-miden', phase, undefined, false, {
+        extraInputs: { outputAmount: '245', outputSymbol: 'MUSDC' },
+        oneClick: {
+          depositMemo: 'memo-1',
+          originTransactionHash,
+          providerStatus: phase === 'incomplete-deposit' ? 'INCOMPLETE_DEPOSIT' : 'PENDING_DEPOSIT',
+          statusResponse:
+            depositedAmount === undefined
+              ? undefined
+              : {
+                  correlationId: 'correlation',
+                  quoteResponse: { signature: 'signature' },
+                  status: 'INCOMPLETE_DEPOSIT',
+                  updatedAt: '2026-10-22T11:01:00.000Z',
+                  swapDetails: {
+                    intentHashes: [],
+                    nearTxHashes: [],
+                    depositedAmount,
+                    originChainTxHashes: [],
+                    destinationChainTxHashes: []
+                  }
+                }
+        }
+      });
+
+    it('shows a waiting deposit with its amount, address, memo and button before the deadline', async () => {
+      now = jest.spyOn(Date, 'now').mockReturnValue(ONE_CLICK_FIXTURE_DEADLINE - 1);
+      setDeposit('pending-deposit');
+      await renderAndLoad({ transactionId: 'one-click-history' });
+
+      expect(screen.getByTestId('history-status-pill')).toHaveTextContent('oneClickStatusPendingDeposit');
+      expect(rowByLabel('oneClickProviderStatus')).toHaveTextContent('oneClickStatusPendingDeposit');
+      expect(rowByLabel('oneClickAmount')).toHaveTextContent('250 MUSDC');
+      expect(rowByLabel('oneClickMinimumOutput')).toHaveTextContent('240 MUSDC');
+      expect(rowByLabel('oneClickDepositAddress')).toHaveTextContent('deposit');
+      expect(rowByLabel('oneClickDepositMemo')).toHaveTextContent('memo-1');
+      expect(screen.getByTestId('history-near-intents-deposit-button')).toBeInTheDocument();
+      expect(screen.getByText('245')).toBeInTheDocument();
+      expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
+    });
+
+    it('shows an expired deposit from the deadline with no amount, address, memo or button', async () => {
+      now = jest.spyOn(Date, 'now').mockReturnValue(ONE_CLICK_FIXTURE_DEADLINE);
+      setDeposit('pending-deposit');
+      await renderAndLoad({ transactionId: 'one-click-history' });
+
+      expect(screen.getByTestId('history-status-pill')).toHaveTextContent('statusExpired');
+      expect(rowByLabel('oneClickProviderStatus')).toHaveTextContent('statusExpired');
+      expect(rowByLabel('oneClickDepositAddress')).toBeUndefined();
+      expect(rowByLabel('oneClickDepositMemo')).toBeUndefined();
+      expect(screen.queryByTestId('history-near-intents-deposit-button')).not.toBeInTheDocument();
+      expect(screen.queryByText('245')).not.toBeInTheDocument();
+      expect(['oneClickAmount', 'oneClickMinimumOutput'].filter(label => rowByLabel(label))).toEqual([]);
+      expect(screen.queryByText(/historyDetailsFiatApprox/)).not.toBeInTheDocument();
+      expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
+    });
+
+    it.each([ONE_CLICK_FIXTURE_DEADLINE - 1, ONE_CLICK_FIXTURE_DEADLINE])(
+      'keeps a legacy deposit with a known origin transaction open without showing payment instructions at %s',
+      async time => {
+        now = jest.spyOn(Date, 'now').mockReturnValue(time);
+        const originHash = `0x${'a'.repeat(64)}`;
+        const explorerUrl = `https://etherscan.io/tx/${originHash}`;
+        setOneClickHistoryRow('eth', 'miden', 'evm-to-miden', 'pending-deposit', undefined, false, {
+          extraInputs: { outputAmount: '245', outputSymbol: 'MUSDC' },
+          oneClick: {
+            depositMemo: 'memo-1',
+            originTransactionHash: originHash,
+            providerStatus: 'PENDING_DEPOSIT',
+            statusResponse: {
+              correlationId: 'correlation',
+              quoteResponse: { signature: 'signature' },
+              status: 'PENDING_DEPOSIT',
+              updatedAt: '2026-10-22T11:01:00.000Z',
+              swapDetails: {
+                intentHashes: [],
+                nearTxHashes: [],
+                amountOut: '250000000',
+                depositedAmount: '1000000',
+                refundedAmount: '400000',
+                originChainTxHashes: [{ hash: originHash, explorerUrl }],
+                destinationChainTxHashes: []
+              }
+            }
+          }
+        });
+        await renderAndLoad({ transactionId: 'one-click-history' });
+
+        expect(screen.getByTestId('history-status-pill')).toHaveTextContent(/^pending$/);
+        expect(rowByLabel('oneClickDepositAddress')).toBeUndefined();
+        expect(rowByLabel('oneClickDepositMemo')).toBeUndefined();
+        expect(rowByLabel('oneClickProviderStatus')).toHaveTextContent('oneClickStatusPendingDeposit');
+        expect(screen.getByTestId('history-near-intents-deposit-button')).toBeInTheDocument();
+        expect(screen.getByText('245')).toBeInTheDocument();
+        expect(rowByLabel('oneClickAmount')).toHaveTextContent('250 MUSDC');
+        expect(rowByLabel('oneClickMinimumOutput')).toHaveTextContent('240 MUSDC');
+        expect(rowByLabel('oneClickOutputAmount')).toHaveTextContent('250 MUSDC');
+        expect(rowByLabel('oneClickDepositAmount')).toHaveTextContent('1 USDC');
+        expect(rowByLabel('oneClickRefundAmount')).toHaveTextContent('0.4 USDC');
+        expect(rowByLabel('oneClickOriginTransaction')?.querySelector('a')).toHaveAttribute('href', explorerUrl);
+      }
+    );
+
+    it('shows the deposited part of an incomplete deposit as a progress bar under the hero', async () => {
+      now = jest.spyOn(Date, 'now').mockReturnValue(ONE_CLICK_FIXTURE_DEADLINE + 60_000);
+      setDeposit('incomplete-deposit', '400000', `0x${'a'.repeat(64)}`);
+      await renderAndLoad({ transactionId: 'one-click-history' });
+
+      const bar = screen.getByRole('progressbar');
+      expect(bar).toHaveAttribute('aria-valuenow', '40');
+      expect(bar).toHaveAttribute('aria-valuetext', 'swapProgressPercent_40');
+      expect(screen.getByTestId('near-intents-deposit-progress')).toHaveTextContent(
+        'oneClickDepositProgress_0.4_1_USDC'
+      );
+      expect(screen.getByTestId('near-intents-deposit-progress-fill')).toHaveClass('bg-tx-bridge');
+      // The bar sits after the hero's status pill and before the first detail section.
+      const pill = screen.getByTestId('history-status-pill');
+      const firstSection = sectionByTitle('transferDetails');
+      expect(pill.compareDocumentPosition(bar) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(firstSection).toBeDefined();
+      expect(bar.compareDocumentPosition(firstSection ?? bar) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      // An incomplete deposit still waits for the rest: Waiting for deposit, with its address and Deposit amount.
+      expect(pill).toHaveTextContent('oneClickStatusPendingDeposit');
+      expect(rowByLabel('oneClickDepositAmount')).toHaveTextContent('0.4 USDC');
+      expect(rowByLabel('oneClickDepositAddress')).toHaveTextContent('deposit');
+      expect(rowByLabel('oneClickDepositMemo')).toHaveTextContent('memo-1');
+      expect(screen.getByTestId('history-near-intents-deposit-button')).toBeInTheDocument();
+    });
+
+    it('shows no bar for a delivered deposit', async () => {
+      now = jest.spyOn(Date, 'now').mockReturnValue(ONE_CLICK_FIXTURE_DEADLINE - 1);
+      setDeposit('delivered', '1000000');
+      await renderAndLoad({ transactionId: 'one-click-history' });
+
+      expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
+    });
+  });
 
   it.each<IOneClickPhase>(['arriving', 'delivered', 'refunded', 'failed', 'expired'])(
     'offers no deposit page for an inbound 1Click row in the %s phase, after 1Click reports the result',
@@ -1160,6 +1437,83 @@ describe('HistoryDetails', () => {
 
     expect(screen.getByTestId('one-click-history-details')).toBeInTheDocument();
     expect(screen.queryByTestId('history-near-intents-deposit-button')).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ['sol', 'Solana', 'solana'],
+    ['btc', 'Bitcoin', 'bitcoin'],
+    ['near', 'NEAR', 'near']
+  ])(
+    'names the %s destination of a NEAR Intents send by the chain name in its stored config',
+    async (id, name, kind) => {
+      setOneClickHistoryRow('miden', id, 'miden-to-evm', 'processing', [{ id, name, addressKind: kind, tokens: [] }]);
+      await renderAndLoad({ transactionId: 'one-click-history' });
+      const details = screen.getAllByTestId('detail-row');
+      expect(details.find(row => row.getAttribute('data-label') === 'oneClickDestinationNetwork')).toHaveTextContent(
+        name
+      );
+    }
+  );
+
+  describe('a NEAR Intents send', () => {
+    // A new send is a `bridged-send` row with provider `near-intents`; an older build stored a `send` row.
+    const statusText = () => screen.getByTestId('near-intents-send-status').textContent;
+
+    it.each<[IOneClickPhase, string]>([
+      ['depositing', 'nearIntentsSendStatusSending'],
+      ['known-deposit-tx', 'oneClickStatusKnownDepositTx'],
+      ['pending-deposit', 'oneClickStatusPendingDeposit'],
+      ['incomplete-deposit', 'oneClickStatusIncompleteDeposit'],
+      ['processing', 'oneClickStatusProcessing'],
+      ['arriving', 'nearIntentsSendStatusDelivered'],
+      ['delivered', 'nearIntentsSendStatusDelivered'],
+      ['refunded', 'oneClickStatusRefunded'],
+      ['failed', 'oneClickStatusFailed'],
+      ['expired', 'nearIntentsSendStatusExpired']
+    ])('shows a live delivery status for the %s phase', async (phase, status) => {
+      setOneClickHistoryRow('miden', 'eth', 'miden-to-evm', phase, undefined, true);
+      await renderAndLoad({ transactionId: 'one-click-history' });
+
+      expect(statusText()).toBe(status);
+    });
+
+    it.each(['bridged-send', 'send'])(
+      'shows the recipient and the 1Click rows, and no Epoch or Agglayer claim, for a %s row',
+      async shape => {
+        setOneClickHistoryRow(
+          'miden',
+          'sol',
+          'miden-to-evm',
+          'processing',
+          [{ id: 'sol', name: 'Solana', addressKind: 'solana', tokens: [] }],
+          shape === 'bridged-send'
+        );
+        await renderAndLoad({ transactionId: 'one-click-history' });
+
+        expect(screen.getByTestId('one-click-history-details')).toBeInTheDocument();
+        expect(screen.getByTestId('near-intents-send-recipient')).toHaveTextContent(
+          '0x0000000000000000000000000000000000000001'
+        );
+        const details = screen.getAllByTestId('detail-row');
+        expect(details.find(row => row.getAttribute('data-label') === 'oneClickDestinationNetwork')).toHaveTextContent(
+          'Solana'
+        );
+        expect(screen.queryByTestId('bridge-claim-section')).not.toBeInTheDocument();
+        // The sent amount comes from the row's own quote and Miden asset, not the faucet metadata.
+        expect(document.body.textContent).toContain('MID');
+      }
+    );
+  });
+
+  it('keeps the translated label of a known chain before the name in the stored config', async () => {
+    setOneClickHistoryRow('miden', 'eth', 'miden-to-evm', 'processing', [
+      { id: 'eth', name: 'Ethereum Mainnet', addressKind: 'evm', tokens: [] }
+    ]);
+    await renderAndLoad({ transactionId: 'one-click-history' });
+    const details = screen.getAllByTestId('detail-row');
+    expect(details.find(row => row.getAttribute('data-label') === 'oneClickDestinationNetwork')).toHaveTextContent(
+      /^Ethereum$/
+    );
   });
 
   it('keeps an unknown route network visible as its raw ID', async () => {
@@ -1257,6 +1611,166 @@ describe('HistoryDetails', () => {
     const toRow = rowByLabel('to');
     expect(toRow).toBeDefined();
     expect(toRow).toHaveTextContent('So1ana');
+    expect(toRow!.querySelector('a')).toBeNull();
+  });
+
+  it('renders a legacy send near-intents row with a single destination To row and no deposit address', async () => {
+    setMockRow({
+      ...baseSendTx,
+      id: 'one-click-legacy-send',
+      type: 'send',
+      secondaryAccountId: 'mtst1depositaddr',
+      extraInputs: {
+        oneClick: {
+          direction: 'miden-to-evm',
+          request: {
+            amount: '1000000',
+            originAsset: 'miden-usdc',
+            destinationAsset: 'sol-usdc',
+            refundTo: 'acct-A',
+            recipient: 'So1anaRecipient11111111111111111111111111111',
+            deadline: '2026-10-22T12:00:00.000Z',
+            slippageTolerance: 100
+          },
+          quote: {
+            correlationId: 'correlation',
+            timestamp: '2026-10-22T11:00:00.000Z',
+            signature: 'signature',
+            quoteRequest: {
+              dry: false,
+              swapType: 'EXACT_INPUT',
+              slippageTolerance: 100,
+              originAsset: 'miden-usdc',
+              depositType: 'ORIGIN_CHAIN',
+              destinationAsset: 'sol-usdc',
+              amount: '1000000',
+              refundTo: 'acct-A',
+              refundType: 'ORIGIN_CHAIN',
+              recipient: 'So1anaRecipient11111111111111111111111111111',
+              recipientType: 'DESTINATION_CHAIN',
+              deadline: '2026-10-22T12:00:00.000Z'
+            },
+            quote: {
+              amountIn: '1000000',
+              amountInFormatted: '1',
+              amountInUsd: '1',
+              minAmountIn: '1000000',
+              amountOut: '250000000',
+              amountOutFormatted: '250',
+              amountOutUsd: '250',
+              minAmountOut: '240000000',
+              depositAddress: 'mtst1depositaddr',
+              deadline: '2026-10-22T12:00:00.000Z',
+              timeEstimate: 30
+            }
+          },
+          config: {
+            serviceUrl: 'https://service.example',
+            midenAssets: [{ assetId: 'miden-usdc', faucetId: 'faucet', decimals: 6 }]
+          },
+          network: 'mainnet',
+          accountId: 'acct-A',
+          accountAddress: 'acct-A',
+          faucetId: 'faucet',
+          amount: '1000000',
+          originAsset: { assetId: 'miden-usdc', blockchain: 'miden', symbol: 'MUSDC', decimals: 6 },
+          destinationAsset: { assetId: 'sol-usdc', blockchain: 'sol', symbol: 'USDC', decimals: 6 },
+          phase: 'processing',
+          depositAddress: 'mtst1depositaddr',
+          providerStatus: 'PROCESSING',
+          updatedAt: Date.now()
+        }
+      }
+    });
+
+    await renderAndLoad({ transactionId: 'one-click-legacy-send' });
+
+    const toRows = Array.from(document.querySelectorAll('[data-testid="detail-row"]')).filter(
+      el => el.getAttribute('data-label') === 'to'
+    );
+    expect(toRows).toHaveLength(1);
+    expect(toRows[0]).toHaveTextContent('So1ana');
+    expect(toRows[0]).not.toHaveTextContent('mtst1depositaddr');
+    expect(toRows[0]!.querySelector('a')).toBeNull();
+  });
+
+  it('shows the 1Click destination recipient in To when a legacy send near-intents row is cancelled', async () => {
+    setMockRow({
+      ...baseSendTx,
+      id: 'cancelled-legacy-near-intents',
+      type: 'send',
+      status: STATUS_FAILED,
+      error: USER_CANCELLED_TRANSACTION_REASON,
+      secondaryAccountId: 'mtst1depositaddr',
+      extraInputs: {
+        oneClick: {
+          direction: 'miden-to-evm',
+          request: {
+            amount: '1000000',
+            originAsset: 'miden-usdc',
+            destinationAsset: 'sol-usdc',
+            refundTo: 'acct-A',
+            recipient: 'So1anaRecipient11111111111111111111111111111',
+            deadline: '2026-10-22T12:00:00.000Z',
+            slippageTolerance: 100
+          },
+          quote: {
+            correlationId: 'correlation',
+            timestamp: '2026-10-22T11:00:00.000Z',
+            signature: 'signature',
+            quoteRequest: {
+              dry: false,
+              swapType: 'EXACT_INPUT',
+              slippageTolerance: 100,
+              originAsset: 'miden-usdc',
+              depositType: 'ORIGIN_CHAIN',
+              destinationAsset: 'sol-usdc',
+              amount: '1000000',
+              refundTo: 'acct-A',
+              refundType: 'ORIGIN_CHAIN',
+              recipient: 'So1anaRecipient11111111111111111111111111111',
+              recipientType: 'DESTINATION_CHAIN',
+              deadline: '2026-10-22T12:00:00.000Z'
+            },
+            quote: {
+              amountIn: '1000000',
+              amountInFormatted: '1',
+              amountInUsd: '1',
+              minAmountIn: '1000000',
+              amountOut: '250000000',
+              amountOutFormatted: '250',
+              amountOutUsd: '250',
+              minAmountOut: '240000000',
+              depositAddress: 'mtst1depositaddr',
+              deadline: '2026-10-22T12:00:00.000Z',
+              timeEstimate: 30
+            }
+          },
+          config: {
+            serviceUrl: 'https://service.example',
+            midenAssets: [{ assetId: 'miden-usdc', faucetId: 'faucet', decimals: 6 }]
+          },
+          network: 'mainnet',
+          accountId: 'acct-A',
+          accountAddress: 'acct-A',
+          faucetId: 'faucet',
+          amount: '1000000',
+          originAsset: { assetId: 'miden-usdc', blockchain: 'miden', symbol: 'MUSDC', decimals: 6 },
+          destinationAsset: { assetId: 'sol-usdc', blockchain: 'sol', symbol: 'USDC', decimals: 6 },
+          phase: 'processing',
+          depositAddress: 'mtst1depositaddr',
+          providerStatus: 'PROCESSING',
+          updatedAt: Date.now()
+        }
+      }
+    });
+
+    await renderAndLoad({ transactionId: 'cancelled-legacy-near-intents' });
+
+    const toRow = rowByLabel('to');
+    expect(toRow).toBeDefined();
+    expect(toRow).toHaveTextContent('So1ana');
+    expect(toRow).not.toHaveTextContent('mtst1depositaddr');
     expect(toRow!.querySelector('a')).toBeNull();
   });
 
@@ -1388,10 +1902,8 @@ describe('HistoryDetails', () => {
       extraInputs: { previousGuardianEndpoint: 'https://old', newGuardianEndpoint: 'https://new' }
     });
     await renderAndLoad();
-    const summary = screen.getByTestId('guardian-change-summary');
-    expect(summary).toHaveAttribute('data-kind', 'switch');
-    expect(within(summary).getByText('old')).toBeInTheDocument();
-    expect(within(summary).getByText('new')).toBeInTheDocument();
+    expect(screen.getByTestId('guardian-switch-hero')).toHaveTextContent('new');
+    expect(screen.getByTestId('guardian-switch-from')).toHaveTextContent('old');
   });
 
   // Recovered rows carry `recovered`, `restoredFromBackup` and `recovery` together, and a display
@@ -1443,6 +1955,16 @@ describe('HistoryDetails', () => {
       view.unmount();
     }
   );
+
+  it.each([
+    { name: 'a revocation', extraInputs: { revokedSignerCommitment: `0x${'ab'.repeat(32)}` }, title: 'deviceRevoked' },
+    { name: 'an added device', extraInputs: { mode: 'add' }, title: 'guardianHistoryDeviceAdded' },
+    { name: 'a replaced device', extraInputs: { mode: 'replace' }, title: 'guardianHistoryDeviceReplaced' }
+  ])('titles a recovered device change that is $name', async ({ extraInputs, title }) => {
+    const view = await renderRecovered({ ...recoveredRow('replace-hot-key'), extraInputs });
+    expect(screen.getByTestId('tx-icon')).toHaveAttribute('data-message', title);
+    view.unmount();
+  });
 
   it('titles a local consume that gained recovery data with its own message and icon', async () => {
     await renderRecovered({
@@ -1498,7 +2020,7 @@ describe('HistoryDetails', () => {
 
     it('updates a send amount and symbol when unresolved metadata arrives without a row change', async () => {
       mockGetTokenMetadata.mockResolvedValue(DEFAULT_TOKEN_METADATA);
-      mockWalletStore.setState({ tokenPrices: { USDC: { price: 2 } } });
+      mockWalletStore.setState({ tokenPrices: { USDC: { price: 2, kind: 'fixed' } } });
       setMockRow({ ...baseSendTx, faucetId: MIDEN_USDC_FAUCET, amount: 250_000_000n });
       await renderAndLoad();
       expect(screen.queryByText(/historyDetailsFiatApprox/)).not.toBeInTheDocument();
@@ -1536,6 +2058,51 @@ describe('HistoryDetails', () => {
       expect(mockGetTokenMetadata).toHaveBeenCalledTimes(1);
       expect(mockGetTokenMetadata).toHaveBeenCalledWith('fee-faucet');
     });
+
+    it.each(['resolves', 'rejects'] as const)(
+      'keeps the visible fee when the previous transaction’s fee metadata %s',
+      async outcome => {
+        let resolvePrevious!: (metadata: AssetMetadata) => void;
+        let rejectPrevious!: (error: Error) => void;
+        const oldFee = new Promise<AssetMetadata>((resolve, reject) => {
+          resolvePrevious = resolve;
+          rejectPrevious = reject;
+        });
+        mockWalletStore.setState({ assetsMetadata: { 'faucet-1': resolved, 'current-fee': feeMetadata } });
+        mockGetTokenMetadata.mockImplementation((id: string) =>
+          id === 'old-fee' ? oldFee : Promise.resolve(DEFAULT_TOKEN_METADATA)
+        );
+        setMockRow({ ...baseSendTx, feeAmount: 1_250n, feeFaucetId: 'old-fee' });
+        const { rerender } = await renderAndLoad();
+        expect(mockGetTokenMetadata).toHaveBeenCalledWith('old-fee');
+
+        setMockRow({
+          ...baseSendTx,
+          id: 'tx-2',
+          transactionId: 'ext-tx-2',
+          feeAmount: 2_500n,
+          feeFaucetId: 'current-fee'
+        });
+        rerender(<HistoryDetails transactionId="tx-2" />);
+        await flush();
+        expect(rowByLabel('networkFee')).toHaveTextContent('2.5 FEE');
+        expect(rowByLabel('txIdLabel')).toHaveTextContent('ext-tx-2');
+
+        await act(async () => {
+          if (outcome === 'resolves') {
+            resolvePrevious({ name: 'Old fee', symbol: 'OLD', decimals: 3 });
+          } else {
+            rejectPrevious(new Error('Previous fee lookup failed'));
+          }
+        });
+        await flush();
+
+        expect(rowByLabel('networkFee')).toHaveTextContent('2.5 FEE');
+        expect(rowByLabel('txIdLabel')).toHaveTextContent('ext-tx-2');
+        expect(screen.queryByText('1.25 OLD')).not.toBeInTheDocument();
+        expect(screen.queryByText('Previous fee lookup failed')).not.toBeInTheDocument();
+      }
+    );
 
     it('updates the requested swap quote and settled amount without changing the order row', async () => {
       mockWalletStore.setState({ assetsMetadata: { 'faucet-1': { name: 'Offer', symbol: 'OFFER', decimals: 6 } } });
@@ -1857,15 +2424,12 @@ describe('HistoryDetails', () => {
       });
       await renderAndLoad();
 
-      expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent('guardianSwitchedRowTitle');
-      const summary = screen.getByTestId('guardian-change-summary');
-      expect(summary).toHaveAttribute('data-kind', 'switch');
-      // A logo tile per side, each resolved from its own endpoint.
-      expect(screen.getAllByTestId('guardian-logo-tile')).toHaveLength(2);
-      expect(within(summary).getByText('LambdaClass')).toBeInTheDocument();
-      expect(within(summary).getByText('OpenZeppelin')).toBeInTheDocument();
-      expect(within(summary).getByText('from')).toBeInTheDocument();
-      expect(within(summary).getByText('to')).toBeInTheDocument();
+      // One heading reads "Guardian switched to" and the new operator; the old one is the caption under it.
+      const hero = screen.getByRole('heading', { level: 2 });
+      expect(hero).toHaveTextContent('guardianSwitchedTo');
+      expect(hero).toHaveTextContent('OpenZeppelin');
+      expect(screen.getByTestId('guardian-switch-from')).toHaveTextContent('LambdaClass');
+      expect(screen.queryByTestId('guardian-logo-tile')).toBeNull();
 
       expect(screen.getByTestId('status-pill')).toHaveAttribute('data-status', String(STATUS_COMPLETED));
       expect(screen.queryByTestId('tx-icon')).toBeNull();
@@ -1888,11 +2452,9 @@ describe('HistoryDetails', () => {
       });
       await renderAndLoad();
 
-      const summary = screen.getByTestId('guardian-change-summary');
-      // The unknown side keeps the generic avatar rather than borrowing a brand.
-      expect(within(summary).getByText('unknown')).toBeInTheDocument();
-      expect(within(summary).getByText('OpenZeppelin')).toBeInTheDocument();
-      expect(within(summary).getAllByTestId('guardian-avatar')).toHaveLength(1);
+      // With no recorded source the hero names the new operator and leaves out the "from" caption.
+      expect(screen.getByTestId('guardian-switch-hero')).toHaveTextContent('OpenZeppelin');
+      expect(screen.queryByTestId('guardian-switch-from')).toBeNull();
       expect(rowByLabel('txIdLabel')?.textContent).toContain('tx-1');
     });
 
@@ -1927,7 +2489,7 @@ describe('HistoryDetails', () => {
       });
       await renderAndLoad();
 
-      expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent('guardianSwitchedRowTitle');
+      expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent('guardianSwitchedTo');
       expect(screen.getByTestId('status-pill')).toHaveAttribute('data-status', String(STATUS_COMPLETED));
       expect(screen.queryByText('guardianSwitchSubmittedChip')).toBeNull();
     });
@@ -2105,18 +2667,133 @@ describe('HistoryDetails', () => {
       await renderAndLoad();
       fireEvent.click(screen.getByTestId('back-button'));
       expect(mockGoBack).toHaveBeenCalledTimes(1);
+      expect(mockGoBack).toHaveBeenCalledWith();
     });
 
     // `/history-details/:transactionId` is its own route, so a reload or a deep link opens it with
     // no history behind it, and `goBack()` is `history.go(-1)`, which does nothing there. This
     // page draws its own header instead of PageLayout's toolbar, so nothing else covers it.
-    it('falls back to home when the back button is pressed on a cold-opened page', async () => {
+    it('falls back to /history when the back button is pressed on a cold-opened page', async () => {
       mockHistoryPosition = 0;
       setMockRow({ ...baseSendTx });
       await renderAndLoad();
       fireEvent.click(screen.getByTestId('back-button'));
-      expect(mockNavigate).toHaveBeenCalledWith('/', 'replacestate');
+      expect(mockNavigate).toHaveBeenCalledWith('/history', 'replacestate');
       expect(mockGoBack).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('iOS edge-swipe back', () => {
+    async function swipeBack(historyPosition: number) {
+      mockIOS = true;
+      mockHistoryPosition = historyPosition;
+      setMockRow({ ...baseSendTx });
+      render(
+        <div data-page-layer>
+          <HistoryDetails transactionId="tx-1" />
+        </div>
+      );
+      await flush();
+
+      const backButton = screen.getByTestId('back-button');
+      const start = { identifier: 1, clientX: 5, clientY: 100 };
+      const end = { ...start, clientX: 100 };
+      fireEvent.touchStart(backButton, { touches: [start] });
+      fireEvent.touchMove(backButton, { touches: [end] });
+      expect(mockGoBack).not.toHaveBeenCalled();
+      expect(mockNavigate).not.toHaveBeenCalled();
+      fireEvent.touchEnd(backButton, { changedTouches: [end] });
+      return backButton;
+    }
+
+    it('labels the committed history pop as an edge swipe and latches the chevron', async () => {
+      const backButton = await swipeBack(1);
+      expect(mockGoBack).toHaveBeenCalledTimes(1);
+      fireEvent.click(backButton);
+      expect(mockGoBack).toHaveBeenCalledTimes(1);
+      expect(mockNavigate).not.toHaveBeenCalled();
+      expect(mockGoBack).toHaveBeenCalledWith('edge_swipe');
+    });
+
+    it('labels the cold fallback replace as an edge swipe and latches the chevron', async () => {
+      const backButton = await swipeBack(0);
+      expect(mockNavigate).toHaveBeenCalledTimes(1);
+      fireEvent.click(backButton);
+      expect(mockNavigate).toHaveBeenCalledTimes(1);
+      expect(mockGoBack).not.toHaveBeenCalled();
+      expect(mockNavigate).toHaveBeenCalledWith('/history', 'replacestate', 'edge_swipe');
+    });
+  });
+
+  describe('native iOS edge-swipe back', () => {
+    let onNativeBack: (payload: { canGoBack: boolean }) => void;
+
+    beforeAll(async () => {
+      jest.mocked(isMobile).mockReturnValue(true);
+      await initMobileBackHandler();
+      const backListener = jest.mocked(App.addListener).mock.calls.find(([name]) => name === 'backButton')?.[1];
+      if (!backListener) throw new Error('Expected the Capacitor backButton listener');
+      onNativeBack = backListener;
+    });
+
+    beforeEach(() => {
+      _resetEdgeSwipeOwnershipForTest();
+      jest.mocked(isMobile).mockReturnValue(true);
+      mockIOS = true;
+      setMockRow({ ...baseSendTx });
+    });
+
+    async function renderNativeBackRoute() {
+      render(
+        <>
+          <MobileBackBridge />
+          <HistoryDetails transactionId="tx-1" />
+        </>
+      );
+      await flush();
+    }
+
+    it.each([
+      { historyPosition: 1, backCalls: [['edge_swipe']], navigateCalls: [] },
+      { historyPosition: 0, backCalls: [], navigateCalls: [['/history', 'replacestate', 'edge_swipe']] }
+    ])(
+      'attributes a native swipe exactly once at history position $historyPosition',
+      async ({ historyPosition, backCalls, navigateCalls }) => {
+        mockHistoryPosition = historyPosition;
+        await renderNativeBackRoute();
+        const payload = { canGoBack: historyPosition > 0, source: 'edge_swipe' };
+
+        act(() => onNativeBack(payload));
+
+        expect(mockGoBack.mock.calls).toEqual(backCalls);
+        expect(mockNavigate.mock.calls).toEqual(navigateCalls);
+
+        fireEvent.click(screen.getByTestId('back-button'));
+        expect(mockGoBack.mock.calls.length + mockNavigate.mock.calls.length).toBe(1);
+      }
+    );
+
+    it('keeps overlay and lock priority, and leaves ordinary back untagged', async () => {
+      await renderNativeBackRoute();
+      const payload = { canGoBack: true, source: 'edge_swipe' };
+      const overlay = jest.fn(() => true);
+      const unregister = registerMobileBackHandler(overlay, { overlay: true });
+      try {
+        act(() => onNativeBack(payload));
+        expect(overlay).toHaveBeenCalledTimes(1);
+        expect(mockGoBack).not.toHaveBeenCalled();
+      } finally {
+        unregister();
+      }
+
+      mockWalletLocked = true;
+      act(() => onNativeBack(payload));
+      expect(mockGoBack).not.toHaveBeenCalled();
+
+      mockWalletLocked = false;
+      act(() => onNativeBack({ canGoBack: true }));
+      expect(mockGoBack.mock.calls).toEqual([[]]);
+      expect(mockNavigate).not.toHaveBeenCalled();
     });
   });
 
@@ -2189,9 +2866,9 @@ describe('HistoryDetails', () => {
       setMockRow({ ...baseSendTx, faucetId: MIDEN_USDC_FAUCET });
       await renderAndLoad();
 
-      // Amount + token now share the summary badge's left side.
+      // A completed send leads with the token hero: "You sent" over the amount; the recipient is the To row.
+      expect(screen.getByText('youSent')).toBeInTheDocument();
       expect(screen.getByText('1000 MID')).toBeInTheDocument();
-      expect(screen.getByText('acct-B')).toBeInTheDocument();
       // Fiat: |1000| * price(2) => 2000.00, interpolated into the fiat key.
       expect(screen.getByText('historyDetailsFiatApprox_$2,000.00')).toBeInTheDocument();
 
@@ -2231,10 +2908,10 @@ describe('HistoryDetails', () => {
       // Notes section: created count = outputNoteIds length.
       expect(rowByLabel('created')?.textContent).toBe('1');
 
-      // Transfer details and Notes are separated using the transaction icon accent.
+      // Transfer details and Notes are separated by the neutral fill rule, whatever the type.
       const dividers = screen.getAllByTestId('history-section-divider');
       expect(dividers).toHaveLength(2);
-      dividers.forEach(divider => expect(divider).toHaveStyle({ backgroundColor: TRANSACTION_COLORS.send }));
+      dividers.forEach(divider => expect(divider).toHaveStyle({ backgroundColor: 'var(--ds-fill)' }));
 
       // Not a swap → no order-tracking card.
       expect(screen.queryByTestId('swap-order-card')).not.toBeInTheDocument();
@@ -2265,7 +2942,7 @@ describe('HistoryDetails', () => {
       // The document lists IETH, priced at ETH.
       mockBridgeSnapshot = TEST_BRIDGE_CONFIG_SNAPSHOT;
       mockGetTokenMetadata.mockResolvedValue({ symbol: 'IETH', decimals: 8 });
-      mockWalletStore.setState({ tokenPrices: { ETH: { price: 3000 } } });
+      mockWalletStore.setState({ tokenPrices: { ETH: { price: 3000, kind: 'fixed' } } });
       setMockRow({ ...baseSendTx, faucetId: TEST_TOKEN_IETH.faucetId, amount: 2n });
       await renderAndLoad();
 
@@ -2317,7 +2994,8 @@ describe('HistoryDetails', () => {
         'data-address',
         'acct-B'
       );
-      expect(rowByLabel('to')!.querySelector('[data-testid="address-chip"]')).toHaveAttribute('data-address', 'acct-A');
+      // A receive lands in the open account, so it shows no To row.
+      expect(rowByLabel('to')).toBeUndefined();
 
       // No external tx id row.
       expect(rowByLabel('txIdLabel')).toBeUndefined();
@@ -2551,6 +3229,52 @@ describe('HistoryDetails', () => {
         const rows = Array.from(sectionByTitle('faucetIds')!.querySelectorAll('[data-testid="detail-row"]'));
         expect(rows.map(row => row.getAttribute('data-label'))).toEqual(['0.00002 ALPHA', 'Unknown']);
       });
+    });
+  });
+
+  // "You received" says the funds arrived, so only a completed receive leads with it; a claim still
+  // queued, running, failed or not confirmed keeps the generic hero and its status pill.
+  describe('receive hero', () => {
+    const receiveTx = (overrides: Tx = {}): Tx => ({
+      ...baseSendTx,
+      type: 'consume',
+      displayMessage: 'Received',
+      displayIcon: 'RECEIVE',
+      ...overrides
+    });
+
+    it('leads a completed receive with "You received"', async () => {
+      setMockRow(receiveTx({ status: 2 }));
+      await renderAndLoad();
+
+      expect(screen.getByText('youReceived')).toBeInTheDocument();
+    });
+
+    it.each([
+      ['queued', 0],
+      ['generating', 1],
+      ['failed', 3],
+      ['unconfirmed', 4]
+    ])('does not say "You received" on a %s receive', async (_label, status) => {
+      setMockRow(receiveTx({ status }));
+      await renderAndLoad();
+
+      expect(screen.queryByText('youReceived')).not.toBeInTheDocument();
+    });
+
+    it('does not show the single-token "You received" hero on a multi-asset consume', async () => {
+      setMockRow(
+        receiveTx({
+          status: 2,
+          assetTotals: [
+            { faucetId: 'faucet-1', amount: 5_000_000n },
+            { faucetId: 'faucet-2', amount: 3_000_000n }
+          ]
+        })
+      );
+      await renderAndLoad();
+
+      expect(screen.queryByText('youReceived')).not.toBeInTheDocument();
     });
   });
 
@@ -4137,6 +4861,27 @@ describe('HistoryDetails', () => {
       expect(screen.queryByTestId('history-retry-button')).toBeNull();
     });
 
+    it('withholds Retry for a legacy send row with outbound NEAR Intents tracking (with or without loaded row)', async () => {
+      const { isRequeueableTransaction } = jest.requireActual('lib/miden/transaction/retry');
+      mockIsRequeueableTransaction.mockImplementation(isRequeueableTransaction);
+      const outboundTracking = paymentTracking({ direction: 'miden-to-evm' });
+      setMockRow(failedSendTx({ extraInputs: { oneClick: outboundTracking } }));
+      await renderAndLoad();
+      expect(screen.queryByTestId('history-retry-button')).toBeNull();
+
+      const projectedEntry: IHistoryEntry = {
+        key: 'failed-legacy-1click',
+        address: 'acct-A',
+        timestamp: 0,
+        type: HistoryEntryType.CompletedTransaction,
+        txType: 'send',
+        status: STATUS_FAILED,
+        oneClickTracking: outboundTracking
+      };
+      const { result } = renderHook(() => useTransactionActions('tx-1', projectedEntry, undefined));
+      expect(result.current.canRetry).toBe(false);
+    });
+
     it('withholds Retry for a row the user cancelled by hand', async () => {
       setMockRow(failedSendTx({ error: USER_CANCELLED_TRANSACTION_REASON }));
       await renderAndLoad();
@@ -4558,8 +5303,8 @@ describe('HistoryDetails', () => {
       );
     });
 
-    it('passes the recorded payout transaction to the USDCx withdrawal details without searching', async () => {
-      const payout = { transactionHash: `0x${'b'.repeat(64)}`, blockNumber: '120', value: '2436500' } as const;
+    it('shows Circle confirmation and the payout hash without searching the destination chain', async () => {
+      const transactionHash: `0x${string}` = `0x${'b'.repeat(64)}`;
       setMockRow({
         ...bridgedSendTx,
         amount: 5_000_000n,
@@ -4572,7 +5317,7 @@ describe('HistoryDetails', () => {
             destinationDomain: 26,
             phase: 'confirmed',
             destinationBalanceBefore: { balance: '0', blockNumber: '100' },
-            payout
+            payout: { transactionHash }
           }
         }
       });
@@ -4580,7 +5325,7 @@ describe('HistoryDetails', () => {
       await flush();
       expect(screen.getByTestId('history-status-pill')).toHaveTextContent('confirmed');
       expect(mockBridgeClaimSection).toHaveBeenLastCalledWith(
-        expect.objectContaining({ destinationTxHash: payout.transactionHash, sentAmount: 5_000_000n })
+        expect.objectContaining({ destinationTxHash: transactionHash, sentAmount: 5_000_000n })
       );
       expect(findUsdcxDestinationTransaction).not.toHaveBeenCalled();
     });
@@ -4594,10 +5339,9 @@ describe('HistoryDetails', () => {
           destinationAddress: '0x1111111111111111111111111111111111111111',
           destinationNetwork: 5042002,
           usdcxBurn: {
-            noteId: 'note',
+            noteId: '0x' + 'ab'.repeat(32),
             destinationDomain: 26,
             phase: 'confirmed',
-            destinationBalanceBefore: { balance: '0', blockNumber: '100' },
             confirmedAt
           }
         }
@@ -4646,7 +5390,7 @@ describe('HistoryDetails', () => {
       });
       await renderAndLoad({ transactionId: 'bridge-out' });
 
-      const symbols = screen.getAllByText('NEAR').filter(el => el.classList.contains('text-text-muted'));
+      const symbols = screen.getAllByText('NEAR').filter(el => el.classList.contains('text-muted'));
       expect(symbols).toHaveLength(2);
       expect(symbols[0]?.parentElement).toBe(symbols[1]?.parentElement);
       expect(symbols[0]?.parentElement).toHaveTextContent('1.2NEAR1.2NEAR');
@@ -4677,7 +5421,7 @@ describe('HistoryDetails', () => {
       const { formatBigInt } = jest.requireActual<typeof import('lib/i18n/numbers')>('lib/i18n/numbers');
       jest.mocked(formatAmount).mockImplementation((amount, decimals) => formatBigInt(amount, decimals));
       mockGetTokenMetadata.mockResolvedValue({ symbol: 'USDC', decimals: 6 });
-      mockWalletStore.setState({ tokenPrices: { USDC: { price: 1 } } });
+      mockWalletStore.setState({ tokenPrices: { USDC: { price: 1, kind: 'fixed' } } });
       setMockRow({
         ...bridgedSendTx,
         faucetId: MIDEN_USDC_FAUCET,
@@ -4722,7 +5466,7 @@ describe('HistoryDetails', () => {
       expect(arrow).toHaveAttribute('fill', 'currentColor');
       // `currentColor` alone resolves to black with no ancestor setting a text colour; the
       // auto-flipping token the hero's own symbols already use is what makes it muted ink.
-      expect(arrow).toHaveClass('text-text-muted');
+      expect(arrow).toHaveClass('text-muted');
     });
 
     it('names both sides of an Epoch bridge-in hero by the testnet label', async () => {
@@ -4730,7 +5474,7 @@ describe('HistoryDetails', () => {
       setMockRow({ ...bridgedReceiveTx, faucetId: MIDEN_USDC_FAUCET });
       await renderAndLoad({ transactionId: 'bridge-in' });
 
-      const names = screen.getAllByText('Test Epoch USDC').filter(el => el.classList.contains('text-text-muted'));
+      const names = screen.getAllByText('Test Epoch USDC').filter(el => el.classList.contains('text-muted'));
       expect(names).toHaveLength(2);
       expect(names[0]?.parentElement).toBe(names[1]?.parentElement);
     });
@@ -4742,7 +5486,7 @@ describe('HistoryDetails', () => {
       // From = the EVM source address (Sepolia link), to = our Miden account.
       const fromRow = rowByLabel('from');
       expect(fromRow?.textContent).toContain('0xffffffffffffffffffffffffffffffffffffffff');
-      expect(rowByLabel('to')?.textContent).toContain('you (Mine)');
+      expect(rowByLabel('to')).toBeUndefined();
 
       // Inbound bridge details card: Fast route, EVM tx hash, note still pending.
       expect(screen.getByText('fastRouteLabel')).toBeInTheDocument();
@@ -4860,7 +5604,7 @@ describe('HistoryDetails', () => {
       const { formatBigInt } = jest.requireActual<typeof import('lib/i18n/numbers')>('lib/i18n/numbers');
       jest.mocked(formatAmount).mockImplementation((amount, decimals) => formatBigInt(amount, decimals));
       mockGetTokenMetadata.mockResolvedValue({ symbol: 'USDC', decimals: 6 });
-      mockWalletStore.setState({ tokenPrices: { USDC: { price: 1 } } });
+      mockWalletStore.setState({ tokenPrices: { USDC: { price: 1, kind: 'fixed' } } });
       setMockRow({
         ...bridgedReceiveTx,
         faucetId: MIDEN_USDC_FAUCET,
@@ -4878,7 +5622,7 @@ describe('HistoryDetails', () => {
       const { formatBigInt } = jest.requireActual<typeof import('lib/i18n/numbers')>('lib/i18n/numbers');
       jest.mocked(formatAmount).mockImplementation((amount, decimals) => formatBigInt(amount, decimals));
       mockGetTokenMetadata.mockResolvedValue({ symbol: 'USDC', decimals: 6 });
-      mockWalletStore.setState({ tokenPrices: { USDC: { price: 1 } } });
+      mockWalletStore.setState({ tokenPrices: { USDC: { price: 1, kind: 'fixed' } } });
       setMockRow({
         ...bridgedReceiveTx,
         faucetId: MIDEN_USDC_FAUCET,
@@ -4938,7 +5682,7 @@ describe('HistoryDetails', () => {
     });
 
     // The app-root watcher writes `ready` on Circle's attestation; the page reads the row and polls nothing.
-    it('confirms an attested USDCx deposit while its Miden note remains pending', async () => {
+    it('shows Pending for an attested USDCx deposit until its Miden note is received', async () => {
       setMockRow({
         ...bridgedReceiveTx,
         extraInputs: {
@@ -4951,8 +5695,60 @@ describe('HistoryDetails', () => {
       });
       await renderAndLoad({ transactionId: 'bridge-in' });
 
-      expect(screen.getByTestId('history-status-pill')).toHaveTextContent('confirmed');
+      expect(screen.getByTestId('history-status-pill')).toHaveTextContent('pending');
       expect(rowByLabel('noteId')?.textContent).toContain('pending');
+    });
+
+    describe('a USDCx deposit whose note claim failed', () => {
+      const claimFailure: FailedNoteClaim = {
+        noteId: 'mint-note',
+        claimId: 'claim-1',
+        error: 'Proof failed',
+        failedAt: 1_700_000_100,
+        failureCount: 1,
+        nextAttemptAt: 1_700_001_000
+      };
+      const usdcxInputs = {
+        provider: 'usdcx',
+        sourceAmount: '10',
+        sourceSymbol: 'USDC',
+        evmTxHash: `0x${'c'.repeat(64)}`
+      };
+
+      it('shows no block and no extra step while no claim failed', async () => {
+        setMockRow({ ...bridgedReceiveTx, extraInputs: { ...usdcxInputs, phase: 'ready' } });
+        await renderAndLoad({ transactionId: 'bridge-in' });
+
+        expect(screen.queryByTestId('deposit-claim-failure')).not.toBeInTheDocument();
+        expect(screen.queryByText('depositClaimFailedStatus')).not.toBeInTheDocument();
+      });
+
+      it('reads Not added to balance and shows the claim block on an attested deposit', async () => {
+        mockDepositClaimFailure = claimFailure;
+        setMockRow({ ...bridgedReceiveTx, extraInputs: { ...usdcxInputs, phase: 'ready' } });
+        await renderAndLoad({ transactionId: 'bridge-in' });
+
+        expect(screen.getByTestId('history-status-pill')).toHaveTextContent('depositClaimFailedStatus');
+        expect(screen.getByTestId('deposit-claim-failure')).toHaveAttribute('data-claim-id', 'claim-1');
+        // The step list draws the failed claim as one more step.
+        expect(within(screen.getByTestId('usdcx-deposit-steps')).getByText('depositClaimFailedStatus')).toBeTruthy();
+      });
+
+      it('shows the claim block, not "Bridge delivery timed out", on a deposit timed out after attestation', async () => {
+        mockDepositClaimFailure = claimFailure;
+        setMockRow({
+          ...bridgedReceiveTx,
+          status: STATUS_FAILED,
+          error: 'Bridge delivery timed out.',
+          extraInputs: { ...usdcxInputs, phase: 'failed', readyAt: 1_700_000_000, error: 'Bridge delivery timed out.' }
+        });
+        await renderAndLoad({ transactionId: 'bridge-in' });
+
+        expect(screen.getByTestId('history-status-pill')).toHaveTextContent('depositClaimFailedStatus');
+        expect(screen.getByTestId('deposit-claim-failure')).toBeInTheDocument();
+        expect(screen.queryByTestId('history-failure-reason')).not.toBeInTheDocument();
+        expect(screen.queryByText('Bridge delivery timed out.')).not.toBeInTheDocument();
+      });
     });
 
     it('completes a USDCx deposit once its minted note is received', async () => {
@@ -5004,7 +5800,7 @@ describe('HistoryDetails', () => {
         'href',
         'https://sepolia.etherscan.io/address/0xold-owner'
       );
-      expect(rowByLabel('to')?.textContent).toBe('you (Mine)');
+      expect(rowByLabel('to')).toBeUndefined();
       expect(rowByLabel('route')?.textContent).toBe('fastRouteLabel');
       expect(screen.getByText('0xold-evm-hash').closest('a')).toHaveAttribute(
         'href',
@@ -5058,6 +5854,31 @@ describe('HistoryDetails', () => {
 
       expect(screen.getByTestId('history-status-pill')).toHaveTextContent('failed');
       expect(screen.getByText('The Epoch bridge intent failed.')).toBeInTheDocument();
+    });
+
+    it('shows unconfirmed wallet guidance when an Epoch deposit is reopened from Activity', async () => {
+      const legacyError = 'opaque RPC payload fixture';
+      setMockRow({
+        ...bridgedReceiveTx,
+        transactionId: undefined,
+        outputNoteIds: undefined,
+        error: legacyError,
+        rawError: legacyError,
+        extraInputs: {
+          ...bridgedReceiveInputs,
+          phase: 'failed',
+          evmTxHash: undefined,
+          outputAmount: undefined,
+          outputSymbol: undefined,
+          error: legacyError,
+          errorId: 'bridgeWalletReplyUnconfirmed'
+        }
+      });
+      await renderAndLoad({ transactionId: 'bridge-in' });
+
+      expect(screen.getByTestId('history-status-pill')).toHaveTextContent(/^notConfirmed$/);
+      expect(screen.getByText('bridgeWalletReplyUnconfirmed')).toBeVisible();
+      expect(screen.queryByText(legacyError)).not.toBeInTheDocument();
     });
 
     // The bridge header pill's own arm checks isUnconfirmed ahead of bridgeStatusOf (#1250
@@ -5286,13 +6107,66 @@ describe('HistoryDetails earn-withdraw', () => {
     expect(screen.getByText('10.5')).toBeInTheDocument();
     expect(screen.queryByText(/historyDetailsFiatApprox/)).not.toBeInTheDocument();
 
-    act(() => mockWalletStore.setState({ tokenPrices: { USDC: { price: 2 } } }));
+    act(() => mockWalletStore.setState({ tokenPrices: { USDC: { price: 2, kind: 'fixed' } } }));
     setMockRow(nativeWithdrawTx({ phase: 'delivering', sourceAmount: '9e9999999' }));
     rerender(<HistoryDetails transactionId="tx-1" />);
     await flush();
 
     expect(screen.getByText('9e9999999')).toBeInTheDocument();
     expect(screen.queryByText(/historyDetailsFiatApprox/)).not.toBeInTheDocument();
+  });
+
+  it('omits the approximate fiat value for nominal or stale quotes', async () => {
+    mockWalletStore.setState({
+      tokenPrices: { USDC: { price: 2, kind: 'nominal', observedAt: Date.now() } }
+    });
+    setMockRow(nativeWithdrawTx({ phase: 'delivering', sourceAmount: '10.50' }));
+    const { rerender } = await renderAndLoad();
+    expect(screen.queryByText(/historyDetailsFiatApprox/)).not.toBeInTheDocument();
+
+    act(() =>
+      mockWalletStore.setState({
+        tokenPrices: { USDC: { price: 2, kind: 'market', observedAt: Date.now() - 10 * 60_000 - 1 } }
+      })
+    );
+    rerender(<HistoryDetails transactionId="tx-1" />);
+    await flush();
+    expect(screen.queryByText(/historyDetailsFiatApprox/)).not.toBeInTheDocument();
+  });
+
+  it('keeps the cross-chain hero for a completed legacy send row with oneClickTracking', async () => {
+    setMockRow({
+      ...baseSendTx,
+      status: 2,
+      extraInputs: {
+        oneClick: {
+          direction: 'miden-to-evm',
+          phase: 'delivered',
+          depositAddress: '0xdep',
+          createdAt: Date.now() - 60_000,
+          updatedAt: Date.now(),
+          request: {
+            recipient: '0x1111111111111111111111111111111111111111',
+            originAsset: 'nep141:miden',
+            destinationAsset: 'nep141:eth-usdc',
+            amount: '1000000'
+          },
+          originAsset: {
+            assetId: 'nep141:miden',
+            blockchain: 'miden',
+            symbol: 'MID',
+            decimals: 6,
+            faucetId: 'faucet-1'
+          },
+          destinationAsset: { assetId: 'nep141:eth-usdc', blockchain: 'eth', symbol: 'USDC', decimals: 6 },
+          quote: {
+            quote: { amountIn: '1000000', amountOut: '990000', minAmountOut: '980000' }
+          }
+        }
+      }
+    });
+    await renderAndLoad();
+    expect(screen.queryByText('youSent')).not.toBeInTheDocument();
   });
 
   it('prices no estimate for the redeemed side while the config names no Earn collateral', async () => {
@@ -5787,6 +6661,99 @@ describe('HistoryDetails earn-deposit', () => {
   });
 });
 
+describe('HistoryDetails Miden Name', () => {
+  const registerNameTx = (extraInputs: Tx = {}, overrides: Tx = {}): Tx => ({
+    ...baseSendTx,
+    type: 'register-name',
+    secondaryAccountId: 'mtst1registry',
+    amount: 20_000_000n,
+    displayMessage: 'Name requested',
+    extraInputs: {
+      label: 'alice',
+      network: 'testnet',
+      registrationNoteId: '0xregnote',
+      phase: 'submitted',
+      ...extraInputs
+    },
+    ...overrides
+  });
+
+  it('reads a registration as outbound: From this account, To the registry', async () => {
+    setMockRow(registerNameTx());
+    await renderAndLoad();
+
+    const from = rowByLabel('from');
+    const to = rowByLabel('to');
+    expect(from?.querySelector('a')).toHaveAttribute('href', 'https://custom-explorer.test/account/acct-A');
+    expect(to?.querySelector('a')).toHaveAttribute('href', 'https://custom-explorer.test/account/mtst1registry');
+  });
+
+  it('lists the name, registry, registration note and phase', async () => {
+    setMockRow(registerNameTx());
+    await renderAndLoad();
+
+    const section = Array.from(document.querySelectorAll('[data-testid="detail-section"]')).find(
+      el => el.getAttribute('data-title') === 'midenName'
+    );
+    expect(section).toBeDefined();
+    expect(screen.getByTestId('history-miden-name')).toHaveTextContent('alice.miden');
+    expect(rowByLabel('midenNameReceiptRegistry')?.querySelector('a')).toHaveAttribute(
+      'href',
+      'https://custom-explorer.test/account/mtst1registry'
+    );
+    expect(rowByLabel('midenNameReceiptNoteId')).toHaveTextContent('0xregnote');
+    // `submitted` is not terminal, so the UI state is "claiming".
+    expect(screen.getByTestId('history-miden-name-phase')).toHaveTextContent('midenNameStateClaiming');
+  });
+
+  it('shows Owned once the name is in the account', async () => {
+    setMockRow(registerNameTx({ phase: 'owned' }));
+    await renderAndLoad();
+
+    expect(screen.getByTestId('history-miden-name-phase')).toHaveTextContent('midenNameStateOwned');
+  });
+
+  it('keeps the reconciled NFA receipt accessible from register-name', async () => {
+    setMockRow(registerNameTx({ claimTxId: 'claim-1' }));
+    await renderAndLoad();
+    expect(rowByLabel('midenNameReceiptTransaction')?.querySelector('a')).toHaveAttribute(
+      'href',
+      '/history-details/claim-1'
+    );
+  });
+
+  it('shows Failed for a failed row whose stored phase is not terminal yet', async () => {
+    setMockRow(registerNameTx({ phase: 'requested' }, { status: 3 }));
+    await renderAndLoad();
+
+    expect(screen.getByTestId('history-miden-name-phase')).toHaveTextContent('midenNameStateFailed');
+  });
+
+  // The claim of a name moves only a non-fungible asset: the row has no
+  // faucet and no amount, and the page must not invent one.
+  it('renders a name claim with no amount as the name, without NaN, undefined or +0', async () => {
+    setMockRow({
+      ...baseSendTx,
+      type: 'consume',
+      faucetId: undefined,
+      amount: undefined,
+      assetTotals: [],
+      displayMessage: 'Name received',
+      displayIcon: 'RECEIVE',
+      secondaryAccountId: 'mtst1registry',
+      outputNoteIds: [],
+      noteIds: ['0xdelivery'],
+      extraInputs: { midenNameClaim: { label: 'alice', registerTxId: 'reg-1' } }
+    });
+    await renderAndLoad();
+
+    expect(screen.getByText('alice.miden')).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/NaN|undefined|\+0/);
+    // A claim is not a registration: no registration section.
+    expect(screen.queryByTestId('history-miden-name')).toBeNull();
+  });
+});
+
 describe('HistoryDetails swap order actions', () => {
   const OPEN_ORDER_EXPIRY = Math.floor(Date.now() / 1000) + 600;
 
@@ -5881,13 +6848,10 @@ describe('HistoryDetails swap order actions', () => {
     expect(screen.getByTestId('swap-cancel-order-error')).toHaveTextContent('settles manually');
   });
 
-  it('offers no cancel on an order the wallet was told not to settle', async () => {
-    // `reconcileSwapOrderNotes` skips a manual-consume order outright, so the
-    // stamp the cancel writes would never be acted on - the claim route is that
-    // order's only real exit, and it is what the card offers instead.
+  it('offers the cancel beside the claim route on an order with Auto accept off (#2635)', async () => {
     await openOrder({ autoConsume: false });
 
-    expect(screen.queryByTestId('swap-cancel-order-button')).not.toBeInTheDocument();
+    expect(screen.getByTestId('swap-cancel-order-button')).toBeInTheDocument();
     expect(screen.getByText('swapOpenPendingNotes')).toBeInTheDocument();
   });
 
@@ -5929,7 +6893,7 @@ describe('HistoryDetails swap order actions', () => {
     expect(screen.queryByTestId('swap-cancel-order-button')).not.toBeInTheDocument();
   });
 
-  it('shows no reclaim notice on a restored order, which the settlement never acts on', async () => {
+  it('keeps the returning status on a restored order without offering a reclaim action', async () => {
     const nowSeconds = Math.floor(Date.now() / 1000);
     mockGetSwapTokenByFaucetId.mockReturnValue({ symbol: 'ETH', decimals: 8 });
     setMockRow({
@@ -5938,8 +6902,8 @@ describe('HistoryDetails swap order actions', () => {
     });
     await renderAndLoad();
 
-    expect(screen.getByTestId('status-pill')).toHaveAttribute('data-swap-settlement', 'pending');
-    expect(screen.queryByTestId('swap-cancel-order-pending')).not.toBeInTheDocument();
+    expect(screen.getByTestId('status-pill')).toHaveAttribute('data-swap-settlement', 'reclaiming');
+    expect(screen.queryByTestId('swap-cancel-order-button')).not.toBeInTheDocument();
   });
 
   // A row is Queued OR its order is open, never both: an order only exists once

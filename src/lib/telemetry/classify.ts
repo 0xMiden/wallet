@@ -11,6 +11,14 @@ const PROVING = /(?:^|[^ap])prov(?:e|ing)/;
 // A character class rather than a lookbehind, as for PROVING.
 const STORAGE = /quota|indexeddb|objectstore|(?:^|[^a-z])store/;
 
+// @openzeppelin/miden-multisig-client mentions "local store" in three fixed
+// consume_notes messages that report missing note state or unverified/unpinned
+// proofs, not browser storage failures (noteAuthentication.js:73,
+// consumeNotes.js:62, consumeNotesErrors.js:53). Leave trailing text intact so
+// co-occurring storage errors still classify as storage.
+const NON_STORAGE_CONSUME_NOTES =
+  /consume_notes: note [^\s:]+ could not be authenticated: (?:its inclusion proof was imported but the local store could not verify it against the chain even after a sync|the local store holds no inclusion proof to pin it with)|consume_notes legacy verification: note not found in local store:/g;
+
 /**
  * Map an error to a broad category. The message is inspected but NEVER
  * returned — the return type is a closed union, so no caught text can reach
@@ -33,7 +41,7 @@ export function classifyError(error: unknown): TelemetryErrorKind {
   if (message.includes('failed to fetch') || message.includes('network')) return 'network';
   if (message.includes('rpc')) return 'rpc';
   if (PROVING.test(message)) return 'proving';
-  if (STORAGE.test(message)) return 'storage';
+  if (STORAGE.test(message.replace(NON_STORAGE_CONSUME_NOTES, ' '))) return 'storage';
   if (message.includes('password') || message.includes('unauthor') || message.includes('biometric')) return 'auth';
   if (message.includes('invalid') || message.includes('must be') || message.includes('required')) return 'validation';
   return 'unknown';

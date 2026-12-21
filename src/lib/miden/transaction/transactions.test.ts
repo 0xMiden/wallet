@@ -38,7 +38,9 @@ import {
   TRANSACTION_EXPIRED_ERROR,
   TRANSACTION_INTERRUPTED_ERROR,
   TRANSACTION_FORCE_CANCELLED_ERROR,
-  INVALID_NOTE_ERROR
+  INVALID_NOTE_ERROR,
+  awaitingVerdict,
+  isNoteHoldingRow
 } from './index';
 import { BridgedSendTransaction, ITransaction, ITransactionStatus, Transaction } from '../db/types';
 import { hasErrorBeforeSubmit } from '../sdk/sdk-error-code';
@@ -46,6 +48,8 @@ import { queueOutgoingTransaction } from '../spending-limits/queue';
 import { SpendingLimitAuthorization } from '../spending-limits/types';
 import { NoteTypeEnum } from '../types';
 // Import after mocks are set up
+jest.mock('../back/storage-recovery', () => ({ retainWalletTransfer: jest.fn(async () => {}) }));
+
 jest.mock('lib/miden/swap/balance', () => ({
   assertSwapVaultBalance: jest.fn(async () => {}),
   readSwapFeeContext: jest.fn(async () => ({})),
@@ -655,6 +659,29 @@ describe('transactions utilities', () => {
       );
     });
 
+    it('keeps the note type only on a private order row', async () => {
+      await initiateSwapTransaction(
+        'account-a',
+        'faucet-a',
+        10n,
+        'faucet-b',
+        5n,
+        undefined,
+        120,
+        true,
+        5,
+        undefined,
+        NoteTypeEnum.Private
+      );
+      await initiateSwapTransaction('account-a', 'faucet-a', 10n, 'faucet-b', 5n);
+
+      const privateRow = mockQueueOutgoingTransaction.mock.calls[0]?.[0];
+      const publicRow = mockQueueOutgoingTransaction.mock.calls[1]?.[0];
+      expect(privateRow).toEqual(expect.objectContaining({ type: 'swap', noteType: NoteTypeEnum.Private }));
+      expect(publicRow?.noteType).toBeUndefined();
+      expect(privateRow?.extraInputs).not.toHaveProperty('solverPost');
+    });
+
     it('does not queue a swap when the SDK vault fell below its reviewed pay amount', async () => {
       jest.mocked(assertSwapVaultBalance).mockRejectedValueOnce(new Error('amountMustBeLessThanBalance'));
       await expect(initiateSwapTransaction('account-a', 'faucet-a', 10n, 'faucet-b', 5n)).rejects.toThrow(
@@ -839,6 +866,53 @@ describe('transactions utilities', () => {
       );
     });
 
+    it('sets extraInputs.shieldFunding: true only when shieldFunding: true is passed', async () => {
+      await initiateBridgedSendTransaction(
+        'account-a',
+        10n,
+        'faucet-a',
+        '0xrecipient',
+        1,
+        'agglayer',
+        '0xbuilt',
+        new Uint8Array([1]),
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        AGGLAYER_RECOVERY
+      );
+      const withoutShield = mockQueueOutgoingTransaction.mock.calls.at(-1)?.[0];
+      if (!(withoutShield instanceof BridgedSendTransaction)) throw new Error('Missing bridged-send row');
+      expect(withoutShield.extraInputs).not.toHaveProperty('shieldFunding');
+
+      await initiateBridgedSendTransaction(
+        'account-a',
+        10n,
+        'faucet-a',
+        '0xrecipient',
+        1,
+        'agglayer',
+        '0xbuilt',
+        new Uint8Array([1]),
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        AGGLAYER_RECOVERY,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        true
+      );
+      const withShield = mockQueueOutgoingTransaction.mock.calls.at(-1)?.[0];
+      if (!(withShield instanceof BridgedSendTransaction)) throw new Error('Missing bridged-send row');
+      expect(withShield.extraInputs.shieldFunding).toBe(true);
+    });
+
     it('records the one note its request was built with on the Earn deposit row it queues', async () => {
       await initiateEarnDepositTransaction(
         'account-a',
@@ -940,6 +1014,82 @@ describe('transactions utilities', () => {
         expect(mockQueueOutgoingTransaction).not.toHaveBeenCalled();
       }
     );
+
+    it('rejects an aborted Earn deposit before queue insertion and forwards commitGuards to queueOutgoingTransaction', async () => {
+      const preAborted = new AbortController();
+      preAborted.abort();
+      await expect(
+        initiateEarnDepositTransaction(
+          'account-a',
+          10n,
+          '0xrecipient',
+          'market-a',
+          'faucet-a',
+          { recipientId: 'account-b', noteType: NoteTypeEnum.Public, recallBlocks: 10 },
+          true,
+          new Uint8Array([1, 2, 3]),
+          '0xbuilt',
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          { signal: preAborted.signal }
+        )
+      ).rejects.toMatchObject({ name: 'AbortError' });
+      expect(mockQueueOutgoingTransaction).not.toHaveBeenCalled();
+
+      const liveController = new AbortController();
+      const onRowCommitting = jest.fn();
+      const beforeCommit = jest.fn();
+      const commitGuards = {
+        signal: liveController.signal,
+        onRowCommitting,
+        beforeCommit
+      };
+      await initiateEarnDepositTransaction(
+        'account-a',
+        10n,
+        '0xrecipient',
+        'market-a',
+        'faucet-a',
+        { recipientId: 'account-b', noteType: NoteTypeEnum.Public, recallBlocks: 10 },
+        true,
+        new Uint8Array([1, 2, 3]),
+        '0xbuilt',
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        commitGuards
+      );
+      const lastCall = mockQueueOutgoingTransaction.mock.calls.at(-1);
+      expect(lastCall?.[4]).toBeUndefined();
+      expect(lastCall?.[5]).toEqual({
+        signal: liveController.signal,
+        beforeCommit,
+        onRowCommitting
+      });
+
+      mockQueueOutgoingTransaction.mockRejectedValueOnce(new Error('commit failed'));
+      await expect(
+        initiateEarnDepositTransaction(
+          'account-a',
+          10n,
+          '0xrecipient',
+          'market-a',
+          'faucet-a',
+          { recipientId: 'account-b', noteType: NoteTypeEnum.Public, recallBlocks: 10 },
+          true,
+          new Uint8Array([1, 2, 3]),
+          '0xbuilt',
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          { signal: liveController.signal }
+        )
+      ).rejects.toThrow('commit failed');
+    });
   });
 
   // The consume dedup reads the account's note-holding rows (`getNoteHoldingTransactions`) before its per-note
@@ -1134,6 +1284,7 @@ describe('transactions utilities', () => {
       const rowRef: Record<string, unknown> = {
         nextEligibleAt: Math.floor(Date.now() / 1000) + 300,
         unauthorizedRetryUntil: Math.floor(Date.now() / 1000) - 60,
+        claimedElsewhereCheckUntil: Math.floor(Date.now() / 1000) - 30,
         requeueStreak: { arm: 'guardian-rate-limited', count: 2 }
       };
       const backedOff = {
@@ -1158,13 +1309,41 @@ describe('transactions utilities', () => {
       // while it sat here would otherwise get no automatic attempt at all on the
       // retry the user just asked for.
       expect(rowRef.unauthorizedRetryUntil).toBeUndefined();
+      expect(rowRef.claimedElsewhereCheckUntil).toBeUndefined();
       // Or the guardian backoff, so the tapped row's next requeue waits its arm's base cooldown (#1223).
       expect(rowRef.requeueStreak).toBeUndefined();
     });
 
+    it('clears claimedElsewhereCheckUntil on manual retry even when nextEligibleAt is unset', async () => {
+      const modify = jest.fn(async (cb: (t: Record<string, unknown>) => void) => {
+        cb(rowRef);
+      });
+      const rowRef: Record<string, unknown> = {
+        claimedElsewhereCheckUntil: Math.floor(Date.now() / 1000) + 30,
+        unauthorizedRetryUntil: Math.floor(Date.now() / 1000) + 30
+      };
+      const queued = {
+        id: 'queued-tx',
+        type: 'consume',
+        noteId: 'note-123',
+        accountId: 'account-1',
+        status: ITransactionStatus.Queued,
+        claimedElsewhereCheckUntil: Math.floor(Date.now() / 1000) + 30,
+        initiatedAt: 100
+      };
+      mockDedupQuery([queued]);
+      mockTransactionsWhere.mockReturnValue({ modify, first: jest.fn().mockResolvedValue(queued) });
+
+      await initiateConsumeTransaction('account-1', note, undefined, true);
+
+      expect(modify).toHaveBeenCalled();
+      expect(rowRef.claimedElsewhereCheckUntil).toBeUndefined();
+      expect(rowRef.unauthorizedRetryUntil).toBeUndefined();
+    });
+
     it('grows the backoff with each failure: a gap that clears one failure still blocks after several', async () => {
       // The backoff doubles with lifetime failures. Five failures require
-      // RETRY_COOLDOWN_SEC · 2^4 = 80 min of idle. The most recent failure is
+      // RETRY_COOLDOWN_SEC · 2^4 = 4 h of idle. The most recent failure is
       // RETRY_COOLDOWN_SEC + 100s ago - enough to clear the base cooldown a
       // single failure would impose, but far short of the grown backoff - so the
       // new attempt is suppressed. This is exactly what a sliding window missed.
@@ -1825,6 +2004,155 @@ describe('transactions utilities', () => {
       // tx died in the 'proving' stage - that would invite the retry the sweep avoids.
       expect(dbTx.error).toMatch(/interrupted/i);
       expect(dbTx.error).not.toMatch(/prov(e|ing)|try again/i);
+    });
+
+    it('reports committed failures and note-holder counts across consume, execute, send, empty, and raced sweeps', async () => {
+      const nowSec = Math.floor(Date.now() / 1000);
+      const runSweep = async (
+        snapshotRows: Array<Record<string, unknown>>,
+        storedById: Map<string, Record<string, unknown>>
+      ) => {
+        mockTransactionsFilter.mockReturnValueOnce({
+          toArray: jest.fn().mockResolvedValueOnce(snapshotRows)
+        });
+        mockTransactionsWhere.mockImplementation(({ id }: { id: string }) => {
+          const target = storedById.get(id);
+          return {
+            first: jest.fn().mockResolvedValue(target ? { ...target } : undefined),
+            modify: jest.fn(async (fn: (t: Record<string, unknown>) => unknown) => (target ? fn(target) : false))
+          };
+        });
+        const result: unknown = await failInterruptedTransactions();
+        return result;
+      };
+
+      const consumeRow = {
+        id: 'orphan-consume',
+        type: 'consume',
+        noteId: 'note-1',
+        noteIds: ['note-1'],
+        status: ITransactionStatus.GeneratingTransaction,
+        initiatedAt: nowSec - 10,
+        processingStartedAt: SESSION_STARTED_AT - 1
+      };
+      expect(await runSweep([consumeRow], new Map([[consumeRow.id, { ...consumeRow }]]))).toEqual({
+        failedCount: 1,
+        failedNoteHolderCount: 1
+      });
+
+      const executeRow = {
+        id: 'orphan-execute',
+        type: 'execute',
+        heldNoteIds: ['note-2'],
+        status: ITransactionStatus.GeneratingTransaction,
+        initiatedAt: nowSec - 10,
+        processingStartedAt: SESSION_STARTED_AT - 1
+      };
+      expect(await runSweep([executeRow], new Map([[executeRow.id, { ...executeRow }]]))).toEqual({
+        failedCount: 1,
+        failedNoteHolderCount: 1
+      });
+
+      const sendRow = {
+        id: 'orphan-send-only',
+        type: 'send',
+        status: ITransactionStatus.GeneratingTransaction,
+        initiatedAt: nowSec - 10,
+        processingStartedAt: SESSION_STARTED_AT - 1
+      };
+      expect(await runSweep([sendRow], new Map([[sendRow.id, { ...sendRow }]]))).toEqual({
+        failedCount: 1,
+        failedNoteHolderCount: 0
+      });
+
+      const mixedConsume = { ...consumeRow, id: 'orphan-mix-consume' };
+      const mixedSend = { ...sendRow, id: 'orphan-mix-send' };
+      expect(
+        await runSweep(
+          [mixedConsume, mixedSend],
+          new Map([
+            [mixedConsume.id, { ...mixedConsume }],
+            [mixedSend.id, { ...mixedSend }]
+          ])
+        )
+      ).toEqual({
+        failedCount: 2,
+        failedNoteHolderCount: 1
+      });
+
+      expect(await runSweep([], new Map())).toEqual({
+        failedCount: 0,
+        failedNoteHolderCount: 0
+      });
+
+      const racedConsumeSnapshot = { ...consumeRow, id: 'raced-consume' };
+      const racedConsumeStored = { ...racedConsumeSnapshot, status: ITransactionStatus.Completed };
+      expect(await runSweep([racedConsumeSnapshot], new Map([[racedConsumeSnapshot.id, racedConsumeStored]]))).toEqual({
+        failedCount: 0,
+        failedNoteHolderCount: 0
+      });
+    });
+
+    it('preserves checkable-submit holds and queued row eligibility when failing an interrupted consume', async () => {
+      const nowSec = Math.floor(Date.now() / 1000);
+      const consumeWithEvidence: Record<string, unknown> = {
+        id: 'orphan-consume-evidence',
+        type: 'consume',
+        noteId: 'note-held-1',
+        noteIds: ['note-held-1'],
+        attemptId: 'attempt-1',
+        status: ITransactionStatus.GeneratingTransaction,
+        stage: 'submitting',
+        initiatedAt: nowSec - 20,
+        processingStartedAt: SESSION_STARTED_AT - 1,
+        submitEvidence: [
+          {
+            attemptId: 'attempt-1',
+            capturedAt: nowSec - 10,
+            source: 'stage',
+            transactionId: '0xtx-orphan',
+            initialCommitment: '0xinit',
+            finalCommitment: '0xfinal',
+            initialNonce: '1',
+            outputNoteIds: [],
+            nullifiers: ['0xnull-1'],
+            refBlock: 100,
+            refBlockCommitment: '0xref'
+          }
+        ]
+      };
+      const queuedSibling: Record<string, unknown> = {
+        id: 'queued-sibling',
+        type: 'consume',
+        noteId: 'note-queued-2',
+        status: ITransactionStatus.Queued,
+        initiatedAt: nowSec - 5
+      };
+
+      const stored = new Map<string, Record<string, unknown>>([
+        ['orphan-consume-evidence', { ...consumeWithEvidence }],
+        ['queued-sibling', { ...queuedSibling }]
+      ]);
+
+      mockTransactionsFilter.mockImplementationOnce((pred: (t: any) => boolean) => ({
+        toArray: jest.fn().mockResolvedValueOnce([consumeWithEvidence, queuedSibling].filter(pred))
+      }));
+      mockTransactionsWhere.mockImplementation(({ id }: { id: string }) => {
+        const target = stored.get(id);
+        return {
+          first: jest.fn().mockResolvedValue(target ? { ...target } : undefined),
+          modify: jest.fn(async (fn: (t: Record<string, unknown>) => unknown) => (target ? fn(target) : false))
+        };
+      });
+
+      const result: unknown = await failInterruptedTransactions();
+      const failedRow = stored.get('orphan-consume-evidence') as unknown as ITransaction;
+
+      expect(result).toEqual({ failedCount: 1, failedNoteHolderCount: 1 });
+      expect(failedRow.status).toBe(ITransactionStatus.Failed);
+      expect(stored.get('queued-sibling')?.status).toBe(ITransactionStatus.Queued);
+      expect(awaitingVerdict(failedRow, nowSec)).toBe(true);
+      expect(isNoteHoldingRow(failedRow, nowSec)).toBe(true);
     });
   });
 

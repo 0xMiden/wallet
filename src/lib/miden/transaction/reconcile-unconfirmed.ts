@@ -5,6 +5,7 @@
 // the entries' evidence, and the landed write the account's other rows.
 import type { AbandonStatus } from '@openzeppelin/guardian-client';
 
+import { RANGE_ANY, readTransactionIndexChunks, statusIndexSpecs } from 'lib/miden/db/index-query';
 import { inVerdictTurn } from 'lib/miden/front/storage';
 import { ESTIMATED_MS_PER_BLOCK } from 'lib/miden/helpers';
 import * as Repo from 'lib/miden/repo';
@@ -42,6 +43,7 @@ import { ISubmitEvidence, ITransaction, ITransactionStatus } from '../db/types';
 import { submittedSwapOrder } from '../sdk/apply-after-submit';
 import { sameWalletAccountId } from '../sdk/helpers';
 import { normalizeHex, privateOutputNoteIdsOf } from '../sdk/submit-evidence';
+import { isPrivateSwapOrder } from '../swap/order-note-type';
 
 export { judgeSubmitEvidence } from './reconcile-judge';
 
@@ -58,11 +60,13 @@ export type RowOutcome =
   | { kind: 'never-committed'; judgement: RowJudgement; baseline: string }
   | { kind: 'pending'; judgement: RowJudgement; baseline: string };
 
-/** Every row of `row`'s account that was not restored, scanned rather than indexed: dApp rows store the bare address. */
+/** Every row of `row`'s account that was not restored, chunk-scanned: dApp rows store the bare address. */
 export const accountRowsOf = async (row: ITransaction): Promise<ITransaction[]> =>
-  Repo.transactions
-    .filter(other => other.restoredFromBackup !== true && sameWalletAccountId(other.accountId, row.accountId))
-    .toArray();
+  readTransactionIndexChunks(
+    Repo.transactions,
+    [{ indexName: 'id', range: { type: RANGE_ANY, lower: undefined, upper: undefined } }],
+    other => other.restoredFromBackup !== true && sameWalletAccountId(other.accountId, row.accountId)
+  );
 
 const accountEvidenceKey = (rows: readonly ITransaction[]): string =>
   JSON.stringify(
@@ -401,7 +405,10 @@ const NO_SAVED_ORDER: SavedRequestOrder = {};
 async function savedRequestOrder(rowId: string): Promise<SavedRequestOrder> {
   const preview = await Repo.transactions.where({ id: rowId }).first();
   if (preview === undefined || preview.type !== 'swap' || !swapOpensOrderFromRead(preview)) return NO_SAVED_ORDER;
-  return { decodedBytes: preview.requestBytes, savedOrder: await orderFromSavedRequest(preview.requestBytes) };
+  return {
+    decodedBytes: preview.requestBytes,
+    savedOrder: await orderFromSavedRequest(preview.requestBytes, { includePrivate: isPrivateSwapOrder(preview) })
+  };
 }
 
 /**
@@ -601,6 +608,38 @@ async function writeVerdicts(rowId: string, judgement: RowJudgement): Promise<vo
     fresh.submitEvidence = entries;
     return undefined;
   });
+}
+
+export async function settleUncommittedSignatureSwitch(rowId: string): Promise<boolean> {
+  const turn = await inVerdictTurn(
+    rowId,
+    async () => {
+      const row = await Repo.transactions.get(rowId);
+      const nowSec = nowSeconds();
+      if (
+        row?.type !== 'switch-signature-scheme' ||
+        row.restoredFromBackup ||
+        row.status !== ITransactionStatus.Unconfirmed ||
+        !row.submitEvidence?.some(entry => isCheckable(entry, nowSec))
+      ) {
+        return false;
+      }
+      const node = await createNodeReads();
+      const judgement = await judgeSubmitEvidence(row, {
+        node,
+        accountRows: await accountRowsOf(row),
+        nowSec,
+        cadenceMs: observedCadenceMs()
+      });
+      // A landed switch can complete only after the Guardian and new keys are verified.
+      if (!judgement.allDead) return false;
+      const submitted = judgement.judgedEntries.filter(entry => entry.preSubmitEnd !== true);
+      if (!(await networkStillMatches(node, submitted))) return false;
+      return writeNeverCommitted(row.id, judgement, nowSec);
+    },
+    { ifAvailable: true }
+  );
+  return turn.ran && turn.value;
 }
 
 /**
@@ -887,7 +926,12 @@ async function runPass(deps: ReconcileDeps): Promise<void> {
   const now = deps.now ?? Date.now;
   try {
     const startedMs = now();
-    const rows = await Repo.transactions.filter(row => awaitingVerdict(row, Math.floor(startedMs / 1000))).toArray();
+    const nowSec = Math.floor(startedMs / 1000);
+    const rows = await readTransactionIndexChunks(
+      Repo.transactions,
+      statusIndexSpecs([ITransactionStatus.Unconfirmed, ITransactionStatus.Failed]),
+      row => awaitingVerdict(row, nowSec)
+    );
     const raw: unknown = (await storage.get([SCHEDULE_KEY]))[SCHEDULE_KEY];
     const stored = parseSchedule(raw);
     const schedule: Schedule = {};

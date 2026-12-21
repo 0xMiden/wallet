@@ -93,23 +93,18 @@ jobs:
       - name: Launch Simulator.app
         run: open -a Simulator || true
 
-      # idb lets the harness tap "Allow" on the native notification-permission alert
-      # (system-alerts.ts), which lives outside the WebView and otherwise covers the dApp
-      # slot in every paint check. Same install as e2e-blockchain.yml: fb-idb needs
-      # Python 3.11 (it calls asyncio.get_event_loop, gone in the runner's 3.14). This
-      # suite needs idb: its create_wallet step fails when the prompt is not answered,
-      # and the error names why (idb-unavailable carries idb's own last error).
+      # Native gestures and notification alerts use idb. fb-idb needs Python 3.11 for its asyncio event loop.
       - name: Set up Python for idb
-        continue-on-error: true
         uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: '3.11'
-      - name: Install idb (dismiss native notification alert)
-        continue-on-error: true
+      - name: Install and verify idb for native simulator input
         run: |
           brew trust facebook/fb || true
           brew install facebook/fb/idb-companion
           python3 -m pip install fb-idb
+          command -v idb_companion
+          idb ui swipe --help >/dev/null
 
       # Fresh-create + boot of custom simulators hangs multi-minute then
       # errors on macos-26 runners. Pin the test harness to preinstalled
@@ -207,15 +202,10 @@ jobs:
       # pinned sims are still pre-booted above for the test-run phase, which
       # reaches them via simctl by UDID, independent of xcodebuild.
 
-      - name: Build iOS app
-        # Same SwiftPM-cache self-heal as e2e-blockchain.yml: on a failed build,
-        # wipe the corrupt cache + derived data and retry once.
-        run: |
-          yarn test:e2e:mobile:build || {
-            echo "::warning::iOS build failed; clearing SwiftPM cache and retrying once"
-            rm -rf "$HOME/Library/Caches/org.swift.swiftpm" ios/App/build
-            yarn test:e2e:mobile:build
-          }
+      - name: Build or restore iOS app
+        uses: ./.github/actions/ios-e2e-app
+        with:
+          patched: ${{ steps.inject-web-sdk.outputs.patched == 'true' || steps.inject-guardian.outputs.patched == 'true' }}
 
       - name: Run dApp browser E2E (iOS)
         if: github.event_name != 'workflow_dispatch' || inputs.suite == 'all'
@@ -700,7 +690,7 @@ jobs:
 
   android-auth-tab-acceptance:
     name: Android Auth Tab acceptance
-    if: github.event_name == 'workflow_dispatch' && inputs.suite == 'auth-tab'
+    if: github.event_name != 'workflow_dispatch' || inputs.suite == 'all' || inputs.suite == 'auth-tab'
     runs-on: ubuntu-latest
     timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && 90 || 60 }}
     env:

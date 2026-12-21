@@ -2,9 +2,11 @@ import React, { FC, useCallback, useEffect, useMemo, useRef, useState } from 're
 
 import { useTranslation } from 'react-i18next';
 
+import { useAppEnv } from 'app/env';
 import { useActivityHiddenNotes } from 'app/hooks/useActivityHiddenNotes';
 import useMidenFaucetId from 'app/hooks/useMidenFaucetId';
 import useNativeFeeFaucetId from 'app/hooks/useNativeFeeFaucetId';
+import { usePlatformUnlock } from 'app/hooks/usePlatformUnlock';
 import useVerificationBaseFee from 'app/hooks/useVerificationBaseFee';
 import { IconName } from 'app/icons/v2';
 import { ACTIVITY_PENDING_PATH } from 'app/pages/activity-paths';
@@ -21,13 +23,16 @@ import { formatUsdDisplay } from 'lib/i18n/amount-display';
 import { initiateReplaceHotKeyTransaction, requestSWTransactionProcessing } from 'lib/miden/activity';
 import { hasNoFeeAsset } from 'lib/miden/fees/spendable';
 import type { TokenBalanceData } from 'lib/miden/front';
+import { usePeerSwapPaybackNowSec } from 'lib/miden/front/auto-managed-notes';
 import { zustandProvider } from 'lib/miden/front/guardian-sync';
 import { isGuardianDrifted } from 'lib/miden/guardian/sync-guard';
+import { isHeldBackPeerSwapPayback } from 'lib/miden/swap/classification';
 import { isFaucetConfigured } from 'lib/miden-chain/effective-endpoints';
 import {
   FaucetAmountOverCapError,
   FaucetOutcomeUnknownError,
-  FaucetRateLimitedError
+  FaucetRateLimitedError,
+  getFaucetFailurePhase
 } from 'lib/miden-chain/faucet-api';
 import { isExtension } from 'lib/platform';
 import type { TokenPrices } from 'lib/prices';
@@ -35,6 +40,7 @@ import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availabil
 import { isDelegateProofEnabled } from 'lib/settings/helpers';
 import { WalletAccount } from 'lib/shared/types';
 import { useWalletStore } from 'lib/store';
+import type { UiEvidenceInput } from 'lib/telemetry/ui-producer-diagnostics';
 import type { UserErrorId } from 'lib/telemetry/user-visible-error';
 import { useConfirm } from 'lib/ui/dialog';
 import { useClipboardCopy } from 'lib/ui/useClipboardCopy';
@@ -68,6 +74,7 @@ import { navigate } from 'lib/woozie';
 
 type PromptCardOverrides = {
   errorId?: UserErrorId | null;
+  errorDiagnostics?: UiEvidenceInput;
   body?: string;
   bodyValue?: string;
   // Overrides `definition.dismissible`. `onDismiss: undefined` cannot express this,
@@ -124,6 +131,13 @@ const WALLET_PROMPT_DEFINITIONS: Record<WalletPromptType, WalletPromptDefinition
     route: '/settings/verify-seed-phrase',
     variant: 'warning',
     icon: IconName.ShieldCheck,
+    dismissible: true
+  },
+  [WalletPromptType.PasskeyUnlock]: {
+    titleKey: 'passkeyPromptTitle',
+    bodyKey: 'passkeyPromptBody',
+    route: '/settings/passkey-unlock',
+    icon: IconName.Fingerprint,
     dismissible: true
   },
   [WalletPromptType.HotKeyHardwareUnavailable]: {
@@ -226,7 +240,8 @@ export const FAUCET_FUNDED_BEAT_MS = 2400;
 // a transfer that never accepts itself, so the multi-claim journeys check that
 // it is the slide actually on screen.
 const WALLET_PROMPT_TEST_IDS: Partial<Record<WalletPromptType, string>> = {
-  [WalletPromptType.PendingNotes]: 'pending-notes-prompt'
+  [WalletPromptType.PendingNotes]: 'pending-notes-prompt',
+  [WalletPromptType.PasskeyUnlock]: 'passkey-unlock-prompt'
 };
 
 const WALLET_PROMPT_ORDER = [
@@ -236,7 +251,8 @@ const WALLET_PROMPT_ORDER = [
   WalletPromptType.HotKeyRotationNeeded,
   WalletPromptType.HotKeyHardwareUnavailable,
   WalletPromptType.Faucet,
-  WalletPromptType.VerifySeedPhrase
+  WalletPromptType.VerifySeedPhrase,
+  WalletPromptType.PasskeyUnlock
 ] as const;
 
 interface HomePromptsProps {
@@ -252,8 +268,6 @@ interface HomePromptsProps {
   // mint land and left arrival to the balance alone.
   fundingNotes: readonly PendingNoteValue[] | undefined;
   tokenPrices: TokenPrices;
-  /** Command-only display mask; calculation and prompt lifecycle still use the unmasked values. */
-  maskMonetaryValues?: boolean;
   requireReadableHiddenNotes?: boolean;
 }
 
@@ -264,15 +278,23 @@ export const HomePrompts: FC<HomePromptsProps> = ({
   claimableNotes,
   fundingNotes,
   tokenPrices,
-  maskMonetaryValues = false,
   requireReadableHiddenNotes = false
 }) => {
   const { t } = useTranslation();
+  const { sidePanel } = useAppEnv();
   useBridgeConfigSnapshot({ load: false });
   const confirm = useConfirm();
   const seedStatus = useWalletStore(s => s.seedPhraseStatus);
+  const { state: passkey } = usePlatformUnlock(sidePanel);
   const { storage, isLoaded, setFaucetStatus, dismissPrompt, completePrompt, isPromptPending } =
     useWalletPromptStorage();
+  const passkeyPromptStatus = storage.prompts[WalletPromptType.PasskeyUnlock];
+  const showPasskeyPrompt =
+    sidePanel &&
+    passkey.available &&
+    passkey.hasPassword &&
+    !passkey.credential &&
+    (passkeyPromptStatus === undefined || passkeyPromptStatus === WalletPromptStatus.Pending);
   const [faucetStatusIndicator, setFaucetStatusIndicator] = useState<PromptCardStatus>('idle');
   // Non-null between a successful faucet request and the minted funds becoming
   // visible (a claimable note or a balance). The faucet API acks in ~1s but
@@ -382,6 +404,7 @@ export const HomePrompts: FC<HomePromptsProps> = ({
   const hasPendingNotes = pendingNoteIds.length > 0;
   const showPendingNotesPrompt = isLoaded && hiddenSettled && hasPendingNotes;
   const fundingNoteIds = useMemo(() => fundingNotes?.map(note => note.id) ?? [], [fundingNotes]);
+  const peerHoldNowSec = usePeerSwapPaybackNowSec(fundingNotes);
   // No figure when any note has no price: the funded line falls back to its generic copy and the
   // pending card shows its count alone. Nothing minted is no figure either, never $0.00.
   // Read the current verified price assets on each render.
@@ -816,7 +839,9 @@ export const HomePrompts: FC<HomePromptsProps> = ({
     const baseline = new Set(watchedRequest.baselineNoteIds);
     const newMintNotes =
       fundingNotes !== undefined && midenFaucetId !== null
-        ? fundingNotes.filter(note => note.faucetId === midenFaucetId && !baseline.has(note.id))
+        ? fundingNotes.filter(
+            note => note.faucetId === midenFaucetId && note.peerSwapPayback !== true && !baseline.has(note.id)
+          )
         : [];
     if (newMintNotes.length === 0 && !hasBalance) return;
     const { address, requestedAt } = watchedRequest;
@@ -953,7 +978,9 @@ export const HomePrompts: FC<HomePromptsProps> = ({
   const rearmedWhileMintClaimable =
     faucetStatus === WalletPromptStatus.Completed &&
     midenFaucetId !== null &&
-    (fundingNotes ?? []).some(note => note.faucetId === midenFaucetId);
+    (fundingNotes ?? []).some(
+      note => note.faucetId === midenFaucetId && !isHeldBackPeerSwapPayback(note, peerHoldNowSec)
+    );
 
   const fundingReady = fundingNotes !== undefined && markerRead.address === account.publicKey && markerRead.settled;
 
@@ -968,6 +995,7 @@ export const HomePrompts: FC<HomePromptsProps> = ({
       if (type === WalletPromptType.PendingNotes) return showPendingNotesPrompt && !faucetHeroActive;
       if (type === WalletPromptType.Faucet) return showFaucetPrompt;
       if (type === WalletPromptType.Bridge) return bridgePromptPending && bridgeTransactions.length > 0;
+      if (type === WalletPromptType.PasskeyUnlock) return showPasskeyPrompt;
       return isPromptPending(type);
     }).map<[WalletPromptType, WalletPromptDefinition]>(type => [type, WALLET_PROMPT_DEFINITIONS[type]]);
   }, [
@@ -980,6 +1008,7 @@ export const HomePrompts: FC<HomePromptsProps> = ({
     noteRecoveryHidden,
     noteRecoveryProgress,
     showFaucetPrompt,
+    showPasskeyPrompt,
     showPendingNotesPrompt,
     seedStatus
   ]);
@@ -1068,6 +1097,10 @@ export const HomePrompts: FC<HomePromptsProps> = ({
                     ? t('insufficientFeeAsset')
                     : undefined,
             errorId: faucetStatusIndicator === 'failure' && faucetError ? faucetError.id : null,
+            errorDiagnostics:
+              faucetStatusIndicator === 'failure' && faucetError?.id === 'raw_home_faucet_failed'
+                ? { kind: 'faucet_failure', faucetFailurePhase: getFaucetFailurePhase(faucetError.cause) }
+                : undefined,
             // While the account cannot pay a fee this prompt re-arms on every render
             // (see `faucetIsTerminal`), so a dismiss X would write storage, fire haptics
             // and change nothing. Withhold the control rather than ship one that lies.
@@ -1083,10 +1116,9 @@ export const HomePrompts: FC<HomePromptsProps> = ({
                 ? {
                     icon: IconName.Checkmark,
                     label: t('faucetPromptFunded'),
-                    subLabel:
-                      formattedFundedMintUsdTotal && !maskMonetaryValues
-                        ? t('faucetPromptFundedSub', { amount: formattedFundedMintUsdTotal })
-                        : t('faucetPromptFundedSubGeneric'),
+                    subLabel: formattedFundedMintUsdTotal
+                      ? t('faucetPromptFundedSub', { amount: formattedFundedMintUsdTotal })
+                      : t('faucetPromptFundedSubGeneric'),
                     tone: 'positive' as const
                   }
                 : undefined
@@ -1103,10 +1135,7 @@ export const HomePrompts: FC<HomePromptsProps> = ({
             // The count carries the fact; the money is the `bodyValue`, so it is read rather
             // than scanned past in the middle of a sentence.
             body: t(WALLET_PROMPT_DEFINITIONS[type].bodyKey, { count: pendingNoteIds.length }),
-            bodyValue:
-              formattedPendingNotesUsdTotal && maskMonetaryValues
-                ? t('commandMaskedBalance')
-                : formattedPendingNotesUsdTotal
+            bodyValue: formattedPendingNotesUsdTotal
           };
         case WalletPromptType.HotKeyHardwareUnavailable:
           return {
@@ -1143,7 +1172,6 @@ export const HomePrompts: FC<HomePromptsProps> = ({
       faucetStatusIndicator,
       formattedFundedMintUsdTotal,
       formattedPendingNotesUsdTotal,
-      maskMonetaryValues,
       fundingReady,
       fundWallet,
       rearmedWhileMintClaimable,
@@ -1157,40 +1185,44 @@ export const HomePrompts: FC<HomePromptsProps> = ({
   );
 
   return (
-    <PromptCarousel>
-      {pendingWalletPrompts.map(([type, definition]) => {
-        const overrides = promptOverrides(type);
-        const route = definition.route;
-        const testId = WALLET_PROMPT_TEST_IDS[type];
-        return (
-          <PromptCard
-            key={type}
-            data-testid={testId}
-            actionTestId={testId ? `${testId}-action` : undefined}
-            title={t(definition.titleKey)}
-            body={overrides.body ?? t(definition.bodyKey)}
-            bodyValue={overrides.bodyValue}
-            variant={definition.variant}
-            icon={definition.icon}
-            hero={overrides.hero}
-            onClick={overrides.onClick ?? (route && !overrides.onAction ? () => navigate(route) : undefined)}
-            actionLabel={definition.actionKey ? t(definition.actionKey) : undefined}
-            onAction={overrides.onAction}
-            actionDisabled={overrides.actionDisabled ?? false}
-            status={overrides.status}
-            errorId={overrides.errorId ?? null}
-            // Whether the card is dismissible decides alone; only then is the handler
-            // chosen. The faucet case always supplies its own: its status is per account.
-            onDismiss={
-              (overrides.dismissible ?? definition.dismissible)
-                ? (overrides.onDismiss ?? (type === WalletPromptType.Faucet ? undefined : () => dismissPrompt(type)))
-                : undefined
-            }
-          />
-        );
-      })}
-      {isGuardianDrifted(account) && <GuardianNeedsUrlBanner />}
-    </PromptCarousel>
+    <>
+      {sidePanel && isLoaded && !balancesLoading && <span hidden data-sidebar-home-prompts-ready />}
+      <PromptCarousel>
+        {pendingWalletPrompts.map(([type, definition]) => {
+          const overrides = promptOverrides(type);
+          const route = definition.route;
+          const testId = WALLET_PROMPT_TEST_IDS[type];
+          return (
+            <PromptCard
+              key={type}
+              data-testid={testId}
+              actionTestId={testId ? `${testId}-action` : undefined}
+              title={t(definition.titleKey)}
+              body={overrides.body ?? t(definition.bodyKey)}
+              bodyValue={overrides.bodyValue}
+              variant={definition.variant}
+              icon={definition.icon}
+              hero={overrides.hero}
+              onClick={overrides.onClick ?? (route && !overrides.onAction ? () => navigate(route) : undefined)}
+              actionLabel={definition.actionKey ? t(definition.actionKey) : undefined}
+              onAction={overrides.onAction}
+              actionDisabled={overrides.actionDisabled ?? false}
+              status={overrides.status}
+              errorId={overrides.errorId ?? null}
+              errorDiagnostics={overrides.errorDiagnostics}
+              // Whether the card is dismissible decides alone; only then is the handler
+              // chosen. The faucet case always supplies its own: its status is per account.
+              onDismiss={
+                (overrides.dismissible ?? definition.dismissible)
+                  ? (overrides.onDismiss ?? (type === WalletPromptType.Faucet ? undefined : () => dismissPrompt(type)))
+                  : undefined
+              }
+            />
+          );
+        })}
+        {isGuardianDrifted(account) && <GuardianNeedsUrlBanner />}
+      </PromptCarousel>
+    </>
   );
 };
 

@@ -11,7 +11,6 @@ import { FlowPresentationProvider } from 'components/flow/FlowPresentation';
 import { stepFooterCushionClass } from 'components/flow/footer-cushion';
 import { reducedMotionTransition, tabBarMotion } from 'lib/animation';
 import { hapticLight } from 'lib/mobile/haptics';
-import type { NearIntentsConfig } from 'lib/one-click/types';
 import type { FeatureAvailability } from 'lib/remote-config/availability';
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import type { BridgeConfig } from 'lib/remote-config/schema';
@@ -90,7 +89,34 @@ let mockNetworkKey: 'testnet' | 'devnet' | 'localnet' | null = 'testnet';
 jest.mock('lib/miden-chain/effective-endpoints', () => ({
   getTestNetworkNameKey: () => mockNetworkKey,
   // The network the USDCx route reads: on testnet that route keeps Cross Chain open on its own.
-  getEffectiveNetworkName: () => mockNetworkKey ?? 'mainnet'
+  getEffectiveNetworkName: () => mockNetworkKey ?? 'mainnet',
+  getEffectiveRpcUrl: () => 'https://rpc.test.invalid',
+  subscribeEffectiveEndpoints: () => () => undefined
+}));
+
+// The Miden Name row reads Dexie and the network config; MidenNameReceiveRow.test.tsx covers it.
+jest.mock('app/pages/Receive/MidenNameReceiveRow', () => ({
+  MidenNameReceiveRow: () => null
+}));
+
+// The owned name reads Dexie; a test sets the label directly. Undefined is "no owned name".
+let mockOwnedLabel: string | undefined;
+jest.mock('lib/miden/name/registrations', () => ({
+  useOwnedMidenName: () => mockOwnedLabel
+}));
+
+// The network deployment check. By default the network has no deployment.
+let mockNameSupported = false;
+jest.mock('lib/miden/name/config', () => ({
+  ...jest.requireActual('lib/miden/name/config'),
+  isMidenNameSupported: () => mockNameSupported
+}));
+
+// The registry record of the owned label: the account it points to, or null for no record.
+let mockRecordAccount: string | null = null;
+const mockFetchRecord = jest.fn(async (_label: string) => mockRecordAccount);
+jest.mock('lib/miden/name/resolver', () => ({
+  fetchDomainRecordAccount: (label: string) => mockFetchRecord(label)
 }));
 
 jest.mock('app/templates/EvmConnectModal', () => ({
@@ -151,6 +177,7 @@ jest.mock('components/QRCode', () => ({
 let mockPublicKey = 'test-account-123';
 
 jest.mock('lib/miden/front', () => ({
+  request: jest.fn(),
   useAccount: () => ({ publicKey: mockPublicKey }),
   useAllTokensBaseMetadata: () => ({}),
   useAllBalances: () => ({
@@ -188,7 +215,8 @@ const mockIsMobile = jest.fn(() => false);
 const mockIsExtension = jest.fn(() => false);
 jest.mock('lib/platform', () => ({
   isMobile: () => mockIsMobile(),
-  isExtension: () => mockIsExtension()
+  isExtension: () => mockIsExtension(),
+  hasExtensionRuntime: () => mockIsExtension()
 }));
 
 let mockUsdcxDepositAvailable = false;
@@ -241,24 +269,6 @@ jest.mock('lib/mobile/haptics', () => ({
   hapticSelection: jest.fn()
 }));
 
-// No NEAR Intents config by default: the page is the address alone, as before the tab existed.
-let mockNearIntentsConfig: NearIntentsConfig | null = null;
-jest.mock('lib/one-click/config', () => ({
-  useNearIntentsConfig: () => mockNearIntentsConfig
-}));
-
-// The tab itself has its own suite (screens/near-intents-flow); here it only has to show the tabs it gets.
-jest.mock('screens/near-intents-flow/NearIntentsTab', () => ({
-  __esModule: true,
-  default: ({ tabs }: { tabs?: React.ReactNode }) => <div data-testid="near-intents-tab">{tabs}</div>
-}));
-
-const NEAR_INTENTS_CONFIG: NearIntentsConfig = {
-  serviceUrl: 'https://1click.example',
-  chains: [],
-  midenAssets: []
-};
-
 jest.mock('lib/walletconnect/useEvmWalletConnection', () => ({
   useEvmWalletConnection: () => ({ address: undefined, connected: false })
 }));
@@ -282,7 +292,6 @@ jest.mock('utils/string', () => ({
 beforeEach(() => {
   mockPathname = '/receive';
   mockIsExtension.mockReturnValue(false);
-  mockNearIntentsConfig = null;
 });
 
 describe('Receive - Address', () => {
@@ -310,6 +319,10 @@ describe('Receive - Address', () => {
     mockClipboardWrite.mockClear();
     mockIsMobile.mockReturnValue(false);
     jest.mocked(hapticLight).mockClear();
+    mockOwnedLabel = undefined;
+    mockNameSupported = false;
+    mockRecordAccount = null;
+    mockFetchRecord.mockClear();
   });
 
   afterEach(async () => {
@@ -392,6 +405,71 @@ describe('Receive - Address', () => {
     expect(full?.textContent).toBe('test-account-123');
   });
 
+  describe('Miden Name headline', () => {
+    it('renders no headline when the account owns no name', async () => {
+      const container = await renderReceive();
+
+      expect(container.querySelector('[data-testid="receive-miden-name-headline"]')).toBeNull();
+      expect(container.querySelector('[data-testid="receive-miden-name-unresolved"]')).toBeNull();
+    });
+
+    it('shows the owned name between the QR and the address, which the copy still copies', async () => {
+      mockOwnedLabel = 'alice';
+      const container = await renderReceive();
+
+      const headline = container.querySelector('[data-testid="receive-miden-name-headline"]')!;
+      expect(headline.textContent).toBe('alice.miden');
+      expect(container.querySelector('[data-testid="receive-miden-name-unresolved"]')?.textContent).toBe(
+        'midenNameNotYetResolvable'
+      );
+      expect(container.querySelector('[data-testid="receive-miden-name-resolves"]')).toBeNull();
+
+      const qrSlot = container.querySelector('[data-testid="receive-qr-slot"]')!;
+      const copyButton = container.querySelector('[data-testid="receive-copy-address"]')!;
+      expect(qrSlot.compareDocumentPosition(headline)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+      expect(headline.compareDocumentPosition(copyButton)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+
+      await act(async () => {
+        fireEvent.click(copyButton);
+      });
+      expect(mockClipboardWrite).toHaveBeenCalledWith({ string: 'test-account-123' });
+    });
+
+    it('does not read the registry record on a network without a deployment', async () => {
+      mockOwnedLabel = 'alice';
+      mockRecordAccount = 'test-account-123';
+      await renderReceive();
+
+      expect(mockFetchRecord).not.toHaveBeenCalled();
+    });
+
+    it('shows the resolves pill only when the registry record of the owned name points here', async () => {
+      mockOwnedLabel = 'alice';
+      mockNameSupported = true;
+      mockRecordAccount = 'test-account-123';
+      const container = await renderReceive();
+
+      await waitFor(() =>
+        expect(container.querySelector('[data-testid="receive-miden-name-resolves"]')?.textContent).toBe(
+          'midenNameResolvesHere'
+        )
+      );
+      expect(mockFetchRecord).toHaveBeenCalledWith('alice');
+      expect(container.querySelector('[data-testid="receive-miden-name-unresolved"]')).toBeNull();
+    });
+
+    it('keeps the muted pill when the registry record points to another account', async () => {
+      mockOwnedLabel = 'alice';
+      mockNameSupported = true;
+      mockRecordAccount = 'mtst1someoneelse';
+      const container = await renderReceive();
+
+      await waitFor(() => expect(mockFetchRecord).toHaveBeenCalled());
+      expect(container.querySelector('[data-testid="receive-miden-name-resolves"]')).toBeNull();
+      expect(container.querySelector('[data-testid="receive-miden-name-unresolved"]')).not.toBeNull();
+    });
+  });
+
   it('rolls the address to "copied" and morphs the glyph to a check for a beat, then reverts', async () => {
     jest.useFakeTimers({ doNotFake: ['queueMicrotask'] });
     const container = await renderReceive();
@@ -453,18 +531,94 @@ describe('Receive - Address', () => {
     expect(navigate).toHaveBeenCalledWith('/bridge/deposit');
   });
 
-  it('renders Share and Cross-chain as two outlined tiles side by side, with one haptic per tap', async () => {
+  it('reports funding discovery only for the active, available Receive tile', async () => {
+    jest.useFakeTimers();
+    const previousObserver = window.IntersectionObserver;
+    const observers: IntersectionObserverCallback[] = [];
+    window.IntersectionObserver = jest.fn(callback => {
+      observers.push(callback);
+      return { observe: jest.fn(), disconnect: jest.fn() };
+    }) as unknown as typeof IntersectionObserver;
+    const visibility = jest.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+    const { request } = jest.requireMock<typeof import('lib/miden/front')>('lib/miden/front');
+    const reporter = jest.mocked(request);
+    reporter.mockClear();
+    const tile = () => testContainer!.querySelector<HTMLButtonElement>('[data-testid="receive-cross-chain"]')!;
+    try {
+      mockNetworkKey = 'devnet';
+      mockCrossChain = { state: 'unavailable', reason: 'service-down', detail: 'fixture unavailable' };
+      const container = await renderReceive();
+      document.body.append(container);
+
+      expect(tile()).toBeDisabled();
+      tile().click();
+      expect(reporter).not.toHaveBeenCalled();
+      expect(observers).toHaveLength(0);
+
+      mockCrossChain = { state: 'available' };
+      await setPageActive(false);
+      expect(tile()).toBeEnabled();
+      tile().click();
+      expect(reporter).not.toHaveBeenCalled();
+      expect(observers).toHaveLength(0);
+
+      await setPageActive(true);
+      expect(observers).toHaveLength(1);
+      act(() => {
+        observers[0]!(
+          [{ isIntersecting: true, intersectionRatio: 1 } as IntersectionObserverEntry],
+          {} as IntersectionObserver
+        );
+        jest.advanceTimersByTime(ROUTE_DWELL_MS - 1);
+      });
+      expect(reporter).not.toHaveBeenCalled();
+      act(() => jest.advanceTimersByTime(1));
+      await act(async () => tile().click());
+
+      expect(reporter.mock.calls.map(([message]) => 'event' in message && message.event)).toEqual([
+        expect.objectContaining({
+          phase: 'discovery',
+          feature: 'funding',
+          entryPoint: 'receive_tile',
+          discoveryAction: 'exposed'
+        }),
+        expect.objectContaining({
+          phase: 'discovery',
+          feature: 'funding',
+          entryPoint: 'receive_tile',
+          discoveryAction: 'selected'
+        })
+      ]);
+    } finally {
+      visibility.mockReturnValue('hidden');
+      document.dispatchEvent(new Event('visibilitychange'));
+      visibility.mockRestore();
+      reporter.mockClear();
+      window.IntersectionObserver = previousObserver;
+      jest.useRealTimers();
+    }
+  });
+
+  it('renders Share and Cross-chain as two chunky tiles side by side, with one haptic per tap', async () => {
     const container = await renderReceive();
 
     const actions = container.querySelector('[data-testid="receive-actions"]')!;
-    // Two equal choices in a row, each its own outlined tile.
-    expect(actions).toHaveClass('flex', 'gap-2.5');
+    // Two equal choices in a row, each its own chunky tile, with room under them for the edge.
+    expect(actions).toHaveClass('flex', 'gap-3', 'pb-1.5');
     const share = actions.querySelector('[data-testid="receive-share"]')!;
     const crossChain = actions.querySelector('[data-testid="receive-cross-chain"]')!;
     expect(share.tagName).toBe('BUTTON');
     expect(crossChain.tagName).toBe('BUTTON');
     for (const tile of [share, crossChain]) {
-      expect(tile).toHaveClass('flex-1', 'flex-col', 'items-center', 'text-center', 'border-hairline');
+      expect(tile).toHaveClass(
+        'flex-1',
+        'flex-col',
+        'items-center',
+        'text-center',
+        'shadow-chunky',
+        'focus-visible:ring-2',
+        'disabled:hover:bg-page'
+      );
       expect(tile).not.toHaveClass('bg-fill');
     }
     expect(share.querySelector('[data-slot="title"]')?.textContent).toBe('share');
@@ -633,9 +787,8 @@ describe('Receive - Address', () => {
     expect(container.querySelector('[data-testid="receive-page"]')).toHaveClass(stepFooterCushionClass());
   });
 
-  it('leaves the horizontal swipe to the home carousel', async () => {
-    // The pager is a native scroller: a body that allowed only `pan-y` would swallow the sideways
-    // pan, and one that scrolled sideways itself would take it.
+  it('pans on both axes and never scrolls sideways itself', async () => {
+    // Both axes stay free for a sideways scroller inside, and the body itself never becomes one.
     const container = await renderReceive();
 
     const page = container.querySelector<HTMLElement>('[data-testid="receive-page"]')!;
@@ -1236,7 +1389,7 @@ describe('Receive - receive_share telemetry', () => {
 
   /**
    * Let the route settle. Entering a pane no longer begins its flow on arrival:
-   * the carousel commits a route on every swipe release, so a route has to hold
+   * quick taps and back pops commit every route they pass, so a route has to hold
    * still to count as a visit — see `useRouteDwell`. Every render helper below
    * dwells by default, since that is what a real visit does; the tests that
    * exercise a transit are the ones that deliberately do not.
@@ -1375,9 +1528,9 @@ describe('Receive - receive_share telemetry', () => {
     expect(handleAt(0).complete).toHaveBeenCalledTimes(1);
   });
 
-  it('reports nothing for a pane the carousel only swiped past', async () => {
+  it('reports nothing for a pane only passed through', async () => {
     // Receive sits between Send and Earn, so it is the pane transited most, and
-    // its flow completes on sight of the address — meaning a swipe past it used
+    // its flow completes on sight of the address, so passing through it used
     // to emit a `completed` share indistinguishable from a real one. No
     // duration filter on the reading side could separate them, because both
     // last milliseconds. This is why the gate is a dwell and not a route check.
@@ -1406,48 +1559,6 @@ describe('Receive - receive_share telemetry', () => {
 
     expect(beginFlowMock.mock.calls.length).toBeGreaterThan(0);
     expect(telemetryPayload()).not.toContain('test-account-123');
-  });
-
-  describe('with the Near Intents tab', () => {
-    const chooseTab = async (id: 'miden' | 'near-intents') => {
-      const tab = testContainer!.querySelector(`[data-testid="receive-tab-${id}"]`);
-      if (!tab) throw new Error(`no ${id} tab`);
-      await act(async () => {
-        fireEvent.click(tab);
-      });
-    };
-
-    beforeEach(() => {
-      mockNearIntentsConfig = NEAR_INTENTS_CONFIG;
-    });
-
-    it('does not complete the share while the Near Intents tab hides the address', async () => {
-      await mount();
-      await chooseTab('near-intents');
-      await dwell();
-
-      expect(beginFlowMock).toHaveBeenCalledWith('receive_share');
-      expect(handleAt(0).complete).not.toHaveBeenCalled();
-    });
-
-    it('completes the share once the user goes back to the Miden tab', async () => {
-      await mount();
-      await chooseTab('near-intents');
-      await dwell();
-      await chooseTab('miden');
-
-      expect(handleAt(0).complete).toHaveBeenCalledTimes(1);
-    });
-
-    it('cancels the share when the user leaves from the Near Intents tab', async () => {
-      await mount();
-      await chooseTab('near-intents');
-      await dwell();
-      await unmountReceive();
-
-      expect(handleAt(0).complete).not.toHaveBeenCalled();
-      expect(handleAt(0).cancel).toHaveBeenCalledTimes(1);
-    });
   });
 });
 
@@ -1483,49 +1594,17 @@ describe('Receive - tabs', () => {
     return testContainer;
   };
 
-  it('draws no tabs without a Near Intents config, so the page is the address alone', async () => {
+  it('draws no tabs: the page is the Miden address alone, with the Cross-chain tile into the Deposit flow', async () => {
     const container = await renderReceive();
 
     expect(container.querySelector('[data-testid="receive-tabs"]')).toBeNull();
+    expect(container.querySelector('[data-testid="receive-tab-near-intents"]')).toBeNull();
     expect(container.querySelector('[data-testid="receive-page"]')).not.toBeNull();
-  });
-
-  it('draws the Miden and Near Intents tabs over the address, and switches to the Near Intents tab', async () => {
-    mockNearIntentsConfig = NEAR_INTENTS_CONFIG;
-    const container = await renderReceive();
-
-    expect(container.querySelector('[data-testid="receive-page"] [data-testid="receive-tabs"]')).not.toBeNull();
-    expect(container.querySelector('[data-testid="receive-tab-miden"]')?.textContent).toBe('miden');
-    // The Near Intents tab has the rainbow ring and the beta badge on the edge of its pill, beside the button.
-    const nearIntentsTab = container.querySelector('[data-testid="receive-tab-near-intents"]');
-    expect(nearIntentsTab?.textContent).toBe('nearIntentsTab');
-    const decoration = nearIntentsTab?.parentElement;
-    expect(decoration?.querySelector('[data-testid="segmented-control-rainbow-ring"]')).not.toBeNull();
-    expect(decoration?.querySelector('[data-testid="segmented-control-badge"]')?.textContent).toBe('nearIntentsBeta');
-    expect(container.querySelectorAll('[data-testid="segmented-control-rainbow-ring"]')).toHaveLength(1);
-
-    const nearIntents = container.querySelector('[data-testid="receive-tab-near-intents"]');
+    const { navigate } = jest.requireMock<typeof import('lib/woozie')>('lib/woozie');
+    jest.mocked(navigate).mockClear();
     await act(async () => {
-      fireEvent.click(nearIntents!);
+      container.querySelector<HTMLButtonElement>('[data-testid="receive-cross-chain"]')!.click();
     });
-    await waitFor(() => expect(container.querySelector('[data-testid="near-intents-tab"]')).not.toBeNull());
-    expect(container.querySelector('[data-testid="receive-page"]')).toBeNull();
-    expect(container.querySelector('[data-testid="near-intents-tab"] [data-testid="receive-tabs"]')).not.toBeNull();
-  });
-
-  it('shows the address again when the config goes away', async () => {
-    mockNearIntentsConfig = NEAR_INTENTS_CONFIG;
-    const container = await renderReceive();
-    await act(async () => {
-      fireEvent.click(container.querySelector('[data-testid="receive-tab-near-intents"]')!);
-    });
-
-    mockNearIntentsConfig = null;
-    await act(async () => {
-      testRoot!.render(<Receive />);
-    });
-
-    expect(container.querySelector('[data-testid="receive-page"]')).not.toBeNull();
-    expect(container.querySelector('[data-testid="receive-tabs"]')).toBeNull();
+    expect(navigate).toHaveBeenCalledWith('/bridge/deposit');
   });
 });

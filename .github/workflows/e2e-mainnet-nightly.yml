@@ -8,12 +8,20 @@ on:
   workflow_dispatch:
     inputs:
       runner:
-        description: Runner for the main job; a scheduled run uses the default.
+        description: Runner for the main job; a scheduled run uses the larger runner.
         type: choice
-        default: ubuntu-latest
+        default: warp-ubuntu-latest-x64-8x
         options:
           - ubuntu-latest
           - warp-ubuntu-latest-x64-8x
+      record_private_markets:
+        description: Run the funded Markets round trips and export an encrypted sidebar MP4.
+        type: boolean
+        default: false
+      recover_predictions:
+        description: Recover prior Predictions holdings and Spot USDC back to Miden without starting unrelated fresh flows.
+        type: boolean
+        default: false
       swaps_only:
         description: Validate only the solver round trip, without fresh bridge or send fees.
         type: boolean
@@ -54,7 +62,7 @@ concurrency:
 jobs:
   mainnet-nightly:
     name: Chrome mainnet round trip
-    runs-on: ${{ github.event_name == 'workflow_dispatch' && inputs.runner || 'ubuntu-latest' }}
+    runs-on: ${{ github.event_name == 'workflow_dispatch' && inputs.runner || 'warp-ubuntu-latest-x64-8x' }}
     timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && 245 || 200 }}
     outputs:
       started: ${{ steps.started.outputs.started }}
@@ -83,11 +91,21 @@ jobs:
           SWAPS_ONLY: ${{ inputs.swaps_only }}
           BRIDGES_ONLY: ${{ inputs.bridges_only }}
           LOOPS_ONLY: ${{ inputs.loops_only }}
+          RECORD_PRIVATE_MARKETS: ${{ inputs.record_private_markets }}
+          RECOVER_PREDICTIONS: ${{ inputs.recover_predictions }}
         run: |
           [ "$GITHUB_RUN_ATTEMPT" = 1 ]
           budget="${MAINNET_LOOP_LOSS_BUDGET_USD_MICROS-2000000}"
           if ! [[ "$budget" =~ ^[1-9][0-9]{0,6}$ ]] || [ "$budget" -gt 2000000 ]; then
             echo 'Invalid remaining loss/fee allowance; no wallet restoration authorized.' >&2; exit 1
+          fi
+          if [ "$RECOVER_PREDICTIONS" = true ] && {
+            [ "$RECORD_PRIVATE_MARKETS" = true ] || [ "$SWAPS_ONLY" = true ] ||
+            [ "$BRIDGES_ONLY" = true ] || [ "$LOOPS_ONLY" = true ] ||
+            [ "$MAINNET_SWAP_RECOVERY_RETURN_APPROVED" = true ] || [ "$MAINNET_SWAP_RETURN_REPLACEMENT_APPROVED" = true ] ||
+            [ "$MAINNET_NEAR_REPLACEMENT_APPROVED" = true ];
+          }; then
+            echo 'Predictions recovery cannot be combined with other workflow selectors.' >&2; exit 1
           fi
           if [ "$MAINNET_NEAR_REPLACEMENT_APPROVED" = true ] && {
             [ "$GITHUB_REF" != refs/heads/main ] || [ "$LOOPS_ONLY" != true ] ||
@@ -122,6 +140,7 @@ jobs:
           REPORT_SWAPS_ONLY: ${{ inputs.swaps_only }}
           REPORT_BRIDGES_ONLY: ${{ inputs.bridges_only }}
           REPORT_LOOPS_ONLY: ${{ inputs.loops_only }}
+          REPORT_MARKETS_ONLY: ${{ inputs.record_private_markets || inputs.recover_predictions }}
           REPORT_EXPLICIT_RECOVERY_ONLY: ${{ inputs.authorize_swap_recovery_return || inputs.replace_unsubmitted_swap_return }}
         run: node scripts/wallet-e2e/job.cjs initialize
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
@@ -284,9 +303,13 @@ jobs:
           yarn esbuild playwright/e2e/helpers/mainnet-loop-config.ts --bundle --platform=node --format=esm --external:@miden-sdk/miden-sdk --outfile=node_modules/.cache/nightly-loop-config.mjs
           node scripts/mainnet-loop-config-server.mjs > "$RUNNER_TEMP/mainnet-config.log" 2>&1 &
           pid=$!
-          for n in $(seq 1 30); do
+          for n in $(seq 1 35); do
             if grep -q '^Nightly mainnet snapshot ready at http://127.0.0.1:' "$RUNNER_TEMP/mainnet-config.log" && grep -q '^MIDEN_REMOTE_CONFIG_URL=http://127.0.0.1:' "$GITHUB_ENV"; then exit 0; fi
-            kill -0 "$pid"; sleep 1
+            if ! kill -0 "$pid" 2>/dev/null; then
+              grep '^Nightly mainnet snapshot failed ' "$RUNNER_TEMP/mainnet-config.log" >&2 || true
+              break
+            fi
+            sleep 1
           done
           echo 'Owned provider overlay did not become ready.' >&2; exit 1
       - name: Build the extension for mainnet
@@ -297,6 +320,66 @@ jobs:
         continue-on-error: true
         timeout-minutes: 1
         run: node scripts/wallet-e2e/job.cjs capture-build
+      - name: Prepare private Markets recording
+        id: private-markets
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.record_private_markets }}
+        timeout-minutes: 5
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FEATURE_ELIGIBILITY_URL: ${{ vars.FEATURE_ELIGIBILITY_URL }}
+          RECORDING_FULL_RUN: ${{ !inputs.swaps_only && !inputs.bridges_only && !inputs.loops_only && !inputs.recover_predictions && !inputs.authorize_swap_recovery_return && !inputs.replace_unsubmitted_swap_return && !inputs.replace_unsubmitted_near_return }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = 0xMiden/wallet
+          test "$GITHUB_REF" = refs/heads/main
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          test "$RECORDING_FULL_RUN" = true
+          created=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .created_at)
+          [[ ! "$created" < '2026-12-13T00:00:00Z' && "$created" < '2026-12-14T05:30:00Z' ]] || {
+            echo 'The private recording window is closed.' >&2
+            exit 1
+          }
+          node --input-type=module <<'NODE'
+          import { validateEndpoint } from './services/feature-eligibility/check-deployment.mjs';
+          import { CONFIG_BASE, readPolicy } from './services/feature-eligibility/worker.mjs';
+          const endpoint = validateEndpoint(process.env.FEATURE_ELIGIBILITY_URL);
+          endpoint.searchParams.set('network', 'mainnet');
+          const options = { redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(12000) };
+          // Match the Chrome service worker's originless eligibility request.
+          const [response, policyResponse] = await Promise.all([
+            fetch(endpoint, options),
+            fetch(`${CONFIG_BASE}/mainnet.json`, options)
+          ]);
+          if (!response.ok) {
+            throw new Error('Published Wallet eligibility is unavailable to this runner');
+          }
+          if (!policyResponse.ok) {
+            throw new Error('Published Markets policy is unavailable to this runner');
+          }
+          const { network, version, allowed } = await response.json();
+          const policy = readPolicy(await policyResponse.json(), 'mainnet');
+          if (version !== policy.version) {
+            throw new Error('Published eligibility policy version does not match the Markets policy');
+          }
+          if (!policy.enabled.perps || !policy.enabled.predictions) {
+            throw new Error('Published Markets policy does not enable both venues');
+          }
+          if (network !== 'mainnet' || allowed?.wallet !== true) {
+            throw new Error('Published eligibility denies mainnet Wallet access on this runner');
+          }
+          if (typeof allowed.perps !== 'boolean' || typeof allowed.predictions !== 'boolean') {
+            throw new Error('Published eligibility is missing Markets decisions');
+          }
+          NODE
+          certificate=playwright/e2e/config/markets-recording-recipient.pem
+          openssl x509 -in "$certificate" -noout -checkend 14400
+          command -v ffmpeg >/dev/null && command -v ffprobe >/dev/null || {
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends ffmpeg
+          }
+          directory="$RUNNER_TEMP/private-markets-$GITHUB_RUN_ID"
+          mkdir -m 700 "$directory"
+          printf 'directory=%s\n' "$directory" >> "$GITHUB_OUTPUT"
       - name: Prepare explicitly approved first swap recovery return
         id: wallet-observe-swap-recovery-grant
         if: github.event_name == 'workflow_dispatch' && (inputs.authorize_swap_recovery_return || inputs.replace_unsubmitted_swap_return)
@@ -324,8 +407,12 @@ jobs:
           const needs=active&&['forward-authorized','reverse-authorized'].includes(state.phase)&&state[`${leg}RequestAuthority`]!==undefined;
           appendFileSync(process.env.GITHUB_OUTPUT,`recovery_only=${Boolean(active)}\nneeds_claim=${Boolean(needs)}\nclaim_leg=${leg}\n`);
           NODE
-          (code=0; GITHUB_OUTPUT="$RUNNER_TEMP/swap-recover.outputs" MAINNET_SWAP_MODE=recover MAINNET_SWAP_SDK_GATE=test-results/mainnet-swap-state/roundtrip.json.recover.sdk E2E_PLAYWRIGHT_OUTPUT_DIR="$RUNNER_TEMP/swap-recover-results" bash scripts/wallet-e2e/run.sh swap-recover xvfb-run -a yarn playwright test mainnet-swap-loop.spec.ts --config playwright.mainnet.config.ts --retries=0 > "$RUNNER_TEMP/swap-recover.log" 2>&1 || code=$?; printf '%s\n' "$code" > "$RUNNER_TEMP/swap-recover.exit"; if [ "$code" = 0 ]; then touch test-results/mainnet-swap-state/roundtrip.json.recover.done.ready; fi) &
-          echo $! > "$RUNNER_TEMP/swap-recover.pid"
+          source scripts/mainnet-loop-process.sh
+          start_mainnet_loop "$RUNNER_TEMP/swap-recover" test-results/mainnet-swap-state/roundtrip.json.recover.done.ready env \
+            GITHUB_OUTPUT="$RUNNER_TEMP/swap-recover.outputs" MAINNET_SWAP_MODE=recover \
+            MAINNET_SWAP_SDK_GATE=test-results/mainnet-swap-state/roundtrip.json.recover.sdk \
+            E2E_PLAYWRIGHT_OUTPUT_DIR="$RUNNER_TEMP/swap-recover-results" \
+            bash scripts/wallet-e2e/run.sh swap-recover xvfb-run -a yarn playwright test mainnet-swap-loop.spec.ts --config playwright.mainnet.config.ts --retries=0
       - name: Upload original swap recovery claim authority
         id: swap-recover-claim-auth
         if: steps.swap-recover.outputs.needs_claim == 'true'
@@ -341,8 +428,8 @@ jobs:
         id: swap-recovery-wait
         timeout-minutes: 31
         run: |
-          while [ ! -f "$RUNNER_TEMP/swap-recover.exit" ]; do read -r pid < "$RUNNER_TEMP/swap-recover.pid"; kill -0 "$pid"; sleep 1; done
-          read -r code < "$RUNNER_TEMP/swap-recover.exit"; [ "$code" = 0 ] || { echo 'Original swap recovery blocked; retain its authority.' >&2; exit 1; }
+          source scripts/mainnet-loop-process.sh
+          wait_mainnet_loop "$RUNNER_TEMP/swap-recover" || { echo 'Original swap recovery blocked; retain its authority.' >&2; exit 1; }
       - name: Check original swap return disposition
         id: swap-recovery-return
         if: steps.swap-recover.outputs.recovery_only == 'true'
@@ -366,8 +453,11 @@ jobs:
         if: steps.swap-recovery-return.outputs.required == 'true'
         run: |
           umask 077
-          (code=0; MAINNET_SWAP_MODE=reverse MAINNET_SWAP_SDK_GATE=test-results/mainnet-swap-state/roundtrip.json.reverse.sdk E2E_PLAYWRIGHT_OUTPUT_DIR="$RUNNER_TEMP/swap-recovered-return-results" bash scripts/wallet-e2e/run.sh swap-recovered-return xvfb-run -a yarn playwright test mainnet-swap-loop.spec.ts --config playwright.mainnet.config.ts --retries=0 > "$RUNNER_TEMP/swap-recovered-return.log" 2>&1 || code=$?; printf '%s\n' "$code" > "$RUNNER_TEMP/swap-recovered-return.exit") &
-          echo $! > "$RUNNER_TEMP/swap-recovered-return.pid"
+          source scripts/mainnet-loop-process.sh
+          start_mainnet_loop "$RUNNER_TEMP/swap-recovered-return" '' env \
+            MAINNET_SWAP_MODE=reverse MAINNET_SWAP_SDK_GATE=test-results/mainnet-swap-state/roundtrip.json.reverse.sdk \
+            E2E_PLAYWRIGHT_OUTPUT_DIR="$RUNNER_TEMP/swap-recovered-return-results" \
+            bash scripts/wallet-e2e/run.sh swap-recovered-return xvfb-run -a yarn playwright test mainnet-swap-loop.spec.ts --config playwright.mainnet.config.ts --retries=0
       - name: Upload recovered swap SDK return authority
         id: swap-recovered-return-sdk-auth
         if: steps.swap-recovery-return.outputs.required == 'true'
@@ -393,23 +483,21 @@ jobs:
         if: steps.swap-recovery-return.outputs.required == 'true'
         timeout-minutes: 31
         run: |
-          while [ ! -f "$RUNNER_TEMP/swap-recovered-return.exit" ]; do read -r pid < "$RUNNER_TEMP/swap-recovered-return.pid"; kill -0 "$pid"; sleep 1; done
-          read -r code < "$RUNNER_TEMP/swap-recovered-return.exit"; [ "$code" = 0 ] || { echo 'Original swap return blocked; retain its authority.' >&2; exit 1; }
+          source scripts/mainnet-loop-process.sh
+          wait_mainnet_loop "$RUNNER_TEMP/swap-recovered-return" || { echo 'Original swap return blocked; retain its authority.' >&2; exit 1; }
       - name: Recover prior mainnet Epoch
         id: wallet-observe-epoch-recover
         env:
           MAINNET_EPOCH_FORWARD_ATTEMPTED: ${{ steps.epoch-attempts.outputs.forward_attempted }}
           MAINNET_EPOCH_PREAUTH_UNSPENT: ${{ steps.epoch-attempts.outputs.forward_pre_authority_unspent }}
+          MAINNET_EPOCH_RECLAIMED_IN_LEGACY: ${{ steps.epoch-attempts.outputs.forward_reclaimed_in_legacy }}
         run: |
           umask 077
           mkdir -p test-results/mainnet-epoch-state
-          (
-            code=0
-            MAINNET_EPOCH_MODE=recover E2E_PLAYWRIGHT_OUTPUT_DIR="$RUNNER_TEMP/epoch-recover-results" bash scripts/wallet-e2e/run.sh epoch-recover xvfb-run -a yarn playwright test mainnet-epoch-loop.spec.ts --config playwright.mainnet.config.ts --retries=0 > "$RUNNER_TEMP/epoch-recover.log" 2>&1 || code=$?
-            printf '%s\n' "$code" > "$RUNNER_TEMP/epoch-recover.exit"
-            if [ "$code" = 0 ]; then touch test-results/mainnet-epoch-state/roundtrip.json.recover.done.ready; fi
-          ) &
-          echo $! > "$RUNNER_TEMP/epoch-recover.pid"
+          source scripts/mainnet-loop-process.sh
+          start_mainnet_loop "$RUNNER_TEMP/epoch-recover" test-results/mainnet-epoch-state/roundtrip.json.recover.done.ready env \
+            MAINNET_EPOCH_MODE=recover E2E_PLAYWRIGHT_OUTPUT_DIR="$RUNNER_TEMP/epoch-recover-results" \
+            bash scripts/wallet-e2e/run.sh epoch-recover xvfb-run -a yarn playwright test mainnet-epoch-loop.spec.ts --config playwright.mainnet.config.ts --retries=0
       - name: Authorize original Epoch reverse
         id: epoch-recover-auth
         uses: ./.github/actions/mainnet-loop-upload
@@ -487,9 +575,8 @@ jobs:
         id: epoch-recovered
         timeout-minutes: 21
         run: |
-          while [ ! -f "$RUNNER_TEMP/epoch-recover.exit" ]; do read -r pid < "$RUNNER_TEMP/epoch-recover.pid"; kill -0 "$pid"; sleep 1; done
-          read -r code < "$RUNNER_TEMP/epoch-recover.exit"
-          if [ "$code" != 0 ]; then echo 'Original Epoch recovery blocked; retain its public checkpoint.' >&2; exit 1; fi
+          source scripts/mainnet-loop-process.sh
+          wait_mainnet_loop "$RUNNER_TEMP/epoch-recover" || { echo 'Original Epoch recovery blocked; retain its public checkpoint.' >&2; exit 1; }
       - name: Recover prior mainnet NEAR
         id: wallet-observe-near-recover
         env:
@@ -498,13 +585,10 @@ jobs:
         run: |
           umask 077
           mkdir -p test-results/mainnet-1click-state
-          (
-            code=0
-            MAINNET_NEAR_MODE=recover E2E_PLAYWRIGHT_OUTPUT_DIR="$RUNNER_TEMP/near-recover-results" bash scripts/wallet-e2e/run.sh near-recover xvfb-run -a yarn playwright test mainnet-1click-loop.spec.ts --config playwright.mainnet.config.ts --retries=0 > "$RUNNER_TEMP/near-recover.log" 2>&1 || code=$?
-            printf '%s\n' "$code" > "$RUNNER_TEMP/near-recover.exit"
-            if [ "$code" = 0 ]; then touch test-results/mainnet-1click-state/roundtrip.json.recover.done.ready; fi
-          ) &
-          echo $! > "$RUNNER_TEMP/near-recover.pid"
+          source scripts/mainnet-loop-process.sh
+          start_mainnet_loop "$RUNNER_TEMP/near-recover" test-results/mainnet-1click-state/roundtrip.json.recover.done.ready env \
+            MAINNET_NEAR_MODE=recover E2E_PLAYWRIGHT_OUTPUT_DIR="$RUNNER_TEMP/near-recover-results" \
+            bash scripts/wallet-e2e/run.sh near-recover xvfb-run -a yarn playwright test mainnet-1click-loop.spec.ts --config playwright.mainnet.config.ts --retries=0
       - name: Authorize original NEAR reverse
         id: near-recover-auth
         uses: ./.github/actions/mainnet-loop-upload
@@ -562,9 +646,12 @@ jobs:
         id: near-recovered
         timeout-minutes: 21
         run: |
-          while [ ! -f "$RUNNER_TEMP/near-recover.exit" ]; do read -r pid < "$RUNNER_TEMP/near-recover.pid"; kill -0 "$pid"; sleep 1; done
-          read -r code < "$RUNNER_TEMP/near-recover.exit"
-          if [ "$code" != 0 ]; then echo 'Original NEAR recovery blocked; retain its public checkpoint.' >&2; exit 1; fi
+          source scripts/mainnet-loop-process.sh
+          wait_mainnet_loop "$RUNNER_TEMP/near-recover" || {
+            echo 'Original NEAR recovery blocked; retain its public checkpoint.' >&2
+            node scripts/mainnet-log-tail.mjs "$RUNNER_TEMP/near-recover.log" || true
+            exit 1
+          }
       - name: Clear all-provider recovery barrier
         id: recovery-barrier
         env:
@@ -582,10 +669,10 @@ jobs:
           NODE
       - name: Prepare mainnet solver swap
         id: wallet-observe-swap-prepare
-        if: steps.recovery-barrier.outputs.recovery_cleared == 'true' && !inputs.bridges_only
+        if: steps.recovery-barrier.outputs.recovery_cleared == 'true' && !inputs.record_private_markets && !inputs.recover_predictions && !inputs.bridges_only
         run: MAINNET_SWAP_MODE=prepare E2E_PLAYWRIGHT_OUTPUT_DIR=test-results/mainnet-swap-prepare bash scripts/wallet-e2e/run.sh swap-prepare xvfb-run -a yarn playwright test mainnet-swap-loop.spec.ts --config playwright.mainnet.config.ts --retries=0
       - name: Upload mainnet swap forward authorization
-        if: steps.recovery-barrier.outputs.recovery_cleared == 'true' && !inputs.bridges_only
+        if: steps.recovery-barrier.outputs.recovery_cleared == 'true' && !inputs.record_private_markets && !inputs.recover_predictions && !inputs.bridges_only && steps.wallet-observe-swap-prepare.outputs.authorized == 'true'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: mainnet-swap-forward-authorized-${{ github.run_id }}
@@ -594,13 +681,17 @@ jobs:
           if-no-files-found: error
       - name: Run mainnet swap forward
         id: swap-forward-run
-        if: steps.recovery-barrier.outputs.recovery_cleared == 'true' && !inputs.bridges_only
+        if: steps.recovery-barrier.outputs.recovery_cleared == 'true' && !inputs.record_private_markets && !inputs.recover_predictions && !inputs.bridges_only && steps.wallet-observe-swap-prepare.outputs.authorized == 'true'
         run: |
           umask 077
-          (code=0; MAINNET_SWAP_MODE=forward MAINNET_SWAP_SDK_GATE=test-results/mainnet-swap-state/roundtrip.json.forward.sdk E2E_PLAYWRIGHT_OUTPUT_DIR="$RUNNER_TEMP/swap-forward-results" bash scripts/wallet-e2e/run.sh swap-forward xvfb-run -a yarn playwright test mainnet-swap-loop.spec.ts --config playwright.mainnet.config.ts --retries=0 > "$RUNNER_TEMP/swap-forward.log" 2>&1 || code=$?; printf '%s\n' "$code" > "$RUNNER_TEMP/swap-forward.exit") &
-          echo $! > "$RUNNER_TEMP/swap-forward.pid"
+          source scripts/mainnet-loop-process.sh
+          start_mainnet_loop "$RUNNER_TEMP/swap-forward" '' env \
+            MAINNET_SWAP_MODE=forward MAINNET_SWAP_SDK_GATE=test-results/mainnet-swap-state/roundtrip.json.forward.sdk \
+            E2E_PLAYWRIGHT_OUTPUT_DIR="$RUNNER_TEMP/swap-forward-results" \
+            bash scripts/wallet-e2e/run.sh swap-forward xvfb-run -a yarn playwright test mainnet-swap-loop.spec.ts --config playwright.mainnet.config.ts --retries=0
       - name: Upload swap SDK forward authority
-        if: steps.recovery-barrier.outputs.recovery_cleared == 'true' && !inputs.bridges_only
+        id: swap-forward-sdk-auth
+        if: steps.recovery-barrier.outputs.recovery_cleared == 'true' && !inputs.record_private_markets && !inputs.recover_predictions && !inputs.bridges_only && steps.wallet-observe-swap-prepare.outputs.authorized == 'true'
         uses: ./.github/actions/mainnet-loop-upload
         with:
           checkpoint: test-results/mainnet-swap-state/roundtrip.json
@@ -608,8 +699,9 @@ jobs:
           artifact-name: mainnet-swap-forward-sdk-authorized-${{ github.run_id }}
           process-id: ${{ runner.temp }}/swap-forward.pid
           snapshot-directory: ${{ runner.temp }}/swap-forward-auth
+          alternative-gates: test-results/mainnet-swap-state/roundtrip.json.forward.sdk.unspent
       - name: Upload swap SDK forward claim authority
-        if: steps.recovery-barrier.outputs.recovery_cleared == 'true' && !inputs.bridges_only
+        if: steps.recovery-barrier.outputs.recovery_cleared == 'true' && !inputs.record_private_markets && !inputs.recover_predictions && !inputs.bridges_only && steps.wallet-observe-swap-prepare.outputs.authorized == 'true' && steps.swap-forward-sdk-auth.outputs.skipped != 'true'
         uses: ./.github/actions/mainnet-loop-upload
         with:
           checkpoint: test-results/mainnet-swap-state/roundtrip.json
@@ -619,13 +711,23 @@ jobs:
           snapshot-directory: ${{ runner.temp }}/swap-forward-claim-auth
       - name: Wait for mainnet swap forward
         id: wallet-wait-swap-forward
-        if: steps.recovery-barrier.outputs.recovery_cleared == 'true' && !inputs.bridges_only
+        if: steps.recovery-barrier.outputs.recovery_cleared == 'true' && !inputs.record_private_markets && !inputs.recover_predictions && !inputs.bridges_only && steps.wallet-observe-swap-prepare.outputs.authorized == 'true'
         timeout-minutes: 31
+        env:
+          SWAP_FORWARD_ALTERNATIVE_GATE: ${{ steps.swap-forward-sdk-auth.outputs.alternative-gate }}
+          SWAP_FORWARD_SDK_SKIPPED: ${{ steps.swap-forward-sdk-auth.outputs.skipped }}
         run: |
-          while [ ! -f "$RUNNER_TEMP/swap-forward.exit" ]; do read -r pid < "$RUNNER_TEMP/swap-forward.pid"; kill -0 "$pid"; sleep 1; done
-          read -r code < "$RUNNER_TEMP/swap-forward.exit"; [ "$code" = 0 ] || { echo 'Swap forward blocked; retain original authority.' >&2; exit 1; }
+          source scripts/mainnet-loop-process.sh
+          wait_mainnet_loop "$RUNNER_TEMP/swap-forward" || { echo 'Swap forward blocked; retain original authority.' >&2; exit 1; }
+          if [[ "$SWAP_FORWARD_SDK_SKIPPED" == 'true' || -n "$SWAP_FORWARD_ALTERNATIVE_GATE" ]]; then
+            [[ "$SWAP_FORWARD_SDK_SKIPPED" == 'true' ]]
+            checkpoint=test-results/mainnet-swap-state/roundtrip.json
+            node scripts/mainnet-swap-forward-unspent.mjs "$checkpoint" "$checkpoint.forward.sdk" "$SWAP_FORWARD_ALTERNATIVE_GATE"
+            printf 'skipped=true\n' >> "$GITHUB_OUTPUT"
+            printf 'MAINNET_SWAP_FORWARD_UNSPENT_RUN_ID=%s\n' "$GITHUB_RUN_ID" >> "$GITHUB_ENV"
+          fi
       - name: Upload mainnet swap reverse authorization
-        if: steps.recovery-barrier.outputs.recovery_cleared == 'true' && !inputs.bridges_only
+        if: steps.recovery-barrier.outputs.recovery_cleared == 'true' && !inputs.record_private_markets && !inputs.recover_predictions && !inputs.bridges_only && steps.wallet-observe-swap-prepare.outputs.authorized == 'true' && steps.wallet-wait-swap-forward.outputs.skipped != 'true'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: mainnet-swap-reverse-authorized-${{ github.run_id }}
@@ -634,13 +736,16 @@ jobs:
           if-no-files-found: error
       - name: Run mainnet swap reverse
         id: wallet-observe-swap-reverse
-        if: steps.recovery-barrier.outputs.recovery_cleared == 'true' && !inputs.bridges_only
+        if: steps.recovery-barrier.outputs.recovery_cleared == 'true' && !inputs.record_private_markets && !inputs.recover_predictions && !inputs.bridges_only && steps.wallet-observe-swap-prepare.outputs.authorized == 'true' && steps.wallet-wait-swap-forward.outputs.skipped != 'true'
         run: |
           umask 077
-          (code=0; MAINNET_SWAP_MODE=reverse MAINNET_SWAP_SDK_GATE=test-results/mainnet-swap-state/roundtrip.json.reverse.sdk E2E_PLAYWRIGHT_OUTPUT_DIR="$RUNNER_TEMP/swap-reverse-results" bash scripts/wallet-e2e/run.sh swap-reverse xvfb-run -a yarn playwright test mainnet-swap-loop.spec.ts --config playwright.mainnet.config.ts --retries=0 > "$RUNNER_TEMP/swap-reverse.log" 2>&1 || code=$?; printf '%s\n' "$code" > "$RUNNER_TEMP/swap-reverse.exit") &
-          echo $! > "$RUNNER_TEMP/swap-reverse.pid"
+          source scripts/mainnet-loop-process.sh
+          start_mainnet_loop "$RUNNER_TEMP/swap-reverse" '' env \
+            MAINNET_SWAP_MODE=reverse MAINNET_SWAP_SDK_GATE=test-results/mainnet-swap-state/roundtrip.json.reverse.sdk \
+            E2E_PLAYWRIGHT_OUTPUT_DIR="$RUNNER_TEMP/swap-reverse-results" \
+            bash scripts/wallet-e2e/run.sh swap-reverse xvfb-run -a yarn playwright test mainnet-swap-loop.spec.ts --config playwright.mainnet.config.ts --retries=0
       - name: Upload swap SDK reverse authority
-        if: steps.recovery-barrier.outputs.recovery_cleared == 'true' && !inputs.bridges_only
+        if: steps.recovery-barrier.outputs.recovery_cleared == 'true' && !inputs.record_private_markets && !inputs.recover_predictions && !inputs.bridges_only && steps.wallet-observe-swap-prepare.outputs.authorized == 'true' && steps.wallet-wait-swap-forward.outputs.skipped != 'true'
         uses: ./.github/actions/mainnet-loop-upload
         with:
           checkpoint: test-results/mainnet-swap-state/roundtrip.json
@@ -649,7 +754,7 @@ jobs:
           process-id: ${{ runner.temp }}/swap-reverse.pid
           snapshot-directory: ${{ runner.temp }}/swap-reverse-auth
       - name: Upload swap SDK reverse claim authority
-        if: steps.recovery-barrier.outputs.recovery_cleared == 'true' && !inputs.bridges_only
+        if: steps.recovery-barrier.outputs.recovery_cleared == 'true' && !inputs.record_private_markets && !inputs.recover_predictions && !inputs.bridges_only && steps.wallet-observe-swap-prepare.outputs.authorized == 'true' && steps.wallet-wait-swap-forward.outputs.skipped != 'true'
         uses: ./.github/actions/mainnet-loop-upload
         with:
           checkpoint: test-results/mainnet-swap-state/roundtrip.json
@@ -659,24 +764,26 @@ jobs:
           snapshot-directory: ${{ runner.temp }}/swap-reverse-claim-auth
       - name: Wait for mainnet swap return
         id: wallet-wait-swap-reverse
-        if: steps.recovery-barrier.outputs.recovery_cleared == 'true' && !inputs.bridges_only
+        if: steps.recovery-barrier.outputs.recovery_cleared == 'true' && !inputs.record_private_markets && !inputs.recover_predictions && !inputs.bridges_only && steps.wallet-observe-swap-prepare.outputs.authorized == 'true' && steps.wallet-wait-swap-forward.outputs.skipped != 'true'
         timeout-minutes: 31
         run: |
-          while [ ! -f "$RUNNER_TEMP/swap-reverse.exit" ]; do read -r pid < "$RUNNER_TEMP/swap-reverse.pid"; kill -0 "$pid"; sleep 1; done
-          read -r code < "$RUNNER_TEMP/swap-reverse.exit"; [ "$code" = 0 ] || { echo 'Swap return blocked; retain original authority.' >&2; exit 1; }
+          source scripts/mainnet-loop-process.sh
+          wait_mainnet_loop "$RUNNER_TEMP/swap-reverse" || { echo 'Swap return blocked; retain original authority.' >&2; exit 1; }
       - name: Prepare mainnet Epoch loop
         id: wallet-observe-epoch-prepare
-        if: steps.recovery-barrier.outputs.recovery_cleared == 'true' && !inputs.swaps_only
+        if: steps.recovery-barrier.outputs.recovery_cleared == 'true' && !inputs.record_private_markets && !inputs.recover_predictions && !inputs.swaps_only
         run: MAINNET_EPOCH_MODE=prepare E2E_PLAYWRIGHT_OUTPUT_DIR="$RUNNER_TEMP/epoch-prepare-results" bash scripts/wallet-e2e/run.sh epoch-prepare xvfb-run -a yarn playwright test mainnet-epoch-loop.spec.ts --config playwright.mainnet.config.ts --retries=0
       - name: Run mainnet epoch forward
         id: wallet-observe-epoch-forward
-        if: steps.recovery-barrier.outputs.recovery_cleared == 'true' && !inputs.swaps_only
+        if: steps.recovery-barrier.outputs.recovery_cleared == 'true' && !inputs.record_private_markets && !inputs.recover_predictions && !inputs.swaps_only
         run: |
           umask 077
-          (code=0; MAINNET_EPOCH_MODE=forward E2E_PLAYWRIGHT_OUTPUT_DIR="$RUNNER_TEMP/epoch-forward-results" bash scripts/wallet-e2e/run.sh epoch-forward xvfb-run -a yarn playwright test mainnet-epoch-loop.spec.ts --config playwright.mainnet.config.ts --retries=0 > "$RUNNER_TEMP/epoch-forward.log" 2>&1 || code=$?; printf '%s\n' "$code" > "$RUNNER_TEMP/epoch-forward.exit") &
-          echo $! > "$RUNNER_TEMP/epoch-forward.pid"
+          source scripts/mainnet-loop-process.sh
+          start_mainnet_loop "$RUNNER_TEMP/epoch-forward" '' env \
+            MAINNET_EPOCH_MODE=forward E2E_PLAYWRIGHT_OUTPUT_DIR="$RUNNER_TEMP/epoch-forward-results" \
+            bash scripts/wallet-e2e/run.sh epoch-forward xvfb-run -a yarn playwright test mainnet-epoch-loop.spec.ts --config playwright.mainnet.config.ts --retries=0
       - name: Upload Epoch native forward authority
-        if: steps.recovery-barrier.outputs.recovery_cleared == 'true' && !inputs.swaps_only
+        if: steps.recovery-barrier.outputs.recovery_cleared == 'true' && !inputs.record_private_markets && !inputs.recover_predictions && !inputs.swaps_only
         uses: ./.github/actions/mainnet-loop-upload
         with:
           checkpoint: test-results/mainnet-epoch-state/roundtrip.json
@@ -685,7 +792,7 @@ jobs:
           process-id: ${{ runner.temp }}/epoch-forward.pid
           snapshot-directory: ${{ runner.temp }}/epoch-forward-auth
       - name: Upload Epoch SDK forward authority
-        if: steps.recovery-barrier.outputs.recovery_cleared == 'true' && !inputs.swaps_only
+        if: steps.recovery-barrier.outputs.recovery_cleared == 'true' && !inputs.record_private_markets && !inputs.recover_predictions && !inputs.swaps_only
         uses: ./.github/actions/mainnet-loop-upload
         with:
           checkpoint: test-results/mainnet-epoch-state/roundtrip.json
@@ -695,20 +802,22 @@ jobs:
           snapshot-directory: ${{ runner.temp }}/epoch-forward-sdk-auth
       - name: Wait for mainnet Epoch forward
         id: wallet-wait-epoch-forward
-        if: steps.recovery-barrier.outputs.recovery_cleared == 'true' && !inputs.swaps_only
+        if: steps.recovery-barrier.outputs.recovery_cleared == 'true' && !inputs.record_private_markets && !inputs.recover_predictions && !inputs.swaps_only
         timeout-minutes: 21
         run: |
-          while [ ! -f "$RUNNER_TEMP/epoch-forward.exit" ]; do read -r pid < "$RUNNER_TEMP/epoch-forward.pid"; kill -0 "$pid"; sleep 1; done
-          read -r code < "$RUNNER_TEMP/epoch-forward.exit"; [ "$code" = 0 ] || { echo 'Epoch forward blocked; retain original authority.' >&2; exit 1; }
+          source scripts/mainnet-loop-process.sh
+          wait_mainnet_loop "$RUNNER_TEMP/epoch-forward" || { echo 'Epoch forward blocked; retain original authority.' >&2; exit 1; }
       - name: Run mainnet epoch reverse
         id: wallet-observe-epoch-reverse
-        if: steps.recovery-barrier.outputs.recovery_cleared == 'true' && !inputs.swaps_only
+        if: steps.recovery-barrier.outputs.recovery_cleared == 'true' && !inputs.record_private_markets && !inputs.recover_predictions && !inputs.swaps_only
         run: |
           umask 077
-          (code=0; MAINNET_EPOCH_MODE=reverse E2E_PLAYWRIGHT_OUTPUT_DIR="$RUNNER_TEMP/epoch-reverse-results" bash scripts/wallet-e2e/run.sh epoch-reverse xvfb-run -a yarn playwright test mainnet-epoch-loop.spec.ts --config playwright.mainnet.config.ts --retries=0 > "$RUNNER_TEMP/epoch-reverse.log" 2>&1 || code=$?; printf '%s\n' "$code" > "$RUNNER_TEMP/epoch-reverse.exit") &
-          echo $! > "$RUNNER_TEMP/epoch-reverse.pid"
+          source scripts/mainnet-loop-process.sh
+          start_mainnet_loop "$RUNNER_TEMP/epoch-reverse" '' env \
+            MAINNET_EPOCH_MODE=reverse E2E_PLAYWRIGHT_OUTPUT_DIR="$RUNNER_TEMP/epoch-reverse-results" \
+            bash scripts/wallet-e2e/run.sh epoch-reverse xvfb-run -a yarn playwright test mainnet-epoch-loop.spec.ts --config playwright.mainnet.config.ts --retries=0
       - name: Upload Epoch reverse authority
-        if: steps.recovery-barrier.outputs.recovery_cleared == 'true' && !inputs.swaps_only
+        if: steps.recovery-barrier.outputs.recovery_cleared == 'true' && !inputs.record_private_markets && !inputs.recover_predictions && !inputs.swaps_only
         uses: ./.github/actions/mainnet-loop-upload
         with:
           checkpoint: test-results/mainnet-epoch-state/roundtrip.json
@@ -718,7 +827,7 @@ jobs:
           snapshot-directory: ${{ runner.temp }}/epoch-reverse-auth
       - name: Upload mainnet epoch signed EVM 1
         id: epoch-evm1
-        if: steps.recovery-barrier.outputs.recovery_cleared == 'true' && !inputs.swaps_only
+        if: steps.recovery-barrier.outputs.recovery_cleared == 'true' && !inputs.record_private_markets && !inputs.recover_predictions && !inputs.swaps_only
         uses: ./.github/actions/mainnet-loop-upload
         with:
           checkpoint: test-results/mainnet-epoch-state/roundtrip.json
@@ -728,7 +837,7 @@ jobs:
           snapshot-directory: ${{ runner.temp }}/epoch-evm1
       - name: Upload mainnet epoch signed EVM 2
         id: epoch-evm2
-        if: steps.recovery-barrier.outputs.recovery_cleared == 'true' && !inputs.swaps_only && steps.epoch-evm1.outputs.envelope-kind != 'deposit'
+        if: steps.recovery-barrier.outputs.recovery_cleared == 'true' && !inputs.record_private_markets && !inputs.recover_predictions && !inputs.swaps_only && steps.epoch-evm1.outputs.envelope-kind != 'deposit'
         uses: ./.github/actions/mainnet-loop-upload
         with:
           checkpoint: test-results/mainnet-epoch-state/roundtrip.json
@@ -737,7 +846,7 @@ jobs:
           process-id: ${{ runner.temp }}/epoch-reverse.pid
           snapshot-directory: ${{ runner.temp }}/epoch-evm2
       - name: Upload mainnet epoch signed EVM 3
-        if: steps.recovery-barrier.outputs.recovery_cleared == 'true' && !inputs.swaps_only && steps.epoch-evm1.outputs.envelope-kind != 'deposit' && steps.epoch-evm2.outputs.envelope-kind != 'deposit'
+        if: steps.recovery-barrier.outputs.recovery_cleared == 'true' && !inputs.record_private_markets && !inputs.recover_predictions && !inputs.swaps_only && steps.epoch-evm1.outputs.envelope-kind != 'deposit' && steps.epoch-evm2.outputs.envelope-kind != 'deposit'
         uses: ./.github/actions/mainnet-loop-upload
         with:
           checkpoint: test-results/mainnet-epoch-state/roundtrip.json
@@ -746,7 +855,7 @@ jobs:
           process-id: ${{ runner.temp }}/epoch-reverse.pid
           snapshot-directory: ${{ runner.temp }}/epoch-evm3
       - name: Upload mainnet epoch native return claim
-        if: steps.recovery-barrier.outputs.recovery_cleared == 'true' && !inputs.swaps_only
+        if: steps.recovery-barrier.outputs.recovery_cleared == 'true' && !inputs.record_private_markets && !inputs.recover_predictions && !inputs.swaps_only
         uses: ./.github/actions/mainnet-loop-upload
         with:
           checkpoint: test-results/mainnet-epoch-state/roundtrip.json
@@ -756,17 +865,17 @@ jobs:
           snapshot-directory: ${{ runner.temp }}/epoch-claim
       - name: Wait for mainnet Epoch return
         id: wallet-wait-epoch-reverse
-        if: steps.recovery-barrier.outputs.recovery_cleared == 'true' && !inputs.swaps_only
+        if: steps.recovery-barrier.outputs.recovery_cleared == 'true' && !inputs.record_private_markets && !inputs.recover_predictions && !inputs.swaps_only
         timeout-minutes: 21
         run: |
-          while [ ! -f "$RUNNER_TEMP/epoch-reverse.exit" ]; do read -r pid < "$RUNNER_TEMP/epoch-reverse.pid"; kill -0 "$pid"; sleep 1; done
-          read -r code < "$RUNNER_TEMP/epoch-reverse.exit"; [ "$code" = 0 ] || { echo 'Epoch return blocked; retain original authority.' >&2; exit 1; }
+          source scripts/mainnet-loop-process.sh
+          wait_mainnet_loop "$RUNNER_TEMP/epoch-reverse" || { echo 'Epoch return blocked; retain original authority.' >&2; exit 1; }
       - name: Prepare mainnet NEAR loop
         id: wallet-observe-near-prepare
-        if: steps.recovery-barrier.outputs.recovery_cleared == 'true' && !inputs.swaps_only
+        if: steps.recovery-barrier.outputs.recovery_cleared == 'true' && !inputs.record_private_markets && !inputs.recover_predictions && !inputs.swaps_only
         run: MAINNET_NEAR_MODE=prepare E2E_PLAYWRIGHT_OUTPUT_DIR="$RUNNER_TEMP/near-prepare-results" bash scripts/wallet-e2e/run.sh near-prepare xvfb-run -a yarn playwright test mainnet-1click-loop.spec.ts --config playwright.mainnet.config.ts --retries=0
       - name: Upload native NEAR read-only preflight
-        if: steps.recovery-barrier.outputs.recovery_cleared == 'true' && !inputs.swaps_only
+        if: steps.recovery-barrier.outputs.recovery_cleared == 'true' && !inputs.record_private_markets && !inputs.recover_predictions && !inputs.swaps_only
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: mainnet-1click-preflight-${{ github.run_id }}
@@ -775,13 +884,15 @@ jobs:
           if-no-files-found: error
       - name: Run mainnet near forward
         id: wallet-observe-near-forward
-        if: steps.recovery-barrier.outputs.recovery_cleared == 'true' && !inputs.swaps_only
+        if: steps.recovery-barrier.outputs.recovery_cleared == 'true' && !inputs.record_private_markets && !inputs.recover_predictions && !inputs.swaps_only
         run: |
           umask 077
-          (code=0; MAINNET_NEAR_MODE=forward E2E_PLAYWRIGHT_OUTPUT_DIR="$RUNNER_TEMP/near-forward-results" bash scripts/wallet-e2e/run.sh near-forward xvfb-run -a yarn playwright test mainnet-1click-loop.spec.ts --config playwright.mainnet.config.ts --retries=0 > "$RUNNER_TEMP/near-forward.log" 2>&1 || code=$?; printf '%s\n' "$code" > "$RUNNER_TEMP/near-forward.exit") &
-          echo $! > "$RUNNER_TEMP/near-forward.pid"
+          source scripts/mainnet-loop-process.sh
+          start_mainnet_loop "$RUNNER_TEMP/near-forward" '' env \
+            MAINNET_NEAR_MODE=forward E2E_PLAYWRIGHT_OUTPUT_DIR="$RUNNER_TEMP/near-forward-results" \
+            bash scripts/wallet-e2e/run.sh near-forward xvfb-run -a yarn playwright test mainnet-1click-loop.spec.ts --config playwright.mainnet.config.ts --retries=0
       - name: Upload NEAR native forward authority
-        if: steps.recovery-barrier.outputs.recovery_cleared == 'true' && !inputs.swaps_only
+        if: steps.recovery-barrier.outputs.recovery_cleared == 'true' && !inputs.record_private_markets && !inputs.recover_predictions && !inputs.swaps_only
         uses: ./.github/actions/mainnet-loop-upload
         with:
           checkpoint: test-results/mainnet-1click-state/roundtrip.json
@@ -789,22 +900,42 @@ jobs:
           artifact-name: mainnet-1click-forward-authorized-${{ github.run_id }}
           process-id: ${{ runner.temp }}/near-forward.pid
           snapshot-directory: ${{ runner.temp }}/near-forward-auth
+          alternative-gates: test-results/mainnet-1click-state/roundtrip.json.forward.unspent
       - name: Wait for mainnet NEAR forward
         id: wallet-wait-near-forward
-        if: steps.recovery-barrier.outputs.recovery_cleared == 'true' && !inputs.swaps_only
+        if: steps.recovery-barrier.outputs.recovery_cleared == 'true' && !inputs.record_private_markets && !inputs.recover_predictions && !inputs.swaps_only
         timeout-minutes: 21
         run: |
-          while [ ! -f "$RUNNER_TEMP/near-forward.exit" ]; do read -r pid < "$RUNNER_TEMP/near-forward.pid"; kill -0 "$pid"; sleep 1; done
-          read -r code < "$RUNNER_TEMP/near-forward.exit"; [ "$code" = 0 ] || { echo 'NEAR forward blocked; retain original authority.' >&2; exit 1; }
+          source scripts/mainnet-loop-process.sh
+          wait_mainnet_loop "$RUNNER_TEMP/near-forward" || {
+            echo 'NEAR forward blocked; retain original authority.' >&2
+            node scripts/mainnet-log-tail.mjs "$RUNNER_TEMP/near-forward.log" || true
+            exit 1
+          }
+          if [ -f test-results/mainnet-1click-state/roundtrip.json.forward.unspent.ready ]; then
+            # A skip is reported only when the checkpoint proves nothing was quoted, authorized or sent.
+            node --input-type=module <<'NODE'
+          import { readFileSync } from 'node:fs';
+          const state = JSON.parse(readFileSync('test-results/mainnet-1click-state/roundtrip.json', 'utf8'));
+          if (state.sourceRunId !== process.env.GITHUB_RUN_ID || state.phase !== 'unspent' || state.forwardQuote || state.sendAuthority || state.forwardMidenTxId || state.transactions?.length)
+            throw new Error('NEAR skip marker does not match an unspent same-run checkpoint');
+          NODE
+            reason='No NEAR forward quote reached the prepared minimum within the requote window; the authority closed unspent and nothing was sent.'
+            echo "::notice title=NEAR leg skipped::$reason"
+            printf '### NEAR leg skipped\n\n%s\n' "$reason" >> "$GITHUB_STEP_SUMMARY"
+            echo 'skipped=true' >> "$GITHUB_OUTPUT"
+          fi
       - name: Run mainnet near reverse
         id: wallet-observe-near-reverse
-        if: steps.recovery-barrier.outputs.recovery_cleared == 'true' && !inputs.swaps_only
+        if: steps.recovery-barrier.outputs.recovery_cleared == 'true' && !inputs.record_private_markets && !inputs.recover_predictions && !inputs.swaps_only && steps.wallet-wait-near-forward.outputs.skipped != 'true'
         run: |
           umask 077
-          (code=0; MAINNET_NEAR_MODE=reverse E2E_PLAYWRIGHT_OUTPUT_DIR="$RUNNER_TEMP/near-reverse-results" bash scripts/wallet-e2e/run.sh near-reverse xvfb-run -a yarn playwright test mainnet-1click-loop.spec.ts --config playwright.mainnet.config.ts --retries=0 > "$RUNNER_TEMP/near-reverse.log" 2>&1 || code=$?; printf '%s\n' "$code" > "$RUNNER_TEMP/near-reverse.exit") &
-          echo $! > "$RUNNER_TEMP/near-reverse.pid"
+          source scripts/mainnet-loop-process.sh
+          start_mainnet_loop "$RUNNER_TEMP/near-reverse" '' env \
+            MAINNET_NEAR_MODE=reverse E2E_PLAYWRIGHT_OUTPUT_DIR="$RUNNER_TEMP/near-reverse-results" \
+            bash scripts/wallet-e2e/run.sh near-reverse xvfb-run -a yarn playwright test mainnet-1click-loop.spec.ts --config playwright.mainnet.config.ts --retries=0
       - name: Upload NEAR reverse authority
-        if: steps.recovery-barrier.outputs.recovery_cleared == 'true' && !inputs.swaps_only
+        if: steps.recovery-barrier.outputs.recovery_cleared == 'true' && !inputs.record_private_markets && !inputs.recover_predictions && !inputs.swaps_only && steps.wallet-wait-near-forward.outputs.skipped != 'true'
         uses: ./.github/actions/mainnet-loop-upload
         with:
           checkpoint: test-results/mainnet-1click-state/roundtrip.json
@@ -813,7 +944,7 @@ jobs:
           process-id: ${{ runner.temp }}/near-reverse.pid
           snapshot-directory: ${{ runner.temp }}/near-reverse-auth
       - name: Upload mainnet near signed EVM 1
-        if: steps.recovery-barrier.outputs.recovery_cleared == 'true' && !inputs.swaps_only
+        if: steps.recovery-barrier.outputs.recovery_cleared == 'true' && !inputs.record_private_markets && !inputs.recover_predictions && !inputs.swaps_only && steps.wallet-wait-near-forward.outputs.skipped != 'true'
         uses: ./.github/actions/mainnet-loop-upload
         with:
           checkpoint: test-results/mainnet-1click-state/roundtrip.json
@@ -822,7 +953,7 @@ jobs:
           process-id: ${{ runner.temp }}/near-reverse.pid
           snapshot-directory: ${{ runner.temp }}/near-evm
       - name: Upload mainnet near native return claim
-        if: steps.recovery-barrier.outputs.recovery_cleared == 'true' && !inputs.swaps_only
+        if: steps.recovery-barrier.outputs.recovery_cleared == 'true' && !inputs.record_private_markets && !inputs.recover_predictions && !inputs.swaps_only && steps.wallet-wait-near-forward.outputs.skipped != 'true'
         uses: ./.github/actions/mainnet-loop-upload
         with:
           checkpoint: test-results/mainnet-1click-state/roundtrip.json
@@ -832,11 +963,15 @@ jobs:
           snapshot-directory: ${{ runner.temp }}/near-claim
       - name: Wait for mainnet NEAR return
         id: wallet-wait-near-reverse
-        if: steps.recovery-barrier.outputs.recovery_cleared == 'true' && !inputs.swaps_only
+        if: steps.recovery-barrier.outputs.recovery_cleared == 'true' && !inputs.record_private_markets && !inputs.recover_predictions && !inputs.swaps_only && steps.wallet-wait-near-forward.outputs.skipped != 'true'
         timeout-minutes: 21
         run: |
-          while [ ! -f "$RUNNER_TEMP/near-reverse.exit" ]; do read -r pid < "$RUNNER_TEMP/near-reverse.pid"; kill -0 "$pid"; sleep 1; done
-          read -r code < "$RUNNER_TEMP/near-reverse.exit"; [ "$code" = 0 ] || { echo 'NEAR return blocked; retain original authority.' >&2; exit 1; }
+          source scripts/mainnet-loop-process.sh
+          wait_mainnet_loop "$RUNNER_TEMP/near-reverse" || {
+            echo 'NEAR return blocked; retain original authority.' >&2
+            node scripts/mainnet-log-tail.mjs "$RUNNER_TEMP/near-reverse.log" || true
+            exit 1
+          }
       - name: Verify no new provider principal remains unresolved
         id: legacy-barrier
         if: ${{ !cancelled() && steps.recovery-barrier.outputs.recovery_cleared == 'true' }}
@@ -852,12 +987,87 @@ jobs:
           NODE
       - name: Run native mainnet round trip
         id: native-roundtrip
-        if: ${{ !cancelled() && !inputs.swaps_only && !inputs.loops_only && steps.recovery-barrier.outputs.recovery_cleared == 'true' && steps.legacy-barrier.outputs.legacy_cleared == 'true' }}
+        if: ${{ !cancelled() && !inputs.record_private_markets && !inputs.recover_predictions && !inputs.swaps_only && !inputs.loops_only && steps.recovery-barrier.outputs.recovery_cleared == 'true' && steps.legacy-barrier.outputs.legacy_cleared == 'true' }}
         run: E2E_PLAYWRIGHT_OUTPUT_DIR=test-results/mainnet-round-trip bash scripts/wallet-e2e/run.sh native-round-trip xvfb-run -a yarn playwright test mainnet-round-trip.spec.ts --config playwright.mainnet.config.ts
       - name: Run USDCx bridge loops
         id: wallet-observe-usdcx-round-trip
-        if: ${{ !cancelled() && !inputs.swaps_only && !inputs.loops_only && steps.recovery-barrier.outputs.recovery_only != 'true' && steps.recovery-barrier.outputs.recovery_cleared == 'true' && steps.legacy-barrier.outputs.legacy_cleared == 'true' && steps.native-roundtrip.outcome == 'success' }}
+        if: ${{ !cancelled() && !inputs.record_private_markets && !inputs.recover_predictions && !inputs.swaps_only && !inputs.loops_only && steps.recovery-barrier.outputs.recovery_only != 'true' && steps.recovery-barrier.outputs.recovery_cleared == 'true' && steps.legacy-barrier.outputs.legacy_cleared == 'true' && steps.native-roundtrip.outcome == 'success' }}
         run: E2E_PLAYWRIGHT_OUTPUT_DIR=test-results/mainnet-bridge-loop bash scripts/wallet-e2e/run.sh usdcx-round-trip xvfb-run -a yarn playwright test mainnet-bridge-loop.spec.ts --config playwright.mainnet.config.ts
+      - name: Build Markets with the published Wallet configuration
+        id: markets-build
+        if: ${{ !cancelled() && !inputs.swaps_only && !inputs.bridges_only && !inputs.loops_only && steps.recovery-barrier.outputs.recovery_only != 'true' && steps.recovery-barrier.outputs.recovery_cleared == 'true' && steps.legacy-barrier.outputs.legacy_cleared == 'true' && (steps.native-roundtrip.outcome == 'success' || (inputs.record_private_markets && steps.private-markets.outputs.directory != '') || inputs.recover_predictions) }}
+        env:
+          FEATURE_ELIGIBILITY_URL: ${{ vars.FEATURE_ELIGIBILITY_URL }}
+          MIDEN_NETWORK: mainnet
+          MIDEN_E2E_TEST: 'true'
+          # Hosted runners can have different egress locations. Keep this exception on the Markets test build.
+          MIDEN_E2E_SKIP_MARKETS_GEO: 'true'
+          MIDEN_E2E_DISABLE_ENDPOINT_OVERRIDES: 'true'
+          # The E2E network guard reads the baked network assignment before opening the browser.
+          MODE_ENV: e2e
+          NODE_ENV: production
+        run: |
+          node --input-type=module <<'NODE'
+          import { validateEndpoint } from './services/feature-eligibility/check-deployment.mjs';
+          validateEndpoint(process.env.FEATURE_ELIGIBILITY_URL);
+          NODE
+          env -u MIDEN_REMOTE_CONFIG_URL -u MIDEN_E2E_DISABLE_SIDEPANEL yarn build:chrome
+          test -s dist/chrome_unpacked/manifest.json
+      - name: Verify real Markets navigation and quotes on mainnet
+        id: markets-preview
+        if: ${{ !cancelled() && !inputs.recover_predictions && steps.markets-build.outcome == 'success' }}
+        env:
+          E2E_HEADLESS: '1'
+          E2E_PLAYWRIGHT_OUTPUT_DIR: test-results/mainnet-markets-preview
+        run: env -u MIDEN_REMOTE_CONFIG_URL -u FEATURE_ELIGIBILITY_URL yarn playwright test mainnet-markets-preview.spec.ts --config playwright.mainnet.config.ts --retries=0
+      - name: Run perps mainnet round trip
+        id: wallet-observe-perps-round-trip
+        if: ${{ !cancelled() && !inputs.recover_predictions && (!inputs.record_private_markets || steps.markets-preview.outcome == 'success') && steps.markets-build.outcome == 'success' }}
+        env:
+          MARKETS_PRIVATE_RECORDING_DIR: ${{ steps.private-markets.outputs.directory }}
+        run: env -u MIDEN_REMOTE_CONFIG_URL -u FEATURE_ELIGIBILITY_URL E2E_PLAYWRIGHT_OUTPUT_DIR=test-results/mainnet-perps-loop bash scripts/wallet-e2e/run.sh perps-round-trip xvfb-run -a yarn playwright test mainnet-perps-loop.spec.ts --config playwright.mainnet.config.ts --retries=0
+      - name: Run predictions mainnet round trip
+        id: wallet-observe-predictions-round-trip
+        if: ${{ !cancelled() && (!inputs.record_private_markets || (steps.markets-preview.outcome == 'success' && steps.wallet-observe-perps-round-trip.outcome == 'success')) && steps.markets-build.outcome == 'success' }}
+        env:
+          MARKETS_PRIVATE_RECORDING_DIR: ${{ steps.private-markets.outputs.directory }}
+          MAINNET_PREDICTIONS_RECOVERY_ONLY: ${{ inputs.recover_predictions && 'true' || 'false' }}
+        run: env -u MIDEN_REMOTE_CONFIG_URL -u FEATURE_ELIGIBILITY_URL E2E_PLAYWRIGHT_OUTPUT_DIR=test-results/mainnet-predictions-loop bash scripts/wallet-e2e/run.sh predictions-round-trip xvfb-run -a yarn playwright test mainnet-predictions-loop.spec.ts --config playwright.mainnet.config.ts --retries=0
+      - name: Encode private Markets recording
+        id: private-markets-encode
+        if: ${{ !cancelled() && steps.private-markets.outputs.directory != '' && steps.wallet-observe-perps-round-trip.outcome == 'success' && steps.wallet-observe-predictions-round-trip.outcome == 'success' }}
+        continue-on-error: true
+        timeout-minutes: 5
+        env:
+          MARKETS_PRIVATE_RECORDING_DIR: ${{ steps.private-markets.outputs.directory }}
+        run: |
+          for venue in perps predictions; do
+            jq -e '.depositExecuted and .withdrawCompleted and .homeUiVerified and .activityUiVerified' \
+              "test-results/mainnet-$venue-summary.json" >/dev/null
+          done
+          python3 scripts/encode-private-markets-recording.py \
+            "$MARKETS_PRIVATE_RECORDING_DIR" playwright/e2e/config/markets-recording-recipient.pem
+      - name: Upload private Markets recording
+        id: private-markets-upload
+        if: ${{ !cancelled() && steps.private-markets-encode.outcome == 'success' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: bread-markets-sidebar-mainnet-funded-${{ github.run_id }}
+          path: ${{ steps.private-markets.outputs.directory }}/bread-markets-sidebar-mainnet-funded.mp4.cms
+          retention-days: 7
+          if-no-files-found: error
+      - name: Verify private Markets recording uploaded
+        if: ${{ !cancelled() && inputs.record_private_markets }}
+        env:
+          RECORDING_UPLOAD_OUTCOME: ${{ steps.private-markets-upload.outcome }}
+        run: |
+          if [ "$RECORDING_UPLOAD_OUTCOME" != success ]; then
+            echo '::error::The requested private Markets recording did not upload.'
+            exit 1
+          fi
+      - name: Clean up private Markets frames
+        if: ${{ always() && steps.private-markets.outputs.directory != '' }}
+        run: python3 -c 'import os, pathlib, shutil; shutil.rmtree(pathlib.Path(os.environ["RUNNER_TEMP"]) / ("private-markets-" + os.environ["GITHUB_RUN_ID"]))'
       - name: Retain mainnet swap checkpoint
         if: always() && hashFiles('test-results/mainnet-swap-state/roundtrip.json') != ''
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -898,6 +1108,23 @@ jobs:
           if [ -f test-results/mainnet-spend.json ]; then
             { echo '### Mainnet spend'; echo '```json'; cat test-results/mainnet-spend.json; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           fi
+      - name: Publish the perps summary
+        if: always()
+        run: |
+          if [ -f test-results/mainnet-perps-summary.md ]; then
+            cat test-results/mainnet-perps-summary.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Publish the predictions summary
+        if: always()
+        run: |
+          if [ -f test-results/mainnet-predictions-summary.md ]; then
+            cat test-results/mainnet-predictions-summary.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Sanitize NEAR process log tails
+        if: failure() || cancelled()
+        run: |
+          mkdir -p test-results
+          node scripts/mainnet-log-tail.mjs "$RUNNER_TEMP/near-forward.log" "$RUNNER_TEMP/near-recover.log" "$RUNNER_TEMP/near-reverse.log" > test-results/mainnet-near-diagnostics.md || true
       - name: Upload public summaries
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -920,7 +1147,12 @@ jobs:
             test-results/mainnet-near-forward-stage.json
             test-results/mainnet-epoch-recovery.json
             test-results/mainnet-near-recovery.json
+            test-results/mainnet-near-diagnostics.md
             test-results/mainnet-usdcx-payouts.md
+            test-results/mainnet-perps-summary.json
+            test-results/mainnet-perps-summary.md
+            test-results/mainnet-predictions-summary.json
+            test-results/mainnet-predictions-summary.md
           retention-days: 90
           if-no-files-found: ignore
       - name: Report recovery-only coverage
@@ -992,6 +1224,7 @@ jobs:
           REPORT_INVOCATION_SWAP_PREPARE: ${{ steps.wallet-observe-swap-prepare.outcome }}
           REPORT_INVOCATION_SWAP_FORWARD: ${{ steps.swap-forward-run.outcome }}
           REPORT_WAIT_SWAP_FORWARD: ${{ steps.wallet-wait-swap-forward.outcome }}
+          REPORT_SWAP_FORWARD_UNSPENT: ${{ steps.wallet-wait-swap-forward.outputs.skipped }}
           REPORT_INVOCATION_SWAP_REVERSE: ${{ steps.wallet-observe-swap-reverse.outcome }}
           REPORT_WAIT_SWAP_REVERSE: ${{ steps.wallet-wait-swap-reverse.outcome }}
           REPORT_INVOCATION_EPOCH_PREPARE: ${{ steps.wallet-observe-epoch-prepare.outcome }}
@@ -1006,6 +1239,8 @@ jobs:
           REPORT_WAIT_NEAR_REVERSE: ${{ steps.wallet-wait-near-reverse.outcome }}
           REPORT_INVOCATION_NATIVE_ROUND_TRIP: ${{ steps.native-roundtrip.outcome }}
           REPORT_INVOCATION_USDCX_ROUND_TRIP: ${{ steps.wallet-observe-usdcx-round-trip.outcome }}
+          REPORT_INVOCATION_PERPS_ROUND_TRIP: ${{ steps.wallet-observe-perps-round-trip.outcome }}
+          REPORT_INVOCATION_PREDICTIONS_ROUND_TRIP: ${{ steps.wallet-observe-predictions-round-trip.outcome }}
         run: node scripts/wallet-e2e/job.cjs assemble
       - name: Upload Wallet E2E report
         if: always() && steps.wallet-report-assemble.outcome == 'success'
@@ -1022,7 +1257,7 @@ jobs:
     name: Chrome mainnet AggLayer loop
     needs: mainnet-nightly
     # Preserve the independent legacy verdict, but never spend after unresolved new principal or recovery-only work.
-    if: ${{ !cancelled() && !inputs.swaps_only && needs.mainnet-nightly.outputs.started == 'true' && !inputs.loops_only && needs.mainnet-nightly.outputs.recovery_only != 'true' && needs.mainnet-nightly.outputs.recovery_cleared == 'true' && needs.mainnet-nightly.outputs.legacy_cleared == 'true' }}
+    if: ${{ !cancelled() && !inputs.record_private_markets && !inputs.recover_predictions && !inputs.swaps_only && needs.mainnet-nightly.outputs.started == 'true' && !inputs.loops_only && needs.mainnet-nightly.outputs.recovery_only != 'true' && needs.mainnet-nightly.outputs.recovery_cleared == 'true' && needs.mainnet-nightly.outputs.legacy_cleared == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && 230 || 185 }}
     env:
@@ -1098,6 +1333,12 @@ jobs:
       - name: Start wallet eligibility fixture
         id: setup-start-wallet-eligibility-fixture
         uses: ./.github/actions/start-eligibility-fixture
+      - name: Check the AggLayer indexer before opening the wallet
+        id: agglayer-indexer-preflight
+        timeout-minutes: 2
+        run: |
+          yarn esbuild scripts/mainnet-agglayer-indexer-preflight.ts --bundle --packages=external --platform=node --format=cjs --outfile=node_modules/.cache/nightly-agglayer-indexer.cjs
+          node node_modules/.cache/nightly-agglayer-indexer.cjs
       - name: Build the extension for mainnet
         id: wallet-build
         run: yarn test:e2e:blockchain:build
@@ -1108,7 +1349,33 @@ jobs:
         run: node scripts/wallet-e2e/job.cjs capture-build
       - name: Run the mainnet AggLayer loop
         id: agglayer-run
-        run: E2E_PLAYWRIGHT_OUTPUT_DIR=test-results/mainnet-agglayer-loop bash scripts/wallet-e2e/run.sh agglayer-round-trip xvfb-run -a yarn playwright test mainnet-agglayer-loop.spec.ts --config playwright.mainnet.config.ts
+        run: |
+          export MAINNET_AGGLAYER_DEPOSIT_RECEIPT="$RUNNER_TEMP/agglayer-deposit-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.json"
+          E2E_PLAYWRIGHT_OUTPUT_DIR=test-results/mainnet-agglayer-loop bash scripts/wallet-e2e/run.sh agglayer-round-trip xvfb-run -a yarn playwright test mainnet-agglayer-loop.spec.ts --config playwright.mainnet.config.ts
+      - name: Verify original AggLayer failure is settled
+        if: failure() && steps.agglayer-run.outcome == 'failure' && github.run_attempt == 1
+        timeout-minutes: 1
+        run: |
+          node --input-type=module <<'NODE'
+          import { readFileSync } from 'node:fs';
+          import { join } from 'node:path';
+          const { GITHUB_RUN_ID: run, GITHUB_RUN_ATTEMPT: attempt, GITHUB_SHA: source, RUNNER_TEMP: dir } = process.env;
+          let proof;
+          try { proof = JSON.parse(readFileSync(join(dir, `agglayer-deposit-${run}-${attempt}.json`), 'utf8')); } catch {}
+          const noSpend = ['history-before-wallet', 'deadline-before-submit'].includes(proof?.kind) &&
+            Object.keys(proof).length === 4;
+          const reverted = proof?.kind === 'finalized-revert' && Object.keys(proof).length === 6 &&
+            typeof proof.hash === 'string' && /^0x[0-9a-f]{64}$/i.test(proof.hash) &&
+            typeof proof.feeWei === 'string' && /^[1-9]\d{0,29}$/.test(proof.feeWei);
+          if (!/^[1-9]\d*$/.test(run ?? '') || !/^[0-9a-f]{40}$/.test(source ?? '') || attempt !== '1' ||
+              !proof || proof.run !== run || proof.attempt !== attempt || proof.source !== source ||
+              (!noSpend && !reverted)) {
+            throw new Error('Original AggLayer failure has no verified settlement.');
+          }
+          console.log(noSpend
+            ? `The original AggLayer deposit did not reach submission (${proof.kind}).`
+            : 'The original first deposit reverted on finalized Ethereum. Its gas fee was spent.');
+          NODE
       - name: Publish the AggLayer summary
         if: always()
         run: |
@@ -1141,6 +1408,7 @@ jobs:
             ${{ steps.setup-install-xvfb.outcome }}
             ${{ steps.setup-install-playwright-browsers.outcome }}
             ${{ steps.setup-start-wallet-eligibility-fixture.outcome }}
+            ${{ steps.agglayer-indexer-preflight.outcome }}
           REPORT_BUILD_OUTCOME: ${{ steps.wallet-build.outcome }}
           REPORT_INVOCATION_AGGLAYER_ROUND_TRIP: ${{ steps.agglayer-run.outcome }}
         run: node scripts/wallet-e2e/job.cjs assemble

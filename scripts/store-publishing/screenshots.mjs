@@ -6,6 +6,7 @@ class ScreenshotError extends Error {}
 class ScreenshotDeadlineError extends ScreenshotError {}
 
 const appleOrigin = 'https://api.appstoreconnect.apple.com';
+const appleDisplayType = /^(?:APP|IMESSAGE_APP)_[A-Z0-9_]+$/;
 const screenshotTypes = [
   'phoneScreenshots',
   'sevenInchScreenshots',
@@ -75,7 +76,7 @@ function groups(sets, selected, withBytes) {
       (set.storeId !== undefined && set.storeId !== selected.storeId) ||
       !/^[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$/.test(set.locale ?? '') ||
       !(selected.platform === 'ios'
-        ? /^APP_[A-Z0-9_]+$/.test(set.displayType ?? '')
+        ? appleDisplayType.test(set.displayType ?? '')
         : screenshotTypes.includes(set.displayType)) ||
       !Array.isArray(set.images) ||
       set.images.length > (selected.platform === 'ios' ? 10 : 8)
@@ -281,7 +282,7 @@ export async function inventoryScreenshots(client, options) {
     for (const entry of entries) {
       const displayType = entry.attributes?.screenshotDisplayType;
       if (
-        !/^APP_[A-Z0-9_]+$/.test(displayType ?? '') ||
+        !appleDisplayType.test(displayType ?? '') ||
         sets.some(set => set.locale === locale && set.displayType === displayType)
       ) {
         throw new ScreenshotError('Invalid or duplicate Apple screenshot display group');

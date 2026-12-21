@@ -29,7 +29,6 @@ import {
 import { registryOf } from './dapp-known-bugs';
 import { mobileOffchainAxis } from './dapp-mobile-axis';
 import { androidDevice, iosDevice, type MobileDevice, type NativeKeyboardControls } from './dapp-mobile-device';
-import { runNativeKeyboardJourney } from './dapp-mobile-keyboard';
 import {
   AUTO_DECLINE_MS,
   coverageOf,
@@ -44,6 +43,7 @@ import {
   type MobileSession,
   type MobileSlot
 } from './dapp-mobile-journey';
+import { runNativeKeyboardJourney } from './dapp-mobile-keyboard';
 import { answerSheet, denyOpenSheet } from './dapp-mobile-sheet';
 import {
   accountAddressAfterCreate,
@@ -134,9 +134,16 @@ describe('pending note provenance reads', () => {
       Capacitor: { Plugins: { Preferences: { get } } }
     };
     const listed = { ids: ['0xf00d'], loading: false };
+    const activityPane = {
+      querySelectorAll: (selector: string) =>
+        selector === '[data-testid="pending-activity-row"]' ? listed.ids.map(id => ({ getAttribute: () => id })) : [],
+      querySelector: (selector: string) =>
+        selector === '[role="progressbar"]:not([aria-valuenow])' && listed.loading ? {} : null
+    };
     const document = {
-      querySelectorAll: () => listed.ids.map(id => ({ getAttribute: () => id })),
-      querySelector: (selector: string) => (selector === '[role="progressbar"]' && listed.loading ? {} : null)
+      querySelectorAll: activityPane.querySelectorAll,
+      querySelector: (selector: string) =>
+        selector === '[data-page-layer="/history"]:not([inert])' ? activityPane : null
     };
     const unused = async (): Promise<never> => {
       throw new Error('unused pending-list action');
@@ -531,7 +538,15 @@ describe('mobile journey hooks and setup', () => {
           at: 1,
           receivedAt: 2,
           visibility: 'visible',
-          data: { origin, isSecureContext: true, atBoot: true, path: 'gated', detail: 'ready() resolved' }
+          data: {
+            origin,
+            isSecureContext: true,
+            pageStartedAt: 0,
+            providerAtBoot: false,
+            beforeLoad: false,
+            path: 'gated',
+            detail: 'ready() resolved'
+          }
         };
         if (!predicate(event)) throw new Error(`unexpected event wait: ${what}`);
         return event;
@@ -610,6 +625,33 @@ describe('mobile journey hooks and setup', () => {
       restore: () => options.hooks.restore({ id: 'R7-send', budget: 'long', run: async () => undefined })
     };
   }
+
+  it('reports the expected faucet and consume status without note or account IDs when funding times out', async () => {
+    jest.useFakeTimers();
+    const balances = jest.mocked(accountRows);
+    balances.mockResolvedValueOnce({
+      account: 'mtst1a',
+      displayFaucetId: null,
+      rows: [{ tokenId: 'fixture-faucet', symbol: 'TST', decimals: 8, balance: 1_000 }]
+    });
+    balances.mockResolvedValue({
+      account: 'mtst1b',
+      displayFaucetId: null,
+      rows: [{ tokenId: 'fixture-faucet', symbol: '', decimals: 8, balance: 1_000 }]
+    });
+    jest.mocked(MidenCli.prototype.mint).mockResolvedValue({ txId: 'mint', noteId: '0xAB' });
+    jest.mocked(readRows).mockResolvedValue([
+      { id: 'expected', type: 'consume', noteIds: ['ab'], status: TxStatus.Completed },
+      { id: 'other', type: 'consume', noteId: '0xCD', status: TxStatus.Failed }
+    ]);
+
+    await Promise.all([
+      expect(prepare()).rejects.toThrow(
+        /^Funding wallet holds no TST after the claim, expected 100000000000; expected faucet row: missing symbol; expected note claim statuses: 2$/
+      ),
+      jest.advanceTimersByTimeAsync(123_000)
+    ]);
+  });
 
   it.each<{ wanted: MobileSession; returned: string }>([
     { wanted: 'auto', returned: 'AUTO' },

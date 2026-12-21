@@ -14,6 +14,12 @@
 // imports below are TYPE-ONLY — erased at compile time, so they pull no module
 // into either bundle and the zero-runtime-dependency rule still holds.
 
+import type {
+  ProofFreshnessUnknownDiagnostics,
+  StaleProofDiagnostics
+} from 'lib/telemetry/proof-freshness-diagnostics';
+import type { PurchaseBuildReason } from 'lib/telemetry/purchase-build-diagnostics';
+import type { PreflightSyncIpcErrorClass } from 'lib/telemetry/state-conflict-diagnostics';
 import type { TransactionExecutionDiagnostics } from 'lib/telemetry/transaction-execution-diagnostics';
 
 import type { EndpointState } from '../../miden-chain/effective-endpoints';
@@ -223,6 +229,10 @@ export type OffscreenCallResponse =
       errorName?: string;
       errorReason?: string;
       errorBeforeSubmit?: true;
+      errorPurchaseBuildReason?: PurchaseBuildReason;
+      errorProofFreshnessUnknown?: ProofFreshnessUnknownDiagnostics;
+      errorStaleProof?: StaleProofDiagnostics;
+      errorPreflightSyncErrorClass?: PreflightSyncIpcErrorClass;
       errorTransactionExecution?: TransactionExecutionDiagnostics;
     };
 
@@ -236,6 +246,7 @@ export interface OffscreenReloadEndpointsRequest {
   target: typeof OFFSCREEN_TARGET;
   type: typeof OFFSCREEN_RELOAD_ENDPOINTS;
   endpoints: EndpointState;
+  recoveryUsesCedarStore?: boolean;
 }
 
 /**
@@ -271,11 +282,13 @@ export interface OffscreenSignRequest {
 }
 
 /** offscreen → SW submit gate request. See {@link OFFSCREEN_SUBMIT_GATE}. `evidence` is the submit evidence the
- * 'submitting' stamp carries (#1081), untrusted on arrival like the stamp's. */
+ * 'submitting' stamp carries (#1081), untrusted on arrival like the stamp's. `action: 'retract'` rolls back a
+ * pre-submit crossing when a proof expires before broadcast (#2325). */
 export interface OffscreenSubmitGateRequest {
   target: typeof SW_TARGET;
   type: typeof OFFSCREEN_SUBMIT_GATE;
   op_id: string;
+  action?: 'enter' | 'retract';
   evidence?: SubmitEvidenceFields;
 }
 
@@ -520,9 +533,18 @@ export class OperationAbortedError extends Error {
 /** Which timer of the deadline-holding op fired: armed at dispatch, the write backstop, at start, or after a sign. */
 export type OffscreenDeadlineTimer = 'dispatch' | 'backstop' | 'started' | 'resumed';
 
+export const OFFSCREEN_TRANSPORT_REASONS = [
+  'response_channel_closed',
+  'context_invalidated',
+  'no_receiver',
+  'unknown'
+] as const;
+export type OffscreenTransportReason = (typeof OFFSCREEN_TRANSPORT_REASONS)[number];
+
 export interface OffscreenAbortFacts {
   /** Whether the offscreen doc's signal that this op won its mutex had arrived; the signal can be dropped. */
   started: boolean;
+  transportReason?: OffscreenTransportReason;
   /** For a deadline abort: whose deadline fired, which of its timers, and whether that op was a write. */
   deadline?: { owner: 'own' | 'collateral'; timer: OffscreenDeadlineTimer; killer: 'write' | 'read' };
 }

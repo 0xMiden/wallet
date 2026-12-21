@@ -37,6 +37,7 @@ import { answerSheet, denyOpenSheet, type SeenSheet, type SheetHost } from './da
 import {
   accountRows,
   createAccount,
+  evalOf,
   foregroundOrigin,
   nativeAsset,
   openDappUrl,
@@ -58,8 +59,8 @@ import {
 } from './dapp-node-calls';
 import pinned from './dapp-pinned.json';
 import type { MidenCli } from './miden-cli';
-import { beforeMobileDeadline, type MobileNativeAsset } from './mobile-store-reads';
-import { TOKEN } from './money-path';
+import { beforeMobileDeadline, stashAndPoll, type MobileNativeAsset } from './mobile-store-reads';
+import { TOKEN, TOKEN_DECIMALS } from './money-path';
 import { publicFaucetAccountId, publicFaucetApiUrl } from './public-faucet';
 import { unwrap, type DappInit } from './test-dapp';
 import { DAPP_PORT, type DappLabel } from './test-dapp-server';
@@ -150,8 +151,9 @@ export interface MobileJourney {
   readonly addressB: string;
   readonly held: { readonly w4: HeldNote; readonly r7: HeldNote };
   readonly produced: ProducedNote;
-  /** Whether `window.midenWallet` was there when dApp one booted (S1's late injection). */
+  /** Whether dApp one's parser saw `window.midenWallet` on startup. */
   readonly providerAtBoot: boolean;
+  readonly providerBeforeLoad: boolean;
   /** Values one cell leaves for a later one, by name. */
   readonly memo: Map<string, string>;
   /** Every expected or observed journey output, including setup's produced and held notes. */
@@ -251,18 +253,46 @@ async function fundOne(
   wallet: MobileWallet,
   address: string,
   faucetId: string,
-  amount: bigint
+  amount: bigint,
+  knownTokenId?: string
 ): Promise<string> {
-  await cli.mint(faucetId, address, amount, 'public');
+  const { noteId } = await cli.mint(faucetId, address, amount, 'public');
   await cli.sync();
   await wallet.claimAllNotes(FUND_CLAIM_MS, [faucetId]);
   const until = Date.now() + FUND_SETTLE_MS;
   for (;;) {
-    const row = (await accountRows(wallet)).rows.find(entry => entry.symbol === TOKEN);
+    const { rows } = await accountRows(wallet);
+    const row = rows.find(entry => entry.symbol === TOKEN);
     if (row !== undefined && rowUnits(row) === amount) return row.tokenId;
     if (Date.now() > until) {
+      const deadline = deadlineIn(5_000, 'funding failure diagnostics');
+      const expectedNote = normalizeHex(noteId);
+      const statuses = await beforeMobileDeadline(deadline, 'read claim rows', () => readRows(wallet, deadline))
+        .then(
+          transactions =>
+            transactions
+              .filter(
+                tx =>
+                  tx.type === 'consume' &&
+                  [tx.noteId ?? '', ...(tx.noteIds ?? [])].some(id => normalizeHex(id) === expectedNote)
+              )
+              .map(tx => tx.status ?? 'unknown')
+              .join(', ') || 'no matching row'
+        )
+        .catch(() => 'unavailable');
+      // Wallet A resolves the token identity for the same fixture faucet before wallet B is funded.
+      const faucetRow = rows.find(entry => entry.tokenId === knownTokenId);
+      const faucet =
+        knownTokenId === undefined
+          ? 'unverified'
+          : faucetRow === undefined
+            ? 'absent'
+            : faucetRow.symbol === ''
+              ? 'missing symbol'
+              : 'symbol present';
       throw new Error(
-        `${address} holds ${row === undefined ? 'no' : rowUnits(row).toString()} ${TOKEN} after the claim, expected ${amount}`
+        `Funding wallet holds ${row === undefined ? 'no' : rowUnits(row).toString()} ${TOKEN} after the claim, expected ${amount}; ` +
+          `expected faucet row: ${faucet}; expected note claim statuses: ${statuses}`
       );
     }
     await sleep(3_000);
@@ -355,7 +385,7 @@ async function openMobileDapp(
   device: DeviceKey,
   label: DappLabel,
   init: DappInit
-): Promise<{ dapp: MobileDapp; providerAtBoot: boolean; setupDeadline: Deadline }> {
+): Promise<{ dapp: MobileDapp; providerAtBoot: boolean; providerBeforeLoad: boolean; setupDeadline: Deadline }> {
   const url = server.urlFor(device, label);
   const origin = new URL(url).origin;
   const key = `${device}/${label}`;
@@ -368,11 +398,23 @@ async function openMobileDapp(
   if (boot.data.isSecureContext !== true || boot.data.origin !== origin) {
     throw new HarnessFault(`${url} booted as ${JSON.stringify(boot.data)}, not as a secure context at ${origin}`);
   }
+  const { pageStartedAt, providerAtBoot } = boot.data;
+  if (typeof pageStartedAt !== 'number' || typeof providerAtBoot !== 'boolean') {
+    throw new HarnessFault(`${origin} on device ${device} did not report its parser-start provider observation`);
+  }
   const provider = await server
-    .waitForEvent(`${key} provider`, event => event.key === key && event.kind === 'provider', PAGE_READY_MS)
+    .waitForEvent(
+      `${key} provider`,
+      event => event.key === key && event.kind === 'provider' && event.data.pageStartedAt === pageStartedAt,
+      PAGE_READY_MS
+    )
     .catch(() => {
       throw new Error(`${origin} on device ${device}: window.midenWallet never appeared within ${PAGE_READY_MS} ms`);
     });
+  const { beforeLoad: providerBeforeLoad } = provider.data;
+  if (typeof providerBeforeLoad !== 'boolean') {
+    throw new HarnessFault(`${origin} on device ${device} did not report its provider load ordering`);
+  }
   await server
     .waitForEvent(`${key} ready`, event => event.key === key && event.kind === 'ready', PAGE_READY_MS)
     .catch(() => {
@@ -381,7 +423,7 @@ async function openMobileDapp(
   const dapp: MobileDapp = { label: key, origin, wallet, channel: commandChannel(server, device, label) };
   const setupDeadline = deadlineIn(INIT_MS, `dApp ${key} setup`);
   await callOn(dapp.channel, 'init', init, setupDeadline);
-  return { dapp, providerAtBoot: provider.data.atBoot === true, setupDeadline };
+  return { dapp, providerAtBoot, providerBeforeLoad, setupDeadline };
 }
 
 /**
@@ -486,7 +528,6 @@ export async function startMobileJourney(input: MobileJourneyInput): Promise<Mob
     await steps.step('create_wallets', async () => {
       primary = (await axis.create(walletA)).address;
       addressB = (await walletB.createNewWallet()).address;
-      await device.afterCreate();
     });
     let cliFaucetId = '';
     let tokenFaucetId = '';
@@ -494,8 +535,23 @@ export async function startMobileJourney(input: MobileJourneyInput): Promise<Mob
       await midenCli.init();
       cliFaucetId = await midenCli.createFaucet();
       tokenFaucetId = await fundOne(midenCli, walletA, primary, cliFaucetId, FUND_A);
-      await fundOne(midenCli, walletB, addressB, cliFaucetId, FUND_B);
+      await fundOne(midenCli, walletB, addressB, cliFaucetId, FUND_B, tokenFaucetId);
     });
+    if (surface === 'android' && axis.label === 'guardian') {
+      await steps.step('load_faucet_metadata', async () => {
+        // The claim helper seeds in-memory metadata. X1 reads the wallet's persisted faucet metadata.
+        const deadline = deadlineIn(25_000, 'faucet metadata');
+        const matchesFixture = await stashAndPoll<boolean>(
+          evalOf(walletA, deadline),
+          '__dapp_faucet_metadata',
+          `window.__TEST_STORE__.getState().fetchAssetMetadata(${JSON.stringify(tokenFaucetId)})` +
+            `.then(function (m) { return Boolean(m && m.symbol === ${JSON.stringify(TOKEN)} && ` +
+            `m.decimals === ${TOKEN_DECIMALS} && m.scaleIsUnknown !== true); })`,
+          deadline.remainingMs()
+        );
+        if (!matchesFixture) throw new InfrastructureFault('the faucet did not return the expected TST metadata');
+      });
+    }
     const held = { w4: { noteId: '', amount: HELD_W4 }, r7: { noteId: '', amount: HELD_R7 } };
     await steps.step('mint_held_notes', async () => {
       // Mobile auto-consume takes only the native asset, so these TST notes stay A's until a cell consumes one.
@@ -515,7 +571,7 @@ export async function startMobileJourney(input: MobileJourneyInput): Promise<Mob
       storeName: `test-dapp-PL-${surface}-${axis.label}-${label}-${testInfo.testId}`,
       accountNotFound: pinned.accountNotFound
     });
-    let opened: { dapp: MobileDapp; providerAtBoot: boolean } | undefined;
+    let opened: Awaited<ReturnType<typeof openMobileDapp>> | undefined;
     let dappB: MobileDapp | undefined;
     await steps.step('open_dapps', async () => {
       let forwarded: string;
@@ -588,6 +644,7 @@ export async function startMobileJourney(input: MobileJourneyInput): Promise<Mob
       held,
       produced,
       providerAtBoot: opened.providerAtBoot,
+      providerBeforeLoad: opened.providerBeforeLoad,
       memo: new Map(),
       outputNoteIds: new Set([produced.noteId, held.w4.noteId, held.r7.noteId].map(normalizeHex)),
       senders: () => [...accounts.values(), addressB, cliFaucetId, tokenFaucetId, publicFaucetId],

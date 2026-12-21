@@ -1,9 +1,10 @@
-import React, { useRef, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 
 import { useTranslation } from 'react-i18next';
 
 import { Button, ButtonVariant } from 'components/Button';
 import { UsdAmount } from 'components/ui/TokenAmount';
+import { useActivityContacts } from 'lib/miden/front/use-filtered-contacts.hook';
 import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availability';
 import { markActivitiesRead } from 'lib/settings/activity-read';
 import { useWalletStore } from 'lib/store';
@@ -11,6 +12,7 @@ import { useUserVisibleError } from 'lib/telemetry/use-user-visible-error';
 import { getPendingNotesUsdTotal, useGuardianNoteRecoveryProgress } from 'lib/wallet-prompts';
 
 import { ClaimsLoadingBar } from './ActivityClaimsStatus';
+import { activityCounterpartyNames } from './activityGroups';
 import { pendingNoteUnreadKey } from './activityUnread';
 import History, { ActivityFilter } from './History';
 import type { IHistoryEntry } from './IHistoryEntry';
@@ -38,6 +40,8 @@ export const ActivityPendingHistory = ({
   emptyState
 }: ActivityPendingHistoryProps) => {
   const { t } = useTranslation();
+  const activityContacts = useActivityContacts();
+  const nameOf = useMemo(() => activityCounterpartyNames(activityContacts), [activityContacts]);
   const {
     representedItems,
     listItems,
@@ -49,7 +53,7 @@ export const ActivityPendingHistory = ({
     hidden,
     declinedIds,
     hiddenCount
-  } = useActivityClaimList(search, filter);
+  } = useActivityClaimList(search, filter, undefined, nameOf);
   useUserVisibleError(hidden.failed ? 'activityHiddenNotesError' : null, 'inline');
   const tokenPrices = useWalletStore(s => s.tokenPrices);
   useBridgeConfigSnapshot({ load: false });
@@ -67,7 +71,8 @@ export const ActivityPendingHistory = ({
       item =>
         (item.status === 'pending' || item.status === 'failed') &&
         item.note.fromCache !== true &&
-        item.holdUntil === undefined
+        item.holdUntil === undefined &&
+        item.peerPaybackHoldUntil === undefined
     )
     .map(item => item.note);
   const claimingCount = listItems.filter(item => item.status === 'claiming').length;
@@ -84,8 +89,9 @@ export const ActivityPendingHistory = ({
   // `isShown`'s, and a declined transfer is not on it. `HomePrompts` reads the same set through
   // the same store, which is what makes the banner and this row agree.
   // Read the current verified price assets on each render.
+  const waitingItems = listItems.filter(item => item.peerPaybackHoldUntil === undefined);
   const waitingTotalUsd = getPendingNotesUsdTotal(
-    listItems.map(item => item.note),
+    waitingItems.map(item => item.note),
     tokenPrices
   );
   // Pinned to the total's own precision, so a figure travelling towards a dust total does not
@@ -95,7 +101,7 @@ export const ActivityPendingHistory = ({
   // the SAME sentence as a clause rather than becoming a second line - and it is the clause the
   // truncation eats first, so the figure survives a 360px row. With nothing waiting at all there
   // is no money to report and the hidden count takes the slot on its own.
-  const waitingCount = listItems.length;
+  const waitingCount = waitingItems.length;
   const summary =
     waitingCount === 0
       ? t('activityHiddenTransfers', { count: hiddenCount })
@@ -115,15 +121,16 @@ export const ActivityPendingHistory = ({
   return (
     <>
       <ClaimsLoadingBar loading={isFetching} label={t('activityFetchingHistoryAndNotes')} />
-      <div role="status" aria-live="polite" className="shrink-0 px-4 text-xs text-text-secondary-token">
+      <div role="status" aria-live="polite" className="shrink-0 px-4 text-xs text-muted">
         {isFetching && <p className="pt-2 pb-1">{t('activityFetchingHistoryAndNotes')}</p>}
       </div>
 
-      {/* `pb-28` clears the floating navbar. There is no pinned footer any more: Accept All sits
-          in the row below, so the tab keeps its navbar the way every other tab does. */}
-      <div ref={scrollRef} className="flex-1 min-h-0 overflow-y-auto pb-28">
+      <div
+        ref={scrollRef}
+        className="flex-1 min-h-0 overflow-y-auto pb-[calc(1rem+var(--wallet-control-safe-bottom,0px))]"
+      >
         {hidden.failed && (
-          <p role="alert" className="px-4 py-2 text-xs text-status-negative">
+          <p role="alert" className="px-4 py-2 text-xs text-negative-ink">
             {t('activityHiddenNotesError')}
           </p>
         )}
@@ -179,6 +186,7 @@ export const ActivityPendingHistory = ({
             emptyState={emptyState}
             scrollParentRef={scrollRef}
             searchQuery={search}
+            counterpartyNameOf={nameOf}
             filter={filter}
             predicate={predicate}
             pendingItems={representedItems}

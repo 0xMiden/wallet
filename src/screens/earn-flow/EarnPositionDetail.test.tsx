@@ -410,8 +410,9 @@ describe('EarnPositionDetail', () => {
     renderDetail('pos-flat');
 
     const details = screen.getByText('route').closest('.divide-y');
-    expect(details).toHaveClass('bg-page', 'border', 'border-hairline', 'face-heading');
-    expect(details).not.toHaveClass('bg-fill');
+    expect(details).toHaveClass('divide-y', 'divide-hairline');
+    expect(details).not.toHaveClass('rounded-2xl', 'bg-fill');
+    expect(details?.parentElement).toHaveClass('face-heading');
     expect(details).toContainElement(screen.getByText('Miden -> Flat (Flatnet)'));
   });
 

@@ -49,6 +49,8 @@ Use the exact 1Click asset ids. Never use token symbol matching to make a mappin
 
 All responses use `Cache-Control: private, no-store`; logs and traces are disabled. The request body is capped at 32 KiB, provider/adapter responses at 1 MB, asset catalogs at 5,000 rows, and calls at 12 seconds. Configure Cloudflare edge rate limiting for the deployed hostname before publishing its URL. CORS accepts only exact entries in `ALLOWED_ORIGINS`; it is a browser boundary and does not replace edge rate limits.
 
+The wallet extension's content script gives it access to every `https` host, so the browser sends its `GET` requests with no `Origin` header and with `Sec-Fetch-Site: none`. The Worker accepts such a request only on `GET /v0/tokens` and `GET /v0/status`, and its response has no CORS headers. A web page cannot set `Sec-Fetch-Site`, and its requests are never `none`. A `POST` from the extension has its `Origin` header and must match `ALLOWED_ORIGINS`. Each other request with no `Origin` header gets `403 origin_not_allowed`.
+
 ## Bindings
 
 | Name | Type | Purpose |

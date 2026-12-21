@@ -22,8 +22,13 @@ export async function prepareCustomRequestBytes(
     commitmentMatch: 'unavailable',
     ...(observe ? { accountAuthCode: 'unavailable' as const } : {})
   };
+  let phase: NonNullable<TransactionFailureDiagnostics['authPreparationFailurePhase']> = 'hold_check';
   const record = (authPreparation: TransactionFailureDiagnostics['authPreparation']) => {
-    diagnostics = { ...diagnostics, authPreparation };
+    diagnostics = {
+      ...diagnostics,
+      authPreparation,
+      ...(authPreparation === 'failed' ? { authPreparationFailurePhase: phase } : {})
+    };
     try {
       observe?.(diagnostics);
     } catch {
@@ -32,7 +37,9 @@ export async function prepareCustomRequestBytes(
   };
   try {
     assertWasmHoldCurrent(hold, 'before custom request preparation');
+    phase = 'request_deserialize';
     const request = TransactionRequest.deserialize(bytes);
+    phase = 'auth_observation';
     diagnostics = { ...diagnostics, ...customRequestAuthDiagnostics(request) };
     if (observe) {
       try {
@@ -41,17 +48,23 @@ export async function prepareCustomRequestBytes(
         rethrowTrapOrKill(error);
         diagnostics.accountAuthCode = 'unavailable';
       }
+      phase = 'hold_check';
       assertWasmHoldCurrent(hold, 'after custom request diagnostics');
+      phase = 'auth_observation';
     }
     if (request.authArg() !== undefined) {
       record('provided');
       return bytes;
     }
     record('unchanged');
+    phase = 'request_rebuild';
     const builder = await feeAwareRequestBuilder(client, accountRefToSdk(account).toString(), randomFeeSalt());
+    phase = 'hold_check';
     assertWasmHoldCurrent(hold, 'after the custom request fee-aware builder');
+    phase = 'request_rebuild';
     const prepared = enrichOwnOutputRequest(request, builder, bytes);
     const preparedBytes = prepared === request ? bytes : prepared.serialize();
+    phase = 'auth_observation';
     diagnostics = { ...diagnostics, ...customRequestAuthDiagnostics(prepared) };
     record(prepared === request ? 'unchanged' : 'wallet_enriched');
     return preparedBytes;

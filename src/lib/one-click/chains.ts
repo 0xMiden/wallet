@@ -25,3 +25,9 @@ export function nearIntentsEvmChainId(chainId: string): number | undefined {
       return undefined;
   }
 }
+
+const HYPERCORE_ONE_CLICK_CHAINS = new Set(['hypercore', 'hyperliquid', 'hl']);
+
+export function isHyperCoreOneClickChain(chainId: string): boolean {
+  return HYPERCORE_ONE_CLICK_CHAINS.has(chainId.toLowerCase());
+}

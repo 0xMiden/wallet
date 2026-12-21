@@ -7,12 +7,16 @@ import { getDateFnsLocale } from 'lib/i18n';
 import { isDisplayable } from 'lib/i18n/adaptive-precision';
 import { formatAmountDisplay } from 'lib/i18n/amount-display';
 import {
+  IBridgedReceiveExtraInputs,
+  IBridgedSendExtraInputs,
   IEarnDepositExtraInputs,
   IEarnWithdrawExtraInputs,
+  IOneClickTrackingData,
   ITransaction,
   ITransactionStatus,
   ITransactionType,
-  NEAR_INTENTS_NO_EVM_CHAIN_ID
+  NEAR_INTENTS_NO_EVM_CHAIN_ID,
+  nearIntentsSendTrackingOf
 } from 'lib/miden/db/types';
 import { DEFAULT_TOKEN_METADATA } from 'lib/miden/metadata';
 import { hasKnownScale } from 'lib/miden/metadata/scale';
@@ -23,7 +27,11 @@ import { getSwapTokenByFaucetId } from 'lib/miden/swap/tokens';
 import { getEffectiveNetworkName } from 'lib/miden-chain/effective-endpoints';
 import { getNativeAssetIdSync } from 'lib/miden-chain/native-asset';
 import { MIDEN_NETWORK_NAME } from 'lib/miden-chain/networks-config';
-import { isNearIntentsDepositShownExpired } from 'lib/one-click/expiry';
+import {
+  isNearIntentsDepositShownExpired,
+  nearIntentsDepositHasKnownPayment,
+  nearIntentsDepositShownExpiryAt
+} from 'lib/one-click/expiry';
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import {
   bridgeInSourceLabel,
@@ -32,10 +40,11 @@ import {
   midenTokenLabel
 } from 'lib/remote-config/token-labels';
 import { formatAmount } from 'lib/shared/format';
-import { isUsdcxPayoutConfirmed, isUsdcxPayoutDelayed } from 'lib/usdcx/destination-status';
+import { isUsdcxPayoutConfirmed, isUsdcxPayoutDelayed, isUsdcxPayoutFailed } from 'lib/usdcx/destination-status';
 import { DEFAULT_CHAIN_ID, getChain } from 'lib/walletconnect/config';
 
 import { IHistoryEntry, IHistoryExtraAmount } from './IHistoryEntry';
+import { swapFillProgress } from './swapFillProgress';
 
 /**
  * Secondary asset totals of a batch consume (every faucet after the row's
@@ -203,7 +212,9 @@ export const isCompletedTransaction = (message: string): boolean => {
  * chip and the receipt's hero pill; `undefined` renders Confirmed. Pending only
  * for an open Guardian-recovered order, and for auto-consumed orders that carry an explicit expiry (stamped since
  * settlement shipped) and have no settlement stamp yet — settled, legacy, and
- * manual-claim orders all fall through to Confirmed. A settledAt stamp wins over
+ * manual-claim orders all fall through to Confirmed. A manual-claim order still
+ * reads Returning funds once its expiry or Cancel is stamped, since the wallet
+ * returns its unfilled offer by itself (#2635). A settledAt stamp wins over
  * reclaimedAt (a batch containing payback notes delivered funds even if the
  * order later expired).
  *
@@ -220,9 +231,7 @@ export const swapSettlementOf = (tx: ITransaction): IHistoryEntry['swapSettlemen
   if (extra.settledAt != null) return undefined;
   if (extra.reclaimedAt != null) return 'reclaimed';
   if (tx.recovered === true) return undefined;
-  // Returning funds only for an order settlement acts on: it never settles a restored row, so that stamp stays put.
-  if (extra.expiryTriggeredAt != null && extra.autoConsume !== false && extra.orderId != null && !tx.restoredFromBackup)
-    return 'reclaiming';
+  if (extra.expiryTriggeredAt != null && extra.orderId != null) return 'reclaiming';
   if (extra.autoConsume !== false && extra.orderId != null && extra.expiresAt != null) return 'pending';
   return undefined;
 };
@@ -272,6 +281,26 @@ export const creditedAmount = (amount: bigint | undefined, metadata: AssetMetada
     ? formatMoneyAmount(formatAmount(amount, metadata?.decimals), 'receives', metadata?.symbol)
     : undefined;
 
+/**
+ * The 1Click tracking Activity reads off a stored row: a NEAR Intents receive's own, or a NEAR Intents send's
+ * (`bridged-send`, or a `send` row that an older build stored) through `nearIntentsSendTrackingOf`.
+ */
+export const loadedActivityOneClickTracking = (tx: ITransaction): IOneClickTrackingData | undefined => {
+  if (tx.type === 'bridged-receive') return (tx.extraInputs as IBridgedReceiveExtraInputs | undefined)?.oneClick;
+  if (tx.type === 'bridged-send' || tx.type === 'send') return nearIntentsSendTrackingOf(tx);
+  return undefined;
+};
+
+/**
+ * The address Activity shows as `To` for a stored row. A bridge row has no Miden recipient, so it is the destination
+ * address; a NEAR Intents send's `secondaryAccountId` is the deposit address, so it is the 1Click recipient.
+ */
+export const historySecondaryAddressOf = (tx: ITransaction): string | undefined => {
+  const bridge = tx.type === 'bridged-send' ? (tx.extraInputs as IBridgedSendExtraInputs | undefined) : undefined;
+  const tracking = nearIntentsSendTrackingOf(tx);
+  return bridge?.destinationAddress ?? tracking?.request?.recipient ?? tx.secondaryAccountId;
+};
+
 /** `expired`: a NEAR Intents deposit that got no funds before its deadline. Nothing failed, so it is not `failed`. */
 export type BridgeStatus = 'pending' | 'confirmed' | 'failed' | 'expired';
 
@@ -283,6 +312,71 @@ const isNearIntentsEntryExpired = (entry: IHistoryEntry, now: number): boolean =
   entry.txType === 'bridged-receive' &&
   entry.oneClickTracking !== undefined &&
   isNearIntentsDepositShownExpired(entry.oneClickTracking, now);
+
+/**
+ * The next time at which a row of `entries` starts to show as an expired NEAR Intents deposit, or undefined when no
+ * row waits for that. A list sets one timer to this time, so it draws the Expired state at the deadline.
+ */
+export const nextNearIntentsEntryExpiryAt = (entries: readonly IHistoryEntry[], now: number): number | undefined => {
+  let next: number | undefined;
+  for (const entry of entries) {
+    if (entry.txType !== 'bridged-receive' || entry.oneClickTracking === undefined) continue;
+    const expiryAt = nearIntentsDepositShownExpiryAt(entry.oneClickTracking);
+    if (expiryAt === undefined || expiryAt <= now) continue;
+    if (next === undefined || expiryAt < next) next = expiryAt;
+  }
+  return next;
+};
+
+/**
+ * Tell if a NEAR Intents deposit into Miden still waits for the user's deposit: 1Click saw no deposit, or saw only
+ * part of it (the address still takes the rest). A recorded origin payment reads Pending. Expiry is a separate
+ * rule (`isNearIntentsEntryExpired`).
+ */
+const awaitsNearIntentsDeposit = (entry: IHistoryEntry): boolean => {
+  const tracking = entry.oneClickTracking;
+  if (entry.txType !== 'bridged-receive' || tracking?.direction !== 'evm-to-miden') return false;
+  if (nearIntentsDepositHasKnownPayment(tracking)) return false;
+  switch (tracking.phase) {
+    case 'depositing':
+    case 'pending-deposit':
+    case 'incomplete-deposit':
+      return true;
+    default:
+      return false;
+  }
+};
+
+const BASE_UNIT_AMOUNT = /^[0-9]{1,78}$/;
+
+/** How much of an incomplete NEAR Intents deposit 1Click saw, in base units of the origin token. */
+export interface NearIntentsDepositProgress {
+  deposited: bigint;
+  total: bigint;
+  /** The deposited part in percent, rounded down (`swapFillProgress`). */
+  progress: { value: number; text: string };
+}
+
+/**
+ * The deposited part of an incomplete deposit into Miden: 1Click saw `depositedAmount` of the quote's `amountIn`.
+ * Undefined for any other phase, for a row that shows as expired, and when either value is not a base-unit integer
+ * or the total is zero.
+ */
+export const nearIntentsDepositProgressOf = (
+  tracking: IOneClickTrackingData,
+  now = Date.now()
+): NearIntentsDepositProgress | undefined => {
+  if (tracking.direction !== 'evm-to-miden' || tracking.phase !== 'incomplete-deposit') return undefined;
+  if (isNearIntentsDepositShownExpired(tracking, now)) return undefined;
+  const depositedText = tracking.statusResponse?.swapDetails.depositedAmount;
+  const totalText = tracking.quote.quote.amountIn;
+  if (depositedText === undefined || !BASE_UNIT_AMOUNT.test(depositedText) || !BASE_UNIT_AMOUNT.test(totalText))
+    return undefined;
+  const deposited = BigInt(depositedText);
+  const total = BigInt(totalText);
+  const progress = swapFillProgress(deposited, total);
+  return progress === undefined ? undefined : { deposited, total, progress };
+};
 
 const outboundNearIntentsStatusOf = (entry: IHistoryEntry): BridgeStatus => {
   switch (entry.oneClickTracking?.phase) {
@@ -298,6 +392,14 @@ const outboundNearIntentsStatusOf = (entry: IHistoryEntry): BridgeStatus => {
   }
 };
 
+export const isUnconfirmedEpochReceive = (inputs: IBridgedReceiveExtraInputs | undefined): boolean =>
+  inputs?.provider === 'epoch' &&
+  inputs.phase === 'failed' &&
+  inputs.errorId === 'bridgeWalletReplyUnconfirmed' &&
+  !inputs.evmTxHash &&
+  !inputs.intentNonce &&
+  !inputs.epochLockedDeposit;
+
 /**
  * Normalize a `bridged-send` row to a single Pending/Confirmed/Failed status
  * across both routes: Agglayer derives it from the L1 claim lifecycle, Epoch from
@@ -312,7 +414,8 @@ export const bridgeStatusOf = (entry: IHistoryEntry, now = Date.now()): BridgeSt
   if (entry.txType === 'bridged-receive') {
     // Before the phase check: the reconciler stores an expired deposit's row phase as `failed`.
     if (isNearIntentsEntryExpired(entry, now)) return 'expired';
-    if (entry.bridgeInPhase === 'ready' || entry.bridgeInPhase === 'received') return 'confirmed';
+    if (entry.bridgeInPhase === 'received' || (entry.bridgeInPhase === 'ready' && entry.bridgeInProvider !== 'usdcx'))
+      return 'confirmed';
     if (entry.bridgeInPhase === 'failed') return 'failed';
     return 'pending';
   }
@@ -337,9 +440,9 @@ export const isUsdcxBridgeEntry = (entry: Pick<IHistoryEntry, 'bridgeProvider' |
 
 /** The state of an Epoch deposit in The Compact without an allocation, for a row that is not restored. */
 export const lockedDepositStateOf = (
-  entry: Pick<IHistoryEntry, 'bridgeInLockedDeposit' | 'bridgeInPhase' | 'restoredFromBackup'>
+  entry: Pick<IHistoryEntry, 'bridgeInLockedDeposit' | 'bridgeInPhase'>
 ): EpochLockedDepositState | undefined =>
-  epochLockedDepositState(entry.bridgeInLockedDeposit, entry.bridgeInPhase, entry.restoredFromBackup === true);
+  epochLockedDepositState(entry.bridgeInLockedDeposit, entry.bridgeInPhase, false);
 
 /** A bridge row whose badge is `bridgeBadgeStatusOf` and not the plain Pending/Confirmed/Failed status. */
 export const hasOwnBridgeBadge = (entry: IHistoryEntry): boolean =>
@@ -350,13 +453,16 @@ export const hasOwnBridgeBadge = (entry: IHistoryEntry): boolean =>
   lockedDepositStateOf(entry) !== undefined;
 
 /**
- * The badge of a bridge row. An unpaid NEAR Intents deposit past its deadline reads Expired. A USDCx deposit reads Confirmed once Circle attested it and
- * Completed once its minted note was received. A faucet-confirmed burn must never be labeled
- * as a confirmed destination payout: it reads Confirmed once the payout mint is recorded, and Payout delayed when
- * none arrives within 2 hours. An Epoch deposit that is in The Compact without an allocation reads Deposit locked
- * until a retry or a withdrawal recovers it.
+ * The badge of a bridge row. A NEAR Intents deposit whose address still waits for the deposit reads Waiting for
+ * deposit. A recorded origin payment reads Pending, and an unpaid one past its deadline reads Expired. A USDCx
+ * deposit stays Pending until its minted note is received. A faucet-confirmed burn must never be labeled as a
+ * confirmed destination payout: it reads Confirmed once Circle confirms the withdrawal and Payout delayed after
+ * 2 hours without confirmation. An Epoch deposit that is in The Compact without an allocation reads Deposit locked
+ * until a retry or a withdrawal recovers it. A deposit whose note is on Miden and whose claim of it failed reads Not
+ * added to balance, also after the reconciler timed it out.
  */
 export function bridgeBadgeStatusOf(entry: IHistoryEntry, now = Date.now()): Status {
+  if (entry.txType === 'bridged-receive' && entry.depositClaimFailed !== undefined) return 'depositClaimFailed';
   if (
     entry.txType === 'bridged-receive' &&
     (entry.bridgeInProvider === 'agglayer' || entry.bridgeInProvider === 'usdcx') &&
@@ -375,6 +481,11 @@ export function bridgeBadgeStatusOf(entry: IHistoryEntry, now = Date.now()): Sta
       break;
   }
   if (entry.status === ITransactionStatus.Failed) return bridgeStatusOf(entry);
+  // A NEAR Intents deposit reads Waiting for deposit, then Pending for a recorded origin payment or once 1Click
+  // saw the whole deposit, then Confirmed. Expired wins, because `bridgeStatusOf` reads it first. A restored
+  // row keeps the plain bridge status.
+  if (!entry.restoredFromBackup && awaitsNearIntentsDeposit(entry) && bridgeStatusOf(entry, now) === 'pending')
+    return 'awaitingDeposit';
   if (entry.bridgeInProvider === 'usdcx') {
     const received = entry.txType === 'consume' || entry.bridgeInPhase === 'received';
     return received ? 'completed' : bridgeStatusOf(entry, now);
@@ -382,6 +493,7 @@ export function bridgeBadgeStatusOf(entry: IHistoryEntry, now = Date.now()): Sta
   if (entry.bridgeProvider !== 'usdcx' || entry.txType !== 'bridged-send') return bridgeStatusOf(entry, now);
   switch (entry.usdcxBurn?.phase) {
     case 'confirmed':
+      if (isUsdcxPayoutFailed(entry.usdcxBurn)) return 'payoutFailed';
       if (isUsdcxPayoutConfirmed(entry.usdcxBurn)) return 'confirmed';
       return isUsdcxPayoutDelayed(entry.usdcxBurn, entry.bridgeSettledAt, now, entry.restoredFromBackup === true)
         ? 'payoutDelayed'
@@ -448,7 +560,14 @@ export const bridgeRowDisplay = (snapshot: BridgeConfigSnapshot, entry: IHistory
     entry.oneClickTracking?.destinationAsset.symbol ??
     (entry.bridgeProvider === 'agglayer' ? inSymbol : 'USDC');
   // The quote rounds down, so it never promises more than arrives; the fallback is the typed amount.
-  const outAmount = formatMoneyAmount(entry.bridgeOutputAmount, 'receives', outSymbol) ?? entry.amount;
+  // A NEAR Intents row's `amount` is the Miden side, so it falls back to the 1Click quote or shows none.
+  const quotedOutAmount = formatMoneyAmount(entry.bridgeOutputAmount, 'receives', outSymbol);
+  const nearIntentsQuote =
+    entry.oneClickTracking?.direction === 'miden-to-evm' ? entry.oneClickTracking.quote.quote : undefined;
+  const outAmount =
+    entry.bridgeProvider === 'near-intents'
+      ? (quotedOutAmount ?? formatMoneyAmount(nearIntentsQuote?.amountOutFormatted, 'receives', outSymbol))
+      : (quotedOutAmount ?? entry.amount);
   const providerLabel =
     entry.bridgeProvider === 'agglayer'
       ? 'Agglayer'
@@ -510,33 +629,41 @@ export const isBridgeInEntry = (entry: IHistoryEntry): boolean =>
  * row is only tagged once the consume is on-chain-final, so status is always
  * confirmed.
  */
-export const bridgeInRowDisplay = (snapshot: BridgeConfigSnapshot, entry: IHistoryEntry): BridgeRowDisplay => {
+export const bridgeInRowDisplay = (
+  snapshot: BridgeConfigSnapshot,
+  entry: IHistoryEntry,
+  now = Date.now()
+): BridgeRowDisplay => {
   const inSymbol = symbolOrUndefined(entry.bridgeInSourceSymbol) ?? 'USDC';
   const outSymbol = symbolOrUndefined(entry.bridgeInOutputSymbol) ?? entry.token ?? '—';
+  const status = bridgeStatusOf(entry, now);
   // Once received (a consume row always is) the row's own amount is what was credited. In flight
   // the stored "you receive" amount is what was typed, on either route; a row without one shows its
   // own amount, which is the typed amount on Slow and the quote's tokenOut on any other route.
   const fallbackKind = entry.bridgeInProvider === 'agglayer' ? 'typed' : 'receives';
-  const outAmount =
+  const rowAmount =
     entry.bridgeInPhase === 'received' || entry.txType === 'consume'
       ? formatMoneyAmount(entry.amount, 'receives', outSymbol)
       : (formatMoneyAmount(entry.bridgeInOutputAmount, 'typed') ??
         formatMoneyAmount(entry.amount, fallbackKind, outSymbol));
+  // An expired NEAR Intents deposit got no funds, so it shows no amount.
+  const outAmount = status === 'expired' ? undefined : rowAmount;
   const providerLabel = bridgeInProviderLabel(entry.bridgeInProvider);
   const inLabel = bridgeInSourceLabel(snapshot, {
     provider: entry.bridgeInProvider,
     symbol: inSymbol,
     sourceToken: entry.bridgeInSourceToken
   });
+  const outLabel = midenTokenLabel(snapshot, entry.faucetId, outSymbol);
   return {
     inSymbol,
     outSymbol,
     inLabel,
-    outLabel: midenTokenLabel(snapshot, entry.faucetId, outSymbol),
+    outLabel,
     outAmount,
     providerLabel,
     network: 'Miden',
-    status: bridgeStatusOf(entry)
+    status
   };
 };
 
@@ -615,9 +742,8 @@ export const TRANSACTION_COLORS = {
   // Mirrors --tx-faucet in main.css - keep both in sync; the test below is what enforces it.
   faucet: '#BA839F',
   // The slate every bridge row wears — and, since it moves no money on Miden, a
-  // Guardian op too. `TransactionIcon` paints the glyph with it and `HistoryView`
-  // hard-codes the same value as `bg-[#777487]`; keep the three in sync.
-  bridge: '#777487'
+  // Guardian op too: the `--tx-bridge` token, which `HistoryView` paints as `bg-tx-bridge`.
+  bridge: 'var(--tx-bridge)'
 } as const;
 
 /**

@@ -1,7 +1,15 @@
+import { errorNameOf } from 'lib/miden/back/offscreen-codec';
 import { DELEGATED_PROVE_TIMEOUT_MS } from 'lib/miden/sdk/delegated-prove-timeout';
-import { errorMessageParts, markErrorBeforeSubmit, someInCauseChain } from 'lib/miden/sdk/sdk-error-code';
+import { errorMessageParts, isWasmTrap, markErrorBeforeSubmit, someInCauseChain } from 'lib/miden/sdk/sdk-error-code';
 import { WASM_LOCK_WATCHDOG_MS } from 'lib/miden/sdk/wasm-client-poison';
 import { runningNow, setRunningTimeout } from 'lib/mobile/background-time';
+import {
+  annotateProofFreshnessUnknown,
+  annotateStaleProof,
+  type ProofFreshnessErrorClass,
+  type StaleProofPace,
+  type StaleProofReexecutions
+} from 'lib/telemetry/proof-freshness-diagnostics';
 
 /**
  * Blocks a proof must outlive the chain tip by when it is sent: the node refuses one once `expiration <= tip + 2`, and
@@ -107,19 +115,88 @@ export class ProofFreshnessUnknownError extends Error {
 export const isProofFreshnessUnknownError = (error: unknown): boolean =>
   someInCauseChain(error, link => link instanceof ProofFreshnessUnknownError);
 
-type TipReadOutcome = { ok: true; tip: number } | { ok: false; timedOut: boolean; rejection?: { error: unknown } };
+const FAST_PROVE_PACE_MS = MAINNET_PROOF_WINDOW_MS / 3;
+
+const staleProofPaceOf = (provePace: number): StaleProofPace =>
+  provePace < FAST_PROVE_PACE_MS ? 'under_16s' : provePace < MAINNET_PROOF_WINDOW_MS ? '16_to_48s' : 'over_48s';
+
+const staleProofReexecutionsOf = (reexecutions: number): StaleProofReexecutions =>
+  reexecutions === 0 ? '0' : reexecutions === 1 ? '1' : '2';
+
+const classifyTipReadError = (
+  error: unknown,
+  isUnsettledTipRead?: (error: unknown) => boolean
+): ProofFreshnessErrorClass => {
+  if (someInCauseChain(error, isWasmTrap)) return 'wasm_trap';
+  if (isUnsettledTipRead !== undefined && someInCauseChain(error, isUnsettledTipRead)) {
+    return 'unsettled_read_cap';
+  }
+  const parts = errorMessageParts(error).map(part => part.toLowerCase());
+  if (
+    someInCauseChain(error, link => errorNameOf(link) === 'RpcTimeoutError') ||
+    parts.some(
+      part =>
+        part.includes('timed out') ||
+        part.includes('timeout') ||
+        part.includes('deadline_exceeded') ||
+        part.includes('deadline exceeded')
+    )
+  ) {
+    return 'timeout';
+  }
+  if (
+    parts.some(
+      part =>
+        part.includes('grpc') ||
+        part.includes('status code') ||
+        part.includes('rpc error') ||
+        part.includes('transport error')
+    )
+  ) {
+    return 'grpc';
+  }
+  if (
+    parts.some(
+      part =>
+        part.includes('failed to fetch') ||
+        part.includes('networkerror') ||
+        part.includes('network error') ||
+        part.includes('load failed') ||
+        part.includes('abort') ||
+        part.includes('connection')
+    )
+  ) {
+    return 'network';
+  }
+  return 'other';
+};
+
+type TipReadOutcome =
+  | { ok: true; tip: number }
+  | { ok: false; timedOut: boolean; attempts: 1 | 2; rejection?: { error: unknown } };
 
 const buildProofFreshnessUnknownError = (
-  outcome: Extract<TipReadOutcome, { ok: false }>
+  outcome: Extract<TipReadOutcome, { ok: false }>,
+  afterGate: boolean,
+  isUnsettledTipRead?: (error: unknown) => boolean
 ): ProofFreshnessUnknownError => {
-  if (!outcome.rejection) {
-    return new ProofFreshnessUnknownError();
-  }
-  const summary = summarizeTipReadError(outcome.rejection.error);
-  const message = outcome.timedOut
-    ? `Could not establish proof freshness within ${CHAIN_TIP_READ_TIMEOUT_MS} ms: ${summary}`
-    : `Could not establish proof freshness: ${summary}`;
-  return new ProofFreshnessUnknownError(message, { cause: outcome.rejection.error });
+  const error = !outcome.rejection
+    ? new ProofFreshnessUnknownError()
+    : new ProofFreshnessUnknownError(
+        outcome.timedOut
+          ? `Could not establish proof freshness within ${CHAIN_TIP_READ_TIMEOUT_MS} ms: ${summarizeTipReadError(outcome.rejection.error)}`
+          : `Could not establish proof freshness: ${summarizeTipReadError(outcome.rejection.error)}`,
+        { cause: outcome.rejection.error }
+      );
+  annotateProofFreshnessUnknown(error, {
+    proofFreshnessReason: !outcome.rejection ? 'timeout_silent' : outcome.timedOut ? 'timeout_after_error' : 'rejected',
+    proofFreshnessPhase: afterGate ? 'after_gate' : 'before_gate',
+    proofFreshnessAttempts: outcome.attempts === 1 ? '1' : '2',
+    proofFreshnessErrorClass: !outcome.rejection
+      ? 'none'
+      : classifyTipReadError(outcome.rejection.error, isUnsettledTipRead)
+  });
+  return error;
 };
 
 /**
@@ -132,39 +209,45 @@ const readTipInTime = (readTip: () => Promise<number>): Promise<TipReadOutcome> 
     const startedAt = runningNow();
     let settled = false;
     let cancelBound = () => {};
+    let attempts: 1 | 2 = 1;
     let priorRejection: { error: unknown } | undefined;
     const finish = (outcome: TipReadOutcome): void => {
       if (settled) return;
       settled = true;
       cancelBound();
+      priorRejection = undefined;
       resolve(outcome);
     };
     const accept = (tip: number): void => {
+      if (settled) return;
       if (runningNow() - startedAt >= CHAIN_TIP_READ_TIMEOUT_MS) {
         console.warn('[Guardian] chain tip read outlasted its bound; freshness is unknown');
-        finish({ ok: false, timedOut: true, rejection: priorRejection });
+        finish({ ok: false, timedOut: true, attempts, rejection: priorRejection });
       } else {
         finish({ ok: true, tip });
       }
     };
     cancelBound = setRunningTimeout(() => {
       console.warn('[Guardian] chain tip read outlasted its bound; freshness is unknown');
-      finish({ ok: false, timedOut: true, rejection: priorRejection });
+      finish({ ok: false, timedOut: true, attempts, rejection: priorRejection });
     }, CHAIN_TIP_READ_TIMEOUT_MS);
     void (async () => {
       try {
         accept(await readTip());
       } catch (error) {
+        if (settled) return;
         if (runningNow() - startedAt >= CHAIN_TIP_READ_TIMEOUT_MS) {
           console.warn('[Guardian] chain tip read outlasted its bound; freshness is unknown', error);
-          finish({ ok: false, timedOut: true, rejection: { error } });
+          finish({ ok: false, timedOut: true, attempts, rejection: { error } });
           return;
         }
         priorRejection = { error };
         console.warn('[Guardian] chain tip read failed; reading it once more', error);
+        attempts = 2;
         try {
           accept(await readTip());
         } catch (retryError) {
+          if (settled) return;
           const timedOut = runningNow() - startedAt >= CHAIN_TIP_READ_TIMEOUT_MS;
           console.warn(
             timedOut
@@ -172,7 +255,7 @@ const readTipInTime = (readTip: () => Promise<number>): Promise<TipReadOutcome> 
               : '[Guardian] chain tip read failed; freshness is unknown',
             retryError
           );
-          finish({ ok: false, timedOut, rejection: { error: retryError } });
+          finish({ ok: false, timedOut, attempts, rejection: { error: retryError } });
         }
       }
     })();
@@ -193,16 +276,24 @@ interface FreshProofSteps<T> {
   /** The proof's expiration, undefined when it has none to judge. */
   expirationBlockOf: (proven: T) => number | undefined;
   readTip: () => Promise<number>;
+  /** Identifies the caller's unsettled-read concurrency-cap refusal without coupling this module to the SDK reader. */
+  isUnsettledTipRead?: (error: unknown) => boolean;
   /** Throws once the caller's WASM hold is gone. */
   assertLive: () => void;
   /** Running time the leaf's passes may reach before the limit that watches it. */
   budgetMs: number;
+  /** Paired submit-gate entry (`commit`) and rollback (`retract`) around the crossing / `'submitting'` write (#2325). */
+  submitGate?: {
+    commit: (proven: T) => Promise<void>;
+    retract: () => Promise<void>;
+  };
 }
 
 /**
  * Drive one attempt's execute and prove until its proof can still be accepted, before the attempt records a crossing,
- * so a proof that went stale never counts as sent. A later execution reference block is a later tip, and the
- * co-signatures bind the proposal's own block rather than that one, so the same approval executes again (#2060).
+ * and verify freshness again immediately after the submission gate / 'submitting' write before broadcast (#2060, #2325).
+ * A later execution reference block is a later tip, and the co-signatures bind the proposal's own block rather than
+ * that one, so the same approval executes again.
  *
  * An unreadable tip fails before submit: reconciliation cannot establish whether an unchecked proof was accepted.
  * The tip is read every time: a stall can hide in the client's lagging sync height, which no clock here can see.
@@ -218,8 +309,10 @@ export async function withFreshProof<T>({
   executeAndProve,
   expirationBlockOf,
   readTip,
+  isUnsettledTipRead,
   assertLive,
-  budgetMs
+  budgetMs,
+  submitGate
 }: FreshProofSteps<T>): Promise<T> {
   const startedAt = runningNow();
   let proveLocally = false;
@@ -228,21 +321,105 @@ export async function withFreshProof<T>({
     proveLocally = true;
     paceFrom = runningNow();
   };
+  const readFreshTip = async (): Promise<TipReadOutcome> => {
+    const tipRead = await readTipInTime(readTip);
+    assertLive();
+    return tipRead;
+  };
+  const retractBestEffort = async (): Promise<void> => {
+    if (!submitGate) return;
+    try {
+      await submitGate.retract();
+    } catch (retractError) {
+      console.warn('[Guardian] failed to retract submit gate after freshness check', retractError);
+    }
+  };
+  const advanceOrThrowStale = async (
+    reexecutions: number,
+    provePace: number,
+    expirationBlock: number,
+    tip: number,
+    afterGate: boolean
+  ): Promise<void> => {
+    const now = runningNow();
+    const elapsed = now - startedAt;
+    const pace = now - paceFrom;
+    if (reexecutions === MAX_PROOF_REEXECUTIONS || elapsed + pace > budgetMs) {
+      if (afterGate) await retractBestEffort();
+      const error = new StaleProofError();
+      annotateStaleProof(error, {
+        staleProofReason: reexecutions === MAX_PROOF_REEXECUTIONS ? 'max_reexecutions' : 'budget_exceeded',
+        staleProofPhase: afterGate ? 'after_gate' : 'before_gate',
+        staleProofReexecutions: staleProofReexecutionsOf(reexecutions),
+        staleProofPace: staleProofPaceOf(provePace)
+      });
+      throw error;
+    }
+    if (afterGate && submitGate) {
+      try {
+        await submitGate.retract();
+      } catch (retractError) {
+        assertLive();
+        console.warn('[Guardian] failed to retract stale submit gate; stopping before retry', retractError);
+        const error = new StaleProofError();
+        annotateStaleProof(error, {
+          staleProofReason: 'retract_failed',
+          staleProofPhase: 'after_gate',
+          staleProofReexecutions: staleProofReexecutionsOf(reexecutions),
+          staleProofPace: staleProofPaceOf(provePace)
+        });
+        throw error;
+      }
+      assertLive();
+    }
+    if (provePace >= MAINNET_PROOF_WINDOW_MS || elapsed + DELEGATED_PROVE_TIMEOUT_MS + pace > budgetMs) {
+      proveLocally = true;
+    }
+    console.warn(
+      afterGate
+        ? `[Guardian] proof expires at block ${expirationBlock} with the tip at ${tip} after the submit gate; executing again`
+        : `[Guardian] proof expires at block ${expirationBlock} with the tip at ${tip}; executing again`
+    );
+  };
+
   for (let reexecutions = 0; ; reexecutions++) {
     paceFrom = runningNow();
     const proven = await executeAndProve({ reexecuting: reexecutions > 0, proveLocally, delegatedProveFailed });
     const expirationBlock = expirationBlockOf(proven);
-    if (expirationBlock === undefined) return proven;
-    const tipRead = await readTipInTime(readTip);
-    assertLive();
-    if (!tipRead.ok) throw markErrorBeforeSubmit(buildProofFreshnessUnknownError(tipRead));
-    const tip = tipRead.tip;
-    if (!isProofStale(expirationBlock, tip)) return proven;
-    const now = runningNow();
-    const elapsed = now - startedAt;
-    const pace = now - paceFrom;
-    if (reexecutions === MAX_PROOF_REEXECUTIONS || elapsed + pace > budgetMs) throw new StaleProofError();
-    if (pace >= MAINNET_PROOF_WINDOW_MS || elapsed + DELEGATED_PROVE_TIMEOUT_MS + pace > budgetMs) proveLocally = true;
-    console.warn(`[Guardian] proof expires at block ${expirationBlock} with the tip at ${tip}; executing again`);
+    if (expirationBlock === undefined) {
+      if (submitGate) {
+        await submitGate.commit(proven);
+        try {
+          assertLive();
+        } catch (error) {
+          await retractBestEffort();
+          throw error;
+        }
+      }
+      return proven;
+    }
+    const tipRead = await readFreshTip();
+    if (!tipRead.ok) throw markErrorBeforeSubmit(buildProofFreshnessUnknownError(tipRead, false, isUnsettledTipRead));
+    const provePace = runningNow() - paceFrom;
+    if (isProofStale(expirationBlock, tipRead.tip)) {
+      await advanceOrThrowStale(reexecutions, provePace, expirationBlock, tipRead.tip, false);
+      continue;
+    }
+    if (!submitGate) return proven;
+    await submitGate.commit(proven);
+    let postTipRead: TipReadOutcome;
+    try {
+      assertLive();
+      postTipRead = await readFreshTip();
+    } catch (error) {
+      await retractBestEffort();
+      throw error;
+    }
+    if (!postTipRead.ok) {
+      await retractBestEffort();
+      throw markErrorBeforeSubmit(buildProofFreshnessUnknownError(postTipRead, true, isUnsettledTipRead));
+    }
+    if (!isProofStale(expirationBlock, postTipRead.tip)) return proven;
+    await advanceOrThrowStale(reexecutions, provePace, expirationBlock, postTipRead.tip, true);
   }
 }

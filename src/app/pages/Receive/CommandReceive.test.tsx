@@ -1,6 +1,8 @@
 import React from 'react';
 
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 
 import { Receive } from 'app/pages/Receive';
 import { CommandShell } from 'screens/command/CommandShell';
@@ -26,7 +28,6 @@ const mockNote = {
 let mockClaimItems = [mockNote];
 let mockHiddenNotesFailed = false;
 beforeEach(() => {
-  mockNearIntentsConfig = null;
   mockClaimItems = [mockNote];
   mockHiddenNotesFailed = false;
 });
@@ -54,7 +55,9 @@ jest.mock('app/templates/history/useActivityClaimList', () => ({
     isLoadingNotes: false
   })
 }));
-jest.mock('lib/remote-config/use-feature-availability', () => ({ useBridgeConfigSnapshot: () => ({ config: {} }) }));
+jest.mock('lib/remote-config/use-feature-availability', () => ({
+  useBridgeConfigSnapshot: () => ({ config: { features: {} } })
+}));
 jest.mock('lib/usdcx/use-bridge-in-availability', () => ({
   useBridgeInAvailability: () => ({ state: 'available' }),
   isBridgeInOfferedOnNetwork: () => true
@@ -67,17 +70,6 @@ jest.mock('lib/woozie', () => ({
   listen: () => () => {},
   HistoryAction: { Replace: 'REPLACE' },
   useLocation: () => ({ pathname: '/receive' })
-}));
-let mockNearIntentsConfig: object | null = null;
-jest.mock('lib/one-click/config', () => ({ useNearIntentsConfig: () => mockNearIntentsConfig }));
-jest.mock('screens/near-intents-flow/NearIntentsTab', () => ({
-  __esModule: true,
-  default: ({ tabs }: { tabs?: React.ReactNode }) => (
-    <div data-testid="near-intents-form">
-      {tabs}
-      <button data-testid="near-intents-get-deposit-address">Get</button>
-    </div>
-  )
 }));
 jest.mock('screens/command/CommandHomePrompts', () => ({ CommandHomePrompts: () => null }));
 jest.mock('screens/command/CommandPortfolio', () => ({ CommandPortfolio: () => null }));
@@ -179,7 +171,7 @@ it('shows a truthful empty state when no canonical incoming notes exist', () => 
   expect(screen.getByText('receiveNoPendingTransfers')).toBeInTheDocument();
 });
 
-it('closes the asset picker on Escape and returns focus to its trigger without changing the address', async () => {
+it('opens the asset picker as a dropdown, closes it on Escape and returns focus to its trigger without changing the address', async () => {
   render(
     <CommandShell scope={scope} route={{ kind: 'flow', action: 'receive' }}>
       <Receive />
@@ -188,11 +180,19 @@ it('closes the asset picker on Escape and returns focus to its trigger without c
   const trigger = screen.getByTestId('receive-asset-picker');
   trigger.focus();
   fireEvent.click(trigger);
-  expect(screen.getByRole('dialog')).toBeInTheDocument();
-  fireEvent.keyDown(document, { key: 'Escape' });
-  expect(document.querySelector('[data-slot="drawer-content"]')).toHaveAttribute('data-state', 'closed');
+  const menu = screen.getByRole('dialog', { name: 'selectAToken' });
+  expect(menu).toHaveAttribute('data-command-popover');
+  expect(document.querySelector('[data-slot="drawer-content"]')).toBeNull();
+  await waitFor(() => expect(menu).toContainElement(document.activeElement as HTMLElement));
+  fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'Escape' });
+  await waitFor(() => expect(document.querySelector('[data-command-popover]')).toBeNull());
   await waitFor(() => expect(trigger).toHaveFocus());
   expect(screen.getByTestId('receive-current-address')).toHaveTextContent('account-address');
+});
+
+it('leaves focus return to the dropdown, with no sheet-only restore left behind', () => {
+  const source = readFileSync(join(__dirname, 'CommandReceive.tsx'), 'utf8');
+  expect(source).not.toContain('data-receive-asset-picker');
 });
 
 it('retains only the selected faucet over minimize and clears it on account, network, RPC and lock remount', () => {
@@ -251,39 +251,14 @@ it('uses the real workbench Back for the selected note, not route history', () =
   expect(goBack).not.toHaveBeenCalled();
 });
 
-describe('NEAR Intents tab', () => {
-  const renderReceive = () =>
-    render(
-      <CommandShell scope={scope} route={{ kind: 'flow', action: 'receive' }}>
-        <Receive />
-      </CommandShell>
-    );
-
-  it('shows no tabs when NEAR Intents is not enabled', () => {
-    renderReceive();
-    expect(screen.queryByTestId('receive-tabs')).not.toBeInTheDocument();
-    expect(screen.queryByTestId('receive-tab-near-intents')).not.toBeInTheDocument();
-    expect(screen.getByTestId('command-receive')).toBeInTheDocument();
-  });
-
-  it('shows the tabs on the address view when enabled, with the address tab selected', () => {
-    mockNearIntentsConfig = { pairs: [] };
-    renderReceive();
-    expect(screen.getByTestId('receive-tab-miden')).toHaveAttribute('aria-checked', 'true');
-    expect(screen.getByTestId('receive-tab-near-intents')).toBeInTheDocument();
-    expect(screen.getByTestId('receive-current-address')).toBeInTheDocument();
-    expect(screen.queryByTestId('near-intents-form')).not.toBeInTheDocument();
-  });
-
-  it('switches to the NEAR Intents form and back to the address', async () => {
-    mockNearIntentsConfig = { pairs: [] };
-    renderReceive();
-    fireEvent.click(screen.getByTestId('receive-tab-near-intents'));
-    expect(await screen.findByTestId('near-intents-form')).toBeInTheDocument();
-    expect(screen.getByTestId('near-intents-get-deposit-address')).toBeInTheDocument();
-    expect(screen.queryByTestId('receive-current-address')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByTestId('receive-tab-miden'));
-    expect(screen.getByTestId('receive-current-address')).toBeInTheDocument();
-    expect(screen.queryByTestId('near-intents-form')).not.toBeInTheDocument();
-  });
+it('shows the address view with no Receive tabs: NEAR Intents is a route of the Deposit flow', () => {
+  render(
+    <CommandShell scope={scope} route={{ kind: 'flow', action: 'receive' }}>
+      <Receive />
+    </CommandShell>
+  );
+  expect(screen.queryByTestId('receive-tabs')).not.toBeInTheDocument();
+  expect(screen.queryByTestId('receive-tab-near-intents')).not.toBeInTheDocument();
+  expect(screen.getByTestId('command-receive')).toBeInTheDocument();
+  expect(screen.getByTestId('receive-current-address')).toBeInTheDocument();
 });

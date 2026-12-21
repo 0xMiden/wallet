@@ -412,10 +412,18 @@ export async function fundFreshGuardianThroughUi(page: Page, network: string, ou
   await fund.waitFor({ state: 'visible', timeout: 60_000 });
   await fund.click();
   try {
-    // Real tab taps exercise responsiveness without reloading the pending faucet request.
-    await page.getByRole('button', { name: /^Activity(?:,|$)/ }).click({ timeout: 10_000 });
+    // Real taps exercise responsiveness without reloading the pending faucet request.
+    await page
+      .locator('[data-tabbar-footer="true"]')
+      .getByRole('button', { name: 'Activity' })
+      .or(page.getByTestId('command-activity-button'))
+      .click({ timeout: 10_000 });
     await page.waitForURL(/#\/history/, { timeout: 10_000 });
-    await page.getByRole('button', { name: 'Home', exact: true }).click({ timeout: 10_000 });
+    await page
+      .locator('[data-tabbar-footer="true"]')
+      .getByRole('button', { name: 'Home' })
+      .or(page.getByTestId('command-workbench').getByRole('button', { name: 'Back', exact: true }))
+      .click({ timeout: 10_000 });
     await page.waitForURL(/#\/$/, { timeout: 10_000 });
     await screenshot('public-faucet-navigation-responsive');
     const deadline = Date.now() + 240_000;

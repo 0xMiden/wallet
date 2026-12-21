@@ -1,7 +1,7 @@
 import type { KlinePoint, KlineSeries, Timeframe, TokenPriceInfo, TokenPrices } from './binance';
 import { binanceSource } from './binance-source';
 import { krakenSource } from './kraken-source';
-import type { PriceSource } from './source';
+import type { PriceProvider, PriceSource } from './source';
 
 /**
  * The feed's sources in order of priority. A source is asked only about a symbol every earlier source has ruled out,
@@ -41,7 +41,7 @@ export async function fetchTokenPrices(symbols: readonly string[] = []): Promise
     );
     await source.resolve(candidates);
     for (const [symbol, quote] of Object.entries(await source.fetchQuotes(candidates))) {
-      if (!prices.has(symbol)) prices.set(symbol, quote);
+      if (!prices.has(symbol)) prices.set(symbol, { ...quote, provider: source.id });
     }
     asked.push(source);
   }
@@ -49,14 +49,26 @@ export async function fetchTokenPrices(symbols: readonly string[] = []): Promise
   return Object.fromEntries([...prices].map(([symbol, quote]) => [symbol, { ...quote, observedAt }]));
 }
 
-/** Use the same provider selection for chart history and current prices, with the candle length of that provider. */
-export async function fetchKlineSeries(symbol: string, timeframe: Timeframe): Promise<KlineSeries> {
-  let series: KlineSeries = { points: [], stepMs: Number.NaN };
+/** Read history from the quoted exchange, or use the ordered market lookup when no quote identifies it. */
+export async function fetchSourcedKlineSeries(
+  symbol: string,
+  timeframe: Timeframe,
+  provider?: PriceProvider
+): Promise<{ series: KlineSeries; provider?: PriceProvider }> {
+  const quotedSource = SOURCES.find(source => source.id === provider);
+  if (quotedSource) return { series: await quotedSource.fetchHistory(symbol, timeframe), provider: quotedSource.id };
+
+  let history: { series: KlineSeries; provider?: PriceProvider } = { series: { points: [], stepMs: Number.NaN } };
   for (const source of SOURCES) {
-    series = await source.fetchHistory(symbol, timeframe);
+    history = { series: await source.fetchHistory(symbol, timeframe), provider: source.id };
     if (!ruledOut(source, symbol)) break;
   }
-  return series;
+  return history;
+}
+
+/** Use the same provider selection for chart history and current prices, with the candle length of that provider. */
+export async function fetchKlineSeries(symbol: string, timeframe: Timeframe): Promise<KlineSeries> {
+  return (await fetchSourcedKlineSeries(symbol, timeframe)).series;
 }
 
 /** Use the same provider selection for chart history and current prices. */

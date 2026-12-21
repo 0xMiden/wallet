@@ -3,16 +3,12 @@ import { installHiddenDocument, type HiddenDocument } from 'lib/mobile/testing/h
 
 import { APPLY_RETRY_DELAYS_MS } from './apply-after-submit';
 import { DELEGATED_PROVE_TIMEOUT_MS } from './delegated-prove-timeout';
-import type { WasmLockHold } from './miden-client';
 import type { AccountChainState } from '../guardian/recovery-verification';
 
 type MidenClientInterfaceType = import('./miden-client-interface').MidenClientInterface;
 // The shared native-HTTP recorder (guardian/__mocks__/native-http), the instance the code under test imported.
 const requireProbes = () =>
   jest.requireMock<typeof import('../guardian/__mocks__/native-http')>('../guardian/native-http');
-
-/** Never the mutex owner, so a catch handed it can never retire anything. */
-const NO_HOLD = {} as unknown as WasmLockHold;
 
 jest.mock('lib/miden-chain/native-asset', () => ({
   ...jest.requireActual('lib/miden-chain/native-asset'),
@@ -245,7 +241,7 @@ describe('MidenClientInterface', () => {
 
     jest.doMock('@miden-sdk/miden-sdk/lazy', () => ({
       MidenClient: { create: createMock, createMock: jest.fn() },
-      NoteFile: { deserialize: jest.fn(() => ({})) },
+      NoteFile: { deserialize: jest.fn(() => ({ noteType: () => 'NoteId', free: jest.fn() })) },
       AccountFile: { deserialize: jest.fn(() => ({})) },
       NoteExportFormat: { Id: 'Id', Full: 'Full', Details: 'Details' },
       NoteType: { Private: 'Private', Public: 'Public' },
@@ -306,6 +302,7 @@ describe('MidenClientInterface', () => {
     }));
 
     const { MidenClientInterface } = await import('./miden-client-interface');
+    const { withWasmClientLock } = await import('./miden-client');
     const { snapshotCrashDiagnostics } = await import('lib/telemetry/crash-diagnostics');
     const initializationFailure = new Error('SDK startup failed');
     for (const useWorker of [true, false]) {
@@ -318,7 +315,7 @@ describe('MidenClientInterface', () => {
         clientRole: 'primary'
       });
     }
-    // A trap adds its memory evidence; outside an isolated extension page both read as unavailable.
+    // A trap adds its memory evidence; outside an isolated extension page shared probes and views read as unavailable.
     const trap = new WebAssembly.RuntimeError('unreachable');
     createMock.mockRejectedValueOnce(trap);
     await expect(MidenClientInterface.create({ useWorker: true })).rejects.toBe(trap);
@@ -328,7 +325,47 @@ describe('MidenClientInterface', () => {
       workerMode: 'enabled',
       clientRole: 'primary',
       sharedMemoryProbe: 'unavailable',
-      extensionViews: 'unavailable'
+      nonSharedMemoryProbe: 'grew',
+      sharedSmallMemoryProbe: 'unavailable',
+      extensionViews: 'unavailable',
+      currentExtensionView: 'unavailable',
+      offscreenViewOpen: 'unavailable'
+    });
+    // Worker-deserialized RuntimeError (plain Error with name "RuntimeError") gets startup evidence only when useWorker is true.
+    const workerTrap = new Error('unreachable');
+    workerTrap.name = 'RuntimeError';
+    createMock.mockRejectedValueOnce(workerTrap);
+    await expect(MidenClientInterface.create({ useWorker: true })).rejects.toBe(workerTrap);
+    expect(snapshotCrashDiagnostics(workerTrap)).toEqual({
+      operation: 'sdk_initialize',
+      stage: 'client_create',
+      workerMode: 'enabled',
+      clientRole: 'primary',
+      sharedMemoryProbe: 'unavailable',
+      nonSharedMemoryProbe: 'grew',
+      sharedSmallMemoryProbe: 'unavailable',
+      extensionViews: 'unavailable',
+      currentExtensionView: 'unavailable',
+      offscreenViewOpen: 'unavailable'
+    });
+    const nonWorkerSpoof = new Error('unreachable');
+    nonWorkerSpoof.name = 'RuntimeError';
+    createMock.mockRejectedValueOnce(nonWorkerSpoof);
+    await expect(MidenClientInterface.create({ useWorker: false })).rejects.toBe(nonWorkerSpoof);
+    expect(snapshotCrashDiagnostics(nonWorkerSpoof)).toEqual({
+      operation: 'sdk_initialize',
+      stage: 'client_create',
+      workerMode: 'disabled',
+      clientRole: 'primary'
+    });
+    const workerPlainError = new Error('unreachable');
+    createMock.mockRejectedValueOnce(workerPlainError);
+    await expect(MidenClientInterface.create({ useWorker: true })).rejects.toBe(workerPlainError);
+    expect(snapshotCrashDiagnostics(workerPlainError)).toEqual({
+      operation: 'sdk_initialize',
+      stage: 'client_create',
+      workerMode: 'enabled',
+      clientRole: 'primary'
     });
     createMock.mockClear();
     const insertKeyCallback = jest.fn();
@@ -352,7 +389,7 @@ describe('MidenClientInterface', () => {
     // smoke a few methods
     await client.createMidenWallet('on-chain' as any, new Uint8Array([4]));
     await client.importPublicMidenWalletFromSeed(new Uint8Array([5]));
-    await client.importNoteBytes(new Uint8Array([1, 2]), NO_HOLD);
+    await withWasmClientLock(hold => client.importNoteBytes(new Uint8Array([1, 2]), hold));
     await client.getInputNoteDetails();
     await client.getConsumableNotes('id');
     await client.exportNote('note', {} as any);
@@ -396,6 +433,7 @@ describe('MidenClientInterface', () => {
      */
     const CREATE_OPTION_KEYS = [
       'feeFaucetId',
+      'indexedDb',
       'keystore',
       'noteTransportMaxRetries',
       'noteTransportUrl',
@@ -1696,6 +1734,89 @@ describe('MidenClientInterface', () => {
     expect(buildPswapCreateRequest.mock.calls[0][4]).toBe(600);
   });
 
+  it.each([
+    ['a private order', 'private', 0],
+    ['a public order', 'public', 1],
+    ['a row without a type', undefined, 1]
+  ])('builds %s note with a matching payback', async (_label, noteType, orderType) => {
+    const staged = stagedExecuteRequest();
+    // The built request names one readable PSWAP note: a private order is refused before its execute without one.
+    const readableOrderNote = {
+      recipient: () => ({ script: () => ({ root: () => ({ toHex: () => 'pswap-root' }) }) }),
+      serialize: () => new Uint8Array([1, 2, 3])
+    };
+    mockStagedSdk(
+      { NoteScript: { pswap: () => ({ root: () => ({ toHex: () => 'pswap-root' }) }) } },
+      {
+        buildPswapCreateRequest: jest.fn(() => ({
+          kind: 'pswap',
+          serialize: () => new Uint8Array([4]),
+          expectedOutputOwnNotes: () => [readableOrderNote]
+        }))
+      }
+    );
+    const { MidenClientInterface } = await import('./miden-client-interface');
+    const newPswapCreateTransactionRequest = jest.fn(() => ({ serialize: () => new Uint8Array([3]) }));
+    const client = MidenClientInterface.fromClient(
+      buildFakeMidenClient({
+        transactions: { executeRequest: staged.executeRequest },
+        __inner: { newPswapCreateTransactionRequest }
+      }) as any,
+      'testnet'
+    );
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+
+    try {
+      await client.swapTransaction({
+        accountId: 'acc-id',
+        faucetId: 'offered-faucet',
+        amount: 10n,
+        type: 'swap',
+        ...(noteType === undefined ? {} : { noteType }),
+        extraInputs: { requestedFaucetId: 'wanted-faucet', requestedAmount: 20n }
+      } as any);
+    } finally {
+      warn.mockRestore();
+    }
+
+    expect(newPswapCreateTransactionRequest).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      10n,
+      expect.anything(),
+      20n,
+      orderType,
+      orderType
+    );
+  });
+
+  it('refuses a swap row whose note type it cannot read, before any request exists', async () => {
+    const staged = stagedExecuteRequest();
+    mockStagedSdk();
+    const { MidenClientInterface } = await import('./miden-client-interface');
+    const newPswapCreateTransactionRequest = jest.fn();
+    const client = MidenClientInterface.fromClient(
+      buildFakeMidenClient({
+        transactions: { executeRequest: staged.executeRequest },
+        __inner: { newPswapCreateTransactionRequest }
+      }) as any,
+      'testnet'
+    );
+
+    await expect(
+      client.swapTransaction({
+        accountId: 'acc-id',
+        faucetId: 'offered-faucet',
+        amount: 10n,
+        type: 'swap',
+        noteType: 'secret',
+        extraInputs: { requestedFaucetId: 'wanted-faucet', requestedAmount: 20n }
+      } as any)
+    ).rejects.toThrow();
+    expect(newPswapCreateTransactionRequest).not.toHaveBeenCalled();
+    expect(staged.executeRequest).not.toHaveBeenCalled();
+  });
+
   // `newTransaction` (dApp custom transactions + the Agglayer bridged-send) is
   // staged for the same reason the send path is: so a failure at or after submit
   // cannot be retried into a second broadcast of the same request.
@@ -1724,6 +1845,129 @@ describe('MidenClientInterface', () => {
     await expect(client.newTransaction('acc-id', new Uint8Array([1, 2]), true)).rejects.toBe(submitErr);
 
     expect(executeRequest).toHaveBeenCalledTimes(1);
+  });
+
+  it('refuses newTransaction without local fallback when ignoresInvalidInputNotes drops every input note', async () => {
+    const freeNotes = jest.fn();
+    const freeExecuted = jest.fn();
+    const prove = jest.fn();
+    const executeRequest = jest.fn(async () => ({
+      id: 'tx-id',
+      result: {
+        executedTransaction: () => ({
+          inputNotes: () => ({ isEmpty: () => true, free: freeNotes }),
+          free: freeExecuted
+        })
+      },
+      prove
+    }));
+    const fakeMidenClient = buildFakeMidenClient({ transactions: { executeRequest } });
+    jest.doMock('@miden-sdk/miden-sdk/lazy', () => ({
+      NoteType: { Private: 0, Public: 1 },
+      TransactionProver: { newLocalProver: jest.fn(() => 'local') },
+      TransactionRequest: {
+        deserialize: jest.fn(() => ({
+          ignoresInvalidInputNotes: () => true,
+          expectedOutputOwnNotes: () => []
+        }))
+      }
+    }));
+
+    const { MidenClientInterface } = await import('./miden-client-interface');
+    const client = MidenClientInterface.fromClient(fakeMidenClient as any, 'testnet');
+
+    await expect(client.newTransaction('acc-id', new Uint8Array([1, 2]), true)).rejects.toMatchObject({
+      name: 'EmptyIgnoredInputNotesError'
+    });
+
+    expect(executeRequest).toHaveBeenCalledTimes(1);
+    expect(prove).not.toHaveBeenCalled();
+    expect(freeNotes).toHaveBeenCalledTimes(1);
+    expect(freeExecuted).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects staged newTransaction with WasmClientPoisonedError when evicted during executeRequest before checking ignored input notes', async () => {
+    const ignoresInvalidInputNotes = jest.fn(() => true);
+    const executedTransaction = jest.fn();
+    let client!: MidenClientInterfaceType;
+    const executeRequest = jest.fn(async () => {
+      client.markPoisoned();
+      return { id: 'tx-id', result: { executedTransaction }, prove: jest.fn() };
+    });
+    const fakeMidenClient = buildFakeMidenClient({ transactions: { executeRequest } });
+    jest.doMock('@miden-sdk/miden-sdk/lazy', () => ({
+      NoteType: { Private: 0, Public: 1 },
+      TransactionProver: { newLocalProver: jest.fn(() => 'local') },
+      TransactionRequest: { deserialize: jest.fn(() => ({ ignoresInvalidInputNotes })) }
+    }));
+
+    const { MidenClientInterface } = await import('./miden-client-interface');
+    client = MidenClientInterface.fromClient(fakeMidenClient as any, 'testnet');
+
+    await expect(client.newTransaction('acc-id', new Uint8Array([1, 2]), true)).rejects.toMatchObject({
+      name: 'WasmClientPoisonedError'
+    });
+
+    expect(executeRequest).toHaveBeenCalledTimes(1);
+    expect(ignoresInvalidInputNotes).not.toHaveBeenCalled();
+    expect(executedTransaction).not.toHaveBeenCalled();
+  });
+
+  it('short-circuits EmptyIgnoredInputNotesError during local fallback without reporting prove_fallback or overwriting cause', async () => {
+    const remoteErr = new Error('remote prover deadline exceeded');
+    const freeNotes = jest.fn();
+    const freeExecuted = jest.fn();
+    const reportProve = jest.fn();
+    const executeRequest = jest
+      .fn()
+      .mockResolvedValueOnce({
+        id: 'tx-id-1',
+        result: {
+          executedTransaction: () => ({
+            inputNotes: () => ({ isEmpty: () => false, free: freeNotes }),
+            free: freeExecuted
+          })
+        },
+        prove: jest.fn(async () => {
+          throw remoteErr;
+        })
+      })
+      .mockResolvedValueOnce({
+        id: 'tx-id-2',
+        result: {
+          executedTransaction: () => ({
+            inputNotes: () => ({ isEmpty: () => true, free: freeNotes }),
+            free: freeExecuted
+          })
+        },
+        prove: jest.fn()
+      });
+    const fakeMidenClient = buildFakeMidenClient({ transactions: { executeRequest } });
+    jest.doMock('lib/telemetry/report-operation', () => ({ reportProve }));
+    jest.doMock('@miden-sdk/miden-sdk/lazy', () => ({
+      NoteType: { Private: 0, Public: 1 },
+      TransactionProver: { newLocalProver: jest.fn(() => 'local') },
+      TransactionRequest: {
+        deserialize: jest.fn(() => ({
+          ignoresInvalidInputNotes: () => true,
+          expectedOutputOwnNotes: () => []
+        }))
+      }
+    }));
+
+    const { MidenClientInterface } = await import('./miden-client-interface');
+    const { hasErrorBeforeSubmit } = await import('./sdk-error-code');
+    const client = MidenClientInterface.fromClient(fakeMidenClient as any, 'testnet');
+
+    const error = await client.newTransaction('acc-id', new Uint8Array([1, 2]), true).catch((e: unknown) => e);
+
+    expect(executeRequest).toHaveBeenCalledTimes(2);
+    expect(error).toMatchObject({ name: 'EmptyIgnoredInputNotesError' });
+    expect((error as Error).cause).toBeUndefined();
+    expect(hasErrorBeforeSubmit(error)).toBe(true);
+    expect(reportProve).not.toHaveBeenCalledWith(expect.objectContaining({ step: 'prove_fallback' }));
+    expect(freeNotes).toHaveBeenCalledTimes(2);
+    expect(freeExecuted).toHaveBeenCalledTimes(2);
   });
 
   it('reports a newTransaction whose apply fails after its submit as submitted, with the store error as its cause (#1233)', async () => {
@@ -2175,7 +2419,160 @@ describe('MidenClientInterface', () => {
 
       expect(staged.prove).toHaveBeenCalledTimes(1);
       expect(outcome).toMatchObject({ name: 'WasmClientPoisonedError' });
+      const { isLockEvictedError } = await import('./sdk-error-code');
+      expect(isLockEvictedError(outcome)).toBe(true);
     });
+  });
+
+  it('marks syncState replaced-client WasmClientPoisonedError as lock-evicted (#2325)', async () => {
+    jest.dontMock('lib/miden-chain/effective-endpoints');
+    mockStagedSdk();
+    const { MidenClientInterface } = await import('./miden-client-interface');
+    const { isLockEvictedError } = await import('./sdk-error-code');
+    const client = MidenClientInterface.fromClient(buildFakeMidenClient() as any, 'testnet');
+
+    client.markPoisoned();
+    const syncErr = await client.syncState().catch((err: unknown) => err);
+
+    expect(syncErr).toMatchObject({ name: 'WasmClientPoisonedError' });
+    expect(isLockEvictedError(syncErr)).toBe(true);
+  });
+
+  it('marks worker prove and staged prove/re-prove hold-loss evictions as lock-evicted (#2325)', async () => {
+    jest.dontMock('lib/miden-chain/effective-endpoints');
+    const { isLockEvictedError } = await import('./sdk-error-code');
+
+    try {
+      // 1. proveInWorker refuses when client was poisoned before proveInWorker runs (:2823)
+      {
+        mockStagedSdk();
+        jest.doMock('./local-prove-transport', () => ({
+          getLocalProveTransport: () => ({ prewarm: jest.fn() }),
+          proveInWorker: jest.fn(),
+          recordProveTiming: jest.fn()
+        }));
+        let client!: MidenClientInterfaceType;
+        const staged = stagedExecuteRequest();
+        staged.executeRequest.mockImplementationOnce(async () => {
+          client.markPoisoned();
+          return { id: 'tx-id', result: fakeTransactionResult, prove: staged.prove };
+        });
+        const { MidenClientInterface } = await import('./miden-client-interface');
+        client = MidenClientInterface.fromClient(
+          buildFakeMidenClient({ transactions: { executeRequest: staged.executeRequest } }) as any,
+          'testnet'
+        );
+        const err = await client
+          .consumeNoteId({ accountId: 'acc-id', noteId: 'note-1', type: 'consume' } as any)
+          .catch(e => e);
+        expect(isLockEvictedError(err)).toBe(true);
+      }
+
+      // 2. proveInWorkerAndSubmit refuses after proveInWorker when hold is poisoned during prove (:2279)
+      {
+        jest.resetModules();
+        mockStagedSdk();
+        const hold = { id: 'live-worker-hold' };
+        jest.doMock('./miden-client', () => ({
+          ...jest.requireActual('./miden-client'),
+          getCurrentWasmLockHold: () => hold
+        }));
+        let client!: MidenClientInterfaceType;
+        const proveInWorker = jest.fn(async () => {
+          client.markPoisoned();
+          return 'worker-proof';
+        });
+        jest.doMock('./local-prove-transport', () => ({
+          getLocalProveTransport: () => ({ prewarm: jest.fn() }),
+          proveInWorker,
+          recordProveTiming: jest.fn()
+        }));
+        try {
+          const staged = stagedExecuteRequest();
+          const { MidenClientInterface } = await import('./miden-client-interface');
+          const { isLockEvictedError: checkEvicted } = await import('./sdk-error-code');
+          client = MidenClientInterface.fromClient(
+            buildFakeMidenClient({ transactions: { executeRequest: staged.executeRequest } }) as any,
+            'testnet'
+          );
+          const err = await client
+            .consumeNoteId({ accountId: 'acc-id', noteId: 'note-1', type: 'consume' } as any)
+            .catch(e => e);
+          expect(proveInWorker).toHaveBeenCalledTimes(1);
+          expect((err as Error & { cause?: Error }).cause?.message).toContain('after worker prove or submit gate');
+          expect(checkEvicted(err)).toBe(true);
+        } finally {
+          jest.dontMock('./miden-client');
+        }
+      }
+
+      // 3. proveInRealmAndSubmit local prove marks eviction right after prove (:2346)
+      {
+        jest.resetModules();
+        mockStagedSdk();
+        jest.dontMock('./local-prove-transport');
+        let client!: MidenClientInterfaceType;
+        const staged = stagedExecuteRequest(() => {
+          client.markPoisoned();
+        });
+        const { MidenClientInterface } = await import('./miden-client-interface');
+        const { isLockEvictedError: checkEvicted } = await import('./sdk-error-code');
+        client = MidenClientInterface.fromClient(
+          buildFakeMidenClient({ transactions: { executeRequest: staged.executeRequest } }) as any,
+          'testnet'
+        );
+        const err = await client
+          .consumeNoteId({ accountId: 'acc-id', noteId: 'note-1', type: 'consume', delegateTransaction: false } as any)
+          .catch(e => e);
+        expect(checkEvicted(err)).toBe(true);
+      }
+
+      // 4. proveDelegated remote re-prove guard marks eviction before passing error to proveWithFallback (:2327)
+      {
+        jest.resetModules();
+        jest.useFakeTimers();
+        const hiddenDoc = installHiddenDocument();
+        let resetBgTime: (() => void) | undefined;
+        try {
+          mockStagedSdk();
+          const reportProve = jest.fn();
+          jest.doMock('lib/telemetry/report-operation', () => ({ reportProve }));
+          let failFirst!: (err: unknown) => void;
+          const firstProve = new Promise<never>((_, reject) => {
+            failFirst = reject;
+          });
+          const staged = stagedExecuteRequest();
+          staged.prove.mockReturnValueOnce(firstProve);
+          const backgroundTime = await import('lib/mobile/background-time');
+          backgroundTime.initBackgroundTimeTracking();
+          resetBgTime = backgroundTime.__resetBackgroundTimeForTest;
+          const { MidenClientInterface } = await import('./miden-client-interface');
+          const { isLockEvictedError: checkEvicted } = await import('./sdk-error-code');
+          const client = MidenClientInterface.fromClient(
+            buildFakeMidenClient({ transactions: { executeRequest: staged.executeRequest } }) as any,
+            'testnet'
+          );
+          const pending = client
+            .consumeNoteId({ accountId: 'acc-id', noteId: 'note-1', type: 'consume', delegateTransaction: true } as any)
+            .catch(e => e);
+          await jest.advanceTimersByTimeAsync(0);
+          hiddenDoc.setHidden(true);
+          hiddenDoc.freezeFor(140_000);
+          hiddenDoc.setHidden(false);
+          client.markPoisoned();
+          failFirst(new Error('DeadlineExceeded: Request timed out'));
+          await pending;
+          expect(checkEvicted(reportProve.mock.calls[0]?.[0]?.error)).toBe(true);
+        } finally {
+          resetBgTime?.();
+          jest.dontMock('lib/telemetry/report-operation');
+          hiddenDoc.restore();
+          jest.useRealTimers();
+        }
+      }
+    } finally {
+      jest.dontMock('./local-prove-transport');
+    }
   });
 
   it('every non-Guardian write leaf builds its request with EXPIRATION_DELTA_BLOCKS itself (#1081)', async () => {
@@ -2306,7 +2703,7 @@ describe('MidenClientInterface', () => {
       jest.doMock('@miden-sdk/miden-sdk/lazy', () => ({
         NoteType: { Private: 0, Public: 1 },
         MidenClient: { create: jest.fn(), createMock },
-        NoteFile: { deserialize: jest.fn(() => ({})) },
+        NoteFile: { deserialize: jest.fn(() => ({ noteType: () => 'NoteId', free: jest.fn() })) },
         AccountFile: { deserialize: jest.fn(() => ({})) },
         TransactionRequest: { deserialize: jest.fn(() => ({})) },
         TransactionProver: {
@@ -2361,7 +2758,7 @@ describe('MidenClientInterface', () => {
       jest.doMock('@miden-sdk/miden-sdk/lazy', () => ({
         NoteType: { Private: 0, Public: 1 },
         MidenClient: { create: createReal, createMock: jest.fn() },
-        NoteFile: { deserialize: jest.fn(() => ({})) },
+        NoteFile: { deserialize: jest.fn(() => ({ noteType: () => 'NoteId', free: jest.fn() })) },
         AccountFile: { deserialize: jest.fn(() => ({})) },
         TransactionRequest: { deserialize: jest.fn(() => ({})) },
         TransactionProver: {
@@ -2405,7 +2802,7 @@ describe('MidenClientInterface', () => {
       jest.doMock('@miden-sdk/miden-sdk/lazy', () => ({
         NoteType: { Private: 0, Public: 1 },
         MidenClient: { create: createReal, createMock: jest.fn() },
-        NoteFile: { deserialize: jest.fn(() => ({})) },
+        NoteFile: { deserialize: jest.fn(() => ({ noteType: () => 'NoteId', free: jest.fn() })) },
         AccountFile: { deserialize: jest.fn(() => ({})) },
         TransactionRequest: { deserialize: jest.fn(() => ({})) },
         TransactionProver: {
@@ -2479,7 +2876,7 @@ describe('MidenClientInterface', () => {
       }));
       jest.doMock('../guardian/account', () => ({
         createGuardianAccount,
-        getSignerDetailsFromAccount: jest.fn()
+        hasSignerCommitment: jest.fn()
       }));
       jest.doMock('lib/miden/activity/connectivity-issues', () => ({
         addConnectivityIssue: jest.fn()
@@ -2536,7 +2933,7 @@ describe('MidenClientInterface', () => {
         fetchGuardianCreateKey,
         createGuardianAccount,
         registerGuardianAccount: jest.fn(async () => {}),
-        getSignerDetailsFromAccount: jest.fn()
+        hasSignerCommitment: jest.fn()
       }));
       jest.doMock('lib/miden/activity/connectivity-issues', () => ({
         addConnectivityIssue: jest.fn()
@@ -2563,7 +2960,13 @@ describe('MidenClientInterface', () => {
     const SERVED_GUARDIAN = 'be'.repeat(32);
     const setupRecovery = async (
       onLookup?: (client: MidenClientInterfaceType) => void,
-      { finds = true, network = 'testnet', endpoint = 'https://guardian.example', realChainReads = false } = {}
+      {
+        finds = true,
+        falconFinds = false,
+        network = 'testnet',
+        endpoint = 'https://guardian.example',
+        realChainReads = false
+      } = {}
     ) => {
       const held = { count: 0, labels: [] as string[], revoked: false };
       const lookupCalls = { count: 0 };
@@ -2628,14 +3031,28 @@ describe('MidenClientInterface', () => {
         ...jest.requireActual('../../../../__mocks__/wasmMock.js'),
         AuthSecretKey: {
           // The commitment follows the seed, so every HD index derives its own.
-          ecdsaWithRNG: jest.fn((seed: Uint8Array) => ({
-            publicKey: () => ({
-              serialize: () => new Uint8Array([0, 0xaa, 0xbb]),
-              toCommitment: () => ({ toHex: () => `0xC0${String(seed[0]).padStart(2, '0')}`, free: jest.fn() }),
-              free: jest.fn()
-            }),
-            serialize: () => new Uint8Array([0xcc])
-          }))
+          ecdsaWithRNG: jest.fn((seed: Uint8Array) => {
+            const commitment = `0xC0${String(seed[0]).padStart(2, '0')}`;
+            return {
+              publicKey: () => ({
+                serialize: () => new Uint8Array([0, 0xaa, 0xbb]),
+                toCommitment: () => ({ toHex: () => commitment, free: jest.fn() }),
+                free: jest.fn()
+              }),
+              serialize: () => new Uint8Array([0xcc])
+            };
+          }),
+          rpoFalconWithRNG: jest.fn((seed: Uint8Array) => {
+            const commitment = `0xF0${String(seed[0]).padStart(2, '0')}`;
+            return {
+              publicKey: () => ({
+                serialize: () => new Uint8Array([1, 0x11, 0x22]),
+                toCommitment: () => ({ toHex: () => commitment, free: jest.fn() }),
+                free: jest.fn()
+              }),
+              serialize: () => new Uint8Array([0x33])
+            };
+          })
         },
         Account: { deserialize: jest.fn((bytes: Uint8Array) => accountFor(bytes)) }
       }));
@@ -2661,23 +3078,47 @@ describe('MidenClientInterface', () => {
       });
       jest.doMock('@openzeppelin/miden-multisig-client', () => ({
         MultisigClient: class {
-          recoverByKey = jest.fn(async () => {
+          recoverByKey = jest.fn(async (signer: { scheme: string; commitment?: string }) => {
             lookupCalls.count++;
             if (iface) onLookup?.(iface);
+            if (signer.scheme === 'falcon') {
+              return falconFinds && signer.commitment === '0xF001' ? [matchAt(1)] : [];
+            }
             return finds ? (scripted[lookups++] ?? []).map(matchAt) : [];
           });
         },
         EcdsaSigner: class {},
+        FalconSigner: class {
+          readonly scheme = 'falcon';
+          readonly commitment: string;
+          constructor(key: { publicKey(): { toCommitment(): { toHex(): string } } }) {
+            this.commitment = key.publicKey().toCommitment().toHex();
+          }
+        },
         AccountInspector: {
           getSignerPublicKeyCommitments: jest.fn((acc: { id: () => { toString: () => string } }) => {
             events.push('verify');
             return [SERVED_HOT, coldSlotOf(acc)];
           }),
-          getGuardianPublicKeyCommitment: jest.fn(() => SERVED_GUARDIAN)
+          getGuardianPublicKeyCommitment: jest.fn(() => SERVED_GUARDIAN),
+          fromAccount: jest.fn(() => ({
+            numSigners: 2,
+            threshold: 1,
+            signerCommitments: [SERVED_HOT, '0xf001'],
+            signers: [
+              { commitment: SERVED_HOT, scheme: 'falcon' },
+              { commitment: '0xf001', scheme: 'falcon' }
+            ],
+            guardianCommitment: SERVED_GUARDIAN,
+            guardianScheme: 'ecdsa',
+            procedureThresholds: new Map(),
+            vaultBalances: []
+          }))
         }
       }));
       jest.doMock('../guardian/account', () => ({
         createGuardianAccount: jest.fn(),
+        hasSignerCommitment: jest.fn(),
         insertGuardianAccountMonotonically: adopt
       }));
       jest.doMock('../guardian/native-http');
@@ -2712,8 +3153,10 @@ describe('MidenClientInterface', () => {
       const { MidenClientInterface } = await import('./miden-client-interface');
       const client = MidenClientInterface.fromClient(fakeMidenClient as any, network);
       iface = client;
-      const recover = () =>
-        client.recoverGuardianAccountsBySeed(hdIndex => new Uint8Array(32).fill(hdIndex + 1), endpoint);
+      const recover = async () =>
+        client.adoptPreparedGuardianSeedRecovery(
+          await client.prepareGuardianRecoveryBySeed(hdIndex => new Uint8Array(32).fill(hdIndex + 1), endpoint)
+        );
       return {
         held,
         insert,
@@ -2734,7 +3177,34 @@ describe('MidenClientInterface', () => {
       };
     };
 
-    it('recoverGuardianAccountsBySeed adopts each match under the WASM lock and inserts its cold key', async () => {
+    it('adopts a confirmed rotated Guardian account with the recovered Falcon cold key', async () => {
+      const { adopt, client, insert } = await setupRecovery(undefined, { finds: false, falconFinds: true });
+      const derive = jest.fn((hdIndex: number, scheme?: 'ecdsa' | 'falcon') => {
+        const seed = new Uint8Array(32).fill(hdIndex + 1);
+        if (scheme === 'falcon') seed[1] = 9;
+        return seed;
+      });
+
+      const prepared = await client.prepareGuardianRecoveryBySeed(derive, 'https://guardian.example');
+      expect(derive).toHaveBeenCalledWith(0, 'ecdsa');
+      expect(derive).toHaveBeenCalledWith(0, 'falcon');
+      expect(adopt).not.toHaveBeenCalled();
+      expect(insert).not.toHaveBeenCalled();
+
+      await expect(client.adoptPreparedGuardianSeedRecovery(prepared)).resolves.toEqual([
+        {
+          accountId: 'recovered-a',
+          hdIndex: 0,
+          coldPublicKey: '1122',
+          coldSecretKeyHex: '33',
+          guardianWalletAuthScheme: 'falcon'
+        }
+      ]);
+      expect(adopt).toHaveBeenCalledTimes(1);
+      expect(insert).toHaveBeenCalledTimes(1);
+    });
+
+    it('prepareGuardianRecoveryBySeed + adoptPreparedGuardianSeedRecovery adopts each match under the WASM lock and inserts its cold key', async () => {
       const { held, insert, adopt, fakeMidenClient, recover, probes } = await setupRecovery();
 
       const recovered = await recover();
@@ -2959,7 +3429,7 @@ describe('MidenClientInterface', () => {
       expect(adopt).toHaveBeenCalledTimes(2);
     });
 
-    it('recoverGuardianAccountsBySeed releases an endpoint with no account for the seed, never registering it', async () => {
+    it('prepareGuardianRecoveryBySeed releases an endpoint with no account for the seed, never registering it', async () => {
       const { recover, probes } = await setupRecovery(undefined, { finds: false });
       const { NoGuardianAccountsFoundError } = await import('./guardian-recovery-errors');
 
@@ -2968,7 +3438,7 @@ describe('MidenClientInterface', () => {
       expect(probes.registerGuardianOrigin).not.toHaveBeenCalled();
     });
 
-    it('recoverGuardianAccountsBySeed: a client replaced during the lookup adopts nothing (#775)', async () => {
+    it('prepareGuardianRecoveryBySeed: a client replaced during the lookup adopts nothing (#775)', async () => {
       // The lookup parks outside the lock; the singleton is replaced under it.
       const { insert, adopt, recover } = await setupRecovery(client => client.markPoisoned());
 
@@ -2977,7 +3447,7 @@ describe('MidenClientInterface', () => {
       expect(insert).not.toHaveBeenCalled();
     });
 
-    it('recoverGuardianAccountsBySeed: an eviction during the adoption stops the cold-key insert (#775)', async () => {
+    it('adoptPreparedGuardianSeedRecovery: an eviction during the adoption stops the cold-key insert (#775)', async () => {
       const { held, insert, adopt, recover } = await setupRecovery();
       adopt.mockImplementationOnce(async () => {
         held.revoked = true;
@@ -3020,6 +3490,526 @@ describe('MidenClientInterface', () => {
       expect(adopt).toHaveBeenCalledTimes(2);
     });
 
+    it('prepareGuardianRecoveryBySeed verifies served accounts without calling adopt or keystore.insert until adoptPreparedGuardianSeedRecovery', async () => {
+      const { adopt, insert, fakeMidenClient, client, probes } = await setupRecovery();
+      const { AuthSecretKey } = await import('@miden-sdk/miden-sdk/lazy');
+      const freeSpies: jest.Mock[] = [];
+      const origDerive = (AuthSecretKey.ecdsaWithRNG as jest.Mock).getMockImplementation()!;
+      (AuthSecretKey.ecdsaWithRNG as jest.Mock).mockImplementation((seed: Uint8Array) => {
+        const free = jest.fn();
+        freeSpies.push(free);
+        return { ...origDerive(seed), free };
+      });
+
+      const prepared = await client.prepareGuardianRecoveryBySeed(
+        hdIndex => new Uint8Array(32).fill(hdIndex + 1),
+        'https://guardian.example'
+      );
+
+      expect(prepared.accountIds).toEqual(['recovered-a', 'recovered-b']);
+      expect(prepared.guardianEndpoint).toBe('https://guardian.example');
+      expect(adopt).not.toHaveBeenCalled();
+      expect(insert).not.toHaveBeenCalled();
+      expect(probes.mockProbeVerdicts).toEqual([['https://guardian.example', true]]);
+      expect(freeSpies[0]).toHaveBeenCalledTimes(0);
+
+      const recovered = await client.adoptPreparedGuardianSeedRecovery(prepared);
+
+      expect(recovered).toEqual([
+        { accountId: 'recovered-a', hdIndex: 0, coldPublicKey: 'aabb', coldSecretKeyHex: 'cc' },
+        { accountId: 'recovered-b', hdIndex: 0, coldPublicKey: 'aabb', coldSecretKeyHex: 'cc' }
+      ]);
+      expect(adopt.mock.calls.map(([c, a]) => [c, (a as any).id().toString()])).toEqual([
+        [fakeMidenClient, 'recovered-a'],
+        [fakeMidenClient, 'recovered-b']
+      ]);
+      expect(insert).toHaveBeenCalledTimes(2);
+      expect(freeSpies[0]).toHaveBeenCalledTimes(1);
+    });
+
+    it('prepareGuardianRecoveryBySeed frees prepared AuthSecretKey handles when dispose() aborts adoption and throws NoGuardianAccountsFoundError on empty', async () => {
+      const { client, adopt, insert } = await setupRecovery();
+      const { AuthSecretKey } = await import('@miden-sdk/miden-sdk/lazy');
+      const freeSpies: jest.Mock[] = [];
+      const origDerive = (AuthSecretKey.ecdsaWithRNG as jest.Mock).getMockImplementation()!;
+      (AuthSecretKey.ecdsaWithRNG as jest.Mock).mockImplementation((seed: Uint8Array) => {
+        const free = jest.fn();
+        freeSpies.push(free);
+        return { ...origDerive(seed), free };
+      });
+
+      const prepared = await client.prepareGuardianRecoveryBySeed(
+        hdIndex => new Uint8Array(32).fill(hdIndex + 1),
+        'https://guardian.example'
+      );
+      expect(freeSpies[0]).toHaveBeenCalledTimes(0);
+      prepared.dispose();
+
+      expect(freeSpies[0]).toHaveBeenCalledTimes(1);
+      expect(adopt).not.toHaveBeenCalled();
+      expect(insert).not.toHaveBeenCalled();
+
+      const empty = await setupRecovery(undefined, { finds: false });
+      const { NoGuardianAccountsFoundError } = await import('./guardian-recovery-errors');
+      await expect(
+        empty.client.prepareGuardianRecoveryBySeed(
+          hdIndex => new Uint8Array(32).fill(hdIndex + 1),
+          'https://guardian.example'
+        )
+      ).rejects.toBeInstanceOf(NoGuardianAccountsFoundError);
+      expect(empty.adopt).not.toHaveBeenCalled();
+    });
+
+    const trackRecoveryChildBuffers = () => {
+      const buffers: Uint8Array[] = [];
+      return {
+        derive: (hdIndex: number) => {
+          const buffer = new Uint8Array(32).fill(hdIndex + 1);
+          buffers.push(buffer);
+          return buffer;
+        },
+        cleared: () => buffers.map(buffer => buffer.every(byte => byte === 0))
+      };
+    };
+
+    it('prepareGuardianRecoveryBySeed clears derived child buffers after a match and misses', async () => {
+      const { client, lookupCalls } = await setupRecovery(undefined, { finds: false, falconFinds: true });
+      const { derive, cleared } = trackRecoveryChildBuffers();
+      const prepared = await client.prepareGuardianRecoveryBySeed(derive, 'https://guardian.example');
+
+      try {
+        expect(prepared.accountIds).toEqual(['recovered-a']);
+        expect(prepared.entries).toEqual([expect.objectContaining({ hdIndex: 0, guardianWalletAuthScheme: 'falcon' })]);
+        expect(lookupCalls.count).toBeGreaterThan(prepared.entries.length);
+        expect(cleared()).toEqual(Array(lookupCalls.count).fill(true));
+      } finally {
+        prepared.dispose();
+      }
+    });
+
+    it('prepareGuardianRecoveryBySeed clears derived child buffers when a later Guardian lookup throws', async () => {
+      const lookupError = new Error('Guardian lookup failed');
+      let attempts = 0;
+      const { client, chainRead, lookupCalls } = await setupRecovery(() => {
+        attempts++;
+        if (attempts === 3) throw lookupError;
+      });
+      const { derive, cleared } = trackRecoveryChildBuffers();
+
+      await expect(client.prepareGuardianRecoveryBySeed(derive, 'https://guardian.example')).rejects.toBe(lookupError);
+      expect(lookupCalls.count).toBe(3);
+      expect(chainRead).not.toHaveBeenCalled();
+      expect(cleared()).toEqual([true, true, true]);
+    });
+
+    it.each([
+      ['WasmClientPoisonedError (even when isDisposed is false)', 'poison', 0],
+      ['WebAssembly.RuntimeError', 'trap', 0],
+      ['ordinary RPC error', 'ordinary', 1]
+    ] as const)(
+      'prepareGuardianRecoveryBySeed cold-key disposal on %s expects %i free call(s)',
+      async (_label, kind, expectedFreeCalls) => {
+        const { client, chainStates } = await setupRecovery();
+        const { AuthSecretKey } = await import('@miden-sdk/miden-sdk/lazy');
+        const { WasmClientPoisonedError } = await import('./wasm-client-poison');
+        const freeSpies: jest.Mock[] = [];
+        const origDerive = (AuthSecretKey.ecdsaWithRNG as jest.Mock).getMockImplementation()!;
+        (AuthSecretKey.ecdsaWithRNG as jest.Mock).mockImplementation((seed: Uint8Array) => {
+          const free = jest.fn();
+          freeSpies.push(free);
+          return { ...origDerive(seed), free };
+        });
+
+        const err =
+          kind === 'poison'
+            ? new WasmClientPoisonedError('watchdog', new Error('operation abandoned'))
+            : kind === 'trap'
+              ? new WebAssembly.RuntimeError('unreachable')
+              : new Error('rpc timeout');
+        chainStates.mockRejectedValueOnce(err);
+
+        await expect(
+          client.prepareGuardianRecoveryBySeed(
+            hdIndex => new Uint8Array(32).fill(hdIndex + 1),
+            'https://guardian.example'
+          )
+        ).rejects.toBe(err);
+        expect(client.isDisposed).toBe(false);
+        expect(freeSpies[0]).toHaveBeenCalledTimes(expectedFreeCalls);
+      }
+    );
+
+    it('prepareGuardianRecoveryByHotKey stages active hot-key lookup without adopting until adoptPreparedGuardianHotKeyRecovery', async () => {
+      const { client, adopt, insert, probes, signerSlots } = await setupRecovery(undefined, {
+        endpoint: 'https://guardian.example'
+      });
+      signerSlots[0] = '0xaabb';
+      signerSlots[1] = '0xaabb';
+      const secretKeyFree = jest.fn();
+      jest.doMock('../guardian/hot-key-import', () => ({
+        deserializeHotSecretKey: jest.fn(() => ({
+          publicKey: () => ({
+            serialize: () => new Uint8Array([0, 0x11, 0x22]),
+            toCommitment: () => ({ toHex: () => '0xaabb', free: jest.fn() }),
+            free: jest.fn()
+          }),
+          free: secretKeyFree
+        }))
+      }));
+
+      const { MidenClientInterface } = await import('./miden-client-interface');
+      const hotClient = MidenClientInterface.fromClient((client as any).client, 'testnet');
+      const mockState = {
+        bytes: new Uint8Array(),
+        accountIdHex: '0x01',
+        accountId: 'hot-acc-1',
+        nonce: 0n,
+        isNew: false,
+        commitment: 'feed'
+      };
+      jest.spyOn(hotClient as any, 'lookupServedStatesByKey').mockResolvedValueOnce([mockState]);
+
+      const prepared = await hotClient.prepareGuardianRecoveryByHotKey('deadbeef', 'https://guardian.example');
+      expect(prepared.accountIds).toEqual(['hot-acc-1']);
+      expect(prepared.hotPublicKey).toBe('1122');
+      expect(adopt).not.toHaveBeenCalled();
+      expect(insert).not.toHaveBeenCalled();
+      expect(probes.mockProbeVerdicts).toContainEqual(['https://guardian.example', true]);
+
+      prepared.dispose();
+      expect(secretKeyFree).toHaveBeenCalledTimes(1);
+
+      jest.spyOn(hotClient as any, 'lookupServedStatesByKey').mockResolvedValueOnce([mockState]);
+      const preparedForAdopt = await hotClient.prepareGuardianRecoveryByHotKey('deadbeef', 'https://guardian.example');
+      const adoptedSpy = jest.spyOn(hotClient as any, 'adoptServedStates').mockResolvedValueOnce(['hot-acc-1']);
+
+      const adopted = await hotClient.adoptPreparedGuardianHotKeyRecovery(preparedForAdopt);
+      expect(adopted).toEqual([{ accountId: 'hot-acc-1', hotPublicKey: '1122' }]);
+      expect(adoptedSpy).toHaveBeenCalledWith(preparedForAdopt.states, preparedForAdopt.secretKey);
+    });
+
+    it('adopts a pasted Falcon key only for its current verified Guardian account', async () => {
+      const { client, adopt, insert, chainStates } = await setupRecovery(undefined, {
+        finds: false,
+        falconFinds: true
+      });
+      const hotPublicKey = 'd1'.repeat(897);
+      const rawSecret = 'a7'.repeat(1281);
+      const secretKey = {
+        publicKey: () => ({
+          serialize: () => Uint8Array.from([2, ...Buffer.from(hotPublicKey, 'hex')]),
+          toCommitment: () => ({ toHex: () => '0xF001', free: jest.fn() }),
+          free: jest.fn()
+        }),
+        free: jest.fn()
+      };
+      jest.doMock('../guardian/hot-key-import', () => ({
+        ...jest.requireActual('../guardian/hot-key-import'),
+        deserializeHotSecretKey: jest.fn(() => secretKey)
+      }));
+      const prepare = () => client.prepareGuardianRecoveryByHotKey(rawSecret, 'https://guardian.example');
+      const prepared = await prepare();
+      expect(prepared.accountIds).toEqual(['recovered-a']);
+      expect(adopt).not.toHaveBeenCalled();
+      expect(insert).not.toHaveBeenCalled();
+      await expect(client.adoptPreparedGuardianHotKeyRecovery(prepared)).resolves.toEqual([
+        { accountId: 'recovered-a', hotPublicKey, guardianWalletAuthScheme: 'falcon' }
+      ]);
+      expect(adopt).toHaveBeenCalledTimes(1);
+      expect(insert).toHaveBeenCalledTimes(1);
+
+      chainStates.mockResolvedValueOnce(new Map([['recovered-a', { kind: 'deployed', commitment: 'different' }]]));
+      await expect(prepare()).rejects.toThrow();
+      expect(adopt).toHaveBeenCalledTimes(1);
+      expect(insert).toHaveBeenCalledTimes(1);
+    });
+
+    it('checkNodeReachable checks blockCommitment(0) via createNodeReads and throws when node is unreachable', async () => {
+      const blockCommitment = jest.fn<Promise<string | undefined>, [number]>(async () => '0xgenesis');
+      jest.doMock('../transaction/reconcile-reads', () => ({
+        createNodeReads: jest.fn(async () => ({
+          account: jest.fn(),
+          blockCommitment
+        }))
+      }));
+      jest.doMock('lib/miden/activity/connectivity-issues', () => ({ addConnectivityIssue: jest.fn() }));
+      const { MidenClientInterface } = await import('./miden-client-interface');
+      const client = MidenClientInterface.fromClient(buildFakeMidenClient() as any, 'testnet');
+
+      await expect(client.checkNodeReachable()).resolves.toBeUndefined();
+      expect(blockCommitment).toHaveBeenCalledWith(0);
+
+      blockCommitment.mockResolvedValueOnce(undefined);
+      await expect(client.checkNodeReachable()).rejects.toThrow(/reach.*Miden network/i);
+    });
+
+    describe('prepareWalletSeedRecovery', () => {
+      const setupPrepareSeedRecovery = async ({
+        network = 'testnet',
+        commitmentHex = '0xdeadbeef',
+        blockCommitmentValue = '0xgenesis' as string | undefined
+      } = {}) => {
+        let heldCount = 0;
+        const mockTerminate = jest.fn();
+        const mockAccountsCreate = jest.fn(async () => ({ id: () => 'sdk-derived-id' }));
+        const createMock = jest.fn(async () => ({
+          accounts: { create: mockAccountsCreate },
+          terminate: mockTerminate
+        }));
+        const commitmentFree = jest.fn();
+        const proofFree = jest.fn();
+        const rpcFree = jest.fn();
+        let proofCallHeldCount: number | undefined;
+        const mockGetAccountProof = jest.fn(async () => {
+          proofCallHeldCount = heldCount;
+          return {
+            accountCommitment: () => ({ toHex: () => commitmentHex, free: commitmentFree }),
+            free: proofFree
+          };
+        });
+        const blockCommitment = jest.fn<Promise<string | undefined>, [number]>(async () => blockCommitmentValue);
+        const ensureSdkWasmReady = jest.fn(async () => undefined);
+        const getMessage = jest.fn((key: string, subs?: { reason?: string }) =>
+          subs?.reason ? `${key}:${subs.reason}` : key
+        );
+
+        jest.doMock('@miden-sdk/miden-sdk/lazy', () => ({
+          ...jest.requireActual('../../../../__mocks__/wasmMock.js'),
+          MidenClient: { create: jest.fn(), createMock },
+          Endpoint: jest.fn((url: string) => ({ url })),
+          RpcClient: jest.fn(() => ({ getAccountProof: mockGetAccountProof, free: rpcFree }))
+        }));
+        jest.doMock('./miden-client', () => ({
+          withWasmClientLock: async <T>(fn: (hold: object) => Promise<T>) => {
+            heldCount++;
+            try {
+              return await fn({});
+            } finally {
+              heldCount--;
+            }
+          },
+          yieldWasmClientLock: async <T>(op: () => Promise<T>) => op(),
+          withWasmLockWatchdogPaused: async <T>(op: () => Promise<T>) => op(),
+          getCurrentWasmLockHold: () => null
+        }));
+        jest.doMock('lib/miden-chain/constants', () => ({
+          ...jest.requireActual('lib/miden-chain/constants'),
+          ensureSdkWasmReady
+        }));
+        jest.doMock('lib/miden-chain/effective-endpoints', () => ({
+          getEffectiveNetworkName: () => network,
+          getEffectiveRpcUrl: () => 'https://rpc.example',
+          getEffectiveProverUrl: () => undefined,
+          getEffectiveNoteTransportUrl: () => undefined,
+          getEffectiveFeeFaucetId: () => '0xfee'
+        }));
+        jest.doMock('./helpers', () => ({
+          getBech32AddressFromAccountId: jest.fn(() => 'mtst1derived'),
+          accountRefToSdk: jest.fn((id: string) => ({ sdkRef: id }))
+        }));
+        jest.doMock('../transaction/reconcile-reads', () => ({
+          createNodeReads: jest.fn(async () => ({
+            account: jest.fn(),
+            blockCommitment
+          }))
+        }));
+        jest.doMock('lib/miden/activity/connectivity-issues', () => ({ addConnectivityIssue: jest.fn() }));
+        jest.doMock('lib/i18n', () => ({ getMessage }));
+
+        const { MidenClientInterface } = await import('./miden-client-interface');
+        const { WalletType } = await import('screens/onboarding/types');
+        const { PublicError } = await import('lib/miden/back/defaults');
+        const { WasmClientPoisonedError } = await import('./wasm-client-poison');
+        const client = MidenClientInterface.fromClient(buildFakeMidenClient() as any, network);
+
+        return {
+          client,
+          WalletType,
+          PublicError,
+          WasmClientPoisonedError,
+          createMock,
+          mockAccountsCreate,
+          mockTerminate,
+          mockGetAccountProof,
+          commitmentFree,
+          proofFree,
+          rpcFree,
+          blockCommitment,
+          ensureSdkWasmReady,
+          getMessage,
+          getProofCallHeldCount: () => proofCallHeldCount
+        };
+      };
+
+      it('OffChain derives deterministic private accountId in mock client, terminates it, verifies node reachability, and returns foundOnChain: false', async () => {
+        const {
+          client,
+          WalletType,
+          PublicError,
+          createMock,
+          mockAccountsCreate,
+          mockTerminate,
+          mockGetAccountProof,
+          blockCommitment
+        } = await setupPrepareSeedRecovery();
+        const seed = new Uint8Array(32).fill(7);
+
+        const prepared = await client.prepareWalletSeedRecovery(WalletType.OffChain, seed, 'ecdsa');
+
+        expect(prepared).toEqual({
+          walletType: WalletType.OffChain,
+          accountId: 'mtst1derived',
+          foundOnChain: false
+        });
+        expect(createMock).toHaveBeenCalledTimes(1);
+        expect(mockAccountsCreate).toHaveBeenCalledWith({ storage: 'private', seed, auth: 'ecdsa' });
+        expect(mockTerminate).toHaveBeenCalledTimes(1);
+        expect(blockCommitment).toHaveBeenCalledWith(0);
+        expect(mockGetAccountProof).not.toHaveBeenCalled();
+
+        blockCommitment.mockResolvedValueOnce(undefined);
+        await expect(client.prepareWalletSeedRecovery(WalletType.OffChain, seed, 'ecdsa')).rejects.toThrow(PublicError);
+
+        blockCommitment.mockResolvedValueOnce(undefined);
+        await expect(client.prepareWalletSeedRecovery(WalletType.OffChain, seed, 'ecdsa')).rejects.toThrow(
+          /Could not reach the Miden network to look up your account.*Details: Could not reach the Miden network/
+        );
+      });
+
+      it('OffChain preserves PublicError, WASM traps, and WasmClientPoisonedError from checkNodeReachable', async () => {
+        const { client, WalletType, PublicError, WasmClientPoisonedError } = await setupPrepareSeedRecovery();
+        const seed = new Uint8Array(32).fill(7);
+
+        const pubErr = new PublicError('custom public err');
+        jest.spyOn(client, 'checkNodeReachable').mockRejectedValueOnce(pubErr);
+        await expect(client.prepareWalletSeedRecovery(WalletType.OffChain, seed, 'ecdsa')).rejects.toBe(pubErr);
+
+        const poisonErr = new WasmClientPoisonedError('watchdog', new Error('abandoned'));
+        jest.spyOn(client, 'checkNodeReachable').mockRejectedValueOnce(poisonErr);
+        await expect(client.prepareWalletSeedRecovery(WalletType.OffChain, seed, 'ecdsa')).rejects.toBe(poisonErr);
+
+        const trapErr = new WebAssembly.RuntimeError('unreachable');
+        jest.spyOn(client, 'checkNodeReachable').mockRejectedValueOnce(trapErr);
+        await expect(client.prepareWalletSeedRecovery(WalletType.OffChain, seed, 'ecdsa')).rejects.toBe(trapErr);
+      });
+
+      it('OnChain probes read-only outside WASM lock, frees proof/rpc, and returns foundOnChain: true for non-zero commitment', async () => {
+        const {
+          client,
+          WalletType,
+          mockAccountsCreate,
+          mockTerminate,
+          mockGetAccountProof,
+          commitmentFree,
+          proofFree,
+          rpcFree,
+          ensureSdkWasmReady,
+          getProofCallHeldCount
+        } = await setupPrepareSeedRecovery({ commitmentHex: '0x1234abcd' });
+        const seed = new Uint8Array(32).fill(9);
+
+        const prepared = await client.prepareWalletSeedRecovery(WalletType.OnChain, seed, 'ecdsa');
+
+        expect(prepared).toEqual({
+          walletType: WalletType.OnChain,
+          accountId: 'mtst1derived',
+          foundOnChain: true
+        });
+        expect(mockAccountsCreate).toHaveBeenCalledWith({ storage: 'public', seed, auth: 'ecdsa' });
+        expect(mockTerminate).toHaveBeenCalledTimes(1);
+        expect(ensureSdkWasmReady).toHaveBeenCalledTimes(1);
+        expect(mockGetAccountProof).toHaveBeenCalledWith({ sdkRef: 'mtst1derived' }, null, null);
+        expect(getProofCallHeldCount()).toBe(0);
+        expect(commitmentFree).toHaveBeenCalledTimes(1);
+        expect(proofFree).toHaveBeenCalledTimes(1);
+        expect(rpcFree).toHaveBeenCalledTimes(1);
+      });
+
+      it('OnChain returns foundOnChain: false on zero commitment or node not-found responses', async () => {
+        const { client, WalletType, mockGetAccountProof, commitmentFree, proofFree, rpcFree } =
+          await setupPrepareSeedRecovery({ commitmentHex: `0x${'0'.repeat(64)}` });
+        const seed = new Uint8Array(32).fill(9);
+
+        await expect(client.prepareWalletSeedRecovery(WalletType.OnChain, seed, 'ecdsa')).resolves.toEqual({
+          walletType: WalletType.OnChain,
+          accountId: 'mtst1derived',
+          foundOnChain: false
+        });
+        expect(commitmentFree).toHaveBeenCalledTimes(1);
+        expect(proofFree).toHaveBeenCalledTimes(1);
+        expect(rpcFree).toHaveBeenCalledTimes(1);
+
+        mockGetAccountProof.mockRejectedValueOnce(
+          Object.assign(new Error('missing'), { code: 'ACCOUNT_NOT_FOUND_ON_CHAIN' })
+        );
+        await expect(client.prepareWalletSeedRecovery(WalletType.OnChain, seed, 'ecdsa')).resolves.toEqual({
+          walletType: WalletType.OnChain,
+          accountId: 'mtst1derived',
+          foundOnChain: false
+        });
+
+        mockGetAccountProof.mockRejectedValueOnce(
+          new Error('RPC error: grpc request failed for get_account_proof: account 0x0e3b not found at block 42')
+        );
+        await expect(client.prepareWalletSeedRecovery(WalletType.OnChain, seed, 'ecdsa')).resolves.toEqual({
+          walletType: WalletType.OnChain,
+          accountId: 'mtst1derived',
+          foundOnChain: false
+        });
+      });
+
+      it('OnChain classifies network errors as connectivity PublicError and unclassified errors as restoreAccountLookupFailed', async () => {
+        const { client, WalletType, PublicError, mockGetAccountProof, rpcFree, getMessage } =
+          await setupPrepareSeedRecovery();
+        const seed = new Uint8Array(32).fill(9);
+
+        mockGetAccountProof.mockRejectedValueOnce(new Error('Failed to fetch'));
+        await expect(client.prepareWalletSeedRecovery(WalletType.OnChain, seed, 'ecdsa')).rejects.toThrow(
+          /Could not reach the Miden network to look up your account.*Details: Failed to fetch/
+        );
+        expect(rpcFree).toHaveBeenCalledTimes(1);
+
+        mockGetAccountProof.mockRejectedValueOnce(new Error('unexpected deserialization mismatch'));
+        const err = await client.prepareWalletSeedRecovery(WalletType.OnChain, seed, 'ecdsa').catch((e: unknown) => e);
+        expect(err).toBeInstanceOf(PublicError);
+        expect((err as Error).message).toBe('restoreAccountLookupFailed:unexpected deserialization mismatch');
+        expect(getMessage).toHaveBeenCalledWith('restoreAccountLookupFailed', {
+          reason: 'unexpected deserialization mismatch'
+        });
+        expect(rpcFree).toHaveBeenCalledTimes(2);
+      });
+
+      it('rethrows WASM traps and kills without freeing trapped mockClient, proof, or rpc handles', async () => {
+        const {
+          client,
+          WalletType,
+          WasmClientPoisonedError,
+          mockAccountsCreate,
+          mockTerminate,
+          mockGetAccountProof,
+          proofFree,
+          rpcFree
+        } = await setupPrepareSeedRecovery();
+        const seed = new Uint8Array(32).fill(9);
+
+        const createTrap = new WebAssembly.RuntimeError('unreachable');
+        mockAccountsCreate.mockRejectedValueOnce(createTrap);
+        await expect(client.prepareWalletSeedRecovery(WalletType.OnChain, seed, 'ecdsa')).rejects.toBe(createTrap);
+        expect(mockTerminate).not.toHaveBeenCalled();
+
+        const poison = new WasmClientPoisonedError('watchdog', new Error('abandoned'));
+        mockAccountsCreate.mockRejectedValueOnce(new Error('wrapper', { cause: poison }));
+        await expect(client.prepareWalletSeedRecovery(WalletType.OnChain, seed, 'ecdsa')).rejects.toBe(poison);
+        expect(mockTerminate).not.toHaveBeenCalled();
+
+        const proofTrap = new WebAssembly.RuntimeError('memory access out of bounds');
+        mockGetAccountProof.mockRejectedValueOnce(proofTrap);
+        await expect(client.prepareWalletSeedRecovery(WalletType.OnChain, seed, 'ecdsa')).rejects.toBe(proofTrap);
+        expect(proofFree).not.toHaveBeenCalled();
+        expect(rpcFree).not.toHaveBeenCalled();
+      });
+    });
+
     it('refuses a pasted hot key against an operator of another network before any lookup', async () => {
       jest.doMock('lib/i18n', () => ({ getMessage: (key: string) => key }));
       const { adopt, lookupCalls, client } = await setupRecovery(undefined, { network: 'mainnet' });
@@ -3033,7 +4023,7 @@ describe('MidenClientInterface', () => {
         })
       }));
 
-      await expect(client.recoverGuardianAccountByHotKey('deadbeef', OZ_TESTNET)).rejects.toThrow(
+      await expect(client.prepareGuardianRecoveryByHotKey('deadbeef', OZ_TESTNET)).rejects.toThrow(
         'guardianOtherNetwork'
       );
       expect(lookupCalls.count).toBe(0);
@@ -3083,7 +4073,7 @@ describe('MidenClientInterface', () => {
 
       jest.useFakeTimers();
       try {
-        const pending = client.recoverGuardianAccountsBySeed(() => new Uint8Array(32), 'https://guardian.example');
+        const pending = client.prepareGuardianRecoveryBySeed(() => new Uint8Array(32), 'https://guardian.example');
         pending.catch(() => {});
         // Past the bound: one attempt, no retry (an abandoned attempt is never aborted).
         await jest.advanceTimersByTimeAsync(30_000 + 1_000);
@@ -3109,16 +4099,22 @@ describe('MidenClientInterface', () => {
     });
   });
 
-  describe('recoverGuardianAccountByHotKey', () => {
+  describe('prepareGuardianRecoveryByHotKey and adoptPreparedGuardianHotKeyRecovery', () => {
     // The pasted key's commitment as its toHex() returns it (0x-prefixed); the method
-    // normalizes it and each on-chain signer commitment before comparing.
+    // normalizes it before the membership check.
     const PASTED_COMMITMENT = '0xaabb';
 
-    // The lookup itself (recoverAndAdoptByKey) is spied on the instance rather than
-    // driven end to end (that path is already covered by the recoverGuardianAccountsBySeed
+    // The membership check compares like the real one: any slot, any case or prefix.
+    const membershipOf = (onChain: string[]) =>
+      jest.fn((_account: unknown, commitment: string) =>
+        onChain.some(entry => jest.requireActual('lib/secure-hot-key/commitment').sameCommitment(entry, commitment))
+      );
+
+    // The lookup itself (lookupServedStatesByKey) is spied on the instance rather than
+    // driven end to end (that path is already covered by the seed recovery
     // tests above); what's under test here is this method's own not-found throw and its
-    // adopt callback's two refusals, so only the key handling around them runs for real.
-    const setup = (getSignerDetailsFromAccount: jest.Mock = jest.fn()) => {
+    // verify callback's refusal, so only the key handling around them runs for real.
+    const setup = (hasSignerCommitment: jest.Mock = jest.fn()) => {
       const publicKey = {
         serialize: () => new Uint8Array([0, 0x11, 0x22]),
         toCommitment: () => ({ toHex: () => PASTED_COMMITMENT, free: jest.fn() }),
@@ -3130,30 +4126,39 @@ describe('MidenClientInterface', () => {
       jest.doMock('lib/i18n', () => ({ getMessage: jest.fn((key: string) => key) }));
       jest.doMock('../guardian/native-http');
       jest.doMock('../guardian/account', () => ({
-        getSignerDetailsFromAccount,
+        hasSignerCommitment,
         insertGuardianAccountMonotonically: jest.fn(),
         createGuardianAccount: jest.fn()
       }));
       jest.doMock('lib/miden/activity/connectivity-issues', () => ({ addConnectivityIssue: jest.fn() }));
     };
 
-    // recoverAndAdoptByKey's 3rd argument is the adopt callback under test; invoking it
+    // lookupServedStatesByKey's 3rd argument is the verify callback under test; invoking it
     // with a stub account exercises its accept path and two refusals without a real lookup.
-    const spyRecoverAndAdoptByKeyInvokingVerify = (client: unknown, stubAccount: unknown) =>
-      jest.spyOn(client as any, 'recoverAndAdoptByKey').mockImplementation(async (...args: unknown[]) => {
+    const spyLookupServedStatesByKeyInvokingVerify = (client: unknown, stubAccount: unknown) =>
+      jest.spyOn(client as any, 'lookupServedStatesByKey').mockImplementation(async (...args: unknown[]) => {
         const verify = args[2] as ((acc: unknown) => Promise<void>) | undefined;
         await verify?.(stubAccount);
-        return ['unreachable'];
+        return [
+          {
+            bytes: new Uint8Array(),
+            accountIdHex: '0x01',
+            accountId: 'unreachable',
+            nonce: 0n,
+            isNew: false,
+            commitment: 'feed'
+          }
+        ];
       });
 
-    it('rejects with GUARDIAN_ACCOUNT_NOT_FOUND and the localized no-account message when nothing was adopted', async () => {
+    it('rejects with GUARDIAN_ACCOUNT_NOT_FOUND and the localized no-account message when nothing was found', async () => {
       setup();
       const { MidenClientInterface } = await import('./miden-client-interface');
       const { GUARDIAN_ACCOUNT_NOT_FOUND, NoGuardianAccountsFoundError } = await import('./guardian-recovery-errors');
       const client = MidenClientInterface.fromClient(buildFakeMidenClient() as any, 'testnet');
-      jest.spyOn(client as any, 'recoverAndAdoptByKey').mockResolvedValue([]);
+      jest.spyOn(client as any, 'lookupServedStatesByKey').mockResolvedValue([]);
 
-      const rejection = client.recoverGuardianAccountByHotKey('deadbeef', 'https://guardian.example');
+      const rejection = client.prepareGuardianRecoveryByHotKey('deadbeef', 'https://guardian.example');
 
       await expect(rejection).rejects.toBeInstanceOf(NoGuardianAccountsFoundError);
       await expect(rejection).rejects.toMatchObject({
@@ -3167,9 +4172,9 @@ describe('MidenClientInterface', () => {
       setup();
       const { MidenClientInterface } = await import('./miden-client-interface');
       const client = MidenClientInterface.fromClient(buildFakeMidenClient() as any, 'testnet');
-      jest.spyOn(client as any, 'recoverAndAdoptByKey').mockRejectedValue(new Error('HTTP 404'));
+      jest.spyOn(client as any, 'lookupServedStatesByKey').mockRejectedValue(new Error('HTTP 404'));
 
-      await expect(client.recoverGuardianAccountByHotKey('deadbeef', 'https://guardian.example')).rejects.toThrow(
+      await expect(client.prepareGuardianRecoveryByHotKey('deadbeef', 'https://guardian.example')).rejects.toThrow(
         'HTTP 404'
       );
       expect(requireProbes().mockProbeVerdicts).toEqual([['https://guardian.example', false]]);
@@ -3178,36 +4183,33 @@ describe('MidenClientInterface', () => {
 
     it('resolves with the adopted account when the pasted key is the current hot key, in any case or prefix', async () => {
       const stubAccount = {};
-      const getSignerDetailsFromAccount = jest.fn().mockResolvedValueOnce({ commitment: 'AABB' });
-      setup(getSignerDetailsFromAccount);
+      const hasSignerCommitment = membershipOf(['AABB', 'ffff']);
+      setup(hasSignerCommitment);
       const { MidenClientInterface } = await import('./miden-client-interface');
       const client = MidenClientInterface.fromClient(buildFakeMidenClient() as any, 'testnet');
-      spyRecoverAndAdoptByKeyInvokingVerify(client, stubAccount);
+      spyLookupServedStatesByKeyInvokingVerify(client, stubAccount);
+      jest.spyOn(client as any, 'adoptServedStates').mockResolvedValueOnce(['unreachable']);
 
-      await expect(client.recoverGuardianAccountByHotKey('deadbeef', 'https://guardian.example')).resolves.toEqual([
+      const prepared = await client.prepareGuardianRecoveryByHotKey('deadbeef', 'https://guardian.example');
+      await expect(client.adoptPreparedGuardianHotKeyRecovery(prepared)).resolves.toEqual([
         { accountId: 'unreachable', hotPublicKey: '1122' }
       ]);
-      expect(getSignerDetailsFromAccount).toHaveBeenCalledTimes(1);
+      expect(hasSignerCommitment).toHaveBeenCalledWith(stubAccount, 'aabb');
       expect(requireProbes().mockProbeVerdicts).toEqual([['https://guardian.example', true]]);
     });
 
-    it('rejects with no code when the pasted key matches only the recovery (cold) key', async () => {
+    it('adopts the account when the pasted hot key sits at a later slot of the signer set', async () => {
       const stubAccount = {};
-      const getSignerDetailsFromAccount = jest
-        .fn()
-        .mockResolvedValueOnce({ commitment: 'ffff' })
-        .mockResolvedValueOnce({ commitment: 'AABB' });
-      setup(getSignerDetailsFromAccount);
+      setup(membershipOf(['ffff', 'eeee', '0xAABB']));
       const { MidenClientInterface } = await import('./miden-client-interface');
       const client = MidenClientInterface.fromClient(buildFakeMidenClient() as any, 'testnet');
-      spyRecoverAndAdoptByKeyInvokingVerify(client, stubAccount);
+      spyLookupServedStatesByKeyInvokingVerify(client, stubAccount);
+      jest.spyOn(client as any, 'adoptServedStates').mockResolvedValueOnce(['unreachable']);
 
-      const rejection = client.recoverGuardianAccountByHotKey('deadbeef', 'https://guardian.example');
-
-      await expect(rejection).rejects.toMatchObject({ message: 'importHotKeyIsRecoveryKey' });
-      await expect(rejection).rejects.not.toHaveProperty('code');
-      expect(getSignerDetailsFromAccount).toHaveBeenNthCalledWith(1, stubAccount, false);
-      expect(getSignerDetailsFromAccount).toHaveBeenNthCalledWith(2, stubAccount, true);
+      const prepared = await client.prepareGuardianRecoveryByHotKey('deadbeef', 'https://guardian.example');
+      await expect(client.adoptPreparedGuardianHotKeyRecovery(prepared)).resolves.toEqual([
+        { accountId: 'unreachable', hotPublicKey: '1122' }
+      ]);
     });
 
     it.each([
@@ -3235,9 +4237,9 @@ describe('MidenClientInterface', () => {
         }));
         const { MidenClientInterface } = await import('./miden-client-interface');
         const client = MidenClientInterface.fromClient(buildFakeMidenClient() as any, 'testnet');
-        const lookup = jest.spyOn(client as any, 'recoverAndAdoptByKey');
+        const lookup = jest.spyOn(client as any, 'lookupServedStatesByKey');
 
-        await expect(client.recoverGuardianAccountByHotKey('deadbeef', 'https://guardian.example')).rejects.toBe(trap);
+        await expect(client.prepareGuardianRecoveryByHotKey('deadbeef', 'https://guardian.example')).rejects.toBe(trap);
         expect(frees.commitment).not.toHaveBeenCalled();
         expect(frees.publicKey).not.toHaveBeenCalled();
         expect(frees.secretKey).not.toHaveBeenCalled();
@@ -3265,25 +4267,21 @@ describe('MidenClientInterface', () => {
       const { MidenClientInterface } = await import('./miden-client-interface');
       const client = MidenClientInterface.fromClient(buildFakeMidenClient() as any, 'testnet');
 
-      await expect(client.recoverGuardianAccountByHotKey('deadbeef', 'https://guardian.example')).rejects.toThrow(
+      await expect(client.prepareGuardianRecoveryByHotKey('deadbeef', 'https://guardian.example')).rejects.toThrow(
         'not a commitment'
       );
       expect(frees.commitment).toHaveBeenCalledTimes(1);
       expect(frees.publicKey).toHaveBeenCalledTimes(1);
     });
 
-    it('rejects with no code when the pasted key matches neither the hot nor the recovery key', async () => {
+    it('rejects with no code when no slot of the signer set holds the pasted key', async () => {
       const stubAccount = {};
-      const getSignerDetailsFromAccount = jest
-        .fn()
-        .mockResolvedValueOnce({ commitment: 'ffff' })
-        .mockResolvedValueOnce({ commitment: 'eeee' });
-      setup(getSignerDetailsFromAccount);
+      setup(membershipOf(['ffff', 'eeee']));
       const { MidenClientInterface } = await import('./miden-client-interface');
       const client = MidenClientInterface.fromClient(buildFakeMidenClient() as any, 'testnet');
-      spyRecoverAndAdoptByKeyInvokingVerify(client, stubAccount);
+      spyLookupServedStatesByKeyInvokingVerify(client, stubAccount);
 
-      const rejection = client.recoverGuardianAccountByHotKey('deadbeef', 'https://guardian.example');
+      const rejection = client.prepareGuardianRecoveryByHotKey('deadbeef', 'https://guardian.example');
 
       await expect(rejection).rejects.toMatchObject({ message: 'importHotKeyNotActive' });
       await expect(rejection).rejects.not.toHaveProperty('code');
@@ -3716,7 +4714,10 @@ describe('MidenClientInterface', () => {
       client = await stagedClient(staged.executeRequest);
       const { WasmClientPoisonedError } = await import('./wasm-client-poison');
 
-      await expect(client.swapTransaction(swapTx as any)).rejects.toBeInstanceOf(WasmClientPoisonedError);
+      const poisonErr = await client.swapTransaction(swapTx as any).catch((err: unknown) => err);
+      expect(poisonErr).toBeInstanceOf(WasmClientPoisonedError);
+      const { isLockEvictedError } = await import('./sdk-error-code');
+      expect(isLockEvictedError(poisonErr)).toBe(true);
 
       expect(staged.prove).toHaveBeenCalledTimes(1);
       expect(staged.submit).not.toHaveBeenCalled();
@@ -3807,6 +4808,81 @@ describe('MidenClientInterface', () => {
       expect(staged.submit).not.toHaveBeenCalled();
     });
 
+    // The solver gets a private order only from its note bytes, so a private order whose bytes cannot be read, or can
+    // never be posted, is refused before the execute.
+    const unreadableOrderNote = () => ({
+      ...builtOrderNote(),
+      serialize: () => {
+        throw new Error('note cannot serialize');
+      }
+    });
+    const orderNoteOfSize = (size: number) => ({ ...builtOrderNote(), serialize: () => new Uint8Array(size) });
+
+    it.each([
+      ['whose order note cannot be read', unreadableOrderNote],
+      ['whose order note is longer than the solver accepts', () => orderNoteOfSize(4097)]
+    ])('a private swap %s is refused before the execute', async (_label, orderNote) => {
+      const staged = stagedExecuteRequest();
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+      const client = await swapClientWithBuiltRequest(
+        staged.executeRequest,
+        jest.fn(() => [orderNote()])
+      );
+      const { hasErrorBeforeSubmit } = await import('./sdk-error-code');
+
+      let rejection: unknown;
+      try {
+        rejection = await client
+          .swapTransaction({ ...swapTx, noteType: 'private' } as any)
+          .catch((caught: unknown) => caught);
+      } finally {
+        warn.mockRestore();
+      }
+      expect(staged.executeRequest).not.toHaveBeenCalled();
+      expect(staged.submit).not.toHaveBeenCalled();
+      expect(rejection).toBeInstanceOf(Error);
+      expect(hasErrorBeforeSubmit(rejection)).toBe(true);
+    });
+
+    // The refusal recurs on every build, so a delegated attempt must not fall back to a local prover and build again.
+    it('a delegated private swap whose order note cannot be read builds once and does not fall back', async () => {
+      const staged = stagedExecuteRequest();
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+      const ownNotes = jest.fn(() => [unreadableOrderNote()]);
+      const client = await swapClientWithBuiltRequest(staged.executeRequest, ownNotes);
+      const { hasErrorBeforeSubmit } = await import('./sdk-error-code');
+
+      let rejection: unknown;
+      try {
+        rejection = await client
+          .swapTransaction({ ...swapTx, noteType: 'private', delegateTransaction: true } as any)
+          .catch((caught: unknown) => caught);
+      } finally {
+        warn.mockRestore();
+      }
+      expect(ownNotes).toHaveBeenCalledTimes(1);
+      expect(staged.executeRequest).not.toHaveBeenCalled();
+      expect(hasErrorBeforeSubmit(rejection)).toBe(true);
+    });
+
+    it('a public swap whose order note cannot be read still executes', async () => {
+      const staged = stagedExecuteRequest();
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+      const client = await swapClientWithBuiltRequest(
+        staged.executeRequest,
+        jest.fn(() => [unreadableOrderNote()])
+      );
+
+      try {
+        await client.swapTransaction({ ...swapTx, noteType: 'public' } as any);
+      } finally {
+        warn.mockRestore();
+      }
+
+      expect(staged.executeRequest).toHaveBeenCalledTimes(1);
+      expect(staged.submit).toHaveBeenCalledTimes(1);
+    });
+
     // A single-key swap saves no request, so the attempt's stamp is where a landing without the result finds its order.
     it('a swap stamps submitting with the order its built request names, before it submits', async () => {
       const staged = stagedExecuteRequest();
@@ -3821,7 +4897,8 @@ describe('MidenClientInterface', () => {
       jest.dontMock('./miden-client');
       const client = await swapClientWithBuiltRequest(
         staged.executeRequest,
-        jest.fn(() => [builtOrderNote()])
+        // A single-key order's note reaches the row only through this stamp, and the solver post reads only the row.
+        jest.fn(() => [{ ...builtOrderNote(), serialize: () => new Uint8Array([1, 2, 3]) }])
       );
       const { withWasmClientLock } = await import('./miden-client');
 
@@ -3831,7 +4908,8 @@ describe('MidenClientInterface', () => {
         evidence: expect.objectContaining({
           transactionId: 'tx-hex',
           orderId: '42',
-          orderNoteId: BUILT_ORDER_NOTE.toLowerCase()
+          orderNoteId: BUILT_ORDER_NOTE.toLowerCase(),
+          orderNoteB64: 'AQID'
         })
       });
       expect(calls.indexOf('stamp:submitting')).toBeLessThan(calls.indexOf('submit'));
@@ -4076,10 +5154,63 @@ describe('MidenClientInterface', () => {
 
       const { MidenClientInterface } = await import('./miden-client-interface');
       const client = MidenClientInterface.fromClient(fakeMidenClient as any, 'testnet');
-      client.free();
 
-      await expect(
-        client.sendTransaction({
+      const err = await client
+        .sendTransaction(
+          {
+            accountId: 'sender',
+            secondaryAccountId: 'recip',
+            faucetId: 'faucet',
+            noteType: 'public' as any,
+            amount: BigInt(100),
+            extraInputs: {}
+          } as any,
+          async stage => {
+            if (stage === 'proving') client.free();
+          }
+        )
+        .catch((caught: unknown) => caught);
+
+      expect(err).toMatchObject({ name: 'WasmClientPoisonedError' });
+      const { isLockEvictedError } = await import('./sdk-error-code');
+      expect(isLockEvictedError(err)).toBe(true);
+
+      expect(stubs.proveViaOffscreen).toHaveBeenCalledTimes(1);
+      expect(yieldMock).not.toHaveBeenCalled();
+      expect(inner.submitProvenTransaction).not.toHaveBeenCalled();
+      expect(inner.applyTransaction).not.toHaveBeenCalled();
+    });
+
+    it('marks offscreen submit inner-client acquisition eviction as lock-evicted (#2325)', async () => {
+      const fakeWasm = buildWasmStub();
+      const inner = {
+        executeTransaction: jest.fn(async () => fakeTransactionResult),
+        submitProvenTransaction: jest.fn(async () => 100),
+        applyTransaction: jest.fn(async () => undefined),
+        getAccount: jest.fn(async () => undefined)
+      };
+      buildOffscreenStubs();
+      const fakeMidenClient = buildClientWithInner(inner, fakeWasm);
+      let client!: MidenClientInterfaceType;
+      let innerCalls = 0;
+      (fakeMidenClient as any)._withInnerWebClient = async (fn: any) => {
+        innerCalls += 1;
+        if (innerCalls === 2) client.markPoisoned();
+        return fn(inner);
+      };
+      jest.doMock('@miden-sdk/miden-sdk/lazy', () => ({
+        ...fakeWasm,
+        TransactionProver: { newLocalProver: jest.fn(() => ({ serialize: () => 'local' })) },
+        TransactionRequest: { deserialize: jest.fn(() => ({})) },
+        getWasmOrThrow: async () => fakeWasm
+      }));
+
+      const { MidenClientInterface } = await import('./miden-client-interface');
+      const { isLockEvictedError } = await import('./sdk-error-code');
+      client = MidenClientInterface.fromClient(fakeMidenClient as any, 'testnet');
+
+      const err = await client
+        .sendTransaction({
           accountId: 'sender',
           secondaryAccountId: 'recip',
           faucetId: 'faucet',
@@ -4087,10 +5218,11 @@ describe('MidenClientInterface', () => {
           amount: BigInt(100),
           extraInputs: {}
         } as any)
-      ).rejects.toMatchObject({ name: 'WasmClientPoisonedError' });
+        .catch((caught: unknown) => caught);
 
-      expect(stubs.proveViaOffscreen).toHaveBeenCalledTimes(1);
-      expect(yieldMock).not.toHaveBeenCalled();
+      expect(innerCalls).toBe(2);
+      expect((err as Error & { cause?: Error }).cause?.message).toContain('while acquiring offscreen submit client');
+      expect(isLockEvictedError(err)).toBe(true);
       expect(inner.submitProvenTransaction).not.toHaveBeenCalled();
     });
 
@@ -4315,6 +5447,83 @@ describe('MidenClientInterface', () => {
       expect(inner.submitProvenTransaction).toHaveBeenCalledTimes(1);
     });
 
+    it('newTransaction offscreen path: refuses before proving when ignoresInvalidInputNotes drops every input note', async () => {
+      const fakeWasm = buildWasmStub();
+      const freeNotes = jest.fn();
+      const freeExecuted = jest.fn();
+      const inner = {
+        executeTransaction: jest.fn(async () => ({
+          ...fakeTransactionResult,
+          executedTransaction: () => ({
+            inputNotes: () => ({ isEmpty: () => true, free: freeNotes }),
+            free: freeExecuted
+          })
+        })),
+        submitProvenTransaction: jest.fn(async () => 100),
+        applyTransaction: jest.fn(async () => undefined)
+      };
+      const stubs = buildOffscreenStubs({});
+      const fakeMidenClient = buildClientWithInner(inner, fakeWasm);
+      jest.doMock('@miden-sdk/miden-sdk/lazy', () => ({
+        ...fakeWasm,
+        TransactionProver: { newLocalProver: jest.fn(() => ({ serialize: () => 'local' })) },
+        TransactionRequest: {
+          deserialize: jest.fn(() => ({
+            ignoresInvalidInputNotes: () => true,
+            expectedOutputOwnNotes: () => []
+          }))
+        },
+        getWasmOrThrow: async () => fakeWasm
+      }));
+
+      const { MidenClientInterface } = await import('./miden-client-interface');
+      const client = MidenClientInterface.fromClient(fakeMidenClient as any, 'testnet');
+
+      await expect(client.newTransaction('mtst1acc', new Uint8Array([0xde, 0xad]))).rejects.toMatchObject({
+        name: 'EmptyIgnoredInputNotesError'
+      });
+
+      expect(stubs.proveViaOffscreen).not.toHaveBeenCalled();
+      expect(inner.submitProvenTransaction).not.toHaveBeenCalled();
+      expect(freeNotes).toHaveBeenCalledTimes(1);
+      expect(freeExecuted).toHaveBeenCalledTimes(1);
+    });
+
+    it('newTransaction offscreen path: rejects with WasmClientPoisonedError when evicted during executeTransaction before checking ignored input notes', async () => {
+      const fakeWasm = buildWasmStub();
+      const ignoresInvalidInputNotes = jest.fn(() => true);
+      const executedTransaction = jest.fn();
+      let client!: MidenClientInterfaceType;
+      const inner = {
+        executeTransaction: jest.fn(async () => {
+          client.markPoisoned();
+          return { ...fakeTransactionResult, executedTransaction };
+        }),
+        submitProvenTransaction: jest.fn(async () => 100),
+        applyTransaction: jest.fn(async () => undefined)
+      };
+      const stubs = buildOffscreenStubs({});
+      const fakeMidenClient = buildClientWithInner(inner, fakeWasm);
+      jest.doMock('@miden-sdk/miden-sdk/lazy', () => ({
+        ...fakeWasm,
+        TransactionProver: { newLocalProver: jest.fn(() => ({ serialize: () => 'local' })) },
+        TransactionRequest: { deserialize: jest.fn(() => ({ ignoresInvalidInputNotes })) },
+        getWasmOrThrow: async () => fakeWasm
+      }));
+
+      const { MidenClientInterface } = await import('./miden-client-interface');
+      client = MidenClientInterface.fromClient(fakeMidenClient as any, 'testnet');
+
+      await expect(client.newTransaction('mtst1acc', new Uint8Array([0xde, 0xad]))).rejects.toMatchObject({
+        name: 'WasmClientPoisonedError'
+      });
+
+      expect(inner.executeTransaction).toHaveBeenCalledTimes(1);
+      expect(ignoresInvalidInputNotes).not.toHaveBeenCalled();
+      expect(executedTransaction).not.toHaveBeenCalled();
+      expect(stubs.proveViaOffscreen).not.toHaveBeenCalled();
+    });
+
     it('rethrows a trap from the prover descriptor instead of proving on the trapped client', async () => {
       const trap = new WebAssembly.RuntimeError('unreachable');
       const fakeWasm = buildWasmStub();
@@ -4424,6 +5633,37 @@ describe('MidenClientInterface', () => {
   });
 
   describe('importNoteBytes', () => {
+    const retainIncomingNotes = jest.fn<Promise<void>, [{ notes: Uint8Array[] }, string, string?]>();
+    const quarantineNoteDetailsCommitments = jest.fn<Promise<void>, [Array<{ commitment: string; noteId?: string }>]>();
+    const getEffectiveRpcUrl = jest.fn(() => 'rpc-local');
+    const detailsFile = () => ({
+      noteType: () => 'NoteDetails',
+      noteId: () => undefined,
+      detailsCommitment: () => '0xdetails',
+      serialize: jest.fn(() => Uint8Array.of(3, 4)),
+      free: jest.fn()
+    });
+
+    beforeEach(() => {
+      retainIncomingNotes.mockReset().mockResolvedValue(undefined);
+      quarantineNoteDetailsCommitments.mockReset().mockResolvedValue(undefined);
+      getEffectiveRpcUrl.mockReturnValue('rpc-local');
+      jest.dontMock('./miden-client');
+      jest.doMock('./storage-recovery-bridge', () => ({
+        ...jest.requireActual('./storage-recovery-bridge'),
+        retainIncomingNotes
+      }));
+      jest.doMock('../note-quarantine', () => ({
+        ...jest.requireActual('../note-quarantine'),
+        quarantineNoteDetailsCommitments
+      }));
+    });
+
+    afterEach(() => {
+      jest.dontMock('./storage-recovery-bridge');
+      jest.dontMock('../note-quarantine');
+    });
+
     // Builds a MidenClientInterface with the SDK's note (de)serialization mocked,
     // so we can drive importNoteBytes down each branch. Mirrors the doMock scaffold
     // used by the smoke test above.
@@ -4441,6 +5681,7 @@ describe('MidenClientInterface', () => {
       const fromExpectedNote =
         sdk.fromExpectedNote ??
         jest.fn((details: any, tag: any, afterBlockNum: number) => ({
+          ...detailsFile(),
           kind: 'from-details',
           details,
           tag,
@@ -4466,7 +5707,7 @@ describe('MidenClientInterface', () => {
       }));
       jest.doMock('lib/miden-chain/effective-endpoints', () => ({
         getEffectiveNetworkName: () => 'localnet',
-        getEffectiveRpcUrl: () => 'rpc-local',
+        getEffectiveRpcUrl,
         getEffectiveProverUrl: () => undefined,
         getEffectiveNoteTransportUrl: () => undefined,
         getEffectiveFeeFaucetId: () => '0xfee'
@@ -4492,23 +5733,75 @@ describe('MidenClientInterface', () => {
       }));
 
       const { MidenClientInterface } = await import('./miden-client-interface');
+      const { withWasmClientLock } = await import('./miden-client');
       const client = await MidenClientInterface.create({
         seed: new Uint8Array([1, 2, 3]),
         insertKeyCallback: jest.fn()
       });
-      return { client, importMock, fromExpectedNote, NoteDetailsCtor };
+      const importBytes = (bytes: Uint8Array, options?: { quarantinedSimulation?: boolean; opId?: string }) =>
+        withWasmClientLock(hold => client.importNoteBytes(bytes, hold, options));
+      return { client, importBytes, importMock, fromExpectedNote, NoteDetailsCtor, withWasmClientLock };
     }
 
     it('imports serialized NoteFile bytes directly without touching the Note fallback', async () => {
-      const noteFileDeserialize = jest.fn(() => ({ kind: 'notefile' }));
+      const noteFile = detailsFile();
+      const noteFileDeserialize = jest.fn(() => noteFile);
       const noteDeserialize = jest.fn();
-      const { client, importMock } = await setup({ noteFileDeserialize, noteDeserialize });
+      const { importBytes, importMock } = await setup({ noteFileDeserialize, noteDeserialize });
 
-      await client.importNoteBytes(new Uint8Array([1, 2]), NO_HOLD);
+      await expect(importBytes(Uint8Array.of(1, 2))).resolves.toBe('note');
 
       expect(noteFileDeserialize).toHaveBeenCalled();
       expect(noteDeserialize).not.toHaveBeenCalled();
-      expect(importMock).toHaveBeenCalledWith({ kind: 'notefile' });
+      expect(retainIncomingNotes).toHaveBeenCalledWith({ notes: [Uint8Array.of(3, 4)] }, 'rpc-local', undefined);
+      expect(importMock).toHaveBeenCalledWith(noteFile);
+      expect(noteFile.free).toHaveBeenCalledTimes(1);
+    });
+
+    it('rejects explicit note import when recovery journaling fails and frees the borrowed NoteFile', async () => {
+      const { WalletStorageUnavailableError } = await import('../storage-health');
+      const journalError = new WalletStorageUnavailableError();
+      const noteFile = detailsFile();
+      retainIncomingNotes.mockRejectedValueOnce(journalError);
+      const { importBytes, importMock } = await setup({
+        noteFileDeserialize: jest.fn(() => noteFile),
+        noteDeserialize: jest.fn()
+      });
+
+      await expect(importBytes(Uint8Array.of(1, 2))).rejects.toBe(journalError);
+      expect(importMock).not.toHaveBeenCalled();
+      expect(noteFile.free).toHaveBeenCalledTimes(1);
+    });
+
+    it('classifies an ordinary recovery journal write failure as wallet storage unavailable', async () => {
+      const { WalletStorageUnavailableError } = await import('../storage-health');
+      const journalError = new Error('synthetic recovery journal write failed');
+      const noteFile = detailsFile();
+      retainIncomingNotes.mockRejectedValueOnce(journalError);
+      const { importBytes, importMock } = await setup({
+        noteFileDeserialize: jest.fn(() => noteFile),
+        noteDeserialize: jest.fn()
+      });
+
+      const result = importBytes(Uint8Array.of(1, 2));
+      await expect(result).rejects.toBeInstanceOf(WalletStorageUnavailableError);
+      await expect(result).rejects.toMatchObject({ cause: journalError });
+      expect(importMock).not.toHaveBeenCalled();
+      expect(noteFile.free).toHaveBeenCalledTimes(1);
+    });
+
+    it('quarantines simulation note commitment without journaling it', async () => {
+      const noteFile = detailsFile();
+      const { importBytes, importMock } = await setup({
+        noteFileDeserialize: jest.fn(() => noteFile),
+        noteDeserialize: jest.fn()
+      });
+
+      await expect(importBytes(Uint8Array.of(1, 2), { quarantinedSimulation: true })).resolves.toBe('note');
+      expect(retainIncomingNotes).not.toHaveBeenCalled();
+      expect(quarantineNoteDetailsCommitments).toHaveBeenCalledWith([{ commitment: '0xdetails', noteId: undefined }]);
+      expect(importMock).toHaveBeenCalledWith(noteFile);
+      expect(noteFile.free).toHaveBeenCalledTimes(1);
     });
 
     it('wraps a serialized Note (e.g. note.serialize()) into a NoteFile and imports it', async () => {
@@ -4521,14 +5814,19 @@ describe('MidenClientInterface', () => {
         metadata: jest.fn(() => ({ tag: () => 'note-tag-1241513984' }))
       };
       const noteDeserialize = jest.fn(() => fakeNote);
-      const fromExpectedNote = jest.fn((details: any, tag: any) => ({ kind: 'wrapped', details, tag }));
-      const { client, importMock, NoteDetailsCtor } = await setup({
+      const fromExpectedNote = jest.fn((details: any, tag: any) => ({
+        ...detailsFile(),
+        kind: 'wrapped',
+        details,
+        tag
+      }));
+      const { importBytes, importMock, NoteDetailsCtor } = await setup({
         noteFileDeserialize,
         noteDeserialize,
         fromExpectedNote
       });
 
-      await client.importNoteBytes(new Uint8Array([9, 9, 9]), NO_HOLD);
+      await importBytes(new Uint8Array([9, 9, 9]));
 
       expect(noteDeserialize).toHaveBeenCalled();
       // NoteDetails built from the note's assets + recipient, then wrapped.
@@ -4557,9 +5855,9 @@ describe('MidenClientInterface', () => {
         recipient: jest.fn(() => 'note-recipient'),
         metadata
       }));
-      const { client, importMock, fromExpectedNote } = await setup({ noteFileDeserialize, noteDeserialize });
+      const { importBytes, importMock, fromExpectedNote } = await setup({ noteFileDeserialize, noteDeserialize });
 
-      await client.importNoteBytes(new Uint8Array([9, 9, 9]), NO_HOLD);
+      await importBytes(new Uint8Array([9, 9, 9]));
 
       expect(metadata).toHaveBeenCalled();
       const [, tagArg, afterBlockArg] = fromExpectedNote.mock.calls[0]!;
@@ -4576,9 +5874,9 @@ describe('MidenClientInterface', () => {
       const noteDeserialize = jest.fn(() => {
         throw new Error('note deserialization failed');
       });
-      const { client, importMock } = await setup({ noteFileDeserialize, noteDeserialize });
+      const { importBytes, importMock } = await setup({ noteFileDeserialize, noteDeserialize });
 
-      await expect(client.importNoteBytes(new Uint8Array([0]), NO_HOLD)).rejects.toThrow(
+      await expect(importBytes(new Uint8Array([0]))).rejects.toThrow(
         /neither a serialized NoteFile nor a serialized Note/
       );
       expect(importMock).not.toHaveBeenCalled();
@@ -4594,9 +5892,9 @@ describe('MidenClientInterface', () => {
       };
       const noteFileDeserialize = jest.fn(() => reject('raw-notefile-failure'));
       const noteDeserialize = jest.fn(() => reject('raw-note-failure'));
-      const { client, importMock } = await setup({ noteFileDeserialize, noteDeserialize });
+      const { importBytes, importMock } = await setup({ noteFileDeserialize, noteDeserialize });
 
-      await expect(client.importNoteBytes(new Uint8Array([0]), NO_HOLD)).rejects.toThrow(
+      await expect(importBytes(new Uint8Array([0]))).rejects.toThrow(
         /NoteFile parse error: raw-notefile-failure; Note parse error: raw-note-failure/
       );
       expect(importMock).not.toHaveBeenCalled();
@@ -4655,7 +5953,7 @@ describe('MidenClientInterface', () => {
       markConnectivityIssue: jest.fn(),
       clearConnectivityIssue: jest.fn()
     }));
-    const { MidenClientInterface } = await import('./miden-client-interface');
+    const { MidenClientInterface, useSdkRecoveryStore } = await import('./miden-client-interface');
     const { bumpWasmClientGeneration } = await import('./wasm-client-poison');
     const makeClient = (
       getSyncHeight: jest.Mock = jest.fn(async () => 10),
@@ -4665,7 +5963,7 @@ describe('MidenClientInterface', () => {
         buildFakeMidenClient({ getSyncHeight, ...overrides }),
         'testnet'
       ]);
-    return { makeClient, bumpWasmClientGeneration, clock, log: logSpy, warn };
+    return { makeClient, bumpWasmClientGeneration, useSdkRecoveryStore, clock, log: logSpy, warn };
   }
   const emptyReader = () => ({ getConsumableNotes: jest.fn(async () => []) });
   // Miden 0.17 P2IDE storage: [reclaimer.suffix, reclaimer.prefix, target.suffix, target.prefix, reclaim, timelock].
@@ -4759,6 +6057,26 @@ describe('MidenClientInterface', () => {
       undefined,
       '0xfee'
     );
+  });
+
+  it('rebuilds the reader on the recovery store without terminating the old reader', async () => {
+    let storeName: string | undefined = 'MidenClientDB_mcst';
+    const pinSdkRecoveryStore = jest.fn(() => {
+      storeName = undefined;
+    });
+    readerDoMock('./store-name', () => ({ sdkStoreNameFor: async () => storeName, pinSdkRecoveryStore }));
+    const original = { ...emptyReader(), terminate: jest.fn() };
+    const createClient = jest.fn(async (..._args: unknown[]) => emptyReader()).mockResolvedValueOnce(original);
+    const { makeClient, useSdkRecoveryStore } = await importWithReader(createClient);
+    await makeClient().getConsumableNotes('mtst1account');
+
+    useSdkRecoveryStore('https://rpc.example', false);
+    await makeClient().getConsumableNotes('mtst1account');
+
+    expect(pinSdkRecoveryStore).toHaveBeenCalledWith('https://rpc.example', false);
+    expect(createClient).toHaveBeenCalledTimes(2);
+    expect(createClient.mock.calls.map(args => args[3])).toEqual(['MidenClientDB_mcst', undefined]);
+    expect(original.terminate).not.toHaveBeenCalled();
   });
 
   // The SDK's static P2IDE check reads an absent reclaim height as 0 and answers the reclaimer (usually the sender)
@@ -5417,6 +6735,160 @@ describe('MidenClientInterface', () => {
     expect(jest.isMockFunction(performance.now)).toBe(false);
     expect(jest.isMockFunction(Math.random)).toBe(false);
     expect(jest.isMockFunction(console.warn)).toBe(false);
+  });
+
+  it('buildClaimPacketCreateRequest reads sync height and delegates to buildCreateRedPacketRequest', async () => {
+    const buildCreate = jest.fn(async (params: any) => ({
+      requestBytes: new Uint8Array([9, 8, 7]),
+      approvedOutputNoteIds: ['0xn0'],
+      packetRecord: {
+        packId: 'pack-iface',
+        createdAtBlock: params.createdAtBlock,
+        reclaimHeight: params.reclaimHeight
+      },
+      secretBundle: { packId: 'pack-iface' },
+      shareUrls: ['https://bread.miden.xyz/claim#v=1&p=iface']
+    }));
+
+    await jest.isolateModulesAsync(async () => {
+      jest.doMock('lib/miden/claim-links/lifecycle', () => ({
+        buildConsumeClaimRequestFromLink: jest.fn(),
+        buildCreateRedPacketRequest: buildCreate
+      }));
+      const { MidenClientInterface } = await import('./miden-client-interface');
+      const fake = buildFakeMidenClient({ getSyncHeight: jest.fn(async () => 400) });
+      const client = await MidenClientInterface.fromClient(fake as any, 'testnet');
+      const res = await client.buildClaimPacketCreateRequest({
+        accountId: 'acc-1',
+        faucetId: '0xf1',
+        totalAmount: '500',
+        feeDustFaucetId: '0xdust',
+        feeDustPerSlot: '250',
+        slotCount: 2,
+        distribution: 'equal',
+        mode: 'group',
+        network: 'testnet',
+        blocksUntilExpiry: 120
+      });
+      expect(res.requestBytes).toEqual(new Uint8Array([9, 8, 7]));
+      expect(buildCreate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          createdAtBlock: 400,
+          reclaimHeight: 520,
+          totalAmount: 500n,
+          feeDustPerSlot: 250n
+        })
+      );
+      expect(buildCreate.mock.calls[0]?.[0]).not.toHaveProperty('baseUrl');
+    });
+  });
+
+  it('buildClaimPacketConsumeRequest frees temporary RpcClient on failure and rethrows WASM traps from notes.get', async () => {
+    const freeRpc = jest.fn();
+    await jest.isolateModulesAsync(async () => {
+      jest.doMock('@miden-sdk/miden-sdk/lazy', () => ({
+        ...jest.requireActual('@miden-sdk/miden-sdk/lazy'),
+        RpcClient: jest.fn(() => ({ free: freeRpc })),
+        Endpoint: jest.fn((url: string) => ({ url }))
+      }));
+      jest.doMock('lib/miden/claim-links/transport', () => ({
+        reconstructPacketSlotForReclaim: jest.fn(async () => ({ noteId: '0xn0' })),
+        importReconstructedPacketNote: jest.fn(async () => {
+          throw new Error('rpc import failed');
+        })
+      }));
+      jest.doMock('lib/miden/claim-links/lifecycle', () => ({
+        buildConsumeClaimRequestFromLink: jest.fn(),
+        buildCreateRedPacketRequest: jest.fn()
+      }));
+
+      const { MidenClientInterface } = await import('./miden-client-interface');
+      const fake = buildFakeMidenClient({
+        notes: { get: jest.fn(async () => null) }
+      });
+      const client = await MidenClientInterface.fromClient(fake as any, 'testnet');
+      await expect(
+        client.buildClaimPacketConsumeRequest(
+          'acc-1',
+          [
+            {
+              packId: 'p1',
+              slotIndex: 0,
+              noteId: '0xn0',
+              faucetId: '0xf1',
+              amount: '10',
+              senderAccountId: '0xs1',
+              serialHex: '0x01',
+              digestHex: '0x02',
+              tag: 1,
+              createdAtBlock: 10,
+              reclaimHeight: 100
+            }
+          ],
+          new Uint8Array(32).fill(1)
+        )
+      ).rejects.toThrow('rpc import failed');
+      expect(freeRpc).toHaveBeenCalledTimes(1);
+
+      const trapClient = await MidenClientInterface.fromClient(
+        buildFakeMidenClient({
+          notes: {
+            get: jest.fn(async () => {
+              throw new WebAssembly.RuntimeError('unreachable');
+            })
+          }
+        }) as any,
+        'testnet'
+      );
+      await expect(
+        trapClient.buildClaimPacketConsumeRequest(
+          'acc-1',
+          [
+            {
+              packId: 'p1',
+              slotIndex: 0,
+              noteId: '0xn0',
+              faucetId: '0xf1',
+              amount: '10',
+              senderAccountId: '0xs1',
+              serialHex: '0x01',
+              digestHex: '0x02',
+              tag: 1,
+              createdAtBlock: 10,
+              reclaimHeight: 100
+            }
+          ],
+          new Uint8Array(32).fill(1)
+        )
+      ).rejects.toThrow(WebAssembly.RuntimeError);
+      expect(freeRpc).toHaveBeenCalledTimes(2);
+
+      freeRpc.mockImplementationOnce(() => {
+        throw new Error('rpc free trap');
+      });
+      await expect(
+        trapClient.buildClaimPacketConsumeRequest(
+          'acc-1',
+          [
+            {
+              packId: 'p1',
+              slotIndex: 0,
+              noteId: '0xn0',
+              faucetId: '0xf1',
+              amount: '10',
+              senderAccountId: '0xs1',
+              serialHex: '0x01',
+              digestHex: '0x02',
+              tag: 1,
+              createdAtBlock: 10,
+              reclaimHeight: 100
+            }
+          ],
+          new Uint8Array(32).fill(1)
+        )
+      ).rejects.toThrow(WebAssembly.RuntimeError);
+      expect(freeRpc).toHaveBeenCalledTimes(3);
+    });
   });
 });
 

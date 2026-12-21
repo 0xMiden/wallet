@@ -44,9 +44,9 @@ const sentEvents = (): TelemetryEvent[] =>
 const eventAt = (index: number): FlowStartedEvent | FlowEndedEvent => {
   const event = sentEvents()[index];
   if (event === undefined) throw new Error(`expected a telemetry event at index ${index}`);
-  // `beginFlow` only ever emits the two flow phases; a `settled` event here
-  // would mean the operation reporter had been wired into this path by mistake.
-  if (event.phase === 'settled') throw new Error(`expected a flow event at index ${index}, got a settled operation`);
+  if (event.phase !== 'started' && event.phase !== 'ended') {
+    throw new Error(`expected a flow event at index ${index}, got a ${event.phase} event`);
+  }
   return event;
 };
 
@@ -92,7 +92,10 @@ describe('beginFlow', () => {
   });
 
   it('pairs started and ended by flowId', () => {
-    beginFlow('send').complete();
+    const flow = beginFlow('send');
+    flow.complete();
+    expect(flow.flowId).toBe(eventAt(0).flowId);
+    expect(flow.runId).toBe(eventAt(0).runId);
     expect(eventAt(0).flowId).toBe(eventAt(1).flowId);
     expect(eventAt(0).flowId.length).toBeGreaterThan(0);
   });
@@ -351,9 +354,52 @@ describe('classifyError', () => {
     ['Restored from a backup \u2014 delivery could not be verified.', 'unknown'],
     ['Restored from a backup - this withdrawal could not be verified.', 'unknown'],
     ['Wallet has no accounts an encrypted file can restore', 'unknown'],
-    ['Failed to restore imported account secret', 'unknown']
+    ['Failed to restore imported account secret', 'unknown'],
+    [
+      'consume_notes: note 0x0123abcd could not be authenticated: its inclusion proof was imported but the local store could not verify it against the chain even after a sync',
+      'unknown'
+    ],
+    [
+      "Offscreen call 'guardianPipeline' failed: consume_notes: note 0x0123abcd could not be authenticated: its inclusion proof was imported but the local store could not verify it against the chain even after a sync",
+      'unknown'
+    ],
+    [
+      'consume_notes: note 0x0123abcd could not be authenticated: the node has no inclusion proof for it (not committed on chain yet)',
+      'unknown'
+    ],
+    [
+      'consume_notes: note 0x0123abcd could not be authenticated: failed to fetch inclusion proofs from the node: Failed to fetch',
+      'network'
+    ],
+    ['consume_notes legacy verification: note not found in local store: 0x0123abcd', 'unknown'],
+    [
+      "Offscreen call 'guardianPipeline' failed: consume_notes legacy verification: note not found in local store: 0x0123abcd",
+      'unknown'
+    ],
+    [
+      'consume_notes: note 0x0123abcd could not be authenticated: the local store holds no inclusion proof to pin it with',
+      'unknown'
+    ],
+    [
+      "Offscreen call 'guardianPipeline' failed: consume_notes: note 0x0123abcd could not be authenticated: the local store holds no inclusion proof to pin it with",
+      'unknown'
+    ]
   ])('does not read %j as a storage failure', (message, expected) => {
     expect(classifyError(new Error(message))).toBe(expected);
+  });
+
+  it('does not read a persisted unverified consume-note string as a storage failure', () => {
+    const persisted =
+      'consume_notes: note 0x0123abcd could not be authenticated: its inclusion proof was imported but the local store could not verify it against the chain even after a sync';
+    expect(classifyError(persisted)).toBe('unknown');
+    expect(classifyError('consume_notes legacy verification: note not found in local store: 0x0123abcd')).toBe(
+      'unknown'
+    );
+    expect(
+      classifyError(
+        'consume_notes: note 0x0123abcd could not be authenticated: the local store holds no inclusion proof to pin it with'
+      )
+    ).toBe('unknown');
   });
 
   // As IndexedDB, the browser and Dexie word them.
@@ -363,7 +409,13 @@ describe('classifyError', () => {
     "Failed to execute 'transaction' on 'IDBDatabase': One of the specified object stores was not found.",
     "Failed to execute 'get' on 'IDBObjectStore': The transaction has finished.",
     'store is closed',
-    'KeyPath id on object store transactions is not indexed'
+    'KeyPath id on object store transactions is not indexed',
+    'the local store update failed',
+    'consume_notes: note 0x0123abcd could not be authenticated: failed to import it with its inclusion proof: failed to import note: QuotaExceededError',
+    'consume_notes: note 0x0123abcd could not be authenticated: its inclusion proof was imported but the local store could not verify it against the chain even after a sync; IndexedDB is unavailable',
+    'consume_notes legacy verification: note not found in local store: 0x0123abcd; IndexedDB is unavailable',
+    'consume_notes legacy verification: note not found in local store: QuotaExceededError',
+    'consume_notes: note 0x0123abcd could not be authenticated: the local store holds no inclusion proof to pin it with; IndexedDB is unavailable'
   ])('classifies the storage failure %j as storage', message => {
     expect(classifyError(new Error(message))).toBe('storage');
   });

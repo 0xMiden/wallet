@@ -1,4 +1,4 @@
-import React, { FC, useCallback, useEffect, useMemo, useState } from 'react';
+import React, { FC, useCallback, useSyncExternalStore, useEffect, useMemo, useState } from 'react';
 
 import { useTranslation } from 'react-i18next';
 
@@ -10,13 +10,17 @@ import { ReactComponent as GroupDeveloperIcon } from 'app/icons/settings/group-d
 import { ReactComponent as GroupPreferencesIcon } from 'app/icons/settings/group-preferences.svg';
 import { ReactComponent as GroupSecurityIcon } from 'app/icons/settings/group-security.svg';
 import AddressBook from 'app/templates/AddressBook';
+import CryptographySettings from 'app/templates/CryptographySettings';
 import DAppDrawerSettings from 'app/templates/DAppDrawerSettings';
 import DAppSettings from 'app/templates/DAppSettings';
+import DeviceSettings from 'app/templates/DeviceSettings';
 import EditMidenFaucetId from 'app/templates/EditMidenFaucetId';
 import GeneralSettings from 'app/templates/GeneralSettings';
 import GuardianSettings from 'app/templates/GuardianSettings';
 import KeysSettings from 'app/templates/KeysSettings';
 import LanguageSettings from 'app/templates/LanguageSettings';
+import { MidenNameClaimSlot, useMidenNameClaimOffer } from 'app/templates/MidenNameClaimSlot';
+import MidenNameSettings from 'app/templates/MidenNameSettings';
 import PasskeyUnlockSettings from 'app/templates/PasskeyUnlockSettings';
 import RecoveryPhraseSettings from 'app/templates/RecoveryPhraseSettings';
 import RevealSecret from 'app/templates/RevealSecret';
@@ -25,6 +29,7 @@ import SpendingLimits from 'app/templates/SpendingLimits';
 import VerifySeedPhraseFlow from 'app/templates/VerifySeedPhraseFlow';
 import { ListGroup } from 'components/ui/ListGroup';
 import { ListRow } from 'components/ui/ListRow';
+import { Pill } from 'components/ui/Pill';
 import { SectionHeader } from 'components/ui/SectionHeader';
 import { SubPageHeaderProvider, SubPageLayout } from 'components/ui/SubPageLayout';
 // Imported from the module rather than the `components/ui` barrel: the barrel
@@ -32,12 +37,16 @@ import { SubPageHeaderProvider, SubPageLayout } from 'components/ui/SubPageLayou
 // page's test suite mocks only partially.
 import { getCurrentLocale } from 'lib/i18n/core';
 import { isExcludedFromWalletFile } from 'lib/miden/backup-file';
+import { isMidenNameSupported } from 'lib/miden/name/config';
+import { subscribeMidenNameScope } from 'lib/miden/name/scope';
 import { isEndpointOverrideActive } from 'lib/miden-chain/effective-endpoints';
 import { openExternalUrl } from 'lib/mobile/external-browser';
+import { useEdgeSwipePageBack, useEdgeSwipePauseHost } from 'lib/mobile/useEdgeSwipeBack';
 import { useHideDappBubblesWhileOpen } from 'lib/mobile/useHideDappBubblesWhileOpen';
 import { isExtension } from 'lib/platform';
 import { useWalletStore } from 'lib/store';
 import { HistoryAction, navigate } from 'lib/woozie';
+import { AlertsSettingsSubPage } from 'screens/alerts/AlertsSettingsTab';
 import { EncryptedFileFlow } from 'screens/encrypted-file-flow/EncryptedFileManager';
 import { WalletType } from 'screens/onboarding/types';
 
@@ -138,6 +147,8 @@ type Tab = {
   // pre-banner-click). The corresponding Settings flow needs a `hotPublicKey`
   // set on the WalletAccount or it'll fail immediately on the vault lookup.
   requiresActivatedHotKey?: boolean;
+  /** Hide the row and the route on a network with no Miden Name deployment. */
+  requiresMidenName?: boolean;
   /**
    * A row that only ever performs an action from the menu - it has no sub-page, so its
    * `Component` is `() => null`. Such a tab must NOT resolve as a route: the generic
@@ -154,8 +165,10 @@ type Tab = {
 
 type TabGroup = {
   titleI18nKey: string;
-  /** The group's coloured 16px glyph, shown in a `SectionHeader`'s 32px circle. */
+  /** The group's white 16px glyph, shown on its tinted 32px circle in a `SectionHeader`. */
   Icon: ImportedSVGComponent;
+  /** The circle's solid tint: the Activity icon family's colour for a white glyph. */
+  iconTint: string;
   tabs: Tab[];
 };
 
@@ -163,12 +176,19 @@ const TAB_GROUPS: TabGroup[] = [
   {
     titleI18nKey: 'preferences',
     Icon: GroupPreferencesIcon,
+    iconTint: 'bg-tx-sent',
     tabs: [
       {
         slug: 'general-settings',
         titleI18nKey: 'generalSettings',
         Component: GeneralSettings,
         testID: SettingsSelectors.GeneralButton
+      },
+      {
+        slug: 'notifications',
+        titleI18nKey: 'alertsSettingsTitle',
+        Component: AlertsSettingsSubPage,
+        testID: SettingsSelectors.NotificationsButton
       },
       {
         slug: 'address-book',
@@ -181,12 +201,20 @@ const TAB_GROUPS: TabGroup[] = [
         titleI18nKey: 'language',
         Component: LanguageSettings,
         testID: SettingsSelectors.LanguageButton
+      },
+      {
+        slug: 'miden-name',
+        titleI18nKey: 'midenName',
+        Component: MidenNameSettings,
+        testID: SettingsSelectors.MidenNameButton,
+        requiresMidenName: true
       }
     ]
   },
   {
     titleI18nKey: 'security',
     Icon: GroupSecurityIcon,
+    iconTint: 'bg-tx-received',
     tabs: [
       {
         // One section for the phrase, like Keys: the reveal and the removal are
@@ -202,6 +230,12 @@ const TAB_GROUPS: TabGroup[] = [
         titleI18nKey: 'keys',
         Component: KeysSettings,
         testID: SettingsSelectors.KeysButton
+      },
+      {
+        slug: 'cryptography',
+        titleI18nKey: 'cryptography',
+        Component: CryptographySettings,
+        testID: SettingsSelectors.CryptographyButton
       },
       {
         slug: 'passkey-unlock',
@@ -229,6 +263,13 @@ const TAB_GROUPS: TabGroup[] = [
         testID: SettingsSelectors.SpendingLimitsButton
       },
       {
+        slug: 'devices',
+        titleI18nKey: 'walletDevices',
+        Component: DeviceSettings,
+        testID: SettingsSelectors.DevicesButton,
+        guardianOnly: true
+      },
+      {
         slug: 'guardian-settings',
         titleI18nKey: 'guardianSettings',
         // No `pageTitleI18nKey` override: 'rotateGuardian' came over from the old
@@ -249,6 +290,7 @@ const TAB_GROUPS: TabGroup[] = [
   {
     titleI18nKey: 'developer',
     Icon: GroupDeveloperIcon,
+    iconTint: 'bg-tx-earn',
     tabs: [
       {
         slug: 'advanced-settings',
@@ -269,6 +311,7 @@ const TAB_GROUPS: TabGroup[] = [
   {
     titleI18nKey: 'about',
     Icon: GroupAboutIcon,
+    iconTint: 'bg-tx-swap',
     tabs: [
       {
         slug: PRIVACY_POLICY_URL,
@@ -402,6 +445,8 @@ const Settings: FC<SettingsProps> = ({ tabSlug }) => {
   const isGuardianAccount = currentAccountType === WalletType.Guardian;
   const hasActivatedHotKey = Boolean(currentAccountHotPublicKey);
   const walletNeedsFileBackup = useWalletStore(s => s.accounts.some(a => !isExcludedFromWalletFile(a)));
+  const midenNameSupported = useSyncExternalStore(subscribeMidenNameScope, isMidenNameSupported);
+  const midenNameOffer = useMidenNameClaimOffer();
 
   // Whether the account HAS this page at all. A non-Guardian account has no
   // Guardian page in any sense, so these gates block the route as well as the row.
@@ -411,10 +456,11 @@ const Settings: FC<SettingsProps> = ({ tabSlug }) => {
       if (tab.standardOnly && isGuardianAccount) return false;
       if (tab.requiresFileBackup && !walletNeedsFileBackup) return false;
       if (tab.requiresActivatedHotKey && !hasActivatedHotKey) return false;
+      if (tab.requiresMidenName && !midenNameSupported) return false;
       if (tab.requiresPlatformUnlock && !showPasskeySettings) return false;
       return true;
     },
-    [isGuardianAccount, walletNeedsFileBackup, hasActivatedHotKey, showPasskeySettings]
+    [isGuardianAccount, walletNeedsFileBackup, hasActivatedHotKey, showPasskeySettings, midenNameSupported]
   );
 
   // Whether the MENU offers it. The seed gate is only about the row: see allTabs.
@@ -491,6 +537,13 @@ const Settings: FC<SettingsProps> = ({ tabSlug }) => {
     [allTabs, tabSlug]
   );
   const handleSubPageBack = useBackWithFallback('/me');
+  const { paused: childEdgeSwipePaused, EdgeSwipePauseProvider } = useEdgeSwipePauseHost();
+  // iOS edge swipe goes back the same way the header chevron does, as on the other pushed pages.
+  // Registered in `pageFallback` so nested child sub-page handlers in `page` always run first.
+  useEdgeSwipePageBack(handleSubPageBack, {
+    enabled: Boolean(activeTab) && !childEdgeSwipePaused,
+    tier: 'pageFallback'
+  });
   const languageLabel = getCurrentLanguageLabel();
   const waitingForPlatform = tabSlug === 'passkey-unlock' && platformLoading;
   const invalidTab = Boolean(tabSlug) && !activeTab && !waitingForPlatform;
@@ -534,7 +587,16 @@ const Settings: FC<SettingsProps> = ({ tabSlug }) => {
         to={isExternal || handleClick ? undefined : `/settings/${tab.slug}`}
         href={isExternal ? tab.slug : undefined}
         onClick={isExternal ? undefined : handleClick}
-        value={tab.slug === 'language' ? languageLabel : undefined}
+        value={
+          tab.slug === 'language' ? (
+            languageLabel
+          ) : tab.slug === 'miden-name' && midenNameOffer.canClaim && midenNameOffer.dismissed ? (
+            // Once the slot at the top is closed, the offer lives on here.
+            <Pill size="sm" tone="neutral" data-testid="miden-name-claim-pill">
+              {t('midenNameClaimAnyTime')}
+            </Pill>
+          ) : undefined
+        }
         chevron
         data-testid={tab.testID}
       />
@@ -554,21 +616,26 @@ const Settings: FC<SettingsProps> = ({ tabSlug }) => {
       >
         {/* Every Settings sub-page is set wholly in Nunito: `contents` adds no box, so the page's
             layout is untouched, and the roles that read `--font-sans` resolve to the heading face. */}
-        <div className="contents face-heading">
-          <activeTab.Component />
-        </div>
+        <EdgeSwipePauseProvider>
+          <div className="contents face-heading">
+            <activeTab.Component />
+          </div>
+        </EdgeSwipePauseProvider>
       </SubPageHeaderProvider>
     );
   }
 
   const menu = (
     <>
+      {midenNameOffer.canClaim && !midenNameOffer.dismissed && (
+        <MidenNameClaimSlot onDismiss={midenNameOffer.dismiss} />
+      )}
       {tabGroups.map(group => (
         <section key={group.titleI18nKey}>
           {/* h2: the only heading above these is the page title the header
                     renders as h1. `lg` + the group's own coloured glyph: these are
                     page-level section titles, not the plain 13px list-group label. */}
-          <SectionHeader size="lg" icon={<group.Icon />} className="px-0">
+          <SectionHeader size="lg" icon={<group.Icon />} iconClassName={group.iconTint} className="px-0">
             {t(group.titleI18nKey)}
           </SectionHeader>
           <ListGroup surface="plain">{group.tabs.map(renderRow)}</ListGroup>

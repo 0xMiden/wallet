@@ -1,14 +1,40 @@
 import React from 'react';
 
+import { App } from '@capacitor/app';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
+import { SubPageHeaderProvider } from 'components/ui/SubPageLayout';
 import type { SpendingLimitConfiguration } from 'lib/miden/spending-limits/types';
+import { initMobileBackHandler, registerMobileBackHandler } from 'lib/mobile/back-handler';
+import { useEdgeSwipePauseHost } from 'lib/mobile/useEdgeSwipeBack';
 
 import SpendingLimits, { MAX_SPENDING_LIMIT, formatUsdLimitInput, parseUsdLimitInput } from './SpendingLimits';
+
+let mockBackButton: ((payload?: { canGoBack?: boolean; source?: string }) => void) | undefined;
+let mockMobile = false;
+let mockIOS = false;
+
+jest.mock('@capacitor/app', () => ({
+  App: {
+    addListener: jest.fn((event: string, callback: (payload?: { canGoBack?: boolean; source?: string }) => void) => {
+      if (event === 'backButton') mockBackButton = callback;
+      return Promise.resolve({ remove: jest.fn() });
+    }),
+    minimizeApp: jest.fn()
+  }
+}));
+
+jest.mock('lib/platform', () => ({
+  isExtension: () => !mockMobile,
+  isMobile: () => mockMobile,
+  isIOS: () => mockIOS,
+  isAndroid: () => false
+}));
 
 const mockReadSpendingLimit = jest.fn();
 const mockSaveSpendingLimit = jest.fn();
 let mockStrictResult: ((result: 'authenticated' | 'cancelled') => void) | undefined;
+let mockStrictPurpose: string | undefined;
 
 const mockWalletState: any = {
   currentAccount: { publicKey: 'account-a' },
@@ -38,12 +64,15 @@ jest.mock('components/Button', () => ({
 jest.mock('components/StrictActionAuthentication', () => ({
   StrictActionAuthentication: ({
     reason,
+    purpose,
     onResult
   }: {
     reason: string;
+    purpose: string;
     onResult: (result: 'authenticated' | 'cancelled') => void;
   }) => {
     mockStrictResult = onResult;
+    mockStrictPurpose = purpose;
     return (
       <div data-testid="strict-authentication">
         <span>{reason}</span>
@@ -107,9 +136,17 @@ describe('formatUsdLimitInput', () => {
 });
 
 describe('SpendingLimits', () => {
+  beforeAll(() => {
+    mockMobile = true;
+    initMobileBackHandler();
+  });
+
   beforeEach(() => {
     jest.clearAllMocks();
+    mockMobile = false;
+    mockIOS = false;
     mockStrictResult = undefined;
+    mockStrictPurpose = undefined;
     mockWalletState.currentAccount = { publicKey: 'account-a' };
     mockReadSpendingLimit.mockResolvedValue(undefined);
     mockSaveSpendingLimit.mockImplementation(async (draft: any) => ({
@@ -227,6 +264,7 @@ describe('SpendingLimits', () => {
     fireEvent.click(screen.getByRole('button', { name: 'spendingLimitSave' }));
 
     expect(await screen.findByTestId('strict-authentication')).toBeInTheDocument();
+    expect(mockStrictPurpose).toBe('change-spending-limit');
     expect(mockSaveSpendingLimit).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole('button', { name: 'authenticate' }));
@@ -516,5 +554,90 @@ describe('SpendingLimits', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('spendingLimitSaveFailed');
     expect(screen.queryByText('raw backend detail')).not.toBeInTheDocument();
     expect(screen.getByLabelText('spendingLimitUsdCap')).toHaveValue('10');
+  });
+
+  it('pauses parent edge swipe, cancels authentication on back, and disables back while saving', async () => {
+    mockMobile = true;
+    mockIOS = true;
+    mockReadSpendingLimit.mockResolvedValue(configuration());
+    let resolveSave!: (value: SpendingLimitConfiguration) => void;
+    mockSaveSpendingLimit.mockImplementation(
+      () =>
+        new Promise(resolve => {
+          resolveSave = resolve;
+        })
+    );
+
+    const parentFallbackBack = jest.fn();
+    const parentHeaderBack = jest.fn();
+
+    function Host() {
+      const { paused, EdgeSwipePauseProvider } = useEdgeSwipePauseHost();
+      React.useEffect(
+        () =>
+          registerMobileBackHandler(
+            () => {
+              parentFallbackBack();
+              return true;
+            },
+            { tier: 'pageFallback' }
+          ),
+        []
+      );
+      return (
+        <div data-testid="pause-host" data-paused={String(paused)}>
+          <EdgeSwipePauseProvider>
+            <SubPageHeaderProvider value={{ title: 'spendingLimits', onBack: parentHeaderBack }}>
+              <SpendingLimits />
+            </SubPageHeaderProvider>
+          </EdgeSwipePauseProvider>
+        </div>
+      );
+    }
+
+    render(<Host />);
+    const input = await screen.findByLabelText('spendingLimitUsdCap');
+    expect(screen.getByTestId('pause-host')).toHaveAttribute('data-paused', 'false');
+
+    expect(mockBackButton).toBeDefined();
+    act(() => mockBackButton!({ canGoBack: true, source: 'edge_swipe' }));
+    expect(parentFallbackBack).toHaveBeenCalledTimes(1);
+    expect(App.minimizeApp).not.toHaveBeenCalled();
+
+    fireEvent.change(input, { target: { value: '25' } });
+    fireEvent.click(screen.getByRole('button', { name: 'spendingLimitSave' }));
+    expect(await screen.findByTestId('strict-authentication')).toBeInTheDocument();
+    expect(screen.getByTestId('pause-host')).toHaveAttribute('data-paused', 'true');
+
+    act(() => mockBackButton!({ canGoBack: true, source: 'edge_swipe' }));
+    expect(screen.queryByTestId('strict-authentication')).not.toBeInTheDocument();
+    expect(screen.getByRole('radiogroup', { name: 'spendingLimitPresets' })).toBeInTheDocument();
+    expect(parentFallbackBack).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('pause-host')).toHaveAttribute('data-paused', 'false');
+
+    fireEvent.click(screen.getByRole('button', { name: 'spendingLimitSave' }));
+    expect(await screen.findByTestId('strict-authentication')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('page-back'));
+    expect(screen.queryByTestId('strict-authentication')).not.toBeInTheDocument();
+    expect(parentHeaderBack).not.toHaveBeenCalled();
+    expect(screen.getByTestId('pause-host')).toHaveAttribute('data-paused', 'false');
+
+    fireEvent.change(input, { target: { value: '10' } });
+    fireEvent.click(screen.getByRole('button', { name: 'spendingLimitSave' }));
+    expect(screen.getByTestId('pause-host')).toHaveAttribute('data-paused', 'true');
+    expect(screen.getByTestId('page-back')).toBeDisabled();
+
+    fireEvent.click(screen.getByTestId('page-back'));
+    expect(parentHeaderBack).not.toHaveBeenCalled();
+    act(() => mockBackButton!({ canGoBack: true, source: 'edge_swipe' }));
+    expect(parentFallbackBack).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      resolveSave(configuration({ limit: 10_000_000n }));
+    });
+    await waitFor(() => expect(screen.getByTestId('pause-host')).toHaveAttribute('data-paused', 'false'));
+    expect(screen.getByTestId('page-back')).toBeEnabled();
+    fireEvent.click(screen.getByTestId('page-back'));
+    expect(parentHeaderBack).toHaveBeenCalledTimes(1);
   });
 });

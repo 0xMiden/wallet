@@ -11,6 +11,8 @@ import { useLocation } from 'lib/woozie';
 export interface NetworkModeSheetProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** In Command the sheet opens as a dropdown under this control. */
+  anchorRef?: React.RefObject<HTMLElement | null>;
 }
 
 /**
@@ -18,7 +20,7 @@ export interface NetworkModeSheetProps {
  * Mainnet. Opened from Home's network pill and from the dApp confirm window's banner; the caller
  * owns `open`. Renders nothing on mainnet.
  */
-export const NetworkModeSheet: FC<NetworkModeSheetProps> = ({ open, onOpenChange }) => {
+export const NetworkModeSheet: FC<NetworkModeSheetProps> = ({ open, onOpenChange, anchorRef }) => {
   const { t } = useTranslation();
   const { pathname, hash } = useLocation();
   const pageActive = usePageActive();
@@ -50,6 +52,7 @@ export const NetworkModeSheet: FC<NetworkModeSheetProps> = ({ open, onOpenChange
       open={open}
       onOpenChange={onOpenChange}
       screenKey="network-mode"
+      anchorRef={anchorRef}
       testId="network-mode-sheet"
       title={t('networkModeSheetTitle', { network })}
       description={t('networkNoticeBody')}

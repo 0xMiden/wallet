@@ -13,6 +13,7 @@ const _g = globalThis as any;
 _g.__mainTest = {
   onRequest: jest.fn(),
   onNotFound: jest.fn(),
+  onDisconnect: jest.fn(),
   broadcast: jest.fn(),
   storeWatch: jest.fn(),
   doSync: jest.fn(),
@@ -21,6 +22,8 @@ _g.__mainTest = {
   resetMidenClient: jest.fn(),
   loadEndpointOverrides: jest.fn(),
   initBridgeConfig: jest.fn(async () => undefined),
+  burnerShieldEnabled: true,
+  bridgeConfigListeners: [] as Array<() => void>,
   swSignCallback: jest.fn(async () => new Uint8Array([0xab, 0xcd])),
   client: {
     importNoteBytes: jest.fn(),
@@ -31,9 +34,11 @@ _g.__mainTest = {
 };
 
 jest.mock('lib/miden/back/defaults', () => ({
+  PublicError: jest.requireActual('lib/miden/back/public-error').PublicError,
   intercom: {
     onRequest: (cb: any) => (globalThis as any).__mainTest.onRequest(cb),
     onNotFound: (cb: any) => (globalThis as any).__mainTest.onNotFound(cb),
+    onDisconnect: (port: any, cb: any) => (globalThis as any).__mainTest.onDisconnect(port, cb),
     broadcast: (msg: any) => (globalThis as any).__mainTest.broadcast(msg),
     isConnected: () => true
   }
@@ -41,7 +46,14 @@ jest.mock('lib/miden/back/defaults', () => ({
 
 jest.mock('lib/miden/back/store', () => ({
   store: {
+    getState: () => (globalThis as any).__mainTest.sidebarStoreState ?? { vault: null, currentAccount: null },
+    watch: jest.fn(),
     map: () => ({ watch: (cb: any) => (globalThis as any).__mainTest.storeWatch(cb) })
+  },
+  withUnlocked: (run: (state: { vault: unknown }) => unknown) => {
+    const state = (globalThis as any).__mainTest.sidebarStoreState ?? { vault: null, currentAccount: null };
+    if (!state.vault) throw new Error('Wallet is locked');
+    return run({ vault: state.vault });
   },
   toFront: jest.fn()
 }));
@@ -147,14 +159,37 @@ jest.mock('../sdk/miden-client', () => ({
 }));
 
 jest.mock('lib/miden-chain/effective-endpoints', () => ({
+  getEffectiveNetworkName: () => 'testnet',
+  getEffectiveRpcUrl: () => (globalThis as any).__mainTest.recoveryRpc ?? 'https://node.invalid',
+  getEndpointState: () => ({ override: null, feeFaucetId: undefined }),
+  whenEndpointOverridesLoaded: async () => undefined,
   loadEndpointOverrides: async () => (globalThis as any).__mainTest.loadEndpointOverrides(),
+  subscribeEffectiveEndpoints: jest.fn(),
   // The delivery sweep's pass reads it; without it every pass throws and leaves no idle finding to test.
   isNoteTransportConfigured: () => true
 }));
 
-jest.mock('lib/remote-config/runtime', () => ({
-  ...jest.requireActual('lib/remote-config/runtime'),
-  initBridgeConfig: async () => (globalThis as any).__mainTest.initBridgeConfig()
+jest.mock('@miden-sdk/miden-sdk/lazy', () => ({
+  ...jest.requireActual('@miden-sdk/miden-sdk/lazy'),
+  getWasmOrThrow: async () => ({}),
+  NoteFile: { deserialize: () => ({ noteType: () => 'NoteDetails', noteId: () => undefined, free: () => {} }) }
+}));
+
+jest.mock('lib/remote-config/runtime', () => {
+  const actual = jest.requireActual('lib/remote-config/runtime');
+  return {
+    ...actual,
+    initBridgeConfig: async () => (globalThis as any).__mainTest.initBridgeConfig(),
+    subscribeBridgeConfig: (listener: () => void) => {
+      (globalThis as any).__mainTest.bridgeConfigListeners.push(listener);
+      return actual.subscribeBridgeConfig(listener);
+    }
+  };
+});
+
+jest.mock('lib/remote-config/values', () => ({
+  ...jest.requireActual('lib/remote-config/values'),
+  isBurnerShieldEnabled: () => (globalThis as any).__mainTest.burnerShieldEnabled
 }));
 
 const mockOnRequest = _g.__mainTest.onRequest;
@@ -184,9 +219,10 @@ jest.mock('lib/miden-chain/native-asset', () => ({
 
 const mockPlatformAvailability = jest.fn(async () => true);
 const mockPlatformStartup = jest.fn(async () => undefined);
-const mockPerformReset = jest.fn<Promise<void>, [string]>(async () => undefined);
+type MockResetArgs = [nonce: string, beforePendingReset?: () => void];
+const mockPerformReset = jest.fn<Promise<void>, MockResetArgs>(async () => undefined);
 jest.mock('lib/miden/platform-reset', () => ({
-  performAuthorizedExtensionReset: (nonce: string) => mockPerformReset(nonce)
+  performAuthorizedExtensionReset: (...args: MockResetArgs) => mockPerformReset(...args)
 }));
 jest.mock('lib/extension/platform-unlock-startup', () => ({
   getPlatformUnlockAvailability: () => mockPlatformAvailability(),
@@ -219,6 +255,8 @@ jest.mock('lib/miden/back/actions', () => ({
   getStrictAuthenticationProtectors: jest.fn(),
   verifyStrictActionAuthentication: jest.fn(),
   signTransaction: jest.fn(),
+  signEvm: jest.fn(),
+  signRelay: jest.fn(),
   getAuthSecretKey: jest.fn(),
   getAllDAppSessions: jest.fn(),
   removeDAppSession: jest.fn(),
@@ -233,18 +271,64 @@ jest.mock('lib/miden/back/actions', () => ({
   applyUserGuardianEndpoint: jest.fn(),
   handleReportTelemetryEvent: jest.fn(),
   estimateUsdcxBurnFee: jest.fn(),
-  retryDeadletteredNotes: jest.fn(async () => ({ requeued: 2 }))
+  retryDeadletteredNotes: jest.fn(async () => ({ requeued: 2 })),
+  refreshBackup: jest.fn(),
+  deleteBackup: jest.fn(),
+  perpsListBurners: jest.fn(),
+  perpsCreateBurner: jest.fn(),
+  perpsRenameBurner: jest.fn(),
+  perpsRestoreBurners: jest.fn(),
+  perpsPreviewBurnerAddresses: jest.fn(),
+  perpsEnsureAgent: jest.fn(),
+  perpsMarkAgentApproved: jest.fn(),
+  perpsSignL1Action: jest.fn(),
+  perpsSignUserAction: jest.fn(),
+  perpsSignBurnerEvmOp: jest.fn(),
+  predictionsListBurners: jest.fn(),
+  predictionsCreateBurner: jest.fn(),
+  predictionsRenameBurner: jest.fn(),
+  predictionsRestoreBurners: jest.fn(),
+  predictionsPreviewBurnerAddresses: jest.fn(),
+  predictionsEnsureAgent: jest.fn(),
+  predictionsMarkAgentApproved: jest.fn(),
+  predictionsSignL1Action: jest.fn(),
+  predictionsSignUserAction: jest.fn(),
+  predictionsSignBurnerEvmOp: jest.fn(),
+  shieldGetOrCreateBurner: jest.fn(),
+  shieldRotateBurner: jest.fn(),
+  shieldRetireBurner: jest.fn(),
+  shieldListBurners: jest.fn(),
+  shieldUpdateBurner: jest.fn(),
+  shieldPreviewAddresses: jest.fn(),
+  shieldSignEvmOp: jest.fn(),
+  shieldSignPersonalMessage: jest.fn(),
+  shieldSignTypedData: jest.fn(),
+  shieldGetTransitRingStatus: jest.fn(),
+  shieldEnsureTransitRing: jest.fn(),
+  getAlertsPublicKey: jest.fn(),
+  signAlertsLogin: jest.fn(),
+  getAlertsE2eePublicKey: jest.fn(),
+  decryptAlertEnvelope: jest.fn(),
+  stageEphemeralClaimSecret: jest.fn(),
+  deleteEphemeralClaimSecretByTxId: jest.fn(),
+  buildClaimPacketCreate: jest.fn(),
+  getClaimPacketSyncHeight: jest.fn()
 }));
 const Actions: any = jest.requireMock('lib/miden/back/actions');
 
+import { TEST_BRIDGE_CONFIG_SNAPSHOT } from 'lib/epoch/testing/bridge-config';
+import { hiddenTokenStorageKey, SIDEBAR_SYNC_VAULT_KEY } from 'lib/extension/sidebar-home-cache';
+import { WALLET_AUTOLOCK_TIME, WALLET_LAST_PAGE_CLOSURE_KEY } from 'lib/fixed-times';
 import type { MessageSenderLike } from 'lib/intercom/sender';
 import { __resetSyncFuseStateForTests } from 'lib/miden/front/sync-fuse';
 import * as Repo from 'lib/miden/repo';
 import { WasmClientPoisonedError } from 'lib/miden/sdk/wasm-client-poison';
 import { getStorageProvider } from 'lib/platform/storage-adapter';
-import { WalletMessageType } from 'lib/shared/types';
+import { PLATFORM_RESET_STORAGE_KEY } from 'lib/platform-auth/types';
+import { WalletMessageType, WalletStatus } from 'lib/shared/types';
 
 import { start } from './main';
+import { shieldBackRouter } from './shield-router';
 import { CONNECTIVITY_CATEGORIES } from '../activity/connectivity-state';
 import { ICON_BY_TYPE, ITransaction, ITransactionStatus, TRANSACTION_STAGES } from '../db/types';
 import { __resetNoteDeliverySweepForTests, sweepNoteDeliveries } from '../transaction/note-delivery-sweep';
@@ -261,6 +345,8 @@ beforeEach(async () => {
   mockPlatformStartup.mockReset().mockResolvedValue(undefined);
   _g.__mainTest.nativeScope = 'rpc|devnet';
   _g.__mainTest.nativeRevision = 0;
+  _g.__mainTest.burnerShieldEnabled = true;
+  _g.__mainTest.bridgeConfigListeners = [];
   for (const k of Object.keys(_g.__mainConnStore)) delete _g.__mainConnStore[k];
   // `current` in connectivity-state is module state that nothing else here resets, and
   // the real mutators run in this suite. Reset it from the HARNESS, not as a side
@@ -374,6 +460,56 @@ describe('main.start', () => {
     expect(mockStoreWatch).toHaveBeenCalled();
   });
 
+  it('requests a fresh Home snapshot from a mounted publisher after a same-scope config update', async () => {
+    const bridge = jest.requireMock<typeof import('lib/remote-config/runtime')>('lib/remote-config/runtime');
+    const snapshot = jest
+      .spyOn(bridge, 'getBridgeConfigSnapshot')
+      .mockReturnValue({ ...TEST_BRIDGE_CONFIG_SNAPSHOT, hydrated: true });
+    let notify!: () => void;
+    const subscription = jest.spyOn(bridge, 'subscribeBridgeConfig').mockImplementation(listener => {
+      notify = listener;
+      return () => undefined;
+    });
+    const chromeBefore = globalThis.chrome;
+    const handlerBefore: unknown = Reflect.get(globalThis, '__midenSidebarHomeConnect');
+    const url = 'chrome-extension://wallet/sidepanel.html';
+    globalThis.chrome = {
+      ...chromeBefore,
+      runtime: { ...chromeBefore.runtime, id: 'wallet', getURL: () => url, onConnect: { addListener: jest.fn() } }
+    } as unknown as typeof chrome;
+    _g.__mainTest.sidebarStoreState = {
+      status: WalletStatus.Ready,
+      vault: {},
+      currentAccount: { publicKey: 'account-one' }
+    };
+
+    try {
+      await start();
+      const connect: unknown = Reflect.get(globalThis, '__midenSidebarHomeConnect');
+      expect(typeof connect).toBe('function');
+      if (typeof connect !== 'function') throw new Error('Sidebar cache handler was not installed');
+      const postMessage = jest.fn();
+      const addPublisherListener = jest.fn();
+      await connect({
+        name: 'sidebar-home',
+        sender: { id: 'wallet', url },
+        onMessage: { addListener: addPublisherListener },
+        onDisconnect: { addListener: jest.fn() },
+        postMessage
+      });
+
+      expect(addPublisherListener).toHaveBeenCalledTimes(1);
+      notify();
+      expect(postMessage).toHaveBeenCalledWith('refresh');
+    } finally {
+      snapshot.mockRestore();
+      subscription.mockRestore();
+      globalThis.chrome = chromeBefore;
+      Reflect.set(globalThis, '__midenSidebarHomeConnect', handlerBefore);
+      delete _g.__mainTest.sidebarStoreState;
+    }
+  });
+
   it('broadcasts StateUpdated when the front store changes', () => {
     const watcher = mockStoreWatch.mock.calls[0]![0];
     watcher();
@@ -455,7 +591,95 @@ describe('reset transport authority', () => {
         options: { keepEndpointOverride: false }
       })
     ).resolves.toEqual({ type: WalletMessageType.PlatformResetResponse });
-    expect(mockPerformReset).toHaveBeenCalledWith('A'.repeat(43));
+    expect(mockPerformReset).toHaveBeenCalledTimes(1);
+    expect(mockPerformReset.mock.calls[0]?.[0]).toBe('A'.repeat(43));
+  });
+  it('revokes cached Home before an authorized reset waits for the wallet lock', async () => {
+    const bridge = jest.requireMock<typeof import('lib/remote-config/runtime')>('lib/remote-config/runtime');
+    const snapshot = jest
+      .spyOn(bridge, 'getBridgeConfigSnapshot')
+      .mockReturnValue({ ...TEST_BRIDGE_CONFIG_SNAPSHOT, hydrated: true });
+    const chromeBefore = globalThis.chrome;
+    const handlerBefore: unknown = Reflect.get(globalThis, '__midenSidebarHomeConnect');
+    const url = 'chrome-extension://wallet/sidepanel.html';
+    const accountId = 'account-one';
+    const model = { accountId, visual: { tag: 'main', attributes: {}, children: ['Settled Home'] } };
+    const vaultKey = 'fixture-vault-key';
+    let resetMarker: { nonce: string } | undefined;
+    const port = {
+      sender: { id: 'wallet', url },
+      onDisconnect: { addListener: jest.fn() }
+    };
+    globalThis.chrome = {
+      ...chromeBefore,
+      runtime: { ...chromeBefore.runtime, id: 'wallet', getURL: () => url, onConnect: { addListener: jest.fn() } },
+      storage: {
+        ...chromeBefore.storage,
+        local: {
+          ...chromeBefore.storage?.local,
+          get: jest.fn(async () => ({
+            [WALLET_LAST_PAGE_CLOSURE_KEY]: Date.now().toString(),
+            [PLATFORM_RESET_STORAGE_KEY]: resetMarker,
+            [SIDEBAR_SYNC_VAULT_KEY]: { accountId, rpcUrl: 'rpc', effectiveNetwork: 'devnet', vaultKey }
+          }))
+        }
+      }
+    } as unknown as typeof chrome;
+    _g.__mainTest.sidebarStoreState = {
+      status: WalletStatus.Ready,
+      vault: {},
+      currentAccount: { publicKey: accountId }
+    };
+
+    try {
+      await start();
+      const connect: unknown = Reflect.get(globalThis, '__midenSidebarHomeConnect');
+      if (typeof connect !== 'function') throw new Error('Sidebar cache handler was not installed');
+      const publisherListener = jest.fn();
+      await connect({ ...port, name: 'sidebar-home', onMessage: { addListener: publisherListener } });
+      expect(publisherListener).toHaveBeenCalledTimes(1);
+      publisherListener.mock.calls[0][0]({ ...model, vaultKey, visibilityKey: '[]' });
+
+      const existingReader = jest.fn();
+      await connect({ ...port, name: 'sidebar-home-read', postMessage: existingReader });
+      expect(existingReader).toHaveBeenCalledWith(expect.objectContaining(model));
+      existingReader.mockClear();
+
+      let enter!: () => void;
+      let release!: () => void;
+      const started = new Promise<void>(resolve => (enter = resolve));
+      const lock = new Promise<void>(resolve => (release = resolve));
+      mockPerformReset.mockImplementationOnce(async (nonce, beforePendingReset) => {
+        beforePendingReset?.();
+        resetMarker = { nonce };
+        enter();
+        await lock;
+        throw new Error('Reset interrupted');
+      });
+      const reset = dispatch({ type: WalletMessageType.PlatformResetRequest, nonce: 'A'.repeat(43) });
+      try {
+        await Promise.race([started, reset]);
+        expect(existingReader).toHaveBeenCalledWith(null);
+        const newReader = jest.fn();
+        await connect({ ...port, name: 'sidebar-home-read', postMessage: newReader });
+        expect(newReader).toHaveBeenCalledWith(null);
+      } finally {
+        release();
+        await expect(reset).rejects.toThrow('Reset interrupted');
+      }
+
+      await connect({ ...port, name: 'sidebar-home', onMessage: { addListener: publisherListener } });
+      expect(publisherListener).toHaveBeenCalledTimes(2);
+      publisherListener.mock.calls[1][0]({ ...model, vaultKey, visibilityKey: '[]' });
+      const afterFailureReader = jest.fn();
+      await connect({ ...port, name: 'sidebar-home-read', postMessage: afterFailureReader });
+      expect(afterFailureReader).toHaveBeenCalledWith(null);
+    } finally {
+      snapshot.mockRestore();
+      globalThis.chrome = chromeBefore;
+      Reflect.set(globalThis, '__midenSidebarHomeConnect', handlerBefore);
+      delete _g.__mainTest.sidebarStoreState;
+    }
   });
   it('does not accept a reset nonce from a content script', async () => {
     const browser = (await import('webextension-polyfill')).default;
@@ -789,6 +1013,18 @@ describe('processRequest', () => {
     expect(mockClient.syncState).not.toHaveBeenCalled();
   });
 
+  it('ImportNoteBytesRequest queues the bytes and rethrows WalletStorageUnavailableError', async () => {
+    const { WalletStorageUnavailableError } = await import('../storage-health');
+    const noteBytes = Buffer.from([1, 2, 3]).toString('base64');
+    const error = new WalletStorageUnavailableError();
+    mockClient.importNoteBytes.mockRejectedValueOnce(error);
+
+    await expect(dispatch({ type: WalletMessageType.ImportNoteBytesRequest, noteBytes })).rejects.toBe(error);
+
+    expect(mockQueueNoteImport).toHaveBeenCalledWith(noteBytes);
+    expect(mockClient.syncState).not.toHaveBeenCalled();
+  });
+
   // #788 follow-up: the Activity notice's Retry drains the dead-letter store in
   // the realm that owns the import pass — here, the SW.
   it('RetryDeadletteredNotesRequest runs the drain action and reports the requeued count', async () => {
@@ -1054,11 +1290,12 @@ describe('processRequest', () => {
     const protectors = await dispatch({ type: WalletMessageType.GetStrictAuthenticationProtectorsRequest });
     const verified = await dispatch({
       type: WalletMessageType.VerifyStrictActionAuthenticationRequest,
-      credential: 'secret'
+      credential: 'secret',
+      purpose: 'switch-guardian'
     });
 
     expect(Actions.getStrictAuthenticationProtectors).toHaveBeenCalled();
-    expect(Actions.verifyStrictActionAuthentication).toHaveBeenCalledWith('secret');
+    expect(Actions.verifyStrictActionAuthentication).toHaveBeenCalledWith('secret', 'switch-guardian');
     expect(protectors).toEqual({
       type: WalletMessageType.GetStrictAuthenticationProtectorsResponse,
       protectors: { hardware: true, password: false }
@@ -1075,12 +1312,879 @@ describe('processRequest', () => {
     expect(res.signature).toBe('hex-signature');
   });
 
+  it('SignRelayRequest forwards the structured request to the relay sign action', async () => {
+    const result = { op: 'batch', digest: `0x${'11'.repeat(32)}`, signature: '0x22' };
+    Actions.signRelay.mockResolvedValueOnce(result);
+    const request = { op: 'authorization', chainId: 11155111, nonce: 0 };
+    const res = await dispatch({ type: WalletMessageType.SignRelayRequest, accountPublicKey: 'pk', request });
+    expect(res).toEqual({ type: WalletMessageType.SignRelayResponse, result });
+    expect(Actions.signRelay).toHaveBeenCalledWith('pk', request);
+  });
+
+  it('SignEvmRequest drops a key role, so the relay key cannot sign a generic payload', async () => {
+    Actions.signEvm.mockResolvedValueOnce('0xsigned');
+    const operation = { op: 'message', messageHex: '0x01' };
+    await dispatch({ type: WalletMessageType.SignEvmRequest, accountPublicKey: 'pk', operation, key: 'relay' });
+    expect(Actions.signEvm.mock.calls[0]).toEqual(['pk', operation]);
+  });
+
+  it('dispatches all Perps requests to Actions and strips unexpected keys', async () => {
+    const burner = { index: 0, address: '0x1111111111111111111111111111111111111111', alias: 'Main', createdAt: 1 };
+    Actions.perpsListBurners.mockResolvedValueOnce([burner]);
+    expect(await dispatch({ type: WalletMessageType.PerpsListBurnersRequest, accountPublicKey: 'pk' })).toEqual({
+      type: WalletMessageType.PerpsListBurnersResponse,
+      burners: [burner]
+    });
+
+    Actions.perpsCreateBurner.mockResolvedValueOnce(burner);
+    expect(
+      await dispatch({ type: WalletMessageType.PerpsCreateBurnerRequest, accountPublicKey: 'pk', alias: 'Alt' })
+    ).toEqual({
+      type: WalletMessageType.PerpsCreateBurnerResponse,
+      burner
+    });
+
+    const l1Res = {
+      signature: { r: `0x${'11'.repeat(32)}`, s: `0x${'22'.repeat(32)}`, v: 27 },
+      nonce: 1,
+      rawHex: '0x01',
+      agentAddress: burner.address
+    };
+    Actions.perpsSignL1Action.mockResolvedValueOnce(l1Res);
+    const l1Action = { type: 'order', orders: [] };
+    expect(
+      await dispatch({
+        type: WalletMessageType.PerpsSignL1ActionRequest,
+        accountPublicKey: 'pk',
+        burnerIndex: 0,
+        action: l1Action,
+        closeOnly: false
+      })
+    ).toEqual({ type: WalletMessageType.PerpsSignL1ActionResponse, result: l1Res });
+    expect(Actions.perpsSignL1Action).toHaveBeenCalledWith('pk', 0, l1Action, {
+      vaultAddress: undefined,
+      expiresAfter: undefined
+    });
+
+    Actions.perpsRenameBurner.mockResolvedValueOnce([burner]);
+    expect(
+      await dispatch({
+        type: WalletMessageType.PerpsRenameBurnerRequest,
+        accountPublicKey: 'pk',
+        burnerIndex: 0,
+        alias: 'X'
+      })
+    ).toEqual({ type: WalletMessageType.PerpsRenameBurnerResponse, burners: [burner] });
+
+    const discovered = [{ index: 0, activatedOnHyperCore: true }];
+    Actions.perpsRestoreBurners.mockResolvedValueOnce([burner]);
+    expect(
+      await dispatch({ type: WalletMessageType.PerpsRestoreBurnersRequest, accountPublicKey: 'pk', discovered })
+    ).toEqual({ type: WalletMessageType.PerpsRestoreBurnersResponse, burners: [burner] });
+
+    const previewed = [{ index: 0, address: burner.address }];
+    Actions.perpsPreviewBurnerAddresses.mockResolvedValueOnce(previewed);
+    expect(
+      await dispatch({
+        type: WalletMessageType.PerpsPreviewBurnerAddressesRequest,
+        accountPublicKey: 'pk',
+        startIndex: 0,
+        count: 1
+      })
+    ).toEqual({ type: WalletMessageType.PerpsPreviewBurnerAddressesResponse, addresses: previewed });
+
+    const ensureRes = { agentAddress: burner.address, alreadyApproved: true };
+    Actions.perpsEnsureAgent.mockResolvedValueOnce(ensureRes);
+    expect(
+      await dispatch({
+        type: WalletMessageType.PerpsEnsureAgentRequest,
+        accountPublicKey: 'pk',
+        burnerIndex: 0,
+        forceRotate: true
+      })
+    ).toEqual({ type: WalletMessageType.PerpsEnsureAgentResponse, result: ensureRes });
+    expect(Actions.perpsEnsureAgent).toHaveBeenCalledWith('pk', 0, { forceRotate: true });
+
+    Actions.perpsMarkAgentApproved.mockResolvedValueOnce(undefined);
+    expect(
+      await dispatch({
+        type: WalletMessageType.PerpsMarkAgentApprovedRequest,
+        accountPublicKey: 'pk',
+        burnerIndex: 0,
+        agentAddress: burner.address
+      })
+    ).toEqual({ type: WalletMessageType.PerpsMarkAgentApprovedResponse });
+    expect(Actions.perpsMarkAgentApproved).toHaveBeenCalledWith('pk', 0, burner.address);
+
+    const userAction = { type: 'withdraw3', destination: burner.address, amount: '5', time: 1 };
+    Actions.perpsSignUserAction.mockResolvedValueOnce({ signature: l1Res.signature });
+    expect(
+      await dispatch({
+        type: WalletMessageType.PerpsSignUserActionRequest,
+        accountPublicKey: 'pk',
+        burnerIndex: 0,
+        action: userAction,
+        credential: 'pw',
+        authPurpose: 'perps-withdraw'
+      })
+    ).toEqual({ type: WalletMessageType.PerpsSignUserActionResponse, result: { signature: l1Res.signature } });
+    expect(Actions.perpsSignUserAction).toHaveBeenCalledWith('pk', 0, userAction, {
+      credential: 'pw',
+      authPurpose: 'perps-withdraw'
+    });
+
+    const evmReq = { op: 'authorization', chainId: 42161, nonce: 0 };
+    Actions.perpsSignBurnerEvmOp.mockResolvedValueOnce({ op: 'authorization', signature: '0x01' });
+    expect(
+      await dispatch({
+        type: WalletMessageType.PerpsSignBurnerEvmOpRequest,
+        accountPublicKey: 'pk',
+        burnerIndex: 0,
+        request: evmReq
+      })
+    ).toEqual({
+      type: WalletMessageType.PerpsSignBurnerEvmOpResponse,
+      result: { op: 'authorization', signature: '0x01' }
+    });
+  });
+
+  it('dispatches all Predictions requests to Actions', async () => {
+    const burner = { index: 0, address: '0x1111111111111111111111111111111111111111', alias: 'Main', createdAt: 1 };
+    const ensureRes = { agentAddress: burner.address, alreadyApproved: true };
+    const l1Res = {
+      signature: { r: `0x${'11'.repeat(32)}`, s: `0x${'22'.repeat(32)}`, v: 27 },
+      nonce: 1,
+      rawHex: '0x01',
+      agentAddress: burner.address
+    };
+    const l1Action = { type: 'order', orders: [] };
+    const userAction = { type: 'withdraw3', destination: burner.address, amount: '5', time: 1 };
+    const evmReq = { op: 'authorization', chainId: 42161, nonce: 0 };
+    const discovered = [{ index: 0, activatedOnHyperCore: true }];
+    const previewed = [{ index: 0, address: burner.address }];
+
+    Actions.predictionsListBurners.mockResolvedValueOnce([burner]);
+    expect(await dispatch({ type: WalletMessageType.PredictionsListBurnersRequest, accountPublicKey: 'pk' })).toEqual({
+      type: WalletMessageType.PredictionsListBurnersResponse,
+      burners: [burner]
+    });
+
+    Actions.predictionsCreateBurner.mockResolvedValueOnce(burner);
+    expect(
+      await dispatch({ type: WalletMessageType.PredictionsCreateBurnerRequest, accountPublicKey: 'pk', alias: 'Main' })
+    ).toEqual({
+      type: WalletMessageType.PredictionsCreateBurnerResponse,
+      burner
+    });
+
+    Actions.predictionsRenameBurner.mockResolvedValueOnce([burner]);
+    expect(
+      await dispatch({
+        type: WalletMessageType.PredictionsRenameBurnerRequest,
+        accountPublicKey: 'pk',
+        burnerIndex: 0,
+        alias: 'Renamed'
+      })
+    ).toEqual({
+      type: WalletMessageType.PredictionsRenameBurnerResponse,
+      burners: [burner]
+    });
+
+    Actions.predictionsRestoreBurners.mockResolvedValueOnce([burner]);
+    expect(
+      await dispatch({ type: WalletMessageType.PredictionsRestoreBurnersRequest, accountPublicKey: 'pk', discovered })
+    ).toEqual({
+      type: WalletMessageType.PredictionsRestoreBurnersResponse,
+      burners: [burner]
+    });
+
+    Actions.predictionsPreviewBurnerAddresses.mockResolvedValueOnce(previewed);
+    expect(
+      await dispatch({
+        type: WalletMessageType.PredictionsPreviewBurnerAddressesRequest,
+        accountPublicKey: 'pk',
+        startIndex: 0,
+        count: 1
+      })
+    ).toEqual({
+      type: WalletMessageType.PredictionsPreviewBurnerAddressesResponse,
+      addresses: previewed
+    });
+
+    Actions.predictionsEnsureAgent.mockResolvedValueOnce(ensureRes);
+    expect(
+      await dispatch({
+        type: WalletMessageType.PredictionsEnsureAgentRequest,
+        accountPublicKey: 'pk',
+        burnerIndex: 0,
+        forceRotate: false
+      })
+    ).toEqual({
+      type: WalletMessageType.PredictionsEnsureAgentResponse,
+      result: ensureRes
+    });
+    expect(Actions.predictionsEnsureAgent).toHaveBeenCalledWith('pk', 0, { forceRotate: false });
+
+    Actions.predictionsMarkAgentApproved.mockResolvedValueOnce(undefined);
+    expect(
+      await dispatch({
+        type: WalletMessageType.PredictionsMarkAgentApprovedRequest,
+        accountPublicKey: 'pk',
+        burnerIndex: 0,
+        agentAddress: burner.address
+      })
+    ).toEqual({
+      type: WalletMessageType.PredictionsMarkAgentApprovedResponse
+    });
+    expect(Actions.predictionsMarkAgentApproved).toHaveBeenCalledWith('pk', 0, burner.address);
+
+    Actions.predictionsSignL1Action.mockResolvedValueOnce(l1Res);
+    expect(
+      await dispatch({
+        type: WalletMessageType.PredictionsSignL1ActionRequest,
+        accountPublicKey: 'pk',
+        burnerIndex: 0,
+        action: l1Action,
+        expiresAfter: 123
+      })
+    ).toEqual({
+      type: WalletMessageType.PredictionsSignL1ActionResponse,
+      result: l1Res
+    });
+    expect(Actions.predictionsSignL1Action).toHaveBeenCalledWith('pk', 0, l1Action, {
+      vaultAddress: undefined,
+      expiresAfter: 123
+    });
+
+    Actions.predictionsSignUserAction.mockResolvedValueOnce({ signature: l1Res.signature });
+    expect(
+      await dispatch({
+        type: WalletMessageType.PredictionsSignUserActionRequest,
+        accountPublicKey: 'pk',
+        burnerIndex: 0,
+        action: userAction,
+        credential: 'pw'
+      })
+    ).toEqual({
+      type: WalletMessageType.PredictionsSignUserActionResponse,
+      result: { signature: l1Res.signature }
+    });
+    expect(Actions.predictionsSignUserAction).toHaveBeenCalledWith('pk', 0, userAction, { credential: 'pw' });
+
+    Actions.predictionsSignBurnerEvmOp.mockResolvedValueOnce({ op: 'authorization', signature: '0x02' });
+    expect(
+      await dispatch({
+        type: WalletMessageType.PredictionsSignBurnerEvmOpRequest,
+        accountPublicKey: 'pk',
+        burnerIndex: 0,
+        request: evmReq
+      })
+    ).toEqual({
+      type: WalletMessageType.PredictionsSignBurnerEvmOpResponse,
+      result: { op: 'authorization', signature: '0x02' }
+    });
+  });
+
+  it('dispatches all Shield requests to Actions', async () => {
+    const shieldBurner = {
+      origin: 'https://app.uniswap.org',
+      accountPublicKey: 'pk',
+      siteIndex: 0,
+      epoch: 0,
+      retry: 0,
+      address: '0x1111111111111111111111111111111111111111',
+      mode: 'sticky',
+      chainId: 8453,
+      dirtyApprovals: false,
+      activeApprovals: [],
+      createdAt: 1,
+      lastActiveAt: 1
+    };
+    const transitStatus = { enabled: true, accounts: [] };
+
+    Actions.shieldGetOrCreateBurner.mockResolvedValueOnce(shieldBurner);
+    expect(
+      await dispatch({
+        type: WalletMessageType.ShieldGetOrCreateBurnerRequest,
+        accountPublicKey: 'pk',
+        origin: 'https://app.uniswap.org',
+        chainId: 8453
+      })
+    ).toEqual({ type: WalletMessageType.ShieldGetOrCreateBurnerResponse, burner: shieldBurner });
+
+    Actions.shieldRotateBurner.mockResolvedValueOnce(shieldBurner);
+    expect(
+      await dispatch({
+        type: WalletMessageType.ShieldRotateBurnerRequest,
+        accountPublicKey: 'pk',
+        origin: 'https://app.uniswap.org',
+        chainId: 8453
+      })
+    ).toEqual({ type: WalletMessageType.ShieldRotateBurnerResponse, burner: shieldBurner });
+
+    Actions.shieldRetireBurner.mockResolvedValueOnce(shieldBurner);
+    expect(
+      await dispatch({
+        type: WalletMessageType.ShieldRetireBurnerRequest,
+        accountPublicKey: 'pk',
+        origin: 'https://app.uniswap.org'
+      })
+    ).toEqual({ type: WalletMessageType.ShieldRetireBurnerResponse, burner: shieldBurner });
+
+    Actions.shieldListBurners.mockResolvedValueOnce([shieldBurner]);
+    expect(
+      await dispatch({ type: WalletMessageType.ShieldListBurnersRequest, accountPublicKey: 'pk', includeRetired: true })
+    ).toEqual({ type: WalletMessageType.ShieldListBurnersResponse, burners: [shieldBurner] });
+
+    Actions.shieldUpdateBurner.mockResolvedValueOnce(shieldBurner);
+    expect(
+      await dispatch({
+        type: WalletMessageType.ShieldUpdateBurnerRequest,
+        accountPublicKey: 'pk',
+        origin: 'https://app.uniswap.org',
+        patch: { dirtyApprovals: true }
+      })
+    ).toEqual({ type: WalletMessageType.ShieldUpdateBurnerResponse, burner: shieldBurner });
+
+    Actions.shieldPreviewAddresses.mockResolvedValueOnce([{ siteIndex: 0, epoch: 0, address: shieldBurner.address }]);
+    expect(
+      await dispatch({
+        type: WalletMessageType.ShieldDerivePreviewRequest,
+        accountPublicKey: 'pk',
+        startSiteIndex: 0,
+        siteCount: 1,
+        epochsPerSite: 1
+      })
+    ).toEqual({
+      type: WalletMessageType.ShieldDerivePreviewResponse,
+      addresses: [{ siteIndex: 0, epoch: 0, address: shieldBurner.address }]
+    });
+
+    Actions.shieldSignEvmOp.mockResolvedValueOnce({ op: 'authorization', signature: '0x03' });
+    expect(
+      await dispatch({
+        type: WalletMessageType.ShieldSignEvmOpRequest,
+        accountPublicKey: 'pk',
+        origin: 'https://app.uniswap.org',
+        chainId: 8453,
+        request: { op: 'authorization', chainId: 8453, nonce: 0 }
+      })
+    ).toEqual({
+      type: WalletMessageType.ShieldSignEvmOpResponse,
+      result: { op: 'authorization', signature: '0x03' }
+    });
+
+    Actions.shieldSignPersonalMessage.mockResolvedValueOnce({
+      signature: '0x04',
+      erc1271Signature: '0x04',
+      address: shieldBurner.address
+    });
+    expect(
+      await dispatch({
+        type: WalletMessageType.ShieldSignPersonalMessageRequest,
+        accountPublicKey: 'pk',
+        origin: 'https://app.uniswap.org',
+        message: 'hi'
+      })
+    ).toEqual({
+      type: WalletMessageType.ShieldSignPersonalMessageResponse,
+      result: { signature: '0x04', erc1271Signature: '0x04', address: shieldBurner.address }
+    });
+
+    Actions.shieldSignTypedData.mockResolvedValueOnce({
+      signature: '0x05',
+      erc1271Signature: '0x05',
+      address: shieldBurner.address
+    });
+    expect(
+      await dispatch({
+        type: WalletMessageType.ShieldSignTypedDataRequest,
+        accountPublicKey: 'pk',
+        origin: 'https://app.uniswap.org',
+        chainId: 8453,
+        typedData: {}
+      })
+    ).toEqual({
+      type: WalletMessageType.ShieldSignTypedDataResponse,
+      result: { signature: '0x05', erc1271Signature: '0x05', address: shieldBurner.address }
+    });
+
+    Actions.shieldGetTransitRingStatus.mockResolvedValueOnce(transitStatus);
+    expect(
+      await dispatch({ type: WalletMessageType.ShieldGetTransitRingStatusRequest, accountPublicKey: 'pk' })
+    ).toEqual({ type: WalletMessageType.ShieldGetTransitRingStatusResponse, status: transitStatus });
+
+    Actions.shieldEnsureTransitRing.mockResolvedValueOnce(transitStatus);
+    expect(await dispatch({ type: WalletMessageType.ShieldEnsureTransitRingRequest, accountPublicKey: 'pk' })).toEqual({
+      type: WalletMessageType.ShieldEnsureTransitRingResponse,
+      status: transitStatus
+    });
+
+    Actions.shieldListBurners.mockResolvedValueOnce([shieldBurner]);
+    Actions.processDApp.mockClear();
+    const tabRes = await dispatch(
+      {
+        type: MidenMessageType.PageRequest,
+        origin: 'https://app.uniswap.org',
+        payload: { __shield: true, kind: 'tab-active', title: 'Uniswap' }
+      },
+      { sender: { id: 'ext-1', url: 'https://app.uniswap.org/swap' } }
+    );
+    expect(tabRes).toEqual({ type: MidenMessageType.PageResponse, payload: { __shield: true, ok: true } });
+    expect(Actions.processDApp).not.toHaveBeenCalled();
+
+    const mismatchRes = await dispatch(
+      {
+        type: MidenMessageType.PageRequest,
+        origin: 'https://app.uniswap.org',
+        payload: { __shield: true, kind: 'tab-active', title: 'Spoof' }
+      },
+      { sender: { id: 'ext-1', url: 'https://evil.example/phish' } }
+    );
+    expect(mismatchRes).toEqual({
+      type: MidenMessageType.PageResponse,
+      payload: { error: { code: 4100, message: 'Sender origin mismatch' } }
+    });
+
+    const missingSenderRes = await dispatch(
+      {
+        type: MidenMessageType.PageRequest,
+        origin: 'https://app.uniswap.org',
+        payload: { __shield: true, kind: 'tab-active', title: 'Missing' }
+      },
+      { sender: { id: 'ext-1' } }
+    );
+    expect(missingSenderRes).toEqual({
+      type: MidenMessageType.PageResponse,
+      payload: { error: { code: 4100, message: 'Missing sender origin' } }
+    });
+
+    Actions.isDAppEnabled.mockResolvedValueOnce(false);
+    const disabledRes = await dispatch(
+      {
+        type: MidenMessageType.PageRequest,
+        origin: 'https://app.uniswap.org',
+        payload: { __shield: true, kind: 'tab-active', title: 'Disabled' }
+      },
+      { sender: { id: 'ext-1', url: 'https://app.uniswap.org/swap' } }
+    );
+    expect(disabledRes).toEqual({
+      type: MidenMessageType.PageResponse,
+      payload: { error: { code: 4100, message: 'dApp connections are disabled in settings' } }
+    });
+
+    expect(await dispatch({ type: WalletMessageType.ShieldSetSidePanelOpenRequest, open: true })).toEqual({
+      type: WalletMessageType.ShieldSetSidePanelOpenResponse
+    });
+    const activeStateRes = await dispatch({ type: WalletMessageType.ShieldGetActiveTabStateRequest });
+    expect(activeStateRes.type).toBe(WalletMessageType.ShieldGetActiveTabStateResponse);
+
+    (_g.__mainTest.onDisconnect as jest.Mock).mockClear();
+    const setPanelSpy = jest.spyOn(shieldBackRouter, 'setSidePanelOpen');
+    let panelDisconnectCb: (() => void) | undefined;
+    (_g.__mainTest.onDisconnect as jest.Mock).mockImplementationOnce((_port: any, cb: () => void) => {
+      panelDisconnectCb = cb;
+    });
+    const sidePanelPort = {
+      name: 'sidepanel',
+      sender: { id: 'ext-1', url: 'chrome-extension://ext-1/sidepanel.html' },
+      onDisconnect: { addListener: jest.fn() }
+    };
+    await dispatch({ type: WalletMessageType.ShieldSetSidePanelOpenRequest, open: true }, sidePanelPort);
+    await dispatch({ type: WalletMessageType.ShieldSetSidePanelOpenRequest, open: true }, sidePanelPort);
+    expect(_g.__mainTest.onDisconnect).toHaveBeenCalledTimes(1);
+    expect(_g.__mainTest.onDisconnect).toHaveBeenCalledWith(sidePanelPort, expect.any(Function));
+    expect((shieldBackRouter as any).deps().hasActiveSidePanel()).toBe(true);
+    panelDisconnectCb?.();
+    expect(setPanelSpy).toHaveBeenLastCalledWith(false, sidePanelPort);
+    shieldBackRouter.setSidePanelOpen(false);
+    expect((shieldBackRouter as any).deps().hasActiveSidePanel()).toBe(false);
+    setPanelSpy.mockRestore();
+
+    const handlePageSpy = jest
+      .spyOn(shieldBackRouter, 'handlePageRequest')
+      .mockRejectedValueOnce(new Error('unexpected router crash'));
+    const wrappedErrRes = await dispatch(
+      {
+        type: MidenMessageType.PageRequest,
+        origin: 'https://app.uniswap.org',
+        payload: { __shield: true, kind: 'rpc', method: 'eth_chainId' }
+      },
+      { sender: { id: 'ext-1', url: 'https://app.uniswap.org/swap' } }
+    );
+    expect(wrappedErrRes).toEqual({
+      type: MidenMessageType.PageResponse,
+      payload: { error: { code: 4900, message: 'unexpected router crash' } }
+    });
+    handlePageSpy.mockRestore();
+
+    const order: string[] = [];
+    let releaseHydrate!: () => void;
+    let releaseRotate!: () => void;
+    let releaseRetire!: () => void;
+    let releaseUpdate!: () => void;
+    const hydrateSpy = jest.spyOn(shieldBackRouter, 'ensureSessionHydrated').mockImplementationOnce(
+      () =>
+        new Promise<void>(r => {
+          releaseHydrate = () => {
+            order.push('hydrated');
+            r();
+          };
+        })
+    );
+    const rotSpy = jest.spyOn(shieldBackRouter, 'onBurnerRotated').mockImplementationOnce(
+      () =>
+        new Promise<void>(r => {
+          releaseRotate = () => {
+            order.push('rotated');
+            r();
+          };
+        })
+    );
+    const retSpy = jest.spyOn(shieldBackRouter, 'onBurnerRetired').mockImplementationOnce(
+      () =>
+        new Promise<void>(r => {
+          releaseRetire = () => {
+            order.push('retired');
+            r();
+          };
+        })
+    );
+    const updSpy = jest.spyOn(shieldBackRouter, 'onBurnerUpdated').mockImplementationOnce(
+      () =>
+        new Promise<void>(r => {
+          releaseUpdate = () => {
+            order.push('updated');
+            r();
+          };
+        })
+    );
+    try {
+      const pState = dispatch({ type: WalletMessageType.ShieldGetActiveTabStateRequest }).then(() =>
+        order.push('reply:state')
+      );
+      await new Promise(r => setTimeout(r, 0));
+      expect(order).toEqual([]);
+      releaseHydrate();
+      await pState;
+      expect(order).toEqual(['hydrated', 'reply:state']);
+
+      order.length = 0;
+      Actions.shieldRotateBurner.mockResolvedValueOnce(shieldBurner);
+      const pRot = dispatch({
+        type: WalletMessageType.ShieldRotateBurnerRequest,
+        accountPublicKey: 'pk',
+        origin: 'https://app.uniswap.org',
+        chainId: 8453
+      }).then(() => order.push('reply:rot'));
+      await new Promise(r => setTimeout(r, 0));
+      expect(order).toEqual([]);
+      releaseRotate();
+      await pRot;
+      expect(order).toEqual(['rotated', 'reply:rot']);
+
+      order.length = 0;
+      Actions.shieldRetireBurner.mockResolvedValueOnce(shieldBurner);
+      const pRet = dispatch({
+        type: WalletMessageType.ShieldRetireBurnerRequest,
+        accountPublicKey: 'pk',
+        origin: 'https://app.uniswap.org'
+      }).then(() => order.push('reply:ret'));
+      await new Promise(r => setTimeout(r, 0));
+      expect(order).toEqual([]);
+      releaseRetire();
+      await pRet;
+      expect(order).toEqual(['retired', 'reply:ret']);
+
+      order.length = 0;
+      Actions.shieldUpdateBurner.mockResolvedValueOnce(shieldBurner);
+      const pUpd = dispatch({
+        type: WalletMessageType.ShieldUpdateBurnerRequest,
+        accountPublicKey: 'pk',
+        origin: 'https://app.uniswap.org',
+        patch: { dirtyApprovals: true }
+      }).then(() => order.push('reply:upd'));
+      await new Promise(r => setTimeout(r, 0));
+      expect(order).toEqual([]);
+      releaseUpdate();
+      await pUpd;
+      expect(order).toEqual(['updated', 'reply:upd']);
+    } finally {
+      hydrateSpy.mockRestore();
+      rotSpy.mockRestore();
+      retSpy.mockRestore();
+      updSpy.mockRestore();
+    }
+  });
+
+  it('answers ShieldEnabledRequest, fails closed when disabled, drops broadcasts, and resets on true-to-false toggle', async () => {
+    expect(await dispatch({ type: MidenMessageType.ShieldEnabledRequest })).toEqual({
+      type: MidenMessageType.ShieldEnabledResponse,
+      enabled: true
+    });
+
+    const resetSpy = jest.spyOn(shieldBackRouter, 'resetSession').mockImplementation(() => undefined);
+    const setPanelSpy = jest.spyOn(shieldBackRouter, 'setSidePanelOpen');
+    const handlePageSpy = jest.spyOn(shieldBackRouter, 'handlePageRequest');
+
+    try {
+      _g.__mainTest.burnerShieldEnabled = false;
+      for (const listener of _g.__mainTest.bridgeConfigListeners) listener();
+      expect(resetSpy).toHaveBeenCalledTimes(1);
+      expect(resetSpy).toHaveBeenCalledWith({ clearPersistedSession: true });
+
+      expect(await dispatch({ type: MidenMessageType.ShieldEnabledRequest })).toEqual({
+        type: MidenMessageType.ShieldEnabledResponse,
+        enabled: false
+      });
+
+      mockBroadcast.mockClear();
+      (shieldBackRouter as any).broadcastFn?.({
+        tabId: 1,
+        origin: 'https://app.uniswap.org',
+        zone: 'public',
+        chainId: 8453,
+        burner: null,
+        pendingConfirm: null
+      });
+      expect(mockBroadcast).not.toHaveBeenCalled();
+
+      Actions.isDAppEnabled.mockClear();
+      const pageRes = await dispatch(
+        {
+          type: MidenMessageType.PageRequest,
+          origin: 'https://app.uniswap.org',
+          payload: { __shield: true, kind: 'rpc', method: 'eth_chainId' }
+        },
+        { sender: { id: 'ext-1', url: 'https://app.uniswap.org/swap' } }
+      );
+      expect(pageRes).toEqual({
+        type: MidenMessageType.PageResponse,
+        payload: { error: { code: 4100, message: 'Burner Shield is disabled' } }
+      });
+      expect(Actions.isDAppEnabled).not.toHaveBeenCalled();
+      expect(handlePageSpy).not.toHaveBeenCalled();
+
+      const reqs = [
+        {
+          type: WalletMessageType.ShieldGetOrCreateBurnerRequest,
+          accountPublicKey: 'pk',
+          origin: 'https://app.uniswap.org',
+          chainId: 8453
+        },
+        {
+          type: WalletMessageType.ShieldRotateBurnerRequest,
+          accountPublicKey: 'pk',
+          origin: 'https://app.uniswap.org',
+          chainId: 8453
+        },
+        {
+          type: WalletMessageType.ShieldRetireBurnerRequest,
+          accountPublicKey: 'pk',
+          origin: 'https://app.uniswap.org'
+        },
+        { type: WalletMessageType.ShieldListBurnersRequest, accountPublicKey: 'pk' },
+        {
+          type: WalletMessageType.ShieldUpdateBurnerRequest,
+          accountPublicKey: 'pk',
+          origin: 'https://app.uniswap.org',
+          patch: { dirtyApprovals: true }
+        },
+        {
+          type: WalletMessageType.ShieldDerivePreviewRequest,
+          accountPublicKey: 'pk',
+          startSiteIndex: 0,
+          siteCount: 1,
+          epochsPerSite: 1
+        },
+        {
+          type: WalletMessageType.ShieldSignEvmOpRequest,
+          accountPublicKey: 'pk',
+          origin: 'https://app.uniswap.org',
+          chainId: 8453,
+          request: { op: 'authorization', chainId: 8453, nonce: 0 }
+        },
+        {
+          type: WalletMessageType.ShieldSignPersonalMessageRequest,
+          accountPublicKey: 'pk',
+          origin: 'https://app.uniswap.org',
+          message: '0x1234'
+        },
+        {
+          type: WalletMessageType.ShieldSignTypedDataRequest,
+          accountPublicKey: 'pk',
+          origin: 'https://app.uniswap.org',
+          chainId: 8453,
+          typedData: {}
+        },
+        { type: WalletMessageType.ShieldGetTransitRingStatusRequest, accountPublicKey: 'pk' },
+        { type: WalletMessageType.ShieldEnsureTransitRingRequest, accountPublicKey: 'pk' },
+        { type: WalletMessageType.ShieldResolveConfirmRequest, confirmId: 'c1', approved: true },
+        { type: WalletMessageType.ShieldGetPendingConfirmRequest, confirmId: 'c1' },
+        {
+          type: WalletMessageType.ShieldConnectTabRequest,
+          accountPublicKey: 'pk',
+          origin: 'https://app.uniswap.org',
+          chainId: 8453
+        },
+        { type: WalletMessageType.ShieldDisconnectTabRequest, origin: 'https://app.uniswap.org' },
+        {
+          type: WalletMessageType.ShieldSwitchChainRequest,
+          accountPublicKey: 'pk',
+          origin: 'https://app.uniswap.org',
+          chainId: 42161
+        },
+        {
+          type: WalletMessageType.ShieldSetModeRequest,
+          accountPublicKey: 'pk',
+          origin: 'https://app.uniswap.org',
+          mode: 'oneshot'
+        },
+        {
+          type: WalletMessageType.ShieldSubmitInternalBatchRequest,
+          accountPublicKey: 'pk',
+          origin: 'https://app.uniswap.org',
+          chainId: 8453,
+          calls: []
+        }
+      ];
+      for (const r of reqs) {
+        await expect(dispatch(r)).rejects.toThrow('Burner Shield is disabled');
+      }
+
+      expect(await dispatch({ type: WalletMessageType.ShieldGetActiveTabStateRequest })).toEqual({
+        type: WalletMessageType.ShieldGetActiveTabStateResponse,
+        state: {
+          tabId: null,
+          origin: null,
+          zone: 'private',
+          chainId: 8453,
+          burner: null,
+          pendingConfirm: null
+        }
+      });
+
+      setPanelSpy.mockClear();
+      expect(await dispatch({ type: WalletMessageType.ShieldSetSidePanelOpenRequest, open: true })).toEqual({
+        type: WalletMessageType.ShieldSetSidePanelOpenResponse
+      });
+      expect(setPanelSpy).not.toHaveBeenCalled();
+    } finally {
+      resetSpy.mockRestore();
+      setPanelSpy.mockRestore();
+      handlePageSpy.mockRestore();
+    }
+  });
+
+  it('clears stale shield_connected_origins_v1 on startup when bridge config is ready and burnerShield is disabled', async () => {
+    const browser = (await import('webextension-polyfill')).default;
+    const prevStorage = (browser as any).storage;
+    const sessionGet = jest.fn<Promise<Record<string, unknown>>, [string]>(async () => ({
+      shield_connected_origins_v1: ['pk-1::https://app.uniswap.org']
+    }));
+    const sessionRemove = jest.fn(async () => undefined);
+    (browser as any).storage = {
+      ...prevStorage,
+      session: { get: sessionGet, set: jest.fn(async () => undefined), remove: sessionRemove }
+    };
+    const resetSpy = jest.spyOn(shieldBackRouter, 'resetSession');
+    _g.__mainTest.burnerShieldEnabled = false;
+    mockInitBridgeConfig.mockResolvedValueOnce({ status: 'ready' });
+    try {
+      await start();
+      expect(sessionGet).toHaveBeenCalledWith('shield_connected_origins_v1');
+      expect(resetSpy).toHaveBeenCalledWith({ clearPersistedSession: true });
+      expect(sessionRemove).toHaveBeenCalledWith('shield_connected_origins_v1');
+
+      // When session storage has no stale origins, default disabled startup performs zero removals.
+      resetSpy.mockClear();
+      sessionRemove.mockClear();
+      sessionGet.mockResolvedValueOnce({});
+      mockInitBridgeConfig.mockResolvedValueOnce({ status: 'ready' });
+      await start();
+      expect(resetSpy).not.toHaveBeenCalled();
+      expect(sessionRemove).not.toHaveBeenCalled();
+    } finally {
+      _g.__mainTest.burnerShieldEnabled = true;
+      resetSpy.mockRestore();
+      (browser as any).storage = prevStorage;
+    }
+  });
+
   it('GetAuthSecretKeyRequest returns the key from Actions', async () => {
     const res = await dispatch({
       type: WalletMessageType.GetAuthSecretKeyRequest,
       key: 'pk'
     });
     expect(res.key).toBe('secret-key');
+  });
+
+  it('forwards Red Packet secret staging, build create, and sync height requests to Actions', async () => {
+    const fb = [
+      {
+        link: {
+          packId: 'p1',
+          slotIndex: 1,
+          noteId: '0xn1',
+          faucetId: '0xf1',
+          amount: '10',
+          senderAccountId: '0xs1',
+          serialHex: '0x01',
+          digestHex: '0x02',
+          tag: 1,
+          createdAtBlock: 10,
+          reclaimHeight: 100
+        },
+        secretBase64: Buffer.alloc(32, 2).toString('base64')
+      }
+    ];
+    const stageRes = await dispatch({
+      type: WalletMessageType.StageEphemeralClaimSecretRequest,
+      txId: 'tx-1',
+      secretBase64: Buffer.alloc(32, 1).toString('base64'),
+      fallbackCandidates: fb
+    });
+    expect(Actions.stageEphemeralClaimSecret).toHaveBeenCalledWith('tx-1', Buffer.alloc(32, 1).toString('base64'), fb);
+    expect(stageRes.type).toBe(WalletMessageType.StageEphemeralClaimSecretResponse);
+
+    const mockCreated = {
+      txId: 'queued-packet-1',
+      packetRecord: { packId: 'p1' },
+      shareUrls: ['https://bread.miden.xyz/claim#v=1&p=test']
+    };
+    Actions.buildClaimPacketCreate.mockResolvedValueOnce(mockCreated);
+    const buildRes = await dispatch({
+      type: WalletMessageType.QueueClaimPacketCreateRequest,
+      options: { delegateTransaction: false },
+      input: {
+        accountId: 'acc',
+        faucetId: '0xf1',
+        totalAmount: '100',
+        slotCount: 1,
+        distribution: 'equal',
+        mode: 'group',
+        network: 'testnet',
+        blocksUntilExpiry: 0
+      }
+    });
+    expect(buildRes).toEqual({
+      type: WalletMessageType.QueueClaimPacketCreateResponse,
+      result: mockCreated
+    });
+    expect(Actions.buildClaimPacketCreate).toHaveBeenCalledWith(
+      expect.anything(),
+      { delegateTransaction: false },
+      expect.any(Function)
+    );
+
+    Actions.getClaimPacketSyncHeight.mockResolvedValueOnce(777);
+    const heightRes = await dispatch({
+      type: WalletMessageType.GetClaimPacketSyncHeightRequest
+    });
+    expect(heightRes).toEqual({
+      type: WalletMessageType.GetClaimPacketSyncHeightResponse,
+      syncHeight: 777
+    });
   });
 
   it('SetGuardianOperatorCommitmentRequest forwards to Actions', async () => {
@@ -1155,6 +2259,69 @@ describe('processRequest', () => {
     expect(Actions.applyUserGuardianEndpoint).toHaveBeenCalledWith('pk', 'https://mine');
     expect(res.type).toBe(WalletMessageType.ApplyUserGuardianEndpointResponse);
     expect(res.outcome).toBe('applied');
+  });
+
+  it('BackupRefreshRequest runs the refresh of the named event and answers its outcome', async () => {
+    Actions.refreshBackup.mockResolvedValueOnce('updated');
+    const res = await dispatch({ type: WalletMessageType.BackupRefreshRequest, reason: 'transaction-completed' });
+    expect(Actions.refreshBackup).toHaveBeenCalledWith('transaction-completed');
+    expect(Actions.deleteBackup).not.toHaveBeenCalled();
+    expect(res).toEqual({ type: WalletMessageType.BackupRefreshResponse, outcome: 'updated' });
+
+    const badgeWitnesses = { 'first-send': { transactionIds: ['a'.repeat(64)], verifiedAt: 1 } };
+    Actions.refreshBackup.mockResolvedValueOnce('unchanged');
+    const badgeRes = await dispatch({
+      type: WalletMessageType.BackupRefreshRequest,
+      reason: 'badges-changed',
+      badgeWitnesses
+    });
+    expect(Actions.refreshBackup).toHaveBeenLastCalledWith('badges-changed', badgeWitnesses);
+    expect(badgeRes).toEqual({ type: WalletMessageType.BackupRefreshResponse, outcome: 'unchanged' });
+  });
+
+  it('BackupDeleteProfileRequest deletes the backup profile and answers its outcome', async () => {
+    Actions.deleteBackup.mockResolvedValueOnce('disabled');
+    const res = await dispatch({ type: WalletMessageType.BackupDeleteProfileRequest });
+    expect(Actions.deleteBackup).toHaveBeenCalledTimes(1);
+    expect(Actions.refreshBackup).not.toHaveBeenCalled();
+    expect(res).toEqual({ type: WalletMessageType.BackupDeleteProfileResponse, outcome: 'disabled' });
+  });
+
+  it('GetAlertsPublicKeyRequest returns the alerts identity public key', async () => {
+    Actions.getAlertsPublicKey.mockResolvedValueOnce('02deadbeef');
+    const res = await dispatch({ type: WalletMessageType.GetAlertsPublicKeyRequest });
+    expect(Actions.getAlertsPublicKey).toHaveBeenCalledTimes(1);
+    expect(res).toEqual({ type: WalletMessageType.GetAlertsPublicKeyResponse, publicKey: '02deadbeef' });
+  });
+
+  it('SignAlertsLoginRequest forwards challenge message to signAlertsLogin', async () => {
+    Actions.signAlertsLogin.mockResolvedValueOnce('sig_hex');
+    const res = await dispatch({
+      type: WalletMessageType.SignAlertsLoginRequest,
+      message: 'miden-alerts:login:n1:pk1'
+    });
+    expect(Actions.signAlertsLogin).toHaveBeenCalledWith('miden-alerts:login:n1:pk1');
+    expect(res).toEqual({ type: WalletMessageType.SignAlertsLoginResponse, signatureHex: 'sig_hex' });
+  });
+
+  it('routes GetAlertsE2eePublicKeyRequest and DecryptAlertEnvelopeRequest through Actions', async () => {
+    Actions.getAlertsE2eePublicKey.mockResolvedValueOnce('e2ee_pub_1');
+    expect(await dispatch({ type: WalletMessageType.GetAlertsE2eePublicKeyRequest })).toEqual({
+      type: WalletMessageType.GetAlertsE2eePublicKeyResponse,
+      publicKeyB64Url: 'e2ee_pub_1'
+    });
+
+    Actions.decryptAlertEnvelope.mockResolvedValueOnce({ route: '/perps/position/BTC?action=add-margin' });
+    const ctx = { profileId: 'p1', deviceId: 'd1', eventId: 'e1' };
+    expect(
+      await dispatch({ type: WalletMessageType.DecryptAlertEnvelopeRequest, envelopeB64Url: 'env', context: ctx })
+    ).toEqual({
+      type: WalletMessageType.DecryptAlertEnvelopeResponse,
+      payload: { route: '/perps/position/BTC?action=add-margin' }
+    });
+    expect(Actions.decryptAlertEnvelope.mock.calls).toEqual([
+      ['env', { profileId: 'p1', deviceId: 'd1', eventId: 'e1' }]
+    ]);
   });
 
   it('DAppGetAllSessionsRequest returns the sessions map', async () => {
@@ -1777,6 +2944,38 @@ describe('registerOffscreenSignHandler (reverse-IPC sign channel, issue #260 sli
     expect(signListener()({ target: 'sw', type: 'OFFSCREEN_SUBMIT_GATE' }, ownSender, jest.fn())).toBe(false);
   });
 
+  it('routes OFFSCREEN_SUBMIT_GATE retract actions and rejects invalid gate actions (#2325)', async () => {
+    const retractReply = jest.fn();
+    expect(
+      signListener()(
+        { target: 'sw', type: 'OFFSCREEN_SUBMIT_GATE', op_id: 'op-gate', action: 'retract' },
+        ownSender,
+        retractReply
+      )
+    ).toBe(true);
+    await flushStorage();
+    expect(proxyMock.handleOffscreenSubmitGate).toHaveBeenCalledWith({
+      target: 'sw',
+      type: 'OFFSCREEN_SUBMIT_GATE',
+      op_id: 'op-gate',
+      action: 'retract',
+      evidence: undefined
+    });
+    expect(retractReply).toHaveBeenCalledWith({ ok: true });
+
+    proxyMock.handleOffscreenSubmitGate.mockClear();
+    const badReply = jest.fn();
+    expect(
+      signListener()(
+        { target: 'sw', type: 'OFFSCREEN_SUBMIT_GATE', op_id: 'op-gate', action: 'bogus' },
+        ownSender,
+        badReply
+      )
+    ).toBe(true);
+    expect(badReply).toHaveBeenCalledWith({ ok: false, error: 'Invalid submit gate action' });
+    expect(proxyMock.handleOffscreenSubmitGate).not.toHaveBeenCalled();
+  });
+
   it('ignores an OFFSCREEN_STAGE_EVENT missing op_id or stage (no handler call, no crash)', () => {
     expect(
       signListener()({ target: 'sw', type: 'OFFSCREEN_STAGE_EVENT', stage: 'proving' }, ownSender, jest.fn())
@@ -1961,6 +3160,98 @@ describe('registerOffscreenSignHandler (reverse-IPC sign channel, issue #260 sli
   });
 });
 
+describe('offscreen recovery note retention', () => {
+  function makeVault() {
+    const writes: string[][] = [];
+    const retain = async (
+      change: (data: {
+        accounts: unknown[];
+        notes: string[];
+        transfers: Record<string, unknown>;
+        limits: unknown[];
+      }) =>
+        | { accounts: unknown[]; notes: string[]; transfers: Record<string, unknown>; limits: unknown[] }
+        | Promise<{ accounts: unknown[]; notes: string[]; transfers: Record<string, unknown>; limits: unknown[] }>,
+      assertCurrent: () => void
+    ) => {
+      assertCurrent();
+      const data = await change({ accounts: [], notes: [], transfers: {}, limits: [] });
+      assertCurrent();
+      writes.push(data.notes);
+    };
+    return { storageJournal: { retain }, writes };
+  }
+
+  it.each([
+    { name: 'retains a body-bearing note in the initiating vault', replaceVault: false },
+    { name: 'refuses retention after the initiating vault is replaced at the same RPC', replaceVault: true }
+  ])('$name', async ({ replaceVault }) => {
+    const vaultA = makeVault();
+    const vaultB = makeVault();
+    _g.__mainTest.recoveryRpc = 'https://node.invalid';
+    _g.__mainTest.sidebarStoreState = { vault: vaultA, currentAccount: null, status: WalletStatus.Ready };
+    const offscreen = Object.getOwnPropertyDescriptor(chrome, 'offscreen');
+    const sendMessage = Object.getOwnPropertyDescriptor(chrome.runtime, 'sendMessage');
+    const noteBytes = Uint8Array.of(1, 2, 3);
+    const noteB64 = 'AQID';
+    const resultB64 = 'bm90ZS1pZA==';
+    let finishCall: (response: { ok: true; op_id: string; resultB64: string; durationMs: number }) => void = () => {};
+    const send = jest.fn(
+      (_message: { op_id: string }) =>
+        new Promise<{ ok: true; op_id: string; resultB64: string; durationMs: number }>(resolve => {
+          finishCall = resolve;
+        })
+    );
+    Object.defineProperty(chrome, 'offscreen', {
+      configurable: true,
+      value: { hasDocument: async () => true, createDocument: jest.fn() }
+    });
+    Object.defineProperty(chrome.runtime, 'sendMessage', { configurable: true, value: send });
+    const pending: Promise<string | null> = proxyMock.midenClientProxy.call('importNoteBytes', [noteBytes]);
+
+    try {
+      await flushStorage();
+      expect(send).toHaveBeenCalledTimes(1);
+      const [{ op_id: opId }] = send.mock.calls[0]!;
+      expect(opId).toEqual(expect.any(String));
+      if (replaceVault) {
+        _g.__mainTest.sidebarStoreState = { vault: vaultB, currentAccount: null, status: WalletStatus.Ready };
+      }
+
+      const reply = jest.fn();
+      expect(
+        capturedRuntimeListeners[0]!(
+          {
+            target: 'sw',
+            type: 'OFFSCREEN_RETAIN_RECOVERY_NOTES',
+            op_id: opId,
+            scope: 'https://node.invalid',
+            notes: [noteB64]
+          },
+          ownSender,
+          reply
+        )
+      ).toBe(true);
+      await flushStorage();
+
+      expect({ reply: reply.mock.calls, writesA: vaultA.writes, writesB: vaultB.writes }).toEqual({
+        reply: [[!replaceVault]],
+        writesA: replaceVault ? [] : [[noteB64]],
+        writesB: []
+      });
+    } finally {
+      finishCall({ ok: true, op_id: send.mock.calls[0]?.[0].op_id ?? '', resultB64, durationMs: 0 });
+      delete _g.__mainTest.sidebarStoreState;
+      delete _g.__mainTest.recoveryRpc;
+      if (offscreen) Object.defineProperty(chrome, 'offscreen', offscreen);
+      else Reflect.deleteProperty(chrome, 'offscreen');
+      if (sendMessage) Object.defineProperty(chrome.runtime, 'sendMessage', sendMessage);
+      else Reflect.deleteProperty(chrome.runtime, 'sendMessage');
+      await pending;
+    }
+  });
+});
+
 describe('bounded E2E offscreen authorization storage', () => {
   const key = 'e2e_mainnet_send_authorization';
   const mode = process.env.MIDEN_E2E_TEST;
@@ -2120,5 +3411,1049 @@ describe('scoped offscreen native identity relay', () => {
     await new Promise(resolve => setTimeout(resolve, 0));
     expect(reply).toHaveBeenCalledWith({ ok: false });
     warn.mockRestore();
+  });
+});
+
+describe('sidebar canRead storage cache', () => {
+  type StorageChangeListener = (
+    changes: Record<string, { oldValue?: unknown; newValue?: unknown }>,
+    areaName: string
+  ) => void;
+
+  async function setupSidebarHarness(options?: { withOnChanged?: boolean; initial?: Record<string, unknown> }) {
+    const accountId = 'account-one';
+    const vaultKey = '["faucet","123"]';
+    const model = { accountId, visual: { tag: 'main', attributes: {}, children: ['Settled Home'] } };
+    const url = 'chrome-extension://wallet/sidepanel.html';
+    const hiddenKey = hiddenTokenStorageKey('testnet', accountId);
+    const backingStore: Record<string, unknown> = {
+      [WALLET_LAST_PAGE_CLOSURE_KEY]: Date.now().toString(),
+      [SIDEBAR_SYNC_VAULT_KEY]: { accountId, rpcUrl: 'rpc', effectiveNetwork: 'devnet', vaultKey },
+      ...options?.initial
+    };
+
+    const bridge = jest.requireMock<typeof import('lib/remote-config/runtime')>('lib/remote-config/runtime');
+    const snapshot = jest
+      .spyOn(bridge, 'getBridgeConfigSnapshot')
+      .mockReturnValue({ ...TEST_BRIDGE_CONFIG_SNAPSHOT, hydrated: true });
+    const storeModule = jest.requireMock<{ store: { watch: jest.Mock } }>('lib/miden/back/store');
+    const endpoints = jest.requireMock<{ subscribeEffectiveEndpoints: jest.Mock }>(
+      'lib/miden-chain/effective-endpoints'
+    );
+    storeModule.store.watch.mockClear();
+    endpoints.subscribeEffectiveEndpoints.mockClear();
+
+    const listeners: StorageChangeListener[] = [];
+    const getSpy = jest.fn(async (keys?: string | string[] | null) => {
+      const list = Array.isArray(keys) ? keys : typeof keys === 'string' ? [keys] : Object.keys(backingStore);
+      const out: Record<string, unknown> = {};
+      for (const k of list) {
+        if (k in backingStore) out[k] = backingStore[k];
+      }
+      return out;
+    });
+
+    const emitChanges = (changes: Record<string, { oldValue?: unknown; newValue?: unknown }>, area = 'local') => {
+      for (const listener of [...listeners]) {
+        listener(changes, area);
+      }
+    };
+
+    const setStorage = (updates: Record<string, unknown>) => {
+      const changes: Record<string, { oldValue?: unknown; newValue?: unknown }> = {};
+      for (const [key, value] of Object.entries(updates)) {
+        changes[key] = { oldValue: backingStore[key], newValue: value };
+        backingStore[key] = value;
+      }
+      emitChanges(changes);
+    };
+
+    const removeStorage = (keys: string[]) => {
+      const changes: Record<string, { oldValue?: unknown }> = {};
+      for (const key of keys) {
+        changes[key] = { oldValue: backingStore[key] };
+        delete backingStore[key];
+      }
+      emitChanges(changes);
+    };
+
+    const chromeBefore = globalThis.chrome;
+    const handlerBefore: unknown = Reflect.get(globalThis, '__midenSidebarHomeConnect');
+    const withOnChanged = options?.withOnChanged ?? true;
+
+    globalThis.chrome = {
+      ...chromeBefore,
+      runtime: { ...chromeBefore.runtime, id: 'wallet', getURL: () => url, onConnect: { addListener: jest.fn() } },
+      storage: {
+        local: {
+          ...chromeBefore.storage?.local,
+          get: getSpy
+        },
+        ...(withOnChanged
+          ? {
+              onChanged: {
+                addListener: jest.fn((listener: StorageChangeListener) => {
+                  listeners.push(listener);
+                })
+              }
+            }
+          : {})
+      }
+    } as unknown as typeof chrome;
+
+    _g.__mainTest.sidebarStoreState = {
+      status: WalletStatus.Ready,
+      vault: {},
+      currentAccount: { publicKey: accountId }
+    };
+
+    await start();
+    const connect = Reflect.get(globalThis, '__midenSidebarHomeConnect') as (port: unknown) => Promise<void>;
+    if (typeof connect !== 'function') throw new Error('Sidebar cache handler was not installed');
+
+    const portBase = {
+      sender: { id: 'wallet', url },
+      onDisconnect: { addListener: jest.fn() }
+    };
+
+    const connectPublisher = async (visibilityKey = '[]') => {
+      const addListener = jest.fn();
+      const postMessage = jest.fn();
+      const disconnect = jest.fn();
+      await connect({ ...portBase, name: 'sidebar-home', postMessage, disconnect, onMessage: { addListener } });
+      await flushStorage();
+      const publish = addListener.mock.calls[0][0] as (msg: unknown) => void;
+      publish({ ...model, vaultKey, visibilityKey });
+      return { publish, postMessage, disconnect };
+    };
+
+    const connectReader = async () => {
+      const postMessage = jest.fn();
+      await connect({ ...portBase, name: 'sidebar-home-read', postMessage });
+      return postMessage;
+    };
+
+    return {
+      accountId,
+      vaultKey,
+      hiddenKey,
+      model,
+      backingStore,
+      getSpy,
+      listeners,
+      emitChanges,
+      setStorage,
+      removeStorage,
+      connectPublisher,
+      connectReader,
+      storeModule,
+      endpoints,
+      cleanup: () => {
+        snapshot.mockRestore();
+        globalThis.chrome = chromeBefore;
+        Reflect.set(globalThis, '__midenSidebarHomeConnect', handlerBefore);
+        delete _g.__mainTest.sidebarStoreState;
+      }
+    };
+  }
+
+  it('primes storage on publisher connect and avoids repeated get calls across warm reader opens', async () => {
+    const h = await setupSidebarHarness();
+    try {
+      await h.connectPublisher();
+      expect(h.getSpy).toHaveBeenCalledTimes(1);
+
+      const reader1 = await h.connectReader();
+      const reader2 = await h.connectReader();
+      const reader3 = await h.connectReader();
+
+      expect(reader1).toHaveBeenCalledWith({ ...h.model, networkName: 'testnet' });
+      expect(reader2).toHaveBeenCalledWith({ ...h.model, networkName: 'testnet' });
+      expect(reader3).toHaveBeenCalledWith({ ...h.model, networkName: 'testnet' });
+      expect(h.getSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      h.cleanup();
+    }
+  });
+
+  it('updates cached closure timestamp via onChanged and enforces autolock without extra storage reads', async () => {
+    const h = await setupSidebarHarness();
+    try {
+      await h.connectPublisher();
+      expect(await h.connectReader()).toHaveBeenCalledWith({ ...h.model, networkName: 'testnet' });
+      expect(h.getSpy).toHaveBeenCalledTimes(1);
+
+      h.setStorage({ [WALLET_LAST_PAGE_CLOSURE_KEY]: String(Date.now() - WALLET_AUTOLOCK_TIME - 1000) });
+      expect(await h.connectReader()).toHaveBeenCalledWith(null);
+
+      h.setStorage({ [WALLET_LAST_PAGE_CLOSURE_KEY]: String(Date.now()) });
+      expect(await h.connectReader()).toHaveBeenCalledWith({ ...h.model, networkName: 'testnet' });
+      expect(h.getSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      h.cleanup();
+    }
+  });
+
+  it('refuses warm readers when SIDEBAR_SYNC_VAULT_KEY changes via onChanged', async () => {
+    const h = await setupSidebarHarness();
+    try {
+      await h.connectPublisher();
+      expect(await h.connectReader()).toHaveBeenCalledWith({ ...h.model, networkName: 'testnet' });
+
+      h.setStorage({
+        [SIDEBAR_SYNC_VAULT_KEY]: {
+          accountId: h.accountId,
+          rpcUrl: 'rpc',
+          effectiveNetwork: 'devnet',
+          vaultKey: 'different-vault-key'
+        }
+      });
+      expect(await h.connectReader()).toHaveBeenCalledWith(null);
+      expect(h.getSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      h.cleanup();
+    }
+  });
+
+  it('tracks PLATFORM_RESET_STORAGE_KEY set and removal via onChanged without extra storage reads', async () => {
+    const h = await setupSidebarHarness();
+    try {
+      await h.connectPublisher();
+      expect(await h.connectReader()).toHaveBeenCalledWith({ ...h.model, networkName: 'testnet' });
+
+      h.setStorage({ [PLATFORM_RESET_STORAGE_KEY]: { nonce: 'reset-1' } });
+      expect(await h.connectReader()).toHaveBeenCalledWith(null);
+
+      h.removeStorage([PLATFORM_RESET_STORAGE_KEY]);
+      expect(await h.connectReader()).toHaveBeenCalledWith({ ...h.model, networkName: 'testnet' });
+      expect(h.getSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      h.cleanup();
+    }
+  });
+
+  it('updates hidden tokens via onChanged, refreshes publisher, and validates updated visibilityKey without extra gets', async () => {
+    const h = await setupSidebarHarness();
+    try {
+      const pub = await h.connectPublisher('[]');
+      expect(await h.connectReader()).toHaveBeenCalledWith({ ...h.model, networkName: 'testnet' });
+      expect(h.getSpy).toHaveBeenCalledTimes(1);
+
+      h.setStorage({ [h.hiddenKey]: ['faucet-a'] });
+      expect(pub.postMessage).toHaveBeenCalledWith('refresh');
+      expect(await h.connectReader()).toHaveBeenCalledWith(null);
+
+      pub.publish({ ...h.model, vaultKey: h.vaultKey, visibilityKey: '["faucet-a"]' });
+      expect(await h.connectReader()).toHaveBeenCalledWith({ ...h.model, networkName: 'testnet' });
+      expect(h.getSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      h.cleanup();
+    }
+  });
+
+  it('falls back to cached miden_sync_data when SIDEBAR_SYNC_VAULT_KEY is absent and tracks changes', async () => {
+    const h = await setupSidebarHarness({
+      initial: {
+        [SIDEBAR_SYNC_VAULT_KEY]: undefined,
+        miden_sync_data: {
+          accountPublicKey: 'account-one',
+          balanceSnapshot: { rpcUrl: 'rpc', effectiveNetwork: 'devnet', network: 'devnet' },
+          vaultAssets: [{ faucetId: 'faucet', amountBaseUnits: '123' }]
+        }
+      }
+    });
+    try {
+      delete h.backingStore[SIDEBAR_SYNC_VAULT_KEY];
+      await h.connectPublisher();
+      expect(await h.connectReader()).toHaveBeenCalledWith({ ...h.model, networkName: 'testnet' });
+      const getsAfterFirstRead = h.getSpy.mock.calls.length;
+
+      expect(await h.connectReader()).toHaveBeenCalledWith({ ...h.model, networkName: 'testnet' });
+      expect(h.getSpy).toHaveBeenCalledTimes(getsAfterFirstRead);
+
+      h.setStorage({
+        miden_sync_data: {
+          accountPublicKey: 'account-one',
+          balanceSnapshot: { rpcUrl: 'rpc', effectiveNetwork: 'devnet', network: 'devnet' },
+          vaultAssets: [{ faucetId: 'faucet', amountBaseUnits: '999' }]
+        }
+      });
+      expect(await h.connectReader()).toHaveBeenCalledWith(null);
+      expect(h.getSpy).toHaveBeenCalledTimes(getsAfterFirstRead);
+    } finally {
+      h.cleanup();
+    }
+  });
+
+  it('clears cached storage keys when onChanged emits an empty clear change map', async () => {
+    const h = await setupSidebarHarness();
+    try {
+      await h.connectPublisher();
+      expect(await h.connectReader()).toHaveBeenCalledWith({ ...h.model, networkName: 'testnet' });
+      expect(h.getSpy).toHaveBeenCalledTimes(1);
+
+      h.backingStore[WALLET_LAST_PAGE_CLOSURE_KEY] = '0';
+      h.emitChanges({}, 'local');
+      expect(await h.connectReader()).toHaveBeenCalledWith(null);
+
+      await h.connectPublisher();
+      expect(await h.connectReader()).toHaveBeenCalledWith(null);
+      expect(h.getSpy).toHaveBeenCalledTimes(2);
+    } finally {
+      h.cleanup();
+    }
+  });
+
+  it('clears cached storage state on LockRequest and re-reads storage after unlock', async () => {
+    const h = await setupSidebarHarness();
+    try {
+      await h.connectPublisher();
+      expect(await h.connectReader()).toHaveBeenCalledWith({ ...h.model, networkName: 'testnet' });
+      expect(h.getSpy).toHaveBeenCalledTimes(1);
+
+      await dispatch({ type: WalletMessageType.LockRequest });
+      // Silently invalidate backing store without onChanged to prove LockRequest dropped cached proof.
+      delete h.backingStore[SIDEBAR_SYNC_VAULT_KEY];
+
+      await h.connectPublisher();
+      expect(await h.connectReader()).toHaveBeenCalledWith(null);
+      expect(h.getSpy.mock.calls.length).toBeGreaterThan(1);
+    } finally {
+      h.cleanup();
+    }
+  });
+
+  it('clears cached storage state when store leaves Ready or vault is cleared', async () => {
+    const h = await setupSidebarHarness();
+    try {
+      await h.connectPublisher();
+      expect(await h.connectReader()).toHaveBeenCalledWith({ ...h.model, networkName: 'testnet' });
+      expect(h.getSpy).toHaveBeenCalledTimes(1);
+
+      const storeWatcher = h.storeModule.store.watch.mock.calls[0]?.[0] as (() => void) | undefined;
+      expect(typeof storeWatcher).toBe('function');
+
+      _g.__mainTest.sidebarStoreState = {
+        status: WalletStatus.Locked,
+        vault: null,
+        currentAccount: null
+      };
+      storeWatcher?.();
+
+      delete h.backingStore[SIDEBAR_SYNC_VAULT_KEY];
+      _g.__mainTest.sidebarStoreState = {
+        status: WalletStatus.Ready,
+        vault: {},
+        currentAccount: { publicKey: h.accountId }
+      };
+      storeWatcher?.();
+
+      await h.connectPublisher();
+      expect(await h.connectReader()).toHaveBeenCalledWith(null);
+      expect(h.getSpy.mock.calls.length).toBeGreaterThan(1);
+    } finally {
+      h.cleanup();
+    }
+  });
+
+  it('clears cached storage state when effective endpoints change', async () => {
+    const h = await setupSidebarHarness();
+    try {
+      const pub = await h.connectPublisher();
+      expect(await h.connectReader()).toHaveBeenCalledWith({ ...h.model, networkName: 'testnet' });
+      expect(h.getSpy).toHaveBeenCalledTimes(1);
+
+      const endpointListener = h.endpoints.subscribeEffectiveEndpoints.mock.calls[0]?.[0] as (() => void) | undefined;
+      expect(typeof endpointListener).toBe('function');
+
+      delete h.backingStore[SIDEBAR_SYNC_VAULT_KEY];
+      endpointListener?.();
+      expect(pub.disconnect).toHaveBeenCalledTimes(1);
+
+      await h.connectPublisher();
+      expect(await h.connectReader()).toHaveBeenCalledWith(null);
+      expect(h.getSpy.mock.calls.length).toBeGreaterThan(1);
+    } finally {
+      h.cleanup();
+    }
+  });
+
+  it('disables storage caching when chrome.storage.onChanged is unavailable', async () => {
+    const h = await setupSidebarHarness({ withOnChanged: false });
+    try {
+      await h.connectPublisher();
+      const getsBeforeReaders = h.getSpy.mock.calls.length;
+
+      expect(await h.connectReader()).toHaveBeenCalledWith({ ...h.model, networkName: 'testnet' });
+      h.backingStore[WALLET_LAST_PAGE_CLOSURE_KEY] = '0';
+      expect(await h.connectReader()).toHaveBeenCalledWith(null);
+      expect(h.getSpy).toHaveBeenCalledTimes(getsBeforeReaders + 2);
+    } finally {
+      h.cleanup();
+    }
+  });
+
+  it('fails closed without poisoning the cache when storage get rejects or returns invalid data', async () => {
+    const h = await setupSidebarHarness();
+    try {
+      h.getSpy.mockRejectedValueOnce(new Error('priming offline')).mockRejectedValueOnce(new Error('reader offline'));
+      await h.connectPublisher();
+      expect(await h.connectReader()).toHaveBeenCalledWith(null);
+
+      h.getSpy.mockResolvedValueOnce(undefined as unknown as Record<string, unknown>);
+      expect(await h.connectReader()).toHaveBeenCalledWith(null);
+
+      expect(await h.connectReader()).toHaveBeenCalledWith({ ...h.model, networkName: 'testnet' });
+    } finally {
+      h.cleanup();
+    }
+  });
+
+  it('ignores stale in-flight storage get results overtaken by chrome.storage.onChanged', async () => {
+    const h = await setupSidebarHarness();
+    try {
+      let resolveDelayed!: (value: Record<string, unknown>) => void;
+      h.getSpy.mockImplementationOnce(
+        () =>
+          new Promise<Record<string, unknown>>(resolve => {
+            resolveDelayed = resolve;
+          })
+      );
+
+      await h.connectPublisher();
+      // In-flight publisher priming is paused before resolving; simulate reset marker change via onChanged.
+      h.setStorage({ [PLATFORM_RESET_STORAGE_KEY]: { nonce: 'live-reset' } });
+      delete h.backingStore[PLATFORM_RESET_STORAGE_KEY];
+
+      resolveDelayed({
+        [WALLET_LAST_PAGE_CLOSURE_KEY]: Date.now().toString(),
+        [SIDEBAR_SYNC_VAULT_KEY]: {
+          accountId: h.accountId,
+          rpcUrl: 'rpc',
+          effectiveNetwork: 'devnet',
+          vaultKey: h.vaultKey
+        }
+      });
+      await flushStorage();
+
+      expect(await h.connectReader()).toHaveBeenCalledWith(null);
+      expect(await h.connectReader()).toHaveBeenCalledWith(null);
+    } finally {
+      h.cleanup();
+    }
+  });
+
+  it('does not fail closed when an unrelated tracked key updates via onChanged during an in-flight read', async () => {
+    const h = await setupSidebarHarness();
+    try {
+      h.getSpy.mockRejectedValueOnce(new Error('priming offline'));
+      await h.connectPublisher();
+
+      let tick = 0;
+      const readWithClosureTicks = async () => {
+        const pendingGets: Array<{ keys: string[]; resolve: (value: Record<string, unknown>) => void }> = [];
+        h.getSpy.mockImplementation(
+          (keys?: string | string[] | null) =>
+            new Promise<Record<string, unknown>>(resolve => {
+              pendingGets.push({
+                keys: Array.isArray(keys) ? keys : typeof keys === 'string' ? [keys] : [],
+                resolve
+              });
+            })
+        );
+        const readerPromise = h.connectReader();
+        await flushStorage();
+        let steps = 0;
+        while (pendingGets.length > 0 && steps < 4) {
+          const next = pendingGets.shift()!;
+          steps++;
+          h.setStorage({ [WALLET_LAST_PAGE_CLOSURE_KEY]: String(Date.now() + tick++) });
+          const picked: Record<string, unknown> = {};
+          for (const key of next.keys) {
+            if (key in h.backingStore) picked[key] = h.backingStore[key];
+          }
+          next.resolve(picked);
+          await flushStorage();
+        }
+        return readerPromise;
+      };
+
+      // Case 1: WALLET_LAST_PAGE_CLOSURE_KEY updates twice during an in-flight read of SIDEBAR_SYNC_VAULT_KEY.
+      expect(await readWithClosureTicks()).toHaveBeenCalledWith({ ...h.model, networkName: 'testnet' });
+
+      // Case 2: Unrelated WALLET_LAST_PAGE_CLOSURE_KEY updates do not race a miden_sync_data fallback read.
+      h.emitChanges({}, 'local');
+      delete h.backingStore[SIDEBAR_SYNC_VAULT_KEY];
+      h.backingStore.miden_sync_data = {
+        accountPublicKey: h.accountId,
+        balanceSnapshot: { rpcUrl: 'rpc', effectiveNetwork: 'devnet', network: 'devnet' },
+        vaultAssets: [{ faucetId: 'faucet', amountBaseUnits: '123' }]
+      };
+      h.getSpy.mockImplementation(async (keys?: string | string[] | null) => {
+        const list = Array.isArray(keys) ? keys : typeof keys === 'string' ? [keys] : Object.keys(h.backingStore);
+        const out: Record<string, unknown> = {};
+        for (const k of list) {
+          if (k in h.backingStore) out[k] = h.backingStore[k];
+        }
+        return out;
+      });
+      await h.connectPublisher();
+
+      expect(await readWithClosureTicks()).toHaveBeenCalledWith({ ...h.model, networkName: 'testnet' });
+    } finally {
+      h.cleanup();
+    }
+  });
+
+  it('recovers after chrome.storage.local.get throws synchronously without poisoning pending', async () => {
+    const h = await setupSidebarHarness();
+    try {
+      h.getSpy.mockRejectedValueOnce(new Error('priming offline')).mockImplementationOnce(() => {
+        throw new Error('sync storage failure');
+      });
+
+      await h.connectPublisher();
+      expect(await h.connectReader()).toHaveBeenCalledWith(null);
+      expect(await h.connectReader()).toHaveBeenCalledWith({ ...h.model, networkName: 'testnet' });
+      expect(h.getSpy).toHaveBeenCalledTimes(3);
+    } finally {
+      h.cleanup();
+    }
+  });
+
+  it('ignores miden_sync_data changes while SIDEBAR_SYNC_VAULT_KEY is tracked without racing in-flight reads', async () => {
+    const h = await setupSidebarHarness();
+    try {
+      let resolveDelayed!: (value: Record<string, unknown>) => void;
+      h.getSpy.mockImplementationOnce(
+        () =>
+          new Promise<Record<string, unknown>>(resolve => {
+            resolveDelayed = resolve;
+          })
+      );
+
+      await h.connectPublisher();
+      h.setStorage({
+        miden_sync_data: {
+          accountPublicKey: h.accountId,
+          balanceSnapshot: { rpcUrl: 'rpc', effectiveNetwork: 'devnet', network: 'devnet' },
+          vaultAssets: [{ faucetId: 'faucet', amountBaseUnits: '999' }]
+        }
+      });
+
+      resolveDelayed({
+        [WALLET_LAST_PAGE_CLOSURE_KEY]: Date.now().toString(),
+        [SIDEBAR_SYNC_VAULT_KEY]: {
+          accountId: h.accountId,
+          rpcUrl: 'rpc',
+          effectiveNetwork: 'devnet',
+          vaultKey: h.vaultKey
+        }
+      });
+      await flushStorage();
+
+      expect(await h.connectReader()).toHaveBeenCalledWith({ ...h.model, networkName: 'testnet' });
+      expect(h.getSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      h.cleanup();
+    }
+  });
+
+  it('evicts miden_sync_data tracking after combined SIDEBAR_SYNC_VAULT_KEY onChanged update', async () => {
+    const h = await setupSidebarHarness({
+      initial: {
+        [SIDEBAR_SYNC_VAULT_KEY]: undefined,
+        miden_sync_data: {
+          accountPublicKey: 'account-one',
+          balanceSnapshot: { rpcUrl: 'rpc', effectiveNetwork: 'devnet', network: 'devnet' },
+          vaultAssets: [{ faucetId: 'faucet', amountBaseUnits: '123' }]
+        }
+      }
+    });
+    try {
+      delete h.backingStore[SIDEBAR_SYNC_VAULT_KEY];
+      await h.connectPublisher();
+      expect(await h.connectReader()).toHaveBeenCalledWith({ ...h.model, networkName: 'testnet' });
+      h.getSpy.mockClear();
+
+      h.setStorage({
+        miden_sync_data: {
+          accountPublicKey: h.accountId,
+          balanceSnapshot: { rpcUrl: 'rpc', effectiveNetwork: 'devnet', network: 'devnet' },
+          vaultAssets: [{ faucetId: 'faucet', amountBaseUnits: '123' }],
+          syncedAt: Date.now()
+        },
+        [SIDEBAR_SYNC_VAULT_KEY]: {
+          accountId: h.accountId,
+          rpcUrl: 'rpc',
+          effectiveNetwork: 'devnet',
+          vaultKey: h.vaultKey
+        }
+      });
+
+      expect(await h.connectReader()).toHaveBeenCalledWith({ ...h.model, networkName: 'testnet' });
+      expect(h.getSpy).not.toHaveBeenCalled();
+
+      h.removeStorage([SIDEBAR_SYNC_VAULT_KEY]);
+      const reader = await h.connectReader();
+      expect(h.getSpy.mock.calls).toEqual([[['miden_sync_data']]]);
+      expect(reader).toHaveBeenCalledWith({ ...h.model, networkName: 'testnet' });
+    } finally {
+      h.cleanup();
+    }
+  });
+
+  it('resets trackedKeys on LockRequest so miden_sync_data stops being tracked once vault proof exists', async () => {
+    const h = await setupSidebarHarness({
+      initial: {
+        [SIDEBAR_SYNC_VAULT_KEY]: undefined,
+        miden_sync_data: {
+          accountPublicKey: 'account-one',
+          balanceSnapshot: { rpcUrl: 'rpc', effectiveNetwork: 'devnet', network: 'devnet' },
+          vaultAssets: [{ faucetId: 'faucet', amountBaseUnits: '123' }]
+        }
+      }
+    });
+    try {
+      delete h.backingStore[SIDEBAR_SYNC_VAULT_KEY];
+      await h.connectPublisher();
+      expect(await h.connectReader()).toHaveBeenCalledWith({ ...h.model, networkName: 'testnet' });
+
+      await dispatch({ type: WalletMessageType.LockRequest });
+      // Seed the proof without an onChanged event so only the lock can reset legacy tracking.
+      h.backingStore[SIDEBAR_SYNC_VAULT_KEY] = {
+        accountId: h.accountId,
+        rpcUrl: 'rpc',
+        effectiveNetwork: 'devnet',
+        vaultKey: h.vaultKey
+      };
+
+      h.setStorage({ [WALLET_LAST_PAGE_CLOSURE_KEY]: Date.now().toString() });
+      h.setStorage({
+        miden_sync_data: {
+          accountPublicKey: h.accountId,
+          balanceSnapshot: { rpcUrl: 'rpc', effectiveNetwork: 'devnet', network: 'devnet' },
+          vaultAssets: [{ faucetId: 'faucet', amountBaseUnits: '123' }],
+          syncedAt: Date.now()
+        }
+      });
+
+      h.getSpy.mockClear();
+      await h.connectPublisher();
+      expect(h.getSpy.mock.calls).toEqual([[[SIDEBAR_SYNC_VAULT_KEY, PLATFORM_RESET_STORAGE_KEY, h.hiddenKey]]]);
+
+      h.getSpy.mockClear();
+      h.removeStorage([SIDEBAR_SYNC_VAULT_KEY]);
+      const reader = await h.connectReader();
+      expect(h.getSpy.mock.calls).toEqual([[['miden_sync_data']]]);
+      expect(reader).toHaveBeenCalledWith({ ...h.model, networkName: 'testnet' });
+    } finally {
+      h.cleanup();
+    }
+  });
+
+  it('completes an in-flight miden_sync_data fallback read overtaken by SIDEBAR_SYNC_VAULT_KEY and fails closed on clear', async () => {
+    const h = await setupSidebarHarness({
+      initial: {
+        [SIDEBAR_SYNC_VAULT_KEY]: undefined,
+        miden_sync_data: {
+          accountPublicKey: 'account-one',
+          balanceSnapshot: { rpcUrl: 'rpc', effectiveNetwork: 'devnet', network: 'devnet' },
+          vaultAssets: [{ faucetId: 'faucet', amountBaseUnits: '123' }]
+        }
+      }
+    });
+    try {
+      delete h.backingStore[SIDEBAR_SYNC_VAULT_KEY];
+      await h.connectPublisher();
+
+      let resolveFallback!: (value: Record<string, unknown>) => void;
+      h.getSpy.mockImplementationOnce(
+        () =>
+          new Promise<Record<string, unknown>>(resolve => {
+            resolveFallback = resolve;
+          })
+      );
+
+      const postMessage = jest.fn();
+      const connect = Reflect.get(globalThis, '__midenSidebarHomeConnect') as (port: unknown) => Promise<void>;
+      const readerPromise = connect({
+        sender: { id: 'wallet', url: 'chrome-extension://wallet/sidepanel.html' },
+        onDisconnect: { addListener: jest.fn() },
+        name: 'sidebar-home-read',
+        postMessage
+      });
+      await flushStorage();
+
+      // Populate SIDEBAR_SYNC_VAULT_KEY via onChanged while the fallback read is in flight.
+      h.setStorage({
+        [SIDEBAR_SYNC_VAULT_KEY]: {
+          accountId: h.accountId,
+          rpcUrl: 'rpc',
+          effectiveNetwork: 'devnet',
+          vaultKey: h.vaultKey
+        }
+      });
+
+      resolveFallback({ miden_sync_data: h.backingStore.miden_sync_data });
+      await readerPromise;
+      expect(postMessage).toHaveBeenCalledWith({ ...h.model, networkName: 'testnet' });
+
+      // When a direct fallback read runs while cleared mid-flight, it fails closed as null.
+      h.emitChanges({}, 'local');
+      delete h.backingStore[SIDEBAR_SYNC_VAULT_KEY];
+      await h.connectPublisher();
+
+      let resolveDirect!: (value: Record<string, unknown>) => void;
+      h.getSpy
+        .mockImplementationOnce(
+          () =>
+            new Promise<Record<string, unknown>>(resolve => {
+              resolveFallback = resolve;
+            })
+        )
+        .mockImplementationOnce(
+          () =>
+            new Promise<Record<string, unknown>>(resolve => {
+              resolveDirect = resolve;
+            })
+        );
+
+      const postMessageCleared = jest.fn();
+      const clearedPromise = connect({
+        sender: { id: 'wallet', url: 'chrome-extension://wallet/sidepanel.html' },
+        onDisconnect: { addListener: jest.fn() },
+        name: 'sidebar-home-read',
+        postMessage: postMessageCleared
+      });
+      await flushStorage();
+      h.setStorage({
+        [SIDEBAR_SYNC_VAULT_KEY]: {
+          accountId: h.accountId,
+          rpcUrl: 'rpc',
+          effectiveNetwork: 'devnet',
+          vaultKey: h.vaultKey
+        }
+      });
+      resolveFallback({ miden_sync_data: h.backingStore.miden_sync_data });
+      await flushStorage();
+      h.emitChanges({}, 'local');
+      resolveDirect({ miden_sync_data: h.backingStore.miden_sync_data });
+      await clearedPromise;
+      expect(postMessageCleared).toHaveBeenCalledWith(null);
+
+      // Direct fallback reads also fail closed when storage.get returns undefined or rejects,
+      // and concurrent waiters re-partition after waitBatches if SIDEBAR_SYNC_VAULT_KEY arrives.
+      h.emitChanges({}, 'local');
+      delete h.backingStore[SIDEBAR_SYNC_VAULT_KEY];
+      await h.connectPublisher();
+
+      h.getSpy
+        .mockImplementationOnce(
+          () =>
+            new Promise<Record<string, unknown>>(resolve => {
+              resolveFallback = resolve;
+            })
+        )
+        .mockResolvedValueOnce(undefined as unknown as Record<string, unknown>)
+        .mockRejectedValueOnce(new Error('direct read offline'));
+
+      const postMessageUndefined = jest.fn();
+      const postMessageRejected = jest.fn();
+      const firstReader = connect({
+        sender: { id: 'wallet', url: 'chrome-extension://wallet/sidepanel.html' },
+        onDisconnect: { addListener: jest.fn() },
+        name: 'sidebar-home-read',
+        postMessage: postMessageUndefined
+      });
+      await flushStorage();
+      const waitingReader = connect({
+        sender: { id: 'wallet', url: 'chrome-extension://wallet/sidepanel.html' },
+        onDisconnect: { addListener: jest.fn() },
+        name: 'sidebar-home-read',
+        postMessage: postMessageRejected
+      });
+      await flushStorage();
+
+      h.setStorage({
+        [SIDEBAR_SYNC_VAULT_KEY]: {
+          accountId: h.accountId,
+          rpcUrl: 'rpc',
+          effectiveNetwork: 'devnet',
+          vaultKey: h.vaultKey
+        }
+      });
+      resolveFallback({ miden_sync_data: h.backingStore.miden_sync_data });
+      await Promise.all([firstReader, waitingReader]);
+      expect(postMessageUndefined).toHaveBeenCalledWith(null);
+      expect(postMessageRejected).toHaveBeenCalledWith(null);
+
+      // Re-partitioning after waitBatches avoids a duplicate fetchBatch when SIDEBAR_SYNC_VAULT_KEY arrives mid-wait.
+      h.emitChanges({}, 'local');
+      delete h.backingStore[SIDEBAR_SYNC_VAULT_KEY];
+      await h.connectPublisher();
+
+      const getsBeforeWaitRace = h.getSpy.mock.calls.length;
+      h.getSpy.mockImplementationOnce(
+        () =>
+          new Promise<Record<string, unknown>>(resolve => {
+            resolveFallback = resolve;
+          })
+      );
+      const postFirstOk = jest.fn();
+      const postWaitOk = jest.fn();
+      const firstOkPromise = connect({
+        sender: { id: 'wallet', url: 'chrome-extension://wallet/sidepanel.html' },
+        onDisconnect: { addListener: jest.fn() },
+        name: 'sidebar-home-read',
+        postMessage: postFirstOk
+      });
+      await flushStorage();
+      const waitOkPromise = connect({
+        sender: { id: 'wallet', url: 'chrome-extension://wallet/sidepanel.html' },
+        onDisconnect: { addListener: jest.fn() },
+        name: 'sidebar-home-read',
+        postMessage: postWaitOk
+      });
+      await flushStorage();
+
+      h.setStorage({
+        [SIDEBAR_SYNC_VAULT_KEY]: {
+          accountId: h.accountId,
+          rpcUrl: 'rpc',
+          effectiveNetwork: 'devnet',
+          vaultKey: h.vaultKey
+        }
+      });
+      resolveFallback({ miden_sync_data: h.backingStore.miden_sync_data });
+      await Promise.all([firstOkPromise, waitOkPromise]);
+      expect(postFirstOk).toHaveBeenCalledWith({ ...h.model, networkName: 'testnet' });
+      expect(postWaitOk).toHaveBeenCalledWith({ ...h.model, networkName: 'testnet' });
+      expect(h.getSpy).toHaveBeenCalledTimes(getsBeforeWaitRace + 3);
+    } finally {
+      h.cleanup();
+    }
+  });
+
+  it('prunes stale hidden-tokens keys before onChanged checks and skips stale pre-switch fetchBatch writes', async () => {
+    const h = await setupSidebarHarness({
+      initial: {
+        [hiddenTokenStorageKey('testnet', 'account-one')]: ['old-hidden']
+      }
+    });
+    try {
+      const storeWatcher = h.storeModule.store.watch.mock.calls[0]?.[0] as (() => void) | undefined;
+      const connect = Reflect.get(globalThis, '__midenSidebarHomeConnect') as (port: unknown) => Promise<void>;
+
+      // Case 1: A's hidden-token change while B is active forces a fresh read on return to A.
+      await h.connectPublisher('["old-hidden"]');
+      expect(await h.connectReader()).toHaveBeenCalledWith({ ...h.model, networkName: 'testnet' });
+      await flushStorage();
+      h.getSpy.mockClear();
+
+      const accountB = 'account-two';
+      _g.__mainTest.sidebarStoreState = {
+        status: WalletStatus.Ready,
+        vault: {},
+        currentAccount: { publicKey: accountB }
+      };
+      storeWatcher?.();
+
+      h.setStorage({ [h.hiddenKey]: ['updated-hidden'] });
+
+      _g.__mainTest.sidebarStoreState = {
+        status: WalletStatus.Ready,
+        vault: {},
+        currentAccount: { publicKey: h.accountId }
+      };
+      storeWatcher?.();
+      await h.connectPublisher('["updated-hidden"]');
+      const reader = await h.connectReader();
+      expect(h.getSpy.mock.calls).toEqual([[[h.hiddenKey]]]);
+      expect(reader).toHaveBeenCalledWith({ ...h.model, networkName: 'testnet' });
+
+      // Case 2: Pre-switch in-flight fetchBatch for account A resolves after switching to B; must not cache stale hiddenKeyA.
+      h.emitChanges({}, 'local');
+      _g.__mainTest.sidebarStoreState = {
+        status: WalletStatus.Ready,
+        vault: {},
+        currentAccount: { publicKey: h.accountId }
+      };
+      storeWatcher?.();
+      h.backingStore[h.hiddenKey] = ['old-hidden'];
+
+      let resolvePreSwitchA!: (value: Record<string, unknown>) => void;
+      h.getSpy.mockImplementationOnce(
+        () =>
+          new Promise<Record<string, unknown>>(resolve => {
+            resolvePreSwitchA = resolve;
+          })
+      );
+      await connect({
+        sender: { id: 'wallet', url: 'chrome-extension://wallet/sidepanel.html' },
+        onDisconnect: { addListener: jest.fn() },
+        name: 'sidebar-home',
+        postMessage: jest.fn(),
+        onMessage: { addListener: jest.fn() }
+      });
+      await flushStorage();
+
+      _g.__mainTest.sidebarStoreState = {
+        status: WalletStatus.Ready,
+        vault: {},
+        currentAccount: { publicKey: accountB }
+      };
+      storeWatcher?.();
+      h.setStorage({ [h.hiddenKey]: ['fresh-hidden'] });
+
+      resolvePreSwitchA({
+        [WALLET_LAST_PAGE_CLOSURE_KEY]: Date.now().toString(),
+        [SIDEBAR_SYNC_VAULT_KEY]: h.backingStore[SIDEBAR_SYNC_VAULT_KEY],
+        [h.hiddenKey]: ['old-hidden']
+      });
+      await flushStorage();
+
+      _g.__mainTest.sidebarStoreState = {
+        status: WalletStatus.Ready,
+        vault: {},
+        currentAccount: { publicKey: h.accountId }
+      };
+      storeWatcher?.();
+      const pubA = await h.connectPublisher('["fresh-hidden"]');
+      pubA.publish({ ...h.model, vaultKey: h.vaultKey, visibilityKey: '["fresh-hidden"]' });
+      expect(await h.connectReader()).toHaveBeenCalledWith({ ...h.model, networkName: 'testnet' });
+
+      // Case 3: A -> B -> onChanged(hiddenKeyA) -> B -> A while pre-switch fetchBatch for A is still in flight.
+      h.emitChanges({}, 'local');
+      _g.__mainTest.sidebarStoreState = {
+        status: WalletStatus.Ready,
+        vault: {},
+        currentAccount: { publicKey: h.accountId }
+      };
+      storeWatcher?.();
+      h.backingStore[h.hiddenKey] = ['old-hidden'];
+
+      let resolveRoundTripA!: (value: Record<string, unknown>) => void;
+      h.getSpy.mockImplementationOnce(
+        () =>
+          new Promise<Record<string, unknown>>(resolve => {
+            resolveRoundTripA = resolve;
+          })
+      );
+      await connect({
+        sender: { id: 'wallet', url: 'chrome-extension://wallet/sidepanel.html' },
+        onDisconnect: { addListener: jest.fn() },
+        name: 'sidebar-home',
+        postMessage: jest.fn(),
+        onMessage: { addListener: jest.fn() }
+      });
+      await flushStorage();
+
+      _g.__mainTest.sidebarStoreState = {
+        status: WalletStatus.Ready,
+        vault: {},
+        currentAccount: { publicKey: accountB }
+      };
+      storeWatcher?.();
+      h.setStorage({ [h.hiddenKey]: ['fresh-hidden'] });
+
+      _g.__mainTest.sidebarStoreState = {
+        status: WalletStatus.Ready,
+        vault: {},
+        currentAccount: { publicKey: h.accountId }
+      };
+      storeWatcher?.();
+
+      resolveRoundTripA({
+        [WALLET_LAST_PAGE_CLOSURE_KEY]: Date.now().toString(),
+        [SIDEBAR_SYNC_VAULT_KEY]: h.backingStore[SIDEBAR_SYNC_VAULT_KEY],
+        [h.hiddenKey]: ['old-hidden']
+      });
+      await flushStorage();
+
+      const pubRoundTrip = await h.connectPublisher('["fresh-hidden"]');
+      pubRoundTrip.publish({ ...h.model, vaultKey: h.vaultKey, visibilityKey: '["fresh-hidden"]' });
+      expect(await h.connectReader()).toHaveBeenCalledWith({ ...h.model, networkName: 'testnet' });
+
+      // Case 4: Pre-clear batch settling while a post-clear batch is in flight preserves inFlightCounts for A -> B -> A.
+      h.emitChanges({}, 'local');
+      _g.__mainTest.sidebarStoreState = {
+        status: WalletStatus.Ready,
+        vault: {},
+        currentAccount: { publicKey: h.accountId }
+      };
+      storeWatcher?.();
+      h.backingStore[h.hiddenKey] = ['old-hidden'];
+
+      let resolvePreClear!: (value: Record<string, unknown>) => void;
+      let resolvePostClear!: (value: Record<string, unknown>) => void;
+      h.getSpy
+        .mockImplementationOnce(
+          () =>
+            new Promise<Record<string, unknown>>(resolve => {
+              resolvePreClear = resolve;
+            })
+        )
+        .mockImplementationOnce(
+          () =>
+            new Promise<Record<string, unknown>>(resolve => {
+              resolvePostClear = resolve;
+            })
+        );
+
+      await connect({
+        sender: { id: 'wallet', url: 'chrome-extension://wallet/sidepanel.html' },
+        onDisconnect: { addListener: jest.fn() },
+        name: 'sidebar-home',
+        postMessage: jest.fn(),
+        onMessage: { addListener: jest.fn() }
+      });
+      await flushStorage();
+
+      h.emitChanges({}, 'local');
+      await connect({
+        sender: { id: 'wallet', url: 'chrome-extension://wallet/sidepanel.html' },
+        onDisconnect: { addListener: jest.fn() },
+        name: 'sidebar-home',
+        postMessage: jest.fn(),
+        onMessage: { addListener: jest.fn() }
+      });
+      await flushStorage();
+
+      resolvePreClear({
+        [WALLET_LAST_PAGE_CLOSURE_KEY]: Date.now().toString(),
+        [SIDEBAR_SYNC_VAULT_KEY]: h.backingStore[SIDEBAR_SYNC_VAULT_KEY],
+        [h.hiddenKey]: ['old-hidden']
+      });
+      await flushStorage();
+
+      _g.__mainTest.sidebarStoreState = {
+        status: WalletStatus.Ready,
+        vault: {},
+        currentAccount: { publicKey: accountB }
+      };
+      storeWatcher?.();
+      h.setStorage({ [h.hiddenKey]: ['newer-hidden'] });
+
+      _g.__mainTest.sidebarStoreState = {
+        status: WalletStatus.Ready,
+        vault: {},
+        currentAccount: { publicKey: h.accountId }
+      };
+      storeWatcher?.();
+
+      resolvePostClear({
+        [WALLET_LAST_PAGE_CLOSURE_KEY]: Date.now().toString(),
+        [SIDEBAR_SYNC_VAULT_KEY]: h.backingStore[SIDEBAR_SYNC_VAULT_KEY],
+        [h.hiddenKey]: ['old-hidden']
+      });
+      await flushStorage();
+
+      const pubCase4 = await h.connectPublisher('["newer-hidden"]');
+      pubCase4.publish({ ...h.model, vaultKey: h.vaultKey, visibilityKey: '["newer-hidden"]' });
+      expect(await h.connectReader()).toHaveBeenCalledWith({ ...h.model, networkName: 'testnet' });
+    } finally {
+      h.cleanup();
+    }
   });
 });

@@ -1,0 +1,523 @@
+// A claim that another device of the same account makes (multi-device): the loop removes the row, or keeps it in the
+// queue while the Guardian's history does not name its note yet. Real store and real loop arms; the client and the
+// Guardian service are stood in for.
+import { InputNoteState } from '@miden-sdk/miden-sdk/lazy';
+
+import { ClaimStartedElsewhereError } from 'lib/miden/guardian/claims-elsewhere';
+import * as Repo from 'lib/miden/repo';
+
+import { CLAIMED_ELSEWHERE_CHECK_SEC } from './claim-made-elsewhere';
+import { generateTransaction } from './index';
+import { ITransaction, ITransactionStatus } from '../db/types';
+
+const mockGetInputNoteDetails = jest.fn();
+jest.mock('../back/miden-client-proxy', () => ({
+  dispatchGuardianPipeline: jest.fn(),
+  midenClientProxy: {
+    syncState: jest.fn(async () => {}),
+    getInputNoteDetails: (...a: unknown[]) => mockGetInputNoteDetails(...a)
+  }
+}));
+jest.mock('../back/offscreen-prover', () => ({ isOffscreenAvailable: () => true }));
+let mockHold: object | null = null;
+jest.mock('lib/miden/sdk/miden-client', () => jest.requireMock('../sdk/miden-client'));
+jest.mock('../sdk/miden-client', () => ({
+  getMidenClient: async () => ({ syncState: async () => {} }),
+  withWasmClientLock: async <T>(fn: (hold: object) => Promise<T>) => {
+    const hold = {};
+    mockHold = hold;
+    try {
+      return await fn(hold);
+    } finally {
+      if (mockHold === hold) mockHold = null;
+    }
+  },
+  getCurrentWasmLockHold: () => mockHold,
+  assertWasmHoldCurrent: () => {},
+  withWasmLockWatchdogPaused: async <T>(fn: () => Promise<T>) => fn()
+}));
+
+const mockCreateConsumeNotesProposal = jest.fn();
+const mockCreateClaimPacketConsumeProposal = jest.fn();
+const mockCreatePswapCancelProposal = jest.fn();
+const mockNotesClaimedByAccount = jest.fn();
+const mockSign = jest.fn();
+const mockService = {
+  guardianEndpoint: 'https://guardian.test',
+  priorCandidateState: jest.fn(async () => 'settled'),
+  createConsumeNotesProposal: (...a: unknown[]) => mockCreateConsumeNotesProposal(...a),
+  createClaimPacketConsumeProposal: (...a: unknown[]) => mockCreateClaimPacketConsumeProposal(...a),
+  createPswapCancelProposal: (...a: unknown[]) => mockCreatePswapCancelProposal(...a),
+  notesClaimedByAccount: () => mockNotesClaimedByAccount(),
+  signAndCreateTransactionRequest: (...a: unknown[]) => mockSign(...a),
+  abandonCandidate: jest.fn(async () => {}),
+  sync: jest.fn(async () => {})
+};
+const mockGetOrCreateMultisigService = jest.fn(async () => mockService);
+jest.mock('lib/miden/front/guardian-manager', () => ({
+  isGuardianAccount: async () => true,
+  getOrCreateMultisigService: () => mockGetOrCreateMultisigService(),
+  clearGuardianServiceFor: jest.fn()
+}));
+jest.mock('../activity/notes', () => ({ importAllNotes: jest.fn(), queueNoteImport: jest.fn() }));
+jest.mock('./proposal-effect-guard', () => ({
+  assertProposalEffectApproved: async () => {},
+  isEffectChecked: () => false
+}));
+jest.mock('lib/miden-chain/native-asset', () => ({
+  ...jest.requireActual('lib/miden-chain/native-asset'),
+  getNativeAssetId: async () => 'native-faucet'
+}));
+jest.mock('lib/miden/sdk/helpers', () => ({
+  ...jest.requireActual('lib/miden/sdk/helpers'),
+  getBech32AddressFromAccountId: (id: string) => id,
+  sameWalletAccountId: (a: string, b: string) => a.split('_')[0] === b.split('_')[0]
+}));
+jest.mock('lib/remote-config/runtime', () => ({
+  getBridgeConfigSnapshot: () => ({}),
+  initBridgeConfig: async () => ({})
+}));
+jest.mock('lib/telemetry/report-operation', () => ({ reportOperation: jest.fn(), reportProve: jest.fn() }));
+jest.mock('lib/platform', () => ({
+  ...jest.requireActual('lib/platform'),
+  isMobile: () => false,
+  isExtension: () => true
+}));
+jest.mock('lib/intercom', () => ({ getIntercom: () => ({ broadcast: jest.fn(), request: jest.fn() }) }));
+jest.mock('lib/store', () => ({
+  useWalletStore: { getState: () => ({ accounts: [], setLastCompletedTxHash: jest.fn() }) }
+}));
+jest.mock('../back/background-notification', () => ({
+  notifyBackgroundTransactionFailed: jest.fn(),
+  notifyBackgroundTransactionNotConfirmed: jest.fn()
+}));
+
+const NOW = Math.floor(Date.now() / 1000);
+const signCallback = jest.fn(async () => new Uint8Array([1]));
+const provider = {
+  getAccounts: async () => [],
+  getPublicKeyForCommitment: async () => 'pk',
+  signWord: async () => 'sig'
+};
+
+const claim = (overrides: Partial<ITransaction> = {}): ITransaction => ({
+  id: 'claim',
+  type: 'consume',
+  accountId: 'account',
+  noteId: '0xNOTE',
+  noteIds: ['0xNOTE'],
+  faucetId: 'native-faucet',
+  amount: 5n,
+  status: ITransactionStatus.Queued,
+  initiatedAt: NOW,
+  displayIcon: 'RECEIVE',
+  consumeEntryPoint: 'auto_consume',
+  ...overrides
+});
+
+/** The multisig client's refusal of a note it cannot authenticate, as it reaches the loop. */
+const notAuthenticated = () =>
+  Object.assign(new Error('consume_notes: note 0xNOTE could not be authenticated'), {
+    name: 'ConsumeNoteNotAuthenticatedError',
+    code: 'consume_notes_note_not_authenticated'
+  });
+
+/** The SDK's preview refusal when a note's details commitment was already consumed on chain. */
+const requestNoteConsumed = () =>
+  new Error(
+    'failed to execute transaction: invalid transaction request: note with details commitment 0xdeadbeef has already been consumed'
+  );
+
+const run = async (row: ITransaction) => {
+  await Repo.transactions.put(row);
+  await generateTransaction(row, signCallback, false, provider);
+  return Repo.transactions.get(row.id);
+};
+
+beforeEach(async () => {
+  jest.clearAllMocks();
+  jest.spyOn(console, 'warn').mockImplementation(() => {});
+  jest.spyOn(console, 'error').mockImplementation(() => {});
+  mockGetInputNoteDetails.mockResolvedValue([{ noteId: '0xNOTE', state: InputNoteState.ConsumedExternal }]);
+  mockNotesClaimedByAccount.mockResolvedValue(new Set(['note']));
+  await Repo.transactions.clear();
+});
+afterEach(() => jest.restoreAllMocks());
+
+it('removes a claim that another device already started, and proposes nothing', async () => {
+  mockCreateConsumeNotesProposal.mockRejectedValue(new ClaimStartedElsewhereError(['0xNOTE']));
+
+  expect(await run(claim())).toBeUndefined();
+  expect(mockCreateConsumeNotesProposal).toHaveBeenCalledWith(['0xNOTE'], { stopIfStartedElsewhere: true });
+  expect(mockSign).not.toHaveBeenCalled();
+});
+
+it('removes a claim whose consumed note the Guardian history names as an input of this account', async () => {
+  mockCreateConsumeNotesProposal.mockRejectedValue(notAuthenticated());
+
+  expect(await run(claim())).toBeUndefined();
+});
+
+it('keeps a claim in the queue while the Guardian history does not name its consumed note yet', async () => {
+  mockCreateConsumeNotesProposal.mockRejectedValue(notAuthenticated());
+  mockNotesClaimedByAccount.mockResolvedValue(new Set(['another-note']));
+
+  const row = await run(claim());
+
+  expect(row).toMatchObject({
+    status: ITransactionStatus.Queued,
+    lastDeferral: 'guardian_backpressure',
+    guardianBusy: true
+  });
+  expect(row?.claimedElsewhereCheckUntil).toBeGreaterThanOrEqual(NOW + CLAIMED_ELSEWHERE_CHECK_SEC);
+  expect(row?.nextEligibleAt).toBeGreaterThan(NOW);
+});
+
+it('keeps the first deadline on a later wait, and waits again when the Guardian gave no answer', async () => {
+  mockCreateConsumeNotesProposal.mockRejectedValue(notAuthenticated());
+  mockNotesClaimedByAccount.mockResolvedValue(undefined);
+
+  const row = await run(claim({ claimedElsewhereCheckUntil: NOW + 60 }));
+
+  expect(row).toMatchObject({ status: ITransactionStatus.Queued, claimedElsewhereCheckUntil: NOW + 60 });
+});
+
+it('fails the claim with its own error when the wait is over', async () => {
+  mockCreateConsumeNotesProposal.mockRejectedValue(notAuthenticated());
+  mockNotesClaimedByAccount.mockResolvedValue(new Set());
+
+  const row = await run(claim({ claimedElsewhereCheckUntil: NOW + 5 }));
+
+  expect(row?.status).toBe(ITransactionStatus.Failed);
+  expect(`${row?.error} ${row?.rawError}`).toContain('could not be authenticated');
+});
+
+it('fails the claim when the local store does not show its note consumed', async () => {
+  mockCreateConsumeNotesProposal.mockRejectedValue(notAuthenticated());
+  mockGetInputNoteDetails.mockResolvedValue([{ noteId: '0xNOTE', state: InputNoteState.Committed }]);
+
+  const row = await run(claim());
+
+  expect(row?.status).toBe(ITransactionStatus.Failed);
+  expect(mockNotesClaimedByAccount).not.toHaveBeenCalled();
+});
+
+it('fails the claim when the note read fails', async () => {
+  mockCreateConsumeNotesProposal.mockRejectedValue(notAuthenticated());
+  mockGetInputNoteDetails.mockRejectedValue(new Error('store read failed'));
+
+  expect((await run(claim()))?.status).toBe(ITransactionStatus.Failed);
+});
+
+it('never removes the claim of a dApp, which waits for the row, and does not gate it', async () => {
+  mockCreateConsumeNotesProposal.mockRejectedValue(notAuthenticated());
+
+  const row = await run(claim({ consumeEntryPoint: 'dapp' }));
+
+  expect(row?.status).toBe(ITransactionStatus.Failed);
+  expect(mockCreateConsumeNotesProposal).toHaveBeenCalledWith(['0xNOTE']);
+  expect(mockGetInputNoteDetails).not.toHaveBeenCalled();
+});
+
+it('fails another proposal failure as before', async () => {
+  mockCreateConsumeNotesProposal.mockRejectedValue(new Error('failed to build transaction request: boom'));
+
+  const row = await run(claim());
+
+  expect(row?.status).toBe(ITransactionStatus.Failed);
+  expect(mockGetInputNoteDetails).not.toHaveBeenCalled();
+});
+
+describe('request_note_consumed during proposal creation', () => {
+  const swapClaim = (overrides: Partial<ITransaction> = {}) =>
+    claim({ consumeEntryPoint: 'swap_settlement', ...overrides });
+
+  it('removes a swap_settlement claim whose consumed note the Guardian history names', async () => {
+    mockCreateConsumeNotesProposal.mockRejectedValue(requestNoteConsumed());
+
+    expect(await run(swapClaim())).toBeUndefined();
+    expect(mockGetInputNoteDetails).toHaveBeenCalledWith({ ids: ['0xNOTE'] }, expect.any(Function));
+    expect(mockNotesClaimedByAccount).toHaveBeenCalledTimes(1);
+  });
+
+  it('removes a swap_settlement claim when request_note_consumed is wrapped in cause', async () => {
+    mockCreateConsumeNotesProposal.mockRejectedValue(new Error('proposal failed', { cause: requestNoteConsumed() }));
+
+    expect(await run(swapClaim())).toBeUndefined();
+    expect(mockNotesClaimedByAccount).toHaveBeenCalledTimes(1);
+  });
+
+  it('waits until the deadline and then fails when Guardian history does not name the consumed note', async () => {
+    mockCreateConsumeNotesProposal.mockRejectedValue(requestNoteConsumed());
+    mockNotesClaimedByAccount.mockResolvedValue(new Set(['another-note']));
+
+    const waiting = await run(swapClaim());
+
+    expect(waiting).toMatchObject({
+      status: ITransactionStatus.Queued,
+      lastDeferral: 'guardian_backpressure',
+      guardianBusy: true
+    });
+    expect(waiting?.claimedElsewhereCheckUntil).toBeGreaterThanOrEqual(NOW + CLAIMED_ELSEWHERE_CHECK_SEC);
+
+    const failed = await run(swapClaim({ id: 'claim-expired', claimedElsewhereCheckUntil: NOW + 5 }));
+
+    expect(failed?.status).toBe(ITransactionStatus.Failed);
+    expect(`${failed?.error} ${failed?.rawError}`).toContain('has already been consumed');
+  });
+
+  it.each([InputNoteState.Committed, InputNoteState.ConsumedAuthenticatedLocal])(
+    'fails without consulting Guardian history when local note state is %s',
+    async state => {
+      mockCreateConsumeNotesProposal.mockRejectedValue(requestNoteConsumed());
+      mockGetInputNoteDetails.mockResolvedValue([{ noteId: '0xNOTE', state }]);
+
+      const row = await run(swapClaim());
+
+      expect(row?.status).toBe(ITransactionStatus.Failed);
+      expect(mockNotesClaimedByAccount).not.toHaveBeenCalled();
+    }
+  );
+
+  it('never removes a non-removable dApp claim on request_note_consumed', async () => {
+    mockCreateConsumeNotesProposal.mockRejectedValue(requestNoteConsumed());
+
+    const row = await run(claim({ consumeEntryPoint: 'dapp' }));
+
+    expect(row?.status).toBe(ITransactionStatus.Failed);
+    expect(mockGetInputNoteDetails).not.toHaveBeenCalled();
+  });
+
+  it('fails Red Packet claim and reclaim rows immediately on request_note_consumed without removal or requeue', async () => {
+    const packetLink = {
+      packId: 'pack-1',
+      slotIndex: 0,
+      noteId: '0xNOTE',
+      nullifierHex: '0xnull',
+      serialHex: '0xserial',
+      digestHex: '0xdigest',
+      amount: '5',
+      faucetId: 'native-faucet',
+      senderAccountId: 'sender',
+      secretWordHex: '0xsecret'
+    };
+    mockCreateClaimPacketConsumeProposal.mockRejectedValue(requestNoteConsumed());
+
+    const claimRow = await run(
+      claim({
+        id: 'packet-claim',
+        consumeEntryPoint: undefined,
+        delegateTransaction: false,
+        extraInputs: { claimPacketClaim: packetLink }
+      })
+    );
+    expect(claimRow?.status).toBe(ITransactionStatus.Failed);
+    expect(mockCreateClaimPacketConsumeProposal).toHaveBeenCalledTimes(1);
+    expect(mockCreateConsumeNotesProposal).not.toHaveBeenCalled();
+    expect(mockGetInputNoteDetails).not.toHaveBeenCalled();
+    expect(mockNotesClaimedByAccount).not.toHaveBeenCalled();
+
+    const reclaimRow = await run(
+      claim({
+        id: 'packet-reclaim',
+        consumeEntryPoint: undefined,
+        extraInputs: { claimPacketReclaimSlots: [{ ...packetLink, isReclaim: true }] }
+      })
+    );
+    expect(reclaimRow?.status).toBe(ITransactionStatus.Failed);
+    expect(mockCreateClaimPacketConsumeProposal).toHaveBeenCalledTimes(2);
+    expect(mockCreateConsumeNotesProposal).not.toHaveBeenCalled();
+    expect(mockGetInputNoteDetails).not.toHaveBeenCalled();
+    expect(mockNotesClaimedByAccount).not.toHaveBeenCalled();
+  });
+
+  it('fails Miden Name, dApp-granted and PSWAP reclaim rows immediately on request_note_consumed', async () => {
+    mockCreateConsumeNotesProposal.mockRejectedValue(requestNoteConsumed());
+    mockCreatePswapCancelProposal.mockRejectedValue(requestNoteConsumed());
+
+    const nameRow = await run(
+      claim({
+        id: 'miden-name',
+        consumeEntryPoint: undefined,
+        extraInputs: { midenNameClaim: { label: 'alice', registerTxId: 'reg-1' } }
+      })
+    );
+    expect(nameRow?.status).toBe(ITransactionStatus.Failed);
+    expect(mockCreateConsumeNotesProposal).toHaveBeenLastCalledWith(['0xNOTE']);
+
+    const dappGranted = await run(
+      claim({
+        id: 'dapp-granted',
+        consumeEntryPoint: 'auto_consume',
+        dappOrigins: ['https://dapp.example']
+      })
+    );
+    expect(dappGranted?.status).toBe(ITransactionStatus.Failed);
+    expect(mockCreateConsumeNotesProposal).toHaveBeenLastCalledWith(['0xNOTE']);
+
+    const pswapReclaim = await run(
+      claim({
+        id: 'pswap-reclaim',
+        consumeEntryPoint: 'swap_settlement',
+        requestBytes: new Uint8Array([1, 2, 3]),
+        extraInputs: { swapOrderTxId: 'swap-1', swapSettleKind: 'reclaim' }
+      })
+    );
+    expect(pswapReclaim?.status).toBe(ITransactionStatus.Failed);
+    expect(mockCreatePswapCancelProposal).toHaveBeenCalledTimes(1);
+    expect(mockGetInputNoteDetails).not.toHaveBeenCalled();
+    expect(mockNotesClaimedByAccount).not.toHaveBeenCalled();
+  });
+
+  it('skips stopIfStartedElsewhere when the stored row becomes non-removable before createConsumeNotesProposal', async () => {
+    mockGetOrCreateMultisigService.mockImplementationOnce(async () => {
+      await Repo.transactions.where({ id: 'claim' }).modify(t => {
+        t.dappOrigins = ['https://dapp.example'];
+      });
+      return mockService;
+    });
+    mockCreateConsumeNotesProposal.mockRejectedValue(requestNoteConsumed());
+
+    const row = await run(claim({ consumeEntryPoint: 'auto_consume' }));
+
+    expect(mockCreateConsumeNotesProposal).toHaveBeenCalledWith(['0xNOTE']);
+    expect(row?.status).toBe(ITransactionStatus.Failed);
+    expect(mockGetInputNoteDetails).not.toHaveBeenCalled();
+  });
+
+  it.each<[string, (row: ITransaction) => void]>([
+    [
+      'dappOrigins',
+      t => {
+        t.dappOrigins = ['https://dapp.example'];
+      }
+    ],
+    [
+      'midenNameClaim',
+      t => {
+        t.extraInputs = { midenNameClaim: { label: 'alice', registerTxId: 'reg-1' } };
+      }
+    ],
+    [
+      'mayHaveSubmitted',
+      t => {
+        t.mayHaveSubmitted = true;
+      }
+    ]
+  ])('fails immediately without reading notes when %s lands mid-proposal', async (_label, mutate) => {
+    mockNotesClaimedByAccount.mockResolvedValue(new Set(['another-note']));
+    mockCreateConsumeNotesProposal.mockImplementationOnce(async () => {
+      await Repo.transactions.where({ id: 'claim' }).modify(mutate);
+      throw requestNoteConsumed();
+    });
+
+    const row = await run(claim({ consumeEntryPoint: 'auto_consume' }));
+
+    expect(row?.status).toBe(ITransactionStatus.Failed);
+    expect(row?.guardianBusy).toBeUndefined();
+    expect(row?.claimedElsewhereCheckUntil).toBeUndefined();
+    expect(mockGetInputNoteDetails).not.toHaveBeenCalled();
+    expect(mockNotesClaimedByAccount).not.toHaveBeenCalled();
+  });
+
+  it.each<[string, (row: ITransaction) => void]>([
+    [
+      'dappOrigins',
+      t => {
+        t.dappOrigins = ['https://dapp.example'];
+      }
+    ],
+    [
+      'midenNameClaim',
+      t => {
+        t.extraInputs = { midenNameClaim: { label: 'alice', registerTxId: 'reg-1' } };
+      }
+    ],
+    [
+      'mayHaveSubmitted',
+      t => {
+        t.mayHaveSubmitted = true;
+      }
+    ],
+    [
+      'unresolved submitEvidence',
+      t => {
+        t.submitEvidence = [{ attemptId: 'prior-attempt', capturedAt: NOW - 10, source: 'stage' }];
+      }
+    ],
+    [
+      'attemptId mismatch',
+      t => {
+        t.attemptId = 'other-attempt';
+      }
+    ],
+    [
+      'status change',
+      t => {
+        t.status = ITransactionStatus.Queued;
+      }
+    ]
+  ])('declines requeue when %s lands during notesClaimedByAccount', async (_label, mutate) => {
+    mockCreateConsumeNotesProposal.mockRejectedValue(requestNoteConsumed());
+    mockNotesClaimedByAccount.mockImplementationOnce(async () => {
+      await Repo.transactions.where({ id: 'claim' }).modify(mutate);
+      return new Set(['another-note']);
+    });
+
+    const row = await run(claim({ consumeEntryPoint: 'auto_consume' }));
+
+    expect(row?.lastDeferral).toBeUndefined();
+    expect(row?.guardianBusy).toBeUndefined();
+    expect(row?.claimedElsewhereCheckUntil).toBeUndefined();
+  });
+
+  it('respects a claimedElsewhereCheckUntil update landing during notesClaimedByAccount', async () => {
+    mockCreateConsumeNotesProposal.mockRejectedValue(requestNoteConsumed());
+    mockNotesClaimedByAccount.mockImplementationOnce(async () => {
+      await Repo.transactions.where({ id: 'claim' }).modify(t => {
+        t.claimedElsewhereCheckUntil = NOW + 5;
+      });
+      return new Set(['another-note']);
+    });
+
+    const row = await run(claim({ consumeEntryPoint: 'auto_consume' }));
+
+    expect(row?.status).toBe(ITransactionStatus.Failed);
+    expect(row?.lastDeferral).toBeUndefined();
+    expect(row?.guardianBusy).toBeUndefined();
+  });
+
+  it('shifts claimedElsewhereCheckUntil forward on an unrelated guardian 409 backpressure requeue', async () => {
+    const initialDeadline = NOW + 60;
+    mockCreateConsumeNotesProposal.mockRejectedValue(
+      Object.assign(new Error('HTTP 409 conflict_pending_delta'), { status: 409, code: 'conflict_pending_delta' })
+    );
+
+    const row = await run(claim({ consumeEntryPoint: 'auto_consume', claimedElsewhereCheckUntil: initialDeadline }));
+
+    expect(row).toMatchObject({
+      status: ITransactionStatus.Queued,
+      lastDeferral: 'guardian_backpressure',
+      guardianBusy: true
+    });
+    expect(row?.claimedElsewhereCheckUntil).toBeGreaterThan(initialDeadline);
+  });
+
+  it('fails immediately on a guardian 500 wrapping request_note_consumed when the check window is over', async () => {
+    const serverError = Object.assign(
+      new Error(
+        'failed to execute transaction: invalid transaction request: note with details commitment 0xdeadbeef has already been consumed'
+      ),
+      { status: 500 }
+    );
+    mockCreateConsumeNotesProposal.mockRejectedValue(serverError);
+    mockNotesClaimedByAccount.mockResolvedValue(new Set());
+    const expiredDeadline = NOW + 5;
+
+    const row = await run(claim({ consumeEntryPoint: 'auto_consume', claimedElsewhereCheckUntil: expiredDeadline }));
+
+    expect(row?.status).toBe(ITransactionStatus.Failed);
+    expect(row?.lastDeferral).toBeUndefined();
+    expect(row?.claimedElsewhereCheckUntil).toBe(expiredDeadline);
+  });
+});

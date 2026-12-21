@@ -7,19 +7,18 @@ import { Icon, IconName } from 'app/icons/v2';
 import { Button, ButtonVariant } from 'components/ui/Button';
 import { ErrorLine } from 'components/ui/ErrorLine';
 import { isExtension } from 'lib/platform';
-import { useBridgeConfigSnapshot } from 'lib/remote-config/use-feature-availability';
+import { useShowFullscreenButton } from 'lib/settings/fullscreen-button';
 
-export default function CommandLauncher({ inBalanceCard = false }: { inBalanceCard?: boolean }): ReactElement | null {
+export default function CommandLauncher(): ReactElement | null {
   const { t } = useTranslation();
   const { popup, sidePanel, confirmWindow } = useAppEnv();
-  const { config } = useBridgeConfigSnapshot({ load: false });
+  const showFullscreenButton = useShowFullscreenButton();
   const [error, setError] = useState(false);
   const [opening, setOpening] = useState(false);
   const openingRef = useRef(false);
   const descriptionId = useId();
 
-  if (!isExtension() || confirmWindow || (!popup && !sidePanel)) return null;
-  if (sidePanel && config?.features.openFullscreen === false) return null;
+  if (!showFullscreenButton || !isExtension() || confirmWindow || (!popup && !sidePanel)) return null;
 
   const open = async () => {
     if (openingRef.current) return;
@@ -37,10 +36,10 @@ export default function CommandLauncher({ inBalanceCard = false }: { inBalanceCa
   };
 
   return (
-    <div className={inBalanceCard ? 'min-w-0' : 'shrink-0 px-4 py-2'}>
+    <div className="min-w-0">
       <Button
         variant={ButtonVariant.Launcher}
-        className={inBalanceCard ? 'w-12 px-0' : undefined}
+        className="w-12 px-0"
         isLoading={opening}
         aria-label={t('commandOpenFullscreen')}
         aria-describedby={descriptionId}

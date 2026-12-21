@@ -21,12 +21,35 @@ const ALLOWED: Record<string, string> = {
   'components/ui/Avatar.tsx': 'initials'
 };
 
+/** Exact design-matched classes permitted in an otherwise-guarded file. */
+const ALLOWED_TOKENS: Record<string, readonly string[]> = {
+  'screens/onboarding/common/OnboardingStepLayout.tsx': ['tracking-[-0.5px]', 'leading-[21px]']
+};
+
+const escapeRegExp = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const standaloneTokenPattern = (token: string): RegExp =>
+  new RegExp(`(^|[\\s'"\`])${escapeRegExp(token)}(?=$|[\\s'"\`])`, 'g');
+const isCommentLine = (line: string): boolean => line.startsWith('//') || line.startsWith('*') || line.startsWith('/*');
+const stripAllowedTokens = (line: string, tokens: readonly string[]): string => {
+  let stripped = line;
+  for (const token of tokens) stripped = stripped.replace(standaloneTokenPattern(token), '$1');
+  return stripped;
+};
+
 const SRC = path.join(__dirname, '../..');
 const FILES = [
   ...fs
     .readdirSync(__dirname, { recursive: true, encoding: 'utf8' })
     .filter(f => f.endsWith('.tsx') && !f.endsWith('.test.tsx'))
     .map(f => path.join('components/ui', f)),
+  ...fs
+    .readdirSync(path.join(SRC, 'screens/markets'), { recursive: true, encoding: 'utf8' })
+    .filter(f => f.endsWith('.tsx') && !f.endsWith('.test.tsx'))
+    .map(f => path.join('screens/markets', f)),
+  ...fs
+    .readdirSync(path.join(SRC, 'screens/red-packets'), { recursive: true, encoding: 'utf8' })
+    .filter(f => f.endsWith('.tsx') && !f.endsWith('.test.tsx'))
+    .map(f => path.join('screens/red-packets', f)),
   'components/PageHeader.tsx',
   'lib/ui/drawer.tsx',
   // The rule is about text, not about a directory, so the files this change rewrote onto the scale
@@ -35,17 +58,30 @@ const FILES = [
   // under `app/pages/`.
   'screens/onboarding/common/OnboardingStepLayout.tsx',
   'screens/onboarding/common/ChooseGuardian.tsx',
-  'app/pages/RotateGuardianReview.tsx'
+  'app/pages/RotateGuardianReview.tsx',
+  'app/pages/Rewards.tsx',
+  'screens/rewards/RewardsRoot.tsx',
+  'screens/rewards/RewardsOverviewTab.tsx',
+  'screens/rewards/RewardsQuestsTab.tsx',
+  'screens/rewards/RewardsTiersTab.tsx',
+  'screens/rewards/RewardsRulesDrawer.tsx',
+  'screens/rewards/PointsReceiptDrawer.tsx',
+  'screens/rewards/SeasonShareCard.tsx',
+  'screens/rewards/SeasonRecapDrawer.tsx',
+  'screens/rewards/RewardsHomeStrip.tsx',
+  'screens/rewards/ArcadeQuestStrip.tsx',
+  'screens/rewards/QuestCelebration.tsx'
 ];
 
 describe('type scale guard', () => {
   it.each(FILES.filter(f => !(f in ALLOWED)))('%s uses the role utilities, not ad-hoc typography', file => {
     const source = fs.readFileSync(path.join(SRC, file), 'utf8');
+    const allowedTokens = ALLOWED_TOKENS[file] ?? [];
     const offenders = source
       .split('\n')
-      .map((line, i) => ({ line: i + 1, text: line.trim() }))
+      .map((line, i) => ({ line: i + 1, text: stripAllowedTokens(line.trim(), allowedTokens) }))
       // Comments may name the classes they replaced.
-      .filter(({ text }) => !text.startsWith('//') && !text.startsWith('*') && !text.startsWith('/*'))
+      .filter(({ text }) => !isCommentLine(text))
       .filter(({ text }) => AD_HOC.some(pattern => pattern.test(text)));
     expect(offenders).toEqual([]);
   });
@@ -73,5 +109,30 @@ describe('type scale guard', () => {
 
   it('keeps the allow-list honest: every entry still exists', () => {
     for (const file of Object.keys(ALLOWED)) expect(fs.existsSync(path.join(SRC, file))).toBe(true);
+    for (const [file, tokens] of Object.entries(ALLOWED_TOKENS)) {
+      const fullPath = path.join(SRC, file);
+      expect(fs.existsSync(fullPath)).toBe(true);
+      expect(FILES).toContain(file);
+      const codeLines = fs
+        .readFileSync(fullPath, 'utf8')
+        .split('\n')
+        .map(line => line.trim())
+        .filter(line => !isCommentLine(line));
+      for (const token of tokens) {
+        const pattern = standaloneTokenPattern(token);
+        expect(codeLines.some(line => pattern.test(line))).toBe(true);
+      }
+    }
+  });
+
+  it('only strips standalone allowed tokens and ignores comment-only mentions', () => {
+    const allowed = ['tracking-[-0.5px]', 'leading-[21px]'];
+    const flagged = (line: string) => AD_HOC.some(pattern => pattern.test(stripAllowedTokens(line, allowed)));
+    expect(flagged('className="tracking-[-0.5px] leading-[21px]"')).toBe(false);
+    expect(flagged('className="sm:tracking-[-0.5px]"')).toBe(true);
+    expect(flagged('className="hover:leading-[21px]"')).toBe(true);
+    expect(flagged('className="leading-[21px]0"')).toBe(true);
+    const commentOnly = ['// tracking-[-0.5px] leading-[21px]'].filter(line => !isCommentLine(line));
+    expect(commentOnly.some(line => standaloneTokenPattern('tracking-[-0.5px]').test(line))).toBe(false);
   });
 });

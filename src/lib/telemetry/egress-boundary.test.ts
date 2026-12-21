@@ -9,7 +9,7 @@ import { join, relative, resolve, sep } from 'node:path';
 
 import { englishWordlist } from '@miden/hd-key';
 import { useAppLifecycleTelemetry } from 'app/hooks/useAppLifecycleTelemetry';
-import { useFundTelemetry } from 'app/hooks/useFundTelemetry';
+import { useFundFlow } from 'app/hooks/useFundTelemetry';
 import { ErrorLine } from 'components/ui/ErrorLine';
 import { deserializeInternalError } from 'lib/intercom/helpers';
 import { ITransaction, ITransactionStatus } from 'lib/miden/db/types';
@@ -23,7 +23,13 @@ import { MIDEN_NETWORK_NAME } from 'lib/miden-chain/networks-config';
 import { isCrashReportingEnabledAsync, isTelemetryEnabledAsync } from 'lib/settings/helpers';
 import { WalletMessageType } from 'lib/shared/types';
 import { NativeReown, type ReownPlugin } from 'lib/walletconnect/native';
-import { enterSendFlow, settleSendFlow } from 'screens/send-flow/send-telemetry';
+import {
+  enterSendFlow,
+  recordSendActionWithoutProgress,
+  reportSendStep,
+  settleSendFlow,
+  transitionSendStep
+} from 'screens/send-flow/send-telemetry';
 
 import { resolveTelemetryContext } from './context';
 import { captureCrash, initCrashReporting, stopCrashReporting } from './crash';
@@ -39,6 +45,9 @@ import { sendEvent } from './sink';
 import { annotateTransactionExecution } from './transaction-execution-diagnostics';
 import { reportTransactionFailure, type TransactionFailure } from './transaction-failure';
 import {
+  TELEMETRY_PROGRESSION_FLOWS,
+  TELEMETRY_PROGRESSION_STEPS,
+  TELEMETRY_STEP_ACTIONS,
   TelemetryErrorKind,
   TelemetryEvent,
   TelemetryFlow,
@@ -575,6 +584,8 @@ const EVERY_FLOW: Record<TelemetryFlow, TelemetryFlow> = {
   send: 'send',
   swap: 'swap',
   earn: 'earn',
+  perps: 'perps',
+  predictions: 'predictions',
   dapp_connect: 'dapp_connect',
   dapp_tx: 'dapp_tx',
   guardian_rotate: 'guardian_rotate',
@@ -618,10 +629,14 @@ const EVERY_OPERATION: Record<TelemetryOperation, TelemetryOperation> = {
   tx_guardian: 'tx_guardian',
   tx_dapp: 'tx_dapp',
   tx_other: 'tx_other',
+  perps_order: 'perps_order',
+  predictions_order: 'predictions_order',
   prove: 'prove',
   service_prover: 'service_prover',
   service_node: 'service_node',
-  service_network: 'service_network'
+  service_network: 'service_network',
+  rewrap_vault_key: 'rewrap_vault_key',
+  rewrap_hot_key: 'rewrap_hot_key'
 };
 
 /**
@@ -633,6 +648,7 @@ const EVERY_STEP: Record<TelemetryStep, TelemetryStep> = {
   select_amount: 'select_amount',
   select_route: 'select_route',
   review: 'review',
+  status: 'status',
   submitting: 'submitting',
   swap_amounts: 'swap_amounts',
   choose_protection: 'choose_protection',
@@ -766,13 +782,29 @@ async function driveEveryInstrumentedFlow(): Promise<void> {
   });
   abandonedReturn.unmount();
 
-  // `fund`: completed, errored on a poisoned rejection, then abandoned.
-  const fund = renderHook(() => useFundTelemetry());
-  await act(async () => {
-    await fund.result.current(() => Promise.resolve('deposit accepted'));
+  // `fund`: step progression, completed, errored on a poisoned rejection, retried, then abandoned.
+  const fund = renderHook(() => useFundFlow());
+  act(() => {
+    fund.result.current.enterStep('select_amount');
+    fund.result.current.transitionStep('continue', 'select_route');
+    fund.result.current.transitionStep('continue', 'review');
+    fund.result.current.recordActionWithoutProgress();
+    fund.result.current.recordActionWithoutProgress();
   });
   await act(async () => {
-    await swallowRejection(() => fund.result.current(() => Promise.reject(poisonedError('rpc deposit failed'))));
+    await fund.result.current.reportDeposit(() => Promise.resolve('deposit accepted'));
+  });
+  act(() => {
+    fund.result.current.enterStep('status');
+    fund.result.current.transitionStep('close');
+  });
+  await act(async () => {
+    await swallowRejection(() =>
+      fund.result.current.reportDeposit(() => Promise.reject(poisonedError('rpc deposit failed')))
+    );
+  });
+  await act(async () => {
+    await fund.result.current.reportDeposit(() => Promise.resolve('deposit retried'));
   });
   fund.unmount();
 
@@ -780,13 +812,28 @@ async function driveEveryInstrumentedFlow(): Promise<void> {
   await reportNoteClaim(() => Promise.resolve('claim queued'));
   await swallowRejection(() => reportNoteClaim(() => Promise.reject(poisonedError('network claim failed'))));
 
-  // `send`: the module-scoped handle, settled three ways.
+  // `send`: the module-scoped handle, with step progression and three settled outcomes.
   enterSendFlow();
+  reportSendStep('select_recipient');
+  transitionSendStep('continue', 'select_amount');
+  transitionSendStep('back', 'select_recipient');
+  transitionSendStep('continue', 'select_amount');
+  transitionSendStep('continue');
+  reportSendStep('review');
+  recordSendActionWithoutProgress();
+  recordSendActionWithoutProgress();
+  transitionSendStep('submit', 'submitting');
+  transitionSendStep('continue');
   settleSendFlow(handle => handle.complete());
   enterSendFlow();
+  reportSendStep('select_recipient');
+  transitionSendStep('close');
   settleSendFlow(handle => handle.cancel());
   enterSendFlow();
+  reportSendStep('review');
+  transitionSendStep('submit', 'submitting');
   settleSendFlow(handle => handle.fail(classifyError(poisonedError('proving failed'))));
+  settleSendFlow(handle => handle.cancel());
 
   // The page-level flows, driven exactly as their call sites drive them.
   for (const flow of FLOWS) {
@@ -962,7 +1009,17 @@ describe('product-event egress', () => {
     const sent = envelopes();
     expect(sent.length).toBeGreaterThan(0);
     const observed = new Set(sent.flatMap(envelope => Object.keys(objectAt(envelope, 'props'))));
-    expect([...observed].sort()).toEqual(['durationMs', 'errorKind', 'flowId', 'network', 'result']);
+    expect([...observed].sort()).toEqual([
+      'complete',
+      'durationMs',
+      'errorKind',
+      'flowId',
+      'network',
+      'order',
+      'result',
+      'step',
+      'stepAction'
+    ]);
   });
 
   it('names the effective network on every event, flows and settled operations alike', async () => {
@@ -1041,9 +1098,10 @@ describe('product-event egress', () => {
 
     const eventNames = new Set([
       ...FLOWS.flatMap(flow => [`${flow}_started`, `${flow}_ended`]),
+      ...TELEMETRY_PROGRESSION_FLOWS.map(flow => `${flow}_step`),
       ...OPERATIONS.map(operation => `${operation}_settled`)
     ]);
-    const propValues = new Set<string>([...RESULTS, ...ERROR_KINDS, ...STEPS]);
+    const propValues = new Set<string>([...RESULTS, ...ERROR_KINDS, ...STEPS, ...TELEMETRY_STEP_ACTIONS]);
     const platforms = new Set<string>(['extension', 'ios', 'android']);
     // Restated rather than read from the network enum: the closed set is the claim this checks.
     const networks = new Set<string>(['mainnet', 'testnet', 'devnet', 'localnet']);
@@ -1071,7 +1129,7 @@ describe('product-event egress', () => {
       }
 
       for (const [key, value] of Object.entries(objectAt(envelope, 'props'))) {
-        if (typeof value === 'number') continue;
+        if (typeof value === 'number' || typeof value === 'boolean') continue;
         // The one prop that is an opaque id rather than a member of a closed
         // union, so it gets the shape check the session id gets instead of
         // being looked up. Same alphabet, same bound: no phrase, no blob.
@@ -1118,9 +1176,10 @@ describe('product-event egress', () => {
       perFlow.set(id, [...(perFlow.get(id) ?? []), stringAt(envelope, 'eventName')]);
     }
     const overlinked = [...perFlow].flatMap(([id, names]) => {
-      const flows = new Set(names.map(name => name.replace(/_(started|ended)$/, '')));
+      const flows = new Set(names.map(name => name.replace(/_(started|ended|step)$/, '')));
       if (flows.size > 1) return [`flow ${id} spans flows ${[...flows].sort().join(', ')}`];
-      return names.length > 2 ? [`flow ${id} carries ${names.length} events`] : [];
+      const lifecycleCount = names.filter(name => /_(started|ended)$/.test(name)).length;
+      return lifecycleCount > 2 ? [`flow ${id} carries ${lifecycleCount} lifecycle events`] : [];
     });
     expect(overlinked).toEqual([]);
 
@@ -1181,6 +1240,25 @@ describe('product-event egress', () => {
     ]);
 
     events.push(...everySettledShape());
+    events.push(
+      ...TELEMETRY_PROGRESSION_FLOWS.flatMap(flow =>
+        TELEMETRY_PROGRESSION_STEPS[flow].flatMap(step =>
+          TELEMETRY_STEP_ACTIONS.map(
+            (stepAction, index): TelemetryEvent => ({
+              phase: 'step',
+              flow,
+              flowId: 'sweep-step',
+              runId: 'sweep-run',
+              step,
+              stepAction,
+              order: index + 1,
+              visibleMs: 42.6,
+              complete: stepAction !== 'leave'
+            })
+          )
+        )
+      )
+    );
 
     for (const event of events) await sendEvent(event, context);
     await flushEgress();
@@ -1200,6 +1278,43 @@ describe('product-event egress', () => {
     ]);
     expect(outside).toEqual([]);
     expect(leaksIn(wireText())).toEqual([]);
+  });
+
+  it('drops mismatched cross-flow step events before wire egress', async () => {
+    consentOn();
+    const context = resolveTelemetryContext();
+
+    await sendEvent(
+      {
+        phase: 'step',
+        flow: 'send',
+        flowId: 'bad-send-step',
+        runId: 'run-step-guard',
+        step: 'status',
+        stepAction: 'continue',
+        order: 1,
+        visibleMs: 100,
+        complete: true
+      },
+      context
+    );
+    await sendEvent(
+      {
+        phase: 'step',
+        flow: 'fund',
+        flowId: 'bad-fund-step',
+        runId: 'run-step-guard',
+        step: 'select_recipient',
+        stepAction: 'continue',
+        order: 1,
+        visibleMs: 100,
+        complete: true
+      },
+      context
+    );
+    await flushEgress();
+
+    expect(envelopes()).toEqual([]);
   });
 });
 
@@ -1504,6 +1619,52 @@ describe('crash-report egress', () => {
     expect(leaksIn(wireText())).toEqual([]);
   });
 
+  it.each(['hold_check', 'request_deserialize', 'auth_observation', 'request_rebuild'] as const)(
+    'sends the closed authentication preparation failure phase %s without private details',
+    async phase => {
+      consentOn();
+      const phaseObservation = { authPreparationFailurePhase: phase };
+      reportTransactionFailure({
+        type: 'execute',
+        stage: 'creating-proposal',
+        error: poisonedError('synthetic preparation error'),
+        diagnostics: {
+          authPreparation: 'failed',
+          authLayout: 'unavailable',
+          commitmentMatch: 'unavailable',
+          ...phaseObservation
+        }
+      });
+      await flushEgress();
+
+      expect(captured).toHaveLength(1);
+      expect(wireText()).toContain(`authentication preparation failed; failure phase ${phase}; layout unavailable`);
+      expect(wireText()).not.toContain('synthetic preparation error');
+      expect(leaksIn(wireText())).toEqual([]);
+    }
+  );
+
+  it.each([
+    ['unrecognized phase', 'failed', POISON.compositePublicKey],
+    ['missing phase', 'failed', undefined],
+    ['successful preparation', 'provided', 'request_rebuild']
+  ] as const)('omits the authentication preparation failure phase for %s', async (_label, preparation, phase) => {
+    consentOn();
+    const diagnostics: NonNullable<TransactionFailure['diagnostics']> = {
+      authPreparation: preparation,
+      authLayout: 'unavailable',
+      commitmentMatch: 'unavailable'
+    };
+    if (phase !== undefined) Reflect.set(diagnostics, 'authPreparationFailurePhase', phase);
+    reportTransactionFailure({ type: 'execute', stage: 'creating-proposal', diagnostics });
+    await flushEgress();
+
+    expect(captured).toHaveLength(1);
+    expect(wireText()).toContain(`authentication preparation ${preparation}; layout unavailable`);
+    expect(wireText()).not.toContain('failure phase');
+    expect(leaksIn(wireText())).toEqual([]);
+  });
+
   // The text an Android Fast deposit stores when the wallet refuses: viem's flattened message, which names the RPC
   // endpoint, the sender, the transaction and the amount, and hands over as its cause. Only the fixed values may cross
   // the wire.
@@ -1549,11 +1710,16 @@ describe('crash-report egress', () => {
           return [];
         }
       });
-    expect(values).toEqual([
-      expect.stringMatching(
-        /^Transaction failed: tx_bridge; stage unknown; realm unknown; proving preference unknown; platform [a-z]+; point bridge_receive_settlement; rpc; via epoch; failed at epoch_solve; evm error user_rejected\. authentication preparation unavailable; layout unavailable; commitment match unavailable; account code unavailable\. SDK \d+\.\d+\.\d+(?:-rc\.\d+)?; Guardian client \d+\.\d+\.\d+(?:-rc\.\d+)?$/
-      )
-    ]);
+    const versionLabel = (dependency: string) => (dependency.startsWith('file:') ? 'unavailable' : dependency);
+    const sdk = versionLabel(packageJson.dependencies['@miden-sdk/miden-sdk']);
+    const guardian = versionLabel(packageJson.dependencies['@openzeppelin/miden-multisig-client']);
+    const suffix = ` SDK ${sdk}; Guardian client ${guardian}`;
+    expect(values).toHaveLength(1);
+    const message = values[0]!;
+    expect(message.endsWith(suffix)).toBe(true);
+    expect(message.slice(0, -suffix.length)).toMatch(
+      /^Transaction failed: tx_bridge; stage unknown; realm unknown; proving preference unknown; platform [a-z]+; point bridge_receive_settlement; rpc; via epoch; failed at epoch_solve; evm error user_rejected\. authentication preparation unavailable; layout unavailable; commitment match unavailable; account code unavailable\.$/
+    );
     for (const text of [
       host,
       'eip155',
@@ -2101,21 +2267,39 @@ describe('crash-report egress', () => {
       return wireText();
     }
 
-    it("names a startup trap's shared-memory probe and window count, and nothing that identifies it", async () => {
+    it("names a startup trap's memory probes and view context, and nothing that identifies it", async () => {
       replace(globalThis, 'crossOriginIsolated', true);
       replace(
         WebAssembly,
         'Memory',
-        jest.fn(() => ({
+        jest.fn((descriptor: WebAssembly.MemoryDescriptor) => ({
           grow: () => {
-            throw new RangeError('WebAssembly.Memory.grow(): Maximum memory size exceeded');
+            if (descriptor.shared && descriptor.maximum === 65536) {
+              throw new RangeError('WebAssembly.Memory.grow(): Maximum memory size exceeded');
+            }
+            return 1;
           }
         }))
       );
-      replace(chrome.extension, 'getViews', () => Array.from({ length: 5 }, () => globalThis));
+      const previousPath = `${globalThis.location.pathname}${globalThis.location.search}${globalThis.location.hash}`;
+      globalThis.history.replaceState(null, '', '/sidepanel.html');
+      restores.push(() => {
+        globalThis.history.replaceState(null, '', previousPath);
+      });
+      replace(chrome.extension, 'getViews', () => [
+        { location: { pathname: '/sidepanel.html' } },
+        { location: { pathname: '/popup.html' } },
+        { location: { pathname: '/fullpage.html' } },
+        { location: { pathname: '/options.html' } },
+        { location: { pathname: '/offscreen.html' } }
+      ]);
       const text = await captureStartupFailure(startupTrap());
       expect(text).toContain('"sharedMemoryProbe":"refused"');
+      expect(text).toContain('"nonSharedMemoryProbe":"grew"');
+      expect(text).toContain('"sharedSmallMemoryProbe":"grew"');
       expect(text).toContain('"extensionViews":"4+"');
+      expect(text).toContain('"currentExtensionView":"sidepanel"');
+      expect(text).toContain('"offscreenViewOpen":"yes"');
       expect(text).toContain('"stage":"wasm_ready"');
       expect(text).toContain('"type":"onunhandledrejection","handled":false');
       expect(text).toContain('__wbindgen_malloc');
@@ -2130,10 +2314,47 @@ describe('crash-report egress', () => {
         'Memory',
         jest.fn(() => ({ grow: () => 1 }))
       );
-      replace(chrome.extension, 'getViews', () => [globalThis]);
+      const previousPath = `${globalThis.location.pathname}${globalThis.location.search}${globalThis.location.hash}`;
+      globalThis.history.replaceState(null, '', '/popup.html');
+      restores.push(() => {
+        globalThis.history.replaceState(null, '', previousPath);
+      });
+      replace(chrome.extension, 'getViews', () => [{ location: { pathname: '/popup.html' } }]);
       const text = await captureStartupFailure(startupTrap());
       expect(text).toContain('"sharedMemoryProbe":"grew"');
+      expect(text).toContain('"nonSharedMemoryProbe":"grew"');
+      expect(text).toContain('"sharedSmallMemoryProbe":"grew"');
       expect(text).toContain('"extensionViews":"1"');
+      expect(text).toContain('"currentExtensionView":"popup"');
+      expect(text).toContain('"offscreenViewOpen":"no"');
+      expectNothingIdentifying(text);
+    });
+
+    it('drops hostile values for memory probes and view context before egress', async () => {
+      consentOn();
+      initCrashReporting();
+      const failure = new Error('unreachable');
+      failure.stack = ['Error: unreachable', CONFIRM_FRAME].join('\n');
+      annotateCrash(failure, {
+        operation: 'sdk_initialize',
+        stage: 'client_create',
+        sharedMemoryProbe: NOTE_ID,
+        nonSharedMemoryProbe: `chrome-extension://id/${CONFIRMATION_ID}`,
+        sharedSmallMemoryProbe: 'REFUSED',
+        extensionViews: '5',
+        currentExtensionView: `/popup.html?id=${CONFIRMATION_ID}`,
+        offscreenViewOpen: 'true'
+      });
+      captureCrash(failure, 'onunhandledrejection');
+      await flushEgress();
+      expect(captured).toHaveLength(1);
+      const text = wireText();
+      expect(text).not.toContain('sharedMemoryProbe');
+      expect(text).not.toContain('nonSharedMemoryProbe');
+      expect(text).not.toContain('sharedSmallMemoryProbe');
+      expect(text).not.toContain('extensionViews');
+      expect(text).not.toContain('currentExtensionView');
+      expect(text).not.toContain('offscreenViewOpen');
       expectNothingIdentifying(text);
     });
 
@@ -2145,7 +2366,11 @@ describe('crash-report egress', () => {
       const text = await captureStartupFailure(failure);
       expect(text).toContain('"stage":"wasm_ready"');
       expect(text).not.toContain('sharedMemoryProbe');
+      expect(text).not.toContain('nonSharedMemoryProbe');
+      expect(text).not.toContain('sharedSmallMemoryProbe');
       expect(text).not.toContain('extensionViews');
+      expect(text).not.toContain('currentExtensionView');
+      expect(text).not.toContain('offscreenViewOpen');
       expectNothingIdentifying(text);
     });
 
@@ -2331,6 +2556,152 @@ describe('crash-report egress', () => {
 });
 
 describe('user-visible error reports', () => {
+  it.each(['preflight', 'open_position'] as const)('sends the closed Earn deposit submit origin %s', async origin => {
+    consentOn();
+    reportUserVisibleError('raw_earn_deposit_submit_failed', 'notice', {
+      kind: 'earn_deposit_submit',
+      earnDepositSubmitOrigin: origin
+    });
+    await flushEgress();
+    expect(captured).toHaveLength(1);
+    const event = parsePayload(captured[0]?.body.split('\n')[2] ?? '');
+    const diagnostics = objectAt(objectAt(event, 'extra'), 'walletDiagnostics');
+    expect(diagnostics).toMatchObject({
+      userErrorId: 'raw_earn_deposit_submit_failed',
+      userErrorSurface: 'notice',
+      earnDepositSubmitOrigin: origin
+    });
+    expect(diagnostics).not.toHaveProperty('kind');
+    expect(leaksIn(wireText())).toEqual([]);
+  });
+
+  it.each([
+    ['unknown origin', 'raw_earn_deposit_submit_failed', 'notice', { earnDepositSubmitOrigin: POISON.amount }],
+    [
+      'private extra',
+      'raw_earn_deposit_submit_failed',
+      'notice',
+      { earnDepositSubmitOrigin: 'preflight', rawError: POISON.addressTestnet }
+    ],
+    ['wrong surface', 'raw_earn_deposit_submit_failed', 'inline', { earnDepositSubmitOrigin: 'preflight' }],
+    ['wrong id', 'earnPositionsLoadError', 'notice', { earnDepositSubmitOrigin: 'preflight' }]
+  ] as const)('drops Earn deposit submit evidence with %s', async (_label, id, surface, evidence) => {
+    consentOn();
+    Reflect.apply(reportUserVisibleError, undefined, [id, surface, { kind: 'earn_deposit_submit', ...evidence }]);
+    await flushEgress();
+    expect(captured).toHaveLength(1);
+    const event = parsePayload(captured[0]?.body.split('\n')[2] ?? '');
+    const diagnostics = objectAt(objectAt(event, 'extra'), 'walletDiagnostics');
+    expect(diagnostics).toMatchObject({ userErrorId: id, userErrorSurface: surface });
+    expect(diagnostics).not.toHaveProperty('earnDepositSubmitOrigin');
+    expect(diagnostics).not.toHaveProperty('rawError');
+    expect(leaksIn(wireText())).toEqual([]);
+  });
+
+  it.each(['review_submit_catch', 'run_swap_catch'] as const)(
+    'sends the closed Swap submit origin %s',
+    async origin => {
+      consentOn();
+      reportUserVisibleError('raw_swap_submit_failed', 'review', {
+        kind: 'swap_submit_failure',
+        swapSubmitFailureOrigin: origin
+      });
+      await flushEgress();
+      expect(captured).toHaveLength(1);
+      const event = parsePayload(captured[0]?.body.split('\n')[2] ?? '');
+      const diagnostics = objectAt(objectAt(event, 'extra'), 'walletDiagnostics');
+      expect(diagnostics).toMatchObject({
+        userErrorId: 'raw_swap_submit_failed',
+        userErrorSurface: 'review',
+        swapSubmitFailureOrigin: origin
+      });
+      expect(diagnostics).not.toHaveProperty('kind');
+      expect(leaksIn(wireText())).toEqual([]);
+    }
+  );
+
+  it.each([
+    ['unknown origin', 'raw_swap_submit_failed', 'review', { swapSubmitFailureOrigin: POISON.amount }],
+    [
+      'private extra',
+      'raw_swap_submit_failed',
+      'review',
+      { swapSubmitFailureOrigin: 'run_swap_catch', rawError: POISON.addressTestnet }
+    ],
+    ['wrong surface', 'raw_swap_submit_failed', 'notice', { swapSubmitFailureOrigin: 'run_swap_catch' }],
+    ['wrong id', 'swapPriceUnavailable', 'review', { swapSubmitFailureOrigin: 'run_swap_catch' }]
+  ] as const)('drops Swap submit evidence with %s', async (_label, id, surface, evidence) => {
+    consentOn();
+    Reflect.apply(reportUserVisibleError, undefined, [id, surface, { kind: 'swap_submit_failure', ...evidence }]);
+    await flushEgress();
+    expect(captured).toHaveLength(1);
+    const event = parsePayload(captured[0]?.body.split('\n')[2] ?? '');
+    const diagnostics = objectAt(objectAt(event, 'extra'), 'walletDiagnostics');
+    expect(diagnostics).toMatchObject({ userErrorId: id, userErrorSurface: surface });
+    expect(diagnostics).not.toHaveProperty('swapSubmitFailureOrigin');
+    expect(diagnostics).not.toHaveProperty('rawError');
+    expect(leaksIn(wireText())).toEqual([]);
+  });
+
+  it.each([
+    ['closed phase', { faucetFailurePhase: 'definitive_refusal' }, 'definitive_refusal'],
+    ['unrecognized phase', { faucetFailurePhase: POISON.amount }, undefined],
+    ['private text', { faucetFailurePhase: 'definitive_refusal', rawError: POISON.addressTestnet }, undefined]
+  ] as const)('reports only the closed Home faucet evidence for %s', async (_label, evidence, expected) => {
+    consentOn();
+    Reflect.apply(reportUserVisibleError, undefined, [
+      'raw_home_faucet_failed',
+      'prompt',
+      { kind: 'faucet_failure', ...evidence }
+    ]);
+    await flushEgress();
+    expect(captured).toHaveLength(1);
+    const event = parsePayload(captured[0]?.body.split('\n')[2] ?? '');
+    const diagnostics = objectAt(objectAt(event, 'extra'), 'walletDiagnostics');
+    expect(diagnostics.faucetFailurePhase).toBe(expected);
+    expect(diagnostics).not.toHaveProperty('rawError');
+    expect(leaksIn(wireText())).toEqual([]);
+  });
+
+  it.each(['send_step', 'command_send'] as const)('sends the closed invalid amount producer %s', async producer => {
+    consentOn();
+    reportUserVisibleError('invalidAmount', 'field', { kind: 'invalid_amount', invalidAmountProducer: producer });
+    await flushEgress();
+    expect(captured).toHaveLength(1);
+    const event = parsePayload(captured[0]?.body.split('\n')[2] ?? '');
+    const diagnostics = objectAt(objectAt(event, 'extra'), 'walletDiagnostics');
+    expect(diagnostics).toMatchObject({
+      userErrorId: 'invalidAmount',
+      userErrorSurface: 'field',
+      invalidAmountProducer: producer
+    });
+    expect(diagnostics).not.toHaveProperty('kind');
+    expect(leaksIn(wireText())).toEqual([]);
+  });
+
+  it.each([
+    ['private producer', 'invalidAmount', 'field', { invalidAmountProducer: POISON.amount }],
+    [
+      'private extra',
+      'invalidAmount',
+      'field',
+      { invalidAmountProducer: 'send_step', rawError: POISON.addressTestnet }
+    ],
+    ['wrong surface', 'invalidAmount', 'inline', { invalidAmountProducer: 'send_step' }],
+    ['wrong id', 'raw_bridge_balance_failed', 'field', { invalidAmountProducer: 'send_step' }]
+  ] as const)('drops invalid amount evidence with %s', async (_label, id, surface, evidence) => {
+    consentOn();
+    Reflect.apply(reportUserVisibleError, undefined, [id, surface, { kind: 'invalid_amount', ...evidence }]);
+    await flushEgress();
+    expect(captured).toHaveLength(1);
+    const event = parsePayload(captured[0]?.body.split('\n')[2] ?? '');
+    const diagnostics = objectAt(objectAt(event, 'extra'), 'walletDiagnostics');
+    expect(diagnostics).toMatchObject({ userErrorId: id, userErrorSurface: surface });
+    expect(diagnostics).not.toHaveProperty('invalidAmountProducer');
+    expect(diagnostics).not.toHaveProperty('rawError');
+    expect(leaksIn(wireText())).toEqual([]);
+  });
+
   const retryCases = [
     ['raw_history_retry_failed', 'inline', 'history_retry', 'history_primary'],
     ['raw_history_retry_failed', 'notice', 'history_payback_retry', 'history_payback'],
@@ -3198,3 +3569,116 @@ it.each(['native_reown', 'wagmi'] as const)(
     expect(leaksIn(wireText())).toEqual([]);
   }
 );
+
+it.each(['xreserve', 'cctp_executor', 'unrecorded'] as const)(
+  'sends only the closed USDCx source route %s in walletDiagnostics on the actual Sentry envelope',
+  async sourceRoute => {
+    consentOn();
+    const privateText = 'private-source-address 0x1234567890 amount 98.76 https://private.example.invalid/attest';
+    const bridgeReceive = {
+      route: 'usdcx',
+      step: 'wallet_deposit',
+      sourceRoute,
+      cause: privateText
+    } as never;
+    reportTransactionFailure({
+      type: 'bridged-receive',
+      point: 'bridge_receive_settlement',
+      bridgeReceive,
+      error: privateText
+    });
+    await flushEgress();
+
+    const events = sentryEvents();
+    expect(events).toHaveLength(1);
+    const event = events[0];
+    if (event === undefined) throw new Error('Expected one Sentry event');
+    const walletDiagnostics = objectAt(objectAt(event, 'extra'), 'walletDiagnostics');
+    expect(walletDiagnostics.bridgeSourceRoute).toBe(sourceRoute);
+    const tags = objectAt(event, 'tags');
+    expect(tags).not.toHaveProperty('bridgeSourceRoute');
+    expect(tags).not.toHaveProperty('bridge_source_route');
+    expect(tags).not.toHaveProperty('sourceRoute');
+    const exception = objectAt(event, 'exception');
+    if (!Array.isArray(exception.values)) throw new Error('Expected exception values');
+    const firstException = exception.values[0];
+    if (typeof firstException !== 'object' || firstException === null || Array.isArray(firstException)) {
+      throw new Error('Expected one Sentry exception object');
+    }
+    const value = stringAt(firstException as Record<string, unknown>, 'value');
+    expect(value).toContain('via usdcx; failed at wallet_deposit; evm error other');
+    expect(value).not.toContain(sourceRoute);
+    for (const text of [privateText, 'private-source-address', '0x1234567890', '98.76', 'private.example.invalid']) {
+      expect(wireText()).not.toContain(text);
+    }
+    expect(leaksIn(wireText())).toEqual([]);
+  }
+);
+
+it('drops an unlisted USDCx source route before the Sentry envelope', async () => {
+  consentOn();
+  const privateRoute = 'https://private-route.example.invalid/source';
+  reportTransactionFailure({
+    type: 'bridged-receive',
+    point: 'bridge_receive_settlement',
+    bridgeReceive: { route: 'usdcx', step: 'wallet_deposit', sourceRoute: privateRoute } as never,
+    error: 'Wallet deposit request failed'
+  });
+  await flushEgress();
+
+  const events = sentryEvents();
+  expect(events).toHaveLength(1);
+  const event = events[0];
+  if (event === undefined) throw new Error('Expected one Sentry event');
+  expect(objectAt(objectAt(event, 'extra'), 'walletDiagnostics')).not.toHaveProperty('bridgeSourceRoute');
+  expect(wireText()).not.toContain(privateRoute);
+  expect(leaksIn(wireText())).toEqual([]);
+});
+
+it('sends only closed state-conflict, preflight-sync, and tx_guardian subtype diagnostics through the Sentry envelope', async () => {
+  consentOn();
+  const privateHex = '0x' + 'de'.repeat(32);
+  const privateAddress = 'mtst1qprivateconflict000000000000';
+  reportTransactionFailure({
+    type: 'replace-hot-key',
+    stage: 'submitting',
+    concurrentActiveTx: 'same_note',
+    recentStateConflict: 'same_note',
+    error: new Error(
+      `failed to submit proven transaction: grpc request failed for submit_proven_transaction: invalid request parameters (transaction conflicts with current state: initial account commitment ${privateHex} does not match the current commitment ${privateHex} for account ${privateAddress})`
+    )
+  });
+  reportTransactionFailure({
+    type: 'switch-guardian',
+    stage: 'syncing',
+    reason: 'queued_expired',
+    lastDeferral: 'preflight_sync_failed',
+    preflightSync: 'threw',
+    preflightSyncErrorClass: 'wasm_trap'
+  });
+  await flushEgress();
+
+  const events = sentryEvents();
+  expect(events).toHaveLength(2);
+  const first = events[0];
+  const second = events[1];
+  if (first === undefined || second === undefined) throw new Error('Expected two Sentry events');
+  expect(objectAt(objectAt(first, 'extra'), 'walletDiagnostics')).toEqual(
+    expect.objectContaining({
+      stateConflictKind: 'account_state',
+      concurrentActiveTx: 'same_note',
+      recentStateConflict: 'same_note',
+      securityChange: 'replace-hot-key'
+    })
+  );
+  expect(objectAt(objectAt(second, 'extra'), 'walletDiagnostics')).toEqual(
+    expect.objectContaining({
+      preflightSync: 'threw',
+      preflightSyncErrorClass: 'wasm_trap',
+      securityChange: 'switch-guardian'
+    })
+  );
+  expect(wireText()).not.toContain(privateHex);
+  expect(wireText()).not.toContain(privateAddress);
+  expect(leaksIn(wireText())).toEqual([]);
+});

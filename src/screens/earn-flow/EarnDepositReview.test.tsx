@@ -10,10 +10,15 @@ import {
 } from 'components/flow/FlowPresentation';
 import { WorkbenchLayout } from 'components/flow/WorkbenchLayout';
 import { confirmSensitiveAction } from 'lib/biometric';
-import { earnMarketForVault, openEarnPosition } from 'lib/epoch';
+import { EarnDepositReviewChangedError, earnMarketForVault, openEarnPosition, quoteEarnDeposit } from 'lib/epoch';
 import { probeHardwareProtector } from 'lib/miden/back/protector-probe';
+import {
+  SpendingLimitAuthorizationRequiredError,
+  SpendingLimitPriceUnavailableError
+} from 'lib/miden/spending-limits/types';
 import { hapticLight } from 'lib/mobile/haptics';
 import { isMobile } from 'lib/platform';
+import { __resetRouteFlowsForTest, hasOpenRouteFlow } from 'lib/telemetry/route-flow';
 import { reportUserVisibleError } from 'lib/telemetry/user-visible-error';
 import { CommandWorkbench } from 'screens/command/CommandWorkbench';
 
@@ -87,6 +92,18 @@ jest.mock('lib/mobile/haptics', () => ({
   hapticLight: jest.fn()
 }));
 
+const mockMobileBackHandlers: Array<{ handler: (source?: 'edge_swipe') => boolean | void; unregister: jest.Mock }> = [];
+jest.mock('lib/mobile/back-handler', () => ({
+  ...jest.requireActual<typeof import('lib/mobile/back-handler')>('lib/mobile/back-handler'),
+  registerMobileBackHandler: (handler: (source?: 'edge_swipe') => boolean | void) => {
+    const unregister = jest.fn();
+    mockMobileBackHandlers.push({ handler, unregister });
+    return unregister;
+  }
+}));
+const latestMobileBackHandler = () =>
+  mockMobileBackHandlers.filter(entry => entry.unregister.mock.calls.length === 0).at(-1)?.handler;
+
 jest.mock('lib/biometric', () => ({
   confirmSensitiveAction: jest.fn()
 }));
@@ -108,7 +125,25 @@ jest.mock('lib/epoch', () => ({
   })),
   earnVaultTakesDeposits: (vault: { canOpen: boolean; listing: { depositsEnabled: boolean } }) =>
     vault.canOpen && vault.listing.depositsEnabled,
-  openEarnPosition: jest.fn(() => Promise.resolve())
+  openEarnPosition: jest.fn(() => Promise.resolve()),
+  // 0.83% off the deposit, as Epoch's testnet allocator quotes it (#1350).
+  quoteEarnDeposit: jest.fn((target: { amount: bigint; market: { marketUid: string }; outputDecimals: number }) =>
+    Promise.resolve({
+      amountAtomic: target.amount.toString(),
+      collateralFaucetId: '0xcollateral',
+      marketUid: target.market.marketUid,
+      allocatorUrl: 'https://allocator.test',
+      outputDecimals: target.outputDecimals,
+      expectedAtomic: ((target.amount * 9917n) / 10000n).toString(),
+      minimumAtomic: ((((target.amount * 9917n) / 10000n) * 99n) / 100n).toString(),
+      expiresAt: Date.now() + 60_000
+    })
+  ),
+  EarnDepositReviewChangedError: class EarnDepositReviewChangedError extends Error {
+    constructor() {
+      super('earnDepositRefresh');
+    }
+  }
 }));
 
 // The collateral comes from the bridge config: the testnet USDC faucet, at 6 decimals.
@@ -119,8 +154,16 @@ let mockCollateralWait: 'loading' | 'unavailable' = 'loading';
 beforeEach(() => {
   mockCollateralWait = 'loading';
 });
+let mockNetworkFeeDetails: ReturnType<typeof import('app/hooks/useNetworkFeeEstimate').useNetworkFeeEstimateDetails>;
+jest.mock('app/hooks/useNetworkFeeEstimate', () => ({
+  ...jest.requireActual<typeof import('app/hooks/useNetworkFeeEstimate')>('app/hooks/useNetworkFeeEstimate'),
+  useNetworkFeeEstimateDetails: () => mockNetworkFeeDetails
+}));
 jest.mock('lib/remote-config/use-feature-availability', () => ({ useBridgeConfigSnapshot: () => ({}) }));
-jest.mock('lib/remote-config/values', () => ({ selectMidenUsdc: () => mockCollateral }));
+jest.mock('lib/remote-config/values', () => ({
+  ...jest.requireActual<typeof import('lib/remote-config/values')>('lib/remote-config/values'),
+  selectMidenUsdc: () => mockCollateral
+}));
 
 const mockWalletStoreState = {
   assessSpendingLimit: jest.fn(),
@@ -135,9 +178,11 @@ jest.mock('lib/store', () => ({
 // real `SpendingLimitChallenge` never produces (its authorization always carries the challenge's
 // own `source.accountId`) but which `runOpenPosition` must independently refuse.
 let mockAuthorizationAccountOverride: string | undefined;
+let latestChallengeOnResult: ((authorization?: unknown) => void) | undefined;
 
 jest.mock('components/SpendingLimitChallenge', () => ({
   SpendingLimitChallenge: (props: any) => {
+    latestChallengeOnResult = props.onResult;
     const source = props.assessment ?? props.unpriced;
     return (
       <div data-testid="spending-limit-challenge">
@@ -342,6 +387,13 @@ const renderReview = (vaultId: string, search = '', { unbound = false } = {}) =>
   return render(<EarnDepositReview vaultId={vaultId} />);
 };
 
+/** The review once its deposit quote has landed: the CTA confirms only a quoted deposit (#1350). */
+const renderQuotedReview = async (...args: Parameters<typeof renderReview>) => {
+  const view = renderReview(...args);
+  await act(async () => {});
+  return view;
+};
+
 const breachAssessment = (overrides: Record<string, unknown> = {}) => ({
   accountId: 'mm1testaccount',
   usdAmount: 1_000_000_000n,
@@ -363,6 +415,7 @@ describe('EarnDepositReview', () => {
         </CommandFlowBackProvider>
       </FlowPresentationProvider>
     );
+    await act(async () => {});
     expect(screen.getByRole('heading', { level: 2, name: AAVE_VAULT.protocol })).toBeVisible();
     const footer = screen.getByTestId('command-footer');
     const confirm = within(footer).getByTestId('open-position-btn');
@@ -399,7 +452,7 @@ describe('EarnDepositReview', () => {
     expect(mockOpenEarnPosition).not.toHaveBeenCalled();
   });
 
-  it('uses the visible workbench Back for the actual deposit review instead of a fallback', () => {
+  it('uses the visible workbench Back for the actual deposit review instead of a fallback', async () => {
     mockLocation.search = '?amount=1&collateral=0x537c15a622074e91188aa894456c52';
     commandFallbackBack.mockClear();
     render(
@@ -409,6 +462,7 @@ describe('EarnDepositReview', () => {
         </CommandFlowBackProvider>
       </FlowPresentationProvider>
     );
+    await act(async () => {});
     expect(screen.getByRole('button', { name: 'earnOpenPosition' })).toBeEnabled();
     fireEvent.click(screen.getByRole('button', { name: 'back' }));
     expect(jest.requireMock<{ goBack: jest.Mock }>('lib/woozie').goBack).toHaveBeenCalledTimes(1);
@@ -416,8 +470,10 @@ describe('EarnDepositReview', () => {
   });
   beforeEach(() => {
     jest.clearAllMocks();
+    mockNetworkFeeDetails = undefined;
     mockAuthorizationAccountOverride = undefined;
     mockLocation.search = '';
+    mockAccount.publicKey = 'mm1testaccount';
     mockAccount.evmAddress = '0xdeadbeef';
     mockAccount.type = undefined;
     (isMobile as jest.Mock).mockReturnValue(false);
@@ -521,7 +577,7 @@ describe('EarnDepositReview', () => {
     // never gated on account type. This fails if the old guardian block returns.
     it('lets a Guardian account open a position', async () => {
       mockAccount.type = 'guardian';
-      renderReview(AAVE_VAULT.id, '?amount=1000');
+      await renderQuotedReview(AAVE_VAULT.id, '?amount=1000');
 
       const cta = screen.getByTestId('open-position-btn');
       expect(cta).toBeEnabled();
@@ -532,7 +588,7 @@ describe('EarnDepositReview', () => {
     });
 
     it('adds no haptic of its own and opens the Epoch position with the scaled amount + account owner', async () => {
-      renderReview(AAVE_VAULT.id, '?amount=1,000');
+      await renderQuotedReview(AAVE_VAULT.id, '?amount=1,000');
 
       const cta = screen.getByTestId('open-position-btn');
       expect(cta).toHaveTextContent('earnOpenPosition');
@@ -560,7 +616,7 @@ describe('EarnDepositReview', () => {
       ['the Aave V3 vault', AAVE_VAULT],
       ['a Morpho vault on the same chain', MORPHO_VAULT]
     ])('opens the position in the market of the chosen vault: %s', async (_name, vault) => {
-      renderReview(vault.id, '?amount=10');
+      await renderQuotedReview(vault.id, '?amount=10');
 
       fireEvent.click(screen.getByTestId('open-position-btn'));
 
@@ -596,7 +652,7 @@ describe('EarnDepositReview', () => {
 
     it('scales by the collateral the config names and deposits that collateral', async () => {
       mockCollateral = { faucetId: '0x00000000000000000000000000e2e0', symbol: 'tUSDC', decimals: 2 };
-      renderReview(AAVE_VAULT.id, '?amount=1,000');
+      await renderQuotedReview(AAVE_VAULT.id, '?amount=1,000');
 
       fireEvent.click(screen.getByTestId('open-position-btn'));
 
@@ -626,7 +682,7 @@ describe('EarnDepositReview', () => {
     });
 
     it('confirms the deposit with the earn-deposit reason and the shared hardware-only protector probe', async () => {
-      renderReview(AAVE_VAULT.id, '?amount=1,000');
+      await renderQuotedReview(AAVE_VAULT.id, '?amount=1,000');
 
       fireEvent.click(screen.getByTestId('open-position-btn'));
 
@@ -638,7 +694,7 @@ describe('EarnDepositReview', () => {
 
     it('does not open the position when biometric confirmation is declined, leaving the CTA usable again', async () => {
       mockConfirmSensitive.mockResolvedValue(false);
-      renderReview(AAVE_VAULT.id, '?amount=1,000');
+      await renderQuotedReview(AAVE_VAULT.id, '?amount=1,000');
       const cta = screen.getByTestId('open-position-btn');
 
       fireEvent.click(cta);
@@ -654,7 +710,7 @@ describe('EarnDepositReview', () => {
 
     it("shows the screen's own error, and deposits nothing, when the protector probe rejects", async () => {
       mockConfirmSensitive.mockRejectedValue(new Error('protector check failed'));
-      renderReview(AAVE_VAULT.id, '?amount=1,000');
+      await renderQuotedReview(AAVE_VAULT.id, '?amount=1,000');
 
       fireEvent.click(screen.getByTestId('open-position-btn'));
 
@@ -664,7 +720,7 @@ describe('EarnDepositReview', () => {
 
     it('requires strict authentication before any Earn quote or intent work when over limit', async () => {
       mockWalletStoreState.assessSpendingLimit.mockResolvedValue(breachAssessment());
-      renderReview(AAVE_VAULT.id, '?amount=1,000');
+      await renderQuotedReview(AAVE_VAULT.id, '?amount=1,000');
 
       fireEvent.click(screen.getByTestId('open-position-btn'));
 
@@ -687,7 +743,7 @@ describe('EarnDepositReview', () => {
       mockWalletStoreState.assessSpendingLimit.mockResolvedValue(
         breachAssessment({ accountId: 'mm1someotheraccount' })
       );
-      renderReview(AAVE_VAULT.id, '?amount=1,000');
+      await renderQuotedReview(AAVE_VAULT.id, '?amount=1,000');
 
       fireEvent.click(screen.getByTestId('open-position-btn'));
       await waitFor(() => expect(mockWalletStoreState.assessSpendingLimit).toHaveBeenCalled());
@@ -698,6 +754,7 @@ describe('EarnDepositReview', () => {
         await mockWalletStoreState.assessSpendingLimit.mock.results[0]!.value;
       });
       await waitFor(() => expect(screen.queryByTestId('spending-limit-challenge')).not.toBeInTheDocument());
+      expect(await screen.findByText('earnFailedToOpenPosition')).toBeInTheDocument();
       expect(mockOpenEarnPosition).not.toHaveBeenCalled();
     });
 
@@ -707,12 +764,13 @@ describe('EarnDepositReview', () => {
       // refuses it on its own, independently of the staleness guard above.
       mockWalletStoreState.assessSpendingLimit.mockResolvedValue(breachAssessment());
       mockAuthorizationAccountOverride = 'mm1someotheraccount';
-      renderReview(AAVE_VAULT.id, '?amount=1,000');
+      await renderQuotedReview(AAVE_VAULT.id, '?amount=1,000');
 
       fireEvent.click(screen.getByTestId('open-position-btn'));
       fireEvent.click(await screen.findByRole('button', { name: 'authorize-limit' }));
 
       await waitFor(() => expect(screen.queryByTestId('spending-limit-challenge')).not.toBeInTheDocument());
+      expect(await screen.findByText('earnFailedToOpenPosition')).toBeInTheDocument();
       expect(mockOpenEarnPosition).not.toHaveBeenCalled();
     });
 
@@ -721,7 +779,7 @@ describe('EarnDepositReview', () => {
         code: 'SPENDING_LIMIT_PRICE_UNAVAILABLE',
         symbol: 'USDC'
       });
-      renderReview(AAVE_VAULT.id, '?amount=1,000');
+      await renderQuotedReview(AAVE_VAULT.id, '?amount=1,000');
 
       fireEvent.click(screen.getByTestId('open-position-btn'));
 
@@ -734,17 +792,14 @@ describe('EarnDepositReview', () => {
     it('falls back to the generic error when the pre-check itself cannot open the unpriced challenge', async () => {
       // Distinct from the success case above: `readSpendingLimit` fails outright (a storage
       // fault), reached from `handleOpenPosition`'s own catch before `runOpenPosition` is entered.
-      mockWalletStoreState.assessSpendingLimit.mockRejectedValue({
-        code: 'SPENDING_LIMIT_PRICE_UNAVAILABLE',
-        symbol: 'USDC'
-      });
+      mockWalletStoreState.assessSpendingLimit.mockRejectedValue(new SpendingLimitPriceUnavailableError('USDC'));
       mockWalletStoreState.readSpendingLimit.mockRejectedValue(new Error('storage offline'));
-      renderReview(AAVE_VAULT.id, '?amount=1,000');
+      await renderQuotedReview(AAVE_VAULT.id, '?amount=1,000');
 
       fireEvent.click(screen.getByTestId('open-position-btn'));
 
-      // The outer catch's `error` is still the original price-unavailable object (not an Error),
-      // so this is the fallback copy, not the inner storage failure's own message.
+      // Price-unavailable errors must still map to localized fallback copy rather than leaking
+      // their English Error.message or the inner storage failure's message.
       expect(await screen.findByText('earnFailedToOpenPosition')).toBeInTheDocument();
       expect(screen.queryByTestId('spending-limit-challenge')).not.toBeInTheDocument();
       expect(mockOpenEarnPosition).not.toHaveBeenCalled();
@@ -756,22 +811,25 @@ describe('EarnDepositReview', () => {
       // Not price-unavailable and not an authorization-required breach - a genuine pre-check
       // failure, which must surface as itself rather than the generic fallback copy.
       mockWalletStoreState.assessSpendingLimit.mockRejectedValue(new Error('assessment backend down'));
-      renderReview(AAVE_VAULT.id, '?amount=1,000');
+      await renderQuotedReview(AAVE_VAULT.id, '?amount=1,000');
 
       fireEvent.click(screen.getByTestId('open-position-btn'));
 
       expect(await screen.findByText('assessment backend down')).toBeInTheDocument();
       act(() => jest.advanceTimersByTime(1000));
-      expect(jest.mocked(reportUserVisibleError).mock.calls).toEqual([['raw_earn_deposit_submit_failed', 'notice']]);
+      expect(jest.mocked(reportUserVisibleError).mock.calls).toEqual([
+        [
+          'raw_earn_deposit_submit_failed',
+          'notice',
+          { kind: 'earn_deposit_submit', earnDepositSubmitOrigin: 'preflight' }
+        ]
+      ]);
     });
 
     it('falls back to a generic error when the price-unavailable pre-check has no configured limit to read', async () => {
-      mockWalletStoreState.assessSpendingLimit.mockRejectedValue({
-        code: 'SPENDING_LIMIT_PRICE_UNAVAILABLE',
-        symbol: 'USDC'
-      });
+      mockWalletStoreState.assessSpendingLimit.mockRejectedValue(new SpendingLimitPriceUnavailableError('USDC'));
       mockWalletStoreState.readSpendingLimit.mockResolvedValue(undefined);
-      renderReview(AAVE_VAULT.id, '?amount=1,000');
+      await renderQuotedReview(AAVE_VAULT.id, '?amount=1,000');
 
       fireEvent.click(screen.getByTestId('open-position-btn'));
 
@@ -781,8 +839,8 @@ describe('EarnDepositReview', () => {
     });
 
     it('opens the unvalued challenge when the actual deposit cannot be priced', async () => {
-      mockOpenEarnPosition.mockRejectedValue({ code: 'SPENDING_LIMIT_PRICE_UNAVAILABLE', symbol: 'USDC' });
-      renderReview(AAVE_VAULT.id, '?amount=1,000');
+      mockOpenEarnPosition.mockRejectedValue(new SpendingLimitPriceUnavailableError('USDC'));
+      await renderQuotedReview(AAVE_VAULT.id, '?amount=1,000');
 
       fireEvent.click(screen.getByTestId('open-position-btn'));
 
@@ -795,8 +853,8 @@ describe('EarnDepositReview', () => {
       // reached only once a breach already opened the challenge and the user re-authorizes into an
       // actual deposit that itself cannot be priced.
       mockWalletStoreState.assessSpendingLimit.mockResolvedValue(breachAssessment());
-      mockOpenEarnPosition.mockRejectedValue({ code: 'SPENDING_LIMIT_PRICE_UNAVAILABLE', symbol: 'USDC' });
-      renderReview(AAVE_VAULT.id, '?amount=1,000');
+      mockOpenEarnPosition.mockRejectedValue(new SpendingLimitPriceUnavailableError('USDC'));
+      await renderQuotedReview(AAVE_VAULT.id, '?amount=1,000');
 
       fireEvent.click(screen.getByTestId('open-position-btn'));
       expect(await screen.findByTestId('spending-limit-challenge')).toBeInTheDocument();
@@ -804,15 +862,13 @@ describe('EarnDepositReview', () => {
       mockWalletStoreState.readSpendingLimit.mockRejectedValue(new Error('storage offline'));
       fireEvent.click(screen.getByRole('button', { name: 'authorize-limit' }));
 
-      // Same reasoning as the pre-check case above: the outer catch's `error` is the original
-      // price-unavailable object, so this is the fallback copy, not the storage failure's message.
       expect(await screen.findByText('earnFailedToOpenPosition')).toBeInTheDocument();
       expect(screen.queryByTestId('spending-limit-challenge')).not.toBeInTheDocument();
     });
 
     it('cancels the Earn challenge before quote or intent work and preserves the amount', async () => {
       mockWalletStoreState.assessSpendingLimit.mockResolvedValue(breachAssessment());
-      renderReview(AAVE_VAULT.id, '?amount=1,000');
+      await renderQuotedReview(AAVE_VAULT.id, '?amount=1,000');
 
       fireEvent.click(screen.getByTestId('open-position-btn'));
       fireEvent.click(await screen.findByRole('button', { name: 'cancel-limit' }));
@@ -827,11 +883,10 @@ describe('EarnDepositReview', () => {
         breach: { spent: 1n, proposedTotal: 1_000_000_001n, limit: 2n, overBy: 999_999_999n, resetAt: null }
       });
       mockWalletStoreState.assessSpendingLimit.mockResolvedValue(firstAssessment);
-      mockOpenEarnPosition.mockRejectedValue({
-        code: 'SPENDING_LIMIT_AUTHORIZATION_REQUIRED',
-        assessment: { ...firstAssessment, revision: 'revision-2', assessedAt: 240 }
-      });
-      renderReview(AAVE_VAULT.id, '?amount=1,000');
+      mockOpenEarnPosition.mockRejectedValue(
+        new SpendingLimitAuthorizationRequiredError({ ...firstAssessment, revision: 'revision-2', assessedAt: 240 })
+      );
+      await renderQuotedReview(AAVE_VAULT.id, '?amount=1,000');
 
       fireEvent.click(screen.getByTestId('open-position-btn'));
       fireEvent.click(await screen.findByRole('button', { name: 'authorize-limit' }));
@@ -840,13 +895,46 @@ describe('EarnDepositReview', () => {
       expect(within(screen.getByTestId('earn-hero')).getByText('1000')).toBeInTheDocument();
     });
 
+    it('settles the route flow and surfaces an error when openEarnPosition returns an assessment for another account', async () => {
+      mockOpenEarnPosition.mockRejectedValueOnce(
+        new SpendingLimitAuthorizationRequiredError(breachAssessment({ accountId: 'mm1otheraccount' }))
+      );
+      await renderQuotedReview(AAVE_VAULT.id, '?amount=1,000');
+
+      fireEvent.click(screen.getByTestId('open-position-btn'));
+
+      expect(await screen.findByText('earnFailedToOpenPosition')).toBeInTheDocument();
+      expect(hasOpenRouteFlow('earn')).toBe(false);
+      expect(screen.queryByTestId('spending-limit-challenge')).not.toBeInTheDocument();
+    });
+
+    it('settles the earn route flow when a challenge opened from openEarnPosition receives a forged authorization', async () => {
+      __resetRouteFlowsForTest();
+      mockOpenEarnPosition.mockRejectedValueOnce(new SpendingLimitAuthorizationRequiredError(breachAssessment()));
+      await renderQuotedReview(AAVE_VAULT.id, '?amount=1,000');
+
+      fireEvent.click(screen.getByTestId('open-position-btn'));
+      expect(await screen.findByTestId('spending-limit-challenge')).toBeInTheDocument();
+
+      mockAuthorizationAccountOverride = 'mm1forged';
+      try {
+        fireEvent.click(screen.getByRole('button', { name: 'authorize-limit' }));
+        expect(await screen.findByText('earnFailedToOpenPosition')).toBeInTheDocument();
+        expect(screen.queryByTestId('spending-limit-challenge')).not.toBeInTheDocument();
+        expect(mockOpenEarnPosition).toHaveBeenCalledTimes(1);
+        expect(hasOpenRouteFlow('earn')).toBe(false);
+      } finally {
+        mockAuthorizationAccountOverride = undefined;
+      }
+    });
+
     it('routes to the generating-transaction page as soon as the tx row exists', async () => {
       mockOpenEarnPosition.mockImplementation((args: { onRowCreated: (txId: string) => void }) => {
         args.onRowCreated('tx/1');
         return Promise.resolve();
       });
 
-      renderReview(AAVE_VAULT.id, '?amount=1000');
+      await renderQuotedReview(AAVE_VAULT.id, '?amount=1000');
       fireEvent.click(screen.getByTestId('open-position-btn'));
 
       await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith('/generating-transaction-full/tx%2F1'));
@@ -868,7 +956,7 @@ describe('EarnDepositReview', () => {
 
     it('surfaces the SDK error message when opening the position rejects', async () => {
       mockOpenEarnPosition.mockRejectedValue(new Error('allocator unreachable'));
-      renderReview(AAVE_VAULT.id, '?amount=1000');
+      await renderQuotedReview(AAVE_VAULT.id, '?amount=1000');
 
       fireEvent.click(screen.getByTestId('open-position-btn'));
 
@@ -879,7 +967,7 @@ describe('EarnDepositReview', () => {
       jest.useFakeTimers();
       jest.mocked(reportUserVisibleError).mockClear();
       mockOpenEarnPosition.mockRejectedValue(new Error('allocator unreachable'));
-      renderReview(AAVE_VAULT.id, '?amount=1000');
+      await renderQuotedReview(AAVE_VAULT.id, '?amount=1000');
 
       await act(async () => fireEvent.click(screen.getByTestId('open-position-btn')));
 
@@ -888,14 +976,20 @@ describe('EarnDepositReview', () => {
       act(() => jest.advanceTimersByTime(999));
       expect(reportUserVisibleError).not.toHaveBeenCalled();
       act(() => jest.advanceTimersByTime(1));
-      expect(jest.mocked(reportUserVisibleError).mock.calls).toEqual([['raw_earn_deposit_submit_failed', 'notice']]);
+      expect(jest.mocked(reportUserVisibleError).mock.calls).toEqual([
+        [
+          'raw_earn_deposit_submit_failed',
+          'notice',
+          { kind: 'earn_deposit_submit', earnDepositSubmitOrigin: 'open_position' }
+        ]
+      ]);
     });
 
     it('does not report user-visible raw submit failure unmounted before dwell', async () => {
       jest.useFakeTimers();
       jest.mocked(reportUserVisibleError).mockClear();
       mockOpenEarnPosition.mockRejectedValue(new Error('allocator unreachable'));
-      const view = renderReview(AAVE_VAULT.id, '?amount=1000');
+      const view = await renderQuotedReview(AAVE_VAULT.id, '?amount=1000');
 
       await act(async () => fireEvent.click(screen.getByTestId('open-position-btn')));
 
@@ -912,7 +1006,7 @@ describe('EarnDepositReview', () => {
       jest.useFakeTimers();
       jest.mocked(reportUserVisibleError).mockClear();
       mockOpenEarnPosition.mockRejectedValue('nope');
-      renderReview(AAVE_VAULT.id, '?amount=1000');
+      await renderQuotedReview(AAVE_VAULT.id, '?amount=1000');
 
       fireEvent.click(screen.getByTestId('open-position-btn'));
 
@@ -925,7 +1019,7 @@ describe('EarnDepositReview', () => {
     it('ignores a second tap while the first submission is in flight', async () => {
       let release: () => void = () => {};
       mockOpenEarnPosition.mockImplementation(() => new Promise<void>(resolve => (release = resolve)));
-      renderReview(AAVE_VAULT.id, '?amount=1000');
+      await renderQuotedReview(AAVE_VAULT.id, '?amount=1000');
 
       const cta = screen.getByTestId('open-position-btn');
       fireEvent.click(cta);
@@ -940,6 +1034,1124 @@ describe('EarnDepositReview', () => {
     it('disables the CTA for a zero amount', () => {
       renderReview(AAVE_VAULT.id, '?amount=0');
       expect(screen.getByTestId('open-position-btn')).toBeDisabled();
+    });
+  });
+
+  // #1350: the review says what the market credits and what the route costs before the user confirms.
+  describe('the deposit quote', () => {
+    const mockQuote = quoteEarnDeposit as jest.Mock;
+
+    it('shows the credit, the floor and the route fee once the quote lands', async () => {
+      await renderQuotedReview(AAVE_VAULT.id, '?amount=1000');
+
+      expect(mockQuote).toHaveBeenCalledWith(
+        expect.objectContaining({
+          amount: 1_000_000_000n,
+          collateral: USDC,
+          outputDecimals: AAVE_VAULT.info!.underlying.decimals,
+          evmAddress: '0xdeadbeef'
+        }),
+        expect.any(AbortSignal)
+      );
+      expect(screen.getByTestId('earn-deposit-receipt')).toHaveTextContent('991.7');
+      expect(screen.getByTestId('earn-deposit-minimum')).toHaveTextContent('981.78');
+      expect(screen.getByTestId('earn-deposit-route-fee')).toHaveTextContent('8.3');
+    });
+
+    it('surfaces quote error on un-aborted AbortError and ignores AbortError after unmount', async () => {
+      const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
+      let rejectPending1: ((reason?: unknown) => void) | undefined;
+      let rejectPending2: ((reason?: unknown) => void) | undefined;
+      mockQuote.mockImplementationOnce(() => new Promise((_resolve, reject) => (rejectPending1 = reject)));
+
+      const view1 = renderReview(AAVE_VAULT.id, '?amount=1000');
+      let view2: ReturnType<typeof renderReview> | undefined;
+      let view3: ReturnType<typeof renderReview> | undefined;
+      try {
+        const signal1 = mockQuote.mock.calls[0]?.[1] as AbortSignal | undefined;
+        expect(signal1?.aborted).toBe(false);
+        const upstreamAbort = Object.assign(new Error('Aborted'), { name: 'AbortError' });
+        await act(async () => {
+          rejectPending1?.(upstreamAbort);
+        });
+        expect(screen.getByTestId('earn-deposit-quote-error')).toHaveTextContent('earnDepositQuoteUnavailable');
+        expect(screen.getByRole('button', { name: 'earnWithdrawRefreshQuote' })).toBeInTheDocument();
+        expect(warnSpy).toHaveBeenCalledWith('[earn] deposit quote failed', upstreamAbort);
+        view1.unmount();
+        expect(signal1?.aborted).toBe(true);
+
+        mockQuote.mockImplementationOnce(() => new Promise((_resolve, reject) => (rejectPending2 = reject)));
+        view2 = renderReview(AAVE_VAULT.id, '?amount=1000');
+        const signal2 = mockQuote.mock.calls[1]?.[1] as AbortSignal | undefined;
+        expect(signal2?.aborted).toBe(false);
+        const warnCountAfterView1 = warnSpy.mock.calls.length;
+        view2.unmount();
+        expect(signal2?.aborted).toBe(true);
+        await act(async () => {
+          rejectPending2?.(Object.assign(new Error('Aborted'), { name: 'AbortError' }));
+        });
+        expect(screen.queryByTestId('earn-deposit-quote-error')).toBeNull();
+        expect(warnSpy).toHaveBeenCalledTimes(warnCountAfterView1);
+
+        mockQuote.mockImplementationOnce(() => new Promise(() => {}));
+        view3 = renderReview(AAVE_VAULT.id, '?amount=1000');
+        const signal3 = mockQuote.mock.calls[2]?.[1] as AbortSignal | undefined;
+        expect(signal3?.aborted).toBe(false);
+        view3.unmount();
+        expect(signal3?.aborted).toBe(true);
+      } finally {
+        view1.unmount();
+        view2?.unmount();
+        view3?.unmount();
+        warnSpy.mockRestore();
+      }
+    });
+
+    it('keeps the CTA disabled until the quote lands', async () => {
+      let land: (value: unknown) => void = () => {};
+      mockQuote.mockImplementationOnce(() => new Promise(resolve => (land = resolve)));
+      renderReview(AAVE_VAULT.id, '?amount=1000');
+
+      const cta = screen.getByTestId('open-position-btn');
+      expect(cta).toBeDisabled();
+      expect(cta).toHaveAttribute('aria-busy', 'true');
+      fireEvent.click(cta);
+      await act(async () => {});
+      expect(mockOpenEarnPosition).not.toHaveBeenCalled();
+      await act(async () =>
+        land({
+          amountAtomic: '1000000000',
+          collateralFaucetId: '0xcollateral',
+          marketUid: AAVE_VAULT.info!.marketUid,
+          allocatorUrl: 'https://allocator.test',
+          outputDecimals: 6,
+          expectedAtomic: '991700000',
+          minimumAtomic: '981783000',
+          expiresAt: Date.now() + 60_000
+        })
+      );
+      expect(cta).toBeEnabled();
+    });
+
+    it('passes the reviewed quote to the deposit', async () => {
+      await renderQuotedReview(AAVE_VAULT.id, '?amount=1000');
+      const review = await mockQuote.mock.results[0]!.value;
+
+      fireEvent.click(screen.getByTestId('open-position-btn'));
+
+      await waitFor(() => expect(mockOpenEarnPosition).toHaveBeenCalledTimes(1));
+      expect(mockOpenEarnPosition.mock.calls[0]![0].review).toEqual(review);
+    });
+
+    it('says the quote is unavailable, offers a refresh, and opens nothing', async () => {
+      mockQuote.mockRejectedValueOnce(new Error('earnDepositQuoteUnavailable'));
+      await renderQuotedReview(AAVE_VAULT.id, '?amount=1000');
+
+      expect(screen.getByTestId('earn-deposit-quote-error')).toHaveTextContent('earnDepositQuoteUnavailable');
+      expect(screen.getByRole('button', { name: 'earnOpenPosition' })).toBeDisabled();
+
+      fireEvent.click(screen.getByRole('button', { name: 'earnWithdrawRefreshQuote' }));
+      await act(async () => {});
+      expect(mockQuote).toHaveBeenCalledTimes(2);
+      expect(screen.queryByTestId('earn-deposit-quote-error')).toBeNull();
+      expect(screen.getByTestId('open-position-btn')).toBeEnabled();
+    });
+
+    it('asks for a new quote when the deposit refuses a changed one', async () => {
+      let resolveRefresh: (value: unknown) => void = () => {};
+      mockQuote.mockResolvedValueOnce({
+        amountAtomic: '1000000000',
+        collateralFaucetId: '0xcollateral',
+        marketUid: AAVE_VAULT.info!.marketUid,
+        allocatorUrl: 'https://allocator.test',
+        outputDecimals: 6,
+        expectedAtomic: '991700000',
+        minimumAtomic: '981783000',
+        expiresAt: Date.now() + 60_000
+      });
+      mockQuote.mockImplementationOnce(() => new Promise(resolve => (resolveRefresh = resolve)));
+      mockOpenEarnPosition.mockRejectedValueOnce(new EarnDepositReviewChangedError());
+      await renderQuotedReview(AAVE_VAULT.id, '?amount=1000');
+
+      const cta = screen.getByRole('button', { name: 'earnOpenPosition' });
+      fireEvent.click(cta);
+
+      await waitFor(() =>
+        expect(screen.getByTestId('earn-deposit-review-error')).toHaveTextContent('earnDepositRefresh')
+      );
+      expect(cta).toBeDisabled();
+      expect(mockQuote).toHaveBeenCalledTimes(2);
+
+      await act(async () =>
+        resolveRefresh({
+          amountAtomic: '1000000000',
+          collateralFaucetId: '0xcollateral',
+          marketUid: AAVE_VAULT.info!.marketUid,
+          allocatorUrl: 'https://allocator.test',
+          outputDecimals: 6,
+          expectedAtomic: '990000000',
+          minimumAtomic: '980100000',
+          expiresAt: Date.now() + 60_000
+        })
+      );
+      expect(cta).toBeEnabled();
+      expect(screen.getByTestId('earn-deposit-receipt')).toHaveTextContent('990');
+    });
+
+    it('drops the refresh notice if the replacement quote is unavailable', async () => {
+      mockOpenEarnPosition.mockRejectedValueOnce(new EarnDepositReviewChangedError());
+      await renderQuotedReview(AAVE_VAULT.id, '?amount=1000');
+      mockQuote.mockRejectedValueOnce(new Error('earnDepositQuoteUnavailable'));
+
+      fireEvent.click(screen.getByRole('button', { name: 'earnOpenPosition' }));
+
+      await waitFor(() =>
+        expect(screen.getByTestId('earn-deposit-quote-error')).toHaveTextContent('earnDepositQuoteUnavailable')
+      );
+      expect(screen.queryByTestId('earn-deposit-review-error')).toBeNull();
+      expect(screen.getByRole('button', { name: 'earnOpenPosition' })).toBeDisabled();
+    });
+
+    it('refreshes an expired quote automatically while keeping the review active until it lands', async () => {
+      jest.useFakeTimers();
+      let resolveExpiry: (value: unknown) => void = () => {};
+      mockQuote
+        .mockResolvedValueOnce({
+          amountAtomic: '1000000000',
+          collateralFaucetId: '0xcollateral',
+          marketUid: AAVE_VAULT.info!.marketUid,
+          allocatorUrl: 'https://allocator.test',
+          outputDecimals: 6,
+          expectedAtomic: '991700000',
+          minimumAtomic: '981783000',
+          expiresAt: Date.now() + 60_000
+        })
+        .mockImplementationOnce(() => new Promise(resolve => (resolveExpiry = resolve)));
+      await renderQuotedReview(AAVE_VAULT.id, '?amount=1000');
+
+      await act(async () => {
+        jest.advanceTimersByTime(60_000);
+      });
+
+      expect(mockQuote).toHaveBeenCalledTimes(2);
+      expect(screen.getByTestId('earn-deposit-receipt')).toHaveTextContent('991.7');
+      expect(screen.getByRole('button', { name: 'earnOpenPosition' })).toBeEnabled();
+
+      await act(async () =>
+        resolveExpiry({
+          amountAtomic: '1000000000',
+          collateralFaucetId: '0xcollateral',
+          marketUid: AAVE_VAULT.info!.marketUid,
+          allocatorUrl: 'https://allocator.test',
+          outputDecimals: 6,
+          expectedAtomic: '995000000',
+          minimumAtomic: '985050000',
+          expiresAt: Date.now() + 60_000
+        })
+      );
+      expect(screen.getByTestId('earn-deposit-receipt')).toHaveTextContent('995');
+    });
+
+    it('surfaces quote error instead of freezing an expired quote when refresh hits an un-aborted AbortError', async () => {
+      jest.useFakeTimers();
+      try {
+        let rejectExpiry: (reason?: unknown) => void = () => {};
+        mockQuote
+          .mockResolvedValueOnce({
+            amountAtomic: '1000000000',
+            collateralFaucetId: '0xcollateral',
+            marketUid: AAVE_VAULT.info!.marketUid,
+            allocatorUrl: 'https://allocator.test',
+            outputDecimals: 6,
+            expectedAtomic: '991700000',
+            minimumAtomic: '981783000',
+            expiresAt: Date.now() + 60_000
+          })
+          .mockImplementationOnce(() => new Promise((_resolve, reject) => (rejectExpiry = reject)));
+        await renderQuotedReview(AAVE_VAULT.id, '?amount=1000');
+
+        await act(async () => {
+          jest.advanceTimersByTime(60_000);
+        });
+
+        const refreshSignal = mockQuote.mock.calls[1]?.[1] as AbortSignal | undefined;
+        expect(refreshSignal?.aborted).toBe(false);
+        await act(async () => {
+          rejectExpiry(Object.assign(new Error('Aborted'), { name: 'AbortError' }));
+        });
+
+        expect(screen.getByTestId('earn-deposit-quote-error')).toHaveTextContent('earnDepositQuoteUnavailable');
+        expect(screen.getByRole('button', { name: 'earnWithdrawRefreshQuote' })).toBeInTheDocument();
+        expect(screen.getByTestId('earn-deposit-receipt')).toHaveTextContent('—');
+        expect(screen.getByTestId('earn-deposit-receipt')).not.toHaveTextContent('991.7');
+        expect(screen.getByRole('button', { name: 'earnOpenPosition' })).toBeDisabled();
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it('names no fee amount when the collateral and the market token cannot be compared', async () => {
+      mockCollateral = { ...USDC, symbol: 'MIDEN' };
+      await renderQuotedReview(AAVE_VAULT.id, '?amount=1000');
+
+      expect(screen.getByTestId('earn-deposit-route-fee')).toHaveTextContent('earnDepositRouteFeeIncluded');
+    });
+
+    it('pauses quote expiry refresh while SpendingLimitChallenge is open and resumes when cancelled', async () => {
+      jest.useFakeTimers();
+      const initialQuote = {
+        amountAtomic: '1000000000',
+        collateralFaucetId: '0xcollateral',
+        marketUid: AAVE_VAULT.info!.marketUid,
+        allocatorUrl: 'https://allocator.test',
+        outputDecimals: 6,
+        expectedAtomic: '991700000',
+        minimumAtomic: '981783000',
+        expiresAt: Date.now() + 60_000
+      };
+      const replacementQuote = {
+        ...initialQuote,
+        expectedAtomic: '950000000',
+        minimumAtomic: '940500000',
+        expiresAt: Date.now() + 180_000
+      };
+      mockQuote.mockResolvedValueOnce(initialQuote).mockResolvedValueOnce(replacementQuote);
+      mockWalletStoreState.assessSpendingLimit.mockResolvedValue(breachAssessment());
+      await renderQuotedReview(AAVE_VAULT.id, '?amount=1000');
+
+      fireEvent.click(screen.getByTestId('open-position-btn'));
+      expect(await screen.findByTestId('spending-limit-challenge')).toBeInTheDocument();
+
+      await act(async () => {
+        jest.advanceTimersByTime(60_000);
+      });
+      expect(mockQuote).toHaveBeenCalledTimes(1);
+      expect(screen.getByTestId('earn-deposit-receipt')).toHaveTextContent('991.7');
+
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'cancel-limit' }));
+      });
+      await act(async () => {
+        jest.advanceTimersByTime(0);
+      });
+      expect(mockQuote).toHaveBeenCalledTimes(2);
+      expect(screen.getByTestId('earn-deposit-receipt')).toHaveTextContent('950');
+    });
+
+    it('keeps the reviewed quote across SpendingLimitChallenge even if an in-flight expiry quote settles', async () => {
+      jest.useFakeTimers();
+      const initialQuote = {
+        amountAtomic: '1000000000',
+        collateralFaucetId: '0xcollateral',
+        marketUid: AAVE_VAULT.info!.marketUid,
+        allocatorUrl: 'https://allocator.test',
+        outputDecimals: 6,
+        expectedAtomic: '991700000',
+        minimumAtomic: '981783000',
+        expiresAt: Date.now() + 60_000
+      };
+      const lowerQuote = {
+        ...initialQuote,
+        expectedAtomic: '950000000',
+        minimumAtomic: '940500000',
+        expiresAt: Date.now() + 180_000
+      };
+      let resolveInFlight: (value: unknown) => void = () => {};
+      mockQuote
+        .mockResolvedValueOnce(initialQuote)
+        .mockImplementationOnce(() => new Promise(resolve => (resolveInFlight = resolve)));
+      mockWalletStoreState.assessSpendingLimit.mockResolvedValue(breachAssessment());
+      await renderQuotedReview(AAVE_VAULT.id, '?amount=1000');
+
+      await act(async () => {
+        jest.advanceTimersByTime(60_000);
+      });
+      expect(mockQuote).toHaveBeenCalledTimes(2);
+
+      fireEvent.click(screen.getByTestId('open-position-btn'));
+      expect(await screen.findByTestId('spending-limit-challenge')).toBeInTheDocument();
+
+      await act(async () => {
+        resolveInFlight(lowerQuote);
+      });
+      expect(screen.getByTestId('earn-deposit-receipt')).toHaveTextContent('991.7');
+
+      fireEvent.click(screen.getByRole('button', { name: 'authorize-limit' }));
+      await waitFor(() => expect(mockOpenEarnPosition).toHaveBeenCalledTimes(1));
+      expect(mockOpenEarnPosition.mock.calls[0]![0].review).toEqual(initialQuote);
+    });
+
+    it('ignores an in-flight expiry quote failure while confirmation is in progress', async () => {
+      jest.useFakeTimers();
+      const initialQuote = {
+        amountAtomic: '1000000000',
+        collateralFaucetId: '0xcollateral',
+        marketUid: AAVE_VAULT.info!.marketUid,
+        allocatorUrl: 'https://allocator.test',
+        outputDecimals: 6,
+        expectedAtomic: '991700000',
+        minimumAtomic: '981783000',
+        expiresAt: Date.now() + 60_000
+      };
+      let rejectInFlight: (reason?: unknown) => void = () => {};
+      mockQuote
+        .mockResolvedValueOnce(initialQuote)
+        .mockImplementationOnce(() => new Promise((_, reject) => (rejectInFlight = reject)));
+      let resolveConfirm: (ok: boolean) => void = () => {};
+      mockConfirmSensitive.mockImplementationOnce(() => new Promise(resolve => (resolveConfirm = resolve)));
+      await renderQuotedReview(AAVE_VAULT.id, '?amount=1000');
+
+      await act(async () => {
+        jest.advanceTimersByTime(60_000);
+      });
+      expect(mockQuote).toHaveBeenCalledTimes(2);
+
+      fireEvent.click(screen.getByTestId('open-position-btn'));
+      await waitFor(() => expect(mockConfirmSensitive).toHaveBeenCalledTimes(1));
+
+      await act(async () => {
+        rejectInFlight(new Error('earnDepositQuoteUnavailable'));
+      });
+      expect(screen.queryByTestId('earn-deposit-quote-error')).toBeNull();
+
+      await act(async () => {
+        resolveConfirm(true);
+      });
+      await waitFor(() => expect(mockOpenEarnPosition).toHaveBeenCalledTimes(1));
+      expect(mockOpenEarnPosition.mock.calls[0]![0].review).toEqual(initialQuote);
+    });
+
+    it('aborts submission when account identity changes during biometric confirmation and settles the new target quote', async () => {
+      let resolveConfirm: (ok: boolean) => void = () => {};
+      mockConfirmSensitive.mockImplementationOnce(() => new Promise(resolve => (resolveConfirm = resolve)));
+      let resolveSwitchedQuote: (value: unknown) => void = () => {};
+      mockQuote.mockResolvedValueOnce({
+        amountAtomic: '1000000000',
+        collateralFaucetId: '0xcollateral',
+        marketUid: AAVE_VAULT.info!.marketUid,
+        allocatorUrl: 'https://allocator.test',
+        outputDecimals: 6,
+        expectedAtomic: '991700000',
+        minimumAtomic: '981783000',
+        expiresAt: Date.now() + 60_000
+      });
+      mockQuote.mockImplementationOnce(() => new Promise(resolve => (resolveSwitchedQuote = resolve)));
+      const view = await renderQuotedReview(AAVE_VAULT.id, '?amount=1000');
+
+      fireEvent.click(screen.getByTestId('open-position-btn'));
+      await waitFor(() => expect(mockConfirmSensitive).toHaveBeenCalledTimes(1));
+
+      mockAccount.publicKey = 'mm1otheraccount';
+      mockAccount.evmAddress = '0xcafebabe';
+      view.rerender(<EarnDepositReview vaultId={AAVE_VAULT.id} />);
+      expect(screen.getByTestId('open-position-btn')).toHaveAttribute('aria-busy', 'true');
+
+      await act(async () => {
+        resolveConfirm(true);
+      });
+      expect(mockOpenEarnPosition).not.toHaveBeenCalled();
+
+      await act(async () =>
+        resolveSwitchedQuote({
+          amountAtomic: '1000000000',
+          collateralFaucetId: '0xcollateral',
+          marketUid: AAVE_VAULT.info!.marketUid,
+          allocatorUrl: 'https://allocator.test',
+          outputDecimals: 6,
+          expectedAtomic: '992000000',
+          minimumAtomic: '982080000',
+          expiresAt: Date.now() + 60_000
+        })
+      );
+      expect(screen.getByTestId('open-position-btn')).toHaveAttribute('aria-busy', 'false');
+      expect(screen.getByTestId('open-position-btn')).toBeEnabled();
+      expect(screen.getByTestId('earn-deposit-receipt')).toHaveTextContent('992');
+    });
+
+    it('dismisses SpendingLimitChallenge and settles the new quote when evmAddress changes while the challenge is open', async () => {
+      mockWalletStoreState.assessSpendingLimit.mockResolvedValue(breachAssessment());
+      let resolveNewAddressQuote: (value: unknown) => void = () => {};
+      mockQuote.mockResolvedValueOnce({
+        amountAtomic: '1000000000',
+        collateralFaucetId: '0xcollateral',
+        marketUid: AAVE_VAULT.info!.marketUid,
+        allocatorUrl: 'https://allocator.test',
+        outputDecimals: 6,
+        expectedAtomic: '991700000',
+        minimumAtomic: '981783000',
+        expiresAt: Date.now() + 60_000
+      });
+      mockQuote.mockImplementationOnce(() => new Promise(resolve => (resolveNewAddressQuote = resolve)));
+      const view = await renderQuotedReview(AAVE_VAULT.id, '?amount=1000');
+
+      fireEvent.click(screen.getByTestId('open-position-btn'));
+      expect(await screen.findByTestId('spending-limit-challenge')).toBeInTheDocument();
+
+      mockAccount.evmAddress = '0xcafebabe';
+      view.rerender(<EarnDepositReview vaultId={AAVE_VAULT.id} />);
+
+      await waitFor(() => expect(screen.queryByTestId('spending-limit-challenge')).not.toBeInTheDocument());
+      expect(screen.getByTestId('open-position-btn')).toHaveAttribute('aria-busy', 'true');
+
+      await act(async () =>
+        resolveNewAddressQuote({
+          amountAtomic: '1000000000',
+          collateralFaucetId: '0xcollateral',
+          marketUid: AAVE_VAULT.info!.marketUid,
+          allocatorUrl: 'https://allocator.test',
+          outputDecimals: 6,
+          expectedAtomic: '993000000',
+          minimumAtomic: '983070000',
+          expiresAt: Date.now() + 60_000
+        })
+      );
+      expect(screen.getByTestId('open-position-btn')).toHaveAttribute('aria-busy', 'false');
+      expect(screen.getByTestId('open-position-btn')).toBeEnabled();
+      expect(screen.getByTestId('earn-deposit-receipt')).toHaveTextContent('993');
+    });
+
+    it('refuses SpendingLimitChallenge authorization if evmAddress changed before the guard effect runs', async () => {
+      mockWalletStoreState.assessSpendingLimit.mockResolvedValue(breachAssessment());
+      await renderQuotedReview(AAVE_VAULT.id, '?amount=1000');
+
+      fireEvent.click(screen.getByTestId('open-position-btn'));
+      expect(await screen.findByTestId('spending-limit-challenge')).toBeInTheDocument();
+
+      mockAccount.evmAddress = '0xcafebabe';
+      fireEvent.click(screen.getByRole('button', { name: 'authorize-limit' }));
+
+      await waitFor(() => expect(screen.queryByTestId('spending-limit-challenge')).not.toBeInTheDocument());
+      expect(mockOpenEarnPosition).not.toHaveBeenCalled();
+    });
+
+    it('silently dismisses SpendingLimitChallenge authorization without error if account switched before the guard effect runs', async () => {
+      mockWalletStoreState.assessSpendingLimit.mockResolvedValue(breachAssessment());
+      await renderQuotedReview(AAVE_VAULT.id, '?amount=1000');
+
+      fireEvent.click(screen.getByTestId('open-position-btn'));
+      expect(await screen.findByTestId('spending-limit-challenge')).toBeInTheDocument();
+
+      try {
+        mockAccount.publicKey = 'mm1otheraccount';
+        mockAccount.evmAddress = undefined;
+        fireEvent.click(screen.getByRole('button', { name: 'authorize-limit' }));
+
+        await waitFor(() => expect(screen.queryByTestId('spending-limit-challenge')).not.toBeInTheDocument());
+        expect(mockOpenEarnPosition).not.toHaveBeenCalled();
+        expect(screen.queryByText('earnFailedToOpenPosition')).not.toBeInTheDocument();
+        expect(screen.queryByText('earnNoEvmAddress')).not.toBeInTheDocument();
+      } finally {
+        mockAccount.publicKey = 'mm1testaccount';
+        mockAccount.evmAddress = '0xdeadbeef';
+      }
+    });
+
+    it('clears isSubmitting cleanly when account drifts during assessSpendingLimit or confirmSensitiveAction throws synchronously', async () => {
+      let resolveAssess: (value: unknown) => void = () => {};
+      mockWalletStoreState.assessSpendingLimit.mockImplementationOnce(
+        () => new Promise(resolve => (resolveAssess = resolve))
+      );
+      const view = await renderQuotedReview(AAVE_VAULT.id, '?amount=1000');
+
+      const cta = screen.getByTestId('open-position-btn');
+      fireEvent.click(cta);
+      expect(cta).toHaveAttribute('aria-busy', 'true');
+      expect(cta).toBeDisabled();
+
+      mockAccount.publicKey = 'mm1otheraccount';
+      await act(async () => {
+        resolveAssess(breachAssessment());
+      });
+      expect(screen.queryByTestId('spending-limit-challenge')).not.toBeInTheDocument();
+      expect(cta).toHaveAttribute('aria-busy', 'false');
+      expect(cta).toBeEnabled();
+
+      mockAccount.publicKey = 'mm1testaccount';
+      view.rerender(<EarnDepositReview vaultId={AAVE_VAULT.id} />);
+      await act(async () => {});
+
+      mockConfirmSensitive.mockImplementationOnce(() => {
+        throw new Error('sync protector failure');
+      });
+      fireEvent.click(cta);
+      expect(await screen.findByText('sync protector failure')).toBeInTheDocument();
+      expect(cta).toHaveAttribute('aria-busy', 'false');
+      expect(cta).toBeEnabled();
+      expect(mockOpenEarnPosition).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('cancellation on Back or unmount', () => {
+    beforeEach(() => {
+      __resetRouteFlowsForTest();
+      latestChallengeOnResult = undefined;
+    });
+
+    it('cancels without opening the position or reopening telemetry when unmounted during assessSpendingLimit', async () => {
+      let resolveAssess: (value: unknown) => void = () => {};
+      mockWalletStoreState.assessSpendingLimit.mockImplementationOnce(
+        () => new Promise(resolve => (resolveAssess = resolve))
+      );
+      const view = await renderQuotedReview(AAVE_VAULT.id, '?amount=1000');
+      expect(hasOpenRouteFlow('earn')).toBe(true);
+
+      fireEvent.click(screen.getByTestId('open-position-btn'));
+      view.unmount();
+      expect(hasOpenRouteFlow('earn')).toBe(false);
+
+      await act(async () => {
+        resolveAssess(undefined);
+      });
+
+      expect(mockConfirmSensitive).not.toHaveBeenCalled();
+      expect(mockOpenEarnPosition).not.toHaveBeenCalled();
+      expect(mockNavigate).not.toHaveBeenCalled();
+      expect(hasOpenRouteFlow('earn')).toBe(false);
+    });
+
+    it('cancels synchronously on Back click during assessSpendingLimit before unmount settles', async () => {
+      let resolveAssess: (value: unknown) => void = () => {};
+      mockWalletStoreState.assessSpendingLimit.mockImplementationOnce(
+        () => new Promise(resolve => (resolveAssess = resolve))
+      );
+      await renderQuotedReview(AAVE_VAULT.id, '?amount=1000');
+
+      fireEvent.click(screen.getByTestId('open-position-btn'));
+      fireEvent.click(screen.getByRole('button', { name: 'back' }));
+
+      await act(async () => {
+        resolveAssess(undefined);
+      });
+
+      expect(jest.requireMock<{ goBack: jest.Mock }>('lib/woozie').goBack).toHaveBeenCalledTimes(1);
+      expect(mockConfirmSensitive).not.toHaveBeenCalled();
+      expect(mockOpenEarnPosition).not.toHaveBeenCalled();
+      expect(mockNavigate).not.toHaveBeenCalled();
+    });
+
+    it('cancels without calling openEarnPosition when unmounted during confirmSensitiveAction', async () => {
+      let resolveConfirm: (value: boolean) => void = () => {};
+      mockConfirmSensitive.mockImplementationOnce(() => new Promise(resolve => (resolveConfirm = resolve)));
+      const view = await renderQuotedReview(AAVE_VAULT.id, '?amount=1000');
+
+      fireEvent.click(screen.getByTestId('open-position-btn'));
+      await waitFor(() => expect(mockConfirmSensitive).toHaveBeenCalledTimes(1));
+      view.unmount();
+      expect(hasOpenRouteFlow('earn')).toBe(false);
+
+      await act(async () => {
+        resolveConfirm(true);
+      });
+
+      expect(mockOpenEarnPosition).not.toHaveBeenCalled();
+      expect(mockNavigate).not.toHaveBeenCalled();
+      expect(hasOpenRouteFlow('earn')).toBe(false);
+    });
+
+    it('ignores readSpendingLimit resolution when unmounted during openUnpricedChallenge', async () => {
+      let resolveLimit: (value: unknown) => void = () => {};
+      mockWalletStoreState.assessSpendingLimit.mockRejectedValueOnce({
+        code: 'SPENDING_LIMIT_PRICE_UNAVAILABLE',
+        symbol: 'USDC'
+      });
+      mockWalletStoreState.readSpendingLimit.mockImplementationOnce(
+        () => new Promise(resolve => (resolveLimit = resolve))
+      );
+      const view = await renderQuotedReview(AAVE_VAULT.id, '?amount=1000');
+
+      fireEvent.click(screen.getByTestId('open-position-btn'));
+      await waitFor(() => expect(mockWalletStoreState.readSpendingLimit).toHaveBeenCalledTimes(1));
+      view.unmount();
+
+      await act(async () => {
+        resolveLimit({
+          accountId: 'mm1testaccount',
+          limit: 100_000_000n,
+          revision: 'rev-1',
+          createdAt: 1,
+          updatedAt: 2
+        });
+      });
+
+      expect(screen.queryByTestId('spending-limit-challenge')).not.toBeInTheDocument();
+      expect(mockOpenEarnPosition).not.toHaveBeenCalled();
+      expect(hasOpenRouteFlow('earn')).toBe(false);
+    });
+
+    it('aborts openEarnPosition signal and ignores late onRowCreated when Back or unmount runs pre-row', async () => {
+      let capturedArgs: { signal?: AbortSignal; onRowCreated?: (txId: string) => void } | undefined;
+      let rejectOpen: (reason: unknown) => void = () => {};
+      mockOpenEarnPosition.mockImplementationOnce(args => {
+        capturedArgs = args;
+        return new Promise((_resolve, reject) => {
+          rejectOpen = reject;
+        });
+      });
+      const view = await renderQuotedReview(AAVE_VAULT.id, '?amount=1000');
+
+      fireEvent.click(screen.getByTestId('open-position-btn'));
+      await waitFor(() => expect(mockOpenEarnPosition).toHaveBeenCalledTimes(1));
+      expect(capturedArgs?.signal?.aborted).toBe(false);
+
+      fireEvent.click(screen.getByRole('button', { name: 'back' }));
+      expect(capturedArgs?.signal?.aborted).toBe(true);
+
+      view.unmount();
+      capturedArgs?.onRowCreated?.('tx-late');
+      expect(mockNavigate).not.toHaveBeenCalled();
+
+      await act(async () => {
+        rejectOpen(new Error('late error'));
+      });
+      expect(hasOpenRouteFlow('earn')).toBe(false);
+    });
+
+    it('does not abort signal when onRowCreated triggers navigation unmount', async () => {
+      let capturedSignal: AbortSignal | undefined;
+      let finishOpen: () => void = () => {};
+      let view: ReturnType<typeof renderReview>;
+      mockOpenEarnPosition.mockImplementationOnce(args => {
+        capturedSignal = args.signal;
+        return new Promise<void>(resolve => {
+          finishOpen = resolve;
+          args.onRowCreated?.('tx-1');
+        });
+      });
+      mockNavigate.mockImplementationOnce(() => {
+        view.unmount();
+      });
+
+      view = await renderQuotedReview(AAVE_VAULT.id, '?amount=1000');
+      fireEvent.click(screen.getByTestId('open-position-btn'));
+
+      await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith('/generating-transaction-full/tx-1'));
+      expect(capturedSignal?.aborted).toBe(false);
+      expect(hasOpenRouteFlow('earn')).toBe(false);
+
+      await act(async () => {
+        finishOpen();
+      });
+      expect(hasOpenRouteFlow('earn')).toBe(false);
+    });
+
+    it('ignores readSpendingLimit resolution when Back is clicked without unmount', async () => {
+      let resolveLimit: (value: unknown) => void = () => {};
+      mockWalletStoreState.assessSpendingLimit.mockRejectedValueOnce({
+        code: 'SPENDING_LIMIT_PRICE_UNAVAILABLE',
+        symbol: 'USDC'
+      });
+      mockWalletStoreState.readSpendingLimit.mockImplementationOnce(
+        () => new Promise(resolve => (resolveLimit = resolve))
+      );
+      await renderQuotedReview(AAVE_VAULT.id, '?amount=1000');
+
+      fireEvent.click(screen.getByTestId('open-position-btn'));
+      await waitFor(() => expect(mockWalletStoreState.readSpendingLimit).toHaveBeenCalledTimes(1));
+      fireEvent.click(screen.getByRole('button', { name: 'back' }));
+
+      await act(async () => {
+        resolveLimit({
+          accountId: 'mm1testaccount',
+          limit: 100_000_000n,
+          revision: 'rev-1',
+          createdAt: 1,
+          updatedAt: 2
+        });
+      });
+
+      expect(screen.queryByTestId('spending-limit-challenge')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('earn-deposit-review-error')).not.toBeInTheDocument();
+      expect(mockOpenEarnPosition).not.toHaveBeenCalled();
+    });
+
+    it('does not show an error or trigger unpriced challenge when assessSpendingLimit rejects after Back click', async () => {
+      let rejectAssess: (reason: unknown) => void = () => {};
+      mockWalletStoreState.assessSpendingLimit.mockImplementationOnce(
+        () => new Promise((_resolve, reject) => (rejectAssess = reject))
+      );
+      await renderQuotedReview(AAVE_VAULT.id, '?amount=1000');
+
+      fireEvent.click(screen.getByTestId('open-position-btn'));
+      fireEvent.click(screen.getByRole('button', { name: 'back' }));
+
+      await act(async () => {
+        rejectAssess({ code: 'SPENDING_LIMIT_PRICE_UNAVAILABLE', symbol: 'USDC' });
+      });
+
+      expect(mockWalletStoreState.readSpendingLimit).not.toHaveBeenCalled();
+      expect(screen.queryByTestId('spending-limit-challenge')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('earn-deposit-review-error')).not.toBeInTheDocument();
+      expect(mockConfirmSensitive).not.toHaveBeenCalled();
+      expect(mockOpenEarnPosition).not.toHaveBeenCalled();
+    });
+
+    it('ignores late confirmSensitiveAction resolution after Back click without unmount', async () => {
+      let resolveConfirm: (value: boolean) => void = () => {};
+      mockConfirmSensitive.mockImplementationOnce(() => new Promise(resolve => (resolveConfirm = resolve)));
+      await renderQuotedReview(AAVE_VAULT.id, '?amount=1000');
+
+      fireEvent.click(screen.getByTestId('open-position-btn'));
+      await waitFor(() => expect(mockConfirmSensitive).toHaveBeenCalledTimes(1));
+      fireEvent.click(screen.getByRole('button', { name: 'back' }));
+
+      await act(async () => {
+        resolveConfirm(true);
+      });
+
+      expect(mockOpenEarnPosition).not.toHaveBeenCalled();
+      expect(mockNavigate).not.toHaveBeenCalled();
+    });
+
+    it('does not refresh quote or show an error when openEarnPosition rejects with review changed after Back click', async () => {
+      let rejectOpen: (reason: unknown) => void = () => {};
+      mockOpenEarnPosition.mockImplementationOnce(() => new Promise((_resolve, reject) => (rejectOpen = reject)));
+      await renderQuotedReview(AAVE_VAULT.id, '?amount=1000');
+      const quoteCallsBefore = jest.mocked(quoteEarnDeposit).mock.calls.length;
+
+      fireEvent.click(screen.getByTestId('open-position-btn'));
+      await waitFor(() => expect(mockOpenEarnPosition).toHaveBeenCalledTimes(1));
+      fireEvent.click(screen.getByRole('button', { name: 'back' }));
+
+      await act(async () => {
+        rejectOpen(new EarnDepositReviewChangedError());
+      });
+
+      expect(jest.mocked(quoteEarnDeposit)).toHaveBeenCalledTimes(quoteCallsBefore);
+      expect(screen.queryByTestId('earn-deposit-review-error')).not.toBeInTheDocument();
+      expect(mockNavigate).not.toHaveBeenCalled();
+      expect(hasOpenRouteFlow('earn')).toBe(true);
+    });
+
+    it('ignores readSpendingLimit resolution when Back is clicked during runOpenPosition unpriced challenge fallback', async () => {
+      let rejectOpen: (reason: unknown) => void = () => {};
+      let resolveLimit: (value: unknown) => void = () => {};
+      mockOpenEarnPosition.mockImplementationOnce(() => new Promise((_resolve, reject) => (rejectOpen = reject)));
+      mockWalletStoreState.readSpendingLimit.mockImplementationOnce(
+        () => new Promise(resolve => (resolveLimit = resolve))
+      );
+      await renderQuotedReview(AAVE_VAULT.id, '?amount=1000');
+
+      fireEvent.click(screen.getByTestId('open-position-btn'));
+      await waitFor(() => expect(mockOpenEarnPosition).toHaveBeenCalledTimes(1));
+
+      await act(async () => {
+        rejectOpen({ code: 'SPENDING_LIMIT_PRICE_UNAVAILABLE', symbol: 'USDC' });
+      });
+      await waitFor(() => expect(mockWalletStoreState.readSpendingLimit).toHaveBeenCalledTimes(1));
+      fireEvent.click(screen.getByRole('button', { name: 'back' }));
+
+      await act(async () => {
+        resolveLimit({
+          accountId: 'mm1testaccount',
+          limit: 100_000_000n,
+          revision: 'rev-1',
+          createdAt: 1,
+          updatedAt: 2
+        });
+      });
+
+      expect(screen.queryByTestId('spending-limit-challenge')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('earn-deposit-review-error')).not.toBeInTheDocument();
+      expect(mockNavigate).not.toHaveBeenCalled();
+      expect(hasOpenRouteFlow('earn')).toBe(true);
+    });
+
+    it('keeps a retry locked while a cancelled first openEarnPosition attempt later rejects', async () => {
+      let rejectFirst: (reason: unknown) => void = () => {};
+      let secondOnRowCreated: ((txId: string) => void) | undefined;
+      let finishSecond: () => void = () => {};
+      mockOpenEarnPosition
+        .mockImplementationOnce(() => new Promise((_resolve, reject) => (rejectFirst = reject)))
+        .mockImplementationOnce(args => {
+          secondOnRowCreated = args.onRowCreated;
+          return new Promise<void>(resolve => {
+            finishSecond = resolve;
+          });
+        });
+
+      await renderQuotedReview(AAVE_VAULT.id, '?amount=1000');
+
+      fireEvent.click(screen.getByTestId('open-position-btn'));
+      await waitFor(() => expect(mockOpenEarnPosition).toHaveBeenCalledTimes(1));
+      expect(screen.getByTestId('open-position-btn')).toBeDisabled();
+
+      fireEvent.click(screen.getByRole('button', { name: 'back' }));
+      expect(screen.getByTestId('open-position-btn')).not.toBeDisabled();
+
+      fireEvent.click(screen.getByTestId('open-position-btn'));
+      await waitFor(() => expect(mockOpenEarnPosition).toHaveBeenCalledTimes(2));
+      expect(screen.getByTestId('open-position-btn')).toBeDisabled();
+      expect(screen.getByTestId('open-position-btn')).toHaveAttribute('aria-busy', 'true');
+
+      await act(async () => {
+        rejectFirst(new Error('stale first attempt failure'));
+      });
+      expect(screen.getByTestId('open-position-btn')).toBeDisabled();
+      expect(screen.getByTestId('open-position-btn')).toHaveAttribute('aria-busy', 'true');
+      expect(screen.queryByTestId('earn-deposit-review-error')).not.toBeInTheDocument();
+
+      await act(async () => {
+        secondOnRowCreated?.('tx-2');
+        finishSecond();
+      });
+      expect(mockNavigate).toHaveBeenCalledWith('/generating-transaction-full/tx-2');
+    });
+
+    it('ignores late SpendingLimitChallenge authorization after unmount', async () => {
+      mockWalletStoreState.assessSpendingLimit.mockResolvedValueOnce(breachAssessment());
+      const view = await renderQuotedReview(AAVE_VAULT.id, '?amount=1000');
+
+      fireEvent.click(screen.getByTestId('open-position-btn'));
+      expect(await screen.findByTestId('spending-limit-challenge')).toBeInTheDocument();
+      const lateOnResult = latestChallengeOnResult;
+      view.unmount();
+
+      await act(async () => {
+        lateOnResult?.({
+          kind: 'usd',
+          id: 'authorization-late',
+          accountId: 'mm1testaccount',
+          revision: 'rev-1',
+          issuedAt: 100,
+          expiresAt: 220
+        });
+      });
+
+      expect(mockOpenEarnPosition).not.toHaveBeenCalled();
+    });
+
+    it('cancels uncommitted openEarnPosition and settles new quote cleanly when account identity or target drifts', async () => {
+      try {
+        let capturedArgs:
+          | {
+              signal?: AbortSignal;
+              beforeCommit?: () => void;
+              onRowCreated?: (txId: string) => void;
+            }
+          | undefined;
+        mockOpenEarnPosition.mockImplementationOnce(args => {
+          capturedArgs = args;
+          return new Promise<void>(() => {});
+        });
+
+        const view = await renderQuotedReview(AAVE_VAULT.id, '?amount=1000');
+        fireEvent.click(screen.getByTestId('open-position-btn'));
+        await waitFor(() => expect(mockOpenEarnPosition).toHaveBeenCalledTimes(1));
+        expect(capturedArgs?.signal?.aborted).toBe(false);
+
+        // Mutate account identity and rerender while openEarnPosition is pending pre-commit.
+        mockAccount.publicKey = 'mm1driftedaccount';
+        view.rerender(<EarnDepositReview vaultId={AAVE_VAULT.id} />);
+        await act(async () => {});
+
+        expect(capturedArgs?.signal?.aborted).toBe(true);
+        capturedArgs?.onRowCreated?.('tx-stale');
+        expect(mockNavigate).not.toHaveBeenCalled();
+        expect(screen.getByTestId('open-position-btn')).not.toBeDisabled();
+
+        // Target drift (amount change) also cancels uncommitted pending openEarnPosition.
+        let secondArgs: { signal?: AbortSignal } | undefined;
+        mockOpenEarnPosition.mockImplementationOnce(args => {
+          secondArgs = args;
+          return new Promise<void>(() => {});
+        });
+        fireEvent.click(screen.getByTestId('open-position-btn'));
+        await waitFor(() => expect(mockOpenEarnPosition).toHaveBeenCalledTimes(2));
+        expect(secondArgs?.signal?.aborted).toBe(false);
+
+        mockLocation.search = `?amount=500&collateral=${encodeURIComponent(USDC.faucetId)}`;
+        view.rerender(<EarnDepositReview vaultId={AAVE_VAULT.id} />);
+        await act(async () => {});
+        expect(secondArgs?.signal?.aborted).toBe(true);
+      } finally {
+        mockAccount.publicKey = 'mm1testaccount';
+        mockAccount.evmAddress = '0xdeadbeef';
+      }
+    });
+
+    it('throws EarnDepositReviewChangedError without self-aborting in beforeCommit when identity drifts before effect flush', async () => {
+      try {
+        let capturedArgs: { signal?: AbortSignal; beforeCommit?: () => void } | undefined;
+        let rejectPending: (err: unknown) => void = () => {};
+        mockOpenEarnPosition.mockImplementationOnce(args => {
+          capturedArgs = args;
+          return new Promise<void>((_resolve, reject) => {
+            rejectPending = reject;
+          });
+        });
+
+        await renderQuotedReview(AAVE_VAULT.id, '?amount=1000');
+        fireEvent.click(screen.getByTestId('open-position-btn'));
+        await waitFor(() => expect(mockOpenEarnPosition).toHaveBeenCalledTimes(1));
+
+        mockAccount.evmAddress = '0x9999999999999999999999999999999999999999';
+        let thrown: unknown;
+        try {
+          capturedArgs?.beforeCommit?.();
+        } catch (err) {
+          thrown = err;
+        }
+        expect(thrown).toBeInstanceOf(EarnDepositReviewChangedError);
+        expect(capturedArgs?.signal?.aborted).toBe(false);
+
+        const quoteCallsBefore = jest.mocked(quoteEarnDeposit).mock.calls.length;
+        await act(async () => {
+          rejectPending(thrown);
+        });
+        expect(hasOpenRouteFlow('earn')).toBe(false);
+        expect(screen.queryByTestId('earn-deposit-review-error')).not.toBeInTheDocument();
+        const postDriftQuoteAddresses = jest
+          .mocked(quoteEarnDeposit)
+          .mock.calls.slice(quoteCallsBefore)
+          .map(([target]) => target.evmAddress);
+        expect(postDriftQuoteAddresses).toEqual(['0x9999999999999999999999999999999999999999']);
+        expect(screen.getByTestId('open-position-btn')).not.toBeDisabled();
+      } finally {
+        mockAccount.publicKey = 'mm1testaccount';
+        mockAccount.evmAddress = '0xdeadbeef';
+      }
+    });
+
+    it('registers useMobileBackHandler, ignores Back during rowCommitting, and settles unmount/post-commit without navigating when unmounted', async () => {
+      mockMobileBackHandlers.length = 0;
+      const isMobileMock = jest.mocked(isMobile);
+      const goBackMock = jest.requireMock<{ goBack: jest.Mock }>('lib/woozie').goBack;
+
+      try {
+        isMobileMock.mockReturnValue(true);
+        let capturedArgs:
+          | {
+              signal?: AbortSignal;
+              onRowCommitting?: () => void;
+              onRowCreated?: (txId: string) => void;
+            }
+          | undefined;
+        let rejectPending: (err: unknown) => void = () => {};
+        mockOpenEarnPosition.mockImplementationOnce(args => {
+          capturedArgs = args;
+          return new Promise<void>((_resolve, reject) => {
+            rejectPending = reject;
+          });
+        });
+
+        const view = await renderQuotedReview(AAVE_VAULT.id, '?amount=1000');
+        expect(latestMobileBackHandler()).toBeDefined();
+
+        fireEvent.click(screen.getByTestId('open-position-btn'));
+        await waitFor(() => expect(mockOpenEarnPosition).toHaveBeenCalledTimes(1));
+
+        // 1. Both header Back and mobile hardware/edge-swipe back are ignored while rowCommitting.
+        capturedArgs?.onRowCommitting?.();
+        fireEvent.click(screen.getByRole('button', { name: 'back' }));
+        expect(latestMobileBackHandler()?.('edge_swipe')).toBe(true);
+        expect(goBackMock).not.toHaveBeenCalled();
+        expect(capturedArgs?.signal?.aborted).toBe(false);
+
+        // 2. Identity drift & external unmount during rowCommitting preserve commit and settle telemetry without navigating.
+        mockAccount.publicKey = 'mm1driftedaftercommit';
+        view.rerender(<EarnDepositReview vaultId={AAVE_VAULT.id} />);
+        expect(capturedArgs?.signal?.aborted).toBe(false);
+        view.unmount();
+        expect(hasOpenRouteFlow('earn')).toBe(true);
+        capturedArgs?.onRowCreated?.('tx-committed-unmounted');
+        expect(hasOpenRouteFlow('earn')).toBe(false);
+        expect(mockNavigate).not.toHaveBeenCalled();
+        mockAccount.publicKey = 'mm1testaccount';
+        await act(async () => {
+          rejectPending(new Error('late ignore'));
+        });
+
+        // 3. External unmount during rowCommitting followed by DB commit failure settles route flow cancelled.
+        __resetRouteFlowsForTest();
+        mockNavigate.mockClear();
+        goBackMock.mockClear();
+        let argsFail!: NonNullable<typeof capturedArgs>;
+        let rejectFailCommit!: (err: unknown) => void;
+        mockOpenEarnPosition.mockImplementationOnce(args => {
+          argsFail = args;
+          return new Promise<void>((_resolve, reject) => {
+            rejectFailCommit = reject;
+          });
+        });
+        const viewFail = await renderQuotedReview(AAVE_VAULT.id, '?amount=1000');
+        fireEvent.click(screen.getByTestId('open-position-btn'));
+        await waitFor(() => expect(mockOpenEarnPosition).toHaveBeenCalledTimes(2));
+        argsFail.onRowCommitting?.();
+        viewFail.unmount();
+        expect(hasOpenRouteFlow('earn')).toBe(true);
+        await act(async () => {
+          rejectFailCommit(new Error('idb commit failed'));
+        });
+        expect(hasOpenRouteFlow('earn')).toBe(false);
+        expect(mockNavigate).not.toHaveBeenCalled();
+
+        // 4. Mounted onRowCreated navigates, unblocks Back, and ignores post-row rejections via isAttemptActive.
+        __resetRouteFlowsForTest();
+        mockNavigate.mockClear();
+        goBackMock.mockClear();
+        let argsMounted!: NonNullable<typeof capturedArgs>;
+        let rejectMounted!: (err: unknown) => void;
+        mockOpenEarnPosition.mockImplementationOnce(args => {
+          argsMounted = args;
+          return new Promise<void>((_resolve, reject) => {
+            rejectMounted = reject;
+          });
+        });
+        const viewMounted = await renderQuotedReview(AAVE_VAULT.id, '?amount=1000');
+        fireEvent.click(screen.getByTestId('open-position-btn'));
+        await waitFor(() => expect(mockOpenEarnPosition).toHaveBeenCalledTimes(3));
+        argsMounted.onRowCommitting?.();
+        argsMounted.onRowCreated?.('tx-clear-committing');
+        expect(mockNavigate).toHaveBeenCalledWith('/generating-transaction-full/tx-clear-committing');
+        expect(hasOpenRouteFlow('earn')).toBe(false);
+        await act(async () => {
+          rejectMounted(new Error('post-row solve failure'));
+        });
+        expect(screen.queryByTestId('earn-deposit-review-error')).not.toBeInTheDocument();
+        expect(hasOpenRouteFlow('earn')).toBe(false);
+        expect(latestMobileBackHandler()?.()).toBe(true);
+        expect(goBackMock).toHaveBeenCalledTimes(1);
+        viewMounted.unmount();
+
+        // 5. While SpendingLimitChallenge is open, mobile back yields (returns false) to let overlay close.
+        __resetRouteFlowsForTest();
+        goBackMock.mockClear();
+        mockWalletStoreState.assessSpendingLimit.mockResolvedValueOnce(breachAssessment());
+        const viewChallenge = await renderQuotedReview(AAVE_VAULT.id, '?amount=1000');
+        fireEvent.click(screen.getByTestId('open-position-btn'));
+        expect(await screen.findByTestId('spending-limit-challenge')).toBeInTheDocument();
+        expect(latestMobileBackHandler()?.()).toBe(false);
+        expect(goBackMock).not.toHaveBeenCalled();
+        viewChallenge.unmount();
+      } finally {
+        isMobileMock.mockReturnValue(false);
+        mockAccount.publicKey = 'mm1testaccount';
+        mockAccount.evmAddress = '0xdeadbeef';
+      }
+    });
+
+    it('reuses the single preflight ReviewAttempt across handoff to openEarnPosition', async () => {
+      let capturedSignal: AbortSignal | undefined;
+      mockOpenEarnPosition.mockImplementationOnce(args => {
+        capturedSignal = args.signal;
+        return new Promise<void>(() => {});
+      });
+
+      const view = await renderQuotedReview(AAVE_VAULT.id, '?amount=1000');
+      const RealAbortController = globalThis.AbortController;
+      const abortControllerSpy = jest
+        .spyOn(globalThis, 'AbortController')
+        .mockImplementation(() => new RealAbortController());
+      try {
+        fireEvent.click(screen.getByTestId('open-position-btn'));
+        await waitFor(() => expect(mockOpenEarnPosition).toHaveBeenCalledTimes(1));
+
+        expect(abortControllerSpy).toHaveBeenCalledTimes(1);
+        expect(capturedSignal).toBe(abortControllerSpy.mock.results[0]?.value.signal);
+      } finally {
+        abortControllerSpy.mockRestore();
+        view.unmount();
+      }
     });
   });
 
@@ -1004,10 +2216,11 @@ describe('EarnDepositReview', () => {
 
       const projection = screen.getByTestId('chart-container').closest<HTMLElement>('.rounded-2xl');
       const details = screen.getByText('earnCollateralLabel').closest<HTMLElement>('.divide-y');
-      for (const card of [projection, details]) {
-        expect(card).toHaveClass('bg-page', 'border', 'border-hairline');
-        expect(card).not.toHaveClass('bg-fill');
-      }
+      expect(projection).toHaveClass('bg-page', 'border', 'border-hairline');
+      expect(projection).not.toHaveClass('bg-fill');
+      // The details are flat rows under the rule, no card.
+      expect(details).toHaveClass('divide-y', 'divide-hairline');
+      expect(details).not.toHaveClass('rounded-2xl', 'bg-fill');
       const wrapper = projection?.parentElement;
       expect(wrapper).toHaveClass('face-heading');
       expect(wrapper).toContainElement(details);
@@ -1141,6 +2354,7 @@ jest.mock('./useEarnCollateral', () => ({
 describe('native USDCx funding', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockAccount.publicKey = 'mm1testaccount';
     mockAccount.evmAddress = '0xdeadbeef';
     mockOpenEarnPosition.mockResolvedValue(undefined);
     mockWalletStoreState.assessSpendingLimit.mockResolvedValue(undefined);
@@ -1149,7 +2363,7 @@ describe('native USDCx funding', () => {
 
   it('shows USDCx and uses its exact faucet and atomic amount for a native deposit', async () => {
     mockCollateral = { faucetId: '0x4cbdcaffe75f0a317482224dae6436', symbol: 'USDCx', decimals: 6 };
-    renderReview(AAVE_VAULT.id, '?amount=1.25&collateral=0x4cbdcaffe75f0a317482224dae6436');
+    await renderQuotedReview(AAVE_VAULT.id, '?amount=1.25&collateral=0x4cbdcaffe75f0a317482224dae6436');
     expect(within(screen.getByTestId('earn-hero')).getByText('USDCx')).toBeInTheDocument();
     fireEvent.click(screen.getByTestId('open-position-btn'));
     await waitFor(() =>
@@ -1205,12 +2419,34 @@ describe('native USDCx funding', () => {
 
   it('submits a review link that names the current faucet', async () => {
     mockCollateral = { faucetId: '0x4cbdcaffe75f0a317482224dae6436', symbol: 'USDCx', decimals: 6 };
-    renderReview(AAVE_VAULT.id, '?amount=1.25');
+    await renderQuotedReview(AAVE_VAULT.id, '?amount=1.25');
     expect(screen.queryByTestId('redirect')).toBeNull();
     expect(screen.queryByTestId('earn-collateral-notice')).toBeNull();
     fireEvent.click(screen.getByTestId('open-position-btn'));
     await waitFor(() => expect(mockOpenEarnPosition).toHaveBeenCalledTimes(1));
     expect(mockOpenEarnPosition.mock.calls[0]![0]).toMatchObject({ amount: 1_250_000n, collateral: mockCollateral });
+  });
+
+  it('omits TokenLogo on the networkFeeMax row when networkFeeDetails.faucetId is unresolved', () => {
+    mockNetworkFeeDetails = {
+      amount: 1230n,
+      decimals: 6,
+      faucetId: null as unknown as string,
+      symbol: 'MIDEN'
+    };
+    const view = renderReview(AAVE_VAULT.id, '?amount=1.25');
+    const feeRow = screen.getByText('networkFeeMax').closest('.divide-y > div') as HTMLElement;
+    expect(feeRow).toHaveTextContent('0.0013 MIDEN');
+    expect(within(feeRow).queryByTestId('token-logo')).toBeNull();
+
+    mockNetworkFeeDetails = {
+      amount: 1230n,
+      decimals: 6,
+      faucetId: 'fee-faucet',
+      symbol: 'MIDEN'
+    };
+    view.rerender(<EarnDepositReview vaultId={AAVE_VAULT.id} />);
+    expect(within(feeRow).getByTestId('token-logo')).toHaveAttribute('data-faucet-id', 'fee-faucet');
   });
 });
 

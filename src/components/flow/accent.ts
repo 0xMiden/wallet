@@ -5,7 +5,7 @@ import type { ITransactionType } from 'lib/miden/db/types';
  * its own flow (tokens in src/main.css); `brand` is the orange for everything else.
  * A flow owns its CTA too, so every page of a flow reads as one colour.
  */
-export type FlowAccent = 'brand' | 'send' | 'receive' | 'earn' | 'swap';
+export type FlowAccent = 'brand' | 'send' | 'receive' | 'earn' | 'swap' | 'perps' | 'predictions' | 'packet';
 
 interface AccentClasses {
   /** The brand action colour, for glyphs (the spinner, a chevron): 3:1 is all a glyph needs. */
@@ -101,6 +101,42 @@ export const ACCENT_CLASSES: Record<FlowAccent, AccentClasses> = {
     stroke: 'stroke-accent-swap',
     rule: 'before:bg-accent-swap/25',
     cta: 'text-accent-swap-on bg-accent-swap hover:bg-accent-swap/90 disabled:bg-accent-swap/40'
+  },
+  perps: {
+    text: 'text-accent-perps',
+    ink: 'text-accent-perps-ink',
+    bg: 'bg-accent-perps',
+    on: 'text-accent-perps-on',
+    onFill: 'fill-accent-perps-on',
+    border: 'border-accent-perps',
+    tint: 'bg-accent-perps-tint',
+    stroke: 'stroke-accent-perps',
+    rule: 'before:bg-accent-perps/25',
+    cta: 'text-accent-perps-on bg-accent-perps hover:bg-accent-perps/90 disabled:bg-accent-perps/40'
+  },
+  predictions: {
+    text: 'text-accent-predictions',
+    ink: 'text-accent-predictions-ink',
+    bg: 'bg-accent-predictions',
+    on: 'text-accent-predictions-on',
+    onFill: 'fill-accent-predictions-on',
+    border: 'border-accent-predictions',
+    tint: 'bg-accent-predictions-tint',
+    stroke: 'stroke-accent-predictions',
+    rule: 'before:bg-accent-predictions/25',
+    cta: 'text-accent-predictions-on bg-accent-predictions hover:bg-accent-predictions/90 disabled:bg-accent-predictions/40'
+  },
+  packet: {
+    text: 'text-accent-packet',
+    ink: 'text-accent-packet-ink',
+    bg: 'bg-accent-packet',
+    on: 'text-accent-packet-on',
+    onFill: 'fill-accent-packet-on',
+    border: 'border-accent-packet',
+    tint: 'bg-accent-packet-tint',
+    stroke: 'stroke-accent-packet',
+    rule: 'before:bg-accent-packet/25',
+    cta: 'text-accent-packet-on bg-accent-packet hover:bg-accent-packet/90 disabled:bg-accent-packet/40'
   }
 };
 
@@ -118,6 +154,10 @@ export function accentForTransactionType(type: ITransactionType | undefined): Fl
       return 'earn';
     case 'swap':
       return 'swap';
+    // Claim of a name starts from Receive, but the transaction pays the registry.
+    // It is not a receive or a send flow, so it uses the brand colour.
+    case 'register-name':
+      return 'brand';
     default:
       return 'brand';
   }

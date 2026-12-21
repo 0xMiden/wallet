@@ -5,6 +5,11 @@ import {
   type AvailabilityInput,
   type BridgeFeature,
   featureAvailability,
+  perpsCloseOnlyAvailability,
+  perpsTradeAvailability,
+  predictionsTradeAvailability,
+  resolvePerpsAvailability,
+  resolvePredictionsAvailability,
   type FeatureAvailability
 } from './availability';
 import type { DerivedBridgeConfig, DerivedChainConfig, Probe } from './derive';
@@ -308,7 +313,7 @@ describe('startup feature eligibility', () => {
     state: 'ready',
     network: 'testnet',
     version: 1,
-    allowed: { wallet: true, earn, swap: true }
+    allowed: { wallet: true, earn, swap: true, perps: true, predictions: true }
   });
 
   it('keeps legacy availability when the backend snapshot has no startup decision', () => {
@@ -346,5 +351,358 @@ describe('startup feature eligibility', () => {
   it('does not apply the Earn decision to withdrawals or other features', () => {
     expect(featureAvailability('fastBridgeOut', withDecision(decision(false)))).toEqual(AVAILABLE);
     expect(featureAvailability('fastBridgeOut', withDecision({ state: 'failed' }))).toEqual(AVAILABLE);
+  });
+});
+
+const BASE_PERPS = {
+  apiUrl: 'https://api.hyperliquid.xyz',
+  wsBaseUrl: 'wss://api.hyperliquid.xyz/ws',
+  isTestnet: false,
+  platforms: { ios: true, android: true, extension: true, desktop: true },
+  maxBuilderFeeBps: 0,
+  maxLeverage: 40,
+  termsVersion: '2026-12-07'
+};
+
+const BASE_PREDICTIONS = {
+  venue: 'hyperliquid-hip4' as const,
+  apiUrl: 'https://api.hyperliquid.xyz',
+  wsBaseUrl: 'wss://api.hyperliquid.xyz/ws',
+  isTestnet: false,
+  platforms: { ios: true, android: true, extension: true, desktop: true },
+  maxBuilderFeeBps: 0,
+  minOrderNotionalUsd: 10,
+  termsVersion: '2026-12-08'
+};
+
+function marketReady(
+  feature: 'perps' | 'predictions',
+  allowed: boolean | undefined,
+  featureEnabled = true,
+  platformOn = true
+) {
+  const snapshot = ready();
+  if (!snapshot.config) throw new Error('missing config');
+  snapshot.config.features[feature] = featureEnabled;
+  if (feature === 'perps') {
+    snapshot.config.perps = {
+      ...BASE_PERPS,
+      platforms: { ...BASE_PERPS.platforms, extension: platformOn }
+    };
+  } else {
+    snapshot.config.predictions = {
+      ...BASE_PREDICTIONS,
+      platforms: { ...BASE_PREDICTIONS.platforms, extension: platformOn }
+    };
+  }
+  if (allowed !== undefined) {
+    snapshot.geo = {
+      state: 'ready',
+      network: 'testnet',
+      version: 1,
+      allowed: {
+        wallet: true,
+        earn: true,
+        swap: true,
+        perps: feature === 'perps' ? allowed : false,
+        predictions: feature === 'predictions' ? allowed : false
+      }
+    };
+  }
+  return snapshot;
+}
+
+describe('Perps dual availability (trade vs Close-Only)', () => {
+  it('fails closed when geo decision is absent, loading, failed, or restricted', () => {
+    expect(perpsTradeAvailability(marketReady('perps', undefined), 'extension')).toMatchObject({ reason: 'pending' });
+    expect(
+      perpsTradeAvailability({ ...marketReady('perps', true), geo: { state: 'loading' } }, 'extension')
+    ).toMatchObject({
+      reason: 'pending'
+    });
+    expect(
+      perpsTradeAvailability({ ...marketReady('perps', true), geo: { state: 'failed' } }, 'extension')
+    ).toMatchObject({
+      reason: 'service-down'
+    });
+    expect(perpsTradeAvailability(marketReady('perps', false), 'extension')).toMatchObject({ reason: 'restricted' });
+    expect(perpsTradeAvailability(marketReady('perps', true, false), 'extension')).toMatchObject({ reason: 'off' });
+    expect(perpsTradeAvailability(marketReady('perps', true, true, false), 'extension')).toMatchObject({
+      reason: 'off'
+    });
+    expect(perpsTradeAvailability(marketReady('perps', true), 'extension')).toEqual(AVAILABLE);
+  });
+
+  it('unlocks Close-Only Safe Mode whenever exposure exists and endpoints remain in config, bypassing geo and kill switches', () => {
+    const restricted = marketReady('perps', false, false, false);
+    expect(perpsCloseOnlyAvailability(restricted, false)).toMatchObject({ reason: 'off' });
+    expect(perpsCloseOnlyAvailability(restricted, true)).toEqual(AVAILABLE);
+    expect(
+      perpsCloseOnlyAvailability({ ...marketReady('perps', undefined, false, false), geo: { state: 'failed' } }, true)
+    ).toEqual(AVAILABLE);
+  });
+});
+
+describe('Predictions dual availability (trade vs Close-Only & resolvePredictionsAvailability)', () => {
+  it('fails closed when geo decision is absent, loading, failed, or restricted', () => {
+    expect(predictionsTradeAvailability(marketReady('predictions', undefined), 'extension')).toMatchObject({
+      reason: 'pending'
+    });
+    expect(
+      predictionsTradeAvailability({ ...marketReady('predictions', true), geo: { state: 'loading' } }, 'extension')
+    ).toMatchObject({
+      reason: 'pending'
+    });
+    expect(
+      predictionsTradeAvailability({ ...marketReady('predictions', true), geo: { state: 'failed' } }, 'extension')
+    ).toMatchObject({
+      reason: 'service-down'
+    });
+    expect(predictionsTradeAvailability(marketReady('predictions', false), 'extension')).toMatchObject({
+      reason: 'restricted'
+    });
+    expect(predictionsTradeAvailability(marketReady('predictions', true, false), 'extension')).toMatchObject({
+      reason: 'off'
+    });
+    expect(predictionsTradeAvailability(marketReady('predictions', true, true, false), 'extension')).toMatchObject({
+      reason: 'off'
+    });
+    expect(predictionsTradeAvailability(marketReady('predictions', true), 'extension')).toEqual(AVAILABLE);
+  });
+
+  it('unlocks Close-Only and resolves composite availability cleanly across exposure checks', () => {
+    const restricted = marketReady('predictions', false, false, false);
+    expect(
+      resolvePredictionsAvailability(restricted, {
+        hasAnyExposure: false,
+        exposureChecking: false,
+        platform: 'extension'
+      })
+    ).toMatchObject({
+      closeOnlyAvailability: { state: 'unavailable', reason: 'off' },
+      tradeAvailable: false,
+      closeOnly: false,
+      canOpenPredictions: false,
+      recoveryAvailable: true,
+      configResolved: true
+    });
+    expect(
+      resolvePredictionsAvailability(restricted, {
+        hasAnyExposure: true,
+        exposureChecking: false,
+        platform: 'extension'
+      })
+    ).toMatchObject({
+      closeOnlyAvailability: AVAILABLE,
+      tradeAvailable: false,
+      closeOnly: true,
+      canOpenPredictions: true,
+      recoveryAvailable: true,
+      configResolved: true
+    });
+    expect(
+      resolvePredictionsAvailability(marketReady('predictions', undefined), {
+        hasAnyExposure: false,
+        exposureChecking: true,
+        platform: 'extension'
+      })
+    ).toMatchObject({
+      tradeAvailability: { state: 'unavailable', reason: 'pending' },
+      tradeAvailable: false,
+      closeOnly: false,
+      canOpenPredictions: false,
+      configResolved: false
+    });
+
+    // F-52: pending geo must not drop configResolved or escalate to closeOnly even with exposure and finished exposure check.
+    expect(
+      resolvePredictionsAvailability(marketReady('predictions', undefined), {
+        hasAnyExposure: true,
+        exposureChecking: false,
+        platform: 'extension'
+      })
+    ).toMatchObject({
+      tradeAvailability: { state: 'unavailable', reason: 'pending' },
+      tradeAvailable: false,
+      closeOnly: false,
+      canOpenPredictions: false,
+      configResolved: false
+    });
+
+    // Global kill switch (features.predictions=false): blocks opening without exposure, allows Close-Only with exposure,
+    // and stays fully disabled when predictions config is omitted.
+    const killSwitchOff = marketReady('predictions', true, false, true);
+    expect(
+      resolvePredictionsAvailability(killSwitchOff, {
+        hasAnyExposure: false,
+        exposureChecking: false,
+        platform: 'extension'
+      })
+    ).toMatchObject({
+      tradeAvailability: { state: 'unavailable', reason: 'off' },
+      tradeAvailable: false,
+      closeOnly: false,
+      canOpenPredictions: false,
+      recoveryAvailable: true,
+      configResolved: true
+    });
+    expect(
+      resolvePredictionsAvailability(killSwitchOff, {
+        hasAnyExposure: true,
+        exposureChecking: false,
+        platform: 'extension'
+      })
+    ).toMatchObject({
+      tradeAvailability: { state: 'unavailable', reason: 'off' },
+      tradeAvailable: false,
+      closeOnly: true,
+      canOpenPredictions: true,
+      recoveryAvailable: true,
+      configResolved: true
+    });
+
+    const missingConfig = marketReady('predictions', true, false, true);
+    if (!missingConfig.config) throw new Error('missing config');
+    delete missingConfig.config.predictions;
+    expect(
+      resolvePredictionsAvailability(missingConfig, {
+        hasAnyExposure: true,
+        exposureChecking: false,
+        platform: 'extension'
+      })
+    ).toMatchObject({
+      tradeAvailability: { state: 'unavailable', reason: 'not-configured' },
+      closeOnlyAvailability: { state: 'unavailable', reason: 'not-configured' },
+      tradeAvailable: false,
+      closeOnly: false,
+      canOpenPredictions: false,
+      recoveryAvailable: false,
+      configResolved: true
+    });
+  });
+
+  it('pins missing-section configResolved and omits Perps recoveryAvailable', () => {
+    const perps = marketReady('perps', true);
+    const predictions = marketReady('predictions', true);
+    if (!perps.config || !predictions.config) throw new Error('missing config');
+    delete perps.config.perps;
+    delete predictions.config.predictions;
+
+    const checking = { hasAnyExposure: true, exposureChecking: true, platform: 'extension' } as const;
+    const unavailable = {
+      tradeAvailability: { state: 'unavailable', reason: 'not-configured' },
+      closeOnlyAvailability: { state: 'unavailable', reason: 'not-configured' },
+      tradeAvailable: false,
+      closeOnly: false
+    };
+    const perpsChecking = resolvePerpsAvailability(perps, checking);
+    const perpsResolved = resolvePerpsAvailability(perps, { ...checking, exposureChecking: false });
+
+    expect(perpsChecking).toMatchObject({ ...unavailable, canOpenPerps: false, configResolved: false });
+    expect(perpsResolved).toMatchObject({ ...unavailable, canOpenPerps: false, configResolved: true });
+    expect(resolvePredictionsAvailability(predictions, checking)).toMatchObject({
+      ...unavailable,
+      canOpenPredictions: false,
+      recoveryAvailable: false,
+      configResolved: true
+    });
+    expect(perpsResolved).not.toHaveProperty('recoveryAvailable');
+    expect(perpsChecking).not.toHaveProperty('recoveryAvailable');
+  });
+
+  it('guards configResolved and closeOnly independently without geoPending masking', () => {
+    const geoDenied = marketReady('predictions', false);
+
+    expect(
+      resolvePredictionsAvailability(geoDenied, {
+        hasAnyExposure: false,
+        exposureChecking: true,
+        platform: 'extension'
+      })
+    ).toMatchObject({
+      tradeAvailability: { state: 'unavailable', reason: 'restricted' },
+      tradeAvailable: false,
+      closeOnly: false,
+      canOpenPredictions: false,
+      recoveryAvailable: true,
+      configResolved: false
+    });
+
+    expect(
+      resolvePredictionsAvailability(geoDenied, {
+        hasAnyExposure: true,
+        exposureChecking: false,
+        accountMismatch: true,
+        platform: 'extension'
+      })
+    ).toMatchObject({
+      tradeAvailability: { state: 'unavailable', reason: 'restricted' },
+      closeOnlyAvailability: AVAILABLE,
+      tradeAvailable: false,
+      closeOnly: false,
+      canOpenPredictions: false,
+      recoveryAvailable: true,
+      configResolved: false
+    });
+
+    expect(
+      resolvePredictionsAvailability(geoDenied, {
+        hasAnyExposure: true,
+        exposureChecking: false,
+        apiUrlMismatch: true,
+        platform: 'extension'
+      })
+    ).toMatchObject({
+      tradeAvailability: { state: 'unavailable', reason: 'restricted' },
+      closeOnlyAvailability: AVAILABLE,
+      tradeAvailable: false,
+      closeOnly: false,
+      canOpenPredictions: false,
+      recoveryAvailable: true,
+      configResolved: false
+    });
+
+    expect(
+      resolvePredictionsAvailability(
+        { status: 'loading', config: null, derived: null },
+        {
+          hasAnyExposure: false,
+          exposureChecking: false,
+          platform: 'extension'
+        }
+      )
+    ).toMatchObject({
+      tradeAvailability: { state: 'loading' },
+      closeOnlyAvailability: { state: 'loading' },
+      tradeAvailable: false,
+      closeOnly: false,
+      canOpenPredictions: false,
+      recoveryAvailable: false,
+      configResolved: false
+    });
+
+    const missingConfigPendingGeo = marketReady('predictions', undefined, false, true);
+    if (!missingConfigPendingGeo.config) throw new Error('missing config');
+    delete missingConfigPendingGeo.config.predictions;
+    expect(
+      resolvePredictionsAvailability(
+        { ...missingConfigPendingGeo, geo: { state: 'loading' } },
+        {
+          hasAnyExposure: false,
+          exposureChecking: true,
+          accountMismatch: true,
+          apiUrlMismatch: true,
+          platform: 'extension'
+        }
+      )
+    ).toMatchObject({
+      tradeAvailability: { state: 'unavailable', reason: 'not-configured' },
+      closeOnlyAvailability: { state: 'unavailable', reason: 'not-configured' },
+      tradeAvailable: false,
+      closeOnly: false,
+      canOpenPredictions: false,
+      recoveryAvailable: false,
+      configResolved: true
+    });
   });
 });

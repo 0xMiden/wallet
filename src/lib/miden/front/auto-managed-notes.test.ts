@@ -1,11 +1,29 @@
-import { renderHook } from '@testing-library/react';
+import { act, renderHook } from '@testing-library/react';
 
-import { excludeAutoManagedNotes, selectAutoConsumeBatch, useManuallyClaimableNotes } from './auto-managed-notes';
+import type { FailedNoteClaim } from 'lib/miden/transaction/failed-claims';
+
+import {
+  autoConsumedNoteIds,
+  excludeAutoManagedNotes,
+  selectAutoConsumeBatch,
+  useFailedClaimNoteIds,
+  useManuallyClaimableNotes,
+  usePeerSwapPaybackNowSec
+} from './auto-managed-notes';
+import { PEER_SWAP_PAYBACK_HOLD_SECONDS } from '../swap/classification';
 import type { ConsumableNote, SwapOrderNoteMetadata } from '../types';
 
 type NoteFixture = Pick<
   ConsumableNote,
-  'id' | 'faucetId' | 'amount' | 'isBeingClaimed' | 'swapOrder' | 'fromCache' | 'standardPayment'
+  | 'id'
+  | 'faucetId'
+  | 'amount'
+  | 'isBeingClaimed'
+  | 'swapOrder'
+  | 'fromCache'
+  | 'standardPayment'
+  | 'peerSwapPayback'
+  | 'receivedAt'
 >;
 
 let mockFaucetId: string | null = 'faucet-native';
@@ -40,6 +58,24 @@ jest.mock('./claimable-notes', () => ({
   }
 }));
 const mockUseClaimableNotes = jest.fn();
+
+let mockFailedClaims: ReadonlyMap<string, FailedNoteClaim> = new Map();
+const mockUseFailedNoteClaims = jest.fn();
+jest.mock('./useFailedNoteClaims', () => ({
+  useFailedNoteClaims: (accountId: string | undefined, noteIds: readonly string[]) => {
+    mockUseFailedNoteClaims(accountId, noteIds);
+    return mockFailedClaims;
+  }
+}));
+
+const failedClaim = (noteId: string): FailedNoteClaim => ({
+  noteId,
+  claimId: `claim-${noteId}`,
+  failedAt: 100,
+  failureCount: 1,
+  nextAttemptAt: 1000
+});
+const NONE: ReadonlySet<string> = new Set();
 
 // With a base fee of 10 a claim has to be worth more than 300 (CLAIM_COST_FEE_MULTIPLE).
 const FEE = 10;
@@ -78,6 +114,7 @@ beforeEach(() => {
   mockFloorFee = undefined;
   mockClaimableNotes = [native, other, nativeManualSwap];
   mockIsFallback = false;
+  mockFailedClaims = new Map();
 });
 
 describe('selectAutoConsumeBatch', () => {
@@ -91,6 +128,15 @@ describe('selectAutoConsumeBatch', () => {
     expect(selectAutoConsumeBatch([native, nativeForeignOrder, nativeUnflagged], 'faucet-native', FEE)).toEqual([
       native
     ]);
+  });
+
+  it('never takes the payback of a swap order that another device of the account placed', () => {
+    // The payback is a native standard payment with the attachment of an order this device did not place.
+    const peerPayback = note('peer-payback', 'faucet-native', '1000000', { peerSwapPayback: true });
+    expect(selectAutoConsumeBatch([native, peerPayback], 'faucet-native', FEE)).toEqual([native]);
+    expect(selectAutoConsumeBatch([peerPayback], 'faucet-native', FEE)).toEqual([]);
+    // It stays in the list the user accepts by hand.
+    expect(excludeAutoManagedNotes([native, peerPayback], 'faucet-native', true, FEE, NONE)).toEqual([peerPayback]);
   });
 
   it('judges the batch total, so notes worth too little alone still go together', () => {
@@ -130,50 +176,112 @@ describe('selectAutoConsumeBatch', () => {
 
 describe('excludeAutoManagedNotes', () => {
   it('keeps undefined so callers retain their not-loaded branch', () => {
-    expect(excludeAutoManagedNotes(undefined, 'faucet-native', true, FEE)).toBeUndefined();
+    expect(excludeAutoManagedNotes(undefined, 'faucet-native', true, FEE, NONE)).toBeUndefined();
   });
 
   it('drops only the batch the auto-consumers claim', () => {
-    expect(excludeAutoManagedNotes([native, other, nativeManualSwap], 'faucet-native', true, FEE)).toEqual([
+    expect(excludeAutoManagedNotes([native, other, nativeManualSwap], 'faucet-native', true, FEE, NONE)).toEqual([
       other,
       nativeManualSwap
     ]);
   });
 
   it('keeps a native note that is not a standard payment, since no auto-consumer claims it', () => {
-    expect(excludeAutoManagedNotes([native, nativeForeignOrder], 'faucet-native', true, FEE)).toEqual([
+    expect(excludeAutoManagedNotes([native, nativeForeignOrder], 'faucet-native', true, FEE, NONE)).toEqual([
       nativeForeignOrder
     ]);
   });
 
   it('keeps a native note worth too little to auto-claim', () => {
-    expect(excludeAutoManagedNotes([nativeDust, other], 'faucet-native', true, FEE)).toEqual([nativeDust, other]);
+    expect(excludeAutoManagedNotes([nativeDust, other], 'faucet-native', true, FEE, NONE)).toEqual([nativeDust, other]);
   });
 
   it('drops a native note a consume already covers, even beside a batch too small to claim', () => {
-    expect(excludeAutoManagedNotes([nativeInFlight, nativeDust], 'faucet-native', true, FEE)).toEqual([nativeDust]);
+    expect(excludeAutoManagedNotes([nativeInFlight, nativeDust], 'faucet-native', true, FEE, NONE)).toEqual([
+      nativeDust
+    ]);
   });
 
   it('judges a cache-first list as if a live read had confirmed it', () => {
-    expect(excludeAutoManagedNotes([nativeCached, otherCached], 'faucet-native', true, FEE)).toEqual([otherCached]);
+    expect(excludeAutoManagedNotes([nativeCached, otherCached], 'faucet-native', true, FEE, NONE)).toEqual([
+      otherCached
+    ]);
   });
 
   it('judges a list with any live entry as the auto-consumers do, leaving cached entries out of the total', () => {
-    expect(excludeAutoManagedNotes([nativeCached, nativeDust], 'faucet-native', true, FEE)).toEqual([
+    expect(excludeAutoManagedNotes([nativeCached, nativeDust], 'faucet-native', true, FEE, NONE)).toEqual([
       nativeCached,
       nativeDust
     ]);
   });
 
   it('lists every native note to claim by hand while the fee is unknown', () => {
-    expect(excludeAutoManagedNotes([native, nativeDust], 'faucet-native', true, null)).toEqual([native, nativeDust]);
+    expect(excludeAutoManagedNotes([native, nativeDust], 'faucet-native', true, null, NONE)).toEqual([
+      native,
+      nativeDust
+    ]);
   });
 
   it('with auto-consume off keeps every note except a native note a consume already covers', () => {
     const otherInFlight = note('other-in-flight', 'faucet-other', '1000000', { isBeingClaimed: true });
     expect(
-      excludeAutoManagedNotes([native, other, nativeInFlight, otherInFlight], 'faucet-native', false, FEE)
+      excludeAutoManagedNotes([native, other, nativeInFlight, otherInFlight], 'faucet-native', false, FEE, NONE)
     ).toEqual([native, other, otherInFlight]);
+  });
+
+  it('keeps an auto-consumed note whose last claim failed, so the attention surfaces show it', () => {
+    const second = note('second', 'faucet-native', '1000000');
+    expect(excludeAutoManagedNotes([native, second, other], 'faucet-native', true, FEE, new Set(['native']))).toEqual([
+      native,
+      other
+    ]);
+  });
+
+  it('keeps a failed note out while a live claim covers it', () => {
+    expect(
+      excludeAutoManagedNotes([nativeInFlight, other], 'faucet-native', true, FEE, new Set(['in-flight']))
+    ).toEqual([other]);
+  });
+
+  it('does not change the batch that the auto-consumers claim', () => {
+    // The background retries continue: the failure only changes what the user sees.
+    // The dust note rides in the batch on the failed note's value, so it stays out of the list.
+    const notes = [native, nativeDust];
+    expect(excludeAutoManagedNotes(notes, 'faucet-native', true, FEE, new Set(['native']))).toEqual([native]);
+    expect(selectAutoConsumeBatch(notes, 'faucet-native', FEE)).toEqual([native, nativeDust]);
+  });
+});
+
+describe('autoConsumedNoteIds', () => {
+  it('names the batch that the auto-consumers claim', () => {
+    expect([...autoConsumedNoteIds([native, other, nativeManualSwap, nativeDust], 'faucet-native', true, FEE)]).toEqual(
+      ['native', 'dust']
+    );
+  });
+
+  it('names nothing while auto-consume is off or the fee is unknown', () => {
+    expect(autoConsumedNoteIds([native], 'faucet-native', false, FEE).size).toBe(0);
+    expect(autoConsumedNoteIds([native], 'faucet-native', true, null).size).toBe(0);
+  });
+});
+
+describe('useFailedClaimNoteIds', () => {
+  it('reads the failed claims of the listed notes', () => {
+    mockFailedClaims = new Map([['native', failedClaim('native')]]);
+    const { result } = renderHook(() => useFailedClaimNoteIds('pk-1', [native, other]));
+
+    expect([...result.current]).toEqual(['native']);
+    expect(mockUseFailedNoteClaims).toHaveBeenCalledWith('pk-1', ['native', 'other']);
+  });
+
+  it('keeps its identity while the failures stay the same', () => {
+    mockFailedClaims = new Map([['native', failedClaim('native')]]);
+    const { result, rerender } = renderHook(() => useFailedClaimNoteIds('pk-1', [native]));
+    const first = result.current;
+
+    rerender();
+
+    expect(result.current).toBe(first);
   });
 });
 
@@ -234,6 +342,19 @@ describe('useManuallyClaimableNotes', () => {
     const { result } = renderHook(() => useManuallyClaimableNotes('pk-1'));
     expect(result.current.data).toBeUndefined();
   });
+
+  it('keeps an auto-consumed note whose last claim failed', () => {
+    mockFloorFee = FEE;
+    mockFailedClaims = new Map([['native', failedClaim('native')]]);
+    const { result } = renderHook(() => useManuallyClaimableNotes('pk-1'));
+    expect(result.current.data).toEqual([native, other, nativeManualSwap]);
+    expect(mockUseFailedNoteClaims).toHaveBeenCalledWith('pk-1', ['native', 'other', 'swap']);
+  });
+
+  it('reads no failed claims while it is disabled', () => {
+    renderHook(() => useManuallyClaimableNotes('pk-1', false));
+    expect(mockUseFailedNoteClaims).toHaveBeenCalledWith(undefined, expect.any(Array));
+  });
 });
 
 beforeEach(() => {
@@ -245,4 +366,115 @@ it('fee identity: leaves legacy display notes manual while hiding actual native 
   mockBaseFee = 7;
   const { result } = renderHook(() => useManuallyClaimableNotes('account'));
   expect(result.current.data).toEqual([other, nativeManualSwap]);
+});
+
+describe('peer swap payback hold gating on attention surfaces (#2665)', () => {
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  it('excludes held peer swap paybacks from manual notes while keeping expired and undated ones', () => {
+    const nowSec = 1_800_000_000;
+    const heldPeer = note('held-peer', 'faucet-other', '1000', {
+      peerSwapPayback: true,
+      receivedAt: nowSec - 30
+    });
+    const expiredPeer = note('expired-peer', 'faucet-other', '1000', {
+      peerSwapPayback: true,
+      receivedAt: nowSec - PEER_SWAP_PAYBACK_HOLD_SECONDS
+    });
+    const undatedPeer = note('undated-peer', 'faucet-other', '1000', { peerSwapPayback: true });
+
+    expect(
+      excludeAutoManagedNotes([heldPeer, expiredPeer, undatedPeer], 'faucet-native', true, FEE, NONE, nowSec)
+    ).toEqual([expiredPeer, undatedPeer]);
+  });
+
+  it('withholds held peer paybacks from both data and allNotes until the hold expires automatically', () => {
+    jest.useFakeTimers();
+    jest.setSystemTime(1_800_000_000_000);
+    const nowSec = Math.floor(Date.now() / 1000);
+    const heldPeer = note('held-peer', 'faucet-native', '1000000', {
+      peerSwapPayback: true,
+      receivedAt: nowSec - (PEER_SWAP_PAYBACK_HOLD_SECONDS - 10)
+    });
+    mockFloorFee = FEE;
+    mockClaimableNotes = [heldPeer];
+
+    const { result } = renderHook(() => useManuallyClaimableNotes('pk-1'));
+    expect(result.current.data).toEqual([]);
+    expect(result.current.allNotes).toEqual([]);
+
+    act(() => {
+      jest.advanceTimersByTime(10_000);
+    });
+
+    expect(result.current.data).toEqual([heldPeer]);
+    expect(result.current.allNotes).toEqual([heldPeer]);
+  });
+
+  it('still unlocks when an unrelated re-render occurs after expiry before the 1s timer wakes', () => {
+    jest.useFakeTimers();
+    jest.setSystemTime(1_800_000_000_000);
+    const nowSec = Math.floor(Date.now() / 1000);
+    const heldPeer = note('held-peer', 'faucet-native', '1000000', {
+      peerSwapPayback: true,
+      receivedAt: nowSec - (PEER_SWAP_PAYBACK_HOLD_SECONDS - 10)
+    });
+    mockFloorFee = FEE;
+    mockClaimableNotes = [heldPeer];
+
+    const { result, rerender } = renderHook(() => useManuallyClaimableNotes('pk-1'));
+    expect(result.current.data).toEqual([]);
+
+    // Clock jumps past expiry without firing the 1s timer yet, then an unrelated re-render happens.
+    jest.setSystemTime(1_800_000_000_000 + 10_500);
+    rerender();
+
+    act(() => {
+      jest.advanceTimersByTime(1_000);
+    });
+
+    expect(result.current.data).toEqual([heldPeer]);
+    expect(result.current.allNotes).toEqual([heldPeer]);
+  });
+
+  it('usePeerSwapPaybackNowSec keeps its sampled second across unrelated renders until expiry or notes change', () => {
+    jest.useFakeTimers();
+    const startMs = 1_800_000_000_000;
+    jest.setSystemTime(startMs);
+    const startSec = Math.floor(startMs / 1000);
+    const heldPeer = note('held-peer', 'faucet-native', '1000000', {
+      peerSwapPayback: true,
+      receivedAt: startSec - (PEER_SWAP_PAYBACK_HOLD_SECONDS - 10)
+    });
+    const firstNotes = [heldPeer];
+
+    const { result, rerender } = renderHook(({ notes }) => usePeerSwapPaybackNowSec(notes), {
+      initialProps: { notes: firstNotes }
+    });
+    expect(result.current).toBe(startSec);
+
+    jest.setSystemTime(startMs + 10_500);
+    rerender({ notes: firstNotes });
+    expect(result.current).toBe(startSec);
+
+    act(() => {
+      jest.advanceTimersByTime(1_000);
+    });
+    expect(result.current).toBe(startSec + 11);
+
+    const nextNotes = [heldPeer];
+    jest.setSystemTime(startMs + 20_000);
+    rerender({ notes: nextNotes });
+    expect(result.current).toBe(startSec + 11);
+
+    // A new held peer swap payback refreshes the sampled second immediately.
+    const freshHeld = note('fresh-held', 'faucet-native', '1000000', {
+      peerSwapPayback: true,
+      receivedAt: startSec + 20
+    });
+    rerender({ notes: [freshHeld] });
+    expect(result.current).toBe(startSec + 20);
+  });
 });

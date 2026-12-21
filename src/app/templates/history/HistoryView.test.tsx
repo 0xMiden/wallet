@@ -1,18 +1,24 @@
 import React from 'react';
 
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { format } from 'date-fns';
 
 import { PageActiveContext, TabActiveContext } from 'app/layouts/page-active';
 import { springs, tabBarSwap } from 'lib/animation';
+import { paymentTracking } from 'lib/one-click/testing/payment-tracking';
 import { resetActivityReadState } from 'lib/settings/activity-read';
 import { navigate } from 'lib/woozie';
 
-import HistoryView from './HistoryView';
+import HistoryView, { shortAddr } from './HistoryView';
 import { HistoryEntryType, IHistoryEntry } from './IHistoryEntry';
 import type { PendingActivityItem } from './PendingActivityCard';
 import { getTransactionIconBackgroundColor } from './TransactionIcon';
 import { bridgeInRowDisplay, bridgeRowDisplay, isBridgeInEntry, isFaucetRequest } from './transactionUtils';
+
+let mockAllContacts: Array<{ address: string; name: string }> = [{ address: 'mtst1alice', name: 'Alice' }];
+jest.mock('lib/miden/front/use-filtered-contacts.hook', () => ({
+  useFilteredContacts: () => ({ allContacts: mockAllContacts })
+}));
 
 // i18n: identity translator so `t(key)` returns the key verbatim, letting us
 // assert on the raw translation keys the component passes in.
@@ -42,6 +48,7 @@ jest.mock('app/icons/v2', () => ({
     Earn: 'Earn',
     More: 'More',
     ArrowUpDown: 'ArrowUpDown',
+    User: 'User',
     Key: 'Key'
   }
 }));
@@ -211,6 +218,7 @@ jest.mock('./transactionUtils', () => ({
   isBridgeInEntry: jest.fn(() => false),
   bridgeInRowDisplay: jest.fn(),
   bridgeRowDisplay: jest.fn(),
+  nextNearIntentsEntryExpiryAt: jest.requireActual('./transactionUtils').nextNearIntentsEntryExpiryAt,
   bridgeBadgeStatusOf: jest.requireActual('./transactionUtils').bridgeBadgeStatusOf,
   hasOwnBridgeBadge: jest.requireActual('./transactionUtils').hasOwnBridgeBadge,
   // Smart Withdraw rows: mirror the real predicate so the earn branch of
@@ -280,6 +288,7 @@ const iconNameIn = (row: HTMLElement) => within(row).getByTestId('icon').getAttr
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockAllContacts = [{ address: 'mtst1alice', name: 'Alice' }];
   keyCounter = 0;
   mockScroller.props = undefined;
   (isFaucetRequest as jest.Mock).mockImplementation(
@@ -475,6 +484,98 @@ describe('HistoryView full-history rows (buildRowProps branches)', () => {
     expect(row).toHaveAttribute('data-status', 'failed');
   });
 
+  it.each([
+    ['alice.miden', 'alice.miden'],
+    [undefined, 'Alice']
+  ])('prefers the send name %s, then the saved contact name', (recipientName, expected) => {
+    render(
+      <HistoryView
+        {...baseProps}
+        fullHistory
+        entries={[makeEntry({ secondaryAddress: 'mtst1alice', recipientName, message: 'Named send' })]}
+      />
+    );
+    expect(rowByTitle('Named send')).toHaveAttribute('data-subtitle', `to: ${expected}`);
+  });
+
+  it('resolves saved contact names canonically across bare, differently tagged, and uniform-uppercase Miden addresses', () => {
+    const solUpper = '9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM';
+    const solLower = '9wzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM';
+    const evmMixed = '0xAbCdEf0000000000000000000000000000000001';
+    mockAllContacts = [
+      { address: 'mtst1alice_qr7qqq9wr6w', name: 'Alice' },
+      { address: 'mtst1bob', name: 'Bob' },
+      { address: '_tag', name: 'BadTag' },
+      { address: solUpper, name: 'SolTreasury' },
+      { address: evmMixed, name: 'EvmAlice' }
+    ];
+
+    render(
+      <HistoryView
+        {...baseProps}
+        fullHistory
+        entries={[
+          makeEntry({ secondaryAddress: 'mtst1alice', message: 'Bare counterparty' }),
+          makeEntry({ secondaryAddress: 'mtst1alice_other', message: 'Retagged counterparty' }),
+          makeEntry({ secondaryAddress: 'MTST1ALICE', message: 'Upper bare counterparty' }),
+          makeEntry({ secondaryAddress: 'mtst1bob_qr7qqq9wr6w', message: 'Tagged for bare contact' }),
+          makeEntry({ secondaryAddress: '_other', message: 'Tag only counterparty' }),
+          makeEntry({ secondaryAddress: solUpper, message: 'Exact Solana' }),
+          makeEntry({ secondaryAddress: solLower, message: 'Mismatched Solana' }),
+          makeEntry({ secondaryAddress: evmMixed.toLowerCase(), message: 'Lower EVM' })
+        ]}
+      />
+    );
+
+    expect(rowByTitle('Bare counterparty')).toHaveAttribute('data-subtitle', 'to: Alice');
+    expect(rowByTitle('Retagged counterparty')).toHaveAttribute('data-subtitle', 'to: Alice');
+    expect(rowByTitle('Upper bare counterparty')).toHaveAttribute('data-subtitle', 'to: Alice');
+    expect(rowByTitle('Tagged for bare contact')).toHaveAttribute('data-subtitle', 'to: Bob');
+    expect(rowByTitle('Tag only counterparty')).toHaveAttribute('data-subtitle', 'to: _other');
+    expect(rowByTitle('Exact Solana')).toHaveAttribute('data-subtitle', 'to: SolTreasury');
+    expect(rowByTitle('Mismatched Solana')).toHaveAttribute('data-subtitle', `to: ${shortAddr(solLower)}`);
+    expect(rowByTitle('Lower EVM')).toHaveAttribute('data-subtitle', 'to: EvmAlice');
+  });
+
+  it('recomputes contactByKey after SDK WASM readiness so post-WASM recipientKey lookups match contacts', async () => {
+    const sdk = require('@miden-sdk/miden-sdk/lazy');
+    const { _resetCanonicalWalletAccountIdsForTest } = require('lib/miden/sdk/helpers');
+    const [b32, alias, hex] = ['mtst1alice', 'mtst1alicealias', '0x000000000000000000000000000001'];
+    let ready = false;
+    let resolve!: () => void;
+    const readyPromise = new Promise<void>(r => {
+      resolve = r;
+    });
+    const bech32Spy = jest.spyOn(sdk.Address, 'fromBech32').mockImplementation(((a: string) => {
+      if (!ready) throw new Error('WASM not ready');
+      if (a === b32 || a === alias) return { accountId: () => ({ toString: () => hex }) };
+      throw new Error(`unexpected bech32: ${a}`);
+    }) as never);
+    const readySpy = jest.spyOn(sdk.MidenClient, 'ready').mockImplementation(() => readyPromise);
+    mockAllContacts = [{ address: b32, name: 'Alice' }];
+    try {
+      _resetCanonicalWalletAccountIdsForTest();
+      render(
+        <HistoryView
+          {...baseProps}
+          fullHistory
+          entries={[makeEntry({ secondaryAddress: alias, message: 'Named send' })]}
+        />
+      );
+      expect(rowByTitle('Named send')).toHaveAttribute('data-subtitle', `to: ${shortAddr(alias)}`);
+      await act(async () => {
+        ready = true;
+        resolve();
+        await readyPromise;
+      });
+      await waitFor(() => expect(rowByTitle('Named send')).toHaveAttribute('data-subtitle', 'to: Alice'));
+    } finally {
+      bech32Spy.mockRestore();
+      readySpy.mockRestore();
+      _resetCanonicalWalletAccountIdsForTest();
+    }
+  });
+
   it('greys an expired bridge row: nothing failed', () => {
     mockBridgeRowDisplay.mockReturnValue({
       inSymbol: 'USDC',
@@ -496,7 +597,7 @@ describe('HistoryView full-history rows (buildRowProps branches)', () => {
 
     const row = rowByTitle('bridgeRowTitle');
     expect(iconNameIn(row)).toBe('Close');
-    expect(row).toHaveAttribute('data-iconbg', 'bg-gray-400');
+    expect(row).toHaveAttribute('data-iconbg', 'bg-tx-other');
   });
 
   // The money helper already formatted both amounts; the symbol inside the value must not be what keeps the row
@@ -538,6 +639,50 @@ describe('HistoryView full-history rows (buildRowProps branches)', () => {
       screen.getAllByTestId('activity-row').find(row => row.getAttribute('data-amount-value') === value);
     expect(rowWithAmount('10.65 USDC')).toHaveAttribute('data-amount-preformatted', 'yes');
     expect(rowWithAmount('+0.015123 ETH')).toHaveAttribute('data-amount-preformatted', 'yes');
+  });
+
+  it('reads Waiting for deposit for an unpaid NEAR Intents deposit, then Expired with no amount at its deadline (#2514)', () => {
+    const deadline = Date.parse(paymentTracking().fundingDeadline ?? '');
+    jest.useFakeTimers();
+    jest.setSystemTime(deadline - 1_000);
+    try {
+      jest.mocked(isBridgeInEntry).mockImplementation(entry => entry.txType === 'bridged-receive');
+      jest.mocked(bridgeInRowDisplay).mockImplementation(jest.requireActual('./transactionUtils').bridgeInRowDisplay);
+      render(
+        <HistoryView
+          {...baseProps}
+          entries={[
+            makeEntry({
+              key: 'near-deposit',
+              txType: 'bridged-receive',
+              txId: 'near-tx',
+              token: 'USDCx',
+              bridgeInProvider: 'near-intents',
+              bridgeInPhase: 'delivering',
+              bridgeInOutputAmount: '45.91',
+              bridgeInOutputSymbol: 'USDCx',
+              oneClickTracking: paymentTracking()
+            })
+          ]}
+          fullHistory
+        />
+      );
+
+      const row = () => screen.getByTestId('activity-row');
+      expect(row()).toHaveAttribute('data-status', 'awaitingDeposit');
+      expect(row()).toHaveAttribute('data-amount-value', '+45.91 USDCx');
+
+      // Nothing in the data changes at the deadline: the list's one timer draws it again.
+      act(() => {
+        jest.advanceTimersByTime(1_000);
+      });
+
+      expect(row()).toHaveAttribute('data-status', 'expired');
+      expect(row()).toHaveAttribute('data-amount-value', '');
+      expect(row()).toHaveAttribute('data-iconbg', 'bg-tx-other');
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('shows a bridge row under the labels its display gives, not its symbols', () => {
@@ -924,7 +1069,7 @@ describe('HistoryView full-history rows (buildRowProps branches)', () => {
     // Failed rows use the raw failed-cross SVG (not the Icon component). Every svg is one mock, so the cross's
     // size tells it from the swap glyph.
     expect(row.querySelector('svg')).toHaveClass('w-3.5', 'h-3.5');
-    expect(row).toHaveAttribute('data-iconbg', 'bg-[#CC5D5D]');
+    expect(row).toHaveAttribute('data-iconbg', 'bg-status-negative');
     // Underscore address → slice(0,6)…slice(-7).
     expect(row).toHaveAttribute('data-subtitle', 'to: mtst1_…address');
     expect(row).toHaveAttribute('data-amount-value', '5');
@@ -975,7 +1120,7 @@ describe('HistoryView full-history rows (buildRowProps branches)', () => {
       // Cancelled rows (incl. cancelled bridges) drop the bridge layout and
       // render the grey cancelled treatment.
       expect(row).toHaveAttribute('data-title', 'cancelled');
-      expect(row).toHaveAttribute('data-iconbg', 'bg-gray-400');
+      expect(row).toHaveAttribute('data-iconbg', 'bg-tx-other');
       expect(row).toHaveAttribute('data-status', 'cancelled');
       expect(row.querySelector('svg')).not.toBeNull();
     }
@@ -1044,7 +1189,7 @@ describe('HistoryView full-history rows (buildRowProps branches)', () => {
       .getAllByTestId('activity-row')
       .find(el => el.getAttribute('data-title') === 'transactionFailedNotificationTitle')!;
     expect(failedRow).toHaveAttribute('data-status', 'failed');
-    expect(failedRow).toHaveAttribute('data-iconbg', 'bg-[#CC5D5D]');
+    expect(failedRow).toHaveAttribute('data-iconbg', 'bg-status-negative');
   });
 
   // A cancelled bridge-out falls through to the plain row, whose generic pass would round the typed amount again.
@@ -1478,6 +1623,32 @@ describe('HistoryView claims in flight', () => {
     expect(row).toHaveAttribute('data-amount-direction', 'neutral');
   });
 
+  it('uses the saved contact name for a transaction initiated by the dApp', () => {
+    const origin = 'https://dapp.test';
+    const secondaryAddress = 'shortaddr';
+    render(
+      <HistoryView
+        {...baseProps}
+        entries={[
+          makeEntry({
+            key: 'initiated',
+            secondaryAddress,
+            initiatingDappOrigin: origin,
+            recipientName: 'alice.miden'
+          }),
+          makeEntry({ key: 'grant', secondaryAddress, dappOrigins: [origin] })
+        ]}
+        counterpartyNameOf={address => (address === secondaryAddress ? 'Alice' : undefined)}
+        fullHistory
+      />
+    );
+
+    expect(screen.getAllByTestId('activity-row').map(row => row.getAttribute('data-subtitle'))).toEqual([
+      'to: Alice',
+      'to: shortaddr'
+    ]);
+  });
+
   it('keeps a send in flight reading "to" its recipient', () => {
     const row = renderPending({ txType: 'send' });
     expect(row).toHaveAttribute('data-subtitle', 'to: shortaddr');
@@ -1566,15 +1737,15 @@ describe('HistoryView Guardian ops', () => {
     ];
     render(<HistoryView {...baseProps} entries={entries} fullHistory />);
 
-    // TransactionIcon's slate (#777487) is the detail page's accent for all three.
-    expect(getTransactionIconBackgroundColor(entries[1]!)).toBe('#777487');
+    // TransactionIcon's slate (the --tx-bridge token) is the detail page's accent for all three.
+    expect(getTransactionIconBackgroundColor(entries[1]!)).toBe('var(--tx-bridge)');
     // A switch draws its full avatar as an image on the page surface, not a glyph on the slate.
     const switchRow = rowByTitle('Guardian switched');
     expect(switchRow).toHaveAttribute('data-iconbg', 'bg-page');
     expect(switchRow.querySelector('img')).not.toBeNull();
     for (const title of ['Device key rotated', 'Account secured']) {
       const row = rowByTitle(title);
-      expect(row).toHaveAttribute('data-iconbg', 'bg-[#777487]');
+      expect(row).toHaveAttribute('data-iconbg', 'bg-tx-bridge');
       expect(iconNameIn(row)).toBe('Key');
       expect(row.querySelector('svg')).toBeNull();
     }
@@ -1603,7 +1774,7 @@ describe('HistoryView Guardian ops', () => {
     render(<HistoryView {...baseProps} entries={entries} fullHistory />);
 
     const failed = rowByTitle('Guardian failed');
-    expect(failed).toHaveAttribute('data-iconbg', 'bg-[#CC5D5D]');
+    expect(failed).toHaveAttribute('data-iconbg', 'bg-status-negative');
     // Every svg is one mock, so each glyph is told apart by the size its branch draws it at.
     expect(failed.querySelector('svg')).toHaveClass('w-3.5', 'h-3.5');
     expect(failed.querySelector('svg')).not.toHaveClass('w-5');
@@ -1664,7 +1835,7 @@ describe('HistoryView Guardian switch audit trail', () => {
       expect(row).toHaveAttribute('data-iconbg', 'bg-page');
       expect(row.querySelector('img')).not.toBeNull();
     }
-    expect(screen.getAllByTestId('activity-row')[3]).toHaveAttribute('data-iconbg', 'bg-[#CC5D5D]');
+    expect(screen.getAllByTestId('activity-row')[3]).toHaveAttribute('data-iconbg', 'bg-status-negative');
   });
 
   it('renders legacy rows with an unknown source and the recorded destination', () => {
@@ -1987,6 +2158,68 @@ it('keeps an undated note visible without assigning a false date', () => {
   expect(screen.getByText('Pending note')).toBeInTheDocument();
 });
 
+describe('HistoryView Miden Name rows', () => {
+  it('titles a completed registration "Registered {name}" with the brand glyph and a debit', () => {
+    const entry = makeEntry({
+      txType: 'register-name',
+      message: 'Name requested',
+      transactionIcon: 'SEND',
+      amount: '20',
+      token: 'MIDEN',
+      secondaryAddress: 'mtst1registry_addr1234',
+      midenNameLabel: 'alice'
+    });
+    render(<HistoryView {...baseProps} entries={[entry]} fullHistory />);
+    const row = rowByTitle('historyRegisteredName');
+    expect(mockT).toHaveBeenCalledWith('historyRegisteredName', { name: 'alice.miden' });
+    expect(row).toHaveAttribute('data-iconbg', 'bg-accent-primary');
+    expect(iconNameIn(row)).toBe('User');
+    expect(row).toHaveAttribute('data-amount-value', '-20');
+    expect(row).toHaveAttribute('data-amount-symbol', 'MIDEN');
+  });
+
+  it('keeps the progress message while the registration is still processing', () => {
+    const entry = makeEntry({
+      txType: 'register-name',
+      message: 'Registering name',
+      transactionIcon: 'SEND',
+      type: HistoryEntryType.ProcessingTransaction,
+      midenNameLabel: 'alice'
+    });
+    render(<HistoryView {...baseProps} entries={[entry]} fullHistory />);
+    expect(rowByTitle('Registering name')).toHaveAttribute('data-status', 'pending');
+  });
+
+  // A name claim moves no fungible asset: the row must not invent "+0",
+  // "NaN" or "undefined" for the missing amount.
+  it('titles a name claim "Received {name}" and renders no amount', () => {
+    const entry = makeEntry({
+      txType: 'consume',
+      message: 'Name received',
+      transactionIcon: 'RECEIVE',
+      secondaryAddress: 'mtst1registry_addr1234',
+      midenNameLabel: 'alice'
+    });
+    render(<HistoryView {...baseProps} entries={[entry]} fullHistory />);
+    const row = rowByTitle('historyReceivedName');
+    expect(mockT).toHaveBeenCalledWith('historyReceivedName', { name: 'alice.miden' });
+    expect(row).toHaveAttribute('data-amount-value', '');
+    expect(row).toHaveAttribute('data-amount-symbol', '');
+    expect(row.outerHTML).not.toMatch(/NaN|undefined|\+0/);
+  });
+
+  it('shows the failure title, not the name, for a failed registration', () => {
+    const entry = makeEntry({
+      txType: 'register-name',
+      message: 'Transaction failed',
+      transactionIcon: 'FAILED',
+      midenNameLabel: 'alice'
+    });
+    render(<HistoryView {...baseProps} entries={[entry]} fullHistory />);
+    expect(rowByTitle('transactionFailedNotificationTitle')).toHaveAttribute('data-status', 'failed');
+  });
+});
+
 // A link that narrows Activity's filter while its tab is hidden lands in the commit that shows the tab
 // again (#1198): the date groups and pending cards that survive take their new places at once there,
 // and slide on the settle spring on any other change.
@@ -2195,5 +2428,30 @@ describe('cancelled partial swap progress', () => {
     );
     expect(screen.getByTestId('activity-row')).toHaveAttribute('data-amount-value', 'swapOfferedAmount');
     expect(mockT).toHaveBeenCalledWith('swapProgressPercent', { percentage: '40' });
+  });
+});
+
+describe('HistoryView maxRows', () => {
+  it('caps the rows after the claim cards are merged in, keeping the newest', () => {
+    const entries = [50, 40, 30, 20, 10].map(offset =>
+      makeEntry({ key: `row-${offset}`, timestamp: DAY_A + offset, message: `row-${offset}` })
+    );
+    const pending = [45, 5].map(offset => ({
+      note: { id: `note-${offset}`, receivedAt: DAY_A + offset } as PendingActivityItem['note'],
+      status: 'pending' as const
+    }));
+    const { container } = render(
+      <HistoryView
+        {...baseProps}
+        entries={entries}
+        pendingItems={pending}
+        renderPendingItem={item => <span>{item.note.id}</span>}
+        fullHistory
+        maxRows={5}
+      />
+    );
+
+    expect(screen.getAllByTestId('activity-row')).toHaveLength(4);
+    expect([...container.querySelectorAll('[data-pending-note-id]')].map(el => el.textContent)).toEqual(['note-45']);
   });
 });

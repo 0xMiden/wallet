@@ -23,8 +23,10 @@ jest.mock('webextension-polyfill', () => ({
 }));
 
 const resetStorageDestructive = jest.fn<Promise<void>, []>();
+const mockDeleteRemoteProfileInReload = jest.fn(async () => true);
 jest.mock('lib/miden/reset', () => ({
-  resetStorageDestructive: () => resetStorageDestructive()
+  resetStorageDestructive: () => resetStorageDestructive(),
+  deleteRegisteredRemoteAlertsProfileBestEffort: () => mockDeleteRemoteProfileInReload()
 }));
 const mockRequestReset = jest.fn(async (_options: ExtensionResetOptions) => resetStorageDestructive());
 jest.mock('lib/miden/platform-reset', () => ({
@@ -65,6 +67,7 @@ describe('resetWalletAndReload', () => {
     onWipeError.mockClear();
     mockApplyOverride.mockReset().mockResolvedValue(undefined);
     mockCarryCode.mockReset().mockResolvedValue(undefined);
+    mockDeleteRemoteProfileInReload.mockClear();
   });
 
   it('wipes with the endpoint override kept, then reloads in place off the extension', async () => {
@@ -192,6 +195,20 @@ describe('resetWalletAndReload', () => {
 
     expect(onWipeError).toHaveBeenCalledWith(failure);
     expect(runtimeReload).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not invoke duplicate remote profile delete directly from resetWalletAndReload', async () => {
+    mockIsExtension.value = false;
+    await resetWalletAndReload(onWipeError);
+    expect(mockDeleteRemoteProfileInReload).not.toHaveBeenCalled();
+    expect(resetStorageDestructive).toHaveBeenCalledTimes(1);
+
+    mockIsExtension.value = true;
+    mockRequestReset.mockClear();
+    await resetWalletAndReload(onWipeError);
+    expect(mockDeleteRemoteProfileInReload).not.toHaveBeenCalled();
+    expect(mockRequestReset).toHaveBeenCalledTimes(1);
+    expect(onWipeError).not.toHaveBeenCalled();
   });
 
   it('reports a reload that cannot start', async () => {

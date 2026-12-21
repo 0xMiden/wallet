@@ -1,12 +1,23 @@
 import React from 'react';
 
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 import { PageActiveContext } from 'app/layouts/page-active';
+import { FlowPresentationProvider } from 'components/flow/FlowPresentation';
 import { hapticLight, hapticSelection } from 'lib/mobile/haptics';
-import { navigate } from 'lib/woozie';
+import { _resetEdgeSwipeOwnershipForTest } from 'lib/mobile/useEdgeSwipeBack';
+import type { BackupRefreshOutcome, BackupRefreshReason } from 'lib/shared/types';
+import { goBack, navigate } from 'lib/woozie';
 
 import AllHistory from './AllHistory';
+
+// The switcher is hidden in the app for now; these tests keep its behaviour covered for when it returns.
+const mockViewSwitcher = { show: true };
+jest.mock('./activity-view-switcher', () => ({
+  get SHOW_VIEW_SWITCHER() {
+    return mockViewSwitcher.show;
+  }
+}));
 
 jest.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key })
@@ -65,14 +76,31 @@ jest.mock('components/ui', () => ({
 jest.mock('components/ui/TabHeader', () => ({
   TabHeader: ({
     title,
+    onBack,
+    backTestId = 'page-back',
+    focusTitleOnMount,
     actions,
     search
   }: {
     title: string;
+    onBack?: () => void;
+    backTestId?: string;
+    focusTitleOnMount?: boolean;
     actions?: React.ReactNode;
-    search?: { open: boolean; value: string; onChange: (value: string) => void; placeholder: string };
+    search?: {
+      open: boolean;
+      value: string;
+      onChange: (value: string) => void;
+      onEscape?: () => void;
+      placeholder: string;
+    };
   }) => (
     <header data-testid="tab-header">
+      {onBack && (
+        <button type="button" data-testid={backTestId} aria-label="back" onClick={onBack}>
+          back
+        </button>
+      )}
       {search?.open ? (
         <input
           data-testid="search-input"
@@ -80,9 +108,12 @@ jest.mock('components/ui/TabHeader', () => ({
           placeholder={search.placeholder}
           value={search.value}
           onChange={e => search.onChange(e.target.value)}
+          onKeyDown={e => {
+            if (e.key === 'Escape') search.onEscape?.();
+          }}
         />
       ) : (
-        <h1>{title}</h1>
+        <h1 tabIndex={focusTitleOnMount ? -1 : undefined}>{title}</h1>
       )}
       <div data-testid="tab-header-actions">{actions}</div>
     </header>
@@ -158,6 +189,12 @@ jest.mock('app/templates/history/ArcadeActivityHistory', () => ({
 jest.mock('lib/miden/front', () => ({
   useAccount: () => ({ publicKey: 'test-public-key' })
 }));
+// The page asks the backend for a backup history read when it comes on screen; the backup is off here.
+// One function for every render, as the store gives it.
+const mockRefreshBackup = jest.fn<Promise<BackupRefreshOutcome>, [BackupRefreshReason]>();
+jest.mock('lib/miden/front/client', () => ({
+  useMidenContext: () => ({ refreshBackup: mockRefreshBackup })
+}));
 
 const mockEndpoint = { rpcUrl: 'https://rpc-a.example' };
 jest.mock('lib/miden-chain/effective-endpoints', () => ({
@@ -170,10 +207,70 @@ jest.mock('lib/mobile/haptics', () => ({
   hapticSelection: jest.fn()
 }));
 
+const mockWalletLocked = { value: false };
+jest.mock('lib/store', () => ({
+  selectIsLocked: () => mockWalletLocked.value,
+  useWalletStore: { getState: () => ({}) }
+}));
+
+const mockIsIOS = { value: true };
+jest.mock('lib/platform', () => ({
+  ...jest.requireActual('lib/platform'),
+  isIOS: () => mockIsIOS.value
+}));
+
+const mockBackHandler = { fn: undefined as ((source?: 'edge_swipe') => boolean | void) | undefined };
+const mockOverlayBackHandlers: Array<(source?: 'edge_swipe') => boolean | void> = [];
+jest.mock('lib/mobile/useMobileBackHandler', () => {
+  const ReactActual = jest.requireActual<typeof import('react')>('react');
+  return {
+    useMobileBackHandler: (
+      handler: (source?: 'edge_swipe') => boolean | void,
+      deps: unknown[],
+      options?: { overlay?: boolean }
+    ) => {
+      const overlay = options?.overlay === true;
+      ReactActual.useEffect(() => {
+        if (overlay) {
+          mockOverlayBackHandlers.push(handler);
+          return () => {
+            const idx = mockOverlayBackHandlers.indexOf(handler);
+            if (idx >= 0) mockOverlayBackHandlers.splice(idx, 1);
+          };
+        }
+        mockBackHandler.fn = handler;
+        return () => {
+          if (mockBackHandler.fn === handler) mockBackHandler.fn = undefined;
+        };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+      }, [...deps, overlay]);
+    }
+  };
+});
+
+const mockEdgeSwipePageBack = jest.fn();
+jest.mock('lib/mobile/useEdgeSwipeBack', () => {
+  const actual = jest.requireActual<typeof import('lib/mobile/useEdgeSwipeBack')>('lib/mobile/useEdgeSwipeBack');
+  return {
+    ...actual,
+    useEdgeSwipePageBack: (
+      onBack: (source?: 'edge_swipe') => void,
+      options?: import('lib/mobile/useEdgeSwipeBack').UseEdgeSwipePageBackOptions
+    ) => {
+      mockEdgeSwipePageBack(onBack, options);
+      return actual.useEdgeSwipePageBack(onBack, options);
+    }
+  };
+});
+
+const mockHistoryPosition = { value: 0 };
 const mockLocationSearch = { value: '' };
 // A replace through a location updater lands its search, like the real history would.
 jest.mock('lib/woozie', () => ({
   HistoryAction: { Push: 'pushstate', Replace: 'replacestate' },
+  goBack: jest.fn(),
+  listen: () => () => undefined,
+  createLocationState: () => ({ historyPosition: mockHistoryPosition.value, href: '/history' }),
   navigate: jest.fn((to: unknown) => {
     if (typeof to === 'function') {
       mockLocationSearch.value = to({
@@ -184,7 +281,7 @@ jest.mock('lib/woozie', () => ({
       }).search;
     }
   }),
-  useLocation: () => ({ pathname: '/history', hash: '', search: mockLocationSearch.value })
+  useLocation: () => ({ pathname: '/history', hash: '', search: mockLocationSearch.value, historyPosition: 0 })
 }));
 
 type TelemetryHandle = { complete: jest.Mock; cancel: jest.Mock; fail: jest.Mock };
@@ -238,7 +335,12 @@ describe('AllHistory', () => {
     mockPendingFilterRenders.length = 0;
     mockFilterRowRenders.length = 0;
     mockReducedMotion.value = false;
+    _resetEdgeSwipeOwnershipForTest();
+    mockIsIOS.value = true;
+    mockWalletLocked.value = false;
+    mockHistoryPosition.value = 0;
     mockLocationSearch.value = '';
+    mockRefreshBackup.mockReset().mockResolvedValue('disabled');
     HTMLElement.prototype.scrollIntoView = jest.fn();
   });
 
@@ -251,6 +353,51 @@ describe('AllHistory', () => {
       <AllHistory />
     </PageActiveContext.Provider>
   );
+
+  // The tab stays mounted, so the page turning active is the event that reads the peers' history.
+  describe('the backup history read', () => {
+    it('asks for it when the page mounts on screen', () => {
+      render(onScreen(true));
+
+      expect(mockRefreshBackup).toHaveBeenCalledTimes(1);
+      expect(mockRefreshBackup).toHaveBeenCalledWith('activity-open');
+    });
+
+    it('does not ask while the page is mounted off screen', () => {
+      render(onScreen(false));
+
+      expect(mockRefreshBackup).not.toHaveBeenCalled();
+    });
+
+    it('asks again each time the page comes back on screen, and not on a re-render', () => {
+      const { rerender } = render(onScreen(false));
+      rerender(onScreen(true));
+      expect(mockRefreshBackup).toHaveBeenCalledTimes(1);
+
+      rerender(onScreen(true));
+      expect(mockRefreshBackup).toHaveBeenCalledTimes(1);
+
+      rerender(onScreen(false));
+      rerender(onScreen(true));
+      expect(mockRefreshBackup).toHaveBeenCalledTimes(2);
+    });
+
+    it('logs a failed read and keeps the page', async () => {
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+      const failure = new Error('offline');
+      mockRefreshBackup.mockRejectedValueOnce(failure);
+      try {
+        render(onScreen(true));
+
+        await waitFor(() =>
+          expect(warn).toHaveBeenCalledWith('[AllHistory] the backup history refresh failed:', failure)
+        );
+        expect(getHistory()).toBeInTheDocument();
+      } finally {
+        warn.mockRestore();
+      }
+    });
+  });
 
   it('opens Groups when the user has not saved a view', () => {
     localStorage.removeItem('activity_view_setting');
@@ -330,10 +477,10 @@ describe('AllHistory', () => {
     expect(row).toHaveClass('px-4', 'py-1');
     expect(getFilterButton('all')).toHaveAttribute('aria-checked', 'true');
     expect(getFilterButton('transfer')).toHaveAttribute('aria-checked', 'false');
-    // The selection rides the bottom nav's raised bubble in the accent tint, with an
-    // `accent-tint-ink` label; the rest are outlined pills on the page.
-    expect(bubbleIn(getFilterButton('all'))).toHaveClass('bg-accent-tint', 'shadow-raised');
-    expect(getFilterButton('all')).toHaveClass('border', 'border-transparent', 'text-accent-tint-ink');
+    // The selection rides the bottom nav's raised bubble in the solid accent, with its `on`
+    // label; the rest are outlined pills on the page.
+    expect(bubbleIn(getFilterButton('all'))).toHaveClass('bg-accent-primary', 'shadow-raised');
+    expect(getFilterButton('all')).toHaveClass('border', 'border-transparent', 'text-accent-brand-on');
     expect(bubbleIn(getFilterButton('transfer'))).toBeNull();
     expect(getFilterButton('transfer')).toHaveClass('border', 'border-hairline', 'bg-page', 'text-ink');
   });
@@ -936,12 +1083,170 @@ describe('AllHistory — opened at a filter', () => {
     expect(screen.getByTestId('history')).toHaveAttribute('data-filter', 'all');
   });
 
-  it('follows a later link, because the tab stays mounted under the others', () => {
+  it('follows a later link to filter and view params', () => {
     const { rerender } = render(<AllHistory />);
     expect(screen.getByRole('radio', { name: 'all' })).toBeChecked();
 
     mockLocationSearch.value = '?filter=pending&view=list';
     rerender(<AllHistory />);
     expect(screen.getByRole('radio', { name: 'pending' })).toBeChecked();
+  });
+
+  it('is a tab root: focuses title on mount, has no Back button, and keeps ViewMenu mounted while searching', () => {
+    mockBackHandler.fn = undefined;
+    render(<AllHistory />);
+    expect(screen.getByRole('heading', { name: 'activity' })).toHaveAttribute('tabindex', '-1');
+    // Activity is reached as a bottom tab, so it draws no Back and owns no page-back gesture.
+    expect(screen.queryByTestId('page-back')).not.toBeInTheDocument();
+    expect(mockEdgeSwipePageBack).not.toHaveBeenCalled();
+    expect(mockBackHandler.fn).toBeUndefined();
+
+    expect(screen.getByTestId('activity-view-button')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'activitySearch' }));
+    expect(screen.getByTestId('activity-view-button')).toBeInTheDocument();
+    const input = screen.getByPlaceholderText('searchByNameOrSymbol');
+    fireEvent.change(input, { target: { value: 'USDC' } });
+    expect(getHistory()).toHaveAttribute('data-search-query', 'USDC');
+
+    // The search toggle closes the field and clears the query.
+    fireEvent.click(screen.getByRole('button', { name: 'activitySearch' }));
+    expect(screen.queryByPlaceholderText('searchByNameOrSymbol')).not.toBeInTheDocument();
+    expect(getHistory()).toHaveAttribute('data-search-query', '');
+
+    fireEvent.click(screen.getByRole('button', { name: 'activitySearch' }));
+    const reopened = screen.getByPlaceholderText('searchByNameOrSymbol');
+    fireEvent.change(reopened, { target: { value: 'MIDEN' } });
+    fireEvent.keyDown(reopened, { key: 'Escape' });
+    expect(screen.queryByPlaceholderText('searchByNameOrSymbol')).not.toBeInTheDocument();
+    expect(getHistory()).toHaveAttribute('data-search-query', '');
+    expect(screen.getByTestId('activity-view-button')).toBeInTheDocument();
+    expect(navigate).not.toHaveBeenCalledWith('/', 'replacestate');
+  });
+
+  it('omits duplicate TabRootHeader and registers no edge swipe inside Command presentation', () => {
+    render(
+      <FlowPresentationProvider value="command">
+        <AllHistory />
+      </FlowPresentationProvider>
+    );
+    expect(screen.queryByRole('heading', { name: 'activity' })).not.toBeInTheDocument();
+    expect(mockEdgeSwipePageBack).not.toHaveBeenCalled();
+    expect(screen.getByRole('radio', { name: 'all' })).toBeChecked();
+    expect(screen.getByTestId('activity-view-button')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'activitySearch' }));
+    const input = screen.getByPlaceholderText('searchByNameOrSymbol');
+    fireEvent.change(input, { target: { value: 'MIDEN' } });
+    expect(getHistory()).toHaveAttribute('data-search-query', 'MIDEN');
+    fireEvent.keyDown(input, { key: 'Escape' });
+    expect(screen.queryByPlaceholderText('searchByNameOrSymbol')).not.toBeInTheDocument();
+  });
+
+  it('does not navigate back on an edge swipe, cold or pushed, since Activity is a tab root', () => {
+    const swipePage = (target: HTMLElement) => {
+      fireEvent.touchStart(target, { touches: [{ identifier: 1, clientX: 5, clientY: 100 }] });
+      fireEvent.touchMove(target, { touches: [{ identifier: 1, clientX: 100, clientY: 100 }] });
+      fireEvent.touchEnd(target, { changedTouches: [{ identifier: 1, clientX: 100, clientY: 100 }] });
+    };
+
+    for (const position of [0, 2]) {
+      jest.clearAllMocks();
+      _resetEdgeSwipeOwnershipForTest();
+      mockBackHandler.fn = undefined;
+      mockHistoryPosition.value = position;
+      const { unmount } = render(
+        <div data-page-layer>
+          <AllHistory />
+        </div>
+      );
+      swipePage(screen.getByTestId('activity-page'));
+      expect(navigate).not.toHaveBeenCalled();
+      expect(goBack).not.toHaveBeenCalled();
+      expect(mockEdgeSwipePageBack).not.toHaveBeenCalled();
+      expect(mockBackHandler.fn).toBeUndefined();
+      unmount();
+    }
+    mockHistoryPosition.value = 0;
+  });
+});
+
+describe('AllHistory - shipped SHOW_VIEW_SWITCHER = false', () => {
+  const originalScroll = HTMLElement.prototype.scrollIntoView;
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockViewSwitcher.show = false;
+    localStorage.clear();
+    mockLocationSearch.value = '';
+    mockWalletLocked.value = false;
+    _resetEdgeSwipeOwnershipForTest();
+    HTMLElement.prototype.scrollIntoView = jest.fn();
+  });
+
+  afterEach(() => {
+    mockViewSwitcher.show = true;
+    mockLocationSearch.value = '';
+    HTMLElement.prototype.scrollIntoView = originalScroll;
+  });
+
+  it('ships SHOW_VIEW_SWITCHER as false in the actual module', () => {
+    const actual = jest.requireActual<typeof import('./activity-view-switcher')>('./activity-view-switcher');
+    expect(actual.SHOW_VIEW_SWITCHER).toBe(false);
+  });
+
+  it.each<[string, string | null]>([
+    ['saved preference is groups', 'groups'],
+    ['no view preference is stored', null]
+  ])('forces list view with filter radios and omits activity-view-button when %s', (_label, storedView) => {
+    if (storedView === null) {
+      localStorage.removeItem('activity_view_setting');
+    } else {
+      localStorage.setItem('activity_view_setting', storedView);
+    }
+
+    render(<AllHistory />);
+
+    expect(screen.getByTestId('history')).toBeInTheDocument();
+    expect(screen.queryByTestId('grouped-history')).not.toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: 'all' })).toBeChecked();
+    expect(screen.queryByTestId('activity-view-button')).not.toBeInTheDocument();
+  });
+
+  it('closes open search and clears query on mobile back', () => {
+    render(<AllHistory />);
+    fireEvent.click(screen.getByRole('button', { name: 'activitySearch' }));
+    const input = screen.getByTestId('search-input');
+    fireEvent.change(input, { target: { value: 'usdc' } });
+    expect(screen.getByTestId('history')).toHaveAttribute('data-search-query', 'usdc');
+
+    act(() => {
+      for (const h of [...mockOverlayBackHandlers].reverse()) {
+        if (h()) break;
+      }
+    });
+
+    expect(screen.queryByTestId('search-input')).not.toBeInTheDocument();
+    expect(screen.getByTestId('history')).toHaveAttribute('data-search-query', '');
+  });
+
+  it('unregisters search overlay handler when search is closed via toggle', () => {
+    render(<AllHistory />);
+    fireEvent.click(screen.getByRole('button', { name: 'activitySearch' }));
+    expect(screen.getByTestId('search-input')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'activitySearch' }));
+    expect(screen.queryByTestId('search-input')).not.toBeInTheDocument();
+
+    let handled = false;
+    act(() => {
+      for (const h of [...mockOverlayBackHandlers].reverse()) {
+        if (h()) {
+          handled = true;
+          break;
+        }
+      }
+    });
+    expect(handled).toBe(false);
   });
 });

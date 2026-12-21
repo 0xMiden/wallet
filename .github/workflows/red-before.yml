@@ -4,8 +4,8 @@ run-name: Red-before (${{ inputs.expect }}) ${{ inputs.sha }}
 # Runs named Jest test files at one exact commit and checks the outcome against
 # what the caller expects. It exists so a regression test pushed in its own
 # commit can be shown failing in CI before its fix lands, without pushing every
-# historical commit through the whole PR workflow set (pr.yml runs only on
-# pull_request, cancels in progress and keeps no Jest JSON).
+# historical commit through the whole PR workflow set (pr.yml runs the whole
+# suite only on main, cancels in progress and keeps no Jest JSON).
 #
 # The job passes only when the observed result matches `expect`:
 #   red   - Jest exited 1 with at least one failed test (and, with `failing`,

@@ -1,7 +1,7 @@
 import { AllowedPrivateData, PrivateDataPermission, SignKind } from '@miden-sdk/miden-wallet-adapter-base';
 
 import type { SimulatedEffectsWire } from 'app/confirm/simulated-wire';
-import { MidenDAppMetadata } from 'lib/adapter/types';
+import { GuardianAuthOperation, MidenDAppMetadata } from 'lib/adapter/types';
 import type { SerializedSpendingLimitAssessment } from 'lib/miden/spending-limits/types';
 import { ReadyWalletState, WalletMessageBase, WalletNetwork, WalletState } from 'lib/shared/types';
 
@@ -39,6 +39,12 @@ export interface ConsumableNote {
   recallableAtMs?: number;
   /** The note is a standard P2ID or P2IDE payment; absent reads as not. */
   standardPayment?: boolean;
+  /**
+   * The note carries the payback attachment of a PSWAP order that this device did not place (`isPeerSwapPayback`).
+   * Only the device that placed an order claims its paybacks unattended, so that two devices of one account do not
+   * claim the same payback. The user can still accept the note by hand.
+   */
+  peerSwapPayback?: boolean;
   /** Assets beyond the listed one; the queue treats absence as unknown full asset knowledge. */
   carriesMoreAssets?: boolean;
   /** Note inclusion time, in Unix seconds. */
@@ -184,6 +190,31 @@ export interface MidenDAppConsumableNotesPayload extends MidenDAppPayloadBase {
 }
 
 // A request that never prompts while unlocked met a locked wallet: the popup only unlocks (#1414).
+export interface GuardianRequestPayloadPreview {
+  action?: string;
+  payloadText: string;
+  byteLength: number;
+}
+
+export interface MidenDAppGuardianAuthPayload extends MidenDAppPayloadBase {
+  type: 'guardianAuth';
+  sourcePublicKey: string;
+  accountId: string;
+  operation: GuardianAuthOperation;
+  requestPayloadPreview?: GuardianRequestPayloadPreview;
+  digestHex: string;
+}
+
+export interface MidenDAppMultisigProposalApprovalPayload extends MidenDAppPayloadBase {
+  type: 'multisigProposalApproval';
+  sourcePublicKey: string;
+  accountId: string;
+  multisigAccountId: string;
+  proposalCommitmentHex: string;
+  guardianEndpoint?: string;
+  signingEffects: SimulatedEffectsWire;
+}
+
 export interface MidenDAppUnlockPayload extends MidenDAppPayloadBase {
   type: 'unlock';
 }
@@ -195,6 +226,8 @@ export type MidenDAppPayload =
   | MidenDAppPrivateNotesPayload
   | MidenDAppSignPayload
   | MidenDAppLoginSignPayload
+  | MidenDAppGuardianAuthPayload
+  | MidenDAppMultisigProposalApprovalPayload
   | MidenDAppAssetsPayload
   | MidenDAppImportPrivateNotePayload
   | MidenDAppConsumableNotesPayload
@@ -231,7 +264,9 @@ export enum MidenMessageType {
   DAppSimulateTransactionRequest = 'MIDEN_DAPP_SIMULATE_TRANSACTION_REQUEST',
   DAppSimulateTransactionResponse = 'MIDEN_DAPP_SIMULATE_TRANSACTION_RESPONSE',
   DAppUnlockConfirmationRequest = 'MIDEN_DAPP_UNLOCK_CONFIRMATION_REQUEST',
-  DAppUnlockConfirmationResponse = 'MIDEN_DAPP_UNLOCK_CONFIRMATION_RESPONSE'
+  DAppUnlockConfirmationResponse = 'MIDEN_DAPP_UNLOCK_CONFIRMATION_RESPONSE',
+  ShieldEnabledRequest = 'MIDEN_SHIELD_ENABLED_REQUEST',
+  ShieldEnabledResponse = 'MIDEN_SHIELD_ENABLED_RESPONSE'
 }
 
 export type MidenRequest =
@@ -248,7 +283,8 @@ export type MidenRequest =
   | MidenDAppImportPrivateNoteConfirmationRequest
   | MidenDAppConsumableNotesConfirmationRequest
   | MidenDAppSimulateTransactionRequest
-  | MidenDAppUnlockConfirmationRequest;
+  | MidenDAppUnlockConfirmationRequest
+  | MidenShieldEnabledRequest;
 
 export type MidenResponse =
   | MidenPageResponse
@@ -264,7 +300,17 @@ export type MidenResponse =
   | MidenDAppImportPrivateNoteConfirmationResponse
   | MidenDAppConsumableNotesConfirmationResponse
   | MidenDAppSimulateTransactionResponse
-  | MidenDAppUnlockConfirmationResponse;
+  | MidenDAppUnlockConfirmationResponse
+  | MidenShieldEnabledResponse;
+
+export interface MidenShieldEnabledRequest extends WalletMessageBase {
+  type: MidenMessageType.ShieldEnabledRequest;
+}
+
+export interface MidenShieldEnabledResponse extends WalletMessageBase {
+  type: MidenMessageType.ShieldEnabledResponse;
+  enabled: boolean;
+}
 
 export interface MidenPageRequest extends WalletMessageBase {
   type: MidenMessageType.PageRequest;

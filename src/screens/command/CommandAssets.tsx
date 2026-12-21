@@ -14,22 +14,19 @@ import type { TokenBalanceData } from 'lib/miden/front/balance';
 import { hasKnownScale } from 'lib/miden/metadata/scale';
 import { tokenQuote } from 'lib/miden/swap/tokens';
 import type { TokenPrices } from 'lib/prices';
-import { useWalletStore } from 'lib/store';
+import { DISPLAY_QUOTE_MAX_AGE_MS } from 'lib/prices/display-feed';
 
 export function CommandAssets({
   assets,
   prices,
-  hidden,
   current
 }: {
   assets: readonly TokenBalanceData[];
   prices: TokenPrices;
-  hidden: boolean;
   current: boolean;
 }): React.ReactElement {
   const { t } = useTranslation();
   const [query, setQuery] = useState('');
-  const pricesReady = useWalletStore(state => state.tokenPricesStatus === 'ready');
   const search = query.trim().toLowerCase();
   const matchingAssets =
     current && search
@@ -70,14 +67,14 @@ export function CommandAssets({
           {matchingAssets.map(asset => {
             const quote = tokenQuote(prices, asset.tokenId, asset.metadata.symbol);
             const known = hasKnownScale(asset.metadata);
-            const baseUnits = !hidden && current && known ? asset.balanceBaseUnits : undefined;
+            const baseUnits = current && known ? asset.balanceBaseUnits : undefined;
             const quantity =
               typeof baseUnits === 'string' && baseUnits.length > 0 && !/[^0-9]/.test(baseUnits)
                 ? BigInt(baseUnits)
                 : undefined;
             const now = Date.now();
+            // The headline's rule: a fixed rate, or a live or remembered quote within the display window.
             const available =
-              pricesReady &&
               known &&
               quote &&
               quote.kind !== 'nominal' &&
@@ -85,35 +82,31 @@ export function CommandAssets({
               quote.price > 0 &&
               Number.isFinite(asset.balance) &&
               (quote.kind === 'fixed' ||
-                (quote.observedAt && quote.observedAt <= now && now - quote.observedAt <= 15 * 60_000));
+                (quote.observedAt && quote.observedAt <= now && now - quote.observedAt <= DISPLAY_QUOTE_MAX_AGE_MS));
             return (
               <ListRow
                 key={asset.tokenId}
                 avatar={<TokenLogo faucetId={asset.tokenId} size="lg" />}
                 title={asset.metadata.name || asset.metadata.symbol}
                 subtitle={
-                  hidden
-                    ? t('commandMaskedBalance')
-                    : !current
-                      ? t('commandBalanceUnavailable')
-                      : !known
-                        ? t('assetValueUnknownScale')
-                        : quantity === undefined
-                          ? t('commandBalanceUnavailable')
-                          : `${formatAmountDisplay(quantity, {
-                              ...displayOptions,
-                              decimals: asset.metadata.decimals,
-                              rounding: 'down'
-                            })} ${asset.metadata.symbol}`
+                  !current
+                    ? t('commandBalanceUnavailable')
+                    : !known
+                      ? t('assetValueUnknownScale')
+                      : quantity === undefined
+                        ? t('commandBalanceUnavailable')
+                        : `${formatAmountDisplay(quantity, {
+                            ...displayOptions,
+                            decimals: asset.metadata.decimals,
+                            rounding: 'down'
+                          })} ${asset.metadata.symbol}`
                 }
                 value={
-                  hidden
-                    ? t('commandMaskedBalance')
-                    : !current
-                      ? t('commandBalanceUnavailable')
-                      : available
-                        ? `${formatAmountDisplay(asset.balance * quote.price, displayOptions)} USD`
-                        : t('commandPriceUnavailable')
+                  !current
+                    ? t('commandBalanceUnavailable')
+                    : available
+                      ? `${formatAmountDisplay(asset.balance * quote.price, displayOptions)} USD`
+                      : t('commandPriceUnavailable')
                 }
               />
             );

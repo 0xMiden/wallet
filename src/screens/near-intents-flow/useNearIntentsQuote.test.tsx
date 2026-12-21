@@ -1,8 +1,9 @@
 import { act, renderHook } from '@testing-library/react';
 
+import { OneClickHttpError } from 'lib/one-click/client';
 import type { OneClickAsset, OneClickQuoteRequest, OneClickQuoteResponse } from 'lib/one-click/types';
 
-import { nearIntentsQuoteExpired, useNearIntentsQuote } from './useNearIntentsQuote';
+import { nearIntentsQuoteExpired, quoteFailureCategory, useNearIntentsQuote } from './useNearIntentsQuote';
 
 const ethereum: OneClickAsset = {
   assetId: 'nep141:eth-usdc',
@@ -135,6 +136,36 @@ describe('useNearIntentsQuote', () => {
     expect(result.current.quote?.correlationId).toBe('first');
     expect(result.current.error?.message).toBe('refused');
   });
+
+  it('aborts the signal on request change and unmount without overlapping slow queries', async () => {
+    const signals: AbortSignal[] = [];
+    const query = jest.fn((_req: OneClickQuoteRequest, signal: AbortSignal) => {
+      signals.push(signal);
+      return new Promise<OneClickQuoteResponse>(() => undefined);
+    });
+    const { rerender, unmount } = renderHook(
+      ({ amount, active }: { amount: string; active: boolean }) => useNearIntentsQuote(request(amount), query, active),
+      { initialProps: { amount: '1000000', active: true } }
+    );
+
+    act(() => jest.advanceTimersByTime(350));
+    expect(signals).toHaveLength(1);
+    expect(signals[0]?.aborted).toBe(false);
+
+    // Slow response must not trigger a second overlapping query on interval tick.
+    act(() => jest.advanceTimersByTime(60_000));
+    expect(signals).toHaveLength(1);
+
+    rerender({ amount: '2000000', active: true });
+    expect(signals[0]?.aborted).toBe(true);
+
+    act(() => jest.advanceTimersByTime(350));
+    expect(signals).toHaveLength(2);
+    expect(signals[1]?.aborted).toBe(false);
+
+    unmount();
+    expect(signals[1]?.aborted).toBe(true);
+  });
 });
 
 describe('nearIntentsQuoteExpired', () => {
@@ -161,5 +192,18 @@ describe('nearIntentsQuoteExpired', () => {
     const malformed = response('malformed', 'bad');
     malformed.quoteRequest.dry = false;
     expect(nearIntentsQuoteExpired(malformed, now)).toBe(true);
+  });
+});
+
+describe('quoteFailureCategory', () => {
+  it.each([
+    ['no_liquidity HTTP error', new OneClickHttpError(400, 'no_liquidity'), 'no_liquidity'],
+    ['invalid_recipient HTTP error', new OneClickHttpError(400, 'invalid_recipient'), 'invalid_recipient'],
+    ['429 HTTP error', new OneClickHttpError(429), 'http_refused'],
+    ['503 HTTP error', new OneClickHttpError(503), 'upstream'],
+    ['generic Error', new Error('boom'), 'other'],
+    ['non-HTTP error with code', Object.assign(new Error('none'), { code: 'no_liquidity' }), 'other']
+  ] as const)('maps %s to %s', (_label, error, expected) => {
+    expect(quoteFailureCategory(error)).toBe(expected);
   });
 });

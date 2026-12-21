@@ -1,20 +1,47 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 
 import useNativeFeeFaucetId from 'app/hooks/useNativeFeeFaucetId';
 import { useClaimFloorBaseFee } from 'app/hooks/useVerificationBaseFee';
 import { isWorthClaiming, noteUnknownClaimFloor, totalClaimableAmount } from 'lib/miden/fees/spendable';
+import { isHeldBackPeerSwapPayback, soonestPeerSwapPaybackHoldMs } from 'lib/miden/swap/classification';
 import { isAutoConsumeEnabled } from 'lib/settings/helpers';
+import { useDeadlineExpiredTick } from 'lib/ui/deadline-ticker';
 
 import { useClaimableNotes } from './claimable-notes';
+import { useFailedNoteClaims } from './useFailedNoteClaims';
 import type { ConsumableNote } from '../types';
 
 type AutoConsumeNoteShape = Pick<
   ConsumableNote,
-  'faucetId' | 'swapOrder' | 'isBeingClaimed' | 'amount' | 'fromCache' | 'standardPayment'
+  | 'id'
+  | 'faucetId'
+  | 'swapOrder'
+  | 'isBeingClaimed'
+  | 'amount'
+  | 'fromCache'
+  | 'standardPayment'
+  | 'peerSwapPayback'
+  | 'receivedAt'
 >;
+
+const NO_NOTE_IDS: ReadonlySet<string> = new Set();
 
 function isNativeNonSwapNote(note: AutoConsumeNoteShape, nativeFaucetId: string | null): boolean {
   return nativeFaucetId !== null && note.faucetId === nativeFaucetId && !note.swapOrder;
+}
+
+/**
+ * A native standard payment that an unattended claim can take. A payback of a PSWAP order that this device did not
+ * place is not one: the device that placed the order claims it, and each other device of the account sees the same
+ * note with no `swapOrder`, so without this rule they would all claim it at the same time (multi-device).
+ */
+function isUnattendedNativeNote(note: AutoConsumeNoteShape, nativeFaucetId: string | null): boolean {
+  return (
+    isNativeNonSwapNote(note, nativeFaucetId) &&
+    note.standardPayment === true &&
+    note.peerSwapPayback !== true &&
+    !note.isBeingClaimed
+  );
 }
 
 /** The batch rule of `selectAutoConsumeBatch`, applied as though every entry were confirmed live.
@@ -26,9 +53,7 @@ function nativeBatchWorthClaiming<T extends AutoConsumeNoteShape>(
   nativeFaucetId: string | null,
   verificationBaseFee: number | null
 ): T[] {
-  const batch = notes.filter(
-    note => isNativeNonSwapNote(note, nativeFaucetId) && note.standardPayment === true && !note.isBeingClaimed
-  );
+  const batch = notes.filter(note => isUnattendedNativeNote(note, nativeFaucetId));
   return isWorthClaiming(totalClaimableAmount(batch.map(note => note.amount)), verificationBaseFee) ? batch : [];
 }
 
@@ -66,9 +91,7 @@ export function selectAutoConsumeBatch<T extends AutoConsumeNoteShape>(
   noteUnknownClaimFloor(
     'auto-consume',
     verificationBaseFee,
-    live.some(
-      note => isNativeNonSwapNote(note, nativeFaucetId) && note.standardPayment === true && !note.isBeingClaimed
-    )
+    live.some(note => isUnattendedNativeNote(note, nativeFaucetId))
   );
   return nativeBatchWorthClaiming(live, nativeFaucetId, verificationBaseFee);
 }
@@ -85,42 +108,119 @@ export function selectAutoConsumeBatch<T extends AutoConsumeNoteShape>(
  * the live read hands the same notes to an auto-consumer. A list with any live entry is
  * judged exactly as the auto-consumers judge it, cached entries left out of the batch
  * total. `undefined` stays `undefined` so callers keep their "not loaded yet" branch.
+ *
+ * A note of the batch whose last claim failed (`failedNoteIds`, from `useFailedClaimNoteIds`) stays in the list: the
+ * user must see a claim that the wallet could not make. The auto-consumers still take it after its backoff, because
+ * `selectAutoConsumeBatch` does not read the failures. A note that a live claim covers stays out.
  */
 export function excludeAutoManagedNotes<T extends AutoConsumeNoteShape>(
   notes: readonly T[] | undefined,
   nativeFaucetId: string | null,
   autoConsumeEnabled: boolean,
-  verificationBaseFee: number | null
+  verificationBaseFee: number | null,
+  failedNoteIds: ReadonlySet<string> = NO_NOTE_IDS,
+  nowSeconds: number = Math.floor(Date.now() / 1000)
 ): T[] | undefined {
   if (!notes) return undefined;
-  const judged = notes.every(note => note.fromCache) ? notes : notes.filter(note => !note.fromCache);
-  const autoConsumed = new Set(
-    autoConsumeEnabled ? nativeBatchWorthClaiming(judged, nativeFaucetId, verificationBaseFee) : []
-  );
+  const autoConsumed = autoConsumedNoteIds(notes, nativeFaucetId, autoConsumeEnabled, verificationBaseFee);
   return notes.filter(
-    note => !autoConsumed.has(note) && !(note.isBeingClaimed && isNativeNonSwapNote(note, nativeFaucetId))
+    note =>
+      !isHeldBackPeerSwapPayback(note, nowSeconds) &&
+      (!autoConsumed.has(note.id) || failedNoteIds.has(note.id)) &&
+      !(note.isBeingClaimed && isNativeNonSwapNote(note, nativeFaucetId))
   );
+}
+
+/**
+ * The ids of the notes that the native auto-consumers claim without the user, judged as `excludeAutoManagedNotes`
+ * judges them (a cache-first list as though a live read confirmed it). Empty while auto-consume is off.
+ */
+export function autoConsumedNoteIds(
+  notes: readonly AutoConsumeNoteShape[],
+  nativeFaucetId: string | null,
+  autoConsumeEnabled: boolean,
+  verificationBaseFee: number | null
+): ReadonlySet<string> {
+  if (!autoConsumeEnabled) return NO_NOTE_IDS;
+  const judged = notes.every(note => note.fromCache) ? notes : notes.filter(note => !note.fromCache);
+  return new Set(nativeBatchWorthClaiming(judged, nativeFaucetId, verificationBaseFee).map(note => note.id));
+}
+
+/**
+ * The ids of the listed notes whose last claim failed (`useFailedNoteClaims`), for `excludeAutoManagedNotes`. The set
+ * keeps its identity while the failures stay the same.
+ */
+export function useFailedClaimNoteIds(
+  accountId: string | undefined,
+  notes: readonly Pick<ConsumableNote, 'id'>[] | undefined
+): ReadonlySet<string> {
+  const noteIds = useMemo(() => (notes ?? []).map(note => note.id), [notes]);
+  const failed = useFailedNoteClaims(accountId, noteIds);
+  return useMemo(() => (failed.size === 0 ? NO_NOTE_IDS : new Set(failed.keys())), [failed]);
 }
 
 /**
  * `useClaimableNotes` minus the notes the wallet auto-consumes. This is the list for
  * attention surfaces: the home "You have transfers to accept" card, the received-note
- * notification, the unclaimed red dots. The Activity tab's Pending list deliberately keeps
+ * notification, the unclaimed red dots. An auto-consumed note whose last claim failed is
+ * kept, so these surfaces show it. The Activity tab's Pending list deliberately keeps
  * reading the full list: an auto-consume that keeps failing (a spent note resurrected
  * by recovery, #742) must stay visible and retriable. The notification also reads
  * `allNotes`, to record every listed note as seen, and `isFallback`, so it never takes
  * the persisted list for what exists at load.
  */
+type PeerSwapPaybackNoteShape = { peerSwapPayback?: boolean; receivedAt?: number };
+
+/**
+ * Tracks the Unix second used to evaluate peer swap payback holds across `notes`.
+ * Refreshes only when `notes` changes or the soonest hold deadline expires, so an
+ * unrelated re-render after expiry cannot cancel the deadline timer before it wakes.
+ */
+export function usePeerSwapPaybackNowSec(notes: readonly PeerSwapPaybackNoteShape[] | undefined): number {
+  const [snapshot, setSnapshot] = useState(() => ({
+    notes,
+    nowSec: Math.floor(Date.now() / 1000),
+    tick: 0
+  }));
+  const nextSoonest = soonestPeerSwapPaybackHoldMs(notes, snapshot.nowSec);
+  const tick = useDeadlineExpiredTick(nextSoonest);
+  const notesMayHaveHold =
+    snapshot.notes !== notes &&
+    (nextSoonest !== null || soonestPeerSwapPaybackHoldMs(snapshot.notes, snapshot.nowSec) !== null);
+  if (notesMayHaveHold || snapshot.tick !== tick) {
+    const next = { notes, nowSec: Math.floor(Date.now() / 1000), tick };
+    setSnapshot(next);
+    return next.nowSec;
+  }
+  return snapshot.nowSec;
+}
+
 export function useManuallyClaimableNotes(publicAddress: string, enabled: boolean = true) {
   const { data: allNotes, isFallback } = useClaimableNotes(publicAddress, enabled);
   const nativeFaucetId = useNativeFeeFaucetId();
   const claimFloorBaseFee = useClaimFloorBaseFee();
   const autoConsumeEnabled = isAutoConsumeEnabled();
+  const peerHoldNowSec = usePeerSwapPaybackNowSec(allNotes);
 
-  const data = useMemo(
-    () => excludeAutoManagedNotes(allNotes, nativeFaucetId, autoConsumeEnabled, claimFloorBaseFee),
-    [allNotes, nativeFaucetId, autoConsumeEnabled, claimFloorBaseFee]
+  const announcedNotes = useMemo(
+    () => allNotes?.filter(note => !isHeldBackPeerSwapPayback(note, peerHoldNowSec)),
+    [allNotes, peerHoldNowSec]
   );
 
-  return { data, allNotes, isFallback };
+  const failedNoteIds = useFailedClaimNoteIds(enabled ? publicAddress : undefined, allNotes);
+
+  const data = useMemo(
+    () =>
+      excludeAutoManagedNotes(
+        announcedNotes,
+        nativeFaucetId,
+        autoConsumeEnabled,
+        claimFloorBaseFee,
+        failedNoteIds,
+        peerHoldNowSec
+      ),
+    [announcedNotes, nativeFaucetId, autoConsumeEnabled, claimFloorBaseFee, failedNoteIds, peerHoldNowSec]
+  );
+
+  return { data, allNotes: announcedNotes, isFallback };
 }

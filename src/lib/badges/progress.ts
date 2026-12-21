@@ -1,8 +1,16 @@
+import { signalBadgesChanged } from 'lib/backup/adopt-signal';
 import { isStored } from 'lib/miden/back/safe-storage';
 import { fetchFromStorage, inStorageTurn, putToStorage } from 'lib/miden/front/storage';
 
 import { ISSUABLE_BADGES } from './evidence';
-import { BADGE_SEEN_STORAGE_KEY, BADGE_STORAGE_KEY, readEarnedBadges, type BadgeId } from './types';
+import {
+  BADGE_SEEN_STORAGE_KEY,
+  BADGE_STORAGE_KEY,
+  hasAnyBadgeWitness,
+  readEarnedBadges,
+  type BadgeId,
+  type BadgeWitness
+} from './types';
 
 /** The same wallet-wide Mainnet scope as awards; an absent baseline means legacy progress, not unread. */
 export function hasUnreadBadges(awards: unknown, seen: unknown): boolean {
@@ -17,18 +25,41 @@ export function hasUnreadBadges(awards: unknown, seen: unknown): boolean {
 const walletStillStored = () => isStored('vault_check');
 
 /** Share the award lock with acknowledgements so another page cannot overwrite a newer seen set. */
-export async function mergeBadgeAwards(additions: readonly BadgeId[], current: () => boolean): Promise<void> {
-  await inStorageTurn(BADGE_STORAGE_KEY, async () => {
+export async function mergeBadgeAwards(
+  additions: readonly BadgeId[],
+  current: () => boolean,
+  witnesses?: Partial<Record<BadgeId, BadgeWitness>>
+): Promise<boolean> {
+  const hasWitness = hasAnyBadgeWitness(witnesses);
+  if (hasWitness) {
+    if (!current()) return false;
+    // Persist Vault witnesses before acquiring BADGE_STORAGE_KEY because refreshBackup takes that turn too.
+    const outcome = await signalBadgesChanged(witnesses);
+    if (outcome === null || outcome === 'locked' || outcome === 'failed' || !current()) {
+      return false;
+    }
+  }
+  let awardChanged = false;
+  const committed = await inStorageTurn(BADGE_STORAGE_KEY, async () => {
     const stored = readEarnedBadges(await fetchFromStorage(BADGE_STORAGE_KEY));
-    if (!current()) return;
+    if (!current()) return false;
     const merged = readEarnedBadges([...stored, ...additions]);
-    if (merged.length === stored.length) return;
-    const seen = await fetchFromStorage(BADGE_SEEN_STORAGE_KEY);
-    if (!(await walletStillStored()) || !current()) return;
-    // Seed only the pre-existing awards: this first new award, and later ones, remain unread.
-    if (!Array.isArray(seen)) await putToStorage(BADGE_SEEN_STORAGE_KEY, stored);
-    if (current()) await putToStorage(BADGE_STORAGE_KEY, merged);
+    if (merged.length === stored.length && !hasWitness) return true;
+    const seen = merged.length !== stored.length ? await fetchFromStorage(BADGE_SEEN_STORAGE_KEY) : undefined;
+    if (!(await walletStillStored()) || !current()) return false;
+    if (merged.length !== stored.length) {
+      // Seed only the pre-existing awards: this first new award, and later ones, remain unread.
+      if (!Array.isArray(seen)) await putToStorage(BADGE_SEEN_STORAGE_KEY, stored);
+      if (!current()) return false;
+      await putToStorage(BADGE_STORAGE_KEY, merged);
+      awardChanged = true;
+    }
+    return true;
   });
+  if (committed && (awardChanged || hasWitness)) {
+    signalBadgesChanged();
+  }
+  return committed;
 }
 
 /** Acknowledge the rendered snapshot only; an award arriving while this queues must still be viewed. */
@@ -36,6 +67,7 @@ export async function markBadgesViewed(
   visible: readonly BadgeId[],
   current: () => boolean = () => true
 ): Promise<void> {
+  let wroteSeen = false;
   await inStorageTurn(BADGE_STORAGE_KEY, async () => {
     const stored = readEarnedBadges(await fetchFromStorage(BADGE_STORAGE_KEY));
     const rawSeen = await fetchFromStorage(BADGE_SEEN_STORAGE_KEY);
@@ -46,5 +78,9 @@ export async function markBadgesViewed(
     if (Array.isArray(rawSeen) && merged.length === seen.length) return;
     if (!(await walletStillStored()) || !current()) return;
     await putToStorage(BADGE_SEEN_STORAGE_KEY, merged);
+    wroteSeen = true;
   });
+  if (wroteSeen) {
+    signalBadgesChanged();
+  }
 }

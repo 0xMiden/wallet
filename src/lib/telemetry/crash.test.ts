@@ -16,7 +16,9 @@ import {
   stopCrashReporting
 } from './crash';
 import { annotateCrash } from './crash-diagnostics';
+import { annotateProofFreshnessUnknown, annotateStaleProof } from './proof-freshness-diagnostics';
 import { observeProposalCreateRejection } from './proposal-create-diagnostics';
+import { annotatePurchaseBuild } from './purchase-build-diagnostics';
 import { REDACTED } from './redact';
 import { __resetRelayDiagnosticsForTest } from './relay-diagnostics';
 import { annotateTransactionExecution } from './transaction-execution-diagnostics';
@@ -1204,6 +1206,33 @@ it('restores only root producer evidence after SDK and native-style enrichment b
   expect(wire).not.toContain('reapStartRelation');
 });
 
+it.each([
+  ['current service load', 'service_load', 'client_acquire', 'client_acquire'],
+  ['an unrelated step', 'service_select', 'sdk_load', undefined],
+  ['an unlisted value', 'service_load', ADDRESS, undefined]
+])('keeps only an allowed service-load phase at the wire boundary for %s', async (_case, step, phase, expected) => {
+  initCrashReporting();
+  const error = new Error(`load failed for ${ADDRESS} at 1234.5678`);
+  annotateCrash(error, { proposalStep: step, proposalServiceLoadPhase: phase });
+  reportTransactionFailure({ type: 'consume', stage: 'creating-proposal', error });
+  await flushMicrotasks();
+  expect(captured).toHaveLength(1);
+  const event: Record<string, unknown> = {};
+  for (const forged of [ADDRESS, 'sdk_load']) {
+    event.extra = { walletDiagnostics: { proposalServiceLoadPhase: forged, raw: ADDRESS } };
+    scrubEvent(event, { originalException: captured[0] });
+    expect(event.extra).toEqual({
+      walletDiagnostics: expect.objectContaining({ proposalStep: step })
+    });
+    const wire = JSON.stringify(event);
+    const without = wire.replace(/,"proposalServiceLoadPhase":"[^"]*"/, '');
+    expect(wire.match(/"proposalServiceLoadPhase":"([^"]*)"/)?.[1]).toBe(expected);
+    expect(new TextEncoder().encode(wire).length - new TextEncoder().encode(without).length).toBeLessThanOrEqual(192);
+    expect(wire).not.toContain(ADDRESS);
+    expect(wire).not.toContain('1234.5678');
+  }
+});
+
 it('retains the current UI producer root through both final scrubs without enrichment injection', async () => {
   _resetUserVisibleErrorLimitsForTest();
   initCrashReporting();
@@ -1235,6 +1264,31 @@ it('retains the current UI producer root through both final scrubs without enric
   expect(wire).not.toContain('grpc_unknown');
   expect(wire).not.toContain('recipientValidationStage');
   expect(wire).not.toContain(ADDRESS);
+});
+
+it('keeps only the observed Guardian outage reason after both final scrubs', async () => {
+  _resetUserVisibleErrorLimitsForTest();
+  initCrashReporting();
+  Reflect.apply(reportUserVisibleError, undefined, [
+    'connectivityGuardianBody',
+    'inline',
+    { kind: 'guardian_outage', guardianOutageReason: 'consecutive_unreachable' }
+  ]);
+  await flushMicrotasks();
+  expect(captured).toHaveLength(1);
+  const event: Record<string, unknown> = {};
+  const originalException = captured[0];
+  for (const guardianOutageReason of ['request_timeout_fuse', 'private failure from https://private.example/rpc']) {
+    event.extra = { walletDiagnostics: { guardianOutageReason, accountId: ADDRESS } };
+    scrubEvent(event, { originalException });
+    expect(event.extra).toEqual({
+      walletDiagnostics: expect.objectContaining({ guardianOutageReason: 'consecutive_unreachable' })
+    });
+    const wire = JSON.stringify(event);
+    expect(wire).not.toContain(guardianOutageReason);
+    expect(wire).not.toContain(ADDRESS);
+    expect(wire).not.toContain('accountId');
+  }
 });
 
 it.each(['off', 'not-configured', 'not-deployed', 'service-down'] as const)(
@@ -1349,7 +1403,7 @@ it.each(['root', 'cause', 'mismatch'])(
       scenario === 'cause' ? cause : error,
       scenario === 'mismatch' ? 'invalidAmount' : 'usdcxBurnFeeUnavailable',
       'field',
-      { kind: 'burn_fee', burnFeeFailure: 'dry_run_failed' }
+      { kind: 'burn_fee', burnFeeFailure: 'dry_run_interrupted' }
     );
     captureCrash(error);
     await flushMicrotasks();
@@ -1359,12 +1413,12 @@ it.each(['root', 'cause', 'mismatch'])(
       event.extra = { walletDiagnostics: { burnFeeFailure, raw: ADDRESS } };
       scrubEvent(event, { originalException: captured[0] });
       const wire = JSON.stringify(event);
-      const expectedFields = scenario === 'root' ? { burnFeeFailure: 'dry_run_failed' } : {};
+      const expectedFields = scenario === 'root' ? { burnFeeFailure: 'dry_run_interrupted' } : {};
       expect(event.extra).toEqual({ walletDiagnostics: expect.objectContaining(expectedFields) });
       expect(wire.includes('burnFeeFailure')).toBe(scenario === 'root');
-      const expected = scenario === 'root' ? '"burnFeeFailure":"dry_run_failed"' : null;
+      const expected = scenario === 'root' ? '"burnFeeFailure":"dry_run_interrupted"' : null;
       expect(wire.match(/"burnFeeFailure":"[^"]*"/)?.[0] ?? null).toBe(expected);
-      const without = wire.replace(/,"burnFeeFailure":"dry_run_failed"/, '');
+      const without = wire.replace(/,"burnFeeFailure":"dry_run_interrupted"/, '');
       expect(new TextEncoder().encode(wire).length - new TextEncoder().encode(without).length).toBeLessThanOrEqual(192);
       for (const privateValue of [ADDRESS, '1234.5678', 'private-canary', 'request_failed']) {
         expect(wire).not.toContain(privateValue);
@@ -1372,3 +1426,186 @@ it.each(['root', 'cause', 'mismatch'])(
     }
   }
 );
+
+it('emits only the fixed purchaseBuildReason and redacts note IDs, hex, and amounts at the wire boundary', async () => {
+  initCrashReporting();
+  const noteId = '0x' + 'ab'.repeat(32);
+  const sellerHex = '0x' + 'cd'.repeat(16);
+  const amount = '987654321012345';
+  const error = new Error(
+    `Offscreen call 'buildPswapConsumeRequest' failed: GameCoin sale note ${noteId} from ${sellerHex} (${ADDRESS}) refused payment ${amount}`
+  );
+  annotatePurchaseBuild(error, { purchaseBuildReason: 'payment_refused' });
+  annotateCrash(error, { proposalStep: 'purchase_build' });
+  reportTransactionFailure({
+    type: 'consume',
+    stage: 'creating-proposal',
+    entryPoint: 'arcade_gc_purchase',
+    error
+  });
+  await flushMicrotasks();
+  expect(captured).toHaveLength(1);
+  const reportable = captured[0] as Error;
+  const event: Record<string, unknown> = {
+    exception: {
+      values: [{ type: reportable.name, value: reportable.message }]
+    },
+    extra: {
+      walletDiagnostics: {
+        purchaseBuildReason: `forged-${noteId}`,
+        raw: amount
+      }
+    }
+  };
+  scrubEvent(event, { originalException: reportable });
+  expect(event.extra).toEqual({
+    walletDiagnostics: expect.objectContaining({
+      proposalStep: 'purchase_build',
+      purchaseBuildReason: 'payment_refused'
+    })
+  });
+  const wire = JSON.stringify(event);
+  expect(wire).toContain('"purchaseBuildReason":"payment_refused"');
+  for (const sensitive of [noteId, sellerHex, ADDRESS, amount, 'forged-']) {
+    expect(wire).not.toContain(sensitive);
+  }
+});
+
+it('emits only closed proof_freshness_unknown and stale_proof diagnostics and redacts raw text at the wire boundary', async () => {
+  initCrashReporting();
+  const rawTipSecret = '0x' + 'ef'.repeat(32);
+  const unknownError = new Error(`Could not establish proof freshness: ${rawTipSecret} from ${ADDRESS}`);
+  annotateProofFreshnessUnknown(unknownError, {
+    proofFreshnessReason: 'rejected',
+    proofFreshnessPhase: 'after_gate',
+    proofFreshnessAttempts: '2',
+    proofFreshnessErrorClass: 'unsettled_read_cap'
+  });
+  reportTransactionFailure({
+    type: 'consume',
+    stage: 'sending',
+    entryPoint: 'auto_consume',
+    reason: 'proof_freshness_unknown',
+    error: unknownError
+  });
+
+  const staleError = new Error(`stale proof ${rawTipSecret} ${ADDRESS}`);
+  annotateStaleProof(staleError, {
+    staleProofReason: 'retract_failed',
+    staleProofPhase: 'after_gate',
+    staleProofReexecutions: '1',
+    staleProofPace: 'over_48s'
+  });
+  reportTransactionFailure({
+    type: 'consume',
+    stage: 'sending',
+    entryPoint: 'auto_consume',
+    reason: 'stale_proof',
+    error: staleError
+  });
+
+  await flushMicrotasks();
+  expect(captured).toHaveLength(2);
+
+  const unknownEvent: Record<string, unknown> = {
+    exception: { values: [{ type: (captured[0] as Error).name, value: (captured[0] as Error).message }] },
+    extra: {
+      walletDiagnostics: {
+        proofFreshnessErrorClass: `forged-${rawTipSecret}`,
+        raw: ADDRESS
+      }
+    }
+  };
+  scrubEvent(unknownEvent, { originalException: captured[0] });
+  expect(unknownEvent.extra).toEqual({
+    walletDiagnostics: expect.objectContaining({
+      proofFreshnessReason: 'rejected',
+      proofFreshnessPhase: 'after_gate',
+      proofFreshnessAttempts: '2',
+      proofFreshnessErrorClass: 'unsettled_read_cap'
+    })
+  });
+  const unknownWire = JSON.stringify(unknownEvent);
+  expect(unknownWire).not.toContain(rawTipSecret);
+  expect(unknownWire).not.toContain(ADDRESS);
+  expect(unknownWire).not.toContain('forged-');
+
+  const staleEvent: Record<string, unknown> = {
+    exception: { values: [{ type: (captured[1] as Error).name, value: (captured[1] as Error).message }] },
+    extra: {
+      walletDiagnostics: {
+        staleProofReason: `forged-${rawTipSecret}`,
+        raw: ADDRESS
+      }
+    }
+  };
+  scrubEvent(staleEvent, { originalException: captured[1] });
+  expect(staleEvent.extra).toEqual({
+    walletDiagnostics: expect.objectContaining({
+      staleProofReason: 'retract_failed',
+      staleProofPhase: 'after_gate',
+      staleProofReexecutions: '1',
+      staleProofPace: 'over_48s'
+    })
+  });
+  const staleWire = JSON.stringify(staleEvent);
+  expect(staleWire).not.toContain(rawTipSecret);
+  expect(staleWire).not.toContain(ADDRESS);
+  expect(staleWire).not.toContain('forged-');
+});
+
+it('emits closed state-conflict, preflight-sync, and tx_guardian subtype fields at the wire boundary', async () => {
+  initCrashReporting();
+  const rawSecret = '0x' + 'ab'.repeat(32);
+  reportTransactionFailure({
+    type: 'replace-hot-key',
+    stage: 'submitting',
+    concurrentActiveTx: 'same_note',
+    recentStateConflict: 'same_account',
+    error: new Error(
+      `failed to submit proven transaction: grpc request failed for submit_proven_transaction: invalid request parameters (transaction conflicts with current state: initial account commitment ${rawSecret} does not match the current commitment ${rawSecret} for account ${ADDRESS})`
+    )
+  });
+  reportTransactionFailure({
+    type: 'switch-guardian',
+    stage: 'syncing',
+    reason: 'queued_expired',
+    lastDeferral: 'preflight_sync_failed',
+    preflightSync: 'threw',
+    preflightSyncErrorClass: 'timeout'
+  });
+  await flushMicrotasks();
+  expect(captured).toHaveLength(2);
+
+  const conflictEvent: Record<string, unknown> = {
+    exception: { values: [{ type: (captured[0] as Error).name, value: (captured[0] as Error).message }] },
+    extra: { walletDiagnostics: { stateConflictKind: `forged-${rawSecret}` } }
+  };
+  scrubEvent(conflictEvent, { originalException: captured[0] });
+  expect(conflictEvent.extra).toEqual({
+    walletDiagnostics: expect.objectContaining({
+      stateConflictKind: 'account_state',
+      concurrentActiveTx: 'same_note',
+      recentStateConflict: 'same_account',
+      securityChange: 'replace-hot-key'
+    })
+  });
+  const conflictWire = JSON.stringify(conflictEvent);
+  expect(conflictWire).not.toContain(rawSecret);
+  expect(conflictWire).not.toContain(ADDRESS);
+  expect(conflictWire).not.toContain('forged-');
+
+  const syncEvent: Record<string, unknown> = {
+    exception: { values: [{ type: (captured[1] as Error).name, value: (captured[1] as Error).message }] },
+    extra: { walletDiagnostics: { preflightSyncErrorClass: `forged-${rawSecret}` } }
+  };
+  scrubEvent(syncEvent, { originalException: captured[1] });
+  expect(syncEvent.extra).toEqual({
+    walletDiagnostics: expect.objectContaining({
+      preflightSync: 'threw',
+      preflightSyncErrorClass: 'timeout',
+      securityChange: 'switch-guardian'
+    })
+  });
+  expect(JSON.stringify(syncEvent)).not.toContain('forged-');
+});

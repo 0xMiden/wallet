@@ -83,6 +83,14 @@ const msg = (bundle: Record<string, Entry>, key: string): string => {
 };
 
 describe('runtime locale bundles (the files src/i18n.ts actually renders from)', () => {
+  it.each(ALL_LOCALES)('labels the alert details action consistently in %s', locale => {
+    const flat = loadFlat(locale);
+    const messages = loadMessages(locale);
+    expect(flat.alertsActionReview).toBe(flat.viewDetails);
+    expect(msg(messages, 'alertsActionReview')).toBe(msg(messages, 'viewDetails'));
+    expect(messages.alertsActionReview?.englishSource).toBe('View Details');
+  });
+
   it('keeps the ordinary Japanese amount label translated', () => {
     expect(loadFlat('ja').amount).toBe('金額');
   });
@@ -200,6 +208,12 @@ describe('runtime locale bundles (the files src/i18n.ts actually renders from)',
 
   it('renders the Turkish "Open" action of the open-link prompt as Aç in the bundle the UI reads', () => {
     expect(loadFlat('tr').openLinkAction).toBe('Aç');
+  });
+
+  it('names the Turkish private-key prompt as a reveal', () => {
+    expect(loadFlat('tr').authReasonRevealPrivateKey).toBe('Özel anahtarınızı ifşa edin');
+    expect(msg(loadMessages('tr'), 'authReasonRevealPrivateKey')).toBe('Özel anahtarınızı ifşa edin');
+    expect(enSource['authReasonRevealPrivateKey']).toBe('Reveal your private key');
   });
 
   it('renders the Japanese "Continue" action as 続ける, not 続きを読む (read more), in the bundle the UI reads', () => {
@@ -382,4 +396,48 @@ it('preserves absence and technical meaning in transaction note translations', (
     expect(entry?.placeholders).toEqual(en[key]?.placeholders);
   }
   expect(loadFlat('pt').noOutputNotes).not.toBe(loadFlat('pt').transactionOutputNotes);
+});
+
+it('says tokens without price history were left out of the performance figures', () => {
+  const notes = [
+    { locale: 'es', expected: 'Sin historial de precios, excluido: $symbols$' },
+    { locale: 'fr', expected: 'Pas d’historique des cours, omis : $symbols$' },
+    { locale: 'pt', expected: 'Sem histórico de preços, omitido: $symbols$' },
+    { locale: 'ru', expected: 'Нет истории цен, не учтено: $symbols$' },
+    { locale: 'uk', expected: 'Немає історії цін, не враховано: $symbols$' }
+  ];
+  for (const { locale, expected } of notes) {
+    expect(loadFlat(locale).commandAiPerformanceNoteNoHistory).toBe(expected);
+    const entry = loadMessages(locale).commandAiPerformanceNoteNoHistory;
+    expect(entry?.message).toBe(expected);
+    expect(entry?.englishSource).toBe(enSource.commandAiPerformanceNoteNoHistory);
+  }
+});
+
+describe('exact-case placeholder parity across messages.json and flat runtime bundles', () => {
+  const extractPlaceholders = (text: string): string[] =>
+    [...text.matchAll(/\$([A-Za-z0-9_]+)\$/g)].map(match => match[1]!).sort();
+
+  it.each(ALL_LOCALES)('%s keeps exact-case $placeholder$ tokens matching en.json', locale => {
+    const mismatches: string[] = [];
+    for (const [key, entry] of Object.entries(loadMessages(locale))) {
+      const english = enSource[key];
+      if (!english) continue;
+      const expected = extractPlaceholders(english);
+      const actual = extractPlaceholders(entry.message);
+      if (actual.join(',') !== expected.join(',')) {
+        mismatches.push(`${locale}/messages.json:${key} got=[${actual.join(',')}] want=[${expected.join(',')}]`);
+      }
+    }
+    for (const [key, text] of Object.entries(loadFlat(locale))) {
+      const english = enSource[key];
+      if (!english) continue;
+      const expected = extractPlaceholders(english);
+      const actual = extractPlaceholders(text);
+      if (actual.join(',') !== expected.join(',')) {
+        mismatches.push(`${locale}/${locale}.json:${key} got=[${actual.join(',')}] want=[${expected.join(',')}]`);
+      }
+    }
+    expect(mismatches).toEqual([]);
+  });
 });

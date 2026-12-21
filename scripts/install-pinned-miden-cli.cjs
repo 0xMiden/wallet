@@ -101,32 +101,91 @@ function validPreparedBinary(pkg, root) {
   }
 }
 
+function attestedRelease(pkg, platform = process.platform, arch = process.arch) {
+  const { git, client, protocol } = pinIdentity(pkg);
+  // Each tag's locked release build pins the same client and Miden kernel.
+  const pinnedTuple =
+    (git.rev === '502b7b79fa87a486121b86e2101aafe5e05cd02d' && client === '0.18.2' && protocol === '0.18.0') ||
+    (git.rev === 'fcbfca7408ecc21e883e3931cb8bc4686fea0ac6' && client === '0.19.0' && protocol === '0.19.0');
+  if (platform === 'darwin' && arch === 'arm64' && git.url === 'https://github.com/0xMiden/rust-sdk' && pinnedTuple) {
+    return 'miden-client-aarch64-apple-darwin';
+  }
+}
+
+function tryAttestedRelease(pkg, binary, root) {
+  const name = attestedRelease(pkg);
+  if (!name || process.env.GITHUB_ACTIONS !== 'true') return false;
+  const pin = pinIdentity(pkg);
+  const tag = `v${pin.client}`;
+  fs.mkdirSync(path.dirname(binary), { recursive: true });
+  const temp = fs.mkdtempSync(path.join(root, 'release-'));
+  const asset = path.join(temp, name);
+  try {
+    const url = `${pin.git.url}/releases/download/${tag}/${name}`;
+    execFileSync('curl', ['--fail', '--location', '--max-time', '75', '--output', asset, url], {
+      stdio: 'inherit',
+      timeout: 80_000
+    });
+    execFileSync(
+      'gh',
+      [
+        'attestation',
+        'verify',
+        asset,
+        '--repo',
+        '0xMiden/rust-sdk',
+        '--signer-workflow',
+        '0xMiden/rust-sdk/.github/workflows/publish-crates-release.yml',
+        '--source-ref',
+        `refs/tags/${tag}`,
+        '--source-digest',
+        pin.git.rev,
+        '--deny-self-hosted-runners'
+      ],
+      { stdio: 'inherit', timeout: 45_000 }
+    );
+    fs.chmodSync(asset, 0o755);
+    const version = execFileSync(asset, ['--version'], { encoding: 'utf8', timeout: 15_000 }).trim();
+    if (version !== `miden-client ${pin.client}`) throw new Error('Unexpected CLI version');
+    fs.renameSync(asset, binary);
+    console.log(`Installed attested miden-client CLI from ${tag}.`);
+    return true;
+  } catch {
+    console.warn(`Could not use the attested miden-client CLI from ${tag}; building the pinned source.`);
+    return false;
+  } finally {
+    fs.rmSync(temp, { recursive: true, force: true });
+  }
+}
+
 function install(pkg, root = path.join(os.homedir(), '.cache', 'miden-cli', fingerprint(pkg))) {
   const pin = pinIdentity(pkg);
   const identity = fingerprint(pkg);
   const binary = path.join(root, 'bin', 'miden-client');
   const stampPath = path.join(root, 'prepared-cli.json');
   if (validPreparedBinary(pkg, root)) return binary;
-  const source = fs.mkdtempSync(path.join(os.tmpdir(), 'miden-cli-source-'));
-  try {
-    execFileSync('git', ['clone', '--no-checkout', pin.git.url, source], { stdio: 'inherit', timeout: 180_000 });
-    execFileSync('git', ['checkout', '--detach', pin.git.rev], { cwd: source, stdio: 'inherit' });
-    prepareSource(source, pkg);
-    execFileSync(
-      'cargo',
-      ['install', '--path', 'bin/miden-cli', '--bin', 'miden-client', '--locked', '--root', root, '--force'],
-      {
-        cwd: source,
-        stdio: 'inherit',
-        timeout: 1_800_000
-      }
-    );
-    const binaryHash = createHash('sha256').update(fs.readFileSync(binary)).digest('hex');
-    fs.writeFileSync(stampPath, JSON.stringify({ identity, binaryHash, pin }, null, 2));
-    return binary;
-  } finally {
-    fs.rmSync(source, { recursive: true, force: true });
+  if (!tryAttestedRelease(pkg, binary, root)) {
+    const source = fs.mkdtempSync(path.join(os.tmpdir(), 'miden-cli-source-'));
+    try {
+      execFileSync('git', ['clone', '--no-checkout', pin.git.url, source], { stdio: 'inherit', timeout: 180_000 });
+      execFileSync('git', ['checkout', '--detach', pin.git.rev], { cwd: source, stdio: 'inherit' });
+      prepareSource(source, pkg);
+      execFileSync(
+        'cargo',
+        ['install', '--path', 'bin/miden-cli', '--bin', 'miden-client', '--locked', '--root', root, '--force'],
+        {
+          cwd: source,
+          stdio: 'inherit',
+          timeout: 1_800_000
+        }
+      );
+    } finally {
+      fs.rmSync(source, { recursive: true, force: true });
+    }
   }
+  const binaryHash = createHash('sha256').update(fs.readFileSync(binary)).digest('hex');
+  fs.writeFileSync(stampPath, JSON.stringify({ identity, binaryHash, pin }, null, 2));
+  return binary;
 }
 
 module.exports = {
@@ -137,6 +196,7 @@ module.exports = {
   fingerprint,
   prepareSource,
   validPreparedBinary,
+  attestedRelease,
   install
 };
 if (require.main === module) {

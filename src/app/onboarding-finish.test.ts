@@ -8,10 +8,12 @@ import {
   ONBOARDING_FINISH_BUDGET_MS,
   OnboardingFinishMark,
   armHeldOnboardingMark,
+  clearOnboardingPasskeyPassword,
   isOnboardingFinishing,
   markOnboardingFinishing,
   navigateOnFromOnboarding,
   subscribeOnboardingFinishing,
+  takeOnboardingPasskeyPassword,
   useOnboardingFinishing
 } from './onboarding-finish';
 
@@ -167,5 +169,38 @@ describe('navigateOnFromOnboarding', () => {
       window.history.replaceState(null, '', '/');
       Reflect.set(globalThis, 'IS_REACT_ACT_ENVIRONMENT', actEnvironment);
     }
+  });
+});
+
+describe('onboarding passkey password handoff', () => {
+  afterEach(() => {
+    clearOnboardingPasskeyPassword();
+    jest.useRealTimers();
+    window.history.replaceState(null, '', '/');
+  });
+
+  it('hands off the consent flow password once without adding it to browser history', () => {
+    const password = 'fixture wallet password';
+    navigateOnFromOnboarding('/help-improve-wallet', password);
+
+    expect(window.location.href).not.toContain(encodeURIComponent(password));
+    expect(JSON.stringify(window.history.state ?? null)).not.toContain(password);
+    expect(takeOnboardingPasskeyPassword()).toBe(password);
+    expect(takeOnboardingPasskeyPassword()).toBeUndefined();
+  });
+
+  it('clears a staged password at pagehide', () => {
+    navigateOnFromOnboarding('/finish-side-panel', 'fixture wallet password');
+    window.dispatchEvent(new Event('pagehide'));
+
+    expect(takeOnboardingPasskeyPassword()).toBeUndefined();
+  });
+
+  it('refuses an expired handoff even when the cleanup timer is delayed', () => {
+    jest.useFakeTimers();
+    navigateOnFromOnboarding('/finish-side-panel', 'fixture wallet password');
+    jest.setSystemTime(Date.now() + 3 * 60_000);
+
+    expect(takeOnboardingPasskeyPassword()).toBeUndefined();
   });
 });

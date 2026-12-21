@@ -677,68 +677,72 @@ describe('connect payload', () => {
   });
 
   it('declines the connection with confirmed=false', async () => {
+    jest.useFakeTimers();
     ctx.confirmDAppPermission.mockResolvedValue(undefined);
     setPayload(connectPayload());
-    render(<ConfirmPage />);
+    try {
+      render(<ConfirmPage />);
+      await act(async () => fireEvent.click(screen.getByText('deny')));
 
-    await act(async () => {
-      fireEvent.click(screen.getByText('deny'));
-    });
-
-    await waitFor(() =>
       expect(ctx.confirmDAppPermission).toHaveBeenCalledWith('req-1', false, ACCOUNT.publicKey, UPON_REQUEST, [
         'balance'
-      ])
-    );
-  });
-
-  it('surfaces an error thrown by onConfirm through the error notice', async () => {
-    ctx.confirmDAppPermission.mockRejectedValue(new Error('network boom'));
-    setPayload(connectPayload());
-    render(<ConfirmPage />);
-
-    await act(async () => {
-      fireEvent.click(screen.getByTestId(ConfirmPageSelectors.ConnectAction_ConnectButton));
-    });
-
-    await waitFor(() => expect(screen.getByText(/^network boom\./)).toBeInTheDocument());
-    await act(async () => {
-      await new Promise(resolve => setTimeout(resolve, 1050));
-    });
-    expect(userVisibleErrors.reportUserVisibleError).toHaveBeenCalledWith('raw_confirm_approval_failed', 'notice');
-  });
-
-  it('keeps one report for the real approval error notice across parent rerenders', async () => {
-    jest.useFakeTimers();
-    ctx.confirmDAppPermission.mockRejectedValueOnce(new Error('private approval detail'));
-    setPayload(connectPayload());
-    const { rerender } = render(<ConfirmPage />);
-
-    try {
-      await act(async () => {
-        fireEvent.click(screen.getByTestId(ConfirmPageSelectors.ConnectAction_ConnectButton));
-      });
-      await act(async () => {
-        jest.advanceTimersByTime(300);
-      });
-      expect(within(screen.getByTestId('connect-error')).getByText(/^private approval detail\./)).toBeInTheDocument();
-      expect(screen.getByTestId('connect-error')).toHaveAttribute('role', 'alert');
-      act(() => jest.advanceTimersByTime(999));
+      ]);
+      act(() => jest.advanceTimersByTime(1300));
+      expect(screen.queryByTestId('connect-error')).not.toBeInTheDocument();
       expect(userVisibleErrors.reportUserVisibleError).not.toHaveBeenCalled();
-      act(() => jest.advanceTimersByTime(1));
-      expect(jest.mocked(userVisibleErrors.reportUserVisibleError).mock.calls).toEqual([
-        ['raw_confirm_approval_failed', 'notice']
-      ]);
-
-      rerender(<ConfirmPage />);
-      act(() => jest.advanceTimersByTime(5000));
-      expect(jest.mocked(userVisibleErrors.reportUserVisibleError).mock.calls).toEqual([
-        ['raw_confirm_approval_failed', 'notice']
-      ]);
     } finally {
       jest.useRealTimers();
     }
   });
+
+  it.each(['approve', 'decline', 'automatic_reconnect'] as const)(
+    'reports only the closed confirmation origin %s',
+    async origin => {
+      jest.useFakeTimers();
+      const canary = 'synthetic confirmation failure details';
+      ctx.confirmDAppPermission.mockRejectedValueOnce(new Error(canary));
+      setPayload(connectPayload({ existingPermission: origin === 'automatic_reconnect' }));
+
+      try {
+        const { rerender } = render(<ConfirmPage />);
+        await act(async () => {
+          if (origin === 'approve')
+            fireEvent.click(screen.getByTestId(ConfirmPageSelectors.ConnectAction_ConnectButton));
+          if (origin === 'decline') fireEvent.click(screen.getByText('deny'));
+        });
+        expect(ctx.confirmDAppPermission).toHaveBeenCalledTimes(1);
+        expect(ctx.confirmDAppPermission).toHaveBeenCalledWith(
+          'req-1',
+          origin !== 'decline',
+          ACCOUNT.publicKey,
+          UPON_REQUEST,
+          ['balance']
+        );
+        await act(async () => {
+          jest.advanceTimersByTime(300);
+        });
+        const notice = screen.getByTestId('connect-error');
+        expect(notice).toHaveTextContent(canary);
+        expect(notice).toHaveAttribute('role', 'alert');
+        act(() => jest.advanceTimersByTime(999));
+        expect(userVisibleErrors.reportUserVisibleError).not.toHaveBeenCalled();
+        act(() => jest.advanceTimersByTime(1));
+        expect(jest.mocked(userVisibleErrors.reportUserVisibleError).mock.calls).toEqual([
+          [
+            'raw_confirm_approval_failed',
+            'notice',
+            { kind: 'confirm_approval_failure', confirmApprovalFailureOrigin: origin }
+          ]
+        ]);
+
+        rerender(<ConfirmPage />);
+        act(() => jest.advanceTimersByTime(5000));
+        expect(userVisibleErrors.reportUserVisibleError).toHaveBeenCalledTimes(1);
+      } finally {
+        jest.useRealTimers();
+      }
+    }
+  );
 
   it('falls back to the generic error message when the thrown error has none', async () => {
     ctx.confirmDAppPermission.mockRejectedValue({});
@@ -1428,6 +1432,180 @@ describe('loginSign payload', () => {
     });
     await waitFor(() => expect(ctx.confirmDAppSign).toHaveBeenCalledWith('req-1', false));
     expect(ctx.confirmDAppSign).toHaveBeenCalledTimes(2);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// guardianAuth / multisigProposalApproval payloads
+// ---------------------------------------------------------------------------
+
+describe('guardianAuth and multisigProposalApproval payloads', () => {
+  const DIGEST_HEX = `0x${'ab'.repeat(32)}`;
+  const COMMIT_HEX = `0x${'cd'.repeat(32)}`;
+
+  const guardianAuthPayload = (operation: Record<string, unknown>, extra: Record<string, unknown> = {}) => ({
+    type: 'guardianAuth',
+    ...baseFields(),
+    sourcePublicKey: 'pk-1',
+    accountId: ACCOUNT.publicKey,
+    operation,
+    digestHex: DIGEST_HEX,
+    preview: null,
+    ...extra
+  });
+
+  const multisigPayload = (extra: Record<string, unknown> = {}) => ({
+    type: 'multisigProposalApproval',
+    ...baseFields(),
+    sourcePublicKey: 'pk-1',
+    accountId: ACCOUNT.publicKey,
+    multisigAccountId: 'mtst1ms',
+    proposalCommitmentHex: COMMIT_HEX,
+    signingEffects: {
+      view: {
+        account: 'mtst1ms',
+        outgoing: [],
+        incoming: [],
+        outgoingNfts: [],
+        incomingNfts: [],
+        unlistedAssets: 0,
+        inputNotesConsumed: 0,
+        outputNotesCreated: 1,
+        storageChanged: false
+      }
+    },
+    preview: null,
+    ...extra
+  });
+
+  it('renders sessionGrant, sessionRevokeAll, lookup, and accountRequest with AdvancedDetails digest toggle', async () => {
+    setPayload(
+      guardianAuthPayload({
+        kind: 'sessionGrant',
+        guardianEndpoint: 'https://guardian.testnet.miden.io',
+        signerCommitment: `0x${'11'.repeat(32)}`,
+        grant: {
+          signerCommitment: `0x${'11'.repeat(32)}`,
+          sessionPublicKey: `0x02${'22'.repeat(32)}`,
+          issuedAt: 1_700_000_000,
+          expiresAt: 1_700_003_600,
+          guardianCommitment: `0x${'33'.repeat(32)}`,
+          network: 'testnet'
+        }
+      })
+    );
+    const view1 = render(<ConfirmPage />);
+    expect(screen.getByTestId('confirm-guardian-auth-headline')).toHaveTextContent('guardianAuthSessionGrantTitle');
+    expect(screen.getByTestId('confirm-guardian-auth-endpoint')).toHaveTextContent('https://guardian.testnet.miden.io');
+    view1.unmount();
+
+    setPayload(
+      guardianAuthPayload({
+        kind: 'sessionRevokeAll',
+        signerCommitment: `0x${'11'.repeat(32)}`,
+        timestampMs: 1_700_000_000_000
+      })
+    );
+    const view2 = render(<ConfirmPage />);
+    expect(screen.getByTestId('confirm-guardian-auth-headline')).toHaveTextContent('guardianAuthRevokeAllTitle');
+    expect(screen.queryByTestId('confirm-guardian-auth-endpoint')).not.toBeInTheDocument();
+    view2.unmount();
+
+    setPayload(
+      guardianAuthPayload({
+        kind: 'lookup',
+        guardianEndpoint: 'https://guardian.testnet.miden.io',
+        signerCommitment: `0x${'11'.repeat(32)}`,
+        keyCommitment: `0x${'11'.repeat(32)}`,
+        timestampMs: 1_700_000_000_000
+      })
+    );
+    const view3 = render(<ConfirmPage />);
+    expect(screen.getByTestId('confirm-guardian-auth-headline')).toHaveTextContent('guardianAuthLookupTitle');
+    view3.unmount();
+
+    setPayload(
+      guardianAuthPayload(
+        {
+          kind: 'accountRequest',
+          guardianEndpoint: 'https://guardian.testnet.miden.io',
+          signerCommitment: `0x${'11'.repeat(32)}`,
+          accountId: 'mtst1ms',
+          timestamp: 1_700_000_000_000,
+          requestPayload: btoa('{"action":"ping"}')
+        },
+        { requestPayloadPreview: { payloadText: '{"action":"ping"}', byteLength: 17 } }
+      )
+    );
+    const view4 = render(<ConfirmPage />);
+    expect(screen.getByTestId('confirm-guardian-auth-headline')).toHaveTextContent('guardianAuthAccountRequestTitle');
+    expect(screen.getByTestId('confirm-guardian-auth-target')).toHaveTextContent('mtst1ms');
+    expect(screen.getByTestId('confirm-guardian-auth-payload')).toHaveTextContent('{"action":"ping"}');
+    fireEvent.click(screen.getByTestId('advanced-details-toggle'));
+    expect(screen.getByTestId('confirm-guardian-auth-digest')).toHaveTextContent(DIGEST_HEX);
+    view4.unmount();
+
+    setPayload(
+      guardianAuthPayload({
+        kind: 'accountRequest',
+        signerCommitment: `0x${'11'.repeat(32)}`,
+        accountId: 'mtst1ms',
+        timestamp: 1_700_000_000_000
+      })
+    );
+    render(<ConfirmPage />);
+    expect(screen.getByText('guardianAuthLegacyFormat')).toBeInTheDocument();
+  });
+
+  it('approves and declines guardianAuth via confirmDAppSign', async () => {
+    ctx.confirmDAppSign.mockResolvedValue(undefined);
+    setPayload(
+      guardianAuthPayload({
+        kind: 'lookup',
+        guardianEndpoint: 'https://guardian.testnet.miden.io',
+        signerCommitment: `0x${'11'.repeat(32)}`,
+        keyCommitment: `0x${'11'.repeat(32)}`,
+        timestampMs: 1_700_000_000_000
+      })
+    );
+
+    const view = render(<ConfirmPage />);
+    await act(async () => {
+      fireEvent.click(screen.getByTestId(ConfirmPageSelectors.GuardianAuth_AcceptButton));
+    });
+    await waitFor(() => expect(ctx.confirmDAppSign).toHaveBeenCalledWith('req-1', true));
+    view.unmount();
+
+    render(<ConfirmPage />);
+    await act(async () => {
+      fireEvent.click(screen.getByTestId(ConfirmPageSelectors.GuardianAuth_RejectButton));
+    });
+    await waitFor(() => expect(ctx.confirmDAppSign).toHaveBeenCalledWith('req-1', false));
+  });
+
+  it('renders multisigProposalApproval details (with optional endpoint) and approves or declines via confirmDAppSign', async () => {
+    ctx.confirmDAppSign.mockResolvedValue(undefined);
+    setPayload(multisigPayload({ guardianEndpoint: 'https://guardian.testnet.miden.io' }));
+
+    const view = render(<ConfirmPage />);
+    expect(screen.getByTestId('confirm-multisig-proposal-headline')).toHaveTextContent('multisigProposalTitle');
+    expect(screen.getByTestId('confirm-multisig-endpoint')).toHaveTextContent('https://guardian.testnet.miden.io');
+    expect(screen.getByTestId('confirm-multisig-account')).toHaveTextContent('mtst1ms');
+    expect(screen.getByTestId('confirm-multisig-commitment')).toHaveTextContent(COMMIT_HEX);
+    expect(screen.getByTestId('tx-asset-view')).toBeInTheDocument();
+    await act(async () => {
+      fireEvent.click(screen.getByTestId(ConfirmPageSelectors.MultisigProposal_AcceptButton));
+    });
+    await waitFor(() => expect(ctx.confirmDAppSign).toHaveBeenCalledWith('req-1', true));
+    view.unmount();
+
+    setPayload(multisigPayload());
+    render(<ConfirmPage />);
+    expect(screen.queryByTestId('confirm-multisig-endpoint')).not.toBeInTheDocument();
+    await act(async () => {
+      fireEvent.click(screen.getByTestId(ConfirmPageSelectors.MultisigProposal_RejectButton));
+    });
+    await waitFor(() => expect(ctx.confirmDAppSign).toHaveBeenCalledWith('req-1', false));
   });
 });
 

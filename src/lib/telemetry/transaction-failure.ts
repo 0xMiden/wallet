@@ -1,12 +1,15 @@
-import { GUARDIAN_ERROR_CODES } from '@openzeppelin/guardian-client';
-
-import { isOperationAbortedError } from 'lib/miden/back/offscreen-codec';
+import { isOperationAbortedError, OFFSCREEN_TRANSPORT_REASONS } from 'lib/miden/back/offscreen-codec';
 import type { ITransactionStage, ITransactionType } from 'lib/miden/db/types';
 import {
   causeChain,
+  DATA_STORE_ERROR_TEXT,
   errorMessageParts,
   isClientTerminatedError,
-  isIndefiniteSubmitOutcomeError
+  isIndefiniteSubmitOutcomeError,
+  opaqueErrorBoundary,
+  REQUEST_NOTE_CONSUMED_TEXT,
+  RPC_ERROR_TEXT,
+  STORAGE_ERROR_TEXT
 } from 'lib/miden/sdk/sdk-error-code';
 import { isWasmClientPoisonedError } from 'lib/miden/sdk/wasm-client-poison';
 import {
@@ -35,10 +38,27 @@ import { captureCrash } from './crash';
 import { annotateCrash, errorChain, snapshotCrashDiagnostics } from './crash-diagnostics';
 import { annotateGuardianProving, snapshotGuardianProving } from './guardian-proving-diagnostics';
 import { transferOffscreenDeadline } from './offscreen-deadline-diagnostics';
+import {
+  annotateProofFreshnessUnknown,
+  annotateStaleProof,
+  snapshotProofFreshnessUnknown,
+  snapshotStaleProof
+} from './proof-freshness-diagnostics';
 import { annotateProofWaitAvailability, snapshotProofWaitAvailability } from './proof-wait-availability-diagnostics';
 import { transferProposalCreateDiagnostics } from './proposal-create-diagnostics';
 import assertions from './protocol-assertions.json';
+import { annotatePurchaseBuild, snapshotPurchaseBuild } from './purchase-build-diagnostics';
 import type { ReapStartRelation } from './reap-start-diagnostics';
+import {
+  annotateStateConflictReport,
+  CONCURRENT_ACTIVE_TX_STATES,
+  RECENT_STATE_CONFLICT_STATES,
+  TX_GUARDIAN_ACTIONS,
+  type ConcurrentActiveTxState,
+  type PreflightSyncErrorClass,
+  type RecentStateConflictState,
+  type StateConflictKind
+} from './state-conflict-diagnostics';
 import {
   annotateTerminalReport,
   PREFLIGHT_SYNC_REPORTS,
@@ -66,9 +86,16 @@ export { AUTH_LAYOUTS, COMMITMENT_MATCHES, ACCOUNT_AUTH_CODES } from './transact
 export { SUBMIT_HIDDEN_ANSWERS, SUBMIT_LEG_BUCKETS } from './terminal-report-diagnostics';
 
 export const AUTH_PREPARATIONS = ['provided', 'wallet_enriched', 'unchanged', 'failed', 'unavailable'] as const;
+const AUTH_PREPARATION_FAILURE_PHASES = [
+  'hold_check',
+  'request_deserialize',
+  'auth_observation',
+  'request_rebuild'
+] as const;
 
 export interface TransactionFailureDiagnostics {
   authPreparation: (typeof AUTH_PREPARATIONS)[number];
+  authPreparationFailurePhase?: (typeof AUTH_PREPARATION_FAILURE_PHASES)[number];
   authLayout: (typeof AUTH_LAYOUTS)[number];
   commitmentMatch: (typeof COMMITMENT_MATCHES)[number];
   accountAuthCode?: (typeof ACCOUNT_AUTH_CODES)[number];
@@ -404,6 +431,12 @@ export interface TransactionFailure {
   queueSighting?: QueueSighting;
   /** Latest pre-send sync step recorded for this queued wait. */
   preflightSync?: PreflightSyncReport;
+  /** Closed error class when `preflightSync === 'threw'`. */
+  preflightSyncErrorClass?: PreflightSyncErrorClass;
+  /** Closed overlap state for another active local row when a submit hits `state_conflict` or `authentication_failed`. */
+  concurrentActiveTx?: ConcurrentActiveTxState;
+  /** Whether a recent `state_conflict` occurred on the same note or account before this submit refusal. */
+  recentStateConflict?: RecentStateConflictState;
   /** Hidden time this process recorded while the row waited. */
   queueHidden?: QueueHiddenBucket;
   /** Hidden share of the way from the proposal to the submit stamp; absent on a row that never reached a submit. */
@@ -430,12 +463,75 @@ function diagnostic<T extends string>(value: unknown, allowed: readonly T[], fal
   return allowed.includes(value as T) ? (value as T) : fallback;
 }
 
+// Dependency upgrades must not expand the Guardian codes disclosed in the privacy policy.
+export const REPORTED_GUARDIAN_CODES = [
+  'account_already_exists',
+  'account_data_unavailable',
+  'account_not_found',
+  'account_paused',
+  'account_released',
+  'account_request_capacity_exceeded',
+  'authentication_failed',
+  'authentication_replay',
+  'authorization_failed',
+  'candidate_landed',
+  'commitment_mismatch',
+  'configuration_error',
+  'conflict_pending_delta',
+  'conflict_pending_proposal',
+  'data_unavailable',
+  'delta_not_found',
+  'execution_busy',
+  'execution_conflict',
+  'execution_not_found',
+  'insufficient_operator_permission',
+  'insufficient_signatures',
+  'invalid_account_id',
+  'invalid_commitment',
+  'invalid_cursor',
+  'invalid_delta',
+  'invalid_evm_proposal',
+  'invalid_input',
+  'invalid_limit',
+  'invalid_network_config',
+  'invalid_proposal_signature',
+  'invalid_status_filter',
+  'invalid_timestamp',
+  'network_error',
+  'pending_proposals_limit',
+  'proposal_already_signed',
+  'proposal_executes_locally',
+  'proposal_missing_transaction_request',
+  'proposal_not_found',
+  'proposal_not_ready',
+  'proposal_request_too_large',
+  'proving_unavailable',
+  'rate_limit_exceeded',
+  'rpc_unavailable',
+  'rpc_validation_failed',
+  'session_expired',
+  'session_revoked',
+  'signature_scheme_not_allowed',
+  'signer_not_authorized',
+  'signing_error',
+  'state_not_found',
+  'state_not_on_chain',
+  'storage_error',
+  'timestamp_out_of_window',
+  'unsupported_auth_version',
+  'unsupported_evm_chain',
+  'unsupported_for_network',
+  'wallet_signature_required'
+] as const;
+
 // Every code HotKeyPlugin.kt and HotKeyPlugin.swift reject with.
 export const HOT_KEY_CODES = [
   'AUTH_FAILED',
   'AUTH_UNAVAILABLE',
   'BAD_CIPHERTEXT',
   'BIOMETRIC_BUSY',
+  'APPROVAL_EXPIRED',
+  'APPROVAL_MISMATCH',
   'DEVICE_LOCKED',
   'HARDWARE_UNAVAILABLE',
   'INVALID_INPUT',
@@ -464,7 +560,7 @@ function rejectionIdentity(error: unknown, outer: string | undefined): string | 
             ? String(status)
             : 'other';
         const code = Reflect.get(link, 'code') ?? Reflect.get(link, 'rawCode');
-        const refusal = `${coined('guardian_http_')}${http}; guardian code ${listedCode(code, GUARDIAN_ERROR_CODES)}`;
+        const refusal = `${coined('guardian_http_')}${http}; guardian code ${listedCode(code, REPORTED_GUARDIAN_CODES)}`;
         // A Guardian 5xx can carry a deterministic kernel failure (isGuardianOutage in lib/miden/transaction/constants);
         // only its closed-table identity is added, never the text. It is read from the refusal itself: a wrapper's
         // text may not repeat it, or may carry another failure's code.
@@ -501,10 +597,13 @@ function protocolIdentity(message: string): string | undefined {
   return coined(u32 ? 'kernel_u32_assertion_outside_shipped_sources' : 'kernel_assertion_outside_shipped_sources');
 }
 
+const asGlobal = (pattern: RegExp): RegExp =>
+  new RegExp(pattern.source, pattern.global ? pattern.flags : `${pattern.flags}g`);
+
 // The pinned SDK's own Display text (miden-client 0.17.3, miden-tx 0.17.1) under web-sdk 0.17.3's "failed to execute
 // transaction" chain, matching only its fixed words. A generic wrapper's name must start a chain link.
 const EXECUTION_CAUSE_TEXT: ReadonlyArray<readonly [Exclude<ExecutionCause, 'other'>, RegExp]> = [
-  ['request_note_consumed', /note with details commitment \S+ has already been consumed/g],
+  ['request_note_consumed', asGlobal(REQUEST_NOTE_CONSUMED_TEXT)],
   ['request_note_processing', /note with details commitment \S+ is being consumed by pending transaction/g],
   ['request_note_unauthenticated', /note \S+ cannot be used as an authenticated input/g],
   ['request_duplicate_note', /duplicate input note: note \S+ was added more than once/g],
@@ -518,9 +617,9 @@ const EXECUTION_CAUSE_TEXT: ReadonlyArray<readonly [Exclude<ExecutionCause, 'oth
   ['account_locked', /account \S+ is locked because the local state may be out of date with the network/g],
   ['account_data_not_found', /account data wasn't found for account id/g],
   ['output_mismatch', /(?:^|: )transaction output mismatch: expected output notes with recipient digests/g],
-  ['data_store', /(?:^|: )data store error(?=:|$)/g],
-  ['store', /(?:^|: )storage error(?=:|$)/g],
-  ['rpc', /(?:^|: )RPC error(?=:|$)/g],
+  ['data_store', asGlobal(DATA_STORE_ERROR_TEXT)],
+  ['store', asGlobal(STORAGE_ERROR_TEXT)],
+  ['rpc', asGlobal(RPC_ERROR_TEXT)],
   ['fetch_inputs', /failed to fetch transaction inputs from the data store/g],
   ['partial_blockchain_build', /(?:^|: )error creating PartialBlockchain from internal data(?=:|$)/g],
   ['block_after_reference', /requested block \d+ is after transaction reference block \d+/g],
@@ -543,19 +642,12 @@ const EXECUTION_CAUSE_TEXT: ReadonlyArray<readonly [Exclude<ExecutionCause, 'oth
   ['executor_other', /(?:^|: )transaction execution failed(?=:|$)/g]
 ];
 
-// What follows these variants in their link is their payload, a node's or a store's own words, never an SDK cause.
-const OPAQUE_CAUSE_TEXT = EXECUTION_CAUSE_TEXT.filter(([cause]) => ['rpc', 'store', 'data_store'].includes(cause)).map(
-  ([, pattern]) => pattern
-);
-
 // The deepest match names the cause: each chain link is the reason for the one before it.
 function executionCause(error: unknown): ExecutionCause {
   let found: { cause: ExecutionCause; part: number; at: number } | undefined;
   for (const [index, part] of errorMessageParts(error).entries()) {
-    const opaqueAt = Math.min(
-      part.length,
-      ...OPAQUE_CAUSE_TEXT.map(pattern => part.search(pattern)).filter(at => at !== -1)
-    );
+    // What follows an opaque variant in its link is a node's or a store's own words, never an SDK cause.
+    const opaqueAt = opaqueErrorBoundary(part);
     for (const [cause, pattern] of EXECUTION_CAUSE_TEXT) {
       for (const match of part.matchAll(pattern)) {
         if (match.index > opaqueAt) break;
@@ -626,6 +718,14 @@ function offscreenAbortFacts(link: unknown, kill: PipelineKill): string {
     OFFSCREEN_OP_STARTED,
     'unavailable'
   );
+  if (kill === 'offscreen_aborted_transport') {
+    const transportReason = closedFact(
+      () => safeOwnDiagnosticData(safeOwnDiagnosticData(link, 'facts'), 'transportReason'),
+      OFFSCREEN_TRANSPORT_REASONS,
+      'unknown'
+    );
+    return `${kill}; op start reported ${started}; transport reason ${transportReason}`;
+  }
   if (kill !== 'offscreen_aborted_deadline' && kill !== 'offscreen_aborted_deadline_no_kill') {
     return `${kill}; op start reported ${started}`;
   }
@@ -806,18 +906,86 @@ function proofWaitBucket(
   return used < 0.5 ? 'under_half_window' : used <= 1 ? 'over_half_window' : 'past_window';
 }
 
-function submitRefusalIdentity(refusal: { endpoint: string; kind: string }, failure: TransactionFailure): string {
+const STATE_CONFLICT_DETAIL_LIMIT = 512;
+const ACCOUNT_STATE_CONFLICT = /initial account commitment[\s\S]{0,256}does not match the current commitment/i;
+const NOTE_NULLIFIER_CONFLICT =
+  /\bnullifiers?\b[\s\S]{0,160}\b(?:already (?:spent|consumed|exists?)|conflicts?)\b|\b(?:input )?note\b[\s\S]{0,160}\balready (?:spent|consumed)\b/i;
+
+function stateConflictKindOf(detail: string): StateConflictKind {
+  const text = detail.slice(0, STATE_CONFLICT_DETAIL_LIMIT);
+  const accountState = ACCOUNT_STATE_CONFLICT.test(text);
+  const noteNullifier = NOTE_NULLIFIER_CONFLICT.test(text);
+  if (accountState && !noteNullifier) return 'account_state';
+  if (noteNullifier && !accountState) return 'note_nullifier';
+  return 'unknown';
+}
+
+interface ParsedSubmitRefusal {
+  endpoint: (typeof SUBMIT_ENDPOINTS)[number];
+  status: (typeof SUBMIT_GRPC_STATUSES)[number];
+  node: (typeof SUBMIT_NODE_ERRORS)[number];
+  stateConflictKind?: StateConflictKind;
+}
+
+function parseSubmitRefusal(refusal: { endpoint: string; kind: string }): ParsedSubmitRefusal {
   const endpoint = SUBMIT_ENDPOINT_BY_NAME.get(refusal.endpoint) ?? 'other';
   const status = grpcStatusOf(refusal.kind);
   let node: (typeof SUBMIT_NODE_ERRORS)[number] = 'none';
+  let stateConflictKind: StateConflictKind | undefined;
   // `unknown` ends in the node's free text, so where a node error would start cannot be told.
   if (status !== undefined && status[0] !== 'unknown') {
     const after = refusal.kind.slice(status[1].length);
-    if (after.startsWith(' (')) node = SUBMIT_NODE_TEXT.find(([, text]) => after.startsWith(text, 2))?.[0] ?? 'other';
+    if (after.startsWith(' (')) {
+      const matched = SUBMIT_NODE_TEXT.find(([, text]) => after.startsWith(text, 2));
+      node = matched?.[0] ?? 'other';
+      if (node === 'state_conflict' && matched !== undefined) {
+        stateConflictKind = stateConflictKindOf(after.slice(2 + matched[1].length));
+      }
+    }
   }
-  const identity = `${coined('submit_rejected')}; endpoint ${endpoint}; grpc ${status?.[0] ?? 'other'}; node ${node}`;
+  return {
+    endpoint,
+    status: status?.[0] ?? 'other',
+    node,
+    ...(stateConflictKind !== undefined ? { stateConflictKind } : {})
+  };
+}
+
+type IdentityPrefix =
+  | { kind: 'identity'; identity: string }
+  | { kind: 'indefinite_submit' }
+  | { kind: 'submit_refusal'; parsed: ParsedSubmitRefusal }
+  | { kind: 'none'; protocol: string | undefined };
+
+function resolveIdentityPrefix(error: unknown): IdentityPrefix {
+  // Outer link first, so a wrapper's own code keeps precedence over the one its cause carries.
+  const protocol = errorMessageParts(error)
+    .map(protocolIdentity)
+    .find(identity => identity !== undefined);
+  // Ahead of the text arms: a Guardian refusal's message carries the server's own text, which can read as any of them.
+  const rejection = rejectionIdentity(error, protocol);
+  if (rejection !== undefined) return { kind: 'identity', identity: rejection };
+  const kill = killIdentity(error);
+  if (kill !== undefined) return { kind: 'identity', identity: kill };
+  if (isIndefiniteSubmitOutcomeError(error)) return { kind: 'indefinite_submit' };
+  const refusal = submitRequestFailure(error);
+  if (refusal !== undefined) return { kind: 'submit_refusal', parsed: parseSubmitRefusal(refusal) };
+  return { kind: 'none', protocol };
+}
+
+/**
+ * The closed node error code for a definite `submit_rejected` failure, matching `failureIdentity` precedence so
+ * callers never inspect a rejection or kill chain as a node refusal.
+ */
+export function submitRejectedNodeError(error: unknown): (typeof SUBMIT_NODE_ERRORS)[number] | undefined {
+  const prefix = resolveIdentityPrefix(error);
+  return prefix.kind === 'submit_refusal' ? prefix.parsed.node : undefined;
+}
+
+function submitRefusalIdentity(parsed: ParsedSubmitRefusal, failure: TransactionFailure): string {
+  const identity = `${coined('submit_rejected')}; endpoint ${parsed.endpoint}; grpc ${parsed.status}; node ${parsed.node}`;
   // Only an expiry has a window to measure the wait against.
-  return node === 'expired'
+  return parsed.node === 'expired'
     ? `${identity}; proof wait ${proofWaitBucket(failure.proofWaitBlocks, failure.expiryWindowBlocks)}`
     : identity;
 }
@@ -848,37 +1016,41 @@ function priorIdentity(failure: TransactionFailure): string {
   return failureIdentity({ type: failure.type, stage: failure.stage, error: failure.priorError });
 }
 
-function failureIdentity(failure: TransactionFailure): string {
+function resolveFailureIdentity(failure: TransactionFailure): {
+  identity: string;
+  parsedRefusal?: ParsedSubmitRefusal;
+} {
   const { error } = failure;
-  const message = typeof error === 'string' ? error : error instanceof Error ? error.message : '';
-  // Outer link first, so a wrapper's own code keeps precedence over the one its cause carries.
-  const protocol = errorMessageParts(error)
-    .map(protocolIdentity)
-    .find(identity => identity !== undefined);
-  // Ahead of the text arms: a Guardian refusal's message carries the server's own text, which can read as any of them.
-  const rejection = rejectionIdentity(error, protocol);
-  if (rejection !== undefined) return rejection;
-  const kill = killIdentity(error);
-  if (kill !== undefined) return kill;
-  if (isIndefiniteSubmitOutcomeError(error)) {
-    return submitOutcomeIdentity(error, failure.hiddenDuringSubmit, failure.submitLegMs);
+  const prefix = resolveIdentityPrefix(error);
+  if (prefix.kind === 'identity') return { identity: prefix.identity };
+  if (prefix.kind === 'indefinite_submit') {
+    return { identity: submitOutcomeIdentity(error, failure.hiddenDuringSubmit, failure.submitLegMs) };
   }
-  const refusal = submitRequestFailure(error);
-  if (refusal !== undefined) return submitRefusalIdentity(refusal, failure);
-  if (protocol !== undefined) return protocol;
-  if (/advice stack read failed/i.test(message)) return coined('advice_stack_read_failed');
+  if (prefix.kind === 'submit_refusal') {
+    return { identity: submitRefusalIdentity(prefix.parsed, failure), parsedRefusal: prefix.parsed };
+  }
+  if (prefix.protocol !== undefined) return { identity: prefix.protocol };
+  const message = typeof error === 'string' ? error : error instanceof Error ? error.message : '';
+  if (/advice stack read failed/i.test(message)) return { identity: coined('advice_stack_read_failed') };
   if ([...reportedCauseChain(error)].some(isClientTerminatedError) || /WebClient terminated/.test(message)) {
-    return coined('client_terminated');
+    return { identity: coined('client_terminated') };
   }
   if (/failed to execute transaction/i.test(message)) {
-    return `${coined('transaction_execution_failed')}; cause ${executionCause(error)}`;
+    return { identity: `${coined('transaction_execution_failed')}; cause ${executionCause(error)}` };
   }
   const category = classifyError(error);
-  if (category !== 'unknown') return category;
+  if (category !== 'unknown') return { identity: category };
   const identity = `unknown; thrown ${thrownClass(error)}`;
-  return failure.stage === 'submitting'
-    ? `${identity}; ${submitContextIdentity(failure.hiddenDuringSubmit, failure.submitLegMs)}`
-    : identity;
+  return {
+    identity:
+      failure.stage === 'submitting'
+        ? `${identity}; ${submitContextIdentity(failure.hiddenDuringSubmit, failure.submitLegMs)}`
+        : identity
+  };
+}
+
+function failureIdentity(failure: TransactionFailure): string {
+  return resolveFailureIdentity(failure).identity;
 }
 
 // Every value the report's text interpolates, each of which crash scrubbing reads as one non-wordlist word where it
@@ -901,6 +1073,7 @@ const CLOSED_NAMES: ReadonlySet<string> = new Set<string>([
   ...OFFSCREEN_DEADLINE_TIMERS,
   ...OFFSCREEN_DEADLINE_KILLERS,
   ...OFFSCREEN_OP_STARTED,
+  ...OFFSCREEN_TRANSPORT_REASONS,
   ...EXECUTION_CAUSES,
   ...SIGNING_STEPS,
   ...CONFIRMING_STEPS,
@@ -922,7 +1095,7 @@ const CLOSED_NAMES: ReadonlySet<string> = new Set<string>([
   'unavailable',
   'other',
   ...HOT_KEY_CODES,
-  ...GUARDIAN_ERROR_CODES,
+  ...REPORTED_GUARDIAN_CODES,
   ...TELEMETRY_ERROR_KINDS,
   ...FAILURE_OUTCOMES,
   ...TRANSACTION_OPERATIONS,
@@ -932,6 +1105,7 @@ const CLOSED_NAMES: ReadonlySet<string> = new Set<string>([
   ...FAILURE_PLATFORMS,
   ...FAILURE_POINTS,
   ...AUTH_PREPARATIONS,
+  ...AUTH_PREPARATION_FAILURE_PHASES,
   ...AUTH_LAYOUTS,
   ...COMMITMENT_MATCHES,
   ...ACCOUNT_AUTH_CODES,
@@ -952,6 +1126,16 @@ export function reportTransactionFailure(failure: TransactionFailure): void {
     const facts = failure.diagnostics;
     const execution = snapshotTransactionExecution(failure.error);
     const preparation = diagnostic(facts?.authPreparation, AUTH_PREPARATIONS, 'unavailable');
+    const preparationFailurePhase =
+      preparation === 'failed'
+        ? diagnostic<string>(
+            safeOwnDiagnosticData(facts, 'authPreparationFailurePhase'),
+            AUTH_PREPARATION_FAILURE_PHASES,
+            ''
+          )
+        : '';
+    const preparationDetails =
+      preparationFailurePhase === '' ? preparation : `${preparation}; failure phase ${preparationFailurePhase}`;
     const layout = diagnostic(execution?.authLayout ?? facts?.authLayout, AUTH_LAYOUTS, 'unavailable');
     const match = diagnostic(execution?.commitmentMatch ?? facts?.commitmentMatch, COMMITMENT_MATCHES, 'unavailable');
     const accountCode = diagnostic(
@@ -970,9 +1154,7 @@ export function reportTransactionFailure(failure: TransactionFailure): void {
         'bridged-receive',
         'earn-deposit',
         'earn-withdraw',
-        'switch-guardian',
-        'replace-hot-key',
-        'update-procedure-threshold'
+        ...TX_GUARDIAN_ACTIONS
       ] as const,
       'execute'
     );
@@ -1059,22 +1241,28 @@ export function reportTransactionFailure(failure: TransactionFailure): void {
         ? ''
         : `; submit crossing ${diagnostic<string>(failure.submitCrossing, SUBMIT_CROSSINGS, 'unavailable')}`;
     let reportedNeverCommittedRule: string | undefined;
-    const identity =
-      reason === undefined
-        ? failureIdentity(failure)
-        : reason === 'never_committed' && failure.neverCommittedRule !== undefined
-          ? `${reason}; rule ${(reportedNeverCommittedRule = diagnostic<string>(failure.neverCommittedRule, NEVER_COMMITTED_RULES, 'other'))}` +
-            (failure.neverCommittedRule !== 'expired' || failure.priorError === undefined
-              ? ''
-              : `; prior ${priorIdentity(failure)}`) +
-            (failure.neverCommittedRule === 'expired'
-              ? `; proof wait ${proofWaitBucket(failure.proofWaitBlocks, failure.expiryWindowBlocks)}`
-              : '')
-          : reason;
+    let parsedRefusal: ParsedSubmitRefusal | undefined;
+    let identity: string;
+    if (reason === undefined) {
+      const resolved = resolveFailureIdentity(failure);
+      identity = resolved.identity;
+      parsedRefusal = resolved.parsedRefusal;
+    } else if (reason === 'never_committed' && failure.neverCommittedRule !== undefined) {
+      identity =
+        `${reason}; rule ${(reportedNeverCommittedRule = diagnostic<string>(failure.neverCommittedRule, NEVER_COMMITTED_RULES, 'other'))}` +
+        (failure.neverCommittedRule !== 'expired' || failure.priorError === undefined
+          ? ''
+          : `; prior ${priorIdentity(failure)}`) +
+        (failure.neverCommittedRule === 'expired'
+          ? `; proof wait ${proofWaitBucket(failure.proofWaitBlocks, failure.expiryWindowBlocks)}`
+          : '');
+    } else {
+      identity = reason;
+    }
     const report = new Error(
       [
         `Transaction ${outcome}: ${operation}; stage ${stage}${signingStep === undefined ? '' : `; signing step ${signingStep}`}; realm ${realm}; proving preference ${proving}; platform ${platform}${claim}${reap}${startup}${queueAge}${queueSighting}${preflightSync}${queueHidden}${submitCrossing}; point ${point}; ${identity}${bridge}`,
-        `authentication preparation ${preparation}; layout ${layout}; commitment match ${match}; account code ${accountCode}`,
+        `authentication preparation ${preparationDetails}; layout ${layout}; commitment match ${match}; account code ${accountCode}`,
         `SDK ${softwareVersion(packageJson.dependencies['@miden-sdk/miden-sdk'])}; Guardian client ${softwareVersion(packageJson.dependencies['@openzeppelin/miden-multisig-client'])}`
       ].join('. ')
     );
@@ -1092,15 +1280,54 @@ export function reportTransactionFailure(failure: TransactionFailure): void {
     if (point === 'node_verdict' && reason === 'never_committed' && reportedNeverCommittedRule === 'expired')
       annotateProofWaitAvailability(report, snapshotProofWaitAvailability(failure));
     if (inherited.proposalStep === 'proposal_create') transferProposalCreateDiagnostics(failure.error, report);
+    if (
+      inherited.completionStep === undefined &&
+      (inherited.proposalStep === undefined || inherited.proposalStep === 'purchase_build')
+    )
+      annotatePurchaseBuild(report, snapshotPurchaseBuild(failure.error));
+    if (reason === 'proof_freshness_unknown')
+      annotateProofFreshnessUnknown(report, snapshotProofFreshnessUnknown(failure.error));
+    if (reason === 'stale_proof') annotateStaleProof(report, snapshotStaleProof(failure.error));
     annotateGuardianProving(report, snapshotGuardianProving(failure.error));
     if (identity.startsWith('offscreen_aborted_deadline;')) transferOffscreenDeadline(failure.error, report);
     // An unknown outcome's message names these two. A refusal's cannot, or each answer would split its Sentry issue.
-    const refused = identity.startsWith(`${coined('submit_rejected')};`);
+    const refused = parsedRefusal !== undefined;
+    const txGuardianAction =
+      operation === 'tx_guardian' && inherited.proposalStep !== 'proposal_create'
+        ? TX_GUARDIAN_ACTIONS.find(action => action === type)
+        : undefined;
+    const stateConflictNode = parsedRefusal?.node === 'state_conflict';
+    const authFailedNode = parsedRefusal?.node === 'authentication_failed';
+    const concurrentActiveTx =
+      stateConflictNode || authFailedNode
+        ? CONCURRENT_ACTIVE_TX_STATES.find(value => value === safeOwnDiagnosticData(failure, 'concurrentActiveTx'))
+        : undefined;
+    const recentStateConflict =
+      stateConflictNode || authFailedNode
+        ? RECENT_STATE_CONFLICT_STATES.find(value => value === safeOwnDiagnosticData(failure, 'recentStateConflict'))
+        : undefined;
+    if (
+      parsedRefusal?.stateConflictKind !== undefined ||
+      concurrentActiveTx !== undefined ||
+      recentStateConflict !== undefined ||
+      txGuardianAction !== undefined
+    ) {
+      annotateStateConflictReport(report, {
+        ...(parsedRefusal?.stateConflictKind !== undefined
+          ? { stateConflictKind: parsedRefusal.stateConflictKind }
+          : {}),
+        ...(concurrentActiveTx !== undefined ? { concurrentActiveTx } : {}),
+        ...(recentStateConflict !== undefined ? { recentStateConflict } : {}),
+        ...(txGuardianAction !== undefined ? { securityChange: txGuardianAction } : {})
+      });
+    }
     annotateTerminalReport(report, {
       queueAdmissionObservation:
         reason === 'queued_expired' ? safeOwnDiagnosticData(failure, 'queueAdmissionObservation') : undefined,
       queueSighting: reason === 'queued_expired' ? safeOwnDiagnosticData(failure, 'queueSighting') : undefined,
       preflightSync: reason === 'queued_expired' ? safeOwnDiagnosticData(failure, 'preflightSync') : undefined,
+      preflightSyncErrorClass:
+        reason === 'queued_expired' ? safeOwnDiagnosticData(failure, 'preflightSyncErrorClass') : undefined,
       queueHidden: reason === 'queued_expired' ? safeOwnDiagnosticData(failure, 'queueHidden') : undefined,
       reapStartRelation:
         reason === 'stuck_reaped'

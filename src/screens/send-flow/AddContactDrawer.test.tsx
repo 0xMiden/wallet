@@ -13,9 +13,11 @@ jest.mock('lib/miden/front', () => ({ useContacts: () => ({ addContact: addConta
 jest.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 // The sheet's closeOnBack, captured so a test can see which tier owns its mobile back.
 let mockDrawerCloseOnBack: boolean | undefined;
+let mockDrawerAnchor: unknown;
 jest.mock('lib/ui/drawer', () => ({
   useIsInDrawer: () => true,
-  Drawer: ({ open, onOpenChange, closeOnBack, children }: any) => {
+  Drawer: ({ open, onOpenChange, closeOnBack, anchorRef, children }: any) => {
+    if (open) mockDrawerAnchor = anchorRef;
     if (closeOnBack !== undefined) mockDrawerCloseOnBack = closeOnBack;
     return open ? (
       <div>
@@ -96,6 +98,15 @@ it('shows the known address in full and asks only for a name', () => {
   expect(screen.getByTestId('address-book-add-contact')).toBeDisabled();
 });
 
+it('suggests the resolved Miden Name as an editable label and saves the actual address', async () => {
+  render(<AddContactDrawer open address={MIDEN} initialName="alice.miden" onOpenChange={jest.fn()} />);
+  expect(screen.getByTestId('address-book-name-input')).toHaveValue('alice.miden');
+  await act(async () => {
+    fireEvent.click(screen.getByTestId('address-book-add-contact'));
+  });
+  expect(addContactMock).toHaveBeenCalledWith(expect.objectContaining({ address: MIDEN, name: 'alice.miden' }));
+});
+
 it('gives the add-contact submit the send flow colour', () => {
   renderSheet();
 
@@ -114,6 +125,16 @@ it('saves a Miden contact with a trimmed name and closes', async () => {
   expect(addContactMock).toHaveBeenCalledWith(expect.objectContaining({ address: MIDEN, name: 'Alice' }));
   expect(addContactMock.mock.calls[0][0]).not.toHaveProperty('network');
   expect(onOpenChange).toHaveBeenCalledWith(false);
+});
+
+it('normalizes a uniform-uppercase Miden contact address to lowercase on save', async () => {
+  renderSheet(MIDEN.toUpperCase());
+  fireEvent.change(screen.getByTestId('address-book-name-input'), { target: { value: 'Alice' } });
+  await act(async () => {
+    fireEvent.click(screen.getByTestId('address-book-add-contact'));
+  });
+
+  expect(addContactMock).toHaveBeenCalledWith(expect.objectContaining({ address: MIDEN, name: 'Alice' }));
 });
 
 it('lets a 0x contact choose its network, starting from the one chosen on the send step', async () => {
@@ -278,4 +299,10 @@ it('saves the normalized Mainnet default when a stale test-chain draft is submit
   fireEvent.change(screen.getByTestId('address-book-name-input'), { target: { value: 'Direct Mainnet' } });
   await act(async () => fireEvent.click(screen.getByTestId('address-book-add-contact')));
   expect(addContactMock).toHaveBeenCalledWith(expect.objectContaining({ address: EVM, network: 'ethereum' }));
+});
+
+it('hands its anchor to the drawer, so Command opens it as a dropdown under the control', () => {
+  const anchorRef = React.createRef<HTMLElement>();
+  render(<AddContactDrawer open address="0xabc" onOpenChange={jest.fn()} anchorRef={anchorRef} />);
+  expect(mockDrawerAnchor).toBe(anchorRef);
 });

@@ -21,6 +21,7 @@ import {
 } from '@miden-sdk/miden-sdk';
 import * as claims from '../node_modules/.cache/nightly-swap-claim.mjs';
 const { inspectMainnetSwapPayback } = claims;
+const FIXTURE_RPC_URL = 'https://rpc.invalid';
 
 function fixture(change = {}) {
   const actor = Address.fromBech32('mm1aqtc4ltp5usswqfx7s22ks3qg5g4kyr5').accountId();
@@ -102,7 +103,7 @@ test('waits without signing while the newly queued original PSWAP is not public 
     return [];
   };
   try {
-    assert.equal(await claims.readMainnetSwapPayback('https://rpc.mainnet.miden.io', scope), undefined);
+    assert.equal(await claims.readMainnetSwapPayback(FIXTURE_RPC_URL, scope), undefined);
     assert.equal(reads, 1);
   } finally {
     RpcClient.prototype.getNotesById = originalGet;
@@ -141,7 +142,7 @@ test('reports canonical order inclusion before a payback or claim exists', async
   };
   const onOriginalIncluded = () => observed.push('inclusion');
   try {
-    const rpcUrl = 'https://rpc.mainnet.miden.io';
+    const rpcUrl = FIXTURE_RPC_URL;
     assert.equal(await claims.readMainnetSwapPayback(rpcUrl, scope, onOriginalIncluded), undefined);
     assert.deepEqual(observed.splice(0), ['inclusion', 'payback check']);
 
@@ -172,7 +173,7 @@ test('never treats a nonempty malformed original response as pending', async () 
   RpcClient.prototype.getNotesById = async () => [{}];
   try {
     await assert.rejects(
-      () => claims.readMainnetSwapPayback('https://rpc.mainnet.miden.io', scope),
+      () => claims.readMainnetSwapPayback(FIXTURE_RPC_URL, scope),
       /Missing exact original public PSWAP/
     );
   } finally {
@@ -188,7 +189,7 @@ test('propagates a public original lookup failure instead of declaring it pendin
   };
   try {
     await assert.rejects(
-      () => claims.readMainnetSwapPayback('https://rpc.mainnet.miden.io', scope),
+      () => claims.readMainnetSwapPayback(FIXTURE_RPC_URL, scope),
       error => error === failure
     );
   } finally {
@@ -200,6 +201,84 @@ test('verifies the actual SDK full payback using protocol order serial[1] and th
   const { original, payback, scope } = fixture();
   assert.equal(inspectMainnetSwapPayback(original, payback, scope), 1010890n);
 });
+
+test('reopens the exact completed Guardian claim without retained signed request bytes', () => {
+  const { payback, scope } = fixture();
+  const walletRowId = '11111111-1111-4111-8111-111111111111';
+  const noteId = payback.id().toString();
+  const amount = payback.assets().fungibleAssets()[0].amount();
+  const claim = { walletRowId, noteId, amount: amount.toString() };
+  const payout = { noteId, amount, claimedAtBlock: 125 };
+  const row = {
+    id: walletRowId,
+    type: 'consume',
+    accountId: scope.accountId,
+    noteIds: [noteId],
+    status: 2,
+    transactionId: '0x' + 'b'.repeat(64),
+    feeAmount: '1'
+  };
+  const requireRow = (authority, evidence, rows) =>
+    claims.requireRecoveredCanaryClaimRow(authority, evidence, [scope.accountId], rows);
+  assert.equal(row.requestBytes, undefined);
+  assert.equal(requireRow(claim, payout, [row]), row);
+  for (const status of [0, 3]) {
+    assert.throws(
+      () => requireRow(claim, payout, [{ ...row, status }]),
+      /completed|authorized native fee/i
+    );
+  }
+  assert.throws(() => requireRow({ ...claim, walletRowId: undefined }, payout, [row]), /unresolved/);
+  assert.throws(() => requireRow(claim, { ...payout, claimedAtBlock: undefined }, [row]), /unresolved/);
+  assert.throws(() => requireRow(claim, payout, [{ ...row, id: 'replacement' }]), /unresolved/);
+  assert.throws(() => requireRow(claim, payout, [{ ...row, accountId: 'wrong-wallet' }]), /unresolved/);
+  assert.throws(() => requireRow(claim, payout, [{ ...row, noteIds: [noteId, 'extra-note'] }]), /unresolved/);
+  assert.throws(() => requireRow(claim, payout, [row, row]), /unresolved/);
+});
+
+test('observes an exact canonical first partial fill without granting a full claim', async () => {
+  const { original, payback, scope } = fixture({ amount: 501_000n });
+  const record = (note, height) => ({
+    note,
+    noteId: note.id(),
+    metadata: note.metadata(),
+    inclusionProof: {
+      location: () => ({ blockNum: () => height, blockNoteTreeIndex: () => 0 }),
+      notePath: () => ({ verify: () => true })
+    }
+  });
+  const originalGet = RpcClient.prototype.getNotesById;
+  const originalHeader = RpcClient.prototype.getBlockHeaderByNumber;
+  const originalCommitHeight = RpcClient.prototype.getNullifierCommitHeight;
+  const originalSync = RpcClient.prototype.syncNotes;
+  RpcClient.prototype.getNotesById = async ([id]) => [
+    id.toString() === scope.noteId ? record(original, 123) : record(payback, 124)
+  ];
+  RpcClient.prototype.getBlockHeaderByNumber = async block => ({
+    blockNum: () => block,
+    noteRoot: () => Word.fromHex(scope.noteId)
+  });
+  RpcClient.prototype.getNullifierCommitHeight = async () => 124;
+  RpcClient.prototype.syncNotes = async () => ({ blockTo: () => 124, notes: () => [{ noteId: () => payback.id() }] });
+  const observed = [];
+  try {
+    assert.equal(
+      await claims.readMainnetSwapPayback(FIXTURE_RPC_URL, scope, () => observed.push('included'), {
+        originalConsumed: () => observed.push('consumed'),
+        partialFill: () => observed.push('partial')
+      }),
+      undefined
+    );
+    assert.deepEqual(observed, ['included', 'consumed', 'partial']);
+    await assert.rejects(() => claims.readMainnetSwapPayback(FIXTURE_RPC_URL, scope), /minimum/);
+  } finally {
+    RpcClient.prototype.getNotesById = originalGet;
+    RpcClient.prototype.getBlockHeaderByNumber = originalHeader;
+    RpcClient.prototype.getNullifierCommitHeight = originalCommitHeight;
+    RpcClient.prototype.syncNotes = originalSync;
+  }
+});
+
 for (const [name, change] of [
   ['another original principal', { originalAmount: 1010429n }],
   ['another original script', { originalScript: true }],

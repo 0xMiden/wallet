@@ -21,6 +21,7 @@ export type Status =
   | 'burnDiscarded'
   // A confirmed burn Circle has not paid out after 2 hours
   | 'payoutDelayed'
+  | 'payoutFailed'
   | 'stoppedBeforeSource'
   // An Epoch deposit in The Compact that has no allocation, and the same deposit after it went back to its sender
   | 'depositLocked'
@@ -33,6 +34,8 @@ export type Status =
   | 'cancelled'
   | 'unconfirmed'
   | 'reclaimed'
+  // A NEAR Intents deposit whose address still waits for the user's deposit
+  | 'awaitingDeposit'
   // A NEAR Intents deposit that got no funds before its quote deadline
   | 'expired'
   // A pending transfer the wallet has claimed
@@ -51,6 +54,8 @@ export type Status =
   | 'reclaiming'
   // A swap whose payout claim keeps failing
   | 'paybackStuck'
+  // A deposit whose note is on Miden and whose claim of that note failed
+  | 'depositClaimFailed'
   | 'loading'
   | 'unavailable'
   // A guardian switch whose commit was submitted but never confirmed
@@ -60,7 +65,10 @@ export type Status =
   | 'offline'
   | 'needsAttention'
   | 'checking'
-  | 'notConnected';
+  | 'notConnected'
+  | 'liquidated'
+  | 'rejected'
+  | 'triggered';
 
 /** What a status says, independent of its words: good, in flight, bad, or neither. */
 export type StatusTone = 'positive' | 'pending' | 'negative' | 'neutral';
@@ -93,6 +101,7 @@ export const STATUS_BADGE: Record<Status, { labelKey: string; tone: StatusTone }
   burnConfirmed: { labelKey: 'usdcxBurnConfirmed', tone: 'positive' },
   burnDiscarded: { labelKey: 'usdcxBurnDiscarded', tone: 'negative' },
   payoutDelayed: { labelKey: 'usdcxPayoutDelayed', tone: 'pending' },
+  payoutFailed: { labelKey: 'usdcxPayoutFailed', tone: 'negative' },
   stoppedBeforeSource: { labelKey: 'bridgeStoppedBeforeSending', tone: 'neutral' },
   depositLocked: { labelKey: 'epochDepositLocked', tone: 'negative' },
   depositWithdrawn: { labelKey: 'epochDepositWithdrawn', tone: 'neutral' },
@@ -104,6 +113,7 @@ export const STATUS_BADGE: Record<Status, { labelKey: string; tone: StatusTone }
   cancelled: { labelKey: 'cancelled', tone: 'neutral' },
   unconfirmed: { labelKey: 'notConfirmed', tone: 'pending' },
   reclaimed: { labelKey: 'reclaimed', tone: 'neutral' },
+  awaitingDeposit: { labelKey: 'oneClickStatusPendingDeposit', tone: 'pending' },
   expired: { labelKey: 'statusExpired', tone: 'neutral' },
   claimed: { labelKey: 'accepted', tone: 'positive' },
   redeeming: { labelKey: 'earnWithdrawStatusRedeeming', tone: 'pending' },
@@ -117,6 +127,8 @@ export const STATUS_BADGE: Record<Status, { labelKey: string; tone: StatusTone }
   orderReclaimed: { labelKey: 'orderStatusReclaimed', tone: 'neutral' },
   reclaiming: { labelKey: 'swapReclaiming', tone: 'pending' },
   paybackStuck: { labelKey: 'swapPaybackStuck', tone: 'negative' },
+  // Pending, not negative: the funds are safe on Miden and the wallet claims them again.
+  depositClaimFailed: { labelKey: 'depositClaimFailedStatus', tone: 'pending' },
   loading: { labelKey: 'loading', tone: 'neutral' },
   unavailable: { labelKey: 'trackingUnavailable', tone: 'neutral' },
   guardianSwitchSubmitted: { labelKey: 'guardianSwitchSubmittedChip', tone: 'pending' },
@@ -124,7 +136,10 @@ export const STATUS_BADGE: Record<Status, { labelKey: string; tone: StatusTone }
   offline: { labelKey: 'guardianOfflineLabel', tone: 'negative' },
   needsAttention: { labelKey: 'guardianNeedsAttentionLabel', tone: 'negative' },
   checking: { labelKey: 'guardianCheckingLabel', tone: 'pending' },
-  notConnected: { labelKey: 'guardianNotConnectedLabel', tone: 'neutral' }
+  notConnected: { labelKey: 'guardianNotConnectedLabel', tone: 'neutral' },
+  liquidated: { labelKey: 'perpsStatusLiquidated', tone: 'negative' },
+  rejected: { labelKey: 'perpsStatusRejected', tone: 'negative' },
+  triggered: { labelKey: 'perpsStatusTriggered', tone: 'positive' }
 };
 
 const PILL_TONE: Record<StatusTone, PillTone> = {

@@ -138,12 +138,12 @@ function validateConfig(config: NearIntentsConfig): string {
   if (!config || typeof config.serviceUrl !== 'string' || config.serviceUrl.length > 512)
     throw new Error('1Click is not configured');
   const url = new URL(config.serviceUrl);
-  const localTestService =
-    isOneClickLocalE2EEnabled() &&
-    ['http:', 'https:'].includes(url.protocol) &&
-    ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
-  if (isOneClickLocalE2EEnabled() && !localTestService) throw new Error('Invalid 1Click test service URL');
-  if ((url.protocol !== 'https:' && !localTestService) || url.username || url.password || url.search || url.hash) {
+  const localE2E = isOneClickLocalE2EEnabled();
+  const localService = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+  const allowDevelopmentHttp = process.env.MODE_ENV === 'development' && process.env.MIDEN_E2E_TEST === 'true';
+  const allowHttp = url.protocol === 'http:' && localService && (localE2E || allowDevelopmentHttp);
+  if (localE2E && !localService) throw new Error('Invalid 1Click test service URL');
+  if ((url.protocol !== 'https:' && !allowHttp) || url.username || url.password || url.search || url.hash) {
     throw new Error('Invalid 1Click service URL');
   }
   if (!Array.isArray(config.midenAssets) || config.midenAssets.length > MAX_NEAR_INTENTS_MIDEN_ASSETS)
@@ -182,12 +182,26 @@ export async function requestOneClickJson(
   config: NearIntentsConfig,
   path: string,
   init?: RequestInit,
-  fetcher: typeof fetch = fetch
+  fetcher: typeof fetch = fetch,
+  signal?: AbortSignal
 ): Promise<unknown> {
   const base = validateConfig(config);
+  const abortError = () =>
+    signal?.reason instanceof Error ? signal.reason : new DOMException('The operation was aborted.', 'AbortError');
+  if (signal?.aborted) throw abortError();
   const controller = new AbortController();
   let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let abortFromCaller: (() => void) | undefined;
+  // `AbortSignal.any` is missing on iOS before 17.4, so the link to the caller's signal is made by hand.
+  const aborted = new Promise<never>((_resolve, reject) => {
+    abortFromCaller = () => {
+      controller.abort(signal?.reason);
+      void reader?.cancel().catch(() => undefined);
+      reject(abortError());
+    };
+    signal?.addEventListener('abort', abortFromCaller, { once: true });
+  });
   const timeout = new Promise<never>((_resolve, reject) => {
     timer = setTimeout(() => {
       controller.abort();
@@ -206,7 +220,8 @@ export async function requestOneClickJson(
           ...init?.headers
         }
       }),
-      timeout
+      timeout,
+      aborted
     ]);
     reader = response.body?.getReader();
     if (!reader) throw new Error('1Click response body is missing');
@@ -215,7 +230,7 @@ export async function requestOneClickJson(
     let body = '';
     try {
       while (true) {
-        const part = await Promise.race([reader.read(), timeout]);
+        const part = await Promise.race([reader.read(), timeout, aborted]);
         if (part.done) break;
         bytes += part.value.byteLength;
         if (bytes > MAX_RESPONSE_BYTES) throw new Error('1Click response is too large');
@@ -230,6 +245,7 @@ export async function requestOneClickJson(
     return JSON.parse(body);
   } finally {
     if (timer !== undefined) clearTimeout(timer);
+    if (abortFromCaller) signal?.removeEventListener('abort', abortFromCaller);
   }
 }
 
@@ -426,7 +442,8 @@ export async function requestOneClickQuote(
   config: NearIntentsConfig,
   request: OneClickQuoteRequest,
   dry = true,
-  fetcher: typeof fetch = fetch
+  fetcher: typeof fetch = fetch,
+  signal?: AbortSignal
 ): Promise<OneClickQuoteResponse> {
   validateRequest(request);
   const body = {
@@ -446,7 +463,13 @@ export async function requestOneClickQuote(
   // The request names no fees: NEAR set them up on the partner key, and 1Click adds them to the quote. A fee that
   // the wallet sent as well was added a second time. The signed amounts include the fees, so the wallet does not
   // check the quote's unsigned fee fields.
-  const raw = await requestOneClickJson(config, '/v0/quote', { method: 'POST', body: JSON.stringify(body) }, fetcher);
+  const raw = await requestOneClickJson(
+    config,
+    '/v0/quote',
+    { method: 'POST', body: JSON.stringify(body) },
+    fetcher,
+    signal
+  );
   const response = parseOneClickQuoteResponse(raw);
   assertOneClickQuoteBinding(request, response, dry, config);
   return response;
@@ -566,12 +589,13 @@ export async function fetchOneClickStatus(
   depositAddress: string,
   depositMemo?: string,
   expectedQuote?: OneClickQuoteResponse,
-  fetcher: typeof fetch = fetch
+  fetcher: typeof fetch = fetch,
+  signal?: AbortSignal
 ): Promise<OneClickStatusResponse> {
   if (!depositAddress || depositAddress.length > 256 || (depositMemo && depositMemo.length > 256))
     throw new Error('Invalid deposit reference');
   const query = new URLSearchParams({ depositAddress, ...(depositMemo ? { depositMemo } : {}) });
-  const raw = await requestOneClickJson(config, `/v0/status?${query.toString()}`, undefined, fetcher);
+  const raw = await requestOneClickJson(config, `/v0/status?${query.toString()}`, undefined, fetcher, signal);
   const status = parseStatus(raw);
   if (
     status.quoteResponse.quote.depositAddress !== depositAddress ||

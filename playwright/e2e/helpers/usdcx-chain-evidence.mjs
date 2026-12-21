@@ -2,14 +2,10 @@
 // depend on a separately installed native CLI version. `node usdcx-chain-evidence.mjs <subcommand> <args...>` prints
 // one JSON line, bigints as decimal strings; `burn-outputs` reads base64 result bytes on stdin. Bech32 ids are bare.
 import assert from 'node:assert/strict';
-import { readFile, readdir } from 'node:fs/promises';
 
-const sdkDir = new URL('../../../node_modules/@miden-sdk/miden-sdk/dist/st/', import.meta.url);
-const cargo = (await readdir(sdkDir)).find(name => /^Cargo-.*\.js$/.test(name));
-assert.ok(cargo, 'SDK WASM glue is installed');
-const wasm = await import(new URL(cargo, sdkDir).href);
-await wasm.__wbg_init({ module_or_path: await readFile(new URL(wasm.__wasm_url)) });
-const sdk = await import(new URL('index.js', sdkDir).href);
+import { loadWasmMidenSdk } from './wasm-sdk.mjs';
+
+const sdk = await loadWasmMidenSdk();
 
 const BURN_TAG = 0x4255524e;
 const BURN_ATTACHMENT_SCHEME = 5;

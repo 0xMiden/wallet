@@ -82,6 +82,62 @@ test('requires an exact allowed origin before calling the provider', async () =>
   assert.equal(calls, 0);
 });
 
+test('accepts an extension read with no Origin header and refuses every other request without one', async () => {
+  let calls = 0;
+  const service = createService({
+    fetchImpl: async () => {
+      calls += 1;
+      return Response.json([]);
+    }
+  });
+  const withoutOrigin = (path, { method = 'GET', site, body } = {}) =>
+    service.fetch(
+      new Request(`https://proxy.example${path}`, {
+        method,
+        headers: {
+          ...(site === undefined ? {} : { 'Sec-Fetch-Site': site }),
+          ...(body === undefined ? {} : { 'Content-Type': 'application/json' })
+        },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) })
+      }),
+      env
+    );
+
+  // The browser sends the extension's GET with no Origin header and `Sec-Fetch-Site: none`.
+  const tokens = await withoutOrigin('/v0/tokens', { site: 'none' });
+  assert.equal(tokens.status, 200);
+  assert.equal(tokens.headers.get('Access-Control-Allow-Origin'), null);
+  assert.equal(tokens.headers.get('Cache-Control'), 'private, no-store');
+  const status = await withoutOrigin('/v0/status?depositAddress=0xabc', { site: 'none' });
+  assert.equal(status.status, 200);
+  assert.equal(calls, 2);
+
+  // No fetch metadata, a page's metadata, a write and an unknown route stay refused.
+  const refused = [
+    await withoutOrigin('/v0/tokens'),
+    await withoutOrigin('/v0/tokens', { site: 'cross-site' }),
+    await withoutOrigin('/v0/tokens', { site: 'same-origin' }),
+    await withoutOrigin('/v0/quote', { method: 'POST', site: 'none', body: quoteRequest }),
+    await withoutOrigin('/v0/deposit/submit', { method: 'POST', site: 'none', body: { depositAddress: '0xabc' } }),
+    await withoutOrigin('/v1/other', { site: 'none' })
+  ];
+  for (const response of refused) {
+    assert.equal(response.status, 403);
+    assert.deepEqual(await response.json(), { error: 'origin_not_allowed' });
+  }
+  assert.equal(calls, 2);
+
+  // An Origin header that is not in the list is refused even with `Sec-Fetch-Site: none`.
+  const foreign = await service.fetch(
+    new Request('https://proxy.example/v0/tokens', {
+      headers: { Origin: 'https://attacker.example', 'Sec-Fetch-Site': 'none' }
+    }),
+    env
+  );
+  assert.equal(foreign.status, 403);
+  assert.equal(calls, 2);
+});
+
 test('proxies tokens to the fixed official host with the server credential', async () => {
   let captured;
   const service = createService({

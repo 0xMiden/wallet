@@ -78,6 +78,7 @@ export function noteIdFromBytes(bytes: Uint8Array): string | null {
 }
 
 const QUARANTINE_KEY = 'simulation_quarantined_note_ids';
+const QUARANTINE_COMMITMENTS_KEY = 'simulation_quarantined_note_commitments';
 // Bounds growth: declined/abandoned simulations accumulate ids that are
 // never released, so the set is capped to the most recently quarantined
 // MAX_QUARANTINED ids rather than growing forever.
@@ -94,6 +95,13 @@ const QUARANTINE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 /** A quarantined note id plus the wall-clock ms at which it was quarantined. */
 interface QuarantineEntry {
   id: string;
+  at: number;
+}
+
+/** A quarantined simulation note's details commitment (plus optional note id) and timestamp. */
+interface QuarantineCommitmentEntry {
+  commitment: string;
+  noteId?: string;
   at: number;
 }
 
@@ -143,10 +151,28 @@ function parseEntries(raw: unknown): QuarantineEntry[] {
   });
 }
 
+function parseCommitmentEntries(raw: unknown): QuarantineCommitmentEntry[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.flatMap(entry => {
+    if (!entry || typeof entry !== 'object') return [];
+    const { commitment, noteId, at } = entry as Partial<QuarantineCommitmentEntry>;
+    if (typeof commitment !== 'string' || typeof at !== 'number') return [];
+    return [{ commitment, ...(typeof noteId === 'string' ? { noteId } : {}), at }];
+  });
+}
+
 /** Entries that are still within the TTL, oldest first. */
 async function readLiveEntries(): Promise<QuarantineEntry[]> {
   const cutoff = Date.now() - QUARANTINE_TTL_MS;
   return parseEntries(await fetchFromStorage<unknown>(QUARANTINE_KEY)).filter(entry => entry.at > cutoff);
+}
+
+/** Commitment entries that are still within the TTL, oldest first. */
+async function readLiveCommitmentEntries(): Promise<QuarantineCommitmentEntry[]> {
+  const cutoff = Date.now() - QUARANTINE_TTL_MS;
+  return parseCommitmentEntries(await fetchFromStorage<unknown>(QUARANTINE_COMMITMENTS_KEY)).filter(
+    entry => entry.at > cutoff
+  );
 }
 
 /**
@@ -217,15 +243,59 @@ export async function quarantineNoteIds(ids: string[], attempt?: QuarantineAttem
 /** Removes `ids` from the quarantine set. Never throws. */
 export async function releaseNoteIds(ids: string[]): Promise<void> {
   if (ids.length === 0) return;
+  const normalized = new Set(ids.map(id => id.toLowerCase()));
   await serializeQuarantineMutation(async () => {
     try {
       const existing = await readLiveEntries();
       const remaining = existing.filter(entry => !ids.includes(entry.id));
       await putToStorage(QUARANTINE_KEY, remaining);
+      const commitments = await readLiveCommitmentEntries();
+      const remainingCommitments = commitments.filter(
+        entry => !entry.noteId || !normalized.has(entry.noteId.toLowerCase())
+      );
+      if (remainingCommitments.length !== commitments.length) {
+        await putToStorage(QUARANTINE_COMMITMENTS_KEY, remainingCommitments);
+      }
     } catch {
       // Quarantine failures must never break confirm.
     }
   });
+}
+
+/** Records details commitments for quarantined simulation notes so recovery capture skips them. */
+export async function quarantineNoteDetailsCommitments(
+  entries: ReadonlyArray<{ commitment: string; noteId?: string }>
+): Promise<void> {
+  const valid = entries
+    .map(entry => ({
+      commitment: entry.commitment.toLowerCase(),
+      ...(entry.noteId ? { noteId: entry.noteId.toLowerCase() } : {})
+    }))
+    .filter(entry => entry.commitment.length > 0);
+  if (valid.length === 0) return;
+  await serializeQuarantineMutation(async () => {
+    try {
+      const existing = await readLiveCommitmentEntries();
+      const incoming = new Set(valid.map(entry => entry.commitment));
+      const now = Date.now();
+      const merged = [
+        ...existing.filter(entry => !incoming.has(entry.commitment.toLowerCase())),
+        ...valid.map(entry => ({ ...entry, at: now }))
+      ];
+      await putToStorage(QUARANTINE_COMMITMENTS_KEY, merged.slice(-MAX_QUARANTINED));
+    } catch {
+      // Quarantine failures must never break simulation.
+    }
+  });
+}
+
+/** Reads the currently quarantined simulation note details commitments (lowercased). Never throws. */
+export async function getQuarantinedNoteCommitments(): Promise<Set<string>> {
+  try {
+    return new Set((await readLiveCommitmentEntries()).map(entry => entry.commitment.toLowerCase()));
+  } catch {
+    return new Set();
+  }
 }
 
 /** Reads the currently-hidden ids as a Set (empty on missing/error). Never throws. */

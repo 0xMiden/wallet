@@ -1,9 +1,11 @@
-import React, { Suspense } from 'react';
+import React from 'react';
 
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
+import { ITransactionStatus } from 'lib/miden/db/types';
 import { readPortfolioObservations, recordPortfolioObservation } from 'lib/miden/portfolio-observations';
-import { portfolioObservations } from 'lib/miden/repo';
+import { portfolioObservations, transactions } from 'lib/miden/repo';
+import { getStorageProvider } from 'lib/platform/storage-adapter';
 import { WalletStatus, type WalletAccount } from 'lib/shared/types';
 import { useWalletStore } from 'lib/store';
 import { WalletType } from 'screens/onboarding/types';
@@ -13,7 +15,6 @@ import { CommandPortfolio } from './CommandPortfolio';
 const scope = { accountId: 'account-a', network: 'testnet', rpcUrl: 'https://node-a' };
 const bucketMs = 900_000;
 const capturedAt = Math.floor(Date.now() / bucketMs) * bucketMs;
-const store = { hidden: true, pending: false };
 const rows = [
   {
     tokenId: 'priced',
@@ -34,7 +35,6 @@ const rows = [
 ];
 let mockAssets: typeof rows = rows;
 let mockAllocation: ReturnType<typeof import('./useCommandPortfolio').useCommandPortfolio>['allocation'] = [];
-let resolvePreference: (() => void) | undefined;
 let mockCanRecord = false;
 let mockMarketMove: { absolute: number; percentage: number } | null = null;
 let mockCurrent = true;
@@ -68,30 +68,31 @@ jest.mock('lib/miden/swap/tokens', () => ({
     id === 'priced' || id === 'beta' ? { price: id === 'priced' ? 3 : 2, observedAt: Date.now() } : undefined
 }));
 jest.mock('lib/miden-chain/effective-endpoints', () => ({
+  ...jest.requireActual('lib/miden-chain/effective-endpoints'),
   getEffectiveNetworkName: () => 'testnet',
   getEffectiveRpcUrl: () => 'https://node-a'
 }));
-jest.mock('lib/miden/front/storage', () => ({
-  useStorage: () => {
-    if (store.pending)
-      throw new Promise<void>(resolve => {
-        resolvePreference = resolve;
-      });
-    const [hidden, setHidden] = jest.requireActual<typeof import('react')>('react').useState(store.hidden);
-    return [
-      hidden,
-      async (value: boolean) => {
-        store.hidden = value;
-        setHidden(value);
-      }
-    ];
+// The figure's quotes may be remembered ones; a draft converts dollars only at the live feed's.
+const mockLivePrices = { ETH: { price: 3000, change24h: 0, percentageChange24h: 0, kind: 'market' as const } };
+const mockAiBarPrices = jest.fn();
+const mockAiBarAssets = jest.fn();
+let mockActionBalances: typeof rows = rows;
+jest.mock('./CommandAiBar', () => ({
+  CommandAiBar: (props: { tokenPrices: unknown; assets: unknown }) => {
+    mockAiBarPrices(props.tokenPrices);
+    mockAiBarAssets(props.assets);
+    return null;
   }
 }));
+let mockShown: boolean | undefined;
 jest.mock('./useCommandPortfolio', () => ({
   useCommandPortfolio: () => ({
     assets: mockAssets,
+    actionBalances: mockActionBalances,
     allocation: mockAllocation,
     tokenPrices: {},
+    livePrices: mockLivePrices,
+    shown: mockShown ?? mockCurrent,
     value: mockValue,
     priceMovement24h: mockMarketMove,
     coverage: 'partial',
@@ -103,26 +104,32 @@ jest.mock('./useCommandPortfolio', () => ({
   })
 }));
 
+const originalScrollIntoView = HTMLElement.prototype.scrollIntoView;
+
 beforeEach(async () => {
+  HTMLElement.prototype.scrollIntoView = jest.fn();
   mockAssets = rows;
+  mockActionBalances = rows;
   mockAllocation = [];
-  store.hidden = true;
-  store.pending = false;
   mockCanRecord = false;
   mockMarketMove = null;
   mockCurrent = true;
+  mockShown = undefined;
   mockEmpty = false;
   mockValue = '6';
   useWalletStore.setState({ status: WalletStatus.Idle, currentAccount: null, tokenPricesStatus: 'ready' });
   await portfolioObservations.clear();
+  await transactions.clear();
   jest.mocked(recordPortfolioObservation).mockReset().mockImplementation(realRecord);
   jest.mocked(readPortfolioObservations).mockReset().mockImplementation(actualObservations.readPortfolioObservations);
 });
 
-afterEach(() => jest.restoreAllMocks());
+afterEach(() => {
+  HTMLElement.prototype.scrollIntoView = originalScrollIntoView;
+  jest.restoreAllMocks();
+});
 
 it('shows a scoped value during refresh and a quiet placeholder when no value is safe', () => {
-  store.hidden = false;
   mockCurrent = false;
   const { rerender } = render(<CommandPortfolio scope={scope} />);
   const balance = within(screen.getByRole('region', { name: 'commandPortfolio' })).getByText('6.00 USD');
@@ -136,7 +143,6 @@ it('shows a scoped value during refresh and a quiet placeholder when no value is
 });
 
 it('gives history its own full-width row and shows a single dated observation without an empty chart', async () => {
-  store.hidden = false;
   await realRecord({
     ...scope,
     bucket: capturedAt,
@@ -160,7 +166,6 @@ it('gives history its own full-width row and shows a single dated observation wi
 });
 
 it('keeps an observation just inside the 1W edge and plots its captured time', async () => {
-  store.hidden = false;
   const now = capturedAt + 2 * 60_000;
   jest.spyOn(Date, 'now').mockReturnValue(now);
   const cutoff = now - 7 * 24 * 60 * 60_000;
@@ -195,16 +200,16 @@ it('keeps an observation just inside the 1W edge and plots its captured time', a
   fireEvent.click(screen.getByRole('radio', { name: '1W' }));
   const chart = await screen.findByTestId('command-chart');
   expect(chart).toHaveAttribute('data-history-kind', 'observations');
-  expect(chart.querySelectorAll('circle')).toHaveLength(2);
+  expect(chart.querySelectorAll('[data-command-chart-point]')).toHaveLength(2);
   expect(chart.querySelector('[data-command-chart-area]')).not.toBeInTheDocument();
-  expect(Number(chart.querySelector('circle')?.getAttribute('cx'))).toBeGreaterThan(0);
+  expect(chart.querySelector('[data-command-chart-gap-line]')).toBeInTheDocument();
+  expect(Number(chart.querySelector('[data-command-chart-point]')?.getAttribute('data-x'))).toBeGreaterThan(0);
   fireEvent.change(screen.getByRole('slider'), { target: { value: '0' } });
   expect(screen.getByRole('status').textContent).toContain('4.00 USD');
   expect(screen.getByRole('status').textContent).not.toContain('1.00 USD');
 });
 
 it('keeps dense captured runs continuous after thinning but breaks at a real gap and coverage change', async () => {
-  store.hidden = false;
   jest.mocked(readPortfolioObservations).mockResolvedValue(
     Array.from({ length: 701 }, (_, index) => {
       const bucket = capturedAt - (701 - index) * bucketMs;
@@ -220,15 +225,15 @@ it('keeps dense captured runs continuous after thinning but breaks at a real gap
     }).filter((_, index) => index !== 300)
   );
   render(<CommandPortfolio scope={scope} />);
+  fireEvent.click(screen.getByRole('radio', { name: '1M' }));
   const chart = await screen.findByTestId('command-chart');
-  const area = chart.querySelector('[data-command-chart-area]')?.getAttribute('d');
-  expect(area?.match(/M /g)).toHaveLength(3);
-  expect(chart.querySelectorAll('circle').length).toBeLessThanOrEqual(365);
+  const line = chart.querySelector('[data-command-chart-line]')?.getAttribute('d');
+  expect(line?.match(/M /g)).toHaveLength(3);
+  expect(chart.querySelectorAll('[data-command-chart-point]')).toHaveLength(0);
   expect(screen.getByText('commandHistoryObservationsOnly')).toBeInTheDocument();
 });
 
 it('formats the current and inspected USD values without floating-point tails', async () => {
-  store.hidden = false;
   mockValue = '0.30000000000000004';
   await realRecord({
     ...scope,
@@ -256,74 +261,16 @@ it('formats the current and inspected USD values without floating-point tails', 
   expect(screen.queryByText(/0\.30000000000000004/)).not.toBeInTheDocument();
 });
 
-it('waits for the saved privacy choice and omits all balances from rows, tooltip and output while masked', async () => {
-  await realRecord({
-    ...scope,
-    bucket: capturedAt - 2 * bucketMs,
-    capturedAt: capturedAt - 2 * bucketMs,
-    currency: 'USD',
-    value: '4',
-    coverage: 'complete',
-    coverageKey: 'priced:priced'
-  });
-  await realRecord({
-    ...scope,
-    bucket: capturedAt - bucketMs,
-    capturedAt: capturedAt - bucketMs,
-    currency: 'USD',
-    value: '6',
-    coverage: 'complete',
-    coverageKey: 'priced:priced'
-  });
-  store.pending = true;
-  const root = render(
-    <Suspense fallback={<div>pending</div>}>
-      <CommandPortfolio scope={scope} />
-    </Suspense>
-  );
-  expect(screen.getByText('pending')).toBeInTheDocument();
-  expect(screen.queryByText('6.00 USD')).not.toBeInTheDocument();
-  store.pending = false;
-  resolvePreference?.();
-  root.rerender(
-    <Suspense fallback={<div>pending</div>}>
-      <CommandPortfolio scope={scope} />
-    </Suspense>
-  );
-  await waitFor(() => expect(screen.getByTestId('command-history')).toHaveAttribute('aria-busy', 'false'));
-  expect(screen.getAllByText('commandMaskedBalance').length).toBeGreaterThan(1);
-  expect(screen.queryByText('6.00 USD')).not.toBeInTheDocument();
-  expect(screen.queryByText('2.00 ETH')).not.toBeInTheDocument();
-  expect(screen.queryByText('4.00 OTHER')).not.toBeInTheDocument();
-  expect(screen.queryByText('4.00 USD')).not.toBeInTheDocument();
-  expect(screen.queryByRole('slider')).not.toBeInTheDocument();
-});
-
-it('shows current-quantity 24h market-price movement separately, masked with privacy and absent on stale scope', () => {
+it('shows current-quantity 24h market-price movement separately and omits it on stale scope', () => {
   mockMarketMove = { absolute: 1.5, percentage: 25 };
   const view = render(<CommandPortfolio scope={scope} />);
-  expect(screen.queryByText(/1.50 USD/)).not.toBeInTheDocument();
-  expect(screen.queryByText(/25%/)).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: 'commandShowBalances' }));
   expect(screen.getByText(/commandMarketPriceMovement24h.*1.50.*25.00/)).toBeInTheDocument();
   mockCurrent = false;
   view.rerender(<CommandPortfolio scope={scope} />);
   expect(screen.queryByText(/commandMarketPriceMovement24h/)).not.toBeInTheDocument();
 });
 
-it('persists the privacy choice across dashboard remounts', async () => {
-  const view = render(<CommandPortfolio scope={scope} />);
-  await waitFor(() => expect(screen.getByTestId('command-history')).toHaveAttribute('aria-busy', 'false'));
-  expect(screen.getAllByText('commandMaskedBalance').length).toBeGreaterThan(1);
-  fireEvent.click(screen.getByRole('button', { name: 'commandShowBalances' }));
-  expect(screen.getAllByText('6.00 USD')).toHaveLength(2);
-  view.unmount();
-  render(<CommandPortfolio scope={scope} />);
-  expect(screen.getAllByText('6.00 USD')).toHaveLength(2);
-});
-
 it('reveals labelled USD, unknown-priced holdings and the same observed chart sample by mouse and keyboard', async () => {
-  store.hidden = false;
   await realRecord({
     ...scope,
     bucket: capturedAt - 3 * bucketMs,
@@ -369,7 +316,6 @@ it('keeps history scope stable across unrelated router re-renders', async () => 
 });
 
 it('positions samples by observation time, and mouse and keyboard inspect the same sparse sample', async () => {
-  store.hidden = false;
   await realRecord({
     ...scope,
     bucket: capturedAt - 3 * 24 * 60 * 60_000,
@@ -398,22 +344,22 @@ it('positions samples by observation time, and mouse and keyboard inspect the sa
     coverageKey: 'priced:priced'
   });
   render(<CommandPortfolio scope={scope} />);
+  fireEvent.click(screen.getByRole('radio', { name: '1M' }));
   const chart = await screen.findByTestId('command-chart');
-  const circles = chart.querySelectorAll('circle');
-  expect(circles).toHaveLength(3);
-  expect(Number(circles[0]?.getAttribute('cx'))).toBeGreaterThan(85);
-  expect(Number(circles[1]?.getAttribute('cx'))).toBeGreaterThan(95);
+  const points = chart.querySelectorAll('[data-command-chart-point]');
+  expect(points).toHaveLength(3);
+  expect(Number(points[0]?.getAttribute('data-x'))).toBeGreaterThan(85);
+  expect(Number(points[1]?.getAttribute('data-x'))).toBeGreaterThan(95);
   const rect = chart.getBoundingClientRect();
   Object.defineProperty(rect, 'width', { value: 100 });
   jest.spyOn(chart, 'getBoundingClientRect').mockReturnValue(rect);
-  fireEvent.mouseMove(chart, { clientX: Number(circles[1]?.getAttribute('cx')) });
+  fireEvent.mouseMove(chart, { clientX: Number(points[1]?.getAttribute('data-x')) });
   expect(screen.getByRole('status').textContent).toContain('5.00 USD');
   fireEvent.change(screen.getByRole('slider'), { target: { value: '1' } });
   expect(screen.getByRole('status').textContent).toContain('5.00 USD');
 });
 
 it('filters current holdings by trimmed name or symbol and restores their original order on clear', () => {
-  store.hidden = false;
   render(<CommandPortfolio scope={scope} />);
   const holdings = screen.getByLabelText('assets');
   expect(within(holdings).getByText('Ethereum')).toBeInTheDocument();
@@ -439,7 +385,6 @@ it('filters current holdings by trimmed name or symbol and restores their origin
 });
 
 it('distinguishes no matching names or symbols from a wallet with no current holdings', () => {
-  store.hidden = false;
   const view = render(<CommandPortfolio scope={scope} />);
   const search = screen.getByRole('textbox', { name: 'searchAssets' });
   fireEvent.change(search, { target: { value: 'priced' } });
@@ -454,7 +399,6 @@ it('distinguishes no matching names or symbols from a wallet with no current hol
 });
 
 it('keeps known scoped identities but withholds their amounts and search while balance freshness is unavailable', () => {
-  store.hidden = false;
   mockCurrent = false;
   render(<CommandPortfolio scope={scope} />);
   const holdings = screen.getByLabelText('assets');
@@ -465,6 +409,41 @@ it('keeps known scoped identities but withholds their amounts and search while b
   expect(within(holdings).queryByRole('textbox', { name: 'searchAssets' })).not.toBeInTheDocument();
   expect(screen.queryByText('noNoteAssets')).not.toBeInTheDocument();
   expect(screen.queryByText('exploreNoResultsTitle')).not.toBeInTheDocument();
+});
+
+it('shows the proven quantities beside the figure once the read is past the record window', () => {
+  mockCurrent = false;
+  mockShown = true;
+  render(<CommandPortfolio scope={scope} />);
+  const holdings = screen.getByLabelText('assets');
+  expect(within(holdings).getByText('2.00 ETH')).toBeInTheDocument();
+  expect(within(holdings).queryByText('commandBalanceUnavailable')).not.toBeInTheDocument();
+});
+
+it('shows loaded balances even when the old hide-balances preference was saved', async () => {
+  const storage = getStorageProvider();
+  const legacyKey = 'command_hide_balances';
+  await storage.set({ [legacyKey]: true });
+  try {
+    expect(await storage.get([legacyKey])).toEqual({ [legacyKey]: true });
+    render(<CommandPortfolio scope={scope} />);
+    expect(screen.getByTestId('command-live-balance')).toHaveTextContent('6.00 USD');
+    expect(within(screen.getByLabelText('assets')).getByText('2.00 ETH')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /command(?:Show|Hide)Balances/ })).not.toBeInTheDocument();
+  } finally {
+    await storage.remove([legacyKey]);
+  }
+});
+
+it('hands Bread Command AI the live quotes, never the remembered ones the figure may use', () => {
+  render(<CommandPortfolio scope={scope} />);
+  expect(mockAiBarPrices).toHaveBeenLastCalledWith(mockLivePrices);
+});
+
+it('gives the command bar only the action balances, never an old proof the figure still shows', () => {
+  mockActionBalances = [];
+  render(<CommandPortfolio scope={scope} />);
+  expect(mockAiBarAssets).toHaveBeenLastCalledWith([]);
 });
 
 it('does not describe unavailable current holdings as an empty wallet or a search miss', () => {
@@ -479,29 +458,24 @@ it('does not describe unavailable current holdings as an empty wallet or a searc
   expect(within(holdingsSection).queryByRole('textbox', { name: 'searchAssets' })).not.toBeInTheDocument();
 });
 
-it('keeps a searched holding masked while the privacy preference hides quantities', () => {
+it('shows the quantity of a searched holding', () => {
   render(<CommandPortfolio scope={scope} />);
   fireEvent.change(screen.getByRole('textbox', { name: 'searchAssets' }), { target: { value: 'voucher' } });
   const holdings = screen.getByLabelText('assets');
   expect(within(holdings).getByText('Voucher')).toBeInTheDocument();
   expect(within(holdings).queryByText('Ethereum')).not.toBeInTheDocument();
-  expect(within(holdings).getAllByText('commandMaskedBalance').length).toBeGreaterThan(0);
-  expect(within(holdings).queryByText('4.00 OTHER')).not.toBeInTheDocument();
+  expect(within(holdings).getByText('4.00 OTHER')).toBeInTheDocument();
 });
 
 it('keeps Allocation visible for an empty wallet without showing a distribution ring', () => {
-  store.hidden = false;
   mockEmpty = true;
   render(<CommandPortfolio scope={scope} />);
   const allocation = screen.getByRole('region', { name: 'commandAllocation' });
   expect(within(allocation).getByText('commandWalletEmpty')).toBeInTheDocument();
   expect(within(allocation).queryByTestId('command-allocation-ring')).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: 'commandHideBalances' }));
-  expect(screen.queryByRole('region', { name: 'commandAllocation' })).not.toBeInTheDocument();
 });
 
 it('does not describe unavailable valuations as an empty wallet', () => {
-  store.hidden = false;
   mockCurrent = false;
   render(<CommandPortfolio scope={scope} />);
   const allocation = screen.getByRole('region', { name: 'commandAllocation' });
@@ -509,8 +483,7 @@ it('does not describe unavailable valuations as an empty wallet', () => {
   expect(within(allocation).queryByText('commandWalletEmpty')).not.toBeInTheDocument();
 });
 
-it('shows priced-subset allocation independent of holdings search and masks all allocation geometry', () => {
-  store.hidden = false;
+it('shows priced-subset allocation independent of holdings search', () => {
   mockValue = '8';
   mockAssets = [
     rows[0]!,
@@ -551,18 +524,9 @@ it('shows priced-subset allocation independent of holdings search and masks all 
   expect(screen.getByText('exploreNoResultsTitle')).toBeInTheDocument();
   expect(within(allocation).getByText('75%')).toBeInTheDocument();
   expect(within(allocation).getByText('25%')).toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: 'commandHideBalances' }));
-  expect(screen.queryByText('6.00 USD')).not.toBeInTheDocument();
-  expect(screen.queryByText('2.00 USD')).not.toBeInTheDocument();
-  expect(screen.queryByText('75%')).not.toBeInTheDocument();
-  expect(screen.queryByText('25%')).not.toBeInTheDocument();
-  expect(screen.queryByTestId('command-allocation-ring')).not.toBeInTheDocument();
-  const maskedMarkup = screen.queryByRole('region', { name: 'commandAllocation' })?.outerHTML ?? '';
-  expect(maskedMarkup).not.toMatch(/(?:75|25)%|(?:6|2)\.00/);
 });
 
 it('keeps balances usable when the optional history write fails, and refuses an old account scope', async () => {
-  store.hidden = false;
   mockCanRecord = true;
   const account = (publicKey: string): WalletAccount => ({
     publicKey,
@@ -585,4 +549,171 @@ it('keeps balances usable when the optional history write fails, and refuses an 
   view.unmount();
   save.mockReset();
   warn.mockRestore();
+});
+
+it('defaults to 1D and auto-fits a 10-minute cluster of 3 observations without a Custom button', async () => {
+  const end = capturedAt;
+  const start = end - 10 * 60_000;
+  const mid = end - 5 * 60_000;
+  jest.spyOn(Date, 'now').mockReturnValue(end + 60_000);
+  jest.mocked(readPortfolioObservations).mockResolvedValue([
+    { ...scope, bucket: start, capturedAt: start, currency: 'USD', value: '0', coverage: 'complete', coverageKey: 'p' },
+    { ...scope, bucket: mid, capturedAt: mid, currency: 'USD', value: '100', coverage: 'complete', coverageKey: 'p' },
+    { ...scope, bucket: end, capturedAt: end, currency: 'USD', value: '70', coverage: 'complete', coverageKey: 'p' }
+  ]);
+  render(<CommandPortfolio scope={scope} />);
+  const chart = await screen.findByTestId('command-chart');
+  expect(screen.getByRole('radio', { name: '1D' })).toHaveAttribute('aria-checked', 'true');
+  expect(screen.queryByRole('radio', { name: 'commandHistoryRangeCustom' })).not.toBeInTheDocument();
+  const markers = Array.from(chart.querySelectorAll('[data-command-chart-point]'));
+  expect(markers).toHaveLength(3);
+  const xs = markers.map(marker => Number(marker.getAttribute('data-x')));
+  expect(xs[0]).toBeLessThan(10);
+  expect(xs[1]).toBeGreaterThan(45);
+  expect(xs[1]).toBeLessThan(55);
+  expect(xs[2]).toBeGreaterThan(90);
+});
+
+it('defaults to 1D when observations span more than a day and lets 1W show all observations', async () => {
+  const now = capturedAt + 60_000;
+  jest.spyOn(Date, 'now').mockReturnValue(now);
+  await realRecord({
+    ...scope,
+    bucket: capturedAt - 3 * 24 * 60 * 60_000,
+    capturedAt: capturedAt - 3 * 24 * 60 * 60_000,
+    currency: 'USD',
+    value: '2',
+    coverage: 'complete',
+    coverageKey: 'priced:priced'
+  });
+  await realRecord({
+    ...scope,
+    bucket: capturedAt - 2 * bucketMs,
+    capturedAt: capturedAt - 2 * bucketMs,
+    currency: 'USD',
+    value: '5',
+    coverage: 'complete',
+    coverageKey: 'priced:priced'
+  });
+  await realRecord({
+    ...scope,
+    bucket: capturedAt - bucketMs,
+    capturedAt: capturedAt - bucketMs,
+    currency: 'USD',
+    value: '6',
+    coverage: 'complete',
+    coverageKey: 'priced:priced'
+  });
+  render(<CommandPortfolio scope={scope} />);
+  const chart = await screen.findByTestId('command-chart');
+  expect(screen.getByRole('radio', { name: '1D' })).toHaveAttribute('aria-checked', 'true');
+  expect(chart.querySelectorAll('[data-command-chart-point]')).toHaveLength(2);
+  fireEvent.click(screen.getByRole('radio', { name: '1W' }));
+  expect(screen.getByRole('radio', { name: '1W' })).toHaveAttribute('aria-checked', 'true');
+  expect(screen.getByTestId('command-chart').querySelectorAll('[data-command-chart-point]')).toHaveLength(3);
+});
+
+it('reconstructs a continuous line chart from completed +100, -10, -20 transactions under auto-fitted 1D', async () => {
+  mockValue = '70';
+  mockAssets = [
+    {
+      tokenId: 'faucet-usdcx',
+      tokenSlug: 'USDCX',
+      balance: 70,
+      balanceBaseUnits: '70000000',
+      fiatPrice: 1,
+      metadata: { name: 'USDCx', symbol: 'USDCX', decimals: 6 }
+    }
+  ];
+  const baseSec = Math.floor((Date.now() - 20 * 60_000) / 1000);
+  await transactions.bulkAdd([
+    {
+      id: 'tx-1',
+      accountId: scope.accountId,
+      type: 'consume',
+      status: ITransactionStatus.Completed,
+      displayIcon: 'RECEIVE',
+      faucetId: 'faucet-usdcx',
+      amount: 100_000_000n,
+      initiatedAt: baseSec,
+      completedAt: baseSec
+    },
+    {
+      id: 'tx-2',
+      accountId: scope.accountId,
+      type: 'send',
+      status: ITransactionStatus.Completed,
+      displayIcon: 'SEND',
+      faucetId: 'faucet-usdcx',
+      amount: 10_000_000n,
+      initiatedAt: baseSec + 5 * 60,
+      completedAt: baseSec + 5 * 60
+    },
+    {
+      id: 'tx-3',
+      accountId: scope.accountId,
+      type: 'send',
+      status: ITransactionStatus.Completed,
+      displayIcon: 'SEND',
+      faucetId: 'faucet-usdcx',
+      amount: 20_000_000n,
+      initiatedAt: baseSec + 10 * 60,
+      completedAt: baseSec + 10 * 60
+    }
+  ]);
+
+  render(<CommandPortfolio scope={scope} />);
+  const chart = await screen.findByTestId('command-chart');
+  expect(screen.getByRole('radio', { name: '1D' })).toHaveAttribute('aria-checked', 'true');
+  expect(chart).toHaveAttribute('data-history-kind', 'trace');
+  expect(chart.querySelector('[data-command-chart-line]')).toBeInTheDocument();
+  expect(chart.querySelector('[data-command-chart-area]')).not.toBeInTheDocument();
+  expect(chart.querySelectorAll('[data-command-chart-point]')).toHaveLength(4);
+  const slider = screen.getByRole('slider');
+  fireEvent.change(slider, { target: { value: '0' } });
+  expect(screen.getByRole('status').textContent).toContain('0.00 USD');
+  fireEvent.change(slider, { target: { value: '1' } });
+  expect(screen.getByRole('status').textContent).toContain('100.00 USD');
+  fireEvent.change(slider, { target: { value: '2' } });
+  expect(screen.getByRole('status').textContent).toContain('90.00 USD');
+  fireEvent.change(slider, { target: { value: '3' } });
+  expect(screen.getByRole('status').textContent).toContain('70.00 USD');
+});
+
+it('clears chart crosshair and callout when mouse leaves the chart', async () => {
+  await realRecord({
+    ...scope,
+    bucket: capturedAt - 2 * bucketMs,
+    capturedAt: capturedAt - 2 * bucketMs,
+    currency: 'USD',
+    value: '4',
+    coverage: 'complete',
+    coverageKey: 'priced:priced'
+  });
+  await realRecord({
+    ...scope,
+    bucket: capturedAt - bucketMs,
+    capturedAt: capturedAt - bucketMs,
+    currency: 'USD',
+    value: '6',
+    coverage: 'complete',
+    coverageKey: 'priced:priced'
+  });
+  render(<CommandPortfolio scope={scope} />);
+  const chart = await screen.findByTestId('command-chart');
+  expect(screen.queryByTestId('command-chart-tooltip')).not.toBeInTheDocument();
+  expect(screen.queryByTestId('command-chart-marker')).not.toBeInTheDocument();
+
+  const rect = chart.getBoundingClientRect();
+  Object.defineProperty(rect, 'width', { value: 100 });
+  jest.spyOn(chart, 'getBoundingClientRect').mockReturnValue(rect);
+  fireEvent.mouseMove(chart, { clientX: 0 });
+  expect(screen.getByTestId('command-chart-tooltip')).toHaveTextContent('$4.00');
+  expect(screen.getByTestId('command-chart-marker')).toBeInTheDocument();
+  expect(screen.getByRole('status').textContent).toContain('4.00 USD');
+
+  fireEvent.mouseLeave(chart);
+  expect(screen.queryByTestId('command-chart-tooltip')).not.toBeInTheDocument();
+  expect(screen.queryByTestId('command-chart-marker')).not.toBeInTheDocument();
+  expect(screen.getByRole('status').textContent).toContain('6.00 USD');
 });

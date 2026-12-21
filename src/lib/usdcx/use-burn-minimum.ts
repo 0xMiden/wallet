@@ -4,8 +4,8 @@ import { readUsdcxMinimumBurn } from './burn';
 import { USDCX_MIN_BURN } from './constant';
 
 /**
- * The minimum burn shown on review. It is `USDCX_MIN_BURN` until the faucet's minimum is read, so review never waits
- * on the read; submission reads again so a larger faucet minimum still refuses the burn.
+ * Review shows the wallet minimum until the faucet returns its minimum.
+ * Submission reads the faucet minimum again.
  */
 export function useBurnMinimum(enabled: boolean): bigint {
   const [minimum, setMinimum] = useState(USDCX_MIN_BURN);

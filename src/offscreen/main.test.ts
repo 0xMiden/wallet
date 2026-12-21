@@ -31,7 +31,7 @@ const mockRestoreFetchFaults = jest.fn<Promise<void>, []>();
 jest.mock('./e2e-fetch-faults', () => ({ restoreOffscreenFetchFaults: () => mockRestoreFetchFaults() }), {
   virtual: true
 });
-const mockAssertGuardianAuthorization = jest.fn(async (..._args: unknown[]) => undefined);
+const mockAssertGuardianAuthorization = jest.fn(async (..._args: unknown[]): Promise<number | undefined> => undefined);
 jest.mock('../lib/miden/sdk/test-guardian-authorization', () => ({
   assertTestGuardianRequestAuthorization: (...args: unknown[]) => mockAssertGuardianAuthorization(...args)
 }));
@@ -323,6 +323,7 @@ jest.mock('lib/miden/sdk/miden-client-interface', () => {
         return g.__off.getMidenClient(opts);
       }
     },
+    useSdkRecoveryStore: (...args: unknown[]) => g.__off.useSdkRecoveryStore(...args),
     remoteProver: (...a: any[]) => g.__off.remoteProver(...a),
     // Pass-through: the wrapper's own timeout behaviour is covered in
     // miden-client-interface.test.ts. What matters here is only that the pipeline
@@ -420,6 +421,8 @@ function resetControl() {
     // OFFSCREEN_CALL dispatch: the offscreen-owned client's getAccount returns
     // an Account-like object exposing serialize() (the SDK's real serializer).
     clientGetAccount: jest.fn(async (_id: string) => ({ serialize: () => new Uint8Array([10, 20, 30]) })),
+    clientGetGuardianDriftCommitment: jest.fn<Promise<string | null>, unknown[]>(async () => null),
+    clientGetBalanceVaultSnapshot: jest.fn(async () => null),
     // Slice-3 read methods on the offscreen-owned client.
     clientSyncState: jest.fn(async () => ({ __syncSummary: true })),
     // Slice-6b structural commit-wait on the offscreen-owned client (void).
@@ -464,6 +467,20 @@ function resetControl() {
     clientBuildPswapCancelRequest: jest.fn(
       async (_accountId: string, _noteId: string) => new Uint8Array([20, 14, 7, 6])
     ),
+    clientBuildPswapConsumeRequest: jest.fn(
+      async (_accountId: string, _inputs: unknown) => new Uint8Array([21, 15, 8, 7])
+    ),
+    clientBuildClaimPacketConsumeRequest: jest.fn(
+      async (_accountId: string, _slots: unknown, secretBytes?: Uint8Array) =>
+        new Uint8Array(secretBytes ? [secretBytes[0] ?? 0, 9, 8] : [9, 8])
+    ),
+    clientBuildClaimPacketCreateRequest: jest.fn(async () => ({
+      requestBytes: new Uint8Array([4, 5, 6]),
+      approvedOutputNoteIds: ['0xn0'],
+      packetRecord: { packId: 'p1' },
+      secretBundle: { packId: 'p1' },
+      shareUrls: ['https://bread.miden.xyz/claim#v=1&p=test']
+    })),
     // Slice-5 consume: the offscreen-owned client's consumeNoteId returns a
     // TransactionResult-like object exposing serialize() (the offscreen DISPATCH
     // ships the serialized bytes back).
@@ -625,7 +642,14 @@ function resetControl() {
         getDetailsCommitmentMatches: (...a: any[]) => (globalThis as any).__off.clientGetDetailsCommitmentMatches(...a),
         getTransactionCommitState: (...a: any[]) => (globalThis as any).__off.clientGetTransactionCommitState(...a),
         getConsumableNoteDtos: (...a: any[]) => (globalThis as any).__off.clientGetConsumableNoteDtos(...a),
+        getGuardianDriftCommitment: (...args: unknown[]) => G.__off.clientGetGuardianDriftCommitment(...args),
+        getBalanceVaultSnapshot: (...args: unknown[]) => G.__off.clientGetBalanceVaultSnapshot(...args),
         buildPswapCancelRequest: (...a: any[]) => (globalThis as any).__off.clientBuildPswapCancelRequest(...a),
+        buildPswapConsumeRequest: (...a: any[]) => (globalThis as any).__off.clientBuildPswapConsumeRequest(...a),
+        buildClaimPacketConsumeRequest: (...a: any[]) =>
+          (globalThis as any).__off.clientBuildClaimPacketConsumeRequest(...a),
+        buildClaimPacketCreateRequest: (...a: any[]) =>
+          (globalThis as any).__off.clientBuildClaimPacketCreateRequest(...a),
         consumeNoteId: (...a: any[]) => (globalThis as any).__off.clientConsumeNoteId(...a),
         sendTransaction: (...a: any[]) => (globalThis as any).__off.clientSendTransaction(...a),
         swapTransaction: (...a: any[]) => (globalThis as any).__off.clientSwapTransaction(...a),
@@ -1320,6 +1344,20 @@ describe('offscreen/main — OFFSCREEN_CALL dispatch (issue #260)', () => {
       ['mtst1qqaccount'],
       'after the reader build',
       'in offscreen getConsumableNotes, after the reader build'
+    ],
+    [
+      'getGuardianDriftCommitment',
+      'clientGetGuardianDriftCommitment',
+      ['mtst1qqaccount'],
+      'after the account header read',
+      'in offscreen getGuardianDriftCommitment, after the account header read'
+    ],
+    [
+      'getBalanceVaultSnapshot',
+      'clientGetBalanceVaultSnapshot',
+      ['mtst1qqaccount'],
+      'after the reader build',
+      'in offscreen getBalanceVaultSnapshot, after the reader build'
     ]
   ] as const)(
     '%s: hands the interface a liveness check that refuses after an eviction (#788)',
@@ -1458,7 +1496,8 @@ describe('offscreen/main — OFFSCREEN_CALL dispatch (issue #260)', () => {
       'summary',
       'account',
       'note',
-      expect.anything()
+      expect.anything(),
+      'op-abc'
     );
     expect(sendResponse.mock.calls[0][0]).toMatchObject({ ok: true, resultB64: null });
   });
@@ -1646,14 +1685,21 @@ describe('offscreen/main — OFFSCREEN_CALL dispatch (issue #260)', () => {
     capturedListener!(callReq({ op_id: 'sync-op', method: 'syncState', argsB64: [] }), {}, jest.fn());
     await flush();
     capturedListener!(
+      callReq({ op_id: 'drift-op', method: 'getGuardianDriftCommitment', argsB64: [encodeArg('mtst1qqaccount')] }),
+      {},
+      jest.fn()
+    );
+    await flush();
+    capturedListener!(
       callReq({ op_id: 'export-op', method: 'exportNote', argsB64: [encodeArg('n'), encodeArg('Details')] }),
       {},
       jest.fn()
     );
     await flush();
 
-    const [syncOptions, exportOptions] = miden.lockOptionsSeen.slice(before);
+    const [syncOptions, driftOptions, exportOptions] = miden.lockOptionsSeen.slice(before);
     expect(syncOptions).toEqual({ watchdogMs: 120_000, label: 'offscreen-sync' });
+    expect(driftOptions).toEqual({ watchdogMs: 120_000, label: 'offscreen-guardian-drift-read' });
     // A write is legitimately long — it signs and proves, and carries its own
     // deadline — so it stays on the default ceiling.
     expect(exportOptions).toBeUndefined();
@@ -2607,6 +2653,43 @@ describe('offscreen/main — OFFSCREEN_CALL dispatch (issue #260)', () => {
     ]);
   });
 
+  it.each(['ab'.repeat(32), null])('encodes only the Guardian drift commitment: %p', async commitment => {
+    await loadModule();
+    G.__off.clientGetGuardianDriftCommitment.mockResolvedValueOnce(commitment);
+    const sendResponse = jest.fn();
+    expect(
+      capturedListener!(
+        callReq({ method: 'getGuardianDriftCommitment', argsB64: [encodeArg('mtst1qqaccount')] }),
+        {},
+        sendResponse
+      )
+    ).toBe(true);
+    await flush();
+
+    expect(G.__off.clientGetGuardianDriftCommitment).toHaveBeenCalledWith('mtst1qqaccount', expect.any(Function));
+    expect(G.__off.clientGetAccount).not.toHaveBeenCalled();
+    const response = sendResponse.mock.calls[0][0];
+    expect(response.ok).toBe(true);
+    expect(JSON.parse(Buffer.from(response.resultB64, 'base64').toString('utf8'))).toBe(commitment);
+  });
+
+  it('encodes an absent balance vault snapshot as JSON null', async () => {
+    await loadModule();
+    const sendResponse = jest.fn();
+    const ret = capturedListener!(
+      callReq({ method: 'getBalanceVaultSnapshot', argsB64: [encodeArg('mtst1qqaccount')] }),
+      {},
+      sendResponse
+    );
+    expect(ret).toBe(true);
+    await flush();
+
+    expect(G.__off.clientGetBalanceVaultSnapshot).toHaveBeenCalledWith('mtst1qqaccount', expect.any(Function));
+    const resp = sendResponse.mock.calls[0][0];
+    expect(resp.ok).toBe(true);
+    expect(Buffer.from(resp.resultB64, 'base64').toString('utf8')).toBe('null');
+  });
+
   it('dispatches buildPswapCancelRequest and returns the fee-aware request bytes verbatim', async () => {
     await loadModule();
     const sendResponse = jest.fn();
@@ -2657,6 +2740,148 @@ describe('offscreen/main — OFFSCREEN_CALL dispatch (issue #260)', () => {
       }
     );
     expect(sendResponse.mock.calls[0][0].ok).toBe(true);
+  });
+
+  it("dispatches buildPswapCancelRequest with the row's order note bytes decoded from base64", async () => {
+    await loadModule();
+    const sendResponse = jest.fn();
+    capturedListener!(
+      callReq({
+        method: 'buildPswapCancelRequest',
+        argsB64: [encodeArg('mtst1qqaccount'), encodeArg('0xtip'), encodeArg(false), encodeArg('AQID')]
+      }),
+      {},
+      sendResponse
+    );
+    await flush();
+
+    expect(G.__off.clientBuildPswapCancelRequest).toHaveBeenCalledWith(
+      'mtst1qqaccount',
+      '0xtip',
+      expect.any(Function),
+      { allowNodeNote: false, orderNoteBytes: new Uint8Array([1, 2, 3]) }
+    );
+    expect(sendResponse.mock.calls[0][0].ok).toBe(true);
+  });
+
+  it('forwards closed errorPurchaseBuildReason for buildPswapConsumeRequest failures only', async () => {
+    await loadModule();
+    const { annotatePurchaseBuild } = await import('lib/telemetry/purchase-build-diagnostics');
+    const failure = new Error('GameCoin sale note 0xdeadbeef is unavailable');
+    annotatePurchaseBuild(failure, { purchaseBuildReason: 'sale_note_absent' });
+    G.__off.clientBuildPswapConsumeRequest.mockRejectedValueOnce(failure);
+    const sendResponse = jest.fn();
+    capturedListener!(
+      callReq({
+        op_id: 'purchase-fail-op',
+        method: 'buildPswapConsumeRequest',
+        argsB64: [encodeArg('mtst1buyer'), encodeArg('0xdeadbeef'), encodeArg('1000'), encodeArg('mtst1seller')]
+      }),
+      {},
+      sendResponse
+    );
+    await flush();
+    expect(sendResponse.mock.calls[0]?.[0]).toMatchObject({
+      ok: false,
+      op_id: 'purchase-fail-op',
+      errorPurchaseBuildReason: 'sale_note_absent'
+    });
+
+    const otherFailure = new Error('cancel failed');
+    annotatePurchaseBuild(otherFailure, { purchaseBuildReason: 'sale_note_absent' });
+    G.__off.clientBuildPswapCancelRequest.mockRejectedValueOnce(otherFailure);
+    const cancelResponse = jest.fn();
+    capturedListener!(
+      callReq({
+        op_id: 'cancel-fail-op',
+        method: 'buildPswapCancelRequest',
+        argsB64: [encodeArg('mtst1buyer'), encodeArg('0xdeadbeef'), encodeArg(false)]
+      }),
+      {},
+      cancelResponse
+    );
+    await flush();
+    expect(cancelResponse).toHaveBeenCalledTimes(1);
+    expect(cancelResponse.mock.calls[0]?.[0]).toMatchObject({ ok: false, op_id: 'cancel-fail-op' });
+    expect(cancelResponse.mock.calls[0]?.[0]?.errorPurchaseBuildReason).toBeUndefined();
+  });
+
+  it('dispatches buildClaimPacketCreateRequest → encodes wire payload with requestBytesB64', async () => {
+    await loadModule();
+    const sendResponse = jest.fn();
+    const input = {
+      accountId: 'acc',
+      faucetId: '0xf1',
+      totalAmount: '100',
+      slotCount: 1,
+      distribution: 'equal',
+      mode: 'group',
+      network: 'testnet',
+      blocksUntilExpiry: 10
+    };
+    const ret = capturedListener!(
+      callReq({
+        method: 'buildClaimPacketCreateRequest',
+        argsB64: [encodeArg(JSON.stringify(input))]
+      }),
+      {},
+      sendResponse
+    );
+    expect(ret).toBe(true);
+    await flush();
+
+    expect(G.__off.clientBuildClaimPacketCreateRequest).toHaveBeenCalledWith(input, expect.any(Function));
+    const resp = sendResponse.mock.calls[0][0];
+    expect(resp.ok).toBe(true);
+    const wire = JSON.parse(Buffer.from(resp.resultB64, 'base64').toString('utf8'));
+    expect(wire.requestBytesB64).toBe(Buffer.from([4, 5, 6]).toString('base64'));
+    expect(wire.packetRecord.packId).toBe('p1');
+  });
+
+  it('dispatches buildClaimPacketConsumeRequest with hold guard and zeroes secretBytes after build', async () => {
+    const actualCodec = jest.requireActual(
+      'lib/miden/back/offscreen-codec'
+    ) as typeof import('lib/miden/back/offscreen-codec');
+    const mockB64ToBytes = jest.fn((b64: string) => actualCodec.b64ToBytes(b64));
+    jest.doMock('lib/miden/back/offscreen-codec', () => ({ ...actualCodec, b64ToBytes: mockB64ToBytes }));
+    try {
+      await loadModule();
+      const sendResponse = jest.fn();
+      let seenSecretRef: Uint8Array | undefined;
+      let seenSecretCopy: Uint8Array | undefined;
+      G.__off.clientBuildClaimPacketConsumeRequest.mockImplementationOnce(
+        async (_accountId: string, _slots: unknown, secretBytes?: Uint8Array) => {
+          seenSecretRef = secretBytes;
+          seenSecretCopy = secretBytes ? Uint8Array.from(secretBytes) : undefined;
+          return new Uint8Array([7, 8, 9]);
+        }
+      );
+      const secretB64 = Buffer.alloc(32, 0xab).toString('base64');
+      const ret = capturedListener!(
+        callReq({
+          method: 'buildClaimPacketConsumeRequest',
+          argsB64: [encodeArg('acc'), encodeArg('[]'), encodeArg(secretB64)]
+        }),
+        {},
+        sendResponse
+      );
+      expect(ret).toBe(true);
+      await flush();
+
+      expect(mockB64ToBytes).toHaveBeenCalledWith(secretB64);
+      expect(seenSecretCopy).toEqual(new Uint8Array(32).fill(0xab));
+      expect(G.__off.clientBuildClaimPacketConsumeRequest).toHaveBeenCalledWith(
+        'acc',
+        [],
+        expect.any(Uint8Array),
+        expect.any(Function),
+        'op-abc'
+      );
+      expect(seenSecretRef).toEqual(new Uint8Array(32).fill(0));
+      expect(sendResponse.mock.calls[0][0].ok).toBe(true);
+    } finally {
+      jest.dontMock('lib/miden/back/offscreen-codec');
+    }
   });
 
   // ─── Slice 7a: deferred reach-through reads ─────────────────────────────────
@@ -2996,6 +3221,7 @@ describe('offscreen/main — OFFSCREEN_CALL dispatch (issue #260)', () => {
     expect(Array.from(G.__off.clientImportNoteBytes.mock.calls[0][0])).toEqual([0xab, 0xcd, 0xef]);
     expect(liveHold).toEqual(expect.anything());
     expect(G.__off.clientImportNoteBytes.mock.calls[0][1]).toBe(liveHold);
+    expect(G.__off.clientImportNoteBytes.mock.calls[0][2]).toEqual({ opId: 'op-abc' });
     const resp = sendResponse.mock.calls[0][0];
     expect(resp.ok).toBe(true);
     expect(Buffer.from(resp.resultB64, 'base64').toString('utf8')).toBe('0ximportedid');
@@ -3025,6 +3251,7 @@ describe('offscreen/main — OFFSCREEN_CALL dispatch (issue #260)', () => {
     ]);
     expect(liveHold).toEqual(expect.anything());
     expect(G.__off.clientImportRecoveryNoteBytes.mock.calls[0][1]).toBe(liveHold);
+    expect(G.__off.clientImportRecoveryNoteBytes.mock.calls[0][2]).toBe('op-abc');
     const response = sendResponse.mock.calls[0][0];
     expect(JSON.parse(Buffer.from(response.resultB64, 'base64').toString('utf8'))).toEqual({
       imported: 1,
@@ -3046,7 +3273,14 @@ describe('offscreen/main — OFFSCREEN_CALL dispatch (issue #260)', () => {
     expect(ret).toBe(true);
     await flush();
 
-    expect(G.__off.clientRecoverPublicNotesRange).toHaveBeenCalledWith('mtst1guardian', 1000, 200_999, 200);
+    expect(G.__off.clientRecoverPublicNotesRange).toHaveBeenCalledWith(
+      'mtst1guardian',
+      1000,
+      200_999,
+      200,
+      expect.anything(),
+      'op-abc'
+    );
     const response = sendResponse.mock.calls[0][0];
     expect(JSON.parse(Buffer.from(response.resultB64, 'base64').toString('utf8'))).toEqual({
       imported: 2,
@@ -3069,7 +3303,14 @@ describe('offscreen/main — OFFSCREEN_CALL dispatch (issue #260)', () => {
     );
     await flush();
 
-    expect(G.__off.clientRecoverPublicNotesRange).toHaveBeenCalledWith('mtst1guardian', 1000, 200_999, 0);
+    expect(G.__off.clientRecoverPublicNotesRange).toHaveBeenCalledWith(
+      'mtst1guardian',
+      1000,
+      200_999,
+      0,
+      expect.anything(),
+      'op-abc'
+    );
   });
 
   it('dispatches the private-note transport drain with a null result', async () => {
@@ -3521,7 +3762,7 @@ describe('offscreen/main — OFFSCREEN_CALL dispatch (issue #260)', () => {
     const posted: any[] = [];
     G.chrome.runtime.sendMessage = jest.fn(async (m: any) => {
       posted.push(m);
-      return undefined;
+      return m?.type === OFFSCREEN_SUBMIT_GATE ? { ok: true } : undefined;
     });
     // The offscreen client drives its onStage hook exactly as the SDK's staged
     // execute → prove → submit pipeline does.
@@ -3542,14 +3783,17 @@ describe('offscreen/main — OFFSCREEN_CALL dispatch (issue #260)', () => {
       extraInputs: { recallBlocks: 100 }
     };
     capturedListener!(
-      callReq({ op_id: 'op-stage', method: 'sendTransaction', argsB64: [encodeArg(dto)] }),
+      callReq({ op_id: 'op-stage', method: 'sendTransaction', argsB64: [encodeArg(dto)], submitGated: true }),
       {},
       sendResponse
     );
     await flush();
 
     const stageEvents = posted.filter(m => m?.type === 'OFFSCREEN_STAGE_EVENT');
-    expect(stageEvents.map(m => m.stage)).toEqual(['executing', 'proving', 'submitting']);
+    expect(stageEvents.map(m => m.stage)).toEqual(['executing', 'proving']);
+    expect(posted).toContainEqual(
+      expect.objectContaining({ type: OFFSCREEN_SUBMIT_GATE, target: 'sw', op_id: 'op-stage' })
+    );
     // Every stamp is SW-targeted (the doc's own `target === 'offscreen'` listener
     // can never pick it up) and carries THIS op's ambient id.
     expect(stageEvents.every(m => m.target === 'sw' && m.op_id === 'op-stage')).toBe(true);
@@ -3558,8 +3802,6 @@ describe('offscreen/main — OFFSCREEN_CALL dispatch (issue #260)', () => {
     expect(Array.from(Buffer.from(sendResponse.mock.calls[0][0].resultB64, 'base64'))).toEqual([11, 22, 33]);
   });
 
-  // #1081: each write's 'submitting' stamp carries the evidence its leaf read, so the service worker can record what
-  // the attempt was.
   it.each<[string, string[]]>([
     ['consumeNoteId', [encodeArg({ accountId: 'mtst1qacc', noteId: '0xn1', noteIds: ['0xn1'] })]],
     [
@@ -3595,10 +3837,9 @@ describe('offscreen/main — OFFSCREEN_CALL dispatch (issue #260)', () => {
     ['newTransaction', [encodeArg('mtst1qacc'), encodeArg(new Uint8Array([1])), encodeArg(true)]]
   ])('%s posts its submitting stamp with the evidence the leaf read (#1081)', async (method, argsB64) => {
     await loadModule();
-    const posted: any[] = [];
-    G.chrome.runtime.sendMessage = jest.fn(async (m: any) => {
-      posted.push(m);
-      return undefined;
+    const posted: unknown[] = [];
+    G.chrome.runtime.sendMessage = jest.fn(async (message: unknown) => {
+      posted.push(message);
     });
     const leaf = jest.fn(async (...args: unknown[]) => {
       const onStage = args.find(arg => typeof arg === 'function');
@@ -3616,7 +3857,7 @@ describe('offscreen/main — OFFSCREEN_CALL dispatch (issue #260)', () => {
     capturedListener!(callReq({ op_id: 'op-evidence', method, argsB64 }), {}, sendResponse);
     await flush();
 
-    expect(sendResponse.mock.calls[0][0].ok).toBe(true);
+    expect(sendResponse.mock.calls[0][0]).toMatchObject({ ok: true });
     expect(posted).toContainEqual(
       expect.objectContaining({
         type: 'OFFSCREEN_STAGE_EVENT',
@@ -3625,6 +3866,55 @@ describe('offscreen/main — OFFSCREEN_CALL dispatch (issue #260)', () => {
         evidence: { refBlock: 9 }
       })
     );
+  });
+
+  it.each([false, true])('holds a gated send behind its journal gate when evicted is %s', async evicted => {
+    await loadModule();
+    const lock = await import('lib/miden/sdk/miden-client');
+    let reply!: (answer: { ok: true }) => void;
+    const parked = new Promise<{ ok: true }>(resolve => {
+      reply = resolve;
+    });
+    const gate = jest.fn(() => parked);
+    G.chrome.runtime.sendMessage = jest.fn(async (message: { type: string }) =>
+      message.type === OFFSCREEN_SUBMIT_GATE ? gate() : undefined
+    );
+    const submit = jest.fn();
+    G.__off.clientSendTransaction = jest.fn(async (_tx: unknown, onStage: (s: string) => Promise<void> | void) => {
+      await onStage('submitting');
+      submit();
+      return { serialize: () => Uint8Array.of(1) };
+    });
+    const sendResponse = jest.fn();
+    capturedListener!(
+      callReq({
+        submitGated: true,
+        method: 'sendTransaction',
+        argsB64: [
+          encodeArg({
+            accountId: 'a',
+            secondaryAccountId: 'b',
+            faucetId: 'f',
+            noteType: 'public',
+            amount: '1',
+            extraInputs: {}
+          })
+        ]
+      }),
+      {},
+      sendResponse
+    );
+    await flush();
+
+    expect(submit).not.toHaveBeenCalled();
+    expect(gate).toHaveBeenCalledTimes(1);
+    if (evicted) Reflect.get(lock, '__evictHolder')();
+    reply({ ok: true });
+    await waitForReply(sendResponse);
+    await flush();
+
+    expect(submit).toHaveBeenCalledTimes(evicted ? 0 : 1);
+    expect(sendResponse.mock.calls[0][0]).toMatchObject({ ok: !evicted });
   });
 
   // A single-key write whose service worker gates its submit asks that gate for its 'submitting' stamp and waits for the
@@ -3746,7 +4036,7 @@ describe('offscreen/main — OFFSCREEN_CALL dispatch (issue #260)', () => {
     // Model both failure modes on the SAME channel the OP_STARTED signal uses: a
     // rejected promise (no SW receiver) and a synchronous throw (torn-down port).
     let call = 0;
-    G.chrome.runtime.sendMessage = jest.fn((_m: any) => {
+    G.chrome.runtime.sendMessage = jest.fn(() => {
       call += 1;
       if (call % 2 === 0) throw new Error('port closed');
       return Promise.reject(new Error('no receiver'));
@@ -4442,6 +4732,53 @@ describe('offscreen/main — OFFSCREEN_CALL dispatch (issue #260)', () => {
     expect(G.__off.guardianSubmitted).toBe(false);
     expect(G.__off.guardianApplied).toBe(false);
     expect(sendResponse.mock.calls[0][0].ok).toBe(false);
+  });
+
+  it('guardianPipeline: stops before proving and submitting when ignoresInvalidInputNotes drops every input note', async () => {
+    await loadModule();
+    const freeNotes = jest.fn();
+    const freeExecuted = jest.fn();
+    G.__off.deserializeTxRequest.mockReturnValueOnce({
+      __trFromBytes: [9, 8, 7],
+      authArg: () => undefined,
+      ignoresInvalidInputNotes: () => true,
+      expectedOutputOwnNotes: () => []
+    });
+    const realExecute = G.__off.guardianExecuteRequest;
+    G.__off.guardianExecuteRequest = jest.fn(async (...args: unknown[]) => {
+      const executed = await realExecute(...args);
+      return {
+        ...executed,
+        result: {
+          ...executed.result,
+          executedTransaction: () => ({
+            inputNotes: () => ({ isEmpty: () => true, free: freeNotes }),
+            free: freeExecuted
+          })
+        }
+      };
+    });
+
+    const sendResponse = jest.fn();
+    capturedListener!(
+      callReq({
+        op_id: 'op-g-empty-ignored-notes',
+        method: 'guardianPipeline',
+        argsB64: [encodeArg('mtst1qguardian'), encodeArg(new Uint8Array([9, 8, 7])), encodeArg(false)]
+      }),
+      {},
+      sendResponse
+    );
+    await flush();
+
+    expect(mockProveTransport.prove).not.toHaveBeenCalled();
+    expect(G.__off.guardianSubmitProven).not.toHaveBeenCalled();
+    expect(G.__off.guardianSubmitted).not.toBe(true);
+    expect(G.__off.guardianApplied).not.toBe(true);
+    expect(freeNotes).toHaveBeenCalledTimes(1);
+    expect(freeExecuted).toHaveBeenCalledTimes(1);
+    expect(sendResponse.mock.calls[0][0]).toMatchObject({ ok: false, errorBeforeSubmit: true });
+    expect(sendResponse.mock.calls[0][0].error).toMatch(/No valid input notes remain to consume/);
   });
 
   it('guardianPipeline: stops before SUBMIT when the hold is evicted during the worker prove (#777, #945)', async () => {
@@ -5444,7 +5781,13 @@ describe('offscreen/main — OFFSCREEN_CALL dispatch (issue #260)', () => {
       expect(sendResponse.mock.calls[0][0]).toMatchObject({
         ok: false,
         errorName: 'StaleProofError',
-        errorBeforeSubmit: true
+        errorBeforeSubmit: true,
+        errorStaleProof: {
+          staleProofReason: 'max_reexecutions',
+          staleProofPhase: 'before_gate',
+          staleProofReexecutions: '2',
+          staleProofPace: 'under_16s'
+        }
       });
       expect(events).toEqual(['executing', 'execute', 'proving', 'execute', 'execute']);
       expect(G.__off.guardianSubmitProven).not.toHaveBeenCalled();
@@ -5493,7 +5836,13 @@ describe('offscreen/main — OFFSCREEN_CALL dispatch (issue #260)', () => {
       expect(sendResponse.mock.calls[0][0]).toMatchObject({
         ok: false,
         errorName: 'ProofFreshnessUnknownError',
-        errorBeforeSubmit: true
+        errorBeforeSubmit: true,
+        errorProofFreshnessUnknown: {
+          proofFreshnessReason: 'rejected',
+          proofFreshnessPhase: 'before_gate',
+          proofFreshnessAttempts: '2',
+          proofFreshnessErrorClass: 'other'
+        }
       });
       expect(sendResponse.mock.calls[0][0].error).toContain('node down');
       expect(sendResponse.mock.calls[0][0].error).not.toContain('3000 ms');
@@ -5547,6 +5896,725 @@ describe('offscreen/main — OFFSCREEN_CALL dispatch (issue #260)', () => {
       expect(submits[1]).toHaveBeenCalledTimes(1);
       expect(mockProveTransport.prove).not.toHaveBeenCalled();
     });
+
+    it('re-executes and submits only the fresh proof when the chain passes expiry during a delayed submit gate (#2325)', async () => {
+      const { events, gates, proofs } = await arrange([1_000, 1_025], 1_000);
+      let chainTip = 1_000;
+      G.__off.readChainTip = jest.fn(async () => chainTip);
+      let delayedFirstGate = false;
+      G.chrome.runtime.sendMessage = jest.fn(async (m: any) => {
+        if (m?.type === 'OFFSCREEN_STAGE_EVENT') events.push(m.stage);
+        if (m?.type === OFFSCREEN_SUBMIT_GATE) {
+          gates.push(m);
+          if (m.action === 'retract') {
+            events.push('gate:retract');
+            return { ok: true };
+          }
+          events.push('gate');
+          if (!delayedFirstGate) {
+            delayedFirstGate = true;
+            // Simulate a slow IndexedDB/submission-gate update while the chain moves past proof 0's expiry (1_020).
+            await new Promise<void>(resolve => setTimeout(resolve, 10));
+            chainTip = 1_025;
+          }
+          return { ok: true };
+        }
+        return undefined;
+      });
+
+      const sendResponse = jest.fn();
+      callGuardianPipeline(sendResponse);
+      await waitForReply(sendResponse);
+
+      expect(sendResponse.mock.calls[0][0].ok).toBe(true);
+      expect(G.__off.clientSyncChain).toHaveBeenCalledTimes(2);
+      expect(mockProveTransport.prove).toHaveBeenCalledTimes(2);
+      expect(events).toEqual(['executing', 'execute', 'proving', 'gate', 'gate:retract', 'execute', 'gate', 'submit']);
+      expect(gates).toHaveLength(3);
+      expect(gates[0]).toMatchObject({ evidence: { refBlock: 1_000, expirationBlock: 1_020 } });
+      expect(gates[1]).toMatchObject({ action: 'retract' });
+      expect(gates[2]).toMatchObject({ evidence: { refBlock: 1_025, expirationBlock: 1_045 } });
+      expect(G.__off.guardianSubmitProven).toHaveBeenCalledTimes(1);
+      expect(G.__off.guardianSubmitProven).not.toHaveBeenCalledWith(proofs[0], expect.anything());
+      expect(G.__off.guardianSubmitProven.mock.calls[0][0]).toBe(proofs[1]);
+    });
+
+    it('re-executes a delegated write when the chain passes expiry during a delayed submit gate and submits only the fresh proof (#2325)', async () => {
+      const { events, gates, proofs } = await arrange([1_000, 1_025], 1_000);
+      let chainTip = 1_000;
+      G.__off.readChainTip = jest.fn(async () => chainTip);
+      let delayedFirstGate = false;
+      G.chrome.runtime.sendMessage = jest.fn(async (m: any) => {
+        if (m?.type === 'OFFSCREEN_STAGE_EVENT') events.push(m.stage);
+        if (m?.type === OFFSCREEN_SUBMIT_GATE) {
+          gates.push(m);
+          if (m.action === 'retract') {
+            events.push('gate:retract');
+            return { ok: true };
+          }
+          events.push('gate');
+          if (!delayedFirstGate) {
+            delayedFirstGate = true;
+            await new Promise<void>(resolve => setTimeout(resolve, 10));
+            chainTip = 1_025;
+          }
+          return { ok: true };
+        }
+        return undefined;
+      });
+      const executeRequest = G.__off.guardianExecuteRequest;
+      const submits: jest.Mock[] = [];
+      G.__off.guardianExecuteRequest = jest.fn(async (...args: unknown[]) => {
+        const proof = proofs[submits.length];
+        const submit = jest.fn(async () => {
+          events.push('submit');
+          return { apply: jest.fn(async () => {}) };
+        });
+        submits.push(submit);
+        return { ...(await executeRequest(...args)), prove: jest.fn(async () => ({ proof, submit })) };
+      });
+
+      const sendResponse = jest.fn();
+      capturedListener!(
+        callReq({
+          method: 'guardianPipeline',
+          argsB64: [encodeArg('mtst1qguardian'), encodeArg(new Uint8Array([7, 7])), encodeArg(true)]
+        }),
+        {},
+        sendResponse
+      );
+      await waitForReply(sendResponse);
+
+      expect(sendResponse.mock.calls[0][0].ok).toBe(true);
+      expect(events).toEqual(['executing', 'execute', 'proving', 'gate', 'gate:retract', 'execute', 'gate', 'submit']);
+      expect(gates[1]).toMatchObject({ action: 'retract' });
+      expect(gates[2]).toMatchObject({ evidence: { refBlock: 1_025, expirationBlock: 1_045 } });
+      expect(submits[0]).not.toHaveBeenCalled();
+      expect(submits[1]).toHaveBeenCalledTimes(1);
+    });
+
+    it('aborts before broadcast and retracts the gate when a delayed submit gate leaves the proof stale and retries cannot catch up (#2325)', async () => {
+      const { events, gates } = await arrange([1_000], 1_000);
+      let chainTip = 1_000;
+      G.__off.readChainTip = jest.fn(async () => chainTip);
+      let delayedFirstGate = false;
+      G.chrome.runtime.sendMessage = jest.fn(async (m: any) => {
+        if (m?.type === 'OFFSCREEN_STAGE_EVENT') events.push(m.stage);
+        if (m?.type === OFFSCREEN_SUBMIT_GATE) {
+          gates.push(m);
+          if (m.action === 'retract') {
+            events.push('gate:retract');
+            return { ok: true };
+          }
+          events.push('gate');
+          if (!delayedFirstGate) {
+            delayedFirstGate = true;
+            await new Promise<void>(resolve => setTimeout(resolve, 10));
+            chainTip = 1_025;
+          }
+          return { ok: true };
+        }
+        return undefined;
+      });
+
+      const sendResponse = jest.fn();
+      callGuardianPipeline(sendResponse);
+      await waitForReply(sendResponse);
+
+      expect(sendResponse.mock.calls[0][0]).toMatchObject({
+        ok: false,
+        errorName: 'StaleProofError',
+        errorBeforeSubmit: true
+      });
+      expect(events).toEqual(['executing', 'execute', 'proving', 'gate', 'gate:retract', 'execute', 'execute']);
+      expect(gates.filter(g => g.action === 'retract')).toHaveLength(1);
+      expect(G.__off.guardianSubmitProven).not.toHaveBeenCalled();
+      expect(G.__off.guardianSubmitted).toBe(false);
+    });
+
+    it('aborts before broadcast and retracts the gate when the post-gate chain tip read fails (#2325)', async () => {
+      const { events, gates } = await arrange([1_000], 1_000);
+      G.__off.readChainTip = jest
+        .fn()
+        .mockResolvedValueOnce(1_000)
+        .mockRejectedValue(new Error('node down after gate'));
+      G.chrome.runtime.sendMessage = jest.fn(async (m: any) => {
+        if (m?.type === 'OFFSCREEN_STAGE_EVENT') events.push(m.stage);
+        if (m?.type === OFFSCREEN_SUBMIT_GATE) {
+          gates.push(m);
+          events.push(m.action === 'retract' ? 'gate:retract' : 'gate');
+          return { ok: true };
+        }
+        return undefined;
+      });
+
+      const sendResponse = jest.fn();
+      callGuardianPipeline(sendResponse);
+      await waitForReply(sendResponse);
+
+      expect(sendResponse.mock.calls[0][0]).toMatchObject({
+        ok: false,
+        errorName: 'ProofFreshnessUnknownError',
+        errorBeforeSubmit: true
+      });
+      expect(sendResponse.mock.calls[0][0].error).toContain('node down after gate');
+      expect(events).toEqual(['executing', 'execute', 'proving', 'gate', 'gate:retract']);
+      expect(G.__off.guardianSubmitProven).not.toHaveBeenCalled();
+      expect(G.__off.guardianSubmitted).toBe(false);
+    });
+
+    it('aborts before broadcast with StaleProofError when retracting a stale post-gate crossing is refused (#2325)', async () => {
+      const { events } = await arrange([1_000, 1_025], 1_000);
+      let chainTip = 1_000;
+      G.__off.readChainTip = jest.fn(async () => chainTip);
+      G.chrome.runtime.sendMessage = jest.fn(async (m: any) => {
+        if (m?.type === 'OFFSCREEN_STAGE_EVENT') events.push(m.stage);
+        if (m?.type === OFFSCREEN_SUBMIT_GATE) {
+          if (m.action === 'retract') {
+            events.push('gate:retract-refused');
+            return { ok: false, error: 'retract failed' };
+          }
+          events.push('gate');
+          chainTip = 1_025;
+          return { ok: true };
+        }
+        return undefined;
+      });
+
+      const sendResponse = jest.fn();
+      callGuardianPipeline(sendResponse);
+      await waitForReply(sendResponse);
+
+      expect(sendResponse.mock.calls[0][0]).toMatchObject({
+        ok: false,
+        errorName: 'StaleProofError',
+        errorBeforeSubmit: true,
+        errorStaleProof: {
+          staleProofReason: 'retract_failed',
+          staleProofPhase: 'after_gate',
+          staleProofReexecutions: '0',
+          staleProofPace: 'under_16s'
+        }
+      });
+      expect(events).toEqual(['executing', 'execute', 'proving', 'gate', 'gate:retract-refused']);
+      expect(G.__off.guardianExecuteRequest).toHaveBeenCalledTimes(1);
+      expect(G.__off.guardianSubmitProven).not.toHaveBeenCalled();
+      expect(G.__off.guardianSubmitted).toBe(false);
+    });
+
+    it('never enters submit gate when oneClickDeadline is already expired (#2325)', async () => {
+      const { events, gates } = await arrange([1_000], 1_000);
+      const sendResponse = jest.fn();
+      capturedListener!(
+        callReq({
+          method: 'guardianPipeline',
+          submitGated: true,
+          argsB64: [
+            encodeArg('mtst1qguardian'),
+            encodeArg(new Uint8Array([1])),
+            encodeArg(false),
+            encodeArg(null),
+            encodeArg('2000-01-01T00:00:00.000Z'),
+            encodeArg(true)
+          ]
+        }),
+        {},
+        sendResponse
+      );
+      await waitForReply(sendResponse);
+
+      expect(sendResponse.mock.calls[0][0]).toMatchObject({
+        ok: false,
+        errorName: 'OneClickDeadlineError',
+        errorBeforeSubmit: true
+      });
+      expect(gates).toEqual([]);
+      expect(events).toEqual(['executing', 'execute', 'proving']);
+      expect(G.__off.guardianSubmitProven).not.toHaveBeenCalled();
+    });
+
+    it('retracts submit gate when oneClickDeadline expires during gate or post-gate tip check (#2325)', async () => {
+      const { events, gates } = await arrange([1_000], 1_000);
+      let now = Date.now();
+      const deadline = new Date(now + 1_000).toISOString();
+      const nowSpy = jest.spyOn(Date, 'now').mockImplementation(() => now);
+      G.chrome.runtime.sendMessage = jest.fn(async (m: any) => {
+        if (m?.type === 'OFFSCREEN_STAGE_EVENT') events.push(m.stage);
+        if (m?.type === OFFSCREEN_SUBMIT_GATE) {
+          gates.push(m);
+          if (m.action === 'retract') {
+            events.push('gate:retract');
+            return { ok: true };
+          }
+          events.push('gate');
+          now = Date.parse(deadline) + 1;
+          return { ok: true };
+        }
+        return undefined;
+      });
+      try {
+        const sendResponse = jest.fn();
+        capturedListener!(
+          callReq({
+            method: 'guardianPipeline',
+            submitGated: true,
+            argsB64: [
+              encodeArg('mtst1qguardian'),
+              encodeArg(new Uint8Array([1])),
+              encodeArg(false),
+              encodeArg(null),
+              encodeArg(deadline),
+              encodeArg(true)
+            ]
+          }),
+          {},
+          sendResponse
+        );
+        await waitForReply(sendResponse);
+
+        expect(sendResponse.mock.calls[0][0]).toMatchObject({
+          ok: false,
+          errorName: 'OneClickDeadlineError',
+          errorBeforeSubmit: true
+        });
+        expect(events).toEqual(['executing', 'execute', 'proving', 'gate', 'gate:retract']);
+        expect(gates.filter(g => g.action === 'retract')).toHaveLength(1);
+        expect(G.__off.guardianSubmitProven).not.toHaveBeenCalled();
+      } finally {
+        nowSpy.mockRestore();
+      }
+    });
+
+    it('retracts the Guardian submit gate when the canary slot expires after proving', async () => {
+      const { gates } = await arrange([1_000], 1_000);
+      let now = Date.now();
+      const deadline = now + 1_000;
+      const clock = jest.spyOn(Date, 'now').mockImplementation(() => now);
+      mockAssertGuardianAuthorization.mockResolvedValue(deadline);
+      G.chrome.runtime.sendMessage = jest.fn(async (message: any) => {
+        if (message?.type !== OFFSCREEN_SUBMIT_GATE) return undefined;
+        gates.push(message);
+        now = deadline;
+        return { ok: true };
+      });
+      try {
+        const sendResponse = jest.fn();
+        capturedListener!(
+          callReq({
+            method: 'guardianPipeline',
+            submitGated: true,
+            argsB64: [encodeArg('mtst1qguardian'), encodeArg(new Uint8Array([1])), encodeArg(false)]
+          }),
+          {},
+          sendResponse
+        );
+        await waitForReply(sendResponse);
+        expect(sendResponse.mock.calls[0][0]).toMatchObject({ ok: false, errorBeforeSubmit: true });
+        expect(gates.filter(gate => gate.action === 'retract')).toHaveLength(1);
+        expect(G.__off.guardianSubmitProven).not.toHaveBeenCalled();
+      } finally {
+        clock.mockRestore();
+      }
+    });
+
+    it('retracts submit gate best-effort when lock hold is evicted during post-gate checks (#2325)', async () => {
+      const { events, gates } = await arrange([1_000], 1_000);
+      const miden: any = await import('lib/miden/sdk/miden-client');
+      let tipReads = 0;
+      G.__off.readChainTip = jest.fn(async () => {
+        tipReads += 1;
+        if (tipReads === 2) miden.__evictHolder();
+        return 1_000;
+      });
+      G.chrome.runtime.sendMessage = jest.fn(async (m: any) => {
+        if (m?.type === 'OFFSCREEN_STAGE_EVENT') events.push(m.stage);
+        if (m?.type === OFFSCREEN_SUBMIT_GATE) {
+          gates.push(m);
+          events.push(m.action === 'retract' ? 'gate:retract' : 'gate');
+          return { ok: true };
+        }
+        return undefined;
+      });
+
+      const sendResponse = jest.fn();
+      capturedListener!(
+        callReq({
+          method: 'guardianPipeline',
+          submitGated: true,
+          argsB64: [encodeArg('mtst1qguardian'), encodeArg(new Uint8Array([1])), encodeArg(false)]
+        }),
+        {},
+        sendResponse
+      );
+      await waitForReply(sendResponse);
+      await miden.__lastRunning()?.catch(() => {});
+      await flush();
+
+      expect(sendResponse.mock.calls[0][0]).toMatchObject({ ok: false, errorName: 'WasmClientPoisonedError' });
+      expect(events).toEqual(['executing', 'execute', 'proving', 'gate', 'gate:retract']);
+      expect(gates.filter(g => g.action === 'retract')).toHaveLength(1);
+      expect(G.__off.guardianSubmitProven).not.toHaveBeenCalled();
+    });
+
+    it('retracts submit gate best-effort when lock hold is evicted during the gate round trip (#2325)', async () => {
+      const { events, gates } = await arrange([1_000], 1_000);
+      const miden: any = await import('lib/miden/sdk/miden-client');
+      G.chrome.runtime.sendMessage = jest.fn(async (m: any) => {
+        if (m?.type === 'OFFSCREEN_STAGE_EVENT') events.push(m.stage);
+        if (m?.type === OFFSCREEN_SUBMIT_GATE) {
+          gates.push(m);
+          if (m.action === 'retract') {
+            events.push('gate:retract');
+            return { ok: true };
+          }
+          events.push('gate');
+          miden.__evictHolder();
+          return { ok: true };
+        }
+        return undefined;
+      });
+
+      const sendResponse = jest.fn();
+      capturedListener!(
+        callReq({
+          method: 'guardianPipeline',
+          submitGated: true,
+          argsB64: [encodeArg('mtst1qguardian'), encodeArg(new Uint8Array([1])), encodeArg(false)]
+        }),
+        {},
+        sendResponse
+      );
+      await waitForReply(sendResponse);
+      await miden.__lastRunning()?.catch(() => {});
+      await flush();
+
+      expect(sendResponse.mock.calls[0][0]).toMatchObject({ ok: false, errorName: 'WasmClientPoisonedError' });
+      expect(events).toEqual(['executing', 'execute', 'proving', 'gate', 'gate:retract']);
+      expect(gates.filter(g => g.action === 'retract')).toHaveLength(1);
+      expect(G.__off.guardianSubmitProven).not.toHaveBeenCalled();
+    });
+
+    it.each(['passSubmitGate', 'post-gate readChainTip'] as const)(
+      'completes submitGate retract before sendResponse on lock eviction during %s (#2325)',
+      async where => {
+        const { events, gates } = await arrange([1_000], 1_000);
+        const miden: any = await import('lib/miden/sdk/miden-client');
+        const lateAfterResponse: any[] = [];
+        const sendResponse = jest.fn();
+
+        if (where === 'post-gate readChainTip') {
+          let tipReads = 0;
+          G.__off.readChainTip = jest.fn(async () => {
+            tipReads += 1;
+            if (tipReads === 2) miden.__evictHolder();
+            return 1_000;
+          });
+        }
+
+        let resolveGateOpen: ((reply: { ok: boolean }) => void) | undefined;
+        G.chrome.runtime.sendMessage = jest.fn(async (m: any) => {
+          if (m?.type === 'OFFSCREEN_STAGE_EVENT' || m?.type === OFFSCREEN_SUBMIT_GATE) {
+            if (sendResponse.mock.calls.length > 0) {
+              lateAfterResponse.push(m);
+              if (m?.type === OFFSCREEN_SUBMIT_GATE) {
+                return { ok: false, error: 'op settled after sendResponse' };
+              }
+              return undefined;
+            }
+          }
+          if (m?.type === 'OFFSCREEN_STAGE_EVENT') events.push(m.stage);
+          if (m?.type === OFFSCREEN_SUBMIT_GATE) {
+            gates.push(m);
+            if (m.action === 'retract') {
+              events.push('gate:retract');
+              return { ok: true };
+            }
+            events.push('gate');
+            if (where === 'passSubmitGate') {
+              miden.__evictHolder();
+              // Hold the gate open reply until after `sendResponse` tears down the SW gate, so `commit`'s catch also
+              // hits `retractSubmitGate`'s `context.gateClosed` guard after `handleCall` already retracted and replied.
+              return await new Promise<{ ok: boolean }>(resolve => {
+                resolveGateOpen = resolve;
+              });
+            }
+            return { ok: true };
+          }
+          return undefined;
+        });
+
+        capturedListener!(
+          callReq({
+            method: 'guardianPipeline',
+            submitGated: true,
+            argsB64: [encodeArg('mtst1qguardian'), encodeArg(new Uint8Array([1])), encodeArg(false)]
+          }),
+          {},
+          sendResponse
+        );
+        await waitForReply(sendResponse);
+        resolveGateOpen?.({ ok: true });
+        await miden.__lastRunning()?.catch(() => {});
+        await flush();
+
+        expect(lateAfterResponse).toEqual([]);
+        expect(sendResponse.mock.calls[0][0]).toMatchObject({ ok: false, errorName: 'WasmClientPoisonedError' });
+        expect(events).toEqual(['executing', 'execute', 'proving', 'gate', 'gate:retract']);
+        expect(gates.filter(g => g.action === 'retract')).toHaveLength(1);
+        expect(G.__off.guardianSubmitProven).not.toHaveBeenCalled();
+      }
+    );
+
+    it.each([
+      ['ok', { ok: true }],
+      ['refused', { ok: false, error: 'retract failed' }]
+    ] as const)(
+      'awaits in-flight submitGate.retract on lock eviction without dropping sendResponse when retract is %s (#2325)',
+      async (_label, retractReply) => {
+        const { events, gates } = await arrange([1_000], 1_000);
+        const miden: any = await import('lib/miden/sdk/miden-client');
+        const lateAfterResponse: any[] = [];
+        const sendResponse = jest.fn();
+        let tipReads = 0;
+        G.__off.readChainTip = jest.fn(async () => {
+          tipReads += 1;
+          return tipReads === 1 ? 1_000 : 1_100;
+        });
+
+        let resolveRetract!: (reply: { ok: boolean; error?: string }) => void;
+        let retractStarted!: () => void;
+        const retractInFlight = new Promise<void>(resolve => {
+          retractStarted = resolve;
+        });
+
+        G.chrome.runtime.sendMessage = jest.fn((m: any) => {
+          if (m?.type === 'OFFSCREEN_STAGE_EVENT' || m?.type === OFFSCREEN_SUBMIT_GATE) {
+            if (sendResponse.mock.calls.length > 0) {
+              lateAfterResponse.push(m);
+              if (m?.type === OFFSCREEN_SUBMIT_GATE) {
+                return Promise.resolve({ ok: false, error: 'op settled after sendResponse' });
+              }
+              return Promise.resolve(undefined);
+            }
+          }
+          if (m?.type === 'OFFSCREEN_STAGE_EVENT') {
+            events.push(m.stage);
+            return Promise.resolve(undefined);
+          }
+          if (m?.type === OFFSCREEN_SUBMIT_GATE) {
+            gates.push(m);
+            if (m.action === 'retract') {
+              events.push('gate:retract');
+              retractStarted();
+              return new Promise(resolve => {
+                resolveRetract = resolve;
+              });
+            }
+            events.push('gate');
+            return Promise.resolve({ ok: true });
+          }
+          return Promise.resolve(undefined);
+        });
+
+        capturedListener!(
+          callReq({
+            method: 'guardianPipeline',
+            submitGated: true,
+            argsB64: [encodeArg('mtst1qguardian'), encodeArg(new Uint8Array([1])), encodeArg(false)]
+          }),
+          {},
+          sendResponse
+        );
+
+        await retractInFlight;
+        miden.__evictHolder();
+        await flush();
+
+        expect(sendResponse).not.toHaveBeenCalled();
+
+        resolveRetract(retractReply);
+        await waitForReply(sendResponse);
+        await miden.__lastRunning()?.catch(() => {});
+        await flush();
+
+        expect(lateAfterResponse).toEqual([]);
+        expect(sendResponse.mock.calls[0][0]).toMatchObject({ ok: false, errorName: 'WasmClientPoisonedError' });
+        expect(gates.filter(g => g.action === 'retract')).toHaveLength(1);
+        expect(G.__off.guardianSubmitProven).not.toHaveBeenCalled();
+      }
+    );
+
+    it('emits no retract and suppresses post-reply events when lock hold is evicted during attempt.submit (#2325)', async () => {
+      const { events, gates } = await arrange([1_000], 1_000);
+      const miden: any = await import('lib/miden/sdk/miden-client');
+      const lateAfterResponse: any[] = [];
+      const sendResponse = jest.fn();
+
+      G.chrome.runtime.sendMessage = jest.fn(async (m: any) => {
+        if (m?.type === 'OFFSCREEN_STAGE_EVENT' || m?.type === OFFSCREEN_SUBMIT_GATE) {
+          if (sendResponse.mock.calls.length > 0) {
+            lateAfterResponse.push(m);
+            return undefined;
+          }
+        }
+        if (m?.type === 'OFFSCREEN_STAGE_EVENT') events.push(m.stage);
+        if (m?.type === OFFSCREEN_SUBMIT_GATE) {
+          gates.push(m);
+          events.push(m.action === 'retract' ? 'gate:retract' : 'gate');
+          return { ok: true };
+        }
+        return undefined;
+      });
+
+      let resolveSubmit!: (value: unknown) => void;
+      G.__off.guardianSubmitProven = jest.fn(
+        () =>
+          new Promise(resolve => {
+            resolveSubmit = resolve;
+            miden.__evictHolder();
+          })
+      );
+
+      capturedListener!(
+        callReq({
+          method: 'guardianPipeline',
+          submitGated: true,
+          argsB64: [encodeArg('mtst1qguardian'), encodeArg(new Uint8Array([1])), encodeArg(false)]
+        }),
+        {},
+        sendResponse
+      );
+      await waitForReply(sendResponse);
+
+      resolveSubmit({ toHex: () => '0xabc' });
+      await miden.__lastRunning()?.catch(() => {});
+      await flush();
+
+      expect(lateAfterResponse).toEqual([]);
+      expect(sendResponse.mock.calls[0][0]).toMatchObject({ ok: false, errorName: 'WasmClientPoisonedError' });
+      expect(gates.filter(g => g.action === 'retract')).toHaveLength(0);
+      expect(events).toEqual(['executing', 'execute', 'proving', 'gate']);
+    });
+
+    it('sets activeContext.gateClosed before sendResponse when evicted on parked gate open so resumed guardianPipeline emits no late retract (#2325)', async () => {
+      const { events, gates } = await arrange([1_000], 1_000);
+      const miden: any = await import('lib/miden/sdk/miden-client');
+      const lateAfterResponse: any[] = [];
+      const sendResponse = jest.fn();
+      let gateEntered!: () => void;
+      const enteredGate = new Promise<void>(resolve => {
+        gateEntered = resolve;
+      });
+      let releaseOpenGate!: () => void;
+      const openGateReleased = new Promise<void>(resolve => {
+        releaseOpenGate = resolve;
+      });
+
+      G.chrome.runtime.sendMessage = jest.fn(async (m: any) => {
+        if (m?.type === 'OFFSCREEN_STAGE_EVENT' || m?.type === OFFSCREEN_SUBMIT_GATE) {
+          if (sendResponse.mock.calls.length > 0) {
+            lateAfterResponse.push(m);
+            return undefined;
+          }
+        }
+        if (m?.type === 'OFFSCREEN_STAGE_EVENT') events.push(m.stage);
+        if (m?.type === OFFSCREEN_SUBMIT_GATE) {
+          gates.push(m);
+          events.push(m.action === 'retract' ? 'gate:retract' : 'gate');
+          if (m.action !== 'retract') {
+            gateEntered();
+            await openGateReleased;
+          }
+          return { ok: true };
+        }
+        return undefined;
+      });
+
+      capturedListener!(
+        callReq({
+          method: 'guardianPipeline',
+          submitGated: true,
+          argsB64: [encodeArg('mtst1qguardian'), encodeArg(new Uint8Array([1])), encodeArg(false)]
+        }),
+        {},
+        sendResponse
+      );
+      await enteredGate;
+      miden.__evictHolder();
+      await waitForReply(sendResponse);
+
+      releaseOpenGate();
+      await miden.__lastRunning()?.catch(() => {});
+      await flush();
+
+      expect(sendResponse.mock.calls[0][0]).toMatchObject({ ok: false, errorName: 'WasmClientPoisonedError' });
+      expect(gates.filter(g => g.action === 'retract')).toHaveLength(1);
+      expect(lateAfterResponse).toEqual([]);
+      expect(events).toEqual(['executing', 'execute', 'proving', 'gate', 'gate:retract']);
+    });
+  });
+
+  it('newTransaction: closes submit gate before sendResponse on eviction so abandoned leafStageStamp emits no late gate messages (#2325)', async () => {
+    await loadModule();
+    const miden: any = await import('lib/miden/sdk/miden-client');
+    const lateGateMessages: any[] = [];
+    const sendResponse = jest.fn();
+
+    G.chrome.runtime.sendMessage = jest.fn(async (m: any) => {
+      if (m?.type === OFFSCREEN_SUBMIT_GATE) {
+        if (sendResponse.mock.calls.length > 0) {
+          lateGateMessages.push(m);
+          return { ok: false, error: 'settled after sendResponse' };
+        }
+        return { ok: true };
+      }
+      return undefined;
+    });
+
+    let entered!: () => void;
+    const execEntered = new Promise<void>(resolve => {
+      entered = resolve;
+    });
+    let releaseLeaf!: () => void;
+    const leafParked = new Promise<void>(resolve => {
+      releaseLeaf = resolve;
+    });
+    const submit = jest.fn();
+    G.__off.clientNewTransaction.mockImplementationOnce(
+      async (
+        _account: string,
+        _bytes: Uint8Array,
+        _delegated: boolean,
+        onStage: (stage: string, detail?: { evidence: { refBlock: number } }) => void | Promise<void>
+      ) => {
+        entered();
+        await leafParked;
+        onStage('proving');
+        await onStage('submitting', { evidence: { refBlock: 4 } });
+        submit();
+        return { serialize: () => new Uint8Array([1]) };
+      }
+    );
+
+    capturedListener!(
+      callReq({
+        method: 'newTransaction',
+        argsB64: [encodeArg('acct'), encodeArg(new Uint8Array([1])), encodeArg(false), encodeArg(true)]
+      }),
+      {},
+      sendResponse
+    );
+    await execEntered;
+    miden.__evictHolder();
+    await waitForReply(sendResponse);
+
+    releaseLeaf();
+    await miden.__lastRunning()?.catch(() => {});
+    await flush();
+
+    expect(sendResponse.mock.calls[0][0]).toMatchObject({ ok: false, errorName: 'WasmClientPoisonedError' });
+    expect(lateGateMessages).toEqual([]);
+    expect(submit).not.toHaveBeenCalled();
   });
 
   it('guardianPipeline: an apply that fails once and then lands replies ok (#1233)', async () => {
@@ -5860,12 +6928,13 @@ describe('offscreen/main — OFFSCREEN_CALL dispatch (issue #260)', () => {
     const miden: any = await import('lib/miden/sdk/miden-client');
     const posted: any[] = [];
     G.chrome.runtime.sendMessage = jest.fn(async (m: any) => {
-      if (m?.type === 'OFFSCREEN_STAGE_EVENT') posted.push(`${m.stage}|${m.op_id}`);
+      if (m?.type === 'OFFSCREEN_STAGE_EVENT') posted.push(`stage:${m.stage}|${m.op_id}`);
+      if (m?.type === 'OFFSCREEN_SUBMIT_GATE') posted.push(`gate:${m.op_id}`);
       return undefined;
     });
 
     // The first send parks mid-flight, holding its onStage hook.
-    let capturedOnStage: ((s: string) => void) | undefined;
+    let capturedOnStage: ((s: string) => Promise<void> | void) | undefined;
     let releaseFirst!: () => void;
     const firstParked = new Promise<void>(resolve => {
       releaseFirst = resolve;
@@ -5906,19 +6975,19 @@ describe('offscreen/main — OFFSCREEN_CALL dispatch (issue #260)', () => {
       callReq({
         op_id: 'op-successor',
         method: 'sendTransaction',
-        argsB64: [encodeArg({ accountId: 'a', amount: '1', extraInputs: {} })]
+        argsB64: [encodeArg({ accountId: 'a', amount: '1', extraInputs: {} })],
+        submitGated: true
       }),
       {},
       secondResponse
     );
     await flush();
 
-    capturedOnStage!('submitting');
+    // Un-gated op-displaced posts a fire-and-forget stage event under its own op_id (not the successor's).
+    await expect(Promise.resolve(capturedOnStage!('submitting'))).resolves.toBeUndefined();
     await flush();
 
-    // Its own row — which is genuinely may-have-submitted — and not the
-    // successor's, which has broadcast nothing.
-    expect(posted).toEqual(['submitting|op-displaced']);
+    expect(posted).toEqual(['stage:submitting|op-displaced']);
 
     releaseFirst();
     finishSuccessor({ serialize: () => new Uint8Array([2]) });
@@ -5966,10 +7035,15 @@ describe('offscreen/main - the network comes from the service worker (#1482)', (
     await flush();
     return reply.mock.calls[0]?.[0];
   };
-  const reload = async (endpoints?: unknown) => {
+  const reload = async (endpoints?: unknown, recoveryUsesCedarStore?: boolean) => {
     const ack = jest.fn();
     const ret = capturedListener!(
-      { target: 'offscreen', type: 'OFFSCREEN_RELOAD_ENDPOINTS', ...(endpoints ? { endpoints } : {}) },
+      {
+        target: 'offscreen',
+        type: 'OFFSCREEN_RELOAD_ENDPOINTS',
+        ...(endpoints ? { endpoints } : {}),
+        ...(recoveryUsesCedarStore === undefined ? {} : { recoveryUsesCedarStore })
+      },
       {},
       ack
     );
@@ -5985,6 +7059,18 @@ describe('offscreen/main - the network comes from the service worker (#1482)', (
     expect(G.__off.createEndpoints).toEqual([MAINNET_BUILD]);
     expect(realm().getEffectiveNetworkName()).toBe('mainnet');
     expect(G.__off.storageCalls).toBe(0);
+  });
+
+  it('adopts the verified recovery store before its next same-endpoint client build', async () => {
+    await loadModule();
+    G.__off.useSdkRecoveryStore = jest.fn();
+    expect((await call(mainnet())).ok).toBe(true);
+    expect(G.__off.createOptions).toHaveLength(1);
+
+    expect(await reload(mainnet(), false)).toEqual({ ok: true });
+    expect(G.__off.useSdkRecoveryStore).toHaveBeenCalledWith(MAINNET_BUILD.rpcUrl, false);
+    expect((await call(mainnet())).ok).toBe(true);
+    expect(G.__off.createOptions).toHaveLength(2);
   });
 
   it('refuses a call that carries no network state, and builds no client', async () => {
@@ -7063,4 +8149,63 @@ describe('actual execution producer through offscreen encoder, proxy, cancellati
       }
     }
   );
+
+  it('emits closed errorPreflightSyncErrorClass on syncState failures and omits it on other methods', async () => {
+    await loadModule();
+    const request = (method: string, argsB64: string[], op_id: string) => ({
+      target: 'offscreen',
+      type: 'OFFSCREEN_CALL',
+      op_id,
+      method,
+      argsB64,
+      deadline_ms: 1000,
+      endpoints: SW_ENDPOINTS
+    });
+    const previousSync = G.__off.clientSyncState;
+    const previousGetAccount = G.__off.clientGetAccount;
+    G.__off.clientSyncState = jest.fn(async () => {
+      throw new WebAssembly.RuntimeError('unreachable');
+    });
+    G.__off.clientGetAccount = jest.fn(async () => {
+      throw new WebAssembly.RuntimeError('unreachable');
+    });
+    try {
+      const dispatchAndAwait = (method: string, argsB64: string[], op_id: string) =>
+        new Promise<Record<string, unknown>>(resolve => {
+          capturedListener!(request(method, argsB64, op_id), {}, resp => resolve(resp as Record<string, unknown>));
+        });
+      const syncReply = await dispatchAndAwait('syncState', [], 'op-sync-trap');
+      expect(syncReply).toMatchObject({
+        ok: false,
+        errorName: 'RuntimeError',
+        errorPreflightSyncErrorClass: 'wasm_trap'
+      });
+
+      const readReply = await dispatchAndAwait('getAccount', [encodeArg('acct')], 'op-read-trap');
+      expect(readReply.errorPreflightSyncErrorClass).toBeUndefined();
+
+      const missingEndpointsSync = await new Promise<Record<string, unknown>>(resolve => {
+        capturedListener!(
+          {
+            target: 'offscreen',
+            type: 'OFFSCREEN_CALL',
+            op_id: 'op-sync-no-endpoints',
+            method: 'syncState',
+            argsB64: [],
+            deadline_ms: 1000
+          },
+          {},
+          resp => resolve(resp as Record<string, unknown>)
+        );
+      });
+      expect(missingEndpointsSync).toMatchObject({
+        ok: false,
+        errorBeforeSubmit: true,
+        errorPreflightSyncErrorClass: 'other'
+      });
+    } finally {
+      G.__off.clientSyncState = previousSync;
+      G.__off.clientGetAccount = previousGetAccount;
+    }
+  });
 });

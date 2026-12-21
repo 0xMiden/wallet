@@ -23,6 +23,8 @@ import {
   FaucetOutcomeUnknownError,
   FaucetRateLimitedError
 } from 'lib/miden-chain/faucet-api';
+import { isExtension } from 'lib/platform';
+import type { PlatformUnlockState } from 'lib/platform-auth/types';
 import type { BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import type { WalletAccount } from 'lib/shared/types';
 import { useWalletStore } from 'lib/store';
@@ -51,6 +53,13 @@ const mockFetchFaucetFundingMarker = jest.fn();
 const mockSetFaucetFundingMarker = jest.fn();
 const mockClearFaucetFundingMarker = jest.fn();
 const mockConfirm = jest.fn();
+const unsupportedPasskey: PlatformUnlockState = { available: false, hasPassword: false, credential: null };
+let mockPlatformUnlockState = unsupportedPasskey;
+let mockSidePanel = true;
+jest.mock('app/env', () => ({ useAppEnv: () => ({ sidePanel: mockSidePanel }) }));
+jest.mock('app/hooks/usePlatformUnlock', () => ({
+  usePlatformUnlock: () => ({ state: mockPlatformUnlockState })
+}));
 // Backs the two marker mocks by default, so a later read sees what an earlier write
 // left behind, as storage would.
 const markerStore = new Map<string, unknown>();
@@ -259,7 +268,7 @@ jest.mock('lib/miden/activity', () => ({
 }));
 jest.mock('lib/miden/front/guardian-sync', () => ({ zustandProvider: { tag: 'zustand-provider' } }));
 jest.mock('lib/settings/helpers', () => ({ isDelegateProofEnabled: () => true }));
-jest.mock('lib/platform', () => ({ isExtension: () => false, isMobile: () => false }));
+jest.mock('lib/platform', () => ({ isExtension: jest.fn(() => false), isMobile: () => false }));
 
 // The banner has its own suite; here only whether Home mounts it matters.
 jest.mock('app/templates/GuardianNeedsUrlBanner', () => ({
@@ -361,6 +370,9 @@ describe('HomePrompts', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockFaucetConfigured = undefined;
+    jest.mocked(isExtension).mockReturnValue(false);
+    mockPlatformUnlockState = unsupportedPasskey;
+    mockSidePanel = true;
     // The hidden (declined) set is module-scoped state, so a test that declines something must
     // not leave it declined for the next one.
     mockHiddenNotes.ids = new Set<string>();
@@ -448,6 +460,88 @@ describe('HomePrompts', () => {
       'verifySeedPhrasePromptTitle'
     ]);
     expect(mockSetFaucetStatus).toHaveBeenCalledWith('accountA', WalletPromptStatus.Pending);
+  });
+
+  describe('passkey unlock prompt', () => {
+    const eligible: PlatformUnlockState = { available: true, hasPassword: true, credential: null };
+    const passkeyStorage = (status = WalletPromptStatus.Pending) =>
+      makePromptState({
+        storage: { prompts: { passkeyUnlock: status } },
+        isPromptPending: (type: WalletPromptType) =>
+          type === WalletPromptType.VerifySeedPhrase ||
+          (type === 'passkeyUnlock' && status === WalletPromptStatus.Pending)
+      });
+    const fundedHome = () => (
+      <HomePrompts
+        account={account}
+        balances={fundedBalance}
+        balancesLoading={false}
+        claimableNotes={[]}
+        fundingNotes={[]}
+        tokenPrices={{}}
+      />
+    );
+
+    beforeEach(() => {
+      jest.mocked(isExtension).mockReturnValue(true);
+      mockPlatformUnlockState = eligible;
+      mockUseWalletPromptStorage.mockReturnValue(passkeyStorage());
+    });
+
+    it('shows the passkey card immediately after backup and opens passkey settings', async () => {
+      mockFetchActiveBridgePrompts.mockResolvedValue([{ id: 'bridge-1', type: 'bridged-send' }]);
+      const storage = passkeyStorage();
+      mockUseWalletPromptStorage.mockReturnValue({
+        ...storage,
+        isPromptPending: (type: WalletPromptType) => type === WalletPromptType.Bridge || storage.isPromptPending(type)
+      });
+      render(fundedHome());
+      await screen.findByRole('button', { name: 'bridgePromptTitle' });
+
+      expect(screen.getAllByTestId('prompt-card').map(card => card.dataset.title)).toEqual([
+        'bridgePromptTitle',
+        'verifySeedPhrasePromptTitle',
+        'passkeyPromptTitle'
+      ]);
+      expect(screen.getByText('passkeyPromptBody')).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'passkeyPromptTitle' }));
+      expect(jest.requireMock('lib/woozie').navigate).toHaveBeenCalledWith('/settings/passkey-unlock');
+    });
+
+    it('offers passkey setup only with native support, a password and no enrolled credential', async () => {
+      const { rerender } = render(fundedHome());
+      expect(await screen.findByRole('button', { name: 'passkeyPromptTitle' })).toBeInTheDocument();
+
+      for (const state of [
+        { ...eligible, available: false },
+        { ...eligible, hasPassword: false },
+        { ...eligible, credential: { credentialId: 'BQYHCA', prfSalt: 'A'.repeat(43), backupEligible: true } }
+      ]) {
+        mockPlatformUnlockState = state;
+        rerender(fundedHome());
+        expect(screen.queryByRole('button', { name: 'passkeyPromptTitle' })).not.toBeInTheDocument();
+      }
+
+      mockPlatformUnlockState = eligible;
+      mockSidePanel = false;
+      rerender(fundedHome());
+      expect(screen.queryByRole('button', { name: 'passkeyPromptTitle' })).not.toBeInTheDocument();
+    });
+
+    it('keeps the passkey card hidden after dismissal by wallet prompt type', async () => {
+      const dismissPrompt = jest.fn((type: string) => {
+        if (type === 'passkeyUnlock') {
+          mockUseWalletPromptStorage.mockReturnValue(passkeyStorage(WalletPromptStatus.Dismissed));
+        }
+      });
+      mockUseWalletPromptStorage.mockReturnValue({ ...passkeyStorage(), dismissPrompt });
+      const { rerender } = render(fundedHome());
+
+      fireEvent.click(await screen.findByRole('button', { name: 'dismiss-passkeyPromptTitle' }));
+      expect(dismissPrompt).toHaveBeenCalledWith('passkeyUnlock');
+      rerender(fundedHome());
+      expect(screen.queryByRole('button', { name: 'passkeyPromptTitle' })).not.toBeInTheDocument();
+    });
   });
 
   // Mainnet has no faucet: the card would send the mainnet address to another network's faucet.
@@ -1336,6 +1430,72 @@ describe('HomePrompts', () => {
       expect(markerStore.get('accountA')).toEqual(unresolvedMarker);
       expect(mockSetFaucetFundingMarker).toHaveBeenCalledTimes(1);
       expect(mockClearFaucetFundingMarker).not.toHaveBeenCalled();
+    });
+
+    it('does not treat a peer swap payback as an arriving faucet mint during an active wait or on hold expiry', async () => {
+      jest.useFakeTimers();
+      try {
+        const startMs = 1_800_000_000_000;
+        jest.setSystemTime(startMs);
+        mockUseWalletPromptStorage.mockReturnValue(makePromptState());
+        const requestedAt = startMs - 10_000;
+        markerStore.set('accountA', { requestedAt, baselineNoteIds: [], submitted: true });
+        const peerPayback: PendingNoteValue = {
+          ...pendingNotes[0]!,
+          id: 'peer-payback-note',
+          peerSwapPayback: true,
+          receivedAt: Math.floor(startMs / 1000) - 590
+        };
+
+        render(renderWith([peerPayback]));
+        await act(async () => {});
+
+        expect(mockSetFaucetStatus).not.toHaveBeenCalledWith('accountA', WalletPromptStatus.Completed);
+        expect(markerStore.has('accountA')).toBe(true);
+
+        await act(async () => {
+          jest.advanceTimersByTime(10_500);
+        });
+
+        expect(mockSetFaucetStatus).not.toHaveBeenCalledWith('accountA', WalletPromptStatus.Completed);
+        expect(markerStore.has('accountA')).toBe(true);
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it('captures a pre-existing held peer swap payback in baselineNoteIds and ignores its hold expiry', async () => {
+      jest.useFakeTimers();
+      try {
+        const startMs = 1_800_000_000_000;
+        jest.setSystemTime(startMs);
+        mockUseWalletPromptStorage.mockReturnValue(makePromptState());
+        mockFaucet.mockResolvedValueOnce({ status: 'ok' });
+        const heldPeer: PendingNoteValue = {
+          ...pendingNotes[0]!,
+          id: 'preexisting-peer-payback',
+          peerSwapPayback: true,
+          receivedAt: Math.floor(startMs / 1000) - 590
+        };
+
+        render(renderWith([heldPeer]));
+        await act(async () => {});
+        tapFund();
+        await act(async () => {});
+
+        expect(markerStore.get('accountA')).toEqual(
+          expect.objectContaining({ baselineNoteIds: ['preexisting-peer-payback'] })
+        );
+
+        await act(async () => {
+          jest.advanceTimersByTime(10_500);
+        });
+
+        expect(mockSetFaucetStatus).not.toHaveBeenCalledWith('accountA', WalletPromptStatus.Completed);
+        expect(markerStore.has('accountA')).toBe(true);
+      } finally {
+        jest.useRealTimers();
+      }
     });
 
     it('stores the flag on a sent request stamped in the future, which the read only derived', async () => {
@@ -2511,6 +2671,55 @@ describe('HomePrompts', () => {
     expect(faucetCard).toBeInTheDocument();
     // ...but offering Fund would start a second real mint for funds already here.
     expect(faucetCard).toHaveAttribute('data-actionable', 'false');
+  });
+
+  it('does not suppress fee-broke faucet re-arming for a held peer swap payback until hold expiry', async () => {
+    jest.useFakeTimers();
+    try {
+      const startMs = 1_800_000_000_000;
+      jest.setSystemTime(startMs);
+      mockBaseFee = 10000;
+      mockUseWalletPromptStorage.mockReturnValue(
+        makePromptState({
+          storage: {
+            version: 1,
+            prompts: {},
+            pendingNotesDismissedIds: [],
+            faucetByAccount: { accountA: WalletPromptStatus.Completed }
+          }
+        })
+      );
+      const heldPeer: PendingNoteValue = {
+        ...pendingNotes[0]!,
+        id: 'held-peer-payback',
+        peerSwapPayback: true,
+        receivedAt: Math.floor(startMs / 1000) - 590
+      };
+
+      render(
+        <HomePrompts
+          account={account}
+          balances={[{ tokenId: NATIVE_FAUCET_ID, balance: 0 }] as TokenBalanceData[]}
+          balancesLoading={false}
+          claimableNotes={[]}
+          fundingNotes={[heldPeer]}
+          tokenPrices={tokenPrices}
+        />
+      );
+      await act(async () => {});
+
+      const getFaucetCard = () =>
+        screen.getAllByTestId('prompt-card').find(card => card.dataset.title === 'faucetPromptTitle')!;
+      expect(getFaucetCard()).toHaveAttribute('data-actionable', 'true');
+
+      await act(async () => {
+        jest.advanceTimersByTime(10_500);
+      });
+
+      expect(getFaucetCard()).toHaveAttribute('data-actionable', 'false');
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('keeps waiting instead of offering a retry when the mint request outcome is unknown (#919)', async () => {
@@ -3812,34 +4021,6 @@ describe('HomePrompts', () => {
     expect(jest.requireMock('lib/woozie').navigate).toHaveBeenCalledWith('/history?filter=pending&view=list');
   });
 
-  it('keeps the pending-notes notice but hides its monetary body in Command privacy mode', async () => {
-    mockVerifiedPriceAssets.set(TEST_TOKEN_IETH.faucetId, 'ETH');
-    mockUseWalletPromptStorage.mockReturnValue(makePromptState());
-    const notes: PendingNoteValue[] = [
-      {
-        id: 'pending-price',
-        amount: '125000000',
-        faucetId: TEST_TOKEN_IETH.faucetId,
-        metadata: { symbol: TEST_TOKEN_IETH.symbol, name: 'Ether', decimals: TEST_TOKEN_IETH.decimals }
-      }
-    ];
-    render(
-      <HomePrompts
-        account={account}
-        balances={fundedBalance}
-        balancesLoading={false}
-        claimableNotes={notes}
-        fundingNotes={notes}
-        tokenPrices={{ ETH: { price: 2, change24h: 0, percentageChange24h: 0, kind: 'market' as const } }}
-        maskMonetaryValues
-      />
-    );
-    await act(async () => {});
-    expect(screen.getByText('pendingNotesPromptTitle')).toBeInTheDocument();
-    expect(screen.getByTestId('prompt-card-value')).toHaveTextContent('commandMaskedBalance');
-    expect(screen.queryByText('$2.50')).not.toBeInTheDocument();
-  });
-
   it('revalues stable pending notes on verified price asset changes and removes an unavailable total', async () => {
     _setSwapTokensForTest(undefined);
     mockVerifiedPriceAssets.set(TEST_TOKEN_IETH.faucetId, 'ETH');
@@ -4571,7 +4752,26 @@ describe('HomePrompts', () => {
       await settleTelemetry();
       expect(screen.getByText(text)).toBeInTheDocument();
       expect(screen.getByRole('status', { name: 'failed' })).toBeInTheDocument();
-      await expectErrorAfterDwell(id, 'prompt');
+      const diagnostics =
+        id === 'raw_home_faucet_failed' ? { kind: 'faucet_failure', faucetFailurePhase: 'unrecorded' } : undefined;
+      await expectErrorAfterDwell(id, 'prompt', diagnostics);
+    });
+
+    it('keeps waiting without reporting a faucet failure when the mint outcome is unknown', async () => {
+      mockFaucet.mockRejectedValueOnce(new FaucetOutcomeUnknownError('synthetic unknown mint outcome'));
+      render(renderTelemetryHome());
+      await settleTelemetry();
+      fireEvent.click(screen.getByRole('button', { name: /faucetPromptTitle/ }));
+      await settleTelemetry();
+
+      expect(mockFaucet).toHaveBeenCalledTimes(1);
+      expect(screen.getByText('faucetPromptFunding')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /faucetPromptTitle/ })).not.toBeInTheDocument();
+      expect(screen.queryByRole('status', { name: 'failed' })).not.toBeInTheDocument();
+      await act(async () => {
+        jest.advanceTimersByTime(2000);
+      });
+      expect(mockReportUserVisibleError.mock.calls).toEqual([]);
     });
 
     it.each([
@@ -4790,7 +4990,8 @@ jest.mock('lib/telemetry/user-visible-error', () => ({
   reportUserVisibleError: (...args: unknown[]) => mockReportUserVisibleError(...args)
 }));
 
-const expectErrorAfterDwell = async (id: string, surface: string) => {
+const expectErrorAfterDwell = async (id: string, surface: string, diagnostics?: Record<string, unknown>) => {
+  const expected = diagnostics === undefined ? [id, surface] : [id, surface, diagnostics];
   await act(async () => {
     jest.advanceTimersByTime(999);
   });
@@ -4798,9 +4999,9 @@ const expectErrorAfterDwell = async (id: string, surface: string) => {
   await act(async () => {
     jest.advanceTimersByTime(1);
   });
-  expect(mockReportUserVisibleError.mock.calls).toEqual([[id, surface]]);
+  expect(mockReportUserVisibleError.mock.calls).toEqual([expected]);
   await act(async () => {
     jest.advanceTimersByTime(1000);
   });
-  expect(mockReportUserVisibleError.mock.calls).toEqual([[id, surface]]);
+  expect(mockReportUserVisibleError.mock.calls).toEqual([expected]);
 };

@@ -38,18 +38,20 @@ export const ActivityGroupedHistory: React.FC<ActivityGroupedHistoryProps> = ({
   onInitialLoad,
   onReturnToList
 }) => {
-  const { account, representedItems, listItems, renderPendingItem, isLoadingNotes, hidden, declinedIds, hiddenCount } =
-    useActivityClaimList(search, 'all');
   const activityContacts = useActivityContacts();
   const scrollRef = useRef<HTMLDivElement>(null);
-
   const nameOf = useMemo(() => activityCounterpartyNames(activityContacts), [activityContacts]);
+  const { account, representedItems, listItems, renderPendingItem, isLoadingNotes, hidden, declinedIds, hiddenCount } =
+    useActivityClaimList(search, 'all', undefined, nameOf);
 
   return (
     <>
       <ClaimsLoadingBar loading={isLoadingNotes} />
-      {/* `pb-28` clears the floating navbar, as the feed's own scroller does. */}
-      <div ref={scrollRef} data-testid="activity-groups" className="min-h-0 flex-1 overflow-y-auto pb-28">
+      <div
+        ref={scrollRef}
+        data-testid="activity-groups"
+        className="min-h-0 flex-1 overflow-y-auto pb-[calc(1rem+var(--wallet-control-safe-bottom,0px))]"
+      >
         <RestoreDeclinedTransfers count={hiddenCount} onRestore={() => hidden.restore(declinedIds)} />
         <div className="px-4">
           {listItems.length > 0 && (

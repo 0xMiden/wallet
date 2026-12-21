@@ -24,7 +24,7 @@ let disconnectCallback: (() => void) | null = null;
 type FakePort = {
   listeners: Array<(msg: any) => void>;
   onMessage: { addListener: (cb: (msg: any) => void) => void; removeListener: (cb: (msg: any) => void) => void };
-  onDisconnect: { addListener: (cb: () => void) => void };
+  onDisconnect: { addListener: (cb: () => void) => void; removeListener: (cb: () => void) => void };
   postMessage: typeof mockPostMessage;
 };
 
@@ -37,6 +37,7 @@ const ports: FakePort[] = [];
 
 const makePort = (): FakePort => {
   const listeners: Array<(msg: any) => void> = [];
+  const disconnectListeners = new Set<() => void>();
   const port: FakePort = {
     listeners,
     onMessage: {
@@ -52,7 +53,13 @@ const makePort = (): FakePort => {
     },
     onDisconnect: {
       addListener: (cb: () => void) => {
-        disconnectCallback = cb;
+        disconnectListeners.add(cb);
+        disconnectCallback = () => {
+          for (const listener of disconnectListeners) listener();
+        };
+      },
+      removeListener: (cb: () => void) => {
+        disconnectListeners.delete(cb);
       }
     },
     postMessage: mockPostMessage
@@ -448,6 +455,33 @@ describe('IntercomClient', () => {
 
     // Should have reconnected
     expect(mockRuntime.connect).toHaveBeenCalledTimes(2);
+  });
+
+  it('rejects a pending lock on disconnect and accepts the next lock on the replacement port', async () => {
+    await flushPromises();
+    const payload = { type: WalletMessageType.LockRequest };
+    const options = { signal: new AbortController().signal, rejectOnDisconnect: true };
+    const settled = jest.fn();
+    void client.request(payload, options).then(
+      () => settled('resolved'),
+      (error: Error) => settled(error.message)
+    );
+    await flushPromises();
+    expect(mockPostMessage).toHaveBeenCalledWith({ type: MessageType.Req, data: payload, reqId: 0 });
+
+    disconnectCallback!();
+    await jest.advanceTimersByTimeAsync(1000);
+    expect(mockRuntime.connect).toHaveBeenCalledTimes(2);
+    expect(settled).toHaveBeenCalledWith('Extension connection closed');
+    expect(ports[0]!.listeners).toHaveLength(1);
+    expect(mockPostMessage).toHaveBeenCalledTimes(1);
+
+    const retry = client.request(payload, options);
+    await flushPromises();
+    const response = { type: WalletMessageType.LockResponse };
+    deliverToPort(1, { type: MessageType.Res, reqId: 1, data: response });
+    await expect(retry).resolves.toEqual(response);
+    expect(ports[1]!.listeners).toHaveLength(1);
   });
 
   it('still delivers broadcasts to an existing subscriber after a port reconnect', async () => {
