@@ -72,6 +72,7 @@ import {
   type UserErrorId,
   type UserErrorSurface
 } from './user-visible-error-contract';
+import { snapshotVaultShortfall, type VaultShortfallDiagnostics } from './vault-shortfall-diagnostics';
 import {
   EXTENSION_VIEW_COUNTS,
   EXTENSION_VIEW_NAMES,
@@ -219,6 +220,7 @@ export type CrashDiagnostics = Partial<
     ProofFreshnessUnknownDiagnostics &
     StaleProofDiagnostics &
     PurchaseBuildDiagnostics &
+    VaultShortfallDiagnostics &
     StateConflictReportDiagnostics &
     TerminalReportDiagnostics & { proofWaitAvailability: ProofWaitAvailability }
 > &
@@ -795,6 +797,10 @@ export function snapshotCrashDiagnostics(error: unknown): CrashDiagnostics {
     'staleProofReexecutions',
     'staleProofPace',
     'purchaseBuildReason',
+    'vaultShortfallKind',
+    'vaultBalanceState',
+    'hasPendingSend',
+    'consumeNoteCount',
     'guardianProvingSubstep',
     'kernelProgramSubcause',
     'kernelProgramEvent',
@@ -821,6 +827,7 @@ export function snapshotCrashDiagnostics(error: unknown): CrashDiagnostics {
     (snapshot.proposalStep === undefined || snapshot.proposalStep === 'purchase_build')
   )
     Object.assign(snapshot, snapshotPurchaseBuild(error));
+  if (snapshot.completionStep === undefined) Object.assign(snapshot, snapshotVaultShortfall(error));
   Object.assign(snapshot, snapshotProofFreshnessUnknown(error), snapshotStaleProof(error));
   Object.assign(snapshot, snapshotGuardianProving(error));
   Object.assign(snapshot, snapshotKernelProgram(error));

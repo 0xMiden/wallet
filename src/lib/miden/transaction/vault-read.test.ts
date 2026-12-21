@@ -11,7 +11,11 @@ jest.mock('../front/sync-fuse', () => ({
 }));
 jest.mock('../sdk/helpers', () => ({ getBech32AddressFromAccountId: (id: string) => `bech32:${id}` }));
 jest.mock('../sdk/miden-client', () => ({ assertWasmHoldCurrent: jest.fn(), tryWithWasmClientLock: jest.fn() }));
-jest.mock('../sdk/wasm-client-poison', () => ({ WASM_LOCK_SYNC_WATCHDOG_MS: 1 }));
+jest.mock('../sdk/wasm-client-poison', () => ({
+  WASM_LOCK_SYNC_WATCHDOG_MS: 1,
+  isWasmClientPoisonedError: (error: unknown) =>
+    typeof error === 'object' && error !== null && (error as { name?: unknown }).name === 'WasmClientPoisonedError'
+}));
 
 const tryGetAccount = jest.mocked(midenClientProxy.tryGetAccount);
 const lock = jest.mocked(tryWithWasmClientLock);
@@ -47,21 +51,32 @@ it('sums each faucet of the vault under its bech32 id and books the read as a ba
 });
 
 it('reads null, never an empty vault, when the read cannot run', async () => {
+  const onUnavailable = jest.fn();
   jest.mocked(isSyncFused).mockReturnValueOnce(true);
-  expect(await readVaultHoldings('acct', 'test')).toBeNull();
+  expect(await readVaultHoldings('acct', 'test', onUnavailable)).toBeNull();
+  expect(onUnavailable).toHaveBeenLastCalledWith('sync_fused');
   expect(lock).not.toHaveBeenCalled();
 
   lock.mockResolvedValueOnce({ ran: false });
-  expect(await readVaultHoldings('acct', 'test')).toBeNull();
+  expect(await readVaultHoldings('acct', 'test', onUnavailable)).toBeNull();
+  expect(onUnavailable).toHaveBeenLastCalledWith('lock_busy');
 
   tryGetAccount.mockResolvedValueOnce({ ran: false });
-  expect(await readVaultHoldings('acct', 'test')).toBeNull();
+  expect(await readVaultHoldings('acct', 'test', onUnavailable)).toBeNull();
+  expect(onUnavailable).toHaveBeenLastCalledWith('lock_busy');
   tryGetAccount.mockResolvedValueOnce({ ran: true, account: null });
-  expect(await readVaultHoldings('acct', 'test')).toBeNull();
+  expect(await readVaultHoldings('acct', 'test', onUnavailable)).toBeNull();
+  expect(onUnavailable).toHaveBeenLastCalledWith('account_missing');
 
   const failure = new Error('read');
   tryGetAccount.mockRejectedValueOnce(failure);
-  expect(await readVaultHoldings('acct', 'test')).toBeNull();
+  expect(await readVaultHoldings('acct', 'test', onUnavailable)).toBeNull();
+  expect(onUnavailable).toHaveBeenLastCalledWith('vault_read_failed');
   expect(noteProbeFailure).toHaveBeenCalledWith('balances', failure);
   expect(noteSyncSuccess).not.toHaveBeenCalled();
+
+  const poisoned = Object.assign(new Error('evicted'), { name: 'WasmClientPoisonedError' });
+  tryGetAccount.mockRejectedValueOnce(poisoned);
+  expect(await readVaultHoldings('acct', 'test', onUnavailable)).toBeNull();
+  expect(onUnavailable).toHaveBeenLastCalledWith('lock_busy');
 });

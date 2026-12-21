@@ -739,7 +739,9 @@ describe('Guardian name registration routing', () => {
     await generateTransaction(row, signCallback, false, nameProvider);
 
     expect(mockRegisterNameGuard).toHaveBeenCalledWith(row);
-    expect(service.createRebasedCustomProposal).toHaveBeenCalledWith(initialBytes, 'register_name', undefined);
+    expect(service.createRebasedCustomProposal).toHaveBeenCalledWith(initialBytes, 'register_name', undefined, {
+      shortfallTarget: { faucetId: 'faucet', amount: 20_000_000n }
+    });
     expect(service.signAndCreateTransactionRequest).toHaveBeenCalledWith('prop', new Uint8Array(REBASED_BYTES));
     expect(mockCompleteRegisterName).toHaveBeenCalledTimes(1);
     return { row, inline, result };
@@ -3148,7 +3150,8 @@ describe('guardian custom proposals preserve the prepared request through signin
       expect(service.createRebasedCustomProposal).toHaveBeenCalledWith(
         row.requestBytes,
         proposalType,
-        approvalExpirationDelta
+        approvalExpirationDelta,
+        { shortfallTarget: { faucetId: row.faucetId, amount: BigInt(row.amount as string) } }
       );
       expect(service.createCustomProposal).not.toHaveBeenCalled();
       expect(service.signAndCreateTransactionRequest).toHaveBeenCalledWith('prop', new Uint8Array(REBASED_BYTES));

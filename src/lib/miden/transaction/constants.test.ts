@@ -391,6 +391,11 @@ describe('the vault shortfall by its kernel code (#805)', () => {
   it('does not read another kernel code as a shortfall', () => {
     expect(isVaultShortfallError('assertion failed with error code: 9876543210')).toBe(false);
   });
+
+  it('matches the identity name and wording beyond the telemetry slice limit', () => {
+    expect(isVaultShortfallError('ERR_VAULT_FUNGIBLE_ASSET_AMOUNT_LESS_THAN_AMOUNT_TO_WITHDRAW')).toBe(true);
+    expect(isVaultShortfallError('x'.repeat(5000) + '644413868907058392')).toBe(true);
+  });
 });
 
 describe('isRequestNoteConsumedError in guardian 5xx responses', () => {
