@@ -25,6 +25,7 @@ import { getQuarantinedNoteCommitments, getQuarantinedNoteIds } from '../note-qu
 import * as Repo from '../repo';
 import { canonicalWalletAccountId } from '../sdk/helpers';
 import { assertWasmHoldCurrent, resetMidenClient, withWasmClientLock } from '../sdk/miden-client';
+import { normalizedCommitment } from '../sdk/note-details-commitment';
 import { ID_ONLY_NOTE_TYPE } from '../sdk/storage-recovery-ops';
 import { chooseSdkRecoveryStore } from '../sdk/store-name';
 import { readWasmHandle } from '../sdk/wasm-handle';
@@ -60,8 +61,9 @@ function parseRecoveryNote(bytes: string): ParsedRecoveryNote {
     const noteType = parsed.noteType();
     if (noteType === ID_ONLY_NOTE_TYPE) return { identity: undefined, idOnly: true, proof: false };
     const commitment = parsed.detailsCommitment?.();
+    const rawIdentity = commitment ?? parsed.noteId()?.toString();
     return {
-      identity: commitment ?? parsed.noteId()?.toString(),
+      identity: rawIdentity === undefined ? undefined : normalizedCommitment(rawIdentity),
       idOnly: false,
       proof: noteType === PROOF_NOTE_TYPE
     };
@@ -117,7 +119,7 @@ async function confirmConsumedNotes(candidates: ReadonlyMap<string, string>): Pr
       })
     );
     for (const id of batch) {
-      if (id !== undefined) confirmed.add(id);
+      if (id !== undefined) confirmed.add(normalizedCommitment(id));
     }
   }
   return confirmed;
@@ -298,11 +300,10 @@ export async function captureWalletAccounts(
         const state = await midenClientProxy.getAccount(account.publicKey);
         assertHold('reading account recovery data');
         if (!state) return undefined;
-        try {
-          entries.push({ id: canonicalWalletAccountId(account.publicKey), state: u8ToB64(state.serialize()) });
-        } finally {
-          state.free();
-        }
+        entries.push({
+          id: canonicalWalletAccountId(account.publicKey),
+          state: readWasmHandle(state, accountState => u8ToB64(accountState.serialize()))
+        });
       }
       const { quarantinedIds, quarantinedCommitments } = await readQuarantinedNoteSets();
       const retainedNotes = new Set(retained?.notes.map(recoveryNoteIdentity));
@@ -529,6 +530,7 @@ export async function rebuildWalletStorage(): Promise<WalletStorageRecoveryResul
         });
 
         // MV3 service workers run normal ops offscreen, so WASM may not be initialized before deserialize calls.
+        stage = retained ? 'account_verify' : 'live_store_check';
         await getWasmOrThrow();
         assertCurrent();
 

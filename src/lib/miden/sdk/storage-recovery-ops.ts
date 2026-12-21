@@ -13,6 +13,7 @@ import { sameCommitment } from 'lib/secure-hot-key/commitment';
 import { b64ToU8, u8ToB64 } from 'lib/shared/helpers';
 
 import { walletAccountIdToSdk } from './helpers';
+import { normalizedCommitment } from './note-details-commitment';
 import { isWasmTrap, readWasmHandle } from './wasm-handle';
 import { WalletStorageUnavailableError } from '../storage-health';
 
@@ -66,19 +67,31 @@ function freeHandles(handles: ReadonlyArray<{ free?: () => void } | null | undef
   if (primaryError === undefined && firstCleanupError !== undefined) throw firstCleanupError;
 }
 
+function readOptionalHandle<T, R>(value: T, read: (v: T) => R): R {
+  if (
+    typeof value === 'object' &&
+    value !== null &&
+    'free' in value &&
+    typeof (value as { free?: unknown }).free === 'function'
+  ) {
+    return readWasmHandle(value as T & { free(): void }, read);
+  }
+  return read(value);
+}
+
 function readDetailsCommitment(record: { detailsCommitment(): SdkTextHandle }): string {
   const value = record.detailsCommitment();
   return typeof value === 'string' ? value : readWasmHandle(value, word => word.toHex());
 }
 
-function readRecordNoteId(record: InputNoteRecord): string | undefined {
-  const value: unknown = record.id();
+function readOptionalId(value: unknown): string | undefined {
   if (value == null) return undefined;
   if (typeof value === 'string') return value;
-  if (typeof value === 'object' && 'free' in value && typeof (value as { free?: unknown }).free === 'function') {
-    return readWasmHandle(value as { toString(): string; free(): void }, id => id.toString());
-  }
-  return String(value);
+  return readOptionalHandle(value, id => String(id));
+}
+
+function readRecordNoteId(record: InputNoteRecord): string | undefined {
+  return readOptionalId(record.id());
 }
 
 export async function readRecoveryNoteFilesPage(
@@ -89,9 +102,9 @@ export async function readRecoveryNoteFilesPage(
   const notes: RecoveryNotes = client.notes;
   if (!notes.listPage) throw new WalletStorageUnavailableError();
   const after = query.after ?? undefined;
-  const retained = new Set(query.retainedIdentities);
-  const quarantinedIds = new Set(query.quarantinedIds.map(id => id.toLowerCase()));
-  const quarantinedCommitments = new Set(query.quarantinedCommitments.map(commitment => commitment.toLowerCase()));
+  const retained = new Set(query.retainedIdentities.map(normalizedCommitment));
+  const quarantinedIds = new Set(query.quarantinedIds.map(normalizedCommitment));
+  const quarantinedCommitments = new Set(query.quarantinedCommitments.map(normalizedCommitment));
   const files: string[] = [];
   const consumed: Array<[string, string]> = [];
   assertLive();
@@ -101,15 +114,16 @@ export async function readRecoveryNoteFilesPage(
     for (const record of records) {
       assertLive();
       const key = readDetailsCommitment(record);
+      const normalizedKey = normalizedCommitment(key);
       if (record.isConsumed()) {
-        const nullifier = retained.has(key) ? record.nullifier() : undefined;
-        if (nullifier) consumed.push([key, nullifier]);
+        const nullifier = retained.has(normalizedKey) ? record.nullifier() : undefined;
+        if (nullifier) consumed.push([normalizedKey, nullifier]);
         continue;
       }
       const recordId = readRecordNoteId(record);
       if (
-        quarantinedCommitments.has(key.toLowerCase()) ||
-        (recordId !== undefined && quarantinedIds.has(recordId.toLowerCase()))
+        quarantinedCommitments.has(normalizedKey) ||
+        (recordId !== undefined && quarantinedIds.has(normalizedCommitment(recordId)))
       ) {
         continue;
       }
@@ -211,7 +225,15 @@ export async function restoreVerifiedRecoveryStoreInClient(
   for (const bytes of input.accountStatesB64) {
     assertLive();
     const state = Account.deserialize(b64ToU8(bytes));
-    await client.accounts.insert({ account: state, overwrite: true });
+    let insertError: unknown;
+    try {
+      await client.accounts.insert({ account: state, overwrite: true });
+    } catch (error) {
+      insertError = error;
+      throw error;
+    } finally {
+      freeHandles([state], insertError);
+    }
   }
   let verifiedNotes = 0;
   for (const bytes of input.noteFilesB64) {
@@ -222,7 +244,7 @@ export async function restoreVerifiedRecoveryStoreInClient(
     let noteError: unknown;
     try {
       if (file.noteType() === ID_ONLY_NOTE_TYPE) continue;
-      noteId = file.noteId()?.toString();
+      noteId = readOptionalId(file.noteId());
       imported = await client.notes.import(file);
     } catch (error) {
       noteError = error;
@@ -241,18 +263,26 @@ export async function restoreVerifiedRecoveryStoreInClient(
   for (const bytes of input.accountStatesB64) {
     assertLive();
     const desired = Account.deserialize(b64ToU8(bytes));
+    let desiredId: ReturnType<Account['id']> | undefined;
     let actual: Account | null = null;
     let verifyError: unknown;
     try {
-      actual = await client.accounts.get(desired.id());
-      if (!actual || !sameCommitment(actual.to_commitment().toHex(), desired.to_commitment().toHex())) {
+      desiredId = desired.id();
+      actual = await client.accounts.get(desiredId);
+      if (
+        !actual ||
+        !sameCommitment(
+          readOptionalHandle(actual.to_commitment(), word => word.toHex()),
+          readOptionalHandle(desired.to_commitment(), word => word.toHex())
+        )
+      ) {
         throw new WalletStorageUnavailableError();
       }
     } catch (error) {
       verifyError = error;
       throw error;
     } finally {
-      freeHandles([actual, desired], verifyError);
+      freeHandles([desiredId, actual, desired], verifyError);
     }
   }
   return { verifiedAccounts: input.accountStatesB64.length, verifiedNotes };
