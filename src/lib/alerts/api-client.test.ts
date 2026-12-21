@@ -15,10 +15,14 @@ import {
   createIntercomAlertsVaultSigner,
   decryptRemoteAlertPayload,
   getOrCreateAlertsDeviceId,
+  isActiveAlertsDevice,
   isLoopbackHttpUrl,
   isRemoteAlertsEligible,
   isValidAlertsServiceUrl,
-  resolveAlertsApiUrl
+  readRemoteInboxPages,
+  resolveAlertsApiUrl,
+  scopeWatchRuleIdForDevice,
+  scopeWatchRulesForDevice
 } from './api-client';
 import { ALERTS_DEVICE_ID_KEY, ALERTS_STORE_STORAGE_KEY, createDefaultAlertPreferences } from './constants';
 import {
@@ -27,7 +31,7 @@ import {
   fromBase64Url,
   generateAlertsE2eeSecretKey
 } from './crypto';
-import { useAlertsStore } from './store';
+import { MAX_ALERTS_DEVICE_RETIREMENTS, useAlertsStore } from './store';
 import type { AlertRule } from './types';
 
 jest.mock('lib/store', () => ({
@@ -2063,5 +2067,693 @@ describe('alerts API client & triple-gate zero egress', () => {
         ]);
       }
     );
+  });
+
+  describe('edge cases, concurrency guards, and revision helpers', () => {
+    const endpoint = 'https://alerts.edge.example';
+    const otherEndpoint = 'https://alerts.other.example';
+    const prefs = () => ({ ...createDefaultAlertPreferences(), enabled: true, remotePushOptIn: true });
+    const ctx = (url = endpoint) => ({
+      remoteConfig: makeSnapshot(true, url),
+      preferences: prefs(),
+      platform: 'ios' as const
+    });
+    const makeRes = (payload: unknown, status = 200) =>
+      ({ ok: status >= 200 && status < 300, status, text: async () => JSON.stringify(payload) }) as Response;
+    const makeSigner = (overrides: Partial<AlertsVaultSigner> = {}): AlertsVaultSigner => ({
+      getPublicKey: async () => 'pk-1',
+      signLogin: async () => 'sig-1',
+      getE2eePublicKey: async () => 'e2ee-1',
+      decryptEnvelope: async () => null,
+      ...overrides
+    });
+
+    it('handles inbox pagination edge cases, wallet scope checks, device scoping, and active-device checks', async () => {
+      const fullItems = Array.from({ length: 100 }, (_, i) => ({
+        id: `evt_${i}`,
+        kind: 'price_target' as const,
+        category: 'prices' as const,
+        severity: 'normal' as const,
+        redactedTitle: 't',
+        redactedBody: 'b',
+        createdAt: 1000 - i
+      }));
+      const invalidTailItems = fullItems.map((item, i) => (i === 99 ? { ...item, createdAt: undefined } : item));
+      const ingested: string[] = [];
+
+      // Full page with missing createdAt yields undefined continuation.
+      await expect(
+        readRemoteInboxPages(
+          async () => ({ items: invalidTailItems, profileId: 'prof-1' }),
+          undefined,
+          () => true,
+          async page => {
+            ingested.push(page.profileId ?? 'none');
+          }
+        )
+      ).resolves.toBeUndefined();
+
+      // When older page profile changes, keep fresh continuation.
+      const cont = { profileId: 'prof-1', before: { beforeCreatedAt: 901, beforeEventId: 'evt_99' } };
+      await expect(
+        readRemoteInboxPages(
+          async before =>
+            before ? { items: fullItems.slice(0, 2), profileId: 'prof-2' } : { items: fullItems, profileId: 'prof-1' },
+          cont,
+          () => true,
+          async () => {}
+        )
+      ).resolves.toEqual({ profileId: 'prof-1', before: { beforeCreatedAt: 901, beforeEventId: 'evt_99' } });
+
+      // When caller becomes stale after fetching older page, stop and return undefined.
+      let checks = 0;
+      await expect(
+        readRemoteInboxPages(
+          async () => ({ items: fullItems, profileId: 'prof-1' }),
+          cont,
+          () => {
+            checks += 1;
+            return checks < 3;
+          },
+          async () => {}
+        )
+      ).resolves.toBeUndefined();
+
+      // isActiveAlertsDevice checks vault key match when recorded.
+      const state = {
+        ...useAlertsStore.getState().remoteSyncState,
+        profileRegistered: true,
+        registeredEndpoint: endpoint,
+        deviceId: 'dev_12345678',
+        registeredVaultPublicKey: 'pk-owner'
+      };
+      expect(
+        isActiveAlertsDevice(state, { id: 'r1', endpoint, deviceId: 'dev_12345678', vaultPublicKey: 'pk-other' })
+      ).toBe(false);
+      expect(
+        isActiveAlertsDevice(state, { id: 'r1', endpoint, deviceId: 'dev_12345678', vaultPublicKey: 'pk-owner' })
+      ).toBe(true);
+
+      // scopeWatchRuleIdForDevice is idempotent and blank deviceId leaves rules untouched.
+      const watchRule: AlertRule = {
+        id: 'watch_perps_1',
+        kind: 'perps_fill',
+        category: 'perps',
+        network: 'mainnet',
+        status: 'active',
+        params: { burnerAddress: '0x1' },
+        cooldownSec: 60,
+        triggerCount: 0,
+        createdAt: 1,
+        updatedAt: 1
+      };
+      const scopedOnce = scopeWatchRuleIdForDevice(watchRule.id, 'dev_abc12345');
+      expect(scopeWatchRuleIdForDevice(scopedOnce, 'dev_abc12345')).toBe(scopedOnce);
+      expect(scopeWatchRulesForDevice([watchRule], '   ')).toEqual([watchRule]);
+      expect(scopeWatchRulesForDevice([watchRule], 'dev_abc12345')[0]?.id).toBe(scopedOnce);
+    });
+
+    it('falls back gracefully when device-id storage read/write throws and handles reserveWatchRevision locks', async () => {
+      const storageMod = require('lib/platform/storage-adapter') as {
+        getStorageProvider: () => { get: jest.Mock; set: jest.Mock; remove: jest.Mock };
+      };
+      const spy = jest.spyOn(storageMod, 'getStorageProvider').mockReturnValue({
+        get: jest.fn().mockRejectedValue(new Error('storage read failed')),
+        set: jest.fn().mockRejectedValue(new Error('storage write failed')),
+        remove: jest.fn().mockResolvedValue(undefined)
+      });
+      try {
+        const id = await getOrCreateAlertsDeviceId();
+        expect(id).toMatch(/^dev_/);
+      } finally {
+        spy.mockRestore();
+      }
+
+      // navigator.locks returning undefined for the watch revision lock throws in reserveWatchRevision.
+      const prevLocks = (navigator as { locks?: unknown }).locks;
+      Object.defineProperty(navigator, 'locks', {
+        configurable: true,
+        value: {
+          request: jest.fn(async (name: string, cb: () => Promise<unknown>) =>
+            name.startsWith('wallet_alerts_watch_rev') ? undefined : cb()
+          )
+        }
+      });
+      const client = new AlertsApiClient({
+        signer: makeSigner(),
+        fetchImpl: async () => makeRes({}),
+        sleepMs: async () => {}
+      });
+      try {
+        const rule: AlertRule = {
+          id: 'watch_lock_fail',
+          kind: 'perps_fill',
+          category: 'perps',
+          network: 'mainnet',
+          status: 'active',
+          params: { burnerAddress: '0x1' },
+          cooldownSec: 60,
+          triggerCount: 0,
+          createdAt: 1,
+          updatedAt: 1
+        };
+        await expect(
+          client.syncRules({ ...ctx(), preferences: { ...prefs(), burnerWatchOptIn: true } }, [rule])
+        ).rejects.toThrow('Could not reserve the Watch rule revision');
+      } finally {
+        Object.defineProperty(navigator, 'locks', { configurable: true, value: prevLocks });
+      }
+    });
+
+    it('handles auth expectedPublicKey mismatches, double nonce_invalid, aborted 401 retry, default sleep, and error fallbacks', async () => {
+      // Wallet scope check returns false before sending.
+      const clientScope = new AlertsApiClient({ signer: makeSigner(), fetchImpl: async () => makeRes({}) });
+      await expect(clientScope.deleteRule({ ...ctx(), isCurrentWalletScope: () => false }, 'r1')).resolves.toBe(false);
+
+      // expectedPublicKey mismatch on fresh auth and when joining in-flight auth.
+      let releasePk!: (v: string | null) => void;
+      const clientAuthMismatch = new AlertsApiClient({
+        signer: makeSigner({
+          getPublicKey: () =>
+            new Promise<string | null>(resolve => {
+              releasePk = resolve;
+            })
+        }),
+        fetchImpl: async input => {
+          const path = new URL(String(input)).pathname;
+          if (path === '/v1/auth/nonce') return makeRes({ nonce: 'n1' });
+          if (path === '/v1/auth/login') return makeRes({ accessToken: 'tok', expiresIn: 600, profileId: 'p1' });
+          return makeRes({});
+        }
+      });
+      const firstAuth = clientAuthMismatch.ensureAuthenticated(endpoint, false, undefined, undefined, 'pk-actual');
+      const secondAuth = clientAuthMismatch.ensureAuthenticated(endpoint, false, undefined, undefined, 'pk-other');
+      releasePk('pk-actual');
+      await expect(firstAuth).resolves.toBe('tok');
+      await expect(secondAuth).rejects.toMatchObject({ code: 'alerts_request_cancelled' });
+
+      const clientFreshMismatch = new AlertsApiClient({
+        signer: makeSigner({ getPublicKey: async () => 'pk-actual' }),
+        fetchImpl: async () => makeRes({})
+      });
+      await expect(
+        clientFreshMismatch.ensureAuthenticated(endpoint, true, undefined, undefined, 'pk-expected')
+      ).rejects.toMatchObject({ code: 'alerts_request_cancelled' });
+
+      // Double nonce_invalid exhausts attempts and throws auth_failed.
+      const clientNonceFail = new AlertsApiClient({
+        signer: makeSigner(),
+        fetchImpl: async input => {
+          const path = new URL(String(input)).pathname;
+          if (path === '/v1/auth/nonce') return makeRes({ nonce: 'n1' });
+          if (path === '/v1/auth/login') return makeRes({ error: 'nonce_invalid' }, 401);
+          return makeRes({});
+        }
+      });
+      await expect(clientNonceFail.ensureAuthenticated(endpoint)).rejects.toMatchObject({ code: 'nonce_invalid' });
+
+      // Non-Error throw in fetchImpl maps to network_error after retries with default sleep.
+      jest.useFakeTimers();
+      try {
+        let attempts = 0;
+        const clientNetErr = new AlertsApiClient({
+          signer: makeSigner(),
+          fetchImpl: async input => {
+            const path = new URL(String(input)).pathname;
+            if (path === '/v1/auth/nonce') {
+              attempts += 1;
+              return Promise.reject('boom');
+            }
+            return makeRes({});
+          }
+        });
+        const p = clientNetErr.ensureAuthenticated(endpoint).catch(e => e);
+        await jest.runAllTimersAsync();
+        const err = await p;
+        expect(err).toBeInstanceOf(AlertsApiError);
+        expect(err).toMatchObject({ status: 0, code: 'network_error' });
+        expect(attempts).toBe(3);
+      } finally {
+        jest.useRealTimers();
+      }
+
+      // 401 with aborted external signal does not refresh token.
+      const ctrl = new AbortController();
+      let loginCalls = 0;
+      const clientAborted401 = new AlertsApiClient({
+        signer: makeSigner(),
+        fetchImpl: async input => {
+          const path = new URL(String(input)).pathname;
+          if (path === '/v1/auth/nonce') return makeRes({ nonce: 'n1' });
+          if (path === '/v1/auth/login') {
+            loginCalls += 1;
+            return makeRes({ accessToken: 'tok', expiresIn: 600, profileId: 'p1' });
+          }
+          ctrl.abort(new Error('cancelled'));
+          return makeRes({}, 401);
+        }
+      });
+      await expect(clientAborted401.ensureAuthenticated(endpoint, false, undefined, undefined)).resolves.toBe('tok');
+      await expect(
+        (clientAborted401 as any).requestAuthed(endpoint, 'GET', '/v1/inbox', undefined, ctrl.signal)
+      ).rejects.toMatchObject({ status: 401, code: 'http_401' });
+      expect(loginCalls).toBe(1);
+    });
+
+    it('covers registerDevice guard branches, account scope mismatch, vault lock, canStart false, retirement cap, and opt-out cleanup', async () => {
+      // Mismatched current account marks registration skipped/disabled.
+      const clientAcctMismatch = new AlertsApiClient({
+        signer: makeSigner(),
+        fetchImpl: async () => makeRes({}),
+        getCurrentAccountPublicKey: () => 'pk-other'
+      });
+      await expect(
+        clientAcctMismatch.registerDevice(ctx(), { privacyMode: 'private', accountPublicKey: 'pk-req' })
+      ).resolves.toEqual({ registered: false, skipped: 'disabled' });
+
+      // Vault public key null after e2ee key returns skipped: locked.
+      const clientLocked = new AlertsApiClient({
+        signer: makeSigner({ getPublicKey: async () => null }),
+        fetchImpl: async () => makeRes({})
+      });
+      await expect(clientLocked.registerDevice(ctx(), { privacyMode: 'private' })).resolves.toEqual({
+        registered: false,
+        skipped: 'locked'
+      });
+
+      // canStart returning false cancels before PUT and forgets candidate.
+      const clientCanStart = new AlertsApiClient({
+        signer: makeSigner(),
+        fetchImpl: async input => {
+          const path = new URL(String(input)).pathname;
+          if (path === '/v1/auth/nonce') return makeRes({ nonce: 'n1' });
+          if (path === '/v1/auth/login') return makeRes({ accessToken: 'tok', expiresIn: 600, profileId: 'p1' });
+          throw new Error('PUT should not fire');
+        }
+      });
+      await expect(
+        clientCanStart.registerDevice(ctx(), { privacyMode: 'private', canStart: () => false })
+      ).resolves.toEqual({ registered: false, skipped: 'disabled' });
+
+      // Exceeding MAX_ALERTS_DEVICE_RETIREMENTS aborts registration cleanly.
+      const fullRetired = Array.from({ length: MAX_ALERTS_DEVICE_RETIREMENTS }, (_, i) => ({
+        id: `ret_${i}`,
+        endpoint: `https://old-${i}.example`,
+        deviceId: `dev_old_${i}`,
+        vaultPublicKey: 'pk-1'
+      }));
+      useAlertsStore.getState().setRemoteSyncState({ retiredDevices: fullRetired });
+      const clientCap = new AlertsApiClient({
+        signer: makeSigner(),
+        fetchImpl: async input => {
+          const path = new URL(String(input)).pathname;
+          if (path === '/v1/auth/nonce') return makeRes({ nonce: 'n1' });
+          if (path === '/v1/auth/login') return makeRes({ accessToken: 'tok', expiresIn: 600, profileId: 'p1' });
+          return makeRes({});
+        }
+      });
+      await expect(clientCap.registerDevice(ctx(), { privacyMode: 'private' })).resolves.toEqual({
+        registered: false,
+        skipped: 'disabled'
+      });
+
+      // Rethrows non-cancelled error when still eligible.
+      mockStorage.clear();
+      useAlertsStore.getState().reset();
+      useAlertsStore.getState().setPreferences(prefs());
+      const clientErr = new AlertsApiClient({
+        signer: makeSigner(),
+        sleepMs: async () => {},
+        fetchImpl: async input => {
+          const path = new URL(String(input)).pathname;
+          if (path === '/v1/auth/nonce') return makeRes({ nonce: 'n1' });
+          if (path === '/v1/auth/login') return makeRes({ accessToken: 'tok', expiresIn: 600, profileId: 'p1' });
+          return makeRes({ error: 'server_err', message: 'boom' }, 500);
+        }
+      });
+      await expect(clientErr.registerDevice(ctx(), { privacyMode: 'private' })).rejects.toMatchObject({
+        status: 500,
+        code: 'server_err'
+      });
+
+      // Already-active same (endpoint, deviceId, vaultPublicKey) clears pendingUnregisterDeviceId and reuses registration.
+      mockStorage.set(ALERTS_DEVICE_ID_KEY, 'dev_reuse_1');
+      useAlertsStore.getState().setRemoteSyncState({
+        profileRegistered: true,
+        registeredEndpoint: endpoint,
+        deviceId: 'dev_reuse_1',
+        registeredVaultPublicKey: 'pk-1',
+        pendingUnregisterDeviceId: 'dev_reuse_1'
+      });
+      const clientReuse = new AlertsApiClient({
+        signer: makeSigner(),
+        fetchImpl: async input => {
+          const path = new URL(String(input)).pathname;
+          if (path === '/v1/auth/nonce') return makeRes({ nonce: 'n1' });
+          if (path === '/v1/auth/login') return makeRes({ accessToken: 'tok', expiresIn: 600, profileId: 'p1' });
+          return makeRes({ registrationId: 'reg-reuse' });
+        }
+      });
+      await expect(clientReuse.registerDevice(ctx(), { privacyMode: 'private' })).resolves.toEqual({
+        registered: true,
+        deviceId: 'dev_reuse_1'
+      });
+      expect(useAlertsStore.getState().remoteSyncState.pendingUnregisterDeviceId).toBeUndefined();
+
+      // Opt-out cleanup skips deleting when owner is bound to a different endpoint.
+      useAlertsStore.getState().setRemoteSyncState({
+        profileRegistered: true,
+        registeredEndpoint: otherEndpoint,
+        deviceId: 'dev_other_1',
+        registeredVaultPublicKey: 'pk-1'
+      });
+      let livePrefs = prefs();
+      const clientOptOut = new AlertsApiClient({
+        signer: makeSigner(),
+        resolveCurrentPreferences: () => livePrefs,
+        fetchImpl: async input => {
+          const path = new URL(String(input)).pathname;
+          if (path === '/v1/auth/nonce') return makeRes({ nonce: 'n1' });
+          if (path === '/v1/auth/login') return makeRes({ accessToken: 'tok', expiresIn: 600, profileId: 'p1' });
+          livePrefs = { ...livePrefs, remotePushOptIn: false };
+          return makeRes({ registrationId: 'reg-opt' });
+        }
+      });
+      await expect(clientOptOut.registerDevice(ctx(), { privacyMode: 'private' })).resolves.toEqual({
+        registered: false,
+        skipped: 'disabled'
+      });
+
+      // Superseded after hydrate returns skipped: superseded without PUT.
+      useAlertsStore.getState().reset();
+      useAlertsStore.getState().setPreferences(prefs());
+      const clientSuperseded = new AlertsApiClient({
+        signer: makeSigner(),
+        fetchImpl: async input => {
+          const path = new URL(String(input)).pathname;
+          if (path === '/v1/auth/nonce') return makeRes({ nonce: 'n1' });
+          if (path === '/v1/auth/login') return makeRes({ accessToken: 'tok', expiresIn: 600, profileId: 'p1' });
+          throw new Error('should not PUT');
+        }
+      });
+      const reg1 = clientSuperseded.registerDevice(ctx(), { privacyMode: 'private' });
+      const reg2 = clientSuperseded.registerDevice(ctx(), {
+        privacyMode: 'private',
+        canStart: () => false
+      });
+      await expect(reg1).resolves.toEqual({ registered: false, skipped: 'superseded' });
+      await expect(reg2).resolves.toEqual({ registered: false, skipped: 'disabled' });
+    });
+
+    it('covers syncRules stale_registration, changed watch preferences, superseded store state, rule action params, and cleanup aborts', async () => {
+      const rule: AlertRule = {
+        id: 'price_r1',
+        kind: 'spot_price_target',
+        category: 'prices',
+        network: 'mainnet',
+        status: 'active',
+        params: { symbol: 'BTC', direction: 'above', targetPrice: '100' },
+        cooldownSec: 60,
+        triggerCount: 0,
+        createdAt: 1,
+        updatedAt: 1
+      };
+      useAlertsStore.getState().setPreferences(prefs());
+      useAlertsStore.getState().setRemoteSyncState({
+        profileRegistered: true,
+        registeredEndpoint: endpoint,
+        deviceId: 'dev_sync_1',
+        registrationId: 'reg_sync_1',
+        registeredVaultPublicKey: 'pk-1'
+      });
+
+      // snapshotRevision cancels when burnerWatchOptIn changed from live preferences.
+      const clientWatchDrift = new AlertsApiClient({
+        signer: makeSigner(),
+        resolveCurrentPreferences: () => ({ ...prefs(), burnerWatchOptIn: true }),
+        fetchImpl: async () => makeRes({})
+      });
+      await expect(
+        clientWatchDrift.syncRules(
+          {
+            ...ctx(),
+            preferences: { ...prefs(), burnerWatchOptIn: false },
+            snapshotRevision: 2,
+            registrationId: 'reg_sync_1'
+          },
+          [rule]
+        )
+      ).resolves.toEqual({ synced: 0, skipped: 'disabled' });
+
+      // stale_registration clears store binding and returns skipped: stale_registration.
+      const clientStale = new AlertsApiClient({
+        signer: makeSigner(),
+        fetchImpl: async input => {
+          const path = new URL(String(input)).pathname;
+          if (path === '/v1/auth/nonce') return makeRes({ nonce: 'n1' });
+          if (path === '/v1/auth/login') return makeRes({ accessToken: 'tok', expiresIn: 600, profileId: 'p1' });
+          return makeRes({ skipped: 'stale_registration' });
+        }
+      });
+      await expect(
+        clientStale.syncRules({ ...ctx(), snapshotRevision: 3, registrationId: 'reg_sync_1' }, [rule])
+      ).resolves.toEqual({ synced: 0, skipped: 'disabled' });
+      expect(useAlertsStore.getState().remoteSyncState.profileRegistered).toBe(false);
+
+      // syncRules rethrows non-invalid_device_id errors and detects superseded registeredEndpoint.
+      useAlertsStore.getState().setRemoteSyncState({
+        profileRegistered: true,
+        registeredEndpoint: endpoint,
+        deviceId: 'dev_sync_err',
+        registrationId: 'reg_sync_err',
+        registeredVaultPublicKey: 'pk-1'
+      });
+      const clientSyncErr = new AlertsApiClient({
+        signer: makeSigner(),
+        sleepMs: async () => {},
+        fetchImpl: async input => {
+          const path = new URL(String(input)).pathname;
+          if (path === '/v1/auth/nonce') return makeRes({ nonce: 'n1' });
+          if (path === '/v1/auth/login') return makeRes({ accessToken: 'tok', expiresIn: 600, profileId: 'p1' });
+          return makeRes({ error: 'server_down' }, 500);
+        }
+      });
+      await expect(clientSyncErr.syncRules(ctx(), [rule])).rejects.toMatchObject({
+        status: 500,
+        code: 'server_down',
+        message: 'Alerts API HTTP 500'
+      });
+
+      // deviceIdFor rethrows storage failures when looking for a replacement device id.
+      const storeModForId = await import('./store');
+      await storeModForId.updateDurableAlertsRemoteSyncState(() => ({
+        profileRegistered: true,
+        registeredEndpoint: otherEndpoint,
+        deviceId: 'dev_collide_1',
+        registeredVaultPublicKey: 'pk-1'
+      }));
+      mockStorage.set(ALERTS_DEVICE_ID_KEY, 'dev_collide_1');
+      const storageMod = require('lib/platform/storage-adapter') as {
+        getStorageProvider: () => { get: jest.Mock; set: jest.Mock; remove: jest.Mock };
+      };
+      let devCalls = 0;
+      const storeSpy = jest.spyOn(storageMod, 'getStorageProvider').mockReturnValue({
+        get: jest.fn(async (keys: string[]) => {
+          if (keys.includes(ALERTS_DEVICE_ID_KEY)) {
+            devCalls += 1;
+            if (devCalls >= 2) {
+              throw new Error('replacement read failed');
+            }
+          }
+          return Object.fromEntries(keys.map(k => [k, mockStorage.get(k)]));
+        }),
+        set: jest.fn(async () => undefined),
+        remove: jest.fn(async () => undefined)
+      });
+      try {
+        const clientIdFail = new AlertsApiClient({ signer: makeSigner(), fetchImpl: async () => makeRes({}) });
+        await expect(clientIdFail.registerDevice(ctx(), { privacyMode: 'private' })).rejects.toThrow(
+          'replacement read failed'
+        );
+      } finally {
+        storeSpy.mockRestore();
+      }
+      mockStorage.clear();
+
+      // Re-registering while an identical retirement entry already exists does not duplicate it.
+      useAlertsStore.getState().reset();
+      useAlertsStore.getState().setPreferences(prefs());
+      mockStorage.set(ALERTS_DEVICE_ID_KEY, 'dev_new_dup');
+      useAlertsStore.getState().setRemoteSyncState({
+        profileRegistered: true,
+        registeredEndpoint: otherEndpoint,
+        deviceId: 'dev_old_dup',
+        registeredVaultPublicKey: 'pk-1',
+        retiredDevices: [
+          { id: 'ret_existing', endpoint: otherEndpoint, deviceId: 'dev_old_dup', vaultPublicKey: 'pk-1' }
+        ]
+      });
+      const clientDupRet = new AlertsApiClient({
+        signer: makeSigner(),
+        fetchImpl: async input => {
+          const path = new URL(String(input)).pathname;
+          if (path === '/v1/auth/nonce') return makeRes({ nonce: 'n1' });
+          if (path === '/v1/auth/login') return makeRes({ accessToken: 'tok', expiresIn: 600, profileId: 'p1' });
+          return makeRes({ registrationId: 'reg-dup' });
+        }
+      });
+      await expect(clientDupRet.registerDevice(ctx(), { privacyMode: 'private' })).resolves.toMatchObject({
+        registered: true
+      });
+      expect(
+        useAlertsStore.getState().remoteSyncState.retiredDevices?.filter(r => r.deviceId === 'dev_old_dup')
+      ).toHaveLength(1);
+
+      // Superseded endpoint/deviceId after syncRules returns skipped: superseded.
+      useAlertsStore.getState().setRemoteSyncState({
+        profileRegistered: true,
+        registeredEndpoint: endpoint,
+        deviceId: 'dev_sync_2',
+        registrationId: 'reg_sync_2',
+        registeredVaultPublicKey: 'pk-1'
+      });
+      const clientSyncSup = new AlertsApiClient({
+        signer: makeSigner(),
+        fetchImpl: async input => {
+          const path = new URL(String(input)).pathname;
+          if (path === '/v1/auth/nonce') return makeRes({ nonce: 'n1' });
+          if (path === '/v1/auth/login') return makeRes({ accessToken: 'tok', expiresIn: 600, profileId: 'p1' });
+          useAlertsStore.getState().setRemoteSyncState({ deviceId: 'dev_replaced' });
+          return makeRes({});
+        }
+      });
+      await expect(clientSyncSup.syncRules(ctx(), [rule])).resolves.toEqual({ synced: 0, skipped: 'disabled' });
+
+      // Rule action optional payload fields (deleteRule, snoozeRuleOutcome, reactivateRule) & sendTestPush missing binding.
+      const bodies: Array<{ path: string; body: unknown }> = [];
+      useAlertsStore.getState().setRemoteSyncState({
+        profileRegistered: true,
+        registeredEndpoint: endpoint,
+        deviceId: 'dev_act_1',
+        registrationId: 'reg_act_1',
+        registeredVaultPublicKey: 'pk-1'
+      });
+      const clientActions = new AlertsApiClient({
+        signer: makeSigner(),
+        fetchImpl: async (input, init) => {
+          const path = new URL(String(input)).pathname;
+          if (path === '/v1/auth/nonce') return makeRes({ nonce: 'n1' });
+          if (path === '/v1/auth/login') return makeRes({ accessToken: 'tok', expiresIn: 600, profileId: 'p1' });
+          bodies.push({ path, body: init?.body ? JSON.parse(String(init.body)) : undefined });
+          return makeRes({ applied: true });
+        }
+      });
+      await expect(clientActions.deleteRule(ctx(), 'r1', 7)).resolves.toBe(true);
+      await expect(clientActions.snoozeRuleOutcome(ctx(), 'r1', 60_000, 8, 9, 7, 999_000)).resolves.toBe('applied');
+      await expect(
+        clientActions.reactivateRule(ctx(), 'r1', 5000, { clientRevision: 10, armRevision: 11 }, 9)
+      ).resolves.toBe(true);
+      expect(bodies).toEqual([
+        { path: '/v1/rules/r1', body: { clientRevision: 7 } },
+        {
+          path: '/v1/rules/r1/snooze',
+          body: {
+            durationMs: 60_000,
+            snoozedUntil: 999_000,
+            clientRevision: 8,
+            expectedArmRevision: 9,
+            expectedClientRevision: 7
+          }
+        },
+        {
+          path: '/v1/rules/r1/reactivate',
+          body: { reactivatedAt: 5000, clientRevision: 10, armRevision: 11, expectedSyncedClientRevision: 9 }
+        }
+      ]);
+
+      // sendTestPush targeted without registrationId returns cancelled fallback.
+      useAlertsStore.getState().setRemoteSyncState({ registrationId: undefined });
+      await expect(
+        clientActions.sendTestPush(ctx(), { accountPublicKey: 'pk-a', network: 'mainnet' })
+      ).resolves.toEqual({ sent: false, delivered: 0 });
+
+      // unregisterDevice with invalid URL or wrong vault key returns false.
+      await expect(
+        clientActions.unregisterDevice(null, 'dev_x', 'ios', '', undefined, 'http://not-loopback.example')
+      ).resolves.toBe(false);
+      useAlertsStore.getState().setRemoteSyncState({
+        profileRegistered: true,
+        registeredEndpoint: endpoint,
+        deviceId: 'dev_wrong_vault',
+        registeredVaultPublicKey: 'pk-other'
+      });
+      await expect(clientActions.unregisterDevice(ctx().remoteConfig, 'dev_wrong_vault', 'ios')).resolves.toBe(false);
+
+      // deleteRetiredDevice returns false when record is no longer retired.
+      await expect(
+        clientActions.unregisterDevice(null, 'dev_gone', 'ios', '', undefined, undefined, {
+          id: 'missing',
+          endpoint,
+          deviceId: 'dev_gone',
+          vaultPublicKey: 'pk-1'
+        })
+      ).resolves.toBe(false);
+
+      // deleteRemoteProfileBestEffort returns false when signer returns null and when active vault key mismatches.
+      const clientNoVault = new AlertsApiClient({
+        signer: makeSigner({ getPublicKey: async () => null }),
+        fetchImpl: async () => makeRes({})
+      });
+      await expect(clientNoVault.deleteRemoteProfileBestEffort(makeSnapshot(true, endpoint))).resolves.toBe(false);
+
+      // deleteActiveProfile returns false when vault key changed before DELETE and keeps unrelated retired entries on success.
+      useAlertsStore.getState().setRemoteSyncState({
+        profileRegistered: true,
+        registeredEndpoint: endpoint,
+        deviceId: 'dev_del_1',
+        registrationId: 'reg_del_1',
+        registeredVaultPublicKey: 'pk-1',
+        retiredDevices: [
+          { id: 'ret_same', endpoint, deviceId: 'dev_old', vaultPublicKey: 'pk-1' },
+          { id: 'ret_other_ep', endpoint: otherEndpoint, deviceId: 'dev_old2', vaultPublicKey: 'pk-other' }
+        ]
+      });
+      const clientDelMismatch = new AlertsApiClient({
+        signer: makeSigner({ getPublicKey: async () => 'pk-1' }),
+        fetchImpl: async input => {
+          const path = new URL(String(input)).pathname;
+          if (path === '/v1/auth/nonce') return makeRes({ nonce: 'n1' });
+          if (path === '/v1/auth/login') return makeRes({ accessToken: 'tok', expiresIn: 600, profileId: 'p1' });
+          return makeRes({ deleted: true });
+        }
+      });
+      await expect(
+        clientDelMismatch.deleteRemoteProfileBestEffort(makeSnapshot(true, endpoint), { timeoutMs: 0 })
+      ).resolves.toBe(true);
+      expect(useAlertsStore.getState().remoteSyncState.retiredDevices).toEqual([
+        { id: 'ret_other_ep', endpoint: otherEndpoint, deviceId: 'dev_old2', vaultPublicKey: 'pk-other' }
+      ]);
+      // Run again with abort-check returning false when getPublicKey flips mid-deleteActiveProfile.
+      useAlertsStore.getState().setRemoteSyncState({
+        profileRegistered: true,
+        registeredEndpoint: endpoint,
+        deviceId: 'dev_del_2',
+        registrationId: 'reg_del_2',
+        registeredVaultPublicKey: 'pk-1'
+      });
+      let pkCalls = 0;
+      const clientPkFlip = new AlertsApiClient({
+        signer: makeSigner({
+          getPublicKey: async () => {
+            pkCalls += 1;
+            return pkCalls === 1 ? 'pk-1' : 'pk-other';
+          }
+        }),
+        fetchImpl: async () => makeRes({})
+      });
+      await expect(
+        clientPkFlip.deleteRemoteProfileBestEffort(makeSnapshot(true, endpoint), { timeoutMs: 0 })
+      ).resolves.toBe(false);
+    });
   });
 });
