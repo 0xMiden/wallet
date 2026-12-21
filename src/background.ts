@@ -18,9 +18,11 @@ import {
 import { ensurePlatformUnlockStartup } from 'lib/extension/platform-unlock-startup';
 import { isRewardsUiEnabled } from 'lib/feature-flags';
 import { start } from 'lib/miden/back/main';
+import { shieldBackRouter } from 'lib/miden/back/shield-router';
 import { doSync, setupSyncManager } from 'lib/miden/back/sync-manager';
 import { setupTransactionProcessor } from 'lib/miden/back/transaction-processor';
 import { failInterruptedTransactions } from 'lib/miden/transaction';
+import { isBurnerShieldEnabled } from 'lib/remote-config/values';
 import { registerChromeUpdateListener } from 'lib/update/chrome';
 
 // NOTE: onInstalled and other synchronous MV3 listeners are registered in
@@ -65,6 +67,20 @@ browser.alarms.onAlarm.addListener(alarm => {
       .catch(err => console.warn('[AlertsPoller] Alarm poll error:', err));
   }
   // 'miden-tx-processor' and 'miden-guardian-wait-keepalive' are keepalives only: no action needed
+});
+
+// Active-tab tracking for Burner Shield indicator without requiring `"tabs"` manifest permission.
+browser.tabs?.onActivated?.addListener?.(info => {
+  if (!isBurnerShieldEnabled()) return;
+  if (typeof info?.tabId === 'number') {
+    shieldBackRouter.onTabActivated(info.tabId);
+  }
+});
+browser.tabs?.onRemoved?.addListener?.(tabId => {
+  if (!isBurnerShieldEnabled()) return;
+  if (typeof tabId === 'number') {
+    shieldBackRouter.onTabRemoved(tabId);
+  }
 });
 
 // Alerts polling and the background processors both need the hydrated configuration.

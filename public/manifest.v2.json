@@ -81,5 +81,5 @@
     }
   ],
 
-  "web_accessible_resources": ["script.js"]
+  "web_accessible_resources": ["script.js", "addShieldToWindow.js"]
 }
