@@ -1018,6 +1018,14 @@ const blockerFieldsChanged = (
 const persistQueueSightings = (updates: readonly QueueSightingUpdate[]): void => {
   const pending = updates.filter(({ row, observation, blocker }) => {
     if (!row.id) return false;
+    if (typeof row.initiatedAt !== 'number' || !Number.isFinite(row.initiatedAt)) return false;
+    if (
+      row.queuedSeq !== undefined &&
+      row.queuedSeq !== null &&
+      (typeof row.queuedSeq !== 'number' || !Number.isFinite(row.queuedSeq))
+    ) {
+      return false;
+    }
     const isBlockedLook = observation === 'not_reached' || observation === 'in_progress_gate';
     const sameIncarnation = row.queueSightingAt === row.initiatedAt && row.queueSightingSeq === (row.queuedSeq ?? null);
     const current = sameIncarnation ? row.queueSighting : undefined;
@@ -1488,72 +1496,82 @@ async function requeueTransactionForRetry(
   // intact - the exact state this clear exists to prevent, and self-perpetuating
   // once the row is picked up again. `updateTransactionStatus` Object.assigns
   // `otherValues`, so the undefined lands in the same transaction as the status.
-  const row = await Repo.transactions.where({ id: txId }).first();
-  const clearRequestBytes = txType === 'send' && row?.mayHaveSubmitted !== true;
-  // The unauthorized and claimed-elsewhere budgets are wall clocks, so time this row
-  // spends backing off for an UNRELATED reason would otherwise be charged against them.
-  // Push each active deadline out by whatever this cooldown costs.
-  //
-  // Neither arm itself has its own value moved: `extraValues` is spread AFTER this below,
-  // so a caller that passes its own deadline overwrites what is computed here. That
-  // ordering is the guard - keep the two spreads in this order.
-  const carriedDeadline = {
-    ...(row?.unauthorizedRetryUntil !== undefined
-      ? { unauthorizedRetryUntil: row.unauthorizedRetryUntil + cooldownSec }
-      : {}),
-    ...(row?.claimedElsewhereCheckUntil !== undefined
-      ? { claimedElsewhereCheckUntil: row.claimedElsewhereCheckUntil + cooldownSec }
-      : {})
-  };
-  // Every caller requeues a pre-submit attempt, so a bridge submit claim never outlives its attempt.
-  await Repo.transactions.where({ id: txId }).modify(tx => {
-    const ei: Record<string, unknown> | undefined = tx.extraInputs;
-    if (ei?.submitClaimed === undefined) return false;
-    const { submitClaimed: _claim, ...rest } = ei;
-    tx.extraInputs = rest;
-    return undefined;
+  return Repo.db.transaction('rw', Repo.transactions, async () => {
+    const row = await Repo.transactions.where({ id: txId }).first();
+    const clearRequestBytes = txType === 'send' && row?.mayHaveSubmitted !== true;
+    // The unauthorized and claimed-elsewhere budgets are wall clocks, so time this row
+    // spends backing off for an UNRELATED reason would otherwise be charged against them.
+    // Push each active deadline out by whatever this cooldown costs.
+    //
+    // Neither arm itself has its own value moved: `extraValues` is spread AFTER this below,
+    // so a caller that passes its own deadline overwrites what is computed here. That
+    // ordering is the guard - keep the two spreads in this order.
+    const carriedDeadline = {
+      ...(row?.unauthorizedRetryUntil !== undefined
+        ? { unauthorizedRetryUntil: row.unauthorizedRetryUntil + cooldownSec }
+        : {}),
+      ...(row?.claimedElsewhereCheckUntil !== undefined
+        ? { claimedElsewhereCheckUntil: row.claimedElsewhereCheckUntil + cooldownSec }
+        : {})
+    };
+    // Every caller requeues a pre-submit attempt, so a bridge submit claim never outlives its attempt.
+    await Repo.transactions.where({ id: txId }).modify(tx => {
+      const ei: Record<string, unknown> | undefined = tx.extraInputs;
+      if (ei?.submitClaimed === undefined) return false;
+      const { submitClaimed: _claim, ...rest } = ei;
+      tx.extraInputs = rest;
+      return undefined;
+    });
+    const nextEligibleAt = Math.floor(Date.now() / 1000) + cooldownSec;
+    const rowInitiatedAt = row !== undefined && Number.isFinite(row.initiatedAt) ? row.initiatedAt : undefined;
+    const rowQueuedSeq =
+      row?.queuedSeq === undefined || row.queuedSeq === null
+        ? null
+        : typeof row.queuedSeq === 'number' && Number.isFinite(row.queuedSeq)
+          ? row.queuedSeq
+          : undefined;
+    const canBindDeferral = rowInitiatedAt !== undefined && rowQueuedSeq !== undefined;
+    const hasValidDeferralCount =
+      canBindDeferral &&
+      row?.deferralAt === rowInitiatedAt &&
+      Object.is(row.deferralSeq, rowQueuedSeq) &&
+      typeof row.deferralCount === 'number' &&
+      Number.isInteger(row.deferralCount) &&
+      row.deferralCount >= 0;
+    const deferralCount = !canBindDeferral
+      ? undefined
+      : hasValidDeferralCount
+        ? Math.min(row.deferralCount! + 1, DEFERRAL_COUNT_MAX_STORED)
+        : row?.lastDeferral !== undefined
+          ? undefined
+          : 1;
+    await updateTransactionStatus(txId, ITransactionStatus.Queued, {
+      processingStartedAt: undefined,
+      attemptId: undefined,
+      failureDiagnostics: undefined,
+      stage,
+      lastDeferral: cause,
+      backpressureReason:
+        cause === 'guardian_backpressure' && canBindDeferral ? (backpressureReason ?? 'unavailable') : undefined,
+      deferralCount,
+      deferralAt: canBindDeferral ? rowInitiatedAt : undefined,
+      deferralSeq: canBindDeferral ? rowQueuedSeq : undefined,
+      // Reset the per-stage timing stamps: the row re-enters at `stage`, and the
+      // stamps are first-entry-wins, so a stale original would make that step span
+      // the whole cooldown plus every failed attempt in the generating-transaction
+      // step timings.
+      stageTimestamps: undefined,
+      nextEligibleAt,
+      // Only a backing-off arm passes a streak, in `extraValues`, so any other requeue ends the row's.
+      requeueStreak: undefined,
+      // Only the backpressure arm passes it, so any other requeue ends the busy state on screen (#312).
+      guardianBusy: undefined,
+      ...(clearRequestBytes ? { requestBytes: undefined } : {}),
+      ...carriedDeadline,
+      ...extraValues
+    });
+    return { initiatedAt: row?.initiatedAt, nextEligibleAt };
   });
-  const nextEligibleAt = Math.floor(Date.now() / 1000) + cooldownSec;
-  const rowInitiatedAt = row !== undefined && Number.isFinite(row.initiatedAt) ? row.initiatedAt : undefined;
-  const rowQueuedSeq = row?.queuedSeq ?? null;
-  const priorDeferralCount =
-    rowInitiatedAt !== undefined &&
-    row?.deferralAt === rowInitiatedAt &&
-    row.deferralSeq === rowQueuedSeq &&
-    typeof row.deferralCount === 'number' &&
-    Number.isInteger(row.deferralCount) &&
-    row.deferralCount >= 0
-      ? row.deferralCount
-      : 0;
-  const deferralCount = Math.min(priorDeferralCount + 1, DEFERRAL_COUNT_MAX_STORED);
-  await updateTransactionStatus(txId, ITransactionStatus.Queued, {
-    processingStartedAt: undefined,
-    attemptId: undefined,
-    failureDiagnostics: undefined,
-    stage,
-    lastDeferral: cause,
-    backpressureReason:
-      cause === 'guardian_backpressure' && rowInitiatedAt !== undefined
-        ? (backpressureReason ?? 'unavailable')
-        : undefined,
-    deferralCount: rowInitiatedAt !== undefined ? deferralCount : undefined,
-    deferralAt: rowInitiatedAt,
-    deferralSeq: rowInitiatedAt !== undefined ? rowQueuedSeq : undefined,
-    // Reset the per-stage timing stamps: the row re-enters at `stage`, and the
-    // stamps are first-entry-wins, so a stale original would make that step span
-    // the whole cooldown plus every failed attempt in the generating-transaction
-    // step timings.
-    stageTimestamps: undefined,
-    nextEligibleAt,
-    // Only a backing-off arm passes a streak, in `extraValues`, so any other requeue ends the row's.
-    requeueStreak: undefined,
-    // Only the backpressure arm passes it, so any other requeue ends the busy state on screen (#312).
-    guardianBusy: undefined,
-    ...(clearRequestBytes ? { requestBytes: undefined } : {}),
-    ...carriedDeadline,
-    ...extraValues
-  });
-  return { initiatedAt: row?.initiatedAt, nextEligibleAt };
 }
 
 /**

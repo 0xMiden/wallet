@@ -48,6 +48,7 @@ import { generateTransactionsLoop, safeGenerateTransactionsLoop } from './index'
 import {
   recordQueueAdmission,
   consumeQueueAdmission,
+  peekHeadOfLineBlockerKey,
   peekQueueLoopIdleReason,
   pruneQueueAdmission,
   recordQueueLoopIdleReason
@@ -1500,7 +1501,7 @@ it('does not mutate a row cancelled without Retry during importAllNotes', async 
   expect(cancelled?.headOfLineType).toBeUndefined();
 });
 
-it('does not let a queued row with a corrupt NaN initiatedAt override a cached head-of-line blocker', async () => {
+it('ignores a queued row with a corrupt NaN initiatedAt during cancelStaleQueuedTransactions without disturbing cached snapshots', async () => {
   const now = Math.floor(Date.now() / 1000);
   const corruptRow = row({
     id: 'hol-corrupt-nan',
@@ -1831,7 +1832,14 @@ it('skips IndexedDB writes when rotating in_progress_gate blockers share identic
     await new Promise<void>(resolve => setTimeout(resolve, 0));
     await Repo.transactions.delete(blockerA.id);
     await Repo.transactions.put(blockerB);
-    pruneQueueAdmission([]);
+    await generateTransactionsLoop(async () => new Uint8Array(), false, provider);
+    await new Promise<void>(resolve => setTimeout(resolve, 0));
+    expect(peekHeadOfLineBlockerKey(waiting, 'in_progress_gate')).toBe(
+      `${blockerB.id}:${blockerB.initiatedAt}:${blockerB.queuedSeq}`
+    );
+    await Repo.transactions.where({ id: blockerB.id }).modify(stored => {
+      stored.stage = 'submitting';
+    });
     await generateTransactionsLoop(async () => new Uint8Array(), false, provider);
     await new Promise<void>(resolve => setTimeout(resolve, 0));
     expect(txSpy).not.toHaveBeenCalled();
@@ -2003,6 +2011,49 @@ it('expires a stale queued row whose queuedSeq is corrupt NaN', async () => {
     expect(after?.status).toBe(ITransactionStatus.Failed);
     expect(report).toHaveBeenCalledWith(expect.objectContaining({ reason: 'queued_expired' }));
   } finally {
+    clock.mockRestore();
+  }
+});
+
+it('skips persistQueueSightings Dexie transactions for Queued rows with non-finite initiatedAt or queuedSeq', async () => {
+  pruneQueueAdmission([]);
+  const now = Math.floor(Date.now() / 1000);
+  const active = row({
+    id: 'hol-active-for-nan',
+    type: 'send',
+    status: ITransactionStatus.GeneratingTransaction,
+    stage: 'proving',
+    initiatedAt: now - 5,
+    queuedSeq: 1,
+    processingStartedAt: now - 5
+  });
+  const nanInitiated = row({
+    id: 'hol-nan-init',
+    type: 'execute',
+    status: ITransactionStatus.Queued,
+    initiatedAt: Number.NaN,
+    queuedSeq: 2
+  });
+  const nanSeq = row({
+    id: 'hol-nan-seq',
+    type: 'execute',
+    status: ITransactionStatus.Queued,
+    initiatedAt: now - 5,
+    queuedSeq: Number.NaN
+  });
+  await Repo.transactions.bulkPut([active, nanInitiated, nanSeq]);
+  const txSpy = jest.spyOn(Repo.db, 'transaction');
+  const clock = jest.spyOn(Date, 'now').mockReturnValue((now + 5) * 1000);
+  try {
+    await generateTransactionsLoop(async () => new Uint8Array(), false, {
+      getAccounts: async () => [],
+      getPublicKeyForCommitment: async () => '',
+      signWord: async () => ''
+    });
+    await new Promise<void>(resolve => setTimeout(resolve, 0));
+    expect(txSpy).not.toHaveBeenCalled();
+  } finally {
+    txSpy.mockRestore();
     clock.mockRestore();
   }
 });
