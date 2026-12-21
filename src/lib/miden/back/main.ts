@@ -464,8 +464,21 @@ export async function start() {
   // for both through dispatchWhenHydrated; both read storage only and never wait for the network.
   try {
     await loadEndpointOverrides();
-    await initBridgeConfig();
+    const bridgeSnap = await initBridgeConfig();
     lastShieldEnabled = isBurnerShieldEnabled();
+    if (bridgeSnap?.status === 'ready' && !lastShieldEnabled) {
+      const browser = (await import('webextension-polyfill')).default;
+      const sess = (
+        browser as unknown as { storage?: { session?: { get?(k: string): Promise<Record<string, unknown>> } } }
+      )?.storage?.session;
+      if (sess && typeof sess.get === 'function') {
+        const stored = await sess.get('shield_connected_origins_v1').catch(() => undefined);
+        const list = stored?.shield_connected_origins_v1;
+        if (Array.isArray(list) && list.length > 0) {
+          shieldBackRouter.resetSession({ clearPersistedSession: true });
+        }
+      }
+    }
     shieldConfigUnsubscribe?.();
     shieldConfigUnsubscribe = subscribeBridgeConfig(() => {
       const nextEnabled = isBurnerShieldEnabled();

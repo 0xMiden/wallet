@@ -2076,6 +2076,41 @@ describe('processRequest', () => {
     }
   });
 
+  it('clears stale shield_connected_origins_v1 on startup when bridge config is ready and burnerShield is disabled', async () => {
+    const browser = (await import('webextension-polyfill')).default;
+    const prevStorage = (browser as any).storage;
+    const sessionGet = jest.fn<Promise<Record<string, unknown>>, [string]>(async () => ({
+      shield_connected_origins_v1: ['pk-1::https://app.uniswap.org']
+    }));
+    const sessionRemove = jest.fn(async () => undefined);
+    (browser as any).storage = {
+      ...prevStorage,
+      session: { get: sessionGet, set: jest.fn(async () => undefined), remove: sessionRemove }
+    };
+    const resetSpy = jest.spyOn(shieldBackRouter, 'resetSession');
+    _g.__mainTest.burnerShieldEnabled = false;
+    mockInitBridgeConfig.mockResolvedValueOnce({ status: 'ready' });
+    try {
+      await start();
+      expect(sessionGet).toHaveBeenCalledWith('shield_connected_origins_v1');
+      expect(resetSpy).toHaveBeenCalledWith({ clearPersistedSession: true });
+      expect(sessionRemove).toHaveBeenCalledWith('shield_connected_origins_v1');
+
+      // When session storage has no stale origins, default disabled startup performs zero removals.
+      resetSpy.mockClear();
+      sessionRemove.mockClear();
+      sessionGet.mockResolvedValueOnce({});
+      mockInitBridgeConfig.mockResolvedValueOnce({ status: 'ready' });
+      await start();
+      expect(resetSpy).not.toHaveBeenCalled();
+      expect(sessionRemove).not.toHaveBeenCalled();
+    } finally {
+      _g.__mainTest.burnerShieldEnabled = true;
+      resetSpy.mockRestore();
+      (browser as any).storage = prevStorage;
+    }
+  });
+
   it('GetAuthSecretKeyRequest returns the key from Actions', async () => {
     const res = await dispatch({
       type: WalletMessageType.GetAuthSecretKeyRequest,
