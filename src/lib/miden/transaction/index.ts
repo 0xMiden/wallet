@@ -1278,16 +1278,9 @@ function scheduleRequeueWake(
             const capturedInitiatedAt = stranded.initiatedAt;
             const capturedQueuedSeq = stranded.queuedSeq ?? null;
             const strandedSighting = queueSightingFor(stranded);
-            const resolvedBlocker =
+            const expiredContext =
               strandedSighting === 'not_reached' || strandedSighting === 'in_progress_gate'
                 ? await resolveExpiredInProgressBlocker(Date.now())
-                : undefined;
-            const expiredContext =
-              resolvedBlocker &&
-              (resolvedBlocker.liveHeadOfLine !== undefined ||
-                resolvedBlocker.inProgressReadFailed ||
-                strandedSighting === 'in_progress_gate')
-                ? resolvedBlocker
                 : undefined;
             const expired = await cancelTransaction(
               stranded,

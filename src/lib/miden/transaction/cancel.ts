@@ -246,7 +246,7 @@ function matchesReapSelection(row: unknown, selection: ReapSelection): boolean {
 
 interface ExpiredQueueContext {
   liveHeadOfLine?: HeadOfLineSnapshot;
-  inProgressReadFailed?: boolean;
+  inProgressLookup?: 'found' | 'none' | 'failed';
   loopIdleReason?: QueueLoopIdleReason;
 }
 
@@ -434,11 +434,9 @@ export const cancelTransaction = async (
       failureReason === 'queued_expired' && (queueSighting === 'not_reached' || queueSighting === 'in_progress_gate')
         ? (expiredContext?.liveHeadOfLine ??
           cachedHeadOfLineFor(committed, queueSighting) ??
-          (expiredContext?.inProgressReadFailed
-            ? UNAVAILABLE_HEAD_OF_LINE
-            : expiredContext !== undefined
-              ? NONE_HEAD_OF_LINE
-              : UNAVAILABLE_HEAD_OF_LINE))
+          (expiredContext?.inProgressLookup === 'none' && queueSighting === 'in_progress_gate'
+            ? NONE_HEAD_OF_LINE
+            : UNAVAILABLE_HEAD_OF_LINE))
         : undefined;
     const queueLoopIdleReason =
       failureReason === 'queued_expired' && queueSighting === 'never'
@@ -1175,13 +1173,15 @@ export const cancelStuckTransactions = async () => {
  */
 export const resolveExpiredInProgressBlocker = async (
   nowMs: number
-): Promise<Pick<ExpiredQueueContext, 'liveHeadOfLine' | 'inProgressReadFailed'>> => {
+): Promise<Pick<ExpiredQueueContext, 'liveHeadOfLine' | 'inProgressLookup'>> => {
   try {
     const inProgress = await getTransactionsInProgress();
-    if (inProgress[0]) return { liveHeadOfLine: headOfLineSnapshotOf(inProgress[0], nowMs) };
-    return {};
+    if (inProgress[0]) {
+      return { liveHeadOfLine: headOfLineSnapshotOf(inProgress[0], nowMs), inProgressLookup: 'found' };
+    }
+    return { inProgressLookup: 'none' };
   } catch {
-    return { inProgressReadFailed: true };
+    return { inProgressLookup: 'failed' };
   }
 };
 
@@ -1200,16 +1200,13 @@ export const cancelStaleQueuedTransactions = async (
   const nowMs = Date.now();
   const nowSec = Math.floor(nowMs / 1000);
   const stale = queued.filter(tx => !tx.awaitingRecoverySeed && nowSec - tx.initiatedAt > MAX_QUEUED_AGE);
-  let liveInProgressBlocker: HeadOfLineSnapshot | undefined;
-  let inProgressReadFailed = false;
+  let inProgressResult: Pick<ExpiredQueueContext, 'liveHeadOfLine' | 'inProgressLookup'> = {};
   const staleWithSighting = stale.map(tx => ({ tx, sighting: queueSightingFor(tx) }));
   const staleNeedsHeadOfLine = staleWithSighting.some(
     ({ sighting }) => sighting === 'not_reached' || sighting === 'in_progress_gate'
   );
   if (staleNeedsHeadOfLine) {
-    const inProgressResult = await resolveExpiredInProgressBlocker(nowMs);
-    liveInProgressBlocker = inProgressResult.liveHeadOfLine;
-    inProgressReadFailed = inProgressResult.inProgressReadFailed === true;
+    inProgressResult = await resolveExpiredInProgressBlocker(nowMs);
   }
   await Promise.all(
     staleWithSighting.map(({ tx }) => {
@@ -1230,8 +1227,7 @@ export const cancelStaleQueuedTransactions = async (
           Math.floor(Date.now() / 1000) - dbTx.initiatedAt > MAX_QUEUED_AGE,
         undefined,
         {
-          ...(liveInProgressBlocker !== undefined ? { liveHeadOfLine: liveInProgressBlocker } : {}),
-          ...(inProgressReadFailed ? { inProgressReadFailed: true } : {}),
+          ...inProgressResult,
           loopIdleReason
         }
       );

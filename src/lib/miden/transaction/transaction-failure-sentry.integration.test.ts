@@ -1354,10 +1354,10 @@ it('does not treat a row expiring in the same sweep as a live head-of-line block
       })
     );
     expect(uncachedReport?.headOfLine).toEqual({
-      type: 'none',
-      status: 'none',
-      stage: 'none',
-      ageBucket: 'none'
+      type: 'unavailable',
+      status: 'unavailable',
+      stage: 'unavailable',
+      ageBucket: 'unavailable'
     });
     expect(JSON.stringify(cachedReport)).not.toContain('hol-blocker-queued');
     expect(JSON.stringify(cachedReport)).not.toContain('hol-starved-send');
@@ -1564,7 +1564,7 @@ it('ignores a lower-ranked stored head-of-line blocker when memory holds a stron
     undefined,
     undefined,
     undefined,
-    { loopIdleReason: 'in_progress_gate' }
+    { inProgressLookup: 'none', loopIdleReason: 'in_progress_gate' }
   );
   expect(report).toHaveBeenCalledWith(
     expect.objectContaining({
@@ -1575,6 +1575,42 @@ it('ignores a lower-ranked stored head-of-line blocker when memory holds a stron
         status: 'none',
         stage: 'none',
         ageBucket: 'none'
+      }
+    })
+  );
+  report.mockClear();
+  const unprobed = row({
+    id: 'hol-unprobed-loop-idle',
+    type: 'execute',
+    status: ITransactionStatus.Queued,
+    initiatedAt: now - 90_000,
+    queuedSeq: 2,
+    queueSighting: 'in_progress_gate',
+    queueSightingAt: now - 90_000,
+    queueSightingSeq: 2
+  });
+  await Repo.transactions.put(unprobed);
+  await cancelTransaction(
+    unprobed,
+    TRANSACTION_EXPIRED_ERROR,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    { loopIdleReason: 'in_progress_gate' }
+  );
+  expect(report).toHaveBeenCalledWith(
+    expect.objectContaining({
+      reason: 'queued_expired',
+      queueSighting: 'in_progress_gate',
+      headOfLine: {
+        type: 'unavailable',
+        status: 'unavailable',
+        stage: 'unavailable',
+        ageBucket: 'unavailable'
       }
     })
   );

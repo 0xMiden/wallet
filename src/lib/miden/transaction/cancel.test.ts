@@ -992,7 +992,7 @@ describe('cancelTransaction state-conflict and preflight-sync diagnostics', () =
       undefined,
       undefined,
       undefined,
-      { loopIdleReason: 'in_progress_gate' }
+      { inProgressLookup: 'none', loopIdleReason: 'in_progress_gate' }
     );
     expect(reportTransactionFailure).toHaveBeenLastCalledWith(
       expect.objectContaining({
@@ -1017,7 +1017,7 @@ describe('cancelTransaction state-conflict and preflight-sync diagnostics', () =
       undefined,
       undefined,
       undefined,
-      { inProgressReadFailed: true }
+      { inProgressLookup: 'failed' }
     );
     expect(reportTransactionFailure).toHaveBeenLastCalledWith(
       expect.objectContaining({
@@ -1042,7 +1042,7 @@ describe('cancelTransaction state-conflict and preflight-sync diagnostics', () =
       undefined,
       undefined,
       undefined,
-      { inProgressReadFailed: true }
+      { inProgressLookup: 'failed' }
     );
     expect(reportTransactionFailure).toHaveBeenLastCalledWith(
       expect.objectContaining({
