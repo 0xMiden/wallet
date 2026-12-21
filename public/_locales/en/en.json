@@ -3885,5 +3885,7 @@
   "shieldZonePrivateLabel": "Private Zone",
   "shieldZonePrivateShort": "Private",
   "shieldZonePublicLabel": "Public Burner",
-  "shieldZonePublicShort": "Public"
+  "shieldZonePublicShort": "Public",
+  "shieldSweepNativeDesc": "Detected a non-zero $symbol$ balance. Swap it before sweeping or confirm the archive override to leave it behind.",
+  "shieldSweepPendingSettlement": "Sweep submitted and pending settlement. The burner will stay active until settlement completes."
 }

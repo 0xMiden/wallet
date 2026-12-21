@@ -208,4 +208,76 @@ describe('ShieldBurnSweepModal', () => {
     );
     expect(actions.retireBurner).not.toHaveBeenCalled();
   });
+
+  it('requires archive override when nativeWei > 0n and no swap quoter is configured', async () => {
+    const inventoryWithNative: ShieldBurnerInventory = {
+      chainId: 8453,
+      burnerAddress: BURNER_ADDR,
+      nativeWei: 1_000_000_000_000_000n,
+      usdcBalance: 0n,
+      liquidErc20s: [],
+      nfts: [],
+      lpPositions: []
+    };
+    const onExecuteOverride = jest.fn().mockResolvedValue({ status: 'completed', sweptUsdcAmount: 0n });
+
+    render(
+      <ShieldBurnSweepModal
+        accountPublicKey="pk-1"
+        burner={burner}
+        chainId={8453}
+        actions={actions}
+        inventoryOverride={inventoryWithNative}
+        onExecuteOverride={onExecuteOverride}
+        onClose={jest.fn()}
+      />
+    );
+
+    expect(screen.getByTestId('shield-sweep-illiquid-gate')).toBeInTheDocument();
+    expect(screen.getByTestId('shield-sweep-retire-btn')).toBeDisabled();
+    expect(screen.getByTestId('shield-sweep-rotate-btn')).toBeDisabled();
+
+    fireEvent.click(screen.getByTestId('shield-sweep-illiquid-override'));
+    expect(screen.getByTestId('shield-sweep-retire-btn')).not.toBeDisabled();
+    expect(screen.getByTestId('shield-sweep-rotate-btn')).not.toBeDisabled();
+
+    fireEvent.click(screen.getByTestId('shield-sweep-retire-btn'));
+    await waitFor(() =>
+      expect(onExecuteOverride).toHaveBeenCalledWith({ action: 'retire', acknowledgeIlliquid: true })
+    );
+  });
+
+  it('keeps modal open and skips onCompleted when sweep returns pending_settlement', async () => {
+    const inventoryWithUsdc: ShieldBurnerInventory = {
+      chainId: 8453,
+      burnerAddress: BURNER_ADDR,
+      nativeWei: 0n,
+      usdcBalance: 15_000_000n,
+      liquidErc20s: [],
+      nfts: [],
+      lpPositions: []
+    };
+    const onCompleted = jest.fn();
+    mockBuildDefaultReturnToMidenCalls.mockResolvedValueOnce([
+      { to: '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913', value: 0n, data: '0xdeadbeef' }
+    ]);
+
+    render(
+      <ShieldBurnSweepModal
+        accountPublicKey="pk-1"
+        burner={burner}
+        chainId={8453}
+        actions={actions}
+        inventoryOverride={inventoryWithUsdc}
+        onCompleted={onCompleted}
+        onClose={jest.fn()}
+      />
+    );
+
+    fireEvent.click(screen.getByTestId('shield-sweep-retire-btn'));
+    await waitFor(() => expect(screen.getByTestId('shield-sweep-pending')).toBeInTheDocument());
+    expect(onCompleted).not.toHaveBeenCalled();
+    expect(actions.retireBurner).not.toHaveBeenCalled();
+    expect(actions.rotateBurner).not.toHaveBeenCalled();
+  });
 });

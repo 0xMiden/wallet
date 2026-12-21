@@ -18585,5 +18585,18 @@
   "shieldZonePublicShort": {
     "message": "Açık",
     "englishSource": "Public"
+  },
+  "shieldSweepNativeDesc": {
+    "message": "Detected a non-zero $symbol$ balance. Swap it before sweeping or confirm the archive override to leave it behind.",
+    "englishSource": "(untranslated)",
+    "placeholders": {
+      "symbol": {
+        "content": "$1"
+      }
+    }
+  },
+  "shieldSweepPendingSettlement": {
+    "message": "Sweep submitted and pending settlement. The burner will stay active until settlement completes.",
+    "englishSource": "(untranslated)"
   }
 }

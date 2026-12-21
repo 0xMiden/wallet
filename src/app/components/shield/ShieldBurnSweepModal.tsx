@@ -41,7 +41,12 @@ export interface ShieldBurnSweepModalProps {
   onExecuteOverride?: (params: {
     action: 'retire' | 'rotate';
     acknowledgeIlliquid: boolean;
-  }) => Promise<{ status: 'completed' | 'blocked_illiquid_assets'; sweptUsdcAmount?: bigint }>;
+  }) => Promise<{
+    status: 'completed' | 'blocked_illiquid_assets' | 'pending_settlement';
+    sweptUsdcAmount?: bigint;
+    sweepJobId?: string;
+    sweepTxHash?: string;
+  }>;
   onClose: () => void;
   onCompleted?: () => void;
 }
@@ -65,6 +70,7 @@ export const ShieldBurnSweepModal: React.FC<ShieldBurnSweepModalProps> = ({
   const [ackIlliquid, setAckIlliquid] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [pendingInfo, setPendingInfo] = useState<{ jobId?: string; txHash?: string } | null>(null);
   const scanFailedTextRef = useRef(t('shieldSweepScanFailed'));
   scanFailedTextRef.current = t('shieldSweepScanFailed');
 
@@ -107,20 +113,30 @@ export const ShieldBurnSweepModal: React.FC<ShieldBurnSweepModalProps> = ({
     : { canProceed: false, nfts: [], lpPositions: [] };
   const hasIlliquid = (inventory?.nfts.length ?? 0) > 0 || (inventory?.lpPositions.length ?? 0) > 0;
   const hasUnswappedErc20s = inventory?.liquidErc20s.some(token => token.balance > 0n) ?? false;
-  const requiresArchiveOverride = hasIlliquid || hasUnswappedErc20s;
+  const hasNativeWei = (inventory?.nativeWei ?? 0n) > 0n;
+  const requiresArchiveOverride = hasIlliquid || hasUnswappedErc20s || hasNativeWei;
   const isArchivedOrRecovered = burner.origin.startsWith('recovered://') || Boolean(burner.retiredAt);
-  const canProceed = Boolean(inventory) && safetyGate.canProceed && (!hasUnswappedErc20s || ackIlliquid);
+  const canProceed =
+    Boolean(inventory) &&
+    safetyGate.canProceed &&
+    (!hasUnswappedErc20s || ackIlliquid) &&
+    (!hasNativeWei || ackIlliquid);
   const chainMeta = shieldChainById(chainId);
 
   const handleRun = async (action: 'retire' | 'rotate') => {
     if (!inventory) return;
     setSubmitting(true);
     setErrorMsg(null);
+    setPendingInfo(null);
     try {
       if (onExecuteOverride) {
         const res = await onExecuteOverride({ action, acknowledgeIlliquid: ackIlliquid });
         if (res.status === 'blocked_illiquid_assets') {
           setErrorMsg(t('shieldSweepIlliquidBlocked'));
+          return;
+        }
+        if (res.status === 'pending_settlement') {
+          setPendingInfo({ jobId: res.sweepJobId, txHash: res.sweepTxHash });
           return;
         }
         onCompleted?.();
@@ -154,6 +170,10 @@ export const ShieldBurnSweepModal: React.FC<ShieldBurnSweepModalProps> = ({
 
       if (outcome.status === 'blocked_illiquid_assets') {
         setErrorMsg(t('shieldSweepIlliquidBlocked'));
+        return;
+      }
+      if (outcome.status === 'pending_settlement') {
+        setPendingInfo({ jobId: outcome.sweepJobId, txHash: outcome.sweepTxHash });
         return;
       }
       onCompleted?.();
@@ -258,6 +278,13 @@ export const ShieldBurnSweepModal: React.FC<ShieldBurnSweepModalProps> = ({
               })}
             </p>
           )}
+          {hasNativeWei && (
+            <p className="mt-1 text-[11px]">
+              {t('shieldSweepNativeDesc', {
+                symbol: chainMeta?.nativeSymbol ?? 'ETH'
+              })}
+            </p>
+          )}
           <label className="mt-2 flex cursor-pointer items-start gap-2 text-[11px] font-medium">
             <input
               type="checkbox"
@@ -268,6 +295,20 @@ export const ShieldBurnSweepModal: React.FC<ShieldBurnSweepModalProps> = ({
             />
             <span>{t('shieldSweepIlliquidConfirmCheck')}</span>
           </label>
+        </div>
+      )}
+
+      {pendingInfo && (
+        <div
+          data-testid="shield-sweep-pending"
+          className={cn(SHIELD_ZONE_THEME.public.cardSurfaceClass, 'mt-2.5 p-2.5 text-[11px]')}
+        >
+          <div>{t('shieldSweepPendingSettlement')}</div>
+          {(pendingInfo.txHash ?? pendingInfo.jobId) && (
+            <div className="mt-1 truncate font-mono opacity-75 select-text">
+              {pendingInfo.txHash ?? pendingInfo.jobId}
+            </div>
+          )}
         </div>
       )}
 
