@@ -2,6 +2,7 @@
 
 ## 1.19.7 (TBD)
 
+- [FIX][all] Attach closed-enum diagnostics when a transaction stops before submit for an unreadable chain tip (`proof_freshness_unknown`) or a stale proof (`stale_proof`), including across the extension offscreen boundary, without sending raw error text, block numbers, exact durations, or identifiers.
 - [FEAT][all] Add fail-closed `features.burnerShield` remote-config switch, disabled by default (#2658).
 - [FIX][extension] Cache verified token logos as PNG data URLs across Chrome sidebar closes and reopens (#2691).
 - [FIX][all] Send command assistant clarification follow-ups in a single combined request with fallback and safety-card protections (#2507).
