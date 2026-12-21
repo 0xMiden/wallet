@@ -469,4 +469,40 @@ describe('useShieldTabState', () => {
     act(() => balResult.current.refresh());
     expect(mockScanInventory).not.toHaveBeenCalled();
   });
+
+  it('returns DEFAULT_SNAPSHOT synchronously on transition render when account switches or flag disables', async () => {
+    const snapA: ShieldTabStateSnapshot = {
+      tabId: 1,
+      origin: 'https://app.uniswap.org',
+      zone: 'public',
+      chainId: 8453,
+      burner: null,
+      pendingConfirm: null,
+      connectedOrigins: ['https://app.uniswap.org']
+    };
+    storeActions.shieldGetActiveTabState.mockResolvedValueOnce(snapA);
+    const seenOrigins: Array<string | null> = [];
+    const { rerender } = renderHook(() => {
+      const res = useShieldTabState();
+      seenOrigins.push(res.state.origin);
+      return res;
+    });
+    await waitFor(() => {
+      expect(seenOrigins.at(-1)).toBe('https://app.uniswap.org');
+    });
+
+    // Switch account: very first render for pk-2 must immediately expose origin null (not snapA).
+    seenOrigins.length = 0;
+    storeActions.currentAccount = { publicKey: 'pk-2' };
+    storeActions.shieldGetActiveTabState.mockReturnValueOnce(new Promise(() => undefined));
+    rerender();
+    expect(seenOrigins[0]).toBeNull();
+
+    // Restore account and disable flag: synchronous render must expose origin null.
+    storeActions.currentAccount = { publicKey: 'pk-1' };
+    mockUseBurnerShieldEnabled.mockReturnValue(false);
+    seenOrigins.length = 0;
+    rerender();
+    expect(seenOrigins[0]).toBeNull();
+  });
 });

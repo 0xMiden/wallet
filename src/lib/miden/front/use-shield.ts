@@ -119,12 +119,16 @@ export function useShieldTabState(options?: { isSidePanel?: boolean }) {
   const currentAccountPublicKey = useWalletStore(s => s.currentAccount?.publicKey ?? null);
   const isReady = enabled && status === WalletStatus.Ready && Boolean(currentAccountPublicKey);
 
-  const [state, setState] = useState<ShieldTabStateSnapshot>(DEFAULT_SNAPSHOT);
+  const [scopedState, setScopedState] = useState<{ contextKey: string | null; snapshot: ShieldTabStateSnapshot }>({
+    contextKey: null,
+    snapshot: DEFAULT_SNAPSHOT
+  });
   const mountedRef = useRef(true);
   const contextEpochRef = useRef(0);
   const requestSeqRef = useRef(0);
   const appliedSeqRef = useRef(0);
   const activeContextKey = isReady ? currentAccountPublicKey : null;
+  const state = isReady && scopedState.contextKey === activeContextKey ? scopedState.snapshot : DEFAULT_SNAPSHOT;
   const contextKeyRef = useRef<string | null>(activeContextKey);
 
   if (contextKeyRef.current !== activeContextKey) {
@@ -144,7 +148,7 @@ export function useShieldTabState(options?: { isSidePanel?: boolean }) {
   const applySnapshotIfCurrent = useCallback((snap: ShieldTabStateSnapshot, ctxEpoch: number, reqSeq: number) => {
     if (mountedRef.current && contextEpochRef.current === ctxEpoch && reqSeq > appliedSeqRef.current) {
       appliedSeqRef.current = reqSeq;
-      setState(snap);
+      setScopedState({ contextKey: contextKeyRef.current, snapshot: snap });
     }
   }, []);
 
@@ -166,14 +170,14 @@ export function useShieldTabState(options?: { isSidePanel?: boolean }) {
     if (!isReady) {
       contextEpochRef.current += 1;
       appliedSeqRef.current = ++requestSeqRef.current;
-      setState(DEFAULT_SNAPSHOT);
+      setScopedState({ contextKey: null, snapshot: DEFAULT_SNAPSHOT });
       return;
     }
 
     const ctxEpoch = ++contextEpochRef.current;
     const initReqSeq = ++requestSeqRef.current;
     appliedSeqRef.current = initReqSeq - 1;
-    setState(DEFAULT_SNAPSHOT);
+    setScopedState({ contextKey: activeContextKey, snapshot: DEFAULT_SNAPSHOT });
     const getActive = useWalletStore.getState()?.shieldGetActiveTabState;
     if (typeof getActive === 'function') {
       void getActive()
@@ -194,7 +198,7 @@ export function useShieldTabState(options?: { isSidePanel?: boolean }) {
               contextEpochRef.current === ctxEpoch
             ) {
               appliedSeqRef.current = ++requestSeqRef.current;
-              setState(msg.state);
+              setScopedState({ contextKey: contextKeyRef.current, snapshot: msg.state });
             }
           })
         : () => undefined;
@@ -225,7 +229,7 @@ export function useShieldTabState(options?: { isSidePanel?: boolean }) {
         }
       }
     };
-  }, [isReady, currentAccountPublicKey, isSidePanel, applySnapshotIfCurrent]);
+  }, [isReady, activeContextKey, currentAccountPublicKey, isSidePanel, applySnapshotIfCurrent]);
 
   const requireEnabled = useCallback(() => {
     if (!enabled) {
