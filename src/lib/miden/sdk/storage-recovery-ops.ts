@@ -59,6 +59,7 @@ function freeHandles(handles: ReadonlyArray<{ free?: () => void } | null | undef
     try {
       handle.free();
     } catch (cleanupError) {
+      if (isWasmTrap(cleanupError)) throw cleanupError;
       if (firstCleanupError === undefined) firstCleanupError = cleanupError;
     }
   }

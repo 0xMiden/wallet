@@ -1398,6 +1398,78 @@ it('preserves primary WASM traps and frees remaining note records when earlier f
     )
   ).rejects.toBe(cleanupError);
   expect(thirdFree).toHaveBeenCalledTimes(1);
+
+  const cleanupTrap = new WebAssembly.RuntimeError('cleanup unreachable');
+  const skippedAfterTrap = jest.fn();
+  mockClient.notes.listPage.mockResolvedValueOnce([
+    {
+      detailsCommitment: () => '0xnote1',
+      id: () => 'note-1',
+      isConsumed: () => false,
+      recoveryNoteFile: () => undefined,
+      free: jest.fn(() => {
+        throw cleanupTrap;
+      })
+    },
+    {
+      detailsCommitment: () => '0xnote2',
+      id: () => 'note-2',
+      isConsumed: () => false,
+      recoveryNoteFile: () => undefined,
+      free: skippedAfterTrap
+    }
+  ]);
+
+  await expect(
+    recoveryOps.readRecoveryNoteFilesPage(
+      mockClient as never,
+      {
+        after: null,
+        retainedIdentities: [],
+        quarantinedIds: [],
+        quarantinedCommitments: []
+      },
+      () => {}
+    )
+  ).rejects.toBe(cleanupTrap);
+  expect(skippedAfterTrap).not.toHaveBeenCalled();
+
+  const nonTrapPrimary = new Error('primary non-trap');
+  const skippedAfterTrapWithPrimary = jest.fn();
+  mockClient.notes.listPage.mockResolvedValueOnce([
+    {
+      detailsCommitment: () => '0xnote1',
+      id: () => 'note-1',
+      isConsumed: () => false,
+      recoveryNoteFile: () => {
+        throw nonTrapPrimary;
+      },
+      free: jest.fn(() => {
+        throw cleanupTrap;
+      })
+    },
+    {
+      detailsCommitment: () => '0xnote2',
+      id: () => 'note-2',
+      isConsumed: () => false,
+      recoveryNoteFile: () => undefined,
+      free: skippedAfterTrapWithPrimary
+    }
+  ]);
+
+  await expect(
+    recoveryOps.readRecoveryNoteFilesPage(
+      mockClient as never,
+      {
+        after: null,
+        retainedIdentities: [],
+        quarantinedIds: [],
+        quarantinedCommitments: []
+      },
+      () => {}
+    )
+  ).rejects.toBe(cleanupTrap);
+  expect(skippedAfterTrapWithPrimary).not.toHaveBeenCalled();
 });
 
 it('observes SDK QuotaExceededError during capture and marks generation_mismatch during retain', async () => {
