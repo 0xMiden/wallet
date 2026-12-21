@@ -81,7 +81,7 @@ export const FeaturedCard: FC<FeaturedCardProps> = ({ item, headline, onOpen, lo
           hapticLight();
           onOpen(item.url);
         }}
-        aria-label={item.name}
+        aria-label={showPublicZoneBadge ? `${item.name}, ${t('shieldExploreZonePublic')}` : item.name}
         data-testid="explore-featured-card"
         data-dapp-url={item.url}
         className={cn(
@@ -90,27 +90,29 @@ export const FeaturedCard: FC<FeaturedCardProps> = ({ item, headline, onOpen, lo
           className
         )}
       >
-        <span
-          data-slot="featured-art"
-          aria-hidden="true"
-          className="relative block h-37.5 w-full shrink-0 overflow-hidden"
-          style={{ backgroundColor: brand }}
-        >
-          {item.icon && !markBroken && (
-            <img
-              src={item.icon}
-              alt=""
-              draggable={false}
-              crossOrigin={isRemoteIconUrl(item.icon) ? 'anonymous' : undefined}
-              referrerPolicy={isRemoteIconUrl(item.icon) ? 'no-referrer' : undefined}
-              onError={() => setBrokenMark(item.icon ?? null)}
-              className="absolute -top-6.5 -right-5.5 size-42.5 -rotate-12 rounded-[28px] object-cover shadow-raised"
-            />
-          )}
+        <span className="relative block h-37.5 w-full shrink-0 overflow-hidden">
+          <span
+            data-slot="featured-art"
+            aria-hidden="true"
+            className="absolute inset-0 block"
+            style={{ backgroundColor: brand }}
+          >
+            {item.icon && !markBroken && (
+              <img
+                src={item.icon}
+                alt=""
+                draggable={false}
+                crossOrigin={isRemoteIconUrl(item.icon) ? 'anonymous' : undefined}
+                referrerPolicy={isRemoteIconUrl(item.icon) ? 'no-referrer' : undefined}
+                onError={() => setBrokenMark(item.icon ?? null)}
+                className="absolute -top-6.5 -right-5.5 size-42.5 -rotate-12 rounded-[28px] object-cover shadow-raised"
+              />
+            )}
+          </span>
           {showPublicZoneBadge ? (
             <span className="absolute top-3 left-3 flex items-center gap-1.5">
               {categoryKey && <CategoryPill>{t(categoryKey)}</CategoryPill>}
-              <span className={SHIELD_ZONE_THEME.public.badgeClass}>{t('shieldExploreZonePublic')}</span>
+              <span className={SHIELD_ZONE_THEME.public.overlayBadgeClass}>{t('shieldExploreZonePublic')}</span>
             </span>
           ) : (
             categoryKey && <CategoryPill className="absolute top-3 left-3">{t(categoryKey)}</CategoryPill>
@@ -140,7 +142,7 @@ export const FeaturedCard: FC<FeaturedCardProps> = ({ item, headline, onOpen, lo
         hapticLight();
         onOpen(item.url);
       }}
-      aria-label={item.name}
+      aria-label={showPublicZoneBadge ? `${item.name}, ${t('shieldExploreZonePublic')}` : item.name}
       data-testid="explore-featured-card"
       data-dapp-url={item.url}
       className={cn(
@@ -169,7 +171,7 @@ export const FeaturedCard: FC<FeaturedCardProps> = ({ item, headline, onOpen, lo
         {showPublicZoneBadge ? (
           <span className="flex items-center gap-1.5">
             {categoryKey && <CategoryPill>{t(categoryKey)}</CategoryPill>}
-            <span className={SHIELD_ZONE_THEME.public.badgeClass}>{t('shieldExploreZonePublic')}</span>
+            <span className={SHIELD_ZONE_THEME.public.overlayBadgeClass}>{t('shieldExploreZonePublic')}</span>
           </span>
         ) : (
           categoryKey && <CategoryPill>{t(categoryKey)}</CategoryPill>

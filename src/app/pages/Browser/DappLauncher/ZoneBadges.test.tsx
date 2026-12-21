@@ -86,6 +86,7 @@ describe('Burner Shield Explore zone badges and badge catalog', () => {
       />
     );
     expect(screen.getByText('shieldExploreZonePublic')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Aegis Swap, shieldExploreZonePublic' })).toBeInTheDocument();
   });
 
   it.each(['spotlight', 'store'] as const)(
@@ -93,10 +94,15 @@ describe('Burner Shield Explore zone badges and badge catalog', () => {
     look => {
       const { rerender } = render(<FeaturedCard item={PUBLIC_ITEM} onOpen={jest.fn()} look={look} />);
       expect(screen.queryByText('shieldExploreZonePublic')).toBeNull();
+      expect(screen.getByRole('button', { name: 'Aegis Swap' })).toBeInTheDocument();
 
       mockBurnerShieldEnabled = true;
       rerender(<FeaturedCard item={PUBLIC_ITEM} onOpen={jest.fn()} look={look} />);
-      expect(screen.getByText('shieldExploreZonePublic')).toBeInTheDocument();
+      const pill = screen.getByText('shieldExploreZonePublic');
+      expect(pill).toBeInTheDocument();
+      expect(pill.className).toContain('bg-[#4F46E5]/90');
+      expect(pill.closest('[aria-hidden="true"]')).toBeNull();
+      expect(screen.getByRole('button', { name: 'Aegis Swap, shieldExploreZonePublic' })).toBeInTheDocument();
     }
   );
 
@@ -109,9 +115,14 @@ describe('Burner Shield Explore zone badges and badge catalog', () => {
   it('hides the Public EVM pill in AppBanner when burnerShield is disabled and shows it when enabled', () => {
     const { rerender } = render(<AppBanner item={PUBLIC_ITEM} onOpen={jest.fn()} />);
     expect(screen.queryByText('shieldExploreZonePublic')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Aegis Swap' })).toBeInTheDocument();
 
     mockBurnerShieldEnabled = true;
     rerender(<AppBanner item={PUBLIC_ITEM} onOpen={jest.fn()} />);
-    expect(screen.getByText('shieldExploreZonePublic')).toBeInTheDocument();
+    const pill = screen.getByText('shieldExploreZonePublic');
+    expect(pill).toBeInTheDocument();
+    expect(pill.className).toContain('bg-[#4F46E5]/90');
+    expect(pill.closest('[aria-hidden="true"]')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Aegis Swap, shieldExploreZonePublic' })).toBeInTheDocument();
   });
 });

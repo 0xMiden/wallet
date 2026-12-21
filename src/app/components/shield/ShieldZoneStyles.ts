@@ -10,6 +10,8 @@ export const SHIELD_ZONE_THEME = {
       'border-b border-[#C7D2FE] bg-gradient-to-r from-[#EEF2FF] via-[#E0E7FF] to-[#EEF2FF] text-[#17153B] dark:border-[#4F46E5]/45 dark:from-[#17153B] dark:via-[#262362] dark:to-[#17153B] dark:text-[#EEF2FF]',
     badgeClass:
       'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-[#4F46E5]/35 bg-[#4F46E5]/15 px-2.5 py-0.5 text-[11px] font-semibold text-[#312E81] dark:border-[#818CF8]/45 dark:bg-[#4F46E5]/30 dark:text-[#E0E7FF]',
+    overlayBadgeClass:
+      'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-pure-white/25 bg-[#4F46E5]/90 px-2.5 py-0.5 text-[11px] font-semibold text-pure-white shadow-raised',
     accentDotClass: 'h-1.5 w-1.5 shrink-0 rounded-full bg-[#4F46E5] dark:bg-[#818CF8]',
     primaryBtnClass:
       'inline-flex shrink-0 items-center justify-center whitespace-nowrap rounded-xl bg-[#4F46E5] px-3 py-1.5 text-xs font-semibold text-pure-white shadow-sm transition hover:bg-[#4338CA] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 dark:bg-[#6366F1] dark:hover:bg-[#818CF8]',

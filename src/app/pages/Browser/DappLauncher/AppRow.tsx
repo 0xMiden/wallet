@@ -33,11 +33,12 @@ export interface AppRowProps {
 export const AppRow: FC<AppRowProps> = ({ url, name, icon, subtitle, zone, onOpen, testId }) => {
   const { t } = useTranslation();
   const burnerShieldEnabled = useBurnerShieldEnabled();
+  const showPublicZoneBadge = burnerShieldEnabled && zone === 'public';
   return (
     <ListRow
       title={name}
       titleInfo={
-        burnerShieldEnabled && zone === 'public' ? (
+        showPublicZoneBadge ? (
           <span className={SHIELD_ZONE_THEME.public.badgeClass}>{t('shieldExploreZonePublic')}</span>
         ) : undefined
       }
@@ -49,7 +50,7 @@ export const AppRow: FC<AppRowProps> = ({ url, name, icon, subtitle, zone, onOpe
       // (the dApp browser, not a route), so the chevron is asked for explicitly.
       chevron
       onClick={() => onOpen(url)}
-      aria-label={name}
+      aria-label={showPublicZoneBadge ? `${name}, ${t('shieldExploreZonePublic')}` : name}
       data-testid={testId}
       // The E2E driver picks a row out of the shared testid by the app it opens.
       dataAttributes={{ 'data-dapp-url': url }}
