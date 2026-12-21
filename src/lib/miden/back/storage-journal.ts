@@ -130,6 +130,7 @@ export class StorageJournal {
         failureReason = null;
         const data = await change(previous ?? empty);
         assertSession();
+        failureReason = 'journal_write_failed';
         const snapshot = validate(
           {
             ...data,

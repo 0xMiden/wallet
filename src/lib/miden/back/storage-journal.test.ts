@@ -127,3 +127,10 @@ it('reports journal_read_failed when reading the existing slot fails during reta
   await expect(journal.retain(data => ({ ...data, notes: ['second'] }), noop)).rejects.toThrow();
   expect(markWalletStorageUnavailable).toHaveBeenCalledWith('journal_read_failed', expect.anything());
 });
+
+it('reports journal_write_failed on non-capacity validation errors from retain', async () => {
+  await expect(journal.retain(data => ({ ...data, notes: [123 as unknown as string] }), noop)).rejects.toThrow(
+    'Wallet storage unavailable'
+  );
+  expect(markWalletStorageUnavailable).toHaveBeenCalledWith('journal_write_failed', expect.anything());
+});
