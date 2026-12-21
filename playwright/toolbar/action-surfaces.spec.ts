@@ -84,7 +84,7 @@ for (const theme of ['light', 'dark'] as const) {
       rootEmpty: boolean;
       documentBackground: string;
       bodyBackground: string | null;
-      logos?: { srcKind: string; complete: boolean; naturalWidth: number; decoding: string }[];
+      logos: { srcKind: string; visible: boolean; complete: boolean; naturalWidth: number; decoding: string }[];
       unlock: boolean;
       wallet: boolean;
     };
@@ -295,20 +295,28 @@ for (const theme of ['light', 'dark'] as const) {
         frames.slice(firstAppFrame).filter(frame => !frame.wallet),
         'warm reopen keeps wallet content visible from the first rendered app frame'
       ).toEqual([]);
+      expect(settled.logos.length, 'settled Home records token logos').toBeGreaterThan(0);
+      expect(
+        frames.slice(firstAppFrame).filter(frame => frame.fullHome && frame.logos.length === 0),
+        'every full Home warm-reopen frame observes token logos'
+      ).toEqual([]);
       expect(
         frames.slice(firstAppFrame).flatMap((frame, offset) =>
-          (frame.logos ?? [])
+          frame.logos
             .filter(
-              logo =>
+              (logo, index) =>
                 logo.srcKind === 'missing' ||
                 logo.srcKind === 'remote-https' ||
+                !logo.visible ||
                 !logo.complete ||
                 logo.naturalWidth <= 0 ||
-                ((logo.srcKind === 'png-data-url' || logo.srcKind === 'default-svg') && logo.decoding !== 'sync')
+                (logo.srcKind === 'default-svg' && settled.logos[index]?.srcKind === 'png-data-url') ||
+                ((logo.srcKind === 'png-data-url' || logo.srcKind === 'default-svg' || logo.srcKind === 'other') &&
+                  logo.decoding !== 'sync')
             )
             .map(logo => ({ frame: firstAppFrame + offset, cachedHome: frame.cachedHome, ...logo }))
         ),
-        'warm reopen keeps Home token logos synchronously decoded with no missing or remote-fallback frames'
+        'warm reopen keeps Home token logos visible and synchronously decoded with no missing, fallback, or default-flash frames'
       ).toEqual([]);
       expect.soft(frames[firstAppFrame], 'first Home frame includes the full layout, settled account and balance').toMatchObject({
         account: settled.account,

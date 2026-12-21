@@ -98,21 +98,30 @@ function inspect() {
     bodyBackground: document.body ? getComputedStyle(document.body).backgroundColor : null,
     logos: Array.from(
       document.querySelectorAll('[data-testid="asset-list"] img, [data-testid="home-watchlist-strip"] img')
-    )
-      .filter(img => img.checkVisibility({ opacityProperty: true }))
-      .map(img => {
+    ).map(img => {
       const src = img.getAttribute('src') || '';
+      const isRemote = src.startsWith('https://') || src.startsWith('http://');
+      let isDefaultSvg = false;
+      if (src && !isRemote && !src.startsWith('data:')) {
+        try {
+          const parsed = new URL(src, location.href);
+          isDefaultSvg = parsed.origin === location.origin && parsed.pathname.endsWith('/default.svg');
+        } catch {
+          isDefaultSvg = false;
+        }
+      }
       const srcKind = !src
         ? 'missing'
         : src.startsWith('data:image/png;base64,')
           ? 'png-data-url'
-          : src.includes('default.svg')
-            ? 'default-svg'
-            : src.startsWith('https://')
-              ? 'remote-https'
+          : isRemote
+            ? 'remote-https'
+            : isDefaultSvg
+              ? 'default-svg'
               : 'other';
       return {
         srcKind,
+        visible: img.checkVisibility({ opacityProperty: true }),
         complete: img.complete,
         naturalWidth: img.naturalWidth,
         decoding: img.getAttribute('decoding') || ''
