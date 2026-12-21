@@ -3,7 +3,8 @@ import React from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 import type { IShieldBurner } from 'lib/miden/db/types';
-import { getBridgeConfigSnapshot } from 'lib/remote-config/runtime';
+import type { NearIntentsConfig } from 'lib/one-click/types';
+import { getBridgeConfigSnapshot, type BridgeConfigSnapshot } from 'lib/remote-config/runtime';
 import { fundShieldBurner } from 'lib/shield/funding';
 
 import { ShieldFundDrawer } from './ShieldFundDrawer';
@@ -30,6 +31,56 @@ jest.mock('lib/shield/funding', () => ({
   ...jest.requireActual<typeof import('lib/shield/funding')>('lib/shield/funding'),
   fundShieldBurner: jest.fn()
 }));
+
+const TEST_NEAR_INTENTS_CONFIG: NearIntentsConfig = {
+  serviceUrl: 'https://1click.chaindefuser.com',
+  midenAssets: [
+    {
+      id: 'usdcx',
+      assetId: 'nep141:miden-usdc.omft.near',
+      faucetId: 'usdcx-faucet',
+      decimals: 6
+    }
+  ],
+  chains: [
+    {
+      id: 'base',
+      name: 'Base',
+      addressKind: 'evm',
+      tokens: [
+        {
+          assetId: 'nep141:base-0x833589fcd6edb6e08f4c7c32d4f71b54bda02913.omft.near',
+          symbol: 'USDC',
+          decimals: 6,
+          contractAddress: '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913',
+          miden: ['usdcx']
+        }
+      ]
+    }
+  ]
+};
+
+function makeBridgeSnap(
+  overrides: Partial<BridgeConfigSnapshot> & { nearIntentsEnabled?: boolean } = {}
+): BridgeConfigSnapshot {
+  const { nearIntentsEnabled = true, ...snapOverrides } = overrides;
+  const network = snapOverrides.network ?? 'mainnet';
+  return {
+    status: 'ready',
+    network,
+    config: {
+      network,
+      version: 1,
+      'bridge-providers': { epoch: {}, agglayer: {}, usdcx: {} },
+      supportedEvmChains: {},
+      features: { earn: false, nearIntents: nearIntentsEnabled, relayDeposit: true, burnerShield: true },
+      mainnetCountdown: { enabled: false },
+      swap: {},
+      nearIntents: TEST_NEAR_INTENTS_CONFIG
+    } as BridgeConfigSnapshot['config'],
+    ...snapOverrides
+  } as BridgeConfigSnapshot;
+}
 
 function makeBurner(overrides: Partial<IShieldBurner> = {}): IShieldBurner {
   return {
@@ -148,41 +199,7 @@ describe('ShieldFundDrawer', () => {
   });
 
   it('passes deps.accountAddress and getNearIntentsConfig output to fundShieldBurner on Base', async () => {
-    const nearIntents = {
-      apiBaseUrl: 'https://1click.chaindefuser.com',
-      midenAssets: [
-        {
-          id: 'usdcx',
-          assetId: 'nep141:miden-usdc.omft.near',
-          symbol: 'USDCx',
-          decimals: 6
-        }
-      ],
-      chains: [
-        {
-          id: 'base',
-          name: 'Base',
-          tokens: [
-            {
-              assetId: 'nep141:base-0x833589fcd6edb6e08f4c7c32d4f71b54bda02913.omft.near',
-              symbol: 'USDC',
-              decimals: 6,
-              contractAddress: '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913',
-              miden: ['usdcx']
-            }
-          ]
-        }
-      ]
-    };
-    jest.mocked(getBridgeConfigSnapshot).mockReturnValue({
-      status: 'ready',
-      network: 'mainnet',
-      config: {
-        network: 'mainnet',
-        features: { nearIntents: true },
-        nearIntents
-      }
-    } as never);
+    jest.mocked(getBridgeConfigSnapshot).mockReturnValue(makeBridgeSnap());
     jest.mocked(fundShieldBurner).mockResolvedValue({
       status: 'submitted',
       txId: 'tx-l2-1',
@@ -207,137 +224,31 @@ describe('ShieldFundDrawer', () => {
     expect(jest.mocked(fundShieldBurner).mock.calls[0]![0]).toMatchObject({
       chainId: 8453,
       rail: 'one-click',
-      nearIntentsConfig: nearIntents,
+      nearIntentsConfig: TEST_NEAR_INTENTS_CONFIG,
+      midenAsset: expect.objectContaining({ faucetId: 'usdcx-faucet' }),
       deps: expect.objectContaining({ accountAddress: 'pk-1' })
     });
     await waitFor(() => expect(onSuccess).toHaveBeenCalledWith({ txId: 'tx-l2-1', rotatedBurner: undefined }));
   });
 
   it.each([
-    {
-      label: 'features.nearIntents is false',
-      snapshot: {
-        status: 'ready',
-        network: 'mainnet',
-        config: {
-          network: 'mainnet',
-          features: { nearIntents: false },
-          nearIntents: {
-            apiBaseUrl: 'https://1click.chaindefuser.com',
-            midenAssets: [{ id: 'usdcx', assetId: 'nep141:miden-usdc.omft.near', symbol: 'USDCx', decimals: 6 }],
-            chains: [
-              {
-                id: 'base',
-                name: 'Base',
-                tokens: [
-                  {
-                    assetId: 'nep141:base-0x833589fcd6edb6e08f4c7c32d4f71b54bda02913.omft.near',
-                    symbol: 'USDC',
-                    decimals: 6,
-                    contractAddress: '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913',
-                    miden: ['usdcx']
-                  }
-                ]
-              }
-            ]
-          }
-        }
-      }
-    },
-    {
-      label: 'snapshot status is loading',
-      snapshot: {
-        status: 'loading',
-        network: 'mainnet',
-        config: {
-          network: 'mainnet',
-          features: { nearIntents: true },
-          nearIntents: {
-            apiBaseUrl: 'https://1click.chaindefuser.com',
-            midenAssets: [{ id: 'usdcx', assetId: 'nep141:miden-usdc.omft.near', symbol: 'USDCx', decimals: 6 }],
-            chains: [
-              {
-                id: 'base',
-                name: 'Base',
-                tokens: [
-                  {
-                    assetId: 'nep141:base-0x833589fcd6edb6e08f4c7c32d4f71b54bda02913.omft.near',
-                    symbol: 'USDC',
-                    decimals: 6,
-                    contractAddress: '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913',
-                    miden: ['usdcx']
-                  }
-                ]
-              }
-            ]
-          }
-        }
-      }
-    },
+    { label: 'features.nearIntents is false', snapshot: makeBridgeSnap({ nearIntentsEnabled: false }) },
+    { label: 'snapshot status is loading', snapshot: makeBridgeSnap({ status: 'loading' }) },
     {
       label: 'swap geo is restricted',
-      snapshot: {
-        status: 'ready',
-        network: 'mainnet',
-        geo: { state: 'ready', allowed: { swap: false } },
-        config: {
+      snapshot: makeBridgeSnap({
+        geo: {
+          state: 'ready',
           network: 'mainnet',
-          features: { nearIntents: true },
-          nearIntents: {
-            apiBaseUrl: 'https://1click.chaindefuser.com',
-            midenAssets: [{ id: 'usdcx', assetId: 'nep141:miden-usdc.omft.near', symbol: 'USDCx', decimals: 6 }],
-            chains: [
-              {
-                id: 'base',
-                name: 'Base',
-                tokens: [
-                  {
-                    assetId: 'nep141:base-0x833589fcd6edb6e08f4c7c32d4f71b54bda02913.omft.near',
-                    symbol: 'USDC',
-                    decimals: 6,
-                    contractAddress: '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913',
-                    miden: ['usdcx']
-                  }
-                ]
-              }
-            ]
-          }
+          version: 1,
+          allowed: { swap: false, earn: false, perps: false, predictions: false, wallet: true }
         }
-      }
+      })
     },
-    {
-      label: 'network is testnet',
-      snapshot: {
-        status: 'ready',
-        network: 'testnet',
-        config: {
-          network: 'testnet',
-          features: { nearIntents: true },
-          nearIntents: {
-            apiBaseUrl: 'https://1click.chaindefuser.com',
-            midenAssets: [{ id: 'usdcx', assetId: 'nep141:miden-usdc.omft.near', symbol: 'USDCx', decimals: 6 }],
-            chains: [
-              {
-                id: 'base',
-                name: 'Base',
-                tokens: [
-                  {
-                    assetId: 'nep141:base-0x833589fcd6edb6e08f4c7c32d4f71b54bda02913.omft.near',
-                    symbol: 'USDC',
-                    decimals: 6,
-                    contractAddress: '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913',
-                    miden: ['usdcx']
-                  }
-                ]
-              }
-            ]
-          }
-        }
-      }
-    }
+    { label: 'network is testnet', snapshot: makeBridgeSnap({ network: 'testnet' }) }
   ])('fails closed with shieldFundRouteUnavailable when $label', async ({ snapshot }) => {
     jest.mocked(fundShieldBurner).mockClear();
-    jest.mocked(getBridgeConfigSnapshot).mockReturnValue(snapshot as never);
+    jest.mocked(getBridgeConfigSnapshot).mockReturnValue(snapshot);
 
     render(
       <ShieldFundDrawer
