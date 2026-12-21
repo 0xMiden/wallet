@@ -306,5 +306,21 @@ describe('TokenLogo', () => {
       });
       expect(getImg(container)?.getAttribute('src')).toBe(cachedPng);
     });
+
+    it('re-checks the cache right after subscribing if a logo was cached between render and effect', () => {
+      mockOnTokenLogoCached.mockImplementationOnce((_cb: () => void) => {
+        // Simulate a cache write completing between render and useEffect subscription.
+        mockCachedLogo = cachedPng;
+        return () => undefined;
+      });
+      mockLogo = 'https://raw.githubusercontent.com/0xMiden/token-list/main/logos/mtst1aaa/logo.png';
+      mockCachedLogo = undefined;
+      const { container } = render(
+        <SidebarLogoWarmProvider value={true}>
+          <TokenLogo faucetId="mtst1aaa" />
+        </SidebarLogoWarmProvider>
+      );
+      expect(getImg(container)?.getAttribute('src')).toBe(cachedPng);
+    });
   });
 });

@@ -60,8 +60,12 @@ export const TokenLogo: FC<TokenLogoProps> = ({ faucetId, size = 'md', badge, cl
   useEffect(() => {
     if (!faucetId) return;
     if (typeof onTokenLogoCached !== 'function') return;
-    return onTokenLogoCached(() => setLogoCacheRevision(rev => rev + 1));
-  }, [faucetId]);
+    const unsubscribe = onTokenLogoCached(() => setLogoCacheRevision(rev => rev + 1));
+    if (peekWarmTokenLogo(network, faucetId, listedLogo, tokenListSettled) !== cachedLogo) {
+      setLogoCacheRevision(rev => rev + 1);
+    }
+    return unsubscribe;
+  }, [cachedLogo, faucetId, listedLogo, network, tokenListSettled]);
   // Remembered per URL: a TokenLogo the token pickers reuse tries the next token's logo afresh.
   const [failedLogo, setFailedLogo] = useState<string>();
   // Home stays mounted for the app's life, so a launch offline would pin the default mark until
