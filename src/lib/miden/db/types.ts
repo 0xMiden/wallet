@@ -22,6 +22,12 @@ import type { AgglayerRecoveryConfig } from 'lib/remote-config/schema';
 import type { GuardianSignatureSwitchTerms } from 'lib/shared/types';
 import type { PreflightSyncErrorClass } from 'lib/telemetry/state-conflict-diagnostics';
 import type {
+  BackpressureReason,
+  HeadOfLineStage,
+  HeadOfLineStatus,
+  HeadOfLineType
+} from 'lib/telemetry/terminal-report-diagnostics';
+import type {
   ClaimFeeAdmission,
   ConsumeDeferralCause,
   ConsumeEntryPoint,
@@ -1240,6 +1246,20 @@ export interface ITransaction {
   /** Most recent automatic requeue cause. Survives pickups; explicit Retry clears it. Not indexed. */
   lastDeferral?: ConsumeDeferralCause;
   /**
+   * Closed subcause when `lastDeferral === 'guardian_backpressure'`. Bound to `deferralAt` / `deferralSeq`,
+   * which are not reported. Not indexed.
+   */
+  backpressureReason?: BackpressureReason;
+  /**
+   * Automatic requeue count for this queued incarnation, capped at `DEFERRAL_COUNT_MAX_STORED` and reported only as a
+   * bucket. Bound to `deferralAt` / `deferralSeq`, which are not reported. Not indexed.
+   */
+  deferralCount?: number;
+  /** `initiatedAt` the deferral diagnostics were recorded for. Not reported. */
+  deferralAt?: number;
+  /** `queuedSeq` the deferral diagnostics were recorded for, or null when the row had none. Not reported. */
+  deferralSeq?: number | null;
+  /**
    * Strongest way the processing loop has looked at this queued incarnation. Survives a restart.
    * Bound to `queueSightingAt` / `queueSightingSeq`, which are not reported. Not indexed.
    */
@@ -1248,6 +1268,13 @@ export interface ITransaction {
   queueSightingAt?: number;
   /** `queuedSeq` the sighting was recorded for, or null when the row had none. Not reported. */
   queueSightingSeq?: number | null;
+  /**
+   * Last head-of-line blocker observed when `queueSighting` was `not_reached` or `in_progress_gate`.
+   * Bound to `queueSightingAt` / `queueSightingSeq`, which are not reported. Not indexed.
+   */
+  headOfLineType?: HeadOfLineType;
+  headOfLineStatus?: HeadOfLineStatus;
+  headOfLineStage?: HeadOfLineStage;
   /**
    * Latest pre-send sync step for this queued incarnation. Bound to `preflightSyncAt` / `preflightSyncSeq`,
    * which are not reported. Not indexed.

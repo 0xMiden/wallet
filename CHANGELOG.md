@@ -3,6 +3,7 @@
 ## 1.19.8 (TBD)
 
 - [FIX][swap] Claim the payout of a filled private swap that the SDK stored as an unverified note: the wallet imports the note again with its inclusion proof, retries with a backoff, and shows the state on the swap receipt with a Retry once the automatic retries stop. After a restore from the encrypted backup, the wallet rebuilds the payouts of a private order from the backed-up order note and the attachments on the network, and imports them so they can be accepted.
+- [FIX][all] Attach closed-enum diagnostics on `queued_expired` transaction reports for Guardian backpressure (`backpressureReason`, bucketed `deferralCount`), head-of-line queue blockers (`headOfLineType`, `headOfLineStatus`, `headOfLineStage`, `headOfLineAgeBucket`), and unsighted loop idle states (`queueLoopIdleReason`), without sending raw error text, exact counts, timestamps, durations, or identifiers.
 
 ## 1.19.7 (2026-12-21)
 
