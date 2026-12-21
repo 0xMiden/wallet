@@ -11,11 +11,11 @@ import {
 import { rootDiagnosticStore, safeOwnDiagnosticData } from './closed-root-diagnostics';
 import {
   REAP_AGE_BUCKETS,
-  REAP_FURTHEST_STAGES,
   REAP_GUARDIAN_CANDIDATES,
   REAP_MAY_HAVE_SUBMITTED,
   REAP_START_RELATIONS,
   REAP_TRIGGERS,
+  getReapFurthestStages,
   type ReapAgeBucket,
   type ReapFurthestStage,
   type ReapGuardianCandidate,
@@ -201,7 +201,7 @@ const store = rootDiagnosticStore<TerminalReportDiagnostics>(value => {
   const reap = listed(safeOwnDiagnosticData(value, 'reapStartRelation'), REAP_START_RELATIONS);
   const reapTrigger = listed(safeOwnDiagnosticData(value, 'reapTrigger'), REAP_TRIGGERS);
   const reapAgeBucket = listed(safeOwnDiagnosticData(value, 'reapAgeBucket'), REAP_AGE_BUCKETS);
-  const reapFurthestStage = listed(safeOwnDiagnosticData(value, 'reapFurthestStage'), REAP_FURTHEST_STAGES);
+  const reapFurthestStage = listed(safeOwnDiagnosticData(value, 'reapFurthestStage'), getReapFurthestStages());
   const reapGuardianCandidate = listed(safeOwnDiagnosticData(value, 'reapGuardianCandidate'), REAP_GUARDIAN_CANDIDATES);
   const reapMayHaveSubmitted = listed(safeOwnDiagnosticData(value, 'reapMayHaveSubmitted'), REAP_MAY_HAVE_SUBMITTED);
   const approach = listed(safeOwnDiagnosticData(value, 'submitApproachHidden'), QUEUE_HIDDEN_BUCKETS);

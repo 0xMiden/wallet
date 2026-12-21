@@ -61,8 +61,11 @@ const REAP_STAGE_RANK: Record<ITransactionStage, number> = {
   complete: 14
 };
 
-export const REAP_FURTHEST_STAGES = ['none', ...TRANSACTION_STAGES, 'unavailable'] as const;
-export type ReapFurthestStage = (typeof REAP_FURTHEST_STAGES)[number];
+export type ReapFurthestStage = 'none' | ITransactionStage | 'unavailable';
+// Read TRANSACTION_STAGES lazily so partial jest mocks of lib/miden/db/types do not crash on import.
+export function getReapFurthestStages(): readonly ReapFurthestStage[] {
+  return ['none', ...TRANSACTION_STAGES, 'unavailable'];
+}
 
 export function classifyReapFurthestStage(stageTimestamps: unknown): ReapFurthestStage {
   if (stageTimestamps === undefined) return 'none';
