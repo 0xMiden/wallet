@@ -2,6 +2,7 @@
 
 ## 1.19.7 (TBD)
 
+- [FIX][all] Unblock wallet storage recovery when upgrading without a prior journal snapshot by verifying and capturing live accounts and notes or fetching verified state, route extension recovery WASM operations through the offscreen document, extend mainnet store-listing timeout to 5 seconds, and add closed-enum storage-failure and recovery diagnostics (#2715).
 - [FIX][all] Fix every dApp Guardian auth request (`requestGuardianAuth`) failing with `INVALID_PARAMS: null pointer passed to rust` before the confirmation was shown: the digest freed a felt array the SDK hash had already taken, and its regression test now runs on the SDK's browser WASM build.
 - [FIX][e2e] Stream native IndexedDB traces during wallet tests and keep the partial trace when the browser stops responding.
 - [FEAT][all] Add Burner Shield UI components, Side Panel bar, inline confirmations, Settings view, locale strings, and Playwright E2E coverage, strictly gated with zero UI trace unless `features.burnerShield` is `true` (#2658).

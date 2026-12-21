@@ -132,7 +132,10 @@ function buildIntegrations() {
     // Terminal writes and user-visible reports apply their own limits; each accepted report must be counted.
     if (
       event.exception?.values?.some(
-        value => value.type === 'WalletTransactionFailure' || value.type === 'WalletUserVisibleError'
+        value =>
+          value.type === 'WalletTransactionFailure' ||
+          value.type === 'WalletUserVisibleError' ||
+          value.type === 'WalletStorageDiagnostic'
       )
     )
       return event;
@@ -231,6 +234,15 @@ function restoreDiagnostics(event: Record<string, unknown>, reportable: Error, d
     network: diagnostics.network,
     ...(diagnostics.storageOwner === undefined ? {} : { storage_owner: diagnostics.storageOwner }),
     ...(diagnostics.storageOperation === undefined ? {} : { storage_operation: diagnostics.storageOperation }),
+    ...(diagnostics.storageFailureReason === undefined
+      ? {}
+      : { storage_failure_reason: diagnostics.storageFailureReason }),
+    ...(diagnostics.storageRecoveryStage === undefined
+      ? {}
+      : { storage_recovery_stage: diagnostics.storageRecoveryStage }),
+    ...(diagnostics.storageRecoveryHasJournal === undefined
+      ? {}
+      : { storage_recovery_has_journal: String(diagnostics.storageRecoveryHasJournal) }),
     ...(diagnostics.clientRole === undefined ? {} : { sdk_client_role: diagnostics.clientRole }),
     ...(diagnostics.service === undefined ? {} : { service: diagnostics.service }),
     ...(diagnostics.userErrorId === undefined ? {} : { 'user_error.id': diagnostics.userErrorId }),
@@ -249,6 +261,17 @@ function restoreDiagnostics(event: Record<string, unknown>, reportable: Error, d
     diagnostics.userErrorSurface !== undefined
   ) {
     event.fingerprint = ['WalletUserVisibleError', diagnostics.userErrorId, diagnostics.userErrorSurface];
+  } else if (reportable.name === 'WalletStorageDiagnostic') {
+    if (diagnostics.storageFailureReason !== undefined) {
+      event.fingerprint = ['WalletStorageDiagnostic', 'unavailable', diagnostics.storageFailureReason];
+    } else if (diagnostics.storageRecoveryStage !== undefined) {
+      event.fingerprint = [
+        'WalletStorageDiagnostic',
+        'recovery_failed',
+        diagnostics.storageRecoveryStage,
+        String(diagnostics.storageRecoveryHasJournal === true)
+      ];
+    }
   }
   const exception = event.exception;
   if (!isRecord(exception) || !Array.isArray(exception.values)) return;

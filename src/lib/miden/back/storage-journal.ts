@@ -14,7 +14,7 @@ export interface RecoveryAccount {
   state: string;
 }
 
-interface RecoveryData {
+export interface RecoveryData {
   accounts: RecoveryAccount[];
   notes: string[];
   transfers: Record<string, string>;
@@ -100,7 +100,7 @@ export class StorageJournal {
     try {
       return await inStorageTurn(TURN, () => this.current(network, headFor(network), slotsFor(network)));
     } catch (error) {
-      await markWalletStorageUnavailable();
+      await markWalletStorageUnavailable('journal_read_failed', error);
       throw error;
     }
   }
@@ -109,7 +109,7 @@ export class StorageJournal {
     change: (old: RecoveryData) => RecoveryData | Promise<RecoveryData>,
     assertCurrent: () => void
   ): Promise<void> {
-    let markUnavailable = true;
+    let failureReason: 'journal_read_failed' | 'journal_write_failed' | null = 'journal_read_failed';
     try {
       await inStorageTurn(TURN, async () => {
         const network = getEffectiveNetworkName();
@@ -118,7 +118,7 @@ export class StorageJournal {
             assertCurrent();
             if (getEffectiveNetworkName() !== network) throw new WalletStorageUnavailableError();
           } catch (error) {
-            markUnavailable = false;
+            failureReason = null;
             throw error;
           }
         };
@@ -127,8 +127,10 @@ export class StorageJournal {
         const slots = slotsFor(network);
         const previous = await this.current(network, head, slots);
         const empty: RecoveryData = { accounts: [], notes: [], transfers: {}, limits: [] };
+        failureReason = null;
         const data = await change(previous ?? empty);
         assertSession();
+        failureReason = 'journal_write_failed';
         const snapshot = validate(
           {
             ...data,
@@ -138,13 +140,14 @@ export class StorageJournal {
           },
           {
             capacityError: () => {
-              markUnavailable = false;
+              failureReason = null;
               return new JournalCapacityError();
             }
           }
         );
         if (previous && sameRecoveryData(previous, snapshot)) return;
 
+        failureReason = 'journal_write_failed';
         const slot = slots[snapshot.generation % slots.length]!;
         const value = await encryptJson(snapshot, this.key);
         const storage = getStorageProvider();
@@ -159,7 +162,7 @@ export class StorageJournal {
         assertSession();
       });
     } catch (error) {
-      if (markUnavailable) await markWalletStorageUnavailable();
+      if (failureReason) await markWalletStorageUnavailable(failureReason, error);
       throw error;
     }
   }

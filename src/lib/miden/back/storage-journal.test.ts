@@ -63,6 +63,17 @@ it('refuses a failed save and preserves the last verified generation', async () 
 
   expect(await journal.read()).toMatchObject({ generation: 1, notes: ['first'] });
   expect(markWalletStorageUnavailable).toHaveBeenCalledTimes(1);
+  expect(markWalletStorageUnavailable).toHaveBeenCalledWith('journal_write_failed', expect.any(Error));
+});
+
+it('does not misreport a change callback error as journal_write_failed', async () => {
+  await expect(
+    journal.retain(() => {
+      throw new Error('dexie read failed');
+    }, noop)
+  ).rejects.toThrow('dexie read failed');
+
+  expect(markWalletStorageUnavailable).not.toHaveBeenCalled();
 });
 
 it.each(['wallet lock', 'RPC change'])('keeps healthy storage on %s during head readback', async transition => {
@@ -107,4 +118,19 @@ it('does not acknowledge an oversized journal or evict the previous notes', asyn
   expect(await journal.read()).toMatchObject({ generation: 1, notes: ['first'] });
   expect(mockSet).toHaveBeenCalledTimes(3);
   expect(markWalletStorageUnavailable).not.toHaveBeenCalled();
+});
+
+it('reports journal_read_failed when reading the existing slot fails during retain', async () => {
+  await journal.retain(data => ({ ...data, notes: ['first'] }), noop);
+  mockValues['miden_recovery_v1_mainnet_slot1'] = { iv: 'corrupt', dt: 'corrupt' };
+
+  await expect(journal.retain(data => ({ ...data, notes: ['second'] }), noop)).rejects.toThrow();
+  expect(markWalletStorageUnavailable).toHaveBeenCalledWith('journal_read_failed', expect.anything());
+});
+
+it('reports journal_write_failed on non-capacity validation errors from retain', async () => {
+  await expect(journal.retain(data => ({ ...data, notes: [123 as unknown as string] }), noop)).rejects.toThrow(
+    'Wallet storage unavailable'
+  );
+  expect(markWalletStorageUnavailable).toHaveBeenCalledWith('journal_write_failed', expect.anything());
 });

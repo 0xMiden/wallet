@@ -1541,7 +1541,7 @@ export const useWalletStore = create<WalletStore>()(
           get().accounts.some(account => account.publicKey.split('_')[0] === accountAddress.split('_')[0])
         ) {
           const { markWalletStorageUnavailable } = await import('lib/miden/storage-health');
-          await markWalletStorageUnavailable();
+          await markWalletStorageUnavailable('balance_snapshot_missing_nonce');
           return;
         }
         set(state => ({
