@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.19.8 (TBD)
 
 - [FIX][all] Attach closed-enum diagnostics on `queued_expired` transaction reports for Guardian backpressure (`backpressureReason`, bucketed `deferralCount`), head-of-line queue blockers (`headOfLineType`, `headOfLineStatus`, `headOfLineStage`, `headOfLineAgeBucket`), and unsighted loop idle states (`queueLoopIdleReason`), without sending raw error text, exact counts, timestamps, durations, or identifiers.
 
