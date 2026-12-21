@@ -109,7 +109,7 @@ export class StorageJournal {
     change: (old: RecoveryData) => RecoveryData | Promise<RecoveryData>,
     assertCurrent: () => void
   ): Promise<void> {
-    let markUnavailable = true;
+    let failureReason: 'journal_read_failed' | 'journal_write_failed' | null = 'journal_read_failed';
     try {
       await inStorageTurn(TURN, async () => {
         const network = getEffectiveNetworkName();
@@ -118,7 +118,7 @@ export class StorageJournal {
             assertCurrent();
             if (getEffectiveNetworkName() !== network) throw new WalletStorageUnavailableError();
           } catch (error) {
-            markUnavailable = false;
+            failureReason = null;
             throw error;
           }
         };
@@ -127,9 +127,8 @@ export class StorageJournal {
         const slots = slotsFor(network);
         const previous = await this.current(network, head, slots);
         const empty: RecoveryData = { accounts: [], notes: [], transfers: {}, limits: [] };
-        markUnavailable = false;
+        failureReason = null;
         const data = await change(previous ?? empty);
-        markUnavailable = true;
         assertSession();
         const snapshot = validate(
           {
@@ -140,13 +139,14 @@ export class StorageJournal {
           },
           {
             capacityError: () => {
-              markUnavailable = false;
+              failureReason = null;
               return new JournalCapacityError();
             }
           }
         );
         if (previous && sameRecoveryData(previous, snapshot)) return;
 
+        failureReason = 'journal_write_failed';
         const slot = slots[snapshot.generation % slots.length]!;
         const value = await encryptJson(snapshot, this.key);
         const storage = getStorageProvider();
@@ -161,7 +161,7 @@ export class StorageJournal {
         assertSession();
       });
     } catch (error) {
-      if (markUnavailable) await markWalletStorageUnavailable('journal_write_failed', error);
+      if (failureReason) await markWalletStorageUnavailable(failureReason, error);
       throw error;
     }
   }

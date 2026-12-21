@@ -119,3 +119,11 @@ it('does not acknowledge an oversized journal or evict the previous notes', asyn
   expect(mockSet).toHaveBeenCalledTimes(3);
   expect(markWalletStorageUnavailable).not.toHaveBeenCalled();
 });
+
+it('reports journal_read_failed when reading the existing slot fails during retain', async () => {
+  await journal.retain(data => ({ ...data, notes: ['first'] }), noop);
+  mockValues['miden_recovery_v1_mainnet_slot1'] = { iv: 'corrupt', dt: 'corrupt' };
+
+  await expect(journal.retain(data => ({ ...data, notes: ['second'] }), noop)).rejects.toThrow();
+  expect(markWalletStorageUnavailable).toHaveBeenCalledWith('journal_read_failed', expect.anything());
+});
