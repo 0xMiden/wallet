@@ -22,6 +22,7 @@ import {
   getAgglayerMidenBridge,
   getAgglayerRollupId,
   getBackupBaseUrl,
+  isBurnerShieldEnabled,
   getDepositModeConfig,
   getEarnMarket,
   getEarnVaults,
@@ -39,6 +40,7 @@ import {
   selectPredictionsConfig,
   selectPredictionsRelayConfig,
   selectBackupBaseUrl,
+  selectBurnerShieldEnabled,
   selectDepositModeConfig,
   selectRelayChain,
   selectRelayConfig,
@@ -937,5 +939,29 @@ describe('getters', () => {
     };
     expect(selectPredictionsRelayConfig(withTopLevelRelay)).toEqual(fallbackRelay);
     expect(selectPredictionsRelayConfig(EMPTY)).toBeNull();
+  });
+});
+
+describe('selectBurnerShieldEnabled and isBurnerShieldEnabled', () => {
+  const off = snapshot({ ...CONFIG, features: { ...CONFIG.features, burnerShield: false } });
+  const on = snapshot({ ...CONFIG, features: { ...CONFIG.features, burnerShield: true } });
+  const loading: BridgeConfigSnapshot = { ...on, status: 'loading' };
+
+  it('fails closed unless status is ready and features.burnerShield is explicitly true', () => {
+    expect(selectBurnerShieldEnabled(loading)).toBe(false);
+    expect(selectBurnerShieldEnabled(EMPTY)).toBe(false);
+    expect(selectBurnerShieldEnabled(snapshot())).toBe(false);
+    expect(selectBurnerShieldEnabled(off)).toBe(false);
+    expect(selectBurnerShieldEnabled(on)).toBe(true);
+  });
+
+  it('reflects the runtime snapshot without throwing while loading', () => {
+    const mocked = jest.mocked(getBridgeConfigSnapshot);
+    mocked.mockReturnValue(loading);
+    expect(isBurnerShieldEnabled()).toBe(false);
+    mocked.mockReturnValue(off);
+    expect(isBurnerShieldEnabled()).toBe(false);
+    mocked.mockReturnValue(on);
+    expect(isBurnerShieldEnabled()).toBe(true);
   });
 });

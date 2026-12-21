@@ -33,6 +33,12 @@ import { captureCrash } from './crash';
 import { annotateCrash, errorChain, snapshotCrashDiagnostics } from './crash-diagnostics';
 import { annotateGuardianProving, snapshotGuardianProving } from './guardian-proving-diagnostics';
 import { transferOffscreenDeadline } from './offscreen-deadline-diagnostics';
+import {
+  annotateProofFreshnessUnknown,
+  annotateStaleProof,
+  snapshotProofFreshnessUnknown,
+  snapshotStaleProof
+} from './proof-freshness-diagnostics';
 import { annotateProofWaitAvailability, snapshotProofWaitAvailability } from './proof-wait-availability-diagnostics';
 import { transferProposalCreateDiagnostics } from './proposal-create-diagnostics';
 import assertions from './protocol-assertions.json';
@@ -1186,6 +1192,9 @@ export function reportTransactionFailure(failure: TransactionFailure): void {
       (inherited.proposalStep === undefined || inherited.proposalStep === 'purchase_build')
     )
       annotatePurchaseBuild(report, snapshotPurchaseBuild(failure.error));
+    if (reason === 'proof_freshness_unknown')
+      annotateProofFreshnessUnknown(report, snapshotProofFreshnessUnknown(failure.error));
+    if (reason === 'stale_proof') annotateStaleProof(report, snapshotStaleProof(failure.error));
     annotateGuardianProving(report, snapshotGuardianProving(failure.error));
     if (identity.startsWith('offscreen_aborted_deadline;')) transferOffscreenDeadline(failure.error, report);
     // An unknown outcome's message names these two. A refusal's cannot, or each answer would split its Sentry issue.

@@ -44,6 +44,16 @@ import {
   DIAGNOSTIC_STEP_OUTCOMES,
   DIAGNOSTIC_STEPS
 } from './diagnostic-log-contract';
+import {
+  PROOF_FRESHNESS_ATTEMPTS,
+  PROOF_FRESHNESS_ERROR_CLASSES,
+  PROOF_FRESHNESS_PHASES,
+  PROOF_FRESHNESS_REASONS,
+  STALE_PROOF_PACES,
+  STALE_PROOF_PHASES,
+  STALE_PROOF_REASONS,
+  STALE_PROOF_REEXECUTIONS
+} from './proof-freshness-diagnostics';
 import { PROOF_WAIT_AVAILABILITIES } from './proof-wait-availability-diagnostics';
 import { PURCHASE_BUILD_REASONS } from './purchase-build-diagnostics';
 import {
@@ -133,6 +143,14 @@ const FIELDS: ReadonlyArray<readonly [string, readonly string[]]> = [
   ['the preparation step that failed', PROPOSAL_STEPS],
   ['the service-load phase that failed', PROPOSAL_SERVICE_LOAD_PHASES],
   ['the GameCoin purchase build failure reason', PURCHASE_BUILD_REASONS],
+  ['the proof-freshness check outcome', PROOF_FRESHNESS_REASONS],
+  ['the proof-freshness gate phase', PROOF_FRESHNESS_PHASES],
+  ['the proof-freshness read attempts', PROOF_FRESHNESS_ATTEMPTS],
+  ['the tip-read error class', PROOF_FRESHNESS_ERROR_CLASSES],
+  ['the stale-proof stop reason', STALE_PROOF_REASONS],
+  ['the stale-proof gate phase', STALE_PROOF_PHASES],
+  ['the stale-proof re-executions', STALE_PROOF_REEXECUTIONS],
+  ['the stale-proof prove pace', STALE_PROOF_PACES],
   ['which check refused it', PROPOSAL_GUARDS],
   ['which security change failed', SECURITY_CHANGE_ACTIONS],
   ['two fixed events', DIAGNOSTIC_LOG_EVENTS],

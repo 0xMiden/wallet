@@ -14,9 +14,17 @@ afterEach(() => {
   delete window.sidebarHomeRequest;
   delete window.sidebarHomeReady;
   delete window.sidebarWarmStrips;
+  delete window.sidebarWarmLogos;
   globalThis.chrome = savedChrome;
   document.body.replaceChildren();
 });
+
+const warmLogos = {
+  mtst1aaa: {
+    uri: 'https://raw.githubusercontent.com/0xMiden/token-list/main/logos/mtst1aaa/logo.png',
+    dataUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUg=='
+  }
+};
 
 it.each(['worker invalidation', 'a hash change'])(
   'releases the cache reader when %s removes cached Home',
@@ -41,7 +49,8 @@ it.each(['worker invalidation', 'a hash change'])(
       port,
       model: {
         ...model,
-        strips: { perps: { totalExposureUsd: 4.65, positionCount: 0, totalUnrealizedPnl: 0 } }
+        strips: { perps: { totalExposureUsd: 4.65, positionCount: 0, totalUnrealizedPnl: 0 } },
+        logos: warmLogos
       }
     });
     await jest.isolateModulesAsync(async () => {
@@ -51,16 +60,25 @@ it.each(['worker invalidation', 'a hash change'])(
 
     expect(document.querySelector('[data-sidebar-cached-home]')?.textContent).toBe('Settled Home');
     expect(window.sidebarWarmStrips?.strips.perps?.totalExposureUsd).toBe(4.65);
+    expect(window.sidebarWarmLogos?.logos).toEqual(warmLogos);
     expect(root.hidden).toBe(true);
     expect(disconnect).not.toHaveBeenCalled();
 
-    if (cause === 'worker invalidation') receive(null);
-    else window.dispatchEvent(new Event('hashchange'));
+    const clearedListener = jest.fn();
+    window.addEventListener('sidebar-warm-logos-cleared', clearedListener);
+    try {
+      if (cause === 'worker invalidation') receive(null);
+      else window.dispatchEvent(new Event('hashchange'));
 
+      expect(clearedListener).toHaveBeenCalledTimes(1);
+    } finally {
+      window.removeEventListener('sidebar-warm-logos-cleared', clearedListener);
+    }
     expect(document.querySelector('[data-sidebar-cached-home]')).toBeNull();
     expect(root.hidden).toBe(false);
     expect(disconnect).toHaveBeenCalledTimes(1);
     expect(window.sidebarWarmStrips).toBeUndefined();
+    expect(window.sidebarWarmLogos).toBeUndefined();
   }
 );
 
@@ -81,7 +99,8 @@ it('preserves warm strips across normal cached-to-live handoff', async () => {
     port,
     model: {
       ...model,
-      strips: { perps: { totalExposureUsd: 4.65, positionCount: 0, totalUnrealizedPnl: 0 } }
+      strips: { perps: { totalExposureUsd: 4.65, positionCount: 0, totalUnrealizedPnl: 0 } },
+      logos: warmLogos
     }
   });
   await jest.isolateModulesAsync(async () => {
@@ -98,6 +117,7 @@ it('preserves warm strips across normal cached-to-live handoff', async () => {
 
   expect(document.querySelector('[data-sidebar-cached-home]')).toBeNull();
   expect(window.sidebarWarmStrips?.strips.perps?.totalExposureUsd).toBe(4.65);
+  expect(window.sidebarWarmLogos?.logos).toEqual(warmLogos);
 });
 
 it.each(['worker invalidation', 'port disconnect'])(
@@ -117,11 +137,20 @@ it.each(['worker invalidation', 'port disconnect'])(
       onDisconnect: { addListener: (listener: typeof receiveDisconnect) => (receiveDisconnect = listener) },
       onMessage: { addListener: (listener: typeof receiveMessage) => (receiveMessage = listener) }
     } as unknown as chrome.runtime.Port;
+    window.sidebarWarmStrips = {
+      accountId: 'account-one',
+      strips: { perps: { totalExposureUsd: 1, positionCount: 0, totalUnrealizedPnl: 0 } }
+    };
+    window.sidebarWarmLogos = {
+      accountId: 'account-one',
+      logos: warmLogos
+    };
     window.sidebarHomeRequest = Promise.resolve({
       port,
       model: {
         ...model,
-        strips: { perps: { totalExposureUsd: 4.65, positionCount: 0, totalUnrealizedPnl: 0 } }
+        strips: { perps: { totalExposureUsd: 4.65, positionCount: 0, totalUnrealizedPnl: 0 } },
+        logos: warmLogos
       }
     });
 
@@ -142,6 +171,7 @@ it.each(['worker invalidation', 'port disconnect'])(
 
       expect(document.querySelector('[data-sidebar-cached-home]')).toBeNull();
       expect(window.sidebarWarmStrips).toBeUndefined();
+      expect(window.sidebarWarmLogos).toBeUndefined();
       expect(disconnect).toHaveBeenCalledTimes(1);
     } finally {
       if (savedReadyState) Object.defineProperty(document, 'readyState', savedReadyState);
@@ -297,7 +327,7 @@ it('absorbs port.disconnect throws across invalidation, early exits, and paintCa
     delete window.sidebarHomeReady;
   }
 
-  // 4. Preserves original paintCachedHome throw rather than masking it with disconnect error
+  // 4. Preserves original paintCachedHome throw, rolls back warm globals and root.hidden, and ignores disconnect error
   const rootD = document.createElement('div');
   rootD.id = 'root';
   rootD.before = () => {
@@ -310,7 +340,14 @@ it('absorbs port.disconnect throws across invalidation, early exits, and paintCa
     onMessage: { addListener: jest.fn(), removeListener: jest.fn() }
   } as unknown as chrome.runtime.Port;
   const failMarks: string[] = [];
-  window.sidebarHomeRequest = Promise.resolve({ port: portD, model });
+  window.sidebarHomeRequest = Promise.resolve({
+    port: portD,
+    model: {
+      ...model,
+      strips: { perps: { totalExposureUsd: 4.65, positionCount: 0, totalUnrealizedPnl: 0 } },
+      logos: warmLogos
+    }
+  });
   try {
     await jest.isolateModulesAsync(async () => {
       jest.doMock('lib/telemetry/sidebar-startup', () => ({
@@ -321,6 +358,9 @@ it('absorbs port.disconnect throws across invalidation, early exits, and paintCa
     });
     expect(failMarks).toContain('home-cache-read-refused');
     expect(portD.disconnect).toHaveBeenCalledTimes(1);
+    expect(window.sidebarWarmStrips).toBeUndefined();
+    expect(window.sidebarWarmLogos).toBeUndefined();
+    expect(rootD.hidden).toBe(false);
   } finally {
     jest.dontMock('lib/telemetry/sidebar-startup');
   }
