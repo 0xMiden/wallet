@@ -1223,7 +1223,7 @@ export const cancelStaleQueuedTransactions = async (
         dbTx =>
           !dbTx.awaitingRecoverySeed &&
           Object.is(dbTx.initiatedAt, capturedInitiatedAt) &&
-          (dbTx.queuedSeq ?? null) === capturedQueuedSeq &&
+          Object.is(dbTx.queuedSeq ?? null, capturedQueuedSeq) &&
           Math.floor(Date.now() / 1000) - dbTx.initiatedAt > MAX_QUEUED_AGE,
         undefined,
         {

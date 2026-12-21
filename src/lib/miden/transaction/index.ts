@@ -1313,7 +1313,7 @@ function scheduleRequeueWake(
               dbTx => {
                 if (
                   !Object.is(dbTx.initiatedAt, capturedInitiatedAt) ||
-                  (dbTx.queuedSeq ?? null) !== capturedQueuedSeq
+                  !Object.is(dbTx.queuedSeq ?? null, capturedQueuedSeq)
                 ) {
                   return false;
                 }

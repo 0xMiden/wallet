@@ -1985,3 +1985,24 @@ it('prefers a valid live GeneratingTransaction blocker over a corrupt NaN row an
   const persisted = await Repo.transactions.get(waiting.id);
   expect(persisted?.headOfLineType).toBe('tx_other');
 });
+
+it('expires a stale queued row whose queuedSeq is corrupt NaN', async () => {
+  const now = Math.floor(Date.now() / 1000);
+  const corrupt = row({
+    id: 'stale-nan-queued-seq',
+    type: 'send',
+    status: ITransactionStatus.Queued,
+    initiatedAt: now - 90_000,
+    queuedSeq: Number.NaN
+  });
+  await Repo.transactions.put(corrupt);
+  const clock = jest.spyOn(Date, 'now').mockReturnValue(now * 1000);
+  try {
+    await cancelStaleQueuedTransactions();
+    const after = await Repo.transactions.get(corrupt.id);
+    expect(after?.status).toBe(ITransactionStatus.Failed);
+    expect(report).toHaveBeenCalledWith(expect.objectContaining({ reason: 'queued_expired' }));
+  } finally {
+    clock.mockRestore();
+  }
+});
