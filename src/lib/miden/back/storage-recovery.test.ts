@@ -1464,3 +1464,89 @@ it('reports generation_mismatch and account_missing_in_store during capture', as
   await flushAsync();
   expect(mockReportWalletStorageUnavailable).toHaveBeenCalledWith('account_missing_in_store');
 });
+
+describe('fetchPublicAccountStateB64 RpcClient lifetime', () => {
+  beforeEach(() => {
+    jest.useFakeTimers();
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  it('defers rpc.free until a timed-out getAccountDetails resolves and frees the late result', async () => {
+    const lateFree = jest.fn();
+    let resolveLate!: (value: { isPublic: () => boolean; account: () => undefined; free: () => void }) => void;
+    mockGetAccountDetails.mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          resolveLate = resolve;
+        })
+    );
+
+    const outcome = recoveryOps
+      .fetchPublicAccountStateB64('https://node.invalid', accountId, () => {})
+      .catch((error: unknown) => error);
+    await jest.advanceTimersByTimeAsync(15_000);
+    const err = await outcome;
+    expect(err).toBeInstanceOf(Error);
+    expect((err as Error).name).toBe('RpcTimeoutError');
+    expect(mockRpcClientFree).not.toHaveBeenCalled();
+
+    resolveLate({ isPublic: () => true, account: () => undefined, free: lateFree });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(lateFree).toHaveBeenCalledTimes(1);
+    expect(mockRpcClientFree).toHaveBeenCalledTimes(1);
+  });
+
+  it('defers rpc.free on timeout until late non-trap rejection and skips free on late WASM trap', async () => {
+    let rejectLate!: (error: unknown) => void;
+    mockGetAccountDetails.mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          rejectLate = reject;
+        })
+    );
+    const nonTrapOutcome = recoveryOps
+      .fetchPublicAccountStateB64('https://node.invalid', accountId, () => {})
+      .catch((error: unknown) => error);
+    await jest.advanceTimersByTimeAsync(15_000);
+    await nonTrapOutcome;
+    expect(mockRpcClientFree).not.toHaveBeenCalled();
+
+    rejectLate(new Error('network reset'));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(mockRpcClientFree).toHaveBeenCalledTimes(1);
+
+    mockRpcClientFree.mockClear();
+    let rejectTrap!: (error: unknown) => void;
+    mockGetAccountDetails.mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          rejectTrap = reject;
+        })
+    );
+    const trapOutcome = recoveryOps
+      .fetchPublicAccountStateB64('https://node.invalid', accountId, () => {})
+      .catch((error: unknown) => error);
+    await jest.advanceTimersByTimeAsync(15_000);
+    await trapOutcome;
+    rejectTrap(new WebAssembly.RuntimeError('unreachable'));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(mockRpcClientFree).not.toHaveBeenCalled();
+  });
+
+  it('frees rpc synchronously when getAccountDetails throws before returning a promise', async () => {
+    const syncError = new Error('bad account id');
+    mockGetAccountDetails.mockImplementationOnce(() => {
+      throw syncError;
+    });
+    await expect(recoveryOps.fetchPublicAccountStateB64('https://node.invalid', accountId, () => {})).rejects.toBe(
+      syncError
+    );
+    expect(mockRpcClientFree).toHaveBeenCalledTimes(1);
+  });
+});

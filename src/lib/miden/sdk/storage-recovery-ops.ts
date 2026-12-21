@@ -144,17 +144,27 @@ export async function fetchPublicAccountStateB64(
   if (!expectedRpcUrl || getEffectiveRpcUrl() !== expectedRpcUrl) throw new WalletStorageUnavailableError();
   assertLive();
   const rpc = new RpcClient(new Endpoint(expectedRpcUrl));
+  let request: ReturnType<RpcClient['getAccountDetails']> | undefined;
+  let requestSettled = false;
   let fetched: Awaited<ReturnType<RpcClient['getAccountDetails']>> | undefined;
   let account: Account | undefined;
   let primaryError: unknown;
+  let wasmTrapped = false;
   try {
     fetched = await withRpcTimeout(
-      () => rpc.getAccountDetails(walletAccountIdToSdk(accountId)),
+      () => {
+        try {
+          request = rpc.getAccountDetails(walletAccountIdToSdk(accountId));
+        } catch (error) {
+          if (isWasmTrap(error)) wasmTrapped = true;
+          throw error;
+        }
+        return request;
+      },
       'recoveryPublicAccount',
-      {
-        retries: 0
-      }
+      { retries: 0 }
     );
+    requestSettled = true;
     if (getEffectiveRpcUrl() !== expectedRpcUrl) throw new WalletStorageUnavailableError();
     assertLive();
     if (!fetched.isPublic()) throw new WalletStorageUnavailableError();
@@ -163,9 +173,32 @@ export async function fetchPublicAccountStateB64(
     return u8ToB64(account.serialize());
   } catch (error) {
     primaryError = error;
+    if (isWasmTrap(error)) wasmTrapped = true;
     throw error;
   } finally {
-    freeHandles([account, fetched, rpc], primaryError);
+    if (request && !requestSettled) {
+      freeHandles([account, fetched], primaryError);
+      void request.then(
+        lateResult => {
+          if (wasmTrapped) return;
+          try {
+            freeHandles([lateResult !== fetched ? lateResult : undefined, rpc], primaryError);
+          } catch {
+            // Ignore cleanup errors on late-settling WASM handles.
+          }
+        },
+        lateError => {
+          if (wasmTrapped || isWasmTrap(lateError)) return;
+          try {
+            freeHandles([rpc], primaryError);
+          } catch {
+            // Ignore cleanup errors on late-settling WASM handles.
+          }
+        }
+      );
+    } else {
+      freeHandles([account, fetched, rpc], primaryError);
+    }
   }
 }
 
