@@ -1,4 +1,4 @@
-import type { ITransactionStage } from 'lib/miden/db/types';
+import { TRANSACTION_STAGES, type ITransactionStage } from 'lib/miden/db/types';
 
 import { ownDiagnosticData } from './closed-root-diagnostics';
 
@@ -53,32 +53,15 @@ const REAP_STAGE_RANK: Record<ITransactionStage, number> = {
   executing: 6,
   proving: 7,
   submitting: 8,
-  confirming: 9,
-  delivering: 10,
-  'registering-guardian': 11,
-  'guardian-syncing': 12,
-  'guardian-synced': 13,
+  'guardian-syncing': 9,
+  'guardian-synced': 10,
+  confirming: 11,
+  delivering: 12,
+  'registering-guardian': 13,
   complete: 14
 };
 
-export const REAP_FURTHEST_STAGES = [
-  'none',
-  'syncing',
-  'creating-proposal',
-  'signing-locally',
-  'signing-proposal',
-  'sending',
-  'executing',
-  'proving',
-  'submitting',
-  'confirming',
-  'delivering',
-  'registering-guardian',
-  'guardian-syncing',
-  'guardian-synced',
-  'complete',
-  'unavailable'
-] as const;
+export const REAP_FURTHEST_STAGES = ['none', ...TRANSACTION_STAGES, 'unavailable'] as const;
 export type ReapFurthestStage = (typeof REAP_FURTHEST_STAGES)[number];
 
 export function classifyReapFurthestStage(stageTimestamps: unknown): ReapFurthestStage {
@@ -89,11 +72,11 @@ export function classifyReapFurthestStage(stageTimestamps: unknown): ReapFurthes
     let bestStage: ITransactionStage | undefined;
     let bestRank = 0;
     for (const key of Reflect.ownKeys(stageTimestamps)) {
-      if (typeof key !== 'string' || !Object.prototype.hasOwnProperty.call(REAP_STAGE_RANK, key)) return 'unavailable';
-      const value = ownDiagnosticData(stageTimestamps, key);
+      const stage = TRANSACTION_STAGES.find(item => item === key);
+      if (stage === undefined) return 'unavailable';
+      const value = ownDiagnosticData(stageTimestamps, stage);
       if (value === undefined) continue;
       if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) return 'unavailable';
-      const stage = key as ITransactionStage;
       const rank = REAP_STAGE_RANK[stage];
       if (rank > bestRank) {
         bestRank = rank;

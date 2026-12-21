@@ -1,4 +1,7 @@
+import { TRANSACTION_STAGES } from 'lib/miden/db/types';
+
 import {
+  REAP_FURTHEST_STAGES,
   classifyReapAgeBucket,
   classifyReapFurthestStage,
   classifyReapGuardianCandidate,
@@ -83,6 +86,15 @@ it('classifies furthest stamped stage without invoking getters', () => {
     })
   ).toBe('proving');
   expect(classifyReapFurthestStage({ submitting: 50, 'guardian-syncing': 60, complete: 70 })).toBe('complete');
+  expect(classifyReapFurthestStage({ 'guardian-syncing': 10, confirming: 20 })).toBe('confirming');
+  expect(
+    classifyReapFurthestStage({ 'guardian-syncing': 10, 'guardian-synced': 20, confirming: 30, delivering: 40 })
+  ).toBe('delivering');
+  expect(classifyReapFurthestStage({ 'guardian-synced': 10, confirming: 20 })).toBe('confirming');
+  expect(classifyReapFurthestStage({ confirming: 10, 'registering-guardian': 20 })).toBe('registering-guardian');
+  expect(classifyReapFurthestStage({ 'guardian-syncing': 10, 'guardian-synced': 20 })).toBe('guardian-synced');
+  expect(classifyReapFurthestStage({ toString: 10 })).toBe('unavailable');
+  expect(REAP_FURTHEST_STAGES).toEqual(['none', ...TRANSACTION_STAGES, 'unavailable']);
   expect(classifyReapFurthestStage(null)).toBe('unavailable');
   expect(classifyReapFurthestStage([])).toBe('unavailable');
   expect(classifyReapFurthestStage({ syncing: 'bad' })).toBe('unavailable');
