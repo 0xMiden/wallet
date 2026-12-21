@@ -155,10 +155,8 @@ export function createBadgeIssuer(source: BadgeIssuanceSource) {
           );
           // Storage locking can await another context: recheck the *displayed* snapshots and flag state there too.
           const badges = stillEligible.map(candidate => candidate.badge);
-          const ready = () =>
-            current() &&
-            stillEligible.every(reflected) &&
-            (!badges.includes('miniapp-explorer') || isBurnerShieldEnabled());
+          const onlyMiniapp = badges.length === 1 && badges[0] === 'miniapp-explorer';
+          const ready = () => current() && stillEligible.every(reflected) && (!onlyMiniapp || isBurnerShieldEnabled());
           if (ready() && stillEligible.length) {
             const witnesses: Partial<Record<BadgeId, BadgeWitness>> = {};
             const now = Date.now();

@@ -266,3 +266,33 @@ it('persists witnesses before writing BADGE_STORAGE_KEY and aborts without commi
   expect(mockValues.get(BADGE_STORAGE_KEY)).toEqual(['first-send']);
   expect(mockSignalBadgesChanged).not.toHaveBeenCalled();
 });
+
+it('drops miniapp-explorer and its witness from mixed batches when burnerShield turns off before or during signalBadgesChanged', async () => {
+  const witnesses = {
+    'first-send': { transactionIds: ['a'.repeat(64)], verifiedAt: 100 },
+    'miniapp-explorer': { transactionIds: ['b'.repeat(64)], verifiedAt: 100 }
+  };
+  mockBurnerShieldEnabled = false;
+  try {
+    await expect(mergeBadgeAwards(['first-send', 'miniapp-explorer'], () => true, witnesses)).resolves.toBe(true);
+    expect(mockValues.get(BADGE_STORAGE_KEY)).toEqual(['first-send']);
+    expect(mockSignalBadgesChanged).toHaveBeenCalledWith({
+      'first-send': { transactionIds: ['a'.repeat(64)], verifiedAt: 100 }
+    });
+  } finally {
+    mockBurnerShieldEnabled = true;
+  }
+
+  mockValues.clear();
+  mockSignalBadgesChanged.mockClear();
+  mockSignalBadgesChanged.mockImplementationOnce(async () => {
+    mockBurnerShieldEnabled = false;
+    return 'unchanged';
+  });
+  try {
+    await expect(mergeBadgeAwards(['first-send', 'miniapp-explorer'], () => true, witnesses)).resolves.toBe(true);
+    expect(mockValues.get(BADGE_STORAGE_KEY)).toEqual(['first-send']);
+  } finally {
+    mockBurnerShieldEnabled = true;
+  }
+});

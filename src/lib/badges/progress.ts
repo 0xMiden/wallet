@@ -30,27 +30,47 @@ export function hasUnreadBadges(
 // presence entry; isStored applies the vault's own key hashing.
 const walletStillStored = () => isStored('vault_check');
 
+function filterEnabledBadgeAwards(
+  additions: readonly BadgeId[],
+  witnesses?: Partial<Record<BadgeId, BadgeWitness>>
+): { additions: BadgeId[]; witnesses?: Partial<Record<BadgeId, BadgeWitness>> } {
+  if (isBurnerShieldEnabled() || !additions.includes('miniapp-explorer')) {
+    return { additions: [...additions], witnesses };
+  }
+  const filteredAdditions = additions.filter(id => id !== 'miniapp-explorer');
+  if (!witnesses || !('miniapp-explorer' in witnesses)) {
+    return { additions: filteredAdditions, witnesses };
+  }
+  const filteredWitnesses = { ...witnesses };
+  delete filteredWitnesses['miniapp-explorer'];
+  return { additions: filteredAdditions, witnesses: filteredWitnesses };
+}
+
 /** Share the award lock with acknowledgements so another page cannot overwrite a newer seen set. */
 export async function mergeBadgeAwards(
   additions: readonly BadgeId[],
   current: () => boolean,
   witnesses?: Partial<Record<BadgeId, BadgeWitness>>
 ): Promise<boolean> {
-  const hasWitness = hasAnyBadgeWitness(witnesses);
+  const initial = filterEnabledBadgeAwards(additions, witnesses);
+  if (!initial.additions.length) return false;
+  const hasWitness = hasAnyBadgeWitness(initial.witnesses);
   if (hasWitness) {
     if (!current()) return false;
     // Persist Vault witnesses before acquiring BADGE_STORAGE_KEY because refreshBackup takes that turn too.
-    const outcome = await signalBadgesChanged(witnesses);
+    const outcome = await signalBadgesChanged(initial.witnesses);
     if (outcome === null || outcome === 'locked' || outcome === 'failed' || !current()) {
       return false;
     }
   }
   let awardChanged = false;
   const committed = await inStorageTurn(BADGE_STORAGE_KEY, async () => {
+    const allowed = filterEnabledBadgeAwards(initial.additions, initial.witnesses);
+    if (!allowed.additions.length) return false;
     const stored = readEarnedBadges(await fetchFromStorage(BADGE_STORAGE_KEY));
     if (!current()) return false;
-    const merged = readEarnedBadges([...stored, ...additions]);
-    if (merged.length === stored.length && !hasWitness) return true;
+    const merged = readEarnedBadges([...stored, ...allowed.additions]);
+    if (merged.length === stored.length && !hasAnyBadgeWitness(allowed.witnesses)) return true;
     const seen = merged.length !== stored.length ? await fetchFromStorage(BADGE_SEEN_STORAGE_KEY) : undefined;
     if (!(await walletStillStored()) || !current()) return false;
     if (merged.length !== stored.length) {

@@ -194,9 +194,8 @@ export async function backfillWalletBadges(source: BadgeBackfillSource): Promise
   if (!source.isCurrent()) return;
   const { badges: additions, witnesses } = evaluateBadgesFromHistory(rows, source.accounts, wanted, Date.now(), true);
   if (additions.length) {
-    const canCommit = additions.includes('miniapp-explorer')
-      ? () => source.isCurrent() && isBurnerShieldEnabled()
-      : source.isCurrent;
+    const onlyMiniapp = additions.length === 1 && additions[0] === 'miniapp-explorer';
+    const canCommit = onlyMiniapp ? () => source.isCurrent() && isBurnerShieldEnabled() : source.isCurrent;
     if (hasAnyBadgeWitness(witnesses)) {
       await source.mergeAwards(additions, canCommit, witnesses);
     } else {
