@@ -142,6 +142,10 @@ import {
 import { setNativeAssetPublisher } from 'lib/miden-chain/native-asset';
 import { withRpcTimeout } from 'lib/miden-chain/rpc-timeout';
 import { assertOneClickDeadline } from 'lib/one-click/deadline';
+import {
+  classifyKernelProgramDiagnostics,
+  isKernelProgramOffscreenMethod
+} from 'lib/telemetry/kernel-program-diagnostics';
 import { snapshotProofFreshnessUnknown, snapshotStaleProof } from 'lib/telemetry/proof-freshness-diagnostics';
 import { snapshotPurchaseBuild } from 'lib/telemetry/purchase-build-diagnostics';
 import { reportProve, setOperationTransport } from 'lib/telemetry/report-operation';
@@ -1967,6 +1971,10 @@ async function handleCall(msg: OffscreenCallRequest, sendResponse: (r?: unknown)
       errorStaleProof:
         msg?.method === 'guardianPipeline' && errorName === 'StaleProofError' ? snapshotStaleProof(err) : undefined,
       errorPreflightSyncErrorClass: msg?.method === 'syncState' ? classifyPreflightSyncError(err) : undefined,
+      errorKernelProgram:
+        isKernelProgramOffscreenMethod(msg?.method) && errorName === undefined
+          ? classifyKernelProgramDiagnostics(err)
+          : undefined,
       errorTransactionExecution: snapshotTransactionExecution(err),
       // The error CLASS, for the classifications that key off it rather than off
       // a code — today `WasmClientPoisonedError` from this realm's own lock

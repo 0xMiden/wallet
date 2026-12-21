@@ -21,6 +21,7 @@ import {
   withCompletionStep,
   withProposalStep
 } from './crash-diagnostics';
+import { annotateKernelProgram } from './kernel-program-diagnostics';
 import { annotateProofFreshnessUnknown, annotateStaleProof } from './proof-freshness-diagnostics';
 import { annotatePurchaseBuild, snapshotPurchaseBuild } from './purchase-build-diagnostics';
 import { USER_ERROR_SURFACES } from './user-visible-error';
@@ -1340,7 +1341,21 @@ it('keeps proof-freshness diagnostics on the root error only and ignores forged 
     stateConflictKind: 'account_state',
     concurrentActiveTx: 'same_note',
     recentStateConflict: 'same_note',
-    preflightSyncErrorClass: 'network'
+    preflightSyncErrorClass: 'network',
+    kernelProgramSubcause: 'divide_by_zero',
+    kernelProgramEvent: 'none'
   });
   expect(snapshotCrashDiagnostics(forged)).toEqual({});
+});
+
+it('keeps kernel-program diagnostics strictly on the root error', () => {
+  const root = new Error('kernel failed');
+  const diag = {
+    kernelProgramSubcause: 'event_account_delta',
+    kernelProgramEvent: 'account_vault_before_add_asset'
+  } as const;
+  annotateKernelProgram(root, diag);
+  expect(snapshotCrashDiagnostics(root)).toEqual(diag);
+  expect(snapshotCrashDiagnostics(new Error('wrapper', { cause: root }))).not.toHaveProperty('kernelProgramSubcause');
+  expect(snapshotCrashDiagnostics(new Error('wrapper', { cause: root }))).not.toHaveProperty('kernelProgramEvent');
 });

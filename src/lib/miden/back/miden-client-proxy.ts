@@ -74,6 +74,11 @@ import { cacheScope } from 'lib/miden-chain/native-asset';
 import type { BalanceVaultSnapshotDto, SerializedInputNoteDetail } from 'lib/shared/types';
 import { safeOwnDiagnosticData } from 'lib/telemetry/closed-root-diagnostics';
 import {
+  annotateKernelProgram,
+  isKernelProgramOffscreenMethod,
+  validateKernelProgramDiagnostics
+} from 'lib/telemetry/kernel-program-diagnostics';
+import {
   annotateOffscreenDeadline,
   OFFSCREEN_DEADLINE_METHODS,
   type OffscreenDeadlineStage
@@ -574,6 +579,10 @@ function finishOp(op_id: string, resp: OffscreenCallResponse | undefined): void 
               safeOwnDiagnosticData(resp, 'errorPreflightSyncErrorClass')
             );
             if (preflightSyncErrorClass) annotatePreflightSyncError(error, preflightSyncErrorClass);
+          }
+          if (isKernelProgramOffscreenMethod(op.method) && error.name === 'Error') {
+            const kernelProgram = validateKernelProgramDiagnostics(safeOwnDiagnosticData(resp, 'errorKernelProgram'));
+            if (kernelProgram) annotateKernelProgram(error, kernelProgram);
           }
         }
       } catch {

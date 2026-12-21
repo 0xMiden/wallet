@@ -8208,4 +8208,71 @@ describe('actual execution producer through offscreen encoder, proxy, cancellati
       G.__off.clientGetAccount = previousGetAccount;
     }
   });
+
+  it('emits closed errorKernelProgram on write kernel failures and omits it on read, kill, or plain errors', async () => {
+    await loadModule();
+    const request = (method: string, argsB64: string[], op_id: string) => ({
+      target: 'offscreen',
+      type: 'OFFSCREEN_CALL',
+      op_id,
+      method,
+      argsB64,
+      deadline_ms: 1000,
+      endpoints: SW_ENDPOINTS
+    });
+    const kernelError = () =>
+      new Error(
+        "failed to execute transaction: failed to execute transaction kernel program:\n  x error during processing of event 'miden::protocol::auth::request' (ID: 12345)\n  `-> failed to construct transaction summary"
+      );
+    const previousConsume = G.__off.clientConsumeNoteId;
+    const previousGetAccount = G.__off.clientGetAccount;
+    const dispatchAndAwait = (method: string, argsB64: string[], op_id: string) =>
+      new Promise<Record<string, unknown>>(resolve => {
+        capturedListener!(request(method, argsB64, op_id), {}, resp => resolve(resp as Record<string, unknown>));
+      });
+    try {
+      G.__off.clientConsumeNoteId = jest.fn(async () => {
+        throw kernelError();
+      });
+      G.__off.clientGetAccount = jest.fn(async () => {
+        throw kernelError();
+      });
+      const writeReply = await dispatchAndAwait(
+        'consumeNoteId',
+        [encodeArg({ accountId: 'acc', noteId: 'n', noteIds: ['n'] })],
+        'op-consume-kernel'
+      );
+      expect(writeReply).toMatchObject({
+        ok: false,
+        errorKernelProgram: { kernelProgramSubcause: 'event_summary_build', kernelProgramEvent: 'signer_request' }
+      });
+
+      const readReply = await dispatchAndAwait('getAccount', [encodeArg('acc')], 'op-read-kernel');
+      expect(readReply.errorKernelProgram).toBeUndefined();
+
+      G.__off.clientConsumeNoteId = jest.fn(async () => {
+        throw new Error('plain write error');
+      });
+      const plainReply = await dispatchAndAwait(
+        'consumeNoteId',
+        [encodeArg({ accountId: 'acc', noteId: 'n', noteIds: ['n'] })],
+        'op-consume-plain'
+      );
+      expect(plainReply.errorKernelProgram).toBeUndefined();
+
+      const { WasmClientPoisonedError } = await import('lib/miden/sdk/wasm-client-poison');
+      G.__off.clientConsumeNoteId = jest.fn(async () => {
+        throw new WasmClientPoisonedError('watchdog', kernelError());
+      });
+      const killReply = await dispatchAndAwait(
+        'consumeNoteId',
+        [encodeArg({ accountId: 'acc', noteId: 'n', noteIds: ['n'] })],
+        'op-consume-kill'
+      );
+      expect(killReply.errorKernelProgram).toBeUndefined();
+    } finally {
+      G.__off.clientConsumeNoteId = previousConsume;
+      G.__off.clientGetAccount = previousGetAccount;
+    }
+  });
 });

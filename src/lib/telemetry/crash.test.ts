@@ -16,6 +16,7 @@ import {
   stopCrashReporting
 } from './crash';
 import { annotateCrash } from './crash-diagnostics';
+import { annotateKernelProgram } from './kernel-program-diagnostics';
 import { annotateProofFreshnessUnknown, annotateStaleProof } from './proof-freshness-diagnostics';
 import { observeProposalCreateRejection } from './proposal-create-diagnostics';
 import { annotatePurchaseBuild } from './purchase-build-diagnostics';
@@ -1608,4 +1609,59 @@ it('emits closed state-conflict, preflight-sync, and tx_guardian subtype fields 
     })
   });
   expect(JSON.stringify(syncEvent)).not.toContain('forged-');
+});
+
+it('emits only closed kernelProgramSubcause and kernelProgramEvent diagnostics and redacts raw text at the wire boundary', async () => {
+  initCrashReporting();
+  const rawSecret = '0x' + 'cd'.repeat(32);
+  reportTransactionFailure({
+    type: 'execute',
+    stage: 'sending',
+    error: new Error(
+      `Offscreen call 'guardianPipeline' failed: failed to execute transaction: transaction execution failed: failed to execute transaction kernel program:\n  x assertion failed with error message: leaked ${rawSecret} from ${ADDRESS}`
+    )
+  });
+  await flushMicrotasks();
+  expect(captured).toHaveLength(1);
+
+  const kernelEvent: Record<string, unknown> = {
+    exception: { values: [{ type: (captured[0] as Error).name, value: (captured[0] as Error).message }] },
+    extra: {
+      walletDiagnostics: {
+        kernelProgramSubcause: `forged-${rawSecret}`,
+        kernelProgramEvent: `forged-${ADDRESS}`
+      }
+    }
+  };
+  scrubEvent(kernelEvent, { originalException: captured[0] });
+  expect(kernelEvent.extra).toEqual({
+    walletDiagnostics: expect.objectContaining({
+      kernelProgramSubcause: 'assertion_with_message',
+      kernelProgramEvent: 'none'
+    })
+  });
+  const wire = JSON.stringify(kernelEvent);
+  expect(wire).not.toContain(rawSecret);
+  expect(wire).not.toContain(ADDRESS);
+  expect(wire).not.toContain('forged-');
+
+  const annotated = new Error('failed to execute transaction: failed to execute transaction kernel program: unknown');
+  annotateKernelProgram(annotated, {
+    kernelProgramSubcause: 'event_note_storage',
+    kernelProgramEvent: 'note_before_created'
+  });
+  reportTransactionFailure({ type: 'consume', stage: 'sending', error: annotated });
+  await flushMicrotasks();
+  expect(captured).toHaveLength(2);
+  const annotatedEvent: Record<string, unknown> = {
+    exception: { values: [{ type: (captured[1] as Error).name, value: (captured[1] as Error).message }] },
+    extra: { walletDiagnostics: {} }
+  };
+  scrubEvent(annotatedEvent, { originalException: captured[1] });
+  expect(annotatedEvent.extra).toEqual({
+    walletDiagnostics: expect.objectContaining({
+      kernelProgramSubcause: 'event_note_storage',
+      kernelProgramEvent: 'note_before_created'
+    })
+  });
 });
