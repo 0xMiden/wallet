@@ -55,6 +55,7 @@ import type {
 import type { PswapLineageDto } from 'lib/miden/sdk/pswap-lineage';
 import { reducePswapLineage } from 'lib/miden/sdk/pswap-lineage';
 import { markErrorBeforeSubmit, markLockEvictedError } from 'lib/miden/sdk/sdk-error-code';
+import { observeVaultShortfallInHold } from 'lib/miden/sdk/vault-shortfall-observer';
 import {
   WasmClientPoisonedError,
   isWasmClientPoisonReason,
@@ -70,7 +71,7 @@ import {
 import { readSwapFeeContext, type SwapFeeContext } from 'lib/miden/swap/fee-context';
 import { tagLockedSignReason } from 'lib/miden/transaction/sign-callback';
 import { getEffectiveRpcUrl, getEndpointState, whenEndpointOverridesLoaded } from 'lib/miden-chain/effective-endpoints';
-import { cacheScope } from 'lib/miden-chain/native-asset';
+import { cacheScope, getNativeAssetIdSync, getVerificationBaseFeeSync } from 'lib/miden-chain/native-asset';
 import type { BalanceVaultSnapshotDto, SerializedInputNoteDetail } from 'lib/shared/types';
 import { safeOwnDiagnosticData } from 'lib/telemetry/closed-root-diagnostics';
 import {
@@ -878,6 +879,14 @@ async function dispatchOp(
       argsB64,
       deadline_ms: deadlineMs,
       endpoints: getEndpointState(),
+      ...(isVaultShortfallOffscreenMethod(method)
+        ? {
+            feeConfig: {
+              nativeAssetId: getNativeAssetIdSync(),
+              verificationBaseFee: getVerificationBaseFeeSync()
+            }
+          }
+        : {}),
       ...(submitGated ? { submitGated: true } : {})
     };
     // Settle both rejected promises and synchronous messaging errors through the registered op.
@@ -2117,7 +2126,21 @@ export const midenClientProxy = {
   ): Promise<TransactionResult> {
     if (!USE_OFFSCREEN_CLIENT || !isOffscreenAvailable()) {
       return withWasmClientLock(async hold =>
-        withHoldSigner(hold, signCallback, async () => (await getMidenClient()).consumeNoteId(transaction, onStage))
+        withHoldSigner(hold, signCallback, async () => {
+          const client = await getMidenClient();
+          try {
+            return await client.consumeNoteId(transaction, onStage);
+          } catch (error) {
+            const count = transaction.noteIds?.length > 0 ? transaction.noteIds.length : transaction.noteId ? 1 : 0;
+            await observeVaultShortfallInHold({
+              error,
+              hold,
+              readAccount: () => client.client.accounts.get(transaction.accountId),
+              consumeNoteCount: count === 1 ? 'one' : count > 1 ? 'multiple' : 'unavailable'
+            });
+            throw error;
+          }
+        })
       );
     }
     const dto: OffscreenConsumeDto = {
@@ -2167,7 +2190,21 @@ export const midenClientProxy = {
   ): Promise<TransactionResult> {
     if (!USE_OFFSCREEN_CLIENT || !isOffscreenAvailable()) {
       return withWasmClientLock(async hold =>
-        withHoldSigner(hold, signCallback, async () => (await getMidenClient()).sendTransaction(transaction, onStage))
+        withHoldSigner(hold, signCallback, async () => {
+          const client = await getMidenClient();
+          try {
+            return await client.sendTransaction(transaction, onStage);
+          } catch (error) {
+            await observeVaultShortfallInHold({
+              error,
+              hold,
+              readAccount: () => client.client.accounts.get(transaction.accountId),
+              outgoing: { faucetId: transaction.faucetId, amount: transaction.amount },
+              consumeNoteCount: 'not_applicable'
+            });
+            throw error;
+          }
+        })
       );
     }
     const dto: OffscreenSendDto = {
@@ -2216,9 +2253,24 @@ export const midenClientProxy = {
     const feeContext = await readSwapFeeContext(transaction.extraInputs.balanceScope);
     if (!USE_OFFSCREEN_CLIENT || !isOffscreenAvailable()) {
       return withWasmClientLock(async hold =>
-        withHoldSigner(hold, signCallback, async () =>
-          (await getMidenClient()).swapTransaction(transaction, onStage, feeContext)
-        )
+        withHoldSigner(hold, signCallback, async () => {
+          const client = await getMidenClient();
+          try {
+            return await client.swapTransaction(transaction, onStage, feeContext);
+          } catch (error) {
+            const baseFee = Number(feeContext.baseFee);
+            await observeVaultShortfallInHold({
+              error,
+              hold,
+              readAccount: () => client.client.accounts.get(transaction.accountId),
+              outgoing: { faucetId: transaction.faucetId, amount: transaction.amount },
+              nativeAssetId: feeContext.nativeAssetId,
+              verificationBaseFee: Number.isSafeInteger(baseFee) ? baseFee : null,
+              consumeNoteCount: 'not_applicable'
+            });
+            throw error;
+          }
+        })
       );
     }
     const dto: OffscreenSwapDto = {
@@ -2267,9 +2319,20 @@ export const midenClientProxy = {
       : onStage;
     if (!USE_OFFSCREEN_CLIENT || !isOffscreenAvailable()) {
       return withWasmClientLock(async hold =>
-        withHoldSigner(hold, signCallback, async () =>
-          (await getMidenClient()).newTransaction(accountId, requestBytes, delegateTransaction, guardedStage)
-        )
+        withHoldSigner(hold, signCallback, async () => {
+          const client = await getMidenClient();
+          try {
+            return await client.newTransaction(accountId, requestBytes, delegateTransaction, guardedStage);
+          } catch (error) {
+            await observeVaultShortfallInHold({
+              error,
+              hold,
+              readAccount: () => client.client.accounts.get(accountId),
+              consumeNoteCount: 'unavailable'
+            });
+            throw error;
+          }
+        })
       );
     }
     return dispatchOffscreenWrite(

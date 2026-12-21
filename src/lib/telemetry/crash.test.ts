@@ -1652,8 +1652,17 @@ it('retains vault-shortfall diagnostics on wording-only, identity-only, bare-cod
     error: staleReasonConsume
   });
 
+  reportTransactionFailure({
+    type: 'consume',
+    stage: 'creating-proposal',
+    entryPoint: 'claim',
+    feeAdmission: 'balance_unknown',
+    feeBalanceUnknownReason: 'lock_busy',
+    error: 'assertion failed with error code: 644413868907058392'
+  });
+
   await flushMicrotasks();
-  expect(captured).toHaveLength(5);
+  expect(captured).toHaveLength(6);
 
   const scrub = (err: Error) => {
     const ev: Record<string, unknown> = {
@@ -1688,4 +1697,10 @@ it('retains vault-shortfall diagnostics on wording-only, identity-only, bare-cod
     consumeNoteCount: 'unavailable'
   });
   expect(scrub(captured[4] as Error)).not.toHaveProperty('vaultBalanceState');
+  expect(scrub(captured[5] as Error)).toMatchObject({
+    vaultShortfallKind: 'unavailable',
+    vaultBalanceState: 'lock_busy',
+    hasPendingSend: 'unavailable',
+    consumeNoteCount: 'unavailable'
+  });
 });

@@ -180,6 +180,11 @@ export const OFFSCREEN_PROVE_MARKER = 'OFFSCREEN_PROVE_MARKER' as const;
  * `submitGated` says the SW registered a submit gate for the op, which a
  * single-key write then asks for its 'submitting' stamp (#1081).
  */
+export interface OffscreenFeeConfig {
+  nativeAssetId: string | null;
+  verificationBaseFee: number | null;
+}
+
 export interface OffscreenCallRequest {
   target: typeof OFFSCREEN_TARGET;
   type: typeof OFFSCREEN_CALL;
@@ -188,6 +193,7 @@ export interface OffscreenCallRequest {
   argsB64: string[];
   deadline_ms: number | null;
   endpoints: EndpointState;
+  feeConfig?: OffscreenFeeConfig;
   submitGated?: true;
 }
 
@@ -240,6 +246,7 @@ export const VAULT_SHORTFALL_OFFSCREEN_METHODS = [
   'consumeNoteId',
   'sendTransaction',
   'swapTransaction',
+  'newTransaction',
   'guardianPipeline'
 ] as const;
 

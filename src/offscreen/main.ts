@@ -65,6 +65,7 @@ import {
   decodeArg,
   errorNameOf,
   type OffscreenCallRequest,
+  type OffscreenFeeConfig,
   type OffscreenSendDto,
   type OffscreenConnectivityEvent,
   type OffscreenOpStarted,
@@ -143,6 +144,7 @@ import {
 import { setNativeAssetPublisher } from 'lib/miden-chain/native-asset';
 import { withRpcTimeout } from 'lib/miden-chain/rpc-timeout';
 import { assertOneClickDeadline } from 'lib/one-click/deadline';
+import { safeOwnDiagnosticData } from 'lib/telemetry/closed-root-diagnostics';
 import { snapshotProofFreshnessUnknown, snapshotStaleProof } from 'lib/telemetry/proof-freshness-diagnostics';
 import { snapshotPurchaseBuild } from 'lib/telemetry/purchase-build-diagnostics';
 import { reportProve, setOperationTransport } from 'lib/telemetry/report-operation';
@@ -638,6 +640,8 @@ type DispatchContext = {
   readonly hold: WasmLockHold;
   /** Whether the service worker registered a submit gate for the op; see `leafStageStamp`. */
   readonly submitGated: boolean;
+  /** Optional fee-config snapshot sent by the SW for vault-shortfall classification in this storage-less realm. */
+  readonly feeConfig?: OffscreenFeeConfig;
   /** Set by `handleCall` when the dispatch settles; see `postStageEvent`. */
   settled: boolean;
   /** Set by `handleCall` catch before `sendResponse` so abandoned dispatches cannot open or retract gates after reply. */
@@ -698,6 +702,20 @@ function serializeLandedResult(context: DispatchContext, result: { serialize(): 
   }
 }
 
+function validateOffscreenFeeConfig(value: unknown): OffscreenFeeConfig | undefined {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined;
+  const proto = Object.getPrototypeOf(value);
+  if (proto !== Object.prototype && proto !== null) return undefined;
+  const nativeAssetId = safeOwnDiagnosticData(value, 'nativeAssetId');
+  const verificationBaseFee = safeOwnDiagnosticData(value, 'verificationBaseFee');
+  const validNative = nativeAssetId === null || (typeof nativeAssetId === 'string' && nativeAssetId.length > 0);
+  const validBaseFee =
+    verificationBaseFee === null ||
+    (typeof verificationBaseFee === 'number' && Number.isFinite(verificationBaseFee) && verificationBaseFee > 0);
+  if (!validNative || !validBaseFee) return undefined;
+  return { nativeAssetId, verificationBaseFee };
+}
+
 async function observeOffscreenVaultShortfall(
   error: unknown,
   context: DispatchContext,
@@ -714,7 +732,9 @@ async function observeOffscreenVaultShortfall(
     error,
     hold: context.hold,
     readAccount: () => client.client.accounts.get(accountId),
-    ...options
+    ...options,
+    nativeAssetId: options?.nativeAssetId ?? context.feeConfig?.nativeAssetId,
+    verificationBaseFee: options?.verificationBaseFee ?? context.feeConfig?.verificationBaseFee
   });
 }
 
@@ -1193,12 +1213,20 @@ const DISPATCH: Record<string, DispatchFn> = {
     delegateTransaction?: boolean,
     submitGateRequired = false
   ) => {
-    const result = await client.newTransaction(
-      accountId,
-      requestBytes,
-      delegateTransaction ?? undefined,
-      leafStageStamp(context, submitGateRequired || context.submitGated)
-    );
+    let result;
+    try {
+      result = await client.newTransaction(
+        accountId,
+        requestBytes,
+        delegateTransaction ?? undefined,
+        leafStageStamp(context, submitGateRequired || context.submitGated)
+      );
+    } catch (error) {
+      await observeOffscreenVaultShortfall(error, context, client, accountId, {
+        consumeNoteCount: 'unavailable'
+      });
+      throw error;
+    }
     // Deliberately NO hold re-check (#788): `newTransaction` stages
     // execute → prove → submit internally, but by the time it RETURNS it has
     // submitted and applied — its pre-submit seams live inside
@@ -1902,6 +1930,9 @@ async function handleCall(msg: OffscreenCallRequest, sendResponse: (r?: unknown)
         op_id: msg.op_id,
         hold,
         submitGated: msg.submitGated === true,
+        feeConfig: isVaultShortfallOffscreenMethod(msg.method)
+          ? validateOffscreenFeeConfig(safeOwnDiagnosticData(msg, 'feeConfig'))
+          : undefined,
         settled: false
       };
       activeContext = context;

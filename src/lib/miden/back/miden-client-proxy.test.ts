@@ -78,6 +78,7 @@ jest.mock('lib/miden/sdk/miden-client', () => {
     retireWasmClientForUnheldTrap: (...a: any[]) => g.__px.retireWasmClientForUnheldTrap(...a)
   };
 });
+jest.mock('../sdk/miden-client', () => jest.requireMock('lib/miden/sdk/miden-client'));
 
 jest.mock('lib/miden/swap/fee-context', () => {
   const g = globalThis as any;
@@ -5960,7 +5961,13 @@ describe('the errorBeforeSubmit tag across the bus (#1081)', () => {
       consumeNoteCount: 'not_applicable'
     };
 
-    for (const method of ['consumeNoteId', 'sendTransaction', 'swapTransaction', 'guardianPipeline'] as const) {
+    for (const method of [
+      'consumeNoteId',
+      'sendTransaction',
+      'swapTransaction',
+      'newTransaction',
+      'guardianPipeline'
+    ] as const) {
       fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => ({
         ok: false,
         op_id: env.op_id,
@@ -5974,6 +5981,32 @@ describe('the errorBeforeSubmit tag across the bus (#1081)', () => {
       fireReady();
       expect(snapshotVaultShortfall(await p)).toEqual(valid);
     }
+
+    // A marker near offset 4075 must survive the "Offscreen call '<method>' failed: " prefix.
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => ({
+      ok: false,
+      op_id: env.op_id,
+      error: `${'x'.repeat(4075)}644413868907058392`,
+      errorVaultShortfall: valid
+    }));
+    const nearLimitPromise = __test
+      .dispatchCritical('guardianPipeline', ['acct', new Uint8Array([1])], null)
+      .promise.catch((e: unknown) => e);
+    await flush();
+    fireReady();
+    expect(snapshotVaultShortfall(await nearLimitPromise)).toEqual(valid);
+
+    // Offscreen vault-shortfall methods forward the SW's feeConfig snapshot on the request envelope.
+    let sentEnvelope: Record<string, unknown> | undefined;
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: Record<string, unknown>) => {
+      sentEnvelope = env;
+      return { ok: false, op_id: env.op_id, error: 'unrelated' };
+    });
+    const envPromise = __test.dispatchCritical('sendTransaction', [{}], null).promise.catch((e: unknown) => e);
+    await flush();
+    fireReady();
+    await envPromise;
+    expect(sentEnvelope).toHaveProperty('feeConfig');
 
     const rejectedCases: Array<{ method: string; build: (op_id: string) => Record<string, unknown> }> = [
       {
@@ -6058,6 +6091,87 @@ describe('the errorBeforeSubmit tag across the bus (#1081)', () => {
       fireReady();
       expect(snapshotVaultShortfall(await p)).toBeUndefined();
     }
+  });
+
+  it('observes vault shortfalls inline on consumeNoteId, sendTransaction, swapTransaction, and newTransaction', async () => {
+    const { midenClientProxy } = await loadProxy(false);
+    const { snapshotVaultShortfall } = await import('lib/telemetry/vault-shortfall-diagnostics');
+    const makeErr = () => new Error('assertion failed with error code: 644413868907058392');
+    const client = {
+      consumeNoteId: jest.fn(async () => {
+        throw makeErr();
+      }),
+      sendTransaction: jest.fn(async () => {
+        throw makeErr();
+      }),
+      swapTransaction: jest.fn(async () => {
+        throw makeErr();
+      }),
+      newTransaction: jest.fn(async () => {
+        throw makeErr();
+      }),
+      client: {
+        accounts: {
+          get: jest.fn(async () => null)
+        }
+      }
+    };
+    G.__px.getMidenClient.mockResolvedValue(client);
+    G.__px.readSwapFeeContext.mockResolvedValueOnce({
+      scope: 'testnet|default',
+      nativeAssetId: 'mtst1native',
+      feeFaucetId: null,
+      baseFee: 100n
+    });
+    const sign = jest.fn(async () => new Uint8Array());
+
+    const consumeErr = await midenClientProxy
+      .consumeNoteId({ accountId: 'acct', noteId: 'n1', noteIds: ['n1', 'n2'] } as never, sign)
+      .catch((e: unknown) => e);
+    expect(snapshotVaultShortfall(consumeErr)).toEqual({
+      vaultShortfallKind: 'unavailable',
+      vaultBalanceState: 'account_missing',
+      hasPendingSend: 'unavailable',
+      consumeNoteCount: 'multiple'
+    });
+
+    const sendErr = await midenClientProxy
+      .sendTransaction({ accountId: 'acct', faucetId: 'mtst1tok', amount: 10n } as never, sign)
+      .catch((e: unknown) => e);
+    expect(snapshotVaultShortfall(sendErr)).toEqual({
+      vaultShortfallKind: 'unavailable',
+      vaultBalanceState: 'account_missing',
+      hasPendingSend: 'unavailable',
+      consumeNoteCount: 'not_applicable'
+    });
+
+    const swapErr = await midenClientProxy
+      .swapTransaction(
+        {
+          accountId: 'acct',
+          faucetId: 'mtst1tok',
+          amount: 10n,
+          extraInputs: { requestedFaucetId: 'mtst1req', requestedAmount: 5n }
+        } as never,
+        sign
+      )
+      .catch((e: unknown) => e);
+    expect(snapshotVaultShortfall(swapErr)).toEqual({
+      vaultShortfallKind: 'unavailable',
+      vaultBalanceState: 'account_missing',
+      hasPendingSend: 'unavailable',
+      consumeNoteCount: 'not_applicable'
+    });
+
+    const newTxErr = await midenClientProxy
+      .newTransaction('acct', new Uint8Array([1]), false, sign)
+      .catch((e: unknown) => e);
+    expect(snapshotVaultShortfall(newTxErr)).toEqual({
+      vaultShortfallKind: 'unavailable',
+      vaultBalanceState: 'account_missing',
+      hasPendingSend: 'unavailable',
+      consumeNoteCount: 'unavailable'
+    });
   });
 
   it('never tags a rebuilt eviction', async () => {

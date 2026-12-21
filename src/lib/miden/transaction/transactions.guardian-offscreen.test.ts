@@ -738,7 +738,9 @@ describe('Guardian name registration routing', () => {
     await generateTransaction(row, signCallback, false, nameProvider);
 
     expect(mockRegisterNameGuard).toHaveBeenCalledWith(row);
-    expect(service.createRebasedCustomProposal).toHaveBeenCalledWith(initialBytes, 'register_name', undefined);
+    expect(service.createRebasedCustomProposal).toHaveBeenCalledWith(initialBytes, 'register_name', undefined, {
+      shortfallTarget: { faucetId: 'faucet', amount: 20_000_000n }
+    });
     expect(service.signAndCreateTransactionRequest).toHaveBeenCalledWith('prop', new Uint8Array(REBASED_BYTES));
     expect(mockCompleteRegisterName).toHaveBeenCalledTimes(1);
     return { row, inline, result };

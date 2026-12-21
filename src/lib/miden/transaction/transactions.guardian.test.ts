@@ -4567,7 +4567,9 @@ describe('generateTransaction - Guardian routing', () => {
 
     expect(mockAssertMidenNameRegistrationLive).toHaveBeenCalledWith(transaction);
     expect(multisigService.createCustomProposal).not.toHaveBeenCalled();
-    expect(multisigService.createRebasedCustomProposal).toHaveBeenCalledWith(requestBytes, 'register_name', undefined);
+    expect(multisigService.createRebasedCustomProposal).toHaveBeenCalledWith(requestBytes, 'register_name', undefined, {
+      shortfallTarget: { faucetId: 'miden', amount: 20_000_000n }
+    });
     expect(multisigService.signAndCreateTransactionRequest).toHaveBeenCalledWith('register-proposal', rebasedBytes);
     const completed = txStore.find(row => row.id === txId);
     expect(completed?.error).toBeUndefined();
@@ -24142,6 +24144,214 @@ describe('Guardian proposal effect check', () => {
       expect(service.signAndCreateTransactionRequest).toHaveBeenCalledWith('prop-register-24', rebasedBytes);
       expect(service.abandonCandidate).not.toHaveBeenCalled();
       expect(row.status).toBe(ITransactionStatus.Completed);
+    });
+  });
+
+  describe('vault shortfall enrichment before cancel', () => {
+    it('classifies hasPendingSend, consumeNoteCount, balance_unknown fallback, and plain-claim fee_asset guards', async () => {
+      const { enrichVaultShortfallBeforeCancel } = jest.requireActual('./index') as typeof import('./index');
+      const { annotateVaultShortfall, snapshotVaultShortfall } = jest.requireActual(
+        'lib/telemetry/vault-shortfall-diagnostics'
+      ) as typeof import('lib/telemetry/vault-shortfall-diagnostics');
+      const nativeAsset = jest.requireMock('lib/miden-chain/native-asset') as {
+        getNativeAssetIdSync: jest.Mock;
+        getVerificationBaseFeeSync: jest.Mock;
+      };
+      const prevNative = nativeAsset.getNativeAssetIdSync.getMockImplementation();
+      const prevFee = nativeAsset.getVerificationBaseFeeSync.getMockImplementation();
+      nativeAsset.getNativeAssetIdSync.mockReturnValue('mtst1native');
+      nativeAsset.getVerificationBaseFeeSync.mockReturnValue(100);
+      try {
+        // 1. Plain non-native consume with below_fee_reserve rewrites stale_or_unknown -> fee_asset;
+        //    queued register-name counts as hasPendingSend = 'yes'.
+        txStore.push({
+          id: 'pending-reg',
+          accountId: 'acct-enrich',
+          type: 'register-name',
+          status: ITransactionStatus.Queued
+        });
+        const plainConsume = {
+          id: 'plain-consume',
+          accountId: 'acct-enrich',
+          type: 'consume',
+          noteId: 'n1',
+          noteIds: ['n1'],
+          consumedNotes: [
+            {
+              id: 'n1',
+              senderAddress: 's',
+              faucetId: 'mtst1token',
+              amount: 5n,
+              carriesMoreAssets: false,
+              feeAssets: [{ faucetId: 'mtst1token', amount: 5n }]
+            }
+          ]
+        };
+        const plainErr = new Error('assertion failed with error code: 644413868907058392');
+        annotateVaultShortfall(plainErr, {
+          vaultShortfallKind: 'stale_or_unknown',
+          vaultBalanceState: 'below_fee_reserve',
+          hasPendingSend: 'unavailable',
+          consumeNoteCount: 'unavailable'
+        });
+        await enrichVaultShortfallBeforeCancel(plainConsume as never, plainErr);
+        expect(snapshotVaultShortfall(plainErr)).toEqual({
+          vaultShortfallKind: 'fee_asset',
+          vaultBalanceState: 'below_fee_reserve',
+          hasPendingSend: 'yes',
+          consumeNoteCount: 'one'
+        });
+
+        // 2. Queued gcPurchase consume row counts as hasPendingSend = 'yes' and is never rewritten to fee_asset.
+        txStore.length = 0;
+        const gcRow = {
+          id: 'gc-consume',
+          accountId: 'acct-enrich',
+          type: 'consume',
+          noteId: 'sale-1',
+          noteIds: ['sale-1'],
+          status: ITransactionStatus.Queued,
+          extraInputs: {
+            gcPurchase: {
+              saleNoteId: 'sale-1',
+              sellerAccountId: 'seller',
+              payFaucetId: 'mtst1usdcx',
+              fillAmount: '50',
+              gcFaucetId: 'mtst1gc',
+              expectedAmount: '100'
+            }
+          },
+          consumedNotes: [
+            {
+              id: 'sale-1',
+              senderAddress: 'seller',
+              faucetId: 'mtst1gc',
+              amount: 100n,
+              carriesMoreAssets: false
+            }
+          ]
+        };
+        txStore.push(gcRow);
+        const gcErr = new Error('assertion failed with error code: 644413868907058392');
+        annotateVaultShortfall(gcErr, {
+          vaultShortfallKind: 'stale_or_unknown',
+          vaultBalanceState: 'below_fee_reserve',
+          hasPendingSend: 'unavailable',
+          consumeNoteCount: 'unavailable'
+        });
+        await enrichVaultShortfallBeforeCancel(gcRow as never, gcErr);
+        expect(snapshotVaultShortfall(gcErr)).toEqual({
+          vaultShortfallKind: 'stale_or_unknown',
+          vaultBalanceState: 'below_fee_reserve',
+          hasPendingSend: 'no',
+          consumeNoteCount: 'one'
+        });
+        const otherErr = new Error('assertion failed with error code: 644413868907058392');
+        await enrichVaultShortfallBeforeCancel(
+          { id: 'other-tx', accountId: 'acct-enrich', type: 'send' } as never,
+          otherErr
+        );
+        expect(snapshotVaultShortfall(otherErr)).toEqual({
+          vaultShortfallKind: 'unavailable',
+          vaultBalanceState: 'unavailable',
+          hasPendingSend: 'yes',
+          consumeNoteCount: 'not_applicable'
+        });
+
+        // 3. Empty feeAssets: [] stays stale_or_unknown (no vacuous every()/some() promotion).
+        const emptyAssetsRow = {
+          id: 'empty-assets',
+          accountId: 'acct-enrich',
+          type: 'consume',
+          noteId: 'n1',
+          noteIds: ['n1', 'n2'],
+          consumedNotes: [
+            {
+              id: 'n1',
+              senderAddress: 's',
+              faucetId: 'mtst1token',
+              carriesMoreAssets: false,
+              feeAssets: []
+            },
+            {
+              id: 'n2',
+              senderAddress: 's',
+              faucetId: 'mtst1token',
+              carriesMoreAssets: false,
+              feeAssets: []
+            }
+          ]
+        };
+        const emptyErr = new Error('assertion failed with error code: 644413868907058392');
+        annotateVaultShortfall(emptyErr, {
+          vaultShortfallKind: 'stale_or_unknown',
+          vaultBalanceState: 'no_native_slot',
+          hasPendingSend: 'unavailable',
+          consumeNoteCount: 'unavailable'
+        });
+        await enrichVaultShortfallBeforeCancel(emptyAssetsRow as never, emptyErr);
+        expect(snapshotVaultShortfall(emptyErr)).toEqual({
+          vaultShortfallKind: 'stale_or_unknown',
+          vaultBalanceState: 'no_native_slot',
+          hasPendingSend: 'yes',
+          consumeNoteCount: 'multiple'
+        });
+
+        // 4. balance_unknown fallback preserves feeBalanceUnknownReason when vault observation is unavailable;
+        //    dapp entryPoint stays stale_or_unknown.
+        const unknownErr = new Error('assertion failed with error code: 644413868907058392');
+        await enrichVaultShortfallBeforeCancel(
+          {
+            id: 'unknown-consume',
+            accountId: 'acct-enrich',
+            type: 'consume',
+            noteId: 'n1',
+            noteIds: ['n1'],
+            feeAdmission: 'balance_unknown',
+            feeBalanceUnknownReason: 'sync_fused'
+          } as never,
+          unknownErr
+        );
+        expect(snapshotVaultShortfall(unknownErr)).toEqual({
+          vaultShortfallKind: 'unavailable',
+          vaultBalanceState: 'sync_fused',
+          hasPendingSend: 'yes',
+          consumeNoteCount: 'one'
+        });
+
+        const dappErr = new Error('assertion failed with error code: 644413868907058392');
+        annotateVaultShortfall(dappErr, {
+          vaultShortfallKind: 'stale_or_unknown',
+          vaultBalanceState: 'below_fee_reserve',
+          hasPendingSend: 'unavailable',
+          consumeNoteCount: 'unavailable'
+        });
+        await enrichVaultShortfallBeforeCancel(
+          {
+            id: 'dapp-consume',
+            accountId: 'acct-enrich',
+            type: 'consume',
+            consumeEntryPoint: 'dapp',
+            noteId: 'n1',
+            noteIds: ['n1'],
+            consumedNotes: [
+              {
+                id: 'n1',
+                senderAddress: 's',
+                faucetId: 'mtst1token',
+                amount: 5n,
+                carriesMoreAssets: false,
+                feeAssets: [{ faucetId: 'mtst1token', amount: 5n }]
+              }
+            ]
+          } as never,
+          dappErr
+        );
+        expect(snapshotVaultShortfall(dappErr)?.vaultShortfallKind).toBe('stale_or_unknown');
+      } finally {
+        if (prevNative) nativeAsset.getNativeAssetIdSync.mockImplementation(prevNative);
+        if (prevFee) nativeAsset.getVerificationBaseFeeSync.mockImplementation(prevFee);
+      }
     });
   });
 });

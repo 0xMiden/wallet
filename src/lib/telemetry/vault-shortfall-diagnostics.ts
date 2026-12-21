@@ -55,9 +55,11 @@ const FEE_SHORT_STATES: ReadonlySet<VaultShortfallBalanceState> = new Set([
 ]);
 
 const UNAVAILABLE_STATES: ReadonlySet<VaultShortfallBalanceState> = new Set(VAULT_BALANCE_UNAVAILABLE_REASONS);
+const OFFSCREEN_CALL_ERROR_PREFIX = /^Offscreen call '[a-zA-Z0-9_]{1,64}' failed: /;
 
 export function isVaultShortfallMessage(raw: string, maxLength: number = VAULT_SHORTFALL_TEXT_LIMIT): boolean {
-  const bounded = Number.isFinite(maxLength) ? raw.slice(0, maxLength) : raw;
+  const unprefixed = raw.replace(OFFSCREEN_CALL_ERROR_PREFIX, '');
+  const bounded = Number.isFinite(maxLength) ? unprefixed.slice(0, maxLength) : unprefixed;
   return (
     VAULT_SHORTFALL_MESSAGE.test(bounded) ||
     bounded.includes(VAULT_SHORTFALL_CODE) ||
@@ -66,7 +68,7 @@ export function isVaultShortfallMessage(raw: string, maxLength: number = VAULT_S
 }
 
 export function isVaultShortfallErrorValue(error: unknown): boolean {
-  const message = safeOwnDiagnosticData(error, 'message');
+  const message = typeof error === 'string' ? error : safeOwnDiagnosticData(error, 'message');
   return typeof message === 'string' && isVaultShortfallMessage(message);
 }
 

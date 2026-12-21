@@ -13,16 +13,37 @@ export interface RebasedShortfallTarget {
   readonly amount: bigint;
 }
 
-export const OUTGOING_SPEND_TYPES: ReadonlySet<string> = new Set(['send', 'swap', 'bridged-send', 'earn-deposit']);
+export const OUTGOING_SPEND_TYPES: ReadonlySet<string> = new Set([
+  'send',
+  'swap',
+  'bridged-send',
+  'earn-deposit',
+  'register-name'
+]);
 
-function shortfallTargetOf(transaction: ITransaction): RebasedShortfallTarget | undefined {
+export function shortfallTargetOf(transaction: ITransaction): RebasedShortfallTarget | undefined {
   if (!OUTGOING_SPEND_TYPES.has(transaction.type)) return undefined;
   try {
-    return typeof transaction.faucetId === 'string' &&
-      transaction.faucetId.length > 0 &&
-      transaction.amount !== undefined
-      ? { faucetId: transaction.faucetId, amount: BigInt(transaction.amount) }
-      : undefined;
+    if (
+      typeof transaction.faucetId !== 'string' ||
+      transaction.faucetId.length === 0 ||
+      transaction.amount === undefined
+    ) {
+      return undefined;
+    }
+    let amount = BigInt(transaction.amount);
+    if (transaction.type === 'send') {
+      const claimPacket = transaction.extraInputs?.claimPacket;
+      if (claimPacket?.feeDustPerSlot && claimPacket.feeDustFaucetId) {
+        const dustTotal = BigInt(claimPacket.feeDustPerSlot) * BigInt(claimPacket.slotCount);
+        if (dustTotal > 0n) {
+          // A cross-faucet fee-dust outflow cannot be represented by a single outgoing target.
+          if (claimPacket.feeDustFaucetId !== transaction.faucetId) return undefined;
+          amount += dustTotal;
+        }
+      }
+    }
+    return { faucetId: transaction.faucetId, amount };
   } catch {
     return undefined;
   }

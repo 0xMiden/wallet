@@ -2923,6 +2923,28 @@ describe('offscreen/main — OFFSCREEN_CALL dispatch (issue #260)', () => {
       errorVaultShortfall: { ...expected, consumeNoteCount: 'unavailable' }
     });
 
+    // Cold offscreen sync caches (returning null in this file's mock) fall back to the SW-supplied feeConfig on the envelope.
+    G.__off.clientNewTransaction.mockRejectedValueOnce(
+      new Error('assertion failed with error code: 644413868907058392')
+    );
+    const newTxResponse = jest.fn();
+    capturedListener!(
+      callReq({
+        op_id: 'vault-shortfall-newtx-op',
+        method: 'newTransaction',
+        feeConfig: { nativeAssetId: 'mtst1qfee', verificationBaseFee: 7 },
+        argsB64: [encodeArg('mtst1sender'), encodeArg(new Uint8Array([1])), encodeArg(false)]
+      }),
+      {},
+      newTxResponse
+    );
+    await flush();
+    expect(newTxResponse.mock.calls[0]?.[0]).toMatchObject({
+      ok: false,
+      op_id: 'vault-shortfall-newtx-op',
+      errorVaultShortfall: { ...expected, consumeNoteCount: 'unavailable' }
+    });
+
     const nonShortfall = new Error('unrelated send failure');
     annotateVaultShortfall(nonShortfall, expected);
     G.__off.clientSendTransaction.mockRejectedValueOnce(nonShortfall);

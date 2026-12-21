@@ -5,13 +5,16 @@ import { snapshotVaultShortfall, VAULT_SHORTFALL_CODE } from 'lib/telemetry/vaul
 import { getCurrentWasmLockHold, retireWasmClientForCaughtTrap, type WasmLockHold } from './miden-client';
 import { observeVaultShortfallInHold } from './vault-shortfall-observer';
 
+const mockAccountRefToSdk = jest.fn((id: string) => ({ raw: id }));
+const mockGetBech32 = jest.fn((id: unknown) => (typeof id === 'string' ? id : (id as { raw: string }).raw));
+
 jest.mock('lib/miden-chain/native-asset', () => ({
   getNativeAssetIdSync: jest.fn(() => 'mtst1native'),
   getVerificationBaseFeeSync: jest.fn(() => 100)
 }));
 jest.mock('./helpers', () => ({
-  accountRefToSdk: (id: string) => ({ raw: id }),
-  getBech32AddressFromAccountId: (id: unknown) => (typeof id === 'string' ? id : (id as { raw: string }).raw)
+  accountRefToSdk: (id: string) => mockAccountRefToSdk(id),
+  getBech32AddressFromAccountId: (id: unknown) => mockGetBech32(id)
 }));
 jest.mock('./miden-client', () => ({
   getCurrentWasmLockHold: jest.fn(),
@@ -26,6 +29,8 @@ const mockRetire = jest.mocked(retireWasmClientForCaughtTrap);
 beforeEach(() => {
   jest.clearAllMocks();
   mockHold.mockReturnValue(hold);
+  mockAccountRefToSdk.mockImplementation((id: string) => ({ raw: id }));
+  mockGetBech32.mockImplementation((id: unknown) => (typeof id === 'string' ? id : (id as { raw: string }).raw));
   jest.mocked(getNativeAssetIdSync).mockReturnValue('mtst1native');
   jest.mocked(getVerificationBaseFeeSync).mockReturnValue(100);
 });
@@ -120,4 +125,107 @@ it('classifies normalized outgoing assets and ignores non-shortfall errors', asy
     hasPendingSend: 'unavailable',
     consumeNoteCount: 'not_applicable'
   });
+});
+
+it('skips outgoing WASM normalization after eviction or trapped read and retires traps from outgoing normalization', async () => {
+  const evictedErr = new Error(`assertion failed with error code: ${VAULT_SHORTFALL_CODE}`);
+  await observeVaultShortfallInHold({
+    error: evictedErr,
+    hold,
+    readAccount: async () => {
+      mockHold.mockReturnValue(otherHold);
+      return { vault: jest.fn(), free: jest.fn() } as never;
+    },
+    outgoing: { faucetId: 'mtst1token', amount: 10n },
+    consumeNoteCount: 'not_applicable'
+  });
+  expect(mockAccountRefToSdk).not.toHaveBeenCalled();
+  expect(snapshotVaultShortfall(evictedErr)?.vaultBalanceState).toBe('lock_busy');
+
+  mockHold.mockReturnValue(hold);
+  mockRetire.mockClear();
+  const trappedReadErr = new Error(`assertion failed with error code: ${VAULT_SHORTFALL_CODE}`);
+  const readTrap = new WebAssembly.RuntimeError('unreachable');
+  await observeVaultShortfallInHold({
+    error: trappedReadErr,
+    hold,
+    readAccount: async () => {
+      throw readTrap;
+    },
+    outgoing: { faucetId: 'mtst1token', amount: 10n },
+    consumeNoteCount: 'not_applicable'
+  });
+  expect(mockAccountRefToSdk).not.toHaveBeenCalled();
+  expect(mockRetire).toHaveBeenCalledWith(hold, readTrap);
+
+  mockRetire.mockClear();
+  const freeOrder: string[] = [];
+  const accountFree = jest.fn(() => freeOrder.push('account'));
+  const vaultFree = jest.fn(() => freeOrder.push('vault'));
+  const assetFree = jest.fn(() => freeOrder.push('asset'));
+  const faucetFree = jest.fn(() => freeOrder.push('faucet'));
+  const outgoingFree = jest.fn(() => freeOrder.push('outgoing'));
+  const outgoingTrap = new WebAssembly.RuntimeError('memory access out of bounds');
+  mockAccountRefToSdk.mockImplementationOnce(() => {
+    throw outgoingTrap;
+  });
+  const trapOutgoingErr = new Error(`assertion failed with error code: ${VAULT_SHORTFALL_CODE}`);
+  await observeVaultShortfallInHold({
+    error: trapOutgoingErr,
+    hold,
+    readAccount: async () =>
+      ({
+        free: accountFree,
+        vault: () => ({
+          free: vaultFree,
+          fungibleAssets: () => [
+            {
+              free: assetFree,
+              faucetId: () => ({ raw: 'mtst1native', free: faucetFree }),
+              amount: () => BigInt(100 * FEE_RESERVE_MULTIPLE + 1)
+            }
+          ]
+        })
+      }) as never,
+    outgoing: { faucetId: 'mtst1token', amount: 10n },
+    consumeNoteCount: 'not_applicable'
+  });
+  expect(mockRetire).toHaveBeenCalledTimes(1);
+  expect(mockRetire).toHaveBeenCalledWith(hold, outgoingTrap);
+  expect(accountFree).not.toHaveBeenCalled();
+  expect(vaultFree).not.toHaveBeenCalled();
+  expect(assetFree).not.toHaveBeenCalled();
+  expect(faucetFree).not.toHaveBeenCalled();
+  expect(snapshotVaultShortfall(trapOutgoingErr)).toEqual({
+    vaultShortfallKind: 'stale_or_unknown',
+    vaultBalanceState: 'sufficient_reserve',
+    hasPendingSend: 'unavailable',
+    consumeNoteCount: 'not_applicable'
+  });
+
+  mockRetire.mockClear();
+  freeOrder.length = 0;
+  mockAccountRefToSdk.mockImplementationOnce((id: string) => ({ raw: id, free: outgoingFree }));
+  const happyErr = new Error(`assertion failed with error code: ${VAULT_SHORTFALL_CODE}`);
+  await observeVaultShortfallInHold({
+    error: happyErr,
+    hold,
+    readAccount: async () =>
+      ({
+        free: accountFree,
+        vault: () => ({
+          free: vaultFree,
+          fungibleAssets: () => [
+            {
+              free: assetFree,
+              faucetId: () => ({ raw: 'mtst1native', free: faucetFree }),
+              amount: () => BigInt(100 * FEE_RESERVE_MULTIPLE + 1)
+            }
+          ]
+        })
+      }) as never,
+    outgoing: { faucetId: 'mtst1token', amount: 10n },
+    consumeNoteCount: 'not_applicable'
+  });
+  expect(freeOrder).toEqual(['outgoing', 'faucet', 'asset', 'vault', 'account']);
 });

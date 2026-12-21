@@ -1087,7 +1087,8 @@ export class MultisigService {
    */
   async createPswapConsumeProposal(
     inputs: PswapConsumeRequestInputs,
-    persistRequest: (requestBytes: Uint8Array) => Promise<void>
+    persistRequest: (requestBytes: Uint8Array) => Promise<void>,
+    shortfallTarget?: RebasedShortfallTarget
   ): Promise<Proposal> {
     return await this.withChainSyncedHold('PSWAP consume proposal', async (hold, client) => {
       const requestBytes = await this.proposalStep('purchase_build', () =>
@@ -1103,7 +1104,9 @@ export class MultisigService {
         client,
         requestBytes,
         'custom_transaction',
-        'PSWAP consume proposal'
+        'PSWAP consume proposal',
+        undefined,
+        shortfallTarget
       );
     });
   }

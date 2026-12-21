@@ -56,12 +56,16 @@ export async function readClaimFeeContext(accountId: string): Promise<ClaimFeeCo
         balanceUnknownReason: 'fee_config_unknown'
       };
     }
+  } catch {
+    return { vaultFeeAsset: null, nativeAssetId, verificationBaseFee, balanceUnknownReason: 'fee_config_unknown' };
+  }
+  try {
     let unavailableReason: VaultBalanceUnavailableReason = 'unavailable';
     const held = await readVaultHoldings(accountId, 'claim-fee', reason => {
       unavailableReason = reason;
     });
     return {
-      vaultFeeAsset: held === null ? null : (held.get(nativeId) ?? 0n),
+      vaultFeeAsset: held === null ? null : (held.get(nativeAssetId) ?? 0n),
       nativeAssetId,
       verificationBaseFee,
       ...(held === null ? { balanceUnknownReason: unavailableReason } : {})

@@ -369,4 +369,17 @@ describe('classifyVaultShortfallSnapshot', () => {
     expect(snapshotVaultShortfall(source)).toEqual(sample);
     expect(snapshotVaultShortfall(new Error('wrapper', { cause: source }))).toBeUndefined();
   });
+
+  it('strips offscreen call prefixes before enforcing the 4096-character bound and accepts string errors', () => {
+    const marker = `code=${VAULT_SHORTFALL_CODE}`;
+    const nearLimit = `${'x'.repeat(4070)}${marker}`;
+    const prefixed = `Offscreen call 'guardianPipeline' failed: ${nearLimit}`;
+    expect(isVaultShortfallMessage(prefixed)).toBe(true);
+    expect(isVaultShortfallErrorValue(prefixed)).toBe(true);
+    expect(isVaultShortfallErrorValue(new Error(prefixed))).toBe(true);
+
+    const pastLimit = `${'x'.repeat(4096)}${marker}`;
+    expect(isVaultShortfallMessage(`Offscreen call 'guardianPipeline' failed: ${pastLimit}`)).toBe(false);
+    expect(isVaultShortfallErrorValue('unrelated failure')).toBe(false);
+  });
 });

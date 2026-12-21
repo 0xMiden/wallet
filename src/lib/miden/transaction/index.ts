@@ -61,7 +61,13 @@ import {
   type ProofPass,
   withFreshProof
 } from 'lib/miden/guardian/proof-freshness';
-import { OUTGOING_SPEND_TYPES, proposeRebased, withRequestOrder } from 'lib/miden/guardian/rebased-proposal';
+import {
+  OUTGOING_SPEND_TYPES,
+  proposeRebased,
+  shortfallTargetOf,
+  withRequestOrder,
+  type RebasedShortfallTarget
+} from 'lib/miden/guardian/rebased-proposal';
 import {
   clearGuardianCandidate,
   getGuardianCandidate,
@@ -82,6 +88,7 @@ import { assertMidenNameRegistrationLive } from 'lib/miden/name/guard';
 import * as Repo from 'lib/miden/repo';
 import { prepareCustomRequestBytes } from 'lib/miden/sdk/custom-request';
 import { classifyProposalCreateRejection } from 'lib/miden/sdk/proposal-create-error-family';
+import { observeVaultShortfallInHold } from 'lib/miden/sdk/vault-shortfall-observer';
 import { assertSwapAccountBalance, assertSwapVaultBalance, readSwapFeeContext } from 'lib/miden/swap/balance';
 import { monotonicNowMs } from 'lib/miden/sync-backoff';
 import { syncUnderBoundedLock } from 'lib/miden/sync-lock';
@@ -2315,34 +2322,49 @@ function ownedBridgeStageStamp(
   };
 }
 
-async function enrichVaultShortfallBeforeCancel(transaction: Transaction, error: unknown): Promise<void> {
+function isOutgoingSpendRow(row: Pick<ITransaction, 'type' | 'extraInputs'>): boolean {
+  return OUTGOING_SPEND_TYPES.has(row.type) || (row.type === 'consume' && Boolean(row.extraInputs?.gcPurchase));
+}
+
+function isPlainIncomingClaim(consumeTx: ConsumeTransaction): boolean {
+  return (
+    consumeTx.consumeEntryPoint !== 'dapp' &&
+    !consumeTx.extraInputs?.gcPurchase &&
+    !consumeTx.extraInputs?.claimPacketClaim &&
+    !consumeTx.extraInputs?.claimPacketReclaimSlots &&
+    !consumeTx.extraInputs?.swapOrderTxId &&
+    !consumeTx.extraInputs?.swapSettleKind
+  );
+}
+
+function gcPurchaseShortfallTarget(consumeTx: ConsumeTransaction | undefined): RebasedShortfallTarget | undefined {
+  const purchase = consumeTx?.extraInputs?.gcPurchase;
+  if (!purchase?.payFaucetId) return undefined;
+  try {
+    return { faucetId: purchase.payFaucetId, amount: BigInt(purchase.fillAmount) };
+  } catch {
+    return undefined;
+  }
+}
+
+function consumeNoteCountOf(consumeTx: ConsumeTransaction): VaultShortfallNoteCount {
+  const consumeNoteIds = consumeTx.noteIds?.length > 0 ? consumeTx.noteIds : consumeTx.noteId ? [consumeTx.noteId] : [];
+  return consumeNoteIds.length === 1 ? 'one' : consumeNoteIds.length > 1 ? 'multiple' : 'unavailable';
+}
+
+export async function enrichVaultShortfallBeforeCancel(transaction: Transaction, error: unknown): Promise<void> {
   try {
     if (!isVaultShortfallErrorValue(error)) return;
     const existing = snapshotVaultShortfall(error);
     let hasPendingSend: VaultShortfallPendingSend = 'unavailable';
     try {
       const pending = await getUncompletedTransactions(transaction.accountId);
-      hasPendingSend = pending.some(row => row.id !== transaction.id && OUTGOING_SPEND_TYPES.has(row.type))
-        ? 'yes'
-        : 'no';
+      hasPendingSend = pending.some(row => row.id !== transaction.id && isOutgoingSpendRow(row)) ? 'yes' : 'no';
     } catch {
       hasPendingSend = 'unavailable';
     }
     const consumeTx = transaction.type === 'consume' ? (transaction as ConsumeTransaction) : undefined;
-    const consumeNoteIds = consumeTx
-      ? consumeTx.noteIds?.length > 0
-        ? consumeTx.noteIds
-        : consumeTx.noteId
-          ? [consumeTx.noteId]
-          : []
-      : undefined;
-    const consumeNoteCount: VaultShortfallNoteCount = consumeTx
-      ? consumeNoteIds && consumeNoteIds.length === 1
-        ? 'one'
-        : consumeNoteIds && consumeNoteIds.length > 1
-          ? 'multiple'
-          : 'unavailable'
-      : 'not_applicable';
+    const consumeNoteCount: VaultShortfallNoteCount = consumeTx ? consumeNoteCountOf(consumeTx) : 'not_applicable';
 
     let vaultShortfallKind: VaultShortfallKind = existing?.vaultShortfallKind ?? 'unavailable';
     let vaultBalanceState: VaultShortfallBalanceState = existing?.vaultBalanceState ?? 'unavailable';
@@ -2360,7 +2382,12 @@ async function enrichVaultShortfallBeforeCancel(transaction: Transaction, error:
       }
     }
 
-    if (consumeTx && vaultShortfallKind === 'stale_or_unknown' && isFeeShortBalanceState(vaultBalanceState)) {
+    if (
+      consumeTx &&
+      isPlainIncomingClaim(consumeTx) &&
+      vaultShortfallKind === 'stale_or_unknown' &&
+      isFeeShortBalanceState(vaultBalanceState)
+    ) {
       const nativeAssetId = getNativeAssetIdSync();
       const baseFee = getVerificationBaseFeeSync();
       if (
@@ -2371,13 +2398,15 @@ async function enrichVaultShortfallBeforeCancel(transaction: Transaction, error:
         Number.isSafeInteger(Math.ceil(baseFee * FEE_RESERVE_MULTIPLE))
       ) {
         const notes = persistedClaimFeeNotes(consumeTx);
-        const notesAllKnown = notes.every(
-          note =>
-            !note.assetsUnknown &&
-            !note.carriesMoreAssets &&
-            Boolean(note.faucetId.trim()) &&
-            Boolean(note.amount.trim())
-        );
+        const notesAllKnown =
+          notes.length > 0 &&
+          notes.every(
+            note =>
+              !note.assetsUnknown &&
+              !note.carriesMoreAssets &&
+              Boolean(note.faucetId.trim()) &&
+              Boolean(note.amount.trim())
+          );
         const anyNoteNative = notes.some(
           note => note.faucetId === nativeAssetId || note.extraAssets?.some(asset => asset.faucetId === nativeAssetId)
         );
@@ -3556,6 +3585,10 @@ type RunGuardianPipelineOptions = {
   onLockEvicted?: () => void;
   testAuthorizationKind?: TestGuardianAuthorizationKind;
   retractSubmittingStage?: () => Promise<void>;
+  shortfallContext?: {
+    outgoing?: RebasedShortfallTarget;
+    consumeNoteCount?: VaultShortfallNoteCount;
+  };
 };
 
 const runGuardianPipeline = async (
@@ -3569,7 +3602,8 @@ const runGuardianPipeline = async (
     onSubmitCallReached,
     onLockEvicted,
     testAuthorizationKind,
-    retractSubmittingStage
+    retractSubmittingStage,
+    shortfallContext
   }: RunGuardianPipelineOptions = {}
 ): Promise<TransactionResult> => {
   // MidenClient handles the full pipeline (execute → prove → submit → apply). The
@@ -3580,8 +3614,7 @@ const runGuardianPipeline = async (
     escaped = { error, step };
     annotateGuardianProving(error, { guardianProvingSubstep: step });
   };
-  const runPipeline = async (hold: WasmLockHold) => {
-    const midenClient = await withProposalStep('client_build', () => getMidenClient());
+  const runPipelineInner = async (hold: WasmLockHold, midenClient: Awaited<ReturnType<typeof getMidenClient>>) => {
     // The client build can be the LONGEST parking await in this hold - a first
     // build's genesis fetch goes to the same node everything else here is waiting
     // on. The offscreen copy of this pipeline checks the hold right after its own
@@ -3819,6 +3852,21 @@ const runGuardianPipeline = async (
       retireTrap: cause => retireWasmClientForCaughtTrap(hold, cause)
     });
     return executedTx.result;
+  };
+  const runPipeline = async (hold: WasmLockHold) => {
+    const midenClient = await withProposalStep('client_build', () => getMidenClient());
+    try {
+      return await runPipelineInner(hold, midenClient);
+    } catch (error) {
+      await observeVaultShortfallInHold({
+        error,
+        hold,
+        readAccount: () => midenClient.client.accounts.get(accountId),
+        outgoing: shortfallContext?.outgoing,
+        consumeNoteCount: shortfallContext?.consumeNoteCount ?? 'unavailable'
+      });
+      throw error;
+    }
   };
   try {
     return await withWasmClientLock(runPipeline, { onEvicted: onLockEvicted });
@@ -4463,7 +4511,10 @@ const generateDirectSwitchGuardianTransaction = async (
       accountId: transaction.accountId,
       tr,
       delegateTransaction: transaction.delegateTransaction,
-      stampStage: stageStampFor(transaction.id, attempt)
+      stampStage: stageStampFor(transaction.id, attempt),
+      options: {
+        shortfallContext: { consumeNoteCount: 'not_applicable' }
+      }
     });
   }
 
@@ -5243,12 +5294,16 @@ const generateGuardianTransaction = async (
         // The sale note is the seller's, read on the node inside the proposal's hold, and the request is rebuilt
         // there on every attempt, never rebased (that rebuild drops the note it consumes). A late approval is
         // harmless: once another buyer spends the note, the fill fails execution and nothing is paid.
-        proposalResult = await service.createPswapConsumeProposal(gcPurchase, async requestBytes => {
-          transaction.requestBytes = requestBytes;
-          await Repo.transactions.where({ id: transaction.id }).modify(t => {
-            t.requestBytes = requestBytes;
-          });
-        });
+        proposalResult = await service.createPswapConsumeProposal(
+          gcPurchase,
+          async requestBytes => {
+            transaction.requestBytes = requestBytes;
+            await Repo.transactions.where({ id: transaction.id }).modify(t => {
+              t.requestBytes = requestBytes;
+            });
+          },
+          gcPurchaseShortfallTarget(consumeTx)
+        );
       } else if (preparedPswapReclaimBytes(transaction)) {
         service = await getOrCreateMultisigService(transaction.accountId, guardianProvider);
         await releaseUnabandonedCandidate(transaction, service);
@@ -6221,7 +6276,14 @@ const generateGuardianTransaction = async (
         options: {
           oneClickDeadline,
           oneClickRequired,
-          testAuthorizationKind
+          testAuthorizationKind,
+          shortfallContext: (() => {
+            const consumeTx = transaction.type === 'consume' ? (transaction as ConsumeTransaction) : undefined;
+            return {
+              outgoing: shortfallTargetOf(transaction) ?? gcPurchaseShortfallTarget(consumeTx),
+              consumeNoteCount: consumeTx ? consumeNoteCountOf(consumeTx) : 'not_applicable'
+            };
+          })()
         },
         onSubmittingStageRecorded: () => {
           submitStageRecorded = true;
