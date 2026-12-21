@@ -50,6 +50,7 @@ import {
 import { importReconstructedPacketNote, reconstructPacketSlotForReclaim } from 'lib/miden/claim-links/transport';
 import type { BuildClaimPacketCreateInput, IConsumeClaimPacketLink } from 'lib/miden/claim-links/types';
 import { readGuardianDriftCommitment } from 'lib/miden/guardian/sync-account-read';
+import { assertIgnoredInputNotesConsumed, EmptyIgnoredInputNotesError } from 'lib/miden/guardian/tip-execution';
 import { assertSwapAccountBalance, getSwapFeeContextSync, type SwapFeeContext } from 'lib/miden/swap/balance';
 import { UnpostablePrivateOrderError, unpostablePrivateOrderError } from 'lib/miden/swap/order-note-type';
 import { computeSyncBackoffMs, monotonicNowMs } from 'lib/miden/sync-backoff';
@@ -897,7 +898,7 @@ export class MidenClientInterface {
         stage,
         workerMode: useWorker ? 'enabled' : 'disabled',
         ...(stage === 'client_create' ? { clientRole: 'primary' } : {}),
-        ...wasmStartupEvidence(error)
+        ...wasmStartupEvidence(error, { fromWorker: useWorker && stage === 'client_create' })
       });
       throw error;
     }
@@ -2939,6 +2940,8 @@ export class MidenClientInterface {
           const request = TransactionRequest.deserialize(requestBytes);
           execution = observeTransactionExecutionRequest(request, 'ordinary_new_transaction');
           const executed = await this.client.transactions.executeRequest(accountId, request);
+          if (attempt.evicted()) throw evictedPoisonError('operation abandoned after newTransaction executeRequest');
+          assertIgnoredInputNotesConsumed(request, () => executed.result.executedTransaction());
           recordProveTiming('newTransaction staged: executeRequest returned; proving');
           if (attempt.provesInWorker()) return await this.submitWorkerProof(executed, attempt, onStage);
           // A dApp transaction or an Agglayer bridge the node accepted must not end Failed, which
@@ -3148,6 +3151,8 @@ export class MidenClientInterface {
         recordProveTiming(
           `proveLocallyViaOffscreen executeTransaction returned in ${(performance.now() - tExec).toFixed(0)}ms`
         );
+        if (attempt.evicted()) throw evictedPoisonError('operation abandoned after offscreen executeTransaction');
+        assertIgnoredInputNotesConsumed(request, () => r.executedTransaction());
         return r;
       });
       recordProveTiming('proveLocallyViaOffscreen exited SDK-lock execute block; serializing');
@@ -3582,6 +3587,8 @@ export async function proveWithFallback<T>(
     if (isOneClickDeadlineError(err)) throw markErrorBeforeSubmit(err);
     // A private order that can never be posted is refused on every build, so it takes no local fallback.
     if (err instanceof UnpostablePrivateOrderError) throw markErrorBeforeSubmit(err);
+    // A tolerant reclaim whose input notes were all dropped fails on every prover, so it takes no local fallback.
+    if (err instanceof EmptyIgnoredInputNotesError) throw markErrorBeforeSubmit(err);
     // A failed crossing write stopped the attempt before its submit, and no prover failed (#1081).
     if (isSubmitCrossingUnrecorded(err)) throw submitReached ? err : markErrorBeforeSubmit(err);
     // `submitReached` / `isApplyAfterSubmitError`: the attempt got far enough that
@@ -3638,6 +3645,10 @@ export async function proveWithFallback<T>(
         reportProve({ startedAt, step: 'prove_fallback' });
         return result;
       } catch (fallbackErr) {
+        // A tolerant reclaim whose input notes were all dropped fails on every prover, so it is no failed fallback.
+        if (fallbackErr instanceof EmptyIgnoredInputNotesError) {
+          throw submitReached ? fallbackErr : markErrorBeforeSubmit(fallbackErr);
+        }
         // The fallback proved and then stopped before its submit, so it is no failed prove (#1081).
         if (isSubmitCrossingUnrecorded(fallbackErr)) {
           throw submitReached ? fallbackErr : markErrorBeforeSubmit(fallbackErr);

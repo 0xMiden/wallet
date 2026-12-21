@@ -21,6 +21,14 @@ import { sha256 } from '@noble/hashes/sha2';
 import { bytesToHex, hexToBytes, utf8ToBytes } from '@noble/hashes/utils';
 
 import type { BackupMergeRecords } from 'lib/backup/state';
+import {
+  mergeBadgeSyncPrivateRecords,
+  readBadgeSyncPrivateRecord,
+  sameBadgeSyncPrivateRecord,
+  type BadgeId,
+  type BadgeSyncPrivateRecord,
+  type BadgeWitness
+} from 'lib/badges/types';
 import { b64ToU8 } from 'lib/shared/helpers';
 import type { WalletAccount, WalletContact, WalletSettings } from 'lib/shared/types';
 import { isRecord } from 'lib/update/guards';
@@ -35,8 +43,8 @@ export const FAKE_WALLET_API_URL = 'https://wallet-api.test';
 export const PHRASE_A = 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
 export const PHRASE_B = 'legal winner thank year wave sausage worth useful legal winner thank yellow';
 
-export type FakeFeature = 'accounts' | 'contacts' | 'history';
-const FAKE_FEATURES: readonly FakeFeature[] = ['accounts', 'contacts', 'history'];
+export type FakeFeature = 'accounts' | 'contacts' | 'history' | 'badges';
+const FAKE_FEATURES: readonly FakeFeature[] = ['accounts', 'contacts', 'history', 'badges'];
 
 type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
 
@@ -110,6 +118,7 @@ function readFeatureName(value: string): FakeFeature | null {
     case 'accounts':
     case 'contacts':
     case 'history':
+    case 'badges':
       return value;
     default:
       return null;
@@ -155,6 +164,8 @@ function profileIdOf(publicKey: string): string {
 export class FakeWalletApi {
   /** The page size of a feature read. The server default is 100; a suite can make it smaller. */
   pageSize = 100;
+  /** Emulate an older wallet-api deployment that does not serve the `badges` feature yet. */
+  omitBadgesFeature = false;
   /** Every answered request, in order. */
   readonly requests: RecordedRequest[] = [];
   /** Called before the server handles a request: a suite can change the server between two pages. */
@@ -286,7 +297,11 @@ export class FakeWalletApi {
     }
     const match = /^\/v1\/storage\/([a-z]+)$/.exec(path);
     const feature = match?.[1] === undefined ? null : readFeatureName(match[1]);
-    if (feature === null) return errorReply(404, 'not_found');
+    if (feature === null || (feature === 'badges' && this.omitBadgesFeature)) {
+      return feature === 'badges' && this.omitBadgesFeature
+        ? errorReply(404, 'unknown_feature')
+        : errorReply(404, 'not_found');
+    }
     switch (method) {
       case 'GET':
         return this.withProfile(authorization, profile => this.readFeature(profile, feature, query, ifNoneMatch));
@@ -332,7 +347,7 @@ export class FakeWalletApi {
         publicKey,
         generation: this.counter,
         salt: null,
-        features: { accounts: new Map(), contacts: new Map(), history: new Map() }
+        features: { accounts: new Map(), contacts: new Map(), history: new Map(), badges: new Map() }
       };
       this.profiles.set(profileId, profile);
     }
@@ -365,6 +380,10 @@ export class FakeWalletApi {
     return { status: 204 };
   }
 
+  private activeFeatures(): readonly FakeFeature[] {
+    return this.omitBadgesFeature ? FAKE_FEATURES.filter(f => f !== 'badges') : FAKE_FEATURES;
+  }
+
   private featureEtag(profile: FakeProfile, feature: FakeFeature): string {
     const lines = [...profile.features[feature].entries()]
       .sort(([a], [b]) => compareKeys(a, b))
@@ -373,7 +392,7 @@ export class FakeWalletApi {
   }
 
   private profileEtag(profile: FakeProfile): string {
-    const lines = FAKE_FEATURES.flatMap(feature =>
+    const lines = this.activeFeatures().flatMap(feature =>
       [...profile.features[feature].entries()]
         .sort(([a], [b]) => compareKeys(a, b))
         .map(([hashedKey, row]) => `${feature}:${hashedKey}:${row.revision}`)
@@ -385,7 +404,7 @@ export class FakeWalletApi {
     const etag = this.profileEtag(profile);
     if (ifNoneMatch === etag) return { status: 304 };
     const features: { [key: string]: JsonValue } = {};
-    for (const feature of FAKE_FEATURES) features[feature] = { etag: this.featureEtag(profile, feature) };
+    for (const feature of this.activeFeatures()) features[feature] = { etag: this.featureEtag(profile, feature) };
     return { status: 200, body: { etag, features } };
   }
 
@@ -552,6 +571,8 @@ export class FakeVault {
   settings: WalletSettings;
   /** The merge records as the vault stores them (JSON), or null. */
   mergeRecords: string | null = null;
+  /** Vault-encrypted private badge sync record (JSON), or null. */
+  badgeSyncPrivate: string | null = null;
   /** How many times the backup signed with the sync key. */
   signatures = 0;
   private readonly secret: Uint8Array | null;
@@ -580,6 +601,28 @@ export class FakeVault {
 
   async saveBackupMergeRecords(records: BackupMergeRecords): Promise<void> {
     this.mergeRecords = JSON.stringify(records);
+  }
+
+  async fetchBadgeSyncPrivateRecord(): Promise<unknown> {
+    if (this.badgeSyncPrivate === null) return undefined;
+    const parsed: unknown = JSON.parse(this.badgeSyncPrivate);
+    return parsed;
+  }
+
+  async mergeBadgeSyncPrivateRecord(incomingInput: {
+    witnesses?: Partial<Record<BadgeId, BadgeWitness>>;
+    credentials?: Record<string, unknown>;
+  }): Promise<{ record: BadgeSyncPrivateRecord; changed: boolean }> {
+    const incoming = readBadgeSyncPrivateRecord({
+      v: 1,
+      witnesses: incomingInput.witnesses ?? {},
+      credentials: incomingInput.credentials ?? {}
+    });
+    const current = readBadgeSyncPrivateRecord(await this.fetchBadgeSyncPrivateRecord());
+    const merged = mergeBadgeSyncPrivateRecords(current, incoming);
+    const changed = !sameBadgeSyncPrivateRecord(current, merged);
+    if (changed) this.badgeSyncPrivate = JSON.stringify(merged);
+    return { record: merged, changed };
   }
 
   async fetchAccounts(): Promise<WalletAccount[]> {

@@ -6,23 +6,65 @@
  * exhausting the process apart from a platform limit and from a device out of memory. Import-free, so every realm
  * that starts the SDK can load it.
  */
+declare const browser: { runtime?: { id?: unknown } } | undefined;
+
 export const SHARED_MEMORY_PROBES = ['grew', 'refused', 'unavailable'] as const;
 export const EXTENSION_VIEW_COUNTS = ['1', '2-3', '4+', 'unavailable'] as const;
+export const EXTENSION_VIEW_NAMES = [
+  'popup',
+  'sidepanel',
+  'fullpage',
+  'confirm',
+  'options',
+  'offscreen',
+  'other',
+  'unavailable'
+] as const;
+export const OFFSCREEN_VIEW_STATES = ['yes', 'no', 'unavailable'] as const;
+
+type MemoryProbe = (typeof SHARED_MEMORY_PROBES)[number];
+type ExtensionViewName = (typeof EXTENSION_VIEW_NAMES)[number];
+type OffscreenViewState = (typeof OFFSCREEN_VIEW_STATES)[number];
 
 export type WasmStartupEvidence = {
-  sharedMemoryProbe?: (typeof SHARED_MEMORY_PROBES)[number];
+  sharedMemoryProbe?: MemoryProbe;
+  nonSharedMemoryProbe?: MemoryProbe;
+  sharedSmallMemoryProbe?: MemoryProbe;
   extensionViews?: (typeof EXTENSION_VIEW_COUNTS)[number];
+  currentExtensionView?: ExtensionViewName;
+  offscreenViewOpen?: OffscreenViewState;
 };
+
+export type WasmStartupEvidenceOptions = {
+  /** True only when catching a rejection from a worker-backed SDK call that deserializes RuntimeError as Error. */
+  fromWorker?: boolean;
+};
+
+const EXTENSION_VIEW_PATHNAMES = new Map<string, ExtensionViewName>([
+  ['/popup.html', 'popup'],
+  ['/sidepanel.html', 'sidepanel'],
+  ['/fullpage.html', 'fullpage'],
+  ['/confirm.html', 'confirm'],
+  ['/options.html', 'options'],
+  ['/offscreen.html', 'offscreen']
+]);
 
 // The SDK keeps its failed start, so every later caller catches the same error object.
 const probed = new WeakSet<object>();
 
-function probeSharedMemory(): (typeof SHARED_MEMORY_PROBES)[number] {
-  if (globalThis.crossOriginIsolated !== true || typeof SharedArrayBuffer !== 'function') return 'unavailable';
+function isWasmStartupTrap(error: unknown, fromWorker: boolean): error is Error {
+  if (typeof WebAssembly !== 'undefined' && error instanceof WebAssembly.RuntimeError) return true;
+  // @miden-sdk/miden-sdk's worker deserializeError reconstructs RuntimeError as new Error(msg) with name='RuntimeError'.
+  return fromWorker && error instanceof Error && error.name === 'RuntimeError';
+}
+
+function probeMemory(descriptor: WebAssembly.MemoryDescriptor): MemoryProbe {
   let memory: WebAssembly.Memory;
   try {
-    // The shape the SDK's glue builds, at its maximum.
-    memory = new WebAssembly.Memory({ initial: 1, maximum: 65536, shared: true });
+    if (descriptor.shared && (globalThis.crossOriginIsolated !== true || typeof SharedArrayBuffer !== 'function')) {
+      return 'unavailable';
+    }
+    memory = new WebAssembly.Memory(descriptor);
   } catch {
     // Not one this realm can build at all, so it says nothing about a grow.
     return 'unavailable';
@@ -35,24 +77,104 @@ function probeSharedMemory(): (typeof SHARED_MEMORY_PROBES)[number] {
   }
 }
 
-function countExtensionViews(): (typeof EXTENSION_VIEW_COUNTS)[number] {
+function readOffscreenViewOpen(views: readonly unknown[]): OffscreenViewState {
   try {
-    if (typeof chrome === 'undefined' || typeof chrome.extension?.getViews !== 'function') return 'unavailable';
-    // Every page of this extension, the offscreen document included (Chrome 153).
-    const count = chrome.extension.getViews().length;
-    if (count >= 4) return '4+';
-    if (count >= 2) return '2-3';
-    return count === 1 ? '1' : 'unavailable';
+    if (views.length === 0) return 'unavailable';
+    let unreadable = false;
+    for (const view of views) {
+      try {
+        if (typeof view !== 'object' || view === null) {
+          unreadable = true;
+          continue;
+        }
+        const pathname: unknown = (view as { location?: { pathname?: unknown } }).location?.pathname;
+        if (typeof pathname !== 'string') {
+          unreadable = true;
+          continue;
+        }
+        if (pathname === '/offscreen.html') return 'yes';
+      } catch {
+        unreadable = true;
+      }
+    }
+    return unreadable ? 'unavailable' : 'no';
   } catch {
     return 'unavailable';
   }
 }
 
-export function wasmStartupEvidence(error: unknown): WasmStartupEvidence {
+function isExtensionContext(): boolean {
+  if (typeof chrome !== 'undefined' && typeof chrome.extension?.getViews === 'function') return true;
+  const protocol: unknown = globalThis.location?.protocol;
+  if (typeof protocol === 'string' && protocol.length > 0) {
+    return protocol === 'chrome-extension:' || protocol === 'moz-extension:' || protocol === 'safari-web-extension:';
+  }
+  if (typeof chrome !== 'undefined' && Boolean(chrome.runtime?.id)) return true;
+  return typeof browser !== 'undefined' && Boolean(browser.runtime?.id);
+}
+
+function inspectExtensionViews(
+  currentExtensionView: ExtensionViewName
+): Pick<WasmStartupEvidence, 'extensionViews' | 'offscreenViewOpen'> {
+  const fallbackOffscreen: OffscreenViewState = currentExtensionView === 'offscreen' ? 'yes' : 'unavailable';
   try {
-    if (!(error instanceof WebAssembly.RuntimeError) || probed.has(error)) return {};
+    if (typeof chrome === 'undefined' || typeof chrome.extension?.getViews !== 'function') {
+      return { extensionViews: 'unavailable', offscreenViewOpen: fallbackOffscreen };
+    }
+    // Every page of this extension, the offscreen document included (Chrome 153).
+    const views: unknown = chrome.extension.getViews();
+    if (!Array.isArray(views)) {
+      return { extensionViews: 'unavailable', offscreenViewOpen: fallbackOffscreen };
+    }
+    const count = views.length;
+    const extensionViews: (typeof EXTENSION_VIEW_COUNTS)[number] =
+      count >= 4 ? '4+' : count >= 2 ? '2-3' : count === 1 ? '1' : 'unavailable';
+    const observed = readOffscreenViewOpen(views);
+    return {
+      extensionViews,
+      offscreenViewOpen: observed === 'yes' || fallbackOffscreen === 'yes' ? 'yes' : observed
+    };
+  } catch {
+    return { extensionViews: 'unavailable', offscreenViewOpen: fallbackOffscreen };
+  }
+}
+
+function readCurrentExtensionView(): ExtensionViewName {
+  try {
+    if (!isExtensionContext()) return 'unavailable';
+    const pathname: unknown = globalThis.location?.pathname;
+    if (
+      typeof pathname !== 'string' ||
+      pathname.length === 0 ||
+      pathname === '/background.js' ||
+      pathname === '/_generated_background_page.html'
+    ) {
+      return 'unavailable';
+    }
+    return EXTENSION_VIEW_PATHNAMES.get(pathname) ?? 'other';
+  } catch {
+    return 'unavailable';
+  }
+}
+
+export function wasmStartupEvidence(error: unknown, options?: WasmStartupEvidenceOptions): WasmStartupEvidence {
+  try {
+    if (!isWasmStartupTrap(error, options?.fromWorker === true) || probed.has(error)) return {};
     probed.add(error);
-    return { sharedMemoryProbe: probeSharedMemory(), extensionViews: countExtensionViews() };
+    // Probe the SDK's full shared-memory shape first so existing sharedMemoryProbe semantics stay untouched.
+    const sharedMemoryProbe = probeMemory({ initial: 1, maximum: 65536, shared: true });
+    const nonSharedMemoryProbe = probeMemory({ initial: 1, maximum: 65536 });
+    const sharedSmallMemoryProbe = probeMemory({ initial: 1, maximum: 256, shared: true });
+    const currentExtensionView = readCurrentExtensionView();
+    const { extensionViews, offscreenViewOpen } = inspectExtensionViews(currentExtensionView);
+    return {
+      sharedMemoryProbe,
+      nonSharedMemoryProbe,
+      sharedSmallMemoryProbe,
+      extensionViews,
+      currentExtensionView,
+      offscreenViewOpen
+    };
   } catch {
     return {};
   }

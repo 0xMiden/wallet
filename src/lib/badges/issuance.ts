@@ -1,8 +1,8 @@
 import type { BalanceRequirement } from 'lib/miden/balance-snapshot';
 import type { ITransaction } from 'lib/miden/db/types';
 
-import { badgeCandidates, ISSUABLE_BADGES, type BadgeCandidate } from './evidence';
-import { readEarnedBadges, type BadgeId } from './types';
+import { badgeCandidates, ISSUABLE_BADGES, witnessFromCandidate, type BadgeCandidate } from './evidence';
+import { hasAnyBadgeWitness, readEarnedBadges, type BadgeId, type BadgeWitness } from './types';
 
 export interface BadgeIssuanceSource {
   /** All local wallet accounts, not just the selected account. */
@@ -24,7 +24,11 @@ export interface BadgeIssuanceSource {
   reportVerified(): void;
   readAwards(): Promise<unknown>;
   /** Must merge under a cross-context storage lock, rechecking `isCurrent` before writing. */
-  mergeAwards(awards: readonly BadgeId[], isCurrent: () => boolean): Promise<void>;
+  mergeAwards(
+    awards: readonly BadgeId[],
+    isCurrent: () => boolean,
+    witnesses?: Partial<Record<BadgeId, BadgeWitness>>
+  ): Promise<boolean | void>;
   reportError(error: unknown): void;
 }
 
@@ -150,11 +154,20 @@ export function createBadgeIssuer(source: BadgeIssuanceSource) {
           );
           // Storage locking can await another context: recheck the *displayed* snapshots there too.
           const ready = () => current() && stillEligible.every(reflected);
-          if (ready() && stillEligible.length)
-            await source.mergeAwards(
-              stillEligible.map(candidate => candidate.badge),
-              ready
-            );
+          if (ready() && stillEligible.length) {
+            const witnesses: Partial<Record<BadgeId, BadgeWitness>> = {};
+            const now = Date.now();
+            for (const candidate of stillEligible) {
+              const witness = witnessFromCandidate(candidate, now);
+              if (witness) witnesses[candidate.badge] = witness;
+            }
+            const badges = stillEligible.map(candidate => candidate.badge);
+            if (hasAnyBadgeWitness(witnesses)) {
+              await source.mergeAwards(badges, ready, witnesses);
+            } else {
+              await source.mergeAwards(badges, ready);
+            }
+          }
         }
       }
     } catch (error) {

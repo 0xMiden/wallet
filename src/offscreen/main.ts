@@ -83,7 +83,7 @@ import type {
   SwapTransaction
 } from 'lib/miden/db/types';
 import { OFFSCREEN_PROOF_BUDGET_MS, type ProofPass, withFreshProof } from 'lib/miden/guardian/proof-freshness';
-import { prepareGuardianTipExecution } from 'lib/miden/guardian/tip-execution';
+import { assertIgnoredInputNotesConsumed, prepareGuardianTipExecution } from 'lib/miden/guardian/tip-execution';
 import { applyAfterSubmit } from 'lib/miden/sdk/apply-after-submit';
 import { COMMIT_WAIT_POLL_INTERVAL_MS } from 'lib/miden/sdk/constants';
 import { dryRunRequest } from 'lib/miden/sdk/dry-run-request';
@@ -112,7 +112,7 @@ import {
   withDelegatedProveTimeout
 } from 'lib/miden/sdk/miden-client-interface';
 import { reducePswapLineage } from 'lib/miden/sdk/pswap-lineage';
-import { readChainTip } from 'lib/miden/sdk/pswap-order-note';
+import { isPswapReadUnsettledError, readChainTip } from 'lib/miden/sdk/pswap-order-note';
 import {
   ApplyAfterSubmitError,
   extractLanded,
@@ -141,6 +141,8 @@ import {
 import { setNativeAssetPublisher } from 'lib/miden-chain/native-asset';
 import { withRpcTimeout } from 'lib/miden-chain/rpc-timeout';
 import { assertOneClickDeadline } from 'lib/one-click/deadline';
+import { snapshotProofFreshnessUnknown, snapshotStaleProof } from 'lib/telemetry/proof-freshness-diagnostics';
+import { snapshotPurchaseBuild } from 'lib/telemetry/purchase-build-diagnostics';
 import { reportProve, setOperationTransport } from 'lib/telemetry/report-operation';
 import {
   annotateTransactionExecution,
@@ -1223,6 +1225,7 @@ const DISPATCH: Record<string, DispatchFn> = {
           // points that are still provably PRE-SUBMIT, so the throw cannot cost a write
           // that already reached the network.
           assertWasmHoldCurrent(hold, 'in the guardian pipeline before proving');
+          assertIgnoredInputNotesConsumed(tr, () => executedTx.result.executedTransaction());
           // A re-execution stays on 'proving', as the inline pipeline does.
           if (!reexecuting) postStageEvent(context, 'proving');
           const txResult = executedTx.result;
@@ -1353,6 +1356,7 @@ const DISPATCH: Record<string, DispatchFn> = {
           executeAndProve,
           expirationBlockOf: proven => proven.evidence.expirationBlock,
           readTip: readChainTip,
+          isUnsettledTipRead: isPswapReadUnsettledError,
           assertLive: () => assertWasmHoldCurrent(hold, 'in the guardian pipeline after reading the chain tip'),
           budgetMs: OFFSCREEN_PROOF_BUDGET_MS,
           submitGate: {
@@ -1952,6 +1956,14 @@ async function handleCall(msg: OffscreenCallRequest, sendResponse: (r?: unknown)
       error,
       errorCode,
       errorLanded,
+      errorPurchaseBuildReason:
+        msg?.method === 'buildPswapConsumeRequest' ? snapshotPurchaseBuild(err)?.purchaseBuildReason : undefined,
+      errorProofFreshnessUnknown:
+        msg?.method === 'guardianPipeline' && errorName === 'ProofFreshnessUnknownError'
+          ? snapshotProofFreshnessUnknown(err)
+          : undefined,
+      errorStaleProof:
+        msg?.method === 'guardianPipeline' && errorName === 'StaleProofError' ? snapshotStaleProof(err) : undefined,
       errorTransactionExecution: snapshotTransactionExecution(err),
       // The error CLASS, for the classifications that key off it rather than off
       // a code — today `WasmClientPoisonedError` from this realm's own lock

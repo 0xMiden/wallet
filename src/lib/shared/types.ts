@@ -1551,6 +1551,8 @@ export interface ShieldBurnerPatch {
   dirtyApprovals?: boolean;
   activeApprovals?: IShieldBurner['activeApprovals'];
   lastActiveAt?: number;
+  expectedEpoch?: number;
+  expectedAddress?: `0x${string}`;
 }
 
 export interface ShieldSignedMessageResult {
@@ -1949,7 +1951,9 @@ export type BackupRefreshReason =
   | 'account-renamed'
   | 'activity-open'
   | 'guardian-adopt'
-  | 'transaction-completed';
+  | 'transaction-completed'
+  | 'badges-open'
+  | 'badges-changed';
 
 /**
  * What a backup refresh did. `disabled` (off mainnet or no base URL), `locked`
@@ -1961,6 +1965,7 @@ export type BackupRefreshOutcome = 'disabled' | 'locked' | 'no-sync-key' | 'fail
 export interface BackupRefreshRequest extends WalletMessageBase {
   type: WalletMessageType.BackupRefreshRequest;
   reason: BackupRefreshReason;
+  badgeWitnesses?: Partial<Record<import('lib/badges/types').BadgeId, import('lib/badges/types').BadgeWitness>>;
 }
 
 export interface BackupRefreshResponse extends WalletMessageBase {

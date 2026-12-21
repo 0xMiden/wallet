@@ -76,7 +76,7 @@ import {
   withGuardianConflictRetry
 } from 'lib/miden/guardian/serialize';
 import { assertGuardianInSync } from 'lib/miden/guardian/sync-guard';
-import { prepareGuardianTipExecution } from 'lib/miden/guardian/tip-execution';
+import { assertIgnoredInputNotesConsumed, prepareGuardianTipExecution } from 'lib/miden/guardian/tip-execution';
 import { assertMidenNameRegistrationLive } from 'lib/miden/name/guard';
 import * as Repo from 'lib/miden/repo';
 import { prepareCustomRequestBytes } from 'lib/miden/sdk/custom-request';
@@ -300,7 +300,7 @@ import {
 } from '../sdk/miden-client';
 import { getRealmReaderClient, proveDelegated, type PswapConsumeRequestInputs } from '../sdk/miden-client-interface';
 import { buildNativeProverCallback } from '../sdk/native-prover-mobile';
-import { readChainTip } from '../sdk/pswap-order-note';
+import { isPswapReadUnsettledError, readChainTip } from '../sdk/pswap-order-note';
 import {
   carriesIndefiniteSubmitOutcome,
   errorMessageParts,
@@ -3506,6 +3506,8 @@ const runGuardianPipeline = async (
       assertStillHoldingLock(hold, 'after exact Guardian authorization verification');
       execution = observeTransactionExecutionRequest(tr, 'guardian_signed_request');
       const executed = await midenClient.client.transactions.executeRequest(accountId, tr);
+      assertStillHoldingLock(hold, 'after executing at the tip');
+      assertIgnoredInputNotesConsumed(tr, () => executed.result.executedTransaction());
       return { executed, canarySubmitDeadline };
     };
     const executeAndProve = async ({ reexecuting, proveLocally, delegatedProveFailed }: ProofPass) => {
@@ -3660,6 +3662,7 @@ const runGuardianPipeline = async (
       executeAndProve,
       expirationBlockOf: proven => proven.evidence.expirationBlock,
       readTip: readChainTip,
+      isUnsettledTipRead: isPswapReadUnsettledError,
       assertLive: () => assertStillHoldingLock(hold, 'after reading the chain tip'),
       budgetMs: INLINE_PROOF_BUDGET_MS,
       submitGate: {

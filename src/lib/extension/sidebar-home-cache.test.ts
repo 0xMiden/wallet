@@ -451,6 +451,65 @@ it('preserves valid warm Perps/Predictions strip snapshots and drops malformed o
   expect(invalidated.postMessage).toHaveBeenCalledWith(null);
 });
 
+it('preserves valid cached logos and drops malformed, unverified, or over-budget entries', async () => {
+  const publisher = fixture.port(`${origin}/sidepanel.html`);
+  const uri = (id: string) => `https://raw.githubusercontent.com/0xMiden/token-list/main/logos/${id}/logo.png`;
+  const validDataUrl = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUg==';
+
+  await publisher.send({
+    ...model,
+    logos: {
+      mtst1aaa: { uri: uri('mtst1aaa'), dataUrl: validDataUrl },
+      mtst1spoof: { uri: uri('mtst1aaa'), dataUrl: validDataUrl },
+      'bad/key': { uri: uri('bad'), dataUrl: validDataUrl },
+      mtst1evil: { uri: 'https://evil.example/logo.png', dataUrl: validDataUrl },
+      mtst1svg: { uri: uri('mtst1svg'), dataUrl: 'data:image/svg+xml;base64,PHN2Zz4=' },
+      mtst1big: { uri: uri('mtst1big'), dataUrl: `data:image/png;base64,${'A'.repeat(90_000)}` },
+      mtst1arr: ['not', 'an', 'object']
+    }
+  });
+  const sanitized = read();
+  await sanitized.ready;
+  expect(sanitized.postMessage).toHaveBeenCalledWith({
+    ...model,
+    logos: { mtst1aaa: { uri: uri('mtst1aaa'), dataUrl: validDataUrl } }
+  });
+
+  await publisher.send({
+    ...model,
+    logos: {
+      mtst1svg: { uri: uri('mtst1svg'), dataUrl: 'data:image/svg+xml;base64,PHN2Zz4=' }
+    }
+  });
+  const empty = read();
+  await empty.ready;
+  expect(empty.postMessage).toHaveBeenCalledWith(model);
+
+  // Enforce count cap (32) and total char cap (512_000).
+  const manyLogos: Record<string, { uri: string; dataUrl: string }> = {};
+  for (let i = 0; i < 40; i += 1) {
+    manyLogos[`mtst1f${i}`] = { uri: uri(`mtst1f${i}`), dataUrl: validDataUrl };
+  }
+  await publisher.send({ ...model, logos: manyLogos });
+  const cappedCount = read();
+  await cappedCount.ready;
+  const countPayload = cappedCount.postMessage.mock.calls[0][0] as { logos?: Record<string, unknown> };
+  expect(Object.keys(countPayload.logos ?? {})).toHaveLength(32);
+
+  const bigDataUrl = `data:image/png;base64,${'A'.repeat(80_000)}`;
+  const heavyLogos: Record<string, { uri: string; dataUrl: string }> = {};
+  for (let i = 0; i < 8; i += 1) {
+    heavyLogos[`mtst1h${i}`] = { uri: uri(`mtst1h${i}`), dataUrl: bigDataUrl };
+  }
+  await publisher.send({ ...model, logos: heavyLogos });
+  const cappedBytes = read();
+  await cappedBytes.ready;
+  const bytePayload = cappedBytes.postMessage.mock.calls[0][0] as { logos?: Record<string, { dataUrl: string }> };
+  const totalChars = Object.values(bytePayload.logos ?? {}).reduce((sum, entry) => sum + entry.dataUrl.length, 0);
+  expect(totalChars).toBeLessThanOrEqual(512_000);
+  expect(Object.keys(bytePayload.logos ?? {})).toHaveLength(6);
+});
+
 it('disconnects publisher ports on revocation, scope mismatch, null scope, message mismatch, and refresh failure', async () => {
   const revoked = fixture.port(`${origin}/sidepanel.html`);
   const reader = read();

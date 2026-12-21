@@ -14,6 +14,11 @@
 // imports below are TYPE-ONLY — erased at compile time, so they pull no module
 // into either bundle and the zero-runtime-dependency rule still holds.
 
+import type {
+  ProofFreshnessUnknownDiagnostics,
+  StaleProofDiagnostics
+} from 'lib/telemetry/proof-freshness-diagnostics';
+import type { PurchaseBuildReason } from 'lib/telemetry/purchase-build-diagnostics';
 import type { TransactionExecutionDiagnostics } from 'lib/telemetry/transaction-execution-diagnostics';
 
 import type { EndpointState } from '../../miden-chain/effective-endpoints';
@@ -223,6 +228,9 @@ export type OffscreenCallResponse =
       errorName?: string;
       errorReason?: string;
       errorBeforeSubmit?: true;
+      errorPurchaseBuildReason?: PurchaseBuildReason;
+      errorProofFreshnessUnknown?: ProofFreshnessUnknownDiagnostics;
+      errorStaleProof?: StaleProofDiagnostics;
       errorTransactionExecution?: TransactionExecutionDiagnostics;
     };
 

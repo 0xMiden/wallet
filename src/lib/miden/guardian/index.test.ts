@@ -76,6 +76,19 @@ const skipRetryBackoffs = () => {
   };
 };
 
+const mockRefreshVerificationBaseFee = jest.fn(async (): Promise<number | null> => 10);
+const mockCacheScope = jest.fn(() => 'testnet-scope');
+const mockIsVerificationBaseFeeKnownAbsent = jest.fn(() => false);
+const mockGetVerificationBaseFeeSync = jest.fn((): number | null => 10);
+const mockGetNativeAssetIdSync = jest.fn((): string | null => 'mtst1native');
+jest.mock('lib/miden-chain/native-asset', () => ({
+  refreshVerificationBaseFee: () => mockRefreshVerificationBaseFee(),
+  cacheScope: () => mockCacheScope(),
+  isVerificationBaseFeeKnownAbsent: () => mockIsVerificationBaseFeeKnownAbsent(),
+  getVerificationBaseFeeSync: () => mockGetVerificationBaseFeeSync(),
+  getNativeAssetIdSync: () => mockGetNativeAssetIdSync()
+}));
+
 const mockFetchFromStorage = jest.fn();
 jest.mock('../front/storage', () => ({
   fetchFromStorage: (...args: unknown[]) => mockFetchFromStorage(...args)
@@ -1591,6 +1604,124 @@ describe('MultisigService', () => {
       await expect(service.createClaimPacketConsumeProposal(slots)).rejects.toMatchObject({
         name: 'WasmClientPoisonedError'
       });
+      expect(createProposal).not.toHaveBeenCalled();
+    });
+
+    it('refuses to propose a tolerant reclaim when execution dropped every input note', async () => {
+      currentWasmHold = { id: 1 };
+      const freeRequest = jest.fn();
+      const freeSummary = jest.fn();
+      const freeNotes = jest.fn();
+      mockTransactionRequestDeserialize.mockImplementationOnce(() => ({
+        ignoresInvalidInputNotes: () => true,
+        expectedOutputOwnNotes: () => [],
+        free: freeRequest
+      }));
+      mockExecuteForSummaryAtTip.mockImplementationOnce(async () => ({
+        inputNotes: () => ({ isEmpty: () => true, free: freeNotes }),
+        serialize: () => new Uint8Array([0xab]),
+        toCommitment: () => ({ toHex: () => SUMMARY_COMMITMENT, free: () => {} }),
+        free: freeSummary
+      }));
+      const createProposal = jest.fn(async () => ({ kind: 'custom', id: SUMMARY_COMMITMENT }));
+      const service = new MultisigService(makeMultisig({ createProposal }) as never, {} as never, 'https://x');
+      mockBuildClaimPacketConsumeRequest.mockResolvedValueOnce(new Uint8Array([5, 6, 7]));
+
+      await expect(
+        service.createClaimPacketConsumeProposal([
+          {
+            packId: 'pack-empty-reclaim',
+            slotIndex: 0,
+            noteId: '0xn0',
+            faucetId: '0xf1',
+            amount: '100',
+            senderAccountId: 'acc-id',
+            serialHex: `0x${'11'.repeat(32)}`,
+            digestHex: `0x${'22'.repeat(32)}`,
+            tag: 1,
+            createdAtBlock: 10,
+            reclaimHeight: 50,
+            isReclaim: true
+          }
+        ])
+      ).rejects.toMatchObject({ name: 'EmptyIgnoredInputNotesError' });
+      expect(createProposal).not.toHaveBeenCalled();
+      expect(freeNotes).toHaveBeenCalledTimes(1);
+      expect(freeSummary).toHaveBeenCalledTimes(1);
+      expect(freeRequest).toHaveBeenCalledTimes(1);
+    });
+
+    it('refreshes verification base fee outside the hold for reclaim and custom proposals and refuses when fee is missing or cleared mid-hold', async () => {
+      mockRefreshVerificationBaseFee.mockClear();
+      mockGetVerificationBaseFeeSync.mockReturnValue(10);
+      mockGetNativeAssetIdSync.mockReturnValue('mtst1native');
+      mockCacheScope.mockReturnValue('testnet-scope');
+      mockIsVerificationBaseFeeKnownAbsent.mockReturnValue(false);
+      const feeNote = {
+        metadata: jest.fn().mockReturnValue({ tag: () => ({ asU32: () => 0xfee }) }),
+        assets: jest.fn().mockReturnValue({
+          nonFungibleAssets: () => [],
+          fungibleAssets: () => [{ faucetId: () => 'mtst1native', amount: () => 10n }]
+        }),
+        detailsCommitment: jest.fn(),
+        id: jest.fn(),
+        intoFull: () => undefined,
+        recipientDigest: jest.fn(),
+        [Symbol.dispose]: jest.fn(),
+        free: jest.fn()
+      };
+      const reclaimSlot = {
+        packId: 'pack-fee-check',
+        slotIndex: 0,
+        noteId: '0xn0',
+        faucetId: '0xf1',
+        amount: '100',
+        senderAccountId: 'acc-id',
+        serialHex: `0x${'11'.repeat(32)}`,
+        digestHex: `0x${'22'.repeat(32)}`,
+        tag: 1,
+        createdAtBlock: 10,
+        reclaimHeight: 50,
+        isReclaim: true
+      };
+      const createProposal = jest.fn(async () => ({ kind: 'custom', id: SUMMARY_COMMITMENT }));
+      const service = new MultisigService(makeMultisig({ createProposal }) as never, {} as never, 'https://x');
+      mockBuildClaimPacketConsumeRequest.mockResolvedValue(new Uint8Array([5, 6, 7]));
+      mockTransactionRequestDeserialize.mockImplementation(() => ({
+        ignoresInvalidInputNotes: () => true,
+        expectedOutputOwnNotes: () => [],
+        free: jest.fn()
+      }));
+      mockExecuteForSummaryAtTip.mockImplementation(async () => ({
+        inputNotes: () => ({ isEmpty: () => true, free: jest.fn() }),
+        outputNotes: () => ({ notes: () => [feeNote], free: jest.fn() }),
+        serialize: () => new Uint8Array([0xab]),
+        toCommitment: () => ({ toHex: () => SUMMARY_COMMITMENT, free: () => {} }),
+        free: jest.fn()
+      }));
+
+      // 1. Non-reclaim skips refresh
+      await service.createClaimPacketConsumeProposal([{ ...reclaimSlot, isReclaim: false }]).catch(() => {});
+      expect(mockRefreshVerificationBaseFee).not.toHaveBeenCalled();
+
+      // 2. Failed refresh fails closed with IgnoredInputNotesFeeUnknownError before createProposal
+      mockRefreshVerificationBaseFee.mockResolvedValueOnce(null);
+      await expect(service.createClaimPacketConsumeProposal([reclaimSlot])).rejects.toMatchObject({
+        name: 'IgnoredInputNotesFeeUnknownError'
+      });
+      expect(createProposal).not.toHaveBeenCalled();
+
+      // 3. Fee cache cleared mid-hold (e.g. by syncAndRecordFeeFaucet identity adoption) fails closed
+      callOrder.length = 0;
+      mockRefreshVerificationBaseFee.mockImplementationOnce(async () => {
+        callOrder.push('refreshFee');
+        return 10;
+      });
+      mockGetVerificationBaseFeeSync.mockReturnValueOnce(null);
+      await expect(service.createCustomProposal(new Uint8Array([1, 2, 3]))).rejects.toMatchObject({
+        name: 'IgnoredInputNotesFeeUnknownError'
+      });
+      expect(callOrder[0]).toBe('refreshFee');
       expect(createProposal).not.toHaveBeenCalled();
     });
   });

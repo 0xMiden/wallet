@@ -58,6 +58,7 @@ import { markErrorBeforeSubmit, markLockEvictedError } from 'lib/miden/sdk/sdk-e
 import {
   WasmClientPoisonedError,
   isWasmClientPoisonReason,
+  isWasmClientPoisonedError,
   WASM_LOCK_SYNC_WATCHDOG_MS
 } from 'lib/miden/sdk/wasm-client-poison';
 import {
@@ -78,6 +79,17 @@ import {
   type OffscreenDeadlineStage
 } from 'lib/telemetry/offscreen-deadline-diagnostics';
 import {
+  annotateProofFreshnessUnknown,
+  annotateStaleProof,
+  validateProofFreshnessUnknownDiagnostics,
+  validateStaleProofDiagnostics
+} from 'lib/telemetry/proof-freshness-diagnostics';
+import {
+  annotatePurchaseBuild,
+  snapshotPurchaseBuild,
+  validatePurchaseBuildDiagnostics
+} from 'lib/telemetry/purchase-build-diagnostics';
+import {
   annotateTransactionExecution,
   validateTransactionExecutionDiagnostics
 } from 'lib/telemetry/transaction-execution-diagnostics';
@@ -90,6 +102,7 @@ import {
   b64ToBytes,
   bytesToB64,
   encodeArg,
+  isOperationAbortedError,
   type GuardianPipelineArgs,
   type OffscreenDeadlineTimer,
   type OffscreenTransportReason,
@@ -535,6 +548,25 @@ function finishOp(op_id: string, resp: OffscreenCallResponse | undefined): void 
             (op.method === 'guardianPipeline' && execution?.executionRoute === 'guardian_signed_request')
           ) {
             annotateTransactionExecution(error, execution);
+          }
+          if (op.method === 'buildPswapConsumeRequest') {
+            const purchaseBuild = validatePurchaseBuildDiagnostics({
+              purchaseBuildReason: safeOwnDiagnosticData(resp, 'errorPurchaseBuildReason')
+            });
+            if (purchaseBuild) {
+              annotatePurchaseBuild(error, purchaseBuild);
+            }
+          }
+          if (op.method === 'guardianPipeline') {
+            if (error instanceof ProofFreshnessUnknownError) {
+              const unknown = validateProofFreshnessUnknownDiagnostics(
+                safeOwnDiagnosticData(resp, 'errorProofFreshnessUnknown')
+              );
+              if (unknown) annotateProofFreshnessUnknown(error, unknown);
+            } else if (error instanceof StaleProofError) {
+              const stale = validateStaleProofDiagnostics(safeOwnDiagnosticData(resp, 'errorStaleProof'));
+              if (stale) annotateStaleProof(error, stale);
+            }
           }
         }
       } catch {
@@ -1702,13 +1734,27 @@ export const midenClientProxy = {
       return (await getMidenClient()).buildPswapConsumeRequest(accountId, inputs, assertLive);
     }
     // A bigint does not survive the message boundary: the fill crosses as a decimal string.
-    const resultB64 = await this.call(
-      'buildPswapConsumeRequest',
-      [accountId, inputs.noteId, inputs.fillAmount.toString(), inputs.creatorAccountId],
-      { deadlineMs: NODE_NOTE_CANCEL_DEADLINE_MS }
-    );
+    const fillAmount = inputs.fillAmount.toString();
+    let resultB64: string | null;
+    try {
+      resultB64 = await this.call(
+        'buildPswapConsumeRequest',
+        [accountId, inputs.noteId, fillAmount, inputs.creatorAccountId],
+        { deadlineMs: NODE_NOTE_CANCEL_DEADLINE_MS }
+      );
+    } catch (error) {
+      if (!snapshotPurchaseBuild(error)) {
+        const abortReason = isOperationAbortedError(error) ? safeOwnDiagnosticData(error, 'reason') : undefined;
+        if (abortReason !== 'deadline' && abortReason !== 'deadline-no-kill' && !isWasmClientPoisonedError(error)) {
+          annotatePurchaseBuild(error, { purchaseBuildReason: 'offscreen_call_failed' });
+        }
+      }
+      throw error;
+    }
     if (resultB64 == null) {
-      throw new Error('buildPswapConsumeRequest: offscreen document returned no request bytes');
+      const error = new Error('buildPswapConsumeRequest: offscreen document returned no request bytes');
+      annotatePurchaseBuild(error, { purchaseBuildReason: 'offscreen_empty_bytes' });
+      throw error;
     }
     return b64ToBytes(resultB64);
   },

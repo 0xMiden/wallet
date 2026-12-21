@@ -16,7 +16,9 @@ import {
   stopCrashReporting
 } from './crash';
 import { annotateCrash } from './crash-diagnostics';
+import { annotateProofFreshnessUnknown, annotateStaleProof } from './proof-freshness-diagnostics';
 import { observeProposalCreateRejection } from './proposal-create-diagnostics';
+import { annotatePurchaseBuild } from './purchase-build-diagnostics';
 import { REDACTED } from './redact';
 import { __resetRelayDiagnosticsForTest } from './relay-diagnostics';
 import { annotateTransactionExecution } from './transaction-execution-diagnostics';
@@ -1424,3 +1426,130 @@ it.each(['root', 'cause', 'mismatch'])(
     }
   }
 );
+
+it('emits only the fixed purchaseBuildReason and redacts note IDs, hex, and amounts at the wire boundary', async () => {
+  initCrashReporting();
+  const noteId = '0x' + 'ab'.repeat(32);
+  const sellerHex = '0x' + 'cd'.repeat(16);
+  const amount = '987654321012345';
+  const error = new Error(
+    `Offscreen call 'buildPswapConsumeRequest' failed: GameCoin sale note ${noteId} from ${sellerHex} (${ADDRESS}) refused payment ${amount}`
+  );
+  annotatePurchaseBuild(error, { purchaseBuildReason: 'payment_refused' });
+  annotateCrash(error, { proposalStep: 'purchase_build' });
+  reportTransactionFailure({
+    type: 'consume',
+    stage: 'creating-proposal',
+    entryPoint: 'arcade_gc_purchase',
+    error
+  });
+  await flushMicrotasks();
+  expect(captured).toHaveLength(1);
+  const reportable = captured[0] as Error;
+  const event: Record<string, unknown> = {
+    exception: {
+      values: [{ type: reportable.name, value: reportable.message }]
+    },
+    extra: {
+      walletDiagnostics: {
+        purchaseBuildReason: `forged-${noteId}`,
+        raw: amount
+      }
+    }
+  };
+  scrubEvent(event, { originalException: reportable });
+  expect(event.extra).toEqual({
+    walletDiagnostics: expect.objectContaining({
+      proposalStep: 'purchase_build',
+      purchaseBuildReason: 'payment_refused'
+    })
+  });
+  const wire = JSON.stringify(event);
+  expect(wire).toContain('"purchaseBuildReason":"payment_refused"');
+  for (const sensitive of [noteId, sellerHex, ADDRESS, amount, 'forged-']) {
+    expect(wire).not.toContain(sensitive);
+  }
+});
+
+it('emits only closed proof_freshness_unknown and stale_proof diagnostics and redacts raw text at the wire boundary', async () => {
+  initCrashReporting();
+  const rawTipSecret = '0x' + 'ef'.repeat(32);
+  const unknownError = new Error(`Could not establish proof freshness: ${rawTipSecret} from ${ADDRESS}`);
+  annotateProofFreshnessUnknown(unknownError, {
+    proofFreshnessReason: 'rejected',
+    proofFreshnessPhase: 'after_gate',
+    proofFreshnessAttempts: '2',
+    proofFreshnessErrorClass: 'unsettled_read_cap'
+  });
+  reportTransactionFailure({
+    type: 'consume',
+    stage: 'sending',
+    entryPoint: 'auto_consume',
+    reason: 'proof_freshness_unknown',
+    error: unknownError
+  });
+
+  const staleError = new Error(`stale proof ${rawTipSecret} ${ADDRESS}`);
+  annotateStaleProof(staleError, {
+    staleProofReason: 'retract_failed',
+    staleProofPhase: 'after_gate',
+    staleProofReexecutions: '1',
+    staleProofPace: 'over_48s'
+  });
+  reportTransactionFailure({
+    type: 'consume',
+    stage: 'sending',
+    entryPoint: 'auto_consume',
+    reason: 'stale_proof',
+    error: staleError
+  });
+
+  await flushMicrotasks();
+  expect(captured).toHaveLength(2);
+
+  const unknownEvent: Record<string, unknown> = {
+    exception: { values: [{ type: (captured[0] as Error).name, value: (captured[0] as Error).message }] },
+    extra: {
+      walletDiagnostics: {
+        proofFreshnessErrorClass: `forged-${rawTipSecret}`,
+        raw: ADDRESS
+      }
+    }
+  };
+  scrubEvent(unknownEvent, { originalException: captured[0] });
+  expect(unknownEvent.extra).toEqual({
+    walletDiagnostics: expect.objectContaining({
+      proofFreshnessReason: 'rejected',
+      proofFreshnessPhase: 'after_gate',
+      proofFreshnessAttempts: '2',
+      proofFreshnessErrorClass: 'unsettled_read_cap'
+    })
+  });
+  const unknownWire = JSON.stringify(unknownEvent);
+  expect(unknownWire).not.toContain(rawTipSecret);
+  expect(unknownWire).not.toContain(ADDRESS);
+  expect(unknownWire).not.toContain('forged-');
+
+  const staleEvent: Record<string, unknown> = {
+    exception: { values: [{ type: (captured[1] as Error).name, value: (captured[1] as Error).message }] },
+    extra: {
+      walletDiagnostics: {
+        staleProofReason: `forged-${rawTipSecret}`,
+        raw: ADDRESS
+      }
+    }
+  };
+  scrubEvent(staleEvent, { originalException: captured[1] });
+  expect(staleEvent.extra).toEqual({
+    walletDiagnostics: expect.objectContaining({
+      staleProofReason: 'retract_failed',
+      staleProofPhase: 'after_gate',
+      staleProofReexecutions: '1',
+      staleProofPace: 'over_48s'
+    })
+  });
+  const staleWire = JSON.stringify(staleEvent);
+  expect(staleWire).not.toContain(rawTipSecret);
+  expect(staleWire).not.toContain(ADDRESS);
+  expect(staleWire).not.toContain('forged-');
+});

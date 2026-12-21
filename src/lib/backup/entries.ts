@@ -79,6 +79,7 @@ export function blobCapOf(feature: BackupFeature): number {
       return HISTORY_BLOB_CAP;
     case 'accounts':
     case 'contacts':
+    case 'badges':
       return DEFAULT_BLOB_CAP;
   }
 }

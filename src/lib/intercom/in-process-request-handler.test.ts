@@ -25,7 +25,9 @@ import { processInProcessRequest } from './in-process-request-handler';
 
 const RELAY_RESULT: RelaySignResult = { op: 'batch', digest: `0x${'11'.repeat(32)}`, signature: '0x22' };
 
-const mockRefreshBackup = jest.fn(async (_reason: BackupRefreshReason): Promise<BackupRefreshOutcome> => 'updated');
+const mockRefreshBackup = jest.fn(
+  async (_reason: BackupRefreshReason, _badgeWitnesses?: unknown): Promise<BackupRefreshOutcome> => 'updated'
+);
 const mockDeleteBackup = jest.fn(async (): Promise<BackupRefreshOutcome> => 'unchanged');
 const mockPerpsListBurners = jest.fn(async () => []);
 const mockPerpsCreateBurner = jest.fn(async () => ({
@@ -147,7 +149,8 @@ jest.mock('lib/miden/back/actions', () => ({
     mockSwitchGuardianSignatureScheme(accountPublicKey, reviewToken),
   provideRecoverySeed: (transactionId: string, mnemonic: string, action: GuardianRecoveryAction) =>
     mockProvideRecoverySeed(transactionId, mnemonic, action),
-  refreshBackup: (reason: BackupRefreshReason) => mockRefreshBackup(reason),
+  refreshBackup: (reason: BackupRefreshReason, badgeWitnesses?: unknown) =>
+    badgeWitnesses === undefined ? mockRefreshBackup(reason) : mockRefreshBackup(reason, badgeWitnesses),
   deleteBackup: () => mockDeleteBackup(),
   perpsListBurners: (...args: unknown[]) => (mockPerpsListBurners as (...a: unknown[]) => unknown)(...args),
   perpsCreateBurner: (...args: unknown[]) => (mockPerpsCreateBurner as (...a: unknown[]) => unknown)(...args),
@@ -617,6 +620,15 @@ describe('processInProcessRequest', () => {
     expect(res).toEqual({ type: WalletMessageType.BackupRefreshResponse, outcome: 'updated' });
     expect(mockRefreshBackup).toHaveBeenCalledWith('foreground');
     expect(mockDeleteBackup).not.toHaveBeenCalled();
+
+    const badgeWitnesses = { 'first-send': { transactionIds: ['a'.repeat(64)], verifiedAt: 1 } };
+    const badgeReq: BackupRefreshRequest = {
+      type: WalletMessageType.BackupRefreshRequest,
+      reason: 'badges-changed',
+      badgeWitnesses
+    };
+    await processInProcessRequest(badgeReq, 'test-adapter');
+    expect(mockRefreshBackup).toHaveBeenLastCalledWith('badges-changed', badgeWitnesses);
   });
 
   it('BackupDeleteProfileRequest deletes the backup profile and answers its outcome', async () => {
