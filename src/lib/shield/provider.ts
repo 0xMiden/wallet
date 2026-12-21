@@ -1431,6 +1431,7 @@ export function createShieldEip1193Provider(deps: ShieldProviderDeps): ShieldEip
       if (authSig.op !== 'authorization') {
         throw new ShieldProviderRpcError(-32603, 'Unexpected authorization sign result');
       }
+      assertActiveContext(burnerSnapshot, opChainId);
       authorization = authSig.authorization;
     }
 
@@ -1441,6 +1442,7 @@ export function createShieldEip1193Provider(deps: ShieldProviderDeps): ShieldEip
         expectedAddress: burnerSnapshot.address
       })
     );
+    assertActiveContext(burnerSnapshot, opChainId);
     if (signedBatch.op !== 'batch' || !sameHex(signedBatch.digest, expectedDigest)) {
       throw new ShieldProviderRpcError(-32603, 'Signed digest mismatch');
     }
