@@ -7057,6 +7057,22 @@
     "message": "Повторна спроба виплати",
     "englishSource": "Retry payout"
   },
+  "swapPaybackUnverifiedRetrying": {
+    "message": "Це замовлення виконано, але гаманець ще не отримав виплату. Він не може підтвердити виплату в мережі. Гаманець автоматично спробує ще раз.",
+    "englishSource": "This order is filled, but the wallet has not received the payout yet. It cannot verify the payout on the network. The wallet tries again automatically."
+  },
+  "swapPaybackUnverifiedStopped": {
+    "message": "Це замовлення виконано, але гаманець не зміг отримати виплату. Він не зміг підтвердити виплату в мережі, і автоматичні повторні спроби припинилися. Спробуйте ще раз.",
+    "englishSource": "This order is filled, but the wallet could not receive the payout. It could not verify the payout on the network, and the automatic retries stopped. Retry to try again."
+  },
+  "swapPaybackRestoreSearching": {
+    "message": "Це приватне замовлення було відновлено з вашої резервної копії. Гаманець шукає свої виплати в мережі та автоматично повторює спробу. Виявлена виплата відображається як переказ, який потрібно прийняти.",
+    "englishSource": "This private order was restored from your backup. The wallet looks for its payouts on the network and tries again automatically. A payout it finds shows as a transfer to accept."
+  },
+  "swapPaybackRestoreStopped": {
+    "message": "Це приватне замовлення було відновлено з вашої резервної копії. Гаманець не знайшов усіх своїх виплат у мережі, і автоматичний пошук зупинився. Спробуйте виконати пошук ще раз.",
+    "englishSource": "This private order was restored from your backup. The wallet did not find all of its payouts on the network, and the automatic searches stopped. Retry to search again."
+  },
   "swapReturnedAt": {
     "message": "Повернено · $time$",
     "englishSource": "Returned · $time$",

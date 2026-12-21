@@ -7064,6 +7064,22 @@
     "message": "Auszahlung erneut versuchen",
     "englishSource": "Retry payout"
   },
+  "swapPaybackUnverifiedRetrying": {
+    "message": "Diese Order ist ausgeführt, aber die Wallet hat die Auszahlung noch nicht erhalten. Sie kann die Auszahlung im Netzwerk nicht verifizieren. Die Wallet versucht es automatisch erneut.",
+    "englishSource": "This order is filled, but the wallet has not received the payout yet. It cannot verify the payout on the network. The wallet tries again automatically."
+  },
+  "swapPaybackUnverifiedStopped": {
+    "message": "Diese Order wurde ausgeführt, aber die Wallet konnte die Auszahlung nicht empfangen. Sie konnte die Auszahlung im Netzwerk nicht verifizieren, und die automatischen Wiederholungsversuche wurden beendet. Versuchen Sie es erneut.",
+    "englishSource": "This order is filled, but the wallet could not receive the payout. It could not verify the payout on the network, and the automatic retries stopped. Retry to try again."
+  },
+  "swapPaybackRestoreSearching": {
+    "message": "Diese private Order wurde aus Ihrem Backup wiederhergestellt. Die Wallet sucht im Netzwerk nach den entsprechenden Auszahlungen und versucht es automatisch erneut. Eine gefundene Auszahlung wird als zu akzeptierende Überweisung angezeigt.",
+    "englishSource": "This private order was restored from your backup. The wallet looks for its payouts on the network and tries again automatically. A payout it finds shows as a transfer to accept."
+  },
+  "swapPaybackRestoreStopped": {
+    "message": "Diese private Order wurde aus Ihrem Backup wiederhergestellt. Die Wallet konnte nicht alle ihre Auszahlungen im Netzwerk finden, und die automatische Suche wurde beendet. Versuchen Sie die Suche erneut.",
+    "englishSource": "This private order was restored from your backup. The wallet did not find all of its payouts on the network, and the automatic searches stopped. Retry to search again."
+  },
   "swapReturnedAt": {
     "message": "Zurückgegeben · $time$",
     "englishSource": "Returned · $time$",
