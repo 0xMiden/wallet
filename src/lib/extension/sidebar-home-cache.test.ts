@@ -8,6 +8,7 @@ import {
   SIDEBAR_HOME_REFRESH,
   sidebarVaultKey
 } from './sidebar-home-cache';
+import { canonicalLogoFaucetKey } from './sidebar-home-logos';
 
 const origin = 'chrome-extension://wallet';
 const vaultKey = '["faucet","1234"]';
@@ -656,4 +657,24 @@ it('evicts dead readers on postMessage throw and isolates sw.js and sidebar-cach
   });
   expect(() => scheduledTimeout()).not.toThrow();
   await expect(browserWindow.sidebarHomeRequest).resolves.toMatchObject({ model: null });
+});
+
+it('rejects uppercase, mixed-case, and suffixed reserved prototype keys in canonicalLogoFaucetKey', () => {
+  for (const key of [
+    '__proto__',
+    '__PROTO__',
+    '__Proto__',
+    '__PROTO___suffix',
+    'constructor',
+    'CONSTRUCTOR',
+    'Constructor',
+    'CONSTRUCTOR_abc',
+    'prototype',
+    'PROTOTYPE',
+    'Prototype',
+    'Prototype_abc'
+  ]) {
+    expect(canonicalLogoFaucetKey(key)).toBe('');
+  }
+  expect(canonicalLogoFaucetKey('mtst1Valid_suffix')).toBe('mtst1valid');
 });

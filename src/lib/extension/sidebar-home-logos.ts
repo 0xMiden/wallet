@@ -1,7 +1,7 @@
 export const VERIFIED_TOKEN_LOGO_URL_RE =
   /^https:\/\/raw\.githubusercontent\.com\/0xMiden\/token-list\/main\/logos\/([A-Za-z0-9_-]+)\/logo\.png$/;
 
-export const NORMALIZED_FAUCET_ID_RE = /^(?!__proto__$|constructor$|prototype$)[A-Za-z0-9_-]{1,128}$/;
+export const NORMALIZED_FAUCET_ID_RE = /^(?!__proto__$|constructor$|prototype$)[A-Za-z0-9_-]{1,128}$/i;
 
 export const PNG_DATA_URL_RE = /^data:image\/png;base64,[A-Za-z0-9+/]+=*$/;
 
