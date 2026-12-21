@@ -57,10 +57,26 @@ const fixtureModules: Record<string, string> = {
   'lib/woozie': fixture
 };
 
+const aliasFrontBarrel: Plugin = {
+  name: 'token-detail-alias-front-barrel',
+  enforce: 'pre',
+  resolveId(source, importer) {
+    if (
+      importer &&
+      (source === './front' || source === '../front' || source === './front/index') &&
+      importer.includes('/src/lib/miden/')
+    ) {
+      return fixture;
+    }
+    return null;
+  }
+};
+
 export default defineConfig({
   root: import.meta.dirname,
   publicDir: resolve(root, 'public'),
   plugins: [
+    aliasFrontBarrel,
     tailwind(),
     react(),
     ...extension.plugins!.filter(plugin => plugin && 'name' in plugin && plugin.name === 'svg-to-react'),

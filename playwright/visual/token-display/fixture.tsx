@@ -1,4 +1,11 @@
-import React from 'react';
-
 export const hapticLight = () => undefined;
+export const hapticMedium = () => undefined;
+export const hapticHeavy = () => undefined;
+export const hapticSuccess = () => undefined;
+export const hapticWarning = () => undefined;
+export const hapticError = () => undefined;
+export const hapticSelection = () => undefined;
+export const hapticDragSnap = () => undefined;
+export const hapticBubbleAttach = () => undefined;
+export const hapticBubbleRelease = () => undefined;
 export const useUserVisibleError = () => undefined;
