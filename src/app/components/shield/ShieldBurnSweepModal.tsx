@@ -125,7 +125,7 @@ export const ShieldBurnSweepModal: React.FC<ShieldBurnSweepModalProps> = ({
   const chainMeta = shieldChainById(chainId);
 
   const handleRun = async (action: 'retire' | 'rotate') => {
-    if (!inventory) return;
+    if (!inventory || pendingInfo) return;
     setSubmitting(true);
     setErrorMsg(null);
     setPendingInfo(null);
@@ -324,7 +324,7 @@ export const ShieldBurnSweepModal: React.FC<ShieldBurnSweepModalProps> = ({
           <button
             type="button"
             data-testid="shield-sweep-rotate-btn"
-            disabled={loading || submitting || Boolean(scanError) || !canProceed}
+            disabled={loading || submitting || Boolean(scanError) || Boolean(pendingInfo) || !canProceed}
             onClick={() => void handleRun('rotate')}
             className={cn(
               defaultAction === 'rotate'
@@ -339,7 +339,7 @@ export const ShieldBurnSweepModal: React.FC<ShieldBurnSweepModalProps> = ({
         <button
           type="button"
           data-testid="shield-sweep-retire-btn"
-          disabled={loading || submitting || Boolean(scanError) || !canProceed}
+          disabled={loading || submitting || Boolean(scanError) || Boolean(pendingInfo) || !canProceed}
           onClick={() => void handleRun('retire')}
           className={cn(
             defaultAction === 'retire' || skipLifecycleMutation

@@ -274,8 +274,13 @@ describe('ShieldBurnSweepModal', () => {
       />
     );
 
+    actions.submitInternalBatch.mockClear();
     fireEvent.click(screen.getByTestId('shield-sweep-retire-btn'));
     await waitFor(() => expect(screen.getByTestId('shield-sweep-pending')).toBeInTheDocument());
+    expect(screen.getByTestId('shield-sweep-retire-btn')).toBeDisabled();
+    expect(screen.getByTestId('shield-sweep-rotate-btn')).toBeDisabled();
+    fireEvent.click(screen.getByTestId('shield-sweep-retire-btn'));
+    expect(actions.submitInternalBatch).toHaveBeenCalledTimes(1);
     expect(onCompleted).not.toHaveBeenCalled();
     expect(actions.retireBurner).not.toHaveBeenCalled();
     expect(actions.rotateBurner).not.toHaveBeenCalled();
