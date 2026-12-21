@@ -36,6 +36,13 @@ let mockReduceMotion: boolean | null = false;
 let mockPlatformState: PlatformUnlockState = { available: false, hasPassword: false, credential: null };
 let mockPlatformLoading = false;
 
+let mockBurnerShieldEnabled = false;
+jest.mock('lib/remote-config/use-feature-availability', () => ({
+  useBurnerShieldEnabled: () => mockBurnerShieldEnabled
+}));
+jest.mock('app/components/shield/RetiredShieldsSection', () => ({
+  RetiredShieldsSection: () => <div data-testid="retired-shields-page" />
+}));
 jest.mock(
   'app/hooks/usePlatformUnlock',
   () => ({
@@ -1433,5 +1440,23 @@ describe('Settings edge swipe back', () => {
     fireEvent.touchMove(body, { touches: [{ identifier: 1, clientX: 100, clientY: 100 }] });
     fireEvent.touchEnd(body, { changedTouches: [{ identifier: 1, clientX: 100, clientY: 100 }] });
     expect(mockGoBack).toHaveBeenCalledWith('edge_swipe');
+  });
+
+  it('blocks /settings/burner-shields when burnerShield is disabled and resolves it when enabled', () => {
+    mockBurnerShieldEnabled = false;
+    const { container, rerender } = render(<Settings tabSlug="burner-shields" />);
+    expect(container.firstChild).toBeNull();
+    expect(screen.queryByTestId('retired-shields-page')).toBeNull();
+    expect(mockNavigate).toHaveBeenCalledWith('/me', expect.anything());
+
+    mockNavigate.mockClear();
+    mockBurnerShieldEnabled = true;
+    try {
+      rerender(<Settings tabSlug="burner-shields" />);
+      expect(screen.getByTestId('retired-shields-page')).toBeInTheDocument();
+      expect(mockNavigate).not.toHaveBeenCalled();
+    } finally {
+      mockBurnerShieldEnabled = false;
+    }
   });
 });

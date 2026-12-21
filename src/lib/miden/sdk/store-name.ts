@@ -10,8 +10,8 @@ export const MAINNET_DEFAULT_STORE_NAME = 'MidenClientDB_mm';
 export type SdkRecoveryStore = Readonly<{ rpcUrl: string; usesCedarStore: boolean }>;
 // The SDK table keyed by account id (`&id`): one row per account the store holds.
 const ACCOUNT_HEADERS_TABLE = 'latestAccountHeaders';
-// The SDK's own bound on the same listing: WebKit can leave the first `databases()` call pending.
-const LISTING_TIMEOUT_MS = 1_000;
+// Match STORAGE_PROBE_DEADLINE_MS so slow Windows cold-start or WebKit `databases()` calls do not fall back to empty storage.
+const LISTING_TIMEOUT_MS = 5_000;
 const MAINNET_RPC_URL = MIDEN_NETWORK_ENDPOINTS.get(MIDEN_NETWORK_NAME.MAINNET);
 
 let resolved: Promise<string | undefined> | undefined;
@@ -103,6 +103,10 @@ export function pinSdkRecoveryStore(rpcUrl: string, usesCedarStore: boolean): vo
   if (rpcUrl === MAINNET_RPC_URL) {
     resolved = Promise.resolve(usesCedarStore ? CEDAR_MAINNET_STORE_NAME : undefined);
   }
+}
+
+export function clearSdkRecoveryStorePin(): void {
+  resolved = undefined;
 }
 
 export function resetSdkStoreNameForTest(): void {

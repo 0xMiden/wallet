@@ -9,6 +9,7 @@ import { SubPageLayout, SubPageSection } from 'components/ui/SubPageLayout';
 import { requestLock } from 'lib/lock-up/lock-request';
 import { useMidenContext } from 'lib/miden/front';
 import type { WalletStorageRecoveryResult } from 'lib/shared/types';
+import { reportUserVisibleError } from 'lib/telemetry/user-visible-error';
 
 type RecoveryState = 'idle' | 'working' | 'failed' | WalletStorageRecoveryResult;
 
@@ -29,6 +30,7 @@ const WalletStorageRecovery: React.FC<{
     try {
       setState(await rebuild());
     } catch {
+      reportUserVisibleError('storageRecoveryFailed', 'status_screen');
       setState('failed');
     } finally {
       running.current = false;

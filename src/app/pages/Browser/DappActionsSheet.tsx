@@ -36,6 +36,10 @@ interface DappActionsSheetProps {
   onOpenChange: (open: boolean) => void;
   /** Hard-restart: close the current session and open a fresh one at the same URL. */
   onReopen: () => void;
+  /** Whether this session is currently connected in Public EVM Burner Zone. */
+  shieldActive?: boolean;
+  /** Connect or disconnect this session's EVM Burner Shield. */
+  onToggleShield?: () => void;
 }
 
 interface ActionButtonProps {
@@ -53,7 +57,14 @@ const ActionButton: FC<ActionButtonProps> = ({ icon, label, onClick }) => (
   </button>
 );
 
-export const DappActionsSheet: FC<DappActionsSheetProps> = ({ session, open, onOpenChange, onReopen }) => {
+export const DappActionsSheet: FC<DappActionsSheetProps> = ({
+  session,
+  open,
+  onOpenChange,
+  onReopen,
+  shieldActive = false,
+  onToggleShield
+}) => {
   const { t } = useTranslation();
   // Whether the session's URL is already in the user's recents, which drives the Add/Remove toggle;
   // re-read every time the sheet opens. Blanking it on every effect run instead would flash "Add"
@@ -128,6 +139,13 @@ export const DappActionsSheet: FC<DappActionsSheetProps> = ({ session, open, onO
     onReopen();
   }, [session, close, onReopen]);
 
+  const handleToggleShield = useCallback(() => {
+    if (!session || !onToggleShield) return;
+    hapticLight();
+    onToggleShield();
+    close();
+  }, [session, onToggleShield, close]);
+
   return (
     <Drawer open={open} onOpenChange={onOpenChange} screenKey="dapp-actions">
       <DrawerContent>
@@ -146,6 +164,13 @@ export const DappActionsSheet: FC<DappActionsSheetProps> = ({ session, open, onO
               icon={isInMyDapps === true ? IconName.CheckboxCircleFill : IconName.AddCircle}
               label={isInMyDapps === true ? t('dappActionRemoveFromMyDapps') : t('dappActionAddToMyDapps')}
               onClick={handleToggleMyDapps}
+            />
+          )}
+          {onToggleShield && (
+            <ActionButton
+              icon={IconName.ShieldCheck}
+              label={shieldActive ? t('shieldDisconnectAction') : t('shieldConnectAction')}
+              onClick={handleToggleShield}
             />
           )}
           <ActionButton icon={IconName.Refresh} label={t('dappActionReopen')} onClick={handleReopen} />

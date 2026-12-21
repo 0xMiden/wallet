@@ -22,7 +22,12 @@ import {
 import { WalletStorageUnavailableError } from '../storage-health';
 import { buildSdkSignCallback, tagLockedSignReason, type SignCallbackReason } from '../transaction/sign-callback';
 // eslint-disable-next-line import/order -- must load AFTER wasm-client-poison (TDZ safety, see above)
-import { MidenClientInterface, MidenClientCreateOptions, useSdkRecoveryStore } from './miden-client-interface';
+import {
+  clearSdkRecoveryStorePin,
+  MidenClientInterface,
+  MidenClientCreateOptions,
+  useSdkRecoveryStore
+} from './miden-client-interface';
 
 type WasmLockQueueKind = 'note-refresh' | 'guardian-post-submit';
 type WasmLockQueuePreference = WasmLockQueueKind | (() => WasmLockQueueKind | undefined);
@@ -1986,5 +1991,6 @@ export async function resetMidenClient(recoveryStore?: SdkRecoveryStore): Promis
     if (recoveryStore && recoveryStore.rpcUrl !== getEffectiveRpcUrl()) throw new WalletStorageUnavailableError();
     midenClientSingleton.disposeAllInstances();
     if (recoveryStore) useSdkRecoveryStore(recoveryStore.rpcUrl, recoveryStore.usesCedarStore);
+    else clearSdkRecoveryStorePin();
   });
 }

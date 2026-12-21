@@ -140,8 +140,17 @@ jest.mock('app/env', () => ({
   WindowType: jest.requireActual<typeof import('app/env')>('app/env').WindowType
 }));
 
+let mockBurnerShieldEnabled = false;
+jest.mock('lib/remote-config/use-feature-availability', () => ({
+  useBurnerShieldEnabled: () => mockBurnerShieldEnabled
+}));
+jest.mock('app/components/shield/SidePanelShieldBar', () => ({
+  SidePanelShieldBar: () => <div data-testid="sidepanel-shield-bar" />
+}));
+
 jest.mock('lib/woozie', () => ({
-  Provider: ({ children }: { children?: React.ReactNode }) => <>{children}</>
+  Provider: ({ children }: { children?: React.ReactNode }) => <>{children}</>,
+  useLocation: () => ({ pathname: '/' })
 }));
 
 const mockMidenContext = { ready: true, hydrated: true, locked: false, storageUnavailable: false };
@@ -594,6 +603,37 @@ describe('app/App', () => {
       await renderApp(env);
 
       expect(jest.mocked(recordRelaySurface)).toHaveBeenCalledWith(surface);
+    });
+
+    it('renders PageRouter directly without SidePanelShieldBar or wrapper when burnerShield is disabled', async () => {
+      mockBurnerShieldEnabled = false;
+      const { queryByTestId, getByTestId } = await renderApp({
+        windowType: WindowType.SidePanel,
+        confirmWindow: false
+      });
+
+      expect(queryByTestId('sidepanel-shield-bar')).toBeNull();
+      expect(getByTestId('page-router').parentElement).toHaveAttribute('data-testid', 'update-notification-provider');
+    });
+
+    it('mounts SidePanelShieldBar and flex wrapper only when SidePanel and burnerShield is enabled', async () => {
+      mockBurnerShieldEnabled = true;
+      try {
+        const { getByTestId } = await renderApp({
+          windowType: WindowType.SidePanel,
+          confirmWindow: false
+        });
+
+        expect(getByTestId('sidepanel-shield-bar')).toBeInTheDocument();
+        expect(getByTestId('page-router').parentElement).toHaveClass(
+          'relative',
+          'min-h-0',
+          'flex-1',
+          'overflow-hidden'
+        );
+      } finally {
+        mockBurnerShieldEnabled = false;
+      }
     });
   });
 

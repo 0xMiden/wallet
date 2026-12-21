@@ -53,6 +53,12 @@ import {
   TX_GUARDIAN_ACTIONS,
   type StateConflictReportDiagnostics
 } from './state-conflict-diagnostics';
+import {
+  isWalletStorageFailureReason,
+  isWalletStorageRecoveryStage,
+  type WalletStorageFailureReason,
+  type WalletStorageRecoveryStage
+} from './storage-recovery-contract';
 import { snapshotTerminalReport, type TerminalReportDiagnostics } from './terminal-report-diagnostics';
 import {
   annotateTransactionExecution,
@@ -248,6 +254,9 @@ export type CrashDiagnostics = Partial<
     reownBackgrounded?: ReownBackgroundAnswer;
     storageOwner?: StorageOwner;
     storageOperation?: StorageOperation;
+    storageFailureReason?: WalletStorageFailureReason;
+    storageRecoveryStage?: WalletStorageRecoveryStage;
+    storageRecoveryHasJournal?: boolean;
     userErrorId?: UserErrorId;
     userErrorSurface?: UserErrorSurface;
     proposalStep?: ProposalStep;
@@ -391,6 +400,9 @@ function annotateCrashAtBoundary(
       portReconnected,
       storageOwner: suppliedOwner,
       storageOperation: suppliedStorageOperation,
+      storageFailureReason: suppliedStorageFailureReason,
+      storageRecoveryStage: suppliedStorageRecoveryStage,
+      storageRecoveryHasJournal: suppliedStorageRecoveryHasJournal,
       userErrorId,
       userErrorSurface: suppliedSurface,
       proposalStep: suppliedStep,
@@ -451,6 +463,15 @@ function annotateCrashAtBoundary(
     if (typeof portReconnected === 'boolean') safe.portReconnected = portReconnected;
     if (userErrorId !== undefined || suppliedSurface !== undefined)
       annotateUiProducer(error, undefined, undefined, undefined);
+    if (isWalletStorageFailureReason(suppliedStorageFailureReason)) {
+      safe.storageFailureReason = suppliedStorageFailureReason;
+    }
+    if (isWalletStorageRecoveryStage(suppliedStorageRecoveryStage)) {
+      safe.storageRecoveryStage = suppliedStorageRecoveryStage;
+    }
+    if (typeof suppliedStorageRecoveryHasJournal === 'boolean') {
+      safe.storageRecoveryHasJournal = suppliedStorageRecoveryHasJournal;
+    }
     if (isUserErrorId(userErrorId)) safe.userErrorId = userErrorId;
     const userErrorSurface = USER_ERROR_SURFACES.find(surface => surface === suppliedSurface);
     if (userErrorSurface !== undefined) safe.userErrorSurface = userErrorSurface;
@@ -810,6 +831,13 @@ export function snapshotCrashDiagnostics(error: unknown): CrashDiagnostics {
     'queueSighting',
     'preflightSync',
     'preflightSyncErrorClass',
+    'backpressureReason',
+    'deferralCount',
+    'headOfLineType',
+    'headOfLineStatus',
+    'headOfLineStage',
+    'headOfLineAgeBucket',
+    'queueLoopIdleReason',
     'stateConflictKind',
     'concurrentActiveTx',
     'recentStateConflict',

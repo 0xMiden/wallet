@@ -1,6 +1,7 @@
 import { useEffect, useMemo } from 'react';
 
 import { useStorage } from 'lib/miden/front/storage';
+import { useBurnerShieldEnabled } from 'lib/remote-config/use-feature-availability';
 import { onStorageCleared } from 'lib/storage-cleared';
 
 import { hasUnreadBadges, markBadgesViewed } from './progress';
@@ -17,22 +18,24 @@ export function useWalletBadges() {
 export function useHasUnreadBadges(): boolean {
   const earned = useWalletBadges();
   const [seen] = useStorage<unknown>(BADGE_SEEN_STORAGE_KEY, null);
-  return hasUnreadBadges(earned, seen);
+  const burnerShieldEnabled = useBurnerShieldEnabled();
+  return hasUnreadBadges(earned, seen, burnerShieldEnabled);
 }
 
 /** Only the collection calls this: opening Profile alone must leave the notification intact. */
 export function useMarkWalletBadgesViewed(earned: readonly BadgeId[]): void {
+  const burnerShieldEnabled = useBurnerShieldEnabled();
   useEffect(() => {
     let current = true;
     const stopReset = onStorageCleared(() => {
       current = false;
     });
-    void markBadgesViewed(earned, () => current).catch(error =>
+    void markBadgesViewed(earned, () => current, burnerShieldEnabled).catch(error =>
       console.warn('[badges] could not mark badges viewed', error)
     );
     return () => {
       current = false;
       stopReset();
     };
-  }, [earned]);
+  }, [earned, burnerShieldEnabled]);
 }

@@ -1,4 +1,5 @@
 import { Capacitor, registerPlugin } from '@capacitor/core';
+import Dexie from 'dexie';
 
 import { ProofFreshnessUnknownError, StaleProofError } from 'lib/miden/guardian/proof-freshness';
 import * as Repo from 'lib/miden/repo';
@@ -16,6 +17,7 @@ import {
   markTransactionUnconfirmed,
   MAX_QUEUED_AGE,
   MAX_WAIT_BEFORE_CANCEL,
+  resolveExpiredInProgressBlocker,
   SESSION_STARTED_AT,
   verifyStuckTransactionsFromNode
 } from './cancel';
@@ -42,8 +44,15 @@ import {
   WALLET_FAILURE_REASONS
 } from './constants';
 import { updateTransactionStatus } from './helper';
-import { generateTransactionsLoop } from './index';
-import { recordQueueAdmission, consumeQueueAdmission, pruneQueueAdmission } from './queue-admission-diagnostics';
+import { generateTransactionsLoop, safeGenerateTransactionsLoop } from './index';
+import {
+  recordQueueAdmission,
+  consumeQueueAdmission,
+  peekHeadOfLineBlockerKey,
+  peekQueueLoopIdleReason,
+  pruneQueueAdmission,
+  recordQueueLoopIdleReason
+} from './queue-admission-diagnostics';
 import { requeueFailedTransaction } from './retry';
 import { ITransaction, ITransactionStatus } from '../db/types';
 
@@ -61,6 +70,11 @@ const mockNoteDetails = jest.fn(async (): Promise<unknown[]> => []);
 const mockSyncState = jest.fn<Promise<void>, []>(async () => {
   throw new Error('sync not stubbed');
 });
+const mockGetWalletStorageFailure = jest.fn<Promise<string | undefined>, []>(async () => undefined);
+jest.mock('../storage-health', () => ({
+  ...jest.requireActual('../storage-health'),
+  getWalletStorageFailure: () => mockGetWalletStorageFailure()
+}));
 jest.mock('../back/miden-client-proxy', () => ({
   midenClientProxy: {
     getInputNoteDetails: () => mockNoteDetails(),
@@ -1229,9 +1243,10 @@ it.each([false, true])('uses only earlier exact gate membership at committed exp
     } finally {
       clock.mockRestore();
     }
-    // 4 readTransactionIndexChunks status passes across the loop and reaper (1+1+1+1).
+    // 4 readTransactionIndexChunks status passes across the loop and reaper (1+1+1+1), plus 1 live
+    // GeneratingTransaction lookup only when a stale row carries a blocked sighting.
     const statusReads = queries.mock.calls.filter(([req]) => req.query.index.name === 'status');
-    expect(statusReads).toHaveLength(4);
+    expect(statusReads).toHaveLength(changed ? 4 : 5);
     expect(report).toHaveBeenCalledTimes(1);
     expect(report).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -1239,7 +1254,17 @@ it.each([false, true])('uses only earlier exact gate membership at committed exp
         queueAdmissionObservation: changed ? 'unavailable' : 'in_progress_gate',
         queueSighting: changed ? 'never' : 'in_progress_gate',
         preflightSync: 'not_entered',
-        queueHidden: 'not_measured'
+        queueHidden: 'not_measured',
+        ...(changed
+          ? { queueLoopIdleReason: 'in_progress_gate' }
+          : {
+              headOfLine: {
+                type: 'tx_dapp',
+                status: 'generating',
+                stage: 'proving',
+                ageBucket: 'over_24h'
+              }
+            })
       })
     );
     expect(consumeQueueAdmission(changed ? { ...waiting, queuedSeq: 2 } : waiting)).toBe('unavailable');
@@ -1382,4 +1407,760 @@ it('resets stale stageTimestamps when generateTransactionsLoop starts a new atte
   expect(stored?.stageTimestamps?.proving).toBeUndefined();
   expect(typeof stored?.stageTimestamps?.syncing).toBe('number');
   expect(stored?.stageTimestamps?.syncing).toBeGreaterThan(200);
+});
+
+it('does not treat a row expiring in the same sweep as a live head-of-line blocker', async () => {
+  const now = Math.floor(Date.now() / 1000);
+  const coExpiring = row({
+    id: 'hol-blocker-queued',
+    type: 'swap',
+    status: ITransactionStatus.Queued,
+    stage: 'creating-proposal',
+    initiatedAt: now - 90_000,
+    queuedSeq: 1,
+    queueSighting: 'selected',
+    queueSightingAt: now - 90_000,
+    queueSightingSeq: 1
+  });
+  const starvedWithCache = row({
+    id: 'hol-starved-send',
+    type: 'send',
+    status: ITransactionStatus.Queued,
+    initiatedAt: now - 89_000,
+    queuedSeq: 2,
+    queueSighting: 'not_reached',
+    queueSightingAt: now - 89_000,
+    queueSightingSeq: 2,
+    headOfLineType: 'tx_dapp',
+    headOfLineStatus: 'generating',
+    headOfLineStage: 'proving'
+  });
+  const starvedWithoutCache = row({
+    id: 'hol-starved-uncached',
+    type: 'execute',
+    status: ITransactionStatus.Queued,
+    initiatedAt: now - 88_000,
+    queuedSeq: 3,
+    queueSighting: 'not_reached',
+    queueSightingAt: now - 88_000,
+    queueSightingSeq: 3
+  });
+  await Repo.transactions.bulkPut([coExpiring, starvedWithCache, starvedWithoutCache]);
+  const clock = jest.spyOn(Date, 'now').mockReturnValue(now * 1000);
+  try {
+    await cancelStaleQueuedTransactions();
+    const cachedReport = report.mock.calls.find(([arg]) => arg.type === 'send')?.[0];
+    const uncachedReport = report.mock.calls.find(([arg]) => arg.type === 'execute')?.[0];
+    expect(cachedReport).toEqual(
+      expect.objectContaining({
+        reason: 'queued_expired',
+        queueSighting: 'not_reached',
+        headOfLine: {
+          type: 'tx_dapp',
+          status: 'generating',
+          stage: 'proving',
+          ageBucket: 'unavailable'
+        }
+      })
+    );
+    expect(uncachedReport?.headOfLine).toEqual({
+      type: 'unavailable',
+      status: 'unavailable',
+      stage: 'unavailable',
+      ageBucket: 'unavailable'
+    });
+    expect(JSON.stringify(cachedReport)).not.toContain('hol-blocker-queued');
+    expect(JSON.stringify(cachedReport)).not.toContain('hol-starved-send');
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+it('keeps cached head-of-line blockers when no live in-progress blocker remains', async () => {
+  const now = Math.floor(Date.now() / 1000);
+  const notReachedWithCached = row({
+    id: 'hol-not-reached-cached',
+    type: 'execute',
+    status: ITransactionStatus.Queued,
+    initiatedAt: now - 90_000,
+    queuedSeq: 2,
+    queueSighting: 'not_reached',
+    queueSightingAt: now - 90_000,
+    queueSightingSeq: 2,
+    headOfLineType: 'tx_guardian',
+    headOfLineStatus: 'queued',
+    headOfLineStage: 'creating_proposal'
+  });
+  const gatedWithCached = row({
+    id: 'hol-gated-cached',
+    type: 'send',
+    status: ITransactionStatus.Queued,
+    initiatedAt: now - 89_000,
+    queuedSeq: 3,
+    queueSighting: 'in_progress_gate',
+    queueSightingAt: now - 89_000,
+    queueSightingSeq: 3,
+    headOfLineType: 'tx_receive',
+    headOfLineStatus: 'generating',
+    headOfLineStage: 'proving'
+  });
+  await Repo.transactions.bulkPut([gatedWithCached, notReachedWithCached]);
+  const clock = jest.spyOn(Date, 'now').mockReturnValue(now * 1000);
+  try {
+    await cancelStaleQueuedTransactions();
+    const gatedReport = report.mock.calls.find(([arg]) => arg.type === 'send')?.[0];
+    const notReachedReport = report.mock.calls.find(([arg]) => arg.type === 'execute')?.[0];
+    expect(gatedReport?.headOfLine).toEqual({
+      type: 'tx_receive',
+      status: 'generating',
+      stage: 'proving',
+      ageBucket: 'unavailable'
+    });
+    expect(notReachedReport?.headOfLine).toEqual({
+      type: 'tx_guardian',
+      status: 'queued',
+      stage: 'creating_proposal',
+      ageBucket: 'unavailable'
+    });
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+it('falls back to cached or unavailable head-of-line blocker when the live in-progress read throws', async () => {
+  const now = Math.floor(Date.now() / 1000);
+  const cached = row({
+    id: 'hol-throw-cached',
+    type: 'send',
+    status: ITransactionStatus.Queued,
+    initiatedAt: now - 90_000,
+    queuedSeq: 1,
+    queueSighting: 'not_reached',
+    queueSightingAt: now - 90_000,
+    queueSightingSeq: 1,
+    headOfLineType: 'tx_swap',
+    headOfLineStatus: 'generating',
+    headOfLineStage: 'submitting'
+  });
+  const uncached = row({
+    id: 'hol-throw-uncached',
+    type: 'execute',
+    status: ITransactionStatus.Queued,
+    initiatedAt: now - 89_000,
+    queuedSeq: 2,
+    queueSighting: 'in_progress_gate',
+    queueSightingAt: now - 89_000,
+    queueSightingSeq: 2
+  });
+  await Repo.transactions.bulkPut([cached, uncached]);
+  const origOpenCursor = Repo.transactions.core.openCursor.bind(Repo.transactions.core);
+  const cursorSpy = jest.spyOn(Repo.transactions.core, 'openCursor').mockImplementation(req => {
+    if (req.query.index.name === 'status' && req.query.range.lower === ITransactionStatus.GeneratingTransaction) {
+      return Promise.reject(new Error('idb read failed'));
+    }
+    return origOpenCursor(req);
+  });
+  const clock = jest.spyOn(Date, 'now').mockReturnValue(now * 1000);
+  try {
+    await cancelStaleQueuedTransactions();
+    const cachedReport = report.mock.calls.find(([arg]) => arg.type === 'send')?.[0];
+    const uncachedReport = report.mock.calls.find(([arg]) => arg.type === 'execute')?.[0];
+    expect(cachedReport?.headOfLine).toEqual({
+      type: 'tx_swap',
+      status: 'generating',
+      stage: 'submitting',
+      ageBucket: 'unavailable'
+    });
+    expect(uncachedReport?.headOfLine).toEqual({
+      type: 'unavailable',
+      status: 'unavailable',
+      stage: 'unavailable',
+      ageBucket: 'unavailable'
+    });
+  } finally {
+    cursorSpy.mockRestore();
+    clock.mockRestore();
+  }
+});
+
+it('does not mutate a row cancelled without Retry during importAllNotes', async () => {
+  const now = Math.floor(Date.now() / 1000);
+  const waiting = row({
+    id: 'cancelled-without-retry',
+    status: ITransactionStatus.Queued,
+    initiatedAt: now - 1,
+    queuedSeq: 1
+  });
+  await Repo.transactions.put(waiting);
+  await Repo.transactions.put(row({ id: 'active-during-cancel', processingStartedAt: now }));
+  mockImportAllNotes.mockImplementationOnce(async () => {
+    await cancelTransaction(waiting, USER_CANCELLED_TRANSACTION_REASON);
+  });
+  await generateTransactionsLoop(async () => new Uint8Array(), false, {
+    getAccounts: async () => [],
+    getPublicKeyForCommitment: async () => '',
+    signWord: async () => ''
+  });
+  await new Promise<void>(resolve => setTimeout(resolve, 0));
+  const cancelled = await Repo.transactions.get(waiting.id);
+  expect(cancelled?.status).toBe(ITransactionStatus.Failed);
+  expect(cancelled?.queueSighting).toBeUndefined();
+  expect(cancelled?.headOfLineType).toBeUndefined();
+});
+
+it('ignores a queued row with a corrupt NaN initiatedAt during cancelStaleQueuedTransactions without disturbing cached snapshots', async () => {
+  const now = Math.floor(Date.now() / 1000);
+  const corruptRow = row({
+    id: 'hol-corrupt-nan',
+    type: 'switch-signature-scheme',
+    status: ITransactionStatus.Queued,
+    initiatedAt: Number.NaN,
+    queuedSeq: 0
+  });
+  const starved = row({
+    id: 'hol-starved-beside-nan',
+    type: 'send',
+    status: ITransactionStatus.Queued,
+    initiatedAt: now - 90_000,
+    queuedSeq: 2,
+    queueSighting: 'not_reached',
+    queueSightingAt: now - 90_000,
+    queueSightingSeq: 2,
+    headOfLineType: 'tx_swap',
+    headOfLineStatus: 'generating',
+    headOfLineStage: 'proving'
+  });
+  await Repo.transactions.bulkPut([corruptRow, starved]);
+  const clock = jest.spyOn(Date, 'now').mockReturnValue(now * 1000);
+  try {
+    await cancelStaleQueuedTransactions();
+    const starvedReport = report.mock.calls.find(([arg]) => arg.type === 'send')?.[0];
+    expect(starvedReport?.headOfLine).toEqual({
+      type: 'tx_swap',
+      status: 'generating',
+      stage: 'proving',
+      ageBucket: 'unavailable'
+    });
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+it('ignores a lower-ranked stored head-of-line blocker when memory holds a stronger sighting', async () => {
+  pruneQueueAdmission([]);
+  const now = Math.floor(Date.now() / 1000);
+  const mismatched = row({
+    id: 'hol-sighting-mismatch',
+    type: 'send',
+    status: ITransactionStatus.Queued,
+    initiatedAt: now - 90_000,
+    queuedSeq: 1,
+    queueSighting: 'not_reached',
+    queueSightingAt: now - 90_000,
+    queueSightingSeq: 1,
+    headOfLineType: 'tx_swap',
+    headOfLineStatus: 'queued',
+    headOfLineStage: 'syncing'
+  });
+  await Repo.transactions.put(mismatched);
+  recordQueueAdmission(mismatched, 'in_progress_gate');
+  await cancelTransaction(
+    mismatched,
+    TRANSACTION_EXPIRED_ERROR,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    { inProgressLookup: 'none', loopIdleReason: 'in_progress_gate' }
+  );
+  expect(report).toHaveBeenCalledWith(
+    expect.objectContaining({
+      reason: 'queued_expired',
+      queueSighting: 'in_progress_gate',
+      headOfLine: {
+        type: 'none',
+        status: 'none',
+        stage: 'none',
+        ageBucket: 'none'
+      }
+    })
+  );
+  report.mockClear();
+  const unprobed = row({
+    id: 'hol-unprobed-loop-idle',
+    type: 'execute',
+    status: ITransactionStatus.Queued,
+    initiatedAt: now - 90_000,
+    queuedSeq: 2,
+    queueSighting: 'in_progress_gate',
+    queueSightingAt: now - 90_000,
+    queueSightingSeq: 2
+  });
+  await Repo.transactions.put(unprobed);
+  await cancelTransaction(
+    unprobed,
+    TRANSACTION_EXPIRED_ERROR,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    { loopIdleReason: 'in_progress_gate' }
+  );
+  expect(report).toHaveBeenCalledWith(
+    expect.objectContaining({
+      reason: 'queued_expired',
+      queueSighting: 'in_progress_gate',
+      headOfLine: {
+        type: 'unavailable',
+        status: 'unavailable',
+        stage: 'unavailable',
+        ageBucket: 'unavailable'
+      }
+    })
+  );
+});
+
+it('keeps the last lap idle outcome when concurrent lock contention fires during cancelStuckTransactions', async () => {
+  pruneQueueAdmission([]);
+  const now = Math.floor(Date.now() / 1000);
+  await Repo.transactions.put(
+    row({
+      id: 'unsighted-lock-held',
+      type: 'send',
+      status: ITransactionStatus.Queued,
+      initiatedAt: now - 90_000,
+      queuedSeq: 1
+    })
+  );
+  mockGetWalletStorageFailure.mockResolvedValueOnce('failed').mockResolvedValue(undefined);
+  let lockHeld = false;
+  const origLocks = Object.getOwnPropertyDescriptor(navigator, 'locks');
+  Object.defineProperty(navigator, 'locks', {
+    configurable: true,
+    value: {
+      request: async (_name: string, _opts: unknown, cb: (lock: object | null) => Promise<unknown>) => {
+        if (lockHeld) return cb(null);
+        lockHeld = true;
+        try {
+          return await cb({});
+        } finally {
+          lockHeld = false;
+        }
+      }
+    }
+  });
+  const provider = {
+    getAccounts: async () => [],
+    getPublicKeyForCommitment: async () => '',
+    signWord: async () => ''
+  };
+  let firedConcurrent = false;
+  const origOpenCursor = Repo.transactions.core.openCursor.bind(Repo.transactions.core);
+  const cursorSpy = jest.spyOn(Repo.transactions.core, 'openCursor').mockImplementation(req => {
+    if (!firedConcurrent && req.query.index.name === 'status') {
+      firedConcurrent = true;
+      void safeGenerateTransactionsLoop(async () => new Uint8Array(), false, provider);
+    }
+    return origOpenCursor(req);
+  });
+  const clock = jest.spyOn(Date, 'now').mockReturnValue(now * 1000);
+  try {
+    await safeGenerateTransactionsLoop(async () => new Uint8Array(), false, provider);
+    await safeGenerateTransactionsLoop(async () => new Uint8Array(), false, provider);
+    const expiredReport = report.mock.calls.find(([arg]) => arg.type === 'send')?.[0];
+    expect(firedConcurrent).toBe(true);
+    expect(expiredReport?.queueLoopIdleReason).toBe('storage_unavailable');
+    expect(peekQueueLoopIdleReason()).not.toBe('lock_held');
+  } finally {
+    clock.mockRestore();
+    cursorSpy.mockRestore();
+    mockGetWalletStorageFailure.mockReset();
+    mockGetWalletStorageFailure.mockResolvedValue(undefined);
+    if (origLocks) Object.defineProperty(navigator, 'locks', origLocks);
+    else Reflect.deleteProperty(navigator, 'locks');
+  }
+});
+
+it('does not expire a stale row retried during the blocker lookup', async () => {
+  const now = Math.floor(Date.now() / 1000);
+  const stale = row({
+    id: 'retried-mid-expiry',
+    type: 'send',
+    status: ITransactionStatus.Queued,
+    initiatedAt: now - 90_000,
+    queuedSeq: 1,
+    queueSighting: 'in_progress_gate',
+    queueSightingAt: now - 90_000,
+    queueSightingSeq: 1
+  });
+  await Repo.transactions.put(stale);
+  const origOpenCursor = Repo.transactions.core.openCursor.bind(Repo.transactions.core);
+  let replaced = false;
+  const cursorSpy = jest.spyOn(Repo.transactions.core, 'openCursor').mockImplementation(async req => {
+    const result = await origOpenCursor(req);
+    if (
+      !replaced &&
+      req.query.index.name === 'status' &&
+      req.query.range.lower === ITransactionStatus.GeneratingTransaction
+    ) {
+      replaced = true;
+      await Dexie.ignoreTransaction(() =>
+        Repo.transactions.where({ id: stale.id }).modify(stored => {
+          stored.status = ITransactionStatus.Queued;
+          stored.initiatedAt = now;
+          stored.queuedSeq = 2;
+        })
+      );
+    }
+    return result;
+  });
+  const clock = jest.spyOn(Date, 'now').mockReturnValue(now * 1000);
+  try {
+    await cancelStaleQueuedTransactions();
+    expect(replaced).toBe(true);
+    const after = await Repo.transactions.get(stale.id);
+    expect(after?.status).toBe(ITransactionStatus.Queued);
+    expect(after?.initiatedAt).toBe(now);
+    expect(after?.queuedSeq).toBe(2);
+    expect(report).not.toHaveBeenCalled();
+  } finally {
+    cursorSpy.mockRestore();
+    clock.mockRestore();
+  }
+});
+
+it('refreshes cached headOfLineStage when a different blocker of the same type and status replaces the first', async () => {
+  pruneQueueAdmission([]);
+  const now = Math.floor(Date.now() / 1000);
+  const waiting = row({
+    id: 'hol-stage-replace-waiting',
+    type: 'execute',
+    status: ITransactionStatus.Queued,
+    initiatedAt: now - 10,
+    queuedSeq: 1
+  });
+  const firstBlocker = row({
+    id: 'hol-stage-blocker-1',
+    type: 'send',
+    status: ITransactionStatus.GeneratingTransaction,
+    stage: 'creating-proposal',
+    initiatedAt: now - 10,
+    queuedSeq: 2,
+    processingStartedAt: now - 10
+  });
+  const secondBlocker = row({
+    id: 'hol-stage-blocker-2',
+    type: 'send',
+    status: ITransactionStatus.GeneratingTransaction,
+    stage: 'proving',
+    initiatedAt: now - 5,
+    queuedSeq: 3,
+    processingStartedAt: now - 5
+  });
+  const provider = {
+    getAccounts: async () => [],
+    getPublicKeyForCommitment: async () => '',
+    signWord: async () => ''
+  };
+  await Repo.transactions.bulkPut([waiting, firstBlocker]);
+  const clock = jest.spyOn(Date, 'now').mockReturnValue((now + 10) * 1000);
+  try {
+    await generateTransactionsLoop(async () => new Uint8Array(), false, provider);
+    await new Promise<void>(resolve => setTimeout(resolve, 0));
+    await Repo.transactions.delete(firstBlocker.id);
+    await Repo.transactions.put(secondBlocker);
+    await generateTransactionsLoop(async () => new Uint8Array(), false, provider);
+    await new Promise<void>(resolve => setTimeout(resolve, 0));
+    await Repo.transactions.delete(secondBlocker.id);
+    clock.mockReturnValue((now + MAX_QUEUED_AGE + 1) * 1000);
+    await cancelStaleQueuedTransactions();
+    const expiredReport = report.mock.calls.find(([arg]) => arg.type === 'execute')?.[0];
+    expect(expiredReport?.headOfLine).toEqual({
+      type: 'tx_send',
+      status: 'generating',
+      stage: 'proving',
+      ageBucket: 'unavailable'
+    });
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+it('skips IndexedDB writes when rotating in_progress_gate blockers share identical persisted fields', async () => {
+  pruneQueueAdmission([]);
+  const now = Math.floor(Date.now() / 1000);
+  const waiting = row({
+    id: 'hol-no-rewrite-waiting',
+    type: 'execute',
+    status: ITransactionStatus.Queued,
+    initiatedAt: now - 10,
+    queuedSeq: 1,
+    queueSighting: 'in_progress_gate',
+    queueSightingAt: now - 10,
+    queueSightingSeq: 1,
+    headOfLineType: 'tx_send',
+    headOfLineStatus: 'generating',
+    headOfLineStage: 'proving'
+  });
+  const blockerA = row({
+    id: 'hol-rot-a',
+    type: 'send',
+    status: ITransactionStatus.GeneratingTransaction,
+    stage: 'proving',
+    initiatedAt: now - 10,
+    queuedSeq: 2,
+    processingStartedAt: now - 10
+  });
+  const blockerB = row({
+    id: 'hol-rot-b',
+    type: 'send',
+    status: ITransactionStatus.GeneratingTransaction,
+    stage: 'proving',
+    initiatedAt: now - 5,
+    queuedSeq: 3,
+    processingStartedAt: now - 5
+  });
+  const provider = {
+    getAccounts: async () => [],
+    getPublicKeyForCommitment: async () => '',
+    signWord: async () => ''
+  };
+  await Repo.transactions.bulkPut([waiting, blockerA]);
+  const txSpy = jest.spyOn(Repo.db, 'transaction');
+  const clock = jest.spyOn(Date, 'now').mockReturnValue((now + 10) * 1000);
+  try {
+    await generateTransactionsLoop(async () => new Uint8Array(), false, provider);
+    await new Promise<void>(resolve => setTimeout(resolve, 0));
+    await Repo.transactions.delete(blockerA.id);
+    await Repo.transactions.put(blockerB);
+    await generateTransactionsLoop(async () => new Uint8Array(), false, provider);
+    await new Promise<void>(resolve => setTimeout(resolve, 0));
+    expect(peekHeadOfLineBlockerKey(waiting, 'in_progress_gate')).toBe(
+      `${blockerB.id}:${blockerB.initiatedAt}:${blockerB.queuedSeq}`
+    );
+    await Repo.transactions.where({ id: blockerB.id }).modify(stored => {
+      stored.stage = 'submitting';
+    });
+    await generateTransactionsLoop(async () => new Uint8Array(), false, provider);
+    await new Promise<void>(resolve => setTimeout(resolve, 0));
+    expect(txSpy).not.toHaveBeenCalled();
+  } finally {
+    txSpy.mockRestore();
+    clock.mockRestore();
+  }
+});
+
+it('refreshes cached headOfLineStage when a not_reached queued blocker requeues onto a new stage', async () => {
+  pruneQueueAdmission([]);
+  const now = Math.floor(Date.now() / 1000);
+  const blocker = row({
+    id: 'hol-queued-requeue-blocker',
+    type: 'swap',
+    status: ITransactionStatus.Queued,
+    stage: 'creating-proposal',
+    initiatedAt: now - 10,
+    queuedSeq: 1
+  });
+  const waiting = row({
+    id: 'hol-not-reached-stage-refresh',
+    type: 'execute',
+    status: ITransactionStatus.Queued,
+    initiatedAt: now - 9,
+    queuedSeq: 2,
+    queueSighting: 'not_reached',
+    queueSightingAt: now - 9,
+    queueSightingSeq: 2,
+    headOfLineType: 'tx_swap',
+    headOfLineStatus: 'queued',
+    headOfLineStage: 'unknown'
+  });
+  const provider = {
+    getAccounts: async () => [],
+    getPublicKeyForCommitment: async () => '',
+    signWord: async () => ''
+  };
+  await Repo.transactions.bulkPut([blocker, waiting]);
+  const clock = jest.spyOn(Date, 'now').mockReturnValue((now + 10) * 1000);
+  try {
+    await generateTransactionsLoop(async () => new Uint8Array(), false, provider);
+    await new Promise<void>(resolve => setTimeout(resolve, 0));
+    await Repo.transactions.delete(blocker.id);
+    clock.mockReturnValue((now + MAX_QUEUED_AGE + 1) * 1000);
+    await cancelStaleQueuedTransactions();
+    const expiredReport = report.mock.calls.find(([arg]) => arg.type === 'execute')?.[0];
+    expect(expiredReport?.headOfLine).toEqual({
+      type: 'tx_swap',
+      status: 'queued',
+      stage: 'creating_proposal',
+      ageBucket: 'unavailable'
+    });
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+it('preserves prior lock_held contention captured before safeGenerateTransactionsLoop acquires the lock', async () => {
+  pruneQueueAdmission([]);
+  const now = Math.floor(Date.now() / 1000);
+  await Repo.transactions.put(
+    row({
+      id: 'unsighted-prior-lock-held',
+      type: 'send',
+      status: ITransactionStatus.Queued,
+      initiatedAt: now - 90_000,
+      queuedSeq: 1
+    })
+  );
+  recordQueueLoopIdleReason('lock_held');
+  const origLocks = Object.getOwnPropertyDescriptor(navigator, 'locks');
+  Object.defineProperty(navigator, 'locks', {
+    configurable: true,
+    value: {
+      request: async (_name: string, _opts: unknown, cb: (lock: object | null) => Promise<unknown>) => cb({})
+    }
+  });
+  const clock = jest.spyOn(Date, 'now').mockReturnValue(now * 1000);
+  try {
+    await safeGenerateTransactionsLoop(async () => new Uint8Array(), false, {
+      getAccounts: async () => [],
+      getPublicKeyForCommitment: async () => '',
+      signWord: async () => ''
+    });
+    const expiredReport = report.mock.calls.find(([arg]) => arg.type === 'send')?.[0];
+    expect(expiredReport?.queueLoopIdleReason).toBe('lock_held');
+  } finally {
+    clock.mockRestore();
+    if (origLocks) Object.defineProperty(navigator, 'locks', origLocks);
+    else Reflect.deleteProperty(navigator, 'locks');
+  }
+});
+
+it('prefers a valid live GeneratingTransaction blocker over a corrupt NaN row and survives prototype type keys', async () => {
+  pruneQueueAdmission([]);
+  const now = Math.floor(Date.now() / 1000);
+  const corruptNan = row({
+    id: 'hol-in-progress-nan',
+    type: 'swap',
+    status: ITransactionStatus.GeneratingTransaction,
+    initiatedAt: Number.NaN,
+    queuedSeq: undefined,
+    processingStartedAt: now - 10
+  });
+  const validLive = row({
+    id: 'hol-in-progress-valid',
+    type: 'send',
+    status: ITransactionStatus.GeneratingTransaction,
+    stage: 'proving',
+    initiatedAt: now - 10,
+    queuedSeq: 5,
+    processingStartedAt: now - 10
+  });
+  await Repo.transactions.bulkPut([corruptNan, validLive]);
+  const resolved = await resolveExpiredInProgressBlocker(now * 1000);
+  expect(resolved).toEqual({
+    inProgressLookup: 'found',
+    liveHeadOfLine: {
+      type: 'tx_send',
+      status: 'generating',
+      stage: 'proving',
+      ageBucket: 'under_30m'
+    }
+  });
+
+  await Repo.transactions.clear();
+  const protoBlocker = row({
+    id: 'hol-proto-blocker',
+    type: 'constructor' as never,
+    status: ITransactionStatus.GeneratingTransaction,
+    stage: 'proving',
+    initiatedAt: now - 5,
+    queuedSeq: 1,
+    processingStartedAt: now - 5
+  });
+  const waiting = row({
+    id: 'hol-proto-waiting',
+    type: 'execute',
+    status: ITransactionStatus.Queued,
+    initiatedAt: now - 5,
+    queuedSeq: 2
+  });
+  await Repo.transactions.bulkPut([protoBlocker, waiting]);
+  await generateTransactionsLoop(async () => new Uint8Array(), false, {
+    getAccounts: async () => [],
+    getPublicKeyForCommitment: async () => '',
+    signWord: async () => ''
+  });
+  await new Promise<void>(resolve => setTimeout(resolve, 0));
+  const persisted = await Repo.transactions.get(waiting.id);
+  expect(persisted?.headOfLineType).toBe('tx_other');
+});
+
+it('expires a stale queued row whose queuedSeq is corrupt NaN', async () => {
+  const now = Math.floor(Date.now() / 1000);
+  const corrupt = row({
+    id: 'stale-nan-queued-seq',
+    type: 'send',
+    status: ITransactionStatus.Queued,
+    initiatedAt: now - 90_000,
+    queuedSeq: Number.NaN
+  });
+  await Repo.transactions.put(corrupt);
+  const clock = jest.spyOn(Date, 'now').mockReturnValue(now * 1000);
+  try {
+    await cancelStaleQueuedTransactions();
+    const after = await Repo.transactions.get(corrupt.id);
+    expect(after?.status).toBe(ITransactionStatus.Failed);
+    expect(report).toHaveBeenCalledWith(expect.objectContaining({ reason: 'queued_expired' }));
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+it('skips persistQueueSightings Dexie transactions for Queued rows with non-finite initiatedAt or queuedSeq', async () => {
+  pruneQueueAdmission([]);
+  const now = Math.floor(Date.now() / 1000);
+  const active = row({
+    id: 'hol-active-for-nan',
+    type: 'send',
+    status: ITransactionStatus.GeneratingTransaction,
+    stage: 'proving',
+    initiatedAt: now - 5,
+    queuedSeq: 1,
+    processingStartedAt: now - 5
+  });
+  const nanInitiated = row({
+    id: 'hol-nan-init',
+    type: 'execute',
+    status: ITransactionStatus.Queued,
+    initiatedAt: Number.NaN,
+    queuedSeq: 2
+  });
+  const nanSeq = row({
+    id: 'hol-nan-seq',
+    type: 'execute',
+    status: ITransactionStatus.Queued,
+    initiatedAt: now - 5,
+    queuedSeq: Number.NaN
+  });
+  await Repo.transactions.bulkPut([active, nanInitiated, nanSeq]);
+  const txSpy = jest.spyOn(Repo.db, 'transaction');
+  const clock = jest.spyOn(Date, 'now').mockReturnValue((now + 5) * 1000);
+  try {
+    await generateTransactionsLoop(async () => new Uint8Array(), false, {
+      getAccounts: async () => [],
+      getPublicKeyForCommitment: async () => '',
+      signWord: async () => ''
+    });
+    await new Promise<void>(resolve => setTimeout(resolve, 0));
+    expect(txSpy).not.toHaveBeenCalled();
+  } finally {
+    txSpy.mockRestore();
+    clock.mockRestore();
+  }
 });

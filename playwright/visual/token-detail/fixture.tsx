@@ -57,6 +57,12 @@ export const useAllBalances = () => ({
 });
 export const useAllTokensBaseMetadata = () => (params.has('missing') ? {} : { [tokenId]: token.metadata });
 export const useWalletStore = <T,>(selector: (state: typeof storeState) => T): T => selector(storeState);
+export const getIntercom = () => ({ request: async () => undefined });
+export const request = async () => undefined;
+export const getTokensBaseMetadata = async () => undefined;
+export const fetchFromStorage = async () => null;
+export const putToStorage = async () => undefined;
+export const searchAssets = async () => [];
 export const useBridgeConfigSnapshot = (): BridgeConfigSnapshot => ({
   network: MIDEN_NETWORK_NAME.TESTNET,
   status: 'ready',
@@ -64,15 +70,32 @@ export const useBridgeConfigSnapshot = (): BridgeConfigSnapshot => ({
   derived: null,
   lastFetch: null
 });
-// Only the chart reads a series; every other key (the cached display quotes) has no stored value here.
-export const useRetryableSWR = (key: unknown) => ({
-  data: Array.isArray(key) && key[0] === 'kline' ? KLINES : undefined
-});
 const KLINES = [
   { time: 1_700_000_000_000, value: 1220 },
   { time: 1_700_000_060_000, value: 1230 },
   { time: 1_700_000_120_000, value: 1234.5678 }
 ];
+const klineFetchedAt = Date.now();
+const DISPLAY_KLINES = new Map([
+  [
+    'ETH',
+    {
+      requestedAt: klineFetchedAt,
+      fetchedAt: klineFetchedAt,
+      series: { points: KLINES, stepMs: 60_000 }
+    }
+  ]
+]);
+// Only the chart reads a series; every other key (the cached display quotes) has no stored value here.
+export const useRetryableSWR = (key: unknown) => ({
+  data: Array.isArray(key)
+    ? key[0] === 'display-klines'
+      ? DISPLAY_KLINES
+      : key[0] === 'kline'
+        ? KLINES
+        : undefined
+    : undefined
+});
 export const useTokenVerification = () => (params.has('unverified') ? 'unverified' : 'verified');
 export const useTokenLogoUri = () => undefined;
 
@@ -109,6 +132,17 @@ export const hapticDragSnap = () => undefined;
 export const hapticBubbleAttach = () => undefined;
 export const hapticBubbleRelease = () => undefined;
 export const openExternalUrl = async () => undefined;
+export const HistoryAction = { Pop: 'pop', Push: 'push', Replace: 'replace' } as const;
+export const createLocationState = () => ({
+  pathname: '/',
+  search: '',
+  hash: '',
+  href: window.location.href,
+  historyPosition: 0,
+  state: null,
+  trigger: HistoryAction.Push
+});
+export const listen = () => () => undefined;
 export const goBack = () => undefined;
 export const useLocation = () => ({ pathname: '/', search: '', hash: '' });
 export const Link = ({ children }: { children?: React.ReactNode }) => <>{children}</>;

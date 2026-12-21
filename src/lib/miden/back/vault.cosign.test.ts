@@ -170,7 +170,12 @@ jest.mock('@miden-sdk/miden-sdk/lazy', () => {
       return track({ elements });
     },
     Rpo256: {
-      hashElements: (array: { elements: Array<{ asInt: () => bigint }> }) => {
+      // As the SDK's WASM glue does, the hash takes ownership of the array: a later `free()` on it throws.
+      hashElements: (array: { elements: Array<{ asInt: () => bigint }>; free: () => void }) => {
+        mockLiveHandles.delete(array);
+        array.free = () => {
+          throw new Error('null pointer passed to rust');
+        };
         const bytes = new Uint8Array(8 * array.elements.length);
         const view = new DataView(bytes.buffer);
         array.elements.forEach((el, i) => view.setBigUint64(8 * i, el.asInt(), true));

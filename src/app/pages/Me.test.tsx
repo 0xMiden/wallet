@@ -26,6 +26,11 @@ let mockNetworkId = 'testnet';
 let mockMeCustomOverride = false;
 let mockMeRewardsEnabled: boolean | null = null;
 let mockRewardsUiEnabled = false;
+let mockBurnerShieldEnabled = false;
+
+jest.mock('lib/remote-config/use-feature-availability', () => ({
+  useBurnerShieldEnabled: () => mockBurnerShieldEnabled
+}));
 
 jest.mock('lib/feature-flags', () => ({
   ...jest.requireActual<typeof import('lib/feature-flags')>('lib/feature-flags'),
@@ -92,6 +97,7 @@ afterEach(() => {
   mockMeRewardsEnabled = null;
   mockPublicKey = '0x1234567890123456789012345678901234567890';
   mockRewardsUiEnabled = false;
+  mockBurnerShieldEnabled = false;
   useRewardsStore.setState({ isHydrated: false, state: null, quests: [] });
   jest.clearAllMocks();
 });
@@ -221,4 +227,17 @@ it('directs unread badges to My badges without clearing them on Profile', () => 
   const entry = screen.getByTestId('my-badges-preview');
   expect(within(entry).getByTestId('my-badges-unread')).toHaveTextContent('activityUnread');
   expect(screen.getByTestId('my-badges-unread')).toHaveClass('bg-notification');
+});
+
+it('excludes miniapp-explorer from earned progress while burnerShield is disabled', () => {
+  mockEarned = ['first-deposit', 'miniapp-explorer'];
+  mockBurnerShieldEnabled = false;
+  const { rerender } = render(<Me />);
+  expect(screen.getByText('badgesEarnedCount(earned=1,total=6)')).toBeInTheDocument();
+  expect(screen.getByRole('progressbar', { name: 'myBadges' })).toHaveAttribute('aria-valuenow', '1');
+
+  mockBurnerShieldEnabled = true;
+  rerender(<Me />);
+  expect(screen.getByText('badgesEarnedCount(earned=2,total=6)')).toBeInTheDocument();
+  expect(screen.getByRole('progressbar', { name: 'myBadges' })).toHaveAttribute('aria-valuenow', '2');
 });

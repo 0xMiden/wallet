@@ -55,6 +55,15 @@ import type {
 import type { PswapLineageDto } from 'lib/miden/sdk/pswap-lineage';
 import { reducePswapLineage } from 'lib/miden/sdk/pswap-lineage';
 import { markErrorBeforeSubmit, markLockEvictedError } from 'lib/miden/sdk/sdk-error-code';
+import {
+  fetchPublicAccountStateB64,
+  readRecoveryNoteFilesPage,
+  restoreVerifiedRecoveryStoreInClient,
+  type RecoveryNoteFilesPage,
+  type RecoveryNoteFilesPageQuery,
+  type RestoreVerifiedRecoveryStoreInput,
+  type RestoreVerifiedRecoveryStoreResult
+} from 'lib/miden/sdk/storage-recovery-ops';
 import { observeVaultShortfallInHold } from 'lib/miden/sdk/vault-shortfall-observer';
 import {
   WasmClientPoisonedError,
@@ -209,6 +218,17 @@ const balanceVaultSnapshotSchema = z
     vaultAssets: z.array(z.object({ faucetId: z.string().min(1), amountBaseUnits: z.string().regex(/^\d+$/) }))
   })
   .nullable();
+
+const recoveryNoteFilesPageSchema = z.object({
+  files: z.array(z.string()),
+  consumed: z.array(z.tuple([z.string(), z.string()])),
+  nextCursor: z.string().nullable()
+});
+
+const restoreVerifiedRecoveryStoreSchema = z.object({
+  verifiedAccounts: z.number().int().nonnegative(),
+  verifiedNotes: z.number().int().nonnegative()
+});
 
 /** A cancel-request build that may read its order note on the node: the read deadline plus its two 5 s node reads. */
 const NODE_NOTE_CANCEL_DEADLINE_MS = READ_DEADLINE_MS + 10_000;
@@ -464,6 +484,9 @@ type StageCallback = (stage: ITransactionStage, detail?: StageDetail) => Promise
 const opSignCallbacks = new Map<string, RawSignCallback>();
 const opRecoveryVaults = new Map<string, Vault>();
 let recoveryVaultReader: (() => Vault | null) | undefined;
+const recoveryPinSource = newOpId();
+let recoveryPinEpoch = 0;
+let pinnedRecoveryStore: { rpcUrl: string; usesCedarStore: boolean | null; epoch: number } | undefined;
 
 /** Installs the SW vault reader so offscreen ops bind recovery writes to their initiating vault without a store cycle. */
 export function setRecoveryVaultReader(reader: () => Vault | null): void {
@@ -743,9 +766,17 @@ function rejectDeadlineNoKill(op_id: string, op: InFlightOp): void {
   );
 }
 
+const RESTORE_NOTE_CHUNK_SIZE = 32;
+
 function shouldDowngradeReadDeadline(op: InFlightOp): boolean {
   if (op.critical) return false;
   if (isCriticalOpInFlight()) return true;
+  if (
+    op.method !== 'restoreVerifiedRecoveryStore' &&
+    Array.from(inFlight.values()).some(active => active.started && active.method === 'restoreVerifiedRecoveryStore')
+  ) {
+    return true;
+  }
   return (
     !op.started &&
     op.method === 'isOutputNoteConsumed' &&
@@ -897,6 +928,7 @@ async function dispatchOp(
       lastObservedStage: 'not_observed'
     });
 
+    const endpoints = getEndpointState();
     const envelope: OffscreenCallRequest = {
       target: OFFSCREEN_TARGET,
       type: OFFSCREEN_CALL,
@@ -904,7 +936,14 @@ async function dispatchOp(
       method,
       argsB64,
       deadline_ms: deadlineMs,
-      endpoints: getEndpointState(),
+      endpoints,
+      ...(pinnedRecoveryStore && pinnedRecoveryStore.rpcUrl === getEffectiveRpcUrl()
+        ? {
+            recoveryUsesCedarStore: pinnedRecoveryStore.usesCedarStore,
+            recoveryPinEpoch: pinnedRecoveryStore.epoch,
+            recoveryPinSource
+          }
+        : {}),
       ...(isVaultShortfallOffscreenMethod(method)
         ? {
             feeConfig: {
@@ -1136,24 +1175,56 @@ export async function handleOffscreenSubmitGate(msg: OffscreenSubmitGateRequest)
  */
 export async function reloadOffscreenEndpointOverrides(recoveryStore?: SdkRecoveryStore): Promise<boolean> {
   if (!USE_OFFSCREEN_CLIENT || !isOffscreenAvailable()) return false;
-  if (!(await hasOffscreenDocument())) return false;
   await whenEndpointOverridesLoaded();
-  if (recoveryStore && recoveryStore.rpcUrl !== getEffectiveRpcUrl()) throw new WalletStorageUnavailableError();
+  const rpcUrl = getEffectiveRpcUrl();
+  if (recoveryStore && recoveryStore.rpcUrl !== rpcUrl) throw new WalletStorageUnavailableError();
+  const myEpoch = ++recoveryPinEpoch;
+  const nextPin = recoveryStore ? { rpcUrl, usesCedarStore: recoveryStore.usesCedarStore, epoch: myEpoch } : undefined;
+  const hasDoc = await hasOffscreenDocument();
+  if (recoveryStore && (myEpoch !== recoveryPinEpoch || getEffectiveRpcUrl() !== rpcUrl)) {
+    throw new WalletStorageUnavailableError();
+  }
+  if (!hasDoc) {
+    if (myEpoch === recoveryPinEpoch) pinnedRecoveryStore = nextPin;
+    return false;
+  }
   const envelope: OffscreenReloadEndpointsRequest = {
     target: OFFSCREEN_TARGET,
     type: OFFSCREEN_RELOAD_ENDPOINTS,
     endpoints: getEndpointState(),
-    ...(recoveryStore ? { recoveryUsesCedarStore: recoveryStore.usesCedarStore } : {})
+    recoveryUsesCedarStore: recoveryStore ? recoveryStore.usesCedarStore : null,
+    recoveryPinEpoch: myEpoch,
+    recoveryPinSource
   };
   try {
     const resp = (await chrome.runtime.sendMessage(envelope)) as OffscreenReloadEndpointsResponse | undefined;
-    if (resp?.ok === true) return true;
-  } catch {
+    if (resp?.ok === true) {
+      if (recoveryStore && (myEpoch !== recoveryPinEpoch || getEffectiveRpcUrl() !== rpcUrl)) {
+        throw new WalletStorageUnavailableError();
+      }
+      if (myEpoch === recoveryPinEpoch) pinnedRecoveryStore = nextPin;
+      return true;
+    }
+  } catch (error) {
+    if (error instanceof WalletStorageUnavailableError) throw error;
     // Chrome can reap the document between the existence check and the message.
   }
-  if (recoveryStore && (await hasOffscreenDocument())) {
+  if (recoveryStore && (myEpoch !== recoveryPinEpoch || getEffectiveRpcUrl() !== rpcUrl)) {
+    throw new WalletStorageUnavailableError();
+  }
+  const stillOpen = await hasOffscreenDocument();
+  if (recoveryStore && (myEpoch !== recoveryPinEpoch || getEffectiveRpcUrl() !== rpcUrl)) {
+    throw new WalletStorageUnavailableError();
+  }
+  if (!stillOpen) {
+    if (myEpoch === recoveryPinEpoch) pinnedRecoveryStore = nextPin;
+    return false;
+  }
+  if (recoveryStore) {
     throw new Error('Offscreen SDK did not adopt the wallet recovery store');
   }
+  // Keep an explicit null unpin pending so the next same-RPC call clears the live offscreen realm.
+  if (myEpoch === recoveryPinEpoch) pinnedRecoveryStore = { rpcUrl, usesCedarStore: null, epoch: myEpoch };
   return false;
 }
 
@@ -1413,6 +1484,77 @@ export const midenClientProxy = {
     // is a fast, non-wedging op — the expensive DB read ran offscreen.
     await getWasmOrThrow();
     return Account.deserialize(b64ToBytes(resultB64));
+  },
+
+  async listRecoveryNoteFilesPage(
+    query: RecoveryNoteFilesPageQuery,
+    assertLive: () => void = () => {}
+  ): Promise<RecoveryNoteFilesPage> {
+    if (runsWasmInThisRealm()) {
+      const { client } = await getMidenClient();
+      assertLive();
+      return readRecoveryNoteFilesPage(client, query, assertLive);
+    }
+    assertLive();
+    const resultB64 = await this.call(
+      'listRecoveryNoteFilesPage',
+      [
+        query.after ?? null,
+        [...query.retainedIdentities],
+        [...query.quarantinedIds],
+        [...query.quarantinedCommitments]
+      ],
+      { deadlineMs: READ_DEADLINE_MS }
+    );
+    assertLive();
+    return recoveryNoteFilesPageSchema.parse(parseRecoveryResult('listRecoveryNoteFilesPage', resultB64));
+  },
+
+  async importPublicAccountBytes(accountId: string, assertLive: () => void = () => {}): Promise<string> {
+    const expectedRpcUrl = getEffectiveRpcUrl();
+    await getWasmOrThrow();
+    assertLive();
+    const stateB64 = await fetchPublicAccountStateB64(expectedRpcUrl, accountId, assertLive);
+    assertLive();
+    if (getEffectiveRpcUrl() !== expectedRpcUrl) throw new WalletStorageUnavailableError();
+    return stateB64;
+  },
+
+  async restoreVerifiedRecoveryStore(
+    input: RestoreVerifiedRecoveryStoreInput,
+    assertLive: () => void = () => {}
+  ): Promise<RestoreVerifiedRecoveryStoreResult> {
+    const expectedRpcUrl = getEffectiveRpcUrl();
+    if (runsWasmInThisRealm()) {
+      const { client } = await getMidenClient();
+      assertLive();
+      if (getEffectiveRpcUrl() !== expectedRpcUrl) throw new WalletStorageUnavailableError();
+      return restoreVerifiedRecoveryStoreInClient(client, input, assertLive);
+    }
+    const chunks: string[][] = [];
+    for (let i = 0; i < input.noteFilesB64.length; i += RESTORE_NOTE_CHUNK_SIZE) {
+      chunks.push(input.noteFilesB64.slice(i, i + RESTORE_NOTE_CHUNK_SIZE));
+    }
+    if (!chunks.length) chunks.push([]);
+    let verifiedNotes = 0;
+    for (let i = 0; i < chunks.length; i++) {
+      assertLive();
+      if (getEffectiveRpcUrl() !== expectedRpcUrl) throw new WalletStorageUnavailableError();
+      const accountBatch = i === 0 ? [...input.accountStatesB64] : [];
+      const resultB64 = await this.call('restoreVerifiedRecoveryStore', [accountBatch, chunks[i]!, expectedRpcUrl], {
+        deadlineMs: NOTE_RECOVERY_CHUNK_DEADLINE_MS
+      });
+      assertLive();
+      if (getEffectiveRpcUrl() !== expectedRpcUrl) throw new WalletStorageUnavailableError();
+      const parsed = restoreVerifiedRecoveryStoreSchema.parse(
+        parseRecoveryResult('restoreVerifiedRecoveryStore', resultB64)
+      );
+      if (parsed.verifiedAccounts !== accountBatch.length) {
+        throw new WalletStorageUnavailableError();
+      }
+      verifiedNotes += parsed.verifiedNotes;
+    }
+    return { verifiedAccounts: input.accountStatesB64.length, verifiedNotes };
   },
 
   async getGuardianDriftCommitment(accountId: string, assertLive: AssertLive): Promise<string | null> {

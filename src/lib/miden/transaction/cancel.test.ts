@@ -85,7 +85,7 @@ jest.mock('lib/mobile/background-time', () => ({
   ...jest.requireActual('lib/mobile/background-time'),
   hiddenSecondsSince: jest.fn(() => 0)
 }));
-jest.mock('./get', () => ({ getTransactionsInProgress: jest.fn() }));
+jest.mock('./get', () => ({ getTransactionsInProgress: jest.fn(async () => []) }));
 jest.mock('./helper', () => ({
   updateTransactionStatus: jest.fn(),
   markMayHaveSubmitted: jest.fn(),
@@ -891,5 +891,226 @@ describe('cancelTransaction state-conflict and preflight-sync diagnostics', () =
     const staleCall = reportTransactionFailure.mock.calls.at(-1)?.[0];
     expect(staleCall.preflightSync).toBe('not_entered');
     expect(staleCall).not.toHaveProperty('preflightSyncErrorClass');
+  });
+
+  it('reports closed backpressureReason, bucketed deferralCount, cached headOfLine, and queueLoopIdleReason on queued_expired', async () => {
+    const { recordQueueLoopIdleReason } = await import('./queue-admission-diagnostics');
+    const { reportTransactionFailure } = jest.requireMock('lib/telemetry/transaction-failure');
+    recordQueueLoopIdleReason('lock_held');
+    const nowSec = Math.floor(Date.now() / 1000);
+
+    const bpRow = {
+      id: 'bp-1',
+      type: 'execute',
+      accountId: 'mtst1qacct-bp',
+      status: ITransactionStatus.Queued,
+      stage: 'creating-proposal',
+      initiatedAt: nowSec - 7200,
+      queuedSeq: 2,
+      lastDeferral: 'guardian_backpressure',
+      backpressureReason: 'conflict_pending_delta',
+      deferralCount: 5,
+      deferralAt: nowSec - 7200,
+      deferralSeq: 2,
+      queueSighting: 'selected',
+      queueSightingAt: nowSec - 7200,
+      queueSightingSeq: 2
+    } as unknown as Transaction;
+    mockRows.set(bpRow.id, bpRow as unknown as Record<string, unknown>);
+    await cancelTransaction(bpRow, 'expired', 'Failed', undefined, 'queued_expired');
+    expect(reportTransactionFailure).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        reason: 'queued_expired',
+        backpressureReason: 'conflict_pending_delta',
+        deferralCount: '4_to_9',
+        queueSighting: 'selected'
+      })
+    );
+    expect(reportTransactionFailure.mock.calls.at(-1)?.[0]).not.toHaveProperty('headOfLine');
+    expect(reportTransactionFailure.mock.calls.at(-1)?.[0]).not.toHaveProperty('queueLoopIdleReason');
+
+    const bpLegacy = {
+      ...bpRow,
+      id: 'bp-legacy',
+      backpressureReason: undefined,
+      deferralSeq: 1
+    } as unknown as Transaction;
+    mockRows.set(bpLegacy.id, bpLegacy as unknown as Record<string, unknown>);
+    await cancelTransaction(bpLegacy, 'expired', 'Failed', undefined, 'queued_expired');
+    expect(reportTransactionFailure).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        backpressureReason: 'unavailable',
+        deferralCount: 'unavailable'
+      })
+    );
+
+    const lockedRow = {
+      id: 'locked-1',
+      type: 'send',
+      accountId: 'mtst1qacct-locked',
+      status: ITransactionStatus.Queued,
+      initiatedAt: nowSec - 7200,
+      queuedSeq: 9,
+      lastDeferral: 'wallet_locked',
+      backpressureReason: 'conflict_pending_delta',
+      deferralCount: 10,
+      deferralAt: nowSec - 7200,
+      deferralSeq: 9
+    } as unknown as Transaction;
+    mockRows.set(lockedRow.id, lockedRow as unknown as Record<string, unknown>);
+    await cancelTransaction(lockedRow, 'expired', 'Failed', undefined, 'queued_expired');
+    const lockedCall = reportTransactionFailure.mock.calls.at(-1)?.[0];
+    expect(lockedCall).not.toHaveProperty('backpressureReason');
+    expect(lockedCall.deferralCount).toBe('10_or_more');
+    expect(lockedCall.queueSighting).toBe('never');
+    expect(lockedCall.queueLoopIdleReason).toBe('lock_held');
+
+    const starvedRow = {
+      id: 'starved-1',
+      type: 'send',
+      accountId: 'mtst1qacct-starved',
+      status: ITransactionStatus.Queued,
+      initiatedAt: nowSec - 90000,
+      queuedSeq: 3,
+      queueSighting: 'not_reached',
+      queueSightingAt: nowSec - 90000,
+      queueSightingSeq: 3,
+      headOfLineType: 'tx_receive',
+      headOfLineStatus: 'generating',
+      headOfLineStage: 'creating_proposal'
+    } as unknown as Transaction;
+    mockRows.set(starvedRow.id, starvedRow as unknown as Record<string, unknown>);
+    await cancelTransaction(starvedRow, 'expired', 'Failed', undefined, 'queued_expired');
+    expect(reportTransactionFailure).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        queueSighting: 'not_reached',
+        headOfLine: {
+          type: 'tx_receive',
+          status: 'generating',
+          stage: 'creating_proposal',
+          ageBucket: 'unavailable'
+        }
+      })
+    );
+    expect(reportTransactionFailure.mock.calls.at(-1)?.[0]).not.toHaveProperty('queueLoopIdleReason');
+
+    const liveBlockerRow = { ...starvedRow, id: 'starved-live' } as unknown as Transaction;
+    mockRows.set(liveBlockerRow.id, liveBlockerRow as unknown as Record<string, unknown>);
+    await cancelTransaction(
+      liveBlockerRow,
+      'expired',
+      'Failed',
+      undefined,
+      'queued_expired',
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      {
+        liveHeadOfLine: {
+          type: 'tx_swap',
+          status: 'queued',
+          stage: 'syncing',
+          ageBucket: 'over_24h'
+        }
+      }
+    );
+    expect(reportTransactionFailure).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        headOfLine: {
+          type: 'tx_swap',
+          status: 'queued',
+          stage: 'syncing',
+          ageBucket: 'over_24h'
+        }
+      })
+    );
+
+    const noCachedBlocker = {
+      id: 'starved-none',
+      type: 'send',
+      accountId: 'mtst1qacct-none',
+      status: ITransactionStatus.Queued,
+      initiatedAt: nowSec - 90000,
+      queuedSeq: 4,
+      queueSighting: 'in_progress_gate',
+      queueSightingAt: nowSec - 90000,
+      queueSightingSeq: 4
+    } as unknown as Transaction;
+    mockRows.set(noCachedBlocker.id, noCachedBlocker as unknown as Record<string, unknown>);
+    await cancelTransaction(
+      noCachedBlocker,
+      'expired',
+      'Failed',
+      undefined,
+      'queued_expired',
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      { inProgressLookup: 'none', loopIdleReason: 'in_progress_gate' }
+    );
+    expect(reportTransactionFailure).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        headOfLine: {
+          type: 'none',
+          status: 'none',
+          stage: 'none',
+          ageBucket: 'none'
+        }
+      })
+    );
+
+    const readFailCached = { ...starvedRow, id: 'starved-read-fail-cached' } as unknown as Transaction;
+    mockRows.set(readFailCached.id, readFailCached as unknown as Record<string, unknown>);
+    await cancelTransaction(
+      readFailCached,
+      'expired',
+      'Failed',
+      undefined,
+      'queued_expired',
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      { inProgressLookup: 'failed' }
+    );
+    expect(reportTransactionFailure).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        headOfLine: {
+          type: 'tx_receive',
+          status: 'generating',
+          stage: 'creating_proposal',
+          ageBucket: 'unavailable'
+        }
+      })
+    );
+
+    const readFailUncached = { ...noCachedBlocker, id: 'starved-read-fail-uncached' } as unknown as Transaction;
+    mockRows.set(readFailUncached.id, readFailUncached as unknown as Record<string, unknown>);
+    await cancelTransaction(
+      readFailUncached,
+      'expired',
+      'Failed',
+      undefined,
+      'queued_expired',
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      { inProgressLookup: 'failed' }
+    );
+    expect(reportTransactionFailure).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        headOfLine: {
+          type: 'unavailable',
+          status: 'unavailable',
+          stage: 'unavailable',
+          ageBucket: 'unavailable'
+        }
+      })
+    );
+
+    recordQueueLoopIdleReason('no_prior_lap');
   });
 });

@@ -59,7 +59,10 @@ jest.mock('lib/remote-config/runtime', () => ({
     lastFetch: null
   }))
 }));
-jest.mock('lib/remote-config/values', () => ({ getBackupBaseUrl: jest.fn(() => 'https://wallet-api.test') }));
+jest.mock('lib/remote-config/values', () => ({
+  getBackupBaseUrl: jest.fn(() => 'https://wallet-api.test'),
+  isBurnerShieldEnabled: () => false
+}));
 
 const TX_A = 'a'.repeat(64);
 const TX_B = 'b'.repeat(64);

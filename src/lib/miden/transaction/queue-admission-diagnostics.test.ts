@@ -1,10 +1,17 @@
 import {
+  clearHeadOfLineBlockerKey,
+  compareQueuedOrder,
   consumeQueueAdmission,
+  isQueuedRowEligible,
   noteQueueSighting,
+  peekHeadOfLineBlockerKey,
+  peekQueueLoopIdleReason,
   peekQueueSighting,
   pruneQueueAdmission,
   queueSightingFor,
+  recordHeadOfLineBlockerKey,
   recordQueueAdmission,
+  recordQueueLoopIdleReason,
   retainQueueSightings
 } from './queue-admission-diagnostics';
 const row = (id = 'private-row', initiatedAt = 1, queuedSeq: number | undefined = undefined) => ({
@@ -89,4 +96,56 @@ it('evicts the least recently recorded entry at257 and retains only literals', (
   expect(consumeQueueAdmission(row('1'))).toBe('unavailable');
   expect(consumeQueueAdmission(row('0'))).toBe('row_ineligible');
   expect(consumeQueueAdmission(row('256'))).toBe('selected');
+});
+
+it('tracks only closed loop idle reasons and ignores unlisted values', () => {
+  recordQueueLoopIdleReason('no_prior_lap');
+  expect(peekQueueLoopIdleReason()).toBe('no_prior_lap');
+  for (const reason of [
+    'lock_held',
+    'storage_unavailable',
+    'in_progress_gate',
+    'queue_empty',
+    'no_eligible_row',
+    'lap_selected',
+    'loop_error',
+    'no_prior_lap'
+  ] as const) {
+    recordQueueLoopIdleReason(reason);
+    expect(peekQueueLoopIdleReason()).toBe(reason);
+  }
+  recordQueueLoopIdleReason('storage_unavailable');
+  Reflect.apply(recordQueueLoopIdleReason, undefined, ['unlisted_raw_value']);
+  expect(peekQueueLoopIdleReason()).toBe('storage_unavailable');
+});
+
+it('orders queued rows, filters switch-signature-scheme when disallowed, and scopes local blocker keys', () => {
+  expect(compareQueuedOrder({ initiatedAt: 10, queuedSeq: 2 }, { initiatedAt: 10, queuedSeq: 1 })).toBeGreaterThan(0);
+  expect(compareQueuedOrder({ initiatedAt: 9, queuedSeq: 9 }, { initiatedAt: 10, queuedSeq: 1 })).toBeLessThan(0);
+  const a = { initiatedAt: 100, queuedSeq: 1 };
+  const b = { initiatedAt: Number.NaN, queuedSeq: 2 };
+  const c = { initiatedAt: 50, queuedSeq: 3 };
+  expect(compareQueuedOrder(a, b)).toBeLessThan(0);
+  expect(compareQueuedOrder(b, c)).toBeGreaterThan(0);
+  expect(compareQueuedOrder(a, c)).toBeGreaterThan(0);
+  expect(
+    compareQueuedOrder({ initiatedAt: Number.NaN, queuedSeq: undefined }, { initiatedAt: 1000, queuedSeq: 5 })
+  ).toBeGreaterThan(0);
+  expect(
+    compareQueuedOrder({ initiatedAt: 10, queuedSeq: Number.NaN }, { initiatedAt: 10, queuedSeq: 5 })
+  ).toBeGreaterThan(0);
+  const switchRow = { status: 0 as const, type: 'switch-signature-scheme' as const };
+  expect(isQueuedRowEligible(switchRow, 100, false)).toBe(false);
+  expect(isQueuedRowEligible(switchRow, 100, true)).toBe(true);
+  expect(isQueuedRowEligible(switchRow, 100)).toBe(true);
+  const member = row('waiting', 5, 1);
+  recordHeadOfLineBlockerKey(member, 'in_progress_gate', 'blocker-a:1:1');
+  expect(peekHeadOfLineBlockerKey(member, 'in_progress_gate')).toBe('blocker-a:1:1');
+  expect(peekHeadOfLineBlockerKey(member, 'not_reached')).toBeUndefined();
+  expect(peekHeadOfLineBlockerKey(row('waiting', 5, 2), 'in_progress_gate')).toBeUndefined();
+  retainQueueSightings([row('waiting', 5, 2)]);
+  expect(peekHeadOfLineBlockerKey(member, 'in_progress_gate')).toBeUndefined();
+  recordHeadOfLineBlockerKey(member, 'not_reached', 'blocker-b:2:1');
+  clearHeadOfLineBlockerKey(member);
+  expect(peekHeadOfLineBlockerKey(member, 'not_reached')).toBeUndefined();
 });

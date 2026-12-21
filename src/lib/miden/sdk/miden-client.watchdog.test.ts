@@ -1458,7 +1458,9 @@ describe('poisoned client recovery', () => {
         static create = create;
         free = free;
         markPoisoned = markPoisoned;
-      }
+      },
+      useSdkRecoveryStore: jest.fn(),
+      clearSdkRecoveryStorePin: jest.fn()
     }));
     let mod!: IsolatedLockModule;
     // The poison module has to come from the SAME isolated registry: its

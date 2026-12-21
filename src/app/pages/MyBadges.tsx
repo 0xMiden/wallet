@@ -16,10 +16,11 @@ import { isSwapEnabled } from 'lib/feature-flags';
 import { useNetwork } from 'lib/miden/front';
 import { MIDEN_NETWORK_NAME } from 'lib/miden-chain/constants';
 import { hapticLight } from 'lib/mobile/haptics';
+import { useBurnerShieldEnabled } from 'lib/remote-config/use-feature-availability';
 import { cn } from 'lib/ui/util';
 import { navigate } from 'lib/woozie';
 import { BadgeMedallion } from 'screens/badges/BadgeMedallion';
-import { BADGE_CATALOG, type BadgeDefinition } from 'screens/badges/catalog';
+import { getBadgeCatalog, type BadgeDefinition } from 'screens/badges/catalog';
 
 // Where an unearned badge's tap takes you: the page whose action earns it.
 const BADGE_ACTION_PATHS: Partial<Record<BadgeId, string>> = {
@@ -125,11 +126,17 @@ export interface BadgesGridContentProps {
 export const BadgesGridContent: React.FC<BadgesGridContentProps> = ({ showMainnetNotice = true }) => {
   const { t } = useTranslation();
   const network = useNetwork();
-  const earned = useWalletBadges();
+  const burnerShieldEnabled = useBurnerShieldEnabled();
+  const catalog = React.useMemo(() => getBadgeCatalog(burnerShieldEnabled), [burnerShieldEnabled]);
+  const rawEarned = useWalletBadges();
+  const earned = React.useMemo(
+    () => (burnerShieldEnabled ? rawEarned : rawEarned.filter(id => id !== 'miniapp-explorer')),
+    [burnerShieldEnabled, rawEarned]
+  );
   useBadgeBackfill(network.id);
   useMarkWalletBadgesViewed(earned);
   const isMainnet = network.id === MIDEN_NETWORK_NAME.MAINNET;
-  const unearned = BADGE_CATALOG.filter(badge => !earned.includes(badge.id));
+  const unearned = catalog.filter(badge => !earned.includes(badge.id));
   const lockedCount = unearned.filter(isBadgeAvailable).length;
   const comingSoonCount = unearned.length - lockedCount;
 
@@ -160,7 +167,7 @@ export const BadgesGridContent: React.FC<BadgesGridContentProps> = ({ showMainne
 
       <section className="-mt-3">
         <div className="grid grid-cols-2 gap-3" role="list" aria-label={t('badgeCollection')}>
-          {BADGE_CATALOG.map(badge => (
+          {catalog.map(badge => (
             <div key={badge.id} role="listitem" className="min-w-0">
               <BadgeCard badge={badge} earned={earned.includes(badge.id)} />
             </div>

@@ -42,7 +42,14 @@ describe('source-bound crash diagnostics', () => {
       submitApproachHidden: 'half_or_more',
       proofWindow: 'under_30_blocks',
       submitHidden: 'yes',
-      submitLeg: 'under_9s'
+      submitLeg: 'under_9s',
+      backpressureReason: 'prior_candidate_settling',
+      deferralCount: '4_to_9',
+      headOfLineType: 'tx_swap',
+      headOfLineStatus: 'generating',
+      headOfLineStage: 'creating_proposal',
+      headOfLineAgeBucket: 'over_24h',
+      queueLoopIdleReason: 'lock_held'
     } as const;
     const cause = new Error('cause');
     annotateCrash(cause, fields);

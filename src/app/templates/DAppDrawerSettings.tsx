@@ -8,6 +8,7 @@ import { ListRow } from 'components/ui/ListRow';
 import { SubPageLayout, SubPageSection } from 'components/ui/SubPageLayout';
 import { useStorage, useMidenContext, useAccount } from 'lib/miden/front';
 import { MidenDAppSessions, MidenSharedStorageKey } from 'lib/miden/types';
+import { useBurnerShieldEnabled } from 'lib/remote-config/use-feature-availability';
 import { useRetryableSWR } from 'lib/swr';
 import { navigate } from 'lib/woozie';
 
@@ -18,6 +19,7 @@ const DAppDrawerSettings: FC = () => {
   const { t } = useTranslation();
   const { getAllDAppSessions } = useMidenContext();
   const account = useAccount();
+  const burnerShieldEnabled = useBurnerShieldEnabled();
 
   const { data } = useRetryableSWR<MidenDAppSessions>(['getAllDAppSessions'], getAllDAppSessions, {
     suspense: true,
@@ -70,6 +72,14 @@ const DAppDrawerSettings: FC = () => {
               onClick={() => navigate('/settings/dapps')}
               chevron
               data-testid="dapp-see-connected"
+            />
+          )}
+          {burnerShieldEnabled && (
+            <ListRow
+              title={t('burnerShieldSettings')}
+              onClick={() => navigate('/settings/burner-shields')}
+              chevron
+              data-testid="dapp-burner-shields"
             />
           )}
         </ListGroup>
