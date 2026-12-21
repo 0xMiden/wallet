@@ -568,6 +568,7 @@ async function writeNeverCommitted(rowId: string, judgement: RowJudgement, nowSe
       entryPoint: failed.consumeEntryPoint,
       lastDeferral: failed.lastDeferral,
       feeAdmission: failed.feeAdmission,
+      feeBalanceUnknownReason: failed.feeBalanceUnknownReason,
       reason: 'never_committed',
       neverCommittedRule: judgement.neverCommittedBy,
       alreadyReported,

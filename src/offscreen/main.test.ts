@@ -57,6 +57,8 @@ jest.mock('lib/settings/helpers', () => ({
 
 jest.mock('lib/miden-chain/native-asset', () => ({
   cacheScope: () => 'offscreen-rpc|devnet',
+  getNativeAssetIdSync: () => null,
+  getVerificationBaseFeeSync: () => null,
   captureNativeAssetSnapshot: (scope: string) => ({ scope, revision: 0 }),
   setNativeAssetPublisher: (publisher: (id: string, scope: string) => Promise<void>) => {
     G.__off.nativePublisher = publisher;
@@ -2804,6 +2806,274 @@ describe('offscreen/main — OFFSCREEN_CALL dispatch (issue #260)', () => {
     expect(cancelResponse).toHaveBeenCalledTimes(1);
     expect(cancelResponse.mock.calls[0]?.[0]).toMatchObject({ ok: false, op_id: 'cancel-fail-op' });
     expect(cancelResponse.mock.calls[0]?.[0]?.errorPurchaseBuildReason).toBeUndefined();
+  });
+
+  it('forwards closed errorVaultShortfall for vault-shortfall errors on all four allowed methods only', async () => {
+    await loadModule();
+    const { annotateVaultShortfall } = await import('lib/telemetry/vault-shortfall-diagnostics');
+    const shortfall = new Error('assertion failed with error code: 644413868907058392');
+    const expected = {
+      vaultShortfallKind: 'unavailable',
+      vaultBalanceState: 'account_missing',
+      hasPendingSend: 'unavailable',
+      consumeNoteCount: 'not_applicable'
+    } as const;
+    G.__off.clientSendTransaction.mockRejectedValueOnce(shortfall);
+    const sendResponse = jest.fn();
+    capturedListener!(
+      callReq({
+        op_id: 'vault-shortfall-send-op',
+        method: 'sendTransaction',
+        argsB64: [
+          encodeArg({
+            accountId: 'mtst1sender',
+            secondaryAccountId: 'mtst1recipient',
+            faucetId: 'mtst1faucet',
+            amount: '100',
+            noteType: 'private'
+          })
+        ]
+      }),
+      {},
+      sendResponse
+    );
+    await flush();
+    expect(sendResponse.mock.calls[0]?.[0]).toMatchObject({
+      ok: false,
+      op_id: 'vault-shortfall-send-op',
+      errorVaultShortfall: expected
+    });
+
+    G.__off.clientConsumeNoteId.mockRejectedValueOnce(
+      new Error('assertion failed with error code: 644413868907058392')
+    );
+    const consumeResponse = jest.fn();
+    capturedListener!(
+      callReq({
+        op_id: 'vault-shortfall-consume-op',
+        method: 'consumeNoteId',
+        argsB64: [encodeArg({ accountId: 'mtst1sender', noteId: '0xn1', noteIds: ['0xn1', '0xn2'] })]
+      }),
+      {},
+      consumeResponse
+    );
+    await flush();
+    expect(consumeResponse.mock.calls[0]?.[0]).toMatchObject({
+      ok: false,
+      op_id: 'vault-shortfall-consume-op',
+      errorVaultShortfall: { ...expected, consumeNoteCount: 'multiple' }
+    });
+
+    G.__off.clientSwapTransaction.mockRejectedValueOnce(
+      new Error('assertion failed with error code: 644413868907058392')
+    );
+    const swapResponse = jest.fn();
+    capturedListener!(
+      callReq({
+        op_id: 'vault-shortfall-swap-op',
+        method: 'swapTransaction',
+        argsB64: [
+          encodeArg({
+            accountId: 'mtst1sender',
+            faucetId: 'mtst1faucet',
+            amount: '100',
+            noteType: 'public',
+            extraInputs: {
+              requestedFaucetId: 'mtst1req',
+              requestedAmount: '50',
+              balanceScope: 'testnet|queued-endpoint'
+            },
+            swapFeeContext: {
+              scope: 'testnet|queued-endpoint',
+              nativeAssetId: 'mtst1qfee',
+              feeFaucetId: null,
+              baseFee: '7'
+            }
+          })
+        ]
+      }),
+      {},
+      swapResponse
+    );
+    await flush();
+    expect(swapResponse.mock.calls[0]?.[0]).toMatchObject({
+      ok: false,
+      op_id: 'vault-shortfall-swap-op',
+      errorVaultShortfall: expected
+    });
+
+    const gpShortfall = new Error('assertion failed with error code: 644413868907058392');
+    G.__off.deserializeTxRequest.mockImplementationOnce(() => {
+      throw gpShortfall;
+    });
+    const gpResponse = jest.fn();
+    capturedListener!(
+      callReq({
+        op_id: 'vault-shortfall-gp-op',
+        method: 'guardianPipeline',
+        argsB64: [encodeArg('mtst1sender'), encodeArg(new Uint8Array([1])), encodeArg(true), encodeArg(null)]
+      }),
+      {},
+      gpResponse
+    );
+    await flush();
+    expect(gpResponse.mock.calls[0]?.[0]).toMatchObject({
+      ok: false,
+      op_id: 'vault-shortfall-gp-op',
+      errorVaultShortfall: { ...expected, consumeNoteCount: 'unavailable' }
+    });
+
+    // Cold offscreen sync caches (returning null in this file's mock) fall back to the SW-supplied feeConfig on the envelope.
+    G.__off.clientNewTransaction.mockRejectedValueOnce(
+      new Error('assertion failed with error code: 644413868907058392')
+    );
+    const newTxResponse = jest.fn();
+    capturedListener!(
+      callReq({
+        op_id: 'vault-shortfall-newtx-op',
+        method: 'newTransaction',
+        feeConfig: {
+          scope: 'offscreen-rpc|devnet',
+          feeFaucetId: null,
+          nativeAssetId: 'mtst1qfee',
+          verificationBaseFee: 7
+        },
+        argsB64: [encodeArg('mtst1sender'), encodeArg(new Uint8Array([1])), encodeArg(false)]
+      }),
+      {},
+      newTxResponse
+    );
+    await flush();
+    expect(newTxResponse.mock.calls[0]?.[0]).toMatchObject({
+      ok: false,
+      op_id: 'vault-shortfall-newtx-op',
+      errorVaultShortfall: { ...expected, consumeNoteCount: 'unavailable' }
+    });
+
+    // Zero verificationBaseFee is valid on zero-fee chains (classifies sufficient_reserve instead of fee_config_unknown).
+    G.__off.clientAccountsGet.mockResolvedValueOnce({
+      vault: () => ({
+        fungibleAssets: () => [
+          { faucetId: () => ({ canonical: 'mtst1qfee' }), amount: () => 10n },
+          { faucetId: () => ({ canonical: 'mtst1faucet' }), amount: () => 50n }
+        ]
+      })
+    });
+    G.__off.clientSendTransaction.mockRejectedValueOnce(
+      new Error('assertion failed with error code: 644413868907058392')
+    );
+    const zeroFeeResponse = jest.fn();
+    capturedListener!(
+      callReq({
+        op_id: 'vault-shortfall-zero-fee-op',
+        method: 'sendTransaction',
+        feeConfig: {
+          scope: 'offscreen-rpc|devnet',
+          feeFaucetId: null,
+          nativeAssetId: 'mtst1qfee',
+          verificationBaseFee: 0
+        },
+        argsB64: [
+          encodeArg({
+            accountId: 'mtst1sender',
+            secondaryAccountId: 'mtst1recipient',
+            faucetId: 'mtst1faucet',
+            amount: '100',
+            noteType: 'private'
+          })
+        ]
+      }),
+      {},
+      zeroFeeResponse
+    );
+    await flush();
+    expect(zeroFeeResponse.mock.calls[0]?.[0]).toMatchObject({
+      ok: false,
+      op_id: 'vault-shortfall-zero-fee-op',
+      errorVaultShortfall: {
+        vaultShortfallKind: 'stale_or_unknown',
+        vaultBalanceState: 'sufficient_reserve',
+        hasPendingSend: 'unavailable',
+        consumeNoteCount: 'not_applicable'
+      }
+    });
+
+    // Mismatched feeConfig.scope is ignored instead of classifying with another endpoint's fee config.
+    G.__off.clientAccountsGet.mockResolvedValueOnce({
+      vault: () => ({
+        fungibleAssets: () => [{ faucetId: () => ({ canonical: 'mtst1qfee' }), amount: () => 10n }]
+      })
+    });
+    G.__off.clientNewTransaction.mockRejectedValueOnce(
+      new Error('assertion failed with error code: 644413868907058392')
+    );
+    const staleScopeResponse = jest.fn();
+    capturedListener!(
+      callReq({
+        op_id: 'vault-shortfall-stale-scope-op',
+        method: 'newTransaction',
+        feeConfig: {
+          scope: 'other-rpc|devnet',
+          feeFaucetId: null,
+          nativeAssetId: 'mtst1qfee',
+          verificationBaseFee: 7
+        },
+        argsB64: [encodeArg('mtst1sender'), encodeArg(new Uint8Array([1])), encodeArg(false)]
+      }),
+      {},
+      staleScopeResponse
+    );
+    await flush();
+    expect(staleScopeResponse.mock.calls[0]?.[0]).toMatchObject({
+      ok: false,
+      op_id: 'vault-shortfall-stale-scope-op',
+      errorVaultShortfall: {
+        vaultShortfallKind: 'stale_or_unknown',
+        vaultBalanceState: 'fee_config_unknown',
+        hasPendingSend: 'unavailable',
+        consumeNoteCount: 'unavailable'
+      }
+    });
+
+    const nonShortfall = new Error('unrelated send failure');
+    annotateVaultShortfall(nonShortfall, expected);
+    G.__off.clientSendTransaction.mockRejectedValueOnce(nonShortfall);
+    const nonShortfallResponse = jest.fn();
+    capturedListener!(
+      callReq({
+        op_id: 'non-shortfall-send-op',
+        method: 'sendTransaction',
+        argsB64: [
+          encodeArg({
+            accountId: 'mtst1sender',
+            secondaryAccountId: 'mtst1recipient',
+            faucetId: 'mtst1faucet',
+            amount: '100',
+            noteType: 'private'
+          })
+        ]
+      }),
+      {},
+      nonShortfallResponse
+    );
+    await flush();
+    expect(nonShortfallResponse.mock.calls[0]?.[0]?.errorVaultShortfall).toBeUndefined();
+
+    const unrelated = new Error('assertion failed with error code: 644413868907058392');
+    annotateVaultShortfall(unrelated, expected);
+    G.__off.clientBuildPswapCancelRequest.mockRejectedValueOnce(unrelated);
+    const unrelatedResponse = jest.fn();
+    capturedListener!(
+      callReq({
+        op_id: 'unrelated-shortfall-op',
+        method: 'buildPswapCancelRequest',
+        argsB64: [encodeArg('mtst1buyer'), encodeArg('0xdeadbeef'), encodeArg(false)]
+      }),
+      {},
+      unrelatedResponse
+    );
+    await flush();
+    expect(unrelatedResponse.mock.calls[0]?.[0]?.errorVaultShortfall).toBeUndefined();
   });
 
   it('dispatches buildClaimPacketCreateRequest → encodes wire payload with requestBytesB64', async () => {
@@ -8149,4 +8419,141 @@ describe('actual execution producer through offscreen encoder, proxy, cancellati
       }
     }
   );
+
+  it('emits closed errorPreflightSyncErrorClass on syncState failures and omits it on other methods', async () => {
+    await loadModule();
+    const request = (method: string, argsB64: string[], op_id: string) => ({
+      target: 'offscreen',
+      type: 'OFFSCREEN_CALL',
+      op_id,
+      method,
+      argsB64,
+      deadline_ms: 1000,
+      endpoints: SW_ENDPOINTS
+    });
+    const previousSync = G.__off.clientSyncState;
+    const previousGetAccount = G.__off.clientGetAccount;
+    G.__off.clientSyncState = jest.fn(async () => {
+      throw new WebAssembly.RuntimeError('unreachable');
+    });
+    G.__off.clientGetAccount = jest.fn(async () => {
+      throw new WebAssembly.RuntimeError('unreachable');
+    });
+    try {
+      const dispatchAndAwait = (method: string, argsB64: string[], op_id: string) =>
+        new Promise<Record<string, unknown>>(resolve => {
+          capturedListener!(request(method, argsB64, op_id), {}, resp => resolve(resp as Record<string, unknown>));
+        });
+      const syncReply = await dispatchAndAwait('syncState', [], 'op-sync-trap');
+      expect(syncReply).toMatchObject({
+        ok: false,
+        errorName: 'RuntimeError',
+        errorPreflightSyncErrorClass: 'wasm_trap'
+      });
+
+      const readReply = await dispatchAndAwait('getAccount', [encodeArg('acct')], 'op-read-trap');
+      expect(readReply.errorPreflightSyncErrorClass).toBeUndefined();
+
+      const missingEndpointsSync = await new Promise<Record<string, unknown>>(resolve => {
+        capturedListener!(
+          {
+            target: 'offscreen',
+            type: 'OFFSCREEN_CALL',
+            op_id: 'op-sync-no-endpoints',
+            method: 'syncState',
+            argsB64: [],
+            deadline_ms: 1000
+          },
+          {},
+          resp => resolve(resp as Record<string, unknown>)
+        );
+      });
+      expect(missingEndpointsSync).toMatchObject({
+        ok: false,
+        errorBeforeSubmit: true,
+        errorPreflightSyncErrorClass: 'other'
+      });
+    } finally {
+      G.__off.clientSyncState = previousSync;
+      G.__off.clientGetAccount = previousGetAccount;
+    }
+  });
+
+  it('emits closed errorKernelProgram on write kernel failures and omits it on read, kill, or plain errors', async () => {
+    await loadModule();
+    const request = (method: string, argsB64: string[], op_id: string) => ({
+      target: 'offscreen',
+      type: 'OFFSCREEN_CALL',
+      op_id,
+      method,
+      argsB64,
+      deadline_ms: 1000,
+      endpoints: SW_ENDPOINTS
+    });
+    const kernelError = () =>
+      new Error(
+        "failed to execute transaction: failed to execute transaction kernel program:\n  x error during processing of event 'miden::protocol::auth::request' (ID: 12345)\n  `-> failed to construct transaction summary"
+      );
+    const previousConsume = G.__off.clientConsumeNoteId;
+    const previousGetAccount = G.__off.clientGetAccount;
+    const dispatchAndAwait = (method: string, argsB64: string[], op_id: string) =>
+      new Promise<Record<string, unknown>>(resolve => {
+        capturedListener!(request(method, argsB64, op_id), {}, resp => resolve(resp as Record<string, unknown>));
+      });
+    try {
+      G.__off.clientConsumeNoteId = jest.fn(async () => {
+        throw kernelError();
+      });
+      G.__off.clientGetAccount = jest.fn(async () => {
+        throw kernelError();
+      });
+      const writeReply = await dispatchAndAwait(
+        'consumeNoteId',
+        [encodeArg({ accountId: 'acc', noteId: 'n', noteIds: ['n'] })],
+        'op-consume-kernel'
+      );
+      expect(writeReply).toMatchObject({
+        ok: false,
+        errorKernelProgram: { kernelProgramSubcause: 'event_summary_build', kernelProgramEvent: 'signer_request' }
+      });
+
+      const readReply = await dispatchAndAwait('getAccount', [encodeArg('acc')], 'op-read-kernel');
+      expect(readReply.errorKernelProgram).toBeUndefined();
+
+      G.__off.clientConsumeNoteId = jest.fn(async () => {
+        throw new Error('plain write error');
+      });
+      const plainReply = await dispatchAndAwait(
+        'consumeNoteId',
+        [encodeArg({ accountId: 'acc', noteId: 'n', noteIds: ['n'] })],
+        'op-consume-plain'
+      );
+      expect(plainReply.errorKernelProgram).toBeUndefined();
+
+      const { WasmClientPoisonedError } = await import('lib/miden/sdk/wasm-client-poison');
+      G.__off.clientConsumeNoteId = jest.fn(async () => {
+        throw new WasmClientPoisonedError('watchdog', kernelError());
+      });
+      const killReply = await dispatchAndAwait(
+        'consumeNoteId',
+        [encodeArg({ accountId: 'acc', noteId: 'n', noteIds: ['n'] })],
+        'op-consume-kill'
+      );
+      expect(killReply.errorKernelProgram).toBeUndefined();
+
+      G.__off.clientConsumeNoteId = jest.fn(async () => {
+        throw Object.assign(kernelError(), { name: 'CustomKernelError' });
+      });
+      const namedReply = await dispatchAndAwait(
+        'consumeNoteId',
+        [encodeArg({ accountId: 'acc', noteId: 'n', noteIds: ['n'] })],
+        'op-consume-named'
+      );
+      expect(namedReply.errorName).toBe('CustomKernelError');
+      expect(namedReply.errorKernelProgram).toBeUndefined();
+    } finally {
+      G.__off.clientConsumeNoteId = previousConsume;
+      G.__off.clientGetAccount = previousGetAccount;
+    }
+  });
 });

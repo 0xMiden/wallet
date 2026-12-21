@@ -14,12 +14,15 @@
 // imports below are TYPE-ONLY — erased at compile time, so they pull no module
 // into either bundle and the zero-runtime-dependency rule still holds.
 
+import type { KernelProgramDiagnostics } from 'lib/telemetry/kernel-program-diagnostics';
 import type {
   ProofFreshnessUnknownDiagnostics,
   StaleProofDiagnostics
 } from 'lib/telemetry/proof-freshness-diagnostics';
 import type { PurchaseBuildReason } from 'lib/telemetry/purchase-build-diagnostics';
+import type { PreflightSyncIpcErrorClass } from 'lib/telemetry/state-conflict-diagnostics';
 import type { TransactionExecutionDiagnostics } from 'lib/telemetry/transaction-execution-diagnostics';
+import type { VaultShortfallDiagnostics } from 'lib/telemetry/vault-shortfall-diagnostics';
 
 import type { EndpointState } from '../../miden-chain/effective-endpoints';
 import type { ConnectivityCategory } from '../activity/connectivity-state';
@@ -179,6 +182,13 @@ export const OFFSCREEN_PROVE_MARKER = 'OFFSCREEN_PROVE_MARKER' as const;
  * `submitGated` says the SW registered a submit gate for the op, which a
  * single-key write then asks for its 'submitting' stamp (#1081).
  */
+export interface OffscreenFeeConfig {
+  scope: string;
+  feeFaucetId: string | null;
+  nativeAssetId: string | null;
+  verificationBaseFee: number | null;
+}
+
 export interface OffscreenCallRequest {
   target: typeof OFFSCREEN_TARGET;
   type: typeof OFFSCREEN_CALL;
@@ -187,6 +197,7 @@ export interface OffscreenCallRequest {
   argsB64: string[];
   deadline_ms: number | null;
   endpoints: EndpointState;
+  feeConfig?: OffscreenFeeConfig;
   submitGated?: true;
 }
 
@@ -231,8 +242,23 @@ export type OffscreenCallResponse =
       errorPurchaseBuildReason?: PurchaseBuildReason;
       errorProofFreshnessUnknown?: ProofFreshnessUnknownDiagnostics;
       errorStaleProof?: StaleProofDiagnostics;
+      errorVaultShortfall?: VaultShortfallDiagnostics;
+      errorPreflightSyncErrorClass?: PreflightSyncIpcErrorClass;
+      errorKernelProgram?: KernelProgramDiagnostics;
       errorTransactionExecution?: TransactionExecutionDiagnostics;
     };
+
+export const VAULT_SHORTFALL_OFFSCREEN_METHODS = [
+  'consumeNoteId',
+  'sendTransaction',
+  'swapTransaction',
+  'newTransaction',
+  'guardianPipeline'
+] as const;
+
+export function isVaultShortfallOffscreenMethod(method: unknown): boolean {
+  return typeof method === 'string' && (VAULT_SHORTFALL_OFFSCREEN_METHODS as readonly string[]).includes(method);
+}
 
 /**
  * SW → offscreen endpoint reload request. The offscreen realm cannot read

@@ -21,9 +21,11 @@ import {
   withCompletionStep,
   withProposalStep
 } from './crash-diagnostics';
+import { annotateKernelProgram } from './kernel-program-diagnostics';
 import { annotateProofFreshnessUnknown, annotateStaleProof } from './proof-freshness-diagnostics';
 import { annotatePurchaseBuild, snapshotPurchaseBuild } from './purchase-build-diagnostics';
 import { USER_ERROR_SURFACES } from './user-visible-error';
+import { annotateVaultShortfall } from './vault-shortfall-diagnostics';
 
 describe('source-bound crash diagnostics', () => {
   it.each(['landed-local', 'landed-external', 'invalid', 'processing', 'not-landed', 'unknown'])(
@@ -1336,7 +1338,49 @@ it('keeps proof-freshness diagnostics on the root error only and ignores forged 
   const forged = new Error('forged');
   annotateCrash(forged, {
     proofFreshnessReason: 'timeout_silent',
-    staleProofReason: 'max_reexecutions'
+    staleProofReason: 'max_reexecutions',
+    stateConflictKind: 'account_state',
+    concurrentActiveTx: 'same_note',
+    recentStateConflict: 'same_note',
+    preflightSyncErrorClass: 'network',
+    kernelProgramSubcause: 'divide_by_zero',
+    kernelProgramEvent: 'none'
   });
+  expect(snapshotCrashDiagnostics(forged)).toEqual({});
+});
+
+it('keeps kernel-program diagnostics strictly on the root error', () => {
+  const root = new Error('kernel failed');
+  const diag = {
+    kernelProgramSubcause: 'event_account_delta',
+    kernelProgramEvent: 'account_vault_before_add_asset'
+  } as const;
+  annotateKernelProgram(root, diag);
+  expect(snapshotCrashDiagnostics(root)).toEqual(diag);
+  expect(snapshotCrashDiagnostics(new Error('wrapper', { cause: root }))).not.toHaveProperty('kernelProgramSubcause');
+  expect(snapshotCrashDiagnostics(new Error('wrapper', { cause: root }))).not.toHaveProperty('kernelProgramEvent');
+});
+
+it('keeps vault-shortfall diagnostics root-only, clears on completionStep, and ignores forged annotateCrash fields', () => {
+  const shortfall = new Error('assertion failed with error code: 644413868907058392');
+  const diag = {
+    vaultShortfallKind: 'send_asset',
+    vaultBalanceState: 'sufficient_reserve',
+    hasPendingSend: 'yes',
+    consumeNoteCount: 'not_applicable'
+  } as const;
+  annotateVaultShortfall(shortfall, diag);
+  expect(snapshotCrashDiagnostics(shortfall)).toEqual(diag);
+  expect(snapshotCrashDiagnostics(new Error('wrapper 644413868907058392', { cause: shortfall }))).not.toHaveProperty(
+    'vaultShortfallKind'
+  );
+
+  const completed = new Error('assertion failed with error code: 644413868907058392');
+  annotateVaultShortfall(completed, diag);
+  annotateCrash(completed, { completionStep: 'result_read' });
+  expect(snapshotCrashDiagnostics(completed)).toEqual({ completionStep: 'result_read' });
+
+  const forged = new Error('assertion failed with error code: 644413868907058392');
+  annotateCrash(forged, diag);
   expect(snapshotCrashDiagnostics(forged)).toEqual({});
 });

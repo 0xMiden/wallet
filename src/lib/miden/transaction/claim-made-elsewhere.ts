@@ -41,7 +41,7 @@ const REMOVABLE_ENTRY_POINT: Readonly<Record<ConsumeEntryPoint, boolean>> = {
 };
 
 /** True when `extraInputs` marks a consume row owned by a caller outside the generic claim list. */
-function hasNonRemovableExtraInputs(extraInputs: unknown): boolean {
+export function hasNonRemovableExtraInputs(extraInputs: unknown): boolean {
   if (typeof extraInputs !== 'object' || extraInputs === null) return false;
   if ('claimPacketClaim' in extraInputs && Boolean(extraInputs.claimPacketClaim)) return true;
   if (

@@ -3634,3 +3634,94 @@ it('drops an unlisted USDCx source route before the Sentry envelope', async () =
   expect(wireText()).not.toContain(privateRoute);
   expect(leaksIn(wireText())).toEqual([]);
 });
+
+it('sends only closed state-conflict, preflight-sync, and tx_guardian subtype diagnostics through the Sentry envelope', async () => {
+  consentOn();
+  const privateHex = '0x' + 'de'.repeat(32);
+  const privateAddress = 'mtst1qprivateconflict000000000000';
+  reportTransactionFailure({
+    type: 'replace-hot-key',
+    stage: 'submitting',
+    concurrentActiveTx: 'same_note',
+    recentStateConflict: 'same_note',
+    error: new Error(
+      `failed to submit proven transaction: grpc request failed for submit_proven_transaction: invalid request parameters (transaction conflicts with current state: initial account commitment ${privateHex} does not match the current commitment ${privateHex} for account ${privateAddress})`
+    )
+  });
+  reportTransactionFailure({
+    type: 'switch-guardian',
+    stage: 'syncing',
+    reason: 'queued_expired',
+    lastDeferral: 'preflight_sync_failed',
+    preflightSync: 'threw',
+    preflightSyncErrorClass: 'wasm_trap'
+  });
+  await flushEgress();
+
+  const events = sentryEvents();
+  expect(events).toHaveLength(2);
+  const first = events[0];
+  const second = events[1];
+  if (first === undefined || second === undefined) throw new Error('Expected two Sentry events');
+  expect(objectAt(objectAt(first, 'extra'), 'walletDiagnostics')).toEqual(
+    expect.objectContaining({
+      stateConflictKind: 'account_state',
+      concurrentActiveTx: 'same_note',
+      recentStateConflict: 'same_note',
+      securityChange: 'replace-hot-key'
+    })
+  );
+  expect(objectAt(objectAt(second, 'extra'), 'walletDiagnostics')).toEqual(
+    expect.objectContaining({
+      preflightSync: 'threw',
+      preflightSyncErrorClass: 'wasm_trap',
+      securityChange: 'switch-guardian'
+    })
+  );
+  expect(wireText()).not.toContain(privateHex);
+  expect(wireText()).not.toContain(privateAddress);
+  expect(leaksIn(wireText())).toEqual([]);
+});
+
+it('sends only closed kernel-program subcause and event diagnostics through the Sentry envelope', async () => {
+  consentOn();
+  const privateHex = '0x' + 'fa'.repeat(32);
+  const privateAddress = 'mtst1qprivatekernel0000000000000';
+  reportTransactionFailure({
+    type: 'execute',
+    stage: 'creating-proposal',
+    error: new Error(
+      `failed to execute transaction: transaction execution failed: failed to execute transaction kernel program:\n  x error during processing of event 'miden::protocol::auth::request' (ID: 999999)\n  \`-> failed to construct transaction summary ${privateHex} ${privateAddress}`
+    )
+  });
+  reportTransactionFailure({
+    type: 'send',
+    stage: 'executing',
+    error: new Error(
+      `failed to execute transaction: transaction execution failed: failed to execute transaction kernel program:\n  x assertion failed with error message: private ${privateHex} ${privateAddress}`
+    )
+  });
+  await flushEgress();
+
+  const events = sentryEvents();
+  expect(events).toHaveLength(2);
+  const first = events[0];
+  const second = events[1];
+  if (first === undefined || second === undefined) throw new Error('Expected two Sentry events');
+  expect(objectAt(objectAt(first, 'extra'), 'walletDiagnostics')).toEqual(
+    expect.objectContaining({
+      kernelProgramSubcause: 'event_summary_build',
+      kernelProgramEvent: 'signer_request'
+    })
+  );
+  expect(objectAt(objectAt(second, 'extra'), 'walletDiagnostics')).toEqual(
+    expect.objectContaining({
+      kernelProgramSubcause: 'assertion_with_message',
+      kernelProgramEvent: 'none'
+    })
+  );
+  expect(wireText()).not.toContain(privateHex);
+  expect(wireText()).not.toContain(privateAddress);
+  expect(wireText()).not.toContain('999999');
+  expect(leaksIn(wireText())).toEqual([]);
+});

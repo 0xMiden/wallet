@@ -78,6 +78,7 @@ jest.mock('lib/miden/sdk/miden-client', () => {
     retireWasmClientForUnheldTrap: (...a: any[]) => g.__px.retireWasmClientForUnheldTrap(...a)
   };
 });
+jest.mock('../sdk/miden-client', () => jest.requireMock('lib/miden/sdk/miden-client'));
 
 jest.mock('lib/miden/swap/fee-context', () => {
   const g = globalThis as any;
@@ -5950,6 +5951,234 @@ describe('the errorBeforeSubmit tag across the bus (#1081)', () => {
     expect(snapshotStaleProof(await staleThrowGetter)).toBeUndefined();
   });
 
+  it('forwards closed errorVaultShortfall on allowed methods only and rejects malformed IPC payloads', async () => {
+    const { __test } = await loadProxy(true);
+    const { snapshotVaultShortfall } = await import('lib/telemetry/vault-shortfall-diagnostics');
+    const valid = {
+      vaultShortfallKind: 'fee_asset',
+      vaultBalanceState: 'below_base_fee',
+      hasPendingSend: 'unavailable',
+      consumeNoteCount: 'not_applicable'
+    };
+
+    for (const method of [
+      'consumeNoteId',
+      'sendTransaction',
+      'swapTransaction',
+      'newTransaction',
+      'guardianPipeline'
+    ] as const) {
+      fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => ({
+        ok: false,
+        op_id: env.op_id,
+        error: 'assertion failed with error code: 644413868907058392',
+        errorVaultShortfall: valid
+      }));
+      const p = __test
+        .dispatchCritical(method, method === 'sendTransaction' ? [{}] : ['acct', new Uint8Array([1])], null)
+        .promise.catch((e: unknown) => e);
+      await flush();
+      fireReady();
+      expect(snapshotVaultShortfall(await p)).toEqual(valid);
+    }
+
+    // A marker near offset 4075 must survive the "Offscreen call '<method>' failed: " prefix.
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => ({
+      ok: false,
+      op_id: env.op_id,
+      error: `${'x'.repeat(4075)}644413868907058392`,
+      errorVaultShortfall: valid
+    }));
+    const nearLimitPromise = __test
+      .dispatchCritical('guardianPipeline', ['acct', new Uint8Array([1])], null)
+      .promise.catch((e: unknown) => e);
+    await flush();
+    fireReady();
+    expect(snapshotVaultShortfall(await nearLimitPromise)).toEqual(valid);
+
+    // Offscreen vault-shortfall methods forward the SW's feeConfig snapshot on the request envelope.
+    let sentEnvelope: Record<string, unknown> | undefined;
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: Record<string, unknown>) => {
+      sentEnvelope = env;
+      return { ok: false, op_id: env.op_id, error: 'unrelated' };
+    });
+    const envPromise = __test.dispatchCritical('sendTransaction', [{}], null).promise.catch((e: unknown) => e);
+    await flush();
+    fireReady();
+    await envPromise;
+    expect(sentEnvelope?.feeConfig).toEqual({
+      scope: expect.any(String),
+      feeFaucetId: null,
+      nativeAssetId: null,
+      verificationBaseFee: null
+    });
+
+    const rejectedCases: Array<{ method: string; build: (op_id: string) => Record<string, unknown> }> = [
+      {
+        method: 'getAccount',
+        build: op_id => ({
+          ok: false,
+          op_id,
+          error: 'assertion failed with error code: 644413868907058392',
+          errorVaultShortfall: valid
+        })
+      },
+      {
+        method: 'guardianPipeline',
+        build: op_id => ({
+          ok: false,
+          op_id,
+          error: 'unrelated failure',
+          errorVaultShortfall: valid
+        })
+      },
+      {
+        method: 'guardianPipeline',
+        build: () => ({
+          ok: false,
+          op_id: 'other-op',
+          error: 'assertion failed with error code: 644413868907058392',
+          errorVaultShortfall: valid
+        })
+      },
+      {
+        method: 'guardianPipeline',
+        build: op_id => ({
+          ok: false,
+          op_id,
+          error: 'assertion failed with error code: 644413868907058392',
+          errorVaultShortfall: { ...valid, vaultBalanceState: 'sufficient_reserve' }
+        })
+      },
+      {
+        method: 'guardianPipeline',
+        build: op_id => {
+          const response = {
+            ok: false,
+            op_id,
+            error: 'assertion failed with error code: 644413868907058392'
+          };
+          Object.defineProperty(response, 'errorVaultShortfall', { enumerable: true, get: () => valid });
+          return response;
+        }
+      },
+      {
+        method: 'guardianPipeline',
+        build: op_id =>
+          Object.assign(Object.create({ errorVaultShortfall: valid }), {
+            ok: false,
+            op_id,
+            error: 'assertion failed with error code: 644413868907058392'
+          })
+      },
+      {
+        method: 'guardianPipeline',
+        build: op_id => {
+          const response = {
+            ok: false,
+            op_id,
+            error: 'assertion failed with error code: 644413868907058392'
+          };
+          Object.defineProperty(response, 'errorVaultShortfall', {
+            enumerable: true,
+            get: () => {
+              throw new Error('getter boom');
+            }
+          });
+          return response;
+        }
+      }
+    ];
+    for (const { method, build } of rejectedCases) {
+      fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => build(env.op_id));
+      const p = __test.dispatchCritical(method, ['acct', new Uint8Array([1])], null).promise.catch((e: unknown) => e);
+      await flush();
+      fireReady();
+      expect(snapshotVaultShortfall(await p)).toBeUndefined();
+    }
+  });
+
+  it('observes vault shortfalls inline on consumeNoteId, sendTransaction, swapTransaction, and newTransaction', async () => {
+    const { midenClientProxy } = await loadProxy(false);
+    const { snapshotVaultShortfall } = await import('lib/telemetry/vault-shortfall-diagnostics');
+    const makeErr = () => new Error('assertion failed with error code: 644413868907058392');
+    const client = {
+      consumeNoteId: jest.fn(async () => {
+        throw makeErr();
+      }),
+      sendTransaction: jest.fn(async () => {
+        throw makeErr();
+      }),
+      swapTransaction: jest.fn(async () => {
+        throw makeErr();
+      }),
+      newTransaction: jest.fn(async () => {
+        throw makeErr();
+      }),
+      client: {
+        accounts: {
+          get: jest.fn(async () => null)
+        }
+      }
+    };
+    G.__px.getMidenClient.mockResolvedValue(client);
+    G.__px.readSwapFeeContext.mockResolvedValueOnce({
+      scope: 'testnet|default',
+      nativeAssetId: 'mtst1native',
+      feeFaucetId: null,
+      baseFee: 100n
+    });
+    const sign = jest.fn(async () => new Uint8Array());
+
+    const consumeErr = await midenClientProxy
+      .consumeNoteId({ accountId: 'acct', noteId: 'n1', noteIds: ['n1', 'n2'] } as never, sign)
+      .catch((e: unknown) => e);
+    expect(snapshotVaultShortfall(consumeErr)).toEqual({
+      vaultShortfallKind: 'unavailable',
+      vaultBalanceState: 'account_missing',
+      hasPendingSend: 'unavailable',
+      consumeNoteCount: 'multiple'
+    });
+
+    const sendErr = await midenClientProxy
+      .sendTransaction({ accountId: 'acct', faucetId: 'mtst1tok', amount: 10n } as never, sign)
+      .catch((e: unknown) => e);
+    expect(snapshotVaultShortfall(sendErr)).toEqual({
+      vaultShortfallKind: 'unavailable',
+      vaultBalanceState: 'account_missing',
+      hasPendingSend: 'unavailable',
+      consumeNoteCount: 'not_applicable'
+    });
+
+    const swapErr = await midenClientProxy
+      .swapTransaction(
+        {
+          accountId: 'acct',
+          faucetId: 'mtst1tok',
+          amount: 10n,
+          extraInputs: { requestedFaucetId: 'mtst1req', requestedAmount: 5n }
+        } as never,
+        sign
+      )
+      .catch((e: unknown) => e);
+    expect(snapshotVaultShortfall(swapErr)).toEqual({
+      vaultShortfallKind: 'unavailable',
+      vaultBalanceState: 'account_missing',
+      hasPendingSend: 'unavailable',
+      consumeNoteCount: 'not_applicable'
+    });
+
+    const newTxErr = await midenClientProxy
+      .newTransaction('acct', new Uint8Array([1]), false, sign)
+      .catch((e: unknown) => e);
+    expect(snapshotVaultShortfall(newTxErr)).toEqual({
+      vaultShortfallKind: 'unavailable',
+      vaultBalanceState: 'account_missing',
+      hasPendingSend: 'unavailable',
+      consumeNoteCount: 'unavailable'
+    });
+  });
+
   it('never tags a rebuilt eviction', async () => {
     const { __test } = await loadProxy(true);
     const { hasErrorBeforeSubmit } = await import('lib/miden/sdk/sdk-error-code');
@@ -6594,5 +6823,218 @@ describe('MidenClientProxy - a deadline re-armed or blocked while its close wait
     prover.decrementCriticalOp();
     sent.get(otherId)!.resolve({ ok: true, op_id: otherId, resultB64: null, durationMs: 0 });
     expect(await pOther).toBeNull();
+  });
+
+  it('propagates closed errorPreflightSyncErrorClass only for matching syncState rejections', async () => {
+    const { midenClientProxy } = await loadProxy(true);
+    const { snapshotPreflightSyncError } = await import('lib/telemetry/state-conflict-diagnostics');
+
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => ({
+      ok: false,
+      op_id: env.op_id,
+      error: 'memory access out of bounds',
+      errorName: 'RuntimeError',
+      errorPreflightSyncErrorClass: 'wasm_trap'
+    }));
+    const valid = midenClientProxy.call('syncState', [], { deadlineMs: 1000 }).catch((e: unknown) => e);
+    await flush();
+    fireReady();
+    expect(snapshotPreflightSyncError(await valid)).toBe('wasm_trap');
+
+    const rejectedCases: Array<{ method: string; build: (op_id: string) => Record<string, unknown> }> = [
+      {
+        method: 'getAccount',
+        build: op_id => ({ ok: false, op_id, error: 'trap', errorPreflightSyncErrorClass: 'wasm_trap' })
+      },
+      {
+        method: 'syncState',
+        build: () => ({ ok: false, op_id: 'other-op', error: 'trap', errorPreflightSyncErrorClass: 'wasm_trap' })
+      },
+      {
+        method: 'syncState',
+        build: op_id => ({ ok: false, op_id, error: 'raw', errorPreflightSyncErrorClass: 'unavailable' })
+      },
+      {
+        method: 'syncState',
+        build: op_id => ({ ok: false, op_id, error: 'raw', errorPreflightSyncErrorClass: 'unlisted-error' })
+      },
+      {
+        method: 'syncState',
+        build: op_id =>
+          Object.assign(Object.create({ errorPreflightSyncErrorClass: 'wasm_trap' }), {
+            ok: false,
+            op_id,
+            error: 'trap'
+          })
+      },
+      {
+        method: 'syncState',
+        build: op_id => {
+          const response = { ok: false, op_id, error: 'trap' };
+          Object.defineProperty(response, 'errorPreflightSyncErrorClass', {
+            enumerable: true,
+            get: () => {
+              throw new Error('getter boom');
+            }
+          });
+          return response;
+        }
+      }
+    ];
+    for (const { method, build } of rejectedCases) {
+      fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => build(env.op_id));
+      const p = midenClientProxy
+        .call(method, method === 'getAccount' ? ['acc'] : [], { deadlineMs: 1000 })
+        .catch((e: unknown) => e);
+      await flush();
+      fireReady();
+      expect(snapshotPreflightSyncError(await p)).toBeUndefined();
+    }
+  });
+
+  it('propagates closed errorKernelProgram only for matching write methods, op_id, generic Error, and valid tuples', async () => {
+    const { midenClientProxy } = await loadProxy(true);
+    const { snapshotKernelProgram } = await import('lib/telemetry/kernel-program-diagnostics');
+    const validPayload = { kernelProgramSubcause: 'event_summary_build', kernelProgramEvent: 'signer_request' };
+
+    for (const method of [
+      'newTransaction',
+      'sendTransaction',
+      'consumeNoteId',
+      'swapTransaction',
+      'guardianPipeline'
+    ]) {
+      fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => ({
+        ok: false,
+        op_id: env.op_id,
+        error: 'failed to execute transaction: failed to execute transaction kernel program',
+        errorKernelProgram: validPayload
+      }));
+      const p = midenClientProxy.call(method, [], { deadlineMs: 1000 }).catch((e: unknown) => e);
+      await flush();
+      fireReady();
+      expect(snapshotKernelProgram(await p)).toEqual(validPayload);
+    }
+
+    const rejectedCases: Array<{ method: string; build: (op_id: string) => Record<string, unknown> }> = [
+      {
+        method: 'getAccount',
+        build: op_id => ({ ok: false, op_id, error: 'kernel', errorKernelProgram: validPayload })
+      },
+      {
+        method: 'guardianPipeline',
+        build: () => ({ ok: false, op_id: 'other-op', error: 'kernel', errorKernelProgram: validPayload })
+      },
+      {
+        method: 'guardianPipeline',
+        build: op_id => ({
+          ok: false,
+          op_id,
+          error: 'evicted',
+          errorName: 'WasmClientPoisonedError',
+          errorReason: 'watchdog',
+          errorKernelProgram: validPayload
+        })
+      },
+      {
+        method: 'guardianPipeline',
+        build: op_id => ({
+          ok: false,
+          op_id,
+          error: 'stale',
+          errorName: 'StaleProofError',
+          errorKernelProgram: validPayload
+        })
+      },
+      {
+        method: 'guardianPipeline',
+        build: op_id => ({
+          ok: false,
+          op_id,
+          error: 'custom named error',
+          errorName: 'CustomKernelError',
+          errorKernelProgram: validPayload
+        })
+      },
+      {
+        method: 'guardianPipeline',
+        build: op_id =>
+          Object.assign(Object.create({ errorName: 'InheritedError' }), {
+            ok: false,
+            op_id,
+            error: 'kernel',
+            errorKernelProgram: validPayload
+          })
+      },
+      {
+        method: 'newTransaction',
+        build: op_id => ({
+          ok: false,
+          op_id,
+          error: 'kernel',
+          errorKernelProgram: { kernelProgramSubcause: 'divide_by_zero', kernelProgramEvent: 'signer_request' }
+        })
+      },
+      {
+        method: 'consumeNoteId',
+        build: op_id => ({
+          ok: false,
+          op_id,
+          error: 'kernel',
+          errorKernelProgram: { ...validPayload, extra: 'nope' }
+        })
+      },
+      {
+        method: 'sendTransaction',
+        build: op_id =>
+          Object.assign(Object.create({ errorKernelProgram: validPayload }), {
+            ok: false,
+            op_id,
+            error: 'kernel'
+          })
+      },
+      {
+        method: 'swapTransaction',
+        build: op_id => {
+          const response = { ok: false, op_id, error: 'kernel' };
+          Object.defineProperty(response, 'errorKernelProgram', {
+            enumerable: true,
+            get: () => {
+              throw new Error('getter boom');
+            }
+          });
+          return response;
+        }
+      }
+    ];
+    for (const { method, build } of rejectedCases) {
+      fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => build(env.op_id));
+      const p = midenClientProxy
+        .call(method, method === 'getAccount' ? ['acc'] : [], { deadlineMs: 1000 })
+        .catch((e: unknown) => e);
+      await flush();
+      fireReady();
+      expect(snapshotKernelProgram(await p)).toBeUndefined();
+    }
+
+    let getterCalls = 0;
+    fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => {
+      const response = { ok: false, op_id: env.op_id, error: 'kernel' };
+      Object.defineProperty(response, 'errorKernelProgram', {
+        enumerable: true,
+        get: () => {
+          getterCalls += 1;
+          return validPayload;
+        }
+      });
+      return response;
+    });
+    const getterPromise = midenClientProxy.call('swapTransaction', [], { deadlineMs: 1000 }).catch((e: unknown) => e);
+    await flush();
+    fireReady();
+    const getterError = (await getterPromise) as Error;
+    expect(getterCalls).toBe(0);
+    expect(getterError.message).toContain("Offscreen call 'swapTransaction' failed: kernel");
+    expect(snapshotKernelProgram(getterError)).toBeUndefined();
   });
 });

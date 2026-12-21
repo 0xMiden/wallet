@@ -115,7 +115,10 @@ jest.mock('./complete', () => {
     }
   );
 });
-jest.mock('lib/telemetry/transaction-failure', () => ({ reportTransactionFailure: jest.fn() }));
+jest.mock('lib/telemetry/transaction-failure', () => ({
+  reportTransactionFailure: jest.fn(),
+  submitRejectedNodeError: jest.requireActual('lib/telemetry/transaction-failure').submitRejectedNodeError
+}));
 jest.mock('lib/telemetry/crash', () => ({ captureCrash: jest.fn() }));
 jest.mock('../back/background-notification', () => ({
   notifyBackgroundTransactionFailed: jest.fn(),

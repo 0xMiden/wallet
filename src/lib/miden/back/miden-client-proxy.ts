@@ -55,6 +55,7 @@ import type {
 import type { PswapLineageDto } from 'lib/miden/sdk/pswap-lineage';
 import { reducePswapLineage } from 'lib/miden/sdk/pswap-lineage';
 import { markErrorBeforeSubmit, markLockEvictedError } from 'lib/miden/sdk/sdk-error-code';
+import { observeVaultShortfallInHold } from 'lib/miden/sdk/vault-shortfall-observer';
 import {
   WasmClientPoisonedError,
   isWasmClientPoisonReason,
@@ -69,10 +70,20 @@ import {
 } from 'lib/miden/storage-health';
 import { readSwapFeeContext, type SwapFeeContext } from 'lib/miden/swap/fee-context';
 import { tagLockedSignReason } from 'lib/miden/transaction/sign-callback';
-import { getEffectiveRpcUrl, getEndpointState, whenEndpointOverridesLoaded } from 'lib/miden-chain/effective-endpoints';
-import { cacheScope } from 'lib/miden-chain/native-asset';
+import {
+  getEffectiveFeeFaucetId,
+  getEffectiveRpcUrl,
+  getEndpointState,
+  whenEndpointOverridesLoaded
+} from 'lib/miden-chain/effective-endpoints';
+import { cacheScope, getNativeAssetIdSync, getVerificationBaseFeeSync } from 'lib/miden-chain/native-asset';
 import type { BalanceVaultSnapshotDto, SerializedInputNoteDetail } from 'lib/shared/types';
-import { safeOwnDiagnosticData } from 'lib/telemetry/closed-root-diagnostics';
+import { ownDiagnosticData, safeOwnDiagnosticData } from 'lib/telemetry/closed-root-diagnostics';
+import {
+  annotateKernelProgram,
+  isKernelProgramOffscreenMethod,
+  validateKernelProgramDiagnostics
+} from 'lib/telemetry/kernel-program-diagnostics';
 import {
   annotateOffscreenDeadline,
   OFFSCREEN_DEADLINE_METHODS,
@@ -89,10 +100,16 @@ import {
   snapshotPurchaseBuild,
   validatePurchaseBuildDiagnostics
 } from 'lib/telemetry/purchase-build-diagnostics';
+import { annotatePreflightSyncError, validatePreflightSyncErrorClass } from 'lib/telemetry/state-conflict-diagnostics';
 import {
   annotateTransactionExecution,
   validateTransactionExecutionDiagnostics
 } from 'lib/telemetry/transaction-execution-diagnostics';
+import {
+  annotateVaultShortfall,
+  isVaultShortfallErrorValue,
+  validateVaultShortfallDiagnostics
+} from 'lib/telemetry/vault-shortfall-diagnostics';
 
 import {
   OFFSCREEN_CALL,
@@ -103,6 +120,7 @@ import {
   bytesToB64,
   encodeArg,
   isOperationAbortedError,
+  isVaultShortfallOffscreenMethod,
   type GuardianPipelineArgs,
   type OffscreenDeadlineTimer,
   type OffscreenTransportReason,
@@ -568,6 +586,25 @@ function finishOp(op_id: string, resp: OffscreenCallResponse | undefined): void 
               if (stale) annotateStaleProof(error, stale);
             }
           }
+          if (isVaultShortfallOffscreenMethod(op.method) && isVaultShortfallErrorValue(error)) {
+            const shortfall = validateVaultShortfallDiagnostics(safeOwnDiagnosticData(resp, 'errorVaultShortfall'));
+            if (shortfall) annotateVaultShortfall(error, shortfall);
+          }
+          if (op.method === 'syncState') {
+            const preflightSyncErrorClass = validatePreflightSyncErrorClass(
+              safeOwnDiagnosticData(resp, 'errorPreflightSyncErrorClass')
+            );
+            if (preflightSyncErrorClass) annotatePreflightSyncError(error, preflightSyncErrorClass);
+          }
+          if (
+            isKernelProgramOffscreenMethod(op.method) &&
+            (Object.prototype.hasOwnProperty.call(resp, 'errorName') || !('errorName' in resp)) &&
+            ownDiagnosticData(resp, 'errorName') === undefined &&
+            error.name === 'Error'
+          ) {
+            const kernelProgram = validateKernelProgramDiagnostics(safeOwnDiagnosticData(resp, 'errorKernelProgram'));
+            if (kernelProgram) annotateKernelProgram(error, kernelProgram);
+          }
         }
       } catch {
         /* Diagnostic reads cannot replace the operation's rejection. */
@@ -868,6 +905,16 @@ async function dispatchOp(
       argsB64,
       deadline_ms: deadlineMs,
       endpoints: getEndpointState(),
+      ...(isVaultShortfallOffscreenMethod(method)
+        ? {
+            feeConfig: {
+              scope: cacheScope(),
+              feeFaucetId: getEffectiveFeeFaucetId() ?? null,
+              nativeAssetId: getNativeAssetIdSync(),
+              verificationBaseFee: getVerificationBaseFeeSync()
+            }
+          }
+        : {}),
       ...(submitGated ? { submitGated: true } : {})
     };
     // Settle both rejected promises and synchronous messaging errors through the registered op.
@@ -2107,7 +2154,21 @@ export const midenClientProxy = {
   ): Promise<TransactionResult> {
     if (!USE_OFFSCREEN_CLIENT || !isOffscreenAvailable()) {
       return withWasmClientLock(async hold =>
-        withHoldSigner(hold, signCallback, async () => (await getMidenClient()).consumeNoteId(transaction, onStage))
+        withHoldSigner(hold, signCallback, async () => {
+          const client = await getMidenClient();
+          try {
+            return await client.consumeNoteId(transaction, onStage);
+          } catch (error) {
+            const count = transaction.noteIds?.length > 0 ? transaction.noteIds.length : transaction.noteId ? 1 : 0;
+            await observeVaultShortfallInHold({
+              error,
+              hold,
+              readAccount: () => client.client.accounts.get(transaction.accountId),
+              consumeNoteCount: count === 1 ? 'one' : count > 1 ? 'multiple' : 'unavailable'
+            });
+            throw error;
+          }
+        })
       );
     }
     const dto: OffscreenConsumeDto = {
@@ -2157,7 +2218,21 @@ export const midenClientProxy = {
   ): Promise<TransactionResult> {
     if (!USE_OFFSCREEN_CLIENT || !isOffscreenAvailable()) {
       return withWasmClientLock(async hold =>
-        withHoldSigner(hold, signCallback, async () => (await getMidenClient()).sendTransaction(transaction, onStage))
+        withHoldSigner(hold, signCallback, async () => {
+          const client = await getMidenClient();
+          try {
+            return await client.sendTransaction(transaction, onStage);
+          } catch (error) {
+            await observeVaultShortfallInHold({
+              error,
+              hold,
+              readAccount: () => client.client.accounts.get(transaction.accountId),
+              outgoing: { faucetId: transaction.faucetId, amount: transaction.amount },
+              consumeNoteCount: 'not_applicable'
+            });
+            throw error;
+          }
+        })
       );
     }
     const dto: OffscreenSendDto = {
@@ -2206,9 +2281,24 @@ export const midenClientProxy = {
     const feeContext = await readSwapFeeContext(transaction.extraInputs.balanceScope);
     if (!USE_OFFSCREEN_CLIENT || !isOffscreenAvailable()) {
       return withWasmClientLock(async hold =>
-        withHoldSigner(hold, signCallback, async () =>
-          (await getMidenClient()).swapTransaction(transaction, onStage, feeContext)
-        )
+        withHoldSigner(hold, signCallback, async () => {
+          const client = await getMidenClient();
+          try {
+            return await client.swapTransaction(transaction, onStage, feeContext);
+          } catch (error) {
+            const baseFee = Number(feeContext.baseFee);
+            await observeVaultShortfallInHold({
+              error,
+              hold,
+              readAccount: () => client.client.accounts.get(transaction.accountId),
+              outgoing: { faucetId: transaction.faucetId, amount: transaction.amount },
+              nativeAssetId: feeContext.nativeAssetId,
+              verificationBaseFee: Number.isSafeInteger(baseFee) ? baseFee : null,
+              consumeNoteCount: 'not_applicable'
+            });
+            throw error;
+          }
+        })
       );
     }
     const dto: OffscreenSwapDto = {
@@ -2257,9 +2347,20 @@ export const midenClientProxy = {
       : onStage;
     if (!USE_OFFSCREEN_CLIENT || !isOffscreenAvailable()) {
       return withWasmClientLock(async hold =>
-        withHoldSigner(hold, signCallback, async () =>
-          (await getMidenClient()).newTransaction(accountId, requestBytes, delegateTransaction, guardedStage)
-        )
+        withHoldSigner(hold, signCallback, async () => {
+          const client = await getMidenClient();
+          try {
+            return await client.newTransaction(accountId, requestBytes, delegateTransaction, guardedStage);
+          } catch (error) {
+            await observeVaultShortfallInHold({
+              error,
+              hold,
+              readAccount: () => client.client.accounts.get(accountId),
+              consumeNoteCount: 'unavailable'
+            });
+            throw error;
+          }
+        })
       );
     }
     return dispatchOffscreenWrite(

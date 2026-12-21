@@ -29,6 +29,7 @@ import {
   snapshotGuardianProving,
   type GuardianProvingDiagnostics
 } from './guardian-proving-diagnostics';
+import { snapshotKernelProgram, type KernelProgramDiagnostics } from './kernel-program-diagnostics';
 import { snapshotOffscreenDeadlineForCrash, type OffscreenDeadlineDiagnostics } from './offscreen-deadline-diagnostics';
 import {
   snapshotProofFreshnessUnknown,
@@ -47,6 +48,11 @@ import {
   snapshotPurchaseBuild,
   type PurchaseBuildDiagnostics
 } from './purchase-build-diagnostics';
+import {
+  snapshotStateConflictReport,
+  TX_GUARDIAN_ACTIONS,
+  type StateConflictReportDiagnostics
+} from './state-conflict-diagnostics';
 import { snapshotTerminalReport, type TerminalReportDiagnostics } from './terminal-report-diagnostics';
 import {
   annotateTransactionExecution,
@@ -66,6 +72,7 @@ import {
   type UserErrorId,
   type UserErrorSurface
 } from './user-visible-error-contract';
+import { snapshotVaultShortfall, type VaultShortfallDiagnostics } from './vault-shortfall-diagnostics';
 import {
   EXTENSION_VIEW_COUNTS,
   EXTENSION_VIEW_NAMES,
@@ -157,12 +164,7 @@ export type ProposalGuard = (typeof PROPOSAL_GUARDS)[number];
  * The account's own security changes. These are the names in `STRUCTURAL_GUARDIAN_TYPES` and nothing else: a
  * proposal failure for one of them otherwise looks the same as the other two.
  */
-export const SECURITY_CHANGE_ACTIONS = [
-  'switch-guardian',
-  'replace-hot-key',
-  'switch-signature-scheme',
-  'update-procedure-threshold'
-] as const;
+export const SECURITY_CHANGE_ACTIONS = TX_GUARDIAN_ACTIONS;
 export type SecurityChangeAction = (typeof SECURITY_CHANGE_ACTIONS)[number];
 
 /** The step a submitted transaction's completion was in when it failed, from reading its result to recording it. */
@@ -213,10 +215,13 @@ export const PAGE_VISIBILITY: readonly PageVisibility[] = ['visible', 'hidden', 
 export type CrashDiagnostics = Partial<
   ProposalCreateDiagnostics &
     GuardianProvingDiagnostics &
+    KernelProgramDiagnostics &
     OffscreenDeadlineDiagnostics &
     ProofFreshnessUnknownDiagnostics &
     StaleProofDiagnostics &
     PurchaseBuildDiagnostics &
+    VaultShortfallDiagnostics &
+    StateConflictReportDiagnostics &
     TerminalReportDiagnostics & { proofWaitAvailability: ProofWaitAvailability }
 > &
   Partial<TransactionExecutionDiagnostics> &
@@ -792,12 +797,22 @@ export function snapshotCrashDiagnostics(error: unknown): CrashDiagnostics {
     'staleProofReexecutions',
     'staleProofPace',
     'purchaseBuildReason',
+    'vaultShortfallKind',
+    'vaultBalanceState',
+    'hasPendingSend',
+    'consumeNoteCount',
     'guardianProvingSubstep',
+    'kernelProgramSubcause',
+    'kernelProgramEvent',
     'offscreenDeadlineMethod',
     'offscreenDeadlineStage',
     'queueAdmissionObservation',
     'queueSighting',
     'preflightSync',
+    'preflightSyncErrorClass',
+    'stateConflictKind',
+    'concurrentActiveTx',
+    'recentStateConflict',
     'queueHidden',
     'reapStartRelation',
     'submitApproachHidden',
@@ -812,10 +827,13 @@ export function snapshotCrashDiagnostics(error: unknown): CrashDiagnostics {
     (snapshot.proposalStep === undefined || snapshot.proposalStep === 'purchase_build')
   )
     Object.assign(snapshot, snapshotPurchaseBuild(error));
+  if (snapshot.completionStep === undefined) Object.assign(snapshot, snapshotVaultShortfall(error));
   Object.assign(snapshot, snapshotProofFreshnessUnknown(error), snapshotStaleProof(error));
   Object.assign(snapshot, snapshotGuardianProving(error));
+  Object.assign(snapshot, snapshotKernelProgram(error));
   Object.assign(snapshot, snapshotOffscreenDeadlineForCrash(error));
   Object.assign(snapshot, snapshotTerminalReport(error));
+  Object.assign(snapshot, snapshotStateConflictReport(error));
   for (const key of UI_PRODUCER_KEYS) delete snapshot[key];
   Object.assign(snapshot, snapshotUiProducer(error, own?.userErrorId, own?.userErrorSurface));
   const proofWaitAvailability = snapshotProofWaitAvailability(error);

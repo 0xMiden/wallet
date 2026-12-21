@@ -8,6 +8,7 @@ import { isProofFreshnessUnknownError, isStaleProofError } from 'lib/miden/guard
 import { getGuardianCandidate, recordGuardianCandidate } from 'lib/miden/guardian/serialize';
 import { ESTIMATED_MS_PER_BLOCK } from 'lib/miden/helpers';
 import * as Repo from 'lib/miden/repo';
+import { normalizedCommitment } from 'lib/miden/sdk/note-details-commitment';
 import { monotonicNowMs } from 'lib/miden/sync-backoff';
 import { syncBeforeVerdict } from 'lib/miden/sync-lock';
 import {
@@ -23,8 +24,15 @@ import { logOperationEnd, type DiagnosticEndOutcome } from 'lib/telemetry/diagno
 import { classifyReapStartRelation } from 'lib/telemetry/reap-start-diagnostics';
 import { reportOperation } from 'lib/telemetry/report-operation';
 import {
+  validateStoredPreflightSyncErrorClass,
+  type ConcurrentActiveTxState,
+  type PreflightSyncErrorClass,
+  type RecentStateConflictState
+} from 'lib/telemetry/state-conflict-diagnostics';
+import {
   captureSubmitContext,
   reportTransactionFailure,
+  submitRejectedNodeError,
   type PreflightSyncReport,
   type QueueAgeBucket,
   type QueueHiddenBucket,
@@ -327,6 +335,15 @@ export const cancelTransaction = async (
   if (committed !== undefined && !committed.restoredFromBackup) {
     signalTransactionCompleted();
     const failureReason = reportedReason ?? reportedWalletReason(error);
+    const preflightSync = failureReason === 'queued_expired' ? reportedPreflightSync(committed) : undefined;
+    const preflightSyncErrorClass =
+      failureReason === 'queued_expired' ? reportedPreflightSyncErrorClass(committed, preflightSync) : undefined;
+    const submitNodeError = failureReason === undefined ? submitRejectedNodeError(error) : undefined;
+    const trackSubmitConflict = submitNodeError === 'state_conflict' || submitNodeError === 'authentication_failed';
+    const concurrentActiveTx = trackSubmitConflict ? await observeConcurrentActiveTx(committed) : undefined;
+    const conflictNowMono = trackSubmitConflict ? monotonicNowMs() : 0;
+    const recentStateConflict = trackSubmitConflict ? readRecentStateConflict(committed, conflictNowMono) : undefined;
+    if (submitNodeError === 'state_conflict') recordRecentStateConflict(committed, conflictNowMono);
     reportTransactionFailure({
       point: 'pipeline',
       type: committed.type,
@@ -336,16 +353,20 @@ export const cancelTransaction = async (
       entryPoint: committed.consumeEntryPoint,
       lastDeferral: committed.lastDeferral,
       feeAdmission: committed.feeAdmission,
+      feeBalanceUnknownReason: committed.feeBalanceUnknownReason,
       reason: failureReason,
       ...(failureReason === 'queued_expired'
         ? {
             queueAge: queueAgeBucket(committed, returnedAtMs),
             queueAdmissionObservation,
             queueSighting: queueSightingFor(committed),
-            preflightSync: reportedPreflightSync(committed),
+            preflightSync,
+            ...(preflightSyncErrorClass !== undefined ? { preflightSyncErrorClass } : {}),
             queueHidden: queueHiddenBucket(committed, returnedAtMs)
           }
         : {}),
+      ...(concurrentActiveTx !== undefined ? { concurrentActiveTx } : {}),
+      ...(recentStateConflict !== undefined ? { recentStateConflict } : {}),
       submitCrossing: attemptSubmitCrossing(committed),
       reap:
         reapSelection === undefined
@@ -472,6 +493,137 @@ const reportedPreflightSync = (row: ITransaction): PreflightSyncReport => {
   return 'not_entered';
 };
 
+const reportedPreflightSyncErrorClass = (
+  row: ITransaction,
+  preflightSync: PreflightSyncReport | undefined
+): PreflightSyncErrorClass | undefined => {
+  if (preflightSync !== 'threw') return undefined;
+  return validateStoredPreflightSyncErrorClass(row.preflightSyncErrorClass) ?? 'unavailable';
+};
+
+const RECENT_STATE_CONFLICT_WINDOW_MS = 15_000;
+const MAX_RECENT_STATE_CONFLICT_ACCOUNTS = 32;
+const MAX_RECENT_STATE_CONFLICT_NOTES = 32;
+const recentAccountStateConflicts = new Map<string, number>();
+const recentNoteStateConflicts = new Map<string, number>();
+
+const accountKeyOf = (accountId: unknown): string | undefined => {
+  if (typeof accountId !== 'string' || accountId.length === 0) return undefined;
+  try {
+    return canonicalWalletAccountId(accountId);
+  } catch {
+    return accountId;
+  }
+};
+
+const pushNormalizedNoteId = (ids: string[], value: unknown): void => {
+  if (typeof value === 'string' && value.length > 0) ids.push(normalizedCommitment(value));
+};
+
+const noteIdsOf = (row: ITransaction): string[] => {
+  const ids: string[] = [];
+  pushNormalizedNoteId(ids, row.noteId);
+  if (Array.isArray(row.noteIds)) {
+    for (const id of row.noteIds) pushNormalizedNoteId(ids, id);
+  }
+  if (Array.isArray(row.heldNoteIds)) {
+    for (const id of row.heldNoteIds) pushNormalizedNoteId(ids, id);
+  }
+  if (row.type === 'consume') {
+    const gcPurchase: unknown = row.extraInputs?.gcPurchase;
+    const gcNoteId =
+      typeof gcPurchase === 'object' && gcPurchase !== null ? Reflect.get(gcPurchase, 'saleNoteId') : undefined;
+    pushNormalizedNoteId(ids, gcNoteId);
+  }
+  return ids;
+};
+
+const isWithinConflictWindow = (atMono: number, nowMono: number): boolean =>
+  nowMono >= atMono && nowMono - atMono <= RECENT_STATE_CONFLICT_WINDOW_MS;
+
+const pruneRecentMap = (map: Map<string, number>, nowMono: number): void => {
+  if (!Number.isFinite(nowMono)) return;
+  for (const [key, atMono] of map) {
+    if (nowMono >= atMono && nowMono - atMono > RECENT_STATE_CONFLICT_WINDOW_MS) {
+      map.delete(key);
+    }
+  }
+};
+
+const pruneRecentStateConflicts = (nowMono: number): void => {
+  pruneRecentMap(recentAccountStateConflicts, nowMono);
+  pruneRecentMap(recentNoteStateConflicts, nowMono);
+};
+
+const touchRecentConflict = (map: Map<string, number>, key: string, nowMono: number, maxSize: number): void => {
+  const existing = map.get(key);
+  if (existing !== undefined && nowMono < existing) return;
+  map.delete(key);
+  map.set(key, nowMono);
+  while (map.size > maxSize) {
+    let oldestKey: string | undefined;
+    let oldestAt = Infinity;
+    for (const [entryKey, entryAt] of map) {
+      if (entryAt < oldestAt) {
+        oldestAt = entryAt;
+        oldestKey = entryKey;
+      }
+    }
+    if (oldestKey === undefined) break;
+    map.delete(oldestKey);
+  }
+};
+
+const readRecentStateConflict = (row: ITransaction, nowMono: number): RecentStateConflictState => {
+  if (!Number.isFinite(nowMono)) return 'none';
+  pruneRecentStateConflicts(nowMono);
+  if (
+    noteIdsOf(row).some(noteId => {
+      const noteAtMono = recentNoteStateConflicts.get(noteId);
+      return noteAtMono !== undefined && isWithinConflictWindow(noteAtMono, nowMono);
+    })
+  ) {
+    return 'same_note';
+  }
+  const key = accountKeyOf(row.accountId);
+  if (key === undefined) return 'none';
+  const accountAtMono = recentAccountStateConflicts.get(key);
+  return accountAtMono !== undefined && isWithinConflictWindow(accountAtMono, nowMono) ? 'same_account' : 'none';
+};
+
+const recordRecentStateConflict = (row: ITransaction, nowMono: number): void => {
+  if (!Number.isFinite(nowMono)) return;
+  pruneRecentStateConflicts(nowMono);
+  const key = accountKeyOf(row.accountId);
+  if (key !== undefined) {
+    touchRecentConflict(recentAccountStateConflicts, key, nowMono, MAX_RECENT_STATE_CONFLICT_ACCOUNTS);
+  }
+  for (const noteId of noteIdsOf(row)) {
+    touchRecentConflict(recentNoteStateConflicts, noteId, nowMono, MAX_RECENT_STATE_CONFLICT_NOTES);
+  }
+};
+
+const observeConcurrentActiveTx = async (row: ITransaction): Promise<ConcurrentActiveTxState> => {
+  try {
+    const activeRows = await readTransactionIndexChunks(
+      Repo.transactions,
+      statusIndexSpecs([ITransactionStatus.GeneratingTransaction, ITransactionStatus.Unconfirmed]),
+      other => other.id !== row.id && other.restoredFromBackup !== true
+    );
+    if (activeRows.length === 0) return 'none';
+    const rowNotes = new Set(noteIdsOf(row));
+    const rowAccount = accountKeyOf(row.accountId);
+    let sameAccount = false;
+    for (const other of activeRows) {
+      if (rowNotes.size > 0 && noteIdsOf(other).some(noteId => rowNotes.has(noteId))) return 'same_note';
+      if (rowAccount !== undefined && accountKeyOf(other.accountId) === rowAccount) sameAccount = true;
+    }
+    return sameAccount ? 'other_account_tx' : 'other_tx';
+  } catch {
+    return 'unavailable';
+  }
+};
+
 /** Hidden time this process recorded across the full queue wait. */
 export const queueHiddenBucket = (row: ITransaction, nowMs: number): QueueHiddenBucket => {
   if (!isMobile()) return 'not_measured';
@@ -593,6 +745,7 @@ export const markTransactionUnconfirmed = async (
       entryPoint: committed.consumeEntryPoint,
       lastDeferral: committed.lastDeferral,
       feeAdmission: committed.feeAdmission,
+      feeBalanceUnknownReason: committed.feeBalanceUnknownReason,
       error,
       outcome: 'unconfirmed',
       hiddenDuringSubmit: hiddenDuringSubmit(committed, returnedAtMs),

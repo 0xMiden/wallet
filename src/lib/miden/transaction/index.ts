@@ -21,6 +21,7 @@ import { ClaimPacketDelegationForbiddenError } from 'lib/miden/claim-links/error
 import { MAX_RED_PACKET_SLOTS } from 'lib/miden/claim-links/note-script-roots';
 import type { IConsumeClaimPacketLink } from 'lib/miden/claim-links/types';
 import { readTransactionIndexChunks, statusIndexSpecs } from 'lib/miden/db/index-query';
+import { FEE_RESERVE_MULTIPLE } from 'lib/miden/fees/spendable';
 import {
   clearGuardianServiceFor,
   getOrCreateMultisigService,
@@ -60,7 +61,13 @@ import {
   type ProofPass,
   withFreshProof
 } from 'lib/miden/guardian/proof-freshness';
-import { proposeRebased, withRequestOrder } from 'lib/miden/guardian/rebased-proposal';
+import {
+  OUTGOING_SPEND_TYPES,
+  proposeRebased,
+  shortfallTargetOf,
+  withRequestOrder,
+  type RebasedShortfallTarget
+} from 'lib/miden/guardian/rebased-proposal';
 import {
   clearGuardianCandidate,
   getGuardianCandidate,
@@ -81,12 +88,15 @@ import { assertMidenNameRegistrationLive } from 'lib/miden/name/guard';
 import * as Repo from 'lib/miden/repo';
 import { prepareCustomRequestBytes } from 'lib/miden/sdk/custom-request';
 import { classifyProposalCreateRejection } from 'lib/miden/sdk/proposal-create-error-family';
+import { observeVaultShortfallInHold } from 'lib/miden/sdk/vault-shortfall-observer';
 import { assertSwapAccountBalance, assertSwapVaultBalance, readSwapFeeContext } from 'lib/miden/swap/balance';
 import { monotonicNowMs } from 'lib/miden/sync-backoff';
 import { syncUnderBoundedLock } from 'lib/miden/sync-lock';
 import {
   cacheScope,
   getNativeAssetId,
+  getNativeAssetIdSync,
+  getVerificationBaseFeeSync,
   isVerificationBaseFeeKnownAbsent,
   refreshVerificationBaseFee
 } from 'lib/miden-chain/native-asset';
@@ -112,11 +122,23 @@ import {
 } from 'lib/telemetry/diagnostic-log';
 import { annotateGuardianProving, type GuardianProvingSubstep } from 'lib/telemetry/guardian-proving-diagnostics';
 import { reportProve } from 'lib/telemetry/report-operation';
+import type { PreflightSyncIpcErrorClass } from 'lib/telemetry/state-conflict-diagnostics';
 import {
   annotateTransactionExecution,
   unobservedTransactionExecution
 } from 'lib/telemetry/transaction-execution-diagnostics';
 import { type ConsumeDeferralCause, reportTransactionFailure } from 'lib/telemetry/transaction-failure';
+import {
+  annotateVaultShortfall,
+  applyConsumeUnavailableFallback,
+  isFeeShortBalanceState,
+  isVaultShortfallErrorValue,
+  snapshotVaultShortfall,
+  type VaultShortfallBalanceState,
+  type VaultShortfallKind,
+  type VaultShortfallNoteCount,
+  type VaultShortfallPendingSend
+} from 'lib/telemetry/vault-shortfall-diagnostics';
 import { logger } from 'shared/logger';
 
 import {
@@ -130,9 +152,11 @@ import {
   MAX_QUEUED_AGE,
   verifyConsumeLanded
 } from './cancel';
+import { persistedClaimFeeNotes } from './claim-fee';
 import {
   CLAIMED_ELSEWHERE_CHECK_SEC,
   claimNoteIdsOf,
+  hasNonRemovableExtraInputs,
   isClaimRowEligibleForElsewhere,
   isRemovableClaim,
   notesConsumedOutsideClient,
@@ -166,7 +190,7 @@ import {
 } from './constants';
 import { assertCustomEffectsApproved, customEffectsCheckAccess, verifyPreparedCustomRequest } from './custom-effects';
 import { withEffectCheckedSigner } from './effect-checked-signer';
-import { getAllUncompletedTransactions, getTransactionsInProgress } from './get';
+import { getAllUncompletedTransactions, getTransactionsInProgress, getUncompletedTransactions } from './get';
 import {
   type AttemptContext,
   claimBridgeSubmit,
@@ -300,6 +324,7 @@ import {
 } from '../sdk/miden-client';
 import { getRealmReaderClient, proveDelegated, type PswapConsumeRequestInputs } from '../sdk/miden-client-interface';
 import { buildNativeProverCallback } from '../sdk/native-prover-mobile';
+import { classifyPreflightSyncError } from '../sdk/preflight-sync-error';
 import { isPswapReadUnsettledError, readChainTip } from '../sdk/pswap-order-note';
 import {
   carriesIndefiniteSubmitOutcome,
@@ -953,15 +978,19 @@ const persistQueueSighting = (
 /** Latest pre-send sync step for this queued incarnation. A failed write does not stop the sync. */
 const rememberPreflightSync = async (
   row: Pick<ITransaction, 'id' | 'initiatedAt' | 'queuedSeq'>,
-  step: 'entered' | 'returned' | 'threw'
+  step: 'entered' | 'returned' | 'threw',
+  errorClass?: PreflightSyncIpcErrorClass
 ): Promise<void> => {
   if (!row.id) return;
   const initiatedAt = row.initiatedAt;
   const queuedSeq = row.queuedSeq ?? null;
   await Repo.transactions.where({ id: row.id }).modify(stored => {
+    if (stored.initiatedAt !== initiatedAt || (stored.queuedSeq ?? null) !== queuedSeq) return false;
     stored.preflightSync = step;
     stored.preflightSyncAt = initiatedAt;
     stored.preflightSyncSeq = queuedSeq;
+    stored.preflightSyncErrorClass = step === 'threw' ? errorClass : undefined;
+    return undefined;
   });
 };
 
@@ -1534,6 +1563,7 @@ const reportLandedTail = (row: ITransaction, error: unknown): void => {
     entryPoint: row.consumeEntryPoint,
     lastDeferral: row.lastDeferral,
     feeAdmission: row.feeAdmission,
+    feeBalanceUnknownReason: row.feeBalanceUnknownReason,
     error: tail.cause
   });
 };
@@ -2299,12 +2329,132 @@ function ownedBridgeStageStamp(
   };
 }
 
+function isOutgoingSpendRow(row: Pick<ITransaction, 'type' | 'extraInputs'>): boolean {
+  return OUTGOING_SPEND_TYPES.has(row.type) || (row.type === 'consume' && Boolean(row.extraInputs?.gcPurchase));
+}
+
+function isPlainIncomingClaim(consumeTx: ConsumeTransaction): boolean {
+  return (
+    consumeTx.consumeEntryPoint !== 'dapp' &&
+    !consumeTx.initiatingDappOrigin &&
+    !consumeTx.dappOrigins?.length &&
+    !consumeTx.rotationFunding &&
+    !hasNonRemovableExtraInputs(consumeTx.extraInputs) &&
+    !consumeTx.extraInputs?.swapOrderTxId &&
+    !consumeTx.extraInputs?.swapSettleKind
+  );
+}
+
+function allConsumeNotesPopulated(consumeTx: ConsumeTransaction): boolean {
+  const ids = new Set([...(consumeTx.noteIds ?? []), ...(consumeTx.noteId !== undefined ? [consumeTx.noteId] : [])]);
+  if (ids.size === 0) return false;
+  const records = new Map(consumeTx.consumedNotes?.map(note => [note.id, note]));
+  return Array.from(ids).every(id => {
+    const note = records.get(id);
+    return Boolean(id.trim() && note && (note.feeAssets === undefined || note.feeAssets.length > 0));
+  });
+}
+
+function gcPurchaseShortfallTarget(consumeTx: ConsumeTransaction | undefined): RebasedShortfallTarget | undefined {
+  const purchase = consumeTx?.extraInputs?.gcPurchase;
+  if (!purchase?.payFaucetId) return undefined;
+  try {
+    return { faucetId: purchase.payFaucetId, amount: BigInt(purchase.fillAmount) };
+  } catch {
+    return undefined;
+  }
+}
+
+function consumeNoteCountOf(consumeTx: ConsumeTransaction): VaultShortfallNoteCount {
+  const consumeNoteIds = consumeTx.noteIds?.length > 0 ? consumeTx.noteIds : consumeTx.noteId ? [consumeTx.noteId] : [];
+  return consumeNoteIds.length === 1 ? 'one' : consumeNoteIds.length > 1 ? 'multiple' : 'unavailable';
+}
+
+export async function enrichVaultShortfallBeforeCancel(transaction: Transaction, error: unknown): Promise<void> {
+  try {
+    if (!isVaultShortfallErrorValue(error)) return;
+    const existing = snapshotVaultShortfall(error);
+    let hasPendingSend: VaultShortfallPendingSend = 'unavailable';
+    try {
+      const pending = await getUncompletedTransactions(transaction.accountId);
+      hasPendingSend = pending.some(row => row.id !== transaction.id && isOutgoingSpendRow(row)) ? 'yes' : 'no';
+    } catch {
+      hasPendingSend = 'unavailable';
+    }
+    const isOutgoing = isOutgoingSpendRow(transaction);
+    const consumeTx = transaction.type === 'consume' ? (transaction as ConsumeTransaction) : undefined;
+    const consumeNoteCount: VaultShortfallNoteCount =
+      consumeTx && !isOutgoing ? consumeNoteCountOf(consumeTx) : 'not_applicable';
+
+    let vaultShortfallKind: VaultShortfallKind = existing?.vaultShortfallKind ?? 'unavailable';
+    let vaultBalanceState: VaultShortfallBalanceState = existing?.vaultBalanceState ?? 'unavailable';
+
+    if (consumeTx && !isOutgoing) {
+      const fallback = applyConsumeUnavailableFallback(
+        { vaultShortfallKind, vaultBalanceState, hasPendingSend, consumeNoteCount },
+        consumeTx.type,
+        consumeTx.feeAdmission,
+        consumeTx.feeBalanceUnknownReason
+      );
+      if (fallback) {
+        vaultShortfallKind = fallback.vaultShortfallKind;
+        vaultBalanceState = fallback.vaultBalanceState;
+      }
+    }
+
+    if (
+      consumeTx &&
+      isPlainIncomingClaim(consumeTx) &&
+      vaultShortfallKind === 'stale_or_unknown' &&
+      isFeeShortBalanceState(vaultBalanceState)
+    ) {
+      const nativeAssetId = getNativeAssetIdSync();
+      const baseFee = getVerificationBaseFeeSync();
+      if (
+        nativeAssetId &&
+        baseFee !== null &&
+        Number.isFinite(baseFee) &&
+        baseFee > 0 &&
+        Number.isSafeInteger(Math.ceil(baseFee * FEE_RESERVE_MULTIPLE))
+      ) {
+        const notes = persistedClaimFeeNotes(consumeTx);
+        const notesAllKnown =
+          allConsumeNotesPopulated(consumeTx) &&
+          notes.length > 0 &&
+          notes.every(
+            note =>
+              !note.assetsUnknown &&
+              !note.carriesMoreAssets &&
+              Boolean(note.faucetId.trim()) &&
+              Boolean(note.amount.trim())
+          );
+        const anyNoteNative = notes.some(
+          note => note.faucetId === nativeAssetId || note.extraAssets?.some(asset => asset.faucetId === nativeAssetId)
+        );
+        if (notesAllKnown && !anyNoteNative) {
+          vaultShortfallKind = 'fee_asset';
+        }
+      }
+    }
+
+    annotateVaultShortfall(error, {
+      vaultShortfallKind,
+      vaultBalanceState,
+      hasPendingSend,
+      consumeNoteCount
+    });
+  } catch {
+    /* Observation cannot replace the cancellation flow. */
+  }
+}
+
 async function cancelGeneratedTransaction(
   transaction: Transaction,
   error: unknown,
   attemptId: string | undefined,
   provider: GuardianAccountProvider
 ) {
+  await enrichVaultShortfallBeforeCancel(transaction, error);
   await cancelTransactionAfterPipelineStopped(transaction, error, attemptId);
   if (
     transaction.type !== 'switch-signature-scheme' ||
@@ -2393,7 +2543,7 @@ const generateTransactionWithProvider = async (
   try {
     await syncUnderBoundedLock();
   } catch (error) {
-    await rememberPreflightSync(transaction, 'threw').catch(() => undefined);
+    await rememberPreflightSync(transaction, 'threw', classifyPreflightSyncError(error)).catch(() => undefined);
     throw error;
   }
   await rememberPreflightSync(transaction, 'returned').catch(() => undefined);
@@ -3456,6 +3606,10 @@ type RunGuardianPipelineOptions = {
   onLockEvicted?: () => void;
   testAuthorizationKind?: TestGuardianAuthorizationKind;
   retractSubmittingStage?: () => Promise<void>;
+  shortfallContext?: {
+    outgoing?: RebasedShortfallTarget;
+    consumeNoteCount?: VaultShortfallNoteCount;
+  };
 };
 
 const runGuardianPipeline = async (
@@ -3469,7 +3623,8 @@ const runGuardianPipeline = async (
     onSubmitCallReached,
     onLockEvicted,
     testAuthorizationKind,
-    retractSubmittingStage
+    retractSubmittingStage,
+    shortfallContext
   }: RunGuardianPipelineOptions = {}
 ): Promise<TransactionResult> => {
   // MidenClient handles the full pipeline (execute → prove → submit → apply). The
@@ -3480,8 +3635,7 @@ const runGuardianPipeline = async (
     escaped = { error, step };
     annotateGuardianProving(error, { guardianProvingSubstep: step });
   };
-  const runPipeline = async (hold: WasmLockHold) => {
-    const midenClient = await withProposalStep('client_build', () => getMidenClient());
+  const runPipelineInner = async (hold: WasmLockHold, midenClient: Awaited<ReturnType<typeof getMidenClient>>) => {
     // The client build can be the LONGEST parking await in this hold - a first
     // build's genesis fetch goes to the same node everything else here is waiting
     // on. The offscreen copy of this pipeline checks the hold right after its own
@@ -3719,6 +3873,21 @@ const runGuardianPipeline = async (
       retireTrap: cause => retireWasmClientForCaughtTrap(hold, cause)
     });
     return executedTx.result;
+  };
+  const runPipeline = async (hold: WasmLockHold) => {
+    const midenClient = await withProposalStep('client_build', () => getMidenClient());
+    try {
+      return await runPipelineInner(hold, midenClient);
+    } catch (error) {
+      await observeVaultShortfallInHold({
+        error,
+        hold,
+        readAccount: () => midenClient.client.accounts.get(accountId),
+        outgoing: shortfallContext?.outgoing,
+        consumeNoteCount: shortfallContext?.consumeNoteCount ?? 'unavailable'
+      });
+      throw error;
+    }
   };
   try {
     return await withWasmClientLock(runPipeline, { onEvicted: onLockEvicted });
@@ -4363,7 +4532,10 @@ const generateDirectSwitchGuardianTransaction = async (
       accountId: transaction.accountId,
       tr,
       delegateTransaction: transaction.delegateTransaction,
-      stampStage: stageStampFor(transaction.id, attempt)
+      stampStage: stageStampFor(transaction.id, attempt),
+      options: {
+        shortfallContext: { consumeNoteCount: 'not_applicable' }
+      }
     });
   }
 
@@ -5143,12 +5315,16 @@ const generateGuardianTransaction = async (
         // The sale note is the seller's, read on the node inside the proposal's hold, and the request is rebuilt
         // there on every attempt, never rebased (that rebuild drops the note it consumes). A late approval is
         // harmless: once another buyer spends the note, the fill fails execution and nothing is paid.
-        proposalResult = await service.createPswapConsumeProposal(gcPurchase, async requestBytes => {
-          transaction.requestBytes = requestBytes;
-          await Repo.transactions.where({ id: transaction.id }).modify(t => {
-            t.requestBytes = requestBytes;
-          });
-        });
+        proposalResult = await service.createPswapConsumeProposal(
+          gcPurchase,
+          async requestBytes => {
+            transaction.requestBytes = requestBytes;
+            await Repo.transactions.where({ id: transaction.id }).modify(t => {
+              t.requestBytes = requestBytes;
+            });
+          },
+          gcPurchaseShortfallTarget(consumeTx)
+        );
       } else if (preparedPswapReclaimBytes(transaction)) {
         service = await getOrCreateMultisigService(transaction.accountId, guardianProvider);
         await releaseUnabandonedCandidate(transaction, service);
@@ -6121,7 +6297,14 @@ const generateGuardianTransaction = async (
         options: {
           oneClickDeadline,
           oneClickRequired,
-          testAuthorizationKind
+          testAuthorizationKind,
+          shortfallContext: (() => {
+            const consumeTx = transaction.type === 'consume' ? (transaction as ConsumeTransaction) : undefined;
+            return {
+              outgoing: shortfallTargetOf(transaction) ?? gcPurchaseShortfallTarget(consumeTx),
+              consumeNoteCount: consumeTx ? consumeNoteCountOf(consumeTx) : 'not_applicable'
+            };
+          })()
         },
         onSubmittingStageRecorded: () => {
           submitStageRecorded = true;

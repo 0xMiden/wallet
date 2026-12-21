@@ -715,7 +715,11 @@ const writeRequeue = async (txId: string, plan: RequeuePlan, feeContext?: ClaimF
         dbTx.cancelledInFlightAt = undefined;
       }
       dbTx.status = ITransactionStatus.Queued;
-      if (decision !== undefined) dbTx.feeAdmission = decision.admission;
+      if (decision !== undefined) {
+        dbTx.feeAdmission = decision.admission;
+        dbTx.feeBalanceUnknownReason =
+          decision.admission === 'balance_unknown' ? (feeContext?.balanceUnknownReason ?? 'unavailable') : undefined;
+      }
       dbTx.firstInitiatedAt ??= dbTx.initiatedAt;
       dbTx.initiatedAt = Math.floor(Date.now() / 1000);
       // Re-stamped with the timestamp, not left at the original. `initiatedAt` is
@@ -753,6 +757,7 @@ const writeRequeue = async (txId: string, plan: RequeuePlan, feeContext?: ClaimF
       dbTx.queueSightingAt = undefined;
       dbTx.queueSightingSeq = undefined;
       dbTx.preflightSync = undefined;
+      dbTx.preflightSyncErrorClass = undefined;
       dbTx.preflightSyncAt = undefined;
       dbTx.preflightSyncSeq = undefined;
       // And the Guardian-busy mark, so the retried row does not open on a wait it is not in (#312).
