@@ -13,6 +13,7 @@ export const isBridgeInEntry = () => false;
 export const isEarnWithdrawEntry = () => false;
 export const hasOwnBridgeBadge = () => false;
 export const networkHasFaucetClaims = () => false;
+export const nextNearIntentsEntryExpiryAt = () => undefined;
 export const earnDepositSettlementOf = () => 'confirmed' as const;
 export const bridgeStatusOf = () => 'confirmed' as const;
 export const bridgeBadgeStatusOf = () => 'confirmed' as const;
