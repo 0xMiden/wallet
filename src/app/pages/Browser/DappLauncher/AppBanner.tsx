@@ -7,10 +7,13 @@
 import React, { type FC, useState } from 'react';
 
 import { motion } from 'framer-motion';
+import { useTranslation } from 'react-i18next';
 
+import { SHIELD_ZONE_THEME } from 'app/components/shield/ShieldZoneStyles';
 import { useExploreMotion } from 'lib/animation';
 import { type ExploreItem } from 'lib/dapp-browser';
 import { hapticLight } from 'lib/mobile/haptics';
+import { useBurnerShieldEnabled } from 'lib/remote-config/use-feature-availability';
 
 import { AppName, appTint, isRemoteIconUrl } from './AppIcon';
 
@@ -20,7 +23,10 @@ export interface AppBannerProps {
 }
 
 export const AppBanner: FC<AppBannerProps> = ({ item, onOpen }) => {
+  const { t } = useTranslation();
   const { press } = useExploreMotion();
+  const burnerShieldEnabled = useBurnerShieldEnabled();
+  const showPublicZoneBadge = burnerShieldEnabled && item.zone === 'public';
   const [brokenMark, setBrokenMark] = useState<string | null>(null);
   const markBroken = Boolean(item.icon) && brokenMark === item.icon;
 
@@ -52,6 +58,11 @@ export const AppBanner: FC<AppBannerProps> = ({ item, onOpen }) => {
             onError={() => setBrokenMark(item.icon ?? null)}
             className="absolute -top-7.5 -right-6 size-47.5 -rotate-12 rounded-[40px] object-cover shadow-raised"
           />
+        )}
+        {showPublicZoneBadge && (
+          <span className={`absolute top-3 left-3 ${SHIELD_ZONE_THEME.public.badgeClass}`}>
+            {t('shieldExploreZonePublic')}
+          </span>
         )}
       </span>
       <AppName className="mt-2 text-row-title font-black text-ink">{item.name}</AppName>

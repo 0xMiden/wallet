@@ -5,6 +5,7 @@ import { render, screen } from '@testing-library/react';
 import type { ExploreItem } from 'lib/dapp-browser';
 import { BADGE_CATALOG, getBadgeCatalog } from 'screens/badges/catalog';
 
+import { AppBanner } from './AppBanner';
 import { AppRow } from './AppRow';
 import { FeaturedCard } from './FeaturedCard';
 
@@ -103,5 +104,14 @@ describe('Burner Shield Explore zone badges and badge catalog', () => {
     expect(BADGE_CATALOG.find(b => b.id === 'miniapp-explorer')?.available).toBe(false);
     expect(getBadgeCatalog(false).find(b => b.id === 'miniapp-explorer')?.available).toBe(false);
     expect(getBadgeCatalog(true).find(b => b.id === 'miniapp-explorer')?.available).toBe(true);
+  });
+
+  it('hides the Public EVM pill in AppBanner when burnerShield is disabled and shows it when enabled', () => {
+    const { rerender } = render(<AppBanner item={PUBLIC_ITEM} onOpen={jest.fn()} />);
+    expect(screen.queryByText('shieldExploreZonePublic')).toBeNull();
+
+    mockBurnerShieldEnabled = true;
+    rerender(<AppBanner item={PUBLIC_ITEM} onOpen={jest.fn()} />);
+    expect(screen.getByText('shieldExploreZonePublic')).toBeInTheDocument();
   });
 });
