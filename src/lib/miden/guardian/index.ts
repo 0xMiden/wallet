@@ -8,6 +8,7 @@ import {
   buildUpdateSignersTransactionRequest,
   executeForSummaryAtTip,
   summaryBoundBlockNum,
+  type ProposalExecutionMode,
   type ProposalMetadata,
   type TransactionProposal,
   type Proposal,
@@ -56,6 +57,18 @@ import {
   OUTGOING_GUARDIAN_DEADLINE_MS,
   withTimeout
 } from './discover';
+import {
+  extractSummaryOutputNoteIds,
+  fetchGuardianExecutionEnabled,
+  GuardianExecutionFailedError,
+  isGuardianExecutionBusyInDoubt,
+  isGuardianExecutionInDoubt,
+  isGuardianExecutionNotFound,
+  shouldRequestGuardianExecution,
+  withYieldedGuardianExecutionHttp,
+  type GuardianExecutionResult,
+  type GuardianExecutionWaitOptions
+} from './execution';
 import { abandonCandidateByNonce, guardianPredatesProposalAbandon, legacyAbandonStatus } from './legacy-abandon';
 import { registerGuardianOrigin, withGuardianProbe } from './native-http';
 import { type RebasedShortfallTarget } from './rebased-proposal';
@@ -374,6 +387,7 @@ export class MultisigService {
   multisig: Multisig;
   client: MultisigClient;
   guardianEndpoint: string;
+  readonly executionMode: ProposalExecutionMode;
   syncRetryCount: number = 0;
   // Dedupe overlapping `sync()` calls. The guardian sync fires every ~3s without
   // awaiting prior ticks, and the cached service instance is shared, so two ticks
@@ -381,6 +395,8 @@ export class MultisigService {
   private syncInFlight: Promise<void> | null = null;
   private syncPostSubmit = false;
   private switchProposalId?: string;
+  private selfExecutedMultisigPromise?: Promise<Multisig>;
+  private readonly guardianExecutableProposalIds = new Set<string>();
   /**
    * The Guardian client this account registers on: the one `load` signed, until `finalizeGuardianSwitch` moves it to
    * the new operator. `client.guardianClient` stays on the old one.
@@ -393,12 +409,14 @@ export class MultisigService {
     multisig: Multisig,
     client: MultisigClient,
     guardianEndpoint: string,
-    private readonly requestSigner?: WalletSigner
+    private readonly requestSigner?: WalletSigner,
+    executionMode: ProposalExecutionMode = 'self_executed'
   ) {
     this.multisig = multisig;
     this.client = client;
     this.guardianEndpoint = guardianEndpoint;
     this.registrationGuardian = client.guardianClient;
+    this.executionMode = executionMode;
   }
 
   /** {@link withProposalStep}, also naming this service's signer facts on a Guardian authentication refusal. */
@@ -443,6 +461,12 @@ export class MultisigService {
     let failedLoad: { error: unknown; phase: ProposalServiceLoadPhase } | undefined;
     try {
       const signer = new WalletSigner(publicKey, signerCommitment, signWordFn);
+      registerGuardianOrigin(guardianEndpoint);
+      const executionEnabled = await fetchGuardianExecutionEnabled(
+        new GuardianHttpClient(guardianEndpoint),
+        guardianEndpoint
+      );
+      const executionMode: ProposalExecutionMode = executionEnabled ? 'guardian_executable' : 'self_executed';
 
       // `load` drives the shared WASM web-client, so it must be serialized with
       // every other client operation via the global mutex - and the client is
@@ -476,7 +500,8 @@ export class MultisigService {
         registerGuardianOrigin(guardianEndpoint);
         const multisigClient = new MultisigClient(webClient, {
           guardianEndpoint,
-          midenRpcEndpoint: getEffectiveRpcUrl()
+          midenRpcEndpoint: getEffectiveRpcUrl(),
+          executionMode
         });
         const loading = multisigClient.load(account.id().toString(), signer);
         try {
@@ -500,7 +525,7 @@ export class MultisigService {
         }
       }, lockOptions);
 
-      return new MultisigService(multisig, client, guardianEndpoint, signer);
+      return new MultisigService(multisig, client, guardianEndpoint, signer, executionMode);
     } catch (error) {
       try {
         if (failedLoad !== undefined && Object.is(failedLoad.error, error))
@@ -690,7 +715,7 @@ export class MultisigService {
   ): Promise<Proposal> {
     return this.withChainSyncedHold('send proposal', async (hold, client) => {
       try {
-        return await this.proposalStep('proposal_create', () =>
+        const proposal = await this.proposalStep('proposal_create', () =>
           this.multisig.createP2idProposal(
             accountRefToSdk(recipientId).toString(),
             accountRefToSdk(faucetId).toString(),
@@ -698,6 +723,10 @@ export class MultisigService {
             { noteType }
           )
         );
+        if (this.executionMode === 'guardian_executable') {
+          this.guardianExecutableProposalIds.add(normalizeProposalHexWord(proposal.id));
+        }
+        return proposal;
       } catch (error) {
         await this.recordProposalVaultShortfall(error, hold, client, 'send_p2id', {
           outgoing: { faucetId, amount },
@@ -722,12 +751,16 @@ export class MultisigService {
     }
     return this.withChainSyncedHold('consume proposal', async (hold, client) => {
       try {
-        return await this.proposalStep(
+        const proposal = await this.proposalStep(
           'proposal_create',
           () => this.multisig.createConsumeNotesProposal(noteIds),
           undefined,
           observeProposalCreateRejection
         );
+        if (this.executionMode === 'guardian_executable') {
+          this.guardianExecutableProposalIds.add(normalizeProposalHexWord(proposal.id));
+        }
+        return proposal;
       } catch (error) {
         await this.recordProposalVaultShortfall(error, hold, client, 'consume_notes', {
           consumeNoteCount: noteIds.length === 1 ? 'one' : noteIds.length > 1 ? 'multiple' : 'unavailable'
@@ -882,6 +915,31 @@ export class MultisigService {
    * before any signature. A post-push failure abandons `nonce` under `commitmentHex`, the id the proposal should have:
    * the throw returns none. An id mismatch is abandoned once, inside `requireProposalIdIsCommitment`.
    */
+  private async getSelfExecutedMultisig(): Promise<Multisig> {
+    if (this.executionMode !== 'guardian_executable') {
+      return this.multisig;
+    }
+    if (!this.requestSigner) {
+      throw new Error('Cannot create self-executed proposal without a request signer');
+    }
+    if (!this.selfExecutedMultisigPromise) {
+      const signer = this.requestSigner;
+      this.selfExecutedMultisigPromise = (async () => {
+        const webClient = (await getMidenClient()).client;
+        const selfClient = new MultisigClient(webClient, {
+          guardianEndpoint: this.guardianEndpoint,
+          midenRpcEndpoint: getEffectiveRpcUrl(),
+          executionMode: 'self_executed'
+        });
+        return selfClient.load(this.accountId, signer);
+      })().catch(error => {
+        this.selfExecutedMultisigPromise = undefined;
+        throw error;
+      });
+    }
+    return this.selfExecutedMultisigPromise;
+  }
+
   private async createCheckedProposal(
     hold: WasmLockHold,
     nonce: number,
@@ -890,7 +948,8 @@ export class MultisigService {
     commitmentHex: string
   ): Promise<Proposal> {
     try {
-      const proposal = await this.multisig.createProposal(nonce, summaryBase64, metadata);
+      const creator = this.executionMode === 'guardian_executable' ? await this.getSelfExecutedMultisig() : this.multisig;
+      const proposal = await creator.createProposal(nonce, summaryBase64, metadata);
       await this.requireProposalIdIsCommitment(proposal, commitmentHex, hold);
       return proposal;
     } catch (error) {
@@ -1363,6 +1422,133 @@ export class MultisigService {
       console.warn('[Guardian] could not read the delta history for the claimed notes', error);
       return undefined;
     }
+  }
+
+  /**
+   * Whether `proposal` was built with a Guardian-executable request and Guardian
+   * allows server-side execution for it (respecting `localExecutionReason`).
+   */
+  canExecuteViaGuardian(proposal: Pick<Proposal, 'id' | 'metadata' | 'txSummary'>): boolean {
+    if (!this.guardianExecutableProposalIds.has(normalizeProposalHexWord(proposal.id))) {
+      return false;
+    }
+    return shouldRequestGuardianExecution(this.executionMode, proposal);
+  }
+
+  async pendingExecutionTransactionId(proposalId: string): Promise<string | null> {
+    return withWasmClientLock(() => this.multisig.pendingExecutionTransactionId(proposalId));
+  }
+
+  async discardFailedExecution(execution: GuardianExecutionResult['execution']): Promise<boolean> {
+    return withWasmClientLock(() => this.multisig.discardFailedExecution(execution));
+  }
+
+  async discardPendingExecution(proposalId: string): Promise<boolean> {
+    return withWasmClientLock(() => this.multisig.discardPendingExecution(proposalId));
+  }
+
+  /**
+   * Execute a Guardian-executable proposal through Guardian delegated proving:
+   * 1. Sign under a short WASM lock hold so metadata is verified and threshold is met.
+   * 2. Call `requestGuardianExecution`, yielding the WASM lock during Guardian HTTP calls.
+   * 3. Poll `waitForGuardianExecution` completely outside `withWasmClientLock`.
+   * 4. Handle `failed` attempts and `GuardianExecutionInDoubtError` cleanly.
+   * 5. On `committed`, call `midenClient.syncChain()` BEFORE `multisig.syncState()`.
+   */
+  async executeViaGuardian(
+    proposal: Proposal,
+    options: {
+      waitOptions?: GuardianExecutionWaitOptions;
+      lockOptions?: Parameters<typeof withWasmClientLock>[1];
+    } = {}
+  ): Promise<GuardianExecutionResult> {
+    const proposalId = proposal.id;
+    const outputNoteIds = extractSummaryOutputNoteIds(proposal.txSummary);
+
+    await withProposalStep('sign_lock', () =>
+      withWasmClientLock(async hold => {
+        await this.proposalStep('proposal_sign', () => this.multisig.signProposal(proposalId));
+        assertWasmHoldCurrent(hold, 'guardian execution: after proposal signing');
+      }, options.lockOptions)
+    );
+
+    let pendingTransactionId: string | null = null;
+    let inDoubtError: unknown;
+    try {
+      await withWasmClientLock(async hold => {
+        await withYieldedGuardianExecutionHttp(this.client.guardianClient, hold, () =>
+          this.multisig.requestGuardianExecution(proposalId)
+        );
+        if (getCurrentWasmLockHold() === hold) {
+          pendingTransactionId = await this.multisig.pendingExecutionTransactionId(proposalId).catch(() => null);
+        }
+      }, options.lockOptions);
+    } catch (error) {
+      if (!isGuardianExecutionInDoubt(error)) {
+        throw error;
+      }
+      pendingTransactionId = error.pendingTransactionId;
+      inDoubtError = error;
+      console.warn(
+        `[Guardian] Execution request for ${proposalId} is in doubt (pendingTxId=${pendingTransactionId}); polling status`,
+        error
+      );
+    }
+
+    let execution: GuardianExecutionResult['execution'];
+    try {
+      execution = await this.multisig.waitForGuardianExecution(proposalId, options.waitOptions);
+    } catch (waitError) {
+      if (inDoubtError !== undefined) {
+        if (isGuardianExecutionBusyInDoubt(inDoubtError) && isGuardianExecutionNotFound(waitError)) {
+          await this.discardPendingExecution(proposalId).catch(discardError => {
+            console.warn(`[Guardian] Failed to discard busy pending execution for ${proposalId}`, discardError);
+          });
+        }
+        throw inDoubtError;
+      }
+      throw waitError;
+    }
+
+    if (execution.state === 'failed') {
+      let rolledBack = false;
+      const stillPending = await this.pendingExecutionTransactionId(proposalId).catch(() => null);
+      if (stillPending !== null) {
+        rolledBack = await this.discardFailedExecution(execution).catch(discardError => {
+          console.warn(`[Guardian] Failed to roll back failed execution for ${proposalId}`, discardError);
+          return false;
+        });
+        pendingTransactionId = stillPending;
+      } else {
+        rolledBack = pendingTransactionId !== null;
+      }
+      throw new GuardianExecutionFailedError({
+        proposalId,
+        execution,
+        pendingTransactionId,
+        rolledBack
+      });
+    }
+
+    // Per Guardian v0.22.0 SDK upgrade notes: syncChain() must run BEFORE
+    // multisig.syncState() so the locally recorded pending transaction commits.
+    await withWasmClientLock(async hold => {
+      const { client } = await getMidenClient();
+      assertWasmHoldCurrent(hold, 'guardian execution: before post-commit chain sync');
+      await syncAndRecordFeeFaucet(
+        client,
+        () => client.syncChain(),
+        () => assertWasmHoldCurrent(hold, 'guardian execution: post-commit chain sync')
+      );
+      assertWasmHoldCurrent(hold, 'guardian execution: before post-commit guardian sync');
+      await this.multisig.syncState();
+    }, options.lockOptions);
+
+    this.guardianExecutableProposalIds.delete(normalizeProposalHexWord(proposalId));
+    console.log(
+      `[Guardian] Executed proposal ${proposalId} via Guardian delegated proving (attempt=${execution.attempt ?? 'unknown'}, state=${execution.state})`
+    );
+    return { execution, pendingTransactionId, outputNoteIds };
   }
 
   async signAndCreateTransactionRequest(

@@ -1,0 +1,296 @@
+import {
+  GuardianExecutionInDoubtError,
+  GuardianExecutionRefusedError,
+  type Proposal
+} from '@openzeppelin/miden-multisig-client';
+
+import {
+  clearGuardianExecutionCache,
+  fetchGuardianExecutionEnabled,
+  GuardianExecutionFailedError,
+  isGuardianExecutionBusyInDoubt,
+  isGuardianExecutionInDoubt,
+  isGuardianExecutionNotFound,
+  shouldRequestGuardianExecution,
+  withYieldedGuardianExecutionHttp
+} from './execution';
+import { MultisigService } from './index';
+import { yieldWasmClientLock, type WasmLockHold } from '../sdk/miden-client';
+
+const mockSyncChain = jest.fn(async () => ({}));
+const mockSyncAndRecordFeeFaucet = jest.fn(async (_client: unknown, sync: () => Promise<unknown>) => sync());
+
+let lockHeld = false;
+const activeHold = {} as WasmLockHold;
+const lockEvents: string[] = [];
+
+jest.mock('../sdk/miden-client', () => ({
+  getMidenClient: jest.fn(async () => ({
+    client: {
+      syncChain: () => {
+        lockEvents.push(`syncChain:lock=${lockHeld}`);
+        return mockSyncChain();
+      }
+    }
+  })),
+  withWasmClientLock: jest.fn(async (fn: (hold: WasmLockHold) => Promise<unknown>) => {
+    lockHeld = true;
+    try {
+      return await fn(activeHold);
+    } finally {
+      lockHeld = false;
+    }
+  }),
+  yieldWasmClientLock: jest.fn(async (op: () => Promise<unknown>) => {
+    const prev = lockHeld;
+    lockHeld = false;
+    try {
+      return await op();
+    } finally {
+      lockHeld = prev;
+    }
+  }),
+  assertWasmHoldCurrent: jest.fn(),
+  getCurrentWasmLockHold: jest.fn(() => (lockHeld ? activeHold : null)),
+  retireWasmClientForCaughtTrap: jest.fn()
+}));
+
+jest.mock('../sdk/sync-and-record-fee-faucet', () => ({
+  syncAndRecordFeeFaucet: (...args: unknown[]) => mockSyncAndRecordFeeFaucet(args[0], args[1] as () => Promise<unknown>)
+}));
+
+const makeProposal = (proposalType: Proposal['metadata']['proposalType'], id = '0xabc'): Proposal =>
+  ({
+    id,
+    nonce: 1,
+    txSummary: '',
+    metadata: {
+      proposalType,
+      description: '',
+      requiredSignatures: 1
+    },
+    signatures: []
+  }) as unknown as Proposal;
+
+describe('guardian execution capability detection', () => {
+  beforeEach(() => {
+    clearGuardianExecutionCache();
+  });
+
+  it('returns true only when GET /status reports execution.enabled === true', async () => {
+    const getStatus = jest.fn(async () => ({
+      status: 'ok',
+      version: '0.22.0',
+      git_commit: 'abc',
+      environment: 'local',
+      started_at: '2026-01-01T00:00:00Z',
+      uptime_seconds: 10,
+      execution: { enabled: true }
+    }));
+    await expect(fetchGuardianExecutionEnabled({ getStatus } as never, 'http://localhost:3000/')).resolves.toBe(true);
+    // Cached on repeat call with normalized endpoint.
+    await expect(fetchGuardianExecutionEnabled({ getStatus } as never, 'http://LOCALHOST:3000')).resolves.toBe(true);
+    expect(getStatus).toHaveBeenCalledTimes(1);
+  });
+
+  it('returns false for disabled, pre-0.22, missing method, and failing GET /status', async () => {
+    await expect(
+      fetchGuardianExecutionEnabled(
+        { getStatus: async () => ({ execution: { enabled: false, reason: 'prover_not_configured' } }) } as never,
+        'http://localhost:3001'
+      )
+    ).resolves.toBe(false);
+    await expect(
+      fetchGuardianExecutionEnabled({ getStatus: async () => ({}) } as never, 'http://localhost:3002')
+    ).resolves.toBe(false);
+    await expect(fetchGuardianExecutionEnabled(undefined, 'http://localhost:3003')).resolves.toBe(false);
+    await expect(
+      fetchGuardianExecutionEnabled(
+        {
+          getStatus: async () => {
+            throw new Error('offline');
+          }
+        } as never,
+        'http://localhost:3004'
+      )
+    ).resolves.toBe(false);
+  });
+});
+
+describe('shouldRequestGuardianExecution', () => {
+  it('allows guardian_executable p2id/consume proposals and refuses switch_guardian and self_executed', () => {
+    expect(shouldRequestGuardianExecution('guardian_executable', makeProposal('p2id'))).toBe(true);
+    expect(shouldRequestGuardianExecution('guardian_executable', makeProposal('consume_notes'))).toBe(true);
+    expect(shouldRequestGuardianExecution('guardian_executable', makeProposal('switch_guardian'))).toBe(false);
+    expect(shouldRequestGuardianExecution('self_executed', makeProposal('p2id'))).toBe(false);
+  });
+});
+
+describe('withYieldedGuardianExecutionHttp', () => {
+  it('yields WASM lock around HTTP calls and restores original methods on throw', async () => {
+    const origExec = jest.fn(async (_accountId: string, _proposalId: string) => {
+      expect(lockHeld).toBe(false);
+      throw new Error('boom');
+    });
+    const guardian = { executeDeltaProposal: origExec };
+    lockHeld = true;
+    await expect(
+      withYieldedGuardianExecutionHttp(guardian as never, {} as WasmLockHold, () =>
+        guardian.executeDeltaProposal('0x1', '0x2')
+      )
+    ).rejects.toThrow('boom');
+    expect(yieldWasmClientLock).toHaveBeenCalledTimes(1);
+    expect(guardian.executeDeltaProposal).toBe(origExec);
+    expect(lockHeld).toBe(true);
+    lockHeld = false;
+  });
+});
+
+describe('in-doubt and not-found classifiers', () => {
+  it('identifies busy in-doubt errors and execution_not_found errors', () => {
+    const busyCause = new GuardianExecutionRefusedError({
+      code: 'execution_busy',
+      rawCode: 'GUARDIAN_EXECUTION_BUSY',
+      userMessage: 'busy',
+      retryable: true
+    } as never);
+    const inDoubt = new GuardianExecutionInDoubtError({
+      proposalId: '0x1',
+      pendingTransactionId: '0x2',
+      cause: busyCause
+    });
+    expect(isGuardianExecutionInDoubt(inDoubt)).toBe(true);
+    expect(isGuardianExecutionBusyInDoubt(inDoubt)).toBe(true);
+    expect(isGuardianExecutionNotFound({ code: 'execution_not_found' })).toBe(true);
+    expect(isGuardianExecutionNotFound({ rawCode: 'GUARDIAN_EXECUTION_NOT_FOUND' })).toBe(true);
+    expect(isGuardianExecutionNotFound({ code: 'execution_conflict' })).toBe(false);
+  });
+});
+
+describe('MultisigService.executeViaGuardian', () => {
+  beforeEach(() => {
+    lockHeld = false;
+    lockEvents.length = 0;
+    jest.clearAllMocks();
+  });
+
+  const makeService = (overrides: Record<string, unknown> = {}) => {
+    const guardianClient = {
+      executeDeltaProposal: jest.fn(async (_accountId: string, _proposalId: string) => {
+        lockEvents.push(`executeDeltaProposal:lock=${lockHeld}`);
+        return { proposalId: '0xabc', state: 'queued', attempt: 1 };
+      }),
+      getDeltaProposal: jest.fn(),
+      signDeltaProposal: jest.fn()
+    };
+    const multisig = {
+      accountId: '0xacc',
+      signProposal: jest.fn(async () => {
+        lockEvents.push(`signProposal:lock=${lockHeld}`);
+      }),
+      requestGuardianExecution: jest.fn(async () => {
+        await guardianClient.executeDeltaProposal('0xacc', '0xabc');
+        return { proposalId: '0xabc', state: 'queued', attempt: 1 };
+      }),
+      waitForGuardianExecution: jest.fn(async () => {
+        lockEvents.push(`waitForGuardianExecution:lock=${lockHeld}`);
+        return { proposalId: '0xabc', state: 'committed', attempt: 1 };
+      }),
+      pendingExecutionTransactionId: jest.fn(async () => '0xpendingtx'),
+      discardFailedExecution: jest.fn(async () => true),
+      discardPendingExecution: jest.fn(async () => true),
+      syncState: jest.fn(async () => {
+        lockEvents.push(`syncState:lock=${lockHeld}`);
+        return { source: 'local', localNonce: 1n, guardianNonce: 1n };
+      }),
+      ...overrides
+    };
+    const client = { guardianClient };
+    const service = new MultisigService(
+      multisig as never,
+      client as never,
+      'http://localhost:3000',
+      undefined,
+      'guardian_executable'
+    );
+    return { service, multisig, guardianClient };
+  };
+
+  it('keeps lock free during HTTP waits and calls syncChain before syncState after commit', async () => {
+    const { service, multisig } = makeService();
+    const res = await service.executeViaGuardian(makeProposal('p2id'));
+    expect(res.execution.state).toBe('committed');
+    expect(res.pendingTransactionId).toBe('0xpendingtx');
+    expect(lockEvents).toEqual([
+      'signProposal:lock=true',
+      'executeDeltaProposal:lock=false',
+      'waitForGuardianExecution:lock=false',
+      'syncChain:lock=true',
+      'syncState:lock=true'
+    ]);
+    expect(multisig.syncState).toHaveBeenCalledTimes(1);
+  });
+
+  it('rolls back failed execution via discardFailedExecution', async () => {
+    const failedExecution = {
+      proposalId: '0xabc',
+      state: 'failed',
+      attempt: 1,
+      error: { code: 'proving_failed', message: 'boom' }
+    };
+    const { service, multisig } = makeService({
+      waitForGuardianExecution: jest.fn(async () => failedExecution),
+      pendingExecutionTransactionId: jest.fn(async () => '0xpendingtx')
+    });
+    await expect(service.executeViaGuardian(makeProposal('p2id'))).rejects.toThrow(GuardianExecutionFailedError);
+    expect(multisig.discardFailedExecution).toHaveBeenCalledWith(failedExecution);
+    expect(mockSyncChain).not.toHaveBeenCalled();
+  });
+
+  it('recovers from GuardianExecutionInDoubtError when status reports committed', async () => {
+    const inDoubt = new GuardianExecutionInDoubtError({
+      proposalId: '0xabc',
+      pendingTransactionId: '0xindoubt',
+      cause: new Error('network drop')
+    });
+    const { service, multisig } = makeService({
+      requestGuardianExecution: jest.fn(async () => {
+        throw inDoubt;
+      })
+    });
+    const res = await service.executeViaGuardian(makeProposal('p2id'));
+    expect(res.execution.state).toBe('committed');
+    expect(res.pendingTransactionId).toBe('0xindoubt');
+    expect(multisig.discardPendingExecution).not.toHaveBeenCalled();
+    expect(mockSyncChain).toHaveBeenCalledTimes(1);
+  });
+
+  it('discards pending execution when busy in-doubt returns execution_not_found', async () => {
+    const busyCause = new GuardianExecutionRefusedError({
+      code: 'execution_busy',
+      rawCode: 'GUARDIAN_EXECUTION_BUSY',
+      userMessage: 'busy',
+      retryable: true
+    } as never);
+    const inDoubt = new GuardianExecutionInDoubtError({
+      proposalId: '0xabc',
+      pendingTransactionId: '0xindoubt',
+      cause: busyCause
+    });
+    const { service, multisig } = makeService({
+      requestGuardianExecution: jest.fn(async () => {
+        throw inDoubt;
+      }),
+      waitForGuardianExecution: jest.fn(async () => {
+        throw new GuardianExecutionRefusedError({
+          code: 'execution_not_found',
+          rawCode: 'GUARDIAN_EXECUTION_NOT_FOUND',
+          userMessage: 'not found',
+          retryable: false
+        } as never);
+      })
+    });
+    await expect(service.executeViaGuardian(makeProposal('p2id'))).rejects.toBe(inDoubt);
+    expect(multisig.discardPendingExecution).toHaveBeenCalledWith('0xabc');
+  });
+});

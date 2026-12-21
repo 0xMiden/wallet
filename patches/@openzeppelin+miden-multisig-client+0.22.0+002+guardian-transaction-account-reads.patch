@@ -1,7 +1,7 @@
 diff --git a/node_modules/@openzeppelin/miden-multisig-client/dist/multisig.js b/node_modules/@openzeppelin/miden-multisig-client/dist/multisig.js
 --- a/node_modules/@openzeppelin/miden-multisig-client/dist/multisig.js
 +++ b/node_modules/@openzeppelin/miden-multisig-client/dist/multisig.js
-@@ -213,6 +213,41 @@
+@@ -231,6 +231,41 @@
          (error.status === 400 || error.status === 422) &&
          /unknown variant `Miden`/.test(error.body));
  }
@@ -43,7 +43,7 @@ diff --git a/node_modules/@openzeppelin/miden-multisig-client/dist/multisig.js b
  export class Multisig {
      account;
      threshold;
-@@ -251,6 +286,7 @@
+@@ -272,6 +307,7 @@
      syncProposalsInFlight;
      /** Whether proposals this client creates can be executed by Guardian. */
      executionMode;
@@ -51,7 +51,7 @@ diff --git a/node_modules/@openzeppelin/miden-multisig-client/dist/multisig.js b
      constructor(account, config, guardian, signer, midenClient, accountId, midenRpcEndpoint, proverConfig, rpcConfig, executionMode = 'self_executed') {
          this.executionMode = executionMode;
          this.account = account;
-@@ -336,7 +372,7 @@
+@@ -360,7 +396,7 @@
              return options.nonce;
          }
          const labelled = account ?? (await this.getStoreAccount());
@@ -60,7 +60,7 @@ diff --git a/node_modules/@openzeppelin/miden-multisig-client/dist/multisig.js b
          if (next > BigInt(Number.MAX_SAFE_INTEGER)) {
              throw new Error(`${method}: the account nonce ${next - 1n} is too large to label a proposal with as a number; pass options.nonce`);
          }
-@@ -353,11 +389,56 @@
+@@ -377,12 +413,57 @@
       * base it has moved past, and a proposal on one it has not cannot execute.
       */
      async resolveProposalLabel(method, options, legacyArgs = []) {
@@ -73,7 +73,7 @@ diff --git a/node_modules/@openzeppelin/miden-multisig-client/dist/multisig.js b
 +            baseCommitment: this.readAccountCommitment(account),
 +        });
 +        return (await this.withStoreAccountHeader(label)) ?? label(await this.getStoreAccount());
-+    }
+     }
 +    readAccountCommitment(account) {
 +        return readAccountValue(account.to_commitment(), commitment => normalizeHexWord(commitment.toHex()));
 +    }
@@ -118,10 +118,11 @@ diff --git a/node_modules/@openzeppelin/miden-multisig-client/dist/multisig.js b
 +                }
 +            }
 +        }
-     }
++    }
      /**
       * Read the current ordered signer public-key commitments from account
-@@ -740,11 +821,27 @@
+      * storage (store-backed state, falling back to the snapshot).
+@@ -765,11 +846,27 @@
       * on the cache. With no store record the cache, last read from the store or
       * the loaded snapshot, is kept.
       */
@@ -151,7 +152,7 @@ diff --git a/node_modules/@openzeppelin/miden-multisig-client/dist/multisig.js b
      }
      /**
       * Refresh the cache from `account` where a stale cache is tolerable (a
-@@ -769,10 +866,16 @@
+@@ -794,10 +891,16 @@
      adoptConfigFromAccount(account) {
          const detected = AccountInspector.fromAccount(account);
          assertCompleteDetectedConfig(detected);
@@ -170,7 +171,7 @@ diff --git a/node_modules/@openzeppelin/miden-multisig-client/dist/multisig.js b
          this.guardianCommitment = detected.guardianCommitment;
          this.guardianScheme = detected.guardianScheme;
          this.procedureThresholds = new Map(detected.procedureThresholds);
-@@ -2232,9 +2335,7 @@
+@@ -2493,9 +2596,7 @@
          const normalizedProposalId = normalizeHexWord(proposalId);
          // The binding probe re-executes the producer's request at the store's sync height.
          await this.syncChain();
@@ -181,7 +182,7 @@ diff --git a/node_modules/@openzeppelin/miden-multisig-client/dist/multisig.js b
          const delta = await this.guardian.getDeltaProposal(this._accountId, normalizedProposalId);
          const existing = this.getLocalProposal(proposalId);
          const proposal = this.proposalFactory().fromDelta(delta, normalizedProposalId, existing?.metadata, existing?.signatures ?? []);
-@@ -2426,9 +2527,7 @@
+@@ -2687,9 +2788,7 @@
          // Verification and execution run at the store's sync height.
          await this.syncChain();
          await this.verifyProposalMetadataBinding(proposal);

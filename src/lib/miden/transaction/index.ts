@@ -51,6 +51,7 @@ import {
   readLastSyncedVerdict
 } from 'lib/miden/guardian/direct-switch';
 import { OUTGOING_GUARDIAN_DEADLINE_MS, withTimeout } from 'lib/miden/guardian/discover';
+import { GuardianExecutionFailedError, isGuardianExecutionInDoubt } from 'lib/miden/guardian/execution';
 import { GUARDIAN_REQUEST_TIMEOUT_MS } from 'lib/miden/guardian/native-http';
 import {
   INLINE_PROOF_BUDGET_MS,
@@ -207,12 +208,14 @@ import {
   pinGuardianCrossing,
   recordBridgeNoteLanded,
   recordKeptCandidate,
+  recordNoteDelivery,
   retractSubmitCrossing,
   recordLeafEnd,
   recordSubmitCrossing,
   setTransactionStage,
   stampPostSubmitStage,
   swapOrderExpiresAt,
+  undeliveredDisplayMessage,
   updateTransactionStatus
 } from './helper';
 import {
@@ -268,6 +271,7 @@ import {
   hasLeftQueue,
   IBridgeProvider,
   IConsumeGcPurchaseExtraInputs,
+  INoteDeliveryState,
   IRequeueStreak,
   IRequeueStreakArm,
   type ISwapExtraInputs,
@@ -6101,6 +6105,96 @@ const generateGuardianTransaction = async (
         `outgoing guardian ${coldCoSignTrigger} at cold co-sign, after the proposal was pushed: ${describeError(error)}`
       );
       return;
+    }
+  }
+
+  const canDelegateToGuardian =
+    (transaction.type === 'send' || transaction.type === 'consume') && service.canExecuteViaGuardian(proposalResult);
+  if (canDelegateToGuardian) {
+    try {
+      await assertOwnedNativeBridgeSource(transaction);
+      await setTransactionStage(transaction.id, 'proving');
+      const executed = await service.executeViaGuardian(proposalResult);
+      clearConnectivityIssue('prover');
+      await stampPostSubmitStage(transaction.id, 'guardian-syncing');
+      await stampPostSubmitStage(transaction.id, 'guardian-synced');
+      const txIdHex = executed.pendingTransactionId ?? proposalResult.id;
+      if (transaction.type === 'send') {
+        const sendTx = transaction as SendTransaction;
+        const isPrivateSend = isPrivateNoteType(sendTx.noteType);
+        let noteDelivery: INoteDeliveryState | undefined;
+        if (isPrivateSend) {
+          await stampPostSubmitStage(transaction.id, 'delivering');
+          const noteId = executed.outputNoteIds[0];
+          if (noteId) {
+            try {
+              await recordNoteDelivery(sendTx.id, 'pending', {
+                transactionId: txIdHex,
+                outputNoteIds: executed.outputNoteIds
+              });
+            } catch (error) {
+              console.warn('Could not record pending Guardian note delivery', { txId: sendTx.id, noteId, error });
+            }
+            try {
+              await midenClientProxy.relayPrivateNoteById(noteId, sendTx.secondaryAccountId);
+              noteDelivery = 'relayed';
+            } catch (error) {
+              console.error('Private-note relay failed after Guardian execution; note may be undelivered', {
+                txId: sendTx.id,
+                noteId,
+                error
+              });
+              noteDelivery = 'undelivered';
+            }
+            try {
+              await recordNoteDelivery(
+                sendTx.id,
+                noteDelivery,
+                { ackedNoteIds: noteDelivery === 'relayed' ? [noteId] : [] },
+                [noteId]
+              );
+            } catch (error) {
+              console.warn('Could not record Guardian note delivery outcome', { txId: sendTx.id, noteId, error });
+            }
+          } else {
+            noteDelivery = 'undelivered';
+          }
+        }
+        await updateTransactionStatus(sendTx.id, ITransactionStatus.Completed, {
+          displayMessage: noteDelivery === 'undelivered' ? undeliveredDisplayMessage('Sent') : 'Sent',
+          transactionId: txIdHex,
+          outputNoteIds: executed.outputNoteIds,
+          noteDelivery,
+          completedAt: Math.floor(Date.now() / 1000)
+        });
+      } else {
+        await updateTransactionStatus(transaction.id, ITransactionStatus.Completed, {
+          displayMessage: 'Received',
+          transactionId: txIdHex,
+          completedAt: Math.floor(Date.now() / 1000)
+        });
+      }
+      await stampPostSubmitStage(transaction.id, 'complete');
+      clearInMemoryClaimPacketSecretIfNeeded(transaction);
+      return;
+    } catch (error) {
+      if (isGuardianExecutionInDoubt(error)) {
+        recordLeftCandidate(transaction, service, proposalResult, proposalStamps, transaction.attemptId);
+      } else {
+        try {
+          await forgetPersistedCandidate(transaction, proposalResult.nonce);
+          if (!(error instanceof GuardianExecutionFailedError)) {
+            await withOutgoingGuardianDeadline(
+              () => service.abandonCandidate(proposalResult.nonce, proposalResult.id),
+              'abandoning the guardian candidate after failed Guardian execution'
+            );
+          }
+        } catch (abandonError) {
+          console.warn('[Guardian] Could not abandon candidate after failed Guardian execution', abandonError);
+        }
+      }
+      clearInMemoryClaimPacketSecretIfNeeded(transaction);
+      throw error;
     }
   }
 

@@ -222,6 +222,9 @@ const ALLOWED: Record<string, string[]> = {
   // scoped to (scope, generation). Reuse requires the current account header to
   // match the cached account commitment.
   'src/lib/miden/guardian/sync-account-read.ts': ['driftSnapshots'],
+  // TTL-bounded cache of `GET /status` execution.enabled per normalized Guardian
+  // endpoint: avoids probing on every MultisigService.init, not retry accounting.
+  'src/lib/miden/guardian/execution.ts': ['executionCapabilityCache'],
   // Static proposal and error-name catalogs, with no per-account retry state.
   'src/lib/miden/guardian/index.ts': ['BUILTIN_PROPOSAL_TYPES', 'POST_PUSH_PROPOSAL_VERIFICATION_NAMES'],
   // Static transaction-type catalog used to identify outgoing shortfall targets, with no retry state.

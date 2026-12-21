@@ -56,6 +56,11 @@ export class Multisig {
   createTransactionProposalRequest = jest.fn();
   signProposal = jest.fn();
   executeProposal = jest.fn();
+  requestGuardianExecution = jest.fn();
+  waitForGuardianExecution = jest.fn();
+  pendingExecutionTransactionId = jest.fn(async () => null);
+  discardFailedExecution = jest.fn(async () => false);
+  discardPendingExecution = jest.fn(async () => false);
   syncState = jest.fn();
   nonce = jest.fn(() => ({ asInt: () => 0n }));
 }
@@ -75,9 +80,59 @@ export class GuardianHttpClient {
   setSigner = jest.fn();
   getState = jest.fn();
   getPubkey = jest.fn();
+  getStatus = jest.fn();
 }
 
 export class GuardianHttpError extends Error {}
+
+export class GuardianExecutionInDoubtError extends Error {
+  readonly proposalId: string;
+  readonly pendingTransactionId: string;
+  constructor(details: { proposalId: string; pendingTransactionId: string; cause: unknown }) {
+    super(
+      `GUARDIAN may be executing proposal ${details.proposalId}: the request failed, so transaction ` +
+        `${details.pendingTransactionId} stays pending`,
+      { cause: details.cause }
+    );
+    this.name = 'GuardianExecutionInDoubtError';
+    this.proposalId = details.proposalId;
+    this.pendingTransactionId = details.pendingTransactionId;
+  }
+}
+
+export class GuardianExecutionRefusedError extends Error {
+  readonly code: string;
+  readonly rawCode: string;
+  readonly userMessage: string;
+  readonly retryable: boolean;
+  readonly retryAfterSecs?: number;
+  readonly blockingProposalId?: string;
+  constructor(details: {
+    code: string;
+    rawCode?: string;
+    userMessage?: string;
+    retryable?: boolean;
+    retryAfterSecs?: number;
+    blockingProposalId?: string;
+  }) {
+    super(details.userMessage ?? details.code);
+    this.name = 'GuardianExecutionRefusedError';
+    this.code = details.code;
+    this.rawCode = details.rawCode ?? details.code;
+    this.userMessage = details.userMessage ?? details.code;
+    this.retryable = details.retryable ?? false;
+    this.retryAfterSecs = details.retryAfterSecs;
+    this.blockingProposalId = details.blockingProposalId;
+  }
+}
+
+export const localExecutionReason = (proposal: { metadata?: { proposalType?: string } }): string | null =>
+  proposal?.metadata?.proposalType === 'switch_guardian' ? 'switch_guardian' : null;
+
+export const describeLocalExecutionReason = (reason: string): string =>
+  reason === 'switch_guardian'
+    ? 'switching Guardian verifies the new endpoint, registers the account there, and repoints this client'
+    : reason;
 
 export class FalconSigner {
   constructor(..._args: unknown[]) {}

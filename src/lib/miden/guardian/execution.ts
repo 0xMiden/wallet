@@ -1,0 +1,215 @@
+import { TransactionSummary } from '@miden-sdk/miden-sdk/lazy';
+import type { GuardianHttpClient, ProposalExecution, StatusResponse } from '@openzeppelin/guardian-client';
+import {
+  GuardianExecutionInDoubtError,
+  GuardianExecutionRefusedError,
+  GuardianHttpError,
+  describeLocalExecutionReason,
+  localExecutionReason,
+  type ExecutionWaitOptions,
+  type LocalExecutionReason,
+  type Proposal,
+  type ProposalExecutionMode
+} from '@openzeppelin/miden-multisig-client';
+
+import { b64ToU8 } from 'lib/shared/helpers';
+
+import { withTimeout } from './discover';
+import { yieldWasmClientLock, type WasmLockHold } from '../sdk/miden-client';
+
+export const GUARDIAN_STATUS_TIMEOUT_MS = 5_000;
+export const GUARDIAN_EXECUTION_CACHE_TTL_MS = 60_000;
+export const GUARDIAN_EXECUTION_FAILURE_CACHE_TTL_MS = 15_000;
+
+type ExecutionCacheEntry = {
+  enabled: boolean;
+  expiresAt: number;
+};
+
+const executionCapabilityCache = new Map<string, ExecutionCacheEntry>();
+
+function normalizeEndpointKey(endpoint: string): string {
+  return endpoint.trim().replace(/\/+$/, '').toLowerCase();
+}
+
+export function clearGuardianExecutionCache(): void {
+  executionCapabilityCache.clear();
+}
+
+export function isGuardianExecutionStatusEnabled(status: StatusResponse | undefined | null): boolean {
+  return status?.execution?.enabled === true;
+}
+
+/**
+ * Probe `GET /status` to check whether a Guardian server supports delegated
+ * execution (`execution.enabled === true`). Never throws: pre-0.22 servers,
+ * servers without a configured prover, and transient network failures all
+ * return `false` so callers fall back cleanly to local/Miden-delegated proving.
+ */
+export async function fetchGuardianExecutionEnabled(
+  guardian: Pick<GuardianHttpClient, 'getStatus'> | undefined,
+  endpoint: string,
+  options: { timeoutMs?: number; skipCache?: boolean; nowMs?: number } = {}
+): Promise<boolean> {
+  if (!guardian || typeof guardian.getStatus !== 'function') {
+    return false;
+  }
+  const key = normalizeEndpointKey(endpoint);
+  const now = options.nowMs ?? Date.now();
+  if (!options.skipCache) {
+    const cached = executionCapabilityCache.get(key);
+    if (cached && cached.expiresAt > now) {
+      return cached.enabled;
+    }
+  }
+  try {
+    const status = await withTimeout(
+      guardian.getStatus(),
+      options.timeoutMs ?? GUARDIAN_STATUS_TIMEOUT_MS,
+      'Guardian status capability check'
+    );
+    const enabled = isGuardianExecutionStatusEnabled(status);
+    executionCapabilityCache.set(key, {
+      enabled,
+      expiresAt: now + GUARDIAN_EXECUTION_CACHE_TTL_MS
+    });
+    return enabled;
+  } catch {
+    executionCapabilityCache.set(key, {
+      enabled: false,
+      expiresAt: now + GUARDIAN_EXECUTION_FAILURE_CACHE_TTL_MS
+    });
+    return false;
+  }
+}
+
+export function guardianLocalExecutionReason(
+  proposal: Pick<Proposal, 'metadata' | 'txSummary'>
+): LocalExecutionReason | null {
+  return localExecutionReason(proposal as Proposal);
+}
+
+export function shouldRequestGuardianExecution(
+  executionMode: ProposalExecutionMode,
+  proposal: Pick<Proposal, 'metadata' | 'txSummary'>
+): boolean {
+  return executionMode === 'guardian_executable' && guardianLocalExecutionReason(proposal) === null;
+}
+
+export function describeGuardianLocalExecutionFallback(reason: LocalExecutionReason): string {
+  return describeLocalExecutionReason(reason);
+}
+
+export class GuardianExecutionFailedError extends Error {
+  readonly proposalId: string;
+  readonly execution: ProposalExecution;
+  readonly pendingTransactionId: string | null;
+  readonly rolledBack: boolean;
+
+  constructor(details: {
+    proposalId: string;
+    execution: ProposalExecution;
+    pendingTransactionId: string | null;
+    rolledBack: boolean;
+  }) {
+    const code = details.execution.error?.code ?? 'unknown';
+    const message = details.execution.error?.message ?? 'Guardian execution failed';
+    super(`Guardian execution failed for proposal ${details.proposalId} (${code}): ${message}`);
+    this.name = 'GuardianExecutionFailedError';
+    this.proposalId = details.proposalId;
+    this.execution = details.execution;
+    this.pendingTransactionId = details.pendingTransactionId;
+    this.rolledBack = details.rolledBack;
+  }
+}
+
+export interface GuardianExecutionResult {
+  execution: ProposalExecution;
+  pendingTransactionId: string | null;
+  outputNoteIds: string[];
+}
+
+export function isGuardianExecutionInDoubt(error: unknown): error is GuardianExecutionInDoubtError {
+  return error instanceof GuardianExecutionInDoubtError;
+}
+
+export function isGuardianExecutionNotFound(error: unknown): boolean {
+  if (error instanceof GuardianExecutionRefusedError) {
+    return error.code === 'GUARDIAN_EXECUTION_NOT_FOUND' || error.code === 'execution_not_found';
+  }
+  if (error instanceof GuardianHttpError) {
+    return error.code === 'execution_not_found' || error.rawCode === 'GUARDIAN_EXECUTION_NOT_FOUND';
+  }
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    (('code' in error && (error.code === 'execution_not_found' || error.code === 'GUARDIAN_EXECUTION_NOT_FOUND')) ||
+      ('rawCode' in error && error.rawCode === 'GUARDIAN_EXECUTION_NOT_FOUND'))
+  );
+}
+
+export function isGuardianExecutionBusyInDoubt(error: unknown): boolean {
+  if (!(error instanceof GuardianExecutionInDoubtError)) return false;
+  const cause = error.cause;
+  if (cause instanceof GuardianExecutionRefusedError) {
+    return cause.code === 'GUARDIAN_EXECUTION_BUSY' || cause.code === 'execution_busy';
+  }
+  if (cause instanceof GuardianHttpError) {
+    return cause.code === 'execution_busy' || cause.rawCode === 'GUARDIAN_EXECUTION_BUSY';
+  }
+  return (
+    typeof cause === 'object' &&
+    cause !== null &&
+    (('code' in cause && (cause.code === 'execution_busy' || cause.code === 'GUARDIAN_EXECUTION_BUSY')) ||
+      ('rawCode' in cause && cause.rawCode === 'GUARDIAN_EXECUTION_BUSY'))
+  );
+}
+
+/**
+ * Temporarily wrap Guardian HTTP methods invoked by `requestGuardianExecution`
+ * so the shared WASM client lock is yielded during network waits.
+ */
+export async function withYieldedGuardianExecutionHttp<T>(
+  guardian: Partial<Pick<GuardianHttpClient, 'executeDeltaProposal' | 'getDeltaProposal' | 'signDeltaProposal'>>,
+  hold: WasmLockHold | null,
+  operation: () => Promise<T>
+): Promise<T> {
+  const originalExecute = guardian.executeDeltaProposal;
+  const originalGet = guardian.getDeltaProposal;
+  const originalSign = guardian.signDeltaProposal;
+
+  if (typeof originalExecute === 'function') {
+    guardian.executeDeltaProposal = (...args) =>
+      yieldWasmClientLock(() => originalExecute.apply(guardian, args), hold);
+  }
+  if (typeof originalGet === 'function') {
+    guardian.getDeltaProposal = (...args) => yieldWasmClientLock(() => originalGet.apply(guardian, args), hold);
+  }
+  if (typeof originalSign === 'function') {
+    guardian.signDeltaProposal = (...args) => yieldWasmClientLock(() => originalSign.apply(guardian, args), hold);
+  }
+
+  try {
+    return await operation();
+  } finally {
+    if (originalExecute !== undefined) guardian.executeDeltaProposal = originalExecute;
+    if (originalGet !== undefined) guardian.getDeltaProposal = originalGet;
+    if (originalSign !== undefined) guardian.signDeltaProposal = originalSign;
+  }
+}
+
+export function extractSummaryOutputNoteIds(txSummaryBase64: string): string[] {
+  if (!txSummaryBase64) return [];
+  let summary: TransactionSummary | undefined;
+  try {
+    summary = TransactionSummary.deserialize(b64ToU8(txSummaryBase64));
+    const notes = summary.outputNotes().notes();
+    return notes.map(note => note.id().toString());
+  } catch {
+    return [];
+  } finally {
+    summary?.free?.();
+  }
+}
+
+export type GuardianExecutionWaitOptions = ExecutionWaitOptions;
