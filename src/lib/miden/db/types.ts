@@ -28,6 +28,7 @@ import type {
   TransactionFailureDiagnostics
 } from 'lib/telemetry/transaction-failure';
 import type { UserErrorId } from 'lib/telemetry/user-visible-error-contract';
+import type { VaultBalanceUnavailableReason } from 'lib/telemetry/vault-shortfall-diagnostics';
 import type { UsdcxSourceChain } from 'lib/usdcx/constant';
 
 import type { GuardianHistoryRecovery } from '../guardian/history';
@@ -1260,6 +1261,8 @@ export interface ITransaction {
   preflightSyncSeq?: number | null;
   /** Consume fee gate's last admission reason. Survives pickups; explicit Retry replaces it. Not indexed. */
   feeAdmission?: ClaimFeeAdmission;
+  /** Closed reason when `feeAdmission` was `balance_unknown`. Not indexed. */
+  feeBalanceUnknownReason?: VaultBalanceUnavailableReason;
   /**
    * Execute (dApp custom) only: per-faucet value LEAVING the account, taken from the approval-time
    * dry run that the confirmation sheet already renders.
@@ -1803,6 +1806,8 @@ export class ConsumeTransaction implements ITransaction {
   lastDeferral?: ConsumeDeferralCause;
   /** See `ITransaction.feeAdmission`. */
   feeAdmission?: ClaimFeeAdmission;
+  /** See `ITransaction.feeBalanceUnknownReason`. */
+  feeBalanceUnknownReason?: VaultBalanceUnavailableReason;
   /** See `ITransaction.dappOrigins`. */
   dappOrigins?: string[];
   initiatingDappOrigin?: string;

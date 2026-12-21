@@ -80,6 +80,13 @@ import {
 import { operationOfType, stepOfStage, TRANSACTION_OPERATIONS, TRANSACTION_STEPS } from './transaction-operation';
 import { TELEMETRY_ERROR_KINDS } from './types';
 import { SUBMIT_ENDPOINTS, SUBMIT_GRPC_STATUSES } from './ui-producer-diagnostics';
+import {
+  annotateVaultShortfall,
+  applyConsumeUnavailableFallback,
+  isVaultShortfallErrorValue,
+  snapshotVaultShortfall,
+  type VaultBalanceUnavailableReason
+} from './vault-shortfall-diagnostics';
 import packageJson from '../../../package.json';
 
 export { AUTH_LAYOUTS, COMMITMENT_MATCHES, ACCOUNT_AUTH_CODES } from './transaction-execution-diagnostics';
@@ -419,6 +426,7 @@ export interface TransactionFailure {
   entryPoint?: ConsumeEntryPoint;
   lastDeferral?: ConsumeDeferralCause;
   feeAdmission?: ClaimFeeAdmission;
+  feeBalanceUnknownReason?: VaultBalanceUnavailableReason;
   reap?: ReapSnapshot;
   /** Read only with the `interrupted_on_startup` reason. */
   startup?: StartupSnapshot;
@@ -1280,6 +1288,17 @@ export function reportTransactionFailure(failure: TransactionFailure): void {
     if (point === 'node_verdict' && reason === 'never_committed' && reportedNeverCommittedRule === 'expired')
       annotateProofWaitAvailability(report, snapshotProofWaitAvailability(failure));
     if (inherited.proposalStep === 'proposal_create') transferProposalCreateDiagnostics(failure.error, report);
+    if (isVaultShortfallErrorValue(failure.error)) {
+      annotateVaultShortfall(
+        report,
+        applyConsumeUnavailableFallback(
+          snapshotVaultShortfall(failure.error),
+          type,
+          failure.feeAdmission,
+          safeOwnDiagnosticData(failure, 'feeBalanceUnknownReason')
+        )
+      );
+    }
     if (
       inherited.completionStep === undefined &&
       (inherited.proposalStep === undefined || inherited.proposalStep === 'purchase_build')

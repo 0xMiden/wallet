@@ -8,6 +8,47 @@ import { withProposalStep } from 'lib/telemetry/crash-diagnostics';
 
 import type { MultisigService } from './index';
 
+export interface RebasedShortfallTarget {
+  readonly faucetId: string;
+  readonly amount: bigint;
+}
+
+export const OUTGOING_SPEND_TYPES: ReadonlySet<string> = new Set([
+  'send',
+  'swap',
+  'bridged-send',
+  'earn-deposit',
+  'register-name'
+]);
+
+export function shortfallTargetOf(transaction: ITransaction): RebasedShortfallTarget | undefined {
+  if (!OUTGOING_SPEND_TYPES.has(transaction.type)) return undefined;
+  try {
+    if (
+      typeof transaction.faucetId !== 'string' ||
+      transaction.faucetId.length === 0 ||
+      transaction.amount === undefined
+    ) {
+      return undefined;
+    }
+    let amount = BigInt(transaction.amount);
+    if (transaction.type === 'send') {
+      const claimPacket = transaction.extraInputs?.claimPacket;
+      if (claimPacket?.feeDustPerSlot && claimPacket.feeDustFaucetId) {
+        const dustTotal = BigInt(claimPacket.feeDustPerSlot) * BigInt(claimPacket.slotCount);
+        if (dustTotal > 0n) {
+          // A cross-faucet fee-dust outflow cannot be represented by a single outgoing target.
+          if (claimPacket.feeDustFaucetId !== transaction.faucetId) return undefined;
+          amount += dustTotal;
+        }
+      }
+    }
+    return { faucetId: transaction.faucetId, amount };
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * Proposes a wallet-built guarded request, re-bound to the current sync height (see
  * `MultisigService.createRebasedCustomProposal`), and persists the bytes it was proposed from:
@@ -28,12 +69,15 @@ export const proposeRebased = async (
   approvalExpirationDelta?: number
 ): Promise<Proposal> => {
   const recordsOrder = transaction.type === 'swap';
+  const shortfallTarget = shortfallTargetOf(transaction);
+  const options = {
+    ...(recordsOrder && isPrivateSwapOrder(transaction) ? { privateOrder: true } : {}),
+    ...(shortfallTarget ? { shortfallTarget } : {})
+  };
   // The rebuild keeps the same order note, so a private order is read off it as it was at the build.
   const rebased =
-    recordsOrder && isPrivateSwapOrder(transaction)
-      ? await service.createRebasedCustomProposal(requestBytes, proposalType, approvalExpirationDelta, {
-          privateOrder: true
-        })
+    Object.keys(options).length > 0
+      ? await service.createRebasedCustomProposal(requestBytes, proposalType, approvalExpirationDelta, options)
       : await service.createRebasedCustomProposal(requestBytes, proposalType, approvalExpirationDelta);
   transaction.requestBytes = rebased.requestBytes;
   if (recordsOrder) transaction.extraInputs = withRequestOrder(transaction.extraInputs, rebased.order);

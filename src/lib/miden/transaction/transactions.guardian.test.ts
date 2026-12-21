@@ -3351,7 +3351,9 @@ describe('generateTransaction - Guardian routing', () => {
       // The built bytes are proposed re-bound to the current sync height, and the bytes the
       // proposal was made from are what signing replays and what the row keeps.
       expect(multisigService.createRebasedCustomProposal.mock.calls).toEqual(
-        refused ? [] : [[requestBytes, 'recallable_send', 180]]
+        refused
+          ? []
+          : [[requestBytes, 'recallable_send', 180, { shortfallTarget: { faucetId: 'faucet', amount: 1000n } }]]
       );
       expect(multisigService.createCustomProposal).not.toHaveBeenCalled();
       expect(multisigService.createSendProposal).not.toHaveBeenCalled();
@@ -3535,7 +3537,9 @@ describe('generateTransaction - Guardian routing', () => {
     // proposal rebases them onto the current sync height, and the rebased bytes replace
     // the frozen ones, since those are what signAndCreateTransactionRequest replays.
     expect(frozenAtPropose).toBe(rebuiltBytes);
-    expect(multisigService.createRebasedCustomProposal).toHaveBeenCalledWith(rebuiltBytes, 'swap', 180);
+    expect(multisigService.createRebasedCustomProposal).toHaveBeenCalledWith(rebuiltBytes, 'swap', 180, {
+      shortfallTarget: { faucetId: '0xoffer', amount: 1000n }
+    });
     expect(multisigService.createCustomProposal).not.toHaveBeenCalled();
     expect(txStore.find(row => row.id === txId)?.requestBytes).toBe(rebasedBytes);
     expect(multisigService.signAndCreateTransactionRequest).toHaveBeenCalledWith('swap-proposal', rebasedBytes);
@@ -3605,7 +3609,9 @@ describe('generateTransaction - Guardian routing', () => {
     // made from are what get persisted and replayed for signing. Those two must match: the
     // commitment carries a fresh salt and `prepareCustomExecution` re-derives it from whatever
     // bytes it is given, so a mismatch is rejected at execution.
-    expect(multisigService.createRebasedCustomProposal).toHaveBeenCalledWith(existingBytes, 'swap', 180);
+    expect(multisigService.createRebasedCustomProposal).toHaveBeenCalledWith(existingBytes, 'swap', 180, {
+      shortfallTarget: { faucetId: 'offered-faucet', amount: 1000n }
+    });
     expect(multisigService.createCustomProposal).not.toHaveBeenCalled();
     expect(txStore.find(row => row.id === txId)?.requestBytes).toBe(rebasedBytes);
     expect(multisigService.signAndCreateTransactionRequest).toHaveBeenCalledWith('swap-proposal', rebasedBytes);
@@ -4213,7 +4219,8 @@ describe('generateTransaction - Guardian routing', () => {
       expect(multisigService.createRebasedCustomProposal).toHaveBeenLastCalledWith(
         requestBytes,
         'agglayer_bridged_send',
-        180
+        180,
+        { shortfallTarget: { faucetId: 'faucet', amount: 1000n } }
       );
       expect(txStore.find(row => row.id === txId)?.status).toBe(ITransactionStatus.Completed);
     } finally {
@@ -4325,7 +4332,9 @@ describe('generateTransaction - Guardian routing', () => {
     );
 
     expect(mockBuildSendTransactionRequest).not.toHaveBeenCalled();
-    expect(multisigService.createRebasedCustomProposal).toHaveBeenCalledWith(requestBytes, 'earn_deposit', undefined);
+    expect(multisigService.createRebasedCustomProposal).toHaveBeenCalledWith(requestBytes, 'earn_deposit', undefined, {
+      shortfallTarget: { faucetId: 'faucet', amount: 1000n }
+    });
     expect(multisigService.createCustomProposal).not.toHaveBeenCalled();
     expect(multisigService.createSendProposal).not.toHaveBeenCalled();
     expect(multisigService.signAndCreateTransactionRequest).toHaveBeenCalledWith('earn-proposal', rebasedBytes);
@@ -4443,7 +4452,9 @@ describe('generateTransaction - Guardian routing', () => {
     // is built), and signing replays the rebased bytes the proposal was made from.
     expect(mockCreateWasmWebClient).not.toHaveBeenCalled();
     expect(mockBuildSendTransactionRequest).not.toHaveBeenCalled();
-    expect(multisigService.createRebasedCustomProposal).toHaveBeenCalledWith(requestBytes, 'earn_deposit', undefined);
+    expect(multisigService.createRebasedCustomProposal).toHaveBeenCalledWith(requestBytes, 'earn_deposit', undefined, {
+      shortfallTarget: { faucetId: 'faucet', amount: 1000n }
+    });
     expect(multisigService.createCustomProposal).not.toHaveBeenCalled();
     expect(multisigService.signAndCreateTransactionRequest).toHaveBeenCalledWith('earn-retry-proposal', rebasedBytes);
     expect(txStore.find(row => row.id === txId)?.requestBytes).toBe(rebasedBytes);
@@ -4556,7 +4567,9 @@ describe('generateTransaction - Guardian routing', () => {
 
     expect(mockAssertMidenNameRegistrationLive).toHaveBeenCalledWith(transaction);
     expect(multisigService.createCustomProposal).not.toHaveBeenCalled();
-    expect(multisigService.createRebasedCustomProposal).toHaveBeenCalledWith(requestBytes, 'register_name', undefined);
+    expect(multisigService.createRebasedCustomProposal).toHaveBeenCalledWith(requestBytes, 'register_name', undefined, {
+      shortfallTarget: { faucetId: 'miden', amount: 20_000_000n }
+    });
     expect(multisigService.signAndCreateTransactionRequest).toHaveBeenCalledWith('register-proposal', rebasedBytes);
     const completed = txStore.find(row => row.id === txId);
     expect(completed?.error).toBeUndefined();
@@ -4663,7 +4676,9 @@ describe('generateTransaction - Guardian routing', () => {
       const row = txStore.find(r => r.id === txId) as Record<string, unknown>;
       expectBusyRequeue(row, { cooldownSec: 15, streak: 1 });
       expect(row.requestBytes).toBe(seeded);
-      expect(multisigService.createRebasedCustomProposal).toHaveBeenCalledWith(seeded, 'earn_deposit', undefined);
+      expect(multisigService.createRebasedCustomProposal).toHaveBeenCalledWith(seeded, 'earn_deposit', undefined, {
+        shortfallTarget: { faucetId: 'faucet', amount: 1000n }
+      });
       expect(multisigService.createRebasedCustomProposal).toHaveBeenCalledTimes(1);
       expect(mockBuildSendTransactionRequest).not.toHaveBeenCalled();
       expect(multisigService.signAndCreateTransactionRequest).not.toHaveBeenCalled();
@@ -5568,7 +5583,8 @@ describe('generateTransaction - Guardian routing', () => {
     expect(multisigService.createRebasedCustomProposal).toHaveBeenCalledWith(
       requestBytes,
       'agglayer_bridged_send',
-      180
+      180,
+      { shortfallTarget: { faucetId: 'faucet', amount: 1000n } }
     );
     expect(multisigService.createCustomProposal).not.toHaveBeenCalled();
     expect(multisigService.signAndCreateTransactionRequest).toHaveBeenCalledWith(
@@ -5647,13 +5663,15 @@ describe('generateTransaction - Guardian routing', () => {
         1,
         requestBytes,
         'agglayer_bridged_send',
-        180
+        180,
+        { shortfallTarget: { faucetId: 'faucet', amount: 1000n } }
       );
       expect(multisigService.createRebasedCustomProposal).toHaveBeenNthCalledWith(
         2,
         requestBytes,
         'agglayer_bridged_send',
-        180
+        180,
+        { shortfallTarget: { faucetId: 'faucet', amount: 1000n } }
       );
       expect(multisigService.createCustomProposal).not.toHaveBeenCalled();
       expect(multisigService.signAndCreateTransactionRequest).toHaveBeenCalledWith(
@@ -5792,7 +5810,9 @@ describe('generateTransaction - Guardian routing', () => {
     // rebased bytes are what signing replays and what the row keeps.
     expect(mockCreateWasmWebClient).not.toHaveBeenCalled();
     expect(mockBuildSendTransactionRequest).not.toHaveBeenCalled();
-    expect(multisigService.createRebasedCustomProposal).toHaveBeenCalledWith(requestBytes, 'recallable_send', 180);
+    expect(multisigService.createRebasedCustomProposal).toHaveBeenCalledWith(requestBytes, 'recallable_send', 180, {
+      shortfallTarget: { faucetId: 'faucet', amount: 1000n }
+    });
     expect(multisigService.createCustomProposal).not.toHaveBeenCalled();
     expect(multisigService.signAndCreateTransactionRequest).toHaveBeenCalledWith('retry-proposal', rebasedBytes);
     expect(txStore.find(row => row.id === txId)?.requestBytes).toBe(rebasedBytes);
@@ -23972,7 +23992,8 @@ describe('Guardian proposal effect check', () => {
       expect(service.createRebasedCustomProposal).toHaveBeenCalledWith(
         new Uint8Array([91, 92, 93]),
         'bridged_send',
-        180
+        180,
+        { shortfallTarget: { faucetId: 'faucet', amount: 1000n } }
       );
       expect(service.signAndCreateTransactionRequest).toHaveBeenCalledWith('prop-bridge-18', rebasedBytes);
       expect(service.abandonCandidate).not.toHaveBeenCalled();
@@ -24123,6 +24144,303 @@ describe('Guardian proposal effect check', () => {
       expect(service.signAndCreateTransactionRequest).toHaveBeenCalledWith('prop-register-24', rebasedBytes);
       expect(service.abandonCandidate).not.toHaveBeenCalled();
       expect(row.status).toBe(ITransactionStatus.Completed);
+    });
+  });
+
+  describe('vault shortfall enrichment before cancel', () => {
+    it('classifies hasPendingSend, consumeNoteCount, balance_unknown fallback, and plain-claim fee_asset guards', async () => {
+      const { enrichVaultShortfallBeforeCancel } = jest.requireActual('./index') as typeof import('./index');
+      const { annotateVaultShortfall, snapshotVaultShortfall } = jest.requireActual(
+        'lib/telemetry/vault-shortfall-diagnostics'
+      ) as typeof import('lib/telemetry/vault-shortfall-diagnostics');
+      const nativeAsset = jest.requireMock('lib/miden-chain/native-asset') as {
+        getNativeAssetIdSync: jest.Mock;
+        getVerificationBaseFeeSync: jest.Mock;
+      };
+      const prevNative = nativeAsset.getNativeAssetIdSync.getMockImplementation();
+      const prevFee = nativeAsset.getVerificationBaseFeeSync.getMockImplementation();
+      nativeAsset.getNativeAssetIdSync.mockReturnValue('mtst1native');
+      nativeAsset.getVerificationBaseFeeSync.mockReturnValue(100);
+      try {
+        // 1. Plain non-native consume with below_fee_reserve rewrites stale_or_unknown -> fee_asset;
+        //    queued register-name counts as hasPendingSend = 'yes'.
+        txStore.push({
+          id: 'pending-reg',
+          accountId: 'acct-enrich',
+          type: 'register-name',
+          status: ITransactionStatus.Queued
+        });
+        const plainConsume = {
+          id: 'plain-consume',
+          accountId: 'acct-enrich',
+          type: 'consume',
+          noteId: 'n1',
+          noteIds: ['n1'],
+          consumedNotes: [
+            {
+              id: 'n1',
+              senderAddress: 's',
+              faucetId: 'mtst1token',
+              amount: 5n,
+              carriesMoreAssets: false,
+              feeAssets: [{ faucetId: 'mtst1token', amount: 5n }]
+            }
+          ]
+        };
+        const plainErr = new Error('assertion failed with error code: 644413868907058392');
+        annotateVaultShortfall(plainErr, {
+          vaultShortfallKind: 'stale_or_unknown',
+          vaultBalanceState: 'below_fee_reserve',
+          hasPendingSend: 'unavailable',
+          consumeNoteCount: 'unavailable'
+        });
+        await enrichVaultShortfallBeforeCancel(plainConsume as never, plainErr);
+        expect(snapshotVaultShortfall(plainErr)).toEqual({
+          vaultShortfallKind: 'fee_asset',
+          vaultBalanceState: 'below_fee_reserve',
+          hasPendingSend: 'yes',
+          consumeNoteCount: 'one'
+        });
+
+        // 2. Queued gcPurchase consume row counts as hasPendingSend = 'yes' and is never rewritten to fee_asset.
+        txStore.length = 0;
+        const gcRow = {
+          id: 'gc-consume',
+          accountId: 'acct-enrich',
+          type: 'consume',
+          noteId: 'sale-1',
+          noteIds: ['sale-1'],
+          status: ITransactionStatus.Queued,
+          extraInputs: {
+            gcPurchase: {
+              saleNoteId: 'sale-1',
+              sellerAccountId: 'seller',
+              payFaucetId: 'mtst1usdcx',
+              fillAmount: '50',
+              gcFaucetId: 'mtst1gc',
+              expectedAmount: '100'
+            }
+          },
+          consumedNotes: [
+            {
+              id: 'sale-1',
+              senderAddress: 'seller',
+              faucetId: 'mtst1gc',
+              amount: 100n,
+              carriesMoreAssets: false
+            }
+          ]
+        };
+        txStore.push(gcRow);
+        const gcErr = new Error('assertion failed with error code: 644413868907058392');
+        annotateVaultShortfall(gcErr, {
+          vaultShortfallKind: 'stale_or_unknown',
+          vaultBalanceState: 'below_fee_reserve',
+          hasPendingSend: 'unavailable',
+          consumeNoteCount: 'unavailable'
+        });
+        await enrichVaultShortfallBeforeCancel(gcRow as never, gcErr);
+        expect(snapshotVaultShortfall(gcErr)).toEqual({
+          vaultShortfallKind: 'stale_or_unknown',
+          vaultBalanceState: 'below_fee_reserve',
+          hasPendingSend: 'no',
+          consumeNoteCount: 'not_applicable'
+        });
+
+        // Outgoing gcPurchase split_slot keeps consumeNoteCount: 'not_applicable' instead of being wiped.
+        const gcSplitErr = new Error('assertion failed with error code: 644413868907058392');
+        annotateVaultShortfall(gcSplitErr, {
+          vaultShortfallKind: 'split_slot',
+          vaultBalanceState: 'sufficient_reserve',
+          hasPendingSend: 'unavailable',
+          consumeNoteCount: 'not_applicable'
+        });
+        await enrichVaultShortfallBeforeCancel(gcRow as never, gcSplitErr);
+        expect(snapshotVaultShortfall(gcSplitErr)).toEqual({
+          vaultShortfallKind: 'split_slot',
+          vaultBalanceState: 'sufficient_reserve',
+          hasPendingSend: 'no',
+          consumeNoteCount: 'not_applicable'
+        });
+        const otherErr = new Error('assertion failed with error code: 644413868907058392');
+        await enrichVaultShortfallBeforeCancel(
+          { id: 'other-tx', accountId: 'acct-enrich', type: 'send' } as never,
+          otherErr
+        );
+        expect(snapshotVaultShortfall(otherErr)).toEqual({
+          vaultShortfallKind: 'unavailable',
+          vaultBalanceState: 'unavailable',
+          hasPendingSend: 'yes',
+          consumeNoteCount: 'not_applicable'
+        });
+
+        // 3. Empty feeAssets: [] stays stale_or_unknown (no vacuous every()/some() promotion).
+        const emptyAssetsRow = {
+          id: 'empty-assets',
+          accountId: 'acct-enrich',
+          type: 'consume',
+          noteId: 'n1',
+          noteIds: ['n1', 'n2'],
+          consumedNotes: [
+            {
+              id: 'n1',
+              senderAddress: 's',
+              faucetId: 'mtst1token',
+              carriesMoreAssets: false,
+              feeAssets: []
+            },
+            {
+              id: 'n2',
+              senderAddress: 's',
+              faucetId: 'mtst1token',
+              carriesMoreAssets: false,
+              feeAssets: []
+            }
+          ]
+        };
+        const emptyErr = new Error('assertion failed with error code: 644413868907058392');
+        annotateVaultShortfall(emptyErr, {
+          vaultShortfallKind: 'stale_or_unknown',
+          vaultBalanceState: 'no_native_slot',
+          hasPendingSend: 'unavailable',
+          consumeNoteCount: 'unavailable'
+        });
+        await enrichVaultShortfallBeforeCancel(emptyAssetsRow as never, emptyErr);
+        expect(snapshotVaultShortfall(emptyErr)).toEqual({
+          vaultShortfallKind: 'stale_or_unknown',
+          vaultBalanceState: 'no_native_slot',
+          hasPendingSend: 'yes',
+          consumeNoteCount: 'multiple'
+        });
+
+        // 4. balance_unknown fallback preserves feeBalanceUnknownReason when vault observation is unavailable;
+        //    dapp entryPoint stays stale_or_unknown.
+        const unknownErr = new Error('assertion failed with error code: 644413868907058392');
+        await enrichVaultShortfallBeforeCancel(
+          {
+            id: 'unknown-consume',
+            accountId: 'acct-enrich',
+            type: 'consume',
+            noteId: 'n1',
+            noteIds: ['n1'],
+            feeAdmission: 'balance_unknown',
+            feeBalanceUnknownReason: 'sync_fused'
+          } as never,
+          unknownErr
+        );
+        expect(snapshotVaultShortfall(unknownErr)).toEqual({
+          vaultShortfallKind: 'unavailable',
+          vaultBalanceState: 'sync_fused',
+          hasPendingSend: 'yes',
+          consumeNoteCount: 'one'
+        });
+
+        const dappErr = new Error('assertion failed with error code: 644413868907058392');
+        annotateVaultShortfall(dappErr, {
+          vaultShortfallKind: 'stale_or_unknown',
+          vaultBalanceState: 'below_fee_reserve',
+          hasPendingSend: 'unavailable',
+          consumeNoteCount: 'unavailable'
+        });
+        await enrichVaultShortfallBeforeCancel(
+          {
+            id: 'dapp-consume',
+            accountId: 'acct-enrich',
+            type: 'consume',
+            consumeEntryPoint: 'dapp',
+            noteId: 'n1',
+            noteIds: ['n1'],
+            consumedNotes: [
+              {
+                id: 'n1',
+                senderAddress: 's',
+                faucetId: 'mtst1token',
+                amount: 5n,
+                carriesMoreAssets: false,
+                feeAssets: [{ faucetId: 'mtst1token', amount: 5n }]
+              }
+            ]
+          } as never,
+          dappErr
+        );
+        expect(snapshotVaultShortfall(dappErr)?.vaultShortfallKind).toBe('stale_or_unknown');
+
+        // 5. Legacy dApp provenance (initiatingDappOrigin without consumeEntryPoint), dappOrigins, rotationFunding,
+        //    midenNameClaim, and mixed [nonNative, empty feeAssets] batches all stay stale_or_unknown.
+        const nonPlainNotes = [
+          {
+            id: 'n1',
+            senderAddress: 's',
+            faucetId: 'mtst1token',
+            amount: 5n,
+            carriesMoreAssets: false,
+            feeAssets: [{ faucetId: 'mtst1token', amount: 5n }]
+          }
+        ];
+        const stayUnknownRows = [
+          {
+            id: 'legacy-dapp',
+            accountId: 'acct-enrich',
+            type: 'consume',
+            initiatingDappOrigin: 'https://dapp.example',
+            noteId: 'n1',
+            noteIds: ['n1'],
+            consumedNotes: nonPlainNotes
+          },
+          {
+            id: 'dapp-origins',
+            accountId: 'acct-enrich',
+            type: 'consume',
+            dappOrigins: ['https://dapp.example'],
+            noteId: 'n1',
+            noteIds: ['n1'],
+            consumedNotes: nonPlainNotes
+          },
+          {
+            id: 'rot-fund',
+            accountId: 'acct-enrich',
+            type: 'consume',
+            rotationFunding: true,
+            noteId: 'n1',
+            noteIds: ['n1'],
+            consumedNotes: nonPlainNotes
+          },
+          {
+            id: 'name-claim',
+            accountId: 'acct-enrich',
+            type: 'consume',
+            noteId: 'n1',
+            noteIds: ['n1'],
+            extraInputs: { midenNameClaim: { name: 'alice' } },
+            consumedNotes: nonPlainNotes
+          },
+          {
+            id: 'mixed-empty',
+            accountId: 'acct-enrich',
+            type: 'consume',
+            noteId: 'n1',
+            noteIds: ['n1', 'n2'],
+            consumedNotes: [
+              ...nonPlainNotes,
+              { id: 'n2', senderAddress: 's', faucetId: 'mtst1token', carriesMoreAssets: false, feeAssets: [] }
+            ]
+          }
+        ];
+        for (const row of stayUnknownRows) {
+          const err = new Error('assertion failed with error code: 644413868907058392');
+          annotateVaultShortfall(err, {
+            vaultShortfallKind: 'stale_or_unknown',
+            vaultBalanceState: 'below_fee_reserve',
+            hasPendingSend: 'unavailable',
+            consumeNoteCount: 'unavailable'
+          });
+          await enrichVaultShortfallBeforeCancel(row as never, err);
+          expect(snapshotVaultShortfall(err)?.vaultShortfallKind).toBe('stale_or_unknown');
+        }
+      } finally {
+        if (prevNative) nativeAsset.getNativeAssetIdSync.mockImplementation(prevNative);
+        if (prevFee) nativeAsset.getVerificationBaseFeeSync.mockImplementation(prevFee);
+      }
     });
   });
 });

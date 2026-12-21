@@ -975,6 +975,9 @@ const queueConsumeRows = async (
       }
       const row = newRow(rowNotes);
       row.feeAdmission = decision?.admission;
+      if (decision?.admission === 'balance_unknown') {
+        row.feeBalanceUnknownReason = context.balanceUnknownReason ?? 'unavailable';
+      }
       if (canSign && !canSign()) throw new ClaimInsertRefusedError();
       const admitted =
         outgoing === undefined

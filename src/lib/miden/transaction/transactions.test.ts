@@ -2534,6 +2534,7 @@ describe('Transaction resilience: network outage recovery (isolated)', () => {
         syncState: mockSyncState,
         newTransaction: mockNewTransaction
       })),
+      getCurrentWasmLockHold: () => null,
       withWasmClientLock: jest.fn((cb: () => any) => cb()),
       withHoldSigner: (_hold: unknown, _signer: unknown, run: () => Promise<unknown>) => run()
     }));

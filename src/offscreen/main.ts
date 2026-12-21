@@ -48,6 +48,7 @@ import {
   type ConnectivityCategory
 } from 'lib/miden/activity/connectivity-state';
 import {
+  isVaultShortfallOffscreenMethod,
   OFFSCREEN_CALL,
   OFFSCREEN_CONNECTIVITY_EVENT,
   OFFSCREEN_OP_STARTED,
@@ -64,6 +65,7 @@ import {
   decodeArg,
   errorNameOf,
   type OffscreenCallRequest,
+  type OffscreenFeeConfig,
   type OffscreenSendDto,
   type OffscreenConnectivityEvent,
   type OffscreenOpStarted,
@@ -115,17 +117,18 @@ import { classifyPreflightSyncError } from 'lib/miden/sdk/preflight-sync-error';
 import { reducePswapLineage } from 'lib/miden/sdk/pswap-lineage';
 import { isPswapReadUnsettledError, readChainTip } from 'lib/miden/sdk/pswap-order-note';
 import {
-  ApplyAfterSubmitError,
   extractLanded,
   extractSdkErrorCode,
   hasErrorBeforeSubmit,
   markErrorBeforeSubmit,
   SubmitCrossingUnrecordedError,
-  type LandedTransaction
+  type LandedTransaction,
+  ApplyAfterSubmitError
 } from 'lib/miden/sdk/sdk-error-code';
 import { readSubmitEvidence } from 'lib/miden/sdk/submit-evidence';
 import { syncAndRecordFeeFaucet } from 'lib/miden/sdk/sync-and-record-fee-faucet';
 import { observeTransactionExecutionRequest } from 'lib/miden/sdk/transaction-execution-diagnostics';
+import { observeVaultShortfallInHold } from 'lib/miden/sdk/vault-shortfall-observer';
 import {
   poisonReasonOf,
   WASM_LOCK_SYNC_WATCHDOG_MS,
@@ -135,13 +138,15 @@ import {
 import { assertSwapFeeContextMatches, readSwapFeeContext, type SwapFeeContext } from 'lib/miden/swap/balance';
 import {
   adoptEndpointState,
+  getEffectiveFeeFaucetId,
   getEffectiveRpcUrl,
   sameEndpointState,
   type EndpointState
 } from 'lib/miden-chain/effective-endpoints';
-import { setNativeAssetPublisher } from 'lib/miden-chain/native-asset';
+import { cacheScope, setNativeAssetPublisher } from 'lib/miden-chain/native-asset';
 import { withRpcTimeout } from 'lib/miden-chain/rpc-timeout';
 import { assertOneClickDeadline } from 'lib/one-click/deadline';
+import { safeOwnDiagnosticData } from 'lib/telemetry/closed-root-diagnostics';
 import { snapshotProofFreshnessUnknown, snapshotStaleProof } from 'lib/telemetry/proof-freshness-diagnostics';
 import { snapshotPurchaseBuild } from 'lib/telemetry/purchase-build-diagnostics';
 import { reportProve, setOperationTransport } from 'lib/telemetry/report-operation';
@@ -150,6 +155,11 @@ import {
   snapshotTransactionExecution,
   unobservedTransactionExecution
 } from 'lib/telemetry/transaction-execution-diagnostics';
+import {
+  isVaultShortfallErrorValue,
+  snapshotVaultShortfall,
+  type VaultShortfallNoteCount
+} from 'lib/telemetry/vault-shortfall-diagnostics';
 
 import { ProveWorkerClient } from './prove-worker-client';
 import { proveThreadCount } from './prove-worker-protocol';
@@ -632,6 +642,11 @@ type DispatchContext = {
   readonly hold: WasmLockHold;
   /** Whether the service worker registered a submit gate for the op; see `leafStageStamp`. */
   readonly submitGated: boolean;
+  /** Optional fee-config snapshot sent by the SW for vault-shortfall classification in this storage-less realm. */
+  readonly feeConfig?: OffscreenFeeConfig;
+  /** Endpoint scope and fee-faucet override captured alongside the client inside the lock. */
+  readonly feeScope?: string;
+  readonly feeFaucetId?: string | null;
   /** Set by `handleCall` when the dispatch settles; see `postStageEvent`. */
   settled: boolean;
   /** Set by `handleCall` catch before `sendResponse` so abandoned dispatches cannot open or retract gates after reply. */
@@ -690,6 +705,65 @@ function serializeLandedResult(context: DispatchContext, result: { serialize(): 
     }
     throw new ApplyAfterSubmitError(error, { applied: true });
   }
+}
+
+const MAX_PLAUSIBLE_BASE_FEE = 1e7;
+
+function validateOffscreenFeeConfig(value: unknown): OffscreenFeeConfig | undefined {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined;
+  const proto = Object.getPrototypeOf(value);
+  if (proto !== Object.prototype && proto !== null) return undefined;
+  const scope = safeOwnDiagnosticData(value, 'scope');
+  const feeFaucetId = safeOwnDiagnosticData(value, 'feeFaucetId');
+  const nativeAssetId = safeOwnDiagnosticData(value, 'nativeAssetId');
+  const verificationBaseFee = safeOwnDiagnosticData(value, 'verificationBaseFee');
+  const validScope = typeof scope === 'string' && scope.length > 0;
+  const validFeeFaucet = feeFaucetId === null || (typeof feeFaucetId === 'string' && feeFaucetId.length > 0);
+  const validNative = nativeAssetId === null || (typeof nativeAssetId === 'string' && nativeAssetId.length > 0);
+  const validBaseFee =
+    verificationBaseFee === null ||
+    (typeof verificationBaseFee === 'number' &&
+      Number.isFinite(verificationBaseFee) &&
+      verificationBaseFee >= 0 &&
+      verificationBaseFee <= MAX_PLAUSIBLE_BASE_FEE);
+  if (!validScope || !validFeeFaucet || !validNative || !validBaseFee) return undefined;
+  return { scope, feeFaucetId, nativeAssetId, verificationBaseFee };
+}
+
+async function observeOffscreenVaultShortfall(
+  error: unknown,
+  context: DispatchContext,
+  client: MidenClientInterface,
+  accountId: string,
+  options?: {
+    outgoing?: { faucetId: string; amount: bigint };
+    nativeAssetId?: string | null;
+    verificationBaseFee?: number | null;
+    consumeNoteCount?: VaultShortfallNoteCount;
+  }
+): Promise<void> {
+  const hasExplicitPair = options?.nativeAssetId !== undefined || options?.verificationBaseFee !== undefined;
+  const feeConfig = context.feeConfig;
+  const matchesClient =
+    feeConfig !== undefined &&
+    feeConfig.scope === context.feeScope &&
+    feeConfig.feeFaucetId === (context.feeFaucetId ?? null);
+  await observeVaultShortfallInHold({
+    error,
+    hold: context.hold,
+    readAccount: () => client.client.accounts.get(accountId),
+    ...options,
+    nativeAssetId: hasExplicitPair
+      ? (options?.nativeAssetId ?? null)
+      : matchesClient
+        ? feeConfig.nativeAssetId
+        : undefined,
+    verificationBaseFee: hasExplicitPair
+      ? (options?.verificationBaseFee ?? null)
+      : matchesClient
+        ? feeConfig.verificationBaseFee
+        : undefined
+  });
 }
 
 const DISPATCH: Record<string, DispatchFn> = {
@@ -1051,7 +1125,16 @@ const DISPATCH: Record<string, DispatchFn> = {
       delegateTransaction?: boolean;
     }
   ) => {
-    const result = await client.consumeNoteId(dto as unknown as ConsumeTransaction, leafStageStamp(context));
+    let result;
+    try {
+      result = await client.consumeNoteId(dto as unknown as ConsumeTransaction, leafStageStamp(context));
+    } catch (error) {
+      const count = dto.noteIds?.length > 0 ? dto.noteIds.length : dto.noteId ? 1 : 0;
+      await observeOffscreenVaultShortfall(error, context, client, dto.accountId, {
+        consumeNoteCount: count === 1 ? 'one' : count > 1 ? 'multiple' : 'unavailable'
+      });
+      throw error;
+    }
     // Deliberately NO hold re-check before the serialize (#788): `consumeNoteId`
     // has submitted (and applied) by the time it returns, on either leg, so the
     // consume may already be broadcast. Completing beats aborting past
@@ -1080,7 +1163,16 @@ const DISPATCH: Record<string, DispatchFn> = {
     // drives execute → prove → submit as distinct stages and invokes `onStage` on
     // every prover branch - delegated, the prove worker (#945), and the SW's
     // offscreen-prover one - so the stamps do not depend on which branch runs here.
-    const result = await client.sendTransaction(tx, leafStageStamp(context));
+    let result;
+    try {
+      result = await client.sendTransaction(tx, leafStageStamp(context));
+    } catch (error) {
+      await observeOffscreenVaultShortfall(error, context, client, tx.accountId, {
+        outgoing: { faucetId: tx.faucetId, amount: tx.amount },
+        consumeNoteCount: 'not_applicable'
+      });
+      throw error;
+    }
     // Deliberately NO hold re-check before the serialize (#788): the staged
     // pipeline inside `sendTransaction` has submitted (and applied) by the time
     // it returns, so the send may be broadcast — completing beats aborting.
@@ -1117,7 +1209,19 @@ const DISPATCH: Record<string, DispatchFn> = {
           }
         }) as unknown as SwapTransaction
     );
-    const result = await client.swapTransaction(tx, leafStageStamp(context), feeContext);
+    let result;
+    try {
+      result = await client.swapTransaction(tx, leafStageStamp(context), feeContext);
+    } catch (error) {
+      const baseFee = Number(feeContext.baseFee);
+      await observeOffscreenVaultShortfall(error, context, client, tx.accountId, {
+        outgoing: { faucetId: tx.faucetId, amount: tx.amount },
+        nativeAssetId: feeContext.nativeAssetId,
+        verificationBaseFee: Number.isSafeInteger(baseFee) ? baseFee : null,
+        consumeNoteCount: 'not_applicable'
+      });
+      throw error;
+    }
     // Deliberately NO hold re-check (#788): `swapTransaction` has submitted (and
     // applied) by the time it returns, through its staged submit (in this realm, or
     // `submitProven` for a worker proof), so the PSWAP note may already be on the
@@ -1137,12 +1241,20 @@ const DISPATCH: Record<string, DispatchFn> = {
     delegateTransaction?: boolean,
     submitGateRequired = false
   ) => {
-    const result = await client.newTransaction(
-      accountId,
-      requestBytes,
-      delegateTransaction ?? undefined,
-      leafStageStamp(context, submitGateRequired || context.submitGated)
-    );
+    let result;
+    try {
+      result = await client.newTransaction(
+        accountId,
+        requestBytes,
+        delegateTransaction ?? undefined,
+        leafStageStamp(context, submitGateRequired || context.submitGated)
+      );
+    } catch (error) {
+      await observeOffscreenVaultShortfall(error, context, client, accountId, {
+        consumeNoteCount: 'unavailable'
+      });
+      throw error;
+    }
     // Deliberately NO hold re-check (#788): `newTransaction` stages
     // execute → prove → submit internally, but by the time it RETURNS it has
     // submitted and applied — its pre-submit seams live inside
@@ -1413,6 +1525,9 @@ const DISPATCH: Record<string, DispatchFn> = {
       recordProveTiming('guardianPipeline apply returned');
       return serializeLandedResult(context, attempt.txResult);
     } catch (error) {
+      await observeOffscreenVaultShortfall(error, context, client, args[0], {
+        consumeNoteCount: 'unavailable'
+      });
       annotateTransactionExecution(error, execution);
       throw error;
     }
@@ -1801,6 +1916,8 @@ async function handleCall(msg: OffscreenCallRequest, sendResponse: (r?: unknown)
       // ambient op_id below: what matters is the state at EXECUTION start.
       recordProveTiming(`call '${msg.method}' won WASM mutex; getting client`);
       const client = await stepBeforeSubmit(getOrCreateClient);
+      const clientFeeScope = cacheScope();
+      const clientFeeFaucetId = getEffectiveFeeFaucetId() ?? null;
       // The client build is a parking await inside the hold — its eager genesis fetch
       // goes to the very node a `syncState` dispatch is now bounded against (above),
       // so an eviction here is reachable rather than theoretical. An eviction abandons
@@ -1844,6 +1961,11 @@ async function handleCall(msg: OffscreenCallRequest, sendResponse: (r?: unknown)
         op_id: msg.op_id,
         hold,
         submitGated: msg.submitGated === true,
+        feeConfig: isVaultShortfallOffscreenMethod(msg.method)
+          ? validateOffscreenFeeConfig(safeOwnDiagnosticData(msg, 'feeConfig'))
+          : undefined,
+        feeScope: clientFeeScope,
+        feeFaucetId: clientFeeFaucetId,
         settled: false
       };
       activeContext = context;
@@ -1966,6 +2088,10 @@ async function handleCall(msg: OffscreenCallRequest, sendResponse: (r?: unknown)
           : undefined,
       errorStaleProof:
         msg?.method === 'guardianPipeline' && errorName === 'StaleProofError' ? snapshotStaleProof(err) : undefined,
+      errorVaultShortfall:
+        isVaultShortfallOffscreenMethod(msg?.method) && isVaultShortfallErrorValue(err)
+          ? snapshotVaultShortfall(err)
+          : undefined,
       errorPreflightSyncErrorClass: msg?.method === 'syncState' ? classifyPreflightSyncError(err) : undefined,
       errorTransactionExecution: snapshotTransactionExecution(err),
       // The error CLASS, for the classifications that key off it rather than off

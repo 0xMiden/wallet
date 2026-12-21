@@ -1,4 +1,5 @@
 import { ownDiagnosticData } from 'lib/telemetry/closed-root-diagnostics';
+import { isVaultShortfallMessage } from 'lib/telemetry/vault-shortfall-diagnostics';
 
 export const PROPOSAL_CREATE_FAMILIES = [
   'consume_note_missing',
@@ -12,6 +13,7 @@ export const PROPOSAL_CREATE_FAMILIES = [
   'sdk_auth_header_read',
   'sdk_protocol_config_read',
   'sdk_request_build',
+  'vault_shortfall',
   'unmatched',
   'unreadable'
 ] as const;
@@ -38,9 +40,10 @@ export function classifyProposalCreateRejection(error: unknown): ProposalCreateF
     const family = typed.find(([expectedName, expectedCode]) => name === expectedName && code === expectedCode)?.[2];
     if (family) return family;
     const message = ownDiagnosticData(error, 'message');
-    return typeof message === 'string'
-      ? (prefixes.find(([prefix]) => message.startsWith(prefix))?.[1] ?? 'unmatched')
-      : 'unmatched';
+    if (typeof message !== 'string') return 'unmatched';
+    const matched = prefixes.find(([prefix]) => message.startsWith(prefix))?.[1];
+    if (matched) return matched;
+    return isVaultShortfallMessage(message) ? 'vault_shortfall' : 'unmatched';
   } catch {
     return 'unreadable';
   }

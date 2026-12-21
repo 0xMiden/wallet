@@ -24,6 +24,7 @@ import {
 import { annotateProofFreshnessUnknown, annotateStaleProof } from './proof-freshness-diagnostics';
 import { annotatePurchaseBuild, snapshotPurchaseBuild } from './purchase-build-diagnostics';
 import { USER_ERROR_SURFACES } from './user-visible-error';
+import { annotateVaultShortfall } from './vault-shortfall-diagnostics';
 
 describe('source-bound crash diagnostics', () => {
   it.each(['landed-local', 'landed-external', 'invalid', 'processing', 'not-landed', 'unknown'])(
@@ -1342,5 +1343,29 @@ it('keeps proof-freshness diagnostics on the root error only and ignores forged 
     recentStateConflict: 'same_note',
     preflightSyncErrorClass: 'network'
   });
+  expect(snapshotCrashDiagnostics(forged)).toEqual({});
+});
+
+it('keeps vault-shortfall diagnostics root-only, clears on completionStep, and ignores forged annotateCrash fields', () => {
+  const shortfall = new Error('assertion failed with error code: 644413868907058392');
+  const diag = {
+    vaultShortfallKind: 'send_asset',
+    vaultBalanceState: 'sufficient_reserve',
+    hasPendingSend: 'yes',
+    consumeNoteCount: 'not_applicable'
+  } as const;
+  annotateVaultShortfall(shortfall, diag);
+  expect(snapshotCrashDiagnostics(shortfall)).toEqual(diag);
+  expect(snapshotCrashDiagnostics(new Error('wrapper 644413868907058392', { cause: shortfall }))).not.toHaveProperty(
+    'vaultShortfallKind'
+  );
+
+  const completed = new Error('assertion failed with error code: 644413868907058392');
+  annotateVaultShortfall(completed, diag);
+  annotateCrash(completed, { completionStep: 'result_read' });
+  expect(snapshotCrashDiagnostics(completed)).toEqual({ completionStep: 'result_read' });
+
+  const forged = new Error('assertion failed with error code: 644413868907058392');
+  annotateCrash(forged, diag);
   expect(snapshotCrashDiagnostics(forged)).toEqual({});
 });
