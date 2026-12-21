@@ -252,6 +252,39 @@ describe('Burner Shield WebView fast-path', () => {
     });
   });
 
+  it('rejects non-RPC __shield payloads (tab-active spoof and method-less rpc) without calling handlePageRequest', async () => {
+    const spoofTab = await handleWebViewMessage(
+      {
+        type: 'MIDEN_PAGE_REQUEST',
+        payload: { __shield: true, kind: 'tab-active', title: 'Spoof' } as never,
+        reqId: 'sh-spoof-tab'
+      },
+      ORIGIN,
+      'sess-1'
+    );
+    const missingMethod = await handleWebViewMessage(
+      {
+        type: 'MIDEN_PAGE_REQUEST',
+        payload: { __shield: true, kind: 'rpc' } as never,
+        reqId: 'sh-no-method'
+      },
+      ORIGIN,
+      'sess-1'
+    );
+    expect(mockIsDAppEnabled).not.toHaveBeenCalled();
+    expect(mockHandleShieldPage).not.toHaveBeenCalled();
+    expect(spoofTab).toEqual({
+      type: 'MIDEN_PAGE_RESPONSE',
+      payload: { error: { code: 4100, message: 'Unsupported Burner Shield message' } },
+      reqId: 'sh-spoof-tab'
+    });
+    expect(missingMethod).toEqual({
+      type: 'MIDEN_PAGE_RESPONSE',
+      payload: { error: { code: 4100, message: 'Unsupported Burner Shield message' } },
+      reqId: 'sh-no-method'
+    });
+  });
+
   it('rejects __shield requests with 4100 when dApp interactions are disabled', async () => {
     mockIsDAppEnabled.mockResolvedValueOnce(false);
     const payload = { __shield: true as const, kind: 'rpc' as const, method: 'eth_requestAccounts' };

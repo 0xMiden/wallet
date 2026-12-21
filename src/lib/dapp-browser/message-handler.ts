@@ -6,7 +6,7 @@ import { MidenDAppRequest } from 'lib/adapter/types';
 import { isDAppEnabled, processDApp } from 'lib/miden/back/actions';
 import { shieldBackRouter } from 'lib/miden/back/shield-router';
 import { isBurnerShieldEnabled } from 'lib/remote-config/values';
-import { isShieldPagePayload } from 'lib/shield/bridge-types';
+import { isShieldPagePayload, isShieldPageRpcPayload } from 'lib/shield/bridge-types';
 
 export interface WebViewMessage {
   type: string;
@@ -66,6 +66,13 @@ export async function handleWebViewMessage(
         return {
           type: 'MIDEN_PAGE_RESPONSE',
           payload: { error: { code: 4100, message: 'Burner Shield is disabled' } },
+          reqId
+        };
+      }
+      if (!isShieldPageRpcPayload(payload)) {
+        return {
+          type: 'MIDEN_PAGE_RESPONSE',
+          payload: { error: { code: 4100, message: 'Unsupported Burner Shield message' } },
           reqId
         };
       }
