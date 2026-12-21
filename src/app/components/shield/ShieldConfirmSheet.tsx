@@ -3,6 +3,7 @@ import React, { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { formatUnits, parseUnits, type Address, type Hex } from 'viem';
 
+import { formatAmountDisplay } from 'lib/i18n/amount-display';
 import type { IShieldBurner } from 'lib/miden/db/types';
 import type { ShieldActions } from 'lib/miden/front/use-shield';
 import type { ShieldPendingConfirmView } from 'lib/shield/bridge-types';
@@ -55,14 +56,17 @@ function formatChangeAmount(
     if (decimals === undefined) {
       return `${prefix}${rawAmount} units`;
     }
-    const formatted = formatUnits(val, decimals);
-    const [intPart = '0', fracPart = ''] = formatted.split('.');
-    if (tokenType !== 'native' && decimals === 6) {
-      return `${prefix}${intPart}.${fracPart.slice(0, 2).padEnd(2, '0')}`;
-    }
-    const maxPrecision = decimals > 6 || tokenType === 'native' ? 6 : 2;
-    const trimmedFrac = fracPart.slice(0, maxPrecision).replace(/0+$/, '');
-    return trimmedFrac ? `${prefix}${intPart}.${trimmedFrac}` : `${prefix}${intPart}`;
+    const isFixedUsdc = tokenType !== 'native' && decimals === 6;
+    const minDigits = isFixedUsdc ? 2 : decimals > 6 || tokenType === 'native' ? 6 : 2;
+    const displayed = formatAmountDisplay(val, {
+      decimals,
+      formatting: 'fixed',
+      rounding: direction === 'out' ? 'up' : 'down',
+      minimumFractionDigits: minDigits,
+      trimTrailingZeros: !isFixedUsdc,
+      grouping: false
+    });
+    return `${prefix}${displayed}`;
   } catch {
     return `${prefix}${rawAmount}`;
   }

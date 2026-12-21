@@ -278,7 +278,8 @@ describe('ShieldConfirmSheet', () => {
     expect((screen.getByTestId('shield-clamp-input-0') as HTMLInputElement).value).toBe(expected);
   });
 
-  it('formats >2^53 asset changes without IEEE-754 rounding', () => {
+  it('formats >2^53 asset changes without IEEE-754 rounding and rounds outgoing debits up', () => {
+    const WETH_TOKEN: Address = '0x4200000000000000000000000000000000000006';
     const confirm: ShieldPendingConfirmView = {
       id: 'sh_cfm_big',
       kind: 'tx',
@@ -300,6 +301,30 @@ describe('ShieldConfirmSheet', () => {
             tokenType: 'erc20',
             tokenSymbol: 'USDC',
             tokenDecimals: 6
+          },
+          {
+            token: USDC_TOKEN,
+            amount: '9999',
+            direction: 'out',
+            tokenType: 'erc20',
+            tokenSymbol: 'USDC',
+            tokenDecimals: 6
+          },
+          {
+            token: USDC_TOKEN,
+            amount: '1999999',
+            direction: 'out',
+            tokenType: 'erc20',
+            tokenSymbol: 'USDC',
+            tokenDecimals: 6
+          },
+          {
+            token: WETH_TOKEN,
+            amount: '999999000000',
+            direction: 'out',
+            tokenType: 'erc20',
+            tokenSymbol: 'WETH',
+            tokenDecimals: 18
           }
         ],
         approvalChanges: []
@@ -308,7 +333,11 @@ describe('ShieldConfirmSheet', () => {
     };
 
     render(<ShieldConfirmSheet confirm={confirm} accountPublicKey="pk-1" actions={actions} />);
-    expect(screen.getByTestId('shield-simulation-diff')).toHaveTextContent('-9007199254740993.12');
+    const diff = screen.getByTestId('shield-simulation-diff');
+    expect(diff).toHaveTextContent('-9007199254740993.13');
+    expect(diff).toHaveTextContent('-0.01');
+    expect(diff).toHaveTextContent('-2.00');
+    expect(diff).toHaveTextContent('-0.000001');
   });
 
   it('matches exact burnerAddress before origin in ShieldConfirmStandalone', async () => {
