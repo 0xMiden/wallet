@@ -6,7 +6,6 @@ import { isWasmClientPoisonedError, poisonReasonOf } from './wasm-client-poison'
 import { errorNameOf, isOperationAbortedError } from '../back/offscreen-codec';
 
 const MAX_CAUSE_LINKS = 64;
-const GRPC_REQUEST_FAILED = /grpc request failed/i;
 
 function safeReason(value: unknown): unknown {
   try {
@@ -81,7 +80,7 @@ export function classifyPreflightSyncError(error: unknown): PreflightSyncIpcErro
       const category = classifyError(message);
       if (category === 'timeout') return 'timeout';
       if (category === 'network') return 'network';
-      if (category === 'rpc' || GRPC_REQUEST_FAILED.test(message)) return 'grpc';
+      if (category === 'rpc') return 'grpc';
       if (category === 'storage') return 'storage';
     }
 
