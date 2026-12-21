@@ -1154,14 +1154,19 @@ describe('closed queue facts without failure text', () => {
       clock.mockRestore();
     }
     expect(captureCrash).toHaveBeenCalledTimes(1);
+    const { message, strings } = capturedFailure();
     const reportable = jest.mocked(captureCrash).mock.calls[0]?.[0];
-    const serialized = JSON.stringify(reportable);
-    expect(serialized).not.toContain(attemptId);
-    expect(serialized).not.toContain(endpoint);
     const { snapshotCrashDiagnostics } = jest.requireActual<typeof import('lib/telemetry/crash-diagnostics')>(
       'lib/telemetry/crash-diagnostics'
     );
-    expect(snapshotCrashDiagnostics(reportable)).toEqual(
+    const diagnostics = snapshotCrashDiagnostics(reportable);
+    const diagnosticsJson = JSON.stringify(diagnostics);
+    for (const secret of [attemptId, endpoint]) {
+      expect(message).not.toContain(secret);
+      expect(strings).not.toContain(secret);
+      expect(diagnosticsJson).not.toContain(secret);
+    }
+    expect(diagnostics).toEqual(
       expect.objectContaining({
         reapStartRelation: 'before_realm_cutoff',
         reapTrigger: 'alarm_heal',
