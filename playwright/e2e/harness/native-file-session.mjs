@@ -193,11 +193,22 @@ export class NativeFileCaptureSession {
   async finish(contextClosed, closeReason) {
     let stats;
     let problem;
+    let saveError;
     let closeError;
     const required = [...this.markers('start'), ...this.markers('end')];
     try {
       // Save what Perfetto already recorded even if the browser could not mark the end.
-      if (this.verified) await this.perfetto.save();
+      if (this.verified) {
+        try {
+          await this.perfetto.save();
+        } catch (error) {
+          if (this.interrupted) {
+            saveError = error instanceof Error ? error.message : String(error);
+          } else {
+            throw error;
+          }
+        }
+      }
       if (!this.verified) {
         throw new Error('Capture startup was never verified');
       }
@@ -252,6 +263,7 @@ export class NativeFileCaptureSession {
       partial: !complete && (hasFinalFile || hasPendingBytes),
       ...(hasPendingBytes ? { partialFile: RELATIVE_PENDING_FILE, pendingBytes } : {}),
       problem,
+      ...(saveError ? { saveError } : {}),
       ...(closeError ? { closeError } : {}),
       stats
     };

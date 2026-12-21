@@ -198,8 +198,6 @@ it('uses the built-in IndexedDB probe when start is called with 2 arguments', as
     const pendingFile = `${file}.pending`;
     await mkdir(join(root, 'browser-0001'));
     await writeFile(pendingFile, 'wallet.capture.run.A.page.start wallet.capture.run.A.worker.start', { mode: 0o600 });
-    const pageEvaluate = jest.fn<void, [(arg?: unknown) => Promise<unknown>, unknown]>();
-    const workerEvaluate = jest.fn<void, [(arg?: unknown) => Promise<unknown>, unknown]>();
     const capture = new NativeFileCaptureSession(
       root,
       'A',
@@ -217,6 +215,14 @@ it('uses the built-in IndexedDB probe when start is called with 2 arguments', as
     const originalIndexedDbDesc = Object.getOwnPropertyDescriptor(globalThis, 'indexedDB');
     const originalPerformanceDesc = Object.getOwnPropertyDescriptor(globalThis, 'performance');
     const closeDb = jest.fn();
+    const createObjectStore = jest.fn();
+    const count = jest.fn();
+    const objectStore = jest.fn(() => ({ count }));
+    const transaction = jest.fn(() => {
+      const tx: Record<string, unknown> = { objectStore };
+      queueMicrotask(() => (tx.oncomplete as (() => void) | undefined)?.());
+      return tx;
+    });
     const deleteDatabase = jest.fn(() => {
       const req: Record<string, unknown> = {};
       queueMicrotask(() => (req.onsuccess as (() => void) | undefined)?.());
@@ -228,17 +234,15 @@ it('uses the built-in IndexedDB probe when start is called with 2 arguments', as
       open: () => {
         const req: Record<string, unknown> = {
           result: {
-            createObjectStore: jest.fn(),
-            transaction: () => ({
-              objectStore: () => ({ count: jest.fn() }),
-              set oncomplete(cb: () => void) {
-                queueMicrotask(cb);
-              }
-            }),
+            createObjectStore,
+            transaction,
             close: closeDb
           }
         };
-        queueMicrotask(() => (req.onsuccess as (() => void) | undefined)?.());
+        queueMicrotask(() => {
+          (req.onupgradeneeded as (() => void) | undefined)?.();
+          (req.onsuccess as (() => void) | undefined)?.();
+        });
         return req;
       },
       deleteDatabase
@@ -246,19 +250,16 @@ it('uses the built-in IndexedDB probe when start is called with 2 arguments', as
     Reflect.set(globalThis, 'performance', { mark, clearMarks });
     try {
       await capture.start(
-        {
-          evaluate: (fn: (arg?: unknown) => Promise<unknown>, arg?: unknown) => {
-            pageEvaluate(fn, arg);
-            return fn(arg);
-          }
-        } as never,
-        {
-          evaluate: (fn: (arg?: unknown) => Promise<unknown>, arg?: unknown) => {
-            workerEvaluate(fn, arg);
-            return fn(arg);
-          }
-        } as never
+        { evaluate: (fn: (arg?: unknown) => Promise<unknown>, arg?: unknown) => fn(arg) } as never,
+        { evaluate: (fn: (arg?: unknown) => Promise<unknown>, arg?: unknown) => fn(arg) } as never
       );
+      expect(createObjectStore).toHaveBeenCalledTimes(2);
+      expect(createObjectStore).toHaveBeenCalledWith('probe');
+      expect(transaction).toHaveBeenCalledTimes(2);
+      expect(transaction).toHaveBeenCalledWith('probe', 'readonly');
+      expect(objectStore).toHaveBeenCalledTimes(2);
+      expect(objectStore).toHaveBeenCalledWith('probe');
+      expect(count).toHaveBeenCalledTimes(2);
       expect(closeDb).toHaveBeenCalledTimes(2);
       expect(mark).toHaveBeenCalledWith('wallet.capture.run.A.page.start');
       expect(mark).toHaveBeenCalledWith('wallet.capture.run.A.worker.start');
@@ -315,6 +316,39 @@ it('rejects start() when indexedDB.open reports onblocked', async () => {
     else Reflect.deleteProperty(globalThis, 'indexedDB');
     if (originalPerformanceDesc) Object.defineProperty(globalThis, 'performance', originalPerformanceDesc);
     else Reflect.deleteProperty(globalThis, 'performance');
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it('preserves interruptReason as problem and records saveError when interrupted save fails', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'wallet-native-trace-interrupt-save-'));
+  try {
+    const file = join(root, 'browser-0001', 'browser.pftrace');
+    await mkdir(join(root, 'browser-0001'));
+    const capture = new NativeFileCaptureSession(
+      root,
+      'A',
+      { directory: join(root, 'browser-0001'), file },
+      {
+        pendingFile: `${file}.pending`,
+        start: jest.fn(async () => {}),
+        assertRunning: jest.fn(),
+        save: jest.fn(async () => {
+          throw new Error('Perfetto stopped during the workload');
+        }),
+        close: jest.fn(async () => {}),
+        env: {}
+      }
+    );
+    Reflect.set(capture, 'verified', true);
+    capture.interrupt('relaunch reason');
+    await expect(capture.finish(false)).resolves.toBe(false);
+    expect(JSON.parse(await readFile(join(root, 'summary.json'), 'utf8'))).toMatchObject({
+      complete: false,
+      problem: 'relaunch reason',
+      saveError: 'Perfetto stopped during the workload'
+    });
+  } finally {
     await rm(root, { recursive: true, force: true });
   }
 });
