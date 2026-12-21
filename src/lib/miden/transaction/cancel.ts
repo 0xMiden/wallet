@@ -30,6 +30,19 @@ import {
   type RecentStateConflictState
 } from 'lib/telemetry/state-conflict-diagnostics';
 import {
+  bucketDeferralCount,
+  HEAD_OF_LINE_STAGES,
+  HEAD_OF_LINE_STATUSES,
+  HEAD_OF_LINE_TYPES,
+  headOfLineAgeBucketOf,
+  headOfLineStageOf,
+  validateBackpressureReason,
+  type BackpressureReason,
+  type DeferralCountBucket,
+  type HeadOfLineSnapshot,
+  type QueueLoopIdleReason
+} from 'lib/telemetry/terminal-report-diagnostics';
+import {
   captureSubmitContext,
   reportTransactionFailure,
   submitRejectedNodeError,
@@ -73,7 +86,12 @@ import {
   recordOutOfBandEnd,
   updateTransactionStatus
 } from './helper';
-import { consumeQueueAdmission, queueSightingFor, type QueueAdmissionMember } from './queue-admission-diagnostics';
+import {
+  consumeQueueAdmission,
+  peekQueueLoopIdleReason,
+  queueSightingFor,
+  type QueueAdmissionMember
+} from './queue-admission-diagnostics';
 import { attemptSubmitCrossing, hiddenShareBucket, submitApproach } from './submit-approach-diagnostics';
 import { canAwaitVerdict, crossedCandidateNonce, isNoteHoldingRow, upsertEvidenceEntry } from './verdict-rules';
 import { adoptLandedConsume } from '../activity/bridge-in';
@@ -226,6 +244,67 @@ function matchesReapSelection(row: unknown, selection: ReapSelection): boolean {
   return selection.valid && current.valid && current.id === selection.id && current.start === selection.start;
 }
 
+interface ExpiredQueueContext {
+  liveHeadOfLine?: HeadOfLineSnapshot;
+  inProgressReadFailed?: boolean;
+  loopIdleReason?: QueueLoopIdleReason;
+}
+
+const NONE_HEAD_OF_LINE: HeadOfLineSnapshot = {
+  type: 'none',
+  status: 'none',
+  stage: 'none',
+  ageBucket: 'none'
+};
+
+const UNAVAILABLE_HEAD_OF_LINE: HeadOfLineSnapshot = {
+  type: 'unavailable',
+  status: 'unavailable',
+  stage: 'unavailable',
+  ageBucket: 'unavailable'
+};
+
+const reportedBackpressureReason = (row: ITransaction): BackpressureReason | undefined => {
+  if (row.lastDeferral !== 'guardian_backpressure') return undefined;
+  if (row.backpressureReasonAt === row.initiatedAt && row.backpressureReasonSeq === (row.queuedSeq ?? null)) {
+    return validateBackpressureReason(row.backpressureReason) ?? 'unavailable';
+  }
+  return 'unavailable';
+};
+
+const reportedDeferralCount = (row: ITransaction): DeferralCountBucket | undefined => {
+  if (row.lastDeferral === undefined) return undefined;
+  if (row.deferralCountAt === row.initiatedAt && row.deferralCountSeq === (row.queuedSeq ?? null)) {
+    return bucketDeferralCount(row.deferralCount);
+  }
+  return 'unavailable';
+};
+
+const cachedHeadOfLineFor = (row: ITransaction): HeadOfLineSnapshot | undefined => {
+  if (row.queueSightingAt !== row.initiatedAt || row.queueSightingSeq !== (row.queuedSeq ?? null)) return undefined;
+  const type = HEAD_OF_LINE_TYPES.find(value => value === row.headOfLineType);
+  const status = HEAD_OF_LINE_STATUSES.find(value => value === row.headOfLineStatus);
+  const stage = HEAD_OF_LINE_STAGES.find(value => value === row.headOfLineStage);
+  if (
+    type === undefined ||
+    type === 'none' ||
+    status === undefined ||
+    status === 'none' ||
+    stage === undefined ||
+    stage === 'none'
+  ) {
+    return undefined;
+  }
+  return { type, status, stage, ageBucket: 'unavailable' };
+};
+
+const headOfLineSnapshotOf = (blocker: ITransaction, nowMs: number): HeadOfLineSnapshot => ({
+  type: operationOfType(blocker.type),
+  status: blocker.status === ITransactionStatus.GeneratingTransaction ? 'generating' : 'queued',
+  stage: headOfLineStageOf(blocker.stage),
+  ageBucket: headOfLineAgeBucketOf(blocker.initiatedAt, nowMs)
+});
+
 export const cancelTransaction = async (
   transaction: Transaction,
   error: any,
@@ -237,7 +316,8 @@ export const cancelTransaction = async (
   reap?: ReapSnapshot,
   startup?: StartupSnapshot,
   onlyIfRow?: (row: ITransaction) => boolean,
-  reapSelection?: ReapSelection
+  reapSelection?: ReapSelection,
+  expiredContext?: ExpiredQueueContext
 ) => {
   const returnedAtMs = Date.now();
   // Refuse to downgrade a finalized transaction. A late error fired AFTER
@@ -335,9 +415,24 @@ export const cancelTransaction = async (
   if (committed !== undefined && !committed.restoredFromBackup) {
     signalTransactionCompleted();
     const failureReason = reportedReason ?? reportedWalletReason(error);
+    const queueSighting = failureReason === 'queued_expired' ? queueSightingFor(committed) : undefined;
     const preflightSync = failureReason === 'queued_expired' ? reportedPreflightSync(committed) : undefined;
     const preflightSyncErrorClass =
       failureReason === 'queued_expired' ? reportedPreflightSyncErrorClass(committed, preflightSync) : undefined;
+    const backpressureReason = failureReason === 'queued_expired' ? reportedBackpressureReason(committed) : undefined;
+    const deferralCount = failureReason === 'queued_expired' ? reportedDeferralCount(committed) : undefined;
+    const headOfLine =
+      failureReason === 'queued_expired' && (queueSighting === 'not_reached' || queueSighting === 'in_progress_gate')
+        ? expiredContext?.inProgressReadFailed
+          ? UNAVAILABLE_HEAD_OF_LINE
+          : (expiredContext?.liveHeadOfLine ??
+            cachedHeadOfLineFor(committed) ??
+            (expiredContext !== undefined ? NONE_HEAD_OF_LINE : UNAVAILABLE_HEAD_OF_LINE))
+        : undefined;
+    const queueLoopIdleReason =
+      failureReason === 'queued_expired' && queueSighting === 'never'
+        ? (expiredContext?.loopIdleReason ?? peekQueueLoopIdleReason())
+        : undefined;
     const submitNodeError = failureReason === undefined ? submitRejectedNodeError(error) : undefined;
     const trackSubmitConflict = submitNodeError === 'state_conflict' || submitNodeError === 'authentication_failed';
     const concurrentActiveTx = trackSubmitConflict ? await observeConcurrentActiveTx(committed) : undefined;
@@ -359,9 +454,13 @@ export const cancelTransaction = async (
         ? {
             queueAge: queueAgeBucket(committed, returnedAtMs),
             queueAdmissionObservation,
-            queueSighting: queueSightingFor(committed),
+            queueSighting,
             preflightSync,
             ...(preflightSyncErrorClass !== undefined ? { preflightSyncErrorClass } : {}),
+            ...(backpressureReason !== undefined ? { backpressureReason } : {}),
+            ...(deferralCount !== undefined ? { deferralCount } : {}),
+            ...(headOfLine !== undefined ? { headOfLine } : {}),
+            ...(queueLoopIdleReason !== undefined ? { queueLoopIdleReason } : {}),
             queueHidden: queueHiddenBucket(committed, returnedAtMs)
           }
         : {}),
@@ -1066,15 +1165,71 @@ export const cancelStuckTransactions = async () => {
 export const cancelStaleQueuedTransactions = async (
   onQueuedSnapshot?: (rows: readonly QueueAdmissionMember[]) => void
 ): Promise<void> => {
+  const loopIdleReason = peekQueueLoopIdleReason();
   const queued = await readTransactionIndexChunks(
     Repo.transactions,
     statusIndexSpecs([ITransactionStatus.Queued]),
     () => true
   );
-  const stale = queued.filter(
-    tx => !tx.awaitingRecoverySeed && Math.floor(Date.now() / 1000) - tx.initiatedAt > MAX_QUEUED_AGE
+  const nowMs = Date.now();
+  const nowSec = Math.floor(nowMs / 1000);
+  const stale = queued.filter(tx => !tx.awaitingRecoverySeed && nowSec - tx.initiatedAt > MAX_QUEUED_AGE);
+  let liveInProgressBlocker: HeadOfLineSnapshot | undefined;
+  let inProgressReadFailed = false;
+  let orderedQueued: ITransaction[] = [];
+  let headQueuedIndex = -1;
+  let headQueuedBlocker: HeadOfLineSnapshot | undefined;
+  const staleNeedsHeadOfLine = stale.some(tx => {
+    const sighting = queueSightingFor(tx);
+    return sighting === 'not_reached' || sighting === 'in_progress_gate';
+  });
+  if (staleNeedsHeadOfLine) {
+    try {
+      const rawInProgress = await getTransactionsInProgress();
+      const inProgress = Array.isArray(rawInProgress) ? rawInProgress : [];
+      if (inProgress.length > 0) {
+        const orderedInProgress = [...inProgress].sort(
+          (tx1, tx2) => tx1.initiatedAt - tx2.initiatedAt || (tx1.queuedSeq ?? 0) - (tx2.queuedSeq ?? 0)
+        );
+        if (orderedInProgress[0]) liveInProgressBlocker = headOfLineSnapshotOf(orderedInProgress[0], nowMs);
+      }
+    } catch {
+      inProgressReadFailed = true;
+    }
+    if (!inProgressReadFailed && liveInProgressBlocker === undefined) {
+      orderedQueued = [...queued].sort(
+        (tx1, tx2) => tx1.initiatedAt - tx2.initiatedAt || (tx1.queuedSeq ?? 0) - (tx2.queuedSeq ?? 0)
+      );
+      headQueuedIndex = orderedQueued.findIndex(candidate => !candidate.awaitingRecoverySeed);
+      const headQueuedRow = headQueuedIndex === -1 ? undefined : orderedQueued[headQueuedIndex];
+      if (headQueuedRow) {
+        headQueuedBlocker = headOfLineSnapshotOf(headQueuedRow, nowMs);
+      }
+    }
+  }
+  await Promise.all(
+    stale.map(tx => {
+      const txIndex = headQueuedIndex === -1 ? -1 : orderedQueued.indexOf(tx);
+      const liveHeadOfLine =
+        liveInProgressBlocker ?? (headQueuedIndex !== -1 && txIndex > headQueuedIndex ? headQueuedBlocker : undefined);
+      return cancelTransaction(
+        tx,
+        TRANSACTION_EXPIRED_ERROR,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        {
+          ...(liveHeadOfLine !== undefined ? { liveHeadOfLine } : {}),
+          ...(inProgressReadFailed ? { inProgressReadFailed: true } : {}),
+          loopIdleReason
+        }
+      );
+    })
   );
-  await Promise.all(stale.map(tx => cancelTransaction(tx, TRANSACTION_EXPIRED_ERROR)));
   try {
     const expired = new Set(stale);
     onQueuedSnapshot?.(queued.filter(tx => !expired.has(tx)));

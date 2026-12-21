@@ -1,10 +1,12 @@
 import {
   consumeQueueAdmission,
   noteQueueSighting,
+  peekQueueLoopIdleReason,
   peekQueueSighting,
   pruneQueueAdmission,
   queueSightingFor,
   recordQueueAdmission,
+  recordQueueLoopIdleReason,
   retainQueueSightings
 } from './queue-admission-diagnostics';
 const row = (id = 'private-row', initiatedAt = 1, queuedSeq: number | undefined = undefined) => ({
@@ -89,4 +91,25 @@ it('evicts the least recently recorded entry at257 and retains only literals', (
   expect(consumeQueueAdmission(row('1'))).toBe('unavailable');
   expect(consumeQueueAdmission(row('0'))).toBe('row_ineligible');
   expect(consumeQueueAdmission(row('256'))).toBe('selected');
+});
+
+it('tracks only closed loop idle reasons and ignores unlisted values', () => {
+  recordQueueLoopIdleReason('no_prior_lap');
+  expect(peekQueueLoopIdleReason()).toBe('no_prior_lap');
+  for (const reason of [
+    'lock_held',
+    'storage_unavailable',
+    'in_progress_gate',
+    'queue_empty',
+    'no_eligible_row',
+    'lap_selected',
+    'loop_error',
+    'no_prior_lap'
+  ] as const) {
+    recordQueueLoopIdleReason(reason);
+    expect(peekQueueLoopIdleReason()).toBe(reason);
+  }
+  recordQueueLoopIdleReason('storage_unavailable');
+  Reflect.apply(recordQueueLoopIdleReason, undefined, ['unlisted_raw_value']);
+  expect(peekQueueLoopIdleReason()).toBe('storage_unavailable');
 });

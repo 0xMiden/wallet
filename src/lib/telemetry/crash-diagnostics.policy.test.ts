@@ -73,8 +73,15 @@ import {
   STATE_CONFLICT_KINDS
 } from './state-conflict-diagnostics';
 import {
+  BACKPRESSURE_REASONS,
+  DEFERRAL_COUNT_BUCKETS,
+  HEAD_OF_LINE_AGE_BUCKETS,
+  HEAD_OF_LINE_STAGES,
+  HEAD_OF_LINE_STATUSES,
+  HEAD_OF_LINE_TYPES,
   PROOF_WINDOW_BUCKETS,
   QUEUE_HIDDEN_BUCKETS,
+  QUEUE_LOOP_IDLE_REASONS,
   SUBMIT_HIDDEN_ANSWERS,
   SUBMIT_LEG_BUCKETS
 } from './terminal-report-diagnostics';
@@ -288,6 +295,13 @@ it.each<[string, readonly string[]]>([
   ['stateConflictKind', STATE_CONFLICT_KINDS],
   ['concurrentActiveTx', CONCURRENT_ACTIVE_TX_STATES],
   ['recentStateConflict', RECENT_STATE_CONFLICT_STATES],
+  ['backpressureReason', BACKPRESSURE_REASONS],
+  ['deferralCount', DEFERRAL_COUNT_BUCKETS],
+  ['headOfLineType', HEAD_OF_LINE_TYPES],
+  ['headOfLineStatus', HEAD_OF_LINE_STATUSES],
+  ['headOfLineStage', HEAD_OF_LINE_STAGES],
+  ['headOfLineAgeBucket', HEAD_OF_LINE_AGE_BUCKETS],
+  ['queueLoopIdleReason', QUEUE_LOOP_IDLE_REASONS],
   ['kernelProgramSubcause', KERNEL_PROGRAM_SUBCAUSES],
   ['kernelProgramEvent', KERNEL_PROGRAM_EVENTS]
 ])('documents the exact closed submit report values for %s', (field, values) => {
@@ -306,6 +320,13 @@ it('sends the closed submit report under names and values the default scrub leav
     'concurrentActiveTx',
     'recentStateConflict',
     'preflightSyncErrorClass',
+    'backpressureReason',
+    'deferralCount',
+    'headOfLineType',
+    'headOfLineStatus',
+    'headOfLineStage',
+    'headOfLineAgeBucket',
+    'queueLoopIdleReason',
     'kernelProgramSubcause',
     'kernelProgramEvent',
     ...QUEUE_HIDDEN_BUCKETS,
@@ -316,6 +337,13 @@ it('sends the closed submit report under names and values the default scrub leav
     ...CONCURRENT_ACTIVE_TX_STATES,
     ...RECENT_STATE_CONFLICT_STATES,
     ...PREFLIGHT_SYNC_ERROR_CLASSES,
+    ...BACKPRESSURE_REASONS,
+    ...DEFERRAL_COUNT_BUCKETS,
+    ...HEAD_OF_LINE_TYPES,
+    ...HEAD_OF_LINE_STATUSES,
+    ...HEAD_OF_LINE_STAGES,
+    ...HEAD_OF_LINE_AGE_BUCKETS,
+    ...QUEUE_LOOP_IDLE_REASONS,
     ...KERNEL_PROGRAM_SUBCAUSES,
     ...KERNEL_PROGRAM_EVENTS
   ];

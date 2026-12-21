@@ -9,6 +9,38 @@ export type QueueAdmissionObservation = (typeof QUEUE_ADMISSION_OBSERVATIONS)[nu
  */
 export const QUEUE_SIGHTINGS = ['never', 'not_reached', 'in_progress_gate', 'row_ineligible', 'selected'] as const;
 export type QueueSighting = (typeof QUEUE_SIGHTINGS)[number];
+/** Most recent outcome of the transaction processing loop in this process. */
+export const QUEUE_LOOP_IDLE_REASONS = [
+  'no_prior_lap',
+  'lock_held',
+  'storage_unavailable',
+  'in_progress_gate',
+  'queue_empty',
+  'no_eligible_row',
+  'lap_selected',
+  'loop_error',
+  'unavailable'
+] as const;
+export type QueueLoopIdleReason = (typeof QUEUE_LOOP_IDLE_REASONS)[number];
+type RecordedQueueLoopIdleReason = Exclude<QueueLoopIdleReason, 'unavailable'>;
+let lastLoopIdleReason: QueueLoopIdleReason = 'no_prior_lap';
+export function recordQueueLoopIdleReason(reason: RecordedQueueLoopIdleReason): void {
+  if (
+    reason === 'no_prior_lap' ||
+    reason === 'lock_held' ||
+    reason === 'storage_unavailable' ||
+    reason === 'in_progress_gate' ||
+    reason === 'queue_empty' ||
+    reason === 'no_eligible_row' ||
+    reason === 'lap_selected' ||
+    reason === 'loop_error'
+  ) {
+    lastLoopIdleReason = reason;
+  }
+}
+export function peekQueueLoopIdleReason(): QueueLoopIdleReason {
+  return lastLoopIdleReason;
+}
 export type QueueAdmissionMember = Readonly<Pick<ITransaction, 'id' | 'initiatedAt' | 'queuedSeq'>>;
 type Fingerprint = { id: string; initiatedAt: number; queuedSeq: number | undefined };
 type RecordedSighting = Exclude<QueueSighting, 'never'>;

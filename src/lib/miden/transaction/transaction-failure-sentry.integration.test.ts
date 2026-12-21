@@ -1168,9 +1168,10 @@ it.each([false, true])('uses only earlier exact gate membership at committed exp
     } finally {
       clock.mockRestore();
     }
-    // 4 readTransactionIndexChunks status passes across the loop and reaper (1+1+1+1).
+    // 4 readTransactionIndexChunks status passes across the loop and reaper (1+1+1+1), plus 1 live
+    // GeneratingTransaction lookup only when a stale row carries a blocked sighting.
     const statusReads = queries.mock.calls.filter(([req]) => req.query.index.name === 'status');
-    expect(statusReads).toHaveLength(4);
+    expect(statusReads).toHaveLength(changed ? 4 : 5);
     expect(report).toHaveBeenCalledTimes(1);
     expect(report).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -1178,7 +1179,17 @@ it.each([false, true])('uses only earlier exact gate membership at committed exp
         queueAdmissionObservation: changed ? 'unavailable' : 'in_progress_gate',
         queueSighting: changed ? 'never' : 'in_progress_gate',
         preflightSync: 'not_entered',
-        queueHidden: 'not_measured'
+        queueHidden: 'not_measured',
+        ...(changed
+          ? { queueLoopIdleReason: 'in_progress_gate' }
+          : {
+              headOfLine: {
+                type: 'tx_dapp',
+                status: 'generating',
+                stage: 'proving',
+                ageBucket: 'over_24h'
+              }
+            })
       })
     );
     expect(consumeQueueAdmission(changed ? { ...waiting, queuedSeq: 2 } : waiting)).toBe('unavailable');
@@ -1275,4 +1286,51 @@ it('cleans restored terminal queue history without reporting it', async () => {
   await cancelStaleQueuedTransactions();
   expect(report).not.toHaveBeenCalled();
   expect(consumeQueueAdmission(waiting)).toBe('unavailable');
+});
+
+it('reports the live head-of-line blocker for starved stale queued rows without naming row IDs', async () => {
+  const now = Math.floor(Date.now() / 1000);
+  const blocker = row({
+    id: 'hol-blocker-queued',
+    type: 'swap',
+    status: ITransactionStatus.Queued,
+    stage: 'creating-proposal',
+    initiatedAt: now - 90_000,
+    queuedSeq: 1,
+    queueSighting: 'selected',
+    queueSightingAt: now - 90_000,
+    queueSightingSeq: 1
+  });
+  const starved = row({
+    id: 'hol-starved-send',
+    type: 'send',
+    status: ITransactionStatus.Queued,
+    initiatedAt: now - 89_000,
+    queuedSeq: 2,
+    queueSighting: 'not_reached',
+    queueSightingAt: now - 89_000,
+    queueSightingSeq: 2
+  });
+  await Repo.transactions.bulkPut([blocker, starved]);
+  const clock = jest.spyOn(Date, 'now').mockReturnValue(now * 1000);
+  try {
+    await cancelStaleQueuedTransactions();
+    const starvedReport = report.mock.calls.find(([arg]) => arg.type === 'send')?.[0];
+    expect(starvedReport).toEqual(
+      expect.objectContaining({
+        reason: 'queued_expired',
+        queueSighting: 'not_reached',
+        headOfLine: {
+          type: 'tx_swap',
+          status: 'queued',
+          stage: 'creating_proposal',
+          ageBucket: 'over_24h'
+        }
+      })
+    );
+    expect(JSON.stringify(starvedReport)).not.toContain('hol-blocker-queued');
+    expect(JSON.stringify(starvedReport)).not.toContain('hol-starved-send');
+  } finally {
+    clock.mockRestore();
+  }
 });

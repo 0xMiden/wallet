@@ -122,12 +122,21 @@ import {
 } from 'lib/telemetry/diagnostic-log';
 import { annotateGuardianProving, type GuardianProvingSubstep } from 'lib/telemetry/guardian-proving-diagnostics';
 import { reportProve } from 'lib/telemetry/report-operation';
-import type { PreflightSyncIpcErrorClass } from 'lib/telemetry/state-conflict-diagnostics';
+import { type PreflightSyncIpcErrorClass } from 'lib/telemetry/state-conflict-diagnostics';
+import {
+  DEFERRAL_COUNT_MAX_STORED,
+  headOfLineStageOf,
+  type BackpressureReason,
+  type HeadOfLineStage,
+  type HeadOfLineStatus,
+  type HeadOfLineType
+} from 'lib/telemetry/terminal-report-diagnostics';
 import {
   annotateTransactionExecution,
   unobservedTransactionExecution
 } from 'lib/telemetry/transaction-execution-diagnostics';
 import { type ConsumeDeferralCause, reportTransactionFailure } from 'lib/telemetry/transaction-failure';
+import { operationOfType } from 'lib/telemetry/transaction-operation';
 import {
   annotateVaultShortfall,
   applyConsumeUnavailableFallback,
@@ -228,6 +237,7 @@ import {
   noteQueueSighting,
   pruneQueueAdmission,
   recordQueueAdmission,
+  recordQueueLoopIdleReason,
   retainQueueSightings,
   upgradedQueueSighting,
   type QueueAdmissionMember,
@@ -700,6 +710,17 @@ const nextRequeueStreak = (
 const isGuardianBackpressure = (error: unknown): boolean =>
   isGuardianPendingConflict(error) || error instanceof GuardianBackpressureError;
 
+const backpressureReasonOf = (error: unknown): BackpressureReason => {
+  if (error instanceof GuardianBackpressureError) return 'prior_candidate_settling';
+  if (isGuardianPendingConflict(error)) {
+    const code = typeof error === 'object' && error !== null && 'code' in error ? error.code : undefined;
+    if (code === 'conflict_pending_delta') return 'conflict_pending_delta';
+    if (code === 'conflict_pending_proposal') return 'conflict_pending_proposal';
+    return 'http_409_unclassified';
+  }
+  return 'unavailable';
+};
+
 /**
  * The attempt a dispatch belongs to (#1081), built from the pick-time row: an offscreen execute's stamp can land after
  * its completion rewrote the stored type to a send, so the origin travels with the stamp. A row without an attempt id
@@ -937,39 +958,94 @@ const requeueWakeDelayMs = (
  */
 const loopCanPick = (tx: { readonly awaitingRecoverySeed?: boolean }): boolean => !tx.awaitingRecoverySeed;
 
+type HeadOfLineBlockerSummary = {
+  type: HeadOfLineType;
+  status: HeadOfLineStatus;
+  stage: HeadOfLineStage;
+};
+
+const headOfLineBlockerOf = (row: ITransaction): HeadOfLineBlockerSummary => ({
+  type: operationOfType(row.type),
+  status: row.status === ITransactionStatus.GeneratingTransaction ? 'generating' : 'queued',
+  stage: headOfLineStageOf(row.stage)
+});
+
+const queueSightingRank = (value: unknown): number =>
+  value === 'not_reached'
+    ? 1
+    : value === 'in_progress_gate'
+      ? 2
+      : value === 'row_ineligible'
+        ? 3
+        : value === 'selected'
+          ? 4
+          : 0;
+
 /**
- * Remember the strongest way this lap looked at `row`. The write is skipped when the row already records
- * an equal or stronger bound look for this incarnation. A captured incarnation cannot write onto its replacement;
- * a failed write leaves the in-memory look in place.
+ * Remember the strongest way this lap looked at `row`, plus the last head-of-line blocker seen for
+ * `not_reached` or `in_progress_gate`. The write is skipped when the row already records an equal or stronger
+ * bound look (and, for blocked looks, the same blocker tuple) for this incarnation. A captured incarnation
+ * cannot write onto its replacement; a failed write leaves the in-memory look in place.
  */
 const persistQueueSighting = (
   row: QueueAdmissionMember & {
     queueSighting?: QueueSighting;
     queueSightingAt?: number;
     queueSightingSeq?: number | null;
+    headOfLineType?: HeadOfLineType;
+    headOfLineStatus?: HeadOfLineStatus;
+    headOfLineStage?: HeadOfLineStage;
   },
-  observation: 'not_reached' | 'in_progress_gate' | 'row_ineligible' | 'selected'
+  observation: 'not_reached' | 'in_progress_gate' | 'row_ineligible' | 'selected',
+  blocker?: HeadOfLineBlockerSummary
 ): void => {
-  const current =
-    row.queueSightingAt === row.initiatedAt && row.queueSightingSeq === (row.queuedSeq ?? null)
-      ? row.queueSighting
-      : undefined;
-  if (!row.id || !upgradedQueueSighting(current, observation)) return;
+  const isBlockedLook = observation === 'not_reached' || observation === 'in_progress_gate';
+  const sameIncarnation = row.queueSightingAt === row.initiatedAt && row.queueSightingSeq === (row.queuedSeq ?? null);
+  const current = sameIncarnation ? row.queueSighting : undefined;
+  const upgraded = upgradedQueueSighting(current, observation);
+  const sameRankBlockerChanged =
+    isBlockedLook &&
+    blocker !== undefined &&
+    sameIncarnation &&
+    queueSightingRank(current) === queueSightingRank(observation) &&
+    (row.headOfLineType !== blocker.type ||
+      row.headOfLineStatus !== blocker.status ||
+      row.headOfLineStage !== blocker.stage);
+  if (!row.id || (!upgraded && !sameRankBlockerChanged)) return;
   const initiatedAt = row.initiatedAt;
   const queuedSeq = row.queuedSeq ?? null;
   void Repo.transactions
     .where({ id: row.id })
     .modify(stored => {
       if (stored.initiatedAt !== initiatedAt || (stored.queuedSeq ?? null) !== queuedSeq) return false;
-      const current =
-        stored.queueSightingAt === stored.initiatedAt && stored.queueSightingSeq === (stored.queuedSeq ?? null)
-          ? stored.queueSighting
-          : undefined;
-      const next = upgradedQueueSighting(current, observation);
-      if (!next) return false;
-      stored.queueSighting = next;
-      stored.queueSightingAt = initiatedAt;
-      stored.queueSightingSeq = queuedSeq;
+      const storedSameIncarnation =
+        stored.queueSightingAt === stored.initiatedAt && stored.queueSightingSeq === (stored.queuedSeq ?? null);
+      const storedCurrent = storedSameIncarnation ? stored.queueSighting : undefined;
+      const next = upgradedQueueSighting(storedCurrent, observation);
+      const updateBlocker =
+        isBlockedLook &&
+        blocker !== undefined &&
+        (next !== undefined ||
+          (storedSameIncarnation &&
+            queueSightingRank(storedCurrent) === queueSightingRank(observation) &&
+            (stored.headOfLineType !== blocker.type ||
+              stored.headOfLineStatus !== blocker.status ||
+              stored.headOfLineStage !== blocker.stage)));
+      if (!next && !updateBlocker) return false;
+      if (next) {
+        stored.queueSighting = next;
+        stored.queueSightingAt = initiatedAt;
+        stored.queueSightingSeq = queuedSeq;
+      }
+      if (updateBlocker && blocker !== undefined) {
+        stored.headOfLineType = blocker.type;
+        stored.headOfLineStatus = blocker.status;
+        stored.headOfLineStage = blocker.stage;
+      } else if (next === 'row_ineligible' || next === 'selected') {
+        stored.headOfLineType = undefined;
+        stored.headOfLineStatus = undefined;
+        stored.headOfLineStage = undefined;
+      }
       return undefined;
     })
     .catch(() => undefined);
@@ -1290,7 +1366,8 @@ async function requeueTransactionForRetry(
   stage: ITransactionStage,
   cooldownSec: number,
   cause: ConsumeDeferralCause,
-  extraValues?: RequeueExtraValues
+  extraValues?: RequeueExtraValues,
+  backpressureReason?: BackpressureReason
 ): Promise<{ initiatedAt: number | undefined; nextEligibleAt: number }> {
   // A guardian recallable `send` freezes an ABSOLUTE reclaim height (syncHeight +
   // recallBlocks) and its asset when its bytes are first built, so a wrong callback
@@ -1359,12 +1436,33 @@ async function requeueTransactionForRetry(
     return undefined;
   });
   const nextEligibleAt = Math.floor(Date.now() / 1000) + cooldownSec;
+  const rowInitiatedAt = row !== undefined && Number.isFinite(row.initiatedAt) ? row.initiatedAt : undefined;
+  const rowQueuedSeq = row?.queuedSeq ?? null;
+  const priorDeferralCount =
+    rowInitiatedAt !== undefined &&
+    row?.deferralCountAt === rowInitiatedAt &&
+    row.deferralCountSeq === rowQueuedSeq &&
+    typeof row.deferralCount === 'number' &&
+    Number.isInteger(row.deferralCount) &&
+    row.deferralCount >= 0
+      ? row.deferralCount
+      : 0;
+  const deferralCount = Math.min(priorDeferralCount + 1, DEFERRAL_COUNT_MAX_STORED);
   await updateTransactionStatus(txId, ITransactionStatus.Queued, {
     processingStartedAt: undefined,
     attemptId: undefined,
     failureDiagnostics: undefined,
     stage,
     lastDeferral: cause,
+    backpressureReason:
+      cause === 'guardian_backpressure' && rowInitiatedAt !== undefined
+        ? (backpressureReason ?? 'unavailable')
+        : undefined,
+    backpressureReasonAt: cause === 'guardian_backpressure' ? rowInitiatedAt : undefined,
+    backpressureReasonSeq: cause === 'guardian_backpressure' && rowInitiatedAt !== undefined ? rowQueuedSeq : undefined,
+    deferralCount: rowInitiatedAt !== undefined ? deferralCount : undefined,
+    deferralCountAt: rowInitiatedAt,
+    deferralCountSeq: rowInitiatedAt !== undefined ? rowQueuedSeq : undefined,
     // Reset the per-stage timing stamps: the row re-enters at `stage`, and the
     // stamps are first-entry-wins, so a stale original would make that step span
     // the whole cooldown plus every failed attempt in the generating-transaction
@@ -1396,9 +1494,18 @@ async function requeueWithWake(
   guardianProvider: GuardianAccountProvider,
   cause: ConsumeDeferralCause,
   extraValues?: RequeueExtraValues,
-  stage: ITransactionStage = 'creating-proposal'
+  stage: ITransactionStage = 'creating-proposal',
+  backpressureReason?: BackpressureReason
 ): Promise<void> {
-  const requeued = await requeueTransactionForRetry(txId, txType, stage, cooldownSec, cause, extraValues);
+  const requeued = await requeueTransactionForRetry(
+    txId,
+    txType,
+    stage,
+    cooldownSec,
+    cause,
+    extraValues,
+    backpressureReason
+  );
   // The new chain's ceiling stands in for an unusable `initiatedAt`, as `hardExpiresAt` does on a re-arm.
   scheduleRequeueWake(
     txId,
@@ -2692,7 +2799,9 @@ const generateTransactionWithProvider = async (
           signCallback,
           guardianProvider,
           'guardian_backpressure',
-          { requeueStreak, guardianBusy: true }
+          { requeueStreak, guardianBusy: true },
+          'creating-proposal',
+          backpressureReasonOf(error)
         );
         return;
       }
@@ -4928,7 +5037,8 @@ const settleClaimMadeElsewhere = async (
           'creating-proposal',
           PENDING_CONFLICT_REQUEUE_COOLDOWN_SEC,
           'guardian_backpressure',
-          { claimedElsewhereCheckUntil: deadline, guardianBusy: true }
+          { claimedElsewhereCheckUntil: deadline, guardianBusy: true },
+          'claim_history_pending'
         );
       });
       if (requeued === undefined) return false;
@@ -6715,11 +6825,16 @@ export const generateTransactionsLoop = async (
   // Wait for other in progress transactions
   const inProgressTransactions = await getTransactionsInProgress();
   if (inProgressTransactions.length > 0) {
+    const orderedInProgress = [...inProgressTransactions].sort(
+      (tx1, tx2) => tx1.initiatedAt - tx2.initiatedAt || (tx1.queuedSeq ?? 0) - (tx2.queuedSeq ?? 0)
+    );
+    const blocker = orderedInProgress[0] ? headOfLineBlockerOf(orderedInProgress[0]) : undefined;
     for (const member of admissionMembers) {
       recordQueueAdmission(member, 'in_progress_gate');
-      persistQueueSighting(member, 'in_progress_gate');
+      persistQueueSighting(member, 'in_progress_gate', blocker);
     }
     retainQueueSightings(admissionMembers);
+    recordQueueLoopIdleReason('in_progress_gate');
     return;
   }
 
@@ -6741,6 +6856,7 @@ export const generateTransactionsLoop = async (
   );
   if (queuedTransactions.length === 0) {
     pruneQueueAdmission([]);
+    recordQueueLoopIdleReason('queue_empty');
     return;
   }
 
@@ -6763,13 +6879,18 @@ export const generateTransactionsLoop = async (
     return ready;
   });
   pruneQueueAdmission(examined);
+  const selectedBlocker = nextTransaction ? headOfLineBlockerOf(nextTransaction) : undefined;
   for (const tx of queuedTransactions) {
     if (examined.includes(tx)) continue;
     noteQueueSighting(tx, 'not_reached');
-    persistQueueSighting(tx, 'not_reached');
+    persistQueueSighting(tx, 'not_reached', selectedBlocker);
   }
   retainQueueSightings(queuedTransactions);
-  if (!nextTransaction) return;
+  if (!nextTransaction) {
+    recordQueueLoopIdleReason('no_eligible_row');
+    return;
+  }
+  recordQueueLoopIdleReason('lap_selected');
 
   // Call safely to cancel transaction and unlock records if something goes wrong
   beginAttemptInThisRealm(nextTransaction.id);
@@ -6957,9 +7078,15 @@ export const safeGenerateTransactionsLoop = async (
 ): Promise<TransactionsLoopOutcome> => {
   return navigator.locks
     .request<Promise<TransactionsLoopOutcome>>(`generate-transactions-loop`, { ifAvailable: true }, async lock => {
-      if (!lock) return 'idle';
+      if (!lock) {
+        recordQueueLoopIdleReason('lock_held');
+        return 'idle';
+      }
       const { getWalletStorageFailure } = await import('../storage-health');
-      if (await getWalletStorageFailure()) return 'idle';
+      if (await getWalletStorageFailure()) {
+        recordQueueLoopIdleReason('storage_unavailable');
+        return 'idle';
+      }
 
       const result = await generateTransactionsLoop(signCallback, useWorker, guardianProvider);
       if (result === true) return 'processed';
@@ -6967,6 +7094,7 @@ export const safeGenerateTransactionsLoop = async (
       return result === false ? 'failed' : 'idle';
     })
     .catch((e): TransactionsLoopOutcome => {
+      recordQueueLoopIdleReason('loop_error');
       logger.error('Error in safe generate transactions loop', e);
       return 'failed';
     });
