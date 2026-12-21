@@ -133,18 +133,38 @@ export const test = base.extend<MultiDeviceTestFixtures, MultiDeviceWorkerFixtur
     // Before teardown is armed, as for A and B: a refused origin fails the test at launch.
     try {
       await assertWalletApiAllowsExtension(instance.extensionId);
+      steps.registerSnapshotCaps('C', buildChromeSnapshotCaps(instance.page, instance.context, instance.extensionId));
+      await installScreenCapture(instance.page, 'C', steps.outputDir);
+      await keepBrowserAlive(instance.walletPage);
     } catch (error) {
+      await instance.abortNativeCapture();
       await closeContextQuietly(instance.context, instance.walletPage.page);
+      if (instance.ownsProfile && process.env.E2E_RETAIN_PROFILE !== 'true') {
+        try {
+          fs.rmSync(instance.userDataDir, { recursive: true, force: true });
+        } catch {}
+      }
       throw error;
     }
-    steps.registerSnapshotCaps('C', buildChromeSnapshotCaps(instance.page, instance.context, instance.extensionId));
-    await installScreenCapture(instance.page, 'C', steps.outputDir);
-    await keepBrowserAlive(instance.walletPage);
 
     await use(instance.walletPage);
 
     const isAgentic = process.env.E2E_AGENTIC === 'true';
     const failed = testInfo.status !== 'passed';
+    const nativeCaptureError = await instance.finishNativeCapture().then(
+      () => undefined,
+      error => error
+    );
+    if (nativeCaptureError && failed) {
+      timeline.emit({
+        category: 'test_lifecycle',
+        severity: 'warn',
+        wallet: 'C',
+        message: `Wallet C native capture failed on failed test: ${
+          nativeCaptureError instanceof Error ? nativeCaptureError.message : String(nativeCaptureError)
+        }`
+      });
+    }
 
     // The same teardown as walletB: snapshot while the page is alive, then close.
     if (failed) {
@@ -172,6 +192,7 @@ export const test = base.extend<MultiDeviceTestFixtures, MultiDeviceWorkerFixtur
         fs.rmSync(instance.userDataDir, { recursive: true, force: true });
       }
     }
+    if (nativeCaptureError && !failed) throw nativeCaptureError;
   }
 });
 
