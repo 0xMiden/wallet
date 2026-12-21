@@ -25,7 +25,8 @@ jest.mock('lib/evm-relay/base-url', () => ({
 }));
 
 jest.mock('lib/remote-config/runtime', () => ({
-  initBridgeConfig: jest.fn(async () => undefined)
+  initBridgeConfig: jest.fn(async () => undefined),
+  getBridgeConfigSnapshot: jest.fn(() => ({ config: null, status: 'ready', hydrated: true }))
 }));
 
 async function waitForPendingConfirm(router: ShieldBackRouter) {
@@ -2531,6 +2532,471 @@ describe('ShieldBackRouter', () => {
       await decisionPromise;
     } finally {
       mobileMock.mockReturnValue(false);
+      router.resetForTests();
+    }
+  });
+
+  it('preserves mobile oneshot connection and pending confirm when first real sessionId replaces __default__', async () => {
+    const mobileMock = platform.isMobile as jest.Mock;
+    mobileMock.mockReturnValue(true);
+    const rotateBurner = jest.fn(async () => makeBurner({ epoch: 1, mode: 'oneshot' }));
+    const router = new ShieldBackRouter({
+      isUnlocked: () => true,
+      getActiveAccountPublicKey: () => 'pk-1',
+      getOrCreateBurner: async (_pk, _orig, chainId) => makeBurner({ chainId, mode: 'oneshot' }),
+      updateBurner: async (_pk, _orig, patch) => makeBurner({ mode: 'oneshot', ...patch }),
+      rotateBurner,
+      listBurners: async () => [makeBurner({ mode: 'oneshot' })]
+    });
+
+    try {
+      await router.connectTabFromPanel('pk-1', 'https://app.uniswap.org', 8453, 'oneshot');
+      expect((router as any).mobileSessions.has('__default__')).toBe(true);
+
+      const signPromise = router.handlePageRequest(
+        'https://app.uniswap.org',
+        { __shield: true, kind: 'rpc', method: 'personal_sign', params: ['0xabcd', BURNER_ADDR] },
+        undefined,
+        '__default__'
+      );
+      const beforeConfirm = await waitForPendingConfirm(router);
+      expect(beforeConfirm).not.toBeNull();
+
+      await router.handlePageRequest(
+        'https://app.uniswap.org',
+        { __shield: true, kind: 'tab-active', title: 'Uniswap' },
+        undefined,
+        'mob-real-1'
+      );
+
+      expect((router as any).mobileSessions.has('__default__')).toBe(false);
+      expect(router.getActiveTabState()).toMatchObject({
+        origin: 'https://app.uniswap.org',
+        zone: 'public'
+      });
+      expect(router.getActiveTabState().pendingConfirm?.id).toBe(beforeConfirm!.id);
+      expect(rotateBurner).not.toHaveBeenCalled();
+
+      router.resolveConfirm(beforeConfirm!.id, false);
+      await expect(signPromise).resolves.toMatchObject({ error: { code: 4001 } });
+    } finally {
+      mobileMock.mockReturnValue(false);
+      router.resetForTests();
+    }
+  });
+
+  it('guards disconnectTabFromPanel, hydrateProviderIfConnected, applyTabActive, and switchChain against races', async () => {
+    let activePk = 'pk-1';
+    const rotateBurner = jest.fn(async (_pk: string, orig: string) =>
+      makeBurner({ origin: orig, epoch: 1, mode: 'oneshot' })
+    );
+    let resolveList!: (v: IShieldBurner[]) => void;
+    const listBurners = jest.fn<Promise<IShieldBurner[]>, [string, boolean?]>(async () => [
+      makeBurner({ mode: 'sticky', chainId: 8453 })
+    ]);
+    const router = new ShieldBackRouter({
+      isUnlocked: () => true,
+      getActiveAccountPublicKey: () => activePk,
+      getOrCreateBurner: async (_pk, _orig, chainId, mode) => makeBurner({ chainId, mode: mode ?? 'sticky' }),
+      updateBurner: async (_pk, _orig, patch) => makeBurner(patch),
+      rotateBurner,
+      listBurners
+    });
+
+    try {
+      // 1. disconnectTabFromPanel aborts when a replacement provider appears mid-listBurners.
+      await router.handlePageRequest(
+        'https://app.uniswap.org',
+        { __shield: true, kind: 'tab-active', title: 'Uniswap' },
+        makePort(51, 0)
+      );
+      await router.connectTabFromPanel('pk-1', 'https://app.uniswap.org', 8453, 'sticky');
+      // Remove in-memory provider and cached tab burner so disconnect takes cold listBurners path.
+      (router as any).providers.delete('pk-1::https://app.uniswap.org');
+      (router as any).tabsById.get(51).burner = null;
+      let listStarted!: () => void;
+      let listStartedP = new Promise<void>(resolve => {
+        listStarted = resolve;
+      });
+      listBurners.mockImplementationOnce(
+        () =>
+          new Promise<IShieldBurner[]>(resolve => {
+            listStarted();
+            resolveList = resolve;
+          })
+      );
+      const disconnectP = router.disconnectTabFromPanel('https://app.uniswap.org');
+      await listStartedP;
+      // Replacement session created while listBurners is pending.
+      await router.connectTabFromPanel('pk-1', 'https://app.uniswap.org', 8453, 'oneshot');
+      resolveList([makeBurner({ mode: 'oneshot', chainId: 8453 })]);
+      await disconnectP;
+      expect(router.getActiveTabState().zone).toBe('public');
+      expect(rotateBurner).not.toHaveBeenCalled();
+
+      // 2. hydrateProviderIfConnected does not re-hydrate a burner after mid-listBurners sticky disconnect.
+      const provider = (router as any).providers.get('pk-1::https://app.uniswap.org');
+      await router.disconnectTabFromPanel('https://app.uniswap.org');
+      rotateBurner.mockClear();
+      await router.connectTabFromPanel('pk-1', 'https://app.uniswap.org', 8453, 'sticky');
+      const stickyProvider = (router as any).providers.get('pk-1::https://app.uniswap.org');
+      stickyProvider.revoke();
+      listStartedP = new Promise<void>(resolve => {
+        listStarted = resolve;
+      });
+      listBurners.mockImplementationOnce(
+        () =>
+          new Promise<IShieldBurner[]>(resolve => {
+            listStarted();
+            resolveList = resolve;
+          })
+      );
+      const hydrateP = (router as any).hydrateProviderIfConnected('pk-1', 'https://app.uniswap.org', stickyProvider);
+      await listStartedP;
+      await router.disconnectTabFromPanel('https://app.uniswap.org');
+      resolveList([makeBurner({ mode: 'sticky', chainId: 8453 })]);
+      expect(await hydrateP).toBeNull();
+      expect(stickyProvider.getConnectedBurner()).toBeNull();
+      expect(provider).toBeDefined();
+
+      // 3. applyTabActive re-reads connectedOrigins after listBurners so mid-await disconnect keeps tab private.
+      await router.connectTabFromPanel('pk-1', 'https://app.uniswap.org', 8453, 'sticky');
+      (router as any).tabsById.get(51).burner = null;
+      listStartedP = new Promise<void>(resolve => {
+        listStarted = resolve;
+      });
+      listBurners.mockImplementationOnce(
+        () =>
+          new Promise<IShieldBurner[]>(resolve => {
+            listStarted();
+            resolveList = resolve;
+          })
+      );
+      const tabActiveP = router.handlePageRequest(
+        'https://app.uniswap.org',
+        { __shield: true, kind: 'tab-active', title: 'Uniswap' },
+        makePort(51, 0)
+      );
+      await listStartedP;
+      await router.disconnectTabFromPanel('https://app.uniswap.org');
+      resolveList([makeBurner({ mode: 'sticky', chainId: 8453 })]);
+      await tabActiveP;
+      expect(router.getActiveTabState()).toMatchObject({ zone: 'private', burner: null });
+
+      // 4. wallet_switchEthereumChain never attaches tab.burner onto a sibling Private Zone tab.
+      await router.handlePageRequest(
+        'https://app.uniswap.org',
+        { __shield: true, kind: 'tab-active', title: 'Tab 52' },
+        makePort(52, 0)
+      );
+      await router.connectTabFromPanel('pk-1', 'https://app.uniswap.org', 8453, 'sticky');
+      (router as any).tabsById.get(51).zone = 'private';
+      (router as any).tabsById.get(51).burner = null;
+      await router.handlePageRequest(
+        'https://app.uniswap.org',
+        { __shield: true, kind: 'rpc', method: 'wallet_switchEthereumChain', params: [{ chainId: '0xa4b1' }] },
+        makePort(52, 0)
+      );
+      expect((router as any).tabsById.get(51).burner).toBeNull();
+      expect((router as any).tabsById.get(52).burner?.chainId).toBe(42161);
+
+      // 5. submitInternalBatch aborts signing if active account switches while /account fetch is in flight.
+      const signSlotSpy = jest.fn();
+      const signBatchSpy = jest.fn();
+      const origFetch = global.fetch;
+      let releaseFetch!: () => void;
+      const fetchStarted = new Promise<void>(resolve => {
+        releaseFetch = resolve;
+      });
+      let resolveFetch!: (v: any) => void;
+      global.fetch = jest.fn(async () => {
+        releaseFetch();
+        return new Promise(resolve => {
+          resolveFetch = resolve;
+        });
+      }) as any;
+      const switchRouter = new ShieldBackRouter({
+        isUnlocked: () => true,
+        getActiveAccountPublicKey: () => activePk,
+        previewAddresses: async () => [{ siteIndex: 0, epoch: 0, address: BURNER_ADDR }],
+        listBurners: async () => [makeBurner({ mode: 'sticky', chainId: 8453 })],
+        signSlotEvmOp: (async () => {
+          signSlotSpy();
+          throw new Error('must not sign after account switch');
+        }) as any,
+        signEvmOp: (async () => {
+          signBatchSpy();
+          throw new Error('must not sign after account switch');
+        }) as any,
+        readRpc: async () => '0x0'
+      });
+      try {
+        activePk = 'pk-1';
+        const batchP = switchRouter.submitInternalBatch('pk-1', 'https://app.uniswap.org', 8453, [
+          { to: '0x3333333333333333333333333333333333333333', value: '0', data: '0x1234' }
+        ]);
+        await fetchStarted;
+        activePk = 'pk-2';
+        resolveFetch({
+          ok: true,
+          status: 200,
+          headers: { get: () => 'application/json' },
+          text: async () =>
+            JSON.stringify({
+              chainId: 8453,
+              address: BURNER_ADDR,
+              mode: 'deduct',
+              executor: '0x00000000000000000000000000000000000000e1',
+              feeRecipient: '0x00000000000000000000000000000000000000fe',
+              needsAuthorization: false,
+              authorizationNonce: 0,
+              salt: CALIBUR_SALT,
+              sequence: '1',
+              feeTokens: ['0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913'],
+              allowedTargets: null,
+              balances: [],
+              relayerFunded: true
+            }),
+          json: async () => ({
+            chainId: 8453,
+            address: BURNER_ADDR,
+            mode: 'deduct',
+            executor: '0x00000000000000000000000000000000000000e1',
+            feeRecipient: '0x00000000000000000000000000000000000000fe',
+            needsAuthorization: false,
+            authorizationNonce: 0,
+            salt: CALIBUR_SALT,
+            sequence: '1',
+            feeTokens: ['0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913'],
+            allowedTargets: null,
+            balances: [],
+            relayerFunded: true
+          })
+        });
+        await batchP.catch(() => undefined);
+        expect(signSlotSpy).not.toHaveBeenCalled();
+        expect(signBatchSpy).not.toHaveBeenCalled();
+      } finally {
+        global.fetch = origFetch;
+        switchRouter.resetForTests();
+      }
+
+      // 6. loadConnectedOrigins clears sessionHydrationPromise on early !isEnabled() return without resetSession.
+      let enabled = true;
+      let getCalls = 0;
+      const prevStorage = (browser as any).storage;
+      (browser as any).storage = {
+        session: {
+          get: jest.fn(async () => {
+            getCalls += 1;
+            if (getCalls === 1) {
+              enabled = false;
+              return { shield_connected_origins_v1: ['pk-1::https://stale.example'] };
+            }
+            return { shield_connected_origins_v1: ['pk-1::https://fresh.example'] };
+          }),
+          set: jest.fn(async () => undefined)
+        }
+      };
+      const hydRouter = new ShieldBackRouter({
+        isEnabled: () => enabled,
+        isUnlocked: () => true,
+        getActiveAccountPublicKey: () => 'pk-1',
+        listBurners: async () => []
+      });
+      try {
+        await hydRouter.ensureSessionHydrated();
+        expect(hydRouter.getActiveTabState().connectedOrigins).toBeUndefined();
+        expect((hydRouter as any).connectedOrigins.size).toBe(0);
+        enabled = true;
+        await hydRouter.ensureSessionHydrated();
+        expect(hydRouter.getActiveTabState().connectedOrigins).toEqual(['https://fresh.example']);
+      } finally {
+        (browser as any).storage = prevStorage;
+        hydRouter.resetForTests();
+      }
+    } finally {
+      router.resetForTests();
+    }
+  });
+
+  it('reads live burner in non-target submitInternalBatch and shares rotatingOneShotKeys with onJobSettled', async () => {
+    let storedBurner = makeBurner({ mode: 'sticky', chainId: 8453, activeApprovals: [] });
+    const getBurner = jest.fn(async () => storedBurner);
+    const updateBurner = jest.fn(async (_pk: string, _orig: string, patch: any) => {
+      storedBurner = { ...storedBurner, ...patch };
+      return storedBurner;
+    });
+    let lastDigest: Hex = `0x${'aa'.repeat(32)}`;
+    const jsonRes = (body: unknown) =>
+      ({
+        ok: true,
+        status: 200,
+        headers: { get: () => 'application/json' },
+        text: async () => JSON.stringify(body),
+        json: async () => body
+      }) as any;
+    const origFetch = global.fetch;
+    global.fetch = jest.fn(async (url: any) => {
+      const u = String(url);
+      if (u.includes('/account')) {
+        return jsonRes({
+          chainId: 42161,
+          address: BURNER_ADDR,
+          mode: 'deduct',
+          executor: '0x00000000000000000000000000000000000000e1',
+          feeRecipient: '0x00000000000000000000000000000000000000e1',
+          needsAuthorization: false,
+          authorizationNonce: 0,
+          salt: CALIBUR_SALT,
+          sequence: '1',
+          feeTokens: ['0xaf88d065e77c8cC2239327C5EDb3A432268e5831'],
+          allowedTargets: null,
+          balances: [],
+          relayerFunded: true
+        });
+      }
+      if (u.includes('/quote')) {
+        return jsonRes({
+          chainId: 42161,
+          token: '0xaf88d065e77c8cC2239327C5EDb3A432268e5831',
+          recipient: '0x00000000000000000000000000000000000000e1',
+          fee: '1000',
+          gas: '100000',
+          sequence: '1',
+          validUntil: Math.floor(Date.now() / 1000) + 120,
+          l1Fee: '0',
+          signature: `0x${'ab'.repeat(65)}`
+        });
+      }
+      return jsonRes({ id: lastDigest, state: 'succeeded', txHash: `0x${'bb'.repeat(32)}` });
+    }) as any;
+    const router = new ShieldBackRouter({
+      isUnlocked: () => true,
+      getActiveAccountPublicKey: () => 'pk-1',
+      getBurner,
+      updateBurner,
+      listBurners: async () => [storedBurner],
+      readRpc: async () => '0x0',
+      signEvmOp: async (_pk, _orig, cid, req: any) => {
+        const digest = batchDigest(
+          {
+            address: '0x000000009b1d0af20d8c6d0a44e162d11f9b8f00',
+            runtimeHash: `0x${'ab'.repeat(32)}`,
+            domainName: 'Calibur',
+            domainVersion: '1.0.0'
+          },
+          {
+            chainId: cid,
+            evmAddress: BURNER_ADDR,
+            executor: '0x00000000000000000000000000000000000000e1',
+            batchNonce: BigInt(req.batchNonce),
+            salt: req.salt,
+            deadline: BigInt(req.deadline)
+          },
+          req.calls.map((c: any) => ({ to: c.to, value: BigInt(c.value), data: c.data }))
+        );
+        lastDigest = digest;
+        // Simulate a concurrent same-epoch approval update arriving before reconciliation.
+        storedBurner = {
+          ...storedBurner,
+          dirtyApprovals: true,
+          activeApprovals: [
+            {
+              chainId: 42161,
+              tokenAddress: '0x5555555555555555555555555555555555555555',
+              spender: '0x4444444444444444444444444444444444444444',
+              amount: '42',
+              isUnlimited: false,
+              standard: 'erc20',
+              updatedAt: 1
+            }
+          ]
+        };
+        return {
+          op: 'batch',
+          digest,
+          signature: `0x${'11'.repeat(65)}`
+        };
+      }
+    });
+    try {
+      const approveData: Hex = `0x095ea7b30000000000000000000000003333333333333333333333333333333333333333${'0'.repeat(63)}5`;
+      await router.submitInternalBatch('pk-1', 'https://app.uniswap.org', 42161, [
+        { to: '0xaf88d065e77c8cC2239327C5EDb3A432268e5831', value: '0', data: approveData }
+      ]);
+      await new Promise(resolve => setTimeout(resolve, 25));
+      expect(getBurner).toHaveBeenCalled();
+      expect(storedBurner.activeApprovals.map(a => a.tokenAddress.toLowerCase())).toEqual(
+        expect.arrayContaining([
+          '0x5555555555555555555555555555555555555555',
+          '0xaf88d065e77c8cc2239327c5edb3a432268e5831'
+        ])
+      );
+
+      // onJobSettled must skip rotateBurner when rotatingOneShotKeys already holds the origin key.
+      const rotateBurner = jest.fn(async () => makeBurner({ mode: 'oneshot', epoch: 1 }));
+      const oneshotBurner = makeBurner({ mode: 'oneshot', chainId: 42161 });
+      const settledRouter = new ShieldBackRouter({
+        isUnlocked: () => true,
+        getActiveAccountPublicKey: () => 'pk-1',
+        getOrCreateBurner: async () => oneshotBurner,
+        updateBurner: async (_pk, _orig, patch) => ({ ...oneshotBurner, ...patch }),
+        rotateBurner,
+        listBurners: async () => [oneshotBurner],
+        readRpc: async () => '0x0',
+        signEvmOp: async (_pk, _orig, cid, req: any) => {
+          const digest = batchDigest(
+            {
+              address: '0x000000009b1d0af20d8c6d0a44e162d11f9b8f00',
+              runtimeHash: `0x${'ab'.repeat(32)}`,
+              domainName: 'Calibur',
+              domainVersion: '1.0.0'
+            },
+            {
+              chainId: cid,
+              evmAddress: BURNER_ADDR,
+              executor: '0x00000000000000000000000000000000000000e1',
+              batchNonce: BigInt(req.batchNonce),
+              salt: req.salt,
+              deadline: BigInt(req.deadline)
+            },
+            req.calls.map((c: any) => ({ to: c.to, value: BigInt(c.value), data: c.data }))
+          );
+          lastDigest = digest;
+          return { op: 'batch', digest, signature: `0x${'11'.repeat(65)}` };
+        }
+      });
+      try {
+        settledRouter.setSidePanelOpen(true);
+        await settledRouter.handlePageRequest(
+          'https://app.uniswap.org',
+          { __shield: true, kind: 'tab-active', title: 'Uni' },
+          makePort(93, 0)
+        );
+        await settledRouter.connectTabFromPanel('pk-1', 'https://app.uniswap.org', 42161, 'oneshot');
+        (settledRouter as any).rotatingOneShotKeys.add('pk-1::https://app.uniswap.org');
+        const txP = settledRouter.handlePageRequest(
+          'https://app.uniswap.org',
+          {
+            __shield: true,
+            kind: 'rpc',
+            method: 'eth_sendTransaction',
+            params: [{ to: '0x3333333333333333333333333333333333333333', value: '0x0', data: '0x1234' }]
+          },
+          makePort(93, 0)
+        );
+        const confirm = await waitForPendingConfirm(settledRouter);
+        expect(confirm).not.toBeNull();
+        settledRouter.resolveConfirm(confirm!.id, true);
+        await expect(txP).resolves.toMatchObject({ result: `0x${'bb'.repeat(32)}` });
+        await new Promise(resolve => setTimeout(resolve, 25));
+        expect(rotateBurner).not.toHaveBeenCalled();
+      } finally {
+        settledRouter.resetForTests();
+      }
+    } finally {
+      global.fetch = origFetch;
       router.resetForTests();
     }
   });
