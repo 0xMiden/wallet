@@ -4,29 +4,38 @@ import { targetOf, type GuardianOrigins } from './guardian-fault';
  * Guardian settlement tracking, read off a wallet's own guardian traffic.
  *
  * A delta the wallet pushes (`POST /delta`) stays a candidate until the guardian's canonicalization worker
- * matches it against the chain, and canonical state reads keep answering the previous commitment until then. While a
- * candidate is pending the guardian refuses every new proposal for the account with 409, and a device-key
- * rotation fails terminally on that by design (`REQUEUEABLE_ON_PENDING_CONFLICT`,
- * `src/lib/miden/transaction/index.ts`). A spec that hands an account to another wallet the moment its last
- * transaction lands therefore races the guardian. The ledger keeps each account's last pushed commitment and
- * its last canonical one, so the handoff can wait for the two to agree instead of guessing a delay.
+ * matches it against the chain, and canonical state reads keep answering the previous commitment until then. Under
+ * Guardian v0.22.0 delegated execution (`POST`/`GET /delta/proposal/execution`), the guardian proves and submits the
+ * transaction itself and reports execution state (`pending`, `proving`, `submitted`, `committed`, `failed`) plus an
+ * optional `delta_nonce`. While a candidate or delegated execution is pending the guardian refuses every new proposal
+ * for the account with 409, and a device-key rotation fails terminally on that by design
+ * (`REQUEUEABLE_ON_PENDING_CONFLICT`, `src/lib/miden/transaction/index.ts`). A spec that hands an account to another
+ * wallet the moment its last transaction lands therefore races the guardian. The ledger tracks each account's last
+ * pushed commitment, in-flight/committed delegated executions, and last canonical state/nonce so the handoff can wait
+ * for settlement instead of guessing a delay.
  */
 
-export type GuardianCommitmentRead = 'push' | 'state';
+export type GuardianCommitmentRead = 'push' | 'state' | 'execution';
 
 export interface UnsettledAccount {
   accountId: string;
-  pushed: string;
+  pushed?: string;
   /** The last canonical commitment read back, if any. */
   canonical?: string;
+  /** Proposal IDs of delegated executions not yet reported `committed` or `failed`. */
+  pendingExecutions?: string[];
+  /** Highest `delta_nonce` observed from a `committed` delegated execution. */
+  committedExecutionNonce?: number;
+  /** Highest canonical `nonce` observed from `GET /state/nonce`. */
+  canonicalNonce?: number;
 }
 
 export interface GuardianCommitmentLedger {
-  /** Records a successful answer: a push's `new_commitment`, or a state read's `commitment`. */
+  /** Records a successful answer: a push's `new_commitment`, a state read's `commitment`/`nonce`, or an execution status. */
   record(read: GuardianCommitmentRead, body: unknown): void;
-  /** Accounts whose canonical state has not caught up with their last push. */
+  /** Accounts whose canonical state or delegated executions have not settled yet. */
   unsettled(): UnsettledAccount[];
-  /** How many accounts have a recorded push. */
+  /** How many accounts have a recorded push or delegated execution. */
   pushedAccounts(): number;
   /** How many state reads were recorded, for failure messages. */
   stateReads(): number;
@@ -41,30 +50,103 @@ function hexField(body: unknown, key: string): string | undefined {
   return typeof value === 'string' && value.trim() !== '' ? normalizeHex(value) : undefined;
 }
 
+/** A non-empty string field of a JSON body, trimmed and lowercased, or undefined. */
+function stringField(body: unknown, key: string): string | undefined {
+  if (typeof body !== 'object' || body === null) return undefined;
+  const value: unknown = Reflect.get(body, key);
+  return typeof value === 'string' && value.trim() !== '' ? value.trim().toLowerCase() : undefined;
+}
+
+/** A finite numeric field of a JSON body, or undefined. */
+function numberField(body: unknown, key: string): number | undefined {
+  if (typeof body !== 'object' || body === null) return undefined;
+  const value: unknown = Reflect.get(body, key);
+  return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+}
+
+interface AccountCommitmentEntry {
+  pushed?: string;
+  canonical?: string;
+  pendingExecutions: Set<string>;
+  observedExecution: boolean;
+  committedExecutionNonce?: number;
+  canonicalNonce?: number;
+}
+
 export function createGuardianCommitmentLedger(): GuardianCommitmentLedger {
-  const accounts = new Map<string, { pushed?: string; canonical?: string }>();
+  const accounts = new Map<string, AccountCommitmentEntry>();
   let stateReads = 0;
+  const getOrCreate = (accountId: string): AccountCommitmentEntry => {
+    const existing = accounts.get(accountId);
+    if (existing) return existing;
+    const created: AccountCommitmentEntry = {
+      pendingExecutions: new Set(),
+      observedExecution: false
+    };
+    accounts.set(accountId, created);
+    return created;
+  };
   return {
     record(read, body) {
       const accountId = hexField(body, 'account_id');
+      if (accountId === undefined) return;
+      if (read === 'execution') {
+        const state = stringField(body, 'state');
+        if (state === undefined) return;
+        const entry = getOrCreate(accountId);
+        entry.observedExecution = true;
+        const proposalId = hexField(body, 'proposal_id');
+        if (state === 'pending' || state === 'proving' || state === 'submitted') {
+          if (proposalId !== undefined) entry.pendingExecutions.add(proposalId);
+        } else if (state === 'committed') {
+          if (proposalId !== undefined) entry.pendingExecutions.delete(proposalId);
+          const deltaNonce = numberField(body, 'delta_nonce');
+          if (deltaNonce !== undefined) {
+            entry.committedExecutionNonce = Math.max(entry.committedExecutionNonce ?? -1, deltaNonce);
+          }
+        } else if (state === 'failed') {
+          if (proposalId !== undefined) entry.pendingExecutions.delete(proposalId);
+        }
+        return;
+      }
       const commitment = hexField(body, read === 'push' ? 'new_commitment' : 'commitment');
-      if (accountId === undefined || commitment === undefined) return;
-      const entry = accounts.get(accountId) ?? {};
+      if (commitment === undefined) return;
+      const entry = getOrCreate(accountId);
       if (read === 'push') {
         entry.pushed = commitment;
       } else {
         entry.canonical = commitment;
+        const nonce = numberField(body, 'nonce');
+        if (nonce !== undefined) {
+          entry.canonicalNonce = Math.max(entry.canonicalNonce ?? -1, nonce);
+        }
         stateReads++;
       }
-      accounts.set(accountId, entry);
     },
     unsettled() {
-      return [...accounts].flatMap(([accountId, { pushed, canonical }]) =>
-        pushed !== undefined && canonical !== pushed ? [{ accountId, pushed, canonical }] : []
-      );
+      return [...accounts].flatMap(([accountId, entry]) => {
+        const pushUnsettled = entry.pushed !== undefined && entry.canonical !== entry.pushed;
+        const executionPending = entry.pendingExecutions.size > 0;
+        const executionNonceStale =
+          entry.committedExecutionNonce !== undefined &&
+          entry.canonicalNonce !== undefined &&
+          entry.canonicalNonce < entry.committedExecutionNonce;
+        if (!pushUnsettled && !executionPending && !executionNonceStale) return [];
+        const unsettled: UnsettledAccount = {
+          accountId,
+          pushed: entry.pushed,
+          canonical: entry.canonical
+        };
+        if (executionPending) unsettled.pendingExecutions = [...entry.pendingExecutions];
+        if (executionNonceStale) {
+          unsettled.committedExecutionNonce = entry.committedExecutionNonce;
+          unsettled.canonicalNonce = entry.canonicalNonce;
+        }
+        return [unsettled];
+      });
     },
     pushedAccounts() {
-      return [...accounts.values()].filter(entry => entry.pushed !== undefined).length;
+      return [...accounts.values()].filter(entry => entry.pushed !== undefined || entry.observedExecution).length;
     },
     stateReads() {
       return stateReads;
@@ -73,8 +155,9 @@ export function createGuardianCommitmentLedger(): GuardianCommitmentLedger {
 }
 
 /**
- * Which settlement read a guardian request is: the push itself (`POST /delta`), or a canonical state read
- * (`GET /state` or `GET /state/nonce`). Proposal traffic under `/delta/...`, delta reads and `/state/lookup` are neither.
+ * Which settlement read a guardian request is: the push itself (`POST /delta`), a delegated execution
+ * (`POST`/`GET /delta/proposal/execution`), or a canonical state read (`GET /state` or `GET /state/nonce`).
+ * Other proposal traffic under `/delta/...`, delta reads and `/state/lookup` are none of these.
  */
 export function guardianCommitmentReadOf(
   method: string,
@@ -87,6 +170,7 @@ export function guardianCommitmentReadOf(
   if (origin === undefined) return null;
   const path = url.slice(origin.replace(/\/+$/, '').length).split(/[?#]/)[0];
   if (method === 'POST' && path === '/delta') return 'push';
+  if ((method === 'POST' || method === 'GET') && path === '/delta/proposal/execution') return 'execution';
   if (method === 'GET' && (path === '/state' || path === '/state/nonce')) return 'state';
   return null;
 }
@@ -163,10 +247,19 @@ export async function waitForGuardianLedgerSettled(
     if (unsettled.length === 0) return now() - started;
     if (now() - started >= timeoutMs) {
       const detail = unsettled
-        .map(
-          ({ accountId, pushed, canonical }) =>
-            `account ${accountId} pushed ${pushed}, canonical ${canonical ?? 'never read'}`
-        )
+        .map(({ accountId, pushed, canonical, pendingExecutions, committedExecutionNonce, canonicalNonce }) => {
+          const parts: string[] = [];
+          if (pushed !== undefined && canonical !== pushed) {
+            parts.push(`pushed ${pushed}, canonical ${canonical ?? 'never read'}`);
+          }
+          if (pendingExecutions && pendingExecutions.length > 0) {
+            parts.push(`pending executions ${pendingExecutions.join(', ')}`);
+          }
+          if (committedExecutionNonce !== undefined && canonicalNonce !== undefined) {
+            parts.push(`committed execution nonce ${committedExecutionNonce}, canonical nonce ${canonicalNonce}`);
+          }
+          return `account ${accountId} ${parts.join('; ')}`;
+        })
         .join('; ');
       throw new Error(
         `waitForGuardianSettled: the guardian has not canonicalized the last pushed delta after ${timeoutMs}ms ` +
