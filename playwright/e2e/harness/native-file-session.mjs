@@ -10,6 +10,22 @@ const END_MARKER_TIMEOUT_MS = 5_000;
 const RELATIVE_TRACE_FILE = 'browser-0001/browser.pftrace';
 const RELATIVE_PENDING_FILE = 'browser-0001/browser.pftrace.pending';
 
+async function withDeadline(task, deadlineMs, message) {
+  const remaining = Math.max(1, deadlineMs - Date.now());
+  let timer;
+  try {
+    return await Promise.race([
+      task,
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error(message)), remaining);
+        timer.unref();
+      })
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 function recordBoundary({ marker, requireProbe }) {
   const record = async () => {
     if (requireProbe) {
@@ -18,6 +34,7 @@ function recordBoundary({ marker, requireProbe }) {
         open.onupgradeneeded = () => open.result.createObjectStore('probe');
         open.onsuccess = () => resolveDb(open.result);
         open.onerror = () => rejectDb(open.error);
+        open.onblocked = () => rejectDb(new Error('Opening native trace probe database was blocked'));
       });
       try {
         await new Promise((resolveTx, rejectTx) => {
@@ -113,19 +130,28 @@ export class NativeFileCaptureSession {
     const limit = Date.now() + 20_000;
     do {
       this.perfetto.assertRunning();
-      await Promise.all([
-        page.evaluate(recordBoundary, { marker: pageMark, requireProbe: true }),
-        worker.evaluate(recordBoundary, { marker: workerMark, requireProbe: true })
-      ]);
+      await withDeadline(
+        Promise.all([
+          page.evaluate(recordBoundary, { marker: pageMark, requireProbe: true }),
+          worker.evaluate(recordBoundary, { marker: workerMark, requireProbe: true })
+        ]),
+        limit,
+        `Wallet ${this.wallet} continuous capture startup markers timed out`
+      );
       await sleep(1_000);
       if (await fileContainsMarkers(this.perfetto.pendingFile, [pageMark, workerMark])) {
-        await page.evaluate(
-          () =>
-            new Promise((resolveDelete, rejectDelete) => {
-              const remove = indexedDB.deleteDatabase('playwright-native-trace-probe');
-              remove.onsuccess = resolveDelete;
-              remove.onerror = () => rejectDelete(remove.error);
-            })
+        await withDeadline(
+          page.evaluate(
+            () =>
+              new Promise((resolveDelete, rejectDelete) => {
+                const remove = indexedDB.deleteDatabase('playwright-native-trace-probe');
+                remove.onsuccess = resolveDelete;
+                remove.onerror = () => rejectDelete(remove.error);
+                remove.onblocked = () => rejectDelete(new Error('Deleting native trace probe database was blocked'));
+              })
+          ),
+          limit,
+          `Wallet ${this.wallet} native trace probe cleanup timed out`
         );
         this.startedAt = Date.now();
         this.verified = true;

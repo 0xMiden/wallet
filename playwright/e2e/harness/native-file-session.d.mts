@@ -19,6 +19,7 @@ export class NativeFileCaptureSession {
   );
   readonly args: string[];
   readonly env: Record<string, string | undefined>;
+  readonly interrupted: boolean;
   start(page: Page, worker: Worker): Promise<void>;
   interrupt(reason?: string): void;
   end(page: Page, worker: Worker): Promise<void>;

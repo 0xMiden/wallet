@@ -147,7 +147,44 @@ it('still writes summary.json and preserves earlier problem when perfetto.close 
     const summary = JSON.parse(await readFile(join(root, 'summary.json'), 'utf8'));
     expect(summary).toMatchObject({
       complete: false,
-      problem: 'save failed'
+      problem: 'save failed',
+      closeError: 'Perfetto did not exit'
+    });
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it('records closeError as problem when save succeeds but close rejects', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'wallet-native-trace-close-only-'));
+  try {
+    const file = join(root, 'browser-0001', 'browser.pftrace');
+    await mkdir(join(root, 'browser-0001'));
+    const capture = new NativeFileCaptureSession(
+      root,
+      'A',
+      { directory: join(root, 'browser-0001'), file },
+      {
+        pendingFile: `${file}.pending`,
+        start: jest.fn(async () => {}),
+        assertRunning: jest.fn(),
+        save: jest.fn(async () => {
+          await writeFile(file, encodeValidTrace('A'), { mode: 0o600 });
+          await chmod(file, 0o600);
+        }),
+        close: jest.fn(async () => {
+          throw new Error('Perfetto did not exit');
+        }),
+        env: {}
+      }
+    );
+    Reflect.set(capture, 'verified', true);
+    await capture.end({ evaluate: jest.fn(async () => {}) } as never, { evaluate: jest.fn(async () => {}) } as never);
+    await expect(capture.finish(true)).resolves.toBe(false);
+    expect(JSON.parse(await readFile(join(root, 'summary.json'), 'utf8'))).toMatchObject({
+      complete: false,
+      problem: 'Perfetto did not exit',
+      closeError: 'Perfetto did not exit'
     });
   } finally {
     await rm(root, { recursive: true, force: true });
@@ -177,9 +214,16 @@ it('uses the built-in IndexedDB probe when start is called with 2 arguments', as
       }
     );
 
-    const originalIndexedDb = Reflect.get(globalThis, 'indexedDB');
-    const originalPerformance = Reflect.get(globalThis, 'performance');
+    const originalIndexedDbDesc = Object.getOwnPropertyDescriptor(globalThis, 'indexedDB');
+    const originalPerformanceDesc = Object.getOwnPropertyDescriptor(globalThis, 'performance');
     const closeDb = jest.fn();
+    const deleteDatabase = jest.fn(() => {
+      const req: Record<string, unknown> = {};
+      queueMicrotask(() => (req.onsuccess as (() => void) | undefined)?.());
+      return req;
+    });
+    const mark = jest.fn();
+    const clearMarks = jest.fn();
     Reflect.set(globalThis, 'indexedDB', {
       open: () => {
         const req: Record<string, unknown> = {
@@ -197,13 +241,9 @@ it('uses the built-in IndexedDB probe when start is called with 2 arguments', as
         queueMicrotask(() => (req.onsuccess as (() => void) | undefined)?.());
         return req;
       },
-      deleteDatabase: () => {
-        const req: Record<string, unknown> = {};
-        queueMicrotask(() => (req.onsuccess as (() => void) | undefined)?.());
-        return req;
-      }
+      deleteDatabase
     });
-    Reflect.set(globalThis, 'performance', { mark: jest.fn(), clearMarks: jest.fn() });
+    Reflect.set(globalThis, 'performance', { mark, clearMarks });
     try {
       await capture.start(
         {
@@ -220,11 +260,61 @@ it('uses the built-in IndexedDB probe when start is called with 2 arguments', as
         } as never
       );
       expect(closeDb).toHaveBeenCalledTimes(2);
+      expect(mark).toHaveBeenCalledWith('wallet.capture.run.A.page.start');
+      expect(mark).toHaveBeenCalledWith('wallet.capture.run.A.worker.start');
+      expect(clearMarks).toHaveBeenCalledWith('wallet.capture.run.A.page.start');
+      expect(clearMarks).toHaveBeenCalledWith('wallet.capture.run.A.worker.start');
+      expect(deleteDatabase).toHaveBeenCalledWith('playwright-native-trace-probe');
     } finally {
-      Reflect.set(globalThis, 'indexedDB', originalIndexedDb);
-      Reflect.set(globalThis, 'performance', originalPerformance);
+      if (originalIndexedDbDesc) Object.defineProperty(globalThis, 'indexedDB', originalIndexedDbDesc);
+      else Reflect.deleteProperty(globalThis, 'indexedDB');
+      if (originalPerformanceDesc) Object.defineProperty(globalThis, 'performance', originalPerformanceDesc);
+      else Reflect.deleteProperty(globalThis, 'performance');
     }
   } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it('rejects start() when indexedDB.open reports onblocked', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'wallet-native-trace-blocked-'));
+  const originalIndexedDbDesc = Object.getOwnPropertyDescriptor(globalThis, 'indexedDB');
+  const originalPerformanceDesc = Object.getOwnPropertyDescriptor(globalThis, 'performance');
+  try {
+    const file = join(root, 'browser-0001', 'browser.pftrace');
+    await mkdir(join(root, 'browser-0001'));
+    const capture = new NativeFileCaptureSession(
+      root,
+      'A',
+      { directory: join(root, 'browser-0001'), file },
+      {
+        pendingFile: `${file}.pending`,
+        start: jest.fn(async () => {}),
+        assertRunning: jest.fn(),
+        save: jest.fn(async () => {}),
+        close: jest.fn(async () => {}),
+        env: {}
+      }
+    );
+    Reflect.set(globalThis, 'indexedDB', {
+      open: () => {
+        const req: Record<string, unknown> = {};
+        queueMicrotask(() => (req.onblocked as (() => void) | undefined)?.());
+        return req;
+      }
+    });
+    Reflect.set(globalThis, 'performance', { mark: jest.fn(), clearMarks: jest.fn() });
+    await expect(
+      capture.start(
+        { evaluate: (fn: (arg?: unknown) => Promise<unknown>, arg?: unknown) => fn(arg) } as never,
+        { evaluate: (fn: (arg?: unknown) => Promise<unknown>, arg?: unknown) => fn(arg) } as never
+      )
+    ).rejects.toThrow(/blocked/i);
+  } finally {
+    if (originalIndexedDbDesc) Object.defineProperty(globalThis, 'indexedDB', originalIndexedDbDesc);
+    else Reflect.deleteProperty(globalThis, 'indexedDB');
+    if (originalPerformanceDesc) Object.defineProperty(globalThis, 'performance', originalPerformanceDesc);
+    else Reflect.deleteProperty(globalThis, 'performance');
     await rm(root, { recursive: true, force: true });
   }
 });
