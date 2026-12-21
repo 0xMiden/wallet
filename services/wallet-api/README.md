@@ -2,7 +2,7 @@
 
 This Worker stores the encrypted wallet backup. It has one D1 database and no Durable Objects. The wallet encrypts every entry on the device. The server never sees a key or a plaintext. It keeps the ciphertext, a revision per entry and a timestamp per write, and it computes the ETags that let a device skip a read when nothing changed.
 
-The features are `accounts`, `contacts` and `history`. The architecture is in `WALLET-BACKEND-ARCHITECTURE-2026-10-27.md`, sections 5 to 7.
+The features are `accounts`, `contacts`, `history` and `badges`. The architecture is in `WALLET-BACKEND-ARCHITECTURE-2026-10-27.md`, sections 5 to 7.
 
 ## Source layout
 

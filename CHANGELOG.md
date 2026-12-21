@@ -15,6 +15,7 @@
 - [FIX][desktop] Give the desktop dApp provider `requestGuardianInfo` and the `createAccount` refusal the extension and mobile providers have, so a dApp calling either no longer fails with `TypeError: ... is not a function`.
 - [FIX][e2e] Record mainnet node and prover requests in the E2E network timeline; the capture recognised only testnet and devnet hosts.
 - [FEAT][all] Add Burner Shield key derivation, IndexedDB v5.3 stores, shared bridge/tab types, and explore/badge schema support (#2658).
+- [FEAT][all] Sync Mainnet badge progress, viewed state, and Vault-encrypted evidence references privately across devices through the encrypted backup (#2663).
 
 ## 1.19.6 (2026-12-20)
 

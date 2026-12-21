@@ -6,6 +6,8 @@ import type { Runtime } from 'webextension-polyfill';
 import { MidenDAppMessageType, type MidenDAppRequest } from 'lib/adapter/types';
 import { ALERTS_STORE_STORAGE_KEY } from 'lib/alerts/constants';
 import type { BackupSignalReason } from 'lib/backup/adopt-signal';
+import { onBackupStorageCleared } from 'lib/backup/state';
+import { BADGE_STORAGE_KEY, type BadgeId, type BadgeWitness } from 'lib/badges/types';
 import { batchNonceOf, buildFeeCall, type BatchCall } from 'lib/evm-relay/batch';
 import {
   SEPOLIA_CALIBUR_PIN,
@@ -209,7 +211,11 @@ const mockVault = {
   decryptAlertEnvelope: jest.fn(),
   saveClaimPacketSecret: jest.fn(async () => undefined),
   getClaimPacketSecret: jest.fn(),
-  discardUnqueuedClaimPacketSecret: jest.fn(async () => undefined)
+  discardUnqueuedClaimPacketSecret: jest.fn(async () => undefined),
+  mergeBadgeSyncPrivateRecord: jest.fn(async () => ({
+    record: { v: 1, witnesses: {}, credentials: {} },
+    changed: true
+  }))
 };
 
 // A spawned vault whose first read fails, so the action never publishes it.
@@ -292,19 +298,39 @@ jest.mock('lib/miden/back/guardian-recovery', () => ({
 }));
 
 // The encrypted backup is the network boundary of these actions: each action only names the event.
-const mockRunBackupRefresh = jest.fn<Promise<BackupRefreshOutcome>, [BackupRefreshReason]>();
+const mockRunBackupRefresh = jest.fn<Promise<BackupRefreshOutcome>, [BackupRefreshReason, unknown?]>();
 const mockDeleteBackupProfile = jest.fn<Promise<BackupRefreshOutcome>, []>();
 const mockOnBackupLock = jest.fn<void, []>();
 jest.mock('lib/backup/refresh', () => ({
-  runBackupRefresh: (reason: BackupRefreshReason) => mockRunBackupRefresh(reason),
+  runBackupRefresh: (reason: BackupRefreshReason, badgeSyncToken?: unknown) =>
+    badgeSyncToken === undefined ? mockRunBackupRefresh(reason) : mockRunBackupRefresh(reason, badgeSyncToken),
   deleteBackupProfile: () => mockDeleteBackupProfile(),
-  onBackupLock: () => mockOnBackupLock()
+  onBackupLock: () => mockOnBackupLock(),
+  captureBadgeSyncToken: () => {
+    const { backupStorageEpoch } = jest.requireActual<typeof import('lib/backup/state')>('lib/backup/state');
+    return { generation: 0, storageEpoch: backupStorageEpoch() };
+  }
 }));
 
-const mockInstallBackupSignalHandler = jest.fn<void, [((reason: BackupSignalReason) => void) | null]>();
+const mockInstallBackupSignalHandler = jest.fn<
+  void,
+  [
+    | ((
+        reason: BackupSignalReason,
+        badgeWitnesses?: Partial<Record<BadgeId, BadgeWitness>>
+      ) => Promise<BackupRefreshOutcome> | BackupRefreshOutcome | void)
+    | null
+  ]
+>();
 jest.mock('lib/backup/adopt-signal', () => ({
-  installBackupSignalHandler: (next: ((reason: BackupSignalReason) => void) | null) =>
-    mockInstallBackupSignalHandler(next)
+  installBackupSignalHandler: (
+    next:
+      | ((
+          reason: BackupSignalReason,
+          badgeWitnesses?: Partial<Record<BadgeId, BadgeWitness>>
+        ) => Promise<BackupRefreshOutcome> | BackupRefreshOutcome | void)
+      | null
+  ) => mockInstallBackupSignalHandler(next)
 }));
 
 const mockVaultGetKey = jest.fn();
@@ -338,21 +364,25 @@ jest.mock('lib/biometric', () => ({
   discardRevealApproval: (...args: unknown[]) => mockDiscardRevealApproval(...args)
 }));
 
-jest.mock('./store', () => ({
-  store: {
-    getState: jest.fn(() => mockStoreState)
-  },
-  toFront: jest.fn(state => state),
-  inited: jest.fn((...args: any[]) => mockInited(...args)),
-  locked: jest.fn((...args: any[]) => mockLocked(...args)),
-  unlocked: jest.fn((...args: any[]) => mockUnlocked(...args)),
-  accountsUpdated: jest.fn((...args: any[]) => mockAccountsUpdated(...args)),
-  settingsUpdated: jest.fn((...args: any[]) => mockSettingsUpdated(...args)),
-  currentAccountUpdated: jest.fn((...args: any[]) => mockCurrentAccountUpdated(...args)),
-  seedPhraseStatusUpdated: jest.fn(),
-  withInited: jest.fn(async fn => fn()),
-  withUnlocked: jest.fn(async fn => fn({ vault: mockVault }))
-}));
+jest.mock('./store', () => {
+  const actual = jest.requireActual<typeof import('./store')>('./store');
+  return {
+    store: {
+      getState: jest.fn(() => mockStoreState)
+    },
+    isUnlocked: jest.fn(actual.isUnlocked),
+    toFront: jest.fn(state => state),
+    inited: jest.fn((...args: any[]) => mockInited(...args)),
+    locked: jest.fn((...args: any[]) => mockLocked(...args)),
+    unlocked: jest.fn((...args: any[]) => mockUnlocked(...args)),
+    accountsUpdated: jest.fn((...args: any[]) => mockAccountsUpdated(...args)),
+    settingsUpdated: jest.fn((...args: any[]) => mockSettingsUpdated(...args)),
+    currentAccountUpdated: jest.fn((...args: any[]) => mockCurrentAccountUpdated(...args)),
+    seedPhraseStatusUpdated: jest.fn(),
+    withInited: jest.fn(async fn => fn()),
+    withUnlocked: jest.fn(async fn => fn({ vault: mockVault }))
+  };
+});
 
 jest.mock('./dapp', () => ({
   dappDebug: jest.fn(),
@@ -403,13 +433,19 @@ jest.mock('webextension-polyfill', () => {
 // so attach `.locks` to whatever object it already is. `lockResult` null models
 // the loop already holding it. A request without options (the reset's badge
 // storage turn) waits for its lock, so it is always granted one.
+let nextLockGate: (() => Promise<void>) | null = null;
+let mockLocksRequest: jest.Mock;
 const installNavigatorLocksMock = (lockResult: unknown = {}) => {
   const nav = (globalThis as unknown as { navigator?: object }).navigator || {};
+  mockLocksRequest = jest.fn(async (_name: string, optsOrCb: unknown, cb?: (l: unknown) => unknown) => {
+    const gate = nextLockGate;
+    nextLockGate = null;
+    if (gate) await gate();
+    return typeof optsOrCb === 'function' ? optsOrCb({}) : cb?.(lockResult);
+  });
   Object.defineProperty(nav, 'locks', {
     value: {
-      request: jest.fn(async (_name: string, optsOrCb: unknown, cb?: (l: unknown) => unknown) =>
-        typeof optsOrCb === 'function' ? optsOrCb({}) : cb?.(lockResult)
-      )
+      request: mockLocksRequest
     },
     writable: true,
     configurable: true
@@ -558,14 +594,28 @@ describe('actions', () => {
 
     // The backup keys live in this realm, so a signal raised here runs the refresh directly.
     it('installs the backup signal handler, which runs the refresh of the signalled event', async () => {
+      Object.assign(mockStoreState, { vault: mockVault });
       await init();
 
       expect(mockInstallBackupSignalHandler).toHaveBeenCalledTimes(1);
       const handler = mockInstallBackupSignalHandler.mock.calls[0]![0];
       expect(handler).not.toBeNull();
-      handler?.('guardian-adopt');
-      handler?.('transaction-completed');
-      expect(mockRunBackupRefresh.mock.calls).toEqual([['guardian-adopt'], ['transaction-completed']]);
+      mockRunBackupRefresh
+        .mockResolvedValueOnce('unchanged')
+        .mockResolvedValueOnce('updated')
+        .mockResolvedValueOnce('unchanged');
+      await expect(handler?.('guardian-adopt')).resolves.toBe('unchanged');
+      await expect(handler?.('transaction-completed')).resolves.toBe('updated');
+      const witnesses = { 'first-send': { transactionIds: ['a'.repeat(64)], verifiedAt: 100 } };
+      await expect(handler?.('badges-changed', witnesses)).resolves.toBe('unchanged');
+      expect(mockVault.mergeBadgeSyncPrivateRecord).toHaveBeenCalledWith({
+        witnesses: { 'first-send': { transactionIds: ['a'.repeat(64)], verifiedAt: 100 } }
+      });
+      expect(mockRunBackupRefresh.mock.calls).toEqual([
+        ['guardian-adopt'],
+        ['transaction-completed'],
+        ['badges-changed', expect.objectContaining({ generation: 0 })]
+      ]);
     });
   });
 
@@ -2137,6 +2187,94 @@ describe('actions', () => {
 
       await expect(refreshBackup('activity-open')).resolves.toBe('updated');
       expect(mockRunBackupRefresh).toHaveBeenCalledWith('activity-open');
+    });
+
+    it('refreshBackup merges sanitized badge witnesses inside the badge storage turn and aborts on lock, wipe, or vault replacement', async () => {
+      const witnesses = {
+        'first-send': { transactionIds: [`0x${'A'.repeat(64)}`, 'bad-tx'], verifiedAt: 123 }
+      };
+      const sanitizedWitnesses = {
+        'first-send': { transactionIds: ['a'.repeat(64)], verifiedAt: 123 }
+      };
+
+      // Locked at entry: returns 'locked' without writing witnesses or scheduling sync.
+      mockStoreState.status = WalletStatus.Locked;
+      await expect(refreshBackup('badges-changed', witnesses)).resolves.toBe('locked');
+      expect(mockVault.mergeBadgeSyncPrivateRecord).not.toHaveBeenCalled();
+      expect(mockRunBackupRefresh).not.toHaveBeenCalled();
+
+      // Unlocked: saves sanitized witnesses inside BADGE_STORAGE_KEY turn and forwards token.
+      mockStoreState.status = WalletStatus.Ready;
+      Object.assign(mockStoreState, { vault: mockVault });
+      mockRunBackupRefresh.mockResolvedValueOnce('unchanged');
+      mockLocksRequest.mockClear();
+      await expect(refreshBackup('badges-changed', witnesses)).resolves.toBe('unchanged');
+      expect(mockLocksRequest).toHaveBeenCalledWith(BADGE_STORAGE_KEY, expect.any(Function));
+      expect(mockVault.mergeBadgeSyncPrivateRecord).toHaveBeenCalledWith({ witnesses: sanitizedWitnesses });
+      expect(mockRunBackupRefresh).toHaveBeenCalledWith(
+        'badges-changed',
+        expect.objectContaining({ generation: 0, storageEpoch: expect.any(Number) })
+      );
+
+      // Vault replaced while waiting for BADGE_STORAGE_KEY turn: aborts cleanly without merging into stale vault.
+      mockVault.mergeBadgeSyncPrivateRecord.mockClear();
+      mockRunBackupRefresh.mockClear();
+      let releaseTurn: () => void = () => {};
+      const turnGate = new Promise<void>(resolve => {
+        releaseTurn = resolve;
+      });
+      let enteredTurn = false;
+      nextLockGate = async () => {
+        enteredTurn = true;
+        await turnGate;
+      };
+      const replacementPending = refreshBackup('badges-changed', witnesses);
+      while (!enteredTurn) await new Promise(resolve => setTimeout(resolve, 0));
+      Object.assign(mockStoreState, { vault: { ...mockVault } });
+      releaseTurn();
+      await expect(replacementPending).resolves.toBe('locked');
+      expect(mockVault.mergeBadgeSyncPrivateRecord).not.toHaveBeenCalled();
+      expect(mockRunBackupRefresh).not.toHaveBeenCalled();
+
+      // Storage wiped while waiting for BADGE_STORAGE_KEY turn: aborts cleanly without merging or scheduling sync.
+      Object.assign(mockStoreState, { vault: mockVault });
+      let releaseWipeTurn: () => void = () => {};
+      const wipeTurnGate = new Promise<void>(resolve => {
+        releaseWipeTurn = resolve;
+      });
+      let enteredWipeTurn = false;
+      nextLockGate = async () => {
+        enteredWipeTurn = true;
+        await wipeTurnGate;
+      };
+      const wipePending = refreshBackup('badges-changed', witnesses);
+      while (!enteredWipeTurn) await new Promise(resolve => setTimeout(resolve, 0));
+      onBackupStorageCleared();
+      releaseWipeTurn();
+      await expect(wipePending).resolves.toBe('locked');
+      expect(mockVault.mergeBadgeSyncPrivateRecord).not.toHaveBeenCalled();
+      expect(mockRunBackupRefresh).not.toHaveBeenCalled();
+
+      // Locked during vault.mergeBadgeSyncPrivateRecord: returns 'locked' without calling runBackupRefresh.
+      Object.assign(mockStoreState, { vault: mockVault });
+      mockVault.mergeBadgeSyncPrivateRecord.mockImplementationOnce(async () => {
+        mockStoreState.status = WalletStatus.Locked;
+        return { record: { v: 1, witnesses: {}, credentials: {} }, changed: true };
+      });
+      await expect(refreshBackup('badges-changed', witnesses)).resolves.toBe('locked');
+      expect(mockRunBackupRefresh).not.toHaveBeenCalled();
+
+      // Vault write error during mergeBadgeSyncPrivateRecord: returns 'failed' without calling runBackupRefresh.
+      mockStoreState.status = WalletStatus.Ready;
+      Object.assign(mockStoreState, { vault: mockVault });
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+      mockVault.mergeBadgeSyncPrivateRecord.mockRejectedValueOnce(new Error('vault write failed'));
+      try {
+        await expect(refreshBackup('badges-changed', witnesses)).resolves.toBe('failed');
+        expect(mockRunBackupRefresh).not.toHaveBeenCalled();
+      } finally {
+        warn.mockRestore();
+      }
     });
 
     it('deleteBackup deletes the backup profile and returns its outcome', async () => {

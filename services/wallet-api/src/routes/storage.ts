@@ -33,12 +33,16 @@ export async function readStorage(context: RequestContext): Promise<Response> {
   const etag = await profileEtag(saltHex, rows);
   if (ifNoneMatch(context.request)?.has(etag)) return notModified(etag);
   const etagOf = async (feature: Feature): Promise<{ etag: string }> => ({
-    etag: await featureEtag(saltHex, rows.filter(row => row.feature === feature))
+    etag: await featureEtag(
+      saltHex,
+      rows.filter(row => row.feature === feature)
+    )
   });
   const features: StorageRead['features'] = {
     accounts: await etagOf('accounts'),
     contacts: await etagOf('contacts'),
-    history: await etagOf('history')
+    history: await etagOf('history'),
+    badges: await etagOf('badges')
   };
   const body: StorageRead = { etag, features };
   return json(body, 200, { ETag: `"${etag}"` });
