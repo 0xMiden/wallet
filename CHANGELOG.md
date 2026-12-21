@@ -2,6 +2,7 @@
 
 ## 1.19.7 (TBD)
 
+- [FIX][all] Attach closed-enum diagnostics on vault shortfall failures (`ERR_VAULT_FUNGIBLE_ASSET_AMOUNT_LESS_THAN_AMOUNT_TO_WITHDRAW`) across send, swap, and consume proposal creation and offscreen execution (including `balance_unknown` reasons), without sending raw error text, amounts, balances, block numbers, exact durations, or identifiers.
 - [FIX][all] Check Guardian history when a removable claim (including swap settlement) fails proposal creation because its note was already consumed, removing the row only when another device of the account claimed it.
 - [FIX][all] Attach closed-enum diagnostics when a transaction stops before submit for an unreadable chain tip (`proof_freshness_unknown`) or a stale proof (`stale_proof`), including across the extension offscreen boundary, without sending raw error text, block numbers, exact durations, or identifiers.
 - [FEAT][all] Add fail-closed `features.burnerShield` remote-config switch, disabled by default (#2658).

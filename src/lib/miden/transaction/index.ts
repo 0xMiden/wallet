@@ -21,6 +21,7 @@ import { ClaimPacketDelegationForbiddenError } from 'lib/miden/claim-links/error
 import { MAX_RED_PACKET_SLOTS } from 'lib/miden/claim-links/note-script-roots';
 import type { IConsumeClaimPacketLink } from 'lib/miden/claim-links/types';
 import { readTransactionIndexChunks, statusIndexSpecs } from 'lib/miden/db/index-query';
+import { FEE_RESERVE_MULTIPLE } from 'lib/miden/fees/spendable';
 import {
   clearGuardianServiceFor,
   getOrCreateMultisigService,
@@ -87,6 +88,8 @@ import { syncUnderBoundedLock } from 'lib/miden/sync-lock';
 import {
   cacheScope,
   getNativeAssetId,
+  getNativeAssetIdSync,
+  getVerificationBaseFeeSync,
   isVerificationBaseFeeKnownAbsent,
   refreshVerificationBaseFee
 } from 'lib/miden-chain/native-asset';
@@ -117,6 +120,16 @@ import {
   unobservedTransactionExecution
 } from 'lib/telemetry/transaction-execution-diagnostics';
 import { type ConsumeDeferralCause, reportTransactionFailure } from 'lib/telemetry/transaction-failure';
+import {
+  annotateVaultShortfall,
+  isFeeShortBalanceState,
+  isVaultShortfallErrorValue,
+  snapshotVaultShortfall,
+  type VaultShortfallBalanceState,
+  type VaultShortfallKind,
+  type VaultShortfallNoteCount,
+  type VaultShortfallPendingSend
+} from 'lib/telemetry/vault-shortfall-diagnostics';
 import { logger } from 'shared/logger';
 
 import {
@@ -130,6 +143,7 @@ import {
   MAX_QUEUED_AGE,
   verifyConsumeLanded
 } from './cancel';
+import { persistedClaimFeeNotes } from './claim-fee';
 import {
   CLAIMED_ELSEWHERE_CHECK_SEC,
   claimNoteIdsOf,
@@ -166,7 +180,7 @@ import {
 } from './constants';
 import { assertCustomEffectsApproved, customEffectsCheckAccess, verifyPreparedCustomRequest } from './custom-effects';
 import { withEffectCheckedSigner } from './effect-checked-signer';
-import { getAllUncompletedTransactions, getTransactionsInProgress } from './get';
+import { getAllUncompletedTransactions, getTransactionsInProgress, getUncompletedTransactions } from './get';
 import {
   type AttemptContext,
   claimBridgeSubmit,
@@ -1534,6 +1548,7 @@ const reportLandedTail = (row: ITransaction, error: unknown): void => {
     entryPoint: row.consumeEntryPoint,
     lastDeferral: row.lastDeferral,
     feeAdmission: row.feeAdmission,
+    feeBalanceUnknownReason: row.feeBalanceUnknownReason,
     error: tail.cause
   });
 };
@@ -2299,12 +2314,94 @@ function ownedBridgeStageStamp(
   };
 }
 
+const OUTGOING_SPEND_TYPES = new Set(['send', 'swap', 'bridged-send', 'earn-deposit']);
+
+async function enrichVaultShortfallBeforeCancel(transaction: Transaction, error: unknown): Promise<void> {
+  try {
+    if (!isVaultShortfallErrorValue(error)) return;
+    const existing = snapshotVaultShortfall(error);
+    let hasPendingSend: VaultShortfallPendingSend = 'unavailable';
+    try {
+      const pending = await getUncompletedTransactions(transaction.accountId);
+      hasPendingSend = pending.some(row => row.id !== transaction.id && OUTGOING_SPEND_TYPES.has(row.type))
+        ? 'yes'
+        : 'no';
+    } catch {
+      hasPendingSend = 'unavailable';
+    }
+    const consumeTx = transaction.type === 'consume' ? (transaction as ConsumeTransaction) : undefined;
+    const consumeNoteIds = consumeTx
+      ? consumeTx.noteIds?.length > 0
+        ? consumeTx.noteIds
+        : consumeTx.noteId
+          ? [consumeTx.noteId]
+          : []
+      : undefined;
+    const consumeNoteCount: VaultShortfallNoteCount = consumeTx
+      ? consumeNoteIds && consumeNoteIds.length === 1
+        ? 'one'
+        : consumeNoteIds && consumeNoteIds.length > 1
+          ? 'multiple'
+          : 'unavailable'
+      : 'not_applicable';
+
+    let vaultShortfallKind: VaultShortfallKind = existing?.vaultShortfallKind ?? 'unavailable';
+    let vaultBalanceState: VaultShortfallBalanceState = existing?.vaultBalanceState ?? 'unavailable';
+
+    if (
+      consumeTx &&
+      vaultBalanceState === 'unavailable' &&
+      consumeTx.feeAdmission === 'balance_unknown' &&
+      consumeTx.feeBalanceUnknownReason
+    ) {
+      vaultBalanceState = consumeTx.feeBalanceUnknownReason;
+    }
+
+    if (consumeTx && vaultShortfallKind === 'stale_or_unknown' && isFeeShortBalanceState(vaultBalanceState)) {
+      const nativeAssetId = getNativeAssetIdSync();
+      const baseFee = getVerificationBaseFeeSync();
+      if (
+        nativeAssetId &&
+        baseFee !== null &&
+        Number.isFinite(baseFee) &&
+        baseFee > 0 &&
+        Number.isSafeInteger(Math.ceil(baseFee * FEE_RESERVE_MULTIPLE))
+      ) {
+        const notes = persistedClaimFeeNotes(consumeTx);
+        const notesAllKnown = notes.every(
+          note =>
+            !note.assetsUnknown &&
+            !note.carriesMoreAssets &&
+            Boolean(note.faucetId.trim()) &&
+            Boolean(note.amount.trim())
+        );
+        const anyNoteNative = notes.some(
+          note => note.faucetId === nativeAssetId || note.extraAssets?.some(asset => asset.faucetId === nativeAssetId)
+        );
+        if (notesAllKnown && !anyNoteNative) {
+          vaultShortfallKind = 'fee_asset';
+        }
+      }
+    }
+
+    annotateVaultShortfall(error, {
+      vaultShortfallKind,
+      vaultBalanceState,
+      hasPendingSend,
+      consumeNoteCount
+    });
+  } catch {
+    /* Observation cannot replace the cancellation flow. */
+  }
+}
+
 async function cancelGeneratedTransaction(
   transaction: Transaction,
   error: unknown,
   attemptId: string | undefined,
   provider: GuardianAccountProvider
 ) {
+  await enrichVaultShortfallBeforeCancel(transaction, error);
   await cancelTransactionAfterPipelineStopped(transaction, error, attemptId);
   if (
     transaction.type !== 'switch-signature-scheme' ||

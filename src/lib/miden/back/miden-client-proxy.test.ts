@@ -5950,6 +5950,116 @@ describe('the errorBeforeSubmit tag across the bus (#1081)', () => {
     expect(snapshotStaleProof(await staleThrowGetter)).toBeUndefined();
   });
 
+  it('forwards closed errorVaultShortfall on allowed methods only and rejects malformed IPC payloads', async () => {
+    const { __test } = await loadProxy(true);
+    const { snapshotVaultShortfall } = await import('lib/telemetry/vault-shortfall-diagnostics');
+    const valid = {
+      vaultShortfallKind: 'fee_asset',
+      vaultBalanceState: 'below_base_fee',
+      hasPendingSend: 'unavailable',
+      consumeNoteCount: 'not_applicable'
+    };
+
+    for (const method of ['consumeNoteId', 'sendTransaction', 'swapTransaction', 'guardianPipeline'] as const) {
+      fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => ({
+        ok: false,
+        op_id: env.op_id,
+        error: 'assertion failed with error code: 644413868907058392',
+        errorVaultShortfall: valid
+      }));
+      const p = __test
+        .dispatchCritical(method, method === 'sendTransaction' ? [{}] : ['acct', new Uint8Array([1])], null)
+        .promise.catch((e: unknown) => e);
+      await flush();
+      fireReady();
+      expect(snapshotVaultShortfall(await p)).toEqual(valid);
+    }
+
+    const rejectedCases: Array<{ method: string; build: (op_id: string) => Record<string, unknown> }> = [
+      {
+        method: 'getAccount',
+        build: op_id => ({
+          ok: false,
+          op_id,
+          error: 'assertion failed with error code: 644413868907058392',
+          errorVaultShortfall: valid
+        })
+      },
+      {
+        method: 'guardianPipeline',
+        build: op_id => ({
+          ok: false,
+          op_id,
+          error: 'unrelated failure',
+          errorVaultShortfall: valid
+        })
+      },
+      {
+        method: 'guardianPipeline',
+        build: () => ({
+          ok: false,
+          op_id: 'other-op',
+          error: 'assertion failed with error code: 644413868907058392',
+          errorVaultShortfall: valid
+        })
+      },
+      {
+        method: 'guardianPipeline',
+        build: op_id => ({
+          ok: false,
+          op_id,
+          error: 'assertion failed with error code: 644413868907058392',
+          errorVaultShortfall: { ...valid, vaultBalanceState: 'sufficient_reserve' }
+        })
+      },
+      {
+        method: 'guardianPipeline',
+        build: op_id => {
+          const response = {
+            ok: false,
+            op_id,
+            error: 'assertion failed with error code: 644413868907058392'
+          };
+          Object.defineProperty(response, 'errorVaultShortfall', { enumerable: true, get: () => valid });
+          return response;
+        }
+      },
+      {
+        method: 'guardianPipeline',
+        build: op_id =>
+          Object.assign(Object.create({ errorVaultShortfall: valid }), {
+            ok: false,
+            op_id,
+            error: 'assertion failed with error code: 644413868907058392'
+          })
+      },
+      {
+        method: 'guardianPipeline',
+        build: op_id => {
+          const response = {
+            ok: false,
+            op_id,
+            error: 'assertion failed with error code: 644413868907058392'
+          };
+          Object.defineProperty(response, 'errorVaultShortfall', {
+            enumerable: true,
+            get: () => {
+              throw new Error('getter boom');
+            }
+          });
+          return response;
+        }
+      }
+    ];
+    for (const { method, build } of rejectedCases) {
+      fakeChrome.runtime.sendMessage.mockImplementationOnce(async (env: { op_id: string }) => build(env.op_id));
+      const p = __test.dispatchCritical(method, ['acct', new Uint8Array([1])], null).promise.catch((e: unknown) => e);
+      await flush();
+      fireReady();
+      expect(snapshotVaultShortfall(await p)).toBeUndefined();
+    }
+  });
+
   it('never tags a rebuilt eviction', async () => {
     const { __test } = await loadProxy(true);
     const { hasErrorBeforeSubmit } = await import('lib/miden/sdk/sdk-error-code');

@@ -25,6 +25,7 @@ import { annotateTransactionExecution } from './transaction-execution-diagnostic
 import { reportTransactionFailure } from './transaction-failure';
 import { annotateUiProducer } from './ui-producer-diagnostics';
 import { reportUserVisibleError, _resetUserVisibleErrorLimitsForTest } from './user-visible-error';
+import { annotateVaultShortfall } from './vault-shortfall-diagnostics';
 import packageJson from '../../../package.json';
 
 jest.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
@@ -1552,4 +1553,52 @@ it('emits only closed proof_freshness_unknown and stale_proof diagnostics and re
   expect(staleWire).not.toContain(rawTipSecret);
   expect(staleWire).not.toContain(ADDRESS);
   expect(staleWire).not.toContain('forged-');
+});
+
+it('emits only closed vault-shortfall diagnostics and applies feeBalanceUnknownReason fallback on consume', async () => {
+  initCrashReporting();
+  const rawError = new Error(`assertion failed with error code: 644413868907058392 for ${ADDRESS} amount 99999`);
+  annotateVaultShortfall(rawError, {
+    vaultShortfallKind: 'unavailable',
+    vaultBalanceState: 'unavailable',
+    hasPendingSend: 'no',
+    consumeNoteCount: 'one'
+  });
+  observeProposalCreateRejection(rawError, 'consume_notes');
+  annotateCrash(rawError, { proposalStep: 'proposal_create' });
+  reportTransactionFailure({
+    type: 'consume',
+    stage: 'creating-proposal',
+    entryPoint: 'swap_settlement',
+    feeAdmission: 'balance_unknown',
+    feeBalanceUnknownReason: 'lock_busy',
+    error: rawError
+  });
+
+  await flushMicrotasks();
+  expect(captured).toHaveLength(1);
+  const event: Record<string, unknown> = {
+    exception: { values: [{ type: (captured[0] as Error).name, value: (captured[0] as Error).message }] },
+    extra: {
+      walletDiagnostics: {
+        vaultShortfallKind: `forged-${ADDRESS}`,
+        rawAmount: '99999'
+      }
+    }
+  };
+  scrubEvent(event, { originalException: captured[0] });
+  expect(event.extra).toEqual({
+    walletDiagnostics: expect.objectContaining({
+      proposalCreateApi: 'consume_notes',
+      proposalCreateFamily: 'vault_shortfall',
+      vaultShortfallKind: 'unavailable',
+      vaultBalanceState: 'lock_busy',
+      hasPendingSend: 'no',
+      consumeNoteCount: 'one'
+    })
+  });
+  const wire = JSON.stringify(event);
+  expect(wire).not.toContain(ADDRESS);
+  expect(wire).not.toContain('99999');
+  expect(wire).not.toContain('forged-');
 });

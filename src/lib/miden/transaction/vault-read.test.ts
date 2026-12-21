@@ -47,21 +47,27 @@ it('sums each faucet of the vault under its bech32 id and books the read as a ba
 });
 
 it('reads null, never an empty vault, when the read cannot run', async () => {
+  const onUnavailable = jest.fn();
   jest.mocked(isSyncFused).mockReturnValueOnce(true);
-  expect(await readVaultHoldings('acct', 'test')).toBeNull();
+  expect(await readVaultHoldings('acct', 'test', onUnavailable)).toBeNull();
+  expect(onUnavailable).toHaveBeenLastCalledWith('sync_fused');
   expect(lock).not.toHaveBeenCalled();
 
   lock.mockResolvedValueOnce({ ran: false });
-  expect(await readVaultHoldings('acct', 'test')).toBeNull();
+  expect(await readVaultHoldings('acct', 'test', onUnavailable)).toBeNull();
+  expect(onUnavailable).toHaveBeenLastCalledWith('lock_busy');
 
   tryGetAccount.mockResolvedValueOnce({ ran: false });
-  expect(await readVaultHoldings('acct', 'test')).toBeNull();
+  expect(await readVaultHoldings('acct', 'test', onUnavailable)).toBeNull();
+  expect(onUnavailable).toHaveBeenLastCalledWith('lock_busy');
   tryGetAccount.mockResolvedValueOnce({ ran: true, account: null });
-  expect(await readVaultHoldings('acct', 'test')).toBeNull();
+  expect(await readVaultHoldings('acct', 'test', onUnavailable)).toBeNull();
+  expect(onUnavailable).toHaveBeenLastCalledWith('account_missing');
 
   const failure = new Error('read');
   tryGetAccount.mockRejectedValueOnce(failure);
-  expect(await readVaultHoldings('acct', 'test')).toBeNull();
+  expect(await readVaultHoldings('acct', 'test', onUnavailable)).toBeNull();
+  expect(onUnavailable).toHaveBeenLastCalledWith('vault_read_failed');
   expect(noteProbeFailure).toHaveBeenCalledWith('balances', failure);
   expect(noteSyncSuccess).not.toHaveBeenCalled();
 });

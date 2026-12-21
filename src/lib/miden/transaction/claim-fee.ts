@@ -1,6 +1,7 @@
 import { getMessage } from 'lib/i18n/core';
 import { ClaimFeeNote } from 'lib/miden/fees/spendable';
 import { getNativeAssetId, getVerificationBaseFee } from 'lib/miden-chain/native-asset';
+import type { VaultBalanceUnavailableReason } from 'lib/telemetry/vault-shortfall-diagnostics';
 
 import { getUncompletedTransactions } from './get';
 import { readVaultHoldings } from './vault-read';
@@ -31,6 +32,7 @@ export interface ClaimFeeContext {
   vaultFeeAsset: bigint | null;
   nativeAssetId: string | null;
   verificationBaseFee: number | null;
+  balanceUnknownReason?: VaultBalanceUnavailableReason;
 }
 
 /** Read before entering Dexie; an unavailable fact cannot establish a fee shortfall. */
@@ -47,13 +49,26 @@ export async function readClaimFeeContext(accountId: string): Promise<ClaimFeeCo
       !Number.isFinite(verificationBaseFee) ||
       verificationBaseFee <= 0
     ) {
-      return { vaultFeeAsset: null, nativeAssetId, verificationBaseFee };
+      return {
+        vaultFeeAsset: null,
+        nativeAssetId,
+        verificationBaseFee,
+        balanceUnknownReason: 'fee_config_unknown'
+      };
     }
-    const held = await readVaultHoldings(accountId, 'claim-fee');
-    return { vaultFeeAsset: held === null ? null : (held.get(nativeId) ?? 0n), nativeAssetId, verificationBaseFee };
+    let unavailableReason: VaultBalanceUnavailableReason = 'unavailable';
+    const held = await readVaultHoldings(accountId, 'claim-fee', reason => {
+      unavailableReason = reason;
+    });
+    return {
+      vaultFeeAsset: held === null ? null : (held.get(nativeId) ?? 0n),
+      nativeAssetId,
+      verificationBaseFee,
+      ...(held === null ? { balanceUnknownReason: unavailableReason } : {})
+    };
   } catch {
     // A trap must reach the lock's retirement path before it becomes an unknown holding.
-    return { vaultFeeAsset: null, nativeAssetId, verificationBaseFee };
+    return { vaultFeeAsset: null, nativeAssetId, verificationBaseFee, balanceUnknownReason: 'vault_read_failed' };
   }
 }
 

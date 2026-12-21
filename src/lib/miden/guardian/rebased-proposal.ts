@@ -8,6 +8,30 @@ import { withProposalStep } from 'lib/telemetry/crash-diagnostics';
 
 import type { MultisigService } from './index';
 
+export interface RebasedShortfallTarget {
+  readonly faucetId: string;
+  readonly amount: bigint;
+}
+
+const shortfallTargets = new WeakMap<Uint8Array, RebasedShortfallTarget>();
+
+export function getRebasedShortfallTarget(requestBytes: Uint8Array): RebasedShortfallTarget | undefined {
+  return shortfallTargets.get(requestBytes);
+}
+
+function shortfallTargetOf(transaction: ITransaction): RebasedShortfallTarget | undefined {
+  if (transaction.type !== 'send' && transaction.type !== 'swap') return undefined;
+  try {
+    return typeof transaction.faucetId === 'string' &&
+      transaction.faucetId.length > 0 &&
+      transaction.amount !== undefined
+      ? { faucetId: transaction.faucetId, amount: BigInt(transaction.amount) }
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * Proposes a wallet-built guarded request, re-bound to the current sync height (see
  * `MultisigService.createRebasedCustomProposal`), and persists the bytes it was proposed from:
@@ -28,13 +52,20 @@ export const proposeRebased = async (
   approvalExpirationDelta?: number
 ): Promise<Proposal> => {
   const recordsOrder = transaction.type === 'swap';
+  const target = shortfallTargetOf(transaction);
+  if (target) shortfallTargets.set(requestBytes, target);
   // The rebuild keeps the same order note, so a private order is read off it as it was at the build.
-  const rebased =
-    recordsOrder && isPrivateSwapOrder(transaction)
-      ? await service.createRebasedCustomProposal(requestBytes, proposalType, approvalExpirationDelta, {
-          privateOrder: true
-        })
-      : await service.createRebasedCustomProposal(requestBytes, proposalType, approvalExpirationDelta);
+  let rebased: { proposal: Proposal; requestBytes: Uint8Array; order?: RequestOrder };
+  try {
+    rebased =
+      recordsOrder && isPrivateSwapOrder(transaction)
+        ? await service.createRebasedCustomProposal(requestBytes, proposalType, approvalExpirationDelta, {
+            privateOrder: true
+          })
+        : await service.createRebasedCustomProposal(requestBytes, proposalType, approvalExpirationDelta);
+  } finally {
+    if (target) shortfallTargets.delete(requestBytes);
+  }
   transaction.requestBytes = rebased.requestBytes;
   if (recordsOrder) transaction.extraInputs = withRequestOrder(transaction.extraInputs, rebased.order);
   // The proposal exists by now: a failure here never means none was made.

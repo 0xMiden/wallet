@@ -57,6 +57,8 @@ jest.mock('lib/settings/helpers', () => ({
 
 jest.mock('lib/miden-chain/native-asset', () => ({
   cacheScope: () => 'offscreen-rpc|devnet',
+  getNativeAssetIdSync: () => null,
+  getVerificationBaseFeeSync: () => null,
   captureNativeAssetSnapshot: (scope: string) => ({ scope, revision: 0 }),
   setNativeAssetPublisher: (publisher: (id: string, scope: string) => Promise<void>) => {
     G.__off.nativePublisher = publisher;
@@ -2804,6 +2806,83 @@ describe('offscreen/main — OFFSCREEN_CALL dispatch (issue #260)', () => {
     expect(cancelResponse).toHaveBeenCalledTimes(1);
     expect(cancelResponse.mock.calls[0]?.[0]).toMatchObject({ ok: false, op_id: 'cancel-fail-op' });
     expect(cancelResponse.mock.calls[0]?.[0]?.errorPurchaseBuildReason).toBeUndefined();
+  });
+
+  it('forwards closed errorVaultShortfall for vault-shortfall errors on sendTransaction only', async () => {
+    await loadModule();
+    const { annotateVaultShortfall } = await import('lib/telemetry/vault-shortfall-diagnostics');
+    const shortfall = new Error('assertion failed with error code: 644413868907058392');
+    const expected = {
+      vaultShortfallKind: 'unavailable',
+      vaultBalanceState: 'account_missing',
+      hasPendingSend: 'unavailable',
+      consumeNoteCount: 'not_applicable'
+    } as const;
+    G.__off.clientSendTransaction.mockRejectedValueOnce(shortfall);
+    const sendResponse = jest.fn();
+    capturedListener!(
+      callReq({
+        op_id: 'vault-shortfall-send-op',
+        method: 'sendTransaction',
+        argsB64: [
+          encodeArg({
+            accountId: 'mtst1sender',
+            secondaryAccountId: 'mtst1recipient',
+            faucetId: 'mtst1faucet',
+            amount: '100',
+            noteType: 'private'
+          })
+        ]
+      }),
+      {},
+      sendResponse
+    );
+    await flush();
+    expect(sendResponse.mock.calls[0]?.[0]).toMatchObject({
+      ok: false,
+      op_id: 'vault-shortfall-send-op',
+      errorVaultShortfall: expected
+    });
+
+    const nonShortfall = new Error('unrelated send failure');
+    annotateVaultShortfall(nonShortfall, expected);
+    G.__off.clientSendTransaction.mockRejectedValueOnce(nonShortfall);
+    const nonShortfallResponse = jest.fn();
+    capturedListener!(
+      callReq({
+        op_id: 'non-shortfall-send-op',
+        method: 'sendTransaction',
+        argsB64: [
+          encodeArg({
+            accountId: 'mtst1sender',
+            secondaryAccountId: 'mtst1recipient',
+            faucetId: 'mtst1faucet',
+            amount: '100',
+            noteType: 'private'
+          })
+        ]
+      }),
+      {},
+      nonShortfallResponse
+    );
+    await flush();
+    expect(nonShortfallResponse.mock.calls[0]?.[0]?.errorVaultShortfall).toBeUndefined();
+
+    const unrelated = new Error('assertion failed with error code: 644413868907058392');
+    annotateVaultShortfall(unrelated, expected);
+    G.__off.clientBuildPswapCancelRequest.mockRejectedValueOnce(unrelated);
+    const unrelatedResponse = jest.fn();
+    capturedListener!(
+      callReq({
+        op_id: 'unrelated-shortfall-op',
+        method: 'buildPswapCancelRequest',
+        argsB64: [encodeArg('mtst1buyer'), encodeArg('0xdeadbeef'), encodeArg(false)]
+      }),
+      {},
+      unrelatedResponse
+    );
+    await flush();
+    expect(unrelatedResponse.mock.calls[0]?.[0]?.errorVaultShortfall).toBeUndefined();
   });
 
   it('dispatches buildClaimPacketCreateRequest → encodes wire payload with requestBytesB64', async () => {

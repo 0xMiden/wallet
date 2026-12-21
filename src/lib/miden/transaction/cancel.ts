@@ -336,6 +336,7 @@ export const cancelTransaction = async (
       entryPoint: committed.consumeEntryPoint,
       lastDeferral: committed.lastDeferral,
       feeAdmission: committed.feeAdmission,
+      feeBalanceUnknownReason: committed.feeBalanceUnknownReason,
       reason: failureReason,
       ...(failureReason === 'queued_expired'
         ? {
@@ -593,6 +594,7 @@ export const markTransactionUnconfirmed = async (
       entryPoint: committed.consumeEntryPoint,
       lastDeferral: committed.lastDeferral,
       feeAdmission: committed.feeAdmission,
+      feeBalanceUnknownReason: committed.feeBalanceUnknownReason,
       error,
       outcome: 'unconfirmed',
       hiddenDuringSubmit: hiddenDuringSubmit(committed, returnedAtMs),

@@ -70,6 +70,13 @@ import {
 import { operationOfType, stepOfStage, TRANSACTION_OPERATIONS, TRANSACTION_STEPS } from './transaction-operation';
 import { TELEMETRY_ERROR_KINDS } from './types';
 import { SUBMIT_ENDPOINTS, SUBMIT_GRPC_STATUSES } from './ui-producer-diagnostics';
+import {
+  annotateVaultShortfall,
+  isVaultShortfallErrorValue,
+  snapshotVaultShortfall,
+  VAULT_BALANCE_UNAVAILABLE_REASONS,
+  type VaultBalanceUnavailableReason
+} from './vault-shortfall-diagnostics';
 import packageJson from '../../../package.json';
 
 export { AUTH_LAYOUTS, COMMITMENT_MATCHES, ACCOUNT_AUTH_CODES } from './transaction-execution-diagnostics';
@@ -409,6 +416,7 @@ export interface TransactionFailure {
   entryPoint?: ConsumeEntryPoint;
   lastDeferral?: ConsumeDeferralCause;
   feeAdmission?: ClaimFeeAdmission;
+  feeBalanceUnknownReason?: VaultBalanceUnavailableReason;
   reap?: ReapSnapshot;
   /** Read only with the `interrupted_on_startup` reason. */
   startup?: StartupSnapshot;
@@ -1188,6 +1196,21 @@ export function reportTransactionFailure(failure: TransactionFailure): void {
     if (point === 'node_verdict' && reason === 'never_committed' && reportedNeverCommittedRule === 'expired')
       annotateProofWaitAvailability(report, snapshotProofWaitAvailability(failure));
     if (inherited.proposalStep === 'proposal_create') transferProposalCreateDiagnostics(failure.error, report);
+    if (isVaultShortfallErrorValue(failure.error)) {
+      const shortfall = snapshotVaultShortfall(failure.error);
+      const fallbackReason =
+        shortfall?.vaultShortfallKind === 'unavailable' &&
+        shortfall.vaultBalanceState === 'unavailable' &&
+        type === 'consume'
+          ? VAULT_BALANCE_UNAVAILABLE_REASONS.find(
+              item => item === safeOwnDiagnosticData(failure, 'feeBalanceUnknownReason')
+            )
+          : undefined;
+      annotateVaultShortfall(
+        report,
+        shortfall && fallbackReason ? { ...shortfall, vaultBalanceState: fallbackReason } : shortfall
+      );
+    }
     if (
       inherited.completionStep === undefined &&
       (inherited.proposalStep === undefined || inherited.proposalStep === 'purchase_build')

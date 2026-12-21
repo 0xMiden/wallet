@@ -20,6 +20,7 @@ import type {
 } from 'lib/telemetry/proof-freshness-diagnostics';
 import type { PurchaseBuildReason } from 'lib/telemetry/purchase-build-diagnostics';
 import type { TransactionExecutionDiagnostics } from 'lib/telemetry/transaction-execution-diagnostics';
+import type { VaultShortfallDiagnostics } from 'lib/telemetry/vault-shortfall-diagnostics';
 
 import type { EndpointState } from '../../miden-chain/effective-endpoints';
 import type { ConnectivityCategory } from '../activity/connectivity-state';
@@ -231,6 +232,7 @@ export type OffscreenCallResponse =
       errorPurchaseBuildReason?: PurchaseBuildReason;
       errorProofFreshnessUnknown?: ProofFreshnessUnknownDiagnostics;
       errorStaleProof?: StaleProofDiagnostics;
+      errorVaultShortfall?: VaultShortfallDiagnostics;
       errorTransactionExecution?: TransactionExecutionDiagnostics;
     };
 

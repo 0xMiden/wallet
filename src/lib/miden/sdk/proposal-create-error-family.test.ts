@@ -32,6 +32,21 @@ it.each(prefixes)('requires exact leading context %s including delimiter', (pref
   ])
     expect(classifyProposalCreateRejection(new Error(message))).toBe('unmatched');
 });
+it('classifies vault shortfall codes and wording while keeping prefix precedence', () => {
+  expect(classifyProposalCreateRejection(new Error('assertion failed with error code: 644413868907058392'))).toBe(
+    'vault_shortfall'
+  );
+  expect(
+    classifyProposalCreateRejection(new Error('amount of the asset in the vault is less than the amount to remove'))
+  ).toBe('vault_shortfall');
+  expect(
+    classifyProposalCreateRejection(new Error('ERR_VAULT_FUNGIBLE_ASSET_AMOUNT_LESS_THAN_AMOUNT_TO_WITHDRAW'))
+  ).toBe('vault_shortfall');
+  expect(classifyProposalCreateRejection(new Error('failed to get account: 644413868907058392'))).toBe(
+    'sdk_account_read'
+  );
+});
+
 it('never invokes accessors or coercion and contains reflective failures', () => {
   const read = jest.fn(() => {
     throw new Error('private');

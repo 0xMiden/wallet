@@ -16,8 +16,15 @@ import {
 
 import { signalGuardianStateAdopted } from 'lib/backup/adopt-signal';
 import type { IConsumeClaimPacketLink } from 'lib/miden/claim-links/types';
+import { FEE_RESERVE_MULTIPLE } from 'lib/miden/fees/spendable';
 import { getEffectiveDefaultGuardianEndpoint, getEffectiveRpcUrl } from 'lib/miden-chain/effective-endpoints';
-import { cacheScope, isVerificationBaseFeeKnownAbsent, refreshVerificationBaseFee } from 'lib/miden-chain/native-asset';
+import {
+  cacheScope,
+  getNativeAssetIdSync,
+  getVerificationBaseFeeSync,
+  isVerificationBaseFeeKnownAbsent,
+  refreshVerificationBaseFee
+} from 'lib/miden-chain/native-asset';
 import { sameCommitment } from 'lib/secure-hot-key/commitment';
 import { sameGuardianEndpoint } from 'lib/settings/helpers';
 import { b64ToU8, u8ToB64 } from 'lib/shared/helpers';
@@ -30,7 +37,17 @@ import {
   type ProposalStep,
   type SecurityChangeAction
 } from 'lib/telemetry/crash-diagnostics';
-import { observeProposalCreateRejection } from 'lib/telemetry/proposal-create-diagnostics';
+import {
+  observeProposalCreateRejection,
+  proposalCreateApiOfType,
+  type ProposalCreateApi
+} from 'lib/telemetry/proposal-create-diagnostics';
+import {
+  annotateVaultShortfall,
+  classifyVaultShortfallSnapshot,
+  isVaultShortfallErrorValue,
+  type VaultShortfallNoteCount
+} from 'lib/telemetry/vault-shortfall-diagnostics';
 
 import {
   assertGuardianKeyCommitment,
@@ -53,6 +70,7 @@ import {
 } from './discover';
 import { abandonCandidateByNonce, guardianPredatesProposalAbandon, legacyAbandonStatus } from './legacy-abandon';
 import { registerGuardianOrigin, withGuardianProbe } from './native-http';
+import { getRebasedShortfallTarget, type RebasedShortfallTarget } from './rebased-proposal';
 import {
   GUARDIAN_RETRY_MAX_ATTEMPTS,
   guardianRegisterBackoffMs,
@@ -67,7 +85,7 @@ import { readGuardianSyncAccount } from './sync-account-read';
 import { assertIgnoredInputNotesConsumed, requireRequestBoundBlockNum } from './tip-execution';
 import { midenClientProxy } from '../back/miden-client-proxy';
 import { requestOrderOf, type RequestOrder } from '../sdk/apply-after-submit';
-import { accountRefToSdk, feeAwareRequestBuilder, randomFeeSalt } from '../sdk/helpers';
+import { accountRefToSdk, feeAwareRequestBuilder, getBech32AddressFromAccountId, randomFeeSalt } from '../sdk/helpers';
 import {
   assertWasmHoldCurrent,
   getCurrentWasmLockHold,
@@ -654,22 +672,94 @@ export class MultisigService {
    * recallable-send path already accepts both - a hex id that the recallable
    * path sends fine would throw here.
    */
+  private async recordProposalVaultShortfall(
+    error: unknown,
+    hold: WasmLockHold,
+    client: MidenClient,
+    api: ProposalCreateApi,
+    options?: {
+      outgoing?: RebasedShortfallTarget;
+      consumeNoteCount?: VaultShortfallNoteCount;
+    }
+  ): Promise<void> {
+    try {
+      if (!isVaultShortfallErrorValue(error)) return;
+      observeProposalCreateRejection(error, api);
+      let vault:
+        | { ok: true; assets: { faucetId: string; amount: bigint }[] }
+        | { ok: false; reason: 'lock_busy' | 'account_missing' | 'vault_read_failed' };
+      if (isWasmTrap(error) || getCurrentWasmLockHold() !== hold) {
+        vault = { ok: false, reason: 'lock_busy' };
+      } else {
+        try {
+          const account = await client.accounts.get(this.accountId);
+          if (!account) {
+            vault = { ok: false, reason: 'account_missing' };
+          } else {
+            const assets = account
+              .vault()
+              .fungibleAssets()
+              .map(asset => ({
+                faucetId: getBech32AddressFromAccountId(asset.faucetId()),
+                amount: asset.amount()
+              }));
+            vault = { ok: true, assets };
+          }
+        } catch {
+          vault = { ok: false, reason: 'vault_read_failed' };
+        }
+      }
+      let outgoing: { faucetId: string; amount: bigint } | undefined;
+      if (options?.outgoing) {
+        try {
+          outgoing = {
+            faucetId: getBech32AddressFromAccountId(accountRefToSdk(options.outgoing.faucetId)),
+            amount: options.outgoing.amount
+          };
+        } catch {
+          outgoing = undefined;
+        }
+      }
+      annotateVaultShortfall(
+        error,
+        classifyVaultShortfallSnapshot({
+          vault,
+          nativeAssetId: getNativeAssetIdSync(),
+          verificationBaseFee: getVerificationBaseFeeSync(),
+          feeReserveMultiple: FEE_RESERVE_MULTIPLE,
+          outgoing,
+          consumeNoteCount: options?.consumeNoteCount
+        })
+      );
+    } catch {
+      /* Observation cannot replace the original rejection. */
+    }
+  }
+
   async createSendProposal(
     recipientId: string,
     faucetId: string,
     amount: bigint,
     noteType: NoteType
   ): Promise<Proposal> {
-    return this.withChainSyncedHold('send proposal', () =>
-      this.proposalStep('proposal_create', () =>
-        this.multisig.createP2idProposal(
-          accountRefToSdk(recipientId).toString(),
-          accountRefToSdk(faucetId).toString(),
-          amount,
-          { noteType }
-        )
-      )
-    );
+    return this.withChainSyncedHold('send proposal', async (hold, client) => {
+      try {
+        return await this.proposalStep('proposal_create', () =>
+          this.multisig.createP2idProposal(
+            accountRefToSdk(recipientId).toString(),
+            accountRefToSdk(faucetId).toString(),
+            amount,
+            { noteType }
+          )
+        );
+      } catch (error) {
+        await this.recordProposalVaultShortfall(error, hold, client, 'send_p2id', {
+          outgoing: { faucetId, amount },
+          consumeNoteCount: 'not_applicable'
+        });
+        throw error;
+      }
+    });
   }
 
   /**
@@ -684,14 +774,21 @@ export class MultisigService {
     if (gate?.stopIfStartedElsewhere === true && (await this.claimStartedElsewhere(noteIds))) {
       throw new ClaimStartedElsewhereError(noteIds);
     }
-    return this.withChainSyncedHold('consume proposal', () =>
-      this.proposalStep(
-        'proposal_create',
-        () => this.multisig.createConsumeNotesProposal(noteIds),
-        undefined,
-        observeProposalCreateRejection
-      )
-    );
+    return this.withChainSyncedHold('consume proposal', async (hold, client) => {
+      try {
+        return await this.proposalStep(
+          'proposal_create',
+          () => this.multisig.createConsumeNotesProposal(noteIds),
+          undefined,
+          observeProposalCreateRejection
+        );
+      } catch (error) {
+        await this.recordProposalVaultShortfall(error, hold, client, 'consume_notes', {
+          consumeNoteCount: noteIds.length === 1 ? 'one' : noteIds.length > 1 ? 'multiple' : 'unavailable'
+        });
+        throw error;
+      }
+    });
   }
 
   /** Current on-chain threshold for `procedure`, or undefined if none is set. */
@@ -781,48 +878,57 @@ export class MultisigService {
    * the metadata, and a throw from that verification does not return `proposal.nonce`. A post-push failure abandons
    * the nonce this call prepared. An id mismatch is abandoned once, inside `requireProposalIdIsCommitment`.
    */
-  private proposeCheckedCustomRequest(
+  private async proposeCheckedCustomRequest(
     hold: WasmLockHold,
     client: MidenClient,
     requestBytes: Uint8Array,
     proposalType: string,
     label: string,
-    summaryFeeScope?: string
+    summaryFeeScope?: string,
+    shortfallTarget?: RebasedShortfallTarget
   ): Promise<Proposal> {
-    return this.proposalStep('proposal_create', async () => {
-      const rawProposalType = proposalType.trim().toLowerCase();
-      if (rawProposalType.length === 0) {
-        throw new Error('proposalType must not be empty');
-      }
-      if (!/^[a-z0-9_]+$/.test(rawProposalType)) {
-        throw new Error(
-          `proposalType '${rawProposalType}' must be lowercase snake_case ([a-z0-9_]): ` +
-            'no spaces, hyphens, or other characters'
+    try {
+      return await this.proposalStep('proposal_create', async () => {
+        const rawProposalType = proposalType.trim().toLowerCase();
+        if (rawProposalType.length === 0) {
+          throw new Error('proposalType must not be empty');
+        }
+        if (!/^[a-z0-9_]+$/.test(rawProposalType)) {
+          throw new Error(
+            `proposalType '${rawProposalType}' must be lowercase snake_case ([a-z0-9_]): ` +
+              'no spaces, hyphens, or other characters'
+          );
+        }
+        if (BUILTIN_PROPOSAL_TYPES.has(rawProposalType)) {
+          throw new Error(`'${rawProposalType}' is a built-in proposal type; use the typed proposal API instead`);
+        }
+
+        const { commitmentHex, summaryBase64, boundBlockNum } = await this.summaryCommitmentOf(
+          hold,
+          client,
+          requestBytes,
+          label,
+          summaryFeeScope
         );
-      }
-      if (BUILTIN_PROPOSAL_TYPES.has(rawProposalType)) {
-        throw new Error(`'${rawProposalType}' is a built-in proposal type; use the typed proposal API instead`);
-      }
+        const nonce = await this.nextProposalNonce(hold, client, label);
+        assertWasmHoldCurrent(hold, `${label}: before creating the proposal`);
+        const metadata: ProposalMetadata = {
+          boundBlockNum,
+          proposalType: 'custom',
+          description: '',
+          rawProposalType,
+          requiredSignatures: this.multisig.getEffectiveThreshold('custom')
+        };
 
-      const { commitmentHex, summaryBase64, boundBlockNum } = await this.summaryCommitmentOf(
-        hold,
-        client,
-        requestBytes,
-        label,
-        summaryFeeScope
-      );
-      const nonce = await this.nextProposalNonce(hold, client, label);
-      assertWasmHoldCurrent(hold, `${label}: before creating the proposal`);
-      const metadata: ProposalMetadata = {
-        boundBlockNum,
-        proposalType: 'custom',
-        description: '',
-        rawProposalType,
-        requiredSignatures: this.multisig.getEffectiveThreshold('custom')
-      };
-
-      return this.createCheckedProposal(hold, nonce, summaryBase64, metadata, commitmentHex);
-    });
+        return this.createCheckedProposal(hold, nonce, summaryBase64, metadata, commitmentHex);
+      });
+    } catch (error) {
+      await this.recordProposalVaultShortfall(error, hold, client, proposalCreateApiOfType(proposalType), {
+        outgoing: shortfallTarget,
+        consumeNoteCount: 'not_applicable'
+      });
+      throw error;
+    }
   }
 
   /**
@@ -979,7 +1085,9 @@ export class MultisigService {
         client,
         rebased,
         proposalType,
-        'rebased custom proposal'
+        'rebased custom proposal',
+        undefined,
+        getRebasedShortfallTarget(requestBytes)
       );
       return { proposal, requestBytes: rebased, ...(order === undefined ? {} : { order }) };
     });

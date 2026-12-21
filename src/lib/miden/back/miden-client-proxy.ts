@@ -93,6 +93,11 @@ import {
   annotateTransactionExecution,
   validateTransactionExecutionDiagnostics
 } from 'lib/telemetry/transaction-execution-diagnostics';
+import {
+  annotateVaultShortfall,
+  isVaultShortfallErrorValue,
+  validateVaultShortfallDiagnostics
+} from 'lib/telemetry/vault-shortfall-diagnostics';
 
 import {
   OFFSCREEN_CALL,
@@ -567,6 +572,16 @@ function finishOp(op_id: string, resp: OffscreenCallResponse | undefined): void 
               const stale = validateStaleProofDiagnostics(safeOwnDiagnosticData(resp, 'errorStaleProof'));
               if (stale) annotateStaleProof(error, stale);
             }
+          }
+          if (
+            (op.method === 'consumeNoteId' ||
+              op.method === 'sendTransaction' ||
+              op.method === 'swapTransaction' ||
+              op.method === 'guardianPipeline') &&
+            isVaultShortfallErrorValue(error)
+          ) {
+            const shortfall = validateVaultShortfallDiagnostics(safeOwnDiagnosticData(resp, 'errorVaultShortfall'));
+            if (shortfall) annotateVaultShortfall(error, shortfall);
           }
         }
       } catch {
