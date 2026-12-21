@@ -165,6 +165,7 @@ export const PublicBurnerSubBar: React.FC<PublicBurnerSubBarProps> = ({ session,
                 void actions
                   .switchChain(sessionOrigin, cid)
                   .then(() => balances.refresh())
+                  .catch(err => console.warn('[shield] switchChain failed', err))
                   .finally(() => setBusyControl(false));
               }}
               className="rounded-lg border border-[#C7D2FE] bg-pure-white px-2 py-0.5 text-[11px] font-semibold text-[#1E1B4B] outline-none dark:border-[#6366F1]/45 dark:bg-[#262362] dark:text-[#EEF2FF]"
@@ -191,7 +192,10 @@ export const PublicBurnerSubBar: React.FC<PublicBurnerSubBarProps> = ({ session,
                   disabled={busyControl}
                   onClick={() => {
                     setBusyControl(true);
-                    void actions.setMode(sessionOrigin, mode).finally(() => setBusyControl(false));
+                    void actions
+                      .setMode(sessionOrigin, mode)
+                      .catch(err => console.warn('[shield] setMode failed', err))
+                      .finally(() => setBusyControl(false));
                   }}
                   className={cn(
                     'rounded-md px-2 py-0.5 font-semibold transition',
@@ -226,7 +230,10 @@ export const PublicBurnerSubBar: React.FC<PublicBurnerSubBarProps> = ({ session,
                   setBusyControl(true);
                   setControlsOpen(false);
                   setModal('none');
-                  void actions.disconnectTab(sessionOrigin).finally(() => setBusyControl(false));
+                  void actions
+                    .disconnectTab(sessionOrigin)
+                    .catch(err => console.warn('[shield] disconnectTab failed', err))
+                    .finally(() => setBusyControl(false));
                 }}
                 className="rounded-lg px-2 py-0.5 text-[11px] font-medium opacity-80 hover:bg-[#0F172A]/5 hover:opacity-100 dark:hover:bg-pure-white/10"
               >
@@ -240,6 +247,7 @@ export const PublicBurnerSubBar: React.FC<PublicBurnerSubBarProps> = ({ session,
       {modal === 'fund' && (
         <div className="border-b border-[#C7D2FE] bg-[#F8FAFF] p-3 dark:border-[#4F46E5]/35 dark:bg-[#14132E]">
           <ShieldFundDrawer
+            key={`${accountPublicKey}-${burner.origin}-${burner.epoch}-${burner.chainId}`}
             accountPublicKey={accountPublicKey}
             burner={burner}
             chainId={burner.chainId}
@@ -256,6 +264,7 @@ export const PublicBurnerSubBar: React.FC<PublicBurnerSubBarProps> = ({ session,
       {(modal === 'sweep' || modal === 'rotate') && (
         <div className="border-b border-[#C7D2FE] bg-[#F8FAFF] p-3 dark:border-[#4F46E5]/35 dark:bg-[#14132E]">
           <ShieldBurnSweepModal
+            key={`${accountPublicKey}-${burner.origin}-${burner.epoch}-${burner.chainId}-${modal}`}
             accountPublicKey={accountPublicKey}
             burner={burner}
             chainId={burner.chainId}

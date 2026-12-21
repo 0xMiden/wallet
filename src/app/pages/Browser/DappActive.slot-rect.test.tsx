@@ -261,10 +261,14 @@ it('omits PublicBurnerSubBar and onToggleShield when burnerShield is disabled, a
   expect(mockCapturedActionsProps.onToggleShield).toBeUndefined();
   expect(mockCapturedActionsProps.shieldActive).toBe(false);
 
+  mockConnectTab.mockResolvedValueOnce(undefined);
+  mockConnectTab.mockRejectedValueOnce(new Error('connect failed'));
   mockBurnerShieldEnabled = true;
   view.rerender(<DappActive />);
   expect(view.getByTestId('public-burner-sub-bar')).toBeInTheDocument();
   expect(typeof mockCapturedActionsProps.onToggleShield).toBe('function');
   mockCapturedActionsProps.onToggleShield?.();
   expect(mockConnectTab).toHaveBeenCalledWith('https://dapp.example');
+  mockCapturedActionsProps.onToggleShield?.();
+  expect(mockConnectTab).toHaveBeenCalledTimes(2);
 });

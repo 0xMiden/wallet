@@ -56,10 +56,13 @@ function formatChangeAmount(
       return `${prefix}${rawAmount} units`;
     }
     const formatted = formatUnits(val, decimals);
-    const num = Number(formatted);
-    if (!Number.isFinite(num)) return `${prefix}${rawAmount}`;
+    const [intPart = '0', fracPart = ''] = formatted.split('.');
+    if (tokenType !== 'native' && decimals === 6) {
+      return `${prefix}${intPart}.${fracPart.slice(0, 2).padEnd(2, '0')}`;
+    }
     const maxPrecision = decimals > 6 || tokenType === 'native' ? 6 : 2;
-    return `${prefix}${tokenType === 'native' || decimals !== 6 ? num.toFixed(maxPrecision).replace(/\.?0+$/, '') : num.toFixed(2)}`;
+    const trimmedFrac = fracPart.slice(0, maxPrecision).replace(/0+$/, '');
+    return trimmedFrac ? `${prefix}${intPart}.${trimmedFrac}` : `${prefix}${intPart}`;
   } catch {
     return `${prefix}${rawAmount}`;
   }
@@ -433,6 +436,7 @@ export const ShieldConfirmSheet: React.FC<ShieldConfirmSheetProps> = ({
 
       {fundOpen && (
         <ShieldFundDrawer
+          key={`${accountPublicKey}-${activeBurnerForFunding.origin}-${activeBurnerForFunding.epoch}-${confirm.chainId}`}
           accountPublicKey={accountPublicKey}
           burner={activeBurnerForFunding}
           chainId={confirm.chainId}
@@ -510,9 +514,7 @@ export const ShieldConfirmStandalone: React.FC<{ confirmId: string }> = ({ confi
       .then(list => {
         if (cancelled) return;
         const found =
-          list.find(
-            b => b.origin === confirmView.origin || b.address.toLowerCase() === confirmView.burnerAddress.toLowerCase()
-          ) ?? null;
+          list.find(b => b.address.toLowerCase() === confirmView.burnerAddress.toLowerCase()) ?? null;
         setMatchedBurner(found);
       })
       .catch(() => undefined);
@@ -564,6 +566,7 @@ export const ShieldConfirmStandalone: React.FC<{ confirmId: string }> = ({ confi
 
   return (
     <ShieldConfirmSheet
+      key={confirmView.id}
       confirm={confirmView}
       accountPublicKey={accountPublicKey}
       burner={matchedBurner}

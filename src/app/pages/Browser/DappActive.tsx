@@ -321,9 +321,13 @@ export const DappActive: FC<DappActiveProps> = ({ capsuleRef }) => {
           burnerShieldEnabled
             ? () => {
                 if (isPublicZone) {
-                  void shieldActions.disconnectTab(session.origin);
+                  void shieldActions
+                    .disconnectTab(session.origin)
+                    .catch(err => console.warn('[shield] disconnectTab failed', err));
                 } else {
-                  void shieldActions.connectTab(session.origin);
+                  void shieldActions
+                    .connectTab(session.origin)
+                    .catch(err => console.warn('[shield] connectTab failed', err));
                 }
               }
             : undefined

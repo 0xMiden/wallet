@@ -148,6 +148,8 @@ export const SidePanelShieldBar: React.FC = () => {
     setBusyAction(true);
     try {
       await actions.connectTab(webOrigin, activeChainId, selectedMode);
+    } catch (err) {
+      console.warn('[shield] connectTab failed', err);
     } finally {
       setBusyAction(false);
     }
@@ -159,15 +161,21 @@ export const SidePanelShieldBar: React.FC = () => {
     try {
       setDrawer('none');
       await actions.disconnectTab(webOrigin);
+    } catch (err) {
+      console.warn('[shield] disconnectTab failed', err);
     } finally {
       setBusyAction(false);
     }
   };
 
   const handleModeChange = async (mode: ShieldBurnerMode) => {
+    const prev = selectedMode;
     setSelectedMode(mode);
     if (isPublic && webOrigin) {
-      await actions.setMode(webOrigin, mode).catch(() => undefined);
+      await actions.setMode(webOrigin, mode).catch(err => {
+        console.warn('[shield] setMode failed', err);
+        setSelectedMode(prev);
+      });
     }
   };
 
@@ -177,6 +185,8 @@ export const SidePanelShieldBar: React.FC = () => {
     try {
       await actions.switchChain(webOrigin, nextChainId);
       balances.refresh();
+    } catch (err) {
+      console.warn('[shield] switchChain failed', err);
     } finally {
       setBusyAction(false);
     }
@@ -440,6 +450,7 @@ export const SidePanelShieldBar: React.FC = () => {
       {accountPublicKey && isPublic && state.burner && !state.pendingConfirm && drawer === 'fund' && (
         <div className="max-h-[68vh] overflow-y-auto px-3 pb-3">
           <ShieldFundDrawer
+            key={`${accountPublicKey}-${state.burner.origin}-${state.burner.epoch}-${activeChainId}`}
             accountPublicKey={accountPublicKey}
             burner={state.burner}
             chainId={activeChainId}
@@ -460,6 +471,7 @@ export const SidePanelShieldBar: React.FC = () => {
         (drawer === 'sweep' || drawer === 'rotate') && (
           <div className="max-h-[68vh] overflow-y-auto px-3 pb-3">
             <ShieldBurnSweepModal
+              key={`${accountPublicKey}-${state.burner.origin}-${state.burner.epoch}-${activeChainId}-${drawer === 'rotate' ? 'rotate' : 'retire'}`}
               accountPublicKey={accountPublicKey}
               burner={state.burner}
               chainId={activeChainId}
@@ -478,6 +490,7 @@ export const SidePanelShieldBar: React.FC = () => {
       {accountPublicKey && idleSweepBurner && !state.pendingConfirm && (
         <div className="max-h-[68vh] overflow-y-auto px-3 pb-3">
           <ShieldBurnSweepModal
+            key={`${accountPublicKey}-${idleSweepBurner.origin}-${idleSweepBurner.epoch}-${idleSweepBurner.chainId}-retire`}
             accountPublicKey={accountPublicKey}
             burner={idleSweepBurner}
             chainId={idleSweepBurner.chainId}
@@ -496,6 +509,7 @@ export const SidePanelShieldBar: React.FC = () => {
       {accountPublicKey && state.pendingConfirm && (
         <div className="max-h-[75vh] overflow-y-auto px-3 pb-3">
           <ShieldConfirmSheet
+            key={state.pendingConfirm.id}
             confirm={state.pendingConfirm}
             accountPublicKey={accountPublicKey}
             burner={state.burner}

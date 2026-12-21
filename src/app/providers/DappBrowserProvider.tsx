@@ -2794,6 +2794,7 @@ export const DappBrowserProvider: FC<PropsWithChildren> = ({ children }) => {
           <div className="max-h-[85vh] w-full max-w-md overflow-y-auto">
             <Suspense fallback={null}>
               <ShieldConfirmSheet
+                key={shieldState.pendingConfirm.id}
                 confirm={shieldState.pendingConfirm}
                 accountPublicKey={shieldAccountPublicKey}
                 burner={shieldState.burner}

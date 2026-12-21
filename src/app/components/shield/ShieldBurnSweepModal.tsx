@@ -23,7 +23,8 @@ import { cn } from 'lib/ui/util';
 
 import { SHIELD_ZONE_THEME, shieldHostnameOf, truncateEvmAddress } from './ShieldZoneStyles';
 
-function formatErc20InventoryBalance(balance: bigint, decimals: number): string {
+function formatErc20InventoryBalance(balance: bigint, decimals?: number): string {
+  if (decimals === undefined) return `${balance.toString()} units`;
   const formatted = formatUnits(balance, decimals);
   const trimmed = formatted.includes('.')
     ? formatted.slice(0, formatted.indexOf('.') + 7).replace(/\.?0+$/, '')
@@ -252,7 +253,7 @@ export const ShieldBurnSweepModal: React.FC<ShieldBurnSweepModalProps> = ({
               <div key={token.tokenAddress} className="flex items-center justify-between">
                 <span className="opacity-75">{token.symbol}</span>
                 <span className="font-mono text-[11px] tabular-nums">
-                  {formatErc20InventoryBalance(token.balance, token.decimals ?? 18)}
+                  {formatErc20InventoryBalance(token.balance, token.decimals)}
                 </span>
               </div>
             ))}

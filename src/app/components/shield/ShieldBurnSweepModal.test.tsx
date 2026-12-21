@@ -314,4 +314,36 @@ describe('ShieldBurnSweepModal', () => {
     expect(actions.retireBurner).not.toHaveBeenCalled();
     expect(actions.rotateBurner).not.toHaveBeenCalled();
   });
+
+  it('displays raw base units when an ERC-20 holding has undefined decimals', () => {
+    const inv: ShieldBurnerInventory = {
+      chainId: 8453,
+      burnerAddress: BURNER_ADDR,
+      nativeWei: 0n,
+      usdcBalance: 0n,
+      liquidErc20s: [
+        {
+          tokenAddress: '0x5555555555555555555555555555555555555555',
+          symbol: 'MYST',
+          balance: 12345n,
+          isWrappedNative: false
+        }
+      ],
+      nfts: [],
+      lpPositions: []
+    };
+
+    render(
+      <ShieldBurnSweepModal
+        accountPublicKey="pk-1"
+        burner={burner}
+        chainId={8453}
+        actions={actions}
+        inventoryOverride={inv}
+        onClose={jest.fn()}
+      />
+    );
+
+    expect(screen.getByTestId('shield-burn-sweep-modal')).toHaveTextContent('12345 units');
+  });
 });

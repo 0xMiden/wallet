@@ -333,4 +333,72 @@ describe('SidePanelShieldBar', () => {
     rerender(<SidePanelShieldBar />);
     await waitFor(() => expect(screen.queryByTestId('shield-burn-sweep-modal')).toBeNull());
   });
+
+  it('resets ShieldConfirmSheet state across queued confirms and rolls back selectedMode when setMode rejects', async () => {
+    const burner = {
+      origin: 'https://app.uniswap.org',
+      accountPublicKey: 'pk-1',
+      siteIndex: 0,
+      epoch: 0,
+      retry: 0,
+      address: BURNER_ADDR,
+      mode: 'sticky' as const,
+      chainId: 8453,
+      dirtyApprovals: false,
+      activeApprovals: [],
+      createdAt: Date.now(),
+      lastActiveAt: Date.now()
+    };
+    const makeConfirm = (id: string) => ({
+      id,
+      kind: 'tx' as const,
+      origin: 'https://app.uniswap.org',
+      chainId: 8453,
+      burnerAddress: BURNER_ADDR,
+      mode: 'sticky' as const,
+      dirtyApprovals: false,
+      calls: [{ to: BURNER_ADDR, value: '0', data: '0x' as const }],
+      createdAt: Date.now()
+    });
+    const baseState: ShieldTabStateSnapshot = {
+      tabId: 12,
+      origin: 'https://app.uniswap.org',
+      zone: 'public',
+      chainId: 8453,
+      burner,
+      pendingConfirm: makeConfirm('cfm-1')
+    };
+    (useShieldTabState as jest.Mock).mockReturnValue({
+      isReady: true,
+      accountPublicKey: 'pk-1',
+      state: baseState,
+      actions
+    });
+
+    const { rerender } = render(<SidePanelShieldBar />);
+    fireEvent.click(screen.getByTestId('shield-confirm-open-fund'));
+    expect(screen.getByTestId('shield-fund-drawer')).toBeInTheDocument();
+
+    (useShieldTabState as jest.Mock).mockReturnValue({
+      isReady: true,
+      accountPublicKey: 'pk-1',
+      state: { ...baseState, pendingConfirm: makeConfirm('cfm-2') },
+      actions
+    });
+    rerender(<SidePanelShieldBar />);
+    expect(screen.queryByTestId('shield-fund-drawer')).toBeNull();
+
+    // Also test rejected setMode/switchChain/disconnectTab leave no unhandled rejection and roll back mode
+    actions.setMode.mockRejectedValueOnce(new Error('mode failed'));
+    actions.switchChain.mockRejectedValueOnce(new Error('switch failed'));
+    actions.disconnectTab.mockRejectedValueOnce(new Error('disconnect failed'));
+    fireEvent.click(screen.getByTestId('shield-mode-oneshot'));
+    await waitFor(() => expect(actions.setMode).toHaveBeenCalledWith('https://app.uniswap.org', 'oneshot'));
+    expect(screen.getByTestId('shield-mode-sticky').className).toContain('bg-[#4F46E5]');
+    fireEvent.change(screen.getByTestId('shield-chain-select'), { target: { value: '42161' } });
+    await waitFor(() => expect(actions.switchChain).toHaveBeenCalledWith('https://app.uniswap.org', 42161));
+    await waitFor(() => expect(screen.getByTestId('shield-bar-disconnect-btn')).not.toBeDisabled());
+    fireEvent.click(screen.getByTestId('shield-bar-disconnect-btn'));
+    await waitFor(() => expect(actions.disconnectTab).toHaveBeenCalledWith('https://app.uniswap.org'));
+  });
 });

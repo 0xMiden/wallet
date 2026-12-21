@@ -5,10 +5,12 @@ import { decodeFunctionData, encodeFunctionData, erc20Abi, maxUint256, parseUnit
 
 import type { ShieldPendingConfirmView } from 'lib/shield/bridge-types';
 
-import { ShieldConfirmSheet } from './ShieldConfirmSheet';
+import { ShieldConfirmSheet, ShieldConfirmStandalone } from './ShieldConfirmSheet';
 
 jest.mock('react-i18next', () => ({
-  useTranslation: () => ({ t: (key: string) => key })
+  useTranslation: () => ({
+    t: (key: string, opts?: Record<string, unknown>) => (opts ? `${key}:${JSON.stringify(opts)}` : key)
+  })
 }));
 
 jest.mock('lib/store', () => ({
@@ -274,5 +276,126 @@ describe('ShieldConfirmSheet', () => {
     render(<ShieldConfirmSheet confirm={confirm} accountPublicKey="pk-1" actions={actions} />);
     fireEvent.click(screen.getByTestId('shield-clamp-toggle-0'));
     expect((screen.getByTestId('shield-clamp-input-0') as HTMLInputElement).value).toBe(expected);
+  });
+
+  it('formats >2^53 asset changes without IEEE-754 rounding', () => {
+    const confirm: ShieldPendingConfirmView = {
+      id: 'sh_cfm_big',
+      kind: 'tx',
+      origin: 'https://app.uniswap.org',
+      chainId: 8453,
+      burnerAddress: BURNER,
+      mode: 'sticky',
+      dirtyApprovals: false,
+      calls: [{ to: USDC_TOKEN, value: '0', data: '0x' }],
+      simulation: {
+        ok: true,
+        gasEstimate: '100000',
+        limitedSimulation: false,
+        assetChanges: [
+          {
+            token: USDC_TOKEN,
+            amount: '9007199254740993123456',
+            direction: 'out',
+            tokenType: 'erc20',
+            tokenSymbol: 'USDC',
+            tokenDecimals: 6
+          }
+        ],
+        approvalChanges: []
+      },
+      createdAt: 1_800_000_000_000
+    };
+
+    render(<ShieldConfirmSheet confirm={confirm} accountPublicKey="pk-1" actions={actions} />);
+    expect(screen.getByTestId('shield-simulation-diff')).toHaveTextContent('-9007199254740993.12');
+  });
+
+  it('matches exact burnerAddress before origin in ShieldConfirmStandalone', async () => {
+    const { useWalletStore } = require('lib/store');
+    const retiredOriginMatch = {
+      origin: 'https://app.uniswap.org',
+      accountPublicKey: 'pk-1',
+      siteIndex: 0,
+      epoch: 0,
+      retry: 0,
+      address: '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+      mode: 'sticky',
+      chainId: 8453,
+      dirtyApprovals: false,
+      activeApprovals: [],
+      createdAt: 1_000,
+      lastActiveAt: 1_000,
+      retiredAt: 2_000
+    };
+    const exactMatch = {
+      ...retiredOriginMatch,
+      epoch: 1,
+      address: BURNER,
+      retiredAt: undefined
+    };
+    const mockListBurners = jest.fn().mockResolvedValue([retiredOriginMatch, exactMatch]);
+    (useWalletStore as jest.Mock).mockImplementation((sel: (s: unknown) => unknown) =>
+      sel({ currentAccount: { publicKey: 'pk-1' }, balances: {} })
+    );
+    (useWalletStore as unknown as { getState: () => unknown }).getState = () => ({
+      shieldGetPendingConfirm: jest.fn().mockResolvedValue({
+        id: 'sh_cfm_standalone_1',
+        kind: 'tx',
+        origin: 'https://app.uniswap.org',
+        chainId: 8453,
+        burnerAddress: BURNER,
+        mode: 'sticky',
+        dirtyApprovals: false,
+        calls: [{ to: USDC_TOKEN, value: '0', data: '0x' }],
+        createdAt: 1_800_000_000_000
+      }),
+      shieldListBurners: mockListBurners
+    });
+
+    render(<ShieldConfirmStandalone confirmId="sh_cfm_standalone_1" />);
+    await waitFor(() => expect(mockListBurners).toHaveBeenCalled());
+    await waitFor(() => expect(screen.getByTestId('shield-confirm-open-fund')).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId('shield-confirm-open-fund'));
+    await waitFor(() => expect(screen.getByTestId('shield-fund-drawer')).toHaveTextContent('0x1111...1111'));
+  });
+
+  it('uses token-agnostic shieldClampAmountRequired copy on non-USDC clamp error', async () => {
+    const WETH_TOKEN: Address = '0x4200000000000000000000000000000000000006';
+    const confirm: ShieldPendingConfirmView = {
+      id: 'sh_cfm_weth_clamp',
+      kind: 'tx',
+      origin: 'https://app.uniswap.org',
+      chainId: 8453,
+      burnerAddress: BURNER,
+      mode: 'sticky',
+      dirtyApprovals: false,
+      calls: [
+        {
+          to: WETH_TOKEN,
+          value: '0',
+          data: encodeFunctionData({ abi: erc20Abi, functionName: 'approve', args: [SPENDER, maxUint256] })
+        }
+      ],
+      detectedApprovals: [
+        {
+          callIndex: 0,
+          standard: 'erc20',
+          token: WETH_TOKEN,
+          spender: SPENDER,
+          amount: maxUint256.toString(),
+          isUnlimited: true,
+          tokenSymbol: 'WETH',
+          tokenDecimals: 18
+        }
+      ],
+      createdAt: 1_800_000_000_000
+    };
+
+    render(<ShieldConfirmSheet confirm={confirm} accountPublicKey="pk-1" actions={actions} />);
+    fireEvent.click(screen.getByTestId('shield-clamp-toggle-0'));
+    fireEvent.change(screen.getByTestId('shield-clamp-input-0'), { target: { value: '0' } });
+    fireEvent.click(screen.getByTestId('shield-confirm-approve'));
+    await waitFor(() => expect(screen.getByTestId('shield-confirm-error')).toHaveTextContent('shieldClampAmountRequired'));
   });
 });

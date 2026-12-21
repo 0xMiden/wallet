@@ -254,6 +254,7 @@ export const RetiredShieldsSection: React.FC = () => {
 
       {sweepTarget && accountPublicKey && (
         <ShieldBurnSweepModal
+          key={`${accountPublicKey}-${sweepTarget.burner.origin}-${sweepTarget.burner.epoch}-${sweepTarget.burner.chainId}`}
           accountPublicKey={accountPublicKey}
           burner={sweepTarget.burner}
           chainId={sweepTarget.burner.chainId}
