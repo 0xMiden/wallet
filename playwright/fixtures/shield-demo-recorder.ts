@@ -10,7 +10,6 @@ interface RecordedBeat {
 }
 
 export interface DualPaneDemoRecorder {
-  readonly enabled: boolean;
   prepare(): Promise<void>;
   capture(label: string, holdSeconds: number): Promise<void>;
   finish(): Promise<void>;
@@ -18,14 +17,13 @@ export interface DualPaneDemoRecorder {
 }
 
 const NOOP_RECORDER: DualPaneDemoRecorder = {
-  enabled: false,
   async prepare() {},
   async capture() {},
   async finish() {},
   cleanup() {}
 };
 
-function findBinary(name: 'ffmpeg' | 'ffprobe'): string {
+function findBinary(name: 'ffmpeg'): string {
   const candidates = [`/opt/homebrew/bin/${name}`, `/usr/local/bin/${name}`, name];
   for (const candidate of candidates) {
     if (!candidate.startsWith('/') || fs.existsSync(candidate)) return candidate;
@@ -53,7 +51,6 @@ export function createDualPaneDemoRecorder(
   let frameIndex = 0;
 
   return {
-    enabled: true,
     async prepare() {
       await dappPage.setViewportSize({ width: 898, height: 720 });
       await sidePanelPage.setViewportSize({ width: 380, height: 720 });

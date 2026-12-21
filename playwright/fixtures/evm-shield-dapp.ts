@@ -2,8 +2,6 @@ import type { Address, Hex } from 'viem';
 
 export interface EvmShieldDappParams {
   baseUsdc: Address;
-  baseWeth: Address;
-  spender: Address;
   swapRouter: Address;
   unlimitedApproveCalldata: Hex;
   batchApproveCalldata: Hex;

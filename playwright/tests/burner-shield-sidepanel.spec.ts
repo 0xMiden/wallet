@@ -56,8 +56,6 @@ const MULTICALL3_AGGREGATE_ABI = parseAbi([
 
 const FIXTURE_DAPP_HTML = buildEvmShieldDappHtml({
   baseUsdc: BASE_USDC,
-  baseWeth: BASE_WETH,
-  spender: SPENDER,
   swapRouter: SWAP_ROUTER,
   unlimitedApproveCalldata: UNLIMITED_APPROVE_CALLDATA,
   batchApproveCalldata: BATCH_APPROVE_CALLDATA,
@@ -117,6 +115,16 @@ test.describe('Browser Burner Shield Side Panel E2E', () => {
   }) => {
     test.setTimeout(180_000);
 
+    await extensionContext.route(`${BRIDGE_CONFIG_URL}/**`, async route => {
+      const reqUrl = new URL(route.request().url());
+      const file = reqUrl.pathname.split('/').pop()?.replace('.json', '') || 'testnet';
+      await route.fulfill({
+        status: 200,
+        headers: { 'content-type': 'application/json', 'access-control-allow-origin': '*' },
+        body: JSON.stringify({ ...BRIDGE_DOC, network: file })
+      });
+    });
+
     const fullpageUrl = `chrome-extension://${extensionId}/fullpage.html`;
     const setupPage = await extensionContext.newPage();
     await completeSeedImportOnboarding(setupPage, fullpageUrl);
@@ -130,16 +138,6 @@ test.describe('Browser Burner Shield Side Panel E2E', () => {
     let submittedClampedApproveAmount: bigint | null = null;
     let submittedBatchCallCount = 0;
     const jobStates = new Map<string, { polls: number; pending: Hex; settled: Hex }>();
-
-    await extensionContext.route(`${BRIDGE_CONFIG_URL}/**`, async route => {
-      const reqUrl = new URL(route.request().url());
-      const file = reqUrl.pathname.split('/').pop()?.replace('.json', '') || 'testnet';
-      await route.fulfill({
-        status: 200,
-        headers: { 'content-type': 'application/json', 'access-control-allow-origin': '*' },
-        body: JSON.stringify({ ...BRIDGE_DOC, network: file })
-      });
-    });
 
     await extensionContext.route(`${RELAY_BASE_URL}/**`, async route => {
       const url = new URL(route.request().url());
@@ -379,9 +377,9 @@ test.describe('Browser Burner Shield Side Panel E2E', () => {
     await dappPage.bringToFront();
 
     const recorder = createDualPaneDemoRecorder(dappPage, sidePanelPage);
-    await recorder.prepare();
 
     try {
+      await recorder.prepare();
       // Beat 1: Private Zone default, unclobbered window.ethereum, and EIP-6963 discovery.
       await expect(dappPage.locator('#eth-clobber-check')).toHaveText('undefined');
       await expect(dappPage.locator('#provider-rdns')).toHaveText('io.miden.bread.shield', { timeout: 15_000 });
@@ -419,20 +417,37 @@ test.describe('Browser Burner Shield Side Panel E2E', () => {
       await expect(sidePanelPage.getByTestId('shield-burner-balance')).toContainText('$142.50', { timeout: 15_000 });
 
       // Beat 4: Inline personal_sign SIWE confirmation inside Side Panel (never spawns confirm.html popup).
-      let unexpectedConfirmPopup = false;
-      extensionContext.on('page', p => {
-        if (p.url().includes('confirm.html')) unexpectedConfirmPopup = true;
-      });
-
-      await dappPage.locator('#btn-personal-sign').click();
       const confirmSheet = sidePanelPage.getByTestId('shield-confirm-sheet');
-      await confirmSheet.waitFor({ state: 'visible', timeout: 15_000 });
-      await recorder.capture('Inline SIWE personal_sign request in Side Panel', 2.0);
+      let unexpectedConfirmPopup = false;
+      const seenFramePages: Array<{ page: Page; listener: (frame: { url(): string }) => void }> = [];
+      const checkConfirmUrl = (url: string) => {
+        if (url.includes('confirm.html')) unexpectedConfirmPopup = true;
+      };
+      const onNewPage = (p: Page) => {
+        checkConfirmUrl(p.url());
+        const onFrameNav = (frame: { url(): string }) => checkConfirmUrl(frame.url());
+        p.on('framenavigated', onFrameNav);
+        seenFramePages.push({ page: p, listener: onFrameNav });
+      };
+      extensionContext.pages().forEach(p => checkConfirmUrl(p.url()));
+      extensionContext.on('page', onNewPage);
 
-      await sidePanelPage.getByTestId('shield-confirm-approve').click();
-      await expect(dappPage.locator('#shield-sign-result')).toHaveText(/^0x[0-9a-fA-F]{130}$/, { timeout: 15_000 });
-      expect(unexpectedConfirmPopup).toBe(false);
-      await recorder.capture('SIWE signature returned to dApp with zero popups', 1.6);
+      try {
+        await dappPage.locator('#btn-personal-sign').click();
+        await confirmSheet.waitFor({ state: 'visible', timeout: 15_000 });
+        await recorder.capture('Inline SIWE personal_sign request in Side Panel', 2.0);
+
+        await sidePanelPage.getByTestId('shield-confirm-approve').click();
+        await expect(dappPage.locator('#shield-sign-result')).toHaveText(/^0x[0-9a-fA-F]{130}$/, { timeout: 15_000 });
+        extensionContext.pages().forEach(p => checkConfirmUrl(p.url()));
+        expect(unexpectedConfirmPopup).toBe(false);
+        await recorder.capture('SIWE signature returned to dApp with zero popups', 1.6);
+      } finally {
+        extensionContext.off('page', onNewPage);
+        for (const { page, listener } of seenFramePages) {
+          page.off('framenavigated', listener);
+        }
+      }
 
       // Beat 5: Uncapped Fund Drawer inside Side Panel.
       await sidePanelPage.getByTestId('shield-bar-fund-btn').click();
@@ -577,10 +592,22 @@ test.describe('Browser Burner Shield Side Panel E2E', () => {
 
       await expect(dappPage.locator('#eth-clobber-check')).toHaveText('undefined');
       await expect(dappPage.locator('#provider-rdns')).not.toHaveText('io.miden.bread.shield');
-      const hasShieldGlobal = await dappPage.evaluate(() =>
-        Boolean((window as unknown as { __breadShieldInjected?: boolean }).__breadShieldInjected)
-      );
-      expect(hasShieldGlobal).toBe(false);
+      const shieldDiscovery = await dappPage.evaluate(async () => {
+        let announcedShield = false;
+        const onAnnounce = (evt: Event) => {
+          const detail = (evt as CustomEvent<{ info?: { rdns?: string } }>).detail;
+          if (detail?.info?.rdns === 'io.miden.bread.shield') announcedShield = true;
+        };
+        window.addEventListener('eip6963:announceProvider', onAnnounce);
+        window.dispatchEvent(new Event('eip6963:requestProvider'));
+        await new Promise(resolve => setTimeout(resolve, 250));
+        window.removeEventListener('eip6963:announceProvider', onAnnounce);
+        return {
+          announcedShield,
+          hasShieldProvider: Boolean((window as unknown as { __shieldProvider?: unknown }).__shieldProvider)
+        };
+      });
+      expect(shieldDiscovery).toEqual({ announcedShield: false, hasShieldProvider: false });
     });
   }
 });
