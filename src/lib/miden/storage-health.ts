@@ -70,8 +70,11 @@ export async function assertWalletStorageAvailable(): Promise<void> {
 const reportedStorageErrors = new WeakSet<object>();
 
 export function observeWalletStorageError(error: unknown, reason: WalletStorageFailureReason = 'unknown'): void {
-  if (typeof error === 'object' && error !== null && reportedStorageErrors.has(error)) return;
   for (let cause = error, depth = 0; typeof cause === 'object' && cause !== null && depth < 5; depth++) {
+    if (reportedStorageErrors.has(cause)) {
+      if (typeof error === 'object' && error !== null) reportedStorageErrors.add(error);
+      return;
+    }
     const {
       name,
       message,

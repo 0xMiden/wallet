@@ -1494,6 +1494,12 @@ it('observes SDK QuotaExceededError during capture and marks generation_mismatch
   expect(mockReportWalletStorageUnavailable).not.toHaveBeenCalled();
   await expect(storageHealth.getWalletStorageFailure()).resolves.toBe(failureAfterObserve);
 
+  storageHealth.observeWalletStorageError(new Error('wrapped cause', { cause: quotaError }), 'unknown');
+  storageHealth.observeWalletStorageError({ inner: quotaError }, 'unknown');
+  await flushAsync();
+  expect(mockReportWalletStorageUnavailable).not.toHaveBeenCalled();
+  await expect(storageHealth.getWalletStorageFailure()).resolves.toBe(failureAfterObserve);
+
   mockReportWalletStorageUnavailable.mockClear();
   jest.mocked(Repo.readWalletStoreGeneration).mockResolvedValueOnce(retained.walletStoreGeneration);
   mockJournal.read.mockResolvedValueOnce({ ...retained, walletStoreGeneration: retained.walletStoreGeneration });
